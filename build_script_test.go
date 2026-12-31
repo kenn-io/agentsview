@@ -1,11 +1,11 @@
 package agentsview_test
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +18,7 @@ func TestDevBackendBuildRestoresPricingSnapshotBeforeBuild(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/dev-backend-build.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	stubs := installUnixBuildStubs(t, root)
 
 	out, err := runInWorkspace(t, root, stubs.env(), "bash", "scripts/dev-backend-build.sh")
@@ -36,6 +37,7 @@ func TestDevBackendBuildStopsWhenPricingSnapshotRestoreFails(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/dev-backend-build.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	stubs := installUnixBuildStubs(t, root)
 
 	out, err := runInWorkspace(
@@ -58,6 +60,7 @@ func TestE2EServerRestoresPricingSnapshotBeforeServerBuild(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/e2e-server.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	writeE2EWorkspace(t, root)
 	fixture := writeFixtureBinary(t, root)
 	stubs := installUnixBuildStubs(t, root)
@@ -74,7 +77,7 @@ func TestE2EServerRestoresPricingSnapshotBeforeServerBuild(t *testing.T) {
 	assertEventOrder(t, stubs.events(t),
 		"fixture -out",
 		"go run ./internal/pricing/cmd/litellm-snapshot -restore",
-		"npm run build",
+		"bun run build",
 		"go build -tags fts5",
 		"built-binary serve --port 8090 --no-browser",
 	)
@@ -85,6 +88,7 @@ func TestE2EServerRestoresPricingSnapshotBeforeFixtureBuild(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/e2e-server.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	writeE2EWorkspace(t, root)
 	server := writeServerBinary(t, root)
 	stubs := installUnixBuildStubs(t, root)
@@ -111,6 +115,7 @@ func TestE2EServerStopsWhenPricingSnapshotRestoreFails(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/e2e-server.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	writeE2EWorkspace(t, root)
 	fixture := writeFixtureBinary(t, root)
 	stubs := installUnixBuildStubs(t, root)
@@ -188,9 +193,10 @@ if [ "${1:-}" = "build" ]; then
   done
   if [ -n "$out" ]; then
     mkdir -p "$(dirname "$out")"
+    ln -s "$CALL_LOG" "$out.log"
     cat > "$out" <<'EOS'
 #!/bin/sh
-printf 'built-binary %s\n' "$*" >> "$CALL_LOG"
+printf 'built-binary %s\n' "$*" >> "$0.log"
 exit 0
 EOS
     chmod +x "$out"
@@ -199,9 +205,9 @@ EOS
 fi
 exit 0
 `)
-	writeExecutable(t, filepath.Join(stubs.binDir, "npm"), `#!/bin/sh
+	writeExecutable(t, filepath.Join(stubs.binDir, "bun"), `#!/bin/sh
 set -eu
-printf 'npm %s\n' "$*" >> "$CALL_LOG"
+printf 'bun %s\n' "$*" >> "$CALL_LOG"
 if [ "${1:-}" = "run" ] && [ "${2:-}" = "build" ]; then
   mkdir -p dist
   printf 'ok\n' > dist/index.html
@@ -293,15 +299,15 @@ if "%1"=="build" (
 )
 exit /b 0
 `)
-	writeExecutable(t, filepath.Join(stubs.binDir, "npm.ps1"), `Add-Content -Path $env:CALL_LOG -Value ("npm " + ($args -join " "))
+	writeExecutable(t, filepath.Join(stubs.binDir, "bun.ps1"), `Add-Content -Path $env:CALL_LOG -Value ("bun " + ($args -join " "))
 if ($args.Length -ge 2 -and $args[0] -eq "run" -and $args[1] -eq "build") {
   New-Item -ItemType Directory -Path dist -Force | Out-Null
   Set-Content -Path "dist/index.html" -Value "ok" -NoNewline
 }
 exit 0
 `)
-	writeExecutable(t, filepath.Join(stubs.binDir, "npm.cmd"), `@echo off
-echo npm %*>> "%CALL_LOG%"
+	writeExecutable(t, filepath.Join(stubs.binDir, "bun.cmd"), `@echo off
+echo bun %*>> "%CALL_LOG%"
 if "%1"=="run" if "%2"=="build" (
   if not exist dist mkdir dist
   echo ok>dist\index.html
@@ -362,7 +368,9 @@ func newBuildStubs(t *testing.T, root string) buildStubs {
 }
 
 func (s buildStubs) env(extra ...string) []string {
-	env := envWithout("PATH", "CALL_LOG")
+	// CI sets DOWNLOAD_RETRY to a wrapper that sleeps between attempts, which
+	// would retry the stubs' deliberate failures.
+	env := envWithout("PATH", "CALL_LOG", "DOWNLOAD_RETRY")
 	env = append(env, "PATH="+s.binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	env = append(env, "CALL_LOG="+s.logPath)
 	return append(env, extra...)
@@ -381,20 +389,7 @@ func writeE2EWorkspace(t *testing.T, root string) {
 	t.Helper()
 
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "frontend"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "internal", "parser"), 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "internal", "web"), 0o755))
-
-	var registry strings.Builder
-	registry.WriteString("package parser\n\nvar agentDirs = []struct{ EnvVar string }{\n")
-	for i := range 12 {
-		fmt.Fprintf(&registry, "\t{EnvVar: \"AGENT_%02d_DIR\"},\n", i)
-	}
-	registry.WriteString("}\n")
-	require.NoError(t, os.WriteFile(
-		filepath.Join(root, "internal", "parser", "types.go"),
-		[]byte(registry.String()),
-		0o644,
-	))
 }
 
 func writeDesktopDevWorkspace(t *testing.T, root string) {
@@ -421,7 +416,7 @@ set -eu
 printf 'fixture %s\n' "$*" >> "$CALL_LOG"
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    -out|-duckdb-out)
+    -out)
       shift
       mkdir -p "$(dirname "$1")"
       printf 'fixture\n' > "$1"
@@ -440,7 +435,7 @@ func writeServerBinary(t *testing.T, root string) string {
 	server := filepath.Join(root, "server")
 	writeExecutable(t, server, `#!/bin/sh
 set -eu
-printf 'server %s\n' "$*" >> "$CALL_LOG"
+printf 'server %s\n' "$*" >> "$(dirname "$0")/calls.log"
 exit 0
 `)
 	return server
@@ -472,10 +467,20 @@ func runInWorkspace(
 ) ([]byte, error) {
 	t.Helper()
 
+	// Give the script its own temp dir so a leftover shows up here.
+	temp := t.TempDir()
 	cmd := exec.CommandContext(t.Context(), name, args...)
 	cmd.Dir = root
-	cmd.Env = env
-	return cmd.CombinedOutput()
+	cmd.Env = append(slices.Clip(env), "TMPDIR="+temp, "TMP="+temp, "TEMP="+temp, "SystemTemp="+temp)
+	out, err := cmd.CombinedOutput()
+	entries, readErr := os.ReadDir(temp)
+	require.NoError(t, readErr)
+	var leftovers []string
+	for _, entry := range entries {
+		leftovers = append(leftovers, entry.Name())
+	}
+	assert.Empty(t, leftovers, "%s left files in its temp dir", strings.Join(args, " "))
+	return out, err
 }
 
 func requireUnixShell(t *testing.T) {

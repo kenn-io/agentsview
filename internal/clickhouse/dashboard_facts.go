@@ -5,8 +5,11 @@ import (
 	"slices"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 )
@@ -16,7 +19,7 @@ import (
 // at this version and scan messages for the rest, so a row from an older
 // writer stays correct. Bump it when a fact's definition changes; the next
 // push from each archive then republishes every session.
-const dashboardFactsVersion = 1
+const dashboardFactsVersion = 5
 
 // chFactsKnown selects sessions rows whose dashboard facts are current.
 var chFactsKnown = "dashboard_facts_version = " + strconv.Itoa(dashboardFactsVersion)
@@ -38,7 +41,21 @@ type dashboardFacts struct {
 	frustrationMarkers int
 	// velocity is the session's velocity contribution over its messages
 	// without Claude hooks, with timestamps at the stored precision.
-	velocity db.SessionVelocity
+	velocity analyticsdb.SessionVelocity
+}
+
+func dashboardToolCalls(m db.Message) int {
+	if m.SourceSubtype == parser.SourceSubtypeWithdrawn {
+		return 0
+	}
+	patches := signals.SeenPatches{}
+	count := 0
+	for _, call := range m.ToolCalls {
+		if !patches.Duplicate(int64(m.Ordinal), call.ToolName, call.ToolUseID) {
+			count++
+		}
+	}
+	return count
 }
 
 func computeDashboardFacts(msgs []db.Message) dashboardFacts {
@@ -47,7 +64,7 @@ func computeDashboardFacts(msgs []db.Message) dashboardFacts {
 	ordered := slices.SortedStableFunc(slices.Values(msgs), func(a, b db.Message) int {
 		return cmp.Compare(a.Ordinal, b.Ordinal)
 	})
-	timings := make([]db.TimingMessage, 0, len(ordered))
+	timings := make([]searchdb.TimingMessage, 0, len(ordered))
 	for _, m := range ordered {
 		prompt := m.Role == "user" && m.SourceSubtype != string(parser.SourceSubtypeToolResult)
 		if prompt && !m.IsSystem {
@@ -65,17 +82,23 @@ func computeDashboardFacts(msgs []db.Message) dashboardFacts {
 		if m.HasThinking {
 			f.thinkingMessages++
 		}
-		f.toolCalls += len(m.ToolCalls)
-		if slices.Contains(hooks, m.SourceSubtype) {
+		f.toolCalls += dashboardToolCalls(m)
+		if slices.Contains(hooks, m.SourceSubtype) || (m.Role == "assistant" && m.IsSystem && m.ContentLength == 0) {
 			continue
 		}
-		timing := db.TimingMessage{Role: m.Role, ContentLength: m.ContentLength}
+		timing := searchdb.TimingMessage{Role: m.Role, ContentLength: m.ContentLength}
+		if m.Role == "assistant" {
+			timing.ContentLength -= len(m.Content) - utf8.RuneCountInString(m.Content)
+			if m.ContentLength == len(m.Content)+len(m.ThinkingText) {
+				timing.ContentLength -= len(m.ThinkingText) - utf8.RuneCountInString(m.ThinkingText)
+			}
+		}
 		if t := timeValue(m.Timestamp); t != nil {
 			timing.Time, timing.Valid = storedDateTime64(*t), true
 		}
 		timings = append(timings, timing)
 	}
-	f.velocity = db.ComputeSessionVelocity(timings)
+	f.velocity = analyticsdb.ComputeSessionVelocity(timings)
 	return f
 }
 

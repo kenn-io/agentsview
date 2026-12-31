@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash"
+	"maps"
 	"math/big"
 	"slices"
 	"sort"
@@ -199,7 +201,12 @@ func NewPricingResolverWithDigest(rows []EffectivePricingRow, digest string) *Pr
 // caches. A resolver caches lookups without locking, so each goroutine that
 // resolves prices needs its own copy.
 func (r *PricingResolver) Copy() *PricingResolver {
-	return NewPricingResolverWithDigest(r.rows, r.digest)
+	return &PricingResolver{
+		rows: r.rows, digest: r.digest, byModel: r.byModel,
+		genAI: r.genAI, genAISource: r.genAISource, genAIUpdatedAt: r.genAIUpdatedAt,
+		lookupCache: make(map[string]PricingLookup),
+		recorded:    make(map[string]map[pricingRecordKey]*pricingRecord),
+	}
 }
 
 func NewPricingResolver(rows []EffectivePricingRow) *PricingResolver {
@@ -273,8 +280,9 @@ func (r *PricingResolver) ResolveBilledAt(providerID, reportedModel, canonicalMo
 	if r == nil || !lookup.OK || lookup.Rates.Source == PricingRowSourceCustom {
 		return pricedModel, lookup, nil
 	}
-	if providerID == pricingpkg.OpenAIPriorityProviderID {
-		return pricedModel, r.withPriorityTier(lookup, pricedModel), nil
+	if providerID == pricingpkg.OpenAIPriorityProviderID || providerID == pricingpkg.AnthropicFastProviderID {
+		adjusted, err := r.withPriorityTier(lookup, pricedModel, providerID)
+		return pricedModel, adjusted, err
 	}
 	policy, ok := pricingpkg.BillingPolicyFor(providerID)
 	if !ok {
@@ -289,26 +297,35 @@ func (r *PricingResolver) ResolveBilledAt(providerID, reportedModel, canonicalMo
 	return pricedModel, lookup, nil
 }
 
-func (r *PricingResolver) withPriorityTier(lookup PricingLookup, pricedModel string) PricingLookup {
-	pattern, rates, ok := r.priorityRow(pricedModel)
-	if !ok {
-		return lookup
-	}
-	lookup.Rates = rates
-	lookup.Rates.Bands = slices.Clone(rates.Bands)
-	lookup.Pattern = pattern
-	lookup.Adjustment = pricingpkg.OpenAIPriorityProviderID
-	return lookup
-}
+const anthropicStandardEstimate = "anthropic-fast@standard"
 
-// priorityRow returns the LiteLLM priority row and rates for a model.
-func (r *PricingResolver) priorityRow(model string) (string, ModelRates, bool) {
-	base := r.Lookup(model)
+func (r *PricingResolver) withPriorityTier(lookup PricingLookup, pricedModel, providerID string) (PricingLookup, error) {
+	base := r.Lookup(pricedModel)
 	pattern := catalog.PriorityPattern(base.Pattern)
-	if rates, ok := r.byModel[pattern]; base.OK && ok {
-		return pattern, rates, true
+	rates, ok := r.byModel[pattern]
+	if !base.OK || !ok {
+		if providerID == pricingpkg.AnthropicFastProviderID {
+			lookup.Adjustment = anthropicStandardEstimate
+		}
+		return lookup, nil
 	}
-	return "", ModelRates{}, false
+	if providerID == pricingpkg.AnthropicFastProviderID {
+		if base.Rates.InputPerMTok.Microdollars <= 0 {
+			lookup.Adjustment = anthropicStandardEstimate
+			return lookup, nil
+		}
+		scaled, err := scaleModelRates(lookup.Rates, rates.InputPerMTok.Microdollars, base.Rates.InputPerMTok.Microdollars)
+		if err != nil {
+			return PricingLookup{}, err
+		}
+		lookup.Rates = scaled
+	} else {
+		lookup.Rates = rates
+		lookup.Rates.Bands = slices.Clone(rates.Bands)
+	}
+	lookup.Pattern = pattern
+	lookup.Adjustment = providerID
+	return lookup, nil
 }
 
 func scaleModelRates(r ModelRates, numerator, denominator int64) (ModelRates, error) {
@@ -556,6 +573,7 @@ func (r *PricingResolver) resolveFlat(
 ) (string, PricingLookup, bool) {
 	if rates, ok := r.byModel[reportedModel]; ok &&
 		rates.Source == PricingRowSourceCustom {
+		rates.Bands = slices.Clone(rates.Bands)
 		return reportedModel, PricingLookup{
 			Rates:   rates,
 			Pattern: reportedModel,
@@ -567,6 +585,13 @@ func (r *PricingResolver) resolveFlat(
 		pricedModel = reportedModel
 	}
 	flatLookup := r.Lookup(pricedModel)
+	if !flatLookup.OK || (flatLookup.Rates.Source != PricingRowSourceCustom && flatLookup.Pattern != pricedModel) {
+		if target := pricingpkg.FixedCanonicalModel(pricingpkg.DisplayNameModelID(pricedModel)); target != "" {
+			if targetLookup := r.Lookup(target); targetLookup.OK {
+				flatLookup = targetLookup
+			}
+		}
+	}
 	return pricedModel, flatLookup,
 		flatLookup.OK && flatLookup.Rates.Source == PricingRowSourceCustom
 }
@@ -594,7 +619,7 @@ func (r *PricingResolver) resolveGenAI(
 				CacheReadPerMTok:    resolved.CacheReadPerMTok,
 				UpdatedAt:           r.genAIUpdatedAt,
 				Source:              r.genAISource,
-				Bands:               genAIPricingBands(resolved.Bands),
+				Bands:               catalogPricingBands(resolved.Bands),
 			},
 			Pattern: resolved.ModelPattern,
 			OK:      true,
@@ -618,9 +643,9 @@ type genAICandidate struct {
 	priced   string
 }
 
-// genAICandidates is a fixed array (four aliases, two candidates each) to stay off the heap.
+// genAICandidates is a fixed array (six aliases, two candidates each) to stay off the heap.
 type genAICandidates struct {
-	items [8]genAICandidate
+	items [12]genAICandidate
 	count int
 }
 
@@ -632,7 +657,7 @@ func genAICandidatesFor(
 		lookup string
 		priced string
 	}
-	var aliasStorage [4]modelAlias
+	var aliasStorage [6]modelAlias
 	models := append(aliasStorage[:0],
 		modelAlias{lookup: reportedModel, priced: reportedModel})
 	if canonicalModel != "" && canonicalModel != reportedModel {
@@ -653,8 +678,26 @@ func genAICandidatesFor(
 			priced: pricedModel,
 		})
 	}
+	displaySlug := pricingpkg.DisplayNameModelID(pricedModel)
+	if displaySlug != pricedModel && displaySlug != reportedModel &&
+		displaySlug != canonicalModel && displaySlug != baseModel {
+		models = append(models, modelAlias{
+			lookup: displaySlug,
+			priced: pricedModel,
+		})
+	}
+	fixedTarget := pricingpkg.FixedCanonicalModel(displaySlug)
+	if fixedTarget != "" && fixedTarget != pricedModel &&
+		fixedTarget != reportedModel && fixedTarget != canonicalModel &&
+		fixedTarget != baseModel && fixedTarget != displaySlug {
+		models = append(models, modelAlias{
+			lookup: fixedTarget,
+			priced: pricedModel,
+		})
+	}
 	if fallbackModel != "" && fallbackModel != reportedModel &&
-		fallbackModel != canonicalModel && fallbackModel != baseModel {
+		fallbackModel != canonicalModel && fallbackModel != baseModel &&
+		fallbackModel != displaySlug && fallbackModel != fixedTarget {
 		models = append(models, modelAlias{
 			lookup: fallbackModel,
 			priced: pricedModel,
@@ -685,7 +728,27 @@ func genAIProviderAndModel(model string) (string, string) {
 	return provider, unqualified
 }
 
-func genAIPricingBands(bands []pricingpkg.PricingBand) []PricingBand {
+// FallbackRateMap converts the embedded fallback pricing into rates keyed by
+// model pattern, tagged as embedded.
+func FallbackRateMap() map[string]ModelRates {
+	fallback := pricingpkg.FallbackPricing()
+	out := make(map[string]ModelRates, len(fallback))
+	for _, p := range fallback {
+		rates := ModelRates{
+			InputPerMTok:        p.InputPerMTok,
+			OutputPerMTok:       p.OutputPerMTok,
+			CacheWritePerMTok:   p.CacheCreationPerMTok,
+			CacheWrite1hPerMTok: p.CacheCreation1hPerMTok,
+			CacheReadPerMTok:    p.CacheReadPerMTok,
+			Source:              PricingRowSourceEmbedded,
+			Bands:               catalogPricingBands(p.Bands),
+		}
+		out[p.ModelPattern] = rates
+	}
+	return out
+}
+
+func catalogPricingBands(bands []pricingpkg.PricingBand) []PricingBand {
 	out := make([]PricingBand, len(bands))
 	for i, band := range bands {
 		out[i] = PricingBand{
@@ -961,6 +1024,7 @@ func (r *PricingResolver) BuildBlock() (PricingBlock, error) {
 			modelComputed = modelComputed || rec.computed
 			modelReported = modelReported || rec.reported
 			rate := EffectiveModelRate{
+				StandardRateEstimate:    rec.lookup.Adjustment == anthropicStandardEstimate,
 				PricedModel:             key.pricedModel,
 				InputCostPerMTok:        rec.lookup.Rates.InputPerMTok,
 				OutputCostPerMTok:       rec.lookup.Rates.OutputPerMTok,
@@ -1243,4 +1307,93 @@ func latestPricingRowUpdate(rows []EffectivePricingRow) *time.Time {
 		}
 	}
 	return latest
+}
+
+// UsageRate is how usage reported under one model and provider prices at
+// one instant: the catalog resolution that decides whether a recorded cost
+// is a price, and the billed resolution that prices tokens.
+type UsageRate struct {
+	CatalogModel string
+	Catalog      PricingLookup
+	BilledModel  string
+	Billed       PricingLookup
+	BilledErr    error
+}
+
+// UsageRateAt resolves the rates of usage reported under model through
+// providerID at timestamp, canonicalizing date-aliased models at that
+// instant. A zero timestamp resolves as usage without one.
+func (r *PricingResolver) UsageRateAt(providerID, model string, timestamp time.Time) UsageRate {
+	canonical := pricingpkg.CanonicalModelForDate(model, timestamp)
+	if canonical == "" {
+		canonical = model
+	}
+	var rate UsageRate
+	rate.CatalogModel, rate.Catalog = r.ResolveAt(model, canonical, timestamp)
+	rate.BilledModel, rate.Billed, rate.BilledErr = r.ResolveBilledAt(providerID, model, canonical, timestamp)
+	return rate
+}
+
+// Equal reports whether two rates price every usage row alike and record
+// the same resolutions.
+func (u UsageRate) Equal(o UsageRate) bool {
+	// Two failures that are not the same error do not merge, which costs
+	// only one more segment.
+	if !errors.Is(u.BilledErr, o.BilledErr) {
+		return false
+	}
+	return u.CatalogModel == o.CatalogModel && u.BilledModel == o.BilledModel &&
+		pricingLookupEqual(u.Catalog, o.Catalog) && pricingLookupEqual(u.Billed, o.Billed)
+}
+
+// PriceChanges returns, in order, every instant strictly between from and to
+// at which UsageRateAt can return a different rate for some model. The
+// resolver returns the same rate for every timestamp between two adjacent
+// instants.
+func (r *PricingResolver) PriceChanges(from, to time.Time) []time.Time {
+	var out []time.Time
+	if r != nil {
+		out = r.genAI.PriceChanges(from, to)
+	}
+	if cutoff := pricingpkg.KimiModelEraCutoff; cutoff.After(from) && cutoff.Before(to) {
+		out = append(out, cutoff)
+		slices.SortFunc(out, time.Time.Compare)
+		out = slices.CompactFunc(out, time.Time.Equal)
+	}
+	return out
+}
+
+// PricingRecord retains the provenance accumulated for a group of usage rows.
+type PricingRecord struct {
+	ReportedModel, PricedModel  string
+	Lookup                      PricingLookup
+	Computed, Reported          bool
+	BaseRequests, AggregateRows int
+	BandRequests                map[int]int
+}
+
+// RecordedCounts returns the provenance recorded by this resolver.
+func (r *PricingResolver) RecordedCounts() ([]PricingRecord, bool) {
+	var records []PricingRecord
+	for model, resolutions := range r.recorded {
+		for key, rec := range resolutions {
+			bands := make(map[int]int, len(rec.bandRequestCounts))
+			maps.Copy(bands, rec.bandRequestCounts)
+			records = append(records, PricingRecord{model, key.pricedModel, clonePricingLookup(rec.lookup), rec.computed, rec.reported, rec.baseRequestCount, rec.aggregateRowCount, bands})
+		}
+	}
+	return records, r.unattributedReported
+}
+
+// ReplayRecordedCounts combines retained provenance into this resolver.
+func (r *PricingResolver) ReplayRecordedCounts(records []PricingRecord, unattributed bool) {
+	if unattributed {
+		r.RecordUnattributedReported()
+	}
+	for _, rec := range records {
+		r.accumulateResolved(rec.ReportedModel, rec.PricedModel, rec.Lookup, rec.Reported, rec.Computed, rec.BaseRequests, rec.AggregateRows, nil)
+		for band, count := range rec.BandRequests {
+			r.RecordResolvedCounts(rec.ReportedModel, rec.PricedModel, rec.Lookup, 0, count, 0, &band)
+		}
+	}
 }

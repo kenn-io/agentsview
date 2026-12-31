@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 const planUsageColumns = db.SessionPlanUsageColumns
@@ -14,7 +15,7 @@ const planUsageColumns = db.SessionPlanUsageColumns
 // the archive's row, or removes it when the archive has none. It reports
 // whether the PG table changed.
 func (s *Sync) replacePlanUsage(
-	ctx context.Context, tx *sql.Tx, sessionID string,
+	ctx context.Context, tx pgSessionExecer, sessionID string,
 ) (bool, error) {
 	res, err := tx.ExecContext(ctx,
 		`DELETE FROM session_plan_usage WHERE session_id = $1`, sessionID,
@@ -28,7 +29,7 @@ func (s *Sync) replacePlanUsage(
 	}
 	p, err := s.local.GetSessionPlanUsage(ctx, sessionID)
 	if err != nil {
-		return false, fmt.Errorf("reading local plan usage for %s: %w", sessionID, err)
+		return false, fmt.Errorf("%w: reading local plan usage for %s: %w", errLocalPushRead, sessionID, err)
 	}
 	if p == nil {
 		return deleted > 0, nil
@@ -37,7 +38,7 @@ func (s *Sync) replacePlanUsage(
 }
 
 func insertPlanUsage(
-	ctx context.Context, tx *sql.Tx, sessionID string, p *db.SessionPlanUsage,
+	ctx context.Context, tx pgSessionExecer, sessionID string, p *db.SessionPlanUsage,
 ) error {
 	values, err := db.SessionPlanUsageValues(p)
 	if err != nil {
@@ -80,13 +81,37 @@ func (s *Store) GetSessionPlanUsage(
 // as plan-only and the sessions it undercounts as partly captured, with
 // the same rules as the SQLite query (db.GetPlanUsageSessionCounts).
 func (s *Store) GetPlanUsageSessionCounts(
-	ctx context.Context, f db.UsageFilter,
-) (db.PlanUsageSessionCounts, error) {
-	slot := db.UsageSlot(f, false)
-	return db.PlanUsageCounts(ctx, &s.runtimeState().planUsage, slot, s.keptUsageVersion(ctx, slot), f, s.readPlanUsageSessionCounts)
+	ctx context.Context, f usagedb.UsageFilter,
+) (usagedb.PlanUsageSessionCounts, error) {
+	slot := usagedb.UsageSlot(f, false)
+	var version string
+	deferred := s.deferUsage(ctx, f)
+	if deferred {
+		defer s.usageCache.HoldWarm()()
+	} else {
+		version = s.keptUsageVersion(ctx, slot)
+	}
+	if deferred || version == standbyUsageMarker || (version == "" && s.runtimeState().usageIdentityDenied.Load()) {
+		raw := f
+		raw.ModelAliases = nil
+		tally, handled, err := snapshotRetained(ctx, s, slot, &s.runtimeState().planUsage, &s.runtimeState().standbyPlan, func(ctx context.Context, view *Store, _ string) (*usagedb.PlanUsageCountSummary, error) {
+			return view.readPlanUsageSessionCounts(ctx, raw)
+		})
+		if handled {
+			if err != nil {
+				return usagedb.PlanUsageSessionCounts{}, err
+			}
+			return tally.CountsFor(f.ModelAliases), nil
+		}
+		version = ""
+	}
+	if deferred {
+		version = s.directUsageVersion(ctx, slot)
+	}
+	return usagedb.PlanUsageCounts(ctx, &s.runtimeState().planUsage, slot, version, f, s.readPlanUsageSessionCounts)
 }
 
-func (s *Store) readPlanUsageSessionCounts(ctx context.Context, f db.UsageFilter) (*db.PlanUsageCountSummary, error) {
+func (s *Store) readPlanUsageSessionCounts(ctx context.Context, f usagedb.UsageFilter) (*usagedb.PlanUsageCountSummary, error) {
 	pb := &paramBuilder{}
 	b := pgUsageBoundsForFilter(pb, f)
 
@@ -96,7 +121,7 @@ func (s *Store) readPlanUsageSessionCounts(ctx context.Context, f db.UsageFilter
 	messageWhere = appendPGUsageColumnBounds(
 		messageWhere, "COALESCE(m.timestamp, s.started_at)", b)
 	query := `
-SELECT '` + db.PlanUsageCountKindPlanOnly + `', s.id, m.model,
+SELECT '` + usagedb.PlanUsageCountKindPlanOnly + `', s.id, m.model,
 	COALESCE(m.timestamp, s.started_at)
 FROM session_plan_usage p
 JOIN sessions s ON s.id = p.session_id
@@ -113,7 +138,7 @@ WHERE ` + messageWhere
 		sessionWhere = appendPGUsageColumnBounds(sessionWhere, "s.started_at", b)
 		query += `
 UNION ALL
-SELECT '` + db.PlanUsageCountKindPlanOnly + `', s.id, '', s.started_at
+SELECT '` + usagedb.PlanUsageCountKindPlanOnly + `', s.id, '', s.started_at
 FROM session_plan_usage p
 JOIN sessions s ON s.id = p.session_id
 WHERE ` + sessionWhere
@@ -125,7 +150,7 @@ WHERE ` + sessionWhere
 		eventWhere, "COALESCE(ue.occurred_at, s.started_at)", b)
 	query += `
 UNION ALL
-SELECT '` + db.PlanUsageCountKindPartlyCaptured + `', s.id, ue.model,
+SELECT '` + usagedb.PlanUsageCountKindPartlyCaptured + `', s.id, ue.model,
 	COALESCE(ue.occurred_at, s.started_at)
 FROM session_plan_usage p
 JOIN sessions s ON s.id = p.session_id
@@ -137,7 +162,7 @@ WHERE ` + eventWhere
 		return nil, fmt.Errorf("querying pg plan usage session counts: %w", err)
 	}
 	defer rows.Close()
-	tally := db.NewPlanUsageCountTally(f)
+	tally := usagedb.NewPlanUsageCountTally(f)
 	loc := f.Location()
 	for rows.Next() {
 		var kind, sessionID, model string

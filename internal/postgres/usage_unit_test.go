@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
@@ -116,7 +117,7 @@ func (c *usageProbeConn) QueryContext(
 				"band_updated_at",
 			},
 			values: [][]driver.Value{{
-				"claude-sonnet", int64(3000000), int64(15000000), int64(3750000), int64(0), int64(300000), "2026-06-08",
+				"claude-sonnet", int64(3000000), int64(15000000), int64(3750000), int64(0), int64(300000), time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC),
 				nil, nil, nil, nil, nil, nil, nil,
 			}},
 		}, nil
@@ -254,7 +255,7 @@ func TestPGGetDailyUsageReturnsDedupedSessionCounts(t *testing.T) {
 		pg: newUsageProbeDB(t, &usageProbeState{}),
 	}
 
-	result, err := store.GetDailyUsage(t.Context(), db.UsageFilter{
+	result, err := store.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2024-06-15",
 		To:   "2024-06-15",
 	})
@@ -282,7 +283,7 @@ func TestPGUsageAmountsPreserveSessionSummaryUsageEventTokens(t *testing.T) {
 		},
 	}})
 
-	inTok, outTok, _, _, cost, _, priceErr := pgDailyUsageAmounts(
+	inTok, outTok, _, _, cost, _, _, priceErr := pgDailyUsageAmounts(
 		pgDailyUsageScanRow{
 			usageSource:  "session",
 			model:        "gpt-5.4",
@@ -351,7 +352,7 @@ func TestPGDailyUsageAmountsPricingBandRequestScope(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resolver := pgPricingBandTestResolver()
-			_, _, _, _, cost, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
+			_, _, _, _, cost, _, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
 				messageOrdinal: tt.messageOrdinal,
 				usageSource:    tt.usageSource,
 				model:          "banded-model",
@@ -395,7 +396,7 @@ func pgPricingBandTestResolver() *export.PricingResolver {
 
 func TestPGUsageRowQueryPushesDateBoundsIntoUnion(t *testing.T) {
 	pb := &paramBuilder{}
-	query := pgUsageRowQuery(pb, db.UsageFilter{
+	query := pgUsageRowQuery(pb, usagedb.UsageFilter{
 		From:             "2024-06-01",
 		To:               "2024-06-30",
 		ExcludeAutomated: true,
@@ -438,7 +439,7 @@ func TestPGDailyUsageDetailedQuerySelectsMachine(t *testing.T) {
 	detailedParams := &paramBuilder{}
 	detailed := strings.ToLower(pgDailyUsageRowQuery(
 		detailedParams,
-		db.UsageFilter{
+		usagedb.UsageFilter{
 			From: "2026-07-15", To: "2026-07-15", Breakdowns: true,
 		},
 		false, db.PostgresQueryDialect(),
@@ -448,7 +449,7 @@ func TestPGDailyUsageDetailedQuerySelectsMachine(t *testing.T) {
 	fastParams := &paramBuilder{}
 	fast := strings.ToLower(pgDailyUsageRowQuery(
 		fastParams,
-		db.UsageFilter{From: "2026-07-15", To: "2026-07-15"},
+		usagedb.UsageFilter{From: "2026-07-15", To: "2026-07-15"},
 		false, db.PostgresQueryDialect(),
 	))
 	assert.NotContains(t, fast, "u.machine")
@@ -456,7 +457,7 @@ func TestPGDailyUsageDetailedQuerySelectsMachine(t *testing.T) {
 
 func TestPGBoundedDailyUsageRowsCTEProjectsReasoningTokens(t *testing.T) {
 	pb := &paramBuilder{}
-	f := db.UsageFilter{
+	f := usagedb.UsageFilter{
 		From: "2024-06-01",
 		To:   "2024-06-30",
 	}
@@ -480,7 +481,7 @@ func TestPGGetUsageMatchingSessionCountUsesSessionQuery(t *testing.T) {
 		pg: newUsageProbeDB(t, state),
 	}
 
-	count, err := store.GetUsageMatchingSessionCount(t.Context(), db.UsageFilter{
+	count, err := store.GetUsageMatchingSessionCount(t.Context(), usagedb.UsageFilter{
 		Agent: "copilot",
 		Model: "gpt-5.3-codex",
 	})
@@ -518,7 +519,7 @@ func TestPGGetUsageMatchingSessionCountUsesSessionQuery(t *testing.T) {
 // with no live DB and no probe mock.
 func TestPGMatchingUsageRowsSQLForBoundsRelaxesTokenEligibility(t *testing.T) {
 	pb := &paramBuilder{}
-	f := db.UsageFilter{
+	f := usagedb.UsageFilter{
 		From:  "2024-06-01",
 		To:    "2024-06-30",
 		Model: "gpt-5.3-codex",
@@ -543,7 +544,7 @@ func TestPGMatchingUsageRowsSQLForBoundsRelaxesTokenEligibility(t *testing.T) {
 
 func TestPGTopSessionsUsageRowQueryUsesNarrowScan(t *testing.T) {
 	pb := &paramBuilder{}
-	query := pgTopSessionsUsageRowQuery(pb, db.UsageFilter{
+	query := pgTopSessionsUsageRowQuery(pb, usagedb.UsageFilter{
 		From:     "2024-06-01",
 		To:       "2024-06-30",
 		Timezone: "America/New_York",
@@ -736,7 +737,7 @@ func TestPGUsageAmountsIncludeMessageReasoningTokens(t *testing.T) {
 			`"reasoning_tokens":500}`,
 	}
 
-	inTok, outTok, _, _, cost, _, err := pgDailyUsageAmounts(row, resolver)
+	inTok, outTok, _, _, cost, _, _, err := pgDailyUsageAmounts(row, resolver)
 	require.NoError(t, err)
 	assert.Equal(t, 1000, inTok)
 	assert.Zero(t, outTok)
@@ -771,7 +772,7 @@ func TestPGDailyUsageAmountsPrefersExactCustomKimiAlias(t *testing.T) {
 		},
 	})
 
-	_, _, _, _, cost, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
+	_, _, _, _, cost, _, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
 		usageSource: "provider",
 		model:       "kimi-for-coding",
 		ts: sql.NullTime{
@@ -798,7 +799,7 @@ func TestPGDailyUsageAmountsPricesGPTReserveAsLuna(t *testing.T) {
 		Rates:        export.ModelRates{InputPerMTok: lunaCost},
 	}})
 
-	_, _, _, _, cost, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
+	_, _, _, _, cost, _, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
 		usageSource: "provider",
 		model:       pricingpkg.GPTReserveModelName,
 		inputTokens: 1_000_000,
@@ -832,7 +833,7 @@ func TestPGDailyUsageAmountsPrefersExactCustomGPTReserve(t *testing.T) {
 		},
 	})
 
-	_, _, _, _, cost, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
+	_, _, _, _, cost, _, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
 		usageSource: "provider",
 		model:       pricingpkg.GPTReserveModelName,
 		inputTokens: 1_000_000,
@@ -853,7 +854,7 @@ func TestPGDailyUsageAmountsPricesCodexAutoReviewAsLuna(t *testing.T) {
 		Rates:        export.ModelRates{InputPerMTok: lunaCost},
 	}})
 
-	_, _, _, _, cost, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
+	_, _, _, _, cost, _, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
 		usageSource: "provider",
 		model:       pricingpkg.CodexAutoReviewModelName,
 		inputTokens: 1_000_000,
@@ -895,7 +896,7 @@ func TestPGDailyUsageAmountsPrefersExactCustomPrefixedCodexAutoReview(t *testing
 				},
 			})
 
-			_, _, _, _, cost, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
+			_, _, _, _, cost, _, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
 				usageSource: "provider",
 				model:       model,
 				inputTokens: 1_000_000,
@@ -925,9 +926,9 @@ func TestPGDailyUsageAmountsForwardsProviderToBilling(t *testing.T) {
 			inputTokens: 1_000_000,
 		}
 	}
-	_, _, _, _, positCost, _, err := pgDailyUsageAmounts(row("positai"), resolver)
+	_, _, _, _, positCost, _, _, err := pgDailyUsageAmounts(row("positai"), resolver)
 	require.NoError(t, err)
-	_, _, _, _, plainCost, _, err := pgDailyUsageAmounts(row("claude"), resolver)
+	_, _, _, _, plainCost, _, _, err := pgDailyUsageAmounts(row("claude"), resolver)
 	require.NoError(t, err)
 	assert.Equal(t, money.MustParseDollars("1.1"), positCost)
 	assert.Equal(t, money.MustParseDollars("1"), plainCost)
@@ -942,7 +943,7 @@ func TestPGDailyUsageAmountsUsesBilledRatesForReportedCacheSavings(t *testing.T)
 		},
 	}})
 
-	_, _, _, _, cost, savings, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
+	_, _, _, _, cost, savings, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
 		usageSource: "provider", model: "posit-model", providerID: "positai",
 		inputTokens: 1_000_000, cacheReadInputTokens: 1_000_000,
 		cost:       sql.NullInt64{Int64: 77, Valid: true},
@@ -977,7 +978,7 @@ func TestPGCompactActivityUsage(t *testing.T) {
 			scan := pgDailyUsageScanRow{sessionID: "session-a", usageSource: tc.source, tokenJSON: tc.tokens, inputTokens: tc.input, outputTokens: tc.output, cacheCreationInputTokens: tc.create, cacheReadInputTokens: tc.read, reasoningTokens: tc.reasoning, model: "compact-model", ts: sql.NullTime{Time: stamp, Valid: true}, pricingTS: sql.NullTime{Time: stamp, Valid: !tc.noTime}}
 			scan.cost = sql.NullInt64{Int64: 777, Valid: tc.costValid}
 			if tc.reported {
-				scan.costSource = db.CopilotReportedCostSource
+				scan.costSource = usagedb.CopilotReportedCostSource
 			}
 			row := pgCompactActivityUsage(scan, unique.Make[string])
 			if tc.noTime {

@@ -1,0 +1,8 @@
+{
+  "kind": "AgentErrorEvent",
+  "error": "Invalid argument",
+  "id": "e5",
+  "tool_name": "terminal",
+  "tool_call_id": "call-4",
+  "timestamp": "2026-04-02T15:25:45.706887"
+}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -18,9 +19,11 @@ import (
 // unchanged. Remote mirrors in that state see no change at all. The scoped
 // upgrade must reparse those sources in place.
 func TestAntigravitySummaryUpgradeReparsesUnchangedSources(t *testing.T) {
+	t.Parallel()
 	const previousVersion = 167
 	for name, tc := range antigravitySummaryCases() {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			tc.write(t, root)
 			testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{
@@ -30,7 +33,7 @@ func TestAntigravitySummaryUpgradeReparsesUnchangedSources(t *testing.T) {
 			wantParent := string(tc.agent) + ":" + antigravitySummaryParent
 
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
-			database, err := db.Open(t.Context(), archivePath)
+			database, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 			require.NoError(t, err)
 			config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}, Machine: "local"}
 			engine := sync.NewEngine(t.Context(), database, config)
@@ -58,7 +61,7 @@ func TestAntigravitySummaryUpgradeReparsesUnchangedSources(t *testing.T) {
 				[]parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI},
 				db.ScopedDataVersionProviders(previousVersion, previousVersion+1),
 				"the upgrade must reparse only Antigravity sources in place")
-			reopened, err := db.Open(t.Context(), archivePath)
+			reopened, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 			require.NoError(t, err)
 			defer func() { require.NoError(t, reopened.Close()) }()
 			upgraded := sync.NewEngine(t.Context(), reopened, config)

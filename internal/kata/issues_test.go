@@ -839,3 +839,24 @@ func TestIssueErrorsDoNotEchoUntrustedText(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidResponse)
 	assert.NotContains(t, err.Error(), secret)
 }
+
+func TestRouteRefRejectsDotSegmentsAndBackslash(t *testing.T) {
+	s := katatest.New(t)
+	c := readyClient(t, s)
+	s.ResetRequests()
+
+	for _, ref := range []string{".", "..", `a\b`, `..\admin`} {
+		_, err := c.GetIssue(t.Context(), ref)
+		require.ErrorIs(t, err, ErrInvalidIssueRef, "GetIssue(%q)", ref)
+
+		_, err = c.Reopen(t.Context(), ref)
+		require.ErrorIs(t, err, ErrInvalidIssueRef, "Reopen(%q)", ref)
+
+		err = c.Comment(t.Context(), ref, "k1", "note")
+		require.ErrorIs(t, err, ErrInvalidIssueRef, "Comment(%q)", ref)
+
+		err = c.AddLabel(t.Context(), ref, "friction")
+		require.ErrorIs(t, err, ErrInvalidIssueRef, "AddLabel(%q)", ref)
+	}
+	assert.Empty(t, s.Requests(), "dot-segment and backslash refs must never reach Kata")
+}

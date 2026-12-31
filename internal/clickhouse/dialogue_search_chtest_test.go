@@ -28,6 +28,21 @@ func TestClickHouseDialogueSearchParity(t *testing.T) {
 	dbtest.AssertDialogueSearchParity(t, local, store, "substring", "regex", "fts")
 }
 
+func TestClickHouseWordSearchParity(t *testing.T) {
+	t.Parallel()
+	local, target := seedFixture(t)
+	dbtest.SeedWordSearch(t, local)
+	syncer := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(t.Context(), target)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	dbtest.AssertWordSearch(t, store)
+	dbtest.AssertMirrorWordAccents(t, store)
+	dbtest.AssertExplicitMirrorFTS(t, store)
+}
+
 func TestDialogueClickHouseBackfillsExistingPushCursor(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -194,9 +209,81 @@ func TestDialogueClickHouseStoresContentCopyOnce(t *testing.T) {
 	assert.True(t, isNull)
 	assert.Zero(t, size, "the rewrite must drop the copy's bytes, not only mask them")
 	got, err := store.SearchContent(ctx, db.ContentSearchFilter{
-		Pattern: "alpha first", Mode: "substring", Sources: []string{"messages"}, IncludeOneShot: true,
+		Pattern: `"alpha first"`, Mode: "substring", Sources: []string{"messages"}, IncludeOneShot: true,
 	})
 	require.NoError(t, err)
 	require.Len(t, got.Matches, 1)
 	assert.Equal(t, "alpha first", got.Matches[0].Snippet)
+}
+
+func TestClickHouseLongRequiredTextToolResults(t *testing.T) {
+	store, _, _ := newPushedStore(t)
+	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
+		Pattern: `\b` + strings.Repeat("a", 70000), Mode: "regex", Sources: []string{"tool_result"}, Limit: 10,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, page.Matches)
+}
+
+func TestClickHouseHybridLongKeywordPreview(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, syncer, local := newPushedStore(t)
+	messages, err := local.GetAllMessages(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	prefix := "startmarker " + strings.Repeat("padding ", 80)
+	body := prefix + "needle " + strings.Repeat("padding ", 80) + "target" + strings.Repeat(" padding", 80) + " endmarker"
+	messages[0].Content = body
+	messages[0].DialogueText = new(body)
+	require.NoError(t, local.ReplaceSessionMessages(ctx, fixtureAlphaID, messages))
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	store.SetVectorSearcher(&activityVectorSearcher{})
+	page, err := store.SearchContent(ctx, db.ContentSearchFilter{Pattern: "needle target", Mode: "hybrid", IncludeOneShot: true})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Contains(t, page.Matches[0].Snippet, "needle")
+	assert.NotContains(t, page.Matches[0].Snippet, "startmarker")
+	assert.NotContains(t, page.Matches[0].Snippet, "endmarker")
+}
+
+func TestClickHousePromptImageSearch(t *testing.T) {
+	local, target := seedFixture(t)
+	dbtest.SeedDialogueSearch(t, local)
+	messages, err := local.GetAllMessages(t.Context(), "dialogue-search")
+	require.NoError(t, err)
+	messages[0].Content = "![image](asset://uniqueimagehash.png)\n\ntypedpromptword"
+	messages[0].DialogueText = new("typedpromptword")
+	require.NoError(t, local.ReplaceSessionMessages(t.Context(), "dialogue-search", messages))
+	syncer := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(t.Context(), target)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	dbtest.AssertPromptImageSearch(t, store, "dialogue-search")
+}
+
+func TestClickHouseSearchSnippetKeepsWholeCharacters(t *testing.T) {
+	t.Parallel()
+	local, target := seedFixture(t)
+	// The 200-character window ends inside a joined emoji.
+	window := "wholecharterm" + strings.Repeat("y", 186)
+	dbtest.SeedSession(t, local, "snippet-chars", "snippet", func(s *db.Session) {
+		s.MessageCount, s.UserMessageCount = 1, 1
+	})
+	require.NoError(t, local.ReplaceSessionMessages(t.Context(), "snippet-chars", []db.Message{
+		{SessionID: "snippet-chars", Role: "user", Content: window + "\U0001f469\u200d\U0001f4bbtail"},
+	}))
+	syncer := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(t.Context(), target)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	page, err := store.Search(t.Context(), db.SearchFilter{Query: "wholecharterm", Limit: 5})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, window, page.Results[0].Snippet)
 }

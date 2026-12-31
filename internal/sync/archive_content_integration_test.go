@@ -11,17 +11,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestUsageOnlyStoragePreservesUsageWithoutTranscriptContent(t *testing.T) {
+	t.Parallel()
 	codexRoot := t.TempDir()
 	sessionID := "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	path := filepath.Join(
@@ -132,7 +138,7 @@ func TestUsageOnlyStoragePreservesUsageWithoutTranscriptContent(t *testing.T) {
 	require.Zero(t, resyncStats.Failed)
 
 	for _, agent := range []string{"claude", "codex"} {
-		filter := db.UsageFilter{
+		filter := usagedb.UsageFilter{
 			From: "2026-08-31", To: "2026-08-31",
 			Agent: agent, Timezone: "UTC", Breakdowns: true,
 		}
@@ -205,12 +211,11 @@ func TestUsageOnlyStoragePreservesUsageWithoutTranscriptContent(t *testing.T) {
 		t.Context(), claudeSessionID,
 	)
 	require.NoError(t, err)
-	require.Less(t, len(usageClaudeMessages), len(fullClaudeMessages),
-		"usage-only storage must omit rows unrelated to accounting")
 	for _, message := range usageClaudeMessages {
 		assert.True(t, (message.TokenUsage != nil && message.Model != "" &&
 			message.Model != "<synthetic>") ||
-			(message.Role == "assistant" && message.Model != "<synthetic>"),
+			(message.Role == "assistant" && message.Model != "<synthetic>") ||
+			(message.Role == "user" && message.SourceType == "usage_reply_boundary" && message.Timestamp != ""),
 			"stored message %d is unrelated to usage accounting", message.Ordinal,
 		)
 		assert.Empty(t, message.Content)
@@ -221,6 +226,7 @@ func TestUsageOnlyStoragePreservesUsageWithoutTranscriptContent(t *testing.T) {
 }
 
 func TestUsageOnlyStorageClaudeContextFirstWorker(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		for _, tc := range []struct {
 			name, origin, relationship string
@@ -229,6 +235,7 @@ func TestUsageOnlyStorageClaudeContextFirstWorker(t *testing.T) {
 			{"human", "human", ""},
 		} {
 			t.Run(string(policy)+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				path := filepath.Join(root, "project", "context-first.jsonl")
 				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -289,7 +296,9 @@ func TestUsageOnlyStorageClaudeContextFirstWorker(t *testing.T) {
 							require.Len(t, assistants[0].ToolCalls, 1)
 							assert.Equal(t, "call-1", assistants[0].ToolCalls[0].ToolUseID)
 						} else {
-							assert.Len(t, messages, 1)
+							require.Len(t, messages, 2)
+							assert.Equal(t, "user", messages[1].Role)
+							assert.Empty(t, messages[1].Content)
 						}
 					}
 					if policy == config.ArchiveContentUsage {
@@ -302,6 +311,7 @@ func TestUsageOnlyStorageClaudeContextFirstWorker(t *testing.T) {
 }
 
 func TestUsageOnlyStorageClaudeUserAppendStaysIncremental(t *testing.T) {
+	t.Parallel()
 	claudeRoot := t.TempDir()
 	sessionID := "usage-only-incremental-claude"
 	path := filepath.Join(claudeRoot, "project", sessionID+".jsonl")
@@ -350,7 +360,38 @@ func TestUsageOnlyStorageClaudeUserAppendStaysIncremental(t *testing.T) {
 	assert.Nil(t, stored.FirstMessage)
 }
 
+func TestUsageOnlyStorageCodexFirstUserAppendStaysIncremental(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	path := filepath.Join(root, "rollout-"+id+".jsonl")
+	initial := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(id, "/workspace/project", "codex_cli_rs", "2026-08-31T10:00:00Z"),
+		testjsonl.CodexMsgJSON("assistant", "Ready.", "2026-08-31T10:00:01Z"),
+	)
+	require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		Machine:   "local", ArchiveContent: config.ArchiveContentUsage,
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "repair the build", "2026-08-31T10:00:02Z")))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	engine.SyncPathsContext(t.Context(), []string{path})
+	stored, err := database.GetSessionFull(t.Context(), "codex:"+id)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.True(t, stored.LastWriteIncremental)
+	assert.Nil(t, stored.FirstMessage)
+}
+
 func TestUsageOnlyStorageClaudeAITitleAppendStaysIncremental(t *testing.T) {
+	t.Parallel()
 	claudeRoot := t.TempDir()
 	sessionID := "usage-only-ai-title"
 	path := filepath.Join(claudeRoot, "project", sessionID+".jsonl")
@@ -397,7 +438,7 @@ func TestUsageOnlyStorageClaudeAITitleAppendStaysIncremental(t *testing.T) {
 	assert.Nil(t, stored.FirstMessage)
 	assert.True(t, stored.HasTotalOutputTokens)
 	assert.Equal(t, 10, stored.TotalOutputTokens)
-	messages := fetchMessages(t, database, sessionID)
+	messages := syncenv.FetchMessages(t, database, sessionID)
 	require.NotEmpty(t, messages)
 	for _, message := range messages {
 		assert.Empty(t, message.Content)
@@ -409,8 +450,9 @@ func TestUsageOnlyStorageClaudeAITitleAppendStaysIncremental(t *testing.T) {
 }
 
 func TestUsageOnlyStorageSettlesLegacySignalBackfillOnce(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy-usage.db")
-	seedDatabase, err := db.Open(t.Context(), path)
+	seedDatabase, err := archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err)
 	startedAt := "2026-08-31T10:00:00Z"
 	require.NoError(t, seedDatabase.UpsertSession(t.Context(), db.Session{
@@ -436,7 +478,7 @@ func TestUsageOnlyStorageSettlesLegacySignalBackfillOnce(t *testing.T) {
 	))
 	require.NoError(t, seedDatabase.Close())
 
-	database, err := db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage)
+	database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -474,11 +516,12 @@ func TestUsageOnlyStorageSettlesLegacySignalBackfillOnce(t *testing.T) {
 func TestUsageOnlyStoragePreservesNestedToolLinkedSubagentUsage(
 	t *testing.T,
 ) {
+	t.Parallel()
 	fullDB := dbtest.OpenTestDB(t)
 	usageDB := dbtest.OpenTestDB(t)
 	usageDB.SetArchiveContent(config.ArchiveContentUsage)
 
-	for _, database := range []*db.DB{fullDB, usageDB} {
+	for _, database := range []*archivedb.DB{fullDB, usageDB} {
 		seedUsageOnlySubagentUsage(t, database)
 		require.NoError(t, database.LinkSubagentSessions())
 	}
@@ -519,7 +562,7 @@ func TestUsageOnlyStoragePreservesNestedToolLinkedSubagentUsage(
 	}
 }
 
-func seedUsageOnlySubagentUsage(t *testing.T, database *db.DB) {
+func seedUsageOnlySubagentUsage(t *testing.T, database *archivedb.DB) {
 	t.Helper()
 
 	require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
@@ -626,9 +669,57 @@ func joinedContent(messages []db.Message) string {
 	return text.String()
 }
 
+func TestToolPayloadRetentionResync(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	source := writeTranscriptsFixture(t, root, "live")
+	writeTranscriptsFixture(t, root, "copied")
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	original, err := os.ReadFile(source)
+	require.NoError(t, err)
+	require.NoError(t, database.SoftDeleteSession(ctx, "copied"))
+	// Trash bypasses parsing. Leave its payload intact for the rebuild to expire.
+	before, err := database.GetAllMessages(ctx, "copied")
+	require.NoError(t, err)
+	require.Contains(t, joinedContent(before), "make test")
+	calls := toolCallsOf(before)
+	require.Len(t, calls, 1)
+	require.Contains(t, calls[0].InputJSON, "make test")
+	require.Equal(t, "make: command not found", calls[0].ResultContent)
+	database.ToolPayloadRetentionDays = 30
+	stats := engine.ResyncAll(ctx, nil)
+	require.True(t, stats.ArchiveRebuilt, "warnings: %v", stats.Warnings)
+	check := func(id string) {
+		t.Helper()
+		messages, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		assert.Contains(t, joinedContent(messages), "the build tool is missing")
+		assert.Equal(t, joinedContent(before), joinedContent(messages))
+		calls := toolCallsOf(messages)
+		require.Len(t, calls, 1)
+		assert.Empty(t, calls[0].InputJSON)
+		assert.Empty(t, calls[0].ResultContent)
+		assert.Equal(t, len("make: command not found"), calls[0].ResultContentLength)
+	}
+	check("live")
+	_, err = database.RestoreSession(ctx, "copied")
+	require.NoError(t, err)
+	check("copied")
+	after, err := os.ReadFile(source)
+	require.NoError(t, err)
+	assert.Equal(t, original, after)
+}
+
 func TestTranscriptsArchiveContentSyncKeepsTranscriptWithoutToolPayloads(
 	t *testing.T,
 ) {
+	t.Parallel()
 	claudeRoot := t.TempDir()
 	const sessionID = "transcripts-claude-session"
 	writeTranscriptsFixture(t, claudeRoot, sessionID)
@@ -682,10 +773,12 @@ func TestTranscriptsArchiveContentSyncKeepsTranscriptWithoutToolPayloads(
 // is gone, so the rebuild restores it through the orphan copy path rather than
 // the parser, and that path must apply the same projection.
 func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []config.ArchiveContent{
 		config.ArchiveContentTranscripts, config.ArchiveContentUsage,
 	} {
 		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
 			claudeRoot := t.TempDir()
 			sessionID := "archived-" + string(policy)
 			sourcePath := writeTranscriptsFixture(t, claudeRoot, sessionID)
@@ -697,7 +790,7 @@ func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
 			}
 
 			dbPath := filepath.Join(t.TempDir(), "sessions.db")
-			full, err := db.Open(t.Context(), dbPath)
+			full, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 			require.NoError(t, err)
 			fullEngine := sync.NewEngine(t.Context(), full, sync.EngineConfig{
 				AgentDirs: agentDirs, Machine: "local",
@@ -707,7 +800,7 @@ func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
 			require.NoError(t, full.Close())
 			require.NoError(t, os.Remove(sourcePath))
 
-			database, err := db.OpenWithArchiveContent(t.Context(), dbPath, policy)
+			database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), dbPath, policy))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -740,10 +833,14 @@ func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
 			case config.ArchiveContentUsage:
 				assert.Nil(t, stored.FirstMessage)
 				assert.Empty(t, calls)
+				require.Len(t, messages, 3)
+				assert.Equal(t, "user", messages[0].Role)
+				assert.Equal(t, "2026-08-31T10:00:00Z", messages[0].Timestamp)
+				assert.Equal(t, "assistant", messages[1].Role)
+				assert.Equal(t, "assistant", messages[2].Role)
 				billed := 0
 				for _, message := range messages {
 					assert.Empty(t, message.Content, "ordinal %d", message.Ordinal)
-					assert.Equal(t, "assistant", message.Role, "ordinal %d", message.Ordinal)
 					if len(message.TokenUsage) > 0 {
 						billed++
 					}
@@ -758,6 +855,7 @@ func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
 // recall entries, which resync copies from the old archive rather than
 // rebuilding from source files. Both carry transcript-derived text.
 func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		policy config.ArchiveContent
 		kept   bool
@@ -766,6 +864,7 @@ func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
 		{policy: config.ArchiveContentUsage, kept: false},
 	} {
 		t.Run(string(tc.policy), func(t *testing.T) {
+			t.Parallel()
 			claudeRoot := t.TempDir()
 			sessionID := "derived-" + string(tc.policy)
 			writeTranscriptsFixture(t, claudeRoot, sessionID)
@@ -774,19 +873,19 @@ func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
 			}
 
 			dbPath := filepath.Join(t.TempDir(), "sessions.db")
-			full, err := db.Open(t.Context(), dbPath)
+			full, err := archivedb.Wrap(db.Open(t.Context(), dbPath))
 			require.NoError(t, err)
 			fullEngine := sync.NewEngine(t.Context(), full, sync.EngineConfig{
 				AgentDirs: agentDirs, Machine: "local",
 			})
 			require.Equal(t, 1, fullEngine.SyncAll(t.Context(), nil).Synced)
 			fullEngine.Close()
-			_, err = full.InsertInsight(t.Context(), db.Insight{
+			_, err = full.InsertInsight(t.Context(), annotationdb.Insight{
 				Type: "daily", DateFrom: "2026-08-31", DateTo: "2026-08-31",
 				Agent: "claude", Content: "summary quoting private transcript text",
 			})
 			require.NoError(t, err)
-			_, err = full.InsertRecallEntry(t.Context(), db.RecallEntry{
+			_, err = full.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 				ID: "entry-1", Type: "fact", Scope: "project", Status: "accepted",
 				Title: "build tool", Body: "the build tool is missing",
 				Project: "project", Agent: "claude", SourceSessionID: sessionID,
@@ -794,7 +893,7 @@ func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, full.Close())
 
-			database, err := db.OpenWithArchiveContent(t.Context(), dbPath, tc.policy)
+			database, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), dbPath, tc.policy))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -804,7 +903,7 @@ func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
 			stats := engine.ResyncAll(t.Context(), nil)
 			require.False(t, stats.Aborted, "warnings: %v", stats.Warnings)
 
-			insights, err := database.ListInsights(t.Context(), db.InsightFilter{})
+			insights, err := database.ListInsights(t.Context(), annotationdb.InsightFilter{})
 			require.NoError(t, err)
 			entry, err := database.GetRecallEntry(t.Context(), "entry-1")
 			require.NoError(t, err)
@@ -891,6 +990,7 @@ func TestArchivePolicyCortexToolResultsDoNotChangeAutomation(t *testing.T) {
 }
 
 func TestFrictionBackfillProjectsRowsAfterPolicyTightens(t *testing.T) {
+	t.Parallel()
 	claudeRoot := t.TempDir()
 	const sessionID = "friction-policy-transition-session"
 	writeTranscriptsFixture(t, claudeRoot, sessionID)
@@ -917,7 +1017,7 @@ func TestFrictionBackfillProjectsRowsAfterPolicyTightens(t *testing.T) {
 		"the full-content archive retains the tool error in its finding")
 
 	database.SetArchiveContent(config.ArchiveContentTranscripts)
-	require.NoError(t, database.UpdateSessionSignals(t.Context(), sessionID, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: "older-rules"}}))
+	require.NoError(t, database.UpdateSessionSignals(t.Context(), sessionID, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v1"}}))
 	processed, err := engine.BackfillFriction(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 1, processed)

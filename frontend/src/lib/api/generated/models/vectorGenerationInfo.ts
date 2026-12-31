@@ -9,6 +9,7 @@ export interface VectorGenerationInfo {
   id: number;
   missing: number;
   model: string;
+  search_endpoint?: string;
   state: string;
   store?: string;
 }

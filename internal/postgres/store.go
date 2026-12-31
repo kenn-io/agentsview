@@ -10,12 +10,15 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
-// Compile-time check: *Store satisfies db.Store.
-var _ db.Store = (*Store)(nil)
+// Compile-time check: *Store satisfies archivedb.Store.
+var _ archivedb.Store = (*Store)(nil)
 
 // NewStore opens a PostgreSQL connection using the shared Open()
 // helper and returns a Store.
@@ -35,7 +38,70 @@ func NewStore(
 		}
 		return nil, err
 	}
-	return &Store{pg: pg, ownedDB: pg}, nil
+	cockroach, encoding, err := pgEngine(ctx, pg)
+	if err != nil {
+		pg.Close()
+		return nil, err
+	}
+	return &Store{pg: pg, ownedDB: pg, cockroach: cockroach, serverEncoding: encoding}, nil
+}
+
+// servePoolConns is the most connections a serving pool opens. Page requests
+// run in parallel, so serving needs more than the default pool of 5. The pool
+// keeps all of them idle after a burst; with fewer idle slots, database/sql
+// closes the excess connections at once and the next burst reconnects.
+const servePoolConns = 15
+
+// sizeServePool sizes a serving pool to servePoolConns, or to the role's
+// connection limit when that is lower, so a page request waits for a
+// connection instead of failing with SQLSTATE 53300. CockroachDB has no
+// role connection limits in pg_roles, so it is not queried.
+func sizeServePool(ctx context.Context, pg *sql.DB, cockroach bool) error {
+	limit := servePoolConns
+	if !cockroach {
+		var roleLimit int
+		if err := pg.QueryRowContext(ctx,
+			`SELECT rolconnlimit FROM pg_catalog.pg_roles WHERE rolname = session_user`,
+		).Scan(&roleLimit); err != nil {
+			return fmt.Errorf("reading the role connection limit: %w", err)
+		}
+		if roleLimit > 0 && roleLimit < limit {
+			limit = roleLimit
+		}
+	}
+	pg.SetMaxOpenConns(limit)
+	pg.SetMaxIdleConns(limit)
+	return nil
+}
+
+// NewHostedServeStore opens a HostedStore whose pool is sized for `pg serve`.
+// Other callers use NewHostedStore and keep the default pool.
+func NewHostedServeStore(ctx context.Context, pgURL, schema, tenant string, allowInsecure bool) (*HostedStore, error) {
+	h, err := NewHostedStore(ctx, pgURL, schema, tenant, allowInsecure)
+	if err != nil {
+		return nil, err
+	}
+	if err := sizeServePool(ctx, h.DB(), h.physical.cockroach); err != nil {
+		_ = h.Close()
+		return nil, err
+	}
+	return h, nil
+}
+
+// pgEngine reports whether pg is CockroachDB, else its server encoding.
+func pgEngine(ctx context.Context, pg hostedQuerier) (bool, string, error) {
+	version, err := sessionVersionColumnPG(ctx, pg)
+	if err != nil {
+		return false, "", err
+	}
+	if version == "crdb_internal_mvcc_timestamp" {
+		return true, "", nil
+	}
+	var encoding string
+	if err := pg.QueryRowContext(ctx, `SELECT current_setting('server_encoding')`).Scan(&encoding); err != nil {
+		return false, "", fmt.Errorf("reading server encoding: %w", err)
+	}
+	return false, encoding, nil
 }
 
 // NewHostedStore opens the read adapter with the same fixed tenant boundary as
@@ -70,7 +136,21 @@ func (s *Store) DB() *sql.DB {
 // Close closes the underlying database connection.
 func (s *Store) Close() error {
 	if pool := s.DB(); pool != nil {
-		return pool.Close()
+		s.stopServeMaintenance()
+		queue := &s.runtimeState().frustrationSaves
+		queue.mu.Lock()
+		queue.closed = true
+		if queue.cancel != nil {
+			queue.cancel()
+		}
+		queue.mu.Unlock()
+		queue.wg.Wait()
+		s.saveActivityInputs()
+		var cacheErr error
+		if s.usageCache != nil {
+			cacheErr = s.usageCache.Close()
+		}
+		return errors.Join(cacheErr, pool.Close())
 	}
 	return nil
 }
@@ -151,22 +231,25 @@ func probeInsightGenerationAvailabilityTx(
 	return true, nil
 }
 
-// GetSessionVersion returns the message count and a compact version
-// marker for SSE change detection.
-func (s *Store) GetSessionVersion(ctx context.Context,
-	id string,
-) (int, int64, bool) {
-	var count int
-	var updatedAt time.Time
-	err := s.pg.QueryRowContext(ctx,
-		`SELECT message_count, updated_at
-		 FROM sessions WHERE id = $1`,
-		id,
-	).Scan(&count, &updatedAt)
-	if err != nil {
+const sessionVersionColumns = `message_count, updated_at`
+
+type sessionVersionRow struct {
+	count     int
+	updatedAt time.Time
+}
+
+func (v *sessionVersionRow) fields() []any { return []any{&v.count, &v.updatedAt} }
+func (v *sessionVersionRow) version() int64 {
+	return db.SessionVersionMarker(FormatISO8601(v.updatedAt))
+}
+
+// GetSessionVersion returns the message count and a compact version marker.
+func (s *Store) GetSessionVersion(ctx context.Context, id string) (int, int64, bool) {
+	var v sessionVersionRow
+	if err := s.pg.QueryRowContext(ctx, "SELECT "+sessionVersionColumns+" FROM sessions WHERE id = $1", id).Scan(v.fields()...); err != nil {
 		return 0, 0, false
 	}
-	return count, db.SessionVersionMarker(FormatISO8601(updatedAt)), true
+	return v.count, v.version(), true
 }
 
 const maxPGInsights = 500
@@ -175,8 +258,8 @@ type pgInsightRowScanner interface {
 	Scan(...any) error
 }
 
-func scanPGInsight(rs pgInsightRowScanner) (db.Insight, error) {
-	var s db.Insight
+func scanPGInsight(rs pgInsightRowScanner) (annotationdb.Insight, error) {
+	var s annotationdb.Insight
 	var project, model, prompt sql.NullString
 	var createdAt time.Time
 	err := rs.Scan(
@@ -214,7 +297,7 @@ func mapPGWriteError(action string, err error) error {
 }
 
 func buildPGInsightFilter(
-	f db.InsightFilter, pb *paramBuilder,
+	f annotationdb.InsightFilter, pb *paramBuilder,
 ) string {
 	var preds []string
 	add := func(expr string, val any) {
@@ -241,7 +324,7 @@ func buildPGInsightFilter(
 }
 
 // InsertInsight stores a dashboard insight in PG.
-func (s *Store) InsertInsight(ctx context.Context, insight db.Insight) (int64, error) {
+func (s *Store) InsertInsight(ctx context.Context, insight annotationdb.Insight) (int64, error) {
 	var id int64
 	err := s.pg.QueryRowContext(ctx,
 		`INSERT INTO insights (
@@ -283,8 +366,8 @@ func (s *Store) DeleteInsight(ctx context.Context, id int64) error {
 
 // ListInsights returns dashboard insights in created_at order.
 func (s *Store) ListInsights(
-	ctx context.Context, f db.InsightFilter,
-) ([]db.Insight, error) {
+	ctx context.Context, f annotationdb.InsightFilter,
+) ([]annotationdb.Insight, error) {
 	pb := &paramBuilder{}
 	where := buildPGInsightFilter(f, pb)
 	rows, err := s.pg.QueryContext(ctx,
@@ -305,7 +388,7 @@ func (s *Store) ListInsights(
 	}
 	defer rows.Close()
 
-	insights := make([]db.Insight, 0)
+	insights := make([]annotationdb.Insight, 0)
 	for rows.Next() {
 		row, err := scanPGInsight(rows)
 		if err != nil {
@@ -319,7 +402,7 @@ func (s *Store) ListInsights(
 // GetInsight returns a single insight by ID.
 func (s *Store) GetInsight(
 	ctx context.Context, id int64,
-) (*db.Insight, error) {
+) (*annotationdb.Insight, error) {
 	row := s.pg.QueryRowContext(ctx,
 		`SELECT id, type, date_from, date_to,
 			project, agent, model, prompt, content,
@@ -344,7 +427,7 @@ func (s *Store) GetInsight(
 // GetCachedInsight returns the newest insight with the cache key.
 func (s *Store) GetCachedInsight(
 	ctx context.Context, cacheKey string,
-) (*db.Insight, error) {
+) (*annotationdb.Insight, error) {
 	if strings.TrimSpace(cacheKey) == "" {
 		return nil, nil
 	}
@@ -390,55 +473,42 @@ func (s *Store) RenameSession(ctx context.Context,
 
 // SoftDeleteSession moves a session to user trash.
 func (s *Store) SoftDeleteSession(ctx context.Context, id string) error {
-	_, err := s.pg.ExecContext(ctx,
-		`UPDATE sessions
-		 SET deleted_at = NOW(),
-		     deletion_cause = NULL,
-		     updated_at = NOW()
-		 WHERE id = $1 AND deleted_at IS NULL`,
-		id,
-	)
-	if err != nil {
-		return mapPGWriteError(
-			"soft deleting session "+id, err,
-		)
-	}
-	return nil
+	_, err := s.SoftDeleteSessions(ctx, []string{id})
+	return err
 }
 
-// SoftDeleteSessions moves multiple sessions to user trash.
+func pgSubagentTree(roots string) string {
+	return `s.id IN (
+		WITH RECURSIVE tree(id) AS (
+			SELECT s.id FROM sessions s WHERE ` + roots + `
+			UNION
+			SELECT child.id FROM sessions child JOIN tree ON child.parent_session_id = tree.id
+			WHERE child.relationship_type = 'subagent'
+		)
+		SELECT id FROM tree
+	)`
+}
+
+var pgTrashedSubagentTree = pgSubagentTree("s.id = $1") +
+	` AND s.deleted_at = (SELECT deleted_at FROM sessions WHERE id = $1)`
+
+// SoftDeleteSessions moves multiple sessions and their subagents to user trash.
 func (s *Store) SoftDeleteSessions(ctx context.Context, ids []string) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	total := 0
-	const batchSize = 500
-	for start := 0; start < len(ids); start += batchSize {
-		end := min(start+batchSize, len(ids))
-		pb := &paramBuilder{}
-		placeholders := make([]string, 0, end-start)
-		for _, id := range ids[start:end] {
-			placeholders = append(placeholders, pb.add(id))
-		}
-		res, err := s.pg.ExecContext(ctx,
-			`UPDATE sessions
-			 SET deleted_at = NOW(),
-			     deletion_cause = NULL,
-			     updated_at = NOW()
-			 WHERE id IN (`+strings.Join(placeholders, ",")+
-				`) AND deleted_at IS NULL`,
-			pb.args...,
-		)
-		if err != nil {
-			return total, mapPGWriteError("soft deleting sessions", err)
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return total, fmt.Errorf("counting soft deleted sessions: %w", err)
-		}
-		total += int(n)
+	res, err := s.pg.ExecContext(ctx,
+		`UPDATE sessions s SET deleted_at = date_trunc('milliseconds', NOW()),
+		 deletion_cause = NULL, updated_at = NOW()
+		 WHERE s.deleted_at IS NULL AND `+pgSubagentTree("s.id = ANY($1) AND s.deleted_at IS NULL"), ids)
+	if err != nil {
+		return 0, mapPGWriteError("soft deleting sessions", err)
 	}
-	return total, nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("counting soft deleted sessions: %w", err)
+	}
+	return int(n), nil
 }
 
 // RestoreSession restores a trashed session and invalidates source freshness
@@ -453,9 +523,17 @@ func (s *Store) restoreSession(ctx context.Context, id string) (int64, error) {
 		return 0, mapPGWriteError("begin restore transaction", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	n, err := restorePGSessionTx(ctx, tx, id)
+	ids, err := queryStrings(ctx, tx, "SELECT s.id FROM sessions s WHERE "+pgTrashedSubagentTree+" ORDER BY s.id FOR UPDATE", id)
 	if err != nil {
-		return 0, mapPGWriteError("restoring session "+id, err)
+		return 0, mapPGWriteError("locking trashed sessions", err)
+	}
+	var n int64
+	for _, member := range ids {
+		count, err := restorePGSessionTx(ctx, tx, member)
+		if err != nil {
+			return 0, mapPGWriteError("restoring session "+member, err)
+		}
+		n += count
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, mapPGWriteError("committing restore transaction", err)
@@ -467,9 +545,13 @@ func (s *Store) restoreSession(ctx context.Context, id string) (int64, error) {
 // materialized members in trash, and retain the source scope baseline so a
 // subsequent push cannot undo this PostgreSQL curation decision.
 func restorePGSessionTx(ctx context.Context, tx *sql.Tx, id string) (int64, error) {
+	// Cap the version at the stale marker instead of overwriting it. Any
+	// version below CurrentDataVersion marks the row stale for a reparse, but
+	// a session parsed before a counting change keeps its older version so
+	// usage readers still correct the totals it stored.
 	res, err := tx.ExecContext(ctx, `UPDATE sessions
 		SET deleted_at = NULL, deletion_cause = NULL,
-			data_version = CASE WHEN EXISTS (SELECT 1 FROM image_text WHERE session_id = $1) THEN GREATEST($2::int, $3::int) ELSE $2::int END, updated_at = NOW()
+			data_version = CASE WHEN EXISTS (SELECT 1 FROM image_text WHERE session_id = $1) THEN GREATEST(LEAST(data_version, $2::int), $3::int) ELSE LEAST(data_version, $2::int) END, updated_at = NOW()
 		WHERE id = $1 AND deleted_at IS NOT NULL`,
 		id, max(db.CurrentDataVersion()-1, 0), db.ImageTextDataVersion)
 	if err != nil {
@@ -515,7 +597,7 @@ func (s *Store) deleteSessionIfTrashed(ctx context.Context, id string) (int64, e
 
 	sessionIDs, excludedIDs, scopedIDs, err := readPGTrashedSessionExclusions(
 		ctx, tx,
-		"s.id = $1 AND s.deleted_at IS NOT NULL",
+		pgTrashedSubagentTree,
 		id,
 	)
 	if err != nil {
@@ -562,7 +644,7 @@ func (s *Store) ListTrashedSessions(
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT "+pgSessionCols+
 			" FROM sessions WHERE deleted_at IS NOT NULL"+
-			" ORDER BY deleted_at DESC LIMIT 500",
+			" ORDER BY deleted_at DESC, "+listingdb.TrashedWithParentSQL,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying trashed sessions: %w", err)
@@ -738,9 +820,13 @@ func deletePGTrashedSessionRows(
 		return 0, err
 	}
 	if hasCommitLinks {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links
+			WHERE session_id = ANY($1) AND call_index <> -1`, ids); err != nil {
+			return 0, err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE commit_links
 			SET retained=TRUE,turn_ordinal=NULL,turn_text=''
-			WHERE session_id = ANY($1)`, ids); err != nil {
+			WHERE session_id = ANY($1) AND call_index = -1`, ids); err != nil {
 			return 0, err
 		}
 	}

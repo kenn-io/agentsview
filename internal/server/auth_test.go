@@ -12,6 +12,7 @@ import (
 )
 
 func TestRemoteSyncAuthRequiredWhenGlobalAuthDisabled(t *testing.T) {
+	t.Parallel()
 	srv := New(config.Config{
 		Host:         "127.0.0.1",
 		Port:         8080,
@@ -37,6 +38,7 @@ func TestRemoteSyncAuthRequiredWhenGlobalAuthDisabled(t *testing.T) {
 }
 
 func TestRemoteSyncAuthRejectsMissingTokenWhenGlobalAuthDisabled(t *testing.T) {
+	t.Parallel()
 	srv := New(config.Config{
 		Host:         "127.0.0.1",
 		Port:         8080,

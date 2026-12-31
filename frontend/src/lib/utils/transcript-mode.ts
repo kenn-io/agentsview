@@ -1,7 +1,7 @@
 import type { DisplayItem, MessageItem } from "./display-items.js";
 import type { DbMessage as Message } from "../api/generated/index.js";
-import { HOOK_SUBTYPES } from "./messages.js";
-import { parseContent } from "./content-parser.js";
+import { HOOK_SUBTYPES, systemBoundarySubtype } from "./messages.js";
+import { parseMessageContent } from "./content-parser.js";
 
 // System rows that arrive while the assistant is still working on the
 // current prompt. The Claude parser keeps them on role "user" so analytics
@@ -10,7 +10,8 @@ import { parseContent } from "./content-parser.js";
 // is injected by tooling. Treating them as turn boundaries split one
 // exchange into many and promoted every "still waiting" status line before
 // them to a final answer.
-const MID_TURN_SYSTEM_SUBTYPES = new Set(["task_notification", "stop_hook", ...HOOK_SUBTYPES]);
+const REPORT_SUBTYPES = ["task_notification", "task_report", "hook_reply"];
+const MID_TURN_SYSTEM_SUBTYPES = new Set([...REPORT_SUBTYPES, "stop_hook", ...HOOK_SUBTYPES]);
 
 function isMidTurnSystemMessage(m: Message): boolean {
   return (
@@ -22,7 +23,7 @@ function isMidTurnSystemMessage(m: Message): boolean {
 // outside its thinking blocks.
 function isThinkingOnly(m: Message): boolean {
   if (!m.has_thinking || m.has_tool_use) return false;
-  return parseContent(m.content, m.has_tool_use, m.id, m.content_length).every(
+  return parseMessageContent(m).every(
     (segment) => segment.type === "thinking" || segment.content.trim() === "",
   );
 }
@@ -65,10 +66,10 @@ export function filterDisplayItemsByTranscriptMode(
       continue;
     }
 
-    // Mid-turn system rows are neither prompts nor answers. Focused mode
-    // drops them with the rest of the intermediate work; normal mode still
-    // renders them as boundary cards.
-    if (isMidTurnSystemMessage(item.message)) {
+    // Mid-turn system rows and attached output are neither prompts nor
+    // answers. Focused mode drops them with the rest of the intermediate
+    // work; normal mode still renders them.
+    if (item.message.role === "tool" || isMidTurnSystemMessage(item.message)) {
       continue;
     }
 
@@ -90,7 +91,7 @@ export function filterDisplayItemsByTranscriptMode(
       continue;
     }
 
-    if (item.message.role === "user") {
+    if (item.message.role === "user" || systemBoundarySubtype(item.message)) {
       if (pendingAssistant && !toolAfterPendingAssistant) {
         filtered.push(pendingAssistant);
       }

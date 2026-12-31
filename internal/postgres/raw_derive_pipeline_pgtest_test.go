@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawderive"
@@ -22,6 +23,7 @@ import (
 )
 
 func TestRawCapturedSourcesReachHostedWorker(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentZCode, parser.AgentCodex} {
 		t.Run(string(agent), func(t *testing.T) {
 			f := newHostedFixture(t, "tenant-capture")
@@ -47,7 +49,7 @@ func TestRawCapturedSourcesReachHostedWorker(t *testing.T) {
 			oracle, engine := rawtest.Oracle(t, agent, root, "", "")
 			require.Equal(t, len(ids), rawtest.SyncOracle(t, engine))
 
-			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
 			require.NoError(t, err)
@@ -70,7 +72,7 @@ func TestRawCapturedSourcesReachHostedWorker(t *testing.T) {
 			service, err := rawsync.NewService(objects, metadata, limits, "parser-data-17")
 			require.NoError(t, err)
 
-			dispatch, err := rawderive.NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+			dispatch, err := rawderive.NewProviderParser(providers.Factories(), "hosted-worker")
 			require.NoError(t, err)
 			materializationDir := t.TempDir()
 			sink, err := NewRawProjectionStore(t.Context(), pg, RawProjectionOptions{Tenant: f.tenant})
@@ -133,6 +135,8 @@ func TestRawCapturedSourcesReachHostedWorker(t *testing.T) {
 				require.NoError(t, err)
 				for i := range want {
 					want[i].SessionID = resolved.SessionID
+					// Hosted raw projection persists the shared finding fields, not the grouping key.
+					want[i].ErrorGroupKey = nil
 				}
 				got := pgFrictionFindings(t, &Sync{pg: pg}, resolved.SessionID)
 				assert.Equal(t, want, got, "friction findings for %s", id)
@@ -151,6 +155,7 @@ func TestRawCapturedSourcesReachHostedWorker(t *testing.T) {
 
 // Source-app deletion must not hide sessions already captured in the hosted archive.
 func TestRawProjectionCrushRetainsSessionsDeletedFromSource(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	root := t.TempDir()
 	sourceDB, err := sql.Open("sqlite3", filepath.Join(root, parser.CrushDBName))
@@ -178,7 +183,7 @@ func TestRawProjectionCrushRetainsSessionsDeletedFromSource(t *testing.T) {
             ('message-2','session-2','user','[{"type":"text","data":{"text":"second"}}]',1789093626,1789093626);
     `)
 	require.NoError(t, err)
-	provider, ok := parser.NewProvider(parser.AgentCrush, parser.ProviderConfig{Roots: []string{root}, Machine: "capture-device"})
+	provider, ok := providers.New(parser.AgentCrush, parser.ProviderConfig{Roots: []string{root}, Machine: "capture-device"})
 	require.True(t, ok)
 	discovery, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
@@ -191,7 +196,7 @@ func TestRawProjectionCrushRetainsSessionsDeletedFromSource(t *testing.T) {
 	require.NoError(t, checkpoint.SetDevice(t.Context(), identity.DeviceID))
 	_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO raw_devices(device_id,display_name,credential_sha256,created_at) VALUES($1,'synthetic device',$2,clock_timestamp())`, identity.DeviceID, make([]byte, 32))
 	require.NoError(t, err)
-	dispatch, err := rawderive.NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := rawderive.NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	store, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)

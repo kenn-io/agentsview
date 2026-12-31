@@ -19,6 +19,7 @@ type emptyTrashHandlerResponse struct {
 }
 
 func TestSessionManagementRenameHandler(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "alpha", 2)
 
@@ -39,6 +40,7 @@ func TestSessionManagementRenameHandler(t *testing.T) {
 }
 
 func TestSessionManagementTrashRestoreAndPermanentDeleteHandlers(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "alpha", 2)
 
@@ -74,6 +76,7 @@ func TestSessionManagementTrashRestoreAndPermanentDeleteHandlers(t *testing.T) {
 }
 
 func TestSessionManagementEmptyTrashHandler(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "alpha", 2)
 	te.seedSession(t, "s2", "beta", 2)

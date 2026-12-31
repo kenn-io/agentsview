@@ -4,4 +4,8 @@
 
 export type GetApiV1EmbeddingsGenerationsParams = {
   store?: string;
+  /**
+   * Skip resolving the search endpoint
+   */
+  omit_search_endpoint?: boolean;
 };

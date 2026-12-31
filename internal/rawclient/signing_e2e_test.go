@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -62,7 +61,7 @@ func TestSignedRawSyncTLSRewritingPrefix(t *testing.T) {
 	writePolicy := func() {
 		data, err := json.Marshal(policy)
 		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(policyPath, data, 0o600))
+		testutil.WritePrivateFile(t, policyPath, string(data))
 	}
 	writePolicy()
 	machine, closeState, err := app.RestrictedHandler(t.Context(), policyPath)

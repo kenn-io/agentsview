@@ -9,14 +9,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 )
 
 // projectRulesByPrefix indexes rules by path prefix for pairwise comparison
 // between the local (SQLite) and mirror (PG) sides of a differential test;
 // both fixtures below use a distinct path prefix per rule, so this is
 // unambiguous.
-func projectRulesByPrefix(rules []db.ProjectRule) map[string]db.ProjectRule {
-	out := map[string]db.ProjectRule{}
+func projectRulesByPrefix(rules []projectdb.ProjectRule) map[string]projectdb.ProjectRule {
+	out := map[string]projectdb.ProjectRule{}
 	for _, r := range rules {
 		out[r.PathPrefix] = r
 	}
@@ -32,7 +33,8 @@ func projectRulesByPrefix(rules []db.ProjectRule) map[string]db.ProjectRule {
 // count, and a rule for a different machine is excluded from the rules
 // list but its machine still appears in the typeahead list.
 func TestPGProjectRulesMatchesSQLite(t *testing.T) {
-	const schema = "agentsview_project_rules_test"
+	t.Parallel()
+	const schema = pgPushTestSchema
 	sync, localDB, pg, ctx := newSessionProvenancePushSync(t, schema)
 
 	seedInventorySession(t, localDB, "alpha-1", "alpha", func(s *db.Session) {

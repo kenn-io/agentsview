@@ -1,18 +1,12 @@
 <script lang="ts">
   import { Area, Chart, Layer, Line, Rect, Text } from "layerchart";
-  import {
-    Button,
-    SegmentedControl,
-    type SegmentedControlOption,
-  } from "@kenn-io/kit-ui";
+  import { Button, SegmentedControl, type SegmentedControlOption } from "@kenn-io/kit-ui";
   import { seriesSwatchBackground, type SeriesStyle } from "@kenn-io/kit-ui/utils/palette";
   import { scaleLinear } from "d3-scale";
   import { curveLinear, curveMonotoneX } from "d3-shape";
-  import {
-    usage,
-    type GroupBy,
-    type TimeSeriesView,
-  } from "../../stores/usage.svelte.js";
+  import { usage } from "../../stores/usage.svelte.js";
+  import type { GroupBy, TimeSeriesView } from "../../stores/usagePreferences.js";
+  import { branchLabel, branchFilterToken } from "../../branchFilters.js";
   import { formatDateTime, m } from "../../i18n/index.js";
   import { formatMoney, moneyFromMicrodollars } from "../../money.js";
   import { sumSelectedTokens } from "../../stores/usageTokenTypes.js";
@@ -20,10 +14,7 @@
   import { formatCount } from "../../utils/format.js";
   import { seriesPaint } from "../../utils/seriesPaint.js";
   import SeriesPatternDefs from "../shared/SeriesPatternDefs.svelte";
-  import type {
-    DbDailyUsageEntry,
-    UsageSummaryResponse,
-  } from "../../api/generated/index";
+  import type { DbDailyUsageEntry, UsageSummaryResponse } from "../../api/generated/index";
 
   interface Props {
     styleMap: ReadonlyMap<string, SeriesStyle>;
@@ -38,7 +29,7 @@
   const PLOT_H = 160;
   const X_LABEL_H = 18;
   const MIN_Y_LABEL_W = 32;
-  const Y_LABEL_CHAR_W = 6;
+  const Y_LABEL_CHAR_W = 7;
   const Y_LABEL_GAP = 6;
   const RIGHT_PAD = 16;
   const TICK_TARGET = 4;
@@ -47,6 +38,11 @@
   const DAY_MS = 86_400_000;
   const MAX_SERIES = 10;
   const MIN_SERIES_SHARE = 0.005;
+  // A day with usage stays visible beside a day hundreds of times larger.
+  const MIN_BAR_H = 2;
+  // A seam covers part of its segment, so shorter segments go without one.
+  const MIN_SEAMED_H = 3;
+  const SEAM_H = 1;
 
   interface Point {
     date: string;
@@ -61,9 +57,7 @@
   const groupBy = $derived(usage.toggles.timeSeries.groupBy);
   const isTokenMode = $derived(usage.mode === "token");
   const chartTitle = $derived(
-    isTokenMode
-      ? m.usage_tokens_over_time_title()
-      : m.usage_cost_over_time_title(),
+    isTokenMode ? m.usage_tokens_over_time_title() : m.usage_cost_over_time_title(),
   );
 
   function breakdownTokens(b: {
@@ -75,33 +69,76 @@
     return sumSelectedTokens(b, usage.selectedTokenTypes);
   }
 
+  const noBranchLabel = $derived(m.shared_no_branch());
+
+  // key is the stable series identity (opaque project key or branch
+  // token); label is the human-readable name shown in the legend.
+  function breakdownItems(
+    day: DbDailyUsageEntry,
+    groupBy: GroupBy,
+  ): Array<{ key: string; label: string; value: number }> {
+    switch (groupBy) {
+      case "project":
+        return (day.projectBreakdowns ?? []).map((b) => ({
+          key: b.project_key,
+          label: b.project,
+          value: isTokenMode ? breakdownTokens(b) : b.cost.microdollars,
+        }));
+      case "model":
+        return (day.modelBreakdowns ?? []).map((b) => ({
+          key: b.modelName,
+          label: b.modelName,
+          value: isTokenMode ? breakdownTokens(b) : b.cost.microdollars,
+        }));
+      case "agent":
+        return (day.agentBreakdowns ?? []).map((b) => ({
+          key: b.agent,
+          label: b.agent,
+          value: isTokenMode ? breakdownTokens(b) : b.cost.microdollars,
+        }));
+      case "branch":
+        return (day.branchBreakdowns ?? []).map((b) => {
+          const token = branchFilterToken(b.project_key, b.branch);
+          return {
+            key: token,
+            label: branchLabel(
+              b.project || m.insights_page_unassigned_project(),
+              b.branch,
+              noBranchLabel,
+            ),
+            value: isTokenMode ? breakdownTokens(b) : b.cost.microdollars,
+          };
+        });
+    }
+  }
+
   function isSeriesVisible(key: string): boolean {
     if (groupBy === "project") return !usage.isProjectKeyExcluded(key);
     if (groupBy === "agent") return !usage.isAgentExcluded(key);
-    return !usage.isModelExcluded(key);
+    if (groupBy === "model") return !usage.isModelExcluded(key);
+    return true;
   }
 
-  function fillMissingDailyEntries(
-    summary: UsageSummaryResponse,
-  ): DbDailyUsageEntry[] {
-    const entriesByDate = new Map(
-      summary.daily.map((entry) => [entry.date, entry]),
-    );
+  function fillMissingDailyEntries(summary: UsageSummaryResponse): DbDailyUsageEntry[] {
+    const entriesByDate = new Map(summary.daily.map((entry) => [entry.date, entry]));
     const daily: DbDailyUsageEntry[] = [];
     for (let date = summary.from; date <= summary.to;) {
-      daily.push(entriesByDate.get(date) ?? {
-        date,
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheCreationTokens: 0,
-        cacheReadTokens: 0,
-        totalCost: { microdollars: 0 },
-        modelsUsed: [],
-        projectBreakdowns: [],
-        modelBreakdowns: [],
-        agentBreakdowns: [],
-        machineBreakdowns: [],
-      });
+      daily.push(
+        entriesByDate.get(date) ?? {
+          date,
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheCreationTokens: 0,
+          cacheReadTokens: 0,
+          totalCost: { microdollars: 0 },
+          modelsUsed: [],
+          projectBreakdowns: [],
+          modelBreakdowns: [],
+          agentBreakdowns: [],
+          machineBreakdowns: [],
+          branchBreakdowns: [],
+        },
+      );
       const nextDate = addDays(date, 1);
       if (!nextDate) break;
       date = nextDate;
@@ -127,49 +164,31 @@
     const labels: Record<string, string> = Object.create(null);
     let hasBreakdownData = false;
     for (const day of daily) {
-      if (groupBy === "project" && day.projectBreakdowns) {
-        hasBreakdownData ||= day.projectBreakdowns.length > 0;
-        for (const b of day.projectBreakdowns) {
-          if (!isSeriesVisible(b.project_key)) continue;
-          labels[b.project_key] = b.project;
-          const value = isTokenMode
-            ? breakdownTokens(b)
-            : b.cost.microdollars;
-          totals.set(
-            b.project_key,
-            (totals.get(b.project_key) ?? 0) + value,
-          );
-        }
-      } else if (groupBy === "model" && day.modelBreakdowns) {
-        hasBreakdownData ||= day.modelBreakdowns.length > 0;
-        for (const b of day.modelBreakdowns) {
-          if (!isSeriesVisible(b.modelName)) continue;
-          const value = isTokenMode
-            ? breakdownTokens(b)
-            : b.cost.microdollars;
-          totals.set(
-            b.modelName,
-            (totals.get(b.modelName) ?? 0) + value,
-          );
-          labels[b.modelName] = b.modelName;
-        }
-      } else if (groupBy === "agent" && day.agentBreakdowns) {
-        hasBreakdownData ||= day.agentBreakdowns.length > 0;
-        for (const b of day.agentBreakdowns) {
-          if (!isSeriesVisible(b.agent)) continue;
-          const value = isTokenMode
-            ? breakdownTokens(b)
-            : b.cost.microdollars;
-          totals.set(
-            b.agent,
-            (totals.get(b.agent) ?? 0) + value,
-          );
-          labels[b.agent] = b.agent;
-        }
+      const items = breakdownItems(day, groupBy);
+      hasBreakdownData ||= items.length > 0;
+      for (const { key, label, value } of items) {
+        if (!isSeriesVisible(key)) continue;
+        labels[key] = label;
+        totals.set(key, (totals.get(key) ?? 0) + value);
       }
     }
 
-    // If only one key or few keys, no need for "Other".
+    if (groupBy === "branch") {
+      // Branch breakdowns contain only session-attributable usage. Keep the
+      // chart honest by making the remainder explicit instead of silently
+      // plotting partial totals as if they were complete.
+      let unattributedTotal = 0;
+      for (const day of daily) {
+        const attributed = breakdownItems(day, groupBy).reduce((sum, item) => sum + item.value, 0);
+        const total = isTokenMode ? breakdownTokens(day) : day.totalCost.microdollars;
+        unattributedTotal += Math.max(0, total - attributed);
+      }
+      if (unattributedTotal > 0) {
+        totals.set("__unattributed__", unattributedTotal);
+        labels["__unattributed__"] = m.usage_unattributed();
+      }
+    }
+
     if (totals.size === 0) {
       if (hasBreakdownData) {
         return { points: [], keys: [], maxY: 0, labels };
@@ -178,21 +197,18 @@
         date: d.date,
         time: dateTime(d.date),
         values: {
-          total: isTokenMode
-            ? breakdownTokens(d)
-            : d.totalCost.microdollars,
+          total: isTokenMode ? breakdownTokens(d) : d.totalCost.microdollars,
         },
       }));
       let maxY = 0;
       for (const pt of points) {
         if (pt.values.total > maxY) maxY = pt.values.total;
       }
-      return { points, keys: ["total"], maxY: maxY || 1, labels };
+      return { points, keys: ["total"], maxY, labels };
     }
 
     // Keep visible shares up to the series limit, then group the remainder.
-    const ranked = [...totals.entries()]
-      .sort((a, b) => b[1] - a[1]);
+    const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1]);
     // Shares use the visible total in this summary.
     const windowTotal = ranked.reduce((sum, [, value]) => sum + value, 0);
     const retained = ranked
@@ -204,37 +220,22 @@
     const points: Point[] = [];
     for (const day of daily) {
       const values: Record<string, number> = Object.create(null);
-      let items: Array<{ key: string; value: number }> = [];
-
-      if (groupBy === "project" && day.projectBreakdowns) {
-        items = day.projectBreakdowns
-          .filter((b) => isSeriesVisible(b.project_key))
-          .map((b) => ({
-            key: b.project_key,
-            value: isTokenMode ? breakdownTokens(b) : b.cost.microdollars,
-          }));
-      } else if (groupBy === "model" && day.modelBreakdowns) {
-        items = day.modelBreakdowns
-          .filter((b) => isSeriesVisible(b.modelName))
-          .map((b) => ({
-            key: b.modelName,
-            value: isTokenMode ? breakdownTokens(b) : b.cost.microdollars,
-          }));
-      } else if (groupBy === "agent" && day.agentBreakdowns) {
-        items = day.agentBreakdowns
-          .filter((b) => isSeriesVisible(b.agent))
-          .map((b) => ({
-            key: b.agent,
-            value: isTokenMode ? breakdownTokens(b) : b.cost.microdollars,
-          }));
-      }
+      const items = breakdownItems(day, groupBy).filter(({ key }) => isSeriesVisible(key));
 
       for (const { key, value } of items) {
         if (topKeys.has(key)) {
           values[key] = (values[key] ?? 0) + value;
         } else {
-          values["__other__"] =
-            (values["__other__"] ?? 0) + value;
+          values["__other__"] = (values["__other__"] ?? 0) + value;
+        }
+      }
+      if (groupBy === "branch") {
+        const attributed = breakdownItems(day, groupBy).reduce((sum, item) => sum + item.value, 0);
+        const total = isTokenMode ? breakdownTokens(day) : day.totalCost.microdollars;
+        const remainder = Math.max(0, total - attributed);
+        if (remainder > 0) {
+          const key = topKeys.has("__unattributed__") ? "__unattributed__" : "__other__";
+          values[key] = (values[key] ?? 0) + remainder;
         }
       }
       points.push({ date: day.date, time: dateTime(day.date), values });
@@ -254,7 +255,7 @@
       if (stack > maxY) maxY = stack;
     }
 
-    return { points, keys, maxY: maxY || 1, labels };
+    return { points, keys, maxY, labels };
   }
 
   const seriesData = $derived(buildSeries(usage.timeSeriesSummary));
@@ -264,8 +265,12 @@
   );
   // Series qualifying within the selected summary follow the reference names, then Other once.
   const legendKeys = $derived.by(() => {
-    const named = [...new Set([...legendData.keys, ...seriesData.keys])].filter((key) => key !== "__other__");
-    return legendData.keys.includes("__other__") || seriesData.keys.includes("__other__") ? [...named, "__other__"] : named;
+    const named = [...new Set([...legendData.keys, ...seriesData.keys])].filter(
+      (key) => key !== "__other__",
+    );
+    return legendData.keys.includes("__other__") || seriesData.keys.includes("__other__")
+      ? [...named, "__other__"]
+      : named;
   });
 
   const view = $derived(usage.toggles.timeSeries.view);
@@ -278,20 +283,17 @@
     { value: "project", label: m.analytics_col_project() },
     { value: "model", label: m.usage_model() },
     { value: "agent", label: m.analytics_col_agent() },
+    { value: "branch", label: m.usage_branch() },
   ]);
   // A single day has no neighbor to draw an area toward.
-  const drawBars = $derived(
-    view === "bars" || seriesData.points.length === 1,
-  );
+  const drawBars = $derived(view === "bars" || seriesData.points.length === 1);
 
   // niceScale picks a step from the 1/2/5 × 10ⁿ set so the
   // chosen max is an integer multiple of the step and every
   // tick lands on a round value.
-  function niceScale(
-    maxY: number,
-  ): { step: number; max: number } {
+  function niceScale(maxY: number): { step: number; max: number } {
     if (!Number.isFinite(maxY) || maxY <= 0) {
-      return { step: 0.25, max: 1 };
+      return isTokenMode ? { step: 1, max: 1 } : { step: 10_000, max: 10_000 };
     }
     const rough = maxY / TICK_TARGET;
     const exp = Math.floor(Math.log10(rough));
@@ -321,10 +323,7 @@
     for (const value of yTickValues) {
       maxLength = Math.max(maxLength, [...fmtYLabel(value)].length);
     }
-    return Math.max(
-      MIN_Y_LABEL_W,
-      maxLength * Y_LABEL_CHAR_W + Y_LABEL_GAP,
-    );
+    return Math.max(MIN_Y_LABEL_W, maxLength * Y_LABEL_CHAR_W + Y_LABEL_GAP);
   });
 
   let containerEl: HTMLDivElement | undefined = $state();
@@ -340,18 +339,13 @@
     return () => ro.disconnect();
   });
 
-  const plotWidth = $derived(
-    Math.max(containerWidth - yLabelWidth - RIGHT_PAD, 100),
-  );
+  const plotWidth = $derived(Math.max(containerWidth - yLabelWidth - RIGHT_PAD, 100));
   const rangeStartMs = $derived(seriesData.points[0]?.time ?? 0);
-  const rangeEndMs = $derived(
-    (seriesData.points.at(-1)?.time ?? 0) + DAY_MS,
-  );
+  const rangeEndMs = $derived((seriesData.points.at(-1)?.time ?? 0) + DAY_MS);
 
   // Each day owns the cell [day start, next day start) on the x axis.
   function xForMs(ms: number): number {
-    return yLabelWidth +
-      ((ms - rangeStartMs) / (rangeEndMs - rangeStartMs)) * plotWidth;
+    return yLabelWidth + ((ms - rangeStartMs) / (rangeEndMs - rangeStartMs)) * plotWidth;
   }
 
   function yForValue(value: number): number {
@@ -370,7 +364,9 @@
   const OTHER_STYLE: SeriesStyle = { ...MUTED_STYLE, color: "var(--usage-series-other)" };
 
   function seriesStyle(key: string): SeriesStyle {
-    return key === "__other__" ? OTHER_STYLE : styleMap.get(key) ?? MUTED_STYLE;
+    if (key === "__other__") return OTHER_STYLE;
+    if (key === "__unattributed__") return MUTED_STYLE;
+    return styleMap.get(key) ?? MUTED_STYLE;
   }
 
   function seriesFill(key: string): string {
@@ -384,32 +380,41 @@
   function seriesLabel(key: string): string {
     return key === "__other__"
       ? m.shared_other()
-      : seriesData.labels[key] ?? legendData.labels[key] ?? key;
+      : (seriesData.labels[key] ?? legendData.labels[key] ?? key);
   }
 
-  const cells = $derived(seriesData.points.map((point, idx) => {
-    const cellX = xForMs(point.time);
-    const cellW = plotWidth / seriesData.points.length;
-    const gap = Math.min(cellW * 0.2, 2);
-    let stacked = 0;
-    const segments = seriesData.keys.flatMap((key) => {
-      const value = point.values[key] ?? 0;
-      if (value <= 0) return [];
-      const y = yForValue(stacked + value);
-      const height = yForValue(stacked) - y;
-      stacked += value;
-      return [{ key, y, height, fill: seriesFill(key) }];
-    });
-    return {
-      idx,
-      cellX,
-      cellW,
-      x: cellX + gap / 2,
-      w: Math.max(cellW - gap, 1),
-      segments,
-      total: stacked,
-    };
-  }));
+  const cells = $derived(
+    seriesData.points.map((point, idx) => {
+      const cellX = xForMs(point.time);
+      const cellW = plotWidth / seriesData.points.length;
+      const gap = Math.min(cellW * 0.2, 2);
+      const keys = seriesData.keys.filter((key) => (point.values[key] ?? 0) > 0);
+      const total = keys.reduce((sum, key) => sum + point.values[key]!, 0);
+      const barH = Math.max(PLOT_BOTTOM - yForValue(total), MIN_BAR_H);
+      let stacked = 0;
+      const segments = keys.map((key, i) => {
+        const value = point.values[key]!;
+        const height = (value / total) * barH;
+        stacked += value;
+        return {
+          key,
+          y: PLOT_BOTTOM - (stacked / total) * barH,
+          height,
+          fill: seriesFill(key),
+          seamed: i < keys.length - 1 && height >= MIN_SEAMED_H,
+        };
+      });
+      return {
+        idx,
+        cellX,
+        cellW,
+        x: cellX + gap / 2,
+        w: Math.max(cellW - gap, 1),
+        segments,
+        total,
+      };
+    }),
+  );
 
   // Area vertices sit at day centers so they line up with the bars.
   const areaLayers = $derived.by(() => {
@@ -451,9 +456,8 @@
     type XTick = { x: number; label: string; anchor: "start" | "middle" | "end" };
     return cells.flatMap((cell): XTick[] => {
       const index = cell.idx;
-      const keep = index === 0 ||
-        index === last ||
-        (index % step === 0 && last - index >= step / 2);
+      const keep =
+        index === 0 || index === last || (index % step === 0 && last - index >= step / 2);
       if (!keep) return [];
       const label = dateLabel(pts[index]!.date);
       // Narrow edge cells anchor their label inside the plot.
@@ -468,11 +472,20 @@
   });
 
   function fmtCostYLabel(v: number): string {
+    if (scale.step < 10_000) {
+      const digits = Math.ceil(-Math.log10(scale.step / 1_000_000));
+      return formatMoney(moneyFromMicrodollars(v), { fractionDigits: digits });
+    }
     return formatMoney(moneyFromMicrodollars(v));
   }
 
   function fmtYLabel(v: number): string {
     return isTokenMode ? formatCount(v) : fmtCostYLabel(v);
+  }
+
+  // Formats a tooltip value in the current mode: a token count or money.
+  function fmtTooltipValue(v: number): string {
+    return isTokenMode ? formatCount(v) : formatMoney(moneyFromMicrodollars(v));
   }
 
   // Series with nothing on this day are left out: a column of $0.00 rows
@@ -528,8 +541,21 @@
     hideTip();
   });
 
-  const tooltipPoint = $derived(
-    tooltip ? seriesData.points[tooltip.idx] ?? null : null,
+  const tooltipPoint = $derived(tooltip ? (seriesData.points[tooltip.idx] ?? null) : null);
+
+  // Rows shown for the hovered day, computed once so the total and the
+  // list below it always come from the same data.
+  const tooltipRowsForPoint = $derived(tooltipPoint ? tooltipRows(tooltipPoint) : []);
+
+  // The day's total is the sum of the rows the tooltip lists, which are
+  // the series drawn on the chart. Series hidden by the model, project,
+  // or agent filters are not counted, so the total matches the stack
+  // height rather than the summary cards. With a single row the total
+  // would repeat it, so it is shown only for two or more rows.
+  const tooltipTotal = $derived(
+    tooltipRowsForPoint.length > 1
+      ? tooltipRowsForPoint.reduce((sum, row) => sum + row.value, 0)
+      : null,
   );
 
   const selectedRange = $derived.by(() => {
@@ -569,9 +595,7 @@
   });
 
   function inRange(idx: number): boolean {
-    return activeRange !== null &&
-      idx >= activeRange.start &&
-      idx < activeRange.end;
+    return activeRange !== null && idx >= activeRange.start && idx < activeRange.end;
   }
 
   // The summary range needs two distinct days, so one-day picks do nothing.
@@ -650,9 +674,7 @@
       keyboardAnchorIndex = next;
     }
     queueMicrotask(() => {
-      containerEl?.querySelector<SVGElement>(
-        `[data-cost-day-index="${next}"]`,
-      )?.focus();
+      containerEl?.querySelector<SVGElement>(`[data-cost-day-index="${next}"]`)?.focus();
     });
   }
 
@@ -661,10 +683,7 @@
   }
 </script>
 
-<svelte:window
-  onpointerup={finishRangeDrag}
-  onpointercancel={cancelRangeDrag}
-/>
+<svelte:window onpointerup={finishRangeDrag} onpointercancel={cancelRangeDrag} />
 
 <div class="chart-container">
   <div class="chart-header">
@@ -696,15 +715,15 @@
   </div>
 
   {#if seriesData.points.length === 0}
-    <div class="empty">{m.shared_no_data_for_period()}</div>
+    <!-- Without a current summary, the summary error or refresh status says why. -->
+    {#if usage.timeSeriesSummary !== null && !usage.errors.summary && !usage.catchingUp}
+      <div class="empty">{m.shared_no_data_for_period()}</div>
+    {/if}
   {:else}
-    {#if legendKeys.length > 1}
+    {#if legendKeys.length > 1 || legendKeys.includes("__unattributed__")}
       <div class="legend">
         {#each legendKeys as key (key)}
-          <span
-            class="legend-item"
-            class:dimmed={!seriesData.keys.includes(key)}
-          >
+          <span class="legend-item" class:dimmed={!seriesData.keys.includes(key)}>
             <span
               class="legend-dot"
               class:patterned={seriesStyle(key).fill !== "solid"}
@@ -766,6 +785,9 @@
                     height={seg.height}
                     fill={seg.fill}
                   />
+                  {#if seg.seamed}
+                    <Rect class="cost-seam" x={cell.x} y={seg.y} width={cell.w} height={SEAM_H} />
+                  {/if}
                 {/each}
               </g>
             {/each}
@@ -779,6 +801,7 @@
                 fill={layer.fill}
                 curve={areaCurve}
                 class="cost-area"
+                opacity={groupBy === "branch" ? 0.7 : 1}
               />
             {/each}
           {/if}
@@ -817,7 +840,7 @@
               aria-pressed={inRange(cell.idx)}
               aria-label={m.usage_chart_day_label({
                 date: tooltipDateLabel(point.date),
-                value: fmtYLabel(cell.total),
+                value: fmtTooltipValue(cell.total),
               })}
               onmouseenter={(event: MouseEvent) => showDayTip(event, cell.idx)}
               onmouseleave={hideTip}
@@ -834,13 +857,22 @@
           bind:this={tooltipEl}
           class="tooltip"
           role="status"
-          style={tooltipPos
-            ? `left: ${tooltipPos.left}px; top: ${tooltipPos.top}px;`
-            : "visibility: hidden;"}
+          style={
+            tooltipPos
+              ? `left: ${tooltipPos.left}px; top: ${tooltipPos.top}px;`
+              : "visibility: hidden;"
+          }
         >
           <div class="tooltip-date">{tooltipDateLabel(tooltipPoint.date)}</div>
+          {#if tooltipTotal !== null}
+            <!-- Day total, placed first so it is read before the breakdown. -->
+            <dl class="tooltip-total">
+              <dt>{m.usage_tooltip_total()}</dt>
+              <dd>{fmtTooltipValue(tooltipTotal)}</dd>
+            </dl>
+          {/if}
           <dl class="tooltip-metrics">
-            {#each tooltipRows(tooltipPoint) as row (row.key)}
+            {#each tooltipRowsForPoint as row (row.key)}
               <div class="tooltip-row">
                 <dt>
                   <span
@@ -850,11 +882,7 @@
                   ></span>
                   <span class="tooltip-name">{row.label}</span>
                 </dt>
-                <dd>
-                  {isTokenMode
-                    ? formatCount(row.value)
-                    : formatMoney(moneyFromMicrodollars(row.value))}
-                </dd>
+                <dd>{fmtTooltipValue(row.value)}</dd>
               </div>
             {:else}
               <div class="tooltip-empty">{m.usage_tooltip_no_usage()}</div>
@@ -962,9 +990,11 @@
 
   .chart-container :global(.cost-seg) {
     opacity: 0.75;
-    /* Surface-colored seam so stacked segments read as separate parts. */
-    stroke: var(--bg-surface);
-    stroke-width: 1;
+  }
+
+  /* Surface-colored seam so stacked segments read as separate parts. */
+  .chart-container :global(.cost-seam) {
+    fill: var(--bg-surface);
   }
 
   /* Near-solid fills in both themes, so each layer matches its legend
@@ -1019,6 +1049,25 @@
     padding-bottom: 6px;
     border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
     font-weight: 600;
+  }
+
+  /* Day total: same two-column layout as a series row, set off from the
+     breakdown below by a divider like the date header's. */
+  .tooltip-total {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 16px;
+    align-items: baseline;
+    margin: 0;
+    padding: 6px 0;
+    border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    font-weight: 600;
+  }
+
+  .tooltip-total dd {
+    margin: 0;
+    font-family: var(--font-mono);
+    text-align: right;
   }
 
   .tooltip-metrics {

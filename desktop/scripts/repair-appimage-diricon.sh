@@ -85,7 +85,7 @@ refresh_updater_archive() {
   tar -C "$appimage_dir" -czf "$archive" "$appimage_name"
 
   if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || [ -n "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]; then
-    npx tauri signer sign "$archive" > "$signature"
+    bun run tauri signer sign "$archive" > "$signature"
     normalize_signature_file "$signature"
   elif [ -f "$signature" ]; then
     echo "error: refreshed $archive but cannot refresh $signature without a Tauri signing key" >&2

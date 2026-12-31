@@ -51,7 +51,7 @@ if [ ! -f "$BINARY" ]; then
     fail "agentsview 二进制文件不存在，请先运行 make build"
 fi
 if [ ! -d "$FRONTEND_DIR/node_modules" ]; then
-    fail "前端依赖未安装，请先运行 cd frontend && npm ci"
+    fail "前端依赖未安装，请先运行 cd frontend && bun install --frozen-lockfile"
 fi
 
 TEMP_ROOT="${TMPDIR:-/tmp}"
@@ -89,7 +89,7 @@ echo "Go 后端已启动: $BACKEND_URL"
 echo "正在启动 Vite 前端..."
 cd "$FRONTEND_DIR"
 nohup env VITE_API_TARGET="$BACKEND_URL" \
-    npm run dev -- --host 127.0.0.1 --port 0 --strictPort \
+    bun run dev --host 127.0.0.1 --port 0 --strictPort \
     > "$VITE_LOG" 2>&1 &
 VITE_PID=$!
 

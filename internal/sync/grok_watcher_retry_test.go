@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 const (
@@ -45,9 +46,11 @@ func (p failureFingerprintProvider) Fingerprint(ctx context.Context, source pars
 }
 
 func TestGrokWatcherMissingSummaryDoesNotRepeatFingerprint(t *testing.T) {
+	t.Parallel()
 	for _, companion := range []string{"signals.json", "chat_history.jsonl", "updates.jsonl", "prompt_context.json"} {
 		for _, removed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/removed=%t", companion, removed), func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				dir := filepath.Join(root, "project", grokRetryID)
 				require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -60,7 +63,7 @@ func TestGrokWatcherMissingSummaryDoesNotRepeatFingerprint(t *testing.T) {
 				if removed {
 					require.NoError(t, os.Remove(path))
 				}
-				factory, ok := parser.ProviderFactoryByType(parser.AgentGrok)
+				factory, ok := providers.FactoryByType(parser.AgentGrok)
 				require.True(t, ok)
 				var calls atomic.Int32
 				database := openTestDB(t)
@@ -117,6 +120,7 @@ func TestGrokWatcherMissingSummaryDoesNotRepeatFingerprint(t *testing.T) {
 }
 
 func TestGrokWatcherCompanionChangesStillRefreshSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "project", grokRetryID)
 	require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -180,8 +184,10 @@ func TestGrokWatcherCompanionChangesStillRefreshSession(t *testing.T) {
 }
 
 func TestGrokWatcherFailureWorkIsIndependentOfArchiveSize(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{8, 80} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			database := openTestDB(t)
 			for i := range count {
@@ -202,7 +208,7 @@ func TestGrokWatcherFailureWorkIsIndependentOfArchiveSize(t *testing.T) {
 				require.NoError(t, os.WriteFile(paths[i], []byte("{}"), 0o600))
 				require.NoError(t, os.Remove(paths[i]))
 			}
-			factory, ok := parser.ProviderFactoryByType(parser.AgentGrok)
+			factory, ok := providers.FactoryByType(parser.AgentGrok)
 			require.True(t, ok)
 			var calls atomic.Int32
 			engine := NewEngine(t.Context(), database, EngineConfig{
@@ -221,8 +227,13 @@ func TestGrokWatcherFailureWorkIsIndependentOfArchiveSize(t *testing.T) {
 			require.Len(t, plan.Files, 1)
 			plan.Files[0].ForceParse = true
 			_, err = engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
-			require.Error(t, err)
+			require.NoError(t, err, "a vanished source is skipped after the forced attempt")
 			assert.Equal(t, int32(34), calls.Load(), "an explicit forced parse must still retry")
+			require.NoError(t, os.Mkdir(filepath.Join(filepath.Dir(paths[0]), "summary.json"), 0o755))
+			result, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
+			require.Error(t, err, "a source that exists but cannot be read must still fail")
+			assert.Equal(t, 1, result.Stats.Failed)
+			assert.Equal(t, int32(35), calls.Load())
 			for _, id := range []string{"archived-0", "archived-1"} {
 				stored, err := database.GetSessionFull(t.Context(), id)
 				require.NoError(t, err)

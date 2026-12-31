@@ -1,0 +1,9 @@
+{
+  "version": 214,
+  "digest": "75ac82ff8091d6458086bb2bb6d0aa1aa8505c6e4a0d3e9ba27fb1e8930b231e",
+  "providers": {
+    "opencode": {
+      "opencode-v2-cost.db#ses_cost": "9f60e2d9a7fbc9a287903ebd165f94967127dba33bb0e0de4d67dab9cf7ff88c"
+    }
+  }
+}

@@ -2,7 +2,7 @@
   import { formatCount } from "../../utils/format.js";
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import type { ErrorKind } from "../../utils/telemetry.js";
-  import { Button, type ChipTone } from "@kenn-io/kit-ui";
+  import { Button, overlayScrollbars, type ChipTone } from "@kenn-io/kit-ui";
   import { SvelteSet } from "svelte/reactivity";
   import type {
     DbSessionTiming,
@@ -54,11 +54,15 @@
     unknown: "neutral",
   };
 
-  // Timing lists each turn's calls in call order, so a call's position in its message finds its duration even when tool IDs repeat or are blank.
+  // Timing carries each call's stored call_index, falling back to its list position for legacy callers, so skipped indexes match their exact duration even when tool IDs repeat or are blank.
   const timingByPosition = $derived(
     new Map(
       (timing?.turns ?? []).flatMap((turn) =>
-        turn.calls.map((call, index) => [`${turn.ordinal}:${index}`, call] as const),
+        turn.calls.map((call, index) => {
+          const callIndex =
+            call.call_index !== undefined && call.call_index > index ? call.call_index : index;
+          return [`${turn.ordinal}:${callIndex}`, call] as const;
+        }),
       ),
     ),
   );
@@ -84,19 +88,27 @@
 
   function endingLabel(ending: Ending): string {
     switch (ending) {
-      case "recovered": return m.tool_sequences_ending_recovered();
-      case "abandoned": return m.tool_sequences_ending_abandoned();
-      case "open": return m.tool_sequences_ending_open();
-      case "unknown": return m.tool_sequences_ending_unknown();
+      case "recovered":
+        return m.tool_sequences_ending_recovered();
+      case "abandoned":
+        return m.tool_sequences_ending_abandoned();
+      case "open":
+        return m.tool_sequences_ending_open();
+      case "unknown":
+        return m.tool_sequences_ending_unknown();
     }
   }
 
   function endingExplanation(ending: Ending): string {
     switch (ending) {
-      case "recovered": return m.tool_sequences_recovered_explanation();
-      case "abandoned": return m.tool_sequences_abandoned_explanation();
-      case "open": return m.tool_sequences_open_explanation();
-      case "unknown": return m.tool_sequences_unknown_explanation();
+      case "recovered":
+        return m.tool_sequences_recovered_explanation();
+      case "abandoned":
+        return m.tool_sequences_abandoned_explanation();
+      case "open":
+        return m.tool_sequences_open_explanation();
+      case "unknown":
+        return m.tool_sequences_unknown_explanation();
     }
   }
 
@@ -134,7 +146,8 @@
     sequence.calls.forEach((call, index) => {
       if (index === gap) out.push({ more: sequence.omitted_calls });
       const last = out.at(-1);
-      if (last && "tool" in last && last.tool === call.tool_name && last.outcome === call.outcome) last.count++;
+      if (last && "tool" in last && last.tool === call.tool_name && last.outcome === call.outcome)
+        last.count++;
       else out.push({ tool: call.tool_name, outcome: call.outcome, count: 1 });
     });
     if (sequence.omitted_calls > 0 && gap < 0) out.push({ more: sequence.omitted_calls });
@@ -150,7 +163,10 @@
   }
 
   function previewNote(total: number, omitted: number) {
-    return m.tool_sequences_preview_shows({ ...countArgs(total), shownLabel: formatCount(total - omitted) });
+    return m.tool_sequences_preview_shows({
+      ...countArgs(total),
+      shownLabel: formatCount(total - omitted),
+    });
   }
 
   // The row's link names the call so the transcript can refuse a message that no longer holds it.
@@ -176,6 +192,7 @@
   class:embedded
   aria-labelledby="{uid}-title"
   aria-busy={loading}
+  {@attach !embedded ? overlayScrollbars({ axis: "both" }) : undefined}
 >
   <header class="panel-head">
     <div class="panel-title-block">
@@ -183,9 +200,14 @@
         <WorkflowIcon size={14} aria-hidden="true" />
         <h2 id="{uid}-title">{m.tool_sequences_title()}</h2>
         {#if data && !failed && data.total_tool_calls > 0}
-          <span class="count" title={m.tool_sequences_sequence_count(countArgs(data.total_sequences))}>
+          <span
+            class="count"
+            title={m.tool_sequences_sequence_count(countArgs(data.total_sequences))}
+          >
             <span aria-hidden="true">{formatCount(data.total_sequences)}</span>
-            <span class="kit-sr-only">{m.tool_sequences_sequence_count(countArgs(data.total_sequences))}</span>
+            <span class="kit-sr-only">
+              {m.tool_sequences_sequence_count(countArgs(data.total_sequences))}
+            </span>
           </span>
         {/if}
       </div>
@@ -216,10 +238,21 @@
   {:else if unavailable && !data}
     <p class="state">{m.tool_sequences_unavailable()}</p>
   {:else if failed && !data}
-    <div class="state state-error" data-kit-tone="danger" role="alert" {@attach errorTelemetry(errorTelemetryKind)}>
+    <div
+      class="state state-error"
+      data-kit-tone="danger"
+      role="alert"
+      {@attach errorTelemetry(errorTelemetryKind)}
+    >
       <span>{m.tool_sequences_error()}</span>
       {#if onretry}
-        <Button size="sm" tone="neutral" surface="outline" label={m.tool_sequences_retry()} onclick={onretry} />
+        <Button
+          size="sm"
+          tone="neutral"
+          surface="outline"
+          label={m.tool_sequences_retry()}
+          onclick={onretry}
+        />
       {/if}
     </div>
   {:else if data}
@@ -247,10 +280,14 @@
                 {#each steps(sequence) as step, stepIndex (stepIndex)}
                   {#if stepIndex > 0}<span class="arrow" aria-hidden="true">→</span>{/if}
                   {#if "more" in step}
-                    <span class="step more">{m.tool_sequences_more_calls(countArgs(step.more))}</span>
+                    <span class="step more">
+                      {m.tool_sequences_more_calls(countArgs(step.more))}
+                    </span>
                   {:else}
                     <span class="step">
-                      <ToolOutcomeDot outcome={step.outcome} />{step.tool}<span class="kit-sr-only">, {outcomeLabel(step.outcome)}</span>{#if step.count > 1}<span class="times">×{step.count}</span>{/if}
+                      <ToolOutcomeDot outcome={step.outcome} />{step.tool}<span class="kit-sr-only">
+                        , {outcomeLabel(step.outcome)}
+                      </span>{#if step.count > 1}<span class="times">×{step.count}</span>{/if}
                     </span>
                   {/if}
                 {/each}
@@ -271,7 +308,9 @@
             </button>
             {#if open}
               <div class="calls" id="{uid}-seq-{index}">
-                {#each sequence.calls as call, callIndex (`${call.ordinal}-${call.call_index}-${call.tool_use_id}`)}
+                {#each
+                  sequence.calls as call, callIndex (`${call.ordinal}-${call.call_index}-${call.tool_use_id}`)
+                }
                   {@const callKey = `${key}-${call.ordinal}-${call.call_index}`}
                   {@const callOpen = openCalls.has(callKey)}
                   {#if callIndex === gap}
@@ -288,7 +327,11 @@
                     {sessionId}
                     ordinal={call.ordinal}
                     tool={call.tool_name}
-                    input={call.input_preview ? summarizeToolInputPreview(call.input_preview) : m.tool_sequences_no_input()}
+                    input={
+                      call.input_preview
+                        ? summarizeToolInputPreview(call.input_preview)
+                        : m.tool_sequences_no_input()
+                    }
                     inputTitle={call.input_preview}
                     outcome={call.outcome}
                     tag={callTag(call)}
@@ -300,20 +343,29 @@
                     ontoggle={() => toggle(openCalls, callKey)}
                   >
                     <div class="detail" id="{uid}-call-{index}-{callIndex}">
-                        <dl class="evidence">
+                      <dl class="evidence">
                         <div class="ev">
                           <dt>{m.tool_sequences_input()}</dt>
                           <dd>
                             {#if call.input_preview}
                               <!-- svelte-ignore a11y_no_noninteractive_tabindex (scrollable preview needs keyboard access) -->
-                              <pre tabindex="0" role="region" aria-label={m.tool_sequences_input()}>{call.input_preview}</pre>
+                              <pre
+                                tabindex="0"
+                                role="region"
+                                aria-label={m.tool_sequences_input()}
+                                {@attach overlayScrollbars({ axis: "both" })}
+                                >{call.input_preview}</pre>
                             {:else}
                               <p class="none">{m.tool_sequences_no_input()}</p>
                             {/if}
                             {#if call.input_preview && call.input_omitted_bytes > 0}
                               <p class="note">
                                 {previewNote(call.input_bytes, call.input_omitted_bytes)}
-                                <span class="cut">{m.tool_sequences_full_input_in_message({ ordinal: call.ordinal })}</span>
+                                <span class="cut">
+                                  {m.tool_sequences_full_input_in_message({
+                                    ordinal: call.ordinal,
+                                  })}
+                                </span>
                               </p>
                             {/if}
                           </dd>
@@ -326,24 +378,42 @@
                             {/if}
                             {#if call.result_preview}
                               <!-- svelte-ignore a11y_no_noninteractive_tabindex (scrollable preview needs keyboard access) -->
-                              <pre tabindex="0" role="region" aria-label={m.tool_sequences_result()}>{call.result_preview}</pre>
+                              <pre
+                                tabindex="0"
+                                role="region"
+                                aria-label={m.tool_sequences_result()}
+                                {@attach overlayScrollbars({ axis: "both" })}
+                                >{call.result_preview}</pre>
                             {:else if call.result_bytes !== null && call.result_bytes > 0}
-                              <p class="none">{m.tool_sequences_result_unavailable(countArgs(call.result_bytes))}</p>
+                              <p class="none">
+                                {m.tool_sequences_result_unavailable(countArgs(call.result_bytes))}
+                              </p>
                             {:else if call.result_bytes === 0}
                               <p class="none">{m.tool_sequences_result_empty()}</p>
                             {:else if !(call.result_content_unknown && call.outcome === "unknown")}
                               <p class="none">{m.tool_sequences_result_size_unknown()}</p>
                             {/if}
-                            {#if call.result_preview && call.result_bytes !== null && call.result_omitted_bytes !== null && call.result_omitted_bytes > 0}
+                            {#if
+                              call.result_preview &&
+                              call.result_bytes !== null &&
+                              call.result_omitted_bytes !== null &&
+                              call.result_omitted_bytes > 0
+                            }
                               <p class="note">
                                 {previewNote(call.result_bytes, call.result_omitted_bytes)}
-                                <span class="cut">{m.tool_sequences_full_result_in_message({ ordinal: call.ordinal })}</span>
+                                <span class="cut">
+                                  {m.tool_sequences_full_result_in_message({
+                                    ordinal: call.ordinal,
+                                  })}
+                                </span>
                               </p>
                             {/if}
                           </dd>
                         </div>
-                        </dl>
-                        <p class="idline">{call.tool_use_id || m.tool_sequences_missing_identity()}</p>
+                      </dl>
+                      <p class="idline">
+                        {call.tool_use_id || m.tool_sequences_missing_identity()}
+                      </p>
                     </div>
                   </ToolCallRow>
                 {/each}
@@ -356,7 +426,9 @@
                 <p class="explain">
                   <b>{endingLabel(sequence.ending)}.</b>
                   {endingExplanation(sequence.ending)}
-                  {#if sequence.total_calls > 1}{m.tool_sequences_calls_in_row(countArgs(sequence.total_calls))}{/if}
+                  {#if sequence.total_calls > 1}
+                    {m.tool_sequences_calls_in_row(countArgs(sequence.total_calls))}
+                  {/if}
                 </p>
               </div>
             {/if}
@@ -730,7 +802,12 @@
 
   .skel {
     height: 30px;
-    background: linear-gradient(90deg, var(--bg-surface) 0%, var(--bg-surface-hover) 50%, var(--bg-surface) 100%);
+    background: linear-gradient(
+      90deg,
+      var(--bg-surface) 0%,
+      var(--bg-surface-hover) 50%,
+      var(--bg-surface) 100%
+    );
     background-size: 200% 100%;
     animation: skeleton-sweep 1.2s linear infinite;
   }

@@ -25,22 +25,9 @@ for (const width of [1280, 768, 400]) {
     };
     const command = "cd '/home/user/project' && claude --resume abc-123";
     const resumeBodies: unknown[] = [];
-    const fileActions: string[] = [];
     await page.route(
       sessionsRoutePattern,
       handleSessionsRoute([{ sessions: [session], project: null }]),
-    );
-    await page.route("**/api/v1/openers", (route) =>
-      route.fulfill({
-        json: {
-          openers: [
-            { id: "kitty", name: "Kitty", kind: "terminal", bin: "kitty" },
-            { id: "code", name: "VS Code", kind: "editor", bin: "code" },
-            { id: "finder", name: "Finder", kind: "files", bin: "open" },
-            { id: "claude-desktop", name: "Claude Desktop", kind: "action", bin: "open" },
-          ],
-        },
-      }),
     );
     await page.route("**/api/v1/sessions/*/resume", async (route) => {
       expect(decodeURIComponent(new URL(route.request().url()).pathname)).toBe(
@@ -48,11 +35,7 @@ for (const width of [1280, 768, 400]) {
       );
       expect(route.request().method()).toBe("POST");
       resumeBodies.push(route.request().postDataJSON());
-      await route.fulfill({ json: { launched: false, command, cwd: "/home/user/project" } });
-    });
-    await page.route("**/api/v1/sessions/*/open", async (route) => {
-      fileActions.push(route.request().url());
-      await route.fulfill({ status: 400, json: { error: "cannot open remote session" } });
+      await route.fulfill({ json: { command, cwd: "/home/user/project" } });
     });
     await page.route("**/api/v1/sessions/*/messages*", (route) =>
       route.fulfill({ json: { messages: [], total: 0 } }),
@@ -79,10 +62,11 @@ for (const width of [1280, 768, 400]) {
     });
     await page.keyboard.press("1");
     expect(resumeBodies).toEqual([]);
+    // The clipboard outlives each test, so it may already hold this command.
+    await page.evaluate(() => navigator.clipboard.writeText(""));
     await menu.getByRole("button", { name: "Copy command", exact: true }).click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(command);
-    expect(resumeBodies).toEqual([{ command_only: true }]);
-    expect(fileActions).toEqual([]);
+    expect(resumeBodies).toEqual([{}]);
     await expect(page.locator(".resume-btn")).toContainText("Command copied!");
   });
 }

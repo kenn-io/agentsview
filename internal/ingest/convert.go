@@ -44,8 +44,13 @@ func ConvertSessionContext(
 		FileInode:         int64Ptr(parsed.File.Inode),
 		FileDevice:        int64Ptr(parsed.File.Device),
 		FileHash:          stringPtr(parsed.File.Hash),
+		LaunchedRuns:      slices.Clone(parsed.LaunchedRuns),
+	}
+	if parsed.Agent == parser.AgentClaude || parsed.Agent == parser.AgentCodex {
+		session.StartCwd = parsed.StartCwd
 	}
 	db.ApplyParsedSessionIdentity(&session, parsed)
+	session.SetGrokLegacyTurns(parsed.GrokLegacyTurns)
 	if parsed.FirstMessage != "" {
 		session.FirstMessage = &parsed.FirstMessage
 	}
@@ -94,6 +99,7 @@ func ConvertMessagesContext(
 			Role: string(message.Role), Content: message.Content,
 			ThinkingText: message.ThinkingText,
 			DialogueText: message.DialogueText,
+			Images:       message.Images,
 			Timestamp:    timeutil.Format(message.Timestamp),
 			HasThinking:  message.HasThinking, HasToolUse: message.HasToolUse,
 			ContentLength: message.ContentLength, IsSystem: message.IsSystem,
@@ -104,6 +110,7 @@ func ConvertMessagesContext(
 			ClaudeMessageID: message.ClaudeMessageID,
 			ClaudeRequestID: message.ClaudeRequestID,
 			SourceType:      message.SourceType, SourceSubtype: message.SourceSubtype,
+			DirectSkills: message.DirectSkills,
 			PromptSource: message.PromptSource, SourceUUID: message.SourceUUID,
 			SourceParentUUID:  message.SourceParentUUID,
 			IsSidechain:       message.IsSidechain,
@@ -137,6 +144,33 @@ func ConvertUsageEventsContext(
 	}
 	stats, err := db.ValidateAndSanitizeContext(ctx, nil, nil, events)
 	return events, stats, err
+}
+
+// ConvertSessionTotal converts the usage total the agent recorded for a
+// whole session into its storage row, or nil when the parser reported none.
+func ConvertSessionTotal(total *parser.ParsedSessionTotal) *db.SessionUsageTotal {
+	if total == nil {
+		return nil
+	}
+	row := &db.SessionUsageTotal{
+		Source:        db.SanitizeUTF8(total.Source),
+		SubagentScope: db.SanitizeUTF8(total.SubagentScope),
+		Cost:          total.Cost,
+		Incomplete:    total.Incomplete,
+	}
+	for _, model := range total.Models {
+		row.Models = append(row.Models, db.SessionUsageTotalModel{
+			Model:                    db.SanitizeUTF8(model.Model),
+			InputTokens:              model.InputTokens,
+			OutputTokens:             model.OutputTokens,
+			ReasoningTokens:          model.ReasoningTokens,
+			CacheCreationInputTokens: model.CacheCreationInputTokens,
+			CacheReadInputTokens:     model.CacheReadInputTokens,
+			WebSearchRequests:        model.WebSearchRequests,
+			Cost:                     model.Cost,
+		})
+	}
+	return row
 }
 
 // ConvertPlanUsage converts a session's plan usage and live-capture
@@ -267,7 +301,7 @@ func ConvertToolResultsContext(
 		results[i] = db.ToolResult{
 			ToolUseID: result.ToolUseID, ContentLength: result.ContentLength,
 			Source: result.Source, Status: result.Status,
-			ContentRaw: result.ContentRaw,
+			ContentRaw: result.ContentRaw, ContentText: result.ContentText,
 		}
 	}
 	return results, ctx.Err()

@@ -1,7 +1,7 @@
 // Package activity aggregates a resolved time range of agent activity into a
 // concurrency- and usage-oriented report. It operates on in-memory input
 // streams supplied by a storage backend, so the same aggregation runs
-// identically across SQLite, PostgreSQL, and DuckDB. Export contract types are
+// identically across SQLite, PostgreSQL, and ClickHouse. Export contract types are
 // referenced only for optional report metadata.
 package activity
 
@@ -21,36 +21,57 @@ import (
 // verbatim from a resolved Query so the range/bucket logic lives only in the
 // query engine.
 type Params struct {
-	RangeStart    time.Time
-	RangeEnd      time.Time
-	Loc           *time.Location
-	EffectiveEnd  time.Time
-	Partial       bool
-	GapCapSeconds float64
-	Bucket        BucketSpec
+	JointBySession bool
+	RangeStart     time.Time
+	RangeEnd       time.Time
+	Loc            *time.Location
+	EffectiveEnd   time.Time
+	Partial        bool
+	GapCapSeconds  float64
+	Bucket         BucketSpec
+	Waiting        map[string]string
+	Evidence       map[string]bool
 }
 
 // SessionMeta is one candidate session whose window intersects the day.
 type SessionMeta struct {
-	SessionID   string
-	Title       string
-	Project     string
-	ProjectKey  string // optional canonical key for joint export grouping
-	Agent       string
-	Machine     string
-	StartedAt   string // RFC3339 or ""
-	EndedAt     string // RFC3339 or ""
-	IsAutomated bool   // automation flag, independent of delegation
-	IsSubagent  bool   // delegation takes precedence over automation
+	SessionID        string
+	Title            string
+	ExplicitTitle    string // non-empty display_name or session_name (never project/id fallback)
+	NeedsParentTitle bool   // unnamed subagent eligible to inherit a named ancestor's ExplicitTitle
+	Project          string
+	ProjectKey       string // optional canonical key for joint export grouping
+	Agent            string
+	Machine          string
+	GitBranch        string // "" when unknown
+	StartedAt        string // RFC3339 or ""
+	EndedAt          string // RFC3339 or ""
+	IsAutomated      bool   // automation flag, independent of delegation
+	IsSubagent       bool   // delegation takes precedence over automation
+	IsLaunched       bool   // eligible to extend a launcher's activity
+	ParentSessionID  string
+}
+
+// WithExplicitTitle leaves unnamed sessions untitled so readers can show their
+// public ID. Unnamed subagents use the project until a named ancestor is found.
+func (s SessionMeta) WithExplicitTitle(explicitTitle string) SessionMeta {
+	s.ExplicitTitle = explicitTitle
+	s.Title = explicitTitle
+	if s.Title == "" && s.IsSubagent {
+		s.Title = s.Project
+	}
+	s.NeedsParentTitle = s.IsSubagent && explicitTitle == "" && s.ParentSessionID != ""
+	return s
 }
 
 // ActivityEvent is one timestamped message (backends send only timestamped rows).
 type ActivityEvent struct {
-	SessionID string
-	Ordinal   int
-	Timestamp string // RFC3339 (non-empty)
-	Role      string // "user" | "assistant" | ...
-	Model     string // "" when unknown
+	SessionID     string
+	Ordinal       int
+	Timestamp     string // RFC3339 (non-empty)
+	Role          string // "user" | "assistant" | ...
+	Model         string // "" when unknown
+	UsageBoundary bool   // content-free usage archive reply boundary
 }
 
 // UsageRow is one cost/token row from the usage-row union, with cost already
@@ -78,14 +99,17 @@ type UsageRow struct {
 	Cost              money.Money
 	CostSource        export.CostSource
 	SessionCost       *money.Money
-	CostAllocated     bool // an authoritative session total was apportioned
-	Priced            bool
-	Contributes       bool
-	Agent             string
-	ClaudeMessageID   string
-	ClaudeRequestID   string
-	SourceUUID        string
-	UsageDedupKey     string
+	// RecordedCost is the cost the agent recorded for this row, when it
+	// recorded one; see UsagePrice.RecordedCost.
+	RecordedCost    *money.Money
+	CostAllocated   bool // an authoritative session total was apportioned
+	Priced          bool
+	Contributes     bool
+	Agent           string
+	ClaudeMessageID string
+	ClaudeRequestID string
+	SourceUUID      string
+	UsageDedupKey   string
 }
 
 // SessionTokenCoverage records the canonical token categories represented for
@@ -100,7 +124,10 @@ type SessionTokenCoverage struct {
 // row set. RawOutputTokensBySession records output from every usage row before
 // snapshot selection or cross-session deduplication. DeduplicatedOutputTokens
 // records output removed from each session when an earlier transcript already
-// represented the same usage.
+// represented the same usage. CountedOutputTokensBySession records the output
+// each session's own usage rows account for once a Claude response is counted
+// once within the session, which is what the parser rolls into the stored
+// session total.
 // CanonicalTokenCoverageBySession describes the output and context categories
 // represented by the survivor set for each original source session.
 // DiscardedContributingSessions records sessions whose snapshot or duplicate
@@ -109,6 +136,7 @@ type SessionUsageRows struct {
 	Rows                            []UsageRow
 	RawOutputTokensBySession        map[string]int
 	DeduplicatedOutputTokens        map[string]int
+	CountedOutputTokensBySession    map[string]int
 	DiscardedContributingSessions   map[string]struct{}
 	CanonicalTokenCoverageBySession map[string]SessionTokenCoverage
 }
@@ -244,6 +272,7 @@ type Report struct {
 	ByProject          []KeyMinutes                      `json:"by_project"`
 	ByModel            []KeyMinutes                      `json:"by_model"`
 	ByAgent            []KeyMinutes                      `json:"by_agent"`
+	ByBranch           []BranchKeyMinutes                `json:"by_branch"`
 	BySession          []SessionRow                      `json:"by_session"`
 	SessionsNextCursor string                            `json:"sessions_next_cursor,omitempty"`
 	SessionsTotal      int                               `json:"sessions_total"`
@@ -262,12 +291,15 @@ func SanitizeProjectLabels(
 			report.ByProject[i].Key,
 		)
 	}
+	for i := range report.ByBranch {
+		raw := report.ByBranch[i].Project
+		report.ByBranch[i].ProjectKey = export.ProjectKeyForEntry(projects[raw])
+		report.ByBranch[i].Project = export.SafeProjectDisplayLabel(raw)
+	}
 	for i := range report.BySession {
-		title := export.SafeProjectDisplayLabel(report.BySession[i].Title)
-		if title == "" {
-			title = report.BySession[i].SessionID
-		}
-		report.BySession[i].Title = title
+		report.BySession[i].Title = export.SafeProjectDisplayLabel(
+			report.BySession[i].Title,
+		)
 		report.BySession[i].ProjectKey = export.ProjectKeyForEntry(
 			projects[report.BySession[i].Project],
 		)
@@ -341,6 +373,22 @@ type Totals struct {
 type KeyMinutes struct {
 	ProjectKey              string      `json:"project_key,omitempty"`
 	Key                     string      `json:"key"`
+	AgentMinutes            float64     `json:"agent_minutes"`
+	Cost                    money.Money `json:"cost"`
+	AutomatedAgentMinutes   float64     `json:"automated_agent_minutes"`
+	InteractiveAgentMinutes float64     `json:"interactive_agent_minutes"`
+	SubagentAgentMinutes    float64     `json:"subagent_agent_minutes"`
+	AutomatedCost           money.Money `json:"automated_cost"`
+	InteractiveCost         money.Money `json:"interactive_cost"`
+	SubagentCost            money.Money `json:"subagent_cost"`
+}
+
+// BranchKeyMinutes is one (project, branch) breakdown row, matching
+// db.BranchBreakdown/service.BranchTotal's typed Project/Branch fields.
+type BranchKeyMinutes struct {
+	ProjectKey              string      `json:"project_key"`
+	Project                 string      `json:"project"`
+	Branch                  string      `json:"branch"`
 	AgentMinutes            float64     `json:"agent_minutes"`
 	Cost                    money.Money `json:"cost"`
 	AutomatedAgentMinutes   float64     `json:"automated_agent_minutes"`
@@ -621,7 +669,7 @@ func (row UsageRow) UsageIdentity() UsageIdentity {
 func usageDedupTokenWithoutSourceGate(row UsageIdentity) (UsageDedupToken, bool) {
 	if row.ClaudeMessageID != "" {
 		return UsageDedupToken{
-			Kind: "claude", Value: row.ClaudeMessageID + ":" + row.ClaudeRequestID,
+			Kind: "claude", Value: fmt.Sprintf("%d:%s%s", len(row.ClaudeMessageID), row.ClaudeMessageID, row.ClaudeRequestID),
 		}, true
 	}
 	if row.Agent != "" && row.SourceUUID != "" {
@@ -648,6 +696,27 @@ func KeepSessionUsageRow(seen map[UsageDedupToken]struct{}, row UsageIdentity) b
 	return !ok || AddUsageDedupToken(seen, key)
 }
 
+// UsageSelectionRow contains the fields needed to select usage survivors.
+type UsageSelectionRow struct {
+	UsageIdentity
+	SessionID         string
+	MessageOrdinal    int64
+	Timestamp         time.Time
+	TimestampValid    bool
+	RawTimestamp      string
+	OutputTokens      int
+	WebSearchRequests int
+}
+
+func usageSelectionRows(rows []UsageRow) []UsageSelectionRow {
+	out := make([]UsageSelectionRow, len(rows))
+	for i, row := range rows {
+		ts, valid := parseTS(row.Timestamp)
+		out[i] = UsageSelectionRow{UsageIdentity: row.UsageIdentity(), SessionID: row.SessionID, MessageOrdinal: row.MessageOrdinal, Timestamp: ts, TimestampValid: valid, RawTimestamp: row.Timestamp, OutputTokens: row.OutputTokens, WebSearchRequests: row.WebSearchRequests}
+	}
+	return out
+}
+
 // ClaudeSnapshotSurvivorSelection also returns the earliest session and the
 // maximum billed web-search count for each surviving snapshot. Callers use the
 // former for attribution and the latter when pricing the selected token row.
@@ -666,12 +735,12 @@ func ClaudeSnapshotSurvivorSelection(
 func ClaudeSnapshotSurvivorSelectionContext(
 	ctx context.Context, usage []UsageRow,
 ) (mask []bool, attribution []string, webSearchRequests []int, err error) {
-	mask, attribution, webSearchRequests, _, err = claudeSnapshotSelectionContext(ctx, usage, nil)
+	mask, attribution, webSearchRequests, _, err = claudeSnapshotSelectionContext(ctx, usageSelectionRows(usage), nil)
 	return mask, attribution, webSearchRequests, err
 }
 
 func claudeSnapshotSelectionContext(
-	ctx context.Context, usage []UsageRow, eligible []bool,
+	ctx context.Context, usage []UsageSelectionRow, eligible []bool,
 ) (
 	mask []bool,
 	attribution []string,
@@ -760,7 +829,7 @@ func claudeSnapshotSelectionContext(
 func CanonicalSessionTokenCoverageContext(
 	ctx context.Context, usage []UsageRow,
 ) (map[string]SessionTokenCoverage, error) {
-	_, _, _, snapshotCanonical, err := claudeSnapshotSelectionContext(ctx, usage, nil)
+	_, _, _, snapshotCanonical, err := claudeSnapshotSelectionContext(ctx, usageSelectionRows(usage), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -811,14 +880,12 @@ func CanonicalSessionTokenCoverageContext(
 	return coverage, nil
 }
 
-func earlierClaudeSnapshotAttribution(candidate, current UsageRow) bool {
-	candidateTS, candidateErr := time.Parse(time.RFC3339Nano, candidate.Timestamp)
-	currentTS, currentErr := time.Parse(time.RFC3339Nano, current.Timestamp)
-	if candidateErr == nil && currentErr == nil && !candidateTS.Equal(currentTS) {
-		return candidateTS.Before(currentTS)
+func earlierClaudeSnapshotAttribution(candidate, current UsageSelectionRow) bool {
+	if candidate.TimestampValid && current.TimestampValid && !candidate.Timestamp.Equal(current.Timestamp) {
+		return candidate.Timestamp.Before(current.Timestamp)
 	}
-	if (candidateErr == nil) != (currentErr == nil) {
-		return candidateErr == nil
+	if candidate.TimestampValid != current.TimestampValid {
+		return candidate.TimestampValid
 	}
 	if candidate.SessionID != current.SessionID {
 		return candidate.SessionID < current.SessionID
@@ -826,20 +893,18 @@ func earlierClaudeSnapshotAttribution(candidate, current UsageRow) bool {
 	if candidate.MessageOrdinal != current.MessageOrdinal {
 		return candidate.MessageOrdinal < current.MessageOrdinal
 	}
-	return candidateErr != nil && candidate.Timestamp < current.Timestamp
+	return !candidate.TimestampValid && candidate.RawTimestamp < current.RawTimestamp
 }
 
-func laterClaudeSnapshot(candidate, current UsageRow) bool {
+func laterClaudeSnapshot(candidate, current UsageSelectionRow) bool {
 	if candidate.OutputTokens != current.OutputTokens {
 		return candidate.OutputTokens > current.OutputTokens
 	}
-	candidateTS, candidateErr := time.Parse(time.RFC3339Nano, candidate.Timestamp)
-	currentTS, currentErr := time.Parse(time.RFC3339Nano, current.Timestamp)
-	if candidateErr == nil && currentErr == nil && !candidateTS.Equal(currentTS) {
-		return candidateTS.After(currentTS)
+	if candidate.TimestampValid && current.TimestampValid && !candidate.Timestamp.Equal(current.Timestamp) {
+		return candidate.Timestamp.After(current.Timestamp)
 	}
-	if (candidateErr == nil) != (currentErr == nil) {
-		return candidateErr == nil
+	if candidate.TimestampValid != current.TimestampValid {
+		return candidate.TimestampValid
 	}
 	if candidate.SessionID != current.SessionID {
 		return candidate.SessionID > current.SessionID
@@ -847,7 +912,7 @@ func laterClaudeSnapshot(candidate, current UsageRow) bool {
 	if candidate.MessageOrdinal != current.MessageOrdinal {
 		return candidate.MessageOrdinal > current.MessageOrdinal
 	}
-	return candidateErr != nil && candidate.Timestamp > current.Timestamp
+	return !candidate.TimestampValid && candidate.RawTimestamp > current.RawTimestamp
 }
 
 // UsageSurvivorSelection returns the survivor mask, accounting destination,
@@ -866,31 +931,29 @@ func UsageSurvivorSelection(
 	return mask, attribution, webSearchRequests
 }
 
-// UsageSurvivorSelectionForSessions selects complete Claude snapshots across
-// all supplied rows, then limits them to the requested accounting destinations
-// before applying generic first-seen deduplication. This prevents an excluded
-// source-UUID or usage-key duplicate from suppressing an included row.
-func UsageSurvivorSelectionForSessions(
-	ctx context.Context,
-	start, end, effEnd time.Time, usage []UsageRow, sessionIDs []string,
-) (mask []bool, attribution []string, webSearchRequests []int, err error) {
-	allowed := make(map[string]struct{}, len(sessionIDs))
-	for _, id := range sessionIDs {
-		allowed[id] = struct{}{}
-	}
-	return usageSurvivorSelection(ctx, start, end, effEnd, usage, allowed)
-}
-
 func usageSurvivorSelection(
 	ctx context.Context,
 	start, end, effEnd time.Time,
 	usage []UsageRow,
 	allowed map[string]struct{},
 ) (mask []bool, attribution []string, webSearchRequests []int, err error) {
+	return usageSelection(ctx, start, end, effEnd, usageSelectionRows(usage), allowed)
+}
+
+// SelectUsageSurvivorsForSessions selects from compact, timestamp-parsed rows.
+func SelectUsageSurvivorsForSessions(ctx context.Context, start, end, effEnd time.Time, usage []UsageSelectionRow, sessionIDs []string) (mask []bool, attribution []string, webSearchRequests []int, err error) {
+	allowed := make(map[string]struct{}, len(sessionIDs))
+	for _, id := range sessionIDs {
+		allowed[id] = struct{}{}
+	}
+	return usageSelection(ctx, start, end, effEnd, usage, allowed)
+}
+
+func usageSelection(ctx context.Context, start, end, effEnd time.Time, usage []UsageSelectionRow, allowed map[string]struct{}) (mask []bool, attribution []string, webSearchRequests []int, err error) {
 	eligible := make([]bool, len(usage))
 	for i, u := range usage {
-		t, ok := parseTS(u.Timestamp)
-		if !ok || t.Before(start) || !t.Before(end) {
+		t := u.Timestamp
+		if !u.TimestampValid || t.Before(start) || !t.Before(end) {
 			continue
 		}
 		if !t.Before(effEnd) {
@@ -915,7 +978,7 @@ func usageSurvivorSelection(
 				continue
 			}
 		}
-		if k, ok := usageDedupTokenWithoutSourceGate(u.UsageIdentity()); ok && !AddUsageDedupToken(seen, k) {
+		if k, ok := usageDedupTokenWithoutSourceGate(u.UsageIdentity); ok && !AddUsageDedupToken(seen, k) {
 			continue
 		}
 		mask[i] = true
@@ -1027,7 +1090,7 @@ func buildSessionsTableFromDedupedUsage(
 	// float addition is not associative, so the unspecified per-backend row
 	// order (no activityReportSessions query imposes ORDER BY) would otherwise
 	// yield 1-ULP-different breakdown costs across SQLite, PostgreSQL, and
-	// DuckDB for identical data.
+	// ClickHouse for identical data.
 	sort.Slice(sessions, func(i, j int) bool {
 		return sessions[i].SessionID < sessions[j].SessionID
 	})
@@ -1059,9 +1122,11 @@ func buildSessionsTableFromDedupedUsage(
 	byProject := map[string]*keyAgg{}
 	byAgent := map[string]*keyAgg{}
 	byModel := map[string]*keyAgg{}
+	byBranch := map[branchPair]*keyAgg{}
 	r.BySession = make([]SessionRow, 0, len(sessions))
 	for _, s := range sessions {
 		kind := s.kind()
+		branchKey := branchPair{Project: s.Project, Branch: s.GitBranch}
 		switch kind {
 		case subagentSession:
 			r.Totals.SubagentSessions++
@@ -1089,6 +1154,9 @@ func buildSessionsTableFromDedupedUsage(
 			if err := addKey(byAgent, s.Agent, mins, money.Money{}, kind); err != nil {
 				return fmt.Errorf("summing activity agent minutes: %w", err)
 			}
+			if err := addKey(byBranch, branchKey, mins, money.Money{}, kind); err != nil {
+				return fmt.Errorf("summing activity branch minutes: %w", err)
+			}
 			for m, d := range a.modelDuration {
 				if err := addKey(byModel, m, d.Minutes(), money.Money{}, kind); err != nil {
 					return fmt.Errorf("summing activity model minutes: %w", err)
@@ -1110,6 +1178,9 @@ func buildSessionsTableFromDedupedUsage(
 			}
 			if err := addKey(byAgent, s.Agent, 0, c.cost, kind); err != nil {
 				return fmt.Errorf("summing activity agent cost: %w", err)
+			}
+			if err := addKey(byBranch, branchKey, 0, c.cost, kind); err != nil {
+				return fmt.Errorf("summing activity branch cost: %w", err)
 			}
 			for m, mc := range c.models {
 				if err := addKey(byModel, m, 0, mc, kind); err != nil {
@@ -1134,8 +1205,14 @@ func buildSessionsTableFromDedupedUsage(
 	r.Totals.DistinctModels = len(modelSet)
 	r.ByProject = breakdownRows(byProject, false)
 	r.ByAgent = breakdownRows(byAgent, false)
+	r.ByBranch = branchBreakdownRows(byBranch)
 	r.ByModel = breakdownRows(byModel, true)
 	return nil
+}
+
+type branchPair struct {
+	Project string
+	Branch  string
 }
 
 // keyAgg accumulates a breakdown key's combined agent-minutes and cost plus the
@@ -1154,8 +1231,8 @@ type keyAgg struct {
 
 // addKey accumulates minutes and cost into the key's aggregate, routing the
 // values into the segment for the session's class.
-func addKey(
-	m map[string]*keyAgg, key string, minutes float64, cost money.Money,
+func addKey[K comparable](
+	m map[K]*keyAgg, key K, minutes float64, cost money.Money,
 	kind sessionKind,
 ) error {
 	a := m[key]
@@ -1217,6 +1294,37 @@ func breakdownRows(m map[string]*keyAgg, dropModelKeys bool) []KeyMinutes {
 	return out
 }
 
+func branchBreakdownRows(m map[branchPair]*keyAgg) []BranchKeyMinutes {
+	out := make([]BranchKeyMinutes, 0, len(m))
+	for k, v := range m {
+		if v.minutes == 0 && v.cost.Microdollars == 0 {
+			continue
+		}
+		out = append(out, BranchKeyMinutes{
+			Project:                 k.Project,
+			Branch:                  k.Branch,
+			AgentMinutes:            v.minutes,
+			Cost:                    v.cost,
+			AutomatedAgentMinutes:   v.autoMinutes,
+			InteractiveAgentMinutes: v.interMinutes,
+			AutomatedCost:           v.autoCost,
+			InteractiveCost:         v.interCost,
+			SubagentCost:            v.subCost,
+			SubagentAgentMinutes:    v.subMinutes,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].AgentMinutes != out[j].AgentMinutes {
+			return out[i].AgentMinutes > out[j].AgentMinutes
+		}
+		if out[i].Project != out[j].Project {
+			return out[i].Project < out[j].Project
+		}
+		return out[i].Branch < out[j].Branch
+	})
+	return out
+}
+
 func minutesOf(s SessionRow) float64 {
 	if s.AgentMinutes == nil {
 		return -1
@@ -1256,7 +1364,7 @@ func primaryAndMoneyModels(w map[string]money.Money) (string, []string) {
 			continue
 		}
 		keys = append(keys, k)
-		if v.Microdollars > best {
+		if v.Microdollars > best || v.Microdollars == best && best > 0 && k < primary {
 			best, primary = v.Microdollars, k
 		}
 	}

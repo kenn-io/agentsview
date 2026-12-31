@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { formatDuration } from "./duration.js";
+import { formatDuration, formatSecondsDuration } from "./duration.js";
 
 describe("formatDuration", () => {
   it("formats sub-second values as ms", () => {
@@ -31,5 +31,14 @@ describe("formatDuration", () => {
   it("treats negative or NaN as the dash sentinel", () => {
     expect(formatDuration(-1)).toBe("—");
     expect(formatDuration(Number.NaN)).toBe("—");
+  });
+});
+
+describe("formatSecondsDuration", () => {
+  it("carries rounded seconds into minutes", () => {
+    expect(formatSecondsDuration(59.9)).toBe("59.9s");
+    expect(formatSecondsDuration(60)).toBe("1m 0s");
+    expect(formatSecondsDuration(119.6)).toBe("2m 0s");
+    expect(formatSecondsDuration(125.4)).toBe("2m 5s");
   });
 });

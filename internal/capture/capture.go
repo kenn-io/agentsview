@@ -13,13 +13,14 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/kit/textcut"
 )
 
 const ReportFailureExitCode = 70
@@ -46,9 +47,13 @@ type captureHooks struct {
 }
 
 type ReportOptions struct {
-	CaptureDir        string
-	ResultPath        string
-	Stdout            ioWriter
+	CaptureDir string
+	ResultPath string
+	Stdout     ioWriter
+	// BeforeFinalize, when set, runs after sealed or terminal result replay and
+	// before loading pricing or parsing unfinished capture state. Returning an
+	// error aborts reporting without sealing a failure result.
+	BeforeFinalize    func() error
 	CustomPricing     map[string]config.CustomModelRate
 	LoadCustomPricing func() (map[string]config.CustomModelRate, error)
 	AgentsViewVersion string
@@ -135,7 +140,7 @@ func prepareRun(opts RunOptions) (preparedRun, error) {
 		return preparedRun{}, errors.New(
 			"a Claude wrapper requires --claude-work-dir with its actual Claude working directory")
 	}
-	root, err := producerRoot(opts.Provider, opts.ProviderRoot)
+	root, err := ProducerRoot(opts.Provider, opts.ProviderRoot)
 	if err != nil {
 		return preparedRun{}, fmt.Errorf("resolving provider session root: %w", err)
 	}
@@ -201,7 +206,7 @@ func runWithHooks(
 		StartedAt:         started,
 		Execution:         ExecutionOutcome{StartedAt: started.UTC()},
 		Invocation:        invocationName(opts.Provider),
-		AgentsViewVersion: bounded(opts.AgentsViewVersion, 128),
+		AgentsViewVersion: textcut.PrefixBytes(opts.AgentsViewVersion, 128),
 		Limits:            prepared.limits,
 	})
 	if err != nil {
@@ -376,6 +381,11 @@ func Report(ctx context.Context, opts ReportOptions) (ReportingOutcome, error) {
 			state.manifest, opts.AgentsViewVersion,
 		)
 		return storeReportResult(state, resultPath, stdout, result, terminalErr)
+	}
+	if opts.BeforeFinalize != nil {
+		if err := opts.BeforeFinalize(); err != nil {
+			return ReportingOutcome{}, err
+		}
 	}
 	customPricing := opts.CustomPricing
 	if opts.LoadCustomPricing != nil {
@@ -556,8 +566,7 @@ func finalize(
 	defer cancel()
 	persistedPaths, complete, err := state.loadPersistedSources(finalCtx)
 	if err != nil {
-		reason := reasonForError(err, ReasonIngestFailed)
-		return failureResult(state.manifest, reason, agentsViewVersion), err
+		return captureFailure(state, err, agentsViewVersion)
 	}
 	if complete {
 		return ingestCaptureResult(
@@ -642,19 +651,23 @@ func awaitQuiescentSources(
 	var previous []sourceSnapshot
 	var stableSince time.Time
 	foundRoot := state.manifest.SourceObserved
+	// searched records a completed provider-root lookup. Without one, a
+	// deadline says nothing about whether the session exists.
+	searched := false
 	missingRoot := false
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, finalizationError(foundRoot, missingRoot, err)
+			return nil, finalizationError(foundRoot, searched, missingRoot, err)
 		}
 		roots, err := locateRoot(ctx, state.manifest)
 		if err != nil {
 			if errors.Is(err, context.Canceled) ||
 				errors.Is(err, context.DeadlineExceeded) {
-				return nil, finalizationError(foundRoot, missingRoot, err)
+				return nil, finalizationError(foundRoot, searched, missingRoot, err)
 			}
 			return nil, err
 		}
+		searched = true
 		if len(roots) > 1 {
 			return nil, errorWithReason(
 				ReasonMultipleSessions,
@@ -697,18 +710,18 @@ func awaitQuiescentSources(
 		}
 		if !time.Now().Before(deadline) {
 			return nil, finalizationError(
-				foundRoot, missingRoot, context.DeadlineExceeded)
+				foundRoot, searched, missingRoot, context.DeadlineExceeded)
 		}
 		if err := waitForPoll(ctx, deadline); err != nil {
-			return nil, finalizationError(foundRoot, missingRoot, err)
+			return nil, finalizationError(foundRoot, searched, missingRoot, err)
 		}
 	}
 }
 
-func finalizationError(foundRoot, missingRoot bool, err error) error {
+func finalizationError(foundRoot, searched, missingRoot bool, err error) error {
 	reason := ReasonFinalizationTimeout
 	switch {
-	case !foundRoot:
+	case !foundRoot && searched:
 		reason = ReasonNoSession
 	case missingRoot:
 		reason = ReasonSourceUnavailable
@@ -975,7 +988,7 @@ func resultFromIngest(
 	sort.Slice(result.Sources, func(i, j int) bool {
 		return result.Sources[i].SessionID < result.Sources[j].SessionID
 	})
-	result.Producer.SourceVersion = bounded(ingested.Root.SourceVersion, 128)
+	result.Producer.SourceVersion = textcut.PrefixBytes(ingested.Root.SourceVersion, 128)
 	if result.Producer.SourceVersion != ingested.Root.SourceVersion {
 		result.Assurance.State = AssurancePartial
 		result.Assurance.Reasons = append(result.Assurance.Reasons, ReasonMetadataTruncated)
@@ -987,7 +1000,7 @@ func resultFromIngest(
 		result.Assurance.Reasons = append(result.Assurance.Reasons, ReasonMetadataTruncated)
 	}
 	for i := range result.Models {
-		boundedModel := bounded(result.Models[i], 128)
+		boundedModel := textcut.PrefixBytes(result.Models[i], 128)
 		if boundedModel != result.Models[i] {
 			result.Assurance.State = AssurancePartial
 			result.Assurance.Reasons = append(result.Assurance.Reasons, ReasonMetadataTruncated)
@@ -1003,7 +1016,7 @@ func resultFromIngest(
 }
 
 func applyUsageResult(
-	ctx context.Context, provider string, usageData *db.SessionUsage, result *Result,
+	ctx context.Context, provider string, usageData *usagedb.SessionUsage, result *Result,
 ) error {
 	if usageData.HasTokenData {
 		totals, complete, err := service.SessionUsageTokenTotals(
@@ -1040,9 +1053,8 @@ func applyUsageResult(
 		result.Assurance.State = AssuranceUnavailable
 		result.Assurance.Reasons = append(result.Assurance.Reasons, ReasonUsageUnavailable)
 	}
-	transcriptCostIncomplete :=
-		slices.Contains(result.Assurance.Reasons, ReasonUnfinishedSession) ||
-			slices.Contains(result.Assurance.Reasons, ReasonMalformedTranscript)
+	transcriptCostIncomplete := slices.Contains(result.Assurance.Reasons, ReasonUnfinishedSession) ||
+		slices.Contains(result.Assurance.Reasons, ReasonMalformedTranscript)
 	if usageData.HasCost && (!transcriptCostIncomplete ||
 		usageData.CostSource == export.CostSourceReported) {
 		result.Cost = &Cost{
@@ -1087,7 +1099,7 @@ func baseResult(m manifest, agentsViewVersion string) Result {
 		Sources:   []SourceProvenance{},
 		Assurance: Assurance{Reasons: []ReasonCode{}},
 		Producer: ProducerMetadata{
-			AgentsViewVersion: bounded(agentsViewVersion, 128),
+			AgentsViewVersion: textcut.PrefixBytes(agentsViewVersion, 128),
 			ParserDataVersion: db.CurrentDataVersion(),
 			Invocation:        m.Invocation,
 		},
@@ -1128,16 +1140,6 @@ func parseTime(value *string) *time.Time {
 	}
 	parsed = parsed.UTC()
 	return &parsed
-}
-
-func bounded(value string, maximum int) string {
-	if len(value) <= maximum {
-		return value
-	}
-	for maximum > 0 && !utf8.ValidString(value[:maximum]) {
-		maximum--
-	}
-	return value[:maximum]
 }
 
 func executionExitCode(outcome ExecutionOutcome, childExitCode int) int {

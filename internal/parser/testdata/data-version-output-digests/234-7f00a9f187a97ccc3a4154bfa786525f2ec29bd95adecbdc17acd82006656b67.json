@@ -1,0 +1,12 @@
+{
+  "version": 234,
+  "digest": "7f00a9f187a97ccc3a4154bfa786525f2ec29bd95adecbdc17acd82006656b67",
+  "providers": {
+    "antigravity": {
+      "conversations/dddd1111-2222-3333-4444-555555555555.db": "93b003704cf6d138c14b60f034b910608ce4f2251a6f2268bbc845dcfc209c94"
+    },
+    "antigravity-cli": {
+      "conversations/dddd1111-2222-3333-4444-555555555555.db": "de971c3ef55ee13ff310896618f899997cbf870da50edb47d761685e9eff90ef"
+    }
+  }
+}

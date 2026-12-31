@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 )
 
 const MessageColumns = `id, session_id, ordinal, role, content, thinking_text,
@@ -11,14 +12,22 @@ const MessageColumns = `id, session_id, ordinal, role, content, thinking_text,
 	is_system, model, reasoning_effort, token_usage, context_tokens, output_tokens,
 	provider_id,
 	has_context_tokens, has_output_tokens, claude_message_id,
-	claude_request_id, source_type, source_subtype, prompt_source, source_uuid,
+	claude_request_id, source_type, source_subtype, prompt_source, direct_skills, source_uuid,
 	source_parent_uuid, is_sidechain, is_compact_boundary`
 
 // SessionQueries builds SQL shared by mirror backends.
 type SessionQueries struct{}
 
 func (SessionQueries) StarredSessionIDsSQL() (string, []any) {
-	return `SELECT session_id FROM starred_sessions ORDER BY created_at DESC, session_id DESC`, nil
+	// Restrict the session lookup to starred IDs rather than build a join
+	// against the whole archive. Read deletion state from the visible version.
+	return `SELECT session_id FROM starred_sessions
+		WHERE session_id IN (
+			SELECT id FROM sessions
+			WHERE id IN (SELECT session_id FROM starred_sessions)
+				AND deleted_at IS NULL
+		)
+		ORDER BY created_at DESC, session_id DESC`, nil
 }
 
 func (SessionQueries) PinnedMessagesSQL(sessionID, project string) (string, []any) {
@@ -40,40 +49,43 @@ func (SessionQueries) PinnedMessagesSQL(sessionID, project string) (string, []an
 			SELECT session_id, id, content, role FROM messages
 			WHERE session_id IN (SELECT session_id FROM pinned_messages)
 		) m ON p.session_id = m.session_id AND p.message_id = m.id`
-	args := []any{}
-	if project != "" {
-		query += " WHERE s.project = ?"
-		args = append(args, project)
+	b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
+	if pred := b.ProjectPredicate("s.project", project, true); pred != "" {
+		query += " WHERE " + pred
 	}
-	return query + " ORDER BY p.created_at DESC, p.id DESC LIMIT 500", args
+	return query + " ORDER BY p.created_at DESC, p.id DESC LIMIT 500", b.Args()
 }
 
 func (SessionQueries) TrashedSessionsSQL(columns string) string {
-	return "SELECT " + columns + " FROM sessions WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 500"
+	return "SELECT " + columns + " FROM sessions WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC"
 }
 
-func (SessionQueries) ChildSessionsSQL(columns string) string {
+func (SessionQueries) ChildSessionsSQL(columns, parentID string) (string, []any) {
 	return "SELECT " + columns + ` FROM sessions
 		WHERE parent_session_id = ? AND deleted_at IS NULL
-		ORDER BY COALESCE(started_at, created_at) ASC`
+		ORDER BY COALESCE(started_at, created_at) ASC`, []any{parentID}
+}
+
+func (SessionQueries) SessionTreeMarkerSQL(versionCols, id string) (string, []any) {
+	return "SELECT id, " + versionCols + ` FROM sessions
+		WHERE id = ? OR (parent_session_id = ? AND deleted_at IS NULL)`, []any{id, id}
 }
 
 func (SessionQueries) AllMessagesSQL() string {
 	return "SELECT " + MessageColumns + " FROM messages WHERE session_id = ? ORDER BY ordinal ASC"
 }
 
-func (SessionQueries) SessionVersionSQL() string {
-	return `SELECT message_count, file_mtime, file_hash,
-		COALESCE(local_modified_at, ended_at, started_at, created_at),
-		COALESCE(agentsview_push_fingerprint, '')
-		FROM sessions WHERE id = ?`
+func (SessionQueries) SessionVersionColumns() string {
+	return `message_count, file_mtime, file_hash,
+ COALESCE(local_modified_at, ended_at, started_at, created_at),
+ COALESCE(agentsview_push_fingerprint, '')`
 }
 
 func CountSessionsSQL(countExpr, where string) string {
 	return "SELECT " + countExpr + " FROM sessions WHERE " + where
 }
 
-func SecretFindingsSQL(f db.SecretFindingFilter, dateExpr, dateParam, tieBreakColumn string) (string, []any) {
+func SecretFindingsSQL(f annotationdb.SecretFindingFilter, dateExpr, dateParam, tieBreakColumn string) (string, []any) {
 	var preds []string
 	args := []any{}
 	add := func(pred string, value any) {
@@ -151,8 +163,7 @@ func (SessionQueries) SidebarRootPageSQL(f db.SessionFilter, dialect db.QueryDia
 	rootFilter := f
 	rootFilter.IncludeChildren = false
 	rootFilter.Starred = false
-	where, args := db.BuildSessionBaseFilterSQL(rootFilter, dialect)
-	where += " AND " + db.BuildCanonicalRootWhere(dialect, "sessions", f.IncludeOrphans)
+	where, args := db.BuildSidebarRootSQL(rootFilter, dialect)
 	if count && !f.Starred {
 		return CountSessionsSQL(dialect.SignedAggregate("COUNT(*)"), where), args
 	}

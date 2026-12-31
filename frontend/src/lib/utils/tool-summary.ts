@@ -1,16 +1,10 @@
 // ABOUTME: Builds a structured one-line summary for a tool call header.
 // ABOUTME: Pure; reads input_json + result_content, conservative on counts.
+import { truncate } from "./format.js";
 import type { DbToolCall as ToolCall } from "../api/generated/index.js";
-import { isAbsolutePath, pathDisplayValue } from "./tool-params.js";
+import { editLines, isAbsolutePath, pathDisplayValue } from "./tool-params.js";
 
 const MAX = 100;
-
-/** Count lines, ignoring a single trailing newline. "" -> 0, "a\nb\n" -> 2. */
-function countLines(s: string): number {
-  if (s === "") return 0;
-  const body = s.endsWith("\n") ? s.slice(0, -1) : s;
-  return body === "" ? 0 : body.split("\n").length;
-}
 
 /** Replies Claude Code and OpenCode give when a search finds nothing. */
 const EMPTY_SEARCH_REPLIES = new Set(["No files found", "No matches found"]);
@@ -50,7 +44,7 @@ function countSearchResults(s: string | undefined): SearchCount | null {
 }
 
 function firstLine(s: string): string {
-  return (s.split("\n")[0] ?? "").slice(0, MAX);
+  return truncate(s.split("\n")[0] ?? "", MAX);
 }
 
 function asString(v: unknown): string | null {
@@ -69,7 +63,8 @@ function parseParams(toolCall: ToolCall): Params | null {
   }
 }
 
-function fileArg(p: Params): string | null {
+function fileArg(toolCall: ToolCall, p: Params): string | null {
+  if (toolCall.file_path) return toolCall.file_path;
   return asString(p.file_path) ?? asString(p.path) ?? asString(p.filePath) ?? asString(p.file);
 }
 
@@ -81,8 +76,7 @@ function isSpecialSummaryTool(name: string, category: string | undefined): boole
 }
 
 export function summarizeToolCallPath(toolCall: ToolCall): string | null {
-  const p = parseParams(toolCall);
-  if (!p) return null;
+  const p = parseParams(toolCall) ?? {};
 
   const key = toolCall.category || toolCall.tool_name;
   const hasPathSummary =
@@ -97,7 +91,7 @@ export function summarizeToolCallPath(toolCall: ToolCall): string | null {
       !asString(p.query));
   if (!hasPathSummary) return null;
 
-  const path = fileArg(p);
+  const path = fileArg(toolCall, p);
   return path && isAbsolutePath(path) && pathDisplayValue(path) !== path ? path : null;
 }
 
@@ -107,14 +101,18 @@ function todoSummary(p: Params): string | null {
   const items = todos as Array<{ content?: unknown; status?: unknown }>;
   const target = items.find((t) => t?.status === "in_progress") ?? items[items.length - 1];
   const text = asString(target?.content);
-  return text ? `→ ${text}`.slice(0, MAX) : null;
+  return text ? truncate(`→ ${text}`, MAX) : null;
 }
 
 function specialSummary(name: string, p: Params): string | null {
+  if (name === "code_interpreter") {
+    const program = asString(p.command);
+    return program ? firstLine(program) : null;
+  }
   if (name === "TodoWrite") return todoSummary(p);
   if (name === "TaskCreate") {
     const subject = asString(p.subject);
-    return subject ? subject.slice(0, MAX) : null;
+    return subject ? truncate(subject, MAX) : null;
   }
   if (name === "TaskUpdate") {
     const parts: string[] = [];
@@ -124,14 +122,20 @@ function specialSummary(name: string, p: Params): string | null {
     if (status) parts.push(status);
     const subject = asString(p.subject);
     if (subject) parts.push(subject);
-    return parts.length ? parts.join(" · ").slice(0, MAX) : null;
+    return parts.length ? truncate(parts.join(" · "), MAX) : null;
   }
   if (name === "Skill" || name === "skill") {
     const skill = asString(p.skill) ?? asString(p.name);
-    return skill ? skill.slice(0, MAX) : null;
+    return skill ? truncate(skill, MAX) : null;
   }
   if (name === "ToolSearch") {
     const query = asString(p.query);
+    return query ? firstLine(query) : null;
+  }
+  if (name === "web_search" || name === "tool_search") {
+    const queries = Array.isArray(p.queries) ? p.queries : [];
+    const query =
+      asString(p.query) ?? asString(queries[0]) ?? asString(p.pattern) ?? asString(p.url);
     return query ? firstLine(query) : null;
   }
   return null;
@@ -147,8 +151,11 @@ function isTaskCall(name: string, cat: string | undefined): boolean {
  * input_json and reads result_content; never throws.
  */
 export function summarizeToolCall(toolCall: ToolCall): string | null {
-  const p = parseParams(toolCall);
-  if (!p) return null;
+  // A code-mode script has no JSON params; its commands name the call.
+  const command = toolCall.commands?.[0];
+  if (command) return `$ ${firstLine(command)}`;
+
+  const p = parseParams(toolCall) ?? {};
 
   const name = toolCall.tool_name;
   const cat = toolCall.category;
@@ -161,36 +168,36 @@ export function summarizeToolCall(toolCall: ToolCall): string | null {
     return desc ? firstLine(desc) : null;
   }
 
-  const key = cat || name;
+  const key = cat === "Read" && name === "find" && asString(p.pattern) ? "Glob" : cat || name;
 
   if (key === "Bash") {
     const cmd = asString(p.command) ?? asString(p.cmd);
     return cmd ? `$ ${firstLine(cmd)}` : null;
   }
   if (key === "Read") {
-    const file = fileArg(p);
+    const file = fileArg(toolCall, p);
     if (!file) return null;
-    const lines = toolCall.result_content ? countLines(toolCall.result_content) : 0;
+    const lines = toolCall.result_content ? editLines(toolCall.result_content).length : 0;
     const suffix = lines > 0 ? ` (${lines} lines)` : "";
     return `${pathDisplayValue(file)}${suffix}`;
   }
   if (key === "Edit") {
-    const file = fileArg(p);
+    const file = fileArg(toolCall, p);
     if (!file) return null;
     const oldS = p.old_string ?? p.oldString;
     const newS = p.new_string ?? p.newString;
     let suffix = "";
     if (typeof oldS === "string" && typeof newS === "string") {
-      const added = countLines(newS);
-      const removed = countLines(oldS);
+      const added = editLines(newS).length;
+      const removed = editLines(oldS).length;
       if (added > 0 || removed > 0) suffix = ` (+${added} -${removed})`;
     }
     return `${pathDisplayValue(file)}${suffix}`;
   }
   if (key === "Write") {
-    const file = fileArg(p);
+    const file = fileArg(toolCall, p);
     if (!file) return null;
-    const added = typeof p.content === "string" ? countLines(p.content) : 0;
+    const added = typeof p.content === "string" ? editLines(p.content).length : 0;
     const suffix = added > 0 ? ` (+${added})` : "";
     return `${pathDisplayValue(file)}${suffix}`;
   }
@@ -202,23 +209,23 @@ export function summarizeToolCall(toolCall: ToolCall): string | null {
       const results = countSearchResults(toolCall.result_content);
       if (results) suffix = ` (${results.count} ${results.unit ?? "matches"})`;
     }
-    return `${pattern.slice(0, MAX)}${suffix}`;
+    return `${truncate(pattern, MAX)}${suffix}`;
   }
   if (key === "Glob") {
     const pattern = asString(p.pattern);
     if (!pattern) return null;
     const results = countSearchResults(toolCall.result_content);
     const suffix = results ? ` (${results.count} files)` : "";
-    return `${pattern.slice(0, MAX)}${suffix}`;
+    return `${truncate(pattern, MAX)}${suffix}`;
   }
 
   // Generic structured fallback: any tool exposing a known key arg.
-  const file = fileArg(p);
+  const file = fileArg(toolCall, p);
   if (file) return pathDisplayValue(file);
   const cmd = asString(p.command) ?? asString(p.cmd);
   if (cmd) return `$ ${firstLine(cmd)}`;
   const pattern = asString(p.pattern);
-  if (pattern) return pattern.slice(0, MAX);
+  if (pattern) return truncate(pattern, MAX);
 
   return null;
 }
@@ -270,5 +277,5 @@ export function summarizeToolInputPreview(preview: string): string {
     }
     return previewValue(key, value);
   }
-  return preview.replace(/\s+/g, " ").trim().slice(0, MAX);
+  return truncate(preview.replace(/\s+/g, " ").trim(), MAX);
 }

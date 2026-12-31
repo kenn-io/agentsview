@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -72,15 +74,21 @@ func TestTrySessionRefreshRefusesContentionAtEachStage(t *testing.T) {
 					holdSync()
 				}
 				if stage == "s3 child" {
-					oldStat := statClaudeS3Session
-					statClaudeS3Session = func(string) (parser.S3Object, error) {
-						return parser.S3Object{}, missingS3ObjectError()
+					oldStat := sourcefile.StatClaudeS3Session
+					sourcefile.StatClaudeS3Session = func(string) (parser.S3Object, error) {
+						return parser.S3Object{}, syncfixture.MissingS3ObjectError()
 					}
-					t.Cleanup(func() { statClaudeS3Session = oldStat })
+					t.Cleanup(func() { sourcefile.StatClaudeS3Session = oldStat })
 				}
 
 				err := engine.TrySyncSessionWithSubagentsContext(t.Context(), "parent")
 				require.ErrorIs(t, err, ErrSyncInProgress)
+				if stage == "parent" {
+					require.ErrorIs(t, err, ErrSessionRefreshNotStarted)
+					assert.NotContains(t, err.Error(), "\n")
+				} else {
+					require.NotErrorIs(t, err, ErrSessionRefreshNotStarted)
+				}
 				release <- struct{}{}
 				require.NoError(t, <-done)
 			})

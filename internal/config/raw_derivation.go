@@ -36,10 +36,10 @@ func (p PGConfig) ValidateRawDerivation(requireAuth bool) error {
 // server's token file or model settings.
 func (c Config) ValidatePGRawDerivation(p PGConfig) error {
 	if p.RawDerivation || p.RawTenant != "" {
-		if active, err := deploymentVarsActive("AGENTSVIEW_REQUIRE_AUTH"); err != nil {
+		if active, err := deploymentVarsActive(c.env, "AGENTSVIEW_REQUIRE_AUTH"); err != nil {
 			return err
 		} else if active {
-			if v, set, err := lookupEnvBool("AGENTSVIEW_REQUIRE_AUTH"); err != nil {
+			if v, set, err := lookupEnvBool(c.env, "AGENTSVIEW_REQUIRE_AUTH"); err != nil {
 				return err
 			} else if set {
 				c.RequireAuth = v

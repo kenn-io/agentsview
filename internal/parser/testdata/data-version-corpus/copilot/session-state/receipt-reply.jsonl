@@ -1,0 +1,6 @@
+{"type":"session.start","timestamp":"2026-09-01T12:00:00Z","data":{"sessionId":"receipt-reply"}}
+{"type":"user.message","timestamp":"2026-09-01T12:00:01Z","data":{"content":"Synthetic task"}}
+{"type":"session.usage_record","timestamp":"2026-09-01T12:00:02Z","data":{"usage":{"model":"gpt-5.4","outputTokens":95}}}
+{"type":"assistant.message","timestamp":"2026-09-01T12:00:02.001Z","data":{"content":"First reply","outputTokens":95,"model":"gpt-5.4"}}
+{"type":"session.usage_record","timestamp":"2026-09-01T12:00:03Z","data":{"usage":{"model":"gpt-5.4","outputTokens":403}}}
+{"type":"assistant.message","timestamp":"2026-09-01T12:00:03.001Z","data":{"content":"Second reply","outputTokens":403,"model":"gpt-5.4"}}

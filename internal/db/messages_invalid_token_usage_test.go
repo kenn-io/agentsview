@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"encoding/json/jsontext"
@@ -7,24 +7,26 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 // corruptTokenUsage writes a malformed token_usage blob straight to the
 // row. Nothing validates token_usage on the way in, so this is a state the
 // database can genuinely hold; the read path is what has to cope with it.
-func corruptTokenUsage(t *testing.T, d *DB, sessionID string, ordinal int, raw string) {
+func corruptTokenUsage(t *testing.T, d *db.DB, sessionID string, ordinal int, raw string) {
 	t.Helper()
-	_, err := d.getWriter().Exec(t.Context(),
+	_, err := d.Writer().Exec(t.Context(),
 		`UPDATE messages SET token_usage = ? WHERE session_id = ? AND ordinal = ?`,
 		raw, sessionID, ordinal,
 	)
 	require.NoError(t, err)
 }
 
-func seedMessageWithUsage(t *testing.T, d *DB) {
+func seedMessageWithUsage(t *testing.T, d *db.DB) {
 	t.Helper()
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:     "s1",
 		Ordinal:       0,
 		Role:          "assistant",
@@ -46,11 +48,11 @@ func TestReadPathDropsInvalidTokenUsage(t *testing.T) {
 
 	for _, tc := range []struct {
 		name string
-		read func(t *testing.T, d *DB) []Message
+		read func(t *testing.T, d *db.DB) []db.Message
 	}{
 		{
 			name: "GetMessages",
-			read: func(t *testing.T, d *DB) []Message {
+			read: func(t *testing.T, d *db.DB) []db.Message {
 				t.Helper()
 				got, err := d.GetMessages(t.Context(), "s1", 0, 100, true)
 				require.NoError(t, err)
@@ -59,7 +61,7 @@ func TestReadPathDropsInvalidTokenUsage(t *testing.T) {
 		},
 		{
 			name: "GetAllMessages",
-			read: func(t *testing.T, d *DB) []Message {
+			read: func(t *testing.T, d *db.DB) []db.Message {
 				t.Helper()
 				got, err := d.GetAllMessages(t.Context(), "s1")
 				require.NoError(t, err)
@@ -68,18 +70,18 @@ func TestReadPathDropsInvalidTokenUsage(t *testing.T) {
 		},
 		{
 			name: "GetMessagesWindow",
-			read: func(t *testing.T, d *DB) []Message {
+			read: func(t *testing.T, d *db.DB) []db.Message {
 				t.Helper()
 				from := 0
 				got, err := d.GetMessagesWindow(t.Context(), "s1",
-					MessageWindow{Limit: 100, Asc: true, From: &from})
+					db.MessageWindow{Limit: 100, Asc: true, From: &from})
 				require.NoError(t, err)
 				return got
 			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := testDB(t)
+			d := coretest.Open(t)
 			seedMessageWithUsage(t, d)
 			corruptTokenUsage(t, d, "s1", 0, truncated)
 
@@ -90,7 +92,7 @@ func TestReadPathDropsInvalidTokenUsage(t *testing.T) {
 
 			// The real regression: the row must be marshalable.
 			_, err := json.Marshal(struct {
-				Messages []Message `json:"messages"`
+				Messages []db.Message `json:"messages"`
 			}{Messages: got})
 			require.NoError(t, err)
 
@@ -103,7 +105,8 @@ func TestReadPathDropsInvalidTokenUsage(t *testing.T) {
 
 // Valid usage must still round-trip untouched.
 func TestReadPathPreservesValidTokenUsage(t *testing.T) {
-	d := testDB(t)
+	t.Parallel()
+	d := coretest.Open(t)
 	seedMessageWithUsage(t, d)
 
 	got, err := d.GetAllMessages(t.Context(), "s1")

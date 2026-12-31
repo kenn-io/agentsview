@@ -38,6 +38,7 @@ func (store *progressArtifactStore) BuildActivityReportArtifacts(
 }
 
 func TestActivityReportProgressBuildsKeepCallbacksRequestLocal(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		store := &progressArtifactStore{
 			started: make(chan struct{}, 2),

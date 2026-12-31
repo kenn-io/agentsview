@@ -3,11 +3,19 @@ package server
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -23,7 +31,12 @@ func (s *Server) registerDataRoutes() {
 	s.get(group, "/project-reclassification/candidates",
 		"List archive-wide reclassification candidates",
 		s.humaDataCandidates)
-	s.postLong(group, "/compact", "Compact local archive", s.humaDataCompact)
+	s.api.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[rebuilddb.CompactResult](), true, "")
+	s.stream(group, http.MethodPost, "/compact", "Compact local archive", s.humaDataCompact, streamJSONResponseSchema("DbCompactResult"))
+	s.postLong(group, "/migrate-images/preview",
+		"Preview inline tool-result image migration", s.humaDataMigrateImagesPreview)
+	s.postLong(group, "/migrate-images",
+		"Move retained inline tool-result images to files", s.humaDataMigrateImages)
 	s.postLong(group, "/strip-images/preview",
 		"Preview inline tool-result image removal", s.humaDataStripImagesPreview)
 	s.postLong(group, "/strip-images",
@@ -35,7 +48,7 @@ type dataProjectRulesInput struct {
 }
 
 type dataProjectRulesResponse struct {
-	db.ProjectRules
+	projectdb.ProjectRules
 	LocalMachine string `json:"local_machine"`
 }
 
@@ -46,11 +59,12 @@ type dataCandidatesInput struct {
 }
 
 type dataCandidatesResponse struct {
-	Candidates []db.WorktreeReclassificationCandidate `json:"candidates"`
+	Candidates []projectdb.WorktreeReclassificationCandidate `json:"candidates"`
 }
 
 type dataCompactInput struct {
-	Body dataCompactRequest
+	Accept string `header:"Accept" doc:"Use text/event-stream to stream progress"`
+	Body   dataCompactRequest
 }
 
 type dataCompactRequest struct {
@@ -102,13 +116,13 @@ type DataProjectsInput struct {
 	Timezone string `query:"timezone" doc:"Timezone for date bounds"`
 }
 
-func (in DataProjectsInput) filter() db.ProjectDateFilter {
-	return db.ProjectDateFilter{DateFrom: in.DateFrom, DateTo: in.DateTo, Timezone: in.Timezone}
+func (in DataProjectsInput) filter() projectdb.ProjectDateFilter {
+	return projectdb.ProjectDateFilter{DateFrom: in.DateFrom, DateTo: in.DateTo, Timezone: in.Timezone}
 }
 
 func (s *Server) humaDataProjects(
 	ctx context.Context, in *DataProjectsInput,
-) (*jsonOutput[db.ProjectInventory], error) {
+) (*jsonOutput[projectdb.ProjectInventory], error) {
 	inv, err := s.db.GetProjectInventory(ctx, in.filter())
 	if err != nil {
 		if handled := handleHumaContextError(err); handled != nil {
@@ -119,12 +133,12 @@ func (s *Server) humaDataProjects(
 		}
 		return nil, internalError("get project inventory error", err)
 	}
-	return &jsonOutput[db.ProjectInventory]{Body: inv}, nil
+	return &jsonOutput[projectdb.ProjectInventory]{Body: inv}, nil
 }
 
 func (s *Server) humaDataProjectSessions(
 	ctx context.Context, in *dataProjectSessionsInput,
-) (*jsonOutput[db.SessionPage], error) {
+) (*jsonOutput[listingdb.SessionPage], error) {
 	projectKey := strings.TrimSpace(in.ProjectKey)
 	if projectKey == "" {
 		return nil, apiError(http.StatusBadRequest, "project_key is required")
@@ -159,7 +173,7 @@ func (s *Server) humaDataProjectSessions(
 	if err != nil {
 		return nil, internalError("list project sessions", err)
 	}
-	return &jsonOutput[db.SessionPage]{Body: page}, nil
+	return &jsonOutput[listingdb.SessionPage]{Body: page}, nil
 }
 
 func (s *Server) localMachineName() string {
@@ -168,7 +182,7 @@ func (s *Server) localMachineName() string {
 			return machine
 		}
 	}
-	return s.cfg.InstallationID
+	return s.cfg.LocalSessionMachine()
 }
 
 func (s *Server) humaDataProjectRules(
@@ -205,7 +219,7 @@ func (s *Server) humaDataCandidates(
 		return nil, apiError(http.StatusBadRequest, "project_key is required")
 	}
 	candidates, err := s.db.ListArchiveWorktreeCandidates(ctx,
-		db.ArchiveWorktreeCandidateRequest{
+		projectdb.ArchiveWorktreeCandidateRequest{
 			ProjectDateFilter: in.filter(),
 			ProjectLabel:      in.ProjectLabel,
 			ProjectKey:        in.ProjectKey,
@@ -226,52 +240,111 @@ func (s *Server) humaDataCandidates(
 
 func (s *Server) humaDataCompact(
 	ctx context.Context, in *dataCompactInput,
-) (*jsonOutput[db.CompactResult], error) {
+) (*huma.StreamResponse, error) {
 	if !isLocalhostContext(ctx) {
 		return nil, apiError(
 			http.StatusForbidden,
 			"archive compaction is only permitted from localhost",
 		)
 	}
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
-	options := db.CompactOptions{}
-	if in != nil {
-		if in.Body.KeepBackup != nil {
-			options.KeepBackup = *in.Body.KeepBackup
-		}
+	options := rebuilddb.CompactOptions{}
+	if in.Body.KeepBackup != nil {
+		options.KeepBackup = *in.Body.KeepBackup
 	}
-	var (
-		result db.CompactResult
-		err    error
-	)
-	if s.localCompactRunner != nil {
-		result, err = s.localCompactRunner(ctx, options)
-	} else {
-		err = s.tryArchiveWrite(ctx, func() error {
+	run := func() (rebuilddb.CompactResult, error) {
+		var result rebuilddb.CompactResult
+		var err error
+		if s.localCompactRunner != nil {
+			result, err = s.localCompactRunner(ctx, options)
+		} else {
+			options.RunExclusive = func(work func() error) error { return s.tryArchiveWrite(ctx, work) }
 			result, err = local.Compact(ctx, options)
-			return err
-		})
+		}
+		if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, rebuilddb.ErrCompactInProgress) {
+			return result, apiError(http.StatusConflict, "another archive maintenance operation is already running")
+		}
+		if errors.Is(err, rebuilddb.ErrCompactRecoveryRequired) {
+			log.Printf("compact local archive error: %v", err)
+			headers := http.Header{}
+			response := writerClosedResponse(headers.Add, false)
+			response.Message = "archive compaction did not finish and saving stays paused; restart agentsview to recover the archive, then retry"
+			return result, huma.ErrorWithHeaders(response, headers)
+		}
+		if errors.Is(err, context.Canceled) {
+			return result, err
+		}
+		if handled := handleHumaReadOnly(err); handled != nil {
+			if errors.Is(handled, db.ErrWriterClosed) {
+				return result, writerClosedError(s.archiveStale())
+			}
+			return result, handled
+		}
+		if err != nil {
+			return result, internalError("compact local archive error", err)
+		}
+		return result, nil
 	}
-	if errors.Is(err, syncpkg.ErrSyncInProgress) ||
-		errors.Is(err, db.ErrCompactInProgress) {
-		return nil, apiError(
-			http.StatusConflict,
-			"another archive maintenance operation is already running",
-		)
+	if !strings.Contains(in.Accept, "text/event-stream") {
+		result, err := run()
+		if err != nil {
+			return nil, err
+		}
+		return jsonStreamResponse(result)
 	}
-	if handled := handleHumaContextError(err); handled != nil {
-		return nil, handled
-	}
-	if handled := handleHumaReadOnly(err); handled != nil {
-		return nil, handled
-	}
-	if err != nil {
-		return nil, internalError("compact local archive error", err)
-	}
-	return &jsonOutput[db.CompactResult]{Body: result}, nil
+	return &huma.StreamResponse{Body: func(hctx huma.Context) {
+		if _, ok := hctx.BodyWriter().(interface {
+			http.ResponseWriter
+			http.Flusher
+		}); !ok {
+			writeHumaJSON(hctx, http.StatusInternalServerError, apiResponseError{Message: "streaming not supported"})
+			return
+		}
+		var stream *SSEStream
+		options.Progress = func(progress rebuilddb.CompactProgress) {
+			if stream == nil {
+				stream, _ = newHumaSSEStream(hctx)
+			}
+			if stream != nil {
+				stream.SendJSON("progress", progress)
+			}
+		}
+		result, err := run()
+		if err != nil {
+			status := http.StatusInternalServerError
+			if statusErr, ok := errors.AsType[huma.StatusError](err); ok {
+				status = statusErr.GetStatus()
+			}
+			var headers http.Header
+			if headersErr, ok := errors.AsType[huma.HeadersError](err); ok {
+				headers = headersErr.GetHeaders()
+			}
+			if stream != nil {
+				stream.SendJSON("error", struct {
+					Error   string      `json:"error"`
+					Status  int         `json:"status"`
+					Headers http.Header `json:"headers,omitempty"`
+				}{err.Error(), status, headers})
+				return
+			}
+			for name, values := range headers {
+				for _, value := range values {
+					hctx.AppendHeader(name, value)
+				}
+			}
+			writeHumaJSON(hctx, status, apiResponseError{Status: status, Message: err.Error()})
+			return
+		}
+		if stream == nil {
+			stream, _ = newHumaSSEStream(hctx)
+		}
+		if stream != nil {
+			stream.SendJSON("done", result)
+		}
+	}}, nil
 }
 
 // stripImagesTarget applies the same access gates as archive compaction and
@@ -279,32 +352,39 @@ func (s *Server) humaDataCompact(
 // remote caller cannot probe which backend is serving.
 func (s *Server) stripImagesTarget(
 	ctx context.Context, project, before string,
-) (*db.DB, db.StripImagesFilter, error) {
+) (*archivedb.DB, rebuilddb.StripImagesFilter, error) {
 	if !isLocalhostContext(ctx) {
-		return nil, db.StripImagesFilter{}, apiError(
+		return nil, rebuilddb.StripImagesFilter{}, apiError(
 			http.StatusForbidden,
-			"tool-result image removal is only permitted from localhost",
+			"tool-result image maintenance is only permitted from localhost",
 		)
 	}
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok {
-		return nil, db.StripImagesFilter{}, apiError(
+		return nil, rebuilddb.StripImagesFilter{}, apiError(
 			http.StatusNotImplemented, "not available in remote mode",
 		)
 	}
 	if before != "" {
 		if _, err := time.Parse("2006-01-02", before); err != nil {
-			return nil, db.StripImagesFilter{}, apiError(
+			return nil, rebuilddb.StripImagesFilter{}, apiError(
 				http.StatusBadRequest, "before must be a YYYY-MM-DD date",
 			)
 		}
 	}
-	return local, db.StripImagesFilter{Project: project, Before: before}, nil
+	return local, rebuilddb.StripImagesFilter{Project: project, Before: before}, nil
 }
 
 func (s *Server) humaDataStripImagesPreview(
 	ctx context.Context, in *dataStripImagesPreviewInput,
-) (*jsonOutput[db.StripImagesReport], error) {
+) (*jsonOutput[rebuilddb.StripImagesReport], error) {
+	return s.previewImageMaintenance(ctx, in, "preview tool result image removal error", (*archivedb.DB).PreviewStripToolImages)
+}
+
+func (s *Server) previewImageMaintenance(
+	ctx context.Context, in *dataStripImagesPreviewInput, message string,
+	preview func(*archivedb.DB, context.Context, rebuilddb.StripImagesFilter) (rebuilddb.StripImagesReport, error),
+) (*jsonOutput[rebuilddb.StripImagesReport], error) {
 	var project, before string
 	if in != nil {
 		project, before = in.Body.Project, in.Body.Before
@@ -313,7 +393,7 @@ func (s *Server) humaDataStripImagesPreview(
 	if err != nil {
 		return nil, err
 	}
-	report, err := local.PreviewStripToolImages(ctx, filter)
+	report, err := preview(local, ctx, filter)
 	if handled := handleHumaContextError(err); handled != nil {
 		return nil, handled
 	}
@@ -321,14 +401,14 @@ func (s *Server) humaDataStripImagesPreview(
 		return nil, handled
 	}
 	if err != nil {
-		return nil, internalError("preview tool result image removal error", err)
+		return nil, internalError(message, err)
 	}
-	return &jsonOutput[db.StripImagesReport]{Body: report}, nil
+	return &jsonOutput[rebuilddb.StripImagesReport]{Body: report}, nil
 }
 
 func (s *Server) humaDataStripImages(
 	ctx context.Context, in *dataStripImagesInput,
-) (*jsonOutput[db.StripImagesReport], error) {
+) (*jsonOutput[rebuilddb.StripImagesReport], error) {
 	if in == nil || in.Body.Confirmed == nil || !*in.Body.Confirmed {
 		return nil, apiError(http.StatusBadRequest,
 			"confirmed must be true to remove stored image payloads")
@@ -337,28 +417,52 @@ func (s *Server) humaDataStripImages(
 	if err != nil {
 		return nil, err
 	}
-	var report db.StripImagesReport
-	// StripToolImages documents that the caller owns the archive write lock;
-	// the daemon's foreground exclusive boundary is that ownership, not the
-	// CLI flock, and it refuses rather than queues behind a worker pass.
-	err = s.tryArchiveWrite(ctx, func() error {
-		var stripErr error
-		report, stripErr = local.StripToolImages(ctx, filter)
+	return s.applyImageMaintenance(ctx, "strip tool result images error", func() (rebuilddb.StripImagesReport, error) {
+		return local.StripToolImages(ctx, filter)
+	})
+}
+
+func (s *Server) humaDataMigrateImagesPreview(
+	ctx context.Context, in *dataStripImagesPreviewInput,
+) (*jsonOutput[rebuilddb.StripImagesReport], error) {
+	return s.previewImageMaintenance(ctx, in, "preview tool result image migration error", (*archivedb.DB).PreviewMigrateToolImages)
+}
+
+func (s *Server) humaDataMigrateImages(
+	ctx context.Context, in *dataStripImagesInput,
+) (*jsonOutput[rebuilddb.StripImagesReport], error) {
+	if in == nil || in.Body.Confirmed == nil || !*in.Body.Confirmed {
+		return nil, apiError(http.StatusBadRequest, "confirmed must be true to move stored image payloads")
+	}
+	local, filter, err := s.stripImagesTarget(ctx, in.Body.Project, in.Body.Before)
+	if err != nil {
+		return nil, err
+	}
+	return s.applyImageMaintenance(ctx, "migrate tool result images error", func() (rebuilddb.StripImagesReport, error) {
+		return local.MigrateToolImages(ctx, filter, func(mediaType string, body []byte) (string, bool, error) {
+			return assets.Put(filepath.Join(s.cfg.DataDir, "assets"), mediaType, body)
+		})
+	})
+}
+
+func (s *Server) applyImageMaintenance(
+	ctx context.Context, message string, apply func() (rebuilddb.StripImagesReport, error),
+) (*jsonOutput[rebuilddb.StripImagesReport], error) {
+	var report rebuilddb.StripImagesReport
+	err := s.tryArchiveWrite(ctx, func() error {
+		var applyErr error
+		report, applyErr = apply()
 		// An error can follow per-session commits, even with an empty report.
-		if stripErr != nil || report.Changed > 0 {
+		if applyErr != nil || report.Changed > 0 {
 			s.notifySessionMutation()
 		}
 		if report.Changed > 0 && s.broadcaster != nil {
 			s.broadcaster.Emit("sessions")
 		}
-		return stripErr
+		return applyErr
 	})
-	if errors.Is(err, syncpkg.ErrSyncInProgress) ||
-		errors.Is(err, db.ErrCompactInProgress) {
-		return nil, apiError(
-			http.StatusConflict,
-			"another archive maintenance operation is already running",
-		)
+	if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, rebuilddb.ErrCompactInProgress) {
+		return nil, apiError(http.StatusConflict, "another archive maintenance operation is already running")
 	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return nil, handled
@@ -367,7 +471,7 @@ func (s *Server) humaDataStripImages(
 		return nil, handled
 	}
 	if err != nil {
-		return nil, internalError("strip tool result images error", err)
+		return nil, internalError(message, err)
 	}
-	return &jsonOutput[db.StripImagesReport]{Body: report}, nil
+	return &jsonOutput[rebuilddb.StripImagesReport]{Body: report}, nil
 }

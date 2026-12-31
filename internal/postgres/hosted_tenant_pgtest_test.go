@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/rawsync"
 )
 
@@ -27,26 +28,38 @@ type hostedFixture struct {
 
 func newHostedFixture(t *testing.T, tenant string) hostedFixture {
 	t.Helper()
-	schema := fmt.Sprintf("hosted_test_%x", rand.Uint64())
-	role := schema + "_runtime"
-	admin, err := Open(t.Context(), testPGURL(t), schema, false)
+	// The first fixture in a test's database uses the copy of the tenant's
+	// template; later ones, such as one per subtest, get a new schema.
+	schema := "hosted_test_" + strings.ReplaceAll(tenant, "-", "_")
+	pgURL := testPGHostedURL(t, schema, tenant)
+	fresh := takeFreshSchemaCopy(t, pgURL, schema)
+	if !fresh {
+		schema = fmt.Sprintf("hosted_test_%x", rand.Uint64())
+	}
+	// Roles are server-wide, so each fixture's role has its own name.
+	role := fmt.Sprintf("hosted_test_%x_runtime", rand.Uint64())
+	admin, err := Open(t.Context(), pgURL, schema, false)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, err := admin.ExecContext(context.WithoutCancel(t.Context()), `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`)
-		assert.NoError(t, err)
-		_, err = admin.ExecContext(context.WithoutCancel(t.Context()), `DROP ROLE IF EXISTS "`+role+`"`)
-		assert.NoError(t, err)
-		assert.NoError(t, admin.Close())
-	})
-	require.NoError(t, EnsureHostedTenant(t.Context(), admin, schema, tenant))
+	t.Cleanup(func() { assert.NoError(t, admin.Close()) })
+	if !fresh {
+		require.NoError(t, EnsureHostedTenant(t.Context(), admin, schema, tenant))
+	}
 	_, err = admin.ExecContext(t.Context(), `CREATE ROLE "`+role+`" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT`)
 	require.NoError(t, err)
+	// Roles are server-wide, so the role is dropped here; the schema goes
+	// with the test's database.
+	t.Cleanup(func() {
+		_, err := admin.ExecContext(context.WithoutCancel(t.Context()), `DROP OWNED BY "`+role+`"`)
+		assert.NoError(t, err)
+		_, err = admin.ExecContext(context.WithoutCancel(t.Context()), `DROP ROLE "`+role+`"`)
+		assert.NoError(t, err)
+	})
 	_, err = admin.ExecContext(t.Context(), `GRANT USAGE ON SCHEMA "`+schema+`" TO "`+role+`";
  GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "`+schema+`" TO "`+role+`";
  GRANT USAGE ON ALL SEQUENCES IN SCHEMA "`+schema+`" TO "`+role+`"`)
 	require.NoError(t, err)
 	password := setHostedFixturePassword(t, admin, role)
-	dsn, err := appendConnParams(testPGURL(t), map[string]string{"password": password, "user": role, "search_path": "public", "agentsview.tenant_id": "wrong"})
+	dsn, err := appendConnParams(pgURL, map[string]string{"password": password, "user": role, "search_path": "public", "agentsview.tenant_id": "wrong"})
 	require.NoError(t, err)
 	runtime, err := OpenHosted(t.Context(), dsn, schema, tenant, false)
 	require.NoError(t, err)
@@ -55,6 +68,7 @@ func newHostedFixture(t *testing.T, tenant string) hostedFixture {
 }
 
 func TestHostedTenantIsolation(t *testing.T) {
+	t.Parallel()
 	a := newHostedFixture(t, "tenant-a")
 	b := newHostedFixture(t, "tenant-b")
 	for _, f := range []hostedFixture{a, b} {
@@ -84,6 +98,13 @@ func TestHostedTenantIsolation(t *testing.T) {
 	}
 	require.NoError(t, conn.Close())
 	require.NoError(t, CheckHostedTenant(t.Context(), a.runtime, a.schema, a.tenant))
+	// Upgrade a journal installed before the checkpoint function's grant was revoked.
+	_, syncer, _ := newUsageJournalFixture(t)
+	_, err = syncer.pg.ExecContext(t.Context(), `GRANT EXECUTE ON FUNCTION checkpoint_usage_history() TO PUBLIC`)
+	require.NoError(t, err)
+	assert.Error(t, CheckHostedTenant(t.Context(), a.runtime, a.schema, a.tenant))
+	ensureUsageChangeJournalPG(t.Context(), syncer.pg)
+	require.NoError(t, CheckHostedTenant(t.Context(), a.runtime, a.schema, a.tenant))
 	assert.Error(t, CheckHostedTenant(t.Context(), a.admin, a.schema, a.tenant))
 	assert.Error(t, CheckHostedTenant(t.Context(), a.runtime, b.schema, a.tenant))
 	// Binding metadata must not be mutable even with table DML grants.
@@ -94,6 +115,7 @@ func TestHostedTenantIsolation(t *testing.T) {
 }
 
 func TestHostedTenantPoolAndCatalog(t *testing.T) {
+	t.Parallel()
 	f := newHostedFixture(t, "tenant-a")
 	assert.Equal(t, 5, f.runtime.Stats().MaxOpenConnections)
 	for round := 0; round < 2; round++ {
@@ -123,6 +145,7 @@ func TestHostedTenantPoolAndCatalog(t *testing.T) {
 }
 
 func TestHostedTenantRejectsForeignRawRowsAndUnknownTables(t *testing.T) {
+	t.Parallel()
 	pg := newHostedLegacyFixture(t)
 	var schema string
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema))
@@ -166,6 +189,7 @@ func TestHostedDowngradeRefusesDialogueRelation(t *testing.T) {
 // Dropping a tenant or mirror schema must not take pg_trgm, and every other
 // tenant's trigram indexes, with it.
 func TestHostedProvisioningKeepsTrigramInPublic(t *testing.T) {
+	t.Parallel()
 	for _, mirror := range []bool{false, true} {
 		t.Run(fmt.Sprintf("mirror installed first %t", mirror), func(t *testing.T) {
 			owner, err := Open(t.Context(), isolatedPGDatabase(t), "public", false)
@@ -198,6 +222,7 @@ func TestHostedProvisioningKeepsTrigramInPublic(t *testing.T) {
 // A provisioner that cannot move another owner's extension leaves search
 // unindexed rather than tying tenant indexes to a droppable schema.
 func TestHostedProvisioningSkipsTrigramIndexesItCannotRelocate(t *testing.T) {
+	t.Parallel()
 	dsn := isolatedPGDatabase(t)
 	admin, err := Open(t.Context(), dsn, "public", false)
 	require.NoError(t, err)
@@ -218,31 +243,17 @@ func TestHostedProvisioningSkipsTrigramIndexesItCannotRelocate(t *testing.T) {
 
 	require.NoError(t, EnsureHostedTenant(t.Context(), owner, "tenant_a", "tenant-a"))
 	assert.Equal(t, "mirror", trigramSchema(t, owner))
+	require.Error(t, BuildToolSearchIndexes(t.Context(), owner, "tenant_a", false))
 	var indexed bool
 	require.NoError(t, owner.QueryRowContext(t.Context(), `SELECT to_regclass('tenant_a.idx_messages_dialogue_trgm') IS NOT NULL`).Scan(&indexed))
 	assert.False(t, indexed)
+	for _, index := range toolSearchIndexesPG {
+		assert.False(t, pgIndexValid(t.Context(), owner, "tenant_a", index.name), index.name)
+	}
 }
 
 // isolatedPGDatabase returns a DSN for a new database dropped at cleanup, so a
 // test controls whether and where database-wide extensions are installed.
-func isolatedPGDatabase(t *testing.T) string {
-	t.Helper()
-	admin, err := Open(t.Context(), testPGURL(t), "public", false)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, admin.Close()) })
-	database := fmt.Sprintf("hosted_trgm_%x", rand.Uint64())
-	if _, err = admin.ExecContext(t.Context(), `CREATE DATABASE `+database); err != nil {
-		t.Skipf("cannot create an isolated database: %v", err)
-	}
-	t.Cleanup(func() {
-		_, err := admin.ExecContext(context.WithoutCancel(t.Context()), `DROP DATABASE IF EXISTS `+database+` WITH (FORCE)`)
-		assert.NoError(t, err)
-	})
-	dsn := mustParseURL(t, testPGURL(t))
-	dsn.Path = "/" + database
-	return dsn.String()
-}
-
 func mustParseURL(t *testing.T, raw string) *url.URL {
 	t.Helper()
 	parsed, err := url.Parse(raw)
@@ -258,6 +269,7 @@ func trigramSchema(t *testing.T, pg *sql.DB) string {
 }
 
 func TestHostedTenantBoundCustodyRejectsMismatch(t *testing.T) {
+	t.Parallel()
 	pg := newHostedLegacyFixture(t)
 	s, err := NewTenantRawIngestStore(pg, "tenant-a")
 	require.NoError(t, err)
@@ -268,6 +280,7 @@ func TestHostedTenantBoundCustodyRejectsMismatch(t *testing.T) {
 }
 
 func TestHostedTenantAuthAndJobFences(t *testing.T) {
+	t.Parallel()
 	// Deliberately use an unrestricted legacy pool: explicit library fences must
 	// work independently of the hosted role's redundant RLS enforcement.
 	pg := newHostedLegacyFixture(t)
@@ -348,6 +361,7 @@ func TestHostedTenantAuthAndJobFences(t *testing.T) {
 }
 
 func TestHostedTenantRejectsDynamicVectorStorageBeforeMutation(t *testing.T) {
+	t.Parallel()
 	pg := newHostedLegacyFixture(t)
 	var schema string
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema))
@@ -363,6 +377,7 @@ func TestHostedTenantRejectsDynamicVectorStorageBeforeMutation(t *testing.T) {
 }
 
 func TestHostedTenantRuntimeRoleGate(t *testing.T) {
+	t.Parallel()
 	f := newHostedFixture(t, "tenant-a")
 	for _, test := range []struct{ name, grant, revoke string }{
 		{"bypass", `ALTER ROLE "` + f.role + `" BYPASSRLS`, `ALTER ROLE "` + f.role + `" NOBYPASSRLS`},
@@ -393,10 +408,11 @@ func TestHostedTenantRuntimeRoleGate(t *testing.T) {
 }
 
 func TestHostedTenantAdoptsLegacyAndEnforcesRelationships(t *testing.T) {
+	t.Parallel()
 	pg := newHostedLegacyFixture(t)
 	var schema string
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema))
-	_, err := pg.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent) VALUES('preserved','project','device','claude'); INSERT INTO starred_sessions(session_id) VALUES('preserved')`)
+	_, err := pg.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent) VALUES('preserved','project','device','claude'); INSERT INTO starred_sessions(session_id) VALUES('preserved'); INSERT INTO session_frustration_counts(session_id,session_version,rules_version,marker_count) VALUES ('preserved','old',1,1)`)
 	require.NoError(t, err)
 	var journalExists bool
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT to_regclass('usage_session_changes') IS NOT NULL`).Scan(&journalExists))
@@ -404,6 +420,9 @@ func TestHostedTenantAdoptsLegacyAndEnforcesRelationships(t *testing.T) {
 	require.NoError(t, EnsureHostedTenant(t.Context(), pg, schema, "tenant-a"))
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT to_regclass('usage_session_changes') IS NOT NULL`).Scan(&journalExists))
 	assert.False(t, journalExists, "hosted adoption removes the legacy journal")
+	var countsExist bool
+	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT to_regclass('session_frustration_counts') IS NOT NULL`).Scan(&countsExist))
+	assert.False(t, countsExist, "hosted adoption removes derived frustration counts")
 	var journalTriggers int
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_trigger WHERE tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace=$1::regnamespace) AND tgname LIKE 'trg_uc_%'`, schema).Scan(&journalTriggers))
 	assert.Zero(t, journalTriggers, "hosted adoption removes legacy journal triggers")
@@ -438,6 +457,7 @@ func newHostedLegacyFixture(t *testing.T) *sql.DB {
 }
 
 func TestHostedTenantCustodyRoundTrip(t *testing.T) {
+	t.Parallel()
 	f := newHostedFixture(t, "tenant-a")
 	auth, err := NewTenantRawDeviceAuthStore(f.runtime, f.tenant)
 	require.NoError(t, err)
@@ -462,6 +482,7 @@ func TestHostedTenantCustodyRoundTrip(t *testing.T) {
 }
 
 func TestHostedTenantReadStore(t *testing.T) {
+	t.Parallel()
 	f := newHostedFixture(t, "tenant-a")
 	_, err := f.runtime.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent) VALUES('read-id','kept','device','claude')`)
 	require.NoError(t, err)
@@ -477,6 +498,7 @@ func TestHostedTenantReadStore(t *testing.T) {
 }
 
 func TestHostedTenantRejectsPrivilegedFunctions(t *testing.T) {
+	t.Parallel()
 	f := newHostedFixture(t, "tenant-a")
 	_, err := f.admin.ExecContext(t.Context(), `CREATE FUNCTION privileged_read() RETURNS integer LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'`)
 	require.NoError(t, err)
@@ -484,6 +506,7 @@ func TestHostedTenantRejectsPrivilegedFunctions(t *testing.T) {
 }
 
 func TestHostedTenantProvisioningUsesOneConnection(t *testing.T) {
+	t.Parallel()
 	pg := newHostedLegacyFixture(t)
 	var schema string
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema))
@@ -494,6 +517,7 @@ func TestHostedTenantProvisioningUsesOneConnection(t *testing.T) {
 }
 
 func TestHostedTenantUpgradeInstallsTablesBeforeCatalogCheck(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ table, index string }{
 		{"friction_findings", "idx_friction_findings_session"},
 		{"commit_links", "idx_commit_links_sha"},
@@ -515,7 +539,87 @@ func TestHostedTenantUpgradeInstallsTablesBeforeCatalogCheck(t *testing.T) {
 	}
 }
 
+func TestHostedTenantUpgradePreservesLegacyFrictionFindings(t *testing.T) {
+	t.Parallel()
+	f := newHostedFixture(t, "tenant-a")
+	ctx := t.Context()
+	_, err := f.admin.ExecContext(ctx, `ALTER TABLE friction_findings DROP COLUMN error_group_key`)
+	require.NoError(t, err)
+	_, err = f.runtime.ExecContext(ctx, `INSERT INTO sessions(id,project,machine,agent) VALUES ('legacy','p','m','claude');
+		INSERT INTO friction_findings(session_id,kind,detector,title,fingerprint,seq,rules_version)
+		VALUES ('legacy','error','tool_error','legacy failure','fp',0,'friction-v2')`)
+	require.NoError(t, err)
+
+	require.NoError(t, EnsureHostedTenant(ctx, f.admin, f.schema, f.tenant))
+	require.NoError(t, CheckHostedTenant(ctx, f.runtime, f.schema, f.tenant))
+	var groupKey sql.NullString
+	require.NoError(t, f.runtime.QueryRowContext(ctx, `SELECT error_group_key FROM friction_findings
+		WHERE session_id='legacy' AND title='legacy failure'`).Scan(&groupKey))
+	assert.False(t, groupKey.Valid, "legacy findings start without a grouping key")
+}
+
+// Hosted schemas provisioned before pricing_meta kept the OpenRouter
+// ownership list as a model_pricing row and the pricing times as text.
+// Provisioning, for an adopted mirror and for an already bound tenant,
+// moves the list into a tenant-protected pricing_meta and types the times.
+func TestHostedTenantProvisioningUpgradesOldPricingLayout(t *testing.T) {
+	oldLayout := func(t *testing.T, db *sql.DB, tenantColumn, tenantValue string) {
+		t.Helper()
+		for _, statement := range []string{
+			`DROP TABLE pricing_meta`,
+			`ALTER TABLE model_pricing DROP COLUMN updated_at`,
+			`ALTER TABLE model_pricing ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''`,
+			`INSERT INTO model_pricing (` + tenantColumn + `model_pattern, updated_at) VALUES
+				(` + tenantValue + `'_openrouter_models', '["or/model-a"]'),
+				(` + tenantValue + `'acme/model', '2026-07-01T00:00:02Z')`,
+		} {
+			_, err := db.ExecContext(t.Context(), statement)
+			require.NoError(t, err, statement)
+		}
+	}
+	// Only pushes, which run as the owner, read pricing_meta; the runtime
+	// role reads prices.
+	upgraded := func(t *testing.T, owner, runtime *sql.DB) {
+		t.Helper()
+		var owned string
+		require.NoError(t, owner.QueryRowContext(t.Context(),
+			`SELECT value FROM pricing_meta WHERE key = '_openrouter_models'`,
+		).Scan(&owned))
+		assert.Equal(t, `["or/model-a"]`, owned)
+		var patterns []string
+		rows, err := runtime.QueryContext(t.Context(), `SELECT model_pattern FROM model_pricing`)
+		require.NoError(t, err)
+		defer rows.Close()
+		for rows.Next() {
+			var pattern string
+			require.NoError(t, rows.Scan(&pattern))
+			patterns = append(patterns, pattern)
+		}
+		require.NoError(t, rows.Err())
+		assert.Equal(t, []string{"acme/model"}, patterns)
+		require.NoError(t, CheckSchemaCompat(t.Context(), runtime),
+			"typed pricing times pass the reader's schema check")
+	}
+
+	t.Run("bound tenant", func(t *testing.T) {
+		f := newHostedFixture(t, "tenant-a")
+		oldLayout(t, f.admin, "tenant_id, ", "'tenant-a', ")
+		require.NoError(t, EnsureHostedTenant(t.Context(), f.admin, f.schema, f.tenant))
+		require.NoError(t, CheckHostedTenant(t.Context(), f.runtime, f.schema, f.tenant))
+		upgraded(t, f.admin, f.runtime)
+	})
+	t.Run("adopted mirror", func(t *testing.T) {
+		pg := newHostedLegacyFixture(t)
+		var schema string
+		require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema))
+		oldLayout(t, pg, "", "")
+		require.NoError(t, EnsureHostedTenant(t.Context(), pg, schema, "tenant-a"))
+		upgraded(t, pg, pg)
+	})
+}
+
 func TestHostedTenantConcurrentProvisioning(t *testing.T) {
+	t.Parallel()
 	pg := newHostedLegacyFixture(t)
 	var schema string
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema))
@@ -534,6 +638,7 @@ func TestHostedTenantConcurrentProvisioning(t *testing.T) {
 }
 
 func TestHostedTenantFailedAdoptionRollsBack(t *testing.T) {
+	t.Parallel()
 	pg := newHostedLegacyFixture(t)
 	var schema string
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema))
@@ -557,6 +662,7 @@ func TestHostedTenantFailedAdoptionRollsBack(t *testing.T) {
 }
 
 func TestHostedTenantRejectsColumnOnlyPrivileges(t *testing.T) {
+	t.Parallel()
 	f := newHostedFixture(t, "tenant-a")
 	table := fmt.Sprintf("hosted_column_%x", rand.Uint64())
 	_, err := f.admin.ExecContext(t.Context(), `CREATE TABLE public."`+table+`"(value text); INSERT INTO public."`+table+`" VALUES ('sibling-row')`)
@@ -586,6 +692,7 @@ func TestHostedTenantRejectsColumnOnlyPrivileges(t *testing.T) {
 }
 
 func TestHostedTenantTemporaryTableCannotShadowSessions(t *testing.T) {
+	t.Parallel()
 	f := newHostedFixture(t, "tenant-a")
 	f.runtime.SetMaxOpenConns(1)
 	_, err := f.runtime.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent) VALUES('fixed-id','protected','device','claude')`)
@@ -636,6 +743,7 @@ func setHostedFixturePassword(t *testing.T, admin *sql.DB, role string) string {
 }
 
 func TestHostedTenantRejectsIncompleteSearchPath(t *testing.T) {
+	t.Parallel()
 	f := newHostedFixture(t, "tenant-a")
 	quoted, err := quoteIdentifier(f.schema)
 	require.NoError(t, err)
@@ -648,6 +756,7 @@ func TestHostedTenantRejectsIncompleteSearchPath(t *testing.T) {
 }
 
 func TestHostedTenantUpgradeInstallsAutomationTracking(t *testing.T) {
+	t.Parallel()
 	f := newHostedFixture(t, "tenant-a")
 	_, err := f.admin.ExecContext(t.Context(), `DROP TRIGGER trg_sessions_automation_audit ON sessions;
  DROP INDEX idx_sessions_automation_audit; ALTER TABLE sessions DROP COLUMN automation_audit_hash`)
@@ -656,4 +765,51 @@ func TestHostedTenantUpgradeInstallsAutomationTracking(t *testing.T) {
 	current, err := automationAuditSchemaCurrentPG(t.Context(), f.admin)
 	require.NoError(t, err)
 	assert.True(t, current)
+}
+
+func TestHostedTenantUpgradeReconcilesAutomatedHeadlessReviews(t *testing.T) {
+	t.Parallel()
+	f := newHostedFixture(t, "tenant-a")
+	ctx := t.Context()
+
+	_, err := f.admin.ExecContext(ctx, `INSERT INTO raw_corpus_state(tenant_id, singleton, corpus_revision) VALUES ($1, 1, 10)
+		ON CONFLICT (singleton) DO UPDATE SET corpus_revision = 10`, f.tenant)
+	require.NoError(t, err)
+	_, err = f.admin.ExecContext(ctx, `INSERT INTO sessions (
+			tenant_id, id, machine, project, agent, entrypoint, source_session_id,
+			first_message, relationship_type,
+			user_message_count, is_automated, provenance_kind,
+			parser_relationship_type, relationship_inferred
+		) VALUES
+		($1, 'raw-row-panel', 'hosted', 'proj', 'claude', 'sdk-cli', 'panel-uuid-1',
+		 'You are a code reviewer. Review this change.', 'subagent',
+		 1, TRUE, 'raw', NULL, FALSE),
+		($1, 'raw-row-native-child', 'hosted', 'proj', 'claude', 'sdk-cli', 'agent-child-1',
+		 'You are a code reviewer. Review this change.', 'subagent',
+		 1, TRUE, 'raw', NULL, FALSE)`, f.tenant)
+	require.NoError(t, err)
+	_, err = f.admin.ExecContext(ctx, `DELETE FROM sync_metadata WHERE key = $1`, db.ClassifierHashKey)
+	require.NoError(t, err)
+
+	require.NoError(t, EnsureHostedTenant(ctx, f.admin, f.schema, f.tenant))
+
+	var rel, parserRel string
+	var inferred bool
+	require.NoError(t, f.admin.QueryRowContext(ctx, `SELECT relationship_type, COALESCE(parser_relationship_type, ''), relationship_inferred
+		FROM sessions WHERE id = 'raw-row-panel'`).Scan(&rel, &parserRel, &inferred))
+	assert.Empty(t, rel, "automated headless review moves to Automated")
+	assert.Equal(t, "subagent", parserRel)
+	assert.True(t, inferred)
+
+	require.NoError(t, f.admin.QueryRowContext(ctx, `SELECT relationship_type FROM sessions WHERE id = 'raw-row-native-child'`).Scan(&rel))
+	assert.Equal(t, "subagent", rel, "raw-projected native agent-* child stays Subagents via source_session_id")
+
+	var revAfterUpgrade int64
+	require.NoError(t, f.admin.QueryRowContext(ctx, `SELECT corpus_revision FROM raw_corpus_state WHERE singleton = 1`).Scan(&revAfterUpgrade))
+	assert.Greater(t, revAfterUpgrade, int64(10), "reclassifying raw rows advances corpus_revision")
+
+	require.NoError(t, EnsureHostedTenant(ctx, f.admin, f.schema, f.tenant))
+	var revAfterNoop int64
+	require.NoError(t, f.admin.QueryRowContext(ctx, `SELECT corpus_revision FROM raw_corpus_state WHERE singleton = 1`).Scan(&revAfterNoop))
+	assert.Equal(t, revAfterUpgrade, revAfterNoop, "idempotent upgrade without changes leaves corpus_revision unchanged")
 }

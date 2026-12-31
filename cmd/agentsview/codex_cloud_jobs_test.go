@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/server"
@@ -34,12 +35,12 @@ func TestCodexCloudServeStatusLines(t *testing.T) {
 			"  codex-cloud /homes/c: Signed out.",
 			"  codex-cloud: Off: enabled is false.",
 			"  codex-cloud /homes/d: Importing 0 of 1 chat",
-		}, codexCloudStatusLines(t.Context(), srv.URL, "secret"))
+		}, daemonctl.CodexCloudStatusLines(t.Context(), srv.URL, "secret"))
 	})
 	t.Run("an older daemon adds nothing", func(t *testing.T) {
 		srv := httptest.NewServer(http.NotFoundHandler())
 		defer srv.Close()
-		assert.Empty(t, codexCloudStatusLines(t.Context(), srv.URL, ""))
+		assert.Empty(t, daemonctl.CodexCloudStatusLines(t.Context(), srv.URL, ""))
 	})
 	for _, tt := range []struct {
 		name   string
@@ -71,7 +72,7 @@ func TestCodexCloudServeStatusLines(t *testing.T) {
 				w.WriteHeader(tt.status)
 			}))
 			defer srv.Close()
-			assert.Equal(t, []string{tt.want}, codexCloudStatusLines(t.Context(), srv.URL, tt.token))
+			assert.Equal(t, []string{tt.want}, daemonctl.CodexCloudStatusLines(t.Context(), srv.URL, tt.token))
 		})
 	}
 	t.Run("an unreachable server says so", func(t *testing.T) {
@@ -79,7 +80,7 @@ func TestCodexCloudServeStatusLines(t *testing.T) {
 		srv.Close()
 		assert.Equal(t, []string{"  codex-cloud status unavailable: the server could not be reached. " +
 			"It may have just stopped; run `agentsview serve status` again to check."},
-			codexCloudStatusLines(t.Context(), srv.URL, ""))
+			daemonctl.CodexCloudStatusLines(t.Context(), srv.URL, ""))
 	})
 }
 
@@ -87,6 +88,7 @@ func TestCodexCloudServeStatusLines(t *testing.T) {
 // sync run is active queue one more run, and a trigger already queued is
 // not an error.
 func TestCodexCloudTriggerCoalesces(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	release := make(chan struct{})

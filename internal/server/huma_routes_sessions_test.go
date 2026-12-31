@@ -16,6 +16,7 @@ import (
 // with json tag "transcript_fidelity,omitempty", so no additional plumbing is
 // needed — this test acts as a regression guard.
 func TestGetSessionIncludesTranscriptFidelity(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "agy-fidelity-test", "test-project", 2, func(s *db.Session) {
 		s.TranscriptFidelity = "summary"

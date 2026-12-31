@@ -21,7 +21,7 @@ func ParseReportingBucket(version int, value string) (time.Duration, error) {
 	if value == "" {
 		return DefaultReportingBucket, nil
 	}
-	if version != ReportingJointSchemaVersion {
+	if !IsJointReportingSchema(version) {
 		return 0, errors.New("bucket selection requires reporting schema 5")
 	}
 	bucket, err := time.ParseDuration(value)
@@ -39,7 +39,7 @@ func validateReportingBucketDuration(bucket time.Duration) error {
 }
 
 func reportingBucketDuration(version, seconds int) (time.Duration, error) {
-	if version != ReportingJointSchemaVersion {
+	if !IsJointReportingSchema(version) {
 		if seconds != 0 {
 			return 0, errors.New("bucket_seconds requires reporting schema 5")
 		}
@@ -64,11 +64,12 @@ type ReportingJoint struct {
 	Projects map[string]ProjectMapEntry `json:"projects"`
 }
 
-// ReportingCell preserves dimension relationships; it contains no session data.
+// ReportingCell preserves dimension relationships and optionally identifies a session.
 // Usage may exist without activity. Unknown automation uses "unknown", not an
 // inferred interactive classification. Empty ProjectKey means unattributed.
 type ReportingCell struct {
 	BucketStart  string               `json:"bucket_start"`
+	SessionID    string               `json:"session_id,omitzero"`
 	Project      string               `json:"project"`
 	ProjectKey   string               `json:"project_key"`
 	Agent        string               `json:"agent"`
@@ -91,7 +92,7 @@ type ReportingCellPricing struct {
 
 // ValidateReportingProjectScope checks the scope before a caller opens SQLite.
 func ValidateReportingProjectScope(version int, keys []string) error {
-	if len(keys) > 0 && version != ReportingJointSchemaVersion {
+	if len(keys) > 0 && !IsJointReportingSchema(version) {
 		return errors.New("project scope requires reporting schema 5")
 	}
 	for _, key := range keys {
@@ -103,7 +104,7 @@ func ValidateReportingProjectScope(version int, keys []string) error {
 }
 
 func normalizeReportingJoint(hour ReportingHour) (*ReportingJoint, error) {
-	if hour.SchemaVersion != ReportingJointSchemaVersion {
+	if !IsJointReportingSchema(hour.SchemaVersion) {
 		if hour.Joint != nil {
 			return nil, errors.New("joint cells require reporting schema 5")
 		}
@@ -133,6 +134,9 @@ func normalizeReportingJoint(hour ReportingHour) (*ReportingJoint, error) {
 		return nil, err
 	}
 	for i, cell := range joint.Cells {
+		if cell.SessionID != "" && !IsSessionReportingSchema(hour.SchemaVersion) {
+			return nil, errors.New("session attribution requires reporting schema 10")
+		}
 		at, err := time.Parse(time.RFC3339, cell.BucketStart)
 		if err != nil || at.Before(start) || !at.Before(start.Add(time.Hour)) ||
 			at.Sub(start)%bucket != 0 || cell.BucketStart != at.UTC().Format(time.RFC3339) {
@@ -152,7 +156,7 @@ func compareReportingCells(a, b ReportingCell) int {
 	for _, order := range []int{
 		cmp.Compare(a.BucketStart, b.BucketStart),
 		cmp.Compare(a.ProjectKey, b.ProjectKey), cmp.Compare(a.Agent, b.Agent),
-		cmp.Compare(a.Model, b.Model), cmp.Compare(a.Automation, b.Automation),
+		cmp.Compare(a.Model, b.Model), cmp.Compare(a.Automation, b.Automation), cmp.Compare(a.SessionID, b.SessionID),
 	} {
 		if order != 0 {
 			return order

@@ -12,9 +12,10 @@ import (
 
 // TestSyncPersistsSecretFindings verifies that SyncAll scans session
 // content and persists secret findings + secret_leak_count after a sync.
-// The session takes the APPEND branch of writeBatch (fresh Claude session),
+// The session takes the APPEND branch of WriteBatch (fresh Claude session),
 // validating Edit A's append path end-to-end.
 func TestSyncPersistsSecretFindings(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 
 	// Build a session with two user messages; the second carries a
@@ -80,6 +81,7 @@ func TestSyncPersistsSecretFindings(t *testing.T) {
 // and a zero secret_leak_count, exercising the empty-findings path through
 // the sync write (replaceSecretFindingsTx deletes with nothing to insert).
 func TestSyncNoSecretsLeavesZero(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser("2024-01-01T00:00:00Z", "hello, please help me").

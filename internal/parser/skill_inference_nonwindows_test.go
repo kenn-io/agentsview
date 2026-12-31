@@ -10,10 +10,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestSkillNameFromFrontmatterRejectsSymlink(t *testing.T) {
-	skillPath := writeTestSkill(t, "index", "data-analytics:index")
+	t.Parallel()
+	skillPath := testkit.WriteTestSkill(t, "index", "data-analytics:index")
 
 	// A SKILL.md symlink pointing at the real skill must not have
 	// its frontmatter read; resolution falls back to the parent
@@ -23,10 +25,11 @@ func TestSkillNameFromFrontmatterRejectsSymlink(t *testing.T) {
 	link := filepath.Join(linkDir, "SKILL.md")
 	require.NoError(t, os.Symlink(skillPath, link))
 
-	assert.Equal(t, "evil", skillNameFromPath(t.Context(), link, ""))
+	assert.Equal(t, "evil", SkillNameFromPath(t.Context(), link, ""))
 }
 
 func TestSkillNameFromFrontmatterRejectsNonRegularFile(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "qa")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	fifo := filepath.Join(dir, "SKILL.md")
@@ -36,5 +39,5 @@ func TestSkillNameFromFrontmatterRejectsNonRegularFile(t *testing.T) {
 
 	// Must not block on the FIFO open and must not read frontmatter;
 	// resolution falls back to the parent directory name.
-	assert.Equal(t, "qa", skillNameFromPath(t.Context(), fifo, ""))
+	assert.Equal(t, "qa", SkillNameFromPath(t.Context(), fifo, ""))
 }

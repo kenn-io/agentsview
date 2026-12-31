@@ -1,186 +1,26 @@
-package db
+package db_test
 
 import (
 	"context"
 	"database/sql"
-	"os"
+	"encoding/json/v2"
 	"path/filepath"
-	"strconv"
-	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-const (
-	largeSessionPerfCeiling          = 10 * time.Second
-	crossSessionNeighborCount        = 40
-	crossSessionToolCallsPerNeighbor = 250
-	crossSessionToolCallTotal        = crossSessionNeighborCount * crossSessionToolCallsPerNeighbor
-	largeSessionFixtureID            = "large-session-fixture"
-	largeSessionFixtureToken         = "ftslargefixture"
-	largeSessionNeighborPrefix       = "large-session-neighbor"
-)
+func poisonMessagesDeleteTrigger(tb testing.TB, d *db.DB) {
+	tb.Helper()
 
-var (
-	largeSessionTemplateBuildMu sync.Mutex
-
-	largeSessionOnlyOnce sync.Once
-	largeSessionOnlyDir  string
-	largeSessionOnlyPath string
-
-	largeSessionPoisonOnce sync.Once
-	largeSessionPoisonDir  string
-	largeSessionPoisonPath string
-)
-
-func largeSessionMessages(sessionID, blobToken string) []Message {
-	const n = 1000
-	msgs := make([]Message, 0, n)
-	for i := range n {
-		msgs = append(msgs, userMsg(sessionID, i, "small"))
-	}
-	big := strings.Repeat(blobToken+" ", 5*1024*1024/len(blobToken+" "))
-	msgs[n/2] = Message{
-		SessionID:     sessionID,
-		Ordinal:       n / 2,
-		Role:          "assistant",
-		Content:       big,
-		ContentLength: len(big),
-		Timestamp:     tsZero,
-	}
-	return msgs
-}
-
-func openLargeSessionFixtureDB(t *testing.T, withFKPoison bool) *DB {
-	t.Helper()
-
-	var src string
-	if withFKPoison {
-		largeSessionPoisonOnce.Do(func() {
-			largeSessionPoisonDir, largeSessionPoisonPath = buildLargeSessionFixtureTemplate(t, true)
-		})
-		src = largeSessionPoisonPath
-	} else {
-		largeSessionOnlyOnce.Do(func() {
-			largeSessionOnlyDir, largeSessionOnlyPath = buildLargeSessionFixtureTemplate(t, false)
-		})
-		src = largeSessionOnlyPath
-	}
-
-	dst := filepath.Join(t.TempDir(), "test.db")
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		require.NoError(t,
-			copyTemplateDBFile(src+suffix, dst+suffix, suffix == ""),
-			"copy large-session fixture %q", suffix)
-	}
-	d, err := OpenPreparedTestDB(dst)
-	require.NoError(t, err, "open large-session fixture")
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	return d
-}
-
-func buildLargeSessionFixtureTemplate(
-	t *testing.T, withFKPoison bool,
-) (string, string) {
-	t.Helper()
-
-	largeSessionTemplateBuildMu.Lock()
-	defer largeSessionTemplateBuildMu.Unlock()
-
-	dirName := "large-session-only"
-	if withFKPoison {
-		dirName = "large-session-poison"
-	}
-	dir := filepath.Join(testDBFixtureTempDir, dirName)
-	require.NoError(t, os.MkdirAll(dir, 0o700), "create large-session fixture dir")
-	var err error
-	path := filepath.Join(dir, "test.db")
-	require.NoError(t, copyTestDBTemplate(t, path),
-		"copy base db template for large-session fixture")
-
-	d, err := OpenPreparedTestDB(path)
-	require.NoError(t, err, "open large-session template")
-	insertSession(t, d, largeSessionFixtureID, "proj")
-	insertMessages(t, d,
-		largeSessionMessages(largeSessionFixtureID, largeSessionFixtureToken)...)
-	if withFKPoison {
-		seedCrossSessionFKGrowth(t, d, largeSessionNeighborPrefix)
-		poisonMessagesDeleteTrigger(t, d)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), largeSessionPerfCeiling)
-	defer cancel()
-	require.NoError(t, d.CheckpointWALTruncate(ctx),
-		"checkpoint large-session template")
-	require.NoError(t, d.Close(), "close large-session template")
-	return dir, path
-}
-
-func seedCrossSessionFKGrowth(t *testing.T, d *DB, sessionID string) {
-	t.Helper()
-
-	type neighborSeed struct {
-		sessionID string
-		messageID int64
-	}
-
-	seeds := make([]neighborSeed, 0, crossSessionNeighborCount)
-	for i := range crossSessionNeighborCount {
-		neighborID := sessionID + "-" + strconv.Itoa(i)
-		insertSession(t, d, neighborID, "proj")
-		insertMessages(t, d, userMsg(neighborID, 0, "neighbor"))
-		msgs, err := d.GetAllMessages(t.Context(), neighborID)
-		require.NoError(t, err, "GetAllMessages neighbor %s", neighborID)
-		require.Len(t, msgs, 1)
-		_, err = d.PinMessage(t.Context(), neighborID, msgs[0].ID, nil)
-		require.NoError(t, err, "PinMessage neighbor %s", neighborID)
-		seeds = append(seeds, neighborSeed{
-			sessionID: neighborID,
-			messageID: msgs[0].ID,
-		})
-	}
-
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		for _, seed := range seeds {
-			for i := range crossSessionToolCallsPerNeighbor {
-				if _, err := tx.ExecContext(t.Context(),
-					`INSERT INTO tool_calls
-					 (message_id, session_id, tool_name, category, tool_use_id)
-					 VALUES (?, ?, ?, ?, ?)`,
-					seed.messageID, seed.sessionID, "Read", "Read",
-					seed.sessionID+"-tool-"+strconv.Itoa(i),
-				); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}), "seed neighbor tool_calls")
-}
-
-func assertNoFTSLeak(t *testing.T, d *DB, token string) {
-	t.Helper()
-	var leaked int
-	err := d.getReader().QueryRow(t.Context(),
-		`SELECT count(*) FROM messages_fts
-		 WHERE messages_fts MATCH ?`,
-		token,
-	).Scan(&leaked)
-	require.NoError(t, err, "fts leak check")
-	assert.Zero(t, leaked, "FTS still contains rows matching %q", token)
-}
-
-func poisonMessagesDeleteTrigger(t *testing.T, d *DB) {
-	t.Helper()
-
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(t.Context(), "DROP TRIGGER IF EXISTS messages_ad"); err != nil {
+	require.NoError(tb, d.Update(tb.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(tb.Context(), "DROP TRIGGER IF EXISTS messages_ad"); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(t.Context(), `
+		_, err := tx.ExecContext(tb.Context(), `
 			CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
 				SELECT RAISE(FAIL, 'poison messages_ad fired');
 			END`)
@@ -188,26 +28,11 @@ func poisonMessagesDeleteTrigger(t *testing.T, d *DB) {
 	}), "poison messages_ad trigger")
 }
 
-func requireMessagesDeleteTriggerRestored(t *testing.T, d *DB) {
+func requireMessagesDeleteTriggerPoisoned(t *testing.T, d *db.DB) {
 	t.Helper()
 
 	var triggerSQL string
-	err := d.getReader().QueryRow(t.Context(),
-		`SELECT sql FROM sqlite_master
-		 WHERE type = 'trigger' AND name = 'messages_ad'`,
-	).Scan(&triggerSQL)
-	require.NoError(t, err, "read messages_ad trigger")
-	assert.NotContains(t, triggerSQL, "poison messages_ad fired",
-		"messages_ad trigger was not restored")
-	assert.Contains(t, triggerSQL, "INSERT INTO messages_fts",
-		"messages_ad trigger no longer matches the canonical FTS delete path")
-}
-
-func requireMessagesDeleteTriggerPoisoned(t *testing.T, d *DB) {
-	t.Helper()
-
-	var triggerSQL string
-	err := d.getReader().QueryRow(t.Context(),
+	err := d.Reader().QueryRow(t.Context(),
 		`SELECT sql FROM sqlite_master
 		 WHERE type = 'trigger' AND name = 'messages_ad'`,
 	).Scan(&triggerSQL)
@@ -218,11 +43,11 @@ func requireMessagesDeleteTriggerPoisoned(t *testing.T, d *DB) {
 
 func TestInsertAndGetMessage_ThinkingText(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	sessionID := "thinking-test"
-	insertSession(t, d, sessionID, "proj1")
+	coretest.InsertSession(t, d, sessionID, "proj1")
 
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:    sessionID,
 		Ordinal:      0,
 		Role:         "assistant",
@@ -237,7 +62,8 @@ func TestInsertAndGetMessage_ThinkingText(t *testing.T) {
 }
 
 func TestWriteSessionBatchCommitsGoodRowsAndSkipsBadRows(t *testing.T) {
-	d := testDB(t)
+	t.Parallel()
+	d := coretest.Open(t)
 
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(),
@@ -246,43 +72,43 @@ func TestWriteSessionBatchCommitsGoodRowsAndSkipsBadRows(t *testing.T) {
 		)
 		return err
 	}), "seed excluded session")
-	require.NoError(t, d.UpsertSession(t.Context(), Session{
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID:      "trashed",
 		Project: "proj",
-		Machine: defaultMachine,
-		Agent:   defaultAgent,
+		Machine: coretest.DefaultMachine,
+		Agent:   coretest.DefaultAgent,
 	}), "seed trashed session")
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "trashed"), "soft delete session")
 
 	health := 95
 	grade := "A"
-	writes := []SessionBatchWrite{
+	writes := []db.SessionBatchWrite{
 		{
-			Session: Session{
+			Session: db.Session{
 				ID:               "good",
 				Project:          "proj",
-				Machine:          defaultMachine,
-				Agent:            defaultAgent,
+				Machine:          coretest.DefaultMachine,
+				Agent:            coretest.DefaultAgent,
 				FirstMessage:     new(string("hello")),
 				MessageCount:     2,
 				UserMessageCount: 1,
 			},
-			Messages: []Message{
-				userMsg("good", 0, "hello"),
+			Messages: []db.Message{
+				coretest.UserMsg("good", 0, "hello"),
 				{
 					SessionID:     "good",
 					Ordinal:       1,
 					Role:          "assistant",
 					Content:       "answer",
 					ContentLength: 6,
-					ToolCalls: []ToolCall{{
+					ToolCalls: []db.ToolCall{{
 						ToolName:  "Read",
 						Category:  "Read",
 						ToolUseID: "toolu_1",
 					}},
 				},
 			},
-			Signals: SessionSignalUpdate{
+			Signals: db.SessionSignalUpdate{
 				Outcome:           "success",
 				OutcomeConfidence: "high",
 				EndedWithRole:     "assistant",
@@ -290,49 +116,49 @@ func TestWriteSessionBatchCommitsGoodRowsAndSkipsBadRows(t *testing.T) {
 				HealthGrade:       &grade,
 				HasToolCalls:      true,
 			},
-			DataVersion: CurrentDataVersion(),
+			DataVersion: db.CurrentDataVersion(),
 		},
 		{
-			Session: Session{
+			Session: db.Session{
 				ID:               "bad",
 				Project:          "proj",
-				Machine:          defaultMachine,
-				Agent:            defaultAgent,
+				Machine:          coretest.DefaultMachine,
+				Agent:            coretest.DefaultAgent,
 				MessageCount:     1,
 				UserMessageCount: 1,
 			},
-			Messages: []Message{
-				userMsg("missing-session", 0, "broken"),
+			Messages: []db.Message{
+				coretest.UserMsg("missing-session", 0, "broken"),
 			},
-			DataVersion: CurrentDataVersion(),
+			DataVersion: db.CurrentDataVersion(),
 		},
 		{
-			Session: Session{
+			Session: db.Session{
 				ID:               "excluded",
 				Project:          "proj",
-				Machine:          defaultMachine,
-				Agent:            defaultAgent,
+				Machine:          coretest.DefaultMachine,
+				Agent:            coretest.DefaultAgent,
 				MessageCount:     1,
 				UserMessageCount: 1,
 			},
-			Messages: []Message{
-				userMsg("excluded", 0, "deleted"),
+			Messages: []db.Message{
+				coretest.UserMsg("excluded", 0, "deleted"),
 			},
-			DataVersion: CurrentDataVersion(),
+			DataVersion: db.CurrentDataVersion(),
 		},
 		{
-			Session: Session{
+			Session: db.Session{
 				ID:               "trashed",
 				Project:          "proj",
-				Machine:          defaultMachine,
-				Agent:            defaultAgent,
+				Machine:          coretest.DefaultMachine,
+				Agent:            coretest.DefaultAgent,
 				MessageCount:     1,
 				UserMessageCount: 1,
 			},
-			Messages: []Message{
-				userMsg("trashed", 0, "trashed"),
+			Messages: []db.Message{
+				coretest.UserMsg("trashed", 0, "trashed"),
 			},
-			DataVersion: CurrentDataVersion(),
+			DataVersion: db.CurrentDataVersion(),
 		},
 	}
 	writes[0], writes[1] = writes[1], writes[0]
@@ -347,7 +173,7 @@ func TestWriteSessionBatchCommitsGoodRowsAndSkipsBadRows(t *testing.T) {
 	sess, err := d.GetSessionFull(t.Context(), "good")
 	require.NoError(t, err, "GetSessionFull good")
 	require.NotNil(t, sess, "good session not found")
-	assert.Equal(t, CurrentDataVersion(), sess.DataVersion, "DataVersion")
+	assert.Equal(t, db.CurrentDataVersion(), sess.DataVersion, "DataVersion")
 	assert.Equal(t, "success", sess.Outcome, "Outcome")
 	assert.Equal(t, "high", sess.OutcomeConfidence, "OutcomeConfidence")
 	assert.True(t, sess.HasToolCalls, "HasToolCalls")
@@ -370,25 +196,26 @@ func TestWriteSessionBatchCommitsGoodRowsAndSkipsBadRows(t *testing.T) {
 }
 
 func TestWriteSessionBatchContextDoesNotWriteAfterCancellation(t *testing.T) {
-	d := testDB(t)
+	t.Parallel()
+	d := coretest.Open(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	result, err := d.WriteSessionBatchContext(ctx, []SessionBatchWrite{{
-		Session: Session{
+	result, err := d.WriteSessionBatchContext(ctx, []db.SessionBatchWrite{{
+		Session: db.Session{
 			ID:      "cancelled-batch",
 			Project: "proj",
-			Machine: defaultMachine,
-			Agent:   defaultAgent,
+			Machine: coretest.DefaultMachine,
+			Agent:   coretest.DefaultAgent,
 		},
-		Messages: []Message{userMsg("cancelled-batch", 0, "prompt")},
-		UsageEvents: []UsageEvent{{
+		Messages: []db.Message{coretest.UserMsg("cancelled-batch", 0, "prompt")},
+		UsageEvents: []db.UsageEvent{{
 			SessionID:   "cancelled-batch",
 			Source:      "message",
 			Model:       "model-a",
 			InputTokens: 10,
 		}},
-		DataVersion: CurrentDataVersion(),
+		DataVersion: db.CurrentDataVersion(),
 	}})
 
 	require.ErrorIs(t, err, context.Canceled)
@@ -399,17 +226,18 @@ func TestWriteSessionBatchContextDoesNotWriteAfterCancellation(t *testing.T) {
 }
 
 func TestMigration_ThinkingTextColumn(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
 	// Create a DB with the current schema then drop the
 	// thinking_text column to simulate a pre-migration DB.
-	d, err := Open(t.Context(), path)
+	d, err := db.Open(t.Context(), path)
 	require.NoError(t, err, "initial open")
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d,
-		userMsg("s1", 0, "hello"),
-		Message{
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d,
+		coretest.UserMsg("s1", 0, "hello"),
+		db.Message{
 			SessionID:    "s1",
 			Ordinal:      1,
 			Role:         "assistant",
@@ -422,12 +250,16 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 	// Remove thinking_text via ALTER TABLE DROP COLUMN
 	// (SQLite 3.35+) to simulate a legacy schema. Archives that old
 	// predate the substring index, which reads the column.
-	conn, err := sql.Open("sqlite3", path)
+	conn, err := sql.Open(db.SQLiteArchiveDriverName, path)
 	require.NoError(t, err, "raw open")
-	for _, stmt := range dropSubstringIndexSQL {
+	for _, stmt := range db.DropSubstringIndexSQL {
 		_, err = conn.ExecContext(t.Context(), stmt)
 		require.NoError(t, err, stmt)
 	}
+	_, err = conn.ExecContext(t.Context(), `DROP INDEX idx_messages_velocity`)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `DROP TRIGGER trg_dashboard_messages_update`)
+	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(),
 		`ALTER TABLE messages DROP COLUMN thinking_text`,
 	)
@@ -470,12 +302,12 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 	conn.Close()
 
 	// Reopen with Open() — migration should add the column.
-	d2, err := Open(t.Context(), path)
+	d2, err := db.Open(t.Context(), path)
 	require.NoError(t, err, "reopen after migration")
 	defer d2.Close()
 
 	// Verify column exists.
-	err = d2.getReader().QueryRow(t.Context(),
+	err = d2.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM pragma_table_info('messages')`+
 			` WHERE name = 'thinking_text'`,
 	).Scan(&count)
@@ -491,7 +323,7 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 	}
 
 	// Insert a new message with ThinkingText and verify round-trip.
-	insertMessages(t, d2, Message{
+	coretest.InsertMessages(t, d2, db.Message{
 		SessionID:    "s1",
 		Ordinal:      3,
 		Role:         "assistant",
@@ -504,121 +336,26 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 	assert.Equal(t, "x", msgs[3].ThinkingText, "ThinkingText")
 }
 
-// TestReplaceSessionMessages_LargeSession is a perf regression test
-// for the FTS5 trigger-cascade hang fixed alongside the bulk-delete
-// path in ReplaceSessionMessages. Before the fix, deleting a session
-// whose messages contained multi-MB content blobs would fan out into
-// per-row FTS 'delete' commands, each tokenizing the old content, and
-// could stall the writer for minutes on real data. The bulk path
-// makes the cost effectively flat regardless of blob size, so this
-// test puts a hard 10s ceiling on the full replace cycle for a
-// session that mixes 1000 small messages with one ~5MB content blob.
-// Skipped under -short since a clean run is well under 1s but CI
-// scheduling jitter can push slow paths up.
-func TestReplaceSessionMessages_LargeSession(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping perf test in -short mode")
-	}
-	t.Parallel()
-	d := openLargeSessionFixtureDB(t, false)
-	requireFTS(t, d)
-
-	// Replace with a different small set so the delete path has to
-	// remove all 1000 rows including the 5MB blob.
-	repl := make([]Message, 0, 10)
-	for i := range 10 {
-		repl = append(repl, userMsg(largeSessionFixtureID, i, "after"))
-	}
-	start := time.Now()
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), largeSessionFixtureID, repl),
-		"ReplaceSessionMessages")
-	elapsed := time.Since(start)
-	require.LessOrEqual(t, elapsed, largeSessionPerfCeiling,
-		"ReplaceSessionMessages took %s, want < 10s (per-row FTS trigger regression?)",
-		elapsed.Round(time.Millisecond))
-
-	got, err := d.GetAllMessages(t.Context(), largeSessionFixtureID)
-	require.NoError(t, err, "GetAllMessages after replace")
-	require.Len(t, got, len(repl), "after replace")
-
-	// Verify the FTS index was actually scrubbed: count rows in
-	// messages_fts that join back to the (now-deleted) original
-	// session rows. Should be zero. If the messages_ad trigger
-	// restoration failed silently or the bulk-delete INSERT...SELECT
-	// got skipped, stale tokens would still resolve here.
-	assertNoFTSLeak(t, d, largeSessionFixtureToken)
-}
-
-func TestWriteSessionBatch_ReplaceMessagesLargeSession(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping perf test in -short mode")
-	}
-	t.Parallel()
-	d := openLargeSessionFixtureDB(t, true)
-	requireFTS(t, d)
-
-	repl := make([]Message, 0, 10)
-	for i := range 10 {
-		repl = append(repl, userMsg(largeSessionFixtureID, i, "after"))
-	}
-	start := time.Now()
-	result, err := d.WriteSessionBatch([]SessionBatchWrite{{
-		Session: Session{
-			ID:               largeSessionFixtureID,
-			Project:          "proj",
-			Machine:          defaultMachine,
-			Agent:            defaultAgent,
-			MessageCount:     len(repl),
-			UserMessageCount: len(repl),
-		},
-		Messages:        repl,
-		DataVersion:     CurrentDataVersion(),
-		ReplaceMessages: true,
-	}})
-	require.NoError(t, err, "WriteSessionBatch")
-	elapsed := time.Since(start)
-	require.Equal(t, 1, result.WrittenSessions, "WrittenSessions")
-	require.Equal(t, len(repl), result.WrittenMessages, "WrittenMessages")
-	require.LessOrEqual(t, elapsed, largeSessionPerfCeiling,
-		"WriteSessionBatch replace took %s, want < 10s (per-row FTS trigger regression?)",
-		elapsed.Round(time.Millisecond))
-
-	got, err := d.GetAllMessages(t.Context(), largeSessionFixtureID)
-	require.NoError(t, err, "GetAllMessages after batch replace")
-	require.Len(t, got, len(repl), "after batch replace")
-	assertNoFTSLeak(t, d, largeSessionFixtureToken)
-	requireMessagesDeleteTriggerRestored(t, d)
-
-	var neighborToolCalls int
-	err = d.getReader().QueryRow(t.Context(),
-		"SELECT count(*) FROM tool_calls WHERE session_id LIKE ?",
-		largeSessionNeighborPrefix+"-%",
-	).Scan(&neighborToolCalls)
-	require.NoError(t, err, "neighbor tool_calls count")
-	assert.Equal(t, crossSessionToolCallTotal, neighborToolCalls,
-		"neighbor tool_calls count")
-}
-
 func TestWriteSessionBatchFreshReplaceMessagesSkipsDeletePath(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
+	d := coretest.Open(t)
+	coretest.RequireFTS(t, d)
 	poisonMessagesDeleteTrigger(t, d)
 
 	const sessionID = "batch-fresh"
-	result, err := d.WriteSessionBatch([]SessionBatchWrite{{
-		Session: Session{
+	result, err := d.WriteSessionBatch([]db.SessionBatchWrite{{
+		Session: db.Session{
 			ID:               sessionID,
 			Project:          "proj",
-			Machine:          defaultMachine,
-			Agent:            defaultAgent,
+			Machine:          coretest.DefaultMachine,
+			Agent:            coretest.DefaultAgent,
 			MessageCount:     1,
 			UserMessageCount: 1,
 		},
-		Messages: []Message{
-			userMsg(sessionID, 0, "fresh"),
+		Messages: []db.Message{
+			coretest.UserMsg(sessionID, 0, "fresh"),
 		},
-		DataVersion:     CurrentDataVersion(),
+		DataVersion:     db.CurrentDataVersion(),
 		ReplaceMessages: true,
 	}})
 	require.NoError(t, err, "WriteSessionBatch")
@@ -629,51 +366,51 @@ func TestWriteSessionBatchFreshReplaceMessagesSkipsDeletePath(t *testing.T) {
 
 func TestWriteSessionBatchReplaceMessagesOnlyBumpsChangedTranscript(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	const sessionID = "batch-revision"
-	insertSession(t, d, sessionID, "proj")
-	original := Message{
+	coretest.InsertSession(t, d, sessionID, "proj")
+	original := db.Message{
 		SessionID:     sessionID,
 		Ordinal:       0,
 		Role:          "assistant",
 		Content:       "same answer",
 		ContentLength: len("same answer"),
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			ToolName:      "Read",
 			Category:      "file",
 			ToolUseID:     "toolu_1",
 			InputJSON:     `{"path":"same"}`,
 			ResultContent: "same result",
-			ResultEvents: []ToolResultEvent{{
+			ResultEvents: []db.ToolResultEvent{{
 				Status:  "completed",
 				Content: "same result",
 			}},
 		}},
 	}
-	insertMessages(t, d, original)
+	coretest.InsertMessages(t, d, original)
 	before, err := d.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.Len(t, before, 1)
-	insertSession(t, d, "interleaved-session", "proj")
-	insertMessages(t, d, Message{SessionID: "interleaved-session", Role: "user", Content: "another question"})
-	_, err = d.getWriter().Exec(t.Context(),
+	coretest.InsertSession(t, d, "interleaved-session", "proj")
+	coretest.InsertMessages(t, d, db.Message{SessionID: "interleaved-session", Role: "user", Content: "another question"})
+	_, err = d.Writer().Exec(t.Context(),
 		`UPDATE sessions SET transcript_revision = '7' WHERE id = ?`,
 		sessionID,
 	)
 	require.NoError(t, err)
 
-	write := SessionBatchWrite{
-		Session: Session{
+	write := db.SessionBatchWrite{
+		Session: db.Session{
 			ID:           sessionID,
 			Project:      "proj",
-			Machine:      defaultMachine,
-			Agent:        defaultAgent,
+			Machine:      coretest.DefaultMachine,
+			Agent:        coretest.DefaultAgent,
 			MessageCount: 1,
 		},
-		Messages:        []Message{original},
+		Messages:        []db.Message{original},
 		ReplaceMessages: true,
 	}
-	_, err = d.WriteSessionBatch([]SessionBatchWrite{write})
+	_, err = d.WriteSessionBatch([]db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	unchanged, err := d.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -689,7 +426,7 @@ func TestWriteSessionBatchReplaceMessagesOnlyBumpsChangedTranscript(t *testing.T
 	write.Messages[0].SourceType = "assistant"
 	write.Messages[0].ToolCalls[0].ResultContentLength = 999
 	write.Messages[0].ToolCalls[0].ResultEvents[0].ContentLength = 999
-	_, err = d.WriteSessionBatch([]SessionBatchWrite{write})
+	_, err = d.WriteSessionBatch([]db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	recalculated, err := d.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -704,7 +441,7 @@ func TestWriteSessionBatchReplaceMessagesOnlyBumpsChangedTranscript(t *testing.T
 	assert.Equal(t, "assistant", updatedMessages[0].SourceType)
 
 	write.Messages[0].ToolCalls[0].ResultContent = "changed result"
-	_, err = d.WriteSessionBatch([]SessionBatchWrite{write})
+	_, err = d.WriteSessionBatch([]db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	changed, err := d.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -713,7 +450,7 @@ func TestWriteSessionBatchReplaceMessagesOnlyBumpsChangedTranscript(t *testing.T
 	assert.Equal(t, "8", *changed.TranscriptRevision)
 
 	write.ReplaceMessages = false
-	_, err = d.WriteSessionBatch([]SessionBatchWrite{write})
+	_, err = d.WriteSessionBatch([]db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	replayed, err := d.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
@@ -726,37 +463,37 @@ func TestReplacementAPIsOnlyBumpVisibleTranscriptChanges(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
-		replace func(*DB, string, []Message) error
+		replace func(*db.DB, string, []db.Message) error
 	}{
 		{
 			name: "messages",
-			replace: func(d *DB, id string, msgs []Message) error {
+			replace: func(d *db.DB, id string, msgs []db.Message) error {
 				return d.ReplaceSessionMessages(t.Context(), id, msgs)
 			},
 		},
 		{
 			name: "content",
-			replace: func(d *DB, id string, msgs []Message) error {
+			replace: func(d *db.DB, id string, msgs []db.Message) error {
 				return d.ReplaceSessionContent(t.Context(),
-					id, msgs, SessionSignalUpdate{}, nil,
+					id, msgs, db.SessionSignalUpdate{}, nil,
 				)
 			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			d := testDB(t)
+			d := coretest.Open(t)
 			messageSessionID := "replacement-" + tc.name
-			insertSession(t, d, messageSessionID, "proj")
-			original := Message{
+			coretest.InsertSession(t, d, messageSessionID, "proj")
+			original := db.Message{
 				SessionID:     messageSessionID,
 				Ordinal:       0,
 				Role:          "assistant",
 				Content:       "same answer",
 				ContentLength: len("same answer"),
 			}
-			insertMessages(t, d, original)
-			_, err := d.getWriter().Exec(t.Context(),
+			coretest.InsertMessages(t, d, original)
+			_, err := d.Writer().Exec(t.Context(),
 				`UPDATE sessions SET transcript_revision = '7' WHERE id = ?`,
 				messageSessionID,
 			)
@@ -765,7 +502,7 @@ func TestReplacementAPIsOnlyBumpVisibleTranscriptChanges(t *testing.T) {
 			derivedOnly := original
 			derivedOnly.ContentLength = 999
 			require.NoError(t, tc.replace(
-				d, messageSessionID, []Message{derivedOnly},
+				d, messageSessionID, []db.Message{derivedOnly},
 			))
 			unchanged, err := d.GetSession(
 				t.Context(), messageSessionID,
@@ -778,7 +515,7 @@ func TestReplacementAPIsOnlyBumpVisibleTranscriptChanges(t *testing.T) {
 			visibleChange := derivedOnly
 			visibleChange.Content = "changed answer"
 			require.NoError(t, tc.replace(
-				d, messageSessionID, []Message{visibleChange},
+				d, messageSessionID, []db.Message{visibleChange},
 			))
 			changed, err := d.GetSession(
 				t.Context(), messageSessionID,
@@ -789,8 +526,8 @@ func TestReplacementAPIsOnlyBumpVisibleTranscriptChanges(t *testing.T) {
 			assert.Equal(t, "8", *changed.TranscriptRevision)
 
 			emptySessionID := "empty-replacement-" + tc.name
-			insertSession(t, d, emptySessionID, "proj")
-			_, err = d.getWriter().Exec(t.Context(),
+			coretest.InsertSession(t, d, emptySessionID, "proj")
+			_, err = d.Writer().Exec(t.Context(),
 				`UPDATE sessions SET transcript_revision = '3' WHERE id = ?`,
 				emptySessionID,
 			)
@@ -817,11 +554,11 @@ func TestReplacementAPIsOnlyBumpVisibleTranscriptChanges(t *testing.T) {
 // reads (GetAllMessages, GetMessageByOrdinal).
 func TestMessageReadsTolerateNullTimestamp(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "null-ts", "proj1")
-	insertMessages(t, d,
-		userMsgAt("null-ts", 0, "hello", "2024-01-01T10:00:00Z"),
-		asstMsgAt("null-ts", 1, "hi there", "2024-01-01T10:00:05Z"),
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "null-ts", "proj1")
+	coretest.InsertMessages(t, d,
+		coretest.UserMsgAt("null-ts", 0, "hello", "2024-01-01T10:00:00Z"),
+		coretest.AsstMsgAt("null-ts", 1, "hi there", "2024-01-01T10:00:05Z"),
 	)
 
 	nullOrdinal1 := func() {
@@ -851,7 +588,7 @@ func TestMessageReadsTolerateNullTimestamp(t *testing.T) {
 	assert.Equal(t, fpEmpty, fpNull,
 		"NULL timestamp must fingerprint identically to empty string")
 
-	// Tier-2 batch read path (scanMessages via selectMessageCols).
+	// Tier-2 batch read path (ScanMessages via selectMessageCols).
 	nullOrdinal1()
 	msgs, err := d.GetAllMessages(t.Context(), "null-ts")
 	require.NoError(t, err, "GetAllMessages over NULL timestamp")
@@ -870,21 +607,21 @@ func TestMessageReadsTolerateNullTimestamp(t *testing.T) {
 
 func TestToolCallFilePathCallIndexRoundTrip(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 
-	insertSession(t, d, "sess-1", "proj")
-	insertMessages(t, d, userMsg("sess-1", 0, "hello"))
+	coretest.InsertSession(t, d, "sess-1", "proj")
+	coretest.InsertMessages(t, d, coretest.UserMsg("sess-1", 0, "hello"))
 
 	// Fetch the message id assigned by the DB.
 	var msgID int64
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT id FROM messages WHERE session_id = 'sess-1' AND ordinal = 0`,
 	).Scan(&msgID))
 
-	tx, err := d.getWriter().Begin(ctx)
+	tx, err := d.Writer().Begin(ctx)
 	require.NoError(t, err, "begin tx")
-	err = insertToolCallsChunkTx(tx, []ToolCall{
+	err = db.InsertToolCallsChunkTxForTest(tx, []db.ToolCall{
 		{
 			MessageID: msgID, SessionID: "sess-1",
 			ToolName: "Edit", Category: "Edit",
@@ -903,9 +640,25 @@ func TestToolCallFilePathCallIndexRoundTrip(t *testing.T) {
 
 	var fp string
 	var ci int
-	require.NoError(t, d.getReader().QueryRowContext(ctx,
+	require.NoError(t, d.Reader().QueryRowContext(ctx,
 		`SELECT file_path, call_index FROM tool_calls
 		 WHERE tool_use_id = 'tu2'`).Scan(&fp, &ci))
 	assert.Equal(t, "/c/d.go", fp)
 	assert.Equal(t, 1, ci)
+}
+
+func TestToolCallJSONCommands(t *testing.T) {
+	t.Parallel()
+	encode := func(call db.ToolCall) []string {
+		data, err := json.Marshal(call)
+		require.NoError(t, err)
+		var decoded db.ToolCall
+		require.NoError(t, json.Unmarshal(data, &decoded))
+		assert.Equal(t, call.InputJSON, decoded.InputJSON)
+		return decoded.Commands
+	}
+
+	assert.Equal(t, []string{"go test ./..."}, encode(db.ToolCall{
+		ToolName: "exec", InputJSON: `await tools.exec_command({cmd: "go test ./..."});`,
+	}))
 }

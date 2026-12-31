@@ -1,0 +1,13 @@
+{
+	"version": 3,
+	"sessionId": "encoded-789",
+	"creationDate": 1755347684754,
+	"lastMessageDate": 1755347728048,
+	"requests": [{
+		"requestId": "req1",
+		"message": {"text": "Hello", "parts": []},
+		"response": [{"value": "Hi there."}],
+		"timestamp": 1755347728047,
+		"modelId": "copilot/gpt-5"
+	}]
+}

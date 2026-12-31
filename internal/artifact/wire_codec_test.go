@@ -666,19 +666,14 @@ func TestWireCodecStreamsMultiMegabyteArtifactsWithBoundedBuffers(t *testing.T) 
 	assert.Equal(t, canonicalHash.Sum(nil), decodedHash.Sum(nil))
 }
 
-func TestWireCodecAllocatedBytesStayBoundedAsArtifactsGrow(t *testing.T) {
-	// Serial: Benchmark reads process-global allocation statistics.
-	const (
-		smallSize = int64(32 << 10)
-		largeSize = int64(12 << 20)
-		// Identity has no codec window, so growth above this allowance is an
-		// artifact-sized buffer rather than fixed streaming overhead.
-		identityMaxAllocationGrowth = int64(1 << 20)
-		// The zstd encoder may grow to two fixed 8 MiB working windows plus
-		// bookkeeping. Deterministically incompressible input makes either a
-		// canonical or compressed-wire artifact buffer cross this allowance.
-		zstdMaxAllocationGrowth = int64(20 << 20)
-	)
+func BenchmarkWireCodec(b *testing.B) {
+	sizes := []struct {
+		name string
+		size int64
+	}{
+		{name: "32KiB", size: 32 << 10},
+		{name: "12MiB", size: 12 << 20},
+	}
 	rawRef := Ref{
 		Origin: wireCodecTestOrigin,
 		Kind:   KindRaw,
@@ -689,57 +684,52 @@ func TestWireCodecAllocatedBytesStayBoundedAsArtifactsGrow(t *testing.T) {
 		Kind:   KindSegments,
 		Name:   strings.Repeat("b", 64) + ".ndjson",
 	}
-	rawWire := requireWireRef(t, rawRef)
-	zstdWire := requireWireRef(t, zstdRef)
+	rawWire := requireWireRef(b, rawRef)
+	zstdWire := requireWireRef(b, zstdRef)
 
-	tests := []struct {
-		name      string
-		maxGrowth int64
-		factory   func(t *testing.T, size int64) func() error
+	cases := []struct {
+		name    string
+		factory func(b *testing.B, size int64) func() error
 	}{
 		{
-			name:      "encode identity",
-			maxGrowth: identityMaxAllocationGrowth,
-			factory: func(_ *testing.T, size int64) func() error {
+			name: "encode_identity",
+			factory: func(b *testing.B, size int64) func() error {
+				b.Helper()
 				return func() error {
-					return EncodeWire(t.Context(), rawRef, newWireBenchmarkReader(size), io.Discard)
+					return EncodeWire(b.Context(), rawRef, newWireBenchmarkReader(size), io.Discard)
 				}
 			},
 		},
 		{
-			name:      "encode zstd",
-			maxGrowth: zstdMaxAllocationGrowth,
-			factory: func(t *testing.T, size int64) func() error {
-				t.Helper()
-
-				requireIncompressibleWireFixture(t, zstdRef, size)
+			name: "encode_zstd",
+			factory: func(b *testing.B, size int64) func() error {
+				b.Helper()
+				requireIncompressibleWireFixture(b, zstdRef, size)
 				return func() error {
-					return EncodeWire(t.Context(), zstdRef, newWireBenchmarkReader(size), io.Discard)
+					return EncodeWire(b.Context(), zstdRef, newWireBenchmarkReader(size), io.Discard)
 				}
 			},
 		},
 		{
-			name:      "decode identity",
-			maxGrowth: identityMaxAllocationGrowth,
-			factory: func(_ *testing.T, size int64) func() error {
+			name: "decode_identity",
+			factory: func(b *testing.B, size int64) func() error {
+				b.Helper()
 				return func() error {
 					return DecodeWire(
-						t.Context(), rawWire, newWireBenchmarkReader(size), io.Discard,
+						b.Context(), rawWire, newWireBenchmarkReader(size), io.Discard,
 						WireLimits{MaxEncodedBytes: size, MaxDecodedBytes: size},
 					)
 				}
 			},
 		},
 		{
-			name:      "decode zstd",
-			maxGrowth: zstdMaxAllocationGrowth,
-			factory: func(t *testing.T, size int64) func() error {
-				t.Helper()
-
-				encoded := requireIncompressibleWireFixture(t, zstdRef, size)
+			name: "decode_zstd",
+			factory: func(b *testing.B, size int64) func() error {
+				b.Helper()
+				encoded := requireIncompressibleWireFixture(b, zstdRef, size)
 				return func() error {
 					return DecodeWire(
-						t.Context(), zstdWire, bytes.NewReader(encoded), io.Discard,
+						b.Context(), zstdWire, bytes.NewReader(encoded), io.Discard,
 						WireLimits{
 							MaxEncodedBytes: int64(len(encoded)),
 							MaxDecodedBytes: size,
@@ -749,23 +739,26 @@ func TestWireCodecAllocatedBytesStayBoundedAsArtifactsGrow(t *testing.T) {
 			},
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			small := wireCodecAllocatedBytes(t, tt.factory(t, smallSize))
-			large := wireCodecAllocatedBytes(t, tt.factory(t, largeSize))
-			t.Logf("allocated bytes/op: small=%d large=%d max_growth=%d",
-				small, large, tt.maxGrowth)
-			assert.LessOrEqual(t, large, small+tt.maxGrowth,
-				"allocation bytes must stay bounded as the artifact grows from %d to %d bytes; small=%d large=%d max_growth=%d",
-				smallSize, largeSize, small, large, tt.maxGrowth)
-		})
+	for _, tc := range cases {
+		for _, sz := range sizes {
+			b.Run(tc.name+"/"+sz.name, func(b *testing.B) {
+				run := tc.factory(b, sz.size)
+				require.NoError(b, run())
+				b.SetBytes(sz.size)
+				b.ReportAllocs()
+				b.ResetTimer()
+				for b.Loop() {
+					require.NoError(b, run())
+				}
+			})
+		}
 	}
 }
 
-func requireWireRef(t *testing.T, ref Ref) WireRef {
-	t.Helper()
+func requireWireRef(tb testing.TB, ref Ref) WireRef {
+	tb.Helper()
 	wireRef, err := ToWireRef(ref)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	return wireRef
 }
 
@@ -897,36 +890,16 @@ func (r *deterministicNoiseReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func requireIncompressibleWireFixture(t *testing.T, ref Ref, size int64) []byte {
-	t.Helper()
+func requireIncompressibleWireFixture(tb testing.TB, ref Ref, size int64) []byte {
+	tb.Helper()
 	var wire bytes.Buffer
-	require.NoError(t, EncodeWire(
-		t.Context(), ref, newWireBenchmarkReader(size), &wire,
+	require.NoError(tb, EncodeWire(
+		tb.Context(), ref, newWireBenchmarkReader(size), &wire,
 	))
 	encoded := append([]byte(nil), wire.Bytes()...)
-	require.Greater(t, int64(len(encoded)), size*9/10,
+	require.Greater(tb, int64(len(encoded)), size*9/10,
 		"fixture wire bytes must remain proportional to canonical size")
 	return encoded
-}
-
-func wireCodecAllocatedBytes(t *testing.T, run func() error) int64 {
-	t.Helper()
-	require.NoError(t, run())
-	var runErr error
-	result := testing.Benchmark(func(b *testing.B) {
-		b.Helper()
-
-		b.ReportAllocs()
-		for range b.N {
-			if err := run(); err != nil {
-				runErr = err
-				b.StopTimer()
-				return
-			}
-		}
-	})
-	require.NoError(t, runErr)
-	return result.AllocedBytesPerOp()
 }
 
 func (r *boundedPatternReader) Read(p []byte) (int, error) {

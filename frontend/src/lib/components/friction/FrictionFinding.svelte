@@ -46,7 +46,7 @@
     <span class="text">{withoutSubjectPrefix(finding.text, subjectId)}</span>
   {:else if finding.kind === "workaround"}
     {#if finding.label}<Chip size="xs" tone="warning">{finding.label}</Chip>{/if}
-    <span class="text">{finding.text}</span>
+    <span class="text">{finding.evidence || finding.text}</span>
   {:else if finding.kind === "deferral"}
     <span class="text">{m.friction_deferral_said({ phrase: finding.label })}</span>
   {:else if finding.kind === "pattern"}

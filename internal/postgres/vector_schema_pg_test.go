@@ -33,9 +33,9 @@ func cleanVectorSchemaTestPG(t *testing.T, pgURL string) {
 // ensureVectorGeneration, ensureVectorChunkTable, and
 // LookupVectorGeneration.
 func TestEnsureVectorBaseSchema(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	cleanVectorSchemaTestPG(t, pgURL)
-	t.Cleanup(func() { cleanVectorSchemaTestPG(t, pgURL) })
 
 	pg, err := Open(t.Context(), pgURL, vectorSchemaTestSchema, true)
 	require.NoError(t, err, "connecting to pg")
@@ -84,9 +84,8 @@ func TestEnsureVectorBaseSchema(t *testing.T) {
 // reports the table absent, so serve degrades to unavailable instead of
 // wiring a searcher that fails every query with a missing-relation error.
 func TestVectorChunkTableExists(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanVectorSchemaTestPG(t, pgURL)
-	t.Cleanup(func() { cleanVectorSchemaTestPG(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, vectorSchemaTestSchema)
 
 	pg, err := Open(t.Context(), pgURL, vectorSchemaTestSchema, true)
 	require.NoError(t, err, "connecting to pg")
@@ -119,9 +118,9 @@ func TestVectorChunkTableExists(t *testing.T) {
 // ListVectorGenerationInfo returns empty, both without error, so pg
 // serve records a "semantic unavailable" reason instead of aborting startup.
 func TestVectorGenerationLookupTolerateMissingTable(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	cleanVectorSchemaTestPG(t, pgURL)
-	t.Cleanup(func() { cleanVectorSchemaTestPG(t, pgURL) })
 
 	pg, err := Open(t.Context(), pgURL, vectorSchemaTestSchema, true)
 	require.NoError(t, err, "connecting to pg")
@@ -149,9 +148,8 @@ func TestVectorGenerationLookupTolerateMissingTable(t *testing.T) {
 // (oldest generation first), the order the serve startup notice lists the
 // generations PG already has, with their model and dimension.
 func TestListVectorGenerationInfo(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanVectorSchemaTestPG(t, pgURL)
-	t.Cleanup(func() { cleanVectorSchemaTestPG(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, vectorSchemaTestSchema)
 
 	pg, err := Open(t.Context(), pgURL, vectorSchemaTestSchema, true)
 	require.NoError(t, err, "connecting to pg")
@@ -200,9 +198,9 @@ func tableExistsPG(t *testing.T, pg *sql.DB, table string) bool {
 // post-upgrade pg push must still create them via the fast path's best-effort
 // vector setup, otherwise semantic search never becomes available.
 func TestEnsureSchemaFastPathCreatesVectorTables(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	cleanVectorSchemaTestPG(t, pgURL)
-	t.Cleanup(func() { cleanVectorSchemaTestPG(t, pgURL) })
 
 	pg, err := Open(t.Context(), pgURL, vectorSchemaTestSchema, true)
 	require.NoError(t, err, "connecting to pg")
@@ -211,10 +209,10 @@ func TestEnsureSchemaFastPathCreatesVectorTables(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, EnsureSchema(ctx, pg, vectorSchemaTestSchema))
 
-	if available, err := VectorExtensionAvailable(ctx, pg); err != nil {
-		require.NoError(t, err)
-	} else if !available {
-		t.Skip("pgvector extension unavailable")
+	unavailable, err := ensureVectorBaseSchemaPG(ctx, pg)
+	require.NoError(t, err)
+	if unavailable != "" {
+		t.Skip(unavailable)
 	}
 	require.True(t, pushSchemaCurrent(ctx, pg),
 		"a freshly ensured schema must read as current so the fast path is exercised")
@@ -244,15 +242,11 @@ func TestEnsureSchemaFastPathCreatesVectorTables(t *testing.T) {
 	assert.True(t, tableExistsPG(t, pg, "vector_push_state"))
 }
 
-// TestVectorHalfvecGate pins the availability gate's two observable shapes:
-// on a server with pgvector >= 0.7 the gate reports available (empty reason)
-// and the halfvec probe returns the type plus a version; on a server without
-// pgvector the gate degrades to a reason instead of an error, which is what
-// keeps an old or missing extension from hard-failing `pg push`.
-func TestVectorHalfvecGate(t *testing.T) {
+// TestVectorSearcherReportsMissingExtension checks search without pgvector.
+func TestVectorSearcherReportsMissingExtension(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	cleanVectorSchemaTestPG(t, pgURL)
-	t.Cleanup(func() { cleanVectorSchemaTestPG(t, pgURL) })
 
 	pg, err := Open(t.Context(), pgURL, vectorSchemaTestSchema, true)
 	require.NoError(t, err, "connecting to pg")
@@ -260,17 +254,14 @@ func TestVectorHalfvecGate(t *testing.T) {
 
 	ctx := t.Context()
 	require.NoError(t, EnsureSchema(ctx, pg, vectorSchemaTestSchema))
-
-	unavailable, err := ensureVectorBaseSchemaPG(ctx, pg)
-	require.NoError(t, err, "gate must degrade, never error")
-	hasHalfvec, version, err := vectorHalfvecAvailable(ctx, pg)
+	// Search must report a missing extension even when the schema exists.
+	_, err = pg.ExecContext(ctx, `DROP EXTENSION IF EXISTS vector CASCADE`)
 	require.NoError(t, err)
-
-	if unavailable == "" {
-		assert.True(t, hasHalfvec, "available gate implies halfvec exists")
-		assert.NotEmpty(t, version, "installed extension reports a version")
-		return
-	}
-	assert.False(t, hasHalfvec,
-		"unavailable reason %q must mean halfvec is missing", unavailable)
+	store, err := NewStore(ctx, pgURL, vectorSchemaTestSchema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	searcher, reason, err := (Backend{}).OpenVectorSearcher(ctx, store, storage.VectorGenerationInfo{}, 0, nil)
+	require.NoError(t, err)
+	assert.Nil(t, searcher)
+	assert.Equal(t, "pgvector extension unavailable", reason)
 }

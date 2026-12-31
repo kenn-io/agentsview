@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"slices"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -26,6 +27,7 @@ type CodexForkMessage struct {
 	Digest       [32]byte
 	PendingUsage *CodexForkUsage
 	Origin       parser.CodexMessageOrigin
+	Imported     bool `json:",omitempty"`
 	Provisional  bool
 	TurnContext  int
 	// Observed summary contributors in each call's archived event order.
@@ -65,7 +67,7 @@ type CodexForkState struct {
 func (db *DB) GetCodexForkState(ctx context.Context, sessionID string) (*CodexForkState, error) {
 	// The rebuild worker reads the original archive without migrating it.
 	var exists bool
-	if err := db.getReader().QueryRow(ctx, `SELECT EXISTS (
+	if err := db.Reader().QueryRow(ctx, `SELECT EXISTS (
  SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_fork_state')`).Scan(&exists); err != nil {
 		return nil, err
 	}
@@ -73,7 +75,7 @@ func (db *DB) GetCodexForkState(ctx context.Context, sessionID string) (*CodexFo
 		return nil, nil
 	}
 	var encoded string
-	err := db.getReader().QueryRow(ctx, `SELECT state_json FROM codex_fork_state WHERE session_id = ?`, sessionID).Scan(&encoded)
+	err := db.Reader().QueryRow(ctx, `SELECT state_json FROM codex_fork_state WHERE session_id = ?`, sessionID).Scan(&encoded)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -89,10 +91,59 @@ func (db *DB) GetCodexForkState(ctx context.Context, sessionID string) (*CodexFo
 
 func (db *DB) HasCodexForkSource(ctx context.Context, agent, path string) (bool, error) {
 	var found bool
-	err := db.getReader().QueryRow(ctx, `SELECT EXISTS (
+	err := db.Reader().QueryRow(ctx, `SELECT EXISTS (
 	 SELECT 1 FROM sessions s JOIN codex_fork_state f ON f.session_id = s.id
 	 WHERE s.agent = ? AND s.file_path = ?)`, agent, path).Scan(&found)
 	return found, err
+}
+
+// UnresolvedCodexForkSource identifies an active Codex-format fork session
+// whose replay parent has not yet been resolved.
+type UnresolvedCodexForkSource struct {
+	Agent    string
+	FilePath string
+	ParentID string
+}
+
+// ListUnresolvedCodexForkSources returns active Codex-format fork sessions
+// still below the current data version so sync can wake them when their
+// missing parent rollout appears on disk.
+func (db *DB) ListUnresolvedCodexForkSources(ctx context.Context) ([]UnresolvedCodexForkSource, error) {
+	var exists bool
+	if err := db.Reader().QueryRowContext(ctx, `SELECT EXISTS (
+	 SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_fork_state')`).Scan(&exists); err != nil || !exists {
+		return nil, err
+	}
+	rows, err := db.Reader().QueryContext(ctx, `SELECT s.agent, s.file_path, f.state_json
+	 FROM codex_fork_state f
+	 JOIN sessions s ON s.id = f.session_id
+	 WHERE s.data_version < ?
+	   AND s.file_path IS NOT NULL
+	   AND s.file_path != ''
+	   AND s.deleted_at IS NULL`, CurrentDataVersion())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var sources []UnresolvedCodexForkSource
+	for rows.Next() {
+		var agent, filePath, encoded string
+		if err := rows.Scan(&agent, &filePath, &encoded); err != nil {
+			return nil, err
+		}
+		var header struct {
+			ParentID string `json:"ParentID"`
+		}
+		if err := json.Unmarshal([]byte(encoded), &header); err != nil || header.ParentID == "" {
+			continue
+		}
+		sources = append(sources, UnresolvedCodexForkSource{
+			Agent:    agent,
+			FilePath: filePath,
+			ParentID: header.ParentID,
+		})
+	}
+	return sources, rows.Err()
 }
 
 // HasCodexForkToolHistory identifies retained calls whose result payloads are
@@ -100,12 +151,12 @@ func (db *DB) HasCodexForkSource(ctx context.Context, agent, path string) (bool,
 func (db *DB) HasCodexForkToolHistory(ctx context.Context, agent, path string) (bool, error) {
 	// Rebuilds read the original archive before applying schema migrations.
 	var exists bool
-	if err := db.getReader().QueryRowContext(ctx, `SELECT EXISTS (
+	if err := db.Reader().QueryRowContext(ctx, `SELECT EXISTS (
 	 SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_fork_state')`).Scan(&exists); err != nil || !exists {
 		return false, err
 	}
 	var found bool
-	err := db.getReader().QueryRow(ctx, `SELECT EXISTS (
+	err := db.Reader().QueryRow(ctx, `SELECT EXISTS (
 	 SELECT 1 FROM sessions s JOIN codex_fork_state f ON f.session_id = s.id
 	 JOIN messages m ON m.session_id = s.id JOIN tool_calls t ON t.message_id = m.id
 	 WHERE s.agent = ? AND s.file_path = ?)`, agent, path).Scan(&found)
@@ -115,13 +166,17 @@ func (db *DB) HasCodexForkToolHistory(ctx context.Context, agent, path string) (
 // GetCodexForkMessageMetadata omits result bodies. Staged fork reconciliation
 // reads archived results one message at a time and spools them back to scratch.
 func (db *DB) GetCodexForkMessageMetadata(ctx context.Context, sessionID string) ([]Message, error) {
-	rows, err := db.getReader().QueryContext(ctx, `SELECT `+selectMessageCols+`
+	return codexForkMessageMetadata(ctx, db.Reader(), sessionID)
+}
+
+func codexForkMessageMetadata(ctx context.Context, q MessageRowsQuerier, sessionID string) ([]Message, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+selectMessageCols+`
  FROM messages WHERE session_id=? ORDER BY ordinal`, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	messages, err := scanMessages(rows)
+	messages, err := ScanMessages(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +189,7 @@ func (db *DB) GetCodexForkMessageMetadata(ctx context.Context, sessionID string)
 		ids[i], positions[m.ID] = m.ID, i
 	}
 	for start := 0; start < len(ids); start += attachToolCallBatchSize {
-		if err := attachToolCallsBatch(ctx, db.getReader(), messages, positions,
+		if err := attachToolCallsBatch(ctx, q, messages, positions,
 			ids[start:min(start+attachToolCallBatchSize, len(ids))], false); err != nil {
 			return nil, err
 		}
@@ -158,7 +213,7 @@ func writeCodexForkStateTx(ctx context.Context, tx *sql.Tx, id string, state *Co
 // Artifact replacement changes the result observations even when every event's
 // metadata matches. Preserve fork origins and pending usage, but require fresh
 // evidence before counting imported results as summary contributors again.
-func clearCodexForkSummaryParticipantsTx(ctx context.Context, tx *sql.Tx, id string) error {
+func ClearCodexForkSummaryParticipantsTx(ctx context.Context, tx *sql.Tx, id string) error {
 	var encoded string
 	err := tx.QueryRowContext(ctx, `SELECT state_json FROM codex_fork_state WHERE session_id = ?`, id).Scan(&encoded)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -199,9 +254,8 @@ func CodexForkMessageKey(m Message) ([32]byte, error) {
 	return sha256.Sum256(encoded), err
 }
 
-func refreshCopiedCodexForkDigestsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT f.session_id, f.state_json
- FROM codex_fork_state f JOIN `+tempIDsTable+` copied ON copied.id=f.session_id`)
+func refreshCodexForkDigestsTx(ctx context.Context, tx *sql.Tx, where string, usageOnly bool, args ...any) error {
+	rows, err := tx.QueryContext(ctx, `SELECT session_id, state_json FROM codex_fork_state WHERE `+where, args...)
 	if err != nil {
 		return err
 	}
@@ -224,13 +278,16 @@ func refreshCopiedCodexForkDigestsTx(ctx context.Context, tx *sql.Tx, tempIDsTab
 		if err := json.Unmarshal([]byte(s.encoded), &state); err != nil {
 			return err
 		}
-		messages, err := allMessagesWithQuerier(ctx, tx, s.id, selectMessageCols)
+		messages, err := codexForkMessageMetadata(ctx, tx, s.id)
 		if err != nil {
 			return err
 		}
 		for _, m := range messages {
 			if m.Ordinal >= len(state.Messages) {
 				continue
+			}
+			if usageOnly {
+				m.ToolCalls = slices.DeleteFunc(m.ToolCalls, func(call ToolCall) bool { return call.ToolName == "" && call.Category == "" })
 			}
 			state.Messages[m.Ordinal].Digest, err = CodexForkMessageKey(m)
 			if err != nil {

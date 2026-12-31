@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -48,15 +49,15 @@ func TestSyncClaudeAIResyncRestoresTranscript(t *testing.T) {
 	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
 	source := testDB(t)
 	details := 0
-	fetch := syncOneFetch(t, syncSummary, func() (ClaudeAIResponse, error) {
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
 		details++
-		return ClaudeAIResponse{Status: 200, Body: []byte(syncDetail)}, nil
+		return BrowserResponse{Status: 200, Body: []byte(syncDetail)}, nil
 	})
-	_, err := SyncClaudeAI(t.Context(), source, fetch, nil, nil)
+	_, err := syncClaudeAI(t.Context(), source, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
 	path := filepath.Join(t.TempDir(), "archive.db")
-	destination, err := db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage)
+	destination, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentUsage))
 	require.NoError(t, err)
 	_, err = destination.CopyOrphanedDataFrom(t.Context(), source.Path())
 	require.NoError(t, err)
@@ -64,10 +65,10 @@ func TestSyncClaudeAIResyncRestoresTranscript(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{""}, messageContents(before))
 	require.NoError(t, destination.Close())
-	destination, err = db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentFull)
+	destination, err = archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), path, config.ArchiveContentFull))
 	require.NoError(t, err)
 	t.Cleanup(func() { destination.Close() })
-	_, err = SyncClaudeAI(t.Context(), destination, fetch, nil, nil)
+	_, err = syncClaudeAI(t.Context(), destination, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 2, details)
 	after, err := destination.GetAllMessages(t.Context(), id)
@@ -88,20 +89,20 @@ func TestSyncClaudeAIInvalidAccountSession(t *testing.T) {
 			t.Run(path+"/"+strconv.Itoa(status), func(t *testing.T) {
 				d := testDB(t)
 				calls := 0
-				stats, err := SyncClaudeAI(t.Context(), d, func(ctx context.Context, got string) (ClaudeAIResponse, error) {
+				stats, err := syncClaudeAI(t.Context(), d, func(ctx context.Context, got string) (BrowserResponse, error) {
 					require.Less(t, calls, len(paths))
 					require.Equal(t, paths[calls], got)
 					calls++
 					if got == path {
-						return ClaudeAIResponse{Status: status, Body: body}, nil
+						return BrowserResponse{Status: status, Body: body}, nil
 					}
 					if got == paths[0] {
-						return ClaudeAIResponse{Status: 200, Body: []byte(syncOrgs)}, nil
+						return BrowserResponse{Status: 200, Body: []byte(syncOrgs)}, nil
 					}
-					return ClaudeAIResponse{Status: 200, Body: []byte(`{"data":[` + syncSummary + `],"has_more":false}`)}, nil
-				}, nil, nil)
-				require.ErrorIs(t, err, ErrClaudeAIAuthRequired)
-				require.EqualError(t, err, "claude.ai sign-in required")
+					return BrowserResponse{Status: 200, Body: []byte(`{"data":[` + syncSummary + `],"has_more":false}`)}, nil
+				}, BrowserSyncOptions{}, nil)
+				require.ErrorIs(t, err, ErrBrowserAuthRequired)
+				require.EqualError(t, err, "Claude.ai sign-in required")
 				assert.Equal(t, stage+1, calls)
 				assert.Zero(t, stats.Imported+stats.Errors+stats.Skipped)
 				session, err := d.GetSession(t.Context(), "claude-ai:22222222-2222-4222-8222-222222222222")
@@ -118,9 +119,9 @@ func TestSyncClaudeAI(t *testing.T) {
 		const machine = "installation-a"
 		_, err := d.EnsureInstallationIdentity(t.Context(), machine)
 		require.NoError(t, err)
-		stats, err := SyncClaudeAI(t.Context(), d, syncOneFetch(t, syncSummary, func() (ClaudeAIResponse, error) {
-			return ClaudeAIResponse{Status: 200, Body: []byte(syncDetail)}, nil
-		}), nil, nil, machine)
+		stats, err := syncClaudeAI(t.Context(), d, syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+			return BrowserResponse{Status: 200, Body: []byte(syncDetail)}, nil
+		}), BrowserSyncOptions{Machine: machine}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, 1, stats.Imported)
 		assert.Zero(t, stats.Errors)
@@ -133,9 +134,9 @@ func TestSyncClaudeAI(t *testing.T) {
 		d := testDB(t)
 		_, err := ImportClaudeAI(t.Context(), d, strings.NewReader("["+strings.Replace(syncDetail, "10:05:00.123456Z", "10:04:00Z", 1)+"]"), nil)
 		require.NoError(t, err)
-		stats, err := SyncClaudeAI(t.Context(), trashDuringImportStore{d}, syncOneFetch(t, syncSummary, func() (ClaudeAIResponse, error) {
-			return ClaudeAIResponse{Status: 200, Body: []byte(syncDetail)}, nil
-		}), nil, nil)
+		stats, err := syncClaudeAI(t.Context(), trashDuringImportStore{d}, syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+			return BrowserResponse{Status: 200, Body: []byte(syncDetail)}, nil
+		}), BrowserSyncOptions{}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, 1, stats.Skipped)
 		assert.Zero(t, stats.Errors)
@@ -143,13 +144,13 @@ func TestSyncClaudeAI(t *testing.T) {
 		assert.True(t, d.IsSessionTrashed(t.Context(), "claude-ai:22222222-2222-4222-8222-222222222222"))
 	})
 	t.Run("empty page with more fails", func(t *testing.T) {
-		_, err := SyncClaudeAI(t.Context(), testDB(t), func(ctx context.Context, path string) (ClaudeAIResponse, error) {
+		_, err := syncClaudeAI(t.Context(), testDB(t), func(ctx context.Context, path string) (BrowserResponse, error) {
 			if path == "/api/organizations" {
-				return ClaudeAIResponse{Status: 200, Body: []byte(syncOrgs)}, nil
+				return BrowserResponse{Status: 200, Body: []byte(syncOrgs)}, nil
 			}
 			require.Equal(t, "/api/organizations/11111111-1111-4111-8111-111111111111/chat_conversations_v2?limit=50&offset=0", path)
-			return ClaudeAIResponse{Status: 200, Body: []byte(`{"data":[],"has_more":true}`)}, nil
-		}, nil, nil)
+			return BrowserResponse{Status: 200, Body: []byte(`{"data":[],"has_more":true}`)}, nil
+		}, BrowserSyncOptions{}, nil)
 		require.EqualError(t, err, "claude list returned an empty page with has_more: true")
 	})
 	t.Run("trash exclusion and missing detail are skipped", func(t *testing.T) {
@@ -161,19 +162,19 @@ func TestSyncClaudeAI(t *testing.T) {
 				_, err := d.DeleteSessionIfTrashed(t.Context(), "claude-ai:22222222-2222-4222-8222-222222222222")
 				require.NoError(t, err)
 			}
-			stats, err := SyncClaudeAI(t.Context(), d, func(ctx context.Context, path string) (ClaudeAIResponse, error) {
+			stats, err := syncClaudeAI(t.Context(), d, func(ctx context.Context, path string) (BrowserResponse, error) {
 				switch path {
 				case "/api/organizations":
-					return ClaudeAIResponse{Status: 200, Body: []byte(syncOrgs)}, nil
+					return BrowserResponse{Status: 200, Body: []byte(syncOrgs)}, nil
 				case "/api/organizations/11111111-1111-4111-8111-111111111111/chat_conversations_v2?limit=50&offset=0":
-					return ClaudeAIResponse{Status: 200, Body: []byte(`{"data":[` + syncSummary + `],"has_more":true}`)}, nil
+					return BrowserResponse{Status: 200, Body: []byte(`{"data":[` + syncSummary + `],"has_more":true}`)}, nil
 				case "/api/organizations/11111111-1111-4111-8111-111111111111/chat_conversations_v2?limit=50&offset=1":
-					return ClaudeAIResponse{Status: 200, Body: []byte(`{"data":[` + strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", "22222222-2222-4222-8222-222222222223") + `],"has_more":false}`)}, nil
+					return BrowserResponse{Status: 200, Body: []byte(`{"data":[` + strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", "22222222-2222-4222-8222-222222222223") + `],"has_more":false}`)}, nil
 				default:
 					require.Equal(t, "/api/organizations/11111111-1111-4111-8111-111111111111/chat_conversations/22222222-2222-4222-8222-222222222223?tree=True&rendering_mode=messages&consistency=strong&render_all_tools=true&include_inline_comparison=true", path)
-					return ClaudeAIResponse{Status: 404, Body: nil}, nil
+					return BrowserResponse{Status: 404, Body: nil}, nil
 				}
-			}, nil, nil)
+			}, BrowserSyncOptions{}, nil)
 			require.NoError(t, err)
 			assert.Equal(t, 2, stats.Skipped)
 			assert.Zero(t, stats.Errors)
@@ -183,25 +184,25 @@ func TestSyncClaudeAI(t *testing.T) {
 	t.Run("overlapping pages import later chats", func(t *testing.T) {
 		d := testDB(t)
 		details := 0
-		stats, err := SyncClaudeAI(t.Context(), d, func(ctx context.Context, path string) (ClaudeAIResponse, error) {
+		stats, err := syncClaudeAI(t.Context(), d, func(ctx context.Context, path string) (BrowserResponse, error) {
 			switch path {
 			case "/api/organizations":
-				return ClaudeAIResponse{Status: 200, Body: []byte(syncOrgs)}, nil
+				return BrowserResponse{Status: 200, Body: []byte(syncOrgs)}, nil
 			case "/api/organizations/11111111-1111-4111-8111-111111111111/chat_conversations_v2?limit=50&offset=0":
-				return ClaudeAIResponse{Status: 200, Body: []byte(`{"data":[` + syncSummary + `],"has_more":true}`)}, nil
+				return BrowserResponse{Status: 200, Body: []byte(`{"data":[` + syncSummary + `],"has_more":true}`)}, nil
 			case "/api/organizations/11111111-1111-4111-8111-111111111111/chat_conversations_v2?limit=50&offset=1":
-				return ClaudeAIResponse{Status: 200, Body: []byte(`{"data":[` + syncSummary + `,` + strings.ReplaceAll(strings.Replace(syncSummary, `"is_archived":false`, `"is_archived":true`, 1), "22222222-2222-4222-8222-222222222222", "22222222-2222-4222-8222-222222222223") + `],"has_more":true}`)}, nil
+				return BrowserResponse{Status: 200, Body: []byte(`{"data":[` + syncSummary + `,` + strings.ReplaceAll(strings.Replace(syncSummary, `"is_archived":false`, `"is_archived":true`, 1), "22222222-2222-4222-8222-222222222222", "22222222-2222-4222-8222-222222222223") + `],"has_more":true}`)}, nil
 			case "/api/organizations/11111111-1111-4111-8111-111111111111/chat_conversations_v2?limit=50&offset=3":
-				return ClaudeAIResponse{Status: 200, Body: []byte(`{"data":[],"has_more":false}`)}, nil
+				return BrowserResponse{Status: 200, Body: []byte(`{"data":[],"has_more":false}`)}, nil
 			case "/api/organizations/11111111-1111-4111-8111-111111111111/chat_conversations/22222222-2222-4222-8222-222222222222?tree=True&rendering_mode=messages&consistency=strong&render_all_tools=true&include_inline_comparison=true":
 				details++
-				return ClaudeAIResponse{Status: 200, Body: []byte(syncDetail)}, nil
+				return BrowserResponse{Status: 200, Body: []byte(syncDetail)}, nil
 			default:
 				require.Equal(t, "/api/organizations/11111111-1111-4111-8111-111111111111/chat_conversations/22222222-2222-4222-8222-222222222223?tree=True&rendering_mode=messages&consistency=strong&render_all_tools=true&include_inline_comparison=true", path)
 				details++
-				return ClaudeAIResponse{Status: 200, Body: []byte(strings.ReplaceAll(syncDetail, "22222222-2222-4222-8222-222222222222", "22222222-2222-4222-8222-222222222223"))}, nil
+				return BrowserResponse{Status: 200, Body: []byte(strings.ReplaceAll(syncDetail, "22222222-2222-4222-8222-222222222222", "22222222-2222-4222-8222-222222222223"))}, nil
 			}
-		}, nil, nil)
+		}, BrowserSyncOptions{}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, 2, stats.Imported)
 		assert.Equal(t, 1, stats.Skipped)
@@ -214,13 +215,13 @@ func TestSyncClaudeAI(t *testing.T) {
 	t.Run("missing data fails", func(t *testing.T) {
 		for _, page := range []string{`{}`, `{"items":[]}`, `{"conversations":[]}`, `{"results":[]}`} {
 			d := testDB(t)
-			_, err := SyncClaudeAI(t.Context(), d, func(ctx context.Context, path string) (ClaudeAIResponse, error) {
+			_, err := syncClaudeAI(t.Context(), d, func(ctx context.Context, path string) (BrowserResponse, error) {
 				if path == "/api/organizations" {
-					return ClaudeAIResponse{Status: 200, Body: []byte(syncOrgs)}, nil
+					return BrowserResponse{Status: 200, Body: []byte(syncOrgs)}, nil
 				}
 				require.Equal(t, "/api/organizations/11111111-1111-4111-8111-111111111111/chat_conversations_v2?limit=50&offset=0", path)
-				return ClaudeAIResponse{Status: 200, Body: []byte(page)}, nil
-			}, nil, nil)
+				return BrowserResponse{Status: 200, Body: []byte(page)}, nil
+			}, BrowserSyncOptions{}, nil)
 			require.EqualError(t, err, "claude list had no data")
 		}
 	})
@@ -231,10 +232,10 @@ func TestSyncClaudeAI(t *testing.T) {
 					d := testDB(t)
 					calls := 0
 					start := time.Now()
-					_, err := SyncClaudeAI(t.Context(), d, func(context.Context, string) (ClaudeAIResponse, error) {
+					_, err := syncClaudeAI(t.Context(), d, func(context.Context, string) (BrowserResponse, error) {
 						calls++
-						return ClaudeAIResponse{Status: status, RetryAfter: "120"}, nil
-					}, nil, nil)
+						return BrowserResponse{Status: status, RetryAfter: "120"}, nil
+					}, BrowserSyncOptions{}, nil)
 					require.Error(t, err)
 					assert.Equal(t, 5, calls)
 					assert.Equal(t, 4*time.Minute, time.Since(start))
@@ -244,14 +245,7 @@ func TestSyncClaudeAI(t *testing.T) {
 	})
 }
 
-type trashDuringImportStore struct{ *db.DB }
-
-func (s trashDuringImportStore) UpsertSession(ctx context.Context, session db.Session) error {
-	if err := s.SoftDeleteSession(ctx, session.ID); err != nil {
-		return err
-	}
-	return s.DB.UpsertSession(ctx, session)
-}
+type trashDuringImportStore struct{ *archivedb.DB }
 
 func (s trashDuringImportStore) WriteSessionBatchAtomic(ctx context.Context, writes []db.SessionBatchWrite, beforeCommit ...func() error) (db.SessionBatchResult, error) {
 	if err := s.SoftDeleteSession(ctx, writes[0].Session.ID); err != nil {
@@ -267,6 +261,13 @@ func (s trashDuringImportStore) ReplaceSessionKeepingTrashedCopy(ctx context.Con
 	return s.DB.ReplaceSessionKeepingTrashedCopy(ctx, write)
 }
 
+func (s trashDuringImportStore) UpsertSessionWithMessages(ctx context.Context, session db.Session, msgs []db.Message) error {
+	if err := s.SoftDeleteSession(ctx, session.ID); err != nil {
+		return err
+	}
+	return s.DB.UpsertSessionWithMessages(ctx, session, msgs)
+}
+
 func TestSyncClaudeAIHistory(t *testing.T) {
 	for _, tt := range []struct {
 		name, detail string
@@ -279,7 +280,7 @@ func TestSyncClaudeAIHistory(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
-			stats, err := SyncClaudeAI(t.Context(), d, syncOneFetch(t, syncSummary, func() (ClaudeAIResponse, error) { return ClaudeAIResponse{Status: 200, Body: []byte(syncDetail)}, nil }), nil, nil)
+			stats, err := syncClaudeAI(t.Context(), d, syncOneFetch(t, syncSummary, func() (BrowserResponse, error) { return BrowserResponse{Status: 200, Body: []byte(syncDetail)}, nil }), BrowserSyncOptions{}, nil)
 			require.NoError(t, err)
 			require.Equal(t, 1, stats.Imported)
 			before, err := d.GetAllMessages(t.Context(), "claude-ai:22222222-2222-4222-8222-222222222222")
@@ -289,11 +290,11 @@ func TestSyncClaudeAIHistory(t *testing.T) {
 			if tt.name == "grown history" {
 				summary = strings.Replace(summary, "reply", "a2", 1)
 			}
-			fetch := syncOneFetch(t, summary, func() (ClaudeAIResponse, error) {
+			fetch := syncOneFetch(t, summary, func() (BrowserResponse, error) {
 				details++
-				return ClaudeAIResponse{Status: 200, Body: []byte(strings.ReplaceAll(tt.detail, "10:05:00.123456Z", "10:06:00Z"))}, nil
+				return BrowserResponse{Status: 200, Body: []byte(strings.ReplaceAll(tt.detail, "10:05:00.123456Z", "10:06:00Z"))}, nil
 			})
-			stats, err = SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+			stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 			require.NoError(t, err)
 			after, err := d.GetAllMessages(t.Context(), "claude-ai:22222222-2222-4222-8222-222222222222")
 			require.NoError(t, err)
@@ -323,7 +324,7 @@ func TestSyncClaudeAIHistory(t *testing.T) {
 				require.NotNil(t, session.DisplayName)
 				assert.Equal(t, "Renamed", *session.DisplayName)
 			}
-			stats, err = SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+			stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 			require.NoError(t, err)
 			assert.Equal(t, 1, stats.Skipped)
 			assert.Equal(t, 1, details)
@@ -331,14 +332,14 @@ func TestSyncClaudeAIHistory(t *testing.T) {
 	}
 }
 
-func syncOneFetch(t *testing.T, summary string, detail func() (ClaudeAIResponse, error)) func(context.Context, string) (ClaudeAIResponse, error) {
+func syncOneFetch(t *testing.T, summary string, detail func() (BrowserResponse, error)) func(context.Context, string) (BrowserResponse, error) {
 	t.Helper()
-	return func(ctx context.Context, path string) (ClaudeAIResponse, error) {
+	return func(ctx context.Context, path string) (BrowserResponse, error) {
 		switch path {
 		case "/api/organizations":
-			return ClaudeAIResponse{Status: 200, Body: []byte(syncOrgs)}, nil
+			return BrowserResponse{Status: 200, Body: []byte(syncOrgs)}, nil
 		case "/api/organizations/11111111-1111-4111-8111-111111111111/chat_conversations_v2?limit=50&offset=0":
-			return ClaudeAIResponse{Status: 200, Body: []byte(`{"data":[` + summary + `],"has_more":false}`)}, nil
+			return BrowserResponse{Status: 200, Body: []byte(`{"data":[` + summary + `],"has_more":false}`)}, nil
 		default:
 			require.Equal(t, "/api/organizations/11111111-1111-4111-8111-111111111111/chat_conversations/22222222-2222-4222-8222-222222222222?tree=True&rendering_mode=messages&consistency=strong&render_all_tools=true&include_inline_comparison=true", path)
 			return detail()
@@ -354,7 +355,7 @@ func TestSyncClaudeAIDetailFailures(t *testing.T) {
 		wantCalls int
 	}{
 		{name: "bad request", status: 400, wantCalls: 1},
-		{name: "oversize", err: ErrClaudeAIResponseTooLarge, wantCalls: 1},
+		{name: "oversize", err: ErrBrowserResponseTooLarge, wantCalls: 1},
 		{name: "forbidden", status: 403, wantCalls: 1},
 		{name: "transport", err: errors.New("transport failed"), wantCalls: 1},
 		{name: "host cancelled", err: context.Canceled, wantCalls: 1},
@@ -365,29 +366,29 @@ func TestSyncClaudeAIDetailFailures(t *testing.T) {
 				d := testDB(t)
 				calls := 0
 				later := 0
-				fetch := syncOneFetch(t, syncSummary+","+strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", "22222222-2222-4222-8222-222222222223"), func() (ClaudeAIResponse, error) {
+				fetch := syncOneFetch(t, syncSummary+","+strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", "22222222-2222-4222-8222-222222222223"), func() (BrowserResponse, error) {
 					calls++
-					return ClaudeAIResponse{Status: tt.status, RetryAfter: "1"}, tt.err
+					return BrowserResponse{Status: tt.status, RetryAfter: "1"}, tt.err
 				})
-				stats, err := SyncClaudeAI(t.Context(), d, func(ctx context.Context, path string) (ClaudeAIResponse, error) {
+				stats, err := syncClaudeAI(t.Context(), d, func(ctx context.Context, path string) (BrowserResponse, error) {
 					if strings.Contains(path, "/chat_conversations/22222222-2222-4222-8222-222222222223?") {
 						later++
-						return ClaudeAIResponse{Status: 200, Body: []byte(strings.ReplaceAll(syncDetail, "22222222-2222-4222-8222-222222222222", "22222222-2222-4222-8222-222222222223"))}, nil
+						return BrowserResponse{Status: 200, Body: []byte(strings.ReplaceAll(syncDetail, "22222222-2222-4222-8222-222222222222", "22222222-2222-4222-8222-222222222223"))}, nil
 					}
 					return fetch(ctx, path)
-				}, nil, nil)
+				}, BrowserSyncOptions{}, nil)
 				assert.Equal(t, tt.wantCalls, calls)
 				require.NoError(t, err)
 				assert.Equal(t, 1, later)
 				assert.Equal(t, 1, stats.Errors)
-				assert.Equal(t, []ImportRefusal{{SessionID: "claude-ai:22222222-2222-4222-8222-222222222222", Reason: RefusalTransient}}, stats.Refusals)
+				assertImportRefusal(t, stats, "claude-ai:22222222-2222-4222-8222-222222222222", RefusalTransient)
 				assert.Equal(t, 1, stats.Imported)
 			})
 		})
 	}
 }
 
-type failedSyncStore struct{ *db.DB }
+type failedSyncStore struct{ *archivedb.DB }
 
 func (s failedSyncStore) UpsertSession(context.Context, db.Session) error {
 	return errors.New("write failed")
@@ -398,57 +399,64 @@ func (s failedSyncStore) WriteSessionBatchAtomic(context.Context, []db.SessionBa
 }
 
 func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
+	type chat struct {
+		status                       int
+		detail                       string
+		unchanged, emptyLeaf, stored bool
+	}
+	failure := chat{detail: "null"}
+	retry := chat{status: 503}
+	oversized := chat{status: 413}
+	good := chat{stored: true}
 	for _, tt := range []struct {
-		name        string
-		details     [3]string
-		statuses    [3]int
-		failWrite   bool
-		unchanged   bool
-		wantStop    bool
-		wantCalls   int
-		wantErrors  int
-		wantImport  int
-		wantSkipped int
-		wantThird   int
-		wantError   string
-		wantStored  [3]bool
+		name                                                     string
+		chats                                                    []chat
+		failWrite, wantStop                                      bool
+		wantCalls, wantErrors, wantImport, wantSkipped, wantLast int
+		wantError                                                string
 	}{
-		{name: "two retry ladders stop sync", statuses: [3]int{503, 503, 200}, wantCalls: 10, wantErrors: 2, wantStop: true, wantError: "claude returned HTTP 503"},
-		{name: "success resets failure streak", statuses: [3]int{503, 200, 503}, wantCalls: 11, wantErrors: 2, wantImport: 1, wantThird: 5, wantStored: [3]bool{false, true, false}},
-		{name: "two oversized host responses continue", statuses: [3]int{413, 413, 200}, wantCalls: 3, wantErrors: 2, wantImport: 1, wantThird: 1, wantStored: [3]bool{false, false, true}},
-		{name: "malformed details stop after second", details: [3]string{"null", "null", "null"}, wantStop: true, wantCalls: 2, wantErrors: 2},
-		{name: "valid write resets streak", details: [3]string{"null", "", "null"}, wantCalls: 3, wantErrors: 2, wantImport: 1, wantThird: 1, wantStored: [3]bool{false, true, false}},
-		{name: "uuid mismatches stop after second", details: [3]string{syncDetail, syncDetail, syncDetail}, wantStop: true, wantCalls: 2, wantErrors: 2},
-		{name: "write failures stop after second", failWrite: true, wantStop: true, wantCalls: 2, wantErrors: 2},
-		{name: "unchanged resets streak", details: [3]string{"null", "", "null"}, unchanged: true, wantCalls: 2, wantErrors: 2, wantSkipped: 1, wantThird: 1, wantStored: [3]bool{false, true, false}},
-		{name: "404 resets streak", details: [3]string{"null", "", "null"}, statuses: [3]int{200, 404, 200}, wantCalls: 3, wantErrors: 2, wantSkipped: 1, wantThird: 1},
-		{name: "oversized resets streak", details: [3]string{"null", "", "null"}, statuses: [3]int{200, 413, 200}, wantCalls: 3, wantErrors: 3, wantThird: 1},
+		{name: "exhausted retries stop at limit", chats: []chat{retry, retry, retry, retry, retry, {}}, wantCalls: 25, wantErrors: 5, wantStop: true, wantError: "Claude.ai returned HTTP 503"},
+		{name: "malformed details and uuid mismatches stop at limit", chats: []chat{failure, {detail: syncDetail}, failure, failure, failure, {}}, wantCalls: 5, wantErrors: 5, wantStop: true},
+		{name: "valid write resets streak", chats: []chat{failure, failure, failure, failure, good, failure, failure, failure, failure}, wantCalls: 9, wantErrors: 8, wantImport: 1, wantLast: 1},
+		{name: "write failures stop at limit", chats: []chat{{}, {}, {}, {}, {}, {}}, failWrite: true, wantCalls: 5, wantErrors: 5, wantStop: true},
+		{name: "unchanged resets streak", chats: []chat{failure, failure, failure, failure, {unchanged: true, stored: true}, failure, failure, failure, failure}, wantCalls: 8, wantErrors: 8, wantSkipped: 1, wantLast: 1},
+		{name: "404 resets streak", chats: []chat{failure, failure, failure, failure, {status: 404}, failure, failure, failure, failure}, wantCalls: 9, wantErrors: 8, wantSkipped: 1, wantLast: 1},
+		{name: "empty leaf resets streak", chats: []chat{failure, failure, failure, failure, {emptyLeaf: true}, failure, failure, failure, failure}, wantCalls: 8, wantErrors: 8, wantSkipped: 1, wantLast: 1},
+		{name: "oversized resets streak", chats: []chat{failure, failure, failure, failure, oversized, failure, failure, failure, failure}, wantCalls: 9, wantErrors: 9, wantLast: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				d := testDB(t)
-				ids := []string{"22222222-2222-4222-8222-222222222223", "22222222-2222-4222-8222-222222222224", "22222222-2222-4222-8222-222222222225"}
-				if tt.unchanged {
-					_, err := SyncClaudeAI(t.Context(), d, func(ctx context.Context, path string) (ClaudeAIResponse, error) {
-						if strings.Contains(path, "/chat_conversations/") {
-							return ClaudeAIResponse{Status: 200, Body: []byte(strings.ReplaceAll(syncDetail, "22222222-2222-4222-8222-222222222222", ids[1]))}, nil
-						}
-						return syncOneFetch(t, strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", ids[1]), nil)(ctx, path)
-					}, nil, nil)
-					require.NoError(t, err)
+				ids := make([]string, len(tt.chats))
+				for i, chat := range tt.chats {
+					ids[i] = fmt.Sprintf("22222222-2222-4222-8222-%012d", i+223)
+					if chat.unchanged {
+						id := ids[i]
+						_, err := syncClaudeAI(t.Context(), d, func(ctx context.Context, path string) (BrowserResponse, error) {
+							if strings.Contains(path, "/chat_conversations/") {
+								return BrowserResponse{Status: 200, Body: []byte(strings.ReplaceAll(syncDetail, "22222222-2222-4222-8222-222222222222", id))}, nil
+							}
+							return syncOneFetch(t, strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", id), nil)(ctx, path)
+						}, BrowserSyncOptions{}, nil)
+						require.NoError(t, err)
+					}
 				}
 				var summaries []string
-				for _, id := range ids {
-					summaries = append(summaries, strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", id))
+				for i, id := range ids {
+					summary := strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", id)
+					if tt.chats[i].emptyLeaf {
+						summary = strings.Replace(summary, `"current_leaf_message_uuid":"reply"`, `"current_leaf_message_uuid":null`, 1)
+					}
+					summaries = append(summaries, summary)
 				}
-				calls, third := 0, 0
+				calls, last := 0, 0
 				var progress ImportStats
-				fetch := syncOneFetch(t, strings.Join(summaries, ","), func() (ClaudeAIResponse, error) {
+				fetch := syncOneFetch(t, strings.Join(summaries, ","), func() (BrowserResponse, error) {
 					require.FailNow(t, "detail must use its own response")
-					return ClaudeAIResponse{}, nil
+					return BrowserResponse{}, nil
 				})
 				var store interface {
-					db.Store
+					archivedb.Store
 					IsSessionTrashed(context.Context, string) bool
 					IsSessionExcluded(context.Context, string) bool
 					GetProviderStatHash(context.Context, parser.AgentType, string) (uint64, bool, error)
@@ -457,30 +465,30 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 				if tt.failWrite {
 					store = failedSyncStore{d}
 				}
-				stats, err := SyncClaudeAI(t.Context(), store, func(ctx context.Context, path string) (ClaudeAIResponse, error) {
+				stats, err := syncClaudeAI(t.Context(), store, func(ctx context.Context, path string) (BrowserResponse, error) {
 					for i, id := range ids {
 						if strings.Contains(path, "/chat_conversations/"+id+"?") {
 							calls++
-							if i == 2 {
-								third++
+							if i == len(ids)-1 {
+								last++
 							}
-							status := tt.statuses[i]
+							status := tt.chats[i].status
 							if status == 0 {
 								status = 200
 							}
-							detail := tt.details[i]
+							detail := tt.chats[i].detail
 							if detail == "" {
 								detail = strings.ReplaceAll(syncDetail, "22222222-2222-4222-8222-222222222222", id)
 							}
-							return ClaudeAIResponse{Status: status, Body: []byte(detail), RetryAfter: "1"}, nil
+							return BrowserResponse{Status: status, Body: []byte(detail), RetryAfter: "1"}, nil
 						}
 					}
 					return fetch(ctx, path)
-				}, nil, &ImportCallbacks{OnProgress: func(stats ImportStats) { progress = stats }})
+				}, BrowserSyncOptions{}, &ImportCallbacks{OnProgress: func(stats ImportStats) { progress = stats }})
 				if tt.wantStop {
 					require.Error(t, err)
 					if tt.wantError != "" {
-						require.EqualError(t, err, tt.wantError)
+						require.ErrorContains(t, err, tt.wantError)
 					}
 				} else {
 					require.NoError(t, err)
@@ -488,14 +496,14 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 				assert.Equal(t, tt.wantCalls, calls)
 				assert.Len(t, stats.Refusals, tt.wantErrors)
 				assert.Equal(t, tt.wantErrors, progress.Errors)
-				assert.Equal(t, tt.wantThird, third)
+				assert.Equal(t, tt.wantLast, last)
 				assert.Equal(t, tt.wantErrors, stats.Errors)
 				assert.Equal(t, tt.wantImport, stats.Imported)
 				assert.Equal(t, tt.wantSkipped, stats.Skipped)
 				for i, id := range ids {
 					messages, err := d.GetAllMessages(t.Context(), "claude-ai:"+id)
 					require.NoError(t, err)
-					if tt.wantStored[i] {
+					if tt.chats[i].stored {
 						assert.Equal(t, []string{"Hello", "Chosen reply"}, messageContents(messages))
 					} else {
 						assert.Empty(t, messages)
@@ -510,12 +518,12 @@ func TestSyncClaudeAIMalformedRetries(t *testing.T) {
 	for _, detail := range []string{"null", `{"uuid":"22222222-2222-4222-8222-222222222222"}`, strings.ReplaceAll(syncDetail, "10:05:00.123456Z", "bad")} {
 		d := testDB(t)
 		calls := 0
-		fetch := syncOneFetch(t, syncSummary, func() (ClaudeAIResponse, error) {
+		fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
 			calls++
-			return ClaudeAIResponse{Status: 200, Body: []byte(detail)}, nil
+			return BrowserResponse{Status: 200, Body: []byte(detail)}, nil
 		})
 		for range 2 {
-			stats, err := SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+			stats, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 			require.NoError(t, err)
 			assert.Equal(t, 1, stats.Errors)
 			session, err := d.GetSession(t.Context(), "claude-ai:22222222-2222-4222-8222-222222222222")
@@ -530,11 +538,11 @@ func TestSyncClaudeAIZipSameCountFreshness(t *testing.T) {
 	d := testDB(t)
 	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
 	calls := 0
-	fetch := syncOneFetch(t, syncSummary, func() (ClaudeAIResponse, error) {
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
 		calls++
-		return ClaudeAIResponse{Status: 200, Body: []byte(syncDetail)}, nil
+		return BrowserResponse{Status: 200, Body: []byte(syncDetail)}, nil
 	})
-	_, err := SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+	_, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	exported := strings.Replace(syncDetail, "Chosen reply", "Zip reply", 1)
 	stats, err := ImportClaudeAI(t.Context(), d, strings.NewReader("["+exported+"]"), nil)
@@ -543,13 +551,13 @@ func TestSyncClaudeAIZipSameCountFreshness(t *testing.T) {
 	messages, err := d.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, []string{"Hello", "Zip reply"}, messageContents(messages))
-	stats, err = SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+	stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Updated)
 	messages, err = d.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Hello", "Chosen reply"}, messageContents(messages))
-	stats, err = SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+	stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Skipped)
 	assert.Equal(t, 2, calls)
@@ -559,13 +567,13 @@ func TestSyncClaudeAIDetailNewerThanListNotCached(t *testing.T) {
 	d := testDB(t)
 	changed := regexp.MustCompile(`"updated_at":\s*"[^"]*"`).ReplaceAllString(syncDetail, `"updated_at":"2099-01-01T00:00:00Z"`)
 	calls := 0
-	fetch := syncOneFetch(t, syncSummary, func() (ClaudeAIResponse, error) {
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
 		calls++
-		return ClaudeAIResponse{Status: 200, Body: []byte(changed)}, nil
+		return BrowserResponse{Status: 200, Body: []byte(changed)}, nil
 	})
-	_, err := SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+	_, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
-	_, err = SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+	_, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 2, calls)
 }
@@ -574,16 +582,16 @@ func TestSyncClaudeAIZipTitleFreshness(t *testing.T) {
 	d := testDB(t)
 	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
 	calls := 0
-	fetch := syncOneFetch(t, syncSummary, func() (ClaudeAIResponse, error) {
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
 		calls++
-		return ClaudeAIResponse{Status: 200, Body: []byte(syncDetail)}, nil
+		return BrowserResponse{Status: 200, Body: []byte(syncDetail)}, nil
 	})
-	_, err := SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+	_, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	exported := strings.Replace(syncDetail, `"name":"Chat"`, `"name":"Old title"`, 1)
 	_, err = ImportClaudeAI(t.Context(), d, strings.NewReader("["+exported+"]"), nil)
 	require.NoError(t, err)
-	stats, err := SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+	stats, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, ImportStats{Updated: 1}, stats)
 	assert.Equal(t, 2, calls)
@@ -591,7 +599,7 @@ func TestSyncClaudeAIZipTitleFreshness(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, session.SessionName)
 	assert.Equal(t, "Chat", *session.SessionName)
-	stats, err = SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+	stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, ImportStats{Skipped: 1}, stats)
 	assert.Equal(t, 2, calls)
@@ -615,17 +623,17 @@ func TestSyncClaudeAIFullArchiveKeepsPreBranchCountFreshness(t *testing.T) {
 	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
 	d := testDB(t)
 	detailCalls := 0
-	fetch := syncOneFetch(t, syncSummary, func() (ClaudeAIResponse, error) {
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
 		detailCalls++
-		return ClaudeAIResponse{Status: 200, Body: []byte(syncDetail)}, nil
+		return BrowserResponse{Status: 200, Body: []byte(syncDetail)}, nil
 	})
-	_, err := SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+	_, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	session, err := d.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	require.NoError(t, d.UpsertProviderStatHash(t.Context(), parser.AgentClaudeAI, id, preBranchCountFreshness(session)))
-	stats, err := SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+	stats, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, ImportStats{Skipped: 1}, stats)
 	assert.Equal(t, 1, detailCalls)
@@ -633,19 +641,19 @@ func TestSyncClaudeAIFullArchiveKeepsPreBranchCountFreshness(t *testing.T) {
 
 func TestSyncClaudeAIUsageArchiveShorterBranchUpdatesCounts(t *testing.T) {
 	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
-	d, err := db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "archive.db"), config.ArchiveContentUsage)
+	d, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "archive.db"), config.ArchiveContentUsage))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 	selected := "q2"
 	detailCalls := 0
-	fetch := func(ctx context.Context, path string) (ClaudeAIResponse, error) {
+	fetch := func(ctx context.Context, path string) (BrowserResponse, error) {
 		detail := strings.Replace(strings.TrimSuffix(syncDetail, "]}")+`,{"uuid":"q2","parent_message_uuid":"reply","sender":"human","text":"More"}]}`, `"current_leaf_message_uuid":"reply"`, `"current_leaf_message_uuid":"`+selected+`"`, 1)
-		return syncOneFetch(t, strings.Replace(syncSummary, "reply", selected, 1), func() (ClaudeAIResponse, error) {
+		return syncOneFetch(t, strings.Replace(syncSummary, "reply", selected, 1), func() (BrowserResponse, error) {
 			detailCalls++
-			return ClaudeAIResponse{Status: 200, Body: []byte(detail)}, nil
+			return BrowserResponse{Status: 200, Body: []byte(detail)}, nil
 		})(ctx, path)
 	}
-	_, err = SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+	_, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	messages, err := d.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)
@@ -668,7 +676,7 @@ func TestSyncClaudeAIUsageArchiveShorterBranchUpdatesCounts(t *testing.T) {
 	// against the unchanged 3-turn archive. Keep this old hash format frozen.
 	require.NoError(t, d.UpsertProviderStatHash(t.Context(), parser.AgentClaudeAI, id, preBranchCountFreshness(initial)))
 	selected = "reply"
-	stats, err := SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+	stats, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Updated)
 	assert.Zero(t, stats.Errors)
@@ -684,13 +692,13 @@ func TestSyncClaudeAIUsageArchiveShorterBranchUpdatesCounts(t *testing.T) {
 	assert.Equal(t, pinID, pins[0].ID)
 	assert.Equal(t, messages[0].ID, pins[0].MessageID)
 	assert.Nil(t, pins[0].Note)
-	stats, err = SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+	stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, ImportStats{Skipped: 1}, stats)
 	assert.Equal(t, 2, detailCalls)
 }
 
-type excludedSyncStore struct{ *db.DB }
+type excludedSyncStore struct{ *archivedb.DB }
 
 func (s excludedSyncStore) WriteSessionBatchAtomic(ctx context.Context, writes []db.SessionBatchWrite, beforeCommit ...func() error) (db.SessionBatchResult, error) {
 	if err := s.SoftDeleteSession(ctx, writes[0].Session.ID); err != nil {
@@ -704,16 +712,16 @@ func (s excludedSyncStore) WriteSessionBatchAtomic(ctx context.Context, writes [
 
 func TestSyncClaudeAIUsageArchiveShorterBranchExcludedDuringWrite(t *testing.T) {
 	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
-	d, err := db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "archive.db"), config.ArchiveContentUsage)
+	d, err := archivedb.Wrap(db.OpenWithArchiveContent(t.Context(), filepath.Join(t.TempDir(), "archive.db"), config.ArchiveContentUsage))
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 	longer := strings.TrimSuffix(syncDetail, "]}") + `,{"uuid":"q2","parent_message_uuid":"reply","sender":"human","text":"More"}]}`
 	_, err = ImportClaudeAI(t.Context(), d, strings.NewReader("["+longer+"]"), nil)
 	require.NoError(t, err)
-	fetch := syncOneFetch(t, syncSummary, func() (ClaudeAIResponse, error) {
-		return ClaudeAIResponse{Status: 200, Body: []byte(syncDetail)}, nil
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+		return BrowserResponse{Status: 200, Body: []byte(syncDetail)}, nil
 	})
-	stats, err := SyncClaudeAI(t.Context(), excludedSyncStore{d}, fetch, nil, nil)
+	stats, err := syncClaudeAI(t.Context(), excludedSyncStore{d}, fetch, BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, ImportStats{Skipped: 1}, stats)
 	assert.True(t, d.IsSessionExcluded(t.Context(), id))
@@ -723,7 +731,7 @@ func TestSyncClaudeAIUsageArchiveShorterBranchExcludedDuringWrite(t *testing.T) 
 }
 
 type cancelNewSyncStore struct {
-	*db.DB
+	*archivedb.DB
 	cancel context.CancelFunc
 }
 
@@ -744,9 +752,9 @@ func TestSyncClaudeAINewChatCancellationIsAtomic(t *testing.T) {
 	d := testDB(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	stats, err := SyncClaudeAI(ctx, cancelNewSyncStore{d, cancel}, syncOneFetch(t, syncSummary, func() (ClaudeAIResponse, error) {
-		return ClaudeAIResponse{Status: 200, Body: []byte(syncDetail)}, nil
-	}), nil, nil)
+	stats, err := syncClaudeAI(ctx, cancelNewSyncStore{d, cancel}, syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+		return BrowserResponse{Status: 200, Body: []byte(syncDetail)}, nil
+	}), BrowserSyncOptions{}, nil)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Zero(t, stats.Imported+stats.Updated)
 	session, err := d.GetSession(t.Context(), "claude-ai:22222222-2222-4222-8222-222222222222")
@@ -758,7 +766,7 @@ func TestSyncClaudeAINewChatCancellationIsAtomic(t *testing.T) {
 }
 
 type failSyncFreshnessStore struct {
-	*db.DB
+	*archivedb.DB
 	cancel context.CancelFunc
 }
 
@@ -787,9 +795,9 @@ func TestSyncClaudeAICommittedContentCountsOnFreshnessFailure(t *testing.T) {
 					store.cancel = cancel
 				}
 				var progress ImportStats
-				stats, err := SyncClaudeAI(ctx, store, syncOneFetch(t, syncSummary, func() (ClaudeAIResponse, error) {
-					return ClaudeAIResponse{Status: 200, Body: []byte(syncDetail)}, nil
-				}), nil, &ImportCallbacks{OnProgress: func(stats ImportStats) { progress = stats }})
+				stats, err := syncClaudeAI(ctx, store, syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+					return BrowserResponse{Status: 200, Body: []byte(syncDetail)}, nil
+				}), BrowserSyncOptions{}, &ImportCallbacks{OnProgress: func(stats ImportStats) { progress = stats }})
 				if canceled {
 					require.ErrorIs(t, err, context.Canceled)
 				} else {
@@ -818,20 +826,20 @@ func TestSyncClaudeAIZipFreshness(t *testing.T) {
 	t.Run("zip changes stored count", func(t *testing.T) {
 		d := testDB(t)
 		calls := 0
-		fetch := syncOneFetch(t, syncSummary, func() (ClaudeAIResponse, error) {
+		fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
 			calls++
-			return ClaudeAIResponse{Status: 200, Body: []byte(syncDetail)}, nil
+			return BrowserResponse{Status: 200, Body: []byte(syncDetail)}, nil
 		})
-		_, err := SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+		_, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 		require.NoError(t, err)
 		exported := strings.TrimSuffix(syncDetail, "]}") + `,{"sender":"human","text":"Other branch"}]}`
 		stats, err := ImportClaudeAI(t.Context(), d, strings.NewReader("["+exported+"]"), nil)
 		require.NoError(t, err)
 		require.Equal(t, 1, stats.Updated)
-		stats, err = SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+		stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, 1, stats.Updated)
-		stats, err = SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+		stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, 1, stats.Skipped)
 		assert.Equal(t, 2, calls)
@@ -865,12 +873,12 @@ func TestSyncClaudeAIZipFreshness(t *testing.T) {
 			require.NotNil(t, initial)
 			require.NotNil(t, initial.TranscriptRevision)
 			calls := 0
-			fetch := syncOneFetch(t, syncSummary, func() (ClaudeAIResponse, error) {
+			fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
 				calls++
-				return ClaudeAIResponse{Status: 200, Body: []byte(tt.detail)}, nil
+				return BrowserResponse{Status: 200, Body: []byte(tt.detail)}, nil
 			})
 			for run := range 2 {
-				stats, err = SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+				stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 				require.NoError(t, err)
 				if run == 0 && tt.updated {
 					assert.Equal(t, 1, stats.Updated)
@@ -883,18 +891,12 @@ func TestSyncClaudeAIZipFreshness(t *testing.T) {
 			after, err := d.GetAllMessages(t.Context(), "claude-ai:22222222-2222-4222-8222-222222222222")
 			require.NoError(t, err)
 			if !tt.updated {
-				for _, row := range after {
-					assert.Empty(t, row.SourceUUID)
-				}
 				assert.Equal(t, before, after)
 				afterFindings, err := d.SessionSecretFindings(t.Context(), "claude-ai:22222222-2222-4222-8222-222222222222")
 				require.NoError(t, err)
 				require.Len(t, afterFindings, 1)
 				assert.Equal(t, findings, afterFindings)
 			} else {
-				for _, row := range after {
-					assert.Empty(t, row.SourceUUID)
-				}
 				assert.Equal(t, tt.want, messageContents(after))
 			}
 			assert.Empty(t, replacedCopies(t, d, "claude-ai:22222222-2222-4222-8222-222222222222"))
@@ -912,7 +914,7 @@ func TestSyncClaudeAIZipFreshness(t *testing.T) {
 			require.NotNil(t, session)
 			assert.Nil(t, session.LastEntryUUID)
 			for range 2 {
-				stats, err = SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+				stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 				require.NoError(t, err)
 				assert.Equal(t, 1, stats.Skipped)
 			}
@@ -929,13 +931,13 @@ func TestSyncClaudeAIBranchSwitch(t *testing.T) {
 		t.Run(leaf, func(t *testing.T) {
 			d := testDB(t)
 			selected := "a2"
-			fetch := func(ctx context.Context, path string) (ClaudeAIResponse, error) {
+			fetch := func(ctx context.Context, path string) (BrowserResponse, error) {
 				detail := strings.Replace(strings.TrimSuffix(syncDetail, "]}")+extra, `"current_leaf_message_uuid":"reply"`, `"current_leaf_message_uuid":"`+selected+`"`, 1)
-				return syncOneFetch(t, strings.Replace(syncSummary, "reply", selected, 1), func() (ClaudeAIResponse, error) {
-					return ClaudeAIResponse{Status: 200, Body: []byte(detail)}, nil
+				return syncOneFetch(t, strings.Replace(syncSummary, "reply", selected, 1), func() (BrowserResponse, error) {
+					return BrowserResponse{Status: 200, Body: []byte(detail)}, nil
 				})(ctx, path)
 			}
-			stats, err := SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+			stats, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 			require.NoError(t, err)
 			require.Equal(t, 1, stats.Imported)
 			before, err := d.GetAllMessages(t.Context(), "claude-ai:22222222-2222-4222-8222-222222222222")
@@ -950,7 +952,7 @@ func TestSyncClaudeAIBranchSwitch(t *testing.T) {
 				if flip%2 == 1 {
 					selected = "a2"
 				}
-				stats, err = SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+				stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 				require.NoError(t, err)
 				assert.Equal(t, 1, stats.Updated)
 				assert.Zero(t, stats.Errors)
@@ -965,9 +967,6 @@ func TestSyncClaudeAIBranchSwitch(t *testing.T) {
 					want = append(want, "Edited question", "Edited answer")
 				}
 				assert.Equal(t, want, messageContents(messages))
-				for _, row := range messages {
-					assert.Empty(t, row.SourceUUID)
-				}
 			}
 			copies := replacedCopies(t, d, "claude-ai:22222222-2222-4222-8222-222222222222")
 			require.Len(t, copies, 1)
@@ -988,7 +987,7 @@ func TestSyncClaudeAIInvalidListLeaf(t *testing.T) {
 		skipped     int
 		existing    bool
 	}{
-		{"absent", "", 0, false},
+		{"absent", "", 1, false},
 		{"empty", `"current_leaf_message_uuid":"",`, 0, false},
 		{"number", `"current_leaf_message_uuid":42,`, 0, false},
 		{"null without archive", `"current_leaf_message_uuid":null,`, 1, false},
@@ -1006,12 +1005,12 @@ func TestSyncClaudeAIInvalidListLeaf(t *testing.T) {
 			before, err := d.GetAllMessages(t.Context(), id)
 			require.NoError(t, err)
 			summary := strings.Replace(syncSummary, `"current_leaf_message_uuid":"reply",`, tt.field, 1)
-			fetch := syncOneFetch(t, summary, func() (ClaudeAIResponse, error) {
+			fetch := syncOneFetch(t, summary, func() (BrowserResponse, error) {
 				require.FailNow(t, "invalid list leaf fetched its detail")
-				return ClaudeAIResponse{}, nil
+				return BrowserResponse{}, nil
 			})
 			for range 2 {
-				stats, err := SyncClaudeAI(t.Context(), d, fetch, nil, nil)
+				stats, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
 				require.NoError(t, err)
 				assert.Equal(t, tt.skipped, stats.Skipped)
 				assert.Equal(t, 1-tt.skipped, stats.Errors)
@@ -1039,11 +1038,11 @@ func TestSyncClaudeAIInvalidOrganizations(t *testing.T) {
 		t.Run(body, func(t *testing.T) {
 			d := testDB(t)
 			calls := 0
-			stats, err := SyncClaudeAI(t.Context(), d, func(ctx context.Context, path string) (ClaudeAIResponse, error) {
+			stats, err := syncClaudeAI(t.Context(), d, func(ctx context.Context, path string) (BrowserResponse, error) {
 				calls++
 				require.Equal(t, "/api/organizations", path)
-				return ClaudeAIResponse{Status: 200, Body: []byte(body)}, nil
-			}, nil, nil)
+				return BrowserResponse{Status: 200, Body: []byte(body)}, nil
+			}, BrowserSyncOptions{}, nil)
 			require.Error(t, err)
 			if body == "null" {
 				require.EqualError(t, err, "claude organizations must be an array")
@@ -1074,19 +1073,208 @@ func TestSyncClaudeAIOrganizationAllowlist(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var listed []string
-			_, err := SyncClaudeAI(t.Context(), testDB(t), func(ctx context.Context, path string) (ClaudeAIResponse, error) {
+			_, err := syncClaudeAI(t.Context(), testDB(t), func(ctx context.Context, path string) (BrowserResponse, error) {
 				if path == "/api/organizations" {
-					return ClaudeAIResponse{Status: 200, Body: []byte(orgs)}, nil
+					return BrowserResponse{Status: 200, Body: []byte(orgs)}, nil
 				}
 				org, ok := strings.CutPrefix(path, "/api/organizations/")
 				require.True(t, ok, path)
 				org, _, ok = strings.Cut(org, "/chat_conversations_v2?")
 				require.True(t, ok, path)
 				listed = append(listed, org)
-				return ClaudeAIResponse{Status: 200, Body: []byte(`{"data":[],"has_more":false}`)}, nil
-			}, tt.allow, nil)
+				return BrowserResponse{Status: 200, Body: []byte(`{"data":[],"has_more":false}`)}, nil
+			}, BrowserSyncOptions{ClaudeAIOrganizations: tt.allow}, nil)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, listed)
 		})
 	}
+}
+
+// A chat synced before tool blocks were parsed keeps its cached freshness,
+// so an ordinary Sync does not refetch it; after a Resync clears freshness,
+// the next Sync stores its tool calls.
+func TestSyncClaudeAIResyncAddsToolCalls(t *testing.T) {
+	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
+	d := testDB(t)
+	withTools := strings.Replace(syncDetail,
+		`{"type":"text","text":"Chosen reply"}`,
+		`{"type":"text","text":"Chosen reply"},`+
+			`{"type":"tool_use","id":"cblk_one","name":"Bash","input":{"command":"ls"}},`+
+			`{"type":"tool_result","tool_use_id":"cblk_one","is_error":false,"content":[{"type":"text","text":"hello2.txt"}]}`,
+		1)
+	require.NotEqual(t, syncDetail, withTools)
+	detail := syncDetail
+	details := 0
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+		details++
+		return BrowserResponse{Status: 200, Body: []byte(detail)}, nil
+	})
+
+	_, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, details)
+
+	detail = withTools
+	_, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, details)
+	before, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	require.Empty(t, before[1].ToolCalls)
+
+	require.NoError(t, d.ResetAllMtimes(t.Context()))
+	_, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 2, details)
+	after, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	assert.Equal(t, "Chosen reply\n\n[Bash]\n$ ls", after[1].Content)
+	require.Len(t, after[1].ToolCalls, 1)
+	assert.Equal(t, "hello2.txt", after[1].ToolCalls[0].ResultContent)
+}
+
+// A chat first synced while a call waited for its result stores that result
+// on a later fetch, even though the chat's text did not change.
+func TestSyncClaudeAIStoresLateToolResult(t *testing.T) {
+	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
+	const call = `{"type":"text","text":"Chosen reply"},` +
+		`{"type":"tool_use","id":"cblk_one","name":"Bash","input":{"command":"ls"}}`
+	pending := strings.Replace(syncDetail, `{"type":"text","text":"Chosen reply"}`, call, 1)
+	done := strings.Replace(syncDetail, `{"type":"text","text":"Chosen reply"}`, call+
+		`,{"type":"tool_result","tool_use_id":"cblk_one","is_error":false,"content":[{"type":"text","text":"hello2.txt"}]}`, 1)
+	require.NotEqual(t, syncDetail, pending)
+	d := testDB(t)
+	detail := pending
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+		return BrowserResponse{Status: 200, Body: []byte(detail)}, nil
+	})
+	_, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	before, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	require.Len(t, before[1].ToolCalls, 1)
+	require.Empty(t, before[1].ToolCalls[0].ResultContent)
+
+	detail = done
+	require.NoError(t, d.ResetAllMtimes(t.Context()))
+	stats, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Updated)
+	after, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	assert.Equal(t, before[1].Content, after[1].Content)
+	require.Len(t, after[1].ToolCalls, 1)
+	assert.Equal(t, "hello2.txt", after[1].ToolCalls[0].ResultContent)
+}
+
+// Under the transcripts policy a result that gains output keeps only its new
+// length. The replace guard ignores lengths, so Sync must still write them,
+// and must not count the chat as failed on every Sync.
+func TestSyncClaudeAITranscriptsResultGainsOutput(t *testing.T) {
+	const id = "claude-ai:22222222-2222-4222-8222-222222222222"
+	withResult := func(output string) string {
+		return strings.Replace(syncDetail, `{"type":"text","text":"Chosen reply"}`,
+			`{"type":"text","text":"Chosen reply"},`+
+				`{"type":"tool_use","id":"cblk_one","name":"Bash","input":{"command":"ls"}},`+
+				`{"type":"tool_result","tool_use_id":"cblk_one","is_error":false,"content":[{"type":"text","text":"`+output+`"}]}`, 1)
+	}
+	d := testDB(t)
+	d.SetArchiveContent(config.ArchiveContentTranscripts)
+	detail := withResult("")
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+		return BrowserResponse{Status: 200, Body: []byte(detail)}, nil
+	})
+	stats, err := syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.Imported)
+	before, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	require.Len(t, before[1].ToolCalls, 1)
+	require.Zero(t, before[1].ToolCalls[0].ResultContentLength)
+
+	detail = withResult("hello2.txt")
+	require.NoError(t, d.ResetAllMtimes(t.Context()))
+	stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	assert.Zero(t, stats.Errors)
+	assert.Equal(t, 1, stats.Updated)
+	after, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	require.Len(t, after[1].ToolCalls, 1)
+	call := after[1].ToolCalls[0]
+	assert.Empty(t, call.ResultContent)
+	assert.Equal(t, 10, call.ResultContentLength)
+	require.Len(t, call.ResultEvents, 1)
+	assert.Equal(t, 10, call.ResultEvents[0].ContentLength)
+
+	require.NoError(t, d.ResetAllMtimes(t.Context()))
+	stats, err = syncClaudeAI(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	assert.Zero(t, stats.Errors)
+	assert.Zero(t, stats.Updated)
+}
+
+func TestSyncClaudeAIKeepsPinWhenAttachmentGainsText(t *testing.T) {
+	ctx, d := t.Context(), testDB(t)
+	before := strings.Replace(attachmentChat(""), "10:05:00.123456Z", "10:04:00Z", 1)
+	before = strings.NewReplacer(`"uuid":"root",`, "", `"uuid":"reply",`, "").Replace(before)
+	_, err := ImportClaudeAI(ctx, d, strings.NewReader("["+before+"]"), nil)
+	require.NoError(t, err)
+	rows, err := d.GetAllMessages(ctx, attachmentChatID)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	_, err = d.PinMessage(ctx, attachmentChatID, rows[0].ID, new("prompt"))
+	require.NoError(t, err)
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+		return BrowserResponse{Status: 200, Body: []byte(attachmentChat("first"))}, nil
+	})
+	stats, err := syncClaudeAI(ctx, d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.Updated)
+	assert.Empty(t, replacedCopies(t, d, attachmentChatID))
+	pins, err := d.ListPinnedMessages(ctx, attachmentChatID, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, new("prompt"), pins[0].Note)
+	assert.Equal(t, 0, pins[0].Ordinal)
+}
+
+func TestSyncClaudeAIExpiresToolImageOnAppend(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	d.SetAssetsDir(t.TempDir())
+	d.SetToolResultImages(config.ToolResultImagesOffload)
+	detail := strings.Replace(syncDetail, `{"type":"text","text":"Chosen reply"}`,
+		`{"type":"tool_use","id":"shot","name":"Read","input":{}},
+		{"type":"tool_result","tool_use_id":"shot","content":[
+			{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]}`, 1)
+	syncChat := func(leaf string) ImportStats {
+		t.Helper()
+		summary := strings.Replace(syncSummary, "reply", leaf, 1)
+		stats, err := syncClaudeAI(ctx, d, syncOneFetch(t, summary, func() (BrowserResponse, error) {
+			return BrowserResponse{Status: 200, Body: []byte(detail)}, nil
+		}), BrowserSyncOptions{}, nil)
+		require.NoError(t, err)
+		return stats
+	}
+	require.Equal(t, 1, syncChat("reply").Imported)
+	files, err := os.ReadDir(d.AssetsDir())
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	d.ToolPayloadRetentionDays = 30
+	detail = strings.Replace(strings.TrimSuffix(detail, "]}")+`,
+		{"uuid":"next","parent_message_uuid":"reply","sender":"human","text":"Continue","created_at":"2026-03-01T10:04:00Z"}]}`,
+		`"current_leaf_message_uuid":"reply"`, `"current_leaf_message_uuid":"next"`, 1)
+	require.Equal(t, 1, syncChat("next").Updated)
+	require.NoFileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
+	_, err = d.ExpireToolPayloads(ctx, time.Now())
+	require.NoError(t, err)
+	require.NoFileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
 }

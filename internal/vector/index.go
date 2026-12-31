@@ -28,7 +28,7 @@ var registerVecOnce sync.Once
 // them (see mirror.go) is still valid.
 //
 // The (doc_key, content_hash) index covers the stamp anti-join that
-// countPending runs, so SQLite can answer "which documents are not stamped at
+// scanPending runs, so SQLite can answer "which documents are not stamped at
 // their current revision" from the index alone instead of reading every
 // mirror row's content. The (doc_key, content_hash, embed_gen) index does the
 // same for kit's sqlitevec Coverage, whose freshness rule also reads
@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS vector_messages (
     offsets      TEXT NOT NULL DEFAULT '[]',
     content      TEXT NOT NULL,
     content_hash TEXT NOT NULL,
+    edited_at_ns INTEGER,
     embed_gen    TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_vector_messages_session_ordinal
@@ -145,6 +146,8 @@ func (s IndexSpec) generationsTable() string { return s.VectorsPrefix + "_genera
 func (s IndexSpec) stampsTable() string      { return s.VectorsPrefix + "_stamps" }
 func (s IndexSpec) chunksTable() string      { return s.VectorsPrefix + "_chunks" }
 func (s IndexSpec) repairQueueTable() string { return s.VectorsPrefix + "_repair_queue" }
+func (s IndexSpec) reuseTable() string       { return s.VectorsPrefix + "_reuse" }
+func (s IndexSpec) chunkTextTable() string   { return s.VectorsPrefix + "_chunk_text" }
 
 // MessageIndexSpec is the conversation-message embedding store. Its table
 // names and metadata keys predate IndexSpec.
@@ -200,6 +203,7 @@ type Index struct {
 	// _txlock even when BeginTx requests a read-only transaction.
 	readDB    *sql.DB
 	readStore *sqlitevec.Store[string, string]
+	changeDB  *sql.Conn
 	spec      IndexSpec
 	split     kitvec.SplitOptions
 	readOnly  bool
@@ -215,13 +219,14 @@ type Index struct {
 // GenerationInfo describes one embedding generation and its coverage of the
 // current mirror, for CLI and status display.
 type GenerationInfo struct {
-	ID          int64  `json:"id"` // generations-table ordinal, CLI-facing
-	State       string `json:"state"`
-	Model       string `json:"model"`
-	Dimension   int    `json:"dimension"`
-	Fingerprint string `json:"fingerprint"`
-	Embedded    int64  `json:"embedded"` // stamped docs
-	Missing     int64  `json:"missing"`  // mirror docs not stamped
+	ID             int64  `json:"id"` // generations-table ordinal, CLI-facing
+	State          string `json:"state"`
+	Model          string `json:"model"`
+	Dimension      int    `json:"dimension"`
+	SearchEndpoint string `json:"search_endpoint,omitempty"`
+	Fingerprint    string `json:"fingerprint"`
+	Embedded       int64  `json:"embedded"` // stamped docs
+	Missing        int64  `json:"missing"`  // mirror docs not stamped
 	// Store names the embedding store this generation belongs to (e.g.
 	// "messages"). Populated by the CLI after fetching, not by the daemon
 	// API, since generation IDs are only unique within a store.
@@ -233,7 +238,7 @@ type GenerationInfo struct {
 // ChunkOverlap derives the SplitOptions.Overlap rune count from
 // maxInputChars: 15% of the chunk size, so consecutive chunks share enough
 // context for the anchor/window logic to bridge a run split mid-message.
-// Open and vectorGeneration (cmd/agentsview/embeddings.go) both call this so
+// Open and VectorGeneration (internal/cli/vectors/embeddings.go) both call this so
 // the split behavior and its fingerprint can never drift apart.
 func ChunkOverlap(maxInputChars int) int {
 	return maxInputChars * 15 / 100
@@ -326,6 +331,33 @@ func OpenSpec(
 		return nil, fmt.Errorf("opening vector store: %w", err)
 	}
 	if !readOnly {
+		if spec.Name == "messages" {
+			if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+spec.chunkTextTable()+` (ordinal INTEGER NOT NULL, doc_key TEXT NOT NULL, chunk_index INTEGER NOT NULL, revision TEXT NOT NULL, text_hash TEXT NOT NULL, PRIMARY KEY (ordinal, doc_key, chunk_index)) WITHOUT ROWID`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk text table: %w", err)
+			}
+			if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+spec.chunkTextTable()+`_hash ON `+spec.chunkTextTable()+` (ordinal, text_hash)`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk text index: %w", err)
+			}
+			if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+spec.chunkTextTable()+`_doc ON `+spec.chunkTextTable()+` (doc_key)`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk text document index: %w", err)
+			}
+
+			if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+spec.reuseTable()+` (ordinal INTEGER NOT NULL, doc_key TEXT NOT NULL, text_hash TEXT NOT NULL, embedding BLOB NOT NULL, PRIMARY KEY (ordinal, doc_key, text_hash)) WITHOUT ROWID`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk reuse table: %w", err)
+			}
+			if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+spec.reuseTable()+`_hash ON `+spec.reuseTable()+` (ordinal, text_hash)`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk reuse index: %w", err)
+			}
+			if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+spec.reuseTable()+`_doc ON `+spec.reuseTable()+` (doc_key)`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk reuse document index: %w", err)
+			}
+		}
 		if _, err := db.ExecContext(ctx, `
 CREATE TABLE IF NOT EXISTS `+spec.repairQueueTable()+` (
     ordinal INTEGER NOT NULL,
@@ -357,12 +389,21 @@ CREATE TABLE IF NOT EXISTS `+spec.repairQueueTable()+` (
 			return nil, err
 		}
 	}
+	changeDB, err := readDB.Conn(ctx)
+	if err != nil {
+		if readDB != db {
+			readDB.Close()
+		}
+		db.Close()
+		return nil, fmt.Errorf("opening vectors.db change connection: %w", err)
+	}
 	overlap := ChunkOverlap(maxInputChars)
 	return &Index{
 		db:              db,
 		store:           store,
 		readDB:          readDB,
 		readStore:       readStore,
+		changeDB:        changeDB,
 		spec:            spec,
 		split:           kitvec.SplitOptions{MaxRunes: maxInputChars, Overlap: overlap},
 		readOnly:        readOnly,
@@ -397,6 +438,20 @@ func prepareMirrorSchema(ctx context.Context, db *sql.DB, spec IndexSpec, readOn
 	}
 	if _, err := db.ExecContext(ctx, spec.MirrorDDL); err != nil {
 		return false, fmt.Errorf("creating vectors.db schema: %w", err)
+	}
+	// Add edit tracking in place so existing vectors and stamps survive.
+	if spec.Name == "messages" {
+		var exists bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM pragma_table_info('vector_messages') WHERE name = 'edited_at_ns'
+		)`).Scan(&exists); err != nil {
+			return false, fmt.Errorf("checking message edit timestamp: %w", err)
+		}
+		if !exists {
+			if _, err := db.ExecContext(ctx, `ALTER TABLE vector_messages ADD COLUMN edited_at_ns INTEGER`); err != nil {
+				return false, fmt.Errorf("adding message edit timestamp: %w", err)
+			}
+		}
 	}
 	if err := stampMirrorSchemaVersion(ctx, db, spec); err != nil {
 		return false, err
@@ -500,10 +555,11 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 
 // Close closes the underlying vectors.db connection.
 func (ix *Index) Close() error {
+	changeErr := ix.changeDB.Close()
 	if ix.readDB != nil && ix.readDB != ix.db {
-		return errors.Join(ix.readDB.Close(), ix.db.Close())
+		return errors.Join(changeErr, ix.readDB.Close(), ix.db.Close())
 	}
-	return ix.db.Close()
+	return errors.Join(changeErr, ix.db.Close())
 }
 
 // requireWritable rejects generation-mutating calls on an Index opened
@@ -622,6 +678,28 @@ func (ix *Index) ActiveFingerprint(ctx context.Context) (string, bool, error) {
 		return "", false, err
 	}
 	return active.Key, ok, nil
+}
+
+// HasLiveModel reports whether a non-retired generation uses any listed model, without
+// reading coverage from the document mirror.
+func (ix *Index) HasLiveModel(ctx context.Context, models ...string) (bool, error) {
+	generations, err := ix.store.Generations(ctx)
+	if err != nil {
+		return false, fmt.Errorf("list generations: %w", err)
+	}
+	for _, generation := range generations {
+		if generation.State == sqlitevec.StateRetired {
+			continue
+		}
+		built, ok, err := ix.metaGet(ctx, "gen_model:"+generation.Key)
+		if err != nil {
+			return false, err
+		}
+		if ok && slices.Contains(models, built) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // BuildingFingerprint returns the fingerprint of the oldest generation in the

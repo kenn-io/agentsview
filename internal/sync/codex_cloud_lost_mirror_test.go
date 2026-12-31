@@ -22,6 +22,7 @@ import (
 // A mirror file that lost part of a chat keeps the archived transcript and
 // live token counts until the fetcher has read the chat again.
 func TestCodexCloudShorterMirrorKeepsArchive(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -90,6 +91,7 @@ func TestCodexCloudShorterMirrorKeepsArchive(t *testing.T) {
 // An archived chat written by an older parser version is reparsed even when
 // the new parse has fewer messages, so a parser change can take effect.
 func TestCodexCloudOlderParserVersionReplacesArchive(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -149,6 +151,7 @@ func TestCodexCloudOlderParserVersionReplacesArchive(t *testing.T) {
 // ones stay until new live records arrive, and the new running total then
 // replaces them instead of adding to them.
 func TestCodexCloudRefetchedMirrorKeepsTokenCounts(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -215,6 +218,7 @@ func TestCodexCloudRefetchedMirrorKeepsTokenCounts(t *testing.T) {
 // messages but no token counts. The new messages import and the archived
 // token counts and capture coverage stay.
 func TestCodexCloudRebuiltMirrorWithNewMessagesKeepsTokenCounts(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -283,6 +287,7 @@ func TestCodexCloudRebuiltMirrorWithNewMessagesKeepsTokenCounts(t *testing.T) {
 // archived plan figures stay, and newer ones from the rebuilt file replace
 // them while the archived token counts stay.
 func TestCodexCloudRebuiltMirrorKeepsPlanUsage(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -360,6 +365,7 @@ func TestCodexCloudRebuiltMirrorKeepsPlanUsage(t *testing.T) {
 // A refetched mirror with the same messages and no token counts still
 // imports its newer plan usage, and the archived token counts stay.
 func TestCodexCloudRefetchedMirrorImportsNewerPlanUsage(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -414,6 +420,7 @@ func TestCodexCloudRefetchedMirrorImportsNewerPlanUsage(t *testing.T) {
 // The first live record in a rebuilt mirror restores the running total,
 // but holds a smaller last call than the archived peak; the peak stays.
 func TestCodexCloudRebuiltMirrorKeepsPeakContext(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -470,6 +477,7 @@ func TestCodexCloudRebuiltMirrorKeepsPeakContext(t *testing.T) {
 // A mirror cut short after its newest token record keeps the transcript
 // and the earlier token records. The archived, larger counts stay.
 func TestCodexCloudTruncatedMirrorKeepsNewestTokenCounts(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -528,6 +536,7 @@ func TestCodexCloudTruncatedMirrorKeepsNewestTokenCounts(t *testing.T) {
 // archived counts stay. A rebuilt mirror's first live record starts new
 // usage events, so its running total still replaces them.
 func TestCodexCloudTruncatedMirrorAfterInputOnlyIncreaseKeepsTokenCounts(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -595,6 +604,7 @@ func TestCodexCloudTruncatedMirrorAfterInputOnlyIncreaseKeepsTokenCounts(t *test
 // report time when OpenAI has not refreshed its figures. Its row follows
 // the left_out outcome in the file and clears it.
 func TestCodexCloudRepeatedReportClearsLeftOut(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

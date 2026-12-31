@@ -13,11 +13,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/sshremote"
 )
 
 func TestRemoteSyncProbePrintsVersionLine(t *testing.T) {
+	t.Parallel()
 	var stdout, stderr bytes.Buffer
 
 	err := executeCLIWithLegacyFlagCompat([]string{"remote-sync", "probe"}, &stdout, &stderr)
@@ -26,13 +29,14 @@ func TestRemoteSyncProbePrintsVersionLine(t *testing.T) {
 	var probe sshremote.ProbeResult
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &probe))
 	assert.Equal(t, sshremote.ProbeResult{
-		Version: version, ProtocolVersion: remotesync.ProtocolVersion,
+		Version: buildinfo.Version, ProtocolVersion: remotesync.ProtocolVersion, DirectoryIdentities: true,
 	}, probe)
 	assert.True(t, bytes.HasSuffix(stdout.Bytes(), []byte("\n")), "probe prints one line")
 	assert.Empty(t, stderr.String())
 }
 
 func TestRemoteSyncServeRejectsUnknownOp(t *testing.T) {
+	t.Parallel()
 	var stdout, stderr bytes.Buffer
 
 	err := executeCLIWithLegacyFlagCompat(
@@ -43,6 +47,7 @@ func TestRemoteSyncServeRejectsUnknownOp(t *testing.T) {
 }
 
 func TestRemoteSyncIsHiddenFromRootHelp(t *testing.T) {
+	t.Parallel()
 	var stdout, stderr bytes.Buffer
 
 	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"--help"}, &stdout, &stderr))
@@ -56,6 +61,7 @@ func TestRemoteSyncIsHiddenFromRootHelp(t *testing.T) {
 const remoteSyncServeHelperEnv = "AGENTSVIEW_REMOTE_SYNC_SERVE_HELPER"
 
 func TestRemoteSyncServeHelperProcess(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(remoteSyncServeHelperEnv) != "1" {
 		return
 	}
@@ -70,7 +76,7 @@ func TestRemoteSyncServeHelperProcess(t *testing.T) {
 	if err == nil {
 		os.Exit(0)
 	}
-	os.Exit(reportCLIError(err, os.Stderr))
+	os.Exit(cli.ReportError(err, os.Stderr))
 }
 
 func TestRemoteSyncServeReportsFailureAsOneJSONLine(t *testing.T) {

@@ -1,21 +1,24 @@
 <script lang="ts">
-  import { EmptyState } from "@kenn-io/kit-ui";
+  import { EmptyState, showFlash } from "@kenn-io/kit-ui";
   import LibraryPageHeader from "../shared/LibraryPageHeader.svelte";
+  import LoadError from "../shared/LoadError.svelte";
+  import LoadingState from "../shared/LoadingState.svelte";
+  import { failureMessage } from "../../utils/failure.js";
   import { m } from "../../i18n/index.js";
   import { TrashIcon } from "../../icons.js";
   import { onDestroy, onMount } from "svelte";
   import type { Session } from "../../api/types.js";
   import { SessionsService } from "../../api/generated/index";
-  import {
-    isAbortError,
-  } from "../../api/runtime.js";
+  import { isAbortError } from "../../api/runtime.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { formatRelativeTime, truncate, formatCount } from "../../utils/format.js";
   import { normalizeMessagePreview } from "../../utils/messages.js";
   import { LatestRead } from "../../utils/latest-read.js";
   let trashedSessions: Session[] = $state([]);
   let loading = $state(true);
+  let loadError: string | null = $state(null);
   let emptying = $state(false);
+  let restoring = $state(new Set<string>());
   const trashRead = new LatestRead();
 
   onMount(() => {
@@ -25,13 +28,14 @@
   async function loadTrash() {
     const signal = trashRead.begin();
     loading = true;
+    loadError = null;
     try {
       const res = await SessionsService.getApiV1Trash({ signal });
       if (!trashRead.isCurrent(signal)) return;
       trashedSessions = res.sessions ?? [];
     } catch (e) {
       if (isAbortError(e) || !trashRead.isCurrent(signal)) return;
-      // Silently ignore — page will show empty state.
+      loadError = failureMessage(e);
     } finally {
       if (trashRead.finish(signal)) loading = false;
     }
@@ -40,37 +44,61 @@
   onDestroy(() => trashRead.cancel());
 
   async function restoreSession(id: string) {
+    if (restoring.has(id)) return;
+    restoring = new Set(restoring).add(id);
     try {
-      await SessionsService.postApiV1SessionsByIdRestore({ id });
-      trashedSessions = trashedSessions.filter((s) => s.id !== id);
-      sessions.clearRecentlyDeleted(id);
-      sessions.invalidateFilterCaches();
-      sessions.load();
-    } catch {
-      // silently fail
+      await sessions.restoreSession(id);
+      await loadTrash();
+    } catch (e) {
+      showFlash(failureMessage(e), { tone: "danger" });
+    } finally {
+      const next = new Set(restoring);
+      next.delete(id);
+      restoring = next;
     }
   }
 
   async function permanentDelete(id: string) {
     try {
       await SessionsService.deleteApiV1SessionsByIdPermanent({ id });
-      trashedSessions = trashedSessions.filter((s) => s.id !== id);
       sessions.clearRecentlyDeleted(id);
       sessions.invalidateFilterCaches();
-    } catch {
-      // silently fail
+      await loadTrash();
+    } catch (e) {
+      showFlash(failureMessage(e), { tone: "danger" });
     }
   }
 
   async function emptyAll() {
+    if (emptying) return;
     emptying = true;
     try {
+      const shown = new Set(trashedSessions.map((s) => s.id));
+      const signal = trashRead.begin();
+      let latest: Session[];
+      try {
+        const res = await SessionsService.getApiV1Trash({ signal });
+        // A newer reload, or leaving the page, voids this press.
+        if (!trashRead.isCurrent(signal)) return;
+        latest = res.sessions ?? [];
+      } catch (e) {
+        if (isAbortError(e) || !trashRead.isCurrent(signal)) return;
+        throw e;
+      } finally {
+        // begin() may have cancelled a reload that would have cleared this.
+        if (trashRead.finish(signal)) loading = false;
+      }
+      loadError = null;
+      if (latest.some((s) => !shown.has(s.id))) {
+        trashedSessions = latest;
+        return;
+      }
       await SessionsService.deleteApiV1Trash();
       trashedSessions = [];
       sessions.clearRecentlyDeleted();
       sessions.invalidateFilterCaches();
-    } catch {
-      // Silently ignore — button resets to allow retry.
+    } catch (e) {
+      showFlash(failureMessage(e), { tone: "danger" });
     } finally {
       emptying = false;
     }
@@ -95,7 +123,9 @@
       {#if !loading && trashedSessions.length > 0}
         <button
           class="empty-all-btn"
-          onclick={emptyAll}
+          onclick={(event) => {
+            if (event.detail < 2) emptyAll();
+          }}
           disabled={emptying}
         >
           {emptying ? m.trash_emptying() : m.trash_empty_trash()}
@@ -103,8 +133,10 @@
       {/if}
     {/snippet}
   </LibraryPageHeader>
-  {#if loading}
-    <div class="loading-state">{m.trash_loading()}</div>
+  {#if loadError && trashedSessions.length === 0}
+    <LoadError message={loadError} onRetry={loadTrash} />
+  {:else if loading && trashedSessions.length === 0}
+    <LoadingState label={m.trash_loading()} />
   {:else if trashedSessions.length === 0}
     <EmptyState align="top" title={m.trash_empty()} description={m.trash_empty_desc()}>
       {#snippet icon()}
@@ -112,7 +144,9 @@
       {/snippet}
     </EmptyState>
   {:else}
-
+    {#if loadError}
+      <LoadError message={loadError} onRetry={loadTrash} />
+    {/if}
     <div class="trash-list">
       {#each trashedSessions as session (session.id)}
         <div class="trash-card">
@@ -121,18 +155,23 @@
             <div class="trash-card-meta">
               <span class="trash-agent">{session.agent}</span>
               <span class="trash-project">{session.project}</span>
-              <span class="trash-msgs">{m.trash_msgs({
-                count: session.user_message_count,
-                countLabel: formatCount(session.user_message_count),
-              })}</span>
+              <span class="trash-msgs">
+                {m.trash_msgs({
+                  count: session.message_count,
+                  countLabel: formatCount(session.message_count),
+                })}
+              </span>
               {#if session.deleted_at}
-                <span class="trash-deleted">{m.trash_deleted_ago({ time: formatRelativeTime(session.deleted_at) })}</span>
+                <span class="trash-deleted">
+                  {m.trash_deleted_ago({ time: formatRelativeTime(session.deleted_at) })}
+                </span>
               {/if}
             </div>
           </div>
           <div class="trash-card-actions">
             <button
               class="restore-btn"
+              disabled={restoring.has(session.id)}
               onclick={() => restoreSession(session.id)}
               title={m.trash_restore_session()}
             >
@@ -180,13 +219,6 @@
 
   .empty-all-btn:hover:not(:disabled) {
     background: color-mix(in srgb, var(--accent-red, #e55) 8%, transparent);
-  }
-
-  .loading-state {
-    text-align: center;
-    color: var(--text-muted);
-    padding: 40px 0;
-    font-size: 13px;
   }
 
   .trash-list {
@@ -286,7 +318,9 @@
     border-radius: var(--radius-sm);
     padding: 4px 10px;
     cursor: pointer;
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
   }
 
   .perm-delete-btn:hover {

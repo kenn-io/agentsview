@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -296,7 +297,7 @@ func TestNormalizeAgentHomesRejectsUnsupportedInput(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := NormalizeAgentHomes(tt.input)
+			_, err := NormalizeAgentHomes(environ.Env{}, tt.input)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.wantErr)
 		})
@@ -379,4 +380,12 @@ func TestCLILoadPreservesCodexHomeMetadata(t *testing.T) {
 				"CLI loading must retain the configured home's title and history location")
 		})
 	}
+}
+
+func TestQwenPawAgentHomeDirs(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	def, ok := parser.AgentByType(parser.AgentQwenPaw)
+	require.True(t, ok)
+	assert.Equal(t, []string{filepath.Join(home, "workspaces")}, AgentHomeDirs(def, home))
 }

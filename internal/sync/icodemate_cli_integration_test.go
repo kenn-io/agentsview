@@ -15,10 +15,12 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestIcodemateCLIForkSessionsReconcileAcrossSourceReparse(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -125,10 +127,11 @@ func TestIcodemateCLIForkSessionsReconcileAcrossSourceReparse(t *testing.T) {
 		t.Context(), "icodemate:fork-session-fork",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archivedFork)
+	syncfixture.AssertSourceMissingState(t, archivedFork)
 }
 
 func TestIcodemateCLIShortenedTranscriptReplacesArchivedMessages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "shortened.jsonl")
 	initial := testjsonl.NewSessionBuilder().
@@ -162,6 +165,7 @@ func TestIcodemateCLIShortenedTranscriptReplacesArchivedMessages(t *testing.T) {
 }
 
 func TestIcodemateCLISourceMtimeIncludesPersistedToolResults(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "mtime.jsonl")
 	sidecar := filepath.Join(
@@ -209,6 +213,7 @@ func TestIcodemateCLISourceMtimeIncludesPersistedToolResults(t *testing.T) {
 }
 
 func TestIcodemateCLISyncAllSinceKeepsArchivedToolResultAfterSidecarDeleted(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project")
 	sessionPath := filepath.Join(projectDir, "sidecar.jsonl")
@@ -267,6 +272,7 @@ func TestIcodemateCLISyncAllSinceKeepsArchivedToolResultAfterSidecarDeleted(t *t
 }
 
 func TestIcodemateCLIResyncAllAbortsOnEmptyDiscovery(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "resync.jsonl")
 	dbtest.WriteTestFile(t, path, []byte(testjsonl.NewSessionBuilder().
@@ -296,6 +302,7 @@ func TestIcodemateCLIResyncAllAbortsOnEmptyDiscovery(t *testing.T) {
 }
 
 func TestIcodemateCLIPartialForkWriteRetriesWholeSource(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -389,6 +396,7 @@ func TestIcodemateCLIPartialForkWriteRetriesWholeSource(t *testing.T) {
 }
 
 func TestIcodemateCLIDeduplicatesSameSessionAcrossRoots(t *testing.T) {
+	t.Parallel()
 	liveRoot := t.TempDir()
 	archiveRoot := t.TempDir()
 	livePath := filepath.Join(liveRoot, "live-project", "duplicate.jsonl")
@@ -544,6 +552,7 @@ func TestIcodemateCLIDeduplicatesSameSessionAcrossRoots(t *testing.T) {
 }
 
 func TestIcodemateCLIReconcilePreservesMovedSessionAcrossRoots(t *testing.T) {
+	t.Parallel()
 	oldRoot := t.TempDir()
 	newRoot := t.TempDir()
 	oldPath := filepath.Join(oldRoot, "old-project", "moved.jsonl")
@@ -598,10 +607,11 @@ func TestIcodemateCLIReconcilePreservesMovedSessionAcrossRoots(t *testing.T) {
 		t.Context(), "icodemate:moved-fork",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archivedFork)
+	syncfixture.AssertSourceMissingState(t, archivedFork)
 }
 
 func TestIcodemateCLIResyncAllTombstonesRemovedFork(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "resync-fork.jsonl")
 	mainLines := []string{
@@ -639,5 +649,5 @@ func TestIcodemateCLIResyncAllTombstonesRemovedFork(t *testing.T) {
 		t.Context(), "icodemate:resync-fork-fork",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archivedFork)
+	syncfixture.AssertSourceMissingState(t, archivedFork)
 }

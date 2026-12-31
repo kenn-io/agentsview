@@ -1,13 +1,18 @@
-import { mount } from "svelte";
+import { mount, unmount } from "svelte";
 import App from "./App.svelte";
 import "./fonts.css";
 import "@kenn-io/kit-ui/theme.css";
+// kit-ui's named themes. Inert until <html> carries data-kit-theme, which
+// kit-ui's theme store sets only when a theme name is selected.
+import "@kenn-io/kit-ui/themes.css";
 import "@kenn-io/kit-ui/mermaid.css";
 import "./app.css";
 import { initI18n } from "./lib/i18n/index.js";
 import { installPerfFetchInstrumentation } from "./lib/stores/perf.svelte.js";
 // Applies saved message colors before the first render.
 import "./lib/stores/messageColors.svelte.js";
+import { restoreDesktopRemoteSelection } from "./lib/api/runtime.js";
+import { desktopSettings } from "./lib/api/browserHost.js";
 
 const target = document.getElementById("app");
 
@@ -15,7 +20,39 @@ if (!target) {
   throw new Error("Root element 'app' not found. Cannot mount application.");
 }
 
-installPerfFetchInstrumentation();
+async function chooseArchive(target: HTMLElement): Promise<void> {
+  try {
+    await restoreDesktopRemoteSelection();
+  } catch {
+    const { default: Recovery } = await import("./RemoteRecovery.svelte");
+    await new Promise<void>((resolve) => {
+      const recovery = mount(Recovery, {
+        target,
+        props: {
+          onready: () => {
+            void unmount(recovery);
+            resolve();
+          },
+        },
+      });
+    });
+  }
+}
+
+// Browsers mount synchronously so shortcuts are ready at page load. Desktop
+// must choose the archive before mounting anything that can issue requests.
 initI18n();
+if (desktopSettings()) await chooseArchive(target);
+
+installPerfFetchInstrumentation();
+
+const hostThemeChoice = (
+  globalThis as typeof globalThis & {
+    __KIT_UI_HOST_THEME_CHOICE__?: { subscribe?: unknown };
+  }
+).__KIT_UI_HOST_THEME_CHOICE__;
+if (typeof hostThemeChoice?.subscribe === "function") {
+  document.documentElement.setAttribute("data-kit-host", "");
+}
 
 mount(App, { target });

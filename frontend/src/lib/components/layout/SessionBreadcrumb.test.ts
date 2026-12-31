@@ -1,17 +1,18 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
+import { composingKeydowns } from "../../test/ime.js";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vite-plus/test";
 import { mount as mountComponent, unmount as unmountComponent, tick } from "svelte";
 import { createClassComponent as createLegacyComponent } from "svelte/legacy";
 // @ts-ignore
 import SessionBreadcrumb from "./SessionBreadcrumb.svelte";
 import type { Session } from "../../api/types.js";
 import {
-  OpenersService,
   SessionsService,
   type DbSessionTiming,
   type SessionToolSequencesResponse,
 } from "../../api/generated/index";
-import { ApiError } from "../../api/runtime.js";
+import * as kit from "@kenn-io/kit-ui";
+import { ApiError, setServerUrl } from "../../api/runtime.js";
 import { messages } from "../../stores/messages.svelte.js";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
@@ -20,6 +21,7 @@ import { router } from "../../stores/router.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { testMoney } from "../../test/money.js";
+import { matchesWidth, stubMatchMediaWidth } from "../../test/media.js";
 import type { Money } from "../../money.js";
 import { copyToClipboard } from "../../utils/clipboard.js";
 import { formatTimestamp } from "../../utils/format.js";
@@ -41,10 +43,8 @@ vi.mock("../../stores/insights.svelte.js", () => ({
 }));
 
 vi.mock("../../api/client.js", () => ({
-  listOpeners: vi.fn().mockResolvedValue({ openers: [] }),
   getSessionDirectory: vi.fn().mockResolvedValue({ path: "" }),
   resumeSession: vi.fn(),
-  openSession: vi.fn(),
 }));
 
 vi.mock("../../utils/clipboard.js", () => ({
@@ -55,9 +55,6 @@ vi.mock("../../api/generated/index", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../../api/generated/index")>();
   return {
     ...orig,
-    OpenersService: {
-      getApiV1Openers: vi.fn(),
-    },
     SessionsService: {
       getApiV1SessionsById: vi.fn(),
       getApiV1SessionsByIdMessages: vi.fn(),
@@ -65,14 +62,9 @@ vi.mock("../../api/generated/index", async (importOriginal) => {
       getApiV1SessionsByIdUsage: vi.fn(),
       getApiV1SessionsByIdToolSequences: vi.fn(),
       postApiV1SessionsByIdResume: vi.fn(),
-      postApiV1SessionsByIdOpen: vi.fn(),
     },
   };
 });
-
-const openersService = OpenersService as unknown as {
-  getApiV1Openers: ReturnType<typeof vi.fn>;
-};
 
 const sessionsService = SessionsService as unknown as {
   getApiV1SessionsById: ReturnType<typeof vi.fn>;
@@ -340,10 +332,27 @@ async function flushPromises() {
   await tick();
 }
 
+async function openMenuRename() {
+  await tick();
+  document.querySelector<HTMLButtonElement>(".actions-btn")!.click();
+  await tick();
+  [...document.querySelectorAll<HTMLButtonElement>(".actions-menu-item")]
+    .find((button) => button.textContent?.trim() === "Rename")!
+    .click();
+  await tick();
+}
+
+async function submitMenuRename(value: string) {
+  await openMenuRename();
+  const input = document.querySelector<HTMLInputElement>(".kit-inline-rename input")!;
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+}
+
 beforeEach(() => {
   generateForSession.mockReset();
   vi.mocked(copyToClipboard).mockReset().mockResolvedValue(true);
-  openersService.getApiV1Openers.mockReset().mockResolvedValue({ openers: [] });
   sessionsService.getApiV1SessionsByIdDirectory.mockReset().mockResolvedValue({ path: "" });
   sessionsService.getApiV1SessionsByIdUsage.mockReset().mockResolvedValue(makeUsage());
   sessionsService.getApiV1SessionsByIdToolSequences
@@ -351,6 +360,7 @@ beforeEach(() => {
     .mockResolvedValue(makeToolSequences());
   messages.clear();
   sessionTiming.reset();
+  vi.spyOn(sync, "hostSessionActionsAvailable", "get").mockReturnValue(true);
   getTiming.mockReset();
   sessionsService.postApiV1SessionsByIdResume.mockReset();
   sessions.activeSessionId = null;
@@ -388,15 +398,158 @@ const createClassComponent = ((options: Parameters<typeof createLegacyComponent>
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.spyOn(sync, "hostSessionActionsAvailable", "get").mockRestore();
   for (const teardown of live.values()) teardown();
   live.clear();
   setLocale("en");
   document.body.innerHTML = "";
   ui.sidebarOpen = true;
   ui.isMobileViewport = false;
+  ui.alwaysShowYear = false;
 });
 
 describe("SessionBreadcrumb", () => {
+  it("copies the session ID", async () => {
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    onTestFinished(() => {
+      if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    });
+    mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+    await tick();
+    document.querySelector<HTMLElement>('.session-id [role="button"]')!.click();
+    await flushPromises();
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith("123456789abcdef");
+    expect(document.querySelector('.session-id [role="status"]')?.textContent).toContain("Copied!");
+  });
+
+  it("keeps a rejected rename for retry and returns focus once it is saved", async () => {
+    let finishSave = () => {};
+    const rename = vi
+      .spyOn(sessions, "renameSession")
+      .mockRejectedValueOnce(new Error("retry shortly"))
+      .mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)));
+    onTestFinished(() => rename.mockRestore());
+    mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+    await submitMenuRename("My new name");
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain("retry shortly"),
+    );
+    expect(document.querySelector<HTMLInputElement>(".kit-inline-rename input")?.value).toBe(
+      "My new name",
+    );
+    document
+      .querySelector<HTMLInputElement>(".kit-inline-rename input")!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await tick();
+    expect(rename).toHaveBeenLastCalledWith("run:123456789abcdef", "My new name");
+    expect(document.querySelector(".kit-inline-rename input")).not.toBeNull();
+    finishSave();
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector(".actions-btn")),
+    );
+    expect(document.querySelector(".kit-inline-rename input")).toBeNull();
+  });
+  it("does not save the prefilled title when Rename loses focus unchanged", async () => {
+    const rename = vi.spyOn(sessions, "renameSession").mockResolvedValue(undefined);
+    onTestFinished(() => rename.mockRestore());
+    mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+    await openMenuRename();
+    document.querySelector<HTMLInputElement>(".kit-inline-rename input")!.blur();
+    await tick();
+    expect(rename).not.toHaveBeenCalled();
+    expect(document.querySelector(".kit-inline-rename input")).toBeNull();
+  });
+
+  it("clears a saved name when the field is emptied", async () => {
+    const rename = vi.spyOn(sessions, "renameSession").mockResolvedValue(undefined);
+    onTestFinished(() => rename.mockRestore());
+    mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude", { display_name: "Saved name" }), onBack: () => {} },
+    });
+    await submitMenuRename("");
+    await tick();
+    expect(rename).toHaveBeenCalledExactlyOnceWith("run:123456789abcdef", null);
+  });
+
+  it("leaves a rename open while a word is composing", async () => {
+    const rename = vi.spyOn(sessions, "renameSession").mockResolvedValue(undefined);
+    onTestFinished(() => rename.mockRestore());
+    mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".actions-btn")!.click();
+    await tick();
+    [...document.querySelectorAll<HTMLButtonElement>(".actions-menu-item")]
+      .find((button) => button.textContent?.trim() === "Rename")!
+      .click();
+    await tick();
+    const input = document.querySelector<HTMLInputElement>(".kit-inline-rename input")!;
+    for (const event of [...composingKeydowns("Enter"), ...composingKeydowns("Escape")]) {
+      input.dispatchEvent(event);
+    }
+    await tick();
+    expect(document.querySelector(".kit-inline-rename input")).toBe(input);
+    expect(rename).not.toHaveBeenCalled();
+  });
+
+  it("does not restore a failed rename on another session", async () => {
+    const pending = deferred<void>();
+    const rename = vi.spyOn(sessions, "renameSession").mockReturnValueOnce(pending.promise);
+    onTestFinished(() => rename.mockRestore());
+    const component = createClassComponent({
+      component: SessionBreadcrumb,
+      target: document.body,
+      props: { session: makeSession("claude", { id: "first" }), onBack: () => {} },
+    });
+    await submitMenuRename("First title");
+    component.$set({ session: makeSession("claude", { id: "second" }) });
+    await tick();
+    pending.reject(new Error("retry shortly"));
+    await tick();
+    await tick();
+    expect(document.querySelector(".kit-inline-rename input")).toBeNull();
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(rename).toHaveBeenCalledWith("first", "First title");
+  });
+
+  it("adds the year to the session date when enabled", async () => {
+    const dateSpy = vi
+      .spyOn(Date.prototype, "toLocaleDateString")
+      .mockImplementation(function (_locale, options) {
+        return options?.year ? "20 Feb 2026" : "20 Feb";
+      });
+    onTestFinished(() => {
+      dateSpy.mockRestore();
+    });
+    mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+    await tick();
+    const time = () =>
+      document.querySelector(".session-time")?.textContent?.replace(/\s+/g, " ").trim();
+    expect(time()).not.toContain("2026");
+    ui.toggleAlwaysShowYear();
+    await tick();
+    expect(time()).toContain("20 Feb 2026");
+  });
+
   it("places the desktop expand control to the left of the relocated filter", async () => {
     ui.sidebarOpen = false;
 
@@ -449,16 +602,6 @@ describe("SessionBreadcrumb", () => {
 
   it("renders session reading controls in Simplified Chinese", async () => {
     setLocale("zh-CN");
-    openersService.getApiV1Openers.mockResolvedValue({
-      openers: [
-        {
-          id: "vscode",
-          name: "VS Code",
-          kind: "editor",
-          bin: "code",
-        },
-      ],
-    });
     sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({
       path: "/tmp/project",
     });
@@ -495,11 +638,8 @@ describe("SessionBreadcrumb", () => {
     resumeButton?.click();
     await tick();
 
-    expect(document.body.textContent).toContain("默认终端");
     expect(document.body.textContent).toContain("复制命令");
     expect(document.body.textContent).toContain("复制目录路径");
-    expect(document.body.textContent).toContain("打开方式");
-    expect(document.body.textContent).toContain("VS Code");
 
     const actionsButton = document.querySelector<HTMLButtonElement>(".actions-btn");
     expect(actionsButton?.getAttribute("aria-label")).toBe("会话操作");
@@ -576,9 +716,59 @@ describe("SessionBreadcrumb", () => {
     unmount(component);
   });
 
+  it.each([
+    ["a Claude subagent", "claude", "agent-a1b2c3", ["Open in Claude Code"]],
+    ["an implicit Antigravity session", "antigravity-cli", "antigravity-cli:implicit-abc", []],
+  ])("keeps file actions without resume entries for %s", async (_, agent, id, appEntries) => {
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/work/project" });
+
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession(agent, {
+          id,
+          relationship_type: agent === "claude" ? "subagent" : "",
+          cwd: "/work/project",
+          file_path: "/work/project/session.jsonl",
+        }),
+        onBack: () => {},
+      },
+    });
+    await flushPromises();
+    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    await tick();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "1" }));
+
+    expect(document.querySelector(".resume-btn")?.textContent?.trim()).toBe("Open");
+    expect(
+      Array.from(document.querySelectorAll(".open-menu-name"), (el) => el.textContent),
+    ).toEqual(["Copy directory path", ...appEntries]);
+    expect(sessionsService.postApiV1SessionsByIdResume).not.toHaveBeenCalled();
+
+    await unmount(component);
+  });
+
+  it("keeps Open in Claude Code on a subagent with no directory", async () => {
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "" });
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("claude", { id: "agent-a1b2c3", relationship_type: "subagent" }),
+        onBack: () => {},
+      },
+    });
+    try {
+      await flushPromises();
+      document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+      await tick();
+      expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
+    } finally {
+      await unmount(component);
+    }
+  });
+
   it("keeps whole-session resume request bodies unchanged", async () => {
     sessionsService.postApiV1SessionsByIdResume.mockResolvedValue({
-      launched: false,
       command: "claude --resume run:123456789abcdef",
       cwd: "/tmp/project",
     });
@@ -615,13 +805,12 @@ describe("SessionBreadcrumb", () => {
     unmount(component);
   });
 
-  it("keeps the backend default resume command authoritative when a local model exists", async () => {
+  it("keeps the backend resume command authoritative when a local model exists", async () => {
     vi.mocked(copyToClipboard).mockClear();
     messages.sessionId = "run:123456789abcdef";
     messages.messages = [makeAssistantMessage("claude sonnet")];
     messages.historyComplete = true;
     sessionsService.postApiV1SessionsByIdResume.mockResolvedValue({
-      launched: false,
       command: "claude --resume run:123456789abcdef",
       cwd: "/tmp/project",
     });
@@ -639,10 +828,10 @@ describe("SessionBreadcrumb", () => {
     await tick();
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
     await tick();
-    const defaultTerminal = Array.from(
+    const copyCommand = Array.from(
       document.querySelectorAll<HTMLButtonElement>(".open-menu-item"),
-    ).find((button) => button.textContent?.includes("Default terminal"));
-    defaultTerminal?.click();
+    ).find((button) => button.textContent?.includes("Copy command"));
+    copyCommand?.click();
     await vi.waitFor(() => {
       expect(copyToClipboard).toHaveBeenCalledWith("claude --resume run:123456789abcdef");
     });
@@ -669,10 +858,10 @@ describe("SessionBreadcrumb", () => {
     await tick();
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
     await tick();
-    const defaultTerminal = Array.from(
+    const copyCommand = Array.from(
       document.querySelectorAll<HTMLButtonElement>(".open-menu-item"),
-    ).find((button) => button.textContent?.includes("Default terminal"));
-    defaultTerminal?.click();
+    ).find((button) => button.textContent?.includes("Copy command"));
+    copyCommand?.click();
     await vi.waitFor(() => {
       expect(copyToClipboard).toHaveBeenCalledWith(
         "claude --resume 'run:123456789abcdef' --model 'claude sonnet'",
@@ -680,6 +869,40 @@ describe("SessionBreadcrumb", () => {
     });
 
     unmount(component);
+    messages.clear();
+  });
+
+  it("builds the fallback from the session it resumed after another session opens", async () => {
+    vi.mocked(copyToClipboard).mockClear();
+    const resume = deferred<never>();
+    sessionsService.postApiV1SessionsByIdResume.mockReturnValue(resume.promise);
+    const component = createClassComponent({
+      component: SessionBreadcrumb,
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+
+    await tick();
+    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    await tick();
+    Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
+      .find((button) => button.textContent?.includes("Copy command"))
+      ?.click();
+    await flushPromises();
+
+    // Another session opens with a model before the first request fails.
+    messages.sessionId = "run:other";
+    messages.messages = [makeAssistantMessage("claude sonnet")];
+    messages.historyComplete = true;
+    component.$set({ session: makeSession("claude", { id: "run:other" }) });
+    await flushPromises();
+    resume.reject(new Error("backend unavailable"));
+
+    await vi.waitFor(() => {
+      expect(copyToClipboard).toHaveBeenCalledWith("claude --resume 'run:123456789abcdef'");
+    });
+
+    component.$destroy();
     messages.clear();
   });
 
@@ -702,10 +925,10 @@ describe("SessionBreadcrumb", () => {
     await tick();
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
     await tick();
-    const defaultTerminal = Array.from(
+    const copyCommand = Array.from(
       document.querySelectorAll<HTMLButtonElement>(".open-menu-item"),
-    ).find((button) => button.textContent?.includes("Default terminal"));
-    defaultTerminal?.click();
+    ).find((button) => button.textContent?.includes("Copy command"));
+    copyCommand?.click();
     await vi.waitFor(() => {
       expect(copyToClipboard).toHaveBeenCalledWith("claude --resume 'run:123456789abcdef'");
     });
@@ -741,10 +964,10 @@ describe("SessionBreadcrumb", () => {
     await tick();
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
     await tick();
-    const defaultTerminal = Array.from(
+    const copyCommand = Array.from(
       document.querySelectorAll<HTMLButtonElement>(".open-menu-item"),
-    ).find((button) => button.textContent?.includes("Default terminal"));
-    defaultTerminal?.click();
+    ).find((button) => button.textContent?.includes("Copy command"));
+    copyCommand?.click();
     await vi.waitFor(() => {
       expect(copyToClipboard).toHaveBeenCalledWith("claude --resume 'run:123456789abcdef'");
     });
@@ -754,22 +977,20 @@ describe("SessionBreadcrumb", () => {
     messages.clear();
   });
 
-  it("pins the active model when handleResumeIn falls back locally", async () => {
+  it.each([
+    [
+      new ApiError(409, "original transcript is gone", "transcript_missing"),
+      "Can't resume: original transcript is gone",
+    ] as const,
+    [
+      new ApiError(400, "Claude Code cannot resume a subagent"),
+      "Claude Code cannot resume a subagent",
+    ] as const,
+  ])("shows why instead of building a resume command after %s", async (error, message) => {
     vi.mocked(copyToClipboard).mockClear();
-    messages.sessionId = "run:123456789abcdef";
-    messages.messages = [makeAssistantMessage("claude sonnet")];
-    messages.historyComplete = true;
-    openersService.getApiV1Openers.mockResolvedValue({
-      openers: [
-        {
-          id: "test-terminal",
-          name: "Test Terminal",
-          kind: "terminal",
-          bin: "wt.exe",
-        },
-      ],
-    });
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
+    const flash = vi.spyOn(kit, "showFlash");
+    onTestFinished(() => flash.mockRestore());
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(error);
 
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -779,139 +1000,85 @@ describe("SessionBreadcrumb", () => {
       },
     });
 
-    await vi.waitFor(() => {
-      expect(document.querySelector(".resume-btn")).toBeTruthy();
-    });
-    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
-    await vi.waitFor(() => {
-      const opener = Array.from(
-        document.querySelectorAll<HTMLButtonElement>(".open-menu-item"),
-      ).find((button) => button.textContent?.includes("Test Terminal"));
-      expect(opener).toBeTruthy();
-    });
-    const opener = Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item")).find(
-      (button) => button.textContent?.includes("Test Terminal"),
-    );
-    opener!.click();
-    await vi.waitFor(() => {
-      expect(copyToClipboard).toHaveBeenCalledWith(
-        "claude --resume 'run:123456789abcdef' --model 'claude sonnet'",
-      );
-    });
-
-    unmount(component);
-    messages.clear();
-  });
-
-  it("keeps backend opener commands authoritative when a local model exists", async () => {
-    vi.mocked(copyToClipboard).mockClear();
-    messages.sessionId = "run:123456789abcdef";
-    messages.messages = [makeAssistantMessage("claude sonnet")];
-    openersService.getApiV1Openers.mockResolvedValue({
-      openers: [
-        {
-          id: "test-terminal",
-          name: "Test Terminal",
-          kind: "terminal",
-          bin: "wt.exe",
-        },
-      ],
-    });
-    sessionsService.postApiV1SessionsByIdResume.mockResolvedValue({
-      launched: false,
-      command: "claude --resume run:123456789abcdef",
-      cwd: "/tmp/project",
-    });
-
-    const component = mount(SessionBreadcrumb, {
-      target: document.body,
-      props: {
-        session: makeSession("claude"),
-        onBack: () => {},
-      },
-    });
-
-    await vi.waitFor(() => {
-      expect(openersService.getApiV1Openers).toHaveBeenCalled();
-    });
     await flushPromises();
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
     await tick();
-    const opener = Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item")).find(
-      (button) => button.textContent?.includes("Test Terminal"),
+    Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
+      .find((button) => button.textContent?.includes("Copy command"))!
+      .click();
+    await vi.waitFor(() => {
+      expect(flash).toHaveBeenCalledWith(message, { tone: "danger" });
+    });
+    expect(copyToClipboard).not.toHaveBeenCalled();
+
+    unmount(component);
+  });
+
+  it("hides Resume when the Antigravity workspace is missing", async () => {
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:abc",
+          cwd: "",
+        }),
+        onBack: () => {},
+      },
+    });
+    await flushPromises();
+    await tick();
+    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn");
+    expect(trigger?.textContent ?? "").not.toContain("Resume");
+    trigger?.click();
+    await tick();
+    expect(document.querySelector(".open-menu")?.textContent ?? "").not.toContain("Copy command");
+    await unmount(component);
+  });
+
+  it("shows failure when an Antigravity workspace has been deleted", async () => {
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new ApiError(409, "workspace unavailable"),
     );
-    opener?.click();
-    await vi.waitFor(() => {
-      expect(copyToClipboard).toHaveBeenCalledWith("claude --resume run:123456789abcdef");
-    });
-
-    unmount(component);
-    messages.clear();
-  });
-
-  it("pins the active model when handleCopyResumeCommand falls back locally", async () => {
-    vi.mocked(copyToClipboard).mockClear();
-    messages.sessionId = "run:123456789abcdef";
-    messages.messages = [makeAssistantMessage("claude sonnet")];
-    messages.historyComplete = true;
-    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(new Error("backend unavailable"));
-
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
-        session: makeSession("claude"),
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:abc",
+          cwd: "/work/deleted",
+        }),
         onBack: () => {},
       },
     });
-
     await tick();
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
     await tick();
-    const copyCommand = Array.from(
-      document.querySelectorAll<HTMLButtonElement>(".open-menu-item"),
-    ).find((button) => button.textContent?.includes("Copy command"));
-    copyCommand?.click();
-    await vi.waitFor(() => {
-      expect(copyToClipboard).toHaveBeenCalledWith(
-        "claude --resume 'run:123456789abcdef' --model 'claude sonnet'",
-      );
-    });
-
-    unmount(component);
-    messages.clear();
+    Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
+      .find((button) => button.textContent?.includes("Copy command"))
+      ?.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector(".resume-btn")?.textContent).toContain("Failed"),
+    );
+    expect(copyToClipboard).not.toHaveBeenCalled();
+    await unmount(component);
   });
 
-  it("keeps backend command-only responses authoritative when a local model exists", async () => {
-    vi.mocked(copyToClipboard).mockClear();
-    messages.sessionId = "run:123456789abcdef";
-    messages.messages = [makeAssistantMessage("claude sonnet")];
-    sessionsService.postApiV1SessionsByIdResume.mockResolvedValue({
-      launched: false,
-      command: "claude --resume run:123456789abcdef",
-      cwd: "/tmp/project",
-    });
-
+  it("omits the open/resume menu for a copied archive", async () => {
+    vi.spyOn(sync, "hostSessionActionsAvailable", "get").mockReturnValue(false);
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "" });
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
-        session: makeSession("claude"),
+        session: makeSession("codex", {
+          id: "codex:copied-session",
+        }),
         onBack: () => {},
       },
     });
-
+    await flushPromises();
     await tick();
-    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
-    await tick();
-    const copyCommand = Array.from(
-      document.querySelectorAll<HTMLButtonElement>(".open-menu-item"),
-    ).find((button) => button.textContent?.includes("Copy command"));
-    copyCommand?.click();
-    await vi.waitFor(() => {
-      expect(copyToClipboard).toHaveBeenCalledWith("claude --resume run:123456789abcdef");
-    });
 
-    unmount(component);
-    messages.clear();
+    expect(document.querySelector(".resume-btn")).toBeNull();
+    await unmount(component);
   });
 
   it("offers a Codex Desktop deep link for a local terminal-created session", async () => {
@@ -925,6 +1092,7 @@ describe("SessionBreadcrumb", () => {
       },
     });
 
+    await flushPromises();
     await tick();
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
     await tick();
@@ -934,32 +1102,7 @@ describe("SessionBreadcrumb", () => {
     expect(link?.getAttribute("href")).toBe("codex://threads/terminal-session-123");
     expect(link?.textContent).toContain("Codex Desktop");
 
-    const menuLabels = Array.from(document.querySelectorAll(".open-menu-name")).map((node) =>
-      node.textContent?.trim(),
-    );
-    const codexMenuIndex = menuLabels.findIndex((label) => label?.includes("Codex Desktop"));
-    expect(codexMenuIndex).toBeLessThan(menuLabels.indexOf("Copy command"));
-
     await unmount(component);
-  });
-
-  it("shows the transcript controls beside the title only on wide screens", async () => {
-    ui.isMobileViewport = false;
-    const component = mount(SessionBreadcrumb, {
-      target: document.body,
-      props: { session: makeSession("claude"), onBack: () => {} },
-    });
-    await tick();
-    expect(document.querySelector(".session-breadcrumb .view-trigger")).not.toBeNull();
-    expect(
-      document.querySelector('.session-breadcrumb button[aria-label="Follow latest messages"]'),
-    ).not.toBeNull();
-
-    ui.isMobileViewport = true;
-    await tick();
-    expect(document.querySelector(".session-breadcrumb .view-trigger")).toBeNull();
-    ui.isMobileViewport = false;
-    unmount(component);
   });
 
   it("keeps the transcript controls when the session details are missing", async () => {
@@ -980,22 +1123,9 @@ describe("SessionBreadcrumb", () => {
   describe("focus order follows the visual rows", () => {
     const original = window.matchMedia;
 
-    function stubWidth(width: number) {
-      window.matchMedia = ((query: string) => {
-        const min = /min-width:\s*(\d+)px/.exec(query);
-        const max = /max-width:\s*(\d+)px/.exec(query);
-        const matches = (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
-        return {
-          matches,
-          media: query,
-          addEventListener: () => {},
-          removeEventListener: () => {},
-        } as unknown as MediaQueryList;
-      }) as typeof window.matchMedia;
-    }
-
     afterEach(() => {
       window.matchMedia = original;
+      ui.isMobileViewport = false;
     });
 
     // Document order is the Tab order; return each landmark's position in it.
@@ -1004,44 +1134,112 @@ describe("SessionBreadcrumb", () => {
         ".view-trigger": "view",
         '[aria-label="Copy link to session"]': "actions",
         ".grade-badge": "grade",
-        ".session-id": "id",
+        '.session-id [role="button"]': "id",
       };
-      const all = Array.from(document.querySelectorAll<HTMLElement>(".session-breadcrumb button"));
+      const all = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '.session-breadcrumb button, .session-breadcrumb [role="button"]',
+        ),
+      );
       return all.flatMap((element) => {
         const hit = Object.entries(names).find(([selector]) => element.matches(selector));
         return hit ? [hit[1]] : [];
       });
     }
 
-    it("puts the title-row controls before the metadata from 1100px", async () => {
-      stubWidth(1280);
+    it.each([
+      {
+        row: "title-row controls before the metadata",
+        width: 1280,
+        mobile: false,
+        order: ["view", "actions", "grade", "id"],
+      },
+      {
+        row: "actions first and the transcript controls ahead of the metadata",
+        width: 900,
+        mobile: false,
+        order: ["actions", "view", "grade", "id"],
+      },
+      {
+        row: "transcript controls ahead of the actions on a mobile two-row header",
+        width: 700,
+        mobile: true,
+        order: ["view", "actions", "grade", "id"],
+      },
+      {
+        row: "transcript controls ahead of the metadata and actions on a phone",
+        width: 400,
+        mobile: true,
+        order: ["view", "grade", "id", "actions"],
+      },
+    ])("at width $width puts the $row", async ({ width, mobile, order }) => {
+      stubMatchMediaWidth(width);
+      ui.isMobileViewport = mobile;
       mount(SessionBreadcrumb, {
         target: document.body,
         props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
       });
       await tick();
-      expect(tabOrder()).toEqual(["view", "actions", "grade", "id"]);
+      expect(tabOrder()).toEqual(order);
+
+      const followLatest = ui.followLatest;
+      onTestFinished(() => {
+        ui.followLatest = followLatest;
+      });
+      document
+        .querySelector<HTMLButtonElement>(
+          '.session-breadcrumb button[aria-label="Follow latest messages"]',
+        )!
+        .click();
+      await tick();
+      expect(ui.followLatest).toBe(!followLatest);
     });
 
-    it("puts the actions first and the transcript controls ahead of the metadata below 1100px", async () => {
-      stubWidth(900);
-      mount(SessionBreadcrumb, {
-        target: document.body,
-        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
-      });
-      await tick();
-      expect(tabOrder()).toEqual(["actions", "view", "grade", "id"]);
-    });
+    it("keeps the open menu open when the header moves it to the other row", async () => {
+      let width = 1280;
+      const lists: Array<{ query: string; listeners: Array<(event: Event) => void> }> = [];
+      window.matchMedia = ((query: string) => {
+        const entry = { query, listeners: [] as Array<(event: Event) => void> };
+        lists.push(entry);
+        return {
+          get matches() {
+            return matchesWidth(query, width);
+          },
+          media: query,
+          addEventListener: (_type: string, listener: (event: Event) => void) =>
+            entry.listeners.push(listener),
+          removeEventListener: () => {},
+        } as unknown as MediaQueryList;
+      }) as typeof window.matchMedia;
+      sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/tmp/project" });
 
-    it("keeps the phone strip order with the actions last", async () => {
-      stubWidth(400);
-      ui.isMobileViewport = true;
-      mount(SessionBreadcrumb, {
+      const component = mount(SessionBreadcrumb, {
         target: document.body,
-        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
+        props: {
+          session: makeSession("claude", { file_path: "/tmp/project/session.jsonl" }),
+          onBack: () => {},
+        },
       });
+      await vi.waitFor(() => {
+        expect(document.querySelector(".resume-btn")).toBeTruthy();
+      });
+      await flushPromises();
+      // From 641px the actions share the title row, ahead of the metadata.
+      expect(document.querySelector(".phone-actions")).toBeNull();
+      document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
       await tick();
-      expect(tabOrder()).toEqual(["grade", "id", "actions"]);
+      expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
+
+      width = 600;
+      for (const entry of lists) {
+        for (const listener of entry.listeners) listener(new Event("change"));
+      }
+      await tick();
+
+      // Below 641px the actions move to the second row.
+      expect(document.querySelector(".phone-actions .open-group")).toBeTruthy();
+      expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
+      unmount(component);
     });
   });
 
@@ -1190,6 +1388,58 @@ describe("SessionBreadcrumb", () => {
     expect(badge?.getAttribute("title")).toBe(badge?.textContent?.trim());
 
     unmount(component);
+  });
+
+  describe("Copy link to session", () => {
+    const flag = "__KIT_UI_HOST_APP_LINK_BASE__";
+
+    const id = "run:123456789abcdef";
+
+    async function copyLink(): Promise<string | undefined> {
+      const component = mount(SessionBreadcrumb, {
+        target: document.body,
+        props: {
+          session: makeSession("claude", { id }),
+          onBack: () => {},
+        },
+      });
+      await tick();
+      document
+        .querySelector(".link-btn")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+      unmount(component);
+      return vi.mocked(copyToClipboard).mock.calls.at(-1)?.[0];
+    }
+
+    afterEach(() => {
+      Reflect.deleteProperty(window, flag);
+      setServerUrl("");
+      router.replace("sessions", {});
+      window.history.replaceState(null, "", "/");
+    });
+
+    it.each([
+      { name: "flag set on this computer", flagged: true, remote: false },
+      { name: "flag missing", flagged: false, remote: false },
+      { name: "flag set with a remote server", flagged: true, remote: true },
+    ])("copies the router href with the host base only for $name", async ({ flagged, remote }) => {
+      if (flagged) {
+        Object.defineProperty(window, flag, {
+          configurable: true,
+          value: "host://app/",
+        });
+      }
+      if (remote) setServerUrl("https://other.example");
+      router.replace("sessions", { project: "app" });
+      const href = router.buildSessionHref(id);
+      expect(href).toBe("/sessions/run/123456789abcdef?project=app");
+      expect(await copyLink()).toBe(
+        flagged && !remote
+          ? "host://app/sessions/run/123456789abcdef?project=app"
+          : window.location.origin + href,
+      );
+    });
   });
 
   describe("copy-link timer", () => {
@@ -1580,15 +1830,7 @@ describe("SessionBreadcrumb", () => {
       const resume = vi.mocked(SessionsService.postApiV1SessionsByIdResume);
       const command = "cd '/home/user/project' && claude --resume abc-123";
       if (fallback) resume.mockRejectedValueOnce(new Error("offline"));
-      else resume.mockResolvedValueOnce({ launched: false, command, cwd: "/home/user/project" });
-      openersService.getApiV1Openers.mockResolvedValue({
-        openers: [
-          { id: "kitty", name: "Kitty", kind: "terminal", bin: "kitty" },
-          { id: "code", name: "VS Code", kind: "editor", bin: "code" },
-          { id: "finder", name: "Finder", kind: "files", bin: "open" },
-          { id: "claude-desktop", name: "Claude Desktop", kind: "action", bin: "open" },
-        ],
-      });
+      else resume.mockResolvedValueOnce({ command, cwd: "/home/user/project" });
       const component = mount(SessionBreadcrumb, {
         target: document.body,
         props: {
@@ -1620,11 +1862,7 @@ describe("SessionBreadcrumb", () => {
             fallback ? "claude --resume abc-123" : command,
           ),
         );
-        expect(resume).toHaveBeenCalledExactlyOnceWith(
-          { id: "devbox1~claude:abc-123" },
-          { command_only: true },
-        );
-        expect(SessionsService.postApiV1SessionsByIdOpen).not.toHaveBeenCalled();
+        expect(resume).toHaveBeenCalledExactlyOnceWith({ id: "devbox1~claude:abc-123" }, {});
         expect(trigger!.textContent).toContain("Command copied!");
       } finally {
         await unmount(component);
@@ -1645,7 +1883,6 @@ describe("SessionBreadcrumb", () => {
   it("copies remote Kiro commands", async () => {
     const resume = vi.mocked(SessionsService.postApiV1SessionsByIdResume);
     resume.mockResolvedValueOnce({
-      launched: false,
       command: "cd '/home/user/project' && kiro-cli chat --resume-id session-1",
       cwd: "/home/user/project",
     });
@@ -1673,24 +1910,15 @@ describe("SessionBreadcrumb", () => {
         {
           id: "devbox1~kiro:session-1",
         },
-        { command_only: true },
+        {},
       );
     } finally {
       await unmount(component);
     }
   });
 
-  it("keeps local launch and file actions with remote-looking machine metadata", async () => {
-    openersService.getApiV1Openers.mockResolvedValue({
-      openers: [
-        { id: "kitty", name: "Kitty", kind: "terminal", bin: "kitty" },
-        { id: "code", name: "VS Code", kind: "editor", bin: "code" },
-        { id: "finder", name: "Finder", kind: "files", bin: "open" },
-        { id: "claude-desktop", name: "Claude Desktop", kind: "action", bin: "open" },
-      ],
-    });
+  it("keeps local copy and deep-link actions with remote-looking machine metadata", async () => {
     vi.mocked(SessionsService.postApiV1SessionsByIdResume).mockResolvedValueOnce({
-      launched: true,
       command: "claude --resume abc-123",
     });
     const component = mount(SessionBreadcrumb, {
@@ -1706,23 +1934,14 @@ describe("SessionBreadcrumb", () => {
       await tick();
       expect(
         Array.from(document.querySelectorAll(".open-menu-name"), (el) => el.textContent),
-      ).toEqual([
-        "Kitty",
-        "Default terminal",
-        "Open in Claude Code",
-        "Copy command",
-        "Copy directory path",
-        "VS Code",
-        "Finder",
-        "Claude Desktop",
-      ]);
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "1" }));
+      ).toEqual(["Copy command", "Copy directory path", "Open in Claude Code"]);
+      document.querySelector<HTMLButtonElement>(".open-menu-item")!.click();
       await vi.waitFor(() =>
         expect(SessionsService.postApiV1SessionsByIdResume).toHaveBeenCalledExactlyOnceWith(
           {
             id: "claude:abc-123",
           },
-          { opener_id: "kitty" },
+          {},
         ),
       );
     } finally {
@@ -1985,6 +2204,11 @@ describe("SessionBreadcrumb", () => {
     });
 
     it("groups the metadata as identity, time, usage, then the chips", async () => {
+      const original = window.matchMedia;
+      onTestFinished(() => {
+        window.matchMedia = original;
+      });
+      stubMatchMediaWidth(1280);
       sessionsService.getApiV1SessionsByIdUsage.mockResolvedValue(
         makeUsage({ has_cost: true, cost: testMoney(4.12) }),
       );
@@ -2009,7 +2233,7 @@ describe("SessionBreadcrumb", () => {
         expect(document.querySelector(".cost-badge")).toBeTruthy();
       });
 
-      const groups = Array.from(document.querySelectorAll(".breadcrumb-meta > .meta-group"));
+      const groups = Array.from(document.querySelectorAll(".breadcrumb-meta .meta-group"));
       const contents = groups.map((group) =>
         Array.from(group.children).map((el) => el.classList[0]),
       );
@@ -2067,7 +2291,7 @@ describe("SessionBreadcrumb", () => {
       });
       await tick();
 
-      const groups = Array.from(document.querySelectorAll(".breadcrumb-meta > .meta-group"));
+      const groups = Array.from(document.querySelectorAll(".breadcrumb-meta .meta-group"));
       expect(groups.map((group) => group.classList[1])).toEqual([
         "meta-identity",
         "meta-time",
@@ -2999,4 +3223,53 @@ describe("SessionBreadcrumb", () => {
       component.$destroy();
     });
   });
+});
+
+describe("diagnostics close action", () => {
+  it.each(["B", undefined])(
+    "closes without toggling and returns focus for grade %s",
+    async (health_grade) => {
+      const session = makeSession("claude", { health_grade, outcome: "unknown" });
+      showMessages(session.id, "revision-1");
+      let pendingSignal: AbortSignal | undefined;
+      sessionsService.getApiV1SessionsByIdToolSequences.mockImplementation((_args, options) => {
+        pendingSignal = options.signal;
+        return new Promise(() => {});
+      });
+      ui.signalPanelOpen = true;
+      mount(SessionBreadcrumb, { target: document.body, props: { session, onBack() {} } });
+      await vi.waitFor(() => expect(pendingSignal).toBeDefined());
+      const close = [...document.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === "Hide diagnostics",
+      )!;
+      expect(close).toBeDefined();
+      expect(document.querySelector(".signal-panel .friction-findings")).not.toBeNull();
+      // jsdom has no layout; the mounted breadcrumb controls are visible in a browser.
+      const rects = vi
+        .spyOn(HTMLElement.prototype, "getClientRects")
+        .mockReturnValue([{}] as unknown as DOMRectList);
+      onTestFinished(() => rects.mockRestore());
+      close.focus();
+      close.click();
+      close.click();
+      await tick();
+      expect(ui.signalPanelOpen).toBe(false);
+      expect(document.querySelector(".signal-panel")).toBeNull();
+      expect(document.querySelector(".tool-sequences-panel")).toBeNull();
+      expect(pendingSignal!.aborted).toBe(true);
+      await vi.waitFor(() =>
+        expect(document.activeElement).toBe(
+          document.querySelector(health_grade ? ".grade-badge" : ".actions-btn"),
+        ),
+      );
+      // A stale control cannot reopen the stack after unmount either.
+      close.click();
+      await tick();
+      expect(ui.signalPanelOpen).toBe(false);
+      ui.toggleSignalPanel();
+      await tick();
+      expect(document.querySelector(".signal-panel")).not.toBeNull();
+      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(2);
+    },
+  );
 });

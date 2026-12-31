@@ -5,11 +5,13 @@ import type {
   Comparison,
   DbTopSessionEntry,
   GetApiV1UsageComparisonParams,
+  GetApiV1UsageHourlyParams,
   GetApiV1UsagePairwiseComparisonParams,
   GetApiV1UsageSummaryParams,
   GetApiV1UsageSummaryStreamParams,
   GetApiV1UsageTopSessionsParams,
   ServiceUsagePairwiseComparisonResponse,
+  UsageHourlyResponse,
   UsageSummaryResponse,
 } from "../models";
 
@@ -40,6 +42,35 @@ export const getApiV1UsageComparison = async (
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<Comparison> => {
   return orvalFetch<Comparison>(getGetApiV1UsageComparisonUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetApiV1UsageHourlyUrl = (params?: GetApiV1UsageHourlyParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/usage/hourly?${stringifiedParams}`
+    : `/api/v1/usage/hourly`;
+};
+
+/**
+ * @summary Get hourly usage
+ */
+export const getApiV1UsageHourly = async (
+  params?: GetApiV1UsageHourlyParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<UsageHourlyResponse> => {
+  return orvalFetch<UsageHourlyResponse>(getGetApiV1UsageHourlyUrl(params), {
     ...options,
     method: "GET",
   });

@@ -8,15 +8,16 @@ import { clickNavTab } from "./helpers/nav";
 // returns a row.
 const FIXTURE_SESSION_ID = "test-session-recent-edits";
 
-function fileRow(project: string, file: string, count: number, lastEditedAt?: string) {
+function fileRow(project: string, file: string, count: number, lastActivityAt?: string) {
   return {
     project,
     file_path: file,
-    edit_count: count,
-    ...(lastEditedAt ? { last_edited_at: lastEditedAt } : {}),
+    call_count: count,
+    session_count: 1,
+    ...(lastActivityAt ? { last_activity_at: lastActivityAt } : {}),
     last_session_id: "s1",
-    edits: [],
-    edits_truncated: false,
+    calls: [],
+    calls_truncated: false,
   };
 }
 
@@ -307,7 +308,7 @@ test.describe("Recent Edits feed", () => {
   });
 
   test("a window resize keeps an expanded file's height and the rows in view", async ({ page }) => {
-    const edits = Array.from({ length: 10 }, (_, i) => ({
+    const calls = Array.from({ length: 10 }, (_, i) => ({
       session_id: `session-${i}`,
       ordinal: i,
       call_index: 0,
@@ -322,7 +323,8 @@ test.describe("Recent Edits feed", () => {
         10,
         "2026-11-05T10:00:00Z",
       ),
-      edits,
+      calls,
+      session_count: calls.length,
     }));
     await page.route("**/api/v1/recent-edits?*", (route) =>
       route.fulfill({ json: { has_more: false, files } }),
@@ -377,6 +379,36 @@ test.describe("Recent Edits feed", () => {
     const after = await firstInView();
     expect(after.path).toBe(before.path);
     expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(2);
+  });
+
+  test("a stale edit never selects the plain text that took its place", async ({ page }) => {
+    // Only the saved list is stale. The real fixture has plain text at 0 and the Edit at 1.
+    const file = {
+      ...fileRow("project-edits", "/src/server/handler.go", 1),
+      last_session_id: FIXTURE_SESSION_ID,
+      calls: [
+        {
+          session_id: FIXTURE_SESSION_ID,
+          ordinal: 0,
+          call_index: 0,
+          tool_name: "Edit",
+          tool_use_id: "tu_edit_handler",
+          call_fingerprint: "00000000",
+          category: "Edit",
+        },
+      ],
+    };
+    await page.route(
+      "**/api/v1/recent-edits?*",
+      (route) => route.fulfill({ json: { files: [file], has_more: false } }),
+      { times: 1 },
+    );
+    await page.goto("/recent-edits");
+    await page.locator(".re-file-row").filter({ hasText: "handler.go" }).first().click();
+    await page.locator(".re-edit").first().click();
+    await expect(page.getByText("This edit has changed.")).toBeVisible();
+    await expect(page).toHaveURL(/\/recent-edits$/);
+    await expect(page.locator(".message-list-scroll")).toHaveCount(0);
   });
 
   test("expand file row and jump to session transcript", async ({ page }) => {

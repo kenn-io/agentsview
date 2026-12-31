@@ -306,6 +306,19 @@ describe("ToolBlock output and controls", () => {
     base.remove();
   });
 
+  it.each([
+    { absolute_path: "/w/a.go", offset: 1 },
+    { Path: '"/w/a.go"', offset: 1 },
+    { AbsolutePathURI: "file:///w/a.go", offset: 1 },
+  ])("shows and copies the archived read path for %o", async (params) => {
+    const path = "/w/a.go";
+    await render({ toolCall: call("read_file", params, { category: "Read", file_path: path }) });
+    await click(".tool-header");
+    expect(text(".tool-meta")).toContain(path);
+    await click('button[aria-label="Copy input"]');
+    expect(copyToClipboardMock).toHaveBeenCalledExactlyOnceWith(path);
+  });
+
   it("preserves long path metadata in the accessible text and title", async () => {
     const path = "/home/person/project/" + "very-long-directory/".repeat(6) + "src/example.ts";
     await render({ toolCall: call("Read", { file_path: path }) });
@@ -509,12 +522,22 @@ describe("ToolBlock input source and copy", () => {
     searchState.active = true;
     searchState.current = "7:tool-input:0";
     searchState.query = "final command";
+    const result = JSON.stringify([
+      { type: "input_text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" },
+      { type: "input_text", text: "printed output" },
+    ]);
     await render({
-      toolCall: call("exec", {}, { category: "Bash", input_json: script }),
+      toolCall: call(
+        "exec",
+        {},
+        { category: "Bash", input_json: script, commands: ["step"], result_content: result },
+      ),
       searchScope: { ordinal: 7, callIdx: 0 },
     });
     expect(document.querySelector(".tool-header")?.getAttribute("aria-expanded")).toBe("true");
     expect(text(".tool-content")).toBe(script);
+    await click(".output-header");
+    expect(text(".output-content")).toBe(result);
   });
   it("copies a complete task prompt without expanding", async () => {
     const prompt = "Work on this task\nwith all details.";
@@ -641,6 +664,21 @@ describe("ToolBlock input source and copy", () => {
     expect(diff).toContain("-before");
     expect(diff).toContain("+after");
   });
+  it("names the current file when patch calls share the same input", async () => {
+    await render({
+      toolCall: {
+        call_index: 1,
+        tool_name: "apply_patch",
+        category: "Edit",
+        file_path: "src/routes.ts",
+        input_json: JSON.stringify({
+          patchText:
+            "*** Begin Patch\n*** Delete File: src/app.ts\n*** Delete File: src/routes.ts\n*** End Patch",
+        }),
+      },
+    });
+    expect(text(".tool-header .tool-preview")).toBe("src/routes.ts");
+  });
   it("names the file in the header and copies the diff of a per-file change", async () => {
     const diff = "@@ -1 +1 @@\n-old\n+new\n";
     await render({
@@ -703,6 +741,19 @@ describe("ToolBlock input source and copy", () => {
     await click(".show-more-btn");
     expect(text(".tool-content")).not.toContain("hidden-line-29");
   });
+  it("previews 200 lines of a long diff and shows the rest on request", async () => {
+    const content = Array.from({ length: 250 }, (_, i) => `line-${i}`).join("\n");
+    await render({
+      toolCall: call("Write", { file_path: "notes.txt", content }, { category: "Write" }),
+    });
+    await click(".tool-header");
+    expect(text(".diff-view")).toContain("+line-199");
+    expect(text(".diff-view")).not.toContain("line-200");
+    await click(".show-more-btn");
+    expect(text(".diff-view")).toContain("+line-249");
+    expect(text(".diff-view")).not.toContain("lines total");
+  });
+
   it("does not offer Show all for short input", async () => {
     await render({ content: "one\ntwo" });
     await click(".tool-header");
@@ -1006,4 +1057,51 @@ it("mounts tracked Docbank rows for tool output and history events", async () =>
   expect(document.querySelectorAll(".docbank-matches")).toHaveLength(1);
   await click(".history-header");
   expect(document.querySelectorAll(".docbank-matches")).toHaveLength(2);
+});
+
+describe("ToolBlock Codex code-mode calls", () => {
+  const script = 'const r = await tools.exec_command({cmd: "go test ./..."});\ntext(r.output);';
+  const result = JSON.stringify([
+    { type: "input_text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" },
+    { type: "input_text", text: "ok  example/pkg" },
+  ]);
+  const exec = (rest: Partial<ToolCall> = {}): ToolCall => ({
+    call_index: 0,
+    category: "Bash",
+    tool_name: "exec",
+    input_json: script,
+    commands: ["go test ./..."],
+    result_content: result,
+    ...rest,
+  });
+  async function open(toolCall: ToolCall, searchScope?: { ordinal: number; callIdx: number }) {
+    await render({ toolCall, searchScope });
+    await click(".tool-header");
+    await click(".output-header");
+  }
+
+  it.each([
+    ["exec", exec(), script],
+    [
+      "wait",
+      exec({
+        tool_name: "wait",
+        category: "Other",
+        input_json: '{"cell_id":"12"}',
+        commands: undefined,
+      }),
+      "12",
+    ],
+  ])("shows and copies the stored input and result for %s", async (name, toolCall, input) => {
+    await open(toolCall);
+    if (name === "exec") {
+      expect(text(".tool-header .tool-preview")).toContain("$ go test ./...");
+      expect(text(".tool-command")).toBe("go test ./...");
+    }
+    expect(text(".output-content")).toBe("ok  example/pkg");
+    await click(".input-copy");
+    expect(copyToClipboardMock).toHaveBeenLastCalledWith(input);
+    await click(".output-copy");
+    expect(copyToClipboardMock).toHaveBeenLastCalledWith(result);
+  });
 });

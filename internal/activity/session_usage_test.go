@@ -24,7 +24,7 @@ func TestUsageDedupTokenIdentity(t *testing.T) {
 			messageID: "m",
 			requestID: "r",
 			uuid:      "u",
-			want:      UsageDedupToken{Kind: "claude", Value: "m:r"},
+			want:      UsageDedupToken{Kind: "claude", Value: "1:mr"},
 		},
 		{
 			name:      "message ID without request ID identifies the response",
@@ -32,7 +32,7 @@ func TestUsageDedupTokenIdentity(t *testing.T) {
 			agent:     "claude",
 			messageID: "m",
 			uuid:      "u",
-			want:      UsageDedupToken{Kind: "claude", Value: "m:"},
+			want:      UsageDedupToken{Kind: "claude", Value: "1:m"},
 		},
 		{
 			name:      "request ID without message ID falls back to message UUID",
@@ -64,6 +64,12 @@ func TestUsageDedupTokenIdentity(t *testing.T) {
 			assert.Equal(t, tc.want != UsageDedupToken{}, ok)
 		})
 	}
+}
+
+func TestKeepSessionUsageRowSeparatesColonIDs(t *testing.T) {
+	seen := make(map[UsageDedupToken]struct{})
+	assert.True(t, KeepSessionUsageRow(seen, UsageIdentity{ClaudeMessageID: "a:b", ClaudeRequestID: "c"}))
+	assert.True(t, KeepSessionUsageRow(seen, UsageIdentity{ClaudeMessageID: "a", ClaudeRequestID: "b:c"}))
 }
 
 func TestSelectSessionUsageRows(t *testing.T) {

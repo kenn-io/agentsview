@@ -60,7 +60,7 @@ describe("highlightCodeFences", () => {
     await vi.waitFor(() => expect(root.querySelector("span")).not.toBeNull(), { timeout: 10000 });
     expect(root.textContent).toBe('const greeting = "hello";\n');
   });
-  it.each(["", ' class="language-diff"'])(
+  it.each(["", ' class="language-unsupported"'])(
     "leaves unlabeled or unsupported fences literal: %s",
     async (attribute) => {
       const root = fixture(`<pre><code${attribute}>-old\n+new\n</code></pre>`);

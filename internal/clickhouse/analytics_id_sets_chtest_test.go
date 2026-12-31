@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/readbase"
@@ -23,10 +24,10 @@ import (
 // and assistant. Assistant message 1 uses model "shared" and calls a tool
 // when i is even; assistant message 3 uses model "solo-<i%soloModels>" and
 // calls a tool when i%3 is 0. Later assistant messages repeat that pattern.
-func seedIDSetMirror(tb testing.TB, sessions, messagesPerSession, soloModels int) (*Store, *db.DB) {
+func seedIDSetMirror(tb testing.TB, sessions, messagesPerSession, soloModels int) (*Store, *archivedb.DB) {
 	tb.Helper()
 	ctx := tb.Context()
-	local, err := db.Open(ctx, filepath.Join(tb.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(ctx, filepath.Join(tb.TempDir(), "local.db")))
 	require.NoError(tb, err)
 	tb.Cleanup(func() { require.NoError(tb, local.Close()) })
 
@@ -133,7 +134,12 @@ func TestAnalyticsIDSetReadsMatchSQLite(t *testing.T) {
 			got, err := store.GetAnalyticsSummary(ctx, tc.filter)
 			require.NoError(t, err)
 			assert.Equal(t, want.Models, got.Models)
+			assert.InDelta(t, want.Concentration, got.Concentration, 0)
 			assert.Len(t, got.Models, tc.models)
+			if tc.name == "model_and_hour_filter" {
+				assert.Equal(t, want.TotalSessions, got.TotalSessions)
+				assert.Equal(t, want.TotalMessages, got.TotalMessages)
+			}
 		})
 	}
 
@@ -160,4 +166,76 @@ func TestAnalyticsIDSetReadsMatchSQLite(t *testing.T) {
 		assert.Equal(t, want, got)
 		assert.NotEmpty(t, got.ByAgent)
 	})
+}
+
+func TestAnalyticsWeekHoursMatchSQLite(t *testing.T) {
+	t.Parallel()
+	store, local := seedIDSetMirror(t, 56, 4, 3)
+	// Sessions run once a day at 10:00 UTC, and every eighth one at 11:00.
+	// Thursday 10:00 and Friday 11:00 leave out Thursday 11:00 and Friday
+	// 10:00, which a separate day and hour filter would let in.
+	hours, err := db.ParseWeekHours("82,107")
+	require.NoError(t, err)
+	f := db.AnalyticsFilter{From: "2026-01-01", To: "2026-01-31", Timezone: "UTC", WeekHours: hours}
+	summary, err := store.GetAnalyticsSummary(t.Context(), f)
+	require.NoError(t, err)
+	want := 0
+	for i := range 56 {
+		thursday, friday, eleven := i%28%7 == 0, i%28%7 == 1, i%8 == 0
+		if thursday && !eleven || friday && eleven {
+			want++
+		}
+	}
+	assert.Equal(t, want, summary.TotalSessions)
+	assertWeekHoursParity(t, local, store, f)
+
+	f.Model = "shared"
+	assertWeekHoursParity(t, local, store, f)
+
+	// The same moments are five hours earlier in New York.
+	f.Model, f.Timezone = "", "America/New_York"
+	f.WeekHours, err = db.ParseWeekHours("77,102")
+	require.NoError(t, err)
+	summary, err = store.GetAnalyticsSummary(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, want, summary.TotalSessions, "New York")
+	assertWeekHoursParity(t, local, store, f)
+}
+
+// assertWeekHoursParity requires every dashboard panel to match SQLite for a
+// week-hours filter, and the heatmap itself to ignore the filter.
+func assertWeekHoursParity(t *testing.T, local *archivedb.DB, remote *Store, f db.AnalyticsFilter) {
+	t.Helper()
+	ctx := t.Context()
+	compare := func(panel string, read func(archivedb.Store) (any, error)) {
+		want, err := read(local)
+		require.NoError(t, err, "SQLite %s", panel)
+		got, err := read(remote)
+		require.NoError(t, err, "replica %s", panel)
+		assert.Equal(t, want, got, panel)
+	}
+	compare("summary", func(s archivedb.Store) (any, error) { return s.GetAnalyticsSummary(ctx, f) })
+	compare("activity", func(s archivedb.Store) (any, error) { return s.GetAnalyticsActivity(ctx, f, "day") })
+	compare("heatmap", func(s archivedb.Store) (any, error) { return s.GetAnalyticsHeatmap(ctx, f, "messages") })
+	compare("projects", func(s archivedb.Store) (any, error) { return s.GetAnalyticsProjects(ctx, f) })
+	compare("session shape", func(s archivedb.Store) (any, error) { return s.GetAnalyticsSessionShape(ctx, f) })
+	compare("velocity", func(s archivedb.Store) (any, error) { return s.GetAnalyticsVelocity(ctx, f) })
+	compare("tools", func(s archivedb.Store) (any, error) { return s.GetAnalyticsTools(ctx, f) })
+	compare("skills", func(s archivedb.Store) (any, error) { return s.GetAnalyticsSkills(ctx, f, "week") })
+	compare("top sessions", func(s archivedb.Store) (any, error) {
+		top, err := s.GetAnalyticsTopSessions(ctx, f, "messages")
+		ids := make([]string, 0, len(top.Sessions))
+		for _, session := range top.Sessions {
+			ids = append(ids, session.ID)
+		}
+		return ids, err
+	})
+
+	unfiltered := f
+	unfiltered.WeekHours = db.WeekHours{}
+	want, err := remote.GetAnalyticsHourOfWeek(ctx, unfiltered)
+	require.NoError(t, err)
+	got, err := remote.GetAnalyticsHourOfWeek(ctx, f)
+	require.NoError(t, err)
+	assert.Equal(t, want, got, "hour of week keeps the full grid")
 }

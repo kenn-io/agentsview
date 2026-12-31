@@ -1,7 +1,10 @@
 package remotesync
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -15,9 +18,14 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -127,6 +135,7 @@ func prepareRemoteSyncsWithUnavailable(
 		}
 		lockPath, err := canonicalMirrorLockPath(MirrorDir(hs.DataDir, hs.Host))
 		if err != nil {
+			hs.recordOutcome(ctx, err)
 			return nil, nil, &HostError{
 				Host: hs.Host, Operation: "resolve mirror lock", Err: err,
 			}
@@ -136,6 +145,7 @@ func prepareRemoteSyncsWithUnavailable(
 				"%w: hosts %q and %q use %q",
 				ErrDuplicateMirrorLock, previous.Host, hs.Host, lockPath,
 			)
+			hs.recordOutcome(ctx, cause)
 			return nil, nil, &HostError{
 				Host: hs.Host, Operation: "resolve mirror lock", Err: cause,
 			}
@@ -223,8 +233,17 @@ func prepareRemoteSyncsWithUnavailable(
 			callbacks.Unlock()
 		}
 		source, err := prepare(workCtx, hs)
+		if source != nil {
+			source.recordRebuildOutcome = func(cleanupErr error) {
+				if cleanup, ok := errors.AsType[*PreparedCleanupError](cleanupErr); ok {
+					cleanup.primary = err
+				}
+				hs.recordOutcome(ctx, cleanupErr)
+			}
+		}
 		result := preparationResult{source: source}
 		if err != nil {
+			canceled := errors.Is(workCtx.Err(), context.Canceled)
 			result.err = &HostError{Host: hs.Host, Operation: "prepare", Err: err}
 			result.unavailable = skipUnavailable && source == nil &&
 				workCtx.Err() == nil && IsHostUnavailable(err)
@@ -235,6 +254,9 @@ func prepareRemoteSyncsWithUnavailable(
 					cancel()
 				}
 				failureMu.Unlock()
+			}
+			if !canceled || len(cleanupRetriers(err)) > 0 {
+				hs.recordOutcome(ctx, err)
 			}
 		}
 		if hs.Lifecycle != nil && hs.Lifecycle.PrepareFinished != nil {
@@ -282,7 +304,7 @@ dispatch:
 			hs := ordered[i].sync
 			unavailable = append(unavailable, result.err)
 			prepared.unavailableIDPrefixes = append(
-				prepared.unavailableIDPrefixes, rebuildIDPrefix(hs.Host),
+				prepared.unavailableIDPrefixes, HostIDPrefix(hs.Host),
 			)
 			hs.reportProgressDetail("Skipped offline remote host " + hs.Host)
 			continue
@@ -347,6 +369,7 @@ func (p *PreparedRemoteSyncs) BorrowRebuildOptions(ctx context.Context) (
 		}
 		contributor, err := source.RebuildContributor(ctx)
 		if err != nil {
+			source.sync.recordOutcome(ctx, err)
 			return syncpkg.RebuildOptions{}, nil, &HostError{
 				Host: source.sync.Host, Operation: "build rebuild contributor", Err: err,
 			}
@@ -384,10 +407,16 @@ func (p *PreparedRemoteSyncs) Close() error {
 			continue
 		}
 		if err := source.Close(); err != nil {
+			if source.recordRebuildOutcome != nil {
+				source.recordRebuildOutcome(&PreparedCleanupError{cause: err, prepared: source})
+			}
 			cleanupErr = errors.Join(cleanupErr, &HostError{
 				Host: source.sync.Host, Operation: "cleanup prepared source", Err: err,
 			})
 			continue
+		}
+		if source.committed {
+			source.recordRebuildOutcome(nil)
 		}
 		p.sources[i] = nil
 	}
@@ -407,7 +436,13 @@ func (p *PreparedRemoteSyncs) Commit() error {
 			continue
 		}
 		if err := source.Commit(); err != nil {
+			source.recordRebuildOutcome(err)
 			return &HostError{Host: source.sync.Host, Operation: "commit rebuild", Err: err}
+		}
+		source.committed = true
+		if source.resolveAfterRebuild != nil {
+			source.resolveAfterRebuild()
+			source.resolveAfterRebuild = nil
 		}
 	}
 	return nil
@@ -434,16 +469,22 @@ type PreparedRemote struct {
 	applyRemoteSkippedChanges func(context.Context, string, []string, map[string]int64) error
 	commitReady               bool
 	committed                 bool
+	recordRebuildOutcome      func(error)
+	resolveAfterRebuild       func()
+	originMetadata            *OriginMetadataResponse
+	originMetadataCursor      rebuilddb.RemoteOriginMetadataCursor
+	originTargetDirs          string
 }
 
 type preparedMirrorImport struct {
-	journalPath string
-	journal     MirrorChangeJournal
-	mergeStats  JournalMergeStats
-	fullReason  FullImportReason
-	outcome     JournalOutcome
-	reported    bool
-	pending     *PreparedDeltaImport
+	journalPath               string
+	journal                   MirrorChangeJournal
+	mergeStats                JournalMergeStats
+	fullReason                FullImportReason
+	outcome                   JournalOutcome
+	reported                  bool
+	deferredFileScopedRefresh bool
+	pending                   *PreparedDeltaImport
 }
 
 // Prepare resolves the remote targets and prepares either the persistent
@@ -474,6 +515,15 @@ func (hs RemoteSync) prepare(
 	if err := validateTargetSetPaths(targets); err != nil {
 		return nil, err
 	}
+	logRemoteTargets(hs.Host, targets)
+	if len(targets.UnsupportedAgents) > 0 {
+		detail := fmt.Sprintf("Skipped %s on %s: not supported by remote sync", strings.Join(targets.UnsupportedAgents, ", "), hs.Host)
+		hs.reportProgressDetail(detail)
+		log.Print(detail)
+	}
+	if err := serialize(ctx, func() error { return hs.DB.RecordRemoteMachineOrigin(ctx, hs.Host, targets.InstallationID) }); err != nil {
+		return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
+	}
 	prepared := &PreparedRemote{
 		sync:                      hs,
 		targets:                   targets,
@@ -495,8 +545,8 @@ func (hs RemoteSync) prepare(
 			}
 		}
 	}()
-
 	if hs.DataDir == "" {
+		prepared.fetchOriginMetadata(ctx)
 		prepared.root, err = hs.downloadAndExtract(ctx, targets)
 		if err != nil {
 			return nil, err
@@ -519,6 +569,11 @@ func (hs RemoteSync) prepare(
 	if err != nil {
 		return nil, err
 	}
+	// Fetch origin metadata under the mirror lock and before reading the
+	// manifest so concurrent syncs serialize cursor reads and every snapshot at
+	// or before this revision corresponds to transcripts already on the
+	// remote's disk when the transfer starts.
+	prepared.fetchOriginMetadata(ctx)
 	dirScoped, fileScoped := targets.SplitFileScoped()
 	hs.reportProgressDetail("Fetching and comparing session manifest from " + hs.Host)
 	// The mirror is compared while the manifest streams in. The diff only
@@ -566,6 +621,17 @@ func (hs RemoteSync) prepare(
 	return prepared, nil
 }
 
+// logRemoteTargets records roots advertised by the remote before transfer.
+func logRemoteTargets(host string, targets TargetSet) {
+	if len(targets.Dirs) == 0 {
+		log.Printf("remote sync: host=%s no agent roots advertised", host)
+		return
+	}
+	for _, agent := range slices.Sorted(maps.Keys(targets.Dirs)) {
+		log.Printf("remote sync: host=%s agent=%s advertised roots=%q", host, agent, targets.Dirs[agent])
+	}
+}
+
 // logRemotePhase records how long one preparation phase took for host.
 func logRemotePhase(host, phase string, started time.Time) {
 	log.Printf("remote sync: host=%s phase=%s duration=%s",
@@ -585,13 +651,23 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 	}
 	if p.mirrorImport == nil {
 		if p.legacy {
-			return p.sync.importRoot(ctx, p.targets, p.root)
+			stats, err := p.sync.importRoot(ctx, p.targets, p.root, p.originMetadataProvider())
+			if err != nil {
+				return stats, err
+			}
+			p.applyActiveOriginMetadata(ctx, &stats, stats.ProcessingComplete())
+			return stats, nil
 		}
-		return SyncStats{}, nil
+		var stats SyncStats
+		p.applyActiveOriginMetadata(ctx, &stats, true)
+		return stats, nil
 	}
 	stats, err := p.mirrorImport.pending.Execute(ctx)
 	p.mirrorImport.outcome = stats.JournalOutcome
 	if err != nil || !stats.ProcessingComplete() {
+		if err == nil {
+			p.applyActiveOriginMetadata(ctx, &stats, false)
+		}
 		p.reportDeltaImport(stats)
 		return stats, err
 	}
@@ -601,6 +677,7 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 		p.reportDeltaImport(stats)
 		return stats, ctxErr
 	}
+	p.applyActiveOriginMetadata(ctx, &stats, !p.mirrorImport.deferredFileScopedRefresh)
 	retireStart := time.Now()
 	if err := p.persistAntigravityTitleStates(); err != nil {
 		log.Printf("Antigravity title verification: %v", err)
@@ -623,14 +700,22 @@ func (p *PreparedRemote) reportDeltaImport(stats SyncStats) {
 	if p.mirrorImport != nil {
 		p.mirrorImport.reported = true
 	}
-	p.sync.reportProgressDetail(fmt.Sprintf(
-		"Synced %d sessions from %s (%d unchanged, %d error-suppressed)",
+	detail := fmt.Sprintf(
+		"Synced %d sessions from %s (%d unchanged, %d error-suppressed",
 		stats.SessionsSynced, p.sync.Host, stats.Skipped, stats.ErrorSuppressed,
-	))
+	)
+	if stats.Failed > 0 {
+		detail += fmt.Sprintf(", %d files skipped", stats.Failed)
+	}
+	p.sync.reportProgressDetail(detail + ")")
 	if stats.JournalOutcome != JournalRetired {
-		p.sync.reportProgressDetail(fmt.Sprintf(
+		detail = fmt.Sprintf(
 			"Pending import from %s %s", p.sync.Host, stats.JournalOutcome,
-		))
+		)
+		if stats.Failed > 0 {
+			detail += fmt.Sprintf(", %d files skipped", stats.Failed)
+		}
+		p.sync.reportProgressDetail(detail)
 	}
 	log.Printf(
 		"remote sync delta import: host=%s pending_paths=%d pending_new=%d pending_rearmed=%d pending_replayed=%d armed_paths=%d exact_sources=%d fallback_providers=%d fallback_sources=%d files_discovered=%d files_processed=%d prune_exact_scopes=%d prune_provider_scopes=%d prune_host_wide_scope=%t pruned_exact=%d pruned_provider=%d pruned_host_wide=%d sessions_synced=%d sessions_total=%d skipped=%d error_suppressed=%d failed=%d full_reason=%s journal_outcome=%s planning_duration=%s pruning_duration=%s processing_duration=%s cache_persist_duration=%s retirement_duration=%s",
@@ -666,7 +751,8 @@ func (p *PreparedRemote) RebuildContributor(
 	}
 	config.ArchiveContent = p.sync.DB.ArchiveContent()
 	config.CompleteSourceMirror = true
-	persistSkipCache := func(engine *syncpkg.Engine, database *db.DB) error {
+	config.OriginMetadata = p.originMetadataProvider()
+	persistSkipCache := func(engine *syncpkg.Engine, database *archivedb.DB) error {
 		var err error
 		if p.mirrorImport != nil {
 			err = p.mirrorImport.pending.persistSkipCache(ctx, database, engine)
@@ -679,7 +765,7 @@ func (p *PreparedRemote) RebuildContributor(
 		return nil
 	}
 	persistRetrySafeSkipCache := func(
-		engine *syncpkg.Engine, database *db.DB,
+		engine *syncpkg.Engine, database *archivedb.DB,
 	) error {
 		var err error
 		if p.mirrorImport != nil {
@@ -694,10 +780,17 @@ func (p *PreparedRemote) RebuildContributor(
 		return nil
 	}
 	persistSuccessfulImport := func(
-		engine *syncpkg.Engine, database *db.DB,
+		engine *syncpkg.Engine, database *archivedb.DB,
 	) error {
 		if err := persistSkipCache(engine, database); err != nil {
 			return err
+		}
+		// A rebuild never records origin identities as received. Copying
+		// historical metadata runs after this and can restore an older
+		// unresolved snapshot over an identity applied here, so the next
+		// sync asks for every identity again and applies it in place.
+		if _, err := p.applyOriginMetadata(ctx, database, false); err != nil {
+			log.Printf("remote sync (%s): apply origin metadata during rebuild: %v", p.sync.Host, err)
 		}
 		if p.mirrorImport == nil {
 			return nil
@@ -732,7 +825,24 @@ func (p *PreparedRemote) RebuildContributor(
 		contributor.Started = p.sync.Lifecycle.RebuildStarted
 	}
 	contributor.Finished = func(stats syncpkg.SyncStats, err error) {
+		outcome := cmp.Or(err, requireCompleteProcessing(stats))
+		p.recordRebuildOutcome = func(err error) {
+			if cleanup, ok := errors.AsType[*PreparedCleanupError](err); ok {
+				cleanup.primary = outcome
+			} else {
+				outcome = err
+			}
+			p.sync.recordOutcome(ctx, err)
+		}
+		if outcome != nil {
+			p.recordRebuildOutcome(outcome)
+		}
 		p.commitReady = err == nil && stats.ProcessingComplete()
+		// Copying historical metadata follows the import, so the lookup waits
+		// until the rebuilt archive is active.
+		if p.commitReady {
+			p.resolveAfterRebuild = func() { p.applyDirectoryIdentities(ctx) }
+		}
 		if p.mirrorImport != nil {
 			pendingStats := &p.mirrorImport.pending.Stats
 			pendingStats.SessionsSynced = stats.Synced
@@ -1056,12 +1166,18 @@ func (hs RemoteSync) prepareMirror(
 		observed = append(observed, path)
 		forceFullParseObserved = append(forceFullParseObserved, path)
 	}
+	pendingFullParse := make(map[string]bool, len(journal.Entries))
+	for _, entry := range journal.Entries {
+		pendingFullParse[entry.Path] = entry.ForceFullParse
+	}
 	for _, localPath := range deletions {
 		path, normalizeErr := mirrorRelativeLocalChangePath(mirrorRoot, localPath)
 		if normalizeErr != nil {
 			return nil, normalizeErr
 		}
 		observed = append(observed, path)
+		// A removed file has nothing left to read.
+		delete(pendingFullParse, path)
 	}
 	if refreshFileScoped {
 		for path := range fileScopedPaths {
@@ -1073,8 +1189,8 @@ func (hs RemoteSync) prepareMirror(
 	// their association. Journal transcript paths so replay uses the current
 	// provider metadata, including titles from remaining homes.
 	for _, indexPath := range delta.codexIndexes {
-		parser.EvictCodexSessionIndex(indexPath)
-		for uuid := range parser.CodexSessionIndexTitles(indexPath) {
+		codex.EvictCodexSessionIndex(indexPath)
+		for uuid := range codex.CodexSessionIndexTitles(indexPath) {
 			threadID := hs.Host + "~codex:" + uuid
 			// Revert pages (codex:<thread>_<rollout>) carry the thread's title.
 			pageIDs, err := hs.DB.CodexRevertPageSessionIDs(ctx, threadID)
@@ -1092,6 +1208,10 @@ func (hs RemoteSync) prepareMirror(
 					return nil, err
 				}
 				observed = append(observed, path)
+				// An index change doesn't save a pending transcript.
+				if pendingFullParse[path] {
+					forceFullParseObserved = append(forceFullParseObserved, path)
+				}
 			}
 		}
 	}
@@ -1131,8 +1251,8 @@ func (hs RemoteSync) prepareMirror(
 		return nil, err
 	}
 	dataRebuildRequested := hs.forceFullParseAfterCacheRequested()
-	scopedProviders := db.ScopedDataVersionProviders(
-		importedDataVersion, currentDataVersion,
+	scopedProviders := db.ScopedDataVersionProvidersForArchive(
+		importedDataVersion, currentDataVersion, hs.DB.ArchiveContent().UsageOnly(),
 	)
 	if bootstrap || hs.Full || fullReason != "" || journal.FullImport {
 		scopedProviders = nil
@@ -1239,9 +1359,12 @@ func (hs RemoteSync) prepareMirror(
 	}
 	pending, err := (Importer{
 		Host: hs.Host, Full: hs.Full, DB: hs.DB,
-		completeSourceMirror:    true,
-		BlockedResultCategories: hs.BlockedResultCategories,
-		Progress:                hs.Progress, Targets: prepared.targets, Root: mirrorRoot,
+		completeSourceMirror:      true,
+		BlockedResultCategories:   hs.BlockedResultCategories,
+		Progress:                  hs.Progress,
+		Targets:                   prepared.targets,
+		Root:                      mirrorRoot,
+		OriginMetadata:            prepared.originMetadataProvider(),
 		replaceRemoteSkippedFiles: prepared.replaceRemoteSkippedFiles,
 		applyRemoteSkippedChanges: prepared.applyRemoteSkippedChanges,
 	}).PreparePending(ctx, DeltaImportRequest{
@@ -1275,13 +1398,120 @@ func (hs RemoteSync) prepareMirror(
 	return &preparedMirrorImport{
 		journalPath: journalPath, journal: pending.DisarmedJournal,
 		mergeStats: mergeStats, fullReason: fullReason,
-		outcome: JournalAbortedBeforeProcessing, pending: pending,
+		outcome:                   JournalAbortedBeforeProcessing,
+		deferredFileScopedRefresh: deferFileScopedRefresh,
+		pending:                   pending,
 	}, nil
 }
 
+func (p *PreparedRemote) fetchOriginMetadata(ctx context.Context) {
+	if !p.targets.OriginMetadataSupported || p.sync.DB == nil {
+		return
+	}
+	source, ok := p.sync.Source.(OriginMetadataSource)
+	if !ok {
+		return
+	}
+	cursor, err := p.sync.DB.LoadRemoteOriginMetadataCursor(ctx, p.sync.Host)
+	if err != nil {
+		log.Printf("remote sync (%s): read origin metadata cursor: %v", p.sync.Host, err)
+		return
+	}
+	p.originMetadataCursor = cursor
+	p.originTargetDirs = originTargetDirsKey(p.targets)
+	req := OriginMetadataRequest{
+		DatabaseID:    cursor.DatabaseID,
+		AfterRevision: cursor.Revision,
+	}
+	// A directory the remote starts serving can hold sessions its archive
+	// indexed long ago. Their identities are older than the cursor, so ask
+	// for every identity again whenever the served directories change.
+	if p.sync.Full || cursor.TargetDirs != p.originTargetDirs {
+		req = OriginMetadataRequest{}
+	}
+	started := time.Now()
+	resp, err := source.OriginMetadata(ctx, req)
+	logRemotePhase(p.sync.Host, "origin-metadata", started)
+	if err != nil {
+		log.Printf("remote sync (%s): fetch origin metadata: %v", p.sync.Host, err)
+		return
+	}
+	if !resp.Available {
+		return
+	}
+	p.originMetadata = &resp
+}
+
+func (p *PreparedRemote) originMetadataProvider() sessionwrite.OriginMetadataProvider {
+	if p == nil || p.originMetadata == nil || !p.originMetadata.Available {
+		return nil
+	}
+	return newOriginMetadataLookup(p.originMetadata.Sessions)
+}
+
+// applyActiveOriginMetadata applies origin identities to the active archive
+// and marks stats changed when a session's project details changed, so an
+// otherwise idle pull still queues a replica push. A failure is logged: the
+// transcripts it follows are already committed.
+func (p *PreparedRemote) applyActiveOriginMetadata(
+	ctx context.Context, stats *SyncStats, advanceCursor bool,
+) {
+	updated, err := p.applyOriginMetadata(ctx, p.sync.DB, advanceCursor)
+	if err != nil {
+		log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, err)
+	}
+	if p.applyDirectoryIdentities(ctx) || updated > 0 {
+		stats.ArchiveChanged = true
+	}
+}
+
+// applyOriginMetadata returns how many sessions' project details changed.
+func (p *PreparedRemote) applyOriginMetadata(
+	ctx context.Context,
+	database *archivedb.DB,
+	advanceCursor bool,
+) (int, error) {
+	if p == nil || p.originMetadata == nil || !p.originMetadata.Available || database == nil {
+		return 0, nil
+	}
+	resp := *p.originMetadata
+	cursorUnchanged := resp.DatabaseID != "" &&
+		resp.DatabaseID == p.originMetadataCursor.DatabaseID &&
+		resp.Revision == p.originMetadataCursor.Revision &&
+		p.originTargetDirs == p.originMetadataCursor.TargetDirs
+	if database == p.sync.DB && len(resp.Sessions) == 0 && (cursorUnchanged || !advanceCursor) {
+		return 0, nil
+	}
+	return database.ApplyRemoteOriginMetadata(ctx, p.sync.Host, rebuilddb.RemoteOriginMetadataSnapshot{
+		Available:  resp.Available,
+		DatabaseID: resp.DatabaseID,
+		Revision:   resp.Revision,
+		Full:       resp.Full,
+		Sessions:   resp.Sessions,
+		TargetDirs: p.originTargetDirs,
+	}, advanceCursor)
+}
+
+// originTargetDirsKey identifies the set of directories a remote serves.
+func originTargetDirsKey(targets TargetSet) string {
+	var dirs []string
+	for agent, agentDirs := range targets.Dirs {
+		for _, dir := range agentDirs {
+			dirs = append(dirs, string(agent)+"\x00"+dir)
+		}
+	}
+	slices.Sort(dirs)
+	sum := sha256.Sum256([]byte(strings.Join(slices.Compact(dirs), "\x01")))
+	return hex.EncodeToString(sum[:8])
+}
+
+// antigravityTitleVerificationVersion 2 added annotations/ state, so a
+// version 1 record forces one title read that backfills annotation titles.
+const antigravityTitleVerificationVersion = 2
+
 type antigravityTitleVerification struct {
-	Version int                                    `json:"version"`
-	States  map[string]parser.SQLiteContainerState `json:"states"`
+	Version int                                          `json:"version"`
+	States  map[string]antigravity.AntigravityTitleState `json:"states"`
 }
 
 func loadAntigravityTitleVerification(root string) antigravityTitleVerification {
@@ -1290,47 +1520,69 @@ func loadAntigravityTitleVerification(root string) antigravityTitleVerification 
 		return antigravityTitleVerification{}
 	}
 	var applied antigravityTitleVerification
-	if json.Unmarshal(data, &applied) != nil || applied.Version != 1 {
+	if json.Unmarshal(data, &applied) != nil || applied.Version != antigravityTitleVerificationVersion {
 		return antigravityTitleVerification{}
 	}
 	return applied
 }
 
+func (p *PreparedRemote) hasAntigravityTitleTargets() bool {
+	return len(p.targets.Dirs[parser.AgentAntigravity]) > 0 ||
+		len(p.targets.Dirs[parser.AgentAntigravityCLI]) > 0
+}
+
 func (p *PreparedRemote) antigravityTitlesPending() (bool, error) {
-	if len(p.targets.Dirs[parser.AgentAntigravity]) == 0 || p.sync.DB.ArchiveContent().UsageOnly() {
+	if !p.hasAntigravityTitleTargets() || p.sync.DB.ArchiveContent().UsageOnly() {
 		return false, nil
 	}
-	current := make(map[string]parser.SQLiteContainerState)
-	for _, remoteRoot := range p.targets.Dirs[parser.AgentAntigravity] {
-		root, err := safeRemappedRemotePath(p.root, remoteRoot)
-		if err != nil {
-			return false, err
-		}
-		store := filepath.Join(root, parser.AntigravitySummariesDBName)
-		if state, ok := parser.StatSQLiteContainerState(store); ok {
-			current[store] = state
+	current := make(map[string]antigravity.AntigravityTitleState)
+	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
+		for _, remoteRoot := range p.targets.Dirs[agent] {
+			root, err := safeRemappedRemotePath(p.root, remoteRoot)
+			if err != nil {
+				return false, err
+			}
+			expand := antigravity.ExpandAntigravityRoot
+			if agent == parser.AgentAntigravityCLI {
+				expand = antigravity.ExpandAntigravityCLIRoot
+			}
+			roots, err := expand(root)
+			if err != nil {
+				return false, err
+			}
+			for _, leaf := range roots {
+				store := filepath.Join(leaf, parser.AntigravitySummariesDBName)
+				var state antigravity.AntigravityTitleState
+				if summary, ok := parser.StatSQLiteContainerState(store); ok {
+					state.Summary = summary
+				}
+				state.Annotations = antigravity.StatAntigravityAnnotationsState(leaf)
+				if state != (antigravity.AntigravityTitleState{}) {
+					current[store] = state
+				}
+			}
 		}
 	}
 	applied := loadAntigravityTitleVerification(p.root)
-	if applied.Version != 1 {
+	if applied.Version != antigravityTitleVerificationVersion {
 		return true, nil
 	}
 	return !maps.Equal(current, applied.States), nil
 }
 
 func (p *PreparedRemote) persistAntigravityTitleStates() error {
-	if len(p.targets.Dirs[parser.AgentAntigravity]) == 0 || p.sync.DB.ArchiveContent().UsageOnly() {
+	if !p.hasAntigravityTitleTargets() || p.sync.DB.ArchiveContent().UsageOnly() {
 		return nil
 	}
 	if data, err := os.ReadFile(mirrorAntigravityTitlesPath(p.root)); err == nil {
 		var applied struct {
 			Version int `json:"version"`
 		}
-		if json.Unmarshal(data, &applied) == nil && applied.Version > 1 {
+		if json.Unmarshal(data, &applied) == nil && applied.Version > antigravityTitleVerificationVersion {
 			return nil
 		}
 	}
-	data, err := json.Marshal(antigravityTitleVerification{Version: 1, States: p.mirrorImport.pending.antigravityTitleStates})
+	data, err := json.Marshal(antigravityTitleVerification{Version: antigravityTitleVerificationVersion, States: p.mirrorImport.pending.antigravityTitleStates})
 	if err != nil {
 		return err
 	}

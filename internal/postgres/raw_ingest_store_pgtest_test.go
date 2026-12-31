@@ -22,6 +22,7 @@ import (
 )
 
 func TestRawIngestStoreObjectRegistry(t *testing.T) {
+	t.Parallel()
 	pg, store := newRawIngestTestStore(t)
 	_, err := NewRawIngestStore(nil)
 	assert.ErrorIs(t, err, rawsync.ErrInvalid)
@@ -53,6 +54,7 @@ func TestRawIngestStoreObjectRegistry(t *testing.T) {
 }
 
 func TestRawIngestStoreBatchesVerifiedObjectRegistration(t *testing.T) {
+	t.Parallel()
 	pg, store := newRawIngestTestStore(t)
 	identity := rawIngestIdentity(t, "tenant-a")
 	objects := make([]rawsync.ObjectRef, 0, rawIngestBatchRows+1)
@@ -74,6 +76,7 @@ func TestRawIngestStoreBatchesVerifiedObjectRegistration(t *testing.T) {
 }
 
 func TestRawIngestStoreCommitIsAtomicFencedAndIdempotent(t *testing.T) {
+	t.Parallel()
 	pg, store := newRawIngestTestStore(t)
 	identity := rawIngestIdentity(t, "tenant-a")
 	object := rawIngestObject(t, "a", 7)
@@ -142,6 +145,7 @@ func TestRawIngestStoreCommitIsAtomicFencedAndIdempotent(t *testing.T) {
 }
 
 func TestRawIngestStoreCommitSupersedesPriorHeadParseJob(t *testing.T) {
+	t.Parallel()
 	pg, store := newRawIngestTestStore(t)
 	identity := rawIngestIdentity(t, "tenant-a")
 	object := rawIngestObject(t, "a", 7)
@@ -193,6 +197,7 @@ func TestRawIngestStoreCommitSupersedesPriorHeadParseJob(t *testing.T) {
 }
 
 func TestRawIngestStoreCommitFencesLeasedPriorHeadParseJob(t *testing.T) {
+	t.Parallel()
 	pg, store := newRawIngestTestStore(t)
 	identity := rawIngestIdentity(t, "tenant-a")
 	object := rawIngestObject(t, "a", 7)
@@ -229,6 +234,7 @@ func TestRawIngestStoreCommitFencesLeasedPriorHeadParseJob(t *testing.T) {
 func TestRawIngestStoreCommitDoesNotOverwriteTerminalPriorHeadJobAfterWait(
 	t *testing.T,
 ) {
+	t.Parallel()
 	for _, terminal := range []string{"complete", "failed"} {
 		t.Run(terminal, func(t *testing.T) {
 			pg, store := newRawIngestTestStore(t)
@@ -338,6 +344,7 @@ func TestRawIngestStoreCommitDoesNotOverwriteTerminalPriorHeadJobAfterWait(
 }
 
 func TestRawIngestStoreCommitSupersedesSingleLegacyPriorHeadJob(t *testing.T) {
+	t.Parallel()
 	pg, store := newRawIngestTestStore(t)
 	identity := rawIngestIdentity(t, "tenant-a")
 	object := rawIngestObject(t, "a", 7)
@@ -410,6 +417,7 @@ func readRawParseJob(
 }
 
 func TestRawIngestStoreMissingObjectChangesNoAcceptanceState(t *testing.T) {
+	t.Parallel()
 	pg, store := newRawIngestTestStore(t)
 	identity := rawIngestIdentity(t, "tenant-a")
 	manifest := rawIngestManifest(
@@ -426,6 +434,7 @@ func TestRawIngestStoreMissingObjectChangesNoAcceptanceState(t *testing.T) {
 }
 
 func TestRawIngestStoreConcurrentIdenticalRetryConverges(t *testing.T) {
+	t.Parallel()
 	pg, store := newRawIngestTestStore(t)
 	identity := rawIngestIdentity(t, "tenant-a")
 	object := rawIngestObject(t, "a", 7)
@@ -465,6 +474,7 @@ func TestRawIngestStoreConcurrentIdenticalRetryConverges(t *testing.T) {
 }
 
 func TestRawIngestStoreBatchesManifestReferences(t *testing.T) {
+	t.Parallel()
 	pg, store := newRawIngestTestStore(t)
 	identity := rawIngestIdentity(t, "tenant-a")
 	const objectCount = rawIngestBatchRows + 1
@@ -506,6 +516,7 @@ func TestRawIngestStoreBatchesManifestReferences(t *testing.T) {
 }
 
 func TestRawIngestStoreJobFailureRollsBackManifestAndHead(t *testing.T) {
+	t.Parallel()
 	pg, store := newRawIngestTestStore(t)
 	identity := rawIngestIdentity(t, "tenant-a")
 	object := rawIngestObject(t, "a", 7)
@@ -532,6 +543,7 @@ func TestRawIngestStoreJobFailureRollsBackManifestAndHead(t *testing.T) {
 }
 
 func TestRawIngestStoreConcurrentHeadAdvance(t *testing.T) {
+	t.Parallel()
 	pg, store := newRawIngestTestStore(t)
 	identity := rawIngestIdentity(t, "tenant-a")
 	object := rawIngestObject(t, "a", 7)
@@ -588,13 +600,17 @@ type rawIngestOutcome struct {
 
 func newRawIngestTestStore(t *testing.T) (*sql.DB, *RawIngestStore) {
 	t.Helper()
-	pgURL := testPGURL(t)
-	cleanSchemaTestPG(t, pgURL)
-	t.Cleanup(func() { cleanSchemaTestPG(t, pgURL) })
+	pgURL := testPGSchemaURL(t, schemaTestSchema)
+	fresh := takeFreshSchemaCopy(t, pgURL, schemaTestSchema)
+	if !fresh {
+		cleanSchemaTestPG(t, pgURL)
+	}
 	pg, err := Open(t.Context(), pgURL, schemaTestSchema, true)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, pg.Close()) })
-	require.NoError(t, EnsureSchema(t.Context(), pg, schemaTestSchema))
+	if !fresh {
+		require.NoError(t, EnsureSchema(t.Context(), pg, schemaTestSchema))
+	}
 	store, err := NewRawIngestStore(pg)
 	require.NoError(t, err)
 	return pg, store
@@ -679,10 +695,15 @@ func rawIngestTableCount(t *testing.T, pg *sql.DB, table string) int {
 }
 
 func TestRawIngestStoreAcceptsMaximumLengthIncompressibleKeys(t *testing.T) {
+	t.Parallel()
 	pg, store := newRawIngestTestStore(t)
 	limits := rawsync.DefaultManifestLimits()
 	sourceKey := rawIngestIncompressibleText(t, 1, 4096, sourceKeyAlphabet)
-	entryPath := rawIngestIncompressibleText(t, 2, limits.MaxPathBytes, entryPathAlphabet)
+	entryPath := []byte(rawIngestIncompressibleText(t, 2, limits.MaxPathBytes, entryPathAlphabet))
+	// Keep the full path at the byte limit with portable component lengths.
+	for i := 240; i < len(entryPath); i += 241 {
+		entryPath[i] = '/'
+	}
 	object := rawIngestObject(t, "a", 7)
 	commit := func(identity rawsync.AuthIdentity, captureID, parent string) rawsync.CommitResult {
 		t.Helper()
@@ -697,7 +718,7 @@ func TestRawIngestStoreAcceptsMaximumLengthIncompressibleKeys(t *testing.T) {
 			CapturedAt:            rawIngestCapturedAt(),
 			Kind:                  rawsync.ManifestSnapshot,
 			Entries: []rawsync.Entry{{
-				Path:    entryPath,
+				Path:    string(entryPath),
 				Type:    "file",
 				Length:  object.Length,
 				Objects: []rawsync.ObjectRef{object},
@@ -728,14 +749,14 @@ func TestRawIngestStoreAcceptsMaximumLengthIncompressibleKeys(t *testing.T) {
 		WHERE m.manifest_id = $1`, first.ManifestID,
 	).Scan(&storedSourceKey, &storedPath))
 	assert.Equal(t, sourceKey, storedSourceKey)
-	assert.Equal(t, entryPath, storedPath)
+	assert.Equal(t, string(entryPath), storedPath)
 }
 
 const (
 	sourceKeyAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" +
 		"!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ "
 	entryPathAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" +
-		"!\"#$%&'()*+,-;<=>?@[]^_`{|}~"
+		"!#$%&'()+,-;=@[]^_`{}~"
 )
 
 // rawIngestIncompressibleText returns deterministic pseudo-random text that

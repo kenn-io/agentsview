@@ -31,6 +31,11 @@ function call(tool_name: string, params: Record<string, unknown>): ToolCall {
 }
 
 describe("collectSearchBlocks", () => {
+  it("indexes a typed prompt as typed", () => {
+    const content = "Why does __init__.py fail?";
+    expect(collectSearchBlocks(message(content, { role: "user" }))[0]?.text).toBe(content);
+  });
+
   it("indexes the displayed image placeholder without indexing its serialized metadata", () => {
     const content =
       '[{"type":"input_text","text":"Before"},{"byte_size":3,"media_type":"image/png","sha256":"","text":"[Image: image/png, 3 bytes]","type":"agentsview_image","version":1},{"type":"text","text":"After"}]';
@@ -57,10 +62,7 @@ describe("collectSearchBlocks", () => {
     );
     expect(
       blocks.filter((block) => block.kind !== "tool-input").map((block) => block.text),
-    ).toEqual([
-      "Before\n\n[Image: image/png, 3 bytes]\n\nAfter",
-      "Before\n\n[Image: image/png, 3 bytes]\n\nAfter",
-    ]);
+    ).toEqual(["Before\n\n[Image: image/png, 3 bytes]\n\nAfter"]);
   });
 
   it("updates Markdown text and offsets when XML display changes for the same message", () => {
@@ -86,6 +88,57 @@ describe("collectSearchBlocks", () => {
     expect(block?.text).toContain("visible");
     expect(block?.text).not.toContain("hidden-target");
     expect(block?.text).not.toContain("**");
+  });
+
+  it("leaves folded harness envelopes out of find", () => {
+    const blocks = collectSearchBlocks(
+      message(
+        "<t3_code_instructions>\nfoldedneedle\n</t3_code_instructions>\n\n<user_request>\nvisibleneedle\n</user_request>",
+        { role: "user" },
+      ),
+    );
+    const text = blocks.map((block) => block.text).join(" ");
+    expect(text).toContain("visibleneedle");
+    expect(text).not.toContain("foldedneedle");
+    // The request keeps the segment index the transcript renders it at, after the fold.
+    expect(blocks.map((block) => block.key)).toEqual(["7:text:1"]);
+  });
+
+  it("keeps an unwrapped instructions example the person typed findable", () => {
+    const blocks = collectSearchBlocks(
+      message(
+        "<t3_code_instructions>typedneedle</t3_code_instructions>\nPlease explain this element.",
+        {
+          role: "user",
+        },
+      ),
+    );
+    expect(blocks.map((block) => block.text).join(" ")).toContain("typedneedle");
+  });
+
+  it("leaves the trailing pair after a request out of find", () => {
+    const text =
+      "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\nrequestneedle\n</user_request>\n\n<runtime_info>\ntailneedle\n</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
+    const found = collectSearchBlocks(message(text, { role: "user" }))
+      .map((block) => block.text)
+      .join(" ");
+    expect(found).toContain("requestneedle");
+    expect(found).not.toContain("tailneedle");
+  });
+
+  it("keeps the same envelope searchable in an assistant answer", () => {
+    const pair =
+      "<runtime_info>\nanswerneedle\n</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>Hi";
+    expect(
+      collectSearchBlocks(message(pair, { role: "user" }))
+        .map((block) => block.text)
+        .join(" "),
+    ).not.toContain("answerneedle");
+    expect(
+      collectSearchBlocks(message(pair))
+        .map((block) => block.text)
+        .join(" "),
+    ).toContain("answerneedle");
   });
 
   it("keeps code and thinking raw and renders skill Markdown", () => {
@@ -152,6 +205,19 @@ describe("collectSearchBlocks", () => {
       ["7:tool-input:0", script],
       ["7:tool-input:1", patch],
     ]);
+  });
+
+  it("indexes every line of a long structured input and no preview notice", () => {
+    const command =
+      Array.from({ length: 249 }, (_, line) => `# comment ${line}`).join("\n") +
+      "\n# rosewoodverdict";
+    const blocks = collectSearchBlocks(
+      message("", {
+        has_tool_use: true,
+        tool_calls: [{ ...call("Bash", { command }), category: "Bash" }],
+      }),
+    );
+    expect(blocks.map((block) => block.text)).toEqual([command]);
   });
 
   it("gives parallel calls and each history event distinct keys", () => {
@@ -224,6 +290,28 @@ describe("collectSearchBlocks", () => {
   ])("excludes system and boundary messages: %j", (overrides) => {
     expect(collectSearchBlocks(message("needle", overrides))).toEqual([]);
   });
+
+  it.each([
+    {
+      content: "[Message] sender=agent priority=MESSAGE_PRIORITY_HIGH content=needle",
+      subtype: undefined,
+    },
+    { content: "<cross-session-message>needle</cross-session-message>", subtype: "peer_message" },
+    {
+      content:
+        "<t3_code_instructions>\nBe brief.\n</t3_code_instructions>\n\n<user_request>\nSubagent completed: /root/review\n</user_request>",
+      subtype: "task_report",
+      expected: "Subagent completed: /root/review",
+    },
+  ])(
+    "indexes delegation text with source metadata %j",
+    ({ content, subtype, expected = content }) => {
+      const blocks = collectSearchBlocks(
+        message(content, { role: "user", is_system: true, source_subtype: subtype }),
+      );
+      expect(blocks.map((block) => block.text)).toEqual([expected]);
+    },
+  );
 
   it("caches by message identity and refreshes replaced tool output", () => {
     const original = message("", {

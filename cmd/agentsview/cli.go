@@ -12,92 +12,47 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/agentsview/internal/activity"
+	"github.com/spf13/pflag"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/agenttools"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/exportcmd"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
+	"go.kenn.io/agentsview/internal/cli/recallcmd"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/timeutil"
 	"golang.org/x/term"
 )
 
-const (
-	groupCore  = "core"
-	groupData  = "data"
-	groupUsage = "usage"
-	groupMeta  = "meta"
-)
+func init() { cli.NewRoot = newRootCommand }
 
-type cliExitError struct {
-	code   int
-	err    error
-	silent bool
+func executeCLI() error {
+	return executeCLIWithLegacyFlagCompat(os.Args[1:], os.Stdout, os.Stderr)
 }
 
-func (e *cliExitError) Error() string {
-	return e.err.Error()
-}
-
-func (e *cliExitError) Unwrap() error {
-	return e.err
-}
-
-func withExitCode(err error, code int) error {
-	if err == nil {
-		return nil
-	}
-	return &cliExitError{code: code, err: err}
-}
-
-func withSilentExitCode(err error, code int) error {
-	if err == nil {
-		return nil
-	}
-	return &cliExitError{code: code, err: err, silent: true}
-}
-
-func exitCodeFromError(err error) int {
-	if exitErr, ok := errors.AsType[*cliExitError](err); ok {
-		return exitErr.code
-	}
-	if diagnostic, ok := errors.AsType[*cliDiagnosticError](err); ok && diagnostic.code != 0 {
-		return diagnostic.code
-	}
-	return 1
-}
-
-func isSilentExitError(err error) bool {
-	exitErr, hasExitErr := errors.AsType[*cliExitError](err)
-	if !hasExitErr || exitErr == nil {
-		return false
-	}
-	return exitErr.silent
+func executeCLIWithLegacyFlagCompat(args []string, stdout, stderr io.Writer) error {
+	return cli.Execute(newRootCommand(), args, stdout, stderr)
 }
 
 func newRootCommand() *cobra.Command {
 	var showVersion bool
 
-	root := &cobra.Command{
-		Use:           "agentsview",
-		Short:         "Local web viewer for AI agent sessions",
-		SilenceUsage:  true,
-		SilenceErrors: true,
-		Args:          cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			if showVersion {
-				printVersion(cmd.OutOrStdout())
-				return
-			}
-			_ = cmd.Help()
-		},
+	root := cli.NewRootCommand()
+	root.Run = func(cmd *cobra.Command, args []string) {
+		if showVersion {
+			printVersion(cmd.OutOrStdout())
+			return
+		}
+		_ = cmd.Help()
 	}
-	root.AddGroup(
-		&cobra.Group{ID: groupCore, Title: "Core Commands:"},
-		&cobra.Group{ID: groupData, Title: "Data Commands:"},
-		&cobra.Group{ID: groupUsage, Title: "Usage Commands:"},
-		&cobra.Group{ID: groupMeta, Title: "Other Commands:"},
-	)
-	root.SetCompletionCommandGroupID(groupMeta)
-	root.SetHelpCommandGroupID(groupMeta)
 
 	root.Flags().BoolVarP(
 		&showVersion,
@@ -108,47 +63,49 @@ func newRootCommand() *cobra.Command {
 	)
 
 	root.AddCommand(newServeCommand())
-	root.AddCommand(newDaemonCommand())
+	root.AddCommand(daemonctl.NewDaemonCommand())
 	root.AddCommand(newSyncCommand())
-	root.AddCommand(newWhyCommand())
+	root.AddCommand(query.NewWhyCommand())
 	root.AddCommand(newSyncWorkerCommand())
 	root.AddCommand(newPruneCommand())
 	root.AddCommand(newDBCommand())
 	root.AddCommand(newUpdateCommand())
-	root.AddCommand(newTokenUseCommand())
+	root.AddCommand(query.NewTokenUseCommand())
 	root.AddCommand(newImportCommand())
 	root.AddCommand(newChromeCommand())
 	root.AddCommand(newChromeHostCommand())
-	root.AddCommand(newExportCommand())
-	root.AddCommand(newProjectsCommand())
-	root.AddCommand(newHealthCommand())
-	root.AddCommand(newUsageCommand())
-	root.AddCommand(newActivityCommand())
+	root.AddCommand(exportcmd.NewExportCommand())
+	root.AddCommand(query.NewPushSessionCommand())
+	root.AddCommand(query.NewProjectsCommand())
+	root.AddCommand(query.NewHealthCommand())
+	root.AddCommand(query.NewUsageCommand())
+	root.AddCommand(query.NewActivityCommand())
 	root.AddCommand(newPGCommand())
-	root.AddCommand(newRawSyncCommand())
+	root.AddCommand(rawsynccmd.NewRawSyncCommand())
 	root.AddCommand(newArchiveCommand())
-	root.AddCommand(newDuckDBCommand())
 	root.AddCommand(newClickHouseCommand())
-	root.AddCommand(newEmbeddingsCommand())
-	root.AddCommand(newSessionCommand())
+	root.AddCommand(vectors.NewEmbeddingsCommand())
+	root.AddCommand(query.NewSessionCommand())
 	root.AddCommand(newCaptureCommand())
-	root.AddCommand(newMCPCommand())
-	root.AddCommand(newRecallCommand())
+	root.AddCommand(agenttools.NewMCPCommand())
+	root.AddCommand(recallcmd.NewRecallCommand())
 	root.AddCommand(newInsightCommand())
 	root.AddCommand(newKataCommand())
 	root.AddCommand(newFrictionCommand())
 	root.AddCommand(newDiagnosticsCommand())
-	root.AddCommand(newStatsCommand())
+	root.AddCommand(query.NewStatsCommand())
 	root.AddCommand(newParseDiffCommand())
 	root.AddCommand(newClassifierCommand())
-	root.AddCommand(newSecretsCommand())
-	root.AddCommand(newSkillsCommand())
-	root.AddCommand(newMemoryCommand())
+	root.AddCommand(query.NewSecretsCommand())
+	root.AddCommand(agenttools.NewSkillsCommand())
+	root.AddCommand(agenttools.NewAgentCommand())
+	root.AddCommand(agenttools.NewMemoryCommand())
 	root.AddCommand(newSigningCommand())
-	root.AddCommand(newDoctorCommand())
+	root.AddCommand(agenttools.NewDoctorCommand())
 	root.AddCommand(newVersionCommand())
 	root.AddCommand(newAgentsCommand())
 	root.AddCommand(newOpenAPICommand())
+	root.AddCommand(newRemoteCommand())
 	root.AddCommand(newRemoteSyncCommand())
 	root.AddCommand(newGitHookCommand())
 	groupCommands(root)
@@ -167,10 +124,10 @@ func newRootCommand() *cobra.Command {
 }
 
 func newServeCommand() *cobra.Command {
-	return newServeCommandWithDaemonDeps(defaultDaemonCommandDeps())
+	return newServeCommandWithDaemonDeps(daemonctl.DefaultDaemonCommandDeps())
 }
 
-func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
+func newServeCommandWithDaemonDeps(deps daemonctl.DaemonCommandDeps) *cobra.Command {
 	var background bool
 	var checkDataVersion bool
 	var replace bool
@@ -181,15 +138,18 @@ func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Start the web UI and sync server",
-		Long: "Start the web UI, API, and session sync in one server process.\n\n" +
+		Long: "Start the web UI, API, and session sync in one server process.\n" +
+			"Open the URL it prints to use the web UI.\n\n" +
 			"Runs in the foreground unless --background is set. `agentsview daemon\n" +
 			"start` starts this same server in the background using saved configuration.\n" +
-			"If a compatible server is already running, serve reports its URL and exits\n" +
-			"with status 1 so a service manager retries; --background exits with status 0.\n" +
+			"Foreground serve replaces a same-version temporary background server.\n" +
+			"If a compatible server from `daemon start` or another\n" +
+			"foreground serve is running, serve reports its URL and exits with\n" +
+			"status 1 so a service manager retries; --background exits with status 0.\n" +
 			"Stopping the server also stops its background sync and file watchers.",
-		Example: "  agentsview serve --no-browser\n" +
+		Example: "  agentsview serve\n" +
 			"  agentsview serve --background",
-		GroupID:      groupCore,
+		GroupID:      cli.GroupCore,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -204,22 +164,21 @@ func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
 				// Acquire the launch lock before loading config; config
 				// loading writes config.toml and must be single-writer
 				// across concurrent launches.
-				runServeBackgroundCommand(
-					cmd, serveReplacementOptions{Replace: replace},
+				daemonctl.RunServeBackgroundCommand(
+					cmd, daemonctl.ServeReplacementOptions{Replace: replace},
 				)
 				return nil
 			}
-			runServe(cmd.Context(), mustLoadConfig(cmd), serveOptions{
+			return runServeLoop(cmd.Context(), cli.MustLoadConfig(cmd), serveOptions{
 				ReplaceDaemon:   replace,
-				NoSyncExplicit:  cmd.Flags().Changed("no-sync"),
 				SkipInitialSync: skipInitialSync,
 				BasePath:        basePath,
 				Pprof:           pprofEnabled,
+				RestartArgs:     serveRestartArgs(cmd.Flags()),
 				ReloadConfig: func() (config.Config, error) {
 					return config.LoadPFlags(cmd.Flags())
 				},
-			}, restartPort)
-			return nil
+			}, restartPort, runServe)
 		},
 	}
 	cmd.Flags().BoolVar(
@@ -254,7 +213,7 @@ func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
 		"Start serving before the initial sync",
 	)
 	_ = cmd.Flags().MarkHidden("skip-initial-sync")
-	addPprofFlag(cmd, &pprofEnabled)
+	cli.AddPprofFlag(cmd, &pprofEnabled)
 	cmd.Flags().IntVar(
 		&restartPort,
 		"restart-port",
@@ -269,19 +228,42 @@ func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
 	return cmd
 }
 
-func applyServeRestartPort(cfg config.Config, port int) (config.Config, int) {
-	requestedPort := cfg.Port
-	if port > 0 {
-		cfg.Port = port
-		cfg.PortExplicit = false
+func serveRestartArgs(flags *pflag.FlagSet) []string {
+	var args []string
+	flags.Visit(func(flag *pflag.Flag) {
+		switch flag.Name {
+		case "background", "replace", "check-data-version", "port", "restart-port":
+			return
+		}
+		args = append(args, "--"+flag.Name+"="+flag.Value.String())
+	})
+	return args
+}
+
+func serveReplacementArgs(args []string, current config.Config) []string {
+	return slices.DeleteFunc(slices.Clone(args), func(arg string) bool {
+		return current.AuthSettingsSaved && strings.HasPrefix(arg, "--require-auth=")
+	})
+}
+
+// loadServeReplacement resolves the flags and configuration that a restarting
+// server hands to its replacement.
+func loadServeReplacement(args []string, current config.Config) (*pflag.FlagSet, config.Config, error) {
+	flags := newServeCommand().Flags()
+	if err := flags.Parse(args); err != nil {
+		return nil, config.Config{}, fmt.Errorf("parsing replacement flags: %w", err)
 	}
-	return cfg, requestedPort
+	replacement, err := config.LoadSettingsRestartConfig(current, flags)
+	if err != nil {
+		return nil, config.Config{}, fmt.Errorf("loading replacement config: %w", err)
+	}
+	return flags, replacement, nil
 }
 
 func runServeDataVersionCheck(ctx context.Context, cfg config.Config) error {
 	err := db.CheckDataVersion(ctx, cfg.DBPath)
 	if db.IsDataVersionTooNew(err) {
-		return withExitCode(err, dataVersionTooNewExitCode)
+		return cli.WithExitCode(err, cli.DataVersionTooNewExitCode)
 	}
 	return err
 }
@@ -296,7 +278,7 @@ func newServeStatusCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
-			runServeStatus(cmd.Context(), mustLoadConfig(cmd))
+			daemonctl.RunServeStatus(cmd.Context(), cli.MustLoadConfig(cmd))
 		},
 	}
 }
@@ -307,30 +289,31 @@ func newServeStopCommand() *cobra.Command {
 		Short: "Stop the server, including sync and file watchers",
 		Long: "Stop the server and its background work, including a server started\n" +
 			"by `agentsview daemon start` or automatically by a CLI command.\n\n" +
-			"This also stops read-only PostgreSQL and DuckDB servers for the data\n" +
-			"directory. Use `agentsview daemon stop` to stop only the writable server.",
+			"This also stops read-only PostgreSQL and ClickHouse servers for the data\n" +
+			"directory.\n" +
+			"Use `agentsview daemon stop` to stop only the writable server.",
 		Example:      "  agentsview serve stop",
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
-			runServeStop(mustLoadConfig(cmd))
+			daemonctl.RunServeStop(cmd.Context(), cli.MustLoadConfig(cmd))
 		},
 	}
 }
 
-func newServeRestartCommand(deps daemonCommandDeps) *cobra.Command {
+func newServeRestartCommand(deps daemonctl.DaemonCommandDeps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "restart",
 		Short: "Restart the writable SQLite background daemon",
 		Long: "Restart only the writable SQLite background daemon using settings " +
 			"from config.toml.\n\n" +
 			"Unlike `agentsview serve stop`, this command intentionally leaves " +
-			"read-only PostgreSQL and DuckDB servers running.",
+			"read-only PostgreSQL and ClickHouse servers running.",
 		Example:      "  agentsview serve restart",
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runDaemonRestart(cmd.Context(), cmd.OutOrStdout(), deps)
+			return daemonctl.RunDaemonRestart(cmd.Context(), cmd.OutOrStdout(), deps)
 		},
 	}
 }
@@ -344,14 +327,14 @@ func newOpenAPICommand() *cobra.Command {
 			"JSON is the default.",
 		Example: "  agentsview openapi > openapi.json\n" +
 			"  agentsview openapi --yaml > openapi.yaml",
-		GroupID:      groupMeta,
+		GroupID:      cli.GroupMeta,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spec := server.OpenAPISpec(server.VersionInfo{
-				Version:   version,
-				Commit:    commit,
-				BuildDate: buildDate,
+				Version:   buildinfo.Version,
+				Commit:    buildinfo.Commit,
+				BuildDate: buildinfo.BuildDate,
 			}, pushBackendOptions()...)
 			var data []byte
 			var err error
@@ -378,14 +361,17 @@ func newSyncCommand() *cobra.Command {
 	return newSyncCommandWithRunner(runSync)
 }
 
-func newSyncCommandWithRunner(run func(context.Context, SyncConfig)) *cobra.Command {
-	var cfg SyncConfig
+func newSyncCommandWithRunner(run func(context.Context, syncutil.Config)) *cobra.Command {
+	var cfg syncutil.Config
 	cmd := &cobra.Command{
 		Use:   "sync",
 		Short: "Refresh session data and exit",
 		Long: "Sync session data through the shared server, starting it in the\n" +
 			"background if needed. The server includes the web UI and continues\n" +
 			"running after this command exits. Stop it with `agentsview daemon stop`.\n\n" +
+			"A daemon that is already running applies only the changes its file\n" +
+			"watchers collected, without rescanning every session source, unless\n" +
+			"an enabled source is on S3. Pass --rescan to rescan them all.\n\n" +
 			"Incremental local-only sync waits if the default daemon is busy, with\n" +
 			"status and Ctrl+C cancellation. For a one-shot offline run,\n" +
 			"stop the daemon first, then use `AGENTSVIEW_NO_DAEMON=1 agentsview source sync`.\n\n" +
@@ -398,10 +384,13 @@ func newSyncCommandWithRunner(run func(context.Context, SyncConfig)) *cobra.Comm
 			"An HTTP entry (the default) requires a url and its daemon's auth token.\n" +
 			"An entry with transport = \"ssh\" runs over your ssh client and needs\n" +
 			"no daemon on the remote; its optional destination defaults to host.",
-		GroupID:      groupCore,
+		GroupID:      cli.GroupCore,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			if err := cli.RejectBlankFilters(cmd, "host"); err != nil {
+				return err
+			}
 			if err := validateArtifactSyncConfig(cfg); err != nil {
 				return err
 			}
@@ -414,6 +403,11 @@ func newSyncCommandWithRunner(run func(context.Context, SyncConfig)) *cobra.Comm
 	cmd.Flags().BoolVar(
 		&cfg.Full, "full", false,
 		"Force a full resync regardless of data version",
+	)
+	cmd.Flags().BoolVar(
+		&cfg.Rescan, "rescan", false,
+		"Rescan every session source instead of syncing only the changes "+
+			"a running daemon's file watchers collected (automatic with S3 sources)",
 	)
 	cmd.Flags().StringVar(
 		&cfg.Host, "host", "",
@@ -451,17 +445,36 @@ func newPruneCommand() *cobra.Command {
 
 func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Command {
 	var agent, project, before, firstMessage string
+	var ids []string
 	var maxMessages int
 	var dryRun, yes bool
 	cmd := &cobra.Command{
-		Use:          "prune",
-		Short:        "Delete sessions matching filters",
-		GroupID:      groupCore,
+		Use:   "prune",
+		Short: "Delete sessions matching filters",
+		Long: "Prune sessions from the local archive using the selected filters.\n" +
+			"Unless you name sessions with --id, prune keeps starred sessions, sessions with\n" +
+			"pinned messages, and the parent sessions and subagents of any session it keeps.\n" +
+			"Pruning also deletes the agents' original transcript files from disk. It keeps\n" +
+			"files still used by sessions you aren't pruning, and databases where an app\n" +
+			"stores many sessions. Use --dry-run to see how many files it would delete.",
+		GroupID:      cli.GroupCore,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("agent") && agent == "" {
 				return errors.New("--agent must not be empty")
+			}
+			if cmd.Flags().Changed("before") && !timeutil.IsValidDate(before) {
+				return cli.ValidationError(
+					fmt.Errorf("invalid --before %q", before),
+					"use a valid calendar date as YYYY-MM-DD",
+				)
+			}
+			if cmd.Flags().Changed("project") && project == "" {
+				return errors.New("--project must not be empty")
+			}
+			if cmd.Flags().Changed("first-message") && firstMessage == "" {
+				return errors.New("--first-message must not be empty")
 			}
 			var mm *int
 			if maxMessages != -1 {
@@ -469,6 +482,7 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 			}
 			run(cmd.Context(), PruneConfig{
 				Filter: db.PruneFilter{
+					IDs:          ids,
 					Agent:        agent,
 					Project:      project,
 					MaxMessages:  mm,
@@ -482,6 +496,7 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 		},
 	}
 	cmd.Flags().StringVar(&agent, "agent", "", "Exact agent name; includes matching trash")
+	cmd.Flags().StringArrayVar(&ids, "id", nil, "Exact session ID, including trash (repeatable)")
 	cmd.Flags().StringVar(&project, "project", "", "Sessions whose project contains this substring")
 	cmd.Flags().IntVar(&maxMessages, "max-messages", -1, "Sessions with at most N user messages")
 	cmd.Flags().StringVar(&before, "before", "", "Sessions that ended before this date (YYYY-MM-DD)")
@@ -492,7 +507,7 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 }
 
 func newUpdateCommand() *cobra.Command {
-	var cfg UpdateConfig
+	var cfg daemonctl.UpdateConfig
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Check for and install updates",
@@ -500,14 +515,14 @@ func newUpdateCommand() *cobra.Command {
 			"Package-managed installations must be upgraded through their package manager.",
 		Example: "  agentsview update --check\n" +
 			"  agentsview update",
-		GroupID:      groupMeta,
+		GroupID:      cli.GroupMeta,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if packageManaged(distribution) && !cfg.Check {
-				return managedUpdateError(distribution)
+			if daemonctl.PackageManaged(buildinfo.Distribution) && !cfg.Check {
+				return daemonctl.ManagedUpdateError(buildinfo.Distribution)
 			}
-			runUpdate(cmd.Context(), cfg, cmd.OutOrStdout())
+			daemonctl.RunUpdate(cmd.Context(), cfg, cmd.OutOrStdout())
 			return nil
 		},
 	}
@@ -517,240 +532,50 @@ func newUpdateCommand() *cobra.Command {
 	return cmd
 }
 
-func newTokenUseCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:          "token-use <session-id>",
-		Short:        "Show token usage for a session (JSON)",
-		GroupID:      groupData,
-		SilenceUsage: true,
-		Args:         cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runTokenUse(cmd, args)
-		},
-	}
-}
-
 func newImportCommand() *cobra.Command {
 	var importType string
 	var replace []string
 	var syncBrowser bool
 	cmd := &cobra.Command{
-		Use:   "import --type <type> <path> | import --type claude-ai --sync",
+		Use:   "import --type <type> <path> | import --type <platform> --sync",
 		Short: "Import conversations",
 		Long: "Import an exported conversation file into the local archive using an explicit --type. " +
-			"Claude.ai can instead use --type claude-ai --sync with the configured Chrome integration.",
-		GroupID:      groupData,
+			"Supported platforms (" + browserSyncNames() + ") can instead use --type <platform> --sync with the configured Chrome integration.",
+		GroupID:      cli.GroupData,
 		SilenceUsage: true,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if syncBrowser {
-				if importType != "claude-ai" || len(replace) > 0 {
-					return errors.New("--sync requires --type claude-ai and cannot use --replace")
+				if _, ok := importer.LookupBrowserPlatform(importType); !ok || len(replace) > 0 {
+					return fmt.Errorf("--sync requires --type %s and cannot use --replace", browserSyncNames())
 				}
 				return cobra.NoArgs(cmd, args)
+			}
+			// Grok web chats have no file importer, so name the one way in
+			// instead of reporting an unknown type.
+			if importType == "grok-web" {
+				return errors.New("grok-web imports only through Chrome: use --type grok-web --sync")
 			}
 			return cobra.ExactArgs(1)(cmd, args)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if syncBrowser {
-				return syncClaudeAIChrome(cmd.Context())
+				platform, _ := importer.LookupBrowserPlatform(importType)
+				return syncChrome(cmd.Context(), platform)
 			}
 			return importSessions(cmd.Context(), ImportConfig{Type: importType, Path: args[0], Replace: replace})
 		},
 	}
-	cmd.Flags().BoolVar(&syncBrowser, "sync", false, "Sync Claude.ai through Chrome")
-	cmd.Flags().StringVar(&importType, "type", "", "Import type: claude-ai, chatgpt, gemini-apps")
+	cmd.Flags().BoolVar(&syncBrowser, "sync", false, "Sync conversations through Chrome ("+browserSyncNames()+")")
+	cmd.Flags().StringVar(&importType, "type", "", "Import type: claude-ai, chatgpt, gemini-apps; with --sync, also grok-web")
 	cmd.Flags().StringArrayVar(&replace, "replace", nil, "Session ID whose archived messages this import may replace when the default import refuses them; repeatable (claude-ai, chatgpt)")
 	_ = cmd.MarkFlagRequired("type")
-	return cmd
-}
-
-func newProjectsCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "projects",
-		Short: "List projects with session counts",
-		Long: "List archived projects and their session counts. " +
-			"Use a returned project name with session list --project or analytics filters to narrow later queries.",
-		GroupID:      groupCore,
-		SilenceUsage: true,
-		Args:         cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			runProjects(cmd.Context(), outputFormat(cmd) == "json")
-		},
-	}
-	registerFormatFlags(cmd.Flags())
-	return cmd
-}
-
-func newHealthCommand() *cobra.Command {
-	var cfg HealthConfig
-	cmd := &cobra.Command{
-		Use:   "health [session-id]",
-		Short: "Show session health and signals",
-		Long: "Without arguments, lists the most recent " +
-			"sessions with grade and outcome columns. " +
-			"With a session ID, prints detailed signal " +
-			"counts for that session.\n\n" +
-			"The list includes one-shot and automated sessions. " +
-			"Use a full ID from session list when a displayed short ID is ambiguous.",
-		GroupID:      groupCore,
-		SilenceUsage: true,
-		Args:         cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg.JSON = outputFormat(cmd) == "json"
-			return runHealth(cmd, args, cfg)
-		},
-	}
-	registerFormatFlags(cmd.Flags())
-	cmd.Flags().IntVar(&cfg.Limit, "limit",
-		defaultHealthLimit,
-		"Number of sessions to list (max 500)")
-	return cmd
-}
-
-func newUsageCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:          "usage",
-		Short:        "Token cost tracking and reporting",
-		GroupID:      groupUsage,
-		SilenceUsage: true,
-		Args:         cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
-	}
-	cmd.AddCommand(newUsageDailyCommand())
-	cmd.AddCommand(newUsageStatuslineCommand())
-	cmd.AddCommand(newUsageCursorCommand())
-	cmd.AddCommand(newUsageGrokCommand())
-	return cmd
-}
-
-func newUsageDailyCommand() *cobra.Command {
-	var cfg UsageDailyConfig
-	cmd := &cobra.Command{
-		Use:   "daily",
-		Short: "Daily cost summary",
-		Long: "Summarize daily token usage and cost, optionally broken down by model. " +
-			"--since and --until accept Nd, Nh, YYYY-MM-DD, or RFC3339; a relative --since is measured back from --until when supplied. " +
-			"--offline reads the local archive with fallback pricing. " +
-			"Plan-only sessions and partly captured sessions may be reported separately from priced token totals.",
-		Example: "  agentsview report usage daily --since 28d --breakdown --json\n" +
-			"  agentsview report usage daily --since 2026-10-01 --until 2026-10-07 --timezone UTC --offline --json",
-		SilenceUsage: true,
-		Args:         cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg.JSON = outputFormat(cmd) == "json"
-			cfg.OutputWriter = cmd.OutOrStdout()
-			cfg.ErrorWriter = cmd.ErrOrStderr()
-			return runUsageDaily(cmd.Context(), cfg)
-		},
-	}
-	registerFormatFlags(cmd.Flags())
-	cmd.Flags().StringVar(&cfg.Since, "since", "", "Start of window (duration like 28d, or YYYY-MM-DD)")
-	cmd.Flags().StringVar(&cfg.Until, "until", "", "End of window (duration like 28d, or YYYY-MM-DD)")
-	cmd.Flags().BoolVar(&cfg.All, "all", false, "Include all history (overrides default 30-day window)")
-	cmd.Flags().StringVar(&cfg.Agent, "agent", "", "Filter by agent name")
-	cmd.Flags().BoolVar(&cfg.Breakdown, "breakdown", false, "Show per-model breakdown rows")
-	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Use fallback pricing only")
-	cmd.Flags().BoolVar(&cfg.NoSync, "no-sync", false, "Skip on-demand sync before querying")
-	cmd.Flags().StringVar(&cfg.Timezone, "timezone", "", "IANA timezone for date bucketing")
-	return cmd
-}
-
-func newUsageStatuslineCommand() *cobra.Command {
-	var cfg UsageStatuslineConfig
-	cmd := &cobra.Command{
-		Use:   "statusline",
-		Short: "One-line cost summary for today",
-		Long: "Print today's cost in one short line, or a JSON document with the date and exact microdollar amount. " +
-			"Today follows the local system timezone. " +
-			"--offline reads the local archive with fallback pricing.",
-		Example: "  agentsview report usage statusline\n" +
-			"  agentsview report usage statusline --agent codex --json",
-		SilenceUsage: true,
-		Args:         cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg.JSON = outputFormat(cmd) == "json"
-			cfg.OutputWriter = cmd.OutOrStdout()
-			cfg.ErrorWriter = cmd.ErrOrStderr()
-			return runUsageStatusline(cmd.Context(), cfg)
-		},
-	}
-	registerFormatFlags(cmd.Flags())
-	cmd.Flags().StringVar(&cfg.Agent, "agent", "", "Filter by agent name")
-	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Use fallback pricing only")
-	cmd.Flags().BoolVar(&cfg.NoSync, "no-sync", false, "Skip on-demand sync before querying")
-	return cmd
-}
-
-func newActivityCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:          "activity",
-		Short:        "Activity and concurrency reporting",
-		GroupID:      groupUsage,
-		SilenceUsage: true,
-		Args:         cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
-	}
-	cmd.AddCommand(newActivityReportCommand())
-	return cmd
-}
-
-func newActivityReportCommand() *cobra.Command {
-	var cfg ActivityReportConfig
-	cmd := &cobra.Command{
-		Use:   "report",
-		Short: "Activity report over a date range",
-		Long: "Report activity totals, peak concurrency, breakdowns, and a page of sessions. " +
-			"Use --preset day, week, or month with an optional --date YYYY-MM-DD; custom ranges require --preset custom and RFC3339 --from/--to bounds. " +
-			"JSON includes the detailed bucket timeline and session continuation values. " +
-			"For daemon paging, keep the returned report ID and cursor together so subsequent pages use the same report generation. " +
-			"--offline reads local archived data with fallback pricing.",
-		SilenceUsage: true,
-		Args:         cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg.JSON = outputFormat(cmd) == "json"
-			cfg.OutputWriter = cmd.OutOrStdout()
-			cfg.ErrorWriter = cmd.ErrOrStderr()
-			return runActivityReport(cmd.Context(), cfg)
-		},
-	}
-	cmd.Flags().StringVar(&cfg.Preset, "preset", "", "Range preset: day, week, month, custom")
-	cmd.Flags().StringVar(&cfg.Date, "date", "", "Anchor date for presets (YYYY-MM-DD)")
-	cmd.Flags().StringVar(&cfg.From, "from", "", "Start instant for custom range (RFC3339)")
-	cmd.Flags().StringVar(&cfg.To, "to", "", "End instant for custom range (RFC3339)")
-	cmd.Flags().StringVar(&cfg.Timezone, "timezone", "", "IANA timezone for range bucketing")
-	cmd.Flags().StringVar(&cfg.Bucket, "bucket", "", "Bucket size: 5m, 15m, 1h, 1d, 1w")
-	cmd.Flags().StringVar(&cfg.Project, "project", "", "Filter by project")
-	cmd.Flags().StringVar(&cfg.Agent, "agent", "", "Filter by agent name")
-	cmd.Flags().StringVar(&cfg.Machine, "machine", "", machineFilterHelp)
-	cmd.Flags().IntVar(&cfg.SessionsLimit, "sessions-limit", activity.DefaultSessionPageLimit,
-		"Session rows per page (maximum 500)")
-	cmd.Flags().StringVar(&cfg.SessionsReportID, "sessions-report-id", "",
-		"Report ID paired with --sessions-cursor in daemon mode")
-	cmd.Flags().StringVar(&cfg.SessionsCursor, "sessions-cursor", "",
-		"Continue from an Activity session page cursor")
-	cmd.Flags().StringVar(&cfg.SessionsSort, "sessions-sort", "",
-		"Session sort (default agent_minutes): "+
-			"agent_minutes, cost, first_active, project, agent, session, model")
-	cmd.Flags().StringVar(&cfg.SessionsDirection, "sessions-direction", "",
-		"Session sort direction (default desc): asc or desc")
-	cmd.Flags().StringVar(&cfg.SessionsBucketStart, "sessions-bucket-start", "",
-		"First zero-based bucket in the half-open session range")
-	cmd.Flags().StringVar(&cfg.SessionsBucketEnd, "sessions-bucket-end", "",
-		"Exclusive end of the zero-based session bucket range")
-	registerFormatFlags(cmd.Flags())
-	cmd.Flags().BoolVar(&cfg.NoSync, "no-sync", false, "Skip on-demand sync before querying")
-	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Use fallback pricing only")
 	return cmd
 }
 
 func newPGCommand() *cobra.Command {
 	cmd := newReplicaCommand(
 		pgReplica{}, newPGVectorsCommand(), newPGServiceCommand(),
-		newPGHostedProvisionCommand(), newPGRawReparseCommand(),
+		newPGHostedProvisionCommand(), newPGRawReparseCommand(), newPGRawParityCommand(), newPGToolSearchIndexCommand(),
 	)
 	cmd.Long = "Mirror archived SQLite data to PostgreSQL and serve the mirror through a read-only API. " +
 		"Configure a PostgreSQL target before pushing or inspecting status. " +
@@ -765,163 +590,28 @@ func newClickHouseCommand() *cobra.Command {
 	return cmd
 }
 
-func newDuckDBCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "duckdb",
-		Short: "DuckDB sync and serve commands",
-		Long: "Build a disposable DuckDB mirror from the persistent SQLite archive, inspect sync status, or serve read-only queries from that mirror. " +
-			"Quack exposes a DuckDB file over its separate remote protocol. " +
-			"Configure the intended path or connection before using these commands.",
-		GroupID:      groupData,
-		SilenceUsage: true,
-		Args:         cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
-	}
-	cmd.AddCommand(newDuckDBPushCommand())
-	cmd.AddCommand(newDuckDBStatusCommand())
-	cmd.AddCommand(newDuckDBServeCommand())
-	cmd.AddCommand(newDuckDBQuackCommand())
-	return cmd
-}
-
-func newDuckDBPushCommand() *cobra.Command {
-	var cfg DuckDBPushConfig
-	cmd := &cobra.Command{
-		Use:          "push",
-		Short:        "Push local data to DuckDB",
-		SilenceUsage: true,
-		Args:         cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			runDuckDBPush(cmd.Context(), cfg)
-		},
-	}
-	cmd.Flags().BoolVar(&cfg.Full, "full", false, "Force full local resync and DuckDB push")
-	cmd.Flags().StringVar(&cfg.ProjectsFlag, "projects", "", "Comma-separated list of projects to push (inclusive)")
-	cmd.Flags().StringVar(&cfg.ExcludeProjects, "exclude-projects", "", "Comma-separated list of projects to exclude from push")
-	cmd.Flags().BoolVar(&cfg.AllProjects, "all-projects", false, "Ignore configured project filters for this run")
-	cmd.Flags().BoolVar(&cfg.Watch, "watch", false, "Continue watching local files and pushing changes")
-	cmd.Flags().DurationVar(&cfg.Debounce, "debounce", defaultWatchDebounce, "Coalesce window after a change before pushing (--watch only)")
-	cmd.Flags().DurationVar(&cfg.Interval, "interval", defaultWatchInterval, "Periodic floor push interval (--watch only)")
-	return cmd
-}
-
-func newDuckDBStatusCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:          "status",
-		Short:        "Show DuckDB sync status",
-		SilenceUsage: true,
-		Args:         cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			runDuckDBStatus(cmd.Context())
-		},
-	}
-}
-
-// addPprofFlag registers the hidden --pprof flag shared by every command
-// that serves the web UI and API.
-func addPprofFlag(cmd *cobra.Command, enabled *bool) {
-	cmd.Flags().BoolVar(
-		enabled,
-		"pprof",
-		false,
-		"Serve net/http/pprof under /debug/pprof (developer use)",
-	)
-	_ = cmd.Flags().MarkHidden("pprof")
-}
-
-func newDuckDBServeCommand() *cobra.Command {
-	var pprofEnabled bool
-	cmd := &cobra.Command{
-		Use:          "serve",
-		Short:        "Serve from DuckDB (read-only)",
-		SilenceUsage: true,
-		Args:         cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			appCfg, basePath, err := loadDuckDBServeConfig(cmd)
-			if err != nil {
-				fatal("%v", err)
-			}
-			runDuckDBServe(cmd.Context(), appCfg, basePath, pprofEnabled)
-			return nil
-		},
-	}
-	cmd.Flags().String(
-		"base-path",
-		"",
-		"URL prefix for reverse-proxy subpath (e.g. /agentsview)",
-	)
-	addPprofFlag(cmd, &pprofEnabled)
-	config.RegisterServePFlags(cmd.Flags())
-	return cmd
-}
-
-func newDuckDBQuackCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "quack",
-		Short: "Quack remote protocol commands",
-		Long: "Expose a local DuckDB mirror through the Quack remote protocol. " +
-			"This listener is separate from the AgentsView HTTP API and requires its own configured authentication and bind settings.",
-		Example:      "  agentsview replica duckdb quack serve --help",
-		SilenceUsage: true,
-		Args:         cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
-	}
-	var serveCfg DuckDBQuackServeConfig
-	serveCmd := &cobra.Command{
-		Use:          "serve",
-		Short:        "Expose local DuckDB over Quack",
-		SilenceUsage: true,
-		Args:         cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			runDuckDBQuackServe(cmd.Context(), serveCfg)
-		},
-	}
-	serveCmd.Flags().StringVar(
-		&serveCfg.Bind, "bind", "quack:127.0.0.1:9494",
-		"Quack bind URI",
-	)
-	serveCmd.Flags().StringVar(
-		&serveCfg.Path, "path", "",
-		"DuckDB mirror path (defaults to [duckdb].path)",
-	)
-	serveCmd.Flags().StringVar(
-		&serveCfg.Token, "token", "",
-		"Quack authentication token (required unless configured)",
-	)
-	serveCmd.Flags().BoolVar(
-		&serveCfg.AllowInsecure, "allow-insecure", false,
-		"Allow non-loopback Quack binding",
-	)
-	cmd.AddCommand(serveCmd)
-	return cmd
-}
-
 func newVersionCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "version",
 		Short:        "Show version information",
-		GroupID:      groupMeta,
+		GroupID:      cli.GroupMeta,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), versionJSON{
 					SchemaVersion: 1,
 					Name:          "agentsview",
-					Version:       version,
-					Commit:        commit,
-					BuildDate:     buildDate,
+					Version:       buildinfo.Version,
+					Commit:        buildinfo.Commit,
+					BuildDate:     buildinfo.BuildDate,
 				})
 			}
 			printVersion(cmd.OutOrStdout())
 			return nil
 		},
 	}
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	return cmd
 }
 
@@ -937,15 +627,15 @@ func printVersion(w io.Writer) {
 	fmt.Fprintf(
 		w,
 		"agentsview %s (commit %s, built %s)\n",
-		version,
-		commit,
-		buildDate,
+		buildinfo.Version,
+		buildinfo.Commit,
+		buildinfo.BuildDate,
 	)
 }
 
 func writeRootHelp(w io.Writer, root *cobra.Command) {
 	fmt.Fprintln(w, `Agents: find the right command with: agentsview cli search "<what you want to do>"`)
-	fmt.Fprintf(w, "agentsview %s - local web viewer for AI agent sessions\n\n", version)
+	fmt.Fprintf(w, "agentsview %s - local web viewer for AI agent sessions\n\n", buildinfo.Version)
 	fmt.Fprintln(w, "Syncs session data from supported AI coding agents into SQLite,")
 	fmt.Fprintln(w, "serves analytics, and exposes a session browser via local web UI.")
 	fmt.Fprintln(w)
@@ -965,7 +655,9 @@ func writeRootHelp(w io.Writer, root *cobra.Command) {
 	fmt.Fprintln(w, "  CLINE_DIR               Cline sessions directory")
 	fmt.Fprintln(w, "  CURSOR_PROJECTS_DIR     Cursor projects directory")
 	fmt.Fprintln(w, "  IFLOW_DIR               iFlow projects directory")
+	fmt.Fprintln(w, "  PI_ROAM_DIR             Pi Roam data directory")
 	fmt.Fprintln(w, "  FX_SESSIONS_DIR         fx sessions directory")
+	fmt.Fprintln(w, "  FACTORY_DIR             Factory Droid sessions directory")
 	fmt.Fprintln(w, "  JUNIE_DIR               Junie sessions directory")
 	fmt.Fprintln(w, "  JUNIE_HOME              Junie home (re-roots sessions directory)")
 	fmt.Fprintln(w, "  AMP_DIR                 Amp threads directory")
@@ -974,8 +666,13 @@ func writeRootHelp(w io.Writer, root *cobra.Command) {
 	fmt.Fprintln(w, "  QWENPAW_DIR             QwenPaw workspaces directory")
 	fmt.Fprintln(w, "  OMO_DIR                 OMO sessions directory")
 	fmt.Fprintln(w, "  STEPCODE_DIR            StepCode sessions directory")
+	fmt.Fprintln(w, "  DIRECT_API_DIR          Direct API sessions directory")
 	fmt.Fprintln(w, "  OMP_DIR                 OhMyPi sessions directory")
 	fmt.Fprintln(w, "  MUSE_SESSIONS_DIR       Muse Code sessions directory")
+	fmt.Fprintln(w, "  MUSE_PERSONAL_AGENTS_DIR")
+	fmt.Fprintln(w, "                          Muse Personal agents directory")
+	fmt.Fprintln(w, "  OCTOP_HOME              Octop home directory")
+	fmt.Fprintln(w, "  ROVO_SESSIONS_DIR       Rovo CLI sessions directory")
 	fmt.Fprintln(w, "  DEEPSEEK_TUI_SESSIONS_DIR")
 	fmt.Fprintln(w, "                          DeepSeek TUI sessions directory")
 	fmt.Fprintln(w, "  DEEPSEEK_HARNESS_SESSIONS_DIR")
@@ -983,23 +680,19 @@ func writeRootHelp(w io.Writer, root *cobra.Command) {
 	fmt.Fprintln(w, "  DSH_HOME                DeepSeek Harness home directory")
 	fmt.Fprintln(w, "  QCLAW_DIR               QClaw agents directory")
 	fmt.Fprintln(w, "  WORKBUDDY_PROJECTS_DIR  WorkBuddy projects directory")
-	fmt.Fprintln(w, "  CODEBUDDY_DIR           CodeBuddy data directory")
+	fmt.Fprintln(w, "  CODEBUDDY_DIR           CodeBuddy data directories")
+	fmt.Fprintln(w, "  CODEBUDDY_CONFIG_DIR    CodeBuddy CLI and IDE 5.x home")
 	fmt.Fprintln(w, "  PIEBALD_DIR             Piebald data directory")
 	fmt.Fprintln(w, "  AGENTSVIEW_DATA_DIR     Data directory (database, config)")
 	fmt.Fprintln(w, "  AGENTSVIEW_AUTH_TOKEN   Bearer token for the local daemon and its clients")
 	fmt.Fprintln(w, "  AGENTSVIEW_MODE         Deployment default: serve or pg-serve")
 	fmt.Fprintln(w, "  AGENTSVIEW_AUTH_TOKEN_FILE")
 	fmt.Fprintln(w, "                          Daemon token file in deployment mode")
-	fmt.Fprintln(w, "  AGENTSVIEW_HOST, AGENTSVIEW_REQUIRE_AUTH, AGENTSVIEW_NO_BROWSER")
+	fmt.Fprintln(w, "  AGENTSVIEW_HOST, AGENTSVIEW_REQUIRE_AUTH")
 	fmt.Fprintln(w, "                          Listener defaults when AGENTSVIEW_MODE is set")
 	fmt.Fprintln(w, "  AGENTSVIEW_PG_URL       PostgreSQL connection URL for sync")
 	fmt.Fprintln(w, "  AGENTSVIEW_PG_MACHINE   Machine name for PG sync")
 	fmt.Fprintln(w, "  AGENTSVIEW_PG_SCHEMA    PG schema name (default \"agentsview\")")
-	fmt.Fprintln(w, "  AGENTSVIEW_DUCKDB_PATH  DuckDB mirror database path")
-	fmt.Fprintln(w, "  AGENTSVIEW_DUCKDB_URL   Quack connection URL for DuckDB serve")
-	fmt.Fprintln(w, "  AGENTSVIEW_DUCKDB_TOKEN Quack authentication token")
-	fmt.Fprintln(w, "  AGENTSVIEW_DUCKDB_MACHINE")
-	fmt.Fprintln(w, "                          Machine name for DuckDB sync")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Watcher excludes:")
 	fmt.Fprintln(w, "  Add \"watch_exclude_patterns\" to ~/.agentsview/config.toml")
@@ -1042,6 +735,8 @@ func writeRootHelp(w io.Writer, root *cobra.Command) {
 	fmt.Fprintln(w, "  Top-level daemon_idle_timeout applies to automatically started and serve --background daemons;")
 	fmt.Fprintln(w, "  \"0s\" keeps them alive. daemon start and daemon restart stay running until stopped.")
 	fmt.Fprintln(w, "  Top-level sync_idle_after = \"10m\" pauses local collection while idle; \"0\" disables the pause.")
+	fmt.Fprintln(w, "  Top-level background_sync_interval = \"10m\" spaces out syncs while nobody is watching the archive;")
+	fmt.Fprintln(w, "  \"0s\" syncs at sync_interval all the time.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Data stored in ~/.agentsview/ by default.")
 }
@@ -1082,7 +777,7 @@ func renderRootCommands(w io.Writer, root *cobra.Command) {
 		}
 		fmt.Fprintf(w, "%s\n", group.Title)
 		for _, cmd := range cmds {
-			fmt.Fprintf(w, "  %-22s %s\n", commandPath(root, cmd), cmd.Short)
+			fmt.Fprintf(w, "  %-22s %s\n", cli.CommandPath(root, cmd), cmd.Short)
 		}
 		fmt.Fprintln(w)
 	}
@@ -1097,11 +792,7 @@ func groupedRootCommands(root *cobra.Command, groupID string) []*cobra.Command {
 		grouped = append(grouped, cmd)
 	}
 	slices.SortStableFunc(grouped, func(a, b *cobra.Command) int {
-		return strings.Compare(commandPath(root, a), commandPath(root, b))
+		return strings.Compare(cli.CommandPath(root, a), cli.CommandPath(root, b))
 	})
 	return grouped
-}
-
-func commandPath(root, cmd *cobra.Command) string {
-	return strings.TrimPrefix(cmd.CommandPath(), root.CommandPath()+" ")
 }

@@ -30,6 +30,7 @@ func newSPATestServer(t *testing.T, opts ...Option) *Server {
 }
 
 func TestSPAIndexRequiresRevalidation(t *testing.T) {
+	t.Parallel()
 	s := newSPATestServer(t)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
@@ -42,6 +43,7 @@ func TestSPAIndexRequiresRevalidation(t *testing.T) {
 }
 
 func TestSPAFingerprintedAssetIsImmutable(t *testing.T) {
+	t.Parallel()
 	s := newSPATestServer(t)
 
 	req := httptest.NewRequestWithContext(t.Context(),
@@ -57,6 +59,7 @@ func TestSPAFingerprintedAssetIsImmutable(t *testing.T) {
 }
 
 func TestSPAMissingAssetReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	s := newSPATestServer(t)
 
 	req := httptest.NewRequestWithContext(t.Context(),
@@ -70,6 +73,7 @@ func TestSPAMissingAssetReturnsNotFound(t *testing.T) {
 }
 
 func TestSPAClientRouteFallsBackToRevalidatedIndex(t *testing.T) {
+	t.Parallel()
 	s := newSPATestServer(t, WithBasePath("/viewer"))
 
 	req := httptest.NewRequestWithContext(t.Context(),

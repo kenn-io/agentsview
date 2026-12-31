@@ -4,7 +4,6 @@
 // component tests using render() would otherwise leak mounted DOM between
 // cases. cleanup() is idempotent, so tests that unmount manually are unharmed.
 import "@testing-library/svelte/vitest";
-import { initI18n } from "./lib/i18n/index.js";
 
 export function installFallbackResizeObserver(): void {
   if (typeof globalThis.ResizeObserver !== "undefined") return;
@@ -71,4 +70,23 @@ Object.defineProperty(globalThis, "localStorage", {
 installFallbackResizeObserver();
 installFallbackPointerCapture();
 installFallbackMatchMedia();
+// Typeahead reveals its marked option with scrollIntoView. jsdom has no
+// layout or scrolling, so keep selection tests dispatchable with an inert API.
+if (typeof Element.prototype.scrollIntoView !== "function") {
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    writable: true,
+    value(): void {},
+  });
+}
+// kit-ui tables and action grids listen for font loading to refit their layout.
+// jsdom does not load fonts, but listeners still need a real event target.
+if (typeof document.fonts === "undefined") {
+  Object.defineProperty(document, "fonts", {
+    configurable: true,
+    value: new EventTarget(),
+  });
+}
+// kit-ui imports Svelte's window reactivity at module load, which needs matchMedia.
+const { initI18n } = await import("./lib/i18n/index.js");
 initI18n();

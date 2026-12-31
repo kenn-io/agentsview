@@ -7,6 +7,7 @@
     Toggle,
     Typeahead,
     type ColorInputSwatch,
+    type ThemeMode,
   } from "@kenn-io/kit-ui";
   import { getLocale, m } from "../../i18n/index.js";
   import { TriangleAlertIcon } from "../../icons.js";
@@ -20,10 +21,7 @@
     type MessageLayout,
     type ReadingWidth,
   } from "../../stores/ui.svelte.js";
-  import {
-    isChartPalette,
-    type ChartPalette,
-  } from "../../utils/chartPalette.js";
+  import { isChartPalette, type ChartPalette } from "../../utils/chartPalette.js";
   import {
     colorIssues,
     COLORBLIND_COLORS,
@@ -36,21 +34,26 @@
   } from "../../utils/messageColors.js";
   import MessageColorPreview from "./MessageColorPreview.svelte";
 
-  const CHART_PALETTE_OPTIONS: { value: ChartPalette; label: string }[] =
-    $derived([
-      {
-        value: "agentsview",
-        label: m.appearance_chart_palette_agentsview(),
-      },
-      {
-        value: "matplotlib",
-        label: m.appearance_chart_palette_matplotlib(),
-      },
-      {
-        value: "colorblind",
-        label: m.appearance_chart_palette_colorblind(),
-      },
-    ]);
+  const THEME_OPTIONS: { value: ThemeMode; label: string }[] = $derived([
+    { value: "system", label: m.appearance_match_device() },
+    { value: "light", label: m.appearance_light() },
+    { value: "dark", label: m.appearance_dark() },
+  ]);
+
+  const CHART_PALETTE_OPTIONS: { value: ChartPalette; label: string }[] = $derived([
+    {
+      value: "agentsview",
+      label: m.appearance_chart_palette_agentsview(),
+    },
+    {
+      value: "matplotlib",
+      label: m.appearance_chart_palette_matplotlib(),
+    },
+    {
+      value: "colorblind",
+      label: m.appearance_chart_palette_colorblind(),
+    },
+  ]);
 
   const LAYOUT_OPTIONS: { value: MessageLayout; label: string }[] = $derived([
     { value: "default", label: m.appearance_layout_default() },
@@ -94,7 +97,10 @@
     { value: COLORBLIND_COLORS.user, label: m.appearance_message_colors_swatch_blue() },
     { value: COLORBLIND_COLORS.assistant, label: m.appearance_message_colors_swatch_vermillion() },
     { value: COLORBLIND_COLORS.tool, label: m.appearance_message_colors_swatch_bluish_green() },
-    { value: COLORBLIND_COLORS.thinking, label: m.appearance_message_colors_swatch_reddish_purple() },
+    {
+      value: COLORBLIND_COLORS.thinking,
+      label: m.appearance_message_colors_swatch_reddish_purple(),
+    },
     { value: COLORBLIND_COLORS.code, label: m.appearance_message_colors_swatch_dark_yellow() },
     { value: "#7f7f7f", label: m.appearance_message_colors_swatch_gray() },
   ]);
@@ -109,7 +115,9 @@
 
   const currentMode: ContrastMode = $derived(
     ui.highContrast
-      ? ui.theme === "dark" ? "high-contrast-dark" : "high-contrast-light"
+      ? ui.theme === "dark"
+        ? "high-contrast-dark"
+        : "high-contrast-light"
       : ui.theme,
   );
 
@@ -141,11 +149,14 @@
 </script>
 
 <div class="appearance-settings">
-  <div class="setting-row">
+  <div class="setting-row option-row">
     <span class="setting-label">{m.appearance_theme()}</span>
-    <Button onclick={() => ui.toggleTheme()}>
-      {ui.theme === "light" ? m.appearance_light() : m.appearance_dark()}
-    </Button>
+    <SegmentedControl
+      options={THEME_OPTIONS}
+      value={ui.themeMode}
+      ariaLabel={m.appearance_theme()}
+      onchange={(value) => (ui.themeMode = value as ThemeMode)}
+    />
   </div>
 
   <div class="setting-row">
@@ -194,12 +205,22 @@
   </div>
 
   <div class="setting-row">
+    <span class="setting-label">{m.appearance_always_show_year()}</span>
+    <Toggle
+      checked={ui.alwaysShowYear}
+      onchange={() => ui.toggleAlwaysShowYear()}
+      ariaLabel={m.appearance_always_show_year()}
+    >
+      {ui.alwaysShowYear ? m.appearance_on() : m.appearance_off()}
+    </Toggle>
+  </div>
+
+  <div class="setting-row">
     <span class="setting-label">{m.appearance_zoom()}</span>
     <Typeahead
       options={ZOOM_OPTIONS}
       value={String(ui.zoomLevel)}
       fallbackLabel="100%"
-      triggerPrefix={m.appearance_zoom()}
       placeholder={m.appearance_zoom()}
       title={m.appearance_zoom()}
       emptyLabel={m.filter_dropdown_no_matches()}
@@ -259,26 +280,28 @@
         <div class="role-color" data-role={role}>
           <span class="role-color-name">{ROLE_LABELS[role]}</span>
           <div class="role-color-controls">
-          <ColorInput
-            size="sm"
-            value={roleColor(role)}
-            swatches={COLOR_SWATCHES}
-            ariaLabel={m.appearance_message_colors_role_label({ role: ROLE_LABELS[role] })}
-            pickerLabel={m.appearance_message_colors_picker()}
-            hexLabel={m.appearance_message_colors_hex()}
-            invalid={issues.length > 0}
-            ariaDescribedby={issues.length > 0 ? warningId : undefined}
-            onchange={(value) => messageColors.setColor(role, value)}
-          />
-          {#if custom}
-            <Button
+            <ColorInput
               size="sm"
-              ariaLabel={m.appearance_message_colors_reset_role_label({ role: ROLE_LABELS[role] })}
-              onclick={() => messageColors.resetColor(role)}
-            >
-              {m.appearance_message_colors_reset_role()}
-            </Button>
-          {/if}
+              value={roleColor(role)}
+              swatches={COLOR_SWATCHES}
+              ariaLabel={m.appearance_message_colors_role_label({ role: ROLE_LABELS[role] })}
+              pickerLabel={m.appearance_message_colors_picker()}
+              hexLabel={m.appearance_message_colors_hex()}
+              invalid={issues.length > 0}
+              ariaDescribedby={issues.length > 0 ? warningId : undefined}
+              onchange={(value) => messageColors.setColor(role, value)}
+            />
+            {#if custom}
+              <Button
+                size="sm"
+                ariaLabel={m.appearance_message_colors_reset_role_label({
+                  role: ROLE_LABELS[role],
+                })}
+                onclick={() => messageColors.resetColor(role)}
+              >
+                {m.appearance_message_colors_reset_role()}
+              </Button>
+            {/if}
           </div>
           {#if issues.length > 0}
             <div id={warningId} class="color-warning">

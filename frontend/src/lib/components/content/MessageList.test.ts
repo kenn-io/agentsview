@@ -18,7 +18,7 @@ import { setLocale } from "../../i18n/index.js";
 
 const virtualizerMock = vi.hoisted(() => ({
   real: undefined as Virtualizer<HTMLElement, HTMLElement> | undefined,
-  options: { count: 0 },
+  options: { count: 0, getItemKey: (_index: number): string | number | bigint => "row-0" },
   scrollOffset: 0,
   notify: () => {},
   scrollRect: { height: 200 },
@@ -70,7 +70,16 @@ vi.mock("../../virtual/createVirtualizer.svelte.js", async (importOriginal) => {
         get instance() {
           subscribe();
           virtualizerMock.options.count = optsFn().count;
-          return virtualizerMock;
+          return new Proxy(virtualizerMock, {
+            get(target, property) {
+              if (property === "getVirtualItems")
+                return () =>
+                  target
+                    .getVirtualItems()
+                    .map((row) => ({ ...row, key: optsFn().getItemKey?.(row.index) ?? row.key }));
+              return Reflect.get(target, property);
+            },
+          });
         },
       };
     },
@@ -209,8 +218,234 @@ describe("MessageList follow cancellation", () => {
     messages.clear();
     sessions.activeSessionId = null;
     ui.followLatest = false;
+    ui.linkedMessage = null;
     readProgress.reset();
     document.body.innerHTML = "";
+  });
+
+  it("loads older messages on scroll intent at the edge", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    const list = document.querySelector<HTMLElement>(".message-list-scroll")!;
+
+    list.dispatchEvent(new KeyboardEvent("keydown", { key: " ", shiftKey: true, bubbles: true }));
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    expect(loadOlder).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancels follow latest without loading older messages on pointerdown", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    document
+      .querySelector<HTMLElement>(".message-list-scroll")!
+      .dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(ui.followLatest).toBe(false);
+    expect(loadOlder).not.toHaveBeenCalled();
+  });
+
+  it("does not load older messages when Space is pressed on a transcript button", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    const list = document.querySelector<HTMLElement>(".message-list-scroll")!;
+    const button = document.createElement("button");
+    list.appendChild(button);
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    expect(loadOlder).not.toHaveBeenCalled();
+  });
+
+  it("cancels follow latest when PageUp is pressed on a transcript button", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    const list = document.querySelector<HTMLElement>(".message-list-scroll")!;
+    const button = document.createElement("button");
+    list.appendChild(button);
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+    expect(loadOlder).toHaveBeenCalledOnce();
+    expect(ui.followLatest).toBe(false);
+  });
+
+  it("loads older messages when the scrollbar is pressed at the top", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    document
+      .querySelector<HTMLElement>('[data-kit-scrollbar="y"]')!
+      .dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true }));
+    expect(loadOlder).toHaveBeenCalledOnce();
+  });
+
+  it("loads older messages when filters leave no rows", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    ui.setBlockVisible("user", false);
+    setVirtualRows(0);
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    document
+      .querySelector<HTMLElement>(".message-list-scroll")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    expect(loadOlder).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the visible row in place after an older page lands", async () => {
+    ui.followLatest = false;
+    virtualizerMock.scrollOffset = 25;
+    virtualizerMock.getOffsetForIndex.mockReturnValue([100, "start"]);
+    vi.spyOn(messages, "loadOlder").mockImplementation(async () => {
+      messages.beforePrepend?.();
+      messages.messages = [makeMessage(9), makeMessage(10)];
+    });
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    virtualizerMock.scrollToOffset.mockClear();
+    document
+      .querySelector<HTMLElement>(".message-list-scroll")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    await flushScrollUpdates();
+    expect(virtualizerMock.getOffsetForIndex).toHaveBeenCalledWith(1, "start");
+    expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(125);
+  });
+
+  it("keeps a tool group in place when an older page extends it", async () => {
+    ui.followLatest = false;
+    const tool = (ordinal: number) => ({
+      ...makeMessage(ordinal),
+      role: "assistant",
+      content: "",
+      has_tool_use: true,
+      tool_calls: [{ call_index: 0, category: "", tool_name: "Read" }],
+    });
+    messages.messages = [tool(10)];
+    virtualizerMock.getOffsetForIndex.mockReturnValue([0, "start"]);
+    vi.spyOn(messages, "loadOlder").mockImplementation(async () => {
+      messages.beforePrepend?.();
+      messages.messages = [tool(9), tool(10)];
+    });
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    virtualizerMock.scrollToOffset.mockClear();
+    document
+      .querySelector<HTMLElement>(".message-list-scroll")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    await flushScrollUpdates();
+    expect(virtualizerMock.getOffsetForIndex).toHaveBeenCalledWith(0, "start");
+    expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(0);
+  });
+
+  it("keeps the first visible call in place when older calls extend its group", async () => {
+    ui.followLatest = false;
+    const tool = (ordinal: number) => ({
+      ...makeMessage(ordinal),
+      role: "assistant",
+      content: "",
+      has_tool_use: true,
+      tool_calls: [{ call_index: 0, category: "", tool_name: "Read" }],
+    });
+    messages.messages = [tool(10), tool(11)];
+    virtualizerMock.scrollOffset = 40;
+    virtualizerMock.getOffsetForIndex.mockReturnValue([0, "start"]);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      let top = 0;
+      let bottom = 200;
+      if (this.matches(".virtual-row")) top = -40;
+      if (this.dataset.messageOrdinal !== undefined) {
+        top =
+          -40 +
+          (Number(this.dataset.messageOrdinal) - (messages.messages.length === 2 ? 10 : 9)) * 40;
+        bottom = top + 40;
+      }
+      return {
+        top,
+        bottom,
+        left: 0,
+        right: 100,
+        width: 100,
+        height: bottom - top,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      };
+    });
+    vi.spyOn(messages, "loadOlder").mockImplementation(async () => {
+      messages.beforePrepend?.();
+      messages.messages = [tool(9), tool(10), tool(11)];
+    });
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    virtualizerMock.scrollToOffset.mockClear();
+    document
+      .querySelector<HTMLElement>(".message-list-scroll")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    await flushScrollUpdates();
+    expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(80);
+  });
+
+  it("does not restore the previous session's position after loading older messages", async () => {
+    ui.followLatest = false;
+    const pending = deferred<void>();
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockImplementation(() => {
+      messages.beforePrepend?.();
+      messages.messages = [makeMessage(9), makeMessage(10)];
+      return pending.promise;
+    });
+    virtualizerMock.getOffsetForIndex.mockReturnValue([100, "start"]);
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    const list = document.querySelector<HTMLElement>(".message-list-scroll")!;
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    expect(loadOlder).toHaveBeenCalledOnce();
+
+    messages.sessionId = "s2";
+    sessions.activeSessionId = "s2";
+    messages.messages = [{ ...makeMessage(10), session_id: "s2" }];
+    await tick();
+    virtualizerMock.scrollToOffset.mockClear();
+    pending.resolve();
+    await flushScrollUpdates();
+    expect(virtualizerMock.scrollToOffset).not.toHaveBeenCalled();
+  });
+
+  it("restores the reader position when the page lands after scrolling", async () => {
+    const pending = deferred<void>();
+    vi.spyOn(messages, "loadOlder").mockReturnValue(pending.promise);
+    virtualizerMock.getOffsetForIndex.mockReturnValue([100, "start"]);
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    document
+      .querySelector<HTMLElement>(".message-list-scroll")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    virtualizerMock.scrollOffset = 50;
+    messages.beforePrepend?.();
+    messages.messages = [makeMessage(9), makeMessage(10)];
+    virtualizerMock.scrollToOffset.mockClear();
+    pending.resolve();
+    await flushScrollUpdates();
+    expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(150);
+  });
+
+  it("restores the visible message after retrying an older page", async () => {
+    ui.followLatest = false;
+    messages.loadError = "Failed to load older messages";
+    vi.spyOn(messages, "retryLoad").mockImplementation(async () => {
+      messages.loadError = null;
+      messages.beforePrepend?.();
+      messages.messages = [makeMessage(9), makeMessage(10)];
+    });
+    virtualizerMock.getOffsetForIndex.mockReturnValue([100, "start"]);
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    virtualizerMock.scrollToOffset.mockClear();
+    const retry = [...document.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Retry"),
+    )!;
+    retry.click();
+    await flushScrollUpdates();
+    expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(100);
   });
 
   it("keeps row positions matched to message heights when sort order changes", async () => {
@@ -300,14 +535,21 @@ describe("MessageList follow cancellation", () => {
     expect(ui.selectedOrdinal).toBe(12);
   });
 
-  it("lands a jump on the target card of an open empty row", async () => {
+  it.each(["empty-group", "tool-group"])("lands a jump on a member of a %s", async (kind) => {
     ui.followLatest = false;
-    const empty = (ordinal: number) => ({
+    const member = (ordinal: number) => ({
       ...makeMessage(ordinal),
       content: "",
       content_length: 0,
+      ...(kind === "tool-group"
+        ? {
+            role: "assistant",
+            has_tool_use: true,
+            tool_calls: [{ call_index: 0, category: "", tool_name: "Read" }],
+          }
+        : {}),
     });
-    messages.messages = [makeMessage(10), empty(11), empty(12)];
+    messages.messages = [makeMessage(10), member(11), member(12)];
     setVirtualRows(2);
     virtualizerMock.getOffsetForIndex.mockReturnValue([100, "start"]);
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
@@ -322,11 +564,289 @@ describe("MessageList follow cancellation", () => {
     });
     component = mount(MessageList, { target: document.body });
     await flushScrollUpdates();
-
     component.scrollToOrdinal(12);
+    await vi.waitFor(() => expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(320));
+  });
 
-    await vi.waitFor(() => {
-      expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(320);
+  describe("long tool groups", () => {
+    const toolMember = (ordinal: number) => ({
+      ...makeMessage(ordinal),
+      role: "assistant",
+      content: "",
+      content_length: 0,
+      has_tool_use: true,
+      tool_calls: [{ call_index: 0, category: "", tool_name: "Read" }],
+    });
+    const shown = () =>
+      [...document.querySelectorAll<HTMLElement>(".tool-group [data-message-ordinal]")].map((el) =>
+        Number(el.dataset.messageOrdinal),
+      );
+    const footerButtons = () =>
+      [...document.querySelectorAll<HTMLButtonElement>(".group-more button")].map((button) =>
+        button.textContent!.trim(),
+      );
+    const clickFooter = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>(".group-more button")]
+        .find((button) => button.textContent!.trim() === label)!
+        .click();
+
+    beforeEach(() => {
+      ui.followLatest = false;
+      // One user message, then a run of twelve single-call tool messages.
+      messages.messages = [
+        makeMessage(10),
+        ...Array.from({ length: 12 }, (_, i) => toolMember(11 + i)),
+      ];
+      setVirtualRows(2);
+    });
+
+    it("keeps the reader in place when only the footer is visible and older calls extend the group", async () => {
+      messages.messages = Array.from({ length: 12 }, (_, index) => toolMember(11 + index));
+      setVirtualRows(1);
+      virtualizerMock.getVirtualItems.mockReturnValue([
+        { index: 0, key: "row-0", start: 0, end: 520 },
+      ]);
+      virtualizerMock.scrollOffset = 400;
+      virtualizerMock.getOffsetForIndex.mockReturnValue([0, "start"]);
+      messages.hasOlder = true;
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: Element,
+      ) {
+        if (this.matches(".message-list-scroll")) return DOMRect.fromRect({ y: 0, height: 200 });
+        if (this.matches(".virtual-row")) return DOMRect.fromRect({ y: -400 });
+        if (this.matches("[data-message-ordinal]")) {
+          const ordinal = Number((this as HTMLElement).dataset.messageOrdinal);
+          return DOMRect.fromRect({
+            y: -400 + (ordinal - messages.messages[0]!.ordinal) * 40,
+            height: 40,
+          });
+        }
+        if (this.matches(".group-more")) return DOMRect.fromRect({ y: 150 });
+        return DOMRect.fromRect();
+      });
+      vi.spyOn(messages, "loadOlder").mockImplementation(async () => {
+        messages.beforePrepend?.();
+        messages.messages = Array.from({ length: 14 }, (_, index) => toolMember(9 + index));
+      });
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      virtualizerMock.scrollToOffset.mockClear();
+      document
+        .querySelector<HTMLElement>(".message-list-scroll")!
+        .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+      await flushScrollUpdates();
+      expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(480);
+    });
+
+    it("keeps the initially visible calls shown when older calls extend the group", async () => {
+      messages.messages = [toolMember(20), makeMessage(21)];
+      vi.spyOn(messages, "loadOlder").mockImplementation(async () => {
+        messages.beforePrepend?.();
+        messages.messages = [
+          ...Array.from({ length: 10 }, (_, index) => toolMember(10 + index)),
+          ...messages.messages,
+        ];
+      });
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      expect(shown()).toContain(20);
+      document
+        .querySelector<HTMLElement>(".message-list-scroll")!
+        .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+      await flushScrollUpdates();
+      expect(shown()).toContain(20);
+    });
+
+    it("keeps an expanded tool block mounted while a page is prepended", async () => {
+      messages.messages = [toolMember(10), makeMessage(11)];
+      const { instance } = realJumpScroll();
+      vi.spyOn(messages, "loadOlder").mockImplementation(async () => {
+        messages.beforePrepend?.();
+        messages.messages = [
+          ...Array.from({ length: 20 }, (_, index) => makeMessage(index - 20)),
+          ...messages.messages,
+        ];
+      });
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      instance.measure();
+      await flushScrollUpdates();
+      const header = document.querySelector<HTMLElement>(".tool-group .tool-header")!;
+      header.click();
+      await flushScrollUpdates();
+      const block = header.closest(".tool-block")!;
+      expect(header.getAttribute("aria-expanded")).toBe("true");
+      document
+        .querySelector<HTMLElement>(".message-list-scroll")!
+        .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+      await flushScrollUpdates();
+      expect(document.querySelector(".tool-group .tool-block")).toBe(block);
+      expect(instance.scrollOffset).toBeGreaterThan(0);
+      expect(document.querySelector(".tool-group .tool-header")).toBe(header);
+      expect(header.getAttribute("aria-expanded")).toBe("true");
+    });
+
+    it.each([false, true])(
+      "keeps an expanded call mounted when older calls join its group (following: %s)",
+      async (following) => {
+        ui.followLatest = following;
+        messages.messages = [toolMember(20), makeMessage(21)];
+        component = mount(MessageList, { target: document.body });
+        await flushScrollUpdates();
+        const header = document.querySelector<HTMLElement>(
+          '[data-message-ordinal="20"] .tool-header',
+        )!;
+        header.click();
+        await flushScrollUpdates();
+        for (const start of [15, 10]) {
+          messages.beforePrepend?.();
+          messages.messages = [
+            ...Array.from({ length: 5 }, (_, index) => toolMember(start + index)),
+            ...messages.messages,
+          ];
+          await flushScrollUpdates();
+          expect(document.querySelector('[data-message-ordinal="20"] .tool-header')).toBe(header);
+          expect(header.getAttribute("aria-expanded")).toBe("true");
+        }
+        clickFooter("show fewer");
+        await flushScrollUpdates();
+        expect(shown()).toEqual([10, 11, 12, 13, 14, 15, 16, 17]);
+        ui.sortNewestFirst = true;
+        await flushScrollUpdates();
+        expect(shown()).toEqual([20, 19, 18, 17, 16, 15, 14, 13]);
+        ui.sortNewestFirst = false;
+        await flushScrollUpdates();
+        clickFooter("show 3 more calls");
+        await flushScrollUpdates();
+        expect(shown()).toHaveLength(11);
+      },
+    );
+
+    it("keeps an opened group open after the virtual row unmounts", async () => {
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      expect(shown()).toHaveLength(8);
+      clickFooter("show all 12 calls");
+      await flushScrollUpdates();
+      expect(shown()).toHaveLength(12);
+
+      setVirtualRows(1);
+      virtualizerMock.notify();
+      await flushScrollUpdates();
+      expect(document.querySelector(".tool-group")).toBeNull();
+      setVirtualRows(2);
+      virtualizerMock.notify();
+      await flushScrollUpdates();
+      expect(shown()).toHaveLength(12);
+    });
+
+    it("selects the clicked call's message, not the group's first", async () => {
+      ui.selectedOrdinal = 20;
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      expect(shown()).toContain(20);
+      document.querySelector<HTMLElement>('[data-message-ordinal="20"] .tool-header')!.click();
+      await flushScrollUpdates();
+      expect(ui.selectedOrdinal).toBe(20);
+      expect(shown()).toContain(20);
+    });
+
+    it("leaves the selection alone when paging", async () => {
+      ui.selectedOrdinal = 10;
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      clickFooter("show 4 more calls");
+      await flushScrollUpdates();
+      expect(ui.selectedOrdinal).toBe(10);
+      expect(shown()).toHaveLength(12);
+    });
+
+    it("selects the newest call for a header click in newest-first order", async () => {
+      ui.sortNewestFirst = true;
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      document.querySelector<HTMLElement>(".tool-group .group-label")!.click();
+      await flushScrollUpdates();
+      expect(ui.selectedOrdinal).toBe(22);
+      expect(shown()).toEqual([22, 21, 20, 19, 18, 17, 16, 15]);
+    });
+
+    it("stops following when the last group is collapsed", async () => {
+      ui.followLatest = true;
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      expect(shown()).toHaveLength(12);
+      // A keyboard press fires click without the pointerdown that would
+      // otherwise stop following.
+      clickFooter("show fewer");
+      await flushScrollUpdates();
+      expect(ui.followLatest).toBe(false);
+      expect(shown()).toHaveLength(8);
+    });
+
+    it("keeps new calls on the first page while following in newest-first order", async () => {
+      // Newest first puts the latest calls at the top of the group, so the
+      // followed group stays paged and still shows each call as it arrives.
+      ui.sortNewestFirst = true;
+      ui.followLatest = true;
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      expect(shown()).toEqual([22, 21, 20, 19, 18, 17, 16, 15]);
+      messages.messages = [...messages.messages, toolMember(23)];
+      await flushScrollUpdates();
+      expect(shown()).toEqual([23, 22, 21, 20, 19, 18, 17, 16]);
+      expect(footerButtons()).toEqual(["show 5 more calls", "show all 13 calls"]);
+    });
+
+    function readGeometry(offscreenOrdinal?: number) {
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: Element,
+      ) {
+        if (this.matches(".message-list-scroll")) {
+          return DOMRect.fromRect({ x: 0, y: 0, width: 400, height: 200 });
+        }
+        if (this.matches(".group-more"))
+          return DOMRect.fromRect({ x: 0, y: 150, width: 400, height: 20 });
+        const top =
+          offscreenOrdinal !== undefined &&
+          this.matches(`[data-message-ordinal="${offscreenOrdinal}"]`)
+            ? 260
+            : 40;
+        return DOMRect.fromRect({ x: 0, y: top, width: 400, height: 20 });
+      });
+    }
+
+    it("counts the calls a visible footer hides as read", async () => {
+      messages.messageCount = 23;
+      virtualizerMock.getVirtualItems.mockReturnValue([
+        { index: 0, key: "row-0", start: 0, end: 30 },
+        { index: 1, key: "row-1", start: 30, end: 190 },
+      ]);
+      readProgress.baseline("s1", "previous", 10);
+      readGeometry();
+      component = mount(MessageList, { target: document.body });
+      await tick();
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+      // Ordinal 22 is the latest message and sits behind the footer.
+      expect(shown()).not.toContain(22);
+      expect(readProgress.get("s1")?.token).toBe("current");
+    });
+
+    it("leaves a rendered call below the screen unread when the footer is visible", async () => {
+      messages.messageCount = 23;
+      virtualizerMock.getVirtualItems.mockReturnValue([
+        { index: 0, key: "row-0", start: 0, end: 30 },
+        { index: 1, key: "row-1", start: 30, end: 190 },
+      ]);
+      readProgress.baseline("s1", "previous", 10);
+      readGeometry(22);
+      // The group is open, so its footer holds only "show fewer" and hides nothing.
+      ui.selectedOrdinal = 22;
+      component = mount(MessageList, { target: document.body });
+      await tick();
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+      expect(shown()).toContain(22);
+      expect(readProgress.get("s1")?.token).toBe("previous");
     });
   });
 
@@ -580,6 +1100,36 @@ describe("MessageList follow cancellation", () => {
     await sessions.refreshActiveSession();
     await tick();
     expect(reportErrorShown).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a failed transcript load with Retry instead of an empty transcript", async () => {
+    vi.spyOn(SessionsService, "getApiV1SessionsById").mockResolvedValue({
+      id: "s1",
+      message_count: 1,
+    } as Awaited<ReturnType<typeof SessionsService.getApiV1SessionsById>>);
+    const page = vi
+      .spyOn(SessionsService, "getApiV1SessionsByIdMessages")
+      .mockRejectedValueOnce(new Error("database is locked"));
+    messages.messages = [];
+
+    component = mount(MessageList, { target: document.body });
+    await messages.loadSession("s1");
+    const alert = await vi.waitFor(() => {
+      const el = document.querySelector('[role="alert"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+
+    expect(alert.textContent).toContain("Failed to load");
+    expect(alert.textContent).toContain("database is locked");
+    expect(reportErrorShown).toHaveBeenCalledWith("session");
+
+    page.mockResolvedValueOnce({ messages: [makeMessage(0)], count: 1 } as Awaited<
+      ReturnType<typeof SessionsService.getApiV1SessionsByIdMessages>
+    >);
+    alert.querySelector<HTMLButtonElement>("button")!.click();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).toBeNull());
+    expect(messages.messages.map((message) => message.content)).toEqual(["msg 0"]);
   });
 
   it("renders empty and loading states in Simplified Chinese", async () => {
@@ -960,6 +1510,97 @@ describe("MessageList follow cancellation", () => {
     expect(ui.selectedOrdinal).toBe(0);
   });
 
+  it("jumps to tool calls matched by skipped call_index values and drops unowned gaps", async () => {
+    const gappedMessage = {
+      ...makeMessage(0),
+      role: "assistant" as const,
+      has_tool_use: true,
+      tool_calls: [
+        {
+          call_index: 1,
+          tool_name: "Grep",
+          category: "Grep",
+          tool_use_id: "first",
+          input_json: '{"pattern":"one"}',
+        },
+        {
+          call_index: 3,
+          tool_name: "Read",
+          category: "Read",
+          tool_use_id: "second",
+          input_json: '{"file_path":"two.go"}',
+        },
+      ],
+    };
+    vi.spyOn(messages, "ensureOrdinalLoaded").mockImplementation(async () => {
+      messages.messages = [gappedMessage, makeMessage(10)];
+    });
+
+    component = mount(MessageList, { target: document.body });
+    await tick();
+
+    ui.setFollowLatest(false);
+    ui.selectedOrdinal = 0;
+    (component as JumpList).scrollToOrdinal(0, {
+      index: 1,
+      toolUseId: "first",
+      fingerprint: toolCallFingerprint("Grep", '{"pattern":"one"}'),
+    });
+    await vi.waitFor(() => {
+      expect(virtualizerMock.scrollToIndex).toHaveBeenCalledWith(0, { align: "start" });
+    });
+    expect(ui.selectedOrdinal).toBe(0);
+
+    virtualizerMock.scrollToIndex.mockClear();
+    ui.selectedOrdinal = 0;
+    (component as JumpList).scrollToOrdinal(0, {
+      index: 3,
+      toolUseId: "second",
+      fingerprint: toolCallFingerprint("Read", '{"file_path":"two.go"}'),
+    });
+    await vi.waitFor(() => {
+      expect(virtualizerMock.scrollToIndex).toHaveBeenCalledWith(0, { align: "start" });
+    });
+    expect(ui.selectedOrdinal).toBe(0);
+
+    virtualizerMock.scrollToIndex.mockClear();
+    ui.selectedOrdinal = 0;
+    (component as JumpList).scrollToOrdinal(0, { index: 0, toolUseId: "first" });
+    await vi.waitFor(() => expect(ui.selectedOrdinal).toBeNull());
+    expect(virtualizerMock.scrollToIndex).not.toHaveBeenCalled();
+
+    ui.selectedOrdinal = 0;
+    (component as JumpList).scrollToOrdinal(0, { index: 1, toolUseId: "second" });
+    await vi.waitFor(() => expect(ui.selectedOrdinal).toBeNull());
+    expect(virtualizerMock.scrollToIndex).not.toHaveBeenCalled();
+  });
+
+  it("resolves legacy zero-indexed tool calls by position during jumps", async () => {
+    const legacyMessage = {
+      ...makeMessage(0),
+      role: "assistant" as const,
+      has_tool_use: true,
+      tool_calls: [
+        { call_index: 0, tool_name: "Grep", category: "Grep", tool_use_id: "c0" },
+        { call_index: 0, tool_name: "Read", category: "Read", tool_use_id: "c1" },
+      ],
+    };
+    vi.spyOn(messages, "ensureOrdinalLoaded").mockImplementation(async () => {
+      messages.messages = [legacyMessage, makeMessage(10)];
+    });
+
+    component = mount(MessageList, { target: document.body });
+    await tick();
+
+    ui.setFollowLatest(false);
+    ui.selectedOrdinal = 0;
+    (component as JumpList).scrollToOrdinal(0, { index: 1, toolUseId: "c1" });
+    await vi.waitFor(() => {
+      expect(virtualizerMock.scrollToIndex).toHaveBeenCalledWith(0, { align: "start" });
+    });
+    expect(ui.selectedOrdinal).toBe(0);
+  });
+
   it("renders an unknown revision divider at the earliest message", async () => {
     messages.messages = [makeMessage(0), makeMessage(1), makeMessage(2), makeMessage(3)];
     messages.messageCount = 4;
@@ -1082,18 +1723,166 @@ describe("MessageList follow cancellation", () => {
         is_system: true,
         source_subtype: "task_notification",
       },
+      {
+        ...makeMessage(1),
+        role: "user",
+        content:
+          "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=hello",
+        is_system: true,
+      },
     ];
-    messages.messageCount = 1;
-    setVirtualRows(1);
+    messages.messageCount = 2;
+    setVirtualRows(2);
 
     component = mount(MessageList, { target: document.body });
     await tick();
-    expect(document.querySelector(".system-boundary")).not.toBeNull();
+    const cards = document.querySelectorAll(".system-boundary");
+    expect(cards).toHaveLength(2);
+    expect(cards[1]?.querySelector(".label")?.textContent?.trim()).toBe(
+      "Message from another session",
+    );
 
     ui.setBlockVisible("system", false);
     await tick();
 
     expect(document.querySelector(".system-boundary")).toBeNull();
+  });
+
+  it("shows a standalone skill invocation row as a collapsed skill block with its own label", async () => {
+    messages.messages = [
+      {
+        ...makeMessage(0),
+        role: "user",
+        content: "[Skill: review]\nReferences are relative to /skills/review.\n[/Skill]",
+        is_system: true,
+        source_type: "system",
+        source_subtype: "skill_invocation",
+      },
+      { ...makeMessage(1), role: "assistant", content: "reviewing" },
+    ];
+    messages.messageCount = 2;
+    setVirtualRows(2);
+
+    component = mount(MessageList, { target: document.body });
+    await tick();
+
+    const rows = document.querySelectorAll(".message");
+    expect(rows).toHaveLength(2);
+    const skillRow = rows[0]!;
+    expect(skillRow.querySelector(".skill-label")?.textContent?.trim()).toBe("Skill: review");
+    expect(skillRow.querySelector(".skill-header")?.getAttribute("aria-expanded")).toBe("false");
+    expect(skillRow.querySelector(".skill-content")).toBeNull();
+    expect(skillRow.querySelector(".role-label")).toBeNull();
+    expect(skillRow.classList.contains("is-user")).toBe(false);
+    expect(document.querySelector(".system-boundary")).toBeNull();
+
+    ui.setBlockVisible("system", false);
+    await tick();
+    expect(document.querySelectorAll(".message")).toHaveLength(1);
+  });
+
+  it("attaches a skill invocation to the user prompt that follows it", async () => {
+    messages.messages = [
+      {
+        ...makeMessage(0),
+        role: "user",
+        content: "[Skill: review]\nReferences are relative to /skills/review.\n[/Skill]",
+        is_system: true,
+        source_type: "system",
+        source_subtype: "skill_invocation",
+      },
+      { ...makeMessage(1), role: "user", content: "check the diff" },
+    ];
+    messages.messageCount = 2;
+    setVirtualRows(1);
+
+    component = mount(MessageList, { target: document.body });
+    await tick();
+
+    const rows = document.querySelectorAll(".message");
+    expect(rows).toHaveLength(1);
+    const row = rows[0]!;
+    expect(row.querySelector(".role-label")?.textContent?.trim()).toBe("User");
+    expect(row.querySelector(".skill-label")?.textContent?.trim()).toBe("Skill: review");
+    expect(row.querySelector(".skill-header")?.getAttribute("aria-expanded")).toBe("false");
+    expect(row.textContent).toContain("check the diff");
+
+    ui.setBlockVisible("system", false);
+    await tick();
+    const after = document.querySelectorAll(".message");
+    expect(after).toHaveLength(1);
+    expect(after[0]!.querySelector(".skill-label")).toBeNull();
+    expect(after[0]!.textContent).toContain("check the diff");
+  });
+
+  it("shows the whole skill body when it contains a literal closing marker", async () => {
+    messages.messages = [
+      {
+        ...makeMessage(0),
+        role: "user",
+        content: "[Skill: review]\nUse this:\n\n```\n[/Skill]\n```\n\nAfter the example.\n[/Skill]",
+        is_system: true,
+        source_type: "system",
+        source_subtype: "skill_invocation",
+      },
+      { ...makeMessage(1), role: "assistant", content: "ok" },
+    ];
+    messages.messageCount = 2;
+    setVirtualRows(2);
+
+    component = mount(MessageList, { target: document.body });
+    await tick();
+
+    document.querySelector<HTMLButtonElement>(".skill-header")!.click();
+    await tick();
+    expect(document.querySelector(".skill-content")?.textContent).toContain("After the example.");
+  });
+
+  it("marks a transcript read when an appended skill row ends in a merged card", async () => {
+    messages.messages = [
+      makeMessage(0),
+      {
+        ...makeMessage(1),
+        role: "user",
+        content: "[Skill: review]\nbody\n[/Skill]",
+        is_system: true,
+        source_type: "system",
+        source_subtype: "skill_invocation",
+      },
+      { ...makeMessage(2), role: "user", content: "check the diff" },
+    ];
+    messages.messageCount = 3;
+    messages.activeSessionToken = "current";
+    messages.activeSessionUnreadOrdinal = 1;
+    setVirtualRows(2);
+    readProgress.baseline("s1", "previous", 0);
+
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+
+    expect(readProgress.get("s1")?.token).toBe("current");
+  });
+
+  it("keeps hiding system rows with an unknown subtype", async () => {
+    messages.messages = [
+      {
+        ...makeMessage(0),
+        role: "user",
+        content: "internal bookkeeping",
+        is_system: true,
+        source_subtype: "mystery_subtype",
+      },
+      makeMessage(1),
+    ];
+    messages.messageCount = 2;
+    setVirtualRows(2);
+
+    component = mount(MessageList, { target: document.body });
+    await tick();
+
+    expect(document.body.textContent).not.toContain("internal bookkeeping");
+    expect(document.querySelector(".skill-block")).toBeNull();
   });
 
   it("keeps a code-only message visible as a collapsed placeholder when Code is filtered", async () => {
@@ -1119,6 +1908,58 @@ describe("MessageList follow cancellation", () => {
       "Code block collapsed · latex · Expand",
     );
     expect(document.querySelector(".code-content")).toBeNull();
+  });
+
+  it("opens a ?msg link on a message the saved filters hide without changing them", async () => {
+    ui.setBlockVisible("assistant", false);
+    ui.followLatest = false;
+    ui.linkedMessage = { sessionId: "s1", ordinal: 1 };
+    const linked = { ...makeMessage(1), content: "linked answer", content_length: 13 };
+    messages.messages = [makeMessage(0), linked, makeMessage(2), makeMessage(3)];
+    messages.messageCount = 4;
+    const { element } = realJumpScroll();
+    component = mount(MessageList, { target: document.body });
+    await flushScrollUpdates();
+
+    component.scrollToOrdinal(1);
+    await flushScrollUpdates();
+
+    const rows = [...document.querySelectorAll(".virtual-row .text-content")].map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(rows).toEqual(["msg 0", "linked answer", "msg 2"]);
+    expect(element.scrollTop).toBe(100);
+  });
+
+  it("renders only the linked system message", async () => {
+    ui.linkedMessage = { sessionId: "s1", ordinal: 1 };
+    messages.messages = [
+      makeMessage(0),
+      { ...makeMessage(1), role: "user", is_system: true, content: "linked system message" },
+      { ...makeMessage(2), role: "user", is_system: true, content: "other system message" },
+      makeMessage(3),
+    ];
+    messages.messageCount = 4;
+    setVirtualRows(3);
+    component = mount(MessageList, { target: document.body });
+    await flushScrollUpdates();
+    expect(document.body.textContent).toContain("linked system message");
+    expect(document.body.textContent).not.toContain("other system message");
+  });
+
+  it("selects the neighboring message when leaving a revealed target", async () => {
+    ui.setBlockVisible("assistant", false);
+    ui.linkedMessage = { sessionId: "s1", ordinal: 1 };
+    messages.messages = [makeMessage(0), makeMessage(1), makeMessage(2)];
+    messages.messageCount = 3;
+    setVirtualRows(3);
+    component = mount(MessageList, { target: document.body });
+    await flushScrollUpdates();
+    expect(document.body.textContent).toContain("msg 1");
+    document.querySelector<HTMLElement>('.virtual-row[data-index="2"] .role-label')!.click();
+    await flushScrollUpdates();
+    expect(ui.selectedOrdinal).toBe(2);
+    expect(document.body.textContent).not.toContain("msg 1");
   });
 
   it("acknowledges traversal when a block filter hides the raw boundary", async () => {
@@ -1351,6 +2192,192 @@ describe("MessageList follow cancellation", () => {
     await new Promise((resolve) => window.setTimeout(resolve, 20));
 
     expect(readProgress.get("s1")?.token).toBe("current");
+  });
+
+  it("cancels follow latest and keeps the chosen position when dragging the overlay scrollbar thumb", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    messages.messages = Array.from({ length: 20 }, (_, index) => makeMessage(index));
+    messages.messageCount = 20;
+    messages.hasOlder = false;
+    ui.followLatest = true;
+    ui.followLatestRequest = 1;
+
+    component = mount(MessageList, { target: document.body });
+    await tick();
+
+    const scroller = document.querySelector<HTMLElement>(".message-list-scroll")!;
+    const host = document.querySelector<HTMLElement>(".find-viewport")!;
+    const track = host.querySelector<HTMLElement>('[data-kit-scrollbar="y"]')!;
+    const thumb = host.querySelector<HTMLElement>('[data-kit-scrollbar-thumb="y"]')!;
+    expect(track).not.toBeNull();
+    expect(thumb).not.toBeNull();
+
+    // Give the scroller real overflowing geometry so overlayScrollbars computes
+    // thumb metrics and maps pointer drags to scrollTop offsets.
+    scroller.style.overflowY = "auto";
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 800 });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(scroller, "scrollWidth", { configurable: true, value: 800 });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 2000 });
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 800,
+      bottom: 200,
+      width: 800,
+      height: 200,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(host, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 800,
+      bottom: 200,
+      width: 800,
+      height: 200,
+      toJSON: () => ({}),
+    });
+
+    // Let the follow-latest settle loop snap to the bottom and keep following
+    // through programmatic scroll updates.
+    vi.advanceTimersByTime(150);
+    await tick();
+    expect(ui.followLatest).toBe(true);
+    expect(scroller.scrollTop).toBe(2000);
+    // Clamp scrollTop to real maxScroll (1800) as a browser would, then trigger
+    // overlayScrollbars measurement so the thumb reflects the bottom offset.
+    scroller.scrollTop = 1800;
+    scroller.dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(20);
+
+    // Drag the overlay thumb upward by 100px from the bottom.
+    const PointerEventCtor = typeof PointerEvent === "function" ? PointerEvent : MouseEvent;
+    thumb.dispatchEvent(
+      new PointerEventCtor("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientY: 180,
+      }),
+    );
+    window.dispatchEvent(
+      new PointerEventCtor("pointermove", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientY: 80,
+      }),
+    );
+    window.dispatchEvent(
+      new PointerEventCtor("pointerup", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientY: 80,
+      }),
+    );
+
+    const draggedScrollTop = scroller.scrollTop;
+    expect(draggedScrollTop).toBeLessThan(1800);
+
+    // Advance past several 100ms follow-settle ticks; the dragged position must hold.
+    vi.advanceTimersByTime(350);
+    await tick();
+    expect(ui.followLatest).toBe(false);
+    expect(scroller.scrollTop).toBe(draggedScrollTop);
+  });
+
+  it("cancels follow latest when clicking the overlay scrollbar track", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    messages.messages = Array.from({ length: 20 }, (_, index) => makeMessage(index));
+    messages.messageCount = 20;
+    messages.hasOlder = false;
+    ui.followLatest = true;
+    ui.followLatestRequest = 1;
+
+    component = mount(MessageList, { target: document.body });
+    await tick();
+
+    const scroller = document.querySelector<HTMLElement>(".message-list-scroll")!;
+    const host = document.querySelector<HTMLElement>(".find-viewport")!;
+    const track = host.querySelector<HTMLElement>('[data-kit-scrollbar="y"]')!;
+    expect(track).not.toBeNull();
+
+    scroller.style.overflowY = "auto";
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 800 });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(scroller, "scrollWidth", { configurable: true, value: 800 });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 2000 });
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 800,
+      bottom: 200,
+      width: 800,
+      height: 200,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(host, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 800,
+      bottom: 200,
+      width: 800,
+      height: 200,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(track, "getBoundingClientRect").mockReturnValue({
+      x: 790,
+      y: 2,
+      top: 2,
+      left: 790,
+      right: 800,
+      bottom: 198,
+      width: 10,
+      height: 196,
+      toJSON: () => ({}),
+    });
+
+    vi.advanceTimersByTime(150);
+    await tick();
+    expect(ui.followLatest).toBe(true);
+    scroller.scrollTop = 1800;
+    scroller.dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(20);
+
+    const PointerEventCtor = typeof PointerEvent === "function" ? PointerEvent : MouseEvent;
+    track.dispatchEvent(
+      new PointerEventCtor("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientY: 20,
+      }),
+    );
+    window.dispatchEvent(
+      new PointerEventCtor("pointerup", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientY: 20,
+      }),
+    );
+
+    const jumpedScrollTop = scroller.scrollTop;
+    expect(jumpedScrollTop).toBeLessThan(1800);
+
+    vi.advanceTimersByTime(350);
+    await tick();
+    expect(ui.followLatest).toBe(false);
+    expect(scroller.scrollTop).toBe(jumpedScrollTop);
   });
 });
 

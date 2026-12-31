@@ -91,6 +91,20 @@ func TestFinalizeReportingHourCanonicalizesOrderingAndIgnoresInputDigest(t *test
 	assert.Equal(t, finalized.Digest, decoded["digest"])
 }
 
+func TestFinalizeReportingHourDigestIncludesPollTime(t *testing.T) {
+	hour := quietReportingHourFixture("2026-07-28-00")
+	hour.SchemaVersion = ReportingAccountSchemaVersion
+	hour.BucketSeconds = 300
+	hour.Joint = &ReportingJoint{}
+	hour.PolledAt = "2026-07-29T01:00:00.000000Z"
+	first, _, err := FinalizeReportingHour(hour)
+	require.NoError(t, err)
+	hour.PolledAt = "2026-07-29T02:00:00.000000Z"
+	second, _, err := FinalizeReportingHour(hour)
+	require.NoError(t, err)
+	assert.NotEqual(t, first.Digest, second.Digest)
+}
+
 func TestFinalizeReportingHourDigestVector(t *testing.T) {
 	hour := quietReportingHourFixture("2026-07-28-00")
 	hour.Digest = "sha256:stale-derived-field"
@@ -187,5 +201,72 @@ func quietReportingHourFixture(period string) ReportingHour {
 		Activity: ReportingActivity{
 			Buckets: buckets,
 		},
+	}
+}
+
+func TestReportingCursorEventsSortByConversation(t *testing.T) {
+	hour := quietReportingHourFixture("2026-07-29-13")
+	hour.SchemaVersion = ReportingCursorSchemaVersion
+	hour.BucketSeconds = 300
+	hour.Joint = &ReportingJoint{}
+	hour.CursorEvents = []ReportingCursorEvent{
+		{Key: "z", ConversationID: "a"},
+		{Key: "a", ConversationID: "b"},
+		{Key: "a", ConversationID: "a"},
+	}
+	hour.CursorPolls = []ReportingCursorPoll{{Account: "12", PolledAt: "first"}}
+	first, _, err := FinalizeReportingHour(hour)
+	require.NoError(t, err)
+	assert.Equal(t, []ReportingCursorEvent{{Key: "a", ConversationID: "a"}, {Key: "a", ConversationID: "b"}, {Key: "z", ConversationID: "a"}}, first.CursorEvents)
+	hour.CursorEvents = slices.Clone(hour.CursorEvents)
+	slices.Reverse(hour.CursorEvents)
+	reordered, _, err := FinalizeReportingHour(hour)
+	require.NoError(t, err)
+	assert.Equal(t, first.Digest, reordered.Digest)
+	hour.CursorEvents[0].OutputTokens++
+	changed, _, err := FinalizeReportingHour(hour)
+	require.NoError(t, err)
+	assert.NotEqual(t, first.Digest, changed.Digest)
+	hour.CursorEvents[0].OutputTokens--
+	hour.CursorPolls = []ReportingCursorPoll{{Account: "12", PolledAt: "later"}}
+	changed, _, err = FinalizeReportingHour(hour)
+	require.NoError(t, err)
+	assert.NotEqual(t, first.Digest, changed.Digest)
+}
+
+func TestReportingStartFolderCanonicalProject(t *testing.T) {
+	entry := ProjectMapEntry{DisplayLabel: "example", Resolution: ProjectResolutionUnknown}
+	got, err := MarshalCanonical(entry)
+	require.NoError(t, err)
+	assert.Equal(t, `{"display_label":"example","resolution":"unknown"}`, string(got))
+	entry.StartFolderOnly = true
+	got, err = MarshalCanonical(entry)
+	require.NoError(t, err)
+	assert.Equal(t, `{"display_label":"example","resolution":"unknown","start_folder_only":true}`, string(got))
+}
+
+func TestReportingStartFolderValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		schema  int
+		machine bool
+		folders []string
+		message string
+	}{
+		{"schema", 8, true, []string{"/home/example"}, "requires --schema-version 9 or 10 and --by-machine"},
+		{"machine", 9, false, []string{"/home/example"}, "requires --schema-version 9 or 10 and --by-machine"},
+		{"empty", 9, true, []string{""}, "non-empty UTF-8 path"},
+		{"invalid", 9, true, []string{string([]byte{0xff})}, "non-empty UTF-8 path"},
+		{"valid", 9, true, []string{"/home/example"}, ""},
+		{"session", 10, true, []string{"/home/example"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateReportingStartFolders(tc.schema, tc.machine, tc.folders)
+			if tc.message == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.message)
+			}
+		})
 	}
 }

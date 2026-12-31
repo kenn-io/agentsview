@@ -5,6 +5,7 @@ package rawderive
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +20,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/forge"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -52,7 +55,6 @@ func TestSandboxKernelControls(t *testing.T) {
 			cmd := exec.CommandContext(childCtx, os.Args[0], "--sandbox-kernel-test", mode, source, jail, outside)
 			cmd.Env = []string{"GOMAXPROCS=2", "GOMEMLIMIT=" + parserGoMemoryLimit}
 			require.NoError(t, configureParserNamespace(cmd))
-			start := time.Now()
 			var checks map[string]bool
 			err := runParserProcess(ctx, stopChild, cmd, nil, parserOutputLimit, parserErrorLimit, func(src io.Reader) error {
 				return json.NewDecoder(src).Decode(&checks)
@@ -66,13 +68,19 @@ func TestSandboxKernelControls(t *testing.T) {
 				}
 			} else {
 				require.Error(t, err)
+				// The child ended before the hang guard, so the guard's
+				// cancellation did not kill it.
 				require.NoError(t, ctx.Err())
-				assert.Less(t, time.Since(start), 38*time.Second)
 				if mode == "cpu" {
 					status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
 					require.True(t, ok)
 					assert.Equal(t, syscall.SIGKILL, status.Signal())
-					assert.Greater(t, time.Since(start), 20*time.Second)
+					// The kernel kills at the 30-second RLIMIT_CPU hard limit;
+					// an early kill from the parent leaves less CPU time used.
+					// The reported time can fall slightly below the limit, by
+					// 0.8% on a CI runner, so allow 10%.
+					cpu := cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+					assert.GreaterOrEqual(t, cpu, 27*time.Second)
 				} else {
 					assert.Equal(t, 2, cmd.ProcessState.ExitCode(), "Go hard allocation failure")
 				}
@@ -104,7 +112,7 @@ func TestSandboxProviderJSONAndSQLite(t *testing.T) {
 		ids       []string
 	}{
 		{"json", parser.AgentClaude, "project/session-a.jsonl", "/canonical/project/session-a.jsonl", []byte(`{"type":"user","timestamp":"2026-08-13T12:00:00Z","uuid":"u1","sessionId":"session-a","message":{"content":"hello"},"cwd":"/work/project"}` + "\n" + `{"type":"assistant","timestamp":"2026-08-13T12:00:01Z","uuid":"a1","parentUuid":"u1","sessionId":"session-a","message":{"content":"hi"}}` + "\n"), []string{"session-a"}},
-		{"sqlite", parser.AgentForge, parser.ForgeDBFilename, parser.ForgeDBFilename, forgeSnapshotFixture(t, map[string]string{"conv-001": "2026-05-02 09:58:15", "conv-002": "2026-05-03 09:58:15"}), []string{"forge:conv-001", "forge:conv-002"}},
+		{"sqlite", parser.AgentForge, forge.ForgeDBFilename, forge.ForgeDBFilename, forgeSnapshotFixture(t, map[string]string{"conv-001": "2026-05-02 09:58:15", "conv-002": "2026-05-03 09:58:15"}), []string{"forge:conv-001", "forge:conv-002"}},
 	}
 	for _, f := range fixtures {
 		t.Run(f.name, func(t *testing.T) {
@@ -122,7 +130,7 @@ func TestSandboxProviderJSONAndSQLite(t *testing.T) {
 				assert.Equal(t, id, got.Outcome.Results[i].Result.Session.ID)
 				require.Len(t, got.Outcome.Results[i].Result.Messages, 2)
 			}
-			plain, err := NewProviderParser(parser.ProviderFactories(), "hosted")
+			plain, err := NewProviderParser(providers.Factories(), "hosted")
 			require.NoError(t, err)
 			expected, err := plain.Parse(t.Context(), m, tree)
 			require.NoError(t, err)
@@ -165,7 +173,7 @@ func TestSandboxCodexOutcomesAboveFormerLimit(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.NoError(t, file.Close())
-			provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{FullSessionID: "codex:" + id})
 			require.NoError(t, err)
@@ -202,4 +210,85 @@ type byteCountWriter struct{ bytes int64 }
 func (w *byteCountWriter) Write(p []byte) (int, error) {
 	w.bytes += int64(len(p))
 	return len(p), nil
+}
+
+func TestSandboxAntigravityCompanions(t *testing.T) {
+	p, err := NewSubprocessParser(20 * time.Second)
+	require.NoError(t, err)
+	sandboxErr := p.Preflight(t.Context())
+	for _, workspaceSource := range []string{"history", "cache", "summaries"} {
+		t.Run(workspaceSource, func(t *testing.T) {
+			root := t.TempDir()
+			const id = "11111111-2222-3333-4444-555555555551"
+			primary := filepath.Join(root, "conversations", id+".db")
+			require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
+			conversation, err := sql.Open("sqlite3", primary)
+			require.NoError(t, err)
+			_, err = conversation.ExecContext(t.Context(), `CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, has_subtrajectory NUMERIC, metadata BLOB, error_details BLOB, permissions BLOB, task_details BLOB, render_info BLOB, step_payload BLOB, step_format INTEGER); INSERT INTO steps(idx,step_type,step_payload) VALUES (0,14,X'0001')`)
+			require.NoError(t, err)
+			require.NoError(t, conversation.Close())
+			writePiDeriveFixture(t, filepath.Join(root, "conversations", id+".trajectory.json"), `{"cascadeId":"`+id+`","steps":[{"type":"CORTEX_STEP_TYPE_USER_INPUT","metadata":{"createdAt":"2026-06-10T20:40:00Z"},"userInput":{"userResponse":"Preserve the session"}},{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","metadata":{"createdAt":"2026-06-10T20:41:00Z"},"plannerResponse":{"response":"Preserved"}}]}`)
+			writePiDeriveFixture(t, filepath.Join(root, "brain", id, "task.md"), "# Preserve the session")
+			history := `{"conversationId":"` + id + `","display":"Preserve the session","timestamp":1779000000000}`
+			cache := `{}`
+			workspace := `[]`
+			switch workspaceSource {
+			case "history":
+				history = `{"conversationId":"` + id + `","workspace":"/work/demo","display":"Preserve the session","timestamp":1779000000000}`
+			case "cache":
+				cache = `{"/work/demo":"` + id + `"}`
+			case "summaries":
+				workspace = `["file:///work/demo"]`
+			}
+			writePiDeriveFixture(t, filepath.Join(root, "history.jsonl"), history+"\n")
+			writePiDeriveFixture(t, filepath.Join(root, "cache", "last_conversations.json"), cache)
+			summaries, err := sql.Open("sqlite3", filepath.Join(root, parser.AntigravitySummariesDBName))
+			require.NoError(t, err)
+			_, err = summaries.ExecContext(t.Context(), `CREATE TABLE conversation_summaries(conversation_id TEXT, workspace_uris TEXT, title TEXT); INSERT INTO conversation_summaries VALUES (?, ?, 'Preserve the session')`, id, workspace)
+			require.NoError(t, err)
+			require.NoError(t, summaries.Close())
+			provider, ok := providers.New(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := provider.Discover(t.Context())
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			local, err := provider.Parse(parser.WithoutFilesystemProjectDiscovery(t.Context()), parser.ParseRequest{Source: sources[0]})
+			require.NoError(t, err)
+			raw, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
+			require.NoError(t, err)
+			require.Len(t, raw.Sources, 1)
+			manifest, objects := manifestFromCapturePlan(t, parser.AgentAntigravityCLI, provider, raw.Sources[0])
+			tree, err := (Materializer{Store: &materializerStore{objects: objects}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(t.Context(), manifest)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, tree.Cleanup()) })
+			plain, err := NewProviderParser(providers.Factories(), "hosted")
+			require.NoError(t, err)
+			expected, err := plain.Parse(t.Context(), manifest, tree)
+			require.NoError(t, err)
+			require.Len(t, expected.Outcome.Results, 1)
+			require.Len(t, local.Results, 1)
+			assert.Equal(t, local.Results[0].Result.Session.Cwd, expected.Outcome.Results[0].Result.Session.Cwd)
+			assert.Equal(t, local.Results[0].Result.Session.Project, expected.Outcome.Results[0].Result.Session.Project)
+			assert.Equal(t, local.Results[0].Result.Messages, expected.Outcome.Results[0].Result.Messages)
+			// Exercise the sandbox's change of root even without kernel isolation.
+			other, err := (Materializer{Store: &materializerStore{objects: objects}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(t.Context(), manifest)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, other.Cleanup()) })
+			relocated, err := plain.Parse(t.Context(), manifest, other)
+			require.NoError(t, err)
+			require.Len(t, relocated.Outcome.Results, 1)
+			assert.Equal(t, expected.Outcome.Results[0].Result.Session.File.Hash, relocated.Outcome.Results[0].Result.Session.File.Hash)
+			t.Run("sandbox", func(t *testing.T) {
+				if sandboxErr != nil {
+					if os.Getenv("RAW_SANDBOX_REQUIRED") == "1" {
+						require.NoError(t, sandboxErr)
+					}
+					t.Skip("kernel isolation unavailable")
+				}
+				isolated, err := p.Parse(t.Context(), manifest, tree)
+				require.NoError(t, err)
+				assert.Equal(t, expected, isolated)
+			})
+		})
+	}
 }

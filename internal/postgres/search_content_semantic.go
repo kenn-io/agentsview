@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // searchContentSemanticPG runs mode "semantic" on the PostgreSQL store,
@@ -13,13 +14,13 @@ import (
 // over-fetches ranked hits from the wired VectorSearcher, keeps hits whose
 // session passes the filter's metadata scope (the sidebar-child exclusion is
 // lifted -- f.Scope governs subordinate-unit visibility instead, dropping hits
-// db.ScopeExcludes rules out), routes the survivors through the same RRF merge
-// hybrid uses as a one-leg fusion (db.ApplySubordinatePenalty, so subordinate
+// searchdb.ScopeExcludes rules out), routes the survivors through the same RRF merge
+// hybrid uses as a one-leg fusion (searchdb.ApplySubordinatePenalty, so subordinate
 // units are penalized identically while matches keep the searcher's own
 // scores), enriches surviving anchor (session_id, ordinal) pairs with
 // session/message metadata in one query, and returns them in the fused order,
 // truncated to f.Limit. The caller (SearchContent) has already run
-// db.ValidateSemanticFilter and confirmed a searcher is wired.
+// searchdb.ValidateSemanticFilter and confirmed a searcher is wired.
 func (s *Store) searchContentSemanticPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
@@ -28,7 +29,7 @@ func (s *Store) searchContentSemanticPG(
 		return db.ContentSearchPage{}, s.semanticUnavailableError()
 	}
 
-	k := max(f.Limit*4, db.SemanticOverfetchMin)
+	k := max(f.Limit*4, searchdb.SemanticOverfetchMin)
 	surviving, err := s.survivingVectorHitsPG(ctx, f, searcher, k)
 	if err != nil {
 		return db.ContentSearchPage{}, err
@@ -36,7 +37,7 @@ func (s *Store) searchContentSemanticPG(
 	if len(surviving) == 0 {
 		return db.ContentSearchPage{}, nil
 	}
-	surviving = db.ApplySubordinatePenalty(surviving)
+	surviving = searchdb.ApplySubordinatePenalty(surviving)
 
 	meta, err := s.enrichSemanticHitsPG(ctx, surviving)
 	if err != nil {
@@ -65,6 +66,7 @@ func (s *Store) searchContentSemanticPG(
 			Relationship:       info.relationshipType,
 			ParentSessionID:    info.parentSessionID,
 			Sidechain:          info.isSidechain,
+			System:             info.isSystem,
 			Timestamp:          info.timestamp,
 			Snippet:            f.SemanticSnippet(info.content, h.Snippet),
 			Score:              &score,
@@ -84,7 +86,7 @@ func (s *Store) searchContentSemanticPG(
 func (s *Store) survivingVectorHitsPG(
 	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int,
 ) ([]db.VectorHit, error) {
-	return db.SelectSurvivingVectorHits(ctx, f, searcher, k, s.semanticAllowedSessionIDsPG)
+	return searchdb.SelectSurvivingVectorHits(ctx, f, searcher, k, s.semanticAllowedSessionIDsPG)
 }
 
 // semanticAllowedSessionIDsPG returns activity eligibility for ids passing
@@ -152,7 +154,7 @@ type pgSemanticHitInfo struct {
 	displayName                              *string
 	transcriptRevision                       string
 	relationshipType, parentSessionID        string
-	isSidechain                              bool
+	isSidechain, isSystem                    bool
 }
 
 // enrichSemanticHitsPG looks up session/message metadata for hits' anchor
@@ -176,16 +178,16 @@ func (s *Store) enrichSemanticHitsPG(
 		ordinals[i] = int32(h.Ordinal)
 	}
 
-	const query = `
+	query := `
 SELECT m.session_id, s.project, s.agent, s.machine, COALESCE(s.display_name, s.session_name), m.role, m.ordinal,
        m.timestamp, m.content, COALESCE(m.dialogue_text, m.content),
        s.transcript_revision,
        s.relationship_type, COALESCE(s.parent_session_id, ''),
-       m.is_sidechain
+       m.is_sidechain, m.is_system
   FROM (SELECT unnest($1::text[]) AS session_id,
                unnest($2::int[]) AS ordinal) h
   JOIN messages m ON m.session_id = h.session_id AND m.ordinal = h.ordinal
-  JOIN sessions s ON s.id = m.session_id`
+  JOIN sessions s ON s.id = m.session_id WHERE ` + db.NotWithdrawnSQL("m")
 
 	rows, err := s.pg.QueryContext(ctx, query, sessionIDs, ordinals)
 	if err != nil {
@@ -202,7 +204,7 @@ SELECT m.session_id, s.project, s.agent, s.machine, COALESCE(s.display_name, s.s
 			&info.role, &ref.Ordinal, &ts, &info.content, &info.dialogueContent,
 			&info.transcriptRevision,
 			&info.relationshipType, &info.parentSessionID,
-			&info.isSidechain); err != nil {
+			&info.isSidechain, &info.isSystem); err != nil {
 			return nil, fmt.Errorf("scan pg semantic hit: %w", err)
 		}
 		if ts != nil {

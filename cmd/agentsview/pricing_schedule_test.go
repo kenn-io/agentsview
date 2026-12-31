@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -14,69 +12,19 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/poller"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/kit/stacktest"
 )
 
 // Resync may spend up to five seconds draining SQLite connections before a
 // swap, and the surrounding work can take longer on loaded Windows runners.
 const pricingResyncTestTimeout = 30 * time.Second
-
-// pricingCatalogTransport serves fixed catalogs and records fetch attempts.
-type pricingCatalogTransport struct {
-	requests chan *http.Request
-	fail     func(*http.Request) bool
-}
-
-func (t pricingCatalogTransport) RoundTrip(
-	req *http.Request,
-) (*http.Response, error) {
-	t.requests <- req
-	if t.fail != nil && t.fail(req) {
-		return nil, errors.New("simulated pricing catalog transport failure")
-	}
-	var body string
-	switch req.URL.String() {
-	case "https://raw.githubusercontent.com/pydantic/genai-prices/main/prices/new_data/v2/data.json":
-		// GenAI Prices rejects catalogs without providers.
-		body = `[{
-			"id": "test-provider",
-			"model_match": {"starts_with": "test-model"},
-			"models": [{
-				"id": "test-model",
-				"match": {"equals": "test-model"},
-				"prices": {"input_mtok": 1}
-			}]
-		}]`
-	case "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json":
-		body = `{
-			"scheduled-model": {
-				"input_cost_per_token": 0.000002,
-				"litellm_provider": "test"
-			}
-		}`
-	case "https://openrouter.ai/api/v1/models":
-		body = `{"data": []}`
-	default:
-		return nil, fmt.Errorf("unexpected pricing URL: %s", req.URL)
-	}
-	return &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(strings.NewReader(body)),
-	}, nil
-}
-
-func withPricingCatalogTransport(t *testing.T, transport http.RoundTripper) {
-	t.Helper()
-	original := http.DefaultTransport
-	http.DefaultTransport = transport
-	t.Cleanup(func() {
-		http.DefaultTransport = original
-	})
-}
 
 func TestPricingRefreshStartsDespiteRecentAttemptAndRecovers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -89,9 +37,9 @@ func TestPricingRefreshStartsDespiteRecentAttemptAndRecovers(t *testing.T) {
 		))
 
 		failing := true
-		withPricingCatalogTransport(t, pricingCatalogTransport{
-			requests: make(chan *http.Request, 6),
-			fail:     func(*http.Request) bool { return failing },
+		clitest.WithPricingCatalogTransport(t, clitest.PricingCatalogTransport{
+			Requests: make(chan *http.Request, 6),
+			Fail:     func(*http.Request) bool { return failing },
 		})
 
 		ctx, cancel := context.WithCancel(t.Context())
@@ -125,7 +73,7 @@ func TestPricingWritesWaitForResyncSwap(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
 			engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{})
 			t.Cleanup(engine.Close)
-			dbtest.EnsureTestDBAt(t, engine.ResyncTempPath())
+			coretest.EnsureAt(t, engine.ResyncTempPath())
 
 			swapEntered := make(chan error, 1)
 			releaseSwap := make(chan struct{})
@@ -145,11 +93,11 @@ func TestPricingWritesWaitForResyncSwap(t *testing.T) {
 			awaitPricingResult(t, swapEntered)
 
 			requests := make(chan *http.Request, 3)
-			withPricingCatalogTransport(t, pricingCatalogTransport{requests: requests})
+			clitest.WithPricingCatalogTransport(t, clitest.PricingCatalogTransport{Requests: requests})
 			runDone := make(chan error, 1)
 			go func() {
 				if tc.seed {
-					seedPricing(t.Context(), database, engine)
+					query.SeedPricing(t.Context(), database, engine)
 					runDone <- nil
 				} else {
 					job := pricingRefreshJob(database, engine)
@@ -220,7 +168,7 @@ func TestRunPricingRefreshRewarmsAfterCommittedWrites(t *testing.T) {
 			rewarmer := &fakeUsageCacheRewarmer{
 				digest: "before", digestErr: tt.digestErr, err: tt.rewarm,
 			}
-			err := runPricingRefresh(t.Context(), nil, func(context.Context) error {
+			err := runPricingRefresh(t.Context(), func(context.Context) error {
 				assert.Zero(t, rewarmer.calls, "re-warm must wait for the refresh")
 				if tt.writes {
 					rewarmer.digest = "after"
@@ -231,4 +179,148 @@ func TestRunPricingRefreshRewarmsAfterCommittedWrites(t *testing.T) {
 			assert.Equal(t, tt.wantCalls, rewarmer.calls)
 		})
 	}
+}
+
+func TestPricingRefreshReleasesSyncLockDuringNetworkFetch(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{})
+	t.Cleanup(engine.Close)
+
+	fetchStarted := make(chan struct{})
+	releaseFetch := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseFetch) })
+	t.Cleanup(release)
+
+	clitest.WithPricingCatalogTransport(t, clitest.PricingCatalogTransport{
+		Requests: make(chan *http.Request, 3),
+		Before: func(req *http.Request) {
+			if strings.Contains(req.URL.String(), "genai-prices") {
+				close(fetchStarted)
+				select {
+				case <-releaseFetch:
+				case <-req.Context().Done():
+				}
+			}
+		},
+	})
+
+	runDone := make(chan error, 1)
+	go func() {
+		job := pricingRefreshJob(database, engine)
+		runDone <- job.Run(t.Context())
+	}()
+
+	select {
+	case <-fetchStarted:
+	case <-time.After(pricingResyncTestTimeout):
+		stacktest.Dump(t)
+		require.FailNow(t, "pricing refresh did not begin fetching")
+	}
+
+	require.NoError(t, engine.TryRunExclusive(func() error { return nil }),
+		"sync lock must stay free while pricing refresh fetches upstream catalogs")
+
+	release()
+	awaitPricingResult(t, runDone)
+
+	price, err := database.GetModelPricing("scheduled-model")
+	require.NoError(t, err)
+	require.NotNil(t, price)
+}
+
+func TestPricingRefreshWritesReplacementDatabaseAfterSwapDuringFetch(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{})
+	t.Cleanup(engine.Close)
+	coretest.EnsureAt(t, engine.ResyncTempPath())
+
+	fetchStarted := make(chan struct{})
+	releaseFetch := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseFetch) })
+	t.Cleanup(release)
+
+	clitest.WithPricingCatalogTransport(t, clitest.PricingCatalogTransport{
+		Requests: make(chan *http.Request, 3),
+		Before: func(req *http.Request) {
+			if strings.Contains(req.URL.String(), "genai-prices") {
+				close(fetchStarted)
+				select {
+				case <-releaseFetch:
+				case <-req.Context().Done():
+				}
+			}
+		},
+	})
+
+	runDone := make(chan error, 1)
+	go func() {
+		job := pricingRefreshJob(database, engine)
+		runDone <- job.Run(t.Context())
+	}()
+
+	select {
+	case <-fetchStarted:
+	case <-time.After(pricingResyncTestTimeout):
+		stacktest.Dump(t)
+		require.FailNow(t, "pricing refresh did not begin fetching")
+	}
+
+	require.NoError(t, engine.RunExclusive(func() error {
+		if _, err := engine.SwapResyncDatabase(t.Context(), engine.ResyncTempPath()); err != nil {
+			return err
+		}
+		return engine.ResetCachesAfterSwap(t.Context())
+	}))
+
+	release()
+	awaitPricingResult(t, runDone)
+
+	price, err := database.GetModelPricing("scheduled-model")
+	require.NoError(t, err)
+	require.NotNil(t, price, "fetched pricing must land in the replacement database")
+}
+
+func TestPricingRefreshCancelsWhileWaitingForSyncLock(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{})
+	t.Cleanup(engine.Close)
+
+	lockHeld := make(chan struct{})
+	releaseLock := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseLock) })
+	t.Cleanup(release)
+
+	holderDone := make(chan error, 1)
+	go func() {
+		holderDone <- engine.RunExclusive(func() error {
+			close(lockHeld)
+			<-releaseLock
+			return nil
+		})
+	}()
+	<-lockHeld
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	runDone := make(chan error, 1)
+	go func() {
+		job := pricingRefreshJob(database, engine)
+		runDone <- job.Run(ctx)
+	}()
+
+	require.Eventually(t, func() bool {
+		return testutil.GoroutineBlockedOnMutexIn("lockctx.Lock")
+	}, pricingResyncTestTimeout, 5*time.Millisecond)
+	cancel()
+	select {
+	case err := <-runDone:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		release()
+		stacktest.Dump(t)
+		require.FailNow(t, "canceled pricing refresh kept waiting for sync lock")
+	}
+
+	release()
+	awaitPricingResult(t, holderDone)
 }

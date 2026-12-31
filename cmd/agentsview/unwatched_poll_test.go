@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/stacktest"
 
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -75,8 +77,8 @@ func (s *cancelBlockingUnwatchedPollSyncer) ReconcileProviderRoots(
 	return ctx.Err()
 }
 
-func (s *cancelBlockingUnwatchedPollSyncer) ReconcileProviderRootsGrouped(
-	ctx context.Context, groups []agentsync.ProviderRootsGroup,
+func (s *cancelBlockingUnwatchedPollSyncer) PollProviderRootsGrouped(
+	ctx context.Context, groups []agentsync.ProviderRootsGroup, _ bool,
 ) error {
 	return reconcileGroupsSequentially(ctx, groups, s.ReconcileProviderRoots)
 }
@@ -104,8 +106,8 @@ func (s *blockingUnwatchedPollSyncer) ReconcileProviderRoots(
 	return nil
 }
 
-func (s *blockingUnwatchedPollSyncer) ReconcileProviderRootsGrouped(
-	ctx context.Context, groups []agentsync.ProviderRootsGroup,
+func (s *blockingUnwatchedPollSyncer) PollProviderRootsGrouped(
+	ctx context.Context, groups []agentsync.ProviderRootsGroup, _ bool,
 ) error {
 	return reconcileGroupsSequentially(ctx, groups, s.ReconcileProviderRoots)
 }
@@ -133,8 +135,8 @@ func (s *recordingUnwatchedPollSyncer) ReconcileProviderRoots(
 	return nil
 }
 
-func (s *recordingUnwatchedPollSyncer) ReconcileProviderRootsGrouped(
-	ctx context.Context, groups []agentsync.ProviderRootsGroup,
+func (s *recordingUnwatchedPollSyncer) PollProviderRootsGrouped(
+	ctx context.Context, groups []agentsync.ProviderRootsGroup, _ bool,
 ) error {
 	return reconcileGroupsSequentially(ctx, groups, s.ReconcileProviderRoots)
 }
@@ -173,7 +175,7 @@ func TestFormatUnwatchedPollScopes(t *testing.T) {
 }
 
 func TestUnwatchedPollLogsPolledScopesAndDuration(t *testing.T) {
-	var output syncBuffer
+	var output clitest.SyncBuffer
 	originalWriter := log.Writer()
 	originalFlags := log.Flags()
 	originalPrefix := log.Prefix()
@@ -220,6 +222,7 @@ func TestUnwatchedPollLogsPolledScopesAndDuration(t *testing.T) {
 }
 
 func TestUnwatchedPollConcurrentAddDeduplicatesUpdatedRootSet(t *testing.T) {
+	t.Parallel()
 	ticks := make(chan time.Time)
 	syncer := &recordingUnwatchedPollSyncer{wake: make(chan struct{}, 4)}
 	coordinator := newUnwatchedPollCoordinatorWithTicks(
@@ -257,6 +260,7 @@ func TestUnwatchedPollConcurrentAddDeduplicatesUpdatedRootSet(t *testing.T) {
 }
 
 func TestUnwatchedPollTickUsesRootsAddedAfterStart(t *testing.T) {
+	t.Parallel()
 	ticks := make(chan time.Time, 1)
 	syncer := &recordingUnwatchedPollSyncer{wake: make(chan struct{}, 2)}
 	coordinator := newUnwatchedPollCoordinatorWithTicks(
@@ -280,6 +284,7 @@ func TestUnwatchedPollTickUsesRootsAddedAfterStart(t *testing.T) {
 }
 
 func TestUnwatchedPollSkipsAbsentObligatedRootUntilItReturns(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		parent := t.TempDir()
 		root := filepath.Join(parent, "provider")
@@ -328,6 +333,7 @@ func TestUnwatchedPollSkipsAbsentObligatedRootUntilItReturns(t *testing.T) {
 // of authoritatively reconciling the still-present <root>, which would
 // tombstone every session under the vanished subtree.
 func TestUnwatchedPollDefersScopesWhileProbePathMissing(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		configured := t.TempDir()
 		physical := filepath.Join(configured, "tmp")
@@ -374,6 +380,7 @@ func TestUnwatchedPollDefersScopesWhileProbePathMissing(t *testing.T) {
 // present shallow plan must not make <root> pollable, or authoritative
 // reconciliation would tombstone every session under the vanished subtree.
 func TestUnwatchedPollDefersSharedScopeWhileAnyProbeMissing(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		configured := t.TempDir()
 		sessions := filepath.Join(configured, "tmp")
@@ -514,6 +521,7 @@ func TestAvailableUnwatchedPollRootsBlocksMixedRelativeAndAbsoluteScopes(t *test
 // the volume root on Windows) already ends in the separator, so naive
 // root+separator prefix matching never sees any candidate as its descendant.
 func TestAvailableUnwatchedPollRootsBlocksScopesUnderFilesystemRoot(t *testing.T) {
+	t.Parallel()
 	candidate := t.TempDir()
 	fsRoot := filepath.VolumeName(candidate) + string(filepath.Separator)
 	obligations := []pollingObligation{
@@ -532,6 +540,7 @@ func TestAvailableUnwatchedPollRootsBlocksScopesUnderFilesystemRoot(t *testing.T
 // is missing, and A stays pollable. Polling A's root must not expand into B's
 // configured scope and tombstone B's baselined session as an empty discovery.
 func TestUnwatchedPollPreservesSessionsUnderBlockedOverlappingScope(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	nested := requireExistingPollRoot(t, base, "nested")
 	sourcePath := filepath.Join(nested, "project", "archived-session.jsonl")
@@ -566,7 +575,7 @@ func TestUnwatchedPollPreservesSessionsUnderBlockedOverlappingScope(t *testing.T
 		},
 	}
 	groups, _ := availableUnwatchedPollScopes(obligations)
-	if err := pollUnwatchedScopesOnce(t.Context(), engine, groups); err != nil {
+	if err := pollUnwatchedScopesOnce(t.Context(), engine, groups, false); err != nil {
 		t.Logf("pollUnwatchedScopesOnce: %v", err)
 	}
 	roots := availableUnwatchedPollRootsFlat(obligations)
@@ -640,6 +649,7 @@ func TestUnwatchedPollObligationUpdatesRemainResponsiveDuringReconciliation(
 }
 
 func TestUnwatchedPollStopCancelsAndJoinsActiveReconciliation(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		parentCtx, cancelParent := context.WithCancel(t.Context())
 		syncer := &cancelBlockingUnwatchedPollSyncer{
@@ -726,6 +736,7 @@ func TestUnwatchedPollParentCancellationCancelsJoinsAndRejectsUpdates(
 }
 
 func TestUnwatchedPollRemoveRootsStopsReconciliationAfterNativeRecovery(t *testing.T) {
+	t.Parallel()
 	ticks := make(chan time.Time, 1)
 	syncer := &recordingUnwatchedPollSyncer{wake: make(chan struct{}, 2)}
 	coordinator := newUnwatchedPollCoordinatorWithTicks(
@@ -750,6 +761,7 @@ func TestUnwatchedPollRemoveRootsStopsReconciliationAfterNativeRecovery(t *testi
 }
 
 func TestUnwatchedPollRemovingOneOverlappingObligationKeepsSharedRoot(t *testing.T) {
+	t.Parallel()
 	ticks := make(chan time.Time)
 	syncer := &recordingUnwatchedPollSyncer{wake: make(chan struct{}, 2)}
 	coordinator := newUnwatchedPollCoordinatorWithTicks(
@@ -808,6 +820,7 @@ func TestUnwatchedPollEmptyObligationNeverExpandsToFullReconciliation(t *testing
 }
 
 func TestUnwatchedPollStopIsConcurrentAndRejectsLaterRoots(t *testing.T) {
+	t.Parallel()
 	ticks := make(chan time.Time)
 	syncer := &recordingUnwatchedPollSyncer{wake: make(chan struct{}, 1)}
 	coordinator := newUnwatchedPollCoordinatorWithTicks(
@@ -833,6 +846,7 @@ func TestUnwatchedPollStopIsConcurrentAndRejectsLaterRoots(t *testing.T) {
 }
 
 func TestUnwatchedPollAddObligationRacingStopReturnsOwnershipOrStopped(t *testing.T) {
+	t.Parallel()
 	const attempts = 64
 	for i := range attempts {
 		ticks := make(chan time.Time)
@@ -1048,4 +1062,148 @@ func requirePollWithin(t *testing.T, ch <-chan struct{}, timeout time.Duration) 
 		stacktest.Dump(t)
 		require.FailNow(t, "poll did not run before timeout")
 	}
+}
+
+func TestUnwatchedPollTicksFollowOwnerGap(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ticks := make(chan time.Time)
+		syncer := &recordingUnwatchedPollSyncer{wake: make(chan struct{}, 8)}
+		coordinator := newUnwatchedPollCoordinatorWithTicks(
+			t.Context(), syncer, ticks, func() {}, func(run func()) { run() }, nil, time.Now, time.After,
+		)
+		defer coordinator.Stop()
+		var gap atomic.Int64
+		gap.Store(int64(collectionPaused))
+		coordinator.pollMu.Lock()
+		coordinator.gap = func() time.Duration { return time.Duration(gap.Load()) }
+		coordinator.pollMu.Unlock()
+		root := requireExistingPollRoot(t, t.TempDir(), "root")
+		require.NoError(t, coordinator.AddObligation(pollingObligation{
+			Key: "root", Scopes: []pollingScope{{Root: root}},
+		}))
+		tick := func() {
+			ticks <- time.Now()
+			synctest.Wait()
+		}
+
+		tick()
+		assert.Empty(t, syncer.snapshot(), "a paused owner's tick starts no pass")
+
+		gap.Store(int64(10 * time.Minute))
+		tick()
+		require.Len(t, syncer.snapshot(), 1, "the first tick after a pause polls")
+
+		time.Sleep(5 * time.Minute)
+		tick()
+		assert.Len(t, syncer.snapshot(), 1, "a tick inside the background gap starts no pass")
+
+		time.Sleep(5 * time.Minute)
+		tick()
+		assert.Len(t, syncer.snapshot(), 2, "a tick after the gap polls")
+
+		gap.Store(0)
+		time.Sleep(unwatchedPollInterval)
+		tick()
+		assert.Len(t, syncer.snapshot(), 3, "a live owner polls on every tick")
+	})
+}
+
+func TestUnwatchedPollTickDuringPassWaitsForOwnerGap(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ticks := make(chan time.Time)
+		release := make(chan struct{})
+		releaseOnce := sync.OnceFunc(func() { close(release) })
+		var passes atomic.Int32
+		syncer := &manualProviderPollSyncer{fn: func(context.Context, parser.AgentType, []string) error {
+			if passes.Add(1) == 1 {
+				<-release
+			}
+			return nil
+		}}
+		coordinator := newUnwatchedPollCoordinatorWithTicks(
+			t.Context(), syncer, ticks, func() {}, func(run func()) { run() }, nil, time.Now, time.After,
+		)
+		defer coordinator.Stop()
+		defer releaseOnce()
+		coordinator.pollMu.Lock()
+		coordinator.gap = func() time.Duration { return time.Hour }
+		coordinator.pollMu.Unlock()
+		root := requireExistingPollRoot(t, t.TempDir(), "root")
+		require.NoError(t, coordinator.AddObligation(pollingObligation{
+			Key: "root", Scopes: []pollingScope{{Root: root}},
+		}))
+		tick := func() {
+			ticks <- time.Now()
+			synctest.Wait()
+		}
+
+		tick()
+		require.Equal(t, int32(1), passes.Load(), "the first tick polls")
+		// The pass is still running when the next tick fires.
+		time.Sleep(unwatchedPollInterval)
+		tick()
+		time.Sleep(time.Minute)
+		releaseOnce()
+		synctest.Wait()
+
+		time.Sleep(59 * time.Minute)
+		synctest.Wait()
+		assert.Equal(t, int32(1), passes.Load(), "a tick that fired during a pass must not poll inside the owner's gap")
+
+		time.Sleep(time.Minute)
+		tick()
+		assert.Equal(t, int32(2), passes.Load(), "a tick after the gap polls")
+	})
+}
+
+func TestUnwatchedPollTickDuringCooldownWaitsForOwnerGap(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ticks := make(chan time.Time)
+		var passes atomic.Int32
+		syncer := &manualProviderPollSyncer{fn: func(context.Context, parser.AgentType, []string) error {
+			switch passes.Add(1) {
+			case 1:
+				time.Sleep(15 * time.Minute)
+			case 2:
+				time.Sleep(time.Minute)
+			}
+			return nil
+		}}
+		coordinator := newUnwatchedPollCoordinatorWithTicks(
+			t.Context(), syncer, ticks, func() {}, func(run func()) { run() }, nil, time.Now, time.After,
+		)
+		defer coordinator.Stop()
+		coordinator.pollMu.Lock()
+		coordinator.gap = func() time.Duration { return 10 * time.Minute }
+		coordinator.pollMu.Unlock()
+		root := requireExistingPollRoot(t, t.TempDir(), "root")
+		require.NoError(t, coordinator.AddObligation(pollingObligation{
+			Key: "root", Scopes: []pollingScope{{Root: root}},
+		}))
+		tick := func() {
+			ticks <- time.Now()
+			synctest.Wait()
+		}
+
+		tick() // Pass 1 runs from 0 to 15m.
+		time.Sleep(25 * time.Minute)
+		tick() // Due; waits out pass 1's 15m cooldown, so pass 2 runs 30m to 31m.
+		time.Sleep(2 * time.Minute)
+		tick() // Due against pass 1's completion; queued behind pass 2.
+		time.Sleep(13 * time.Minute)
+		synctest.Wait()
+		assert.Equal(t, int32(2), passes.Load(), "a tick queued during a cooldown must not poll inside the owner's gap after the next pass")
+
+		time.Sleep(time.Minute)
+		tick()
+		assert.Equal(t, int32(3), passes.Load(), "a tick after the gap polls")
+
+		time.Sleep(unwatchedPollInterval)
+		coordinator.requestPoll()
+		synctest.Wait()
+		assert.Equal(t, int32(4), passes.Load(), "a request still polls inside the owner's gap")
+	})
 }

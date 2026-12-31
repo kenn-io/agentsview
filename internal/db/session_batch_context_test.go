@@ -1,58 +1,29 @@
-package db
+package db_test
 
 import (
 	"context"
-	"sync"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-type cancelAfterChecksContext struct {
-	remaining atomic.Int64
-	done      chan struct{}
-	once      sync.Once
-}
-
-func newCancelAfterChecksContext(checks int64) *cancelAfterChecksContext {
-	ctx := &cancelAfterChecksContext{done: make(chan struct{})}
-	ctx.remaining.Store(checks)
-	return ctx
-}
-
-func (ctx *cancelAfterChecksContext) Deadline() (time.Time, bool) {
-	return time.Time{}, false
-}
-
-func (ctx *cancelAfterChecksContext) Done() <-chan struct{} { return ctx.done }
-
-func (ctx *cancelAfterChecksContext) Err() error {
-	if ctx.remaining.Add(-1) >= 0 {
-		return nil
-	}
-	ctx.once.Do(func() { close(ctx.done) })
-	return context.Canceled
-}
-
-func (ctx *cancelAfterChecksContext) Value(any) any { return nil }
-
 func TestWriteSessionBatchContextStopsDuringMessagePreparation(t *testing.T) {
-	database := testDB(t)
-	messages := make([]Message, 100)
+	database := coretest.Open(t)
+	messages := make([]db.Message, 100)
 	for i := range messages {
-		messages[i] = userMsg("message-cancel", i, "prompt")
+		messages[i] = coretest.UserMsg("message-cancel", i, "prompt")
 	}
 
 	result, err := database.WriteSessionBatchContext(
-		newCancelAfterChecksContext(10), []SessionBatchWrite{{
-			Session: Session{
+		coretest.NewUsageCountdownContext(10), []db.SessionBatchWrite{{
+			Session: db.Session{
 				ID: "message-cancel", Project: "project-a",
-				Machine: defaultMachine, Agent: defaultAgent,
+				Machine: coretest.DefaultMachine, Agent: coretest.DefaultAgent,
 			},
-			Messages: messages, DataVersion: CurrentDataVersion(),
+			Messages: messages, DataVersion: db.CurrentDataVersion(),
 		}},
 	)
 
@@ -64,22 +35,23 @@ func TestWriteSessionBatchContextStopsDuringMessagePreparation(t *testing.T) {
 }
 
 func TestWriteSessionBatchContextStopsDuringUsagePreparation(t *testing.T) {
-	database := testDB(t)
-	events := make([]UsageEvent, 100)
+	t.Parallel()
+	database := coretest.Open(t)
+	events := make([]db.UsageEvent, 100)
 	for i := range events {
-		events[i] = UsageEvent{
+		events[i] = db.UsageEvent{
 			SessionID: "usage-cancel", Source: "message",
 			OutputTokens: 1,
 		}
 	}
 
 	result, err := database.WriteSessionBatchContext(
-		newCancelAfterChecksContext(10), []SessionBatchWrite{{
-			Session: Session{
+		coretest.NewUsageCountdownContext(10), []db.SessionBatchWrite{{
+			Session: db.Session{
 				ID: "usage-cancel", Project: "project-a",
-				Machine: defaultMachine, Agent: defaultAgent,
+				Machine: coretest.DefaultMachine, Agent: coretest.DefaultAgent,
 			},
-			UsageEvents: events, DataVersion: CurrentDataVersion(),
+			UsageEvents: events, DataVersion: db.CurrentDataVersion(),
 		}},
 	)
 
@@ -93,28 +65,28 @@ func TestWriteSessionBatchContextStopsDuringUsagePreparation(t *testing.T) {
 func TestWriteSessionBatchKeepsMessageAggregatePrecedenceAfterSanitization(
 	t *testing.T,
 ) {
-	database := testDB(t)
+	database := coretest.Open(t)
 	const sessionID = "aggregate-precedence"
-	overLimit := MaxPlausibleTokens + 1
-	message := asstMsg(sessionID, 0, "answer")
+	overLimit := db.MaxPlausibleTokens + 1
+	message := coretest.AsstMsg(sessionID, 0, "answer")
 	message.OutputTokens = overLimit
 	message.HasOutputTokens = true
 	message.ContextTokens = overLimit
 	message.HasContextTokens = true
 
 	result, err := database.WriteSessionBatchContext(
-		t.Context(), []SessionBatchWrite{{
-			Session: Session{
+		t.Context(), []db.SessionBatchWrite{{
+			Session: db.Session{
 				ID: sessionID, Project: "project-a",
-				Machine: defaultMachine, Agent: defaultAgent,
+				Machine: coretest.DefaultMachine, Agent: coretest.DefaultAgent,
 				TotalOutputTokens: overLimit, HasTotalOutputTokens: true,
 				PeakContextTokens: overLimit, HasPeakContextTokens: true,
 			},
-			Messages: []Message{message},
-			UsageEvents: []UsageEvent{
+			Messages: []db.Message{message},
+			UsageEvents: []db.UsageEvent{
 				{
 					SessionID: sessionID, Source: "message",
-					InputTokens:          MaxPlausibleTokens,
+					InputTokens:          db.MaxPlausibleTokens,
 					CacheReadInputTokens: 1,
 					OutputTokens:         1_000_000,
 				},
@@ -123,7 +95,7 @@ func TestWriteSessionBatchKeepsMessageAggregatePrecedenceAfterSanitization(
 					OutputTokens: 1_000_001,
 				},
 			},
-			DataVersion: CurrentDataVersion(),
+			DataVersion: db.CurrentDataVersion(),
 		}},
 	)
 	require.NoError(t, err)
@@ -132,8 +104,8 @@ func TestWriteSessionBatchKeepsMessageAggregatePrecedenceAfterSanitization(
 	stored, err := database.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
-	assert.Equal(t, MaxPlausibleTokens, stored.TotalOutputTokens)
+	assert.Equal(t, db.MaxPlausibleTokens, stored.TotalOutputTokens)
 	assert.True(t, stored.HasTotalOutputTokens)
-	assert.Equal(t, MaxPlausibleTokens, stored.PeakContextTokens)
+	assert.Equal(t, db.MaxPlausibleTokens, stored.PeakContextTokens)
 	assert.True(t, stored.HasPeakContextTokens)
 }

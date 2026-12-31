@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { RecentEditsService } from "../../api/generated/index";
+import { RecentFileActivityService } from "../../api/generated/index";
+import { toolCallFingerprint } from "../../utils/tool-call-fingerprint.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { setLocale } from "../../i18n/index.js";
@@ -8,23 +9,26 @@ const mocks = vi.hoisted(() => ({
   scrollToOrdinal: vi.fn(),
   navigateToSession: vi.fn(),
   navigate: vi.fn(),
+  getMessages: vi.fn(),
   setProjectFilter: vi.fn(),
   getApiV1RecentEdits: vi.fn(async () => ({
     files: [
       {
         project: "agentsview",
         file_path: "/a/b/config.go",
-        edit_count: 3,
-        last_edited_at: "2026-06-24T12:00:00Z",
+        call_count: 3,
+        session_count: 1,
+        last_activity_at: "2026-06-24T12:00:00Z",
         last_session_id: "s1",
-        edits_truncated: true,
-        edits: [
+        calls_truncated: true,
+        calls: [
           {
             session_id: "s1",
             ordinal: 12,
             call_index: 0,
             tool_name: "Edit",
             category: "Edit",
+            call_fingerprint: "00000000",
             timestamp: "2026-06-24T12:00:00Z",
           },
         ],
@@ -35,8 +39,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../api/generated/index", () => ({
-  RecentEditsService: {
+  RecentFileActivityService: {
     getApiV1RecentEdits: mocks.getApiV1RecentEdits,
+  },
+  SessionsService: {
+    getApiV1SessionsByIdMessages: mocks.getMessages,
   },
 }));
 
@@ -67,6 +74,47 @@ vi.mock("../../stores/sessions.svelte.js", () => ({
 // @ts-ignore
 import RecentEditsPage from "./RecentEditsPage.svelte";
 
+function responseForPath(filePath: string) {
+  return {
+    files: [
+      {
+        project: "agentsview",
+        file_path: filePath,
+        call_count: 3,
+        session_count: 1,
+        last_activity_at: "2026-06-24T12:00:00Z",
+        last_session_id: "s1",
+        calls_truncated: true,
+        calls: [
+          {
+            session_id: "s1",
+            ordinal: 12,
+            call_index: 0,
+            tool_name: "Edit",
+            category: "Edit",
+            call_fingerprint: "00000000",
+            timestamp: "2026-06-24T12:00:00Z",
+          },
+        ],
+      },
+    ],
+    has_more: false,
+  };
+}
+
+function fileAt(path: string) {
+  return {
+    project: "p",
+    file_path: path,
+    call_count: 1,
+    session_count: 1,
+    last_activity_at: "2026-06-24T12:00:00Z",
+    last_session_id: "s1",
+    calls_truncated: false,
+    calls: [],
+  };
+}
+
 describe("RecentEditsPage", () => {
   let component: ReturnType<typeof mount> | undefined;
 
@@ -79,7 +127,8 @@ describe("RecentEditsPage", () => {
     mocks.getApiV1RecentEdits.mockImplementationOnce(() => new Promise(() => {}));
     component = mount(RecentEditsPage, { target: document.body });
     await tick();
-    const signal = vi.mocked(RecentEditsService.getApiV1RecentEdits).mock.calls[0]?.[1]?.signal;
+    const signal = vi.mocked(RecentFileActivityService.getApiV1RecentEdits).mock.calls[0]?.[1]
+      ?.signal;
 
     unmount(component);
     component = undefined;
@@ -104,6 +153,40 @@ describe("RecentEditsPage", () => {
     expect(document.body.textContent).toContain("b/config.go");
   });
 
+  it("shortens a Windows path to its last two segments and keeps the full path in the title", async () => {
+    const fullPath = "C:\\work\\shop\\cart\\total.ts";
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce(responseForPath(fullPath));
+    component = mount(RecentEditsPage, { target: document.body });
+    await tick();
+    await tick();
+
+    const path = document.querySelector<HTMLButtonElement>(".re-path");
+    expect(path?.textContent?.trim()).toBe("cart\\total.ts");
+    expect(path?.title).toBe(fullPath);
+  });
+
+  it("keeps backslashes in a Unix path label", async () => {
+    const fullPath = "/src/a\\b\\config.go";
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce(responseForPath(fullPath));
+    component = mount(RecentEditsPage, { target: document.body });
+    await tick();
+    await tick();
+
+    const path = document.querySelector<HTMLButtonElement>(".re-path");
+    expect(path?.textContent?.trim()).toBe("src/a\\b\\config.go");
+  });
+
+  it("keeps a Unix name with a colon but no drive backslash whole", async () => {
+    const fullPath = "a:b\\cart\\total.ts";
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce(responseForPath(fullPath));
+    component = mount(RecentEditsPage, { target: document.body });
+    await tick();
+    await tick();
+
+    const path = document.querySelector<HTMLButtonElement>(".re-path");
+    expect(path?.textContent?.trim()).toBe(fullPath);
+  });
+
   it("labels the columns above the file rows", async () => {
     component = mount(RecentEditsPage, { target: document.body });
     await tick();
@@ -118,7 +201,7 @@ describe("RecentEditsPage", () => {
     ]);
   });
 
-  it("shows truncation hint when edits_truncated is true", async () => {
+  it("shows truncation hint when calls_truncated is true", async () => {
     component = mount(RecentEditsPage, { target: document.body });
     await tick();
     await tick();
@@ -131,44 +214,271 @@ describe("RecentEditsPage", () => {
     expect(truncated).not.toBeNull();
   });
 
-  it("calls scrollToOrdinal and navigateToSession on edit click", async () => {
-    component = mount(RecentEditsPage, { target: document.body });
-    await tick();
-    await tick();
+  describe("opening an edit", () => {
+    const EDIT_INPUT = '{"file_path":"/a/b/config.go","new_string":"x"}';
+    const OTHER_INPUT = '{"file_path":"/a/b/config.go","new_string":"y"}';
+    const FP = toolCallFingerprint("Edit", EDIT_INPUT);
 
-    const fileRowBtn = document.querySelector<HTMLButtonElement>(".re-file-row");
-    fileRowBtn!.click();
-    await tick();
+    function savedEdit(over: Record<string, unknown> = {}) {
+      return {
+        session_id: "s1",
+        ordinal: 1,
+        call_index: 0,
+        tool_name: "Edit",
+        category: "Edit",
+        tool_use_id: "tu1",
+        call_fingerprint: FP,
+        timestamp: "2026-06-24T12:00:00Z",
+        ...over,
+      };
+    }
 
-    const editBtn = document.querySelector<HTMLButtonElement>(".re-edit");
-    expect(editBtn).not.toBeNull();
-    editBtn!.click();
-    await tick();
+    function list(calls: ReturnType<typeof savedEdit>[]) {
+      return {
+        files: [
+          {
+            project: "agentsview",
+            file_path: "/a/b/config.go",
+            call_count: calls.length,
+            session_count: 1,
+            last_activity_at: "2026-06-24T12:00:00Z",
+            last_session_id: "s1",
+            calls_truncated: false,
+            calls,
+          },
+        ],
+        has_more: false,
+      };
+    }
 
-    expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(12, "s1");
-    expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
+    function toolCall(over: Record<string, unknown> = {}) {
+      return {
+        tool_name: "Edit",
+        input_json: EDIT_INPUT,
+        tool_use_id: "tu1",
+        call_index: 0,
+        ...over,
+      };
+    }
+
+    function message(ordinal: number, toolCalls: Record<string, unknown>[] = []) {
+      return { messages: [{ ordinal, tool_calls: toolCalls }], count: 1 };
+    }
+
+    async function mountAndExpand(calls: ReturnType<typeof savedEdit>[]) {
+      mocks.getApiV1RecentEdits.mockResolvedValueOnce(list(calls));
+      component = mount(RecentEditsPage, { target: document.body });
+      await tick();
+      await tick();
+      document.querySelector<HTMLButtonElement>(".re-file-row")!.click();
+      await tick();
+    }
+
+    async function settle() {
+      for (let i = 0; i < 4; i++) await tick();
+    }
+
+    async function clickEdit(index = 0) {
+      document.querySelectorAll<HTMLButtonElement>(".re-edit")[index]!.click();
+      await settle();
+    }
+
+    const changedNotice = () =>
+      [...document.querySelectorAll(".re-changed")].map((el) => el.textContent ?? "");
+
+    function reloadButton() {
+      return document.querySelector<HTMLButtonElement>(".re-changed button")!;
+    }
+
+    it("opens the third of three parallel edits on its own call", async () => {
+      const inputs = ["a", "b", "c"].map(
+        (v) => `{"file_path":"/a/b/config.go","new_string":"${v}"}`,
+      );
+      const calls = inputs.map((input, i) =>
+        savedEdit({
+          call_index: i,
+          tool_use_id: `tu${i}`,
+          call_fingerprint: toolCallFingerprint("Edit", input),
+        }),
+      );
+      mocks.getMessages.mockResolvedValueOnce(
+        message(
+          1,
+          inputs.map((input, i) =>
+            toolCall({ input_json: input, tool_use_id: `tu${i}`, call_index: i }),
+          ),
+        ),
+      );
+      await mountAndExpand(calls);
+      await clickEdit(2);
+
+      expect(mocks.getMessages).toHaveBeenCalledWith(
+        { id: "s1" },
+        { from: 1, limit: 1, direction: "asc" },
+        { signal: expect.any(AbortSignal) as AbortSignal },
+      );
+      expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(1, "s1", {
+        index: 2,
+        toolUseId: "tu2",
+        fingerprint: toolCallFingerprint("Edit", inputs[2]!),
+      });
+      expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
+    });
+
+    it("shows a notice instead of selecting the plain text that replaced the edit, then jumps from the reloaded list", async () => {
+      mocks.getMessages
+        .mockResolvedValueOnce(message(1))
+        .mockResolvedValueOnce(message(3, [toolCall()]));
+      await mountAndExpand([savedEdit()]);
+      await clickEdit();
+
+      expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
+      expect(mocks.navigateToSession).not.toHaveBeenCalled();
+      expect(changedNotice()).toHaveLength(1);
+      expect(changedNotice()[0]).toContain("This edit has changed.");
+      // The notice sits right below the clicked edit.
+      const edit = document.querySelector(".re-edit")!;
+      expect(edit.nextElementSibling?.classList.contains("re-changed")).toBe(true);
+
+      mocks.getApiV1RecentEdits.mockResolvedValueOnce(list([savedEdit({ ordinal: 3 })]));
+      reloadButton().click();
+      await settle();
+      expect(changedNotice()).toEqual([]);
+
+      await clickEdit();
+      expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(3, "s1", {
+        index: 0,
+        toolUseId: "tu1",
+        fingerprint: FP,
+      });
+      expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
+    });
+
+    it.each([
+      [
+        "a reused tool ID holds a different input",
+        () => message(1, [toolCall({ input_json: OTHER_INPUT })]),
+      ],
+      ["the tool ID differs", () => message(1, [toolCall({ tool_use_id: "other" })])],
+      ["the saved ordinal is gone", () => message(2, [toolCall()])],
+    ])("shows the notice when %s", async (_description, response) => {
+      mocks.getMessages.mockResolvedValueOnce(response());
+      await mountAndExpand([savedEdit()]);
+      await clickEdit();
+
+      expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
+      expect(mocks.navigateToSession).not.toHaveBeenCalled();
+      expect(changedNotice()).toHaveLength(1);
+    });
+
+    it("opens the session anyway when the read fails", async () => {
+      mocks.getMessages.mockRejectedValueOnce(new Error("offline"));
+      await mountAndExpand([savedEdit()]);
+      await clickEdit();
+
+      expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(1, "s1", {
+        index: 0,
+        toolUseId: "tu1",
+        fingerprint: FP,
+      });
+      expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
+      expect(changedNotice()).toEqual([]);
+    });
+
+    describe("while the check is still reading", () => {
+      let finish: (value: unknown) => void;
+
+      async function startPendingJump() {
+        mocks.getMessages.mockImplementationOnce(
+          () => new Promise((resolve) => (finish = resolve)),
+        );
+        await mountAndExpand([savedEdit()]);
+        await clickEdit();
+      }
+
+      async function finishRead() {
+        finish(message(1, [toolCall()]));
+        await settle();
+      }
+
+      it("does not jump after Reload list", async () => {
+        await startPendingJump();
+        const signal = (mocks.getMessages.mock.calls[0]![2] as { signal: AbortSignal }).signal;
+        mocks.getApiV1RecentEdits.mockResolvedValueOnce(list([savedEdit()]));
+        document.querySelector<HTMLButtonElement>(".re-refresh")!.click();
+        await settle();
+        await finishRead();
+
+        expect(signal.aborted).toBe(true);
+        expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
+        expect(mocks.navigateToSession).not.toHaveBeenCalled();
+      });
+
+      it("still opens the session after the edits are collapsed", async () => {
+        await startPendingJump();
+        document.querySelector<HTMLButtonElement>(".re-file-row")!.click();
+        await settle();
+        await finishRead();
+
+        expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(1, "s1", {
+          index: 0,
+          toolUseId: "tu1",
+          fingerprint: FP,
+        });
+        expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
+      });
+
+      it("does not jump after the search changes", async () => {
+        vi.useFakeTimers();
+        try {
+          await startPendingJump();
+          const input = document.querySelector<HTMLInputElement>(".re-search input")!;
+          input.value = "config";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          await finishRead();
+
+          expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
+          expect(mocks.navigateToSession).not.toHaveBeenCalled();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("does not jump after the page unmounts", async () => {
+        await startPendingJump();
+        const signal = (mocks.getMessages.mock.calls[0]![2] as { signal: AbortSignal }).signal;
+        unmount(component!);
+        component = undefined;
+        await finishRead();
+
+        expect(signal.aborted).toBe(true);
+        expect(mocks.navigateToSession).not.toHaveBeenCalled();
+      });
+    });
+
+    it("hides the notice while the edits are collapsed and shows it again on expand", async () => {
+      mocks.getMessages.mockResolvedValueOnce(message(1));
+      await mountAndExpand([savedEdit()]);
+      await clickEdit();
+      expect(changedNotice()).toHaveLength(1);
+
+      document.querySelector<HTMLButtonElement>(".re-file-row")!.click();
+      await settle();
+      expect(changedNotice()).toEqual([]);
+      document.querySelector<HTMLButtonElement>(".re-file-row")!.click();
+      await settle();
+      expect(changedNotice()).toHaveLength(1);
+    });
   });
 
-  it("derives the load-more offset from the loaded file count", async () => {
-    const fileAt = (path: string, ts: string, sid: string) => ({
-      project: "p",
-      file_path: path,
-      edit_count: 1,
-      last_edited_at: ts,
-      last_session_id: sid,
-      edits_truncated: false,
-      edits: [],
-    });
+  it("starts the next page after the rows already returned", async () => {
     mocks.getApiV1RecentEdits
       .mockResolvedValueOnce({
-        files: [
-          fileAt("/x/a.go", "2026-06-24T12:00:00Z", "s1"),
-          fileAt("/x/b.go", "2026-06-24T11:00:00Z", "s2"),
-        ],
+        files: [fileAt("/x/a.go"), fileAt("/x/b.go")],
         has_more: true,
       })
       .mockResolvedValueOnce({
-        files: [fileAt("/x/c.go", "2026-06-24T10:00:00Z", "s3")],
+        files: [fileAt("/x/c.go")],
         has_more: false,
       });
 
@@ -182,12 +492,95 @@ describe("RecentEditsPage", () => {
     await tick();
     await tick();
 
-    // The second request must start at the loaded file count (2), not a
+    // The second request must start after the returned rows (2), not a
     // blindly pre-incremented offset, so a failed page can't skip rows.
     const calls = mocks.getApiV1RecentEdits.mock.calls as unknown as Array<[{ offset: number }]>;
     expect(calls).toHaveLength(2);
     expect(calls[0]![0].offset).toBe(0);
     expect(calls[1]![0].offset).toBe(2);
+  });
+
+  it("lists each file once when new edits shift rows into the next page", async () => {
+    mocks.getApiV1RecentEdits
+      .mockResolvedValueOnce({ files: [fileAt("/x/a.go"), fileAt("/x/b.go")], has_more: true })
+      // Two newer files push both loaded rows onto the second page.
+      .mockResolvedValueOnce({ files: [fileAt("/x/a.go"), fileAt("/x/b.go")], has_more: true })
+      .mockResolvedValueOnce({ files: [fileAt("/x/b.go"), fileAt("/x/c.go")], has_more: false });
+
+    component = mount(RecentEditsPage, { target: document.body });
+    const loadMore = () => document.querySelector<HTMLButtonElement>(".re-load-more");
+    await vi.waitFor(() => expect(loadMore()).not.toBeNull());
+    loadMore()!.click();
+    await vi.waitFor(() => expect(mocks.getApiV1RecentEdits).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(loadMore()!.disabled).toBe(false));
+    loadMore()!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("x/c.go"));
+
+    expect(document.querySelectorAll(".re-file-row")).toHaveLength(3);
+    const calls = mocks.getApiV1RecentEdits.mock.calls as unknown as Array<[{ offset: number }]>;
+    expect(calls.map((call) => call[0].offset)).toEqual([0, 2, 4]);
+  });
+
+  it("offers Load more when a page comes back empty but more files remain", async () => {
+    // The server does this when the page's session is trashed mid-request.
+    mocks.getApiV1RecentEdits
+      .mockResolvedValueOnce({ files: [], has_more: true })
+      .mockResolvedValueOnce({ files: [fileAt("/x/c.go")], has_more: false });
+
+    component = mount(RecentEditsPage, { target: document.body });
+    const loadMore = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>(".re-load-more");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(document.body.textContent).not.toContain("No file edits found yet.");
+
+    loadMore.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("x/c.go"));
+  });
+
+  it("shows a failed first page with Retry instead of the empty state", async () => {
+    mocks.getApiV1RecentEdits.mockRejectedValueOnce(new Error("database is locked"));
+
+    component = mount(RecentEditsPage, { target: document.body });
+    const alert = await vi.waitFor(() => {
+      const el = document.querySelector('[role="alert"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+
+    expect(alert.textContent).toContain("Failed to load");
+    expect(alert.textContent).toContain("database is locked");
+    expect(document.body.textContent).not.toContain("No file edits found yet.");
+
+    alert.querySelector<HTMLButtonElement>("button")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("b/config.go"));
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("keeps loaded rows and retries the next page after it fails", async () => {
+    mocks.getApiV1RecentEdits
+      .mockResolvedValueOnce({ files: [fileAt("/x/a.go")], has_more: true })
+      .mockRejectedValueOnce(new Error("connection reset"))
+      .mockResolvedValueOnce({ files: [fileAt("/x/c.go")], has_more: false });
+
+    component = mount(RecentEditsPage, { target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".re-load-more")).not.toBeNull());
+    document.querySelector<HTMLButtonElement>(".re-load-more")!.click();
+
+    const alert = await vi.waitFor(() => {
+      const el = document.querySelector('[role="alert"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(alert.textContent).toContain("connection reset");
+    expect(document.body.textContent).toContain("x/a.go");
+
+    alert.querySelector<HTMLButtonElement>("button")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("x/c.go"));
+    const calls = mocks.getApiV1RecentEdits.mock.calls as unknown as Array<[{ offset: number }]>;
+    expect(calls.map((call) => call[0].offset)).toEqual([0, 1, 1]);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("debounces the search box and sends the term as a reset request", async () => {

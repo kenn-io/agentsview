@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"path/filepath"
@@ -7,11 +7,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestStartupStatsKeepFTSSegmentDeletesIndexed(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := OpenIsolated(t.Context(), path)
+	d, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
@@ -21,11 +24,12 @@ func TestStartupStatsKeepFTSSegmentDeletesIndexed(t *testing.T) {
 			"messages_fts_data", "recall_entries_fts_data", "recall_evidence_fts_data",
 		} {
 			func() {
-				rows, err := d.getWriter().Query(t.Context(),
+				rows, err := d.Writer().Query(t.Context(),
 					`EXPLAIN QUERY PLAN DELETE FROM `+table+` WHERE id>=? AND id<=?`, 10, 20)
 				require.NoError(t, err)
 				defer func() { require.NoError(t, rows.Close()) }()
-				details := explainQueryPlanDetails(t, rows)
+				details := coretest.ExplainQueryPlanDetails(t, rows)
+				require.NoError(t, rows.Err())
 				assert.Contains(t, strings.Join(details, "\n"), "SEARCH "+table+" USING INTEGER PRIMARY KEY")
 			}()
 		}
@@ -33,89 +37,11 @@ func TestStartupStatsKeepFTSSegmentDeletesIndexed(t *testing.T) {
 	checkPlans()
 
 	for _, id := range []string{"a", "b", "c"} {
-		insertSession(t, d, id, "project")
-		insertMessages(t, d, userMsg(id, 0, "Investigate authentication latency"))
+		coretest.InsertSession(t, d, id, "project")
+		coretest.InsertMessages(t, d, coretest.UserMsg(id, 0, "Investigate authentication latency"))
 	}
 	require.NoError(t, d.Close())
-	d, err = OpenIsolated(t.Context(), path)
+	d, err = db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
 	checkPlans()
-}
-
-func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
-	for _, lifecycle := range []string{"reopen", "upgrade", "bulk import"} {
-		t.Run(lifecycle, func(t *testing.T) {
-			d := testDB(t)
-			if lifecycle == "bulk import" {
-				require.NoError(t, d.DropBulkImportIndexes(t.Context()))
-			}
-			for _, id := range []string{"a", "b"} {
-				insertSession(t, d, id, "project", func(s *Session) {
-					s.StartedAt = new("2024-06-01T09:00:00Z")
-					s.MessageCount = 20
-				})
-				var messages []Message
-				for ordinal := range 20 {
-					messages = append(messages, Message{
-						SessionID: id, Ordinal: ordinal, Role: "assistant",
-						Content:   strings.Repeat("message body ", 1000),
-						Timestamp: "2024-06-01T09:00:00Z", Model: "model-" + id,
-						ToolCalls: []ToolCall{{SessionID: id, ToolName: "Read", Category: "Read"}},
-					})
-				}
-				insertMessages(t, d, messages...)
-			}
-			if lifecycle == "upgrade" {
-				// Model an archive whose metadata index predates tool evidence ordinals.
-				_, err := d.getWriter().Exec(t.Context(), `
-					DROP INDEX idx_messages_analytics_metadata;
-					CREATE INDEX idx_messages_analytics_metadata ON messages(session_id, id, timestamp, model);
-					ANALYZE;
-					DELETE FROM sqlite_stat1`)
-				require.NoError(t, err)
-			}
-			if lifecycle == "bulk import" {
-				require.NoError(t, d.RebuildBulkImportIndexes(t.Context()))
-			} else {
-				path := d.Path()
-				require.NoError(t, d.Close())
-				var err error
-				d, err = OpenIsolated(t.Context(), path)
-				require.NoError(t, err)
-				t.Cleanup(func() { require.NoError(t, d.Close()) })
-			}
-
-			// Statistics must cover the competing index too. Analyzing only
-			// the new index caused SQLite to keep choosing body-page reads.
-			for _, index := range []string{
-				"idx_messages_analytics_metadata", "idx_messages_session_role",
-				"idx_tool_calls_session", "sqlite_autoindex_sessions_1",
-			} {
-				var stat string
-				require.NoError(t, d.getReader().QueryRow(t.Context(),
-					`SELECT stat FROM sqlite_stat1 WHERE idx = ?`, index).Scan(&stat))
-				assert.NotEmpty(t, stat)
-			}
-
-			filter := baseFilter()
-			summary, err := d.GetAnalyticsSummary(t.Context(), filter)
-			require.NoError(t, err)
-			assert.Equal(t, 2, summary.TotalSessions)
-			assert.Equal(t, 40, summary.TotalMessages)
-			assert.Equal(t, []string{"model-a", "model-b"}, summary.Models)
-			toolSummary, err := d.GetAnalyticsTools(t.Context(), filter)
-			require.NoError(t, err)
-			assert.Equal(t, 40, toolSummary.TotalCalls)
-
-			// Protect the index-only access used for summary model discovery
-			// and the production tool-query builder's timestamp join.
-			filter.IncludeSubagents = true
-			where, args := sqliteAnalyticsWhereSQL(filter,
-				"COALESCE(NULLIF(started_at, ''), created_at)", "s.id", true)
-			modelsPlan := queryPlanOf(t, d, analyticsModelsQuery(where), args...)
-			assert.Contains(t, modelsPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
-			toolsPlan := queryPlanOf(t, d, analyticsToolsQuery("(?)", "", "", true), "a")
-			assert.Contains(t, toolsPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
-		})
-	}
 }

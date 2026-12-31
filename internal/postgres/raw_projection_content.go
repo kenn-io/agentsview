@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"reflect"
 	"slices"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -40,37 +42,114 @@ func rawSourceID(m rawsync.CanonicalManifest) string {
 	return rawDigest("source-v1", m.Identity.TenantID, m.Identity.DeviceID, string(m.Manifest.Provider), m.Manifest.ConfiguredRootID, m.Manifest.SourceKey)
 }
 
+// rawLocalSourceID names the source that scopes a source-local session. An
+// Antigravity conversation keeps one identity when its .pb becomes a .db.
+func rawLocalSourceID(m rawsync.CanonicalManifest) string {
+	if m.Manifest.Provider != parser.AgentAntigravityCLI {
+		return rawSourceID(m)
+	}
+	m.Manifest.SourceKey = strings.TrimSuffix(strings.TrimSuffix(m.Manifest.SourceKey, ".pb"), ".db")
+	// The absolute source path already identifies the installation. A fresh
+	// uploader archive assigns a new configured-root ID to that same path.
+	m.Manifest.ConfiguredRootID = ""
+	return rawSourceID(m)
+}
+
 func rawGroupID(m rawsync.CanonicalManifest, s db.Session) (string, string) {
 	key := s.SourceSessionID
-	// Piebald chat and fork IDs are SQLite row IDs, local to one source.
-	if key == "" || s.Agent == string(parser.AgentPiebald) {
-		key = rawDigest("source-local-v1", rawSourceID(m), s.ID)
+	// Native Piebald and Hermes IDs are local to one database/home.
+	// Hermes transcript fallback must keep the same identity as its DB member.
+	if key == "" || rawSessionIdentityIsSourceLocal(s.Agent) {
+		key = rawDigest("source-local-v1", rawLocalSourceID(m), s.ID)
 	}
 	return rawDigest("group-v1", m.Identity.TenantID, s.Agent, key), key
 }
 
 func rawBaseAlias(m rawsync.CanonicalManifest, s db.Session) string {
-	if s.Agent == string(parser.AgentPiebald) {
-		return s.ID + "~source-" + rawSourceID(m)
+	if rawSessionIdentityIsSourceLocal(s.Agent) {
+		return s.ID + "~source-" + rawLocalSourceID(m)
 	}
 	return s.ID
 }
 
+type rawRelationshipProvenance struct {
+	ParserRelationship string
+	Inferred           bool
+}
+
+var rawSourceLocalAgents = []string{
+	string(parser.AgentPiebald),
+	string(parser.AgentHermes),
+	string(parser.AgentAntigravityCLI),
+}
+
+var rawSourceLocalProvidersSQL = "'" + strings.Join(rawSourceLocalAgents, "','") + "'"
+
+func rawSessionIdentityIsSourceLocal(agent string) bool {
+	return slices.Contains(rawSourceLocalAgents, agent)
+}
+
 func encodeRawPayload(p ingest.PreparedSession) ([]byte, error) {
+	// The starting folder belongs only to the local archive. Gob ignores JSON tags.
+	p.Session.StartCwd = ""
 	// Dialogue belongs to mutable derived state, outside immutable content.
 	p.Messages = slices.Clone(p.Messages)
 	for i := range p.Messages {
 		p.Messages[i].DialogueText = nil
 	}
 	var b bytes.Buffer
-	err := gob.NewEncoder(&b).Encode(p)
-	return b.Bytes(), err
+	enc := gob.NewEncoder(&b)
+	if err := enc.Encode(p); err != nil {
+		return nil, err
+	}
+	if rel, inferred, ok := p.Session.RelationshipProvenance(); ok {
+		if err := enc.Encode(rawRelationshipProvenance{
+			ParserRelationship: rel,
+			Inferred:           inferred,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return b.Bytes(), nil
 }
 
 func decodeRawPayload(b []byte) (ingest.PreparedSession, error) {
 	var p ingest.PreparedSession
-	err := gob.NewDecoder(bytes.NewReader(b)).Decode(&p)
-	return p, err
+	dec := gob.NewDecoder(bytes.NewReader(b))
+	if err := dec.Decode(&p); err != nil {
+		return p, err
+	}
+	var prov rawRelationshipProvenance
+	err := dec.Decode(&prov)
+	if errors.Is(err, io.EOF) {
+		recoverLegacyRawRelationshipProvenance(&p.Session)
+		return p, nil
+	}
+	if err != nil {
+		return p, err
+	}
+	p.Session.RestoreRelationshipProvenance(prov.ParserRelationship, prov.Inferred)
+	return p, nil
+}
+
+// recoverLegacyRawRelationshipProvenance infers parser provenance for gob
+// payloads encoded before rawRelationshipProvenance existed, where parentless
+// headless workers already had RelationshipType promoted to "subagent".
+func recoverLegacyRawRelationshipProvenance(s *db.Session) {
+	if s.RelationshipType != string(parser.RelSubagent) ||
+		(s.ParentSessionID != nil && *s.ParentSessionID != "") ||
+		(s.ParserParentSessionID != nil && *s.ParserParentSessionID != "") {
+		return
+	}
+	_, rawID := parser.StripHostPrefix(s.ID)
+	_, rawSourceID := parser.StripHostPrefix(s.SourceSessionID)
+	if strings.HasPrefix(rawID, "agent-") || strings.HasPrefix(rawSourceID, "agent-") {
+		return
+	}
+	if s.Entrypoint == "sdk-cli" ||
+		(s.SessionKind == parser.SessionKindNonInteractive && s.Agent != string(parser.AgentGrok)) {
+		s.RestoreRelationshipProvenance(string(parser.RelSubagent), true)
+	}
 }
 
 // rawContentRevision hashes a versioned structural representation of every
@@ -170,7 +249,7 @@ func rawJSONContentRevision(structure any) (string, error) {
 
 var (
 	rawSessionType         = reflect.TypeFor[db.Session]()
-	rawPostV1SessionFields = map[string]bool{"PRLinks": true, "Labels": true}
+	rawPostV1SessionFields = map[string]bool{"PRLinks": true, "Labels": true, "ForkedFromSessionID": true}
 )
 
 func rawCanonicalValue(v reflect.Value, field string) (any, error) {
@@ -214,15 +293,24 @@ func rawCanonicalValue(v reflect.Value, field string) (any, error) {
 		for i := range v.NumField() {
 			f := v.Type().Field(i)
 			// Projection bookkeeping and inherited trash scope add no content.
-			// Omit empty GroupKey and PlanUsage values so existing revisions stay stable. Derived tool
+			// Omit empty GroupKey, PlanUsage and SessionTotal values so existing revisions stay stable. Derived tool
 			// observation fields preserve the historical normalized-content-v1 representation.
 			// DialogueText is a derived search projection; reparses refresh it in place.
+			// PriorContent only lets a re-import recognize an earlier parse and is never stored.
+			// Images is cleared after its placeholders are written into message content.
+			// Commands is read from InputJSON, which the revision already covers.
 			if !f.IsExported() || f.Name == "UsageAutomationProjected" || f.Name == "TrashIncludesCodexPages" ||
-				(v.Type() == reflect.TypeFor[db.Message]() && f.Name == "DialogueText") ||
-				(v.Type() == rawSessionType && f.Name == "SourceMachines") ||
+				(v.Type() == reflect.TypeFor[db.Message]() && (f.Name == "DialogueText" || f.Name == "PriorContent" || f.Name == "Images")) ||
+				(v.Type() == reflect.TypeFor[db.ToolCall]() && (f.Name == "RepositoryTouches" || f.Name == "Commands")) ||
+				(v.Type() == rawSessionType && (f.Name == "BumpLocalModifiedAt" || f.Name == "SourceMachines" || f.Name == "RecordedProject" || f.Name == "LaunchedRuns" || f.Name == "Models" || f.Name == "StartCwd")) ||
 				f.Name == "ToolObservations" || f.Name == "ObservedOutcome" || f.Name == "ObservedRepeat" || f.Name == "SequenceEnding" ||
 				(v.Type() == reflect.TypeFor[db.Session]() && f.Name == "GroupKey" && v.Field(i).IsZero()) ||
-				(v.Type() == reflect.TypeFor[ingest.PreparedSession]() && f.Name == "PlanUsage" && v.Field(i).IsZero()) {
+				(v.Type() == reflect.TypeFor[ingest.PreparedSession]() &&
+					(f.Name == "PlanUsage" || f.Name == "SessionTotal") && v.Field(i).IsZero()) {
+				continue
+			}
+			// Preserve the original revision and pin key for messages without skills.
+			if v.Type() == reflect.TypeFor[db.Message]() && f.Name == "DirectSkills" && v.Field(i).Len() == 0 {
 				continue
 			}
 			// Session fields added after normalized-content-v1 was recorded

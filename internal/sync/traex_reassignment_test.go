@@ -9,15 +9,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 type traexRepairFixture struct {
-	database     *db.DB
+	database     *archivedb.DB
 	engine       *agentsync.Engine
 	path         string
 	sessionsRoot string
@@ -36,8 +38,8 @@ func newTraeXRepairFixture(t *testing.T) traexRepairFixture {
 	)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/workspace/project", "codex-tui").
-		AddCodexMessage(tsEarlyS1, "user", "first prompt").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/workspace/project", "codex-tui").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "first prompt").
 		String()
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
@@ -97,6 +99,7 @@ func seedSharedPathProjectRepairConflict(
 }
 
 func TestTraeXRepeatSyncSkipsUnchangedRollout(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -120,6 +123,7 @@ func TestTraeXRepeatSyncSkipsUnchangedRollout(t *testing.T) {
 }
 
 func TestTraeXCachedSkipDoesNotBorrowCodexRepairState(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -152,6 +156,7 @@ func TestTraeXCachedSkipDoesNotBorrowCodexRepairState(t *testing.T) {
 }
 
 func TestTraeXIncrementalDoesNotBorrowCodexRepairState(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -161,7 +166,7 @@ func TestTraeXIncrementalDoesNotBorrowCodexRepairState(t *testing.T) {
 	file, err := os.OpenFile(fx.path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err)
 	_, err = file.WriteString(
-		testjsonl.CodexMsgJSON("assistant", "incremental reply", tsEarlyS5) + "\n",
+		testjsonl.CodexMsgJSON("assistant", "incremental reply", syncenv.TsEarlyS5) + "\n",
 	)
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
@@ -184,6 +189,7 @@ func TestTraeXIncrementalDoesNotBorrowCodexRepairState(t *testing.T) {
 }
 
 func TestTraeXIncrementalSyncStoresTranscriptMtime(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -196,8 +202,8 @@ func TestTraeXIncrementalSyncStoresTranscriptMtime(t *testing.T) {
 	)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/workspace/project", "codex-tui").
-		AddCodexMessage(tsEarlyS1, "user", "first prompt").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/workspace/project", "codex-tui").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "first prompt").
 		String()
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
@@ -225,7 +231,7 @@ func TestTraeXIncrementalSyncStoresTranscriptMtime(t *testing.T) {
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err)
 	_, err = file.WriteString(
-		testjsonl.CodexMsgJSON("assistant", "incremental reply", tsEarlyS5) + "\n",
+		testjsonl.CodexMsgJSON("assistant", "incremental reply", syncenv.TsEarlyS5) + "\n",
 	)
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
@@ -249,6 +255,7 @@ func TestTraeXIncrementalSyncStoresTranscriptMtime(t *testing.T) {
 // pass must create the TraeX session without adding relabeled messages to the
 // Codex row returned by the path-based incremental lookup.
 func TestTraeXReassignsCodexPathWithoutCrossAgentFreshness(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -260,8 +267,8 @@ func TestTraeXReassignsCodexPathWithoutCrossAgentFreshness(t *testing.T) {
 		dir, "rollout-2026-08-01T18-07-03-"+uuid+".jsonl",
 	)
 	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(tsEarly, uuid, "/workspace/project", "codex-tui").
-		AddCodexMessage(tsEarlyS1, "user", "first prompt").
+		AddCodexMeta(syncenv.TsEarly, uuid, "/workspace/project", "codex-tui").
+		AddCodexMessage(syncenv.TsEarlyS1, "user", "first prompt").
 		String()
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 
@@ -283,7 +290,7 @@ func TestTraeXReassignsCodexPathWithoutCrossAgentFreshness(t *testing.T) {
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err)
 	_, err = file.WriteString(
-		testjsonl.CodexMsgJSON("user", "second prompt", tsEarlyS5) + "\n",
+		testjsonl.CodexMsgJSON("user", "second prompt", syncenv.TsEarlyS5) + "\n",
 	)
 	require.NoError(t, err)
 	require.NoError(t, file.Close())

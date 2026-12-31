@@ -4,13 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -20,7 +23,7 @@ import (
 func captureFixture(t *testing.T) CaptureOptions {
 	t.Helper()
 	data := t.TempDir()
-	database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(data, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	root := t.TempDir()
@@ -99,6 +102,51 @@ func TestCaptureIdentityContinuity(t *testing.T) {
 				assert.NoDirExists(t, opts.Destination)
 			}
 		})
+	}
+}
+
+func TestCaptureOmitsSettingsCopiesAndShellSnapshots(t *testing.T) {
+	opts := captureFixture(t)
+	root := t.TempDir()
+	opts.Roots = []RootSpec{{Provider: "files", Path: root}}
+	want := map[string]string{
+		"backups/.claude.json.backup.1735000000000": "credential or runtime settings file",
+		"settings.json.bak":                         "credential or runtime settings file",
+		"config.toml~":                              "credential or runtime settings file",
+		"shell-snapshots":                           "shell environment snapshots",
+		"shell_snapshots":                           "shell environment snapshots",
+	}
+	for name := range want {
+		if strings.HasPrefix(name, "shell") {
+			name += "/snapshot.sh"
+		}
+		dbtest.WriteTestFile(t, filepath.Join(root, filepath.FromSlash(name)), []byte("synthetic setting"))
+	}
+	kept := []string{
+		"config.toml-notes.md", "projects/p/session.jsonl", "projects/p/credentials.jsonl",
+		"projects/credentials.dev/session.jsonl", "projects/shell-snapshots/session.jsonl",
+	}
+	for _, name := range kept {
+		dbtest.WriteTestFile(t, filepath.Join(root, filepath.FromSlash(name)), []byte("retained"))
+	}
+
+	descriptor, err := Capture(t.Context(), opts)
+
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, omission := range descriptor.Omissions {
+		if omission.RootID == descriptor.Source.Roots[0].ID {
+			got[omission.Path] = omission.Reason
+		}
+	}
+	assert.Equal(t, want, got)
+	captured := filepath.Join(opts.Destination, descriptor.Source.Roots[0].Path)
+	for _, name := range kept {
+		assert.FileExists(t, filepath.Join(captured, filepath.FromSlash(name)))
+	}
+	for name := range want {
+		_, err := os.Lstat(filepath.Join(captured, filepath.FromSlash(name)))
+		require.ErrorIs(t, err, os.ErrNotExist)
 	}
 }
 
@@ -253,7 +301,7 @@ func TestCapturePreflightBlocksUnknownAndDeletedProjection(t *testing.T) {
 			if condition == "absent" {
 				require.NoError(t, os.Remove(filepath.Join(opts.DataDir, "sessions.db")))
 			} else {
-				database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(opts.DataDir, "sessions.db"))
+				database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(opts.DataDir, "sessions.db")))
 				require.NoError(t, err)
 				require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "trashed", Agent: "claude", Project: "project-a", Machine: "source"}))
 				require.NoError(t, database.SoftDeleteSession(t.Context(), "trashed"))
@@ -326,7 +374,7 @@ func TestCaptureDoesNotPublishFailure(t *testing.T) {
 			case "invalid-identity":
 				dbtest.WriteTestFile(t, filepath.Join(opts.DataDir, "telemetry-install-id"), nil)
 			case "missing-asset":
-				database, err := db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db"))
+				database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db")))
 				require.NoError(t, err)
 				require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "image", Agent: "claude", Machine: "source", Project: "project-a"}))
 				require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "image", Ordinal: 0, Role: "user", Content: "![image](asset://" + strings.Repeat("a", 64) + ".png)"}}))
@@ -348,6 +396,118 @@ func TestCaptureDoesNotPublishFailure(t *testing.T) {
 			} else {
 				assert.NoDirExists(t, opts.Destination)
 			}
+		})
+	}
+}
+
+type fileInfoWithoutIdentity struct{ os.FileInfo }
+
+func TestCaptureEntryIdentity(t *testing.T) {
+	for _, kind := range []string{"ordinary", "live SQLite"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			source := filepath.Join(dir, "source")
+			if kind == "live SQLite" {
+				database, err := sql.Open("sqlite3", source)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, database.Close()) })
+				_, err = database.ExecContext(t.Context(), "CREATE TABLE records (data BLOB)")
+				require.NoError(t, err)
+				oldTime := time.Unix(946684800, 0)
+				require.NoError(t, os.Chtimes(source, oldTime, oldTime))
+				info, err := os.Stat(source)
+				require.NoError(t, err)
+				entry := fs.FileInfoToDirEntry(fileInfoWithoutIdentity{info})
+				_, err = database.ExecContext(t.Context(), "INSERT INTO records VALUES (zeroblob(16384))")
+				require.NoError(t, err)
+				root, err := os.OpenRoot(dir)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, root.Close()) })
+				baseline, identity, err := captureEntryInfo(root, "source", entry, true)
+				require.NoError(t, err)
+				require.Greater(t, identity.Size(), baseline.Size())
+				target := filepath.Join(t.TempDir(), "copy.db")
+				file, err := captureRootFile(t.Context(), root, "source", target, "source", "source", baseline, identity)
+				require.NoError(t, err)
+				assert.Equal(t, "sqlite-online-backup", file.Method)
+				assert.Equal(t, identity.ModTime().UnixNano(), file.ModTimeNS)
+				copiedInfo, err := os.Stat(target)
+				require.NoError(t, err)
+				assert.Equal(t, identity.ModTime(), copiedInfo.ModTime())
+				copyDB, err := sql.Open("sqlite3", target)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, copyDB.Close()) })
+				var length int
+				require.NoError(t, copyDB.QueryRowContext(t.Context(), "SELECT length(data) FROM records").Scan(&length))
+				assert.Equal(t, 16384, length)
+				return
+			}
+			dbtest.WriteTestFile(t, source, []byte("session data"))
+			info, err := os.Stat(source)
+			require.NoError(t, err)
+			root, err := os.OpenRoot(dir)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, root.Close()) })
+			entry := fs.FileInfoToDirEntry(fileInfoWithoutIdentity{info})
+			baseline, identity, err := captureEntryInfo(root, "source", entry, true)
+			require.NoError(t, err)
+			target := filepath.Join(t.TempDir(), "copy")
+			_, err = captureRootFile(t.Context(), root, "source", target, "source", "source", baseline, identity)
+			require.NoError(t, err)
+			data, err := os.ReadFile(target)
+			require.NoError(t, err)
+			assert.Equal(t, "session data", string(data))
+		})
+	}
+}
+
+func TestCaptureRejectsReplacedFile(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		missingIdentity   bool
+		replaceBeforeStat bool
+	}{
+		{"directory identity", false, false},
+		{"rooted identity", true, false},
+		{"enumerated size", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			source := filepath.Join(dir, "source")
+			dbtest.WriteTestFile(t, source, []byte("before"))
+			file, err := os.Open(source)
+			require.NoError(t, err)
+			info, err := file.Stat()
+			require.NoError(t, err)
+			require.NoError(t, file.Close())
+			entryInfo := info
+			if tc.missingIdentity {
+				entryInfo = fileInfoWithoutIdentity{info}
+			}
+			root, err := os.OpenRoot(dir)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, root.Close()) })
+			replace := func() {
+				require.NoError(t, os.Rename(source, filepath.Join(dir, "original")))
+				data := "before"
+				if tc.replaceBeforeStat {
+					data = "larger replacement"
+				}
+				dbtest.WriteTestFile(t, source, []byte(data))
+				require.NoError(t, os.Chtimes(source, info.ModTime(), info.ModTime()))
+			}
+			if tc.replaceBeforeStat {
+				replace()
+			}
+			baseline, identity, err := captureEntryInfo(root, "source", fs.FileInfoToDirEntry(entryInfo), tc.missingIdentity)
+			require.NoError(t, err)
+			if !tc.replaceBeforeStat {
+				replace()
+			}
+			target := filepath.Join(t.TempDir(), "copy")
+			_, err = captureRootFile(t.Context(), root, "source", target, "source", "source", baseline, identity)
+			require.ErrorContains(t, err, "source changed before capture")
+			assert.NoFileExists(t, target)
 		})
 	}
 }

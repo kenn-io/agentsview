@@ -13,27 +13,59 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	smallProofFixtureSize = 32
+	largeProofFixtureSize = 8192
+)
+
 func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	m, receipt := f.accept(t, "device-a", "indexed-a", "")
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, projectionOutcome("indexed")))
-	identity, err := f.sink.Resolve(t.Context(), "codex:portable")
-	require.NoError(t, err)
 	source := rawSourceID(m)
-	for _, size := range []int{32, 8192} {
+	for _, size := range []int{smallProofFixtureSize, largeProofFixtureSize} {
+		identity, err := f.sink.Resolve(t.Context(), "codex:portable")
+		require.NoError(t, err)
 		seedRawUnrelatedProof(t, f, source, identity.SessionID, size)
 		_, err = f.admin.ExecContext(t.Context(), `ANALYZE session_sources; ANALYZE sessions; ANALYZE raw_session_branches`)
 		require.NoError(t, err)
 		for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
-			cases := []struct{ name, query, arg, column string }{
-				{"source", rawSourceProofDeleteSQL, source, "source_id"},
-				{"content", rawSourceProofAttachSQL, identity.SessionID, "session_id"},
-				{"physical", rawSourceProofDetachSQL, identity.SessionID, "physical_session_id"},
-				{"group", rawGroupContentsSQL, identity.GroupID, "raw_group_id"},
+			cases := []struct {
+				name, query, arg, column, returning string
+				write                               bool
+			}{
+				{"source", rawSourceProofDeleteSQL, source, "source_id", " RETURNING source_id, session_id, content_revision", true},
+				{"content", rawSourceProofAttachSQL, identity.SessionID, "session_id", " RETURNING p.source_id, p.session_id, p.content_revision", true},
+				{"physical", rawSourceProofDetachSQL, identity.SessionID, "physical_session_id", " RETURNING source_id, session_id, content_revision", true},
+				{"group", rawGroupContentsSQL, identity.GroupID, "raw_group_id", "", false},
 			}
 			for _, tc := range cases {
 				t.Run(fmt.Sprintf("%d/%s/%s", size, mode, tc.name), func(t *testing.T) {
-					plan := rawLookupPlan(t, f.runtime, mode, tc.query, tc.arg, size == 32)
+					plan := rawLookupPlan(t, f.runtime, mode, tc.query, tc.arg)
+					var rows float64
+					if tc.write {
+						// Writes without RETURNING report matched rows in their input nodes.
+						children, ok := plan["Plans"].([]any)
+						require.True(t, ok)
+						for _, child := range children {
+							childPlan, ok := child.(map[string]any)
+							require.True(t, ok)
+							childRows, ok := childPlan["Actual Rows"].(float64)
+							require.True(t, ok)
+							rows += childRows
+						}
+					} else {
+						var ok bool
+						rows, ok = plan["Actual Rows"].(float64)
+						require.True(t, ok)
+					}
+					assert.Equal(t, float64(1), rows, "lookup must match the fixture: %v", plan)
+					want := [][]string{{identity.SessionID, identity.ContentRevision}}
+					if tc.write {
+						want = [][]string{{source, identity.SessionID, identity.ContentRevision}}
+					}
+					assert.Equal(t, want, rawLookupRows(t, f.runtime, tc.query+tc.returning, tc.arg))
 					var indexed bool
 					var visit func(map[string]any)
 					visit = func(node map[string]any) {
@@ -49,8 +81,11 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 							}
 						}
 					}
-					visit(plan)
-					assert.True(t, indexed, "missing selective index predicate: %v", plan)
+					// The small fixture checks results and pages; the large fixture checks selective indexes.
+					if size == largeProofFixtureSize {
+						visit(plan)
+						assert.True(t, indexed, "missing selective index predicate: %v", plan)
+					}
 					// Heap/index work stays bounded even with 256x more unrelated proof.
 					blocks, _ := plan["Shared Hit Blocks"].(float64)
 					reads, _ := plan["Shared Read Blocks"].(float64)
@@ -74,7 +109,45 @@ func TestRawProjectionProofLookupsStayBounded(t *testing.T) {
 	}
 }
 
-func rawLookupPlan(t *testing.T, pg *sql.DB, mode, query, arg string, small bool) map[string]any {
+func rawLookupRows(t *testing.T, pg *sql.DB, query, arg string) [][]string {
+	t.Helper()
+	tx, err := pg.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(t.Context(), query, arg)
+	require.NoError(t, err)
+	defer rows.Close()
+	columns, err := rows.Columns()
+	require.NoError(t, err)
+	var result [][]string
+	for rows.Next() {
+		values := make([]string, len(columns))
+		dest := make([]any, len(columns))
+		for i := range values {
+			dest[i] = &values[i]
+		}
+		require.NoError(t, rows.Scan(dest...))
+		result = append(result, values)
+	}
+	require.NoError(t, rows.Err())
+	return result
+}
+
+func TestRawLookupPlanPreservesWriteFixture(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	_, err := f.runtime.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent) VALUES ('lookup-write','synthetic','fixture','codex')`)
+	require.NoError(t, err)
+	plan := rawLookupPlan(t, f.runtime, "force_custom_plan", `DELETE FROM sessions WHERE id=$1 RETURNING id`, "lookup-write")
+	// The measured delete must still find the row after the warm-up delete.
+	assert.Equal(t, float64(1), plan["Actual Rows"])
+	var remaining int
+	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(*) FROM sessions WHERE id='lookup-write'`).Scan(&remaining))
+	// The measured delete must not persist after the helper returns.
+	assert.Equal(t, 1, remaining, "plan measurement must leave the fixture intact")
+}
+
+func rawLookupPlan(t *testing.T, pg *sql.DB, mode, query, arg string) map[string]any {
 	t.Helper()
 	conn, err := pg.Conn(t.Context())
 	require.NoError(t, err)
@@ -84,16 +157,19 @@ func rawLookupPlan(t *testing.T, pg *sql.DB, mode, query, arg string, small bool
 	defer tx.Rollback()
 	_, err = tx.ExecContext(t.Context(), `SET LOCAL plan_cache_mode=`+mode)
 	require.NoError(t, err)
-	if small {
-		// A sequential scan is reasonable on the tiny fixture. Prove an index
-		// path exists there, but let the large fixture choose its normal plan.
-		_, err = tx.ExecContext(t.Context(), `SET LOCAL enable_seqscan=off`)
-		require.NoError(t, err)
-	}
 	_, err = tx.ExecContext(t.Context(), `PREPARE raw_lookup(text) AS `+query)
 	require.NoError(t, err)
+	explain := `EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) EXECUTE raw_lookup('` + strings.ReplaceAll(arg, "'", "''") + `')`
+	// First execution can read system catalogs while initializing sort support.
+	// Warm that session cache before measuring accesses to the fixture's data.
+	// Some callers measure writes, so undo their effects before the measured run.
+	_, err = tx.ExecContext(t.Context(), `SAVEPOINT warm_lookup`)
+	require.NoError(t, err)
 	var data []byte
-	require.NoError(t, tx.QueryRowContext(t.Context(), `EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) EXECUTE raw_lookup('`+strings.ReplaceAll(arg, "'", "''")+`')`).Scan(&data))
+	require.NoError(t, tx.QueryRowContext(t.Context(), explain).Scan(&data))
+	_, err = tx.ExecContext(t.Context(), `ROLLBACK TO SAVEPOINT warm_lookup`)
+	require.NoError(t, err)
+	require.NoError(t, tx.QueryRowContext(t.Context(), explain).Scan(&data))
 	_, err = tx.ExecContext(t.Context(), `DEALLOCATE raw_lookup`)
 	require.NoError(t, err)
 	var result []struct{ Plan map[string]any }

@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -24,8 +24,45 @@ func TestUsageSummaryResultEmitsEmptyProjectsMap(t *testing.T) {
 	assert.Contains(t, string(b), `"projects":{}`)
 }
 
+func TestFoldBranchTotals(t *testing.T) {
+	t.Parallel()
+	daily := []usagedb.DailyUsageEntry{
+		{
+			Date: "2026-05-14",
+			BranchBreakdowns: []usagedb.BranchBreakdown{
+				{ProjectKey: "pl1:sha256:first", Project: "", Branch: "main", InputTokens: 10, OutputTokens: 4, Cost: money.MustParseDollars("1")},
+			},
+		},
+		{
+			Date: "2026-05-15",
+			BranchBreakdowns: []usagedb.BranchBreakdown{
+				{ProjectKey: "pl1:sha256:second", Project: "", Branch: "main", InputTokens: 20, OutputTokens: 8, Cost: money.MustParseDollars("2")},
+			},
+		},
+	}
+
+	got, err := foldBranchTotals(daily)
+	require.NoError(t, err)
+
+	assert.Equal(t, []BranchTotal{
+		{ProjectKey: "pl1:sha256:second", Project: "", Branch: "main", InputTokens: 20, OutputTokens: 8, Cost: money.MustParseDollars("2")},
+		{ProjectKey: "pl1:sha256:first", Project: "", Branch: "main", InputTokens: 10, OutputTokens: 4, Cost: money.MustParseDollars("1")},
+	}, got, "keeps colliding display labels distinct by project key")
+}
+
+func TestFoldBranchTotalsEmpty(t *testing.T) {
+	t.Parallel()
+	got, err := foldBranchTotals(nil)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+
+	got, err = foldBranchTotals([]usagedb.DailyUsageEntry{{Date: "2026-05-14"}})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
 func TestComputeCacheStats_ZeroTotalsIsZero(t *testing.T) {
-	cs := computeCacheStats(db.UsageTotals{})
+	cs := computeCacheStats(usagedb.UsageTotals{})
 	assert.Equal(t, money.Money{}, cs.SavingsVsUncached)
 	assert.Zero(t, cs.HitRate)
 }
@@ -34,7 +71,7 @@ func TestComputeCacheStats_HitRate(t *testing.T) {
 	// 800 cache reads, 200 uncached inputs -> 0.80 hit rate. The
 	// HitRate denominator is cacheRead + input where input is already
 	// the uncached portion.
-	cs := computeCacheStats(db.UsageTotals{
+	cs := computeCacheStats(usagedb.UsageTotals{
 		InputTokens:     200,
 		CacheReadTokens: 800,
 	})
@@ -46,7 +83,7 @@ func TestComputeCacheStats_UncachedPassesInputThrough(t *testing.T) {
 	// input; cache_read and cache_creation are tracked separately.
 	// UncachedInputTokens must equal InputTokens directly, not input
 	// minus the cache buckets (which would double-subtract).
-	cs := computeCacheStats(db.UsageTotals{
+	cs := computeCacheStats(usagedb.UsageTotals{
 		InputTokens:         100,
 		CacheReadTokens:     200,
 		CacheCreationTokens: 50,
@@ -115,7 +152,7 @@ func TestBuildUsagePairwiseFilters_Validation(t *testing.T) {
 			RightDimension: "machine",
 			RightValue:     "host-a",
 		},
-		db.UsageFilter{},
+		usagedb.UsageFilter{},
 	)
 	require.Error(t, err)
 	var ue *UsageInputError
@@ -138,7 +175,7 @@ func TestBuildUsagePairwiseFilters_PreservesNonComparedBaseFilters(t *testing.T)
 			RightDimension: "project",
 			RightValue:     "beta",
 		},
-		db.UsageFilter{Model: "model-a,model-b", Project: "alpha,beta"},
+		usagedb.UsageFilter{Model: "model-a,model-b", Project: "alpha,beta"},
 	)
 	require.NoError(t, err)
 	assert.False(t, leftEmpty)
@@ -162,7 +199,7 @@ func TestBuildUsagePairwiseFilters_ConflictingBaseFilterMarksEmptySide(t *testin
 			RightDimension: "model",
 			RightValue:     "gpt-4o",
 		},
-		db.UsageFilter{Model: "gpt-4o"},
+		usagedb.UsageFilter{Model: "gpt-4o"},
 	)
 	require.NoError(t, err)
 	assert.True(t, leftEmpty)
@@ -192,5 +229,15 @@ func TestDefaultUsagePairwiseSelection(t *testing.T) {
 			ld, lv, rd, rv := defaultUsagePairwiseSelection(&UsageSummaryResult{ModelTotals: tc.models, ProjectTotals: tc.projects})
 			assert.Equal(t, tc.want, [4]string{ld, lv, rd, rv})
 		})
+	}
+}
+
+func TestPairwiseUnpricedProjectLabel(t *testing.T) {
+	t.Parallel()
+	for _, project := range []string{"/work/example", " example "} {
+		ranking := usagedb.DailyUsageResult{Daily: []usagedb.DailyUsageEntry{{ProjectBreakdowns: []usagedb.ProjectBreakdown{{
+			Project: export.SafeProjectDisplayLabel(project), Unpriced: true,
+		}}}}}
+		assert.True(t, usagePairwiseSideUnpriced(ranking, "project", []string{project}), project)
 	}
 }

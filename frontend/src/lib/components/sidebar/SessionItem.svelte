@@ -1,31 +1,43 @@
 <script lang="ts">
   import { m } from "../../i18n/index.js";
-  import {
-    getSessionStatus,
-    sessions,
-    type SessionGroupInput,
-  } from "../../stores/sessions.svelte.js";
-  import {
-    buildReadProgressToken,
-    readProgress,
-  } from "../../stores/read-progress.svelte.js";
+  import { failureMessage } from "../../utils/failure.js";
+  import { getSessionStatus } from "../../stores/sessionStatus.svelte.js";
+  import { sessions } from "../../stores/sessions.svelte.js";
+  import { ui } from "../../stores/ui.svelte.js";
+  import type { SessionGroupInput } from "../../stores/sessionGroups.js";
+  import { buildReadProgressToken, readProgress } from "../../stores/read-progress.svelte.js";
   import { starred } from "../../stores/starred.svelte.js";
-  import { formatCount, formatRelativeTime } from "../../utils/format.js";
+  import { formatFullCount, formatRelativeTime, formatTimestamp } from "../../utils/format.js";
   import { sessionMachineDisplay } from "../../utils/machines.js";
-  import { agentInk as getAgentInk, agentLabel, entrypointBadge } from "../../utils/agents.js";
+  import { agentInk, agentLabel, entrypointBadge } from "../../utils/agents.js";
+  import { agentGlyph } from "../../utils/agent-glyph.js";
+  import { normalizeMessagePreview, previewMessage } from "../../utils/messages.js";
   import {
-    normalizeMessagePreview,
-    previewMessage,
-  } from "../../utils/messages.js";
+    isCutPreview,
+    parseSessionTitle,
+    titleRunsText,
+    type TitleRun,
+  } from "../../utils/session-title.js";
   import {
+    BotIcon,
     ChevronDownIcon,
     ChevronRightIcon,
+    NetworkIcon,
+    SparklesIcon,
     StarIcon,
     UserRoundIcon,
     UsersRoundIcon,
     XIcon,
   } from "../../icons.js";
-  import { Button, IconButton, showFlash, StatusDot } from "@kenn-io/kit-ui";
+  import {
+    Button,
+    escapeLayer,
+    HarnessIcon,
+    IconButton,
+    InlineRename,
+    showFlash,
+    StatusDot,
+  } from "@kenn-io/kit-ui";
   import { sessionStatusLabel } from "../../utils/sessionStatus.js";
   import { router } from "../../stores/router.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
@@ -43,7 +55,9 @@
      * still wins over freshness for awaiting_user (a fork running
      * in parallel doesn't change that the parent is waiting). */
     groupSessions?: SessionGroupInput[];
-    hideAgent?: boolean;
+    /** The agent the surrounding section already names (Group by agent);
+     * its mark is left off the row. */
+    sectionAgent?: string;
     hideProject?: boolean;
     /** Render in compact mode (smaller, used for child sessions). */
     compact?: boolean;
@@ -70,7 +84,7 @@
     continuationCount = 1,
     groupSessionIds,
     groupSessions,
-    hideAgent = false,
+    sectionAgent,
     hideProject = false,
     compact = false,
     expanded = false,
@@ -98,27 +112,56 @@
     return false;
   });
 
-  let agentInk = $derived(getAgentInk(session.agent));
+  /** The agents to draw on the row: its own first, then any other agent in
+   * its collapsed group, each once, leaving out the section's agent. */
+  let rowAgents = $derived.by(() => {
+    const members = groupSessions && !expanded ? [session, ...groupSessions] : [session];
+    const seen = new Set<string>(sectionAgent ? [sectionAgent] : []);
+    return members.flatMap((member) => {
+      if (seen.has(member.agent)) return [];
+      seen.add(member.agent);
+      const label = agentLabel(member.agent, member.agent_label);
+      const entrypoint = entrypointBadge(member.entrypoint);
+      return [
+        {
+          name: member.agent,
+          label,
+          title: entrypoint ? `${label} · ${entrypoint}` : label,
+          glyph: agentGlyph(member.agent),
+          ink: agentInk(member.agent),
+          initial: (Array.from(label.trim())[0] ?? "?").toUpperCase(),
+        },
+      ];
+    });
+  });
+
+  /** A row draws at most this many marks, then a "+N" tile for the rest, so
+   * a group of many agents never pushes the meta line over the project. */
+  const MAX_AGENT_MARKS = 3;
+  let shownAgents = $derived(rowAgents.slice(0, MAX_AGENT_MARKS));
+  let moreAgents = $derived(
+    rowAgents
+      .slice(MAX_AGENT_MARKS)
+      .map((agent) => agent.label)
+      .join(", "),
+  );
 
   const machineDisplay = $derived(sessionMachineDisplay(session, sessions.machineLabels));
   let showMachine = $derived(!compact && machineDisplay.ids.some((id) => id !== "local"));
 
   let hasUnread = $derived.by(() => {
-    const candidates = groupSessions && !expanded
-      ? groupSessions
-      : [session];
+    const candidates = groupSessions && !expanded ? groupSessions : [session];
     return candidates.some((candidate) => {
       const token = buildReadProgressToken(candidate);
-      return token !== null &&
-        readProgress.hasUnread(candidate.id, token);
+      return token !== null && readProgress.hasUnread(candidate.id, token);
     });
   });
 
   /** Whether this session is a team member (received a <teammate-message>). */
   let isTeamSession = $derived(
-    session.is_teammate
-      ?? sessions.view(session).first_message?.includes("<teammate-message")
-      ?? false,
+    session.is_teammate ??
+      sessions.view(session).first_message?.includes("<teammate-message") ??
+      false,
   );
 
   /**
@@ -126,55 +169,74 @@
    * description (e.g. "Task #2: Align ROADMAP.md...") instead of the
    * repetitive "You are a teammate on..." boilerplate.
    */
-  let displayLabel = $derived.by((): { text: string; isShell: boolean } => {
-    const name = session.display_name ?? null;
-    if (name) {
-      return { text: name, isShell: false };
-    }
-    let msg = sessions.view(session).first_message ?? "";
-    if (msg.includes("<teammate-message")) {
-      msg = msg
-        .replace(/<teammate-message[^>]*>/g, "")
-        .replace(/<\/teammate-message>/g, "")
-        .trim();
-      // Extract "Task #N: description" from the boilerplate.
-      const taskMatch = msg.match(/Task\s*#?\d+[:\s]+(.+?)(?:\s+\d+\.|$)/s);
-      if (taskMatch) {
-        return { text: taskMatch[1]!.trim(), isShell: false };
+  let displayLabel = $derived.by(
+    (): {
+      text: string;
+      isShell: boolean;
+      runs: TitleRun[] | null;
+    } => {
+      const name = session.display_name ?? null;
+      if (name) {
+        return { text: name, isShell: false, runs: null };
       }
-      // Fallback: skip the "You are a teammate on ..." boilerplate.
-      const afterTeam = msg.match(/team[."]\s*[^.]*?[.]\s+(.+)/s)
-        ?? msg.match(/You are a teammate[^.]*\.\s+(.+)/s);
-      if (afterTeam) {
-        return { text: afterTeam[1]!.trim(), isShell: false };
+      const raw = sessions.view(session).first_message ?? "";
+      const fromPrompt = (prompt: string, cut = false) => {
+        const runs = parseSessionTitle(prompt, { cut });
+        const text = titleRunsText(runs);
+        return text ? { text, isShell: false, runs } : { text: prompt, isShell: false, runs: null };
+      };
+      let msg = raw;
+      if (msg.includes("<teammate-message")) {
+        msg = msg
+          .replace(/<teammate-message[^>]*>/g, "")
+          .replace(/<\/teammate-message>/g, "")
+          .trim();
+        // An extracted task is cut only when it runs to the end of a cut preview.
+        const fromTask = (task: string) =>
+          fromPrompt(task, isCutPreview(raw) && msg.endsWith(task));
+        // Extract "Task #N: description" from the boilerplate.
+        const taskMatch = msg.match(/Task\s*#?\d+[:\s]+(.+?)(?:\s+\d+\.|$)/s);
+        if (taskMatch) {
+          return fromTask(taskMatch[1]!.trim());
+        }
+        // Fallback: skip the "You are a teammate on ..." boilerplate.
+        const afterTeam =
+          msg.match(/team[."]\s*[^.]*?[.]\s+(.+)/s) ??
+          msg.match(/You are a teammate[^.]*\.\s+(.+)/s);
+        if (afterTeam) {
+          return fromTask(afterTeam[1]!.trim());
+        }
       }
-    }
-    const p = previewMessage(msg);
-    if (p.text) return { text: p.text, isShell: p.isShell };
-    return { text: session.project, isShell: false };
-  });
+      const p = previewMessage(msg);
+      if (p.isShell) return { text: p.text, isShell: true, runs: null };
+      if (p.text) return fromPrompt(p.text, isCutPreview(raw));
+      return { text: session.project, isShell: false, runs: null };
+    },
+  );
 
   const userMessageCount = $derived(session.user_message_count ?? 0);
+  const promptCountLabel = $derived(
+    m.sidebar_row_prompt_count({
+      count: userMessageCount,
+      countLabel: formatFullCount(userMessageCount),
+    }),
+  );
+  let fullTime = $derived(formatTimestamp(session.ended_at ?? session.started_at, true));
+
   let timeStr = $derived(
-    formatRelativeTime(session.ended_at ?? session.started_at),
+    formatRelativeTime(session.ended_at ?? session.started_at, ui.alwaysShowYear),
   );
 
   let isStarred = $derived(starred.isStarred(session.id));
 
-  let childCount = $derived(
-    continuationCount > 1 ? continuationCount - 1 : 0,
-  );
+  let childCount = $derived(continuationCount > 1 ? continuationCount - 1 : 0);
 
   let hasChildren = $derived(childCount > 0 && !!onToggleExpand);
 
-  const sessionHref = $derived.by(() =>
-    router.buildSessionHref(session.id),
-  );
+  const sessionHref = $derived.by(() => router.buildSessionHref(session.id));
 
   /** Whether this is an orphaned teammate showing at root level. */
-  let isOrphanedTeammate = $derived(
-    depth === 0 && isTeamSession,
-  );
+  let isOrphanedTeammate = $derived(depth === 0 && isTeamSession);
 
   function handleStar(e: MouseEvent) {
     e.stopPropagation();
@@ -187,6 +249,7 @@
   }
 
   // Context menu state
+  let sessionLinkRef: HTMLAnchorElement | undefined = $state(undefined);
   let contextMenu: { x: number; y: number } | null = $state(null);
   let projectEditor: { x: number; y: number } | null = $state(null);
   let targetProject = $state("");
@@ -195,8 +258,6 @@
 
   // Rename state
   let renaming = $state(false);
-  let renameValue = $state("");
-  let renameInput: HTMLInputElement | undefined = $state(undefined);
 
   function mountOverlay(node: HTMLElement) {
     document.body.appendChild(node);
@@ -207,13 +268,73 @@
     };
   }
 
-  function handleContextMenu(e: MouseEvent) {
-    e.preventDefault();
-    contextMenu = { x: e.clientX, y: e.clientY };
+  const MENU_EDGE_GAP = 4;
+
+  /** Keeps the open context menu inside the viewport. Opened near the
+   * bottom or right edge, it moves up or left so every action stays
+   * visible; the page does not scroll to reveal a clipped menu. */
+  function keepInViewport(node: HTMLElement, at: { x: number; y: number } | null) {
+    const place = (point: { x: number; y: number } | null) => {
+      if (!point) return;
+      const { width, height } = node.getBoundingClientRect();
+      const x = Math.max(
+        MENU_EDGE_GAP,
+        Math.min(point.x, window.innerWidth - MENU_EDGE_GAP - width),
+      );
+      const y = Math.max(
+        MENU_EDGE_GAP,
+        Math.min(point.y, window.innerHeight - MENU_EDGE_GAP - height),
+      );
+      node.style.left = `${x}px`;
+      node.style.top = `${y}px`;
+    };
+    place(at);
+    return { update: place };
   }
 
-  function closeContextMenu() {
+  function handleContextMenu(e: MouseEvent) {
+    e.preventDefault();
+    const hasPointer =
+      Number.isFinite(e.clientX) &&
+      Number.isFinite(e.clientY) &&
+      (e.clientX !== 0 || e.clientY !== 0);
+    if (!hasPointer && e.currentTarget instanceof HTMLElement) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      contextMenu = { x: rect.left + 12, y: rect.bottom };
+    } else {
+      contextMenu = { x: e.clientX || 0, y: e.clientY || 0 };
+    }
+  }
+
+  function closeContextMenu(restoreFocus = false) {
     contextMenu = null;
+    if (restoreFocus) sessionLinkRef?.focus();
+  }
+
+  /** Moves keyboard focus into the opened menu so Shift+F10 and screen-reader
+   * users can navigate its actions immediately. */
+  function focusContextMenu(node: HTMLElement) {
+    node.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+  }
+
+  function handleMenuKeydown(e: KeyboardEvent) {
+    const menu = e.currentTarget as HTMLElement;
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+    if (items.length === 0) return;
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      items[(current + 1 + items.length) % items.length]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(current - 1 + items.length) % items.length]?.focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      items[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      items[items.length - 1]?.focus();
+    }
   }
 
   function startProjectEditor(e: MouseEvent) {
@@ -240,9 +361,7 @@
       projectEditor = null;
       showFlash(m.data_session_assignment_saved({ project }), { tone: "success" });
     } catch (error) {
-      projectError = error instanceof Error
-        ? error.message
-        : m.data_session_assignment_failed();
+      projectError = error instanceof Error ? error.message : m.data_session_assignment_failed();
     } finally {
       projectSaving = false;
     }
@@ -257,32 +376,23 @@
       projectEditor = null;
       showFlash(m.data_session_assignment_cleared({ project }), { tone: "success" });
     } catch (error) {
-      projectError = error instanceof Error
-        ? error.message
-        : m.data_session_assignment_clear_failed();
+      projectError =
+        error instanceof Error ? error.message : m.data_session_assignment_clear_failed();
     } finally {
       projectSaving = false;
     }
   }
 
   function startRename() {
-    renameValue =
-      session.display_name
-      ?? normalizeMessagePreview(sessions.view(session).first_message)
-      ?? "";
     renaming = true;
     closeContextMenu();
-    requestAnimationFrame(() => renameInput?.select());
   }
 
-  async function submitRename() {
-    if (!renaming) return;
-    renaming = false;
-    const name = renameValue.trim() || null;
+  async function saveRename(name: string): Promise<string | void> {
     try {
-      await sessions.renameSession(session.id, name);
-    } catch {
-      // silently fail
+      await sessions.renameSession(session.id, name || null);
+    } catch (error) {
+      return failureMessage(error);
     }
   }
 
@@ -295,22 +405,17 @@
     }
   }
 
+  /** Double-clicking the title renames the session. The link stretches
+   * over the whole row, so ignore double-clicks that land elsewhere. */
   function handleDblClick(e: MouseEvent) {
+    if (!(e.target instanceof Element) || !e.target.closest(".session-name")) {
+      return;
+    }
     e.preventDefault();
     startRename();
   }
 
-  function handleSessionClick(e: MouseEvent) {
-    if (
-      e.metaKey ||
-      e.ctrlKey ||
-      e.shiftKey ||
-      e.altKey ||
-      e.button !== 0
-    ) {
-      return;
-    }
-    e.preventDefault();
+  function activateSession() {
     if (selectMode) {
       sessions.toggleSelection(session.id);
     } else {
@@ -318,28 +423,21 @@
     }
   }
 
-  function handleRowClick(e: MouseEvent) {
-    if (
-      e.metaKey ||
-      e.ctrlKey ||
-      e.shiftKey ||
-      e.altKey ||
-      e.button !== 0
-    ) {
+  /** The session link covers the whole row, so this handles clicks
+   * anywhere on it. Modified clicks keep the browser's link behavior. */
+  function handleSessionClick(e: MouseEvent) {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
       return;
     }
-    const target = e.target;
-    if (!(target instanceof Element)) {
-      return;
-    }
-    if (target.closest("a, button, input")) {
-      return;
-    }
-    if (selectMode) {
-      sessions.toggleSelection(session.id);
-    } else {
-      sessions.selectSession(session.id);
-    }
+    e.preventDefault();
+    activateSession();
+  }
+
+  /** Space activates the row too, as it did when the row was a button. */
+  function handleSessionKeydown(e: KeyboardEvent) {
+    if (e.key !== " " || e.metaKey || e.ctrlKey || e.altKey) return;
+    e.preventDefault();
+    activateSession();
   }
 
   function handleSelectClick(e: MouseEvent) {
@@ -368,47 +466,26 @@
 
   $effect(() => {
     if (!contextMenu && !projectEditor) return;
-    function handler(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        contextMenu = null;
-        projectEditor = null;
-      }
-    }
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
+    return escapeLayer(() => {
+      const restore = !!contextMenu;
+      contextMenu = null;
+      projectEditor = null;
+      if (restore) sessionLinkRef?.focus();
+    });
   });
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
   class="session-item"
   class:active={isActive}
   class:compact
+  class:years={ui.alwaysShowYear}
   class:depth-1={depth === 1}
   class:depth-2={depth >= 2}
   class:orphaned-teammate={isOrphanedTeammate}
   data-session-id={session.id}
-  role="button"
   aria-current={isActive ? "page" : undefined}
-  tabindex="0"
   style:padding-left="{8 + depth * 16}px"
-  onclick={handleRowClick}
-  onkeydown={(e) => {
-    if (e.target !== e.currentTarget) {
-      return;
-    }
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      if (selectMode) {
-        sessions.toggleSelection(session.id);
-      } else {
-        sessions.selectSession(session.id);
-      }
-    }
-  }}
-  oncontextmenu={handleContextMenu}
 >
   <!-- Tree expand/collapse or connector -->
   {#if hasChildren}
@@ -416,7 +493,7 @@
       type="button"
       class="tree-toggle"
       onclick={handleToggle}
-      tabindex="-1"
+      aria-expanded={expanded}
       aria-label={expanded ? m.sidebar_row_collapse() : m.sidebar_row_expand()}
     >
       {#if expanded}
@@ -438,13 +515,17 @@
       class:checked={selected}
       onclick={handleSelectClick}
       tabindex="-1"
-      aria-label={selected
-        ? m.sidebar_row_deselect_session()
-        : m.sidebar_row_select_session()}
+      aria-label={selected ? m.sidebar_row_deselect_session() : m.sidebar_row_select_session()}
     >
       {#if selected}
         <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-          <path d="M2.5 6L5 8.5L9.5 3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          <path
+            d="M2.5 6L5 8.5L9.5 3.5"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
         </svg>
       {/if}
     </button>
@@ -452,60 +533,82 @@
 
   <StatusDot status={sessionStatus} label={sessionStatusLabel(sessionStatus)} size={6} />
 
-
   <div class="session-info">
     {#if renaming}
-      <!-- svelte-ignore a11y_autofocus -->
-      <input
-        bind:this={renameInput}
-        bind:value={renameValue}
-        class="rename-input"
-        autofocus
-        onclick={(e) => e.stopPropagation()}
-        onblur={submitRename}
-        onkeydown={(e) => {
-          if (e.key === "Enter") {
-            e.stopPropagation();
-            submitRename();
-          }
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            renaming = false;
-          }
-        }}
+      <InlineRename
+        name={
+          session.display_name ??
+          normalizeMessagePreview(sessions.view(session).first_message) ??
+          ""
+        }
+        ariaLabel={m.sidebar_row_rename()}
+        saveOnBlur
+        onsave={saveRename}
+        onclose={() => (renaming = false)}
+        returnFocus={() => sessionLinkRef}
       />
     {:else}
+      <!-- The link is the row's one primary control: its ::before stretches
+           over the whole row, so a click anywhere opens the session. The
+           toggle, checkbox, and star sit above it. -->
       <a
+        bind:this={sessionLinkRef}
         class="session-info-link"
         href={sessionHref}
+        aria-current={isActive ? "page" : undefined}
         onclick={handleSessionClick}
+        onkeydown={handleSessionKeydown}
+        ondblclick={handleDblClick}
+        oncontextmenu={handleContextMenu}
       >
-        <!-- Two lines: the title with its time, then project, message count,
-             machine, and agent. Compact child rows put the time on the meta line. -->
+        <!-- Two lines: the title with its time, then project, machine, prompt
+             count, and agents. Compact child rows put the time on the meta line;
+             a row showing years, compact or not, moves it to a third line. -->
         <div class="session-name-row">
-          <div
-            class="session-name"
-            class:shell={displayLabel.isShell}
-            title={displayLabel.text}
-            ondblclick={handleDblClick}
-          >
+          <div class="session-name" class:shell={displayLabel.isShell} title={displayLabel.text}>
             {#if displayLabel.isShell}
               <code>{displayLabel.text}</code>
+            {:else if displayLabel.runs}
+              <!-- One line, kept on one source line so no stray spaces land
+                   between runs. -->
+              {#each displayLabel.runs as run, index (index)}
+                {#if run.kind === "code"}
+                  <code class="title-code">{run.text}</code>
+                {:else if run.kind === "skill"}
+                  <span class="title-skill" title={run.token}>
+                    <SparklesIcon size="9" strokeWidth="2.5" aria-hidden="true" />{run.token}
+                  </span>
+                {:else if run.bold && run.italic}
+                  <strong><em>{run.text}</em></strong>
+                {:else if run.bold}
+                  <strong>{run.text}</strong>
+                {:else if run.italic}
+                  <em>{run.text}</em>
+                {:else}
+                  {run.text}
+                {/if}
+              {/each}
             {:else}
               {displayLabel.text}
             {/if}
           </div>
-          {#if !compact}
-            <span class="session-time">{timeStr}</span>
+          {#if !compact || ui.alwaysShowYear}
+            <span class="session-time" title={fullTime}>{timeStr}</span>
           {/if}
         </div>
         {#if starred.errors[session.id]}<p role="alert">{starred.errors[session.id]}</p>{/if}
         <div class="session-meta">
+          {#if session.is_automated}
+            <span class="automated-mark" title={m.sidebar_row_automated()}>
+              <BotIcon size="12" strokeWidth="2" aria-hidden="true" />
+              <span class="kit-sr-only">{m.sidebar_row_automated()}</span>
+            </span>
+          {/if}
           {#if !hideProject}
             <span class="session-project" title={session.project}>{session.project}</span>
           {/if}
-          {#if compact}
-            <span class="session-time">{timeStr}</span>
+          {#if compact && !ui.alwaysShowYear}
+            <span class="session-time" title={fullTime}>{timeStr}</span>
           {/if}
           {#if hasUnread}
             <span
@@ -515,15 +618,8 @@
               title={m.read_progress_unread_messages()}
             ></span>
           {/if}
-          <span
-            class="session-count"
-            title={m.sidebar_row_user_message_count({
-              count: userMessageCount,
-              countLabel: formatCount(userMessageCount),
-            })}
-          >{formatCount(userMessageCount)}</span>
           {#if hasSubagents}
-            <UserRoundIcon class="group-hint-icon" size="9" strokeWidth="2" aria-hidden="true" />
+            <NetworkIcon class="group-hint-icon" size="10" strokeWidth="2" aria-hidden="true" />
           {/if}
           {#if hasTeammates}
             <UsersRoundIcon class="group-hint-icon" size="11" strokeWidth="2" aria-hidden="true" />
@@ -531,21 +627,55 @@
           {#if childCount > 0 && !onToggleExpand}
             <span class="continuation-badge">x{continuationCount}</span>
           {/if}
-          {#if !compact && (!hideAgent || showMachine)}
+          {#if showMachine || userMessageCount > 0 || rowAgents.length > 0}
             <span class="meta-end">
               {#if showMachine}
                 <span class="machine-tag" title={machineDisplay.title}>{machineDisplay.label}</span>
               {/if}
-              {#if !hideAgent}
-                <!-- The entrypoint (for example sdk-ts) is detail, so it lives in
-                     the tooltip rather than on the row. -->
-                <span
-                  class="agent-tag"
-                  style:--agent-ink={agentInk}
-                  title={entrypointBadge(session.entrypoint)
-                    ? `${agentLabel(session.agent, session.agent_label)} · ${entrypointBadge(session.entrypoint)}`
-                    : agentLabel(session.agent, session.agent_label)}
-                >{agentLabel(session.agent, session.agent_label)}</span>
+              {#if userMessageCount > 0}
+                <span class="session-count" title={promptCountLabel}>
+                  <UserRoundIcon size="11" strokeWidth="2" aria-hidden="true" />
+                  <span aria-hidden="true">{formatFullCount(userMessageCount)}</span>
+                  <span class="kit-sr-only">{promptCountLabel}</span>
+                </span>
+              {/if}
+              {#if rowAgents.length > 0}
+                <!-- Each agent as its brand glyph, or a letter tile when kit-ui
+                     has none. The label and entrypoint (for example sdk-ts)
+                     live in the tooltip and the accessible name. -->
+                <span class="agent-marks">
+                  {#each shownAgents as agent (agent.name)}
+                    {#if agent.glyph}
+                      <span class="agent-tag" title={agent.title}>
+                        <HarnessIcon
+                          harness={agent.glyph}
+                          label={agent.label}
+                          size={compact ? 11 : 13}
+                        />
+                      </span>
+                    {:else}
+                      <span
+                        class="agent-tag agent-tile"
+                        style:--agent-ink={agent.ink}
+                        role="img"
+                        aria-label={agent.label}
+                        title={agent.title}
+                      >
+                        {agent.initial}
+                      </span>
+                    {/if}
+                  {/each}
+                  {#if moreAgents}
+                    <span
+                      class="agent-tag agent-tile agent-more"
+                      role="img"
+                      aria-label={moreAgents}
+                      title={moreAgents}
+                    >
+                      +{rowAgents.length - MAX_AGENT_MARKS}
+                    </span>
+                  {/if}
+                </span>
               {/if}
             </span>
           {/if}
@@ -576,27 +706,60 @@
 {#if contextMenu}
   <div
     class="context-menu"
+    role="menu"
+    aria-label={m.sidebar_row_actions()}
+    tabindex="-1"
+    onkeydown={handleMenuKeydown}
     use:mountOverlay
-    style="left: {contextMenu.x}px; top: {contextMenu.y}px;"
+    use:keepInViewport={contextMenu}
+    use:focusContextMenu
   >
-    <button class="context-menu-item" onclick={startRename}>
+    <!-- Full-size equivalents of the small star and expand buttons in the
+         row's gutter, which cannot both reach 24px in a 42px row. -->
+    <button
+      type="button"
+      role="menuitem"
+      class="context-menu-item"
+      onclick={() => {
+        starred.toggle(session.id);
+        closeContextMenu(true);
+      }}
+    >
+      {isStarred ? m.sidebar_row_unstar_session() : m.sidebar_row_star_session()}
+    </button>
+    {#if hasChildren}
+      <button
+        type="button"
+        role="menuitem"
+        class="context-menu-item"
+        onclick={() => {
+          onToggleExpand?.();
+          closeContextMenu(true);
+        }}
+      >
+        {expanded ? m.sidebar_row_collapse() : m.sidebar_row_expand()}
+      </button>
+    {/if}
+    <button type="button" role="menuitem" class="context-menu-item" onclick={startRename}>
       {m.sidebar_row_rename()}
     </button>
     {#if !sync.readOnly}
-      <button class="context-menu-item" onclick={startProjectEditor}>
+      <button type="button" role="menuitem" class="context-menu-item" onclick={startProjectEditor}>
         {m.sidebar_row_change_project()}
       </button>
     {/if}
     <button
+      type="button"
+      role="menuitem"
       class="context-menu-item"
       onclick={() => {
         window.open(sessionHref, "_blank", "noopener");
-        closeContextMenu();
+        closeContextMenu(true);
       }}
     >
       {m.sidebar_row_open_in_new_tab()}
     </button>
-    <button class="context-menu-item danger" onclick={handleDelete}>
+    <button type="button" role="menuitem" class="context-menu-item danger" onclick={handleDelete}>
       {m.sidebar_row_delete()}
     </button>
   </div>
@@ -640,18 +803,20 @@
     <div class="project-editor-actions">
       <Button
         size="sm"
-        label={projectSaving
-          ? m.data_session_assignment_saving()
-          : m.data_session_assignment_save()}
+        label={
+          projectSaving ? m.data_session_assignment_saving() : m.data_session_assignment_save()
+        }
         disabled={!targetProject.trim() || projectSaving}
         onclick={() => void assignProject()}
       />
       {#if session.project_assigned}
         <Button
           size="sm"
-          label={projectSaving
-            ? m.data_session_assignment_clearing()
-            : m.data_session_assignment_use_automatic()}
+          label={
+            projectSaving
+              ? m.data_session_assignment_clearing()
+              : m.data_session_assignment_use_automatic()
+          }
           disabled={projectSaving}
           onclick={() => void clearProjectAssignment()}
         />
@@ -673,7 +838,9 @@
     padding: 0 10px;
     padding-right: 10px;
     text-align: left;
-    transition: background 0.1s, box-shadow 0.1s;
+    transition:
+      background 0.1s,
+      box-shadow 0.1s;
     user-select: none;
     -webkit-user-select: none;
     cursor: pointer;
@@ -715,7 +882,8 @@
     font-weight: 600;
   }
 
-  .session-item.active .session-meta {
+  .session-item.active .session-meta,
+  .session-item.active .session-time {
     color: var(--text-secondary);
   }
 
@@ -729,6 +897,9 @@
      surface, so it reads as "expand" rather than a stray mark. */
   .tree-toggle {
     all: unset;
+    /* Above the stretched session link. */
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -740,7 +911,9 @@
     flex-shrink: 0;
     cursor: pointer;
     color: var(--text-muted);
-    transition: color 0.1s, background 0.1s;
+    transition:
+      color 0.1s,
+      background 0.1s;
   }
 
   .tree-toggle:hover {
@@ -787,11 +960,106 @@
     gap: 2px;
   }
 
+  /* With years shown the full timestamp takes a third line, so the title
+     and the meta line keep the row's whole width. */
+  .session-item.years:not(.compact) {
+    height: 56px;
+  }
+
+  .session-item.years.compact {
+    height: 50px;
+  }
+
+  /* The title line's extra leading already separates it from the meta
+     line; this gives the time line the same visual gap. */
+  .session-item.years.compact .session-time {
+    margin-top: 2px;
+  }
+
+  /* The dot stays on the title line rather than centering on the meta line. */
+  .session-item.years.compact > :global(.kit-status-dot) {
+    align-self: flex-start;
+    margin-top: 8px;
+  }
+
+  .session-item.years.compact > :global(.kit-status-bubble) {
+    align-self: flex-start;
+    margin-top: 6px;
+  }
+
+  /* A child's tree dash shrinks and its checkbox moves into the space, so
+     the checkbox, dot, and title keep the parent's order and the full date
+     still fits when a wide fallback font draws the Hangul. */
+  .session-item.years.compact > .tree-dash {
+    width: 8px;
+  }
+
+  .session-item.years.compact > .tree-dash ~ .select-checkbox {
+    margin-left: -10px;
+  }
+
+  /* The waiting bubble takes the dot's width so the title doesn't move. */
+  .session-item.years.compact > .tree-dash ~ :global(.kit-status-bubble) {
+    margin-left: -2px;
+    margin-right: -2px;
+  }
+
+  .session-item.years .session-info-link {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .session-item.years .session-name-row {
+    display: contents;
+  }
+
+  /* The line starts under the title, so it reads as part of its own row.
+     One step below the meta line, the longest full date (Korean) fits a
+     220px sidebar in multi-select. */
+  .session-item.years .session-time {
+    order: 1;
+    font-size: 10px;
+    line-height: 13px;
+  }
+
+  /* A child row's time matches its meta line, below its smaller title. */
+  .session-item.years.compact .session-time {
+    font-size: 9px;
+  }
+
   .session-info-link {
     display: block;
     color: inherit;
     text-decoration: none;
     min-width: 0;
+  }
+
+  /* Stretch the link over the whole row (the nearest positioned
+     ancestor), so a click in the gutter or padding opens the session. */
+  .session-info-link::before {
+    content: "";
+    position: absolute;
+    /* kit-ui-check-ignore: an absolute stretched-link layer inside the row, not a viewport overlay. */
+    inset: 0;
+  }
+
+  .session-info-link:focus-visible {
+    outline: none;
+  }
+
+  .session-info-link:focus-visible::before {
+    outline: var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  /* The link's text sits above its stretched layer, so hover tooltips
+     still show and a double-click can tell the title apart. The title is
+     positioned itself too: with dates showing the year, its row becomes
+     display: contents and no longer forms a box. */
+  .session-name-row,
+  .session-name,
+  .session-meta {
+    position: relative;
   }
 
   .session-name-row {
@@ -815,6 +1083,50 @@
     letter-spacing: -0.005em;
   }
 
+  .session-name strong {
+    font-weight: 600;
+  }
+
+  /* Inline code in a title: a small mono pill that keeps the line's height. */
+  .title-code {
+    font-family: var(--font-mono);
+    font-size: 0.85em;
+    line-height: 1;
+    padding: 1px 4px;
+    margin: 0 1px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+    color: var(--text-secondary);
+    letter-spacing: 0;
+  }
+
+  /* A skill or slash command the prompt invoked, tinted so it reads as an
+     action rather than prose. */
+  .title-skill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    vertical-align: 1px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 14px;
+    padding: 0 5px 0 4px;
+    margin-right: 1px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--accent-violet) 14%, transparent);
+    color: color-mix(
+      in srgb,
+      var(--accent-violet-ink, var(--accent-violet)) 85%,
+      var(--text-primary)
+    );
+    letter-spacing: 0;
+  }
+
+  .compact .title-skill {
+    font-size: 10px;
+    line-height: 12px;
+  }
+
   .session-name.shell > code {
     font-family: var(--font-mono);
     font-size: 0.95em;
@@ -830,17 +1142,18 @@
     color: var(--text-secondary);
   }
 
-  .rename-input {
-    font-size: 12px;
-    font-weight: 450;
-    color: var(--text-primary);
-    background: var(--bg-surface-hover);
-    border: 1px solid var(--accent-blue);
-    border-radius: 3px;
-    padding: 1px 4px;
-    width: 100%;
-    outline: none;
-    line-height: 1.3;
+  /* The row keeps its fixed height for the virtual list, so the error
+     stays on one line under the input; the full text is in its title. */
+  /* The compact row is 34px tall and has to fit the field and an error. */
+  .session-info :global(.kit-inline-rename) {
+    --control-height-sm: 19px;
+  }
+
+  .session-info :global(.kit-inline-rename__error) {
+    line-height: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .session-meta {
@@ -878,15 +1191,14 @@
     gap: 6px;
     justify-content: flex-end;
     margin-left: auto;
-    /* The project gives way first. Under real pressure this group shrinks
-       too, but keeps room for a readable agent prefix. */
+    /* The project gives way first; the machine label inside this group
+       gives way next, and the count and agent marks keep their size. */
     flex: 0 1 auto;
     min-width: 3.5em;
     max-width: 60%;
   }
 
-  /* The machine gives way first, then the agent label keeps a readable
-     prefix with an ellipsis; the full text is in each tooltip. */
+  /* The machine gives way first; its full text is in the tooltip. */
   .machine-tag {
     min-width: 0;
     flex-shrink: 1000;
@@ -896,20 +1208,48 @@
     text-overflow: ellipsis;
   }
 
-  /* The agent in its color, as on main; normal case and medium weight so
-     it doesn't outrank the titles. */
+  /* The agents close the line, a little apart from the prompt count. */
+  .agent-marks {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    margin-left: var(--space-1);
+    flex-shrink: 0;
+  }
+
+  /* Brand glyphs are monochrome and follow the text color. */
   .agent-tag {
-    min-width: 0;
-    flex-shrink: 1;
-    font-size: 10.5px;
-    font-weight: 500;
-    /* A touch of the text color keeps small colored capitals legible on
-       both light and dark surfaces without adding color; the ink token
-       darkens light accents too faint for text. */
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--text-secondary);
+  }
+
+  /* An agent without a glyph: its initial on a square tinted with its
+     accent, so no agent goes missing from the row. */
+  .agent-tile {
+    align-items: center;
+    justify-content: center;
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+    font-size: 8.5px;
+    font-weight: 700;
+    line-height: 1;
+    background: color-mix(in srgb, var(--agent-ink, var(--text-muted)) 16%, transparent);
     color: color-mix(in srgb, var(--agent-ink, var(--text-muted)) 82%, var(--text-primary));
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  }
+
+  .compact .agent-tile {
+    width: 11px;
+    height: 11px;
+    font-size: 7.5px;
+  }
+
+  /* "+N" for agents past the cap; it widens for two digits. */
+  .agent-tile.agent-more {
+    width: auto;
+    min-width: 13px;
+    padding: 0 var(--space-1);
   }
 
   .session-time {
@@ -920,7 +1260,12 @@
     font-variant-numeric: tabular-nums;
   }
 
-
+  /* The dot sits above the stretched session link so its tooltip shows. */
+  .session-item > :global(.kit-status-dot),
+  .session-item > :global(.kit-status-bubble) {
+    position: relative;
+    z-index: 1;
+  }
 
   /* The running dot sits on the title line, like the expand chevron. */
   .session-item:not(.compact) > :global(.kit-status-dot) {
@@ -941,9 +1286,20 @@
     opacity: 0.85;
   }
 
+  /* A person and the number of prompts they typed. */
   .session-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
     white-space: nowrap;
     flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .automated-mark {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--text-muted);
   }
 
   .session-unread-indicator {
@@ -951,16 +1307,8 @@
     height: 7px;
     border-radius: 999px;
     background: var(--accent-blue);
-    box-shadow: 0 0 0 1px color-mix(
-      in srgb, var(--accent-blue) 24%, transparent
-    );
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-blue) 24%, transparent);
     flex-shrink: 0;
-  }
-
-  /* A middle dot separates the count from the project before it. */
-  .session-project + .session-count::before {
-    content: "\00b7";
-    margin-right: 6px;
   }
 
   .continuation-badge {
@@ -975,6 +1323,8 @@
      status dot, so it never takes the title's width or hides the time. */
   .star-btn {
     position: absolute;
+    /* Above the stretched session link. */
+    z-index: 1;
     /* Below the 18px expand button (4px to 22px) with a 2px gap, and
        inside the 42px row. */
     top: 24px;
@@ -992,7 +1342,10 @@
     color: var(--text-muted);
     flex-shrink: 0;
     opacity: 0;
-    transition: opacity 0.12s, color 0.12s, background 0.12s;
+    transition:
+      opacity 0.12s,
+      color 0.12s,
+      background 0.12s;
   }
 
   .session-item:hover .star-btn,
@@ -1042,6 +1395,12 @@
 
   :global(.context-menu .context-menu-item:hover) {
     background: var(--bg-surface-hover);
+  }
+
+  :global(.context-menu .context-menu-item:focus-visible) {
+    background: var(--bg-surface-hover);
+    outline: var(--focus-ring);
+    outline-offset: -2px;
   }
 
   :global(.context-menu .context-menu-item.danger) {
@@ -1116,6 +1475,9 @@
 
   .select-checkbox {
     all: unset;
+    /* Above the stretched session link. */
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1126,7 +1488,9 @@
     border-radius: 3px;
     cursor: pointer;
     color: white;
-    transition: background 0.1s, border-color 0.1s;
+    transition:
+      background 0.1s,
+      border-color 0.1s;
   }
 
   .select-checkbox:hover {

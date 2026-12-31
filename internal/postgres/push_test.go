@@ -17,7 +17,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -161,14 +163,6 @@ func (c *pushAliasRoutingConn) QueryContext(
 			columns: []string{"version"},
 			values:  [][]driver.Value{{"PostgreSQL 18"}},
 		}, nil
-	case strings.Contains(normalized, "agentsview_json_integer"):
-		return &pushAliasRoutingRows{
-			columns: []string{
-				"output", "web_search", "malformed",
-				"malformed_scoped_output", "malformed_scoped_web_search",
-			},
-			values: [][]driver.Value{{"42", "2", "7", "42", "2"}},
-		}, nil
 	case strings.Contains(normalized, "select coalesce(max(data_version), 0) from sessions"):
 		return &pushAliasRoutingRows{
 			columns: []string{"coalesce"},
@@ -185,6 +179,10 @@ func (c *pushAliasRoutingConn) QueryContext(
 			columns: []string{"exists"},
 			values:  [][]driver.Value{{1}},
 		}, nil
+	case strings.Contains(normalized, "select table_name, column_name, data_type"):
+		return &pushAliasRoutingRows{
+			columns: []string{"table_name", "column_name", "data_type"},
+		}, nil
 	case strings.Contains(normalized, "from information_schema.columns"):
 		return &pushAliasRoutingRows{
 			columns: []string{"wide"},
@@ -194,6 +192,11 @@ func (c *pushAliasRoutingConn) QueryContext(
 		return &pushAliasRoutingRows{
 			columns: []string{"exists"},
 			values:  [][]driver.Value{{1}},
+		}, nil
+	case strings.Contains(normalized, "from pg_index i"):
+		return &pushAliasRoutingRows{
+			columns: []string{"indisvalid"},
+			values:  [][]driver.Value{{true}},
 		}, nil
 	case strings.Contains(normalized, "select exists ("):
 		return &pushAliasRoutingRows{
@@ -248,7 +251,7 @@ func (r *pushAliasRoutingRows) Next(dest []driver.Value) error {
 }
 
 func TestPushMarkerIDReturnsInsertWinner(t *testing.T) {
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err, "db.Open")
 	defer local.Close()
 	require.NoError(t, local.SetSyncState(t.Context(), pushMarkerIDStateKey, "winner-marker"))
@@ -263,7 +266,7 @@ func TestPushMarkerIDReturnsInsertWinner(t *testing.T) {
 }
 
 func TestPushMarkerIDUsesUnscopedStateAcrossNamedTargets(t *testing.T) {
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err, "db.Open")
 	defer local.Close()
 
@@ -684,7 +687,7 @@ func TestPushSessionRechecksExclusionAfterSuccessfulUpsert(t *testing.T) {
 	tx, err := pg.BeginTx(t.Context(), nil)
 	require.NoError(t, err, "BeginTx")
 
-	syncer := &Sync{machine: "push-machine"}
+	syncer := &Sync{machine: "push-machine", local: dbtest.OpenTestDB(t)}
 	err = syncer.pushSession(
 		t.Context(), tx,
 		db.Session{
@@ -744,7 +747,7 @@ func TestPushSessionRejectsInvalidTimestamps(t *testing.T) {
 				Agent: "claude", CreatedAt: "2026-01-01T00:00:00Z",
 			}
 			tt.set(&sess)
-			err = (&Sync{machine: "machine"}).pushSession(
+			err = (&Sync{machine: "machine", local: dbtest.OpenTestDB(t)}).pushSession(
 				t.Context(), tx, sess, "marker", nil,
 			)
 
@@ -763,7 +766,7 @@ func TestPushSessionCarriesDeletionCauseInStableParameterOrder(t *testing.T) {
 	deletedAt := "2026-07-14T12:34:56Z"
 	cause := "source_missing"
 
-	err = (&Sync{machine: "push-machine"}).pushSession(
+	err = (&Sync{machine: "push-machine", local: dbtest.OpenTestDB(t)}).pushSession(
 		t.Context(), tx,
 		db.Session{
 			ID: "session", Project: "project", Machine: "push-machine",
@@ -815,7 +818,7 @@ func TestPushSessionStoresVibeFallbackAlias(t *testing.T) {
 		"session_20260616_083518_abc123",
 	)
 	filePath := filepath.Join(sessionDir, "messages.jsonl")
-	syncer := &Sync{machine: "push-machine"}
+	syncer := &Sync{machine: "push-machine", local: dbtest.OpenTestDB(t)}
 	err = syncer.pushSession(
 		t.Context(), tx,
 		db.Session{
@@ -853,7 +856,7 @@ func TestPushSessionExcludesVibeFallbackAliasWhenCanonicalExcluded(t *testing.T)
 		"session_20260616_083518_def456",
 	)
 	filePath := filepath.Join(sessionDir, "messages.jsonl")
-	syncer := &Sync{machine: "push-machine"}
+	syncer := &Sync{machine: "push-machine", local: dbtest.OpenTestDB(t)}
 	err = syncer.pushSession(
 		t.Context(), tx,
 		db.Session{
@@ -891,7 +894,7 @@ func TestPushSessionSkipsVibeCanonicalWhenFallbackAliasExcluded(t *testing.T) {
 		"session_20260616_083518_ghi789",
 	)
 	filePath := filepath.Join(sessionDir, "messages.jsonl")
-	syncer := &Sync{machine: "push-machine"}
+	syncer := &Sync{machine: "push-machine", local: dbtest.OpenTestDB(t)}
 	err = syncer.pushSession(
 		t.Context(), tx,
 		db.Session{
@@ -1497,7 +1500,7 @@ func TestSessionPushFingerprintNoFieldCollisions(
 func TestLocalMessageRoleTimePGFingerprintNormalizesNanoseconds(
 	t *testing.T,
 ) {
-	localDB, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	localDB, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err, "db.Open")
 	defer localDB.Close()
 

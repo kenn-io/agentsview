@@ -24,7 +24,7 @@ type Reconciler struct {
 	watermark time.Time
 }
 
-// reconcileStore is the subset of *db.DB the Reconciler needs.
+// reconcileStore is the subset of *archivedb.DB the Reconciler needs.
 type reconcileStore interface {
 	ReconcileIneligibleExtractSessions(
 		ctx context.Context, changedSince time.Time,
@@ -38,8 +38,8 @@ func NewReconciler(store reconcileStore) *Reconciler {
 
 // TryPass runs one reconciliation pass unless one is already in flight,
 // reporting whether it ran. The watermark ratchets forward to the pass start
-// so later passes only re-walk sessions written since — every ineligibility
-// write records a local write, so nothing is missed.
+// so later passes only re-walk sessions written since. Worktree mappings
+// that leave the local write stamp alone retract excluded output at write time.
 func (r *Reconciler) TryPass(
 	ctx context.Context, _ PassOptions,
 ) (bool, PassResult, error) {

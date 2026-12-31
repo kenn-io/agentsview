@@ -577,9 +577,9 @@ func (s *Store) AcknowledgeGeneration(
 		}
 		if _, err := conn.ExecContext(ctx, `UPDATE raw_sources SET
 			head_capture_id = ?, head_manifest_id = ?, head_receipt = ?,
-			head_generation = ?, updated_at = ?
+			head_generation = ?, head_acknowledged_at = ?, updated_at = ?
 			WHERE provider = ? AND configured_root_id = ? AND source_key = ?`,
-			captureID, commit.ManifestID, commit.Receipt, commit.Generation, now,
+			captureID, commit.ManifestID, commit.Receipt, commit.Generation, now, now,
 			string(source.Provider), source.ConfiguredRootID, source.SourceKey); err != nil {
 			return fmt.Errorf("rawcheckpoint: acknowledge generation: advance head: %w", err)
 		}

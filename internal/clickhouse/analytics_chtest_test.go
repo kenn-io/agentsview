@@ -12,13 +12,14 @@ import (
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/storage"
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestStoreAnalyticsReads(t *testing.T) {
 	t.Parallel()
-	store, _, _ := newPushedStore(t)
+	store := newClonedReadStore(t)
 	ctx := t.Context()
 	filter := db.AnalyticsFilter{
 		From: "2026-01-01",
@@ -36,7 +37,7 @@ func TestStoreAnalyticsReads(t *testing.T) {
 	t.Run("activity_day_buckets", func(t *testing.T) {
 		activity, err := store.GetAnalyticsActivity(ctx, filter, "day")
 		require.NoError(t, err)
-		byDate := map[string]db.ActivityEntry{}
+		byDate := map[string]analyticsdb.ActivityEntry{}
 		for _, entry := range activity.Series {
 			byDate[entry.Date] = entry
 		}
@@ -102,7 +103,7 @@ func TestStoreAnalyticsReads(t *testing.T) {
 	})
 
 	t.Run("trends_term_clickhouse", func(t *testing.T) {
-		terms, err := db.ParseTrendTerms([]string{"clickhouse"})
+		terms, err := analyticsdb.ParseTrendTerms([]string{"clickhouse"})
 		require.NoError(t, err)
 		trends, err := store.GetTrendsTerms(ctx, filter, terms, "week")
 		require.NoError(t, err)
@@ -125,7 +126,7 @@ func TestGetAnalyticsSummaryEmptyMedian(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var store *Store
 			if tc.populated {
-				store, _, _ = newPushedStore(t)
+				store = newClonedReadStore(t)
 			} else {
 				dsn, database := chtest.FreshDatabase(t)
 				require.NoError(t, EnsureSchema(ctx, Target{URL: dsn, Database: database}))
@@ -303,7 +304,7 @@ func TestTrendsTermsSessionWindowParity(t *testing.T) {
 	}
 	_, err := syncer.Push(ctx, false, nil)
 	require.NoError(t, err)
-	terms, err := db.ParseTrendTerms([]string{"seam"})
+	terms, err := analyticsdb.ParseTrendTerms([]string{"seam"})
 	require.NoError(t, err)
 	for _, tc := range cases {
 		t.Run(tc.Project, func(t *testing.T) {
@@ -324,4 +325,40 @@ func TestTrendsTermsSessionWindowParity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTopSessionsSelectedModelTime(t *testing.T) {
+	ctx := t.Context()
+	store, syncer, local := newPushedStore(t)
+	const id = "mixed"
+	var msgs []db.Message
+	for i, m := range testutil.ModelTimeChats()[id] {
+		msg := db.Message{SessionID: id, Ordinal: i, Timestamp: m.Timestamp, Role: m.Role, Model: m.Model, Content: "q", ContentLength: 1}
+		msgs = append(msgs, msg)
+	}
+	sess := fixtureSession(id, "proj", "q", msgs[0].Timestamp, len(msgs))
+	sess.EndedAt = &msgs[len(msgs)-1].Timestamp
+	write := db.SessionBatchWrite{Session: sess, Messages: msgs, DataVersion: 1, ReplaceMessages: true}
+
+	write.UsageEvents = []db.UsageEvent{
+		{Source: "provider", Model: "alpha", OutputTokens: 42, DedupKey: "selected"},
+		{Source: "provider", Model: "beta", OutputTokens: 88, DedupKey: "other"},
+	}
+	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{write})
+	require.NoError(t, err)
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	filter := db.AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", Model: "alpha"}
+	top, err := store.GetAnalyticsTopSessions(ctx, filter, "duration")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 1)
+	assert.Equal(t, 1.0, top.Sessions[0].ActiveDurationMin)
+	top, err = store.GetAnalyticsTopSessions(ctx, filter, "output_tokens")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 1)
+	assert.Equal(t, 42, top.Sessions[0].OutputTokens)
+	heatmap, err := store.GetAnalyticsHeatmap(ctx, filter, "output_tokens")
+	require.NoError(t, err)
+	require.Len(t, heatmap.Entries, 1)
+	assert.Equal(t, 42, heatmap.Entries[0].Value)
 }

@@ -24,6 +24,7 @@ func writeSyncPositAssistantFile(t *testing.T, path, content string) {
 // provider fingerprint — both its mtime (the incremental cutoff signal) and
 // its content hash (the skip gate).
 func TestSyncPositAssistantSidecarAppendResyncsWithoutWatchEvents(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	convID := "11111111-1111-4111-8111-111111111111"
 	convDir := filepath.Join(root, "ws1", convID)

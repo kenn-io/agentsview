@@ -47,6 +47,17 @@ class ImmediateResizeObserver implements ResizeObserver {
   disconnect(): void {}
 }
 
+// The name and value of each series in the tooltip for the hovered day.
+async function hoveredRows(day: number): Promise<string[]> {
+  document
+    .querySelectorAll(".slot-hit")
+    [day]!.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+  await tick();
+  return Array.from(document.querySelectorAll(".tooltip .tooltip-row"), (row) =>
+    row.textContent!.replace(/\s+/g, " ").trim(),
+  );
+}
+
 function dailyEntry(index: number): DbDailyUsageEntry {
   const date = new Date("2026-06-04T00:00:00");
   date.setDate(date.getDate() + index);
@@ -74,6 +85,7 @@ function dailyEntry(index: number): DbDailyUsageEntry {
     modelBreakdowns: [],
     agentBreakdowns: [],
     machineBreakdowns: [],
+    branchBreakdowns: [],
   };
 }
 
@@ -106,6 +118,7 @@ function usageSummary(
     ],
     modelTotals: [],
     agentTotals: [],
+    branchTotals: [],
     sessionCounts: {
       total: 15,
       byProject: { agentsview: 15 },
@@ -179,6 +192,77 @@ describe("CostTimeSeriesChart", () => {
     settings.chartPalette = "agentsview";
     setLocale("en");
     document.body.innerHTML = "";
+  });
+
+  it("scales an unused token type to one token", async () => {
+    usage.mode = "token";
+    usage.setSelectedTokenTypes(["cache_read"]);
+    const component = mountChart();
+    await tick();
+
+    const labels = Array.from(document.querySelectorAll("text.y-label"), (label) =>
+      label.textContent?.trim(),
+    );
+    expect(labels.at(-1)).toBe("1");
+    unmount(component);
+  });
+
+  it.each([8_000, 20_000, 40_000, 1])(
+    "shows distinct cost ticks for a %i microdollar peak",
+    async (peak) => {
+      const entry = dailyEntry(0);
+      entry.totalCost = { microdollars: peak };
+      entry.projectBreakdowns![0]!.cost = { microdollars: peak };
+      usage.summary = usageSummary([entry]);
+      for (const locale of ["en", "fr"] as const) {
+        setLocale(locale);
+        const component = mountChart();
+        await tick();
+        const labels = Array.from(document.querySelectorAll("text.y-label"), (label) =>
+          label.textContent?.trim(),
+        );
+        expect(labels.length).toBeGreaterThan(1);
+        expect(new Set(labels).size).toBe(labels.length);
+        unmount(component);
+      }
+    },
+  );
+
+  it("announces a tiny daily cost independently of axis precision", async () => {
+    const entries = [dailyEntry(0), dailyEntry(1)];
+    for (const [index, cost] of [8_000, 1].entries()) {
+      entries[index]!.totalCost = { microdollars: cost };
+      entries[index]!.projectBreakdowns![0]!.cost = { microdollars: cost };
+    }
+    usage.summary = usageSummary(entries);
+    const component = mountChart();
+    await tick();
+
+    expect(document.querySelectorAll(".slot-hit")[1]?.getAttribute("aria-label")).toContain(
+      "<$0.01",
+    );
+    unmount(component);
+  });
+
+  it.each([
+    [0, "en", ["$0.00", "$0.01"]],
+    [0, "fr", ["0,00 $US", "0,01 $US"]],
+    [8_000, "en", ["$0.000", "$0.002", "$0.004", "$0.006", "$0.008"]],
+    [8_000, "fr", ["0,000 $US", "0,002 $US", "0,004 $US", "0,006 $US", "0,008 $US"]],
+    [20_000, "en", ["$0.000", "$0.005", "$0.010", "$0.015", "$0.020"]],
+    [20_000, "fr", ["0,000 $US", "0,005 $US", "0,010 $US", "0,015 $US", "0,020 $US"]],
+  ] as const)("formats a %i microdollar peak in %s", async (peak, locale, expected) => {
+    const entry = dailyEntry(0);
+    entry.totalCost = { microdollars: peak };
+    entry.projectBreakdowns![0]!.cost = { microdollars: peak };
+    usage.summary = usageSummary([entry]);
+    setLocale(locale);
+    const component = mountChart();
+    await tick();
+    expect(
+      Array.from(document.querySelectorAll("text.y-label"), (label) => label.textContent?.trim()),
+    ).toEqual(expected);
+    unmount(component);
   });
 
   it("renders localized French currency labels", async () => {
@@ -274,6 +358,46 @@ describe("CostTimeSeriesChart", () => {
     unmount(component);
   });
 
+  it("keeps a small day split across many projects visible beside a large one", async () => {
+    usage.toggles.timeSeries.view = "bars";
+    const split = (index: number, costs: number[]) => {
+      const entry = dailyEntry(index);
+      entry.projectBreakdowns = costs.map((cost, i) => ({
+        ...entry.projectBreakdowns![0]!,
+        project_key: `project-${i}`,
+        project: `project-${i}`,
+        cost: testMoney(cost),
+      }));
+      entry.totalCost = testMoney(costs.reduce((sum, cost) => sum + cost, 0));
+      return entry;
+    };
+    // The axis tops out at $10,000 over 160px, so $100 is 1.6px and $300 is 4.8px.
+    usage.summary = usageSummary([
+      split(0, [5_000, 5_000]),
+      split(1, [25, 25, 25, 25]),
+      split(2, [100, 100, 100]),
+    ]);
+
+    const component = mountChart();
+    await tick();
+
+    const heightOf = (bar: Element, selector: string) =>
+      Array.from(bar.querySelectorAll(selector)).reduce(
+        (sum, rect) => sum + Number(rect.getAttribute("height")),
+        0,
+      );
+    // Seams paint over the segments, so what shows is the difference.
+    const painted = Array.from(
+      document.querySelectorAll("g[data-cost-bar]"),
+      (bar) => heightOf(bar, "rect.cost-seg") - heightOf(bar, "rect.cost-seam"),
+    );
+    expect(painted[0]).toBeCloseTo(159, 5);
+    expect(painted[1]).toBeCloseTo(2, 5);
+    expect(painted[2]).toBeCloseTo(4.8, 5);
+
+    unmount(component);
+  });
+
   it("draws smooth areas by default without dipping below zero or above the peak", async () => {
     usage.summary = usageSummary(
       Array.from({ length: 6 }, (_, index) => {
@@ -338,17 +462,36 @@ describe("CostTimeSeriesChart", () => {
     unmount(component);
   });
 
-  it("keeps the no-data state when the usage response has no daily entries", async () => {
-    usage.summary = usageSummary();
-    usage.summary.daily = [];
-
+  it("defers the no-data state until the exact usage response arrives", async () => {
+    const exactSummary = usageSummary();
+    exactSummary.daily = [];
+    const catchingUp = vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    usage.summary = exactSummary;
     const component = mountChart();
     await tick();
 
-    expect(document.querySelector(".empty")?.textContent).toContain("No data for this period");
+    expect(document.body.textContent).not.toContain("No data for this period");
     expect(document.querySelector(".chart-svg")).toBeNull();
+    catchingUp.mockReturnValue(false);
+    usage.summary = { ...exactSummary };
+    await tick();
+    expect(document.querySelector(".empty")?.textContent).toContain("No data for this period");
 
     unmount(component);
+  });
+
+  it("leaves the empty state to a loaded summary when the summary read failed", async () => {
+    usage.summary = null;
+    usage.errors.summary = "summary failed";
+    try {
+      const component = mountChart();
+      await tick();
+
+      expect(document.body.textContent).not.toContain("No data for this period");
+      unmount(component);
+    } finally {
+      usage.errors.summary = null;
+    }
   });
 
   it("marks a selected range and exposes a clear-selection action", async () => {
@@ -495,6 +638,83 @@ describe("CostTimeSeriesChart", () => {
       unmount(component);
     },
   );
+
+  it("renders branch legend labels, not raw tokens", async () => {
+    const summary = usageSummary();
+    for (const day of summary.daily) {
+      day.branchBreakdowns = [
+        {
+          project_key: "pl1:sha256:agentsview",
+          project: "agentsview",
+          branch: "main",
+          inputTokens: 80,
+          outputTokens: 40,
+          cacheCreationTokens: 0,
+          cacheReadTokens: 0,
+          cost: testMoney(8),
+        },
+        {
+          project_key: "pl1:sha256:agentsview",
+          project: "agentsview",
+          branch: "",
+          inputTokens: 20,
+          outputTokens: 10,
+          cacheCreationTokens: 0,
+          cacheReadTokens: 0,
+          cost: testMoney(2),
+        },
+      ];
+    }
+    usage.summary = summary;
+    usage.toggles.timeSeries.groupBy = "branch";
+
+    const component = mountChart();
+    await tick();
+
+    const legendText = Array.from(document.querySelectorAll(".legend-item")).map((el) =>
+      el.textContent!.trim(),
+    );
+    expect(legendText).toContain("agentsview/main");
+    expect(legendText).toContain("agentsview/(unknown branch)");
+    expect(document.body.textContent).not.toContain("\u001f");
+
+    unmount(component);
+  });
+
+  it("keeps colliding branch display labels as distinct series", async () => {
+    const summary = usageSummary([dailyEntry(0)]);
+    summary.daily[0]!.branchBreakdowns = [
+      {
+        project_key: "pl1:sha256:first",
+        project: "",
+        branch: "main",
+        inputTokens: 60,
+        outputTokens: 30,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        cost: testMoney(6),
+      },
+      {
+        project_key: "pl1:sha256:second",
+        project: "",
+        branch: "main",
+        inputTokens: 40,
+        outputTokens: 20,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        cost: testMoney(4),
+      },
+    ];
+    usage.summary = summary;
+    usage.toggles.timeSeries.groupBy = "branch";
+
+    const component = mountChart();
+    await tick();
+
+    expect(document.querySelectorAll(".chart-svg rect.cost-seg")).toHaveLength(2);
+    expect(document.body.textContent).not.toContain("pl1:sha256:");
+    unmount(component);
+  });
 
   it("uses distinct active model colors for paths and legend dots", async () => {
     usage.toggles.timeSeries.groupBy = "model";
@@ -841,6 +1061,107 @@ describe("CostTimeSeriesChart", () => {
     unmount(component);
   });
 
+  // Hovers the first day slot and returns the tooltip's total text, or
+  // null when the tooltip shows no total row.
+  async function hoverFirstDayTotal(): Promise<string | null> {
+    document
+      .querySelector(".slot-hit")!
+      .dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+    await tick();
+    const total = document.querySelector(".tooltip .tooltip-total");
+    return total ? total.textContent!.replace(/\s+/g, " ").trim() : null;
+  }
+
+  it("shows the day's total cost above the per-series rows", async () => {
+    usage.toggles.timeSeries.groupBy = "model";
+    usage.summary = usageSummary([
+      modelDailyEntry(0, [
+        { modelName: "large", cost: testMoney(9) },
+        { modelName: "medium", cost: testMoney(4) },
+        { modelName: "small", cost: testMoney(1.5) },
+      ]),
+      modelDailyEntry(1, [{ modelName: "large", cost: testMoney(1) }]),
+    ]);
+
+    const component = mountChart();
+    await tick();
+
+    // 9 + 4 + 1.5 = 14.5, shown in the same money format as the rows.
+    expect(await hoverFirstDayTotal()).toBe("Total $14.50");
+    // The total sits between the date header and the breakdown list.
+    const tooltip = document.querySelector(".tooltip")!;
+    expect(Array.from(tooltip.children, (el) => el.className.split(" ")[0])).toEqual([
+      "tooltip-date",
+      "tooltip-total",
+      "tooltip-metrics",
+    ]);
+    expect(tooltip.querySelectorAll(".tooltip-row")).toHaveLength(3);
+
+    unmount(component);
+  });
+
+  it("shows the day's total token count in token mode", async () => {
+    usage.mode = "token";
+    usage.toggles.timeSeries.groupBy = "model";
+    usage.summary = usageSummary([
+      modelDailyEntry(0, [
+        { modelName: "large", cost: testMoney(9), inputTokens: 400, outputTokens: 300 },
+        { modelName: "small", cost: testMoney(1), inputTokens: 150, outputTokens: 50 },
+      ]),
+      modelDailyEntry(1, [{ modelName: "large", cost: testMoney(1) }]),
+    ]);
+
+    const component = mountChart();
+    await tick();
+
+    // (400 + 300) + (150 + 50) = 900 tokens across both models.
+    expect(await hoverFirstDayTotal()).toBe("Total 900");
+
+    unmount(component);
+  });
+
+  it("leaves hidden series out of the day's total", async () => {
+    usage.toggles.timeSeries.groupBy = "model";
+    usage.summary = usageSummary([
+      modelDailyEntry(0, [
+        { modelName: "large", cost: testMoney(9) },
+        { modelName: "medium", cost: testMoney(4) },
+        { modelName: "small", cost: testMoney(2) },
+      ]),
+      modelDailyEntry(1, [{ modelName: "large", cost: testMoney(1) }]),
+    ]);
+    usage.excludedModels = "large";
+
+    const component = mountChart();
+    await tick();
+
+    // Only the drawn series count: 4 + 2, not 15 with "large" included.
+    expect(await hoverFirstDayTotal()).toBe("Total $6.00");
+
+    unmount(component);
+  });
+
+  it("omits the total when the day has a single series", async () => {
+    usage.toggles.timeSeries.groupBy = "model";
+    usage.summary = usageSummary([
+      modelDailyEntry(0, [
+        { modelName: "large", cost: testMoney(9) },
+        { modelName: "idle", cost: testMoney(0) },
+      ]),
+      modelDailyEntry(1, [{ modelName: "idle", cost: testMoney(3) }]),
+    ]);
+
+    const component = mountChart();
+    await tick();
+
+    // "idle" has nothing on this day, so one row remains and a total
+    // would only repeat it.
+    expect(await hoverFirstDayTotal()).toBeNull();
+    expect(document.querySelectorAll(".tooltip .tooltip-row")).toHaveLength(1);
+
+    unmount(component);
+  });
+
   it("shows the hovered non-first date", async () => {
     usage.toggles.timeSeries.groupBy = "model";
     usage.summary = usageSummary([
@@ -928,6 +1249,103 @@ describe("CostTimeSeriesChart", () => {
     );
     expect(paths).toEqual(["#3977a7", "#ef8a46"]);
     expect(dots).toEqual(["rgb(57, 119, 167)", "rgb(239, 138, 70)"]);
+    unmount(component);
+  });
+
+  it("shows fully unattributable branch cost explicitly", async () => {
+    const summary = usageSummary();
+    for (const day of summary.daily) {
+      day.branchBreakdowns = [];
+    }
+    usage.summary = summary;
+    usage.toggles.timeSeries.groupBy = "branch";
+
+    const component = mountChart();
+    await tick();
+
+    expect(document.querySelector(".empty")).toBeNull();
+    expect(document.querySelector("svg.chart-svg")).toBeTruthy();
+    expect(document.body.textContent).toContain("Unattributed");
+    unmount(component);
+  });
+
+  it("shows the unattributed remainder beside branch-attributed cost", async () => {
+    const summary = usageSummary();
+    summary.daily = [dailyEntry(0), dailyEntry(1)];
+    summary.daily[0]!.branchBreakdowns = [
+      {
+        project_key: "pl1:sha256:agentsview",
+        project: "agentsview",
+        branch: "main",
+        inputTokens: 60,
+        outputTokens: 30,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        cost: testMoney(6),
+      },
+    ];
+    summary.daily[1]!.branchBreakdowns = [];
+    usage.summary = summary;
+    usage.toggles.timeSeries.groupBy = "branch";
+
+    const component = mountChart();
+    await tick();
+
+    const legendText = Array.from(document.querySelectorAll(".legend-item")).map((el) =>
+      el.textContent!.trim(),
+    );
+    expect(legendText).toContain("agentsview/main");
+    expect(legendText).toContain("Unattributed");
+    expect(document.querySelectorAll("path.lc-area-path")).toHaveLength(2);
+    // Each day's series must add up to that day's $10 total.
+    expect(await hoveredRows(0)).toEqual(["agentsview/main $6.00", "Unattributed $4.00"]);
+    expect(await hoveredRows(1)).toEqual(["Unattributed $10.00"]);
+    unmount(component);
+  });
+
+  it("shows same-day unattributed cost beside branch-attributed cost", async () => {
+    const summary = usageSummary();
+    summary.daily = [dailyEntry(0)];
+    summary.daily[0]!.branchBreakdowns = [
+      {
+        project_key: "pl1:sha256:agentsview",
+        project: "agentsview",
+        branch: "main",
+        inputTokens: 60,
+        outputTokens: 30,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        cost: testMoney(5),
+      },
+    ];
+    usage.summary = summary;
+    usage.toggles.timeSeries.groupBy = "branch";
+
+    const component = mountChart();
+    await tick();
+
+    const legendText = Array.from(document.querySelectorAll(".legend-item")).map((el) =>
+      el.textContent!.trim(),
+    );
+    expect(legendText).toContain("agentsview/main");
+    expect(legendText).toContain("Unattributed");
+    expect(await hoveredRows(0)).toEqual(["agentsview/main $5.00", "Unattributed $5.00"]);
+    unmount(component);
+  });
+
+  it("keeps the total fallback for non-branch groupings without breakdowns", async () => {
+    const summary = usageSummary();
+    for (const day of summary.daily) {
+      day.projectBreakdowns = [];
+    }
+    usage.summary = summary;
+    usage.toggles.timeSeries.groupBy = "project";
+
+    const component = mountChart();
+    await tick();
+
+    expect(document.querySelector(".empty")).toBeNull();
+    expect(document.querySelector("svg.chart-svg")).toBeTruthy();
     unmount(component);
   });
 });

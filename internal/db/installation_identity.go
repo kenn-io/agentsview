@@ -24,7 +24,7 @@ type MachineIdentityCandidate struct {
 // ListMachineIdentityCandidates includes orphaned and trashed sessions and
 // machines retained only in rules, so ownership can be selected before startup.
 func (db *DB) ListMachineIdentityCandidates(ctx context.Context) ([]MachineIdentityCandidate, error) {
-	rows, err := db.getReader().QueryContext(ctx, `SELECT machines.machine,
+	rows, err := db.Reader().QueryContext(ctx, `SELECT machines.machine,
 		(SELECT count(*) FROM sessions WHERE machine = machines.machine),
 		(SELECT count(*) FROM worktree_project_mappings WHERE machine = machines.machine)
 		FROM (`+archiveMachineKeysSQL+`) machines ORDER BY machines.machine`)
@@ -41,6 +41,13 @@ func (db *DB) ListMachineIdentityCandidates(ctx context.Context) ([]MachineIdent
 		candidates = append(candidates, candidate)
 	}
 	return candidates, rows.Err()
+}
+
+// WithArchiveOwnership runs machine adoption after schema upgrades but before
+// repository project repair evaluates the sessions' machine-scoped rules.
+// It is only for writable opens of the local archive.
+func WithArchiveOwnership(adopt func(context.Context, *DB) error) OpenOption {
+	return func(opts *openOptions) { opts.adoptArchiveOwnership = adopt }
 }
 
 // EnsureInstallationIdentity adopts the archive's recorded local owner once.
@@ -67,7 +74,7 @@ func (db *DB) adoptMachineIdentity(
 		return errors.New("installation identity is required")
 	}
 	return db.Update(ctx, func(tx *sql.Tx) error {
-		if err := lockArtifactPublicationTx(ctx, tx); err != nil {
+		if err := LockArtifactPublicationTx(ctx, tx); err != nil {
 			return err
 		}
 		var installed, former string
@@ -77,7 +84,7 @@ func (db *DB) adoptMachineIdentity(
 			return fmt.Errorf("reading installation adoption state: %w", err)
 		}
 		if !explicit && installed != "" {
-			return configureArtifactLocalMachineTx(ctx, tx, identity)
+			return ConfigureArtifactLocalMachineTx(ctx, tx, identity)
 		}
 		if !explicit && former == "" {
 			keys, err := unownedMachineKeysTx(ctx, tx, identity)
@@ -130,7 +137,7 @@ func (db *DB) adoptMachineIdentity(
 		if _, err := tx.ExecContext(ctx, `DELETE FROM pg_sync_state WHERE key = 'artifact_local_machine_name'`); err != nil {
 			return err
 		}
-		return configureArtifactLocalMachineTx(ctx, tx, identity)
+		return ConfigureArtifactLocalMachineTx(ctx, tx, identity)
 	})
 }
 
@@ -159,7 +166,7 @@ func adoptMachineRowsTx(ctx context.Context, tx *sql.Tx, machine, identity strin
 		SELECT old.path_prefix FROM worktree_project_mappings old
 		JOIN worktree_project_mappings target ON target.machine = ? AND target.path_prefix = old.path_prefix
 		WHERE old.machine = ? AND (old.project != target.project OR old.layout != target.layout
-			OR old.enabled != target.enabled OR old.original_project != target.original_project)
+			OR old.pattern != target.pattern OR old.enabled != target.enabled OR old.original_project != target.original_project)
 		LIMIT 1`, identity, machine).Scan(&conflict)
 	if err == nil {
 		return fmt.Errorf("conflicting worktree rules for %q on %q and %q; reconcile these rules before adopting the machine", conflict, machine, identity)

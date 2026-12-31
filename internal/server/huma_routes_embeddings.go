@@ -15,8 +15,8 @@ type EmbeddingsRuntime interface {
 	Manager(store string) EmbeddingsManager
 	IncludeAutomated() bool
 	SetupStatus(context.Context) (EmbeddingsSetupStatus, error)
-	// Setup approves at most approvedBytes of download, the size the user saw.
 	Setup(approvedBytes int64) error
+	TurnOff(context.Context) error
 }
 
 type EmbeddingsSetupStatus = vector.SetupStatus
@@ -27,7 +27,7 @@ func WithEmbeddingsRuntime(runtime EmbeddingsRuntime) Option {
 
 type embeddingsSetupInput struct {
 	Body struct {
-		ApprovedBytes int64 `json:"approved_bytes,omitempty" minimum:"0" doc:"Download size the user saw; a larger download is declined"`
+		ApprovedBytes int64 `json:"approved_bytes,omitempty" minimum:"0" doc:"Estimated download size shown to the user; ignored by the server"`
 	}
 }
 
@@ -36,15 +36,29 @@ func (s *Server) humaEmbeddingsSetup(_ context.Context, in *embeddingsSetupInput
 		return nil, s.embeddingsUnavailableError()
 	}
 	if err := s.embeddingsRuntime.Setup(in.Body.ApprovedBytes); err != nil {
-		if errors.Is(err, vector.ErrBuildRunning) {
-			return nil, embeddingsActionError(err)
-		}
-		if errors.Is(err, vector.ErrInvalidBuildRequest) {
-			return nil, apiError(http.StatusBadRequest, err.Error())
-		}
-		return nil, internalError("set up embeddings", err)
+		return nil, embeddingsSetupError(err, "set up embeddings")
 	}
 	return &embeddingsBuildOutput{Status: http.StatusAccepted, Body: embeddingsBuildResponse{Started: true}}, nil
+}
+
+func (s *Server) humaEmbeddingsTurnOff(ctx context.Context, _ *emptyInput) (*noContentOutput, error) {
+	if s.embeddingsRuntime == nil {
+		return nil, s.embeddingsUnavailableError()
+	}
+	if err := s.embeddingsRuntime.TurnOff(ctx); err != nil {
+		return nil, embeddingsSetupError(err, "turn off embeddings")
+	}
+	return &noContentOutput{Status: http.StatusNoContent}, nil
+}
+
+func embeddingsSetupError(err error, action string) error {
+	if errors.Is(err, vector.ErrBuildRunning) {
+		return embeddingsActionError(err)
+	}
+	if errors.Is(err, vector.ErrInvalidBuildRequest) {
+		return apiError(http.StatusBadRequest, err.Error())
+	}
+	return internalError(action, err)
 }
 
 // EmbeddingsManager is the subset of *vector.Manager's API the embeddings
@@ -57,6 +71,7 @@ type EmbeddingsManager interface {
 	Wait()
 	Status() vector.BuildStatus
 	Generations(ctx context.Context) ([]vector.GenerationInfo, error)
+	GenerationsWithoutEndpoint(ctx context.Context) ([]vector.GenerationInfo, error)
 	Activate(ctx context.Context, id int64, force bool) error
 	Retire(ctx context.Context, id int64, force bool) error
 }
@@ -74,6 +89,11 @@ func WithEmbeddingsUnavailableReason(reason string) Option {
 // no manager is wired, carrying the recorded cause when one exists.
 func (s *Server) embeddingsUnavailableError() error {
 	msg := s.embeddingsUnavailableReason
+	if provider, ok := s.embeddingsRuntime.(interface{ UnavailableReason() string }); ok {
+		if dynamic := provider.UnavailableReason(); dynamic != "" {
+			msg = dynamic
+		}
+	}
 	if msg == "" {
 		msg = "embeddings manager not available"
 	}
@@ -84,15 +104,60 @@ func (s *Server) registerEmbeddingsRoutes() {
 	group := huma.NewGroup(s.api, "/api/v1/embeddings")
 	configureRouteGroup(group, "Embeddings")
 	registerRoute(group, http.MethodPost, "/setup", "Set up search by meaning", s.humaEmbeddingsSetup, s.humaTimeout(), func(op *huma.Operation) { op.DefaultStatus = http.StatusAccepted })
+	s.deleteRoute(group, "/setup", "Turn off search by meaning", s.humaEmbeddingsTurnOff)
 
 	registerRoute(group, http.MethodPost, "/build", "Start an embeddings build", s.humaEmbeddingsBuild,
 		s.humaTimeout(), func(op *huma.Operation) { op.DefaultStatus = http.StatusAccepted })
+	s.stream(group, http.MethodPost, "/switch-drain", "Wait for embeddings builds before switching", s.humaEmbeddingsSwitchDrain)
 	s.get(group, "/status", "Embeddings build status", s.humaEmbeddingsStatus)
 	s.get(group, "/generations", "List embedding generations", s.humaEmbeddingsGenerations)
 	s.post(group, "/generations/{id}/activate", "Activate an embedding generation",
 		s.humaEmbeddingsActivate)
 	s.post(group, "/generations/{id}/retire", "Retire an embedding generation",
 		s.humaEmbeddingsRetire)
+}
+
+func (s *Server) humaEmbeddingsSwitchDrain(ctx context.Context, _ *emptyInput) (*huma.StreamResponse, error) {
+	runtime, ok := s.embeddingsRuntime.(interface {
+		PauseBuilds(context.Context, func()) (func(), <-chan struct{}, error)
+	})
+	if !ok {
+		return nil, s.embeddingsUnavailableError()
+	}
+	return &huma.StreamResponse{Body: func(hctx huma.Context) {
+		stream, ok := newHumaSSEStream(hctx)
+		if !ok {
+			return
+		}
+		announced := false
+		release, shutdown, err := runtime.PauseBuilds(ctx, func() {
+			if !announced {
+				stream.SendJSON("waiting", true)
+				announced = true
+			}
+		})
+		if err != nil {
+			stream.SendJSON("error", err.Error())
+			return
+		}
+		if !stream.SendJSON("ready", true) {
+			select {
+			case <-shutdown:
+			default:
+				release()
+			}
+			return
+		}
+		select {
+		case <-shutdown:
+		case <-ctx.Done():
+			select {
+			case <-shutdown:
+			default:
+				release()
+			}
+		}
+	}}, nil
 }
 
 // embeddingsBuildRequest mirrors vector.BuildRequest for the HTTP surface,
@@ -128,6 +193,11 @@ type embeddingsGenerationsResponse struct {
 
 type embeddingsStoreInput struct {
 	Store string `query:"store"`
+}
+
+type embeddingsGenerationsInput struct {
+	Store              string `query:"store"`
+	OmitSearchEndpoint bool   `query:"omit_search_endpoint" doc:"Skip resolving the search endpoint"`
 }
 
 type embeddingsGenerationActionRequest struct {
@@ -209,7 +279,7 @@ func (s *Server) humaEmbeddingsStatus(ctx context.Context, in *embeddingsStoreIn
 	}
 	manager := s.embeddingsManagerFor(in.Store)
 	if manager == nil {
-		if setup != nil && setup.Action != "" {
+		if setup != nil && (setup.Action != "" || setup.Busy) {
 			return &jsonOutput[vector.BuildStatus]{Body: vector.BuildStatus{Setup: setup}}, nil
 		}
 		return nil, s.embeddingsUnavailableError()
@@ -220,13 +290,17 @@ func (s *Server) humaEmbeddingsStatus(ctx context.Context, in *embeddingsStoreIn
 }
 
 func (s *Server) humaEmbeddingsGenerations(
-	ctx context.Context, in *embeddingsStoreInput,
+	ctx context.Context, in *embeddingsGenerationsInput,
 ) (*jsonOutput[embeddingsGenerationsResponse], error) {
 	manager := s.embeddingsManagerFor(in.Store)
 	if manager == nil {
 		return nil, s.embeddingsUnavailableError()
 	}
-	gens, err := manager.Generations(ctx)
+	list := manager.Generations
+	if in.OmitSearchEndpoint {
+		list = manager.GenerationsWithoutEndpoint
+	}
+	gens, err := list(ctx)
 	if err != nil {
 		return nil, internalError("list embedding generations", err)
 	}

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -15,7 +16,7 @@ import (
 // per-session path produces. A divergence would change every stored session
 // fingerprint and re-push the entire archive on the next push.
 func TestBatchedDependencyFingerprintMatchesPerSession(t *testing.T) {
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	defer local.Close()
 	ctx := t.Context()
@@ -84,6 +85,9 @@ func TestBatchedDependencyFingerprintMatchesPerSession(t *testing.T) {
 			},
 		}))
 
+	_, err = local.SetSessionExternalParent(ctx, "dep-a", "launcher-not-yet-synced")
+	require.NoError(t, err)
+
 	ids := []string{"dep-a", "dep-empty", "dep-missing"}
 	usageFPs, err := local.SortedUsageEventFingerprints(
 		ctx, ids, pgUsageEventTimestampFingerprintText,
@@ -92,6 +96,7 @@ func TestBatchedDependencyFingerprintMatchesPerSession(t *testing.T) {
 
 	state, err := readLocalPushDependencyState(ctx, local, ids)
 	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"dep-a": "launcher-not-yet-synced"}, state.externalParents)
 
 	for _, id := range ids {
 		byUsageKnown := map[bool]string{}
@@ -123,7 +128,7 @@ func TestBatchedDependencyFingerprintMatchesPerSession(t *testing.T) {
 // fingerprint it had before plan usage existed, so upgrading re-pushes
 // nothing, and any plan usage change makes the session a push candidate.
 func TestDependencyFingerprintTracksPlanUsage(t *testing.T) {
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
 	defer local.Close()
 	ctx := t.Context()

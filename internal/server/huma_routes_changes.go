@@ -5,51 +5,22 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	gosync "sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/sessionwatch"
-	"go.kenn.io/agentsview/internal/sync"
 )
 
 const changeStreamSchemaVersion = 1
 
 // changeStreamSyncInterval is the minimum interval between watcher-triggered
-// syncs while a change-stream subscriber is connected. A shorter configured
-// sync_interval still applies.
+// syncs while a change-stream subscriber is connected. A watcher whose live
+// interval is shorter keeps it.
 const changeStreamSyncInterval = time.Second
-
-// changeStreamSyncHold sets the sync interval override while at least one
-// change-stream subscriber is connected and clears it after the last one
-// leaves.
-type changeStreamSyncHold struct {
-	override    *sync.IntervalOverride
-	mu          gosync.Mutex
-	subscribers int
-}
-
-func (h *changeStreamSyncHold) acquire() (release func()) {
-	if h.override == nil {
-		return func() {}
-	}
-	h.mu.Lock()
-	h.subscribers++
-	if h.subscribers == 1 {
-		h.override.Set(changeStreamSyncInterval)
-	}
-	h.mu.Unlock()
-	return func() {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		h.subscribers--
-		if h.subscribers == 0 {
-			h.override.Set(0)
-		}
-	}
-}
 
 func (s *Server) registerChangeStreamRoutes() {
 	group := huma.NewGroup(s.api, "/api/v1")
@@ -80,14 +51,14 @@ type changeStreamReadyEvent struct {
 }
 
 type changeStreamChangesEvent struct {
-	SchemaVersion int                      `json:"schema_version"`
-	ArchiveID     string                   `json:"archive_id"`
-	DatabaseID    string                   `json:"database_id"`
-	From          string                   `json:"from"`
-	To            string                   `json:"to"`
-	Reset         bool                     `json:"reset"`
-	Sessions      []db.ChangeStreamSession `json:"sessions"`
-	Messages      []db.ChangeStreamMessage `json:"messages"`
+	SchemaVersion int                                  `json:"schema_version"`
+	ArchiveID     string                               `json:"archive_id"`
+	DatabaseID    string                               `json:"database_id"`
+	From          string                               `json:"from"`
+	To            string                               `json:"to"`
+	Reset         bool                                 `json:"reset"`
+	Sessions      []conversationdb.ChangeStreamSession `json:"sessions"`
+	Messages      []conversationdb.ChangeStreamMessage `json:"messages"`
 }
 
 // humaChangeStream replays changes after the caller's cursor, then follows
@@ -97,7 +68,7 @@ type changeStreamChangesEvent struct {
 func (s *Server) humaChangeStream(
 	ctx context.Context, in *changeStreamInput,
 ) (*huma.StreamResponse, error) {
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
@@ -120,7 +91,7 @@ func (s *Server) humaChangeStream(
 		streamCtx := hctx.Context()
 		sub, unsub := s.broadcaster.SubscribeWakes()
 		defer unsub()
-		releaseSync := s.changeStreamSync.acquire()
+		releaseSync := s.holdSyncInterval(changeStreamSyncInterval)
 		defer releaseSync()
 		head, err := local.ReadChangeStreamHead(streamCtx)
 		if err != nil {
@@ -174,31 +145,19 @@ func (s *Server) humaChangeStream(
 }
 
 // initializeChangeStreamMessages builds the conversation index when the
-// archive has never had one, so a subscriber receives message changes without
-// a separate initialization step. The daemon owns the writer, so it runs the
-// same one-time build as the conversation export. Heartbeats continue while it
-// runs. It returns false when the stream must end.
+// archive needs one, so a subscriber receives message changes without a separate
+// initialization step. Heartbeats continue while it runs. It returns false when
+// the stream must end.
 func (s *Server) initializeChangeStreamMessages(
-	ctx context.Context, local *db.DB, stream *SSEStream, heartbeat <-chan time.Time,
+	ctx context.Context, local *archivedb.DB, stream *SSEStream, heartbeat <-chan time.Time,
 ) bool {
 	if local.ReadOnly() {
 		// A read-only daemon cannot build the index; it streams sessions only.
 		return true
 	}
-	active, err := local.ConversationExportActive(ctx)
-	if err != nil {
-		sendChangeStreamError(stream, err)
-		return false
-	}
-	if active {
-		return true
-	}
 	// The build serves every subscriber and later exports, so a subscriber
 	// that disconnects must not cancel it; the server's lifetime bounds it.
-	buildCtx := context.Background()
-	if s.baseCtx != nil {
-		buildCtx = s.baseCtx
-	}
+	buildCtx := s.conversationBuildContext()
 	done := make(chan error, 1)
 	go func() {
 		_, err := local.EnsureConversationExportInitialized(buildCtx)
@@ -223,13 +182,13 @@ func (s *Server) initializeChangeStreamMessages(
 }
 
 type changeStreamFollower struct {
-	db     *db.DB
+	db     *archivedb.DB
 	stream *SSEStream
 	// sent is the to cursor of the last event sent; cursor is the position
 	// read through, which moves past ranges that held no changes.
 	sent   string
 	cursor string
-	usage  db.ChangeStreamUsageCache
+	usage  conversationdb.ChangeStreamUsageCache
 }
 
 // catchUp sends every pending change, one bounded event per page. It returns
@@ -274,5 +233,9 @@ func sendChangeStreamError(stream *SSEStream, err error) {
 		return
 	}
 	log.Printf("change stream: %v", err)
-	stream.SendJSON("error", map[string]string{"error": "failed to read archive changes"})
+	message := "failed to read archive changes"
+	if errors.Is(err, db.ErrWriterClosed) {
+		message = writerClosedResponse(func(string, string) {}, false).Message
+	}
+	stream.SendJSON("error", map[string]string{"error": message})
 }

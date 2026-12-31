@@ -9,11 +9,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestCommandCodeVersionUpgradeReparsesUnchangedSourceAndClearsSkip(t *testing.T) {
+	t.Parallel()
 	const (
 		rawSessionID = "00000000-0000-0000-0000-000000000001"
 		sessionID    = "commandcode:" + rawSessionID
@@ -32,7 +34,7 @@ func TestCommandCodeVersionUpgradeReparsesUnchangedSourceAndClearsSkip(t *testin
 	require.NoError(t, err)
 
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	// The old parser skipped v3 files without creating a session.
 	require.NoError(t, database.ReplaceSkippedFiles(t.Context(), map[string]int64{
@@ -44,7 +46,7 @@ func TestCommandCodeVersionUpgradeReparsesUnchangedSourceAndClearsSkip(t *testin
 	}))
 	require.NoError(t, database.Close())
 
-	reopened, err := db.OpenIsolated(t.Context(), archivePath)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), archivePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	engine := NewEngine(t.Context(), reopened, EngineConfig{
@@ -57,6 +59,7 @@ func TestCommandCodeVersionUpgradeReparsesUnchangedSourceAndClearsSkip(t *testin
 }
 
 func TestCommandCodeV2RewriteReplacesMessages(t *testing.T) {
+	t.Parallel()
 	const sessionID = "00000000-0000-0000-0000-000000000001"
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project")

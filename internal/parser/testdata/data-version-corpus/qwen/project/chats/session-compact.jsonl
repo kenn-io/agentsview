@@ -1,0 +1,2 @@
+{"sessionId":"compact","type":"user","message":{"role":"user","parts":[{"text":"Read files"}]}}
+{"type":"system","subtype":"chat_compression","systemPayload":{"compressedHistory":[{"parts":[{"text":"Reviewed the route planner."}]}]}}

@@ -20,10 +20,12 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -106,7 +108,7 @@ func TestIssue1492AuthenticatedHTTPMirrorImportUsesCuratedTargets(t *testing.T) 
 	}
 
 	dataDir := t.TempDir()
-	clientDB, err := db.Open(t.Context(), filepath.Join(dataDir, "client.db"))
+	clientDB, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(dataDir, "client.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, clientDB.Close()) })
 	stats, err := (remotesync.RemoteSync{
@@ -228,7 +230,7 @@ func TestIssue1492AuthenticatedVSCodeWorkspacePresentChatMissingEvictsMirror(t *
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 	dataDir := t.TempDir()
-	clientDB, err := db.Open(get.Context(), filepath.Join(dataDir, "client.db"))
+	clientDB, err := archivedb.Wrap(db.Open(get.Context(), filepath.Join(dataDir, "client.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, clientDB.Close()) })
 	sync := func() {
@@ -331,7 +333,7 @@ func TestIssue1492AuthenticatedEmptyCuratedCredentialDecoys(t *testing.T) {
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 	dataDir := t.TempDir()
-	clientDB, err := db.Open(get.Context(), filepath.Join(dataDir, "client.db"))
+	clientDB, err := archivedb.Wrap(db.Open(get.Context(), filepath.Join(dataDir, "client.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, clientDB.Close()) })
 	stats, err := (remotesync.RemoteSync{
@@ -369,6 +371,7 @@ func TestRemoteSyncRoutesRejectMissingProtocolHandshake(t *testing.T) {
 	}{
 		{method: http.MethodGet, path: "/api/v1/remote-sync/targets"},
 		{method: http.MethodPost, path: "/api/v1/remote-sync/manifest"},
+		{method: http.MethodPost, path: "/api/v1/remote-sync/origin-metadata"},
 		{method: http.MethodPost, path: "/api/v1/remote-sync/archive"},
 	} {
 		t.Run(test.path, func(t *testing.T) {
@@ -384,6 +387,7 @@ func TestRemoteSyncRoutesRejectMissingProtocolHandshake(t *testing.T) {
 }
 
 func TestRemoteSyncTargetsRejectsMismatchedProtocol(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := newRemoteSyncServer(t)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/remote-sync/targets", nil)
 	req.Header.Set("Authorization", "Bearer remote-token")
@@ -408,6 +412,7 @@ func TestRemoteSyncArchiveRejectsUnresolvedPath(t *testing.T) {
 }
 
 func TestRemoteSyncRoutesExportLocallyDisabledProvider(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "test.db"))
 	claudeDir := filepath.Join(dir, "claude")
@@ -633,7 +638,7 @@ func TestRemoteSyncHermesSidecarRemovalRaces(t *testing.T) {
 				removeWAL()
 				archivePayload, err := json.Marshal(remotesync.ArchiveRequest{
 					TargetSet:  targets,
-					DeltaFiles: []string{wal},
+					DeltaFiles: []string{strings.TrimSuffix(wal, "-wal")},
 				})
 				require.NoError(t, err)
 				archiveReq := httptest.NewRequestWithContext(t.Context(),
@@ -657,7 +662,8 @@ func TestRemoteSyncHermesSidecarRemovalRaces(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			handler, targets, wal, removeWAL := newHermesRemoteSyncServer(t)
-			assert.Contains(t, targets.AllExtraFiles(), wal)
+			assert.NotContains(t, targets.AllExtraFiles(), wal)
+			assert.Contains(t, targets.AllExtraFiles(), strings.TrimSuffix(wal, "-wal"))
 			tt.run(t, handler, targets, wal, removeWAL)
 		})
 	}
@@ -740,7 +746,7 @@ func newWindsurfRemoteSyncServer(t *testing.T) (http.Handler, remotesync.TargetS
 	database := dbtest.OpenTestDBAt(t, dbPath)
 	windsurfRoot := filepath.Join(dir, "Windsurf", "User")
 	workspaceDir := filepath.Join(windsurfRoot, "workspaceStorage", "workspace-a")
-	stateDB := filepath.Join(workspaceDir, parser.WindsurfStateDBName)
+	stateDB := filepath.Join(workspaceDir, windsurf.WindsurfStateDBName)
 	workspaceJSON := filepath.Join(workspaceDir, "workspace.json")
 	secretPath := filepath.Join(workspaceDir, "extension-secret.json")
 	require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
@@ -877,12 +883,12 @@ func TestRemoteSyncArchiveWindsurfStreamsSanitizedStateDB(t *testing.T) {
 	assert.NotContains(t, string(archiveBytes), "extension secret value")
 	entries := tarEntries(t, archiveBytes)
 	names := tarEntryNames(entries)
-	stateEntry, ok := tarEntryWithSuffix(entries, "workspace-a/"+parser.WindsurfStateDBName)
+	stateEntry, ok := tarEntryWithSuffix(entries, "workspace-a/"+windsurf.WindsurfStateDBName)
 	require.True(t, ok, "entries: %v", names)
 	assert.True(t, hasTarEntrySuffix(entries, "workspace-a/workspace.json"), "entries: %v", entries)
 	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/extension-secret.json"), "entries: %v", entries)
-	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/"+parser.WindsurfStateDBName+"-wal"), "entries: %v", entries)
-	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/"+parser.WindsurfStateDBName+"-shm"), "entries: %v", entries)
+	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/"+windsurf.WindsurfStateDBName+"-wal"), "entries: %v", entries)
+	assert.False(t, hasTarEntrySuffix(entries, "workspace-a/"+windsurf.WindsurfStateDBName+"-shm"), "entries: %v", entries)
 	assertSanitizedWindsurfArchiveDB(t, stateEntry.Body)
 }
 
@@ -992,6 +998,7 @@ func assertSanitizedWindsurfArchiveDB(t *testing.T, body []byte) {
 }
 
 func TestRemoteSyncArchiveDoesNotAppendErrorAfterStreamingStarts(t *testing.T) {
+	t.Parallel()
 	srv, _, sessionPath := newRemoteSyncServer(t)
 	targets := map[string]any{
 		"dirs": map[string][]string{
@@ -1137,7 +1144,7 @@ func TestRemoteSyncArchiveExplicitEmptyDeltaReturnsEmptyTar(t *testing.T) {
 func TestRemoteSyncTransfersRejectUnsupportedMethods(t *testing.T) {
 	t.Parallel()
 	_, handler, _ := newRemoteSyncServer(t)
-	for _, path := range []string{"/api/v1/remote-sync/manifest", "/api/v1/remote-sync/archive"} {
+	for _, path := range []string{"/api/v1/remote-sync/manifest", "/api/v1/remote-sync/origin-metadata", "/api/v1/remote-sync/archive"} {
 		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPut} {
 			t.Run(method+path, func(t *testing.T) {
 				t.Parallel()
@@ -1150,4 +1157,78 @@ func TestRemoteSyncTransfersRejectUnsupportedMethods(t *testing.T) {
 			})
 		}
 	}
+}
+
+func assertRemoteSyncSkipsUnreadableFileOverHTTP(
+	t *testing.T, claudeRoot, healthyPath, unreadablePath string,
+) {
+	t.Helper()
+	dir := t.TempDir()
+	serverDB := dbtest.OpenTestDBAt(t, filepath.Join(dir, "server.db"))
+	srv := New(config.Config{
+		Host:      "127.0.0.1",
+		Port:      8080,
+		DataDir:   dir,
+		DBPath:    filepath.Join(dir, "server.db"),
+		AuthToken: "remote-token",
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude: {claudeRoot},
+		},
+	}, serverDB, nil)
+	handler := currentRemoteSyncHandler(srv.Handler())
+
+	targets := remotesync.TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentClaude: {claudeRoot}}}
+
+	// Direct delta POST requesting only the unreadable file returns 200 with an empty tar (not 500).
+	payload, err := json.Marshal(remotesync.ArchiveRequest{
+		TargetSet:  targets,
+		DeltaFiles: []string{unreadablePath},
+	})
+	require.NoError(t, err)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/remote-sync/archive", bytes.NewReader(payload))
+	req.Header.Set("Authorization", "Bearer remote-token")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	tr := tar.NewReader(bytes.NewReader(w.Body.Bytes()))
+	_, err = tr.Next()
+	assert.Equal(t, io.EOF, err, "unreadable delta entry must stream an empty tar")
+
+	// Mixed delta POST requesting both unreadable and healthy files returns 200 with the healthy session.
+	mixedPayload, err := json.Marshal(remotesync.ArchiveRequest{
+		TargetSet:  targets,
+		DeltaFiles: []string{unreadablePath, healthyPath},
+	})
+	require.NoError(t, err)
+	mixedReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/remote-sync/archive", bytes.NewReader(mixedPayload))
+	mixedReq.Header.Set("Authorization", "Bearer remote-token")
+	mixedReq.Header.Set("Content-Type", "application/json")
+	mixedW := httptest.NewRecorder()
+	handler.ServeHTTP(mixedW, mixedReq)
+	require.Equal(t, http.StatusOK, mixedW.Code, "body: %s", mixedW.Body.String())
+	mixedEntries := tarEntries(t, mixedW.Body.Bytes())
+	assert.Len(t, mixedEntries, 1)
+
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	clientDataDir := t.TempDir()
+	clientDB := dbtest.OpenTestDBAt(t, filepath.Join(clientDataDir, "client.db"))
+	stats, err := (remotesync.RemoteSync{
+		Host:    "nas-host",
+		Source:  remotesync.HTTPSource{URL: ts.URL, Token: "remote-token"},
+		DataDir: clientDataDir,
+		DB:      clientDB,
+	}).Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.SessionsTotal)
+
+	secondStats, err := (remotesync.RemoteSync{
+		Host:    "nas-host",
+		Source:  remotesync.HTTPSource{URL: ts.URL, Token: "remote-token"},
+		DataDir: clientDataDir,
+		DB:      clientDB,
+	}).Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 0, secondStats.SessionsSynced)
 }

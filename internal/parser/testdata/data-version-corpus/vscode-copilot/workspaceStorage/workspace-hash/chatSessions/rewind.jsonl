@@ -1,0 +1,3 @@
+{"kind":0,"v":{"version":3,"sessionId":"rewind","creationDate":1786000235709,"requests":[{"message":{"text":"first"}},{"message":{"text":"removed"}},{"message":{"text":"stale"}}]}}
+{"kind":2,"k":["requests"],"i":1}
+{"kind":2,"k":["requests"],"v":[{"message":{"text":"new"}}]}

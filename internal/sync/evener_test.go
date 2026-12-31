@@ -10,12 +10,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestEvenerRespectsBlockedResultCategories(t *testing.T) {
+	t.Parallel()
 	for _, category := range []string{"Read", "Glob", "Bash"} {
 		t.Run(category, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			sessions := filepath.Join(root, "sessions")
@@ -55,6 +58,7 @@ func TestEvenerRespectsBlockedResultCategories(t *testing.T) {
 }
 
 func TestEvenerArchiveLifecycle(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	sessions := filepath.Join(root, "projects", "project-demo", "sessions")
@@ -91,7 +95,7 @@ func TestEvenerArchiveLifecycle(t *testing.T) {
 	require.NotEmpty(t, found.Results)
 	assert.Equal(t, session.ID, found.Results[0].SessionID)
 
-	exported, err := database.LoadArtifactExportData(ctx, session.ID, db.ArtifactExportLoadLimits{
+	exported, err := database.LoadArtifactExportData(ctx, session.ID, artifactdb.ArtifactExportLoadLimits{
 		Messages: 100, UsageEvents: 100, MessageToolCalls: 100, ToolResultEvents: 100,
 		SessionToolCalls: 100, SessionResultEvents: 100, MessageBytes: 1 << 20, UsageBytes: 1 << 20,
 	})
@@ -174,6 +178,7 @@ func TestEvenerArchiveLifecycle(t *testing.T) {
 }
 
 func TestEvenerRelationshipsAndParentArrival(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	sessions := filepath.Join(root, "sessions")
@@ -241,6 +246,7 @@ func TestEvenerRelationshipsAndParentArrival(t *testing.T) {
 }
 
 func TestEvenerRemoteImportDoesNotStampStatDigest(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "sessions", "demo.transcript.jsonl")

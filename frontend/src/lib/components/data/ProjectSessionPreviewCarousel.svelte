@@ -88,7 +88,12 @@
   {#if expanded && activeSample}
     <div class="carousel" aria-live="polite">
       <div class="carousel-nav">
-        <span>{m.data_reclassify_session_preview_position({ current: activeIndex + 1, count: samples.length })}</span>
+        <span>
+          {m.data_reclassify_session_preview_position({
+            current: activeIndex + 1,
+            count: samples.length,
+          })}
+        </span>
         <div class="carousel-buttons">
           <IconButton
             size="sm"
@@ -134,7 +139,8 @@
           <span>
             {activeDetail.agent_label || activeDetail.agent}
             {#if activeDetail.started_at}
-              · {formatDateTime(activeDetail.started_at, { dateStyle: "medium", timeStyle: "short" })}
+              ·
+              {formatDateTime(activeDetail.started_at, { dateStyle: "medium", timeStyle: "short" })}
             {/if}
           </span>
         </div>
@@ -195,7 +201,9 @@
     color: var(--text-muted);
     font-size: 10px;
   }
-  .carousel-buttons { gap: 2px; }
+  .carousel-buttons {
+    gap: 2px;
+  }
   .project-change {
     gap: 8px;
     color: var(--text-muted);
@@ -256,7 +264,9 @@
     color: var(--text-muted);
     font-size: 11px;
   }
-  .error-text { color: var(--accent-red); }
+  .error-text {
+    color: var(--accent-red);
+  }
   .session-folder {
     display: flex;
     min-width: 0;

@@ -67,22 +67,26 @@ func (s *Store) ActivityReportSourceProbe(
 // the message and usage event parts whose highest ids it starts from.
 func (s *Store) readActivitySourceProbe(ctx context.Context) (activity.SourceProbe, error) {
 	var probe activity.SourceProbe
+	// Hash live membership and relationships by value so merges leave the probe unchanged.
 	err := s.queryRowContext(ctx, `SELECT
 		(SELECT toInt64(count()) FROM sessions),
 		ifNull(toString((SELECT max(local_modified_at) FROM sessions)), ''),
 		ifNull((SELECT max(data_version) FROM sessions), 0),
-		greatest(
-			ifNull((SELECT max(updated_at) FROM model_pricing), ''),
-			ifNull((SELECT max(updated_at) FROM genai_pricing), '')
-		),
+		ifNull(toString((SELECT max(updated_at) FROM (
+			SELECT max(updated_at) AS updated_at FROM model_pricing
+			UNION ALL
+			SELECT max(updated_at) FROM genai_pricing
+		))), ''),
 		ifNull((
 			SELECT max(toInt64OrZero(value))
 			FROM sync_metadata
 			WHERE startsWith(key, ?)
-		), 0)`,
+		), 0),
+		(SELECT if(count() = 0, '', hex(SHA256(toString(tuple(count(), sumWithOverflow(cityHash64(id, relationship_type, ifNull(is_launched, false), ifNull(parent_session_id, ''))))))))
+		 FROM sessions WHERE deleted_at IS NULL)`,
 		identityRevisionKeyBase).Scan(
 		&probe.SessionCount, &probe.MaxSessionModified, &probe.MaxDataVersion,
-		&probe.MaxPricingUpdated, &probe.ProjectIdentityGeneration,
+		&probe.MaxPricingUpdated, &probe.ProjectIdentityGeneration, &probe.SessionRelationshipsFingerprint,
 	)
 	if err != nil {
 		return activity.SourceProbe{}, fmt.Errorf("probing clickhouse activity report source: %w", err)
@@ -154,8 +158,12 @@ func (s *Store) maxFinalID(ctx context.Context, table string, tp tableParts, ids
 	}
 	maps.DeleteFunc(ids.parts, func(name string, _ []sessionIDRow) bool { return !current[name] })
 	if len(missing) > 0 {
-		rows, err := s.queryContext(ctx, `SELECT _part, id, session_id FROM `+table+` WHERE `+
-			partsClause(missing)+fmt.Sprintf(` ORDER BY id DESC LIMIT %d BY _part SETTINGS final=0`, topIDsPerPart))
+		// groupArraySorted keeps only each part's top ids as it reads, so a
+		// cold cache, which names every part, does not sort the whole table.
+		// (-id, session_id) in ascending order lists the highest id first.
+		rows, err := s.queryContext(ctx, fmt.Sprintf(`SELECT _part, -top.1, top.2 FROM (
+			SELECT _part, groupArraySorted(%d)((-id, session_id)) AS tops FROM `, topIDsPerPart)+table+
+			` WHERE `+partsClause(missing)+` GROUP BY _part) ARRAY JOIN tops AS top SETTINGS final=0`)
 		if err != nil {
 			return 0, fmt.Errorf("reading %s top ids: %w", table, err)
 		}
@@ -305,8 +313,33 @@ func (st preparedUsageState) replaced() []string {
 	return slices.Compact(ids)
 }
 
+// preparedUsageStateAttempts bounds how often preparedUsageState reads the
+// state again because a refresh replaced the prepared rows meanwhile.
+const preparedUsageStateAttempts = 3
+
+// preparedUsageState reads the state a usage read works from. Its stamp and
+// its coverage come from separate queries, and a refresh between them pairs
+// the old rows' stamp with coverage of the new rows. A rollup read would then
+// sum the old rows for a session only the new rows cover, showing its old
+// usage, and leave out a session only the new rows hold. The state counts
+// only when the stamp is the same after the coverage as before it.
 func (s *Store) preparedUsageState(ctx context.Context) (preparedUsageState, error) {
-	return s.readPreparedUsageState(ctx, true)
+	for range preparedUsageStateAttempts {
+		state, err := s.readPreparedUsageState(ctx, true)
+		if err != nil || !state.ready {
+			return state, err
+		}
+		after, err := readPreparedUsageStamp(ctx, s.conn)
+		if err != nil {
+			return preparedUsageState{}, err
+		}
+		if after == state.stamp {
+			return state, nil
+		}
+	}
+	// Reads without prepared usage are slower but exact.
+	s.logUsageReadiness("not ready: prepared usage kept refreshing while its state was read")
+	return preparedUsageState{}, nil
 }
 
 // preparedUsageReady reports whether prepared usage answers reads. It
@@ -315,6 +348,10 @@ func (s *Store) preparedUsageReady(ctx context.Context) (bool, error) {
 	state, err := s.readPreparedUsageState(ctx, false)
 	return state.ready, err
 }
+
+// preparedUsageStampReadObserver, when set, runs after a state read takes
+// the prepared rows' stamp and before it reads their coverage.
+var preparedUsageStampReadObserver func()
 
 // readPreparedUsageState reads the state. Without withDelta it leaves the
 // delta rows and the pricing digest out, so the state only says whether
@@ -348,8 +385,10 @@ func (s *Store) readPreparedUsageState(ctx context.Context, withDelta bool) (pre
 	if err != nil {
 		return preparedUsageState{}, fmt.Errorf("reading prepared usage stamp: %w", err)
 	}
-	stamp := fmt.Sprintf("%s|%d|%d|%s|%d", comment, stored.snapshotCount, stored.snapshotHash,
-		stored.pricingDigest, stored.priceCount)
+	stamp := stored.format(comment)
+	if preparedUsageStampReadObserver != nil {
+		preparedUsageStampReadObserver()
+	}
 	live, key, err := s.usageCoverage(ctx, stamp, stored.pricingDigest)
 	if err != nil {
 		return preparedUsageState{}, err
@@ -682,11 +721,23 @@ func (s *Store) prepareUsageDelta(ctx context.Context, changed []usageSnapshotKe
 	return out, snapshot.catalog.digest, nil
 }
 
+// withUsageChangedSessions attaches ids as the chUsageChangedSessionsTable
+// external table for one delta query.
+func withUsageChangedSessions(ctx context.Context, ids []string) (context.Context, error) {
+	table, err := usageSessionListTable(chUsageChangedSessionsTable, ids)
+	if err != nil {
+		return nil, err
+	}
+	return chdriver.Context(ctx, chdriver.WithExternalTable(table)), nil
+}
+
 // usageSnapshotRevisions reads the current snapshot revision of each id.
 func (s *Store) usageSnapshotRevisions(ctx context.Context, ids []string) (map[string]string, error) {
-	rows, err := s.queryContext(chdriver.Context(ctx, chdriver.WithParameters(chdriver.Parameters{
-		"usage_changed_sessions": chStringArrayLiteral(ids),
-	})), `SELECT id, toString(revision) FROM usage_session_snapshots s WHERE `+chUsageChangedSessionsWhere)
+	queryCtx, err := withUsageChangedSessions(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.queryContext(queryCtx, `SELECT id, toString(revision) FROM usage_session_snapshots s WHERE `+chUsageChangedSessionsWhere)
 	if err != nil {
 		return nil, fmt.Errorf("reading changed usage snapshots: %w", err)
 	}
@@ -709,9 +760,11 @@ func (s *Store) usageSnapshotRevisions(ctx context.Context, ids []string) (map[s
 // by session.
 func (s *Store) readUsageDeltaRows(ctx context.Context, snapshot *pricingSnapshot, changed []string) (map[string][][]any, error) {
 	resolver := export.NewPricingResolver(snapshot.catalog.rows)
-	rows, err := s.queryContext(chdriver.Context(ctx, chdriver.WithParameters(chdriver.Parameters{
-		"usage_changed_sessions": chStringArrayLiteral(changed),
-	})), chPreparedUsageDeltaRowsSQL())
+	queryCtx, err := withUsageChangedSessions(ctx, changed)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.queryContext(queryCtx, chPreparedUsageDeltaRowsSQL())
 	if err != nil {
 		return nil, fmt.Errorf("querying changed usage rows: %w", err)
 	}
@@ -803,6 +856,12 @@ type usageStamp struct {
 	snapshotCount, snapshotHash uint64
 	pricingDigest               string
 	priceCount                  uint64
+}
+
+// format returns the preparedUsageState stamp of rows carrying u in a
+// prepared_usage table with the given comment.
+func (u usageStamp) format(comment string) string {
+	return fmt.Sprintf("%s|%d|%d|%s|%d", comment, u.snapshotCount, u.snapshotHash, u.pricingDigest, u.priceCount)
 }
 
 // usageDeltaCache keeps, under one whole-catalog digest, the prepared rows

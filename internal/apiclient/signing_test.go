@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -30,7 +29,7 @@ func TestNativeHTTPAndRawClientsSignFromEnvironment(t *testing.T) {
 	require.NoError(t, err)
 	dir := testutil.PrivateTempDir(t)
 	file := filepath.Join(dir, "key")
-	require.NoError(t, os.WriteFile(file, []byte(base64.StdEncoding.EncodeToString(secret)), 0o600))
+	testutil.WritePrivateFile(t, file, base64.StdEncoding.EncodeToString(secret))
 	state := filepath.Join(dir, "replay.db")
 	require.NoError(t, requestsign.InitReplay(t.Context(), state))
 	replay, err := requestsign.OpenReplay(t.Context(), state)

@@ -9,10 +9,10 @@ import (
 	"slices"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/kata"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 const (
@@ -55,25 +55,26 @@ func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error
 	// Read every candidate before filing any: filing takes a pattern out of
 	// the retry state, which would shift the offset-based pages.
 	seen := map[string]bool{}
-	retries, err := f.candidates(ctx, p.Kinds, db.FrictionPatternFilter{FilingState: db.FrictionFilingRetry}, seen)
+	retries, err := f.candidates(ctx, p.Kinds, frictiondb.FrictionPatternFilter{FilingState: frictiondb.FrictionFilingRetry}, seen)
 	if err != nil {
 		return rep, err
 	}
-	fresh, err := f.candidates(ctx, p.Kinds, db.FrictionPatternFilter{Since: p.Since, MinSessions: p.MinSessions}, seen)
+	fresh, err := f.candidates(ctx, p.Kinds, frictiondb.FrictionPatternFilter{Since: p.Since, MinSessions: p.MinSessions}, seen)
 	if err != nil {
 		return rep, err
 	}
-	slices.SortStableFunc(fresh, func(a, b db.FrictionPattern) int {
+	slices.SortStableFunc(fresh, func(a, b frictiondb.FrictionPattern) int {
 		return cmp.Or(cmp.Compare(b.OccurrenceCount, a.OccurrenceCount), cmp.Compare(b.SessionCount, a.SessionCount))
 	})
 	if p.MaxNew > 0 && len(fresh) > p.MaxNew {
 		fresh = fresh[:p.MaxNew]
 	}
+	days := make(dailySignals)
 	for _, pat := range append(retries, fresh...) {
 		if err := ctx.Err(); err != nil {
 			return rep, err
 		}
-		res, err := f.file(ctx, pat.Fingerprint, true)
+		res, err := f.file(ctx, pat.Fingerprint, true, days)
 		switch {
 		case errors.Is(err, errPaused):
 			// A person unlinked it meanwhile; leave it paused.
@@ -89,7 +90,7 @@ func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error
 			if rerr != nil {
 				return rep, rerr
 			}
-			if state == db.FrictionFilingRetry {
+			if state == frictiondb.FrictionFilingRetry {
 				rep.Retry++
 			} else {
 				rep.NeedsPerson++
@@ -102,10 +103,10 @@ func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error
 // candidates returns the due patterns of each kind that filter selects,
 // skipping and then recording those in seen.
 func (f *Filer) candidates(
-	ctx context.Context, kinds []friction.Kind, filter db.FrictionPatternFilter, seen map[string]bool,
-) ([]db.FrictionPattern, error) {
-	var due []db.FrictionPattern
-	filter.Limit = db.MaxFrictionListLimit
+	ctx context.Context, kinds []friction.Kind, filter frictiondb.FrictionPatternFilter, seen map[string]bool,
+) ([]frictiondb.FrictionPattern, error) {
+	var due []frictiondb.FrictionPattern
+	filter.Limit = frictiondb.MaxFrictionListLimit
 	for _, kind := range kinds {
 		filter.Kind, filter.Cursor = string(kind), ""
 		for {
@@ -128,7 +129,7 @@ func (f *Filer) candidates(
 	return due, nil
 }
 
-func isDue(p db.FrictionPattern, now time.Time) bool {
+func isDue(p frictiondb.FrictionPattern, now time.Time) bool {
 	if p.Issue != nil {
 		return false
 	}
@@ -136,21 +137,21 @@ func isDue(p db.FrictionPattern, now time.Time) bool {
 	if st == nil {
 		return true
 	}
-	return st.State == db.FrictionFilingRetry && (st.NextAttemptAt == nil || !now.Before(*st.NextAttemptAt))
+	return st.State == frictiondb.FrictionFilingRetry && (st.NextAttemptAt == nil || !now.Before(*st.NextAttemptAt))
 }
 
 // recordFailure stores why the pattern stays unlinked and returns the state.
 // Failures a retry cannot fix wait for a person; others retry with growing
 // delays until they have failed for giveUpAfter.
-func (f *Filer) recordFailure(ctx context.Context, p db.FrictionPattern, cause error) (string, error) {
+func (f *Filer) recordFailure(ctx context.Context, p frictiondb.FrictionPattern, cause error) (string, error) {
 	now := f.now().UTC()
-	st := db.FrictionFilingState{
-		Fingerprint: p.Fingerprint, State: db.FrictionFilingRetry,
-		Attempts: 1, LastError: stringutil.SafeTruncate(cause.Error(), maxStoredError),
+	st := frictiondb.FrictionFilingState{
+		Fingerprint: p.Fingerprint, State: frictiondb.FrictionFilingRetry,
+		Attempts: 1, LastError: textcut.PrefixBytes(cause.Error(), maxStoredError),
 		UpdatedAt: now,
 	}
 	first := now
-	if prev := p.Filing; prev != nil && prev.State == db.FrictionFilingRetry {
+	if prev := p.Filing; prev != nil && prev.State == frictiondb.FrictionFilingRetry {
 		st.Attempts = prev.Attempts + 1
 		if prev.FirstFailedAt != nil {
 			first = *prev.FirstFailedAt
@@ -159,10 +160,10 @@ func (f *Filer) recordFailure(ctx context.Context, p db.FrictionPattern, cause e
 	st.FirstFailedAt = &first
 	switch {
 	case needsPerson(cause):
-		st.State = db.FrictionFilingNeedsPerson
+		st.State = frictiondb.FrictionFilingNeedsPerson
 	case now.Sub(first) >= giveUpAfter:
-		st.State = db.FrictionFilingNeedsPerson
-		st.LastError = stringutil.SafeTruncate(
+		st.State = frictiondb.FrictionFilingNeedsPerson
+		st.LastError = textcut.PrefixBytes(
 			fmt.Sprintf("stopped retrying after %d days: %s", int(giveUpAfter.Hours()/24), cause), maxStoredError)
 	default:
 		next := now.Add(retryDelay(st.Attempts))

@@ -11,12 +11,11 @@ import (
 	"os/signal"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
-	duckdbsync "go.kenn.io/agentsview/internal/duckdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/storage"
 )
 
 type sessionSpec struct {
@@ -27,39 +26,40 @@ type sessionSpec struct {
 	parentSessionID   string
 	relationshipType  string
 	terminationStatus string
+	gitBranch         string
 }
 
 var specs = []sessionSpec{
-	{"project-alpha", "small-2", 2, 2, "", "", ""},
-	{"project-alpha", "small-5", 5, 3, "", "", ""},
+	{"project-alpha", "small-2", 2, 2, "", "", "", "main"},
+	{"project-alpha", "small-5", 5, 3, "", "", "", "feature/login"},
 	// One unclean session for e2e termination tests.
 	{
 		"project-beta", "mixed-content-7", 7, 3, "", "",
-		"tool_call_pending",
+		"tool_call_pending", "main",
 	},
-	{"project-beta", "medium-8", 8, 4, "", "", ""},
-	{"project-beta", "medium-100", 100, 50, "", "", ""},
-	{"project-gamma", "large-200", 200, 100, "", "", ""},
-	{"project-gamma", "large-1500", 1500, 750, "", "", ""},
-	{"project-delta", "xlarge-5500", 5500, 2750, "", "", ""},
+	{"project-beta", "medium-8", 8, 4, "", "", "", "fix/crash"},
+	{"project-beta", "medium-100", 100, 50, "", "", "", "main"},
+	{"project-gamma", "large-200", 200, 100, "", "", "", "release/v2"},
+	{"project-gamma", "large-1500", 1500, 750, "", "", "", ""},
+	{"project-delta", "xlarge-5500", 5500, 2750, "", "", "", "main"},
 
 	// Sub-agent and fork sessions: must NOT appear in session
 	// list, stats, or analytics summary counts.
 	{
 		"project-alpha", "subagent-1", 12, 6,
-		"test-session-small-5", "subagent", "",
+		"test-session-small-5", "subagent", "", "feature/login",
 	},
 	{
 		"project-alpha", "subagent-2", 8, 4,
-		"test-session-small-5", "subagent", "",
+		"test-session-small-5", "subagent", "", "feature/login",
 	},
 	{
 		"project-beta", "fork-1", 15, 7,
-		"test-session-medium-8", "fork", "",
+		"test-session-medium-8", "fork", "", "fix/crash",
 	},
 
 	// Empty session (0 messages): must also be excluded.
-	{"project-gamma", "empty-0", 0, 0, "", "", ""},
+	{"project-gamma", "empty-0", 0, 0, "", "", "", ""},
 }
 
 func main() {
@@ -72,7 +72,6 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	out := flag.String("out", "", "output database path")
-	duckDBOut := flag.String("duckdb-out", "", "optional output DuckDB mirror path")
 	flag.Parse()
 	if *out == "" {
 		return errors.New("usage: testfixture -out <path>")
@@ -83,7 +82,7 @@ func run() error {
 		return fmt.Errorf("removing existing db: %w", err)
 	}
 
-	database, err := db.Open(ctx, *out)
+	database, err := archivedb.Wrap(db.Open(ctx, *out))
 	if err != nil {
 		return fmt.Errorf("opening db: %w", err)
 	}
@@ -151,17 +150,11 @@ func run() error {
 	}
 
 	fmt.Printf("Fixture DB written to %s\n", *out)
-	if *duckDBOut != "" {
-		if err := writeDuckDBMirror(ctx, database, *duckDBOut); err != nil {
-			return fmt.Errorf("writing DuckDB mirror: %w", err)
-		}
-		fmt.Printf("Fixture DuckDB mirror written to %s\n", *duckDBOut)
-	}
 	return nil
 }
 
 func createProjectReclassificationFixture(
-	ctx context.Context, database *db.DB, start time.Time,
+	ctx context.Context, database *archivedb.DB, start time.Time,
 ) error {
 	const (
 		machine      = "remote-example-host"
@@ -234,7 +227,7 @@ func createProjectReclassificationFixture(
 }
 
 func createToolSequencesFixture(
-	ctx context.Context, database *db.DB, start time.Time,
+	ctx context.Context, database *archivedb.DB, start time.Time,
 ) error {
 	const sessionID = "test-session-tool-sequences"
 	msgs := dbtest.ToolSequencesExampleMessages(sessionID)
@@ -279,25 +272,8 @@ func createToolSequencesFixture(
 	return database.ReplaceSessionMessages(ctx, sessionID, msgs)
 }
 
-func writeDuckDBMirror(ctx context.Context, database *db.DB, path string) error {
-	if err := os.Remove(path); err != nil &&
-		!errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("removing existing DuckDB mirror: %w", err)
-	}
-	result, err := duckdbsync.Push(
-		ctx, path, database, "test-machine", storage.MirrorPushOptions{}, true, nil,
-	)
-	if err != nil {
-		return err
-	}
-	if result.Errors > 0 {
-		return fmt.Errorf("DuckDB push had %d session error(s)", result.Errors)
-	}
-	return nil
-}
-
 func createSessionFixture(ctx context.Context,
-	database *db.DB, spec sessionSpec,
+	database *archivedb.DB, spec sessionSpec,
 	index int, base time.Time,
 ) error {
 	sessionID := "test-session-" + spec.suffix
@@ -313,6 +289,7 @@ func createSessionFixture(ctx context.Context,
 		Project:          spec.project,
 		Machine:          "test-machine",
 		Agent:            "claude",
+		GitBranch:        spec.gitBranch,
 		StartedAt:        new(startedAt.Format(time.RFC3339Nano)),
 		EndedAt:          new(endedAt.Format(time.RFC3339Nano)),
 		MessageCount:     spec.msgCount,
@@ -524,7 +501,7 @@ func generateContent(role string, idx, total int) string {
 
 // Copilot emits execution endpoints; the linked Task has a closed child interval.
 func createDurationShowcaseFixture(ctx context.Context,
-	database *db.DB, start time.Time,
+	database *archivedb.DB, start time.Time,
 ) error {
 	const (
 		parentID   = "test-session-duration-showcase"
@@ -947,7 +924,7 @@ func buildDurationSubagentMessages(
 // FilePath must be set directly on the ToolCall — InputJSON alone does
 // not propagate to the file_path column.
 func createRecentEditsFixture(ctx context.Context,
-	database *db.DB, start time.Time,
+	database *archivedb.DB, start time.Time,
 ) error {
 	const (
 		sessionID = "test-session-recent-edits"

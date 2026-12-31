@@ -9,9 +9,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
+	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -19,23 +21,24 @@ import (
 // archivePushWatch runs a push-watch process. The same loop serves both
 // archive owners. When this process owns the SQLite archive, engine is set:
 // watcher batches and periodic syncs write the archive on their own
-// goroutines, and each push copies whatever the archive holds when it starts,
-// so a push that takes an hour never delays ingestion. When the daemon owns
-// the archive, engine is nil: the daemon syncs before each push, and watcher
-// batches travel with the push requests.
+// goroutines, independently of publication. When the daemon owns
+// the archive, engine is nil: notifications from the daemon trigger copies of
+// committed archive changes. Startup, periodic and shutdown pushes still sync
+// sources before copying the archive.
 type archivePushWatch struct {
 	hooks  *archivePushWatchHooks
 	appCfg config.Config
 	engine *syncpkg.Engine
-	// database is the archive engine writes. Set it with engine.
-	database           *db.DB
+	// database is the archive for engine. Set both fields together.
+	database           *archivedb.DB
 	label              string
 	debounce, interval time.Duration
 	full               bool
-	// push runs one push. batch is the watcher scope a daemon owner syncs
-	// before it pushes; a local owner has already synced it.
-	push func(ctx context.Context, reason pushReason, full bool, batch *syncpkg.WatchBatch) error
-	wake <-chan struct{}
+	push               func(ctx context.Context, reason pushReason, full bool, batch *filewatch.WatchBatch) error
+	startNotifications func(context.Context, func()) (stop, open func())
+	wake               <-chan struct{}
+	startupSync        func(context.Context, *syncpkg.Engine, bool) (bool, error)
+	startRemotes       func(context.Context, *pushLoop)
 }
 
 func (w archivePushWatch) run(ctx context.Context) error {
@@ -49,17 +52,25 @@ func (w archivePushWatch) run(ctx context.Context) error {
 	lane.fullPending.Store(w.full)
 	loop, stopLoop := newArchivePushLoop(
 		w.hooks, w.label, w.debounce, w.interval,
-		func(c context.Context, r pushReason, batch *syncpkg.WatchBatch) error {
+		func(c context.Context, r pushReason, batch *filewatch.WatchBatch) error {
 			return lane.push(c, r, batch, w.push)
 		},
 	)
 	defer stopLoop()
 	lane.loop = loop
+	if w.startRemotes != nil {
+		remoteCtx, cancelRemotes := context.WithCancel(ctx)
+		var workers stdsync.WaitGroup
+		lane.onReady = func() {
+			workers.Go(func() { w.startRemotes(remoteCtx, loop) })
+		}
+		defer func() { cancelRemotes(); workers.Wait() }()
+	}
 
-	callback := func(c context.Context, batch syncpkg.WatchBatch) error {
+	callback := func(c context.Context, batch filewatch.WatchBatch) error {
 		return notifyPushForWatchBatchWithConfig(c, loop, w.appCfg, batch)
 	}
-	options := syncpkg.WatcherOptions{OnCoverageDegraded: loop.NotifyCoverageDegraded}
+	options := filewatch.WatcherOptions{OnCoverageDegraded: loop.NotifyCoverageDegraded}
 	unwatchedCoverage := fmt.Sprintf("relying on the %s floor for coverage", w.interval)
 	if w.engine != nil {
 		poller := newArchivePushUnwatchedPoller(ctx, w.hooks, w.engine)
@@ -68,9 +79,16 @@ func (w archivePushWatch) run(ctx context.Context) error {
 		options = archivePushWatchWatcherOptions(lane.notifyCoverageDegraded, poller)
 		unwatchedCoverage = fmt.Sprintf("polling every %s", unwatchedPollInterval)
 	}
-	stopWatcher, openDispatch, unwatchedDirs, flushPending := startArchivePushWatcher(
-		w.hooks, w.appCfg, w.engine, callback, options,
-	)
+	var stopWatcher, openDispatch func()
+	var unwatchedDirs []string
+	var flushPending func(context.Context) error
+	if w.engine == nil {
+		stopWatcher, openDispatch = w.startNotifications(ctx, loop.NotifyArchiveChanged)
+	} else {
+		stopWatcher, openDispatch, unwatchedDirs, flushPending = startArchivePushWatcher(
+			w.hooks, w.appCfg, w.engine, callback, options,
+		)
+	}
 	stopWatcher = stdsync.OnceFunc(stopWatcher)
 	defer stopWatcher()
 	// Stop the watcher as soon as shutdown starts. A watcher batch can hold
@@ -93,6 +111,9 @@ func (w archivePushWatch) run(ctx context.Context) error {
 		defer manager.Close()
 		lane.archiveSources = manager
 		lane.startupSync = runPGWatchStartupSync
+		if w.startupSync != nil {
+			lane.startupSync = w.startupSync
+		}
 		if w.hooks != nil && w.hooks.startupSync != nil {
 			lane.startupSync = w.hooks.startupSync
 		}
@@ -110,6 +131,9 @@ func (w archivePushWatch) run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		// Codex retry logs rotate faster than a typical push interval.
+		retryLogs := poller.Start(ctx, codexRetryLogJob(w.engine, nil, nil))
+		defer retryLogs.Wait()
 
 		ticker := time.NewTicker(w.interval)
 		defer ticker.Stop()
@@ -166,6 +190,7 @@ type archiveSyncLane struct {
 	retry, maxRetry time.Duration
 	startupFailures int
 	openDispatch    func()
+	onReady         func()
 	requests        chan struct{}
 	// startupSync runs the startup sync, including any archive rebuild it
 	// needs. The lane retries it until one completes. full is the watch's
@@ -174,7 +199,7 @@ type archiveSyncLane struct {
 	full        bool
 	// database and startDatabaseID detect a rebuild since the watch started:
 	// a rebuild gives the archive a new database ID. Local owners only.
-	database        *db.DB
+	database        *archivedb.DB
 	startDatabaseID string
 	// ready is set once the archive has caught up: after a complete local
 	// sync, or after the first successful push when the daemon owns the
@@ -199,6 +224,9 @@ func (l *archiveSyncLane) markReady() bool {
 		return false
 	}
 	l.openDispatch()
+	if l.onReady != nil {
+		l.onReady()
+	}
 	return true
 }
 
@@ -211,8 +239,8 @@ func (l *archiveSyncLane) canPush() bool {
 func (l *archiveSyncLane) push(
 	ctx context.Context,
 	reason pushReason,
-	batch *syncpkg.WatchBatch,
-	push func(context.Context, pushReason, bool, *syncpkg.WatchBatch) error,
+	batch *filewatch.WatchBatch,
+	push func(context.Context, pushReason, bool, *filewatch.WatchBatch) error,
 ) error {
 	if !l.canPush() {
 		// Skipping instead of failing keeps the loop from retrying on its
@@ -263,8 +291,8 @@ func (l *archiveSyncLane) notifyCoverageDegraded(roots []string) error {
 	return l.loop.NotifyCoverageDegraded(roots)
 }
 
-func (l *archiveSyncLane) watchCallback(cfg config.Config) syncpkg.WatchCallback {
-	return func(ctx context.Context, batch syncpkg.WatchBatch) error {
+func (l *archiveSyncLane) watchCallback(cfg config.Config) filewatch.WatchCallback {
+	return func(ctx context.Context, batch filewatch.WatchBatch) error {
 		if watchBatchIsAffirmativelyNonData(ctx, cfg, batch) {
 			return nil
 		}

@@ -115,8 +115,69 @@ describe("renderMarkdown", () => {
   });
 
   describe("security and sanitization", () => {
-    it("strips script tags (XSS)", () => {
-      expect(renderMarkdown('<script>alert("xss")</script>')).toBe("");
+    it("shows HTML source in prompts and replies without creating script or style elements", () => {
+      const question = "Why is the meta tag inside <head> ignored when <title> is empty?";
+      expect(parseHTML(renderMarkdown(question)).textContent?.trim()).toBe(question);
+
+      const reply = parseHTML(
+        renderMarkdown(
+          'Move it. A minimal page is:\n\n<script>\nconsole.log("SCRIPT_BODY")\n</script>\n\n<style>\n.STYLE_BODY { color: red }\n</style>',
+        ),
+      );
+      expect(reply.querySelector("script, style")).toBeNull();
+      expect(Array.from(reply.querySelectorAll("pre code"), (el) => el.textContent)).toEqual([
+        '<script>\nconsole.log("SCRIPT_BODY")\n</script>',
+        "<style>\n.STYLE_BODY { color: red }\n</style>",
+      ]);
+
+      const card = '<div class="card">\n  <span>Total</span>\n</div>\nwhy is this not centred?';
+      expect(parseHTML(renderMarkdown(card)).textContent?.trim()).toBe(card);
+    });
+
+    it.each([
+      'Use <span title="A &amp; B"> here.',
+      "Try <script>a<b && c>d</script> or <td> here.",
+    ])("shows %s as text", (source) => {
+      const dom = parseHTML(renderMarkdown(source));
+      expect(dom.querySelector("script")).toBeNull();
+      expect(dom.textContent?.trim()).toBe(source);
+    });
+
+    it("shows a script inside details as source and keeps the disclosure", () => {
+      const script = '<script>\nconst x = "<br>";\n</script>';
+      const dom = parseHTML(
+        renderMarkdown(
+          `<details title="Use <span>"><summary>More</summary>\n${script}\n</details>`,
+        ),
+      );
+      expect(dom.querySelector("details summary")?.textContent).toBe("More");
+      expect(dom.querySelector("details pre code")?.textContent).toBe(script);
+      expect(dom.querySelector("script")).toBeNull();
+    });
+
+    it.each([
+      ["<details><summary>More</summary>Text</details>\n<script>\nrun()\n</script>", "summary"],
+      ["<div>Hello</div>\n<details><summary>More</summary>Text</details>", "summary"],
+      ['<div>Hello</div>\n<img src="y.png">', "img"],
+    ])("keeps disclosures and images beside literal HTML: %s", (source, selector) => {
+      const dom = parseHTML(renderMarkdown(source));
+      expect(dom.querySelector(selector)).not.toBeNull();
+      expect(dom.textContent).toMatch(/<div>Hello<\/div>|<script>\nrun\(\)\n<\/script>/);
+    });
+
+    it("keeps formatting HTML rendering and comments hidden", () => {
+      const dom = parseHTML(
+        renderMarkdown(
+          'H<sub>2</sub>O <kbd>Ctrl</kbd> <a href="https://example.com">docs</a> <!-- note -->\n\n<table><tr><td>Cell</td></tr></table>\n\n<!-- note -->',
+        ),
+      );
+      expect(dom.querySelectorAll("sub, kbd, a[href], td")).toHaveLength(4);
+      expect(dom.textContent).not.toMatch(/<|note/);
+    });
+
+    it("keeps line breaks in Markdown table cells", () => {
+      const dom = parseHTML(renderMarkdown("| Items |\n| --- |\n| one<br>two |"));
+      expect(dom.querySelector("td")?.innerHTML).toBe("one<br>two");
     });
 
     it("strips event handlers (XSS)", () => {
@@ -225,6 +286,71 @@ describe("renderMarkdown", () => {
 
     it.each(xssPayloads)("sanitizes $name", ({ input, assert: assertFn }) => {
       assertFn(renderMarkdown(input));
+    });
+  });
+
+  describe("file links as text", () => {
+    const source = "[a](tip.py:12) [b](javascript:1) [c](%3Cimg%3E.py)";
+    const targets = (html: string) =>
+      [...parseHTML(html).querySelectorAll("a")].map((a) => a.getAttribute("href"));
+
+    it.each([
+      ["[tip.py](tip.py)", ["tip.py"]],
+      ["[`tip.py`](tip.py)", ["tip.py"]],
+      ["[`tip.py`](/home/me/app/tip.py:12)", ["tip.py", "/home/me/app/tip.py:12"]],
+      ["[x](/sessions/codex/x)", ["x", "/sessions/codex/x"]],
+      ["[x](tip.py:12:5)", ["x", "tip.py:12:5"]],
+      ["[x](tip.py:12-20)", ["x", "tip.py:12-20"]],
+      ["[guide](file+name.py:12)", ["guide", "file+name.py:12"]],
+      ["[x](Makefile:12#L12)", ["x", "Makefile:12#L12"]],
+      ["[C:/a/tip.py](C:/a/tip.py)", ["C:/a/tip.py"]],
+      [String.raw`[C:\a\tip.py](C:\a\tip.py)`, [String.raw`C:\a\tip.py`]],
+      ["[x](file:///home/me/app/tip.py)", ["x", "file:///home/me/app/tip.py"]],
+    ])("shows the file link %s as code", (source, shown) => {
+      const dom = parseHTML(renderMarkdown(`See ${source}.`, { fileLinksAsText: true }));
+      expect(dom.querySelector("a")).toBeNull();
+      expect([...dom.querySelectorAll("code")].map((code) => code.textContent)).toEqual(shown);
+    });
+
+    it.each(["http://host/sessions/claude/abc?msg=3", "?msg=3", "#notes"])(
+      "keeps %s as a link",
+      (target) => {
+        const dom = parseHTML(renderMarkdown(`See [file](${target}).`, { fileLinksAsText: true }));
+        expect(dom.querySelector("a")!.getAttribute("href")).toBe(target);
+      },
+    );
+
+    it("shows a note quote as a callout only with file links as text", () => {
+      const source = "> [!NOTE]\n> Body";
+      const callout = parseHTML(renderMarkdown(source, { fileLinksAsText: true }));
+      expect(callout.querySelector(".kit-markdown-alert--note")).not.toBeNull();
+      const quote = parseHTML(renderMarkdown(source));
+      expect(quote.querySelector("blockquote")!.textContent).toContain("[!NOTE]");
+    });
+
+    it("replaces file links with escaped text only when asked", () => {
+      const untouched = [null, null, "%3Cimg%3E.py"];
+      expect(targets(renderMarkdown(source))).toEqual(untouched);
+
+      const dom = parseHTML(renderMarkdown(source, { fileLinksAsText: true }));
+      expect([...dom.querySelectorAll("code")].map((code) => code.textContent)).toEqual([
+        "a",
+        "tip.py:12",
+        "c",
+        "<img>.py",
+      ]);
+      expect(dom.querySelector("img")).toBeNull();
+      expect(targets(dom.innerHTML)).toEqual([null]);
+    });
+
+    it("keeps an image in a file link with text", () => {
+      const dom = parseHTML(
+        renderMarkdown("[![logo](a.png) guide](docs/a.md)", { fileLinksAsText: true }),
+      );
+      expect(dom.querySelector("a")).toBeNull();
+      expect(dom.querySelector("code img")?.getAttribute("alt")).toBe("logo");
+      expect(dom.querySelector("code")?.textContent).toBe(" guide");
+      expect(dom.textContent?.trim()).toBe("guide docs/a.md");
     });
   });
 
@@ -610,15 +736,17 @@ describe("renderMarkdown", () => {
       }
     });
 
-    it("keeps known HTML closing tags on the HTML path", () => {
+    it("shows stray closing tags before a preformatted XML block", () => {
       const dom = parseHTML(
         renderMarkdown("  </div>\n</span>\n<policy>\n# heading\n</policy>", {
           renderUnknownXmlBlocksAsPreformatted: true,
         }),
       );
 
-      expect(dom.querySelector("pre > code")?.textContent).toBe("<policy>\n# heading\n</policy>\n");
-      expect(dom.textContent).not.toContain("</div>");
+      expect(Array.from(dom.querySelectorAll("pre > code"), (el) => el.textContent)).toEqual([
+        "  </div>\n</span>",
+        "<policy>\n# heading\n</policy>\n",
+      ]);
     });
 
     it("captures one block in the second list item", () => {
@@ -1056,6 +1184,37 @@ describe("renderMarkdown", () => {
           Reflect.deleteProperty(URL, "createObjectURL");
         }
       }
+    });
+
+    it("replaces a deleted asset image with the unavailable text", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 404 })));
+      const root = parseHTML(renderMarkdown("![Image](asset://gone.png)"));
+      const image = root.querySelector("img")!;
+      const missing = vi.fn();
+      image.addEventListener("assetmissing", missing);
+      const handle = loadAssetImages(root);
+
+      await vi.waitFor(() => expect(missing).toHaveBeenCalledTimes(1));
+
+      expect(image.hasAttribute("src")).toBe(false);
+      expect(image.alt).toBe("[image unavailable]");
+      handle.destroy();
+    });
+
+    it("retries an asset image after an error other than not found", async () => {
+      const fetchMock = vi.fn().mockRejectedValue(new TypeError("offline"));
+      vi.stubGlobal("fetch", fetchMock);
+      const root = parseHTML(renderMarkdown("![Image](asset://abc.png)"));
+      const image = root.querySelector("img")!;
+      const handle = loadAssetImages(root);
+
+      await vi.waitFor(() => expect(image.dataset.agentsviewAsset).toBeUndefined());
+      handle.update();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+      expect(image.hasAttribute("src")).toBe(true);
+      expect(image.alt).toBe("Image");
+      handle.destroy();
     });
 
     it("returns empty string for empty input", () => {

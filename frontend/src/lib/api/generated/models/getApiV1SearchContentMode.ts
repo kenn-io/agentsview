@@ -8,6 +8,7 @@ export type GetApiV1SearchContentMode =
 export const GetApiV1SearchContentMode = {
   substring: "substring",
   regex: "regex",
+  literal: "literal",
   fts: "fts",
   terms: "terms",
   semantic: "semantic",

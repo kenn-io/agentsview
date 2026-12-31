@@ -6,6 +6,9 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/readbase"
 )
 
@@ -23,16 +26,39 @@ func (s sessionsSQL) TrashedSessionsSQL(columns string) string {
 	return (readbase.SessionQueries{}).TrashedSessionsSQL(columns)
 }
 
-func (s sessionsSQL) ChildSessionsSQL(columns string) string {
-	return (readbase.SessionQueries{}).ChildSessionsSQL(columns)
+func (s sessionsSQL) ChildSessionsSQL(columns, parentID string) (string, []any) {
+	// Two-stage lookup: collect candidate IDs without FINAL so the
+	// parent_session_id bloom_filter skips non-matching granules (under
+	// final=1, ClickHouse widens matching granules across overlapping parts).
+	// The outer query then reads only those IDs by primary key with FINAL
+	// and re-checks parent_session_id and deleted_at against the latest row.
+	return "SELECT " + columns + ` FROM sessions
+		WHERE id IN (
+			SELECT id FROM sessions
+			WHERE parent_session_id = ?
+			SETTINGS final = 0
+		)
+		  AND parent_session_id = ?
+		  AND deleted_at IS NULL
+		ORDER BY COALESCE(started_at, created_at) ASC, id ASC`, []any{parentID, parentID}
+}
+
+func (s sessionsSQL) SessionTreeMarkerSQL(id string) (string, []any) {
+	return "SELECT id, " + s.SessionVersionColumns() + ` FROM sessions
+		WHERE (id = ? OR id IN (
+			SELECT id FROM sessions
+			WHERE parent_session_id = ?
+			SETTINGS final = 0
+		))
+		  AND (id = ? OR (parent_session_id = ? AND deleted_at IS NULL))`, []any{id, id, id, id}
 }
 
 func (s sessionsSQL) AllMessagesSQL() string {
 	return (readbase.SessionQueries{}).AllMessagesSQL()
 }
 
-func (s sessionsSQL) SessionVersionSQL() string {
-	return (readbase.SessionQueries{}).SessionVersionSQL()
+func (s sessionsSQL) SessionVersionColumns() string {
+	return (readbase.SessionQueries{}).SessionVersionColumns()
 }
 
 func (s sessionsSQL) SidebarSQL(f db.SessionFilter, dialect db.QueryDialect) (string, []any) {
@@ -59,13 +85,13 @@ func (s sessionsSQL) GetMachineMetadataSQL(prefix string) (string, []any) {
 		WHERE startsWith(key, ?)`, []any{prefix}
 }
 
-func (s sessionsSQL) ListSecretFindingsSQL(f db.SecretFindingFilter) (string, []any) {
+func (s sessionsSQL) ListSecretFindingsSQL(f annotationdb.SecretFindingFilter) (string, []any) {
 	return readbase.SecretFindingsSQL(f, "toDate(COALESCE(s.started_at, s.created_at))", "toDate(?)", "sf.finding_index")
 }
 
 func (s *Store) ListSecretFindings(
-	ctx context.Context, f db.SecretFindingFilter,
-) (db.SecretFindingPage, error) {
+	ctx context.Context, f annotationdb.SecretFindingFilter,
+) (annotationdb.SecretFindingPage, error) {
 	return s.sessions().ListSecretFindings(ctx, f)
 }
 
@@ -117,7 +143,7 @@ func (s sessionsSQL) ToolResultEventsSQL(ordinals int) string {
 		ORDER BY tool_call_message_ordinal, call_index, event_index`
 }
 
-func (s *Store) GetSessionActivity(ctx context.Context, sessionID string) (*db.SessionActivityResponse, error) {
+func (s *Store) GetSessionActivity(ctx context.Context, sessionID string) (*analyticsdb.SessionActivityResponse, error) {
 	return s.sessions().GetSessionActivity(ctx, sessionID)
 }
 
@@ -133,7 +159,7 @@ func (s sessionsSQL) CallRows(ctx context.Context, id string) ([]db.CallRow, err
 	return s.queryCallRows(ctx, id)
 }
 
-func (s *Store) ListSessions(ctx context.Context, f db.SessionFilter) (db.SessionPage, error) {
+func (s *Store) ListSessions(ctx context.Context, f db.SessionFilter) (listingdb.SessionPage, error) {
 	return s.sessions().ListSessions(ctx, f)
 }
 
@@ -146,11 +172,11 @@ func (s sessionsSQL) SessionColumns(source bool) string {
 	return sessionCols
 }
 
-func (s sessionsSQL) ScanSessions(rows *sql.Rows, source bool) ([]db.Session, error) {
-	return scanSessionRowsWithSource(rows, source)
+func (s sessionsSQL) ScanSessions(rows *sql.Rows, source, activity bool) ([]db.Session, error) {
+	return listingdb.ScanSessionRows(rows, source, activity, scanSessionWithSource)
 }
 
-func (s *Store) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (db.SidebarSessionIndex, error) {
+func (s *Store) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (listingdb.SidebarSessionIndex, error) {
 	return s.sessions().GetSidebarSessionIndex(ctx, f)
 }
 
@@ -207,9 +233,9 @@ func (s sessionsSQL) ReadError(operation readbase.ReadOperation, err error) erro
 
 func (s sessionsSQL) MessageWindowSQL(sessionID string, w db.MessageWindow) (string, []any, bool) {
 	if w.Around == nil && w.ObservedRevision == nil {
-		return readbase.MessageWindowSQL(readbase.MessageColumns, "''", nil, sessionID, w)
+		return readbase.MessageWindowSQL(readbase.MessageColumns, "''", embeddableMessagePredicate, nil, sessionID, w)
 	}
-	return readbase.MessageWindowSQL(readbase.MessageColumns, revisionCol, []any{sessionID}, sessionID, w)
+	return readbase.MessageWindowSQL(readbase.MessageColumns, revisionCol, embeddableMessagePredicate, []any{sessionID}, sessionID, w)
 }
 
 func (s sessionsSQL) ScanMessages(rows db.MessageRows) ([]db.Message, error) {
@@ -218,4 +244,8 @@ func (s sessionsSQL) ScanMessages(rows db.MessageRows) ([]db.Message, error) {
 
 func (s *Store) GetMatchingMachineIDs(ctx context.Context, candidates []string) ([]string, error) {
 	return s.sessions().GetMatchingMachineIDs(ctx, candidates)
+}
+
+func (s *Store) GetSessionTreeMarker(ctx context.Context, id string) (db.SessionTreeSnapshot, error) {
+	return s.sessions().GetSessionTreeMarker(ctx, id)
 }

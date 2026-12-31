@@ -1,13 +1,18 @@
 package insight
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,6 +51,48 @@ Second`,
 {"type":"turn.failed","error":{"message":"rate limit"}}
 `,
 			wantError: "rate limit",
+		},
+		{
+			name: "error without turn end",
+			input: `{"type":"turn.started"}
+{"type":"error","message":"usage limit reached"}
+`,
+			wantError: "usage limit reached",
+		},
+		{
+			name: "empty turn failure keeps earlier reason",
+			input: `{"type":"error","message":"usage limit reached"}
+{"type":"turn.failed","error":{"message":""}}
+`,
+			wantError: "usage limit reached",
+		},
+		{
+			name: "empty turn failure without reason",
+			input: `{"type":"turn.failed","error":{"message":""}}
+`,
+			wantError: "codex stream error",
+		},
+		{
+			name: "empty error keeps earlier reason",
+			input: `{"type":"error","message":"usage limit reached"}
+{"type":"error","message":""}
+`,
+			wantError: "usage limit reached",
+		},
+		{
+			name: "empty error without turn end",
+			input: `{"type":"error","message":""}
+`,
+			wantError: "codex stream error",
+		},
+		{
+			name: "reconnect then success",
+			input: `{"type":"turn.started"}
+{"type":"error","message":"Reconnecting... 1/5"}
+{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"OK"}}
+{"type":"turn.completed"}
+`,
+			want: "OK",
 		},
 		{
 			name: "deduplicates by id",
@@ -102,12 +149,28 @@ func TestParseStreamJSON(t *testing.T) {
 Part 2`,
 		},
 		{
-			name: "gemini format",
-			input: `{"type":"system","subtype":"init"}
-{"type":"message","role":"assistant","content":"Analysis done.","delta":true}
-{"type":"result","result":"# Full Result"}
+			name: "gemini joins the pieces of one message",
+			input: `{"type":"init","session_id":"s","model":"m"}
+{"type":"message","role":"user","content":"prompt"}
+{"type":"message","role":"assistant","content":"","delta":true}
+{"type":"message","role":"assistant","content":"## Sum","delta":true}
+{"type":"message","role":"assistant","content":"mary\n\nAll","delta":true}
+{"type":"message","role":"assistant","content":" done.","delta":true}
+{"type":"result","status":"success","stats":{}}
 `,
-			want: "# Full Result",
+			want: "## Summary\n\nAll done.",
+		},
+		{
+			name: "gemini separates messages around a tool call",
+			input: `{"type":"message","role":"assistant","content":"Reading ","delta":true}
+{"type":"message","role":"assistant","content":"files.","delta":true}
+{"type":"tool_use","tool_name":"read_file","tool_id":"t1","parameters":{}}
+{"type":"tool_result","tool_id":"t1","status":"success","output":""}
+{"type":"message","role":"assistant","content":"## Sum","delta":true}
+{"type":"message","role":"assistant","content":"mary","delta":true}
+{"type":"result","status":"success","stats":{}}
+`,
+			want: "Reading files.\n## Summary",
 		},
 		{
 			name: "error event",
@@ -268,6 +331,45 @@ func TestGenerateStreamWithOptions_UsesConfiguredBinary(t *testing.T) {
 	assert.Equal(t, "OK", result.Content)
 }
 
+func TestGenerateClaude_SymlinkParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix path resolution")
+	}
+	configured := fakeClaudeBin(t, `{"type":"result","result":"configured"}`, 0)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	target := filepath.Join(filepath.Dir(configured), "v1")
+	require.NoError(t, os.Mkdir(target, 0o700))
+	require.NoError(t, os.Symlink(target, "current"))
+	t.Setenv("TMPDIR", dir+"/current/..")
+
+	result, err := generateClaude(t.Context(), "current/../claude", "test prompt", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "configured", result.Content)
+}
+
+func TestGenerateClaude_FileMentions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test not supported on windows")
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("TMPDIR", dir)
+	require.NoError(t, os.WriteFile("notes.txt", []byte("notes"), 0o600))
+	const script = `#!/bin/sh
+test ! -e notes.txt && test ! -e ../notes.txt || exit 1
+read -r prompt
+test "$prompt" = '\@/report.txt' || exit 2
+printf '{"type":"result","result":"%s"}' "$(pwd -P)"
+`
+	require.NoError(t, os.WriteFile("claude", []byte(script), 0o755))
+
+	result, err := generateClaude(t.Context(), "./claude", "@/report.txt", nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, result.Content)
+	assert.NoDirExists(t, filepath.Dir(result.Content))
+}
+
 func TestGenerateClaude_CLIFlags(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script test not supported on windows")
@@ -399,6 +501,24 @@ func TestGenerateCopilot_PreservesBlankLines(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Contains(t, result.Content, "\n\n", "blank lines lost")
+}
+
+func TestGenerateClaude_FailedResult(t *testing.T) {
+	for _, output := range []string{
+		`{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}`,
+		`[{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}]`,
+	} {
+		bin := fakeClaudeBin(t, output, 0)
+		result, err := generateClaude(t.Context(), bin, "test", nil)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "Not logged in · Please run /login")
+		assert.Empty(t, result.Content)
+	}
+	message := strings.Repeat("error ", 1000)
+	bin := fakeClaudeBin(t, fmt.Sprintf(`{"type":"result","is_error":true,"result":%q}`, message), 0)
+	_, err := generateClaude(t.Context(), bin, "test", nil)
+	require.Error(t, err)
+	assert.Equal(t, "claude CLI failed: "+message, err.Error())
 }
 
 func TestGenerateClaude_SalvageOnNonZeroExit(t *testing.T) {
@@ -610,7 +730,20 @@ func TestParseCLIResult(t *testing.T) {
 		input      string
 		wantResult string
 		wantModel  string
+		wantError  bool
 	}{
+		{
+			name:       "array error after other event",
+			input:      `[{"type":"system"},{"type":"result","is_error":true,"result":"Not logged in"}]`,
+			wantResult: "Not logged in",
+			wantError:  true,
+		},
+		{
+			name:       "legacy error",
+			input:      `{"result":"Not logged in","is_error":true}`,
+			wantResult: "Not logged in",
+			wantError:  true,
+		},
 		{
 			name:       "array format with result event",
 			input:      `[{"type":"result","result":"# Summary","modelUsage":{"claude-3":{}}}]`,
@@ -644,9 +777,10 @@ func TestParseCLIResult(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, model := parseCLIResult([]byte(tc.input))
+			result, model, isError := parseCLIResult([]byte(tc.input))
 			assert.Equal(t, tc.wantResult, result)
 			assert.Equal(t, tc.wantModel, model)
+			assert.Equal(t, tc.wantError, isError)
 		})
 	}
 }
@@ -702,4 +836,137 @@ func TestWindowsArgLength(t *testing.T) {
 	} {
 		assert.Equal(t, tc.want, windowsArgLength(tc.in), tc.in)
 	}
+}
+
+// The test binary also plays an agent CLI and the helper it starts. Both dial
+// the test and stay until it hangs up, so a closed connection shows that a
+// process is gone.
+const (
+	fakeAgentRoleEnv    = "AGENTSVIEW_TEST_AGENT_ROLE"
+	fakeAgentAddressEnv = "AGENTSVIEW_TEST_AGENT_ADDRESS"
+
+	// hangingAgentRole starts a helper that inherits its output, then waits.
+	hangingAgentRole = "hanging"
+	// answeringAgentRole answers as Codex, starts such a helper, then exits.
+	answeringAgentRole = "answering"
+	agentHelperRole    = "helper"
+
+	fakeAgentTimeout = 20 * time.Second
+)
+
+func runFakeAgent(role string) {
+	conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", os.Getenv(fakeAgentAddressEnv))
+	if err != nil {
+		os.Exit(2)
+	}
+	switch role {
+	case hangingAgentRole:
+		startAgentHelper()
+	case answeringAgentRole:
+		fmt.Println(`{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"OK"}}`)
+		startAgentHelper()
+		return
+	case agentHelperRole:
+		// Tells the agent that this process has dialed the test.
+		fmt.Fprintln(os.Stderr, "ready")
+	}
+	_, _ = io.Copy(io.Discard, conn)
+}
+
+// startAgentHelper starts a helper that inherits this process's stdout.
+func startAgentHelper() {
+	// The helper outlives this function, so it takes no context.
+	child := exec.Command(os.Args[0]) //nolint:noctx // fixed current test executable.
+	child.Env = append(os.Environ(), fakeAgentRoleEnv+"="+agentHelperRole)
+	child.Stdout = os.Stdout
+	ready, err := child.StderrPipe()
+	if err != nil {
+		os.Exit(2)
+	}
+	if err := child.Start(); err != nil {
+		os.Exit(2)
+	}
+	if _, err := bufio.NewReader(ready).ReadString('\n'); err != nil {
+		os.Exit(2)
+	}
+}
+
+// startFakeAgent generates an insight with the test binary as the agent in
+// role, and returns the connections of the agent and its helper.
+func startFakeAgent(
+	ctx context.Context, t *testing.T, agent, role string,
+) ([]net.Conn, <-chan error, *Result) {
+	t.Helper()
+
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, listener.Close()) })
+	t.Setenv(fakeAgentRoleEnv, role)
+	t.Setenv(fakeAgentAddressEnv, listener.Addr().String())
+
+	result := new(Result)
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		*result, err = GenerateStreamWithOptions(ctx, agent, "prompt", nil, GenerateOptions{
+			Agents: map[string]AgentConfig{agent: {Binary: os.Args[0], AllowUnsafe: true}},
+		})
+		done <- err
+	}()
+
+	conns := make([]net.Conn, 2)
+	for i := range conns {
+		require.NoError(t, listener.SetDeadline(time.Now().Add(fakeAgentTimeout)))
+		conn, err := listener.Accept()
+		require.NoError(t, err)
+		// Hanging up ends a process that is still running.
+		t.Cleanup(func() { _ = conn.Close() })
+		conns[i] = conn
+	}
+	return conns, done, result
+}
+
+func waitForInsight(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(fakeAgentTimeout):
+		require.FailNow(t, "insight generation did not return")
+		return nil
+	}
+}
+
+func requireProcessesGone(t *testing.T, conns []net.Conn) {
+	t.Helper()
+	for _, conn := range conns {
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(fakeAgentTimeout)))
+		// A killed process ends its connection with EOF or a reset.
+		_, err := conn.Read(make([]byte, 1))
+		require.Error(t, err)
+		require.NotErrorIs(t, err, os.ErrDeadlineExceeded, "a process is still running")
+	}
+}
+
+func TestGenerateStreamWithOptions_CancelStopsAgentAndItsHelpers(t *testing.T) {
+	for _, agent := range []string{"claude", "codex", "copilot", "gemini", "kiro"} {
+		t.Run(agent, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			conns, done, _ := startFakeAgent(ctx, t, agent, hangingAgentRole)
+
+			cancel()
+
+			require.Error(t, waitForInsight(t, done))
+			requireProcessesGone(t, conns)
+		})
+	}
+}
+
+func TestGenerateStreamWithOptions_KeepsAnswerWhenHelperHoldsOutput(t *testing.T) {
+	conns, done, result := startFakeAgent(t.Context(), t, "codex", answeringAgentRole)
+
+	require.NoError(t, waitForInsight(t, done))
+	assert.Equal(t, "OK", result.Content)
+	requireProcessesGone(t, conns)
 }

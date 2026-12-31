@@ -1,0 +1,11 @@
+{"type":"session.start","timestamp":"2026-12-01T10:00:00Z","data":{"sessionId":"delegated"}}
+{"type":"user.message","timestamp":"2026-12-01T10:00:01Z","data":{"content":"Check the example"}}
+{"type":"session.usage_record","timestamp":"2026-12-01T10:00:02Z","data":{"usage":{"model":"gpt-5.4","inputTokens":50,"outputTokens":7,"copilotUsage":{"totalNanoAiu":60000000}}}}
+{"type":"assistant.message","timestamp":"2026-12-01T10:00:03Z","data":{"model":"gpt-5.4","outputTokens":7,"toolRequests":[{"name":"task","toolCallId":"launch","arguments":{"description":"Read example"}}]}}
+{"type":"subagent.started","agentId":"worker","timestamp":"2026-12-01T10:00:04Z","data":{"toolCallId":"launch","agentName":"explore","agentDisplayName":"Explore","model":"gpt-5.4"}}
+{"type":"user.message","agentId":"worker","timestamp":"2026-12-01T10:00:05Z","data":{"content":"Read example"}}
+{"type":"session.usage_record","agentId":"worker","timestamp":"2026-12-01T10:00:06Z","data":{"usage":{"model":"gpt-5.4","inputTokens":30,"outputTokens":5,"copilotUsage":{"totalNanoAiu":40000000}}}}
+{"type":"assistant.message","agentId":"worker","timestamp":"2026-12-01T10:00:07Z","data":{"content":"Looks good","model":"gpt-5.4","outputTokens":5}}
+{"type":"subagent.completed","agentId":"worker","timestamp":"2026-12-01T10:00:08Z","data":{"toolCallId":"launch","agentName":"explore"}}
+{"type":"tool.execution_complete","timestamp":"2026-12-01T10:00:09Z","data":{"toolCallId":"launch","success":true,"result":"Looks good"}}
+{"type":"session.shutdown","timestamp":"2026-12-01T10:00:10Z","data":{"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":80,"outputTokens":12}}},"totalNanoAiu":100000000}}

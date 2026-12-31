@@ -98,6 +98,13 @@ describe("highlighting worker", () => {
 });
 
 describe("highlightToHtml", () => {
+  it.each(["diff", "DIFF config.yml"])("highlights %s", async (lang) => {
+    const result = await highlightToHtml("-old\n+new", lang);
+    const root = document.createElement("div");
+    root.innerHTML = result!;
+    expect(root.querySelector(".fence-diff-add")).not.toBeNull();
+  });
+
   describe("known languages", () => {
     it.each([
       ["typescript", "const x = 1;"],
@@ -158,11 +165,6 @@ describe("highlightToHtml", () => {
   describe("unknown languages", () => {
     it("returns null for an unrecognized language", async () => {
       const result = await highlightToHtml("some content", "unknownlang123");
-      expect(result).toBeNull();
-    });
-
-    it("returns null for diff (not in the preloaded grammar set)", async () => {
-      const result = await highlightToHtml("-old\n+new", "diff");
       expect(result).toBeNull();
     });
 

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -70,6 +71,7 @@ func (s *Server) humaRawSyncStatus(
 	if err != nil {
 		return nil, rawSyncHTTPError(err)
 	}
+	status.DerivationEnabled = &s.rawSyncDerivation
 	return &jsonOutput[rawsync.Status]{Body: status}, nil
 }
 
@@ -215,7 +217,7 @@ func rawSyncHTTPError(err error) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		return apiError(http.StatusGatewayTimeout, "gateway timeout")
 	case errors.Is(err, rawsync.ErrUnauthorized):
-		return apiErrorWithCode(http.StatusUnauthorized, "unauthorized", "Unauthorized")
+		return apiErrorWithCode(http.StatusUnauthorized, "unauthorized", rawSyncUnauthorizedMessage)
 	case hasOffsetConflict && offsetConflict != nil:
 		offset := offsetConflict.CurrentOffset
 		return &apiResponseError{
@@ -248,6 +250,9 @@ func rawSyncHTTPError(err error) error {
 	case errors.Is(err, rawsync.ErrInvalid):
 		return apiErrorWithCode(http.StatusBadRequest, "invalid_request", "invalid raw sync request")
 	default:
+		// The response hides the cause, and clients retry 500s as transient,
+		// so the server log is the only place an operator can see it.
+		log.Printf("raw sync request failed: %v", err)
 		return apiErrorWithCode(
 			http.StatusInternalServerError, "internal_error", "raw sync request failed",
 		)

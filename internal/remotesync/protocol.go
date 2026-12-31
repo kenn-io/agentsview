@@ -16,8 +16,8 @@ func (e *IncompatibleProtocolError) Error() string {
 }
 
 const (
-	// Version 2 requires explicit Codex transcript-root/index associations.
-	ProtocolVersion = 2
+	// Version 3 requires session-only files and filtered SQLite snapshots.
+	ProtocolVersion = 3
 	ProtocolHeader  = "X-AgentsView-Remote-Sync-Version"
 )
 

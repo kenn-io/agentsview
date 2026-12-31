@@ -11,6 +11,7 @@ import (
 )
 
 func TestBroadcaster_EmitFansOutToAllSubscribers(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		b := NewBroadcaster(10 * time.Second)
 		sub1, unsub1 := b.Subscribe()
@@ -32,6 +33,7 @@ func TestBroadcaster_EmitFansOutToAllSubscribers(t *testing.T) {
 }
 
 func TestBroadcaster_EmitIsNonBlockingOnSlowSubscriber(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		// Disable rate limiting so every Emit attempts a broadcast, which
 		// is what exercises the non-blocking select-default path against
@@ -72,6 +74,7 @@ func TestBroadcaster_EmitIsNonBlockingOnSlowSubscriber(t *testing.T) {
 }
 
 func TestBroadcaster_UnsubscribeStopsDelivery(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		b := NewBroadcaster(10 * time.Second)
 		sub, unsub := b.Subscribe()
@@ -90,6 +93,7 @@ func TestBroadcaster_UnsubscribeStopsDelivery(t *testing.T) {
 }
 
 func TestBroadcaster_ConcurrentSubscribeAndEmit(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		// Disable rate limiting so each subscriber's Emit reliably
 		// produces a broadcast during the race.
@@ -112,6 +116,7 @@ func TestBroadcaster_ConcurrentSubscribeAndEmit(t *testing.T) {
 }
 
 func TestBroadcaster_LeadingEdgeEmitsImmediately(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		b := NewBroadcaster(time.Second)
 		sub, unsub := b.Subscribe()
@@ -129,6 +134,7 @@ func TestBroadcaster_LeadingEdgeEmitsImmediately(t *testing.T) {
 }
 
 func TestBroadcaster_CoalescesWithinWindow(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const interval = 100 * time.Millisecond
 		b := NewBroadcaster(interval)
@@ -176,6 +182,7 @@ func TestBroadcaster_CoalescesWithinWindow(t *testing.T) {
 }
 
 func TestBroadcaster_LeadingEdgeCancelsPendingTrailing(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const interval = 50 * time.Millisecond
 		b := NewBroadcaster(interval)
@@ -224,6 +231,7 @@ func TestBroadcaster_LeadingEdgeCancelsPendingTrailing(t *testing.T) {
 }
 
 func TestBroadcaster_StaleTrailingCallbackDoesNotConsumeNewerPending(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		// Narrow race: a trailing callback whose timer already fired is
 		// waiting for b.mu; a leading-edge Emit runs first and a follow-up
@@ -297,6 +305,7 @@ func TestBroadcaster_StaleTrailingCallbackDoesNotConsumeNewerPending(t *testing.
 }
 
 func TestBroadcaster_EmitAfterIntervalBroadcastsImmediately(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const interval = 50 * time.Millisecond
 		b := NewBroadcaster(interval)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -185,9 +186,8 @@ func TestAdoptOriginRemovesPublicationsThatBecameDeletedWhileOriginWasInactive(t
 	t.Parallel()
 
 	database := testDB(t)
-	store, err := newProtocolTestStore(t.TempDir())
+	store, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	const (
 		originA = "origin-a1b2c3"
@@ -219,9 +219,8 @@ func TestOriginRejectionLifecycleRemovesRetriesAndRequeues(t *testing.T) {
 	t.Parallel()
 
 	database := testDB(t)
-	store, err := newProtocolTestStore(t.TempDir())
+	store, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	const (
 		originA    = "origin-a1b2c3"
@@ -307,15 +306,15 @@ func TestAdoptOriginBootstrapsPreExistingLocalSessions(t *testing.T) {
 	assert.Equal(t, "sess-1", pending[0].SessionID)
 }
 
-func testDB(t *testing.T) *db.DB {
+func testDB(t *testing.T) *archivedb.DB {
 	t.Helper()
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { database.Close() })
 	return database
 }
 
-func seedSession(t *testing.T, database *db.DB, id, project string, opts ...func(*db.Session)) {
+func seedSession(t *testing.T, database *archivedb.DB, id, project string, opts ...func(*db.Session)) {
 	t.Helper()
 	sess := db.Session{
 		ID:               id,

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { truncate } from "../../utils/format.js";
+  import { overlayScrollbars } from "@kenn-io/kit-ui";
   import { searchBlock } from "../../search/session-block.svelte.js";
   import { searchCollapsed } from "../../search/component-state.js";
   import { inSessionSearch } from "../../stores/inSessionSearch.svelte.js";
@@ -18,14 +20,16 @@
   let { content, name, searchKey }: Props = $props();
   let userCollapsed = $state(true);
   let overrideSeq = $state(-1);
-  let collapsed = $derived(searchCollapsed(
-    userCollapsed, inSessionSearch.isCurrentBlock(searchKey),
-    inSessionSearch.navigationRevision, overrideSeq,
-  ));
-
-  let previewLine = $derived(
-    content.split("\n")[0]?.slice(0, 80) ?? "",
+  let collapsed = $derived(
+    searchCollapsed(
+      userCollapsed,
+      inSessionSearch.isCurrentBlock(searchKey),
+      inSessionSearch.navigationRevision,
+      overrideSeq,
+    ),
   );
+
+  let previewLine = $derived(truncate(content.split("\n")[0] ?? "", 80));
 </script>
 
 <div class="skill-block">
@@ -55,10 +59,12 @@
       class="skill-content markdown"
       use:highlightCodeFences={{ content }}
       {@attach searchBlock(searchKey)}
+      {@attach overlayScrollbars({ axis: "x" })}
       use:loadAssetImages={content}
     >
       {@html renderMarkdown(content, {
         renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted,
+        fileLinksAsText: true,
       })}
     </div>
   {/if}

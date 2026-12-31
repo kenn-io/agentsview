@@ -19,26 +19,31 @@ import {
 describe("UIStore", () => {
   beforeEach(() => {
     ui.activeModal = null;
-    ui.clearPublishTarget();
-    ui.publishSecret = false;
+    ui.linkedMessage = null;
     ui.selectedOrdinal = null;
     ui.pendingScrollOrdinal = null;
     ui.followLatest = false;
     ui.followLatestRequest = 0;
   });
 
-  describe("publishTarget", () => {
-    it("clears the publish target when publish modal closes", async () => {
-      ui.setPublishTarget({ kind: "insight", id: 42 });
-      ui.activeModal = "publish";
-      await tick();
-
-      ui.activeModal = null;
-      await tick();
-
-      expect(ui.publishTarget).toBeNull();
-    });
+  afterEach(() => {
+    ui.showAllBlocks();
+    ui.setTranscriptMode("normal");
   });
+
+  it.each(["selection", "filter", "mode", "follow"])(
+    "dismisses a linked reveal on %s",
+    (change) => {
+      ui.showAllBlocks();
+      ui.setTranscriptMode("normal");
+      ui.linkedMessage = { sessionId: "s1", ordinal: 1 };
+      if (change === "selection") ui.selectOrdinal(2);
+      if (change === "filter") ui.toggleBlock("thinking");
+      if (change === "mode") ui.setTranscriptMode("focused");
+      if (change === "follow") ui.setFollowLatest(true);
+      expect(ui.linkedMessage).toBeNull();
+    },
+  );
 
   describe("pendingScrollOrdinal null flows", () => {
     it("should set both selected and pending via scrollToOrdinal", () => {
@@ -676,6 +681,37 @@ describe("UIStore", () => {
     });
   });
 
+  describe("alwaysShowYear", () => {
+    const original = globalThis.localStorage;
+    afterEach(() => {
+      Object.defineProperty(globalThis, "localStorage", {
+        value: original,
+        writable: true,
+        configurable: true,
+      });
+    });
+
+    it.each([
+      [null, false],
+      ["true", true],
+    ])("restores %s as %s and persists a toggle", async (stored, expected) => {
+      const setItem = vi.fn();
+      Object.defineProperty(globalThis, "localStorage", {
+        value: {
+          getItem: (key: string) => (key === "agentsview-always-show-year" ? stored : null),
+          setItem,
+        },
+        writable: true,
+        configurable: true,
+      });
+      const mod = await import(/* @vite-ignore */ `./ui.svelte.js?year-${stored}`);
+      expect(mod.ui.alwaysShowYear).toBe(expected);
+      mod.ui.toggleAlwaysShowYear();
+      await tick();
+      expect(setItem).toHaveBeenCalledWith("agentsview-always-show-year", String(!expected));
+    });
+  });
+
   describe("readingWidth", () => {
     async function freshStore(stored: string | null, tag: string) {
       const setItem = vi.fn();
@@ -1081,6 +1117,16 @@ describe("UIStore", () => {
       expect(setZoom).not.toHaveBeenCalled();
       expect(storage.setItem).not.toHaveBeenCalled();
       expect(stored.get("agentsview-zoom-level")).toBe("120");
+    });
+
+    it("uses defaults for invalid saved UI settings", async () => {
+      stored.set("agentsview-message-layout", "invalid");
+      stored.set("agentsview-always-show-year", "invalid");
+      stored.set("agentsview-block-filters", "invalid");
+      const { ui: settings } = await import("./ui.svelte.js");
+      expect(settings.messageLayout).toBe("default");
+      expect(settings.alwaysShowYear).toBe(false);
+      expect(settings.visibleBlocks).toEqual(new Set(ALL_BLOCK_TYPES));
     });
 
     it("uses server zoom only until a local value is chosen", async () => {

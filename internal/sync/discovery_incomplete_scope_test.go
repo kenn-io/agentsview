@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 // TestDiscoverProviderSourcesDiscardsNonHermesIncompleteDiscovery proves
@@ -23,12 +24,13 @@ import (
 // which already returns configurable sources alongside a discovery error,
 // instead of a second discovery-fixture provider.
 func TestDiscoverProviderSourcesDiscardsNonHermesIncompleteDiscovery(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
-	path, fingerprint := writeProcessProviderSource(t, root, "fixture.jsonl")
-	source := processFixtureSource(path)
+	path, fingerprint := syncfixture.WriteProviderSource(t, root, "fixture.jsonl")
+	source := syncfixture.FixtureSource(path)
 	outcome := parser.ParseOutcome{
 		Results: []parser.ParseResultOutcome{{
-			Result: processFixtureResult(
+			Result: syncfixture.FixtureResult(
 				"cowork:fixture", parser.AgentCowork, "fixture-project",
 				path, fingerprint,
 			),

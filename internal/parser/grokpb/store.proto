@@ -1,0 +1,58 @@
+// Read-only subset of the Grok CLI 2.x agent-host store. See
+// docs/internal/session-format-sources.md for the binary and capture evidence.
+// Regenerate from the repo root with protoc and protoc-gen-go on PATH:
+// protoc --go_out=. --go_opt=paths=source_relative internal/parser/grokpb/store.proto
+syntax = "proto3";
+
+package agentsview.grok;
+option go_package = "go.kenn.io/agentsview/internal/parser/grokpb";
+
+message ConversationStateStructure {
+  repeated bytes root_prompt_messages_json = 1;
+  repeated bytes turns = 8;
+  repeated bytes summary_archives = 13;
+}
+
+message ConversationSummaryArchive {
+  repeated bytes summarized_messages = 1;
+  bytes summary_message = 4;
+}
+
+message ConversationTurnStructure {
+  AgentConversationTurnStructure agent_conversation_turn = 1;
+}
+
+message AgentConversationTurnStructure {
+  bytes user_message = 1;
+  repeated bytes steps = 2;
+  string request_id = 3;
+}
+
+message UserMessage {
+  uint64 started_at_ms = 25;
+  uint64 completed_at_ms = 26;
+}
+
+message ConversationStep {
+  oneof message {
+    AssistantMessage assistant_message = 1;
+    ToolCall tool_call = 2;
+    ThinkingMessage thinking_message = 3;
+  }
+}
+
+message AssistantMessage {
+  string text = 1;
+  uint64 started_at_ms = 2;
+}
+
+message ToolCall {
+  string tool_call_id = 57;
+  uint64 started_at_ms = 59;
+  uint64 completed_at_ms = 60;
+}
+
+message ThinkingMessage {
+  string text = 1;
+  uint64 started_at_ms = 3;
+}

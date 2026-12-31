@@ -3,6 +3,7 @@
     Card,
     EmptyState,
     MEDIA,
+    Notice,
     SearchInput,
     TableHeaderCell,
     VirtualTable,
@@ -11,40 +12,34 @@
   import { MediaQuery } from "svelte/reactivity";
   import { PencilIcon, RefreshCwIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
-  import { RecentEditsService } from "../../api/generated/index";
+  import {
+    RecentFileActivityService,
+    SessionsService,
+    type DbFileActivity,
+    type DbFileToolCall,
+  } from "../../api/generated/index";
   import { isAbortError } from "../../api/runtime.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { router } from "../../stores/router.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { formatCount, formatRelativeTime } from "../../utils/format.js";
+  import { findToolCallByIndex } from "../../utils/tool-call-index.js";
+  import { toolCallFingerprint } from "../../utils/tool-call-fingerprint.js";
+  import { isAbsolutePath } from "../../utils/tool-params.js";
   import ProjectTypeahead from "../layout/ProjectTypeahead.svelte";
   import LibraryPageHeader from "../shared/LibraryPageHeader.svelte";
+  import LoadError from "../shared/LoadError.svelte";
+  import LoadingState from "../shared/LoadingState.svelte";
+  import { failureMessage } from "../../utils/failure.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import { loadColumnWidths, saveColumnWidths } from "./columnWidths.js";
 
-  interface Edit {
-    session_id: string;
-    ordinal: number;
-    call_index: number;
-    tool_use_id?: string;
-    tool_name: string;
-    category: string;
-    timestamp?: string;
-  }
-
-  interface FileRow {
-    project: string;
-    file_path: string;
-    edit_count: number;
-    last_edited_at?: string;
-    last_session_id: string;
-    edits: Edit[];
-    edits_truncated: boolean;
-  }
-
   const PAGE = 50;
-  let files = $state<FileRow[]>([]);
+  let files = $state<DbFileActivity[]>([]);
   let hasMore = $state(false);
+  // Rows the server has returned, counting repeats left out of files.
+  let nextOffset = 0;
+  let loadError: string | null = $state(null);
   let loading = $state(true);
   let expanded = $state<Set<string>>(new Set());
   let lastProject = $state<string | null>(null);
@@ -55,14 +50,16 @@
   // Debounce timer for the file-path search box; plain, gates control flow.
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   const pageRead = new LatestRead();
+  // The edit whose call no longer matches the saved list, and the check that
+  // reads the transcript's current call before jumping.
+  const jumpRead = new LatestRead();
+  let changed = $state.raw<DbFileToolCall | null>(null);
 
   // Phones (kit-ui's compact breakpoint) stack the project above the path
   // in one File column, so the file name keeps the row's width.
   const stacked = new MediaQuery(MEDIA.compact);
   const columns = $derived(
-    stacked.current
-      ? ["file", "edits", "time"]
-      : ["project", "file", "edits", "time"],
+    stacked.current ? ["file", "edits", "time"] : ["project", "file", "edits", "time"],
   );
   // Starting widths for columns nobody resized. The project column takes a
   // quarter of the list up to 220px; the file column fills what is left.
@@ -98,15 +95,16 @@
     saveColumnWidths(keptWidths);
   }
 
-  type ListRow =
-    | { kind: "file"; file: FileRow }
-    | { kind: "edits"; file: FileRow };
+  type ListRow = { kind: "file"; file: DbFileActivity } | { kind: "edits"; file: DbFileActivity };
 
   // An expanded file's edits render as a full-width row right below it.
   const rows = $derived(
     files.flatMap((file): ListRow[] =>
       expanded.has(key(file))
-        ? [{ kind: "file", file }, { kind: "edits", file }]
+        ? [
+            { kind: "file", file },
+            { kind: "edits", file },
+          ]
         : [{ kind: "file", file }],
     ),
   );
@@ -116,55 +114,62 @@
   const PROJECT_TAIL_CHARS = 8;
   function projectTail(project: string): string {
     const chars = Array.from(project);
-    return chars.length > PROJECT_TAIL_CHARS * 2
-      ? chars.slice(-PROJECT_TAIL_CHARS).join("")
-      : "";
+    return chars.length > PROJECT_TAIL_CHARS * 2 ? chars.slice(-PROJECT_TAIL_CHARS).join("") : "";
   }
 
-  function key(f: FileRow) {
+  function key(f: DbFileActivity) {
     return JSON.stringify([f.project, f.file_path]);
   }
 
   function shortPath(p: string) {
-    const parts = p.split("/");
-    return parts.slice(-2).join("/");
+    const sep = isAbsolutePath(p) && !p.startsWith("/") ? /([\\/])/ : /(\/)/;
+    return p.split(sep).slice(-3).join("");
   }
 
   async function load(reset = false) {
     const seq = ++requestSeq;
     const signal = pageRead.begin();
+    if (reset) dropJump();
     const project = sessions.filters.project || undefined;
     const searchTerm = search.trim() || undefined;
-    // Derive the page offset from what is already loaded so a failed page
-    // never advances past unfetched groups; each page returns exactly PAGE
-    // groups while has_more holds.
-    const requestOffset = reset ? 0 : files.length;
+    // The offset advances only when a page arrives, so a failed page is
+    // asked for again.
+    const requestOffset = reset ? 0 : nextOffset;
     loading = true;
+    loadError = null;
     if (reset) {
       files = [];
     }
     try {
-      const res = (await RecentEditsService.getApiV1RecentEdits({
+      const res = await RecentFileActivityService.getApiV1RecentEdits(
+        {
           limit: PAGE,
           offset: requestOffset,
           project,
           search: searchTerm,
-        }, { signal }));
+        },
+        { signal },
+      );
       // A newer project change, refresh, or load-more supersedes this one.
       if (seq !== requestSeq || !pageRead.isCurrent(signal)) return;
-      files = reset
-        ? (res.files ?? [])
-        : [...files, ...(res.files ?? [])];
+      // Edits made since the last page shift the list down, so this page can
+      // repeat rows that are already listed.
+      const listed = new Set(files.map(key));
+      const page = res.files ?? [];
+      files = [...files, ...page.filter((f) => !listed.has(key(f)))];
+      nextOffset = requestOffset + page.length;
       hasMore = res.has_more ?? false;
     } catch (e) {
       if (isAbortError(e) || !pageRead.isCurrent(signal)) return;
-      // leave current list; empty state covers first load
+      // Rows from earlier pages stay; the error shows where the next page
+      // would have gone, and Retry asks for that page again.
+      loadError = failureMessage(e);
     } finally {
       if (pageRead.finish(signal)) loading = false;
     }
   }
 
-  function toggle(f: FileRow) {
+  function toggle(f: DbFileActivity) {
     const k = key(f);
     const next = new Set(expanded);
     if (next.has(k)) {
@@ -175,9 +180,53 @@
     expanded = next;
   }
 
-  function jump(e: Edit) {
-    ui.scrollToOrdinal(e.ordinal, e.session_id);
+  // Forget a pending check and the notice it may have raised.
+  function dropJump() {
+    jumpRead.cancel();
+    changed = null;
+  }
+
+  function open(e: DbFileToolCall) {
+    // The transcript rejects the selection if the call changed while it loads.
+    ui.scrollToOrdinal(e.ordinal, e.session_id, {
+      index: e.call_index,
+      toolUseId: e.tool_use_id ?? "",
+      fingerprint: e.call_fingerprint,
+    });
     router.navigateToSession(e.session_id);
+  }
+
+  // The list is a snapshot, so a rescan can move or replace the call. Read
+  // the message now at the saved ordinal and open the session only when it
+  // still holds the same call.
+  async function jump(e: DbFileToolCall) {
+    const signal = jumpRead.begin();
+    changed = null;
+    let holds: boolean;
+    try {
+      const res = await SessionsService.getApiV1SessionsByIdMessages(
+        { id: e.session_id },
+        { from: e.ordinal, limit: 1, direction: "asc" },
+        { signal },
+      );
+      if (!jumpRead.isCurrent(signal)) return;
+      // The read starts at the ordinal and returns the next message when
+      // that one is gone.
+      const msg = res.messages[0];
+      const held =
+        msg?.ordinal === e.ordinal ? findToolCallByIndex(msg.tool_calls, e.call_index) : undefined;
+      holds =
+        held !== undefined &&
+        (held.tool_use_id ?? "") === (e.tool_use_id ?? "") &&
+        toolCallFingerprint(held.tool_name, held.input_json ?? "") === e.call_fingerprint;
+    } catch (err) {
+      if (isAbortError(err) || !jumpRead.isCurrent(signal)) return;
+      // No answer; the transcript still rejects a changed call.
+      holds = true;
+    }
+    jumpRead.finish(signal);
+    if (holds) open(e);
+    else changed = e;
   }
 
   function loadMore() {
@@ -185,6 +234,7 @@
   }
 
   function refresh() {
+    dropJump();
     load(true);
   }
 
@@ -192,6 +242,7 @@
   // reset load so paging restarts from the top of the filtered results.
   function scheduleSearch() {
     clearTimeout(searchTimer);
+    dropJump();
     searchTimer = setTimeout(() => load(true), 250);
   }
 
@@ -199,6 +250,7 @@
   $effect(() => () => {
     clearTimeout(searchTimer);
     pageRead.cancel();
+    jumpRead.cancel();
   });
 
   // Initial load, and reload when the header's project filter changes.
@@ -208,6 +260,7 @@
     const proj = sessions.filters.project;
     if (proj !== lastProject) {
       lastProject = proj;
+      dropJump();
       load(true);
     }
   });
@@ -216,10 +269,13 @@
 <!-- Long names truncate in the middle: the head shrinks with an ellipsis
      and the distinguishing tail stays visible. -->
 {#snippet projectName(project: string, tail: string)}
-  <span class="re-project" title={project}
-    ><span class="re-project-head">{project.slice(0, project.length - tail.length)}</span
-    ><span class="re-project-tail">{tail}</span></span
-  >
+  <span class="re-project" title={project}>
+    <span class="re-project-head">{project.slice(0, project.length - tail.length)}</span><span
+      class="re-project-tail"
+    >
+      {tail}
+    </span>
+  </span>
 {/snippet}
 
 <div class="recent-edits-page">
@@ -254,9 +310,11 @@
     />
   </div>
 
-  {#if loading && files.length === 0}
-    <div class="re-loading">{m.recent_edits_loading()}</div>
-  {:else if files.length === 0}
+  {#if loadError && files.length === 0}
+    <LoadError message={loadError} onRetry={refresh} />
+  {:else if loading && files.length === 0}
+    <LoadingState label={m.recent_edits_loading()} />
+  {:else if files.length === 0 && !hasMore}
     <EmptyState align="top" title={m.recent_edits_empty()}>
       {#snippet icon()}
         <PencilIcon size="24" strokeWidth="1.75" />
@@ -269,111 +327,118 @@
            not carry into the other. Within a layout the table stays, so
            row heights and sideways scroll survive a window resize. -->
       {#key stacked.current}
-      <VirtualTable
-        items={rows}
-        rowKey={(row) => `${row.kind}:${key(row.file)}`}
-        scroll="page"
-        zebra={false}
-        unsorted
-        estimateRowHeight={33}
-        ariaLabel={m.recent_edits_title()}
-        oncolumnresize={keepWidth}
-      >
-        {#snippet header()}
-          {#if !stacked.current}
+        <VirtualTable
+          items={rows}
+          rowKey={(row) => `${row.kind}:${key(row.file)}`}
+          scroll="page"
+          zebra={false}
+          unsorted
+          estimateRowHeight={33}
+          aria-label={m.recent_edits_title()}
+          oncolumnresize={keepWidth}
+        >
+          {#snippet header()}
+            {#if !stacked.current}
+              <TableHeaderCell
+                class="re-project-col"
+                label={m.recent_edits_col_project()}
+                resizeLabel={m.recent_edits_resize_column({ column: m.recent_edits_col_project() })}
+                width={columnWidth("project")}
+                minWidth={80}
+                maxWidth={640}
+              />
+            {/if}
             <TableHeaderCell
-              class="re-project-col"
-              label={m.recent_edits_col_project()}
-              resizeLabel={m.recent_edits_resize_column({ column: m.recent_edits_col_project() })}
-              width={columnWidth("project")}
-              minWidth={80}
-              maxWidth={640}
+              class="re-file-col"
+              label={m.recent_edits_col_file()}
+              fill
+              minWidth={120}
             />
-          {/if}
-          <TableHeaderCell
-            class="re-file-col"
-            label={m.recent_edits_col_file()}
-            fill
-            minWidth={120}
-          />
-          <TableHeaderCell
-            class="re-count-col"
-            numeric
-            label={m.recent_edits_col_edits()}
-            resizeLabel={m.recent_edits_resize_column({ column: m.recent_edits_col_edits() })}
-            width={columnWidth("edits")}
-            minWidth={48}
-            maxWidth={200}
-          />
-          <TableHeaderCell
-            class="re-time-col"
-            numeric
-            label={m.recent_edits_col_last_edit()}
-            resizeLabel={m.recent_edits_resize_column({ column: m.recent_edits_col_last_edit() })}
-            width={columnWidth("time")}
-            minWidth={64}
-            maxWidth={240}
-          />
-        {/snippet}
-        {#snippet row(item: ListRow)}
-          {@const f = item.file}
-          {#if item.kind === "file"}
-            {@const tail = projectTail(f.project)}
-            {@const open = expanded.has(key(f))}
-            <tr class="re-file-row" class:open onclick={() => toggle(f)}>
-              {#if !stacked.current}
-                <td>{@render projectName(f.project, tail)}</td>
-              {/if}
-              <td>
-                {#if stacked.current}{@render projectName(f.project, tail)}{/if}
-                <!-- The row toggles on click; the button gives keyboard
-                     and screen reader users the same toggle. -->
-                <button
-                  type="button"
-                  class="re-path"
-                  title={f.file_path}
-                  aria-expanded={open}
-                >{shortPath(f.file_path)}</button>
-              </td>
-              <td class="re-num"><span class="re-count">{formatCount(f.edit_count)}</span></td>
-              <td class="re-num">
-                {#if f.last_edited_at}
-                  <span class="re-time">{formatRelativeTime(f.last_edited_at)}</span>
+            <TableHeaderCell
+              class="re-count-col"
+              numeric
+              label={m.recent_edits_col_edits()}
+              resizeLabel={m.recent_edits_resize_column({ column: m.recent_edits_col_edits() })}
+              width={columnWidth("edits")}
+              minWidth={48}
+              maxWidth={200}
+            />
+            <TableHeaderCell
+              class="re-time-col"
+              numeric
+              label={m.recent_edits_col_last_edit()}
+              resizeLabel={m.recent_edits_resize_column({ column: m.recent_edits_col_last_edit() })}
+              width={columnWidth("time")}
+              minWidth={64}
+              maxWidth={240}
+            />
+          {/snippet}
+          {#snippet row(item: ListRow)}
+            {@const f = item.file}
+            {#if item.kind === "file"}
+              {@const tail = projectTail(f.project)}
+              {@const open = expanded.has(key(f))}
+              <tr class="re-file-row" class:open onclick={() => toggle(f)}>
+                {#if !stacked.current}
+                  <td>{@render projectName(f.project, tail)}</td>
                 {/if}
-              </td>
-            </tr>
-          {:else}
-            <tr class="re-edits-row">
-              <td colspan={columns.length}>
-                <div class="re-edits">
-                  {#each f.edits as e}
-                    <button class="re-edit" onclick={() => jump(e)}>
-                      <span class="re-edit-tool">{e.tool_name}</span>
-                      <span class="re-edit-session">{e.session_id}</span>
-                      {#if e.timestamp}
-                        <span class="re-edit-time"
-                          >{formatRelativeTime(e.timestamp)}</span
-                        >
-                      {/if}
-                    </button>
-                  {/each}
-                  {#if f.edits_truncated}
-                    <div class="re-truncated">
-                      {m.recent_edits_truncated({
-                        shown: f.edits.length,
-                        total: f.edit_count,
-                      })}
-                    </div>
+                <td>
+                  {#if stacked.current}{@render projectName(f.project, tail)}{/if}
+                  <!-- The row toggles on click; the button gives keyboard
+                     and screen reader users the same toggle. -->
+                  <button type="button" class="re-path" title={f.file_path} aria-expanded={open}>
+                    {shortPath(f.file_path)}
+                  </button>
+                </td>
+                <td class="re-num"><span class="re-count">{formatCount(f.call_count)}</span></td>
+                <td class="re-num">
+                  {#if f.last_activity_at}
+                    <span class="re-time">{formatRelativeTime(f.last_activity_at)}</span>
                   {/if}
-                </div>
-              </td>
-            </tr>
-          {/if}
-        {/snippet}
-      </VirtualTable>
+                </td>
+              </tr>
+            {:else}
+              <tr class="re-edits-row">
+                <td colspan={columns.length}>
+                  <div class="re-edits">
+                    {#each f.calls as e}
+                      <button class="re-edit" onclick={() => jump(e)}>
+                        <span class="re-edit-tool">{e.tool_name}</span>
+                        <span class="re-edit-session">{e.session_id}</span>
+                        {#if e.timestamp}
+                          <span class="re-edit-time">{formatRelativeTime(e.timestamp)}</span>
+                        {/if}
+                      </button>
+                      {#if changed === e}
+                        <div class="re-changed">
+                          <Notice
+                            tone="warning"
+                            toneLabel={m.recent_edits_changed()}
+                            actionLabel={m.recent_edits_refresh()}
+                            onaction={refresh}
+                          />
+                        </div>
+                      {/if}
+                    {/each}
+                    {#if f.calls_truncated}
+                      <div class="re-truncated">
+                        {m.recent_edits_truncated({
+                          shown: f.calls.length,
+                          total: f.call_count,
+                        })}
+                      </div>
+                    {/if}
+                  </div>
+                </td>
+              </tr>
+            {/if}
+          {/snippet}
+        </VirtualTable>
       {/key}
     </Card>
-    {#if hasMore}
+    {#if loadError}
+      <LoadError class="re-page-error" message={loadError} onRetry={loadMore} />
+    {:else if hasMore}
       <button class="re-load-more" onclick={loadMore} disabled={loading}>
         {m.recent_edits_load_more()}
       </button>
@@ -402,7 +467,9 @@
     border-radius: var(--radius-sm);
     padding: 4px 12px;
     cursor: pointer;
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
   }
 
   .re-refresh:hover:not(:disabled) {
@@ -425,13 +492,6 @@
   .re-toolbar :global(.re-search) {
     flex: 1;
     min-width: 0;
-  }
-
-  .re-loading {
-    text-align: center;
-    color: var(--text-muted);
-    padding: 40px 0;
-    font-size: 13px;
   }
 
   /* One table with hairline rows in a kit-ui Card frame. kit-ui's
@@ -594,12 +654,21 @@
     white-space: nowrap;
   }
 
+  /* Same inset as the edit buttons, so the notice lines up under its edit. */
+  .re-changed {
+    padding: 8px 14px 8px 24px;
+  }
+
   .re-truncated {
     padding: 6px 14px 6px 24px;
     font-size: 10px;
     font-style: italic;
     color: var(--text-muted);
     border-top: 1px solid var(--border-muted);
+  }
+
+  .recent-edits-page :global(.re-page-error) {
+    margin-top: 20px;
   }
 
   .re-load-more {

@@ -6,13 +6,13 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/server"
@@ -20,13 +20,10 @@ import (
 )
 
 func TestMachineAliasesOnPostgresHTTP(t *testing.T) {
-	pgURL := os.Getenv("TEST_PG_URL")
-	if pgURL == "" {
-		t.Skip("TEST_PG_URL must point to a dedicated test database")
-	}
+	t.Parallel()
+	pgURL := postgres.PGTestURL(t)
 	_, dataDir := newPGE2ETestDatabase(t)
 	local := dbtest.OpenTestDB(t)
-	dbtest.SeedPricingMeta(t, local)
 	dbtest.SeedSession(t, local, "current", "project", func(s *db.Session) {
 		s.Machine = "old-owner"
 		s.UserMessageCount = 3
@@ -58,7 +55,7 @@ func TestMachineAliasesOnPostgresHTTP(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	var page db.SessionPage
+	var page listingdb.SessionPage
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
 	require.Len(t, page.Sessions, 1)
 	assert.Equal(t, "current", page.Sessions[0].ID)

@@ -148,7 +148,7 @@ edited text. Thus a session-row-only detector cannot silently pass the workload.
 
 Additional observations distinguish the SQLite read paths:
 
-- `warm_metadata_scan`: streamed session/project watermarks.
+- `warm_metadata_scan`: streamed session timestamps.
 - `warm_full_digest_scan`: streamed metadata with child identity checks.
 - `warm_session_poll`: per-session composite timestamp reads for active
   sessions.
@@ -181,8 +181,8 @@ workload flags to retain producer files without running the in-process engine.
 The new directory contains `sources.json` with source paths, provider roots,
 workload options, and generator build provenance. Point a separately configured
 branch server at those roots and a new archive directory. Disable all other
-providers and update checks, build with telemetry disabled, and bind to
-loopback. Do not use the installed server's config or archive.
+providers and update checks, and bind to loopback. Do not use the installed
+server's config or archive.
 
 For OpenCode, keep a SQLite writer open in WAL mode, append message/part rows,
 and separately edit a part without advancing the session timestamp. Use current
@@ -231,9 +231,15 @@ Read the artifacts with these limits in mind:
 
 - CPU and trace capture stop before the final forced garbage collection and heap
   encoding, so that shutdown work does not appear as sync work.
-- `memory.pprof` is written after that forced collection. Its `inuse_*` samples
-  show what survived the pass, not peak memory. Use
-  `go tool pprof -sample_index=alloc_space` for allocation volume.
+- The worker writes `memory.pprof` when profiling starts and replaces it every
+  30 seconds while the pass runs. A worker that is stopped or killed before it
+  finishes keeps its last snapshot. The snapshots do not force a garbage
+  collection, so their `inuse_*` samples describe the heap at the most recent
+  collection before the write, which can be older than 30 seconds. The CPU
+  profile and trace of such a run stay empty or truncated.
+- A worker that finishes writes `memory.pprof` again after that forced
+  collection. Its `inuse_*` samples show what survived the pass, not peak
+  memory. Use `go tool pprof -sample_index=alloc_space` for allocation volume.
 - Measure process peak memory separately with operating-system tools, such as
   cgroup `memory.peak` on Linux or the `vmmap` physical footprint on macOS.
 - Profiling adds overhead. Keep benchmark timing runs unprofiled and collect

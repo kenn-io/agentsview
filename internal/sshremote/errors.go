@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // sshConnectionFailed is OpenSSH's exit status for any error of its own.
@@ -120,7 +120,7 @@ func summaryText(s string) string {
 			return r
 		}
 	}, strings.ToValidUTF8(s, ""))
-	return stringutil.SafeTruncate(strings.TrimSpace(s), summaryDetailBytes)
+	return textcut.PrefixBytes(strings.TrimSpace(s), summaryDetailBytes)
 }
 
 func (e *CommandError) Error() string {

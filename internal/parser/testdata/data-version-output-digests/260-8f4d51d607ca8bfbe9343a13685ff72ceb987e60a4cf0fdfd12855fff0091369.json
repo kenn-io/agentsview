@@ -1,0 +1,24 @@
+{
+  "version": 260,
+  "digest": "8f4d51d607ca8bfbe9343a13685ff72ceb987e60a4cf0fdfd12855fff0091369",
+  "providers": {
+    "claude": {
+      "project/typed-skill.jsonl": "b5e651f986b0c5894ea4ff8054b8e273bbb4b768b78fb5230b1e6c3231afab20"
+    },
+    "cline": {
+      "data/sessions/images/images.json": "bdca20f00dc9c00cb6158f9534f256bf65e020e46799a233f59d0105cee4dde9"
+    },
+    "gemini": {
+      "tmp/project/chats/session-2026-12-21T12-00-images.json": "46e38dd56420d08c834f6db3babfcd3fd78b94188b7d50b0f9934a3f1df1cee2"
+    },
+    "pi": {
+      "encoded-cwd/session-image.jsonl": "015d23857b1c757105f314e1999232a0c990c410ef2f0cc1b5c13c3474cc6036"
+    },
+    "qwen": {
+      "project/chats/session-images.jsonl": "bfed7af6bb1e5dfa524c8f0393bd9f5467fea9eb2956ebe817ec1b68d935c305"
+    },
+    "vibe": {
+      "unified/0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9/CURRENT": "dde404430c90dad0cf587e0586646f830a333b8c662e6187350e1913ddd9f8f7"
+    }
+  }
+}

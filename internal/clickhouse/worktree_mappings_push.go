@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 )
 
 // syncWorktreeMappings publishes worktree mapping metadata to the
@@ -47,7 +48,7 @@ func (s *Sync) syncWorktreeMappings(
 	}
 
 	var mappings []db.WorktreeProjectMapping
-	var deletes []db.WorktreeMappingKey
+	var deletes []projectdb.WorktreeMappingKey
 	if fullPublication {
 		mappings, err = s.local.ListAllWorktreeProjectMappings(ctx)
 		if err != nil {
@@ -77,7 +78,7 @@ func (s *Sync) commitWorktreeMappingPublication(
 	ctx context.Context,
 	fullPublication bool,
 	mappings []db.WorktreeProjectMapping,
-	deletes []db.WorktreeMappingKey,
+	deletes []projectdb.WorktreeMappingKey,
 ) error {
 	version := newPushVersion()
 	if !fullPublication {
@@ -90,7 +91,7 @@ func (s *Sync) commitWorktreeMappingPublication(
 	for _, m := range mappings {
 		rows = append(rows, []any{
 			s.archiveID, m.Machine, m.PathPrefix, m.Layout, m.Project,
-			m.OriginalProject, m.Enabled, m.UpdatedAt, version,
+			m.OriginalProject, m.Enabled, m.UpdatedAt, m.Pattern, version,
 		})
 	}
 	if err := insertRows(ctx, s.conn, "source_worktree_project_mappings", rows); err != nil {
@@ -111,7 +112,7 @@ func (s *Sync) commitWorktreeMappingPublication(
 }
 
 func (s *Sync) deleteWorktreeMappingKeys(
-	ctx context.Context, keys []db.WorktreeMappingKey,
+	ctx context.Context, keys []projectdb.WorktreeMappingKey,
 ) error {
 	for start := 0; start < len(keys); start += projectIdentityDeleteBatchSize {
 		end := min(start+projectIdentityDeleteBatchSize, len(keys))

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   YokedDatesStore,
   panelDateState,
@@ -36,8 +36,26 @@ function fakeStorage(initial: Record<string, string> = {}): Storage {
 }
 
 describe("YokedDatesStore", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads storage once on construction", () => {
+    const storage = fakeStorage();
+    const read = vi.spyOn(storage, "getItem");
+    vi.stubGlobal("localStorage", storage);
+    new YokedDatesStore();
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("works without storage", () => {
+    vi.stubGlobal("localStorage", undefined);
+    const store = new YokedDatesStore();
+    store.setEnabled(true);
+    expect(store.enabled).toBe(true);
+  });
+
   it("defaults to disabled with no shared range", () => {
-    const store = new YokedDatesStore(fakeStorage());
+    vi.stubGlobal("localStorage", fakeStorage());
+    const store = new YokedDatesStore();
 
     expect(store.enabled).toBe(false);
     expect(store.range).toBeNull();
@@ -59,7 +77,8 @@ describe("YokedDatesStore", () => {
       }),
     });
 
-    const store = new YokedDatesStore(storage);
+    vi.stubGlobal("localStorage", storage);
+    const store = new YokedDatesStore();
 
     expect(store.enabled).toBe(true);
     expect(store.range).toEqual({
@@ -87,7 +106,8 @@ describe("YokedDatesStore", () => {
       "yoked-dates": JSON.stringify({ version: 1, range }),
     });
 
-    const store = new YokedDatesStore(storage);
+    vi.stubGlobal("localStorage", storage);
+    const store = new YokedDatesStore();
 
     expect(store.enabled).toBe(false);
     expect(store.range).toBeNull();
@@ -118,7 +138,8 @@ describe("YokedDatesStore", () => {
       }),
     });
 
-    const store = new YokedDatesStore(storage);
+    vi.stubGlobal("localStorage", storage);
+    const store = new YokedDatesStore();
 
     expect(store.enabled).toBe(false);
     expect(store.range).toBeNull();
@@ -137,18 +158,26 @@ describe("YokedDatesStore", () => {
       enabled: true,
       range: { from: "bad" },
     }),
+    JSON.stringify({
+      version: 2,
+      enabled: true,
+      range: { from: "2026-02-30", to: "2026-03-05", mode: "fixed", updatedAt: 1 },
+    }),
   ])("fails malformed or unsupported state toward disabled", (raw) => {
     const storage = fakeStorage({ "yoked-dates": raw });
 
-    const store = new YokedDatesStore(storage);
+    vi.stubGlobal("localStorage", storage);
+    const store = new YokedDatesStore();
 
     expect(store.enabled).toBe(false);
     expect(store.range).toBeNull();
+    expect(store.seedForPanel()).toBeNull();
   });
 
   it("publishes the latest disabled panel selection when enabled", () => {
     const storage = fakeStorage();
-    const store = new YokedDatesStore(storage, () => 123);
+    vi.stubGlobal("localStorage", storage);
+    const store = new YokedDatesStore(() => 123);
 
     store.updateFromPanel({
       from: "2026-06-01",
@@ -182,7 +211,8 @@ describe("YokedDatesStore", () => {
 
   it("publishes and seeds rolling ranges while enabled", () => {
     const storage = fakeStorage();
-    const store = new YokedDatesStore(storage, () => 789);
+    vi.stubGlobal("localStorage", storage);
+    const store = new YokedDatesStore(() => 789);
     store.setEnabled(true);
     expect(JSON.parse(storage.getItem("yoked-dates")!)).toEqual({
       version: 2,
@@ -219,10 +249,11 @@ describe("YokedDatesStore", () => {
 
   it("restores an enabled preference before any range is published", () => {
     const storage = fakeStorage();
-    const firstStore = new YokedDatesStore(storage);
+    vi.stubGlobal("localStorage", storage);
+    const firstStore = new YokedDatesStore();
     firstStore.setEnabled(true);
 
-    const reloadedStore = new YokedDatesStore(storage);
+    const reloadedStore = new YokedDatesStore();
 
     expect(reloadedStore.enabled).toBe(true);
     expect(reloadedStore.range).toBeNull();
@@ -231,7 +262,8 @@ describe("YokedDatesStore", () => {
 
   it("disabling clears the shared range atomically", () => {
     const storage = fakeStorage();
-    const store = new YokedDatesStore(storage, () => 123);
+    vi.stubGlobal("localStorage", storage);
+    const store = new YokedDatesStore(() => 123);
     store.setEnabled(true);
     store.updateFromPanel({
       from: "2026-06-01",
@@ -251,7 +283,8 @@ describe("YokedDatesStore", () => {
 
   it("clear persists an empty range without changing the preference", () => {
     const storage = fakeStorage();
-    const store = new YokedDatesStore(storage, () => 123);
+    vi.stubGlobal("localStorage", storage);
+    const store = new YokedDatesStore(() => 123);
     store.setEnabled(true);
     store.updateFromPanel({
       from: "2026-06-01",
@@ -271,13 +304,14 @@ describe("YokedDatesStore", () => {
 
   it("fails safely when storage reads throw", () => {
     const storage = fakeStorage();
+    vi.stubGlobal("localStorage", storage);
     storage.getItem = () => {
       throw new Error("storage unavailable");
     };
     let store: YokedDatesStore | undefined;
 
     expect(() => {
-      store = new YokedDatesStore(storage);
+      store = new YokedDatesStore();
     }).not.toThrow();
     expect(store).toBeDefined();
     expect(store!.enabled).toBe(false);
@@ -289,7 +323,8 @@ describe("YokedDatesStore", () => {
     storage.setItem = () => {
       throw new Error("storage full");
     };
-    const store = new YokedDatesStore(storage, () => 123);
+    vi.stubGlobal("localStorage", storage);
+    const store = new YokedDatesStore(() => 123);
 
     expect(() => {
       store.setEnabled(true);
@@ -367,7 +402,10 @@ describe("yoked date adapters", () => {
 
   it("maps a sessions upper date bound using an available earliest date", () => {
     expect(
-      sessionParamsToPanelDate({ date_to: "2026-06-07" }, { earliest: "2026-05-01T14:30:00Z" }),
+      sessionParamsToPanelDate(
+        { date_to: "2026-06-07" },
+        { earliest: new Date(2026, 4, 1, 23, 30).toISOString() },
+      ),
     ).toEqual({
       from: "2026-05-01",
       to: "2026-06-07",
@@ -375,12 +413,14 @@ describe("yoked date adapters", () => {
     });
   });
 
-  it("maps a sessions upper date bound to a same-day range without an earliest date", () => {
-    expect(sessionParamsToPanelDate({ date_to: "2026-06-07" })).toEqual({
-      from: "2026-06-07",
-      to: "2026-06-07",
-      mode: "fixed",
-    });
+  it("keeps the requested end day when it predates the archive", () => {
+    expect(
+      sessionParamsToPanelDate({ date_to: "2026-06-07" }, { earliest: "2026-06-10T12:00:00Z" }),
+    ).toEqual({ from: "2026-06-07", to: "2026-06-07", mode: "fixed" });
+  });
+
+  it("waits for the earliest session before mapping an upper date bound", () => {
+    expect(sessionParamsToPanelDate({ date_to: "2026-12-10" })).toBeNull();
   });
 
   it("rejects incomplete and inverted panel ranges", () => {

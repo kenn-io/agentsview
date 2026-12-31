@@ -9,16 +9,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
 func TestAccountUsageAgentsPostgresParity(t *testing.T) {
+	t.Parallel()
 	const billingScale = 1_000_000_000
-	const schema = "agentsview_account_usage_parity_test"
-	pgURL := testPGURL(t)
-	cleanNamedPGSchema(t, pgURL, schema)
-	t.Cleanup(func() { cleanNamedPGSchema(t, pgURL, schema) })
+	const schema = usageTestSchema
+	pgURL := testPGSchemaURL(t, schema)
 	local := testDB(t)
 	seedUsageParityFixture(t, local)
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{
@@ -55,7 +55,7 @@ func TestAccountUsageAgentsPostgresParity(t *testing.T) {
 		{name: "exclude unknown model", agent: "grok,grok-bot,cursor", excludeModel: "<unknown>", input: 9, output: 3, models: []string{"model-priced"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			filter := db.UsageFilter{
+			filter := usagedb.UsageFilter{
 				From: "2026-08-12", To: "2026-08-12", Timezone: "America/New_York",
 				Agent: tc.agent, ExcludeAgent: tc.excludeAgent,
 				Model: tc.model, ExcludeModel: tc.excludeModel, Breakdowns: true,
@@ -75,7 +75,7 @@ func TestAccountUsageAgentsPostgresParity(t *testing.T) {
 			assert.Empty(t, got.Projects)
 		})
 	}
-	requireCompleteUsageParity(t, local, remote, db.UsageFilter{
+	requireCompleteUsageParity(t, local, remote, usagedb.UsageFilter{
 		From: "2026-08-12", To: "2026-08-12", Timezone: "America/New_York", Breakdowns: true,
 	})
 
@@ -94,7 +94,7 @@ func TestAccountUsageAgentsPostgresParity(t *testing.T) {
 		}}))
 		_, err := syncer.Push(t.Context(), false, nil)
 		require.NoError(t, err)
-		filter := db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC", Agent: "grok", Model: "billing-banded"}
+		filter := usagedb.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC", Agent: "grok", Model: "billing-banded"}
 		requireCompleteUsageParity(t, local, remote, filter)
 		got, err := remote.GetDailyUsage(t.Context(), filter)
 		require.NoError(t, err)
@@ -104,7 +104,11 @@ func TestAccountUsageAgentsPostgresParity(t *testing.T) {
 }
 
 func TestAccountUsageAgentMigrationPreservesCursorRows(t *testing.T) {
+	t.Parallel()
 	const schema = "agentsview_account_usage_migration_test"
+	// An empty database: this test rewinds the schema to a legacy shape and
+	// tests how EnsureSchema migrates it.
+	testPGURL(t)
 	_, store := prepareUsageSchema(t, schema)
 	_, err := store.DB().ExecContext(t.Context(), `
 		INSERT INTO cursor_usage_events (occurred_at, model, input_tokens,
@@ -147,6 +151,10 @@ func TestAccountUsageAgentMigrationPreservesCursorRows(t *testing.T) {
 }
 
 func TestHostedTenantUpgradePreservesAccountUsage(t *testing.T) {
+	t.Parallel()
+	// An empty database: this test rewinds the tenant schema to a legacy
+	// shape and tests how EnsureHostedTenant upgrades it.
+	testPGURL(t)
 	f := newHostedFixture(t, "tenant-a")
 	_, err := f.runtime.ExecContext(t.Context(), `
 		INSERT INTO cursor_usage_events (occurred_at, model, input_tokens,
@@ -166,7 +174,7 @@ func TestHostedTenantUpgradePreservesAccountUsage(t *testing.T) {
 	store, err := NewHostedStore(t.Context(), f.dsn, f.schema, f.tenant, false)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, store.Close()) })
-	filter := db.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC"}
+	filter := usagedb.UsageFilter{From: "2026-08-12", To: "2026-08-12", Timezone: "UTC"}
 	got, err := store.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	assert.Equal(t, 12, got.Totals.InputTokens)
@@ -186,4 +194,46 @@ func TestHostedTenantUpgradePreservesAccountUsage(t *testing.T) {
 	assert.Equal(t, 3_000_000_003, got.Totals.CacheCreationTokens)
 	assert.Equal(t, 3_000_000_004, got.Totals.CacheReadTokens)
 	assert.Zero(t, got.Totals.TotalCost.Microdollars)
+}
+
+func TestCursorConversationMirrorReconciliation(t *testing.T) {
+	pgURL := testPGSchemaURL(t, usageTestSchema)
+	local := testDB(t)
+	event := db.CursorUsageEvent{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10}
+	bare := db.CursorUsageEvent{OccurredAt: "2026-11-04T12:00:00Z", Model: "test", InputTokens: 10}
+	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{event, bare}))
+	syncer, err := New(t.Context(), pgURL, usageTestSchema, local, "first", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	a, b, c := event, event, event
+	a.ConversationID, b.ConversationID, c.ConversationID = "a", "b", "c"
+	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{a, c}))
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	peer := testDB(t)
+	require.NoError(t, peer.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{b, c}))
+	peerSync, err := New(t.Context(), pgURL, usageTestSchema, peer, "second", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, peerSync.Close()) })
+	_, err = peerSync.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(t.Context(), pgURL, usageTestSchema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	result, err := store.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
+	require.NoError(t, err)
+	assert.Equal(t, 40, result.Totals.InputTokens)
+	var keys []string
+	rows, err := syncer.pg.QueryContext(t.Context(), `SELECT dedup_key FROM cursor_usage_events ORDER BY dedup_key`)
+	require.NoError(t, err)
+	for rows.Next() {
+		var key string
+		require.NoError(t, rows.Scan(&key))
+		keys = append(keys, key)
+	}
+	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
+	assert.ElementsMatch(t, []string{db.CursorUsageEventDedupKey(event), db.CursorUsageEventDedupKey(bare)}, keys)
 }

@@ -1,9 +1,10 @@
-package parser
+package parser_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestNormalizeToolCategory(t *testing.T) {
@@ -16,7 +17,12 @@ func TestNormalizeToolCategory(t *testing.T) {
 		{"Edit", "Edit"},
 		{"Write", "Write"},
 		{"NotebookEdit", "Write"},
+		{"MultiEdit", "Edit"},
+		{"developer__text_editor", "Edit"},
 		{"Bash", "Bash"},
+		{"PowerShell", "Bash"},
+		{"sys_os_shell", "Bash"},
+		{"invoke_agent", "Task"},
 		{"Grep", "Grep"},
 		{"Glob", "Glob"},
 		{"Task", "Task"},
@@ -35,6 +41,7 @@ func TestNormalizeToolCategory(t *testing.T) {
 
 		// Gemini tools
 		{"read_file", "Read"},
+		{"read_many_files", "Read"},
 		{"write_file", "Write"},
 		{"edit_file", "Edit"},
 		{"replace", "Edit"},
@@ -162,6 +169,18 @@ func TestNormalizeToolCategory(t *testing.T) {
 		{"mcp_features", "Tool"},
 		{"ask_user_question", "Tool"},
 
+		// Rovo CLI tools
+		{"open_files", "Read"},
+		{"expand_code_chunks", "Read"},
+		{"expand_folder", "Read"},
+		{"find_and_replace_code", "Edit"},
+		{"delete_file", "Edit"},
+		{"move_file", "Edit"},
+		{"update_todo", "Tool"},
+		{"get_skill", "Tool"},
+		{"ask_user_questions", "Tool"},
+		{"exit_plan_mode", "Tool"},
+
 		// Unknown
 		{"view_image", "Other"},
 		{"update_plan", "Other"},
@@ -178,7 +197,7 @@ func TestNormalizeToolCategory(t *testing.T) {
 			testName = "empty_string"
 		}
 		t.Run(testName, func(t *testing.T) {
-			got := NormalizeToolCategory(tt.toolName)
+			got := parser.NormalizeToolCategory(tt.toolName)
 			assert.Equal(t, tt.want, got,
 				"NormalizeToolCategory(%q)", tt.toolName)
 		})

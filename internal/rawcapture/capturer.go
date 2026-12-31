@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"slices"
@@ -21,6 +22,7 @@ import (
 
 var (
 	ErrSourceChanged       = errors.New("rawcapture: source changed during capture")
+	ErrSourceUnreadable    = errors.New("rawcapture: no permission to read a source file")
 	ErrUnsupportedSnapshot = errors.New("rawcapture: provider snapshot requirement is not implemented")
 	ErrUnsupportedProvider = errors.New("rawcapture: provider does not support raw capture")
 	errCleanupIncomplete   = errors.New("rawcapture: cleanup incomplete")
@@ -33,6 +35,8 @@ const (
 	StatusCaptured  Status = "captured"
 	StatusUnchanged Status = "unchanged"
 	StatusDegraded  Status = "degraded"
+	// StatusRejected means the manifest was too large or the SQLite source was damaged.
+	StatusRejected Status = "rejected"
 )
 
 type captureMode uint8
@@ -46,7 +50,6 @@ type observedCaptureEntry struct {
 	planned            parser.RawCaptureEntry
 	root               *os.Root
 	relative           string
-	file               *os.File
 	info               os.FileInfo
 	identity           string
 	checkpointIdentity string
@@ -93,9 +96,14 @@ type Capturer struct {
 
 // New constructs a capturer over one durable checkpoint store.
 func New(store *rawcheckpoint.Store) *Capturer {
+	return NewWithLimits(store, rawsync.DefaultManifestLimits())
+}
+
+// NewWithLimits constructs a capturer for custody with other manifest limits.
+func NewWithLimits(store *rawcheckpoint.Store, limits rawsync.ManifestLimits) *Capturer {
 	return &Capturer{
 		store: store, files: defaultFileOperations(),
-		manifestLimits: rawsync.DefaultManifestLimits(),
+		manifestLimits: limits,
 		sqliteBackup:   sqliteOnlineBackup,
 		discardObjects: store.DiscardUnreferencedObjects,
 	}
@@ -176,16 +184,27 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		}
 		finishPublication()
 	}()
-	snapshot := false
+	snapshotPath := ""
+	verifyOriginal := func() error { return nil }
 	var snapshotSourceModTimeNS int64
 	observationRecorded := false
 	var removeSnapshot func() error
 	switch {
 	case capabilities.Shape == parser.RawCaptureShapeFiles &&
 		capabilities.Snapshot == parser.RawCaptureSnapshotNone:
-	case capabilities.Shape == parser.RawCaptureShapeSQLite &&
+	case capabilities.Shape == parser.RawCaptureShapeSQLiteArchive && plan.SnapshotPath == "":
+	case (capabilities.Shape == parser.RawCaptureShapeSQLite || capabilities.Shape == parser.RawCaptureShapeSQLiteArchive) &&
 		capabilities.Snapshot == parser.RawCaptureSnapshotOnlineBackup:
-		sourcePath := plan.Entries[0].LocalPath
+		snapshotPath = plan.SnapshotPath
+		if snapshotPath == "" {
+			snapshotPath = plan.Entries[0].Path
+		}
+		var sourcePath string
+		for _, entry := range plan.Entries {
+			if entry.Path == snapshotPath {
+				sourcePath = entry.LocalPath
+			}
+		}
 		if c.capturePhase != nil {
 			c.capturePhase(capturePhaseBeforeRead, sourcePath)
 		}
@@ -199,20 +218,25 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 				result = Result{}
 			}
 		}()
-		sourceObserved, _, observeErr := c.observePlan(sourceScope)
+		sourceObserved, originalBytes, observeErr := c.observePlan(sourceScope)
 		if observeErr != nil {
 			return Result{}, observeErr
 		}
-		defer closeObservedEntries(sourceObserved)
-		if len(sourceObserved) != 1 {
+		var databaseEntry observedCaptureEntry
+		for _, entry := range sourceObserved {
+			if entry.planned.Path == snapshotPath {
+				databaseEntry = entry
+			}
+		}
+		if databaseEntry.info == nil {
 			return Result{}, ErrSourceChanged
 		}
-		snapshotSourceModTimeNS = sourceObserved[0].info.ModTime().UnixNano()
+		snapshotSourceModTimeNS = databaseEntry.info.ModTime().UnixNano()
 		sqliteSource, openErr := openSQLiteSnapshotSource(
-			ctx, sourcePath, sourceObserved[0].info,
+			ctx, sourcePath, databaseEntry.info,
 		)
 		if openErr != nil {
-			return Result{}, openErr
+			return sqliteCaptureError(identity, openErr)
 		}
 		defer func() {
 			resultErr = errors.Join(resultErr, sqliteSource.Close())
@@ -222,13 +246,19 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		}()
 		snapshotBytes, sizeErr := sqliteOnlineBackupSize(ctx, sqliteSource.connection)
 		if sizeErr != nil {
-			return Result{}, sizeErr
+			return sqliteCaptureError(identity, sizeErr)
 		}
 		if err := c.store.RecordSourceObservation(ctx, identity); err != nil {
 			return Result{}, err
 		}
 		observationRecorded = true
-		reservationBytes := sqliteSnapshotReservationBytes(snapshotBytes)
+		if source.Provider == parser.AgentAntigravityCLI {
+			if err := readAntigravitySteps(ctx, sqliteSource.connection); sqliteSourceDamaged(err) {
+				return sqliteCaptureError(identity, err)
+			}
+		}
+		companionBytes := originalBytes - databaseEntry.info.Size()
+		reservationBytes := sqliteArchiveReservationBytes(snapshotBytes, companionBytes, len(sourceObserved))
 		reservation, err = c.store.ReserveSourceCapture(ctx, identity, reservationBytes)
 		if errors.Is(err, rawcheckpoint.ErrOutboxFull) {
 			return Result{Status: StatusDegraded, Source: identity}, nil
@@ -243,7 +273,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			return Result{Status: StatusDegraded, Source: identity}, nil
 		}
 		if err != nil {
-			return Result{}, err
+			return sqliteCaptureError(identity, err)
 		}
 		defer func() {
 			cleanupErr := removeSnapshot()
@@ -258,7 +288,24 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		if err := sqliteSource.verifyCurrent(); err != nil {
 			return Result{}, err
 		}
-		snapshot = true
+		verifyOriginal = func() error {
+			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, sourceScope); err != nil {
+				return err
+			}
+			if err := sqliteSource.verifyCurrent(); err != nil {
+				return err
+			}
+			for _, entry := range sourceObserved {
+				if entry.planned.Path == snapshotPath {
+					continue
+				}
+				current, err := entry.root.Lstat(entry.relative)
+				if err != nil || !os.SameFile(entry.info, current) || !stableFileInfo(entry.info, current) {
+					return ErrSourceChanged
+				}
+			}
+			return nil
+		}
 	default:
 		return Result{}, ErrUnsupportedSnapshot
 	}
@@ -276,7 +323,6 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 	if err != nil {
 		return Result{}, err
 	}
-	defer closeObservedEntries(observed)
 	if !observationRecorded {
 		if err := c.store.RecordSourceObservation(ctx, identity); err != nil {
 			return Result{}, err
@@ -286,9 +332,9 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 	if err != nil {
 		return Result{}, err
 	}
-	if snapshot {
-		for i := range observed {
-			observed[i].checkpointIdentity = "sqlite-online-backup:" + observed[i].planned.Path
+	for i := range observed {
+		if observed[i].planned.Path == snapshotPath {
+			observed[i].checkpointIdentity = "sqlite-online-backup:" + snapshotPath
 		}
 	}
 	provisional := c.provisionalAssessment(observed, sourceBytes, base, hasBase)
@@ -310,7 +356,9 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		return Result{}, err
 	}
 	if assessment.unchanged && !base.PermanentlyRejected {
-		if !snapshot {
+		// A file-only SQLite archive checks its membership once, after its
+		// files are verified below.
+		if snapshotPath == "" && capabilities.Shape != parser.RawCaptureShapeSQLiteArchive {
 			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope); err != nil {
 				return Result{}, err
 			}
@@ -324,6 +372,14 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			}); err != nil {
 				return Result{}, err
 			}
+		}
+		if capabilities.Shape == parser.RawCaptureShapeSQLiteArchive && snapshotPath == "" {
+			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope); err != nil {
+				return Result{}, err
+			}
+		}
+		if err := verifyOriginal(); err != nil {
+			return Result{}, err
 		}
 		var publishErr error
 		if runID == "" {
@@ -351,11 +407,11 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 	capturedAt := c.storeNow()
 	if err := c.validateForUpload(identity, captureID, capturedAt, assessment.entries); err != nil {
 		if assessment.mode != captureAppend {
-			return Result{}, err
+			return rejectOversizedManifest(identity, err)
 		}
 		assessment = c.fullAssessment(observed, sourceBytes)
 		if err := c.validateForUpload(identity, captureID, capturedAt, assessment.entries); err != nil {
-			return Result{}, err
+			return rejectOversizedManifest(identity, err)
 		}
 	}
 	requiredBytes := captureReservationBytes(assessment)
@@ -403,7 +459,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		capturedIdentity := entry.FileIdentity
 		capturedModTimeNS := entry.ModTimeNS
 		entry.FileIdentity = observed[i].checkpointIdentity
-		if snapshot {
+		if planned.Path == snapshotPath {
 			entry.ModTimeNS = snapshotSourceModTimeNS
 		}
 		entries = append(entries, entry)
@@ -419,13 +475,16 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			return Result{}, err
 		}
 	}
-	if !snapshot {
+	if snapshotPath == "" {
 		if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope); err != nil {
 			return Result{}, err
 		}
 	}
-	if err := c.validateForUpload(identity, captureID, capturedAt, entries); err != nil {
+	if err := verifyOriginal(); err != nil {
 		return Result{}, err
+	}
+	if err := c.validateForUpload(identity, captureID, capturedAt, entries); err != nil {
+		return rejectOversizedManifest(identity, err)
 	}
 	predecessor := ""
 	if hasBase {
@@ -545,7 +604,6 @@ func (c *Capturer) observePlan(
 	for _, entry := range scope.entries {
 		pathInfo, err := c.files.stat(entry.planned.LocalPath)
 		if err != nil {
-			closeObservedEntries(observed)
 			if errors.Is(err, os.ErrNotExist) {
 				return nil, 0, ErrSourceChanged
 			}
@@ -555,26 +613,21 @@ func (c *Capturer) observePlan(
 		}
 		rootedInfo, err := entry.root.Lstat(entry.relative)
 		if err != nil || !rootedInfo.Mode().IsRegular() {
-			closeObservedEntries(observed)
 			return nil, 0, ErrSourceChanged
 		}
 		file, err := c.files.openRoot(entry.root, entry.relative)
 		if err != nil {
-			closeObservedEntries(observed)
 			// A path can be replaced between the rooted check and open. Check
 			// its identity again instead of classifying an upstream error by text.
 			currentInfo, statErr := entry.root.Lstat(entry.relative)
 			if errors.Is(err, os.ErrNotExist) || statErr != nil || !os.SameFile(rootedInfo, currentInfo) {
 				return nil, 0, ErrSourceChanged
 			}
-			return nil, 0, fmt.Errorf(
-				"rawcapture: open %q: %w", entry.planned.Path, sanitizeFilesystemError(err),
-			)
+			return nil, 0, openSourceError(entry.planned.Path, err)
 		}
 		info, err := file.Stat()
 		if err != nil {
 			file.Close()
-			closeObservedEntries(observed)
 			return nil, 0, fmt.Errorf(
 				"rawcapture: stat %q: %w", entry.planned.Path, sanitizeFilesystemError(err),
 			)
@@ -586,23 +639,76 @@ func (c *Capturer) observePlan(
 			!pathInfo.Mode().IsRegular() || !os.SameFile(pathInfo, info) ||
 			sourceBytes > int64(^uint64(0)>>1)-info.Size() {
 			file.Close()
-			closeObservedEntries(observed)
 			return nil, 0, ErrSourceChanged
 		}
 		identity := stableFileIdentity(file, info)
 		if identity == "" {
 			file.Close()
-			closeObservedEntries(observed)
 			return nil, 0, ErrSourceChanged
+		}
+		checkpointIdentity := checkpointFileIdentity(file, info)
+		if err := file.Close(); err != nil {
+			return nil, 0, fmt.Errorf(
+				"rawcapture: close %q: %w", entry.planned.Path, sanitizeFilesystemError(err),
+			)
 		}
 		sourceBytes += info.Size()
 		observed = append(observed, observedCaptureEntry{
 			planned: entry.planned, root: entry.root, relative: entry.relative,
-			file: file, info: info, identity: identity,
-			checkpointIdentity: checkpointFileIdentity(file, info),
+			info: info, identity: identity, checkpointIdentity: checkpointIdentity,
 		})
 	}
 	return observed, sourceBytes, nil
+}
+
+func openSourceError(path string, err error) error {
+	cause := sanitizeFilesystemError(err)
+	if errors.Is(err, os.ErrPermission) {
+		cause = fmt.Errorf("%w: %w", ErrSourceUnreadable, cause)
+	}
+	return fmt.Errorf("rawcapture: open %q: %w", path, cause)
+}
+
+func (c *Capturer) openObservedFile(observed observedCaptureEntry) (*os.File, error) {
+	file, err := c.files.openRoot(observed.root, observed.relative)
+	if err != nil {
+		current, statErr := observed.root.Lstat(observed.relative)
+		if errors.Is(err, os.ErrNotExist) || statErr != nil || !os.SameFile(observed.info, current) {
+			return nil, ErrSourceChanged
+		}
+		return nil, openSourceError(observed.planned.Path, err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf(
+			"rawcapture: stat %q: %w", observed.planned.Path, sanitizeFilesystemError(err),
+		)
+	}
+	current, err := observed.root.Lstat(observed.relative)
+	identity := stableFileIdentity(file, info)
+	if err != nil || !info.Mode().IsRegular() || !stableFileInfo(observed.info, info) ||
+		!os.SameFile(current, info) || identity == "" || identity != observed.identity {
+		_ = file.Close()
+		return nil, ErrSourceChanged
+	}
+	return file, nil
+}
+
+func (c *Capturer) hashObservedFile(
+	ctx context.Context,
+	observed observedCaptureEntry,
+	prefixLength *int64,
+) (string, int64, error) {
+	file, err := c.openObservedFile(observed)
+	if err != nil {
+		return "", 0, err
+	}
+	defer file.Close()
+	if prefixLength != nil {
+		return hashOpenFilePrefixContext(ctx, file, *prefixLength)
+	}
+	return hashOpenFileContext(ctx, file)
 }
 
 func (c *Capturer) assessCapture(
@@ -634,9 +740,8 @@ func (c *Capturer) assessCapture(
 			if current.info.Size() < previous.Length {
 				return full, nil
 			}
-			digest, length, err := hashOpenFilePrefixContext(
-				ctx, current.file, previous.Length,
-			)
+			prefixLength := previous.Length
+			digest, length, err := c.hashObservedFile(ctx, current, &prefixLength)
 			if err != nil {
 				return captureAssessment{}, fmt.Errorf(
 					"rawcapture: hash %q: %w", current.planned.Path,
@@ -657,7 +762,7 @@ func (c *Capturer) assessCapture(
 			prospective = append(prospective, entry)
 			continue
 		}
-		digest, length, err := hashOpenFileContext(ctx, current.file)
+		digest, length, err := c.hashObservedFile(ctx, current, nil)
 		if err != nil {
 			return captureAssessment{}, fmt.Errorf(
 				"rawcapture: hash %q: %w", current.planned.Path,
@@ -734,6 +839,33 @@ func (c *Capturer) validateForUpload(
 	}, c.manifestLimits)
 }
 
+// rejectOversizedManifest turns the shared validator's canonical manifest
+// byte-limit failure into a rejected result so one source cannot stop its
+// siblings. The deferred cleanup in capture still runs, and a cleanup failure
+// replaces the result with its error. Every other error stays fatal.
+func sqliteCaptureError(identity rawcheckpoint.SourceIdentity, err error) (Result, error) {
+	if !sqliteSourceDamaged(err) {
+		return Result{}, err
+	}
+	log.Printf("raw capture rejected damaged SQLite source %q: %v", identity.SourceKey, err)
+	return Result{Status: StatusRejected, Source: identity}, nil
+}
+
+func rejectOversizedManifest(
+	identity rawcheckpoint.SourceIdentity,
+	err error,
+) (Result, error) {
+	if !errors.Is(err, rawsync.ErrCanonicalTooLarge) {
+		return Result{}, err
+	}
+	log.Printf(
+		"raw capture rejected %s source %q: %v; manifest size measures entry metadata "+
+			"(paths and object references), so it is not uploaded until it has fewer entries or shorter paths",
+		identity.Provider, identity.SourceKey, err,
+	)
+	return Result{Status: StatusRejected, Source: identity}, nil
+}
+
 func (c *Capturer) storeNow() time.Time {
 	return time.Now().UTC()
 }
@@ -753,7 +885,7 @@ func cloneCapturedEntry(entry rawcheckpoint.CapturedEntry) rawcheckpoint.Capture
 
 func sameCapturePlan(a, b parser.RawCapturePlan) bool {
 	if a.ConfiguredRoot != b.ConfiguredRoot || a.CaptureRoot != b.CaptureRoot ||
-		a.SourceKey != b.SourceKey || len(a.Entries) != len(b.Entries) ||
+		a.SourceKey != b.SourceKey || a.SnapshotPath != b.SnapshotPath || len(a.Entries) != len(b.Entries) ||
 		!slices.Equal(a.SidecarRoots, b.SidecarRoots) {
 		return false
 	}
@@ -763,10 +895,4 @@ func sameCapturePlan(a, b parser.RawCapturePlan) bool {
 		}
 	}
 	return true
-}
-
-func closeObservedEntries(entries []observedCaptureEntry) {
-	for i := range entries {
-		_ = entries[i].file.Close()
-	}
 }

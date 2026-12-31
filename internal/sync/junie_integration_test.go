@@ -10,9 +10,78 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
+func TestReconcileJunieRefreshesMetadataWithoutChangedPathEvent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name              string
+		force, descendant bool
+	}{
+		{name: "root"},
+		{name: "session", descendant: true},
+		{name: "lost root", force: true},
+		{name: "lost session", force: true, descendant: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			sessionDir := filepath.Join(root, "session-one")
+			for _, id := range []string{"session-one", "session-two"} {
+				dir := filepath.Join(root, id)
+				require.NoError(t, os.Mkdir(dir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(
+					`{"kind":"UserPromptEvent","requestId":"request","prompt":"Hello","timestampMs":1704067200500}`+"\n",
+				), 0o600))
+			}
+			index := filepath.Join(root, "index.jsonl")
+			require.NoError(t, os.WriteFile(index, []byte(
+				`{"sessionId":"session-one","projectDir":"/work/old","taskName":"Before"}`+"\n"+
+					`{"sessionId":"session-two","projectDir":"/work/old","taskName":"Before"}`+"\n",
+			), 0o600))
+			database := openTestDB(t)
+			engine := NewEngine(t.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentJunie: {root}}, Machine: "local",
+			})
+			t.Cleanup(engine.Close)
+			require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+			require.NoError(t, os.WriteFile(index, []byte(
+				`{"sessionId":"session-one","projectDir":"/work/new","taskName":"After!"}`+"\n"+
+					`{"sessionId":"session-two","projectDir":"/work/new","taskName":"After!"}`+"\n",
+			), 0o600))
+			requested := root
+			if tc.descendant {
+				requested = sessionDir
+			}
+			if tc.force {
+				require.NoError(t, engine.ReconcileWatchRootsAfterLostEvents(t.Context(), []string{requested}, false))
+			} else {
+				require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{requested}, false))
+			}
+			stored, err := database.GetSessionFull(t.Context(), "junie:session-one")
+			require.NoError(t, err)
+			require.NotNil(t, stored)
+			type metadata struct {
+				Project, Cwd string
+				Title        *string
+			}
+			assert.Equal(t, metadata{"new", "/work/new", new("After!")}, metadata{stored.Project, stored.Cwd, stored.SessionName})
+			if tc.descendant {
+				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{index}))
+			}
+			sibling, err := database.GetSessionFull(t.Context(), "junie:session-two")
+			require.NoError(t, err)
+			require.NotNil(t, sibling)
+			assert.Equal(t, metadata{"new", "/work/new", new("After!")}, metadata{sibling.Project, sibling.Cwd, sibling.SessionName},
+				"scoped preparation must not consume the pending index change for an unrequested session")
+		})
+	}
+}
+
 func TestSyncJunieMetadataFreshnessAndSourceDeletion(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "session-one")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -125,7 +194,7 @@ func TestSyncJunieMetadataFreshnessAndSourceDeletion(t *testing.T) {
 	archived, err := database.GetSessionFull(t.Context(), "junie:session-one")
 	require.NoError(t, err)
 	require.NotNil(t, archived)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	messages, err = database.GetMessages(t.Context(), "junie:session-one", 0, 100, true)
 	require.NoError(t, err)
 	assert.Empty(t, messages)
@@ -136,7 +205,78 @@ func TestSyncJunieMetadataFreshnessAndSourceDeletion(t *testing.T) {
 	assert.Equal(t, int64(1_250), usage[0].Cost.Microdollars)
 }
 
+func TestSyncJunieOversizedEvent(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "session-one", "events.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	_, err = file.WriteString(`{"kind":"UserResponseEvent","prompt":"`)
+	require.NoError(t, err)
+	chunk := strings.Repeat("x", 1<<20)
+	for range 64 {
+		_, err = file.WriteString(chunk)
+		require.NoError(t, err)
+	}
+	_, err = file.WriteString(`"}` + "\n")
+	require.NoError(t, err)
+	oversized, err := file.Stat()
+	require.NoError(t, err)
+	_, err = file.WriteString(`{"kind":"UserPromptEvent","prompt":"Keep me"}` + "\n")
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentJunie: {root}},
+		Machine:   "test",
+	})
+	t.Cleanup(engine.Close)
+	first := engine.SyncAll(t.Context(), nil)
+	require.Zero(t, first.Failed)
+	require.Equal(t, 1, first.Synced)
+	stored, err := database.GetSessionFull(t.Context(), "junie:session-one")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, 1, stored.ParserMalformedLines)
+	unchanged := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, unchanged.Failed)
+	assert.Zero(t, unchanged.Synced)
+	assert.Equal(t, 1, unchanged.Skipped)
+
+	appendEvent := func(event string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		require.NoError(t, err)
+		_, err = f.WriteString(event + "\n")
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+	}
+	appendEvent(`{"kind":"UserResponseEvent","prompt":"Later"}`)
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
+	messages, err := database.GetMessages(t.Context(), "junie:session-one", 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "Keep me", messages[0].Content)
+	assert.Equal(t, "Later", messages[1].Content)
+
+	require.NoError(t, os.Truncate(path, oversized.Size()))
+	for _, event := range []string{"", `{"kind":"SessionTitleSetEvent","name":"Title only"}`} {
+		if event != "" {
+			appendEvent(event)
+		}
+		rewrite := engine.SyncAll(t.Context(), nil)
+		assert.Zero(t, rewrite.Failed)
+		assert.Zero(t, rewrite.Synced)
+		retained, err := database.GetMessages(t.Context(), "junie:session-one", 0, 10, true)
+		require.NoError(t, err)
+		assert.Equal(t, messages, retained)
+	}
+}
+
 func TestSyncJuniePartialAndTitleOnlyRewrites(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "session-title-only")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -202,8 +342,10 @@ func TestSyncJuniePartialAndTitleOnlyRewrites(t *testing.T) {
 }
 
 func TestJunieIndexChangedPathWorkIsArchiveBounded(t *testing.T) {
-	for _, sessionCount := range []int{2, 128} {
+	t.Parallel()
+	for _, sessionCount := range []int{2, PageSizeForTest + 1} {
 		t.Run(fmt.Sprintf("sessions-%d", sessionCount), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			indexPath := filepath.Join(root, "index.jsonl")
 			writeIndex := func(targetTitle string, omitTarget bool) {
@@ -270,7 +412,7 @@ func TestJunieIndexChangedPathWorkIsArchiveBounded(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, plan.Files, 1, "one index-row change must select one session regardless of archive size")
 			assert.Empty(t, plan.FallbackProviders)
-			engine.writeBatchOverride = func(batch []pendingWrite, _ syncWriteMode, _ bool) (int, int, int, int) {
+			engine.writeBatchOverride = func(batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool) (int, int, int, int) {
 				return 0, 0, len(batch), 0
 			}
 			failed, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
@@ -313,7 +455,7 @@ func TestJunieIndexChangedPathWorkIsArchiveBounded(t *testing.T) {
 			))
 			sess, err = database.GetSessionFull(t.Context(), "junie:session-000")
 			require.NoError(t, err)
-			assertSourceMissingState(t, sess)
+			syncfixture.AssertSourceMissingState(t, sess)
 			unchanged, err := database.GetSessionFull(t.Context(), "junie:session-001")
 			require.NoError(t, err)
 			require.NotNil(t, unchanged)
@@ -323,12 +465,14 @@ func TestJunieIndexChangedPathWorkIsArchiveBounded(t *testing.T) {
 }
 
 func TestJunieDirectSyncPreservesWatcherBaseline(t *testing.T) {
+	t.Parallel()
 	for _, coldStart := range []bool{false, true} {
 		name := "warm"
 		if coldStart {
 			name = "cold"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			for _, id := range []string{"session-one", "session-two"} {
 				path := filepath.Join(root, id, "events.jsonl")
@@ -384,6 +528,7 @@ func TestJunieDirectSyncPreservesWatcherBaseline(t *testing.T) {
 }
 
 func TestJunieDirectSyncClearsMissingIndexMetadata(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "session-one", "events.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -421,6 +566,7 @@ func TestJunieDirectSyncClearsMissingIndexMetadata(t *testing.T) {
 }
 
 func TestJunieBadIndexDoesNotBlockHealthyRoot(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, record string }{
 		{"invalid JSON", "{"},
 		{"missing session ID", `{"taskName":"Bad row"}`},
@@ -428,6 +574,7 @@ func TestJunieBadIndexDoesNotBlockHealthyRoot(t *testing.T) {
 	} {
 		for _, restart := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/restart=%t", tc.name, restart), func(t *testing.T) {
+				t.Parallel()
 				badRoot, healthyRoot := t.TempDir(), t.TempDir()
 				events := filepath.Join(badRoot, "session-one", "events.jsonl")
 				require.NoError(t, os.MkdirAll(filepath.Dir(events), 0o755))

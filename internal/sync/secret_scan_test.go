@@ -10,113 +10,6 @@ import (
 	"go.kenn.io/agentsview/internal/secrets"
 )
 
-func TestScanSecretsFromMessages(t *testing.T) {
-	sess := db.Session{ID: "s1"}
-	msgs := []db.Message{
-		{
-			SessionID: "s1", Ordinal: 0, Role: "user",
-			Content: "my key AKIA7QHWN2DKR4FYPLJM here",
-		},
-		{
-			SessionID: "s1", Ordinal: 1, Role: "assistant", Content: "running",
-			ToolCalls: []db.ToolCall{{
-				ToolName: "Bash", ToolUseID: "tu1",
-				InputJSON:     `{"command":"printenv"}`,
-				ResultContent: "AWS_SECRET=sk-ant-api03-Xa9Kd03Lm5Qp7Rt2Vw8Zb4",
-			}},
-		},
-	}
-	findings, leak := scanSecretsFromMessages(sess, msgs, secrets.Scan)
-	require.GreaterOrEqual(t, leak, 1, "expected >=1 definite finding, got leak=%d", leak)
-	var sawMsg, sawTool bool
-	for _, f := range findings {
-		if f.LocationKind == "message" && f.MessageOrdinal == 0 {
-			sawMsg = true
-		}
-		if f.LocationKind == "tool_result" && f.MessageOrdinal == 1 {
-			sawTool = true
-			assert.NotEmpty(t, f.RedactedMatch, "tool finding has empty RedactedMatch")
-		}
-	}
-	assert.True(t, sawMsg && sawTool, "missing findings: msg=%v tool=%v (%+v)", sawMsg, sawTool, findings)
-}
-
-func TestScanSecretsDedupEventsVsResult(t *testing.T) {
-	sess := db.Session{ID: "s1"}
-	// Tool call WITH result events: result_content must be skipped.
-	msgs := []db.Message{{
-		SessionID: "s1", Ordinal: 0, Role: "assistant",
-		ToolCalls: []db.ToolCall{{
-			ToolName: "Bash", ToolUseID: "tu1",
-			ResultContent: "AKIA7QHWN2DKR4FYPLJM",
-			ResultEvents: []db.ToolResultEvent{{
-				ToolUseID: "tu1", Status: "completed",
-				Content: "AKIA7QHWN2DKR4FYPLJM", EventIndex: 0,
-			}},
-		}},
-	}}
-	findings, _ := scanSecretsFromMessages(sess, msgs, secrets.Scan)
-	n := 0
-	for _, f := range findings {
-		if f.RuleName == "aws-access-key" {
-			n++
-		}
-	}
-	require.Equal(t, 1, n, "expected 1 aws finding (event canonical), got %d", n)
-}
-
-// TestScanSecretsResultEventIndexIsSlicePosition pins the contract that makes
-// --reveal work for tool_result_event findings: the scanner must record the
-// slice position (what resolveToolResultEvents persists as event_index), not
-// the ToolResultEvent.EventIndex field, so SecretFindingSource can re-locate
-// the source after a round-trip.
-func TestScanSecretsResultEventIndexIsSlicePosition(t *testing.T) {
-	sess := db.Session{ID: "s1"}
-	// The secret is in the second event (slice position 1); its EventIndex
-	// field is a non-positional value to prove the scanner ignores it.
-	msgs := []db.Message{{
-		SessionID: "s1", Ordinal: 0, Role: "assistant",
-		ToolCalls: []db.ToolCall{{
-			ToolName: "Bash", ToolUseID: "tu1",
-			ResultEvents: []db.ToolResultEvent{
-				{Status: "running", Content: "starting up", EventIndex: 5},
-				{Status: "completed", Content: "AKIA7QHWN2DKR4FYPLJM", EventIndex: 9},
-			},
-		}},
-	}}
-	findings, _ := scanSecretsFromMessages(sess, msgs, secrets.Scan)
-	var got *db.SecretFinding
-	for i := range findings {
-		if findings[i].RuleName == "aws-access-key" {
-			got = &findings[i]
-			break
-		}
-	}
-	require.NotNil(t, got, "no aws-access-key finding: %+v", findings)
-	assert.Equal(t, "tool_result_event", got.LocationKind)
-	require.NotNil(t, got.EventIndex, "EventIndex = nil, want slice position 1")
-	assert.Equal(t, 1, *got.EventIndex, "EventIndex = %v, want slice position 1", *got.EventIndex)
-}
-
-// TestComputeSignalsAndSecretsDefiniteOnly pins the inline-sync contract: the
-// per-write scan path stores only definite findings and stamps the definite
-// rules version, keeping the FP-prone, CPU-heavy candidate regexes out of the
-// sync hot path.
-func TestComputeSignalsAndSecretsDefiniteOnly(t *testing.T) {
-	sess := db.Session{ID: "s1"}
-	msgs := []db.Message{{
-		SessionID: "s1", Ordinal: 0, Role: "user",
-		Content: "aws AKIA7QHWN2DKR4FYPLJM and SECRET=Xa9Kd03Lm5Qp7Rt2Vw8Zb4Nc6",
-	}}
-	update, findings := computeSignalsAndSecrets(sess, msgs)
-	require.NotEmpty(t, findings, "expected at least one definite finding")
-	for _, f := range findings {
-		assert.Equal(t, secrets.ConfidenceDefinite, f.Confidence, "inline scan stored a non-definite finding: %+v", f)
-	}
-	assert.Equal(t, secrets.DefiniteRulesVersion(), update.SecretsRulesVersion)
-	assert.Equal(t, 1, update.SecretLeakCount, "SecretLeakCount = %d, want 1 (one definite)", update.SecretLeakCount)
-}
-
 // TestInlineScanThenBackfillStoresCandidates verifies the full split-version
 // lifecycle: an inline sync (RecomputeSignals) stores only definite findings at
 // the definite version; because that version differs from the full ruleset
@@ -124,6 +17,7 @@ func TestComputeSignalsAndSecretsDefiniteOnly(t *testing.T) {
 // adds candidate findings, and stamps the full version (so a second backfill is
 // a no-op).
 func TestInlineScanThenBackfillStoresCandidates(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	ctx := t.Context()
 	const id = "s1"
@@ -163,6 +57,7 @@ func TestInlineScanThenBackfillStoresCandidates(t *testing.T) {
 // and candidate findings separately while preserving the existing
 // WithSecrets semantic (sessions with ≥1 definite finding).
 func TestScanSecretsBreakdown(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	ctx := t.Context()
 	const id = "s1"
@@ -203,38 +98,6 @@ func TestScanSecretsBreakdown(t *testing.T) {
 	}
 }
 
-// TestScanSecretsFromMessagesStampsRulesVersion pins that every finding the
-// inline scanner builds carries the current definite rules version. The
-// incremental persist path (applySignalDeltaTx) inserts f.RulesVersion
-// verbatim — unlike replaceSecretFindingsTx, which overrides it — so a
-// missing stamp here would persist empty-version findings invisible to
-// current-version listings.
-func TestScanSecretsFromMessagesStampsRulesVersion(t *testing.T) {
-	sess := db.Session{ID: "s1"}
-	msgs := []db.Message{
-		{
-			SessionID: "s1", Ordinal: 0, Role: "user",
-			Content: "AKIA7QHWN2DKR4FYPLJM",
-		},
-		{
-			SessionID: "s1", Ordinal: 1, Role: "assistant",
-			ToolCalls: []db.ToolCall{{
-				ToolName: "Bash", ToolUseID: "tu1",
-				InputJSON:     `{"command":"x"}`,
-				ResultContent: "AKIA7QHWN2DKR4FYPLJM",
-			}},
-		},
-	}
-	findings, _ := scanSecretsFromMessages(
-		sess, msgs, secrets.ScanDefinite,
-	)
-	require.NotEmpty(t, findings, "expected definite findings")
-	for _, f := range findings {
-		assert.Equal(t, secrets.DefiniteRulesVersion(), f.RulesVersion,
-			"finding %s/%s has no rules version", f.LocationKind, f.RuleName)
-	}
-}
-
 func countConfidence(findings []db.SecretFinding, confidence string) int {
 	n := 0
 	for _, f := range findings {
@@ -246,6 +109,7 @@ func countConfidence(findings []db.SecretFinding, confidence string) int {
 }
 
 func TestEngineScanSecretsBackfillResumable(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	ctx := t.Context()
 	// Seed two sessions with secret-bearing content directly, bypassing the
@@ -285,6 +149,7 @@ func TestEngineScanSecretsBackfillResumable(t *testing.T) {
 // scan run with a canceled context must return that error rather than report a
 // partial scan as success, and must persist nothing.
 func TestScanSecretsCanceledContextReturnsError(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	require.NoError(t, fx.db.UpsertSession(t.Context(), db.Session{
 		ID: "s1", Project: "proj", Machine: "m", Agent: "claude",

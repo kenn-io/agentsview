@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/kata"
@@ -74,8 +74,8 @@ var _ Kata = (*kata.Conn)(nil)
 
 // Store reads patterns and their digests and records issue links.
 type Store interface {
-	db.FrictionReader
-	db.FrictionIssueLinkWriter
+	frictiondb.FrictionReader
+	frictiondb.FrictionIssueLinkWriter
 }
 
 // Filer files Friction Log patterns to Kata and keeps their links. Callers
@@ -98,7 +98,7 @@ type Filer struct {
 
 // Result is the outcome of filing one pattern.
 type Result struct {
-	Link db.FrictionIssueLink `json:"link"`
+	Link frictiondb.FrictionIssueLink `json:"link"`
 	// Created is true when this call created the Kata issue; false when the
 	// pattern was already linked or Kata already held its issue.
 	Created bool `json:"created"`
@@ -118,7 +118,7 @@ func (f *Filer) Preview(ctx context.Context, fingerprint string) (kata.CreateIss
 	if err != nil {
 		return kata.CreateIssue{}, err
 	}
-	sig, date, err := f.lastSignal(ctx, p)
+	sig, date, err := f.lastSignal(ctx, p, nil)
 	if err != nil {
 		return kata.CreateIssue{}, err
 	}
@@ -130,7 +130,7 @@ func (f *Filer) Preview(ctx context.Context, fingerprint string) (kata.CreateIss
 // link, and so does one a person links while File waits on Kata: File only
 // adds a link, never replaces one.
 func (f *Filer) File(ctx context.Context, fingerprint string) (Result, error) {
-	return f.file(ctx, fingerprint, false)
+	return f.file(ctx, fingerprint, false, nil)
 }
 
 // errPaused reports that a person paused the pattern while automatic filing
@@ -139,7 +139,7 @@ var errPaused = errors.New("a person paused automatic filing for this pattern")
 
 // file is File; automatic filing sets auto, so its link never undoes a
 // pause a person set meanwhile.
-func (f *Filer) file(ctx context.Context, fingerprint string, auto bool) (Result, error) {
+func (f *Filer) file(ctx context.Context, fingerprint string, auto bool, days dailySignals) (Result, error) {
 	p, err := f.pattern(ctx, fingerprint)
 	if err != nil {
 		return Result{}, err
@@ -147,11 +147,11 @@ func (f *Filer) file(ctx context.Context, fingerprint string, auto bool) (Result
 	if p.Issue != nil {
 		return Result{Link: *p.Issue}, nil
 	}
-	if auto && p.Filing != nil && p.Filing.State == db.FrictionFilingPaused {
+	if auto && p.Filing != nil && p.Filing.State == frictiondb.FrictionFilingPaused {
 		// A person paused it after the pass chose it; Kata is not contacted.
 		return Result{}, errPaused
 	}
-	sig, date, err := f.lastSignal(ctx, p)
+	sig, date, err := f.lastSignal(ctx, p, days)
 	if err != nil {
 		return Result{}, err
 	}
@@ -165,7 +165,7 @@ func (f *Filer) file(ctx context.Context, fingerprint string, auto bool) (Result
 	switch len(matches) {
 	case 0:
 	case 1:
-		link, err := f.add(ctx, fingerprint, matches[0], db.FrictionIssueSourceFound, auto)
+		link, err := f.add(ctx, fingerprint, matches[0], frictiondb.FrictionIssueSourceFound, auto)
 		return Result{Link: link}, err
 	default:
 		return Result{}, &AmbiguousError{Candidates: matches}
@@ -177,9 +177,9 @@ func (f *Filer) file(ctx context.Context, fingerprint string, auto bool) (Result
 	if err != nil {
 		return f.onCreateError(ctx, fingerprint, err, auto)
 	}
-	source := db.FrictionIssueSourceCreated
+	source := frictiondb.FrictionIssueSourceCreated
 	if created.Reused {
-		source = db.FrictionIssueSourceFound
+		source = frictiondb.FrictionIssueSourceFound
 	}
 	link, err := f.add(ctx, fingerprint, created.Issue, source, auto)
 	return Result{Link: link, Created: !created.Reused && link.IssueUID == created.Issue.UID}, err
@@ -204,7 +204,7 @@ func (f *Filer) onCreateError(ctx context.Context, fingerprint string, err error
 		if gerr != nil {
 			return Result{}, gerr
 		}
-		link, serr := f.add(ctx, fingerprint, is, db.FrictionIssueSourceFound, auto)
+		link, serr := f.add(ctx, fingerprint, is, frictiondb.FrictionIssueSourceFound, auto)
 		return Result{Link: link}, serr
 	case "duplicate_candidates":
 		var data struct {
@@ -226,20 +226,20 @@ func (f *Filer) onCreateError(ctx context.Context, fingerprint string, err error
 // Link records a person's choice of Kata issue for the pattern, replacing
 // any existing link. ref is a qualified ID such as agentsview#f001, a short
 // ID such as f001, or an issue UID.
-func (f *Filer) Link(ctx context.Context, fingerprint, ref string) (db.FrictionIssueLink, error) {
+func (f *Filer) Link(ctx context.Context, fingerprint, ref string) (frictiondb.FrictionIssueLink, error) {
 	if _, err := f.pattern(ctx, fingerprint); err != nil {
-		return db.FrictionIssueLink{}, err
+		return frictiondb.FrictionIssueLink{}, err
 	}
 	if err := f.ready(ctx); err != nil {
-		return db.FrictionIssueLink{}, err
+		return frictiondb.FrictionIssueLink{}, err
 	}
 	is, err := f.Kata.GetIssue(ctx, strings.TrimSpace(ref))
 	if err != nil {
-		return db.FrictionIssueLink{}, err
+		return frictiondb.FrictionIssueLink{}, err
 	}
-	link, err := f.newLink(ctx, fingerprint, is, db.FrictionIssueSourceManual)
+	link, err := f.newLink(ctx, fingerprint, is, frictiondb.FrictionIssueSourceManual)
 	if err != nil {
-		return db.FrictionIssueLink{}, err
+		return frictiondb.FrictionIssueLink{}, err
 	}
 	return link, f.write(func() error { return f.Store.SaveFrictionIssueLink(ctx, link) })
 }
@@ -269,12 +269,12 @@ func (f *Filer) ready(ctx context.Context) error {
 	return nil
 }
 
-func (f *Filer) newLink(ctx context.Context, fingerprint string, is kata.Issue, source string) (db.FrictionIssueLink, error) {
+func (f *Filer) newLink(ctx context.Context, fingerprint string, is kata.Issue, source string) (frictiondb.FrictionIssueLink, error) {
 	project, err := f.Kata.ProjectUID(ctx)
 	if err != nil {
-		return db.FrictionIssueLink{}, err
+		return frictiondb.FrictionIssueLink{}, err
 	}
-	return db.FrictionIssueLink{
+	return frictiondb.FrictionIssueLink{
 		Fingerprint: fingerprint, KataInstanceUID: f.Kata.InstanceUID(),
 		KataProjectUID: project, IssueUID: is.UID, QualifiedID: is.QualifiedID,
 		WebURL: is.WebURL, Source: source, LinkedAt: f.now().UTC(),
@@ -284,12 +284,12 @@ func (f *Filer) newLink(ctx context.Context, fingerprint string, is kata.Issue, 
 // add links the pattern to is unless it got a link meanwhile, and returns
 // the pattern's link. An automatic add also leaves a paused pattern alone
 // and returns errPaused.
-func (f *Filer) add(ctx context.Context, fingerprint string, is kata.Issue, source string, auto bool) (db.FrictionIssueLink, error) {
+func (f *Filer) add(ctx context.Context, fingerprint string, is kata.Issue, source string, auto bool) (frictiondb.FrictionIssueLink, error) {
 	link, err := f.newLink(ctx, fingerprint, is, source)
 	if err != nil {
-		return db.FrictionIssueLink{}, err
+		return frictiondb.FrictionIssueLink{}, err
 	}
-	var stored db.FrictionIssueLink
+	var stored frictiondb.FrictionIssueLink
 	err = f.write(func() (err error) {
 		if !auto {
 			stored, err = f.Store.AddFrictionIssueLink(ctx, link)
@@ -312,49 +312,71 @@ func (f *Filer) write(work func() error) error {
 	return f.Exclusive(work)
 }
 
-func (f *Filer) pattern(ctx context.Context, fingerprint string) (db.FrictionPattern, error) {
-	rows, _, err := f.Store.ListFrictionPatterns(ctx, db.FrictionPatternFilter{
+func (f *Filer) pattern(ctx context.Context, fingerprint string) (frictiondb.FrictionPattern, error) {
+	rows, _, err := f.Store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{
 		Fingerprints: []string{fingerprint}, Limit: 1,
 	})
 	if err != nil {
-		return db.FrictionPattern{}, err
+		return frictiondb.FrictionPattern{}, err
 	}
 	if len(rows) == 0 {
-		return db.FrictionPattern{}, ErrPatternNotFound
+		return frictiondb.FrictionPattern{}, ErrPatternNotFound
 	}
 	return rows[0], nil
 }
 
 // lastSignal loads the signal a fileable pattern was last seen as, from the
 // digest of its last-seen date, and that date.
-func (f *Filer) lastSignal(ctx context.Context, p db.FrictionPattern) (friction.Signal, string, error) {
+func (f *Filer) lastSignal(ctx context.Context, p frictiondb.FrictionPattern, days dailySignals) (friction.Signal, string, error) {
 	if !friction.Fileable(friction.Kind(p.Kind)) {
 		return friction.Signal{}, "", fmt.Errorf("%w: %s", ErrNotFileable, p.Kind)
 	}
-	d, err := f.Store.GetFrictionDigest(ctx, p.LastSeenDate)
+	signals, err := days.load(ctx, f.Store, p.LastSeenDate)
 	if err != nil {
 		return friction.Signal{}, "", err
 	}
+	sig, ok := lastOccurrence(signals, p)
+	if !ok {
+		return friction.Signal{}, "", fmt.Errorf("%w: not in the %s digest", ErrPatternNotFound, p.LastSeenDate)
+	}
+	return sig, p.LastSeenDate, nil
+}
+
+// dailySignals reuses decoded signals until a pass sees a new build of the day.
+type dailySignals map[string]dailyBuild
+
+type dailyBuild struct {
+	runID   string
+	signals []friction.Signal
+}
+
+func (days dailySignals) load(ctx context.Context, store Store, date string) ([]friction.Signal, error) {
+	d, err := store.GetFrictionDigest(ctx, date)
+	if err != nil {
+		return nil, err
+	}
 	if d == nil {
-		return friction.Signal{}, "", fmt.Errorf("%w: no digest for %s", ErrPatternNotFound, p.LastSeenDate)
+		return nil, fmt.Errorf("%w: no digest for %s", ErrPatternNotFound, date)
+	}
+	if build, ok := days[date]; ok && build.runID == d.RunID {
+		return build.signals, nil
 	}
 	snap, err := review.DecodeSnapshot(d.SnapshotJSON)
 	if err != nil {
-		return friction.Signal{}, "", err
+		return nil, err
 	}
-	sig, ok := lastOccurrence(snap.Signals, p)
-	if !ok {
-		return friction.Signal{}, "", fmt.Errorf("%w: not in the %s digest", ErrPatternNotFound, d.Date)
+	if days != nil {
+		days[date] = dailyBuild{runID: d.RunID, signals: snap.Signals}
 	}
-	return sig, d.Date, nil
+	return snap.Signals, nil
 }
 
 // lastOccurrence picks the signal p was last seen as. Error and workaround
 // fingerprints span sessions, so a digest can hold several signals for one
-// pattern. Recurrence records the subject and ordinal of the last one in
-// digest order; when nothing matches both, prefer the subject, then the
+// pattern. Recurrence records the subject and ordinal of the latest signal
+// by time; when nothing matches both, prefer the subject, then the
 // last signal with the fingerprint.
-func lastOccurrence(sigs []friction.Signal, p db.FrictionPattern) (friction.Signal, bool) {
+func lastOccurrence(sigs []friction.Signal, p frictiondb.FrictionPattern) (friction.Signal, bool) {
 	var best friction.Signal
 	bestScore := -1
 	for _, sig := range sigs {

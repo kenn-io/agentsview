@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"testing"
 
@@ -16,13 +14,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
-	"go.kenn.io/agentsview/internal/duckdb"
 	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
-	"go.kenn.io/agentsview/internal/storage"
 )
 
 type sessionToolSequencesResponse struct {
@@ -64,6 +62,7 @@ type sessionToolSequenceCall struct {
 }
 
 func TestHandleToolSequences_Example(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const sessionID = "tool-sequences-example"
 	dbtest.SeedToolSequencesExample(t, te.db, sessionID)
@@ -110,7 +109,27 @@ func TestHandleToolSequences_Example(t *testing.T) {
 	assert.InDelta(t, float64(0), call["result_omitted_bytes"], 0)
 }
 
+func TestHandleToolSequences_IgnoresPatchPresentation(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	const id = "patch-presentation"
+	seedSequenceSession(t, te.db, id, new("clean"), nil)
+	msgs := []db.Message{
+		{SessionID: id, Ordinal: 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Grep", Category: "Grep", ToolUseID: "search", ResultContent: "No matches found", ResultContentLength: 16}}},
+		{SessionID: id, Ordinal: 2, Role: "assistant", SourceSubtype: parser.SourceSubtypeCodexPatchEvent, HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", ToolUseID: "patch", InputJSON: "presentation"}}},
+		{SessionID: id, Ordinal: 3, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Read", Category: "Read", ToolUseID: "read", ResultContent: "contents", ResultContentLength: 8}}},
+	}
+	require.NoError(t, te.db.ReplaceSessionMessages(t.Context(), id, msgs))
+	got := fetchSessionToolSequences(t, te, id)
+	assert.Equal(t, 2, got.TotalToolCalls)
+	require.Len(t, got.Sequences, 1)
+	require.Len(t, got.Sequences[0].Calls, 2)
+	assert.Equal(t, "search", got.Sequences[0].Calls[0].ToolUseID)
+	assert.Equal(t, "read", got.Sequences[0].Calls[1].ToolUseID)
+}
+
 func TestHandleToolSequences_RepeatedCallStartsRecovery(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const sessionID = "repeated-sequence-start"
 	seedSequenceSession(t, te.db, sessionID, new("clean"), []db.ToolCall{
@@ -132,6 +151,7 @@ func TestHandleToolSequences_RepeatedCallStartsRecovery(t *testing.T) {
 }
 
 func TestHandleToolSequences_NoSequences(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	dbtest.SeedSession(t, te.db, "tool-sequences-none", "test")
 	got := fetchSessionToolSequences(t, te, "tool-sequences-none")
@@ -254,6 +274,7 @@ func TestHandleToolSequences_GeneratedClientValidation(t *testing.T) {
 }
 
 func TestHandleToolSequences_ScopeAndPresence(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	dbtest.SeedToolSequencesExample(t, te.db, "sequence-root")
 	const childID = "sequence-child"
@@ -367,6 +388,7 @@ func TestHandleToolSequences_RetainedEvidence(t *testing.T) {
 }
 
 func TestHandleToolSequences_ReadOnly(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	dbtest.SeedToolSequencesExample(t, te.db, "tool-sequences-read-only")
 	before, err := te.db.GetSession(t.Context(), "tool-sequences-read-only")
@@ -380,75 +402,6 @@ func TestHandleToolSequences_ReadOnly(t *testing.T) {
 	assert.Equal(t, before.HealthScore, after.HealthScore)
 	assert.Equal(t, before.HealthGrade, after.HealthGrade)
 	assert.Equal(t, before.TranscriptRevision, after.TranscriptRevision)
-}
-
-func TestHandleToolSequences_DuckDBParity(t *testing.T) {
-	if runtime.GOOS == "windows" && runtime.GOARCH == "arm64" {
-		t.Skip("duckdb-go-bindings does not ship a windows/arm64 library")
-	}
-	te := setup(t)
-	sessionIDs := dbtest.SeedToolSequencesParity(t, te.db)
-	source := make(map[string]sessionToolSequencesResponse, len(sessionIDs))
-	for _, sessionID := range sessionIDs {
-		source[sessionID] = fetchSessionToolSequences(t, te, sessionID)
-	}
-	evidence := source["tool-sequences-parity-evidence"]
-	require.Len(t, evidence.Sequences, 2)
-	assert.Equal(t, "empty", evidence.Sequences[0].Calls[0].Outcome)
-	assert.Equal(t, "single-event summary", evidence.Sequences[0].Calls[1].ResultPreview)
-	assert.True(t, evidence.Sequences[1].Calls[1].ResultContentUnknown)
-	assert.Equal(t, 4096, *evidence.Sequences[1].Calls[2].ResultBytes)
-	incomplete := source["tool-sequences-parity-incomplete"]
-	require.Len(t, incomplete.Sequences, 1)
-	assert.Equal(t, "open", incomplete.Sequences[0].Ending)
-	assert.Empty(t, incomplete.Sequences[0].Calls[0].ToolUseID)
-	streamed := source["tool-sequences-parity-streamed"]
-	assert.Equal(t, 154, streamed.TotalToolCalls)
-	assert.Equal(t, 144, streamed.OmittedCalls)
-	require.Len(t, streamed.Sequences, 1)
-	require.Len(t, streamed.Sequences[0].Calls, 10)
-	assert.Equal(t, 260, streamed.Sequences[0].Calls[9].Ordinal)
-
-	for _, id := range sessionIDs {
-		session, err := te.db.GetSessionFull(t.Context(), id)
-		require.NoError(t, err)
-		messages, err := te.db.GetAllMessages(t.Context(), id)
-		require.NoError(t, err)
-		update, _ := ingest.ComputeSignalsAndSecrets(*session, messages)
-		require.NoError(t, te.db.UpdateSessionSignals(t.Context(), id, update))
-	}
-	path := filepath.Join(t.TempDir(), "mirror.duckdb")
-	dbtest.SeedMirrorPricing(t, te.db)
-	_, err := duckdb.Push(t.Context(), path, te.db, "test-installation", storage.MirrorPushOptions{}, true, nil)
-	require.NoError(t, err)
-	store, err := duckdb.NewStore(t.Context(), path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	filter := db.AnalyticsFilter{From: "2026-04-26", To: "2026-04-26"}
-	wantRates, err := te.db.GetAnalyticsTools(t.Context(), filter)
-	require.NoError(t, err)
-	gotRates, err := store.GetAnalyticsTools(t.Context(), filter)
-	require.NoError(t, err)
-	assert.Equal(t, wantRates, gotRates)
-	evidenceFilter := filter
-	evidenceFilter.ToolName, evidenceFilter.ToolCategory = "Grep", "Grep"
-	for _, signal := range []string{"tool_empty_rate", "tool_repeat_rate", "tool_recovery_rate"} {
-		wantEvidence, err := te.db.GetAnalyticsSignalSessions(t.Context(), evidenceFilter, signal, 10)
-		require.NoError(t, err)
-		require.NotNil(t, wantEvidence.Total)
-		if signal == "tool_empty_rate" {
-			require.Positive(t, *wantEvidence.Total)
-		}
-		gotEvidence, err := store.GetAnalyticsSignalSessions(t.Context(), evidenceFilter, signal, 10)
-		require.NoError(t, err)
-		assert.Equal(t, wantEvidence, gotEvidence, signal)
-	}
-	cfg := config.Config{Host: "127.0.0.1", InstallationID: "server-installation"}
-	te.handler = wrapTestHandler(cfg, server.New(cfg, store, nil).Handler())
-	for sessionID, sqlite := range source {
-		mirror := fetchSessionToolSequences(t, te, sessionID)
-		assert.Equal(t, sqlite, mirror, sessionID)
-	}
 }
 
 func TestHandleToolSequences_ReadErrors(t *testing.T) {
@@ -490,7 +443,7 @@ func fetchSessionToolSequences(
 
 func seedSequenceSession(
 	t *testing.T,
-	d *db.DB,
+	d *archivedb.DB,
 	sessionID string,
 	termination *string,
 	calls []db.ToolCall,
@@ -538,7 +491,7 @@ func containsCostKey(value any) bool {
 }
 
 type toolSequenceFailureStore struct {
-	db.Store
+	archivedb.Store
 	fail      string
 	called    map[string]int
 	cancelled bool
@@ -575,7 +528,7 @@ func (s *toolSequenceFailureStore) count(key string) {
 
 // toolSequenceChangingStore runs change after the transcript read, the way a sync lands mid-read.
 type toolSequenceChangingStore struct {
-	db.Store
+	archivedb.Store
 	change   func(read int)
 	metadata func(*db.Session)
 	reads    int
@@ -688,7 +641,7 @@ func TestHandleToolSequences_ReadBinding(t *testing.T) {
 
 // toolSequenceBinderStore resolves its session to a source that moves on the listed lookups.
 type toolSequenceBinderStore struct {
-	db.Store
+	archivedb.Store
 	moves   map[int]bool
 	fail    bool
 	lookups int

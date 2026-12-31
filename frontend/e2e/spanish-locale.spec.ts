@@ -38,13 +38,13 @@ test.describe("Spanish from Settings", () => {
   }) => {
     await page.goto("/settings");
     await expect(page.getByRole("heading", { name: "Settings" }).first()).toBeVisible();
-    await page.locator('nav[aria-label="Settings"] button', { hasText: "Language" }).click();
+    await page.locator('nav[aria-label="Settings"] button', { hasText: "General" }).click();
 
     await page.locator('button[title="Interface language"]').click();
     await page.getByRole("option", { name: "Español" }).click();
 
     await expect(page.getByRole("heading", { name: "Configuración" }).first()).toBeVisible();
-    await page.locator('nav[aria-label="Configuración"] button', { hasText: "Idioma" }).click();
+    await page.locator('nav[aria-label="Configuración"] button', { hasText: "General" }).click();
     await expect(page.locator('button[title="Idioma de la interfaz"]')).toBeVisible();
     expect(await page.evaluate((key) => localStorage.getItem(key), LOCALE_STORAGE_KEY)).toBe("es");
 

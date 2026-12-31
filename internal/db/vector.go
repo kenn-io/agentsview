@@ -44,8 +44,15 @@ func NewSemanticUnavailableError(reason string) error {
 // errors.Is(err, ErrSemanticUnavailable) stays false for it and callers
 // don't mistake a transient endpoint outage for "semantic search is
 // disabled".
-var ErrSemanticTransient = errors.New(
-	"semantic search embeddings endpoint is unavailable; the request can be retried")
+var ErrSemanticTransient = errors.New(SemanticTransientReason)
+
+// SemanticTransientReason starts the message of every ErrSemanticTransient.
+const SemanticTransientReason = "semantic search embeddings endpoint is unavailable; the request can be retried"
+
+// ErrDataPreparing is returned by replica read paths whose derived tables or
+// usage counters are still being backfilled in the background after startup.
+// HTTP handlers map it to a retryable 503 with Retry-After.
+var ErrDataPreparing = errors.New("data is still being prepared; retry shortly")
 
 // VectorHit is one unit-level semantic search hit, ranked best first.
 // Ordinal is the anchor ordinal: for a run document, the member message
@@ -97,6 +104,11 @@ type VectorSearcher interface {
 	// result is parallel to refs; a ref with no containing unit yields a
 	// zero UnitRef (DocKey == "").
 	ResolveMessageUnits(ctx context.Context, refs []MessageRef) ([]UnitRef, error)
+}
+
+// ProjectConceptSearcher prepares a project-scoped concept search.
+type ProjectConceptSearcher interface {
+	PrepareProjectConceptSearch(context.Context, string) (VectorSearchPage, int, error)
 }
 
 // VectorSearchPage returns exhaustion measured before chunk rollup and hydration.
@@ -159,6 +171,24 @@ func (db *DB) SetVectorSearcher(v VectorSearcher) {
 	db.vectorMu.Lock()
 	defer db.vectorMu.Unlock()
 	db.vectorSearcher = v
+	if v != nil {
+		db.vectorUnavailableErr = nil
+	}
+}
+
+// SetVectorUnavailableError sets (or clears with nil) the error returned by
+// semantic and hybrid search when no VectorSearcher is wired yet, such as
+// while deferred startup initialization is running or after setup failed.
+func (db *DB) SetVectorUnavailableError(err error) {
+	db.vectorMu.Lock()
+	defer db.vectorMu.Unlock()
+	db.vectorUnavailableErr = err
+}
+
+func (db *DB) VectorUnavailableError() error {
+	db.vectorMu.RLock()
+	defer db.vectorMu.RUnlock()
+	return db.vectorUnavailableErr
 }
 
 // SetRecallVectorSearcher wires (or clears with nil) semantic recall search.
@@ -170,13 +200,13 @@ func (db *DB) SetRecallVectorSearcher(v RecallVectorSearcher) {
 
 // HasSemantic reports whether a VectorSearcher has been wired in.
 func (db *DB) HasSemantic() bool {
-	return db.getVectorSearcher() != nil
+	return db.GetVectorSearcher() != nil
 }
 
 // SemanticReadiness reports the wired searcher's metadata-only readiness.
 // Searchers predating this capability remain usable but have unknown detail.
 func (db *DB) SemanticReadiness(ctx context.Context) (SemanticReadiness, error) {
-	searcher := db.getVectorSearcher()
+	searcher := db.GetVectorSearcher()
 	if searcher == nil {
 		return SemanticReadiness{State: "unavailable", Reason: "not_configured"}, nil
 	}
@@ -187,14 +217,14 @@ func (db *DB) SemanticReadiness(ctx context.Context) (SemanticReadiness, error) 
 	return provider.SemanticReadiness(ctx)
 }
 
-// getVectorSearcher returns the currently wired VectorSearcher, or nil.
-func (db *DB) getVectorSearcher() VectorSearcher {
+// GetVectorSearcher returns the currently wired VectorSearcher, or nil.
+func (db *DB) GetVectorSearcher() VectorSearcher {
 	db.vectorMu.RLock()
 	defer db.vectorMu.RUnlock()
 	return db.vectorSearcher
 }
 
-func (db *DB) getRecallVectorSearcher() RecallVectorSearcher {
+func (db *DB) GetRecallVectorSearcher() RecallVectorSearcher {
 	db.vectorMu.RLock()
 	defer db.vectorMu.RUnlock()
 	return db.recallSearcher

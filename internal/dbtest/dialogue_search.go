@@ -6,13 +6,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 // SeedDialogueSearch writes projected, legacy, empty, and content-copy
 // dialogue with a structured tool result. Backends store the content copy as
 // NULL dialogue (see db.StoredDialogue). Use AssertDialogueSearchParity after pushing it.
-func SeedDialogueSearch(t *testing.T, d *db.DB) {
+func SeedDialogueSearch(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	const id = "dialogue-search"
 	SeedSession(t, d, id, "dialogue-search", func(s *db.Session) {
@@ -74,7 +75,7 @@ func SeedDialogueSearch(t *testing.T, d *db.DB) {
 // values and compares lexical pagination with SQLite.
 // Callers supply their supported modes. Substring and regex cover every source;
 // other modes search messages only.
-func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ...string) {
+func AssertDialogueSearchParity(t *testing.T, archive, mirror archivedb.Store, modes ...string) {
 	t.Helper()
 	type hit struct {
 		Session, Location string
@@ -136,6 +137,37 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 			require.NoError(t, err)
 			assert.Empty(t, got.Matches)
 
+			// Every store marks a match on an archived system row with the
+			// row's persisted is_system flag, and leaves ordinary rows unmarked.
+			for _, store := range []struct {
+				name string
+				archivedb.Store
+			}{{"archive", archive}, {"mirror", mirror}} {
+				for _, tc := range []struct {
+					pattern string
+					ordinal int
+					system  bool
+				}{
+					{"systemneedle", 4, true},
+					{"answerneedle", 1, false},
+				} {
+					for _, excludeSystem := range []bool{false, true} {
+						got, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
+							Pattern: tc.pattern, Mode: mode, Project: "dialogue-search",
+							Sources: []string{"messages"}, ExcludeSystem: excludeSystem,
+						})
+						require.NoError(t, err)
+						if tc.system && excludeSystem {
+							assert.Empty(t, got.Matches, "%s: %s excluded", store.name, tc.pattern)
+							continue
+						}
+						require.Len(t, got.Matches, 1, "%s: %s", store.name, tc.pattern)
+						assert.Equal(t, tc.ordinal, got.Matches[0].Ordinal, "%s: %s", store.name, tc.pattern)
+						assert.Equal(t, tc.system, got.Matches[0].System, "%s: %s is_system", store.name, tc.pattern)
+					}
+				}
+			}
+
 			if !lexical {
 				return
 			}
@@ -162,6 +194,7 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 						snippet string
 					}{
 						{word + `.*needle`, 1, word + "needle"},
+						{`\b` + word + `needle`, 1, word + "needle"},
 						{`(?i)` + upper + `NEEDLE`, 1, word + "needle"},
 						{mixed + `needle`, -1, ""},
 						{`prefix_%\\path\s+tail`, 5, `prefix_%\path tail`},
@@ -177,12 +210,12 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 						assert.Equal(t, want, project(got.Matches), "%s: %s", source, tc.pattern)
 					}
 				}
-				// Tool sources apply the same literal-prefix filter, including
+				// Tool sources apply the same required-text filter, including
 				// both scoped branches of tool results.
 				for _, tc := range []struct{ source, pattern, location, snippet string }{
-					{"tool_input", `prefix_%\\\\path\s+input`, "tool_input", `{"command":"prefix_%\\path input"}`},
-					{"tool_result", `prefix_%\\path\s+result`, "tool_result", `prefix_%\path result`},
-					{"tool_result", `prefix_%\\path\s+event`, "tool_result", `prefix_%\path event`},
+					{"tool_input", `\bprefix_%\\\\path input`, "tool_input", `{"command":"prefix_%\\path input"}`},
+					{"tool_result", `\bprefix_%\\path result`, "tool_result", `prefix_%\path result`},
+					{"tool_result", `\bprefix_%\\path event`, "tool_result", `prefix_%\path event`},
 				} {
 					got, err := mirror.SearchContent(t.Context(), db.ContentSearchFilter{
 						Pattern: tc.pattern, Mode: mode, Sources: []string{tc.source}, Project: "dialogue-search",
@@ -209,4 +242,24 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 			}
 		})
 	}
+}
+
+// AssertPromptImageSearch checks both search entry points against stored typed text.
+func AssertPromptImageSearch(t *testing.T, store archivedb.Store, sessionID string) {
+	t.Helper()
+	for _, query := range []string{"uniqueimagehash", "asset"} {
+		page, err := store.Search(t.Context(), db.SearchFilter{Query: query})
+		require.NoError(t, err)
+		assert.Empty(t, page.Results)
+		ordinals, err := store.SearchSession(t.Context(), sessionID, query)
+		require.NoError(t, err)
+		assert.Empty(t, ordinals)
+	}
+	page, err := store.Search(t.Context(), db.SearchFilter{Query: "typedpromptword"})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.NotContains(t, page.Results[0].Snippet, "asset://")
+	ordinals, err := store.SearchSession(t.Context(), sessionID, "typedpromptword")
+	require.NoError(t, err)
+	assert.Equal(t, []int{0}, ordinals)
 }

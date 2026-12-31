@@ -16,9 +16,11 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestScheduledReconcileTargetsSelectsOnlyOptedInProviders(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	aiderDir := filepath.Join(home, "aider")
 	coworkDir := filepath.Join(home, "cowork")
@@ -109,6 +111,7 @@ func TestScheduledReconcileDefersUnavailableOptedInRoots(t *testing.T) {
 }
 
 func TestScheduledReconcileDefersNestedUnavailableRoots(t *testing.T) {
+	t.Parallel()
 	parent := filepath.Join(t.TempDir(), "aider")
 	require.NoError(t, os.MkdirAll(parent, 0o755))
 	child := filepath.Join(parent, "unavailable")
@@ -161,6 +164,7 @@ func (f *fakeScheduledEngine) ReconcileProviderRoots(
 }
 
 func TestRemoteSourceSyncRootsSelectsSchemeRoots(t *testing.T) {
+	t.Parallel()
 	local := t.TempDir()
 	cfg := config.Config{
 		AgentDirs: map[parser.AgentType][]string{
@@ -181,6 +185,7 @@ func TestRemoteSourceSyncRootsSelectsSchemeRoots(t *testing.T) {
 }
 
 func TestRemoteSourceSyncRootsEmptyForLocalOnlyConfig(t *testing.T) {
+	t.Parallel()
 	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{
 		parser.AgentClaude: {t.TempDir()},
 	}}
@@ -202,6 +207,7 @@ func (f *fakeRemoteSourceSyncEngine) SyncRootsSince(
 }
 
 func TestRunRemoteSourceSyncPassSyncsConfiguredRemoteRoots(t *testing.T) {
+	t.Parallel()
 	engine := &fakeRemoteSourceSyncEngine{}
 	runRemoteSourceSyncPass(t.Context(), engine, nil)
 	assert.Empty(t, engine.calls, "no remote roots -> no scoped sync")
@@ -215,6 +221,7 @@ func TestRunRemoteSourceSyncPassSyncsConfiguredRemoteRoots(t *testing.T) {
 }
 
 func TestRunScheduledSyncPassCallsPerAgent(t *testing.T) {
+	t.Parallel()
 	engine := &fakeScheduledEngine{}
 	runScheduledSyncPass(t.Context(), engine, nil)
 	assert.Empty(t, engine.calls, "no targets -> no reconciliation")
@@ -238,7 +245,7 @@ func TestRunScheduledSyncPassLogsLifecycle(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			logs := captureLogOutput(t)
+			logs := testutil.CaptureLog(t)
 			engine := &fakeScheduledEngine{err: tc.err}
 			runScheduledSyncPass(t.Context(), engine,
 				[]scheduledReconcileTarget{{

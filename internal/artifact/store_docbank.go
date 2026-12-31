@@ -29,12 +29,10 @@ type docbankStore struct {
 }
 
 type docbankTraversal struct {
-	walker        docbankWalker
-	page          []docbank.WalkEntry
-	pageOffset    int
-	lastOrigin    string
-	pendingOrigin string
-	nextEntry     *Entry
+	walker     docbankWalker
+	page       []docbank.WalkEntry
+	pageOffset int
+	nextEntry  *Entry
 }
 
 func newDocbankContent(vault *docbank.Vault) *docbankStore {
@@ -126,13 +124,28 @@ func (s *docbankStore) Stat(ctx context.Context, ref Ref) (Entry, error) {
 func (s *docbankStore) Open(
 	ctx context.Context, ref Ref,
 ) (Entry, VerifiedReader, error) {
+	return openDocbankContent(ctx, s.vault, ref)
+}
+
+type contentOpener interface {
+	OpenContent(context.Context, string) (*docbank.Content, error)
+}
+
+// ContentReaderOpener adapts a borrowed read-only vault without transferring ownership.
+type ContentReaderOpener struct{ Reader *docbank.ContentReader }
+
+func (r ContentReaderOpener) Open(ctx context.Context, ref Ref) (Entry, VerifiedReader, error) {
+	return openDocbankContent(ctx, r.Reader, ref)
+}
+
+func openDocbankContent(ctx context.Context, source contentOpener, ref Ref) (Entry, VerifiedReader, error) {
 	if err := ctx.Err(); err != nil {
 		return Entry{}, nil, artifactStoreError("open", ref, err)
 	}
 	if err := validateStoreRef(ref); err != nil {
 		return Entry{}, nil, artifactStoreError("open", ref, err)
 	}
-	content, err := s.vault.OpenContent(ctx, docbankPath(ref))
+	content, err := source.OpenContent(ctx, docbankPath(ref))
 	if err != nil {
 		return Entry{}, nil, artifactStoreError("open", ref, mapDocbankError(err))
 	}
@@ -156,24 +169,10 @@ type docbankIterator struct {
 	closed bool
 }
 
-type docbankOriginIterator struct {
-	iterator docbankIterator
-}
-
 type docbankEntryIterator struct {
 	iterator docbankIterator
 	origin   string
 	kind     Kind
-}
-
-func (s *docbankStore) Origins(ctx context.Context) (OriginIterator, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, artifactStoreError("iterate origins", Ref{}, err)
-	}
-	return &docbankOriginIterator{iterator: docbankIterator{
-		vault: s.vault,
-		root:  docbankLiveRoot,
-	}}, nil
 }
 
 func (s *docbankStore) Entries(
@@ -194,33 +193,6 @@ func (s *docbankStore) Entries(
 		origin: origin,
 		kind:   kind,
 	}, nil
-}
-
-func (i *docbankOriginIterator) Next(
-	ctx context.Context, limit int,
-) ([]string, error) {
-	i.iterator.mu.Lock()
-	defer i.iterator.mu.Unlock()
-	if err := i.iterator.beforeNext(ctx, limit); err != nil {
-		return nil, artifactStoreError("iterate origins", Ref{}, err)
-	}
-	items, more, err := i.iterator.state.nextOrigins(ctx, limit)
-	if err != nil {
-		return nil, artifactStoreError(
-			"iterate origins", Ref{}, i.iterator.fail(err),
-		)
-	}
-	if more {
-		return items, nil
-	}
-	closeErr := i.iterator.finish()
-	return items, artifactStoreError("iterate origins", Ref{}, errors.Join(io.EOF, closeErr))
-}
-
-func (i *docbankOriginIterator) Close() error {
-	i.iterator.mu.Lock()
-	defer i.iterator.mu.Unlock()
-	return artifactStoreErrorIfError("close origin iterator", Ref{}, i.iterator.close())
 }
 
 func (i *docbankEntryIterator) Next(
@@ -351,42 +323,6 @@ func (s *docbankStore) Quarantine(ctx context.Context, ref Ref, _ string) error 
 	}
 	return artifactStoreError("quarantine", ref,
 		fmt.Errorf("%w: quarantine identifier collisions", ErrArtifactConflict))
-}
-
-func (s *docbankStore) Trash(ctx context.Context, ref Ref) error {
-	if err := ctx.Err(); err != nil {
-		return artifactStoreError("trash", ref, err)
-	}
-	if err := validateStoreRef(ref); err != nil {
-		return artifactStoreError("trash", ref, err)
-	}
-	_, err := s.vault.TrashPath(ctx, docbankPath(ref), docbank.RevisionOptions{})
-	if err != nil {
-		return artifactStoreError("trash", ref, mapDocbankError(err))
-	}
-	return nil
-}
-
-// RepairContent replaces corrupt physical bytes for an existing canonical
-// identity without changing any logical artifact reference.
-func (s *docbankStore) RepairContent(
-	ctx context.Context, identity Identity, trusted io.Reader,
-) error {
-	if err := validateStoreIdentity(identity); err != nil {
-		return artifactStoreError("repair content", Ref{}, err)
-	}
-	if trusted == nil {
-		return artifactStoreError("repair content", Ref{},
-			fmt.Errorf("%w: trusted repair body is required", ErrArtifactInvalid))
-	}
-	_, err := s.vault.RepairContent(ctx, docbank.ContentIdentity{
-		SHA256: identity.SHA256,
-		Size:   identity.Size,
-	}, trusted)
-	if err != nil {
-		return artifactStoreError("repair content", Ref{}, mapDocbankError(err))
-	}
-	return nil
 }
 
 // Close is safe to call more than once and may race other store operations:
@@ -537,45 +473,6 @@ func (s *docbankTraversal) nextWalk(ctx context.Context) (docbank.WalkEntry, boo
 		s.page = page
 		s.pageOffset = 0
 	}
-}
-
-func (s *docbankTraversal) nextOrigin(ctx context.Context) (string, bool, error) {
-	if s.pendingOrigin != "" {
-		origin := s.pendingOrigin
-		s.pendingOrigin = ""
-		return origin, true, nil
-	}
-	for {
-		item, ok, err := s.nextWalk(ctx)
-		if err != nil || !ok {
-			return "", ok, err
-		}
-		ref, valid := refFromDocbankPath(item.Path)
-		if !valid || item.Node.BlobHash == "" || ref.Origin == s.lastOrigin {
-			continue
-		}
-		s.lastOrigin = ref.Origin
-		return ref.Origin, true, nil
-	}
-}
-
-func (s *docbankTraversal) nextOrigins(
-	ctx context.Context, limit int,
-) ([]string, bool, error) {
-	items := make([]string, 0, limit)
-	for len(items) < limit {
-		origin, ok, err := s.nextOrigin(ctx)
-		if err != nil || !ok {
-			return items, false, err
-		}
-		items = append(items, origin)
-	}
-	next, ok, err := s.nextOrigin(ctx)
-	if err != nil || !ok {
-		return items, false, err
-	}
-	s.pendingOrigin = next
-	return items, true, nil
 }
 
 func (s *docbankTraversal) nextLogicalEntry(

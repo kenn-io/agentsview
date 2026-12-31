@@ -2,13 +2,13 @@
   import { formatCount } from "../../utils/format.js";
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import { formatDateTime, m } from "../../i18n/index.js";
-  import type { Report } from "../../api/types.js";
-  import type { ActivitySessionRow } from "../../api/generated/index";
+  import type { Report, SessionRow } from "../../api/types.js";
   import { router } from "../../stores/router.svelte.js";
   import { XIcon } from "../../icons.js";
-  import { Button, TableHeaderCell } from "@kenn-io/kit-ui";
+  import { Button, overlayScrollbars, TableHeaderCell } from "@kenn-io/kit-ui";
   import { formatMoney } from "../../money.js";
   import type { ActivitySessionSort } from "../../api/activity-report.js";
+  import { stripIdPrefix } from "../../utils/resume.js";
 
   let {
     report,
@@ -44,23 +44,19 @@
   // any interface zoom or text size.
   const LOAD_AHEAD_ROWS = 15;
 
+  let frameEl: HTMLDivElement | undefined = $state();
   let scrollEl: HTMLDivElement | undefined = $state();
+  let theadEl: HTMLTableSectionElement | undefined = $state();
 
-  // by_session is typed `any[] | null` by the codegen; cast to the
-  // generated element model for field-level type safety.
-  const rows = $derived(
-    report.by_session ?? [],
-  );
+  const rows = $derived(report.by_session ?? []);
 
   // A failed request stops automatic loading so a persistent error cannot
   // turn into a request loop; the retry button resumes it.
   function loadMoreIfNearEnd() {
     const cursor = report.sessions_next_cursor;
     if (!scrollEl || !cursor || loading || error) return;
-    const rowHeight =
-      scrollEl.querySelector<HTMLElement>(".session-row")?.offsetHeight ?? 0;
-    const remaining =
-      scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
+    const rowHeight = scrollEl.querySelector<HTMLElement>(".session-row")?.offsetHeight ?? 0;
+    const remaining = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
     if (remaining <= LOAD_AHEAD_ROWS * rowHeight) onLoadMore?.(cursor);
   }
 
@@ -79,9 +75,14 @@
   });
 
   function setSort(key: ActivitySessionSort) {
-    const direction = sortKey === key
-      ? sortDir === "asc" ? "desc" : "asc"
-      : key === "agent_minutes" || key === "cost" || key === "first_active" ? "desc" : "asc";
+    const direction =
+      sortKey === key
+        ? sortDir === "asc"
+          ? "desc"
+          : "asc"
+        : key === "agent_minutes" || key === "cost" || key === "first_active"
+          ? "desc"
+          : "asc";
     onSort?.(key, direction);
   }
 
@@ -90,10 +91,16 @@
     return formatCount(Math.round(v));
   }
 
-  function rowModel(row: ActivitySessionRow): string {
-    const models = (row.models ?? []) as string[];
+  function rowModel(row: SessionRow): string {
+    const models = row.models ?? [];
     if (models.length > 1) return m.activity_mixed();
     return row.primary_model || "—";
+  }
+
+  // An untitled session shows its ID without the agent prefix, since the
+  // Agent column already names the agent.
+  function rowTitle(row: SessionRow): string {
+    return row.title || stripIdPrefix(row.session_id, row.agent);
   }
 
   // RFC3339 -> "HH:MM" in the viewer's local zone, matching the
@@ -109,10 +116,7 @@
     });
   }
 
-  function fmtWindow(
-    first: string | null,
-    last: string | null,
-  ): string {
+  function fmtWindow(first: string | null, last: string | null): string {
     const a = fmtClock(first);
     const b = fmtClock(last);
     if (!a || !b) return "—";
@@ -137,7 +141,6 @@
     { key: "cost", label: m.activity_cost(), width: "8em" },
     { key: "first_active", label: m.activity_window(), width: "8.5em" },
   ]);
-
 </script>
 
 <div class="sessions-table">
@@ -158,7 +161,9 @@
         </button>
       {/if}
       {#if (report.sessions_total ?? rows.length) > 0}
-        <span class="count">{m.activity_total_count({ count: report.sessions_total ?? rows.length })}</span>
+        <span class="count">
+          {m.activity_total_count({ count: report.sessions_total ?? rows.length })}
+        </span>
       {/if}
     </div>
   </div>
@@ -166,19 +171,24 @@
   <!-- Same thin query bar as the Analytics and Quality pages: it marks a load
        without taking a row or moving the table. It stays hidden for the first
        half second, so a fast page just continues the scroll. -->
-  <div class="table-frame" aria-busy={loading}>
+  <div class="table-frame" bind:this={frameEl} aria-busy={loading}>
     {#if loading}
       <div class="query-progress" aria-hidden="true"></div>
     {/if}
     {#if rows.length > 0}
-      <div class="table-scroll" bind:this={scrollEl} onscroll={loadMoreIfNearEnd}>
+      <div
+        class="table-scroll"
+        bind:this={scrollEl}
+        onscroll={loadMoreIfNearEnd}
+        {@attach overlayScrollbars({ axis: "both", host: frameEl, insetTop: theadEl })}
+      >
         <table class="table">
           <colgroup>
             {#each sortColumns as col (col.key)}
               <col style:width={col.width} />
             {/each}
           </colgroup>
-          <thead>
+          <thead bind:this={theadEl}>
             <tr>
               {#each sortColumns as col}
                 <TableHeaderCell
@@ -202,24 +212,20 @@
                       href={router.buildSessionHref(row.session_id)}
                       title={row.title || row.session_id}
                       onclick={(e) => {
-                        if (
-                          e.metaKey ||
-                          e.ctrlKey ||
-                          e.shiftKey ||
-                          e.altKey ||
-                          e.button !== 0
-                        )
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
                           return;
                         e.preventDefault();
                         router.navigateToSession(row.session_id);
                       }}
                     >
-                      {row.title || row.session_id}
+                      {rowTitle(row)}
                     </a>
                     {#if row.is_subagent}
                       <span class="subagent-badge">{m.activity_subagent()}</span>
                     {:else if row.is_automated}
-                      <span class="auto-badge" title={m.activity_automated_session()}>{m.activity_auto()}</span>
+                      <span class="auto-badge" title={m.activity_automated_session()}>
+                        {m.activity_auto()}
+                      </span>
                     {/if}
                   </div>
                 </td>
@@ -242,9 +248,7 @@
       </div>
     {:else}
       <div class="empty">
-        {filterActive
-          ? m.activity_no_sessions_selected_range()
-          : m.shared_no_sessions_in_range()}
+        {filterActive ? m.activity_no_sessions_selected_range() : m.shared_no_sessions_in_range()}
       </div>
     {/if}
   </div>

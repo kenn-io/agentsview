@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -27,6 +29,11 @@ type sourceFreshnessRow struct {
 	newestFileSize  sql.NullInt64
 }
 
+const sourceFreshnessSessionsQuery = "SELECT agent, file_path, project, data_version," +
+	" file_mtime, file_size, deleted_at IS NULL" +
+	" FROM sessions" +
+	" WHERE file_path IS NOT NULL AND source_missing_at IS NULL AND agent IN "
+
 // LoadSourceFreshnessSnapshot reads only the requested providers, their stored
 // agents, and discovered lookup paths through one reader transaction.
 func (db *DB) LoadSourceFreshnessSnapshot(ctx context.Context, agents []parser.AgentType, paths []string) (*SourceFreshnessSnapshot, error) {
@@ -40,7 +47,9 @@ func (db *DB) LoadSourceFreshnessSnapshot(ctx context.Context, agents []parser.A
 	providerIn, providerArgs := InPlaceholders(providers)
 	storedIn, storedArgs := InPlaceholders(storedAgents)
 	// A JSON list keeps large discoveries within SQLite's parameter limit.
-	encodedPaths, err := json.Marshal(paths)
+	// It cannot hold a path that is not UTF-8, so that path uses the live queries.
+	listed := slices.DeleteFunc(slices.Clone(paths), func(path string) bool { return !utf8.ValidString(path) })
+	encodedPaths, err := json.Marshal(listed)
 	if err != nil {
 		return nil, fmt.Errorf("encoding source freshness paths: %w", err)
 	}
@@ -50,7 +59,7 @@ func (db *DB) LoadSourceFreshnessSnapshot(ctx context.Context, agents []parser.A
 		statHash: map[SessionSourcePath]uint64{},
 		rows:     map[SessionSourcePath]*sourceFreshnessRow{},
 	}
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("beginning source freshness snapshot: %w", err)
 	}
@@ -76,12 +85,8 @@ func (db *DB) LoadSourceFreshnessSnapshot(ctx context.Context, agents []parser.A
 	}
 	_ = hashRows.Close()
 
-	sessRows, err := tx.QueryContext(ctx,
-		"SELECT agent, file_path, project, data_version,"+
-			" file_mtime, file_size, deleted_at IS NULL"+
-			" FROM sessions INDEXED BY idx_sessions_file_path"+
-			" WHERE file_path IS NOT NULL AND source_missing_at IS NULL AND agent IN "+storedIn+
-			" AND file_path IN (SELECT value FROM json_each(?))", storedArgs...)
+	sessRows, err := tx.QueryContext(ctx, sourceFreshnessSessionsQuery+storedIn+
+		" AND file_path IN (SELECT value FROM json_each(?))", storedArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("loading source freshness rows: %w", err)
 	}

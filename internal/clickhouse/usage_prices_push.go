@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -58,8 +58,16 @@ type usagePricer struct {
 	pending  []chUsagePriceModel
 }
 
+// newUsagePricer prices with the mirror's catalog. After a pricing sync it
+// takes the GenAI row from that sync instead of reading the document back.
 func (s *Sync) newUsagePricer(ctx context.Context) (*usagePricer, error) {
-	catalog, err := chLoadPricingCatalog(ctx, s.conn, nil)
+	var catalog chPricingCatalog
+	var err error
+	if s.genAI != nil {
+		catalog, err = chLoadPricingCatalogWithGenAI(ctx, s.conn, s.genAI.row)
+	} else {
+		catalog, err = chLoadPricingCatalog(ctx, s.conn, nil)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +112,7 @@ var chUsagePricingMessageEligibility = `
 // see chUsageRawSQLFromWheres.
 func usagePricingRawSQL(scope usagePriceScope) (string, []any) {
 	cursorSQL, cursorArgs, _ := chCursorUsageRowsSQLForBounds(
-		db.UsageFilter{}, chUsageBounds{})
+		usagedb.UsageFilter{}, chUsageBounds{})
 	if scope.cursorOnly {
 		return cursorSQL, cursorArgs
 	}
@@ -125,11 +133,13 @@ func usagePricingRawSQL(scope usagePriceScope) (string, []any) {
 	return rawSQL + "\n\t\tUNION ALL\n" + cursorSQL, append(args, cursorArgs...)
 }
 
-// usagePricingCTE renders the usage CTEs over the raw usage rows of a scope.
+// usagePricingCTE renders the usage CTEs over the raw usage rows of a scope,
+// ending at usage_normalized. Pricing lists distinct price keys, and a price
+// key ignores deduplication, so the pass needs no deduplicated rows.
 func usagePricingCTE(scope usagePriceScope) (string, []any) {
 	rawSQL, args := usagePricingRawSQL(scope)
-	return chUsageCTEFromRawSource(db.UsageFilter{Timezone: "UTC"}, rawSQL, args,
-		false, chUsageStoredNormSource(), "")
+	return chUsageCTEFromRawSource(usagedb.UsageFilter{Timezone: "UTC"}, rawSQL, args,
+		chUsageCTENormalized, chUsageStoredNormSource(), "")
 }
 
 // unpricedUsageSQL renders the distinct pricing inputs of a scope that have
@@ -463,7 +473,7 @@ func (s *Sync) readCursorPricingParts(ctx context.Context) (cursorPricingParts, 
 		SELECT table, partition, name, hash_of_all_files, min_block_number
 		FROM system.parts
 		WHERE database = currentDatabase() AND active
-			AND table IN ('cursor_usage_events', 'usage_event_prices')
+			AND table IN ('cursor_usage_events', 'cursor_usage_conversations', 'usage_event_prices')
 		ORDER BY table, name`)
 	if err != nil {
 		return cursorPricingParts{}, fmt.Errorf("reading clickhouse cursor pricing parts: %w", err)
@@ -478,7 +488,7 @@ func (s *Sync) readCursorPricingParts(ctx context.Context) (cursorPricingParts, 
 		if err := rows.Scan(&table, &partition, &name, &files, &minBlock); err != nil {
 			return cursorPricingParts{}, fmt.Errorf("scanning clickhouse cursor pricing parts: %w", err)
 		}
-		if table == "cursor_usage_events" {
+		if table == "cursor_usage_events" || table == "cursor_usage_conversations" {
 			_, _ = fmt.Fprintf(cursor, "%d:%s%d:%s", len(name), name, len(files), files)
 			cursorParts++
 			continue
@@ -570,13 +580,18 @@ func (s *Sync) pruneUsagePrices(ctx context.Context, current string) error {
 
 // idleUsagePriceDigests lists the digests nothing was written under for
 // usagePriceRetention.
+//
+// Both tables are partitioned by pricing_digest, so the partition value names
+// each row's digest without reading the digest column. Reading that column
+// for every price record took about 120 MB per push on production data;
+// push_version alone is about 13 MB.
 func (s *Sync) idleUsagePriceDigests(ctx context.Context) ([]string, error) {
 	cutoff := newPushVersion() - uint64(usagePriceRetention.Nanoseconds())
 	rows, err := s.conn.QueryContext(ctx, `
 		SELECT pricing_digest FROM (
-			SELECT pricing_digest, push_version FROM usage_event_prices
+			SELECT _partition_value.1 AS pricing_digest, push_version FROM usage_event_prices
 			UNION ALL
-			SELECT pricing_digest, push_version FROM usage_price_contexts
+			SELECT _partition_value.1 AS pricing_digest, push_version FROM usage_price_contexts
 		)
 		GROUP BY pricing_digest
 		HAVING max(push_version) < ?

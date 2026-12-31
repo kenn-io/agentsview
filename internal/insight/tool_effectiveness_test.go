@@ -10,8 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func toolEffectivenessCall(tool, id, input, result, status string) db.ToolCall {
@@ -35,7 +37,7 @@ func toolEffectivenessMessage(sessionID string, ordinal int, calls ...db.ToolCal
 	}
 }
 
-func seedToolEffectivenessSession(t *testing.T, d *db.DB, sessionID, termination string, msgs ...db.Message) {
+func seedToolEffectivenessSession(t *testing.T, d *archivedb.DB, sessionID, termination string, msgs ...db.Message) {
 	t.Helper()
 	dbtest.SeedSession(t, d, sessionID, "tool-effectiveness", func(s *db.Session) {
 		s.Agent = "claude"
@@ -48,7 +50,7 @@ func seedToolEffectivenessSession(t *testing.T, d *db.DB, sessionID, termination
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), sessionID, msgs))
 }
 
-func buildToolEffectiveness(t *testing.T, d *db.DB, sessionID string) (string, ToolEffectivenessEvidence) {
+func buildToolEffectiveness(t *testing.T, d *archivedb.DB, sessionID string) (string, ToolEffectivenessEvidence) {
 	t.Helper()
 	prompt, ev, err := BuildToolEffectivenessPrompt(t.Context(), d, GenerateRequest{
 		Type: ToolEffectivenessType, SessionID: sessionID,
@@ -57,7 +59,7 @@ func buildToolEffectiveness(t *testing.T, d *db.DB, sessionID string) (string, T
 	return prompt, ev
 }
 
-func seedIssueExample(t *testing.T, d *db.DB) {
+func seedIssueExample(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	seedToolEffectivenessSession(t, d, "issue", "awaiting_user",
 		db.Message{SessionID: "issue", Ordinal: 0, Role: "user", Content: "Find where the retry limit is set"},
@@ -88,9 +90,26 @@ func TestBuildToolEffectivenessPrompt_IssueExample(t *testing.T) {
 	assert.Equal(t, map[int]bool{0: true, 1: true, 2: true, 3: true, 4: true}, ev.sentOrdinals)
 }
 
+func TestBuildToolEffectivenessPrompt_IgnoresPatchPresentation(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	const id = "patch-presentation"
+	patch := toolEffectivenessMessage(id, 2, toolEffectivenessCall("apply_patch", "patch", "presentation", "", ""))
+	patch.SourceSubtype = parser.SourceSubtypeCodexPatchEvent
+	seedToolEffectivenessSession(t, d, id, "clean",
+		toolEffectivenessMessage(id, 1, toolEffectivenessCall("Grep", "search", `{}`, "No matches found", "completed")),
+		patch,
+		toolEffectivenessMessage(id, 3, toolEffectivenessCall("Read", "read", `{}`, "contents", "completed")),
+	)
+	prompt, ev := buildToolEffectiveness(t, d, id)
+	assert.Equal(t, 2, ev.CallCount)
+	assert.NotContains(t, prompt, "### Call msg 2 #0 apply_patch")
+	assert.Contains(t, prompt, "### Call msg 3 #0 Read\n- Outcome: content")
+	assert.Contains(t, prompt, "- Sequence 1: messages 1, 3; tools Grep, Read; ending recovered")
+}
+
 // churningStore reports a new transcript revision on every session read.
 type churningStore struct {
-	db.Store
+	archivedb.Store
 	reads int
 }
 

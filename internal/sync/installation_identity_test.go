@@ -13,6 +13,7 @@ import (
 )
 
 func TestInstallationAdoptionPreservesHistoryAndRulesThroughResync(t *testing.T) {
+	t.Parallel()
 	const owner = "oldhost.example"
 	const identity = "0123456789abcdef0123456789abcdef"
 	database := openTestDB(t)

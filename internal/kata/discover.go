@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"go.kenn.io/kit/consolewindow"
 )
 
 const (
@@ -19,7 +21,7 @@ const (
 // locateCommand uses Kata's supported local discovery contract. It can start
 // a stopped daemon; argv is fixed and no shell is involved.
 var locateCommand = func(ctx context.Context) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "kata", "daemon", "locate", "--json")
+	cmd := consolewindow.CommandContext(ctx, "kata", "daemon", "locate", "--json")
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = locateWaitDelay
 	return cmd.Output()

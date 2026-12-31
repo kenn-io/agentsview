@@ -1,4 +1,4 @@
-package main
+package main_test
 
 import (
 	"net"
@@ -18,6 +18,7 @@ import (
 )
 
 func TestDocbankImportKeepsAgentsViewValidationError(t *testing.T) {
+	t.Parallel()
 	cfg := config.Config{Host: "127.0.0.1"}
 	srv := server.New(cfg, nil, nil)
 	req := httptest.NewRequestWithContext(

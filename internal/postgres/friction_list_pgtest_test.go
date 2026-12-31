@@ -13,7 +13,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -33,13 +36,13 @@ var frictionFixtureFindings = []frictionFixtureFinding{
 var frictionFixtureAt = time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)
 
 func frictionFixtureDigests() []struct {
-	d        db.FrictionDigest
+	d        frictiondb.FrictionDigest
 	subject  string
-	patterns []db.FrictionPatternUpdate
+	patterns []frictiondb.FrictionPatternUpdate
 } {
 	built := time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC)
-	mk := func(date string) db.FrictionDigest {
-		return db.FrictionDigest{
+	mk := func(date string) frictiondb.FrictionDigest {
+		return frictiondb.FrictionDigest{
 			Date: date, Timezone: "UTC", RulesVersion: "friction-v1",
 			BuiltAt: built, Revision: 1, SessionsScanned: 1,
 			SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}\n"),
@@ -48,21 +51,21 @@ func frictionFixtureDigests() []struct {
 		}
 	}
 	return []struct {
-		d        db.FrictionDigest
+		d        frictiondb.FrictionDigest
 		subject  string
-		patterns []db.FrictionPatternUpdate
+		patterns []frictiondb.FrictionPatternUpdate
 	}{
-		{mk("2026-09-13"), "claude:s2", []db.FrictionPatternUpdate{
+		{mk("2026-09-13"), "claude:s2", []frictiondb.FrictionPatternUpdate{
 			{Fingerprint: "fl1:ccc", Kind: "pattern", Title: "ccc", Date: "2026-09-13", SubjectID: "claude:s2", Occurrences: 1},
 		}},
-		{mk("2026-09-14"), "claude:s1", []db.FrictionPatternUpdate{
+		{mk("2026-09-14"), "claude:s1", []frictiondb.FrictionPatternUpdate{
 			{Fingerprint: "fl1:aaa", Kind: "correction", Title: "aaa", Date: "2026-09-14", SubjectID: "claude:s1", Ordinal: new(3), Occurrences: 1},
 			{Fingerprint: "fl1:bbb", Kind: "error", Title: "bbb", Date: "2026-09-14", SubjectID: "claude:s1", Ordinal: new(5), Occurrences: 2},
 		}},
 	}
 }
 
-func seedFrictionSQLite(t *testing.T) *db.DB {
+func seedFrictionSQLite(t *testing.T) *archivedb.DB {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	ctx := t.Context()
@@ -84,7 +87,7 @@ func seedFrictionSQLite(t *testing.T) *db.DB {
 	require.NoError(t, d.SoftDeleteSession(ctx, "claude:gone"))
 	for _, dg := range frictionFixtureDigests() {
 		require.NoError(t, d.SaveFrictionDigest(ctx, dg.d,
-			[]db.FrictionDigestSubject{{SubjectID: dg.subject, Date: dg.d.Date, SubjectKind: "session"}},
+			[]frictiondb.FrictionDigestSubject{{SubjectID: dg.subject, Date: dg.d.Date, SubjectKind: "session"}},
 			dg.patterns))
 	}
 	return d
@@ -126,13 +129,14 @@ func seedFrictionPG(t *testing.T, store *Store) {
 	}
 	for _, dg := range frictionFixtureDigests() {
 		require.NoError(t, store.SaveFrictionDigest(ctx, dg.d,
-			[]db.FrictionDigestSubject{{SubjectID: dg.subject, Date: dg.d.Date, SubjectKind: "session"}},
+			[]frictiondb.FrictionDigestSubject{{SubjectID: dg.subject, Date: dg.d.Date, SubjectKind: "session"}},
 			dg.patterns))
 	}
 }
 
 func TestFrictionListParity(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
 	require.NoError(t, err)
@@ -141,7 +145,7 @@ func TestFrictionListParity(t *testing.T) {
 	local := seedFrictionSQLite(t)
 	ctx := t.Context()
 
-	findingFilters := map[string]db.FrictionFindingFilter{
+	findingFilters := map[string]frictiondb.FrictionFindingFilter{
 		"all":         {},
 		"kind":        {Kind: "error"},
 		"session":     {SessionID: "claude:s2"},
@@ -183,25 +187,25 @@ func TestFrictionListParity(t *testing.T) {
 	}
 
 	// Both stores join the same link into pattern reads.
-	link := db.FrictionIssueLink{
+	link := frictiondb.FrictionIssueLink{
 		Fingerprint: "fl1:aaa", KataInstanceUID: "01J00000000000000000000009",
 		KataProjectUID: "01J00000000000000000000001", IssueUID: "01J0ABCDEF0000000000000001",
 		QualifiedID: "agentsview#f001", WebURL: "https://kata.example.test/issues/f001",
-		Source: db.FrictionIssueSourceCreated, LinkedAt: time.Date(2026, 9, 15, 8, 0, 0, 0, time.UTC),
+		Source: frictiondb.FrictionIssueSourceCreated, LinkedAt: time.Date(2026, 9, 15, 8, 0, 0, 0, time.UTC),
 	}
 	require.NoError(t, local.SaveFrictionIssueLink(ctx, link))
 	store.DetectFrictionAvailability(ctx)
 	assert.True(t, store.FrictionIssueLinksWritable())
 	require.NoError(t, store.SaveFrictionIssueLink(ctx, link))
 	failed, next := time.Date(2026, 9, 15, 9, 0, 0, 0, time.UTC), time.Date(2026, 9, 15, 10, 0, 0, 0, time.UTC)
-	retry := db.FrictionFilingState{
-		Fingerprint: "fl1:ccc", State: db.FrictionFilingRetry, Attempts: 1,
+	retry := frictiondb.FrictionFilingState{
+		Fingerprint: "fl1:ccc", State: frictiondb.FrictionFilingRetry, Attempts: 1,
 		FirstFailedAt: &failed, NextAttemptAt: &next, LastError: "kata: HTTP 503", UpdatedAt: failed,
 	}
 	require.NoError(t, local.SaveFrictionFilingState(ctx, retry))
 	require.NoError(t, store.SaveFrictionFilingState(ctx, retry))
 
-	patternFilters := map[string]db.FrictionPatternFilter{
+	patternFilters := map[string]frictiondb.FrictionPatternFilter{
 		"all":             {},
 		"kind":            {Kind: "pattern"},
 		"since":           {Since: "2026-09-14"},
@@ -222,25 +226,25 @@ func TestFrictionListParity(t *testing.T) {
 	}
 
 	t.Run("bad_cursor", func(t *testing.T) {
-		_, _, err := store.ListFrictionFindings(ctx, db.FrictionFindingFilter{Cursor: "nope"})
-		require.ErrorIs(t, err, db.ErrInvalidCursor)
+		_, _, err := store.ListFrictionFindings(ctx, frictiondb.FrictionFindingFilter{Cursor: "nope"})
+		require.ErrorIs(t, err, listingdb.ErrInvalidCursor)
 	})
 
 	t.Run("issue_link_replace_and_delete", func(t *testing.T) {
 		manual := link
-		manual.IssueUID, manual.QualifiedID, manual.Source = "01J0ABCDEF0000000000000002", "agentsview#f002", db.FrictionIssueSourceManual
+		manual.IssueUID, manual.QualifiedID, manual.Source = "01J0ABCDEF0000000000000002", "agentsview#f002", frictiondb.FrictionIssueSourceManual
 		for name, s := range map[string]interface {
-			db.FrictionReader
-			db.FrictionIssueLinkWriter
+			frictiondb.FrictionReader
+			frictiondb.FrictionIssueLinkWriter
 		}{"sqlite": local, "postgres": store} {
 			require.NoError(t, s.SaveFrictionIssueLink(ctx, manual), name)
-			rows, _, err := s.ListFrictionPatterns(ctx, db.FrictionPatternFilter{Fingerprints: []string{"fl1:aaa"}})
+			rows, _, err := s.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{"fl1:aaa"}})
 			require.NoError(t, err, name)
 			require.Len(t, rows, 1, name)
 			assert.Equal(t, &manual, rows[0].Issue, name)
 
 			found := manual
-			found.IssueUID, found.QualifiedID, found.Source = "01J0ABCDEF0000000000000003", "agentsview#f003", db.FrictionIssueSourceFound
+			found.IssueUID, found.QualifiedID, found.Source = "01J0ABCDEF0000000000000003", "agentsview#f003", frictiondb.FrictionIssueSourceFound
 			got, err := s.AddFrictionIssueLink(ctx, found)
 			require.NoError(t, err, name)
 			assert.Equal(t, manual, got, "%s: adding keeps the link a person chose", name)
@@ -251,7 +255,7 @@ func TestFrictionListParity(t *testing.T) {
 			removed, err = s.DeleteFrictionIssueLink(ctx, "fl1:aaa")
 			require.NoError(t, err, name)
 			assert.False(t, removed, name)
-			rows, _, err = s.ListFrictionPatterns(ctx, db.FrictionPatternFilter{Fingerprints: []string{"fl1:aaa"}})
+			rows, _, err = s.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{"fl1:aaa"}})
 			require.NoError(t, err, name)
 			assert.Nil(t, rows[0].Issue, name)
 			got, err = s.AddFrictionIssueLink(ctx, found)
@@ -264,36 +268,36 @@ func TestFrictionListParity(t *testing.T) {
 
 	t.Run("automatic_writes_keep_what_a_person_did", func(t *testing.T) {
 		auto := link
-		auto.Fingerprint, auto.Source = "fl1:bbb", db.FrictionIssueSourceCreated
-		failed := db.FrictionFilingState{
-			Fingerprint: "fl1:bbb", State: db.FrictionFilingRetry, Attempts: 1, UpdatedAt: link.LinkedAt,
+		auto.Fingerprint, auto.Source = "fl1:bbb", frictiondb.FrictionIssueSourceCreated
+		failed := frictiondb.FrictionFilingState{
+			Fingerprint: "fl1:bbb", State: frictiondb.FrictionFilingRetry, Attempts: 1, UpdatedAt: link.LinkedAt,
 		}
 		for name, s := range map[string]interface {
-			db.FrictionReader
-			db.FrictionIssueLinkWriter
+			frictiondb.FrictionReader
+			frictiondb.FrictionIssueLinkWriter
 		}{"sqlite": local, "postgres": store} {
 			require.NoError(t, s.SaveFrictionIssueLink(ctx, auto), name)
 			removed, err := s.DeleteFrictionIssueLink(ctx, "fl1:bbb")
 			require.NoError(t, err, name)
 			require.True(t, removed, name)
-			rows, _, err := s.ListFrictionPatterns(ctx, db.FrictionPatternFilter{Fingerprints: []string{"fl1:bbb"}})
+			rows, _, err := s.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{"fl1:bbb"}})
 			require.NoError(t, err, name)
 			require.NotNil(t, rows[0].Filing, name)
-			assert.Equal(t, db.FrictionFilingPaused, rows[0].Filing.State, "%s: unlinking pauses", name)
+			assert.Equal(t, frictiondb.FrictionFilingPaused, rows[0].Filing.State, "%s: unlinking pauses", name)
 
 			_, linked, err := s.AddFrictionIssueLinkUnlessPaused(ctx, auto)
 			require.NoError(t, err, name)
 			assert.False(t, linked, "%s: automatic filing leaves a paused pattern unlinked", name)
 			require.NoError(t, s.SaveFrictionFilingState(ctx, failed), name)
-			rows, _, err = s.ListFrictionPatterns(ctx, db.FrictionPatternFilter{Fingerprints: []string{"fl1:bbb"}})
+			rows, _, err = s.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{"fl1:bbb"}})
 			require.NoError(t, err, name)
 			assert.Nil(t, rows[0].Issue, name)
-			assert.Equal(t, db.FrictionFilingPaused, rows[0].Filing.State, "%s: a failure does not replace the pause", name)
+			assert.Equal(t, frictiondb.FrictionFilingPaused, rows[0].Filing.State, "%s: a failure does not replace the pause", name)
 
 			_, err = s.AddFrictionIssueLink(ctx, auto)
 			require.NoError(t, err, name)
 			require.NoError(t, s.SaveFrictionFilingState(ctx, failed), name)
-			rows, _, err = s.ListFrictionPatterns(ctx, db.FrictionPatternFilter{Fingerprints: []string{"fl1:bbb"}})
+			rows, _, err = s.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{"fl1:bbb"}})
 			require.NoError(t, err, name)
 			assert.NotNil(t, rows[0].Issue, "%s: filing by hand resumes", name)
 			assert.Nil(t, rows[0].Filing, "%s: no failure state beside a link", name)
@@ -303,7 +307,7 @@ func TestFrictionListParity(t *testing.T) {
 	})
 
 	t.Run("retry_filter", func(t *testing.T) {
-		f := db.FrictionPatternFilter{FilingState: db.FrictionFilingRetry}
+		f := frictiondb.FrictionPatternFilter{FilingState: frictiondb.FrictionFilingRetry}
 		want, _, err := local.ListFrictionPatterns(ctx, f)
 		require.NoError(t, err)
 		got, _, err := store.ListFrictionPatterns(ctx, f)
@@ -317,16 +321,16 @@ func TestFrictionListParity(t *testing.T) {
 		ccc := link
 		ccc.Fingerprint = "fl1:ccc"
 		for name, s := range map[string]interface {
-			db.FrictionReader
-			db.FrictionIssueLinkWriter
+			frictiondb.FrictionReader
+			frictiondb.FrictionIssueLinkWriter
 		}{"sqlite": local, "postgres": store} {
-			rows, _, err := s.ListFrictionPatterns(ctx, db.FrictionPatternFilter{Fingerprints: []string{"fl1:ccc"}})
+			rows, _, err := s.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{"fl1:ccc"}})
 			require.NoError(t, err, name)
 			require.Len(t, rows, 1, name)
 			assert.Equal(t, &retry, rows[0].Filing, name)
 
 			require.NoError(t, s.SaveFrictionIssueLink(ctx, ccc), name)
-			rows, _, err = s.ListFrictionPatterns(ctx, db.FrictionPatternFilter{Fingerprints: []string{"fl1:ccc"}})
+			rows, _, err = s.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{"fl1:ccc"}})
 			require.NoError(t, err, name)
 			assert.Equal(t, &ccc, rows[0].Issue, name)
 			assert.Nil(t, rows[0].Filing, name)
@@ -337,10 +341,10 @@ func TestFrictionListParity(t *testing.T) {
 // A read-only serve role cannot add the Kata link and filing-state tables
 // to a schema that predates them; pattern reads must still work.
 func TestFrictionPatternsReadWithoutTheLinksTable(t *testing.T) {
+	t.Parallel()
 	const schema = "agentsview_friction_nolinks_test"
 	pgURL := testPGURL(t)
 	cleanNamedPGSchema(t, pgURL, schema)
-	t.Cleanup(func() { cleanNamedPGSchema(t, pgURL, schema) })
 	ctx := t.Context()
 	pg, err := Open(ctx, pgURL, schema, true)
 	require.NoError(t, err)
@@ -366,7 +370,7 @@ func TestFrictionPatternsReadWithoutTheLinksTable(t *testing.T) {
 	// probe.
 	store := &Store{pg: pg, ownedDB: pg}
 
-	rows, _, err := store.ListFrictionPatterns(ctx, db.FrictionPatternFilter{})
+	rows, _, err := store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, "fl1:aaa", rows[0].Fingerprint)
@@ -382,15 +386,15 @@ func TestFrictionPatternsReadWithoutTheLinksTable(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	link := db.FrictionIssueLink{
+	link := frictiondb.FrictionIssueLink{
 		Fingerprint: "fl1:aaa", KataInstanceUID: "i", KataProjectUID: "p", IssueUID: "u",
-		QualifiedID: "agentsview#f001", Source: db.FrictionIssueSourceManual,
+		QualifiedID: "agentsview#f001", Source: frictiondb.FrictionIssueSourceManual,
 		LinkedAt: time.Date(2026, 9, 15, 8, 0, 0, 0, time.UTC),
 	}
 	store.DetectFrictionAvailability(ctx)
 	assert.True(t, store.FrictionIssueLinksWritable())
 	require.NoError(t, store.SaveFrictionIssueLink(ctx, link))
-	rows, _, err = store.ListFrictionPatterns(ctx, db.FrictionPatternFilter{})
+	rows, _, err = store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, &link, rows[0].Issue)
@@ -401,6 +405,7 @@ func TestFrictionPatternsReadWithoutTheLinksTable(t *testing.T) {
 // CONFLICT DO UPDATE needs UPDATE, and unlinking and linking need DELETE. A role missing any of them must
 // fail the probe, or filing creates a Kata issue it cannot record.
 func TestFrictionIssueLinkProbeNeedsEveryWritePrivilege(t *testing.T) {
+	t.Parallel()
 	const schema = "agentsview_friction_privs_test"
 	const role = "agentsview_friction_link_writer"
 	const password = "agentsview_friction_link_writer_pw"
@@ -464,10 +469,10 @@ func TestFrictionIssueLinkProbeNeedsEveryWritePrivilege(t *testing.T) {
 // An insert-only link save that waits on a competing, uncommitted insert
 // must return the competitor's link once it commits.
 func TestAddFrictionIssueLinkReturnsAConcurrentWinner(t *testing.T) {
+	t.Parallel()
 	const schema = "agentsview_friction_race_test"
 	pgURL := testPGURL(t)
 	cleanNamedPGSchema(t, pgURL, schema)
-	t.Cleanup(func() { cleanNamedPGSchema(t, pgURL, schema) })
 	ctx := t.Context()
 	pg, err := Open(ctx, pgURL, schema, true)
 	require.NoError(t, err)
@@ -482,12 +487,12 @@ func TestAddFrictionIssueLinkReturnsAConcurrentWinner(t *testing.T) {
 	}
 	store := &Store{pg: pg, ownedDB: pg}
 	linkedAt := time.Date(2026, 9, 15, 8, 0, 0, 0, time.UTC)
-	winner := db.FrictionIssueLink{
+	winner := frictiondb.FrictionIssueLink{
 		Fingerprint: "fl1:race", KataInstanceUID: "i", KataProjectUID: "p", IssueUID: "manual-uid",
-		QualifiedID: "agentsview#m001", Source: db.FrictionIssueSourceManual, LinkedAt: linkedAt,
+		QualifiedID: "agentsview#m001", Source: frictiondb.FrictionIssueSourceManual, LinkedAt: linkedAt,
 	}
 	loser := winner
-	loser.IssueUID, loser.QualifiedID, loser.Source = "filed-uid", "agentsview#f001", db.FrictionIssueSourceCreated
+	loser.IssueUID, loser.QualifiedID, loser.Source = "filed-uid", "agentsview#f001", frictiondb.FrictionIssueSourceCreated
 
 	tx, err := pg.BeginTx(ctx, nil)
 	require.NoError(t, err)
@@ -500,7 +505,7 @@ func TestAddFrictionIssueLinkReturnsAConcurrentWinner(t *testing.T) {
 	require.NoError(t, err)
 
 	type result struct {
-		link db.FrictionIssueLink
+		link frictiondb.FrictionIssueLink
 		err  error
 	}
 	done := make(chan result, 1)
@@ -524,10 +529,10 @@ func TestAddFrictionIssueLinkReturnsAConcurrentWinner(t *testing.T) {
 // Every link and filing-state writer locks the pattern first, so a person
 // linking while automatic filing records a retry never deadlocks.
 func TestFrictionLinkWritersDoNotDeadlock(t *testing.T) {
+	t.Parallel()
 	const schema = "agentsview_friction_lock_test"
 	pgURL := testPGURL(t)
 	cleanNamedPGSchema(t, pgURL, schema)
-	t.Cleanup(func() { cleanNamedPGSchema(t, pgURL, schema) })
 	ctx := t.Context()
 	pg, err := Open(ctx, pgURL, schema, true)
 	require.NoError(t, err)
@@ -545,12 +550,12 @@ func TestFrictionLinkWritersDoNotDeadlock(t *testing.T) {
 		VALUES ('fl1:busy', 'error', 't', '2026-09-14', '2026-09-14', 1, 1, 's')`)
 	require.NoError(t, err)
 	store := &Store{pg: pg, ownedDB: pg}
-	link := db.FrictionIssueLink{
+	link := frictiondb.FrictionIssueLink{
 		Fingerprint: "fl1:busy", KataInstanceUID: "i", KataProjectUID: "p", IssueUID: "u",
-		QualifiedID: "agentsview#f001", Source: db.FrictionIssueSourceManual,
+		QualifiedID: "agentsview#f001", Source: frictiondb.FrictionIssueSourceManual,
 		LinkedAt: time.Date(2026, 9, 15, 8, 0, 0, 0, time.UTC),
 	}
-	retry := db.FrictionFilingState{Fingerprint: "fl1:busy", State: db.FrictionFilingRetry, Attempts: 1, UpdatedAt: link.LinkedAt}
+	retry := frictiondb.FrictionFilingState{Fingerprint: "fl1:busy", State: frictiondb.FrictionFilingRetry, Attempts: 1, UpdatedAt: link.LinkedAt}
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 200)

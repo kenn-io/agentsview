@@ -13,6 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
+
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -123,7 +126,7 @@ func locateCodexRoot(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !validUUID(id) {
+	if !ValidUUID(id) {
 		return nil, nil
 	}
 	days := make(map[string]struct{})
@@ -362,9 +365,9 @@ func sameSnapshots(a, b []sourceSnapshot) bool {
 }
 
 type ingestedCapture struct {
-	Database      *db.DB
+	Database      *archivedb.DB
 	Root          *db.Session
-	Usage         *db.SessionUsage
+	Usage         *usagedb.SessionUsage
 	Descendants   []db.Session
 	Paths         []string
 	LiveSnapshots []sourceSnapshot
@@ -432,7 +435,7 @@ func openCaptureEngine(
 	ctx context.Context,
 	state *captureState,
 	customPricing map[string]config.CustomModelRate,
-) (*db.DB, *syncer.Engine, error) {
+) (*archivedb.DB, *syncer.Engine, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -445,11 +448,11 @@ func openCaptureEngine(
 	if err := prepareCaptureArchive(state.archivePath()); err != nil {
 		return nil, nil, err
 	}
-	database, err := db.OpenFreshIsolatedContext(ctx, state.archivePath())
+	database, err := archivedb.Wrap(db.OpenFreshIsolatedContext(ctx, state.archivePath()))
 	if err != nil {
 		return nil, nil, err
 	}
-	fail := func(err error) (*db.DB, *syncer.Engine, error) {
+	fail := func(err error) (*archivedb.DB, *syncer.Engine, error) {
 		return nil, nil, errors.Join(err, database.CloseContext(ctx))
 	}
 	if err := ctx.Err(); err != nil {
@@ -519,7 +522,7 @@ func prepareCaptureArchive(path string) error {
 func ingestCodexChildren(
 	ctx context.Context,
 	state *captureState,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *syncer.Engine,
 	deadline time.Time,
 ) ([]string, []sourceSnapshot, []codexSourceSelection, error) {
@@ -580,7 +583,7 @@ type codexChildRef struct {
 
 func codexChildRefs(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	parents []string,
 ) ([]codexChildRef, error) {
 	byID := make(map[string]time.Time)
@@ -675,8 +678,8 @@ func awaitCodexChildPaths(
 func loadCapturedUsage(
 	ctx context.Context,
 	state *captureState,
-	database *db.DB,
-) (*db.Session, *db.SessionUsage, []db.Session, error) {
+	database *archivedb.DB,
+) (*db.Session, *usagedb.SessionUsage, []db.Session, error) {
 	rootID := state.manifest.ProviderSessionID
 	if Provider(state.manifest.Provider) == ProviderCodex {
 		rootID = "codex:" + rootID
@@ -688,7 +691,7 @@ func loadCapturedUsage(
 		}
 		return nil, nil, nil, err
 	}
-	var usage *db.SessionUsage
+	var usage *usagedb.SessionUsage
 	var descendants []db.Session
 	switch Provider(state.manifest.Provider) {
 	case ProviderClaude:
@@ -754,7 +757,7 @@ func capturedClaudeSubagentIDs(
 
 func validateClaudeSubagentReferences(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	rootID string,
 	descendants []db.Session,
 	capturedIDs []string,

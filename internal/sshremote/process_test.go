@@ -48,10 +48,10 @@ func hermesFixtureHome(t *testing.T) string {
 
 	conn, err := sql.Open("sqlite3", filepath.Join(home, ".hermes", "state.db"))
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), `CREATE TABLE blobs (data BLOB)`)
+	_, err = conn.ExecContext(t.Context(), `CREATE TABLE messages (content BLOB)`)
 	require.NoError(t, err)
 	for range 40 {
-		_, err = conn.ExecContext(t.Context(), `INSERT INTO blobs VALUES (randomblob(1 << 20))`)
+		_, err = conn.ExecContext(t.Context(), `INSERT INTO messages VALUES (randomblob(1 << 20))`)
 		require.NoError(t, err)
 	}
 	require.NoError(t, conn.Close())
@@ -101,6 +101,10 @@ func requestFor(t *testing.T, home string, op Op) serveRequest {
 	case OpManifest:
 		targets := childTargets(t, home)
 		request.Targets = &targets
+	case OpOriginMetadata:
+		request.OriginMetadata = &remotesync.OriginMetadataRequest{}
+	case OpDirectoryIdentities:
+		request.Directories = []string{home}
 	case OpArchive:
 		request.Archive = &remotesync.ArchiveRequest{TargetSet: childTargets(t, home)}
 	}
@@ -228,7 +232,7 @@ func waitForSnapshotDir(t *testing.T, created <-chan struct{}) {
 }
 
 func TestServeProcessLeavesNoState(t *testing.T) {
-	for _, op := range []Op{OpTargets, OpManifest, OpArchive} {
+	for _, op := range []Op{OpTargets, OpManifest, OpOriginMetadata, OpDirectoryIdentities, OpArchive} {
 		t.Run(string(op), func(t *testing.T) {
 			home := hermesFixtureHome(t)
 			tmpdir := t.TempDir()

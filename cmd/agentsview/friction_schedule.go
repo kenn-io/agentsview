@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"log"
-	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -13,7 +11,6 @@ import (
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/server"
-	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // frictionRunnerStore is a review store that can report whether it is writable.
@@ -29,30 +26,11 @@ func newFrictionRunner(cfg config.Config, store frictionRunnerStore, now func() 
 	if !cfg.Friction.Enabled || store == nil {
 		return nil, nil
 	}
-	if local, ok := store.(interface{ ArchiveContent() config.ArchiveContent }); ok && local.ArchiveContent().UsageOnly() {
+	if !review.Supported(store, store.ReadOnly()) {
+		log.Print("friction review disabled: store cannot run Friction Log")
 		return nil, nil
 	}
-	if capable, ok := store.(interface{ FrictionAvailable() bool }); ok {
-		if !capable.FrictionAvailable() {
-			log.Printf("friction review disabled: this store cannot write friction tables")
-			return nil, nil
-		}
-	} else if store.ReadOnly() {
-		return nil, nil
-	}
-	zone := strings.TrimSpace(os.Getenv("AGENTSVIEW_FRICTION_TZ"))
-	if zone == "" {
-		zone = strings.TrimSpace(cfg.Friction.Timezone)
-	}
-	loc := timeutil.LocalLocation()
-	if store.ReadOnly() {
-		// Multiple hub processes must agree even when their host timezones differ.
-		loc = time.UTC
-	}
-	var err error
-	if zone != "" {
-		loc, err = time.LoadLocation(zone)
-	}
+	loc, err := review.ResolveLocation(cfg.Friction.Timezone, store.ReadOnly())
 	if err != nil {
 		return nil, err
 	}

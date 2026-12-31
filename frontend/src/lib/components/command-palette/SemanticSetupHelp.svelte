@@ -1,35 +1,10 @@
-<script module lang="ts">
-  // Builds whose completed last_result has already driven one automatic
-  // search retry. Module-level so it survives the remounts the command palette
-  // performs each time the underlying search 501s again: a retired generation
-  // whose daemon still reports the old last_result would otherwise loop
-  // search + status forever. One auto-retry per observed build, then the panel
-  // shows setup controls instead. Keyed on build_id plus started_at because
-  // build_id is daemon-process-local and restarts from 1 after a daemon
-  // restart.
-  const resolvedBuildIds = new Set<string>();
-
-  function resolvedBuildKey(status: {
-    build_id?: number;
-    started_at?: string;
-  }): string {
-    return `${status.build_id ?? 0}:${status.started_at ?? ""}`;
-  }
-
-  // Testing-only: clear the module-level retry ledger between cases so remount
-  // behavior can be exercised in isolation.
-  export function __resetResolvedBuildIds(): void {
-    resolvedBuildIds.clear();
-  }
-</script>
-
 <script lang="ts">
+  import { resolvedBuildIds, resolvedBuildKey } from "./semanticSetupRetries.js";
   import { onMount } from "svelte";
-  import { Button, CopyButton, Spinner } from "@kenn-io/kit-ui";
+  import { Button, CodeBlock, CopyCommand, Spinner } from "@kenn-io/kit-ui";
   import { getLocale, m } from "../../i18n/index.js";
   import { EmbeddingsService, type VectorBuildStatus } from "../../api/generated/index.js";
   import { ApiError, isAbortError } from "../../api/runtime.js";
-  import { copyToClipboard } from "../../utils/clipboard.js";
   import SearchByMeaningControl from "../shared/SearchByMeaningControl.svelte";
 
   let setupStatus = $state<VectorBuildStatus | null>(null);
@@ -55,9 +30,7 @@
     "semantic search not available: run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on";
 
   const specificSearchDetail = $derived(
-    searchDetail !== null && searchDetail !== GENERIC_SEARCH_UNAVAILABLE
-      ? searchDetail
-      : null,
+    searchDetail !== null && searchDetail !== GENERIC_SEARCH_UNAVAILABLE ? searchDetail : null,
   );
 
   // The daemon returns this exact 501 message when [vector] is disabled in
@@ -73,13 +46,7 @@ enabled = true`;
   const BUILD_COMMAND = "agentsview index embeddings build";
   const BUILD_POLL_MS = 2000;
 
-  type Phase =
-    | "probing"
-    | "unconfigured"
-    | "disabled"
-    | "ready"
-    | "building"
-    | "failed";
+  type Phase = "probing" | "unconfigured" | "disabled" | "ready" | "building" | "failed";
 
   let phase = $state<Phase>("probing");
   // Server-provided reason shown verbatim in the "disabled" and "failed"
@@ -93,16 +60,12 @@ enabled = true`;
 
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
-  let copiedConfig = $state(false);
-  let copiedCommand = $state(false);
-  let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
   onMount(() => {
     void probe();
     return () => {
       disposed = true;
       if (timer !== null) clearTimeout(timer);
-      if (copyTimer !== null) clearTimeout(copyTimer);
     };
   });
 
@@ -111,7 +74,15 @@ enabled = true`;
       const status = await EmbeddingsService.getApiV1EmbeddingsStatus({});
       if (disposed) return;
       setupStatus = status;
-      if (!status.running && status.setup && (status.setup.action === "turn-on" || !status.setup.enabled || status.setup.busy || status.setup.installing || status.setup.error)) {
+      if (
+        !status.running &&
+        status.setup &&
+        (status.setup.action === "turn-on" ||
+          !status.setup.enabled ||
+          status.setup.busy ||
+          status.setup.installing ||
+          status.setup.error)
+      ) {
         phase = "unconfigured";
         if (status.setup.busy || status.setup.installing) schedulePoll();
       } else if (status.running) {
@@ -179,7 +150,13 @@ enabled = true`;
   }
 
   async function poll(): Promise<void> {
-    if (setupStatus?.setup && (!setupStatus.setup.enabled || setupStatus.setup.busy || setupStatus.setup.installing)) { await probe(); return; }
+    if (
+      setupStatus?.setup &&
+      (!setupStatus.setup.enabled || setupStatus.setup.busy || setupStatus.setup.installing)
+    ) {
+      await probe();
+      return;
+    }
     try {
       const status = await EmbeddingsService.getApiV1EmbeddingsStatus({});
       if (disposed) return;
@@ -203,18 +180,6 @@ enabled = true`;
       phase = "failed";
     }
   }
-
-  async function copy(text: string, which: "config" | "command"): Promise<void> {
-    const ok = await copyToClipboard(text);
-    if (!ok || disposed) return;
-    if (copyTimer !== null) clearTimeout(copyTimer);
-    copiedConfig = which === "config";
-    copiedCommand = which === "command";
-    copyTimer = setTimeout(() => {
-      copiedConfig = false;
-      copiedCommand = false;
-    }, 1500);
-  }
 </script>
 
 <div class="semantic-setup" role="alert">
@@ -228,34 +193,29 @@ enabled = true`;
   {:else if phase === "unconfigured" && !setupStatus?.setup}
     <strong>{m.command_palette_semantic_setup_title()}</strong>
     <span class="setup-text">{m.command_palette_semantic_setup_config_step()}</span>
-    <div class="setup-snippet">
-      <CopyButton
-        class="setup-copy"
-        copied={copiedConfig}
-        ariaLabel={m.command_palette_semantic_copy_config()}
-        copiedAriaLabel={m.command_palette_semantic_copied()}
-        title={m.command_palette_semantic_copy_config()}
-        copiedTitle={m.command_palette_semantic_copied()}
-        onclick={() => void copy(CONFIG_SNIPPET, "config")}
-      />
-      <pre>{CONFIG_SNIPPET}</pre>
-    </div>
+    <CodeBlock
+      code={CONFIG_SNIPPET}
+      language="toml"
+      wrapToggle={false}
+      copyLabel={m.command_palette_semantic_copy_config()}
+      copiedLabel={m.command_palette_semantic_copied()}
+    />
     <span class="setup-text">{m.command_palette_semantic_setup_build_step()}</span>
-    <div class="setup-snippet">
-      <CopyButton
-        class="setup-copy"
-        copied={copiedCommand}
-        ariaLabel={m.command_palette_semantic_copy_command()}
-        copiedAriaLabel={m.command_palette_semantic_copied()}
-        title={m.command_palette_semantic_copy_command()}
-        copiedTitle={m.command_palette_semantic_copied()}
-        onclick={() => void copy(BUILD_COMMAND, "command")}
-      />
-      <pre>{BUILD_COMMAND}</pre>
-    </div>
+    <CopyCommand
+      command={BUILD_COMMAND}
+      ariaLabel={m.common_copy_command({ command: BUILD_COMMAND })}
+      copiedLabel={m.command_palette_semantic_copied()}
+      failedLabel={m.common_copy_failed()}
+    />
     <span class="setup-text">
       {m.command_palette_semantic_setup_local()}
-      <a href="https://agentsview.io/docs/semantic-search/#named-embeddings-servers" target="_blank" rel="noreferrer">{m.command_palette_semantic_setup_local_link()}</a>
+      <a
+        href="https://agentsview.io/docs/semantic-search/#named-embeddings-servers"
+        target="_blank"
+        rel="noreferrer"
+      >
+        {m.command_palette_semantic_setup_local_link()}
+      </a>
     </span>
   {:else if phase === "disabled"}
     <strong>{m.command_palette_semantic_disabled_title()}</strong>
@@ -339,34 +299,6 @@ enabled = true`;
 
   .setup-row.centered {
     justify-content: center;
-  }
-
-  .setup-snippet {
-    position: relative;
-    background: var(--code-bg);
-    border-radius: var(--radius-md);
-    overflow: hidden;
-  }
-
-  .setup-snippet pre {
-    margin: 0;
-    padding: 8px 12px;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    line-height: 1.5;
-    color: var(--code-text);
-    overflow-x: auto;
-  }
-
-  :global(.setup-copy.kit-copy-btn) {
-    position: absolute;
-    top: 4px;
-    right: 4px;
-    z-index: 1;
-  }
-
-  .setup-snippet:hover :global(.setup-copy.kit-copy-btn) {
-    opacity: 1;
   }
 
   .setup-action {

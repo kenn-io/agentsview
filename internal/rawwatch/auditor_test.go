@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -399,6 +401,41 @@ func TestAuditorFullReconciliationPreservesIncompleteRootCoverageFailure(t *test
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, rawcheckpoint.CoverageDegraded, coverage.State)
+}
+
+// A database-only Hermes home has no sessions directory yet. Its optional
+// watch root must not keep either audit incomplete, and the database is still
+// captured. The full and bounded audits check optional roots separately.
+func TestAuditorHermesAuditAcceptsMissingOptionalSessionsRoot(t *testing.T) {
+	for name, audit := range map[string]func(*Auditor, context.Context, parser.Provider) (AuditResult, error){
+		"full":    (*Auditor).AuditProviderFull,
+		"bounded": (*Auditor).AuditProvider,
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			state := hermesfixture.OpenState(t, home)
+			require.NoError(t, state.Close())
+
+			provider, ok := providers.New(parser.AgentHermes, parser.ProviderConfig{
+				Roots: []string{home},
+			})
+			require.True(t, ok)
+			_, err := os.Stat(filepath.Join(home, "sessions"))
+			require.ErrorIs(t, err, os.ErrNotExist)
+
+			base := t.TempDir()
+			store, err := rawcheckpoint.OpenWithOptions(t.Context(), filepath.Join(base, "checkpoint.db"), rawcheckpoint.Options{
+				SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20,
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+			result, err := audit(NewAuditor(store, rawcapture.New(store), 32), t.Context(), provider)
+			require.NoError(t, err)
+			assert.True(t, result.Complete, "a missing optional sessions directory keeps the audit complete")
+			assert.Equal(t, 1, result.Captured, "the existing Hermes database is captured")
+		})
+	}
 }
 
 func TestAuditorFullReconciliationPreservesDegradedRootCoverageFailure(t *testing.T) {
@@ -906,7 +943,7 @@ func TestAuditorPeriodicPassBoundsSparseDirectoryTraversal(t *testing.T) {
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -1043,7 +1080,7 @@ func TestAuditorClaudePartialDiscoveryDoesNotTombstone(t *testing.T) {
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{
 		Roots: []string{root, healthyRoot},
 	})
 	require.True(t, ok)
@@ -1226,7 +1263,7 @@ func TestAuditorFullCapturesPhysicalCodexDuplicatesWithinRoot(t *testing.T) {
 	require.NoError(t, os.WriteFile(
 		livePath, []byte(metadata+`{"copy":"live"}`+"\n"), 0o600,
 	))
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)

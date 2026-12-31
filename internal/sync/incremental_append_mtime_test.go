@@ -1,8 +1,11 @@
 package sync
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,15 +13,152 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
+type growingIncrementalProvider struct {
+	parser.Provider
+	grow func()
+}
+
+func TestCodexIncrementalAppendRequiresReplacementAfterFingerprintShrink(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := openTestDB(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "rollout-2024-01-01T10-00-00-019eb791-cf7d-75c1-8439-9ed74c122c01.jsonl")
+	meta := testjsonl.CodexSessionMetaJSON("019eb791-cf7d-75c1-8439-9ed74c122c01", "/tmp/proj", "codex_cli_rs", "2024-01-01T10:00:00Z")
+	initial := testjsonl.JoinJSONL(meta,
+		testjsonl.CodexMsgJSON("user", "start", "2024-01-01T10:00:01Z"))
+	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
+	engine := NewEngine(ctx, database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	firstAppend := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "next", "2024-01-01T10:00:02Z"))
+	laterAppend := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("assistant", "later", "2024-01-01T10:00:03Z"))
+	testutil.AppendFile(t, path, firstAppend+laterAppend)
+	captured, err := os.Stat(path)
+	require.NoError(t, err)
+	// Shrink after the fingerprint, while leaving the stored prefix intact.
+	require.NoError(t, os.Truncate(path, int64(len(initial)+len(firstAppend))))
+
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	require.True(t, ok)
+	source := parser.SourceRef{Provider: parser.AgentCodex, Key: path, DisplayPath: path, FingerprintKey: path}
+	result, applied := engine.files.TryProviderIncrementalAppend(ctx, provider, source,
+		parser.DiscoveredFile{Agent: parser.AgentCodex, Path: path},
+		parser.SourceFingerprint{Key: path, Size: captured.Size(), MTimeNS: captured.ModTime().UnixNano()}, nil, "", nil, nil)
+	if result.RetentionLease != nil {
+		t.Cleanup(result.RetentionLease.Release)
+	}
+	require.False(t, applied, "a smaller Codex source must go through a replacing full parse")
+	assert.True(t, result.ForceReplace)
+	assert.Equal(t, "source shrank after fingerprint", result.FullParseReason)
+}
+
+func TestClaudeIncrementalAppendBoundsSidecarGrowth(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := openTestDB(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "project-a", "session-a.jsonl")
+	sidecar := filepath.Join(root, "project-a", "session-a", "tool-results", "output.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
+	require.NoError(t, os.WriteFile(sidecar, []byte("x"), 0o644))
+	initial := testjsonl.JoinJSONL(
+		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"start"}}`,
+		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"echo"}}]}}`,
+	)
+	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
+	engine := NewEngine(ctx, database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	appended := fmt.Sprintf(`{"type":"user","timestamp":"2024-01-01T10:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"<persisted-output>"}]},"toolUseResult":{"persistedOutputPath":%q}}`, sidecar)
+	testutil.AppendFile(t, path, appended+"\n")
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	require.True(t, ok)
+	provider = growingIncrementalProvider{Provider: provider, grow: func() {
+		require.NoError(t, os.WriteFile(sidecar, []byte(strings.Repeat("x", 2<<20)), 0o644))
+	}}
+	source := parser.SourceRef{Provider: parser.AgentClaude, Key: path, DisplayPath: path, FingerprintKey: path}
+	result, applied := engine.files.TryProviderIncrementalAppend(ctx, provider, source,
+		parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path},
+		parser.SourceFingerprint{Key: path, Size: info.Size(), MTimeNS: info.ModTime().UnixNano()}, nil, "", nil, nil)
+	require.True(t, applied)
+	require.NotNil(t, result.Incremental)
+	require.NotNil(t, result.RetentionLease)
+	t.Cleanup(result.RetentionLease.Release)
+
+	var parsedResultBytes int64
+	for _, msg := range result.Incremental.Msgs {
+		for _, toolResult := range msg.ToolResults {
+			parsedResultBytes += int64(len(toolResult.DecodedContent()))
+		}
+	}
+	for _, link := range result.Incremental.Links {
+		parsedResultBytes += int64(len(link.ResultContentRaw) + len(link.ResultContentText))
+	}
+	assert.LessOrEqual(t, parsedResultBytes, result.RetentionLease.Weight,
+		"parsed sidecar content must fit inside the reservation captured before parsing")
+}
+
+func TestClaudePlainAppendDoesNotReserveSplitScanWindow(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := openTestDB(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "project-a", "large-session.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	builder := testjsonl.NewSessionBuilder().AddClaudeUserWithUUID(
+		"2024-01-01T10:00:00Z", strings.Repeat("x", 300<<10), "a", "",
+	)
+	initial := builder.String()
+	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
+	engine := NewEngine(ctx, database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+
+	builder.AddClaudeAssistantWithUUID("2024-01-01T10:00:01Z", "next", "b", "a")
+	updated := builder.String()
+	testutil.AppendFile(t, path, updated[len(initial):])
+	captured, err := os.Stat(path)
+	require.NoError(t, err)
+	testutil.AppendFile(t, path, testjsonl.ClaudeUserJSON(
+		strings.Repeat("x", 600<<10), "2024-01-01T10:00:02Z")+"\n")
+	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	require.True(t, ok)
+	source := parser.SourceRef{Provider: parser.AgentClaude, Key: path, DisplayPath: path, FingerprintKey: path}
+	result, applied := engine.files.TryProviderIncrementalAppend(ctx, provider, source,
+		parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path},
+		parser.SourceFingerprint{Key: path, Size: captured.Size(), MTimeNS: captured.ModTime().UnixNano()}, nil, "", nil, nil)
+	require.True(t, applied)
+	require.NotNil(t, result.RetentionLease)
+	t.Cleanup(result.RetentionLease.Release)
+	assert.Equal(t, engine.writer.RetentionBudget().RetainedBytes(
+		captured.Size()-int64(len(initial))), result.RetentionLease.RetainedBytes,
+		"a plain append should reserve only the captured appended bytes")
+	require.NotNil(t, result.Incremental)
+	require.Len(t, result.Incremental.Msgs, 1)
+	assert.Equal(t, "next", result.Incremental.Msgs[0].Content)
+}
+
+func (p growingIncrementalProvider) ParseIncremental(ctx context.Context, req parser.IncrementalRequest) (parser.IncrementalOutcome, parser.IncrementalStatus, error) {
+	p.grow()
+	return p.Provider.ParseIncremental(ctx, req)
+}
+
 // TestIncrementalAppendStoresMtimeForTheParsedOffset covers a transcript that
-// grows between the engine's pre-parse stat and the parser's read. The stored
-// file_size then covers the later state while file_mtime still describes the
-// earlier one, so the next sync over the unchanged file sees a matching size
-// with a newer mtime and re-parses the whole transcript.
+// grows between the engine's pre-parse stat and the parser's read. The first
+// sync stores only the captured prefix, and the next sync reads the later
+// append without a full reparse.
 func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -43,29 +183,29 @@ func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 	// parsing, so info1 is the size and mtime it carries into the parse.
 	builder.AddClaudeUserWithUUID("2024-01-01T10:00:02Z", "next", "c", "b")
 	firstAppend := builder.String()
-	appendFile(t, path, firstAppend[len(initial):])
+	testutil.AppendFile(t, path, firstAppend[len(initial):])
 	preParseMtime := time.Now().Add(-time.Minute).Truncate(time.Millisecond)
 	require.NoError(t, os.Chtimes(path, preParseMtime, preParseMtime))
 	info1, err := os.Stat(path)
 	require.NoError(t, err)
 
 	// Grow the transcript again inside the stat-to-read window. The engine's
-	// path rewriter runs after tryProviderIncrementalAppend's stat and before
+	// path rewriter runs after TryProviderIncrementalAppend's stat and before
 	// the provider reads, which is exactly that window.
 	builder.AddClaudeAssistantWithUUID("2024-01-01T10:00:03Z", "done", "d", "c")
 	secondAppend := builder.String()
 	readMtime := preParseMtime.Add(time.Second)
 	grown := false
-	engine.pathRewriter = func(p string) string {
+	engine.writer.PathRewriter = func(p string) string {
 		if !grown {
 			grown = true
-			appendFile(t, path, secondAppend[len(firstAppend):])
+			testutil.AppendFile(t, path, secondAppend[len(firstAppend):])
 			require.NoError(t, os.Chtimes(path, readMtime, readMtime))
 		}
 		return p
 	}
 
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentClaude,
 		parser.ProviderConfig{Roots: []string{root}, Machine: "local"},
 	)
@@ -74,7 +214,7 @@ func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 		Provider: parser.AgentClaude, Key: path,
 		DisplayPath: path, FingerprintKey: path,
 	}
-	result, applied := engine.tryProviderIncrementalAppend(
+	result, applied := engine.files.TryProviderIncrementalAppend(
 		ctx, provider, pathRef,
 		parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path},
 		parser.SourceFingerprint{
@@ -86,30 +226,41 @@ func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 	require.True(t, applied, "incremental append must apply")
 	require.True(t, grown,
 		"the rewriter must run between the stat and the provider read")
-	require.NotNil(t, result.incremental)
+	require.NotNil(t, result.Incremental)
 
 	postRead, err := os.Stat(path)
 	require.NoError(t, err)
 	require.Greater(t, postRead.Size(), info1.Size(),
 		"the file must have grown after the pre-parse stat")
 
-	assert.Equal(t, postRead.Size(), result.incremental.fileSize,
-		"the stored offset covers the bytes the parser read")
-	assert.Equal(t, postRead.ModTime().UnixNano(),
-		result.incremental.fileMtime,
-		"the stored mtime must describe the same moment as the offset")
+	assert.Equal(t, info1.Size(), result.Incremental.FileSize)
+	assert.Equal(t, info1.ModTime().UnixNano(), result.Incremental.FileMtime)
+	require.Len(t, result.Incremental.Msgs, 1)
+	assert.Equal(t, "next", result.Incremental.Msgs[0].Content)
+	require.NoError(t, engine.writer.WriteIncremental(ctx, result.Incremental))
+	result.RetentionLease.Release()
 
-	require.NoError(t, engine.writeIncremental(ctx, result.incremental))
-	assert.True(t,
-		engine.shouldSkipFile(ctx, result.incremental.sessionID, postRead),
-		"an unchanged file must skip on the next sync, not full-parse",
+	result, applied = engine.files.TryProviderIncrementalAppend(
+		ctx, provider, pathRef,
+		parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path},
+		parser.SourceFingerprint{Key: path, Size: postRead.Size(), MTimeNS: postRead.ModTime().UnixNano()},
+		nil, "", nil, nil,
 	)
+	require.True(t, applied, "the later append must stay incremental")
+	require.NotNil(t, result.Incremental)
+	require.Len(t, result.Incremental.Msgs, 1)
+	assert.Equal(t, "done", result.Incremental.Msgs[0].Content)
+	assert.Equal(t, postRead.Size(), result.Incremental.FileSize)
+	require.NoError(t, engine.writer.WriteIncremental(ctx, result.Incremental))
+	result.RetentionLease.Release()
+	assert.True(t, engine.files.ShouldSkipFile(ctx, result.Incremental.SessionID, postRead))
 }
 
 // TestIncrementalAppendUnchangedSourceStillSkips guards the ordinary append
 // path: when nothing writes during the parse, the stored size and mtime still
 // describe the same moment and the next sync skips the unchanged transcript.
 func TestIncrementalAppendUnchangedSourceStillSkips(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -131,7 +282,7 @@ func TestIncrementalAppendUnchangedSourceStillSkips(t *testing.T) {
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 
 	builder.AddClaudeUserWithUUID("2024-01-01T10:00:02Z", "next", "c", "b")
-	appendFile(t, path, builder.String()[len(initial):])
+	testutil.AppendFile(t, path, builder.String()[len(initial):])
 	appendedAt := time.Now().Add(-time.Minute).Truncate(time.Millisecond)
 	require.NoError(t, os.Chtimes(path, appendedAt, appendedAt))
 
@@ -148,7 +299,7 @@ func TestIncrementalAppendUnchangedSourceStillSkips(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, info.Size(), storedSize)
 	assert.Equal(t, info.ModTime().UnixNano(), storedMtime)
-	assert.True(t, engine.shouldSkipFile(ctx, inc.ID, info),
+	assert.True(t, engine.files.ShouldSkipFile(ctx, inc.ID, info),
 		"a transcript that did not change must still skip",
 	)
 

@@ -5,6 +5,7 @@ import {
   displayToolResult,
   displayToolResultPreview,
   toolResultImageSources,
+  codeModePrinted,
 } from "./toolDisplay.js";
 import retainedFixtureSource from "./__fixtures__/retained-tool-image-1735.json?raw";
 
@@ -198,6 +199,24 @@ describe("displayToolResultPreview", () => {
     expect(preview).toBe(
       `agent-a:\nSaved\n\n${placeholder}\n\nagent-b:\n${placeholder}\n\nTrailing prose`,
     );
+  });
+});
+
+describe("codeModePrinted", () => {
+  it("keeps the status when nothing was printed or the script did not complete", () => {
+    const blocks = (...texts: string[]) =>
+      JSON.stringify(texts.map((text) => ({ type: "input_text", text })));
+    const completed = "Script completed\nWall time 0.1 seconds\nOutput:\n";
+    expect(codeModePrinted(blocks(completed))).toBe(completed);
+
+    const failed = "Script failed\nWall time 0.1 seconds\nOutput:\n";
+    expect(codeModePrinted(blocks(failed, "partial"))).toBe(`${failed}\npartial`);
+
+    const withImage = JSON.stringify([
+      { type: "input_text", text: completed },
+      { type: "input_image", image_url: "data:image/png;base64,iVBORw0KGgo=" },
+    ]);
+    expect(codeModePrinted(withImage)).toBeNull();
   });
 });
 

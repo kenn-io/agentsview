@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -25,8 +26,8 @@ type FrictionOptions struct {
 func ComputeSessionFriction(
 	s db.Session, msgs []db.Message, pressureMax *float64, o FrictionOptions,
 ) (u db.SessionFrictionUpdate, err error) {
-	if !db.FrictionInputFits(msgs) {
-		return db.SkippedFriction(), nil
+	if !frictiondb.FrictionInputFits(msgs) {
+		return frictiondb.SkippedFriction(), nil
 	}
 	defer func() {
 		if r := recover(); r != nil {
@@ -51,8 +52,19 @@ func ComputeSessionFriction(
 
 	u.RulesVersion = friction.RulesVersion
 	u.Findings = make([]db.FrictionFinding, 0, len(sigs))
+	var toolCalls map[int][]db.ToolCall
 	for _, sig := range sigs {
+		var groupKey *string
 		if sig.Kind == friction.KindError {
+			if toolCalls == nil {
+				toolCalls = make(map[int][]db.ToolCall)
+				for _, m := range msgs {
+					if len(m.ToolCalls) > 0 {
+						toolCalls[m.Ordinal] = m.ToolCalls
+					}
+				}
+			}
+			groupKey = frictionErrorGroupKey(s.Agent, sig, toolCalls)
 			sig.Text = friction.TruncateWithMarker(
 				sig.Text, friction.MaxErrorMessageLength,
 			)
@@ -70,6 +82,7 @@ func ComputeSessionFriction(
 			Evidence:       sig.Evidence,
 			Title:          title,
 			Fingerprint:    friction.FingerprintTitle(title),
+			ErrorGroupKey:  groupKey,
 			Seq:            sig.Seq,
 			RulesVersion:   friction.RulesVersion,
 		}
@@ -81,6 +94,42 @@ func ComputeSessionFriction(
 	}
 	u.Hash = db.FrictionHash(u.Findings, u.RulesVersion)
 	return u, nil
+}
+
+// frictionErrorGroupKey checks the same projected call the detector selected.
+// In particular, a result event without text can make the detector fall back
+// to a display summary; that summary may belong to an earlier update.
+func frictionErrorGroupKey(agent string, sig friction.Signal, calls map[int][]db.ToolCall) *string {
+	if sig.Ordinal == nil || sig.CallIndex == nil {
+		return nil
+	}
+	call := db.FindToolCallByIndex(calls[*sig.Ordinal], *sig.CallIndex)
+	if call == nil {
+		return nil
+	}
+	text, length := call.ResultContent, call.ResultContentLength
+	var source string
+	if last := db.OutcomeToolResultEvent(call.ResultEvents); last != nil {
+		if last.Status != "" {
+			text, length, source = last.Content, last.ContentLength, last.Source
+		} else {
+			// With no terminal status the detector reads the canonical
+			// summary. Its identity does not depend on how many events
+			// produced it. Do not merge a known incomplete summary.
+			for _, event := range call.ResultEvents {
+				if event.ContentLength > len(event.Content) {
+					return nil
+				}
+			}
+		}
+	}
+	if text != sig.Text || length > len(text) {
+		return nil
+	}
+	if key := friction.ErrorGroupKey(agent, call.ToolName, source, text); key != "" {
+		return new(key)
+	}
+	return nil
 }
 
 // RefreshFriction replaces the derived friction state in a prepared session.
@@ -104,7 +153,7 @@ func RefreshFriction(p *PreparedSession, options ContentOptions) error {
 			// Detectors are deterministic, so skip the session like the local
 			// backfill does rather than fail the content write.
 			log.Printf("friction: skipping %s: %v", p.Session.ID, err)
-			p.Friction = db.SkippedFriction()
+			p.Friction = frictiondb.SkippedFriction()
 		}
 	}
 	p.Session.FrictionCount = len(p.Friction.Findings)
@@ -132,20 +181,23 @@ func FrictionRawInput(
 			ContextTokens:     m.ContextTokens,
 			HasContextTokens:  m.HasContextTokens,
 		})
+		if m.SourceSubtype == parser.SourceSubtypeWithdrawn {
+			continue
+		}
 		for ci, tc := range m.ToolCalls {
 			c := friction.RawToolCall{
 				MessageOrdinal: m.Ordinal,
-				CallIndex:      ci,
-				ToolName:       tc.ToolName,
-				Category:       tc.Category,
-				InputJSON:      tc.InputJSON,
-				FilePath:       tc.FilePath,
-				ResultContent:  tc.ResultContent,
-				Timestamp:      ts,
+				CallIndex:      db.ResolvedToolCallIndex(ci, tc),
+				ToolName:       tc.ToolName, ToolUseID: tc.ToolUseID,
+				Category:      tc.Category,
+				InputJSON:     tc.InputJSON,
+				FilePath:      tc.FilePath,
+				ResultContent: tc.ResultContent,
+				Timestamp:     ts,
 			}
-			if n := len(tc.ResultEvents); n > 0 {
-				last := tc.ResultEvents[n-1]
+			if last := db.OutcomeToolResultEvent(tc.ResultEvents); last != nil {
 				c.LastEventContent = last.Content
+				c.LastEventSource = last.Source
 				c.EventStatus = last.Status
 			}
 			calls = append(calls, c)

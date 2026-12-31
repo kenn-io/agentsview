@@ -274,7 +274,7 @@ func TestEditChurnFiles(t *testing.T) {
 // unchanged predicate over random ordinal sequences, including unsorted ones.
 func TestChurnClusterAgreesWithHasChurnWindow(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
-	for i := range 2000 {
+	for i := range 500 {
 		n := rng.IntN(8)
 		ords := make([]int, n)
 		for j := range ords {

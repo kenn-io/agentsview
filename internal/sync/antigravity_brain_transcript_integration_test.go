@@ -9,16 +9,19 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
 func TestAntigravityBrainReadFailurePreservesArchive(t *testing.T) {
+	t.Parallel()
 	for _, withDatabase := range []bool{false, true} {
 		name := "standalone"
 		if withDatabase {
 			name = "database companion"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			const id = dbtest.AntigravityTitleID
 			path := dbtest.WriteAntigravityTitleTranscript(t, root, "keep this archived message")
@@ -27,7 +30,7 @@ func TestAntigravityBrainReadFailurePreservesArchive(t *testing.T) {
 				require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 				copyAntigravityCLITestSchemaTemplate(t, dbPath)
 			}
-			provider, ok := parser.NewProvider(parser.AgentAntigravity, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := providers.New(parser.AgentAntigravity, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -59,6 +62,7 @@ func TestAntigravityBrainReadFailurePreservesArchive(t *testing.T) {
 }
 
 func TestAntigravityBrainDatabaseTransitionsKeepOneSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const id = dbtest.AntigravityTitleID
 	const sessionID = "antigravity:" + id

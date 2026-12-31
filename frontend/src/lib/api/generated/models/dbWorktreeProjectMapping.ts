@@ -10,6 +10,7 @@ export interface DbWorktreeProjectMapping {
   machine: string;
   original_project: string;
   path_prefix: string;
+  pattern: string;
   project: string;
   updated_at: string;
 }

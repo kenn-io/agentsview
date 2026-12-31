@@ -12,8 +12,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -40,7 +44,7 @@ func BenchmarkCodexCheckpointAppendResume(b *testing.B) {
 	ctx := b.Context()
 	root, path, prefix, tail, startOrdinal := writeCodexSyncBenchmarkTranscript(b)
 
-	database, err := db.Open(ctx, filepath.Join(b.TempDir(), "bench.db"))
+	database, err := archivedb.Wrap(db.Open(ctx, filepath.Join(b.TempDir(), "bench.db")))
 	require.NoError(b, err)
 	engine := NewEngine(ctx, database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -69,7 +73,7 @@ func BenchmarkCodexCheckpointAppendResume(b *testing.B) {
 		Roots:   []string{root},
 		Machine: "benchmark-host",
 	}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	provider, ok := providers.New(parser.AgentCodex, cfg)
 	require.True(b, ok)
 	source, found, err := provider.FindSource(ctx, parser.FindSourceRequest{
 		FullSessionID: sessionID,
@@ -89,7 +93,7 @@ func BenchmarkCodexCheckpointAppendResume(b *testing.B) {
 
 	// Per append the source reads are bounded: the anchor window (twice)
 	// plus the tail (fingerprint resume, parse, committed-prefix resume).
-	b.SetBytes(int64(len(tail)) + 2*codexCheckpointAnchorSize)
+	b.SetBytes(int64(len(tail)) + 2*sourcefile.CodexCheckpointAnchorSize)
 	b.ReportAllocs()
 	b.ResetTimer()
 	b.StartTimer()
@@ -122,18 +126,18 @@ func runCodexCheckpointAppendReads(
 		Path:  path,
 		Agent: parser.AgentCodex,
 	}
-	res, err := engine.codexCheckpointFingerprint(ctx, source, file)
+	res, err := engine.files.CodexCheckpointFingerprint(ctx, source, file)
 	if err != nil {
 		return parser.IncrementalOutcome{}, err
 	}
-	if res.decision != codexCheckpointAppend {
+	if res.Decision != sourcefile.CodexCheckpointAppend {
 		return parser.IncrementalOutcome{}, fmt.Errorf(
-			"checkpoint gate decided %d, want append", res.decision,
+			"checkpoint gate decided %d, want append", res.Decision,
 		)
 	}
 	outcome, status, err := provider.ParseIncremental(ctx, parser.IncrementalRequest{
 		Source:       source,
-		Fingerprint:  res.fingerprint,
+		Fingerprint:  res.Fingerprint,
 		SessionID:    "codex:" + codexSyncBenchmarkUUID,
 		Offset:       cp.Offset,
 		StartOrdinal: startOrdinal,
@@ -151,11 +155,11 @@ func runCodexCheckpointAppendReads(
 		)
 	}
 	// The engine's remaining checkpoint work for the append.
-	state, hash, err := codexResumeHash(path, cp.Offset, cp.Offset+outcome.ConsumedBytes, blobs.HashState)
+	state, hash, err := sourcefile.CodexResumeHash(path, cp.Offset, cp.Offset+outcome.ConsumedBytes, blobs.HashState)
 	if err != nil {
 		return outcome, err
 	}
-	anchorDigest, err := codexCheckpointAnchorDigest(
+	anchorDigest, err := sourcefile.CodexCheckpointAnchorDigest(
 		path, cp.Offset+outcome.ConsumedBytes,
 	)
 	if err != nil {
@@ -165,9 +169,9 @@ func runCodexCheckpointAppendReads(
 	if err != nil {
 		return outcome, err
 	}
-	inode, device := getFileIdentity(path, info)
-	changeTime, _ := fileChangeTime(path, info)
-	built, _ := buildCodexCheckpoint(
+	inode, device := filestat.Identity(path, info)
+	changeTime, _ := filestat.ChangeTime(path, info)
+	built, _ := sourcefile.BuildCodexCheckpoint(
 		"codex:"+codexSyncBenchmarkUUID,
 		"codex",
 		path,
@@ -286,7 +290,7 @@ func BenchmarkCodexLateToolOutputDebouncedBurst(b *testing.B) {
 	ctx := b.Context()
 	root, path, _ := writeCodexLateToolBenchmarkTranscript(b)
 
-	database, err := db.Open(ctx, filepath.Join(b.TempDir(), "bench.db"))
+	database, err := archivedb.Wrap(db.Open(ctx, filepath.Join(b.TempDir(), "bench.db")))
 	require.NoError(b, err)
 	engine := NewEngine(ctx, database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -307,10 +311,9 @@ func BenchmarkCodexLateToolOutputDebouncedBurst(b *testing.B) {
 
 	// Stretch the debounce window so the flush timer cannot fire inside
 	// the timed loop (same rationale as BenchmarkSyncPathsIncrementalAppend).
-	engine.signalSched.mu.Lock()
-	engine.signalSched.interval = time.Hour
-	engine.signalSched.quiet = time.Hour
-	engine.signalSched.mu.Unlock()
+	engine.writer.SignalSched.Mu.Lock()
+	engine.writer.SignalSched.Interval = time.Hour
+	engine.writer.SignalSched.Mu.Unlock()
 
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(b, err)

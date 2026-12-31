@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -20,9 +21,8 @@ import (
 // and secret_findings rows to PostgreSQL. It also verifies idempotency
 // (delete-before-insert prevents duplicates on re-push).
 func TestPGPushSecrets(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(
@@ -95,7 +95,7 @@ func TestPGPushSecrets(t *testing.T) {
 
 	// ListSecretFindings must return the pushed finding with
 	// Project and Agent populated.
-	fpage, err := store.ListSecretFindings(ctx, db.SecretFindingFilter{
+	fpage, err := store.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{
 		Limit: 10,
 	})
 	require.NoError(t, err, "ListSecretFindings")
@@ -111,7 +111,7 @@ func TestPGPushSecrets(t *testing.T) {
 	r2, err := ps.Push(ctx, false, nil)
 	require.NoError(t, err, "second push")
 	assert.Equal(t, 0, r2.SessionsPushed, "second push should be no-op")
-	fpage2, err := store.ListSecretFindings(ctx, db.SecretFindingFilter{
+	fpage2, err := store.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{
 		Limit: 10,
 	})
 	require.NoError(t, err, "ListSecretFindings after re-push")
@@ -122,9 +122,8 @@ func TestPGPushSecrets(t *testing.T) {
 // whether it changed any rows, so the caller can bump sessions.updated_at
 // for secret-only changes that pushSession and pushMessages would miss.
 func TestPushSecretFindingsReportsChange(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(
@@ -240,10 +239,8 @@ func TestPGPassfileConnects(t *testing.T) {
 }
 
 func TestPGPushCycle(t *testing.T) {
-	pgURL := testPGURL(t)
-
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(

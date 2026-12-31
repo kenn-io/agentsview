@@ -12,23 +12,25 @@ import (
 )
 
 const (
-	EnabledEnv            = "AGENTSVIEW_TELEMETRY_ENABLED"
-	GenericEnabledEnv     = kittelemetry.GenericEnabledEnv
-	EventDaemonActive     = "daemon_active"
-	EventSetupFinished    = "setup_finished"
-	EventAppOpened        = "app_opened"
-	EventVisitEnded       = "visit_ended"
-	EventScreenViewed     = "screen_viewed"
-	EventSearchRun        = "search_run"
-	EventSearchEmpty      = "search_empty"
-	EventErrorShown       = "error_shown"
-	EventSyncFailed       = "sync_failed"
-	EventSessionViewed    = "session_viewed"
-	EventExportRun        = "export_run"
-	EventInsightGenerated = "insight_generated"
-	EventAnalyticsViewed  = "analytics_viewed"
-	application           = "agentsview"
-	envPrefix             = "AGENTSVIEW"
+	EnabledEnv             = "AGENTSVIEW_TELEMETRY_ENABLED"
+	GenericEnabledEnv      = kittelemetry.GenericEnabledEnv
+	EventDaemonActive      = "daemon_active"
+	EventSetupFinished     = "setup_finished"
+	EventAppOpened         = "app_opened"
+	EventVisitEnded        = "visit_ended"
+	EventScreenViewed      = "screen_viewed"
+	EventSearchRun         = "search_run"
+	EventSearchEmpty       = "search_empty"
+	EventErrorShown        = "error_shown"
+	EventSyncFailed        = "sync_failed"
+	EventSessionViewed     = "session_viewed"
+	EventExportRun         = "export_run"
+	EventInsightGenerated  = "insight_generated"
+	EventAnalyticsViewed   = "analytics_viewed"
+	EventBetaNoticeShown   = "beta_notice_shown"
+	EventBetaNoticeClicked = "beta_notice_clicked"
+	application            = "agentsview"
+	envPrefix              = "AGENTSVIEW"
 )
 
 var ErrUnsupportedEvent = kittelemetry.ErrUnsupportedEvent
@@ -80,7 +82,6 @@ func DisabledReporter() *Reporter {
 func NewReporterOrDisabled(opts Options) *Reporter {
 	reporter, err := NewReporter(opts)
 	if err != nil {
-		slog.Warn("telemetry disabled", "err", err)
 		return DisabledReporter()
 	}
 	return reporter
@@ -154,9 +155,11 @@ func newKitReporter(opts Options) (*kittelemetry.Reporter, error) {
 }
 
 // kitOptions leaves APIKey empty so kit uses the project key that release
-// builds set at link time.
+// builds set at link time, and discards SDK logs so reporting stays out of
+// the app's output.
 func kitOptions(opts Options) kittelemetry.Options {
 	return kittelemetry.Options{
+		Logger:      slog.New(slog.DiscardHandler),
 		Application: application,
 		EnvPrefix:   envPrefix,
 		DistinctID:  opts.InstallationID,
@@ -173,6 +176,8 @@ func allowedEventOptions(opts Options) []kittelemetry.Option {
 		kittelemetry.WithAllowedEvent(EventSetupFinished),
 		kittelemetry.WithAllowedEvent(EventAppOpened),
 		kittelemetry.WithAllowedEvent(EventSearchEmpty),
+		kittelemetry.WithAllowedEvent(EventBetaNoticeShown),
+		kittelemetry.WithAllowedEvent(EventBetaNoticeClicked),
 		kittelemetry.WithAllowedEvent(EventErrorShown, kittelemetry.RequireProperty("kind", outcomeValues("search", "session", "insight", "analytics", "export", "other"))),
 		kittelemetry.WithAllowedEvent(EventSyncFailed, kittelemetry.RequireProperty("reason", outcomeValues("request", "sign_in_required", "browser_extension", "already_running", "other"))),
 		kittelemetry.WithAllowedEvent(EventVisitEnded,

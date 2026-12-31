@@ -27,4 +27,16 @@ describe("SkillBlock", () => {
 
     expect(document.querySelector(".skill-label")?.textContent).toBe("技能：未知");
   });
+
+  it("shows a file link in the skill body as code", async () => {
+    component = mount(SkillBlock, {
+      target: document.body,
+      props: { content: "Read [the guide](docs/guide.md)." },
+    });
+    document.querySelector<HTMLButtonElement>(".skill-header")!.click();
+    await tick();
+
+    const body = document.querySelector(".skill-content")!;
+    expect(body.querySelector("a")).toBeNull();
+  });
 });

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // searchContentSemantic runs mode "semantic" on the ClickHouse store,
@@ -16,7 +17,7 @@ import (
 // sidebar-child exclusion), routes the survivors through the same
 // subordinate penalty hybrid uses, enriches the anchor messages in one
 // query, and returns them in rank order truncated to f.Limit. The caller has
-// already run db.ValidateSemanticFilter and confirmed a searcher is wired.
+// already run searchdb.ValidateSemanticFilter and confirmed a searcher is wired.
 func (s *Store) searchContentSemantic(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
@@ -24,7 +25,7 @@ func (s *Store) searchContentSemantic(
 	if searcher == nil {
 		return db.ContentSearchPage{}, s.semanticUnavailableError()
 	}
-	k := max(f.Limit*4, db.SemanticOverfetchMin)
+	k := max(f.Limit*4, searchdb.SemanticOverfetchMin)
 	surviving, err := s.survivingVectorHits(ctx, f, searcher, k)
 	if err != nil {
 		return db.ContentSearchPage{}, err
@@ -32,7 +33,7 @@ func (s *Store) searchContentSemantic(
 	if len(surviving) == 0 {
 		return db.ContentSearchPage{}, nil
 	}
-	surviving = db.ApplySubordinatePenalty(surviving)
+	surviving = searchdb.ApplySubordinatePenalty(surviving)
 
 	meta, err := s.enrichSemanticHits(ctx, surviving)
 	if err != nil {
@@ -59,6 +60,7 @@ func (s *Store) searchContentSemantic(
 			Relationship:    info.relationshipType,
 			ParentSessionID: info.parentSessionID,
 			Sidechain:       info.isSidechain,
+			System:          info.isSystem,
 			Timestamp:       info.timestamp,
 			Snippet:         f.SemanticSnippet(info.content, h.Snippet),
 			Score:           &score,
@@ -77,7 +79,7 @@ func (s *Store) searchContentSemantic(
 func (s *Store) survivingVectorHits(
 	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int,
 ) ([]db.VectorHit, error) {
-	return db.SelectSurvivingVectorHits(ctx, f, searcher, k, s.semanticAllowedSessionIDs)
+	return searchdb.SelectSurvivingVectorHits(ctx, f, searcher, k, s.semanticAllowedSessionIDs)
 }
 
 // semanticAllowedSessionIDs returns activity eligibility for ids passing
@@ -134,7 +136,7 @@ type semanticHitInfo struct {
 	machine                                  string
 	displayName                              *string
 	relationshipType, parentSessionID        string
-	isSidechain                              bool
+	isSidechain, isSystem                    bool
 }
 
 // enrichSemanticHits looks up session and message metadata for the hits'
@@ -177,10 +179,9 @@ func (s *Store) enrichSemanticHitChunk(
 		SELECT m.session_id, s.project, s.agent, s.machine, COALESCE(s.display_name, s.session_name), m.role, m.ordinal,
 			m.timestamp, m.content,
 			s.relationship_type, COALESCE(s.parent_session_id, ''),
-			m.is_sidechain
-		FROM refs r
-		JOIN messages m ON m.session_id = r.session_id AND m.ordinal = r.ordinal
-		JOIN sessions s ON s.id = m.session_id`, args...)
+			m.is_sidechain, m.is_system
+		FROM `+refMessagesSQL+` m
+		JOIN sessions s ON s.id = m.session_id WHERE `+db.NotWithdrawnSQL("m"), args...)
 	if err != nil {
 		return fmt.Errorf("clickhouse semantic search enrich: %w", err)
 	}
@@ -193,7 +194,7 @@ func (s *Store) enrichSemanticHitChunk(
 		if err := rows.Scan(&ref.SessionID, &info.project, &info.agent, &info.machine, &info.displayName,
 			&info.role, &ordinal, &ts, &info.content,
 			&info.relationshipType, &info.parentSessionID,
-			&info.isSidechain); err != nil {
+			&info.isSidechain, &info.isSystem); err != nil {
 			return fmt.Errorf("scanning clickhouse semantic hit: %w", err)
 		}
 		ref.Ordinal = int(ordinal)

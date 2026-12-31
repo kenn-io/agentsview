@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	kitvec "go.kenn.io/kit/vector"
 	"go.kenn.io/kit/vector/sqlitevec"
@@ -39,8 +40,13 @@ func explainVectorPlan(t *testing.T, ix *Index, query string, args ...any) []str
 	return details
 }
 
+func (ix *Index) countPending(ctx context.Context, fp string) (int64, error) {
+	total, _, err := ix.scanPending(ctx, fp, time.Time{})
+	return total, err
+}
+
 // TestPendingContentQueryPlanSkipsStampedDocumentContent is the regression
-// guard for countPending reading every mirror document's content on every
+// guard for scanPending reading every mirror document's content on every
 // after-sync refresh. The pending set must resolve through the mirror's
 // covering index, and content must only be read per pending doc_key.
 func TestPendingContentQueryPlanSkipsStampedDocumentContent(t *testing.T) {
@@ -48,18 +54,20 @@ func TestPendingContentQueryPlanSkipsStampedDocumentContent(t *testing.T) {
 	ordinal, err := ix.ordinalForFingerprint(t.Context(), gen.Fingerprint())
 	require.NoError(t, err)
 
-	plan := explainVectorPlan(t, ix, ix.pendingContentQuery(), ordinal)
-	joined := strings.Join(plan, "\n")
+	for _, settling := range []bool{false, true} {
+		plan := explainVectorPlan(t, ix, ix.pendingContentQuery(settling), ordinal)
+		joined := strings.Join(plan, "\n")
 
-	assert.Contains(t, joined,
-		"SCAN d USING COVERING INDEX idx_vector_messages_revision",
-		"the pending set must come from the covering index:\n%s", joined)
-	assert.Contains(t, joined,
-		"SEARCH d USING INDEX sqlite_autoindex_vector_messages_1 (doc_key=?)",
-		"content must be fetched per pending doc_key:\n%s", joined)
-	for _, line := range plan {
-		assert.NotEqual(t, "SCAN d", line,
-			"no step may read every mirror row's content:\n%s", joined)
+		assert.Contains(t, joined,
+			"SCAN d USING COVERING INDEX idx_vector_messages_revision",
+			"the pending set must come from the covering index:\n%s", joined)
+		assert.Contains(t, joined,
+			"SEARCH d USING INDEX sqlite_autoindex_vector_messages_1 (doc_key=?)",
+			"content must be fetched per pending doc_key:\n%s", joined)
+		for _, line := range plan {
+			assert.NotEqual(t, "SCAN d", line,
+				"no step may read every mirror row's content:\n%s", joined)
+		}
 	}
 }
 

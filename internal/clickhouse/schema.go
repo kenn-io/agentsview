@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -10,14 +11,22 @@ import (
 	"strconv"
 	"strings"
 
+	chdriver "github.com/ClickHouse/clickhouse-go/v2"
+
 	"go.kenn.io/agentsview/internal/db"
 )
 
 // SchemaVersion is recorded in sync_metadata after EnsureSchema. Columns
 // added later ship as ADD COLUMN IF NOT EXISTS entries in the table specs,
 // so an older mirror upgrades in place; the version tells operators and
-// status output which shape a mirror has.
-const SchemaVersion = 9
+// status output which shape a mirror has. Version 11 converts string columns
+// with few distinct values to LowCardinality (see upgradeColumns).
+// Version 12 moves pricing metadata out of model_pricing (see
+// movePricingMeta) and stores pricing times as timestamps (see
+// typePricingTimes). Version 13 records launcher-link provenance. Version 14
+// adds the fork source of a session. Version 15 records direct skill uses.
+// Version 16 defaults large transcript columns to ZSTD(3).
+const SchemaVersion = 16
 
 // Metadata keys shared by every archive that pushes into the mirror.
 const (
@@ -35,11 +44,13 @@ const (
 	identityRevisionKeyBase     = "agentsview_identity_revision"
 	mappingRevisionKeyBase      = "agentsview_mapping_revision"
 	curationFingerprintKeyBase  = "agentsview_curation_fingerprint"
-	cursorUsageMaxIDKeyBase     = "agentsview_cursor_usage_max_id"
+	cursorUsageMaxIDKeyBase     = "agentsview_cursor_usage_max_id_v2"
+	cursorConvMaxIDKeyBase      = "agentsview_cursor_conversation_max_id_v1"
 	usageSnapshotReadyKeyBase   = "agentsview_usage_snapshot_ready"
-	commitLinksReadyKeyBase     = "agentsview_commit_links_ready_v2"
+	commitLinksReadyKeyBase     = "agentsview_commit_links_ready_v3"
 	messageDialogueReadyKeyBase = "agentsview_message_dialogue_ready"
 	storedCountRepairKeyBase    = "agentsview_stored_message_count_repair"
+	launcherRowsReadyKeyBase    = "agentsview_launcher_rows_ready"
 	databaseIDKeyBase           = "agentsview_source_database_id"
 	fullPushRunKeyBase          = "agentsview_full_push_run"
 )
@@ -73,14 +84,19 @@ type columnSpec struct {
 	name string
 	typ  string
 	// def is an optional DEFAULT expression. Empty uses the type default.
-	def string
+	def   string
+	codec string
 }
 
 func (c columnSpec) ddl() string {
-	if c.def == "" {
-		return c.name + " " + c.typ
+	ddl := c.name + " " + c.typ
+	if c.def != "" {
+		ddl += " DEFAULT " + c.def
 	}
-	return c.name + " " + c.typ + " DEFAULT " + c.def
+	if c.codec != "" {
+		ddl += " " + c.codec
+	}
+	return ddl
 }
 
 // indexSpec is a data skipping index.
@@ -138,7 +154,22 @@ var sessionIDTailIndex = indexSpec{
 	typ:  "bloom_filter(0.01)",
 }
 
+// sessionParentIDIndex lets child-session and tree-marker lookups skip
+// granules that contain none of the requested parent_session_id values.
+// Most sessions have NULL parent_session_id and descendant walks batch
+// parent_session_id IN (...) per BFS level, so 0.001 keeps false positives
+// low even for multi-parent batches while staying compact on disk.
+var sessionParentIDIndex = indexSpec{
+	name: "parent_session_id",
+	expr: "parent_session_id",
+	typ:  "bloom_filter(0.001)",
+}
+
 func col(name, typ string) columnSpec { return columnSpec{name: name, typ: typ} }
+
+func zstdString(name string) columnSpec {
+	return columnSpec{name: name, typ: tString, codec: "CODEC(ZSTD(3))"}
+}
 
 func colDefault(name, typ, def string) columnSpec {
 	return columnSpec{name: name, typ: typ, def: def}
@@ -150,7 +181,7 @@ var pricingRateColumns = []columnSpec{
 	col("cache_creation_microdollars_per_mtok", tInt),
 	col("cache_creation_1h_microdollars_per_mtok", tInt),
 	col("cache_read_microdollars_per_mtok", tInt),
-	col("updated_at", tString),
+	col("updated_at", tNullTime),
 }
 
 var projectIdentityColumns = []columnSpec{
@@ -200,11 +231,11 @@ var mirrorTables = []tableSpec{
 			col("id", tString),
 			col("project", tString),
 			col("project_assigned", tBool),
-			colDefault("machine", tString, "'local'"),
-			colDefault("agent", tString, "'claude'"),
+			colDefault("machine", tLowString, "'local'"),
+			colDefault("agent", tLowString, "'claude'"),
 			col("agent_label", tString),
-			col("entrypoint", tString),
-			col("session_kind", tString),
+			col("entrypoint", tLowString),
+			col("session_kind", tLowString),
 			col("first_message", tNullString),
 			col("display_name", tNullString),
 			col("session_name", tNullString),
@@ -221,7 +252,8 @@ var mirrorTables = []tableSpec{
 			col("local_modified_at", tNullTime),
 			colDefault("transcript_revision", tString, "'0'"),
 			col("parent_session_id", tNullString),
-			col("relationship_type", tString),
+			col("relationship_type", tLowString),
+			col("is_launched", "Nullable(Bool)"),
 			col("total_output_tokens", tInt),
 			col("peak_context_tokens", tInt),
 			col("has_total_output_tokens", tBool),
@@ -231,9 +263,9 @@ var mirrorTables = []tableSpec{
 			col("tool_retry_count", tInt),
 			col("edit_churn_count", tInt),
 			col("consecutive_failure_max", tInt),
-			colDefault("outcome", tString, "'unknown'"),
-			colDefault("outcome_confidence", tString, "'low'"),
-			col("ended_with_role", tString),
+			colDefault("outcome", tLowString, "'unknown'"),
+			colDefault("outcome_confidence", tLowString, "'low'"),
+			col("ended_with_role", tLowString),
 			col("final_failure_streak", tInt),
 			col("signals_pending_since", tNullString),
 			col("compaction_count", tInt),
@@ -255,9 +287,10 @@ var mirrorTables = []tableSpec{
 			col("cwd", tString),
 			col("git_branch", tString),
 			col("source_session_id", tString),
+			col("forked_from_session_id", tString),
 			col("source_version", tString),
 			col("group_key", tString),
-			col("transcript_fidelity", tString),
+			col("transcript_fidelity", tLowString),
 			col("parser_malformed_lines", tInt),
 			col("is_truncated", tBool),
 			col("deleted_at", tNullTime),
@@ -273,7 +306,7 @@ var mirrorTables = []tableSpec{
 			col("labels", tStringArray),
 			col("last_message_at", tNullTime),
 			col("agentsview_push_fingerprint", tString),
-			col("source_archive_id", tString),
+			col("source_archive_id", tLowString),
 			col("stored_message_count", tNullInt),
 			// Dashboard facts: per-session counts push derives from the
 			// messages it writes, valid only on rows whose
@@ -291,8 +324,38 @@ var mirrorTables = []tableSpec{
 			col("fact_velocity_first_response", tNullFloat),
 			col("fact_velocity_active_seconds", tFloat),
 			col("fact_velocity_assistant_chars", tInt),
+			// agentsview_content_fingerprint hashes what a push writes for
+			// the session outside the session row (see contentFingerprint).
+			// Rows written before the column existed hold ''.
+			col("agentsview_content_fingerprint", tString),
+			// content_version is the oldest push version among the session's
+			// current dependent rows. A push that finds them unchanged
+			// rewrites only the session row and keeps this value, and a push
+			// that appends messages keeps it too, so reads that pair
+			// dependent rows with their session accept rows at or above it.
+			// Rows written before the column existed read it from
+			// push_version.
+			colDefault("content_version", tVersion, pushVersionCol),
+			// agentsview_message_rows_fingerprint hashes the message, tool
+			// call, result event, and image text rows stored for the
+			// session (see messageRowsFingerprints), so a later push can
+			// tell that those rows are a prefix of the local session and
+			// append only the rest. Rows written before the column existed
+			// hold '' and get a full rewrite when their content changes.
+			col("agentsview_message_rows_fingerprint", tString),
+			// agentsview_leading_message_rows_fingerprint hashes the same
+			// rows without the last stored message's, so a push can keep the
+			// rest when only that message changed, as when its tool call got
+			// its result. Rows written before the column existed hold ''.
+			col("agentsview_leading_message_rows_fingerprint", tString),
+			// rows_version is the newest push version among the session's
+			// current dependent rows. A push that rewrites only the session
+			// row keeps it, so rows another push wrote after it stay
+			// recognizable as unpublished; see keptRowsPublished. Rows
+			// written before the column existed read it from push_version.
+			colDefault("rows_version", tVersion, pushVersionCol),
 		},
-		indexes: []indexSpec{sessionIDTailIndex},
+		indexes: []indexSpec{sessionIDTailIndex, sessionParentIDIndex},
 		orderBy: []string{"id"},
 	},
 	{
@@ -301,8 +364,8 @@ var mirrorTables = []tableSpec{
 			col("id", tInt),
 			col("session_id", tString),
 			col("ordinal", tInt),
-			col("role", tString),
-			col("content", tString),
+			col("role", tLowString),
+			zstdString("content"),
 			col("thinking_text", tString),
 			col("dialogue_text", tNullString),
 			col("timestamp", tNullTime),
@@ -310,23 +373,28 @@ var mirrorTables = []tableSpec{
 			col("has_tool_use", tBool),
 			col("content_length", tInt),
 			col("is_system", tBool),
-			col("model", tString),
-			col("reasoning_effort", tString),
+			col("model", tLowString),
+			col("reasoning_effort", tLowString),
 			col("token_usage", tString),
 			col("context_tokens", tInt),
 			col("output_tokens", tInt),
-			col("provider_id", tString),
+			col("provider_id", tLowString),
 			col("has_context_tokens", tBool),
 			col("has_output_tokens", tBool),
 			col("claude_message_id", tString),
 			col("claude_request_id", tString),
-			col("source_type", tString),
-			col("source_subtype", tString),
-			col("prompt_source", tString),
+			col("source_type", tLowString),
+			col("source_subtype", tLowString),
+			col("prompt_source", tLowString),
+			col("direct_skills", tString),
 			col("source_uuid", tString),
 			col("source_parent_uuid", tString),
 			col("is_sidechain", tBool),
 			col("is_compact_boundary", tBool),
+		},
+		indexes: []indexSpec{
+			textIndex("dialogue_pieces_v2", "COALESCE(dialogue_text, content)"),
+			textIndex("thinking_pieces_v2", "thinking_text"),
 		},
 		orderBy: []string{"session_id", "ordinal"},
 	},
@@ -336,17 +404,17 @@ var mirrorTables = []tableSpec{
 			col("id", tInt),
 			col("session_id", tString),
 			col("message_ordinal", tNullInt),
-			col("source", tString),
-			col("model", tString),
-			col("provider_id", tString),
+			col("source", tLowString),
+			col("model", tLowString),
+			col("provider_id", tLowString),
 			col("input_tokens", tInt),
 			col("output_tokens", tInt),
 			col("cache_creation_input_tokens", tInt),
 			col("cache_read_input_tokens", tInt),
 			col("reasoning_tokens", tInt),
 			col("cost_microdollars", tNullInt),
-			col("cost_status", tString),
-			col("cost_source", tString),
+			col("cost_status", tLowString),
+			col("cost_source", tLowString),
 			col("occurred_at", tNullTime),
 			col("dedup_key", tString),
 		},
@@ -377,6 +445,21 @@ var mirrorTables = []tableSpec{
 		orderBy: []string{"session_id"},
 	},
 	{
+		// One row per session, the latest push winning: the usage total
+		// the agent recorded for the whole session. Usage reads never
+		// include it; models stay the archive's JSON text.
+		name: "session_usage_totals",
+		columns: []columnSpec{
+			col("session_id", tString),
+			col("source", tString),
+			col("subagent_scope", tString),
+			col("cost_microdollars", tNullInt),
+			col("incomplete", tBool),
+			colDefault("models_json", tString, "'[]'"),
+		},
+		orderBy: []string{"session_id"},
+	},
+	{
 		name: "cursor_usage_events",
 		columns: []columnSpec{
 			col("id", tInt),
@@ -394,6 +477,28 @@ var mirrorTables = []tableSpec{
 			col("user_email", tString),
 			col("is_headless", tBool),
 			col("dedup_key", tString),
+		},
+		orderBy: []string{"dedup_key", "id"},
+	},
+	{
+		name: "cursor_usage_conversations",
+		columns: []columnSpec{
+			col("id", tInt),
+			colDefault("agent", tString, "'cursor'"),
+			col("occurred_at", tNullTime),
+			col("model", tString),
+			col("kind", tString),
+			col("input_tokens", tInt),
+			col("output_tokens", tInt),
+			col("cache_write_tokens", tInt),
+			col("cache_read_tokens", tInt),
+			col("charged_microdollars", tInt),
+			col("cursor_token_fee_microdollars", tInt),
+			col("user_id", tString),
+			col("user_email", tString),
+			col("is_headless", tBool),
+			col("dedup_key", tString),
+			col("fingerprint", tString),
 		},
 		orderBy: []string{"dedup_key", "id"},
 	},
@@ -418,9 +523,14 @@ var mirrorTables = []tableSpec{
 			col("source_ref", tString),
 			col("source", tString),
 			col("data_json", tString),
-			col("updated_at", tString),
+			col("updated_at", tNullTime),
 		},
 		orderBy: []string{"singleton"},
+	},
+	{
+		name:    "pricing_meta",
+		columns: []columnSpec{col("key", tString), col("value", tString)},
+		orderBy: []string{"key"},
 	},
 	{
 		// usage_event_prices holds what Go priced for one distinct set of
@@ -500,6 +610,7 @@ var mirrorTables = []tableSpec{
 			col("original_project", tString),
 			colDefault("enabled", tBool, "true"),
 			col("updated_at", tString),
+			col("pattern", tString),
 		},
 		orderBy: []string{"source_archive_id", "machine", "path_prefix"},
 	},
@@ -509,16 +620,16 @@ var mirrorTables = []tableSpec{
 			col("message_id", tInt),
 			col("message_ordinal", tInt),
 			col("session_id", tString),
-			col("tool_name", tString),
+			col("tool_name", tLowString),
 			col("observed_outcome", tNullString),
 			col("observed_repeat", tNullString),
 			col("sequence_ending", tNullString),
 
-			col("category", tString),
+			col("category", tLowString),
 			col("call_index", tInt),
 			col("tool_use_id", tString),
-			col("input_json", tString),
-			col("skill_name", tString),
+			zstdString("input_json"),
+			col("skill_name", tLowString),
 			col("result_content_length", tInt),
 			col("result_content", tString),
 			col("subagent_session_id", tString),
@@ -531,6 +642,7 @@ var mirrorTables = []tableSpec{
 			col("message_model", tLowString),
 			col("message_facts", tBool),
 		},
+		indexes: []indexSpec{textIndex("input_pieces_v2", "input_json"), textIndex("result_pieces_v2", "result_content")},
 		orderBy: []string{"session_id", "message_ordinal", "call_index"},
 	},
 	{
@@ -542,13 +654,14 @@ var mirrorTables = []tableSpec{
 			col("tool_use_id", tString),
 			col("agent_id", tString),
 			col("subagent_session_id", tString),
-			col("source", tString),
-			col("status", tString),
-			col("content", tString),
+			col("source", tLowString),
+			col("status", tLowString),
+			zstdString("content"),
 			col("content_length", tInt),
 			col("timestamp", tNullTime),
 			col("event_index", tInt),
 		},
+		indexes: []indexSpec{textIndex("content_pieces_v2", "content")},
 		orderBy: []string{"session_id", "tool_call_message_ordinal", "call_index", "event_index"},
 	},
 	// SHA leads the sparse primary index; the pair identifies one session link.
@@ -556,7 +669,7 @@ var mirrorTables = []tableSpec{
 		name: "commit_links",
 		columns: []columnSpec{
 			col("session_id", tString), col("sha", tString),
-			col("branch", tString), col("subject", tString), col("repository", tString),
+			col("branch", tString), col("subject", tString), col("repository", tString), col("origin", tString),
 			col("message_ordinal", tInt), col("call_index", tInt), col("tool_use_id", tString),
 			col("committed_at", tString), col("turn_ordinal", tNullInt), col("turn_text", tString),
 			col("project", tString), col("retained", tBool),
@@ -575,13 +688,14 @@ var mirrorTables = []tableSpec{
 			col("provider", tString), col("model", tString),
 			col("revision", tString), col("text", tString),
 		},
+		indexes: []indexSpec{textIndex("text_pieces_v2", "text")},
 		orderBy: []string{"session_id", "source_kind", "message_ordinal", "call_index", "event_index", "image_index", "processor"},
 	},
 	{
 		name: "retained_commit_links",
 		columns: []columnSpec{
 			col("source_archive_id", tString), col("session_id", tString), col("sha", tString),
-			col("branch", tString), col("subject", tString), col("repository", tString),
+			col("branch", tString), col("subject", tString), col("repository", tString), col("origin", tString),
 			col("message_ordinal", tInt), col("call_index", tInt), col("tool_use_id", tString),
 			col("committed_at", tString),
 		},
@@ -691,28 +805,41 @@ func tableByName(name string) (tableSpec, bool) {
 
 // EnsureSchema creates the mirror database and every table, adds columns
 // missing from older mirrors, and records the schema version. It opens two
-// short-lived connections: one to the DSN's own database for CREATE
-// DATABASE, then one to the mirror database for the tables.
+// short-lived connections: one to the bootstrap database for CREATE DATABASE,
+// then one to the mirror database for the tables.
 func EnsureSchema(ctx context.Context, t Target) error {
-	database, err := t.DatabaseName()
+	conn, err := ensureSchemaOpen(ctx, t)
 	if err != nil {
 		return err
 	}
+	return conn.Close()
+}
+
+// ensureSchemaOpen creates the mirror database if missing, opens a connection
+// to it, runs EnsureSchemaOn, and returns that connection for reuse.
+func ensureSchemaOpen(ctx context.Context, t Target) (*sql.DB, error) {
+	database, err := t.DatabaseName()
+	if err != nil {
+		return nil, err
+	}
 	admin, err := OpenForAdmin(ctx, t)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_, err = admin.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS "+database)
 	admin.Close()
 	if err != nil {
-		return fmt.Errorf("creating clickhouse database %s: %w", database, err)
+		return nil, fmt.Errorf("creating clickhouse database %s: %w", database, err)
 	}
 	conn, err := Open(ctx, t)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer conn.Close()
-	return EnsureSchemaOn(ctx, conn)
+	if err := EnsureSchemaOn(ctx, conn); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 // EnsureSchemaOn creates missing tables and columns on an open mirror
@@ -732,7 +859,7 @@ func EnsureSchemaOn(ctx context.Context, conn *sql.DB) error {
 	for _, t := range mirrorTables {
 		cols, ok := existing[t.name]
 		if !ok {
-			if _, err := conn.ExecContext(ctx, t.createSQL()); err != nil {
+			if err := execIndexDDL(ctx, conn, t.createSQL()); err != nil {
 				return fmt.Errorf("creating clickhouse table %s: %w", t.name, err)
 			}
 			continue
@@ -745,16 +872,20 @@ func EnsureSchemaOn(ctx context.Context, conn *sql.DB) error {
 				return fmt.Errorf("adding clickhouse column %s.%s: %w", t.name, c.name, err)
 			}
 		}
-		for _, i := range t.indexes {
-			if _, has := existingIndexes[t.name][i.name]; has {
-				continue
-			}
-			if err := addSkipIndex(ctx, conn, t.name, i); err != nil {
-				return err
-			}
+		if err := upgradeColumns(ctx, conn, t.name, cols, t.columns); err != nil {
+			return err
+		}
+		if err := addSkipIndexes(ctx, conn, t, existingIndexes[t.name]); err != nil {
+			return err
 		}
 	}
-	if err := ensureUsageMessages(ctx, conn); err != nil {
+	if err := ensureUsageMessages(ctx, conn, existing["usage_messages"]); err != nil {
+		return err
+	}
+	if err := movePricingMeta(ctx, conn); err != nil {
+		return err
+	}
+	if err := typePricingTimes(ctx, conn); err != nil {
 		return err
 	}
 	for _, i := range retiredSkipIndexes {
@@ -778,6 +909,77 @@ func EnsureSchemaOn(ctx context.Context, conn *sql.DB) error {
 		schemaVersionKey:     strconv.Itoa(SchemaVersion),
 		sourceDataVersionKey: strconv.Itoa(db.CurrentDataVersion()),
 	})
+}
+
+// movePricingMeta moves pricing metadata out of model_pricing. Mirrors
+// before schema version 12 kept the OpenRouter ownership list as a
+// model_pricing row whose pattern starts with "_", with the list in
+// updated_at. Each moved row keeps its push_version, so a value a newer
+// push already wrote to pricing_meta still wins.
+func movePricingMeta(ctx context.Context, conn *sql.DB) error {
+	var rows uint64
+	if err := conn.QueryRowContext(ctx, `
+		SELECT count() FROM model_pricing
+		WHERE startsWith(model_pattern, '_')`).Scan(&rows); err != nil {
+		return fmt.Errorf("counting clickhouse pricing metadata rows: %w", err)
+	}
+	if rows == 0 {
+		return nil
+	}
+	if _, err := conn.ExecContext(ctx, `
+		INSERT INTO pricing_meta (key, value, push_version)
+		SELECT model_pattern, argMax(updated_at, push_version), max(push_version)
+		FROM model_pricing
+		WHERE startsWith(model_pattern, '_')
+		GROUP BY model_pattern`); err != nil {
+		return fmt.Errorf("copying clickhouse pricing metadata to pricing_meta: %w", err)
+	}
+	for _, table := range []string{"model_pricing_bands", "model_pricing"} {
+		if _, err := conn.ExecContext(ctx,
+			"DELETE FROM "+table+" WHERE startsWith(model_pattern, '_')",
+		); err != nil {
+			return fmt.Errorf("deleting clickhouse pricing metadata from %s: %w", table, err)
+		}
+	}
+	return nil
+}
+
+// typePricingTimes converts the pricing tables' updated_at columns from
+// String to Nullable(DateTime64). Mirrors before schema version 12 kept
+// them as strings because pricing metadata shared model_pricing (see
+// movePricingMeta). The old column is renamed aside, the column loop in
+// EnsureSchemaOn or this function adds the typed one, a mutation fills it,
+// and the old column is dropped. A time that does not parse, such as an
+// empty one, becomes NULL. Every step can be repeated, so a run that stops
+// partway finishes on the next start.
+func typePricingTimes(ctx context.Context, conn *sql.DB) error {
+	existing, err := readColumns(ctx, conn)
+	if err != nil {
+		return err
+	}
+	for _, table := range []string{"model_pricing", "model_pricing_bands", "genai_pricing"} {
+		columns := existing[table]
+		var statements []string
+		if columns["updated_at"].typ == tString {
+			statements = append(statements,
+				"ALTER TABLE "+table+" RENAME COLUMN updated_at TO updated_at_text")
+		} else if _, ok := columns["updated_at_text"]; !ok {
+			continue
+		}
+		statements = append(statements,
+			"ALTER TABLE "+table+" ADD COLUMN IF NOT EXISTS updated_at "+tNullTime,
+			"ALTER TABLE "+table+" UPDATE updated_at = "+
+				"parseDateTime64BestEffortOrNull(updated_at_text, 6, 'UTC') "+
+				"WHERE true SETTINGS mutations_sync = 2",
+			"ALTER TABLE "+table+" DROP COLUMN updated_at_text",
+		)
+		for _, statement := range statements {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("typing clickhouse %s.updated_at: %w", table, err)
+			}
+		}
+	}
+	return nil
 }
 
 // repartitionCacheTables drops a partitioned table that an older version
@@ -831,26 +1033,56 @@ func readPartitionKeys(ctx context.Context, conn *sql.DB) (map[string]string, er
 	return keys, nil
 }
 
-// addSkipIndex adds a skipping index to an existing table and builds it for
-// the parts already written. New parts get the index on insert. The build
-// runs as a background mutation, so schema setup does not wait for it;
-// until it finishes, reads scan the parts that lack the index, which only
-// costs time.
-func addSkipIndex(ctx context.Context, conn *sql.DB, table string, i indexSpec) error {
-	if _, err := conn.ExecContext(ctx,
-		"ALTER TABLE "+table+" ADD INDEX IF NOT EXISTS "+i.definition()); err != nil {
-		return fmt.Errorf("adding clickhouse index %s.%s: %w", table, i.name, err)
+// addSkipIndexes adds a table's missing skipping indexes and builds them for
+// the parts already written. New parts get the indexes on insert. One
+// background mutation builds them all, so a part has every index or none of
+// them. Schema setup does not wait for it; until it finishes, reads scan the
+// parts that lack the indexes, which only costs time.
+func addSkipIndexes(ctx context.Context, conn *sql.DB, t tableSpec, existing map[string]struct{}) error {
+	var add, build []string
+	for _, i := range t.indexes {
+		if _, has := existing[i.name]; !has {
+			add = append(add, "ADD INDEX IF NOT EXISTS "+i.definition())
+			build = append(build, "MATERIALIZE INDEX "+i.name)
+		}
 	}
-	if _, err := conn.ExecContext(ctx,
-		"ALTER TABLE "+table+" MATERIALIZE INDEX "+i.name); err != nil {
-		return fmt.Errorf("building clickhouse index %s.%s: %w", table, i.name, err)
+	if len(add) == 0 {
+		return nil
 	}
+	if err := execIndexDDL(ctx, conn, "ALTER TABLE "+t.name+" "+strings.Join(append(add, build...), ", ")); err != nil {
+		return fmt.Errorf("adding clickhouse indexes to %s: %w", t.name, err)
+	}
+	log.Printf("clickhouse: building indexes on %s in the background; until they finish, searches can be slower and pushes that delete rows can wait", t.name)
 	return nil
+}
+
+// lacksTextIndexSQL tells whether the server is older than its text indexes.
+const lacksTextIndexSQL = `SELECT arrayMap(n -> toUInt32(n), arraySlice(splitByChar('.', version()), 1, 2)) < [26, 2]`
+
+// execIndexDDL runs a statement that can declare an index, and names the
+// server version that text indexes need when an older server rejects one.
+func execIndexDDL(ctx context.Context, conn *sql.DB, query string) error {
+	_, err := conn.ExecContext(ctx, query)
+	if _, rejected := errors.AsType[*chdriver.Exception](err); !rejected || !strings.Contains(query, " TYPE text(") {
+		return err
+	}
+	var old uint8
+	if versionErr := conn.QueryRowContext(ctx, lacksTextIndexSQL).Scan(&old); versionErr != nil || old == 0 {
+		return err
+	}
+	return fmt.Errorf("%w (content search needs ClickHouse 26.2 or later)", err)
 }
 
 // retiredSkipIndexes lists skipping indexes that an older release created
 // and schema setup now removes.
 var retiredSkipIndexes = []struct{ table, name string }{
+	// These indexed raw base64 image data along with the searchable text.
+	{"messages", "dialogue_pieces"},
+	{"messages", "thinking_pieces"},
+	{"tool_calls", "input_pieces"},
+	{"tool_calls", "result_pieces"},
+	{"tool_result_events", "content_pieces"},
+	{"image_text", "text_pieces"},
 	// A minmax on usage_messages.timestamp. Under final = 1 the exact-mode
 	// expansion re-selected almost every granule it skipped, so the
 	// Activity report's usage read ran 1.2x to 3.4x slower with it.
@@ -860,10 +1092,11 @@ var retiredSkipIndexes = []struct{ table, name string }{
 // dropSkipIndex removes a skipping index. Callers check that the index
 // exists first: ClickHouse queues a mutation for DROP INDEX IF EXISTS even
 // when there is nothing to drop. IF EXISTS still covers two schema setups
-// racing to drop it.
+// racing to drop it. Without alter_sync=0, DROP waits for preceding
+// materializations and can hold up a push for the whole text index build.
 func dropSkipIndex(ctx context.Context, conn *sql.DB, table, name string) error {
 	if _, err := conn.ExecContext(ctx,
-		"ALTER TABLE "+table+" DROP INDEX IF EXISTS "+name); err != nil {
+		"ALTER TABLE "+table+" DROP INDEX IF EXISTS "+name+" SETTINGS alter_sync=0"); err != nil {
 		return fmt.Errorf("dropping clickhouse index %s.%s: %w", table, name, err)
 	}
 	return nil
@@ -892,33 +1125,67 @@ func readSkipIndexes(ctx context.Context, conn *sql.DB) (map[string]map[string]s
 	return out, rows.Err()
 }
 
-// readColumns maps table name to the set of column names in the current
-// database.
-func readColumns(ctx context.Context, conn *sql.DB) (map[string]map[string]struct{}, error) {
+// readColumns returns each column's type and explicit codec by table and name.
+func readColumns(ctx context.Context, conn *sql.DB) (map[string]map[string]columnSpec, error) {
 	rows, err := conn.QueryContext(ctx,
-		`SELECT table, name FROM system.columns WHERE database = currentDatabase()`)
+		`SELECT table, name, type, compression_codec FROM system.columns WHERE database = currentDatabase()`)
 	if err != nil {
 		return nil, fmt.Errorf("reading clickhouse columns: %w", err)
 	}
 	defer rows.Close()
-	out := map[string]map[string]struct{}{}
+	out := map[string]map[string]columnSpec{}
 	for rows.Next() {
-		var table, name string
-		if err := rows.Scan(&table, &name); err != nil {
+		var table string
+		var c columnSpec
+		if err := rows.Scan(&table, &c.name, &c.typ, &c.codec); err != nil {
 			return nil, fmt.Errorf("scanning clickhouse columns: %w", err)
 		}
 		if out[table] == nil {
-			out[table] = map[string]struct{}{}
+			out[table] = map[string]columnSpec{}
 		}
-		out[table][name] = struct{}{}
+		out[table][c.name] = c
 	}
 	return out, rows.Err()
+}
+
+// upgradeColumns only wraps existing types in LowCardinality or sets a
+// missing codec. Other type changes could lose data. LowCardinality starts
+// a background mutation. A codec change only affects new writes and merges,
+// so old parts stay readable without a forced rewrite.
+func upgradeColumns(
+	ctx context.Context, conn *sql.DB, table string,
+	current map[string]columnSpec, columns []columnSpec,
+) error {
+	for _, c := range columns {
+		have, ok := current[c.name]
+		if !ok {
+			continue
+		}
+		var change string
+		switch {
+		case c.typ == "LowCardinality("+have.typ+")":
+			change = c.ddl()
+		case c.codec != "" && have.codec == "" && have.typ == c.typ:
+			change = c.name + " " + c.codec
+		default:
+			continue
+		}
+		if _, err := conn.ExecContext(ctx,
+			"ALTER TABLE "+table+" MODIFY COLUMN "+change); err != nil {
+			return fmt.Errorf("upgrading clickhouse column %s.%s: %w", table, c.name, err)
+		}
+	}
+	return nil
 }
 
 // CheckSchemaCompat verifies every mirror table and column exists. It names
 // what is missing so an operator knows to run `clickhouse push` (which runs
 // EnsureSchema) with a role that may create tables.
 func CheckSchemaCompat(ctx context.Context, conn *sql.DB) error {
+	return checkSchemaCompatOptions(ctx, conn, false)
+}
+
+func checkSchemaCompatOptions(ctx context.Context, conn *sql.DB, allowDeferredBackfills bool) error {
 	existing, err := readColumns(ctx, conn)
 	if err != nil {
 		return err
@@ -956,7 +1223,18 @@ func CheckSchemaCompat(ctx context.Context, conn *sql.DB) error {
 			missing = append(missing, "usage_messages."+usageRecordedCostColumn)
 		}
 	}
+	for _, table := range []string{"model_pricing", "model_pricing_bands", "genai_pricing"} {
+		if existing[table]["updated_at"].typ == tString {
+			return fmt.Errorf(
+				"clickhouse %s comes from an older agentsview version; "+
+					"run `agentsview replica clickhouse push` to upgrade it",
+				table)
+		}
+	}
 	if len(missing) == 0 {
+		if allowDeferredBackfills {
+			return nil
+		}
 		metadata, err := readMetadata(ctx, conn, "usage_messages_backfill", "terminal_event_snapshots_backfill")
 		if err != nil {
 			return err

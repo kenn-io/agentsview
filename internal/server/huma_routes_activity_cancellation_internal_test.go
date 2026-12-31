@@ -14,17 +14,18 @@ import (
 	"go.kenn.io/kit/stacktest"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
 type cancelAwareActivityStore struct {
-	db.Store
+	archivedb.Store
 	started  chan struct{}
 	canceled chan struct{}
 }
 
 type failingActivityReportStore struct {
-	db.Store
+	archivedb.Store
 	probeErr error
 	buildErr error
 }
@@ -64,6 +65,7 @@ func (s *cancelAwareActivityStore) GetActivityReport(
 }
 
 func TestActivityReportPropagatesRequestCancellationToStore(t *testing.T) {
+	t.Parallel()
 	store := &cancelAwareActivityStore{
 		started:  make(chan struct{}),
 		canceled: make(chan struct{}),
@@ -90,6 +92,7 @@ func TestActivityReportPropagatesRequestCancellationToStore(t *testing.T) {
 }
 
 func TestActivityReportRedactsProbeErrors(t *testing.T) {
+	t.Parallel()
 	const privateDetail = "database /private/archive.db probe failed"
 	store := &failingActivityReportStore{probeErr: errors.New(privateDetail)}
 	server := newRoutedTestServerWithStore(t, store)

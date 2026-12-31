@@ -4,8 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/agenttools"
 	"go.kenn.io/agentsview/internal/gittrailer"
 )
 
@@ -48,7 +52,7 @@ func newGitTrailerPrepareCommand() *cobra.Command {
 
 func newGitHookCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use: "git-hook", Short: "Manage the optional agent session trailer hook", GroupID: groupMeta,
+		Use: "git-hook", Short: "Manage the optional agent session trailer hook", GroupID: cli.GroupMeta,
 		Long: "Add an Agent-Session trailer that names the current agent session to commits " +
 			"made in a repository. Nothing changes until you install the hook in that repository.",
 		Example: "  agentsview git-hook install",
@@ -67,8 +71,19 @@ func newGitHookCommand() *cobra.Command {
 				"A missing agentsview binary or session " +
 				"leaves commit messages unchanged.",
 			Example: "  agentsview git-hook install",
-			RunE:    func(_ *cobra.Command, _ []string) error { return gittrailer.Install(".") },
+			RunE: func(_ *cobra.Command, _ []string) error {
+				return installGitHooks(".", os.Executable)
+			},
 		},
 	)
 	return cmd
+}
+
+func installGitHooks(dir string, executable func() (string, error)) error {
+	path, err := executable()
+	if err != nil {
+		return err
+	}
+	binary := agenttools.HookCommand(func() (string, error) { return path, nil }, exec.LookPath)
+	return gittrailer.Install(dir, filepath.ToSlash(binary))
 }

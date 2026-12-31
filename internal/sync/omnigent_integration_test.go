@@ -16,11 +16,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/omnigent"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -86,7 +92,7 @@ func (p *omnigentParseCountingProvider) WatchRoots(
 func (p *omnigentParseCountingProvider) RestoreCachedSourceState(
 	ctx context.Context, source parser.SourceRef,
 ) (bool, error) {
-	return parser.RestoreOmnigentCachedSourceState(ctx, p.Provider, source)
+	return omnigent.RestoreOmnigentCachedSourceState(ctx, p.Provider, source)
 }
 
 func (p *omnigentParseCountingProvider) PersistentArchiveSource(
@@ -139,7 +145,7 @@ func (p *omnigentParseCountingProvider) Parse(
 
 func omnigentDefaultProviderFactory(t *testing.T) parser.ProviderFactory {
 	t.Helper()
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		if factory.Definition().Type == parser.AgentOmnigent {
 			return factory
 		}
@@ -299,7 +305,7 @@ func migrateOmnigentSyncDBToLegacyShape(t *testing.T, path string) {
 }
 
 func syncOmnigentArchive(
-	t *testing.T, engine *sync.Engine, archive *db.DB, want int,
+	t *testing.T, engine *sync.Engine, archive *archivedb.DB, want int,
 ) {
 	t.Helper()
 
@@ -330,12 +336,18 @@ func splitSQLStatements(ddl string) []string {
 	return statements
 }
 
+// omnigentArchiveSizes are both larger than one page of changes, which holds
+// PageSizeForTest/2 sessions here.
+var omnigentArchiveSizes = []int{sync.PageSizeForTest/2 + 2, 3 * (sync.PageSizeForTest/2 + 2)}
+
 func TestSyncOmnigentChangedPathWorkIsBounded(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
-	for _, archiveSize := range []int{130, 390} {
+	for _, archiveSize := range omnigentArchiveSizes {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
 			changedID := fmt.Sprintf("conv_%04d", archiveSize/2)
@@ -438,6 +450,7 @@ func TestSyncOmnigentChangedPathWorkIsBounded(t *testing.T) {
 }
 
 func TestSyncOmnigentUnchangedAfterBoundedInitializationDoesNoWork(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -465,6 +478,7 @@ func TestSyncOmnigentUnchangedAfterBoundedInitializationDoesNoWork(t *testing.T)
 }
 
 func TestSyncOmnigentInitialContainerFailureIsRetried(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -496,6 +510,7 @@ func TestSyncOmnigentInitialContainerFailureIsRetried(t *testing.T) {
 }
 
 func TestSyncOmnigentFailedMemberIsReplayedByScheduledContainerSync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -549,6 +564,7 @@ func TestSyncOmnigentFailedMemberIsReplayedByScheduledContainerSync(t *testing.T
 }
 
 func TestSyncAllSinceOmnigentCutoffDefersStaleMemberUntilFullSync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -610,6 +626,7 @@ func TestSyncAllSinceOmnigentCutoffDefersStaleMemberUntilFullSync(t *testing.T) 
 }
 
 func TestOmnigentStaleMemberSurvivesUnrelatedScopedSync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -635,6 +652,7 @@ func TestOmnigentStaleMemberSurvivesUnrelatedScopedSync(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			rootA := t.TempDir()
 			rootB := t.TempDir()
 			dbA := writeOmnigentSplitSyncDB(t, rootA, 1)
@@ -728,11 +746,13 @@ func setOmnigentSyncWorkspace(t *testing.T, dbPath string, workspaceID int64) {
 }
 
 func TestSyncOmnigentFullSyncWritesOnlyChangedMembers(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
-	for _, archiveSize := range []int{130, 390} {
+	for _, archiveSize := range omnigentArchiveSizes {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
 			archive := dbtest.OpenTestDB(t)
@@ -790,7 +810,7 @@ func TestSyncOmnigentRestartCacheWarmsBoundedChangeTracker(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	var watcherResultCounts []int64
-	for _, archiveSize := range []int{130, 390} {
+	for _, archiveSize := range omnigentArchiveSizes {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
@@ -844,6 +864,7 @@ func TestSyncOmnigentRestartCacheWarmsBoundedChangeTracker(t *testing.T) {
 }
 
 func TestResyncOmnigentForcesCompleteDiscovery(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -878,6 +899,7 @@ func TestResyncOmnigentForcesCompleteDiscovery(t *testing.T) {
 func TestSyncOmnigentCompleteContainerMissingConversationPreservesArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -917,13 +939,14 @@ func TestSyncOmnigentCompleteContainerMissingConversationPreservesArchive(
 	assert.NotNil(t, active)
 	archived, err := archive.GetSessionFull(t.Context(), "omnigent:0:conv_0001")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, 1, archived.MessageCount)
 }
 
 func TestSyncOmnigentCompleteEmptyContainerPreservesFinalConversation(
 	t *testing.T,
 ) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -956,11 +979,12 @@ func TestSyncOmnigentCompleteEmptyContainerPreservesFinalConversation(
 	assert.NotNil(t, active)
 	archived, err := archive.GetSessionFull(t.Context(), "omnigent:0:conv_0000")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, 1, archived.MessageCount)
 }
 
 func TestSyncOmnigentDataVersionFailurePreventsContainerCache(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -984,7 +1008,7 @@ func TestSyncOmnigentDataVersionFailurePreventsContainerCache(t *testing.T) {
 		delegate: omnigentDefaultProviderFactory(t),
 		count:    &parseCount,
 	}
-	claudeFactory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	claudeFactory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1020,6 +1044,7 @@ func TestSyncOmnigentDataVersionFailurePreventsContainerCache(t *testing.T) {
 }
 
 func TestSyncOmnigentFailedCurrentUpdateForcesContentReplacement(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1083,6 +1108,7 @@ func TestSyncOmnigentFailedCurrentUpdateForcesContentReplacement(t *testing.T) {
 // instead of comparing it as unchanged. Shared-container members have no
 // per-file mtime to invalidate, so the demotion is the only retry signal.
 func TestSyncSingleSessionOmnigentFailedWriteDemotesDataVersion(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1144,6 +1170,7 @@ func TestSyncSingleSessionOmnigentFailedWriteDemotesDataVersion(t *testing.T) {
 }
 
 func TestSyncOmnigentPersistsJSONStringToolResult(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1169,7 +1196,7 @@ func TestSyncOmnigentPersistsJSONStringToolResult(t *testing.T) {
 	})
 	engine.SyncAll(t.Context(), nil)
 
-	messages := fetchMessages(t, archive, "omnigent:0:conv_0000")
+	messages := syncenv.FetchMessages(t, archive, "omnigent:0:conv_0000")
 	require.Len(t, messages, 2)
 	require.Len(t, messages[1].ToolCalls, 1)
 	assert.Equal(t, `{"ok":true}`, messages[1].ToolCalls[0].ResultContent)
@@ -1178,6 +1205,7 @@ func TestSyncOmnigentPersistsJSONStringToolResult(t *testing.T) {
 }
 
 func TestSyncOmnigentFallbackUsageAppearsInAnalytics(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1209,7 +1237,7 @@ func TestSyncOmnigentFallbackUsageAppearsInAnalytics(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	assert.Equal(t, "claude-sonnet", events[0].Model)
-	daily, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{
+	daily, err := archive.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2023-11-01", To: "2023-11-30",
 	})
 	require.NoError(t, err)
@@ -1220,6 +1248,7 @@ func TestSyncOmnigentFallbackUsageAppearsInAnalytics(t *testing.T) {
 }
 
 func TestSyncOmnigentInPlaceEditIsReconciledByFullSync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1272,6 +1301,7 @@ func TestSyncOmnigentInPlaceEditIsReconciledByFullSync(t *testing.T) {
 }
 
 func TestSyncOmnigentArchiveAuditDetectsInPlaceItemEdit(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1307,6 +1337,7 @@ func TestSyncOmnigentArchiveAuditDetectsInPlaceItemEdit(t *testing.T) {
 }
 
 func TestAuditOmnigentDetectsMultiWorkspaceMetadataOnlyEdit(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1374,7 +1405,7 @@ func TestScheduledOmnigentReconciliationCatchesMetadataOnlyUsageEdit(t *testing.
 	}
 	const targetID = "omnigent:0:conv_0000"
 	boundedParseCounts := make(map[int]int64)
-	for _, archiveSize := range []int{130, 390} {
+	for _, archiveSize := range omnigentArchiveSizes {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
@@ -1432,7 +1463,7 @@ func TestScheduledOmnigentReconciliationCatchesMetadataOnlyUsageEdit(t *testing.
 				"an unchanged container must cost the next scheduled pass nothing")
 		})
 	}
-	assert.Equal(t, boundedParseCounts[130], boundedParseCounts[390],
+	assert.Equal(t, boundedParseCounts[omnigentArchiveSizes[0]], boundedParseCounts[omnigentArchiveSizes[1]],
 		"scheduled metadata work must not grow with the conversation archive")
 }
 
@@ -1441,7 +1472,7 @@ func TestSyncPathsOmnigentRootMetadataRefreshesExistingSubagent(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	observed := make(map[int]int64)
-	for _, archiveSize := range []int{130, 390} {
+	for _, archiveSize := range omnigentArchiveSizes {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
@@ -1523,7 +1554,7 @@ func TestSyncPathsOmnigentRootMetadataRefreshesExistingSubagent(t *testing.T) {
 			assert.Equal(t, "review", after.GitBranch)
 		})
 	}
-	assert.Equal(t, observed[130], observed[390],
+	assert.Equal(t, observed[omnigentArchiveSizes[0]], observed[omnigentArchiveSizes[1]],
 		"dependent metadata refresh work must not grow with unrelated conversations")
 }
 
@@ -1532,7 +1563,7 @@ func TestScheduledOmnigentReconciliationIsBoundedByChangedMembers(t *testing.T) 
 		t.Skip("skipping integration test")
 	}
 	observed := make(map[int]int64)
-	for _, archiveSize := range []int{130, 390} {
+	for _, archiveSize := range omnigentArchiveSizes {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
@@ -1612,7 +1643,7 @@ func TestScheduledOmnigentReconciliationIsBoundedByChangedMembers(t *testing.T) 
 				t.Context(), "omnigent:0:"+deletedID,
 			)
 			require.NoError(t, err)
-			assertSourceMissingState(t, archived)
+			syncfixture.AssertSourceMissingState(t, archived)
 			assert.Equal(t, 1, archived.MessageCount)
 			survivor, err := archive.GetSession(
 				t.Context(), "omnigent:0:conv_0000",
@@ -1621,26 +1652,27 @@ func TestScheduledOmnigentReconciliationIsBoundedByChangedMembers(t *testing.T) 
 			assert.NotNil(t, survivor)
 		})
 	}
-	assert.Equal(t, observed[130], observed[390],
+	assert.Equal(t, observed[omnigentArchiveSizes[0]], observed[omnigentArchiveSizes[1]],
 		"scheduled work must not grow with the conversation archive")
 }
 
 func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
 	tests := []struct {
 		name      string
-		deleteOld func(*testing.T, *db.DB, string)
-		assertOld func(*testing.T, *db.DB, string)
+		deleteOld func(*testing.T, *archivedb.DB, string)
+		assertOld func(*testing.T, *archivedb.DB, string)
 	}{
 		{
 			name: "trashed",
-			deleteOld: func(t *testing.T, archive *db.DB, id string) {
+			deleteOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				require.NoError(t, archive.SoftDeleteSession(t.Context(), id))
 			},
-			assertOld: func(t *testing.T, archive *db.DB, id string) {
+			assertOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				assert.True(t, archive.IsSessionTrashed(t.Context(), id),
 					"legacy user-trash state must remain recoverable")
@@ -1648,11 +1680,11 @@ func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
 		},
 		{
 			name: "permanently_excluded",
-			deleteOld: func(t *testing.T, archive *db.DB, id string) {
+			deleteOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				require.NoError(t, archive.DeleteSession(t.Context(), id))
 			},
-			assertOld: func(t *testing.T, archive *db.DB, id string) {
+			assertOld: func(t *testing.T, archive *archivedb.DB, id string) {
 				t.Helper()
 				assert.True(t, archive.IsSessionExcluded(t.Context(), id),
 					"legacy permanent exclusion must remain recorded")
@@ -1661,6 +1693,7 @@ func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 			archive := dbtest.OpenTestDB(t)
@@ -1684,6 +1717,7 @@ func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
 }
 
 func TestSyncOmnigentRetiresDeletedConversationAndPreservesSurvivors(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1724,7 +1758,7 @@ func TestSyncOmnigentRetiresDeletedConversationAndPreservesSurvivors(t *testing.
 		t.Context(), "omnigent:0:conv_0064",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, 1, archived.MessageCount,
 		"source-missing retirement must preserve archived messages")
 	survivor, err := archive.GetSession(
@@ -1742,6 +1776,7 @@ func TestSyncOmnigentRetiresDeletedConversationAndPreservesSurvivors(t *testing.
 func TestSyncOmnigentCwdFilterDeletionAppliesWithUnchangedSurvivors(
 	t *testing.T,
 ) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1777,7 +1812,7 @@ func TestSyncOmnigentCwdFilterDeletionAppliesWithUnchangedSurvivors(
 		t.Context(), "omnigent:0:conv_0000",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, retired)
+	syncfixture.AssertSourceMissingState(t, retired)
 	survivor, err := archive.GetSession(
 		t.Context(), "omnigent:0:conv_0001",
 	)
@@ -1791,6 +1826,7 @@ func TestSyncOmnigentCwdFilterDeletionAppliesWithUnchangedSurvivors(
 // archived row remains active) even though an allowed member's deletion
 // in the same pass is applied — a source-wide gate would retire both.
 func TestSyncOmnigentCwdFilterFreezesDisallowedMissingMember(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1843,7 +1879,7 @@ func TestSyncOmnigentCwdFilterFreezesDisallowedMissingMember(t *testing.T) {
 		t.Context(), "omnigent:0:conv_0000",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, retired)
+	syncfixture.AssertSourceMissingState(t, retired)
 
 	frozen, err := archive.GetSession(
 		t.Context(), "omnigent:0:conv_0001",
@@ -1854,6 +1890,7 @@ func TestSyncOmnigentCwdFilterFreezesDisallowedMissingMember(t *testing.T) {
 }
 
 func TestReconcileOmnigentMissingContainerPreservesArchive(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1888,6 +1925,7 @@ func TestReconcileOmnigentMissingContainerPreservesArchive(t *testing.T) {
 }
 
 func TestSyncOmnigentUnsupportedSchemaPreservesArchive(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1929,6 +1967,7 @@ func TestSyncOmnigentUnsupportedSchemaPreservesArchive(t *testing.T) {
 func TestReconcileOmnigentUnsupportedSchemaIsNonfatalAndPreservesArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -2044,6 +2083,7 @@ func writeOmnigentBinaryIDSyncDB(t *testing.T, root string) (string, string) {
 // generation's sync path (as opposed to parser-level parsing, already
 // covered by TestOmnigentBinaryIDGenerationParses) unexercised.
 func TestSyncOmnigentBinaryIDGenerationLandsUnderHexSessionID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

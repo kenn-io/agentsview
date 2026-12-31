@@ -7,21 +7,24 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
 
-func Oracle(t *testing.T, agent parser.AgentType, root string, policy config.ArchiveContent, images config.ToolResultImages) (*db.DB, *agentsync.Engine) {
+func Oracle(t *testing.T, agent parser.AgentType, root string, policy config.ArchiveContent, images config.ToolResultImages) (*archivedb.DB, *agentsync.Engine) {
 	t.Helper()
-	archive, err := db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "oracle.db"))
+	archive, err := archivedb.Wrap(db.OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "oracle.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, archive.Close()) })
 	archive.SetArchiveContent(policy)
@@ -43,7 +46,7 @@ func SyncOracle(t *testing.T, engine *agentsync.Engine) int {
 // EqualStored catches lost content, tool pairing, usage presence, signals,
 // findings and public relationship mappings. Expected rows come from the local
 // engine, never the hosted preparation/projection API.
-func EqualStored(t *testing.T, ctx context.Context, want *db.DB, got db.Store, ids ...string) {
+func EqualStored(t *testing.T, ctx context.Context, want *archivedb.DB, got archivedb.Store, ids ...string) {
 	t.Helper()
 	for _, id := range ids {
 		a, err := want.GetSessionFull(ctx, id)
@@ -52,6 +55,8 @@ func EqualStored(t *testing.T, ctx context.Context, want *db.DB, got db.Store, i
 		b, err := got.GetSessionFull(ctx, id)
 		require.NoError(t, err)
 		require.NotNil(t, b, id)
+		// Hosted rows use the mirror version, which can differ from the archive version.
+		a.DataVersion = db.MirrorDataVersion(a.DataVersion, false)
 		assert.Equal(t, normalizeSession(*a), normalizeSession(*b), "session %s", id)
 		am, err := want.GetAllMessages(ctx, id)
 		require.NoError(t, err)
@@ -64,9 +69,9 @@ func EqualStored(t *testing.T, ctx context.Context, want *db.DB, got db.Store, i
 		require.NoError(t, err)
 		assert.Equal(t, au, bu, "usage %s", id)
 	}
-	af, err := want.ListSecretFindings(ctx, db.SecretFindingFilter{Limit: 1000})
+	af, err := want.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{Limit: 1000})
 	require.NoError(t, err)
-	bf, err := got.ListSecretFindings(ctx, db.SecretFindingFilter{Limit: 1000})
+	bf, err := got.ListSecretFindings(ctx, annotationdb.SecretFindingFilter{Limit: 1000})
 	require.NoError(t, err)
 	assert.Equal(t, af, bf, "complete findings and coordinates")
 }
@@ -100,7 +105,20 @@ func normalizeSession(s db.Session) db.Session {
 	s.CreatedAt = ""
 	s.LocalModifiedAt = nil
 	s.TranscriptRevision = nil
-	return s
+	// SQLite reads also fill unexported relationship provenance, which
+	// PostgreSQL reads do not load. Compare the exported fields.
+	return exportedFields(s)
+}
+
+func exportedFields[T any](row T) T {
+	var exported T
+	from, to := reflect.ValueOf(row), reflect.ValueOf(&exported).Elem()
+	for i := range from.NumField() {
+		if from.Type().Field(i).IsExported() {
+			to.Field(i).Set(from.Field(i))
+		}
+	}
+	return exported
 }
 
 func normalizeMessages(t *testing.T, messages []db.Message) []db.Message {
@@ -126,6 +144,8 @@ func normalizeMessages(t *testing.T, messages []db.Message) []db.Message {
 		for j := range m.ToolCalls {
 			c := &m.ToolCalls[j]
 			c.MessageID = 0
+			// SQLite alone tracks whether the local retention policy cleared the payload.
+			*c = exportedFields(*c)
 			for k := range c.ResultEvents {
 				e := &c.ResultEvents[k]
 				e.Timestamp = normalizeTime(e.Timestamp)
@@ -149,7 +169,7 @@ func normalizeTime(s string) string {
 // nullable money/message links, provider/source keys and deduplication identity.
 // EqualFriction compares the friction summary, whose hash covers every
 // finding, between the local oracle and the hosted session row.
-func EqualFriction(t *testing.T, ctx context.Context, oracle *db.DB, pg *sql.DB, publicID, physicalID string) {
+func EqualFriction(t *testing.T, ctx context.Context, oracle *archivedb.DB, pg *sql.DB, publicID, physicalID string) {
 	t.Helper()
 	want, err := oracle.GetSessionFull(ctx, publicID)
 	require.NoError(t, err)
@@ -160,7 +180,7 @@ func EqualFriction(t *testing.T, ctx context.Context, oracle *db.DB, pg *sql.DB,
 	assert.Equal(t, []any{want.FrictionCount, want.FrictionRulesVersion, want.FrictionHash}, []any{count, version, hash}, "friction %s", publicID)
 }
 
-func EqualUsageEvents(t *testing.T, ctx context.Context, oracle *db.DB, pg *sql.DB, publicID, physicalID string) {
+func EqualUsageEvents(t *testing.T, ctx context.Context, oracle *archivedb.DB, pg *sql.DB, publicID, physicalID string) {
 	t.Helper()
 	want, err := oracle.GetUsageEvents(ctx, publicID)
 	require.NoError(t, err)

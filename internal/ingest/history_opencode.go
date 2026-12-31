@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -55,7 +56,7 @@ func shouldPreserveOpenCodeFormatArchive(
 	}
 	if storedHasStorageFingerprint &&
 		parser.HasOpenCodeStorageFingerprint(currentHash) &&
-		!parser.OpenCodeStorageFingerprintMissing(storedHash, currentHash) {
+		!opencode.OpenCodeStorageFingerprintMissing(storedHash, currentHash) {
 		return false, nil
 	}
 	if err := prior.loadMessages(ctx); err != nil {
@@ -89,6 +90,19 @@ func shouldPreserveOpenCodeFormatArchive(
 // projects-layout transcript for an agent that uses the shared DAG parser.
 func IsClaudeFormatTranscript(agent parser.AgentType, path string) bool {
 	if !IsClaudeFormatAgent(agent) {
+		return false
+	}
+	name := filepath.Base(path)
+	return name != ".jsonl" && strings.HasSuffix(name, ".jsonl")
+}
+
+// RestoresPersistedToolResults reports transcripts whose parser flags
+// unresolved persisted-output tool results for archive restoration.
+func RestoresPersistedToolResults(agent parser.AgentType, path string) bool {
+	if IsClaudeFormatTranscript(agent, path) {
+		return true
+	}
+	if agent != parser.AgentCodeBuddy {
 		return false
 	}
 	name := filepath.Base(path)

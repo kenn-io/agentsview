@@ -34,6 +34,12 @@ type ProgressReporter interface {
 	ReportProgress(progress syncpkg.ProgressFunc)
 }
 
+// OriginMetadataSource is an optional Source capability that fetches
+// originating-machine session identity snapshots from the remote archive.
+type OriginMetadataSource interface {
+	OriginMetadata(ctx context.Context, request OriginMetadataRequest) (OriginMetadataResponse, error)
+}
+
 // ArchiveEncoding names the compression of an ArchiveStream body.
 type ArchiveEncoding string
 

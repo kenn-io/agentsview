@@ -1,0 +1,4 @@
+{"type":"session","version":3,"id":"pi-release","timestamp":"2026-12-14T10:00:00.000Z","cwd":"/work/release"}
+{"type":"message","id":"review","timestamp":"2026-12-14T10:00:01.000Z","message":{"role":"user","content":"Review the staging release."}}
+{"type":"message","id":"check","parentId":"review","timestamp":"2026-12-14T10:00:02.000Z","message":{"role":"bashExecution","command":"releasecheck --target staging","output":"blockedviolet: missing approval","exitCode":1,"excludeFromContext":false}}
+{"type":"message","id":"reply","parentId":"check","timestamp":"2026-12-14T10:00:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Recorded the verdict above."}],"model":"gpt-5.4"}}

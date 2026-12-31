@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"go.kenn.io/kit/consolewindow"
 )
 
 // maxCapturedStderr bounds stderr kept for error messages. The tail is
@@ -48,7 +50,7 @@ func (r Runner) command(ctx context.Context, script string) (*exec.Cmd, error) {
 	}
 	// ServerAlive notices a dead peer within about a minute; TCP keepalive
 	// alone takes hours while a sync holds the mirror lock.
-	cmd := exec.CommandContext(ctx, path,
+	cmd := consolewindow.CommandContext(ctx, path,
 		"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "Compression=no",
 		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
 		"--", r.Destination, "sh -c '"+script+"'")
@@ -90,17 +92,22 @@ func (r Runner) Stream(ctx context.Context, script string, stdin io.Reader) (io.
 	// which a remote serve process needs before it can finish. A write error
 	// there (EPIPE when ssh exits early) is reported by Wait only after ssh's
 	// own status, which Close prefers.
-	cmd.Stdin = stdin
 	stderr := &boundedBuffer{limit: maxCapturedStderr}
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("open ssh stdout: %w", err)
 	}
+	watch := newIdleWatch(remoteIdleTimeout, func() {
+		_ = cmd.Process.Kill()
+		// A helper process that ssh started may still hold the other end.
+		_ = stdout.Close()
+	})
+	cmd.Stdin = progressReader{stdin, watch}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start ssh: %w", err)
 	}
-	return &commandStream{ReadCloser: stdout, cmd: cmd, stderr: stderr}, nil
+	return &commandStream{ReadCloser: stdout, cmd: cmd, stderr: stderr, watch: watch}, nil
 }
 
 // errStreamAbandoned reports a Close before the remote output ended. The
@@ -113,13 +120,21 @@ type commandStream struct {
 	io.ReadCloser
 	cmd       *exec.Cmd
 	stderr    *boundedBuffer
+	watch     *idleWatch
 	eof       atomic.Bool
 	closeOnce sync.Once
 	closeErr  error
 }
 
 func (s *commandStream) Read(p []byte) (int, error) {
+	s.watch.begin()
 	n, err := s.ReadCloser.Read(p)
+	s.watch.end()
+	if err != nil {
+		if idleErr := s.watch.err(); idleErr != nil {
+			return n, idleErr
+		}
+	}
 	if errors.Is(err, io.EOF) {
 		s.eof.Store(true)
 	}
@@ -140,12 +155,20 @@ func (s *commandStream) Close() error {
 		_ = s.cmd.Process.Kill()
 		_ = s.cmd.Wait()
 		s.closeErr = errStreamAbandoned
+		if idleErr := s.watch.err(); idleErr != nil {
+			s.closeErr = idleErr
+		}
 	})
 	return s.closeErr
 }
 
 func (s *commandStream) wait() error {
+	s.watch.begin()
 	err := s.cmd.Wait()
+	s.watch.end()
+	if idleErr := s.watch.err(); idleErr != nil {
+		return idleErr
+	}
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() >= 0 {
 		return newCommandError(exitErr.ExitCode(), s.stderr.String())
 	}

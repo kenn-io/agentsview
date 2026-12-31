@@ -2,18 +2,35 @@ package storage
 
 import (
 	"encoding/json/jsontext"
-	"errors"
+	"strconv"
+	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/jsonutil"
 )
+
+// ParseUsagePosition returns zero when a position belongs to another archive generation.
+func ParseUsagePosition(stored, databaseID string) (int64, error) {
+	id, generation, ok := strings.Cut(stored, ":")
+	if !ok || generation != databaseID {
+		return 0, nil
+	}
+	return strconv.ParseInt(id, 10, 64)
+}
 
 // PushOptions controls a single replica push. The zero value is an
 // incremental push with generation-wide vector reconciliation.
 type PushOptions struct {
-	// Full bypasses unchanged-fingerprint and unchanged-hash skips so
-	// every session is resent.
+	// Full compares every in-scope session with the replica and removes
+	// replica sessions missing locally. PostgreSQL resends every session;
+	// ClickHouse resends only the sessions whose replica rows differ unless
+	// RewriteUnchanged is also set.
 	Full bool
+	// RewriteUnchanged makes a full ClickHouse push rewrite every session,
+	// including ones whose replica rows already match: the repair an explicit
+	// --full asks for. It has no effect without Full.
+	RewriteUnchanged bool
 	// FullVectors bypasses unchanged-hash skips in the vector phase while
 	// sessions stay incremental.
 	FullVectors bool
@@ -27,6 +44,12 @@ type PushOptions struct {
 	// when FullVectors is set or the push runs (or is promoted to run) full, so
 	// reset recovery and backfills keep generation-wide reconciliation.
 	ScopeVectorsToChangedSessions bool
+	// SkipIfUnchanged marks a push a watcher change triggered. When the
+	// archive holds nothing new for the replica, a ClickHouse push then
+	// writes nothing and leaves upkeep that does not depend on local
+	// changes, such as repricing and machine labels, to the next push
+	// without it. PostgreSQL ignores it.
+	SkipIfUnchanged bool
 	// LastReconciledVectorGeneration is the replica generation id the
 	// caller last reconciled generation-wide. When a scoped push resolves
 	// a different active generation id, the vector phase promotes itself
@@ -62,8 +85,6 @@ type PushProgress struct {
 }
 
 // PushResult summarizes a replica push.
-//
-//nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type PushResult struct {
 	SessionsPushed   int
 	MessagesPushed   int
@@ -74,13 +95,26 @@ type PushResult struct {
 	// SkippedResumed counts sessions a resumed full push left alone because
 	// the unfinished run it continues already pushed them as they are now.
 	SkippedResumed int
+	// SessionRowsOnly counts pushed sessions whose other replica rows
+	// already held the local content, so the push rewrote only the session
+	// row. SessionsPushed includes them.
+	SessionRowsOnly int
+	// SessionsAppended counts pushed sessions that only grew, so the push
+	// kept the replica rows of their earlier messages and wrote the rest.
+	// SessionsPushed includes them, and MessagesPushed counts only the
+	// messages written.
+	SessionsAppended int
+	// CommitLinksOnly counts sessions whose commit links alone a push
+	// rewrote to bring them to the current format.
+	CommitLinksOnly int
 	// DeletedStale counts replica sessions removed because they no longer
 	// exist locally or left the push scope.
 	DeletedStale int
 	Errors       int
 	Duration     time.Duration
-	// Full reports whether the push rewrote every in-scope session, and
-	// FullReason says why when the caller did not ask for it. A requested
+	// Full reports whether the push ran as a full push (see
+	// PushOptions.Full), and FullReason says why when the caller did not ask
+	// for it. A requested
 	// full push that discarded an unfinished one says so in FullReason.
 	Full       bool
 	FullReason string
@@ -134,6 +168,10 @@ type VectorPushResult struct {
 	DocsDeleted        int
 	SessionsEvicted    int
 	Conflicts          int
+	// SessionsUncleared counts sessions this push deleted from the replica
+	// whose vectors its role may not remove. It is set even when the phase
+	// was skipped.
+	SessionsUncleared int
 	// GenerationID is the replica id of the generation this phase
 	// reconciled, zero when the phase was skipped or found no active
 	// generation. The watch orchestrator records it after a clean
@@ -146,10 +184,7 @@ type VectorPushResult struct {
 
 // ValidateProjectFilters rejects ambiguous include/exclude project filters.
 func ValidateProjectFilters(projects, excludeProjects []string) error {
-	if len(projects) > 0 && len(excludeProjects) > 0 {
-		return errors.New("projects and exclude_projects are mutually exclusive")
-	}
-	return nil
+	return config.ValidateProjectFilters(projects, excludeProjects)
 }
 
 // DeferSession records that sessionID's vector reconciliation was deferred.
@@ -171,7 +206,7 @@ func (e PushNotStartedError) Error() string { return e.Err.Error() }
 func (e PushNotStartedError) Unwrap() error { return e.Err }
 
 // PushPhaseRebuilt is the progress phase a daemon push reports as soon as its
-// sync has rebuilt the archive. Every mirror pushes in full after a rebuild,
+// sync has rebuilt the archive. Every replica pushes in full after a rebuild,
 // so a client whose stream ends after this report need not ask for --full
 // again. A client whose stream ends without it keeps its --full request.
 const PushPhaseRebuilt = "rebuilt"

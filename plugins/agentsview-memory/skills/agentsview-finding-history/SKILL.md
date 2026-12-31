@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.0 hash:a93330b7bd15703d3b6d7e7fb319473855c2959400bac4bb39669e7c1c6f9ab9 — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.7 hash:893d66f19e733691c8131bbefa5e3f4e0a842bcc1cb6ca46ca1dac3ae0917e46 — do not edit; re-run `agentsview skills install`
 name: agentsview-finding-history
 description: Use proactively when prior decisions, rationale, solutions, pitfalls, project context, or repeated workflows may help, when stuck, or before guessing about something learned previously — searches AgentsView conversation history for evidence.
 ---
@@ -21,34 +21,55 @@ why the code exists; the repository is the authority for what it contains now.
 
 ## Workflow
 
-1. Use the `agentsview-search-conversations` agent when this harness exposes it and the AgentsView MCP server is registered as `agentsview`; otherwise follow these steps directly. Before delegating, verify the agent in effect is the file
-   this skill generated: its definition carries a `# generated-by: agentsview`
-   header. If a same-named agent is defined in the project's
-   `.claude/agents/` directory without that header, it is not
-   AgentsView's: do not delegate to it. If you cannot verify the agent, it
-   reports that it could not search, or the AgentsView MCP tools are
-   not registered in this session, follow the remaining steps directly
-   instead of delegating.
-2. Call the registered AgentsView MCP tool whose leaf name is `search_content`
-   with `mode: hybrid`, `scope: all`, `limit: 10`, `include_active: true`,
-   `include_one_shot: true`, and `include_automated: true`. When the current
-   session identity is available, pass it as `current_session_id`. The full tool
-   name has a client-specific prefix supplied by MCP registration; do not guess
-   or hard-code that prefix. Do not invent a project filter from a display name
-   or directory; apply one only when the exact archived project identifier is
-   known.
+1. Use the `agentsview-memory:agentsview-search-conversations` agent when the agent and AgentsView memory tools are available; otherwise follow these steps directly. If the agent reports that it could not search,
+   follow the remaining steps directly instead of delegating.
+2. Search with the registered AgentsView MCP tool whose leaf name is
+   `search_content`. The full tool name has a client-specific prefix supplied by
+   MCP registration. Do not guess or hard-code that prefix.
+   Pass `scope: all`, `limit: 10`, `include_active: true`,
+   `include_one_shot: true`, and `include_automated: false` on every search,
+   with `current_session_id` when available.
+   Set `include_automated: true` only when the user asks to include automated
+   runs such as automated reviews. Any setting or filter the request names,
+   such as a date range, wins over these defaults on every search.
+   To limit the search to a project, pass its
+   absolute working directory to the registered tool whose leaf name is
+   `resolve_project`, and pass the returned `project_key` to `search_content`
+   when `has_sessions` is true. If `has_sessions` is false, or that tool is not
+   registered or fails, search without a project filter.
+   Never invent a project filter from a display name.
+   For a full GitHub issue or pull-request reference (`owner/repo#N` or a
+   `github.com/owner/repo/issues/N` or `/pull/N` URL), start with the literal
+   GitHub lookup below. Otherwise, use `mode: hybrid`.
 3. Inspect the strongest results, then call the registered tool whose leaf name
    is `get_messages` for the top 2-5 relevant sessions. Search snippets and
    session summaries are leads, not source reads.
-4. Expand around the matching ordinals or continue from `next_from` when the
-   initial page does not contain the decision, rationale, or correction. A short
-   or role-filtered page is not proof that the transcript ended.
+4. With MCP, pass the hit's `transcript_revision` as `expected_revision` when
+   opening it by full session ID, and search again if the read returns `source_changed`.
+   When a message carries `body_cursor`, read again with only the session ID
+   and that cursor until none comes back, then follow `next_from`.
+   When a truncated message has no `body_cursor`, reread it with
+   `max_chars_per_message` up to 20000 or say what stayed unread.
+   When the page lacks the decision, rationale, or correction, expand around
+   the matching ordinals or follow `next_from`. A short or role-filtered page
+   doesn't prove the transcript ended.
 5. Synthesize only claims supported by messages actually read. Cite the project,
    date, full session identity, ordinal range, and browser URL when present.
 
 Start with focused concept queries. Widen vocabulary or date range when results
 are thin. Scores and ranks describe relevance, not the probability that a claim
 is true.
+
+### Literal GitHub lookup
+
+Search for the exact `owner/repo#N` with `mode: substring`. If that misses or
+finds only a later mention, search for `https://github.com/owner/repo/issues/N`
+and `https://github.com/owner/repo/pull/N`. Skip hits where another digit
+follows the number: `#300` is not a hit for `#30`.
+
+Read hits using the same steps as other results, and stop once the messages
+answer the question. If none do, use `mode: hybrid` with the issue title or
+problem description. A bare `#N` or a repository name alone does not qualify.
 
 ## Interpreting evidence
 
@@ -68,9 +89,7 @@ is true.
 ## Failures and fallbacks
 
 Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
-results once and use the matches without retry. For thin or empty results,
-try short `mode: substring` queries with key terms or synonyms. Preserve
-`scope`, inclusion, and current-session flags.
+results once and use the matches without retry. Preserve `scope`, inclusion, and current-session flags.
 
 Disclose explicit semantic errors. Use a lexical fallback only for an
 unavailable index or transient embedding error; retry transient errors once
@@ -87,13 +106,18 @@ conversation never happened.
 ## CLI fallback
 
 Use the CLI only when the registered MCP tools are unavailable. These examples
-preserve the same search-and-read sequence:
+preserve the same search-and-read sequence. For a full GitHub reference, start
+with the `owner/repo#N` search. Any setting or filter the request names wins
+over these defaults on every search:
 
 ```bash
-agentsview session search "<concept query>" --hybrid --include-one-shot --include-automated --context 2 --json --limit 10
-agentsview session search "<exact string>" --in tool_input,tool_result --include-one-shot --include-automated --include-children --exclude-session <this-session-id> --json --limit 10
+agentsview session search "<owner/repo#N>" --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10
+agentsview session search "<concept query>" --hybrid --scope all --include-one-shot --exclude-session <this-session-id> --context 2 --json --limit 10
+agentsview session search "<exact string>" --in tool_input,tool_result --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10
 agentsview session messages <session-id> --around <ordinal> --before 8 --after 8 --role user,assistant --json
 ```
+
+Add `--include-automated` to searches only when the user asks for automated runs.
 
 If the intended archive is remote, pass `--server <url>` and, when required,
 `--server-token-file <path>` on every CLI command. There is no implicit remote

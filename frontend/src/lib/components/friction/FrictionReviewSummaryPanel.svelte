@@ -31,11 +31,13 @@
   const listRead = new LatestRead();
 
   const generationAvailable = $derived(
-    sync.serverVersion?.insight_generation_available ?? (sync.serverVersion?.read_only !== true),
+    sync.serverVersion?.insight_generation_available ?? sync.serverVersion?.read_only !== true,
   );
   const generationDisabled = $derived(sync.serverVersion === null || !generationAvailable);
   const disabledTitle = $derived(
-    generationDisabled ? m.friction_review_summary_unavailable() : m.friction_review_summary_generate(),
+    generationDisabled
+      ? m.friction_review_summary_unavailable()
+      : m.friction_review_summary_generate(),
   );
   const agentOptions: TypeaheadOption[] = [
     { name: "claude", label: "Claude", displayLabel: "Claude" },
@@ -95,9 +97,12 @@
     lastForceRefresh = forceRefresh;
 
     const version = ++genVersion;
-    const current = generateInsight(frictionReviewRequest(date, insights.requestAgent, forceRefresh), (next) => {
-      if (version === genVersion) phase = next;
-    });
+    const current = generateInsight(
+      frictionReviewRequest(date, insights.requestAgent, forceRefresh),
+      (next) => {
+        if (version === genVersion) phase = next;
+      },
+    );
     handle = current;
     current.done
       .then((result) => {
@@ -216,7 +221,15 @@
     font-size: 12px;
     color: var(--text-muted);
   }
-  .state.error { color: var(--accent-red); }
+  .state.error {
+    flex-direction: column;
+    align-items: flex-start;
+    color: var(--accent-red);
+  }
+  .state.error > span {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   .gen-row {
     display: flex;
     align-items: center;
@@ -240,7 +253,10 @@
     background: var(--accent-blue);
     color: var(--accent-blue-foreground);
     letter-spacing: 0.01em;
-    transition: opacity 0.12s, transform 0.1s, box-shadow 0.12s;
+    transition:
+      opacity 0.12s,
+      transform 0.1s,
+      box-shadow 0.12s;
     box-shadow: 0 1px 2px color-mix(in srgb, var(--accent-blue) 20%, transparent);
   }
   .generate-btn:hover:not(:disabled) {
@@ -262,10 +278,15 @@
     color: var(--text-primary);
     max-width: 720px;
   }
-  .markdown-body :global(p) { margin: 0 0 10px; }
-  .markdown-body :global(ul), .markdown-body :global(ol) {
+  .markdown-body :global(p) {
+    margin: 0 0 10px;
+  }
+  .markdown-body :global(ul),
+  .markdown-body :global(ol) {
     margin: 0 0 10px;
     padding-left: 20px;
   }
-  .markdown-body :global(a) { color: var(--accent-blue); }
+  .markdown-body :global(a) {
+    color: var(--accent-blue);
+  }
 </style>

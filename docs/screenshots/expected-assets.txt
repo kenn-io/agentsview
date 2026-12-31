@@ -40,7 +40,6 @@ screenshots/message-viewer.png
 screenshots/open-session.png
 screenshots/project-breakdown.png
 screenshots/project-mapping-bulk.png
-screenshots/publish-modal.png
 screenshots/quality.png
 screenshots/recall-corpus.png
 screenshots/recall-generated-insights.png
@@ -91,7 +90,6 @@ screenshots/tool-sequences.png
 screenshots/tool-usage.png
 screenshots/top-sessions.png
 screenshots/top-skills.png
-screenshots/trends.png
 screenshots/usage-attribution-selected.png
 screenshots/usage-attribution.png
 screenshots/usage-cache-efficiency.png

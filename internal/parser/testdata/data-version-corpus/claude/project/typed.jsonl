@@ -1,0 +1,2 @@
+{"type": "user", "uuid": "0", "parentUuid": null, "message": {"role": "user", "content": "review @notes.txt"}}
+{"type": "user", "uuid": "1", "parentUuid": "0", "message": {"role": "user", "content": "<bash-stdout>clean</bash-stdout><bash-stderr>warning</bash-stderr>"}}

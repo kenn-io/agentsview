@@ -16,13 +16,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestUsageDiskRestartAndPush(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	local, syncer, first := newPreparedUsageStore(t)
 	require.NoError(t, first.openActivityReportDisk(syncer.target))
-	filter := db.UsageFilter{Timezone: "UTC", Breakdowns: true, PairwiseSides: true, TopSessionsByGroup: true}
+	filter := usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true, PairwiseSides: true, TopSessionsByGroup: true}
 	daily, err := first.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	require.NotEmpty(t, daily.Daily)
@@ -30,7 +31,7 @@ func TestUsageDiskRestartAndPush(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, files, 1)
 	dailyFile := files[0]
-	for _, f := range []db.UsageFilter{
+	for _, f := range []usagedb.UsageFilter{
 		filter,
 		{Timezone: "UTC", Model: "round-test"},
 		{Timezone: "America/New_York", Project: "gamma", Breakdowns: true},
@@ -75,10 +76,10 @@ func TestUsageDiskRestartAndPush(t *testing.T) {
 func TestUsageDiskNextDay(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	_, syncer, first := newPreparedUsageStore(t)
-	f := db.UsageFilter{From: "2026-01-01", To: "2026-01-30", Timezone: "America/New_York", Breakdowns: true, PairwiseSides: true, TopSessionsByGroup: true}
+	f := usagedb.UsageFilter{From: "2026-01-01", To: "2026-01-30", Timezone: "America/New_York", Breakdowns: true, PairwiseSides: true, TopSessionsByGroup: true}
 	extentCount := func() uint64 {
 		t.Helper()
-		execPreparedUsage(t, first, "SYSTEM FLUSH LOGS")
+		execPreparedUsage(t, first, "SYSTEM FLUSH LOGS query_log")
 		var count uint64
 		require.NoError(t, first.DB().QueryRowContext(t.Context(), `SELECT count() FROM system.query_log WHERE current_database = currentDatabase() AND type = 'QueryStart' AND startsWith(query, 'SELECT maxOrNull(ts)')`).Scan(&count))
 		return count
@@ -122,14 +123,13 @@ func TestUsageDiskNextDay(t *testing.T) {
 	freshTop, err := independent.GetTopSessionsByCost(t.Context(), f, 10)
 	require.NoError(t, err)
 	require.Equal(t, freshTop, againTop)
-
 }
 
 func TestUsageDiskMemoryReopensExactSelection(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	_, syncer, store := newPreparedUsageStore(t)
 	require.NoError(t, store.openActivityReportDisk(syncer.target))
-	f := db.UsageFilter{Timezone: "UTC", From: "2026-01-01", To: "2026-01-11", TopSessionsByGroup: true}
+	f := usagedb.UsageFilter{Timezone: "UTC", From: "2026-01-01", To: "2026-01-11", TopSessionsByGroup: true}
 	_, err := store.GetDailyUsage(t.Context(), f)
 	require.NoError(t, err)
 	files := func() []string {
@@ -196,7 +196,7 @@ func TestUsageDiskTopGroupedCustomPricing(t *testing.T) {
 	rates := map[string]config.CustomModelRate{"round-test": {InputMicrodollarsPerMTok: 5_000_000}}
 	store.SetCustomPricing(rates)
 	require.NoError(t, store.openActivityReportDisk(syncer.target))
-	f := db.UsageFilter{Timezone: "UTC", Project: "group-cache", TopSessionsByGroup: true}
+	f := usagedb.UsageFilter{Timezone: "UTC", Project: "group-cache", TopSessionsByGroup: true}
 	want, err := store.GetTopSessionsByCost(t.Context(), f, 1)
 	require.NoError(t, err)
 	require.Len(t, want, 1)
@@ -221,7 +221,7 @@ func TestUsageDiskDateProofSources(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	local, syncer, store := newPreparedUsageStore(t)
 	require.NoError(t, store.openActivityReportDisk(syncer.target))
-	f := db.UsageFilter{Timezone: "America/New_York", To: "2026-01-30"}
+	f := usagedb.UsageFilter{Timezone: "America/New_York", To: "2026-01-30"}
 	check := func(want string) {
 		t.Helper()
 		ctx, err := store.withPartsSnapshot(t.Context())
@@ -255,7 +255,7 @@ func TestUsageDiskDeleteDuringDateProof(t *testing.T) {
 	local, syncer, _ := newPreparedUsageStore(t)
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{OccurredAt: "2026-02-02T05:00:00Z", Model: "round-test", InputTokens: 12345, DedupKey: "cursor:delete-proof"}}))
 	pushPreparedUsage(t, syncer)
-	f := db.UsageFilter{Timezone: "UTC", From: "2026-01-01"}
+	f := usagedb.UsageFilter{Timezone: "UTC", From: "2026-01-01"}
 	restarted := newTestStore(t, syncer.conn, syncer.target)
 	require.NoError(t, restarted.openActivityReportDisk(syncer.target))
 	var deleteErr error
@@ -290,7 +290,7 @@ func TestUsageDiskPartsChangeDuringFill(t *testing.T) {
 				pushPreparedUsage(t, syncer)
 			}
 			require.NoError(t, store.openActivityReportDisk(syncer.target))
-			f := db.UsageFilter{Timezone: "UTC", Breakdowns: true}
+			f := usagedb.UsageFilter{Timezone: "UTC", Breakdowns: true}
 			requestCtx, err := store.withPartsSnapshot(t.Context())
 			require.NoError(t, err)
 			state, err := store.preparedUsageState(requestCtx)

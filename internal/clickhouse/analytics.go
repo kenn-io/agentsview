@@ -13,6 +13,8 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/ext"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/readbase"
 	"go.kenn.io/agentsview/internal/signals"
 )
@@ -91,7 +93,7 @@ func chBuildAnalyticsWhere(f db.AnalyticsFilter, dateCol, tablePrefix string, in
 		localDate, localDateArgs = chAnalyticsLocalDateExpr(dateCol, f)
 	}
 	where, args := readbase.AnalyticsWhere(f, dateCol, tablePrefix, includeDate, chTimestampSQL, localDate, localDateArgs, db.ClickHouseQueryDialect())
-	if includeTime && (f.DayOfWeek != nil || f.Hour != nil) {
+	if includeTime && f.HasTimeFilter() {
 		pred, pargs := chAnalyticsMessageTimeExists(f, tablePrefix+"id")
 		where += " AND " + pred
 		args = append(args, pargs...)
@@ -108,8 +110,8 @@ func chAnalyticsLocalDateExpr(
 	return "formatDateTime(" + tsExpr + ", '%Y-%m-%d')", nil
 }
 
-// chAnalyticsDayOfWeekExpr is Monday=0..Sunday=6, matching DuckDB
-// ((strftime('%w') + 6) % 7). ClickHouse toDayOfWeek mode 1 uses that mapping.
+// chAnalyticsDayOfWeekExpr is Monday=0..Sunday=6, the mapping ClickHouse
+// toDayOfWeek mode 1 uses.
 func chAnalyticsDayOfWeekExpr(tsExpr string, f db.AnalyticsFilter) (string, []any) {
 	if f.Timezone != "" {
 		return "toDayOfWeek(" + tsExpr + ", 1, ?)", []any{f.Timezone}
@@ -145,6 +147,17 @@ func chAnalyticsMessageTimeExists(
 		preds = append(preds, expr+" = ?")
 		args = append(args, append(exprArgs, *f.Hour)...)
 	}
+	if f.WeekHours.Active() {
+		dowExpr, dowArgs := chAnalyticsDayOfWeekExpr("m.timestamp", f)
+		hourExpr, hourArgs := chAnalyticsHourExpr("m.timestamp", f)
+		indexes := f.WeekHours.Indexes()
+		preds = append(preds, dowExpr+" * 24 + "+hourExpr+
+			" IN (?"+strings.Repeat(", ?", len(indexes)-1)+")")
+		args = append(append(args, dowArgs...), hourArgs...)
+		for _, index := range indexes {
+			args = append(args, index)
+		}
+	}
 	return sessionIDExpr + " IN (SELECT m.session_id FROM messages m WHERE " +
 		strings.Join(preds, " AND ") + ")", args
 }
@@ -161,20 +174,19 @@ func (s analyticsSQL) VisitSessionIDSets(ctx context.Context, ids []string, visi
 
 func (s analyticsSQL) ToolCountsSQL(idSet string, args []any) (string, []any) {
 	return `
-			SELECT tc.session_id, m.model, m.timestamp, toInt64(COUNT(*))
+			SELECT tc.session_id, m.model, m.timestamp, toInt64(` + chToolCallCount + `)
 			FROM tool_calls tc
 			JOIN (` + chAnalyticsToolCallMessagesSQL + idSet + `) m
 				ON m.session_id = tc.session_id
 				AND m.ordinal = tc.message_ordinal
-			WHERE tc.session_id IN ` + idSet + `
+			WHERE ` + db.NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + idSet + `
 			GROUP BY tc.session_id, m.model, m.timestamp`, slices.Concat(args, args)
 }
 
 func chAnalyticsBucketExpr(dateExpr, granularity string) string {
 	switch granularity {
 	case "week":
-		// toStartOfWeek mode 1 starts the week on Monday, matching DuckDB
-		// date_trunc('week').
+		// toStartOfWeek mode 1 starts the week on Monday.
 		return "formatDateTime(toStartOfWeek(toDate(" + dateExpr + "), 1), '%Y-%m-%d')"
 	case "month":
 		return "formatDateTime(toStartOfMonth(toDate(" + dateExpr + ")), '%Y-%m-%d')"
@@ -183,16 +195,10 @@ func chAnalyticsBucketExpr(dateExpr, granularity string) string {
 	}
 }
 
-func chAnalyticsToolMessageJoin(
-	toolAlias string, model string,
-) string {
-	if model == "" {
-		return ""
-	}
-	return `
-			JOIN messages m
-				ON m.session_id = ` + toolAlias + `.session_id
-				AND m.ordinal = ` + toolAlias + `.message_ordinal`
+// Filter calls even when their timestamp and model come from copied facts.
+func chExcludeWithdrawnCalls(sessionIn string) string {
+	return ` AND (tc.session_id, tc.message_ordinal) NOT IN (
+		SELECT session_id, ordinal FROM messages m WHERE ` + sessionIn + ` AND NOT (` + db.NotWithdrawnSQL("m") + `))`
 }
 
 func (s analyticsSQL) Autonomy(ctx context.Context, _ []string, f db.AnalyticsFilter) (map[string]int, error) {
@@ -269,7 +275,7 @@ func chAnalyticsFactSets(f db.AnalyticsFilter) (known string, knownArgs []any, u
 // analytics join, limited to the selected sessions so the join hashes those
 // sessions' messages rather than every message. The join keys on session
 // id, so rows outside the selection could never match.
-const chAnalyticsToolCallMessagesSQL = `SELECT session_id, ordinal, timestamp, model
+const chAnalyticsToolCallMessagesSQL = `SELECT session_id, ordinal, timestamp, model, source_subtype
 					FROM messages WHERE session_id IN `
 
 // analyticsSessionIDsContext attaches every selected session id as an
@@ -289,7 +295,7 @@ func analyticsSessionIDsContext(ctx context.Context, ids []string) (context.Cont
 	return chdriver.Context(ctx, chdriver.WithExternalTable(table)), "(SELECT id FROM analytics_session_ids)", nil
 }
 
-func (s analyticsSQL) VelocitySessions(ctx context.Context, ids []string, f db.AnalyticsFilter, loc *time.Location) (map[string]db.SessionVelocity, error) {
+func (s analyticsSQL) VelocitySessions(ctx context.Context, ids []string, f db.AnalyticsFilter, loc *time.Location) (map[string]analyticsdb.SessionVelocity, error) {
 	known, knownArgs, _ := chAnalyticsFactSets(f)
 
 	out, err := s.knownVelocities(ctx, known, knownArgs)
@@ -304,7 +310,7 @@ func (s analyticsSQL) VelocitySessions(ctx context.Context, ids []string, f db.A
 
 // knownVelocities reads the stored velocity facts of the sessions known
 // selects.
-func (s analyticsSQL) knownVelocities(ctx context.Context, known string, args []any) (map[string]db.SessionVelocity, error) {
+func (s analyticsSQL) knownVelocities(ctx context.Context, known string, args []any) (map[string]analyticsdb.SessionVelocity, error) {
 	rows, err := s.QueryContext(ctx, `
 		SELECT s.id, s.fact_velocity_messages, s.fact_velocity_turn_cycles,
 			s.fact_velocity_first_response, s.fact_velocity_active_seconds,
@@ -315,10 +321,10 @@ func (s analyticsSQL) knownVelocities(ctx context.Context, known string, args []
 		return nil, fmt.Errorf("querying clickhouse velocity facts: %w", err)
 	}
 	defer rows.Close()
-	out := make(map[string]db.SessionVelocity)
+	out := make(map[string]analyticsdb.SessionVelocity)
 	for rows.Next() {
 		var id string
-		var v db.SessionVelocity
+		var v analyticsdb.SessionVelocity
 		if err := rows.Scan(&id, &v.Messages, &v.TurnCycles, &v.FirstResponse, &v.ActiveSeconds, &v.AssistantChars); err != nil {
 			return nil, fmt.Errorf("scanning clickhouse velocity facts: %w", err)
 		}
@@ -335,7 +341,7 @@ func (s analyticsSQL) knownVelocities(ctx context.Context, known string, args []
 // what that read returned rather than asking again which facts are current,
 // so a push that publishes a session's facts between the two reads cannot
 // leave the session out of both.
-func (s analyticsSQL) scanMissingVelocities(ctx context.Context, ids []string, out map[string]db.SessionVelocity, loc *time.Location) error {
+func (s analyticsSQL) scanMissingVelocities(ctx context.Context, ids []string, out map[string]analyticsdb.SessionVelocity, loc *time.Location) error {
 	missing := slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
 		_, ok := out[id]
 		return ok
@@ -348,20 +354,21 @@ func (s analyticsSQL) scanMissingVelocities(ctx context.Context, ids []string, o
 		return err
 	}
 	rows, err := s.QueryContext(ctx, `
-		SELECT session_id, ordinal, role, timestamp, content_length
+		SELECT session_id, ordinal, role, timestamp, `+readbase.ClickHouseVelocityCharsSQL+`
 		FROM messages
 		WHERE `+db.ExcludeClaudeHooksSQL("source_subtype")+` AND session_id IN `+ph+`
+			AND NOT (role = 'assistant' AND is_system AND content_length = 0)
 		ORDER BY session_id, ordinal`)
 	if err != nil {
 		return fmt.Errorf("querying clickhouse velocity messages: %w", err)
 	}
 	defer rows.Close()
 	scanned, err := readbase.ScanAnalyticsVelocityMessages(
-		rows, "clickhouse", formatDBTime, loc, make(map[string][]db.TimingMessage))
+		rows, "clickhouse", formatDBTime, loc, make(map[string][]searchdb.TimingMessage))
 	if err != nil {
 		return err
 	}
-	maps.Copy(out, db.SessionVelocities(scanned))
+	maps.Copy(out, analyticsdb.SessionVelocities(scanned))
 	return nil
 }
 
@@ -375,11 +382,11 @@ func (s analyticsSQL) VelocityToolCounts(ctx context.Context, _ []string, f db.A
 		FROM sessions s
 		WHERE `+known+` AND s.fact_tool_calls > 0
 		UNION ALL
-		SELECT session_id, toInt64(COUNT(*))
-		FROM tool_calls
-		WHERE `+sessionIn+`
+		SELECT session_id, toInt64(`+chToolCallCount+`)
+		FROM tool_calls tc
+		WHERE `+sessionIn+chExcludeWithdrawnCalls(sessionIn)+`
 		GROUP BY session_id`,
-		slices.Concat(knownArgs, args)...,
+		slices.Concat(knownArgs, args, args)...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying clickhouse velocity tool calls: %w", err)
@@ -428,7 +435,7 @@ func (m *frustrationMarkerMemo) store(id string, pushVersion uint64, count int) 
 // scanned.
 func (s *Store) chPopulateFrustrationMarkers(
 	ctx context.Context,
-	rows []db.SignalRow,
+	rows []analyticsdb.SignalRow,
 	sessions []readbase.AnalyticsSession,
 ) error {
 	if len(rows) == 0 {

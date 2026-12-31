@@ -25,7 +25,11 @@ export type GetApiV1AnalyticsVelocityParams = {
    */
   project?: string;
   /**
-   * Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+   * Exclude a project
+   */
+  exclude_project?: string;
+  /**
+   * Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
    */
   git_branch?: string;
   /**
@@ -48,6 +52,10 @@ export type GetApiV1AnalyticsVelocityParams = {
    * @maximum 23
    */
   hour?: number;
+  /**
+   * Comma-separated hours of the week, from 0 (Monday 00:00) through 167 (Sunday 23:00).
+   */
+  week_hours?: string;
   /**
    * Minimum user message count
    * @minimum 0

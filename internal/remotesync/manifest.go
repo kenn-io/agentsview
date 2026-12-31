@@ -17,9 +17,10 @@ import (
 // PAX tar headers it gives the client's mirror diff the same
 // (size, mtime) change signal local sync uses.
 type ManifestEntry struct {
-	Path    string `json:"path"`
-	Size    int64  `json:"size"`
-	MtimeNS int64  `json:"mtime_ns"`
+	Path     string `json:"path"`
+	Snapshot bool   `json:"snapshot,omitzero"`
+	Size     int64  `json:"size"`
+	MtimeNS  int64  `json:"mtime_ns"`
 }
 
 // Manifest lists every syncable regular file under a TargetSet, sorted by
@@ -29,9 +30,10 @@ type Manifest struct {
 }
 
 // BuildManifest walks the target dirs and extra files and returns a
-// manifest of regular files, sorted by path. Symlinks and special
-// files are excluded, matching WriteArchive. Missing roots and extra
-// files are tolerated: sync races against live agents deleting files.
+// manifest of regular files, sorted by path. Symlinks, special files,
+// and unreadable child entries are excluded, matching WriteArchive and
+// WriteArchiveFiles. Missing roots and extra files are tolerated: sync
+// races against live agents deleting files.
 //
 // Sanitized file-scoped agents (Windsurf) are rejected: their raw
 // directory tree differs from the sanitized subset WriteArchive
@@ -46,15 +48,10 @@ func BuildManifest(ctx context.Context, targets TargetSet) (Manifest, error) {
 	}
 	m := Manifest{Files: []ManifestEntry{}}
 	forbidden := newForbiddenRootMatcher(targets.ForbiddenRoots)
-	snapshotTargets := sqliteSnapshotTargets(targets)
-	snapshotPaths := make(map[string]struct{}, len(snapshotTargets)*4)
-	for stateDB := range snapshotTargets {
-		for _, path := range sqliteSnapshotPaths(stateDB) {
-			snapshotPaths[path] = struct{}{}
-		}
-	}
+	snapshotTargets := make(map[string]struct{})
 	add := func(path string, info os.FileInfo) {
-		if _, snapshot := snapshotPaths[filepath.Clean(path)]; snapshot {
+		if isSessionDatabase(path) {
+			snapshotTargets[path] = struct{}{}
 			return
 		}
 		m.Files = append(m.Files, ManifestEntry{
@@ -69,13 +66,19 @@ func BuildManifest(ctx context.Context, targets TargetSet) (Manifest, error) {
 		}
 		info, err := os.Lstat(path)
 		if err != nil {
-			if os.IsNotExist(err) {
+			if isSkippableArchiveError(err) {
 				return nil
 			}
 			return fmt.Errorf("stat manifest file %q: %w", path, err)
 		}
 		if info.Mode().IsRegular() {
-			add(path, info)
+			readable, readErr := archiveFileReadable(path)
+			if readErr != nil {
+				return fmt.Errorf("check manifest file %q: %w", path, readErr)
+			}
+			if readable {
+				add(path, info)
+			}
 		}
 		return nil
 	}
@@ -87,10 +90,7 @@ func BuildManifest(ctx context.Context, targets TargetSet) (Manifest, error) {
 			continue
 		}
 		for _, root := range dirs {
-			if _, ok := snapshotPaths[filepath.Clean(root)]; ok {
-				continue
-			}
-			if err := manifestWalk(root, forbidden, add); err != nil {
+			if err := manifestWalk(agent, root, forbidden, add); err != nil {
 				return Manifest{}, err
 			}
 		}
@@ -100,18 +100,12 @@ func BuildManifest(ctx context.Context, targets TargetSet) (Manifest, error) {
 			continue
 		}
 		for _, path := range files {
-			if _, ok := snapshotPaths[filepath.Clean(path)]; ok {
-				continue
-			}
 			if err := addLstat(path); err != nil {
 				return Manifest{}, err
 			}
 		}
 	}
-	for _, path := range targets.AllExtraFiles() {
-		if _, ok := snapshotPaths[filepath.Clean(path)]; ok {
-			continue
-		}
+	for _, path := range targets.exportExtraFiles() {
 		if err := addLstat(path); err != nil {
 			return Manifest{}, err
 		}
@@ -123,7 +117,7 @@ func BuildManifest(ctx context.Context, targets TargetSet) (Manifest, error) {
 		size, modTime, exists := sqliteSnapshotIdentity(ctx, stateDB)
 		if exists {
 			m.Files = append(m.Files, ManifestEntry{
-				Path: stateDB, Size: size, MtimeNS: modTime.UnixNano(),
+				Path: stateDB, Size: size, MtimeNS: modTime.UnixNano(), Snapshot: true,
 			})
 		}
 	}
@@ -151,7 +145,7 @@ func sortManifestByMirrorPath(entries []ManifestEntry) {
 }
 
 func manifestWalk(
-	root string, forbidden forbiddenRootMatcher, add func(string, os.FileInfo),
+	agent parser.AgentType, root string, forbidden forbiddenRootMatcher, add func(string, os.FileInfo),
 ) error {
 	if forbidden.within(root) {
 		return nil
@@ -167,19 +161,30 @@ func manifestWalk(
 		return nil
 	}
 	if !info.IsDir() {
-		if info.Mode().IsRegular() {
-			add(root, info)
+		if info.Mode().IsRegular() && sessionEntry(agent, root, "", false) {
+			readable, readErr := archiveFileReadable(root)
+			if readErr != nil {
+				return fmt.Errorf("check manifest file %q: %w", root, readErr)
+			}
+			if readable {
+				add(root, info)
+			}
 		}
 		return nil
 	}
+	cleanRoot := filepath.Clean(root)
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			if os.IsNotExist(err) {
+			if os.IsNotExist(err) || (filepath.Clean(path) != cleanRoot && isSkippableArchiveError(err)) {
 				return nil
 			}
 			return err
 		}
-		if forbidden.within(path) {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if forbidden.within(path) || !sessionEntry(agent, root, filepath.ToSlash(rel), entry.IsDir()) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
@@ -187,7 +192,10 @@ func manifestWalk(
 		}
 		info, err := entry.Info()
 		if err != nil {
-			if os.IsNotExist(err) {
+			// Lstat on a direct child fails with EACCES only when root itself
+			// lacks search (+x) permission (e.g. mode 0400), so fail the root
+			// rather than emitting an empty manifest.
+			if os.IsNotExist(err) || (filepath.Clean(filepath.Dir(path)) != cleanRoot && isSkippableArchiveError(err)) {
 				return nil
 			}
 			return err
@@ -195,7 +203,26 @@ func manifestWalk(
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return nil
 		}
+		readable, readErr := archiveFileReadable(path)
+		if readErr != nil {
+			return fmt.Errorf("check manifest file %q: %w", path, readErr)
+		}
+		if !readable {
+			return nil
+		}
 		add(path, info)
 		return nil
 	})
+}
+
+func probeOpenReadable(path string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if isSkippableArchiveError(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	_ = f.Close()
+	return true, nil
 }

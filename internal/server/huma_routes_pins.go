@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -30,7 +31,7 @@ type pinsResponse struct {
 
 type pinMessageInput struct {
 	ID        string `path:"id" required:"true" doc:"Session ID"`
-	MessageID int64  `path:"messageId" required:"true" doc:"Message ordinal"`
+	MessageID int64  `path:"messageId" required:"true" doc:"Message ID, from the message's id field"`
 	Body      pinRequest
 }
 
@@ -104,7 +105,7 @@ type pinReferenceInput struct {
 }
 
 func (s *Server) humaRemovePinReference(ctx context.Context, in *pinReferenceInput) (*noContentOutput, error) {
-	store, ok := s.db.(db.PinReferenceStore)
+	store, ok := s.db.(annotationdb.PinReferenceStore)
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "pin references are not available")
 	}

@@ -550,6 +550,9 @@ func TestRawUploadCORSAllowsAndExposesResumeHeaders(t *testing.T) {
 	assert.Contains(t, recorder.Header().Get("Access-Control-Expose-Headers"),
 		rawSyncUploadOffsetHeader,
 	)
+	assert.Contains(t, recorder.Header().Get("Access-Control-Expose-Headers"),
+		"Retry-After",
+	)
 }
 
 func rawUploadAuthStub(

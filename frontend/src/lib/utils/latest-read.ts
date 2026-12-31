@@ -1,6 +1,10 @@
 export class LatestRead {
   #controller: AbortController | null = null;
 
+  get pending(): boolean {
+    return this.#controller !== null;
+  }
+
   begin(): AbortSignal {
     this.cancel();
     this.#controller = new AbortController();

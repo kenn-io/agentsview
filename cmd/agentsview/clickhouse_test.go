@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/storage"
@@ -24,6 +25,7 @@ func TestClickHouseTargets_LegacyNamedLookup(t *testing.T) {
 }
 
 func TestClickHouseTargets_DefaultAndAll(t *testing.T) {
+	t.Parallel()
 	appCfg := config.Config{
 		DefaultClickHouse: "work",
 		ClickHouseTargets: map[string]config.ClickHouseConfig{
@@ -104,7 +106,7 @@ func TestBuildServiceSpec_ClickHouseLogAndURL(t *testing.T) {
 // document and clients were not regenerated after adding the backend.
 func TestReplicaBackendsHaveDaemonPushOperations(t *testing.T) {
 	for _, backend := range replicaBackends {
-		_, err := replicaPushOperation(backend.Name())
+		_, err := query.ReplicaPushOperation(backend.Name())
 		assert.NoError(t, err, backend.Name())
 	}
 }

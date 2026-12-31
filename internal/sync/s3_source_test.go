@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,60 +13,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
-
-func TestProcessFileS3UsesObjectMetadataToSkipBeforeFetch(t *testing.T) {
-	database := openTestDB(t)
-	const uuid = "11111111-1111-4111-8111-111111111111"
-	path := "s3://bucket/root/codex/rollout-2026-06-24T00-00-00-" +
-		uuid + ".jsonl"
-	size := int64(2048)
-	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()
-
-	sess := db.Session{
-		ID:          "laptop~codex:" + uuid,
-		Project:     "agentsview",
-		Machine:     "laptop",
-		Agent:       "codex",
-		FilePath:    strPtr(path),
-		FileSize:    int64Ptr(size),
-		FileMtime:   int64Ptr(mtime),
-		SessionName: strPtr("Stored title"),
-	}
-	require.NoError(t, database.UpsertSession(t.Context(), sess))
-	require.NoError(t, database.SetSessionDataVersion(t.Context(),
-		sess.ID, db.CurrentDataVersion(),
-	))
-
-	oldFetch := fetchS3Object
-	oldStat := statS3Object
-	t.Cleanup(func() {
-		fetchS3Object = oldFetch
-		statS3Object = oldStat
-	})
-	var fetched bool
-	fetchS3Object = func(string) (io.ReadCloser, error) {
-		fetched = true
-		return io.NopCloser(strings.NewReader("")), nil
-	}
-	statS3Object = func(string) (parser.S3Object, error) {
-		return parser.S3Object{}, missingS3ObjectError()
-	}
-
-	e := &Engine{db: database}
-	res := e.processFile(t.Context(), parser.DiscoveredFile{
-		Agent:       parser.AgentCodex,
-		Path:        path,
-		Machine:     "laptop",
-		SourceSize:  size,
-		SourceMtime: mtime,
-	})
-	require.NoError(t, res.err)
-	assert.True(t, res.skip, "unchanged S3 object should skip")
-	assert.False(t, fetched, "unchanged S3 object should not be fetched")
-}
 
 func TestProcessS3IcodemateReconcilesRemovedForkThenSkipsUnchanged(
 	t *testing.T,
@@ -88,10 +40,10 @@ func TestProcessS3IcodemateReconcilesRemovedForkThenSkipsUnchanged(
 	mtime := time.Date(2026, 8, 22, 12, 0, 0, 0, time.UTC).UnixNano()
 	fingerprint := "s3:fingerprint:icodemate-forked"
 
-	oldFetch := fetchS3Object
-	t.Cleanup(func() { fetchS3Object = oldFetch })
+	oldFetch := sourcefile.FetchS3Object
+	t.Cleanup(func() { sourcefile.FetchS3Object = oldFetch })
 	var fetches int
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		require.Equal(t, uri, got)
 		fetches++
 		return io.NopCloser(strings.NewReader(content)), nil
@@ -108,17 +60,17 @@ func TestProcessS3IcodemateReconcilesRemovedForkThenSkipsUnchanged(
 		SourceMtime:       mtime,
 		SourceFingerprint: fingerprint,
 	}
-	first := engine.processFile(t.Context(), file)
-	require.NoError(t, first.err)
-	require.Len(t, first.results, 2)
-	jobs := make(chan syncJob, 1)
-	jobs <- syncJob{
-		path: file.Path, agent: file.Agent, machine: file.Machine,
-		processResult: first,
+	first := engine.files.Process(t.Context(), file)
+	require.NoError(t, first.Err)
+	require.Len(t, first.Results, 2)
+	jobs := make(chan FileResult, 1)
+	jobs <- FileResult{
+		Path: file.Path, agent: file.Agent, machine: file.Machine,
+		Result: first,
 	}
 	close(jobs)
 	firstStats := engine.collectAndBatch(
-		t.Context(), jobs, 1, 1, nil, syncWriteDefault,
+		t.Context(), jobs, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 	require.Zero(t, firstStats.Failed)
 	require.Equal(t, 2, firstStats.Synced)
@@ -130,16 +82,16 @@ func TestProcessS3IcodemateReconcilesRemovedForkThenSkipsUnchanged(
 	file.SourceSize = int64(len(content))
 	file.SourceMtime = mtime
 	file.SourceFingerprint = fingerprint
-	truncated := engine.processFile(t.Context(), file)
-	require.NoError(t, truncated.err)
-	jobs = make(chan syncJob, 1)
-	jobs <- syncJob{
-		path: file.Path, agent: file.Agent, machine: file.Machine,
-		processResult: truncated,
+	truncated := engine.files.Process(t.Context(), file)
+	require.NoError(t, truncated.Err)
+	jobs = make(chan FileResult, 1)
+	jobs <- FileResult{
+		Path: file.Path, agent: file.Agent, machine: file.Machine,
+		Result: truncated,
 	}
 	close(jobs)
 	truncatedStats := engine.collectAndBatch(
-		t.Context(), jobs, 1, 1, nil, syncWriteDefault,
+		t.Context(), jobs, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 	require.Equal(t, 1, truncatedStats.Failed)
 	require.Zero(t, truncatedStats.Synced)
@@ -158,17 +110,17 @@ func TestProcessS3IcodemateReconcilesRemovedForkThenSkipsUnchanged(
 	file.SourceSize = int64(len(content))
 	file.SourceMtime = mtime
 	file.SourceFingerprint = fingerprint
-	second := engine.processFile(t.Context(), file)
-	require.NoError(t, second.err)
-	require.Len(t, second.results, 1)
-	jobs = make(chan syncJob, 1)
-	jobs <- syncJob{
-		path: file.Path, agent: file.Agent, machine: file.Machine,
-		processResult: second,
+	second := engine.files.Process(t.Context(), file)
+	require.NoError(t, second.Err)
+	require.Len(t, second.Results, 1)
+	jobs = make(chan FileResult, 1)
+	jobs <- FileResult{
+		Path: file.Path, agent: file.Agent, machine: file.Machine,
+		Result: second,
 	}
 	close(jobs)
 	secondStats := engine.collectAndBatch(
-		t.Context(), jobs, 1, 1, nil, syncWriteDefault,
+		t.Context(), jobs, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 	require.Zero(t, secondStats.Failed)
 	require.Equal(t, 1, secondStats.Synced)
@@ -180,14 +132,14 @@ func TestProcessS3IcodemateReconcilesRemovedForkThenSkipsUnchanged(
 	assert.NotNil(t, fork)
 	archivedFork, err := database.GetSessionFull(t.Context(), forkID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archivedFork)
+	syncfixture.AssertSourceMissingState(t, archivedFork)
 
 	engine.Close()
 	freshEngine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(freshEngine.Close)
-	third := freshEngine.processFile(t.Context(), file)
-	require.NoError(t, third.err)
-	assert.True(t, third.skip)
+	third := freshEngine.files.Process(t.Context(), file)
+	require.NoError(t, third.Err)
+	assert.True(t, third.Skip)
 	assert.Equal(t, 3, fetches,
 		"a fresh engine must not fetch an unchanged complete source")
 }
@@ -211,17 +163,17 @@ func TestProcessS3ClaudeForceParseBypassesPrimarylessFreshness(t *testing.T) {
 		Cwd:              "/workspace/personal/project",
 		ParentSessionID:  &parentID,
 		RelationshipType: "fork",
-		FilePath:         strPtr(uri),
-		FileSize:         int64Ptr(int64(len(content))),
-		FileMtime:        int64Ptr(mtime),
-		FileHash:         strPtr(fingerprint),
+		FilePath:         sessionwrite.StrPtr(uri),
+		FileSize:         sessionwrite.Int64Ptr(int64(len(content))),
+		FileMtime:        sessionwrite.Int64Ptr(mtime),
+		FileHash:         sessionwrite.StrPtr(fingerprint),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(), staleID, 0))
 
-	oldFetch := fetchS3Object
-	t.Cleanup(func() { fetchS3Object = oldFetch })
+	oldFetch := sourcefile.FetchS3Object
+	t.Cleanup(func() { sourcefile.FetchS3Object = oldFetch })
 	fetched := false
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		require.Equal(t, uri, got)
 		fetched = true
 		return io.NopCloser(strings.NewReader(content)), nil
@@ -232,8 +184,8 @@ func TestProcessS3ClaudeForceParseBypassesPrimarylessFreshness(t *testing.T) {
 		IncludeCwdPrefixes: []string{"/workspace/work"},
 	})
 	t.Cleanup(engine.Close)
-	marker := engine.claudeRowlessFreshnessCacheKey(uri, fingerprint)
-	engine.cacheSkip(marker, mtime)
+	marker := engine.files.ClaudeRowlessFreshnessCacheKey(uri, fingerprint)
+	engine.writer.CacheSkip(marker, mtime)
 	file := parser.DiscoveredFile{
 		Agent:             parser.AgentClaude,
 		Path:              uri,
@@ -242,13 +194,13 @@ func TestProcessS3ClaudeForceParseBypassesPrimarylessFreshness(t *testing.T) {
 		SourceMtime:       mtime,
 		SourceFingerprint: fingerprint,
 	}
-	info, err := s3SourceFileInfo(file)
+	info, err := sourcefile.S3SourceFileInfo(file)
 	require.NoError(t, err)
 
-	provider, ok := parser.S3ProviderFor(file.Agent)
+	provider, ok := providers.S3ProviderFor(file.Agent)
 	require.True(t, ok)
-	res := engine.processS3Session(t.Context(), file, info, provider)
-	require.NoError(t, res.err)
+	res := engine.files.ProcessS3Session(t.Context(), file, info, provider)
+	require.NoError(t, res.Err)
 	assert.True(t, fetched,
 		"parse-diff must fetch and parse a primary-less S3 Claude source")
 }
@@ -271,15 +223,15 @@ func TestProcessS3ClaudeChangedPrimarylessSourceUsesCurrentRowlessMarker(
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: staleID, Project: "project", Machine: "remote-box", Agent: "claude",
 		Cwd: "/workspace/personal/project", ParentSessionID: &parentID,
-		RelationshipType: "fork", FilePath: strPtr(uri),
-		FileSize: &oldSize, FileMtime: &oldMtime, FileHash: strPtr("old-hash"),
+		RelationshipType: "fork", FilePath: sessionwrite.StrPtr(uri),
+		FileSize: &oldSize, FileMtime: &oldMtime, FileHash: sessionwrite.StrPtr("old-hash"),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(), staleID, 0))
 
-	oldFetch := fetchS3Object
-	t.Cleanup(func() { fetchS3Object = oldFetch })
+	oldFetch := sourcefile.FetchS3Object
+	t.Cleanup(func() { sourcefile.FetchS3Object = oldFetch })
 	var fetches int
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		require.Equal(t, uri, got)
 		fetches++
 		return io.NopCloser(strings.NewReader(content)), nil
@@ -296,275 +248,26 @@ func TestProcessS3ClaudeChangedPrimarylessSourceUsesCurrentRowlessMarker(
 		SourceMtime: currentMtime, SourceFingerprint: currentFingerprint,
 	}
 
-	first := engine.processFile(t.Context(), file)
-	require.NoError(t, first.err)
+	first := engine.files.Process(t.Context(), file)
+	require.NoError(t, first.Err)
 	require.Equal(t, 1, fetches)
-	jobs := make(chan syncJob, 1)
-	jobs <- syncJob{
-		path: file.Path, agent: file.Agent, machine: file.Machine,
-		processResult: first,
+	jobs := make(chan FileResult, 1)
+	jobs <- FileResult{
+		Path: file.Path, agent: file.Agent, machine: file.Machine,
+		Result: first,
 	}
 	close(jobs)
 	stats := engine.collectAndBatch(
-		t.Context(), jobs, 1, 1, nil, syncWriteDefault,
+		t.Context(), jobs, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 	require.Zero(t, stats.Failed)
 
-	second := engine.processFile(t.Context(), file)
-	require.NoError(t, second.err)
-	assert.True(t, second.skip,
+	second := engine.files.Process(t.Context(), file)
+	require.NoError(t, second.Err)
+	assert.True(t, second.Skip,
 		"the current rowless marker must skip an unchanged replay-only source")
 	assert.Equal(t, 1, fetches,
 		"rowless freshness must avoid downloading the unchanged S3 object again")
-}
-
-func TestProcessFileS3SameMetadataDifferentFingerprintFetches(t *testing.T) {
-	database := openTestDB(t)
-	path := "s3://bucket/laptop/raw/claude/test-proj/fingerprint.jsonl"
-	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser("2024-01-01T00:00:00Z", "Hello").
-		AddClaudeAssistant("2024-01-01T00:00:05Z", "Hi.").
-		String()
-	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()
-
-	sess := db.Session{
-		ID:        "laptop~fingerprint",
-		Project:   "test-proj",
-		Machine:   "laptop",
-		Agent:     "claude",
-		FilePath:  strPtr(path),
-		FileSize:  int64Ptr(int64(len(content))),
-		FileMtime: int64Ptr(mtime),
-		FileHash:  strPtr("s3:fingerprint:old"),
-	}
-	require.NoError(t, database.UpsertSession(t.Context(), sess))
-	require.NoError(t, database.SetSessionDataVersion(t.Context(),
-		sess.ID, db.CurrentDataVersion(),
-	))
-
-	oldFetch := fetchS3Object
-	t.Cleanup(func() { fetchS3Object = oldFetch })
-	var fetched bool
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
-		require.Equal(t, path, got)
-		fetched = true
-		return io.NopCloser(strings.NewReader(content)), nil
-	}
-
-	e := &Engine{db: database}
-	res := e.processFile(t.Context(), parser.DiscoveredFile{
-		Agent:             parser.AgentClaude,
-		Path:              path,
-		Project:           "test-proj",
-		Machine:           "laptop",
-		SourceSize:        int64(len(content)),
-		SourceMtime:       mtime,
-		SourceFingerprint: "s3:fingerprint:new",
-	})
-
-	require.NoError(t, res.err)
-	require.False(t, res.skip)
-	require.True(t, fetched)
-	require.Len(t, res.results, 1)
-	assert.Equal(t, "s3:fingerprint:new", res.results[0].Session.File.Hash)
-}
-
-func TestProcessFileS3ChangedFingerprintReplacesStoredMessages(t *testing.T) {
-	database := openTestDB(t)
-	path := "s3://bucket/laptop/raw/claude/test-proj/fingerprint-rewrite.jsonl"
-	first := testjsonl.NewSessionBuilder().
-		AddClaudeUser("2024-01-01T00:00:00Z", "Hello").
-		AddClaudeAssistant("2024-01-01T00:00:05Z", "Reply").
-		String()
-	second := testjsonl.NewSessionBuilder().
-		AddClaudeUser("2024-01-01T00:00:00Z", "HELLO").
-		AddClaudeAssistant("2024-01-01T00:00:05Z", "REPLY").
-		String()
-	require.Len(t, second, len(first), "test fixture must keep size stable")
-	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()
-
-	var content atomic.Value
-	content.Store(first)
-	oldFetch := fetchS3Object
-	t.Cleanup(func() { fetchS3Object = oldFetch })
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
-		require.Equal(t, path, got)
-		return io.NopCloser(strings.NewReader(content.Load().(string))), nil
-	}
-
-	e := &Engine{db: database}
-	res := e.processFile(t.Context(), parser.DiscoveredFile{
-		Agent:             parser.AgentClaude,
-		Path:              path,
-		Project:           "test-proj",
-		Machine:           "laptop",
-		SourceSize:        int64(len(first)),
-		SourceMtime:       mtime,
-		SourceFingerprint: "s3:fingerprint:first",
-	})
-	require.NoError(t, res.err)
-	require.Len(t, res.results, 1)
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess:         res.results[0].Session,
-		msgs:         res.results[0].Messages,
-		forceReplace: res.forceReplace,
-	}}, syncWriteDefault, false)
-	require.Equal(t, 1, written)
-	require.Equal(t, 0, failed)
-
-	content.Store(second)
-	res = e.processFile(t.Context(), parser.DiscoveredFile{
-		Agent:             parser.AgentClaude,
-		Path:              path,
-		Project:           "test-proj",
-		Machine:           "laptop",
-		SourceSize:        int64(len(second)),
-		SourceMtime:       mtime,
-		SourceFingerprint: "s3:fingerprint:second",
-	})
-	require.NoError(t, res.err)
-	require.False(t, res.skip)
-	require.Len(t, res.results, 1)
-	written, _, failed, _ = e.writeBatch([]pendingWrite{{
-		sess:         res.results[0].Session,
-		msgs:         res.results[0].Messages,
-		forceReplace: res.forceReplace,
-	}}, syncWriteDefault, false)
-	require.Equal(t, 1, written)
-	require.Equal(t, 0, failed)
-
-	msgs, err := database.GetAllMessages(
-		t.Context(), "laptop~fingerprint-rewrite",
-	)
-	require.NoError(t, err)
-	require.Len(t, msgs, 2)
-	assert.Equal(t, "HELLO", msgs[0].Content)
-	assert.Equal(t, "REPLY", msgs[1].Content)
-}
-
-func TestProcessFileS3ChangedFingerprintBypassesMtimeSkipCache(t *testing.T) {
-	database := openTestDB(t)
-	path := "s3://bucket/laptop/raw/claude/test-proj/cached.jsonl"
-	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser("2024-01-01T00:00:00Z", "Hello").
-		AddClaudeAssistant("2024-01-01T00:00:05Z", "Hi.").
-		String()
-	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()
-
-	oldFetch := fetchS3Object
-	t.Cleanup(func() { fetchS3Object = oldFetch })
-	var fetched bool
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
-		require.Equal(t, path, got)
-		fetched = true
-		return io.NopCloser(strings.NewReader(content)), nil
-	}
-
-	e := &Engine{
-		db:        database,
-		skipCache: map[string]int64{path: mtime},
-	}
-	res := e.processFile(t.Context(), parser.DiscoveredFile{
-		Agent:             parser.AgentClaude,
-		Path:              path,
-		Project:           "test-proj",
-		Machine:           "laptop",
-		SourceSize:        int64(len(content)),
-		SourceMtime:       mtime,
-		SourceFingerprint: "s3:fingerprint:new",
-	})
-
-	require.NoError(t, res.err)
-	require.False(t, res.skip)
-	require.True(t, fetched)
-	require.Len(t, res.results, 1)
-}
-
-func TestProcessFileS3RestoredSessionBypassesSkipCache(t *testing.T) {
-	database := openTestDB(t)
-	path := "s3://bucket/laptop/raw/claude/test-proj/restored.jsonl"
-	first := testjsonl.NewSessionBuilder().
-		AddClaudeUser("2024-01-01T00:00:00Z", "Before").
-		AddClaudeAssistant("2024-01-01T00:00:05Z", "old reply").
-		String()
-	second := testjsonl.NewSessionBuilder().
-		AddClaudeUser("2024-01-01T00:00:00Z", "After!").
-		AddClaudeAssistant("2024-01-01T00:00:05Z", "new reply").
-		String()
-	require.Len(t, second, len(first), "test fixture must keep size stable")
-	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()
-	const fingerprint = "s3:fingerprint:stable"
-
-	var content atomic.Value
-	content.Store(first)
-	oldFetch := fetchS3Object
-	t.Cleanup(func() { fetchS3Object = oldFetch })
-	var fetchCalls atomic.Int64
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
-		require.Equal(t, path, got)
-		fetchCalls.Add(1)
-		return io.NopCloser(strings.NewReader(content.Load().(string))), nil
-	}
-
-	e := &Engine{
-		db:               database,
-		ephemeral:        true,
-		skipCache:        make(map[string]int64),
-		skipFingerprints: make(map[string]string),
-		skipHashKeys:     make(map[string]string),
-	}
-	file := parser.DiscoveredFile{
-		Agent:             parser.AgentClaude,
-		Path:              path,
-		Project:           "test-proj",
-		Machine:           "laptop",
-		SourceSize:        int64(len(first)),
-		SourceMtime:       mtime,
-		SourceFingerprint: fingerprint,
-	}
-	initial := e.processFile(t.Context(), file)
-	require.NoError(t, initial.err)
-	require.Len(t, initial.results, 1)
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess:         initial.results[0].Session,
-		msgs:         initial.results[0].Messages,
-		forceReplace: initial.forceReplace,
-	}}, syncWriteDefault, false)
-	require.Equal(t, 1, written)
-	require.Zero(t, failed)
-	e.cacheSkip(path, mtime, fingerprint)
-
-	require.NoError(t, database.SoftDeleteSession(t.Context(), "laptop~restored"))
-	content.Store(second)
-	restored, err := database.RestoreSession(t.Context(), "laptop~restored")
-	require.NoError(t, err)
-	require.EqualValues(t, 1, restored)
-	require.Less(t, database.GetSessionDataVersion(t.Context(), "laptop~restored"),
-		db.CurrentDataVersion())
-	fetchCalls.Store(0)
-
-	result := e.processFile(t.Context(), file)
-
-	require.NoError(t, result.err)
-	assert.False(t, result.skip,
-		"restore-invalidated data must bypass an unchanged S3 cache entry")
-	assert.EqualValues(t, 1, fetchCalls.Load())
-	require.Len(t, result.results, 1)
-	require.Len(t, result.results[0].Messages, 2)
-	assert.Equal(t, "After!", result.results[0].Messages[0].Content)
-	written, _, failed, _ = e.writeBatch([]pendingWrite{{
-		sess:         result.results[0].Session,
-		msgs:         result.results[0].Messages,
-		forceReplace: result.forceReplace,
-	}}, syncWriteDefault, false)
-	require.Equal(t, 1, written)
-	require.Zero(t, failed)
-	stored, err := database.GetAllMessages(t.Context(), "laptop~restored")
-	require.NoError(t, err)
-	require.Len(t, stored, 2)
-	assert.Equal(t, "After!", stored[0].Content)
-	assert.Equal(t, db.CurrentDataVersion(),
-		database.GetSessionDataVersion(t.Context(), "laptop~restored"))
 }
 
 func TestSyncAllSinceReparsesCursorS3ToolResultsFromVersion101(t *testing.T) {
@@ -574,27 +277,27 @@ func TestSyncAllSinceReparsesCursorS3ToolResultsFromVersion101(t *testing.T) {
 	const sessionID = "laptop~cursor:11111111-2222-4333-8444-555555555555"
 	const content = "assistant:\n[Tool call] Shell\n  command=ls\n[Tool result]\n  file1.go\n"
 	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
-	oldFetch, oldStat := fetchS3Object, statS3Object
-	t.Cleanup(func() { fetchS3Object, statS3Object = oldFetch, oldStat })
+	oldFetch, oldStat := sourcefile.FetchS3Object, sourcefile.StatS3Object
+	t.Cleanup(func() { sourcefile.FetchS3Object, sourcefile.StatS3Object = oldFetch, oldStat })
 	var fetches atomic.Int32
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		if got != uri {
-			return nil, missingS3ObjectError()
+			return nil, syncfixture.MissingS3ObjectError()
 		}
 		fetches.Add(1)
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
-	statS3Object = func(string) (parser.S3Object, error) {
-		return parser.S3Object{}, missingS3ObjectError()
+	sourcefile.StatS3Object = func(string) (parser.S3Object, error) {
+		return parser.S3Object{}, syncfixture.MissingS3ObjectError()
 	}
 	def, ok := parser.AgentByType(parser.AgentCursor)
 	require.True(t, ok)
 	// Stub remote discovery and transport; parsing and archive writes are real.
-	factory := processFixtureFactory{provider: &processFixtureProvider{
+	factory := syncfixture.FixtureFactory{Provider: &syncfixture.FixtureProvider{
 		Def: def, Caps: parser.Capabilities{
 			Source: parser.SourceCapabilities{DiscoverSources: parser.CapabilitySupported},
 		},
-		discovered: []parser.SourceRef{{
+		Discovered: []parser.SourceRef{{
 			Provider: parser.AgentCursor, Key: uri, DisplayPath: uri,
 			FingerprintKey: uri, ProjectHint: "demo-proj",
 			Opaque: parser.S3DiscoveredSource{
@@ -643,6 +346,7 @@ func TestSyncAllSinceReparsesCursorS3ToolResultsFromVersion101(t *testing.T) {
 }
 
 func TestFilterFilesByMtimeKeepsS3ChangedFingerprint(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/fingerprint.jsonl"
 	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()
@@ -651,16 +355,16 @@ func TestFilterFilesByMtimeKeepsS3ChangedFingerprint(t *testing.T) {
 		Project:   "test-proj",
 		Machine:   "laptop",
 		Agent:     "claude",
-		FilePath:  strPtr(path),
-		FileSize:  int64Ptr(512),
-		FileMtime: int64Ptr(mtime),
-		FileHash:  strPtr("s3:fingerprint:old"),
+		FilePath:  sessionwrite.StrPtr(path),
+		FileSize:  sessionwrite.Int64Ptr(512),
+		FileMtime: sessionwrite.Int64Ptr(mtime),
+		FileHash:  sessionwrite.StrPtr("s3:fingerprint:old"),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(),
 		"laptop~fingerprint", db.CurrentDataVersion(),
 	))
 
-	e := &Engine{db: database}
+	e := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: database}})
 	got := e.filterFilesByMtime(t.Context(), []parser.DiscoveredFile{{
 		Agent:             parser.AgentClaude,
 		Path:              path,
@@ -676,6 +380,7 @@ func TestFilterFilesByMtimeKeepsS3ChangedFingerprint(t *testing.T) {
 }
 
 func TestFilterFilesByMtimeKeepsS3ChangedSize(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/size.jsonl"
 	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()
@@ -684,15 +389,15 @@ func TestFilterFilesByMtimeKeepsS3ChangedSize(t *testing.T) {
 		Project:   "test-proj",
 		Machine:   "laptop",
 		Agent:     "claude",
-		FilePath:  strPtr(path),
-		FileSize:  int64Ptr(512),
-		FileMtime: int64Ptr(mtime),
+		FilePath:  sessionwrite.StrPtr(path),
+		FileSize:  sessionwrite.Int64Ptr(512),
+		FileMtime: sessionwrite.Int64Ptr(mtime),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(),
 		"laptop~size", db.CurrentDataVersion(),
 	))
 
-	e := &Engine{db: database}
+	e := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: database}})
 	got := e.filterFilesByMtime(t.Context(), []parser.DiscoveredFile{{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -745,25 +450,25 @@ func TestFilterFilesByMtimeKeepsOnlyS3CodexChangedIndexTitle(t *testing.T) {
 			Project:     "repo",
 			Machine:     "laptop",
 			Agent:       "codex",
-			FilePath:    strPtr(seed.path),
-			FileSize:    int64Ptr(seed.size),
-			FileMtime:   int64Ptr(mtime),
-			FileHash:    strPtr(seed.hash),
-			SessionName: strPtr(seed.title),
+			FilePath:    sessionwrite.StrPtr(seed.path),
+			FileSize:    sessionwrite.Int64Ptr(seed.size),
+			FileMtime:   sessionwrite.Int64Ptr(mtime),
+			FileHash:    sessionwrite.StrPtr(seed.hash),
+			SessionName: sessionwrite.StrPtr(seed.title),
 		}))
 		require.NoError(t, database.SetSessionDataVersion(t.Context(),
 			seed.id, db.CurrentDataVersion(),
 		))
 	}
 
-	oldStat := statS3Object
-	oldFetch := fetchS3Object
+	oldStat := sourcefile.StatS3Object
+	oldFetch := sourcefile.FetchS3Object
 	t.Cleanup(func() {
-		statS3Object = oldStat
-		fetchS3Object = oldFetch
+		sourcefile.StatS3Object = oldStat
+		sourcefile.FetchS3Object = oldFetch
 	})
 	var statCalls, fetchCalls int
-	statS3Object = func(got string) (parser.S3Object, error) {
+	sourcefile.StatS3Object = func(got string) (parser.S3Object, error) {
 		require.Equal(t, indexPath, got)
 		statCalls++
 		return parser.S3Object{
@@ -773,13 +478,13 @@ func TestFilterFilesByMtimeKeepsOnlyS3CodexChangedIndexTitle(t *testing.T) {
 			Fingerprint:  "s3:fingerprint:index",
 		}, nil
 	}
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		require.Equal(t, indexPath, got)
 		fetchCalls++
 		return io.NopCloser(strings.NewReader(index)), nil
 	}
 
-	e := &Engine{db: database}
+	e := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: database}})
 	got := e.filterFilesByMtime(t.Context(), []parser.DiscoveredFile{
 		{
 			Agent:             parser.AgentCodex,
@@ -821,24 +526,24 @@ func TestFilterFilesByMtimeDoesNotFetchOldS3CodexIndex(t *testing.T) {
 		Project:     "repo",
 		Machine:     "laptop",
 		Agent:       "codex",
-		FilePath:    strPtr(path),
-		FileSize:    int64Ptr(101),
-		FileMtime:   int64Ptr(mtime),
-		FileHash:    strPtr("s3:fingerprint:rollout"),
-		SessionName: strPtr("Old title"),
+		FilePath:    sessionwrite.StrPtr(path),
+		FileSize:    sessionwrite.Int64Ptr(101),
+		FileMtime:   sessionwrite.Int64Ptr(mtime),
+		FileHash:    sessionwrite.StrPtr("s3:fingerprint:rollout"),
+		SessionName: sessionwrite.StrPtr("Old title"),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(),
 		"laptop~codex:"+uuid, db.CurrentDataVersion(),
 	))
 
-	oldStat := statS3Object
-	oldFetch := fetchS3Object
+	oldStat := sourcefile.StatS3Object
+	oldFetch := sourcefile.FetchS3Object
 	t.Cleanup(func() {
-		statS3Object = oldStat
-		fetchS3Object = oldFetch
+		sourcefile.StatS3Object = oldStat
+		sourcefile.FetchS3Object = oldFetch
 	})
 	var statCalls, fetchCalls int
-	statS3Object = func(got string) (parser.S3Object, error) {
+	sourcefile.StatS3Object = func(got string) (parser.S3Object, error) {
 		require.Equal(t, indexPath, got)
 		statCalls++
 		return parser.S3Object{
@@ -848,13 +553,13 @@ func TestFilterFilesByMtimeDoesNotFetchOldS3CodexIndex(t *testing.T) {
 			Fingerprint:  "s3:fingerprint:index",
 		}, nil
 	}
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		require.Equal(t, indexPath, got)
 		fetchCalls++
 		return io.NopCloser(strings.NewReader(index)), nil
 	}
 
-	e := &Engine{db: database}
+	e := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: database}})
 	got := e.filterFilesByMtime(t.Context(), []parser.DiscoveredFile{{
 		Agent:             parser.AgentCodex,
 		Path:              path,
@@ -884,24 +589,24 @@ func TestFilterFilesByMtimeKeepsS3CodexIndexFetchError(t *testing.T) {
 		Project:     "repo",
 		Machine:     "laptop",
 		Agent:       "codex",
-		FilePath:    strPtr(path),
-		FileSize:    int64Ptr(101),
-		FileMtime:   int64Ptr(mtime),
-		FileHash:    strPtr("s3:fingerprint:rollout"),
-		SessionName: strPtr("Old title"),
+		FilePath:    sessionwrite.StrPtr(path),
+		FileSize:    sessionwrite.Int64Ptr(101),
+		FileMtime:   sessionwrite.Int64Ptr(mtime),
+		FileHash:    sessionwrite.StrPtr("s3:fingerprint:rollout"),
+		SessionName: sessionwrite.StrPtr("Old title"),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(),
 		"laptop~codex:"+uuid, db.CurrentDataVersion(),
 	))
 
-	oldStat := statS3Object
-	oldFetch := fetchS3Object
+	oldStat := sourcefile.StatS3Object
+	oldFetch := sourcefile.FetchS3Object
 	t.Cleanup(func() {
-		statS3Object = oldStat
-		fetchS3Object = oldFetch
+		sourcefile.StatS3Object = oldStat
+		sourcefile.FetchS3Object = oldFetch
 	})
 	var fetchCalls int
-	statS3Object = func(got string) (parser.S3Object, error) {
+	sourcefile.StatS3Object = func(got string) (parser.S3Object, error) {
 		require.Equal(t, indexPath, got)
 		return parser.S3Object{
 			URI:          indexPath,
@@ -910,13 +615,13 @@ func TestFilterFilesByMtimeKeepsS3CodexIndexFetchError(t *testing.T) {
 			Fingerprint:  "s3:fingerprint:index",
 		}, nil
 	}
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		require.Equal(t, indexPath, got)
 		fetchCalls++
 		return nil, errors.New("temporary index read failure")
 	}
 
-	e := &Engine{db: database}
+	e := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: database}})
 	got := e.filterFilesByMtime(t.Context(), []parser.DiscoveredFile{{
 		Agent:             parser.AgentCodex,
 		Path:              path,
@@ -946,24 +651,24 @@ func TestFilterFilesByMtimeKeepsS3CodexExplicitBlankIndexTitle(t *testing.T) {
 		Project:     "repo",
 		Machine:     "laptop",
 		Agent:       "codex",
-		FilePath:    strPtr(path),
-		FileSize:    int64Ptr(101),
-		FileMtime:   int64Ptr(mtime),
-		FileHash:    strPtr("s3:fingerprint:rollout"),
-		SessionName: strPtr("Old title"),
+		FilePath:    sessionwrite.StrPtr(path),
+		FileSize:    sessionwrite.Int64Ptr(101),
+		FileMtime:   sessionwrite.Int64Ptr(mtime),
+		FileHash:    sessionwrite.StrPtr("s3:fingerprint:rollout"),
+		SessionName: sessionwrite.StrPtr("Old title"),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(),
 		"laptop~codex:"+uuid, db.CurrentDataVersion(),
 	))
 
 	index := `{"id":"` + uuid + `","thread_name":"","updated_at":"2026-06-24T12:30:00Z"}` + "\n"
-	oldStat := statS3Object
-	oldFetch := fetchS3Object
+	oldStat := sourcefile.StatS3Object
+	oldFetch := sourcefile.FetchS3Object
 	t.Cleanup(func() {
-		statS3Object = oldStat
-		fetchS3Object = oldFetch
+		sourcefile.StatS3Object = oldStat
+		sourcefile.FetchS3Object = oldFetch
 	})
-	statS3Object = func(got string) (parser.S3Object, error) {
+	sourcefile.StatS3Object = func(got string) (parser.S3Object, error) {
 		require.Equal(t, indexPath, got)
 		return parser.S3Object{
 			URI:          indexPath,
@@ -972,12 +677,12 @@ func TestFilterFilesByMtimeKeepsS3CodexExplicitBlankIndexTitle(t *testing.T) {
 			Fingerprint:  "s3:fingerprint:index",
 		}, nil
 	}
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		require.Equal(t, indexPath, got)
 		return io.NopCloser(strings.NewReader(index)), nil
 	}
 
-	e := &Engine{db: database}
+	e := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: database}})
 	got := e.filterFilesByMtime(t.Context(), []parser.DiscoveredFile{{
 		Agent:             parser.AgentCodex,
 		Path:              path,
@@ -1005,11 +710,11 @@ func TestFilterFilesByMtimeSkipsS3CodexAbsentIndexSignals(t *testing.T) {
 		Project:     "repo",
 		Machine:     "laptop",
 		Agent:       "codex",
-		FilePath:    strPtr(path),
-		FileSize:    int64Ptr(101),
-		FileMtime:   int64Ptr(mtime),
-		FileHash:    strPtr("s3:fingerprint:rollout"),
-		SessionName: strPtr("Old title"),
+		FilePath:    sessionwrite.StrPtr(path),
+		FileSize:    sessionwrite.Int64Ptr(101),
+		FileMtime:   sessionwrite.Int64Ptr(mtime),
+		FileHash:    sessionwrite.StrPtr("s3:fingerprint:rollout"),
+		SessionName: sessionwrite.StrPtr("Old title"),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(),
 		"laptop~codex:"+uuid, db.CurrentDataVersion(),
@@ -1026,17 +731,17 @@ func TestFilterFilesByMtimeSkipsS3CodexAbsentIndexSignals(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			oldStat := statS3Object
-			oldFetch := fetchS3Object
+			oldStat := sourcefile.StatS3Object
+			oldFetch := sourcefile.FetchS3Object
 			t.Cleanup(func() {
-				statS3Object = oldStat
-				fetchS3Object = oldFetch
+				sourcefile.StatS3Object = oldStat
+				sourcefile.FetchS3Object = oldFetch
 			})
 			var fetchCalls int
-			statS3Object = func(got string) (parser.S3Object, error) {
+			sourcefile.StatS3Object = func(got string) (parser.S3Object, error) {
 				require.Equal(t, indexPath, got)
 				if tc.index == "" {
-					return parser.S3Object{}, missingS3ObjectError()
+					return parser.S3Object{}, syncfixture.MissingS3ObjectError()
 				}
 				return parser.S3Object{
 					URI:          indexPath,
@@ -1044,13 +749,13 @@ func TestFilterFilesByMtimeSkipsS3CodexAbsentIndexSignals(t *testing.T) {
 					LastModified: time.Unix(0, mtime).Add(time.Minute),
 				}, nil
 			}
-			fetchS3Object = func(got string) (io.ReadCloser, error) {
+			sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 				require.Equal(t, indexPath, got)
 				fetchCalls++
 				return io.NopCloser(strings.NewReader(tc.index)), nil
 			}
 
-			e := &Engine{db: database}
+			e := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: database}})
 			got := e.filterFilesByMtime(t.Context(), []parser.DiscoveredFile{{
 				Agent:             parser.AgentCodex,
 				Path:              path,
@@ -1072,6 +777,7 @@ func TestFilterFilesByMtimeSkipsS3CodexAbsentIndexSignals(t *testing.T) {
 }
 
 func TestPickPreferredCodexDiscoveredFileUsesS3MachinePrefix(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	const uuid = "11111111-1111-4111-8111-111111111111"
 	root := "s3://bucket/laptop/raw/codex"
@@ -1085,7 +791,7 @@ func TestPickPreferredCodexDiscoveredFileUsesS3MachinePrefix(t *testing.T) {
 		Project:  "repo",
 		Machine:  "laptop",
 		Agent:    "codex",
-		FilePath: strPtr(archivedPath),
+		FilePath: sessionwrite.StrPtr(archivedPath),
 	}))
 
 	chosen := pickPreferredCodexDiscoveredFile(t.Context(), database, []parser.DiscoveredFile{
@@ -1104,207 +810,21 @@ func TestPickPreferredCodexDiscoveredFileUsesS3MachinePrefix(t *testing.T) {
 	assert.Equal(t, archivedPath, chosen.Path)
 }
 
-func TestProcessFileS3CodexReparsesStaleProjectBeforeSkip(t *testing.T) {
-	database := openTestDB(t)
-	const uuid = "11111111-1111-4111-8111-111111111111"
-	path := "s3://bucket/laptop/raw/codex/2026/06/24/" +
-		"rollout-2026-06-24T00-00-00-" + uuid + ".jsonl"
-	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta(
-			"2024-01-01T00:00:00Z",
-			uuid,
-			"/home/roborev/.roborev/ci-worktrees/agentsview/roborev-ci-28293-3831737461",
-			"user",
-		).
-		AddCodexMessage("2024-01-01T00:00:01Z", "user", "review this").
-		String()
-	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()
-
-	sess := db.Session{
-		ID:        "laptop~codex:" + uuid,
-		Project:   "roborev_ci_28293_3831737461",
-		Machine:   "laptop",
-		Agent:     "codex",
-		FilePath:  strPtr(path),
-		FileSize:  int64Ptr(int64(len(content))),
-		FileMtime: int64Ptr(mtime),
-	}
-	require.NoError(t, database.UpsertSession(t.Context(), sess))
-	require.NoError(t, database.SetSessionDataVersion(t.Context(),
-		sess.ID, db.CurrentDataVersion(),
-	))
-
-	oldFetch := fetchS3Object
-	t.Cleanup(func() { fetchS3Object = oldFetch })
-	var fetched bool
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
-		if got != path {
-			return nil, missingS3ObjectError()
-		}
-		fetched = true
-		return io.NopCloser(strings.NewReader(content)), nil
-	}
-
-	e := &Engine{db: database}
-	res := e.processFile(t.Context(), parser.DiscoveredFile{
-		Agent:       parser.AgentCodex,
-		Path:        path,
-		Machine:     "laptop",
-		SourceSize:  int64(len(content)),
-		SourceMtime: mtime,
-	})
-
-	require.NoError(t, res.err)
-	require.False(t, res.skip)
-	require.True(t, fetched)
-	require.Len(t, res.results, 1)
-	assert.False(t, parser.NeedsProjectReparse(res.results[0].Session.Project))
-}
-
-func TestProcessFileS3CodexIndexFetchErrorDoesNotSkip(t *testing.T) {
-	database := openTestDB(t)
-	const uuid = "11111111-1111-4111-8111-111111111111"
-	path := "s3://bucket/laptop/raw/codex/2026/06/24/" +
-		"rollout-2026-06-24T00-00-00-" + uuid + ".jsonl"
-	indexPath := "s3://bucket/laptop/raw/session_index.jsonl"
-	content := testjsonl.NewSessionBuilder().
-		AddCodexMeta("2024-01-01T00:00:00Z", uuid, "/repo", "codex").
-		AddCodexMessage("2024-01-01T00:00:01Z", "user", "Hello").
-		String()
-	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()
-
-	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
-		ID:          "laptop~codex:" + uuid,
-		Project:     "repo",
-		Machine:     "laptop",
-		Agent:       "codex",
-		FilePath:    strPtr(path),
-		FileSize:    int64Ptr(int64(len(content))),
-		FileMtime:   int64Ptr(mtime),
-		FileHash:    strPtr("s3:fingerprint:rollout"),
-		SessionName: strPtr("Old title"),
-	}))
-	require.NoError(t, database.SetSessionDataVersion(t.Context(),
-		"laptop~codex:"+uuid, db.CurrentDataVersion(),
-	))
-
-	oldStat := statS3Object
-	oldFetch := fetchS3Object
-	t.Cleanup(func() {
-		statS3Object = oldStat
-		fetchS3Object = oldFetch
-	})
-	statS3Object = func(got string) (parser.S3Object, error) {
-		require.Equal(t, indexPath, got)
-		return parser.S3Object{
-			URI:          indexPath,
-			Size:         123,
-			LastModified: time.Date(2026, 6, 24, 12, 30, 0, 0, time.UTC),
-			Fingerprint:  "s3:fingerprint:index",
-		}, nil
-	}
-	var fetchedRollout bool
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
-		if got == path {
-			fetchedRollout = true
-			return io.NopCloser(strings.NewReader(content)), nil
-		}
-		require.Equal(t, indexPath, got)
-		return nil, errors.New("temporary index read failure")
-	}
-
-	e := &Engine{db: database}
-	res := e.processFile(t.Context(), parser.DiscoveredFile{
-		Agent:             parser.AgentCodex,
-		Path:              path,
-		Machine:           "laptop",
-		SourceSize:        int64(len(content)),
-		SourceMtime:       mtime,
-		SourceFingerprint: "s3:fingerprint:rollout",
-	})
-
-	require.Error(t, res.err)
-	assert.False(t, res.skip)
-	assert.True(t, res.noCacheSkip)
-	assert.False(t, fetchedRollout)
-}
-
-func TestProcessFileS3SameMetadataDifferentURIRewritesSourcePath(t *testing.T) {
-	database := openTestDB(t)
-	oldPath := "s3://bucket/laptop/raw/claude/test-proj/path-change.jsonl"
-	newPath := "s3://bucket/laptop/raw/claude-copy/test-proj/path-change.jsonl"
-	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser("2024-01-01T00:00:00Z", "Hello").
-		AddClaudeAssistant("2024-01-01T00:00:05Z", "Hi.").
-		String()
-	mtime := time.Date(2026, 6, 24, 12, 0, 30, 0, time.UTC).UnixNano()
-
-	sess := db.Session{
-		ID:        "laptop~path-change",
-		Project:   "test-proj",
-		Machine:   "laptop",
-		Agent:     "claude",
-		FilePath:  strPtr(oldPath),
-		FileSize:  int64Ptr(int64(len(content))),
-		FileMtime: int64Ptr(mtime),
-	}
-	require.NoError(t, database.UpsertSession(t.Context(), sess))
-	require.NoError(t, database.SetSessionDataVersion(t.Context(),
-		sess.ID, db.CurrentDataVersion(),
-	))
-
-	oldFetch := fetchS3Object
-	t.Cleanup(func() { fetchS3Object = oldFetch })
-	var fetched bool
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
-		require.Equal(t, newPath, got)
-		fetched = true
-		return io.NopCloser(strings.NewReader(content)), nil
-	}
-
-	e := &Engine{db: database}
-	res := e.processFile(t.Context(), parser.DiscoveredFile{
-		Agent:       parser.AgentClaude,
-		Path:        newPath,
-		Project:     "test-proj",
-		Machine:     "laptop",
-		SourceSize:  int64(len(content)),
-		SourceMtime: mtime,
-	})
-	require.NoError(t, res.err)
-	require.False(t, res.skip)
-	require.True(t, fetched)
-	require.Len(t, res.results, 1)
-
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess: res.results[0].Session,
-		msgs: res.results[0].Messages,
-	}}, syncWriteDefault, false)
-	require.Equal(t, 1, written)
-	require.Equal(t, 0, failed)
-
-	updated, err := database.GetSessionFull(
-		t.Context(), "laptop~path-change",
-	)
-	require.NoError(t, err)
-	require.NotNil(t, updated)
-	assert.Equal(t, newPath, derefString(updated.FilePath))
-}
-
-func TestProcessFileS3FetchErrorDoesNotCacheSkip(t *testing.T) {
+func TestS3FetchErrorDoesNotCacheSkipOrQueueLocalRetry(t *testing.T) {
 	database := openTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/fetch-fails.jsonl"
 	mtime := time.Date(2026, 6, 24, 12, 1, 0, 0, time.UTC).UnixNano()
 
-	oldFetch := fetchS3Object
-	t.Cleanup(func() { fetchS3Object = oldFetch })
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	oldFetch := sourcefile.FetchS3Object
+	t.Cleanup(func() { sourcefile.FetchS3Object = oldFetch })
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		require.Equal(t, path, got)
 		return nil, errors.New("temporary s3 failure")
 	}
 
-	e := &Engine{db: database}
-	res := e.processFile(t.Context(), parser.DiscoveredFile{
+	e := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(e.Close)
+	res := e.files.Process(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
 		Project:     "test-proj",
@@ -1313,14 +833,23 @@ func TestProcessFileS3FetchErrorDoesNotCacheSkip(t *testing.T) {
 		SourceMtime: mtime,
 	})
 
-	require.Error(t, res.err)
-	assert.True(t, res.cacheSkip)
-	assert.Equal(t, mtime, res.mtime)
-	assert.True(t, res.noCacheSkip)
+	require.Error(t, res.Err)
+	assert.True(t, res.CacheSkip)
+	assert.Equal(t, mtime, res.Mtime)
+	assert.True(t, res.NoCacheSkip)
+
+	jobs := make(chan FileResult, 1)
+	jobs <- FileResult{Path: path, agent: parser.AgentClaude, Result: res}
+	close(jobs)
+	stats := e.collectAndBatch(t.Context(), jobs, 1, 1, nil, sessionwrite.ModeDefault)
+	assert.Equal(t, 1, stats.Failed)
+	assert.False(t, stats.OnlyFileFailures())
+	assert.Equal(t, filewatch.WatchBatch{}, stats.FileRetryBatch())
 }
 
 func TestDedupeClaudeS3IncludesSourceMachine(t *testing.T) {
-	e := &Engine{db: openTestDB(t)}
+	t.Parallel()
+	e := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: openTestDB(t)}})
 	files := []parser.DiscoveredFile{
 		{
 			Agent:   parser.AgentClaude,
@@ -1344,6 +873,7 @@ func TestDedupeClaudeS3IncludesSourceMachine(t *testing.T) {
 }
 
 func TestDedupeCodexS3IncludesSourceMachine(t *testing.T) {
+	t.Parallel()
 	const uuid = "11111111-1111-4111-8111-111111111111"
 	files := []parser.DiscoveredFile{
 		{
@@ -1360,7 +890,7 @@ func TestDedupeCodexS3IncludesSourceMachine(t *testing.T) {
 		},
 	}
 
-	got := dedupeDiscoveredFiles(files)
+	got := DedupeDiscoveredFiles(files)
 
 	require.Len(t, got, 2)
 	assert.ElementsMatch(t, []string{files[0].Path, files[1].Path}, []string{
@@ -1382,8 +912,8 @@ func TestSyncAllCodexS3DuplicatePreferenceAcrossRoots(t *testing.T) {
 			const newerRoot = "s3://bucket/m/laptop/raw/codex"
 			olderPath := tc.olderRoot + "/2026/09/01/" + compressedRolloutPlain
 			newerPath := newerRoot + "/2026/09/01/" + compressedRolloutPlain
-			one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")
-			two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "new answer")
+			one := syncfixture.CodexUserEntryJSON("2026-09-01T10:00:01Z", "one")
+			two := syncfixture.CodexAssistantEntryJSON("2026-09-01T10:00:02Z", "new answer")
 			older := compressedRolloutContent(one)
 			if tc.compressed {
 				olderPath += ".zst"
@@ -1393,26 +923,26 @@ func TestSyncAllCodexS3DuplicatePreferenceAcrossRoots(t *testing.T) {
 				olderPath: older,
 				newerPath: compressedRolloutContent(one, two),
 			}
-			oldFetch, oldStat := fetchS3Object, statS3Object
-			t.Cleanup(func() { fetchS3Object, statS3Object = oldFetch, oldStat })
-			fetchS3Object = func(uri string) (io.ReadCloser, error) {
+			oldFetch, oldStat := sourcefile.FetchS3Object, sourcefile.StatS3Object
+			t.Cleanup(func() { sourcefile.FetchS3Object, sourcefile.StatS3Object = oldFetch, oldStat })
+			sourcefile.FetchS3Object = func(uri string) (io.ReadCloser, error) {
 				content, ok := objects[uri]
 				if !ok {
-					return nil, missingS3ObjectError()
+					return nil, syncfixture.MissingS3ObjectError()
 				}
 				return io.NopCloser(strings.NewReader(content)), nil
 			}
-			statS3Object = func(string) (parser.S3Object, error) {
-				return parser.S3Object{}, missingS3ObjectError()
+			sourcefile.StatS3Object = func(string) (parser.S3Object, error) {
+				return parser.S3Object{}, syncfixture.MissingS3ObjectError()
 			}
 			def, ok := parser.AgentByType(parser.AgentCodex)
 			require.True(t, ok)
-			provider := &processFixtureProvider{Def: def, Caps: parser.Capabilities{
+			provider := &syncfixture.FixtureProvider{Def: def, Caps: parser.Capabilities{
 				Source: parser.SourceCapabilities{DiscoverSources: parser.CapabilitySupported},
 			}}
 			// Stub remote listing and transport; selection, parsing and writes are real.
 			for i, uri := range []string{olderPath, newerPath} {
-				provider.discovered = append(provider.discovered, parser.SourceRef{
+				provider.Discovered = append(provider.Discovered, parser.SourceRef{
 					Provider: parser.AgentCodex, Key: uri, DisplayPath: uri,
 					ConfiguredRoot: []string{tc.olderRoot, newerRoot}[i], FingerprintKey: uri,
 					Opaque: parser.S3DiscoveredSource{
@@ -1425,117 +955,17 @@ func TestSyncAllCodexS3DuplicatePreferenceAcrossRoots(t *testing.T) {
 			engine := NewEngine(t.Context(), database, EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {tc.olderRoot, newerRoot}},
 				Machine:   "local", DisableFilesystemProjectDiscovery: true,
-				ProviderFactories: []parser.ProviderFactory{processFixtureFactory{provider: provider}},
+				ProviderFactories: []parser.ProviderFactory{syncfixture.FixtureFactory{Provider: provider}},
 			})
 			t.Cleanup(engine.Close)
 			stats := engine.SyncAll(t.Context(), nil)
 			require.Zero(t, stats.Failed)
 			require.Equal(t, 1, stats.Synced)
 			const sessionID = "laptop~" + compressedRolloutSession
-			assert.Equal(t, []string{"one", "new answer"}, compressedRolloutTexts(t, database, sessionID))
+			assert.Equal(t, []string{"one", "new answer"}, syncfixture.MessageContents(t, database, sessionID))
 			assert.Equal(t, newerPath, database.GetSessionFilePath(t.Context(), sessionID))
 		})
 	}
-}
-
-func TestSyncS3MachineFromRootUsesRawAgentLayout(t *testing.T) {
-	assert.Equal(t,
-		"laptop",
-		s3MachineFromRoot("s3://bucket/archive/raw/laptop/raw/claude"),
-	)
-	assert.Equal(t,
-		"laptop",
-		s3MachineFromRoot("s3://bucket/archive/raw/laptop/raw/cursor"),
-	)
-	assert.Empty(t, s3MachineFromRoot("s3://bucket/archive/raw/laptop/raw/qwen"))
-}
-
-func TestS3DiscoveredSessionIDUsesProvider(t *testing.T) {
-	tests := []struct {
-		name string
-		file parser.DiscoveredFile
-		want string
-	}{
-		{
-			name: "claude",
-			file: parser.DiscoveredFile{
-				Agent:   parser.AgentClaude,
-				Path:    "s3://bucket/laptop/raw/claude/proj/sess.jsonl",
-				Machine: "laptop",
-			},
-			want: "laptop~sess",
-		},
-		{
-			name: "codex",
-			file: parser.DiscoveredFile{
-				Agent: parser.AgentCodex,
-				Path: "s3://bucket/laptop/raw/codex/2026/06/24/" +
-					"rollout-2026-06-24T00-00-00-11111111-1111-4111-8111-111111111111.jsonl",
-				Machine: "laptop",
-			},
-			want: "laptop~codex:11111111-1111-4111-8111-111111111111",
-		},
-		{
-			name: "cursor",
-			file: parser.DiscoveredFile{
-				Agent:   parser.AgentCursor,
-				Path:    "s3://bucket/laptop/raw/cursor/proj/abc.jsonl",
-				Machine: "laptop",
-			},
-			want: "laptop~cursor:abc",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, s3DiscoveredSessionID(tt.file))
-		})
-	}
-}
-
-func TestSafeS3TempRelPathUsesProvider(t *testing.T) {
-	cursorProvider, ok := parser.S3ProviderFor(parser.AgentCursor)
-	require.True(t, ok)
-	got, err := safeS3TempRelPath(parser.DiscoveredFile{
-		Agent: parser.AgentCursor,
-		Path:  "s3://bucket/laptop/raw/cursor/demo-proj/abc.jsonl",
-	}, cursorProvider)
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join("demo-proj", "abc.jsonl"), got)
-
-	claudeProvider, ok := parser.S3ProviderFor(parser.AgentClaude)
-	require.True(t, ok)
-	got, err = safeS3TempRelPath(parser.DiscoveredFile{
-		Agent: parser.AgentClaude,
-		Path:  "s3://bucket/laptop/raw/claude/demo-proj/sess.jsonl",
-	}, claudeProvider)
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join("demo-proj", "sess.jsonl"), got)
-}
-
-func TestIsS3AgentRootSegmentUsesCapability(t *testing.T) {
-	assert.True(t, isS3AgentRootSegment("claude"))
-	assert.True(t, isS3AgentRootSegment("codex"))
-	assert.True(t, isS3AgentRootSegment("cursor"))
-	assert.False(t, isS3AgentRootSegment("qwen"))
-	assert.False(t, isS3AgentRootSegment("traex"))
-}
-
-func TestHydrateS3DiscoveredFileDerivesCursorProject(t *testing.T) {
-	e := withTestSources(&Engine{
-		db: openTestDB(t),
-	}, &engineSources{
-		agentDirs: map[parser.AgentType][]string{
-			parser.AgentCursor: {"s3://bucket/laptop/raw/cursor"},
-		},
-	})
-	file := parser.DiscoveredFile{
-		Agent:       parser.AgentCursor,
-		Path:        "s3://bucket/laptop/raw/cursor/demo-proj/abc.jsonl",
-		SourceMtime: 1,
-	}
-	e.hydrateS3DiscoveredFile(t.Context(), "laptop~cursor:abc", &file)
-	assert.Equal(t, "laptop", file.Machine)
-	assert.Equal(t, "demo-proj", file.Project)
 }
 
 func TestSyncSingleSessionS3PreservesStoredMachine(t *testing.T) {
@@ -1553,19 +983,19 @@ func TestSyncSingleSessionS3PreservesStoredMachine(t *testing.T) {
 
 	var currentContent atomic.Value
 	currentContent.Store(first)
-	oldFetch := fetchS3Object
-	oldStat := statS3Object
-	oldStatClaude := statClaudeS3Session
+	oldFetch := sourcefile.FetchS3Object
+	oldStat := sourcefile.StatS3Object
+	oldStatClaude := sourcefile.StatClaudeS3Session
 	t.Cleanup(func() {
-		fetchS3Object = oldFetch
-		statS3Object = oldStat
-		statClaudeS3Session = oldStatClaude
+		sourcefile.FetchS3Object = oldFetch
+		sourcefile.StatS3Object = oldStat
+		sourcefile.StatClaudeS3Session = oldStatClaude
 	})
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		require.Equal(t, path, got)
 		return io.NopCloser(strings.NewReader(currentContent.Load().(string))), nil
 	}
-	statS3Object = func(got string) (parser.S3Object, error) {
+	sourcefile.StatS3Object = func(got string) (parser.S3Object, error) {
 		require.Equal(t, path, got)
 		return parser.S3Object{
 			URI:          path,
@@ -1573,17 +1003,19 @@ func TestSyncSingleSessionS3PreservesStoredMachine(t *testing.T) {
 			LastModified: time.Unix(0, mtime),
 		}, nil
 	}
-	statClaudeS3Session = statS3Object
+	sourcefile.StatClaudeS3Session = sourcefile.StatS3Object
 
-	e := withTestSources(&Engine{
-		db:      database,
-		machine: "central",
-	}, &engineSources{
-		agentDirs: map[parser.AgentType][]string{
+	e := withTestSources(bareEngine(&Engine{
+		writer: &sessionwrite.Writer{
+			DB:      database,
+			Machine: "central",
+		},
+	}), &sessionwrite.SourceSet{
+		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {"s3://bucket/laptop/raw/claude"},
 		},
 	})
-	res := e.processFile(t.Context(), parser.DiscoveredFile{
+	res := e.files.Process(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
 		Project:     "test-proj",
@@ -1591,12 +1023,12 @@ func TestSyncSingleSessionS3PreservesStoredMachine(t *testing.T) {
 		SourceSize:  int64(len(first)),
 		SourceMtime: mtime,
 	})
-	require.NoError(t, res.err)
-	require.Len(t, res.results, 1)
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess: res.results[0].Session,
-		msgs: res.results[0].Messages,
-	}}, syncWriteDefault, false)
+	require.NoError(t, res.Err)
+	require.Len(t, res.Results, 1)
+	written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess: res.Results[0].Session,
+		Msgs: res.Results[0].Messages,
+	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)
 	initial, err := database.GetSessionFull(
@@ -1613,7 +1045,7 @@ func TestSyncSingleSessionS3PreservesStoredMachine(t *testing.T) {
 	require.NotNil(t, sess)
 	assert.Equal(t, "laptop", sess.Machine)
 	assert.Equal(t, initial.Project, sess.Project)
-	assert.Equal(t, path, derefString(sess.FilePath))
+	assert.Equal(t, path, sessionwrite.DerefString(sess.FilePath))
 	raw, err := database.GetSessionFull(t.Context(), "manual-id")
 	require.NoError(t, err)
 	assert.Nil(t, raw)
@@ -1636,19 +1068,19 @@ func TestSyncSingleSessionS3WithoutMachineNamespaceUpdatesRawID(
 
 	var currentContent atomic.Value
 	currentContent.Store(first)
-	oldFetch := fetchS3Object
-	oldStat := statS3Object
-	oldStatClaude := statClaudeS3Session
+	oldFetch := sourcefile.FetchS3Object
+	oldStat := sourcefile.StatS3Object
+	oldStatClaude := sourcefile.StatClaudeS3Session
 	t.Cleanup(func() {
-		fetchS3Object = oldFetch
-		statS3Object = oldStat
-		statClaudeS3Session = oldStatClaude
+		sourcefile.FetchS3Object = oldFetch
+		sourcefile.StatS3Object = oldStat
+		sourcefile.StatClaudeS3Session = oldStatClaude
 	})
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		require.Equal(t, path, got)
 		return io.NopCloser(strings.NewReader(currentContent.Load().(string))), nil
 	}
-	statS3Object = func(got string) (parser.S3Object, error) {
+	sourcefile.StatS3Object = func(got string) (parser.S3Object, error) {
 		require.Equal(t, path, got)
 		return parser.S3Object{
 			URI:          path,
@@ -1656,29 +1088,31 @@ func TestSyncSingleSessionS3WithoutMachineNamespaceUpdatesRawID(
 			LastModified: time.Unix(0, mtime),
 		}, nil
 	}
-	statClaudeS3Session = statS3Object
+	sourcefile.StatClaudeS3Session = sourcefile.StatS3Object
 
-	e := withTestSources(&Engine{
-		db:      database,
-		machine: "central",
-	}, &engineSources{
-		agentDirs: map[parser.AgentType][]string{
+	e := withTestSources(bareEngine(&Engine{
+		writer: &sessionwrite.Writer{
+			DB:      database,
+			Machine: "central",
+		},
+	}), &sessionwrite.SourceSet{
+		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {"s3://bucket/claude"},
 		},
 	})
-	res := e.processFile(t.Context(), parser.DiscoveredFile{
+	res := e.files.Process(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
 		Project:     "test-proj",
 		SourceSize:  int64(len(first)),
 		SourceMtime: mtime,
 	})
-	require.NoError(t, res.err)
-	require.Len(t, res.results, 1)
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess: res.results[0].Session,
-		msgs: res.results[0].Messages,
-	}}, syncWriteDefault, false)
+	require.NoError(t, res.Err)
+	require.Len(t, res.Results, 1)
+	written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess: res.Results[0].Session,
+		Msgs: res.Results[0].Messages,
+	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)
 	initial, err := database.GetSessionFull(t.Context(), "manual-id")
@@ -1697,7 +1131,7 @@ func TestSyncSingleSessionS3WithoutMachineNamespaceUpdatesRawID(
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "Hello again", msgs[0].Content)
 	assert.Equal(t, "central", sess.Machine)
-	assert.Equal(t, path, derefString(sess.FilePath))
+	assert.Equal(t, path, sessionwrite.DerefString(sess.FilePath))
 	namespaced, err := database.GetSessionFull(
 		t.Context(), "central~manual-id",
 	)
@@ -1714,18 +1148,18 @@ func TestSourceMtimeS3RawSessionUsesObjectMetadata(t *testing.T) {
 		Project:   "test-proj",
 		Machine:   "central",
 		Agent:     "claude",
-		FilePath:  strPtr(path),
-		FileSize:  int64Ptr(128),
-		FileMtime: int64Ptr(mtime.Add(-time.Minute).UnixNano()),
+		FilePath:  sessionwrite.StrPtr(path),
+		FileSize:  sessionwrite.Int64Ptr(128),
+		FileMtime: sessionwrite.Int64Ptr(mtime.Add(-time.Minute).UnixNano()),
 	}))
 
-	oldStat := statS3Object
-	oldStatClaude := statClaudeS3Session
+	oldStat := sourcefile.StatS3Object
+	oldStatClaude := sourcefile.StatClaudeS3Session
 	t.Cleanup(func() {
-		statS3Object = oldStat
-		statClaudeS3Session = oldStatClaude
+		sourcefile.StatS3Object = oldStat
+		sourcefile.StatClaudeS3Session = oldStatClaude
 	})
-	statS3Object = func(got string) (parser.S3Object, error) {
+	sourcefile.StatS3Object = func(got string) (parser.S3Object, error) {
 		require.Equal(t, path, got)
 		return parser.S3Object{
 			URI:          path,
@@ -1733,13 +1167,15 @@ func TestSourceMtimeS3RawSessionUsesObjectMetadata(t *testing.T) {
 			LastModified: mtime,
 		}, nil
 	}
-	statClaudeS3Session = statS3Object
+	sourcefile.StatClaudeS3Session = sourcefile.StatS3Object
 
-	e := withTestSources(&Engine{
-		db:      database,
-		machine: "central",
-	}, &engineSources{
-		agentDirs: map[parser.AgentType][]string{
+	e := withTestSources(bareEngine(&Engine{
+		writer: &sessionwrite.Writer{
+			DB:      database,
+			Machine: "central",
+		},
+	}), &sessionwrite.SourceSet{
+		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {"s3://bucket/claude"},
 		},
 	})
@@ -1757,18 +1193,18 @@ func TestSourceMtimeS3HostPrefixedClaudeUsesSidecarMetadata(t *testing.T) {
 		Project:   "test-proj",
 		Machine:   "laptop",
 		Agent:     "claude",
-		FilePath:  strPtr(path),
-		FileSize:  int64Ptr(128),
-		FileMtime: int64Ptr(transcriptMtime.UnixNano()),
+		FilePath:  sessionwrite.StrPtr(path),
+		FileSize:  sessionwrite.Int64Ptr(128),
+		FileMtime: sessionwrite.Int64Ptr(transcriptMtime.UnixNano()),
 	}))
 
-	oldStat := statS3Object
-	oldStatClaude := statClaudeS3Session
+	oldStat := sourcefile.StatS3Object
+	oldStatClaude := sourcefile.StatClaudeS3Session
 	t.Cleanup(func() {
-		statS3Object = oldStat
-		statClaudeS3Session = oldStatClaude
+		sourcefile.StatS3Object = oldStat
+		sourcefile.StatClaudeS3Session = oldStatClaude
 	})
-	statS3Object = func(got string) (parser.S3Object, error) {
+	sourcefile.StatS3Object = func(got string) (parser.S3Object, error) {
 		require.Equal(t, path, got)
 		return parser.S3Object{
 			URI:          path,
@@ -1776,7 +1212,7 @@ func TestSourceMtimeS3HostPrefixedClaudeUsesSidecarMetadata(t *testing.T) {
 			LastModified: transcriptMtime,
 		}, nil
 	}
-	statClaudeS3Session = func(got string) (parser.S3Object, error) {
+	sourcefile.StatClaudeS3Session = func(got string) (parser.S3Object, error) {
 		require.Equal(t, path, got)
 		return parser.S3Object{
 			URI:          path,
@@ -1785,11 +1221,13 @@ func TestSourceMtimeS3HostPrefixedClaudeUsesSidecarMetadata(t *testing.T) {
 		}, nil
 	}
 
-	e := withTestSources(&Engine{
-		db:      database,
-		machine: "central",
-	}, &engineSources{
-		agentDirs: map[parser.AgentType][]string{
+	e := withTestSources(bareEngine(&Engine{
+		writer: &sessionwrite.Writer{
+			DB:      database,
+			Machine: "central",
+		},
+	}), &sessionwrite.SourceSet{
+		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {"s3://bucket/laptop/raw/claude"},
 		},
 	})
@@ -1811,18 +1249,18 @@ func TestSourceMtimeS3IcodemateUsesSidecarMetadata(t *testing.T) {
 		Project:   "test-proj",
 		Machine:   "laptop",
 		Agent:     "icodemate",
-		FilePath:  strPtr(path),
-		FileSize:  int64Ptr(128),
-		FileMtime: int64Ptr(transcriptMtime.UnixNano()),
+		FilePath:  sessionwrite.StrPtr(path),
+		FileSize:  sessionwrite.Int64Ptr(128),
+		FileMtime: sessionwrite.Int64Ptr(transcriptMtime.UnixNano()),
 	}))
 
-	oldStat := statS3Object
-	oldStatClaude := statClaudeS3Session
+	oldStat := sourcefile.StatS3Object
+	oldStatClaude := sourcefile.StatClaudeS3Session
 	t.Cleanup(func() {
-		statS3Object = oldStat
-		statClaudeS3Session = oldStatClaude
+		sourcefile.StatS3Object = oldStat
+		sourcefile.StatClaudeS3Session = oldStatClaude
 	})
-	statS3Object = func(got string) (parser.S3Object, error) {
+	sourcefile.StatS3Object = func(got string) (parser.S3Object, error) {
 		require.Equal(t, path, got)
 		return parser.S3Object{
 			URI:          path,
@@ -1830,7 +1268,7 @@ func TestSourceMtimeS3IcodemateUsesSidecarMetadata(t *testing.T) {
 			LastModified: transcriptMtime,
 		}, nil
 	}
-	statClaudeS3Session = func(got string) (parser.S3Object, error) {
+	sourcefile.StatClaudeS3Session = func(got string) (parser.S3Object, error) {
 		require.Equal(t, path, got)
 		return parser.S3Object{
 			URI:          path,
@@ -1839,107 +1277,19 @@ func TestSourceMtimeS3IcodemateUsesSidecarMetadata(t *testing.T) {
 		}, nil
 	}
 
-	e := withTestSources(&Engine{
-		db:      database,
-		machine: "central",
-	}, &engineSources{
-		agentDirs: map[parser.AgentType][]string{
+	e := withTestSources(bareEngine(&Engine{
+		writer: &sessionwrite.Writer{
+			DB:      database,
+			Machine: "central",
+		},
+	}), &sessionwrite.SourceSet{
+		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentIcodemate: {"s3://bucket/laptop/raw/icodemate"},
 		},
 	})
 
 	assert.Equal(t, sidecarMtime.UnixNano(),
 		e.SourceMtime(t.Context(), "laptop~icodemate:manual-id"))
-}
-
-func TestPickPreferredClaudeDiscoveredFileUsesS3Metadata(t *testing.T) {
-	database := openTestDB(t)
-	oldFile := parser.DiscoveredFile{
-		Agent:           parser.AgentClaude,
-		Path:            "s3://bucket/a/test-proj/session.jsonl",
-		Project:         "test-proj",
-		SourceSize:      1000,
-		SourceMtime:     time.Date(2026, 6, 24, 13, 5, 0, 0, time.UTC).UnixNano(),
-		TranscriptSize:  100,
-		TranscriptMtime: time.Date(2026, 6, 24, 13, 3, 0, 0, time.UTC).UnixNano(),
-	}
-	newFile := parser.DiscoveredFile{
-		Agent:           parser.AgentClaude,
-		Path:            "s3://bucket/z/test-proj/session.jsonl",
-		Project:         "test-proj",
-		SourceSize:      200,
-		SourceMtime:     time.Date(2026, 6, 24, 13, 4, 0, 0, time.UTC).UnixNano(),
-		TranscriptSize:  200,
-		TranscriptMtime: time.Date(2026, 6, 24, 13, 4, 0, 0, time.UTC).UnixNano(),
-	}
-	e := &Engine{db: database, machine: "central"}
-
-	got := e.pickPreferredClaudeDiscoveredFile(t.Context(),
-		"session", []parser.DiscoveredFile{oldFile, newFile},
-	)
-
-	assert.Equal(t, newFile.Path, got.Path)
-}
-
-func TestClaudeSourceMatchesStoredUsesS3Metadata(t *testing.T) {
-	database := openTestDB(t)
-	path := "s3://bucket/claude/test-proj/session.jsonl"
-	mtime := time.Date(2026, 6, 24, 13, 5, 0, 0, time.UTC).UnixNano()
-	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
-		ID:        "session",
-		Project:   "test-proj",
-		Machine:   "central",
-		Agent:     "claude",
-		FilePath:  strPtr(path),
-		FileSize:  int64Ptr(512),
-		FileMtime: int64Ptr(mtime),
-	}))
-	require.NoError(t, database.SetSessionDataVersion(t.Context(),
-		"session", db.CurrentDataVersion(),
-	))
-
-	e := &Engine{db: database, machine: "central"}
-
-	assert.True(t, e.claudeSourceMatchesStored(t.Context(), "session", parser.DiscoveredFile{
-		Agent:       parser.AgentClaude,
-		Path:        path,
-		Project:     "test-proj",
-		SourceSize:  512,
-		SourceMtime: mtime,
-	}))
-}
-
-// TestParseMaterializedS3SourcePreservesExclusionsWithoutResults pins that the
-// S3 provider parse path keeps ExcludedSessionIDs even when no live session is
-// produced. A Claude /usage probe parses to zero kept sessions but one excluded
-// ID; the caller needs that ID to drop a previously-archived row on resync, so
-// an empty Results slice must not short-circuit the exclusion through.
-func TestParseMaterializedS3SourcePreservesExclusionsWithoutResults(t *testing.T) {
-	database := openTestDB(t)
-	e := &Engine{db: database, machine: "laptop"}
-
-	dir := t.TempDir()
-	usageCmd := "<command-name>/usage</command-name>\n" +
-		"            <command-message>usage</command-message>\n" +
-		"            <command-args></command-args>"
-	content := testjsonl.ClaudeUserJSON(usageCmd, "2026-06-24T00:00:00Z")
-	sessionID := "11111111-2222-3333-4444-555555555555"
-	tempPath := filepath.Join(dir, sessionID+".jsonl")
-	require.NoError(t, os.WriteFile(tempPath, []byte(content), 0o600))
-
-	file := parser.DiscoveredFile{
-		Agent:   parser.AgentClaude,
-		Path:    "s3://bucket/laptop/raw/claude/proj/" + sessionID + ".jsonl",
-		Project: "proj",
-		Machine: "laptop",
-	}
-	res, err := e.parseMaterializedS3Source(
-		t.Context(), file, dir, tempPath, int64(len(content)),
-	)
-	require.NoError(t, err)
-	assert.Empty(t, res.results, "a /usage probe yields no live sessions")
-	require.Len(t, res.excludedSessionIDs, 1,
-		"the excluded probe ID must survive an empty Results slice")
 }
 
 // TestFilterFilesByMtimeAppliesCutoffToProviderDiscoveredClaudeS3 pins that a
@@ -1949,6 +1299,7 @@ func TestParseMaterializedS3SourcePreservesExclusionsWithoutResults(t *testing.T
 // s3:// short-circuit in discoveredFileEffectiveMtime that error makes
 // filterFilesByMtime keep every old object, defeating the cutoff.
 func TestFilterFilesByMtimeAppliesCutoffToProviderDiscoveredClaudeS3(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/old.jsonl"
 	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()
@@ -1957,21 +1308,23 @@ func TestFilterFilesByMtimeAppliesCutoffToProviderDiscoveredClaudeS3(t *testing.
 		Project:   "test-proj",
 		Machine:   "laptop",
 		Agent:     "claude",
-		FilePath:  strPtr(path),
-		FileSize:  int64Ptr(512),
-		FileMtime: int64Ptr(mtime),
-		FileHash:  strPtr("s3:fingerprint:stable"),
+		FilePath:  sessionwrite.StrPtr(path),
+		FileSize:  sessionwrite.Int64Ptr(512),
+		FileMtime: sessionwrite.Int64Ptr(mtime),
+		FileHash:  sessionwrite.StrPtr("s3:fingerprint:stable"),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(),
 		"laptop~old", db.CurrentDataVersion(),
 	))
 
-	claudeFactory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	claudeFactory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok, "claude provider factory must be registered")
-	e := withTestSources(&Engine{
-		db: database,
-	}, &engineSources{
-		providerFactories: map[parser.AgentType]parser.ProviderFactory{
+	e := withTestSources(bareEngine(&Engine{
+		writer: &sessionwrite.Writer{
+			DB: database,
+		},
+	}), &sessionwrite.SourceSet{
+		ProviderFactories: map[parser.AgentType]parser.ProviderFactory{
 			parser.AgentClaude: claudeFactory,
 		},
 	})
@@ -2081,18 +1434,18 @@ func TestSyncRootsSinceScopedRemoteRootSyncsNewObject(t *testing.T) {
 		String()
 	mtime := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC).UnixNano()
 
-	oldFetch := fetchS3Object
-	oldStat := statS3Object
+	oldFetch := sourcefile.FetchS3Object
+	oldStat := sourcefile.StatS3Object
 	t.Cleanup(func() {
-		fetchS3Object = oldFetch
-		statS3Object = oldStat
+		sourcefile.FetchS3Object = oldFetch
+		sourcefile.StatS3Object = oldStat
 	})
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		require.Equal(t, uri, got)
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
-	statS3Object = func(string) (parser.S3Object, error) {
-		return parser.S3Object{}, missingS3ObjectError()
+	sourcefile.StatS3Object = func(string) (parser.S3Object, error) {
+		return parser.S3Object{}, syncfixture.MissingS3ObjectError()
 	}
 
 	factory := &scopeRecordingS3Factory{source: parser.SourceRef{
@@ -2163,22 +1516,22 @@ func TestSyncRootsSinceTombstonesStaleClaudeS3Fork(t *testing.T) {
 		Agent:            "claude",
 		ParentSessionID:  &parentID,
 		RelationshipType: "fork",
-		FilePath:         strPtr(uri),
+		FilePath:         sessionwrite.StrPtr(uri),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(), staleID, 0))
 
-	oldFetch := fetchS3Object
-	oldStat := statS3Object
+	oldFetch := sourcefile.FetchS3Object
+	oldStat := sourcefile.StatS3Object
 	t.Cleanup(func() {
-		fetchS3Object = oldFetch
-		statS3Object = oldStat
+		sourcefile.FetchS3Object = oldFetch
+		sourcefile.StatS3Object = oldStat
 	})
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		require.Equal(t, uri, got)
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
-	statS3Object = func(string) (parser.S3Object, error) {
-		return parser.S3Object{}, missingS3ObjectError()
+	sourcefile.StatS3Object = func(string) (parser.S3Object, error) {
+		return parser.S3Object{}, syncfixture.MissingS3ObjectError()
 	}
 
 	factory := &scopeRecordingS3Factory{source: parser.SourceRef{
@@ -2224,7 +1577,7 @@ func TestSyncRootsSinceTombstonesStaleClaudeS3Fork(t *testing.T) {
 	require.Zero(t, second.Failed)
 	stale, err = database.GetSessionFull(t.Context(), staleID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, stale)
+	syncfixture.AssertSourceMissingState(t, stale)
 }
 
 func TestSyncRootsSinceSkipsZeroResultClaudeS3SourceWithOnlyRejectedFork(
@@ -2253,10 +1606,10 @@ func TestSyncRootsSinceSkipsZeroResultClaudeS3SourceWithOnlyRejectedFork(
 			Cwd:              cwd,
 			ParentSessionID:  &parentID,
 			RelationshipType: "fork",
-			FilePath:         strPtr(uri),
-			FileSize:         int64Ptr(int64(len(content))),
-			FileMtime:        int64Ptr(mtime),
-			FileHash:         strPtr("s3:fingerprint:replay-session"),
+			FilePath:         sessionwrite.StrPtr(uri),
+			FileSize:         sessionwrite.Int64Ptr(int64(len(content))),
+			FileMtime:        sessionwrite.Int64Ptr(mtime),
+			FileHash:         sessionwrite.StrPtr("s3:fingerprint:replay-session"),
 		}))
 		require.NoError(t, database.SetSessionDataVersion(t.Context(), id, 0))
 	}
@@ -2269,20 +1622,20 @@ func TestSyncRootsSinceSkipsZeroResultClaudeS3SourceWithOnlyRejectedFork(
 		}},
 	))
 
-	oldFetch := fetchS3Object
-	oldStat := statS3Object
+	oldFetch := sourcefile.FetchS3Object
+	oldStat := sourcefile.StatS3Object
 	t.Cleanup(func() {
-		fetchS3Object = oldFetch
-		statS3Object = oldStat
+		sourcefile.FetchS3Object = oldFetch
+		sourcefile.StatS3Object = oldStat
 	})
 	fetches := 0
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		require.Equal(t, uri, got)
 		fetches++
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
-	statS3Object = func(string) (parser.S3Object, error) {
-		return parser.S3Object{}, missingS3ObjectError()
+	sourcefile.StatS3Object = func(string) (parser.S3Object, error) {
+		return parser.S3Object{}, syncfixture.MissingS3ObjectError()
 	}
 
 	factory := &scopeRecordingS3Factory{source: parser.SourceRef{
@@ -2321,7 +1674,7 @@ func TestSyncRootsSinceSkipsZeroResultClaudeS3SourceWithOnlyRejectedFork(
 		"an actionable stale fork must force a complete source parse")
 	allowed, err := database.GetSessionFull(t.Context(), allowedID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, allowed)
+	syncfixture.AssertSourceMissingState(t, allowed)
 
 	second := engine.SyncRootsSince(
 		t.Context(), []string{remoteRoot}, time.Time{}, nil,
@@ -2353,8 +1706,8 @@ func TestProcessS3ClaudeSourceMissingPrimaryUsesRowlessMarker(
 	oldMtime := currentMtime - int64(time.Hour)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: parentID, Project: "project", Machine: "remote-box",
-		Agent: "claude", Cwd: "/workspace/work/project", FilePath: strPtr(uri),
-		FileSize: &oldSize, FileMtime: &oldMtime, FileHash: strPtr("old-hash"),
+		Agent: "claude", Cwd: "/workspace/work/project", FilePath: sessionwrite.StrPtr(uri),
+		FileSize: &oldSize, FileMtime: &oldMtime, FileHash: sessionwrite.StrPtr("old-hash"),
 	}))
 	require.NoError(t, database.BaselineActiveSessionSourceOwnerships(
 		t.Context(), []db.SessionSourceOwnership{{
@@ -2369,15 +1722,15 @@ func TestProcessS3ClaudeSourceMissingPrimaryUsesRowlessMarker(
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: staleID, Project: "project", Machine: "remote-box", Agent: "claude",
 		Cwd: "/workspace/personal/project", ParentSessionID: &parentID,
-		RelationshipType: "fork", FilePath: strPtr(uri),
-		FileSize: &oldSize, FileMtime: &oldMtime, FileHash: strPtr("old-hash"),
+		RelationshipType: "fork", FilePath: sessionwrite.StrPtr(uri),
+		FileSize: &oldSize, FileMtime: &oldMtime, FileHash: sessionwrite.StrPtr("old-hash"),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(), staleID, 0))
 
-	oldFetch := fetchS3Object
-	t.Cleanup(func() { fetchS3Object = oldFetch })
+	oldFetch := sourcefile.FetchS3Object
+	t.Cleanup(func() { sourcefile.FetchS3Object = oldFetch })
 	var fetches int
-	fetchS3Object = func(got string) (io.ReadCloser, error) {
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
 		require.Equal(t, uri, got)
 		fetches++
 		return io.NopCloser(strings.NewReader(content)), nil
@@ -2394,27 +1747,186 @@ func TestProcessS3ClaudeSourceMissingPrimaryUsesRowlessMarker(
 		SourceMtime: currentMtime, SourceFingerprint: currentFingerprint,
 	}
 
-	first := engine.processFile(t.Context(), file)
-	require.NoError(t, first.err)
+	first := engine.files.Process(t.Context(), file)
+	require.NoError(t, first.Err)
 	require.Equal(t, 1, fetches)
-	jobs := make(chan syncJob, 1)
-	jobs <- syncJob{
-		path: file.Path, agent: file.Agent, machine: file.Machine,
-		processResult: first,
+	jobs := make(chan FileResult, 1)
+	jobs <- FileResult{
+		Path: file.Path, agent: file.Agent, machine: file.Machine,
+		Result: first,
 	}
 	close(jobs)
 	stats := engine.collectAndBatch(
-		t.Context(), jobs, 1, 1, nil, syncWriteDefault,
+		t.Context(), jobs, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 	require.Zero(t, stats.Failed)
 
-	second := engine.processFile(t.Context(), file)
-	require.NoError(t, second.err)
-	assert.True(t, second.skip,
+	second := engine.files.Process(t.Context(), file)
+	require.NoError(t, second.Err)
+	assert.True(t, second.Skip,
 		"a source-missing primary must not hide the rowless marker")
 	assert.Equal(t, 1, fetches,
 		"rowless freshness must avoid downloading the unchanged S3 object again")
 	primary, err := database.GetSessionFull(t.Context(), parentID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, primary)
+	syncfixture.AssertSourceMissingState(t, primary)
+}
+
+// An oversized Cursor object is a skip on the first S3 pass, not an
+// uncounted empty result. The skip cache keeps its object fingerprint, so
+// later passes do not fetch it again until the object changes.
+func TestSyncAllCursorS3OversizedTranscriptIsSkipped(t *testing.T) {
+	database := openTestDB(t)
+	const root = "s3://bucket/laptop/raw/cursor"
+	const uri = root + "/demo-proj/11111111-2222-4333-8444-666666666666.jsonl"
+	content := `{"role":"user","message":{"content":[{"type":"text","text":"` +
+		strings.Repeat("x", 11<<20) + `"}]}}` + "\n"
+	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
+	oldFetch, oldStat := sourcefile.FetchS3Object, sourcefile.StatS3Object
+	t.Cleanup(func() { sourcefile.FetchS3Object, sourcefile.StatS3Object = oldFetch, oldStat })
+	var fetches atomic.Int32
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
+		if got != uri {
+			return nil, syncfixture.MissingS3ObjectError()
+		}
+		fetches.Add(1)
+		return io.NopCloser(strings.NewReader(content)), nil
+	}
+	sourcefile.StatS3Object = func(string) (parser.S3Object, error) {
+		return parser.S3Object{}, syncfixture.MissingS3ObjectError()
+	}
+	def, ok := parser.AgentByType(parser.AgentCursor)
+	require.True(t, ok)
+	factory := syncfixture.FixtureFactory{Provider: &syncfixture.FixtureProvider{
+		Def: def, Caps: parser.Capabilities{
+			Source: parser.SourceCapabilities{DiscoverSources: parser.CapabilitySupported},
+		},
+		Discovered: []parser.SourceRef{{
+			Provider: parser.AgentCursor, Key: uri, DisplayPath: uri,
+			FingerprintKey: uri, ProjectHint: "demo-proj",
+			Opaque: parser.S3DiscoveredSource{
+				URI: uri, Project: "demo-proj",
+				Machine: "laptop", Size: int64(len(content)), MtimeNS: mtime.UnixNano(),
+				Fingerprint: "etag-1",
+			},
+		}},
+	}}
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}},
+		Machine:   "local", DisableFilesystemProjectDiscovery: true,
+		ProviderFactories: []parser.ProviderFactory{factory},
+	})
+	t.Cleanup(engine.Close)
+
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Zero(t, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped)
+	assert.EqualValues(t, 1, fetches.Load())
+
+	for range 2 {
+		stats = engine.SyncAll(t.Context(), nil)
+		assert.Zero(t, stats.Failed)
+		assert.Equal(t, 1, stats.Skipped)
+	}
+	assert.EqualValues(t, 1, fetches.Load(), "an unchanged oversized object must not be fetched again")
+
+	discovered := factory.Provider.Discovered[0].Opaque.(parser.S3DiscoveredSource)
+	discovered.Fingerprint = "etag-2"
+	factory.Provider.Discovered[0].Opaque = discovered
+	stats = engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Skipped)
+	assert.EqualValues(t, 2, fetches.Load(), "a changed object must be fetched again")
+}
+
+// Raising cursor_max_transcript_mb fetches and imports an S3 Cursor object
+// that an earlier pass skip-cached as oversized, with or without an object
+// fingerprint and across a restart. These tests change the process-wide cap,
+// so they must not run in parallel.
+func TestSyncAllCursorS3RaisedCapImportsSkippedObject(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		fingerprint string
+		restart     bool
+	}{
+		{name: "etag", fingerprint: "etag-1"},
+		{name: "etag after restart", fingerprint: "etag-1", restart: true},
+		{name: "no fingerprint", fingerprint: ""},
+		{name: "no fingerprint after restart", fingerprint: "", restart: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testCursorS3RaisedCapImportsSkippedObject(t, tt.fingerprint, tt.restart)
+		})
+	}
+}
+
+func testCursorS3RaisedCapImportsSkippedObject(t *testing.T, fingerprint string, restart bool) {
+	t.Helper()
+	t.Cleanup(func() { parser.SetCursorMaxTranscriptMB(0) })
+	database := openTestDB(t)
+	const root = "s3://bucket/laptop/raw/cursor"
+	const uri = root + "/demo-proj/11111111-2222-4333-8444-777777777777.jsonl"
+	content := `{"role":"user","message":{"content":[{"type":"text","text":"` +
+		strings.Repeat("x", 11<<20) + `"}]}}` + "\n"
+	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
+	oldFetch, oldStat := sourcefile.FetchS3Object, sourcefile.StatS3Object
+	t.Cleanup(func() { sourcefile.FetchS3Object, sourcefile.StatS3Object = oldFetch, oldStat })
+	var fetches atomic.Int32
+	sourcefile.FetchS3Object = func(got string) (io.ReadCloser, error) {
+		if got != uri {
+			return nil, syncfixture.MissingS3ObjectError()
+		}
+		fetches.Add(1)
+		return io.NopCloser(strings.NewReader(content)), nil
+	}
+	sourcefile.StatS3Object = func(string) (parser.S3Object, error) {
+		return parser.S3Object{}, syncfixture.MissingS3ObjectError()
+	}
+	def, ok := parser.AgentByType(parser.AgentCursor)
+	require.True(t, ok)
+	factory := syncfixture.FixtureFactory{Provider: &syncfixture.FixtureProvider{
+		Def: def, Caps: parser.Capabilities{
+			Source: parser.SourceCapabilities{DiscoverSources: parser.CapabilitySupported},
+		},
+		Discovered: []parser.SourceRef{{
+			Provider: parser.AgentCursor, Key: uri, DisplayPath: uri,
+			FingerprintKey: uri, ProjectHint: "demo-proj",
+			Opaque: parser.S3DiscoveredSource{
+				URI: uri, Project: "demo-proj",
+				Machine: "laptop", Size: int64(len(content)), MtimeNS: mtime.UnixNano(),
+				Fingerprint: fingerprint,
+			},
+		}},
+	}}
+	newEngine := func() *Engine {
+		engine := NewEngine(t.Context(), database, EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {root}},
+			Machine:   "local", DisableFilesystemProjectDiscovery: true,
+			ProviderFactories: []parser.ProviderFactory{factory},
+		})
+		t.Cleanup(engine.Close)
+		return engine
+	}
+	engine := newEngine()
+
+	stats := engine.SyncAll(t.Context(), nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Skipped)
+	require.EqualValues(t, 1, fetches.Load())
+	stats = engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, stats.Skipped)
+	require.EqualValues(t, 1, fetches.Load(), "an unchanged oversized object stays cached")
+
+	if restart {
+		engine = newEngine()
+	}
+	parser.SetCursorMaxTranscriptMB(12)
+	stats = engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Synced)
+	assert.EqualValues(t, 2, fetches.Load())
+	sess, err := database.GetSession(t.Context(), "laptop~cursor:11111111-2222-4333-8444-777777777777")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
 }

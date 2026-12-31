@@ -1,4 +1,5 @@
-import { parseLocalDate, rollingRange, today } from "../utils/dates.js";
+import { Setting, type SettingCodec } from "@kenn-io/kit-ui";
+import { localDateStr, parseLocalDate, rollingRange, today } from "../utils/dates.js";
 
 export type YokedDateMode = "fixed" | "rolling";
 
@@ -34,16 +35,8 @@ const STORAGE_VERSION = 2;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ACTIVITY_MAX_CUSTOM_RANGE_MS = 365 * 24 * 60 * 60 * 1000;
 
-function getLocalStorage(): Storage | null {
-  try {
-    return globalThis.localStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-
 function isDateString(value: unknown): value is string {
-  return typeof value === "string" && DATE_RE.test(value);
+  return typeof value === "string" && parseLocalDate(value) !== null;
 }
 
 function dateOnly(value: string | undefined): string | undefined {
@@ -172,6 +165,19 @@ function parseStored(value: unknown): ParsedStoredYokedDates | null {
   };
 }
 
+const yokedDatesCodec: SettingCodec<ParsedStoredYokedDates | null> = {
+  parse(raw) {
+    try {
+      return parseStored(JSON.parse(raw)) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  format(value) {
+    return JSON.stringify(value?.state ?? disabledStoredState());
+  },
+};
+
 export function panelDateState(
   from: string,
   to: string,
@@ -252,9 +258,13 @@ export function sessionParamsToPanelDate(
     });
   }
   if (params["date_from"] || params["date_to"]) {
-    const from =
-      dateOnly(params["date_from"]) ?? dateOnly(bounds.earliest) ?? dateOnly(params["date_to"])!;
     const to = dateOnly(params["date_to"]) ?? dateOnly(bounds.latest) ?? today();
+    let from = dateOnly(params["date_from"]);
+    if (!from) {
+      if (!bounds.earliest) return null;
+      const earliest = localDateStr(new Date(bounds.earliest));
+      from = earliest > to ? to : earliest;
+    }
     return panelDateState(from, to, {
       mode: "fixed",
     });
@@ -332,10 +342,9 @@ export class YokedDatesStore {
   #range: YokedDateRange | null = $state(null);
   #disabledCandidate: YokedDateRange | null = null;
 
-  constructor(
-    private readonly storage: Storage | null = getLocalStorage(),
-    private readonly now: () => number = () => Date.now(),
-  ) {
+  #setting!: Setting<ParsedStoredYokedDates | null>;
+
+  constructor(private readonly now: () => number = () => Date.now()) {
     this.hydrate();
   }
 
@@ -355,18 +364,12 @@ export class YokedDatesStore {
 
   hydrate(): void {
     this.resetDisabled();
-    if (!this.storage) return;
-    try {
-      const raw = this.storage.getItem(YOKED_DATES_STORAGE_KEY);
-      if (!raw) return;
-      const parsed = parseStored(JSON.parse(raw));
-      if (!parsed) return;
-      this.#enabled = parsed.state.enabled;
-      this.#range = parsed.state.range ? copyRange(parsed.state.range) : null;
-      if (parsed.needsRewrite) this.persist();
-    } catch {
-      this.resetDisabled();
-    }
+    this.#setting = new Setting(YOKED_DATES_STORAGE_KEY, null, yokedDatesCodec);
+    const parsed = this.#setting.value;
+    if (!parsed) return;
+    this.#enabled = parsed.state.enabled;
+    this.#range = parsed.state.range ? copyRange(parsed.state.range) : null;
+    if (parsed.needsRewrite) this.persist();
   }
 
   setEnabled(enabled: boolean): void {
@@ -407,17 +410,12 @@ export class YokedDatesStore {
 
   private persist(): void {
     if (!this.#enabled) this.#range = null;
-    if (!this.storage) return;
     const stored: StoredYokedDates = {
       version: STORAGE_VERSION,
       enabled: this.#enabled,
       range: this.#range ? copyRange(this.#range) : null,
     };
-    try {
-      this.storage.setItem(YOKED_DATES_STORAGE_KEY, JSON.stringify(stored));
-    } catch {
-      // Storage can be unavailable or full; current-tab state still works.
-    }
+    this.#setting.set({ state: stored, needsRewrite: false });
   }
 }
 

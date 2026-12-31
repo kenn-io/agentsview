@@ -40,6 +40,9 @@ func detectIterationRunaway(subjectID string, isSubAgent bool, in PatternInput) 
 		events = append(events, iterationEvent{ordinal: ordinal, user: true})
 	}
 	for i, call := range in.Calls {
+		if in.IterationExcluded[i] {
+			continue
+		}
 		events = append(events, iterationEvent{ordinal: call.MessageOrdinal, call: i})
 	}
 	slices.SortStableFunc(events, func(a, b iterationEvent) int {

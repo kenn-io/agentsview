@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorTelemetry } from "../../utils/error-telemetry.js";
-  import { Button, Modal, TextInput } from "@kenn-io/kit-ui";
+  import { Button, Modal, TextInput, isComposingKey } from "@kenn-io/kit-ui";
   import { onDestroy } from "svelte";
   import { m } from "../../i18n/index.js";
   import { SessionsService } from "../../api/generated/index";
@@ -10,12 +10,13 @@
   import { ui } from "../../stores/ui.svelte.js";
   import {
     ignoreShortcut,
-    isComposingKey,
     protectFindInput,
     type FindCompositionState,
   } from "../../search/find-input.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import {
+    isRawLookupInput,
+    resolveRawLookup,
     resolveSessionId,
     sessionLookupPartial,
     type SessionIdResolution,
@@ -74,16 +75,24 @@
     const signal = lookup.begin();
     try {
       const response = await SessionsService.getApiV1SessionIdsResolve(
-            { partial: sessionLookupPartial(value), limit: SESSION_ID_LIMIT },
-            { signal },
-          );
+        { partial: sessionLookupPartial(value), limit: SESSION_ID_LIMIT },
+        { signal },
+      );
       if (!isOpen() || !lookup.isCurrent(signal)) return;
 
-      const resolution = resolveSessionId(
+      let resolution = resolveSessionId(
         value,
         response.ids,
         response.ids.length >= SESSION_ID_LIMIT,
       );
+      if (resolution.kind === "unknown" && isRawLookupInput(value)) {
+        const raw = await SessionsService.getApiV1SessionIdsResolve(
+          { partial: sessionLookupPartial(value), raw_suffix: true, limit: 2 },
+          { signal },
+        );
+        if (!isOpen() || !lookup.isCurrent(signal)) return;
+        resolution = resolveRawLookup(raw.ids);
+      }
       if (resolution.kind === "resolved") {
         void sessions.navigateToSession(resolution.id);
         router.navigateToSession(resolution.id);
@@ -158,7 +167,12 @@
       />
     </div>
     {#if errorKind}
-      <p id="go-to-session-error" class="go-to-session-error" role="alert" {@attach errorTelemetry(errorKind === "failed" ? "session" : undefined)}>
+      <p
+        id="go-to-session-error"
+        class="go-to-session-error"
+        role="alert"
+        {@attach errorTelemetry(errorKind === "failed" ? "session" : undefined)}
+      >
         {messageFor(errorKind)}
       </p>
     {/if}

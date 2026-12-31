@@ -13,8 +13,9 @@ import (
 
 	"go.kenn.io/kit/spill"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // RemoteSyncLifecycle observes the preparation and atomic rebuild work for one
@@ -33,7 +34,7 @@ type RemoteSync struct {
 	Full                    bool
 	FullReason              FullImportReason
 	DataDir                 string
-	DB                      *db.DB
+	DB                      *archivedb.DB
 	BlockedResultCategories []string
 	Progress                syncpkg.ProgressFunc
 	Lifecycle               *RemoteSyncLifecycle
@@ -60,6 +61,7 @@ func (hs RemoteSync) forceFullParseAfterCacheRequested() bool {
 type PreparedCleanupError struct {
 	mu       sync.Mutex
 	cause    error
+	primary  error
 	prepared *PreparedRemote
 }
 
@@ -85,6 +87,7 @@ func (e *PreparedCleanupError) RetryCleanup() error {
 }
 
 func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
+	defer func() { hs.recordOutcome(ctx, err) }()
 	prepare := hs.Prepare
 	if hs.runPrepare != nil {
 		prepare = hs.runPrepare
@@ -99,21 +102,39 @@ func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
 			return SyncStats{}, prepareErr
 		}
 		return SyncStats{}, &PreparedCleanupError{
-			cause: errors.Join(prepareErr, cleanupErr), prepared: prepared,
+			cause: errors.Join(prepareErr, cleanupErr), primary: prepareErr, prepared: prepared,
 		}
 	}
 	defer func() {
 		if cleanupErr := prepared.Close(); cleanupErr != nil {
 			err = &PreparedCleanupError{
-				cause: errors.Join(err, cleanupErr), prepared: prepared,
+				cause: errors.Join(err, cleanupErr), primary: err, prepared: prepared,
 			}
 		}
 	}()
 	return prepared.ImportActive(ctx)
 }
 
+func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
+	if hs.DB == nil || hs.DB.ReadOnly() || ((errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled)) && len(cleanupRetriers(err)) == 0) {
+		return
+	}
+	summary := ""
+	if err != nil {
+		summary = FailureSummary(err)
+	}
+	// The write turn bounds the lock wait after the pass ends.
+	if recordErr := serialize(context.WithoutCancel(ctx), func() error {
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return hs.DB.RecordRemoteSyncOutcome(writeCtx, hs.Host, time.Now(), summary)
+	}); recordErr != nil {
+		log.Printf("remote sync status for %s: %v", hs.Host, recordErr)
+	}
+}
+
 func (hs RemoteSync) importRoot(
-	ctx context.Context, targets TargetSet, root string,
+	ctx context.Context, targets TargetSet, root string, originMetadata sessionwrite.OriginMetadataProvider,
 ) (SyncStats, error) {
 	stats, err := Importer{
 		Host:                    hs.Host,
@@ -123,6 +144,7 @@ func (hs RemoteSync) importRoot(
 		DB:                      hs.DB,
 		BlockedResultCategories: hs.BlockedResultCategories,
 		Progress:                hs.Progress,
+		OriginMetadata:          originMetadata,
 	}.ImportExtracted(ctx, targets, root)
 	stats.FullReason = hs.FullReason
 	if stats.FullReason == "" {
@@ -131,12 +153,12 @@ func (hs RemoteSync) importRoot(
 	if err != nil {
 		return stats, err
 	}
-	hs.report(syncpkg.Progress{
-		Detail: fmt.Sprintf(
-			"Synced %d sessions from %s (%d unchanged)",
-			stats.SessionsSynced, hs.Host, stats.Skipped,
-		),
-	})
+	detail := fmt.Sprintf("Synced %d sessions from %s (%d unchanged", stats.SessionsSynced, hs.Host, stats.Skipped)
+	if stats.Failed > 0 {
+		detail += fmt.Sprintf(", %d files skipped", stats.Failed)
+		log.Printf("remote sync %s: %d files skipped", hs.Host, stats.Failed)
+	}
+	hs.report(syncpkg.Progress{Detail: detail + ")"})
 	return stats, nil
 }
 
@@ -171,6 +193,7 @@ func (hs RemoteSync) downloadFilesIntoMirror(
 		extractLabel = "Extracting session archive from " + hs.Host
 	} else {
 		request.DeltaFiles = fetch
+		request.DeltaAppends = mirrorDeltaAppends(mirrorRoot, fetch)
 	}
 	downloadStarted := time.Now()
 	stream, err := hs.Source.Archive(ctx, request)
@@ -191,7 +214,11 @@ func (hs RemoteSync) downloadFilesIntoMirror(
 			)
 		}
 	}()
-	if err := RemoveMirrorFetchFiles(mirrorRoot, fetch); err != nil {
+	// A file offered for append keeps its mirror copy: an appended entry
+	// continues it, and a whole-file entry replaces it.
+	if err := RemoveMirrorFetchFiles(
+		mirrorRoot, filesWithoutAppends(fetch, request.DeltaAppends),
+	); err != nil {
 		return err
 	}
 	extractStarted := time.Now()
@@ -208,8 +235,23 @@ func (hs RemoteSync) downloadFilesIntoMirror(
 		extractErr = archive.extractSelected(
 			ctx, mirrorRoot, selected, hs.Progress, extractLabel,
 		)
-	} else {
+	} else if len(request.DeltaAppends) == 0 {
 		extractErr = archive.extract(ctx, mirrorRoot, hs.Progress, extractLabel)
+	} else {
+		// Only a request that offered appends needs the extracted names. Its
+		// archive holds at most the batch of files it asked for, so the set
+		// stays as small as the batch. A full archive never records names.
+		var extracted map[string]struct{}
+		extracted, extractErr = archive.extractRecording(
+			ctx, mirrorRoot, hs.Progress, extractLabel,
+		)
+		if extractErr == nil {
+			// A file that vanished remotely after the manifest has no entry.
+			// Drop its kept copy, as the up-front eviction does for the rest.
+			extractErr = RemoveMirrorFetchFiles(
+				mirrorRoot, omittedAppends(request.DeltaAppends, extracted),
+			)
+		}
 	}
 	hs.logArchiveTransfer(archive, downloadDuration, extractStarted)
 	if extractErr != nil {

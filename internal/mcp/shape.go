@@ -4,13 +4,21 @@
 package mcp
 
 import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"slices"
+	"sort"
 	"time"
 
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 const (
+	responseBudgetBytes = 12_000
+
 	// activeExclusionWindow is how recently a session must have been
 	// active for search tools to exclude it by default. This keeps an
 	// agent from retrieving its own in-progress conversation (which
@@ -27,6 +35,7 @@ const (
 	// matches are short snippets, and recall callers page fewer times when
 	// a filtered search can return more of them at once.
 	maxContentSearchLimit = 50
+	contentTotalCap       = 500
 	defaultListLimit      = 20
 	maxListLimit          = 100
 
@@ -45,13 +54,20 @@ const (
 	contextMessageMaxChars = 500
 )
 
-// truncate cuts s to at most max runes on a rune boundary, returning
+// truncate keeps the whole characters of s that fit in max runes, returning
 // the (possibly shortened) string and whether truncation occurred.
 func truncate(s string, maximum int) (string, bool) {
 	if maximum <= 0 {
 		return s, false
 	}
 	prefix := stringutil.TruncateRunes(s, maximum, "")
+	return prefix, len(prefix) < len(s)
+}
+
+// truncatePage is truncate for a first page that a cursor continues: it uses
+// wholePrefix, so the page is never empty.
+func truncatePage(s string, maximum int) (string, bool) {
+	prefix := wholePrefix(s, maximum)
 	return prefix, len(prefix) < len(s)
 }
 
@@ -83,4 +99,56 @@ func roleAllowed(role string, roles []string) bool {
 		return role == "user" || role == "assistant"
 	}
 	return slices.Contains(roles, role)
+}
+
+// responseSize matches the SDK's escaping and nil collection format.
+// A response that does not encode counts as too large, so it never fits.
+func responseSize(out any) int {
+	data, err := json.Marshal(out, jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true), jsontext.AllowInvalidUTF8(true), json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true))
+	if err != nil {
+		return 1 << 30
+	}
+	return len(data)
+}
+
+// responseBudget reserves space for warnings already observed on the call.
+func responseBudget(ctx context.Context) int {
+	budget := responseBudgetBytes
+	for _, warning := range apiclient.ArchiveWarnings(ctx) {
+		budget -= len(apiclient.FormatArchiveWarning(warning))
+	}
+	return budget
+}
+
+// fitsResponse reports whether the encoded response fits the byte budget.
+func fitsResponse(ctx context.Context, out any) bool {
+	return responseSize(out) <= responseBudget(ctx)
+}
+
+// fitPrefix selects the largest fitting prefix and leaves it built.
+func fitPrefix(n int, build func(int) bool) int {
+	k := sort.Search(n+1, func(i int) bool { return !build(i) })
+	k = max(k-1, 0)
+	build(k)
+	return k
+}
+
+// fitText returns the longest prefix of whole characters whose encoded item
+// fits its budget.
+func fitText(text string, budget int, encode func(string) any) string {
+	runes := []rune(text)
+	n := sort.Search(len(runes), func(i int) bool {
+		return responseSize(encode(string(runes[:i+1]))) > budget
+	})
+	return wholePrefix(text, n)
+}
+
+// wholePrefix keeps the whole characters of s that fit in n runes. It splits a
+// single character longer than n, so that paging still advances.
+func wholePrefix(s string, n int) string {
+	if prefix := textcut.PrefixRunes(s, n); prefix != "" {
+		return prefix
+	}
+	runes := []rune(s)
+	return string(runes[:min(n, len(runes))])
 }

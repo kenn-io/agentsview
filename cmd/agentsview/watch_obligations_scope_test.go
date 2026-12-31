@@ -14,6 +14,7 @@ import (
 )
 
 func TestWatchPollingObligationsKeepProvidersIndependentOnOneRoot(t *testing.T) {
+	t.Parallel()
 	// One physical root shared by two agents.
 	parent := t.TempDir()
 	physicalRoot := filepath.Join(parent, "sessions")

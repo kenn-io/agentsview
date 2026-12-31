@@ -12,7 +12,11 @@ import (
 	"go.kenn.io/agentsview/internal/integrations/docbank"
 )
 
-var ErrSessionNotFound = errors.New("session not found")
+var (
+	ErrSessionNotFound         = errors.New("session not found")
+	ErrRawLookupUnsupported    = errors.New("server does not acknowledge raw session ID lookup")
+	ErrRawLookupAmbiguousEmpty = errors.New("server cannot distinguish an empty raw lookup from a trashed session")
+)
 
 type FileReferenceOccurrence struct {
 	MessageOrdinal int             `json:"message_ordinal"`
@@ -57,7 +61,7 @@ func SupportsFileReferences(svc SessionService) bool {
 func (b *directBackend) SupportsFileReferences() bool { return b.docbank != nil }
 
 func WithDocbank(client *docbank.Client) DirectBackendOption {
-	return func(b *directBackend) { b.docbank = client }
+	return func(b *directBackend) { b.docbank, b.fileLookupBudget = client, 5*time.Second }
 }
 
 // WithConfiguredDocbank applies the same integration configuration to every local backend.
@@ -85,7 +89,7 @@ func (b *directBackend) FileReferences(ctx context.Context, id string) (FileRefe
 	out.TranscriptRevision = revision
 	out.Integration = "enabled"
 	out.Occurrences = retainedFileOccurrences(messages)
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, b.fileLookupBudget)
 	defer cancel()
 	// Each worker owns a distinct result slot; occurrences are updated after joining.
 	// After one lookup fails, workers stop starting new ones: the rest would

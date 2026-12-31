@@ -2,23 +2,60 @@ package main
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/rawarchive"
 )
 
 func newArchiveCommand() *cobra.Command {
-	command := &cobra.Command{Use: "archive", Short: "Retain original session files, reparse them, and move a complete archive", GroupID: groupData}
+	command := &cobra.Command{Use: "archive", Short: "Retain original session files, reparse them, and move a complete archive", GroupID: cli.GroupData}
 	command.Long = "Retain and verify original provider sources so they can be reparsed or moved with their archive identities."
 	command.Example = "  agentsview archive sources\n" +
 		"  agentsview archive verify --help"
+	copyCmd := &cobra.Command{Use: "copy DESTINATION", Short: "Copy a stopped archive into a new directory", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
+		if err != nil {
+			return err
+		}
+		if err := daemonctl.RejectLiveWritableDaemonBeforeDirectWrite(cmd.Context(), cfg); err != nil {
+			return err
+		}
+		lock, err := runtimestate.AcquireWriteOwnerLock(cmd.Context(), runtimestate.WriteLockDataDir(cfg))
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+		if cfg.HostedRawMode() {
+			if err := daemonctl.RequireNoPendingCompaction(cfg.DBPath); err != nil {
+				return err
+			}
+		} else if err := rebuilddb.RecoverCompactManifest(cfg.DBPath); err != nil {
+			return err
+		}
+		err = rawarchive.Copy(cmd.Context(), rawarchive.CopyOptions{
+			DataDir: cfg.DataDir, Destination: args[0], CustomModelPricing: cfg.CustomModelPricing,
+			Settings: rawarchive.RecoverySettings{ArchiveContent: cfg.ArchiveContent, ToolResultImages: cfg.ToolResultImages, LocalMachineName: cfg.LocalMachineName, ResultContentBlockedCategories: &cfg.ResultContentBlockedCategories},
+		})
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), args[0])
+		return err
+	}}
+	copyCmd.Long = `Create a throwaway preview copy of a stopped archive.
+
+The copy stays archive-only, with sync and publication permanently disabled, and omits the raw archive vault and external bindings. To keep raw sources, use archive backup.`
 	var captureRoots []string
 	var identityFrom string
 	var writersStopped bool
@@ -37,13 +74,13 @@ func newArchiveCommand() *cobra.Command {
 		}
 		report, err := rawarchive.Capture(cmd.Context(), rawarchive.CaptureOptions{
 			Destination: args[0], DataDir: cfg.DataDir, Roots: roots, IdentityFrom: identityFrom,
-			WritersStopped: writersStopped, ReaderBuild: version, Progress: archiveProgress(cmd),
+			WritersStopped: writersStopped, ReaderBuild: buildinfo.Version, Progress: archiveProgress(cmd),
 			Settings: rawarchive.RecoverySettings{ArchiveContent: cfg.ArchiveContent, ToolResultImages: cfg.ToolResultImages, LocalMachineName: cfg.LocalMachineName, ResultContentBlockedCategories: &cfg.ResultContentBlockedCategories},
 		})
 		if err != nil {
 			return err
 		}
-		return writeArchiveJSON(cmd.OutOrStdout(), report)
+		return cli.WriteJSONLine(cmd.OutOrStdout(), report)
 	}}
 	captureCmd.Flags().StringArrayVar(&captureRoots, "root", nil, "Source root: claude=PATH, codex=PATH or files=PATH (repeatable, required)")
 	captureCmd.Flags().StringVar(&identityFrom, "identity-from", "", "Previous capture.json whose generated identities should be reused")
@@ -55,12 +92,7 @@ func newArchiveCommand() *cobra.Command {
 			return errors.New("--spec is required")
 		}
 		if seed {
-			cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
-			if err != nil {
-				return err
-			}
-			report, err := rawarchive.Seed(cmd.Context(), specPath, cfg.DataDir, archiveProgress(cmd))
-			return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+			return seedArchiveImport(cmd, specPath)
 		}
 		spec, err := rawarchive.LoadImportSpec(cmd.Context(), specPath)
 		if err != nil {
@@ -68,7 +100,7 @@ func newArchiveCommand() *cobra.Command {
 		}
 		return withRawArchive(cmd, func(a *rawarchive.Archive) error {
 			report, err := a.Import(cmd.Context(), spec)
-			if printErr := writeArchiveJSON(cmd.OutOrStdout(), report); printErr != nil {
+			if printErr := cli.WriteJSONLine(cmd.OutOrStdout(), report); printErr != nil {
 				return errors.Join(err, printErr)
 			}
 			if err == nil && len(report.Gaps) > 0 {
@@ -92,7 +124,7 @@ func newArchiveCommand() *cobra.Command {
 				All: all, ManifestIDs: ids, ScratchBytes: budget,
 				BlockedResultCategories: cfg.ResultContentBlockedCategories,
 			})
-			return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+			return errors.Join(err, cli.WriteJSONLine(cmd.OutOrStdout(), report))
 		})
 	}}
 	reparseCmd.Flags().BoolVar(&all, "all", false, "Reparse all current accepted sources explicitly")
@@ -101,7 +133,7 @@ func newArchiveCommand() *cobra.Command {
 	verifyCmd := &cobra.Command{Use: "verify", Short: "Read and verify every retained object and accepted manifest", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		return withRawArchive(cmd, func(a *rawarchive.Archive) error {
 			report, err := a.Verify(cmd.Context())
-			return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+			return errors.Join(err, cli.WriteJSONLine(cmd.OutOrStdout(), report))
 		})
 	}}
 	sourcesCmd := &cobra.Command{Use: "sources", Short: "List accepted generations and parse status", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -110,8 +142,13 @@ func newArchiveCommand() *cobra.Command {
 			return err
 		}
 		// Source acceptance does not depend on the normalized parser version.
-		applyClassifierConfig(cfg)
-		database, err := db.OpenReadOnly(cmd.Context(), cfg.DBPath)
+		var database *archivedb.DB
+		if cfg.HostedRawMode() {
+			database, err = daemonctl.OpenReadOnlyDB(cmd.Context(), cfg)
+		} else {
+			cli.ApplyClassifierConfig(cfg)
+			database, err = archivedb.Wrap(db.OpenReadOnly(cmd.Context(), cfg.DBPath))
+		}
 		if err != nil {
 			return err
 		}
@@ -123,7 +160,7 @@ func newArchiveCommand() *cobra.Command {
 				return err
 			}
 			for _, source := range page {
-				if err := writeArchiveJSON(cmd.OutOrStdout(), source); err != nil {
+				if err := cli.WriteJSONLine(cmd.OutOrStdout(), source); err != nil {
 					return err
 				}
 				after = source.ManifestID
@@ -142,14 +179,14 @@ func newArchiveCommand() *cobra.Command {
 			report, err := a.Backup(cmd.Context(), args[0], rawarchive.RecoverySettings{
 				ArchiveContent: cfg.ArchiveContent, ToolResultImages: cfg.ToolResultImages, LocalMachineName: cfg.LocalMachineName,
 				ResultContentBlockedCategories: &cfg.ResultContentBlockedCategories,
-			}, version)
-			return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+			}, buildinfo.Version)
+			return errors.Join(err, cli.WriteJSONLine(cmd.OutOrStdout(), report))
 		})
 	}}
 	var restoreSnapshot string
 	restoreCmd := &cobra.Command{Use: "restore REPOSITORY DESTINATION", Short: "Restore a selected snapshot into a new directory", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
 		report, err := rawarchive.Restore(cmd.Context(), args[0], restoreSnapshot, args[1], archiveProgress(cmd))
-		return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+		return errors.Join(err, cli.WriteJSONLine(cmd.OutOrStdout(), report))
 	}}
 	restoreCmd.Flags().StringVar(&restoreSnapshot, "snapshot", "", "Snapshot ID from the backup report (required)")
 	var verifyRepository, verifySnapshot string
@@ -168,7 +205,7 @@ func newArchiveCommand() *cobra.Command {
 		for i, problem := range report.Problems {
 			problems[i] = archiveBackupVerifyProblem(problem)
 		}
-		return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), archiveBackupVerifyReport{
+		return errors.Join(err, cli.WriteJSONLine(cmd.OutOrStdout(), archiveBackupVerifyReport{
 			Snapshots: report.Snapshots, BlobsChecked: report.BlobsChecked, BytesRead: report.BytesRead, Problems: problems,
 		}))
 	}
@@ -176,11 +213,11 @@ func newArchiveCommand() *cobra.Command {
 	extractCmd := &cobra.Command{Use: "extract DESTINATION", Short: "Recover retained native files", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		return withRawArchive(cmd, func(a *rawarchive.Archive) error {
 			report, err := a.Extract(cmd.Context(), args[0], extractCapture)
-			return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+			return errors.Join(err, cli.WriteJSONLine(cmd.OutOrStdout(), report))
 		})
 	}}
 	extractCmd.Flags().StringVar(&extractCapture, "capture", "", "Capture ID to recover as a portable capture directory")
-	command.AddCommand(captureCmd, importCmd, reparseCmd, verifyCmd, sourcesCmd, backupCmd, restoreCmd, extractCmd)
+	command.AddCommand(copyCmd, captureCmd, importCmd, reparseCmd, verifyCmd, sourcesCmd, backupCmd, restoreCmd, extractCmd)
 	return command
 }
 
@@ -200,27 +237,19 @@ func archiveProgress(cmd *cobra.Command) func(string) {
 	return func(message string) { fmt.Fprintln(cmd.ErrOrStderr(), message) }
 }
 
-func writeArchiveJSON(w io.Writer, value any) error {
-	if err := json.MarshalWrite(w, value); err != nil {
-		return err
-	}
-	_, err := fmt.Fprintln(w)
-	return err
-}
-
 func withRawArchive(cmd *cobra.Command, run func(*rawarchive.Archive) error) (retErr error) {
 	cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
 	if err != nil {
 		return err
 	}
-	archiveOnly, err := archiveModeAfterRecovery(cmd.Context(), cfg)
+	archiveOnly, err := daemonctl.ArchiveModeAfterRecovery(cmd.Context(), cfg)
 	if err != nil {
 		return err
 	}
 	if !archiveOnly {
 		return rawarchive.ErrArchiveOnlyRequired
 	}
-	database, lock, err := openWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+	database, lock, err := daemonctl.OpenWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
 		archiveOnly, err := db.ArchiveOnlyAt(ctx, cfg.DBPath)
 		if err != nil {
 			return nil, err
@@ -228,12 +257,12 @@ func withRawArchive(cmd *cobra.Command, run func(*rawarchive.Archive) error) (re
 		if !archiveOnly {
 			return nil, rawarchive.ErrArchiveOnlyRequired
 		}
-		return openDB(ctx, cfg)
+		return daemonctl.OpenDB(ctx, cfg)
 	})
 	if err != nil {
 		return err
 	}
-	defer closeWriteDB(database, lock)
+	defer daemonctl.CloseWriteDB(database, lock)
 	archive, err := rawarchive.Open(cmd.Context(), database, cfg.DataDir, archiveProgress(cmd))
 	if err != nil {
 		return err
@@ -242,21 +271,16 @@ func withRawArchive(cmd *cobra.Command, run func(*rawarchive.Archive) error) (re
 	return run(archive)
 }
 
-func archiveModeAfterRecovery(ctx context.Context, cfg config.Config) (bool, error) {
-	pending, err := db.CompactRecoveryPending(cfg.DBPath)
+// seedArchiveImport publishes a new archive at the configured data directory,
+// which hosted raw mode forbids, so it refuses before staging anything.
+func seedArchiveImport(cmd *cobra.Command, specPath string) error {
+	cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
 	if err != nil {
-		return false, err
+		return err
 	}
-	if pending {
-		lock, err := acquireWriteOwnerLock(ctx, writeLockDataDir(cfg))
-		if err != nil {
-			return false, err
-		}
-		defer lock.Close()
-		if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
-			return false, err
-		}
-		return db.ArchiveOnlyAt(ctx, cfg.DBPath)
+	if cfg.HostedRawMode() {
+		return config.ErrHostedRawMode
 	}
-	return db.ArchiveOnlyAt(ctx, cfg.DBPath)
+	report, err := rawarchive.Seed(cmd.Context(), specPath, cfg.DataDir, archiveProgress(cmd))
+	return errors.Join(err, cli.WriteJSONLine(cmd.OutOrStdout(), report))
 }

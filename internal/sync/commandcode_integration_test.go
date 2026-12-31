@@ -13,9 +13,11 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestSyncPathsCommandCode(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -45,7 +47,7 @@ func TestSyncPathsCommandCode(t *testing.T) {
 
 	engine.SyncPaths([]string{path})
 
-	assertSessionState(t, testDB, "commandcode:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, "commandcode:"+sessionID, func(sess *db.Session) {
 		assert.Equal(t, "commandcode", sess.Agent)
 		assert.Equal(t, "sample_project", sess.Project)
 		require.NotNil(t, sess.FirstMessage)
@@ -58,6 +60,7 @@ func TestSyncPathsCommandCode(t *testing.T) {
 }
 
 func TestSyncPathsCommandCodeMetaArrivalTriggersResync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -82,7 +85,7 @@ func TestSyncPathsCommandCodeMetaArrivalTriggersResync(t *testing.T) {
 `), 0o644), "WriteFile(%q)", jsonlPath)
 
 	engine.SyncPaths([]string{jsonlPath})
-	assertSessionState(t, testDB, "commandcode:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, "commandcode:"+sessionID, func(sess *db.Session) {
 		assert.Equal(t, "users_alice_code_sample_project", sess.Project)
 		assert.Empty(t, sess.Cwd)
 	})
@@ -93,7 +96,7 @@ func TestSyncPathsCommandCodeMetaArrivalTriggersResync(t *testing.T) {
 	require.NoError(t, os.Chtimes(metaPath, time.Now().Add(2*time.Second), time.Now().Add(2*time.Second)))
 
 	engine.SyncPaths([]string{metaPath})
-	assertSessionState(t, testDB, "commandcode:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, "commandcode:"+sessionID, func(sess *db.Session) {
 		require.NotNil(t, sess.DisplayName)
 		assert.Equal(t, "Startup investigation", *sess.DisplayName)
 		assert.Equal(t, "sample_project", sess.Project)
@@ -102,6 +105,7 @@ func TestSyncPathsCommandCodeMetaArrivalTriggersResync(t *testing.T) {
 }
 
 func TestSyncAllSinceCommandCodeMetaArrivalTriggersResync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -126,7 +130,7 @@ func TestSyncAllSinceCommandCodeMetaArrivalTriggersResync(t *testing.T) {
 `), 0o644), "WriteFile(%q)", jsonlPath)
 
 	engine.SyncPaths([]string{jsonlPath})
-	assertSessionState(t, testDB, "commandcode:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, "commandcode:"+sessionID, func(sess *db.Session) {
 		assert.Equal(t, "users_alice_code_sample_project", sess.Project)
 		assert.Empty(t, sess.Cwd)
 	})
@@ -138,7 +142,7 @@ func TestSyncAllSinceCommandCodeMetaArrivalTriggersResync(t *testing.T) {
 	stats := engine.SyncAllSince(t.Context(), cutoff, nil)
 	require.Equal(t, 1, stats.Synced, "synced = %d, want 1", stats.Synced)
 
-	assertSessionState(t, testDB, "commandcode:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, "commandcode:"+sessionID, func(sess *db.Session) {
 		require.NotNil(t, sess.DisplayName)
 		assert.Equal(t, "Startup investigation", *sess.DisplayName)
 		assert.Equal(t, "sample_project", sess.Project)
@@ -147,6 +151,7 @@ func TestSyncAllSinceCommandCodeMetaArrivalTriggersResync(t *testing.T) {
 }
 
 func TestSourceMtimeCommandCodeIncludesMetaMtime(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

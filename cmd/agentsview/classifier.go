@@ -13,6 +13,9 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -27,7 +30,7 @@ func newClassifierCommand() *cobra.Command {
 		// recovery hatch (downgrade-then-upgrade, manual PG state
 		// surgery) that most users never need.
 		Hidden:       true,
-		GroupID:      groupMeta,
+		GroupID:      cli.GroupMeta,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -56,8 +59,11 @@ func newClassifierRebuildCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
 			}
-			applyClassifierConfig(cfg)
-			tr, err := detectClientTransportContext(cmd.Context(), &cfg, 0)
+			if cfg.HostedRawMode() {
+				return config.ErrHostedRawMode
+			}
+			cli.ApplyClassifierConfig(cfg)
+			tr, err := daemonctl.DetectClientTransport(cmd.Context(), &cfg, 0)
 			if err != nil {
 				return err
 			}
@@ -79,15 +85,15 @@ func newClassifierRebuildCommand() *cobra.Command {
 // guardClassifierRebuild rejects when the SQLite write lock
 // is owned by a daemon we don't control. Pure function for
 // testability.
-func guardClassifierRebuild(tr transport) error {
-	if tr.Mode == transportHTTP {
+func guardClassifierRebuild(tr daemonctl.Transport) error {
+	if tr.Mode == daemonctl.TransportHTTP {
 		return errors.New(
 			"local daemon is serving on " + tr.URL +
 				"; stop 'agentsview serve' or the read-only mirror serve " +
 				"before running 'index classifier rebuild'",
 		)
 	}
-	if tr.Mode == transportDirect && tr.DirectReadOnly {
+	if tr.Mode == daemonctl.TransportDirect && tr.DirectReadOnly {
 		reason := tr.DirectReason
 		if reason == "" {
 			reason = "local daemon owns the SQLite archive but is not responding"
@@ -116,11 +122,11 @@ func runClassifierRebuild(
 		fmt.Fprintf(out, "  - %s\n", p)
 	}
 
-	if err := rejectLiveWritableDaemonBeforeDirectWrite(cfg); err != nil {
+	if err := daemonctl.RejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
 		return fmt.Errorf("checking SQLite write ownership: %w", err)
 	}
 
-	writeLock, err := acquireWriteOwnerLock(ctx, writeLockDataDir(cfg))
+	writeLock, err := runtimestate.AcquireWriteOwnerLock(ctx, runtimestate.WriteLockDataDir(cfg))
 	if err != nil {
 		return fmt.Errorf("acquiring SQLite write-owner lock: %w", err)
 	}
@@ -179,14 +185,14 @@ func clearSQLiteClassifierHash(ctx context.Context, dbPath string) error {
 }
 
 // clearPGClassifierHash takes the full cfg so the static
-// guardrail (Task 7) sees an applyClassifierConfig call in
+// guardrail (Task 7) sees an ApplyClassifierConfig call in
 // the same enclosing body as the postgres.Open trigger.
 // The helper is silent and idempotent, so calling it again
 // here on top of the RunE-closure call is harmless.
 func clearPGClassifierHash(
 	ctx context.Context, cfg config.Config, pgCfg config.PGConfig,
 ) error {
-	applyClassifierConfig(cfg)
+	cli.ApplyClassifierConfig(cfg)
 	pg, err := postgres.Open(
 		ctx, pgCfg.URL, pgCfg.Schema, pgCfg.AllowInsecure,
 	)

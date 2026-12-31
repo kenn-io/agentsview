@@ -7,12 +7,14 @@ import type { SyncRebuildPhaseStats } from "./syncRebuildPhaseStats.ts";
 export interface SyncSyncStats {
   aborted?: boolean;
   anomalies?: SyncAnomalyStats;
+  changes_only?: boolean;
   cwd_updated?: number;
   failed: number;
   links_pending?: boolean;
   links_updated?: number;
   orphaned_copied?: number;
   rebuild_phases?: SyncRebuildPhaseStats[];
+  rebuild_refused?: string;
   skipped: number;
   synced: number;
   titles_updated?: number;

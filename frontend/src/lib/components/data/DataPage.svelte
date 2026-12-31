@@ -12,8 +12,12 @@
   import RangePicker from "../shared/RangePicker.svelte";
   import LibraryPageHeader from "../shared/LibraryPageHeader.svelte";
   import StateNotice from "../shared/StateNotice.svelte";
+  import LoadError from "../shared/LoadError.svelte";
+  import LoadingState from "../shared/LoadingState.svelte";
+  import { DatabaseIcon } from "../../icons.js";
   import type { RangeSelection } from "../shared/rangeSelection.js";
   import {
+    EmptyState,
     FlashBanner,
     SegmentedControl,
     showFlash,
@@ -25,9 +29,7 @@
     projectWorkspaceEnabled?: boolean;
   }
 
-  let {
-    projectWorkspaceEnabled = PROJECT_MAPPING_WORKSPACE_ENABLED,
-  }: Props = $props();
+  let { projectWorkspaceEnabled = PROJECT_MAPPING_WORKSPACE_ENABLED }: Props = $props();
 
   const viewOptions: SegmentedControlOption[] = $derived([
     { value: "inventory", label: m.data_view_inventory() },
@@ -62,8 +64,7 @@
     if (value === "rules") {
       selectedProjectKeys = [];
       data.showRules();
-    }
-    else data.showInventory();
+    } else data.showInventory();
   }
 
   function openRules(machine: string) {
@@ -174,7 +175,11 @@
         {/if}
       </div>
       {#if data.view === "inventory"}
-        <RangePicker selection={data.dateSelection} onSelect={selectDateRange} busy={data.loading} />
+        <RangePicker
+          selection={data.dateSelection}
+          onSelect={selectDateRange}
+          busy={data.loading}
+        />
       {/if}
       <SegmentedControl
         options={viewOptions}
@@ -200,21 +205,26 @@
         refreshVersion={data.rulesRefreshVersion}
         onMachineChange={(machine) => data.setRulesMachine(machine)}
         onSelectProject={projectWorkspaceEnabled ? selectProjectByLabel : undefined}
-        onMutated={projectWorkspaceEnabled
-          ? () => void data.load({ background: true })
-          : undefined}
+        onMutated={projectWorkspaceEnabled ? () => void data.load({ background: true }) : undefined}
       />
     {/key}
   {:else if data.inventory}
     <!-- Inventory-first ordering: once inventory has loaded once it keeps
          rendering through background reloads; loading/error below only
          apply before that first successful load. -->
+    {#if data.error}
+      <LoadError message={data.error} onRetry={() => data.load()} />
+    {/if}
     {#if data.unknownProjectKey}
       <StateNotice role="status" description={m.data_unknown_project_key()} />
     {/if}
 
     {#if data.inventory.total_projects === 0}
-      <StateNotice description={m.data_empty()} />
+      <EmptyState align="top" title={m.data_empty()}>
+        {#snippet icon()}
+          <DatabaseIcon size="24" strokeWidth="1.75" />
+        {/snippet}
+      </EmptyState>
     {:else}
       <div class="split" class:has-selection={selectedRows.length > 0}>
         <div class="pane-table">
@@ -227,7 +237,9 @@
         </div>
         {#if selectedRows.length > 1}
           <div class="pane-detail">
-            {#key `${tableSelectedKeys.join(":")}:${workspaceGeneration}:${JSON.stringify(data.dateParams)}`}
+            {#key
+              `${tableSelectedKeys.join(":")}:${workspaceGeneration}:${JSON.stringify(data.dateParams)}`
+            }
               <ProjectBatchWorkspace
                 rows={selectedRows}
                 projects={inventoryProjects}
@@ -241,7 +253,9 @@
           </div>
         {:else if selectedRows[0]}
           <div class="pane-detail">
-            {#key `${data.selectedProjectKey}:${workspaceGeneration}:${JSON.stringify(data.dateParams)}`}
+            {#key
+              `${data.selectedProjectKey}:${workspaceGeneration}:${JSON.stringify(data.dateParams)}`
+            }
               <ProjectWorkspace
                 row={selectedRows[0]}
                 projects={inventoryProjects}
@@ -256,13 +270,10 @@
         {/if}
       </div>
     {/if}
-  {:else if data.loading}
-    <div class="status">{m.data_loading()}</div>
   {:else if data.error}
-    <div class="status error">
-      <span>{data.error}</span>
-      <button class="retry-btn" onclick={() => data.load()}>{m.shared_retry()}</button>
-    </div>
+    <LoadError message={data.error} onRetry={() => data.load()} />
+  {:else if data.loading}
+    <LoadingState label={m.data_loading()} />
   {/if}
 </div>
 
@@ -361,34 +372,5 @@
     .pane-detail {
       grid-column: 1 / -1;
     }
-  }
-
-  .status {
-    color: var(--text-muted);
-    font-size: 12px;
-    padding: 24px;
-    text-align: center;
-  }
-
-  .status.error {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    color: var(--accent-red);
-  }
-
-  .retry-btn {
-    padding: 2px 8px;
-    border: 1px solid var(--accent-red);
-    border-radius: var(--radius-sm);
-    font-size: 11px;
-    color: var(--accent-red);
-    cursor: pointer;
-  }
-
-  .retry-btn:hover {
-    background: var(--accent-red);
-    color: var(--accent-red-foreground);
   }
 </style>

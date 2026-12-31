@@ -7,9 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 func (im Importer) ImportExtracted(
@@ -32,12 +33,13 @@ func (im Importer) ImportExtracted(
 	}
 	config.ArchiveContent = im.DB.ArchiveContent()
 	config.CompleteSourceMirror = im.completeSourceMirror
+	config.OriginMetadata = im.OriginMetadata
 
 	engine := syncpkg.NewEngine(ctx, im.DB, config)
 	defer engine.Close()
 
 	if !im.Full {
-		if err := loadImportSkipCache(ctx, im.DB, im.Host, engine, layout); err != nil {
+		if err := serialize(ctx, func() error { return loadImportSkipCache(ctx, im.DB, im.Host, engine, layout) }); err != nil {
 			return stats, err
 		}
 	}
@@ -53,18 +55,19 @@ func (im Importer) ImportExtracted(
 		engineStats = engine.SyncAll(ctx, hostProgress(im.Host, im.Progress))
 	}
 	stats.SessionsSynced = engineStats.Synced + engineStats.TitlesUpdated
+	stats.ArchiveChanged = engineStats.ChangedArchive()
 	stats.SessionsTotal = engineStats.TotalSessions
 	stats.Skipped = engineStats.Skipped
 	stats.Failed = engineStats.Failed
 	stats.Deferred = engineStats.Deferred
 	stats.incomplete = !engineStats.ProcessingComplete()
-	if err := saveEngineSkipCache(ctx, im.DB, engine, layout.paths); err != nil {
+	if err := serialize(ctx, func() error { return saveEngineSkipCache(ctx, im.DB, engine, layout.paths) }); err != nil {
 		return stats, err
 	}
 	if err := ctx.Err(); err != nil {
 		return stats, err
 	}
-	if im.RequireComplete {
+	if im.RequireComplete && !tolerableFileFailures(engineStats) {
 		if err := requireCompleteProcessing(engineStats); err != nil {
 			return stats, err
 		}
@@ -72,14 +75,29 @@ func (im Importer) ImportExtracted(
 	return stats, nil
 }
 
+func tolerableFileFailures(stats syncpkg.SyncStats) bool {
+	return stats.Deferred == 0 && stats.OnlyFileFailures() &&
+		stats.AuthoritativeDiscoveryComplete() && stats.Synced > 0
+}
+
 func requireCompleteProcessing(stats syncpkg.SyncStats) error {
 	if stats.ProcessingComplete() {
 		return nil
 	}
-	return fmt.Errorf(
+	return incompleteImportError{stats}
+}
+
+type incompleteImportError struct{ stats syncpkg.SyncStats }
+
+func (e incompleteImportError) Error() string {
+	return fmt.Sprintf(
 		"remote import processing incomplete: aborted=%t failed=%d deferred=%d",
-		stats.Aborted, stats.Failed, stats.Deferred,
+		e.stats.Aborted, e.stats.Failed, e.stats.Deferred,
 	)
+}
+
+func (incompleteImportError) FailureSummary() string {
+	return "remote import processing incomplete; some sessions were not imported"
 }
 
 // importLayout maps stable remote paths to one prepared source root. Keeping
@@ -219,7 +237,7 @@ func importEngineConfig(
 		AgentDirs:               layout.engineDirs,
 		ProviderMetadata:        layout.metadataDirs,
 		Machine:                 host,
-		IDPrefix:                rebuildIDPrefix(host),
+		IDPrefix:                HostIDPrefix(host),
 		PathRewriter:            layout.paths.pathRewriter(),
 		StoredPathResolver:      layout.paths.storedPathResolver(),
 		Ephemeral:               true,
@@ -230,10 +248,12 @@ func importEngineConfig(
 	}
 }
 
-func rebuildIDPrefix(host string) string { return host + "~" }
+// HostIDPrefix returns the session ID prefix used to namespace sessions
+// imported from host.
+func HostIDPrefix(host string) string { return host + "~" }
 
 func loadImportSkipCache(ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	host string,
 	engine *syncpkg.Engine,
 	layout importLayout,
@@ -247,7 +267,7 @@ func loadImportSkipCache(ctx context.Context,
 }
 
 func translatedImportSkipCache(ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	host string,
 	layout importLayout,
 ) (map[string]int64, error) {
@@ -289,7 +309,7 @@ func translateRemoteCacheToTemp(
 ) map[string]int64 {
 	translated := make(map[string]int64, len(remoteCache))
 	for remoteKey, mtime := range remoteCache {
-		remotePath, suffix := syncpkg.SplitProviderSkipCachePath(remoteKey)
+		remotePath, suffix := sourcefile.SplitProviderSkipCachePath(remoteKey)
 		remotePath, memberSuffix := splitHermesMemberPath(remotePath)
 		for i, rd := range remoteDirs {
 			if rel, ok := remoteArchiveRel(rd, remotePath); ok {
@@ -306,7 +326,7 @@ func translateRemoteCacheToTemp(
 }
 
 func saveEngineSkipCache(ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *syncpkg.Engine,
 	paths remotePathMap,
 ) error {
@@ -337,7 +357,7 @@ func remoteTempSkipCache(
 ) map[string]int64 {
 	remoteCache := make(map[string]int64, len(snapshot))
 	for localKey, mtime := range snapshot {
-		localPath, suffix := syncpkg.SplitProviderSkipCachePath(localKey)
+		localPath, suffix := sourcefile.SplitProviderSkipCachePath(localKey)
 		remotePath, ok := tempPathToRemotePath(
 			localPath, paths.remoteDirs, paths.localDirs,
 		)
@@ -348,7 +368,7 @@ func remoteTempSkipCache(
 	return remoteCache
 }
 
-func ensureVisualStudioCopilotRemoteSkipMigration(ctx context.Context, database *db.DB, host string) {
+func ensureVisualStudioCopilotRemoteSkipMigration(ctx context.Context, database *archivedb.DB, host string) {
 	done, err := database.GetSyncState(ctx, visualStudioCopilotRemoteSkipMigrationKey(host))
 	if err != nil || done != "" {
 		return
@@ -387,7 +407,7 @@ func visualStudioCopilotRemoteSkipMigrationKey(host string) string {
 // sync rather than being falsely marked complete. On any error
 // it logs and returns the input unchanged so the sync proceeds.
 func migrateVisualStudioCopilotRemoteSkips(ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	host string,
 	remoteCache map[string]int64,
 ) map[string]int64 {

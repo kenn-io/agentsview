@@ -7,11 +7,13 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -19,9 +21,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/chromehost"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/kit/stacktest"
 )
@@ -58,24 +60,27 @@ func readChromeRequest(t *testing.T, conn net.Conn) (string, string) {
 	}
 	require.NoError(t, err)
 	var request struct {
-		Version int    `json:"version"`
-		ID      string `json:"id"`
-		Path    string `json:"path"`
+		Version  int    `json:"version"`
+		ID       string `json:"id"`
+		Platform string `json:"platform"`
+		Path     string `json:"path"`
 	}
 	require.NoError(t, json.Unmarshal(body, &request))
 	require.NotEmpty(t, request.ID)
-	require.Equal(t, 1, request.Version)
+	require.Equal(t, chromehost.Version, request.Version)
+	require.Equal(t, "claude-ai", request.Platform)
 	return request.ID, request.Path
 }
 
 func writeChromeReply(t *testing.T, conn net.Conn, id string, status int, body string) {
 	t.Helper()
-	payload, err := json.Marshal(map[string]any{"version": 1, "id": id, "status": status, "body": body})
+	payload, err := json.Marshal(map[string]any{"version": chromehost.Version, "id": id, "status": status, "body": body})
 	require.NoError(t, err)
 	require.NoError(t, chromehost.WriteFrame(conn, payload))
 }
 
 func TestChromeHostSyncPrivateReplies(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	_, conn := testChromeConnection(t, srv)
 	response := httptest.NewRecorder()
@@ -100,7 +105,7 @@ func TestChromeHostSyncPrivateReplies(t *testing.T) {
 			req.RemoteAddr = "127.0.0.1:1234"
 			srv.mux.ServeHTTP(second, req)
 			assert.Equal(t, http.StatusConflict, second.Code)
-			assert.JSONEq(t, `{"code":"claude_ai_sync_running","error":"Chrome Sync is already running"}`, second.Body.String())
+			assert.JSONEq(t, `{"code":"chrome_sync_running","error":"Chrome Sync is already running"}`, second.Body.String())
 		}
 		body, err := os.ReadFile(filepath.Join("../importer/testdata/claude_ai_sync", fixture.file))
 		require.NoError(t, err)
@@ -129,16 +134,44 @@ func TestChromeHostSyncPrivateReplies(t *testing.T) {
 }
 
 func TestChromeHostAbsent(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	response := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/import/claude-ai/sync?browser=chrome", nil)
 	req.RemoteAddr = "127.0.0.1:1234"
 	srv.mux.ServeHTTP(response, req)
 	assert.Equal(t, http.StatusConflict, response.Code)
-	assert.JSONEq(t, `{"code":"claude_ai_chrome_host_required","error":"Run agentsview source chrome setup, restart AgentsView, and keep Chrome open, then Sync again"}`, response.Body.String())
+	assert.JSONEq(t, `{"code":"chrome_host_required","error":"Run agentsview source chrome setup, restart AgentsView, and keep Chrome open, then Sync again"}`, response.Body.String())
+}
+
+func TestBrowserSyncRejectsUnknownPlatform(t *testing.T) {
+	for _, platform := range []string{"claude", "codex", "unknown"} {
+		t.Run(platform, func(t *testing.T) {
+			srv := testServer(t, 5*time.Second)
+			response := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/import/"+platform+"/sync?browser=chrome", nil)
+			req.RemoteAddr = "127.0.0.1:1234"
+			srv.mux.ServeHTTP(response, req)
+			assert.Equal(t, http.StatusUnprocessableEntity, response.Code)
+			assert.Contains(t, response.Body.String(), "unsupported sync platform: "+platform)
+		})
+	}
+}
+
+// Only Claude.ai has a client relay; other platforms sync through Chrome.
+func TestBrowserSyncRequiresChromeWithoutRelay(t *testing.T) {
+	t.Parallel()
+	srv := testServer(t, 5*time.Second)
+	response := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/import/chatgpt/sync", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	srv.mux.ServeHTTP(response, req)
+	assert.Equal(t, http.StatusBadRequest, response.Code)
+	assert.Contains(t, response.Body.String(), "ChatGPT Sync requires browser=chrome")
 }
 
 func TestClaudeAISyncRefusesInvalidOrganizations(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	srv.cfg.ClaudeAI = config.ClaudeAIConfig{Err: &config.ClaudeAIConfigError{Path: "config.toml", Key: "organizations", Reason: "expected an array of organization UUIDs"}}
 	response := httptest.NewRecorder()
@@ -153,13 +186,26 @@ func TestClaudeAIChromeStatus(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
 		connected bool
+		launcher  string
 		want      string
 	}{
-		{"disconnected", false, `{"connected":false}`},
-		{"connected", true, `{"connected":true}`},
+		{"disconnected", false, "", `{"connected":false}`},
+		{"missing program", false, "missing", `{"connected":false,"launcher_program_missing":true}`},
+		{"present program", false, "present", `{"connected":false}`},
+		{"connected", true, "missing", `{"connected":true}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := testServer(t, 5*time.Second)
+			if tt.launcher != "" {
+				srv.cfg.DataDir = t.TempDir()
+				program := filepath.Join(srv.cfg.DataDir, "agentsview")
+				launcher := chromehost.LauncherPath(srv.cfg.DataDir)
+				require.NoError(t, os.MkdirAll(filepath.Dir(launcher), 0o700))
+				require.NoError(t, os.WriteFile(launcher, []byte(chromehost.BuildLauncher(program, "host.sock", runtime.GOOS)), 0o600))
+				if tt.launcher == "present" {
+					require.NoError(t, os.WriteFile(program, nil, 0o600))
+				}
+			}
 			if tt.connected {
 				testChromeConnection(t, srv)
 			}
@@ -174,7 +220,7 @@ func TestClaudeAIChromeStatus(t *testing.T) {
 }
 
 type chromeStatusStore struct {
-	db.Store
+	archivedb.Store
 	readOnly bool
 }
 
@@ -202,6 +248,34 @@ func TestClaudeAIChromeStatusArchiveChecks(t *testing.T) {
 	}
 }
 
+func TestClaudeAIChromeSetup(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		opts     []Option
+		readOnly bool
+		status   int
+		want     string
+	}{
+		{"folder", []Option{WithChromeSetup(func() (string, error) { return "/data/chrome/extension", nil })}, false, http.StatusOK, `"folder":"/data/chrome/extension"`},
+		{"failed", []Option{WithChromeSetup(func() (string, error) { return "", errors.New("extension assets missing") })}, false, http.StatusInternalServerError, "extension assets missing"},
+		{"unavailable", nil, false, http.StatusNotImplemented, "Chrome setup is not available from this server"},
+		{"read only", []Option{WithChromeSetup(func() (string, error) { return "/data/chrome/extension", nil })}, true, http.StatusNotImplemented, "Chrome setup is not available from this server"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := testServer(t, 5*time.Second, tt.opts...)
+			if tt.readOnly {
+				srv.db = chromeStatusStore{Store: srv.db, readOnly: true}
+			}
+			response := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/import/claude-ai/chrome", nil)
+			req.RemoteAddr = "127.0.0.1:1234"
+			srv.mux.ServeHTTP(response, req)
+			assert.Equal(t, tt.status, response.Code)
+			assert.Contains(t, response.Body.String(), tt.want)
+		})
+	}
+}
+
 func TestChromeHostLocalOnly(t *testing.T) {
 	for _, tt := range []struct {
 		name, method, route, remote, forwarded, body string
@@ -213,6 +287,7 @@ func TestChromeHostLocalOnly(t *testing.T) {
 		{"forwarded", http.MethodPost, "/api/v1/import/claude-ai/sync?browser=chrome", "127.0.0.1:1234", "for=192.0.2.10", "Chrome Sync requires a local connection", true, http.StatusForbidden},
 		{"repeated browser", http.MethodPost, "/api/v1/import/claude-ai/sync?browser&browser=chrome", "192.0.2.10:1234", "", `expected value to be one of \"chrome\" (query.browser: true)`, true, http.StatusBadRequest},
 		{"status", http.MethodGet, "/api/v1/import/claude-ai/chrome", "192.0.2.10:1234", "", "Chrome Sync requires a local connection", true, http.StatusForbidden},
+		{"setup", http.MethodPost, "/api/v1/import/claude-ai/chrome", "192.0.2.10:1234", "", "Chrome Sync requires a local connection", true, http.StatusForbidden},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := testServer(t, 5*time.Second)
@@ -244,7 +319,7 @@ func TestChromeHostLocalOnly(t *testing.T) {
 func TestChromeHostIncompatibleReply(t *testing.T) {
 	for _, reply := range []struct{ name, body string }{
 		{"missing revision", `{"status":0,"error":"Unsupported Claude fetch path"}`},
-		{"wrong revision", `{"version":2,"status":600,"body":"private"}`},
+		{"wrong revision", `{"version":3,"status":600,"body":"private"}`},
 	} {
 		t.Run(reply.name, func(t *testing.T) {
 			srv := testServer(t, 5*time.Second)
@@ -277,7 +352,7 @@ func TestChromeHostIncompatibleReply(t *testing.T) {
 				require.FailNow(t, "incompatible host did not stop Sync")
 			}
 			assert.Contains(t, response.Body.String(), "Restart AgentsView if you upgraded it, run agentsview source chrome setup, reload the extension at chrome://extensions, then Sync again.")
-			assert.Contains(t, response.Body.String(), `"code":"claude_ai_chrome_host_update_required"`)
+			assert.Contains(t, response.Body.String(), `"code":"chrome_host_update_required"`)
 			assert.NotContains(t, response.Body.String(), "event: done")
 			assert.NotContains(t, response.Body.String(), "private")
 			stats, err := srv.db.GetStats(t.Context(), false, false)
@@ -290,40 +365,52 @@ func TestChromeHostIncompatibleReply(t *testing.T) {
 func TestChromeHostDisconnect(t *testing.T) {
 	for _, mode := range []string{"negative status", "status above 599", "EOF"} {
 		t.Run(mode, func(t *testing.T) {
-			srv := testServer(t, 5*time.Second)
-			_, conn := testChromeConnection(t, srv)
-			finished := make(chan error, 1)
-			go func() { _, err := srv.chrome.fetch(t.Context(), "/api/organizations"); finished <- err }()
-			_, path := readChromeRequest(t, conn)
-			require.Equal(t, "/api/organizations", path)
-			switch mode {
-			case "negative status":
-				writeChromeReply(t, conn, "ignored", -1, "[]")
-			case "status above 599":
-				writeChromeReply(t, conn, "ignored", 600, "[]")
-			case "EOF":
-				require.NoError(t, conn.Close())
-			}
-			select {
-			case err := <-finished:
-				if mode == "negative status" || mode == "status above 599" {
-					require.EqualError(t, err, "invalid Chrome reply status")
-				} else {
-					require.ErrorContains(t, err, "disconnected")
+			synctest.Test(t, func(t *testing.T) {
+				// Exercise reply handling without the Windows socket read/close race
+				// documented in Go's net.TestCloseWrite (go.dev/issue/49352).
+				serverConn, conn := net.Pipe()
+				defer serverConn.Close()
+				defer conn.Close()
+				current := &chromeConnection{Conn: serverConn, pending: make(map[string]chan browserSyncResult)}
+				host := &chromeHost{connection: current}
+				go host.read(current)
+				finished := make(chan error, 1)
+				go func() { _, err := host.fetch(t.Context(), "claude-ai", "/api/organizations"); finished <- err }()
+				_, path := readChromeRequest(t, conn)
+				require.Equal(t, "/api/organizations", path)
+				switch mode {
+				case "negative status":
+					writeChromeReply(t, conn, "ignored", -1, "[]")
+				case "status above 599":
+					writeChromeReply(t, conn, "ignored", 600, "[]")
+				case "EOF":
+					require.NoError(t, conn.Close())
 				}
-			case <-time.After(5 * time.Second):
-				require.FailNow(t, "pending fetch did not fail")
-			}
-			require.Eventually(t, func() bool { return !srv.chrome.Connected() }, 5*time.Second, 10*time.Millisecond)
+				select {
+				case err := <-finished:
+					if mode == "negative status" || mode == "status above 599" {
+						require.EqualError(t, err, "invalid Chrome reply status")
+					} else {
+						require.ErrorContains(t, err, "disconnected")
+					}
+				case <-time.After(5 * time.Second):
+					require.FailNow(t, "pending fetch did not fail")
+				}
+				assert.False(t, host.Connected())
+			})
 		})
 	}
 }
 
 func TestChromeHostFrameReply(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	_, conn := testChromeConnection(t, srv)
-	finished := make(chan importer.ClaudeAIResponse, 1)
-	go func() { response, _ := srv.chrome.fetch(t.Context(), "/api/organizations"); finished <- response }()
+	finished := make(chan importer.BrowserResponse, 1)
+	go func() {
+		response, _ := srv.chrome.fetch(t.Context(), "claude-ai", "/api/organizations")
+		finished <- response
+	}()
 	id, _ := readChromeRequest(t, conn)
 	writeChromeReply(t, conn, "foreign-id", 200, "private")
 	writeChromeReply(t, conn, id, 413, "")
@@ -337,12 +424,13 @@ func TestChromeHostFrameReply(t *testing.T) {
 }
 
 func TestChromeHostKeepsLiveConnection(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 5*time.Second)
 	socket, conn := testChromeConnection(t, srv)
 	for attempt := range 2 {
 		finished := make(chan error, 1)
 		go func() {
-			response, err := srv.chrome.fetch(t.Context(), "/api/organizations")
+			response, err := srv.chrome.fetch(t.Context(), "claude-ai", "/api/organizations")
 			if err == nil {
 				assert.Equal(t, "[]", string(response.Body))
 			}
@@ -416,6 +504,60 @@ func TestChromeHostAcceptRetries(t *testing.T) {
 	})
 }
 
+// Concurrent calls to ServeChromeHost all return nil, and the endpoint keeps
+// accepting connections afterward.
+func TestChromeHostServeConcurrent(t *testing.T) {
+	t.Parallel()
+	srv := testServer(t, 5*time.Second)
+	dir, err := os.MkdirTemp("", "av") //nolint:usetesting // Keep the socket path below macOS's limit.
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		srv.chrome.shutdown()
+		require.NoError(t, os.RemoveAll(dir))
+	})
+	socket := filepath.Join(dir, "chrome", "host.sock")
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	const n = 5
+	errs := make(chan error, n)
+	for range n {
+		go func() { errs <- srv.ServeChromeHost(ctx, socket) }()
+	}
+	for range n {
+		require.NoError(t, <-errs)
+	}
+	again, err := (&net.Dialer{}).DialContext(t.Context(), "unix", socket)
+	require.NoError(t, err)
+	require.NoError(t, again.Close())
+}
+
+// A second Set up Chrome click returns nil and leaves the connected extension
+// alone: the first endpoint keeps its socket and connection.
+func TestChromeHostServeTwice(t *testing.T) {
+	t.Parallel()
+	srv := testServer(t, 5*time.Second)
+	socket, conn := testChromeConnection(t, srv)
+	require.NoError(t, srv.ServeChromeHost(t.Context(), socket))
+	// The extension still answers requests over its original connection.
+	finished := make(chan error, 1)
+	go func() {
+		response, err := srv.chrome.fetch(t.Context(), "claude-ai", "/api/organizations")
+		if err == nil {
+			assert.Equal(t, "[]", string(response.Body))
+		}
+		finished <- err
+	}()
+	id, path := readChromeRequest(t, conn)
+	require.Equal(t, "/api/organizations", path)
+	writeChromeReply(t, conn, id, 200, "[]")
+	select {
+	case err := <-finished:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "fetch did not finish over the existing connection")
+	}
+}
+
 func TestChromeHostCloseRemovesEndpointFiles(t *testing.T) {
 	for _, tt := range []struct {
 		name                   string
@@ -466,6 +608,60 @@ func TestChromeHostCloseRemovesEndpointFiles(t *testing.T) {
 			}
 			_, err = (&net.Dialer{}).DialContext(t.Context(), "unix", socket)
 			assert.Error(t, err)
+		})
+	}
+}
+
+// An extension older than the server replies unsupported for a platform it
+// does not know, or "Unsupported browser fetch path" for a newer request shape
+// on a known platform. Only that request fails; the connection stays for what
+// the extension serves.
+func TestChromeHostUnsupportedPlatformReply(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reply map[string]any
+	}{
+		{
+			name:  "unsupported platform",
+			reply: map[string]any{"status": 0, "unsupported": true},
+		},
+		{
+			name:  "unsupported path shape",
+			reply: map[string]any{"status": 0, "error": "Unsupported browser fetch path"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := testServer(t, 5*time.Second)
+			_, conn := testChromeConnection(t, srv)
+			finished := make(chan error, 1)
+			go func() { _, err := srv.chrome.fetch(t.Context(), "claude-ai", "/api/organizations"); finished <- err }()
+			id, _ := readChromeRequest(t, conn)
+			frame := map[string]any{"version": chromehost.Version, "id": id}
+			maps.Copy(frame, tc.reply)
+			payload, err := json.Marshal(frame)
+			require.NoError(t, err)
+			require.NoError(t, chromehost.WriteFrame(conn, payload))
+			select {
+			case err := <-finished:
+				require.ErrorIs(t, err, chromehost.ErrCompatibility)
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "fetch did not finish")
+			}
+			assert.True(t, srv.chrome.Connected())
+
+			next := make(chan importer.BrowserResponse, 1)
+			go func() {
+				response, _ := srv.chrome.fetch(t.Context(), "claude-ai", "/api/organizations")
+				next <- response
+			}()
+			id, _ = readChromeRequest(t, conn)
+			writeChromeReply(t, conn, id, 200, "[]")
+			select {
+			case reply := <-next:
+				assert.Equal(t, 200, reply.Status)
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "connection stopped serving after an unsupported reply")
+			}
 		})
 	}
 }

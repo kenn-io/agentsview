@@ -118,3 +118,13 @@ func sqliteSnapshotDSN(path string, readOnly bool) string {
 	}
 	return "file:" + (&url.URL{Path: path}).EscapedPath() + "?" + values.Encode()
 }
+
+func sqliteSourceDamaged(err error) bool {
+	e, ok := errors.AsType[*sqlite.Error](err)
+	if !ok {
+		return false
+	}
+	code := e.Code() & 0xff
+	return code == sqlite3.SQLITE_CORRUPT || code == sqlite3.SQLITE_NOTADB ||
+		(code == sqlite3.SQLITE_ERROR && errors.Is(err, errUnsupportedSQLiteSchema))
+}

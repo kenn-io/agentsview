@@ -14,7 +14,8 @@ import (
 )
 
 func TestGetActiveProjectLabelsIncludesRelationshipSessions(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -42,7 +43,8 @@ func TestGetActiveProjectLabelsIncludesRelationshipSessions(t *testing.T) {
 }
 
 func TestSessionFilterIncludesEmptyForProjectMapping(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
 	require.NoError(t, err)
@@ -68,8 +70,44 @@ func TestSessionFilterIncludesEmptyForProjectMapping(t *testing.T) {
 	}
 }
 
+func TestSidebarIncludesAutomatedLaunchChild(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
+	ensureStoreSchema(t, pgURL)
+	store, err := NewStore(t.Context(), pgURL, testSchema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { store.Close() })
+	_, err = store.DB().ExecContext(t.Context(), `
+		INSERT INTO sessions
+			(id, machine, project, agent, relationship_type, parent_session_id,
+			 message_count, user_message_count, is_automated, labels, created_at, session_kind)
+		VALUES
+			('launcher', 'm', 'launch-project', 'claude', 'root', NULL, 3, 3, false, '{}', NOW(), ''),
+			('worker', 'm', 'launch-project', 'codex', 'subagent', 'launcher', 1, 1, true, '{}', NOW(), 'non-interactive'),
+			('native', 'm', 'launch-project', 'codex', 'subagent', 'launcher', 1, 1, true, '{}', NOW(), 'non-interactive'),
+			('spawned', 'm', 'launch-project', 'codex', 'subagent', 'launcher', 1, 1, true, '{}', NOW(), 'non-interactive')`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(t.Context(), `UPDATE sessions SET parser_parent_session_id = 'launcher' WHERE id = 'native'`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(t.Context(), `INSERT INTO tool_calls (session_id, tool_name, category, message_ordinal, subagent_session_id) VALUES ('launcher', 'Task', 'Task', 0, 'spawned')`)
+	require.NoError(t, err)
+	for _, limit := range []int{0, 10} {
+		index, err := store.GetSidebarSessionIndex(t.Context(), db.SessionFilter{
+			Project: "launch-project", ExcludeOneShot: true, ExcludeAutomated: true, Limit: limit,
+		})
+		require.NoError(t, err)
+		ids := make([]string, 0, len(index.Sessions))
+		for _, row := range index.Sessions {
+			ids = append(ids, row.ID)
+		}
+		assert.ElementsMatch(t, []string{"launcher", "worker"}, ids, "limit %d", limit)
+		assert.Equal(t, 1, index.Total, "limit %d", limit)
+	}
+}
+
 func TestListSessionsDateFilterIncludesOverlappingSessions(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -146,7 +184,8 @@ func TestListSessionsDateFilterIncludesOverlappingSessions(t *testing.T) {
 // TestListSessions_HasSecret verifies that the HasSecret filter
 // returns only sessions where secret_leak_count > 0.
 func TestListSessions_HasSecret(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -230,7 +269,8 @@ func TestListSessions_HasSecret(t *testing.T) {
 // correctly on PostgreSQL (numbered placeholders, ::bigint cast). Scoped to a
 // unique project so the schema's seed session does not interfere.
 func TestListSessions_Sort(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -289,7 +329,8 @@ func TestListSessions_Sort(t *testing.T) {
 // ::timestamptz casts on the equality and comparison clauses. The paginated walk
 // must match the full listing.
 func TestListSessions_SortMultiKey(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -355,7 +396,8 @@ func TestListSessions_SortMultiKey(t *testing.T) {
 // renders on PostgreSQL, where the gating CASE places numbered placeholders
 // inside both ORDER BY and the keyset cursor predicate.
 func TestListSessions_SortSecretsVersioned(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -429,7 +471,8 @@ func TestListSessions_SortSecretsVersioned(t *testing.T) {
 // TestListSessions_SortNullsLast verifies a nullable sort (health) places NULL
 // rows last on PostgreSQL and paginates across the sentinel boundary.
 func TestListSessions_SortNullsLast(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -471,16 +514,15 @@ func TestListSessions_SortNullsLast(t *testing.T) {
 }
 
 func TestFindSessionIDsByPartialLiteralCaseSensitivePG(t *testing.T) {
-	pgURL := testPGURL(t)
-	const schema = "agentsview_partial_lookup_test"
+	t.Parallel()
+	const schema = pgPushTestSchema
+	pgURL := testPGSchemaURL(t, schema)
 
 	pg, err := Open(t.Context(), pgURL, schema, true)
 	require.NoError(t, err, "Open")
 	defer pg.Close()
 
 	ctx := t.Context()
-	_, err = pg.ExecContext(t.Context(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
-	require.NoError(t, err, "drop schema")
 	require.NoError(t, EnsureSchema(ctx, pg, schema), "EnsureSchema")
 
 	local := testDB(t)
@@ -517,16 +559,15 @@ func TestFindSessionIDsByPartialLiteralCaseSensitivePG(t *testing.T) {
 }
 
 func TestFindSessionIDsByRawSuffixPG(t *testing.T) {
-	pgURL := testPGURL(t)
-	const schema = "agentsview_raw_suffix_test"
+	t.Parallel()
+	const schema = pgPushTestSchema
+	pgURL := testPGSchemaURL(t, schema)
 
 	pg, err := Open(t.Context(), pgURL, schema, true)
 	require.NoError(t, err, "Open")
 	defer pg.Close()
 
 	ctx := t.Context()
-	_, err = pg.ExecContext(t.Context(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
-	require.NoError(t, err, "drop schema")
 	require.NoError(t, EnsureSchema(ctx, pg, schema), "EnsureSchema")
 
 	insert := func(id, ended string, deleted bool) {
@@ -585,7 +626,8 @@ func TestFindSessionIDsByRawSuffixPG(t *testing.T) {
 }
 
 func TestGetMatchingMachineIDs(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
 	require.NoError(t, err)
@@ -596,4 +638,89 @@ func TestGetMatchingMachineIDs(t *testing.T) {
 	ids, err := store.GetMatchingMachineIDs(t.Context(), []string{"machine-a", "missing"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"machine-a"}, ids)
+}
+
+func TestListSessionsModelFilterAndModels(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
+	ensureStoreSchema(t, pgURL)
+	store, err := NewStore(t.Context(), pgURL, testSchema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { store.Close() })
+	ctx := t.Context()
+	_, err = store.DB().ExecContext(ctx, `
+		INSERT INTO sessions (id, machine, project, agent, message_count, user_message_count)
+		VALUES
+			('mixed', 'm', 'model-project', 'claude', 3, 1),
+			('usage-only', 'm', 'model-project', 'claude', 1, 1),
+			('other', 'm', 'model-project', 'claude', 1, 1)`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `
+		INSERT INTO messages (session_id, ordinal, role, content, content_length, model, token_usage)
+		VALUES
+			('mixed', 0, 'user', 'hi', 2, 'user-selected', ''),
+			('mixed', 1, 'assistant', 'a', 1, 'model-a', ''),
+			('mixed', 2, 'assistant', 'b', 1, 'model-b', ''),
+			('usage-only', 0, 'user', 'hi', 2, '', ''),
+			('other', 0, 'assistant', 'c', 1, 'model-c', '')`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `
+		INSERT INTO usage_events (session_id, source, model, input_tokens)
+		VALUES
+			('mixed', 'session', 'model-usage', 1),
+			('usage-only', 'session', 'model-usage', 1),
+			('usage-only', 'session', '<synthetic>', 1)`)
+	require.NoError(t, err)
+
+	list := func(f db.SessionFilter) map[string][]string {
+		t.Helper()
+		f.Project = "model-project"
+		page, err := store.ListSessions(ctx, f)
+		require.NoError(t, err)
+		got := map[string][]string{}
+		for _, s := range page.Sessions {
+			got[s.ID] = s.Models
+		}
+		return got
+	}
+
+	assert.Equal(t, map[string][]string{
+		"mixed":      {"model-a", "model-b", "model-usage"},
+		"usage-only": {"model-usage"},
+		"other":      {"model-c"},
+	}, list(db.SessionFilter{}))
+	assert.Equal(t, map[string][]string{
+		"mixed":      {"model-a", "model-b", "model-usage"},
+		"usage-only": {"model-usage"},
+	}, list(db.SessionFilter{Model: "model-usage"}))
+	assert.Equal(t, map[string][]string{
+		"mixed": {"model-a", "model-b", "model-usage"},
+	}, list(db.SessionFilter{Model: "model-b"}))
+	assert.Empty(t, list(db.SessionFilter{Model: "user-selected"}), "a user message's selected model is not use")
+	assert.Empty(t, list(db.SessionFilter{Model: "<synthetic>"}))
+}
+
+func TestListSessions_RecentMessageCursor(t *testing.T) {
+	t.Parallel()
+	url := testPGStoreURL(t)
+	ensureStoreSchema(t, url)
+	store, err := NewStore(t.Context(), url, testSchema, true)
+	require.NoError(t, err)
+	defer store.Close()
+	_, err = store.DB().ExecContext(t.Context(), `
+ INSERT INTO sessions (id,machine,project,agent,started_at,ended_at,message_count,user_message_count)
+ VALUES ('ongoing','m','p','claude','2026-01-01T11:00:00Z',NULL,1,1),
+ ('ended','m','p','claude','2026-01-01T11:00:00Z','2026-01-01T12:15:00Z',1,1);
+ INSERT INTO messages (session_id,ordinal,role,content,timestamp,content_length)
+ VALUES ('ongoing',0,'user','x','2026-01-01T12:30:00Z',1)`)
+	require.NoError(t, err)
+	f := db.SessionFilter{Limit: 1, Project: "p"}
+	for _, id := range []string{"ongoing", "ended"} {
+		page, err := store.ListSessions(t.Context(), f)
+		require.NoError(t, err)
+		require.Len(t, page.Sessions, 1)
+		require.Equal(t, id, page.Sessions[0].ID)
+		f.Cursor = page.NextCursor
+	}
+	require.Empty(t, f.Cursor)
 }

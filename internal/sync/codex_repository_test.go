@@ -5,10 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
@@ -16,141 +16,55 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func TestCodexRecordedRepositorySurvivesMissingCheckout(t *testing.T) {
-	database := openTestDB(t)
-	root := t.TempDir()
-	id := "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-	source := filepath.Join(root, "rollout-"+id+".jsonl")
-	meta := testjsonl.CodexSessionMetaWithFieldsJSON(
-		id, filepath.Join(root, "removed-checkout"), "codex_cli_rs", "2026-10-08T12:00:00Z",
-		map[string]any{"git": map[string]any{"repository_url": "https://example.com/team/api.git", "branch": "feature"}},
-	)
-	dbtest.WriteTestFile(t, source, []byte(meta+"\n"+
-		testjsonl.CodexMsgJSON("user", "add rate limiting", "2026-10-08T12:00:01Z")+"\n"))
-	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}})
-	t.Cleanup(engine.Close)
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	snapshots, err := database.ListSessionProjectIdentitySnapshots(t.Context())
-	require.NoError(t, err)
-	require.Len(t, snapshots, 1)
-	assert.Equal(t, "codex:"+id, snapshots[0].SessionID)
-	assert.Equal(t, "example.com/team/api", snapshots[0].NormalizedRemote)
-	assert.Equal(t, "git_remote", snapshots[0].KeySource)
-}
-
-func TestCodexRemoteWorktreeProjectSurvivesAppendAndRebuild(t *testing.T) {
-	for _, cwd := range []string{
-		"/remote/code/sample-root-package",
-		"/remote/code/sample/.worktrees/feature",
-		"/remote/.config/superpowers/worktrees/sample/feature",
-		"/remote/scratchpad/pr123",
-	} {
-		t.Run(cwd, func(t *testing.T) {
-			database := openTestDB(t)
-			root := t.TempDir()
-			id := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-			source := filepath.Join(root, "rollout-"+id+".jsonl")
-			meta := testjsonl.CodexSessionMetaWithFieldsJSON(id, cwd, "codex_cli_rs", "2026-10-08T12:00:00Z",
-				map[string]any{"git": map[string]any{"repository_url": "https://example.com/team/sample.git", "branch": "embedding/root-package"}})
-			dbtest.WriteTestFile(t, source, []byte(meta+"\n"+
-				testjsonl.CodexMsgJSON("user", "add rate limiting", "2026-10-08T12:00:01Z")+"\n"))
-			engine := NewEngine(t.Context(), database, EngineConfig{
-				Machine: "remote", DisableFilesystemProjectDiscovery: true,
-				AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
-			})
-			t.Cleanup(engine.Close)
-			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-			session, err := database.GetSessionFull(t.Context(), "codex:"+id)
-			require.NoError(t, err)
-			require.NotNil(t, session)
-			assert.Equal(t, "sample", session.Project)
-
-			f, err := os.OpenFile(source, os.O_APPEND|os.O_WRONLY, 0o600)
-			require.NoError(t, err)
-			_, err = f.WriteString(testjsonl.CodexMsgJSON("assistant", "added a limiter", "2026-10-08T12:00:02Z") + "\n")
-			require.NoError(t, err)
-			require.NoError(t, f.Close())
-			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-			session, err = database.GetSessionFull(t.Context(), "codex:"+id)
-			require.NoError(t, err)
-			assert.True(t, session.LastWriteIncremental)
-			assert.Equal(t, "sample", session.Project)
-
-			stats := engine.ResyncAll(t.Context(), nil)
-			require.Zero(t, stats.Failed)
-			session, err = database.GetSessionFull(t.Context(), "codex:"+id)
-			require.NoError(t, err)
-			require.NotNil(t, session)
-			assert.Equal(t, "sample", session.Project)
-			messages, err := database.GetAllMessages(t.Context(), session.ID)
-			require.NoError(t, err)
-			require.Len(t, messages, 2)
-			assert.Equal(t, "added a limiter", messages[1].Content)
-		})
-	}
-}
-
-func TestRecordedRepositoryIdentityWritePaths(t *testing.T) {
-	for _, mode := range []string{"ordinary", "bulk", "full"} {
-		t.Run(mode, func(t *testing.T) {
-			database := openTestDB(t)
-			root := t.TempDir()
-			require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
-			require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/team/replacement.git\n"), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/replacement\n"), 0o644))
-			engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
-			t.Cleanup(engine.Close)
-			pw := pendingWrite{sess: parser.ParsedSession{
-				ID: "recorded-repository", Project: "api", Machine: "local", Agent: parser.AgentCodex,
-				Cwd: root, GitRemote: "https://example.com/team/original.git", StartedAt: time.Now(),
-			}}
-			if mode == "full" {
-				require.NoError(t, engine.writeSessionFull(pw))
-			} else {
-				writeMode := syncWriteDefault
-				if mode == "bulk" {
-					writeMode = syncWriteBulk
-				}
-				written, _, failed, _ := engine.writeBatch([]pendingWrite{pw}, writeMode, true)
-				require.Equal(t, 1, written)
-				require.Zero(t, failed)
-			}
-			snapshots, err := database.ListSessionProjectIdentitySnapshots(t.Context())
-			require.NoError(t, err)
-			require.Len(t, snapshots, 1)
-			assert.Equal(t, "example.com/team/original", snapshots[0].NormalizedRemote)
-			assert.Equal(t, export.ProjectResolutionResolved, snapshots[0].RemoteResolution)
-			assert.Empty(t, snapshots[0].GitRemoteName, "the source does not name a git config remote")
-		})
-	}
-}
-
 func TestCodexIncrementalAppendKeepsRecordedRepository(t *testing.T) {
-	for _, oldRemote := range []string{"", "https://example.com/team/api.git", "https://example.com/team/previous.git"} {
-		t.Run(oldRemote, func(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, oldRemote    string
+		noRecorded, nested bool
+	}{
+		{name: "recorded"},
+		{name: "legacy same", oldRemote: "https://example.com/team/api.git"},
+		{name: "legacy different", oldRemote: "https://example.com/team/previous.git"},
+		{name: "legacy different nested", oldRemote: "https://example.com/team/previous.git", nested: true},
+		{name: "checkout root", noRecorded: true},
+		{name: "nested checkout", noRecorded: true, nested: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			sessionsDir := t.TempDir()
-			checkout := t.TempDir()
+			checkout, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
 			require.NoError(t, os.Mkdir(filepath.Join(checkout, ".git"), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/team/replacement.git\n"), 0o644))
 			require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
+			cwd := checkout
+			if tc.nested {
+				cwd = filepath.Join(checkout, "sub")
+				require.NoError(t, os.MkdirAll(cwd, 0o755))
+			}
 			id := "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 			source := filepath.Join(sessionsDir, "rollout-"+id+".jsonl")
-			meta := testjsonl.CodexSessionMetaWithFieldsJSON(
-				id, checkout, "codex_cli_rs", "2026-10-08T12:00:00Z",
-				map[string]any{"git": map[string]any{"repository_url": "https://example.com/team/api.git"}},
-			)
+			fields := map[string]any{}
+			if !tc.noRecorded {
+				fields["git"] = map[string]any{"repository_url": "https://example.com/team/api.git"}
+			}
+			meta := testjsonl.CodexSessionMetaWithFieldsJSON(id, cwd, "codex_cli_rs", "2026-10-08T12:00:00Z", fields)
 			dbtest.WriteTestFile(t, source, []byte(meta+"\n"+
 				testjsonl.CodexMsgJSON("user", "add rate limiting", "2026-10-08T12:00:01Z")+"\n"))
 			engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {sessionsDir}}})
 			t.Cleanup(engine.Close)
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-			if oldRemote != "" {
+			if tc.noRecorded {
+				require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/team/later.git\n"), 0o644))
+				engine.clearResyncDiscoveryCaches()
+			}
+			if tc.oldRemote != "" {
 				engine.Close()
-				identity := export.BuildStoredProjectIdentity(export.ProjectIdentityInput{RootPath: checkout, GitRemote: oldRemote, GitRemoteName: "origin"})
+				identity := export.BuildStoredProjectIdentity(export.ProjectIdentityInput{RootPath: checkout, GitRemote: tc.oldRemote, GitRemoteName: "origin"})
 				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 					for _, table := range []string{"session_project_identity_snapshots", "project_identity_observations"} {
-						_, err := tx.ExecContext(t.Context(), "UPDATE "+table+" SET git_remote=?, git_remote_name='origin', normalized_remote=?, key=?, key_source=?", oldRemote, identity.NormalizedRemote, identity.Key, identity.KeySource)
+						_, err := tx.ExecContext(t.Context(), "UPDATE "+table+" SET git_remote=?, git_remote_name='origin', normalized_remote=?, key=?, key_source=?", tc.oldRemote, identity.NormalizedRemote, identity.Key, identity.KeySource)
 						if err != nil {
 							return err
 						}
@@ -165,7 +79,7 @@ func TestCodexIncrementalAppendKeepsRecordedRepository(t *testing.T) {
 				path := database.Path()
 				require.NoError(t, database.Close())
 				var err error
-				database, err = db.OpenIsolated(t.Context(), path)
+				database, err = archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, database.Close()) })
 				cfg := EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {sessionsDir}}}
@@ -174,7 +88,7 @@ func TestCodexIncrementalAppendKeepsRecordedRepository(t *testing.T) {
 				engine.Close()
 				// Reopen so the append must use persisted source evidence.
 				require.NoError(t, database.Close())
-				database, err = db.OpenIsolated(t.Context(), path)
+				database, err = archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 				require.NoError(t, err)
 				engine = NewEngine(t.Context(), database, cfg)
 				t.Cleanup(engine.Close)
@@ -194,8 +108,8 @@ func TestCodexIncrementalAppendKeepsRecordedRepository(t *testing.T) {
 			observations, err := database.ListProjectIdentityObservations(t.Context(), nil)
 			require.NoError(t, err)
 			wantRemotes := []string{"example.com/team/api"}
-			if oldRemote == "https://example.com/team/previous.git" {
-				wantRemotes = append(wantRemotes, "example.com/team/previous")
+			if tc.noRecorded {
+				wantRemotes = []string{"example.com/team/replacement"}
 			}
 			var remotes []string
 			for _, obs := range observations {
@@ -206,10 +120,11 @@ func TestCodexIncrementalAppendKeepsRecordedRepository(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, snapshots, 1)
 			wantSnapshot := "example.com/team/api"
-			if oldRemote == "https://example.com/team/previous.git" {
-				wantSnapshot = "example.com/team/previous"
+			if tc.noRecorded {
+				wantSnapshot = "example.com/team/replacement"
 			}
 			assert.Equal(t, wantSnapshot, snapshots[0].NormalizedRemote)
+			assert.True(t, snapshots[0].PathExact, "a recorded subfolder verifies its repository")
 		})
 	}
 }

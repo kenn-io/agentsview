@@ -18,7 +18,7 @@ type SourceFailure struct {
 func (db *DB) LoadSourceFailures(
 	ctx context.Context,
 ) (map[string]SourceFailure, error) {
-	rows, err := db.getReader().Query(ctx,
+	rows, err := db.Reader().Query(ctx,
 		"SELECT cache_key, file_mtime, file_size, fingerprint, missing FROM source_failures",
 	)
 	if err != nil {
@@ -46,10 +46,10 @@ func (db *DB) ReplaceSourceFailures(
 	ctx context.Context,
 	entries map[string]SourceFailure,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}

@@ -3,7 +3,9 @@ package sync
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,8 +13,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 type reconciliationRetryRootError interface {
@@ -20,8 +27,85 @@ type reconciliationRetryRootError interface {
 	ReconciliationRetryRoots() []string
 }
 
+func newFilesystemDiscoveryEngine(t *testing.T, root string) (*Engine, *archivedb.DB) {
+	t.Helper()
+	const agent parser.AgentType = "filesystem-discovery"
+	factory := sourceset.NewSourceSetFactory(
+		parser.AgentDef{Type: agent, FileBased: true},
+		parser.Capabilities{Source: parser.SourceCapabilities{
+			DiscoverSources: parser.CapabilitySupported,
+			WatchSources:    parser.CapabilitySupported,
+			FindSource:      parser.CapabilitySupported,
+		}},
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
+			return sourceset.NewJSONLSourceSet(agent, cfg.Roots,
+				sourceset.WithRecursive(), sourceset.WithSymlinkFollowing(), sourceset.WithContentHashing(),
+				sourceset.WithForceReplace(),
+				sourceset.WithParseFile(func(ctx context.Context, path string, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
+					if err := ctx.Err(); err != nil {
+						return nil, nil, err
+					}
+					data, err := os.ReadFile(path)
+					if err != nil {
+						return nil, nil, err
+					}
+					var fixture struct {
+						ID   string `json:"id"`
+						Text string `json:"text"`
+					}
+					if err := json.Unmarshal(data, &fixture); err != nil {
+						return nil, nil, err
+					}
+					started := time.Unix(1704067200, 0)
+					return []parser.ParseResult{{
+						Session: parser.ParsedSession{
+							ID: fixture.ID, Agent: agent, Project: "fixture", Machine: req.Machine,
+							StartedAt: started, EndedAt: started, FirstMessage: fixture.Text,
+							MessageCount: 1, UserMessageCount: 1,
+							File: parser.FileInfo{
+								Path: path, Size: req.Fingerprint.Size,
+								Mtime: req.Fingerprint.MTimeNS, Hash: req.Fingerprint.Hash,
+							},
+						},
+						Messages: []parser.ParsedMessage{{Role: "user", Content: fixture.Text, Timestamp: started}},
+					}}, nil, nil
+				}),
+			)
+		},
+	)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local",
+		ProviderFactories: []parser.ProviderFactory{factory},
+		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
+			agent: parser.ProviderMigrationProviderAuthoritative,
+		},
+	})
+	t.Cleanup(engine.Close)
+	return engine, database
+}
+
+func partialDiscoveryRetry(t *testing.T, err error) filewatch.WatchBatch {
+	t.Helper()
+	require.ErrorIs(t, err, os.ErrNotExist)
+	retry, ok := filewatch.RetryBatch(err)
+	require.True(t, ok, "inaccessible discovery must retain retry coverage")
+	return retry
+}
+
+func partialDiscoverySessionContents(t *testing.T, database *archivedb.DB, id string) []string {
+	t.Helper()
+	messages, err := database.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	var contents []string
+	for _, message := range messages {
+		contents = append(contents, message.Content)
+	}
+	return contents
+}
+
 type partialFailureStreamingProvider struct {
-	*directStreamingProvider
+	*syncfixture.StreamingProvider
 	discoveryErr error
 }
 
@@ -31,8 +115,8 @@ func (provider *partialFailureStreamingProvider) DiscoverEach(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if provider.source != nil {
-		if err := yield(*provider.source); err != nil {
+	if provider.Source != nil {
+		if err := yield(*provider.Source); err != nil {
 			return err
 		}
 	}
@@ -67,12 +151,12 @@ func (factory partialFailureStreamingFactory) NewProvider(
 ) parser.Provider {
 	return partialFailureStreamingScopedProvider{
 		partialFailureStreamingProvider: factory.provider,
-		scopes:                          perCallScopeProviderBase(factory.provider.ProviderBase, cfg),
+		scopes:                          syncfixture.PerCallScopeProviderBase(factory.provider.ProviderBase, cfg),
 	}
 }
 
 type fingerprintCountingProvider struct {
-	*directStreamingProvider
+	*syncfixture.StreamingProvider
 	fingerprintCalls int
 }
 
@@ -146,7 +230,7 @@ func (f changedPathFailureFactory) NewProvider(
 ) parser.Provider {
 	return changedPathFailureScopedProvider{
 		changedPathFailureProvider: f.provider,
-		scopes:                     perCallScopeProviderBase(f.provider.ProviderBase, cfg),
+		scopes:                     syncfixture.PerCallScopeProviderBase(f.provider.ProviderBase, cfg),
 	}
 }
 
@@ -154,7 +238,7 @@ type changedPathContextKey struct{}
 
 func newChangedPathFailureEngine(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	root string,
 	provider *changedPathFailureProvider,
 ) *Engine {
@@ -184,6 +268,7 @@ func (p *fingerprintCountingProvider) Fingerprint(
 func TestSyncPathsContextPropagatesChangedPathClassificationFailure(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	changedPath := filepath.Join(root, "replacement.jsonl")
@@ -218,6 +303,7 @@ func TestSyncPathsContextPropagatesChangedPathClassificationFailure(
 }
 
 func TestSyncPathsContextPropagatesChangedPathWatchRootFailure(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	changedPath := filepath.Join(root, "session.jsonl")
@@ -237,6 +323,7 @@ func TestSyncPathsContextPropagatesChangedPathWatchRootFailure(t *testing.T) {
 }
 
 func TestSyncPathsContextPropagatesStoredHintCancellation(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	changedPath := filepath.Join(root, "container.db")
@@ -260,6 +347,7 @@ func TestSyncPathsContextPropagatesStoredHintCancellation(t *testing.T) {
 }
 
 func TestSyncPathsContextDoesNotTombstoneAfterIncompleteReplacement(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	changedPath := filepath.Join(root, "replacement.jsonl")
@@ -273,21 +361,21 @@ func TestSyncPathsContextDoesNotTombstoneAfterIncompleteReplacement(t *testing.T
 		Provider: "watch-failure", Key: changedPath,
 		DisplayPath: changedPath, FingerprintKey: changedPath,
 	}
-	provider := &directStreamingProvider{
+	provider := &syncfixture.StreamingProvider{
 		Def: parser.AgentDef{Type: "watch-failure", FileBased: true},
 		Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 			DiscoverSources: parser.CapabilitySupported,
 			WatchSources:    parser.CapabilitySupported,
 			FindSource:      parser.CapabilitySupported,
 		}},
-		source:   &source,
-		parseErr: errors.New("replacement parse failed"),
+		Source:   &source,
+		ParseErr: errors.New("replacement parse failed"),
 	}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{"watch-failure": {root}},
 		Machine:   "local",
 		ProviderFactories: []parser.ProviderFactory{
-			directStreamingFactory{provider: provider},
+			syncfixture.StreamingFactory{Provider: provider},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			"watch-failure": parser.ProviderMigrationProviderAuthoritative,
@@ -306,6 +394,7 @@ func TestSyncPathsContextDoesNotTombstoneAfterIncompleteReplacement(t *testing.T
 }
 
 func TestReconcileWatchRootsCommitsHealthyProvidersAndScopesFailedRetry(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	healthyRoot := t.TempDir()
 	failedRoot := t.TempDir()
@@ -326,7 +415,7 @@ func TestReconcileWatchRootsCommitsHealthyProvidersAndScopesFailedRetry(t *testi
 		DisplayPath: healthyPath, FingerprintKey: healthyPath,
 	}
 	started := time.Unix(1704067200, 0)
-	healthy := &directStreamingProvider{
+	healthy := &syncfixture.StreamingProvider{
 		Def: parser.AgentDef{Type: "healthy-stream", FileBased: true},
 		Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 			DiscoverSources:    parser.CapabilitySupported,
@@ -334,8 +423,8 @@ func TestReconcileWatchRootsCommitsHealthyProvidersAndScopesFailedRetry(t *testi
 			WatchSources:       parser.CapabilitySupported,
 			FindSource:         parser.CapabilitySupported,
 		}},
-		source: &healthySource,
-		parseOutcome: parser.ParseOutcome{
+		Source: &healthySource,
+		ParseOutcome: parser.ParseOutcome{
 			Results: []parser.ParseResultOutcome{{
 				Result: parser.ParseResult{Session: parser.ParsedSession{
 					ID: "healthy-session", Agent: "healthy-stream",
@@ -361,7 +450,7 @@ func TestReconcileWatchRootsCommitsHealthyProvidersAndScopesFailedRetry(t *testi
 		},
 		Machine: "local",
 		ProviderFactories: []parser.ProviderFactory{
-			directStreamingFactory{provider: healthy},
+			syncfixture.StreamingFactory{Provider: healthy},
 			failingDBBackedFactory{provider: failed},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
@@ -408,7 +497,7 @@ func TestReconcileWatchRootsCommitsHealthyProvidersAndScopesFailedRetry(t *testi
 	}
 	removed, getErr := database.GetSessionFull(t.Context(), "healthy-removed")
 	require.NoError(t, getErr)
-	assertSourceMissingState(t, removed)
+	syncfixture.AssertSourceMissingState(t, removed)
 	var retryErr reconciliationRetryRootError
 	require.ErrorAs(t, err, &retryErr)
 	assert.Equal(t, []string{failedRoot}, retryErr.ReconciliationRetryRoots())
@@ -420,6 +509,7 @@ func TestReconcileWatchRootsCommitsHealthyProvidersAndScopesFailedRetry(t *testi
 // tombstoned, so they must join the retry roots instead of staying stale
 // indefinitely behind a retry that only re-runs the failed provider.
 func TestReconcileWatchRootsLinkingFailureExpandsRetryToCompletedScopes(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	healthyRoot := t.TempDir()
 	failedRoot := t.TempDir()
@@ -430,7 +520,7 @@ func TestReconcileWatchRootsLinkingFailureExpandsRetryToCompletedScopes(t *testi
 		DisplayPath: healthyPath, FingerprintKey: healthyPath,
 	}
 	started := time.Unix(1704067200, 0)
-	healthy := &directStreamingProvider{
+	healthy := &syncfixture.StreamingProvider{
 		Def: parser.AgentDef{Type: "healthy-stream", FileBased: true},
 		Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 			DiscoverSources:    parser.CapabilitySupported,
@@ -438,8 +528,8 @@ func TestReconcileWatchRootsLinkingFailureExpandsRetryToCompletedScopes(t *testi
 			WatchSources:       parser.CapabilitySupported,
 			FindSource:         parser.CapabilitySupported,
 		}},
-		source: &healthySource,
-		parseOutcome: parser.ParseOutcome{
+		Source: &healthySource,
+		ParseOutcome: parser.ParseOutcome{
 			Results: []parser.ParseResultOutcome{{
 				Result: parser.ParseResult{Session: parser.ParsedSession{
 					ID: "healthy-session", Agent: "healthy-stream",
@@ -465,7 +555,7 @@ func TestReconcileWatchRootsLinkingFailureExpandsRetryToCompletedScopes(t *testi
 		},
 		Machine: "local",
 		ProviderFactories: []parser.ProviderFactory{
-			directStreamingFactory{provider: healthy},
+			syncfixture.StreamingFactory{Provider: healthy},
 			failingDBBackedFactory{provider: failed},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
@@ -524,6 +614,7 @@ func TestReconcileWatchRootsLinkingFailureExpandsRetryToCompletedScopes(t *testi
 }
 
 func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	failedRoot := t.TempDir()
 	healthyRoot := t.TempDir()
@@ -554,11 +645,11 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 	))
 
 	started := time.Unix(1704067200, 0)
-	newProvider := func(agent parser.AgentType, path, id string) *directStreamingProvider {
+	newProvider := func(agent parser.AgentType, path, id string) *syncfixture.StreamingProvider {
 		source := parser.SourceRef{
 			Provider: agent, Key: path, DisplayPath: path, FingerprintKey: path,
 		}
-		return &directStreamingProvider{
+		return &syncfixture.StreamingProvider{
 			Def: parser.AgentDef{Type: agent, FileBased: true},
 			Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 				DiscoverSources:    parser.CapabilitySupported,
@@ -566,8 +657,8 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 				WatchSources:       parser.CapabilitySupported,
 				FindSource:         parser.CapabilitySupported,
 			}},
-			source: &source,
-			parseOutcome: parser.ParseOutcome{
+			Source: &source,
+			ParseOutcome: parser.ParseOutcome{
 				Results: []parser.ParseResultOutcome{{
 					Result: parser.ParseResult{Session: parser.ParsedSession{
 						ID: id, Agent: agent, Project: "project", Machine: "local",
@@ -582,8 +673,8 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 	}
 	discoveryErr := errors.New("partial provider discovery failed")
 	failed := &partialFailureStreamingProvider{
-		directStreamingProvider: newProvider("partial-failure", failedPath, "partial-session"),
-		discoveryErr:            discoveryErr,
+		StreamingProvider: newProvider("partial-failure", failedPath, "partial-session"),
+		discoveryErr:      discoveryErr,
 	}
 	healthy := newProvider("partial-healthy", healthyPath, "healthy-session")
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -594,7 +685,7 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 		Machine: "local",
 		ProviderFactories: []parser.ProviderFactory{
 			partialFailureStreamingFactory{provider: failed},
-			directStreamingFactory{provider: healthy},
+			syncfixture.StreamingFactory{Provider: healthy},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			"partial-failure": parser.ProviderMigrationProviderAuthoritative,
@@ -631,7 +722,7 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 	assert.NotNil(t, healthyStored)
 	healthyMissing, getErr := database.GetSessionFull(t.Context(), "healthy-missing")
 	require.NoError(t, getErr)
-	assertSourceMissingState(t, healthyMissing)
+	syncfixture.AssertSourceMissingState(t, healthyMissing)
 	healthyOwnership, listErr := database.ListActiveSessionSourceOwnershipScopesPage(
 		t.Context(), "local", "partial-healthy",
 		[]db.StoredSourcePathHintScope{{Path: healthyRoot}}, db.SessionSourceCursor{},
@@ -642,7 +733,259 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 		"an independent completed scope must baseline its admitted source")
 }
 
+// assertPreparedRetry checks that a retry covers only the failed subtree, not
+// its healthy siblings, and that the engine can reuse the caches it cleared.
+func assertPreparedRetry(t *testing.T, engine *Engine, failed string, retry filewatch.WatchBatch) {
+	t.Helper()
+	assert.Same(t, engine, retry.PreparedBy)
+	retry.PreparedBy = nil
+	assert.EqualExportedValues(t, filewatch.WatchBatch{ReconcileRoots: []string{failed}, LostEvents: true}, retry)
+}
+
+func TestWatchDiscoveryFailurePreservesSessionsAndNarrowsRetry(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "sessions#branch")
+	require.NoError(t, os.Mkdir(root, 0o755))
+	target := filepath.Join(t.TempDir(), "target")
+	require.NoError(t, os.Mkdir(target, 0o755))
+	link := filepath.Join(root, "linked#branch")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+	linkedPath := filepath.Join(target, "linked.jsonl")
+	healthyPath := filepath.Join(root, "healthy.jsonl")
+	require.NoError(t, os.WriteFile(linkedPath, []byte(
+		`{"id":"linked","text":"linked before"}`,
+	), 0o600))
+	require.NoError(t, os.WriteFile(healthyPath, []byte(
+		`{"id":"healthy","text":"healthy before"}`,
+	), 0o600))
+	removedPath := link + "#removed.jsonl"
+	require.NoError(t, os.WriteFile(removedPath, []byte(`{"id":"removed","text":"removed source"}`), 0o600))
+	engine, database := newFilesystemDiscoveryEngine(t, root)
+	require.NoError(t, ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{ReconcileRoots: []string{root}}, nil))
+	before, err := database.GetSessionFull(t.Context(), "linked")
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	assert.Equal(t, []string{"linked before"}, partialDiscoverySessionContents(t, database, "linked"))
+
+	parked := target + "-unavailable"
+	require.NoError(t, os.Remove(removedPath))
+	require.NoError(t, os.Rename(target, parked))
+	recovery := &WatchRecoveryScope{AvailableRoots: []string{root}}
+	err = ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{FullSync: true, LostEvents: true}, recovery)
+	retry := partialDiscoveryRetry(t, err)
+	assertPreparedRetry(t, engine, link, retry)
+	removed, err := database.GetSessionFull(t.Context(), "removed")
+	require.NoError(t, err)
+	syncfixture.AssertSourceMissingState(t, removed)
+
+	require.NoError(t, os.WriteFile(healthyPath, []byte(
+		`{"id":"healthy","text":"healthy after"}`,
+	), 0o600))
+	require.NoError(t, ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{Paths: []string{healthyPath}}, nil))
+	assert.Equal(t, []string{"healthy after"}, partialDiscoverySessionContents(t, database, "healthy"))
+	err = ApplyWatchBatch(t.Context(), engine, retry, recovery)
+	retry = partialDiscoveryRetry(t, err)
+	preserved, err := database.GetSessionFull(t.Context(), "linked")
+	require.NoError(t, err)
+	assert.Equal(t, before, preserved, "failed access must preserve the complete archived session")
+	assert.Equal(t, []string{"linked before"}, partialDiscoverySessionContents(t, database, "linked"))
+
+	require.NoError(t, os.WriteFile(filepath.Join(parked, "linked.jsonl"), []byte(
+		`{"id":"linked","text":"linked after"}`,
+	), 0o600))
+	require.NoError(t, os.Rename(parked, target))
+	require.NoError(t, ApplyWatchBatch(t.Context(), engine, retry, recovery))
+	assert.Equal(t, []string{"linked after"}, partialDiscoverySessionContents(t, database, "linked"))
+	restored, err := database.GetSessionFull(t.Context(), "linked")
+	require.NoError(t, err)
+	require.NotNil(t, restored)
+	assert.Equal(t, new(filepath.Join(link, "linked.jsonl")), restored.FilePath)
+
+	require.NoError(t, os.Remove(linkedPath))
+	require.NoError(t, ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{ReconcileRoots: []string{link}}, nil))
+	missing, err := database.GetSessionFull(t.Context(), "linked")
+	require.NoError(t, err)
+	syncfixture.AssertSourceMissingState(t, missing)
+}
+
+func TestWatchDiscoveryFailurePreservesSessionsWithRelativeRoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := filepath.Join("sources", "sessions")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	target := t.TempDir()
+	link := filepath.Join(root, "linked")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+	linkedFile := filepath.Join(target, "linked.jsonl")
+	require.NoError(t, os.WriteFile(linkedFile, []byte(
+		`{"id":"linked","text":"retained transcript"}`,
+	), 0o600))
+	removed := filepath.Join(root, "removed.jsonl")
+	require.NoError(t, os.WriteFile(removed, []byte(
+		`{"id":"removed","text":"removed source"}`,
+	), 0o600))
+	engine, database := newFilesystemDiscoveryEngine(t, root)
+	require.NoError(t, ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{ReconcileRoots: []string{root}}, nil))
+	before, err := database.GetSessionFull(t.Context(), "linked")
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	assert.Equal(t, new(filepath.Join(link, "linked.jsonl")), before.FilePath)
+
+	parked := target + "-unavailable"
+	require.NoError(t, os.Rename(target, parked))
+	require.NoError(t, os.Remove(removed))
+	recovery := &WatchRecoveryScope{AvailableRoots: []string{root}}
+	err = ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{FullSync: true, LostEvents: true}, recovery)
+	retry := partialDiscoveryRetry(t, err)
+	preserved, err := database.GetSessionFull(t.Context(), "linked")
+	require.NoError(t, err)
+	assert.Equal(t, before, preserved, "a dangling relative-root symlink must not mark archived descendants source-missing")
+	assert.Equal(t, []string{"retained transcript"}, partialDiscoverySessionContents(t, database, "linked"))
+	missing, err := database.GetSessionFull(t.Context(), "removed")
+	require.NoError(t, err)
+	syncfixture.AssertSourceMissingState(t, missing)
+
+	require.NoError(t, os.Rename(parked, target))
+	require.NoError(t, ApplyWatchBatch(t.Context(), engine, retry, recovery))
+	restored, err := database.GetSessionFull(t.Context(), "linked")
+	require.NoError(t, err)
+	require.NotNil(t, restored)
+	assert.Equal(t, new(filepath.Join(link, "linked.jsonl")), restored.FilePath)
+	assert.Equal(t, []string{"retained transcript"}, partialDiscoverySessionContents(t, database, "linked"))
+}
+
+func TestWatchDiscoveryFailureRetryDoesNotTraverseHealthySiblings(t *testing.T) {
+	t.Parallel()
+	for _, healthySources := range []int{1, 64} {
+		for _, previouslyImported := range []bool{false, true} {
+			t.Run(fmt.Sprintf("healthy=%d/imported=%t", healthySources, previouslyImported), func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				target := filepath.Join(t.TempDir(), "target")
+				require.NoError(t, os.Mkdir(target, 0o755))
+				link := filepath.Join(root, "linked")
+				if err := os.Symlink(target, link); err != nil {
+					t.Skipf("symlink not supported: %v", err)
+				}
+				if previouslyImported {
+					require.NoError(t, os.WriteFile(filepath.Join(target, "linked.jsonl"), []byte(
+						`{"id":"linked","text":"preserved"}`,
+					), 0o600))
+				}
+				healthy := filepath.Join(root, "healthy")
+				require.NoError(t, os.Mkdir(healthy, 0o755))
+				for i := range healthySources {
+					path := filepath.Join(healthy, fmt.Sprintf("healthy-%02d.jsonl", i))
+					body := fmt.Sprintf(`{"id":"healthy-%02d","text":"healthy"}`, i)
+					require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+				}
+				engine, database := newFilesystemDiscoveryEngine(t, root)
+				require.NoError(t, ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{ReconcileRoots: []string{root}}, nil))
+				require.NoError(t, os.Rename(target, target+"-unavailable"))
+				recovery := &WatchRecoveryScope{AvailableRoots: []string{root}}
+				err := ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{FullSync: true, LostEvents: true}, recovery)
+				retry := partialDiscoveryRetry(t, err)
+
+				siblingTarget := filepath.Join(t.TempDir(), "target")
+				require.NoError(t, os.Mkdir(siblingTarget, 0o755))
+				siblingLink := filepath.Join(healthy, "unavailable")
+				require.NoError(t, os.Symlink(siblingTarget, siblingLink))
+				require.NoError(t, os.Rename(siblingTarget, siblingTarget+"-unavailable"))
+				require.NoError(t, os.WriteFile(filepath.Join(healthy, "new.jsonl"), []byte(
+					`{"id":"new","text":"fresh sibling"}`,
+				), 0o600))
+				for range 3 {
+					err = ApplyWatchBatch(t.Context(), engine, retry, recovery)
+					retry = partialDiscoveryRetry(t, err)
+					assertPreparedRetry(t, engine, link, retry)
+					unrequested, getErr := database.GetSession(t.Context(), "new")
+					require.NoError(t, getErr)
+					assert.Nil(t, unrequested, "a retry must not import newly created sessions outside its scope")
+				}
+				require.NoError(t, os.Rename(target+"-unavailable", target))
+				require.NoError(t, ApplyWatchBatch(t.Context(), engine, retry, recovery),
+					"the original retry must complete despite an unrelated inaccessible sibling")
+				unrequested, err := database.GetSession(t.Context(), "new")
+				require.NoError(t, err)
+				assert.Nil(t, unrequested)
+
+				err = ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{ReconcileRoots: []string{healthy}}, nil)
+				siblingRetry := partialDiscoveryRetry(t, err)
+				assert.Equal(t, filewatch.WatchBatch{ReconcileRoots: []string{siblingLink}}, siblingRetry)
+				assert.Equal(t, []string{"fresh sibling"}, partialDiscoverySessionContents(t, database, "new"))
+				require.NoError(t, os.Rename(siblingTarget+"-unavailable", siblingTarget))
+				require.NoError(t, ApplyWatchBatch(t.Context(), engine, siblingRetry, nil))
+			})
+		}
+	}
+}
+
+func TestWatchDiscoveryRetryPreservesCompletedFreshness(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		preserve bool
+	}{
+		{"watcher retry", true},
+		{"accumulated retry", true},
+		{"fresh loss", false},
+		{"transport", false},
+		{"replacement engine", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(root, "broken")); err != nil {
+				t.Skipf("symlink not supported: %v", err)
+			}
+			engine, _ := newFilesystemDiscoveryEngine(t, root)
+			recovery := &WatchRecoveryScope{AvailableRoots: []string{root}}
+			err := ApplyWatchBatch(t.Context(), engine, filewatch.WatchBatch{FullSync: true, LostEvents: true}, recovery)
+			retry := partialDiscoveryRetry(t, err)
+			if tc.name == "replacement engine" {
+				engine, _ = newFilesystemDiscoveryEngine(t, root)
+			}
+			key := filepath.Join(t.TempDir(), "previously-verified.jsonl")
+			engine.InjectSkipCache(map[string]int64{key: 1})
+			before := engine.SnapshotSkipCache()
+			switch tc.name {
+			case "watcher retry":
+				sink := filewatch.NewEventSink(filewatch.DefaultMaxEntries, filewatch.DefaultMaxPathBytes)
+				sink.RetainRetry(retry)
+				var ok bool
+				retry, ok = sink.Take(nil)
+				require.True(t, ok)
+			case "accumulated retry", "fresh loss":
+				accumulator := filewatch.NewWatchBatchAccumulator(nil)
+				accumulator.Add(retry)
+				if tc.name == "fresh loss" {
+					accumulator.Add(filewatch.WatchBatch{FullSync: true, LostEvents: true})
+				}
+				var ok bool
+				retry, ok = accumulator.Take()
+				require.True(t, ok)
+			case "transport":
+				encoded, err := json.Marshal(retry)
+				require.NoError(t, err)
+				retry = filewatch.WatchBatch{}
+				require.NoError(t, json.Unmarshal(encoded, &retry))
+			}
+			err = ApplyWatchBatch(t.Context(), engine, retry, recovery)
+			partialDiscoveryRetry(t, err)
+			want := map[string]int64{}
+			if tc.preserve {
+				want = before
+			}
+			assert.Equal(t, want, engine.SnapshotSkipCache())
+		})
+	}
+}
+
 func TestReconcileWatchRootsJoinsProviderAndLaterProcessingFailures(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	failedRoot := t.TempDir()
 	healthyRoot := t.TempDir()
@@ -660,12 +1003,12 @@ func TestReconcileWatchRootsJoinsProviderAndLaterProcessingFailures(t *testing.T
 		Provider: "join-healthy", Key: healthyPath,
 		DisplayPath: healthyPath, FingerprintKey: healthyPath,
 	}
-	healthy := &directStreamingProvider{
+	healthy := &syncfixture.StreamingProvider{
 		Def: parser.AgentDef{Type: "join-healthy", FileBased: true},
 		Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 			StreamingDiscovery: parser.CapabilitySupported,
 		}},
-		source: &healthySource,
+		Source: &healthySource,
 	}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -675,7 +1018,7 @@ func TestReconcileWatchRootsJoinsProviderAndLaterProcessingFailures(t *testing.T
 		Machine: "local",
 		ProviderFactories: []parser.ProviderFactory{
 			failingDBBackedFactory{provider: failed},
-			directStreamingFactory{provider: healthy},
+			syncfixture.StreamingFactory{Provider: healthy},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			"join-failed":  parser.ProviderMigrationProviderAuthoritative,
@@ -706,6 +1049,7 @@ func TestReconcileWatchRootsJoinsProviderAndLaterProcessingFailures(t *testing.T
 }
 
 func TestReconciliationCandidateDoesNotHashStableClaudeSource(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "stable-session.jsonl")
@@ -729,11 +1073,11 @@ func TestReconciliationCandidateDoesNotHashStableClaudeSource(t *testing.T) {
 	assert.Equal(t, size, storedSize)
 	assert.Equal(t, mtime, storedMtime)
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), "stable-session"))
-	base := &directStreamingProvider{
+	base := &syncfixture.StreamingProvider{
 		Def: parser.AgentDef{Type: parser.AgentClaude, FileBased: true},
 	}
-	provider := &fingerprintCountingProvider{directStreamingProvider: base}
-	engine := &Engine{db: database}
+	provider := &fingerprintCountingProvider{StreamingProvider: base}
+	engine := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: database}})
 	source := parser.SourceRef{
 		Provider: parser.AgentClaude, Key: path,
 		DisplayPath: path, FingerprintKey: path,

@@ -1,8 +1,5 @@
 <script lang="ts">
-  import {
-    SegmentedControl,
-    type SegmentedControlOption,
-  } from "@kenn-io/kit-ui";
+  import { SegmentedControl, type SegmentedControlOption } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { router } from "../../stores/router.svelte.js";
   import { settings } from "../../stores/settings.svelte.js";
@@ -10,20 +7,17 @@
   import GeneratedInsightsPanel from "./GeneratedInsightsPanel.svelte";
   import RecallCorpusPanel from "./RecallCorpusPanel.svelte";
   import LibraryPageHeader from "../shared/LibraryPageHeader.svelte";
+  import LoadError from "../shared/LoadError.svelte";
+  import LoadingState from "../shared/LoadingState.svelte";
 
   type RecallTab = "corpus" | "generated";
 
   const backendKnown = $derived(
-    sync.serverVersion !== null ||
-      (settings.loaded && settings.error === null),
+    sync.serverVersion !== null || (settings.loaded && settings.error === null),
   );
-  const corpusAvailable = $derived(
-    backendKnown && !sync.readOnly && !settings.readOnly,
-  );
+  const corpusAvailable = $derived(backendKnown && !sync.readOnly && !settings.readOnly);
   const tabOptions = $derived.by((): SegmentedControlOption[] => [
-    ...(corpusAvailable
-      ? [{ value: "corpus", label: m.recall_page_tab_corpus() }]
-      : []),
+    ...(corpusAvailable ? [{ value: "corpus", label: m.recall_page_tab_corpus() }] : []),
     {
       value: "generated",
       label: m.recall_page_tab_generated(),
@@ -66,8 +60,12 @@
     </LibraryPageHeader>
   </div>
 
-  {#if !backendKnown}
-    <p class="workspace-loading">{m.recall_page_loading()}</p>
+  {#if !backendKnown && settings.error}
+    <div class="workspace-state">
+      <LoadError message={settings.error} onRetry={() => void settings.load()} />
+    </div>
+  {:else if !backendKnown}
+    <LoadingState label={m.recall_page_loading()} />
   {:else if selectedTab === "corpus"}
     <RecallCorpusPanel />
   {:else}
@@ -87,11 +85,8 @@
     padding: 28px 24px 0;
   }
 
-  .workspace-loading {
-    margin: 0;
-    padding: 0 24px;
-    color: var(--text-secondary);
-    font-size: 13px;
+  .workspace-state {
+    padding: 16px 24px 0;
   }
 
   @media (max-width: 760px) {

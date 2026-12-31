@@ -3,6 +3,7 @@
   import { analytics } from "../../stores/analytics.svelte.js";
   import PanelStatus from "./PanelStatus.svelte";
   import { router } from "../../stores/router.svelte.js";
+  import { ui } from "../../stores/ui.svelte.js";
   import type { DbDistributionBucket as DistributionBucket } from "../../api/generated/index.js";
   import { m } from "../../i18n/index.js";
 
@@ -33,17 +34,13 @@
     }
   });
 
-  const maxCount = $derived(
-    Math.max(1, ...activeBuckets.map((b) => b.count)),
-  );
+  const maxCount = $derived(Math.max(1, ...activeBuckets.map((b) => b.count)));
 
   function barWidth(bucket: DistributionBucket): string {
     return `${(bucket.count / maxCount) * 100}%`;
   }
 
-  function parseLengthBucket(
-    label: string,
-  ): { min: number; max?: number } {
+  function parseLengthBucket(label: string): { min: number; max?: number } {
     if (label.endsWith("+")) {
       return { min: parseInt(label, 10) };
     }
@@ -64,19 +61,25 @@
       params["max_messages"] = String(max);
     }
     router.navigateToSessions(params, ["min_messages", "max_messages"]);
+    // The list and its filter chip are hidden on phones and when collapsed.
+    ui.sidebarOpen = true;
   }
 </script>
+
+{#snippet bucketContent(bucket: DistributionBucket)}
+  <span class="bar-label">{bucket.label}</span>
+  <span class="bar-track" aria-hidden="true">
+    <span class="bar-fill" style="width: {barWidth(bucket)}"></span>
+  </span>
+  <span class="bar-count">{formatCount(bucket.count)}</span>
+{/snippet}
 
 <div class="shape-container">
   <div class="shape-header">
     <h3 class="chart-title">{m.analytics_session_shape_title()}</h3>
     <div class="view-toggle">
-      {#each (["length", "duration", "autonomy"] as const) as v}
-        <button
-          class="toggle-btn"
-          class:active={activeView === v}
-          onclick={() => (activeView = v)}
-        >
+      {#each ["length", "duration", "autonomy"] as const as v}
+        <button class="toggle-btn" class:active={activeView === v} onclick={() => (activeView = v)}>
           {viewLabel(v)}
         </button>
       {/each}
@@ -88,26 +91,20 @@
     pending={analytics.querying.sessionShape}
     error={analytics.errors.sessionShape}
     onRetry={() => analytics.fetchSessionShape()}
+    skeleton={{ kind: "bars" }}
   />
   {#if activeBuckets.length > 0}
     <div class="bar-chart">
       {#each activeBuckets as bucket}
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-          class="bar-row"
-          class:clickable={activeView === "length" && bucket.count > 0}
-          onclick={() => handleBucketClick(bucket)}
-        >
-          <span class="bar-label">{bucket.label}</span>
-          <div class="bar-track">
-            <div
-              class="bar-fill"
-              style="width: {barWidth(bucket)}"
-            ></div>
+        {#if activeView === "length" && bucket.count > 0}
+          <button type="button" class="bar-row clickable" onclick={() => handleBucketClick(bucket)}>
+            {@render bucketContent(bucket)}
+          </button>
+        {:else}
+          <div class="bar-row">
+            {@render bucketContent(bucket)}
           </div>
-          <span class="bar-count">{formatCount(bucket.count)}</span>
-        </div>
+        {/if}
       {/each}
     </div>
     {#if analytics.sessionShape}
@@ -158,7 +155,9 @@
     font-weight: 500;
     color: var(--text-muted);
     cursor: pointer;
-    transition: background 0.1s, color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s;
   }
 
   .toggle-btn:hover {
@@ -182,6 +181,7 @@
 
   .bar-row {
     display: flex;
+    width: 100%;
     align-items: center;
     gap: 8px;
     padding: 2px 4px;
@@ -206,6 +206,7 @@
   }
 
   .bar-track {
+    display: block;
     flex: 1;
     height: 16px;
     background: var(--bg-inset);
@@ -214,6 +215,7 @@
   }
 
   .bar-fill {
+    display: block;
     height: 100%;
     background: var(--accent-blue, #3b82f6);
     border-radius: var(--radius-sm);

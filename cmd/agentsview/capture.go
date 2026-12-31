@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/capture"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 )
 
@@ -30,7 +32,7 @@ func newCaptureCommand() *cobra.Command {
 			"run launches the exact producer command after --; report recovers or replays its capture.",
 		Example: "  agentsview capture run --help\n" +
 			"  agentsview capture report --help",
-		GroupID:      groupUsage,
+		GroupID:      cli.GroupUsage,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -42,6 +44,19 @@ func newCaptureCommand() *cobra.Command {
 	return cmd
 }
 
+// requireLocalCaptureAllowed refuses one-shot capture work in hosted raw mode
+// before touching capture state, launching a producer, or loading pricing.
+func requireLocalCaptureAllowed() error {
+	hosted, err := config.LoadHostedRawMode()
+	if err != nil {
+		return err
+	}
+	if hosted {
+		return config.ErrHostedRawMode
+	}
+	return nil
+}
+
 func newCaptureRunCommand() *cobra.Command {
 	flags := captureRunFlags{}
 	cmd := &cobra.Command{
@@ -51,6 +66,9 @@ func newCaptureRunCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.ArgsLenAtDash() != 0 {
 				return errors.New("producer command must follow --")
+			}
+			if err := requireLocalCaptureAllowed(); err != nil {
+				return err
 			}
 			cfg, err := config.LoadCapture()
 			if err != nil {
@@ -73,17 +91,17 @@ func newCaptureRunCommand() *cobra.Command {
 				},
 				Limits:            limits,
 				CustomPricing:     cfg.CustomModelPricing,
-				AgentsViewVersion: version,
+				AgentsViewVersion: buildinfo.Version,
 			})
 			if runErr != nil {
 				exitCode := outcome.ExitCode
 				if exitCode == 0 {
 					exitCode = capture.ReportFailureExitCode
 				}
-				return withExitCode(runErr, exitCode)
+				return cli.WithExitCode(runErr, exitCode)
 			}
 			if outcome.ExitCode != 0 {
-				return withSilentExitCode(
+				return cli.WithSilentExitCode(
 					fmt.Errorf("producer exited with status %d", outcome.ExitCode),
 					outcome.ExitCode,
 				)
@@ -126,7 +144,8 @@ func newCaptureReportCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			_, err := capture.Report(cmd.Context(), capture.ReportOptions{
 				CaptureDir: captureDir, ResultPath: result,
-				Stdout: cmd.OutOrStdout(),
+				Stdout:         cmd.OutOrStdout(),
+				BeforeFinalize: requireLocalCaptureAllowed,
 				LoadCustomPricing: func() (map[string]config.CustomModelRate, error) {
 					cfg, loadErr := config.LoadCapture()
 					if loadErr != nil {
@@ -134,9 +153,9 @@ func newCaptureReportCommand() *cobra.Command {
 					}
 					return cfg.CustomModelPricing, nil
 				},
-				AgentsViewVersion: version,
+				AgentsViewVersion: buildinfo.Version,
 			})
-			return withExitCode(err, capture.ReportFailureExitCode)
+			return cli.WithExitCode(err, capture.ReportFailureExitCode)
 		},
 	}
 	cmd.Flags().StringVar(&captureDir, "capture-dir", "", "Private directory holding recoverable capture state")

@@ -16,8 +16,13 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/readbase"
+	"golang.org/x/sync/semaphore"
 )
 
 // Store wraps a PostgreSQL connection for read-only session
@@ -25,10 +30,17 @@ import (
 type Store struct {
 	readbase.ReadOnlyStubs
 	hostedRelations bool
+	cockroach       bool
+	serverEncoding  string
 	pg              storeExecutor
 	ownedDB         *sql.DB
 	readTx          *sql.Tx
 	pricingSnapshot *pricingSnapshot
+	usageCache      *usagedb.UsageCacheReader
+	activityDisk    kept.Disk
+	trendsDisk      kept.Disk
+	trendsIdentity  string
+	trendsVersion   string
 	runtimeOnce     sync.Once
 	runtime         *storeRuntime
 }
@@ -36,9 +48,15 @@ type Store struct {
 // storeRuntime is shared by the owning store and its borrowed read views.
 // Views never copy locks or start detached work with their transaction.
 type storeRuntime struct {
-	activityKept       kept.Memo[pgActivityKept]
-	activityInputs     kept.Memo[pgActivityInputs]
-	frustrationMarkers db.FrustrationMarkerMemo
+	searchKept           kept.Memo[pgSearchEntry]
+	activityKept         kept.Memo[pgActivityKept]
+	activityInputs       kept.Memo[pgActivityInputs]
+	frustrationMarkers   db.FrustrationMarkerMemo
+	frustrationFill      frustrationFillState
+	frustrationSaves     frustrationSaveQueue
+	serveMaintenance     serveMaintenanceState
+	frustrationScansOnce sync.Once
+	frustrationScans     *semaphore.Weighted
 
 	cursorMu     sync.RWMutex
 	cursorSecret []byte
@@ -56,14 +74,21 @@ type storeRuntime struct {
 	// frictionFilingStatePresent is the same for friction_filing_state.
 	frictionFilingStatePresent atomic.Bool
 
-	pricingMu         sync.Mutex
-	pricingLoadMu     sync.Mutex
-	pricingLoad       *pricingLoad
-	customPricing     map[string]config.CustomModelRate
-	pricingGeneration uint64
-	dailyUsage        kept.Reads[db.DailyUsageResult]
-	planUsage         kept.Reads[*db.PlanUsageCountSummary]
-	topUsage          kept.Reads[[]db.TopSessionEntry]
+	pricingMu           sync.Mutex
+	pricingLoadMu       sync.Mutex
+	pricingLoad         *pricingLoad
+	customPricing       map[string]config.CustomModelRate
+	pricingGeneration   uint64
+	usageIdentityDenied atomic.Bool
+	dailyUsage          kept.Reads[usagedb.DailyUsageResult]
+	analytics           kept.Reads[[]byte]
+	search              kept.Reads[searchdb.SearchPage]
+	planUsage           kept.Reads[*usagedb.PlanUsageCountSummary]
+	topUsage            kept.Reads[[]usagedb.TopSessionEntry]
+	standbySearch       kept.Flights[snapshotResult[searchdb.SearchPage]]
+	standbyDaily        kept.Flights[snapshotResult[usagedb.DailyUsageResult]]
+	standbyPlan         kept.Flights[snapshotResult[*usagedb.PlanUsageCountSummary]]
+	standbyTop          kept.Flights[snapshotResult[[]usagedb.TopSessionEntry]]
 
 	// vectorMu guards the semantic-search seam. vectorSearcher is the PG
 	// vector searcher wired at pg serve startup when a generation matches
@@ -74,6 +99,16 @@ type storeRuntime struct {
 	vectorMu                  sync.RWMutex
 	vectorSearcher            db.VectorSearcher
 	semanticUnavailableReason string
+}
+
+type frustrationSaveQueue struct {
+	mu      sync.Mutex
+	ctx     context.Context
+	cancel  context.CancelFunc
+	closed  bool
+	running bool
+	jobs    chan frustrationCountSave
+	wg      sync.WaitGroup
 }
 
 // pgSessionBaseCols is the column list for PG session queries that do not
@@ -101,7 +136,7 @@ const pgSessionBaseCols = `id, project, project_assigned, machine, agent,
 	missing_verification_count, duplicate_prompt_count,
 	no_code_context_count, runaway_tool_loop_count,
 	data_version,
-	cwd, git_branch, source_session_id, source_version,
+	cwd, git_branch, source_session_id, forked_from_session_id, source_version,
 	group_key, transcript_fidelity, parser_malformed_lines, is_truncated,
 	secret_leak_count, secrets_rules_version,
 	deleted_at, deletion_cause, termination_status, transcript_revision,
@@ -157,6 +192,13 @@ func scanPGSession(
 func scanPGSessionWithSource(
 	rs interface{ Scan(...any) error }, includeSource bool,
 ) (db.Session, error) {
+	s, _, err := scanPGSessionWithExtras(rs, includeSource)
+	return s, err
+}
+
+func scanPGSessionWithExtras(
+	rs interface{ Scan(...any) error }, includeSource bool, extraDest ...any,
+) (db.Session, string, error) {
 	var s db.Session
 	var createdAt *time.Time
 	var startedAt, endedAt, deletedAt *time.Time
@@ -187,7 +229,7 @@ func scanPGSessionWithSource(
 		&s.NoCodeContextCount, &s.RunawayToolLoopCount,
 		&s.DataVersion,
 		&s.Cwd, &s.GitBranch,
-		&s.SourceSessionID, &s.SourceVersion,
+		&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion,
 		&s.GroupKey, &s.TranscriptFidelity, &s.ParserMalformedLines, &s.IsTruncated,
 		&s.SecretLeakCount, &s.SecretsRulesVersion,
 		&deletedAt, &s.DeletionCause, &s.TerminationStatus, &s.TranscriptRevision,
@@ -196,9 +238,10 @@ func scanPGSessionWithSource(
 	if includeSource {
 		targets = append(targets, &s.FilePath)
 	}
+	targets = append(targets, extraDest...)
 	err := rs.Scan(targets...)
 	if err != nil {
-		return s, err
+		return s, "", err
 	}
 	s.PRLinks = db.DecodePRLinks(prLinks)
 	if createdAt != nil {
@@ -216,7 +259,7 @@ func scanPGSessionWithSource(
 		str := FormatISO8601(*deletedAt)
 		s.DeletedAt = &str
 	}
-	return s, nil
+	return s, prLinks, nil
 }
 
 func (s *Store) FindSessionIDsByPartial(
@@ -257,30 +300,8 @@ func (s *Store) FindSessionIDsByPartial(
 func scanPGSessionRows(
 	rows *sql.Rows,
 ) ([]db.Session, error) {
-	return scanPGSessionRowsWithSource(rows, true)
+	return listingdb.ScanSessionRows(rows, true, false, scanPGSessionWithSource)
 }
-
-func scanPGSessionRowsWithSource(
-	rows *sql.Rows, includeSource bool,
-) ([]db.Session, error) {
-	sessions := []db.Session{}
-	for rows.Next() {
-		s, err := scanPGSessionWithSource(rows, includeSource)
-		if err != nil {
-			return nil, fmt.Errorf(
-				"scanning session: %w", err,
-			)
-		}
-		sessions = append(sessions, s)
-	}
-	return sessions, rows.Err()
-}
-
-// pgRootSessionFilter is the base WHERE clause for root
-// sessions.
-const pgRootSessionFilter = `message_count > 0
-	AND relationship_type NOT IN ('subagent', 'fork')
-	AND deleted_at IS NULL`
 
 func buildPGSessionBaseFilter(
 	f db.SessionFilter, dialect db.QueryDialect,
@@ -289,8 +310,11 @@ func buildPGSessionBaseFilter(
 }
 
 // EncodeCursor returns a base64-encoded, HMAC-signed cursor.
-func (s *Store) EncodeCursor(c db.SessionCursor) string {
-	data, _ := json.Marshal(c)
+func (s *Store) EncodeCursor(c db.SessionCursor) (string, error) {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return "", fmt.Errorf("encode session cursor: %w", err)
+	}
 
 	s.runtimeState().cursorMu.RLock()
 	secret := make([]byte, len(s.runtimeState().cursorSecret))
@@ -302,7 +326,7 @@ func (s *Store) EncodeCursor(c db.SessionCursor) string {
 	sig := mac.Sum(nil)
 
 	return base64.RawURLEncoding.EncodeToString(data) + "." +
-		base64.RawURLEncoding.EncodeToString(sig)
+		base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
 // DecodeCursor parses a base64-encoded cursor string.
@@ -317,20 +341,20 @@ func (s *Store) DecodeCursor(
 		if err != nil {
 			return db.SessionCursor{},
 				fmt.Errorf("%w: %w",
-					db.ErrInvalidCursor, err)
+					listingdb.ErrInvalidCursor, err)
 		}
 		var c db.SessionCursor
 		if err := json.Unmarshal(data, &c); err != nil {
 			return db.SessionCursor{},
 				fmt.Errorf("%w: %w",
-					db.ErrInvalidCursor, err)
+					listingdb.ErrInvalidCursor, err)
 		}
 		c.Total = 0
 		return c, nil
 	} else if len(parts) != 2 {
 		return db.SessionCursor{},
 			fmt.Errorf("%w: invalid format",
-				db.ErrInvalidCursor)
+				listingdb.ErrInvalidCursor)
 	}
 
 	payload := parts[0]
@@ -340,7 +364,7 @@ func (s *Store) DecodeCursor(
 	if err != nil {
 		return db.SessionCursor{},
 			fmt.Errorf("%w: invalid payload: %w",
-				db.ErrInvalidCursor, err)
+				listingdb.ErrInvalidCursor, err)
 	}
 
 	sig, err := base64.RawURLEncoding.DecodeString(sigStr)
@@ -348,7 +372,7 @@ func (s *Store) DecodeCursor(
 		return db.SessionCursor{},
 			fmt.Errorf(
 				"%w: invalid signature encoding: %w",
-				db.ErrInvalidCursor, err)
+				listingdb.ErrInvalidCursor, err)
 	}
 
 	s.runtimeState().cursorMu.RLock()
@@ -363,14 +387,14 @@ func (s *Store) DecodeCursor(
 	if !hmac.Equal(sig, expectedSig) {
 		return db.SessionCursor{},
 			fmt.Errorf("%w: signature mismatch",
-				db.ErrInvalidCursor)
+				listingdb.ErrInvalidCursor)
 	}
 
 	var c db.SessionCursor
 	if err := json.Unmarshal(data, &c); err != nil {
 		return db.SessionCursor{},
 			fmt.Errorf("%w: invalid json: %w",
-				db.ErrInvalidCursor, err)
+				listingdb.ErrInvalidCursor, err)
 	}
 	return c, nil
 }
@@ -378,13 +402,13 @@ func (s *Store) DecodeCursor(
 // ListSessions returns a cursor-paginated list of sessions.
 func (s *Store) ListSessions(
 	ctx context.Context, f db.SessionFilter,
-) (db.SessionPage, error) {
+) (listingdb.SessionPage, error) {
 	f.Limit = db.NormalizeSessionLimit(f.Limit)
 
 	where, args := db.BuildSessionFilterSQL(f, s.sessionDialect())
 
 	dialect := db.PostgresQueryDialect()
-	rs := db.ResolveSort(f)
+	rs := listingdb.ResolveSort(f)
 
 	var total int
 	var cur db.SessionCursor
@@ -392,17 +416,17 @@ func (s *Store) ListSessions(
 		var err error
 		cur, err = s.DecodeCursor(f.Cursor)
 		if err != nil {
-			return db.SessionPage{}, err
+			return listingdb.SessionPage{}, err
 		}
 		total = cur.Total
 	}
 
-	var exclusions *db.SessionExclusionCounts
+	var exclusions *listingdb.SessionExclusionCounts
 	if f.WantsExclusionCounts() {
 		var err error
-		total, exclusions, err = db.CountSessionExclusions(ctx, s.pg, f, s.sessionDialect())
+		total, exclusions, err = listingdb.CountSessionExclusions(ctx, s.pg, f, s.sessionDialect())
 		if err != nil {
-			return db.SessionPage{}, fmt.Errorf("counting session exclusions: %w", err)
+			return listingdb.SessionPage{}, fmt.Errorf("counting session exclusions: %w", err)
 		}
 	} else if total <= 0 {
 		countQ := "SELECT COUNT(*) FROM sessions WHERE " +
@@ -410,7 +434,7 @@ func (s *Store) ListSessions(
 		if err := s.pg.QueryRowContext(
 			ctx, countQ, args...,
 		).Scan(&total); err != nil {
-			return db.SessionPage{},
+			return listingdb.SessionPage{},
 				fmt.Errorf("counting sessions: %w", err)
 		}
 	}
@@ -419,9 +443,9 @@ func (s *Store) ListSessions(
 	pageBuilder := db.NewQueryBuilder(dialect, len(args))
 	cursorWhere := where
 	if f.Cursor != "" {
-		vals, err := db.CursorPredicateValues(cur, rs)
+		vals, err := listingdb.CursorPredicateValues(cur, rs)
 		if err != nil {
-			return db.SessionPage{}, err
+			return listingdb.SessionPage{}, err
 		}
 		cursorWhere += " AND " + pageBuilder.CursorPredicate(
 			rs, f, vals, cur.ID,
@@ -432,6 +456,7 @@ func (s *Store) ListSessions(
 	if f.IncludeSource {
 		columns = pgSessionCols
 	}
+	columns, activity := dialect.SessionPageColumns(columns, rs)
 	query := "SELECT " + columns +
 		" FROM sessions WHERE " + cursorWhere + " " +
 		pageBuilder.OrderByClause(rs, f) + " " +
@@ -442,18 +467,24 @@ func (s *Store) ListSessions(
 		ctx, query, cursorArgs...,
 	)
 	if err != nil {
-		return db.SessionPage{},
+		return listingdb.SessionPage{},
 			fmt.Errorf("querying sessions: %w", err)
 	}
 	defer rows.Close()
 
-	sessions, err := scanPGSessionRowsWithSource(rows, f.IncludeSource)
+	sessions, err := listingdb.ScanSessionRows(rows, f.IncludeSource, activity, scanPGSessionWithSource)
 	if err != nil {
-		return db.SessionPage{}, err
+		return listingdb.SessionPage{}, err
 	}
 
 	exclusions.LoadChildren(ctx, s.pg, f, s.sessionDialect(), total)
-	page := db.BuildSessionPage(sessions, total, f, rs, s.EncodeCursor)
+	page, err := listingdb.BuildSessionPage(sessions, total, f, rs, s.EncodeCursor)
+	if err != nil {
+		return listingdb.SessionPage{}, err
+	}
+	if err := listingdb.LoadSessionModels(ctx, s.pg, dialect, page.Sessions); err != nil {
+		return listingdb.SessionPage{}, err
+	}
 	page.ExclusionCounts = exclusions
 	return page, nil
 }
@@ -463,9 +494,10 @@ func (s *Store) ListSessions(
 // each root's descendants so grouped sidebar trees stay complete.
 func (s *Store) GetSidebarSessionIndex(
 	ctx context.Context, f db.SessionFilter,
-) (db.SidebarSessionIndex, error) {
+) (listingdb.SidebarSessionIndex, error) {
 	f.IncludeChildren = true
 	f.IncludeOrphans = true
+	f.SidebarTree = true
 
 	if f.Limit > 0 || f.Cursor != "" || f.Starred {
 		return s.getSidebarSessionIndexPage(ctx, f)
@@ -474,17 +506,14 @@ func (s *Store) GetSidebarSessionIndex(
 	f.Cursor = ""
 	rootFilter := f
 	rootFilter.IncludeChildren = false
-	rootWhere, rootArgs := db.BuildSessionBaseFilterSQL(rootFilter, s.sessionDialect())
-	canonicalRootWhere := db.BuildCanonicalRootWhere(
-		s.sessionDialect(), "sessions", f.IncludeOrphans,
-	)
+	rootWhere, rootArgs := db.BuildSidebarRootSQL(rootFilter, s.sessionDialect())
 	var total int
 	countQuery := "SELECT COUNT(*) FROM sessions WHERE " +
-		rootWhere + " AND " + canonicalRootWhere
+		rootWhere
 	if err := s.pg.QueryRowContext(
 		ctx, countQuery, rootArgs...,
 	).Scan(&total); err != nil {
-		return db.SidebarSessionIndex{},
+		return listingdb.SidebarSessionIndex{},
 			fmt.Errorf("counting sidebar roots: %w", err)
 	}
 
@@ -519,16 +548,16 @@ func (s *Store) GetSidebarSessionIndex(
 
 	rows, err := s.pg.QueryContext(ctx, query, args...)
 	if err != nil {
-		return db.SidebarSessionIndex{},
+		return listingdb.SidebarSessionIndex{},
 			fmt.Errorf("querying sidebar session index: %w", err)
 	}
 	defer rows.Close()
 
 	sessions, err := scanPGSidebarSessionIndexRows(rows)
 	if err != nil {
-		return db.SidebarSessionIndex{}, err
+		return listingdb.SidebarSessionIndex{}, err
 	}
-	index := db.SidebarSessionIndex{
+	index := listingdb.SidebarSessionIndex{
 		Sessions: sessions,
 		Total:    total,
 	}
@@ -538,17 +567,17 @@ func (s *Store) GetSidebarSessionIndex(
 
 func (s *Store) getSidebarSessionIndexPage(
 	ctx context.Context, f db.SessionFilter,
-) (db.SidebarSessionIndex, error) {
+) (listingdb.SidebarSessionIndex, error) {
 	f.Limit = db.NormalizeSessionLimit(f.Limit)
 	dialect := s.sessionDialect()
 	recursivePrefix := "WITH RECURSIVE "
 	countPrefix := ""
 	treeFrom := "FROM sessions s JOIN tree t ON " + dialect.ParentRelation("s", "t")
 	if s.hostedRelations {
-		parentEdges := hostedSidebarParentEdgesSQL()
+		parentEdges := "sidebar_parent_edges AS MATERIALIZED (" + hostedSidebarParentEdgesSQL() + ")"
 		recursivePrefix += parentEdges + ", "
 		countPrefix = "WITH " + parentEdges + " "
-		dialect = dialect.WithParentRelation(func(child, parent string) string {
+		dialect = dialect.WithSidebarParentEdges("sidebar_parent_edges").WithParentRelation(func(child, parent string) string {
 			return "EXISTS (SELECT 1 FROM sidebar_parent_edges pe WHERE pe.child_id=" + child + ".id AND pe.parent_id=" + parent + ".id)"
 		})
 		dialect = dialect.WithOrphanPredicate(func(sessionAlias, _ string) string {
@@ -563,8 +592,7 @@ func (s *Store) getSidebarSessionIndexPage(
 	rootFilter.IncludeChildren = false
 	rootFilter.Cursor = ""
 	rootFilter.Starred = false
-	rootWhere, rootArgs := db.BuildSessionBaseFilterSQL(rootFilter, dialect)
-	canonicalRootWhere := db.BuildCanonicalRootWhere(dialect, "sessions", f.IncludeOrphans)
+	rootWhere, rootArgs := db.BuildSidebarRootSQL(rootFilter, dialect)
 	treeMemberWhere := db.SessionTreeMemberPredicate(f, dialect, "s")
 
 	var total int
@@ -573,7 +601,7 @@ func (s *Store) getSidebarSessionIndexPage(
 		var err error
 		cur, err = s.DecodeCursor(f.Cursor)
 		if err != nil {
-			return db.SidebarSessionIndex{}, err
+			return listingdb.SidebarSessionIndex{}, err
 		}
 		total = cur.Total
 	}
@@ -584,7 +612,6 @@ func (s *Store) getSidebarSessionIndexPage(
 					SELECT id
 					FROM sessions
 					WHERE ` + rootWhere + `
-					  AND ` + canonicalRootWhere + `
 				),
 				tree(root_id, id) AS (
 					SELECT id, id FROM root_candidates
@@ -601,7 +628,7 @@ func (s *Store) getSidebarSessionIndexPage(
 				SELECT COUNT(*) FROM eligible_roots`
 		} else {
 			countQuery = countPrefix + "SELECT COUNT(*) FROM sessions WHERE " +
-				rootWhere + " AND " + canonicalRootWhere
+				rootWhere
 		}
 	}
 
@@ -616,7 +643,6 @@ func (s *Store) getSidebarSessionIndexPage(
 			SELECT id
 			FROM sessions
 			WHERE ` + rootWhere + `
-			  AND ` + canonicalRootWhere + `
 		),
 		tree(root_id, id) AS (
 			SELECT id, id FROM root_candidates
@@ -681,14 +707,14 @@ func (s *Store) getSidebarSessionIndexPage(
 	reads = append(reads, func() { roots, rootsErr = readRoots() })
 	s.runIndependentReads(reads...)
 	if countErr != nil {
-		return db.SidebarSessionIndex{}, countErr
+		return listingdb.SidebarSessionIndex{}, countErr
 	}
 	if rootsErr != nil {
-		return db.SidebarSessionIndex{}, rootsErr
+		return listingdb.SidebarSessionIndex{}, rootsErr
 	}
 
-	index := db.SidebarSessionIndex{
-		Sessions: []db.SidebarSessionIndexRow{},
+	index := listingdb.SidebarSessionIndex{
+		Sessions: []listingdb.SidebarSessionIndexRow{},
 		Total:    total,
 	}
 	if len(roots) == 0 {
@@ -698,11 +724,15 @@ func (s *Store) getSidebarSessionIndexPage(
 	if len(roots) > f.Limit {
 		selected = roots[:f.Limit]
 		last := selected[f.Limit-1]
-		index.NextCursor = s.EncodeCursor(db.SessionCursor{
+		next, err := s.EncodeCursor(db.SessionCursor{
 			EndedAt: FormatISO8601(last.activity),
 			ID:      last.id,
 			Total:   total,
 		})
+		if err != nil {
+			return listingdb.SidebarSessionIndex{}, err
+		}
+		index.NextCursor = next
 	}
 
 	page := db.NewQueryBuilder(db.PostgresQueryDialect(), 0)
@@ -766,24 +796,24 @@ func (s *Store) getSidebarSessionIndexPage(
 
 	rows, err := s.pg.QueryContext(ctx, treeQuery, treeArgs...)
 	if err != nil {
-		return db.SidebarSessionIndex{},
+		return listingdb.SidebarSessionIndex{},
 			fmt.Errorf("querying sidebar tree page: %w", err)
 	}
 	defer rows.Close()
 
 	index.Sessions, err = scanPGSidebarSessionIndexRows(rows)
 	if err != nil {
-		return db.SidebarSessionIndex{}, err
+		return listingdb.SidebarSessionIndex{}, err
 	}
 	return index, nil
 }
 
 func scanPGSidebarSessionIndexRows(
 	rows *sql.Rows,
-) ([]db.SidebarSessionIndexRow, error) {
-	sessions := []db.SidebarSessionIndexRow{}
+) ([]listingdb.SidebarSessionIndexRow, error) {
+	sessions := []listingdb.SidebarSessionIndexRow{}
 	for rows.Next() {
-		var row db.SidebarSessionIndexRow
+		var row listingdb.SidebarSessionIndexRow
 		var startedAt, endedAt, createdAt *time.Time
 		if err := rows.Scan(
 			&row.ID,
@@ -932,6 +962,14 @@ func (s *Store) GetSessionFull(
 	return &sess, nil
 }
 
+// pgChildUsageBatchSize bounds parent_session_id batches for PostgreSQL.
+// Overridable in tests to exercise multi-chunk boundaries with small fixtures.
+var pgChildUsageBatchSize = readbase.MaxSQLVars
+
+const pgChildUsageCols = `id, parent_session_id, relationship_type, agent,
+	user_message_count, total_output_tokens, peak_context_tokens,
+	has_total_output_tokens, has_peak_context_tokens, data_version`
+
 // GetChildSessions returns sessions whose
 // parent_session_id matches the given parentID.
 func (s *Store) GetChildSessions(
@@ -954,13 +992,62 @@ func (s *Store) GetChildSessions(
 	return scanPGSessionRows(rows)
 }
 
+// GetChildSessionsForUsage returns the lightweight usage fields of direct
+// non-deleted children for every supplied parent session ID, grouped by
+// parent_session_id and ordered by COALESCE(started_at, created_at) ASC, id ASC.
+func (s *Store) GetChildSessionsForUsage(
+	ctx context.Context, parentIDs []string,
+) (map[string][]listingdb.UsageDescendant, error) {
+	unique := listingdb.UniqueNonEmptyStrings(parentIDs)
+	out := make(map[string][]listingdb.UsageDescendant, len(unique))
+	if len(unique) == 0 {
+		return out, ctx.Err()
+	}
+	err := db.QueryChunkedSize(unique, pgChildUsageBatchSize, func(chunk []string) error {
+		query := "SELECT " + pgChildUsageCols +
+			" FROM sessions" +
+			" WHERE parent_session_id IS NOT NULL" +
+			" AND parent_session_id = ANY($1)" +
+			" AND deleted_at IS NULL" +
+			" ORDER BY COALESCE(started_at, created_at) ASC, id ASC"
+		rows, err := s.pg.QueryContext(ctx, query, chunk)
+		if err != nil {
+			return fmt.Errorf("querying child sessions for usage: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var child listingdb.UsageDescendant
+			if err := rows.Scan(
+				&child.ID,
+				&child.ParentSessionID,
+				&child.RelationshipType,
+				&child.Agent,
+				&child.UserMessageCount,
+				&child.TotalOutputTokens,
+				&child.PeakContextTokens,
+				&child.HasTotalOutputTokens,
+				&child.HasPeakContextTokens,
+				&child.DataVersion,
+			); err != nil {
+				return fmt.Errorf("scanning child session for usage: %w", err)
+			}
+			out[child.ParentSessionID] = append(out[child.ParentSessionID], child)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GetStats counts sessions with the sidebar's canonical root rule.
-// Other totals exclude subagents and forks, and include continuations.
+// Other totals include the same roots and continuation segments.
 func (s *Store) GetStats(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
-) (db.Stats, error) {
-	filter := pgRootSessionFilter
+) (analyticsdb.Stats, error) {
+	filter := "message_count > 0 AND deleted_at IS NULL AND " + db.StatsTotalsRootWhere(s.sessionDialect())
 	if excludeOneShot {
 		if !excludeAutomated {
 			filter += " AND (user_message_count > 1 OR is_automated = TRUE)"
@@ -993,7 +1080,7 @@ func (s *Store) GetStats(
 		FROM filtered_sessions`
 	}
 
-	var st db.Stats
+	var st analyticsdb.Stats
 	var earliest *time.Time
 	var earliestAccount *time.Time
 	err := s.pg.QueryRowContext(ctx, query, args...).Scan(
@@ -1005,7 +1092,7 @@ func (s *Store) GetStats(
 		&earliestAccount,
 	)
 	if err != nil {
-		return db.Stats{},
+		return analyticsdb.Stats{},
 			fmt.Errorf("fetching stats: %w", err)
 	}
 	if earliest != nil {
@@ -1023,7 +1110,7 @@ func (s *Store) GetStats(
 func (s *Store) GetProjects(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
-) ([]db.ProjectInfo, error) {
+) ([]listingdb.ProjectInfo, error) {
 	q := `SELECT project, COUNT(*) as session_count
 		FROM sessions
 		WHERE message_count > 0
@@ -1048,9 +1135,9 @@ func (s *Store) GetProjects(
 	}
 	defer rows.Close()
 
-	projects := []db.ProjectInfo{}
+	projects := []listingdb.ProjectInfo{}
 	for rows.Next() {
-		var pi db.ProjectInfo
+		var pi listingdb.ProjectInfo
 		if err := rows.Scan(
 			&pi.Name, &pi.SessionCount,
 		); err != nil {
@@ -1089,7 +1176,7 @@ func (s *Store) GetActiveProjectLabels(ctx context.Context) ([]string, error) {
 func (s *Store) GetAgents(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
-) ([]db.AgentInfo, error) {
+) ([]listingdb.AgentInfo, error) {
 	q := `SELECT agent, COUNT(*) as session_count
 		FROM sessions
 		WHERE message_count > 0 AND agent <> ''
@@ -1114,9 +1201,9 @@ func (s *Store) GetAgents(
 	}
 	defer rows.Close()
 
-	agents := []db.AgentInfo{}
+	agents := []listingdb.AgentInfo{}
 	for rows.Next() {
-		var a db.AgentInfo
+		var a listingdb.AgentInfo
 		if err := rows.Scan(
 			&a.Name, &a.SessionCount,
 		); err != nil {
@@ -1170,8 +1257,7 @@ func (s *Store) GetMachines(
 	return machines, rows.Err()
 }
 
-// GetBranches mirrors db.DB.GetBranches: distinct (project, branch) pairs,
-// including the empty no-branch value, scoped to root sessions with messages.
+// GetBranches mirrors the stable qualified branch metadata contract.
 func (s *Store) GetBranches(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
@@ -1199,16 +1285,91 @@ func (s *Store) GetBranches(
 
 	branches := []db.BranchInfo{}
 	for rows.Next() {
-		var bi db.BranchInfo
-		if err := rows.Scan(&bi.Project, &bi.Branch); err != nil {
+		var branch db.BranchInfo
+		if err := rows.Scan(&branch.Project, &branch.Branch); err != nil {
 			return nil, fmt.Errorf("scanning branch: %w", err)
 		}
-		bi.Token = db.EncodeBranchFilterToken(bi.Project, bi.Branch)
-		branches = append(branches, bi)
+		branch.Token = db.EncodeBranchFilterToken(branch.Project, branch.Branch)
+		branches = append(branches, branch)
 	}
 	return branches, rows.Err()
 }
 
 func (s *Store) GetMatchingMachineIDs(ctx context.Context, candidates []string) ([]string, error) {
 	return db.MatchingMachineIDs(ctx, s.pg, db.PostgresQueryDialect(), candidates)
+}
+
+// SearchBranchNames mirrors db.DB.SearchBranchNames for PostgreSQL.
+func (s *Store) SearchBranchNames(
+	ctx context.Context, query listingdb.BranchQuery,
+) (listingdb.BranchResult, error) {
+	query = listingdb.NormalizeBranchQuery(query)
+	q := `SELECT git_branch FROM sessions
+		WHERE message_count > 0
+		  AND deleted_at IS NULL`
+	pb := &paramBuilder{}
+	if query.Scope == db.BranchScopeRoots {
+		q += " AND relationship_type NOT IN ('subagent', 'fork')"
+	}
+	if query.ExcludeOneShot {
+		if !query.ExcludeAutomated {
+			q += " AND (user_message_count > 1 OR is_automated = TRUE)"
+		} else {
+			q += " AND user_message_count > 1"
+		}
+	}
+	if query.ExcludeAutomated {
+		q += " AND is_automated = FALSE"
+	}
+	if len(query.Projects) > 0 {
+		q += " AND project IN " + pgInPlaceholders(query.Projects, pb)
+	}
+	if len(query.ExcludeProjects) > 0 {
+		q += " AND project NOT IN " + pgInPlaceholders(query.ExcludeProjects, pb)
+	}
+	if query.Search != "" {
+		q += ` AND git_branch ILIKE ` + pb.add(
+			"%"+db.EscapeLikePattern(query.Search)+"%") + ` ESCAPE '\'`
+	}
+	limitPlaceholder := pb.add(query.Limit + 1)
+	q += ` GROUP BY git_branch
+		ORDER BY MAX(COALESCE(ended_at, started_at, created_at)) DESC NULLS LAST, git_branch
+		LIMIT ` + limitPlaceholder
+	rows, err := s.pg.QueryContext(ctx, q, pb.args...)
+	if err != nil {
+		return listingdb.BranchResult{}, fmt.Errorf("querying branches: %w", err)
+	}
+	defer rows.Close()
+	return listingdb.ScanBranchResult(rows, query)
+}
+
+// GetSessionTreeMarker reads the parent and direct children in one query.
+func (s *Store) GetSessionTreeMarker(ctx context.Context, id string) (db.SessionTreeSnapshot, error) {
+	rows, err := s.pg.QueryContext(ctx, "SELECT id, "+sessionVersionColumns+" FROM sessions WHERE id = $1 OR (parent_session_id = $1 AND deleted_at IS NULL)", id)
+	if err != nil {
+		return db.SessionTreeSnapshot{}, err
+	}
+	defer rows.Close()
+	var parent *db.SessionTreeEntry
+	var children []db.SessionTreeEntry
+	for rows.Next() {
+		var e db.SessionTreeEntry
+		var v sessionVersionRow
+		if err := rows.Scan(append([]any{&e.ID}, v.fields()...)...); err != nil {
+			return db.SessionTreeSnapshot{}, err
+		}
+		e.Count, e.Version = v.count, v.version()
+		if e.ID == id {
+			parent = &e
+		} else {
+			children = append(children, e)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return db.SessionTreeSnapshot{}, err
+	}
+	if parent == nil {
+		return db.SessionTreeSnapshot{}, errors.New("session not found")
+	}
+	return db.NewSessionTreeSnapshot(append([]db.SessionTreeEntry{*parent}, children...))
 }

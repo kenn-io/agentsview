@@ -122,10 +122,14 @@ func TestFindRepoRoot_RepositoryChanges(t *testing.T) {
 	t.Setenv("PATH", path)
 	assert.Equal(t, canonAll([]string{repo})[0], findRepoRoot(t.Context(), repo))
 	outside := t.TempDir()
+	assert.Empty(t, findRepoRoot(t.Context(), outside))
+	// The temporary directory may sit on its own mount, and a device boundary
+	// defers to Git. The filesystem root has no boundary above it.
+	fsRoot := filepath.VolumeName(outside) + string(filepath.Separator)
 	ctx := &pausedRepoFill{Context: t.Context(), started: make(chan struct{}), resume: make(chan struct{})}
 	close(ctx.resume)
-	assert.Empty(t, findRepoRoot(ctx, outside))
-	assert.Empty(t, findRepoRoot(ctx, outside))
+	assert.Empty(t, findRepoRoot(ctx, fsRoot))
+	assert.Empty(t, findRepoRoot(ctx, fsRoot))
 	assert.Equal(t, int32(2), ctx.attempts.Load(), "ordinary non-repositories need only their eligibility bounds")
 	gitRun(t, outside, nil, "init", "-q")
 	assert.Equal(t, canonAll([]string{outside})[0], findRepoRoot(t.Context(), outside))
@@ -987,4 +991,38 @@ func TestFindRepoRoot_WindowsStartPaths(t *testing.T) {
 			assert.Equal(t, expected, findRepoRoot(t.Context(), start+string(filepath.Separator)+"missing"))
 		})
 	}
+}
+
+func TestGitToplevel_TimeoutBudget(t *testing.T) {
+	t.Run("tolerates slow git launch past 5s", func(t *testing.T) {
+		orig := gitRoot
+		t.Cleanup(func() { gitRoot = orig })
+		gitRoot = func(ctx context.Context, _ string) (string, error) {
+			select {
+			case <-time.After(10 * time.Second):
+				return "/repo", nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+		synctest.Test(t, func(t *testing.T) {
+			assert.Equal(t, "/repo", gitToplevel(t.Context(), "/repo/sub"))
+		})
+	})
+
+	t.Run("bounds hung git invocation", func(t *testing.T) {
+		orig := gitRoot
+		t.Cleanup(func() { gitRoot = orig })
+		gitRoot = func(ctx context.Context, _ string) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		}
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			assert.Empty(t, gitToplevel(t.Context(), "/repo/sub"))
+			elapsed := time.Since(start)
+			assert.GreaterOrEqual(t, elapsed, 10*time.Second)
+			assert.LessOrEqual(t, elapsed, time.Minute)
+		})
+	})
 }

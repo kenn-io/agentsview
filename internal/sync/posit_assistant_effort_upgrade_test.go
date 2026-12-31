@@ -8,11 +8,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestPositAssistantEffortUpgradeReparsesInPlaceAndLeavesOtherAgents(t *testing.T) {
+	t.Parallel()
 	const (
 		convID          = "22222222-2222-4222-8222-222222222222"
 		sessionID       = "posit-assistant:" + convID
@@ -43,7 +45,7 @@ func TestPositAssistantEffortUpgradeReparsesInPlaceAndLeavesOtherAgents(t *testi
 `), 0o600))
 
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.Open(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 	require.NoError(t, err)
 	config := EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -78,7 +80,7 @@ func TestPositAssistantEffortUpgradeReparsesInPlaceAndLeavesOtherAgents(t *testi
 	assert.Equal(t, []parser.AgentType{parser.AgentPositAssistant},
 		db.ScopedDataVersionProviders(previousVersion, previousVersion+1),
 		"the effort capture must reparse only Posit Assistant sources in place")
-	reopened, err := db.Open(t.Context(), archivePath)
+	reopened, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, reopened.Close()) }()
 	upgraded := NewEngine(t.Context(), reopened, config)

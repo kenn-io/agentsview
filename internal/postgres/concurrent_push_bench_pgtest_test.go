@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -20,12 +21,11 @@ func BenchmarkPGConcurrentPush(b *testing.B) {
 	const writers, sessions, messages = 4, 400, 20
 	pgURL := testPGURL(b)
 	schema := pgUsageBenchmarkSchema(b)
-	b.Cleanup(func() { cleanNamedPGSchema(b, pgURL, schema) })
 	syncers := make([]*Sync, writers)
-	locals := make([]*db.DB, writers)
+	locals := make([]*archivedb.DB, writers)
 	writerSessions := make([][]db.Session, writers)
 	for writer := range writers {
-		local, err := db.Open(b.Context(), filepath.Join(b.TempDir(), "archive.db"))
+		local, err := archivedb.Wrap(db.Open(b.Context(), filepath.Join(b.TempDir(), "archive.db")))
 		require.NoError(b, err)
 		b.Cleanup(func() { require.NoError(b, local.Close()) })
 		locals[writer] = local

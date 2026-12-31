@@ -1,6 +1,6 @@
 <script lang="ts">
   import { modelPickerItems } from "../../utils/model-groups.js";
-  import { Card } from "@kenn-io/kit-ui";
+  import { Card, LoadError, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import { onMount, onDestroy, untrack } from "svelte";
   import RangePicker from "../shared/RangePicker.svelte";
   import {
@@ -23,20 +23,16 @@
   import SessionHealthSection from "./SessionHealthSection.svelte";
   import TopSessions from "./TopSessions.svelte";
   import ActiveFilters from "./ActiveFilters.svelte";
+  import SelectionChips from "./SelectionChips.svelte";
   import SessionFilterControl from "../filters/SessionFilterControl.svelte";
   import SidebarToggleButton from "../layout/SidebarToggleButton.svelte";
   import FilterDropdown from "../usage/FilterDropdown.svelte";
-  import {
-    analytics,
-    ANALYTICS_DEFAULT_WINDOW_DAYS,
-  } from "../../stores/analytics.svelte.js";
+  import { analytics, ANALYTICS_DEFAULT_WINDOW_DAYS } from "../../stores/analytics.svelte.js";
   import { outcomeTotals } from "../../stores/outcomeTotals.svelte.js";
   import { settings } from "../../stores/settings.svelte.js";
   import { analyticsPageDates } from "../../stores/analyticsPageDates.js";
-  import {
-    sessions,
-    filtersToParams,
-  } from "../../stores/sessions.svelte.js";
+  import { sessions } from "../../stores/sessions.svelte.js";
+  import { filtersToParams } from "../../stores/sessionFilters.js";
   import { events } from "../../stores/events.svelte.js";
   import { starred } from "../../stores/starred.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
@@ -54,6 +50,8 @@
   import { exportAnalyticsCSV } from "../../utils/csv-export.js";
   import RefreshControl from "../shared/RefreshControl.svelte";
   import { m } from "../../i18n/index.js";
+  import { AnalyticsService } from "../../api/generated/index.js";
+  import { errorTelemetry } from "../../utils/error-telemetry.js";
 
   interface Props {
     suppressSessionDateRestore?: boolean;
@@ -109,9 +107,7 @@
     }
   }
 
-  function parseSessionAnalyticsWindowDays(
-    raw: string | undefined,
-  ): number | null {
+  function parseSessionAnalyticsWindowDays(raw: string | undefined): number | null {
     if (!raw) return null;
     const n = Number.parseInt(raw, 10);
     if (!Number.isInteger(n) || n <= 0 || String(n) !== raw) {
@@ -166,30 +162,24 @@
   }
 
   function sessionDateFiltersAreClear(): boolean {
-    return !sessions.filters.date &&
-      !sessions.filters.dateFrom &&
-      !sessions.filters.dateTo;
+    return !sessions.filters.date && !sessions.filters.dateFrom && !sessions.filters.dateTo;
   }
 
   function analyticsDateYokeIsClear(): boolean {
     return (
       !hasSessionDateParams(router.params) &&
-      parseSessionAnalyticsWindowDays(
-        router.params[SESSION_ANALYTICS_WINDOW_PARAM],
-      ) === null &&
+      parseSessionAnalyticsWindowDays(router.params[SESSION_ANALYTICS_WINDOW_PARAM]) === null &&
       sessionDateFiltersAreClear() &&
       yokedDates.range === null
     );
   }
 
-  function syncSessionFiltersForDateState(
-    state: PanelDateState,
-  ): boolean {
+  function syncSessionFiltersForDateState(state: PanelDateState): boolean {
     const before = JSON.stringify(filtersToParams(sessions.filters));
     const params = panelDateToSessionFilterParams(state);
     sessions.applyPanelDateFilters(
       params,
-      state.mode === "rolling" ? state.windowDays ?? null : null,
+      state.mode === "rolling" ? (state.windowDays ?? null) : null,
     );
     const after = JSON.stringify(filtersToParams(sessions.filters));
     return before !== after;
@@ -218,8 +208,7 @@
       isPinned: analytics.isPinned,
       windowDays: analytics.windowDays,
       selectedDate: analytics.selectedDate,
-      selectedDow: analytics.selectedDow,
-      selectedHour: analytics.selectedHour,
+      weekHours: [...analytics.selectedWeekHours],
     });
   }
 
@@ -246,16 +235,34 @@
     });
   }
 
+  // One message replaces the dashboard only when no part of it has anything
+  // to show: every chart failed alike, and the GitHub totals are empty or
+  // failed the same way. Otherwise each part keeps its own error box.
+  const loadFailed = $derived(
+    analytics.allPanelsFailed &&
+      outcomeTotals.stats === null &&
+      (outcomeTotals.error === null ||
+        (outcomeTotals.error === analytics.errors.summary &&
+          outcomeTotals.errorCode === analytics.errorCodes.summary)),
+  );
+
   async function refreshAnalytics(): Promise<void> {
     cancelInitialLoad();
     const refresh = analytics.fetchAll();
     // A pull-request lookup can take minutes, so refresh keeps its totals;
     // changing the window or filters reloads them through the outcome effect.
-    const outcomes = outcomeWindow && !outcomeFiltersUnsupported &&
+    const outcomes =
+      outcomeWindow &&
+      !outcomeFiltersUnsupported &&
       (!outcomeTotals.includePullRequests || outcomeTotals.pullRequestLookupFailed)
-      ? outcomeTotals.load(outcomeWindow)
-      : undefined;
-    if (!router.isRootPath && !suppressSessionDateRefresh) {
+        ? outcomeTotals.load(outcomeWindow)
+        : undefined;
+    if (
+      !router.isRootPath &&
+      !suppressSessionDateRefresh &&
+      (!hasSessionDateParams(router.params) ||
+        parseSessionAnalyticsWindowDays(router.params[SESSION_ANALYTICS_WINDOW_PARAM]) !== null)
+    ) {
       const state = currentAnalyticsPanelDate();
       if (state && !analyticsDateYokeIsClear()) {
         yokedDates.updateFromPanel(state);
@@ -275,9 +282,7 @@
 
   function shortTz(tz: string): string {
     const slash = tz.lastIndexOf("/");
-    return slash >= 0
-      ? tz.slice(slash + 1).replace(/_/g, " ")
-      : tz;
+    return slash >= 0 ? tz.slice(slash + 1).replace(/_/g, " ") : tz;
   }
 
   let knownModels: string[] = $state([]);
@@ -310,16 +315,36 @@
   const modelItems = $derived(
     modelPickerItems(knownModels, analytics.model, analytics.modelAliases),
   );
-  function handleExportCSV() {
-    exportAnalyticsCSV({
-      from: analytics.from,
-      to: analytics.to,
+  let exporting = $state(false);
+
+  async function handleExportCSV() {
+    const selected = analytics.selectedDate
+      ? { from: analytics.selectedDate, to: analytics.selectedDate }
+      : analytics.selectedActivityRange;
+    const data = {
+      from: selected?.from ?? analytics.from,
+      to: selected?.to ?? analytics.to,
       summary: analytics.summary,
       activity: analytics.activity,
       projects: analytics.projects,
       tools: analytics.tools,
       velocity: analytics.velocity,
-    });
+      activityFailed: false,
+    };
+    // The timeline keeps the full range while days are selected, so their
+    // Activity table needs its own read.
+    if (selected) {
+      exporting = true;
+      data.activity = await AnalyticsService.getApiV1AnalyticsActivity({
+        ...analytics.filterParams(),
+        granularity: "day",
+      }).catch(() => {
+        data.activityFailed = true;
+        return null;
+      });
+      exporting = false;
+    }
+    exportAnalyticsCSV(data);
   }
 
   let unsubEvents: (() => void) | undefined;
@@ -360,11 +385,17 @@
   // The outcome totals are read on their own, not through analytics.fetchAll,
   // because the GitHub half of the aggregation shells out once per repository
   // and must never be pulled into the page's normal refresh.
-  const outcomeFiltersUnsupported = $derived(Boolean(
-    analytics.machine || analytics.model || analytics.termination ||
-    analytics.minUserMessages > 0 || analytics.recentlyActive ||
-    analytics.selectedDow !== null || analytics.selectedHour !== null,
-  ));
+  const outcomeFiltersUnsupported = $derived(
+    Boolean(
+      analytics.branch ||
+      analytics.machine ||
+      analytics.model ||
+      analytics.termination ||
+      analytics.minUserMessages > 0 ||
+      analytics.recentlyActive ||
+      analytics.selectedWeekHours.size > 0,
+    ),
+  );
 
   const outcomeWindow = $derived.by(() => {
     if (sync.serverVersion?.session_stats_available !== true) return null;
@@ -382,6 +413,7 @@
       timezone: analytics.timezone,
       agent: analytics.agent || undefined,
       includeProject: analytics.project ? [analytics.project] : undefined,
+      excludeProject: analytics.excludeUnknownProject ? ["unknown"] : undefined,
       includeOneShot: analytics.includeOneShot,
       includeAutomated: analytics.includeAutomated,
     };
@@ -420,44 +452,57 @@
   $effect(() => {
     if (sessions.machineFilterPending) return;
     const headerProject = sessions.filters.project;
+    const hideUnknownProject = sessions.filters.hideUnknownProject;
     const headerMachine = sessions.filters.machine;
+    const headerBranch = sessions.filters.branch;
     const headerAgent = sessions.filters.agent;
     const headerTermination = sessions.filters.termination;
     const headerRecentlyActive = sessions.filters.recentlyActive;
-    const headerMinUserMessages =
-      sessions.filters.minUserMessages;
-    const headerIncludeOneShot =
-      sessions.filters.includeOneShot;
-    const headerIncludeAutomated =
-      sessions.filters.includeAutomated;
+    const headerMinUserMessages = sessions.filters.minUserMessages;
+    const headerIncludeOneShot = sessions.filters.includeOneShot;
+    const headerIncludeAutomated = sessions.filters.includeAutomated;
+    const headerDays = sessions.listDays;
 
     const curProject = untrack(() => analytics.project);
     const curMachine = untrack(() => analytics.machine);
+    const curBranch = untrack(() => analytics.branch);
     const curAgent = untrack(() => analytics.agent);
     const curTermination = untrack(() => analytics.termination);
-    const curRecentlyActive = untrack(
-      () => analytics.recentlyActive,
-    );
-    const curMinUser = untrack(
-      () => analytics.minUserMessages,
-    );
-    const curIncludeOneShot = untrack(
-      () => analytics.includeOneShot,
-    );
-    const curIncludeAutomated = untrack(
-      () => analytics.includeAutomated,
-    );
-    const curAutomatedScope = untrack(
-      () => analytics.automatedScope,
+    const curRecentlyActive = untrack(() => analytics.recentlyActive);
+    const curMinUser = untrack(() => analytics.minUserMessages);
+    const curIncludeOneShot = untrack(() => analytics.includeOneShot);
+    const curIncludeAutomated = untrack(() => analytics.includeAutomated);
+    const curAutomatedScope = untrack(() => analytics.automatedScope);
+    const curSelectedDays = untrack(() =>
+      analytics.selectedDate
+        ? { from: analytics.selectedDate, to: analytics.selectedDate }
+        : analytics.selectedActivityRange,
     );
 
     let changed = false;
+    // Selected days last only while the session list still shows them.
+    if (
+      curSelectedDays !== null &&
+      (headerDays?.from !== curSelectedDays.from || headerDays.to !== curSelectedDays.to)
+    ) {
+      analytics.selectedDate = null;
+      analytics.selectedActivityRange = null;
+      changed = true;
+    }
     if (curProject !== headerProject) {
       analytics.project = headerProject;
       changed = true;
     }
+    if (untrack(() => analytics.hideUnknownProject) !== hideUnknownProject) {
+      analytics.hideUnknownProject = hideUnknownProject;
+      changed = true;
+    }
     if (curMachine !== headerMachine) {
       analytics.machine = headerMachine;
+      changed = true;
+    }
+    if (curBranch !== headerBranch) {
+      analytics.branch = headerBranch;
       changed = true;
     }
     if (curAgent !== headerAgent) {
@@ -474,9 +519,7 @@
       changed = true;
     }
 
-    const minUserVal = headerMinUserMessages > 0
-      ? headerMinUserMessages
-      : 0;
+    const minUserVal = headerMinUserMessages > 0 ? headerMinUserMessages : 0;
     if (curMinUser !== minUserVal) {
       analytics.minUserMessages = minUserVal;
       changed = true;
@@ -491,9 +534,7 @@
       analytics.includeAutomated = headerIncludeAutomated;
       changed = true;
     }
-    const headerAutomatedScope = headerIncludeAutomated
-      ? "all"
-      : "human";
+    const headerAutomatedScope = headerIncludeAutomated ? "all" : "human";
     if (curAutomatedScope !== headerAutomatedScope) {
       analytics.automatedScope = headerAutomatedScope;
       changed = true;
@@ -513,14 +554,12 @@
       if (route !== "sessions") return;
       if (router.isRootPath) {
         if (lastAnalyticsDateUrlSignature !== "root-landing") {
-          analytics.applyRollingWindow(
-            ANALYTICS_DEFAULT_WINDOW_DAYS,
-          );
+          analytics.applyRollingWindow(ANALYTICS_DEFAULT_WINDOW_DAYS);
           startAnalyticsLoad(lastAnalyticsDateUrlSignature === null && !analyticsDateUrlInitRan);
         }
         lastAnalyticsDateUrlSignature = "root-landing";
         analyticsDateUrlInitRan = false;
-        analyticsDateUrlInitComplete = false;
+        analyticsDateUrlInitComplete = true;
         sessionDateIntentEstablished = false;
         return;
       }
@@ -529,9 +568,7 @@
         earliest: earliestSession,
       });
       const hasDateParams = hasSessionDateParams(params);
-      const windowDays = parseSessionAnalyticsWindowDays(
-        params[SESSION_ANALYTICS_WINDOW_PARAM],
-      );
+      const windowDays = parseSessionAnalyticsWindowDays(params[SESSION_ANALYTICS_WINDOW_PARAM]);
       let state: PanelDateState | null = null;
 
       if (windowDays !== null) {
@@ -543,12 +580,8 @@
       const firstRun = !analyticsDateUrlInitRan;
       const initialHydration = firstRun && !userDateSelectionPending;
       userDateSelectionPending = false;
-      const dateSignature = sessionAnalyticsDateUrlSignature(
-        params,
-        state,
-      );
-      const dateChanged = firstRun ||
-        lastAnalyticsDateUrlSignature !== dateSignature;
+      const dateSignature = sessionAnalyticsDateUrlSignature(params, state);
+      const dateChanged = firstRun || lastAnalyticsDateUrlSignature !== dateSignature;
 
       if (!state) {
         if (hasDateParams) {
@@ -567,14 +600,9 @@
             onSessionDateRestoreSuppressed?.();
           } else {
             const seed = yokedDates.seedForPanel();
-            const retained = seed
-              ? null
-              : analyticsPageDates.restoreWithIntent("sessions");
-            state = seed
-              ? rangeToPanelDate(seed)
-              : retained?.state ?? null;
-            sessionDateIntentEstablished = seed !== null ||
-              retained?.explicitDateIntent === true;
+            const retained = seed ? null : analyticsPageDates.restoreWithIntent("sessions");
+            state = seed ? rangeToPanelDate(seed) : (retained?.state ?? null);
+            sessionDateIntentEstablished = seed !== null || retained?.explicitDateIntent === true;
           }
           if (state) {
             changed = applyAnalyticsPanelDate(state);
@@ -590,8 +618,7 @@
           state = rollingPanelDate(analytics.windowDays);
           if (state) {
             changed = applyAnalyticsPanelDate(state);
-            const sessionChanged =
-              syncSessionFiltersForDateState(state);
+            const sessionChanged = syncSessionFiltersForDateState(state);
             yokedDates.updateFromPanel(state);
             if (sessionChanged) sessions.load();
           }
@@ -610,7 +637,7 @@
       if (dateChanged) {
         sessionDateIntentEstablished = true;
         changed = applyAnalyticsPanelDate(state);
-        sessionChanged = syncSessionFiltersForDateState(state);
+        sessionChanged = windowDays !== null && syncSessionFiltersForDateState(state);
         yokedDates.updateFromPanel(state);
       }
       if (changed || initialHydration) {
@@ -632,23 +659,17 @@
     outcomeTotals.reset();
     const state = currentAnalyticsPanelDate();
     if (state) {
-      analyticsPageDates.retain(
-        "sessions",
-        state,
-        sessionDateIntentEstablished,
-      );
+      analyticsPageDates.retain("sessions", state, sessionDateIntentEstablished);
     }
     unsubEvents?.();
   });
+  let analyticsPageEl = $state<HTMLDivElement>();
 </script>
 
-<div class="analytics-page">
+<div class="analytics-page" bind:this={analyticsPageEl}>
   <div class="analytics-toolbar">
     {#if !ui.isMobileViewport && !ui.sidebarOpen}
-      <div
-        class="toolbar-filter-anchor"
-        data-sidebar-focus-region="content"
-      >
+      <div class="toolbar-filter-anchor" data-sidebar-focus-region="content">
         <SidebarToggleButton placement="content" />
         <SessionFilterControl
           showDisplay={false}
@@ -683,7 +704,12 @@
       onToggle={(name) => analytics.toggleModel(name)}
       onSelectAll={() => analytics.clearModel()}
     />
-    <button class="export-btn" onclick={handleExportCSV}>
+    <SelectionChips />
+    <button
+      class="export-btn"
+      onclick={handleExportCSV}
+      disabled={analytics.isQuerying || exporting}
+    >
       {m.analytics_export_csv()}
     </button>
   </div>
@@ -692,90 +718,118 @@
 
   <div
     class="analytics-content"
-    class:querying={analytics.isQuerying}
     aria-busy={analytics.isQuerying}
+    {@attach overlayScrollbars({ axis: "y", host: analyticsPageEl })}
   >
     {#if analytics.isQuerying}
       <div class="query-progress" aria-hidden="true"></div>
     {/if}
 
-    <SummaryCards />
-
-    <div class="chart-grid">
-      <Card level="default" padding="none" class="chart-panel wide">
-        <Heatmap />
-      </Card>
-
-      <Card level="default" padding="none" class="chart-panel">
-        <div class="chart-header">
-          <h3 class="chart-title">
-            {m.analytics_activity_by_day_hour()}
-            <span class="tz-label">
-              {shortTz(analytics.timezone)}
-            </span>
-          </h3>
-        </div>
-        <ActivityTimeline
-          deferInitialFetch={initialLoadDeferred}
-          onRangeSelect={handleActivityRangeSelect}
-          onRangeClear={handleActivityRangeClear}
+    {#if loadFailed && (analytics.isQuerying || outcomeTotals.loading)}
+      <div class="analytics-retrying" role="status">
+        <Spinner size={24} label={m.analytics_loading()} />
+      </div>
+    {:else if loadFailed}
+      {@const code = analytics.errorCodes.summary}
+      <div
+        class="analytics-unavailable"
+        {@attach errorTelemetry("analytics", analytics.errors.summary)}
+      >
+        <LoadError
+          title={m.analytics_load_failed()}
+          code={typeof code === "number" ? code : undefined}
+          unreachable={code === "network"}
+          message={analytics.errors.summary ?? undefined}
+          onretry={refreshAnalytics}
+          retryLabel={m.shared_try_again()}
+          copyLabel={m.shared_copy_details()}
+          copiedLabel={m.common_copied()}
+          failedLabel={m.common_copy_failed()}
+          codeLabel={m.shared_error_code()}
+          unreachableLabel={m.shared_unreachable()}
+          networkLabel={m.shared_error_network()}
+          unknownLabel={m.shared_error_unknown()}
         />
-        <div class="chart-divider"></div>
-        <HourOfWeekHeatmap />
-      </Card>
+      </div>
+    {:else}
+      <SummaryCards />
 
-      <Card level="default" padding="none" class="chart-panel">
-        <TopSessions />
-      </Card>
+      <div class="chart-grid">
+        <Card level="default" padding="none" class="chart-panel wide">
+          <Heatmap />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel wide">
-        <ProjectBreakdown />
-      </Card>
+        <Card level="default" padding="none" class="chart-panel">
+          <div class="chart-header">
+            <h3 class="chart-title">
+              {m.analytics_activity_by_day_hour()}
+              <span class="tz-label">
+                {shortTz(analytics.timezone)}
+              </span>
+            </h3>
+          </div>
+          <ActivityTimeline
+            deferInitialFetch={initialLoadDeferred}
+            onRangeSelect={handleActivityRangeSelect}
+            onRangeClear={handleActivityRangeClear}
+          />
+          <div class="chart-divider"></div>
+          <HourOfWeekHeatmap />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel">
-        <SessionShape />
-      </Card>
+        <Card level="default" padding="none" class="chart-panel">
+          <TopSessions />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel wide">
-        <ToolUsage />
-      </Card>
+        <Card level="default" padding="none" class="chart-panel wide">
+          <ProjectBreakdown />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel wide">
-        <TopSkills />
-      </Card>
+        <Card level="default" padding="none" class="chart-panel">
+          <SessionShape />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel wide">
-        <SkillTrend />
-      </Card>
+        <Card level="default" padding="none" class="chart-panel wide">
+          <ToolUsage />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel wide">
-        <VelocityMetrics />
-      </Card>
+        <Card level="default" padding="none" class="chart-panel wide">
+          <TopSkills />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel wide">
-        <AgentComparison />
-      </Card>
+        <Card level="default" padding="none" class="chart-panel wide">
+          <SkillTrend />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel wide">
-        <OutcomeTotals
-          stats={outcomeTotals.stats}
-          loading={outcomeTotals.loading}
-          unavailable={outcomeFiltersUnsupported}
-          backendAvailable={sync.serverVersion?.session_stats_available}
-          githubConfigured={settings.githubConfigured}
-          error={outcomeTotals.error}
-          includePullRequests={outcomeTotals.includePullRequests}
-          onIncludePullRequests={() => {
-            if (outcomeWindow) void outcomeTotals.loadWithPullRequests(outcomeWindow);
-          }}
-          onRetry={() => {
-            if (outcomeWindow) void outcomeTotals.retry(outcomeWindow);
-          }}
-        />
-      </Card>
-    </div>
+        <Card level="default" padding="none" class="chart-panel wide">
+          <VelocityMetrics />
+        </Card>
 
-    <SessionHealthSection />
+        <Card level="default" padding="none" class="chart-panel wide">
+          <AgentComparison />
+        </Card>
+
+        <Card level="default" padding="none" class="chart-panel wide">
+          <OutcomeTotals
+            stats={outcomeTotals.stats}
+            loading={outcomeTotals.loading}
+            unavailable={outcomeFiltersUnsupported}
+            backendAvailable={sync.serverVersion?.session_stats_available}
+            githubConfigured={settings.githubConfigured}
+            error={outcomeTotals.error}
+            includePullRequests={outcomeTotals.includePullRequests}
+            onIncludePullRequests={() => {
+              if (outcomeWindow) void outcomeTotals.loadWithPullRequests(outcomeWindow);
+            }}
+            onRetry={() => {
+              if (outcomeWindow) void outcomeTotals.retry(outcomeWindow);
+            }}
+          />
+        </Card>
+      </div>
+
+      <SessionHealthSection />
+    {/if}
   </div>
 </div>
 
@@ -810,8 +864,9 @@
     font-size: 11px;
     font-weight: 500;
     color: var(--text-muted);
-    cursor: pointer;
-    transition: background 0.1s, color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s;
     margin-left: auto;
   }
 
@@ -823,19 +878,23 @@
   .analytics-content {
     flex: 1;
     overflow-y: auto;
-    /* Reserve the scrollbar's width up front so right-aligned controls do not
-       shift when loaded results first make a tall pane scroll. */
-    scrollbar-gutter: stable;
     padding: 16px;
     display: flex;
     flex-direction: column;
     gap: 16px;
     position: relative;
-    transition: opacity 0.12s;
   }
 
-  .analytics-content.querying {
-    opacity: 0.88;
+  .analytics-unavailable {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .analytics-retrying {
+    flex: 1;
+    display: grid;
+    place-items: center;
   }
 
   .query-progress {
@@ -846,11 +905,7 @@
     z-index: 4;
     height: 2px;
     overflow: hidden;
-    background: color-mix(
-      in srgb,
-      var(--accent-blue) 16%,
-      transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 16%, transparent);
   }
 
   .query-progress::before {

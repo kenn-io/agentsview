@@ -13,12 +13,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
 func TestReplicaWatchHealthRecordsPushOutcomes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := replicaWatchHealthPath(dir, "clickhouse")
 	clock := time.Date(2026, 10, 26, 15, 59, 0, 0, time.UTC)
@@ -267,7 +271,7 @@ func TestReplicaPushWatchOwnersRecordHealth(t *testing.T) {
 				}, failed)
 
 				time.Sleep(time.Minute)
-				h.floor <- time.Now()
+				h.retryAfterBackoff()
 				receiveArchiveTest(t, h.attempts)
 				synctest.Wait()
 				succeeded, err := loadReplicaWatchRecord(path)
@@ -311,8 +315,8 @@ func TestReplicaWatchRecordsStartupFailures(t *testing.T) {
 				daemon := pushRuntimeServer(t, "/api/v1/push/pg", func(http.ResponseWriter, *http.Request) {
 					assert.Fail(t, "a watcher that failed to start must not push")
 				})
-				host, port := splitTestServerURL(t, daemon.URL)
-				writeDaemonRuntimeForTest(t, dataDir, host, port, version, false)
+				host, port := clitest.SplitTestServerURL(t, daemon.URL)
+				runtimetest.WriteDaemonRuntime(t, dataDir, host, port, buildinfo.Version, false)
 				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "sessions.db"), []byte("not a database"), 0o600))
 				return "reading archive mode"
 			},
@@ -320,7 +324,7 @@ func TestReplicaWatchRecordsStartupFailures(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := testDataDir(t)
+			dir := clitest.DataDir(t)
 			t.Setenv("AGENTSVIEW_PG_URL", "postgres://user@127.0.0.1:1/archive")
 			cfg, _, err := loadPGServeConfigForTest(t)
 			require.NoError(t, err)
@@ -361,7 +365,7 @@ type statusStubReplica struct {
 }
 
 func (r statusStubReplica) Status(
-	ctx context.Context, _ *db.DB, _ storage.ConfiguredReplica, _, _ []string,
+	ctx context.Context, _ *archivedb.DB, _ storage.ConfiguredReplica, _, _ []string,
 ) (storage.ReplicaStatus, error) {
 	return storage.ReplicaStatus{Rows: []storage.StatusRow{{Label: "PG sessions:", Value: "7"}}}, r.status(ctx)
 }
@@ -396,10 +400,10 @@ func TestReplicaStatusMaxStaleDoesNotWaitOnReplica(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dataDir := t.TempDir()
 			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-			clearConfiguredAgentEnvVars(t)
-			isolateDefaultAgentDirs(t, dataDir)
+			clitest.ClearConfiguredAgentEnvVars(t)
+			clitest.IsolateDefaultAgentDirs(t, dataDir)
 			restoreTestLogOutput(t)
-			writeTestConfig(t, dataDir, `
+			clitest.WriteTestConfig(t, dataDir, `
 default_pg = "archive"
 
 [pg.archive]
@@ -427,7 +431,7 @@ url = "postgres://archive"
 				return ctx.Err()
 			}}
 			var runErr error
-			out := captureStdout(t, func() {
+			out := clitest.CaptureStdout(t, func() {
 				runErr = runReplicaStatus(t.Context(), backend, "archive", ReplicaStatusConfig{MaxStale: 10 * time.Minute})
 			})
 			require.Error(t, runErr)
@@ -436,4 +440,64 @@ url = "postgres://archive"
 			assert.Equal(t, tt.wantOutput == "", queried, "only a healthy record queries the replica")
 		})
 	}
+}
+
+func TestReplicaWatchProgressAvoidsStaleFailureAndFalseStall(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := replicaWatchHealthPath(dir, "pg")
+	clock := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	now := func() time.Time { return clock }
+	target := storage.ConfiguredReplica{
+		Name:   "hub",
+		Target: storage.ReplicaTarget{URL: "postgres://db.example:5432/av", Schema: "agentsview"},
+	}
+
+	h := newReplicaWatchHealth(dir, "pg", target, 15*time.Minute, now)
+	h.start()
+	h.finish(errors.New("context canceled"))
+
+	// Start a long push 30 minutes later.
+	clock = clock.Add(30 * time.Minute)
+	h.start()
+	// Before any progress arrives, the 30-minute failure streak still reports failing.
+	rec, err := loadReplicaWatchRecord(path)
+	require.NoError(t, err)
+	assert.Contains(t, replicaWatchStall(rec, clock, 10*time.Minute), "pushes have failed since")
+
+	// Once progress arrives, the push is actively advancing even after 25 minutes.
+	clock = clock.Add(25 * time.Minute)
+	h.progress(storage.PushProgress{SessionsDone: 150, SessionsTotal: 50212})
+	rec, err = loadReplicaWatchRecord(path)
+	require.NoError(t, err)
+	assert.Empty(t, replicaWatchStall(rec, clock.Add(time.Minute), 10*time.Minute),
+		"actively progressing push must not false-alarm --max-stale")
+
+	rows := replicaWatchRows(rec, clock.Add(time.Minute))
+	var labels []string
+	var runningVal string
+	for _, r := range rows {
+		labels = append(labels, r.Label)
+		if r.Label == "Watcher push running:" {
+			runningVal = r.Value
+		}
+	}
+	assert.Contains(t, runningVal, "pushing 150/50212 sessions")
+	assert.NotContains(t, labels, "Watcher failing since:",
+		"progressing push must not report Watcher failing since")
+	assert.Contains(t, labels, "Watcher previous error:")
+
+	// If progress then freezes past the limit, stall detection still catches it.
+	assert.Contains(t, replicaWatchStall(rec, clock.Add(15*time.Minute), 10*time.Minute),
+		"has not made progress since")
+
+	// Finishing clears progress state and error streak.
+	clock = clock.Add(time.Minute)
+	h.finish(nil)
+	done, err := loadReplicaWatchRecord(path)
+	require.NoError(t, err)
+	assert.True(t, done.LastProgressAt.IsZero())
+	assert.Empty(t, done.PushPhase)
+	assert.Zero(t, done.SessionsDone)
+	assert.True(t, done.FailingSince.IsZero())
 }

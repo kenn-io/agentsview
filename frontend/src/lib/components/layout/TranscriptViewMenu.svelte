@@ -15,6 +15,7 @@
     ui,
     type BlockType,
     type MessageLayout,
+    type ReadingWidth,
     type TranscriptMode,
   } from "../../stores/ui.svelte.js";
 
@@ -23,15 +24,37 @@
   // the unlabeled layout-cycle icon, the Normal/Focused toggle, and the
   // block filter funnel.
   const LAYOUTS: { id: MessageLayout; name: () => string; description: () => string }[] = [
-    { id: "default", name: m.appearance_layout_default, description: m.header_view_layout_default_description },
-    { id: "compact", name: m.appearance_layout_compact, description: m.header_view_layout_compact_description },
-    { id: "stream", name: m.appearance_layout_stream, description: m.header_view_layout_stream_description },
-    { id: "skim", name: m.appearance_layout_skim, description: m.header_view_layout_skim_description },
+    {
+      id: "default",
+      name: m.appearance_layout_default,
+      description: m.header_view_layout_default_description,
+    },
+    {
+      id: "compact",
+      name: m.appearance_layout_compact,
+      description: m.header_view_layout_compact_description,
+    },
+    {
+      id: "stream",
+      name: m.appearance_layout_stream,
+      description: m.header_view_layout_stream_description,
+    },
+    {
+      id: "skim",
+      name: m.appearance_layout_skim,
+      description: m.header_view_layout_skim_description,
+    },
   ];
 
   const MODES: { id: TranscriptMode; name: () => string }[] = [
     { id: "normal", name: m.header_view_mode_normal },
     { id: "focused", name: m.header_view_mode_focused },
+  ];
+
+  const WIDTHS: { id: ReadingWidth; name: () => string }[] = [
+    { id: "default", name: m.appearance_reading_width_default },
+    { id: "wider", name: m.appearance_reading_width_wider },
+    { id: "full", name: m.appearance_reading_width_full },
   ];
 
   const BLOCK_LABELS: Record<BlockType, () => string> = {
@@ -76,10 +99,16 @@
       <rect class="row" x="7" y="25" width="22" height="1.4" />
     {:else if layout === "compact"}
       {#each [2, 9.5, 17, 24.5] as y, index (y)}
-        <rect class="card" x="2" y={y} width="44" height="6" />
-        <rect class={index === 0 ? "rail-user" : "rail"} x="2" y={y} width="1" height="6" />
+        <rect class="card" x="2" {y} width="44" height="6" />
+        <rect class={index === 0 ? "rail-user" : "rail"} x="2" {y} width="1" height="6" />
         <rect class={index === 0 ? "head-user" : "head"} x="4" y={y + 1.2} width="6" height="1.1" />
-        <rect class={index === 2 ? "row" : "text"} x="4" y={y + 3.5} width={[36, 40, 26, 32][index]} height="1.2" />
+        <rect
+          class={index === 2 ? "row" : "text"}
+          x="4"
+          y={y + 3.5}
+          width={[36, 40, 26, 32][index]}
+          height="1.2"
+        />
       {/each}
     {:else if layout === "stream"}
       <rect class="user-wash" x="2" y="2" width="44" height="8" />
@@ -92,8 +121,20 @@
     {:else}
       {#each [2.5, 6.5, 10.5, 14.5, 18.5, 22.5, 26.5] as y, index (y)}
         {@const tool = index % 3 === 1}
-        <rect class={index === 0 ? "rail-user" : tool ? "row" : "rail"} x="3" y={y} width="1.5" height="3" />
-        <rect class={tool ? "row" : "text"} x="6.5" y={y + 0.8} width={[36, 22, 32, 38, 20, 34, 28][index]} height="1.4" />
+        <rect
+          class={index === 0 ? "rail-user" : tool ? "row" : "rail"}
+          x="3"
+          {y}
+          width="1.5"
+          height="3"
+        />
+        <rect
+          class={tool ? "row" : "text"}
+          x="6.5"
+          y={y + 0.8}
+          width={[36, 22, 32, 38, 20, 34, 28][index]}
+          height="1.4"
+        />
       {/each}
     {/if}
   </svg>
@@ -103,9 +144,11 @@
   <MenuTrigger
     class={["view-trigger", { filtered }]}
     title={triggerText}
-    ariaLabel={focused
-      ? m.header_view_trigger_label_focused({ layout: layoutName })
-      : m.header_view_trigger_label({ layout: layoutName })}
+    ariaLabel={
+      focused
+        ? m.header_view_trigger_label_focused({ layout: layoutName })
+        : m.header_view_trigger_label({ layout: layoutName })
+    }
   >
     <!-- Hidden copies of the label for every layout in both modes share
          one grid cell with the visible label, so the trigger is as wide as
@@ -114,7 +157,9 @@
     <span class="view-trigger-label-box">
       {#each LAYOUTS as layout (layout.id)}
         {#each [false, true] as inFocus (inFocus)}
-          <span class="view-trigger-sizer" aria-hidden="true">{labelFor(layout.name(), inFocus)}</span>
+          <span class="view-trigger-sizer" aria-hidden="true">
+            {labelFor(layout.name(), inFocus)}
+          </span>
         {/each}
       {/each}
       <!-- The icon, dot, and chevron travel with the visible label, which
@@ -139,7 +184,12 @@
       ariaLabel={m.header_view_layout_heading()}
     >
       {#each LAYOUTS as layout (layout.id)}
-        <MenuRadioItem value={layout.id} closeOnSelect={false} textValue={layout.name()} class="view-option">
+        <MenuRadioItem
+          value={layout.id}
+          closeOnSelect={false}
+          textValue={layout.name()}
+          class="view-option"
+        >
           <!-- The schematic sits at the right edge, so layout names share one
                text column with the mode and block-visibility labels. -->
           <span class="option">
@@ -153,6 +203,21 @@
       {/each}
     </MenuRadioGroup>
     <MenuSeparator />
+    <div class="view-heading" role="presentation">{m.appearance_reading_width()}</div>
+    <MenuRadioGroup
+      value={ui.readingWidth}
+      onchange={(value) => ui.setReadingWidth(value as ReadingWidth)}
+      ariaLabel={m.appearance_reading_width()}
+    >
+      {#each WIDTHS as width (width.id)}
+        <MenuRadioItem value={width.id} textValue={width.name()} class="view-option">
+          <span class="option-text">
+            <span class="option-name">{width.name()}</span>
+          </span>
+        </MenuRadioItem>
+      {/each}
+    </MenuRadioGroup>
+    <MenuSeparator />
     <div class="view-heading" role="presentation">{m.header_view_mode_heading()}</div>
     <MenuRadioGroup
       value={ui.transcriptMode}
@@ -160,7 +225,12 @@
       ariaLabel={m.header_view_mode_heading()}
     >
       {#each MODES as mode (mode.id)}
-        <MenuRadioItem value={mode.id} closeOnSelect={false} textValue={mode.name()} class="view-option">
+        <MenuRadioItem
+          value={mode.id}
+          closeOnSelect={false}
+          textValue={mode.name()}
+          class="view-option"
+        >
           <span class="option-text">
             <span class="option-name">{mode.name()}</span>
           </span>
@@ -239,7 +309,9 @@
     justify-self: end;
     max-width: 100%;
     border-radius: var(--radius-sm);
-    transition: background var(--transition-fast, 0.1s), box-shadow var(--transition-fast, 0.1s);
+    transition:
+      background var(--transition-fast, 0.1s),
+      box-shadow var(--transition-fast, 0.1s);
   }
 
   :global(.kit-menu__trigger.view-trigger:hover) .view-trigger-current,
@@ -304,14 +376,20 @@
     color: var(--text-muted);
   }
 
-  /* Phones put the trigger in the top bar beside its actions, where the
-     reserved label width pushed them off screen. There the trigger shows
-     only its icon, filter dot, and chevron; the tooltip and accessible
+  /* On a mobile viewport the reserved label width would crowd the session
+     title beside the trigger. There the trigger shows only its icon,
+     filter dot, and chevron; the tooltip and accessible
      name still carry the label. Matches the 760px mobile layout query. */
   @media (max-width: 760px) {
     .view-trigger-sizer,
-    .view-trigger-text {
+    .view-trigger-text,
+    .view-filter-dot:not(.shown) {
       display: none;
+    }
+
+    /* The chevron sits by its icon, as on the Resume trigger. */
+    .view-trigger-current {
+      gap: var(--space-2);
     }
   }
 
@@ -390,15 +468,41 @@
     background: var(--bg-primary);
   }
 
-  .preview .card { fill: var(--text-primary); opacity: 0.05; }
-  .preview .text { fill: var(--text-secondary); opacity: 0.55; }
+  .preview .card {
+    fill: var(--text-primary);
+    opacity: 0.05;
+  }
+  .preview .text {
+    fill: var(--text-secondary);
+    opacity: 0.55;
+  }
   .preview .head,
-  .preview .dot { fill: var(--accent-purple); opacity: 0.75; }
+  .preview .dot {
+    fill: var(--accent-purple);
+    opacity: 0.75;
+  }
   .preview .head-user,
-  .preview .dot-user { fill: var(--accent-blue); opacity: 0.85; }
-  .preview .row { fill: var(--accent-amber); opacity: 0.75; }
-  .preview .tool { fill: var(--text-primary); opacity: 0.07; }
-  .preview .rail { fill: var(--accent-purple); opacity: 0.6; }
-  .preview .rail-user { fill: var(--accent-blue); }
-  .preview .user-wash { fill: var(--accent-blue); opacity: 0.12; }
+  .preview .dot-user {
+    fill: var(--accent-blue);
+    opacity: 0.85;
+  }
+  .preview .row {
+    fill: var(--accent-amber);
+    opacity: 0.75;
+  }
+  .preview .tool {
+    fill: var(--text-primary);
+    opacity: 0.07;
+  }
+  .preview .rail {
+    fill: var(--accent-purple);
+    opacity: 0.6;
+  }
+  .preview .rail-user {
+    fill: var(--accent-blue);
+  }
+  .preview .user-wash {
+    fill: var(--accent-blue);
+    opacity: 0.12;
+  }
 </style>

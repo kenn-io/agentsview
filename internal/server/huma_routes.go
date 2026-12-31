@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"reflect"
 	"strings"
@@ -16,7 +15,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
@@ -120,11 +119,6 @@ func configureHuma() {
 	})
 }
 
-type requestInfo struct {
-	RemoteAddr string
-	Forwarded  bool
-}
-
 //nolint:recvcheck // Huma discovers Schema on values and mutates parameters through pointers.
 type optionalIntParam struct {
 	Value int
@@ -179,32 +173,42 @@ func optionalBoolValue(p optionalBoolParam) *bool {
 }
 
 const (
-	ctxKeyHumaRequestInfo contextKey = 100
-	ctxKeyHumaServer      contextKey = 101
+	ctxKeyHumaLocalhost contextKey = 100
+	ctxKeyHumaServer    contextKey = 101
 )
 
 func (s *Server) humaRequestInfoMiddleware(ctx huma.Context, next func(huma.Context)) {
-	info := requestInfo{
-		RemoteAddr: ctx.RemoteAddr(),
-		Forwarded: ctx.Header("X-Forwarded-For") != "" ||
-			ctx.Header("X-Real-IP") != "" ||
-			ctx.Header("Forwarded") != "",
-	}
+	r, _ := humago.Unwrap(ctx)
 	ctx = huma.WithValue(ctx, ctxKeyHumaServer, s)
-	next(huma.WithValue(ctx, ctxKeyHumaRequestInfo, info))
+	next(huma.WithValue(ctx, ctxKeyHumaLocalhost, isLocalhostRequest(r)))
 }
 
 func isLocalhostContext(ctx context.Context) bool {
-	info, _ := ctx.Value(ctxKeyHumaRequestInfo).(requestInfo)
-	if restrictedIngress(ctx) || info.Forwarded {
-		return false
-	}
-	host, _, err := net.SplitHostPort(info.RemoteAddr)
-	if err != nil {
-		host = info.RemoteAddr
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	local, _ := ctx.Value(ctxKeyHumaLocalhost).(bool)
+	return local
+}
+
+// schemaPrefixes keeps the published schema names of types that moved out of
+// another package. Clients depend on the names, so they do not follow the Go
+// package.
+var schemaPrefixes = map[string]string{
+	"db/sourcedb":       "Db",
+	"db/listingdb":      "Db",
+	"db/projectdb":      "Db",
+	"db/usagedb":        "Db",
+	"db/conversationdb": "Db",
+	"db/searchdb":       "Db",
+	"db/artifactdb":     "Db",
+	"db/annotationdb":   "Db",
+	"db/recalldb":       "Db",
+	"db/rebuilddb":      "Db",
+	"db/analyticsdb":    "Db",
+	"db/exportdb":       "Db",
+	"launch":            "",
+	"filewatch":         "Sync",
+	"sync/sessionwrite": "Sync",
+	"publish":           "",
+	"db/frictiondb":     "Db",
 }
 
 func agentsViewSchemaNamer(t reflect.Type, hint string) string {
@@ -222,6 +226,9 @@ func agentsViewSchemaNamer(t reflect.Type, hint string) string {
 		return name
 	}
 	pkg := strings.TrimPrefix(pkgPath, internalPrefix)
+	if prefix, ok := schemaPrefixes[pkg]; ok {
+		return prefix + name
+	}
 	pkg = strings.NewReplacer("/", "", "-", "", "_", "").Replace(pkg)
 	if pkg == "" {
 		return name
@@ -373,6 +380,25 @@ func maxBodyBytes(limit int64) func(*huma.Operation) {
 	}
 }
 
+// removeMultipartFiles deletes the files Huma's ParseMultipartForm spools to
+// disk for large file parts. net/http removes them only for the request it
+// created, but the auth and timeout middleware hand Huma copies, so nothing
+// else does. Register it last so it wraps the request Huma parses, and so it
+// runs after a streamed response body has finished reading the upload.
+func removeMultipartFiles(op *huma.Operation) {
+	op.Middlewares = append(op.Middlewares, func(ctx huma.Context, next func(huma.Context)) {
+		defer func() {
+			r, _ := humago.Unwrap(ctx)
+			if r.MultipartForm != nil {
+				if err := r.MultipartForm.RemoveAll(); err != nil {
+					log.Printf("removing multipart upload files: %v", err)
+				}
+			}
+		}()
+		next(ctx)
+	})
+}
+
 func streamResponse() func(*huma.Operation) {
 	return func(op *huma.Operation) {
 		op.Responses = map[string]*huma.Response{
@@ -460,9 +486,7 @@ func (s *Server) humaReadDeadline(timeout time.Duration) func(*huma.Operation) {
 	return func(op *huma.Operation) {
 		op.Middlewares = append(op.Middlewares, func(ctx huma.Context, next func(huma.Context)) {
 			_, writer := humago.Unwrap(ctx)
-			err := http.NewResponseController(writer).SetReadDeadline(
-				time.Now().Add(timeout),
-			)
+			err := extendRequestReadDeadline(writer, timeout)
 			if err != nil && !errors.Is(err, http.ErrNotSupported) {
 				log.Printf("extending request read deadline: %v", err)
 				_ = huma.WriteErr(
@@ -474,6 +498,10 @@ func (s *Server) humaReadDeadline(timeout time.Duration) func(*huma.Operation) {
 			next(ctx)
 		})
 	}
+}
+
+func extendRequestReadDeadline(writer http.ResponseWriter, timeout time.Duration) error {
+	return http.NewResponseController(writer).SetReadDeadline(time.Now().Add(timeout))
 }
 
 func handleHumaContextError(err error) error {
@@ -497,12 +525,27 @@ const writerClosedRetryAfterSeconds = "5"
 // maintenance pass is a transient 503 with Retry-After so clients retry once the
 // barrier lifts. It returns nil for any other error. Read endpoints never
 // produce ErrWriterClosed, so folding it in here is safe for every call site.
+func dataPreparingError() error {
+	headers := http.Header{}
+	headers.Add("Retry-After", writerClosedRetryAfterSeconds)
+	return huma.ErrorWithHeaders(&apiResponseError{
+		Status:  http.StatusServiceUnavailable,
+		Message: "Data is still being prepared. Retry shortly.",
+	}, headers)
+}
+
 func handleHumaReadOnly(err error) error {
+	if err == nil {
+		return nil
+	}
 	if errors.Is(err, db.ErrReadOnly) {
 		return apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
 	if errors.Is(err, db.ErrWriterClosed) {
 		return err
+	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		return dataPreparingError()
 	}
 	return nil
 }
@@ -517,9 +560,9 @@ func writerClosedError(stale bool) error {
 
 func writerClosedResponse(appendHeader func(string, string), stale bool) *apiResponseError {
 	appendHeader("Retry-After", writerClosedRetryAfterSeconds)
-	message := "archive is briefly read-only for a maintenance pass; retry shortly"
+	message := "archive is read-only for a maintenance pass; retry after it finishes"
 	if stale {
-		message = "archive is read-only while it rebuilds"
+		message = "archive is read-only while it rebuilds; retry after it finishes"
 	}
 	return &apiResponseError{
 		Status:  http.StatusServiceUnavailable,
@@ -532,7 +575,7 @@ func writerClosedResponse(appendHeader func(string, string), stale bool) *apiRes
 // the 503 + Retry-After instead of an HTTP-200 SSE error event or a generic
 // 500 (mirrors the push handlers' pre-stream gate).
 func (s *Server) rejectWriterClosedWrite() error {
-	if local, ok := s.db.(*db.DB); ok && local.WriterClosed() {
+	if local, ok := s.db.(*archivedb.DB); ok && local.WriterClosed() {
 		return writerClosedError(s.archiveStale())
 	}
 	return nil
@@ -547,7 +590,10 @@ func (s *Server) SerializeArchiveWrite(ctx context.Context, work func() error) e
 	if s.engine != nil {
 		return s.engine.RunExclusive(work)
 	}
-	if local, ok := s.db.(*db.DB); ok {
+	if local, ok := s.db.(*archivedb.DB); ok {
+		if s.cfg.HostedRawMode() || local.ReadOnly() {
+			return db.ErrReadOnly
+		}
 		return s.syncEngineForLocal(ctx, local).RunExclusive(work)
 	}
 	return work()
@@ -562,7 +608,10 @@ func (s *Server) tryArchiveWrite(ctx context.Context, work func() error) error {
 	if s.engine != nil {
 		return s.engine.TryRunExclusive(work)
 	}
-	if local, ok := s.db.(*db.DB); ok {
+	if local, ok := s.db.(*archivedb.DB); ok {
+		if s.cfg.HostedRawMode() || local.ReadOnly() {
+			return db.ErrReadOnly
+		}
 		return s.syncEngineForLocal(ctx, local).TryRunExclusive(work)
 	}
 	return work()
@@ -588,6 +637,9 @@ func serverError(err error) error {
 	if handled := handleHumaContextError(err); handled != nil {
 		return handled
 	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		return dataPreparingError()
+	}
 	if errors.Is(err, db.ErrWriterClosed) {
 		return err
 	}
@@ -606,6 +658,9 @@ func internalError(logPrefix string, err error) error {
 	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return handled
+	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		return dataPreparingError()
 	}
 	if err != nil {
 		log.Printf("%s: %v", logPrefix, err)
@@ -626,7 +681,7 @@ type intIDPathInput struct {
 
 type messagePathInput struct {
 	ID        string `path:"id" required:"true" doc:"Session ID"`
-	MessageID int64  `path:"messageId" required:"true" doc:"Message ordinal"`
+	MessageID int64  `path:"messageId" required:"true" doc:"Message ID, from the message's id field"`
 }
 
 type BoolIncludeInput struct {

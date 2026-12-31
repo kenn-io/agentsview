@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // hybridFakeSearcher is a canned db.VectorSearcher for PG hybrid tests: it
@@ -91,6 +92,7 @@ const (
 // result whose anchor ordinal is the keyword-matched message (overriding the
 // vector leg's chunk anchor) and whose snippet centers on the keyword text.
 func TestPGHybridBothLegsFuseKeywordAnchor(t *testing.T) {
+	t.Parallel()
 	f := &hybridFakeSearcher{hits: []db.VectorHit{
 		{
 			SessionID: "s1", Ordinal: 1, OrdinalStart: 1, OrdinalEnd: 2,
@@ -124,6 +126,7 @@ func TestPGHybridBothLegsFuseKeywordAnchor(t *testing.T) {
 // hit found only by the vector leg and a hit found only by the keyword leg
 // both survive fusion, not just the leg-overlapping ones.
 func TestPGHybridVectorOnlyAndKeywordOnlyBothAppear(t *testing.T) {
+	t.Parallel()
 	f := &hybridFakeSearcher{hits: []db.VectorHit{
 		{SessionID: "vec-only", Ordinal: 0, Score: 0.9, Snippet: "totally unrelated content"},
 	}}
@@ -146,12 +149,41 @@ func TestPGHybridVectorOnlyAndKeywordOnlyBothAppear(t *testing.T) {
 	assert.ElementsMatch(t, []string{"kw-only", "vec-only"}, ids)
 }
 
+// TestPGHybridFillsPastDeletedMessages matches the SQLite contract: a vector
+// hit on a message the store no longer holds gives its place to the next
+// unit, as it does in semantic mode, instead of leaving the page short.
+func TestPGHybridFillsPastDeletedMessages(t *testing.T) {
+	t.Parallel()
+	f := &hybridFakeSearcher{hits: []db.VectorHit{
+		{SessionID: "a", Ordinal: 7, OrdinalStart: 7, OrdinalEnd: 7, Score: 0.9, Snippet: "deleted message"},
+		{SessionID: "b", Ordinal: 0, Score: 0.8, Snippet: "notes for b"},
+		{SessionID: "c", Ordinal: 0, Score: 0.7, Snippet: "notes for c"},
+		{SessionID: "d", Ordinal: 0, Score: 0.6, Snippet: "notes for d"},
+	}}
+	store := wireHybrid(t, f)
+	for _, id := range []string{"a", "b", "c", "d"} {
+		insertCSSession(t, store, id, "proj", "claude", hybridStart, hybridEnd)
+		insertCSUnitMessage(t, store, id, 0, "user", "notes for "+id, false, false)
+	}
+
+	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
+		Pattern: "absentword", Mode: "hybrid", Limit: 2,
+	})
+	require.NoError(t, err, "SearchContent hybrid")
+	var ids []string
+	for _, m := range page.Matches {
+		ids = append(ids, m.SessionID)
+	}
+	assert.Equal(t, []string{"b", "c"}, ids)
+}
+
 // TestPGHybridKeywordHitOutsideUniverseKeepsMessageGranularity pins the
 // no-unit escape hatch: a keyword hit on a message with no containing mirror
 // unit survives fusion under its own message-granularity key with its own
 // ordinal, carrying a structurally derived unit range (the uncovered hit sits
 // in a two-message assistant run) rather than a self-range.
 func TestPGHybridKeywordHitOutsideUniverseKeepsMessageGranularity(t *testing.T) {
+	t.Parallel()
 	f := &hybridFakeSearcher{hits: []db.VectorHit{
 		{SessionID: "covered", Ordinal: 0, Score: 0.9, Snippet: "unrelated content"},
 	}}
@@ -188,6 +220,7 @@ func TestPGHybridKeywordHitOutsideUniverseKeepsMessageGranularity(t *testing.T) 
 // subordinate hit, while scope=subordinate keeps only them. The keyword-leg
 // subordinate flag comes from the resolved unit.
 func TestPGHybridScopeFiltersBothLegs(t *testing.T) {
+	t.Parallel()
 	f := &hybridFakeSearcher{
 		hits: []db.VectorHit{
 			{SessionID: "topvec", Ordinal: 0, Score: 0.9, Snippet: "topvec body"},
@@ -230,11 +263,12 @@ func TestPGHybridScopeFiltersBothLegs(t *testing.T) {
 	}
 }
 
-// TestPGHybridRRFOrderParity pins that the page order equals what db.RRFMerge
+// TestPGHybridRRFOrderParity pins that the page order equals what searchdb.RRFMerge
 // produces for the two legs' known ranks: the doubly-ranked unit leads, then a
 // tie between the two single-leg units breaks by ascending fusion key (the
 // message key sorts before the unit key), independent of session recency.
 func TestPGHybridRRFOrderParity(t *testing.T) {
+	t.Parallel()
 	f := &hybridFakeSearcher{hits: []db.VectorHit{
 		{SessionID: "both", Ordinal: 0, Score: 0.9, Snippet: "needle here"},
 		{SessionID: "vec", Ordinal: 0, Score: 0.8, Snippet: "no match here"},
@@ -255,49 +289,24 @@ func TestPGHybridRRFOrderParity(t *testing.T) {
 	// The vector leg ranks [both, vec]; the keyword leg ranks [both, kw]
 	// (both/kw match "needle"; vec does not). "both" resolves to the vector
 	// unit in both legs; "kw" has no unit, so it keeps a message key.
-	vecRanked := []db.RankedUnit{
-		{Key: db.UnitFusionKey("both", 0)}, {Key: db.UnitFusionKey("vec", 0)},
+	vecRanked := []searchdb.RankedUnit{
+		{Key: searchdb.UnitFusionKey("both", 0)}, {Key: searchdb.UnitFusionKey("vec", 0)},
 	}
-	kwRanked := []db.RankedUnit{
-		{Key: db.UnitFusionKey("both", 0)}, {Key: db.MessageFusionKey("kw", 0)},
+	kwRanked := []searchdb.RankedUnit{
+		{Key: searchdb.UnitFusionKey("both", 0)}, {Key: searchdb.MessageFusionKey("kw", 0)},
 	}
-	merged := db.RRFMerge([][]db.RankedUnit{vecRanked, kwRanked}, 50)
+	merged := searchdb.RRFMerge([][]searchdb.RankedUnit{vecRanked, kwRanked})
 	keyToSession := map[string]string{
-		db.UnitFusionKey("both", 0):  "both",
-		db.UnitFusionKey("vec", 0):   "vec",
-		db.MessageFusionKey("kw", 0): "kw",
+		searchdb.UnitFusionKey("both", 0):  "both",
+		searchdb.UnitFusionKey("vec", 0):   "vec",
+		searchdb.MessageFusionKey("kw", 0): "kw",
 	}
 	want := make([]string, len(merged))
 	for i, u := range merged {
 		want[i] = keyToSession[u.Unit.Key]
 	}
 	require.Equal(t, want, hybridSessionIDs(page),
-		"page order must match db.RRFMerge over the two legs")
-}
-
-// TestPGHybridKeywordSnippetCentersOnTerm pins the term-aware keyword snippet:
-// a two-term query whose terms are non-adjacent in the message (so the raw
-// pattern is not a literal substring) centers the snippet on a matched term, not
-// the message start. The first matched term sits far past the start window, so
-// under the old raw-pattern centering the snippet would not contain it.
-func TestPGHybridKeywordSnippetCentersOnTerm(t *testing.T) {
-	f := &hybridFakeSearcher{}
-	store := wireHybrid(t, f)
-
-	// "alpha" lands at byte 160, past the ~60-char start snippet window; "omega"
-	// follows later. The raw pattern "alpha omega" is not a substring.
-	lead := strings.Repeat("x ", 80)
-	content := lead + "alpha then a stretch of filler words before omega ends it"
-	insertCSSession(t, store, "s1", "proj", "claude", hybridStart, hybridEnd)
-	insertCSUnitMessage(t, store, "s1", 0, "user", content, false, false)
-
-	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
-		Pattern: "alpha omega", Mode: "hybrid", Limit: 50,
-	})
-	require.NoError(t, err, "SearchContent hybrid")
-	require.Len(t, page.Matches, 1, "the two-term keyword hit survives")
-	assert.Contains(t, page.Matches[0].Snippet, "alpha",
-		"snippet centers on a matched term, not the message start")
+		"page order must match searchdb.RRFMerge over the two legs")
 }
 
 // hybridSessionIDs projects a page's matches to session IDs in order.
@@ -310,6 +319,7 @@ func hybridSessionIDs(page db.ContentSearchPage) []string {
 }
 
 func TestPGHybridSnippetUsesDialogue(t *testing.T) {
+	t.Parallel()
 	for _, leg := range []string{"keyword", "fused", "vector"} {
 		t.Run(leg, func(t *testing.T) {
 			f := &hybridFakeSearcher{}
@@ -343,4 +353,22 @@ func TestPGHybridSnippetUsesDialogue(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPGHybridLongKeywordPreview(t *testing.T) {
+	t.Parallel()
+	store := wireHybrid(t, &hybridFakeSearcher{})
+	insertCSSession(t, store, "preview", "proj", "claude", hybridStart, hybridEnd)
+	prefix := "startmarker " + strings.Repeat("padding ", 80)
+	image := "data:image/png;base64," + strings.Repeat("payloadA", 50)
+	body := prefix + "caption (" + image + ") needle " + strings.Repeat("padding ", 80) + "target" + strings.Repeat(" padding", 80) + " endmarker"
+	insertCSUnitMessage(t, store, "preview", 0, "user", body, false, false)
+	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "needle target", Mode: "hybrid"})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Contains(t, page.Matches[0].Snippet, "caption")
+	assert.NotContains(t, page.Matches[0].Snippet, "payloadA")
+	assert.Contains(t, page.Matches[0].Snippet, "needle")
+	assert.NotContains(t, page.Matches[0].Snippet, "startmarker")
+	assert.NotContains(t, page.Matches[0].Snippet, "endmarker")
 }

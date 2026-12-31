@@ -15,6 +15,7 @@ import (
 )
 
 func TestSyncAllSinceCortexHistoryUpdateTriggersResync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

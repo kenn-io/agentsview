@@ -1,417 +1,386 @@
-package db
+package db_test
 
 import (
+	"database/sql"
 	"fmt"
+	"math/rand/v2"
 	"path/filepath"
-	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
-type substringHit struct {
-	Location string
-	Ordinal  int
+type countedRows struct {
+	steps *atomic.Int64
+	count int64
 }
 
-func substringHits(t *testing.T, d *DB, f ContentSearchFilter) []substringHit {
-	t.Helper()
-	page, err := d.SearchContent(t.Context(), f)
-	require.NoError(t, err, "%s %q", f.Mode, f.Pattern)
-	hits := []substringHit{}
-	for _, m := range page.Matches {
-		hits = append(hits, substringHit{m.Location, m.Ordinal})
-	}
-	return hits
-}
+func (a *countedRows) Step()       { a.steps.Add(1); a.count++ }
+func (a *countedRows) Done() int64 { return a.count }
 
-// countMessagesForSubstringIndex sets a session's message count high enough
-// that searches over it take the index for patterns that list a few
-// messages.
-func countMessagesForSubstringIndex(t *testing.T, d *DB, id string) {
-	t.Helper()
-	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET message_count = 100 WHERE id = ?`, id)
-	require.NoError(t, err)
-}
-
-func requireSubstringIndexIntact(t *testing.T, d *DB) {
-	t.Helper()
-	for _, table := range []string{"message_trigram_fts", "thinking_trigram_fts"} {
-		_, err := d.getWriter().Exec(t.Context(),
-			fmt.Sprintf("INSERT INTO %[1]s(%[1]s) VALUES('integrity-check')", table))
-		require.NoError(t, err, table)
-	}
-}
-
-// The index only narrows the rows LIKE checks, so every search must return
-// what a full scan returns: ASCII case folding, non-ASCII case kept
-// distinct, LIKE wildcards and quotes taken literally, patterns too short
-// for the index, patterns longer than the trigram cap, and thinking text.
-func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
-	d := testDB(t)
-	seedSearchSession(t, d, "s1", "proj", [][2]string{
-		{"user", "Please check the Deploy-Window settings"},
-		{"assistant", `Done: 100% complete_now and "ship it" twice`},
-		{"user", "\u00dcber alles"},
-		{"assistant", "\u00fcber alles"},
-		{"user", "ab cd"},
-	})
-	insertMessages(t, d, Message{
-		SessionID: "s1", Ordinal: 5, Role: "assistant", Content: "answer",
-		ThinkingText: "private plan mentions zebra-crossing",
-		Timestamp:    "2026-05-20T12:00:05Z",
-	})
-	countMessagesForSubstringIndex(t, d, "s1")
-	for _, pattern := range []string{"deploy-window", "zebra-crossing"} {
-		candidates, err := d.substringCandidates(t.Context(), ContentSearchFilter{Pattern: pattern}, pattern)
-		require.NoError(t, err)
-		require.NotEmpty(t, candidates.message.sql, pattern)
-		require.NotEmpty(t, candidates.thinking.sql, pattern)
-	}
-
-	patterns := map[string][]substringHit{
-		"deploy-window":  {{"message", 0}},
-		"100% complete_": {{"message", 1}},
-		`"ship it"`:      {{"message", 1}},
-		"\u00fcber":      {{"message", 3}},
-		"\u00dcBER":      {{"message", 2}},
-		"ab":             {{"message", 4}},
-		"zebra-crossing": {{"thinking", 5}},
-		`Done: 100% complete_now and "ship it" twice`: {{"message", 1}},
-		"nothing-here": {},
-	}
-	indexed := map[string][]substringHit{}
-	for pattern, want := range patterns {
-		got := substringHits(t, d, ContentSearchFilter{Pattern: pattern, Limit: 50})
-		assert.Equal(t, want, got, "substring %q", pattern)
-		indexed["substring "+pattern] = got
-		indexed["regex "+pattern] = substringHits(t, d,
-			ContentSearchFilter{Pattern: regexQuoteForTest(pattern), Mode: "regex", Limit: 50})
-	}
-
-	for _, stmt := range dropSubstringIndexSQL {
-		_, err := d.getWriter().Exec(t.Context(), stmt)
-		require.NoError(t, err, stmt)
-	}
-	require.False(t, d.hasSubstringIndex(t.Context()))
-	for pattern := range patterns {
-		assert.Equal(t, indexed["substring "+pattern],
-			substringHits(t, d, ContentSearchFilter{Pattern: pattern, Limit: 50}), "substring %q", pattern)
-		assert.Equal(t, indexed["regex "+pattern],
-			substringHits(t, d, ContentSearchFilter{Pattern: regexQuoteForTest(pattern), Mode: "regex", Limit: 50}),
-			"regex %q", pattern)
-	}
-}
-
-func regexQuoteForTest(pattern string) string {
-	out := make([]rune, 0, len(pattern))
-	for _, r := range pattern {
-		switch r {
-		case '\\', '.', '+', '*', '?', '(', ')', '|', '[', ']', '{', '}', '^', '$':
-			out = append(out, '\\')
-		}
-		out = append(out, r)
-	}
-	return string(out)
-}
-
-// Inserts, edits to message, dialogue, and thinking text, transcript
-// replacement, and session deletion must each keep the index equal to the
-// stored text; a missing entry would hide a real match.
-func TestSubstringIndexFollowsMessageWrites(t *testing.T) {
-	d := testDB(t)
+func TestToolSubstringSelectivityBoundsSizing(t *testing.T) {
+	d := coretest.Open(t)
 	ctx := t.Context()
-	seedSearchSession(t, d, "s1", "proj", [][2]string{
-		{"user", "original request"},
-		{"assistant", "original answer"},
-	})
-	countMessagesForSubstringIndex(t, d, "s1")
-	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "original", Limit: 50}), 2)
-
-	for _, stmt := range []string{
-		`UPDATE messages SET content = 'rewritten request' WHERE session_id = 's1' AND ordinal = 0`,
-		`UPDATE messages SET dialogue_text = 'projected answer' WHERE session_id = 's1' AND ordinal = 1`,
-		`UPDATE messages SET thinking_text = 'quiet reasoning' WHERE session_id = 's1' AND ordinal = 1`,
-	} {
-		_, err := d.getWriter().Exec(ctx, stmt)
-		require.NoError(t, err, stmt)
-	}
-	requireSubstringIndexIntact(t, d)
-	assert.Equal(t, []substringHit{{"message", 0}},
-		substringHits(t, d, ContentSearchFilter{Pattern: "rewritten", Limit: 50}))
-	assert.Equal(t, []substringHit{{"message", 1}},
-		substringHits(t, d, ContentSearchFilter{Pattern: "projected", Limit: 50}))
-	assert.Equal(t, []substringHit{{"thinking", 1}},
-		substringHits(t, d, ContentSearchFilter{Pattern: "quiet reasoning", Limit: 50}))
-	assert.Empty(t, substringHits(t, d, ContentSearchFilter{Pattern: "original", Limit: 50}))
-
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s1", []Message{
-		userMsg("s1", 0, "replacement prompt"),
-		{SessionID: "s1", Ordinal: 1, Role: "assistant", Content: "replacement reply", ThinkingText: "fresh reasoning"},
+	coretest.SeedSearchSession(t, d, "s", "project", [][2]string{{"assistant", "running"}})
+	_, err := d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
+ INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
+ SELECT m.id,m.session_id,'Read','Read',CASE WHEN i=1 THEN 'needle' WHEN i<=6 THEN 'review agent' ELSE 'other' END,CASE WHEN i=1 THEN 'needle' ELSE 'other' END FROM messages m,n WHERE m.session_id='s'`)
+	require.NoError(t, err)
+	_, err = d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
+ INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+ SELECT 's',0,'','stdout','success',CASE WHEN i=1 THEN 'needle' ELSE 'other' END,6,i FROM n`)
+	require.NoError(t, err)
+	reader := d.RawReader()
+	reader.SetMaxOpenConns(1)
+	conn, err := reader.Conn(ctx)
+	require.NoError(t, err)
+	var steps atomic.Int64
+	require.NoError(t, conn.Raw(func(raw any) error {
+		return raw.(*db.DiagnosticReaderConn).RegisterAggregator("count", func() *countedRows { return &countedRows{steps: &steps} }, true)
 	}))
-	requireSubstringIndexIntact(t, d)
-	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "replacement", Limit: 50}), 2)
-	assert.Equal(t, []substringHit{{"thinking", 1}},
-		substringHits(t, d, ContentSearchFilter{Pattern: "fresh reasoning", Limit: 50}))
-
-	require.NoError(t, d.DeleteSession(ctx, "s1"))
-	requireSubstringIndexIntact(t, d)
-	var rows int
-	require.NoError(t, d.getReader().QueryRow(ctx,
-		`SELECT count(*) FROM message_trigram_fts WHERE message_trigram_fts MATCH '"rep" AND "lac"'`).Scan(&rows))
-	assert.Zero(t, rows)
-}
-
-// An archive from before the index gets it on its next writable open, and a
-// bulk import that drops the search indexes falls back to scanning until it
-// rebuilds them.
-func TestSubstringIndexBuiltForExistingArchiveAndBulkImport(t *testing.T) {
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := Open(ctx, path)
-	require.NoError(t, err)
-	for _, stmt := range dropSubstringIndexSQL {
-		_, err := d.getWriter().Exec(ctx, stmt)
-		require.NoError(t, err, stmt)
-	}
-	seedSearchSession(t, d, "s1", "proj", [][2]string{
-		{"user", "written before the upgrade"},
-		{"assistant", "kept answer"},
-	})
-	require.NoError(t, d.Close())
-
-	d, err = Open(ctx, path)
-	require.NoError(t, err)
-	defer d.Close()
-	require.True(t, d.hasSubstringIndex(ctx))
-	countMessagesForSubstringIndex(t, d, "s1")
-	requireSubstringIndexIntact(t, d)
-	assert.Equal(t, []substringHit{{"message", 0}},
-		substringHits(t, d, ContentSearchFilter{Pattern: "before the upgrade", Limit: 50}))
-
-	require.NoError(t, d.DropFTS(ctx))
-	require.False(t, d.hasSubstringIndex(ctx))
-	insertMessages(t, d, asstMsg("s1", 2, "imported while dropped"))
-	assert.Equal(t, []substringHit{{"message", 2}},
-		substringHits(t, d, ContentSearchFilter{Pattern: "while dropped", Limit: 50}))
-
-	require.NoError(t, d.RebuildFTS(ctx))
-	require.True(t, d.hasSubstringIndex(ctx))
-	requireSubstringIndexIntact(t, d)
-	assert.Equal(t, []substringHit{{"message", 2}},
-		substringHits(t, d, ContentSearchFilter{Pattern: "while dropped", Limit: 50}))
-}
-
-// A pattern the index lists for few messages drives the search from the
-// index; one it lists for more than a quarter of the scope's messages, and
-// patterns or scopes the index cannot help, keep the scan.
-func TestSubstringCandidatesOnlyForSelectivePatterns(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	insertSession(t, d, "s1", "proj", func(s *Session) {
-		s.MessageCount = 8
-		s.UserMessageCount = 4
-	})
-	for i := range 8 {
-		content := "common words here"
-		if i == 3 {
-			content = "rare-token here"
-		}
-		insertMessages(t, d, asstMsg("s1", i, content))
-	}
-	candidates := func(f ContentSearchFilter) substringCandidateFilters {
-		t.Helper()
-		got, err := d.substringCandidates(ctx, f, f.Pattern)
+	require.NoError(t, conn.Close())
+	for _, source := range []string{"tool_input", "tool_result"} {
+		steps.Store(0)
+		f := db.ContentSearchFilter{Pattern: "needle", Sources: []string{source}}
+		candidates, err := coretest.TestSubstringCandidates(t, d, ctx, f, []string{f.Pattern})
 		require.NoError(t, err)
-		return got
+		if source == "tool_input" {
+			require.NotEmpty(t, candidates.ToolInput.SQL)
+			assert.LessOrEqual(t, steps.Load(), int64(5))
+		} else {
+			require.NotEmpty(t, candidates.ToolResult.SQL)
+			require.NotEmpty(t, candidates.ToolEvent.SQL)
+			assert.LessOrEqual(t, steps.Load(), int64(10))
+		}
 	}
-
-	rare := candidates(ContentSearchFilter{Pattern: "rare-token"})
-	require.NotEmpty(t, rare.message.sql)
-	rows, err := d.getReader().Query(ctx,
-		"EXPLAIN QUERY PLAN SELECT m.id FROM messages m WHERE m.content LIKE '%rare-token%'"+rare.message.sql,
-		rare.message.args...)
+	steps.Store(0)
+	f := db.ContentSearchFilter{Pattern: "review agent", Sources: []string{"tool_input"}}
+	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
-	defer rows.Close()
-	var plan strings.Builder
-	for rows.Next() {
-		var id, parent, notused int
-		var detail string
-		require.NoError(t, rows.Scan(&id, &parent, &notused, &detail))
-		plan.WriteString(detail + "\n")
-	}
-	require.NoError(t, rows.Err())
-	assert.Contains(t, plan.String(), "SEARCH m USING INTEGER PRIMARY KEY (rowid=?)")
-	assert.Contains(t, plan.String(), "VIRTUAL TABLE INDEX 0:M")
-
-	assert.Empty(t, candidates(ContentSearchFilter{Pattern: "common"}).message.sql)
-	assert.Empty(t, candidates(ContentSearchFilter{Pattern: "ra"}).message.sql)
-	assert.Empty(t, candidates(ContentSearchFilter{Pattern: "rare-token", SessionID: "s1"}).message.sql)
-	assert.Equal(t, []substringHit{{"message", 3}},
-		substringHits(t, d, ContentSearchFilter{Pattern: "rare-token", Limit: 50}))
-	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "common", Limit: 50}), 7)
+	candidates, err := d.SubstringCandidates(ctx, snapshot.Tx, f, [][]string{{f.Pattern}}, 2, 64, 4)
+	require.NoError(t, err)
+	require.NotEmpty(t, candidates.ToolInput.SQL)
+	// Sizing must inspect much less than the 100-row scope.
+	require.Less(t, steps.Load(), int64(50))
+	require.NoError(t, snapshot.Close())
 }
 
-// An archive import drops the index with the other FTS tables. A search that
-// chose index filters just before the drop must rerun as a scan instead of
-// failing on the missing tables.
-func TestSubstringSearchScansWhenImportDropsIndexMidSearch(t *testing.T) {
-	d := testDB(t)
+func TestToolSubstringGrowthRespectsKnownScope(t *testing.T) {
+	t.Parallel()
+	d := coretest.Open(t)
 	ctx := t.Context()
-	seedSearchSession(t, d, "s1", "proj", [][2]string{
-		{"user", "where is the rare-token"},
-		{"assistant", "nothing to see"},
-	})
-	countMessagesForSubstringIndex(t, d, "s1")
-	f := ContentSearchFilter{
-		Pattern: "rare-token", Limit: 50,
-		Sources: []string{"messages", "thinking", "tool_input", "tool_result"},
-	}
-
-	var usedIndex []bool
-	page, err := searchWithSubstringCandidates(ctx, d, f, f.Pattern,
-		func(candidates substringCandidateFilters) (ContentSearchPage, error) {
-			usedIndex = append(usedIndex, candidates.message.sql != "")
-			if len(usedIndex) == 1 {
-				require.NoError(t, d.DropFTS(ctx))
-			}
-			return d.substringSearchPage(ctx, f, candidates)
-		})
+	coretest.SeedSearchSession(t, d, "local", "local", [][2]string{{"assistant", "running"}})
+	coretest.SeedSearchSession(t, d, "remote", "remote", [][2]string{{"assistant", "running"}})
+	_, err := d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<30)
+INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
+SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='local' AND i<=6 THEN 'needle' ELSE 'other' END,CASE WHEN m.session_id='remote' OR i<=5 THEN 'needle' ELSE 'other' END FROM messages m,n WHERE m.session_id='remote' OR i<=20`)
 	require.NoError(t, err)
-	assert.Equal(t, []bool{true, false}, usedIndex)
-	require.Len(t, page.Matches, 1)
-	assert.Equal(t, "message", page.Matches[0].Location)
-	assert.Equal(t, 0, page.Matches[0].Ordinal)
+	f := db.ContentSearchFilter{Pattern: "needle", Project: "local", Sources: []string{"tool_input", "tool_result"}, Limit: 2}
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	_, err = d.SubstringCandidates(ctx, snapshot.Tx, f, [][]string{{f.Pattern}}, 2, 64, 4)
+	require.NoError(t, err)
+	var cached int
+	require.NoError(t, snapshot.Tx.QueryRowContext(ctx, "SELECT count(*) FROM content_sub_cands_tr").Scan(&cached))
+	require.Equal(t, 6, cached)
 }
 
-// Cached serving queries open their snapshot during QueryContext and can finish
-// against an index dropped afterwards. Cold read-only queries take their first
-// step during Next and must retry as a scan when the index has disappeared.
-func TestRegexSearchScansWhenImportDropsIndexBeforeFirstRow(t *testing.T) {
+func TestToolSubstringGrowthCountsScopeBeforeFill(t *testing.T) {
+	t.Parallel()
+	d := coretest.Open(t)
+	ctx := t.Context()
+	coretest.SeedSearchSession(t, d, "local", "local", [][2]string{{"assistant", "running"}})
+	coretest.SeedSearchSession(t, d, "remote", "remote", [][2]string{{"assistant", "running"}})
+	_, err := d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
+SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='remote' OR i<=2 THEN 'needle' ELSE 'other' END FROM messages m,n WHERE m.session_id='remote' OR i<=10`)
+	require.NoError(t, err)
+	f := db.ContentSearchFilter{Pattern: "needle", Project: "local", Sources: []string{"tool_input"}, Limit: 1}
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	_, err = d.SubstringCandidates(ctx, snapshot.Tx, f, [][]string{{f.Pattern}}, 1, 64, 1)
+	require.NoError(t, err)
+	var cached int
+	require.NoError(t, snapshot.Tx.QueryRowContext(ctx, "SELECT count(*) FROM content_sub_cands_ti").Scan(&cached))
+	require.Equal(t, 3, cached)
+}
+
+func TestToolSubstringSelectivityThreshold(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		cold      bool
-		wantIndex []bool
+		name       string
+		rows       int
+		wantInput  bool
+		wantResult bool
 	}{
-		{"serving", false, []bool{true}},
-		{"cold read-only", true, []bool{true, false}},
+		{"below quarter", 3, false, false},
+		{"at quarter", 4, true, false},
+		{"below quarter for two matches", 7, true, false},
+		{"at quarter for two matches", 8, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			archive := testDB(t)
+			d := coretest.Open(t)
 			ctx := t.Context()
-			seedSearchSession(t, archive, "s1", "proj", [][2]string{
-				{"user", "where is the rare-token"},
-				{"assistant", "nothing to see"},
-			})
-			countMessagesForSubstringIndex(t, archive, "s1")
-			d := archive
-			if tc.cold {
-				reader, err := OpenReadOnly(ctx, archive.Path())
-				require.NoError(t, err)
-				t.Cleanup(func() { require.NoError(t, reader.Close()) })
-				d = reader
-			}
-			f := ContentSearchFilter{
-				Pattern: `rare-tok(en)`, Mode: "regex", Limit: 50,
-				Sources: []string{"messages", "thinking", "tool_input", "tool_result"},
-			}
-			re, err := regexp.Compile(f.Pattern)
+			coretest.SeedSearchSession(t, d, "s", "project", [][2]string{{"assistant", "running"}})
+			_, err := d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
+ INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
+ SELECT m.id,m.session_id,'Read','Read',CASE WHEN i=1 THEN 'needle' ELSE 'other' END,CASE WHEN i<=2 THEN 'needle' ELSE 'other' END FROM messages m,n WHERE m.session_id='s'`, tc.rows)
 			require.NoError(t, err)
-			lit := LiteralPrefix(f.Pattern)
-
-			var usedIndex []bool
-			matches, err := searchWithSubstringCandidates(ctx, d, f, lit,
-				func(candidates substringCandidateFilters) ([]ContentMatch, error) {
-					usedIndex = append(usedIndex, candidates.message.sql != "")
-					rows, err := d.regexCandidateRows(ctx, f, lit, candidates)
-					if err != nil {
-						return nil, err
-					}
-					if len(usedIndex) == 1 {
-						require.NoError(t, archive.DropFTS(ctx))
-					}
-					return regexMatches(f, re, rows)
-				})
+			f := db.ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_input", "tool_result"}}
+			candidates, err := coretest.TestSubstringCandidates(t, d, ctx, f, []string{f.Pattern})
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantIndex, usedIndex)
-			require.Len(t, matches, 1)
-			assert.Equal(t, "message", matches[0].Location)
-			assert.Equal(t, 0, matches[0].Ordinal)
+			assert.Equal(t, tc.wantInput, candidates.ToolInput.SQL != "")
+			assert.Equal(t, tc.wantResult, candidates.ToolResult.SQL != "")
 		})
 	}
 }
 
-// Terms search prefilters sessions through the index only for terms it
-// lists selectively, and returns the same exchanges as the scan.
-func TestSearchContentTermsIndexMatchesScan(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	for i, msgs := range [][2]string{
-		{"Deploy-Window opened", "the beta setting is required"},
-		{"alpha%_ marker here", "beta follows"},
-		{"nothing relevant", "still nothing"},
-		{"Über alles", "über reply"},
-	} {
-		id := fmt.Sprintf("terms-%d", i)
-		seedSearchSession(t, d, id, "proj", [][2]string{{"user", msgs[0]}, {"assistant", msgs[1]}})
-		countMessagesForSubstringIndex(t, d, id)
+func TestSubstringIndexQueryReachesLaterLiterals(t *testing.T) {
+	t.Parallel()
+	d := coretest.Open(t)
+	common := "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	coretest.InsertSession(t, d, "suffix", "proj", func(s *db.Session) { s.MessageCount = 8; s.UserMessageCount = 4 })
+	for i := range 8 {
+		body := common
+		if i == 3 {
+			body += " rare-needle"
+		}
+		coretest.InsertMessages(t, d, coretest.AsstMsg("suffix", i, body))
 	}
-	filter := func(pattern string) ContentSearchFilter {
-		return ContentSearchFilter{Pattern: pattern, Mode: "terms", Scope: "all", Limit: 50}
-	}
-	indexed, err := d.termsIndexQueries(ctx, filter("deploy-window beta"), []string{"deploy-window", "beta", "ab"})
+	literals := []string{common, "rare-needle"}
+	query, ok := db.SubstringIndexQuery(literals...)
+	require.True(t, ok)
+	assert.Contains(t, query, `"rar"`)
+	candidates, err := coretest.TestSubstringCandidates(t, d, t.Context(), db.ContentSearchFilter{Sources: []string{"messages"}}, literals)
 	require.NoError(t, err)
-	assert.Contains(t, indexed, "deploy-window")
-	assert.NotContains(t, indexed, "ab")
-
-	patterns := map[string][]substringHit{
-		"deploy-window beta": {{"message", 0}},
-		"alpha%_ beta":       {{"message", 0}},
-		"über":               {{"message", 0}},
-		"missing beta":       {},
-	}
-	before := map[string][]substringHit{}
-	for pattern, want := range patterns {
-		got := substringHits(t, d, filter(pattern))
-		assert.Equal(t, want, got, pattern)
-		before[pattern] = got
-	}
-	for _, stmt := range dropSubstringIndexSQL {
-		_, err := d.getWriter().Exec(ctx, stmt)
-		require.NoError(t, err, stmt)
-	}
-	for pattern := range patterns {
-		assert.Equal(t, before[pattern], substringHits(t, d, filter(pattern)), pattern)
-	}
+	require.NotEmpty(t, candidates.Message.SQL)
+	query, ok = db.SubstringIndexQuery(strings.Repeat("0", 40) + "needle")
+	require.True(t, ok)
+	assert.Contains(t, query, `"nee"`)
 }
 
-// Terms search gets the same rerun as substring search when an import drops
-// the index between choosing the index prefilter and running the query.
-func TestTermsSearchScansWhenImportDropsIndexMidSearch(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedSearchSession(t, d, "s1", "proj", [][2]string{
-		{"user", "where is the rare-token"},
-		{"assistant", "nothing to see"},
+func TestToolSubstringBuildBatchBounds(t *testing.T) {
+	t.Run("large row", func(t *testing.T) {
+		t.Cleanup(db.SetToolSubstringLargeBatchBytesForTest(1 << 20))
+
+		d := coretest.Open(t)
+		ctx := t.Context()
+		coretest.SeedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+		_, err := d.Writer().ExecContext(ctx, `INSERT INTO tool_calls(message_id, session_id, tool_name, category, input_json)
+	 SELECT id, session_id, 'Read', 'Read', ? FROM messages WHERE session_id='s'`, "small")
+		require.NoError(t, err)
+		_, err = d.Writer().ExecContext(ctx, `INSERT INTO tool_calls(message_id, session_id, tool_name, category, input_json)
+	 SELECT id, session_id, 'Read', 'Read', ? FROM messages WHERE session_id='s'`, strings.Repeat("x", (1<<20)+1))
+		require.NoError(t, err)
+		coretest.DropToolSubstringIndexForTest(t, d)
+		pending, err := db.PrepareToolSubstringIndex(ctx, d.Writer())
+		require.NoError(t, err)
+		require.True(t, pending)
+		done, err := db.BuildToolSubstringBatch(ctx, d.Writer(), db.NewToolSubstringBuilder())
+		require.NoError(t, err)
+		require.False(t, done)
+		var cursor string
+		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
+		assert.Equal(t, "2:0:1", cursor)
+		done, err = db.BuildToolSubstringBatch(ctx, d.Writer(), db.NewToolSubstringBuilder())
+		require.NoError(t, err)
+		require.False(t, done)
+		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
+		assert.Equal(t, "2:0:2", cursor)
 	})
-	countMessagesForSubstringIndex(t, d, "s1")
-	f := ContentSearchFilter{Pattern: "rare-token", Mode: "terms", Scope: "all", Limit: 50}
-	terms := ParseContentSearchTerms(f.Pattern)
+	t.Run("large rows packed byte bound", func(t *testing.T) {
+		t.Cleanup(db.SetToolSubstringPackedBatchBytesForTest(128 << 10))
 
-	var usedIndex []bool
-	page, err := searchWithTermsIndex(ctx, d, f, terms,
-		func(indexed map[string]string) (ContentSearchPage, error) {
-			usedIndex = append(usedIndex, len(indexed) > 0)
-			if len(usedIndex) == 1 {
-				require.NoError(t, d.DropFTS(ctx))
+		d := coretest.Open(t)
+		ctx := t.Context()
+		coretest.SeedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+		// Random text over 64 symbols has almost no repeated trigrams, so
+		// packing keeps each 8 KiB row as is. 16 rows reach the 128 KiB packed
+		// budget; the 64 MiB raw bound alone would take all 20.
+		const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
+		rng := rand.New(rand.NewPCG(1, 2))
+		body := make([]byte, 8192)
+		for range 20 {
+			for i := range body {
+				body[i] = alphabet[rng.IntN(len(alphabet))]
 			}
-			return d.termsSearchPage(ctx, f, terms, indexed)
+			_, err := d.Writer().ExecContext(ctx, `INSERT INTO tool_calls(message_id, session_id, tool_name, category, input_json)
+	 SELECT id, session_id, 'Read', 'Read', ? FROM messages WHERE session_id='s'`, string(body))
+			require.NoError(t, err)
+		}
+		coretest.DropToolSubstringIndexForTest(t, d)
+		pending, err := db.PrepareToolSubstringIndex(ctx, d.Writer())
+		require.NoError(t, err)
+		require.True(t, pending)
+		builder := db.NewToolSubstringBuilder()
+		var cursor string
+		for _, want := range []string{"2:0:16", "2:0:20"} {
+			done, err := db.BuildToolSubstringBatch(ctx, d.Writer(), builder)
+			require.NoError(t, err)
+			require.False(t, done)
+			require.NoError(t, d.Reader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
+			assert.Equal(t, want, cursor)
+		}
+	})
+	t.Run("small rows byte bound", func(t *testing.T) {
+		t.Cleanup(db.SetToolSubstringSmallBatchBytesForTest(8))
+		d := coretest.Open(t)
+		ctx := t.Context()
+		coretest.SeedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+		// Two four-byte rows fill the batch exactly.
+		_, err := d.Writer().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3))
+	 INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
+	 SELECT m.id,m.session_id,'Read','Read','abcd' FROM messages m,n WHERE m.session_id='s'`)
+		require.NoError(t, err)
+		coretest.DropToolSubstringIndexForTest(t, d)
+		pending, err := db.PrepareToolSubstringIndex(ctx, d.Writer())
+		require.NoError(t, err)
+		require.True(t, pending)
+		done, err := db.BuildToolSubstringBatch(ctx, d.Writer(), db.NewToolSubstringBuilder())
+		require.NoError(t, err)
+		require.False(t, done)
+		var cursor string
+		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
+		assert.Equal(t, "2:0:2", cursor)
+		done, err = db.BuildToolSubstringBatch(ctx, d.Writer(), db.NewToolSubstringBuilder())
+		require.NoError(t, err)
+		require.False(t, done)
+		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
+		assert.Equal(t, "2:0:3", cursor)
+	})
+	t.Run("empty rows", func(t *testing.T) {
+		t.Cleanup(db.SetToolSubstringBatchRowsForTest(2))
+		d := coretest.Open(t)
+		ctx := t.Context()
+		coretest.SeedSearchSession(t, d, "s", "project", [][2]string{{"assistant", "running"}})
+		_, err := d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
+	 INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
+	 SELECT m.id,m.session_id,'Read','Read',CASE WHEN i%2=0 THEN NULL ELSE '' END FROM messages m,n WHERE m.session_id='s'`, db.ToolSubstringBatchRows+1)
+		require.NoError(t, err)
+		coretest.DropToolSubstringIndexForTest(t, d)
+		pending, err := db.PrepareToolSubstringIndex(ctx, d.Writer())
+		require.NoError(t, err)
+		require.True(t, pending)
+		done, err := db.BuildToolSubstringBatch(ctx, d.Writer(), db.NewToolSubstringBuilder())
+		require.NoError(t, err)
+		require.False(t, done)
+		var cursor string
+		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
+		assert.Equal(t, fmt.Sprintf("2:0:%d", db.ToolSubstringBatchRows), cursor)
+		done, err = db.BuildToolSubstringBatch(ctx, d.Writer(), db.NewToolSubstringBuilder())
+		require.NoError(t, err)
+		require.False(t, done)
+		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
+		assert.Equal(t, fmt.Sprintf("2:0:%d", db.ToolSubstringBatchRows+1), cursor)
+	})
+}
+
+func TestToolSubstringUpgradeRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name, trigger, triggerName string
+		pending, repairPending     bool
+	}{
+		{"preparation", `CREATE TRIGGER fail_tool_state BEFORE INSERT ON stats WHEN new.key='tool_substring_index_ready' BEGIN SELECT RAISE(FAIL,'injected'); END`, "fail_tool_state", true, false},
+		{"repair", `CREATE TRIGGER fail_tool_ready BEFORE UPDATE ON stats WHEN new.key='tool_substring_index_ready' AND new.value='2:ready' BEGIN SELECT RAISE(FAIL,'injected'); END`, "fail_tool_ready", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			d := coretest.Open(t)
+			coretest.SeedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+			require.NoError(t, d.SetSessionDataVersion(ctx, "s", 193))
+			_, err := d.Writer().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('s',0,'','stdout','success','needle',6,0)`)
+			require.NoError(t, err)
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				if err := db.WriteUserVersion(ctx, tx, 193); err != nil {
+					return err
+				}
+				return db.AdvanceDataVersion(ctx, tx, 194)
+			}))
+			// Older builds dropped the index during a scoped upgrade.
+			coretest.DropToolSubstringIndexForTest(t, d)
+			_, err = d.Writer().ExecContext(ctx, tc.trigger)
+			require.NoError(t, err)
+			require.ErrorContains(t, d.CompleteScopedUpgrade(ctx), "injected")
+			pending, err := d.ScopedUpgradePending(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, tc.pending, pending)
+			assert.Equal(t, tc.repairPending, d.SearchRepairPending())
+			_, err = d.Writer().ExecContext(ctx, "DROP TRIGGER "+tc.triggerName)
+			require.NoError(t, err)
+			require.NoError(t, d.CompleteScopedUpgrade(ctx))
+			assert.True(t, db.HasToolSubstringIndex(ctx, d.Reader()))
+			assert.False(t, d.SearchRepairPending())
 		})
+	}
+}
+
+func TestToolSubstringDeferredUpgradeResumesBatch(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := coretest.OpenUnmanaged(t, path, "source")
+	coretest.SeedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
+	coretest.SeedToolSubstringRows(t, d, "needle input", "needle result", "needle event")
+	coretest.DropToolSubstringIndexForTest(t, d)
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := db.WriteUserVersion(ctx, tx, 193); err != nil {
+			return err
+		}
+		return db.AdvanceDataVersion(ctx, tx, 194)
+	}))
+	require.NoError(t, d.Close())
+	d, err := db.OpenWithProgress(ctx, path, config.ArchiveContentFull, nil, db.WithDeferredToolIndex())
 	require.NoError(t, err)
-	assert.Equal(t, []bool{true, false}, usedIndex)
-	require.Len(t, page.Matches, 1)
-	assert.Equal(t, "message", page.Matches[0].Location)
-	assert.Equal(t, 0, page.Matches[0].Ordinal)
+	select {
+	case <-d.SearchRepairQueued():
+		require.FailNow(t, "repair was queued before scoped completion")
+	default:
+	}
+	require.NoError(t, d.CompleteScopedUpgrade(ctx))
+	select {
+	case <-d.SearchRepairQueued():
+	default:
+		require.FailNow(t, "scoped completion did not queue repair")
+	}
+	done, err := db.BuildToolSubstringBatch(ctx, d.Writer(), db.NewToolSubstringBuilder())
+	require.NoError(t, err)
+	require.False(t, done)
+	var cursor string
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&cursor))
+	require.NoError(t, d.Close())
+	d, err = db.OpenWithProgress(ctx, path, config.ArchiveContentFull, nil, db.WithDeferredToolIndex())
+	require.NoError(t, err)
+	defer d.Close()
+	var resumed string
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", db.ToolSubstringStateKey).Scan(&resumed))
+	assert.Equal(t, cursor, resumed)
+	require.NoError(t, d.RepairMessageFTS(ctx))
+	assert.True(t, db.HasToolSubstringIndex(ctx, d.Reader()))
+}
+
+func TestToolSubstringCandidateScope(t *testing.T) {
+	t.Parallel()
+	d := coretest.Open(t)
+	ctx := t.Context()
+	coretest.SeedSearchSession(t, d, "local", "local", [][2]string{{"assistant", "running"}})
+	coretest.SeedSearchSession(t, d, "remote", "remote", [][2]string{{"assistant", "running"}})
+	_, err := d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
+SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='local' AND i<=2 THEN 'review agent' ELSE 'other' END FROM messages m,n WHERE m.session_id='remote' OR i<=4`)
+	require.NoError(t, err)
+	f := db.ContentSearchFilter{Pattern: "review agent", Project: "local", Sources: []string{"tool_input"}}
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	candidates, err := d.SubstringCandidates(ctx, snapshot.Tx, f, [][]string{{f.Pattern}}, 3, db.ToolSubstringCandidateLimit, 1024)
+	require.NoError(t, err)
+	require.Empty(t, candidates.ToolInput.SQL)
 }

@@ -1,0 +1,114 @@
+package db_test
+
+import (
+	"encoding/base64"
+	"image/color"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/assets"
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
+)
+
+func TestArchivePublishesPromptImages(t *testing.T) {
+	t.Parallel()
+	body, err := base64.StdEncoding.DecodeString(testjsonl.SolidPNGBase64(2, 2, color.RGBA{R: 200, A: 255}))
+	require.NoError(t, err)
+	ref, err := assets.Reference("image/png", body)
+	require.NoError(t, err)
+	content := "![image](" + ref + ")\n\nSee screenshot."
+	for _, tc := range []struct {
+		name                      string
+		mode                      config.ArchiveContent
+		staged, noDir, writeFails bool
+		policy                    config.ToolResultImages
+	}{
+		{name: "ordinary"},
+		{name: "drop", policy: config.ToolResultImagesDrop},
+		{name: "drop staged", staged: true, policy: config.ToolResultImagesDrop},
+		{name: "offload", policy: config.ToolResultImagesOffload},
+		{name: "staged", staged: true},
+		{name: "transcripts", mode: config.ArchiveContentTranscripts},
+		{name: "usage", mode: config.ArchiveContentUsage},
+		{name: "usage staged", mode: config.ArchiveContentUsage, staged: true},
+		{name: "no asset directory", noDir: true},
+		{name: "asset write fails", writeFails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := coretest.Open(t)
+			coretest.InsertSession(t, d, "s1", "project-a")
+			dir := t.TempDir()
+			switch {
+			case tc.noDir:
+				d.SetAssetsDir("")
+			case tc.writeFails:
+				blocked := filepath.Join(dir, "file")
+				require.NoError(t, os.WriteFile(blocked, nil, 0o600))
+				d.SetAssetsDir(blocked)
+			default:
+				d.SetAssetsDir(dir)
+			}
+			d.SetArchiveContent(tc.mode)
+			d.SetToolResultImages(tc.policy)
+			messages := []db.Message{{
+				SessionID: "s1", Role: "user", Content: content, ContentLength: len(content),
+				DialogueText: new("See screenshot."), Images: []parser.MessageImage{{Reference: ref, MediaType: "image/png", Body: body}},
+			}}
+			if tc.staged {
+				require.NoError(t, d.ReplaceSessionContentStaged(t.Context(), "s1", messages, coretest.NewScratchStagedResults(t), nil, nil))
+			} else {
+				require.NoError(t, d.InsertMessages(t.Context(), messages))
+			}
+			stored, err := d.GetAllMessages(t.Context(), "s1")
+			require.NoError(t, err)
+			require.Len(t, stored, 1)
+			filename := filepath.Join(dir, strings.TrimPrefix(ref, "asset://"))
+			switch {
+			case tc.mode == config.ArchiveContentUsage:
+				assert.NoFileExists(t, filename)
+				assert.Empty(t, stored[0].Content)
+			case tc.writeFails:
+				want := "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString(body) + ")\n\nSee screenshot."
+				assert.Equal(t, want, stored[0].Content)
+				assert.Equal(t, len(want), stored[0].ContentLength)
+			case tc.noDir || tc.policy == config.ToolResultImagesDrop:
+				want := parser.ImageUnavailable + "\n\nSee screenshot."
+				assert.Equal(t, want, stored[0].Content)
+				assert.Equal(t, len(want), stored[0].ContentLength)
+				assert.NoFileExists(t, filename)
+			default:
+				actual, err := os.ReadFile(filename)
+				require.NoError(t, err)
+				assert.Equal(t, body, actual)
+				assert.Equal(t, content, stored[0].Content)
+			}
+		})
+	}
+}
+
+func TestDropPushedPromptImages(t *testing.T) {
+	d := coretest.Open(t)
+	content := "![image](data:image/png;base64,aGVsbG8=)\n\nSee this:"
+	original := []db.Message{{Role: "user", Content: content, ContentLength: len(content), DialogueText: new("See this:")}, {Role: "assistant", Content: content}}
+	for name, project := range map[string]func([]db.Message, config.ToolResultImages) ([]db.Message, db.ToolImageStats){
+		"storage":    d.ProjectToolResultImagesWithPolicy,
+		"comparison": d.ProjectToolResultImagesForComparison,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, _ := project(original, config.ToolResultImagesDrop)
+			assert.Equal(t, "[image unavailable]\n\nSee this:", got[0].Content)
+			assert.Equal(t, len(got[0].Content), got[0].ContentLength)
+			assert.Equal(t, content, got[1].Content)
+			assert.Equal(t, content, original[0].Content)
+		})
+	}
+}

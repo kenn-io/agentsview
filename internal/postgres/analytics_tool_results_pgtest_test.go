@@ -4,21 +4,19 @@ package postgres
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/duckdb"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
 func TestAnalyticsToolResultsAreNotUserPrompts(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 	local := testDB(t)
 	ctx := t.Context()
 	started := time.Now().UTC().Add(-time.Hour).Truncate(time.Hour).Format(time.RFC3339)
@@ -44,18 +42,12 @@ func TestAnalyticsToolResultsAreNotUserPrompts(t *testing.T) {
 	store, err := NewStore(t.Context(), pgURL, "agentsview", true)
 	require.NoError(t, err)
 	defer store.Close()
-	duckPath := filepath.Join(t.TempDir(), "analytics.duckdb")
-	_, err = duckdb.Push(ctx, duckPath, local, "analytics-test-machine", storage.MirrorPushOptions{}, true, nil)
-	require.NoError(t, err)
-	duckStore, err := duckdb.NewStore(t.Context(), duckPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, duckStore.Close()) })
 	for name, backend := range map[string]interface {
-		GetAnalyticsSignalSessions(context.Context, db.AnalyticsFilter, string, int) (db.SignalSessionsResponse, error)
-		GetSessionActivity(context.Context, string) (*db.SessionActivityResponse, error)
-		GetAnalyticsActivity(context.Context, db.AnalyticsFilter, string) (db.ActivityResponse, error)
-		GetAnalyticsSessionShape(context.Context, db.AnalyticsFilter) (db.SessionShapeResponse, error)
-	}{"sqlite": local, "postgres": store, "duckdb": duckStore} {
+		GetAnalyticsSignalSessions(context.Context, db.AnalyticsFilter, string, int) (analyticsdb.SignalSessionsResponse, error)
+		GetSessionActivity(context.Context, string) (*analyticsdb.SessionActivityResponse, error)
+		GetAnalyticsActivity(context.Context, db.AnalyticsFilter, string) (analyticsdb.ActivityResponse, error)
+		GetAnalyticsSessionShape(context.Context, db.AnalyticsFilter) (analyticsdb.SessionShapeResponse, error)
+	}{"sqlite": local, "postgres": store} {
 		t.Run(name, func(t *testing.T) {
 			activity, err := backend.GetSessionActivity(ctx, "tool-results")
 			require.NoError(t, err)
@@ -83,7 +75,7 @@ func TestAnalyticsToolResultsAreNotUserPrompts(t *testing.T) {
 			}
 		})
 	}
-	stats, err := local.GetSessionStats(ctx, db.StatsFilter{Since: "28d"})
+	stats, err := local.GetSessionStats(ctx, analyticsdb.StatsFilter{Since: "28d"})
 	require.NoError(t, err)
 	require.Len(t, stats.Temporal.HourlyUTC, 1)
 	assert.Equal(t, 1, stats.Temporal.HourlyUTC[0].UserMessages)

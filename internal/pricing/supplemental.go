@@ -24,7 +24,9 @@ import (
 // a StepFun step-5-preview row, which the pinned snapshot lacks. Version 6
 // removes the temporary Bedrock Astra row now supplied by the snapshot.
 // Version 7 adds a Muse Wonder row, which the pinned snapshot lacks.
-const supplementalVersion = "7"
+// Version 8 adds an Amazon Bedrock Ergo 1.0 row under the model id OpenCode
+// reports, which the pinned snapshot lacks.
+const supplementalVersion = "8"
 
 // Canonical pricing models runtime aliases resolve to.
 // KimiK26Canonical exists in the embedded LiteLLM snapshot;
@@ -90,9 +92,17 @@ type FixedPricingAlias struct {
 // writes k2d6-agent for the K2.6 era. Codex also writes codex-auto-review for
 // auto-review threads and doesn't say which model serves them. Muse Code
 // writes bare Muse Spark ids that match both the meta/ and openrouter/meta/
-// catalog rows, so they map to Meta's own rows. A static supplemental rate
-// row for these names would hide later catalog updates for the canonical
-// model, including Pydantic time-window rates for GPT-5.6 Luna.
+// catalog rows, so they map to Meta's own rows. LiteLLM lists Gemini 4 and
+// Gemini Helium models only under provider-qualified prefixes (gemini/,
+// vertex_ai/, github_copilot/), so bare Gemini 4, versionless Gemini element
+// aliases (gemini-argon, gemini-carbon, gemini-hydrogen, gemini-neon), and
+// gemini-helium ids map to Google's gemini/ rows for flat fallback while
+// GenAI Prices still matches them through Google's provider rules. Both GenAI
+// Prices and Google's LiteLLM rows list Gemini 3.1 Pro under
+// gemini-3.1-pro-preview, so bare gemini-3.1-pro maps to that preview row
+// instead of falling back to an unrelated provider row or going unpriced. A
+// static supplemental rate row for these names would hide later catalog updates
+// for the canonical model, including Pydantic time-window rates.
 var fixedPricingAliases = []FixedPricingAlias{
 	{Name: "k2d6-agent", Canonical: KimiK26Canonical},
 	{Name: GPTReserveModelName, Canonical: GPT56LunaCanonical},
@@ -106,6 +116,16 @@ var fixedPricingAliases = []FixedPricingAlias{
 	{Name: "muse-spark-1.3", Canonical: "meta/muse-spark-1.3", Exact: true},
 	{Name: "muse-spark-1.2-contributor", Canonical: "meta/muse-spark-1.2-contributor", Exact: true},
 	{Name: "muse-spark-1.3-contributor", Canonical: "meta/muse-spark-1.3-contributor", Exact: true},
+	{Name: "gemini-3.1-pro", Canonical: "gemini-3.1-pro-preview", Exact: true},
+	{Name: "gemini-argon", Canonical: "gemini/gemini-4-argon", Exact: true},
+	{Name: "gemini-carbon", Canonical: "gemini/gemini-4-carbon", Exact: true},
+	{Name: "gemini-helium", Canonical: "gemini/gemini-helium", Exact: true},
+	{Name: "gemini-hydrogen", Canonical: "gemini/gemini-4-hydrogen", Exact: true},
+	{Name: "gemini-neon", Canonical: "gemini/gemini-4-neon", Exact: true},
+	{Name: "gemini-4-argon", Canonical: "gemini/gemini-4-argon", Exact: true},
+	{Name: "gemini-4-carbon", Canonical: "gemini/gemini-4-carbon", Exact: true},
+	{Name: "gemini-4-hydrogen", Canonical: "gemini/gemini-4-hydrogen", Exact: true},
+	{Name: "gemini-4-neon", Canonical: "gemini/gemini-4-neon", Exact: true},
 }
 
 // DateAliasedModels returns the sorted unqualified date-ambiguous
@@ -184,7 +204,7 @@ func ConfiguredAliasesDigest() string {
 }
 
 // FixedPricingAliases returns the timestamp-independent reported-name
-// mappings, copied for caller safety. DuckDB renders these as SQL CASE
+// mappings, copied for caller safety. ClickHouse renders these as SQL CASE
 // arms so aggregate usage prices the same canonical models as SQLite.
 func FixedPricingAliases() []FixedPricingAlias {
 	return slices.Clone(fixedPricingAliases)
@@ -210,7 +230,9 @@ func isDateAliasedModel(model string) bool {
 	return slices.Contains(kimiAmbiguousDateAliases, pricingAliasName(model))
 }
 
-func fixedCanonicalModel(model string) string {
+// FixedCanonicalModel returns the timestamp-independent catalog target for
+// model, or "" when model is not a fixed alias.
+func FixedCanonicalModel(model string) string {
 	name := pricingAliasName(model)
 	for _, alias := range fixedPricingAliases {
 		if alias.Name == model || (!alias.Exact && alias.Name == name) {
@@ -234,7 +256,7 @@ func pricingAliasName(model string) string {
 // for any other model. A zero time falls back to the post-cutoff K3
 // model only for date-ambiguous aliases.
 func CanonicalModelForDate(model string, t time.Time) string {
-	if canonical := fixedCanonicalModel(model); canonical != "" {
+	if canonical := FixedCanonicalModel(model); canonical != "" {
 		return canonical
 	}
 	if !isDateAliasedModel(model) {
@@ -251,7 +273,7 @@ func CanonicalModelForDate(model string, t time.Time) string {
 // an empty or unparseable timestamp falls back to K3 only for date-ambiguous
 // aliases.
 func CanonicalModelForTimestamp(model, ts string) string {
-	if canonical := fixedCanonicalModel(model); canonical != "" {
+	if canonical := FixedCanonicalModel(model); canonical != "" {
 		return canonical
 	}
 	if !isDateAliasedModel(model) {
@@ -320,6 +342,20 @@ var supplementalPricing = []ModelPricing{
 		OutputPerMTok:        money.MustParseDollars("20.00"),
 		CacheCreationPerMTok: money.MustParseDollars("4.00"),
 		CacheReadPerMTok:     money.MustParseDollars("0.20"),
+	},
+	{
+		// Amazon Bedrock publishes Ergo 1.0 Global cross-Region Standard
+		// rates at input 1.00, output 3.00, cache read 0.03, and cache
+		// write 1.25 USD per MTok; read 2026-12-16 from
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html.
+		// Vercel AI Gateway exposes the same Bedrock default under the
+		// model id OpenCode reports, amazon/ergo-1.0, whose provider
+		// spelling the pinned LiteLLM snapshot lacks.
+		ModelPattern:         "amazon/ergo-1.0",
+		InputPerMTok:         money.MustParseDollars("1.00"),
+		OutputPerMTok:        money.MustParseDollars("3.00"),
+		CacheCreationPerMTok: money.MustParseDollars("1.25"),
+		CacheReadPerMTok:     money.MustParseDollars("0.03"),
 	},
 }
 

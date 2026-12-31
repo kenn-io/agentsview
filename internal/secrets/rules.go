@@ -11,7 +11,8 @@ import (
 
 // rule is one secret detector. group selects a capture group as the
 // reported span (0 = whole match); validate optionally gates a match
-// (nil = always keep); mask renders the persisted/displayed redaction.
+// (nil = always keep); find, when set, replaces the plain search for re and
+// returns the reported spans; mask renders the persisted/displayed redaction.
 type rule struct {
 	name       string
 	confidence string
@@ -19,6 +20,7 @@ type rule struct {
 	re         *regexp.Regexp
 	group      int
 	validate   func(string) bool
+	find       func(string) []span
 	mask       func(string) string
 }
 
@@ -192,11 +194,10 @@ var rules = []rule{
 		name:       "high-entropy-assignment",
 		confidence: ConfidenceCandidate,
 		prefilters: []string{"=", ":"},
-		re: regexp.MustCompile(
-			`(?i)\b[a-z][a-z0-9_]{2,}\s*[=:]\s*['"]?([A-Za-z0-9+/_\-]{20,}={0,2})['"]?`),
-		group:    1,
-		validate: highEntropyValue,
-		mask:     func(s string) string { return maskKeepEnds(s, 0, 4) },
+		re:         assignmentRe,
+		group:      assignmentValueGroup,
+		find:       findAssignments,
+		mask:       func(s string) string { return maskKeepEnds(s, 0, 4) },
 	},
 }
 
@@ -685,24 +686,42 @@ func looksLikePEMHeaderStart(body string) bool {
 // interrupted, and they can arrive later from machines still running old
 // binaries, so they must read as stale by value everywhere; a one-time
 // local migration could not invalidate either case.
-const rulesAlgorithmVersion = 7
+//
+// v8: scan decoded JSON strings in tool inputs. The high-entropy-assignment
+// rule later learned to read past a label and to read quoted JSON names. Its
+// new pattern changes RulesVersion by itself. The constant stayed, because it
+// is also part of DefiniteRulesVersion: a bump would mark every inline scan
+// stale and hide its findings, although the definite rules did not change.
+const rulesAlgorithmVersion = 8
 
 // Verify reports whether the named rule still produces a finding at exactly
-// [start:end) within source. Used by --reveal to confirm a stored finding's
-// coordinates still resolve to the same secret before printing a full value.
-// It re-runs the canonical Scan (the same function that produces findings, so
-// overlap suppression is applied identically) and matches grouped rules by
-// their captured-group span.
-func Verify(ruleName, source string, start, end int) bool {
-	if start < 0 || end > len(source) || start >= end {
-		return false
-	}
-	for _, m := range Scan(source) {
+// [start:end) within a stored field, and returns the string the rule matched,
+// which for tool input is the decoded text rather than the stored escapes.
+// Used by --reveal before printing a full value. It re-runs the same scan that
+// produces findings, so overlap suppression is applied identically, and matches
+// grouped rules by their captured-group span.
+func Verify(ruleName, location, source string, start, end int) (string, bool) {
+	matches, values := scanFieldValues(location, source)
+	for i, m := range matches {
 		if m.Rule == ruleName && m.Start == start && m.End == end {
-			return true
+			return values[i], true
 		}
 	}
-	return false
+	return "", false
+}
+
+// scanFieldValues runs Scan over a stored field and also returns, for each
+// match, the string the detector matched.
+func scanFieldValues(location, source string) ([]Match, []string) {
+	values := []string{}
+	matches := ScanField(location, source, func(text string) []Match {
+		found := Scan(text)
+		for _, m := range found {
+			values = append(values, text[m.Start:m.End])
+		}
+		return found
+	})
+	return matches, values
 }
 
 // RulesVersion is a stable hex SHA-256 over the algorithm version and the full
@@ -733,6 +752,36 @@ func ActiveRulesVersions() []string {
 		return []string{full}
 	}
 	return []string{full, definite}
+}
+
+// supersededRulesVersions are the stamps of shipped scans (full and definite)
+// at rulesAlgorithmVersion = 5 through 8. A later binary whose rules differ may
+// replace their findings and loses none. A scan backfill skips the stamp this
+// binary writes, so listing it here changes nothing until the rules change.
+// Append each hash that changes whenever the rules change; the
+// shipped-stamp test fails until they are listed.
+var supersededRulesVersions = []string{
+	// v5 full, then definite.
+	"e225bbcfceb82b9720efe31903afdae4967689808fc609db52a57004dc4aaecf",
+	"acc42f2fabeffb3b28743e2657bf3ef78500f5a66b6c2db73148a17bc2637c40",
+	// v6 full, then definite.
+	"5ed31683d8eea0bb1c18862fad98d9bc31b431ae6d63d1459da8e5cdd7df35f2",
+	"0a7d7777baa25ea72b7fb79d79db8052dee1f7a2fa1e28a5384feb2ad8ac3478",
+	// v7 full, then definite.
+	"bd4c273e0d48a52d630b8c3c270b5444891b447cd47d31ae979935e5c0810a93",
+	"e4715ff25317b20625ffe3e81eac4181eb48ac9361eb007753966863e900bb14",
+	// v8 full, then definite.
+	"b4672efd2bc98e33fc67385507c51c8656132262c0ec1da9d94ae7338bd465d7",
+	"68bf10b56b223616017078acbaa6de5944757ebf0e2f5f207efe89abd5b83bae",
+	// v8 full with labels and quoted JSON names in high-entropy-assignment.
+	"93b77bbb6e8838dffc044d6f3d84238f6a274af3dca98019b95111efe656e2cf",
+}
+
+// ReplaceableRulesVersions are the stamps whose findings a full scan may
+// replace: the inline definite scan's and every known earlier scan's. Any
+// other stamp may come from a newer binary.
+func ReplaceableRulesVersions() []string {
+	return append([]string{DefiniteRulesVersion()}, supersededRulesVersions...)
 }
 
 // rulesVersion hashes the algorithm version, a scope tag, and the given rules.

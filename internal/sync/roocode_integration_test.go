@@ -23,6 +23,7 @@ import (
 // every poll. SourceMtime must return the newer ui_messages.json mtime
 // from stat information alone.
 func TestSourceMtimeRooCodeUsesCompositeStat(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), database, EngineConfig{

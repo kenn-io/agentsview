@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -176,6 +177,36 @@ func (b *httpBackend) FrictionFindings(
 		return nil, fmt.Errorf("decoding friction findings: %w", err)
 	}
 	return &page, nil
+}
+
+func (b *httpBackend) FrictionErrorGroups(
+	ctx context.Context, sessionID string, limit int,
+) ([]frictiondb.FrictionErrorGroup, error) {
+	if err := b.requireAPIVersion(ctx, service.FrictionErrorGroupsAPIVersion, "friction error groups"); err != nil {
+		return nil, err
+	}
+	api, err := b.apiClient(b.client)
+	if err != nil {
+		return nil, err
+	}
+	q := &apiclient.GetAPIV1FrictionGroupsQuery{SessionID: optionalString(sessionID)}
+	if limit != 0 {
+		q.Limit = new(int64(limit))
+	}
+	resp, err := api.GetAPIV1FrictionGroupsWithResponse(ctx, &apiclient.GetAPIV1FrictionGroupsRequestOptions{Query: q})
+	if resp == nil {
+		return nil, err
+	}
+	if err := serviceResponseError(resp.HTTPResponse, resp.Body, err); err != nil {
+		if unavailable, ok := errors.AsType[*notImplementedBodyError](err); ok && unavailable.message != "" {
+			return nil, errors.New(unavailable.message)
+		}
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, errors.New("missing friction error groups response")
+	}
+	return resp.JSON200.Groups, nil
 }
 
 func (b *httpBackend) FrictionPatterns(

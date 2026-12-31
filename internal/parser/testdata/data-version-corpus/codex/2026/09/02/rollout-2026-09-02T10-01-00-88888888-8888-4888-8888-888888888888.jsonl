@@ -1,0 +1,6 @@
+{"type":"session_meta","timestamp":"2026-09-02T10:01:00Z","payload":{"id":"88888888-8888-4888-8888-888888888888","cwd":"/work/project","originator":"codex_cli_rs"}}
+{"type":"response_item","timestamp":"2026-09-02T10:01:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Review the change"}]}}
+{"type":"response_item","timestamp":"2026-09-02T10:01:02Z","payload":{"type":"function_call","name":"exec_command","call_id":"call_codex","arguments":"{\"cmd\":\"codex exec --json review\"}"}}
+{"type":"response_item","timestamp":"2026-09-02T10:01:03Z","payload":{"type":"function_call_output","call_id":"call_codex","output":"Chunk ID: 1a2b\nWall time: 1.0 seconds\nProcess exited with code 0\nOriginal token count: 20\nOutput:\n{\"type\":\"thread.started\",\"thread_id\":\"66666666-6666-4666-8666-666666666666\"}\n{\"type\":\"turn.started\"}\n"}}
+{"type":"response_item","timestamp":"2026-09-02T10:01:04Z","payload":{"type":"function_call","name":"exec_command","call_id":"call_claude","arguments":"{\"cmd\":\"claude -p --session-id 77777777-7777-4777-8777-777777777777 'summarize' > out.txt\"}"}}
+{"type":"response_item","timestamp":"2026-09-02T10:01:05Z","payload":{"type":"function_call_output","call_id":"call_claude","output":"Chunk ID: 3c4d\nWall time: 1.0 seconds\nProcess exited with code 0\nOriginal token count: 0\nOutput:\n"}}

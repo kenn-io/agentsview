@@ -12,8 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
-	agentsync "go.kenn.io/agentsview/internal/sync"
 )
 
 // TestPollingScopesForDirsEmitsAllAgents covers the pending-dir branch: when two
@@ -21,6 +21,7 @@ import (
 // one scope per agent, not collapse them to a single scope for whichever agent
 // happens to appear last in the map iteration.
 func TestPollingScopesForDirsEmitsAllAgents(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	sharedDir := filepath.Join(parent, "shared-sync")
 
@@ -52,6 +53,7 @@ func TestPollingScopesForDirsEmitsAllAgents(t *testing.T) {
 // Uses a non-nil results slice so the "no watcher" path is not taken; only the
 // persistent-dir loop runs.
 func TestWatchPollingObligationsPersistentDirBothAgents(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	sharedDir := filepath.Join(parent, "shared-sync")
 
@@ -65,7 +67,7 @@ func TestWatchPollingObligationsPersistentDirBothAgents(t *testing.T) {
 	}}
 	// Non-nil results: root is watched and the lifecycle is owned, so the
 	// "no watcher" (i >= len(results)) branch does NOT execute.
-	results := []agentsync.RecursiveWatchResult{{Watched: 1, MissingRootLifecycleOwned: false}}
+	results := []filewatch.RecursiveWatchResult{{Watched: 1, MissingRootLifecycleOwned: false}}
 
 	got := watchPollingObligations(roots, results, nil, map[string][]parser.AgentType{
 		sharedDir: {parser.AgentClaude, parser.AgentGemini},
@@ -92,6 +94,7 @@ func TestWatchPollingObligationsPersistentDirBothAgents(t *testing.T) {
 // authoritatively on every pass and tombstone its sessions under a
 // lifecycle-owned missing root.
 func TestWatchPollingObligationsPersistentDirScopedToRequestingProvider(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	sharedDir := filepath.Join(parent, "shared-sync")
 
@@ -103,7 +106,7 @@ func TestWatchPollingObligationsPersistentDirScopedToRequestingProvider(t *testi
 		},
 		persistentPollingDirs: []string{sharedDir},
 	}}
-	results := []agentsync.RecursiveWatchResult{{Watched: 1}}
+	results := []filewatch.RecursiveWatchResult{{Watched: 1}}
 
 	// Only Claude requested persistent polling for the shared dir.
 	got := watchPollingObligations(roots, results, nil, map[string][]parser.AgentType{
@@ -111,7 +114,7 @@ func TestWatchPollingObligationsPersistentDirScopedToRequestingProvider(t *testi
 	})
 
 	require.Len(t, got, 1)
-	assert.Equal(t, []agentsync.PollingScope{
+	assert.Equal(t, []filewatch.PollingScope{
 		{Agent: string(parser.AgentClaude), Root: filepath.Clean(sharedDir)},
 	}, got[0].Scopes,
 		"persistent obligation must carry only the requesting provider's scope; "+
@@ -124,6 +127,7 @@ func TestWatchPollingObligationsPersistentDirScopedToRequestingProvider(t *testi
 // resulting obligation. Uses non-nil results so the "no watcher" path is not
 // taken.
 func TestWatchPollingObligationsUnwatchedFallbackBothAgents(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	sharedDir := filepath.Join(parent, "shared-sync")
 
@@ -135,7 +139,7 @@ func TestWatchPollingObligationsUnwatchedFallbackBothAgents(t *testing.T) {
 		},
 	}}
 	// Non-nil results so the "no watcher" branch is not taken.
-	results := []agentsync.RecursiveWatchResult{{Watched: 1}}
+	results := []filewatch.RecursiveWatchResult{{Watched: 1}}
 	unwatchedDirs := []string{sharedDir}
 
 	got := watchPollingObligations(roots, results, unwatchedDirs, map[string][]parser.AgentType{
@@ -163,6 +167,7 @@ func TestWatchPollingObligationsUnwatchedFallbackBothAgents(t *testing.T) {
 // agent group instead of Gemini's group, and healthy Claude changes would be
 // frozen.
 func TestRegisterWatcherUnavailablePreservesAgents(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	claudeDir := filepath.Join(parent, "claude-dir")
 	require.NoError(t, os.Mkdir(claudeDir, 0o755))
@@ -170,10 +175,10 @@ func TestRegisterWatcherUnavailablePreservesAgents(t *testing.T) {
 	require.NoError(t, os.Mkdir(geminiDir, 0o755))
 
 	var mu sync.Mutex
-	var registered []agentsync.PollingObligation
+	var registered []filewatch.PollingObligation
 
-	opts := agentsync.WatcherOptions{
-		OnPollingRequired: func(ob agentsync.PollingObligation) error {
+	opts := filewatch.WatcherOptions{
+		OnPollingRequired: func(ob filewatch.PollingObligation) error {
 			mu.Lock()
 			registered = append(registered, ob)
 			mu.Unlock()
@@ -193,7 +198,7 @@ func TestRegisterWatcherUnavailablePreservesAgents(t *testing.T) {
 	require.NoError(t, err)
 
 	mu.Lock()
-	obs := append([]agentsync.PollingObligation(nil), registered...)
+	obs := append([]filewatch.PollingObligation(nil), registered...)
 	mu.Unlock()
 
 	agentSet := make(map[string]bool)
@@ -219,6 +224,7 @@ func TestRegisterWatcherUnavailablePreservesAgents(t *testing.T) {
 // obligation would get Agent:"" and the coordinator could not distinguish the
 // provider's dir from an unowned fallback dir.
 func TestWatchPollingObligationsPersistentDirCarriesAgentFromSymlinkOnlyProvider(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	syncDir := filepath.Join(parent, "copilot-dir")
 	require.NoError(t, os.Mkdir(syncDir, 0o755))
@@ -261,6 +267,7 @@ func TestWatchPollingObligationsPersistentDirCarriesAgentFromSymlinkOnlyProvider
 // current code emits on backend Start failure). After the fix, geminiDir must
 // NOT be reconciled while the nested root is missing; otherDir must still run.
 func TestWatcherStartFailureEmptyAgentBypassesNamedGate(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	nestedRoot := filepath.Join(parent, "gemini-nested") // does not exist
 	geminiDir := requireExistingPollRoot(t, parent, "gemini-dir")
@@ -315,6 +322,7 @@ func TestWatcherStartFailureEmptyAgentBypassesNamedGate(t *testing.T) {
 // coordinator must defer only that provider; a second, healthy provider must
 // still be reconciled.
 func TestSymlinkGateNamedProviderDefersOnlyThatProvider(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	claudeDir := requireExistingPollRoot(t, parent, "claude-dir")
 	geminiDir := requireExistingPollRoot(t, parent, "gemini-dir")
@@ -361,6 +369,7 @@ func TestSymlinkGateNamedProviderDefersOnlyThatProvider(t *testing.T) {
 // once the dir is available, regardless of whether the path is in the pending
 // or persistent branch.
 func TestSharedSyncDirBothProvidersReconciled(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	sharedDir := requireExistingPollRoot(t, parent, "shared-sync")
 
@@ -395,12 +404,13 @@ func TestSharedSyncDirBothProvidersReconciled(t *testing.T) {
 }
 
 // TestUnwatchedPollCooldownIsExactlyOneInterval strengthens the
-// existing cooldown invariant test:
+// existing cooldown invariant test for a pass shorter than the interval:
 //  1. The duration passed to after() must equal unwatchedPollInterval (not just
 //     be positive — a 1ns wait would satisfy the weaker assertion).
 //  2. No second reconcile call must start before the captured timer fires.
 //  3. Exactly one second reconcile call must happen after the timer fires.
 func TestUnwatchedPollCooldownIsExactlyOneInterval(t *testing.T) {
+	t.Parallel()
 	ticks := make(chan time.Time, 2)
 	passRelease := make(chan struct{})
 	passStarted := make(chan struct{}, 1)
@@ -475,10 +485,10 @@ func TestUnwatchedPollCooldownIsExactlyOneInterval(t *testing.T) {
 	// Second tick arrives while the first pass is running.
 	ticks <- t0.Add(unwatchedPollInterval)
 
-	// Advance "now" so that at completion the full interval has elapsed since
-	// the tick deadline, making the cooldown remainder = unwatchedPollInterval.
+	// The pass takes 30 seconds, less than the interval, so the cooldown
+	// measured from its completion is exactly unwatchedPollInterval.
 	nowMu.Lock()
-	now = t0.Add(unwatchedPollInterval + 500*time.Millisecond)
+	now = t0.Add(30 * time.Second)
 	nowMu.Unlock()
 
 	// Release the first pass.

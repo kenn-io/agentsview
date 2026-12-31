@@ -1,19 +1,17 @@
 package sync_test
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
-func storedPRURLs(t *testing.T, d *db.DB, id string) []string {
+func storedPRURLs(t *testing.T, d *archivedb.DB, id string) []string {
 	t.Helper()
 	sess, err := d.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)
@@ -26,57 +24,82 @@ func storedPRURLs(t *testing.T, d *db.DB, id string) []string {
 }
 
 func TestIncrementalSync_ClaudePRLinkAppends(t *testing.T) {
-	env := setupTestEnv(t)
+	logs := testutil.CaptureLog(t)
+	env := syncenv.Setup(t)
 	prLink := func(n string) string {
 		return `{"type":"pr-link","prNumber":` + n +
 			`,"prUrl":"https://github.com/owner/repo/pull/` + n +
 			`","prRepository":"owner/repo","timestamp":"2024-01-01T00:00:02Z"}`
 	}
 	initial := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("Open a PR", tsZero),
-		testjsonl.ClaudeAssistantJSON("Opened", tsZeroS1),
+		testjsonl.ClaudeUserJSON("Open a PR", syncenv.TsZero),
+		testjsonl.ClaudeAssistantJSON("Opened", syncenv.TsZeroS1),
 		prLink("1"),
 	)
-	path := env.writeClaudeSession(t, "proj", "pr-link-append.jsonl", initial)
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	path := env.WriteClaudeSession(t, "proj", "pr-link-append.jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 	assert.Equal(t,
 		[]string{"https://github.com/owner/repo/pull/1"},
-		storedPRURLs(t, env.db, "pr-link-append"))
+		storedPRURLs(t, env.DB, "pr-link-append"))
 
 	// A new link reaches the session through a full reparse.
 	appendClaudeSplitLines(t, path, prLink("2"))
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
+	assert.Contains(t, logs.String(), "full parse claude "+path+": new PR link")
 	assert.Equal(t, []string{
 		"https://github.com/owner/repo/pull/1",
 		"https://github.com/owner/repo/pull/2",
-	}, storedPRURLs(t, env.db, "pr-link-append"))
-	assertSessionMessageCount(t, env.db, "pr-link-append", 2)
+	}, storedPRURLs(t, env.DB, "pr-link-append"))
+	syncenv.AssertSessionMessageCount(t, env.DB, "pr-link-append", 2)
+	logs.Take()
+	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("Continue", "2024-01-01T00:00:03Z"))
+	env.Engine.SyncPaths([]string{path})
+	assert.NotContains(t, logs.String(), "full parse claude")
 }
 
-func TestParseDiffIgnoresLauncherParentsButDetectsMissingPRLinks(t *testing.T) {
-	env := setupFocusedTestEnv(t, parser.AgentClaude, parser.AgentGemini)
-	env.writeClaudeSession(t, "test-proj", "pd-prs.jsonl", testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("Open a PR", tsZero),
-		testjsonl.ClaudeAssistantJSON("Opened", tsZeroS1),
-		`{"type":"pr-link","prNumber":1,"prUrl":"https://github.com/owner/repo/pull/1","prRepository":"owner/repo","timestamp":"2024-01-01T00:00:02Z"}`,
+func TestCodexPromptPRLinks(t *testing.T) {
+	t.Parallel()
+	const id = "019f0000-0000-7000-8000-000000000004"
+	env := syncenv.Setup(t)
+	env.WriteCodexSession(t, "2026/07/29", "rollout-2026-07-29T14-55-00-"+id+".jsonl", testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(id, "/workspace/project", "user", syncenv.TsZero),
+		testjsonl.CodexMsgJSON("user", "$pr https://github.com/owner/repo/pull/123", syncenv.TsZero),
 	))
-	env.writeGeminiSession(t,
-		filepath.Join("tmp", "annhash", "chats", "session-001.json"),
-		parseDiffGeminiContent("pd-worker", "annhash"))
-	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 2, Synced: 2})
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	assert.Equal(t, []string{"https://github.com/owner/repo/pull/123"}, storedPRURLs(t, env.DB, "codex:"+id))
+}
 
-	// A launcher-supplied parent on a full-replace agent's session is not
-	// parser drift.
-	_, err := env.db.SetSessionExternalParent(
-		t.Context(), "gemini:pd-worker", "pd-prs")
+func TestIncrementalSync_PromptPRLinks(t *testing.T) {
+	t.Parallel()
+	env := syncenv.Setup(t)
+	path := env.WriteClaudeSession(t, "proj", "prompt-append.jsonl", testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("Start", syncenv.TsZero),
+		testjsonl.ClaudeAssistantJSON("Working", syncenv.TsZeroS1),
+	))
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("https://github.com/owner/repo/pull/1", "2024-01-01T00:00:02Z"))
+	env.Engine.SyncPaths([]string{path})
+	sess, err := env.DB.GetSessionFull(t.Context(), "prompt-append")
 	require.NoError(t, err)
-	report := runParseDiff(t, env, sync.ParseDiffOptions{})
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 2, Identical: 2}, report.Totals)
+	require.NotNil(t, sess)
+	assert.True(t, sess.LastWriteIncremental)
+	assert.Equal(t, []string{"https://github.com/owner/repo/pull/1"}, storedPRURLs(t, env.DB, "prompt-append"))
+}
 
-	// Missing pull request links on a Claude session are real drift, not
-	// incremental-append history.
-	mutateDB(t, env, "UPDATE sessions SET pr_links = '' WHERE id = ?", "pd-prs")
-	report = runParseDiff(t, env, sync.ParseDiffOptions{})
-	assert.Equal(t, sync.ParseDiffTotals{Examined: 2, Identical: 1, Changed: 1},
-		report.Totals)
+func TestIncrementalStructuredLinkAlsoInPrompt(t *testing.T) {
+	t.Parallel()
+	env := syncenv.Setup(t)
+	path := env.WriteClaudeSession(t, "proj", "shared-pr.jsonl", testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("Review https://github.com/owner/repo/pull/1", syncenv.TsZero),
+		testjsonl.ClaudeAssistantJSON("Working", syncenv.TsZeroS1),
+		`{"type":"pr-link","prNumber":2,"prUrl":"https://github.com/owner/repo/pull/2","prRepository":"owner/repo","timestamp":"2024-01-01T00:00:02Z"}`,
+	))
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	appendClaudeSplitLines(t, path, `{"type":"pr-link","prNumber":1,"prUrl":"https://github.com/owner/repo/pull/1","prRepository":"owner/repo","timestamp":"2024-01-01T00:00:03Z"}`)
+	env.Engine.SyncPaths([]string{path})
+	links, err := env.DB.GetSessionStructuredPRLinks(t.Context(), "shared-pr")
+	require.NoError(t, err)
+	require.Len(t, links, 2)
+	assert.Equal(t, "https://github.com/owner/repo/pull/2", links[0].URL)
+	assert.Equal(t, "https://github.com/owner/repo/pull/1", links[1].URL)
 }

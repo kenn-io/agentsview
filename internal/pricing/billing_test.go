@@ -8,7 +8,7 @@ import (
 )
 
 func TestBillingPolicyExactMatch(t *testing.T) {
-	if p, ok := BillingPolicyFor(PositAssistantProviderID); !ok || p.Numerator != 11 || p.Denominator != 10 || p.Version == "" {
+	if p, ok := BillingPolicyFor("positai"); !ok || p.Numerator != 11 || p.Denominator != 10 || p.Version == "" {
 		require.Truef(t, ok, "unexpected policy: %#v", p)
 		require.Equal(t, int64(11), p.Numerator)
 		require.Equal(t, int64(10), p.Denominator)

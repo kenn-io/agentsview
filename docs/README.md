@@ -4,14 +4,45 @@ Edit this directory to update <https://agentsview.io>. The homepage and guide
 are HTML pages under `website/`. Zensical turns the public Markdown guides into
 pages under `/docs/`.
 
-Follow the [documentation style](../AGENTS.md#documentation). Check claims
-against source, and use release tags to distinguish shipped behavior from newer
-`main` changes. Update each website page's Markdown companion when changing its
-copy. Keep plans and historical decisions in the unpublished maintainer
-directories below.
-
 Text lives on `main`. Images live on separate asset branches so normal clones do
 not download screenshots and other large media.
+
+## Writing and maintenance style
+
+- Write for the person trying to use or maintain AgentsView. Lead with the
+  outcome, name who does what, use short sentences, and explain unfamiliar
+  terms.
+- Organize around reader questions. Put purpose and current capabilities first;
+  separate limitations and future work. Use only the sections the topic needs.
+- Give each bullet one main idea. Use numbered steps for sequences, paragraphs
+  for rationale, and tables or diagrams when they clarify a comparison or
+  flow.
+- State rules directly. Preserve exact commands, field names, authorization
+  checks, limits, and failure behavior when simplifying the wording.
+- Give each fact an owning guide or reference and link to it elsewhere. Update
+  that section instead of appending a narrative of the latest change. Indexes
+  should route readers, not repeat implementation status.
+- Describe current architecture separately from approved but unbuilt work,
+  proposals, and historical decisions. Preserve rationale, approvals, and
+  active exceptions with their removal conditions. Label superseded designs
+  and keep them outside normal navigation. Keep plans and historical decisions
+  in the unpublished maintainer directories below.
+- Keep the website, its Markdown companions, `README.md`, and documentation on
+  message. Check claims against source, distinguish the latest release from
+  newer `main` functionality using release tags, and update each website
+  page's Markdown companion when changing its copy.
+- Write changelog entries in plain language for people who do not live in the
+  codebase. Lead each entry with the outcome a user or operator will notice;
+  put implementation details after that outcome only when they help the reader
+  act or understand a limit.
+- Verify release notes against the release tags and source. Credit contributors
+  from merged pull requests or commit history; do not infer contributions from
+  names or issue participation alone.
+- Regenerate the full screenshot set for every release and store it on the
+  `docs-generated-assets` orphan branch. Add captures for new visible
+  features, inspect the images, and preview the assembled website locally
+  before opening the release documentation pull request. Follow
+  [the capture guide](screenshots/README.md).
 
 ## Site structure
 
@@ -36,8 +67,8 @@ not download screenshots and other large media.
   from the published site.
 - `zensical.toml`: Zensical site configuration and navigation.
 - `pyproject.toml` and `uv.lock`: pinned docs toolchain.
-- `vercel.json` and `vercel-build.sh`: Vercel project configuration, including
-  the legacy-URL redirect table.
+- `vercel.json`: runtime Vercel serving configuration, including `trailingSlash`
+  and the legacy-URL redirect table.
 - `zensical-docs.sh`: builds from a temporary public-docs copy so maintainer
   files are excluded, then assembles the website tier, Markdown twins,
   `llms.txt`, and root sitemap into `site/`. It then runs
@@ -141,34 +172,9 @@ bash docs/assets/update-static-assets-branch.sh --push
 
 ## Publishing
 
-The Vercel project should be linked from the repository root with `docs/` as the
-Vercel root directory:
-
-| Setting          | Value                                    |
-| ---------------- | ---------------------------------------- |
-| Framework preset | `Other`                                  |
-| Root directory   | `docs`                                   |
-| Install command  | `uv sync --frozen --no-dev`              |
-| Build command    | `uv run --frozen bash ./vercel-build.sh` |
-| Output directory | `site`                                   |
-
-Link the checkout once from the repository root:
-
-```bash
-vercel link
-```
-
-Deploy committed docs changes with:
-
-```bash
-scripts/update-docs.sh --source /managed/attempts/request-1-attempt-1/run-1/capture/assets
-```
-
-Create a Vercel preview/staging deployment before production with:
-
-```bash
-make docs-deploy-staging
-```
-
-Use `make docs-deploy` directly only when the asset branches and local build
-state are already correct.
+Production deploys of <https://agentsview.io> run through the external
+publishing pipeline, which installs the docs toolchain, hydrates assets from the
+tips of `docs-assets` and `docs-generated-assets`, runs `make docs-check`, and
+publishes the prebuilt `docs/site/` output with `docs/vercel.json`. There is no
+local deploy command in this repository. Push accepted screenshots and static
+assets to their branches before publishing.

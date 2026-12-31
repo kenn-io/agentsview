@@ -16,10 +16,7 @@
     const cs = usage.summary?.cacheStats;
     if (!cs) return [];
     const total =
-      cs.cacheReadTokens +
-      cs.cacheCreationTokens +
-      cs.uncachedInputTokens +
-      cs.outputTokens;
+      cs.cacheReadTokens + cs.cacheCreationTokens + cs.uncachedInputTokens + cs.outputTokens;
     if (total === 0) return [];
     return [
       {
@@ -49,9 +46,7 @@
     ];
   });
 
-  const savings = $derived(
-    usage.summary?.cacheStats?.savingsVsUncached ?? ZERO_MONEY,
-  );
+  const savings = $derived(usage.summary?.cacheStats?.savingsVsUncached ?? ZERO_MONEY);
   const savingsLabel = $derived(savingsState(savings.microdollars));
 </script>
 
@@ -59,7 +54,10 @@
   <h3 class="chart-title">{m.usage_cache_efficiency_title()}</h3>
 
   {#if bars.length === 0}
-    <div class="empty">{m.usage_no_token_data()}</div>
+    <!-- Without a current summary, the summary error or refresh status says why. -->
+    {#if usage.summary !== null && !usage.errors.summary && !usage.catchingUp}
+      <div class="empty">{m.usage_no_token_data()}</div>
+    {/if}
   {:else}
     <div class="bar-list">
       {#each bars as bar}
@@ -85,7 +83,9 @@
       </div>
     {:else if !usage.isTimeRangeSummaryProvisional && savingsLabel === "costlier"}
       <div class="savings-callout costlier">
-        {m.usage_more_than_uncached({ cost: formatMoney(moneyFromMicrodollars(Math.abs(savings.microdollars))) })}
+        {m.usage_more_than_uncached({
+          cost: formatMoney(moneyFromMicrodollars(Math.abs(savings.microdollars))),
+        })}
       </div>
     {/if}
   {/if}
@@ -156,16 +156,12 @@
   }
 
   .savings-callout.saved {
-    background: color-mix(
-      in srgb, var(--accent-green) 10%, transparent
-    );
+    background: color-mix(in srgb, var(--accent-green) 10%, transparent);
     color: var(--accent-green);
   }
 
   .savings-callout.costlier {
-    background: color-mix(
-      in srgb, var(--accent-amber) 12%, transparent
-    );
+    background: color-mix(in srgb, var(--accent-amber) 12%, transparent);
     color: var(--accent-amber);
   }
 

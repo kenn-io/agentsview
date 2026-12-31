@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"slices"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 func (b *directBackend) SupportsFriction() bool {
-	_, ok := b.db.(db.FrictionReader)
+	_, ok := b.db.(frictiondb.FrictionReader)
 	return ok
 }
 
@@ -32,14 +33,14 @@ func validateFrictionFilter(dates map[string]string, kind string, limit int) err
 	if kind != "" && !slices.Contains(frictionKinds, friction.Kind(kind)) {
 		return fmt.Errorf("invalid kind %q", kind)
 	}
-	if limit < 0 || limit > db.MaxFrictionListLimit {
-		return fmt.Errorf("limit must be between 1 and %d", db.MaxFrictionListLimit)
+	if limit < 0 || limit > frictiondb.MaxFrictionListLimit {
+		return fmt.Errorf("limit must be between 1 and %d", frictiondb.MaxFrictionListLimit)
 	}
 	return nil
 }
 
-func (b *directBackend) frictionReader() (db.FrictionReader, error) {
-	fr, ok := b.db.(db.FrictionReader)
+func (b *directBackend) frictionReader() (frictiondb.FrictionReader, error) {
+	fr, ok := b.db.(frictiondb.FrictionReader)
 	if !ok {
 		return nil, errors.New("this archive does not store friction digests")
 	}
@@ -75,7 +76,7 @@ func (b *directBackend) FrictionDigest(
 	}
 	return &FrictionDigestView{
 		Date: d.Date, Timezone: d.Timezone, BuiltAt: d.BuiltAt.UTC(),
-		Revision: d.Revision, Markdown: string(d.Markdown), Summary: d.SummaryJSON,
+		Revision: d.Revision, Markdown: secrets.Redact(string(d.Markdown)), Summary: d.SummaryJSON,
 	}, nil
 }
 
@@ -116,7 +117,7 @@ func (b *directBackend) FrictionFindings(
 	if err != nil {
 		return nil, err
 	}
-	rows, next, err := fr.ListFrictionFindings(ctx, db.FrictionFindingFilter{
+	rows, next, err := fr.ListFrictionFindings(ctx, frictiondb.FrictionFindingFilter{
 		Date: f.Date, Kind: f.Kind, SessionID: f.SessionID,
 		Fingerprint: f.Fingerprint, Limit: f.Limit, Cursor: f.Cursor,
 	})
@@ -125,15 +126,33 @@ func (b *directBackend) FrictionFindings(
 	}
 	page := &FrictionFindingPage{Findings: make([]FrictionFindingView, 0, len(rows)), NextCursor: next}
 	for _, r := range rows {
+		r = r.Masked()
 		page.Findings = append(page.Findings, FrictionFindingView{
 			SessionID: r.SessionID, Kind: r.Kind, Detector: r.Detector,
 			MessageOrdinal: r.MessageOrdinal, CallIndex: r.CallIndex, ToolName: r.ToolName,
 			Label: r.Label, Text: r.Text, Evidence: r.Evidence, Title: r.Title,
 			Fingerprint: r.Fingerprint, OccurredAt: r.OccurredAt, Seq: r.Seq,
-			RulesVersion: r.RulesVersion,
+			RulesVersion: r.RulesVersion, Retry: r.Retry,
 		})
 	}
 	return page, nil
+}
+
+func (b *directBackend) FrictionErrorGroups(
+	ctx context.Context, sessionID string, limit int,
+) ([]frictiondb.FrictionErrorGroup, error) {
+	if err := validateFrictionFilter(nil, "", limit); err != nil {
+		return nil, err
+	}
+	reader, ok := b.db.(frictiondb.FrictionErrorGroupReader)
+	if !ok {
+		return nil, errors.New("friction error groups are not available from this backend")
+	}
+	groups, err := reader.FrictionErrorGroups(ctx, sessionID, limit)
+	for i := range groups {
+		groups[i].Title = secrets.Redact(groups[i].Title)
+	}
+	return groups, err
 }
 
 func (b *directBackend) FrictionPatterns(
@@ -146,7 +165,7 @@ func (b *directBackend) FrictionPatterns(
 	if err != nil {
 		return nil, err
 	}
-	rows, next, err := fr.ListFrictionPatterns(ctx, db.FrictionPatternFilter{
+	rows, next, err := fr.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{
 		Kind: f.Kind, Since: f.Since, Limit: f.Limit, Cursor: f.Cursor,
 	})
 	if err != nil {
@@ -155,7 +174,7 @@ func (b *directBackend) FrictionPatterns(
 	page := &FrictionPatternPage{Patterns: make([]FrictionPatternView, 0, len(rows)), NextCursor: next}
 	for _, p := range rows {
 		page.Patterns = append(page.Patterns, FrictionPatternView{
-			Fingerprint: p.Fingerprint, Kind: p.Kind, Title: p.Title,
+			Fingerprint: p.Fingerprint, Kind: p.Kind, Title: secrets.Redact(p.Title),
 			FirstSeenDate: p.FirstSeenDate, LastSeenDate: p.LastSeenDate,
 			OccurrenceCount: p.OccurrenceCount, SessionCount: p.SessionCount,
 			LastSubjectID: p.LastSubjectID, LastOrdinal: p.LastOrdinal,
@@ -165,7 +184,7 @@ func (b *directBackend) FrictionPatterns(
 	return page, nil
 }
 
-func frictionIssueView(l *db.FrictionIssueLink) *FrictionIssueView {
+func frictionIssueView(l *frictiondb.FrictionIssueLink) *FrictionIssueView {
 	if l == nil {
 		return nil
 	}
@@ -175,7 +194,7 @@ func frictionIssueView(l *db.FrictionIssueLink) *FrictionIssueView {
 	}
 }
 
-func frictionFilingView(st *db.FrictionFilingState) *FrictionFilingView {
+func frictionFilingView(st *frictiondb.FrictionFilingState) *FrictionFilingView {
 	if st == nil {
 		return nil
 	}

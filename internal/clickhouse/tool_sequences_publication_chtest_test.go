@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -25,11 +26,11 @@ func TestToolSequencesRefuseUnpublishedEvidence(t *testing.T) {
 	}}
 	for _, tc := range []struct {
 		name   string
-		change func(t *testing.T, local *db.DB, target Target, s *Sync)
+		change func(t *testing.T, local *archivedb.DB, target Target, s *Sync)
 	}{
 		{
 			name: "newer messages without their session row",
-			change: func(t *testing.T, local *db.DB, _ Target, s *Sync) {
+			change: func(t *testing.T, local *archivedb.DB, _ Target, s *Sync) {
 				appendMessage(t, local, fixtureAlphaID, "alpha third", "2026-01-10T00:30:00.000Z")
 				s.hooks = failBeforeSessionRows
 				_, err := s.Push(t.Context(), false, nil)
@@ -38,7 +39,7 @@ func TestToolSequencesRefuseUnpublishedEvidence(t *testing.T) {
 		},
 		{
 			name: "an emptied transcript without its session row",
-			change: func(t *testing.T, local *db.DB, _ Target, s *Sync) {
+			change: func(t *testing.T, local *archivedb.DB, _ Target, s *Sync) {
 				require.NoError(t, local.ReplaceSessionMessages(t.Context(), fixtureAlphaID, nil))
 				s.hooks = failBeforeSessionRows
 				_, err := s.Push(t.Context(), false, nil)
@@ -47,7 +48,7 @@ func TestToolSequencesRefuseUnpublishedEvidence(t *testing.T) {
 		},
 		{
 			name: "messages deleted ahead of their session row",
-			change: func(t *testing.T, _ *db.DB, target Target, _ *Sync) {
+			change: func(t *testing.T, _ *archivedb.DB, target Target, _ *Sync) {
 				conn := chtest.Open(t, target.URL, target.Database)
 				_, err := conn.ExecContext(t.Context(), "DELETE FROM messages WHERE session_id = ?", fixtureAlphaID)
 				require.NoError(t, err)
@@ -55,7 +56,7 @@ func TestToolSequencesRefuseUnpublishedEvidence(t *testing.T) {
 		},
 		{
 			name: "one message deleted ahead of its session row",
-			change: func(t *testing.T, _ *db.DB, target Target, _ *Sync) {
+			change: func(t *testing.T, _ *archivedb.DB, target Target, _ *Sync) {
 				conn := chtest.Open(t, target.URL, target.Database)
 				_, err := conn.ExecContext(t.Context(), "DELETE FROM messages WHERE session_id = ? AND ordinal = 0", fixtureAlphaID)
 				require.NoError(t, err)
@@ -63,7 +64,7 @@ func TestToolSequencesRefuseUnpublishedEvidence(t *testing.T) {
 		},
 		{
 			name: "a leftover result event from an older push",
-			change: func(t *testing.T, _ *db.DB, target Target, _ *Sync) {
+			change: func(t *testing.T, _ *archivedb.DB, target Target, _ *Sync) {
 				conn := chtest.Open(t, target.URL, target.Database)
 				_, err := conn.ExecContext(t.Context(), `INSERT INTO tool_result_events
 					(session_id, tool_call_message_ordinal, call_index, event_index, source, status, push_version)
@@ -232,7 +233,7 @@ func TestToolSequencesAfterStoredCountUpgrade(t *testing.T) {
 	result, err := newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
 	require.NoError(t, err)
 	assert.True(t, result.Full)
-	assert.Equal(t, "publishing stored session counts", result.FullReason)
+	assert.Equal(t, "republishing session rows from an older format", result.FullReason)
 	assert.Zero(t, result.Errors)
 	res = get()
 	assert.Equal(t, http.StatusOK, res.Code, res.Body.String())
@@ -247,7 +248,7 @@ func TestToolSequencesAfterStoredCountUpgrade(t *testing.T) {
 	assert.Equal(t, http.StatusNotImplemented, get().Code)
 	result, err = newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
 	require.NoError(t, err)
-	assert.Equal(t, "publishing stored session counts", result.FullReason)
+	assert.Equal(t, "republishing session rows from an older format", result.FullReason)
 	res = get()
 	assert.Equal(t, http.StatusOK, res.Code, res.Body.String())
 
@@ -256,7 +257,7 @@ func TestToolSequencesAfterStoredCountUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	result, err = newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
 	require.NoError(t, err)
-	assert.Equal(t, "publishing stored session counts", result.FullReason)
+	assert.Equal(t, "republishing session rows from an older format", result.FullReason)
 	assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ? AND dashboard_facts_version = ?", fixtureBetaID, dashboardFactsVersion))
 
 	// A repair that republishes the unknown row but fails another session's row keeps repairing on the next push,

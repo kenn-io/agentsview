@@ -1,10 +1,9 @@
 //go:build pgtest || chtest
 
-// The plan usage parity test proves that SQLite, PostgreSQL, ClickHouse, and
-// the DuckDB mirror return the same plan-only and partly-captured counts,
-// token totals, and plan usage rows for the same archive. Backends that are
-// not configured are skipped: PostgreSQL needs TEST_PG_URL, ClickHouse needs
-// TEST_CLICKHOUSE_URL. DuckDB is always compared.
+// The plan usage parity test proves that SQLite, PostgreSQL, and ClickHouse
+// return the same plan-only and partly-captured counts, token totals, and plan
+// usage rows for the same archive. Backends that are not configured are
+// skipped: PostgreSQL needs TEST_PG_URL, ClickHouse needs TEST_CLICKHOUSE_URL.
 package service_test
 
 import (
@@ -16,10 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	clickhousestore "go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
-	duckdbstore "go.kenn.io/agentsview/internal/duckdb"
 	"go.kenn.io/agentsview/internal/money"
 	postgresstore "go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/service"
@@ -31,9 +30,9 @@ const planUsageParitySchema = "agentsview_plan_usage_parity_test"
 // seedPlanUsageParity writes a plan-only session with assistant messages,
 // a plan-only session with none, a partly captured session, a fully
 // captured session, and a Claude session with token messages.
-func seedPlanUsageParity(t *testing.T) *db.DB {
+func seedPlanUsageParity(t *testing.T) *archivedb.DB {
 	t.Helper()
-	local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "parity.sqlite"))
+	local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "parity.sqlite")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, local.Close()) })
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{
@@ -132,7 +131,7 @@ type planUsageParityResult struct {
 }
 
 func planUsageParitySummary(
-	t *testing.T, store db.Store, req service.UsageRequest,
+	t *testing.T, store archivedb.Store, req service.UsageRequest,
 ) planUsageParityResult {
 	t.Helper()
 	groups := service.NewModelGroups(map[string]string{"gpt-5-codex": "gpt-5", "gpt-5-mini": "gpt-5"})
@@ -156,17 +155,7 @@ func TestPlanUsageCountsParity(t *testing.T) {
 	ctx := t.Context()
 	local := seedPlanUsageParity(t)
 	const sessions = 5
-	stores := map[string]db.Store{}
-
-	duckTarget := filepath.Join(t.TempDir(), "parity.duckdb")
-	duckRes, err := duckdbstore.Push(ctx, duckTarget, local, "parity-machine",
-		storage.MirrorPushOptions{}, true, nil)
-	require.NoError(t, err)
-	require.Equal(t, sessions, duckRes.SessionsPushed)
-	duck, err := duckdbstore.NewStore(ctx, duckTarget)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, duck.Close()) })
-	stores["duckdb"] = duck
+	stores := map[string]archivedb.Store{}
 
 	if pgURL := os.Getenv("TEST_PG_URL"); pgURL != "" {
 		dropSchema := func() {
@@ -208,6 +197,9 @@ func TestPlanUsageCountsParity(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, ch.Close()) })
 		stores["clickhouse"] = ch
+	}
+	if len(stores) == 0 {
+		t.Skip("set TEST_PG_URL or TEST_CLICKHOUSE_URL to compare a replica")
 	}
 
 	for _, tc := range []struct {

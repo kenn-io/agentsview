@@ -2,16 +2,18 @@ package vector
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
 type restoredSessionSource struct {
-	*db.DB
+	*archivedb.DB
 	restore func()
 }
 
@@ -27,7 +29,7 @@ func (s *restoredSessionSource) LoadSessionDeletionChanges(ctx context.Context, 
 // rewoundJournalSource reports a journal revision below the one the mirror
 // stored, as after a journal reset or a restored backup.
 type rewoundJournalSource struct {
-	*db.DB
+	*archivedb.DB
 	revision int64
 }
 
@@ -35,7 +37,7 @@ func (s *rewoundJournalSource) SessionDeletionPublicationRevision(context.Contex
 	return s.revision, nil
 }
 
-func seedEndedSession(t *testing.T, archive *db.DB, id, content, ended string) {
+func seedEndedSession(t *testing.T, archive *archivedb.DB, id, content, ended string) {
 	t.Helper()
 	dbtest.SeedSessionWithMessages(t, archive, id, "project",
 		[]db.Message{dbtest.UserMsg(id, 0, content)},
@@ -57,6 +59,16 @@ func mirrorSessionIDs(t *testing.T, ix *Index) []string {
 	return ids
 }
 
+type recordingJournalSource struct {
+	*archivedb.DB
+	rescanned []string
+}
+
+func (s *recordingJournalSource) ScanEmbeddableUnitsForSession(ctx context.Context, id string, automated bool, agents []string, maxRunRunes int, visit func(db.EmbeddableUnit) error) error {
+	s.rescanned = append(s.rescanned, id)
+	return s.DB.ScanEmbeddableUnitsForSession(ctx, id, automated, agents, maxRunRunes, visit)
+}
+
 func TestBuildIncrementalDropsPermanentlyDeletedSession(t *testing.T) {
 	ctx := t.Context()
 	archive := dbtest.OpenTestDB(t)
@@ -75,8 +87,10 @@ func TestBuildIncrementalDropsPermanentlyDeletedSession(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, deleted)
 
-	result, err := ix.Build(ctx, archive, enc, gen, BuildOptions{})
+	source := &recordingJournalSource{DB: archive}
+	result, err := ix.Build(ctx, source, enc, gen, BuildOptions{})
 	require.NoError(t, err)
+	assert.Equal(t, []string{"gone"}, source.rescanned)
 	assert.Equal(t, 0, result.Fill.Documents, "the surviving session keeps its embedding")
 
 	hits, err := ix.Search(ctx, enc, "alpha", 10)
@@ -97,21 +111,21 @@ func TestRefreshRunsFullReconciliationWhenJournalMovesBackwards(t *testing.T) {
 	seedEndedSession(t, archive, "earlier", "earlier content", "2024-01-02T00:00:00Z")
 	seedEndedSession(t, archive, "gone", "gone content", "2024-01-01T00:00:00Z")
 	ix := openTestIndex(t)
-	_, err := ix.Refresh(ctx, archive, true, false)
+	_, err := ix.Refresh(ctx, archive, true, false, nil)
 	require.NoError(t, err)
 
 	// Advance the stored cursor past zero through an ordinary deletion.
 	removed, err := archive.DeleteParserExcludedSessions(ctx, []string{"earlier"})
 	require.NoError(t, err)
 	require.Equal(t, 1, removed)
-	_, err = ix.Refresh(ctx, archive, false, false)
+	_, err = ix.Refresh(ctx, archive, false, false, nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"gone", "kept"}, mirrorSessionIDs(t, ix))
 
 	removed, err = archive.DeleteParserExcludedSessions(ctx, []string{"gone"})
 	require.NoError(t, err)
 	require.Equal(t, 1, removed)
-	_, err = ix.Refresh(ctx, &rewoundJournalSource{DB: archive, revision: 0}, false, false)
+	_, err = ix.Refresh(ctx, &rewoundJournalSource{DB: archive, revision: 0}, false, false, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"kept"}, mirrorSessionIDs(t, ix))
@@ -124,7 +138,7 @@ func TestRefreshRunsFullReconciliationForNewArchiveIdentity(t *testing.T) {
 	seedEndedSession(t, original, "kept", "kept content", "2024-01-03T00:00:00Z")
 	seedEndedSession(t, original, "gone", "gone content", "2024-01-01T00:00:00Z")
 	ix := openTestIndex(t)
-	_, err := ix.Refresh(ctx, original, true, false)
+	_, err := ix.Refresh(ctx, original, true, false, nil)
 	require.NoError(t, err)
 	stored, err := original.SessionDeletionPublicationRevision(ctx)
 	require.NoError(t, err)
@@ -138,7 +152,7 @@ func TestRefreshRunsFullReconciliationForNewArchiveIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, revision, stored)
 
-	_, err = ix.Refresh(ctx, replacement, false, false)
+	_, err = ix.Refresh(ctx, replacement, false, false, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"kept"}, mirrorSessionIDs(t, ix))
@@ -152,20 +166,20 @@ func TestRefreshDeletionSnapshotCannotRemoveRestoredSession(t *testing.T) {
 	seed("restored", "old content", "2024-01-01T00:00:00Z")
 	seed("retained", "retained content", "2024-01-03T00:00:00Z")
 	ix := openTestIndex(t)
-	_, err := ix.Refresh(t.Context(), archive, true, false)
+	_, err := ix.Refresh(t.Context(), archive, true, false, nil)
 	require.NoError(t, err)
 	removed, err := archive.DeleteParserExcludedSessions(t.Context(), []string{"restored"})
 	require.NoError(t, err)
 	require.Equal(t, 1, removed)
 	source := &restoredSessionSource{DB: archive, restore: func() { seed("restored", "restored content", "2024-01-01T00:00:00Z") }}
-	_, err = ix.Refresh(t.Context(), source, false, false)
+	_, err = ix.Refresh(t.Context(), source, false, false, nil)
 	require.NoError(t, err)
 	assert.Nil(t, source.restore, "the restore must occur after capturing the real journal tombstone")
 	var content string
 	err = ix.db.QueryRowContext(t.Context(), `SELECT content FROM vector_messages WHERE session_id = 'restored'`).Scan(&content)
 	require.NoError(t, err)
 	assert.Equal(t, "restored content", content)
-	_, err = ix.Refresh(t.Context(), source, false, false)
+	_, err = ix.Refresh(t.Context(), source, false, false, nil)
 	require.NoError(t, err)
 	var count int
 	require.NoError(t, ix.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM vector_messages`).Scan(&count))
@@ -184,7 +198,7 @@ func TestRefreshReconcilesStaleDocumentsWhenRestoreRacesIncrementalScan(t *testi
 	seed("retained", []db.Message{dbtest.UserMsg("retained", 0, "retained content")}, "2024-01-03T00:00:00Z")
 
 	ix := openTestIndex(t)
-	_, err := ix.Refresh(t.Context(), archive, true, false)
+	_, err := ix.Refresh(t.Context(), archive, true, false, nil)
 	require.NoError(t, err)
 	removed, err := archive.DeleteParserExcludedSessions(t.Context(), []string{"restored"})
 	require.NoError(t, err)
@@ -195,7 +209,7 @@ func TestRefreshReconcilesStaleDocumentsWhenRestoreRacesIncrementalScan(t *testi
 	source := &restoredSessionSource{DB: archive, restore: func() {
 		seed("restored", []db.Message{dbtest.UserMsg("restored", 0, "restored content")}, "2024-01-04T00:00:00Z")
 	}}
-	_, err = ix.Refresh(t.Context(), source, false, false)
+	_, err = ix.Refresh(t.Context(), source, false, false, nil)
 	require.NoError(t, err)
 	assert.Nil(t, source.restore, "the restore must occur after capturing the deletion revision")
 
@@ -218,7 +232,7 @@ func TestRefreshRescansRestoredSessionBehindWatermark(t *testing.T) {
 	seed("retained", "retained content", "2024-01-03T00:00:00Z")
 
 	ix := openTestIndex(t)
-	_, err := ix.Refresh(t.Context(), archive, true, false)
+	_, err := ix.Refresh(t.Context(), archive, true, false, nil)
 	require.NoError(t, err)
 	watermark, err := ix.refreshWatermark(t.Context())
 	require.NoError(t, err)
@@ -227,13 +241,13 @@ func TestRefreshRescansRestoredSessionBehindWatermark(t *testing.T) {
 	removed, err := archive.DeleteParserExcludedSessions(t.Context(), []string{"restored"})
 	require.NoError(t, err)
 	require.Equal(t, 1, removed)
-	_, err = ix.Refresh(t.Context(), archive, false, false)
+	_, err = ix.Refresh(t.Context(), archive, false, false, nil)
 	require.NoError(t, err)
 
 	// Re-insertion publishes a deleted=0 journal entry, but its old ended_at
 	// remains behind the watermark established by the retained session.
 	seed("restored", "restored content", "2024-01-01T00:00:00Z")
-	_, err = ix.Refresh(t.Context(), archive, false, false)
+	_, err = ix.Refresh(t.Context(), archive, false, false, nil)
 	require.NoError(t, err)
 
 	var content string
@@ -250,7 +264,7 @@ func TestRefreshJournalSkipsSessionVisitedByWatermarkScan(t *testing.T) {
 	seedEndedSession(t, archive, "restored", "original content", "2024-01-01T00:00:00Z")
 	seedEndedSession(t, archive, "retained", "retained content", "2024-01-03T00:00:00Z")
 	ix := openTestIndex(t)
-	_, err := ix.Refresh(ctx, archive, true, false)
+	_, err := ix.Refresh(ctx, archive, true, false, nil)
 	require.NoError(t, err)
 
 	removed, err := archive.DeleteParserExcludedSessions(ctx, []string{"restored"})
@@ -267,7 +281,7 @@ func TestRefreshJournalSkipsSessionVisitedByWatermarkScan(t *testing.T) {
 			s.EndedAt = new("2024-01-04T00:00:00Z")
 		})
 	}}
-	stats, err := ix.Refresh(ctx, source, false, false)
+	stats, err := ix.Refresh(ctx, source, false, false, nil)
 	require.NoError(t, err)
 	assert.Nil(t, source.restore, "the journal must list the restored session")
 	assert.Equal(t, 2, stats.Upserted)
@@ -286,7 +300,7 @@ func TestRefreshReconcilesRestoredSessionBeforeDeletionIsConsumed(t *testing.T) 
 	seed("retained", []db.Message{dbtest.UserMsg("retained", 0, "retained content")}, "2024-01-03T00:00:00Z")
 
 	ix := openTestIndex(t)
-	_, err := ix.Refresh(t.Context(), archive, true, false)
+	_, err := ix.Refresh(t.Context(), archive, true, false, nil)
 	require.NoError(t, err)
 	removed, err := archive.DeleteParserExcludedSessions(t.Context(), []string{"restored"})
 	require.NoError(t, err)
@@ -295,7 +309,7 @@ func TestRefreshReconcilesRestoredSessionBeforeDeletionIsConsumed(t *testing.T) 
 	// Re-insertion overwrites the journal row with deleted=0 before the
 	// incremental refresh consumes the earlier deletion revision.
 	seed("restored", []db.Message{dbtest.UserMsg("restored", 0, "restored content")}, "2024-01-01T00:00:00Z")
-	_, err = ix.Refresh(t.Context(), archive, false, false)
+	_, err = ix.Refresh(t.Context(), archive, false, false, nil)
 	require.NoError(t, err)
 
 	var count int
@@ -306,4 +320,108 @@ func TestRefreshReconcilesRestoredSessionBeforeDeletionIsConsumed(t *testing.T) 
 	err = ix.db.QueryRowContext(t.Context(), `SELECT content FROM vector_messages WHERE session_id = ?`, "restored").Scan(&content)
 	require.NoError(t, err)
 	assert.Equal(t, "restored content", content)
+}
+
+type countingFullScanSource struct {
+	*archivedb.DB
+	scans int
+}
+
+func (s *countingFullScanSource) ScanEmbeddableUnits(ctx context.Context, since string, includeAutomated bool, agents []string, maxRunRunes int, fn func(db.EmbeddableUnit) error) (string, error) {
+	s.scans++
+	return s.DB.ScanEmbeddableUnits(ctx, since, includeAutomated, agents, maxRunRunes, fn)
+}
+
+func TestPrepareFailureDefersInvalidJournalWindow(t *testing.T) {
+	for _, cursor := range []string{"", "invalid", "-1", "9223372036854775807"} {
+		t.Run(cursor, func(t *testing.T) {
+			ctx := t.Context()
+			archive := dbtest.OpenTestDB(t)
+			seedEndedSession(t, archive, "gone", "text", "2024-01-01T00:00:00Z")
+			ix := openTestIndex(t)
+			enc := fakeBuildEncoder()
+			_, err := ix.Build(ctx, archive, enc, fakeGeneration("fake-model"), BuildOptions{})
+			require.NoError(t, err)
+			deleted, err := archive.DeleteParserExcludedSessions(ctx, []string{"gone"})
+			require.NoError(t, err)
+			require.Equal(t, 1, deleted)
+			require.NoError(t, ix.metaSet(ctx, sessionDeletionCursorKey, cursor))
+			source := &countingFullScanSource{DB: archive}
+			for range 2 {
+				require.NoError(t, ix.reconcileJournaledDeletions(ctx, source, false, nil))
+				assert.Equal(t, []string{"gone"}, mirrorSessionIDs(t, ix))
+			}
+			assert.Zero(t, source.scans)
+			got, ok, err := ix.metaGet(ctx, sessionDeletionCursorKey)
+			require.NoError(t, err)
+			assert.True(t, ok)
+			assert.Equal(t, cursor, got)
+			_, err = ix.Refresh(ctx, archive, false, false, nil)
+			require.NoError(t, err)
+			assert.Empty(t, mirrorSessionIDs(t, ix))
+		})
+	}
+}
+
+func TestManagerPrepareFailureReconcilesDeletions(t *testing.T) {
+	ctx := t.Context()
+	archive := dbtest.OpenTestDB(t)
+	seedEndedSession(t, archive, "kept", "question", "2024-01-02T00:00:00Z")
+	seedEndedSession(t, archive, "gone", "obsolete", "2024-01-01T00:00:00Z")
+	ix := openTestIndex(t)
+	gen := fakeGeneration("fake-model")
+	encoders := soloEncoders(fakeBuildEncoder())
+	ready := true
+	me := encoders.ByName["test"]
+	me.Prepare = func(context.Context) error {
+		if !ready {
+			return errors.New("offline")
+		}
+		return nil
+	}
+	encoders.ByName["test"] = me
+	target := BuildTarget{Source: archive, Generation: gen}
+	m := NewResolvingManager(ix, encoders, gen, func(context.Context) (BuildTarget, error) { return target, nil }, SearchReport{})
+	_, err := m.TryBuild(ctx, BuildRequest{})
+	require.NoError(t, err)
+	deleted, err := archive.DeleteParserExcludedSessions(ctx, []string{"gone"})
+	require.NoError(t, err)
+	require.Equal(t, 1, deleted)
+	ready = false
+	_, err = m.TryBuild(ctx, BuildRequest{RepairInvalid: true})
+	require.Error(t, err)
+	assert.Equal(t, []string{"gone", "kept"}, mirrorSessionIDs(t, ix))
+	_, err = m.TryBuild(ctx, BuildRequest{Backstop: true})
+	require.Error(t, err)
+	assert.Equal(t, []string{"kept"}, mirrorSessionIDs(t, ix))
+}
+
+func TestPrepareFailureKeepsRestoredSessionAcrossScopeChange(t *testing.T) {
+	ctx := t.Context()
+	archive := dbtest.OpenTestDB(t)
+	seedEndedSession(t, archive, "restored", "question", "2024-01-01T00:00:00Z")
+	ix := openTestIndex(t)
+	gen := fakeGeneration("fake-model")
+	encoders := soloEncoders(fakeBuildEncoder())
+	ready := true
+	me := encoders.ByName["test"]
+	me.Prepare = func(context.Context) error {
+		if !ready {
+			return errors.New("offline")
+		}
+		return nil
+	}
+	encoders.ByName["test"] = me
+	target := BuildTarget{Source: archive, Generation: gen}
+	m := NewResolvingManager(ix, encoders, gen, func(context.Context) (BuildTarget, error) { return target, nil }, SearchReport{})
+	_, err := m.TryBuild(ctx, BuildRequest{})
+	require.NoError(t, err)
+	_, err = archive.DeleteParserExcludedSessions(ctx, []string{"restored"})
+	require.NoError(t, err)
+	seedEndedSession(t, archive, "restored", "question", "2024-01-01T00:00:00Z")
+	ready = false
+	target.Agents = []string{"codex"}
+	_, err = m.TryBuild(ctx, BuildRequest{Backstop: true})
+	require.Error(t, err)
+	assert.Equal(t, []string{"restored"}, mirrorSessionIDs(t, ix))
 }

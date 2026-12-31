@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -30,6 +32,42 @@ func TestReadsRetention(t *testing.T) {
 	_, err = reads.Do(t.Context(), "selection", "v2", load)
 	require.NoError(t, err)
 	require.Equal(t, 3, loads)
+}
+
+func TestReadsStopWaitsForSavingMemoryHit(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	var disk kept.Disk
+	require.NoError(t, disk.Open("reports", "test", 1024, 4096))
+	var reads kept.Reads[string]
+	reads.Put("selection", "version", "result")
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		var releaseOnce sync.Once
+		t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+		result := make(chan error, 1)
+		go func() {
+			_, err := reads.DoSaved(t.Context(), &disk, "selection", "version", "saved", func(value string) ([]byte, error) {
+				close(entered)
+				<-release
+				return []byte(value), nil
+			}, func(data []byte) (string, error) { return string(data), nil }, func(context.Context) (string, error) { return "", nil })
+			result <- err
+		}()
+		<-entered
+		stopped := make(chan error, 1)
+		go func() { stopped <- reads.Stop(t.Context()) }()
+		synctest.Wait()
+		select {
+		case <-stopped:
+			require.FailNow(t, "Stop returned while the cached result was being saved")
+		default:
+		}
+		_, err := reads.Do(t.Context(), "new", "version", func(context.Context) (string, error) { return "", nil })
+		require.ErrorIs(t, err, kept.ErrStopped)
+		releaseOnce.Do(func() { close(release) })
+		require.NoError(t, <-result)
+		require.NoError(t, <-stopped)
+	})
 }
 
 func TestReadsExplicitSizeIncludesHiddenFields(t *testing.T) {
@@ -73,6 +111,19 @@ func TestReadsUnkept(t *testing.T) {
 }
 
 func TestReadsConcurrentCancellation(t *testing.T) {
+	t.Run("completed", func(t *testing.T) {
+		var reads kept.Reads[string]
+		loads := 0
+		load := func(context.Context) (string, error) { loads++; return "finished", nil }
+		_, err := reads.Do(t.Context(), "selection", "v1", load)
+		require.NoError(t, err)
+		canceled, cancel := context.WithCancel(t.Context())
+		cancel()
+		got, err := reads.Do(canceled, "selection", "v1", load)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Empty(t, got)
+		require.Equal(t, 1, loads)
+	})
 	for _, cancelBoth := range []bool{false, true} {
 		t.Run(map[bool]string{false: "one leaves", true: "both leave"}[cancelBoth], func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -118,4 +169,32 @@ func TestReadsConcurrentCancellation(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestReadsKeepsLoadAfterDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reads := kept.Reads[string]{Hold: func() (func(), bool) { return func() {}, true }}
+		finish := make(chan struct{})
+		loads := 0
+		load := func(ctx context.Context) (string, error) {
+			loads++
+			select {
+			case <-finish:
+				return "finished", nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err := reads.Do(ctx, "selection", "v1", load)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		synctest.Wait()
+		close(finish)
+		synctest.Wait()
+		got, err := reads.Do(t.Context(), "selection", "v1", load)
+		require.NoError(t, err)
+		require.Equal(t, "finished", got)
+		require.Equal(t, 1, loads)
+	})
 }

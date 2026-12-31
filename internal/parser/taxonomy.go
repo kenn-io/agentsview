@@ -2,6 +2,23 @@ package parser
 
 import "strings"
 
+// rovoToolCategories maps the Rovo CLI tool names NormalizeToolCategory does
+// not already handle; bash, grep, create_file and invoke_subagents resolve
+// through the switch. They live in a map because NilAway skips functions
+// above 500 control-flow blocks, and the switch is at that limit.
+var rovoToolCategories = map[string]string{
+	"open_files":            "Read",
+	"expand_code_chunks":    "Read",
+	"expand_folder":         "Read",
+	"find_and_replace_code": "Edit",
+	"delete_file":           "Edit",
+	"move_file":             "Edit",
+	"update_todo":           "Tool",
+	"get_skill":             "Tool",
+	"ask_user_questions":    "Tool",
+	"exit_plan_mode":        "Tool",
+}
+
 // NormalizeToolCategory maps a raw tool name to a normalized
 // category. Categories: Read, Edit, Write, Bash, Grep, Glob,
 // Task, Tool, Other.
@@ -10,11 +27,11 @@ func NormalizeToolCategory(rawName string) string {
 	// Claude Code tools
 	case "Read":
 		return "Read"
-	case "Edit":
+	case "Edit", "MultiEdit", "developer__text_editor":
 		return "Edit"
 	case "Write", "NotebookEdit":
 		return "Write"
-	case "Bash":
+	case "Bash", "PowerShell":
 		return "Bash"
 	case "Grep":
 		return "Grep"
@@ -33,17 +50,17 @@ func NormalizeToolCategory(rawName string) string {
 		return "Read"
 	case "apply_patch":
 		return "Edit"
-	case "spawn_agent", "spawn_subagent":
+	case "spawn_agent", "spawn_subagent", "invoke_agent":
 		return "Task"
 
 	// Gemini tools
-	case "read_file", "read_files", "list_directory":
+	case "read_file", "read_files", "read_many_files", "list_directory":
 		return "Read"
 	case "write_file":
 		return "Write"
 	case "edit_file", "replace":
 		return "Edit"
-	case "run_command", "run_commands", "execute_command", "run_shell_command":
+	case "run_command", "run_commands", "execute_command", "run_shell_command", "execute_bash", "execute_cmd", "sys_os_shell":
 		return "Bash"
 	case "search_files", "grep", "grep_search":
 		return "Grep"
@@ -260,6 +277,20 @@ func NormalizeToolCategory(rawName string) string {
 	case "spawn_agents":
 		return "Task"
 
+	// Freebuff Desktop tools (excluding names already handled above:
+	// read_files/list_directory->Read, glob->Glob, code_search->Grep,
+	// write_file->Write, str_replace->Edit, run_terminal_command->Bash,
+	// read_url/write_todos/web_search->Tool).
+	case "suggest_prompts", "ask_questions", "register_preview",
+		"run_file_change_hooks",
+		"preview_open", "preview_status", "preview_close", "preview_click",
+		"preview_type", "preview_press", "preview_scroll", "preview_wait",
+		"preview_resize", "preview_snapshot", "preview_screenshot",
+		"preview_navigate", "preview_evaluate", "preview_logs",
+		"preview_set_color_scheme", "preview_recording_start",
+		"preview_recording_stop", "browser_check":
+		return "Tool"
+
 	// ChatGPT tools
 	case "code_interpreter":
 		return "Bash"
@@ -326,6 +357,9 @@ func NormalizeToolCategory(rawName string) string {
 		return "Tool"
 
 	default:
+		if category, ok := rovoToolCategories[rawName]; ok {
+			return category
+		}
 		// MCP tools may carry a server prefix (e.g.
 		// "Zencoder_subagent__ZencoderSubagent") or use
 		// spawn_subagent naming ("mcp__zen_subagents__spawn_subagent").

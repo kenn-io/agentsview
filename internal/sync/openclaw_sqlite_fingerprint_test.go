@@ -14,15 +14,18 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestOpenClawSQLiteSyncOnlyChangedMember(t *testing.T) {
+	t.Parallel()
 	for _, members := range []int{2, 50} {
 		t.Run(strconv.Itoa(members), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
-			dbPath := createOpenClawSyncSQLiteFixture(t, root, "changed")
+			dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "changed")
 			for i := 1; i < members; i++ {
-				addOpenClawSyncSQLiteSession(t, dbPath, fmt.Sprintf("unchanged-%d", i))
+				syncenv.AddOpenClawSyncSQLiteSession(t, dbPath, fmt.Sprintf("unchanged-%d", i))
 			}
 			database := dbtest.OpenTestDB(t)
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -54,6 +57,7 @@ func TestOpenClawSQLiteSyncOnlyChangedMember(t *testing.T) {
 }
 
 func TestSyncAllSinceOpenClawSQLiteKeepsTimestampPreservingChanges(t *testing.T) {
+	t.Parallel()
 	for _, members := range []int{2, 50} {
 		for _, tc := range []struct {
 			name     string
@@ -74,10 +78,11 @@ func TestSyncAllSinceOpenClawSQLiteKeepsTimestampPreservingChanges(t *testing.T)
 			},
 		} {
 			t.Run(strconv.Itoa(members)+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
-				dbPath := createOpenClawSyncSQLiteFixture(t, root, "changed")
+				dbPath := syncenv.CreateOpenClawSyncSQLiteFixture(t, root, "changed")
 				for i := 1; i < members; i++ {
-					addOpenClawSyncSQLiteSession(t, dbPath, fmt.Sprintf("unchanged-%d", i))
+					syncenv.AddOpenClawSyncSQLiteSession(t, dbPath, fmt.Sprintf("unchanged-%d", i))
 				}
 				database := dbtest.OpenTestDB(t)
 				engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -113,6 +118,7 @@ func TestSyncAllSinceOpenClawSQLiteKeepsTimestampPreservingChanges(t *testing.T)
 }
 
 func TestSyncAllSinceOpenClawLegacyUsesMtimeCutoff(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "main", "sessions", "legacy.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))

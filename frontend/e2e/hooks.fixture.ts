@@ -39,7 +39,7 @@ export async function installHooksFixture(page: Page) {
     row(2, "assistant", "Final reply"),
   ];
   const session = {
-    ...createMockSessions(1, "hooks", () => "synthetic-hooks")[0],
+    ...createMockSessions(1, "hooks", () => "synthetic-hooks")[0]!,
     id: HOOK_SESSION_ID,
     agent: "claude",
     first_message: "Synthetic request",
@@ -96,7 +96,6 @@ export async function installHooksFixture(page: Page) {
         read_only: false,
         require_auth: false,
         session_providers: [],
-        terminal: { mode: "auto" },
         tool_result_images: "keep",
         zoom_level: 100,
       };

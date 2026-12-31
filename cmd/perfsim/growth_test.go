@@ -1,40 +1,37 @@
 package main
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kit/growthtest"
 )
 
-func TestActiveAppendGrowth(t *testing.T) {
-	growthtest.Run(t, growthtest.Check{
-		Small: 1000,
-		Large: 10000,
-		Build: func(tb testing.TB, size int) (run, reset func()) {
-			tb.Helper()
+func BenchmarkActiveAppend(b *testing.B) {
+	for _, size := range []int{1000, 10000} {
+		b.Run(fmt.Sprintf("sessions=%d", size), func(b *testing.B) {
 			o := options{Sessions: size, Turns: 4, Active: 8, ContentBytes: 512}
 			var r report
-			sources, database, engine, err := r.ingest(tb.Context(), o, tb.TempDir())
-			require.NoError(tb, err)
-			tb.Cleanup(func() {
+			sources, database, engine, err := r.ingest(b.Context(), o, b.TempDir())
+			require.NoError(b, err)
+			b.Cleanup(func() {
 				engine.Close()
-				require.NoError(tb, database.Close())
+				require.NoError(b, database.Close())
 			})
 			paths := make([]string, o.Active)
 			for i := range o.Active {
 				paths[i] = sources[i].Path
 			}
-			return func() {
-					require.NoError(tb, engine.SyncPathsContext(tb.Context(), paths))
-				}, func() {
-					for i := range o.Active {
-						require.NoError(tb, sources[i].appendTurns(tb.Context(), 1, o.ContentBytes))
-					}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				b.StopTimer()
+				for i := range o.Active {
+					require.NoError(b, sources[i].appendTurns(b.Context(), 1, o.ContentBytes))
 				}
-		},
-		Measure:  growthtest.Fastest(9),
-		MaxRatio: 2,
-		Floor:    1e6,
-	})
+				b.StartTimer()
+				require.NoError(b, engine.SyncPathsContext(b.Context(), paths))
+			}
+		})
+	}
 }

@@ -42,9 +42,9 @@ func cleanNamedPGSchema(t testing.TB, pgURL, schema string) {
 }
 
 func TestEnsureSchemaIdempotent(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
 
 	local := testDB(t)
 	ps, err := New(
@@ -70,6 +70,7 @@ func TestEnsureSchemaIdempotent(t *testing.T) {
 }
 
 func TestSyncEffectiveSyncStateFallsBackToLocalDB(t *testing.T) {
+	t.Parallel()
 	local := testDB(t)
 	require.NoError(t, local.SetSyncState(t.Context(),
 		"last_push_at",
@@ -87,9 +88,8 @@ func TestSyncEffectiveSyncStateFallsBackToLocalDB(t *testing.T) {
 }
 
 func TestSyncScopedStateUsesTargetKeys(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(
@@ -151,9 +151,9 @@ func TestSyncScopedStateUsesTargetKeys(t *testing.T) {
 }
 
 func TestEnsureSchemaMigratesLegacySchema(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
 
 	pg, err := Open(t.Context(), pgURL, "agentsview", true)
 	require.NoError(t, err, "connecting to pg")
@@ -244,9 +244,8 @@ CREATE TABLE IF NOT EXISTS tool_calls (
 // then drops it to simulate a legacy/read-only schema and verifies the
 // probe catches the absence.
 func TestCheckSchemaCompatMissingSecretsRulesVersion(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	pg, err := Open(t.Context(), pgURL, "agentsview", true)
 	require.NoError(t, err, "connecting to pg")
@@ -264,10 +263,48 @@ func TestCheckSchemaCompatMissingSecretsRulesVersion(t *testing.T) {
 		"CheckSchemaCompat should fail when secrets_rules_version is missing")
 }
 
+func TestSyncEnsureSchemaUpgradesMissingRelationshipProvenanceColumns(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
+
+	pg, err := Open(t.Context(), pgURL, "agentsview", true)
+	require.NoError(t, err, "connecting to pg")
+	defer pg.Close()
+
+	ctx := t.Context()
+	require.NoError(t, EnsureSchema(ctx, pg, "agentsview"), "EnsureSchema")
+	_, err = pg.ExecContext(ctx, `ALTER TABLE sessions
+		DROP COLUMN parser_relationship_type,
+		DROP COLUMN relationship_inferred,
+		DROP COLUMN spawn_linked`)
+	require.NoError(t, err, "simulating pre-upgrade replica schema")
+
+	require.Error(t, CheckSchemaCompat(ctx, pg),
+		"CheckSchemaCompat must fail when relationship provenance columns are missing")
+	assert.False(t, pushSchemaCurrent(ctx, pg),
+		"pushSchemaCurrent must force EnsureSchema to add missing provenance columns")
+
+	local := testDB(t)
+	started := "2026-03-11T12:00:00Z"
+	require.NoError(t, local.UpsertSession(ctx, db.Session{
+		ID: "upgrade-panel", Project: "proj", Machine: "local", Agent: "claude",
+		Entrypoint: "sdk-cli", RelationshipType: "subagent",
+		FirstMessage: new("You are a code reviewer. Review this change."),
+		StartedAt:    &started, MessageCount: 1, UserMessageCount: 1,
+		CreatedAt: started,
+	}))
+	ps, err := New(ctx, pgURL, "agentsview", local, "upgrade-machine", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	defer ps.Close()
+	require.NoError(t, ps.EnsureSchema(ctx), "Sync.EnsureSchema must add missing columns before repairs")
+	require.NoError(t, CheckSchemaCompat(ctx, pg))
+	_, err = ps.Push(ctx, false, nil)
+	require.NoError(t, err, "Push must succeed after schema upgrade")
+}
+
 func TestPushSingleSession(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(
@@ -326,9 +363,8 @@ func TestPushSingleSession(t *testing.T) {
 }
 
 func TestPushIdempotent(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(
@@ -363,9 +399,8 @@ func TestPushIdempotent(t *testing.T) {
 }
 
 func TestPushWithToolCalls(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(
@@ -426,9 +461,8 @@ func TestPushWithToolCalls(t *testing.T) {
 }
 
 func TestPushWithToolResultEvents(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(
@@ -493,9 +527,8 @@ func TestPushWithToolResultEvents(t *testing.T) {
 }
 
 func TestStatus(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(
@@ -516,9 +549,9 @@ func TestStatus(t *testing.T) {
 }
 
 func TestStatusMissingSchema(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
 
 	local := testDB(t)
 	ps, err := New(
@@ -538,6 +571,7 @@ func TestStatusMissingSchema(t *testing.T) {
 }
 
 func TestNewRejectsMachineLocal(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	local := testDB(t)
 	_, err := New(
@@ -548,6 +582,7 @@ func TestNewRejectsMachineLocal(t *testing.T) {
 }
 
 func TestNewRejectsEmptyMachine(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	local := testDB(t)
 	_, err := New(
@@ -558,6 +593,7 @@ func TestNewRejectsEmptyMachine(t *testing.T) {
 }
 
 func TestNewRejectsEmptyURL(t *testing.T) {
+	t.Parallel()
 	local := testDB(t)
 	_, err := New(
 		t.Context(), "", "agentsview", local, "test", true,
@@ -567,6 +603,7 @@ func TestNewRejectsEmptyURL(t *testing.T) {
 }
 
 func TestPushBumpsUpdatedAtOnMessageRewrite(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		messages []db.Message
@@ -576,9 +613,10 @@ func TestPushBumpsUpdatedAtOnMessageRewrite(t *testing.T) {
 		{"empty session", nil, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			pgURL := testPGURL(t)
-			cleanPGSchema(t, pgURL)
-			t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+			pgURL := testPGSchemaURL(t, "agentsview")
+			if !takeFreshSchemaCopy(t, pgURL, "agentsview") {
+				cleanPGSchema(t, pgURL)
+			}
 
 			local := testDB(t)
 			ps, err := New(
@@ -634,9 +672,8 @@ func TestPushBumpsUpdatedAtOnMessageRewrite(t *testing.T) {
 }
 
 func TestPushDetectsSchemaReset(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(
@@ -688,13 +725,10 @@ func TestPushDetectsSchemaReset(t *testing.T) {
 }
 
 func TestPushDetectsPGTargetChange(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	cleanNamedPGSchema(t, pgURL, "agentsview_a")
 	cleanNamedPGSchema(t, pgURL, "agentsview_b")
-	t.Cleanup(func() {
-		cleanNamedPGSchema(t, pgURL, "agentsview_a")
-		cleanNamedPGSchema(t, pgURL, "agentsview_b")
-	})
 
 	local := testDB(t)
 	ctx := t.Context()
@@ -764,13 +798,10 @@ func TestPushDetectsPGTargetChange(t *testing.T) {
 }
 
 func TestPushDetectsPGTargetChangeAfterFilteredPush(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	cleanNamedPGSchema(t, pgURL, "agentsview_filtered_a")
 	cleanNamedPGSchema(t, pgURL, "agentsview_filtered_b")
-	t.Cleanup(func() {
-		cleanNamedPGSchema(t, pgURL, "agentsview_filtered_a")
-		cleanNamedPGSchema(t, pgURL, "agentsview_filtered_b")
-	})
 
 	local := testDB(t)
 	ctx := t.Context()
@@ -845,9 +876,8 @@ func TestPushDetectsPGTargetChangeAfterFilteredPush(t *testing.T) {
 func TestPushFullAfterSchemaDropRecreatesSchema(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(
@@ -884,10 +914,9 @@ func TestPushFullAfterSchemaDropRecreatesSchema(
 func TestScopedPushFullAfterSchemaDropRecreatesSchema(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
-	const schema = "agentsview_scoped_full_drop"
-	cleanNamedPGSchema(t, pgURL, schema)
-	t.Cleanup(func() { cleanNamedPGSchema(t, pgURL, schema) })
+	t.Parallel()
+	const schema = "agentsview"
+	pgURL := testPGSchemaURL(t, schema)
 
 	local := testDB(t)
 	ps, err := New(
@@ -919,9 +948,8 @@ func TestScopedPushFullAfterSchemaDropRecreatesSchema(
 }
 
 func TestPushBatchesMultipleSessions(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(
@@ -987,9 +1015,8 @@ func TestPushBatchesMultipleSessions(t *testing.T) {
 }
 
 func TestPushBulkInsertManyMessages(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(
@@ -1073,9 +1100,8 @@ func TestPushBulkInsertManyMessages(t *testing.T) {
 }
 
 func TestPushSimplePK(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(
@@ -1114,9 +1140,8 @@ func TestPushSimplePK(t *testing.T) {
 }
 
 func TestPushFilteredByProject(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 
@@ -1205,10 +1230,9 @@ func TestPushFilteredByProject(t *testing.T) {
 }
 
 func TestFilteredPushAfterResetDoesNotMaskUnfilteredResetRecovery(t *testing.T) {
-	pgURL := testPGURL(t)
-	const schema = "agentsview_filtered_reset_marker"
-	cleanNamedPGSchema(t, pgURL, schema)
-	t.Cleanup(func() { cleanNamedPGSchema(t, pgURL, schema) })
+	t.Parallel()
+	const schema = "agentsview"
+	pgURL := testPGSchemaURL(t, schema)
 
 	local := testDB(t)
 	ctx := t.Context()
@@ -1289,10 +1313,9 @@ func TestFilteredPushAfterResetDoesNotMaskUnfilteredResetRecovery(t *testing.T) 
 }
 
 func TestFilteredPartialPushDetectsResetWithEmptyWatermark(t *testing.T) {
-	pgURL := testPGURL(t)
-	const schema = "agentsview_filtered_partial_reset"
-	cleanNamedPGSchema(t, pgURL, schema)
-	t.Cleanup(func() { cleanNamedPGSchema(t, pgURL, schema) })
+	t.Parallel()
+	const schema = "agentsview"
+	pgURL := testPGSchemaURL(t, schema)
 
 	local := testDB(t)
 	ctx := t.Context()
@@ -1392,9 +1415,8 @@ func TestFilteredPartialPushDetectsResetWithEmptyWatermark(t *testing.T) {
 }
 
 func TestPushExcludeProject(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 
@@ -1442,10 +1464,54 @@ func TestPushExcludeProject(t *testing.T) {
 	assert.Equal(t, "alpha", pgProject)
 }
 
+func TestPushProjectFilterMatchesFolderSpelling(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
+	local := testDB(t)
+	// Import stores the folder my-app as my_app.
+	for id, project := range map[string]string{"s-app": "my_app", "s-other": "other"} {
+		require.NoError(t, local.UpsertSession(t.Context(), db.Session{
+			ID: id, Project: project, Machine: "local", Agent: "claude", MessageCount: 1,
+		}))
+		require.NoError(t, local.InsertMessages(t.Context(), []db.Message{
+			{SessionID: id, Ordinal: 0, Role: "user", Content: "msg"},
+		}))
+	}
+
+	for _, tt := range []struct {
+		name string
+		opts storage.PusherOptions
+		want string
+	}{
+		{"exclude", storage.PusherOptions{ExcludeProjects: []string{"my-app"}}, "s-other"},
+		{"include", storage.PusherOptions{Projects: []string{"my-app"}}, "s-app"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cleanNamedPGSchema(t, pgURL, "agentsview")
+			syncer, err := New(t.Context(), pgURL, "agentsview", local, "test-machine", true, tt.opts)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, syncer.Close()) })
+			require.NoError(t, syncer.EnsureSchema(t.Context()))
+			_, err = syncer.Push(t.Context(), false, nil)
+			require.NoError(t, err)
+
+			var pushed string
+			require.NoError(t, syncer.DB().QueryRowContext(t.Context(),
+				"SELECT string_agg(id, ',') FROM sessions",
+			).Scan(&pushed))
+			assert.Equal(t, tt.want, pushed)
+			last, err := ReadLastPushAt(
+				t.Context(), local, "", tt.opts.Projects, tt.opts.ExcludeProjects, false,
+			)
+			require.NoError(t, err)
+			assert.NotEmpty(t, last, "status must find the push of the same filter")
+		})
+	}
+}
+
 func TestPushFilteredFullIsIncremental(t *testing.T) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 

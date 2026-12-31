@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -256,55 +257,73 @@ func TestResolveEndpointHangingCommandIsBounded(t *testing.T) {
 	}
 	previous := locateCommand
 	t.Cleanup(func() { locateCommand = previous })
+	var locateErr error
 	locateCommand = func(ctx context.Context) ([]byte, error) {
-		return previous(ctx)
+		out, err := previous(ctx)
+		locateErr = err
+		return out, err
 	}
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "kata"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	start := time.Now()
 	_, err := resolveEndpoint(ctx, "")
-	require.Error(t, err)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Contains(t, err.Error(), "kata daemon locate failed")
-	assert.Less(t, time.Since(start), 3*time.Second)
+	// The deadline kills the hung locate process; a process left to finish
+	// its sleep would exit cleanly.
+	exitErr, ok := errors.AsType[*exec.ExitError](locateErr)
+	require.True(t, ok, "locate error: %v", locateErr)
+	assert.Equal(t, -1, exitErr.ExitCode(), "locate must be killed by a signal")
+}
+
+// writeLocateScriptWithStdoutChild installs a kata script that prints output,
+// leaves a background child holding its stdout, and exits. The child outlives
+// any locate wait, so only the wait delay can end the read.
+func writeLocateScriptWithStdoutChild(t *testing.T, output string) {
+	t.Helper()
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child.pid")
+	script := "#!/bin/sh\n"
+	if output != "" {
+		script += "printf '%s\\n' '" + output + "'\n"
+	}
+	script += "sleep 600 &\necho $! > '" + pidFile + "'\nexit 0\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "kata"), []byte(script), 0o700))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(func() {
+		data, err := os.ReadFile(pidFile)
+		require.NoError(t, err)
+		pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+		require.NoError(t, err)
+		child, err := os.FindProcess(pid)
+		require.NoError(t, err)
+		if err := child.Kill(); !errors.Is(err, os.ErrProcessDone) {
+			require.NoError(t, err)
+		}
+	})
 }
 
 func TestResolveEndpointChildHoldingStdoutIsBounded(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires an executable shell script")
 	}
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "kata"), []byte("#!/bin/sh\nsleep 2 &\nexit 0\n"), 0o700))
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	// The asserted result is this deadline expiring while a background child
-	// still holds the locate command's stdout.
-	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond) //nolint:kennlint // deadlinetest: the asserted result is this deadline expiring
-	defer cancel()
-	start := time.Now()
-	_, err := resolveEndpoint(ctx, "")
-	require.Error(t, err)
+	writeLocateScriptWithStdoutChild(t, "")
+	_, err := resolveEndpoint(t.Context(), "")
+	require.ErrorIs(t, err, exec.ErrWaitDelay,
+		"the wait delay, not the background child, must end the locate read")
 	assert.Contains(t, err.Error(), "kata daemon locate failed")
-	assert.Less(t, time.Since(start), time.Second)
 }
 
 func TestResolveEndpointAcceptsCompleteOutputFromChildHoldingStdout(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires an executable shell script")
 	}
-	dir := t.TempDir()
-	output := `{"network":"tcp","request_base_url":"http://127.0.0.1:7777"}`
-	script := "#!/bin/sh\nprintf '%s\\n' '" + output + "'\nsleep 2 &\nexit 0\n"
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "kata"), []byte(script), 0o700))
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	start := time.Now()
-	endpoint, err := resolveEndpoint(ctx, "")
+	writeLocateScriptWithStdoutChild(t, `{"network":"tcp","request_base_url":"http://127.0.0.1:7777"}`)
+	endpoint, err := resolveEndpoint(t.Context(), "")
 	require.NoError(t, err)
 	assert.Equal(t, "http://127.0.0.1:7777", endpoint)
-	assert.Less(t, time.Since(start), time.Second)
 }
 
 func TestResolveEndpointRejectsCanceledLocateOutput(t *testing.T) {

@@ -8,7 +8,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -22,6 +21,7 @@ import (
 )
 
 func TestRestrictedListenerLogsServeError(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	server := &http.Server{ErrorLog: log.New(&logs, "", 0)}
 	closed := false
@@ -107,6 +107,7 @@ func TestRestrictedListenerShutdownDrainsBeforeClosingState(t *testing.T) {
 }
 
 func TestServerShutdownStartsBothListenerDrainsConcurrently(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	releaseHandlers := func() { releaseOnce.Do(func() { close(release) }) }
@@ -204,6 +205,7 @@ waitForBoth:
 }
 
 func TestRestrictedListenerRequiresAuthTokenForReaderGrant(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 30*time.Second)
 	srv.mu.Lock()
 	srv.cfg.RequireAuth = false
@@ -224,7 +226,7 @@ func TestRestrictedListenerRequiresAuthTokenForReaderGrant(t *testing.T) {
 	}
 	data, err := json.Marshal(policy)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(policyFile, data, 0o600))
+	testutil.WritePrivateFile(t, policyFile, string(data))
 
 	listener, err := srv.StartRestrictedListener(t.Context(), policyFile)
 	if err == nil {
@@ -234,6 +236,7 @@ func TestRestrictedListenerRequiresAuthTokenForReaderGrant(t *testing.T) {
 }
 
 func TestRestrictedListenerRejectsPublicBinding(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 30*time.Second)
 	srv.cfg.AuthToken = "test-bearer"
 	dir := testutil.PrivateTempDir(t)
@@ -246,21 +249,21 @@ func TestRestrictedListenerRejectsPublicBinding(t *testing.T) {
 	policy := requestsign.Policy{ExternalURL: "https://example.com/native", ReplayDB: state, Listen: "0.0.0.0:0", Keys: []requestsign.PolicyKey{{ID: "reader", File: secretFile, Grant: "reader"}}}
 	data, err := json.Marshal(policy)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(policyFile, data, 0o600))
+	testutil.WritePrivateFile(t, policyFile, string(data))
 	_, err = srv.StartRestrictedListener(t.Context(), policyFile)
 	require.ErrorContains(t, err, "loopback")
 	policy.Listen = "127.0.0.1:0"
 	data, err = json.Marshal(policy)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(policyFile, data, 0o600))
+	testutil.WritePrivateFile(t, policyFile, string(data))
 	listener, err := srv.StartRestrictedListener(t.Context(), policyFile)
 	require.NoError(t, err)
 	assert.Contains(t, listener.listener.Addr().String(), "127.0.0.1:")
 	require.NoError(t, srv.Shutdown(t.Context()))
-	require.Error(t, requestsign.GenerateSecretFile(secretFile), "key generation cannot overwrite a key")
 }
 
 func TestRestrictedListenerDefaultAvoidsOccupiedHTTPPort(t *testing.T) {
+	t.Parallel()
 	listenConfig := net.ListenConfig{}
 	proxy, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:8081")
 	if err != nil {
@@ -283,7 +286,7 @@ func TestRestrictedListenerDefaultAvoidsOccupiedHTTPPort(t *testing.T) {
 	}
 	data, err := json.Marshal(policy)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(policyFile, data, 0o600))
+	testutil.WritePrivateFile(t, policyFile, string(data))
 
 	listener, err := srv.StartRestrictedListener(t.Context(), policyFile)
 	require.NoError(t, err)

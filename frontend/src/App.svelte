@@ -1,60 +1,14 @@
-<script module lang="ts">
-  import type {
-    DisplayItem as PromptDisplayItem,
-  } from "./lib/utils/display-items.js";
-
-  export function findUserPromptOrdinal(
-    items: PromptDisplayItem[],
-    selected: number | null,
-    delta: number,
-    userVisible: boolean,
-  ): number | undefined {
-    if (!userVisible) return;
-
-    // One stop per displayed message, so each prompt in an empty group is
-    // its own stop.
-    const stops = items.flatMap((item) => {
-      switch (item.kind) {
-        case "message":
-          return [{
-            ordinal: item.ordinals[0]!,
-            prompt: item.message.role === "user" && !item.message.is_system,
-          }];
-        case "tool-group":
-          return item.ordinals.map((ordinal) => ({ ordinal, prompt: false }));
-        case "empty-group":
-          return item.messages.map((message) => ({
-            ordinal: message.ordinal,
-            prompt: message.role === "user",
-          }));
-      }
-    });
-    const selectedIndex = stops.findIndex((stop) => stop.ordinal === selected);
-    if (selectedIndex < 0) {
-      const prompts = stops.filter((stop) => stop.prompt);
-      return (delta > 0 ? prompts[0] : prompts[prompts.length - 1])?.ordinal;
-    }
-
-    for (
-      let index = selectedIndex + delta;
-      index >= 0 && index < stops.length;
-      index += delta
-    ) {
-      const stop = stops[index]!;
-      if (stop.prompt) return stop.ordinal;
-    }
-  }
-</script>
-
 <script lang="ts">
-  import { FlashBanner, showFlash } from "@kenn-io/kit-ui";
+  import { Button, FlashBanner, IconButton, overlayScrollbars, showFlash } from "@kenn-io/kit-ui";
   import { onMount, untrack } from "svelte";
   import AppHeader from "./lib/components/layout/AppHeader.svelte";
   import ThreeColumnLayout from "./lib/components/layout/ThreeColumnLayout.svelte";
   import SessionBreadcrumb from "./lib/components/layout/SessionBreadcrumb.svelte";
   import StatusBar from "./lib/components/layout/StatusBar.svelte";
+  import DesktopBetaNotice from "./lib/components/layout/DesktopBetaNotice.svelte";
   import SessionList from "./lib/components/sidebar/SessionList.svelte";
   import MessageList from "./lib/components/content/MessageList.svelte";
+  import StateNotice from "./lib/components/shared/StateNotice.svelte";
   import SessionVitals from "./lib/components/content/SessionVitals.svelte";
   import { sessionActivity } from "./lib/stores/sessionActivity.svelte.js";
   import { sessionTiming } from "./lib/stores/sessionTiming.svelte.js";
@@ -62,7 +16,6 @@
   import AboutModal from "./lib/components/modals/AboutModal.svelte";
   import GoToSessionModal from "./lib/components/modals/GoToSessionModal.svelte";
   import ShortcutsModal from "./lib/components/modals/ShortcutsModal.svelte";
-  import PublishModal from "./lib/components/modals/PublishModal.svelte";
   import ResyncModal from "./lib/components/modals/ResyncModal.svelte";
   import UpdateModal from "./lib/components/modals/UpdateModal.svelte";
   import ConfirmDeleteModal from "./lib/components/modals/ConfirmDeleteModal.svelte";
@@ -71,7 +24,6 @@
   import EmptyArchivePanel from "./lib/components/content/EmptyArchivePanel.svelte";
   import UsagePage from "./lib/components/usage/UsagePage.svelte";
   import ActivityPage from "./lib/components/activity/ActivityPage.svelte";
-  import TrendsPage from "./lib/components/trends/TrendsPage.svelte";
   import RecallPage from "./lib/components/recall/RecallPage.svelte";
   import QualityPage from "./lib/components/quality/QualityPage.svelte";
   import FrictionPage from "./lib/components/friction/FrictionPage.svelte";
@@ -80,7 +32,8 @@
   import RecentEditsPage from "./lib/components/recentedits/RecentEditsPage.svelte";
   import DataPage from "./lib/components/data/DataPage.svelte";
   import SettingsPage from "./lib/components/settings/SettingsPage.svelte";
-  import { sessions, filtersToParams } from "./lib/stores/sessions.svelte.js";
+  import { sessions } from "./lib/stores/sessions.svelte.js";
+  import { filtersToParams } from "./lib/stores/sessionFilters.js";
   import { messages } from "./lib/stores/messages.svelte.js";
   import { sync } from "./lib/stores/sync.svelte.js";
   import { parseScrollCall, ui, type ScrollCall } from "./lib/stores/ui.svelte.js";
@@ -97,8 +50,11 @@
     type PanelDateState,
   } from "./lib/stores/yokedDates.svelte.js";
   import { m } from "./lib/i18n/index.js";
-  import { setAuthToken, getAuthToken, setServerUrl } from "./lib/api/runtime.js";
+  import { XIcon } from "./lib/icons.js";
+  import { documentTitle } from "./lib/utils/documentTitle.js";
+  import AuthPrompt from "./lib/components/settings/AuthPrompt.svelte";
   import { setupVisibilityHealthCheck } from "./lib/utils/health.js";
+  import { LIVE_SESSION_API_VERSION } from "./lib/api/remoteVersion.js";
   import { reportTelemetry, setupTelemetryReporting } from "./lib/utils/telemetry.js";
   import { registerShortcuts } from "./lib/utils/keyboard.js";
   import { shouldAutoSwitchTranscriptModeToNormal } from "./lib/utils/transcript-mode.js";
@@ -106,26 +62,27 @@
     filterParamsEqual,
     hasFilterParams,
     hasSessionDateIntent,
+    replaceSessionFilterParams,
     SESSION_ANALYTICS_WINDOW_PARAM,
     sessionDateIntentCleared,
     sessionRouteParamsForDetailExit,
     sessionRouteParamsForFilters,
   } from "./lib/stores/sessionRouteParams.js";
 
-  let globalAuthToken: string = $state("");
-  function handleGlobalAuth() {
-    const token = globalAuthToken.trim();
-    if (!token) return;
-    setAuthToken(token);
-    // Full reload ensures all stores (settings, sessions, starred,
-    // sync, pins, etc.) reinitialize with the new credentials.
-    window.location.reload();
-  }
-  import type { DisplayItem } from "./lib/utils/display-items.js";
+  let remoteLiveAllowed = $derived(sync.remoteLiveAllowed);
+  let title = $derived(
+    documentTitle({
+      route: router.route,
+      needsAuth: settings.needsAuth,
+      sessionId: router.sessionId,
+    }),
+  );
   import {
-    parseContent,
-    enrichSegments,
-  } from "./lib/utils/content-parser.js";
+    findUserPromptOrdinal,
+    primaryOrdinal,
+    type DisplayItem,
+  } from "./lib/utils/display-items.js";
+  import { parseMessageContent, enrichSegments } from "./lib/utils/content-parser.js";
 
   let messageListRef:
     | {
@@ -135,20 +92,29 @@
       }
     | undefined = $state(undefined);
 
-  // Load active session's messages when selection changes.
-  // Only track activeSessionId and activeSessionLoadVersion (bumped
-  // when a not-found session recovers, so the same id reloads) —
-  // untrack the rest to prevent reactive loops from
-  // messages.loading / messages.messages.
+  // Reload messages when the route, selection, recovery version, or remote live availability changes.
+  // Untrack message state to prevent reactive loops.
   let lastMessageLoadSessionId: string | null = null;
+  let lastMessageLoadRoute: typeof router.route | null = null;
+  let lastMessageLoadVersion: number | null = null;
+  let lastMessageLoadLiveAllowed: boolean | null = null;
   $effect(() => {
     const route = router.route;
     const id = sessions.activeSessionId;
-    void sessions.activeSessionLoadVersion;
+    const liveAllowed = remoteLiveAllowed;
+    const loadVersion = sessions.activeSessionLoadVersion;
     let current = true;
     untrack(() => {
       const idChanged = id !== lastMessageLoadSessionId;
+      const liveOnly =
+        !idChanged &&
+        route === lastMessageLoadRoute &&
+        loadVersion === lastMessageLoadVersion &&
+        liveAllowed !== lastMessageLoadLiveAllowed;
       lastMessageLoadSessionId = id;
+      lastMessageLoadRoute = route;
+      lastMessageLoadVersion = loadVersion;
+      lastMessageLoadLiveAllowed = liveAllowed;
       if (route !== "sessions") {
         sessions.cancelRouteReads();
         messages.cancelInFlight();
@@ -173,7 +139,7 @@
         (ui.pendingScrollSession === null ||
           ui.pendingScrollSession === id ||
           (!idChanged && ui.pendingScrollSession === router.sessionId));
-      if (!pendingMatchesSession) {
+      if (!pendingMatchesSession && !liveOnly) {
         ui.clearSelection();
         ui.pendingScrollOrdinal = null;
         ui.pendingScrollSession = null;
@@ -182,41 +148,60 @@
         if (ui.isMobileViewport) {
           ui.closeSidebar();
         }
-        const ready = sync.watchSession(
-          id,
-          () => {
-            messages.reload();
-            sessions.refreshActiveSession();
-            sessions.loadChildSessions(id);
-            if (ui.vitalsOpen) {
-              sessionActivity.reload(id);
-            } else {
-              sessionActivity.invalidate();
-            }
-          },
-          (t) => {
-            sessionTiming.applyEvent(t);
-          },
-        );
+        const ready = liveAllowed
+          ? sync.watchSession(
+              id,
+              async () => {
+                const reads = [
+                  messages.reload(),
+                  sessions.refreshActiveSession(),
+                  sessions.loadChildSessions(id),
+                ];
+                if (ui.vitalsOpen) {
+                  reads.push(sessionActivity.reload(id));
+                } else {
+                  sessionActivity.invalidate();
+                }
+                return (await Promise.all(reads)).every(Boolean) && current;
+              },
+              (t) => {
+                sessionTiming.applyEvent(t);
+              },
+            )
+          : Promise.resolve(false);
         messages.loadSession(id, ready);
         void ready.then((seen) => {
           if (!seen && current) sessions.loadChildSessions(id);
         });
         sessionTiming.load(id);
-        pins.loadForSession(id);
       } else {
         sessionActivity.clear();
         sessionTiming.reset();
         messages.clear();
         sessions.childSessions = new Map();
         sync.unwatchSession();
-        pins.clearSession();
       }
     });
     return () => {
       current = false;
     };
   });
+
+  $effect(() => {
+    if (router.route !== "sessions") return;
+    const id = sessions.activeSessionId;
+    // A replacement transcript can reuse a pinned row ID for a different reply.
+    if (!id) {
+      pins.clearSession();
+    } else if (
+      messages.sessionId === id &&
+      (messages.loadedRevision !== null || !messages.loading)
+    ) {
+      void pins.loadForSession(id);
+    }
+  });
+
+  const LAST_MESSAGE = -1;
 
   // Scroll to pending ordinal once messages finish loading.
   // If the target message is hidden specifically because thinking
@@ -226,32 +211,26 @@
   $effect(() => {
     const ordinal = ui.pendingScrollOrdinal;
     const loading = messages.loading;
+    const loadedSession = messages.sessionId;
     const thinkingVisible = ui.isBlockVisible("thinking");
     untrack(() => {
-      if (ordinal === null || loading || !messageListRef) return;
+      if (ordinal === null || ordinal === LAST_MESSAGE || loading || !messageListRef) return;
+      // A jump into another session is queued before that session loads.
+      const target = ui.pendingScrollSession;
+      if (target !== null && target !== loadedSession) return;
       // A missing session keeps the anchor armed: recovery reloads
       // messages and re-runs this effect with them present.
-      if (
-        sessions.activeSessionNotFound && messages.messages.length === 0
-      ) {
+      if (sessions.activeSessionNotFound && messages.messages.length === 0) {
         return;
       }
 
       const items = messageListRef.getDisplayItems();
-      const normalItems =
-        messageListRef.getNormalDisplayItems();
-      const found = items.some((item) =>
-        item.ordinals.includes(ordinal),
-      );
+      const normalItems = messageListRef.getNormalDisplayItems();
+      const found = items.some((item) => item.ordinals.includes(ordinal));
 
       if (!found) {
         if (
-          shouldAutoSwitchTranscriptModeToNormal(
-            ui.transcriptMode,
-            ordinal,
-            items,
-            normalItems,
-          )
+          shouldAutoSwitchTranscriptModeToNormal(ui.transcriptMode, ordinal, items, normalItems)
         ) {
           ui.setTranscriptMode("normal");
           return; // effect re-runs with normal transcript mode
@@ -262,22 +241,10 @@
         // If it's outside the loaded window, don't change filters.
         // Auto-enable thinking filter when navigating to a message
         // that contains a thinking block.
-        const msg = messages.messages.find(
-          (m) => m.ordinal === ordinal,
-        );
+        const msg = messages.messages.find((m) => m.ordinal === ordinal);
         if (msg && !thinkingVisible) {
-          const segs = enrichSegments(
-            parseContent(
-              msg.content,
-              msg.has_tool_use,
-              msg.id,
-              msg.content_length,
-            ),
-            msg.tool_calls,
-          );
-          const hasThinkingSegment = segs.some(
-            (s) => s.type === "thinking",
-          );
+          const segs = enrichSegments(parseMessageContent(msg), msg.tool_calls);
+          const hasThinkingSegment = segs.some((s) => s.type === "thinking");
           if (hasThinkingSegment) {
             ui.setBlockVisible("thinking", true);
             return; // effect re-runs with thinking visible
@@ -301,28 +268,21 @@
     const items = messageListRef?.getDisplayItems();
     if (!items || items.length === 0) return;
 
-    const sorted = ui.sortNewestFirst
-      ? [...items].reverse()
-      : items;
+    const sorted = ui.sortNewestFirst ? [...items].reverse() : items;
 
     const selected = ui.selectedOrdinal;
     if (selected === null) {
       const first = sorted[0]!;
-      navigateToMessageOrdinal(first.ordinals[0]!);
+      navigateToMessageOrdinal(primaryOrdinal(first));
       return;
     }
 
-    const curIdx = sorted.findIndex((item) =>
-      item.ordinals.includes(selected),
-    );
-    const nextIdx = Math.max(
-      0,
-      Math.min(sorted.length - 1, curIdx + delta),
-    );
+    const curIdx = sorted.findIndex((item) => item.ordinals.includes(selected));
+    const nextIdx = Math.max(0, Math.min(sorted.length - 1, curIdx + delta));
     if (nextIdx === curIdx) return;
 
     const next = sorted[nextIdx]!;
-    navigateToMessageOrdinal(next.ordinals[0]!);
+    navigateToMessageOrdinal(primaryOrdinal(next));
   }
 
   function navigateUserPrompt(delta: number) {
@@ -346,9 +306,7 @@
     messageListRef?.scrollToOrdinal(ordinal);
   }
 
-  function clearYokeForClearedSessionDates(
-    nextParams: Record<string, string>,
-  ): void {
+  function clearYokeForClearedSessionDates(nextParams: Record<string, string>): void {
     if (sessionDateIntentCleared(router.params, nextParams)) {
       yokedDates.clear();
     }
@@ -362,9 +320,7 @@
     const params = filtersToParams(sessions.filters);
     if (starred.filterOnly) params.starred = "true";
     if (sessions.dateFiltersWindowDays !== null) {
-      params[SESSION_ANALYTICS_WINDOW_PARAM] = String(
-        sessions.dateFiltersWindowDays,
-      );
+      params[SESSION_ANALYTICS_WINDOW_PARAM] = String(sessions.dateFiltersWindowDays);
     }
     return params;
   }
@@ -377,25 +333,15 @@
     if (Object.keys(dateParams).length === 0) return null;
     sessions.applyPanelDateFilters(
       dateParams,
-      state.mode === "rolling" ? state.windowDays ?? null : null,
+      state.mode === "rolling" ? (state.windowDays ?? null) : null,
     );
     const params = { ...routeParams };
-    for (const key of [
-      "date",
-      "date_from",
-      "date_to",
-      SESSION_ANALYTICS_WINDOW_PARAM,
-    ]) {
+    for (const key of ["date", "date_from", "date_to", SESSION_ANALYTICS_WINDOW_PARAM]) {
       delete params[key];
     }
     Object.assign(params, sessionFilterRouteParams());
-    if (
-      state.mode === "rolling" &&
-      state.windowDays
-    ) {
-      params[SESSION_ANALYTICS_WINDOW_PARAM] = String(
-        state.windowDays,
-      );
+    if (state.mode === "rolling" && state.windowDays) {
+      params[SESSION_ANALYTICS_WINDOW_PARAM] = String(state.windowDays);
     }
     return params;
   }
@@ -443,21 +389,15 @@
   $effect.pre(() => {
     const route = router.route;
     const params = router.params;
-    const hasSessionFilterParams =
-      route === "sessions" && hasFilterParams(params);
+    const hasSessionFilterParams = route === "sessions" && hasFilterParams(params);
     const rootLanding = router.isRootPath && !hasSessionFilterParams;
-    const sessionFiltersDiverged = route !== "sessions" &&
-      Object.keys(sessionFilterRouteParams()).length > 0;
+    const sessionFiltersDiverged =
+      route !== "sessions" && Object.keys(sessionFilterRouteParams()).length > 0;
     const enteringRootLanding = rootLanding && !previousRootLanding;
     const leavingRootLanding =
-      previousRootLanding &&
-      route === "sessions" &&
-      !hasSessionFilterParams &&
-      !rootLanding;
-    const enteringSessionsRoute =
-      route === "sessions" && previousDateRestoreRoute !== "sessions";
-    const leavingSessionsRoute =
-      previousDateRestoreRoute === "sessions" && route !== "sessions";
+      previousRootLanding && route === "sessions" && !hasSessionFilterParams && !rootLanding;
+    const enteringSessionsRoute = route === "sessions" && previousDateRestoreRoute !== "sessions";
+    const leavingSessionsRoute = previousDateRestoreRoute === "sessions" && route !== "sessions";
     const wasRootLanding = previousRootLanding;
     const wasSessionsRoute = previousDateRestoreRoute === "sessions";
     untrack(() => {
@@ -468,16 +408,20 @@
       const directRootToList = leavingRootLanding && sid === null;
       const enteringSessions = enteringSessionsRoute || directRootToList;
       const closingRootDetail =
-        rootDetailOpened && previousSessionId !== null && sid === null &&
-        route === "sessions";
+        rootDetailOpened && previousSessionId !== null && sid === null && route === "sessions";
       const openingRootDerivedDetail =
-        rootResetPending && sid !== null && route === "sessions" &&
+        rootResetPending &&
+        sid !== null &&
+        route === "sessions" &&
         !hasSessionFilterParams &&
-        (wasRootLanding ||
-          (wasSessionsRoute && previousSessionId === null));
+        (wasRootLanding || (wasSessionsRoute && previousSessionId === null));
       const enteringUnfilteredSessionDetail =
-        rootResetPending && !wasRootLanding && enteringSessionsRoute &&
-        route === "sessions" && sid !== null && !hasSessionFilterParams;
+        rootResetPending &&
+        !wasRootLanding &&
+        enteringSessionsRoute &&
+        route === "sessions" &&
+        sid !== null &&
+        !hasSessionFilterParams;
       if (enteringRootLanding) {
         sessions.resetFiltersForRoot();
         rootResetPending = true;
@@ -517,21 +461,13 @@
         rootDetailOpened = true;
         rootDetailDateRestoreSuppressed = true;
         rootDetailExitDateRestorePending = false;
-      } else if (
-        closingRootDetail &&
-        !rootLanding &&
-        !hasSessionFilterParams
-      ) {
+      } else if (closingRootDetail && !rootLanding && !hasSessionFilterParams) {
         rootDetailOpened = false;
         rootDetailDateRestoreSuppressed = true;
         rootDetailExitDateRestorePending = true;
       }
       previousSessionId = sid;
-      if (
-        route === "sessions" &&
-        hasFilterParams(effectiveParams) &&
-        (!sid || enteringSessions)
-      ) {
+      if (route === "sessions" && hasFilterParams(effectiveParams) && (!sid || enteringSessions)) {
         sessions.initFromParams(effectiveParams);
       }
       if (enteringSessions && !rootLanding) {
@@ -557,8 +493,7 @@
   $effect.pre(() => {
     const activeSessionId = sessions.activeSessionId;
     untrack(() => {
-      const activeSessionChanged =
-        previousActiveSessionId !== activeSessionId;
+      const activeSessionChanged = previousActiveSessionId !== activeSessionId;
       const hadActiveSession = previousActiveSessionId !== null;
       previousActiveSessionId = activeSessionId;
       if (
@@ -627,7 +562,12 @@
         return;
       }
       // Wait for the URL to name the session, so a stale selection left from another page is not counted.
-      if (session && session.id === activeId && routedId === activeId && activeId !== viewedSessionId) {
+      if (
+        session &&
+        session.id === activeId &&
+        routedId === activeId &&
+        activeId !== viewedSessionId
+      ) {
         viewedSessionId = activeId;
         reportTelemetry("session_viewed", { agent: session.agent });
       }
@@ -651,7 +591,7 @@
     let page: string | null = null;
     if (route === "usage" || route === "token-usage") {
       page = "usage";
-    } else if (route === "activity" || route === "trends" || route === "quality") {
+    } else if (route === "activity" || route === "quality") {
       page = route;
     }
     untrack(() => {
@@ -673,37 +613,49 @@
     const sid = router.sessionId;
     const route = router.route;
     untrack(() => {
-      if (
-        !sid && route === "sessions" &&
-        sessions.activeSessionId !== null
-      ) {
+      if (!sid && route === "sessions" && sessions.activeSessionId !== null) {
         sessions.deselectSession();
       }
     });
   });
+
+  let linkedMsgParam = $derived(router.params["msg"] ?? null);
+  let linkedCallParam = $derived(router.params["call"]);
+  let linkedToolUseId = $derived(router.params["tool_use_id"]);
+  let linkedRevision = $derived(router.params["rev"]);
+  let linkedFingerprint = $derived(router.params["fp"]);
 
   // Deep-link: apply the ?msg param. Kept separate from the
   // hydration effect above so scroll intent is not re-applied
   // every time hydration state changes.
   $effect(() => {
     const sid = router.sessionId;
-    const msgParam = router.params["msg"] ?? null;
+    const msgParam = linkedMsgParam;
     const call = parseScrollCall(
-      router.params["call"],
-      router.params["tool_use_id"],
-      router.params["rev"],
-      router.params["fp"],
+      linkedCallParam,
+      linkedToolUseId,
+      linkedRevision,
+      linkedFingerprint,
     );
     untrack(() => {
+      ui.linkedMessage = null;
+      if (
+        sid &&
+        !msgParam &&
+        ui.pendingScrollOrdinal === LAST_MESSAGE &&
+        ui.pendingScrollSession === sid
+      ) {
+        // The link was dropped before it resolved, so cancel the pending jump.
+        ui.clearScrollState();
+      }
       if (!sid || !msgParam) return;
       if (msgParam === "last") {
-        ui.pendingScrollOrdinal = -1;
+        ui.pendingScrollOrdinal = LAST_MESSAGE;
         ui.pendingScrollSession = sid;
-      } else {
-        const ordinal = parseInt(msgParam, 10);
-        if (Number.isFinite(ordinal)) {
-          ui.scrollToOrdinal(ordinal, sid, call);
-        }
+      } else if (/^\d+$/.test(msgParam)) {
+        const ordinal = Number(msgParam);
+        ui.linkedMessage = { sessionId: sid, ordinal };
+        ui.scrollToOrdinal(ordinal, sid, call);
       }
     });
   });
@@ -713,12 +665,17 @@
     const pending = ui.pendingScrollOrdinal;
     const loading = messages.loading;
     const msgs = messages.messages;
+    // A complete history or a newest-first window includes the final message.
+    const hasLast = messages.historyComplete || messages.hasOlder;
     untrack(() => {
-      if (pending !== -1 || loading || msgs.length === 0) return;
+      if (pending !== LAST_MESSAGE || loading || !hasLast || msgs.length === 0) return;
       const target = ui.pendingScrollSession;
-      if (target !== null && target !== messages.sessionId) return;
+      // Only the msg=last link queues this sentinel, and it always names its session.
+      if (target === null || target !== messages.sessionId) return;
       const lastOrdinal = msgs[msgs.length - 1]!.ordinal;
-      ui.scrollToOrdinal(lastOrdinal, target ?? undefined);
+      // Reveal the last message even if the filters would hide it, like a numeric link.
+      ui.linkedMessage = { sessionId: target, ordinal: lastOrdinal };
+      ui.scrollToOrdinal(lastOrdinal, target);
     });
   });
 
@@ -734,10 +691,7 @@
         return;
       }
       if (activeId) {
-        const nextParams = sessionRouteParamsForFilters(
-          filterParams,
-          router.params,
-        );
+        const nextParams = sessionRouteParamsForFilters(filterParams, router.params);
         if (activeId === currentUrlSessionId) {
           if (
             lastDetailFilterParamsSignature !== null &&
@@ -745,7 +699,7 @@
             !filterParamsEqual(router.params, nextParams)
           ) {
             clearYokeForClearedSessionDates(nextParams);
-            router.replaceParams(nextParams);
+            router.replaceParams(replaceSessionFilterParams(router.params, nextParams));
           }
           lastDetailFilterParamsSignature = filterParamsSignature;
           return;
@@ -762,14 +716,8 @@
           lastDetailFilterParamsSignature !== null &&
           lastDetailFilterParamsSignature !== filterParamsSignature;
         const nextParams = filterChangedOnDetail
-          ? sessionRouteParamsForFilters(
-              filterParams,
-              router.params,
-            )
-          : sessionRouteParamsForDetailExit(
-              filterParams,
-              router.params,
-            );
+          ? sessionRouteParamsForFilters(filterParams, router.params)
+          : sessionRouteParamsForDetailExit(filterParams, router.params);
         clearYokeForClearedSessionDates(nextParams);
         router.navigateFromSession(nextParams);
         lastDetailFilterParamsSignature = null;
@@ -786,10 +734,7 @@
     const route = router.route;
     const rootLanding = router.isRootPath && !hasFilterParams(router.params);
     const sessionFilterParams = sessionFilterRouteParams();
-    const newParams = sessionRouteParamsForFilters(
-      sessionFilterParams,
-      router.params,
-    );
+    const newParams = sessionRouteParamsForFilters(sessionFilterParams, router.params);
     untrack(() => {
       if (route !== "sessions") return;
       if (router.sessionId) return;
@@ -821,12 +766,13 @@
     }
   });
 
+  let pageScrollHost: HTMLDivElement | undefined = $state(undefined);
+
   onMount(() => {
-    globalAuthToken = getAuthToken();
     settings.load();
     starred.load();
     sync.loadStatus();
-    sync.loadStats();
+    sync.loadStats(sessions.metadataParams);
     sync.loadVersion();
     sync.checkForUpdate();
     sync.startPolling();
@@ -848,181 +794,166 @@
       sync.unwatchSession();
     };
   });
-
 </script>
+
+<svelte:head>
+  <title>{title}</title>
+</svelte:head>
+
+<FlashBanner toneLabels={{ danger: m.settings_save_error_label() }} />
 
 {#if settings.needsAuth && router.route !== "settings"}
   <div class="auth-overlay">
     <div class="auth-card">
-      <h2 class="auth-card-title">{m.app_auth_title()}</h2>
-      <p class="auth-card-desc">
-        {m.app_auth_description()}
-      </p>
-      <div class="auth-card-field">
-        <input
-          class="auth-card-input"
-          type="password"
-          placeholder={m.app_auth_placeholder()}
-          bind:value={globalAuthToken}
-          onkeydown={(e) => { if (e.key === "Enter") handleGlobalAuth(); }}
-        />
-        <button
-          class="auth-card-btn"
-          disabled={!globalAuthToken.trim()}
-          onclick={handleGlobalAuth}
-        >
-          {m.app_auth_authenticate()}
-        </button>
-      </div>
-      <button
-        class="auth-card-disconnect"
-        onclick={() => {
-          setAuthToken("");
-          setServerUrl("");
-          settings.needsAuth = false;
-          settings.load();
-        }}
-      >
-        {m.app_auth_disconnect_reset()}
-      </button>
+      <AuthPrompt />
     </div>
   </div>
 {:else}
+  <AppHeader />
 
-<AppHeader />
-
-<FlashBanner toneLabels={{ danger: m.settings_save_error_label() }} />
-
-{#if router.route === "usage" || router.route === "token-usage"}
-  <div class="page-scroll">
-    <UsagePage />
-  </div>
-{:else if router.route === "activity"}
-  <div class="page-scroll">
-    <ActivityPage />
-  </div>
-{:else if router.route === "trends"}
-  <div class="page-scroll">
-    <TrendsPage />
-  </div>
-{:else if router.route === "recall"}
-  <div class="page-scroll">
-    <RecallPage />
-  </div>
-{:else if router.route === "quality"}
-  <div class="page-scroll">
-    <QualityPage />
-  </div>
-{:else if router.route === "friction"}
-  <div class="page-scroll">
-    <FrictionPage />
-  </div>
-{:else if router.route === "pinned"}
-  <div class="page-scroll">
-    <PinnedPage />
-  </div>
-{:else if router.route === "trash"}
-  <div class="page-scroll">
-    <TrashPage />
-  </div>
-{:else if router.route === "recent-edits"}
-  <div class="page-scroll">
-    <RecentEditsPage />
-  </div>
-{:else if router.route === "data"}
-  <div class="fixed-page-host">
-    <DataPage />
-  </div>
-{:else if router.route === "settings"}
-  <div class="fixed-page-host settings-page-host">
-    <SettingsPage />
-  </div>
-{:else}
-  <ThreeColumnLayout>
-    {#snippet sidebar()}
-      <SessionList />
-    {/snippet}
-
-    {#snippet content()}
-      {#if sessions.activeSessionId}
-        {@const session = sessions.activeSession}
-        <SessionBreadcrumb
-          session={session}
-          onBack={() => sessions.deselectSession()}
-        />
-        <MessageList bind:this={messageListRef} />
-      {:else if sessions.archiveEmpty}
-        <EmptyArchivePanel />
-      {:else}
-        <AnalyticsPage
-          suppressSessionDateRestore={rootDetailDateRestoreSuppressed}
-          suppressSessionDateRefresh={rootResetPending}
-          onSessionDateRestoreSuppressed={
-            rootDetailExitDateRestorePending
-              ? clearRootDetailDateRestoreSuppressed
-              : undefined
-          }
-        />
+  {#if
+    router.route === "usage" ||
+    router.route === "token-usage" ||
+    router.route === "activity" ||
+    router.route === "recall" ||
+    router.route === "quality" ||
+    router.route === "friction" ||
+    router.route === "pinned" ||
+    router.route === "trash" ||
+    router.route === "recent-edits"
+  }
+    <div class="page-scroll-host" bind:this={pageScrollHost}>
+      {#if router.route === "usage" || router.route === "token-usage"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <UsagePage />
+        </div>
+      {:else if router.route === "activity"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <ActivityPage />
+        </div>
+      {:else if router.route === "recall"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <RecallPage />
+        </div>
+      {:else if router.route === "quality"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <QualityPage />
+        </div>
+      {:else if router.route === "friction"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <FrictionPage />
+        </div>
+      {:else if router.route === "pinned"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <PinnedPage />
+        </div>
+      {:else if router.route === "trash"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <TrashPage />
+        </div>
+      {:else if router.route === "recent-edits"}
+        <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+          <RecentEditsPage />
+        </div>
       {/if}
-    {/snippet}
+    </div>
+  {:else if router.route === "data"}
+    <div class="fixed-page-host">
+      <DataPage />
+    </div>
+  {:else if router.route === "settings"}
+    <div class="fixed-page-host settings-page-host">
+      <SettingsPage />
+    </div>
+  {:else}
+    <ThreeColumnLayout>
+      {#snippet sidebar()}
+        <SessionList />
+      {/snippet}
 
-    {#snippet vitals()}
-      {#if sessions.activeSessionId}
-        <SessionVitals
-          sessionId={sessions.activeSessionId}
-          session={sessions.activeSession}
-          onFilterLabel={(label) => sessions.addLabelFilter(label)}
-        />
-      {/if}
-    {/snippet}
-  </ThreeColumnLayout>
-{/if}
+      {#snippet content()}
+        {#if sessions.activeSessionId}
+          {@const session = sessions.activeSession}
+          <SessionBreadcrumb {session} onBack={() => sessions.deselectSession()} />
+          {#if !remoteLiveAllowed && sync.serverVersion}
+            <StateNotice
+              class="session-live-notice"
+              role="status"
+              description={m.settings_remote_live_updates_unavailable({
+                apiVersion: String(sync.serverVersion.api_version),
+                requiredVersion: String(LIVE_SESSION_API_VERSION),
+              })}
+            />
+          {/if}
+          <MessageList bind:this={messageListRef} />
+        {:else if sessions.archiveEmpty}
+          <EmptyArchivePanel />
+        {:else}
+          <AnalyticsPage
+            suppressSessionDateRestore={rootDetailDateRestoreSuppressed}
+            suppressSessionDateRefresh={rootResetPending}
+            onSessionDateRestoreSuppressed={
+              rootDetailExitDateRestorePending ? clearRootDetailDateRestoreSuppressed : undefined
+            }
+          />
+        {/if}
+      {/snippet}
 
-<StatusBar />
-<PerfDebugPanel />
+      {#snippet vitals()}
+        {#if sessions.activeSessionId}
+          <SessionVitals
+            sessionId={sessions.activeSessionId}
+            session={sessions.activeSession}
+            onFilterLabel={(label) => sessions.addLabelFilter(label)}
+          />
+        {/if}
+      {/snippet}
+    </ThreeColumnLayout>
+  {/if}
 
-{#if ui.activeModal === "about"}
-  <AboutModal />
-{/if}
+  <DesktopBetaNotice />
+  <StatusBar />
+  <PerfDebugPanel />
 
-{#if ui.activeModal === "commandPalette"}
-  <CommandPalette />
-{/if}
+  {#if ui.activeModal === "about"}
+    <AboutModal />
+  {/if}
 
-{#if ui.activeModal === "goToSession"}
-  <GoToSessionModal />
-{/if}
+  {#if ui.activeModal === "commandPalette"}
+    <CommandPalette />
+  {/if}
 
-{#if ui.activeModal === "shortcuts"}
-  <ShortcutsModal />
-{/if}
+  {#if ui.activeModal === "goToSession"}
+    <GoToSessionModal />
+  {/if}
 
-{#if ui.activeModal === "publish"}
-  <PublishModal />
-{/if}
+  {#if ui.activeModal === "shortcuts"}
+    <ShortcutsModal />
+  {/if}
 
-{#if ui.activeModal === "resync"}
-  <ResyncModal />
-{/if}
+  {#if ui.activeModal === "resync"}
+    <ResyncModal />
+  {/if}
 
-{#if ui.activeModal === "update"}
-  <UpdateModal />
-{/if}
+  {#if ui.activeModal === "update"}
+    <UpdateModal />
+  {/if}
 
-{#if ui.activeModal === "confirmDelete"}
-  <ConfirmDeleteModal />
-{/if}
-
+  {#if ui.activeModal === "confirmDelete"}
+    <ConfirmDeleteModal />
+  {/if}
 {/if}
 
 {#if sessions.recentlyDeleted.length > 0}
-  <!-- kit-ui-check-ignore: undo toast carries an inline restore action; kit-ui FlashBanner only supports text+dismiss today, so replacing this would change the delete/undo workflow. -->
+  <!-- kit-ui-check-ignore: undo toast sits at the bottom with a bordered Undo button; kit-ui FlashBanner sits at the top and its action is borderless. -->
   <div class="undo-toast">
     <span>{m.app_undo_session_deleted()}</span>
-    <button
-      class="undo-btn"
+    <Button
+      label={m.app_undo_undo()}
+      surface="outline"
+      size="sm"
       onclick={async (e) => {
-        const btn = e.currentTarget;
+        const btn = e.currentTarget as HTMLButtonElement;
         if (btn.disabled) return;
         const last = sessions.recentlyDeleted[sessions.recentlyDeleted.length - 1];
         if (!last) return;
@@ -1035,21 +966,41 @@
           btn.disabled = false;
         }
       }}
+    />
+    <IconButton
+      size="sm"
+      ariaLabel={m.app_undo_dismiss()}
+      onclick={() => sessions.clearRecentlyDeleted()}
     >
-      {m.app_undo_undo()}
-    </button>
+      <XIcon size="14" aria-hidden="true" />
+    </IconButton>
   </div>
 {/if}
 
 <style>
+  .page-scroll-host {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
   .page-scroll {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    /* Reserve the scrollbar's width up front so centered columns and
-       right-aligned controls do not shift when content first makes the page
-       scroll. */
-    scrollbar-gutter: stable;
+  }
+
+  /* Match the transcript's reading column. */
+  :global(.session-live-notice) {
+    --column-inset: calc((100% - var(--reading-column)) / 2);
+    flex-shrink: 0;
+    margin: 8px max(12px, var(--column-inset)) 0;
+  }
+
+  :global(.session-live-notice .state-notice__description) {
+    color: var(--accent-amber, #f59e0b);
   }
 
   /* Settings and Data scroll inside their own panes. Keep these hosts apart from
@@ -1061,7 +1012,7 @@
     overflow: hidden;
   }
 
-  /* kit-ui-check-ignore: undo toast carries an inline restore action; kit-ui FlashBanner only supports text+dismiss today, so replacing this would change the delete/undo workflow. */
+  /* kit-ui-check-ignore: undo toast sits at the bottom with a bordered Undo button; kit-ui FlashBanner sits at the top and its action is borderless. */
   .undo-toast {
     position: fixed;
     bottom: 40px;
@@ -1070,10 +1021,14 @@
     display: flex;
     align-items: center;
     gap: 12px;
+    /* Without this, left: 50% leaves it half a phone's width to lay out in. */
+    width: max-content;
+    max-width: calc(100vw - 32px);
     background: var(--bg-surface);
     border: 1px solid var(--border-default);
     border-radius: 8px;
-    padding: 10px 18px;
+    /* The close button has padding of its own. */
+    padding: 10px 11px 10px 18px;
     box-shadow: 0 6px 24px var(--overlay-bg);
     z-index: var(--z-overlay);
     font-size: 13px;
@@ -1092,19 +1047,10 @@
     }
   }
 
-  .undo-btn {
-    background: none;
-    border: none;
-    color: var(--accent-blue);
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    padding: 2px 6px;
-    border-radius: 4px;
-  }
-
-  .undo-btn:hover {
-    background: color-mix(in srgb, var(--accent-blue) 12%, transparent);
+  /* kit-ui-check-ignore: the undo toast above; Undo is white like the approved popup, sized like the message. */
+  .undo-toast :global(.kit-button) {
+    color: var(--text-primary);
+    font-size: inherit;
   }
 
   .auth-overlay {
@@ -1123,76 +1069,5 @@
     border: 1px solid var(--border-default);
     border-radius: 12px;
     box-shadow: var(--shadow-lg);
-  }
-
-  .auth-card-title {
-    font-size: 18px;
-    font-weight: 600;
-    color: var(--text-primary);
-    margin: 0 0 8px;
-  }
-
-  .auth-card-desc {
-    font-size: 13px;
-    color: var(--text-muted);
-    margin: 0 0 20px;
-  }
-
-  .auth-card-field {
-    display: flex;
-    gap: 8px;
-  }
-
-  .auth-card-input {
-    flex: 1;
-    height: 34px;
-    padding: 0 12px;
-    border-radius: 6px;
-    font-size: 13px;
-    font-family: var(--font-mono, monospace);
-    color: var(--text-primary);
-    background: var(--bg-inset);
-    border: 1px solid var(--border-muted);
-  }
-
-  .auth-card-input:focus {
-    outline: none;
-    border-color: var(--accent-blue);
-  }
-
-  .auth-card-btn {
-    height: 34px;
-    padding: 0 16px;
-    border-radius: 6px;
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--accent-blue-foreground);
-    background: var(--accent-blue);
-    border: none;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-
-  .auth-card-btn:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: default;
-  }
-
-  .auth-card-btn:hover:not(:disabled) {
-    opacity: 0.9;
-  }
-
-  .auth-card-disconnect {
-    margin-top: 12px;
-    background: none;
-    border: none;
-    color: var(--text-muted);
-    font-size: 12px;
-    cursor: pointer;
-    text-decoration: underline;
-  }
-
-  .auth-card-disconnect:hover {
-    color: var(--text-secondary);
   }
 </style>

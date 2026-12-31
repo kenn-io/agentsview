@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 func TestPiDirectoryOverrides(t *testing.T) {
@@ -60,7 +61,7 @@ func TestPiDirectoryOverrides(t *testing.T) {
 			}
 			require.NoError(t, os.MkdirAll(filepath.Dir(sessionPath), 0o755))
 			require.NoError(t, os.WriteFile(sessionPath, []byte(`{"type":"session","version":3,"id":"session-a","timestamp":"2026-09-01T12:00:00Z","cwd":"/project-a"}`+"\n"), 0o600))
-			provider, ok := parser.NewProvider(parser.AgentPi, parser.ProviderConfig{
+			provider, ok := providers.New(parser.AgentPi, parser.ProviderConfig{
 				Roots: cfg.ResolveDirs(parser.AgentPi), Machine: "host-a",
 			})
 			require.True(t, ok)
@@ -128,7 +129,7 @@ func TestStepCodeDirectoryOverrides(t *testing.T) {
 			require.NoError(t, os.WriteFile(sessionPath, []byte(
 				`{"type":"session","version":3,"id":"0199e4c2-session-a",`+
 					`"timestamp":"2026-09-01T12:00:00.000Z","cwd":"/project-a"}`+"\n"), 0o600))
-			provider, ok := parser.NewProvider(parser.AgentStepCode, parser.ProviderConfig{
+			provider, ok := providers.New(parser.AgentStepCode, parser.ProviderConfig{
 				Roots: cfg.ResolveDirs(parser.AgentStepCode), Machine: "host-a",
 			})
 			require.True(t, ok)

@@ -13,6 +13,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/kata"
@@ -39,7 +43,7 @@ func newKataCommand() *cobra.Command {
 		Short:        "Inspect the optional Kata issue-tracker connection",
 		Long:         "Inspect the optional Kata issue-tracker connection.",
 		Example:      "  agentsview kata status",
-		GroupID:      groupData,
+		GroupID:      cli.GroupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE:         func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
@@ -61,7 +65,7 @@ func newKataStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				if err := json.MarshalWrite(cmd.OutOrStdout(), st); err != nil {
 					return err
 				}
@@ -72,7 +76,7 @@ func newKataStatusCommand() *cobra.Command {
 			return nil
 		},
 	}
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	return cmd
 }
 
@@ -86,7 +90,7 @@ func resolveKataStatus(cmd *cobra.Command) (kata.Status, error) {
 		return kata.Status{}, err
 	}
 	if remote = strings.TrimSpace(remote); remote != "" {
-		token, err := explicitServerToken(cmd)
+		token, err := query.ExplicitServerToken(cmd)
 		if err != nil {
 			return kata.Status{}, err
 		}
@@ -98,23 +102,23 @@ func resolveKataStatus(cmd *cobra.Command) (kata.Status, error) {
 	if err != nil {
 		return kata.Status{}, fmt.Errorf("loading config: %w", err)
 	}
-	tr, err := detectClientTransportContext(ctx, &cfg, 0)
+	tr, err := daemonctl.DetectClientTransport(ctx, &cfg, 0)
 	if err != nil {
 		return kata.Status{}, fmt.Errorf("kata status request failed: detecting daemon: %w", err)
 	}
-	if tr.Mode == transportHTTP {
+	if tr.Mode == daemonctl.TransportHTTP {
 		return fetchKataStatus(ctx, tr.URL, cfg.AuthToken, kataStatusRequestBudget(cfg.Kata.Timeout))
 	}
 	if !tr.DirectReadOnly {
-		if err := unavailableReadOnlyDaemonError(cfg.DataDir, cfg.AuthToken); err != nil {
+		if err := unavailableReadOnlyDaemonError(ctx, cfg.DataDir, cfg.AuthToken); err != nil {
 			return kata.Status{}, fmt.Errorf("kata status request failed: %w", err)
 		}
 	}
 	if tr.DirectReadOnly {
 		if tr.DirectIncompatible {
-			return kata.Status{}, fmt.Errorf("kata status request failed: %w", directIncompatibleDaemonError(tr))
+			return kata.Status{}, fmt.Errorf("kata status request failed: %w", daemonctl.DirectIncompatibleDaemonError(tr))
 		}
-		return kata.Status{}, fmt.Errorf("kata status request failed: %w", errLocalDaemonUnreachable)
+		return kata.Status{}, fmt.Errorf("kata status request failed: %w", cli.ErrLocalDaemonUnreachable)
 	}
 	if err := cfg.Kata.Validate(); err != nil {
 		return kata.Status{}, err
@@ -129,15 +133,15 @@ func resolveKataStatus(cmd *cobra.Command) (kata.Status, error) {
 // daemon as the local owner, but pg serve owns this data directory's Kata
 // status too: probing locally instead would report not_hub with exit 0.
 // A reachable compatible daemon already returned an HTTP transport.
-func unavailableReadOnlyDaemonError(dataDir, token string) error {
-	if rt, err := FindIncompatibleDaemonRuntime(dataDir, token); rt != nil && rt.ReadOnly && err != nil {
-		if daemonRuntimeAhead(rt) {
-			return fmt.Errorf("%w\n\n%s", err, staleClientUpgradeHint())
+func unavailableReadOnlyDaemonError(ctx context.Context, dataDir, token string) error {
+	if rt, err := runtimestate.FindIncompatibleDaemonRuntime(ctx, dataDir, token); rt != nil && rt.ReadOnly && err != nil {
+		if daemonctl.DaemonRuntimeAhead(rt) {
+			return fmt.Errorf("%w\n\n%s", err, daemonctl.StaleClientUpgradeHint())
 		}
 		return fmt.Errorf("%w\n\n%s", err, readOnlyServerUpgradeHint)
 	}
-	if hasLiveDaemonRuntime(dataDir, token) {
-		return errLocalDaemonUnreachable
+	if runtimestate.HasLiveDaemonRuntime(ctx, dataDir, token) {
+		return cli.ErrLocalDaemonUnreachable
 	}
 	return nil
 }
@@ -209,15 +213,15 @@ func validKataStatus(st *kata.Status) bool {
 }
 
 func printKataStatus(w io.Writer, st kata.Status) {
-	fmt.Fprintf(w, "State:    %s\n", sanitizeTerminal(string(st.State)))
-	fmt.Fprintf(w, "Project:  %s\n", sanitizeTerminal(st.Project))
+	fmt.Fprintf(w, "State:    %s\n", cli.SanitizeTerminal(string(st.State)))
+	fmt.Fprintf(w, "Project:  %s\n", cli.SanitizeTerminal(st.Project))
 	if st.InstanceUID != "" {
-		fmt.Fprintf(w, "Instance: %s\n", sanitizeTerminal(st.InstanceUID))
+		fmt.Fprintf(w, "Instance: %s\n", cli.SanitizeTerminal(st.InstanceUID))
 	}
 	if st.APISchemaVersion != "" {
-		fmt.Fprintf(w, "API:      %s\n", sanitizeTerminal(st.APISchemaVersion))
+		fmt.Fprintf(w, "API:      %s\n", cli.SanitizeTerminal(st.APISchemaVersion))
 	}
 	if st.Message != "" {
-		fmt.Fprintf(w, "Message:  %s\n", sanitizeTerminal(st.Message))
+		fmt.Fprintf(w, "Message:  %s\n", cli.SanitizeTerminal(st.Message))
 	}
 }

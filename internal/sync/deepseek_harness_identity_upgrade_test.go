@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -17,6 +18,7 @@ import (
 // The reparse must add the IDs to the same rows: pins and notes stay, even on
 // system rows, and exported messages keep their IDs.
 func TestDeepSeekHarnessMessageIDUpgradeReparsesUnchangedSource(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID       = "deepseek-harness:identity"
 		previousVersion = 168
@@ -42,7 +44,7 @@ func TestDeepSeekHarnessMessageIDUpgradeReparsesUnchangedSource(t *testing.T) {
 		}, nil),
 	})
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.Open(t.Context(), archivePath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 	require.NoError(t, err)
 	config := sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentDeepSeekHarness: {root}},
@@ -86,7 +88,7 @@ func TestDeepSeekHarnessMessageIDUpgradeReparsesUnchangedSource(t *testing.T) {
 	assert.Equal(t, []parser.AgentType{parser.AgentDeepSeekHarness},
 		db.ScopedDataVersionProviders(previousVersion, previousVersion+1),
 		"the identity repair must reparse only DeepSeek Harness sources in place")
-	reopened, err := db.Open(t.Context(), archivePath)
+	reopened, err := archivedb.Wrap(db.Open(t.Context(), archivePath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, reopened.Close()) }()
 	stale, err := reopened.GetAllMessages(t.Context(), sessionID)

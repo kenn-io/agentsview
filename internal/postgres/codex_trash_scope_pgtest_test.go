@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/dbtest"
 )
 
 const (
@@ -21,6 +21,7 @@ const (
 )
 
 func TestPreSplitPGTrashKeepsPagesHidden(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, prefix, agent string
 	}{
@@ -35,7 +36,6 @@ func TestPreSplitPGTrashKeepsPagesHidden(t *testing.T) {
 			const schema = "agentsview_presplit_pgtrash_test"
 			pgURL := testPGURL(t)
 			cleanNamedPGSchema(t, pgURL, schema)
-			t.Cleanup(func() { cleanNamedPGSchema(t, pgURL, schema) })
 			pg, err := Open(t.Context(), pgURL, schema, true)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, pg.Close()) })
@@ -117,11 +117,11 @@ func TestPreSplitPGTrashKeepsPagesHidden(t *testing.T) {
 
 // Exercise the real archive upgrade and push boundary, including pages whose
 // messages were materialized before the legacy deletion scope was restored.
-func newCodexTrashMirror(t *testing.T) (*db.DB, *Sync, *Store) {
+func newCodexTrashMirror(t *testing.T) (*archivedb.DB, *Sync, *Store) {
 	t.Helper()
 	ctx := t.Context()
 	sourcePath := filepath.Join(t.TempDir(), "source.db")
-	source, err := db.OpenIsolated(ctx, sourcePath)
+	source, err := archivedb.Wrap(db.OpenIsolated(ctx, sourcePath))
 	require.NoError(t, err)
 	require.NoError(t, source.UpsertSession(ctx, db.Session{ID: codexTrashThread, Agent: "codex", Project: "sample", Machine: "machine"}))
 	require.NoError(t, source.SoftDeleteSession(ctx, codexTrashThread))
@@ -131,9 +131,8 @@ func newCodexTrashMirror(t *testing.T) (*db.DB, *Sync, *Store) {
 	_, err = raw.ExecContext(ctx, "PRAGMA user_version=130")
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	local, err := db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "local.db"))
+	local, err := archivedb.Wrap(db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "local.db")))
 	require.NoError(t, err)
-	dbtest.SeedPricingMeta(t, local)
 	t.Cleanup(func() { require.NoError(t, local.Close()) })
 	require.NoError(t, local.CopyArchiveIdentityFrom(t.Context(), sourcePath))
 	_, err = local.CopyTrashedDataFrom(t.Context(), sourcePath)
@@ -151,14 +150,18 @@ func newCodexTrashMirror(t *testing.T) (*db.DB, *Sync, *Store) {
 	_, err = raw.ExecContext(ctx, `UPDATE sessions SET created_at='2020-01-01T00:00:00.000Z', local_modified_at='2020-01-01T00:00:00.000Z'`)
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	const schema = "agentsview_codex_trash_test"
-	pgURL := testPGURL(t)
-	cleanNamedPGSchema(t, pgURL, schema)
-	t.Cleanup(func() { cleanNamedPGSchema(t, pgURL, schema) })
+	const schema = pgPushTestSchema
+	pgURL := testPGSchemaURL(t, schema)
+	fresh := takeFreshSchemaCopy(t, pgURL, schema)
+	if !fresh {
+		cleanNamedPGSchema(t, pgURL, schema)
+	}
 	pg, err := Open(t.Context(), pgURL, schema, true)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, pg.Close()) })
-	require.NoError(t, EnsureSchema(ctx, pg, schema))
+	if !fresh {
+		require.NoError(t, EnsureSchema(ctx, pg, schema))
+	}
 	syncer := &Sync{pg: pg, local: local, machine: "machine", schema: schema, schemaDone: true}
 	_, err = syncer.Push(ctx, true, nil)
 	require.NoError(t, err)
@@ -166,6 +169,7 @@ func newCodexTrashMirror(t *testing.T) (*db.DB, *Sync, *Store) {
 }
 
 func TestCodexLegacyTrashPurgeMirror(t *testing.T) {
+	t.Parallel()
 	for _, empty := range []bool{false, true} {
 		name := "thread"
 		if empty {
@@ -242,6 +246,7 @@ func TestCodexLegacyTrashPurgeMirror(t *testing.T) {
 }
 
 func TestCodexLegacyTrashRestoreMirror(t *testing.T) {
+	t.Parallel()
 	for _, localRestore := range []bool{false, true} {
 		for _, id := range []string{codexTrashThread, codexTrashPage} {
 			name := "remote/" + id
@@ -294,6 +299,7 @@ func TestCodexLegacyTrashRestoreMirror(t *testing.T) {
 }
 
 func TestCodexLegacyTrashPagePurgeStaysPerFile(t *testing.T) {
+	t.Parallel()
 	local, syncer, store := newCodexTrashMirror(t)
 	ctx := t.Context()
 	removed, err := store.DeleteSessionIfTrashed(ctx, codexTrashPage)
@@ -316,6 +322,7 @@ func TestCodexLegacyTrashPagePurgeStaysPerFile(t *testing.T) {
 }
 
 func TestCodexTrashScopeSchemaMigrationKeepsArchive(t *testing.T) {
+	t.Parallel()
 	_, syncer, store := newCodexTrashMirror(t)
 	ctx := t.Context()
 	_, err := store.pg.ExecContext(ctx, `ALTER TABLE sessions DROP COLUMN trash_includes_codex_pages, DROP COLUMN source_trash_includes_codex_pages;
@@ -343,6 +350,7 @@ func TestCodexTrashScopeSchemaMigrationKeepsArchive(t *testing.T) {
 }
 
 func TestHostedLegacyCodexTrashScope(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"purge", "empty", "restore_page", "restore_thread"} {
 		t.Run(action, func(t *testing.T) {
 			f := newHostedFixture(t, "tenant-codex-trash")
@@ -396,6 +404,7 @@ func TestHostedLegacyCodexTrashScope(t *testing.T) {
 }
 
 func TestCodexTrashScopeUpgradePreservesLaterPerFileDeletion(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                                         string
 		missingBaseline, currentColumns, remoteTrash bool
@@ -410,7 +419,6 @@ func TestCodexTrashScopeUpgradePreservesLaterPerFileDeletion(t *testing.T) {
 			const schema = "agentsview_codex_scope_upgrade_test"
 			pgURL := testPGURL(t)
 			cleanNamedPGSchema(t, pgURL, schema)
-			t.Cleanup(func() { cleanNamedPGSchema(t, pgURL, schema) })
 			pg, err := Open(t.Context(), pgURL, schema, true)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, pg.Close()) })
@@ -455,9 +463,8 @@ func TestCodexTrashScopeUpgradePreservesLaterPerFileDeletion(t *testing.T) {
 			_, err = raw.ExecContext(ctx, `PRAGMA user_version=130`)
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
-			local, err := db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "rebuilt.db"))
+			local, err := archivedb.Wrap(db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "rebuilt.db")))
 			require.NoError(t, err)
-			dbtest.SeedPricingMeta(t, local)
 			t.Cleanup(func() { require.NoError(t, local.Close()) })
 			require.NoError(t, local.CopyArchiveIdentityFrom(t.Context(), sourcePath))
 			require.NoError(t, local.CopySyncStateFrom(t.Context(), sourcePath))

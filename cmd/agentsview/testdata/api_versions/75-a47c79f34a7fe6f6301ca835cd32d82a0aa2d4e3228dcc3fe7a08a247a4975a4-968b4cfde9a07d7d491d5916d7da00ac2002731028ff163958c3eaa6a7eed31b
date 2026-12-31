@@ -1,0 +1,1 @@
+Add GET /api/v1/usage/hourly endpoint returning usage totals and per-agent breakdowns by local hour.

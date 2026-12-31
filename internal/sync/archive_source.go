@@ -7,78 +7,69 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
-func (e *Engine) sessionArchiveProvenance(session *db.Session, native string) (*db.ArchiveSessionProvenance, error) {
-	if e.archiveWriteProvenance == nil {
-		return nil, nil
+// Check every unreserved member before staging freshness or session writes.
+func (e *Engine) validateSourceSessionOwnership(ctx context.Context, res sourcefile.Result) (map[string]bool, error) {
+	ids := make([]string, 0, len(res.Results)+len(res.ExcludedSessionIDs)+len(res.EmptyPlaceholderSessionIDs)+1)
+	for _, result := range res.Results {
+		ids = append(ids, sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, result.Session.ID))
 	}
-	p, err := e.archiveWriteProvenance(session, native)
+	ids = append(ids, e.writer.ApplyIDPrefixToSessionIDs(res.ExcludedSessionIDs)...)
+	ids = append(ids, e.writer.ApplyIDPrefixToSessionIDs(res.EmptyPlaceholderSessionIDs)...)
+	if res.Incremental != nil {
+		ids = append(ids, sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, res.Incremental.SessionID))
+	}
+	reserved, err := e.writer.DB.SessionPushReservations(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	return &p, nil
-}
-
-// Check kept and excluded results before staging freshness or other session
-// writes: one conflicting DAG member must leave every existing member unchanged.
-func (e *Engine) validateSourceSessionOwnership(ctx context.Context, res processResult) error {
-	baseline := e.db
-	if old, ok := e.archiveStore.(*db.DB); ok {
-		baseline = old
-	}
-	for _, result := range res.results {
-		session, err := ingest.ConvertSessionContext(ctx, result.Session, nil)
-		if err != nil {
-			return err
-		}
-		if err := e.applyRemoteRewritesContext(ctx, &session, nil); err != nil {
-			return err
-		}
-		provenance, err := e.sessionArchiveProvenance(&session, result.Session.ID)
-		if err != nil {
-			return err
-		}
-		if baseline != e.db && provenance != nil {
-			if err := baseline.CheckExistingArchiveProvenance(ctx, session.ID, *provenance); err != nil {
-				return err
-			}
-		}
-		if err := e.db.CheckArchiveSessionProvenance(ctx, session, provenance); err != nil {
-			return err
-		}
-	}
-	if !e.sourceAllowsParserExclusions(res) {
-		return nil
-	}
-	excluded := e.applyIDPrefixToSessionIDs(res.excludedSessionIDs)
-	for _, id := range excluded {
-		if id == "" {
+	baseline := e.writer.HistoryDB()
+	for _, result := range res.Results {
+		if reserved[sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, result.Session.ID)] {
 			continue
 		}
-		// Exclusion deletes have no ownership grant, even for an attached
-		// source. The delete transaction repeats this check.
-		if err := e.db.CheckArchiveSessionProvenance(ctx, db.Session{ID: id}, nil); err != nil {
-			return err
+		session, err := ingest.ConvertSessionContext(ctx, result.Session, nil)
+		if err != nil {
+			return nil, err
+		}
+		if err := e.writer.ApplyRemoteRewritesContext(ctx, &session, nil); err != nil {
+			return nil, err
+		}
+		provenance, err := e.writer.SessionArchiveProvenance(&session, result.Session.ID)
+		if err != nil {
+			return nil, err
+		}
+		if baseline != e.writer.DB && provenance != nil {
+			if err := baseline.CheckExistingArchiveProvenance(ctx, session.ID, *provenance); err != nil {
+				return nil, err
+			}
+		}
+		if err := e.writer.DB.CheckArchiveSessionProvenance(ctx, session, provenance); err != nil {
+			return nil, err
 		}
 	}
+	if !e.files.SourceAllowsParserExclusions(res) {
+		return reserved, nil
+	}
+	var excluded []string
+	for _, id := range e.writer.ApplyIDPrefixToSessionIDs(res.ExcludedSessionIDs) {
+		if id == "" || reserved[id] {
+			continue
+		}
+		if err := e.writer.DB.CheckArchiveSessionProvenance(ctx, db.Session{ID: id}, nil); err != nil {
+			return nil, err
+		}
+		excluded = append(excluded, id)
+	}
 	if len(excluded) > 0 && e.parserExclusionPolicy != nil {
-		return e.parserExclusionPolicy(ctx, excluded)
+		if err := e.parserExclusionPolicy(ctx, excluded); err != nil {
+			return nil, err
+		}
 	}
-	return nil
-}
-
-func (e *Engine) writeAttachedStaged(ctx context.Context, prepared preparedSessionWrite, pw pendingWrite, provenance *db.ArchiveSessionProvenance) error {
-	observation, hasObservation := e.projectIdentityObservationForWrite(pw, prepared.Session)
-	snapshotProject := pw.sess.Project
-	write := db.SessionBatchWrite{
-		CodexForkState: prepared.codexForkState, StagedToolKeys: prepared.stagedToolKeys,
-		Session: prepared.Session, Messages: prepared.Messages, UsageEvents: prepared.UsageEvents, PlanUsage: prepared.PlanUsage,
-		ToolResultImages: &e.toolResultImages, ArchiveProvenance: provenance,
-		IdentityObservation: identityObservationOrZero(observation, hasObservation), IdentitySnapshotProject: &snapshotProject,
-		ReplaceMessages: true, DataVersion: dataVersionForWrite(pw), SkipSignalUpdates: e.disableSignalRecompute,
-	}
-	return e.writeStagedFullParse(ctx, prepared.Session, prepared.Messages, pw, &write)
+	return reserved, nil
 }
 
 // SyncAttachedSource checks completion and prepares one source under the sync
@@ -90,15 +81,15 @@ func (e *Engine) SyncAttachedSource(ctx context.Context, source db.ArchiveSource
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if e.archiveStore == nil {
-			pending, err := e.db.ArchiveSourcePending(ctx, source, target)
+		if e.writer.ArchiveStore == nil {
+			pending, err := e.writer.DB.ArchiveSourcePending(ctx, source, target)
 			if err != nil || !pending {
 				return err
 			}
 		}
 		// Restores take no sync lock; fence completion against one that lands
 		// after this parse has skipped the trashed member.
-		observed, err := e.db.ArchiveSourceCompletion(ctx, source)
+		observed, err := e.writer.DB.ArchiveSourceCompletion(ctx, source)
 		if err != nil {
 			return err
 		}
@@ -113,10 +104,7 @@ func (e *Engine) SyncAttachedSource(ctx context.Context, source db.ArchiveSource
 		if !cfg.DiscardPendingWritesOnCancel {
 			return errors.New("archive source writes require scoped bulk publication")
 		}
-		baseline := e.db
-		if old, ok := e.archiveStore.(*db.DB); ok {
-			baseline = old
-		}
+		baseline := e.writer.HistoryDB()
 		active, err := baseline.ArchiveSourceSessionIDs(ctx, source.Source)
 		if err != nil {
 			return err
@@ -145,10 +133,10 @@ func (e *Engine) SyncAttachedSource(ctx context.Context, source db.ArchiveSource
 			}
 			return nil
 		}
-		child := NewEngine(ctx, e.db, cfg)
+		child := NewEngine(ctx, e.writer.DB, cfg)
 		defer child.Close()
-		child.archiveStore, child.archiveRebuildIndex = e.archiveStore, e.archiveRebuildIndex
-		child.deferredSourceCwd, child.deferredNativeTitles = e.deferredSourceCwd, e.deferredNativeTitles
+		child.writer.ArchiveStore, child.writer.ArchiveRebuildIndex = e.writer.ArchiveStore, e.writer.ArchiveRebuildIndex
+		child.files.DeferredSourceCwd, child.deferredNativeTitles = e.files.DeferredSourceCwd, e.deferredNativeTitles
 		if progress != nil {
 			progress(Progress{Phase: PhaseSyncing, Detail: "Reading archived session"})
 		}
@@ -169,7 +157,7 @@ func (e *Engine) SyncAttachedSource(ctx context.Context, source db.ArchiveSource
 		if err := cleanup(); err != nil {
 			return err
 		}
-		return e.db.CompleteArchiveSourceFrom(ctx, source, target, observed)
+		return e.writer.DB.CompleteArchiveSourceFrom(ctx, source, target, observed)
 	})
 	if stats.ChangedArchive() {
 		e.emit("sessions")

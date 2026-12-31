@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { Button, Chip, IconButton, SegmentedControl } from "@kenn-io/kit-ui";
+  import {
+    Button,
+    Chip,
+    IconButton,
+    overlayScrollbars,
+    SegmentedControl,
+    isComposingKey,
+  } from "@kenn-io/kit-ui";
   import { XIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
   import type { DbProjectInventoryRow } from "../../api/generated/index";
@@ -19,8 +26,7 @@
     onOpenRules: (machine: string) => void;
   }
 
-  let { row, projects, readOnly, onClose, onRefresh, onComplete, onOpenRules }: Props =
-    $props();
+  let { row, projects, readOnly, onClose, onRefresh, onComplete, onOpenRules }: Props = $props();
 
   // Hosts remount this component whenever the selected project changes (see
   // the editor's remount contract), so a mount-time snapshot identifies this
@@ -39,17 +45,14 @@
   let wholeProjectMode = $state(false);
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && !isComposingKey(event)) {
       event.stopPropagation();
       onClose();
     }
   }
 </script>
 
-<!-- The Escape handler is a scoped keyboard shortcut for the panel, not the
-     panel's primary interaction; the close button remains the accessible
-     control. -->
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape is a scoped shortcut; the All projects button is the accessible close control) -->
 <section class="workspace" aria-label={displayLabel} {onkeydown}>
   <header class="workspace-header">
     <span class="back-btn">
@@ -108,7 +111,7 @@
       />
     {/if}
   </div>
-  <div class="project-session-pane">
+  <div class="project-session-pane" {@attach overlayScrollbars({ axis: "y" })}>
     <ProjectSessionPreviewPane
       projectKey={row.project_key}
       {projects}

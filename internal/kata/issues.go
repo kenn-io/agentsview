@@ -67,7 +67,7 @@ func (c *Client) routeRef(ref string) (string, error) {
 		// keeps project names with URL delimiters out of the route.
 		return shortID, nil
 	}
-	if strings.ContainsAny(ref, "/?#") {
+	if ref == "." || ref == ".." || strings.ContainsAny(ref, `/?#\`) {
 		return "", ErrInvalidIssueRef
 	}
 	return ref, nil

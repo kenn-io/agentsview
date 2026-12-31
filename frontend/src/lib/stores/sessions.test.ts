@@ -1,23 +1,24 @@
 import { flushSync } from "svelte";
 import { toStore } from "svelte/store";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
+import { createSessionsStore } from "./sessions.svelte.js";
+import { buildSessionGroups, orderSessionGroups } from "./sessionGroups.js";
+import { getSessionStatus, recencyKey } from "./sessionStatus.svelte.js";
 import {
-  createSessionsStore,
-  buildSessionGroups,
-  getSessionStatus,
   parseFiltersFromParams,
   filtersToParams,
   splitExcludeProjectParam,
-} from "./sessions.svelte.js";
+} from "./sessionFilters.js";
 import { SessionsService, SettingsService, type DbSession } from "../api/generated/index";
 import { starred } from "./starred.svelte.js";
 import { yokedDates } from "./yokedDates.svelte.js";
-import type { Filters } from "./sessions.svelte.js";
+import type { Filters } from "./sessionFilters.js";
 import type { Session } from "../api/types.js";
 import { router } from "./router.svelte.js";
 import { events } from "./events.svelte.js";
 import { ApiError } from "../api/runtime.js";
 import { rollingRange } from "../utils/dates.js";
+import { dismissFlash, getFlashMessage } from "@kenn-io/kit-ui";
 
 const api = vi.hoisted(() => ({
   listSessions: vi.fn(),
@@ -27,9 +28,12 @@ const api = vi.hoisted(() => ({
   getProjects: vi.fn(),
   getAgents: vi.fn(),
   getMachines: vi.fn(),
+  getBranches: vi.fn(),
   deleteSession: vi.fn(),
   batchDeleteSessions: vi.fn(),
   restoreSession: vi.fn(),
+  getVisibleStars: vi.fn().mockResolvedValue({ session_ids: [] }),
+  unstarSession: vi.fn().mockResolvedValue(undefined),
   renameSession: vi.fn(),
   getStats: vi.fn().mockResolvedValue({
     session_count: 0,
@@ -87,6 +91,10 @@ vi.mock("../api/generated/index", () => ({
     patchApiV1SessionsByIdRename: vi.fn(({ id }, body) => api.renameSession(id, body.display_name)),
     getApiV1SessionsByIdChildren: vi.fn().mockResolvedValue([]),
   },
+  StarredService: {
+    getApiV1Starred: api.getVisibleStars,
+    deleteApiV1SessionsByIdStar: api.unstarSession,
+  },
   SettingsService: {
     putApiV1SettingsSessionProjectAssignmentsBySessionId: vi.fn(),
     deleteApiV1SettingsSessionProjectAssignmentsBySessionId: vi.fn(),
@@ -95,6 +103,7 @@ vi.mock("../api/generated/index", () => ({
     getApiV1Projects: vi.fn((params) => api.getProjects(params)),
     getApiV1Agents: vi.fn((params) => api.getAgents(params)),
     getApiV1Machines: vi.fn((params) => api.getMachines(params)),
+    getApiV1Branches: vi.fn((params) => api.getBranches(params)),
     getApiV1Stats: vi.fn((params) => api.getStats(params)),
   },
 }));
@@ -211,10 +220,30 @@ function generatedParams(params: Partial<Record<string, unknown>>): Record<strin
 
 beforeEach(() => {
   events.setAvailable(false);
+  vi.mocked(SessionsService.getApiV1SessionIdsResolve).mockReset().mockResolvedValue({ ids: [] });
 });
 
 describe("SessionsStore", () => {
   let sessions: ReturnType<typeof createSessionsStore>;
+
+  it.each(["single", "batch"])("shows a failed %s delete and keeps the selection", async (kind) => {
+    const store = createSessionsStore();
+    store.selectedIds = new Set(["saved"]);
+    const error = new ApiError(503, "archive is read-only; retry after maintenance");
+    if (kind === "single") api.deleteSession.mockRejectedValueOnce(error);
+    else api.batchDeleteSessions.mockRejectedValueOnce(error);
+    try {
+      await expect(
+        kind === "single" ? store.deleteSession("saved") : store.batchDeleteSessions(["saved"]),
+      ).rejects.toBe(error);
+      expect(getFlashMessage()).toContain("archive is read-only; retry after maintenance");
+      expect(store.selectedIds.has("saved")).toBe(true);
+      expect(store.recentlyDeleted).toHaveLength(0);
+      expect(api.getVisibleStars).not.toHaveBeenCalled();
+    } finally {
+      dismissFlash();
+    }
+  });
 
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -484,20 +513,45 @@ describe("SessionsStore", () => {
       expect(saved.version).toBe(2);
     });
 
-    it("persists rolling bounds as windowDays intent, not dates", async () => {
-      sessions.filters.project = "myproj";
-      sessions.applyPanelDateFilters({ date_from: "2025-07-07", date_to: "2026-07-06" }, 365);
+    it("queries a heatmap day without saving it, until the dates change", async () => {
+      sessions.applyPanelDateFilters({ date_from: "2026-01-01", date_to: "2026-01-31" }, null);
+      sessions.listDays = { from: "2026-01-15", to: "2026-01-15" };
       await sessions.load();
 
+      expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+        expect.objectContaining({ date_from: "2026-01-15", date_to: "2026-01-15" }),
+        expect.anything(),
+      );
       const saved = JSON.parse(localStorage.getItem("session-filters") ?? "{}");
-      expect(saved.dateFrom).toBe("");
-      expect(saved.dateTo).toBe("");
-      expect(saved.date).toBe("");
-      expect(saved.windowDays).toBe(365);
-      expect(saved.project).toBe("myproj");
-      // The current tab still queries with the materialized bounds.
-      expect(sessions.filters.dateFrom).toBe("2025-07-07");
-      expect(sessions.filters.dateTo).toBe("2026-07-06");
+      expect(saved.dateFrom).toBe("2026-01-01");
+      expect(sessions.hasSessionListOnlyFilters).toBe(true);
+
+      sessions.initFromParams({ date_from: "2026-01-01", date_to: "2026-01-31" });
+      expect(sessions.listDays?.from).toBe("2026-01-15");
+      sessions.initFromParams({ date_from: "2026-02-01", date_to: "2026-02-28" });
+      expect(sessions.listDays).toBeNull();
+    });
+
+    it("persists rolling bounds as windowDays intent, not dates", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 6, 6, 12, 0));
+        sessions.filters.project = "myproj";
+        sessions.applyPanelDateFilters({ date_from: "2025-07-07", date_to: "2026-07-06" }, 365);
+        await sessions.load();
+
+        const saved = JSON.parse(localStorage.getItem("session-filters") ?? "{}");
+        expect(saved.dateFrom).toBe("");
+        expect(saved.dateTo).toBe("");
+        expect(saved.date).toBe("");
+        expect(saved.windowDays).toBe(365);
+        expect(saved.project).toBe("myproj");
+        // The current tab still queries with the materialized bounds.
+        expect(sessions.filters.dateFrom).toBe("2025-07-07");
+        expect(sessions.filters.dateTo).toBe("2026-07-06");
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("rematerializes a persisted rolling window on load", () => {
@@ -531,18 +585,173 @@ describe("SessionsStore", () => {
     });
 
     it("treats deep-linked window_days date bounds as rolling intent", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 6, 6, 12, 0));
+        sessions.initFromParams({
+          window_days: "365",
+          date_from: "2025-07-07",
+          date_to: "2026-07-06",
+        });
+        await sessions.load();
+
+        const saved = JSON.parse(localStorage.getItem("session-filters") ?? "{}");
+        expect(saved.dateFrom).toBe("");
+        expect(saved.dateTo).toBe("");
+        expect(saved.windowDays).toBe(365);
+        expect(sessions.filters.dateFrom).toBe("2025-07-07");
+        expect(sessions.filters.dateTo).toBe("2026-07-06");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("advances rolling date bounds past midnight on load", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 5, 10, 23, 55));
+        const day1 = rollingRange(7);
+        sessions.applyPanelDateFilters({ date_from: day1.from, date_to: day1.to }, 7);
+        await sessions.load();
+
+        expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+          expect.objectContaining({ date_from: "2026-06-04", date_to: "2026-06-10" }),
+          expect.anything(),
+        );
+
+        vi.setSystemTime(new Date(2026, 5, 11, 0, 5));
+        await sessions.load();
+
+        expect(sessions.filters.dateFrom).toBe("2026-06-05");
+        expect(sessions.filters.dateTo).toBe("2026-06-11");
+        expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+          expect.objectContaining({ date_from: "2026-06-05", date_to: "2026-06-11" }),
+          expect.anything(),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps explicit fixed date bounds unchanged past midnight on load", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 5, 10, 23, 55));
+        sessions.applyPanelDateFilters({ date_from: "2026-06-04", date_to: "2026-06-10" }, null);
+        await sessions.load();
+
+        vi.setSystemTime(new Date(2026, 5, 11, 0, 5));
+        await sessions.load();
+
+        expect(sessions.filters.dateFrom).toBe("2026-06-04");
+        expect(sessions.filters.dateTo).toBe("2026-06-10");
+        expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+          expect.objectContaining({ date_from: "2026-06-04", date_to: "2026-06-10" }),
+          expect.anything(),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps a selected heatmap day past midnight and catches up once deselected", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 5, 10, 23, 55));
+        const day1 = rollingRange(7); // 2026-06-04..2026-06-10
+        sessions.applyPanelDateFilters({ date_from: day1.from, date_to: day1.to }, 7);
+        await sessions.load();
+
+        // After midnight, clicking the oldest heatmap day from the prior range
+        // keeps that day selected without advancing the underlying range.
+        vi.setSystemTime(new Date(2026, 5, 11, 0, 5));
+        sessions.listDays = { from: "2026-06-04", to: "2026-06-04" };
+        await sessions.load();
+        expect(sessions.listDays?.from).toBe("2026-06-04");
+        expect(sessions.filters.dateFrom).toBe("2026-06-04");
+        expect(sessions.filters.dateTo).toBe("2026-06-10");
+        expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+          expect.objectContaining({ date_from: "2026-06-04", date_to: "2026-06-04" }),
+          expect.anything(),
+        );
+
+        // Once the selected day is cleared, the rolling range catches up.
+        sessions.listDays = null;
+        await sessions.load();
+        expect(sessions.filters.dateFrom).toBe("2026-06-05");
+        expect(sessions.filters.dateTo).toBe("2026-06-11");
+        expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+          expect.objectContaining({ date_from: "2026-06-05", date_to: "2026-06-11" }),
+          expect.anything(),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("rejects an unrepresentable deep-linked window_days and preserves explicit dates", async () => {
       sessions.initFromParams({
-        window_days: "365",
-        date_from: "2025-07-07",
-        date_to: "2026-07-06",
+        window_days: "1000000000",
+        date_from: "2026-01-01",
+        date_to: "2026-01-31",
       });
+      expect(sessions.dateFiltersWindowDays).toBe(null);
       await sessions.load();
 
-      const saved = JSON.parse(localStorage.getItem("session-filters") ?? "{}");
-      expect(saved.dateFrom).toBe("");
-      expect(saved.dateTo).toBe("");
-      expect(saved.windowDays).toBe(365);
-      expect(sessions.filters.dateFrom).toBe("2025-07-07");
+      expect(sessions.filters.dateFrom).toBe("2026-01-01");
+      expect(sessions.filters.dateTo).toBe("2026-01-31");
+      expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+        expect.objectContaining({ date_from: "2026-01-01", date_to: "2026-01-31" }),
+        expect.anything(),
+      );
+    });
+
+    it("keeps loaded pages when switching from rolling to identical custom dates", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 5, 10, 23, 55));
+        const day1 = rollingRange(7);
+        sessions.applyPanelDateFilters({ date_from: day1.from, date_to: day1.to }, 7);
+
+        vi.mocked(api.getSidebarSessionIndex)
+          .mockResolvedValueOnce({
+            sessions: [makeSkinnyRow({ id: "p1" })],
+            total: 2,
+            next_cursor: "c2",
+          })
+          .mockResolvedValueOnce({
+            sessions: [makeSkinnyRow({ id: "p2" })],
+            total: 2,
+            next_cursor: null,
+          });
+
+        await sessions.load();
+        await sessions.loadMore();
+        expect(sessions.sessions.map((s) => s.id)).toEqual(["p1", "p2"]);
+
+        // Pinning the same date bounds updates intent without reloading.
+        sessions.applyPanelDateFilters({ date_from: day1.from, date_to: day1.to }, null);
+
+        vi.mocked(api.getSidebarSessionIndex).mockClear();
+        vi.mocked(api.getSidebarSessionIndex)
+          .mockResolvedValueOnce({
+            sessions: [makeSkinnyRow({ id: "p1" })],
+            total: 2,
+            next_cursor: "c2",
+          })
+          .mockResolvedValueOnce({
+            sessions: [makeSkinnyRow({ id: "p2" })],
+            total: 2,
+            next_cursor: null,
+          });
+
+        await sessions.load();
+
+        expect(sessions.sessions.map((s) => s.id)).toEqual(["p1", "p2"]);
+        expect(vi.mocked(api.getSidebarSessionIndex).mock.calls).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("treats an invalid deep-linked window_days as explicit bounds", async () => {
@@ -960,6 +1169,21 @@ describe("SessionsStore", () => {
       expect(sessions.activeSession?.first_message).toBe("Title");
     });
 
+    it("keeps the reads of quickly opened rows within the limit", async () => {
+      const ids = Array.from({ length: 5 }, (_, i) => `s${i}`);
+      mockSidebarIndex(ids.map((id) => makeSkinnyRow({ id })));
+      await sessions.load();
+      const response = Promise.withResolvers<Session>();
+      vi.mocked(api.getSession).mockReturnValue(response.promise);
+
+      for (const id of ids) sessions.selectSession(id);
+
+      expect(api.getSession).toHaveBeenCalledTimes(3);
+      sessions.cancelRouteReads();
+      response.resolve(makeSession({ id: "s0" }));
+      await sessions.hydrateVisibleSessions(ids);
+    });
+
     it("does not load sessions when no sidebar consumer is mounted", async () => {
       sessions.refreshSidebarIfAttached();
 
@@ -1075,6 +1299,7 @@ describe("SessionsStore", () => {
 
     it("serializes only the sidebar filter subset for the index request", async () => {
       sessions.filters.project = "proj";
+      sessions.filters.excludeProjects = ["proj", "other"];
       sessions.filters.machine = "host-a";
       sessions.filters.agent = "codex";
       sessions.filters.date = "2026-05-23";
@@ -1095,7 +1320,7 @@ describe("SessionsStore", () => {
       const params = vi.mocked(api.getSidebarSessionIndex).mock.calls[0]![0];
       expect(params).toMatchObject({
         project: "proj",
-        exclude_project: "unknown",
+        exclude_project: "proj,other,unknown",
         machine: "host-a",
         agent: "codex",
         date: "2026-05-23",
@@ -1437,7 +1662,7 @@ describe("SessionsStore", () => {
     });
 
     it("bounds visible hydration concurrency", async () => {
-      const rows = Array.from({ length: 10 }, (_, i) => makeSkinnyRow({ id: `s${i}` }));
+      const rows = Array.from({ length: 4 }, (_, i) => makeSkinnyRow({ id: `s${i}` }));
       mockSidebarIndex(rows);
       await sessions.load();
 
@@ -1460,14 +1685,15 @@ describe("SessionsStore", () => {
       await vi.waitFor(() => {
         expect(resolvers.length).toBeGreaterThan(0);
       });
-      expect(maxInFlight).toBeLessThanOrEqual(6);
+      expect(maxInFlight).toBe(3);
 
-      while (resolvers.length > 0) {
+      for (let sent = 0; sent < rows.length; sent++) {
+        await vi.waitFor(() => expect(resolvers.length).toBeGreaterThan(0));
         resolvers.shift()!();
-        await Promise.resolve();
       }
       await hydrate;
-      expect(api.getSession).toHaveBeenCalledTimes(10);
+      expect(maxInFlight).toBe(3);
+      expect(api.getSession).toHaveBeenCalledTimes(4);
     });
 
     it("refreshing the active session preserves teammate metadata", async () => {
@@ -1526,6 +1752,39 @@ describe("SessionsStore", () => {
       await vi.waitFor(() => {
         expect(sessions.activeSession?.first_message).toBe("ready for detail consumers");
       });
+    });
+
+    it.each(["single", "batch"])("refreshes the star count after a %s delete", async (kind) => {
+      const ids = kind === "single" ? ["remove-a"] : ["remove-a", "remove-b"];
+      starred.ids = new Set([...ids, "kept"]);
+      mockSidebarIndex([makeSkinnyRow({ id: "kept" })]);
+      api.getVisibleStars.mockResolvedValueOnce({ session_ids: ["kept"] });
+
+      try {
+        if (kind === "single") await sessions.deleteSession("remove-a");
+        else await sessions.batchDeleteSessions(ids);
+
+        expect(starred.count).toBe(1);
+        expect(starred.isStarred("kept")).toBe(true);
+      } finally {
+        sessions.clearRecentlyDeleted();
+      }
+    });
+
+    it("defers the delete refresh until a pending unstar commits", async () => {
+      const unstar = Promise.withResolvers<void>();
+      api.unstarSession.mockReturnValueOnce(unstar.promise);
+      starred.ids = new Set(["removed", "unstarred"]);
+      starred.unstar("unstarred");
+      try {
+        await sessions.deleteSession("removed");
+        expect(api.getVisibleStars).not.toHaveBeenCalled();
+        expect(starred.isStarred("unstarred")).toBe(false);
+      } finally {
+        unstar.resolve();
+        sessions.clearRecentlyDeleted();
+      }
+      await vi.waitFor(() => expect(starred.count).toBe(0));
     });
 
     it("reloads the canonical group total after deleting a child", async () => {
@@ -1700,17 +1959,72 @@ describe("SessionsStore", () => {
       expect(sessions.total).toBe(1);
     });
 
-    it("restore reloads the sidebar index", async () => {
-      mockSidebarIndex([makeSkinnyRow({ id: "before" })]);
-      vi.mocked((api as any).restoreSession).mockResolvedValue(undefined);
+    it("completes a restore before pending reads, then reloads the starred sidebar", async () => {
+      starred.filterOnly = true;
+      const kept = makeSkinnyRow({ id: "kept" });
+      const restored = makeSkinnyRow({ id: "restored" });
+      mockSidebarIndex([kept]);
       await sessions.load();
-      mockSidebarIndex([makeSkinnyRow({ id: "after" })]);
+      api.restoreSession.mockResolvedValueOnce(undefined);
+      let finishStars!: (value: { session_ids: string[] }) => void;
+      api.getVisibleStars.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishStars = resolve;
+        }),
+      );
+      let finishSidebar!: (value: { sessions: SkinnySessionRow[]; total: number }) => void;
+      api.getSidebarSessionIndex.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishSidebar = resolve;
+        }),
+      );
 
-      await sessions.restoreSession("before");
+      await sessions.restoreSession("restored");
 
-      expect((api as any).restoreSession).toHaveBeenCalledWith("before");
+      expect(api.restoreSession).toHaveBeenCalledWith("restored");
+      expect(api.getVisibleStars).toHaveBeenCalledTimes(1);
       expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2);
-      expect(sessions.sessions.map((s) => s.id)).toEqual(["after"]);
+      expect(api.getSidebarSessionIndex).toHaveBeenLastCalledWith(
+        expect.objectContaining({ starred: true }),
+      );
+      expect(sessions.sessions.map((s) => s.id)).toEqual(["kept"]);
+      expect(starred.isStarred("restored")).toBe(false);
+
+      finishStars({ session_ids: ["kept", "restored"] });
+      finishSidebar({ sessions: [kept, restored], total: 2 });
+      await vi.waitFor(() => {
+        expect(sessions.sessions.map((s) => s.id)).toEqual(["kept", "restored"]);
+        expect(starred.isStarred("restored")).toBe(true);
+      });
+    });
+
+    it.each(["single", "batch"])(
+      "closes an open subagent the server trashed in a %s delete",
+      async (kind) => {
+        sessions.selectSession("subagent");
+        api.getSession.mockRejectedValueOnce(new ApiError(404, "session not found"));
+        mockSidebarIndex([]);
+
+        if (kind === "single") await sessions.deleteSession("parent");
+        else await sessions.batchDeleteSessions(["parent"]);
+
+        await vi.waitFor(() => expect(sessions.activeSessionId).toBeNull());
+        expect(api.getSession).toHaveBeenCalledWith("subagent");
+        sessions.clearRecentlyDeleted();
+      },
+    );
+
+    it("drops undo ids that are no longer in Trash", async () => {
+      const timer = setTimeout(() => {}, 10_000);
+      sessions.recentlyDeleted = [{ key: 1, ids: ["subagent"], timer }];
+      vi.mocked((api as any).restoreSession).mockRejectedValueOnce(
+        new ApiError(404, "session not found or not in trash"),
+      );
+      mockSidebarIndex([]);
+
+      await sessions.restoreRecentlyDeleted(sessions.recentlyDeleted[0]!);
+
+      expect(sessions.recentlyDeleted).toEqual([]);
     });
 
     it("removes only one id from a recently deleted batch", () => {
@@ -1730,11 +2044,15 @@ describe("SessionsStore", () => {
       sessions.recentlyDeleted = [{ key: 1, ids: ["restore-a", "restore-b"], timer }];
       vi.mocked((api as any).restoreSession).mockResolvedValue(undefined);
       mockSidebarIndex([makeSkinnyRow({ id: "restore-a" }), makeSkinnyRow({ id: "restore-b" })]);
+      api.getVisibleStars.mockResolvedValueOnce({ session_ids: ["restore-a"] });
 
       await sessions.restoreRecentlyDeleted(sessions.recentlyDeleted[0]!);
 
       expect((api as any).restoreSession).toHaveBeenNthCalledWith(1, "restore-a");
       expect((api as any).restoreSession).toHaveBeenNthCalledWith(2, "restore-b");
+      expect(api.getVisibleStars).toHaveBeenCalledTimes(1);
+      expect(starred.isStarred("restore-a")).toBe(true);
+      expect(starred.isStarred("restore-b")).toBe(false);
       expect(sessions.recentlyDeleted).toEqual([]);
       expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1);
     });
@@ -1785,7 +2103,7 @@ describe("SessionsStore", () => {
       expect(sessions.total).toBe(1);
     });
 
-    it("keeps only failed ids when batch undo partially fails", async () => {
+    it("makes failed Undo IDs retryable while the restored stars are still loading", async () => {
       const timer = setTimeout(() => {}, 10_000);
       sessions.recentlyDeleted = [
         {
@@ -1798,7 +2116,9 @@ describe("SessionsStore", () => {
         .mockResolvedValueOnce(undefined)
         .mockRejectedValueOnce(new Error("restore failed"))
         .mockResolvedValueOnce(undefined);
-      mockSidebarIndex([makeSkinnyRow({ id: "restore-b" })]);
+      mockSidebarIndex([makeSkinnyRow({ id: "restore-a" }), makeSkinnyRow({ id: "restore-c" })]);
+      const stars = Promise.withResolvers<{ session_ids: string[] }>();
+      api.getVisibleStars.mockReturnValueOnce(stars.promise);
 
       await expect(sessions.restoreRecentlyDeleted(sessions.recentlyDeleted[0]!)).rejects.toThrow(
         "Failed to restore 1 session",
@@ -1807,10 +2127,14 @@ describe("SessionsStore", () => {
       expect((api as any).restoreSession).toHaveBeenNthCalledWith(1, "restore-a");
       expect((api as any).restoreSession).toHaveBeenNthCalledWith(2, "restore-b");
       expect((api as any).restoreSession).toHaveBeenNthCalledWith(3, "restore-c");
+      expect(api.getVisibleStars).toHaveBeenCalledTimes(1);
       expect(sessions.recentlyDeleted).toHaveLength(1);
       expect(sessions.recentlyDeleted[0]!.ids).toEqual(["restore-b"]);
       expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1);
 
+      stars.resolve({ session_ids: ["restore-c"] });
+      await vi.waitFor(() => expect(starred.isStarred("restore-c")).toBe(true));
+      expect(starred.isStarred("restore-b")).toBe(false);
       sessions.clearRecentlyDeleted();
     });
 
@@ -1830,6 +2154,7 @@ describe("SessionsStore", () => {
         await expect(sessions.restoreRecentlyDeleted(sessions.recentlyDeleted[0]!)).rejects.toThrow(
           "Failed to restore 1 session",
         );
+        expect(api.getVisibleStars).not.toHaveBeenCalled();
 
         expect(sessions.recentlyDeleted).toHaveLength(1);
         expect(sessions.recentlyDeleted[0]!.ids).toEqual(["restore-a"]);
@@ -1915,6 +2240,7 @@ describe("SessionsStore", () => {
       const f: Filters = {
         project: "myproj",
         machine: "host-a",
+        branch: "myproj\u001ffeature",
         agent: "claude",
         termination: "unclean",
         date: "2024-06-15",
@@ -1922,6 +2248,7 @@ describe("SessionsStore", () => {
         dateTo: "2024-06-30",
         recentlyActive: true,
         hideUnknownProject: true,
+        excludeProjects: [],
         minMessages: 5,
         maxMessages: 100,
         minUserMessages: 3,
@@ -1934,6 +2261,7 @@ describe("SessionsStore", () => {
       expect(filtersToParams(f)).toEqual({
         project: "myproj",
         machine: "host-a",
+        git_branch: "myproj\u001ffeature",
         agent: "claude",
         termination: "unclean",
         date: "2024-06-15",
@@ -1955,6 +2283,7 @@ describe("SessionsStore", () => {
       const original: Filters = {
         project: "myproj",
         machine: "host-a",
+        branch: "myproj\u001ffeature",
         agent: "claude",
         termination: "unclean",
         date: "2024-06-15",
@@ -1962,6 +2291,7 @@ describe("SessionsStore", () => {
         dateTo: "2024-06-30",
         recentlyActive: true,
         hideUnknownProject: true,
+        excludeProjects: [],
         minMessages: 5,
         maxMessages: 100,
         minUserMessages: 3,
@@ -2161,15 +2491,40 @@ describe("SessionsStore", () => {
       expect(sessions.nextCursor).toBe("current");
     });
 
-    it("preserves unrelated pagination failures", async () => {
-      sessions.nextCursor = "valid";
-      const error = new ApiError(400, "invalid timezone");
-      api.getSidebarSessionIndex.mockRejectedValueOnce(error);
+    it("reports a failed later page and retries that page", async () => {
+      api.getSidebarSessionIndex.mockResolvedValueOnce({
+        sessions: [makeSkinnyRow({ id: "listed" })],
+        total: 2,
+        next_cursor: "page-2",
+      });
+      await sessions.load();
+      api.getSidebarSessionIndex.mockRejectedValueOnce(new ApiError(503, "archive is rebuilding"));
 
-      await expect(sessions.loadMore()).rejects.toBe(error);
+      await sessions.loadMore();
 
-      expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1);
-      expect(sessions.nextCursor).toBe("valid");
+      expect(sessions.sidebarLoadError).toBe("archive is rebuilding");
+      expect(sessions.sessions.map((s) => s.id)).toEqual(["listed"]);
+      expect(sessions.nextCursor).toBe("page-2");
+      expect(sessions.loading).toBe(false);
+
+      // Scrolling near the bottom asks again; it waits for Retry instead.
+      await sessions.loadMore();
+      expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2);
+
+      api.getSidebarSessionIndex.mockResolvedValueOnce({
+        sessions: [makeSkinnyRow({ id: "second" })],
+        total: 2,
+        next_cursor: null,
+      });
+      await sessions.retrySidebar();
+
+      expect(api.getSidebarSessionIndex.mock.calls.map(([params]) => params.cursor)).toEqual([
+        undefined,
+        "page-2",
+        "page-2",
+      ]);
+      expect(sessions.sessions.map((s) => s.id)).toEqual(["listed", "second"]);
+      expect(sessions.sidebarLoadError).toBeNull();
     });
 
     it("should pass the browser timezone in loadMore", async () => {
@@ -2360,6 +2715,24 @@ describe("SessionsStore", () => {
   });
 
   describe("hideUnknownProject filter", () => {
+    it("keeps an excluded project hidden when the link also selects it", async () => {
+      const params = { project: "alpha,beta", exclude_project: "beta" };
+      sessions.filters = parseFiltersFromParams(params);
+      await sessions.load();
+      expectSidebarIndexCalledWith(params);
+    });
+
+    it("keeps named exclusions in links and requests until removed", async () => {
+      const params = { project: "alpha,beta", exclude_project: "gamma,delta,unknown" };
+      sessions.filters = parseFiltersFromParams(params);
+      expect(filtersToParams(sessions.filters)).toEqual(params);
+      expect(sessions.hasSessionListOnlyFilters).toBe(true);
+      await sessions.load();
+      expectSidebarIndexCalledWith(params);
+      sessions.removeExcludedProject("gamma");
+      expect(filtersToParams(sessions.filters).exclude_project).toBe("delta,unknown");
+    });
+
     it("should send exclude_project=unknown when enabled", async () => {
       sessions.filters.hideUnknownProject = true;
       await sessions.load();
@@ -2414,7 +2787,7 @@ describe("SessionsStore", () => {
     it("should split hide-unknown from usage project exclusions", () => {
       expect(splitExcludeProjectParam("alpha,unknown,beta")).toEqual({
         hideUnknownProject: true,
-        usageExcludedProjects: "alpha,beta",
+        excludeProjects: ["alpha", "beta"],
       });
     });
 
@@ -2450,23 +2823,15 @@ describe("SessionsStore", () => {
       expect(sessions.hasActiveFilters).toBe(false);
     });
 
-    it("should be true when machine filter is set", () => {
-      sessions.filters.machine = "host-a";
-      expect(sessions.hasActiveFilters).toBe(true);
-    });
-
-    it("should be true when agent filter is set", () => {
-      sessions.filters.agent = "claude";
-      expect(sessions.hasActiveFilters).toBe(true);
-    });
-
-    it("should be true when recentlyActive filter is set", () => {
-      sessions.filters.recentlyActive = true;
-      expect(sessions.hasActiveFilters).toBe(true);
-    });
-
-    it("should be true when minUserMessages filter is set", () => {
-      sessions.filters.minUserMessages = 3;
+    it.each([
+      ["machine", () => (sessions.filters.machine = "host-a")],
+      ["agent", () => (sessions.filters.agent = "claude")],
+      ["recentlyActive", () => (sessions.filters.recentlyActive = true)],
+      ["minUserMessages", () => (sessions.filters.minUserMessages = 3)],
+      ["minMessages", () => (sessions.filters.minMessages = 51)],
+      ["maxMessages", () => (sessions.filters.maxMessages = 5)],
+    ])("should be true when %s filter is set", (_name, apply) => {
+      apply();
       expect(sessions.hasActiveFilters).toBe(true);
     });
 
@@ -2482,6 +2847,18 @@ describe("SessionsStore", () => {
       });
 
       expect(sessions.hasActiveFilters).toBe(false);
+    });
+
+    it("keeps the message range when only shared filters are cleared", () => {
+      sessions.filters.minMessages = 6;
+      sessions.filters.maxMessages = 15;
+      sessions.filters.agent = "claude";
+
+      sessions.clearSessionFilters({ preserveLabelsAndPR: true });
+
+      expect(sessions.filters.agent).toBe("");
+      expect(sessions.filters.minMessages).toBe(6);
+      expect(sessions.filters.maxMessages).toBe(15);
     });
 
     it("should preserve project filter after clearSessionFilters", async () => {
@@ -2723,6 +3100,23 @@ describe("SessionsStore", () => {
       expect(sessions.sessions.map((s) => s.id)).toEqual(["after-fix"]);
     });
 
+    it("keeps the listed rows and reports a failed refresh until one succeeds", async () => {
+      mockSidebarIndex([makeSkinnyRow({ id: "listed" })]);
+      await sessions.load();
+
+      vi.mocked(api.getSidebarSessionIndex).mockRejectedValueOnce(
+        new ApiError(503, "archive is rebuilding"),
+      );
+      await sessions.load({ force: true });
+
+      expect(sessions.sidebarLoadError).toBe("archive is rebuilding");
+      expect(sessions.sessions.map((s) => s.id)).toEqual(["listed"]);
+
+      mockSidebarIndex([makeSkinnyRow({ id: "listed" })]);
+      await sessions.load({ force: true });
+      expect(sessions.sidebarLoadError).toBeNull();
+    });
+
     it("passes label and pull request filters to later pages", async () => {
       sessions.filters.labels = ["ticket=example"];
       sessions.filters.pr = "acme/widgets";
@@ -2833,17 +3227,10 @@ describe("SessionsStore", () => {
       expect(sessions.activeSessionId).toBeNull();
     });
 
-    it("should be a no-op when no session is selected (delta > 0)", () => {
+    it.each([1, -1])("should be a no-op when no session is selected (delta=%i)", (delta) => {
       seedSessions(sessions);
       sessions.activeSessionId = null;
-      sessions.navigateSession(1);
-      expect(sessions.activeSessionId).toBeNull();
-    });
-
-    it("should be a no-op when no session is selected (delta < 0)", () => {
-      seedSessions(sessions);
-      sessions.activeSessionId = null;
-      sessions.navigateSession(-1);
+      sessions.navigateSession(delta);
       expect(sessions.activeSessionId).toBeNull();
     });
 
@@ -3037,6 +3424,112 @@ describe("SessionsStore", () => {
       await sessions.renameSession("s1", null);
 
       expect(sessions.sessions[0]!.display_name).toBe("agent-name");
+    });
+
+    it("keeps a completed rename when an in-flight sidebar index load resolves with the old name", async () => {
+      const pendingIndex = Promise.withResolvers<{ sessions: SkinnySessionRow[]; total: number }>();
+      api.getSidebarSessionIndex.mockReturnValueOnce(pendingIndex.promise);
+      api.getSession.mockResolvedValueOnce(makeSession({ id: "s1", project: "project-duration" }));
+      api.renameSession.mockResolvedValueOnce(
+        makeSession({ id: "s1", project: "project-duration", display_name: "Renamed" }),
+      );
+
+      await sessions.navigateToSession("s1");
+      const loadPromise = sessions.load();
+      await vi.waitFor(() => expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1));
+
+      await sessions.renameSession("s1", "Renamed");
+      expect(sessions.activeSession?.display_name).toBe("Renamed");
+
+      pendingIndex.resolve({
+        sessions: [makeSkinnyRow({ id: "s1", project: "project-duration" })],
+        total: 1,
+      });
+      await loadPromise;
+
+      expect(sessions.byId.get("s1")?.display_name).toBe("Renamed");
+      expect(sessions.activeSession?.display_name).toBe("Renamed");
+    });
+
+    it("keeps a cleared rename when an in-flight sidebar index load resolves with the old name", async () => {
+      mockSidebarIndex([makeSkinnyRow({ id: "s1", display_name: "Old name" })]);
+      api.getSession.mockResolvedValueOnce(makeSession({ id: "s1", display_name: "Old name" }));
+      await sessions.load();
+      await sessions.navigateToSession("s1");
+
+      const pendingIndex = Promise.withResolvers<{ sessions: SkinnySessionRow[]; total: number }>();
+      api.getSidebarSessionIndex.mockReturnValueOnce(pendingIndex.promise);
+      api.renameSession.mockResolvedValueOnce(makeSession({ id: "s1" }));
+
+      const reloadPromise = sessions.load({ force: true });
+      await vi.waitFor(() => expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2));
+
+      await sessions.renameSession("s1", null);
+      expect(sessions.activeSession?.display_name).toBeUndefined();
+
+      pendingIndex.resolve({
+        sessions: [makeSkinnyRow({ id: "s1", display_name: "Old name" })],
+        total: 1,
+      });
+      await reloadPromise;
+
+      expect(sessions.byId.get("s1")?.display_name).toBeUndefined();
+      expect(sessions.activeSession?.display_name).toBeUndefined();
+    });
+
+    it("keeps a completed rename when an in-flight loadMore page resolves with the old name", async () => {
+      api.getSidebarSessionIndex.mockResolvedValueOnce({
+        sessions: [makeSkinnyRow({ id: "page1" })],
+        next_cursor: "cursor-2",
+        total: 2,
+      });
+      api.getSession.mockResolvedValueOnce(
+        makeSession({ id: "page2", project: "project-duration" }),
+      );
+      await sessions.load();
+      await sessions.navigateToSession("page2");
+
+      const pendingPage2 = Promise.withResolvers<{ sessions: SkinnySessionRow[]; total: number }>();
+      api.getSidebarSessionIndex.mockReturnValueOnce(pendingPage2.promise);
+      api.renameSession.mockResolvedValueOnce(
+        makeSession({ id: "page2", project: "project-duration", display_name: "Renamed" }),
+      );
+
+      const loadMorePromise = sessions.loadMore();
+      await vi.waitFor(() => expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2));
+
+      await sessions.renameSession("page2", "Renamed");
+      expect(sessions.activeSession?.display_name).toBe("Renamed");
+
+      pendingPage2.resolve({
+        sessions: [makeSkinnyRow({ id: "page2", project: "project-duration" })],
+        total: 2,
+      });
+      await loadMorePromise;
+
+      expect(sessions.byId.get("page2")?.display_name).toBe("Renamed");
+      expect(sessions.activeSession?.display_name).toBe("Renamed");
+    });
+
+    it("allows a later sidebar load started after renameSession to update display_name", async () => {
+      const pendingIndex = Promise.withResolvers<{ sessions: SkinnySessionRow[]; total: number }>();
+      api.getSidebarSessionIndex.mockReturnValueOnce(pendingIndex.promise);
+      api.getSession.mockResolvedValueOnce(makeSession({ id: "s1" }));
+      api.renameSession.mockResolvedValueOnce(makeSession({ id: "s1", display_name: "Local" }));
+
+      await sessions.navigateToSession("s1");
+      const firstLoad = sessions.load();
+      await vi.waitFor(() => expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1));
+
+      await sessions.renameSession("s1", "Local");
+      pendingIndex.resolve({ sessions: [makeSkinnyRow({ id: "s1" })], total: 1 });
+      await firstLoad;
+
+      mockSidebarIndex([makeSkinnyRow({ id: "s1", display_name: "From server" })]);
+      await sessions.load({ force: true });
+
+      expect(sessions.byId.get("s1")?.display_name).toBe("From server");
+      expect(sessions.activeSession?.display_name).toBe("From server");
     });
   });
 
@@ -3496,17 +3989,14 @@ describe("SessionsStore", () => {
   describe("bare UUID navigation", () => {
     const uuid = "123e4567-e89b-12d3-a456-426614174000";
     const canonical = `pi:${uuid}`;
-    let replace: ReturnType<typeof vi.spyOn>;
     beforeEach(() => {
       router.navigateToSession(uuid);
-      replace = vi.spyOn(router, "replaceSession");
       vi.mocked(api.getSession)
         .mockRejectedValueOnce(new ApiError(404, "missing"))
         .mockResolvedValue(makeSession({ id: canonical }));
       vi.mocked(SessionsService.getApiV1SessionIdsResolve).mockResolvedValue({ ids: [canonical] });
     });
     afterEach(() => {
-      replace.mockRestore();
       router.replace("sessions");
     });
     async function pendingLookup() {
@@ -3517,24 +4007,30 @@ describe("SessionsStore", () => {
         expect(SessionsService.getApiV1SessionIdsResolve).toHaveBeenCalledOnce(),
       );
       return async () => {
+        const currentSessionId = router.sessionId;
         resolve({ ids: [canonical] });
         await navigation;
-        expect(replace).not.toHaveBeenCalled();
+        expect(router.sessionId).toBe(currentSessionId);
       };
     }
-    it("resolves a missing bare UUID and replaces its URL", async () => {
-      await sessions.navigateToSession(uuid);
+    it.each([
+      { name: "bare UUID", input: uuid },
+      { name: "delegated T3 thread", input: "thread:delegated-task:command%3Amcp%3Aabc" },
+    ])("resolves a missing $name and hands the canonical ID to the router", async ({ input }) => {
+      router.navigateToSession(input);
+      await sessions.navigateToSession(input);
       expect(SessionsService.getApiV1SessionIdsResolve).toHaveBeenCalledExactlyOnceWith(
-        { partial: uuid, raw_suffix: true, limit: 2 },
+        { partial: input, raw_suffix: true, limit: 2 },
         { signal: expect.any(AbortSignal) },
       );
       expect(sessions.activeSessionId).toBe(canonical);
       expect(sessions.activeSession?.id).toBe(canonical);
       expect(sessions.activeSessionNotFound).toBe(false);
-      expect(replace).toHaveBeenCalledExactlyOnceWith(canonical);
+      expect(router.sessionId).toBe(canonical);
     });
     it.each([
       { name: "ambiguous", ids: [canonical, `box~${canonical}`] },
+      { name: "hosted-branch ambiguous", ids: [`pi:${uuid}~${"a".repeat(64)}`, `omp:${uuid}`] },
       { name: "failed", ids: null },
     ])("keeps a $name lookup missing", async ({ ids }) => {
       const lookup = vi.mocked(SessionsService.getApiV1SessionIdsResolve);
@@ -3543,16 +4039,15 @@ describe("SessionsStore", () => {
       await sessions.navigateToSession(uuid);
       expect(sessions.activeSessionId).toBe(uuid);
       expect(sessions.activeSessionNotFound).toBe(true);
-      expect(replace).not.toHaveBeenCalled();
+      expect(router.sessionId).toBe(uuid);
     });
-    it("refuses ambiguity between a hosted branch and an ordinary canonical ID", async () => {
-      vi.mocked(SessionsService.getApiV1SessionIdsResolve).mockResolvedValue({
-        ids: [`pi:${uuid}~${"a".repeat(64)}`, `omp:${uuid}`],
-      });
-      await sessions.navigateToSession(uuid);
-      expect(sessions.activeSessionId).toBe(uuid);
+    it("keeps a missing plain ID missing without a raw lookup", async () => {
+      router.navigateToSession("missing");
+      await sessions.navigateToSession("missing");
+      expect(SessionsService.getApiV1SessionIdsResolve).not.toHaveBeenCalled();
+      expect(sessions.activeSessionId).toBe("missing");
       expect(sessions.activeSessionNotFound).toBe(true);
-      expect(replace).not.toHaveBeenCalled();
+      expect(router.sessionId).toBe("missing");
     });
     it("does not resolve an exact Claude UUID hit", async () => {
       vi.mocked(api.getSession)
@@ -3573,8 +4068,7 @@ describe("SessionsStore", () => {
       const finish = await pendingLookup();
       router.navigate("usage");
       await finish();
-      expect(router.route).toBe("usage");
-      expect(window.location.pathname).toBe("/usage");
+      expect(router.sessionId).toBeNull();
     });
     it("an aborted metadata 404 cannot poison a revisit", async () => {
       const { promise, reject } = Promise.withResolvers<Session>();
@@ -3955,7 +4449,37 @@ function makeSession(overrides: Partial<Session> & { id: string }): Session {
   };
 }
 
+it("ties equal activity instants regardless of trailing zeros", () => {
+  expect(recencyKey({ ended_at: "2026-06-01T12:00:00.310Z" })).toBe(
+    recencyKey({ ended_at: "2026-06-01T12:00:00.31Z" }),
+  );
+});
+
 describe("buildSessionGroups", () => {
+  it("orders groups within a millisecond", () => {
+    const early = makeSession({ id: "early", ended_at: "2026-06-01T12:00:00.1231Z" });
+    const late = makeSession({ id: "late", ended_at: "2026-06-01T12:00:00.1234Z" });
+    const groups = buildSessionGroups([early, late]);
+    expect(orderSessionGroups(groups, "44")[0]!.primarySessionId).toBe("late");
+  });
+
+  it("orders variable-width fractions by instant within and across groups", () => {
+    const early = makeSession({
+      id: "early",
+      started_at: "2026-06-01T11:59:00.31Z",
+      ended_at: "2026-06-01T12:00:00.31Z",
+    });
+    const late = makeSession({
+      id: "late",
+      started_at: "2026-06-01T11:59:00.319Z",
+      ended_at: "2026-06-01T12:00:00.319Z",
+    });
+    const groups = buildSessionGroups([early, late]);
+    expect(orderSessionGroups(groups, "44")[0]!.primarySessionId).toBe("late");
+    const [chain] = buildSessionGroups([early, { ...late, parent_session_id: early.id }]);
+    expect(chain!.primarySessionId).toBe("late");
+  });
+
   it("sidebar index rows preserve status-tier order", () => {
     const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
     const rows = [
@@ -4562,6 +5086,242 @@ describe("SessionsStore live refresh", () => {
     } finally {
       detach();
       spy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  // Two listed pages; `first` is what the server now returns for page 1.
+  function mockTwoPages(...first: SkinnySessionRow[]) {
+    api.getSidebarSessionIndex.mockImplementation(async ({ cursor }: { cursor?: string }) =>
+      cursor
+        ? { sessions: [makeSkinnyRow({ id: "older" })], total: 2, next_cursor: "page-3" }
+        : { sessions: first, total: 2, next_cursor: "page-2" },
+    );
+  }
+
+  async function loadTwoPages(sessions: ReturnType<typeof createSessionsStore>) {
+    mockTwoPages(makeSkinnyRow({ id: "newer" }));
+    await sessions.load();
+    await sessions.loadMore();
+    api.getSidebarSessionIndex.mockClear();
+  }
+
+  it("keeps every loaded page through a live refresh", async () => {
+    vi.useFakeTimers();
+    try {
+      const sessions = createSessionsStore();
+      sessions.filters.recentlyActive = true;
+      await loadTwoPages(sessions);
+      // active_since moves with the clock and must not count as a filter change.
+      vi.advanceTimersByTime(60_000);
+      mockTwoPages(
+        makeSkinnyRow({ id: "newer", message_count: 5 }),
+        makeSkinnyRow({ id: "child", parent_session_id: "newer", relationship_type: "subagent" }),
+      );
+
+      await sessions.load();
+
+      expect(sessions.sessions.map((s) => s.id)).toEqual(["newer", "child", "older"]);
+      expect(sessions.sessions[0]!.message_count).toBe(5);
+      expect(sessions.nextCursor).toBe("page-3");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts a page still loading on live refresh, but not one that failed", async () => {
+    vi.useFakeTimers();
+    let receive!: (event: { scope: string }) => void;
+    const spy = vi.spyOn(events, "subscribe").mockImplementation((fn) => {
+      receive = fn as (event: { scope: string }) => void;
+      return () => {};
+    });
+    const sessions = createSessionsStore();
+    const detach = sessions.attachSidebar();
+    try {
+      mockTwoPages(makeSkinnyRow({ id: "newer" }));
+      await sessions.load();
+      let answer!: (page: unknown) => void;
+      api.getSidebarSessionIndex.mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve)),
+      );
+      const more = sessions.loadMore();
+      receive({ scope: "sessions" });
+      await vi.advanceTimersByTimeAsync(300);
+      answer({ sessions: [makeSkinnyRow({ id: "older" })], total: 2, next_cursor: "page-3" });
+      await more;
+
+      expect(sessions.sessions.map((s) => s.id)).toEqual(["newer", "older"]);
+
+      api.getSidebarSessionIndex.mockRejectedValueOnce(new Error("offline"));
+      await sessions.loadMore();
+      api.getSidebarSessionIndex.mockClear();
+      receive({ scope: "sessions" });
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2);
+    } finally {
+      detach();
+      spy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts again from page 1 after a filter change or a rejected filter", async () => {
+    const sessions = createSessionsStore();
+    await loadTwoPages(sessions);
+    sessions.filters.agent = "codex";
+
+    await sessions.load();
+
+    expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1);
+
+    await sessions.loadMore();
+    sessions.filters.agent = "gemini";
+    api.getSidebarSessionIndex.mockRejectedValueOnce(new ApiError(400, "bad filter"));
+    await sessions.load();
+    sessions.filters.agent = "codex";
+    api.getSidebarSessionIndex.mockClear();
+
+    await sessions.load();
+
+    expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts the reread over when a later cursor is rejected", async () => {
+    const sessions = createSessionsStore();
+    await loadTwoPages(sessions);
+    api.getSidebarSessionIndex
+      .mockResolvedValueOnce({
+        sessions: [makeSkinnyRow({ id: "newer" })],
+        total: 2,
+        next_cursor: "page-2",
+      })
+      .mockRejectedValueOnce(new ApiError(400, "invalid cursor"));
+
+    await sessions.load();
+
+    // Page 1 and the rejected page 2, then both pages again.
+    expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(4);
+    expect(sessions.sessions.map((s) => s.id)).toEqual(["newer", "older"]);
+    expect(sessions.sidebarLoadError).toBeNull();
+  });
+
+  it("retries once when a later cursor stays rejected", async () => {
+    const sessions = createSessionsStore();
+    await loadTwoPages(sessions);
+    let rejections = 0;
+    api.getSidebarSessionIndex.mockImplementation(async (params) => {
+      // Gives in eventually, so an endless retry fails the test instead of hanging it.
+      if (params?.cursor && ++rejections < 10) throw new ApiError(400, "invalid cursor");
+      return { sessions: [makeSkinnyRow({ id: "newer" })], total: 2, next_cursor: "page-2" };
+    });
+
+    await sessions.load();
+
+    // Page 1 and the rejected page 2, then one retry.
+    expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(4);
+    expect(sessions.sidebarLoadError).toBe("invalid cursor");
+  });
+
+  it.each(["sessions", "sync"])(
+    "shows a session restored in another tab after a coalesced %s notification",
+    async (scope) => {
+      vi.useFakeTimers();
+      const previousIds = starred.ids;
+      const previousFilter = starred.filterOnly;
+      let receive!: (event: { scope: string }) => void;
+      const subscription = vi.spyOn(events, "subscribe").mockImplementation((fn) => {
+        receive = fn as (event: { scope: string }) => void;
+        return () => {};
+      });
+      events.settleStartup();
+      const store = createSessionsStore();
+      const detach = store.attachSidebar();
+      try {
+        // This tab starts after the session was trashed, so both reads omit it.
+        starred.filterOnly = true;
+        api.getVisibleStars.mockResolvedValueOnce({ session_ids: [] });
+        await starred.refresh();
+        await store.load();
+        expect(store.sessions).toEqual([]);
+        expect(starred.isStarred("restored")).toBe(false);
+
+        mockSidebarIndex([makeSkinnyRow({ id: "restored" })]);
+        api.getVisibleStars.mockResolvedValueOnce({ session_ids: ["restored"] });
+        receive({ scope });
+        receive({ scope });
+        receive({ scope: "messages" });
+        await vi.advanceTimersByTimeAsync(299);
+        expect(api.getVisibleStars).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+
+        expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2);
+        expect(api.getSidebarSessionIndex).toHaveBeenLastCalledWith(
+          expect.objectContaining({ starred: true }),
+        );
+        expect(api.restoreSession).not.toHaveBeenCalled();
+        expect(
+          store.sessions.filter((row) => starred.isStarred(row.id)).map((row) => row.id),
+        ).toEqual(["restored"]);
+        expect(api.getVisibleStars).toHaveBeenCalledTimes(2);
+
+        receive({ scope: "messages" });
+        await vi.advanceTimersByTimeAsync(300);
+        expect(api.getVisibleStars).toHaveBeenCalledTimes(2);
+        receive({ scope });
+        detach();
+        await vi.advanceTimersByTimeAsync(300);
+        expect(api.getVisibleStars).toHaveBeenCalledTimes(2);
+      } finally {
+        detach();
+        subscription.mockRestore();
+        api.getVisibleStars.mockReset().mockResolvedValue({ session_ids: [] });
+        starred.ids = previousIds;
+        starred.filterOnly = previousFilter;
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("does not let a sessions notification read through a pending optimistic unstar", async () => {
+    vi.useFakeTimers();
+    const previousIds = starred.ids;
+    let receive!: (event: { scope: string }) => void;
+    const subscription = vi.spyOn(events, "subscribe").mockImplementation((fn) => {
+      receive = fn as (event: { scope: string }) => void;
+      return () => {};
+    });
+    const store = createSessionsStore();
+    const detach = store.attachSidebar();
+    let finishUnstar!: () => void;
+    try {
+      starred.ids = new Set(["locally-unstarred"]);
+      api.unstarSession.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishUnstar = resolve;
+        }),
+      );
+      api.getVisibleStars.mockResolvedValueOnce({ session_ids: ["restored"] });
+      starred.unstar("locally-unstarred");
+      receive({ scope: "sessions" });
+      await vi.advanceTimersByTimeAsync(300);
+      expect(api.getVisibleStars).not.toHaveBeenCalled();
+      expect(starred.isStarred("locally-unstarred")).toBe(false);
+
+      finishUnstar();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(api.getVisibleStars).toHaveBeenCalledTimes(1);
+      expect(starred.isStarred("restored")).toBe(true);
+      expect(starred.isStarred("locally-unstarred")).toBe(false);
+    } finally {
+      finishUnstar?.();
+      await vi.advanceTimersByTimeAsync(0);
+      detach();
+      subscription.mockRestore();
+      api.getVisibleStars.mockReset().mockResolvedValue({ session_ids: [] });
+      api.unstarSession.mockReset().mockResolvedValue(undefined);
+      starred.ids = previousIds;
       vi.useRealTimers();
     }
   });

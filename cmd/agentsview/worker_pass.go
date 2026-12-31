@@ -15,8 +15,10 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 	"github.com/spf13/pflag"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -48,12 +50,39 @@ var errWorkerSpawn = errors.New("sync worker spawn failed")
 // errWorkerSpawn: fall back to the in-process pass or retry later.
 var errWorkerHandoff = errors.New("sync worker handoff failed")
 
+type workerReportedError struct{ detail string }
+
+func (err *workerReportedError) Error() string { return err.detail }
+
 // workerNeverRan reports whether err marks a pass in which no worker process
 // ran: a spawn failure or a pre-launch handoff failure. Daemon call sites gate
 // their in-process fallback on it; a worker that ran and failed is surfaced
 // as-is rather than re-run.
 func workerNeverRan(err error) bool {
 	return errors.Is(err, errWorkerSpawn) || errors.Is(err, errWorkerHandoff)
+}
+
+func workerRetryableResult(result workerResult, err error) bool {
+	// A joined handoff or cache error makes the result untrustworthy.
+	if _, reported := err.(*workerReportedError); err != nil && !reported { //nolint:errorlint // A joined error must remain untrusted.
+		return false
+	}
+	return result.DiscoveryComplete && (result.Status == "ok" || result.Status == "failed") &&
+		(result.Failed == 0 || result.OnlyFileFailures) &&
+		(err == nil || result.Failed > 0 || result.Deferred > 0)
+}
+
+func queueWorkerRetries(ctx context.Context, engine *sync.Engine, database *archivedb.DB, result workerResult, stats *sync.SyncStats, err error, completeUpgrade bool) bool {
+	if !workerRetryableResult(result, err) || !engine.QueueWorkerRetries(stats, result.OnlyFileFailures) {
+		return false
+	}
+	if completeUpgrade && (result.Deferred > 0 || result.OnlyFileFailures) {
+		if upgradeErr := database.CompleteScopedUpgrade(ctx); upgradeErr != nil {
+			log.Printf("persist scoped upgrade completion: %v", upgradeErr)
+			return false
+		}
+	}
+	return true
 }
 
 // launchSyncWorker is the worker-launch seam. Production self-execs the binary;
@@ -63,7 +92,7 @@ var launchSyncWorker = launchSyncWorkerProcess
 // closeWriterForHandoff indirects db.CloseWriter so tests can reproduce the
 // close-failure posture (writer closed, error returned) without pinning
 // internal pool state.
-var closeWriterForHandoff = (*db.DB).CloseWriter
+var closeWriterForHandoff = (*archivedb.DB).CloseWriter
 
 // closeWriterForPass closes the writer ahead of a worker handoff. A failed
 // close abandons the pass: the error is returned, the caller keeps the
@@ -74,7 +103,7 @@ var closeWriterForHandoff = (*db.DB).CloseWriter
 // reopening cannot admit a second writer because ownership was never handed
 // off and the surviving connection belongs to this process.
 func closeWriterForPass(
-	recoveryCtx context.Context, database *db.DB, what string,
+	recoveryCtx context.Context, database *archivedb.DB, what string,
 ) error {
 	err := closeWriterForHandoff(database)
 	if err == nil {
@@ -105,8 +134,8 @@ func runWorkerWritePass(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
-	lock *writeOwnerLock,
+	database *archivedb.DB,
+	lock *runtimestate.WriteOwnerLock,
 	mode string,
 	onLine func(workerLine),
 ) (workerResult, error) {
@@ -118,8 +147,8 @@ func runWorkerWritePassExclusive(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
-	lock *writeOwnerLock,
+	database *archivedb.DB,
+	lock *runtimestate.WriteOwnerLock,
 	mode string,
 	onLine func(workerLine),
 	runExclusive func(func() error) error,
@@ -164,14 +193,14 @@ func runWorkerSyncPass(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
-	lock *writeOwnerLock,
+	database *archivedb.DB,
+	lock *runtimestate.WriteOwnerLock,
 	skipIfReconciled bool,
 	onLine func(workerLine),
 ) (stats sync.SyncStats, ran bool, err error) {
 	return runWorkerSyncPassExclusive(
 		ctx, recoveryCtx, cfg, engine, database, lock, skipIfReconciled,
-		onLine, engine.RunExclusive,
+		onLine, engine.RunExclusive, nil,
 	)
 }
 
@@ -183,13 +212,13 @@ func runForegroundWorkerSyncPass(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
-	lock *writeOwnerLock,
+	database *archivedb.DB,
+	lock *runtimestate.WriteOwnerLock,
 	onLine func(workerLine),
 ) (stats sync.SyncStats, ran bool, err error) {
 	return runWorkerSyncPassExclusive(
 		ctx, recoveryCtx, cfg, engine, database, lock, false, onLine,
-		engine.TryRunExclusive,
+		engine.TryRunExclusive, nil,
 	)
 }
 
@@ -198,11 +227,12 @@ func runWorkerSyncPassExclusive(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
-	lock *writeOwnerLock,
+	database *archivedb.DB,
+	lock *runtimestate.WriteOwnerLock,
 	skipIfReconciled bool,
 	onLine func(workerLine),
 	runExclusive func(func() error) error,
+	afterSync func() error,
 ) (stats sync.SyncStats, ran bool, err error) {
 	recorded := false
 	err = runExclusive(func() error {
@@ -214,7 +244,9 @@ func runWorkerSyncPassExclusive(
 			Detail: "Starting sync worker",
 		})
 		defer engine.FinishProgress()
+		streamedSessions := false
 		relayLine := func(line workerLine) {
+			streamedSessions = streamedSessions || line.SessionsChanged
 			if line.Progress != nil {
 				engine.UpdateProgress(*line.Progress)
 			}
@@ -230,7 +262,19 @@ func runWorkerSyncPassExclusive(
 		}
 		ran = true
 		stats = statsFromWorkerResult(result)
-		engine.RecordStartupReconciledExclusive(stats, workerErr)
+		recordErr := workerErr
+		if queueWorkerRetries(ctx, engine, database, result, &stats, workerErr, true) {
+			recordErr = nil
+		}
+		if afterSync != nil {
+			auditErr := afterSync()
+			recordErr = errors.Join(recordErr, auditErr)
+			workerErr = errors.Join(workerErr, auditErr)
+		}
+		if workerResultHasSessionChanges(result) && !streamedSessions {
+			engine.NotifySessionsChanged()
+		}
+		engine.RecordStartupReconciledExclusive(stats, recordErr)
 		recorded = true
 		return workerErr
 	})
@@ -254,11 +298,14 @@ func workerWritePassLocked(
 	recoveryCtx context.Context,
 	cfg config.Config,
 	engine *sync.Engine,
-	database *db.DB,
-	lock *writeOwnerLock,
+	database *archivedb.DB,
+	lock *runtimestate.WriteOwnerLock,
 	mode string,
 	onLine func(workerLine),
 ) (workerResult, error) {
+	if err := prepareScopedConversationExport(ctx, database); err != nil {
+		log.Printf("prepare conversation export: %v", err)
+	}
 	if err := closeWriterForPass(recoveryCtx, database, mode+" pass"); err != nil {
 		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)
 	}
@@ -277,8 +324,15 @@ func workerWritePassLocked(
 		)
 	}
 
-	request := syncWorkerRequest{Mode: mode, LinksPending: engine.PendingSubagentLinksExclusive()}
-	result, workerErr := launchSyncWorker(ctx, cfg, request, onLine)
+	request := syncWorkerRequest{Mode: mode, Startup: mode == "sync" && !engine.StartupReconciled(), LinksPending: engine.PendingSubagentLinksExclusive()}
+	result, workerErr := launchSyncWorker(ctx, cfg, request, func(line workerLine) {
+		if line.SessionsChanged {
+			engine.NotifySessionsChanged()
+		}
+		if onLine != nil {
+			onLine(line)
+		}
+	})
 	if result.Stats != nil {
 		if (mode == "sync" || mode == "audit") && result.LinkStateKnown {
 			engine.SetSubagentLinkRetryExclusive(result.Stats.LinksPending)
@@ -307,6 +361,9 @@ func workerWritePassLocked(
 		database.ReopenWriter,
 	); err != nil {
 		return result, err
+	}
+	if err := database.QueueToolIndexRepair(recoveryCtx); err != nil {
+		log.Printf("queue tool search index repair: %v", err)
 	}
 	// Any worker that actually launched may have rewritten the durable skip
 	// cache (new entries for synced files, deleted hash-qualified keys for
@@ -357,7 +414,7 @@ func restoreArchiveAccess(
 // daemon restarts, so the loop keeps trying and logs each failure loudly. It
 // returns an error only when ctx is cancelled, since the writer stays closed.
 func reacquireWriteOwnerLock(
-	ctx context.Context, lock *writeOwnerLock, mode string,
+	ctx context.Context, lock *runtimestate.WriteOwnerLock, mode string,
 ) error {
 	policy := backoff.NewExponentialBackOff()
 	policy.InitialInterval = reacquireBackoffInitial
@@ -395,12 +452,24 @@ func launchSyncWorkerProcess(
 		)
 	}
 
-	cmd := exec.CommandContext(ctx, exe, syncWorkerChildArgs(os.Args[1:], request)...)
-	// Config forwarding mirrors startServeBackgroundProcess: the child inherits
+	cmd := exec.CommandContext(ctx, exe, syncWorkerChildArgs(os.Args[1:], request)...) //nolint:forbidigo // the child writes diagnostics to the parent's console; a hidden console of its own could keep them out of a foreground terminal
+	// Config forwarding mirrors StartServeBackgroundProcess: the child inherits
 	// the parent environment (per-agent dir overrides, AGENTSVIEW_* vars), plus
 	// the worker marker and the resolved data dir. syncWorkerChildArgs forwards
 	// the parent's serve config flags so CLI overrides also reach the child.
-	cmd.Env = append(os.Environ(), syncWorkerChildEnvVar+"=1")
+	cmd.Env = append(os.Environ(), daemonctl.SyncWorkerChildEnvVar+"=1")
+	privacy, err := json.Marshal(syncWorkerPrivacy{
+		ArchiveContent:           cfg.ArchiveContent,
+		Folders:                  cfg.SyncIncludeCwdPrefixes,
+		Blocked:                  cfg.ResultContentBlockedCategories,
+		ToolResultImages:         cfg.ToolResultImages,
+		NoTrailerScan:            cfg.NoTrailerScan,
+		ToolPayloadRetentionDays: cfg.ToolPayloadRetentionDays,
+	})
+	if err != nil {
+		return workerResult{}, fmt.Errorf("%w: encoding running privacy policy: %w", errWorkerSpawn, err)
+	}
+	cmd.Env = append(cmd.Env, syncWorkerPrivacyEnvVar+"="+string(privacy))
 	if cfg.DataDir != "" {
 		cmd.Env = append(cmd.Env, "AGENTSVIEW_DATA_DIR="+cfg.DataDir)
 	}
@@ -424,7 +493,7 @@ func launchSyncWorkerProcess(
 		return result, fmt.Errorf("%s worker: %w", mode, parseErr)
 	}
 	if result.Status != "ok" || !result.DiscoveryComplete {
-		return result, fmt.Errorf("%s worker pass reported %s", mode, workerResultDetail(result))
+		return result, &workerReportedError{detail: fmt.Sprintf("%s worker pass reported %s", mode, workerResultDetail(result))}
 	}
 	if waitErr != nil {
 		return result, fmt.Errorf("%s worker process: %w", mode, waitErr)
@@ -520,6 +589,9 @@ func readWorkerResult(
 // normalizes every value to an unambiguous --name=value form.
 func syncWorkerChildArgs(parentArgs []string, request syncWorkerRequest) []string {
 	args := []string{"sync-worker", "--mode", request.Mode}
+	if request.Startup {
+		args = append(args, "--startup")
+	}
 	if request.LinksPending {
 		args = append(args, "--links-pending")
 	}

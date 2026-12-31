@@ -78,33 +78,57 @@ runner noise and fail loudly:
   — root-derived project info is built once per root, not once per source.
 - `internal/server/broadcaster_test.go` — SSE emits coalesce to at most one
   broadcast per window.
-- `TestWatcherBatchesPathsAndEnforcesDispatchFloor`,
+- `TestWatcherSchedulerSustainedEventsProgress`,
   `TestWatcherSustainedWritesProgress`,
   `TestWatcherContinuesIntakeDuringCallback`, and
   `TestWatcherOverflowRunsFullSyncThenRetainsLaterBatch`
-  (`internal/sync/watcher_test.go`) — watcher callbacks remain throttled and
+  (`internal/filewatch/watcher_test.go`) — watcher callbacks remain throttled and
   serialized, sustained writes make progress, event intake continues during a
   sync, and an event storm becomes a bounded full rescan.
+- `TestDarwinWatcherNativeDropReconcilesOnlyThatRoot`
+  (`internal/filewatch/watcher_darwin_test.go`, macOS only) — a dropped FSEvents
+  batch, or a storm of them, on one root reconciles only that root. It
+  registers no polling obligation, closes or recreates no stream, and every
+  root keeps delivering native events. Event-dependent trust is revoked before
+  the root is reconciled. `TestDarwinWatcherNativeDropRecoversHiddenRootLoss`
+  covers a drop that hid the root's removal or replacement: only that root
+  moves to polling.
+  `TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage` shows the
+  per-root reconciliation re-reads a same-stat rewrite after that revocation.
+- `TestReconcileProviderRootsGroupedYieldsToWaitingSyncBetweenGroups`
+  (`internal/sync/grouped_reconcile_yield_test.go`) and the
+  `TestEngineSyncLock*` tests — every sync waiting on the engine lock when a
+  poll group ends runs before the next group starts, so a long poll pass
+  cannot starve watcher syncs.
+- `TestUnwatchedPollWaitsAfterAPassLongerThanTheInterval`
+  (`cmd/agentsview/poll_coordinator_scope_test.go`) — the unwatched-poll
+  cooldown is at least as long as the previous pass, so polling uses at most
+  about half of wall-clock time.
 - `TestCodexCursorCache`, `TestCodexCursorWarmColdParity`, and the cursor
   boundary tests in `internal/parser` — continuation state stays bounded and
   warm/cold parsing remains equivalent at safe offsets.
-- `TestCodexForkInventoryDoesNotAllocatePerUnchangedFile` (`internal/parser`) —
-  parsing another fork through the same provider factory must not enumerate
-  all unchanged rollout filenames again. Page creation and archival moves
-  still refresh the inventory through directory identity and modification
-  time.
-- `TestCodexForkInventoryFreshBatchDoesNotAllocatePerUnchangedFile`
-  (`internal/parser`) — each new sync batch reuses the thread index, including
-  its completion check. Allocations stay bounded as unrelated filenames grow.
-- `TestCodexForkParentTurnsReuseCombinedSet` (`internal/parser`) — parsing
-  another fork reuses the combined turn IDs from unchanged parent rollouts.
-  Allocation growth stays bounded as turns increase, including a parent with
-  more than 64 rollouts. `BenchmarkCodexForkParentTurns` measures that parse.
-- `TestCodexForkInventoryBatchDoesNotAllocatePerUnchangedDirectory`
-  (`internal/parser`) — warm forks in a sync batch must not walk unrelated
-  dated directories. `BenchmarkCodexForkParentDatedDirectories` compares 10
-  and 1,000 directories; parent file changes still invalidate cached turns,
-  and batch completion detects new pages.
+- `TestCodexForkInventoryFindsNewAndMovedPages` and
+  `TestCodexForkInventoryChangedDayTracksAddedAndRemovedPage`
+  (`internal/parser/codex`) — page creation and archival moves refresh the
+  inventory through directory identity and modification time.
+  `BenchmarkCodexForkParentInventory` and
+  `BenchmarkCodexForkInventoryChangedDay` measure unchanged-file allocations
+  (measured manually, outside `BENCH_GATE_PACKAGES`).
+- `TestCodexForkInventoryParsesAndValidatesBatch` and
+  `TestCodexForkInventoryCompletionChecksOnlyUsedParents`
+  (`internal/parser/codex`) — each new sync batch reuses the thread index,
+  including its completion check. `BenchmarkCodexForkInventoryFreshBatch`
+  measures fresh-batch allocations as unrelated filenames grow (measured
+  manually).
+- `TestCodexForkParentTurnsCombinesPages` (`internal/parser/codex`) — parsing
+  another fork combines turn IDs from unchanged parent rollouts, including a
+  parent with more than 64 rollouts. `BenchmarkCodexForkParentTurns` measures
+  that parse and combined-set reuse allocations.
+- `TestCodexForkInventoryBatchRechecksParentFiles` (`internal/parser/codex`) —
+  parent file changes invalidate cached turns and batch completion detects new
+  pages. `BenchmarkCodexForkInventoryBatchDatedDirectories` and
+  `BenchmarkCodexForkParentDatedDirectories` measure dated-directory scaling
+  between 10 and 1,000 directories.
 - `TestCodexParentInventoryBatchRetriesUnchangedForks` (`internal/sync`) — a
   page restored during parsing leaves affected forks eligible for retry. A
   second sync after restart removes copied history even when the fork files
@@ -117,9 +141,11 @@ runner noise and fail loudly:
   Codex growth appends only new rows, late tool results update stored calls in
   place, and lifecycle metadata, incomplete records, title changes, and other
   retroactive updates preserve full-parse behavior.
-- `TestCountDuplicatePromptsAllocationGrowthStaysNearLinear`
-  (`internal/signals/heuristics_test.go`) — session-quality analysis must not
-  rebuild token sets for every pair of user prompts.
+- `TestCountDuplicatePromptsDistinctSharedPrefix` and
+  `TestCountDuplicatePromptsMatchesPairwiseReference`
+  (`internal/signals/heuristics_test.go`) — verify duplicate-prompt counting
+  against the pairwise reference. `BenchmarkCountDuplicatePromptsDistinct` (in
+  `BENCH_GATE_PACKAGES`) measures scaling as prompts grow.
 
 When you fix a performance bug, prefer adding a gate at this layer: expose or
 reuse a counter (`SyncStats`, `PhaseStats`, `AnomalyStats`, a swappable
@@ -201,6 +227,11 @@ package list, sample count, and per-tier iteration counts for these benchmarks:
   cases contain one or 100 file entries sharing one object. Their fixtures
   grow by one generation per iteration, so comparisons use fixed iteration
   counts. They run in `./internal/rawcheckpoint`.
+- `BenchmarkReplayAdmission` and `BenchmarkSignedRequestDispatch` — durable
+  nonce admission and signed HTTP request verification through handler
+  dispatch. Request creation and signing stay outside the timer; retained
+  nonce counts grow during each sample, so comparisons use fixed iteration
+  counts.
 - `BenchmarkGetStats` — the repeatedly polled sidebar totals over 10k sessions.
   Computes all totals together so a refresh scans filtered sessions once.
 - `BenchmarkArchiveSessionReads` — session metadata, full session details, and
@@ -266,7 +297,7 @@ fixture seeding on a busy runner, for example) splits the result across two
 lines. benchfmt cannot parse either half, the sample disappears, and the gate
 fails on the corruption or on having too few samples. Benchmarks therefore send
 the package logger through their own `b.Output()`, which the testing package
-prints after the result line: `testDB` does it for every `internal/db`
+prints after the result line: `coretest.Open` does it for every `internal/db`
 benchmark, and the sync benchmarks call `routeBenchLogs`.
 
 The gate always runs with a fixed `-benchtime=Nx` iteration count (not a
@@ -326,8 +357,8 @@ benefit.
 The detailed architecture and oracle requirements are in
 [Usage Aggregate Cache](usage-aggregate-cache.md).
 
-`BenchmarkCodexIncrementalCursor` lives in `internal/parser` and compares cold
-prefix reconstruction with an exact warm cursor. It is outside the local
+`BenchmarkCodexIncrementalCursor` lives in `internal/parser/codex` and compares
+cold prefix reconstruction with an exact warm cursor. It is outside the local
 comparison target; the [Makefile](../../Makefile) owns `BENCH_GATE_PACKAGES`.
 
 ### 3. Macro ratio gate (run manually, build tag `macrobench`)
@@ -366,10 +397,10 @@ threshold check.
 1. Write the benchmark next to the code it guards (`*_bench_test.go`,
    `b.ReportAllocs()`, self-assert the invariant it protects where possible).
    Anything the code under test logs must go through the benchmark's own
-   output (`testDB` does this for `internal/db`; see `routeBenchLogs` in
-   `internal/sync/engine_bench_test.go` for the pattern). A log line written
-   straight to stderr mid-result corrupts the capture and benchgate fails on
-   it.
+   output (`coretest.Open` does this for `internal/db`; see `routeBenchLogs`
+   in `internal/sync/engine_bench_test.go` for the pattern). A log line
+   written straight to stderr mid-result corrupts the capture and benchgate
+   fails on it.
 1. If its package is not already gated, add it to `BENCH_GATE_PACKAGES` in the
    Makefile — a benchmark outside the gated packages silently never runs, so
    it looks included while measuring nothing. Each side of a local comparison
@@ -397,12 +428,14 @@ checks the correctness fixture and bounds JSONL append-time growth between 1,000
 and 10,000 sessions. The growth check skips under `-short`. Full simulator runs
 are opt-in; their process-wide allocation samples include background work.
 
-`BenchmarkCodexStreamingDiscovery` in `internal/parser` is a diagnostic
+`BenchmarkCodexStreamingDiscovery` in `internal/parser/codex` is a diagnostic
 benchmark, like `BenchmarkCodexIncrementalCursor`, outside the default gate
 package list. The sync candidate-lookup and unchanged-cache work regressions
 also run as deterministic tests in the regular suite.
 
 The simulator's `--source-format opencode` mode covers SQLite metadata and
 full-digest scans, active-session polling, container events, and child-only part
-edits. `TestOpenCodeVirtualEventDoesNotRecheckUnrelatedMembers` bounds unchanged
-virtual-event work as the archive grows and checks deletion behavior.
+edits. `TestOpenCodeVirtualEventReconcilesRemovedMember` checks deletion
+reconciliation, and `BenchmarkOpenCodeVirtualEventSyncPath` (in
+`BENCH_GATE_PACKAGES`) measures unchanged virtual-event work as the archive
+grows.

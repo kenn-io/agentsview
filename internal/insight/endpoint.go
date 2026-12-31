@@ -37,7 +37,8 @@ type endpointRequest struct {
 type endpointResponse struct {
 	Model   string `json:"model"`
 	Choices []struct {
-		Message struct {
+		FinishReason string `json:"finish_reason"`
+		Message      struct {
 			Role    string `json:"role"`
 			Content any    `json:"content"`
 		} `json:"message"`
@@ -96,6 +97,9 @@ func generateEndpoint(ctx context.Context, cfg EndpointConfig, prompt string) (R
 	}
 	if decoded.Choices[0].Message.Role != "assistant" {
 		return Result{}, errorsEndpoint("response message role is invalid")
+	}
+	if decoded.Choices[0].FinishReason == "length" {
+		return Result{}, errorsEndpoint("the model reached its length limit before finishing its reply")
 	}
 	content, ok := decoded.Choices[0].Message.Content.(string)
 	if !ok || strings.TrimSpace(content) == "" {

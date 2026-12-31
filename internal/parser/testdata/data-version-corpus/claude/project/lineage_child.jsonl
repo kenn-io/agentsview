@@ -1,0 +1,2 @@
+{"type":"derived-from","v":1,"sessions":[{"id":"lineage_parent","via":"subprocess","started":"lineage_child"}]}
+{"type":"user","uuid":"lc1","parentUuid":null,"timestamp":"2026-01-01T10:01:00Z","sessionId":"lineage_child","entrypoint":"sdk-cli","message":{"role":"user","content":"Helper prompt"}}

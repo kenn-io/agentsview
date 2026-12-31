@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -10,15 +11,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
 )
 
 type rollupStore struct {
-	db.Store
-	usages   map[string]*db.SessionUsage
+	archivedb.Store
+	usages   map[string]*usagedb.SessionUsage
 	children map[string][]db.Session
 	usageErr map[string]error
 	childErr map[string]error
@@ -69,13 +73,14 @@ func (s *rollupStore) GetSessionUsageRows(
 	return &activity.SessionUsageRows{
 		Rows:                            rows,
 		RawOutputTokensBySession:        rawOutputTokensBySession,
+		CountedOutputTokensBySession:    rawOutputTokensBySession,
 		CanonicalTokenCoverageBySession: coverage,
 	}, s.rowsErr
 }
 
 func (s *rollupStore) GetSessionUsage(
 	_ context.Context, id string, _ bool,
-) (*db.SessionUsage, error) {
+) (*usagedb.SessionUsage, error) {
 	if err := s.usageErr[id]; err != nil {
 		return nil, err
 	}
@@ -130,7 +135,7 @@ func TestGetSessionUsageRollupIncludesOnlyPricedSubagentsOnce(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &rollupStore{
 				rows: tc.rows,
-				usages: map[string]*db.SessionUsage{
+				usages: map[string]*usagedb.SessionUsage{
 					"root": {SessionID: "root", HasCost: true, Cost: money.MustParseDollars("1"), BreakdownCount: 1},
 					"a":    {SessionID: "a", HasCost: true, Cost: money.MustParseDollars("2"), BreakdownCount: 1},
 					"b":    {SessionID: "b", HasCost: true, Cost: money.MustParseDollars("4"), BreakdownCount: 1},
@@ -159,7 +164,7 @@ func TestGetSessionUsageRollupIncludesOnlyPricedSubagentsOnce(t *testing.T) {
 
 func TestGetSessionUsageRollupIncludesNestedPricedSubagents(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {SessionID: "root", HasCost: true, Cost: money.MustParseDollars("1"), BreakdownCount: 1},
 			"a":    {SessionID: "a", HasCost: true, Cost: money.MustParseDollars("2"), BreakdownCount: 1},
 			"b":    {SessionID: "b", HasCost: true, Cost: money.MustParseDollars("4"), BreakdownCount: 1},
@@ -181,7 +186,7 @@ func TestSessionUsageWithSubagentsFallbackMarksRowlessTokensIncomplete(
 	t *testing.T,
 ) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {
 				SessionID: "root", HasTokenData: true,
 				TotalOutputTokens: 500, HasCost: true,
@@ -211,7 +216,7 @@ func TestSessionUsageWithSubagentsFallbackMarksRowlessTokensIncomplete(
 
 func TestGetSessionUsageRollupCountsEmptySubagentAndTerminatesCycle(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {SessionID: "root"},
 		},
 		children: map[string][]db.Session{
@@ -228,7 +233,7 @@ func TestGetSessionUsageRollupCountsEmptySubagentAndTerminatesCycle(t *testing.T
 
 func TestGetSessionUsageRollupRequiresContributingSubagentForHasCost(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root":  {SessionID: "root", HasCost: true, Cost: money.MustParseDollars("1"), BreakdownCount: 1},
 			"empty": {SessionID: "empty"},
 		},
@@ -246,7 +251,7 @@ func TestGetSessionUsageRollupRequiresContributingSubagentForHasCost(t *testing.
 
 func TestGetSessionUsageRollupReturnsChildSessionError(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {SessionID: "root", HasCost: true, Cost: money.MustParseDollars("1"), BreakdownCount: 1},
 		},
 		childErr: map[string]error{
@@ -261,7 +266,7 @@ func TestGetSessionUsageRollupReturnsChildSessionError(t *testing.T) {
 
 func TestGetSessionUsageRollupReturnsChildUsageError(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {SessionID: "root", HasCost: true, Cost: money.MustParseDollars("1"), BreakdownCount: 1},
 		},
 		children: map[string][]db.Session{
@@ -279,7 +284,7 @@ func TestGetSessionUsageRollupReturnsChildUsageError(t *testing.T) {
 
 func TestGetSessionUsageRollupTraversesNonSubagentAncestors(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root":   {SessionID: "root", HasCost: true, Cost: money.MustParseDollars("1"), BreakdownCount: 1},
 			"nested": {SessionID: "nested", HasCost: true, Cost: money.MustParseDollars("2"), BreakdownCount: 2},
 		},
@@ -302,7 +307,7 @@ func TestGetSessionUsageRollupTraversesNonSubagentAncestors(t *testing.T) {
 
 func TestGetSessionUsageRollupIncludesForkInsideSubagentTree(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {SessionID: "root"},
 		},
 		children: map[string][]db.Session{
@@ -334,7 +339,7 @@ func TestGetSessionUsageRollupIncludesForkInsideSubagentTree(t *testing.T) {
 func TestGetSessionUsageRollupCombinesProvenanceAcrossSessions(t *testing.T) {
 	rootSessionCost := money.MustParseDollars("1")
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root": {
 				SessionID: "root", HasCost: true, Cost: rootSessionCost,
 				CostSource: export.CostSourceReported, BreakdownCount: 1,
@@ -371,7 +376,7 @@ func TestGetSessionUsageRollupCombinesProvenanceAcrossSessions(t *testing.T) {
 
 func TestGetSessionUsageRollupOmitsCostForSubagentWithoutUsageRows(t *testing.T) {
 	store := &rollupStore{
-		usages: map[string]*db.SessionUsage{
+		usages: map[string]*usagedb.SessionUsage{
 			"root":   {SessionID: "root", HasCost: true, Cost: money.MustParseDollars("1"), BreakdownCount: 1},
 			"nested": {SessionID: "nested", HasCost: true, Cost: money.MustParseDollars("1"), BreakdownCount: 1},
 		},
@@ -401,7 +406,7 @@ type overlapRollupStore struct {
 
 func (s *overlapRollupStore) GetSessionUsage(
 	ctx context.Context, id string, breakdown bool,
-) (*db.SessionUsage, error) {
+) (*usagedb.SessionUsage, error) {
 	if id == "root" {
 		<-s.rootWalkStarted
 	}
@@ -425,7 +430,7 @@ func TestGetSessionUsageRollupReadsIndependentSessionsConcurrently(t *testing.T)
 	synctest.Test(t, func(t *testing.T) {
 		store := &overlapRollupStore{
 			rollupStore: &rollupStore{
-				usages: map[string]*db.SessionUsage{
+				usages: map[string]*usagedb.SessionUsage{
 					"root": {SessionID: "root", BreakdownCount: 1},
 				},
 				children: map[string][]db.Session{
@@ -468,7 +473,7 @@ type blockingWalkStore struct {
 
 func (s blockingWalkStore) GetSessionUsage(
 	ctx context.Context, id string, breakdown bool,
-) (*db.SessionUsage, error) {
+) (*usagedb.SessionUsage, error) {
 	<-s.childReadStarted
 	return s.rollupStore.GetSessionUsage(ctx, id, breakdown)
 }
@@ -493,4 +498,172 @@ func TestGetSessionUsageRollupMissingRootStopsDescendantWalk(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, got)
 	})
+}
+
+type batchRollupStore struct {
+	*rollupStore
+	mu              sync.Mutex
+	batchCalls      [][]string
+	singleCalls     []string
+	batchErr        error
+	batchErrOnInput string
+}
+
+func (s *batchRollupStore) GetChildSessions(
+	ctx context.Context, id string,
+) ([]db.Session, error) {
+	s.mu.Lock()
+	s.singleCalls = append(s.singleCalls, id)
+	s.mu.Unlock()
+	return s.rollupStore.GetChildSessions(ctx, id)
+}
+
+func (s *batchRollupStore) GetChildSessionsForUsage(
+	_ context.Context, parentIDs []string,
+) (map[string][]listingdb.UsageDescendant, error) {
+	s.mu.Lock()
+	copied := append([]string(nil), parentIDs...)
+	s.batchCalls = append(s.batchCalls, copied)
+	s.mu.Unlock()
+	if s.batchErr != nil {
+		if s.batchErrOnInput == "" {
+			return nil, s.batchErr
+		}
+		if slices.Contains(parentIDs, s.batchErrOnInput) {
+			return nil, s.batchErr
+		}
+	}
+	out := make(map[string][]listingdb.UsageDescendant, len(parentIDs))
+	for _, parentID := range parentIDs {
+		for _, child := range s.children[parentID] {
+			out[parentID] = append(out[parentID], listingdb.UsageDescendant{
+				ID:                   child.ID,
+				ParentSessionID:      parentID,
+				RelationshipType:     child.RelationshipType,
+				Agent:                child.Agent,
+				UserMessageCount:     child.UserMessageCount,
+				TotalOutputTokens:    child.TotalOutputTokens,
+				PeakContextTokens:    child.PeakContextTokens,
+				HasTotalOutputTokens: child.HasTotalOutputTokens,
+				HasPeakContextTokens: child.HasPeakContextTokens,
+				DataVersion:          child.DataVersion,
+			})
+		}
+	}
+	return out, nil
+}
+
+func TestGetSessionUsageRollupBatchesChildrenPerBFSLevel(t *testing.T) {
+	base := &rollupStore{
+		usages: map[string]*usagedb.SessionUsage{
+			"root": {
+				SessionID: "root", HasTokenData: true, TotalOutputTokens: 100,
+				HasCost: true, Cost: money.MustParseDollars("1"), BreakdownCount: 1,
+			},
+		},
+		children: map[string][]db.Session{
+			"root": {
+				{ID: "a", RelationshipType: "subagent", TotalOutputTokens: 20, HasTotalOutputTokens: true},
+				{ID: "b", RelationshipType: "subagent", TotalOutputTokens: 30, HasTotalOutputTokens: true},
+				{ID: "cont", RelationshipType: "continuation"},
+			},
+			"a": {
+				{ID: "a1", RelationshipType: "subagent", TotalOutputTokens: 40, HasTotalOutputTokens: true},
+				{ID: "a2", RelationshipType: "fork", TotalOutputTokens: 50, HasTotalOutputTokens: true},
+			},
+			"cont": {
+				{ID: "c1", RelationshipType: "subagent", TotalOutputTokens: 60, HasTotalOutputTokens: true},
+			},
+		},
+		rows: []activity.UsageRow{
+			{SessionID: "root", OutputTokens: 100, Cost: money.MustParseDollars("1"), Priced: true, Contributes: true},
+			{SessionID: "a", OutputTokens: 20, Cost: money.MustParseDollars("2"), Priced: true, Contributes: true},
+			{SessionID: "b", OutputTokens: 30, Cost: money.MustParseDollars("3"), Priced: true, Contributes: true},
+			{SessionID: "a1", OutputTokens: 40, Cost: money.MustParseDollars("4"), Priced: true, Contributes: true},
+			{SessionID: "a2", OutputTokens: 50, Cost: money.MustParseDollars("5"), Priced: true, Contributes: true},
+			{SessionID: "c1", OutputTokens: 60, Cost: money.MustParseDollars("6"), Priced: true, Contributes: true},
+		},
+	}
+
+	t.Run("GetSessionUsageRollup", func(t *testing.T) {
+		store := &batchRollupStore{rollupStore: base}
+		got, err := service.GetSessionUsageRollup(t.Context(), store, "root", false)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, 4, got.SubagentCount)
+		assert.True(t, got.HasCost)
+		assert.Equal(t, money.MustParseDollars("21"), got.Cost)
+		assert.Empty(t, store.singleCalls, "batch store must not issue per-node GetChildSessions calls")
+		assert.Equal(t, [][]string{
+			{"root"},
+			{"a", "b", "cont"},
+			{"a1", "a2", "c1"},
+		}, store.batchCalls)
+	})
+
+	t.Run("SessionUsageWithSubagents", func(t *testing.T) {
+		store := &batchRollupStore{rollupStore: base}
+		got, err := service.SessionUsageWithSubagents(t.Context(), store, "root", false)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, 4, got.SubagentCount)
+		assert.Equal(t, 300, got.TotalOutputTokens)
+		assert.True(t, got.HasCost)
+		assert.Equal(t, money.MustParseDollars("21"), got.Cost)
+		assert.Empty(t, store.singleCalls, "batch store must not issue per-node GetChildSessions calls")
+		assert.Equal(t, [][]string{
+			{"root"},
+			{"a", "b", "cont"},
+			{"a1", "a2", "c1"},
+		}, store.batchCalls)
+	})
+}
+
+func TestGetSessionUsageRollupBatchDeduplicatesParentsAndPropagatesError(t *testing.T) {
+	// "shared" appears twice in level 1: once non-delegated (via root-fork) and
+	// once delegated (via sub). The batch call must request "shared" once while
+	// still traversing its fork child under the delegated path.
+	store := &batchRollupStore{
+		rollupStore: &rollupStore{
+			usages: map[string]*usagedb.SessionUsage{
+				"root": {SessionID: "root", HasCost: true, Cost: money.MustParseDollars("1"), BreakdownCount: 1},
+			},
+			children: map[string][]db.Session{
+				"root": {
+					{ID: "root-fork", RelationshipType: "fork"},
+					{ID: "sub", RelationshipType: "subagent"},
+				},
+				"root-fork": {{ID: "shared", RelationshipType: "continuation"}},
+				"sub":       {{ID: "shared", RelationshipType: "continuation"}},
+				"shared":    {{ID: "shared-fork", RelationshipType: "fork"}},
+			},
+			rows: []activity.UsageRow{
+				{SessionID: "root", Cost: money.MustParseDollars("1"), Priced: true, Contributes: true},
+				{SessionID: "sub", Cost: money.MustParseDollars("2"), Priced: true, Contributes: true},
+				{SessionID: "shared-fork", Cost: money.MustParseDollars("4"), Priced: true, Contributes: true},
+			},
+		},
+	}
+
+	got, err := service.GetSessionUsageRollup(t.Context(), store, "root", false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.SubagentCount)
+	assert.True(t, got.HasCost)
+	assert.Equal(t, money.MustParseDollars("7"), got.Cost)
+	assert.Equal(t, [][]string{
+		{"root"},
+		{"root-fork", "sub"},
+		{"shared"},
+		{"shared-fork"},
+	}, store.batchCalls)
+
+	wantErr := errors.New("batch child lookup failed")
+	errStore := &batchRollupStore{
+		rollupStore:     store.rollupStore,
+		batchErr:        wantErr,
+		batchErrOnInput: "shared",
+	}
+	gotErr, err := service.GetSessionUsageRollup(t.Context(), errStore, "root", false)
+	require.Nil(t, gotErr)
+	require.ErrorIs(t, err, wantErr)
 }

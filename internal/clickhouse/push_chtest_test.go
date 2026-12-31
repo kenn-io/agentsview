@@ -39,11 +39,99 @@ func TestEnsureSchemaCreatesMissingDatabase(t *testing.T) {
 	assert.Equal(t, 0, chtest.Count(t, conn, "sessions", ""))
 }
 
+func TestNewConnectsReusesConnectionAndCreatesMissingDatabase(t *testing.T) {
+	t.Parallel()
+
+	t.Run("existing database reuses connection through schema and push", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		s, err := New(ctx, target, local, fixtureMachine, storage.PusherOptions{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+		require.NotNil(t, s.conn, "New must open a connection when the mirror database exists")
+		opened := s.conn
+
+		require.NoError(t, s.EnsureSchema(ctx))
+		assert.Same(t, opened, s.conn, "EnsureSchema must reuse the connection New opened")
+
+		res, err := s.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 3, res.SessionsPushed)
+		assert.Same(t, opened, s.conn, "Push must reuse the connection New opened")
+
+		conn := chtest.Open(t, target.URL, target.Database)
+		assert.Equal(t, 3, chtest.Count(t, conn, "sessions", ""))
+	})
+
+	t.Run("missing_mirror_database", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, _ := seedFixture(t)
+		dsn := chtest.ServerURL(t)
+		database := "agentsview_boot_push_missing_db"
+		parsed, err := url.Parse(dsn)
+		require.NoError(t, err)
+		parsed.Path = "/" + database
+		missingTarget := Target{URL: parsed.String()}
+		admin := chtest.Open(t, dsn, "default")
+		_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+database+" SYNC")
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, _ = admin.ExecContext(context.WithoutCancel(t.Context()),
+				"DROP DATABASE IF EXISTS "+database+" SYNC")
+		})
+
+		s, err := New(ctx, missingTarget, local, fixtureMachine, storage.PusherOptions{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+		assert.Nil(t, s.conn, "New defers opening the mirror connection until EnsureSchema creates the database")
+
+		require.NoError(t, s.EnsureSchema(ctx))
+		require.NotNil(t, s.conn)
+		schemaConn := s.conn
+
+		res, err := s.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 3, res.SessionsPushed)
+		assert.Same(t, schemaConn, s.conn, "Push must reuse the connection EnsureSchema opened")
+
+		conn := chtest.Open(t, missingTarget.URL, database)
+		assert.Equal(t, 3, chtest.Count(t, conn, "sessions", ""))
+	})
+
+	t.Run("database dropped after connect is recreated on EnsureSchema", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		s, err := New(ctx, target, local, fixtureMachine, storage.PusherOptions{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+		require.NotNil(t, s.conn)
+
+		admin := chtest.Open(t, target.URL, "default")
+		_, err = admin.ExecContext(ctx, "DROP DATABASE "+target.Database+" SYNC")
+		require.NoError(t, err)
+
+		require.NoError(t, s.EnsureSchema(ctx))
+		res, err := s.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 3, res.SessionsPushed)
+
+		conn := chtest.Open(t, target.URL, target.Database)
+		assert.Equal(t, 3, chtest.Count(t, conn, "sessions", ""))
+	})
+}
+
 func TestPushMirrorsEveryTableAndSkipsUnchanged(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	local, target := seedFixture(t)
 	s := newTestSync(t, local, target, storage.PusherOptions{})
+	session, err := local.GetSessionFull(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	session.ForkedFromSessionID = "original"
+	require.NoError(t, local.UpsertSession(ctx, *session))
 
 	first, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
@@ -81,6 +169,14 @@ func TestPushMirrorsEveryTableAndSkipsUnchanged(t *testing.T) {
 		`SELECT result_content FROM tool_calls WHERE session_id = ?`, fixtureAlphaID).Scan(&summary))
 	assert.Empty(t, summary, "a summary equal to its single event is not stored")
 
+	store, err := NewStore(ctx, target)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, store.Close()) })
+	got, err := store.GetSessionFull(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "original", got.ForkedFromSessionID)
+
 	second, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	assert.Zero(t, second.SessionsPushed)
@@ -106,7 +202,7 @@ func TestPushReplacesChangedSessionsWithoutLeavingOldRows(t *testing.T) {
 	_, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 
-	appendMessage(t, local, fixtureBetaID, "beta second", "2026-01-11T00:10:00.000Z")
+	editAndAppendMessage(t, local, fixtureBetaID, "beta second", "2026-01-11T00:10:00.000Z")
 	res, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, res.SessionsPushed, "only the changed session is rewritten")
@@ -449,6 +545,41 @@ func TestEnsureSchemaUpgradesOlderMirrorInPlace(t *testing.T) {
 	require.NoError(t, EnsureSchema(ctx, target))
 	assert.NoError(t, CheckSchemaCompat(ctx, conn))
 	assert.NoError(t, CheckDataVersionCompat(ctx, conn))
+}
+
+func TestEnsureSchemaDefaultsTranscriptCodecs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dsn, database := chtest.FreshDatabase(t)
+	conn := chtest.Open(t, dsn, database)
+	require.NoError(t, EnsureSchemaOn(ctx, conn))
+
+	checkCodecs := func(inputCodec string) {
+		t.Helper()
+		cols, err := readColumns(ctx, conn)
+		require.NoError(t, err)
+		assert.Equal(t, "CODEC(ZSTD(3))", cols["messages"]["content"].codec)
+		assert.Equal(t, "CODEC(ZSTD(3))", cols["tool_result_events"]["content"].codec)
+		assert.Equal(t, inputCodec, cols["tool_calls"]["input_json"].codec)
+		assert.Empty(t, cols["tool_calls"]["result_content"].codec)
+	}
+	checkCodecs("CODEC(ZSTD(3))")
+
+	// Simulate an older mirror with one operator-selected codec.
+	for _, stmt := range []string{
+		"ALTER TABLE messages MODIFY COLUMN content REMOVE CODEC",
+		"ALTER TABLE tool_result_events MODIFY COLUMN content REMOVE CODEC",
+		"ALTER TABLE tool_calls MODIFY COLUMN input_json CODEC(LZ4)",
+		"INSERT INTO messages (session_id, ordinal, content, push_version) VALUES ('a', 0, 'before', 1)",
+	} {
+		_, err := conn.ExecContext(ctx, stmt)
+		require.NoError(t, err)
+	}
+	require.NoError(t, EnsureSchemaOn(ctx, conn))
+	checkCodecs("CODEC(LZ4)")
+	_, err := conn.ExecContext(ctx, "INSERT INTO messages (session_id, ordinal, content, push_version) VALUES ('a', 1, 'after', 2)")
+	require.NoError(t, err)
+	assert.Equal(t, 2, chtest.Count(t, conn, "messages", "content IN ('before', 'after')"))
 }
 
 func TestPushHonorsTargetPushBatchSize(t *testing.T) {

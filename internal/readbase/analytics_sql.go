@@ -38,24 +38,6 @@ func AnalyticsHeatmapSQL(where string, args []any, localDate string, localDateAr
 		ORDER BY local_date`, queryArgs
 }
 
-func AnalyticsActivityAgentsSQL(where string, args []any, localDate string, localDateArgs []any, bucketExpr, messageFilter string, modelArgs []any, dialect db.QueryDialect) (string, []any) {
-	queryArgs := append([]any{}, localDateArgs...)
-	queryArgs = append(queryArgs, args...)
-	queryArgs = append(queryArgs, modelArgs...)
-	return `
-		WITH filtered_sessions AS (
-			SELECT s.id, s.agent, ` + localDate + ` AS local_date
-			FROM sessions s
-			WHERE ` + where + `
-		)
-		SELECT ` + bucketExpr + ` AS bucket, fs.agent, ` + dialect.SignedAggregate("COUNT(*)") + ` AS messages
-		FROM filtered_sessions fs
-		JOIN messages m ON m.session_id = fs.id
-		` + messageFilter + `
-		GROUP BY bucket, fs.agent
-		ORDER BY bucket, fs.agent`, queryArgs
-}
-
 func analyticsModelsSQL(idSet string) string {
 	return `
 			SELECT DISTINCT model
@@ -132,7 +114,14 @@ func AnalyticsMessageWindowPred(col, from, to, timestampParam string) (string, [
 	return "(" + col + " IS NULL OR (" + strings.Join(preds, " AND ") + "))", args
 }
 
-func analyticsCandidateMessagesSQL(ph string, includeContent bool) string {
+// ClickHouse lengthUTF8 returns UInt64; match the signed content_length column.
+const ClickHouseVelocityCharsSQL = `CASE WHEN role = 'assistant' THEN
+	content_length - toInt64(length(content) - lengthUTF8(content)) -
+	if(content_length = toInt64(length(content) + length(thinking_text)),
+		toInt64(length(thinking_text) - lengthUTF8(thinking_text)), 0)
+	ELSE content_length END`
+
+func analyticsCandidateMessagesSQL(ph string, includeContent bool, lengthExpr string) string {
 	contentExpr := "''"
 	if includeContent {
 		contentExpr = "content"
@@ -140,7 +129,7 @@ func analyticsCandidateMessagesSQL(ph string, includeContent bool) string {
 	return `
 			SELECT session_id, ordinal, role, source_subtype, is_system, model,
 				has_thinking, has_tool_use, timestamp,
-				output_tokens, has_output_tokens, content_length, ` + contentExpr + `
+				output_tokens, has_output_tokens, ` + lengthExpr + `, ` + contentExpr + `
 			FROM messages
 			WHERE session_id IN ` + ph + `
 			ORDER BY session_id, ordinal`
@@ -149,27 +138,26 @@ func analyticsCandidateMessagesSQL(ph string, includeContent bool) string {
 // AnalyticsTrendsSQL selects trend candidate messages from the sessions
 // sessionPred selects. ordered keeps rows grouped by session in ordinal
 // order, which the scope reducer needs when a model filter is set.
+// wholeSession prefixes each row with its session ID.
 func AnalyticsTrendsSQL(
 	f db.AnalyticsFilter, windowPred func(string, string, string) (string, []any),
 	systemPrefix string, dialect db.QueryDialect,
-	sessionPred string, sessionPredArgs []any, ordered bool,
+	sessionPred string, sessionPredArgs []any, ordered, wholeSession bool,
 ) (string, []any) {
-	content := "m.content"
+	dialogueContent := "CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END"
+	content := dialogueContent
 	where := "s.deleted_at IS NULL AND " + sessionPred
 	var args []any
 	from, to := AnalyticsWindowBounds(f)
 	inWindow, windowArgs := windowPred("COALESCE(m.timestamp, s.started_at, s.created_at)", from, to)
 	if inWindow != "" && len(f.MessageScopeFilter().Models) > 0 {
-		content = "CASE WHEN " + inWindow + " THEN m.content ELSE '' END"
+		content = "CASE WHEN " + inWindow + " THEN " + content + " ELSE '' END"
 		args = append(args, windowArgs...)
 	}
 	args = append(args, sessionPredArgs...)
-	if sessionWindow, sessionArgs := windowPred("COALESCE(s.started_at, s.created_at)", from, to); sessionWindow != "" {
-		messageWindow, messageArgs := windowPred("wm.timestamp", from, to)
-		where += " AND (" + sessionWindow + " OR s.id IN (SELECT wm.session_id FROM messages wm WHERE wm.timestamp IS NOT NULL AND " + messageWindow + "))"
-		args = append(args, sessionArgs...)
-		args = append(args, messageArgs...)
-	}
+	sessionWindow, sessionArgs := TrendSessionWindowSQL(f, windowPred, "", nil)
+	where += sessionWindow
+	args = append(args, sessionArgs...)
 	if inWindow != "" {
 		rowWindow := inWindow
 		if len(f.MessageScopeFilter().Models) > 0 {
@@ -183,10 +171,15 @@ func AnalyticsTrendsSQL(
 		tail = `
 		ORDER BY m.session_id, m.ordinal`
 	}
+	columns := content + `, COALESCE(m.timestamp, s.started_at, s.created_at)`
+	if wholeSession {
+		columns = `m.session_id, ` + dialogueContent + `, COALESCE(m.timestamp, s.started_at, s.created_at)`
+	} else if len(f.MessageScopeFilter().Models) > 0 {
+		columns = `m.session_id, m.ordinal, m.role, m.is_system,
+			m.model, ` + content + `, m.timestamp, s.started_at, s.created_at`
+	}
 	return `
-		SELECT m.session_id, m.ordinal, m.role, m.is_system,
-			m.model, ` + content + `, m.timestamp,
-			s.started_at, s.created_at
+		SELECT ` + columns + `
 		FROM messages m
 		JOIN sessions s ON s.id = m.session_id
 		WHERE ` + where + `
@@ -215,17 +208,25 @@ func AnalyticsCSVPredicate(col, raw string, dialect db.QueryDialect) (string, []
 	return pred, b.Args()
 }
 
-func AnalyticsMessageFilterClause(col, raw string, dialect db.QueryDialect) string {
-	pred, _ := AnalyticsCSVPredicate(col, raw, dialect)
-	if pred == "" {
-		return ""
-	}
-	return "WHERE " + pred
-}
-
 func AnalyticsAndClause(pred string) string {
 	if pred == "" {
 		return ""
 	}
 	return " AND " + pred
+}
+
+// TrendSessionWindowSQL selects sessions that start or have a message in the
+// padded window. A non-empty set limits the message scan to those sessions.
+func TrendSessionWindowSQL(f db.AnalyticsFilter, windowPred func(string, string, string) (string, []any), set string, setArgs []any) (string, []any) {
+	from, to := AnalyticsWindowBounds(f)
+	window, args := windowPred("COALESCE(s.started_at, s.created_at)", from, to)
+	if window == "" {
+		return "", nil
+	}
+	message, messageArgs := windowPred("wm.timestamp", from, to)
+	if set != "" {
+		message = "wm.session_id IN " + set + " AND " + message
+		args = append(args, setArgs...)
+	}
+	return " AND (" + window + " OR s.id IN (SELECT wm.session_id FROM messages wm WHERE wm.timestamp IS NOT NULL AND " + message + "))", append(args, messageArgs...)
 }

@@ -791,19 +791,19 @@ func (s *Store) commitCapture(ctx context.Context, reservationID string, generat
 		if found {
 			if _, err := conn.ExecContext(ctx, `UPDATE raw_sources SET
 				latest_capture_id = ?, observation_revision = observation_revision + 1,
-				updated_at = ?
+				last_captured_at = ?, updated_at = ?
 				WHERE provider = ? AND configured_root_id = ? AND source_key = ?`,
-				validated.CaptureID, now, string(validated.Source.Provider),
+				validated.CaptureID, now, now, string(validated.Source.Provider),
 				validated.Source.ConfiguredRootID, validated.Source.SourceKey); err != nil {
 				return fmt.Errorf("rawcheckpoint: commit capture: update source: %w", err)
 			}
 		} else {
 			if _, err := conn.ExecContext(ctx, `INSERT INTO raw_sources
 				(provider, configured_root_id, source_key, updated_at, latest_capture_id,
-				 observation_revision)
-				VALUES (?, ?, ?, ?, ?, 1)`, string(validated.Source.Provider),
+				 last_captured_at, observation_revision)
+				VALUES (?, ?, ?, ?, ?, ?, 1)`, string(validated.Source.Provider),
 				validated.Source.ConfiguredRootID, validated.Source.SourceKey,
-				now, validated.CaptureID); err != nil {
+				now, validated.CaptureID, now); err != nil {
 				return fmt.Errorf("rawcheckpoint: commit capture: insert source: %w", err)
 			}
 		}

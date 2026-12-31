@@ -1,0 +1,11 @@
+{
+  "kind": "ActionEvent",
+  "action": {
+    "kind": "TerminalAction",
+    "command": "echo demo"
+  },
+  "id": "e6",
+  "tool_name": "terminal",
+  "tool_call_id": "call-6",
+  "timestamp": "2026-04-02T15:25:46.706887"
+}

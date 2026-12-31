@@ -5,6 +5,13 @@ export function localDateStr(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+export function inclusiveDayCount(from: string, to: string): number {
+  const start = Date.parse(`${from}T00:00:00Z`);
+  const end = Date.parse(`${to}T00:00:00Z`);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return 0;
+  return Math.floor((end - start) / 86_400_000) + 1;
+}
+
 export function daysAgo(n: number): string {
   const d = new Date();
   d.setDate(d.getDate() - n);
@@ -34,7 +41,8 @@ export function rollingRange(days: number, now: Date = new Date()): { from: stri
 export function parseLocalDate(value: string): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const d = new Date(value + "T00:00:00");
-  return Number.isNaN(d.getTime()) ? null : d;
+  const [year, month, day] = value.split("-").map(Number);
+  return d.getFullYear() === year && d.getMonth() + 1 === month && d.getDate() === day ? d : null;
 }
 
 export function addDays(value: string, days: number): string {

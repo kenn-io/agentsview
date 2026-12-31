@@ -28,7 +28,7 @@ export class SessionsPage {
     this.messageRows = page.locator(".virtual-row");
     this.scroller = page.locator(".message-list-scroll");
     this.sortButton = page.getByLabel("Toggle sort order");
-    this.projectTypeahead = page.locator(".kit-typeahead");
+    this.projectTypeahead = page.locator(".project-picker .kit-typeahead");
     this.sessionListHeader = page.locator(".session-list-header");
     this.sessionCount = this.sessionListHeader.locator(".session-count");
     this.analyticsPage = page.locator(".analytics-page");

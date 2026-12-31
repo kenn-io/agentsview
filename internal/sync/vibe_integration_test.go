@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 // writeVibeSyncFixture writes a Vibe session directory with a messages.jsonl
@@ -49,6 +50,7 @@ func writeVibeSyncFixture(
 }
 
 func TestSyncAllSinceVibeMetaUpdateTriggersResync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -68,7 +70,7 @@ func TestSyncAllSinceVibeMetaUpdateTriggersResync(t *testing.T) {
 	)
 
 	engine.SyncPaths([]string{messagesPath})
-	assertSessionState(t, testDB, "vibe:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, "vibe:"+sessionID, func(sess *db.Session) {
 		require.NotNil(t, sess.DisplayName)
 		assert.Equal(t, "Before rename", *sess.DisplayName)
 	})
@@ -91,7 +93,7 @@ func TestSyncAllSinceVibeMetaUpdateTriggersResync(t *testing.T) {
 	stats := engine.SyncAllSince(t.Context(), cutoff, nil)
 	require.Equal(t, 1, stats.Synced, "synced = %d, want 1", stats.Synced)
 
-	assertSessionState(t, testDB, "vibe:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, "vibe:"+sessionID, func(sess *db.Session) {
 		require.NotNil(t, sess.DisplayName)
 		assert.Equal(t, "After rename", *sess.DisplayName)
 	})
@@ -101,13 +103,14 @@ func TestSyncAllSinceVibeMetaUpdateTriggersResync(t *testing.T) {
 	metaTime = metaTime.Add(time.Second)
 	require.NoError(t, os.Chtimes(metaPath, metaTime, metaTime))
 	engine.SyncPaths([]string{messagesPath})
-	assertSessionState(t, testDB, "vibe:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, "vibe:"+sessionID, func(sess *db.Session) {
 		require.NotNil(t, sess.DisplayName)
 		assert.Equal(t, "Renamed again", *sess.DisplayName)
 	})
 }
 
 func TestSyncAllVibeReparsesLegacySearchReplaceCategory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database := dbtest.OpenTestDB(t)
 	const sourceID = "abc123def-0000-0000-0000-000000000000"
@@ -212,8 +215,10 @@ func writeVibeUnifiedJournal(t *testing.T, dir string, n int, mtime time.Time, d
 
 // A running turn reaches the archive through journal appends alone.
 func TestSyncVibeUnifiedJournalAppends(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"watcher plan", "incremental restart"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			database := dbtest.OpenTestDB(t)
 			config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVibe: {root}}, Machine: "local"}
@@ -269,6 +274,7 @@ func TestSyncVibeUnifiedJournalAppends(t *testing.T) {
 // A subagent takes its parent's model when the subagent itself changes, and
 // keeps it through later parent turns and parent removal.
 func TestSyncVibeSubagentKeepsInheritedModel(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -306,6 +312,7 @@ func TestSyncVibeSubagentKeepsInheritedModel(t *testing.T) {
 }
 
 func TestSourceMtimeVibeIncludesMetaMtime(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -339,6 +346,7 @@ func TestSourceMtimeVibeIncludesMetaMtime(t *testing.T) {
 // messages.jsonl and meta.json), so fixing meta.json (which advances only its
 // mtime) invalidates the cached skip and the next sync reparses the session.
 func TestSyncVibeCorruptMetaRetriesAfterMetaFixed(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -402,6 +410,7 @@ func TestSyncVibeCorruptMetaRetriesAfterMetaFixed(t *testing.T) {
 // session_id and the stale fallback row is removed rather than left behind to
 // double-count messages and usage.
 func TestSyncVibeMetaPromotionRemovesFallbackID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -428,7 +437,7 @@ func TestSyncVibeMetaPromotionRemovesFallbackID(t *testing.T) {
 	// First sync without meta.json: stored under the directory-name fallback.
 	engine.SyncPaths([]string{messagesPath})
 	fallbackID := "vibe:" + dirName
-	assertSessionState(t, testDB, fallbackID, nil)
+	syncenv.AssertSessionState(t, testDB, fallbackID, nil)
 
 	// meta.json appears with a distinct session_id (a uuid).
 	sessionID := "abc123def-0000-0000-0000-000000000000"
@@ -444,7 +453,7 @@ func TestSyncVibeMetaPromotionRemovesFallbackID(t *testing.T) {
 	engine.SyncPaths([]string{messagesPath})
 
 	// The promoted ID exists, the stale fallback row is gone.
-	assertSessionState(t, testDB, "vibe:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, "vibe:"+sessionID, func(sess *db.Session) {
 		require.NotNil(t, sess.DisplayName)
 		assert.Equal(t, "Promoted", *sess.DisplayName)
 	})
@@ -460,6 +469,7 @@ func TestSyncVibeMetaPromotionRemovesFallbackID(t *testing.T) {
 // this path, both the fallback and the canonical row would linger and
 // double-count messages and usage.
 func TestSyncSingleSessionVibeMetaPromotionRemovesFallbackID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -486,7 +496,7 @@ func TestSyncSingleSessionVibeMetaPromotionRemovesFallbackID(t *testing.T) {
 	// First sync without meta.json: stored under the directory-name fallback.
 	engine.SyncPaths([]string{messagesPath})
 	fallbackID := "vibe:" + dirName
-	assertSessionState(t, testDB, fallbackID, nil)
+	syncenv.AssertSessionState(t, testDB, fallbackID, nil)
 
 	// meta.json appears with a distinct session_id (a uuid).
 	sessionID := "abc123def-0000-0000-0000-000000000000"
@@ -504,7 +514,7 @@ func TestSyncSingleSessionVibeMetaPromotionRemovesFallbackID(t *testing.T) {
 	require.NoError(t, engine.SyncSingleSession(fallbackID))
 
 	// The promoted ID exists, the stale fallback row is gone.
-	assertSessionState(t, testDB, "vibe:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, "vibe:"+sessionID, func(sess *db.Session) {
 		require.NotNil(t, sess.DisplayName)
 		assert.Equal(t, "Promoted", *sess.DisplayName)
 	})
@@ -582,7 +592,7 @@ func TestSyncVibeMetaPromotionHonorsHiddenFallbackIDs(t *testing.T) {
 
 			fallbackID := "vibe:" + tt.dirName
 			engine.SyncPaths([]string{messagesPath})
-			assertSessionState(t, testDB, fallbackID, nil)
+			syncenv.AssertSessionState(t, testDB, fallbackID, nil)
 			tt.hide(t, fallbackID)
 
 			metaPath := filepath.Join(sessionDir, "meta.json")
@@ -607,6 +617,7 @@ func TestSyncVibeMetaPromotionHonorsHiddenFallbackIDs(t *testing.T) {
 }
 
 func TestSyncVibeRemotePromotionIgnoresDeletedLocalFallbackID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -642,7 +653,7 @@ func TestSyncVibeRemotePromotionIgnoresDeletedLocalFallbackID(t *testing.T) {
 
 	localFallbackID := "vibe:" + dirName
 	localEngine.SyncPaths([]string{messagesPath})
-	assertSessionState(t, testDB, localFallbackID, nil)
+	syncenv.AssertSessionState(t, testDB, localFallbackID, nil)
 	require.NoError(t, testDB.DeleteSession(t.Context(), localFallbackID), "delete local fallback")
 	assert.True(t, testDB.IsSessionExcluded(t.Context(), localFallbackID),
 		"local fallback ID should be permanently excluded")
@@ -659,13 +670,14 @@ func TestSyncVibeRemotePromotionIgnoresDeletedLocalFallbackID(t *testing.T) {
 
 	remoteEngine.SyncPaths([]string{messagesPath})
 
-	assertSessionState(t, testDB, "host~vibe:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, "host~vibe:"+sessionID, func(sess *db.Session) {
 		require.NotNil(t, sess.DisplayName)
 		assert.Equal(t, "Remote", *sess.DisplayName)
 	})
 }
 
 func TestSyncVibeRemotePromotionIgnoresTrashedLocalFallbackID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -701,7 +713,7 @@ func TestSyncVibeRemotePromotionIgnoresTrashedLocalFallbackID(t *testing.T) {
 
 	localFallbackID := "vibe:" + dirName
 	localEngine.SyncPaths([]string{messagesPath})
-	assertSessionState(t, testDB, localFallbackID, nil)
+	syncenv.AssertSessionState(t, testDB, localFallbackID, nil)
 	require.NoError(t, testDB.SoftDeleteSession(t.Context(), localFallbackID), "trash local fallback")
 	trashed, err := testDB.GetSessionFull(t.Context(), localFallbackID)
 	require.NoError(t, err)
@@ -720,7 +732,7 @@ func TestSyncVibeRemotePromotionIgnoresTrashedLocalFallbackID(t *testing.T) {
 
 	remoteEngine.SyncPaths([]string{messagesPath})
 
-	assertSessionState(t, testDB, "host~vibe:"+sessionID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, "host~vibe:"+sessionID, func(sess *db.Session) {
 		require.NotNil(t, sess.DisplayName)
 		assert.Equal(t, "Remote", *sess.DisplayName)
 	})
@@ -790,7 +802,7 @@ func TestSyncVibeMissingMetaHonorsHiddenCanonicalIDs(t *testing.T) {
 			fallbackID := "vibe:" + tt.dirName
 
 			engine.SyncPaths([]string{messagesPath})
-			assertSessionState(t, testDB, canonicalID, nil)
+			syncenv.AssertSessionState(t, testDB, canonicalID, nil)
 			tt.hide(t, canonicalID)
 
 			require.NoError(t, os.Remove(metaPath), "remove meta.json")
@@ -809,6 +821,7 @@ func TestSyncVibeMissingMetaHonorsHiddenCanonicalIDs(t *testing.T) {
 }
 
 func TestSyncVibeMissingMetaKeepsTrashedFallbackID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -834,7 +847,7 @@ func TestSyncVibeMissingMetaKeepsTrashedFallbackID(t *testing.T) {
 	fallbackID := "vibe:" + dirName
 
 	engine.SyncPaths([]string{messagesPath})
-	assertSessionState(t, testDB, fallbackID, nil)
+	syncenv.AssertSessionState(t, testDB, fallbackID, nil)
 	require.NoError(t, testDB.SoftDeleteSession(t.Context(), fallbackID), "trash fallback")
 
 	for i := range 2 {
@@ -863,6 +876,7 @@ func TestSyncVibeMissingMetaKeepsTrashedFallbackID(t *testing.T) {
 }
 
 func TestSyncVibeMissingMetaRemovesCanonicalID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -885,7 +899,7 @@ func TestSyncVibeMissingMetaRemovesCanonicalID(t *testing.T) {
 	fallbackID := "vibe:" + dirName
 
 	engine.SyncPaths([]string{messagesPath})
-	assertSessionState(t, testDB, canonicalID, func(sess *db.Session) {
+	syncenv.AssertSessionState(t, testDB, canonicalID, func(sess *db.Session) {
 		require.NotNil(t, sess.DisplayName)
 		assert.Equal(t, "Canonical", *sess.DisplayName)
 	})
@@ -896,7 +910,7 @@ func TestSyncVibeMissingMetaRemovesCanonicalID(t *testing.T) {
 
 	engine.SyncPaths([]string{messagesPath})
 
-	assertSessionState(t, testDB, fallbackID, nil)
+	syncenv.AssertSessionState(t, testDB, fallbackID, nil)
 	gone, err := testDB.GetSession(t.Context(), canonicalID)
 	require.NoError(t, err)
 	assert.Nil(t, gone, "stale canonical session row must be deleted")
@@ -911,6 +925,7 @@ func TestSyncVibeMissingMetaRemovesCanonicalID(t *testing.T) {
 }
 
 func TestSyncPathsVibeDeletedMetaPathRemovesCanonicalID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -933,19 +948,20 @@ func TestSyncPathsVibeDeletedMetaPathRemovesCanonicalID(t *testing.T) {
 	fallbackID := "vibe:" + dirName
 
 	engine.SyncPaths([]string{messagesPath})
-	assertSessionState(t, testDB, canonicalID, nil)
+	syncenv.AssertSessionState(t, testDB, canonicalID, nil)
 
 	require.NoError(t, os.Remove(metaPath), "remove meta.json")
 
 	engine.SyncPaths([]string{metaPath})
 
-	assertSessionState(t, testDB, fallbackID, nil)
+	syncenv.AssertSessionState(t, testDB, fallbackID, nil)
 	gone, err := testDB.GetSession(t.Context(), canonicalID)
 	require.NoError(t, err)
 	assert.Nil(t, gone, "deleted meta.json event must remove stale canonical row")
 }
 
 func TestSyncVibeMissingMetaRemotePathRemovesCanonicalID(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -985,7 +1001,7 @@ func TestSyncVibeMissingMetaRemotePathRemovesCanonicalID(t *testing.T) {
 
 	engine.SyncPaths([]string{messagesPath})
 
-	assertSessionState(t, testDB, fallbackID, nil)
+	syncenv.AssertSessionState(t, testDB, fallbackID, nil)
 	gone, err := testDB.GetSession(t.Context(), canonicalID)
 	require.NoError(t, err)
 	assert.Nil(t, gone, "stale remote canonical session row must be deleted")

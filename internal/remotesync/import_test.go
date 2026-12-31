@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -93,7 +94,7 @@ func TestPreparedHTTPSyncRebuildContributor(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "active.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "active.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.NoError(t, database.ReplaceRemoteSkippedFiles(t.Context(), "devbox", map[string]int64{
@@ -122,7 +123,8 @@ func TestPreparedHTTPSyncRebuildContributor(t *testing.T) {
 		"AfterSync runs before swap and must retain the journal")
 	require.NotNil(t, prepared.mirrorImport)
 	assert.Equal(t, JournalPendingSwap, prepared.mirrorImport.outcome)
-	require.NoError(t, prepared.Commit())
+	group := &PreparedRemoteSyncs{sources: []*PreparedRemote{prepared}}
+	require.NoError(t, group.Commit())
 	assert.NoFileExists(t, journalPath)
 	require.NoError(t, prepared.Commit(), "post-swap commit is idempotent")
 
@@ -163,6 +165,18 @@ func TestPreparedHTTPSyncRebuildContributor(t *testing.T) {
 	assert.Equal(t, 0, activeStats.Failed)
 	assert.Equal(t, 0, activeStats.Skipped,
 		"reusing a prepared bootstrap import must preserve its full-parse scope")
+	release := prepared.releaseLock
+	prepared.releaseLock = func(*MirrorLockHandle) error { return os.ErrPermission }
+	require.ErrorIs(t, group.Close(), os.ErrPermission)
+	prepared.releaseLock = release
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.NotEmpty(t, statuses["devbox"].LastError)
+	require.NoError(t, group.Close())
+	statuses, err = database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, statuses["devbox"].LastError)
+	assert.NotEmpty(t, statuses["devbox"].LastSync)
 }
 
 func TestPreparedHTTPSyncRebuildOutcomeClassification(t *testing.T) {
@@ -171,10 +185,11 @@ func TestPreparedHTTPSyncRebuildOutcomeClassification(t *testing.T) {
 		err          error
 		cachePersist bool
 		want         JournalOutcome
+		wantFailure  bool
 	}{
 		{name: "cancelled", err: context.Canceled, want: JournalCancelled},
 		{name: "cache persistence", cachePersist: true, want: JournalCachePersistFailed},
-		{name: "processing", err: errors.New("processing sentinel"), want: JournalProcessingFailures},
+		{name: "processing", err: errors.New("processing sentinel"), want: JournalProcessingFailures, wantFailure: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			remote := newMirrorTestRemote(t)
@@ -191,7 +206,7 @@ func TestPreparedHTTPSyncRebuildOutcomeClassification(t *testing.T) {
 			if tc.cachePersist {
 				engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{})
 				t.Cleanup(engine.Close)
-				replacement, openErr := db.Open(t.Context(), filepath.Join(t.TempDir(), "replacement.db"))
+				replacement, openErr := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "replacement.db")))
 				require.NoError(t, openErr)
 				require.NoError(t, replacement.Close())
 				outcomeErr = contributor.AfterSync(engine, replacement)
@@ -200,6 +215,11 @@ func TestPreparedHTTPSyncRebuildOutcomeClassification(t *testing.T) {
 			contributor.Finished(syncpkg.SyncStats{}, outcomeErr)
 			assert.Equal(t, tc.want, prepared.mirrorImport.outcome)
 			assert.Equal(t, tc.want, prepared.mirrorImport.pending.Stats.JournalOutcome)
+			if tc.wantFailure {
+				statuses, err := database.RemoteSyncStatuses(t.Context())
+				require.NoError(t, err)
+				assert.NotEmpty(t, statuses[hs.Host].LastError)
+			}
 		})
 	}
 }
@@ -208,10 +228,11 @@ func TestPreparedHTTPSyncDeferredRebuildIsNotCommitReady(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	remote.writeSession(t, "session.jsonl",
 		time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC), "deferred rebuild")
-	_, hs := newMirrorSync(t, remote, t.TempDir())
+	database, hs := newMirrorSync(t, remote, t.TempDir())
 	prepared, err := hs.Prepare(t.Context())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
+	release := prepared.releaseLock
+	t.Cleanup(func() { prepared.releaseLock = release; require.NoError(t, prepared.Close()) })
 	contributor, err := prepared.RebuildContributor(t.Context())
 	require.NoError(t, err)
 
@@ -220,27 +241,40 @@ func TestPreparedHTTPSyncDeferredRebuildIsNotCommitReady(t *testing.T) {
 	assert.Equal(t, JournalProcessingFailures, prepared.mirrorImport.outcome)
 	require.ErrorContains(t, prepared.Commit(), "not ready to commit")
 	assert.FileExists(t, mirrorJournalPath(MirrorDir(hs.DataDir, hs.Host)))
+	prepared.releaseLock = func(*MirrorLockHandle) error { return os.ErrPermission }
+	group := &PreparedRemoteSyncs{sources: []*PreparedRemote{prepared}}
+	require.Error(t, group.Close())
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, statuses[hs.Host].LastError, "processing incomplete")
+	assert.Contains(t, statuses[hs.Host].LastError, "cleanup failed")
 }
 
 func TestPreparedHTTPSyncRebuildRetirementFailureRecordsDuration(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	remote.writeSession(t, "session.jsonl",
 		time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC), "rebuild retirement")
-	_, hs := newMirrorSync(t, remote, t.TempDir())
+	database, hs := newMirrorSync(t, remote, t.TempDir())
 	prepared, err := hs.Prepare(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
-	prepared.commitReady = true
+	contributor, err := prepared.RebuildContributor(t.Context())
+	require.NoError(t, err)
+	contributor.Finished(syncpkg.SyncStats{}, nil)
+	group := &PreparedRemoteSyncs{sources: []*PreparedRemote{prepared}}
 	synctest.Test(t, func(t *testing.T) {
 		prepared.retireJournal = func(string) error {
 			time.Sleep(time.Second)
 			return errors.New("retirement sentinel")
 		}
 
-		require.ErrorContains(t, prepared.Commit(), "retirement sentinel")
+		require.ErrorContains(t, group.Commit(), "retirement sentinel")
 		assert.Equal(t, JournalRetirementFailed, prepared.mirrorImport.outcome)
 		assert.Equal(t, time.Second, prepared.mirrorImport.pending.Stats.RetirementDuration)
 	})
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.NotEmpty(t, statuses[hs.Host].LastError)
 }
 
 func TestPreparedHTTPSyncImportActiveImportsPreparedRoot(t *testing.T) {
@@ -266,7 +300,7 @@ func TestPreparedHTTPSyncImportActiveImportsPreparedRoot(t *testing.T) {
 }
 
 func TestImporterImportsExtractedRemoteFiles(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -304,7 +338,7 @@ func TestImporterImportsExtractedRemoteFiles(t *testing.T) {
 }
 
 func TestImporterAppliesDBOwnedToolResultImagePolicy(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	database.SetToolResultImages(config.ToolResultImagesDrop)
@@ -370,7 +404,7 @@ func TestImporterAppliesDBOwnedToolResultImagePolicy(t *testing.T) {
 }
 
 func TestImporterHonorsUsageOnlyStorageBoundary(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	database.SetArchiveContent(config.ArchiveContentUsage)
@@ -417,10 +451,13 @@ func TestImporterHonorsUsageOnlyStorageBoundary(t *testing.T) {
 	assert.Nil(t, stored.SessionName)
 	messages, err := database.GetAllMessages(t.Context(), stored.ID)
 	require.NoError(t, err)
-	require.Len(t, messages, 1)
-	assert.Equal(t, "assistant", messages[0].Role)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "user", messages[0].Role)
 	assert.Empty(t, messages[0].Content)
 	assert.Empty(t, messages[0].ToolCalls)
+	assert.Equal(t, "assistant", messages[1].Role)
+	assert.Empty(t, messages[1].Content)
+	assert.Empty(t, messages[1].ToolCalls)
 }
 
 func TestRequireCompleteRejectsDeferredWithoutHardFailure(t *testing.T) {
@@ -431,7 +468,7 @@ func TestRequireCompleteRejectsDeferredWithoutHardFailure(t *testing.T) {
 }
 
 func TestImporterHydratesIcodematePersistedToolResult(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -474,8 +511,53 @@ func TestImporterHydratesIcodematePersistedToolResult(t *testing.T) {
 		messages[1].ToolCalls[0].ResultContent)
 }
 
+// A remote journal that lists only a changed Claude tool-result sidecar must
+// re-read the owning session, not every Claude session on the host.
+func TestPreparePendingClaudeToolResultChangeReadsOnlyOwningSession(t *testing.T) {
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	extracted := t.TempDir()
+	remoteRoot := "/remote/claude/projects"
+	for _, name := range []string{"owner", "other"} {
+		local := remappedRemotePath(extracted, remoteRoot+"/project/"+name+".jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(local), 0o755))
+		require.NoError(t, os.WriteFile(local, []byte(testjsonl.NewSessionBuilder().
+			AddClaudeUser("2024-01-01T00:00:00Z", name).String()), 0o644))
+	}
+	localResult := remappedRemotePath(
+		extracted, remoteRoot+"/project/owner/tool-results/output.txt",
+	)
+	require.NoError(t, os.MkdirAll(filepath.Dir(localResult), 0o755))
+	require.NoError(t, os.WriteFile(localResult, []byte("first output\n"), 0o644))
+	targets := TargetSet{Dirs: map[parser.AgentType][]string{
+		parser.AgentClaude: {remoteRoot},
+	}}
+	importer := Importer{Host: "devbox", DB: database, Root: extracted, Targets: targets}
+	seed, err := importer.ImportExtracted(t.Context(), targets, extracted)
+	require.NoError(t, err)
+	require.Equal(t, 2, seed.SessionsSynced)
+
+	require.NoError(t, os.WriteFile(localResult, []byte("second output\n"), 0o644))
+	path, err := mirrorRelativeLocalChangePath(extracted, localResult)
+	require.NoError(t, err)
+	pending, err := importer.PreparePending(t.Context(), DeltaImportRequest{
+		Journal: MirrorChangeJournal{
+			Version: mirrorJournalVersion,
+			Entries: []MirrorChangeEntry{{Path: path, InvalidateCache: true}},
+		},
+	})
+	require.NoError(t, err)
+	stats, err := pending.Execute(t.Context())
+	require.NoError(t, err)
+
+	assert.Zero(t, stats.FallbackProviders)
+	assert.Equal(t, 1, stats.ExactSources)
+	assert.Equal(t, 1, stats.FilesProcessed)
+}
+
 func TestImporterReturnsPartialStatsWhenOneSourceFails(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -499,7 +581,7 @@ func TestImporterReturnsPartialStatsWhenOneSourceFails(t *testing.T) {
 		filepath.Join(qwenPawDir, "broken.json"), []byte("{not valid json"), 0o644,
 	))
 
-	stats, err := Importer{Host: "devbox", DB: database}.ImportExtracted(
+	stats, err := Importer{Host: "devbox", DB: database, RequireComplete: true}.ImportExtracted(
 		t.Context(), TargetSet{Dirs: map[parser.AgentType][]string{
 			parser.AgentClaude:  {claudeRoot},
 			parser.AgentQwenPaw: {qwenPawRoot},
@@ -508,14 +590,21 @@ func TestImporterReturnsPartialStatsWhenOneSourceFails(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.SessionsSynced)
-	assert.Positive(t, stats.Failed)
+	assert.Equal(t, 1, stats.Failed)
 	session, err := database.GetSession(t.Context(), "devbox~healthy")
 	require.NoError(t, err)
 	assert.NotNil(t, session)
+
+	stats, err = Importer{Host: "devbox", DB: database, RequireComplete: true}.ImportExtracted(
+		t.Context(), TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentQwenPaw: {qwenPawRoot}}}, extracted,
+	)
+	require.Error(t, err)
+	assert.Zero(t, stats.SessionsSynced)
+	assert.Equal(t, 1, stats.Failed)
 }
 
 func TestImporterImportsEveryRemoteProviderTarget(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -581,7 +670,7 @@ func TestImporterImportsEveryRemoteProviderTarget(t *testing.T) {
 }
 
 func TestImporterImportsHermesDatabaseOnlySession(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -681,7 +770,7 @@ func writeHermesImportStateDB(t *testing.T, path string) {
 // WAL-only metadata update must invalidate the skip entry even though the main
 // state.db file remains unchanged.
 func TestImporterMapsHermesStateDBExtraFileAndRefreshesWALChanges(t *testing.T) {
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -896,7 +985,7 @@ func TestRemoteSkipCacheRoundTripsQualifiedExtraFile(t *testing.T) {
 	require.Equal(t, map[string]int64{localFile: 123}, translated,
 		"remote translation must preserve the provider qualifier")
 
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	engine := syncpkg.NewEngine(t.Context(), database, cfg)

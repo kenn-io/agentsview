@@ -18,7 +18,8 @@ import (
 // TestPGImageTextPushAndSearch pushes a screenshot session before OCR, then
 // publishes its image-only text through ordinary incremental pushes.
 func TestPGImageTextPushAndSearch(t *testing.T) {
-	syncer, local, pg, ctx := newSessionProvenancePushSync(t, "agentsview_image_text_test")
+	t.Parallel()
+	syncer, local, pg, ctx := newSessionProvenancePushSync(t, "agentsview")
 	image := `[{"type":"input_image","image_url":"data:image/png;base64,` +
 		base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nimage")) + `"}]`
 	messages := func(result string) []db.Message {
@@ -93,11 +94,12 @@ func TestPGImageTextPushAndSearch(t *testing.T) {
 		require.NoError(t, pg.QueryRowContext(ctx, `SELECT updated_at < '2001-01-01' FROM sessions WHERE id='shot'`).Scan(&stale))
 		return stale
 	}
+	// Set the stale timestamp before caching the empty page so the OCR push alone invalidates it.
+	staleUpdatedAt()
 	require.Empty(t, searches())
 	require.Empty(t, published())
 
 	// OCR-only change: the ordinary incremental push publishes it.
-	staleUpdatedAt()
 	require.NoError(t, local.BackfillImageTextOccurrences(ctx))
 	require.NoError(t, local.SaveImageText(ctx, hash, ocr.Identity{Fingerprint: "proc-a", Provider: "glm-ocr", Model: "glm-ocr", Revision: "r1"}, "invoice 4827", false))
 	push()
@@ -162,6 +164,7 @@ func TestPGImageTextPushAndSearch(t *testing.T) {
 }
 
 func TestPGStampedCodexPageMigration(t *testing.T) {
+	t.Parallel()
 	const thread = "codex:11111111-1111-4111-8111-111111111111"
 	const rollout = "22222222-2222-4222-8222-222222222222"
 	const page = thread + "_" + rollout
@@ -172,7 +175,7 @@ func TestPGStampedCodexPageMigration(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			old := tc.old
 			ctx := t.Context()
-			syncer, local, pg, _ := newSessionProvenancePushSync(t, "agentsview_stamped_codex_test")
+			syncer, local, pg, _ := newSessionProvenancePushSync(t, "agentsview")
 			path := filepath.Join(t.TempDir(), "rollout-2026-09-25T12-00-00-"+page[len("codex:"):]+".jsonl")
 			sess := db.Session{ID: old, Agent: "codex", Project: "proj", Machine: "workstation", FilePath: &path, MessageCount: 1}
 			image := `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
@@ -214,7 +217,7 @@ func TestPGStampedCodexPageMigration(t *testing.T) {
 			require.NoError(t, err)
 			var owner string
 			require.NoError(t, pg.QueryRowContext(ctx, `SELECT owner_marker FROM sessions WHERE id=$1`, old).Scan(&owner))
-			require.NoError(t, upgraded.reconcilePGMissingSessions(ctx, owner, nil))
+			require.NoError(t, upgraded.reconcilePGMissingSessions(ctx, owner, nil, &storage.PushResult{}))
 			require.NoError(t, pg.QueryRowContext(ctx, `SELECT data_version FROM sessions WHERE id=$1`, page).Scan(&version))
 			require.Equal(t, db.ImageTextDataVersion, version)
 			var imageCount int
@@ -234,7 +237,8 @@ func TestPGStampedCodexPageMigration(t *testing.T) {
 }
 
 func TestPGImageTextPendingSessionVersion(t *testing.T) {
-	syncer, local, pg, ctx := newSessionProvenancePushSync(t, "agentsview_image_text_version_test")
+	t.Parallel()
+	syncer, local, pg, ctx := newSessionProvenancePushSync(t, "agentsview")
 	image := `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
 	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "pending", Project: "proj", Machine: "workstation", Agent: "test"}))
 	require.NoError(t, local.InsertMessages(ctx, []db.Message{{SessionID: "pending", Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: image}}}}))
@@ -261,7 +265,8 @@ func TestPGImageTextPendingSessionVersion(t *testing.T) {
 	require.NoError(t, store.SoftDeleteSession(ctx, "pending"))
 	_, err := store.RestoreSession(ctx, "pending")
 	require.NoError(t, err)
-	require.Equal(t, max(db.CurrentDataVersion()-1, db.ImageTextDataVersion), version())
+	require.Equal(t, db.ImageTextDataVersion, version(),
+		"restoring keeps the stored image-text version instead of raising it")
 	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "plain", Project: "proj", Machine: "workstation", Agent: "test"}))
 	push()
 	require.NoError(t, store.SoftDeleteSession(ctx, "plain"))
@@ -269,11 +274,51 @@ func TestPGImageTextPendingSessionVersion(t *testing.T) {
 	require.NoError(t, err)
 	var plainVersion int
 	require.NoError(t, pg.QueryRowContext(ctx, `SELECT data_version FROM sessions WHERE id='plain'`).Scan(&plainVersion))
-	require.Equal(t, db.CurrentDataVersion()-1, plainVersion)
+	require.Zero(t, plainVersion,
+		"restoring caps the stale marker without raising an unparsed version")
 	require.NoError(t, local.ClearImageText(ctx))
 	push()
 	require.Equal(t, 169, version())
 	var count int
 	require.NoError(t, pg.QueryRowContext(ctx, `SELECT count(*) FROM image_text WHERE session_id='pending'`).Scan(&count))
 	require.Zero(t, count)
+}
+
+func TestPGPromptImageTextPushAndSearch(t *testing.T) {
+	t.Parallel()
+	syncer, local, _, ctx := newSessionProvenancePushSync(t, "agentsview")
+	image := "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nprompt")) + ")\nquestion"
+	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "prompt", Project: "proj", Machine: "workstation", Agent: "claude", MessageCount: 1, UserMessageCount: 1, CreatedAt: "2026-01-01T00:00:00Z"}))
+	require.NoError(t, local.InsertMessages(ctx, []db.Message{{SessionID: "prompt", Ordinal: 0, Role: "user", Content: image}}))
+	require.NoError(t, local.BackfillImageTextOccurrences(ctx))
+	hash := db.MarkdownAssetImages(image)[0].SHA256
+	require.NoError(t, local.SaveImageText(ctx, hash, ocr.Identity{Fingerprint: "proc", Provider: "glm-ocr", Model: "glm-ocr", Revision: "r1"}, "port 8080 occupied", false))
+	push := func() {
+		t.Helper()
+		result, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.Zero(t, result.Errors)
+	}
+	push()
+	store, err := NewStore(ctx, testPGURL(t), syncer.schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	check := func(want int) {
+		t.Helper()
+		page, err := store.Search(ctx, db.SearchFilter{Query: "occupied"})
+		require.NoError(t, err)
+		require.Len(t, page.Results, want)
+		for _, mode := range []string{"substring", "regex"} {
+			page, err := store.SearchContent(ctx, db.ContentSearchFilter{Pattern: "8080 occupied", Mode: mode, Sources: []string{"messages"}, IncludeOneShot: true, IncludeAutomated: true})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, want)
+			if want > 0 {
+				require.Equal(t, 0, page.Matches[0].Ordinal)
+				require.Equal(t, "message", page.Matches[0].Location)
+			}
+		}
+	}
+	check(1)
+	require.NoError(t, store.SoftDeleteSession(ctx, "prompt"))
+	check(0)
 }

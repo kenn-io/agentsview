@@ -16,7 +16,7 @@ export type GetApiV1SessionStatsParams = {
    */
   since?: string;
   /**
-   * End of window
+   * End of window: a YYYY-MM-DD date includes that whole UTC day; a duration such as 28d or 24h, or an RFC3339 timestamp, sets an exact end. Defaults to now.
    */
   until?: string;
   /**

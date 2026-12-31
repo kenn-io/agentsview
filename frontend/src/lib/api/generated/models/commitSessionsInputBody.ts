@@ -3,6 +3,7 @@
  */
 
 export interface CommitSessionsInputBody {
+  origin?: string;
   /**
    * @minItems 1
    * @maxItems 200

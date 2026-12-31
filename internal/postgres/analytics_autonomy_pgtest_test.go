@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -23,9 +24,8 @@ import (
 func TestStoreGetAnalyticsSessionShape_AutonomyExcludesSystemUsers(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
-	cleanPGSchema(t, pgURL)
-	t.Cleanup(func() { cleanPGSchema(t, pgURL) })
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
 
 	local := testDB(t)
 	ps, err := New(
@@ -116,7 +116,7 @@ func TestStoreGetAnalyticsSessionShape_AutonomyExcludesSystemUsers(
 
 // mapAutonomy and bucketCount flatten the bucket slice so the
 // assertions above read naturally regardless of bucket order.
-func mapAutonomy(buckets []db.DistributionBucket) map[string]int {
+func mapAutonomy(buckets []analyticsdb.DistributionBucket) map[string]int {
 	m := make(map[string]int, len(buckets))
 	for _, b := range buckets {
 		m[b.Label] = b.Count
@@ -124,7 +124,7 @@ func mapAutonomy(buckets []db.DistributionBucket) map[string]int {
 	return m
 }
 
-func bucketCount(buckets []db.DistributionBucket, label string) int {
+func bucketCount(buckets []analyticsdb.DistributionBucket, label string) int {
 	for _, b := range buckets {
 		if b.Label == label {
 			return b.Count

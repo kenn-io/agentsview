@@ -24,6 +24,10 @@ var (
 	ErrNotFound      = errors.New("raw sync object not found")
 	ErrConflict      = errors.New("raw sync conflict")
 	ErrMissingObject = errors.New("raw sync manifest references missing object")
+
+	// ErrCanonicalTooLarge is the ErrInvalid failure for a canonical manifest
+	// over ManifestLimits.MaxCanonicalBytes, and no other.
+	ErrCanonicalTooLarge = fmt.Errorf("%w", ErrInvalid)
 )
 
 const (
@@ -111,7 +115,7 @@ type ManifestLimits struct {
 func DefaultManifestLimits() ManifestLimits {
 	return ManifestLimits{
 		MaxCanonicalBytes: 1 << 20,
-		MaxEntries:        4096,
+		MaxEntries:        parser.RawCaptureMaxEntries,
 		MaxObjects:        16384,
 		MaxPathBytes:      4096,
 		MaxFileBytes:      16 << 30,
@@ -236,7 +240,7 @@ func ValidateAndCanonicalize(
 	encoded = append(encoded, '\n')
 	if len(encoded) > limits.MaxCanonicalBytes {
 		return CanonicalManifest{}, fmt.Errorf(
-			"%w: canonical manifest exceeds %d bytes", ErrInvalid, limits.MaxCanonicalBytes,
+			"%w: canonical manifest exceeds %d bytes", ErrCanonicalTooLarge, limits.MaxCanonicalBytes,
 		)
 	}
 	digest := sha256.Sum256(encoded)
@@ -391,19 +395,25 @@ func validateSourceKey(value string) error {
 }
 
 func validateEntries(manifest Manifest, limits ManifestLimits) ([]ObjectRef, error) {
-	if len(manifest.Entries) > limits.MaxEntries {
+	return ValidateEntryBatch(manifest.Entries, limits)
+}
+
+// ValidateEntryBatch checks the structural and object constraints for a set of
+// entries selected from one or more validated manifests.
+func ValidateEntryBatch(entries []Entry, limits ManifestLimits) ([]ObjectRef, error) {
+	if len(entries) > limits.MaxEntries {
 		return nil, fmt.Errorf("%w: manifest entry limit exceeded", ErrInvalid)
 	}
 	byDigest := make(map[string]ObjectRef)
-	filePaths := make(map[string]string, len(manifest.Entries))
+	filePaths := make(map[string]string, len(entries))
 	directoryPaths := make(map[string]string)
 	objectCount := 0
-	for _, entry := range manifest.Entries {
+	for _, entry := range entries {
 		if err := validateEntryPath(entry.Path, limits.MaxPathBytes); err != nil {
 			return nil, err
 		}
-		if err := claimEntryPath(entry.Path, filePaths, directoryPaths); err != nil {
-			return nil, err
+		if err := rawpath.ClaimEntry(entry.Path, filePaths, directoryPaths); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
 		if entry.Type != "file" {
 			return nil, fmt.Errorf("%w: unsupported entry type %q", ErrInvalid, entry.Type)
@@ -455,46 +465,6 @@ func validateEntryPath(value string, maxBytes int) error {
 		return fmt.Errorf("%w: entry path: %w", ErrInvalid, err)
 	}
 	return nil
-}
-
-// claimEntryPath records one file entry path and rejects the collisions that
-// make a manifest unmaterializable: two entries claiming one logical
-// location, exactly or under case-insensitive platform comparison, and one
-// file path doubling as a parent directory of another. Detection works from
-// maps of already-claimed locations, so the outcome never depends on entry
-// order.
-func claimEntryPath(entryPath string, filePaths, directoryPaths map[string]string) error {
-	key := rawpath.PlatformKey(entryPath)
-	if other, ok := filePaths[key]; ok {
-		if other == entryPath {
-			return fmt.Errorf("%w: duplicate manifest path %q", ErrInvalid, entryPath)
-		}
-		return fmt.Errorf(
-			"%w: manifest path %q differs from %q only by letter case", ErrInvalid, entryPath, other,
-		)
-	}
-	if descendant, ok := directoryPaths[key]; ok {
-		return fmt.Errorf(
-			"%w: manifest file path %q is also a parent directory of %q",
-			ErrInvalid, entryPath, descendant,
-		)
-	}
-	filePaths[key] = entryPath
-	for ancestor := key; ; {
-		slash := strings.LastIndex(ancestor, "/")
-		if slash <= 0 {
-			return nil
-		}
-		ancestor = ancestor[:slash]
-		if file, ok := filePaths[ancestor]; ok {
-			return fmt.Errorf(
-				"%w: manifest file path %q is also a parent directory of %q", ErrInvalid, file, entryPath,
-			)
-		}
-		if _, ok := directoryPaths[ancestor]; !ok {
-			directoryPaths[ancestor] = entryPath
-		}
-	}
 }
 
 // validateProvider fails closed for providers the server cannot classify and

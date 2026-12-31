@@ -1,26 +1,30 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
-  import { TextInput } from "@kenn-io/kit-ui";
+  import { foldText, overlayScrollbars, TextInput, isComposingKey } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { formatCount } from "../../utils/format.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { router } from "../../stores/router.svelte.js";
   import { hasSessionRouteDateIntent } from "../../stores/sessionRouteParams.js";
   import { starred } from "../../stores/starred.svelte.js";
-  import {
-    agentColor,
-    agentForeground,
-    agentLabel,
-  } from "../../utils/agents.js";
+  import { agentColor, agentForeground, agentLabel } from "../../utils/agents.js";
   import type { GroupMode } from "../sidebar/session-list-utils.js";
   import { CheckIcon, FunnelIcon } from "../../icons.js";
+  import BranchPicker from "../shared/BranchPicker.svelte";
+  import { searchBranches } from "../../api/client.js";
+  import {
+    branchPickerValues,
+    branchTokenLabel,
+    reconcileBranchFilterValues,
+    splitBranchFilterToken,
+  } from "../../branchFilters.js";
 
   interface Props {
     groupMode?: GroupMode;
     showDisplay?: boolean;
     showStarred?: boolean;
     /** Show label and pull request filters. Pages whose data ignores
-     *  them (usage, analytics) turn this off. */
+     *  session-list-only filters (usage, analytics) turn this off. */
     showLabelFilters?: boolean;
     align?: "left" | "right";
     onToggleGroupByAgent?: () => void;
@@ -46,24 +50,18 @@
   }: Props = $props();
 
   let open = $state(false);
-  let filterBtnRef: HTMLButtonElement | undefined =
-    $state(undefined);
-  let dropdownRef: HTMLDivElement | undefined =
-    $state(undefined);
+  let filterBtnRef: HTMLButtonElement | undefined = $state(undefined);
+  let dropdownRef: HTMLDivElement | undefined = $state(undefined);
   let agentSearch = $state("");
   let machineSearch = $state("");
   let labelDraft = $state("");
   let prDraft = $state("");
 
   const sortedAgents = $derived.by(() => {
-    const agents = [...sessions.agents].sort(
-      (a, b) => b.session_count - a.session_count,
-    );
+    const agents = [...sessions.agents].sort((a, b) => b.session_count - a.session_count);
     if (!agentSearch) return agents;
     const q = agentSearch.toLowerCase();
-    return agents.filter((a) =>
-      agentLabel(a.name).toLowerCase().includes(q),
-    );
+    return agents.filter((a) => agentLabel(a.name).toLowerCase().includes(q));
   });
 
   const sortedMachines = $derived.by(() => {
@@ -71,15 +69,15 @@
       sessions.machineLabel(a).localeCompare(sessions.machineLabel(b)),
     );
     if (!machineSearch) return machines;
-    const q = machineSearch.toLowerCase();
-    return machines.filter((machine) =>
-      sessions.machineLabel(machine).toLowerCase().includes(q),
-    );
+    const q = foldText(machineSearch);
+    return machines.filter((machine) => foldText(sessions.machineLabel(machine)).includes(q));
   });
 
   $effect(() => {
     if (open) {
-      untrack(() => { sessions.loadAgents(); sessions.loadMachines(); });
+      untrack(() => {
+        sessions.refreshFilterOptions();
+      });
       agentSearch = "";
       machineSearch = "";
       labelDraft = "";
@@ -88,7 +86,7 @@
   });
 
   function onLabelKeydown(event: KeyboardEvent) {
-    if (event.key !== "Enter" || event.isComposing) return;
+    if (event.key !== "Enter" || isComposingKey(event)) return;
     event.preventDefault();
     if (!labelDraft.trim()) return;
     sessions.addLabelFilter(labelDraft);
@@ -96,7 +94,7 @@
   }
 
   function onPRKeydown(event: KeyboardEvent) {
-    if (event.key !== "Enter" || event.isComposing) return;
+    if (event.key !== "Enter" || isComposingKey(event)) return;
     event.preventDefault();
     if (!prDraft.trim()) return;
     sessions.setPRFilter(prDraft);
@@ -108,46 +106,26 @@
       (showStarred && starred.filterOnly) ||
       extraActive,
   );
-  let isRecentlyActiveOn = $derived(
-    sessions.filters.recentlyActive,
-  );
-  let isHideUnknownOn = $derived(
-    sessions.filters.hideUnknownProject,
-  );
-  let isHideSingleTurnOn = $derived(
-    !sessions.filters.includeOneShot,
-  );
-  let isIncludeAutomatedOn = $derived(
-    sessions.filters.includeAutomated,
-  );
+  let isRecentlyActiveOn = $derived(sessions.filters.recentlyActive);
+  let isHideUnknownOn = $derived(sessions.filters.hideUnknownProject);
+  let isHideSingleTurnOn = $derived(!sessions.filters.includeOneShot);
+  let isIncludeAutomatedOn = $derived(sessions.filters.includeAutomated);
 
   $effect(() => {
     if (!open) return;
     function onClickOutside(e: MouseEvent) {
       const target = e.target as Node;
-      if (
-        filterBtnRef?.contains(target) ||
-        dropdownRef?.contains(target)
-      )
-        return;
+      if (filterBtnRef?.contains(target) || dropdownRef?.contains(target)) return;
       open = false;
     }
     document.addEventListener("click", onClickOutside, true);
-    return () =>
-      document.removeEventListener(
-        "click",
-        onClickOutside,
-        true,
-      );
+    return () => document.removeEventListener("click", onClickOutside, true);
   });
 
   function clearFilters() {
     onClearGroupMode?.();
     onClearExtra?.();
-    const clearDateYoke = hasSessionRouteDateIntent(
-      router.route,
-      router.params,
-    );
+    const clearDateYoke = hasSessionRouteDateIntent(router.route, router.params);
     if (sessions.hasActiveFilters && starred.filterOnly) {
       if (showStarred) starred.filterOnly = false;
       sessions.clearSessionFilters({ clearDateYoke, preserveLabelsAndPR: !showLabelFilters });
@@ -162,6 +140,30 @@
   function toggleStarredOnly() {
     starred.filterOnly = !starred.filterOnly;
     sessions.load();
+  }
+
+  const selectedBranchNames = $derived(branchPickerValues(sessions.selectedBranches));
+
+  // A filter of one project's branch, which only a link can set, names that
+  // project; "main" alone would read as main in every project.
+  const selectedBranchLabel = $derived.by(() => {
+    const [only, ...rest] = sessions.selectedBranches;
+    return only && rest.length === 0 && splitBranchFilterToken(only).project
+      ? branchTokenLabel(only, m.shared_no_branch())
+      : undefined;
+  });
+
+  function updateBranches(values: string[]) {
+    sessions.setBranchFilters(reconcileBranchFilterValues(sessions.selectedBranches, values));
+  }
+
+  function searchSessionBranches(params: { projects?: string[]; search: string; limit: number }) {
+    return searchBranches({
+      ...params,
+      includeOneShot: sessions.filters.includeOneShot,
+      includeAutomated: sessions.filters.includeAutomated,
+      scope: "roots",
+    });
   }
 </script>
 
@@ -184,6 +186,7 @@
     class="filter-dropdown kit-popover-card"
     class:left={align === "left"}
     bind:this={dropdownRef}
+    {@attach overlayScrollbars({ axis: "y" })}
   >
     {#if showDisplay}
       <div class="filter-section">
@@ -193,38 +196,31 @@
           class:active={groupMode === "agent"}
           onclick={onToggleGroupByAgent}
         >
-          <span
-            class="toggle-check"
-            class:on={groupMode === "agent"}
-          ></span>
-          <span class="toggle-label" title={m.sidebar_filters_group_by_agent()}>{m.sidebar_filters_group_by_agent()}</span>
+          <span class="toggle-check" class:on={groupMode === "agent"}></span>
+          <span class="toggle-label" title={m.sidebar_filters_group_by_agent()}>
+            {m.sidebar_filters_group_by_agent()}
+          </span>
         </button>
         <button
           class="filter-toggle"
           class:active={groupMode === "project"}
           onclick={onToggleGroupByProject}
         >
-          <span
-            class="toggle-check"
-            class:on={groupMode === "project"}
-          ></span>
-          <span class="toggle-label" title={m.sidebar_filters_group_by_project()}>{m.sidebar_filters_group_by_project()}</span>
+          <span class="toggle-check" class:on={groupMode === "project"}></span>
+          <span class="toggle-label" title={m.sidebar_filters_group_by_project()}>
+            {m.sidebar_filters_group_by_project()}
+          </span>
         </button>
       </div>
     {/if}
     {#if showStarred}
       <div class="filter-section">
         <div class="filter-section-label">{m.sidebar_filters_starred()}</div>
-        <button
-          class="filter-toggle"
-          class:active={starred.filterOnly}
-          onclick={toggleStarredOnly}
-        >
-          <span
-            class="toggle-check"
-            class:on={starred.filterOnly}
-          ></span>
-          <span class="toggle-label" title={m.sidebar_filters_starred_only()}>{m.sidebar_filters_starred_only()}</span>
+        <button class="filter-toggle" class:active={starred.filterOnly} onclick={toggleStarredOnly}>
+          <span class="toggle-check" class:on={starred.filterOnly}></span>
+          <span class="toggle-label" title={m.sidebar_filters_starred_only()}>
+            {m.sidebar_filters_starred_only()}
+          </span>
           {#if starred.count > 0}
             <span class="starred-count">{formatCount(starred.count)}</span>
           {/if}
@@ -236,16 +232,12 @@
       <button
         class="filter-toggle"
         class:active={isRecentlyActiveOn}
-        onclick={() =>
-          sessions.setRecentlyActiveFilter(
-            !isRecentlyActiveOn,
-          )}
+        onclick={() => sessions.setRecentlyActiveFilter(!isRecentlyActiveOn)}
       >
-        <span
-          class="toggle-check"
-          class:on={isRecentlyActiveOn}
-        ></span>
-        <span class="toggle-label" title={m.sidebar_filters_recently_active()}>{m.sidebar_filters_recently_active()}</span>
+        <span class="toggle-check" class:on={isRecentlyActiveOn}></span>
+        <span class="toggle-label" title={m.sidebar_filters_recently_active()}>
+          {m.sidebar_filters_recently_active()}
+        </span>
       </button>
     </div>
     <div class="filter-section">
@@ -255,30 +247,22 @@
       <button
         class="filter-toggle"
         class:active={isHideSingleTurnOn}
-        onclick={() =>
-          sessions.setIncludeOneShotFilter(
-            isHideSingleTurnOn,
-          )}
+        onclick={() => sessions.setIncludeOneShotFilter(isHideSingleTurnOn)}
       >
-        <span
-          class="toggle-check"
-          class:on={isHideSingleTurnOn}
-        ></span>
-        <span class="toggle-label" title={m.sidebar_filters_hide_single_turn()}>{m.sidebar_filters_hide_single_turn()}</span>
+        <span class="toggle-check" class:on={isHideSingleTurnOn}></span>
+        <span class="toggle-label" title={m.sidebar_filters_hide_single_turn()}>
+          {m.sidebar_filters_hide_single_turn()}
+        </span>
       </button>
       <button
         class="filter-toggle"
         class:active={isIncludeAutomatedOn}
-        onclick={() =>
-          sessions.setIncludeAutomatedFilter(
-            !isIncludeAutomatedOn,
-          )}
+        onclick={() => sessions.setIncludeAutomatedFilter(!isIncludeAutomatedOn)}
       >
-        <span
-          class="toggle-check"
-          class:on={isIncludeAutomatedOn}
-        ></span>
-        <span class="toggle-label" title={m.sidebar_filters_include_automated()}>{m.sidebar_filters_include_automated()}</span>
+        <span class="toggle-check" class:on={isIncludeAutomatedOn}></span>
+        <span class="toggle-label" title={m.sidebar_filters_include_automated()}>
+          {m.sidebar_filters_include_automated()}
+        </span>
       </button>
     </div>
     <div class="filter-section">
@@ -286,17 +270,25 @@
       <button
         class="filter-toggle"
         class:active={isHideUnknownOn}
-        onclick={() =>
-          sessions.setHideUnknownProjectFilter(
-            !isHideUnknownOn,
-          )}
+        onclick={() => sessions.setHideUnknownProjectFilter(!isHideUnknownOn)}
       >
-        <span
-          class="toggle-check"
-          class:on={isHideUnknownOn}
-        ></span>
-        <span class="toggle-label" title={m.sidebar_filters_hide_unknown()}>{m.sidebar_filters_hide_unknown()}</span>
+        <span class="toggle-check" class:on={isHideUnknownOn}></span>
+        <span class="toggle-label" title={m.sidebar_filters_hide_unknown()}>
+          {m.sidebar_filters_hide_unknown()}
+        </span>
       </button>
+      {#if showLabelFilters}
+        {#each sessions.filters.excludeProjects as project (project)}
+          <button
+            class="filter-toggle active"
+            title={m.sidebar_filters_hide_project({ project })}
+            onclick={() => sessions.removeExcludedProject(project)}
+          >
+            <span class="toggle-check on"></span>
+            <span class="filter-value">{m.sidebar_filters_hide_project({ project })}</span>
+          </button>
+        {/each}
+      {/if}
     </div>
     <div class="filter-section">
       <div class="filter-section-label">{m.sidebar_filters_agent()}</div>
@@ -308,7 +300,7 @@
           bind:value={agentSearch}
         />
       {/if}
-      <div class="agent-select-list">
+      <div class="agent-select-list" {@attach overlayScrollbars({ axis: "y" })}>
         <button
           class="agent-select-row"
           class:selected={!sessions.filters.agent}
@@ -316,10 +308,7 @@
           style:--agent-foreground={"var(--accent-blue-foreground)"}
           onclick={() => sessions.setAgentFilter("")}
         >
-          <span
-            class="agent-check"
-            class:on={!sessions.filters.agent}
-          >
+          <span class="agent-check" class:on={!sessions.filters.agent}>
             {#if !sessions.filters.agent}
               <CheckIcon size="9" strokeWidth="2.4" aria-hidden="true" />
             {/if}
@@ -327,28 +316,20 @@
           <span class="agent-select-name">{m.sidebar_filters_all_agents()}</span>
         </button>
         {#each sortedAgents as agent (agent.name)}
-          {@const selected =
-            sessions.isAgentSelected(agent.name)}
+          {@const selected = sessions.isAgentSelected(agent.name)}
           <button
             class="agent-select-row"
             class:selected
             style:--agent-color={agentColor(agent.name)}
             style:--agent-foreground={agentForeground(agent.name)}
-            onclick={() =>
-              sessions.toggleAgentFilter(agent.name)}
+            onclick={() => sessions.toggleAgentFilter(agent.name)}
           >
-            <span
-              class="agent-check"
-              class:on={selected}
-            >
+            <span class="agent-check" class:on={selected}>
               {#if selected}
                 <CheckIcon size="9" strokeWidth="2.4" aria-hidden="true" />
               {/if}
             </span>
-            <span
-              class="agent-dot-mini"
-              style:background={agentColor(agent.name)}
-            ></span>
+            <span class="agent-dot-mini" style:background={agentColor(agent.name)}></span>
             <span class="agent-select-name">
               {agentLabel(agent.name)}
             </span>
@@ -363,14 +344,21 @@
         {/each}
       </div>
     </div>
-    {#if sessions.machines.length > 0 || sessions.machineFilterPending || sessions.machineFilterUpdateFailed || sessions.machineFilterError}
+    {#if
+      sessions.machines.length > 0 ||
+      sessions.machineFilterPending ||
+      sessions.machineFilterUpdateFailed ||
+      sessions.machineFilterError
+    }
       <div class="filter-section">
         <div class="filter-section-label">{m.sidebar_filters_machine()}</div>
         {#if sessions.machineFilterUpdateFailed}
           <p class="agent-select-empty" role="alert">{m.sidebar_filters_machine_update_failed()}</p>
         {/if}
         {#if sessions.machineFilterError}<p role="alert">{sessions.machineFilterError}</p>{/if}
-        {#if sessions.machineFilterPending}<p class="agent-select-empty" role="status">{m.sidebar_filters_machine_loading()}</p>{/if}
+        {#if sessions.machineFilterPending}
+          <p class="agent-select-empty" role="status">{m.sidebar_filters_machine_loading()}</p>
+        {/if}
         {#if sessions.machines.length > 5}
           <input
             class="agent-search"
@@ -379,10 +367,9 @@
             bind:value={machineSearch}
           />
         {/if}
-        <div class="agent-select-list">
+        <div class="agent-select-list" {@attach overlayScrollbars({ axis: "y" })}>
           {#each sortedMachines as machine (machine)}
-            {@const selected =
-              sessions.isMachineSelected(machine)}
+            {@const selected = sessions.isMachineSelected(machine)}
             <button
               class="agent-select-row"
               class:selected
@@ -390,13 +377,9 @@
               style:--agent-foreground={"var(--accent-blue-foreground)"}
               title={machine}
               disabled={sessions.machineRowsDisabled}
-              onclick={() =>
-                sessions.toggleMachineFilter(machine)}
+              onclick={() => sessions.toggleMachineFilter(machine)}
             >
-              <span
-                class="agent-check"
-                class:on={selected}
-              >
+              <span class="agent-check" class:on={selected}>
                 {#if selected}
                   <CheckIcon size="9" strokeWidth="2.4" aria-hidden="true" />
                 {/if}
@@ -415,6 +398,25 @@
         </div>
       </div>
     {/if}
+    <div class="filter-section">
+      <div class="filter-section-label">{m.sidebar_filters_branch()}</div>
+      <BranchPicker
+        mode="multi"
+        selected={selectedBranchNames}
+        projects={sessions.selectedProjects}
+        search={searchSessionBranches}
+        label={m.sidebar_filters_branch()}
+        allLabel={m.activity_all_branches()}
+        selectedLabel={selectedBranchLabel}
+        placeholder={m.sidebar_filters_search_branches()}
+        clearSearchLabel={m.shared_branch_clear_search()}
+        loadingLabel={m.shared_branch_loading()}
+        emptyLabel={m.shared_branch_no_match()}
+        refineLabel={m.shared_branch_refine()}
+        noBranchLabel={m.shared_no_branch()}
+        onChange={updateBranches}
+      />
+    </div>
     {#if showLabelFilters}
       <div class="filter-section">
         <div class="filter-section-label">{m.sidebar_filters_labels()}</div>
@@ -467,9 +469,8 @@
             class="pill-btn"
             class:active={sessions.filters.minUserMessages === n}
             onclick={() =>
-              sessions.setMinUserMessagesFilter(
-                sessions.filters.minUserMessages === n ? 0 : n,
-              )}
+              sessions.setMinUserMessagesFilter(sessions.filters.minUserMessages === n ? 0 : n)
+            }
           >
             {n}
           </button>
@@ -480,10 +481,7 @@
     {@render extraSections?.()}
 
     {#if hasFilters || (showDisplay && groupMode !== "none")}
-      <button
-        class="clear-filters-btn"
-        onclick={clearFilters}
-      >
+      <button class="clear-filters-btn" onclick={clearFilters}>
         {m.sidebar_filters_clear_filters()}
       </button>
     {/if}
@@ -500,7 +498,9 @@
     height: 24px;
     border-radius: 4px;
     color: var(--text-muted);
-    transition: color 0.1s, background 0.1s;
+    transition:
+      color 0.1s,
+      background 0.1s;
   }
 
   .filter-btn:hover {
@@ -530,7 +530,6 @@
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;
-    scrollbar-gutter: stable;
     /* Card chrome comes from the shared kit-popover-card class; a deeper
        shadow lifts it clear of the rows underneath. */
     padding: 6px;
@@ -611,7 +610,9 @@
     color: var(--text-secondary);
     text-align: left;
     border-radius: 4px;
-    transition: background 0.1s, color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s;
   }
 
   .toggle-label {
@@ -649,7 +650,9 @@
     border-radius: 3px;
     border: 1.5px solid var(--text-muted);
     flex-shrink: 0;
-    transition: background 0.1s, border-color 0.1s;
+    transition:
+      background 0.1s,
+      border-color 0.1s;
   }
 
   .toggle-check.on {
@@ -705,7 +708,9 @@
     color: var(--text-secondary);
     text-align: left;
     border-radius: 3px;
-    transition: background 0.08s, color 0.08s;
+    transition:
+      background 0.08s,
+      color 0.08s;
     flex-shrink: 0;
   }
 
@@ -716,11 +721,7 @@
   .agent-select-row.selected {
     color: var(--agent-color, var(--accent-blue));
     font-weight: 500;
-    background: color-mix(
-      in srgb,
-      var(--agent-color, var(--accent-blue)) 10%,
-      transparent
-    );
+    background: color-mix(in srgb, var(--agent-color, var(--accent-blue)) 10%, transparent);
   }
 
   .agent-check {
@@ -729,7 +730,9 @@
     border-radius: 3px;
     border: 1.5px solid var(--text-muted);
     flex-shrink: 0;
-    transition: background 0.1s, border-color 0.1s;
+    transition:
+      background 0.1s,
+      border-color 0.1s;
     color: var(--agent-foreground, var(--accent-blue-foreground));
     display: flex;
     align-items: center;

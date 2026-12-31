@@ -11,6 +11,7 @@ import (
 )
 
 func TestEngineClassifyWorkBuddyPaths(t *testing.T) {
+	t.Parallel()
 	db := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), db, EngineConfig{
@@ -47,6 +48,7 @@ func TestEngineClassifyWorkBuddyPaths(t *testing.T) {
 }
 
 func TestEngineClassifyWorkBuddyProjectNamedSubagentsAsMainSession(t *testing.T) {
+	t.Parallel()
 	db := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), db, EngineConfig{

@@ -1,0 +1,3 @@
+{"type":"session_meta","timestamp":"2025-01-01T00:00:00Z","payload":{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","cwd":"/work/private/Desktop"}}
+{"type":"response_item","timestamp":"2025-01-01T00:00:01Z","payload":{"role":"user","content":[{"type":"input_text","text":"Review this change"}]}}
+{"type":"session_meta","timestamp":"2025-01-01T00:01:00Z","payload":{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","cwd":"/work/shared/Desktop"}}

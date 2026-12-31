@@ -25,7 +25,7 @@ func (db *DB) RemoteImportDataVersion(
 		return 0, err
 	}
 	var raw string
-	err = db.getReader().QueryRowContext(ctx,
+	err = db.Reader().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`, key,
 	).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -53,7 +53,7 @@ func (db *DB) SetRemoteImportDataVersion(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	key, err := remoteImportDataVersionMetadataKey(host)
@@ -64,9 +64,9 @@ func (db *DB) SetRemoteImportDataVersion(
 		return fmt.Errorf("invalid remote import data version %d", version)
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	if _, err := db.getWriter().ExecContext(ctx, `
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	if _, err := db.Writer().ExecContext(ctx, `
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET

@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { test, expect } from "@playwright/test";
 import { SessionsPage } from "./pages/sessions-page";
 import { clickNavTab } from "./helpers/nav";
+import { settle } from "./helpers/settle";
 import {
   createMockSessions,
   handleSessionsRoute,
@@ -79,10 +80,30 @@ test("session previews hide a leading system-reminder envelope", async ({ page }
   }
 });
 
+for (const showYear of [false, true]) {
+  test(`double-clicking a session title starts a rename (year in dates: ${showYear})`, async ({
+    page,
+  }) => {
+    // With the year shown, the title row uses display: contents; the title
+    // must still sit above the row's stretched session link.
+    await page.addInitScript(
+      (value) => localStorage.setItem("agentsview-always-show-year", value),
+      String(showYear),
+    );
+    const sp = new SessionsPage(page);
+    await sp.goto();
+    await sp.sessionItems.first().locator(".session-name").dblclick();
+    await expect(sp.sessionItems.first().locator(".kit-inline-rename input")).toBeFocused();
+  });
+}
+
 test.describe("Session list", () => {
   let sp: SessionsPage;
 
   test.beforeEach(async ({ page }) => {
+    // Rolling ranges refresh on entry. Keep today stable when comparing
+    // selected and restored dates across navigation, even across midnight.
+    await page.clock.setFixedTime(new Date());
     sp = new SessionsPage(page);
     await sp.goto();
   });
@@ -109,11 +130,12 @@ test.describe("Session list", () => {
       .toBeVisible({ timeout: 5_000 })
       .then(() => true)
       .catch(() => false);
-    expect(hasMessages || process.env.AGENTSVIEW_E2E_BACKEND === "duckdb").toBe(true);
+    expect(hasMessages).toBe(true);
     await expect(sessionWithMessages).toHaveClass(/active/);
     await expect(sp.sessionItems).toHaveCount(TOTAL_SESSIONS);
+    await settle(page);
 
-    await sessionWithMessages.focus();
+    await sessionWithMessages.locator(".session-info-link").focus();
     const activeSessionBefore = await sessionWithMessages.getAttribute("data-session-id");
     await page.keyboard.press("ArrowDown");
     await expect(page.locator('.session-item[aria-current="page"]')).not.toHaveAttribute(
@@ -207,7 +229,7 @@ test.describe("Session list", () => {
     await page.getByRole("button", { name: "Settings" }).click();
     await page
       .getByRole("navigation", { name: "Settings" })
-      .locator("button", { hasText: "Date ranges" })
+      .locator("button", { hasText: "General" })
       .click();
     await page.getByRole("switch", { name: "Link date ranges across pages" }).check();
 
@@ -257,7 +279,7 @@ test.describe("Session list", () => {
     await page.getByRole("button", { name: "Settings" }).click();
     await page
       .getByRole("navigation", { name: "Settings" })
-      .locator("button", { hasText: "Date ranges" })
+      .locator("button", { hasText: "General" })
       .click();
     await page.getByRole("switch", { name: "Link date ranges across pages" }).check();
 
@@ -275,4 +297,56 @@ test.describe("Session list", () => {
     await expect(page.locator(".kit-date-range-picker__trigger")).toContainText("2026-05-01");
     await expect(page.locator(".kit-date-range-picker__trigger")).toContainText("2026-05-07");
   });
+});
+
+test("Escape in the branch filter closes only the filter's list", async ({ page }) => {
+  const sp = new SessionsPage(page);
+  await sp.goto();
+  await sp.selectFirstSession();
+  const header = page.locator(".session-breadcrumb");
+  await page.locator("#session-sidebar").getByRole("button", { name: "Filters" }).click();
+  const trigger = page.locator("#session-sidebar .branch-picker-trigger");
+  const list = page.locator(".branch-picker-panel [role=listbox]");
+
+  // Focus on the trigger is outside the list's panel.
+  await trigger.click();
+  await expect(list).toBeVisible();
+  await trigger.focus();
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(header).toBeVisible();
+
+  // The palette takes focus as it opens, so nothing stays open beneath it.
+  await trigger.click();
+  await expect(list).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog");
+  await expect(palette).toBeVisible();
+  await expect(list).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(palette).toBeHidden();
+  await expect(header).toBeVisible();
+});
+
+test("Escape clears selected sessions before it closes the open one", async ({ page }) => {
+  const sp = new SessionsPage(page);
+  await sp.goto();
+  await sp.selectFirstSession();
+  const header = page.locator(".session-breadcrumb");
+  await page.getByRole("button", { name: "Multi-select", exact: true }).click();
+  const checked = page.locator(".select-checkbox.checked");
+  await page.getByRole("button", { name: "Select session" }).first().click();
+  await expect(checked).toHaveCount(1);
+
+  // Without a key up in between, the second press is a held key's repeat.
+  await page.keyboard.down("Escape");
+  await page.keyboard.down("Escape");
+  await page.keyboard.up("Escape");
+  await expect(page.locator(".batch-toolbar")).toBeHidden();
+  await expect(checked).toHaveCount(0);
+  await expect(header).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(header).toBeHidden();
 });

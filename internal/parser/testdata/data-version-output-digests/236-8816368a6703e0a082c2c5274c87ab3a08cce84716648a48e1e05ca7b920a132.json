@@ -1,0 +1,9 @@
+{
+  "version": 236,
+  "digest": "8816368a6703e0a082c2c5274c87ab3a08cce84716648a48e1e05ca7b920a132",
+  "providers": {
+    "copilot": {
+      "session-state/skills.jsonl": "2b36ee0378b643c348db147ac2323f9f12424ce444b5538e5d9192d2bec10c19"
+    }
+  }
+}

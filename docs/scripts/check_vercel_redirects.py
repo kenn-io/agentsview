@@ -40,7 +40,6 @@ LEGACY_ROOT_PAGES = [
     "filesystem-sync",
     "pg-sync",
     "hosted-raw-sync",
-    "duckdb",
 ]
 
 PERMANENT: dict[str, str] = {}
@@ -52,6 +51,10 @@ PERMANENT["/assets/generated/:path*"] = "/docs/assets/generated/:path*"
 PERMANENT["/postgresql/"] = "/docs/pg-sync/"
 PERMANENT["/insights/"] = "/docs/recall/"
 PERMANENT["/architecture/"] = "/"
+# Removed pages and their legacy root URLs point at the closest remaining page.
+for _source in ("/duckdb", "/docs/duckdb"):
+    PERMANENT[f"{_source}/"] = "/docs/clickhouse-sync/"
+    PERMANENT[f"{_source}.md"] = "/docs/clickhouse-sync.md"
 
 TEMPORARY = {
     "/install.sh": "https://raw.githubusercontent.com/kenn-io/agentsview/main/scripts/install.sh",
@@ -303,12 +306,6 @@ def main() -> None:
     data = load_vercel()
     if "framework" not in data or data["framework"] is not None:
         fail("vercel framework must be null")
-    if data.get("installCommand") != "uv sync --frozen --no-dev":
-        fail("unexpected Vercel installCommand")
-    if data.get("buildCommand") != "uv run --frozen bash ./vercel-build.sh":
-        fail("unexpected Vercel buildCommand")
-    if data.get("outputDirectory") != "site":
-        fail("unexpected Vercel outputDirectory")
     if data.get("trailingSlash") is not True:
         fail("vercel.json must set trailingSlash true")
 

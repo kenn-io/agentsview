@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawclient"
@@ -245,7 +246,7 @@ func TestRawClientEndToEnd(t *testing.T) {
 			require.NoError(t, os.Mkdir(project, 0o700))
 			path := filepath.Join(project, "session.jsonl")
 			require.NoError(t, os.WriteFile(path, body, 0o600))
-			provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)
@@ -297,6 +298,25 @@ func newE2ERawSyncApplication(
 	uploads *e2EUploadSessionStore,
 ) (*server.Server, *rawsync.DeviceAuthService) {
 	t.Helper()
+	srv, auth, _ := newE2ERawSyncApplicationWithObjects(t, uploads)
+	return srv, auth
+}
+
+// NewRawSyncServerForTest exposes the real HTTP custody fixture to integration
+// tests that also import rawupload.
+func NewRawSyncServerForTest(t *testing.T) (*httptest.Server, *rawsync.DeviceAuthService, rawsync.ObjectStore) {
+	t.Helper()
+	srv, auth, objects := newE2ERawSyncApplicationWithObjects(t, newE2EUploadSessionStore())
+	httpServer := httptest.NewServer(srv.Handler())
+	t.Cleanup(httpServer.Close)
+	return httpServer, auth, objects
+}
+
+func newE2ERawSyncApplicationWithObjects(
+	t *testing.T,
+	uploads *e2EUploadSessionStore,
+) (*server.Server, *rawsync.DeviceAuthService, rawsync.ObjectStore) {
+	t.Helper()
 
 	repository, err := artifact.OpenRepository(t.Context(), t.TempDir())
 	require.NoError(t, err)
@@ -328,7 +348,7 @@ func newE2ERawSyncApplication(
 		server.WithRawSyncServices(auth, custody),
 		server.WithRawSyncUploads(uploadService),
 	)
-	return srv, auth
+	return srv, auth, objects
 }
 
 // e2EDeviceAuthStore is an in-memory DeviceAuthStore backed by maps. It

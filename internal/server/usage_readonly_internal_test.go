@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 // readOnlyUsageSpy stubs the Store interface and returns
@@ -13,35 +15,41 @@ import (
 // verify the handlers map the sentinel error to 501 Not
 // Implemented without spinning up a real PG instance.
 type readOnlyUsageSpy struct {
-	db.Store
+	archivedb.Store
 }
 
 func (readOnlyUsageSpy) GetDailyUsage(
-	_ context.Context, _ db.UsageFilter,
-) (db.DailyUsageResult, error) {
-	return db.DailyUsageResult{}, db.ErrReadOnly
+	_ context.Context, _ usagedb.UsageFilter,
+) (usagedb.DailyUsageResult, error) {
+	return usagedb.DailyUsageResult{}, db.ErrReadOnly
+}
+
+func (readOnlyUsageSpy) GetHourlyUsage(
+	_ context.Context, _ usagedb.UsageFilter,
+) (usagedb.HourlyUsageResult, error) {
+	return usagedb.HourlyUsageResult{}, db.ErrReadOnly
 }
 
 func (readOnlyUsageSpy) GetPlanUsageSessionCounts(
-	_ context.Context, _ db.UsageFilter,
-) (db.PlanUsageSessionCounts, error) {
-	return db.PlanUsageSessionCounts{}, db.ErrReadOnly
+	_ context.Context, _ usagedb.UsageFilter,
+) (usagedb.PlanUsageSessionCounts, error) {
+	return usagedb.PlanUsageSessionCounts{}, db.ErrReadOnly
 }
 
 func (readOnlyUsageSpy) GetTopSessionsByCost(
-	_ context.Context, _ db.UsageFilter, _ int,
-) ([]db.TopSessionEntry, error) {
+	_ context.Context, _ usagedb.UsageFilter, _ int,
+) ([]usagedb.TopSessionEntry, error) {
 	return nil, db.ErrReadOnly
 }
 
 func (readOnlyUsageSpy) GetUsageSessionCounts(
-	_ context.Context, _ db.UsageFilter,
-) (db.UsageSessionCounts, error) {
-	return db.UsageSessionCounts{}, db.ErrReadOnly
+	_ context.Context, _ usagedb.UsageFilter,
+) (usagedb.UsageSessionCounts, error) {
+	return usagedb.UsageSessionCounts{}, db.ErrReadOnly
 }
 
 func (readOnlyUsageSpy) GetUsageMatchingSessionCount(
-	_ context.Context, _ db.UsageFilter,
+	_ context.Context, _ usagedb.UsageFilter,
 ) (int, error) {
 	return 0, db.ErrReadOnly
 }
@@ -64,6 +72,11 @@ func TestUsageHandlers_ReturnNotImplementedOnReadOnlyStore(
 		{
 			name: "summary",
 			path: "/api/v1/usage/summary?" +
+				"from=2024-06-01&to=2024-06-03",
+		},
+		{
+			name: "hourly",
+			path: "/api/v1/usage/hourly?" +
 				"from=2024-06-01&to=2024-06-03",
 		},
 		{

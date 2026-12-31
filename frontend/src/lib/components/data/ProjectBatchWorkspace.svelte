@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Chip, IconButton } from "@kenn-io/kit-ui";
+  import { Chip, IconButton, isComposingKey } from "@kenn-io/kit-ui";
   import { XIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
   import type { DbProjectInventoryRow } from "../../api/generated/index";
@@ -22,14 +22,14 @@
   const sessionCount = $derived(rows.reduce((sum, row) => sum + row.sessions, 0));
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && !isComposingKey(event)) {
       event.stopPropagation();
       onClose();
     }
   }
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape is a scoped shortcut; the panel close button is the accessible control) -->
 <section class="workspace" aria-label={m.data_batch_workspace_label()} {onkeydown}>
   <header class="workspace-header">
     <div class="workspace-title">
@@ -87,7 +87,9 @@
     flex-wrap: wrap;
   }
 
-  .title-line { gap: 8px; }
+  .title-line {
+    gap: 8px;
+  }
   .project-facts {
     gap: var(--space-6);
     margin-top: 7px;

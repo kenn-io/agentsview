@@ -2,6 +2,8 @@ package rawcheckpoint
 
 import (
 	"crypto/sha256"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -44,6 +46,97 @@ func TestBackfillSelectionAndSealRequireDurablePass(t *testing.T) {
 	progress, err = store.CompleteBackfill(t.Context(), "run-a")
 	require.NoError(t, err)
 	require.True(t, progress.Complete)
+}
+
+func TestBackfillHermesProfilesContainerSelectionCompatibility(t *testing.T) {
+	setup := func(t *testing.T, container bool) (*Store, BackfillRunSpec) {
+		t.Helper()
+		store, _ := openOutboxTestStore(t, 1<<20)
+		require.NoError(t, store.SetDevice(t.Context(), "device-a"))
+		root, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentHermes, t.TempDir())
+		require.NoError(t, err)
+		spec := BackfillRunSpec{
+			RunID: "run-a", DeviceID: "device-a", Destination: "https://ingest.example",
+			Providers: []parser.AgentType{parser.AgentHermes},
+			Roots: []BackfillSelection{{
+				Provider: parser.AgentHermes, ConfiguredRootID: root.ID,
+				HermesProfilesContainer: container,
+			}},
+		}
+		_, err = store.BeginBackfill(t.Context(), spec)
+		require.NoError(t, err)
+		return store, spec
+	}
+	setSelection := func(t *testing.T, store *Store, selection []byte) {
+		t.Helper()
+		_, err := store.db.ExecContext(t.Context(), `UPDATE backfill_runs SET selection=? WHERE run_id='run-a'`, string(selection))
+		require.NoError(t, err)
+	}
+
+	t.Run("run saved before the field resumes", func(t *testing.T) {
+		store, spec := setup(t, false)
+		roots, err := store.BackfillRoots(t.Context(), spec.RunID, parser.AgentHermes)
+		require.NoError(t, err)
+		require.Len(t, roots, 1)
+		// The encoding released builds wrote, which had no container field.
+		type releasedSelection struct {
+			Provider         parser.AgentType
+			ConfiguredRootID string
+			ProjectPath      string
+		}
+		released, err := json.Marshal(struct {
+			Providers []parser.AgentType
+			Roots     []struct {
+				releasedSelection
+				LocalRoot string
+			}
+			Entries []BackfillEntry
+		}{
+			Providers: spec.Providers,
+			Roots: []struct {
+				releasedSelection
+				LocalRoot string
+			}{{releasedSelection{Provider: parser.AgentHermes, ConfiguredRootID: roots[0].ID}, roots[0].LocalPath}},
+		}, jsontext.AllowInvalidUTF8(true))
+		require.NoError(t, err)
+		setSelection(t, store, released)
+
+		_, err = store.BeginBackfill(t.Context(), spec)
+		require.NoError(t, err, "a saved backfill must resume with its previous selection encoding")
+		roots, err = store.BackfillRoots(t.Context(), spec.RunID, parser.AgentHermes)
+		require.NoError(t, err)
+		require.Len(t, roots, 1)
+		require.False(t, roots[0].HermesProfilesContainer)
+	})
+
+	t.Run("container role round-trips", func(t *testing.T) {
+		store, spec := setup(t, true)
+		var stored string
+		require.NoError(t, store.db.QueryRowContext(t.Context(), `SELECT selection FROM backfill_runs WHERE run_id='run-a'`).Scan(&stored))
+		// Saved runs use this wire key; renaming it would block their resume.
+		require.Contains(t, stored, `"hermes_profiles_container":true`)
+		_, err := store.BeginBackfill(t.Context(), spec)
+		require.NoError(t, err)
+		roots, err := store.BackfillRoots(t.Context(), spec.RunID, parser.AgentHermes)
+		require.NoError(t, err)
+		require.Len(t, roots, 1)
+		require.True(t, roots[0].HermesProfilesContainer)
+	})
+
+	t.Run("newer selection members are refused", func(t *testing.T) {
+		store, spec := setup(t, true)
+		var stored string
+		require.NoError(t, store.db.QueryRowContext(t.Context(), `SELECT selection FROM backfill_runs WHERE run_id='run-a'`).Scan(&stored))
+		var snapshot map[string]any
+		require.NoError(t, json.Unmarshal([]byte(stored), &snapshot))
+		snapshot["Roots"].([]any)[0].(map[string]any)["FutureRootRole"] = "shard"
+		future, err := json.Marshal(snapshot)
+		require.NoError(t, err)
+		setSelection(t, store, future)
+
+		_, err = store.BackfillRoots(t.Context(), spec.RunID, parser.AgentHermes)
+		require.ErrorIs(t, err, ErrBackfillConflict)
+	})
 }
 
 func TestBackfillPublicationReceiptAndLostGeneration(t *testing.T) {
@@ -208,7 +301,7 @@ func TestBackfillVersionEightMigrationPreservesQueueAndReceipt(t *testing.T) {
 	queued, found, err := store.QueueTombstone(t.Context(), gen.Source)
 	require.NoError(t, err)
 	require.True(t, found)
-	for _, statement := range []string{`DROP INDEX raw_source_base_objects_object_idx`, `DROP TRIGGER backfill_generation_deleted`, `DROP TABLE backfill_members`, `DROP TABLE backfill_roots`, `DROP TABLE backfill_providers`, `DROP TABLE backfill_runs`, `ALTER TABLE outbox_config DROP COLUMN destination`, `PRAGMA user_version=8`} {
+	for _, statement := range []string{`DROP INDEX raw_sources_last_captured_at_idx`, `DROP INDEX raw_sources_head_acknowledged_at_idx`, `ALTER TABLE raw_sources DROP COLUMN last_captured_at`, `ALTER TABLE raw_sources DROP COLUMN head_acknowledged_at`, `DROP INDEX raw_source_base_objects_object_idx`, `DROP TRIGGER backfill_generation_deleted`, `DROP TABLE backfill_members`, `DROP TABLE backfill_roots`, `DROP TABLE backfill_providers`, `DROP TABLE backfill_runs`, `ALTER TABLE outbox_config DROP COLUMN destination`, `PRAGMA user_version=8`} {
 		_, err = store.db.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
 	}
@@ -264,7 +357,7 @@ func TestFreshSchemaMatchesVersionEightMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "migrated.db")
 	store, err := Open(t.Context(), path)
 	require.NoError(t, err)
-	for _, statement := range []string{`DROP INDEX raw_source_base_objects_object_idx`, `DROP TRIGGER backfill_generation_deleted`, `DROP TABLE backfill_members`, `DROP TABLE backfill_roots`, `DROP TABLE backfill_providers`, `DROP TABLE backfill_runs`, `ALTER TABLE outbox_config DROP COLUMN destination`, `PRAGMA user_version=8`} {
+	for _, statement := range []string{`DROP INDEX raw_sources_last_captured_at_idx`, `DROP INDEX raw_sources_head_acknowledged_at_idx`, `ALTER TABLE raw_sources DROP COLUMN last_captured_at`, `ALTER TABLE raw_sources DROP COLUMN head_acknowledged_at`, `DROP INDEX raw_source_base_objects_object_idx`, `DROP TRIGGER backfill_generation_deleted`, `DROP TABLE backfill_members`, `DROP TABLE backfill_roots`, `DROP TABLE backfill_providers`, `DROP TABLE backfill_runs`, `ALTER TABLE outbox_config DROP COLUMN destination`, `PRAGMA user_version=8`} {
 		_, err = store.db.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
 	}

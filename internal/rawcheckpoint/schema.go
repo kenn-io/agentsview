@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-const schemaVersion = 10
+const schemaVersion = 11
 
 func (s *Store) init(ctx context.Context) error {
 	var version int
@@ -97,6 +97,13 @@ func (s *Store) init(ctx context.Context) error {
 		for _, statement := range versionTenMigrationStatements {
 			if _, err := tx.ExecContext(ctx, statement); err != nil {
 				return fmt.Errorf("rawcheckpoint: migrate schema to version 10: %w", err)
+			}
+		}
+	}
+	if version < 11 {
+		for _, statement := range versionElevenMigrationStatements {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("rawcheckpoint: migrate schema to version 11: %w", err)
 			}
 		}
 	}
@@ -366,4 +373,21 @@ var versionEightMigrationStatements = []string{
 var versionTenMigrationStatements = []string{
 	`CREATE INDEX raw_source_base_objects_object_idx
 		ON raw_source_base_objects(sha256, length)`,
+}
+
+// Record when each source was last captured and when its head was last
+// acknowledged, backfill existing rows, and index both timestamps so frequent
+// daemon status summaries avoid full raw_sources table scans.
+var versionElevenMigrationStatements = []string{
+	`ALTER TABLE raw_sources ADD COLUMN head_acknowledged_at TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE raw_sources ADD COLUMN last_captured_at TEXT NOT NULL DEFAULT ''`,
+	`UPDATE raw_sources SET last_captured_at = updated_at
+		WHERE latest_capture_id != '' AND last_captured_at = ''`,
+	`UPDATE raw_sources SET head_acknowledged_at = updated_at
+		WHERE head_receipt != '' AND head_acknowledged_at = ''
+			AND (latest_capture_id = '' OR latest_capture_id = head_capture_id)`,
+	`CREATE INDEX raw_sources_last_captured_at_idx
+		ON raw_sources(last_captured_at) WHERE last_captured_at != ''`,
+	`CREATE INDEX raw_sources_head_acknowledged_at_idx
+		ON raw_sources(head_acknowledged_at) WHERE head_acknowledged_at != ''`,
 }

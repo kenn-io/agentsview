@@ -10,44 +10,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
-
-// testConfigWithClaudeFixture builds a config pointing at a temp data dir and a
-// Claude projects dir seeded with three parseable sessions.
-func testConfigWithClaudeFixture(t *testing.T) config.Config {
-	t.Helper()
-	dataDir := t.TempDir()
-	claudeDir := t.TempDir()
-	for i := range 3 {
-		projDir := filepath.Join(claudeDir, fmt.Sprintf("-home-proj%d", i))
-		require.NoError(t, os.MkdirAll(projDir, 0o755))
-		content := testjsonl.NewSessionBuilder().
-			AddClaudeUser("2026-01-01T00:00:00Z", "hello").
-			AddClaudeAssistant("2026-01-01T00:00:01Z", "hi").
-			String()
-		require.NoError(t, os.WriteFile(
-			filepath.Join(projDir, fmt.Sprintf("session%d.jsonl", i)),
-			[]byte(content), 0o644,
-		))
-	}
-	return config.Config{
-		DataDir:        dataDir,
-		DBPath:         filepath.Join(dataDir, "sessions.db"),
-		InstallationID: "0123456789abcdef0123456789abcdef",
-		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {claudeDir},
-		},
-	}
-}
 
 // decodeSingleResult scans NDJSON worker output and returns the sole terminal
 // result, failing the test if the count is not exactly one.
@@ -69,8 +49,26 @@ func decodeSingleResult(t *testing.T, out *bytes.Buffer) workerResult {
 	return results[0]
 }
 
+type vanishOnSyncProgress struct {
+	bytes.Buffer
+	path    string
+	removed bool
+}
+
+func (w *vanishOnSyncProgress) Write(p []byte) (int, error) {
+	var line workerLine
+	if !w.removed && json.Unmarshal(bytes.TrimSpace(p), &line) == nil && line.Progress != nil && line.Progress.Phase == sync.PhaseSyncing && line.Progress.SessionsTotal > 0 {
+		if err := os.Remove(w.path); err != nil {
+			return 0, err
+		}
+		w.removed = true
+	}
+	return w.Buffer.Write(p)
+}
+
 func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	t.Parallel()
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &out))
 
@@ -100,8 +98,47 @@ func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
 		"public SyncStats fields must survive the NDJSON protocol")
 }
 
+func TestSyncWorkerStartupRecovery(t *testing.T) {
+	for _, request := range []syncWorkerRequest{{Mode: "startup"}, {Mode: "sync", Startup: true}, {Mode: "resync-build", Startup: true}} {
+		t.Run(request.Mode, func(t *testing.T) {
+			cfg := clitest.ConfigWithClaudeFixture(t)
+			if request.Mode == "resync-build" {
+				database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
+				require.NoError(t, err)
+				require.NoError(t, database.Close())
+			}
+			out := &vanishOnSyncProgress{path: filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0", "session0.jsonl")}
+			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, request, out))
+			require.True(t, out.removed)
+			result := decodeSingleResult(t, &out.Buffer)
+			assert.Zero(t, result.Failed)
+		})
+	}
+}
+
+func TestSyncWorkerLeavesMessageFTSRepairToDaemon(t *testing.T) {
+	for _, mode := range []string{"startup", "sync", "audit"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := clitest.ConfigWithClaudeFixture(t)
+			database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
+			require.NoError(t, err)
+			require.NoError(t, database.DropFTS(t.Context()))
+			require.NoError(t, database.Close())
+			var out bytes.Buffer
+			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: mode}, &out))
+			database, err = archivedb.Wrap(db.OpenDaemonWithProgress(t.Context(), cfg.DBPath, cfg.ArchiveContent, nil))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			require.False(t, database.HasFTS(t.Context()))
+			require.NoError(t, database.RepairMessageFTS(t.Context()))
+			assert.True(t, database.HasFTS(t.Context()))
+		})
+	}
+}
+
 func TestSyncWorkerAuditModeForwardsReconciliationProgress(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	t.Parallel()
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "audit"}, &out))
 
@@ -123,7 +160,7 @@ func TestSyncWorkerAuditModeForwardsReconciliationProgress(t *testing.T) {
 }
 
 func TestSyncWorkerStartupUsesConfiguredSourceMachine(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	claudeRoot := cfg.AgentDirs[parser.AgentClaude][0]
 	cfg.SourceMachines = map[parser.AgentType]map[string]string{
 		parser.AgentClaude: {claudeRoot: "archivebox"},
@@ -133,7 +170,7 @@ func TestSyncWorkerStartupUsesConfiguredSourceMachine(t *testing.T) {
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &out))
 	assert.Equal(t, "ok", decodeSingleResult(t, &out).Status)
 
-	database, err := db.OpenReadOnly(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer database.Close()
 	page, err := database.ListSessions(t.Context(), db.SessionFilter{})
@@ -147,8 +184,8 @@ func TestSyncWorkerStartupUsesConfiguredSourceMachine(t *testing.T) {
 func TestSyncWorkerReportsAbortAsFailure(t *testing.T) {
 	for _, mode := range []string{"startup", "resync-build"} {
 		t.Run(mode, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
-			database, err := openDB(t.Context(), cfg)
+			cfg := clitest.ConfigWithClaudeFixture(t)
+			database, err := daemonctl.OpenDB(t.Context(), cfg)
 			require.NoError(t, err)
 			require.NoError(t, database.Close())
 			ctx, cancel := context.WithCancel(t.Context())
@@ -176,7 +213,23 @@ func TestSyncWorkerResyncBuildReportsMissingArchive(t *testing.T) {
 	assert.False(t, result.DiscoveryComplete)
 }
 
+func TestWorkerResultPreservesFileFailureAcrossProtocol(t *testing.T) {
+	t.Parallel()
+	const failure = "session.jsonl: permission denied"
+	result := workerResultFromStats(t.Context(), sync.SyncStats{
+		Failed:      1,
+		FileFailure: failure,
+	})
+	var wire bytes.Buffer
+	require.NoError(t, json.MarshalWrite(&wire, workerLine{Result: &result}))
+
+	decoded, err := readWorkerResult(&wire, nil)
+	require.NoError(t, err)
+	assert.Equal(t, failure, statsFromWorkerResult(decoded).FileFailure)
+}
+
 func TestWorkerResultPreservesTombstonesAcrossProtocol(t *testing.T) {
+	t.Parallel()
 	result := workerResultFromStats(t.Context(), sync.SyncStats{
 		Tombstoned: 2,
 		Aborted:    true,
@@ -192,9 +245,26 @@ func TestWorkerResultPreservesTombstonesAcrossProtocol(t *testing.T) {
 		"the daemon-side stats must retain tombstones after JSON decoding")
 }
 
+func TestWorkerResultPreservesPlaceholdersDeletedAcrossProtocol(t *testing.T) {
+	t.Parallel()
+	stats := sync.SyncStats{Aborted: true}
+	stats.SetPlaceholdersDeleted(3)
+	result := workerResultFromStats(t.Context(), stats)
+	var wire bytes.Buffer
+	require.NoError(t, json.MarshalWrite(&wire, workerLine{Result: &result}))
+
+	decoded, err := readWorkerResult(&wire, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 3, decoded.PlaceholdersDeleted)
+	assert.True(t, workerResultHasSessionChanges(decoded))
+	restored := statsFromWorkerResult(decoded)
+	assert.Equal(t, 3, restored.PlaceholdersDeleted())
+	assert.True(t, restored.ChangedArchive())
+}
+
 func TestSyncWorkerFailsWhenWriteLockHeld(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
-	holdWriteOwnerLockForTest(t, cfg.DataDir) // hold db.write.lock like a daemon
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	runtimetest.HoldWriteOwnerLock(t, cfg.DataDir) // hold db.write.lock like a daemon
 	var out bytes.Buffer
 	err := runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &out)
 	require.Error(t, err)
@@ -202,7 +272,7 @@ func TestSyncWorkerFailsWhenWriteLockHeld(t *testing.T) {
 }
 
 func TestSyncWorkerRejectsUnknownMode(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	err := runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "bogus"}, &out)
 	require.Error(t, err)
@@ -210,10 +280,10 @@ func TestSyncWorkerRejectsUnknownMode(t *testing.T) {
 }
 
 func TestSyncWorkerResyncBuildModeBuildsReplacement(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	// Seed the archive the worker rebuilds from, then close it so the worker
 	// opens it read-only exactly as it does under the daemon's write barrier.
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
@@ -230,8 +300,120 @@ func TestSyncWorkerResyncBuildModeBuildsReplacement(t *testing.T) {
 		"worker must leave the built replacement for the daemon to swap")
 }
 
+func TestSyncWorkerRejectsUnknownPrivacyPolicy(t *testing.T) {
+	t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
+	t.Setenv(syncWorkerPrivacyEnvVar, `{"ArchiveContent":"full","FutureRestriction":true}`)
+	cmd := newSyncWorkerCommand()
+	cmd.SetArgs([]string{"--mode", "invalid"})
+	err := cmd.ExecuteContext(t.Context())
+	require.ErrorContains(t, err, "sync-worker: loading running privacy policy")
+	assert.ErrorContains(t, err, "FutureRestriction")
+}
+
+func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
+	t.Run("disabled", func(t *testing.T) { checkWorkerPrivacyPolicy(t, 0, 30) })
+	t.Run("enabled", func(t *testing.T) { checkWorkerPrivacyPolicy(t, 30, 0) })
+}
+
+func checkWorkerPrivacyPolicy(t *testing.T, running, saved int) {
+	t.Helper()
+	t.Setenv("T3CODE_HOME", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
+	require.NoError(t, err)
+	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
+	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
+	engine.Close()
+	require.NoError(t, database.Close())
+	for i := range 2 {
+		path := filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], fmt.Sprintf("-home-proj%d", i), fmt.Sprintf("session%d.jsonl", i))
+		content := fmt.Sprintf(`{"type":"user","uuid":"u1","cwd":"/work/proj%d","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"changed"}}
+{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-bash","name":"Bash","input":{"command":"echo example"}}]}}
+{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-bash","content":"example output"}]}}
+`, i)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+	// The worker receives the running policy even after different settings are saved.
+	require.NoError(t, cfg.SaveSettings(map[string]any{
+		"tool_payload_retention_days":       saved,
+		"archive_content":                   config.ArchiveContentUsage,
+		"sync_include_cwd_prefixes":         []string{"/no-match"},
+		"result_content_blocked_categories": []string{},
+	}))
+	cfg.ToolPayloadRetentionDays = running
+	cfg.ArchiveContent = config.ArchiveContentFull
+	cfg.SyncIncludeCwdPrefixes = []string{"/work/proj0"}
+	cfg.ResultContentBlockedCategories = []string{"Bash"}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AGENTSVIEW_TEST_REAL_CLI", "1")
+	t.Setenv("CLAUDE_PROJECTS_DIR", cfg.AgentDirs[parser.AgentClaude][0])
+	result, err := launchSyncWorkerProcess(t.Context(), cfg, syncWorkerRequest{Mode: "resync-build"}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "ok", result.Status)
+	rebuilt, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), cfg.DBPath+"-resync"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, rebuilt.Close()) })
+	page, err := rebuilt.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 3)
+	var foundBash bool
+	for _, session := range page.Sessions {
+		messages, err := rebuilt.GetAllMessages(t.Context(), session.ID)
+		require.NoError(t, err)
+		require.NotEmpty(t, messages)
+		if session.ID == "session0" {
+			assert.Equal(t, "changed", messages[0].Content)
+		} else {
+			assert.Equal(t, "hello", messages[0].Content)
+		}
+		for _, message := range messages {
+			for _, call := range message.ToolCalls {
+				if call.ToolUseID == "call-bash" {
+					foundBash = true
+					if running == 0 {
+						assert.Contains(t, call.InputJSON, "echo example")
+					} else {
+						assert.Empty(t, call.InputJSON)
+					}
+					assert.Empty(t, call.ResultContent)
+					assert.Positive(t, call.ResultContentLength)
+				}
+			}
+		}
+	}
+	assert.True(t, foundBash)
+}
+
+func TestSyncWorkerResyncBuildReadsPreparedOldArchive(t *testing.T) {
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
+	require.NoError(t, err)
+	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
+	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
+	engine.Close()
+	require.NoError(t, database.Close())
+	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `DELETE FROM session_pr_links; DELETE FROM stats WHERE key = 'session_pr_links_index_ready'; PRAGMA user_version = 129`)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	// The daemon prepares the old archive before the rebuild worker reads it.
+	database, err = archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	var out bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "resync-build"}, &out))
+	result := decodeSingleResult(t, &out)
+	assert.Equal(t, "ok", result.Status)
+	assert.True(t, result.DiscoveryComplete)
+	assert.FileExists(t, cfg.DBPath+"-resync")
+}
+
 func TestSyncWorkerResyncBuildUsesConfiguredImagePolicy(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	claudeRoot := cfg.AgentDirs[parser.AgentClaude][0]
 	imageSession := filepath.Join(claudeRoot, "-home-proj0", "session0.jsonl")
 	imageContent := `[ {"type":"text","text":"before"},{"type":"input_image","image_url":"data:image/png;base64,AAEC"},{"type":"text","text":"after"} ]`
@@ -245,7 +427,7 @@ func TestSyncWorkerResyncBuildUsesConfiguredImagePolicy(t *testing.T) {
 
 	seedCfg := cfg
 	seedCfg.ToolResultImages = config.ToolResultImagesKeep
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(seedCfg))
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
@@ -257,7 +439,7 @@ func TestSyncWorkerResyncBuildUsesConfiguredImagePolicy(t *testing.T) {
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "resync-build"}, &out))
 	require.Equal(t, "ok", decodeSingleResult(t, &out).Status)
 
-	replacement, err := db.Open(t.Context(), cfg.DBPath+"-resync")
+	replacement, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath+"-resync"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, replacement.Close()) }()
 	page, err := replacement.ListSessions(t.Context(), db.SessionFilter{})
@@ -289,7 +471,7 @@ func TestSyncWorkerResyncBuildUsesConfiguredImagePolicy(t *testing.T) {
 // archive's forced is_automated backfill classifies every session with only
 // the built-in patterns.
 func TestSyncWorkerResyncBuildAppliesClassifierConfig(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Automated.Prefixes = []string{"hello"}
 	t.Cleanup(func() {
 		db.SetUserAutomationPrefixes(nil)
@@ -298,7 +480,7 @@ func TestSyncWorkerResyncBuildAppliesClassifierConfig(t *testing.T) {
 	})
 
 	// Seed the archive with default patterns, so no session is automated.
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
@@ -320,18 +502,6 @@ func TestSyncWorkerResyncBuildAppliesClassifierConfig(t *testing.T) {
 		"the rebuilt archive must classify sessions with the configured user prefixes")
 }
 
-// markArchiveStale drops the archive's user_version so the next open reports
-// NeedsResync, mimicking a parser data-version bump under a running daemon.
-func markArchiveStale(t *testing.T, dbPath string) {
-	t.Helper()
-
-	conn, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), "PRAGMA user_version = 0")
-	require.NoError(t, err)
-	require.NoError(t, conn.Close())
-}
-
 // TestSyncWorkerRefusesResyncForLiveArchiveModes locks in the split-brain guard:
 // the live-archive worker passes (sync/audit) run inside the daemon's writer
 // handoff, so they must refuse a stale-version archive instead of swapping the
@@ -339,14 +509,14 @@ func markArchiveStale(t *testing.T, dbPath string) {
 func TestSyncWorkerRefusesResyncForLiveArchiveModes(t *testing.T) {
 	for _, mode := range []string{"sync", "audit"} {
 		t.Run(mode, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
-			database, err := db.Open(t.Context(), cfg.DBPath)
+			cfg := clitest.ConfigWithClaudeFixture(t)
+			database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 			require.NoError(t, err)
 			engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 			require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
 			engine.Close()
 			require.NoError(t, database.Close())
-			markArchiveStale(t, cfg.DBPath)
+			clitest.MarkArchiveStale(t, cfg.DBPath)
 
 			before, err := os.Stat(cfg.DBPath)
 			require.NoError(t, err)
@@ -387,7 +557,7 @@ func (w *failOnResultWriter) Write(p []byte) (int, error) {
 // pass that succeeds but whose terminal result cannot be written must still
 // return a non-nil error so the child exits non-zero.
 func TestSyncWorkerNonZeroWhenTerminalResultWriteFails(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	w := &failOnResultWriter{}
 	err := runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, w)
 	require.Error(t, err, "a dropped terminal result must fail the worker")
@@ -401,14 +571,14 @@ func TestSyncWorkerNonZeroWhenTerminalResultWriteFails(t *testing.T) {
 // with an incremental sync instead of reporting a bare abort, and the original
 // archive must be preserved.
 func TestSyncWorkerStartupAbortedResyncFallsBackIncremental(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
-	database, err := db.Open(t.Context(), cfg.DBPath)
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
 	engine.Close()
 	require.NoError(t, database.Close())
-	markArchiveStale(t, cfg.DBPath)
+	clitest.MarkArchiveStale(t, cfg.DBPath)
 
 	// Empty discovery against an archive with data safety-aborts the resync.
 	claudeDir := cfg.AgentDirs[parser.AgentClaude][0]
@@ -426,7 +596,7 @@ func TestSyncWorkerStartupAbortedResyncFallsBackIncremental(t *testing.T) {
 		"a safety-aborted resync must fall back to the incremental sync")
 	assert.True(t, result.DiscoveryComplete)
 
-	database, err = db.Open(t.Context(), cfg.DBPath)
+	database, err = archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer database.Close()
 	var total int
@@ -509,7 +679,7 @@ func TestWorkerRebuildHandsDeferredForkToWatcher(t *testing.T) {
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const timestamp = "2026-09-01T10:00:00Z"
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	root := t.TempDir()
 	cfg.AgentDirs[parser.AgentCodex] = []string{root}
 	childPath := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
@@ -521,9 +691,9 @@ func TestWorkerRebuildHandsDeferredForkToWatcher(t *testing.T) {
 		testjsonl.CodexMsgJSON("assistant", "child answer", timestamp),
 	)), 0o600))
 	database, _ := openTestWriteDB(t, cfg)
-	var retry sync.WatchBatch
+	var retry filewatch.WatchBatch
 	engineCfg := workerEngineConfig(cfg)
-	engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) { retry = batch }
+	engineCfg.OnRebuildDeferred = func(batch filewatch.WatchBatch) bool { retry = batch; return true }
 	engine := sync.NewEngine(t.Context(), database, engineCfg)
 	t.Cleanup(engine.Close)
 	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
@@ -555,40 +725,43 @@ func TestWorkerRebuildHandsDeferredForkToWatcher(t *testing.T) {
 }
 
 func TestStartupWorkerQueuesMissingParentAfterRestart(t *testing.T) {
-	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-	const timestamp = "2026-09-01T10:00:00Z"
-	cfg := testConfigWithClaudeFixture(t)
-	root := t.TempDir()
-	cfg.AgentDirs[parser.AgentCodex] = []string{root}
-	childPath := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
-	require.NoError(t, os.WriteFile(childPath, []byte(testjsonl.JoinJSONL(
-		testjsonl.CodexForkedSessionMetaJSON(child, parent, "/work/project", "user", timestamp),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", timestamp),
-		testjsonl.CodexMsgJSON("assistant", "child answer", timestamp),
-	)), 0o600))
-	var wire bytes.Buffer
-	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &wire))
-	result := decodeSingleResult(t, &wire)
-	require.Equal(t, "ok", result.Status)
-	require.Equal(t, 1, result.Deferred)
-	assert.Empty(t, result.Error, "a startup whose only open work is queued retries has no error")
-	database, _ := openTestWriteDB(t, cfg)
-	var retries []sync.WatchBatch
-	engineCfg := workerEngineConfig(cfg)
-	engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) { retries = append(retries, batch) }
-	engine := sync.NewEngine(t.Context(), database, engineCfg)
-	t.Cleanup(engine.Close)
-	completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), statsFromWorkerResult(result),
-		engine.RetainSubagentLinkRetry, engine.ReconcileWatchRoots,
-		func(batch sync.WatchBatch) { retries = append(retries, batch) }, engine.RecordStartupReconciled)
-	assert.True(t, engine.StartupReconciled())
-	require.NotEmpty(t, retries)
-	assert.Contains(t, retries[0].Paths, childPath)
+	for _, mode := range []string{"startup", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+			const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+			const timestamp = "2026-09-01T10:00:00Z"
+			cfg := clitest.ConfigWithClaudeFixture(t)
+			root := t.TempDir()
+			cfg.AgentDirs[parser.AgentCodex] = []string{root}
+			childPath := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
+			require.NoError(t, os.WriteFile(childPath, []byte(testjsonl.JoinJSONL(
+				testjsonl.CodexForkedSessionMetaJSON(child, parent, "/work/project", "user", timestamp),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", timestamp),
+				testjsonl.CodexMsgJSON("assistant", "child answer", timestamp),
+			)), 0o600))
+			var wire bytes.Buffer
+			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: mode, Startup: mode == "sync"}, &wire))
+			result := decodeSingleResult(t, &wire)
+			require.Equal(t, "ok", result.Status)
+			require.Equal(t, 1, result.Deferred)
+			assert.Empty(t, result.Error, "a startup whose only open work is queued retries has no error")
+			database, _ := openTestWriteDB(t, cfg)
+			var retries []filewatch.WatchBatch
+			engineCfg := workerEngineConfig(cfg)
+			engineCfg.OnRebuildDeferred = func(batch filewatch.WatchBatch) bool { retries = append(retries, batch); return true }
+			engine := sync.NewEngine(t.Context(), database, engineCfg)
+			t.Cleanup(engine.Close)
+			engine.RecordStartupReconciled(statsFromWorkerResult(result), nil)
+			assert.True(t, engine.StartupReconciled())
+			require.NotEmpty(t, retries)
+			assert.Contains(t, retries[0].Paths, childPath)
+		})
+	}
 }
 
 func TestSyncWorkerSyncModeSyncsLikeStartup(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	t.Parallel()
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
 	result := decodeSingleResult(t, &out)
@@ -597,13 +770,55 @@ func TestSyncWorkerSyncModeSyncsLikeStartup(t *testing.T) {
 	assert.Equal(t, 3, result.Synced)
 }
 
+func TestSyncWorkerKeepsExistingIndexes(t *testing.T) {
+	t.Parallel()
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	require.NoError(t, writeOneSession(t.Context(), seed))
+	require.NoError(t, seed.Close())
+
+	var out bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
+	assertSyncIndexes(t, cfg.DBPath, 4, true, true)
+}
+
+func syncTestHasFTS5(t *testing.T, archive *archivedb.DB) bool {
+	t.Helper()
+	var available bool
+	require.NoError(t, archive.Reader().QueryRow(t.Context(), "SELECT EXISTS(SELECT 1 FROM pragma_module_list WHERE name='fts5')").Scan(&available))
+	return available
+}
+
+// A writable open would repair missing indexes before we could inspect them.
+func assertSyncIndexes(t *testing.T, path string, sessions int, messageReady, checkTools bool) {
+	t.Helper()
+	ctx := t.Context()
+	archive, err := archivedb.Wrap(db.OpenReadOnly(ctx, path))
+	require.NoError(t, err)
+	defer archive.Close()
+	var count int
+	require.NoError(t, archive.Reader().QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&count))
+	assert.Equal(t, sessions, count)
+	if !syncTestHasFTS5(t, archive) {
+		return
+	}
+	assert.True(t, archive.HasFTS(ctx), "word search must stay readable")
+	var exists bool
+	require.NoError(t, archive.Reader().QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='message_trigram_fts')").Scan(&exists))
+	assert.Equal(t, messageReady, exists)
+	if checkTools {
+		assert.True(t, archive.ToolIndexReady(ctx))
+	}
+}
+
 // A live sync that holds a fork for retry fails, and the result the daemon
 // logs names the fork and its missing parent.
 func TestSyncWorkerFailureNamesDeferredFork(t *testing.T) {
+	t.Parallel()
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const timestamp = "2026-09-01T10:00:00Z"
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	root := t.TempDir()
 	cfg.AgentDirs[parser.AgentCodex] = []string{root}
 	childPath := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
@@ -651,7 +866,7 @@ func TestWorkerParentLinkHandoff(t *testing.T) {
 		{name: "discarded rebuild retains pending links", mode: "resync-build", failLink: true, retryWithWorker: true, discardBuild: true, wantIdlePasses: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			var initial bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &initial))
 			database, lock := openTestWriteDB(t, cfg)
@@ -686,11 +901,12 @@ func TestWorkerParentLinkHandoff(t *testing.T) {
 					BEGIN SELECT RAISE(FAIL, 'injected worker link failure'); END`)
 				require.NoError(t, err)
 			}
-			em := &scopedEmitter{scopes: make(chan string, 8)}
+			em := &clitest.ScopedEmitter{Scopes: make(chan string, 8)}
 			engineConfig := workerEngineConfig(cfg)
 			engineConfig.Emitter = em
 			engine := sync.NewEngine(t.Context(), database, engineConfig)
 			defer engine.Close()
+			engine.RecordStartupReconciled(sync.SyncStats{}, nil)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var terminal workerResult
@@ -790,8 +1006,9 @@ func TestWorkerParentLinkHandoff(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 				assert.Equal(t, 1, statsFromWorkerResult(terminal).LinksUpdated)
-				require.Len(t, em.scopes, 1, "a link-only worker repair must refresh clients")
-				assert.Equal(t, "sync", <-em.scopes)
+				require.Len(t, em.Scopes, 2, "a link-only worker repair must refresh clients")
+				assert.Equal(t, "sessions", <-em.Scopes)
+				assert.Equal(t, "sync", <-em.Scopes)
 			}
 			child, err := database.GetSession(t.Context(), "worker-child")
 			require.NoError(t, err)
@@ -801,4 +1018,199 @@ func TestWorkerParentLinkHandoff(t *testing.T) {
 			assert.False(t, engine.PendingSubagentLinks(), "a successful retry must clear pending work")
 		})
 	}
+}
+
+func TestCollectorOnlyUpgradeResyncClearsNeedsResyncAndPreservesRemoteSessions(t *testing.T) {
+	dataDir := t.TempDir()
+	cfg := config.Config{
+		DataDir:        dataDir,
+		DBPath:         filepath.Join(dataDir, "sessions.db"),
+		InstallationID: "0123456789abcdef0123456789abcdef",
+		RemoteHosts: []config.RemoteHost{
+			{
+				Host:      "remote-box",
+				Transport: config.RemoteTransportHTTP,
+				URL:       "https://remote-box.example.test",
+				Token:     "remote-token",
+			},
+		},
+	}
+	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
+	require.NoError(t, err)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
+		ID:           "remote-box~session-1",
+		Project:      "proj",
+		Machine:      "remote-box",
+		Agent:        "claude",
+		FilePath:     new("remote-box:/home/user/.claude/projects/p/s.jsonl"),
+		MessageCount: 1,
+	}))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
+		SessionID:     "remote-box~session-1",
+		Ordinal:       0,
+		Role:          "user",
+		Content:       "remote collector session",
+		ContentLength: 24,
+	}}))
+	require.NoError(t, database.Close())
+	clitest.MarkArchiveStale(t, cfg.DBPath)
+
+	var out bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(
+		t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &out,
+	))
+	result := decodeSingleResult(t, &out)
+	assert.Equal(t, "ok", result.Status)
+	assert.True(t, result.DiscoveryComplete)
+	require.NotNil(t, result.Stats)
+	assert.False(t, result.Stats.Aborted)
+	assert.Equal(t, 1, result.Stats.OrphanedCopied)
+
+	reopened, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), cfg.DBPath))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, reopened.Close()) }()
+	assert.False(t, reopened.NeedsResync(),
+		"collector-only upgrade resync must clear NeedsResync()")
+
+	preserved, err := reopened.GetSession(t.Context(), "remote-box~session-1")
+	require.NoError(t, err)
+	require.NotNil(t, preserved, "remote session must survive collector resync")
+	msgs, err := reopened.GetAllMessages(t.Context(), "remote-box~session-1")
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "remote collector session", msgs[0].Content)
+}
+
+func TestSyncWorkerStreamsSessionRefresh(t *testing.T) {
+	t.Parallel()
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	var out bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
+	var refresh, result bool
+	scanner := bufio.NewScanner(&out)
+	for scanner.Scan() {
+		var line workerLine
+		require.NoError(t, json.Unmarshal(scanner.Bytes(), &line))
+		if line.SessionsChanged {
+			refresh = true
+		}
+		if line.Result != nil {
+			assert.True(t, refresh, "refresh must precede the result")
+			result = true
+		}
+	}
+	require.NoError(t, scanner.Err())
+	assert.True(t, refresh)
+	assert.True(t, result)
+}
+
+func TestWorkerOpenDefersIncompleteToolIndex(t *testing.T) {
+	ctx := t.Context()
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key='tool_substring_index_ready'")
+		return err
+	}))
+	require.NoError(t, database.Close())
+	database, lock, err := openWorkerWriteDB(ctx, cfg, nil)
+	require.NoError(t, err)
+	defer daemonctl.CloseWriteDB(database, lock)
+	require.True(t, database.SearchRepairPending())
+	var state string
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state)
+	}))
+	assert.NotEqual(t, "2:ready", state)
+}
+
+// A restored archive keeps the installation ID of the computer it came from.
+// Sessions this host syncs from a root with no configured machine must be
+// stored under reporting_machine_id, or per-machine reports credit this host's
+// work to the computer the archive came from.
+func TestLocalSyncStoresSessionsUnderReportingMachine(t *testing.T) {
+	t.Parallel()
+	const host = "00112233445566778899aabbccddeeff"
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	cfg.ReportingMachineID = host
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	engine := sync.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
+	t.Cleanup(engine.Close)
+
+	engine.SyncAll(t.Context(), nil)
+
+	for i := range 3 {
+		session, err := database.GetSession(t.Context(), fmt.Sprintf("session%d", i))
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, host, session.Machine)
+	}
+}
+
+func writeStartupTestSession(t *testing.T, path string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.NewSessionBuilder().
+		AddClaudeUser("2026-01-01T00:00:00Z", "hello").
+		AddClaudeAssistant("2026-01-01T00:00:01Z", "hi").String()), 0o644))
+}
+
+// The daemon retains the unreadable file for retry before clearing startup.
+func TestStartupWorkerQueuesUnreadableFile(t *testing.T) {
+	t.Setenv("T3CODE_HOME", t.TempDir())
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires filesystem read permissions")
+	}
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	root := cfg.AgentDirs[parser.AgentClaude][0]
+	for _, i := range []int{1, 2} {
+		require.NoError(t, os.Remove(filepath.Join(root, fmt.Sprintf("-home-proj%d", i), fmt.Sprintf("session%d.jsonl", i))))
+	}
+	bad := filepath.Join(root, "-home-proj0", "a0000.jsonl")
+	writeStartupTestSession(t, bad)
+	require.NoError(t, os.Chmod(bad, 0))
+	defer func() { _ = os.Chmod(bad, 0o600) }()
+	database, lock := openTestWriteDB(t, cfg)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+		return err
+	}))
+	var batches []filewatch.WatchBatch
+	ecfg := workerEngineConfig(cfg)
+	ecfg.OnRebuildDeferred = func(b filewatch.WatchBatch) bool { batches = append(batches, b); return true }
+	engine := sync.NewEngine(t.Context(), database, ecfg)
+	defer engine.Close()
+	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		var result workerResult
+		err := runSyncWorkerStartup(ctx, cfg, req, func(l workerLine) {
+			if l.Result != nil {
+				result = *l.Result
+			}
+		}, func(sync.Progress) {})
+		if result.Status != "ok" {
+			return result, &workerReportedError{detail: result.Error}
+		}
+		return result, err
+	})
+	defer restore()
+
+	result, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
+	t.Logf("worker: status=%s failed=%d onlyFile=%v err=%v", result.Status, result.Failed, result.OnlyFileFailures, err)
+	pending, pendingErr := database.ScopedUpgradePending(t.Context())
+	require.NoError(t, pendingErr)
+	assert.True(t, pending, "the worker must leave the marker set until its failed file is queued")
+	stats := statsFromWorkerResult(result)
+	if !queueWorkerRetries(t.Context(), engine, database, result, &stats, err, true) {
+		stats.Aborted = true
+	}
+	pending, pendingErr = database.ScopedUpgradePending(t.Context())
+	require.NoError(t, pendingErr)
+	assert.False(t, pending, "the daemon may clear the marker after retaining the retry")
+	engine.RecordStartupReconciled(stats, nil)
+	assert.True(t, engine.StartupReconciled(), "startup_pending must clear when only a separately retried file failed")
+
+	require.NotEmpty(t, batches)
+	assert.Equal(t, []string{bad}, batches[0].Paths)
+	assert.False(t, batches[0].FullSync)
+	require.Len(t, batches, 1)
 }

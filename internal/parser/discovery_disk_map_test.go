@@ -13,6 +13,7 @@ import (
 )
 
 func TestDiscoveryDiskMapGetDistinguishesAbsenceAndFailure(t *testing.T) {
+	t.Parallel()
 	index, err := newDiscoveryDiskMap(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -21,23 +22,24 @@ func TestDiscoveryDiskMapGetDistinguishesAbsenceAndFailure(t *testing.T) {
 		_ = os.Remove(index.path + "-shm")
 	})
 
-	value, found, err := index.get(t.Context(), "missing")
+	value, found, err := index.Get(t.Context(), "missing")
 	require.NoError(t, err)
 	assert.False(t, found)
 	assert.Empty(t, value)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, _, err = index.get(ctx, "missing")
+	_, _, err = index.Get(ctx, "missing")
 	require.ErrorIs(t, err, context.Canceled)
 
 	require.NoError(t, index.db.Close())
-	_, _, err = index.get(t.Context(), "missing")
+	_, _, err = index.Get(t.Context(), "missing")
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, context.Canceled)
 }
 
 func TestDiscoveryDiskMapCloseReportsCleanupFailure(t *testing.T) {
+	t.Parallel()
 	index, err := newDiscoveryDiskMap(t.Context())
 	require.NoError(t, err)
 	injected := errors.New("remove discovery index failed")
@@ -49,15 +51,16 @@ func TestDiscoveryDiskMapCloseReportsCleanupFailure(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Remove(index.path) })
 
-	err = index.close()
+	err = index.Close()
 
 	assert.ErrorIs(t, err, injected)
 }
 
 func TestDiscoveryDiskMapAppendDoesNotRewriteAccumulatedValue(t *testing.T) {
+	t.Parallel()
 	index, err := newDiscoveryDiskMap(t.Context())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, index.close()) })
+	t.Cleanup(func() { require.NoError(t, index.Close()) })
 	_, err = index.db.ExecContext(t.Context(), `
 		CREATE TABLE IF NOT EXISTS appended_entries (
 			ordinal INTEGER PRIMARY KEY,
@@ -93,7 +96,7 @@ func TestDiscoveryDiskMapAppendDoesNotRewriteAccumulatedValue(t *testing.T) {
 		require.NoError(t, index.append(t.Context(), "spans", value))
 	}
 
-	got, found, err := index.get(t.Context(), "spans")
+	got, found, err := index.Get(t.Context(), "spans")
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, values, strings.Split(got, "\n"),
@@ -109,11 +112,11 @@ func TestDiscoveryDiskMapAppendDoesNotRewriteAccumulatedValue(t *testing.T) {
 }
 
 func TestDiscoveryDiskMapPutAndAppendPreserveMapSemantics(t *testing.T) {
-	newIndex := func(t *testing.T) *discoveryDiskMap {
+	newIndex := func(t *testing.T) *DiscoveryDiskMap {
 		t.Helper()
 		index, err := newDiscoveryDiskMap(t.Context())
 		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, index.close()) })
+		t.Cleanup(func() { require.NoError(t, index.Close()) })
 		return index
 	}
 
@@ -121,9 +124,9 @@ func TestDiscoveryDiskMapPutAndAppendPreserveMapSemantics(t *testing.T) {
 		index := newIndex(t)
 		require.NoError(t, index.append(t.Context(), "key", "first"))
 		require.NoError(t, index.append(t.Context(), "key", "second"))
-		require.NoError(t, index.put(t.Context(), "key", "replacement", false))
+		require.NoError(t, index.Put(t.Context(), "key", "replacement", false))
 
-		value, found, err := index.get(t.Context(), "key")
+		value, found, err := index.Get(t.Context(), "key")
 		require.NoError(t, err)
 		require.True(t, found)
 		assert.Equal(t, "first\nsecond", value)
@@ -133,9 +136,9 @@ func TestDiscoveryDiskMapPutAndAppendPreserveMapSemantics(t *testing.T) {
 		index := newIndex(t)
 		require.NoError(t, index.append(t.Context(), "key", "first"))
 		require.NoError(t, index.append(t.Context(), "key", "second"))
-		require.NoError(t, index.put(t.Context(), "key", "replacement", true))
+		require.NoError(t, index.Put(t.Context(), "key", "replacement", true))
 
-		value, found, err := index.get(t.Context(), "key")
+		value, found, err := index.Get(t.Context(), "key")
 		require.NoError(t, err)
 		require.True(t, found)
 		assert.Equal(t, "replacement", value)
@@ -143,10 +146,10 @@ func TestDiscoveryDiskMapPutAndAppendPreserveMapSemantics(t *testing.T) {
 
 	t.Run("append extends put value", func(t *testing.T) {
 		index := newIndex(t)
-		require.NoError(t, index.put(t.Context(), "key", "first", true))
+		require.NoError(t, index.Put(t.Context(), "key", "first", true))
 		require.NoError(t, index.append(t.Context(), "key", "second"))
 
-		value, found, err := index.get(t.Context(), "key")
+		value, found, err := index.Get(t.Context(), "key")
 		require.NoError(t, err)
 		require.True(t, found)
 		assert.Equal(t, "first\nsecond", value)
@@ -156,11 +159,11 @@ func TestDiscoveryDiskMapPutAndAppendPreserveMapSemantics(t *testing.T) {
 		index := newIndex(t)
 		require.NoError(t, index.append(t.Context(), "key", "first"))
 		require.NoError(t, index.append(t.Context(), "key", "second"))
-		inserted, err := index.putIfAbsent(t.Context(), "key", "replacement")
+		inserted, err := index.PutIfAbsent(t.Context(), "key", "replacement")
 		require.NoError(t, err)
 		assert.False(t, inserted)
 
-		value, found, err := index.get(t.Context(), "key")
+		value, found, err := index.Get(t.Context(), "key")
 		require.NoError(t, err)
 		require.True(t, found)
 		assert.Equal(t, "first\nsecond", value)
@@ -168,15 +171,16 @@ func TestDiscoveryDiskMapPutAndAppendPreserveMapSemantics(t *testing.T) {
 }
 
 func TestDiscoveryDiskMapForEachIncludesAppendedValuesInKeyOrder(t *testing.T) {
+	t.Parallel()
 	index, err := newDiscoveryDiskMap(t.Context())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, index.close()) })
+	t.Cleanup(func() { require.NoError(t, index.Close()) })
 	require.NoError(t, index.append(t.Context(), "beta", "first"))
-	require.NoError(t, index.put(t.Context(), "alpha", "only", true))
+	require.NoError(t, index.Put(t.Context(), "alpha", "only", true))
 	require.NoError(t, index.append(t.Context(), "beta", "second"))
 
 	var got []string
-	require.NoError(t, index.forEach(t.Context(), func(key, value string) error {
+	require.NoError(t, index.ForEach(t.Context(), func(key, value string) error {
 		got = append(got, key+"="+value)
 		return nil
 	}))
@@ -185,12 +189,13 @@ func TestDiscoveryDiskMapForEachIncludesAppendedValuesInKeyOrder(t *testing.T) {
 }
 
 func TestDiscoveryDiskMapForEachUsesStoredIndexOrder(t *testing.T) {
+	t.Parallel()
 	index, err := newDiscoveryDiskMap(t.Context())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, index.close()) })
+	t.Cleanup(func() { require.NoError(t, index.Close()) })
 	for i := range 256 {
 		key := fmt.Sprintf("key-%03d", i)
-		require.NoError(t, index.put(t.Context(), key, "base", true))
+		require.NoError(t, index.Put(t.Context(), key, "base", true))
 		require.NoError(t, index.append(t.Context(), key, "appended"))
 	}
 	_, err = index.db.ExecContext(t.Context(), "ANALYZE")

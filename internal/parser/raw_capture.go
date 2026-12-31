@@ -16,7 +16,16 @@ const ProviderFeatureRawCapture = "raw capture"
 
 const ProviderFeatureRawSnapshotSessions = "raw snapshot sessions"
 
+// RawCaptureMaxEntries is the default manifest entry limit. rawsync initializes
+// DefaultManifestLimits().MaxEntries from it; custody may be given explicit
+// ManifestLimits, and providers that treat a source as one atomic manifest stop
+// planning past this default.
+const RawCaptureMaxEntries = 4096
+
 var ErrInvalidRawCapturePlan = errors.New("invalid raw capture plan")
+
+// ErrRawCaptureDeferred leaves a shared-file change to the periodic audit.
+var ErrRawCaptureDeferred = errors.New("raw capture deferred to audit")
 
 // RawCaptureShape describes the physical shape a provider exposes for raw
 // capture. The zero value is unsupported.
@@ -26,6 +35,8 @@ const (
 	RawCaptureShapeUnsupported RawCaptureShape = iota
 	RawCaptureShapeFiles
 	RawCaptureShapeSQLite
+	// RawCaptureShapeSQLiteArchive combines an optional SQLite backup with files.
+	RawCaptureShapeSQLiteArchive
 )
 
 // RawCaptureAppendPolicy declares which entries can safely extend while
@@ -74,6 +85,9 @@ type RawCapturePlan struct {
 	// provider reads as inputs for this source, such as a second Codex
 	// home's session_index.jsonl. Entries may live under any of them.
 	SidecarRoots []string
+	// SnapshotPath names the SQLite archive entry requiring online backup.
+	// Empty means the archive currently contains files only.
+	SnapshotPath string
 }
 
 // RawCaptureDiscovery reports physical sources and whether every configured
@@ -116,7 +130,8 @@ func ResolveRawSnapshotSessions(
 	provider Provider,
 	source SourceRef,
 ) ([]SourceRef, bool, error) {
-	if provider.Capabilities().RawCapture.Shape != RawCaptureShapeSQLite {
+	shape := provider.Capabilities().RawCapture.Shape
+	if shape != RawCaptureShapeSQLite && shape != RawCaptureShapeSQLiteArchive {
 		return nil, false, nil
 	}
 	fanout, ok := provider.(RawSnapshotSessionProvider)
@@ -130,7 +145,7 @@ func ResolveRawSnapshotSessions(
 	if err != nil {
 		return nil, true, err
 	}
-	sortJSONLSources(sessions)
+	SortJSONLSources(sessions)
 	return sessions, true, nil
 }
 
@@ -192,7 +207,7 @@ func DiscoverRawCaptureSources(
 			sources = append(sources, source)
 			return nil
 		})
-		sortJSONLSources(sources)
+		SortJSONLSources(sources)
 		return RawCaptureDiscovery{Sources: sources, Complete: complete}, err
 	}
 	if provider.Capabilities().RawCapture.Support == CapabilitySupported {
@@ -215,14 +230,48 @@ func collectRawCaptureDiscovery(
 	var sources []SourceRef
 	seen := make(map[string]struct{})
 	err := discover(ctx, func(source SourceRef) error {
-		addJSONLSource(source, &sources, seen)
+		AddJSONLSource(source, &sources, seen)
 		return nil
 	})
-	sortJSONLSources(sources)
+	SortJSONLSources(sources)
 	return RawCaptureDiscovery{Sources: sources, Complete: err == nil}, err
 }
 
-func rawCaptureIncompleteRootError(
+// RawCaptureOmittedSourceError reports why discovery skips a home and what to change.
+type RawCaptureOmittedSourceError struct{ Reason string }
+
+func (err RawCaptureOmittedSourceError) Error() string {
+	return fmt.Sprintf("%v: %s", ErrInvalidRawCapturePlan, err.Reason)
+}
+
+func (RawCaptureOmittedSourceError) Unwrap() error { return ErrInvalidRawCapturePlan }
+
+// OnlyRawCaptureOmissions reports whether err describes only sources
+// intentionally omitted by their planner. An unavailable root or a fatal
+// sibling in a joined error must still stop backfill.
+func OnlyRawCaptureOmissions(err error) bool {
+	//nolint:errorlint // Match each error node separately so a fatal joined sibling is never hidden.
+	switch current := err.(type) {
+	case nil:
+		return false
+	case RawCaptureOmittedSourceError:
+		return true
+	case discoveryIncompleteError:
+		return OnlyRawCaptureOmissions(current.cause)
+	case interface{ Unwrap() []error }:
+		members := current.Unwrap()
+		for _, member := range members {
+			if !OnlyRawCaptureOmissions(member) {
+				return false
+			}
+		}
+		return len(members) != 0
+	default:
+		return OnlyRawCaptureOmissions(errors.Unwrap(err))
+	}
+}
+
+func RawCaptureIncompleteRootError(
 	provider AgentType,
 	root string,
 	err error,
@@ -230,13 +279,13 @@ func rawCaptureIncompleteRootError(
 	if _, ok := errors.AsType[DiscoveryIncompleteError](err); ok {
 		return err, true
 	}
-	if errors.Is(err, errStreamingDirectoryChanged) {
-		return incompleteDiscoveryError(
+	if errors.Is(err, ErrStreamingDirectoryChanged) {
+		return IncompleteDiscoveryError(
 			provider, "discover raw capture root "+root, err,
 		), true
 	}
 	if _, ok := errors.AsType[*os.PathError](err); ok {
-		return incompleteDiscoveryError(
+		return IncompleteDiscoveryError(
 			provider, "discover raw capture root "+root, err,
 		), true
 	}
@@ -268,7 +317,7 @@ func ResolveRawCapturePlan(
 	}
 	providerType := provider.Definition().Type
 	if source.Provider != providerType {
-		return RawCapturePlan{}, false, invalidRawCapturePlan(
+		return RawCapturePlan{}, false, InvalidRawCapturePlan(
 			"source provider %q does not match %q", source.Provider, providerType,
 		)
 	}
@@ -298,29 +347,29 @@ func validateRawCapturePlan(
 	switch {
 	case capabilities.Shape == RawCaptureShapeFiles &&
 		capabilities.Snapshot == RawCaptureSnapshotNone:
-	case capabilities.Shape == RawCaptureShapeSQLite &&
+	case (capabilities.Shape == RawCaptureShapeSQLite || capabilities.Shape == RawCaptureShapeSQLiteArchive) &&
 		capabilities.Snapshot == RawCaptureSnapshotOnlineBackup &&
 		capabilities.Append == RawCaptureAppendReplaceOnly:
 	default:
-		return RawCapturePlan{}, invalidRawCapturePlan("unsupported source shape or snapshot requirement")
+		return RawCapturePlan{}, InvalidRawCapturePlan("unsupported source shape or snapshot requirement")
 	}
 	if plan.SourceKey == "" || plan.SourceKey != source.Key {
-		return RawCapturePlan{}, invalidRawCapturePlan("source key does not match provider source")
+		return RawCapturePlan{}, InvalidRawCapturePlan("source key does not match provider source")
 	}
-	configuredRoot, err := validateRawCaptureRoot("configured", plan.ConfiguredRoot)
+	configuredRoot, err := ValidateRawCaptureRoot("configured", plan.ConfiguredRoot)
 	if err != nil {
 		return RawCapturePlan{}, err
 	}
-	captureRoot, err := validateRawCaptureRoot("capture", plan.CaptureRoot)
+	captureRoot, err := ValidateRawCaptureRoot("capture", plan.CaptureRoot)
 	if err != nil {
 		return RawCapturePlan{}, err
 	}
 	if len(plan.Entries) == 0 {
-		return RawCapturePlan{}, invalidRawCapturePlan("source has no entries")
+		return RawCapturePlan{}, InvalidRawCapturePlan("source has no entries")
 	}
 	sidecarRoots := make([]string, 0, len(plan.SidecarRoots))
 	for _, root := range plan.SidecarRoots {
-		validated, err := validateRawCaptureRoot("sidecar", root)
+		validated, err := ValidateRawCaptureRoot("sidecar", root)
 		if err != nil {
 			return RawCapturePlan{}, err
 		}
@@ -333,38 +382,38 @@ func validateRawCapturePlan(
 	for i := range entries {
 		logical := entries[i].Path
 		if err := rawpath.Validate(logical, rawpath.DefaultMaxBytes); err != nil {
-			return RawCapturePlan{}, invalidRawCapturePlan("entry path %q is not a safe relative path", logical)
+			return RawCapturePlan{}, InvalidRawCapturePlan("entry path %q is not a safe relative path", logical)
 		}
 		if _, exists := seen[logical]; exists {
-			return RawCapturePlan{}, invalidRawCapturePlan("entry path %q is duplicated", logical)
+			return RawCapturePlan{}, InvalidRawCapturePlan("entry path %q is duplicated", logical)
 		}
 		seen[logical] = struct{}{}
 
 		localPath := filepath.Clean(entries[i].LocalPath)
 		if !filepath.IsAbs(localPath) {
-			return RawCapturePlan{}, invalidRawCapturePlan("entry %q path must be absolute", logical)
+			return RawCapturePlan{}, InvalidRawCapturePlan("entry %q path must be absolute", logical)
 		}
 		resolvedPath, err := filepath.EvalSymlinks(localPath)
 		if err != nil {
-			return RawCapturePlan{}, invalidRawCapturePlan(
-				"resolve entry %q: %s", logical, rawCaptureFilesystemError(err),
+			return RawCapturePlan{}, InvalidRawCapturePlan(
+				"resolve entry %q: %s", logical, RawCaptureFilesystemError(err),
 			)
 		}
-		if !rawCapturePathWithin(captureRoot, resolvedPath) &&
-			!rawCapturePathWithin(configuredRoot, resolvedPath) &&
+		if !RawCapturePathWithin(captureRoot, resolvedPath) &&
+			!RawCapturePathWithin(configuredRoot, resolvedPath) &&
 			!slices.ContainsFunc(sidecarRoots, func(root string) bool {
-				return rawCapturePathWithin(root, resolvedPath)
+				return RawCapturePathWithin(root, resolvedPath)
 			}) {
-			return RawCapturePlan{}, invalidRawCapturePlan("entry %q escapes provider roots", logical)
+			return RawCapturePlan{}, InvalidRawCapturePlan("entry %q escapes provider roots", logical)
 		}
 		info, err := os.Stat(resolvedPath)
 		if err != nil {
-			return RawCapturePlan{}, invalidRawCapturePlan(
-				"stat entry %q: %s", logical, rawCaptureFilesystemError(err),
+			return RawCapturePlan{}, InvalidRawCapturePlan(
+				"stat entry %q: %s", logical, RawCaptureFilesystemError(err),
 			)
 		}
 		if !info.Mode().IsRegular() {
-			return RawCapturePlan{}, invalidRawCapturePlan("entry %q is not a regular file", logical)
+			return RawCapturePlan{}, InvalidRawCapturePlan("entry %q is not a regular file", logical)
 		}
 		entries[i].LocalPath = filepath.Clean(resolvedPath)
 		if entries[i].Appendable {
@@ -374,21 +423,29 @@ func validateRawCapturePlan(
 	switch capabilities.Append {
 	case RawCaptureAppendReplaceOnly:
 		if appendable != 0 {
-			return RawCapturePlan{}, invalidRawCapturePlan("replace-only source has an appendable entry")
+			return RawCapturePlan{}, InvalidRawCapturePlan("replace-only source has an appendable entry")
 		}
 	case RawCaptureAppendOne:
 		if appendable != 1 {
-			return RawCapturePlan{}, invalidRawCapturePlan("source must have exactly one appendable entry")
+			return RawCapturePlan{}, InvalidRawCapturePlan("source must have exactly one appendable entry")
 		}
 	case RawCaptureAppendMany:
 		if appendable == 0 {
-			return RawCapturePlan{}, invalidRawCapturePlan("source must have an appendable entry")
+			return RawCapturePlan{}, InvalidRawCapturePlan("source must have an appendable entry")
 		}
 	default:
-		return RawCapturePlan{}, invalidRawCapturePlan("unknown append policy %d", capabilities.Append)
+		return RawCapturePlan{}, InvalidRawCapturePlan("unknown append policy %d", capabilities.Append)
 	}
 	if capabilities.Shape == RawCaptureShapeSQLite && len(entries) != 1 {
-		return RawCapturePlan{}, invalidRawCapturePlan("SQLite source must have exactly one entry")
+		return RawCapturePlan{}, InvalidRawCapturePlan("SQLite source must have exactly one entry")
+	}
+	if plan.SnapshotPath != "" {
+		if capabilities.Shape != RawCaptureShapeSQLiteArchive {
+			return RawCapturePlan{}, InvalidRawCapturePlan("snapshot path requires a SQLite archive")
+		}
+		if _, ok := seen[plan.SnapshotPath]; !ok {
+			return RawCapturePlan{}, InvalidRawCapturePlan("snapshot path does not name an archive entry")
+		}
 	}
 	slices.SortFunc(entries, func(a, b RawCaptureEntry) int {
 		return strings.Compare(a.Path, b.Path)
@@ -399,42 +456,45 @@ func validateRawCapturePlan(
 		SourceKey:      plan.SourceKey,
 		Entries:        entries,
 		SidecarRoots:   sidecarRoots,
+		SnapshotPath:   plan.SnapshotPath,
 	}, nil
 }
 
-func validateRawCaptureRoot(kind, root string) (string, error) {
+func ValidateRawCaptureRoot(kind, root string) (string, error) {
 	root = filepath.Clean(root)
 	if !filepath.IsAbs(root) {
-		return "", invalidRawCapturePlan("%s root must be absolute", kind)
+		return "", InvalidRawCapturePlan("%s root must be absolute", kind)
 	}
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", invalidRawCapturePlan(
-			"resolve %s root: %s", kind, rawCaptureFilesystemError(err),
+		return "", InvalidRawCapturePlan(
+			"resolve %s root: %s", kind, RawCaptureFilesystemError(err),
 		)
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {
-		return "", invalidRawCapturePlan(
-			"stat %s root: %s", kind, rawCaptureFilesystemError(err),
+		return "", InvalidRawCapturePlan(
+			"stat %s root: %s", kind, RawCaptureFilesystemError(err),
 		)
 	}
 	if !info.IsDir() {
-		return "", invalidRawCapturePlan("%s root is not a directory", kind)
+		return "", InvalidRawCapturePlan("%s root is not a directory", kind)
 	}
 	return filepath.Clean(resolved), nil
 }
 
-func rawCapturePathWithin(root, candidate string) bool {
+// RawCapturePathWithin reports whether candidate is root or lies below it,
+// comparing cleaned paths with filepath.Rel's platform rules.
+func RawCapturePathWithin(root, candidate string) bool {
 	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(candidate))
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func invalidRawCapturePlan(format string, args ...any) error {
+func InvalidRawCapturePlan(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalidRawCapturePlan, fmt.Sprintf(format, args...))
 }
 
-func rawCaptureFilesystemError(err error) string {
+func RawCaptureFilesystemError(err error) string {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return "not found"

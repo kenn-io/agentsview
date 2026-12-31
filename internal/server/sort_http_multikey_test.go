@@ -59,6 +59,7 @@ func TestListSessions_OrderBy_MultiKey(t *testing.T) {
 // TestListSessions_OrderBy_MultiKeyPagination walks a multi-key sort one page at
 // a time and asserts the keyset cursor reproduces the full-listing order.
 func TestListSessions_OrderBy_MultiKeyPagination(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedForMultiKey(t, te)
 
@@ -108,6 +109,7 @@ func TestListSessions_OrderBy_Invalid(t *testing.T) {
 // the session-filter input struct, also rejects a malformed order_by rather than
 // silently accepting and ignoring it (the dropped enum used to guard both routes).
 func TestSidebarIndex_OrderByInvalid(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "p", 3)
 

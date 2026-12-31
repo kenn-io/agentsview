@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -16,7 +17,7 @@ const NameSearchProject = "name-search"
 // "namedneedle". Two have an embeddable message and match only by name, two
 // have only system messages, and one also matches in message content. Use
 // AssertNameSearch after pushing it.
-func SeedNameSearch(t *testing.T, d *db.DB) {
+func SeedNameSearch(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	seed := func(id, day string, name, first *string, msgs ...db.Message) {
 		t.Helper()
@@ -46,13 +47,18 @@ func SeedNameSearch(t *testing.T, d *db.DB) {
 	seed("name-search-flagged", "2026-03-04", new("namedneedle flagged"), nil, flagged)
 	seed("name-search-prefixed", "2026-03-05", new("namedneedle prefixed"), nil,
 		UserMsg("", 0, "This session is being continued from a previous conversation"))
+	SeedSession(t, d, "name-search-project", "projectneedle", func(s *db.Session) {
+		s.SessionName = new("plain title")
+		s.MessageCount = 1
+	})
+	SeedMessages(t, d, db.Message{SessionID: "name-search-project", Role: "user", Content: "plain body"})
 }
 
 // AssertNameSearch checks the rows a mirror returns for SeedNameSearch. A
 // session that matches only by name returns ordinal -1 with the matched text
 // as its snippet. Sessions without an embeddable message are left out, and a
 // session matched by message content appears once, from its message.
-func AssertNameSearch(t *testing.T, store db.Store) {
+func AssertNameSearch(t *testing.T, store archivedb.Store) {
 	t.Helper()
 	type row struct {
 		Session string
@@ -72,6 +78,9 @@ func AssertNameSearch(t *testing.T, store db.Store) {
 		{"project and dates", db.SearchFilter{
 			Project: NameSearchProject, DateFrom: "2026-03-02", DateTo: "2026-03-05",
 		}, []row{content, title}},
+		{"local day", db.SearchFilter{
+			DateFrom: "2026-03-03", DateTo: "2026-03-03", Timezone: "Pacific/Auckland",
+		}, []row{title}},
 		{"recency", db.SearchFilter{Sort: "recency"}, []row{content, title, first}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -87,4 +96,11 @@ func AssertNameSearch(t *testing.T, store db.Store) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+	t.Run("project name", func(t *testing.T) {
+		page, err := store.Search(t.Context(), db.SearchFilter{Query: "projectneedle", Limit: 10})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Equal(t, "name-search-project", page.Results[0].SessionID)
+		assert.Equal(t, -1, page.Results[0].Ordinal)
+	})
 }

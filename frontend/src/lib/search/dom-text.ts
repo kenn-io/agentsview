@@ -1,3 +1,5 @@
+import { foldText } from "@kenn-io/kit-ui";
+
 /** A half-open character range in the original UTF-16 string. */
 export interface TextOccurrence {
   start: number;
@@ -79,23 +81,26 @@ export interface PreparedSearchText {
   readonly expansions?: Uint32Array;
 }
 
-/** Fold ASCII runs natively and non-ASCII code points independently. */
+// A letter folds with the marks and Hangul jamo written after it.
+const FOLD_UNIT = /\P{ASCII}[\p{M}\u1160-\u11ff]*|\p{ASCII}\p{M}+/gu;
+
+/** Fold ASCII runs natively and each other letter independently. */
 export function prepareSearchText(text: string): PreparedSearchText {
   if (/^\p{ASCII}*$/u.test(text)) return { value: text.toLowerCase() };
   const parts: string[] = [];
   const expansions: number[] = [];
   let previous = 0;
   let delta = 0;
-  for (const match of text.matchAll(/\P{ASCII}/gu)) {
+  for (const match of text.matchAll(FOLD_UNIT)) {
     const start = match.index;
     if (start > previous) parts.push(text.slice(previous, start).toLowerCase());
-    const point = match[0];
-    const lower = point.toLowerCase();
-    parts.push(lower);
-    previous = start + point.length;
-    if (lower.length !== point.length) {
-      expansions.push(start + delta, start + delta + lower.length, start, previous);
-      delta += lower.length - point.length;
+    const unit = match[0];
+    const replaced = foldText(unit);
+    parts.push(replaced);
+    previous = start + unit.length;
+    if (replaced.length !== unit.length) {
+      expansions.push(start + delta, start + delta + replaced.length, start, previous);
+      delta += replaced.length - unit.length;
     }
   }
   if (previous < text.length) parts.push(text.slice(previous).toLowerCase());
@@ -149,10 +154,10 @@ export function createOccurrenceMatcher(
 }
 
 /**
- * Find non-overlapping, case-insensitive occurrences from left to right.
+ * Find non-overlapping occurrences from left to right.
  *
- * Matching lowercases each Unicode code point. Returned offsets always refer
- * to the original UTF-16 string and never divide a surrogate pair.
+ * Matching ignores letter case and accents. Returned offsets always refer to
+ * the original UTF-16 string and never divide a surrogate pair.
  */
 export function findOccurrences(text: string, query: string, wholeWord = false): TextOccurrence[] {
   if (!query.trim()) return [];

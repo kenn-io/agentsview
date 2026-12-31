@@ -11,6 +11,7 @@ import (
 
 // The default binary must reject POST requests to the lab-only ingest route.
 func TestEvalIngestRouteNotServedWithoutBuildTag(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	w := te.post(t, "/api/v1/recall/eval/trajectories", `{}`)
 	assertStatus(t, w, http.StatusMethodNotAllowed)

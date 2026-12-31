@@ -1,0 +1,9 @@
+{
+  "version": 195,
+  "digest": "5f3cb7466666162e6a201f3540590ecac5ef4d7309dc458ea0602a2562f75fd9",
+  "providers": {
+    "claude": {
+      "project/valid_session/subagents/agent-meta.jsonl": "fc049d7407fca43fbdaec54d76c989cf2139a68abad1c976837973a0d1896942"
+    }
+  }
+}

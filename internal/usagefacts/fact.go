@@ -6,6 +6,8 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +17,24 @@ import (
 // MaxPlausibleTokens bounds one request-level token counter. Aggregate session
 // totals may legitimately exceed it.
 const MaxPlausibleTokens = 2_000_000
+
+// ClaudeOutput tracks cumulative snapshots within each session. A tool
+// result can separate records of one response, even without a request ID.
+type ClaudeOutput map[[3]string]int
+
+// Add returns only the increase over the previous snapshot.
+func (seen ClaudeOutput) Add(sessionID, messageID, requestID string, output int) int {
+	if messageID == "" {
+		return output
+	}
+	key := [3]string{sessionID, messageID, requestID}
+	previous := seen[key]
+	if output <= previous {
+		return 0
+	}
+	seen[key] = output
+	return output - previous
+}
 
 // CostStatusRecorded marks a cost that the harness computed from its own price
 // table and wrote into its session store, such as OpenCode's per-message cost
@@ -103,6 +123,7 @@ type Fact struct {
 	ProviderID               string
 	InputTokens              int64
 	OutputTokens             int64
+	RankingOutputTokens      *int64
 	ReasoningTokens          int64
 	CacheCreationTokens      int64
 	CacheCreation1hTokens    int64
@@ -232,6 +253,17 @@ func parseTimestamp(
 // ParseTokenUsage extracts and clamps usage counters from the stored provider
 // payload. Leading complete fields remain available in a truncated payload.
 func ParseTokenUsage(tokenJSON string) ParsedTokenUsage {
+	return parseTokenUsage(tokenJSON, clampTokens)
+}
+
+// ParseUncappedTokenUsage extracts usage counters without applying
+// MaxPlausibleTokens, flooring negative values at zero. Aggregate rows such as
+// compaction summaries use it so per-message deductions run before clamping.
+func ParseUncappedTokenUsage(tokenJSON string) ParsedTokenUsage {
+	return parseTokenUsage(tokenJSON, floorTokens)
+}
+
+func parseTokenUsage(tokenJSON string, normalize func(int64) int64) ParsedTokenUsage {
 	var result ParsedTokenUsage
 	i := skipJSONSpace(tokenJSON, 0)
 	if i >= len(tokenJSON) || tokenJSON[i] != '{' {
@@ -273,7 +305,7 @@ func ParseTokenUsage(tokenJSON string) ParsedTokenUsage {
 			value, ok := objectInt(
 				tokenJSON[i:valueNext], "ephemeral_1h_input_tokens")
 			if ok && value > 0 {
-				result.CacheCreation1hTokens = clampTokens(value)
+				result.CacheCreation1hTokens = normalize(value)
 			}
 			i = valueNext
 			continue
@@ -293,7 +325,7 @@ func ParseTokenUsage(tokenJSON string) ParsedTokenUsage {
 		if isTokenCounterKey(key) {
 			value, valueNext, valid := parseTokenInt(tokenJSON, i)
 			if valid {
-				value = clampTokens(value)
+				value = normalize(value)
 				switch key {
 				case "input_tokens":
 					result.InputTokens = value
@@ -360,10 +392,20 @@ const CodexCloudRequestSource = "codex-cloud-request"
 // posit-assistant-keepalive, posit-assistant-classifier) each record one
 // provider request, so the whole prefix is request-scoped.
 func SourceIsRequestScoped(source string) bool {
-	return source == "message" || source == "goose-request" || source == "session-store" ||
-		source == "usage-record" || source == "deepseek-harness" || source == CodexCloudRequestSource ||
-		strings.HasPrefix(source, "posit-assistant-")
+	return slices.Contains(RequestScopedSources, source) ||
+		strings.HasPrefix(source, RequestScopedSourcePrefix)
 }
+
+// RequestScopedSources are the usage sources SourceIsRequestScoped accepts
+// by name; it also accepts every source starting with
+// RequestScopedSourcePrefix. SQL that classifies rows reads both.
+var RequestScopedSources = []string{
+	"message", "goose-request", "session-store", "usage-record",
+	"deepseek-harness", CodexCloudRequestSource,
+}
+
+// RequestScopedSourcePrefix names the Posit Assistant sidecar sources.
+const RequestScopedSourcePrefix = "posit-assistant-"
 
 func isTokenCounterKey(key string) bool {
 	switch key {
@@ -509,37 +551,41 @@ func parseTokenInt(input string, i int) (int64, int, bool) {
 		parsed, valid := parseTokenIntLiteral(strings.TrimSpace(value))
 		return parsed, next, valid
 	}
-	start := i
-	if input[i] == '-' {
-		i++
+	if next, ok := skipJSONNumber(input, i); ok {
+		parsed, valid := parseTokenIntLiteral(input[i:next])
+		return parsed, next, valid
 	}
-	digitStart := i
-	for i < len(input) && input[i] >= '0' && input[i] <= '9' {
-		i++
+	next, ok := skipJSONValue(input, i)
+	if ok {
+		return 0, next, false
 	}
-	if i == digitStart {
-		next, ok := skipJSONValue(input, start)
-		if ok {
-			return 0, next, false
-		}
-		return 0, start, false
-	}
-	parsed, ok := parseTokenIntLiteral(input[start:i])
-	return parsed, i, ok
+	return 0, i, false
 }
 
 func parseTokenIntLiteral(value string) (int64, bool) {
-	parsed, err := strconv.ParseInt(value, 10, 64)
-	if err == nil {
-		return parsed, true
+	if !strings.ContainsAny(value, ".eE") {
+		n, err := strconv.ParseInt(value, 10, 64)
+		return n, err == nil || errors.Is(err, strconv.ErrRange)
 	}
-	if errors.Is(err, strconv.ErrRange) {
-		if strings.HasPrefix(value, "-") {
-			return -1 << 63, true
-		}
-		return 1<<63 - 1, true
+
+	// ParseFloat also accepts non-JSON forms such as "1_000.0".
+	if end, ok := skipJSONNumber(value, 0); !ok || end != len(value) {
+		return 0, false
 	}
-	return 0, false
+	n, err := strconv.ParseFloat(value, 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return 0, false
+	}
+	if n != math.Trunc(n) {
+		return 0, false
+	}
+	if n >= math.MaxInt64 {
+		return math.MaxInt64, true
+	}
+	if n <= math.MinInt64 {
+		return math.MinInt64, true
+	}
+	return int64(n), true
 }
 
 func skipJSONSpace(input string, i int) int {

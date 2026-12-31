@@ -3,6 +3,7 @@ package sync
 import (
 	"database/sql"
 	"encoding/json/v2"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,9 +15,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
@@ -30,7 +34,7 @@ func runGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func commitTrailerFixture(t *testing.T) (*db.DB, *Engine, string, string, func(string, ...string) string) {
+func commitTrailerFixture(t *testing.T) (*archivedb.DB, *Engine, string, string, func(string, ...string) string) {
 	t.Helper()
 	testutil.IsolateGit(t)
 	database := openTestDB(t)
@@ -67,7 +71,7 @@ func TestResyncAbortsOnCommitTrailerCopyFailure(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, stats.Aborted)
 	assert.NoFileExists(t, engine.ResyncTempPath())
-	found, err := database.CommitSessionLinks(t.Context(), []string{first})
+	found, err := database.CommitSessionLinks(t.Context(), []string{first}, "")
 	require.NoError(t, err)
 	require.Len(t, found.Commits[0].Links, 1)
 	assert.Equal(t, first, found.Commits[0].Links[0].SHA)
@@ -112,6 +116,23 @@ func TestReconcileCommitTrailersUsageOnly(t *testing.T) {
 	engine.ReconcileCommitTrailers(t.Context())
 
 	assert.Empty(t, engine.trailerScanAttempts, "usage-only archives must skip repository scans")
+}
+
+func TestReconcileCommitTrailersDisabledSkipsGit(t *testing.T) {
+	database, _, repo, first, runGit := commitTrailerFixture(t)
+	runGit(repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Later\n\nAgent-Session: claude:editor-session")
+	trace := filepath.Join(t.TempDir(), "git.trace")
+	t.Setenv("GIT_TRACE", trace)
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", NoTrailerScan: true})
+	t.Cleanup(engine.Close)
+
+	engine.ReconcileCommitTrailers(t.Context())
+
+	assert.NoFileExists(t, trace)
+	list, err := database.SessionCommitLinks(t.Context(), "editor-session")
+	require.NoError(t, err)
+	require.Len(t, list.Commits, 1)
+	assert.Equal(t, first, list.Commits[0].SHA)
 }
 
 func TestReconcileCommitTrailersCwdFilter(t *testing.T) {
@@ -223,10 +244,10 @@ func TestReconcileCommitTrailersProtectedGitConfig(t *testing.T) {
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "editor", Agent: "claude", Project: "project-a", Machine: "local", Cwd: cwd}))
 			engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", ScanProtectedPaths: tt.allow})
 			t.Cleanup(engine.Close)
-			engine.goos = "darwin"
-			engine.homeDir = home
+			engine.writer.Goos = "darwin"
+			engine.writer.HomeDir = home
 			engine.ReconcileCommitTrailers(t.Context())
-			found, err := database.CommitSessionLinks(t.Context(), []string{sha})
+			found, err := database.CommitSessionLinks(t.Context(), []string{sha}, "")
 			require.NoError(t, err)
 			require.Len(t, found.Commits, 1)
 			if tt.wantLink {
@@ -253,7 +274,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			database, engine, repo, first, runGit := commitTrailerFixture(t)
-			emitter := &fakeEmitter{}
+			emitter := &syncfixture.Emitter{}
 			engine.emitter = emitter
 			if tt.wrapper {
 				engine.ReconcileCommitTrailers(t.Context())
@@ -261,7 +282,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 				unchanged := engine.SyncAll(t.Context(), nil)
 				assert.False(t, unchanged.ChangedArchive())
 			}
-			assert.Empty(t, emitter.got())
+			assert.Empty(t, emitter.Scopes())
 
 			runGit(repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Later\n\nAgent-Session: claude:editor-session")
 			second := runGit(repo, "rev-parse", "HEAD")
@@ -276,7 +297,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 				require.Len(t, list.Commits, 1)
 				assert.Equal(t, first, list.Commits[0].SHA)
 				assert.Equal(t, "trailer", list.Commits[0].Source)
-				assert.Empty(t, emitter.got())
+				assert.Empty(t, emitter.Scopes())
 			}
 
 			if tt.wrapper {
@@ -288,8 +309,8 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 				assert.True(t, stats.ChangedArchive())
 				assert.Equal(t, 1, engine.LastSyncStats().LinksUpdated)
 			}
-			assert.Equal(t, []string{"sessions"}, emitter.got())
-			found, err := database.CommitSessionLinks(t.Context(), []string{second[:7]})
+			assert.Equal(t, []string{"sessions"}, emitter.Scopes())
+			found, err := database.CommitSessionLinks(t.Context(), []string{second[:7]}, "")
 			require.NoError(t, err)
 			require.Len(t, found.Commits[0].Links, 1)
 			assert.Equal(t, second, found.Commits[0].Links[0].SHA)
@@ -304,7 +325,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 				unchanged := engine.SyncAll(t.Context(), nil)
 				assert.False(t, unchanged.ChangedArchive())
 			}
-			assert.Equal(t, []string{"sessions"}, emitter.got())
+			assert.Equal(t, []string{"sessions"}, emitter.Scopes())
 		})
 	}
 }
@@ -371,13 +392,111 @@ func TestReconcileCommitTrailersRepositoryErrors(t *testing.T) {
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "editor", Agent: "claude", Project: "project-a", Machine: "local", Cwd: repo}))
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	identity := engine.cachedProjectIdentity("local", repo)
-	require.NotEmpty(t, identity.gitDir)
+	identity := engine.writer.CachedProjectIdentity("local", repo)
+	require.NotEmpty(t, identity.GitDir)
 	require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("invalid HEAD\n"), 0o600))
 	before := time.Now()
 	assert.Zero(t, engine.reconcileCommitTrailersWithBudget(t.Context(), 0))
-	attempt, ok := engine.trailerScanAttempts[identity.repositoryPath]
+	attempt, ok := engine.trailerScanAttempts[identity.RepositoryPath]
 	require.True(t, ok, "failed scans must yield their turn")
 	assert.False(t, attempt.Before(before))
 	assert.False(t, attempt.After(time.Now()))
+}
+
+// A checkout whose worktree record was pruned keeps a .git file that points
+// at a missing directory. Git cannot scan it, so each pass must skip it
+// instead of running and logging a failed git log.
+func TestReconcileCommitTrailersSkipsPrunedWorktree(t *testing.T) {
+	testutil.IsolateGit(t)
+	database := openTestDB(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	repo := filepath.Join(root, "repo")
+	worktree := filepath.Join(root, "feature")
+	require.NoError(t, os.Mkdir(repo, 0o700))
+	runGit(t, repo, "init", "-q", "-b", "main")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Base")
+	runGit(t, repo, "worktree", "add", "-q", worktree)
+	require.NoError(t, os.RemoveAll(filepath.Join(repo, ".git", "worktrees", "feature")))
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "pruned", Agent: "claude", Project: "project-a", Machine: "local", Cwd: worktree}))
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	var logs strings.Builder
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	assert.Zero(t, engine.reconcileCommitTrailersWithBudget(t.Context(), time.Minute))
+	assert.NotContains(t, logs.String(), "commit trailers in")
+}
+
+func TestReconcileCommitTrailersRecordsUpdatedOrigin(t *testing.T) {
+	database, engine, repo, first, runGit := commitTrailerFixture(t)
+	runGit(repo, "remote", "add", "origin", "https://github.com/example/first-origin.git")
+	engine.ReconcileCommitTrailers(t.Context())
+
+	runGit(repo, "remote", "set-url", "origin", "https://github.com/example/second-origin.git")
+	runGit(repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Second\n\nAgent-Session: claude:editor-session")
+	second := runGit(repo, "rev-parse", "HEAD")
+	engine.ReconcileCommitTrailers(t.Context())
+
+	list, err := database.SessionCommitLinks(t.Context(), "editor-session")
+	require.NoError(t, err)
+	require.Len(t, list.Commits, 2)
+	bySHA := map[string]string{}
+	for _, c := range list.Commits {
+		bySHA[c.SHA] = c.Origin
+	}
+	assert.Equal(t, "github.com/example/first-origin", bySHA[first])
+	assert.Equal(t, "github.com/example/second-origin", bySHA[second])
+}
+
+func TestReconcileCommitTrailersQuotedRemoteOrigin(t *testing.T) {
+	runCase := func(t *testing.T, configLine, queryOrigin, wantOrigin string) (string, *annotationdb.CommitSessionList) {
+		t.Helper()
+		database, engine, repo, sha, _ := commitTrailerFixture(t)
+		cfgPath := filepath.Join(repo, ".git", "config")
+		existing, err := os.ReadFile(cfgPath)
+		require.NoError(t, err)
+		updated := string(existing) + "\n[remote \"origin\"]\n\t" + configLine + "\n"
+		require.NoError(t, os.WriteFile(cfgPath, []byte(updated), 0o644))
+
+		engine.ReconcileCommitTrailers(t.Context())
+
+		list, err := database.SessionCommitLinks(t.Context(), "editor-session")
+		require.NoError(t, err)
+		require.Len(t, list.Commits, 1)
+		assert.Equal(t, wantOrigin, list.Commits[0].Origin)
+
+		matches, err := database.CommitSessionLinks(t.Context(), []string{sha}, queryOrigin)
+		require.NoError(t, err)
+		require.Len(t, matches.Commits, 1)
+		require.Len(t, matches.Commits[0].Links, 1)
+		assert.Equal(t, sha, matches.Commits[0].Links[0].SHA)
+		assert.Equal(t, wantOrigin, matches.Commits[0].Links[0].Origin)
+		return list.Commits[0].Origin, matches
+	}
+
+	unquotedOrigin, unquotedMatches := runCase(
+		t,
+		`url = https://github.com/example/quoted-origin.git`,
+		"https://github.com/example/quoted-origin.git",
+		"github.com/example/quoted-origin",
+	)
+	quotedOrigin, quotedMatches := runCase(
+		t,
+		`url = "https://github.com/example/quoted-origin.git" ; inline comment`,
+		"https://github.com/example/quoted-origin.git",
+		"github.com/example/quoted-origin",
+	)
+	assert.Equal(t, unquotedOrigin, quotedOrigin)
+	assert.Equal(t, unquotedMatches.Commits[0].Links[0].Origin, quotedMatches.Commits[0].Links[0].Origin)
+
+	// Git quotes remote URLs containing '#' or spaces so '#' is not treated as a comment.
+	runCase(
+		t,
+		`url = "https://github.com/example/repo%20name.git" # trailing comment`,
+		"github.com/example/repo name",
+		"github.com/example/repo name",
+	)
 }

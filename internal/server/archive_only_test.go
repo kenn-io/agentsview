@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/remotesync"
@@ -21,26 +22,31 @@ import (
 )
 
 func TestVersionReportsArchiveOnly(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	before := serveJSON(t, f.handler, http.MethodGet, "/api/v1/version", nil)
 	require.Equal(t, http.StatusOK, before.Code)
-	assert.False(t, decodeRecorder[VersionInfo](t, before).ArchiveOnly)
+	version := decodeRecorder[VersionInfo](t, before)
+	assert.False(t, version.ArchiveOnly)
+	assert.False(t, version.HostPathsDetached)
+	require.NoError(t, f.db.ClearHostSources(t.Context()))
 	require.NoError(t, f.db.EnableArchiveOnly(t.Context()))
 	after := serveJSON(t, f.handler, http.MethodGet, "/api/v1/version", nil)
 	require.Equal(t, http.StatusOK, after.Code)
 	assert.True(t, decodeRecorder[VersionInfo](t, after).ArchiveOnly)
+	assert.True(t, decodeRecorder[VersionInfo](t, after).HostPathsDetached)
 }
 
 func TestArchiveOnlyRejectsManualSync(t *testing.T) {
 	f := newSyncRouteFixture(t)
 	require.NoError(t, f.db.EnableArchiveOnly(t.Context()))
-	for _, path := range []string{"/api/v1/sync", "/api/v1/sync/remotes", "/api/v1/sessions/sync", "/api/v1/push/pg", "/api/v1/push/duckdb"} {
+	for _, path := range []string{"/api/v1/sync", "/api/v1/sync/remotes", "/api/v1/sessions/sync", "/api/v1/push/pg", "/api/v1/push/clickhouse"} {
 		t.Run(path, func(t *testing.T) {
 			var body any = map[string]string{"id": "archived"}
 			if path == "/api/v1/sync/remotes" {
 				body = remoteSyncRequest{}
 			}
-			if path == "/api/v1/push/pg" || path == "/api/v1/push/duckdb" {
+			if path == "/api/v1/push/pg" || path == "/api/v1/push/clickhouse" {
 				body = daemonPushRequest{}
 			}
 			response := serveJSON(t, f.handler, http.MethodPost, path, body)
@@ -54,7 +60,7 @@ func TestArchiveOnlyRejectsManualSync(t *testing.T) {
 	}))
 	// Source-transfer requests must fail before resolving roots or touching a target.
 	handler := transferServer.Handler()
-	for _, path := range []string{"/api/v1/remote-sync/manifest", "/api/v1/remote-sync/archive", "/api/v1/artifacts/exchange"} {
+	for _, path := range []string{"/api/v1/remote-sync/manifest", "/api/v1/remote-sync/origin-metadata", "/api/v1/remote-sync/archive", "/api/v1/artifacts/exchange"} {
 		response := serveJSON(t, handler, http.MethodPost, path, map[string]any{}, func(r *http.Request) {
 			r.Header.Set("Authorization", "Bearer test-token")
 			remotesync.SetProtocolHeader(r.Header)
@@ -110,7 +116,7 @@ func TestArchiveOnlyRejectsOrdinaryImports(t *testing.T) {
 			require.Equal(t, 1, stats.Imported)
 
 			srv := testServer(t, 5*time.Second)
-			local, ok := srv.db.(*db.DB)
+			local, ok := srv.db.(*archivedb.DB)
 			require.True(t, ok)
 			first := "preserved history"
 			require.NoError(t, local.UpsertSession(t.Context(), db.Session{
@@ -181,7 +187,7 @@ func TestArchiveOnlySync(t *testing.T) {
 				// archive mode, not from a missing Chrome connection.
 				testChromeConnection(t, srv)
 			}
-			local, ok := srv.db.(*db.DB)
+			local, ok := srv.db.(*archivedb.DB)
 			require.True(t, ok)
 			require.NoError(t, local.EnableArchiveOnly(t.Context()))
 

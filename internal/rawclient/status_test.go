@@ -140,6 +140,7 @@ func TestStatusClientResponses(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, status.SourceHeads, 1)
 				assert.Nil(t, status.SourceHeads[0].LastParseCompletedAt)
+				assert.Nil(t, status.DerivationEnabled)
 				return
 			}
 			assert.Equal(t, rawsync.Status{}, status)

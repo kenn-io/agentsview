@@ -297,7 +297,7 @@ test.describe("Usage page", () => {
     await page.getByRole("button", { name: "Settings" }).click();
     await page
       .getByRole("navigation", { name: "Settings" })
-      .locator("button", { hasText: "Date ranges" })
+      .locator("button", { hasText: "General" })
       .click();
     await page.getByRole("switch", { name: "Link date ranges across pages" }).check();
 
@@ -334,11 +334,13 @@ test.describe("Usage input cards", () => {
         projectBreakdowns: [],
         agentBreakdowns: [],
         machineBreakdowns: [],
+        branchBreakdowns: [],
       },
     ],
     projectTotals: [],
     modelTotals: [],
     agentTotals: [],
+    branchTotals: [],
     sessionCounts: { total: 1, byProject: {}, byAgent: {} },
     cacheStats: {
       cacheReadTokens: totals.cacheReadTokens,
@@ -425,4 +427,201 @@ test.describe("Usage input cards", () => {
       await expectStableCards(page, false);
     });
   }
+});
+
+test.describe("Usage cost bars", () => {
+  // One project's bar can be a fraction of a pixel tall, so only the painted
+  // result shows whether borders or separators hide it.
+  test("paints a small day split across many projects beside a large one", async ({ page }) => {
+    const day = (date: string, dollars: number[]) => {
+      const tokens = {
+        inputTokens: 100,
+        outputTokens: 50,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+      };
+      const total = dollars.reduce((sum, cost) => sum + cost, 0);
+      return {
+        date,
+        ...tokens,
+        totalCost: { microdollars: total * 1_000_000 },
+        modelsUsed: ["model"],
+        modelBreakdowns: [],
+        projectBreakdowns: dollars.map((cost, i) => ({
+          ...tokens,
+          project_key: `project-${i}`,
+          project: `project-${i}`,
+          cost: { microdollars: cost * 1_000_000 },
+        })),
+        agentBreakdowns: [],
+        machineBreakdowns: [],
+        branchBreakdowns: [],
+      };
+    };
+    const summary: UsageSummaryResponse = {
+      from: "2026-07-01",
+      to: "2026-07-03",
+      projects: {},
+      totals: {
+        inputTokens: 300,
+        outputTokens: 150,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        totalCost: { microdollars: 10_100_000_000 },
+        cacheSavings: { microdollars: 0 },
+      },
+      daily: [
+        day("2026-07-01", [2_500, 2_500, 2_500, 2_500]),
+        day("2026-07-02", [25, 25, 25, 25]),
+        day("2026-07-03", []),
+      ],
+      projectTotals: [],
+      modelTotals: [],
+      agentTotals: [],
+      branchTotals: [],
+      sessionCounts: { total: 2, byProject: {}, byAgent: {} },
+      cacheStats: {
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+        uncachedInputTokens: 300,
+        outputTokens: 150,
+        hitRate: 0,
+        savingsVsUncached: { microdollars: 0 },
+      },
+    };
+    await page.route(/\/api\/v1\/usage\/summary(\?|$)/, (route) =>
+      route.fulfill({ json: summary }),
+    );
+    await page.goto("/usage");
+    const chart = page.locator(".chart-container").first();
+    await chart.getByRole("radio", { name: "Bars", exact: true }).click();
+    await expect(chart.locator("[data-cost-bar]")).toHaveCount(3);
+
+    // The bottom pixels of a day's column, down to the $0 axis line.
+    const large = (await chart.locator('[data-cost-bar="0"]').boundingBox())!;
+    const baseline = async (index: number) => {
+      const column = (await chart.locator(".slot-hit").nth(index).boundingBox())!;
+      const image = await page.screenshot({
+        clip: {
+          x: Math.round(column.x + column.width / 2) - 10,
+          y: Math.floor(large.y + large.height) - 2,
+          width: 20,
+          height: 2,
+        },
+      });
+      return page.evaluate(
+        async (source) => {
+          const picture = new Image();
+          picture.src = source;
+          await picture.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = picture.width;
+          canvas.height = picture.height;
+          const context = canvas.getContext("2d")!;
+          context.drawImage(picture, 0, 0);
+          return Array.from(context.getImageData(0, 0, canvas.width, canvas.height).data);
+        },
+        `data:image/png;base64,${image.toString("base64")}`,
+      );
+    };
+    const [largeDay, smallDay, emptyDay] = [
+      await baseline(0),
+      await baseline(1),
+      await baseline(2),
+    ];
+    // How far the most different pixel is from the same pixel of the empty day.
+    const contrast = (pixels: number[]) =>
+      Math.max(...pixels.map((channel, i) => Math.abs(channel - emptyDay[i]!)));
+    // Four project colors share two pixels, so they blend to a paler color than
+    // a full segment. A hidden bar leaves about a tenth of the full contrast.
+    expect(contrast(smallDay)).toBeGreaterThan(contrast(largeDay) / 3);
+  });
+});
+
+test.describe("Usage filter chips", () => {
+  const agents = [
+    { name: "claude", session_count: 9 },
+    { name: "antigravity-cli", session_count: 4 },
+  ];
+
+  test("all four filters span the toolbar on phones", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/usage");
+    const toolbar = page.locator(".usage-toolbar .toolbar-controls");
+    const buttons = toolbar.locator(".kit-filter-dropdown__btn, .branch-picker-trigger");
+    await expect(buttons).toHaveCount(4);
+    const bounds = (await toolbar.boundingBox())!;
+    for (const button of await buttons.all()) {
+      const box = (await button.boundingBox())!;
+      expect(box.x).toBeCloseTo(bounds.x);
+      expect(box.width).toBeCloseTo(bounds.width);
+    }
+  });
+
+  test("the Agent chip is as wide as its widest item and keeps that width", async ({ page }) => {
+    await page.route("**/api/v1/agents*", (route) => route.fulfill({ json: { agents } }));
+    await page.goto("/usage");
+    const button = page.locator('.kit-filter-dropdown__btn[aria-label^="Agent:"]');
+    await expect(button).toBeVisible();
+    const width = () => button.evaluate((el) => el.getBoundingClientRect().width);
+
+    await button.click();
+    const panel = page.locator(".kit-filter-dropdown__panel");
+    await expect(panel.getByText("antigravity-cli")).toBeVisible();
+    const before = await width();
+    // The list fits its items: no 200px floor beyond the chip's own width.
+    const panelWidth = (await panel.boundingBox())!.width;
+    expect(panelWidth).toBeGreaterThanOrEqual(before - 1);
+    expect(panelWidth).toBeLessThanOrEqual(before + 80);
+
+    // Leaving only the longest agent selected shows its whole name
+    // without resizing the chip.
+    await panel.getByRole("button", { name: "Deselect all" }).click();
+    await panel.getByText("antigravity-cli").click();
+    await page.keyboard.press("Escape");
+    await expect(button).toContainText("antigravity-cli");
+    expect(Math.abs((await width()) - before)).toBeLessThanOrEqual(0.5);
+    const clipped = await button
+      .locator(".kit-filter-dropdown__trigger-label")
+      .evaluate((el) => el.scrollWidth > el.clientWidth);
+    expect(clipped).toBe(false);
+  });
+
+  test("each chip fits its widest label and left-aligns its text", async ({ page }) => {
+    await page.route("**/api/v1/agents*", (route) => route.fulfill({ json: { agents } }));
+    await page.goto("/usage");
+    const chips = page.locator(".usage-toolbar .filter-chip-dropdown");
+    await expect(chips).toHaveCount(3);
+    await expect(page.locator('.kit-filter-dropdown__btn[aria-label^="Agent:"]')).toBeVisible();
+
+    const measured = await chips.evaluateAll((wrappers) =>
+      wrappers.map((wrapper) => {
+        const button = wrapper.querySelector(".kit-filter-dropdown__btn")!;
+        const label = button.querySelector(".kit-filter-dropdown__trigger-label")!;
+        const widest = Math.max(
+          ...[...wrapper.querySelectorAll(".sizer > span")].map((span) => {
+            const range = document.createRange();
+            range.selectNodeContents(span);
+            return range.getBoundingClientRect().width;
+          }),
+        );
+        const text = document.createRange();
+        text.selectNodeContents(label);
+        return {
+          name: button.getAttribute("aria-label"),
+          width: button.getBoundingClientRect().width,
+          widest,
+          textGap: text.getBoundingClientRect().left - label.getBoundingClientRect().left,
+        };
+      }),
+    );
+    // Chrome beside the label: 10px padding each side, 1px borders, the
+    // 5px gap, and the 12px chevron.
+    const chrome = 20 + 2 + 5 + 12;
+    for (const chip of measured) {
+      expect(chip.width, chip.name!).toBeLessThanOrEqual(chip.widest + chrome + 1);
+      expect(chip.width, chip.name!).toBeGreaterThanOrEqual(chip.widest + chrome - 2);
+      expect(chip.textGap, chip.name!).toBeLessThanOrEqual(1);
+    }
+  });
 });

@@ -1,0 +1,2 @@
+{"schema_version":1,"type":"replace","messages":[{"role":"user","content":"Read the file","createdAt":1700000000123}]}
+{"schema_version":1,"type":"append","message_index":1,"messages":[{"role":"assistant","content":"Here it is","createdAt":1700000000456}]}

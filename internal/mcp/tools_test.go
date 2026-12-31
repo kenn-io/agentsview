@@ -2,7 +2,10 @@ package mcp
 
 import (
 	"context"
+	"database/sql"
+	"encoding/base64"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -10,15 +13,18 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -48,7 +54,7 @@ func (f *fakeMCPRecallVectorSearcher) MaxRecallSearchCandidates() int {
 	return 0
 }
 
-func newTestToolset(t *testing.T) (*toolset, *db.DB) {
+func newTestToolset(t *testing.T) (*toolset, *archivedb.DB) {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	return &toolset{
@@ -57,7 +63,7 @@ func newTestToolset(t *testing.T) (*toolset, *db.DB) {
 	}, d
 }
 
-func seedFTSSession(t *testing.T, d *db.DB, id, project, content, endedAt string) {
+func seedFTSSession(t *testing.T, d *archivedb.DB, id, project, content, endedAt string) {
 	t.Helper()
 	dbtest.SeedSession(t, d, id, project, func(s *db.Session) {
 		s.MessageCount = 2
@@ -88,6 +94,17 @@ func TestSearchSessions_ReturnsHitsWithOrdinal(t *testing.T) {
 	assert.Equal(t, "s1", out.Results[0].SessionID)
 	assert.Equal(t, "proj-a", out.Results[0].Project)
 	assert.Zero(t, out.ExcludedActive)
+}
+
+func TestSearchSessions_SessionIDLookupMasksSecrets(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "s1", "proj-a", func(s *db.Session) {
+		s.FirstMessage = new("use " + "AKIA" + "7QHWN2DKR4FYPLJM")
+	})
+	_, out, err := ts.searchSessions(t.Context(), nil, searchSessionsIn{SessionID: "s1"})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	assert.Equal(t, "use AKIA…PLJM", out.Results[0].Name)
 }
 
 func TestSearchSessions_SessionIDLookup(t *testing.T) {
@@ -372,6 +389,44 @@ func TestSearchSessions_ExcludesRecentlyActive(t *testing.T) {
 	assert.Zero(t, withActive.ExcludedActive)
 }
 
+func TestSearchSessions_EmptyActiveHint(t *testing.T) {
+	ts, d := newTestToolset(t)
+	if !d.HasFTS(t.Context()) {
+		t.Skip("FTS not available")
+	}
+	seedFTSSession(t, d, "active-1", "proj", "shared needle", "2024-06-15T11:55:00Z")
+	seedFTSSession(t, d, "active-2", "proj", "shared needle", "2024-06-15T11:56:00Z")
+	seedFTSSession(t, d, "other", "other", "shared needle", "2024-06-15T11:57:00Z")
+
+	in := searchSessionsIn{Query: "needle", Project: "proj"}
+	out := mustSearch(t, ts, in)
+	assert.Empty(t, out.Results)
+	assert.Equal(t, 2, out.ExcludedActive)
+	assert.Equal(t, []service.ContentSearchHint{{
+		Code: "excluded_active", Message: "Sessions active in the last 10 minutes hidden from this page: 2. " +
+			"Retry this request with include_active: true to see them; they may include your current conversation.",
+		RetryWith: map[string]any{"include_active": true},
+	}}, out.Hints)
+
+	noMatch := mustSearch(t, ts, searchSessionsIn{Query: "absent"})
+	assert.Empty(t, noMatch.Results)
+	assert.Empty(t, noMatch.Hints)
+
+	seedFTSSession(t, d, "older", "proj", "pageexample", "2024-06-15T11:00:00Z")
+	seedFTSSession(t, d, "recent", "proj", "pageexample", "2024-06-15T11:55:00Z")
+	mixed := mustSearch(t, ts, searchSessionsIn{Query: "pageexample"})
+	assert.Len(t, mixed.Results, 1)
+	assert.Equal(t, 1, mixed.ExcludedActive)
+	assert.Empty(t, mixed.Hints)
+	page := mustSearch(t, ts, searchSessionsIn{Query: "pageexample", Sort: "recency", Limit: 1})
+	assert.Empty(t, page.Results)
+	require.NotNil(t, page.NextCursor)
+	require.Len(t, page.Hints, 1)
+	assert.Equal(t, "Sessions active in the last 10 minutes hidden from this page: 1. "+
+		"Retry this request with include_active: true to see them; they may include your current conversation. "+
+		"To see later matches without including active sessions, pass next_cursor as cursor.", page.Hints[0].Message)
+}
+
 func mustSearch(t *testing.T, ts *toolset, in searchSessionsIn) searchSessionsOut {
 	t.Helper()
 	_, out, err := ts.searchSessions(t.Context(), nil, in)
@@ -427,6 +482,7 @@ func TestListSessions_ReturnsRows(t *testing.T) {
 	require.Len(t, out.Sessions, 1)
 	assert.Equal(t, "a-1", out.Sessions[0].SessionID)
 	assert.Equal(t, "proj-a", out.Sessions[0].Project)
+	assert.True(t, out.ModelsAvailable)
 
 	_, out, err = ts.listSessions(t.Context(), nil, listSessionsIn{
 		Project:        "proj-a",
@@ -440,7 +496,7 @@ func TestListSessions_ReturnsRows(t *testing.T) {
 func TestQueryRecall_ThreadsVectorModeAndReturnsDistilledEntries(t *testing.T) {
 	ts, d := newTestToolset(t)
 	dbtest.SeedSession(t, d, "s1", "agentsview")
-	_, err := d.InsertRecallEntry(t.Context(), db.RecallEntry{
+	_, err := d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
 		ID: "semantic-entry", Type: "fact", Scope: "project", Status: "accepted",
 		Title: "Connection reuse", Body: "Keep idle resources available.",
 		Project: "agentsview", SourceSessionID: "s1",
@@ -453,13 +509,13 @@ func TestQueryRecall_ThreadsVectorModeAndReturnsDistilledEntries(t *testing.T) {
 	_, out, err := ts.queryRecall(
 		t.Context(), nil,
 		queryRecallIn{
-			Query: "database pool", Mode: db.RecallQueryModeVector,
+			Query: "database pool", Mode: recalldb.RecallQueryModeVector,
 			Project: "agentsview", Limit: 5,
 		},
 	)
 
 	require.NoError(t, err)
-	assert.Equal(t, db.RecallQueryModeVector, out.Mode)
+	assert.Equal(t, recalldb.RecallQueryModeVector, out.Mode)
 	assert.Empty(t, out.QueryID,
 		"a read-only MCP query must not append recall measurement rows")
 	require.Len(t, out.Entries, 1)
@@ -467,7 +523,135 @@ func TestQueryRecall_ThreadsVectorModeAndReturnsDistilledEntries(t *testing.T) {
 	assert.Equal(t, []string{"semantic"}, out.Entries[0].MatchReasons)
 }
 
-func TestGetSessionOverview_ChronologicalTail(t *testing.T) {
+func TestGetSessionOverview_Status(t *testing.T) {
+	old := fixedNow.Add(-2 * time.Hour).Format(time.RFC3339)
+	recent := fixedNow.Add(-5 * time.Second).Format(time.RFC3339)
+	state := func(termination, ended string) func(*db.Session) {
+		return func(s *db.Session) {
+			s.TerminationStatus, s.EndedAt = new(termination), new(ended)
+		}
+	}
+	tests := []struct {
+		name    string
+		session func(*db.Session)
+		last    string
+		status  string
+		guess   string
+	}{
+		{"clean quiet two hours", state("clean", old), "", "unknown", "waiting for approval"},
+		{"automated flag alone does not end a finished turn", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.IsAutomated = true
+		}, "", "waiting_on_user", "the turn finished"},
+		{"finished turn non-interactive run", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.SessionKind = parser.SessionKindNonInteractive
+		}, "", "ended", "nobody to reply"},
+		{"finished turn automated sdk-cli run", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.Entrypoint, s.IsAutomated = "sdk-cli", true
+		}, "", "unknown", "person waiting to reply"},
+		{"finished turn parentless sdk-cli subagent", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.Entrypoint, s.RelationshipType = "sdk-cli", "subagent"
+		}, "", "ended", "nobody to reply"},
+		{"finished turn headless sdk-cli worker", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.Entrypoint, s.SessionKind = "sdk-cli", parser.SessionKindNonInteractive
+			s.IsAutomated = true
+		}, "", "ended", "nobody to reply"},
+		{"finished turn subagent", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.RelationshipType, s.ParentSessionID = "subagent", new("parent")
+		}, "", "ended", "nobody to reply"},
+		{"Claude /exit ends the session", func(s *db.Session) {
+			state(string(parser.TerminationToolCallPending), recent)(s)
+		}, "/exit", "ended", ""},
+		// Only Claude records /exit as a command; elsewhere it's plain prompt text.
+		{"plain exit prompt outside Claude", func(s *db.Session) {
+			state(string(parser.TerminationToolCallPending), recent)(s)
+			s.Agent = string(parser.AgentCodex)
+		}, "/exit", "possibly_working", "tool call or turn is unfinished"},
+		// A just-started session with no end time is judged by its start.
+		{"no end, recent start", func(s *db.Session) {
+			s.StartedAt = new(recent)
+		}, "", "possibly_working", "how recent the last recorded activity"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			dbtest.SeedSession(t, d, "s", "proj", tc.session)
+			if tc.last != "" {
+				dbtest.SeedMessages(t, d, dbtest.UserMsg("s", 0, tc.last))
+			}
+			_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
+			require.NoError(t, err)
+			assert.Equal(t, tc.status, out.Status)
+			assert.Contains(t, out.StatusGuess, tc.guess)
+		})
+	}
+}
+
+// A session stored without start or end times is judged by when it was first
+// stored, as search_sessions does when it excludes active sessions.
+func TestGetSessionOverview_StatusWithoutSessionTimes(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "fresh", "proj")
+	for _, tc := range []struct {
+		name   string
+		age    time.Duration
+		status string
+	}{
+		{"just stored", 0, "possibly_working"},
+		{"stored two hours ago", 2 * time.Hour, "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts.now = func() time.Time { return time.Now().Add(tc.age) }
+			_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "fresh"})
+			require.NoError(t, err)
+			assert.Equal(t, tc.status, out.Status)
+		})
+	}
+}
+
+// A worker a launcher once linked to a parent still has nobody to reply after
+// the parent is deleted and a later sync rewrites it parentless.
+func TestGetSessionOverview_StatusWorkerOfDeletedParent(t *testing.T) {
+	ts, d := newTestToolset(t)
+	ctx := t.Context()
+	worker := func(s *db.Session) {
+		s.Entrypoint, s.RelationshipType = "sdk-cli", "subagent"
+		s.FirstMessage = new(`Read the complete task prompt from "/tmp/prompt.md" and carry out its instructions.`)
+		s.UserMessageCount = 1
+		s.TerminationStatus = new("awaiting_user")
+		s.EndedAt = new(fixedNow.Add(-2 * time.Hour).Format(time.RFC3339))
+	}
+	dbtest.SeedSession(t, d, "parent", "proj")
+	dbtest.SeedSession(t, d, "worker", "proj", worker)
+	_, err := d.SetSessionExternalParent(ctx, "worker", "parent")
+	require.NoError(t, err)
+	require.NoError(t, d.DeleteSession(ctx, "parent"))
+	dbtest.SeedSession(t, d, "worker", "proj", worker)
+
+	daemon := httptest.NewUnstartedServer(nil)
+	srv := server.New(config.Config{
+		Host: "127.0.0.1", Port: daemon.Listener.Addr().(*net.TCPAddr).Port, DataDir: t.TempDir(),
+	}, d, nil)
+	daemon.Config.Handler = srv.Handler()
+	daemon.Start()
+	t.Cleanup(daemon.Close)
+	remote := &toolset{svc: servicehttp.NewHTTPBackend(daemon.URL, "", false, ""), now: ts.now}
+	for name, backend := range map[string]*toolset{"direct": ts, "http": remote} {
+		t.Run(name, func(t *testing.T) {
+			_, out, err := backend.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "worker"})
+			require.NoError(t, err)
+			assert.Equal(t, "ended", out.Status)
+			assert.Contains(t, out.StatusGuess, "nobody to reply")
+		})
+	}
+}
+
+func TestGetSessionOverview(t *testing.T) {
 	ts, d := newTestToolset(t)
 	cwd := "/home/u/proj"
 	first := "open the door"
@@ -476,12 +660,15 @@ func TestGetSessionOverview_ChronologicalTail(t *testing.T) {
 		s.UserMessageCount = 2
 		s.Cwd = cwd
 		s.FirstMessage = &first
+		s.ForkedFromSessionID = "original"
 	})
+	closed := dbtest.AsstMsg("s1", 3, "closed")
+	closed.Timestamp = "2024-06-15T10:00:00Z"
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		dbtest.UserMsg("s1", 0, "open the door"),
 		dbtest.AsstMsg("s1", 1, "opening"),
 		dbtest.UserMsg("s1", 2, "now close it"),
-		dbtest.AsstMsg("s1", 3, "closed"),
+		closed,
 	}))
 
 	_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{
@@ -489,6 +676,7 @@ func TestGetSessionOverview_ChronologicalTail(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "s1", out.Session.SessionID)
+	assert.Equal(t, "original", out.Session.ForkedFromID)
 	assert.Equal(t, cwd, out.CWD)
 	assert.Equal(t, "open the door", out.FirstMessage)
 	require.NotEmpty(t, out.LastMessages)
@@ -498,6 +686,53 @@ func TestGetSessionOverview_ChronologicalTail(t *testing.T) {
 	}
 	// The very last message is surfaced.
 	assert.Equal(t, "closed", out.LastMessages[len(out.LastMessages)-1].Content)
+	assert.Equal(t, closed.Timestamp, out.LastMessageAt)
+}
+
+func TestGetSessionOverview_HTTPFullPageAtStart(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "s", "proj")
+	messages := []db.Message{dbtest.UserMsg("s", 0, "hello"), dbtest.AsstMsg("s", 1, "hi")}
+	for i := 2; i < overviewTailFetch; i++ {
+		messages = append(messages, db.Message{SessionID: "s", Ordinal: i, Role: "user", IsSystem: true})
+	}
+	require.NoError(t, d.InsertMessages(t.Context(), messages))
+	daemon := httptest.NewUnstartedServer(nil)
+	srv := server.New(config.Config{
+		Host: "127.0.0.1", Port: daemon.Listener.Addr().(*net.TCPAddr).Port, DataDir: t.TempDir(),
+	}, d, nil)
+	daemon.Config.Handler = srv.Handler()
+	daemon.Start()
+	t.Cleanup(daemon.Close)
+	remote := &toolset{svc: servicehttp.NewHTTPBackend(daemon.URL, "", false, ""), now: ts.now}
+	_, out, err := remote.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
+	require.NoError(t, err)
+	require.Len(t, out.LastMessages, 2)
+	assert.Equal(t, "hello", out.LastMessages[0].Content)
+	assert.Equal(t, "hi", out.LastMessages[1].Content)
+}
+
+func TestGetSessionOverview_TrailingSystemMessages(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		t.Run(agent, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			dbtest.SeedSession(t, d, "s", "proj", func(s *db.Session) { s.Agent = agent; s.EndedAt = new(fixedNow.Format(time.RFC3339)) })
+			messages := []db.Message{dbtest.UserMsg("s", 0, "hello"), dbtest.AsstMsg("s", 1, "hi"), dbtest.UserMsg("s", 2, "/exit")}
+			for i := 3; i < 28; i++ {
+				messages = append(messages, db.Message{SessionID: "s", Ordinal: i, Role: "user", Content: "system noise", IsSystem: true})
+			}
+			require.NoError(t, d.InsertMessages(t.Context(), messages))
+			_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
+			require.NoError(t, err)
+			require.Len(t, out.LastMessages, 3)
+			assert.Equal(t, "/exit", out.LastMessages[2].Content)
+			if agent == "claude" {
+				assert.Equal(t, "ended", out.Status)
+			} else {
+				assert.Equal(t, "possibly_working", out.Status)
+			}
+		})
+	}
 }
 
 func TestGetSessionOverview_NotFound(t *testing.T) {
@@ -544,75 +779,126 @@ func TestGetMessages_RoleFilterAndTruncation(t *testing.T) {
 	assert.Len(t, first.Content, 10)
 }
 
+func TestGetMessages_TextMode(t *testing.T) {
+	ts, d := newTestToolset(t)
+	const sessionID = "text-modes"
+	const rendered = "[Thinking] plan\n[Bash] echo hi\nHello"
+	const toolOnly = "[Bash] echo hi"
+	const legacy = "[Thinking] old plan\nLegacy answer"
+	dbtest.SeedSessionWithMessages(t, d, sessionID, "proj", []db.Message{
+		{SessionID: sessionID, Ordinal: 0, Role: "assistant", Content: rendered, ThinkingText: "plan", DialogueText: new("Hello"), HasThinking: true, HasToolUse: true},
+		{SessionID: sessionID, Ordinal: 1, Role: "assistant", Content: toolOnly, DialogueText: new(""), HasToolUse: true},
+		{SessionID: sessionID, Ordinal: 2, Role: "assistant", Content: legacy, ThinkingText: "old plan", HasThinking: true},
+	}, dbtest.WithMessageCounts(3, 0))
+
+	_, visible, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID, TextMode: "visible"})
+	require.NoError(t, err)
+	require.Len(t, visible.Messages, 2)
+	assert.Equal(t, 1, visible.Filtered)
+	assert.Equal(t, "Hello", visible.Messages[0].Content)
+	assert.True(t, visible.Messages[0].HasToolUse)
+	assert.Empty(t, visible.Messages[0].Gap)
+	assert.Equal(t, 2, visible.Messages[1].Ordinal)
+	assert.Equal(t, legacy, visible.Messages[1].Content)
+	assert.Equal(t, "visible_text_unavailable", visible.Messages[1].Gap)
+
+	// A trailing tool-only turn was scanned and counted in the window;
+	// continuing from next_from must not count it a second time.
+	_, around, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+		SessionID: sessionID, TextMode: "visible", Around: new(0), Before: new(0), After: new(1),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, visible.Messages[:1], around.Messages)
+	assert.Equal(t, 1, around.Filtered)
+	assert.Equal(t, new(2), around.NextFrom)
+
+	_, implicit, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID})
+	require.NoError(t, err)
+	_, stored, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID, TextMode: "stored"})
+	require.NoError(t, err)
+	assert.Equal(t, implicit, stored)
+	require.Len(t, stored.Messages, 3)
+	assert.Zero(t, stored.Filtered)
+	for i, want := range []string{rendered, toolOnly, legacy} {
+		assert.Equal(t, want, stored.Messages[i].Content)
+		assert.Empty(t, stored.Messages[i].Gap)
+	}
+	body, err := json.Marshal(stored)
+	require.NoError(t, err)
+	assert.NotContains(t, string(body), `"gap"`)
+
+	_, _, err = ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID, TextMode: "unknown"})
+	require.ErrorContains(t, err, "text_mode must be stored or visible")
+
+	t.Run("daemon", func(t *testing.T) {
+		daemon := httptest.NewUnstartedServer(nil)
+		srv := server.New(config.Config{
+			Host: "127.0.0.1", Port: daemon.Listener.Addr().(*net.TCPAddr).Port, DataDir: t.TempDir(),
+		}, d, nil)
+		daemon.Config.Handler = srv.Handler()
+		daemon.Start()
+		t.Cleanup(daemon.Close)
+		remote := &toolset{svc: servicehttp.NewHTTPBackend(daemon.URL, "", false, "")}
+		in := getMessagesIn{SessionID: sessionID, TextMode: "visible"}
+		_, page, err := remote.getMessages(t.Context(), nil, in)
+		require.NoError(t, err)
+		assert.Equal(t, visible.Messages, page.Messages)
+		assert.Equal(t, 1, page.Filtered)
+
+		in.Around, in.MaxCharsPerMessage = new(0), 3
+		_, window, err := remote.getMessages(t.Context(), nil, in)
+		require.NoError(t, err)
+		require.Len(t, window.Messages, 2)
+		assert.Equal(t, "Hel", window.Messages[0].Content)
+		require.NotEmpty(t, window.Messages[0].BodyCursor)
+		_, part, err := remote.getMessages(t.Context(), nil, getMessagesIn{
+			SessionID: sessionID, BodyCursor: window.Messages[0].BodyCursor,
+		})
+		require.NoError(t, err)
+		require.Len(t, part.Messages, 1)
+		assert.Equal(t, "lo", part.Messages[0].Content)
+		assert.Empty(t, part.Messages[0].Gap)
+
+		remote.svc = servicehttp.NewHTTPBackendForServer(daemon.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: 71})
+		_, legacyPage, err := remote.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID, TextMode: "visible"})
+		require.NoError(t, err)
+		require.Len(t, legacyPage.Messages, 3)
+		assert.Equal(t, rendered, legacyPage.Messages[0].Content)
+		assert.Equal(t, "visible_text_unavailable", legacyPage.Messages[0].Gap)
+	})
+}
+
 func TestGetMessages_BodyCursorContinuesUnicodeMessage(t *testing.T) {
 	ts, d := newTestToolset(t)
-	dbtest.SeedSession(t, d, "body", "proj", func(s *db.Session) {
-		s.MessageCount = 2
-		s.UserMessageCount = 2
-	})
-	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
+	dbtest.SeedSessionWithMessages(t, d, "body", "proj", []db.Message{
 		dbtest.UserMsg("body", 0, "αβγδεζηθικ"),
 		dbtest.UserMsg("body", 1, "next message"),
-	}))
-
-	_, first, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+	}, dbtest.WithMessageCounts(2, 2))
+	_, page, err := ts.getMessages(t.Context(), nil, getMessagesIn{
 		SessionID: "body", Limit: 2, MaxCharsPerMessage: 4,
 	})
 	require.NoError(t, err)
-	require.Len(t, first.Messages, 2)
-	assert.Equal(t, "αβγδ", first.Messages[0].Content)
-	assert.Equal(t, 10, first.Messages[0].FullLength)
-	require.NotEmpty(t, first.Messages[0].BodyCursor)
-	require.NotEmpty(t, first.TranscriptRevision)
-	assert.Nil(t, first.NextFrom, "body continuation must finish before message pagination advances")
-
-	_, second, err := ts.getMessages(t.Context(), nil, getMessagesIn{
-		SessionID: "body", BodyCursor: first.Messages[0].BodyCursor,
-		MaxCharsPerMessage: 4,
-	})
-	require.NoError(t, err)
-	require.Len(t, second.Messages, 1)
-	assert.Equal(t, "εζηθ", second.Messages[0].Content)
-	require.NotEmpty(t, second.Messages[0].BodyCursor)
-	assert.Equal(t, first.TranscriptRevision, second.TranscriptRevision)
-
-	_, third, err := ts.getMessages(t.Context(), nil, getMessagesIn{
-		SessionID: "body", BodyCursor: second.Messages[0].BodyCursor,
-		MaxCharsPerMessage: 4,
-	})
-	require.NoError(t, err)
-	require.Len(t, third.Messages, 1)
-	assert.Equal(t, "ικ", third.Messages[0].Content)
-	assert.False(t, third.Messages[0].Truncated)
-	assert.Empty(t, third.Messages[0].BodyCursor)
-	require.NotNil(t, third.NextFrom)
-	assert.Equal(t, 2, *third.NextFrom)
-}
-
-func TestGetMessages_BodyCursorContinuesPastMaximumChunk(t *testing.T) {
-	ts, d := newTestToolset(t)
-	body := strings.Repeat("界", maxMaxCharsPerMessage+5)
-	dbtest.SeedSessionWithMessages(t, d, "oversized", "proj", []db.Message{
-		dbtest.UserMsg("oversized", 0, body),
-	}, dbtest.WithMessageCounts(1, 1))
-
-	_, first, err := ts.getMessages(t.Context(), nil, getMessagesIn{
-		SessionID: "oversized", MaxCharsPerMessage: maxMaxCharsPerMessage,
-	})
-	require.NoError(t, err)
-	require.Len(t, first.Messages, 1)
-	assert.Equal(t, maxMaxCharsPerMessage, utf8.RuneCountInString(first.Messages[0].Content))
-	assert.Equal(t, maxMaxCharsPerMessage+5, first.Messages[0].FullLength)
-	require.NotEmpty(t, first.Messages[0].BodyCursor)
-
-	_, rest, err := ts.getMessages(t.Context(), nil, getMessagesIn{
-		SessionID: "oversized", BodyCursor: first.Messages[0].BodyCursor,
-		MaxCharsPerMessage: maxMaxCharsPerMessage,
-	})
-	require.NoError(t, err)
-	require.Len(t, rest.Messages, 1)
-	assert.Equal(t, strings.Repeat("界", 5), rest.Messages[0].Content)
-	assert.False(t, rest.Messages[0].Truncated)
+	require.Len(t, page.Messages, 2)
+	assert.Equal(t, "αβγδ", page.Messages[0].Content)
+	assert.Equal(t, 10, page.Messages[0].FullLength)
+	revision := page.TranscriptRevision
+	require.NotEmpty(t, revision)
+	for _, chunk := range []string{"εζηθ", "ικ"} {
+		assert.Nil(t, page.NextFrom)
+		cursor := page.Messages[0].BodyCursor
+		require.NotEmpty(t, cursor)
+		_, page, err = ts.getMessages(t.Context(), nil, getMessagesIn{
+			SessionID: "body", BodyCursor: cursor, MaxCharsPerMessage: 4,
+		})
+		require.NoError(t, err)
+		require.Len(t, page.Messages, 1)
+		assert.Equal(t, revision, page.TranscriptRevision)
+		assert.Equal(t, chunk, page.Messages[0].Content)
+	}
+	assert.False(t, page.Messages[0].Truncated)
+	assert.Empty(t, page.Messages[0].BodyCursor)
+	// Resume after both scanned messages, even though we followed the first.
+	assert.Equal(t, new(2), page.NextFrom)
 }
 
 func TestGetMessages_BodyCursorRejectsChangedTranscript(t *testing.T) {
@@ -634,6 +920,238 @@ func TestGetMessages_BodyCursorRejectsChangedTranscript(t *testing.T) {
 		SessionID: "body", BodyCursor: first.Messages[0].BodyCursor,
 		MaxCharsPerMessage: 4,
 	})
+	require.ErrorIs(t, err, service.ErrSourceChanged)
+}
+
+// A running session gains messages between reads. They change the transcript
+// revision but not the cited message, so its body cursor must keep working.
+func TestGetMessages_BodyCursorSurvivesAppendedMessages(t *testing.T) {
+	for _, mode := range []string{"", "visible"} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			const id = "growing"
+			dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{
+				dbtest.UserMsg(id, 0, "abcdefghij"),
+			}, dbtest.WithMessageCounts(1, 1))
+
+			_, first, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+				SessionID: id, TextMode: mode, MaxCharsPerMessage: 4,
+			})
+			require.NoError(t, err)
+			require.Len(t, first.Messages, 1)
+			assert.Equal(t, "abcd", first.Messages[0].Content)
+			require.NotEmpty(t, first.Messages[0].BodyCursor)
+
+			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{dbtest.UserMsg(id, 1, "next turn")}))
+
+			_, rest, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+				SessionID: id, BodyCursor: first.Messages[0].BodyCursor, MaxCharsPerMessage: 20,
+			})
+			require.NoError(t, err)
+			require.Len(t, rest.Messages, 1)
+			assert.Equal(t, "efghij", rest.Messages[0].Content)
+			assert.Empty(t, rest.Messages[0].BodyCursor)
+		})
+	}
+}
+
+func TestGetMessages_BodyCursorHonorsExpectedRevision(t *testing.T) {
+	for _, mode := range []string{"", "visible"} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			const id = "pinned"
+			dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{
+				dbtest.UserMsg(id, 0, "abcdefghij"),
+			}, dbtest.WithMessageCounts(1, 1))
+			read := func(cursor, revision string) (getMessagesOut, error) {
+				_, out, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+					SessionID: id, TextMode: mode, MaxCharsPerMessage: 4,
+					BodyCursor: cursor, ExpectedRevision: revision,
+				})
+				return out, err
+			}
+
+			first, err := read("", "")
+			require.NoError(t, err)
+			require.Len(t, first.Messages, 1)
+			cursor := first.Messages[0].BodyCursor
+			require.NotEmpty(t, cursor)
+			same, err := read(cursor, first.TranscriptRevision)
+			require.NoError(t, err)
+			require.Len(t, same.Messages, 1)
+			assert.Equal(t, "efgh", same.Messages[0].Content)
+
+			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{dbtest.UserMsg(id, 1, "next turn")}))
+
+			_, err = read(cursor, first.TranscriptRevision)
+			require.ErrorIs(t, err, service.ErrSourceChanged)
+
+			// Without the revision the read continues, and its next cursor
+			// works with the revision it reports.
+			second, err := read(cursor, "")
+			require.NoError(t, err)
+			require.Len(t, second.Messages, 1)
+			assert.Equal(t, "efgh", second.Messages[0].Content)
+			require.NotEqual(t, first.TranscriptRevision, second.TranscriptRevision)
+			last, err := read(second.Messages[0].BodyCursor, second.TranscriptRevision)
+			require.NoError(t, err)
+			require.Len(t, last.Messages, 1)
+			assert.Equal(t, "ij", last.Messages[0].Content)
+		})
+	}
+}
+
+func TestGetMessages_VisibleBodyCursorRejectsDialogueOnlyChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		body     string
+		updated  string
+		maxChars int
+		gap      bool
+	}{
+		{name: "same length", body: "abcdefghij", updated: "abcde12345", maxChars: 4},
+		{name: "shorter than offset", body: "abcdefghij", updated: "ab", maxChars: 4},
+		{name: "byte budget", body: strings.Repeat("界", 5000), updated: "short", maxChars: maxMaxCharsPerMessage},
+		{name: "gap fallback", body: "stored output", updated: "visible only", maxChars: 4, gap: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			const id = "visible-body"
+			m := dbtest.UserMsg(id, 0, "rendered: "+tc.body)
+			m.DialogueText = &tc.body
+			if tc.gap {
+				m.Content, m.DialogueText = tc.body, nil
+			}
+			dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{m}, dbtest.WithMessageCounts(1, 1))
+			in := getMessagesIn{SessionID: id, TextMode: "visible", MaxCharsPerMessage: tc.maxChars}
+			_, first, err := ts.getMessages(t.Context(), nil, in)
+			require.NoError(t, err)
+			require.Len(t, first.Messages, 1)
+			cursor, err := decodeMessageBodyCursor(first.Messages[0].BodyCursor)
+			require.NoError(t, err)
+			assert.NotEmpty(t, cursor.BodyHash)
+			if tc.gap {
+				assert.Equal(t, "visible_text_unavailable", first.Messages[0].Gap)
+			}
+			// Update only the projection; the ordinary transcript revision is unchanged.
+			raw, err := sql.Open("agentsview_archive_sqlite3", d.Path())
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, raw.Close()) })
+			_, err = raw.ExecContext(t.Context(), `UPDATE messages SET dialogue_text=? WHERE session_id=? AND ordinal=0`, tc.updated, id)
+			require.NoError(t, err)
+			_, updated, err := ts.getMessages(t.Context(), nil, in)
+			require.NoError(t, err)
+			assert.Equal(t, first.TranscriptRevision, updated.TranscriptRevision)
+			_, _, err = ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: id, BodyCursor: first.Messages[0].BodyCursor})
+			require.ErrorIs(t, err, service.ErrSourceChanged)
+		})
+	}
+}
+
+// Stored cursors stay version 2 without a text mode, so older servers still
+// read them, and a cursor issued before the body hash still continues.
+func TestGetMessages_StoredBodyCursorKeepsV2Compatibility(t *testing.T) {
+	ts, d := newTestToolset(t)
+	const id = "stored-v2"
+	dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{{
+		SessionID: id, Role: "assistant", Content: "[Thinking] stored text",
+		ThinkingText: "stored", DialogueText: new("visible text"), HasToolUse: true,
+	}}, dbtest.WithMessageCounts(1, 0))
+	for _, tc := range []struct {
+		limit int
+		field string
+		next  *int
+	}{
+		{limit: 2},
+		{limit: 1, field: `,"n":1`, next: new(1)},
+	} {
+		_, first, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+			SessionID: id, TextMode: "stored", Limit: tc.limit, MaxCharsPerMessage: 4,
+		})
+		require.NoError(t, err)
+		require.Len(t, first.Messages, 1)
+		assert.Equal(t, "[Thi", first.Messages[0].Content)
+		assert.Nil(t, first.NextFrom)
+		cursor, err := decodeMessageBodyCursor(first.Messages[0].BodyCursor)
+		require.NoError(t, err)
+		assert.Equal(t, 2, cursor.Version)
+		assert.Empty(t, cursor.TextMode)
+		// Rebuild the pre-text_mode v2 payload with the live bindings.
+		legacy := fmt.Sprintf(`{"v":2,"s":%q,"i":"stored-v2","r":%q,"o":0,"p":4%s}`, cursor.EvidenceSource, cursor.Revision, tc.field)
+		for name, bodyCursor := range map[string]string{
+			"current": first.Messages[0].BodyCursor,
+			"legacy":  base64.RawURLEncoding.EncodeToString([]byte(legacy)),
+		} {
+			_, continued, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: id, BodyCursor: bodyCursor})
+			require.NoError(t, err, name)
+			require.Len(t, continued.Messages, 1, name)
+			assert.Equal(t, "nking] stored text", continued.Messages[0].Content, name)
+			assert.True(t, continued.Messages[0].HasToolUse, name)
+			assert.Empty(t, continued.Messages[0].BodyCursor, name)
+			assert.Equal(t, tc.next, continued.NextFrom, name)
+		}
+	}
+}
+
+func TestGetMessages_RevisionDoesNotSwitchHostCopy(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSessionWithMessages(t, d, "codex:uuid", "proj", []db.Message{
+		dbtest.UserMsg("codex:uuid", 0, "original message"),
+	}, dbtest.WithMessageCounts(1, 1))
+	_, first, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: "uuid"})
+	require.NoError(t, err)
+	require.NotEmpty(t, first.TranscriptRevision)
+	original, err := d.GetSession(t.Context(), "codex:uuid")
+	require.NoError(t, err)
+	t.Run("matching revisions", func(t *testing.T) {
+		_, continuation, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: "uuid", ExpectedRevision: first.TranscriptRevision})
+		require.NoError(t, err)
+		require.Len(t, continuation.Messages, 1)
+		require.Equal(t, "original message", continuation.Messages[0].Content)
+		_, _, err = ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: "codex:uuid", ExpectedRevision: *original.TranscriptRevision})
+		require.NoError(t, err)
+	})
+	dbtest.SeedSessionWithMessages(t, d, "host~codex:uuid", "proj", []db.Message{
+		dbtest.UserMsg("host~codex:uuid", 0, "other host message"),
+	}, dbtest.WithMessageCounts(1, 1))
+	t.Run("body cursor with sibling", func(t *testing.T) {
+		_, truncated, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: "codex:uuid", MaxCharsPerMessage: 4})
+		require.NoError(t, err)
+		require.Len(t, truncated.Messages, 1)
+		_, chunk, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: "uuid", BodyCursor: truncated.Messages[0].BodyCursor, MaxCharsPerMessage: 4})
+		require.NoError(t, err)
+		require.Len(t, chunk.Messages, 1)
+		require.Equal(t, "inal", chunk.Messages[0].Content)
+	})
+	sibling, err := d.GetSession(t.Context(), "host~codex:uuid")
+	require.NoError(t, err)
+	// Equal revisions ensure a counter comparison alone cannot reject the sibling.
+	require.Equal(t, original.TranscriptRevision, sibling.TranscriptRevision)
+	require.NoError(t, d.DeleteSession(t.Context(), "codex:uuid"))
+	t.Run("bound revision after delete", func(t *testing.T) {
+		_, _, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: "uuid", ExpectedRevision: first.TranscriptRevision})
+		require.ErrorIs(t, err, service.ErrSourceChanged)
+	})
+	t.Run("unbound revision after delete", func(t *testing.T) {
+		for _, id := range []string{"uuid", "codex:uuid"} {
+			_, _, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: id, ExpectedRevision: *original.TranscriptRevision})
+			assert.ErrorIs(t, err, service.ErrSourceChanged)
+		}
+	})
+}
+
+func TestGetMessages_ContinuationRejectsDeletedSession(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSessionWithMessages(t, d, "codex:body", "proj", []db.Message{
+		dbtest.UserMsg("codex:body", 0, "abcdefghij"),
+	}, dbtest.WithMessageCounts(1, 1))
+
+	_, first, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: "body"})
+	require.NoError(t, err)
+	require.NotEmpty(t, first.TranscriptRevision)
+	require.NoError(t, d.DeleteSession(t.Context(), "codex:body"))
+
+	_, _, err = ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: "body", ExpectedRevision: first.TranscriptRevision})
 	require.ErrorIs(t, err, service.ErrSourceChanged)
 }
 
@@ -691,12 +1209,71 @@ func TestSearchContent_SubstringMatch(t *testing.T) {
 	}))
 
 	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-		Pattern: "DEADBEEF",
+		Pattern: new("DEADBEEF"),
 		Mode:    "substring",
 	})
 	require.NoError(t, err)
 	require.Len(t, out.Matches, 1)
 	assert.Equal(t, "s1", out.Matches[0].SessionID)
+}
+
+func TestSearchContent_QueryAliasesPattern(t *testing.T) {
+	fake := &fakeContentSearchService{result: &service.ContentSearchResult{}}
+	ctx := t.Context()
+	serverEnd, clientEnd := mcp.NewInMemoryTransports()
+	st, err := newServer(ServeOptions{
+		Service: fake,
+		Now:     func() time.Time { return fixedNow },
+	}).Connect(ctx, serverEnd, nil)
+	require.NoError(t, err)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "v0"}, nil)
+	// CallTool fills in empty arguments, so drop them just before sending.
+	var omitArguments bool
+	client.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if params, ok := req.GetParams().(*mcp.CallToolParams); ok && omitArguments {
+				params.Arguments = nil
+			}
+			return next(ctx, method, req)
+		}
+	})
+	ct, err := client.Connect(ctx, clientEnd, nil)
+	require.NoError(t, err)
+	defer func() {
+		require.NoError(t, ct.Close())
+		require.NoError(t, st.Wait())
+	}()
+
+	for _, args := range []map[string]any{
+		{"pattern": "login timeout"},
+		{"query": "login timeout"},
+		{"pattern": "login timeout", "query": "login timeout"},
+	} {
+		fake.lastReq = service.ContentSearchRequest{}
+		res, err := ct.CallTool(ctx, callParams(ToolSearchContent, args))
+		require.NoError(t, err)
+		require.False(t, res.IsError, "%v", args)
+		assert.Equal(t, "login timeout", fake.lastReq.Pattern, "%v", args)
+	}
+
+	omitArguments = true
+	res, err := ct.CallTool(ctx, &mcp.CallToolParams{Name: ToolSearchContent})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	text, ok := res.Content[0].(*mcp.TextContent)
+	require.True(t, ok)
+	assert.Contains(t, text.Text, "pattern or concepts required")
+}
+
+func TestSearchContent_ReportsMatchedWords(t *testing.T) {
+	fake := &fakeContentSearchService{result: &service.ContentSearchResult{
+		Matches: []db.ContentMatch{{MatchedWords: 2}},
+	}}
+	ts := &toolset{svc: fake}
+	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("invoice rounding decision"), IncludeActive: true})
+	require.NoError(t, err)
+	require.Len(t, out.Matches, 1)
+	assert.Equal(t, 2, out.Matches[0].MatchedWords)
 }
 
 // TestSearchContent_ContextRedactsSecretByDefault verifies that a secret in
@@ -719,7 +1296,7 @@ func TestSearchContent_ContextRedactsSecretByDefault(t *testing.T) {
 	}))
 
 	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-		Pattern: "DEADBEEF", Mode: "substring", Context: 2,
+		Pattern: new("DEADBEEF"), Mode: "substring", Context: 2,
 	})
 	require.NoError(t, err)
 	require.Len(t, out.Matches, 1)
@@ -755,6 +1332,51 @@ func (r *recordingService) UsageSummary(
 ) (*service.UsageSummaryResult, error) {
 	r.lastUsage = req
 	return &service.UsageSummaryResult{From: req.From, To: req.To}, nil
+}
+
+func TestUsageSummary_BranchRequest(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name         string
+		in           usageSummaryIn
+		wantBranch   string
+		wantByBranch bool
+		wantErr      string
+	}{
+		{name: "no branch options", in: usageSummaryIn{Project: "p"}},
+		{
+			name:       "branch scoped to its project",
+			in:         usageSummaryIn{Project: "p", GitBranch: "main"},
+			wantBranch: db.EncodeBranchFilterToken("p", "main"),
+		},
+		{name: "per-branch totals", in: usageSummaryIn{ByBranch: true}, wantByBranch: true},
+		{
+			name:    "branch without project",
+			in:      usageSummaryIn{GitBranch: "main"},
+			wantErr: "git_branch requires project",
+		},
+		{
+			name:    "branch with several projects",
+			in:      usageSummaryIn{Project: "p,q", GitBranch: "main"},
+			wantErr: "git_branch requires a single project",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rec := &recordingService{}
+			ts := &toolset{svc: rec, now: func() time.Time { return fixedNow }}
+			_, _, err := ts.usageSummary(t.Context(), nil, tt.in)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantBranch, rec.lastUsage.GitBranch)
+			require.NotNil(t, rec.lastUsage.BranchBreakdowns)
+			assert.Equal(t, tt.wantByBranch, *rec.lastUsage.BranchBreakdowns)
+		})
+	}
 }
 
 // get_usage_summary must request one-shot sessions (matching the REST
@@ -798,7 +1420,7 @@ func TestSearchContent_ExcludesOneShotByDefault(t *testing.T) {
 	}))
 
 	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-		Pattern: "ZEBRA42", Mode: "substring",
+		Pattern: new("ZEBRA42"), Mode: "substring",
 	})
 	require.NoError(t, err)
 	require.Len(t, out.Matches, 1, "one-shot session should be excluded")
@@ -842,7 +1464,7 @@ func TestSearchContent_SessionClassOptIns(t *testing.T) {
 			}
 
 			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-				Pattern: "shared class marker", Mode: "substring",
+				Pattern: new("shared class marker"), Mode: "substring",
 				IncludeOneShot: tc.includeOneShot, IncludeAutomated: tc.automated,
 			})
 			require.NoError(t, err)
@@ -876,7 +1498,7 @@ func TestSearchContent_OrdinalRangeSpansRun(t *testing.T) {
 	}))
 
 	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-		Pattern: "RUNHIT", Mode: "substring",
+		Pattern: new("RUNHIT"), Mode: "substring",
 	})
 	require.NoError(t, err)
 	require.Len(t, out.Matches, 2)
@@ -916,7 +1538,7 @@ func TestSearchContent_SidechainSubordinateRoundTrip(t *testing.T) {
 	}))
 
 	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-		Pattern: "SIDEHIT", Mode: "substring",
+		Pattern: new("SIDEHIT"), Mode: "substring",
 	})
 	require.NoError(t, err)
 	require.Len(t, out.Matches, 2)
@@ -945,7 +1567,7 @@ func TestSearchContent_SingleMessageOrdinalRangeAndOmittedFields(t *testing.T) {
 	}))
 
 	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-		Pattern: "SOLOHIT", Mode: "substring",
+		Pattern: new("SOLOHIT"), Mode: "substring",
 	})
 	require.NoError(t, err)
 	require.Len(t, out.Matches, 1)
@@ -1276,20 +1898,6 @@ func TestServer_EndToEnd(t *testing.T) {
 	ctx := t.Context()
 	st, ct := newInMemoryPair(t, srv)
 
-	tools, err := ct.ListTools(ctx, nil)
-	require.NoError(t, err)
-	names := make([]string, 0, len(tools.Tools))
-	for _, tl := range tools.Tools {
-		names = append(names, tl.Name)
-	}
-	assert.ElementsMatch(t, []string{
-		ToolSearchSessions, ToolQueryRecall, ToolListSessions, ToolGetSessionOverview,
-		ToolGetMessages, ToolGetMemoryStatus, ToolSearchContent, ToolGetUsageSummary, ToolGetSessionUsage,
-		ToolGetToolCalls, ToolGetRecentEdits, ToolGetChildSessions, ToolCompareUsage,
-		ToolGetActivityReport, ToolGetToolUsage, ToolGetQualitySignals, ToolSearchDocs,
-		ToolGetFrictionDigest, ToolListFrictionPatterns,
-	}, names)
-
 	res, err := ct.CallTool(ctx, callParams("search_sessions", map[string]any{
 		"query": "marker",
 	}))
@@ -1311,11 +1919,16 @@ func TestServer_SearchContentIncludeOneShot(t *testing.T) {
 	var requests []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/sessions" {
+			assert.Equal(t, "one-shot", query.Get("ids"))
+			_, _ = w.Write([]byte(`{"sessions":[{"id":"one-shot","agent":"pi","user_message_count":1}]}`))
+			return
+		}
 		requests = append(requests, r.URL.RawQuery)
 		assert.Equal(t, "/api/v1/search/content", r.URL.Path)
 		assert.Equal(t, "substring", query.Get("mode"))
 		assert.Equal(t, "pi", query.Get("agent"))
-		w.Header().Set("Content-Type", "application/json")
 		if query.Get("include_one_shot") == "true" {
 			_, _ = w.Write([]byte(`{"matches":[{"session_id":"one-shot","agent":"pi","location":"message","role":"user","ordinal":0,"timestamp":"2024-06-15T10:00:00Z","snippet":"wire one-shot marker","ordinal_range":[0,0]}]}`))
 			return
@@ -1424,13 +2037,19 @@ func TestServer_SearchContentIncludeOneShot(t *testing.T) {
 // fakeContentSearchService captures the first ContentSearchRequest a tool builds
 // and returns a canned result or error, so semantic-mode passthrough and
 // context-mapping can be asserted without a full backend. Unused methods
-// fall through to the embedded nil interface (never called by searchContent
-// when IncludeActive is set, which skips the session-activity lookup).
+// fall through to the embedded nil interface.
 type fakeContentSearchService struct {
 	service.SessionService
 	lastReq service.ContentSearchRequest
 	result  *service.ContentSearchResult
 	err     error
+}
+
+func (f *fakeContentSearchService) Get(_ context.Context, id string) (*service.SessionDetail, error) {
+	if id == "child" || id == "older" || id == "current" {
+		return &service.SessionDetail{ID: id}, nil
+	}
+	return nil, fmt.Errorf("unexpected session lookup: %s", id)
 }
 
 func (f *fakeContentSearchService) SearchContent(
@@ -1454,7 +2073,7 @@ func TestSearchContent_SemanticUnavailableMapsToRemediationError(t *testing.T) {
 	ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
 
 	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{
-		Pattern: "how do I configure retries", Mode: "semantic",
+		Pattern: new("how do I configure retries"), Mode: "semantic",
 	})
 	require.Error(t, err)
 	require.ErrorIs(t, err, service.ErrSemanticUnavailable)
@@ -1467,9 +2086,9 @@ func TestSearchContent_ScopeRejectedForFTS(t *testing.T) {
 	ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
 
 	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{
-		Pattern: "needle", Mode: "fts", Scope: "top", IncludeActive: true,
+		Pattern: new("needle"), Mode: "fts", Scope: "top", IncludeActive: true,
 	})
-	require.EqualError(t, err, db.ContentSearchScopeUnsupportedMsg)
+	require.EqualError(t, err, searchdb.ContentSearchScopeUnsupportedMsg)
 	assert.Empty(t, fake.lastReq.Pattern,
 		"a rejected request must not reach the service")
 }
@@ -1482,7 +2101,7 @@ func TestSearchContent_ScopeForwardedForScopedModes(t *testing.T) {
 			ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
 
 			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-				Pattern: "retries", Mode: mode, Scope: "subordinate", IncludeActive: true,
+				Pattern: new("retries"), Mode: mode, Scope: "subordinate", IncludeActive: true,
 			})
 			require.NoError(t, err)
 			assert.Equal(t, mode, fake.lastReq.Mode)
@@ -1495,14 +2114,14 @@ func TestSearchContent_ScopeForwardedForScopedModes(t *testing.T) {
 	fake := &fakeContentSearchService{result: &service.ContentSearchResult{}}
 	ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
 	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-		Pattern: "retries", Mode: "terms", IncludeActive: true,
+		Pattern: new("retries"), Mode: "terms", IncludeActive: true,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "all", out.EffectiveScope)
 
 	fake.lastReq = service.ContentSearchRequest{}
 	_, out, err = ts.searchContent(t.Context(), nil, searchContentIn{
-		Pattern: "retries", IncludeActive: true,
+		Pattern: new("retries"), IncludeActive: true,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "substring", out.EffectiveMode)
@@ -1520,7 +2139,7 @@ func TestSearchContent_ScopeForwardedForScopedModes(t *testing.T) {
 	} {
 		fake.lastReq = service.ContentSearchRequest{}
 		_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-			Pattern: "retries", Mode: tc.mode, Scope: tc.scope, SessionID: tc.sessionID, IncludeActive: true,
+			Pattern: new("retries"), Mode: tc.mode, Scope: tc.scope, SessionID: tc.sessionID, IncludeActive: true,
 		})
 		require.NoError(t, err)
 		assert.Equal(t, tc.effectiveScope, fake.lastReq.Scope)
@@ -1542,7 +2161,7 @@ func TestSearchContent_RecallContractMapping(t *testing.T) {
 	ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
 
 	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-		Pattern: "alpha beta", Mode: "terms", Scope: "subordinate",
+		Pattern: new("alpha beta"), Mode: "terms", Scope: "subordinate",
 		Project: "agentsview", Agent: "codex", SessionID: "older",
 		GitBranch: "feature/memory", CurrentSessionID: "current",
 		DateFrom: "2026-08-01", DateTo: "2026-09-20", Limit: 50,
@@ -1570,39 +2189,236 @@ func TestSearchContent_ConceptsMapping(t *testing.T) {
 		{Concept: "auth model", Ordinal: 4, OrdinalRange: [2]int{3, 5}, Score: 0.7},
 		{Concept: "retry policy", Ordinal: 12, OrdinalRange: [2]int{11, 13}, Score: 0.9},
 	}
-	fake := &fakeContentSearchService{result: &service.ContentSearchResult{
-		Matches: []db.ContentMatch{{
-			SessionID: "both", Location: "message", Ordinal: 4,
-			OrdinalRange: [2]int{3, 5}, Score: new(0.8), ConceptEvidence: evidence,
-		}},
-		CandidateTruncated: true,
-	}}
-	ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
-
-	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-		Concepts: []string{"auth model", "retry policy"}, Scope: "top",
-		IncludeActive: true,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"auth model", "retry policy"}, fake.lastReq.Concepts)
-	assert.Equal(t, "top", fake.lastReq.Scope)
-	assert.Equal(t, "semantic", out.EffectiveMode)
-	assert.Equal(t, "top", out.EffectiveScope)
-	assert.True(t, out.CandidateTruncated)
-	require.Len(t, out.Matches, 1)
-	assert.Equal(t, evidence, out.Matches[0].ConceptEvidence)
+	for _, mode := range []string{"substring", "hybrid", "invalid"} {
+		t.Run(mode, func(t *testing.T) {
+			fake := &fakeContentSearchService{result: &service.ContentSearchResult{
+				Matches: []db.ContentMatch{{
+					SessionID: "both", Location: "message", Ordinal: 4,
+					OrdinalRange: [2]int{3, 5}, Score: new(0.8), ConceptEvidence: evidence,
+				}},
+				CandidateTruncated: true,
+			}}
+			ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
+			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
+				Concepts: []string{"auth model", "retry policy"}, Mode: mode, Scope: "top", IncludeActive: true,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, []string{"auth model", "retry policy"}, fake.lastReq.Concepts)
+			assert.Equal(t, "semantic", fake.lastReq.Mode)
+			assert.Equal(t, "top", fake.lastReq.Scope)
+			assert.Equal(t, "semantic", out.EffectiveMode)
+			assert.Equal(t, "top", out.EffectiveScope)
+			assert.True(t, out.CandidateTruncated)
+			require.Len(t, out.Matches, 1)
+			assert.Equal(t, evidence, out.Matches[0].ConceptEvidence)
+		})
+	}
 }
 
-func TestSearchContent_ConceptsRejectedBeforeService(t *testing.T) {
+type listingMessageSpy struct {
+	service.SessionService
+	filters []service.MessageFilter
+	err     error
+}
+
+type listingHTTPService struct {
+	service.SessionService
+	search service.SessionService
+}
+
+func (s *listingHTTPService) SearchContent(ctx context.Context, req service.ContentSearchRequest) (*service.ContentSearchResult, error) {
+	return s.search.SearchContent(ctx, req)
+}
+
+func (s *listingHTTPService) Messages(ctx context.Context, id string, filter service.MessageFilter) (*service.MessageList, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &service.MessageList{Messages: []db.Message{{SessionID: id, Ordinal: *filter.From, Content: "hello"}}}, nil
+}
+
+func TestSearchContentListingUsesHTTPDeadline(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSessionWithMessages(t, d, "session-a", "project-a", []db.Message{dbtest.UserMsg("session-a", 0, "hello")}, dbtest.WithMessageCounts(1, 1))
+	for _, tc := range []struct {
+		name     string
+		deadline bool
+	}{
+		{"SQLite deadline", true},
+		{"replica without deadline", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if tc.deadline {
+					w.Header().Set(searchdb.ContentScanDeadlineHeader, time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano))
+				}
+				_, _ = w.Write([]byte(`{"matches":[{"session_id":"session-a","ordinal":0}]}`))
+			}))
+			t.Cleanup(daemon.Close)
+			svc := &listingHTTPService{SessionService: ts.svc, search: servicehttp.NewHTTPBackend(daemon.URL, "", false, "")}
+			tool := &toolset{svc: svc, now: ts.now}
+			_, out, err := tool.searchContent(t.Context(), nil, searchContentIn{SessionID: "session-a"})
+			if tc.deadline {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				assert.ErrorContains(t, err, "retry with date_from, project, or session_id")
+			} else {
+				require.NoError(t, err)
+				require.Len(t, out.Matches, 1)
+				assert.Equal(t, "hello", out.Matches[0].Snippet)
+			}
+		})
+	}
+}
+
+func (s *listingMessageSpy) Messages(ctx context.Context, id string, f service.MessageFilter) (*service.MessageList, error) {
+	s.filters = append(s.filters, f)
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.SessionService.Messages(ctx, id, f)
+}
+
+func TestSearchContentListingMessageError(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSessionWithMessages(t, d, "session-a", "project-a", []db.Message{dbtest.UserMsg("session-a", 0, "hello")}, dbtest.WithMessageCounts(1, 1))
+	otherErr := errors.New("message read failed")
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"deadline", context.DeadlineExceeded},
+		{"other", otherErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spy := &listingMessageSpy{SessionService: ts.svc, err: tc.err}
+			tool := &toolset{svc: spy, now: ts.now}
+			_, _, err := tool.searchContent(t.Context(), nil, searchContentIn{SessionID: "session-a"})
+			require.ErrorIs(t, err, tc.err)
+			require.NotEmpty(t, spy.filters)
+			if tc.name == "deadline" {
+				assert.ErrorContains(t, err, "retry with date_from, project, or session_id")
+			} else {
+				assert.Equal(t, otherErr, err)
+			}
+		})
+	}
+}
+
+func TestSearchContent_ListSessionMessages(t *testing.T) {
+	ts, d := newTestToolset(t)
+	spy := &listingMessageSpy{SessionService: ts.svc}
+	ts.svc = spy
+	dbtest.SeedSession(t, d, "child", "project-a", func(s *db.Session) {
+		s.MessageCount = 4
+		s.UserMessageCount = 1
+		s.EndedAt = new("2024-06-15T11:59:00Z")
+		s.ParentSessionID = new("parent")
+		s.RelationshipType = "subagent"
+	})
+	key := "AKIA" + "7QHWN2DKR4FYPLJM"
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
+		dbtest.UserMsg("child", 0, "first "+key+" "+strings.Repeat("x", 100)),
+		{SessionID: "child", Ordinal: 1, Role: "assistant", Content: "inspect the failure", ContentLength: len("inspect the failure")},
+		{
+			SessionID: "child", Ordinal: 2, Role: "tool", Content: "echo hello", ContentLength: len("echo hello"), DialogueText: new(""), HasToolUse: true,
+			ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"echo hello"}`, ResultContent: "hello"}},
+		},
+		{SessionID: "child", Ordinal: 3, Role: "assistant", ThinkingText: "check the log", ContentLength: len("check the log"), HasThinking: true},
+	}))
+	_, first, err := ts.searchContent(t.Context(), nil, searchContentIn{SessionID: "child", Mode: "typo", Project: "project-a", Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, first.Matches, 2)
+	assert.Equal(t, 0, first.Matches[0].Ordinal)
+	assert.NotContains(t, first.Matches[0].Snippet, key)
+	assert.True(t, strings.HasSuffix(first.Matches[0].Snippet, "..."))
+	assert.Equal(t, 1, first.Matches[1].Ordinal)
+	assert.Equal(t, "inspect the failure", first.Matches[1].Snippet)
+	assert.True(t, first.Matches[0].Subordinate)
+	assert.Equal(t, "regex", first.EffectiveMode)
+	require.NotEmpty(t, spy.filters)
+	require.NotEmpty(t, first.Matches[0].TranscriptRevision)
+	assert.Equal(t, first.Matches[0].TranscriptRevision, spy.filters[0].ExpectedRevision)
+	require.NotNil(t, first.NextCursor)
+	_, last, err := ts.searchContent(t.Context(), nil, searchContentIn{SessionID: "child", Limit: 2, Cursor: *first.NextCursor})
+	require.NoError(t, err)
+	require.Len(t, last.Matches, 2)
+	assert.Equal(t, 2, last.Matches[0].Ordinal)
+	assert.Equal(t, "echo hello", last.Matches[0].Snippet)
+	assert.Equal(t, 3, last.Matches[1].Ordinal)
+	assert.Equal(t, "check the log", last.Matches[1].Snippet)
+	assert.Nil(t, last.NextCursor)
+	_, empty, err := ts.searchContent(t.Context(), nil, searchContentIn{SessionID: "child", Project: "other"})
+	require.NoError(t, err)
+	assert.Empty(t, empty.Matches)
+
+	dbtest.SeedSessionWithMessages(t, d, "one-shot", "project-a", []db.Message{
+		dbtest.UserMsg("one-shot", 0, "only"),
+		{SessionID: "one-shot", Ordinal: 1, Role: "assistant", Content: "side", ContentLength: 4, IsSidechain: true},
+		dbtest.AsstMsg("one-shot", 2, "reply"),
+	}, dbtest.WithMessageCounts(3, 1), func(s *db.Session) { s.IsAutomated = true })
+	_, oneShot, err := ts.searchContent(t.Context(), nil, searchContentIn{SessionID: "one-shot", Scope: "top"})
+	require.NoError(t, err)
+	require.Len(t, oneShot.Matches, 2)
+	assert.Equal(t, "only", oneShot.Matches[0].Snippet)
+	assert.Equal(t, "reply", oneShot.Matches[1].Snippet)
+}
+
+func TestSearchContent_ListSessionToolFilters(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "tools", "project-a", func(s *db.Session) {
+		s.MessageCount = 3
+		s.UserMessageCount = 1
+		s.EndedAt = new("2024-06-15T11:59:00Z")
+	})
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
+		dbtest.UserMsg("tools", 0, "build it"),
+		{
+			SessionID: "tools", Ordinal: 1, Role: "assistant", Content: "running", ContentLength: len("running"), HasToolUse: true,
+			ToolCalls: []db.ToolCall{
+				{
+					ToolName: "Bash", Category: "Bash", ToolUseID: "bash", InputJSON: `{"command":"make"}`,
+					ResultEvents: []db.ToolResultEvent{{ToolUseID: "bash", Source: "stdout", Status: "errored", Content: "make: no rule"}},
+				},
+				{ToolName: "Read", Category: "Read", ToolUseID: "read", InputJSON: `{"file_path":"go.mod"}`, ResultContent: "module demo"},
+			},
+		},
+		dbtest.AsstMsg("tools", 2, "the build failed"),
+	}))
+
+	_, failed, err := ts.searchContent(t.Context(), nil, searchContentIn{SessionID: "tools", Failed: true})
+	require.NoError(t, err)
+	require.Len(t, failed.Matches, 1)
+	assert.Equal(t, "tool_result", failed.Matches[0].Location)
+	assert.Equal(t, 1, failed.Matches[0].Ordinal)
+	assert.Equal(t, "make: no rule", failed.Matches[0].Snippet)
+
+	_, read, err := ts.searchContent(t.Context(), nil, searchContentIn{SessionID: "tools", Tool: "Read"})
+	require.NoError(t, err)
+	got := make([]string, 0, len(read.Matches))
+	for _, m := range read.Matches {
+		got = append(got, m.Location+": "+m.Snippet)
+	}
+	assert.ElementsMatch(t, []string{
+		`tool_input: {"file_path":"go.mod"}`,
+		"tool_result: module demo",
+	}, got)
+}
+
+func TestSearchContent_RejectedBeforeService(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		in   searchContentIn
 		want string
 	}{
 		{"neither", searchContentIn{}, "pattern or concepts required"},
-		{"both", searchContentIn{Pattern: "x", Concepts: []string{"a", "b"}}, "mutually exclusive"},
-		{"lexical mode", searchContentIn{Concepts: []string{"a", "b"}, Mode: "regex"}, "mode must be semantic"},
+		{"both", searchContentIn{Pattern: new("x"), Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
+		{"query and concepts", searchContentIn{Query: new("x"), Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
+		{"pattern and query differ", searchContentIn{Pattern: new("login"), Query: new("timeout")}, "differ: pass only one"},
+		{"empty pattern, query set", searchContentIn{Pattern: new(""), Query: new("login timeout")}, "differ: pass only one"},
+		{"pattern set, empty query", searchContentIn{Pattern: new("login timeout"), Query: new("")}, "differ: pass only one"},
 		{"cursor", searchContentIn{Concepts: []string{"a", "b"}, Cursor: 10}, "cursor is not supported"},
+		{"negative cursor", searchContentIn{Pattern: new("x"), Cursor: -1}, "cursor must not be negative"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeContentSearchService{result: &service.ContentSearchResult{}}
@@ -1617,13 +2433,23 @@ func TestSearchContent_ConceptsRejectedBeforeService(t *testing.T) {
 	}
 }
 
+func TestSearchContent_BlankQueryWithConceptsSearchesConcepts(t *testing.T) {
+	fake := &fakeContentSearchService{result: &service.ContentSearchResult{}}
+	ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
+	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{
+		Query: new("  "), Concepts: []string{"a", "b"}, IncludeActive: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a", "b"}, fake.lastReq.Concepts)
+}
+
 func TestSearchContent_OutOfRangeLimitUsesDefault(t *testing.T) {
 	for _, limit := range []int{-1, 51} {
 		t.Run(fmt.Sprintf("limit=%d", limit), func(t *testing.T) {
 			fake := &fakeContentSearchService{result: &service.ContentSearchResult{}}
 			ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
 			_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{
-				Pattern: "needle", Limit: limit, IncludeActive: true,
+				Pattern: new("needle"), Limit: limit, IncludeActive: true,
 			})
 			require.NoError(t, err)
 			assert.Equal(t, 10, fake.lastReq.Limit)
@@ -1633,8 +2459,8 @@ func TestSearchContent_OutOfRangeLimitUsesDefault(t *testing.T) {
 
 func TestSearchContent_RejectsInvalidDates(t *testing.T) {
 	for _, in := range []searchContentIn{
-		{Pattern: "needle", DateFrom: "09/01/2026"},
-		{Pattern: "needle", DateFrom: "2026-09-20", DateTo: "2026-09-01"},
+		{Pattern: new("needle"), DateFrom: "09/01/2026"},
+		{Pattern: new("needle"), DateFrom: "2026-09-20", DateTo: "2026-09-01"},
 	} {
 		fake := &fakeContentSearchService{result: &service.ContentSearchResult{}}
 		ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
@@ -1669,7 +2495,7 @@ func TestSearchContent_ContextThreading(t *testing.T) {
 	ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
 
 	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-		Pattern: "hit", Context: 5, IncludeActive: true,
+		Pattern: new("hit"), Context: 5, IncludeActive: true,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 5, fake.lastReq.Context, "context param must reach the service")
@@ -1712,12 +2538,12 @@ func TestGetMessages_AroundValidation(t *testing.T) {
 		{
 			name:    "around with direction rejected",
 			in:      getMessagesIn{SessionID: "s1", Around: &anchor, Direction: "desc"},
-			wantErr: "around is mutually exclusive with from/direction",
+			wantErr: "around is mutually exclusive with from/direction/compact_boundary",
 		},
 		{
 			name:    "around with from rejected",
 			in:      getMessagesIn{SessionID: "s1", Around: &anchor, From: &from},
-			wantErr: "around is mutually exclusive with from/direction",
+			wantErr: "around is mutually exclusive with from/direction/compact_boundary",
 		},
 		{
 			name:    "before without around rejected",
@@ -1916,7 +2742,7 @@ func TestSearchSessions_DateRange(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, query := range []string{"message", "name"} {
-				args := map[string]any{"query": query, "project": "project-a", "limit": 1}
+				args := map[string]any{"query": query, "project": "project-a", "limit": 1, "timezone": "UTC"}
 				if tc.from != "" {
 					args["date_from"] = tc.from
 				}
@@ -2113,9 +2939,11 @@ func TestSearchContent_LexicalChildScope(t *testing.T) {
 	svc := servicehttp.NewHTTPBackend(httpServer.URL, "", false, "")
 	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: svc}))
 	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
-	for _, mode := range []string{"", "regex"} {
+	// Quotes keep the default search to the exact text instead of every
+	// message holding its words.
+	for _, tc := range []struct{ mode, pattern string }{{"", `"a-child first prompt"`}, {"regex", "a-child first prompt"}} {
 		result, err := ct.CallTool(t.Context(), callParams(ToolSearchContent, map[string]any{
-			"pattern": "a-child first prompt", "mode": mode, "include_active": true,
+			"pattern": tc.pattern, "mode": tc.mode, "include_active": true,
 		}))
 		require.NoError(t, err)
 		require.False(t, result.IsError)
@@ -2129,9 +2957,734 @@ func TestSearchContent_HybridKeywordFallbackMetadata(t *testing.T) {
 	const note = "Search by meaning is unavailable: index is building: 40% complete. Returned hybrid keyword matches only. Query words must appear. If matches are empty or few, try short substring queries with key terms or synonyms."
 	fake := &fakeContentSearchService{result: &service.ContentSearchResult{EffectiveMode: "hybrid_keyword", Note: note}}
 	ts := &toolset{svc: fake}
-	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "needle", Mode: "hybrid", IncludeActive: true})
+	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Mode: "hybrid", IncludeActive: true})
 	require.NoError(t, err)
 	assert.True(t, fake.lastReq.KeywordFallback)
 	assert.Equal(t, "hybrid_keyword", out.EffectiveMode)
 	assert.Equal(t, note, out.Note)
+}
+
+func TestListRecallPagesWithEvidenceAndSourceSessionFilter(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "s1", "project")
+	dbtest.SeedSession(t, d, "s2", "project")
+	for _, id := range []string{"a", "b"} {
+		_, err := d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
+			ID: id, Type: "fact", Scope: "project", Status: "archived", Title: id, Body: id,
+			SourceSessionID: "s1", SourceRunID: "generation", Evidence: []recalldb.RecallEvidence{{SessionID: "s1", MessageStartOrdinal: 1, MessageEndOrdinal: 2, Snippet: "evidence"}},
+		})
+		require.NoError(t, err)
+	}
+	srv := newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)})
+	st, ct := newInMemoryPair(t, srv)
+	t.Cleanup(func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) })
+	res, err := ct.CallTool(t.Context(), callParams("list_recall", map[string]any{"limit": 1, "updated_since": "2020-01-01T00:00:00Z"}))
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	var out listRecallOut
+	raw, err := json.Marshal(res.StructuredContent)
+	require.NoError(t, err)
+	assert.NotRegexp(t, `"score(_breakdown)?"\s*:`, string(raw))
+	require.NoError(t, json.Unmarshal(raw, &out))
+	require.Len(t, out.Entries, 1)
+	assert.Equal(t, "archived", out.Entries[0].Status)
+	assert.NotEmpty(t, out.Entries[0].ReviewState)
+	assert.Equal(t, "generation", out.Entries[0].SourceRunID)
+	require.Len(t, out.Entries[0].Evidence, 1)
+	require.NotEmpty(t, out.NextCursor)
+	res, err = ct.CallTool(t.Context(), callParams("list_recall", map[string]any{"limit": 1, "updated_since": "2020-01-01T00:00:00Z", "cursor": out.NextCursor}))
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	var next listRecallOut
+	raw, err = json.Marshal(res.StructuredContent)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &next))
+	require.Len(t, next.Entries, 1)
+	assert.NotEqual(t, out.Entries[0].ID, next.Entries[0].ID)
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
+		ID: "c", Type: "fact", Scope: "project", Status: "accepted",
+		Title: "c", Body: "c", SourceSessionID: "s2",
+	})
+	require.NoError(t, err)
+	_, err = d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
+		ID: "d", Type: "fact", Scope: "project", Status: "accepted",
+		Title: "d", Body: "d", SourceSessionID: "s1",
+	})
+	require.NoError(t, err)
+	res, err = ct.CallTool(t.Context(), callParams("list_recall", map[string]any{"source_session_id": "s2"}))
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	filtered := decodeStructured[listRecallOut](t, res)
+	require.Len(t, filtered.Entries, 1)
+	assert.Equal(t, "s2", filtered.Entries[0].SourceSessionID)
+}
+
+func TestGetMessages_BudgetPages(t *testing.T) {
+	ts, d := newTestToolset(t)
+	messages := make([]db.Message, 0, 101)
+	for i := range 100 {
+		messages = append(messages, dbtest.UserMsg("budget", i, strings.Repeat("x", 2000)))
+	}
+	messages = append(messages, db.Message{SessionID: "budget", Ordinal: 100, Role: "system", Content: "hidden", IsSystem: true})
+	dbtest.SeedSessionWithMessages(t, d, "budget", "proj", messages, dbtest.WithMessageCounts(101, 100))
+	for _, direction := range []string{"asc", "desc"} {
+		t.Run(direction, func(t *testing.T) {
+			in := getMessagesIn{SessionID: "budget", Limit: 100, Direction: direction, MaxCharsPerMessage: 2000}
+			var ordinals []int
+			filtered := 0
+			cutPage := false
+			for i := 0; ; i++ {
+				require.Less(t, i, len(messages)+1, "message pagination did not end")
+				_, out, err := ts.getMessages(t.Context(), nil, in)
+				require.NoError(t, err)
+				assert.True(t, fitsResponse(t.Context(), out))
+				filtered += out.Filtered
+				if out.Omitted > 0 {
+					assert.Equal(t, 101, out.MessageCount)
+				}
+				for _, m := range out.Messages {
+					ordinals = append(ordinals, m.Ordinal)
+				}
+				if len(out.Messages) == 0 {
+					break
+				}
+				if out.Omitted > 0 {
+					cutPage = true
+					require.NotNil(t, out.NextFrom)
+					want := out.Messages[len(out.Messages)-1].Ordinal + 1
+					if direction == "desc" {
+						want -= 2
+					}
+					assert.Equal(t, want, *out.NextFrom)
+				}
+				if out.NextFrom == nil {
+					break
+				}
+				in.From = out.NextFrom
+			}
+			assert.True(t, cutPage)
+			require.Len(t, ordinals, 100)
+			for i, ordinal := range ordinals {
+				want := i
+				if direction == "desc" {
+					want = 99 - i
+				}
+				assert.Equal(t, want, ordinal)
+			}
+			assert.Equal(t, 101, len(ordinals)+filtered)
+		})
+	}
+}
+
+func TestGetMessages_VisibleBudgetCountsFilteredOnce(t *testing.T) {
+	ts, d := newTestToolset(t)
+	const sessionID = "visible-budget"
+	messages := make([]db.Message, 9)
+	for i := range messages {
+		projection := ""
+		if i%2 != 0 {
+			projection = strings.Repeat("界", 1700)
+		}
+		messages[i] = db.Message{SessionID: sessionID, Ordinal: i, Role: "assistant", Content: "[Bash] tool output\n" + projection, DialogueText: &projection}
+	}
+	dbtest.SeedSessionWithMessages(t, d, sessionID, "proj", messages, dbtest.WithMessageCounts(len(messages), 0))
+	for _, direction := range []string{"asc", "desc"} {
+		t.Run(direction, func(t *testing.T) {
+			in := getMessagesIn{SessionID: sessionID, Direction: direction, TextMode: "visible"}
+			var ordinals []int
+			filtered := 0
+			for i := 0; ; i++ {
+				require.Less(t, i, len(messages), "message pagination did not end")
+				_, page, err := ts.getMessages(t.Context(), nil, in)
+				require.NoError(t, err)
+				assert.True(t, fitsResponse(t.Context(), page))
+				if i == 0 {
+					assert.Positive(t, page.Omitted)
+					assert.Equal(t, len(messages), page.MessageCount)
+				}
+				filtered += page.Filtered
+				for _, m := range page.Messages {
+					ordinals = append(ordinals, m.Ordinal)
+					assert.Empty(t, m.BodyCursor)
+				}
+				in.From = page.NextFrom
+				if in.From == nil {
+					break
+				}
+			}
+			want := []int{1, 3, 5, 7}
+			if direction == "desc" {
+				want = []int{7, 5, 3, 1}
+			}
+			assert.Equal(t, want, ordinals)
+			assert.Equal(t, len(messages), len(ordinals)+filtered)
+		})
+	}
+}
+
+func TestGetMessages_BudgetOversizedMetadata(t *testing.T) {
+	ts, d := newTestToolset(t)
+	message := dbtest.UserMsg("large-model", 0, "message")
+	message.Model = strings.Repeat("x", 12000)
+	dbtest.SeedSessionWithMessages(t, d, "large-model", "proj", []db.Message{message}, dbtest.WithMessageCounts(1, 1))
+	_, _, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: "large-model"})
+	require.ErrorContains(t, err, "message metadata exceeds response budget")
+}
+
+type pagedContentSearchService struct {
+	service.SessionService
+	matches []db.ContentMatch
+	legacy  bool
+	calls   int
+}
+
+func (f *pagedContentSearchService) SearchContent(_ context.Context, req service.ContentSearchRequest) (*service.ContentSearchResult, error) {
+	f.calls++
+	if f.legacy {
+		req.Limit = min(req.Limit, 20)
+	}
+	start := min(req.Cursor, len(f.matches))
+	end := min(start+req.Limit, len(f.matches))
+	result := &service.ContentSearchResult{Matches: f.matches[start:end], ActiveFilterApplied: !f.legacy}
+	if end < len(f.matches) && req.Mode != "semantic" && req.Mode != "hybrid" {
+		result.NextCursor = end
+	}
+	return result, nil
+}
+
+func (f *pagedContentSearchService) Get(_ context.Context, _ string) (*service.SessionDetail, error) {
+	return nil, service.ErrSessionNotFound
+}
+
+func TestSearchContent_BudgetTotal(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode     string
+		count, want    int
+		capped, legacy bool
+	}{
+		{name: "legacy", count: 36, want: 18, legacy: true},
+		{name: "capped", count: contentTotalCap + 1, want: contentTotalCap, capped: true},
+		{name: "semantic", mode: "semantic", count: 30},
+		{name: "hybrid", mode: "hybrid", count: 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &pagedContentSearchService{matches: make([]db.ContentMatch, tc.count), legacy: tc.legacy}
+			contextBefore := make([]db.Message, 4)
+			for i := range contextBefore {
+				contextBefore[i] = db.Message{Content: strings.Repeat("x", 500)}
+			}
+			for i := range fake.matches {
+				var timestamp string
+				if tc.legacy {
+					timestamp = "2024-06-15T11:59:00Z"
+					if i%2 == 0 {
+						timestamp = "2024-06-15T11:00:00Z"
+					}
+				}
+				fake.matches[i] = db.ContentMatch{SessionID: "session", Ordinal: i, Timestamp: timestamp, Snippet: "needle", ContextBefore: contextBefore}
+			}
+			ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
+			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Mode: tc.mode, IncludeActive: !tc.legacy, Limit: 20, Context: 4})
+			require.NoError(t, err)
+			assert.True(t, fitsResponse(t.Context(), out))
+			assert.Equal(t, tc.want, out.Total)
+			assert.Equal(t, tc.capped, out.TotalCapped)
+			if tc.capped {
+				assert.Equal(t, 2, fake.calls, "one page for display and one for the total")
+			}
+			if tc.mode != "" {
+				assert.Positive(t, out.Omitted)
+				assert.Contains(t, out.Note, "Reduce limit")
+			}
+			if tc.legacy {
+				require.NotEmpty(t, out.Matches)
+				require.NotNil(t, out.NextCursor)
+				assert.Equal(t, out.Matches[len(out.Matches)-1].Ordinal+1, *out.NextCursor)
+			}
+		})
+	}
+}
+
+func TestSearchContent_BudgetOversized(t *testing.T) {
+	context := make([]db.Message, 10)
+	for i := range context {
+		context[i] = dbtest.UserMsg("session", i, strings.Repeat("<", 500))
+	}
+	for _, tc := range []struct {
+		name           string
+		matches        []db.ContentMatch
+		currentSession string
+	}{
+		{name: "context", matches: []db.ContentMatch{{SessionID: "session", Ordinal: 10, Snippet: "needle", ContextBefore: context}}},
+		{name: "empty result", currentSession: strings.Repeat("x", 12000)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := &toolset{svc: &pagedContentSearchService{matches: tc.matches}, now: func() time.Time { return fixedNow }}
+			_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), CurrentSessionID: tc.currentSession, IncludeActive: true, Context: 10})
+			require.ErrorContains(t, err, "search metadata exceeds response budget")
+		})
+	}
+}
+
+func TestGetMessages_BudgetAroundLinearContinuation(t *testing.T) {
+	ts, d := newTestToolset(t)
+	messages := make([]db.Message, 5)
+	for i := range messages {
+		messages[i] = dbtest.UserMsg("around-budget", i, strings.Repeat("x", 5000))
+	}
+	dbtest.SeedSessionWithMessages(t, d, "around-budget", "proj", messages, dbtest.WithMessageCounts(5, 5))
+	anchor, before, after := 2, 2, 2
+	in := getMessagesIn{SessionID: "around-budget", Around: &anchor, Before: &before, After: &after, MaxCharsPerMessage: 5000}
+	_, out, err := ts.getMessages(t.Context(), nil, in)
+	require.NoError(t, err)
+	assert.True(t, fitsResponse(t.Context(), out))
+	require.NotEmpty(t, out.Messages)
+	assert.Equal(t, anchor, out.Messages[0].Ordinal)
+	require.NotNil(t, out.NextFrom)
+	assert.Equal(t, 0, *out.NextFrom)
+}
+
+func TestGetMessages_VisibleAroundBudgetPreservesScanOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		chars int
+		first []int
+	}{
+		{name: "fitting prefix", chars: 1700, first: []int{1, 3}},
+		{name: "first body needs continuation", chars: 5000, first: []int{1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			const id = "visible-around-budget"
+			body := strings.Repeat("界", tc.chars)
+			messages := make([]db.Message, 9)
+			for i := range messages {
+				projection := ""
+				if i%2 != 0 {
+					projection = body
+				}
+				messages[i] = db.Message{SessionID: id, Ordinal: i, Role: "assistant", Content: "[Bash] output\n" + projection, DialogueText: &projection}
+			}
+			dbtest.SeedSessionWithMessages(t, d, id, "proj", messages, dbtest.WithMessageCounts(len(messages), 0))
+			in := getMessagesIn{SessionID: id, TextMode: "visible", Around: new(5), Before: new(5), After: new(3), MaxCharsPerMessage: tc.chars}
+			var ordinals []int
+			filtered := 0
+			for i := 0; ; i++ {
+				require.Less(t, i, len(messages), "pagination must finish")
+				_, page, err := ts.getMessages(t.Context(), nil, in)
+				require.NoError(t, err)
+				assert.True(t, fitsResponse(t.Context(), page))
+				filtered += page.Filtered
+				next := page.NextFrom
+				for _, m := range page.Messages {
+					ordinals = append(ordinals, m.Ordinal)
+					var full strings.Builder
+					full.WriteString(m.Content)
+					for j, cursor := 0, m.BodyCursor; cursor != ""; j++ {
+						require.Less(t, j, 4, "body continuation must finish")
+						_, part, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: id, BodyCursor: cursor, MaxCharsPerMessage: tc.chars})
+						require.NoError(t, err)
+						require.Len(t, part.Messages, 1)
+						assert.Equal(t, m.Ordinal, part.Messages[0].Ordinal)
+						assert.Zero(t, part.Filtered)
+						full.WriteString(part.Messages[0].Content)
+						cursor, next = part.Messages[0].BodyCursor, part.NextFrom
+					}
+					assert.Equal(t, body, full.String())
+				}
+				if i == 0 {
+					assert.Equal(t, tc.first, ordinals)
+					assert.Equal(t, len(tc.first), page.Filtered)
+					assert.Equal(t, new(tc.first[len(tc.first)-1]+1), next)
+				}
+				if next == nil {
+					break
+				}
+				in = getMessagesIn{SessionID: id, TextMode: "visible", From: next, MaxCharsPerMessage: tc.chars}
+			}
+			assert.Equal(t, []int{1, 3, 5, 7}, ordinals)
+			assert.Equal(t, 5, filtered)
+
+			// Stored mode keeps prioritizing the around anchor when the cut misses it.
+			_, stored, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: id, Around: new(5), Before: new(5), After: new(3), MaxCharsPerMessage: maxMaxCharsPerMessage})
+			require.NoError(t, err)
+			require.Len(t, stored.Messages, 1)
+			assert.Equal(t, 5, stored.Messages[0].Ordinal)
+			assert.Zero(t, stored.Filtered)
+			if stored.Messages[0].BodyCursor != "" {
+				cursor, err := decodeMessageBodyCursor(stored.Messages[0].BodyCursor)
+				require.NoError(t, err)
+				assert.Equal(t, new(0), cursor.NextFrom)
+			} else {
+				assert.Equal(t, new(0), stored.NextFrom)
+			}
+		})
+	}
+}
+
+func TestSessionToolsResolvePlainIDs(t *testing.T) {
+	ts, d := newTestToolset(t)
+	ts.svc = service.NewDirectBackend(d, nil, withTestDocbank())
+	seedFTSSession(t, d, "codex:plain", "proj", "needle in the transcript", "2024-06-14T10:00:00Z")
+	dbtest.SeedMessages(t, d, toolCallMsg("codex:plain", 1, db.ToolCall{ToolName: "Bash", Category: "Bash"}))
+	dbtest.SeedSession(t, d, "child", "proj", func(s *db.Session) { s.ParentSessionID = new("codex:plain") })
+	dbtest.SeedSession(t, d, "codex:empty", "proj")
+
+	_, overview, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "plain"})
+	require.NoError(t, err)
+	assert.Equal(t, "codex:plain", overview.Session.SessionID)
+	assert.NotEmpty(t, overview.LastMessages)
+	_, messages, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: "plain"})
+	require.NoError(t, err)
+	require.NotEmpty(t, messages.Messages)
+	assert.Equal(t, "needle in the transcript", messages.Messages[0].Content)
+	_, tools, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "plain"})
+	require.NoError(t, err)
+	require.Len(t, tools.ToolCalls, 1)
+	assert.Equal(t, "Bash", tools.ToolCalls[0].ToolName)
+	_, kids, err := ts.childSessions(t.Context(), nil, childSessionsIn{SessionID: "plain"})
+	require.NoError(t, err)
+	require.Len(t, kids.Sessions, 1)
+	assert.Equal(t, "child", kids.Sessions[0].SessionID)
+	_, _, err = ts.fileReferences(t.Context(), nil, fileReferencesIn{SessionID: "plain"})
+	require.NoError(t, err)
+
+	_, calls, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "empty"})
+	require.NoError(t, err)
+	assert.Empty(t, calls.ToolCalls)
+	_, children, err := ts.childSessions(t.Context(), nil, childSessionsIn{SessionID: "empty"})
+	require.NoError(t, err)
+	assert.Empty(t, children.Sessions)
+}
+
+func TestListRecall_SourceSessionRawID(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "codex:source", "project")
+	_, err := d.InsertRecallEntry(t.Context(), recalldb.RecallEntry{
+		ID: "entry", Type: "fact", Scope: "project", Status: "accepted",
+		Title: "entry", Body: "entry", SourceSessionID: "codex:source",
+	})
+	require.NoError(t, err)
+
+	_, out, err := ts.listRecall(t.Context(), nil, listRecallIn{SourceSessionID: "source"})
+	require.NoError(t, err)
+	require.Len(t, out.Entries, 1)
+	assert.Equal(t, "codex:source", out.Entries[0].SourceSessionID)
+	dbtest.SeedSession(t, d, "host~codex:source", "project")
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "codex:source"))
+	_, out, err = ts.listRecall(t.Context(), nil, listRecallIn{SourceSessionID: "codex:source"})
+	require.NoError(t, err)
+	require.Len(t, out.Entries, 1)
+	assert.Equal(t, "entry", out.Entries[0].ID)
+}
+
+func TestOptionalSessionFiltersOlderServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/sessions/unindexed":
+			w.WriteHeader(http.StatusNotFound)
+		case "/api/v1/search/content":
+			assert.Equal(t, "unindexed", r.URL.Query().Get("exclude_session"))
+			_, _ = fmt.Fprint(w, `{"matches":[{"session_id":"other","snippet":"needle"}],"active_filter_applied":true}`)
+		default:
+			assert.Fail(t, "unexpected request", "path: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	ts := &toolset{svc: servicehttp.NewHTTPBackendForServer(srv.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: 27})}
+	_, search, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), CurrentSessionID: "unindexed"})
+	require.NoError(t, err)
+	require.Len(t, search.Matches, 1)
+	assert.Equal(t, "other", search.Matches[0].SessionID)
+}
+
+func TestSessionResolutionAmbiguousCandidates(t *testing.T) {
+	ts, d := newTestToolset(t)
+	for _, id := range []string{"codex:uuid", "host-a~uuid", "host-b~uuid", "host-c~uuid", "host-d~uuid"} {
+		dbtest.SeedSession(t, d, id, "project")
+	}
+	_, _, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "uuid"})
+	require.ErrorContains(t, err, "codex:uuid")
+	require.ErrorContains(t, err, "host-a~uuid")
+	require.ErrorContains(t, err, "host-b~uuid")
+	require.ErrorContains(t, err, "host-c~uuid")
+	require.ErrorContains(t, err, "host-d~uuid")
+}
+
+func TestSessionResolutionTrashedExactID(t *testing.T) {
+	for _, tc := range []struct{ name, id string }{
+		{"qualified", "codex:source"},
+		{"bare", "5d416183-b894-47ef-9cba-47d5a1201234"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			dbtest.SeedSession(t, d, "host~"+tc.id, "project")
+			dbtest.SeedSession(t, d, tc.id, "project")
+			require.NoError(t, d.SoftDeleteSession(t.Context(), tc.id))
+			_, _, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: tc.id})
+			require.ErrorIs(t, err, service.ErrSessionNotFound)
+		})
+	}
+}
+
+func TestSessionResolutionOldServerEmpty(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/session-ids/resolve" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ids":[],"raw_suffix":true}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	ts := &toolset{svc: servicehttp.NewHTTPBackendForServer(srv.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: 46})}
+	_, err := ts.resolveSession(t.Context(), "abc")
+	require.ErrorIs(t, err, service.ErrSessionNotFound)
+	id, err := ts.resolveOptionalSessionID(t.Context(), "abc")
+	require.NoError(t, err)
+	assert.Equal(t, "abc", id)
+}
+
+type deadlineContentService struct {
+	service.SessionService
+	deadlines []time.Time
+	bounded   []bool
+	oversized bool
+	local     bool
+	countErr  error
+}
+
+func (s *deadlineContentService) SupportsRecallQueries() bool { return s.local }
+
+func (s *deadlineContentService) LocalContentScan() bool { return s.local }
+
+func (s *deadlineContentService) SearchContent(ctx context.Context, req service.ContentSearchRequest) (*service.ContentSearchResult, error) {
+	d, ok := ctx.Deadline()
+	s.deadlines = append(s.deadlines, d)
+	s.bounded = append(s.bounded, ok)
+	if s.local && req.Mode == "hybrid" && len(s.deadlines) == 1 {
+		_, cancel := searchdb.WithContentScanDeadline(ctx)
+		cancel()
+	}
+	if s.oversized {
+		if len(s.deadlines) > 1 {
+			if s.countErr != nil {
+				return nil, s.countErr
+			}
+			return nil, context.DeadlineExceeded
+		}
+		matches := make([]db.ContentMatch, 20)
+		for i := range matches {
+			matches[i] = db.ContentMatch{SessionID: "session", Ordinal: i, Snippet: strings.Repeat("x", 4000)}
+		}
+		return &service.ContentSearchResult{Matches: matches, NextCursor: 20, ActiveFilterApplied: true}, nil
+	}
+	return &service.ContentSearchResult{}, nil
+}
+
+func TestSearchContentCountFailure(t *testing.T) {
+	otherErr := errors.New("count failed")
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "timed out", http.StatusGatewayTimeout)
+	}))
+	t.Cleanup(daemon.Close)
+	_, httpErr := servicehttp.NewHTTPBackend(daemon.URL, "", false, "").SearchContent(t.Context(), service.ContentSearchRequest{Pattern: "needle"})
+	require.Error(t, httpErr)
+	for _, tc := range []struct {
+		name      string
+		err       error
+		returnErr bool
+	}{
+		{name: "deadline"},
+		{name: "daemon timeout", err: httpErr},
+		{name: "other error", err: otherErr, returnErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &deadlineContentService{oversized: true, countErr: tc.err}
+			ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
+			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), IncludeActive: true, Limit: 20})
+			if tc.returnErr {
+				require.ErrorIs(t, err, tc.err)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, fake.deadlines, 2)
+			assert.NotEmpty(t, out.Matches)
+			assert.Positive(t, out.Omitted)
+			assert.True(t, fitsResponse(t.Context(), out))
+			require.NotNil(t, out.NextCursor)
+			assert.Equal(t, out.Matches[len(out.Matches)-1].Ordinal+1, *out.NextCursor)
+			encoded, err := json.Marshal(out)
+			require.NoError(t, err)
+			assert.NotContains(t, string(encoded), `"total":`)
+		})
+	}
+}
+
+func TestSearchContentSharedDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		bounded    bool
+	}{
+		{name: "substring", bounded: true}, {name: "semantic", mode: "semantic"}, {name: "fts", mode: "fts"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &deadlineContentService{local: true}
+			ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
+			_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Mode: tc.mode, IncludeActive: true})
+			require.NoError(t, err)
+			require.Greater(t, len(fake.deadlines), 1)
+			require.Equal(t, tc.bounded, fake.bounded[0])
+			for i := 1; i < len(fake.deadlines); i++ {
+				assert.Equal(t, tc.bounded, fake.bounded[i])
+				assert.Equal(t, fake.deadlines[0], fake.deadlines[i])
+			}
+		})
+	}
+}
+
+func TestHybridFollowupsShareDeadline(t *testing.T) {
+	fake := &deadlineContentService{local: true}
+	ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
+	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Mode: "hybrid", IncludeActive: true})
+	require.NoError(t, err)
+	require.Greater(t, len(fake.deadlines), 1)
+	assert.False(t, fake.bounded[0], "the primary semantic search keeps its existing wait")
+	assert.True(t, fake.bounded[1], "follow-up searches share a keyword deadline")
+}
+
+type timeoutContentService struct{ service.SessionService }
+
+func (s timeoutContentService) SearchContent(context.Context, service.ContentSearchRequest) (*service.ContentSearchResult, error) {
+	return nil, context.DeadlineExceeded
+}
+
+func TestSearchContentTimeoutAdvice(t *testing.T) {
+	ts := &toolset{svc: timeoutContentService{}, now: func() time.Time { return fixedNow }}
+	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), IncludeActive: true})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.ErrorContains(t, err, "date_from, project, or session_id")
+}
+
+// lookupSyncService has no stored sessions and answers every sync with the
+// same result, recording the ID it was asked for.
+type lookupSyncService struct {
+	service.SessionService
+	detail *service.SessionDetail
+	err    error
+	gotID  *string
+}
+
+func (lookupSyncService) Get(context.Context, string) (*service.SessionDetail, error) {
+	return nil, nil
+}
+
+func (lookupSyncService) FindSessionIDsByRawSuffix(context.Context, string, int) ([]string, error) {
+	return nil, nil
+}
+
+func (s lookupSyncService) Sync(_ context.Context, in service.SyncInput) (*service.SessionDetail, error) {
+	*s.gotID = in.ID
+	return s.detail, s.err
+}
+
+// A lookup the archive misses asks Sync to index it, and reports a miss as
+// "session not found" with the reason kept only when it explains something.
+func TestSessionLookupMissSyncs(t *testing.T) {
+	const raw = "6f7a8b9c-0d1e-4f2a-8b3c-5d6e7f8091a2"
+	for _, tc := range []struct {
+		name    string
+		id      string
+		detail  *service.SessionDetail
+		err     error
+		wantID  string
+		wantErr string
+	}{
+		// A raw UUID respects --no-sync on the server, while a full Codex ID would not.
+		{name: "full Codex ID", id: "codex:" + raw, detail: &service.SessionDetail{ID: "codex:" + raw}, wantID: raw},
+		{name: "other error", id: raw, err: errors.New("archive is stale"), wantID: raw, wantErr: "archive is stale"},
+		{name: "read-only", id: raw, err: fmt.Errorf("sync: %w", db.ErrReadOnly), wantID: raw},
+		{name: "not found", id: raw, err: fmt.Errorf("sync: %w", service.ErrSessionNotFound), wantID: raw},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotID string
+			ts := &toolset{svc: lookupSyncService{detail: tc.detail, err: tc.err, gotID: &gotID}, now: time.Now}
+			detail, err := ts.resolveSession(t.Context(), tc.id)
+			assert.Equal(t, tc.wantID, gotID)
+			if tc.detail != nil {
+				require.NoError(t, err)
+				assert.Equal(t, tc.id, detail.ID)
+				return
+			}
+			require.ErrorIs(t, err, service.ErrSessionNotFound)
+			if tc.wantErr != "" {
+				assert.ErrorContains(t, err, tc.wantErr)
+			} else {
+				assert.EqualError(t, err, service.ErrSessionNotFound.Error()+": "+raw)
+			}
+		})
+	}
+}
+
+func TestServerSearchLongTokenSnippet(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	if !d.HasFTS(t.Context()) {
+		t.Skip("FTS not available")
+	}
+	seedFTSSession(t, d, "long-snippet", "project", "Find the marker", "2024-06-15T10:00:00Z")
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
+		dbtest.UserMsg("long-snippet", 1, "quartzmark "+strings.Repeat("x", 100000)+" tailmarker"),
+	}))
+	srv := newServer(ServeOptions{Service: service.NewDirectBackend(d, nil), Now: func() time.Time { return fixedNow }})
+	st, ct := newInMemoryPair(t, srv)
+	for _, query := range []string{"quartzmark", "tailmarker"} {
+		t.Run(query, func(t *testing.T) {
+			res, err := ct.CallTool(t.Context(), callParams("search_sessions", map[string]any{"query": query, "limit": 1}))
+			require.NoError(t, err)
+			require.False(t, res.IsError)
+			var structured, plain searchSessionsOut
+			raw, err := json.Marshal(res.StructuredContent)
+			require.NoError(t, err)
+			require.NoError(t, json.Unmarshal(raw, &structured))
+			require.NotEmpty(t, res.Content)
+			content, ok := res.Content[0].(*mcp.TextContent)
+			require.True(t, ok)
+			require.NoError(t, json.Unmarshal([]byte(content.Text), &plain))
+			for _, out := range []searchSessionsOut{structured, plain} {
+				require.Len(t, out.Results, 1)
+				hit := out.Results[0]
+				assert.LessOrEqual(t, len(hit.Snippet), 512)
+				assert.Contains(t, hit.Snippet, "<mark>"+query+"</mark>")
+				assert.Equal(t, 1, hit.MatchOrdinal)
+			}
+		})
+	}
+	require.NoError(t, ct.Close())
+	require.NoError(t, st.Wait())
+}
+
+func TestSearchContentContextTruncated(t *testing.T) {
+	for _, suffix := range []string{"", " Correction: two checks failed."} {
+		ts, d := newTestToolset(t)
+		prefix := strings.Repeat("x", 481) + " All checks passed."
+		dbtest.SeedSessionWithMessages(t, d, "demo", "proj", []db.Message{
+			dbtest.UserMsg("demo", 0, prefix+suffix),
+			dbtest.UserMsg("demo", 1, "BUILD123"),
+			dbtest.AsstMsg("demo", 2, prefix+suffix),
+		})
+		_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
+			SessionID: "demo", Pattern: new("BUILD123"), Context: 1, IncludeActive: true, IncludeOneShot: true, IncludeAutomated: true,
+		})
+		require.NoError(t, err)
+		require.Len(t, out.Matches, 1)
+		for _, window := range [][]contextMessage{out.Matches[0].ContextBefore, out.Matches[0].ContextAfter} {
+			require.Len(t, window, 1)
+			assert.Equal(t, prefix, window[0].Content)
+			data, err := json.Marshal(window[0])
+			require.NoError(t, err)
+			assert.Equal(t, suffix != "", strings.Contains(string(data), `"truncated":true`))
+		}
+	}
 }

@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
+	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/liveactivity"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
@@ -17,17 +21,17 @@ import (
 func collectLiveActivityTargets(
 	ctx context.Context,
 	cfg config.Config,
-) ([]agentsync.LiveActivityTarget, error) {
-	var targets []agentsync.LiveActivityTarget
+) ([]liveactivity.Target, error) {
+	var targets []liveactivity.Target
 	var targetErrors []error
-	for _, factory := range cfg.LocalProviderFactories() {
+	for _, factory := range providers.Local(cfg.ProviderMetadata, cfg.AgentDisabled) {
 		roots := cfg.ResolveDirs(factory.Definition().Type)
 		if len(roots) == 0 {
 			continue
 		}
 		provider := factory.NewProvider(parser.ProviderConfig{
 			Roots:   roots,
-			Machine: cfg.InstallationID,
+			Machine: cfg.LocalSessionMachine(),
 		})
 		hints, supported, err := parser.ResolveActivityHintProvider(provider)
 		if err != nil {
@@ -48,7 +52,7 @@ func collectLiveActivityTargets(
 		if len(sources) == 0 {
 			continue
 		}
-		targets = append(targets, agentsync.LiveActivityTarget{
+		targets = append(targets, liveactivity.Target{
 			Provider: provider,
 			Hints:    hints,
 			Sources:  sources,
@@ -59,8 +63,8 @@ func collectLiveActivityTargets(
 
 func trackLiveActivitySync(
 	idleTracker *server.IdleTracker,
-	syncPaths agentsync.LiveActivitySync,
-) agentsync.LiveActivitySync {
+	syncPaths liveactivity.Sync,
+) liveactivity.Sync {
 	return func(ctx context.Context, paths []string) error {
 		done, ok := idleTracker.BeginWork()
 		if !ok {
@@ -89,30 +93,51 @@ func startLiveActivityRun(
 	}
 }
 
+// liveActivity holds the controls of the running live-activity poller.
+type liveActivity struct {
+	stop func()
+	// pollNow runs one poll and waits for it. Before target discovery
+	// finishes there is no poller to ask, and its first poll follows
+	// discovery anyway.
+	pollNow func(context.Context)
+}
+
 func startLiveActivityPoller(
 	ctx context.Context,
 	cfg config.Config,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *agentsync.Engine,
 	idleTracker *server.IdleTracker,
-) func() {
+	gap func() time.Duration,
+) *liveActivity {
 	runCtx, cancel := context.WithCancel(ctx)
-	return startLiveActivityRun(runCtx, cancel, func(ctx context.Context) {
+	var running atomic.Pointer[liveactivity.Poller]
+	stop := startLiveActivityRun(runCtx, cancel, func(ctx context.Context) {
 		targets, err := collectLiveActivityTargets(ctx, cfg)
 		if err != nil {
 			log.Printf("live activity target discovery: %v", err)
 		}
-		poller := agentsync.NewLiveActivityPoller(
+		poller := liveactivity.NewPoller(
 			targets,
-			agentsync.DBLiveActivityLookup(database),
+			liveactivity.DBLookup(database),
 			trackLiveActivitySync(idleTracker, engine.SyncPathsContext),
 			log.Printf,
 		)
 		poller.SetRecentLookup(
-			agentsync.DBRecentSessionLookup(
-				database, cfg.InstallationID, cfg.SourceMachines,
+			liveactivity.DBRecentSessionLookup(
+				database, cfg.LocalSessionMachine(), cfg.SourceMachines,
 			),
 		)
+		poller.SetGap(gap)
+		running.Store(poller)
 		poller.Run(ctx)
 	})
+	return &liveActivity{
+		stop: stop,
+		pollNow: func(ctx context.Context) {
+			if poller := running.Load(); poller != nil {
+				poller.PollNow(ctx)
+			}
+		},
+	}
 }

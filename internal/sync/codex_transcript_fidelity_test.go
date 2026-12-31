@@ -9,9 +9,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func fidelityLine(t *testing.T, v any) string {
@@ -52,7 +53,7 @@ func fidelityTokenCount(t *testing.T, ts string, input, output, cached, call int
 	}})
 }
 
-func syncFidelityRollout(t *testing.T, uuid, body string) *db.DB {
+func syncFidelityRollout(t *testing.T, uuid, body string) *archivedb.DB {
 	t.Helper()
 	root := t.TempDir()
 	day := filepath.Join(root, "2026", "11", "01")
@@ -179,7 +180,7 @@ func TestCodexFidelityAppendMatchesFullParse(t *testing.T) {
 				})
 				t.Cleanup(engine.Close)
 				require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-				appendFile(t, path, testjsonl.JoinJSONL(lines[split:]...))
+				testutil.AppendFile(t, path, testjsonl.JoinJSONL(lines[split:]...))
 				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{path}))
 
 				messages, err := database.GetAllMessages(t.Context(), "codex:"+uuid)

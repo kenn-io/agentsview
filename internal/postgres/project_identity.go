@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -50,7 +50,7 @@ func (s *Store) ListProjectIdentityObservations(
 	if err != nil {
 		return nil, err
 	}
-	db.SortProjectIdentityObservations(out)
+	projectdb.SortProjectIdentityObservations(out)
 	return out, nil
 }
 

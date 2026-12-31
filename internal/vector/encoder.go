@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"net/http"
 	"time"
 
 	"go.kenn.io/kit/embedclient"
@@ -21,6 +22,7 @@ type EncoderConfig struct {
 	Roles      embedconfig.Roles
 	Deployment embedconfig.Deployment
 	Transport  embedconfig.Transport
+	HTTP       *http.Client
 	// APIKey is sent as a Bearer token when non-empty.
 	APIKey string
 	// OllamaMetalRecovery enables kit's Ollama Metal recovery for an Ollama
@@ -61,6 +63,7 @@ func NewEncoder(cfg EncoderConfig, role embedconfig.Role) (kitvec.EncodeFunc, er
 		Deployment: cfg.Deployment,
 		Batch:      embedconfig.Batch{Items: math.MaxInt32},
 		Transport:  cfg.Transport,
+		HTTP:       cfg.HTTP,
 		APIKey:     cfg.APIKey,
 		// Ollama recovery re-encodes only the invalid inputs.
 		OllamaMetalRecovery: cfg.OllamaMetalRecovery,

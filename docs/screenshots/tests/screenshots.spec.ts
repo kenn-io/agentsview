@@ -1,6 +1,6 @@
 import { test, expect, Page, Locator } from '@playwright/test';
 import { join } from 'path';
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 
 const DIR = process.env.SCREENSHOT_DIR;
 const manifestPath = process.env.SCREENSHOT_MANIFEST;
@@ -12,17 +12,65 @@ const CAPTURE_NOW = new Date(process.env.SCREENSHOT_NOW);
 if (!Number.isFinite(CAPTURE_NOW.getTime())) throw new Error('Invalid capture clock');
 const FULL = { width: 1440, height: 900 };
 // Query latency is measured with performance.now(), independently of the fixed clock.
+// Overlay scrollbars fade out 900ms after programmatic scrolls (such as revealing
+// the active session in the sidebar), so hide them for reproducible captures.
 const CAPTURE_STYLE = `
-  .session-id, .kit-refresh-control__text { visibility: hidden !important; }
+  .session-id, .kit-refresh-control__text, .kit-scrollbar { visibility: hidden !important; }
 `;
 const PG_BASE_URL = process.env.PG_BASE_URL || '';
 
+// API requests each page has in flight. Event streams stay open and are not counted.
+const inFlight = new WeakMap<Page, Set<object>>();
+
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(CAPTURE_NOW);
+  const requests = new Set<object>();
+  inFlight.set(page, requests);
+  page.on('request', (request) => {
+    if (!new URL(request.url()).pathname.startsWith('/api/')) return;
+    if (request.resourceType() === 'eventsource') return;
+    if ((request.headers().accept || '').includes('text/event-stream')) return;
+    requests.add(request);
+  });
+  const done = (request: object) => requests.delete(request);
+  page.on('requestfinished', done);
+  page.on('requestfailed', done);
 });
 
+// Wait until the page has had no API request in flight for longer than the
+// 300ms live-refresh debounce, any visible sidebar has finished loading and
+// hydrating its visible rows, and fonts plus two rendered frames have painted.
+// Every screenshot waits for this, because captures run in parallel and a busy
+// server answers more slowly.
+async function settle(page: Page) {
+  const requests = inFlight.get(page)!;
+  const sidebar = page.locator('.session-list-scroll');
+  let quietSince = Date.now();
+  for (;;) {
+    if (requests.size > 0) {
+      quietSince = Date.now();
+    } else if (Date.now() - quietSince >= 350) {
+      const sidebarPending = await sidebar.evaluateAll((nodes) =>
+        nodes.some(
+          (el) =>
+            el.getBoundingClientRect().height > 0 &&
+            (el.getAttribute('data-sidebar-loaded') !== 'true' ||
+              el.getAttribute('data-visible-hydrated') !== 'true')
+        )
+      );
+      if (!sidebarPending && requests.size === 0) break;
+      quietSince = Date.now();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+}
+
 async function snap(page: Page, name: string) {
-  await page.evaluate(() => document.fonts.ready);
+  await settle(page);
   await page.screenshot({
     animations: 'disabled',
     style: CAPTURE_STYLE,
@@ -31,14 +79,37 @@ async function snap(page: Page, name: string) {
   });
 }
 
-async function snapEl(loc: Locator, name: string) {
-  await loc.page().evaluate(() => document.fonts.ready);
-  await loc.screenshot({
-    animations: 'disabled',
-    style: CAPTURE_STYLE,
-    path: join(DIR, `${name}.png`),
-    type: 'png',
+// Height by which the element exceeds the scrolling area that shows it. An
+// element screenshot past that area picks up fixed footers and blank space.
+async function overflowHeight(loc: Locator): Promise<number> {
+  return loc.evaluate((el) => {
+    let area = el.parentElement;
+    while (area && !/(auto|scroll)/.test(getComputedStyle(area).overflowY)) {
+      area = area.parentElement;
+    }
+    const visible = area ? area.clientHeight : window.innerHeight;
+    return Math.ceil(el.getBoundingClientRect().height - visible);
   });
+}
+
+async function snapEl(loc: Locator, name: string) {
+  const page = loc.page();
+  await settle(page);
+  const size = page.viewportSize();
+  const overflow = size ? await overflowHeight(loc) : 0;
+  if (size && overflow > 0) {
+    await page.setViewportSize({ ...size, height: size.height + overflow });
+  }
+  try {
+    await loc.screenshot({
+      animations: 'disabled',
+      style: CAPTURE_STYLE,
+      path: join(DIR, `${name}.png`),
+      type: 'png',
+    });
+  } finally {
+    if (size && overflow > 0) await page.setViewportSize(size);
+  }
 }
 
 async function snapRange(
@@ -47,7 +118,7 @@ async function snapRange(
   last: Locator,
   name: string
 ) {
-  await page.evaluate(() => document.fonts.ready);
+  await settle(page);
   const firstBox = await first.boundingBox();
   const lastBox = await last.boundingBox();
   if (!firstBox || !lastBox) {
@@ -77,23 +148,66 @@ async function waitForApp(page: Page) {
   await page.waitForSelector('.session-item', {
     timeout: 15_000,
   });
-  // Let analytics charts render
-  await page.waitForTimeout(3000);
+  await settle(page);
 }
 
 async function setDateRange1Y(page: Page) {
   const btn = page.locator('.preset-btn', { hasText: '1y' });
   if (await btn.count() > 0) {
     await btn.click();
-    await page.waitForTimeout(3000);
+    await expect(page.locator('.analytics-content')).toHaveAttribute('aria-busy', 'false');
+    await settle(page);
   }
 }
 
+async function waitForSidebarReady(page: Page) {
+  const sidebar = page.locator('.session-list-scroll');
+  await expect(sidebar).toHaveAttribute('data-sidebar-loaded', 'true', { timeout: 15_000 });
+  await expect(sidebar).toHaveAttribute('data-visible-hydrated', 'true', { timeout: 15_000 });
+  await expect(page.locator('.session-list-header .loading-indicator')).toBeHidden({
+    timeout: 15_000,
+  });
+}
+
+async function openSessionView(
+  page: Page,
+  sessionId: string,
+  options: { query?: string; waitForUsage?: boolean } = {}
+) {
+  const query = options.query ? `?${options.query}` : '';
+  await page.goto(`/sessions/${encodeURIComponent(sessionId)}${query}`);
+  const list = page.locator('.message-list-scroll');
+  await expect(list).toHaveAttribute('data-messages-session-id', sessionId, { timeout: 15_000 });
+  await expect(list).toHaveAttribute('data-loaded', 'true', { timeout: 15_000 });
+  await expect(page.locator('.message').first()).toBeVisible({ timeout: 15_000 });
+  if (options.waitForUsage !== false) {
+    await expect(page.locator('.session-breadcrumb')).toHaveAttribute(
+      'data-usage-loaded',
+      'true',
+      { timeout: 15_000 }
+    );
+  }
+  await waitForSidebarReady(page);
+  await expect(page.locator('.session-item.active')).toBeVisible({ timeout: 15_000 });
+  await settle(page);
+}
+
 async function selectFirstSession(page: Page) {
-  const items = page.locator('.session-item');
-  await items.first().click();
-  await page.waitForSelector('.message', { timeout: 10_000 });
-  await page.waitForTimeout(1000);
+  const first = page.locator('.session-item').first();
+  const id = await first.getAttribute('data-session-id');
+  await first.click();
+  const list = page.locator('.message-list-scroll');
+  if (id) {
+    await expect(list).toHaveAttribute('data-messages-session-id', id, { timeout: 10_000 });
+  }
+  await expect(list).toHaveAttribute('data-loaded', 'true', { timeout: 10_000 });
+  await expect(page.locator('.message').first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('.session-breadcrumb')).toHaveAttribute(
+    'data-usage-loaded',
+    'true',
+    { timeout: 10_000 }
+  );
+  await settle(page);
 }
 
 // Sessions holding only hook output appear in the sidebar but render
@@ -119,9 +233,7 @@ async function openSessionWithMessages(item: Locator): Promise<boolean> {
 }
 
 async function selectRichSession(page: Page) {
-  await page.goto('/sessions/' + encodeURIComponent(CORPUS.targets.rich.session_id));
-  await page.waitForSelector('.message', { timeout: 10_000 });
-  await page.waitForTimeout(1000);
+  await openSessionView(page, CORPUS.targets.rich.session_id);
 }
 
 // ── Dashboard / Analytics ───────────────────────────────
@@ -136,7 +248,8 @@ test.describe('Dashboard', () => {
       .getByRole('button', { name: '90d', exact: true }).click();
     await page.keyboard.press('Escape');
     await expect(rangePicker).toHaveText('Last 90 days');
-    await page.waitForTimeout(3000);
+    await expect(page.locator('.analytics-content')).toHaveAttribute('aria-busy', 'false');
+    await settle(page);
   });
 
   test('full dashboard', async ({ page }) => {
@@ -312,22 +425,18 @@ test.describe('Dashboard', () => {
     );
     await page.waitForTimeout(500);
 
-    const panels = page.locator('.chart-panel');
-    const count = await panels.count();
-    for (let i = 0; i < count; i++) {
-      const text = await panels.nth(i).textContent();
-      if (text && (text.includes('Shape') || text.includes('Distribution'))) {
-        await panels.nth(i).scrollIntoViewIfNeeded();
-        await page.waitForTimeout(300);
-        await snapRange(
-          page,
-          panels.nth(i).locator('.shape-header'),
-          panels.nth(i).locator('.shape-footer'),
-          'session-shape'
-        );
-        break;
-      }
-    }
+    const panel = page.locator('.chart-panel').filter({
+      has: page.locator('.shape-header'),
+    });
+    await expect(panel).toBeVisible({ timeout: 5_000 });
+    await panel.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    await snapRange(
+      page,
+      panel.locator('.shape-header'),
+      panel.locator('.shape-footer'),
+      'session-shape'
+    );
   });
 
   test('tool usage', async ({ page }) => {
@@ -411,17 +520,13 @@ test.describe('Dashboard', () => {
     );
     await page.waitForTimeout(500);
 
-    const panels = page.locator('.chart-panel');
-    const count = await panels.count();
-    for (let i = 0; i < count; i++) {
-      const text = await panels.nth(i).textContent();
-      if (text && text.includes('Comparison')) {
-        await panels.nth(i).scrollIntoViewIfNeeded();
-        await page.waitForTimeout(300);
-        await snapEl(panels.nth(i), 'agent-comparison');
-        break;
-      }
-    }
+    const panel = page.locator('.chart-panel').filter({
+      hasText: 'Agent comparison',
+    });
+    await expect(panel).toBeVisible({ timeout: 5_000 });
+    await panel.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    await snapEl(panel, 'agent-comparison');
   });
 
   test('dashboard model filter', async ({ page }) => {
@@ -441,8 +546,11 @@ test.describe('Dashboard', () => {
       { state: 'visible', timeout: 5_000 }
     );
 
+    // Totals count subagent sessions but the other panels show root
+    // sessions only, so a model that only subagents use leaves them empty.
+    // claude-opus-4-6 runs root sessions throughout the corpus window.
     const rows = modelDropdown.locator('.kit-filter-dropdown__item');
-    await rows.filter({ hasText: /claude/i }).first().click();
+    await rows.filter({ hasText: 'claude-opus-4-6' }).click();
     await page.waitForTimeout(1500);
     await snap(page, 'analytics-model-filter');
 
@@ -471,7 +579,7 @@ test.describe('Activity dashboard', () => {
     await expect(
       page.locator('.activity-page .timeline-svg')
     ).toBeVisible({ timeout: 15_000 });
-    await page.waitForTimeout(2000);
+    await settle(page);
   }
 
   test.beforeEach(async ({ page }) => {
@@ -896,7 +1004,8 @@ test.describe('Session browser', () => {
     await snap(page, 'session-label-filters');
   });
 
-  test('starred session', async ({ page }) => {
+  // Starring writes to the server, so it runs after every parallel capture.
+  test('starred session', { tag: '@serial' }, async ({ page }) => {
     // Star the first session using 's' key
     await selectFirstSession(page);
     await page.keyboard.press('s');
@@ -1005,10 +1114,7 @@ test.describe('Message viewer', () => {
       (session: { id: string }) => !session.id.includes('~')
     );
     expect(session, 'fixture needs a local Codex session').toBeDefined();
-    await page.goto(`/sessions/${encodeURIComponent(session.id)}`);
-    await expect(page.locator('.message').first()).toBeVisible({
-      timeout: 10_000,
-    });
+    await openSessionView(page, session.id);
 
     const resumeButton = page.locator('.resume-btn');
     await expect(resumeButton).toBeVisible({ timeout: 5_000 });
@@ -1038,8 +1144,7 @@ test.describe('Message viewer', () => {
         url: url.href.replace(encodeURIComponent(remote.id), encodeURIComponent(source.id)),
       });
     });
-    await page.goto(`/sessions/${encodeURIComponent(remote.id)}`);
-    await expect(page.locator('.message').first()).toBeVisible();
+    await openSessionView(page, remote.id);
     await expect(page.locator('.cost-badge')).toBeVisible();
     await page.locator('.resume-btn').click();
     const menu = page.locator('.open-menu');
@@ -1049,9 +1154,7 @@ test.describe('Message viewer', () => {
   });
 
   test('thinking blocks', async ({ page }) => {
-    await page.goto('/sessions/' + encodeURIComponent(CORPUS.targets.thinking.session_id));
-    await page.waitForSelector('.message', { timeout: 15_000 });
-    await page.waitForTimeout(500);
+    await openSessionView(page, CORPUS.targets.thinking.session_id);
 
     // Surface a thinking block, scrolling the virtualized transcript if needed.
     let thinking = page.locator('.thinking-block').first();
@@ -1113,7 +1216,9 @@ test.describe('Message viewer', () => {
 
   test('formatted tool output', async ({ page }) => {
     const target = CORPUS.targets.tool_output;
-    await page.goto('/sessions/' + encodeURIComponent(target.session_id) + '?msg=' + target.message_ordinal);
+    await openSessionView(page, target.session_id, {
+      query: `msg=${target.message_ordinal}`,
+    });
     const toolScope = page.locator('.virtual-row.selected');
     await expect(toolScope).toBeVisible({ timeout: 15_000 });
 
@@ -1223,22 +1328,13 @@ test.describe('Message viewer', () => {
   test('block-type filter dropdown', async ({ page }) => {
     await selectRichSession(page);
 
-    // Click the block-type filter button
-    const filterBtn = page.locator(
-      'button[title="Filter block types"]'
-    );
-    if (await filterBtn.count() > 0) {
-      await filterBtn.click();
-      await page.waitForTimeout(300);
-
-      const dropdown = page.locator('.block-filter-dropdown');
-      if (await dropdown.count() > 0) {
-        await snapEl(dropdown, 'block-filter');
-      }
-
-      // Close by clicking elsewhere
-      await page.keyboard.press('Escape');
-    }
+    // Block visibility lives in the Transcript view menu.
+    await page.getByRole('button', { name: /^Transcript view:/ }).click();
+    const menu = page.getByRole('menu');
+    await expect(menu.getByText('Block Visibility', { exact: true })).toBeVisible();
+    await page.waitForTimeout(300);
+    await snapEl(menu, 'block-filter');
+    await page.keyboard.press('Escape');
   });
 
   test('copy button on message', async ({ page }) => {
@@ -1256,9 +1352,8 @@ test.describe('Message viewer', () => {
   });
 
   test('copy button on code block', async ({ page }) => {
-    await page.goto('/sessions/' + encodeURIComponent(CORPUS.targets.code_block.session_id));
+    await openSessionView(page, CORPUS.targets.code_block.session_id);
     await page.waitForSelector('.code-block', { timeout: 15_000 });
-    await page.waitForTimeout(500);
 
     // Capture just the top of a code block where the copy
     // button lives (CopyButton is absolutely positioned at
@@ -1279,6 +1374,7 @@ test.describe('Message viewer', () => {
     if (!box) {
       throw new Error('code-block has no bounding box');
     }
+    await settle(page);
     await page.screenshot({
       style: CAPTURE_STYLE,
       path: join(DIR, 'code-block-copy-btn.png'),
@@ -1345,7 +1441,7 @@ test.describe('Command palette', () => {
     const palette = page.locator('.palette-overlay');
     await palette.locator('.palette-input').fill('implement');
     await palette.getByTitle('Select project', { exact: true }).click();
-    await page.getByRole('option', { name: /^agentsview \(/ }).first().click();
+    await page.getByRole('option', { name: /^agentsview \S+$/ }).first().click();
     await expect(palette.locator('.palette-item').first()).toBeVisible();
     await palette.getByRole('button', { name: 'All time', exact: true }).click();
     await expect(page.getByRole('radio', { name: 'Calendar', exact: true })).toBeVisible();
@@ -1393,28 +1489,6 @@ test.describe('Modals', () => {
     await expect(dialog).toBeVisible({ timeout: 5_000 });
     await page.waitForTimeout(300);
     await snapEl(dialog, 'resync-modal');
-    await page.keyboard.press('Escape');
-  });
-
-  test('publish modal', async ({ page }) => {
-    await selectFirstSession(page);
-    await page.locator(
-      'button[aria-label="Publish to Gist"]'
-    ).click();
-    await page.locator('.export-dropdown .overflow-item', {
-      hasText: 'Publish public Gist',
-    }).click();
-    const dialog = page.getByRole('dialog', {
-      name: 'Publish to public GitHub Gist',
-    });
-    await expect(dialog).toBeVisible({ timeout: 5_000 });
-    // With no token, the modal settles on the setup view (token input); wait
-    // for it so the snap is the stable setup state, not the initial spinner.
-    await page
-      .locator('.token-input')
-      .waitFor({ state: 'visible', timeout: 6_000 })
-      .catch(() => {});
-    await snapEl(dialog, 'publish-modal');
     await page.keyboard.press('Escape');
   });
 });
@@ -1540,8 +1614,7 @@ test.describe('Recall and Quality', () => {
           `/api/v1/sessions/${encodeURIComponent(session.id)}/usage?rollup=true`
         )
       ).json();
-      await page.goto(`/sessions/${encodeURIComponent(session.id)}`);
-      await expect(page.locator('.message').first()).toBeVisible();
+      await openSessionView(page, session.id);
       if ((usage.breakdown_count ?? 0) > 0) {
         await expect(page.locator('.usage-breakdown')).toBeVisible();
       }
@@ -1558,9 +1631,23 @@ test.describe('Recall and Quality', () => {
       await page.goto('/recall?tab=generated&insight=460');
       const detail = page.locator('.generated-detail');
       await expect(detail.getByRole('heading', { name: 'Model assessment' })).toBeVisible();
-      await expect(detail.locator('.tool-sequences-panel')).toBeVisible();
-      await detail.locator('.conclusion').last().locator('.citation').click();
+      await expect(detail.locator('.report-title')).toBeVisible();
+      const sequencesPanel = detail.locator('.tool-sequences-panel');
+      await expect(sequencesPanel).toBeVisible();
+      await expect(sequencesPanel).toHaveAttribute('aria-busy', 'false');
+      await settle(page);
+      const citation = detail.locator('.conclusion').last().locator('.citation');
+      await citation.click();
       await expect(detail.locator('.conclusion.open .call')).toBeVisible();
+      await citation.blur();
+      await page.mouse.move(0, 0);
+      // Set an explicit scroll offset so framing does not depend on click auto-scroll.
+      await detail.evaluate((el) => {
+        const scroller = el.closest('.page-scroll');
+        if (!scroller) return;
+        const offset = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        scroller.scrollTop = Math.max(0, Math.round(scroller.scrollTop + offset - 16));
+      });
       await snap(page, 'tool-effectiveness-report');
       return;
     }
@@ -1678,32 +1765,34 @@ test.describe('Settings', () => {
 
   test('settings in Spanish', async ({ page }) => {
     await openSettings(page);
-    await openSettingsPanel(page, 'Language');
+    await openSettingsPanel(page, 'General');
     await page.locator('button[title="Interface language"]').click();
     await page.getByRole('option', { name: 'Español', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Configuración', exact: true }).first()).toBeVisible();
     await page.getByRole('navigation', { name: 'Configuración' })
-      .getByRole('button', { name: /^Idioma\b/ }).click();
-    await expect(page.locator('button[title="Idioma de la interfaz"]')).toHaveText('Español');
+      .getByRole('button', { name: /^General\b/ }).click();
+    await expect(page.locator('button[title="Idioma de la interfaz"]'))
+      .toHaveAccessibleName('Idioma de la interfaz: Español');
     await snap(page, 'settings-spanish');
   });
 
   test('settings archive image retention', async ({ page }) => {
-    // Save only in this browser's response fixture; other captures keep their policy.
+    // Save only in this browser's response fixture; other captures keep their
+    // policy. A real save reports that the new policy waits for a restart.
     await page.route('**/api/v1/settings', async (route) => {
       if (route.request().method() !== 'PUT') return route.continue();
       const current = await (await page.request.get('/api/v1/settings')).json();
-      await route.fulfill({ json: { ...current, ...route.request().postDataJSON() } });
+      await route.fulfill({ json: { ...current, ...route.request().postDataJSON(), restart_required: true } });
     });
     await openSettings(page);
     // The ingest policy heads the Tool-result images section; capture just
     // its row so the image cleanup below stays out of this shot.
-    const section = await openSettingsPanel(page, 'Tool-result images');
+    const section = await openSettingsPanel(page, 'Privacy & storage');
     const policy = section.locator('.archive-content-settings');
     const offload = policy.getByRole('radio', { name: 'Offload', exact: true });
     await offload.click();
     await expect(offload).toHaveAttribute('aria-checked', 'true');
-    await expect(policy.getByRole('status')).toContainText('Restart');
+    await expect(section.getByRole('status')).toContainText('Saved changes apply after AgentsView restarts.');
     await snapEl(policy, 'settings-archive-content');
   });
 
@@ -1713,18 +1802,19 @@ test.describe('Settings', () => {
       const settings = await response.json();
       for (const provider of settings.session_providers) {
         if (provider.id !== 'codex') continue;
+        provider.scan_dirs = ['~/.codex/sessions', '~/.codex/archived_sessions'];
         provider.dirs = ['~/.codex/sessions', '~/.codex-work/sessions'];
         provider.homes = ['~/.codex-work'];
       }
       await route.fulfill({ response, json: settings });
     });
     await openSettings(page);
-    const section = await openSettingsPanel(page, 'Session Providers');
+    const section = await openSettingsPanel(page, 'Session providers');
     const card = section.locator('.provider-row').filter({
       has: page.locator('.provider-name', { hasText: /^Codex$/ }),
     });
     await expect(card.getByRole('textbox', { name: 'New Codex home directory' })).toBeVisible();
-    await expect(card.locator('.provider-home')).toContainText('~/.codex-work');
+    await expect(card.locator('.provider-homes .provider-home')).toContainText('~/.codex-work');
     await snapEl(card, 'settings-agent-homes');
   });
 
@@ -1739,7 +1829,7 @@ test.describe('Settings', () => {
       },
     }));
     await openSettings(page);
-    const section = await openSettingsPanel(page, 'Tool-result images');
+    const section = await openSettingsPanel(page, 'Privacy & storage');
     await section.getByRole('button', { name: 'Preview', exact: true }).click();
     await expect(section).toContainText('5 image payloads');
     await expect(section.getByRole('button', { name: 'Remove image payloads' })).toBeVisible();
@@ -1750,8 +1840,7 @@ test.describe('Settings', () => {
     await openSettings(page);
     const remoteSection = await openSettingsPanel(
       page,
-      'Remote access',
-      'Remote Access'
+      'Remote access'
     );
     await remoteSection.scrollIntoViewIfNeeded();
     await page.waitForTimeout(500);
@@ -1811,7 +1900,7 @@ test.describe('Settings', () => {
       });
     });
     await page.route(
-      '**/api/v1/embeddings/generations',
+      '**/api/v1/embeddings/generations?*',
       async (route) => {
         await route.fulfill({
           status: 200,
@@ -1836,7 +1925,7 @@ test.describe('Settings', () => {
     await openSettings(page);
     const embeddingsSection = await openSettingsPanel(
       page,
-      'Embeddings'
+      'Search by meaning'
     );
     await embeddingsSection.scrollIntoViewIfNeeded();
     await expect(
@@ -2051,6 +2140,7 @@ test.describe('Follow latest', () => {
     // whole 1440px header bar drowns it visually. Crop to a tight
     // ~240×56 box centered on the button so the active state and
     // its immediate neighbors (sort/layout) are both visible.
+    await settle(page);
     const box = await toggle.boundingBox();
     if (!box) {
       throw new Error('follow-latest toggle has no bounding box');
@@ -2082,20 +2172,18 @@ test.describe('Focused transcript mode', () => {
   });
 
   test('focused transcript view', async ({ page }) => {
-    // Click the "Focused" pill in the transcript strip
-    const focusedPill = page.locator(
-      'button[aria-label="Focused transcript mode"]'
-    );
-    await expect(focusedPill).toBeVisible({ timeout: 5_000 });
-    await focusedPill.click();
+    // Content mode lives in the Transcript view menu.
+    const viewMenu = page.getByRole('button', { name: /^Transcript view:/ });
+    await viewMenu.click();
+    await page.getByRole('menuitemradio', {
+      name: /Only your prompts and final answers/,
+    }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toBeHidden();
+    await expect(viewMenu).toHaveAccessibleName(/prompts and answers/);
+    await viewMenu.blur();
     await page.waitForTimeout(1000);
     await snap(page, 'focused-transcript');
-
-    // Toggle back to normal mode
-    const normalPill = page.locator(
-      'button[aria-label="Normal transcript mode"]'
-    );
-    await normalPill.click();
   });
 });
 
@@ -2104,6 +2192,23 @@ test.describe('Focused transcript mode', () => {
 test.describe('Machine labels', () => {
   test('machine labels on session items', async ({ page }) => {
     expect(PG_BASE_URL, 'PG_BASE_URL is required').not.toBe('');
+    // PostgreSQL is filled while the other captures run; wait until it
+    // serves, and stop at once if its setup failed.
+    test.setTimeout(15 * 60_000);
+    const failed = process.env.PG_SETUP_FAILED || '';
+    const deadline = Date.now() + 14 * 60_000;
+    for (;;) {
+      if (failed && existsSync(failed)) {
+        throw new Error('PostgreSQL setup failed; see the capture log');
+      }
+      const ready = await page.request.get(`${PG_BASE_URL}/api/v1/stats`).then(
+        (response) => response.ok(),
+        () => false,
+      );
+      if (ready) break;
+      if (Date.now() > deadline) throw new Error('PostgreSQL did not start');
+      await page.waitForTimeout(1_000);
+    }
 
     await page.setViewportSize(FULL);
     await page.goto(PG_BASE_URL);
@@ -2200,31 +2305,35 @@ test.describe('Import conversations', () => {
     await waitForApp(page);
   });
 
-  test('import button in header', async ({ page }) => {
-    const importBtn = page.locator(
-      'button[title="Import conversations"]'
-    );
-    await expect(importBtn).toBeVisible({ timeout: 5_000 });
+  // Import lives in the header's More actions menu.
+  async function openImportMenu(page: Page) {
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    const item = page.getByRole('menuitem', { name: 'Import conversations' });
+    await expect(item).toBeVisible({ timeout: 5_000 });
+    return item;
+  }
 
-    // Capture a region around the button for context — snap
-    // the header-right section that contains it.
-    const headerRight = page.locator('.header-right');
-    if (await headerRight.count() > 0) {
-      await snapEl(headerRight, 'import-button');
-    } else {
-      await snapEl(importBtn, 'import-button');
-    }
+  async function openImportModal(page: Page) {
+    await (await openImportMenu(page)).click();
+    const modal = page.getByRole('dialog');
+    await expect(modal).toBeVisible({ timeout: 5_000 });
+    return modal;
+  }
+
+  test('import button in header', async ({ page }) => {
+    await openImportMenu(page);
+    await page.waitForTimeout(300);
+    // The open menu with the header buttons it drops from.
+    await snapRange(
+      page,
+      page.getByRole('button', { name: 'Keyboard shortcuts', exact: true }),
+      page.getByRole('menu'),
+      'import-button'
+    );
   });
 
   test('import modal claude-ai', async ({ page }) => {
-    const importBtn = page.locator(
-      'button[title="Import conversations"]'
-    );
-    await expect(importBtn).toBeVisible({ timeout: 5_000 });
-    await importBtn.click();
-
-    const modal = page.locator('div[role="dialog"]');
-    await expect(modal).toBeVisible({ timeout: 5_000 });
+    const modal = await openImportModal(page);
     await page.waitForTimeout(300);
 
     // Claude.ai is the default provider
@@ -2234,14 +2343,7 @@ test.describe('Import conversations', () => {
   });
 
   test('import modal chatgpt', async ({ page }) => {
-    const importBtn = page.locator(
-      'button[title="Import conversations"]'
-    );
-    await expect(importBtn).toBeVisible({ timeout: 5_000 });
-    await importBtn.click();
-
-    const modal = page.locator('div[role="dialog"]');
-    await expect(modal).toBeVisible({ timeout: 5_000 });
+    const modal = await openImportModal(page);
     await page.waitForTimeout(300);
 
     // Select ChatGPT provider via its label
@@ -2257,8 +2359,7 @@ test.describe('Import conversations', () => {
     await page.route('**/api/v1/import/claude-ai/chrome', (route) =>
       route.fulfill({ json: { connected: true } })
     );
-    await page.getByTitle('Import conversations', { exact: true }).click();
-    const modal = page.getByRole('dialog');
+    const modal = await openImportModal(page);
     await expect(modal.getByText('Connected', { exact: true })).toBeVisible();
     await expect(modal.getByRole('button', { name: 'Sync', exact: true })).toBeEnabled();
     await snapEl(modal, 'import-claude-sync');
@@ -2323,28 +2424,6 @@ test.describe('Session Vital Signs', () => {
     const aside = page.locator('aside.vitals');
     await expect(aside).toBeVisible({ timeout: 5_000 });
     await snapEl(aside, 'vital-signs-panel');
-  });
-});
-
-// ── Trends ──────────────────────────────────────────────
-
-test.describe('Trends', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.setViewportSize(FULL);
-    await waitForApp(page);
-  });
-
-  test('trends page', async ({ page }) => {
-    await page.goto('/trends');
-    await page.waitForSelector('.trends-page', { timeout: 10_000 });
-    // The default-terms request resolves async; wait for both the
-    // chart svg lines and the term-table rows so the page is fully
-    // populated before we snap.
-    await page.waitForSelector('.term-table-wrap tbody tr', {
-      timeout: 15_000,
-    });
-    await page.waitForTimeout(1500);
-    await snap(page, 'trends');
   });
 });
 
@@ -2458,8 +2537,7 @@ test.describe('Session intelligence', () => {
       }
     }
     expect(sessionId, 'fixture needs a session with observed tool sequences').not.toBe('');
-    await page.goto(`/sessions/${encodeURIComponent(sessionId)}`);
-    await expect(page.locator('.message').first()).toBeVisible({ timeout: 10_000 });
+    await openSessionView(page, sessionId);
     await page.getByTitle('Session health and tool sequences', { exact: true }).click();
     const panel = page.locator('.tool-sequences-panel');
     await expect(panel.locator('.sequence-row').first()).toBeVisible();
@@ -2499,8 +2577,8 @@ test.describe('Usage dashboard', () => {
     await expect(
       page.locator('.usage-page .summary-cards .card').first()
     ).toBeVisible({ timeout: 10_000 });
-    // Give SVG charts time to render
-    await page.waitForTimeout(2000);
+    await expect(page.locator('.usage-content')).toHaveAttribute('aria-busy', 'false');
+    await settle(page);
   }
 
   test.beforeEach(async ({ page }) => {
@@ -2617,7 +2695,7 @@ test.describe('Recent Edits', () => {
     await page.waitForSelector('.recent-edits-page', {
       timeout: 10_000,
     });
-    await page.waitForSelector('.re-file', { timeout: 10_000 });
+    await page.waitForSelector('.re-file-row', { timeout: 10_000 });
 
     const firstRow = page.locator('.re-file-row').first();
     await firstRow.click();

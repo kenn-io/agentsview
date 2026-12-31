@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 )
 
 func pgNullIntPtr(v sql.NullInt64) *int {
@@ -16,12 +17,12 @@ func pgNullIntPtr(v sql.NullInt64) *int {
 	return new(int(v.Int64))
 }
 
-// ListFrictionFindings mirrors internal/db/friction_list.go.
+// ListFrictionFindings mirrors internal/db/frictiondb/friction_list.go.
 func (s *Store) ListFrictionFindings(
-	ctx context.Context, f db.FrictionFindingFilter,
+	ctx context.Context, f frictiondb.FrictionFindingFilter,
 ) ([]db.FrictionFinding, string, error) {
-	limit := db.NormalizeFrictionLimit(f.Limit)
-	offset, err := db.DecodeFrictionCursor(f.Cursor)
+	limit := frictiondb.NormalizeFrictionLimit(f.Limit)
+	offset, err := frictiondb.DecodeFrictionCursor(f.Cursor)
 	if err != nil {
 		return nil, "", err
 	}
@@ -42,14 +43,19 @@ func (s *Store) ListFrictionFindings(
 	}
 	limitParam := pb.add(limit + 1)
 	offsetParam := pb.add(offset)
-	rows, err := s.pg.QueryContext(ctx, `
+	retryCols, retryJoin := frictiondb.FrictionRetrySQL(false)
+	rows, err := s.pg.QueryContext(ctx, `WITH page AS (
+			SELECT ff.*, s.agent,
+				(s.friction_rules_version <> '' AND s.friction_rules_version = ff.rules_version) AS finding_current
+			FROM friction_findings ff JOIN sessions s ON s.id = ff.session_id
+			WHERE `+strings.Join(preds, " AND ")+`
+			ORDER BY ff.session_id, ff.seq, ff.id LIMIT `+limitParam+` OFFSET `+offsetParam+`
+		)
 		SELECT ff.session_id, ff.kind, ff.detector, ff.message_ordinal,
 			ff.call_index, ff.tool_name, ff.label, ff.text, ff.evidence,
-			ff.title, ff.fingerprint, ff.occurred_at, ff.seq, ff.rules_version
-		FROM friction_findings ff JOIN sessions s ON s.id = ff.session_id
-		WHERE `+strings.Join(preds, " AND ")+`
-		ORDER BY ff.session_id, ff.seq, ff.id
-		LIMIT `+limitParam+` OFFSET `+offsetParam, pb.args...)
+			ff.title, ff.fingerprint, ff.occurred_at, ff.seq, ff.rules_version, `+retryCols+`
+		FROM page ff `+retryJoin+`
+		ORDER BY ff.session_id, ff.seq, ff.id`, pb.args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing friction findings: %w", err)
 	}
@@ -57,17 +63,19 @@ func (s *Store) ListFrictionFindings(
 	out := make([]db.FrictionFinding, 0, limit+1)
 	for rows.Next() {
 		var (
-			r                  db.FrictionFinding
-			ordinal, callIndex sql.NullInt64
-			occurred           sql.NullTime
+			r                        db.FrictionFinding
+			ordinal, callIndex       sql.NullInt64
+			retryOrdinal, retryIndex sql.NullInt64
+			occurred                 sql.NullTime
 		)
 		if err := rows.Scan(&r.SessionID, &r.Kind, &r.Detector, &ordinal,
 			&callIndex, &r.ToolName, &r.Label, &r.Text, &r.Evidence,
-			&r.Title, &r.Fingerprint, &occurred, &r.Seq, &r.RulesVersion); err != nil {
+			&r.Title, &r.Fingerprint, &occurred, &r.Seq, &r.RulesVersion, &retryOrdinal, &retryIndex); err != nil {
 			return nil, "", fmt.Errorf("scanning friction finding: %w", err)
 		}
 		r.MessageOrdinal = pgNullIntPtr(ordinal)
 		r.CallIndex = pgNullIntPtr(callIndex)
+		r.Retry = frictiondb.FrictionRetryPosition(retryOrdinal, retryIndex)
 		if occurred.Valid {
 			r.OccurredAt = new(occurred.Time.UTC())
 		}
@@ -77,15 +85,15 @@ func (s *Store) ListFrictionFindings(
 		return nil, "", fmt.Errorf("listing friction findings: %w", err)
 	}
 	if len(out) > limit {
-		return out[:limit], db.EncodeFrictionCursor(offset + limit), nil
+		return out[:limit], frictiondb.EncodeFrictionCursor(offset + limit), nil
 	}
 	return out, "", nil
 }
 
-// ListFrictionDigests mirrors internal/db/friction_list.go.
+// ListFrictionDigests mirrors internal/db/frictiondb/friction_list.go.
 func (s *Store) ListFrictionDigests(
 	ctx context.Context, from, to string,
-) ([]db.FrictionDigest, error) {
+) ([]frictiondb.FrictionDigest, error) {
 	pb := &paramBuilder{}
 	var preds []string
 	if from != "" {
@@ -107,9 +115,9 @@ func (s *Store) ListFrictionDigests(
 		return nil, fmt.Errorf("listing friction digests: %w", err)
 	}
 	defer rows.Close()
-	out := []db.FrictionDigest{}
+	out := []frictiondb.FrictionDigest{}
 	for rows.Next() {
-		var d db.FrictionDigest
+		var d frictiondb.FrictionDigest
 		if err := rows.Scan(&d.Date, &d.Timezone, &d.RulesVersion, &d.BuiltAt,
 			&d.Revision, &d.SessionsScanned, &d.MarkdownSHA256, &d.RunID); err != nil {
 			return nil, fmt.Errorf("scanning friction digest: %w", err)
@@ -123,12 +131,12 @@ func (s *Store) ListFrictionDigests(
 	return out, nil
 }
 
-// ListFrictionPatterns mirrors internal/db/friction_list.go.
+// ListFrictionPatterns mirrors internal/db/frictiondb/friction_list.go.
 func (s *Store) ListFrictionPatterns(
-	ctx context.Context, f db.FrictionPatternFilter,
-) ([]db.FrictionPattern, string, error) {
-	limit := db.NormalizeFrictionLimit(f.Limit)
-	offset, err := db.DecodeFrictionCursor(f.Cursor)
+	ctx context.Context, f frictiondb.FrictionPatternFilter,
+) ([]frictiondb.FrictionPattern, string, error) {
+	limit := frictiondb.NormalizeFrictionLimit(f.Limit)
+	offset, err := frictiondb.DecodeFrictionCursor(f.Cursor)
 	if err != nil {
 		return nil, "", err
 	}
@@ -147,13 +155,13 @@ func (s *Store) ListFrictionPatterns(
 	if f.FilingState != "" {
 		if !strings.Contains(issueJoin, "friction_filing_state") {
 			// A schema without filing state has no pattern in any state.
-			return []db.FrictionPattern{}, "", nil
+			return []frictiondb.FrictionPattern{}, "", nil
 		}
 		preds = append(preds, "f.state = "+pb.add(f.FilingState))
 	}
 	if f.Fingerprints != nil {
 		if len(f.Fingerprints) == 0 {
-			return []db.FrictionPattern{}, "", nil
+			return []frictiondb.FrictionPattern{}, "", nil
 		}
 		preds = append(preds, "p.fingerprint = ANY("+pb.add(f.Fingerprints)+")")
 	}
@@ -174,10 +182,10 @@ func (s *Store) ListFrictionPatterns(
 		return nil, "", fmt.Errorf("listing friction patterns: %w", err)
 	}
 	defer rows.Close()
-	out := make([]db.FrictionPattern, 0, limit+1)
+	out := make([]frictiondb.FrictionPattern, 0, limit+1)
 	for rows.Next() {
 		var (
-			p       db.FrictionPattern
+			p       frictiondb.FrictionPattern
 			ordinal sql.NullInt64
 			issue   frictionIssueScan
 		)
@@ -197,9 +205,9 @@ func (s *Store) ListFrictionPatterns(
 		return nil, "", fmt.Errorf("listing friction patterns: %w", err)
 	}
 	if len(out) > limit {
-		return out[:limit], db.EncodeFrictionCursor(offset + limit), nil
+		return out[:limit], frictiondb.EncodeFrictionCursor(offset + limit), nil
 	}
 	return out, "", nil
 }
 
-var _ db.FrictionReader = (*Store)(nil)
+var _ frictiondb.FrictionReader = (*Store)(nil)

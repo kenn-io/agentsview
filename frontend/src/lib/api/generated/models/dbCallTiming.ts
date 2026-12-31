@@ -3,6 +3,7 @@
  */
 
 export interface DbCallTiming {
+  call_index: number;
   category: string;
   /** @nullable */
   duration_ms: number | null;

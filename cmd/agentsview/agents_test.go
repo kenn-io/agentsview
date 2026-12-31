@@ -34,6 +34,7 @@ type agentsJSONResult struct {
 }
 
 func TestAgentsCommandJSONListsEveryRegisteredAgent(t *testing.T) {
+	t.Parallel()
 	out, err := runAgentsCommand(t, "--json")
 	require.NoError(t, err)
 
@@ -46,6 +47,9 @@ func TestAgentsCommandJSONListsEveryRegisteredAgent(t *testing.T) {
 		agent := got.Agents[i]
 		assert.Equal(t, string(def.Type), agent.Type)
 		assert.Equal(t, def.DisplayName, agent.DisplayName)
+		if def.Type == parser.AgentQwenPaw {
+			assert.Len(t, agent.DefaultDirs, 1)
+		}
 		assert.Len(t, agent.Content, 17, "%s content capabilities", agent.Type)
 		for name, support := range agent.Content {
 			assert.Contains(t, []string{"supported", "unsupported", "not_applicable"},
@@ -55,6 +59,7 @@ func TestAgentsCommandJSONListsEveryRegisteredAgent(t *testing.T) {
 }
 
 func TestAgentsCommandJSONReportsAgentDetails(t *testing.T) {
+	t.Parallel()
 	out, err := runAgentsCommand(t, "--format", "json", "codex", "claude", "claude-ai")
 	require.NoError(t, err)
 
@@ -81,6 +86,7 @@ func TestAgentsCommandJSONReportsAgentDetails(t *testing.T) {
 }
 
 func TestAgentsCommandHumanOutput(t *testing.T) {
+	t.Parallel()
 	out, err := runAgentsCommand(t, "claude", "claude-ai")
 	require.NoError(t, err)
 

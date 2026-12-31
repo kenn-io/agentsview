@@ -148,6 +148,14 @@ describe("TopSkills", () => {
     // even though this is the only (and so the largest) skill shown.
     const fill = document.querySelector<HTMLElement>(".bar-fill");
     expect(fill!.style.width).toBe("77.8%");
+    // The share the tooltip shows on hover is the bar's accessible name.
+    const bar = fill!.closest('[role="img"]')!;
+    bar.dispatchEvent(new MouseEvent("mouseenter"));
+    await tick();
+    expect(bar.getAttribute("aria-label")).toBe(
+      document.querySelector(".tooltip")?.textContent?.trim(),
+    );
+    expect(bar.getAttribute("aria-label")).toContain("77.8%");
     await unmount(component);
   });
 
@@ -197,11 +205,11 @@ describe("TopSkills", () => {
     const component = mount(TopSkills, { target: document.body });
     await tick();
 
-    expect(document.querySelector(".loading")).not.toBeNull();
+    expect(document.querySelector(".loading-state")).not.toBeNull();
     analytics.skills = data;
     await tick();
     expect(document.body.textContent).toContain("No skill usage data");
-    expect(document.querySelector(".loading")).toBeNull();
+    expect(document.querySelector(".loading-state")).toBeNull();
 
     analytics.errors.skills = "request failed";
     await tick();
@@ -211,7 +219,7 @@ describe("TopSkills", () => {
     expect(document.body.textContent).not.toContain("No skill usage data");
 
     const retry = vi.spyOn(analytics, "fetchSkills").mockResolvedValue("ok");
-    document.querySelector<HTMLButtonElement>(".error button")!.click();
+    document.querySelector<HTMLButtonElement>(".load-error button")!.click();
     expect(retry).toHaveBeenCalledExactlyOnceWith();
     await unmount(component);
   });
@@ -227,7 +235,7 @@ describe("TopSkills", () => {
       await tick();
       expect(document.body.textContent).toContain("9 calls");
       expect(document.body.textContent).not.toContain("Month failed");
-      expect(document.querySelector(".error button")).toBeNull();
+      expect(document.querySelector(".load-error button")).toBeNull();
     } finally {
       await analytics.fetchSkills("week");
     }

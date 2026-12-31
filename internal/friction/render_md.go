@@ -2,10 +2,13 @@ package friction
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/secrets"
 )
 
 // DigestSnapshot holds one day's findings in detector order.
@@ -14,6 +17,7 @@ type DigestSnapshot struct {
 	Signals         []Signal
 	P0Alerts        map[string][]string
 	SessionsScanned int
+	SessionsSkipped []string
 }
 
 // RenderMarkdown renders the Friction Log with signals grouped by kind.
@@ -40,6 +44,9 @@ func RenderMarkdown(s DigestSnapshot) []byte {
 	fmt.Fprintf(&b, "interruptions: %d\n", len(interruptions))
 	if n := len(groups[KindDiagnostic]); n > 0 {
 		fmt.Fprintf(&b, "diagnostics: %d\n", n)
+	}
+	if n := len(s.SessionsSkipped); n > 0 {
+		fmt.Fprintf(&b, "sessions_skipped: %d\n", n)
 	}
 	b.WriteString("---\n\n")
 	fmt.Fprintf(&b, "# Friction Log — %s\n\n", s.Date)
@@ -70,7 +77,7 @@ func RenderMarkdown(s DigestSnapshot) []byte {
 	})
 	section(&b, "Workarounds", "_No workarounds detected._", workarounds, func(sig Signal) string {
 		return fmt.Sprintf("- %s%s pattern=%s: %s\n",
-			dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label), code(sig.Text))
+			dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label), code(cmp.Or(sig.Evidence, sig.Text)))
 	})
 	section(&b, "Deferrals", "_No deferrals detected._", deferrals, func(sig Signal) string {
 		return fmt.Sprintf("- %s%s pattern=%s\n", dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label))
@@ -96,6 +103,12 @@ func RenderMarkdown(s DigestSnapshot) []byte {
 		b.WriteString("\n## Diagnostics\n\n")
 		for _, group := range diagnostics {
 			fmt.Fprintf(&b, "- %s: %s x%d\n", code(group.Source), code(group.Message), group.Count)
+		}
+	}
+	if len(s.SessionsSkipped) > 0 {
+		b.WriteString("\n## Skipped (over review budget)\n\n")
+		for _, id := range s.SessionsSkipped {
+			fmt.Fprintf(&b, "- %s\n", code(id))
 		}
 	}
 	return b.Bytes()
@@ -182,7 +195,8 @@ func code(s string) string {
 	if s == "" {
 		return ""
 	}
-	s = SanitizeDisplay(s)
+	// Masked before line breaks go, because a private key block needs them.
+	s = SanitizeDisplay(secrets.Redact(s))
 	longest, run := 0, 0
 	for _, r := range s {
 		if r == '`' {

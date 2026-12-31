@@ -1,45 +1,32 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { mount, unmount, tick } from "svelte";
 import { ApiError } from "../../api/runtime.js";
+import { escapeLayer } from "@kenn-io/kit-ui";
 import { registerShortcuts } from "../../utils/keyboard.js";
 
 const {
   mockUi,
   mockSessions,
   mockSearchStore,
+  mockSync,
+  bumpSearchStore,
   mockRouter,
-  mockCopyToClipboard,
+  mockClipboardWriteText,
   mockEmbeddingsService,
-} = vi.hoisted(() => ({
-  mockUi: {
-    activeModal: "commandPalette" as "commandPalette" | null,
-    scrollToOrdinal: vi.fn(),
-    clearSelection: vi.fn(),
-    clearScrollState: vi.fn(),
-  },
-  mockSessions: {
-    activeSessionId: null as string | null,
-    view: (row: unknown) => row,
-    sessions: [] as Array<{
-      id: string;
-      project: string;
-      machine: string;
-      agent: string;
-      first_message: string | null;
-      started_at: string | null;
-      ended_at: string | null;
-      message_count: number;
-      user_message_count: number;
-      created_at: string;
-    }>,
-    filters: { project: "" },
-    projects: [{ name: "proj-a", session_count: 2 }],
-    deselectSession: vi.fn(),
-  },
-  mockSearchStore: {
+} = await vi.hoisted(async () => {
+  // The store mock is plain data. Reading it through this revision lets a test
+  // that changes it, as a loaded page does, re-render the palette without
+  // resetting the selection the way typing a query would.
+  const { SvelteMap } = await import("svelte/reactivity");
+  const revision = new SvelteMap<string, number>([["v", 0]]);
+  const searchStore = {
     results: [] as Array<unknown>,
     isSearching: false,
+    next: 0,
+    isLoadingMore: false,
+    moreFailed: false,
+    loadMore: vi.fn(),
     error: null as {
       detail: string | null;
       kind: "generic" | "timeout" | "semantic-unavailable";
@@ -52,20 +39,61 @@ const {
     retry: vi.fn(),
     setMode: vi.fn(),
     setSort: vi.fn(),
-    range: { mode: "relative" as const, days: 0 },
+    range: { mode: "relative", days: 0 } as { mode: string; days?: number },
     setRange: vi.fn(),
     resetRange: vi.fn(),
+    note: null as string | null,
     endSession: vi.fn(),
-  },
-  mockRouter: {
-    navigateToSession: vi.fn(),
-  },
-  mockCopyToClipboard: vi.fn(),
-  mockEmbeddingsService: {
-    getApiV1EmbeddingsStatus: vi.fn(),
-    postApiV1EmbeddingsBuild: vi.fn(),
-  },
-}));
+    retain: vi.fn(),
+    restore: vi.fn((): { query: string; project: string; selectedIndex: number } | null => null),
+  };
+  return {
+    mockSearchStore: new Proxy(searchStore, {
+      get(target, key, receiver): unknown {
+        revision.get("v");
+        return Reflect.get(target, key, receiver);
+      },
+    }),
+    bumpSearchStore: () => revision.set("v", (revision.get("v") ?? 0) + 1),
+    mockSync: {
+      serverVersion: null as { api_version: number } | null,
+    },
+    mockUi: {
+      activeModal: "commandPalette" as "commandPalette" | null,
+      alwaysShowYear: false,
+      scrollToOrdinal: vi.fn(),
+      clearSelection: vi.fn(),
+      clearScrollState: vi.fn(),
+    },
+    mockSessions: {
+      activeSessionId: null as string | null,
+      view: (row: unknown) => row,
+      sessions: [] as Array<{
+        id: string;
+        project: string;
+        machine: string;
+        agent: string;
+        first_message: string | null;
+        started_at: string | null;
+        ended_at: string | null;
+        message_count: number;
+        user_message_count: number;
+        created_at: string;
+      }>,
+      filters: { project: "", includeAutomated: false },
+      projects: [{ name: "proj-a", session_count: 2 }],
+      deselectSession: vi.fn(),
+    },
+    mockRouter: {
+      navigateToSession: vi.fn(),
+    },
+    mockClipboardWriteText: vi.fn(),
+    mockEmbeddingsService: {
+      getApiV1EmbeddingsStatus: vi.fn(),
+      postApiV1EmbeddingsBuild: vi.fn(),
+    },
+  };
+});
 
 vi.mock("../../stores/ui.svelte.js", () => ({
   ui: mockUi,
@@ -79,16 +107,16 @@ vi.mock("../../stores/search.svelte.js", () => ({
   searchStore: mockSearchStore,
 }));
 
+vi.mock("../../stores/sync.svelte.js", () => ({
+  sync: mockSync,
+}));
+
 vi.mock("../../stores/router.svelte.js", () => ({
   router: mockRouter,
 }));
 
 vi.mock("../../stores/messages.svelte.js", () => ({
   messages: {},
-}));
-
-vi.mock("../../utils/clipboard.js", () => ({
-  copyToClipboard: mockCopyToClipboard,
 }));
 
 // SemanticSetupHelp (mounted for the semantic-unavailable error kind) probes
@@ -171,17 +199,51 @@ async function enterSearchQuery(value = "match") {
   await tick();
 }
 
+const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+
+/** A mouse press on one element released on another, as a browser sends it:
+ * the page updates between press and release, and the click goes to the
+ * closest element that holds both. */
+async function drag(from: HTMLElement, to: HTMLElement) {
+  const init = { bubbles: true, cancelable: true, pointerId: 1, detail: 1 };
+  from.dispatchEvent(new PointerEvent("pointerdown", init));
+  from.dispatchEvent(new MouseEvent("mousedown", init));
+  await tick();
+  to.dispatchEvent(new PointerEvent("pointerup", init));
+  to.dispatchEvent(new MouseEvent("mouseup", init));
+  let target: HTMLElement = to;
+  while (!target.contains(from)) target = target.parentElement!;
+  target.dispatchEvent(new MouseEvent("click", init));
+}
+
 describe("CommandPalette", () => {
+  afterEach(() => {
+    if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
+    mockClipboardWriteText.mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: mockClipboardWriteText },
+    });
     document.body.replaceChildren();
     // jsdom does not implement scrollIntoView
     Element.prototype.scrollIntoView = vi.fn();
     mockSearchStore.results = [];
     mockSearchStore.isSearching = false;
+    mockSearchStore.next = 0;
+    mockSearchStore.isLoadingMore = false;
+    mockSearchStore.moreFailed = false;
+    mockSearchStore.loadMore.mockReset();
     mockSearchStore.error = null;
+    mockSearchStore.note = null;
     mockSearchStore.mode = "fulltext";
     mockSearchStore.sort = "relevance";
+    mockSearchStore.range = { mode: "relative", days: 0 };
+    mockSync.serverVersion = null;
     mockEmbeddingsService.getApiV1EmbeddingsStatus.mockReset();
     mockEmbeddingsService.getApiV1EmbeddingsStatus.mockImplementation(() => new Promise(() => {}));
     mockEmbeddingsService.postApiV1EmbeddingsBuild.mockReset();
@@ -190,8 +252,88 @@ describe("CommandPalette", () => {
       mockSessions.activeSessionId = null;
     });
     mockUi.activeModal = "commandPalette";
+    mockUi.alwaysShowYear = false;
     mockSessions.filters.project = "";
+    mockSessions.filters.includeAutomated = false;
     mockSessions.sessions = [makeSession("s1", "cursor"), makeSession("s2", "unknown")];
+  });
+
+  it.each([false, true])(
+    "formats recent sessions and search results with year=%s",
+    async (showYear) => {
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(new Date("2026-06-01T12:02:00Z").getTime());
+      mockUi.alwaysShowYear = showYear;
+      mockSessions.sessions = [
+        { ...makeSession("recent", "cursor"), ended_at: "2026-06-01T12:00:00Z" },
+      ];
+      mockSearchStore.results = [makeSearchResult({ timestamp: "2026-06-01T12:00:00Z" })];
+      const component = mount(CommandPalette, { target: document.body });
+      try {
+        await tick();
+        expect(document.querySelector(".item-meta")?.textContent).toContain(
+          showYear ? "2026" : "2m ago",
+        );
+        await enterSearchQuery();
+        expect(document.querySelector(".item-meta")?.textContent).toContain(
+          showYear ? "2026" : "2m ago",
+        );
+      } finally {
+        unmount(component);
+        clock.mockRestore();
+      }
+    },
+  );
+
+  it("filters recent sessions ignoring accents", async () => {
+    mockSessions.sessions = [
+      { ...makeSession("s1", "cursor"), project: "Müller" },
+      makeSession("s2", "unknown"),
+    ];
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("mu");
+
+    const names = Array.from(document.querySelectorAll(".item-agent"), (el) => el.textContent);
+    expect(names).toEqual(["Cursor"]);
+
+    unmount(component);
+  });
+
+  it.each(["plain-text", "highlighted-html"])(
+    "starts a %s snippet near a match deep in the message",
+    async (snippetFormat) => {
+      const lead = "The cart loader reads every image first. The slowest account is ";
+      const word = snippetFormat === "plain-text" ? "Müller" : "<mark>Müller</mark>";
+      mockSearchStore.results = [
+        makeSearchResult({ snippet: `${lead}${word}, with 400 lines.`, snippetFormat }),
+      ];
+      const component = mount(CommandPalette, { target: document.body });
+      await tick();
+      await enterSearchQuery("muller");
+
+      const text = document.querySelector(".item-snippet")?.textContent?.trim();
+      expect(text).toBe("...The slowest account is Müller, with 400 lines.");
+
+      unmount(component);
+    },
+  );
+
+  it.each([
+    ["Müller_GmbH", "Müller_GmbH"],
+    ["clients_archive_2024_Müller_GmbH", "…Müller_GmbH"],
+  ])("marks why the project %s matched", async (project, shown) => {
+    mockSearchStore.results = [makeSearchResult({ project })];
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("muller");
+
+    const name = document.querySelector(".item-project")!;
+    expect(name.textContent?.trim()).toBe(shown);
+    expect(name.querySelector("mark")?.textContent).toBe("Müller");
+
+    unmount(component);
   });
 
   it("names each recent session's agent in its agent ink, including fallback", async () => {
@@ -220,8 +362,7 @@ describe("CommandPalette", () => {
     await tick();
 
     const overlay = document.querySelector<HTMLElement>(".palette-overlay")!;
-    overlay.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    overlay.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await drag(overlay, overlay);
 
     expect(mockUi.activeModal).toBeNull();
 
@@ -234,8 +375,7 @@ describe("CommandPalette", () => {
 
     const input = document.querySelector<HTMLInputElement>(".palette-input")!;
     const overlay = document.querySelector<HTMLElement>(".palette-overlay")!;
-    input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    overlay.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await drag(input, overlay);
 
     expect(mockUi.activeModal).toBe("commandPalette");
 
@@ -248,8 +388,7 @@ describe("CommandPalette", () => {
 
     const input = document.querySelector<HTMLInputElement>(".palette-input")!;
     const overlay = document.querySelector<HTMLElement>(".palette-overlay")!;
-    overlay.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    input.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await drag(overlay, input);
 
     expect(mockUi.activeModal).toBe("commandPalette");
 
@@ -271,33 +410,626 @@ describe("CommandPalette", () => {
     expect(mockSearchStore.resetSort).toHaveBeenCalledOnce();
   });
 
-  it("copies canonical session_id to clipboard, not stripped display ID", async () => {
-    // Prefixed ID: stripIdPrefix("codex:abc123def456", "codex") → "abc123def456"
-    // Display shows first 8 chars: "abc123de"
-    // Copy must use the full canonical "codex:abc123def456"
+  it("keeps the search for the next open when a result is picked", async () => {
+    mockSessions.filters.project = "proj-a";
     mockSearchStore.results = [
-      makeSearchResult({
-        session_id: "codex:abc123def456",
-        project: "test-proj",
-        ordinal: 0,
-        snippet: "some matching text",
-      }),
+      makeSearchResult({ session_id: "codex:first" }),
+      makeSearchResult({ session_id: "codex:second" }),
     ];
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("configuration");
 
+    const items = document.querySelectorAll<HTMLElement>(".palette-item");
+    items[1]!.click();
+    await tick();
+    unmount(component);
+
+    expect(mockRouter.navigateToSession).toHaveBeenCalledWith("codex:second");
+    expect(mockSearchStore.endSession).toHaveBeenCalledBefore(mockSearchStore.retain);
+    expect(mockSearchStore.retain).toHaveBeenCalledWith({
+      query: "configuration",
+      project: "proj-a",
+      selectedIndex: 1,
+    });
+    expect(mockSearchStore.clear).not.toHaveBeenCalled();
+    expect(mockSearchStore.resetSort).not.toHaveBeenCalled();
+    expect(mockSearchStore.resetRange).not.toHaveBeenCalled();
+  });
+
+  it("clears a typed query on Escape and closes on the next press", async () => {
+    const component = mount(CommandPalette, { target: document.body });
+    try {
+      await enterSearchQuery("configuration");
+      const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+      document.querySelector<HTMLElement>(".palette-sort button")!.focus();
+
+      expect(pressOnInput("Escape").defaultPrevented).toBe(true);
+      await tick();
+      expect(mockUi.activeModal).toBe("commandPalette");
+      expect(input.value).toBe("");
+      expect(document.activeElement).toBe(input);
+      expect(mockSearchStore.clear).toHaveBeenCalledOnce();
+
+      // A held key repeats. Its repeats belong to the press that cleared.
+      expect(pressOnInput("Escape", { repeat: true }).defaultPrevented).toBe(true);
+      expect(mockUi.activeModal).toBe("commandPalette");
+
+      pressOnInput("Escape");
+      expect(mockUi.activeModal).toBeNull();
+    } finally {
+      await unmount(component);
+    }
+  });
+
+  it("takes Escape before a layer that was open when the palette opened", async () => {
+    const closeBeneath = vi.fn();
+    const removeBeneath = escapeLayer(closeBeneath);
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    try {
+      pressOnInput("Escape");
+      expect(mockUi.activeModal).toBeNull();
+      expect(closeBeneath).not.toHaveBeenCalled();
+    } finally {
+      await unmount(component);
+      removeBeneath();
+    }
+  });
+
+  it("closes only the date list on a press outside it on the overlay", async () => {
+    const component = mount(CommandPalette, { target: document.body });
+    try {
+      await enterSearchQuery("configuration");
+      document
+        .querySelector<HTMLButtonElement>(".palette-controls button[aria-haspopup='dialog']")!
+        .click();
+      await tick();
+      const list = () => document.querySelector(".palette [role='dialog']");
+      expect(list()).not.toBeNull();
+
+      const overlay = document.querySelector<HTMLElement>(".palette-overlay")!;
+      await drag(overlay, overlay);
+      await tick();
+      expect(list()).toBeNull();
+      expect(mockUi.activeModal).toBe("commandPalette");
+
+      await drag(overlay, overlay);
+      expect(mockUi.activeModal).toBeNull();
+    } finally {
+      await unmount(component);
+    }
+  });
+
+  it("closes the project list on Escape before clearing the query", async () => {
+    const component = mount(CommandPalette, { target: document.body });
+    try {
+      await enterSearchQuery("configuration");
+      const trigger = document.querySelector<HTMLElement>(
+        ".palette-controls .kit-typeahead__trigger",
+      )!;
+      trigger.click();
+      await tick();
+      const filter = document.querySelector<HTMLInputElement>(".palette-controls input")!;
+      expect(filter).not.toBeNull();
+      filter.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+      await tick();
+      expect(document.querySelector(".palette-controls input")).toBeNull();
+      expect(document.querySelector<HTMLInputElement>(".palette-input")!.value).toBe(
+        "configuration",
+      );
+      expect(mockUi.activeModal).toBe("commandPalette");
+    } finally {
+      await unmount(component);
+    }
+  });
+
+  it("discards the search when the palette closes without a pick", async () => {
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("configuration");
+
+    const overlay = document.querySelector<HTMLElement>(".palette-overlay")!;
+    await drag(overlay, overlay);
+    await tick();
+    unmount(component);
+
+    expect(mockUi.activeModal).toBeNull();
+    expect(mockSearchStore.retain).not.toHaveBeenCalled();
+    expect(mockSearchStore.clear).toHaveBeenCalledOnce();
+  });
+
+  it("reopens a retained search with its query selected and its pick highlighted", async () => {
+    mockSessions.filters.project = "";
+    mockSessions.filters.includeAutomated = true;
+    mockSearchStore.restore.mockReturnValueOnce({
+      query: "configuration",
+      project: "proj-a",
+      selectedIndex: 1,
+    });
+    mockSearchStore.results = [
+      makeSearchResult({ session_id: "codex:first" }),
+      makeSearchResult({ session_id: "codex:second" }),
+    ];
+    const component = mount(CommandPalette, { target: document.body });
+    try {
+      await tick();
+      expect(mockSearchStore.restore).toHaveBeenCalledWith(true);
+      const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+      expect(input.value).toBe("configuration");
+      expect([input.selectionStart, input.selectionEnd]).toEqual([0, "configuration".length]);
+      const items = document.querySelectorAll<HTMLElement>(".palette-item");
+      expect(items[1]!.classList.contains("selected")).toBe(true);
+      expect(document.querySelector(".palette-controls")?.textContent).toContain("proj-a");
+      expect(mockSearchStore.search).not.toHaveBeenCalled();
+
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      expect(mockRouter.navigateToSession).toHaveBeenCalledWith("codex:second");
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it("offers the clear button only while there is a query", async () => {
+    const component = mount(CommandPalette, { target: document.body });
+    try {
+      await tick();
+      const clearButton = () =>
+        document.querySelector<HTMLButtonElement>('button[aria-label="Clear search"]');
+      expect(clearButton()).toBeNull();
+
+      await enterSearchQuery("co");
+      expect(clearButton()).not.toBeNull();
+
+      await enterSearchQuery("");
+      expect(clearButton()).toBeNull();
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it("clears a reopened search back to a fresh palette", async () => {
+    mockSessions.filters.project = "";
+    mockSearchStore.restore.mockReturnValueOnce({
+      query: "configuration",
+      project: "proj-a",
+      selectedIndex: 1,
+    });
+    mockSearchStore.results = [
+      makeSearchResult({ session_id: "codex:first" }),
+      makeSearchResult({ session_id: "codex:second" }),
+    ];
+    const component = mount(CommandPalette, { target: document.body });
+    try {
+      await tick();
+      const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+      document.querySelector<HTMLButtonElement>('button[aria-label="Clear search"]')!.click();
+      await tick();
+
+      expect(input.value).toBe("");
+      expect(document.activeElement).toBe(input);
+      expect(mockUi.activeModal).toBe("commandPalette");
+      expect(mockSearchStore.clear).toHaveBeenCalledOnce();
+      expect(mockSearchStore.resetSort).toHaveBeenCalledOnce();
+      expect(mockSearchStore.resetRange).toHaveBeenCalledOnce();
+      // Recent sessions replace the results, with the first one highlighted.
+      const items = document.querySelectorAll<HTMLElement>(".palette-item");
+      expect(items).toHaveLength(mockSessions.sessions.length);
+      expect(items[0]!.classList.contains("selected")).toBe(true);
+      expect(document.querySelector('button[aria-label="Clear search"]')).toBeNull();
+
+      // The retained project is gone: the next query searches the sidebar's.
+      await enterSearchQuery("another");
+      expect(mockSearchStore.search).toHaveBeenLastCalledWith("another", "");
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it("copies a session ID on click without opening the result or closing", async () => {
+    mockSearchStore.results = [makeSearchResult({ session_id: "codex:abc123def456" })];
+    const component = mount(CommandPalette, { target: document.body });
+    await enterSearchQuery();
+
+    const cell = await tickUntil(".item-id");
+    expect(cell.style.getPropertyValue("--id-prefix")).toBe("6ch");
+    expect(cell.querySelector(".kit-copy-value__value")?.textContent).toBe("codex:abc123def456");
+    const copy = cell.querySelector<HTMLElement>('[role="button"]')!;
+    expect(cell.closest(".palette-item")).toBeNull();
+    expect(copy.getAttribute("aria-label")).toBe("Copy session ID codex:abc123def456");
+    expect(copy.tabIndex).toBe(-1);
+    copy.click();
+    await vi.waitFor(() =>
+      expect(cell.querySelector('[role="status"]')?.textContent).toBe("Copied!"),
+    );
+
+    expect(mockClipboardWriteText).toHaveBeenCalledWith("codex:abc123def456");
+    expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
+    expect(mockUi.activeModal).toBe("commandPalette");
+
+    unmount(component);
+  });
+
+  function pressOnInput(key: string, init: KeyboardEventInit = {}) {
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    const event = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    input.dispatchEvent(event);
+    return event;
+  }
+
+  function activeCell(): HTMLElement | null {
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    const id = input.getAttribute("aria-activedescendant");
+    return id ? document.getElementById(id) : null;
+  }
+
+  it("names the keyboard copy action on the active grid cell", async () => {
+    mockSearchStore.results = [makeSearchResult({ session_id: "codex:abc123def456" })];
+    const component = mount(CommandPalette, { target: document.body });
+    await enterSearchQuery();
+    await tickUntil(".item-id");
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    input.setSelectionRange(input.value.length, input.value.length);
+    pressOnInput("ArrowRight");
+    await tick();
+    expect(activeCell()?.getAttribute("aria-label")).toBe("Copy session ID codex:abc123def456");
+    unmount(component);
+  });
+
+  it("names the dialog and wires the input to the result grid", async () => {
     const component = mount(CommandPalette, { target: document.body });
     await tick();
 
-    await enterSearchQuery("abc");
+    const dialog = document.querySelector<HTMLElement>(".palette")!;
+    expect(dialog.getAttribute("role")).toBe("dialog");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(dialog.getAttribute("aria-label")).toBe("Search sessions");
 
-    const badge = await tickUntil(".item-id");
-    expect(badge.textContent?.trim()).toBe("abc123de");
-
-    badge.click();
-    await tick();
-
-    expect(mockCopyToClipboard).toHaveBeenCalledWith("codex:abc123def456");
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    expect(input.getAttribute("role")).toBe("combobox");
+    expect(input.getAttribute("aria-label")).toBe("Search sessions and messages");
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    const grid = document.getElementById(input.getAttribute("aria-controls")!)!;
+    expect(grid.getAttribute("role")).toBe("grid");
+    expect(grid.getAttribute("aria-labelledby")).toBeTruthy();
+    expect(document.getElementById(grid.getAttribute("aria-labelledby")!)?.textContent).toBe(
+      "Recent Sessions",
+    );
+    expect(grid.contains(activeCell())).toBe(true);
+    expect(activeCell()?.textContent).toContain("Cursor");
 
     unmount(component);
+  });
+
+  it("collapses the combobox when no results are listed", async () => {
+    mockSearchStore.results = [];
+    const component = mount(CommandPalette, { target: document.body });
+    await enterSearchQuery();
+
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(input.hasAttribute("aria-controls")).toBe(false);
+    expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+    expect(document.querySelector("[role='grid']")).toBeNull();
+
+    unmount(component);
+  });
+
+  it("moves the selection with arrow keys on the input and opens it with Enter", async () => {
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+
+    const items = () => Array.from(document.querySelectorAll<HTMLElement>(".palette-item"));
+    expect(items()[0]?.classList.contains("selected")).toBe(true);
+
+    pressOnInput("ArrowDown");
+    await tick();
+    expect(items()[1]?.classList.contains("selected")).toBe(true);
+    expect(activeCell()).toBe(items()[1]);
+    expect(activeCell()?.getAttribute("aria-selected")).toBe("true");
+
+    pressOnInput("ArrowDown");
+    await tick();
+    expect(activeCell()).toBe(items()[1]);
+
+    pressOnInput("ArrowUp");
+    await tick();
+    expect(activeCell()).toBe(items()[0]);
+
+    pressOnInput("ArrowDown");
+    pressOnInput("Enter");
+    await tick();
+    expect(mockRouter.navigateToSession).toHaveBeenCalledWith("s2");
+    expect(mockUi.activeModal).toBeNull();
+
+    unmount(component);
+  });
+
+  it.each([
+    { name: "isComposing", init: { isComposing: true }, start: false },
+    { name: "keyCode 229", init: { keyCode: 229 }, start: false },
+    { name: "compositionstart", init: {}, start: true },
+  ])("leaves keys to the input method while composing ($name)", async ({ init, start }) => {
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    if (start) input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+
+    for (const key of ["ArrowDown", "Enter", "Escape"]) {
+      expect(pressOnInput(key, init).defaultPrevented).toBe(false);
+    }
+    await tick();
+    const items = document.querySelectorAll(".palette-item");
+    expect(items[0]?.classList.contains("selected")).toBe(true);
+    expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
+    expect(mockUi.activeModal).toBe("commandPalette");
+
+    input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    pressOnInput("Enter");
+    expect(mockRouter.navigateToSession).toHaveBeenCalledExactlyOnceWith("s1");
+
+    unmount(component);
+  });
+
+  it("leaves a composing Escape outside the input to the input method", async () => {
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    const escape = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      });
+      document.dispatchEvent(event);
+      return event;
+    };
+
+    expect(escape({ isComposing: true }).defaultPrevented).toBe(false);
+    expect(mockUi.activeModal).toBe("commandPalette");
+
+    escape({});
+    expect(mockUi.activeModal).toBeNull();
+
+    unmount(component);
+  });
+
+  it("moves to the copy cell past the end of the query and copies with Enter", async () => {
+    mockSearchStore.results = [
+      makeSearchResult({ session_id: "codex:first0000000" }),
+      makeSearchResult({ session_id: "codex:second000000" }),
+    ];
+    const component = mount(CommandPalette, { target: document.body });
+    await enterSearchQuery("match");
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+
+    // With the caret inside the text, ArrowRight stays with the text.
+    input.setSelectionRange(2, 2);
+    pressOnInput("ArrowRight");
+    await tick();
+    expect(activeCell()?.classList.contains("palette-item")).toBe(true);
+
+    input.setSelectionRange(5, 5);
+    pressOnInput("ArrowDown");
+    pressOnInput("ArrowRight");
+    await tick();
+    const copies = document.querySelectorAll<HTMLElement>(".item-id");
+    expect(activeCell()).toBe(copies[1]);
+    expect(copies[1]?.classList.contains("active")).toBe(true);
+
+    pressOnInput("Enter");
+    await tick();
+    expect(mockClipboardWriteText).toHaveBeenCalledWith("codex:second000000");
+    expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
+    expect(mockUi.activeModal).toBe("commandPalette");
+
+    pressOnInput("ArrowLeft");
+    pressOnInput("Enter");
+    await tick();
+    expect(mockRouter.navigateToSession).toHaveBeenCalledWith("codex:second000000");
+
+    unmount(component);
+  });
+
+  describe("more results row", () => {
+    function setResults(count: number, next: number, firstId = 1) {
+      mockSearchStore.results = Array.from({ length: count }, (_, i) =>
+        makeSearchResult({ session_id: `codex:result${firstId + i}` }),
+      );
+      mockSearchStore.next = next;
+    }
+
+    function moreRow(): HTMLElement | null {
+      return document.querySelector<HTMLElement>(".palette-more");
+    }
+
+    function endCaret() {
+      const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+
+    it("reaches the row with ArrowDown, stops there, and loads with Enter", async () => {
+      setResults(2, 30);
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+
+      expect(moreRow()?.textContent?.trim()).toBe("Show more results");
+      expect(moreRow()?.closest('[role="row"]')?.parentElement?.getAttribute("role")).toBe("grid");
+
+      pressOnInput("ArrowDown");
+      await tick();
+      expect(activeCell()?.id).toContain("-cell-1-0");
+      expect(moreRow()?.classList.contains("selected")).toBe(false);
+
+      pressOnInput("ArrowDown");
+      await tick();
+      expect(activeCell()).toBe(moreRow());
+      expect(moreRow()?.classList.contains("selected")).toBe(true);
+      expect(moreRow()?.getAttribute("aria-selected")).toBe("true");
+
+      pressOnInput("ArrowDown");
+      await tick();
+      expect(activeCell()).toBe(moreRow());
+
+      pressOnInput("Enter");
+      await tick();
+      expect(mockSearchStore.loadMore).toHaveBeenCalledTimes(1);
+      expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
+      expect(mockUi.activeModal).toBe("commandPalette");
+      expect(document.activeElement).toBe(document.querySelector(".palette-input"));
+
+      unmount(component);
+    });
+
+    it("shows no row for exactly one page", async () => {
+      setResults(2, 0);
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+      expect(moreRow()).toBeNull();
+      expect(document.querySelectorAll(".palette-item")).toHaveLength(2);
+      pressOnInput("ArrowDown");
+      pressOnInput("ArrowDown");
+      await tick();
+      expect(activeCell()?.id).toContain("-cell-1-0");
+
+      unmount(component);
+    });
+
+    it("loads on click without a hover, from a copy cell, landing on the first new open cell", async () => {
+      setResults(2, 30);
+      mockSearchStore.loadMore.mockImplementationOnce(() => {
+        setResults(4, 0);
+        bumpSearchStore();
+      });
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+      endCaret();
+      pressOnInput("ArrowRight");
+      await tick();
+      expect(activeCell()?.classList.contains("item-id")).toBe(true);
+
+      const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      moreRow()!.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true);
+      moreRow()!.click();
+      await tick();
+      await tick();
+
+      expect(mockSearchStore.loadMore).toHaveBeenCalledTimes(1);
+      const items = Array.from(document.querySelectorAll<HTMLElement>(".palette-item"));
+      expect(items).toHaveLength(4);
+      expect(activeCell()).toBe(items[2]);
+      expect(activeCell()?.classList.contains("item-id")).toBe(false);
+      expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
+      expect(mockUi.activeModal).toBe("commandPalette");
+      expect(document.activeElement).toBe(document.querySelector(".palette-input"));
+
+      unmount(component);
+    });
+
+    it("selects the row on hover and returns ArrowUp to the open cell", async () => {
+      setResults(2, 30);
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+      endCaret();
+      pressOnInput("ArrowDown");
+      pressOnInput("ArrowRight");
+      await tick();
+      expect(activeCell()?.classList.contains("item-id")).toBe(true);
+
+      moreRow()!.dispatchEvent(new MouseEvent("mouseenter"));
+      await tick();
+      expect(activeCell()).toBe(moreRow());
+      expect(moreRow()?.classList.contains("selected")).toBe(true);
+
+      pressOnInput("ArrowUp");
+      await tick();
+      expect(activeCell()?.id).toContain("-cell-1-0");
+      expect(activeCell()?.classList.contains("item-id")).toBe(false);
+
+      unmount(component);
+    });
+
+    it("keeps ArrowRight off the row and returns ArrowUp to the open cell", async () => {
+      setResults(2, 30);
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+      endCaret();
+      pressOnInput("ArrowDown");
+      pressOnInput("ArrowDown");
+      pressOnInput("ArrowRight");
+      await tick();
+      expect(activeCell()).toBe(moreRow());
+
+      pressOnInput("ArrowUp");
+      await tick();
+      expect(activeCell()?.id).toContain("-cell-1-0");
+      expect(activeCell()?.classList.contains("palette-item")).toBe(true);
+      expect(activeCell()?.classList.contains("item-id")).toBe(false);
+
+      unmount(component);
+    });
+
+    it.each([
+      {
+        name: "while a page loads",
+        flag: "isLoadingMore",
+        label: "Searching...",
+        disabled: "true",
+        status: "Searching...",
+      },
+      {
+        name: "after a page fails",
+        flag: "moreFailed",
+        label: "Search failed. Please try again.",
+        disabled: "false",
+        status: "",
+      },
+    ] as const)("labels the row $name", async ({ flag, label, disabled, status }) => {
+      setResults(2, 30);
+      mockSearchStore[flag] = true;
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+
+      expect(moreRow()?.textContent?.trim()).toBe(label);
+      expect(moreRow()?.getAttribute("aria-disabled")).toBe(disabled);
+      expect(
+        document.querySelector('[role="status"].palette-search-status')?.textContent?.trim(),
+      ).toBe(status);
+      expect(document.querySelectorAll(".palette-item")).toHaveLength(3);
+
+      unmount(component);
+    });
+
+    it("returns ArrowUp from the row to the open cell after ArrowDown from a copy cell", async () => {
+      setResults(2, 30);
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+      endCaret();
+
+      pressOnInput("ArrowDown");
+      pressOnInput("ArrowRight");
+      await tick();
+      expect(activeCell()?.classList.contains("item-id")).toBe(true);
+
+      pressOnInput("ArrowDown");
+      await tick();
+      expect(activeCell()).toBe(moreRow());
+
+      pressOnInput("ArrowUp");
+      await tick();
+      expect(activeCell()?.id).toContain("-cell-1-0");
+      expect(activeCell()?.classList.contains("item-id")).toBe(false);
+
+      unmount(component);
+    });
   });
 
   it("omits relative-time segment when timestamp is empty", async () => {
@@ -388,6 +1120,10 @@ describe("CommandPalette", () => {
     { query: "消融", searches: true },
     { query: "検索", searches: true },
     { query: "검색", searches: true },
+    { query: "ดี", searches: true },
+    { query: "ດີ", searches: true },
+    { query: "ជា", searches: true },
+    { query: "မိ", searches: true },
     { query: "a消", searches: true },
     { query: "abc", searches: true },
     { query: "消", searches: false },
@@ -414,7 +1150,7 @@ describe("CommandPalette", () => {
     unmount(component);
   });
 
-  it("filters recent sessions locally for a single CJK character", async () => {
+  it("filters CJK queries", async () => {
     mockSessions.sessions = [
       { ...makeSession("s1", "codex"), first_message: "消融实验的结果" },
       { ...makeSession("s2", "codex"), first_message: "unrelated" },
@@ -510,55 +1246,14 @@ describe("CommandPalette", () => {
     expect(mockSearchStore.retry).not.toHaveBeenCalled();
     expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
 
-    radios[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await tick();
-    expect(mockUi.activeModal).toBeNull();
+    for (const modal of ["commandPalette", null]) {
+      radios[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await tick();
+      expect(mockUi.activeModal).toBe(modal);
+    }
 
     unmount(component);
   });
-
-  it.each([
-    ["semantic", "click"],
-    ["semantic", "Enter"],
-    ["semantic", " "],
-    ["hybrid", "click"],
-    ["hybrid", "Enter"],
-    ["hybrid", " "],
-  ] as const)(
-    "retries an errored active %s mode once on %s without navigating",
-    async (mode, activation) => {
-      mockSearchStore.mode = mode;
-      mockSearchStore.error = {
-        detail: "temporarily unavailable",
-        kind: "generic",
-      };
-      mockSearchStore.results = [makeSearchResult()];
-      const component = mount(CommandPalette, { target: document.body });
-      await enterSearchQuery();
-
-      const activeMode = document.querySelector<HTMLButtonElement>(
-        '.palette-controls [role="radio"][aria-checked="true"]',
-      )!;
-      if (activation === "click") {
-        activeMode.click();
-      } else {
-        activeMode.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: activation,
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
-      }
-      await tick();
-
-      expect(mockSearchStore.retry).toHaveBeenCalledOnce();
-      expect(mockSearchStore.setMode).not.toHaveBeenCalled();
-      expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
-
-      unmount(component);
-    },
-  );
 
   it("shows sort only for full-text query results and activates it through the rendered button", async () => {
     mockSearchStore.results = [makeSearchResult()];
@@ -650,6 +1345,67 @@ describe("CommandPalette", () => {
     unmount(component);
   });
 
+  it.each(["generic", "timeout"] as const)("retries a %s search error", async (kind) => {
+    mockSearchStore.mode = kind === "timeout" ? "semantic" : "fulltext";
+    mockSearchStore.error = { detail: kind === "timeout" ? "request timed out" : null, kind };
+    const component = mount(CommandPalette, { target: document.body });
+    await enterSearchQuery();
+    const retry = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".palette-error button"),
+    ).find((button) => button.textContent?.trim() === "Retry");
+    expect(retry).toBeDefined();
+    retry!.focus();
+    retry!.click();
+    expect(document.activeElement).toBe(document.querySelector(".palette-input"));
+    expect(mockSearchStore.retry).toHaveBeenCalledOnce();
+    expect(mockSearchStore.setMode).not.toHaveBeenCalled();
+    expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
+
+    unmount(component);
+  });
+
+  it("returns active cell to the result column when switching search mode", async () => {
+    mockSearchStore.results = [makeSearchResult()];
+    const component = mount(CommandPalette, { target: document.body });
+    await enterSearchQuery("match");
+
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    input.setSelectionRange(5, 5);
+    pressOnInput("ArrowRight");
+    await tick();
+    expect(activeCell()?.classList.contains("item-id")).toBe(true);
+
+    const radios = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.palette-controls [role="radio"]'),
+    );
+    radios[1]!.click();
+    await tick();
+
+    expect(activeCell()?.classList.contains("palette-item")).toBe(true);
+    pressOnInput("Enter");
+    await tick();
+    expect(mockRouter.navigateToSession).toHaveBeenCalledWith("codex:search123");
+    expect(mockClipboardWriteText).not.toHaveBeenCalled();
+
+    unmount(component);
+  });
+
+  it("keeps the first result selected after ArrowDown while stale results are hidden", async () => {
+    mockSearchStore.isSearching = true;
+    mockSearchStore.results = [makeSearchResult(), makeSearchResult({ session_id: "second" })];
+    const component = mount(CommandPalette, { target: document.body });
+    await enterSearchQuery();
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    mockSearchStore.isSearching = false;
+    mockSearchStore.results = [makeSearchResult()];
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(mockRouter.navigateToSession).toHaveBeenCalledWith("codex:search123");
+    unmount(component);
+  });
+
   it("shows the inherited project and can search all projects without changing the sidebar", async () => {
     mockSessions.filters.project = "proj-a";
     const component = mount(CommandPalette, { target: document.body });
@@ -658,7 +1414,10 @@ describe("CommandPalette", () => {
       expect(mockSearchStore.search).toHaveBeenLastCalledWith("configuration", "proj-a");
       const trigger = Array.from(
         document.querySelectorAll<HTMLButtonElement>(".palette-controls button"),
-      ).find((button) => button.textContent?.trim() === "proj-a")!;
+      ).find(
+        (button) =>
+          button.querySelector(".kit-typeahead__value-label")?.textContent?.trim() === "proj-a",
+      )!;
       expect(trigger).toBeDefined();
       trigger.click();
       await tick();
@@ -694,7 +1453,7 @@ describe("CommandPalette", () => {
       trigger.click();
       await tick();
       const preset = Array.from(
-        document.querySelectorAll<HTMLButtonElement>("[role='dialog'] button"),
+        document.querySelectorAll<HTMLButtonElement>(".palette [role='dialog'] button"),
       ).find((button) => button.textContent?.trim() === "7d")!;
       expect(preset).toBeDefined();
       preset.click();
@@ -707,20 +1466,24 @@ describe("CommandPalette", () => {
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       );
       await tick();
-      expect(document.querySelector("[role='dialog']")).toBeNull();
-      expect(mockUi.activeModal).toBe("commandPalette");
+      expect(document.querySelector(".palette [role='dialog']")).toBeNull();
+      const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+      expect(input.value).toBe("match");
+      expect(mockSearchStore.resetRange).not.toHaveBeenCalled();
       trigger.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       );
-      expect(mockUi.activeModal).toBeNull();
+      await tick();
+      expect(input.value).toBe("");
+      expect(mockSearchStore.resetRange).toHaveBeenCalledOnce();
+      expect(mockUi.activeModal).toBe("commandPalette");
     } finally {
       cleanupShortcuts();
       await unmount(component);
     }
-    expect(mockSearchStore.resetRange).toHaveBeenCalledOnce();
   });
 
-  it("explains a semantic timeout and offers an explicit retry", async () => {
+  it("explains a semantic timeout", async () => {
     mockSearchStore.mode = "semantic";
     mockSearchStore.error = {
       detail: "request timed out",
@@ -735,14 +1498,6 @@ describe("CommandPalette", () => {
       "Try again. The first Semantic or Hybrid search can be slower while the embedding model warms up.",
     );
     expect(error?.textContent).not.toContain("request timed out");
-
-    const retry = Array.from(error?.querySelectorAll<HTMLButtonElement>("button") ?? []).find(
-      (button) => button.textContent?.trim() === "Retry",
-    );
-    expect(retry).toBeDefined();
-    retry?.click();
-    expect(mockSearchStore.retry).toHaveBeenCalledOnce();
-    expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
 
     unmount(component);
   });
@@ -817,6 +1572,31 @@ describe("CommandPalette", () => {
   );
 
   it.each([
+    ["offers Turn on when search is off", { action: "turn-on", enabled: false }, true],
+    ["hides Turn on when the index is unbuilt", { action: "", enabled: true }, false],
+  ] as const)("shows why hybrid fell back to keywords and %s", async (_name, setup, offers) => {
+    mockEmbeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue({
+      running: false,
+      done: 0,
+      total: 0,
+      eta_milliseconds: 0,
+      setup: { provider: "built-in", missing_bytes: 0, busy: false, installing: false, ...setup },
+    });
+    mockSearchStore.mode = "hybrid";
+    mockSearchStore.note = "Search by meaning is unavailable.";
+    mockSearchStore.results = [makeSearchResult()];
+    const component = mount(CommandPalette, { target: document.body });
+    await enterSearchQuery();
+    for (let i = 0; i < 10; i++) await tick();
+    expect(document.querySelector('.palette-note [role="status"]')?.textContent).toContain(
+      "Search by meaning is unavailable.",
+    );
+    expect(document.querySelector(".palette-item")).not.toBeNull();
+    expect(document.body.textContent?.includes("Search by meaning is off")).toBe(offers);
+    unmount(component);
+  });
+
+  it.each([
     [
       "Build",
       () =>
@@ -885,7 +1665,9 @@ describe("CommandPalette", () => {
           cancelable: true,
         }),
       );
-      expect(mockUi.activeModal).toBeNull();
+      await tick();
+      expect(document.querySelector<HTMLInputElement>(".palette-input")!.value).toBe("");
+      expect(mockUi.activeModal).toBe("commandPalette");
 
       unmount(component);
     },
@@ -920,7 +1702,7 @@ describe("CommandPalette", () => {
         }),
       );
 
-      expect(mockUi.activeModal).toBeNull();
+      expect(mockUi.activeModal).toBe("commandPalette");
       expect(mockSessions.activeSessionId).toBe("session-1");
       expect(mockSessions.deselectSession).not.toHaveBeenCalled();
     } finally {
@@ -933,6 +1715,9 @@ describe("CommandPalette", () => {
     const empty = mount(CommandPalette, { target: document.body });
     await enterSearchQuery();
     expect(document.querySelector(".palette-empty")?.textContent).toContain("No results");
+    expect(document.querySelector(".palette-empty")?.textContent).toContain(
+      "Adjust the search or clear filters.",
+    );
     unmount(empty);
 
     mockSearchStore.results = [makeSearchResult({ snippet: "visible result" })];
@@ -961,6 +1746,33 @@ describe("CommandPalette", () => {
     unmount(component);
   });
 
+  it("warns about UTC date filtering only for bounded full-text search on a pre-79 server", async () => {
+    const note = ".palette-note";
+    const cases: Array<{
+      api: number | null;
+      range: { mode: string; days?: number };
+      mode: "fulltext" | "semantic";
+      warns: boolean;
+    }> = [
+      { api: 78, range: { mode: "relative", days: 7 }, mode: "fulltext", warns: true },
+      { api: 79, range: { mode: "relative", days: 7 }, mode: "fulltext", warns: false },
+      { api: null, range: { mode: "relative", days: 7 }, mode: "fulltext", warns: false },
+      { api: 78, range: { mode: "relative", days: 0 }, mode: "fulltext", warns: false },
+      { api: 78, range: { mode: "relative", days: 7 }, mode: "semantic", warns: false },
+    ];
+    for (const c of cases) {
+      mockSync.serverVersion = c.api === null ? null : { api_version: c.api };
+      mockSearchStore.range = c.range;
+      mockSearchStore.mode = c.mode;
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+      const el = document.querySelector(note);
+      expect(el !== null, JSON.stringify(c)).toBe(c.warns);
+      if (c.warns) expect(el?.textContent).toContain("filters dates in UTC");
+      unmount(component);
+    }
+  });
+
   it("preserves sanitized full-text mark highlighting", async () => {
     mockSearchStore.results = [
       makeSearchResult({
@@ -973,6 +1785,24 @@ describe("CommandPalette", () => {
 
     const mark = document.querySelector(".item-snippet mark");
     expect(mark?.textContent).toBe("needle");
+
+    unmount(component);
+  });
+
+  it("highlights matched project names when the query has outer whitespace or FTS quotes", async () => {
+    mockSearchStore.results = [
+      makeSearchResult({
+        project: "Müller_GmbH",
+        snippet: "matching content",
+      }),
+    ];
+    const component = mount(CommandPalette, { target: document.body });
+
+    for (const query of ["  muller  ", '"muller"']) {
+      await enterSearchQuery(query);
+      const mark = document.querySelector(".item-project mark");
+      expect(mark?.textContent, query).toBe("Müller");
+    }
 
     unmount(component);
   });

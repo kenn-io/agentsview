@@ -9,7 +9,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
@@ -18,6 +20,7 @@ import (
 // blocks of one response, which then repeat its usage on rows that the parser
 // cannot coalesce; that usage must still count once.
 func TestClaudeSplitResponseUsageCountsOnce(t *testing.T) {
+	t.Parallel()
 	type record struct {
 		kind, messageID, requestID string
 		output                     int
@@ -25,8 +28,8 @@ func TestClaudeSplitResponseUsageCountsOnce(t *testing.T) {
 	split := func(requestID string) []record {
 		return []record{
 			{kind: "prompt"},
-			{kind: "thinking", messageID: "msg_split", requestID: requestID, output: 460},
-			{kind: "tool_a", messageID: "msg_split", requestID: requestID, output: 460},
+			{kind: "thinking", messageID: "msg_split", requestID: requestID, output: 329},
+			{kind: "tool_a", messageID: "msg_split", requestID: requestID, output: 329},
 			{kind: "result"},
 			{kind: "tool_b", messageID: "msg_split", requestID: requestID, output: 460},
 			{kind: "text", messageID: "msg_final", requestID: strings.ToUpper(requestID), output: 5},
@@ -46,6 +49,7 @@ func TestClaudeSplitResponseUsageCountsOnce(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			const sessionID = "b2000000-0000-4000-8000-000000000101"
 			var lines []string
@@ -112,7 +116,7 @@ func TestClaudeSplitResponseUsageCountsOnce(t *testing.T) {
 			require.NoError(t, os.MkdirAll(projectDir, 0o700))
 			require.NoError(t, os.WriteFile(filepath.Join(projectDir, sessionID+".jsonl"),
 				[]byte(strings.Join(lines, "\n")+"\n"), 0o600))
-			database, err := db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "archive.db"))
+			database, err := archivedb.Wrap(db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "archive.db")))
 			require.NoError(t, err)
 			defer func() { require.NoError(t, database.Close()) }()
 			engine := sync.NewEngine(ctx, database, sync.EngineConfig{
@@ -136,7 +140,13 @@ func TestClaudeSplitResponseUsageCountsOnce(t *testing.T) {
 			assert.Equal(t, 100, cacheCreation)
 			assert.Equal(t, 1010, cacheRead)
 
-			daily, err := database.GetDailyUsage(ctx, db.UsageFilter{
+			session, err := database.GetSession(ctx, sessionID)
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Equal(t, 465, session.TotalOutputTokens,
+				"session total must match session usage")
+
+			daily, err := database.GetDailyUsage(ctx, usagedb.UsageFilter{
 				From: "2026-01-10", To: "2026-01-10", Timezone: "UTC",
 			})
 			require.NoError(t, err)

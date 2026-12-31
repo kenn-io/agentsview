@@ -1,8 +1,10 @@
-import { debounce } from "@kenn-io/kit-ui";
+import { debounce, Setting } from "@kenn-io/kit-ui";
 import { SearchService } from "../api/generated/index.js";
-import { ApiError, isAbortError } from "../api/runtime.js";
+import { ApiError, getServerUrl, isAbortError, isTransient } from "../api/runtime.js";
 import type { DbSearchResult as SearchResult } from "../api/generated/index.js";
+import type { GetApiV1SearchParams } from "../api/generated/models/getApiV1SearchParams.js";
 import { resolveRange, type RangeSelection } from "../components/shared/rangeSelection.js";
+import { oneOf } from "../utils/settings.js";
 import { reportErrorShown, reportTelemetry } from "../utils/telemetry.js";
 
 export type SearchMode = "fulltext" | "semantic" | "hybrid";
@@ -21,6 +23,13 @@ export interface PaletteSearchResult {
   snippetFormat: SnippetFormat;
 }
 
+/** The palette's state when it closed on a picked result. */
+export interface RetainedSearch {
+  query: string;
+  project: string;
+  selectedIndex: number;
+}
+
 export interface SearchFailure {
   detail: string | null;
   kind: "generic" | "timeout" | "semantic-unavailable";
@@ -36,30 +45,11 @@ interface ContentSearchMatch {
   score?: number;
 }
 
-type SearchModeStorage = Pick<Storage, "getItem" | "setItem">;
-
 export const SEARCH_MODE_STORAGE_KEY = "agentsview-search-mode";
 const SEARCH_DEBOUNCE_MS = 300;
 const PALETTE_RESULT_LIMIT = 30;
 const CONTENT_SEARCH_LIMIT = 120;
 const SEARCH_MODES: readonly SearchMode[] = ["fulltext", "semantic", "hybrid"];
-
-function availableStorage(): SearchModeStorage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
-function loadMode(storage: SearchModeStorage | null): SearchMode {
-  try {
-    const value = storage?.getItem(SEARCH_MODE_STORAGE_KEY);
-    return SEARCH_MODES.includes(value as SearchMode) ? (value as SearchMode) : "fulltext";
-  } catch {
-    return "fulltext";
-  }
-}
 
 function normalizeFullText(results: SearchResult[]): PaletteSearchResult[] {
   return results.map((result) => ({
@@ -125,6 +115,24 @@ function failureKind(
   return isTimeoutDetail(detail) ? "timeout" : "generic";
 }
 
+function isSearchRebuilding(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 503 && error.code === "search_rebuilding";
+}
+
+/** Retries one transient failure, unless another tab selected a different server meanwhile. */
+async function searchFullText(params: GetApiV1SearchParams, signal: AbortSignal) {
+  const server = getServerUrl();
+  try {
+    return await SearchService.getApiV1Search(params, { signal });
+  } catch (error: unknown) {
+    if (!isTransient(error) || isSearchRebuilding(error)) throw error;
+    if (error instanceof ApiError && error.status === 501) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (getServerUrl() !== server) throw error;
+    return SearchService.getApiV1Search(params, { signal });
+  }
+}
+
 export class SearchStore {
   query: string = $state("");
   project: string = $state("");
@@ -133,23 +141,41 @@ export class SearchStore {
   range: RangeSelection = $state({ mode: "relative", days: 0 });
   results: PaletteSearchResult[] = $state([]);
   isSearching: boolean = $state(false);
+  next = $state(0);
+  isLoadingMore = $state(false);
+  moreFailed = $state(false);
+  note: string | null = $state(null);
   error: SearchFailure | null = $state(null);
+  // Keep relative date bounds and the selected archive fixed across pages.
+  private firstPage: { params: GetApiV1SearchParams; server: string } | null = null;
   // Telemetry counts per palette open: search_run once per mode, and search_empty
   // once when the open ends on an accepted empty result. endSession() closes it.
   private reportedModes = new Set<SearchMode>();
   private endedEmpty = false;
 
-  private storage: SearchModeStorage | null;
+  private modeSetting = new Setting<SearchMode>(
+    SEARCH_MODE_STORAGE_KEY,
+    "fulltext",
+    oneOf(SEARCH_MODES),
+  );
   private abortController: AbortController | null = null;
+  private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
   private requestVersion = 0;
+  // A query waiting out the debounce, which has no request in flight yet.
+  private queued = false;
+  // Set by retain() and taken by the next palette open through restore().
+  private retained: RetainedSearch | null = null;
+  // The retained results belong to an earlier query than the retained one.
+  private retainedStale = false;
+  private includeAutomated = false;
 
   private debouncedSearch = debounce((query: string, project: string) => {
+    this.queued = false;
     void this.executeSearch(query, project);
   }, SEARCH_DEBOUNCE_MS);
 
-  constructor(storage: SearchModeStorage | null = availableStorage()) {
-    this.storage = storage;
-    this.mode = loadMode(storage);
+  constructor() {
+    this.mode = this.modeSetting.value;
   }
 
   search(query: string, project?: string) {
@@ -157,27 +183,59 @@ export class SearchStore {
     if (project !== undefined) this.project = project;
 
     this.cancelInFlight();
+    this.clearContinuation();
     if (!query.trim()) {
-      this.debouncedSearch.cancel();
+      this.cancelQueued();
       this.results = [];
       this.error = null;
+      this.note = null;
       this.isSearching = false;
       return;
     }
 
+    this.queued = true;
+    this.isSearching = true;
     this.debouncedSearch(query, this.project);
+  }
+
+  async loadMore() {
+    if (!this.firstPage || this.next <= 0 || this.isLoadingMore) return;
+    const { params, server } = this.firstPage;
+    if (getServerUrl() !== server) {
+      void this.executeSearch(this.query, this.project);
+      return;
+    }
+    const requestVersion = this.requestVersion;
+    this.abortController = new AbortController();
+    const { signal } = this.abortController;
+    this.isLoadingMore = true;
+    this.moreFailed = false;
+    try {
+      const response = await searchFullText({ ...params, cursor: this.next }, signal);
+      if (requestVersion !== this.requestVersion || signal.aborted) return;
+      if (getServerUrl() !== server) {
+        void this.executeSearch(this.query, this.project);
+        return;
+      }
+      this.results.push(...normalizeFullText(response.results ?? []));
+      this.next = response.next;
+    } catch (error: unknown) {
+      if (requestVersion !== this.requestVersion || signal.aborted || isAbortError(error)) return;
+      this.moreFailed = true;
+    } finally {
+      if (requestVersion === this.requestVersion && !signal.aborted) {
+        this.isLoadingMore = false;
+        this.abortController = null;
+      }
+    }
   }
 
   setMode(mode: SearchMode) {
     if (mode === this.mode) return;
     this.mode = mode;
-    try {
-      this.storage?.setItem(SEARCH_MODE_STORAGE_KEY, mode);
-    } catch {
-      // Storage can be disabled; the in-memory preference still applies.
-    }
+    this.modeSetting.set(mode);
 
-    this.debouncedSearch.cancel();
+    this.cancelQueued();
     this.cancelInFlight();
     if (this.query.trim()) {
       void this.executeSearch(this.query, this.project);
@@ -187,7 +245,7 @@ export class SearchStore {
   setSort(sort: SearchSort) {
     this.sort = sort;
     if (this.query.trim()) {
-      this.debouncedSearch.cancel();
+      this.cancelQueued();
       this.cancelInFlight();
       void this.executeSearch(this.query, this.project);
     }
@@ -195,14 +253,14 @@ export class SearchStore {
 
   retry() {
     if (!this.query.trim() || !this.error) return;
-    this.debouncedSearch.cancel();
+    this.cancelQueued();
     this.cancelInFlight();
     void this.executeSearch(this.query, this.project);
   }
 
   setRange(range: RangeSelection) {
     this.range = range;
-    this.debouncedSearch.cancel();
+    this.cancelQueued();
     this.cancelInFlight();
     if (this.query.trim()) {
       void this.executeSearch(this.query, this.project);
@@ -217,9 +275,49 @@ export class SearchStore {
     this.query = "";
     this.results = [];
     this.error = null;
+    this.note = null;
     this.isSearching = false;
-    this.debouncedSearch.cancel();
+    this.retained = null;
+    this.retainedStale = false;
+    this.cancelQueued();
     this.cancelInFlight();
+    this.clearContinuation();
+  }
+
+  /**
+   * Keeps the query, project, sort, range and results for the next palette
+   * open, so a picked result that turns out wrong is one Cmd+K away from the
+   * list it came from. The palette calls this instead of clear() when it
+   * closes on a picked result.
+   */
+  retain(search: RetainedSearch) {
+    this.retainedStale = this.queued || this.isSearching;
+    this.cancelQueued();
+    this.cancelInFlight();
+    this.isSearching = false;
+    this.query = search.query;
+    this.project = search.project;
+    this.retained = search;
+  }
+
+  /**
+   * Hands the retained search to a new palette open, once. Returns null when
+   * nothing was retained. A pending query or changed hybrid filter reruns
+   * the search and starts the selection from the top.
+   */
+  restore(includeAutomated = false): RetainedSearch | null {
+    const search = this.retained;
+    const stale =
+      this.retainedStale || (this.mode === "hybrid" && this.includeAutomated !== includeAutomated);
+    this.includeAutomated = includeAutomated;
+    this.retained = null;
+    this.retainedStale = false;
+    if (search === null) return null;
+    if (stale && this.query.trim()) {
+      void this.executeSearch(this.query, this.project);
+      return { ...search, selectedIndex: 0 };
+    }
+    return search;
   }
 
   resetSort() {
@@ -233,21 +331,42 @@ export class SearchStore {
     this.reportedModes.clear();
   }
 
+  private cancelQueued() {
+    this.queued = false;
+    this.debouncedSearch.cancel();
+  }
+
   private cancelInFlight() {
+    if (this.rebuildTimer !== null) {
+      clearTimeout(this.rebuildTimer);
+      this.rebuildTimer = null;
+    }
     this.endedEmpty = false;
+    this.isLoadingMore = false;
     this.requestVersion += 1;
     this.abortController?.abort();
     this.abortController = null;
   }
 
-  private async executeSearch(query: string, project: string) {
+  private clearContinuation() {
+    this.next = 0;
+    this.firstPage = null;
+    this.moreFailed = false;
+  }
+
+  private async executeSearch(query: string, project: string, background = false) {
     this.cancelInFlight();
+    this.clearContinuation();
     const requestVersion = this.requestVersion;
     const controller = new AbortController();
     const { signal } = controller;
     this.abortController = controller;
-    this.isSearching = true;
-    this.error = null;
+    if (!background) {
+      this.isSearching = true;
+      this.error = null;
+      this.note = null;
+    }
+    const server = getServerUrl();
     const mode = this.mode;
     if (!this.reportedModes.has(mode)) {
       this.reportedModes.add(mode);
@@ -257,49 +376,63 @@ export class SearchStore {
     // start date when the earliest archived session is unknown.
     const range =
       this.range.mode === "relative" && this.range.days === 0 ? null : resolveRange(this.range);
-    const dates = range ? { date_from: range.from, date_to: range.to } : {};
-
     try {
+      const dates = range
+        ? {
+            date_from: range.from,
+            date_to: range.to,
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          }
+        : {};
       let results: PaletteSearchResult[];
       if (mode === "fulltext") {
-        const response = await SearchService.getApiV1Search(
-          {
-            q: query,
-            project: project || undefined,
-            limit: PALETTE_RESULT_LIMIT,
-            sort: this.sort,
-            ...dates,
-          },
-          { signal },
-        );
+        const params = {
+          q: query,
+          project: project || undefined,
+          limit: PALETTE_RESULT_LIMIT,
+          sort: this.sort,
+          ...dates,
+        };
+        const response = await searchFullText(params, signal);
+        if (requestVersion !== this.requestVersion || signal.aborted) return;
         results = normalizeFullText(response.results ?? []);
+        this.firstPage = { params, server };
+        this.next = response.next;
       } else {
         const response = await SearchService.getApiV1SearchContent(
           {
             pattern: query.trim(),
             mode,
+            ...(mode === "hybrid" ? { allow_keyword_fallback: true } : {}),
             project: project || undefined,
             limit: CONTENT_SEARCH_LIMIT,
             include_one_shot: true,
-            include_automated: true,
+            include_automated: mode === "semantic" || this.includeAutomated,
             ...dates,
-            ...(range ? { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}),
           },
           {
             signal,
             headers: { "X-AgentsView-Search-Intent": "semantic" },
           },
         );
+        if (requestVersion !== this.requestVersion || signal.aborted) return;
         results = normalizeContent(response.matches ?? []);
+        this.note = response.note ?? null;
       }
 
-      if (requestVersion !== this.requestVersion || signal.aborted) return;
       this.results = results;
       this.endedEmpty = results.length === 0;
       this.error = null;
     } catch (error: unknown) {
       if (requestVersion !== this.requestVersion || signal.aborted || isAbortError(error)) {
         return;
+      }
+      if (mode === "fulltext" && isSearchRebuilding(error)) {
+        this.rebuildTimer = setTimeout(() => {
+          this.rebuildTimer = null;
+          if (getServerUrl() === server) void this.executeSearch(query, project, true);
+        }, 10_000);
+        if (background) return;
       }
       this.results = [];
       const detail = errorDetail(error);
@@ -314,10 +447,8 @@ export class SearchStore {
   }
 }
 
-export function createSearchStore(
-  storage: SearchModeStorage | null = availableStorage(),
-): SearchStore {
-  return new SearchStore(storage);
+export function createSearchStore(): SearchStore {
+  return new SearchStore();
 }
 
 export const searchStore = createSearchStore();

@@ -1,12 +1,10 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,11 +18,12 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/duckdb"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -37,74 +36,10 @@ import (
 // only needs identity, never a method call.
 type stubVectorPushSource struct{}
 
-func TestDaemonPushRequestWatchTransportJSON(t *testing.T) {
-	payload := []byte(`{
-		"full":false,
-		"watch_batch":{"paths":["/sessions/changed.jsonl"],"lost_events":true},
-		"watch_recovery":{"available_roots":["/sessions"],"deferred_roots":["/offline"]}
-	}`)
-	var request daemonPushRequest
-	require.NoError(t, json.Unmarshal(payload, &request))
-	require.NotNil(t, request.WatchBatch)
-	assert.Equal(t, []string{"/sessions/changed.jsonl"}, request.WatchBatch.Paths)
-	assert.True(t, request.WatchBatch.LostEvents)
-	require.NotNil(t, request.WatchRecovery)
-	assert.Equal(t, []string{"/sessions"}, request.WatchRecovery.AvailableRoots)
-	assert.Equal(t, []string{"/offline"}, request.WatchRecovery.DeferredRoots)
-
-	encoded, err := json.Marshal(request)
-	require.NoError(t, err)
-	assert.JSONEq(t, string(payload), string(encoded))
-}
-
 func (stubVectorPushSource) BeginExport(
 	context.Context, []string,
 ) (storage.VectorExport, bool, error) {
 	return nil, false, nil
-}
-
-// TestPGPushProgressLoggerThrottlesAndReportsPhases pins the daemon-side
-// push heartbeat: reports inside the throttle window log nothing, and the
-// vector phase logs its own counters instead of the session line.
-// Serial: replaces the push log interval and process-wide log output.
-func TestPGPushProgressLoggerThrottlesAndReportsPhases(t *testing.T) {
-	origInterval := pushProgressLogInterval
-	pushProgressLogInterval = time.Hour
-	t.Cleanup(func() { pushProgressLogInterval = origInterval })
-
-	var buf bytes.Buffer
-	origOut := log.Writer()
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(origOut) })
-
-	logProgress := newReplicaPushProgressLogger("pg")
-	logProgress(storage.PushProgress{SessionsDone: 1, SessionsTotal: 10, MessagesDone: 5})
-	logProgress(storage.PushProgress{SessionsDone: 2, SessionsTotal: 10, MessagesDone: 9})
-	assert.Contains(t, buf.String(), "pg push: 1/10 session(s), 5 messages")
-	assert.NotContains(t, buf.String(), "2/10",
-		"second report inside the throttle window must not log")
-
-	pushProgressLogInterval = 0
-	logProgress(storage.PushProgress{
-		Phase:               "vectors",
-		VectorSessionsDone:  3,
-		VectorSessionsTotal: 7,
-		VectorChunksPushed:  42,
-	})
-	assert.Contains(t, buf.String(),
-		"pg push: vectors 3/7 session(s) scanned, 42 chunks")
-
-	logProgress(storage.PushProgress{
-		Phase:         "preparing",
-		SessionsDone:  500,
-		SessionsTotal: 46000,
-	})
-	assert.Contains(t, buf.String(), "pg push: preparing 500/46000 session(s)")
-
-	logProgress(storage.PushProgress{Phase: "preparing"})
-	assert.Contains(t, buf.String(),
-		"pg push: preparing (sync state, metadata, fingerprints)",
-		"zero-total preparing report renders the setup-stage line")
 }
 
 func TestPGPushVectorSourceGating(t *testing.T) {
@@ -167,7 +102,6 @@ func testServerWithConfig(cfg config.Config) *Server {
 	return &Server{
 		cfg:      cfg,
 		replicas: []storage.Replica{postgres.Backend{}, clickhouse.Backend{}},
-		mirror:   duckdb.Mirror{},
 	}
 }
 
@@ -220,12 +154,13 @@ func TestPGPushConfigRequestOverrideSkipsDaemonEnvResolution(t *testing.T) {
 
 	got, err := s.replicaPushTarget(postgres.Backend{}, req)
 	require.NoError(t, err)
-	assert.Equal(t, "postgres://user:pass@host/db", got.URL)
-	assert.Equal(t, "mirror", got.Schema)
-	assert.Equal(t, "laptop", got.MachineName)
+	assert.Equal(t, "postgres://user:pass@host/db", got.Target.URL)
+	assert.Equal(t, "mirror", got.Target.Schema)
+	assert.Equal(t, "laptop", got.Target.MachineName)
 }
 
 func TestClickHousePushTargetRequestOverride(t *testing.T) {
+	t.Parallel()
 	s := testServerWithConfig(config.Config{
 		ClickHouse: config.ClickHouseConfig{URL: "clickhouse://from-config"},
 	})
@@ -237,19 +172,20 @@ func TestClickHousePushTargetRequestOverride(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "clickhouse://from-request", got.URL)
-	assert.Equal(t, "mirrordb", got.Schema)
-	assert.Equal(t, "laptop", got.MachineName)
+	assert.Equal(t, "clickhouse://from-request", got.Target.URL)
+	assert.Equal(t, "mirrordb", got.Target.Schema)
+	assert.Equal(t, "laptop", got.Target.MachineName)
 }
 
 func TestClickHousePushTargetDefaultsToDaemonConfig(t *testing.T) {
+	t.Parallel()
 	s := testServerWithConfig(config.Config{
 		ClickHouse: config.ClickHouseConfig{URL: "clickhouse://from-config", Database: "agentsview"},
 	})
 	got, err := s.replicaPushTarget(clickhouse.Backend{}, daemonPushRequest{})
 	require.NoError(t, err)
-	assert.Equal(t, "clickhouse://from-config", got.URL)
-	assert.Equal(t, "agentsview", got.Schema)
+	assert.Equal(t, "clickhouse://from-config", got.Target.URL)
+	assert.Equal(t, "agentsview", got.Target.Schema)
 }
 
 func TestClickHousePushRejectsIncludeAndExcludeProjects(t *testing.T) {
@@ -286,10 +222,19 @@ func TestPGPushRejectsIncludeAndExcludeProjects(t *testing.T) {
 }
 
 func TestPGPushEnsuresPricingAfterLocalSync(t *testing.T) {
-	s := testServer(t, 30*time.Second)
-	database := s.db.(*db.DB)
-	s.ensurePricing = func(_ context.Context, got *db.DB) error {
-		require.Same(t, database, got)
+	t.Parallel()
+	f := newSyncRouteFixture(t)
+	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
+	t.Cleanup(engine.Close)
+	srv := New(f.srv.cfg, f.db, engine, WithReplicas(stubReplica{
+		newPusher: func() (storage.Pusher, error) {
+			return archiveSnapshotPusher{read: func(context.Context) error {
+				return errors.New("copy failed")
+			}}, nil
+		},
+	}))
+	srv.ensurePricing = func(_ context.Context, got *archivedb.DB) error {
+		require.Same(t, f.db, got)
 		require.NoError(t, got.UpsertModelPricing([]db.ModelPricing{{
 			ModelPattern:  "new-model",
 			InputPerMTok:  money.MustParseDollars("2"),
@@ -301,168 +246,112 @@ func TestPGPushEnsuresPricingAfterLocalSync(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(),
 		http.MethodPost,
 		"/api/v1/push/pg",
-		strings.NewReader(`{"full":false,"replica":{"url":"postgres://nobody:nobody@127.0.0.1:1/test?sslmode=disable","schema":"agentsview","machine_name":"test","allow_insecure":false}}`),
+		strings.NewReader(`{"full":false,"replica":{"url":"postgres://127.0.0.1:5432/test?sslmode=disable","schema":"agentsview","machine_name":"test","allow_insecure":false}}`),
 	)
 	req.Host = "127.0.0.1:0"
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", "http://127.0.0.1:0")
 	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, req)
+	srv.Handler().ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code,
 		"body: %s", w.Body.String())
-	rate, err := database.GetModelPricing("new-model")
+	rate, err := f.db.GetModelPricing("new-model")
 	require.NoError(t, err)
 	require.NotNil(t, rate)
 	assert.Equal(t, money.MustParseDollars("8"), rate.OutputPerMTok)
 }
 
-func TestDuckDBPushRejectsIncludeAndExcludeProjects(t *testing.T) {
-	s := testServerWithConfig(config.Config{})
-
-	_, err := s.humaMirrorPush(t.Context(), &daemonPushInput{
-		Body: daemonPushRequest{
-			Projects:        []string{"alpha"},
-			ExcludeProjects: []string{"beta"},
-		},
-	})
-	require.Error(t, err)
-
-	var statusErr interface{ GetStatus() int }
-	require.ErrorAs(t, err, &statusErr)
-	assert.Equal(t, http.StatusBadRequest, statusErr.GetStatus())
-	assert.Contains(t, err.Error(),
-		"projects and exclude_projects are mutually exclusive")
-}
-
-// TestDuckDBPushRejectsRemoteURLAsBadRequest verifies the daemon-side push
-// route rejects a remote Quack URL as bad request: push writes the local
-// mirror only, so a configured [duckdb].url is never a valid push target.
-func TestDuckDBPushRejectsRemoteURLAsBadRequest(t *testing.T) {
-	s := testServer(t, 30*time.Second)
-
-	_, err := s.humaMirrorPush(t.Context(), &daemonPushInput{
-		Body: daemonPushRequest{
-			DuckDB: &config.DuckDBConfig{
-				URL:         "quack:https://duck.example.test",
-				MachineName: "workstation",
-			},
-		},
-	})
-	require.Error(t, err)
-
-	var statusErr interface{ GetStatus() int }
-	require.ErrorAs(t, err, &statusErr)
-	assert.Equal(t, http.StatusBadRequest, statusErr.GetStatus())
-	assert.Contains(t, err.Error(), "duckdb push writes the local mirror")
-}
-
-// TestDuckDBPushConfigPinsServerMirrorPath pins the daemon-side path
-// guard: the mirror path a push writes is always the server's own resolved
-// configuration. A request-supplied config may still carry non-path fields
-// (machine name), but a request naming a DIFFERENT path is rejected — an
-// authenticated API caller must not be able to aim the rebuild's atomic
-// file replacement at an arbitrary daemon-writable file such as the
-// primary sessions.db.
-func TestDuckDBPushConfigPinsServerMirrorPath(t *testing.T) {
-	serverPath := filepath.Join(t.TempDir(), "server.duckdb")
-	s := testServerWithConfig(config.Config{
-		DuckDB: config.DuckDBConfig{Path: serverPath, MachineName: "daemon"},
-	})
-
-	tests := []struct {
-		name        string
-		req         *config.DuckDBConfig
-		wantMachine string
-		wantErrHas  string
+func TestReplicaPushUnreachableTargetFailsBeforeDiscoveryAndSync(t *testing.T) {
+	for _, backend := range []struct {
+		name    string
+		path    string
+		url     string
+		wantErr string
 	}{
 		{
-			name:        "nil request config uses server config",
-			req:         nil,
-			wantMachine: "daemon",
+			name:    "pg",
+			path:    "/api/v1/push/pg",
+			url:     "postgres://nobody:nobody@127.0.0.1:1/test?sslmode=disable",
+			wantErr: "pg ping",
 		},
 		{
-			name:        "empty request path defers to server path",
-			req:         &config.DuckDBConfig{MachineName: "workstation"},
-			wantMachine: "workstation",
+			name:    "clickhouse-native",
+			path:    "/api/v1/push/clickhouse",
+			url:     "clickhouse://127.0.0.1:1/agentsview",
+			wantErr: "connecting to clickhouse",
 		},
 		{
-			name: "equal path in unclean form is accepted",
-			req: &config.DuckDBConfig{
-				Path: filepath.Join(
-					filepath.Dir(serverPath), ".", filepath.Base(serverPath),
-				),
-				MachineName: "workstation",
-			},
-			wantMachine: "workstation",
+			name:    "clickhouse-http",
+			path:    "/api/v1/push/clickhouse",
+			url:     "http://127.0.0.1:1/agentsview",
+			wantErr: "connecting to clickhouse",
 		},
-		{
-			name: "different path is rejected",
-			req: &config.DuckDBConfig{
-				Path:        filepath.Join(t.TempDir(), "sessions.db"),
-				MachineName: "workstation",
-			},
-			wantErrHas: "server-configured mirror path",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := s.mirrorPushConfig(daemonPushRequest{DuckDB: tt.req})
-			if tt.wantErrHas != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tt.wantErrHas)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, serverPath, got.Path,
-				"pushes must always write the server-resolved mirror path")
-			assert.Equal(t, tt.wantMachine, got.MachineName)
-		})
+	} {
+		for _, tc := range []struct {
+			name   string
+			full   bool
+			accept string
+		}{
+			{name: "incremental/json", full: false, accept: "application/json"},
+			{name: "incremental/sse", full: false, accept: "text/event-stream"},
+			{name: "full/json", full: true, accept: "application/json"},
+			{name: "full/sse", full: true, accept: "text/event-stream"},
+		} {
+			t.Run(backend.name+"/"+tc.name, func(t *testing.T) {
+				runnerCalls := 0
+				pricingCalls := 0
+				f := newSyncRouteFixture(t, withLocalResyncRunner(func(
+					context.Context, func(syncpkg.Progress),
+				) (syncpkg.SyncStats, error) {
+					runnerCalls++
+					return syncpkg.SyncStats{}, nil
+				}))
+				f.writeClaudeSession(t, "proj/uningested.jsonl", "must not be scanned")
+				f.srv.ensurePricing = func(context.Context, *archivedb.DB) error {
+					pricingCalls++
+					return nil
+				}
+
+				w := serveJSON(t, f.handler, http.MethodPost, backend.path,
+					map[string]any{
+						"full": tc.full,
+						"replica": map[string]any{
+							"url":            backend.url,
+							"schema":         "agentsview",
+							"machine_name":   "test",
+							"allow_insecure": false,
+						},
+					},
+					withAccept(tc.accept),
+				)
+
+				payload := w.Body.String()
+				if tc.accept == "text/event-stream" {
+					require.Equal(t, http.StatusOK, w.Code, "body: %s", payload)
+					require.Contains(t, payload, "event: error\n")
+					_, payload, _ = strings.Cut(payload, "data: ")
+				} else {
+					require.Equal(t, http.StatusInternalServerError, w.Code, "body: %s", payload)
+				}
+				var body pushErrorResponse
+				require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(payload)), &body))
+				assert.Contains(t, body.Error, backend.wantErr)
+				assert.False(t, body.PushStarted)
+				assert.Zero(t, runnerCalls, "unreachable target must skip worker resync")
+				assert.Zero(t, pricingCalls, "unreachable target must skip pricing refresh")
+				assertSessionCount(t, f.db, 0)
+			})
+		}
 	}
 }
 
-// TestDuckDBPushRejectsMismatchedMirrorPathAsBadRequest is the handler-level
-// twin of TestDuckDBPushConfigPinsServerMirrorPath: the route surfaces the
-// path mismatch as a 400 instead of writing anywhere.
-func TestDuckDBPushRejectsMismatchedMirrorPathAsBadRequest(t *testing.T) {
-	s := testServer(t, 30*time.Second)
-	s.cfg.DuckDB = config.DuckDBConfig{
-		Path:        filepath.Join(t.TempDir(), "server.duckdb"),
-		MachineName: "daemon",
-	}
-
-	_, err := s.humaMirrorPush(t.Context(), &daemonPushInput{
-		Body: daemonPushRequest{
-			DuckDB: &config.DuckDBConfig{
-				Path:        filepath.Join(t.TempDir(), "sessions.db"),
-				MachineName: "workstation",
-			},
-		},
-	})
-	require.Error(t, err)
-
-	var statusErr interface{ GetStatus() int }
-	require.ErrorAs(t, err, &statusErr)
-	assert.Equal(t, http.StatusBadRequest, statusErr.GetStatus())
-	assert.Contains(t, err.Error(), "server-configured mirror path")
-}
-
-func TestDuckDBPushSyncOptionsPassesThroughProjectFilters(t *testing.T) {
-	got := mirrorPushOptions(daemonPushRequest{
-		Projects:        []string{"alpha"},
-		ExcludeProjects: []string{"beta"},
-	})
-
-	assert.Equal(t, []string{"alpha"}, got.Projects)
-	assert.Equal(t, []string{"beta"}, got.ExcludeProjects)
-}
-
-func TestSyncClaudeAIRouteIsSSEOnly(t *testing.T) {
+func TestSyncBrowserRouteIsSSEOnly(t *testing.T) {
 	t.Parallel()
 	s := testServer(t, 30*time.Second)
 	spec := readOpenAPISpec(t, s.Handler())
-	op := requireOpenAPIOperation(t, spec, "post", "/api/v1/import/claude-ai/sync")
+	op := requireOpenAPIOperation(t, spec, "post", "/api/v1/import/{platform}/sync")
 	require.Contains(t, op.Responses, "200")
 	assert.Len(t, op.Responses["200"].Content, 1)
 	assert.Contains(t, op.Responses["200"].Content, "text/event-stream")
@@ -484,7 +373,7 @@ func TestPushRoutesAreStreaming(t *testing.T) {
 	t.Parallel()
 	s := testServer(t, 30*time.Second)
 	spec := readOpenAPISpec(t, s.Handler())
-	for _, path := range []string{"/api/v1/push/pg", "/api/v1/push/duckdb"} {
+	for _, path := range []string{"/api/v1/push/pg", "/api/v1/push/clickhouse"} {
 		op := requireOpenAPIOperation(t, spec, "post", path)
 		require.Contains(t, op.Responses, "200", path)
 		assertStreamingResponseContent(t, op.Responses["200"].Content)
@@ -496,12 +385,13 @@ func TestPushRoutesAreStreaming(t *testing.T) {
 // CLI always negotiates SSE, so the 503 + Retry-After must be decided up
 // front rather than emitted as a generic SSE error event.
 func TestPushRoutesReturn503WhileWriterClosedForSSE(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 30*time.Second)
-	database := s.db.(*db.DB)
+	database := s.db.(*archivedb.DB)
 	require.NoError(t, database.CloseWriter())
 	defer func() { assert.NoError(t, database.ReopenWriter()) }()
 
-	for _, path := range []string{"/api/v1/push/pg", "/api/v1/push/duckdb"} {
+	for _, path := range []string{"/api/v1/push/pg", "/api/v1/push/clickhouse"} {
 		req := httptest.NewRequestWithContext(t.Context(),
 			http.MethodPost, path, strings.NewReader(`{"full":false}`),
 		)
@@ -591,14 +481,11 @@ func TestSyncThenRunForPushWorkerRunnerRouting(t *testing.T) {
 			engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 			t.Cleanup(engine.Close)
 
-			err := f.srv.syncThenRunForPush(
-				t.Context(), engine, f.db, tt.full, nil, nil, nil,
-				func(forceFull bool) error {
-					workCalls++
-					assert.Equal(t, tt.wantForceFull, forceFull)
-					return nil
-				},
-			)
+			err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: tt.full, batch: nil, recovery: nil}, nil, nil, func(forceFull bool) error {
+				workCalls++
+				assert.Equal(t, tt.wantForceFull, forceFull)
+				return nil
+			})
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantRunner, runnerCalls)
@@ -620,13 +507,10 @@ func TestSyncThenRunForPushRunnerErrorSkipsPush(t *testing.T) {
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	t.Cleanup(engine.Close)
 
-	err := f.srv.syncThenRunForPush(
-		t.Context(), engine, f.db, true, nil, nil, nil,
-		func(bool) error {
-			require.FailNow(t, "push work must not run after a failed worker pass")
-			return nil
-		},
-	)
+	err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: true, batch: nil, recovery: nil}, nil, nil, func(bool) error {
+		require.FailNow(t, "push work must not run after a failed worker pass")
+		return nil
+	})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "resync build reported failed")
@@ -654,21 +538,20 @@ func TestSyncThenRunForPushCopiesHealthyArchiveBesideCorruptSource(t *testing.T)
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/push/pg", nil)
 			request.Header.Set("Accept", accept)
 			hctx := humago.NewContext(&huma.Operation{}, request, recorder)
-			runPushStream(hctx, func(_, _ func(storage.PushProgress)) (any, error) {
+			runPushStream(hctx, func(_, _ func(storage.PushProgress)) (storage.PushResult, error) {
 				var result storage.PushResult
-				err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, false, nil, nil, nil,
-					func(forceFull bool) error {
-						assert.False(t, forceFull)
-						session, err := f.db.GetSession(t.Context(), "healthy")
-						require.NoError(t, err)
-						require.NotNil(t, session)
-						copied = append(copied, session.ID)
-						result = storage.PushResult{
-							SessionsPushed: 1, Errors: 2,
-							Vectors: storage.VectorPushResult{SessionsDeferred: 3},
-						}
-						return nil
-					})
+				err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: false, batch: nil, recovery: nil}, nil, nil, func(forceFull bool) error {
+					assert.False(t, forceFull)
+					session, err := f.db.GetSession(t.Context(), "healthy")
+					require.NoError(t, err)
+					require.NotNil(t, session)
+					copied = append(copied, session.ID)
+					result = storage.PushResult{
+						SessionsPushed: 1, Errors: 2,
+						Vectors: storage.VectorPushResult{SessionsDeferred: 3},
+					}
+					return nil
+				})
 				return result, err
 			})
 			assert.Equal(t, []string{"healthy"}, copied)
@@ -686,8 +569,7 @@ func TestSyncThenRunForPushCopiesHealthyArchiveBesideCorruptSource(t *testing.T)
 		})
 	}
 	pushFailure := errors.New("mirror write failed")
-	err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, false, nil, nil, nil,
-		func(bool) error { return pushFailure })
+	err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: false, batch: nil, recovery: nil}, nil, nil, func(bool) error { return pushFailure })
 	require.ErrorIs(t, err, pushFailure)
 	_, notStarted := errors.AsType[storage.PushNotStartedError](err)
 	assert.False(t, notStarted, "an error from the push work may follow a started copy")
@@ -696,14 +578,14 @@ func TestSyncThenRunForPushCopiesHealthyArchiveBesideCorruptSource(t *testing.T)
 // A daemon push must not block local ingestion: a sync can take the engine
 // lock while the push copies the archive.
 func TestSyncThenRunForPushLeavesSyncLockFreeDuringPush(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	t.Cleanup(engine.Close)
 
-	err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, false, nil, nil, nil,
-		func(bool) error {
-			return engine.TryRunExclusive(func() error { return nil })
-		})
+	err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: false, batch: nil, recovery: nil}, nil, nil, func(bool) error {
+		return engine.TryRunExclusive(func() error { return nil })
+	})
 
 	require.NoError(t, err, "a sync must be able to run while the push runs")
 }
@@ -712,6 +594,7 @@ func TestSyncThenRunForPushLeavesSyncLockFreeDuringPush(t *testing.T) {
 // push to the same destination wrote. A push takes its turn before its own
 // sync, so its archive rebuild never replaces the archive another push reads.
 func TestSyncThenRunForPushRunsOnePushAtATime(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var events []string
 	record := func(event string) {
@@ -732,39 +615,41 @@ func TestSyncThenRunForPushRunsOnePushAtATime(t *testing.T) {
 	releaseFirst := make(chan struct{})
 	first := make(chan error, 1)
 	go func() {
-		first <- f.srv.syncThenRunForPush(t.Context(), engine, f.db, false, nil, nil, nil,
-			func(bool) error {
-				close(firstStarted)
-				<-releaseFirst
-				record("first done")
-				return nil
-			})
+		first <- f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: false, batch: nil, recovery: nil}, nil, nil, func(bool) error {
+			close(firstStarted)
+			<-releaseFirst
+			record("first done")
+			return nil
+		})
 	}()
 	<-firstStarted
 	waiting := make(chan struct{})
 	second := make(chan error, 1)
 	go func() {
-		second <- f.srv.syncThenRunForPush(t.Context(), engine, f.db, true, nil, nil,
-			func(phase string) {
-				if phase == storage.PushPhaseWaiting {
-					close(waiting)
-				}
-			},
-			func(bool) error {
-				record("second start")
-				return nil
-			})
+		second <- f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: true, batch: nil, recovery: nil}, func(context.Context) error {
+			record("second connect")
+			return nil
+		}, func(phase string) {
+			if phase == storage.PushPhaseWaiting {
+				close(waiting)
+			}
+		}, func(bool) error {
+			record("second start")
+			return nil
+		})
 	}()
 
 	<-waiting
 	close(releaseFirst)
 	require.NoError(t, <-first)
 	require.NoError(t, <-second)
-	assert.Equal(t, []string{"first done", "second rebuild", "second start"}, events)
+	assert.Equal(t, []string{"first done", "second connect", "second rebuild", "second start"}, events,
+		"a waiting push connects to the replica only once it has its turn, and before its sync")
 }
 
 // A push waiting for its turn stops when its request ends.
 func TestSyncThenRunForPushStopsWaitingForTurnWhenContextEnds(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	t.Cleanup(engine.Close)
@@ -777,16 +662,14 @@ func TestSyncThenRunForPushStopsWaitingForTurnWhenContextEnds(t *testing.T) {
 	waiting := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- f.srv.syncThenRunForPush(ctx, engine, f.db, false, nil, nil,
-			func(phase string) {
-				if phase == storage.PushPhaseWaiting {
-					close(waiting)
-				}
-			},
-			func(bool) error {
-				assert.Fail(t, "a push must not run while another push holds the turn")
-				return nil
-			})
+		done <- f.srv.syncThenRunForPush(ctx, engine, f.db, pushSyncScope{full: false, batch: nil, recovery: nil}, nil, func(phase string) {
+			if phase == storage.PushPhaseWaiting {
+				close(waiting)
+			}
+		}, func(bool) error {
+			assert.Fail(t, "a push must not run while another push holds the turn")
+			return nil
+		})
 	}()
 	<-waiting
 	cancel()
@@ -802,13 +685,10 @@ func TestSyncThenRunForPushDeferredWorkerSkipsPush(t *testing.T) {
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	t.Cleanup(engine.Close)
 
-	err := f.srv.syncThenRunForPush(
-		t.Context(), engine, f.db, true, nil, nil, nil,
-		func(bool) error {
-			require.FailNow(t, "push work must not run after deferred worker processing")
-			return nil
-		},
-	)
+	err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: true, batch: nil, recovery: nil}, nil, nil, func(bool) error {
+		require.FailNow(t, "push work must not run after deferred worker processing")
+		return nil
+	})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "local sync processing incomplete")
@@ -817,32 +697,31 @@ func TestSyncThenRunForPushDeferredWorkerSkipsPush(t *testing.T) {
 }
 
 func TestSyncThenRunForPushAppliesCurrentWatchBatchBeforeWork(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	changed := f.writeClaudeSession(t, "proj/changed.jsonl", "scoped daemon push")
 	untouched := f.writeClaudeSession(t, "proj/untouched.jsonl", "must stay cold")
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	t.Cleanup(engine.Close)
-	batch := syncpkg.WatchBatch{Paths: []string{changed}}
+	batch := filewatch.WatchBatch{Paths: []string{changed}}
 
-	err := f.srv.syncThenRunForPush(
-		t.Context(), engine, f.db, false, &batch, nil, nil,
-		func(forceFull bool) error {
-			assert.False(t, forceFull)
-			changedSession, getErr := f.db.GetSession(t.Context(), "changed")
-			require.NoError(t, getErr)
-			require.NotNil(t, changedSession)
-			untouchedSession, getErr := f.db.GetSession(t.Context(), "untouched")
-			require.NoError(t, getErr)
-			assert.Nil(t, untouchedSession)
-			return nil
-		},
-	)
+	err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: false, batch: &batch, recovery: nil}, nil, nil, func(forceFull bool) error {
+		assert.False(t, forceFull)
+		changedSession, getErr := f.db.GetSession(t.Context(), "changed")
+		require.NoError(t, getErr)
+		require.NotNil(t, changedSession)
+		untouchedSession, getErr := f.db.GetSession(t.Context(), "untouched")
+		require.NoError(t, getErr)
+		assert.Nil(t, untouchedSession)
+		return nil
+	})
 
 	require.NoError(t, err)
 	assert.FileExists(t, untouched)
 }
 
 func TestSyncThenRunForPushStaleArchiveIgnoresBatchAndUsesWorker(t *testing.T) {
+	t.Parallel()
 	runnerCalls := 0
 	f := newSyncRouteFixture(t,
 		withStaleDB(),
@@ -856,17 +735,14 @@ func TestSyncThenRunForPushStaleArchiveIgnoresBatchAndUsesWorker(t *testing.T) {
 	path := f.writeClaudeSession(t, "proj/changed.jsonl", "stale scoped push")
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	t.Cleanup(engine.Close)
-	batch := syncpkg.WatchBatch{Paths: []string{path}}
+	batch := filewatch.WatchBatch{Paths: []string{path}}
 	workCalls := 0
 
-	err := f.srv.syncThenRunForPush(
-		t.Context(), engine, f.db, false, &batch, nil, nil,
-		func(forceFull bool) error {
-			workCalls++
-			assert.True(t, forceFull)
-			return nil
-		},
-	)
+	err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: false, batch: &batch, recovery: nil}, nil, nil, func(forceFull bool) error {
+		workCalls++
+		assert.True(t, forceFull)
+		return nil
+	})
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, runnerCalls)
@@ -896,6 +772,16 @@ func TestPGPushRejectsMalformedWatchScopeBeforeSSE(t *testing.T) {
 			name:  "recovery without batch",
 			body:  map[string]any{"watch_recovery": map[string]any{}},
 			match: "watch recovery requires",
+		},
+		{
+			name:  "archive copy with batch",
+			body:  map[string]any{"no_source_sync": true, "watch_batch": map[string]any{}},
+			match: "no_source_sync cannot be combined with a watch scope",
+		},
+		{
+			name:  "archive copy with recovery",
+			body:  map[string]any{"no_source_sync": true, "watch_recovery": map[string]any{}},
+			match: "no_source_sync cannot be combined with a watch scope",
 		},
 	}
 	for _, tt := range tests {
@@ -1004,6 +890,7 @@ func TestPGPushRejectsWatchPathsOutsideStartupProviderRoots(t *testing.T) {
 }
 
 func TestValidatePushWatchScopeAcceptsConfiguredAndProviderWatchRoots(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	index := filepath.Join(filepath.Dir(root), parser.CodexSessionIndexFilename)
 	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{
@@ -1011,7 +898,7 @@ func TestValidatePushWatchScopeAcceptsConfiguredAndProviderWatchRoots(t *testing
 	}}
 
 	require.NoError(t, validatePushWatchScope(t.Context(), daemonPushRequest{
-		WatchBatch: &syncpkg.WatchBatch{Paths: []string{
+		WatchBatch: &filewatch.WatchBatch{Paths: []string{
 			filepath.Join(root, "2026", "session.jsonl"), index,
 		}},
 	}, cfg))
@@ -1022,21 +909,32 @@ func TestValidatePushWatchScopeAcceptsConfiguredAndProviderWatchRoots(t *testing
 // worker resync runner and never runs the archive-scale pass in process (the
 // on-disk session must not land in the archive).
 func TestPGPushFullRoutesResyncThroughWorkerRunner(t *testing.T) {
+	t.Parallel()
 	runnerCalls := 0
-	f := newSyncRouteFixture(t, withLocalResyncRunner(func(
-		context.Context, func(syncpkg.Progress),
-	) (syncpkg.SyncStats, error) {
-		runnerCalls++
-		return syncpkg.SyncStats{}, nil
-	}))
+	f := newSyncRouteFixture(t)
+	srv := New(f.srv.cfg, f.db, nil,
+		WithReplicas(stubReplica{
+			newPusher: func() (storage.Pusher, error) {
+				return archiveSnapshotPusher{read: func(context.Context) error {
+					return errors.New("copy failed")
+				}}, nil
+			},
+		}),
+		WithLocalResyncRunner(func(
+			context.Context, func(syncpkg.Progress),
+		) (syncpkg.SyncStats, error) {
+			runnerCalls++
+			return syncpkg.SyncStats{}, nil
+		}),
+	)
 	f.writeClaudeSession(t, "proj/session.jsonl", "full push worker routing")
-	f.srv.ensurePricing = func(context.Context, *db.DB) error { return nil }
+	srv.ensurePricing = func(context.Context, *archivedb.DB) error { return nil }
 
-	w := serveJSON(t, f.handler, http.MethodPost, "/api/v1/push/pg",
+	w := serveJSON(t, srv.Handler(), http.MethodPost, "/api/v1/push/pg",
 		map[string]any{
 			"full": true,
 			"replica": map[string]any{
-				"url":            "postgres://nobody:nobody@127.0.0.1:1/test?sslmode=disable",
+				"url":            "postgres://127.0.0.1:5432/test?sslmode=disable",
 				"schema":         "agentsview",
 				"machine_name":   "test",
 				"allow_insecure": false,
@@ -1044,7 +942,7 @@ func TestPGPushFullRoutesResyncThroughWorkerRunner(t *testing.T) {
 		})
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code,
-		"the push itself fails against the unreachable target; body: %s",
+		"the copy fails after the resync; body: %s",
 		w.Body.String())
 	assert.Equal(t, 1, runnerCalls,
 		"a full push must run the worker-backed resync pass")
@@ -1073,6 +971,7 @@ func TestNewPushProgressStreamSenderThrottles(t *testing.T) {
 }
 
 func TestValidatePushWatchScopeAcceptsAliasIndexWithoutEngine(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	root := filepath.Join(base, "primary", "sessions")
 	alias := filepath.Join(base, "profile", "sessions")
@@ -1084,7 +983,7 @@ func TestValidatePushWatchScopeAcceptsAliasIndexWithoutEngine(t *testing.T) {
 		},
 	}
 	require.NoError(t, validatePushWatchScope(t.Context(), daemonPushRequest{
-		WatchBatch: &syncpkg.WatchBatch{Paths: []string{
+		WatchBatch: &filewatch.WatchBatch{Paths: []string{
 			filepath.Join(base, "profile", parser.CodexSessionIndexFilename),
 		}},
 	}, cfg))
@@ -1109,7 +1008,49 @@ func TestReplicaPushTargetOmittedPushVectorsDefaultsOn(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(tt.body), &wire))
 			got, err := s.replicaPushTarget(postgres.Backend{}, daemonPushRequest{Replica: &wire})
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, got.PushVectors)
+			assert.Equal(t, tt.want, got.Target.PushVectors)
+		})
+	}
+}
+
+// Serial: subtests push through one shared server.
+func TestReplicaPushUsesConfiguredProjectFilters(t *testing.T) {
+	f := newSyncRouteFixture(t)
+	f.srv.ensurePricing = func(context.Context, *archivedb.DB) error { return nil }
+	f.srv.cfg.PG = config.PGConfig{
+		URL: "postgres://127.0.0.1:5432/agentsview?sslmode=disable", MachineName: "test",
+		ExcludeProjects: []string{"private"},
+	}
+	f.srv.cfg.DefaultPG = "work"
+	f.srv.cfg.PGTargets = map[string]config.PGConfig{"work": f.srv.cfg.PG}
+	explicit := &daemonReplicaTarget{URL: f.srv.cfg.PG.URL, MachineName: "test"}
+	for _, tt := range []struct {
+		name          string
+		body          daemonPushRequest
+		want, exclude []string
+	}{
+		{"configured target", daemonPushRequest{}, nil, []string{"private"}},
+		{"request narrows the configured target", daemonPushRequest{Projects: []string{"a"}}, []string{"a"}, nil},
+		{"request excludes other projects", daemonPushRequest{ExcludeProjects: []string{"b"}}, nil, []string{"b"}},
+		{"target in the request", daemonPushRequest{Replica: explicit}, nil, nil},
+		{"target and filter in the request", daemonPushRequest{Replica: explicit, ExcludeProjects: []string{"b"}}, nil, []string{"b"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got storage.PusherOptions
+			replica := stubReplica{gotOptions: &got, newPusher: func() (storage.Pusher, error) { return failingPusher{}, nil }}
+			stream, err := f.srv.humaReplicaPush(t.Context(), replica, &daemonPushInput{Body: tt.body})
+			require.NoError(t, err)
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/push/pg", nil)
+			stream.Body(humago.NewContext(&huma.Operation{}, request, recorder))
+			assert.Equal(t, tt.want, got.Projects)
+			assert.Equal(t, tt.exclude, got.ExcludeProjects)
+			wantState := ""
+			if tt.body.Replica == nil {
+				wantState = "work"
+			}
+			assert.Equal(t, wantState, got.SyncStateTarget)
+			assert.Equal(t, wantState != "", got.MigrateLegacySyncState)
 		})
 	}
 }
@@ -1132,7 +1073,7 @@ func TestReplicaPushTargetCarriesPushBatchSize(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(tt.body), &wire))
 			got, err := s.replicaPushTarget(clickhouse.Backend{}, daemonPushRequest{Replica: &wire})
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, got.PushBatchSize)
+			assert.Equal(t, tt.want, got.Target.PushBatchSize)
 		})
 	}
 }
@@ -1159,124 +1100,6 @@ func TestClickHousePushRejectsPlaintextTargetBeforeStream(t *testing.T) {
 	assert.Contains(t, err.Error(), "allow_insecure")
 }
 
-// A daemon push that waits for another push tells its client, so the CLI can
-// say why nothing is happening.
-func TestMirrorPushStreamsWaitingForAnotherPush(t *testing.T) {
-	f := newSyncRouteFixture(t)
-	f.srv.cfg.DuckDB = config.DuckDBConfig{
-		Path:        filepath.Join(t.TempDir(), "mirror.duckdb"),
-		MachineName: "daemon",
-	}
-	endTurn, err := f.srv.pushTurn.take(t.Context(), nil)
-	require.NoError(t, err)
-	t.Cleanup(endTurn)
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	stream, err := f.srv.humaMirrorPush(ctx, &daemonPushInput{})
-	require.NoError(t, err)
-	writer := newSignalingRecorder(`"Phase":"waiting"`)
-	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/push/duckdb", nil)
-	request.Header.Set("Accept", "text/event-stream")
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		stream.Body(humago.NewContext(&huma.Operation{}, request, writer))
-	}()
-
-	<-writer.matched
-	cancel()
-	<-done
-	assert.Contains(t, writer.String(), "event: progress\n")
-}
-
-// A daemon push whose sync rebuilt the archive reports it in the stream before
-// the result and marks the mirror result. A push that rebuilt nothing reports
-// neither, so a client whose stream drops keeps its --full request.
-func TestMirrorPushReportsArchiveRebuild(t *testing.T) {
-	t.Parallel()
-	for _, rebuild := range []bool{false, true} {
-		t.Run(fmt.Sprintf("rebuild=%t", rebuild), func(t *testing.T) {
-			t.Parallel()
-			var f *syncRouteFixture
-			f = newSyncRouteFixture(t, withLocalResyncRunner(func(
-				ctx context.Context, _ func(syncpkg.Progress),
-			) (syncpkg.SyncStats, error) {
-				return syncpkg.SyncStats{}, f.db.SetDatabaseIDForTest(ctx, "rebuilt")
-			}))
-			f.srv.cfg.DuckDB = config.DuckDBConfig{
-				Path:        filepath.Join(t.TempDir(), "mirror.duckdb"),
-				MachineName: "daemon",
-			}
-			// Only a full push routes its sync through the rebuilding runner.
-			stream, err := f.srv.humaMirrorPush(t.Context(),
-				&daemonPushInput{Body: daemonPushRequest{Full: rebuild}})
-			require.NoError(t, err)
-			recorder := httptest.NewRecorder()
-			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/push/duckdb", nil)
-			request.Header.Set("Accept", "text/event-stream")
-			stream.Body(humago.NewContext(&huma.Operation{}, request, recorder))
-
-			body := recorder.Body.String()
-			reported := strings.Index(body, `"Phase":"rebuilt"`)
-			finished := strings.Index(body, "event: done\n")
-			require.NotEqual(t, -1, finished, "push did not finish: %s", body)
-			var result storage.MirrorPushResult
-			require.NoError(t, json.Unmarshal(
-				[]byte(strings.TrimSpace(strings.TrimPrefix(body[finished:], "event: done\ndata: "))),
-				&result,
-			))
-			assert.Equal(t, rebuild, result.ArchiveRebuilt)
-			if !rebuild {
-				assert.Equal(t, -1, reported, "stream reports a rebuild: %s", body)
-				return
-			}
-			require.NotEqual(t, -1, reported, "stream has no rebuild report: %s", body)
-			assert.Less(t, reported, finished)
-		})
-	}
-}
-
-// signalingRecorder is a goroutine-safe flushing ResponseWriter that closes
-// matched once its body contains want.
-type signalingRecorder struct {
-	*httptest.ResponseRecorder
-	mu      sync.Mutex
-	want    string
-	matched chan struct{}
-	once    sync.Once
-}
-
-func newSignalingRecorder(want string) *signalingRecorder {
-	return &signalingRecorder{
-		ResponseRecorder: httptest.NewRecorder(),
-		want:             want,
-		matched:          make(chan struct{}),
-	}
-}
-
-func (r *signalingRecorder) Write(p []byte) (int, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	n, err := r.ResponseRecorder.Write(p)
-	if strings.Contains(r.Body.String(), r.want) {
-		r.once.Do(func() { close(r.matched) })
-	}
-	return n, err
-}
-
-func (r *signalingRecorder) Flush() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.ResponseRecorder.Flush()
-}
-
-func (r *signalingRecorder) String() string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.Body.String()
-}
-
 // A push error tells the client whether the copy started, in both response
 // shapes, so a watch can keep a --full request that no push started.
 func TestRunPushStreamReportsWhetherThePushStarted(t *testing.T) {
@@ -1293,7 +1116,9 @@ func TestRunPushStreamReportsWhetherThePushStarted(t *testing.T) {
 				request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/push/pg", nil)
 				request.Header.Set("Accept", accept)
 				runPushStream(humago.NewContext(&huma.Operation{}, request, recorder),
-					func(_, _ func(storage.PushProgress)) (any, error) { return nil, tt.err })
+					func(_, _ func(storage.PushProgress)) (storage.PushResult, error) {
+						return storage.PushResult{}, tt.err
+					})
 				payload := recorder.Body.String()
 				if accept == "text/event-stream" {
 					require.Contains(t, payload, "event: error\n")
@@ -1311,21 +1136,33 @@ func TestRunPushStreamReportsWhetherThePushStarted(t *testing.T) {
 // stubReplica is a PostgreSQL replica whose pusher the test supplies.
 type stubReplica struct {
 	postgres.Backend
-	newPusher func() (storage.Pusher, error)
+	newPusher  func() (storage.Pusher, error)
+	gotOptions *storage.PusherOptions // when set, receives the options of each pusher
 }
 
 func (r stubReplica) NewPusher(
-	context.Context, storage.ReplicaTarget, *db.DB, storage.PusherOptions,
+	_ context.Context, _ storage.ReplicaTarget, _ *archivedb.DB, opts storage.PusherOptions,
 ) (storage.Pusher, error) {
+	if r.gotOptions != nil {
+		*r.gotOptions = opts
+	}
 	return r.newPusher()
 }
 
-type failingPusher struct{ err error }
+// failingPusher returns err from every push. When opts is set, it also
+// records the options each push receives.
+type failingPusher struct {
+	err  error
+	opts *[]storage.PushOptions
+}
 
 func (failingPusher) EnsureSchema(context.Context) error { return nil }
 func (p failingPusher) PushWithOptions(
-	context.Context, storage.PushOptions, func(storage.PushProgress),
+	_ context.Context, opts storage.PushOptions, _ func(storage.PushProgress),
 ) (storage.PushResult, error) {
+	if p.opts != nil {
+		*p.opts = append(*p.opts, opts)
+	}
 	return storage.PushResult{}, p.err
 }
 func (failingPusher) Close() error { return nil }
@@ -1345,7 +1182,7 @@ func TestReplicaPushReportsWhetherTheCopyStarted(t *testing.T) {
 			return nil, errors.New("connection refused")
 		}, false},
 		{"copy failed", func() (storage.Pusher, error) {
-			return failingPusher{errors.New("conn reset")}, nil
+			return failingPusher{err: errors.New("conn reset")}, nil
 		}, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1385,8 +1222,7 @@ func TestSyncThenRunForPushCountsARebuildAsStarted(t *testing.T) {
 	connectErr := storage.PushNotStartedError{Err: errors.New("connection refused")}
 
 	for _, full := range []bool{false, true} {
-		err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, full, nil, nil, nil,
-			func(bool) error { return connectErr })
+		err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: full, batch: nil, recovery: nil}, nil, nil, func(bool) error { return connectErr })
 		require.ErrorIs(t, err, connectErr.Err)
 		assert.Equal(t, full, pushErrorBody(err.Error(), err).PushStarted,
 			"full=%t: only a push that rebuilt the archive counts as started", full)
@@ -1423,13 +1259,10 @@ func TestSyncThenRunForPushRejectsDeferredRebuild(t *testing.T) {
 			engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 			t.Cleanup(engine.Close)
 
-			err := f.srv.syncThenRunForPush(
-				t.Context(), engine, f.db, true, nil, nil, nil,
-				func(bool) error {
-					require.FailNow(t, "push work must not run while a fork is deferred")
-					return nil
-				},
-			)
+			err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: true, batch: nil, recovery: nil}, nil, nil, func(bool) error {
+				require.FailNow(t, "push work must not run while a fork is deferred")
+				return nil
+			})
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "local sync processing incomplete")
@@ -1449,14 +1282,46 @@ func TestSyncThenRunForPushRejectsDeferredRebuildWithAttachmentFailure(t *testin
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	t.Cleanup(engine.Close)
 
-	err := f.srv.syncThenRunForPush(
-		t.Context(), engine, f.db, true, nil, nil, nil,
-		func(bool) error {
-			require.FailNow(t, "push work must not run while a fork is deferred")
-			return nil
-		},
-	)
+	err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: true, batch: nil, recovery: nil}, nil, nil, func(bool) error {
+		require.FailNow(t, "push work must not run while a fork is deferred")
+		return nil
+	})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "local sync processing incomplete")
+}
+
+// Only a watch push for a batch of changed files may skip when the archive
+// holds nothing new; a push without a batch keeps its upkeep.
+// Serial: requests push through one shared server.
+func TestReplicaPushSkipsIfUnchangedOnlyForChangePushes(t *testing.T) {
+	t.Parallel()
+	f := newSyncRouteFixture(t)
+	f.srv.ensurePricing = func(context.Context, *archivedb.DB) error { return nil }
+	changed := f.writeClaudeSession(t, "proj/session.jsonl", "watch batch push")
+	var got []storage.PushOptions
+	replica := stubReplica{newPusher: func() (storage.Pusher, error) {
+		return failingPusher{opts: &got}, nil
+	}}
+	target := &daemonReplicaTarget{
+		URL: "postgres://127.0.0.1:5432/agentsview?sslmode=disable", MachineName: "test",
+	}
+	for _, body := range []daemonPushRequest{
+		{Replica: target},
+		{Replica: target, WatchBatch: &filewatch.WatchBatch{Paths: []string{changed}}},
+		{Replica: target, NoSourceSync: true},
+	} {
+		stream, err := f.srv.humaReplicaPush(t.Context(), replica, &daemonPushInput{Body: body})
+		require.NoError(t, err)
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/push/pg", nil)
+		request.Header.Set("Accept", "text/event-stream")
+		stream.Body(humago.NewContext(&huma.Operation{}, request, recorder))
+		require.NotContains(t, recorder.Body.String(), "event: error", recorder.Body.String())
+	}
+
+	require.Len(t, got, 3)
+	assert.False(t, got[0].SkipIfUnchanged, "a catch-up push does its upkeep")
+	assert.True(t, got[1].SkipIfUnchanged, "a watch-batch push may skip")
+	assert.True(t, got[2].SkipIfUnchanged, "an archive-change push may skip")
 }

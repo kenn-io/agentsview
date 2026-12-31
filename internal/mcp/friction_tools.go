@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -72,9 +73,10 @@ func (t *toolset) frictionDigest(
 // --- list_friction_patterns ---
 
 type listFrictionPatternsIn struct {
-	Kind  string `json:"kind,omitempty" jsonschema:"correction, error, workaround, deferral, pattern, frustration or interruption."`
-	Since string `json:"since,omitempty" jsonschema:"Only patterns last seen on or after this date (YYYY-MM-DD)."`
-	Limit int    `json:"limit,omitempty" jsonschema:"Maximum patterns (default 20, max 100)."`
+	Cursor string `json:"cursor,omitempty" jsonschema:"From next_cursor."`
+	Kind   string `json:"kind,omitempty" jsonschema:"correction, error, workaround, deferral, pattern, frustration or interruption."`
+	Since  string `json:"since,omitempty" jsonschema:"Only patterns last seen on or after this date (YYYY-MM-DD)."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum patterns (default 20, max 100)."`
 }
 
 type frictionPatternOut struct {
@@ -93,7 +95,8 @@ type frictionPatternOut struct {
 }
 
 type listFrictionPatternsOut struct {
-	Patterns []frictionPatternOut `json:"patterns"`
+	NextCursor string               `json:"next_cursor,omitempty"`
+	Patterns   []frictionPatternOut `json:"patterns"`
 }
 
 func (t *toolset) listFrictionPatterns(
@@ -104,13 +107,13 @@ func (t *toolset) listFrictionPatterns(
 		return nil, listFrictionPatternsOut{}, errors.New("friction patterns are not available from this backend")
 	}
 	page, err := fs.FrictionPatterns(ctx, service.FrictionPatternFilter{
-		Kind: in.Kind, Since: in.Since,
+		Kind: in.Kind, Since: in.Since, Cursor: in.Cursor,
 		Limit: clampLimit(in.Limit, defaultFrictionPatternLimit, maxFrictionPatternLimit),
 	})
 	if err != nil {
 		return nil, listFrictionPatternsOut{}, err
 	}
-	out := listFrictionPatternsOut{Patterns: make([]frictionPatternOut, 0, len(page.Patterns))}
+	out := listFrictionPatternsOut{NextCursor: page.NextCursor, Patterns: make([]frictionPatternOut, 0, len(page.Patterns))}
 	for _, v := range page.Patterns {
 		out.Patterns = append(out.Patterns, frictionPatternOut{
 			Fingerprint: v.Fingerprint, Kind: v.Kind, Title: v.Title,
@@ -121,4 +124,37 @@ func (t *toolset) listFrictionPatterns(
 		})
 	}
 	return nil, out, nil
+}
+
+// --- list_friction_error_groups ---
+
+type listFrictionErrorGroupsIn struct {
+	SessionID string `json:"session_id,omitempty" jsonschema:"Only count calls in this session."`
+	Limit     int    `json:"limit,omitempty" jsonschema:"Maximum groups (default 20, max 100)."`
+}
+
+type listFrictionErrorGroupsOut struct {
+	Groups []frictiondb.FrictionErrorGroup `json:"groups"`
+}
+
+func (t *toolset) listFrictionErrorGroups(
+	ctx context.Context, _ *mcp.CallToolRequest, in listFrictionErrorGroupsIn,
+) (*mcp.CallToolResult, listFrictionErrorGroupsOut, error) {
+	fs, ok := t.svc.(service.FrictionService)
+	if !ok {
+		return nil, listFrictionErrorGroupsOut{}, errors.New("friction error groups are not available from this backend")
+	}
+	sessionID, err := t.resolveOptionalSessionID(ctx, in.SessionID)
+	if err != nil {
+		return nil, listFrictionErrorGroupsOut{}, err
+	}
+	groups, err := fs.FrictionErrorGroups(ctx, sessionID,
+		clampLimit(in.Limit, defaultFrictionPatternLimit, maxFrictionPatternLimit))
+	if err != nil {
+		return nil, listFrictionErrorGroupsOut{}, err
+	}
+	if groups == nil {
+		groups = []frictiondb.FrictionErrorGroup{}
+	}
+	return nil, listFrictionErrorGroupsOut{Groups: groups}, nil
 }

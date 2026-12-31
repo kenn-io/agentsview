@@ -15,8 +15,10 @@ void sqlite3_free(void*);
 #define RAWCAPTURE_SQLITE_FCNTL_FILE_POINTER 7
 #define RAWCAPTURE_SQLITE_FCNTL_VFSNAME 12
 #define RAWCAPTURE_SQLITE_SOURCE_ID \
-	"2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc"
+	"2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985"
 
+// Verified against unixFile in go-sqlite3 v1.14.55 sqlite3-binding.c.
+// Only the prefix through the file descriptor is accessed below.
 typedef struct rawcaptureUnixFile {
 	const void *methods;
 	void *vfs;
@@ -159,4 +161,10 @@ func sqliteSnapshotDSN(path string, readOnly bool) string {
 		values.Set("mode", "rwc")
 	}
 	return "file:" + (&url.URL{Path: path}).EscapedPath() + "?" + values.Encode()
+}
+
+func sqliteSourceDamaged(err error) bool {
+	e, ok := errors.AsType[sqlite3.Error](err)
+	return ok && (e.Code == sqlite3.ErrCorrupt || e.Code == sqlite3.ErrNotADB ||
+		(e.Code == sqlite3.ErrError && errors.Is(err, errUnsupportedSQLiteSchema)))
 }

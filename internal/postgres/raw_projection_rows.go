@@ -4,11 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"reflect"
+	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 const (
@@ -32,6 +35,79 @@ func rawGroupHasStaleFriction(
 		WHERE s.friction_rules_version NOT IN ($2, $3)
 	)`, group, friction.RulesVersion, friction.SkippedRulesVersion).Scan(&stale)
 	return stale, err
+}
+
+// syncSelectedRawPRLinks refreshes materialized revisions selected by active
+// branches, including longer retained captures whose source has departed.
+func syncSelectedRawPRLinks(ctx context.Context, tx *sql.Tx, group string, dialogueChanges []string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT b.session_id,s.data_version FROM raw_session_branches b JOIN sessions s ON s.id=b.session_id WHERE b.group_id=$1 AND b.active AND (s.data_version<$2 OR b.session_id=ANY($3::text[]))`, group, db.CurrentMirrorDataVersion(), dialogueChanges)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		var version int
+		if err := rows.Scan(&id, &version); err != nil {
+			return false, err
+		}
+		if version > db.CurrentDataVersion() {
+			return false, &db.DataVersionTooNewError{DatabaseVersion: version, BinaryVersion: db.CurrentDataVersion()}
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return false, err
+	}
+	changed := false
+	for _, id := range ids {
+		payload, err := loadRawPayload(ctx, tx, id)
+		if err != nil {
+			return false, err
+		}
+		promptLinks, err := db.PromptPRLinksContext(ctx, payload.Messages)
+		if err != nil {
+			return false, err
+		}
+		toolLinks, err := db.ToolCallPRLinks(ctx, payload.Messages)
+		if err != nil {
+			return false, err
+		}
+		links := db.EncodePRLinks(parser.CombinePRLinks(payload.Session.PRLinks, promptLinks, toolLinks))
+		// Even after a dialogue refresh, the retained payload can still
+		// contain a total from before split responses were counted once.
+		if normalizeRetainedClaudeOutputTotal(&payload.Session, payload.Messages) {
+			res, err := tx.ExecContext(ctx, `UPDATE sessions
+ SET total_output_tokens=$2, has_total_output_tokens=TRUE, updated_at=NOW()
+ WHERE id=$1 AND (total_output_tokens<>$2 OR NOT has_total_output_tokens)`,
+				id, payload.Session.TotalOutputTokens)
+			if err != nil {
+				return false, err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return false, err
+			}
+			changed = changed || n > 0
+		}
+		var linksChanged bool
+		err = tx.QueryRowContext(ctx, `WITH prior AS (
+ SELECT pr_links FROM sessions WHERE id=$1 FOR UPDATE
+), updated AS (
+ UPDATE sessions SET pr_links=$2,data_version=GREATEST(data_version,$3)
+ FROM prior WHERE id=$1 AND (sessions.pr_links IS DISTINCT FROM $2 OR data_version<$3)
+ RETURNING prior.pr_links IS DISTINCT FROM $2 AS links_changed
+)
+SELECT COALESCE((SELECT links_changed FROM updated),false)`, id, links, db.CurrentMirrorDataVersion()).Scan(&linksChanged)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || linksChanged
+	}
+	return changed, nil
 }
 
 // rawEmbeddingChange is a physical session whose embeddings must follow a
@@ -171,7 +247,7 @@ func (s *RawProjectionStore) refreshStaleRawFriction(
 	p.Session.FilePath = nil
 	p.Session.Machine = "hosted"
 	p.Session.TranscriptRevision = &revision
-	p.Session.DataVersion = db.CurrentDataVersion()
+	p.Session.DataVersion = db.CurrentMirrorDataVersion()
 	if err := ingest.RefreshFriction(&p, s.options.Content); err != nil {
 		return err
 	}
@@ -186,7 +262,8 @@ func (s *RawProjectionStore) refreshStaleRawFriction(
 	); err != nil {
 		return err
 	}
-	return insertPGFrictionFindings(ctx, tx, id, p.Friction.Findings)
+	// Hosted raw writes retain compatibility with pre-group tenant schemas.
+	return insertPGFrictionFindings(ctx, tx, id, p.Friction.Findings, false)
 }
 
 // syncRawDialogue runs under Project's group locks and lease fence. It keeps
@@ -228,10 +305,10 @@ func syncRawDialogue(ctx context.Context, tx *sql.Tx, id string, messages []db.M
 ), pruned AS (
  DELETE FROM raw_message_dialogue WHERE session_id=$1 AND ordinal <> ALL($2::int[]) RETURNING 1
 ), updated AS (
- UPDATE messages AS m SET dialogue_text=i.materialized
+ UPDATE messages AS m SET dialogue_text=i.materialized, dialogue_is_content=COALESCE(i.is_content,FALSE)
  FROM messages cur LEFT JOIN input i ON i.ordinal=cur.ordinal
  WHERE cur.session_id=$1 AND m.session_id=$1 AND m.ordinal=cur.ordinal
-  AND m.dialogue_text IS DISTINCT FROM i.materialized
+  AND (m.dialogue_text IS DISTINCT FROM i.materialized OR m.dialogue_is_content IS DISTINCT FROM COALESCE(i.is_content,FALSE))
  RETURNING 1
 ), versioned AS (
  UPDATE sessions SET data_version=$4
@@ -239,20 +316,61 @@ func syncRawDialogue(ctx context.Context, tx *sql.Tx, id string, messages []db.M
 )
 SELECT (SELECT count(*) FROM upserted)+(SELECT count(*) FROM pruned),
  (SELECT count(*) FROM updated)`,
-		id, ordinals, dialogue, db.CurrentDataVersion(), isContent).Scan(&retained, &materialized)
+		id, ordinals, dialogue, db.CurrentMirrorDataVersion(), isContent).Scan(&retained, &materialized)
 	if err != nil {
 		return false, err
 	}
 	return retained+materialized > 0, nil
 }
 
+func normalizeRetainedClaudeOutputTotal(session *db.Session, messages []db.Message) bool {
+	switch parser.AgentType(session.Agent) {
+	case parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate:
+	default:
+		return false
+	}
+	snapshots := make(usagefacts.ClaudeOutput)
+	var total int
+	var repeated bool
+	for i := range messages {
+		m := &messages[i]
+		if m.HasOutputTokens {
+			delta := snapshots.Add(session.ID, m.ClaudeMessageID, m.ClaudeRequestID, m.OutputTokens)
+			repeated = repeated || delta < m.OutputTokens
+			total += delta
+		}
+	}
+	if repeated {
+		session.TotalOutputTokens = total
+		session.HasTotalOutputTokens = true
+	}
+	return repeated
+}
+
 func (s *RawProjectionStore) writePayload(ctx context.Context, tx *sql.Tx, id, group, revision string, p ingest.PreparedSession) error {
+	// Capture parser provenance while p.Session.ID still holds the original
+	// identifier (such as agent-*), before replacing it with the hosted row ID.
+	if _, _, ok := p.Session.RelationshipProvenance(); !ok {
+		p.Session.RecordParserRelationship()
+	}
 	p.Session.ID = id
 	p.Session.FilePath = nil
 	p.Session.Machine = "hosted"
 	p.Session.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	p.Session.TranscriptRevision = &revision
-	p.Session.DataVersion = db.CurrentDataVersion()
+	normalizeRetainedClaudeOutputTotal(&p.Session, p.Messages)
+	p.Session.DataVersion = db.CurrentMirrorDataVersion()
+	p.Session.IsAutomated = refreshRawSessionAutomation(
+		p.Session, p.Messages, s.options.Content.ArchiveContent.UsageOnly(),
+	)
+	p.Session.RelationshipType = db.SessionRelationship(p.Session)
+	if !s.options.Content.ArchiveContent.UsageOnly() {
+		priorPending := p.Signals.SignalsPendingSince
+		p.Signals = ingest.RefreshSignalRecencyAt(p.Session, p.Messages, p.Signals, s.options.Now())
+		if priorPending != nil && p.Signals.SignalsPendingSince != nil {
+			p.Signals.SignalsPendingSince = priorPending
+		}
+	}
 	if err := ingest.RefreshFriction(&p, s.options.Content); err != nil {
 		return err
 	}
@@ -267,6 +385,15 @@ func (s *RawProjectionStore) writePayload(ctx context.Context, tx *sql.Tx, id, g
 	for i := range p.Findings {
 		p.Findings[i].SessionID = id
 	}
+	promptLinks, err := db.PromptPRLinksContext(ctx, p.Messages)
+	if err != nil {
+		return err
+	}
+	toolLinks, err := db.ToolCallPRLinks(ctx, p.Messages)
+	if err != nil {
+		return err
+	}
+	p.Session.PRLinks = parser.CombinePRLinks(p.Session.PRLinks, promptLinks, toolLinks)
 	if err := writePGSession(ctx, tx, p.Session, "raw-projection:"+group, nil, pgSessionWriteOptions{Machine: "hosted", UsageOnly: s.options.Content.ArchiveContent.UsageOnly(), SkipAliases: true}); err != nil {
 		return err
 	}
@@ -292,10 +419,38 @@ func (s *RawProjectionStore) writePayload(ctx context.Context, tx *sql.Tx, id, g
 			return err
 		}
 	}
+	if p.SessionTotal != nil {
+		if err := insertSessionUsageTotal(ctx, tx, id, p.SessionTotal); err != nil {
+			return err
+		}
+	}
 	if err := bulkInsertSecretFindings(ctx, tx, id, p.Findings); err != nil {
 		return err
 	}
-	return insertPGFrictionFindings(ctx, tx, id, p.Friction.Findings)
+	if !s.options.Content.ArchiveContent.UsageOnly() {
+		if _, err := publishRawRecency(ctx, tx, id, p.Signals); err != nil {
+			return err
+		}
+	}
+	return insertPGFrictionFindings(ctx, tx, id, p.Friction.Findings, false)
+}
+
+func refreshRawSessionAutomation(s db.Session, messages []db.Message, usageOnly bool) bool {
+	if db.IsAutomatedSessionMetadata(s.SessionKind, s.Entrypoint) {
+		return true
+	}
+	if usageOnly || !rawPayloadHasPromptText(s, messages) {
+		return s.IsAutomated
+	}
+	return db.IsAutomatedTranscript(s.UserMessageCount, messages, s.FirstMessage)
+}
+
+func rawPayloadHasPromptText(s db.Session, messages []db.Message) bool {
+	if s.FirstMessage != nil && strings.TrimSpace(*s.FirstMessage) != "" {
+		return true
+	}
+	_, ok := db.FirstUserMessageContent(messages)
+	return ok
 }
 
 func copyRawSignalFields(session *db.Session, signals db.SessionSignalUpdate) {

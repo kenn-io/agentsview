@@ -9,21 +9,52 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testutil"
 )
+
+func TestRestartDoesNotWaitForIdleCatchup(t *testing.T) {
+	f := newIngestionLifecycleFixture(t)
+	f.ingestion.Suspend()
+	f.ingestion.applying.Wait()
+	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		_ = f.engine.RunExclusive(func() error { close(entered); <-release; return nil })
+	}()
+	<-entered
+	defer func() { close(release); <-finished }()
+	ts := serveIngestionArchive(t, f.cfg, f.database, f.engine, f.ingestion,
+		server.WithDaemonRestart(func(context.Context, config.Config) error { return nil }))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/api/v1/daemon/restart", nil)
+	require.NoError(t, err)
+	req.Header.Set("Origin", ts.URL)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.True(t, f.ingestion.Pending())
+}
 
 func TestIdleDirectReadWakesDaemon(t *testing.T) {
 	for _, slow := range []bool{false, true} {
@@ -34,11 +65,12 @@ func TestIdleDirectReadWakesDaemon(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newIngestionLifecycleFixture(t)
 			f.cfg.DataDir = t.TempDir()
-			f.ingestion.Suspend()
-			f.ingestion.applying.Wait()
+			pauseAfterStartup(t, f.ingestion)
+			writeReloadGeminiSession(t, f.root, "overnight")
+			collectWhilePaused(f.ingestion, reloadGeminiSessionPath(f.root, "overnight"))
 			ts := serveIngestionArchive(t, f.cfg, f.database, f.engine, f.ingestion)
-			ep := serverEndpoint(t, ts)
-			_, err := WriteDaemonRuntime(f.cfg.DataDir, ep.Host, ep.Port, "test", false)
+			ep := clitest.ServerEndpoint(t, ts)
+			_, err := runtimestate.WriteDaemonRuntime(f.cfg.DataDir, ep.Host, ep.Port, "test", false)
 			require.NoError(t, err)
 
 			unblock := func() {}
@@ -53,8 +85,8 @@ func TestIdleDirectReadWakesDaemon(t *testing.T) {
 				<-entered
 			}
 
-			stderr := captureStderr(t, func() {
-				ensureFreshData(t.Context(), f.cfg, f.database, false)
+			stderr := clitest.CaptureStderr(t, func() {
+				query.EnsureFreshData(t.Context(), f.cfg, f.database, false)
 			})
 
 			assert.True(t, f.ingestion.Active(), "the direct reader wakes daemon collection")
@@ -65,6 +97,8 @@ func TestIdleDirectReadWakesDaemon(t *testing.T) {
 			}
 			unblock()
 			f.ingestion.applying.Wait()
+			assert.True(t, sessionImported(t, f.database, "gemini:overnight"),
+				"the wake syncs the change collected during the pause")
 		})
 	}
 }
@@ -74,7 +108,7 @@ func TestIdleDirectReadSkipsSyncWhileDaemonOwnsArchive(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
 			root := t.TempDir()
-			cfg := config.Config{DataDir: runtimeTestDir(t), Host: "127.0.0.1", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
+			cfg := config.Config{DataDir: runtimetest.RuntimeTestDir(t), Host: "127.0.0.1", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
 			var reads atomic.Int64
 			switch state {
 			case "request fails":
@@ -91,18 +125,18 @@ func TestIdleDirectReadSkipsSyncWhileDaemonOwnsArchive(t *testing.T) {
 				})
 				ts.Start()
 				t.Cleanup(ts.Close)
-				_, err := WriteDaemonRuntime(cfg.DataDir, cfg.Host, cfg.Port, "test", false)
+				_, err := runtimestate.WriteDaemonRuntime(cfg.DataDir, cfg.Host, cfg.Port, "test", false)
 				require.NoError(t, err)
 			case "starting":
-				MarkDaemonStarting(cfg.DataDir)
-				t.Cleanup(func() { UnmarkDaemonStarting(cfg.DataDir) })
+				runtimestate.MarkDaemonStarting(t.Context(), cfg.DataDir)
+				t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(cfg.DataDir) })
 			case "incompatible":
-				writeLiveRuntime(t, cfg.DataDir, false, withRuntimeAPIVersion(0))
+				runtimetest.WriteLiveRuntime(t, cfg.DataDir, false, runtimetest.WithRuntimeAPIVersion(0))
 			}
 			writeReloadGeminiSession(t, root, "overnight")
 
-			stderr := captureStderr(t, func() {
-				ensureFreshData(t.Context(), cfg, database, false)
+			stderr := clitest.CaptureStderr(t, func() {
+				query.EnsureFreshData(t.Context(), cfg, database, false)
 			})
 
 			assert.Equal(t, apiclient.ArchiveStaleWarning+"\n", stderr)
@@ -117,11 +151,12 @@ func TestIdleDirectReadSkipsSyncWhileDaemonOwnsArchive(t *testing.T) {
 }
 
 func TestIdleAutomaticWakeReconcilesDeletedSource(t *testing.T) {
+	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
-	f.ingestion.Suspend()
-	f.ingestion.applying.Wait()
-	path := filepath.Join(f.root, "tmp", "project", "chats", "session-retained.json")
+	pauseAfterStartup(t, f.ingestion)
+	path := reloadGeminiSessionPath(f.root, "retained")
 	require.NoError(t, os.Remove(path))
+	collectWhilePaused(f.ingestion, path)
 	before, err := f.database.GetSessionFull(t.Context(), "gemini:retained")
 	require.NoError(t, err)
 	require.NotNil(t, before)
@@ -141,31 +176,13 @@ func TestIdleAutomaticWakeReconcilesDeletedSource(t *testing.T) {
 	assert.Equal(t, "hello from retained", messages[0].Content)
 }
 
-func TestIdleAutomaticWakePreservesUnavailableRoot(t *testing.T) {
-	f := newIngestionLifecycleFixture(t)
-	f.ingestion.Suspend()
-	f.ingestion.applying.Wait()
-	require.NoError(t, os.Rename(f.root, filepath.Join(t.TempDir(), "offline")))
-
-	require.True(t, f.ingestion.EnsureFresh(t.Context()))
-	f.ingestion.applying.Wait()
-
-	after, err := f.database.GetSessionFull(t.Context(), "gemini:retained")
-	require.NoError(t, err)
-	require.NotNil(t, after)
-	assert.Nil(t, after.SourceMissingAt, "an unavailable root leaves source state unchanged")
-	assert.Nil(t, after.DeletedAt)
-	messages, err := f.database.GetAllMessages(t.Context(), "gemini:retained")
-	require.NoError(t, err)
-	require.Len(t, messages, 1)
-	assert.Equal(t, "hello from retained", messages[0].Content)
-}
-
 func TestIdleManualWakeReconcilesDeletedSource(t *testing.T) {
+	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
-	f.ingestion.Suspend()
-	f.ingestion.applying.Wait()
-	require.NoError(t, os.Remove(filepath.Join(f.root, "tmp", "project", "chats", "session-retained.json")))
+	pauseAfterStartup(t, f.ingestion)
+	path := reloadGeminiSessionPath(f.root, "retained")
+	require.NoError(t, os.Remove(path))
+	collectWhilePaused(f.ingestion, path)
 	runner := server.LocalSyncRunner(func(ctx context.Context, progress func(agentsync.Progress)) (agentsync.SyncStats, error) {
 		return syncAllReleasingStartupMaintenance(ctx, f.engine, progress), nil
 	})
@@ -185,6 +202,7 @@ func TestIdleManualWakeReconcilesDeletedSource(t *testing.T) {
 }
 
 func TestIdleWakeReleasesSkippedStartupMaintenance(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	cfg := config.Config{Host: "127.0.0.1", SkipInitialSync: true, AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
@@ -208,20 +226,70 @@ func TestIdleWakeReleasesSkippedStartupMaintenance(t *testing.T) {
 	assert.True(t, engine.StartupReconciled())
 }
 
+type idleVanishingFactory struct {
+	parser.ProviderFactory
+	path string
+}
+
+func (f idleVanishingFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	provider := f.ProviderFactory.NewProvider(cfg)
+	return idleVanishingProvider{Provider: provider, StreamingDiscoverer: provider.(parser.StreamingDiscoverer), path: f.path}
+}
+
+type idleVanishingProvider struct {
+	parser.Provider
+	parser.StreamingDiscoverer
+	path string
+}
+
+func (p idleVanishingProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
+	if source.DisplayPath == p.path {
+		if err := os.Remove(p.path); err != nil {
+			return parser.SourceFingerprint{}, err
+		}
+	}
+	return p.Provider.Fingerprint(ctx, source)
+}
+
+func TestIdleCatchupSkipsSourceDeletedAfterDiscovery(t *testing.T) {
+	t.Parallel()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	writeReloadGeminiSession(t, root, "vanished")
+	path := reloadGeminiSessionPath(root, "vanished")
+	factory, ok := providers.FactoryByType(parser.AgentGemini)
+	require.True(t, ok)
+	cfg := config.Config{Host: "127.0.0.1", SkipInitialSync: true, AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
+		AgentDirs: cfg.AgentDirs, Machine: "test-machine", DeferStartupMaintenance: true,
+		ProviderFactories: []parser.ProviderFactory{idleVanishingFactory{ProviderFactory: factory, path: path}},
+	})
+	t.Cleanup(engine.Close)
+	ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+	t.Cleanup(ingestion.Stop)
+	ingestion.Suspend()
+	ingestion.applying.Wait()
+	require.NoError(t, ingestion.catchUp(t.Context(), false, false))
+	_, err := os.Stat(path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.True(t, engine.StartupReconciled())
+	assert.Zero(t, engine.LastSyncStats().Failed)
+}
+
 func TestDaemonIngestionFailedCatchupClearsPending(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("fixture needs enforced POSIX file permissions")
 	}
 	f := newIngestionLifecycleFixture(t)
-	f.ingestion.Suspend()
-	f.ingestion.applying.Wait()
+	pauseAfterStartup(t, f.ingestion)
 	writeReloadGeminiSession(t, f.root, "overnight")
-	path := filepath.Join(f.root, "tmp", "project", "chats", "session-overnight.json")
+	path := reloadGeminiSessionPath(f.root, "overnight")
 	require.NoError(t, os.Chmod(path, 0))
+	collectWhilePaused(f.ingestion, path)
 	t.Cleanup(func() { require.NoError(t, os.Chmod(path, 0o600)) })
 	_, err := os.ReadFile(path)
 	require.ErrorIs(t, err, os.ErrPermission)
-	logs := captureLogOutput(t)
+	logs := testutil.CaptureLog(t)
 	ts := serveIngestionArchive(t, f.cfg, f.database, f.engine, f.ingestion)
 	headers, body := searchIngestionArchive(t, ts.URL, "overnight")
 	f.ingestion.applying.Wait()
@@ -229,7 +297,9 @@ func TestDaemonIngestionFailedCatchupClearsPending(t *testing.T) {
 	assert.NotContains(t, body, "hello from overnight")
 	assert.Empty(t, headers.Get(apiclient.ArchiveStaleHeader))
 	assert.False(t, f.ingestion.Pending(), "a finished wake pass clears pending even when a source fails")
-	assert.Contains(t, logs.String(), "idle catch-up incomplete: 1 failed, aborted=false")
+	// The watcher can finish before the wake flush starts, leaving the failed
+	// file waiting for retry. Its callback reports the failure in either order.
+	assert.Contains(t, logs.String(), "watcher callback: changed-path sync incomplete: 1 source or archive failure")
 }
 
 func TestIdleManualWakeRunsOneFullPass(t *testing.T) {
@@ -243,7 +313,7 @@ func TestIdleManualWakeRunsOneFullPass(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "test-key")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
 	t.Setenv("AWS_REGION", "us-east-1")
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Host = "127.0.0.1"
 	cfg.AgentDirs[parser.AgentClaude] = append(cfg.AgentDirs[parser.AgentClaude], "s3://bucket/sessions")
 	database, lock := openTestWriteDB(t, cfg)

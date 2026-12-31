@@ -3,8 +3,11 @@ package export
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -19,17 +22,77 @@ const (
 	// ReportingJointSchemaVersion adds opt-in session-free joint bucket cells,
 	// with project contributions partitioned by identity evidence.
 	ReportingJointSchemaVersion = 5
+	// ReportingAccountSchemaVersion adds Cursor account usage parts.
+	ReportingAccountSchemaVersion = 6
+	// ReportingCursorSchemaVersion adds Cursor event and poll ledgers and
+	// reports Codex cloud sessions under their account.
+	ReportingCursorSchemaVersion = 7
+	// ReportingTouchSchemaVersion attributes replies to touched repositories.
+	ReportingTouchSchemaVersion = 8
+	// ReportingStartFolderSchemaVersion adds optional start folder attribution.
+	ReportingStartFolderSchemaVersion = 9
+	// ReportingSessionSchemaVersion adds session attribution to joint cells.
+	ReportingSessionSchemaVersion = 10
 )
 
 // IsSupportedReportingSchemaVersion reports whether reporting exports can
 // still produce the requested wire semantics.
 func IsSupportedReportingSchemaVersion(version int) bool {
-	return version == ReportingSchemaVersion || version == ReportingJointSchemaVersion
+	return version == ReportingSchemaVersion || IsJointReportingSchema(version)
+}
+
+// IsJointReportingSchema reports whether the schema includes joint activity.
+func IsJointReportingSchema(version int) bool {
+	return version == ReportingJointSchemaVersion || IsAccountReportingSchema(version)
+}
+
+// IsAccountReportingSchema reports whether the schema includes account parts.
+func IsAccountReportingSchema(version int) bool {
+	return version == ReportingAccountSchemaVersion || IsCursorReportingSchema(version)
+}
+
+// IsCursorReportingSchema reports whether the schema includes Cursor ledgers.
+func IsCursorReportingSchema(version int) bool {
+	return version == ReportingCursorSchemaVersion || IsTouchReportingSchema(version)
+}
+
+// IsTouchReportingSchema reports whether the schema attributes touched repositories.
+func IsTouchReportingSchema(version int) bool {
+	return version == ReportingTouchSchemaVersion || version == ReportingStartFolderSchemaVersion || IsSessionReportingSchema(version)
+}
+
+// IsSessionReportingSchema reports whether joint cells identify sessions.
+func IsSessionReportingSchema(version int) bool {
+	return version == ReportingSessionSchemaVersion
+}
+
+// ReportingCursorEvent identifies one Cursor billing event across archives.
+type ReportingCursorEvent struct {
+	ConversationID   string      `json:"conversation_id,omitempty"`
+	At               string      `json:"at"`
+	Key              string      `json:"key"`
+	Model            string      `json:"model"`
+	InputTokens      int64       `json:"input_tokens"`
+	OutputTokens     int64       `json:"output_tokens"`
+	CacheWriteTokens int64       `json:"cache_write_tokens"`
+	CacheReadTokens  int64       `json:"cache_read_tokens"`
+	Cost             money.Money `json:"cost"`
+	Account          string      `json:"account"`
+	PolledAt         string      `json:"polled_at"`
+}
+
+// ReportingCursorPoll records the latest observed poll for an account-hour.
+type ReportingCursorPoll struct {
+	Account  string `json:"account"`
+	PolledAt string `json:"polled_at"`
 }
 
 // ReportingHour is one immutable UTC-hour export. Digest identifies the
 // canonical document body with the derived Digest field omitted.
 type ReportingHour struct {
+	CursorEvents   []ReportingCursorEvent   `json:"cursor_events,omitempty"`
+	CursorPolls    []ReportingCursorPoll    `json:"cursor_polls,omitempty"`
+	PolledAt       string                   `json:"polled_at,omitempty"`
 	SchemaVersion  int                      `json:"schema_version"`
 	BucketSeconds  int                      `json:"bucket_seconds,omitzero"`
 	Period         string                   `json:"period"`
@@ -235,6 +298,9 @@ func FinalizeReportingHour(hour ReportingHour) (ReportingHour, []byte, error) {
 
 	digest, err := DigestCanonical(reportingHourDigestInput{
 		SchemaVersion:  hour.SchemaVersion,
+		CursorEvents:   hour.CursorEvents,
+		CursorPolls:    hour.CursorPolls,
+		PolledAt:       hour.PolledAt,
 		BucketSeconds:  hour.BucketSeconds,
 		Period:         hour.Period,
 		HasData:        hour.HasData,
@@ -327,6 +393,9 @@ func FinalizeReportingDay(day ReportingDay) (ReportingDay, []byte, error) {
 }
 
 type reportingHourDigestInput struct {
+	CursorEvents   []ReportingCursorEvent   `json:"cursor_events,omitempty"`
+	CursorPolls    []ReportingCursorPoll    `json:"cursor_polls,omitempty"`
+	PolledAt       string                   `json:"polled_at,omitempty"`
 	SchemaVersion  int                      `json:"schema_version"`
 	BucketSeconds  int                      `json:"bucket_seconds,omitzero"`
 	Period         string                   `json:"period"`
@@ -347,6 +416,15 @@ func parseReportingHour(value string) (time.Time, error) {
 }
 
 func normalizeReportingHour(hour ReportingHour) ReportingHour {
+	hour.CursorEvents = slices.Clone(hour.CursorEvents)
+	hour.CursorPolls = slices.Clone(hour.CursorPolls)
+	slices.SortFunc(hour.CursorEvents, func(a, b ReportingCursorEvent) int {
+		if c := strings.Compare(a.Key, b.Key); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ConversationID, b.ConversationID)
+	})
+	slices.SortFunc(hour.CursorPolls, func(a, b ReportingCursorPoll) int { return strings.Compare(a.Account, b.Account) })
 	hour.Activity.Buckets = cloneOrEmpty(hour.Activity.Buckets)
 	hour.Activity.ByModel = cloneOrEmpty(hour.Activity.ByModel)
 	hour.Activity.ByAgent = cloneOrEmpty(hour.Activity.ByAgent)
@@ -418,6 +496,19 @@ func validateReportingBuckets(
 				"reporting bucket %d starts at %q, want %q",
 				i, bucket.Start, want,
 			)
+		}
+	}
+	return nil
+}
+
+// ValidateReportingStartFolders checks the start folder attribution options.
+func ValidateReportingStartFolders(schema int, byMachine bool, folders []string) error {
+	if len(folders) > 0 && (schema != ReportingStartFolderSchemaVersion && !IsSessionReportingSchema(schema) || !byMachine) {
+		return errors.New("--mark-start-folder requires --schema-version 9 or 10 and --by-machine")
+	}
+	for _, folder := range folders {
+		if folder == "" || !utf8.ValidString(folder) {
+			return errors.New("--mark-start-folder needs a non-empty UTF-8 path")
 		}
 	}
 	return nil

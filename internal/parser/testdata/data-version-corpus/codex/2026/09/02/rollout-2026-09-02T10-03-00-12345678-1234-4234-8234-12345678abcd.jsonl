@@ -1,0 +1,4 @@
+{"type":"session_meta","timestamp":"2026-09-02T10:03:00Z","payload":{"id":"12345678-1234-4234-8234-12345678abcd","cwd":"/work/site","originator":"codex_cli_rs"}}
+{"type":"response_item","timestamp":"2026-09-02T10:03:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"$deploy-it please"}]}}
+{"type":"response_item","timestamp":"2026-09-02T10:03:02Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<skill>\n<name>deploy-it</name>\n<path>/skills/deploy-it/SKILL.md</path>\nInstructions</skill>"}]}}
+{"type":"response_item","timestamp":"2026-09-02T10:03:03Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Deployed."}]}}

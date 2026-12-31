@@ -14,6 +14,7 @@ import (
 )
 
 func TestBuildSessionToolSequences_UTF8AndCallCap(t *testing.T) {
+	t.Parallel()
 	input := strings.Repeat("é", 300)
 	result := strings.Repeat("界", 400)
 	rows := make([]signals.ToolCallRow, 12)
@@ -111,6 +112,7 @@ func TestBuildSessionToolSequences_ResultLengthSemantics(t *testing.T) {
 }
 
 func TestBuildSessionToolSequences_BoundedRetainedOutput(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{25, 250} {
 		var rows []signals.ToolCallRow
 		ordinal := 0

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 )
 
 var (
@@ -27,7 +27,8 @@ const (
 	// leave ample room for unusually long sessions without letting many valid
 	// chunks amplify during aggregation. Sixteen references accommodate uneven
 	// 32 MiB chunks; the aggregate byte cap remains the final session bound.
-	maxManifestSegments    = 16
+	// MaxManifestSegments bounds segment references in a manifest.
+	MaxManifestSegments    = 16
 	maxManifestUsageEvents = 32_768
 	maxSegmentMessages     = 4_096
 	maxSessionMessages     = 32_768
@@ -79,7 +80,7 @@ type artifactLimits struct {
 
 func productionArtifactLimits() artifactLimits {
 	return artifactLimits{
-		manifestSegments:    maxManifestSegments,
+		manifestSegments:    MaxManifestSegments,
 		manifestUsageEvents: maxManifestUsageEvents,
 		planUsageGroups:     maxManifestPlanUsageGroups,
 		segmentMessages:     maxSegmentMessages,
@@ -94,8 +95,8 @@ func productionArtifactLimits() artifactLimits {
 	}
 }
 
-func artifactExportLoadLimits(limits artifactLimits) db.ArtifactExportLoadLimits {
-	return db.ArtifactExportLoadLimits{
+func artifactExportLoadLimits(limits artifactLimits) artifactdb.ArtifactExportLoadLimits {
+	return artifactdb.ArtifactExportLoadLimits{
 		Messages:            limits.sessionMessages,
 		UsageEvents:         limits.manifestUsageEvents,
 		MessageToolCalls:    limits.messageToolCalls,
@@ -114,7 +115,7 @@ func rejectArtifactExportf(format string, args ...any) error {
 }
 
 func classifyArtifactExportLoadError(err error) error {
-	if errors.Is(err, db.ErrArtifactExportLimit) {
+	if errors.Is(err, artifactdb.ErrArtifactExportLimit) {
 		return fmt.Errorf("%w: %w", ErrArtifactExportRejected, err)
 	}
 	return err
@@ -122,7 +123,7 @@ func classifyArtifactExportLoadError(err error) error {
 
 func isDeterministicArtifactExportError(err error) bool {
 	return errors.Is(err, ErrArtifactExportRejected) ||
-		errors.Is(err, db.ErrArtifactExportLimit)
+		errors.Is(err, artifactdb.ErrArtifactExportLimit)
 }
 
 type nestedCollectionCounts struct {

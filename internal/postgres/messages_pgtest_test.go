@@ -3,6 +3,7 @@
 package postgres
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,7 +13,8 @@ import (
 )
 
 func TestStoreSearchILIKE(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -33,7 +35,8 @@ func TestStoreSearchILIKE(t *testing.T) {
 }
 
 func TestPGSearchDeduplication(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	// store-test-001 has 2 messages; searching "hello" only matches ordinal 0.
@@ -52,7 +55,8 @@ func TestPGSearchDeduplication(t *testing.T) {
 }
 
 func TestPGSearchSnippetUsesWinningMessage(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 	pg, err := Open(t.Context(), pgURL, testSchema, false)
 	require.NoError(t, err)
@@ -81,7 +85,8 @@ func TestPGSearchSnippetUsesWinningMessage(t *testing.T) {
 }
 
 func TestPGSearchRecencySort(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	// Open a write connection to insert additional test data.
@@ -134,7 +139,8 @@ func TestPGSearchRecencySort(t *testing.T) {
 }
 
 func TestPGSearchRelevanceSort(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	pg, err := Open(t.Context(), pgURL, testSchema, false)
@@ -197,7 +203,8 @@ func TestPGSearchRelevanceSort(t *testing.T) {
 }
 
 func TestPGSearchNullTimestampSorting(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	pg, err := Open(t.Context(), pgURL, testSchema, false)
@@ -288,7 +295,8 @@ func TestPGSearchNullTimestampSorting(t *testing.T) {
 }
 
 func TestPGSearchSystemMessageExcluded(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	pg, err := Open(t.Context(), pgURL, testSchema, false)
@@ -344,7 +352,8 @@ func TestPGSearchSystemMessageExcluded(t *testing.T) {
 // does not appear in global search results when all its messages are
 // system messages (the EXISTS guard in the name branch).
 func TestPGSearchNameBranchExcludesSystemOnlySessions(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	pg, err := Open(t.Context(), pgURL, testSchema, false)
@@ -439,7 +448,8 @@ func TestPGSearchNameBranchExcludesSystemOnlySessions(t *testing.T) {
 // (the in-session Cmd+F find-bar) excludes system messages since the
 // frontend hides them and matching would produce phantom highlights.
 func TestPGSearchSessionExcludesSystemMessages(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	pg, err := Open(t.Context(), pgURL, testSchema, false)
@@ -488,7 +498,8 @@ func TestPGSearchSessionExcludesSystemMessages(t *testing.T) {
 }
 
 func TestPGSearchSessionNameMatch(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	pg, err := Open(t.Context(), pgURL, testSchema, false)
@@ -502,7 +513,7 @@ func TestPGSearchSessionNameMatch(t *testing.T) {
 			(id, machine, project, agent, first_message, display_name,
 			 started_at, message_count, user_message_count)
 		VALUES
-			('name-match-001', 'test-machine', 'test-project', 'claude',
+			('name-match-001', 'test-machine', 'uniqueprojectterm', 'claude',
 			 'first msg text', 'uniquedisplayterm session',
 			 '2026-03-15T10:00:00Z'::timestamptz, 1, 1)
 		ON CONFLICT (id) DO NOTHING`)
@@ -529,10 +540,18 @@ func TestPGSearchSessionNameMatch(t *testing.T) {
 	assert.Equal(t, "name-match-001", r.SessionID)
 	assert.Equal(t, -1, r.Ordinal, "name-only match")
 	assert.NotEmpty(t, r.Name, "Name field is empty")
+
+	page, err = store.Search(t.Context(), db.SearchFilter{
+		Query: "uniqueprojectterm", Limit: 10,
+	})
+	require.NoError(t, err, "Search by project name")
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, "name-match-001", page.Results[0].SessionID)
 }
 
 func TestPGSearchRecencyNameOnlyBeatsOlderContent(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	pg, err := Open(t.Context(), pgURL, testSchema, false)
@@ -586,7 +605,8 @@ func TestPGSearchRecencyNameOnlyBeatsOlderContent(t *testing.T) {
 // snippet returned is the first_message (the matching field), not the
 // display_name.
 func TestPGSearchSnippetMatchingField(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	pg, err := Open(t.Context(), pgURL, testSchema, false)
@@ -631,19 +651,20 @@ func TestPGSearchSnippetMatchingField(t *testing.T) {
 	assert.Equal(t, "snippetfieldterm in first message", r.Snippet)
 }
 
+// messagesTestSchema is the schema the GetMessages tests read through.
+const messagesTestSchema = "agentsview_messages_test"
+
 // TestGetMessagesIsSystemField verifies that GetMessages and GetAllMessages
 // correctly populate db.Message.IsSystem from the is_system column.
 func TestGetMessagesIsSystemField(t *testing.T) {
-	pgURL := testPGURL(t)
-
-	const schema = "agentsview_is_system_test"
+	t.Parallel()
+	const schema = messagesTestSchema
+	pgURL := testPGSchemaURL(t, schema)
 	pg, err := Open(t.Context(), pgURL, schema, true)
 	require.NoError(t, err, "Open")
 	defer pg.Close()
 
 	ctx := t.Context()
-	_, err = pg.ExecContext(t.Context(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
-	require.NoError(t, err, "drop schema")
 	require.NoError(t, EnsureSchema(ctx, pg, schema), "EnsureSchema")
 
 	_, err = pg.ExecContext(t.Context(), `
@@ -690,16 +711,14 @@ func TestGetMessagesIsSystemField(t *testing.T) {
 // round-trip coverage (db.TestResolveToolCallsDerivesPositionalCallIndex) so
 // GetMessages/GetAllMessages consumers see these fields at parity.
 func TestGetMessagesToolCallFilePathAndCallIndex(t *testing.T) {
-	pgURL := testPGURL(t)
-
-	const schema = "agentsview_toolcall_fields_test"
+	t.Parallel()
+	const schema = messagesTestSchema
+	pgURL := testPGSchemaURL(t, schema)
 	pg, err := Open(t.Context(), pgURL, schema, true)
 	require.NoError(t, err, "Open")
 	defer pg.Close()
 
 	ctx := t.Context()
-	_, err = pg.ExecContext(t.Context(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
-	require.NoError(t, err, "drop schema")
 	require.NoError(t, EnsureSchema(ctx, pg, schema), "EnsureSchema")
 
 	_, err = pg.ExecContext(t.Context(), `
@@ -756,16 +775,14 @@ func TestGetMessagesToolCallFilePathAndCallIndex(t *testing.T) {
 // ID matches the existing convention used by TurnRow.MessageID
 // and CallRow.MessageID in session_timing.go.
 func TestGetMessagesIDPopulated(t *testing.T) {
-	pgURL := testPGURL(t)
-
-	const schema = "agentsview_msg_id_test"
+	t.Parallel()
+	const schema = messagesTestSchema
+	pgURL := testPGSchemaURL(t, schema)
 	pg, err := Open(t.Context(), pgURL, schema, true)
 	require.NoError(t, err, "Open")
 	defer pg.Close()
 
 	ctx := t.Context()
-	_, err = pg.ExecContext(t.Context(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
-	require.NoError(t, err, "drop schema")
 	require.NoError(t, EnsureSchema(ctx, pg, schema), "EnsureSchema")
 
 	_, err = pg.ExecContext(t.Context(), `
@@ -846,7 +863,8 @@ func TestGetMessagesIDPopulated(t *testing.T) {
 // (hyphen, colon, embedded quote), whether raw or explicitly quoted, must match
 // content and not error. ILIKE has no FTS-operator hazard, but this pins parity.
 func TestPGSearchOperatorTokenNoError(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	pg, err := Open(t.Context(), pgURL, testSchema, false)
@@ -892,7 +910,8 @@ func TestPGSearchOperatorTokenNoError(t *testing.T) {
 // only when every term appears in its content (AND), matching SQLite FTS5's
 // implicit AND so the same user query behaves identically across backends.
 func TestPGSearchMultiTermAND(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	pg, err := Open(t.Context(), pgURL, testSchema, false)
@@ -933,4 +952,47 @@ func TestPGSearchMultiTermAND(t *testing.T) {
 	require.NoError(t, err, "Search")
 	require.Len(t, page.Results, 1, "only the session containing both terms")
 	assert.Equal(t, "andboth-001", page.Results[0].SessionID, "session")
+}
+
+func TestPGSearchSnippetKeepsWholeCharacters(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
+	ensureStoreSchema(t, pgURL)
+
+	pg, err := Open(t.Context(), pgURL, testSchema, false)
+	require.NoError(t, err, "Open")
+	defer pg.Close()
+
+	// Both edges of the 200-character window land inside a joined emoji.
+	const coder = "\U0001f469\u200d\U0001f4bb"
+	window := strings.Repeat("y", 49) + "wholecharterm" + strings.Repeat("z", 136)
+	content := strings.Repeat("x", 100) + coder + window + coder + "tail"
+	_, err = pg.ExecContext(t.Context(), `
+		INSERT INTO sessions
+			(id, machine, project, agent, first_message, started_at,
+			 message_count, user_message_count)
+		VALUES
+			('snippet-chars-001', 'test-machine', 'test-project', 'claude',
+			 'emoji snippet', '2026-03-16T10:00:00Z'::timestamptz, 1, 1)
+		ON CONFLICT (id) DO NOTHING`)
+	require.NoError(t, err, "insert session")
+	_, err = pg.ExecContext(t.Context(), `
+		INSERT INTO messages
+			(session_id, ordinal, role, content, timestamp, content_length)
+		VALUES
+			('snippet-chars-001', 0, 'user', $1,
+			 '2026-03-16T10:00:00Z'::timestamptz, $2)
+		ON CONFLICT DO NOTHING`, content, len(content))
+	require.NoError(t, err, "insert message")
+
+	store, err := NewStore(t.Context(), pgURL, testSchema, true)
+	require.NoError(t, err, "NewStore")
+	defer store.Close()
+
+	page, err := store.Search(t.Context(), db.SearchFilter{
+		Query: "wholecharterm", Limit: 10,
+	})
+	require.NoError(t, err, "Search")
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, "..."+window+"...", page.Results[0].Snippet)
 }

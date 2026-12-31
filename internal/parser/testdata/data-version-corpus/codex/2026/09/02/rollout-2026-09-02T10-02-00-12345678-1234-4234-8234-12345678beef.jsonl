@@ -1,0 +1,4 @@
+{"type": "session_meta", "payload": {"id": "12345678-1234-4234-8234-12345678beef", "cwd": "/workspace/sample"}}
+{"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<user_action>review</user_action>"}]}}
+{"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<user_shell_command>\n<command>\ngit status\n</command>\n<result>\nExit code: 0\nDuration: 0.1 seconds\nOutput:\nclean\n</result>\n</user_shell_command>"}]}}
+{"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "review @notes.txt"}]}}

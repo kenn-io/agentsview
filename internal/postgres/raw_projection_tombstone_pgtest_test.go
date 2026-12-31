@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -24,6 +25,7 @@ func (f projectionFixture) hosted(t *testing.T) *HostedStore {
 }
 
 func TestRawProjectionTombstoneRetainsArchivedSession(t *testing.T) {
+	t.Parallel()
 	appended := projectionOutcome("needle")
 	appended.Outcome.Results[0].Result.Messages = append(appended.Outcome.Results[0].Result.Messages, parser.ParsedMessage{Ordinal: 2, Role: parser.RoleUser, Content: "follow-up"})
 	tests := []struct {
@@ -99,9 +101,48 @@ func TestRawProjectionTombstoneRetainsArchivedSession(t *testing.T) {
 	}
 }
 
+func TestFrictionObservedRetryIgnoresLegacyTombstoneReplay(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	ctx := t.Context()
+	outcome := projectionOutcome("read the saved file")
+	parsed := &outcome.Outcome.Results[0].Result
+	parsed.Session.ID, parsed.Session.Agent = "fx:portable", parser.AgentFx
+	call := parser.ParsedToolCall{ToolUseID: "failure", ToolName: "read_file", InputJSON: `{"path":"widget.go"}`}
+	retry := call
+	retry.ToolUseID = "retry"
+	parsed.Messages[1].ToolCalls = []parser.ParsedToolCall{call}
+	// Both fx results have legacy sources without proof of complete inline text.
+	parsed.Messages = append(parsed.Messages,
+		parser.ParsedMessage{Ordinal: 2, Role: parser.RoleUser, ToolResults: []parser.ParsedToolResult{{
+			ToolUseID: call.ToolUseID, Source: "tool_result", Status: "errored", ContentText: "File does not exist",
+		}}},
+		parser.ParsedMessage{Ordinal: 3, Role: parser.RoleAssistant, ToolCalls: []parser.ParsedToolCall{retry}},
+		parser.ParsedMessage{Ordinal: 4, Role: parser.RoleUser, ToolResults: []parser.ParsedToolResult{{
+			ToolUseID: retry.ToolUseID, Source: "tool_result", Status: "completed", ContentText: "package widget",
+		}}},
+	)
+	m, accepted := f.accept(t, "device-a", "capture", "", parser.AgentFx)
+	require.NoError(t, f.sink.Project(ctx, f.lease(t, m), m, outcome))
+	resolved, err := f.sink.Resolve(ctx, parsed.Session.ID)
+	require.NoError(t, err)
+	require.Equal(t, RawIdentityUnique, resolved.State)
+	_, err = f.runtime.ExecContext(ctx, `UPDATE sessions SET data_version = 197, friction_rules_version = 'stale' WHERE id = $1`, resolved.SessionID)
+	require.NoError(t, err)
+	f.tombstone(t, m, "tombstone", accepted.Receipt)
+
+	store := &Store{pg: f.runtime}
+	findings, _, err := store.ListFrictionFindings(ctx, frictiondb.FrictionFindingFilter{SessionID: resolved.SessionID, Kind: "error"})
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	assert.Equal(t, new(1), findings[0].MessageOrdinal)
+	assert.Nil(t, findings[0].Retry)
+}
+
 // Another device's shorter copy must not replace the longer transcript just
 // because the device that captured it no longer holds the file.
 func TestRawProjectionTombstoneKeepsLongerCopyFromDepartedDevice(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	h := f.hosted(t)
 	short := projectionOutcome("same prompt")
@@ -129,6 +170,7 @@ func TestRawProjectionTombstoneKeepsLongerCopyFromDepartedDevice(t *testing.T) {
 // Retention covers only a source leaving its device. Sessions the user, the
 // parser, or the provider already removed stay removed.
 func TestRawProjectionTombstoneDoesNotRestoreRemovedSessions(t *testing.T) {
+	t.Parallel()
 	type fixture struct {
 		projectionFixture
 		h        *HostedStore
@@ -201,6 +243,7 @@ func TestRawProjectionTombstoneDoesNotRestoreRemovedSessions(t *testing.T) {
 // A parser upgrade reschedules each source's current head. For a departed
 // source that head is the tombstone, which must still withdraw nothing.
 func TestRawProjectionTombstoneReparseRetainsSession(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	h := f.hosted(t)
 	m, accepted := f.accept(t, "device-a", "visible", "")
@@ -228,6 +271,7 @@ func TestRawProjectionTombstoneReparseRetainsSession(t *testing.T) {
 }
 
 func TestRawProjectionRejectsTombstoneCarryingParseOutcome(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		outcome parser.ParseOutcome
@@ -263,6 +307,7 @@ func TestRawProjectionRejectsTombstoneCarryingParseOutcome(t *testing.T) {
 // A departed device sends no further snapshot, so a copy that conflicts with
 // another device's stays a variant until the user deletes it.
 func TestRawProjectionTombstoneKeepsDivergentVariantUntilUserDeletesIt(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	h := f.hosted(t)
 	a, _ := f.accept(t, "device-a", "kept", "")

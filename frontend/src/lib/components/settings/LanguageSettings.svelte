@@ -57,7 +57,7 @@
   }
 </script>
 
-<div class="setting-row compact">
+<div class="setting-row">
   <span class="setting-label">{m.settings_language_label()}</span>
   <Typeahead
     options={localeOptions}
@@ -69,19 +69,3 @@
     onselect={handleLocaleSelect}
   />
 </div>
-
-<style>
-  .setting-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-
-  .setting-label {
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text-secondary);
-    white-space: nowrap;
-  }
-</style>

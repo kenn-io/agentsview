@@ -1,0 +1,1 @@
+Allow an optional IANA timezone for date ranges on GET /api/v1/search, defaulting to UTC.

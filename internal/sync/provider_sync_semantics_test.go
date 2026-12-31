@@ -11,11 +11,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
-
-const semanticTestAgent parser.AgentType = "semantic-sync-test"
 
 type semanticTestFactory struct {
 	provider *semanticTestProvider
@@ -43,7 +45,7 @@ func (p semanticTestScopedProvider) ResolveReconciliationScopes(
 func (f semanticTestFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
 	return semanticTestScopedProvider{
 		semanticTestProvider: f.provider,
-		scopes:               perCallScopeProviderBase(f.provider.ProviderBase, cfg),
+		scopes:               syncfixture.PerCallScopeProviderBase(f.provider.ProviderBase, cfg),
 	}
 }
 
@@ -131,7 +133,7 @@ func semanticTestResult(
 	fingerprint parser.SourceFingerprint,
 ) parser.ParseResultOutcome {
 	return parser.ParseResultOutcome{
-		Result: processFixtureResult(
+		Result: syncfixture.FixtureResult(
 			id, parser.AgentOmnigent, "semantic-project", path, fingerprint,
 		),
 		DataVersion: parser.DataVersionCurrent,
@@ -183,7 +185,7 @@ func newContainerSemanticProvider(
 
 func newSemanticTestEngine(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	root string,
 	provider *semanticTestProvider,
 ) *Engine {
@@ -206,21 +208,22 @@ func newSemanticTestEngine(
 func collectSemanticTestResult(
 	engine *Engine,
 	file parser.DiscoveredFile,
-	result processResult,
+	result sourcefile.Result,
 ) SyncStats {
-	results := make(chan syncJob, 1)
-	results <- syncJob{
-		path: file.Path, agent: file.Agent, processResult: result,
+	results := make(chan FileResult, 1)
+	results <- FileResult{
+		Path: file.Path, agent: file.Agent, Result: result,
 	}
 	close(results)
 	return engine.collectAndBatch(
-		context.Background(), results, 1, 1, nil, syncWriteDefault,
+		context.Background(), results, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 }
 
 func TestOmnigentWholeContainerCachePromotesAfterSuccessfulWrite(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	container := filepath.Join(root, "chat.db")
@@ -245,10 +248,10 @@ func TestOmnigentWholeContainerCachePromotesAfterSuccessfulWrite(
 		ProviderSource: &source, ProviderProcess: true,
 	}
 
-	result := engine.processFile(t.Context(), file)
+	result := engine.files.Process(t.Context(), file)
 
-	require.NoError(t, result.err)
-	require.Len(t, result.results, 2)
+	require.NoError(t, result.Err)
+	require.Len(t, result.Results, 2)
 	assert.Empty(t, engine.SnapshotSkipCache(),
 		"container cache must not be promoted before member writes")
 
@@ -261,7 +264,7 @@ func TestOmnigentWholeContainerCachePromotesAfterSuccessfulWrite(
 		require.NoError(t, err)
 		assert.NotNil(t, stored)
 	}
-	wantKey := providerProcessCacheKey(file, source, fingerprint, provider.Capabilities().Sync)
+	wantKey := sourcefile.ProviderProcessCacheKey(file, source, fingerprint, provider.Capabilities().Sync)
 	assert.Equal(t, map[string]int64{wantKey: fingerprint.MTimeNS},
 		engine.SnapshotSkipCache())
 }
@@ -269,6 +272,7 @@ func TestOmnigentWholeContainerCachePromotesAfterSuccessfulWrite(
 func TestOmnigentCachedStateRestorationReparsesChangedSource(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	container := filepath.Join(root, "chat.db")
@@ -295,34 +299,34 @@ func TestOmnigentCachedStateRestorationReparsesChangedSource(
 		return true, nil
 	}
 	engine := newSemanticTestEngine(t, database, root, provider)
-	initialKey := providerProcessCacheKey(
+	initialKey := sourcefile.ProviderProcessCacheKey(
 		parser.DiscoveredFile{Path: container, Agent: parser.AgentOmnigent},
 		source,
 		initial,
 		provider.Capabilities().Sync,
 	)
-	engine.cacheSkip(initialKey, initial.MTimeNS)
+	engine.writer.CacheSkip(initialKey, initial.MTimeNS)
 	file := parser.DiscoveredFile{
 		Path: container, Agent: parser.AgentOmnigent,
 		ProviderSource: &source, ProviderProcess: true,
 	}
 
-	result := engine.processFile(t.Context(), file)
+	result := engine.files.Process(t.Context(), file)
 
-	require.NoError(t, result.err)
-	assert.False(t, result.skip)
+	require.NoError(t, result.Err)
+	assert.False(t, result.Skip)
 	assert.Equal(t, 1, provider.restoreCalls)
 	assert.Equal(t, 1, provider.parseCalls)
 	require.Len(t, provider.parseRequests, 1)
 	assert.Equal(t, restored, provider.parseRequests[0].Fingerprint)
-	require.Len(t, result.results, 1)
+	require.Len(t, result.Results, 1)
 	assert.Empty(t, engine.SnapshotSkipCache(),
 		"stale pre-restoration cache entry must be cleared")
 
 	stats := collectSemanticTestResult(engine, file, result)
 
 	assert.Zero(t, stats.Failed)
-	restoredKey := providerProcessCacheKey(
+	restoredKey := sourcefile.ProviderProcessCacheKey(
 		file,
 		source,
 		restored,
@@ -332,50 +336,13 @@ func TestOmnigentCachedStateRestorationReparsesChangedSource(
 		engine.SnapshotSkipCache())
 }
 
-func TestOmnigentContainerSkipCacheEntryFreshWithoutStoredRow(t *testing.T) {
-	database := openTestDB(t)
-	container := filepath.Join(t.TempDir(), "chat.db")
-	memberPath := container + "#member"
-	engine := &Engine{db: database}
-	providerSemantics := parser.ProviderSyncSemantics{
-		FingerprintHashInCacheKey:           true,
-		FingerprintHashRequiredForFreshness: true,
-	}
-
-	containerFresh, containerHashVerified := engine.providerSkipCacheEntryFreshInDB(t.Context(),
-		parser.DiscoveredFile{Path: container, Agent: parser.AgentOmnigent},
-		parser.SourceRef{
-			Provider: parser.AgentOmnigent, Key: container,
-			DisplayPath: container, FingerprintKey: container,
-		},
-		parser.SourceFingerprint{Key: container, Hash: "container-hash"},
-		providerSemantics,
-	)
-	memberFresh, _ := engine.providerSkipCacheEntryFreshInDB(t.Context(),
-		parser.DiscoveredFile{Path: memberPath, Agent: parser.AgentOmnigent},
-		parser.SourceRef{
-			Provider: parser.AgentOmnigent, Key: memberPath,
-			DisplayPath: memberPath, FingerprintKey: memberPath,
-		},
-		parser.SourceFingerprint{Key: memberPath, Hash: "member-hash"},
-		providerSemantics,
-	)
-
-	assert.True(t, containerFresh,
-		"a whole-container entry needs no stored physical-path row")
-	assert.False(t, containerHashVerified,
-		"container identity freshness never compares a stored row hash, "+
-			"so it must not authorize a stat-digest stamp")
-	assert.False(t, memberFresh,
-		"a virtual member entry must still validate against its stored row")
-}
-
 func TestSyncSemanticsDeclaredRowlessCacheFreshnessSkipsParse(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "rowless.jsonl")
 	source := parser.SourceRef{
-		Provider:       semanticTestAgent,
+		Provider:       syncfixture.SemanticTestAgent,
 		Key:            path,
 		DisplayPath:    path,
 		FingerprintKey: path,
@@ -385,7 +352,7 @@ func TestSyncSemanticsDeclaredRowlessCacheFreshnessSkipsParse(t *testing.T) {
 	}
 	provider := &semanticTestProvider{
 		Def: parser.AgentDef{
-			Type: semanticTestAgent, IDPrefix: "semantic:", FileBased: true,
+			Type: syncfixture.SemanticTestAgent, IDPrefix: "semantic:", FileBased: true,
 		},
 		Caps: parser.Capabilities{
 			Sync: parser.ProviderSyncSemantics{
@@ -400,27 +367,28 @@ func TestSyncSemanticsDeclaredRowlessCacheFreshnessSkipsParse(t *testing.T) {
 	}
 	engine := newSemanticTestEngine(t, database, root, provider)
 	file := parser.DiscoveredFile{
-		Path: path, Agent: semanticTestAgent,
+		Path: path, Agent: syncfixture.SemanticTestAgent,
 		ProviderSource: &source, ProviderProcess: true,
 	}
-	cacheKey := providerProcessCacheKey(
+	cacheKey := sourcefile.ProviderProcessCacheKey(
 		file,
 		source,
 		fingerprint,
 		provider.Capabilities().Sync,
 	)
-	engine.cacheSkip(cacheKey, fingerprint.MTimeNS)
+	engine.writer.CacheSkip(cacheKey, fingerprint.MTimeNS)
 
-	result := engine.processFile(t.Context(), file)
+	result := engine.files.Process(t.Context(), file)
 
-	require.NoError(t, result.err)
-	assert.True(t, result.skip)
+	require.NoError(t, result.Err)
+	assert.True(t, result.Skip)
 	assert.Zero(t, provider.parseCalls)
 }
 
 func TestOmnigentCompleteResultOwnershipTombstonesAndRevivesMissingMember(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	container := filepath.Join(root, "chat.db")
@@ -467,8 +435,8 @@ func TestOmnigentCompleteResultOwnershipTombstonesAndRevivesMissingMember(
 		ProviderSource: &source, ProviderProcess: true,
 	}
 
-	first := engine.processFile(t.Context(), file)
-	require.NoError(t, first.err)
+	first := engine.files.Process(t.Context(), file)
+	require.NoError(t, first.Err)
 	firstStats := collectSemanticTestResult(engine, file, first)
 	require.Zero(t, firstStats.Failed)
 
@@ -478,7 +446,7 @@ func TestOmnigentCompleteResultOwnershipTombstonesAndRevivesMissingMember(
 	archived, err := database.GetSessionFull(t.Context(), "omnigent:missing")
 	require.NoError(t, err)
 	assert.Empty(t, archived.Machine)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 
 	// The revived member re-appears through a real container change: the
 	// database fingerprint moves, so the promoted container cache entry no
@@ -495,8 +463,8 @@ func TestOmnigentCompleteResultOwnershipTombstonesAndRevivesMissingMember(
 		ResultSetComplete: true,
 		ForceReplace:      true,
 	}
-	second := engine.processFile(t.Context(), file)
-	require.NoError(t, second.err)
+	second := engine.files.Process(t.Context(), file)
+	require.NoError(t, second.Err)
 	secondStats := collectSemanticTestResult(engine, file, second)
 	require.Zero(t, secondStats.Failed)
 
@@ -509,6 +477,7 @@ func TestOmnigentCompleteResultOwnershipTombstonesAndRevivesMissingMember(
 func TestCompleteResultOwnershipReadFailureAbortsWithoutCaching(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	container := filepath.Join(root, "chat.db")
@@ -536,59 +505,17 @@ func TestCompleteResultOwnershipReadFailureAbortsWithoutCaching(
 		ProviderSource: &source, ProviderProcess: true,
 	}
 
-	result := engine.processFile(t.Context(), file)
+	result := engine.files.Process(t.Context(), file)
 
 	require.NoError(t, database.Reopen())
-	require.Error(t, result.err)
+	require.Error(t, result.Err)
 	assert.Empty(t, engine.SnapshotSkipCache())
-}
-
-func TestSyncSemanticsUnchangedResultPolicies(t *testing.T) {
-	database := openTestDB(t)
-	path := filepath.Join(t.TempDir(), "shared.db#member")
-	size := int64(10)
-	mtime := int64(5678)
-	storedHash := "stored-hash"
-	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
-		ID: "semantic:member", Agent: string(semanticTestAgent),
-		Machine: "devbox", FilePath: &path, FileSize: &size,
-		FileMtime: &mtime, FileHash: &storedHash,
-	}))
-	require.NoError(t, database.SetSessionDataVersion(t.Context(),
-		"semantic:member", db.CurrentDataVersion(),
-	))
-	result := processFixtureResult(
-		"semantic:member", semanticTestAgent, "semantic-project", path,
-		parser.SourceFingerprint{
-			Key: path, Size: size, MTimeNS: mtime, Hash: "changed-hash",
-		},
-	)
-	result.Session.File.Hash = "changed-hash"
-	engine := &Engine{db: database}
-	file := parser.DiscoveredFile{Agent: semanticTestAgent, Path: path}
-
-	mtimeOnly := engine.dropUnchangedSharedSQLiteResults(t.Context(),
-		file, []parser.ParseResult{result}, parser.UnchangedResultMTime,
-	)
-	mtimeAndHash := engine.dropUnchangedSharedSQLiteResults(t.Context(),
-		file, []parser.ParseResult{result},
-		parser.UnchangedResultMTimeAndHash,
-	)
-	engine.forceFullParse = true
-	forced := engine.dropUnchangedSharedSQLiteResults(t.Context(),
-		file, []parser.ParseResult{result}, parser.UnchangedResultMTime,
-	)
-
-	assert.Empty(t, mtimeOnly)
-	require.Len(t, mtimeAndHash, 1)
-	assert.Equal(t, "semantic:member", mtimeAndHash[0].Session.ID)
-	require.Len(t, forced, 1)
-	assert.Equal(t, "semantic:member", forced[0].Session.ID)
 }
 
 func TestOmnigentDependentSourceExpansionPreservesEngineIDPrefixing(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	container := filepath.Join(t.TempDir(), "chat.db")
 	rootPath := parser.VirtualSourcePath(container, "root")
@@ -625,11 +552,13 @@ func TestOmnigentDependentSourceExpansionPreservesEngineIDPrefixing(
 		ParentSessionID: &parentID,
 		FilePath:        &childPath,
 	}))
-	engine := &Engine{
-		db:       database,
-		machine:  "local",
-		idPrefix: "remote~",
-	}
+	engine := bareEngine(&Engine{
+		writer: &sessionwrite.Writer{
+			DB:       database,
+			Machine:  "local",
+			IDPrefix: "remote~",
+		},
+	})
 
 	expanded, err := engine.expandOmnigentInheritedMetadataSources(
 		t.Context(), provider, []parser.SourceRef{rootSource},
@@ -652,6 +581,7 @@ func TestOmnigentDependentSourceExpansionPreservesEngineIDPrefixing(
 // instead of leaving the skip cache claiming freshness for state that never
 // committed.
 func TestBaselineFailureDoesNotPromoteSkipCache(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		seedUnchanged bool
@@ -664,6 +594,7 @@ func TestBaselineFailureDoesNotPromoteSkipCache(t *testing.T) {
 		{name: "container", writtenResult: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if tc.nonStreamed {
 				testNonStreamedBaselineFailureRejectsCache(t)
 				return
@@ -681,19 +612,19 @@ func testNonStreamedBaselineFailureRejectsCache(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "chat.db")
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	results := make(chan syncJob, 1)
-	results <- syncJob{
+	results := make(chan FileResult, 1)
+	results <- FileResult{
 		agent:     parser.AgentOmnigent,
-		path:      path,
-		cacheSkip: true,
-		cacheKey:  path + "?complete",
-		mtime:     1234,
+		Path:      path,
+		CacheSkip: true,
+		CacheKey:  path + "?complete",
+		Mtime:     1234,
 	}
 	close(results)
 	require.NoError(t, database.CloseWriter())
 
 	stats := engine.collectAndBatch(
-		t.Context(), results, 1, 1, nil, syncWriteDefault,
+		t.Context(), results, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 
 	require.NoError(t, database.ReopenWriter())
@@ -757,7 +688,7 @@ func testReconciliationBaselineFailureRejectsCache(
 	engine := newSemanticTestEngine(t, database, root, provider)
 	if writtenResult {
 		engine.writeBatchOverride = func(
-			batch []pendingWrite, _ syncWriteMode, _ bool,
+			batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 		) (int, int, int, int) {
 			return len(batch), 0, 0, 0
 		}
@@ -778,23 +709,24 @@ func testReconciliationBaselineFailureRejectsCache(
 // pre-omnigent timing: ordinary providers write rowless cache entries
 // immediately and a failed ownership baseline does not revoke them.
 func TestBaselineFailureKeepsRowlessCacheForOtherProviders(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	path := filepath.Join(t.TempDir(), "container.db")
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	results := make(chan syncJob, 1)
-	results <- syncJob{
-		agent:     semanticTestAgent,
-		path:      path,
-		cacheSkip: true,
-		cacheKey:  path + "?complete",
-		mtime:     1234,
+	results := make(chan FileResult, 1)
+	results <- FileResult{
+		agent:     syncfixture.SemanticTestAgent,
+		Path:      path,
+		CacheSkip: true,
+		CacheKey:  path + "?complete",
+		Mtime:     1234,
 	}
 	close(results)
 	require.NoError(t, database.CloseWriter())
 
 	stats := engine.collectAndBatch(
-		t.Context(), results, 1, 1, nil, syncWriteDefault,
+		t.Context(), results, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 
 	require.NoError(t, database.ReopenWriter())

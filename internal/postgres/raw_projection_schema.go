@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"slices"
 )
 
 // Projection metadata is durable independently of disposable physical payloads.
@@ -169,16 +171,28 @@ func installRawProjectionUpgrade(ctx context.Context, tx *sql.Tx, schema, tenant
 	if err := ensureRawProjectionJobColumns(ctx, tx); err != nil {
 		return err
 	}
-	migrations := append(schemaColumnMigrations(), columnMigration{"raw_pins", "created_at", `created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()`, "adding durable raw pin creation time"}, columnMigration{"raw_content_revisions", "recency_state", `recency_state JSONB NOT NULL DEFAULT '{}'`, "adding raw content recency state"}, columnMigration{"raw_message_dialogue", "is_content", `is_content BOOLEAN NOT NULL DEFAULT FALSE`, "adding raw dialogue content marker"})
+	migrations := append(schemaColumnMigrations(), columnMigration{"raw_pins", "created_at", `created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()`}, columnMigration{"raw_content_revisions", "recency_state", `recency_state JSONB NOT NULL DEFAULT '{}'`}, columnMigration{"raw_message_dialogue", "is_content", `is_content BOOLEAN NOT NULL DEFAULT FALSE`})
 	columns, err := loadExistingColumns(ctx, tx, migrations)
 	if err != nil {
 		return err
 	}
-	_, err = ensureColumns(ctx, tx, columns, migrations)
+	added, err := ensureColumns(ctx, tx, columns, migrations)
 	if err != nil {
 		return err
 	}
+	// The retained sidecar identifies known copies in already materialized raw
+	// sessions. A NULL without that evidence stays unclassified.
+	if slices.Contains(added, "dialogue_is_content") {
+		if _, err := tx.ExecContext(ctx, `UPDATE messages m SET dialogue_is_content=TRUE
+ FROM raw_message_dialogue d WHERE d.is_content AND d.tenant_id=m.tenant_id
+  AND d.session_id=m.session_id AND d.ordinal=m.ordinal AND m.dialogue_text IS NULL`); err != nil {
+			return fmt.Errorf("restoring hosted message dialogue markers: %w", err)
+		}
+	}
 	if err := createPartialIndexesPG(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := backfillMessageUsageCountersPG(ctx, tx); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, rawProjectionIndexesDDL)

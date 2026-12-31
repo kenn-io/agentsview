@@ -22,15 +22,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 )
 
-func newTestArchive(t *testing.T) *db.DB {
+func newTestArchive(t *testing.T) *archivedb.DB {
 	t.Helper()
-	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	d, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -43,7 +45,7 @@ func newTestArchive(t *testing.T) *db.DB {
 }
 
 // seedSession stores an ended, extractable session with the given messages.
-func seedSession(t *testing.T, d *db.DB, id string, msgs []db.Message, mutate func(*db.Session)) {
+func seedSession(t *testing.T, d *archivedb.DB, id string, msgs []db.Message, mutate func(*db.Session)) {
 	t.Helper()
 	ended := time.Now().Add(-time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
 	s := db.Session{
@@ -80,7 +82,7 @@ func endedAgo(ago time.Duration) func(*db.Session) {
 // seedSessionRows stores the session and its message rows keeping the
 // ordinals the caller assigned, so tests can model transcripts whose ingest
 // filtering left ordinal gaps.
-func seedSessionRows(t *testing.T, d *db.DB, s db.Session, msgs []db.Message) {
+func seedSessionRows(t *testing.T, d *archivedb.DB, s db.Session, msgs []db.Message) {
 	t.Helper()
 
 	id := s.ID
@@ -105,7 +107,7 @@ func seedSessionRows(t *testing.T, d *db.DB, s db.Session, msgs []db.Message) {
 	backdateSessionWrite(t, d)
 }
 
-func updateSessionWrite(t *testing.T, d *db.DB, offset string) {
+func updateSessionWrite(t *testing.T, d *archivedb.DB, offset string) {
 	t.Helper()
 	err := d.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(),
@@ -115,17 +117,17 @@ func updateSessionWrite(t *testing.T, d *db.DB, offset string) {
 	require.NoError(t, err, "updating session fixture timestamp")
 }
 
-func backdateSessionWrite(t *testing.T, d *db.DB) {
+func backdateSessionWrite(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	updateSessionWrite(t, d, "-1 second")
 }
 
-func settleSessionWrite(t *testing.T, d *db.DB) {
+func settleSessionWrite(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	updateSessionWrite(t, d, "+1 second")
 }
 
-func markSessionWrite(t *testing.T, d *db.DB) {
+func markSessionWrite(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	updateSessionWrite(t, d, "0 seconds")
 }
@@ -134,7 +136,7 @@ func markSessionWrite(t *testing.T, d *db.DB) {
 // followed by a full secret rescan would: the row's message count matches
 // the transcript again and the full-scan stamp is restored (the append
 // itself revokes it), which also bumps local_modified_at.
-func growSession(t *testing.T, d *db.DB, id string, msgs []db.Message, startOrdinal int) {
+func growSession(t *testing.T, d *archivedb.DB, id string, msgs []db.Message, startOrdinal int) {
 	t.Helper()
 
 	for i := range msgs {
@@ -174,7 +176,7 @@ func eligibleExtractableSession() *db.Session {
 
 // TestExtractableSession_BackfilledEndedAtNoLongerRejectsLiveHermesSession
 // is proof row 10, a named intended consequence of the hermes state.db
-// EndedAt back-fill (internal/parser/hermes.go): explicit Recall extraction
+// EndedAt back-fill (internal/parser/hermes/hermes.go): explicit Recall extraction
 // no longer rejects a live hermes session with "has not ended" once its
 // EndedAt is back-filled from the newest message, matching what every other
 // provider's live sessions already pass. Every other predicate in the
@@ -362,7 +364,7 @@ func alwaysEntries(t *testing.T, titles ...string) func(string, int) (int, strin
 }
 
 func newManager(
-	t *testing.T, d *db.DB, serverURL string, mutate func(*ManagerConfig),
+	t *testing.T, d *archivedb.DB, serverURL string, mutate func(*ManagerConfig),
 ) *Manager {
 	t.Helper()
 	cfg := ManagerConfig{
@@ -462,7 +464,7 @@ func TestManagerRunPassExtractsMapsAndActivates(t *testing.T) {
 		require.FailNowf(t, "test failed", "ExtractGenerations: %v", err)
 	}
 	if len(generations) != 1 ||
-		generations[0].State != db.ExtractGenerationActive {
+		generations[0].State != recalldb.ExtractGenerationActive {
 		require.FailNowf(t, "test failed", "generations = %+v, want one active", generations)
 	}
 	if !result.Activated {
@@ -482,7 +484,7 @@ func TestManagerActivatesOverTransientlyIneligibleUnfinishedSession(
 ) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -492,7 +494,7 @@ func TestManagerActivatesOverTransientlyIneligibleUnfinishedSession(
 		}
 	})
 	ctx := t.Context()
-	side, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	side, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
@@ -503,13 +505,13 @@ func TestManagerActivatesOverTransientlyIneligibleUnfinishedSession(
 	seedSession(t, d, "sess-a", turnMessages("fix the bug", "done"), nil)
 	seedSession(t, d, "sess-b", turnMessages("second ask", "answer"), nil)
 	m := newManager(t, d, server.URL, nil)
-	if _, err := d.EnsureExtractGeneration(ctx, db.ExtractGeneration{
+	if _, err := d.EnsureExtractGeneration(ctx, recalldb.ExtractGeneration{
 		Fingerprint: m.Fingerprint(), Model: "test-model",
 		Segmenter: "turns-v1",
 	}); err != nil {
 		require.FailNowf(t, "test failed", "ensuring generation: %v", err)
 	}
-	if _, err := d.UpsertExtractProgress(ctx, db.ExtractProgressUpsert{
+	if _, err := d.UpsertExtractProgress(ctx, recalldb.ExtractProgressUpsert{
 		SessionID: "sess-b", Fingerprint: m.Fingerprint(),
 		ContentDigest: "dg", UnitsTotal: 2, StampedAt: time.Now(),
 	}); err != nil {
@@ -1003,7 +1005,7 @@ func TestManagerFullPassTopsUpGrownSession(t *testing.T) {
 			"session's corpus)", result.Entries)
 	}
 	var count int
-	entries, err := d.ListRecallEntries(ctx, db.RecallQuery{Limit: 50})
+	entries, err := d.ListRecallEntries(ctx, recalldb.RecallQuery{Limit: 50})
 	if err != nil {
 		require.FailNowf(t, "test failed", "ListRecallEntries: %v", err)
 	}
@@ -1056,7 +1058,7 @@ func TestManagerFullPassReplacesEntriesOfChangedUnits(t *testing.T) {
 		require.FailNowf(t, "test failed", "unit-1 entry still says %q; a changed unit must not "+
 			"keep its stale entry", after.Title)
 	}
-	entries, err := d.ListRecallEntries(ctx, db.RecallQuery{Limit: 50})
+	entries, err := d.ListRecallEntries(ctx, recalldb.RecallQuery{Limit: 50})
 	if err != nil {
 		require.FailNowf(t, "test failed", "ListRecallEntries: %v", err)
 	}
@@ -1447,7 +1449,7 @@ func TestManagerStagesEntriesUntilActivation(t *testing.T) {
 	if result.Sessions != 1 || result.Activated {
 		require.FailNowf(t, "test failed", "result = %+v, want 1 session and no activation", result)
 	}
-	served, err := d.ListRecallEntries(ctx, db.RecallQuery{Limit: 50})
+	served, err := d.ListRecallEntries(ctx, recalldb.RecallQuery{Limit: 50})
 	if err != nil {
 		require.FailNowf(t, "test failed", "ListRecallEntries: %v", err)
 	}
@@ -1456,7 +1458,7 @@ func TestManagerStagesEntriesUntilActivation(t *testing.T) {
 			"want 0 (staged as archived)", len(served))
 	}
 	staged, err := d.ListRecallEntries(ctx,
-		db.RecallQuery{Status: "archived", Limit: 50})
+		recalldb.RecallQuery{Status: "archived", Limit: 50})
 	if err != nil {
 		require.FailNowf(t, "test failed", "ListRecallEntries staged: %v", err)
 	}
@@ -1472,7 +1474,7 @@ func TestManagerStagesEntriesUntilActivation(t *testing.T) {
 	if !result.Activated {
 		require.FailNowf(t, "test failed", "result = %+v, want activation once the backlog drained", result)
 	}
-	served, err = d.ListRecallEntries(ctx, db.RecallQuery{Limit: 50})
+	served, err = d.ListRecallEntries(ctx, recalldb.RecallQuery{Limit: 50})
 	if err != nil {
 		require.FailNowf(t, "test failed", "ListRecallEntries: %v", err)
 	}
@@ -1480,7 +1482,7 @@ func TestManagerStagesEntriesUntilActivation(t *testing.T) {
 		require.FailNowf(t, "test failed", "served entries = %d, want all 4 after activation", len(served))
 	}
 	staged, err = d.ListRecallEntries(ctx,
-		db.RecallQuery{Status: "archived", Limit: 50})
+		recalldb.RecallQuery{Status: "archived", Limit: 50})
 	if err != nil {
 		require.FailNowf(t, "test failed", "ListRecallEntries staged: %v", err)
 	}
@@ -1694,7 +1696,7 @@ func TestManagerMarksTranscriptOutOfStepRetryable(t *testing.T) {
 	if err != nil || !found {
 		require.FailNowf(t, "test failed", "ExtractProgress: found=%v err=%v", found, err)
 	}
-	if progress.State != db.ExtractProgressFailed {
+	if progress.State != recalldb.ExtractProgressFailed {
 		require.FailNowf(t, "test failed", "state = %s, want failed", progress.State)
 	}
 	if progress.LastError == "" {
@@ -1767,7 +1769,7 @@ func TestManagerReopensDoneSessionOnCountMismatch(t *testing.T) {
 	if err != nil || !found {
 		require.FailNowf(t, "test failed", "ExtractProgress: found=%v err=%v", found, err)
 	}
-	if progress.State != db.ExtractProgressFailed {
+	if progress.State != recalldb.ExtractProgressFailed {
 		require.FailNowf(t, "test failed", "state = %s, want failed", progress.State)
 	}
 
@@ -1790,7 +1792,7 @@ func TestManagerReopensDoneSessionOnCountMismatch(t *testing.T) {
 	if err != nil || !found {
 		require.FailNowf(t, "test failed", "ExtractProgress after retry: found=%v err=%v", found, err)
 	}
-	if progress.State != db.ExtractProgressDone {
+	if progress.State != recalldb.ExtractProgressDone {
 		require.FailNowf(t, "test failed", "state = %s, want done after the retry", progress.State)
 	}
 }
@@ -1838,7 +1840,7 @@ func TestManagerRevisitSyncsEntryContext(t *testing.T) {
 	if result.Sessions != 0 || result.Failed != 0 {
 		require.FailNowf(t, "test failed", "result = %+v, want a settled revisit", result)
 	}
-	entries, err := d.ListRecallEntries(ctx, db.RecallQuery{Limit: 50})
+	entries, err := d.ListRecallEntries(ctx, recalldb.RecallQuery{Limit: 50})
 	if err != nil {
 		require.FailNowf(t, "test failed", "ListRecallEntries: %v", err)
 	}
@@ -1851,6 +1853,38 @@ func TestManagerRevisitSyncsEntryContext(t *testing.T) {
 				entry.ID, entry.Project, entry.GitBranch)
 		}
 	}
+}
+
+func TestManagerDiscardsSessionMovedOutOfProjectFilterMidExtraction(t *testing.T) {
+	d := newTestArchive(t)
+	ctx := t.Context()
+	d.SetExtractProjectFilter(nil, []string{"scratch"})
+	var moveErr error
+	server, log := modelServer(t, func(_ string, call int) (int, string) {
+		if call == 2 {
+			// The session moves out of scope while its second unit is at
+			// the model: units after this must never be sent.
+			_, moveErr = d.AssignSessionProject(ctx, "sess-1", "scratch")
+		}
+		return http.StatusOK, completionBody(t, entriesJSON(t, "x"))
+	})
+	seedSession(t, d, "sess-1", turnMessages("a", "b", "c", "d"), nil)
+	m := newManager(t, d, server.URL, nil)
+
+	result, err := m.RunPass(ctx, PassOptions{})
+	server.Close() // Join the handler before reading moveErr.
+	require.NoError(t, moveErr)
+	require.NoError(t, err)
+	assert.Equal(t, 2, log.count(), "units after the move must not reach the model")
+	assert.Equal(t, 1, result.Failed)
+	assert.Zero(t, result.Sessions)
+	status, err := m.Status(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, status.Stats.Entries, "output from the moved session must be discarded")
+	assert.Equal(t, 1, status.ProjectExcludedSessions)
+	_, found, err := d.ExtractProgress(ctx, "sess-1", m.Fingerprint())
+	require.NoError(t, err)
+	assert.False(t, found, "the end-of-pass retraction removes the excluded session's progress")
 }
 
 func TestManagerDiscardsSessionTrashedMidExtraction(t *testing.T) {
@@ -1883,7 +1917,7 @@ func TestManagerDiscardsSessionTrashedMidExtraction(t *testing.T) {
 	}
 	for _, status := range []string{"", "archived"} {
 		entries, err := d.ListRecallEntries(ctx,
-			db.RecallQuery{Status: status, Limit: 50})
+			recalldb.RecallQuery{Status: status, Limit: 50})
 		if err != nil {
 			require.FailNowf(t, "test failed", "ListRecallEntries(%q): %v", status, err)
 		}
@@ -1943,7 +1977,7 @@ func TestManagerStopsWhenSecretFindingAppearsMidExtraction(t *testing.T) {
 	}
 	for _, status := range []string{"", "archived"} {
 		entries, err := d.ListRecallEntries(ctx,
-			db.RecallQuery{Status: status, Limit: 50})
+			recalldb.RecallQuery{Status: status, Limit: 50})
 		if err != nil {
 			require.FailNowf(t, "test failed", "ListRecallEntries(%q): %v", status, err)
 		}
@@ -1970,7 +2004,7 @@ func TestManagerProvenanceSurvivesTranscriptGrowth(t *testing.T) {
 	// digest; an empty digest is revoked on the spot.
 	growSession(t, d, "sess-1",
 		turnMessages("a", "b", "later", "more")[2:], 2)
-	entries, err := d.ListRecallEntries(ctx, db.RecallQuery{Limit: 50})
+	entries, err := d.ListRecallEntries(ctx, recalldb.RecallQuery{Limit: 50})
 	if err != nil {
 		require.FailNowf(t, "test failed", "ListRecallEntries: %v", err)
 	}
@@ -2010,7 +2044,7 @@ func TestManagerFullPassReconcilesIneligibleSessions(t *testing.T) {
 	if _, err := m.RunPass(ctx, PassOptions{Full: true}); err != nil {
 		require.FailNowf(t, "test failed", "RunPass full: %v", err)
 	}
-	entries, err := d.ListRecallEntries(ctx, db.RecallQuery{Limit: 50})
+	entries, err := d.ListRecallEntries(ctx, recalldb.RecallQuery{Limit: 50})
 	if err != nil {
 		require.FailNowf(t, "test failed", "ListRecallEntries: %v", err)
 	}
@@ -2053,7 +2087,7 @@ func TestManagerIncrementalPassReconcilesIneligibleSessions(t *testing.T) {
 	}
 	for _, status := range []string{"", "archived"} {
 		entries, err := d.ListRecallEntries(ctx,
-			db.RecallQuery{Status: status, Limit: 50})
+			recalldb.RecallQuery{Status: status, Limit: 50})
 		if err != nil {
 			require.FailNowf(t, "test failed", "ListRecallEntries(%q): %v", status, err)
 		}
@@ -2067,7 +2101,7 @@ func TestManagerIncrementalPassReconcilesIneligibleSessions(t *testing.T) {
 func TestManagerRetriesContextSyncWhenItFails(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -2099,7 +2133,7 @@ func TestManagerRetriesContextSyncWhenItFails(t *testing.T) {
 
 	// A raw side connection installs a trigger that makes the context sync
 	// fail, standing in for any transient write failure at that point.
-	raw, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	raw, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening raw connection: %v", err)
 	}
@@ -2122,7 +2156,7 @@ func TestManagerRetriesContextSyncWhenItFails(t *testing.T) {
 	if _, err := m.RunPass(ctx, PassOptions{Full: true}); err != nil {
 		require.FailNowf(t, "test failed", "RunPass after repair: %v", err)
 	}
-	entries, err := d.ListRecallEntries(ctx, db.RecallQuery{Limit: 50})
+	entries, err := d.ListRecallEntries(ctx, recalldb.RecallQuery{Limit: 50})
 	if err != nil {
 		require.FailNowf(t, "test failed", "ListRecallEntries: %v", err)
 	}
@@ -2156,7 +2190,7 @@ func TestManagerChangedDoneSessionBlocksActivation(t *testing.T) {
 	progress, ok, err := d.ExtractProgress(ctx, "sess-1", m.Fingerprint())
 	require.NoError(t, err)
 	require.True(t, ok, "sess-1 must be extracted before its transcript changes")
-	require.Equal(t, db.ExtractProgressDone, progress.State)
+	require.Equal(t, recalldb.ExtractProgressDone, progress.State)
 
 	// The completed session's transcript changes: its extracted corpus is
 	// stale, so the generation is not actually covered.
@@ -2206,7 +2240,7 @@ func TestManagerChangedDoneSessionBlocksActivation(t *testing.T) {
 // row at ordinal 2 after ordinals were assigned: the stored message rows
 // skip an ordinal without any content mismatch (the row count still matches
 // the session's message count).
-func gappedSessionRows(t *testing.T, d *db.DB, id string) {
+func gappedSessionRows(t *testing.T, d *archivedb.DB, id string) {
 	t.Helper()
 	ended := time.Now().Add(-time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
 	seedSessionRows(t, d, db.Session{
@@ -2247,7 +2281,7 @@ func TestManagerExtractsAcrossTranscriptOrdinalGap(t *testing.T) {
 	if err != nil || !found {
 		require.FailNowf(t, "test failed", "ExtractProgress: found=%v err=%v", found, err)
 	}
-	if progress.State != db.ExtractProgressDone {
+	if progress.State != recalldb.ExtractProgressDone {
 		require.FailNowf(t, "test failed", "progress state = %s (%s), want done: a unit spanning the "+
 			"gap can never commit", progress.State, progress.LastError)
 	}
@@ -2265,7 +2299,7 @@ func TestManagerExtractsAcrossTranscriptOrdinalGap(t *testing.T) {
 func TestManagerBacksOffStableEvidenceFailures(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -2275,7 +2309,7 @@ func TestManagerBacksOffStableEvidenceFailures(t *testing.T) {
 		}
 	})
 	ctx := t.Context()
-	side, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	side, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
@@ -2313,7 +2347,7 @@ func TestManagerBacksOffStableEvidenceFailures(t *testing.T) {
 	if err != nil || !found {
 		require.FailNowf(t, "test failed", "ExtractProgress: found=%v err=%v", found, err)
 	}
-	if progress.State != db.ExtractProgressFailed || progress.LastError == "" {
+	if progress.State != recalldb.ExtractProgressFailed || progress.LastError == "" {
 		require.FailNowf(t, "test failed", "progress = %s (%q), want a recorded failure",
 			progress.State, progress.LastError)
 	}
@@ -2361,7 +2395,7 @@ func TestManagerAbortsPassOnEndpointScopedRejection(t *testing.T) {
 	if perr != nil || !found {
 		require.FailNowf(t, "test failed", "ExtractProgress: found=%v err=%v", found, perr)
 	}
-	if progress.State != db.ExtractProgressPending {
+	if progress.State != recalldb.ExtractProgressPending {
 		require.FailNowf(t, "test failed", "state = %s (%q), want pending: an endpoint failure must "+
 			"not consume the session's backoff",
 			progress.State, progress.LastError)
@@ -2397,7 +2431,7 @@ func TestManagerAbortsPassOnSchemaViolation(t *testing.T) {
 	if perr != nil || !found {
 		require.FailNowf(t, "test failed", "ExtractProgress: found=%v err=%v", found, perr)
 	}
-	if progress.State != db.ExtractProgressPending {
+	if progress.State != recalldb.ExtractProgressPending {
 		require.FailNowf(t, "test failed", "state = %s (%q), want pending: an endpoint failure must "+
 			"not consume the session's backoff",
 			progress.State, progress.LastError)
@@ -2452,7 +2486,7 @@ func TestManagerContinuesAfterClientOnlyResponseLimit(t *testing.T) {
 			)
 			require.NoError(t, err)
 			require.True(t, found)
-			assert.Equal(t, db.ExtractProgressFailed, failed.State)
+			assert.Equal(t, recalldb.ExtractProgressFailed, failed.State)
 			assert.Contains(t, failed.LastError, tc.wantError)
 
 			done, found, err := d.ExtractProgress(
@@ -2460,7 +2494,7 @@ func TestManagerContinuesAfterClientOnlyResponseLimit(t *testing.T) {
 			)
 			require.NoError(t, err)
 			require.True(t, found)
-			assert.Equal(t, db.ExtractProgressDone, done.State)
+			assert.Equal(t, recalldb.ExtractProgressDone, done.State)
 			entry, err := d.GetRecallEntry(
 				ctx, EntryID(m.Fingerprint(), "sess-b", 0, 0),
 			)
@@ -2537,7 +2571,7 @@ func TestManagerReconcilesBeforeAbortingOnEndpointRejection(t *testing.T) {
 func TestManagerCountMismatchDoesNotAdvanceCoverageStamp(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -2547,7 +2581,7 @@ func TestManagerCountMismatchDoesNotAdvanceCoverageStamp(t *testing.T) {
 		}
 	})
 	ctx := t.Context()
-	side, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	side, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
@@ -2589,7 +2623,7 @@ func TestManagerCountMismatchDoesNotAdvanceCoverageStamp(t *testing.T) {
 	if err != nil || !found {
 		require.FailNowf(t, "test failed", "ExtractProgress: found=%v err=%v", found, err)
 	}
-	if progress.State != db.ExtractProgressFailed {
+	if progress.State != recalldb.ExtractProgressFailed {
 		require.FailNowf(t, "test failed", "state = %s, want failed: the mismatch must reopen the "+
 			"row", progress.State)
 	}
@@ -2632,7 +2666,7 @@ func TestManagerAbortsPassOnExhaustedTransientFailures(t *testing.T) {
 	if perr != nil || !found {
 		require.FailNowf(t, "test failed", "ExtractProgress(sess-a): found=%v err=%v", found, perr)
 	}
-	if progress.State != db.ExtractProgressFailed {
+	if progress.State != recalldb.ExtractProgressFailed {
 		require.FailNowf(t, "test failed", "sess-a state = %s, want failed with backoff so a "+
 			"pathological unit cannot re-abort every pass", progress.State)
 	}
@@ -2651,7 +2685,7 @@ func TestManagerAbortsPassOnExhaustedTransientFailures(t *testing.T) {
 func TestManagerScheduledPassSkipsSessionReendedWithinQuietPeriod(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -2661,7 +2695,7 @@ func TestManagerScheduledPassSkipsSessionReendedWithinQuietPeriod(t *testing.T) 
 		}
 	})
 	ctx := t.Context()
-	side, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	side, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
@@ -2745,7 +2779,7 @@ func TestManagerBadRequestStaysSessionScoped(t *testing.T) {
 	if perr != nil || !found {
 		require.FailNowf(t, "test failed", "ExtractProgress: found=%v err=%v", found, perr)
 	}
-	if progress.State != db.ExtractProgressFailed {
+	if progress.State != recalldb.ExtractProgressFailed {
 		require.FailNowf(t, "test failed", "state = %s (%q), want failed with backoff",
 			progress.State, progress.LastError)
 	}
@@ -2759,7 +2793,7 @@ func TestManagerBadRequestStaysSessionScoped(t *testing.T) {
 func TestManagerRepairsFailedZeroUnitSession(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -2769,7 +2803,7 @@ func TestManagerRepairsFailedZeroUnitSession(t *testing.T) {
 		}
 	})
 	ctx := t.Context()
-	side, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	side, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
@@ -2785,7 +2819,7 @@ func TestManagerRepairsFailedZeroUnitSession(t *testing.T) {
 	// A nanosecond backoff makes the repair pass immediately retryable.
 	shortBackoff := func(c *ManagerConfig) { c.FailureBackoff = time.Nanosecond }
 	fingerprint := newManager(t, d, server.URL, shortBackoff).Fingerprint()
-	runPass := func(label string, opts PassOptions) db.ExtractProgress {
+	runPass := func(label string, opts PassOptions) recalldb.ExtractProgress {
 		t.Helper()
 		if _, err := newManager(t, d, server.URL, shortBackoff).RunPass(
 			ctx, opts,
@@ -2811,14 +2845,14 @@ func TestManagerRepairsFailedZeroUnitSession(t *testing.T) {
 		}
 	}
 
-	if progress := runPass("initial", PassOptions{}); progress.State != db.ExtractProgressDone {
+	if progress := runPass("initial", PassOptions{}); progress.State != recalldb.ExtractProgressDone {
 		require.FailNowf(t, "test failed", "state = %s, want done for a zero-unit session",
 			progress.State)
 	}
 	// The session row drifts to claim more messages than are stored (a
 	// sync writing the row before the transcript), which fails the row.
 	setMessageCount(2)
-	if progress := runPass("mismatch", PassOptions{Full: true}); progress.State != db.ExtractProgressFailed {
+	if progress := runPass("mismatch", PassOptions{Full: true}); progress.State != recalldb.ExtractProgressFailed {
 		require.FailNowf(t, "test failed", "state = %s, want failed after the count mismatch",
 			progress.State)
 	}
@@ -2827,7 +2861,7 @@ func TestManagerRepairsFailedZeroUnitSession(t *testing.T) {
 	setMessageCount(1)
 	backdateSessionWrite(t, d)
 	progress := runPass("repair", PassOptions{})
-	if progress.State != db.ExtractProgressDone || progress.LastError != "" {
+	if progress.State != recalldb.ExtractProgressDone || progress.LastError != "" {
 		require.FailNowf(t, "test failed", "progress = %s (%q), want done with a cleared error; a "+
 			"zero-unit session must not stay failed forever",
 			progress.State, progress.LastError)
@@ -2837,16 +2871,16 @@ func TestManagerRepairsFailedZeroUnitSession(t *testing.T) {
 	}
 }
 
-// TestManagerScheduledPassSkipsSessionsTrashedAfterSelection pins that
+// TestManagerScheduledPassSkipsSessionsIneligibleAfterSelection pins that
 // eligibility lost between candidate selection and the session's first
 // snapshot is drift, not a pass failure: selection only returns eligible
-// sessions, so one that reads back trashed was excluded concurrently.
+// sessions, so one refused at the first snapshot was excluded concurrently.
 // Aborting would throw away the pass's remaining candidates; the session
 // must be skipped the way every later drift check skips.
-func TestManagerScheduledPassSkipsSessionsTrashedAfterSelection(t *testing.T) {
+func TestManagerScheduledPassSkipsSessionsIneligibleAfterSelection(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -2856,17 +2890,16 @@ func TestManagerScheduledPassSkipsSessionsTrashedAfterSelection(t *testing.T) {
 		}
 	})
 	ctx := t.Context()
-	side, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	side, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
 	t.Cleanup(func() { _ = side.Close() })
+	var moveErr error
 	server, _ := modelServer(t, func(_ string, call int) (int, string) {
 		if call == 1 {
 			// While the manager waits on sess-a's model call, the other
-			// two candidates — already selected — become ineligible:
-			// sess-b is trashed and sess-c's row vanishes entirely, so
-			// their first snapshots read as ineligible and missing.
+			// candidates lose eligibility after selection.
 			if _, err := side.ExecContext(ctx, "UPDATE sessions SET deleted_at = "+
 				"'2026-01-01T00:00:00.000Z' WHERE id = 'sess-b'"); err != nil {
 				assert.Failf(t, "test failed", "trashing session: %v", err)
@@ -2875,6 +2908,8 @@ func TestManagerScheduledPassSkipsSessionsTrashedAfterSelection(t *testing.T) {
 				"DELETE FROM sessions WHERE id = 'sess-c'"); err != nil {
 				assert.Failf(t, "test failed", "deleting session: %v", err)
 			}
+			_, moveErr = side.ExecContext(ctx,
+				"UPDATE sessions SET project = 'scratch' WHERE id = 'sess-d'")
 		}
 		return http.StatusOK, completionBody(t, entriesJSON(t, "x"))
 	})
@@ -2884,18 +2919,18 @@ func TestManagerScheduledPassSkipsSessionsTrashedAfterSelection(t *testing.T) {
 		endedAgo(2*time.Hour))
 	seedSession(t, d, "sess-c", turnMessages("try this", "tried"),
 		endedAgo(3*time.Hour))
+	seedSession(t, d, "sess-d", turnMessages("check this", "checked"),
+		endedAgo(4*time.Hour))
+	d.SetExtractProjectFilter(nil, []string{"scratch"})
 	m := newManager(t, d, server.URL, nil)
 
 	result, err := m.RunPass(ctx, PassOptions{})
-	if err != nil {
-		require.FailNowf(t, "test failed", "RunPass: %v; a session trashed or deleted after "+
-			"selection is drift, not a pass failure", err)
-	}
-	if result.Sessions != 1 || result.Failed != 0 {
-		require.FailNowf(t, "test failed", "result = %+v; want the surviving session done and the "+
-			"trashed and deleted ones skipped silently", result)
-	}
-	for _, id := range []string{"sess-b", "sess-c"} {
+	server.Close() // Join the handler before asserting the reassignment result.
+	require.NoError(t, moveErr, "reclassifying session")
+	require.NoError(t, err, "ineligibility after selection is drift, not a pass failure")
+	assert.Equal(t, 1, result.Sessions)
+	assert.Zero(t, result.Failed)
+	for _, id := range []string{"sess-b", "sess-c", "sess-d"} {
 		if _, found, err := d.ExtractProgress(
 			ctx, id, m.Fingerprint(),
 		); err != nil || found {
@@ -2924,14 +2959,14 @@ func TestManagerExplicitActivateServesFirstPartialCorpus(t *testing.T) {
 
 	_, err := m.RunPass(ctx, PassOptions{SessionID: "sess-1"})
 	require.NoError(t, err, "single-session RunPass")
-	served, err := d.ListRecallEntries(ctx, db.RecallQuery{Limit: 50})
+	served, err := d.ListRecallEntries(ctx, recalldb.RecallQuery{Limit: 50})
 	require.NoError(t, err)
 	require.Empty(t, served, "a building generation stages its entries")
 
 	require.NoError(t, m.Activate(ctx),
 		"with nothing serving, the first corpus may activate on partial "+
 			"coverage: sess-2 is still eligible and not yet extracted")
-	served, err = d.ListRecallEntries(ctx, db.RecallQuery{Limit: 50})
+	served, err = d.ListRecallEntries(ctx, recalldb.RecallQuery{Limit: 50})
 	require.NoError(t, err)
 	assert.Len(t, served, 2,
 		"both entries of the one extracted session must start serving")
@@ -2945,12 +2980,12 @@ func TestManagerExplicitActivateServesFirstPartialCorpus(t *testing.T) {
 	result, err := m.RunPass(ctx, PassOptions{})
 	require.NoError(t, err, "pass after activation")
 	assert.Equal(t, 1, result.Sessions)
-	served, err = d.ListRecallEntries(ctx, db.RecallQuery{Limit: 50})
+	served, err = d.ListRecallEntries(ctx, recalldb.RecallQuery{Limit: 50})
 	require.NoError(t, err)
 	assert.Len(t, served, 4,
 		"an active generation's later entries serve as they are produced")
 	staged, err := d.ListRecallEntries(ctx,
-		db.RecallQuery{Status: "archived", Limit: 50})
+		recalldb.RecallQuery{Status: "archived", Limit: 50})
 	require.NoError(t, err)
 	assert.Empty(t, staged)
 }
@@ -2983,9 +3018,9 @@ func TestManagerExplicitActivateRefusesUncoveredReplacement(t *testing.T) {
 	require.NoError(t, err, "single-session RunPass")
 
 	err = replacement.Activate(ctx)
-	require.ErrorIs(t, err, db.ErrExtractActivationBlocked,
+	require.ErrorIs(t, err, recalldb.ErrExtractActivationBlocked,
 		"sess-1 is eligible and was never extracted under the replacement")
-	served, err := d.ListRecallEntries(ctx, db.RecallQuery{Limit: 50})
+	served, err := d.ListRecallEntries(ctx, recalldb.RecallQuery{Limit: 50})
 	require.NoError(t, err)
 	require.NotEmpty(t, served,
 		"a refused activation must leave the served corpus in place")
@@ -2994,7 +3029,7 @@ func TestManagerExplicitActivateRefusesUncoveredReplacement(t *testing.T) {
 			"only the complete generation may serve")
 	}
 	staged, err := d.ListRecallEntries(ctx,
-		db.RecallQuery{Status: "archived", Limit: 50})
+		recalldb.RecallQuery{Status: "archived", Limit: 50})
 	require.NoError(t, err)
 	require.NotEmpty(t, staged)
 	for _, entry := range staged {
@@ -3012,7 +3047,7 @@ func TestManagerExplicitActivateRefusesUncoveredReplacement(t *testing.T) {
 func TestManagerRevisitRestoresRevokedProvenance(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	d, err := db.Open(t.Context(), path)
+	d, err := archivedb.Wrap(db.Open(t.Context(), path))
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening archive: %v", err)
 	}
@@ -3029,7 +3064,7 @@ func TestManagerRevisitRestoresRevokedProvenance(t *testing.T) {
 		require.FailNowf(t, "test failed", "RunPass: %v", err)
 	}
 
-	side, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=5000")
+	side, err := sql.Open("agentsview_archive_sqlite3", "file:"+path+"?_busy_timeout=5000")
 	if err != nil {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
@@ -3050,7 +3085,7 @@ func TestManagerRevisitRestoresRevokedProvenance(t *testing.T) {
 	if _, err := m.RunPass(ctx, PassOptions{Full: true}); err != nil {
 		require.FailNowf(t, "test failed", "RunPass full: %v", err)
 	}
-	entries, err := d.ListRecallEntries(ctx, db.RecallQuery{Limit: 50})
+	entries, err := d.ListRecallEntries(ctx, recalldb.RecallQuery{Limit: 50})
 	if err != nil {
 		require.FailNowf(t, "test failed", "ListRecallEntries: %v", err)
 	}
@@ -3096,7 +3131,7 @@ func TestManagerRunPassRefusesTranscriptMatchingSecretRules(t *testing.T) {
 	progress, found, err := d.ExtractProgress(ctx, "sess-1", m.Fingerprint())
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, db.ExtractProgressFailed, progress.State)
+	assert.Equal(t, recalldb.ExtractProgressFailed, progress.State)
 	assert.Contains(t, progress.LastError, "secrets scan --backfill")
 }
 
@@ -3129,7 +3164,7 @@ func TestManagerRunPassDiscardsEntriesWhenRevisitFindsSecrets(t *testing.T) {
 	assert.Equal(t, 1, result.Failed)
 	assert.Zero(t, result.Entries)
 
-	entries, err := d.ListRecallEntries(ctx, db.RecallQuery{Limit: 50})
+	entries, err := d.ListRecallEntries(ctx, recalldb.RecallQuery{Limit: 50})
 	require.NoError(t, err)
 	assert.Empty(t, entries,
 		"entries extracted before the secret appeared must be discarded")
@@ -3137,7 +3172,7 @@ func TestManagerRunPassDiscardsEntriesWhenRevisitFindsSecrets(t *testing.T) {
 	progress, found, err := d.ExtractProgress(ctx, "sess-1", m.Fingerprint())
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, db.ExtractProgressFailed, progress.State)
+	assert.Equal(t, recalldb.ExtractProgressFailed, progress.State)
 	assert.Contains(t, progress.LastError, "secrets scan --backfill")
 }
 
@@ -3289,7 +3324,7 @@ func TestManagerArchiveContentBeforeModelCall(t *testing.T) {
 // manager's generation, in the order given, so a pass's reach can be read
 // without depending on how far each session got.
 func coveredSessions(
-	t *testing.T, d *db.DB, fingerprint string, ids ...string,
+	t *testing.T, d *archivedb.DB, fingerprint string, ids ...string,
 ) []string {
 	t.Helper()
 	var covered []string
@@ -3697,13 +3732,13 @@ func TestManagerRestrictedProcedureFailsOnlyItsSession(t *testing.T) {
 	progress, found, err := d.ExtractProgress(ctx, "sess-a", m.Fingerprint())
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, db.ExtractProgressFailed, progress.State)
+	assert.Equal(t, recalldb.ExtractProgressFailed, progress.State)
 	assert.Equal(t, 0, progress.UnitCursor)
 	assert.Contains(t, progress.LastError, "does not allow")
 	progress, found, err = d.ExtractProgress(ctx, "sess-b", m.Fingerprint())
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, db.ExtractProgressDone, progress.State)
+	assert.Equal(t, recalldb.ExtractProgressDone, progress.State)
 }
 
 // TestManagerUnexecutedActionUnitAcceptsEmpty pins that an empty response
@@ -3728,7 +3763,7 @@ func TestManagerUnexecutedActionUnitAcceptsEmpty(t *testing.T) {
 	progress, found, err := d.ExtractProgress(ctx, "sess-1", m.Fingerprint())
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, db.ExtractProgressDone, progress.State)
+	assert.Equal(t, recalldb.ExtractProgressDone, progress.State)
 }
 
 // TestManagerSplitCarriesToolUse pins that every leaf of a split restricted

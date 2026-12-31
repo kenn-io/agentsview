@@ -8,8 +8,10 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -66,24 +68,26 @@ func inPlaceholders(keys []string) (string, []any) {
 }
 
 // UnitSource is the slice of the archive the mirror needs (implemented by
-// *db.DB): the stream of embedding-unit documents — individual user
+// *archivedb.DB): the stream of embedding-unit documents — individual user
 // messages and runs of contiguous assistant messages.
 type UnitSource interface {
-	ScanEmbeddableUnits(ctx context.Context, since string, includeAutomated bool, maxRunRunes int,
+	ScanEmbeddableUnits(ctx context.Context, since string, includeAutomated bool, agents []string, maxRunRunes int,
 		fn func(db.EmbeddableUnit) error) (string, error)
 }
 
-// sessionJournalSource is implemented by *db.DB. Incremental refreshes use the
-// archive's session deletion journal to drop permanently deleted sessions and
-// rescan reinserted or repaired ones; other sources keep watermark-only refreshes.
+// sessionJournalSource lets refresh reconcile late writes, repairs, and hard
+// deletions that the end-time scan misses. Other sources use only their watermark.
 type sessionJournalSource interface {
 	GetDatabaseID(context.Context) (string, error)
+	UsageChangeRevision(context.Context) (int64, error)
+	LoadUsageChanges(context.Context, int64, int64) ([]string, error)
 	SessionDeletionPublicationRevision(context.Context) (int64, error)
 	LoadSessionDeletionChanges(context.Context, int64, int64) ([]string, error)
-	ScanEmbeddableUnitsForSession(context.Context, string, bool, int, func(db.EmbeddableUnit) error) error
+	ScanEmbeddableUnitsForSession(context.Context, string, bool, []string, int, func(db.EmbeddableUnit) error) error
 }
 
 const (
+	sessionChangeCursorKey       = "session_change_revision"
 	sessionDeletionCursorKey     = "session_deletion_revision"
 	sessionDeletionDatabaseIDKey = "session_deletion_database_id"
 )
@@ -208,66 +212,132 @@ func contentHash(content string) string {
 // Incremental sources may also emit tombstones, which delete matching mirror
 // rows and vectors immediately.
 //
-// When src also exposes the archive's session deletion journal
+// When src also exposes the archive's usage and deletion journals
 // (sessionJournalSource), an incremental refresh also reconciles every
 // session journaled since the stored revision: it rescans each one whole,
 // whatever its ended_at, and deletes that session's mirror rows the scan did
 // not observe, so permanently deleted sessions drop out and reinserted ones
 // are republished. It runs as a full refresh instead when the stored revision is
-// missing, belongs to another archive, or is ahead of the journal. After a
+// missing (including on upgrade), belongs to another archive, or is ahead of its journal. After a
 // successful refresh it stores the journal revision and archive id captured
 // before the scan. The watermark advances to the opaque value returned by
 // the source after a successful scan.
+// Refresh includes both user and assistant roles; Build applies role scope.
 func (ix *Index) Refresh(
-	ctx context.Context, src UnitSource, full, includeAutomated bool,
+	ctx context.Context, src UnitSource, full, includeAutomated bool, agents []string,
+) (RefreshStats, error) {
+	return ix.refresh(ctx, src, full, includeAutomated, agents, nil, nil)
+}
+
+// reconcileJournaledDeletions removes stale rows without advancing the refresh cursor.
+func (ix *Index) reconcileJournaledDeletions(ctx context.Context, src UnitSource, includeAutomated bool, agents []string) error {
+	journal, ok := src.(sessionJournalSource)
+	if !ok {
+		return nil
+	}
+	_, _, full, changed, err := ix.journalWindow(ctx, journal, false)
+	if err != nil {
+		return err
+	}
+	if full {
+		return nil
+	}
+	for _, sessionID := range changed {
+		seen := make(map[string]struct{})
+		occurrences := make(map[string]int)
+		err := journal.ScanEmbeddableUnitsForSession(ctx, sessionID, includeAutomated, agents, RunMaxRunes(ix.split.MaxRunes), func(u db.EmbeddableUnit) error {
+			key := unitDocKey(u, occurrences)
+			if u.Deleted {
+				_, err := ix.deleteMirrorDocument(ctx, key, nil)
+				return err
+			}
+			seen[key] = struct{}{}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := ix.reconcileDeletions(ctx, seen, sessionID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (ix *Index) journalWindow(ctx context.Context, journal sessionJournalSource, full bool) (string, int64, bool, []string, error) {
+	id, err := journal.GetDatabaseID(ctx)
+	if err != nil && !errors.Is(err, db.ErrDatabaseIDMissing) {
+		return "", 0, full, nil, err
+	}
+	if id == "" {
+		return "", 0, full, nil, nil
+	}
+	revision, err := journal.SessionDeletionPublicationRevision(ctx)
+	if err != nil {
+		return "", 0, full, nil, err
+	}
+	cursor, cursorOK, err := ix.metaGet(ctx, sessionDeletionCursorKey)
+	if err != nil {
+		return "", 0, full, nil, err
+	}
+	storedID, idOK, err := ix.metaGet(ctx, sessionDeletionDatabaseIDKey)
+	if err != nil {
+		return "", 0, full, nil, err
+	}
+	stored, parseErr := strconv.ParseInt(cursor, 10, 64)
+	full = full || !cursorOK || !idOK || storedID != id || parseErr != nil || stored < 0 || stored > revision
+	var changed []string
+	if !full {
+		changed, err = journal.LoadSessionDeletionChanges(ctx, stored, revision)
+	}
+	return id, revision, full, changed, err
+}
+
+func (ix *Index) refresh(
+	ctx context.Context, src UnitSource, full, includeAutomated bool, agents, roles []string, seed *reuseGeneration,
 ) (RefreshStats, error) {
 	if err := ix.requireWritable(); err != nil {
 		return RefreshStats{}, err
 	}
 
 	journal, hasJournal := src.(sessionJournalSource)
-	var (
-		revision   int64
-		databaseID string
-		changed    []string
-	)
+	var revision, changeRevision int64
+	var databaseID string
+	var changed []string
 	if hasJournal {
 		var err error
-		databaseID, err = journal.GetDatabaseID(ctx)
-		if err != nil && !errors.Is(err, db.ErrDatabaseIDMissing) {
+		databaseID, revision, full, changed, err = ix.journalWindow(ctx, journal, full)
+		if err != nil {
 			return RefreshStats{}, err
 		}
-		// Without an archive id a stored revision cannot be tied to this
-		// archive, so the refresh keeps watermark-only behavior.
 		hasJournal = databaseID != ""
 	}
 	if hasJournal {
+		// The usage journal records session inserts and transcript changes in
+		// archive write order, even for imports older than the end-time scan.
+		// Capture its head before scanning so concurrent writes stay pending.
 		var err error
-		revision, err = journal.SessionDeletionPublicationRevision(ctx)
+		changeRevision, err = journal.UsageChangeRevision(ctx)
 		if err != nil {
 			return RefreshStats{}, err
-		}
-		storedCursor, cursorOK, err := ix.metaGet(ctx, sessionDeletionCursorKey)
-		if err != nil {
-			return RefreshStats{}, err
-		}
-		storedID, idOK, err := ix.metaGet(ctx, sessionDeletionDatabaseIDKey)
-		if err != nil {
-			return RefreshStats{}, err
-		}
-		stored, parseErr := strconv.ParseInt(storedCursor, 10, 64)
-		if parseErr != nil || stored < 0 {
-			cursorOK = false
-		}
-		// Upgrade, resync, journal reset, or a restored backup: the stored
-		// window no longer describes this archive's journal.
-		if !cursorOK || !idOK || storedID != databaseID || stored > revision {
-			full = true
 		}
 		if !full {
-			changed, err = journal.LoadSessionDeletionChanges(ctx, stored, revision)
+			cursor, _, err := ix.metaGet(ctx, sessionChangeCursorKey)
 			if err != nil {
 				return RefreshStats{}, err
+			}
+			raw, matches := strings.CutPrefix(cursor, databaseID+":")
+			stored, err := strconv.ParseInt(raw, 10, 64)
+			if !matches || err != nil || stored < 0 || stored > changeRevision {
+				// Indexes built before this cursor can already have gaps.
+				full = true
+				changed = nil
+			} else {
+				ids, err := journal.LoadUsageChanges(ctx, stored, changeRevision)
+				if err != nil {
+					return RefreshStats{}, err
+				}
+				changed = append(changed, ids...)
 			}
 		}
 	}
@@ -291,15 +361,9 @@ func (ix *Index) Refresh(
 		return RefreshStats{}, err
 	}
 	visitUnit := func(u db.EmbeddableUnit) error {
-		occurrence := 1
-		if u.SourceUUID != "" {
-			occKey := u.SessionID + "\x00" + u.SourceUUID
-			occurrences[occKey]++
-			occurrence = occurrences[occKey]
-		}
-		key := DocKey(u.Kind, u.SessionID, u.SourceUUID, u.Ordinal, occurrence)
+		key := unitDocKey(u, occurrences)
 		if u.Deleted {
-			deleted, err := ix.deleteMirrorDocument(ctx, key)
+			deleted, err := ix.deleteMirrorDocument(ctx, key, nil)
 			if err != nil {
 				return fmt.Errorf("deleting tombstoned mirror row %s: %w", key, err)
 			}
@@ -308,7 +372,11 @@ func (ix *Index) Refresh(
 			}
 			return nil
 		}
-		unchanged, evictedKeys, err := ix.upsertMirrorRow(ctx, key, u, &sentinel)
+		visited[u.SessionID] = struct{}{}
+		if !UnitKindIncluded(roles, u.Kind) {
+			return nil
+		}
+		unchanged, evictedKeys, err := ix.upsertMirrorRow(ctx, key, u, &sentinel, seed)
 		if err != nil {
 			return fmt.Errorf("upserting mirror row %s: %w", key, err)
 		}
@@ -321,11 +389,10 @@ func (ix *Index) Refresh(
 			stats.Upserted++
 		}
 		seen[key] = struct{}{}
-		visited[u.SessionID] = struct{}{}
 		return nil
 	}
 	runCap := RunMaxRunes(ix.split.MaxRunes)
-	nextWatermark, err := src.ScanEmbeddableUnits(ctx, since, includeAutomated, runCap, visitUnit)
+	nextWatermark, err := src.ScanEmbeddableUnits(ctx, since, includeAutomated, agents, runCap, visitUnit)
 	if err != nil {
 		return RefreshStats{}, fmt.Errorf("scanning embeddable units: %w", err)
 	}
@@ -337,9 +404,10 @@ func (ix *Index) Refresh(
 		if _, ok := visited[id]; ok {
 			continue
 		}
-		if err := journal.ScanEmbeddableUnitsForSession(ctx, id, includeAutomated, runCap, visitUnit); err != nil {
+		if err := journal.ScanEmbeddableUnitsForSession(ctx, id, includeAutomated, agents, runCap, visitUnit); err != nil {
 			return RefreshStats{}, fmt.Errorf("rescanning journaled session %s: %w", id, err)
 		}
+		visited[id] = struct{}{}
 	}
 
 	// finalizeEvictions must run before full-mode reconcileDeletions: an
@@ -352,7 +420,7 @@ func (ix *Index) Refresh(
 	// already-absent key on its own (see its doc comment), so this ordering
 	// and that guard together make Refresh's accounting robust regardless
 	// of which pass would otherwise see the row first.
-	finalized, err := ix.finalizeEvictions(ctx, evicted)
+	finalized, err := ix.finalizeEvictions(ctx, evicted, seed)
 	if err != nil {
 		return RefreshStats{}, err
 	}
@@ -362,9 +430,6 @@ func (ix *Index) Refresh(
 	// obsolete: a deleted session, a vanished identity, or a run piece whose
 	// boundaries moved when an earlier message changed length. Journaled
 	// sessions that emitted no units still need their old rows removed.
-	for _, id := range changed {
-		visited[id] = struct{}{}
-	}
 	if full {
 		deleted, err := ix.reconcileDeletions(ctx, seen, "")
 		if err != nil {
@@ -396,6 +461,9 @@ func (ix *Index) Refresh(
 	}
 
 	if hasJournal {
+		if err := ix.metaSet(ctx, sessionChangeCursorKey, databaseID+":"+strconv.FormatInt(changeRevision, 10)); err != nil {
+			return RefreshStats{}, err
+		}
 		if err := ix.metaSet(ctx, sessionDeletionCursorKey, strconv.FormatInt(revision, 10)); err != nil {
 			return RefreshStats{}, err
 		}
@@ -407,7 +475,28 @@ func (ix *Index) Refresh(
 	return stats, nil
 }
 
-func (ix *Index) deleteMirrorDocument(ctx context.Context, key string) (bool, error) {
+func (ix *Index) deleteMirrorDocument(ctx context.Context, key string, seed *reuseGeneration) (bool, error) {
+	if ix.spec.Name == "messages" {
+		query := `DELETE FROM ` + ix.spec.reuseTable() + ` WHERE doc_key = ?`
+		args := []any{key}
+		if seed != nil {
+			var content, hash string
+			if err := ix.db.QueryRowContext(ctx, `SELECT content, content_hash FROM `+ix.spec.DocsTable+` WHERE doc_key = ?`, key).Scan(&content, &hash); err != nil {
+				return false, err
+			}
+			if err := ix.seedReuse(ctx, *seed, key, content, hash); err != nil {
+				return false, err
+			}
+			query += ` AND ordinal != ?`
+			args = append(args, seed.ordinal)
+		}
+		if _, err := ix.db.ExecContext(ctx, query, args...); err != nil {
+			return false, fmt.Errorf("deleting reusable chunks for %s: %w", key, err)
+		}
+		if _, err := ix.db.ExecContext(ctx, `DELETE FROM `+ix.spec.chunkTextTable()+` WHERE doc_key = ?`, key); err != nil {
+			return false, err
+		}
+	}
 	if err := ix.store.DeleteVectors(ctx, key); err != nil {
 		return false, fmt.Errorf("deleting vectors for %s: %w", key, err)
 	}
@@ -435,7 +524,7 @@ func (ix *Index) deleteMirrorDocument(ctx context.Context, key string) (bool, er
 // is a per-Refresh-call counter evictSlotOccupant uses to park a displaced
 // row at a unique negative ordinal; see evictSlotOccupant.
 func (ix *Index) upsertMirrorRow(
-	ctx context.Context, key string, u db.EmbeddableUnit, sentinel *int,
+	ctx context.Context, key string, u db.EmbeddableUnit, sentinel *int, seed *reuseGeneration,
 ) (unchanged bool, evicted []string, err error) {
 	evicted, err = ix.evictSlotOccupant(ctx, key, u.SessionID, u.Ordinal, sentinel)
 	if err != nil {
@@ -443,21 +532,37 @@ func (ix *Index) upsertMirrorRow(
 	}
 
 	var existingHash sql.NullString
+	var oldContent sql.NullString
+	hash := contentHash(u.Content)
 	err = ix.db.QueryRowContext(ctx,
-		`SELECT content_hash FROM `+ix.spec.DocsTable+` WHERE doc_key = ?`, key,
-	).Scan(&existingHash)
+		`SELECT content_hash, CASE WHEN ? AND content_hash != ? THEN content END FROM `+ix.spec.DocsTable+` WHERE doc_key = ?`, seed != nil, hash, key,
+	).Scan(&existingHash, &oldContent)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, evicted, fmt.Errorf("reading existing content hash: %w", err)
 	}
 
-	hash := contentHash(u.Content)
 	unchanged = existingHash.Valid && existingHash.String == hash
+	if seed != nil && existingHash.Valid && !unchanged {
+		if err := ix.seedReuse(ctx, *seed, key, oldContent.String, existingHash.String); err != nil {
+			return false, evicted, err
+		}
+	}
 
 	offsets, err := marshalOffsets(u.Offsets)
 	if err != nil {
 		return false, evicted, err
 	}
 
+	args := []any{
+		key, u.SessionID, u.SourceUUID, u.Ordinal, u.OrdinalEnd,
+		u.Subordinate, offsets, u.Content, hash,
+	}
+	// First sightings stay eligible. Only a content edit restarts the wait.
+	var edit string
+	if ix.spec.Name == "messages" && existingHash.Valid && !unchanged {
+		edit = ", edited_at_ns = ?"
+		args = append(args, time.Now().UnixNano())
+	}
 	if _, err := ix.db.ExecContext(ctx, `
 INSERT INTO `+ix.spec.DocsTable+` (doc_key, session_id, source_uuid, ordinal, ordinal_end,
     subordinate, offsets, content, content_hash)
@@ -469,9 +574,7 @@ ON CONFLICT(doc_key) DO UPDATE SET
     subordinate = excluded.subordinate,
     offsets = excluded.offsets,
     content = excluded.content,
-    content_hash = excluded.content_hash`,
-		key, u.SessionID, u.SourceUUID, u.Ordinal, u.OrdinalEnd,
-		u.Subordinate, offsets, u.Content, hash,
+    content_hash = excluded.content_hash`+edit, args...,
 	); err != nil {
 		return false, evicted, fmt.Errorf("upserting row: %w", err)
 	}
@@ -591,7 +694,7 @@ func (ix *Index) evictSlotOccupant(
 // call order — an evicted key that never reappears in the scan is also
 // absent from seen, so without this guard reconcileDeletions would delete
 // the row once and finalizeEvictions would count deleting it again.
-func (ix *Index) finalizeEvictions(ctx context.Context, evicted map[string]struct{}) (int, error) {
+func (ix *Index) finalizeEvictions(ctx context.Context, evicted map[string]struct{}, seed *reuseGeneration) (int, error) {
 	if len(evicted) == 0 {
 		return 0, nil
 	}
@@ -613,16 +716,8 @@ func (ix *Index) finalizeEvictions(ctx context.Context, evicted map[string]struc
 		if ordinal >= 0 {
 			continue // reinserted under its own doc_key later in the same scan
 		}
-		if err := ix.store.DeleteVectors(ctx, key); err != nil {
-			return deleted, fmt.Errorf("deleting evicted vectors for %s: %w", key, err)
-		}
-		if err := ix.deleteRepairTargets(ctx, key); err != nil {
+		if _, err := ix.deleteMirrorDocument(ctx, key, seed); err != nil {
 			return deleted, err
-		}
-		if _, err := ix.db.ExecContext(ctx,
-			`DELETE FROM `+ix.spec.DocsTable+` WHERE doc_key = ?`, key,
-		); err != nil {
-			return deleted, fmt.Errorf("deleting evicted mirror row %s: %w", key, err)
 		}
 		deleted++
 	}
@@ -698,16 +793,8 @@ func (ix *Index) reconcileDeletions(
 	rows.Close()
 
 	for _, key := range vanished {
-		if err := ix.store.DeleteVectors(ctx, key); err != nil {
-			return 0, fmt.Errorf("deleting vectors for %s: %w", key, err)
-		}
-		if err := ix.deleteRepairTargets(ctx, key); err != nil {
+		if _, err := ix.deleteMirrorDocument(ctx, key, nil); err != nil {
 			return 0, err
-		}
-		if _, err := ix.db.ExecContext(ctx,
-			`DELETE FROM `+ix.spec.DocsTable+` WHERE doc_key = ?`, key,
-		); err != nil {
-			return 0, fmt.Errorf("deleting mirror row %s: %w", key, err)
 		}
 	}
 	return len(vanished), nil
@@ -767,5 +854,43 @@ func (ix *Index) Clear(ctx context.Context) error {
 	if _, err := ix.reconcileDeletions(ctx, nil, ""); err != nil {
 		return err
 	}
+	if ix.spec.Name == "messages" {
+		if _, err := ix.db.ExecContext(ctx, `DELETE FROM `+ix.spec.reuseTable()); err != nil {
+			return fmt.Errorf("clearing reusable chunks: %w", err)
+		}
+	}
 	return ix.metaDelete(ctx, refreshWatermarkKey)
+}
+
+const scopeAgentsKey = "scope_agents"
+
+func normalizedAgents(agents []string) []string {
+	return slices.Compact(db.SortedCopy(agents))
+}
+
+func normalizedRoles(roles []string) []string {
+	roles = slices.Compact(db.SortedCopy(roles))
+	if slices.Contains(roles, "user") && slices.Contains(roles, "assistant") {
+		return nil
+	}
+	return roles
+}
+
+// scopeValue is the stored scope_agents value. Restricted roles append a
+// ";roles=" suffix, so with roles unset the value matches older writers and an
+// older writer that sees the suffix reconciles back to both roles.
+func scopeValue(agents, roles []string) string {
+	value := strings.Join(agents, ",")
+	if len(roles) > 0 {
+		value += ";roles=" + strings.Join(roles, ",")
+	}
+	return value
+}
+
+// UnitKindIncluded reports whether the selected roles include an embedding unit.
+func UnitKindIncluded(roles []string, kind string) bool {
+	if len(roles) == 0 {
+		return true
+	}
+	return kind == "user" && slices.Contains(roles, "user") || kind == "run" && slices.Contains(roles, "assistant")
 }

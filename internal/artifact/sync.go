@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 )
 
 const maxArtifactSyncDrainRounds = 32
@@ -20,24 +20,31 @@ type SyncOptions struct {
 	Full           bool
 }
 
+// SessionOmission reports a skipped session or a checkpoint whose session IDs cannot be read.
+type SessionOmission struct {
+	SessionID string `json:"session_id,omitempty"`
+	Reason    string `json:"reason"`
+}
+
 // SyncResult summarizes one bounded export, exchange, and import pass.
 type SyncResult struct {
-	Origin             string `json:"origin"`
-	ExportedSessions   int    `json:"exported_sessions"`
-	RejectedSessions   int    `json:"rejected_sessions"`
-	ImportedSessions   int    `json:"imported_sessions"`
-	ImportedMessages   int    `json:"imported_messages"`
-	Quarantined        int    `json:"quarantined"`
-	ReceivedArtifacts  int    `json:"received_artifacts"`
-	PublishedArtifacts int    `json:"published_artifacts"`
-	More               bool   `json:"more"`
+	Omitted            []SessionOmission `json:"omitted,omitempty"`
+	Origin             string            `json:"origin"`
+	ExportedSessions   int               `json:"exported_sessions"`
+	RejectedSessions   int               `json:"rejected_sessions"`
+	ImportedSessions   int               `json:"imported_sessions"`
+	ImportedMessages   int               `json:"imported_messages"`
+	Quarantined        int               `json:"quarantined"`
+	ReceivedArtifacts  int               `json:"received_artifacts"`
+	PublishedArtifacts int               `json:"published_artifacts"`
+	More               bool              `json:"more"`
 }
 
 // Sync opens the local artifact repository on demand and performs one bounded
 // folder exchange. The repository is not created unless Sync is called.
 func Sync(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	opts SyncOptions,
 ) (_ SyncResult, retErr error) {
 	if ctx == nil {
@@ -70,7 +77,7 @@ func Sync(
 // repository. The repository remains open when the call returns.
 func SyncWithRepository(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	repository *Repository,
 	opts SyncOptions,
 ) (_ SyncResult, retErr error) {
@@ -129,6 +136,7 @@ func SyncWithRepository(
 	}
 	result.ExportedSessions = exported.ExportedSessions
 	result.RejectedSessions = exported.RejectedSessions
+	result.Omitted = exported.Omitted
 
 	coordinated := &coordinatedTransportStore{
 		ArtifactStore: repository.Content(),
@@ -170,7 +178,7 @@ func SyncWithRepository(
 }
 
 type databaseFolderTransportState struct {
-	database *db.DB
+	database *archivedb.DB
 }
 
 func (s databaseFolderTransportState) LoadFolderTransportState(ctx context.Context,
@@ -201,7 +209,7 @@ func validateArtifactSyncOptions(opts SyncOptions) error {
 	return nil
 }
 
-func resolveSyncOrigin(ctx context.Context, database *db.DB, configured string) (string, error) {
+func resolveSyncOrigin(ctx context.Context, database *archivedb.DB, configured string) (string, error) {
 	if configured == "" {
 		return EnsureOrigin(ctx, database)
 	}
@@ -216,19 +224,17 @@ func resolveSyncOrigin(ctx context.Context, database *db.DB, configured string) 
 
 func drainArtifactSyncExports(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	store ArtifactStore,
 	origin string,
 	full bool,
 ) (ExportResult, bool, error) {
-	return drainArtifactSyncExportsWithRounds(
-		ctx,
-		database,
-		store,
-		origin,
-		full,
-		maxArtifactSyncDrainRounds,
-	)
+	result, more, err := drainArtifactSyncExportsWithRounds(ctx, database, store, origin, full, maxArtifactSyncDrainRounds)
+	if err != nil {
+		return result, more, err
+	}
+	err = database.StreamArtifactExportRejections(ctx, result.addOmission)
+	return result, more, err
 }
 
 func drainArtifactSyncExportsWithRounds(
@@ -247,7 +253,7 @@ func drainArtifactSyncExportsWithRounds(
 			store,
 			ExportOptions{Origin: origin, Full: true},
 		)
-		mergeSyncExportResult(&result, exported)
+		mergeArtifactExportResult(&result, exported)
 		if errors.Is(err, ErrArtifactExportUnsettled) {
 			return result, true, nil
 		}
@@ -263,7 +269,7 @@ func drainArtifactSyncExportsWithRounds(
 		if err != nil {
 			return result, false, err
 		}
-		mergeSyncExportResult(&result, exported)
+		mergeArtifactExportResult(&result, exported)
 		pending, err := database.CountPendingArtifactExports(ctx)
 		if err != nil {
 			return result, false, err
@@ -273,16 +279,6 @@ func drainArtifactSyncExportsWithRounds(
 		}
 	}
 	return result, true, nil
-}
-
-func mergeSyncExportResult(target *ExportResult, page ExportResult) {
-	target.ExportedSessions += page.ExportedSessions
-	target.RejectedSessions += page.RejectedSessions
-	target.CheckpointCreated = target.CheckpointCreated ||
-		page.CheckpointCreated
-	if page.CheckpointSequence > target.CheckpointSequence {
-		target.CheckpointSequence = page.CheckpointSequence
-	}
 }
 
 func drainArtifactSyncImports(
@@ -310,12 +306,13 @@ func drainArtifactSyncImportsWithRounds(
 ) (bool, error) {
 	for range rounds {
 		imported, err := coordinator.Finalize(ctx)
-		if err != nil {
-			return false, err
-		}
 		result.ImportedSessions += imported.Sessions
 		result.ImportedMessages += imported.Messages
 		result.Quarantined += imported.Quarantined
+		result.Omitted = append(result.Omitted, imported.Omitted...)
+		if err != nil {
+			return false, err
+		}
 		if !imported.More {
 			return false, nil
 		}

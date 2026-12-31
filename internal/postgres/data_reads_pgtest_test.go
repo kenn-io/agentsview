@@ -8,21 +8,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
 // TestPGDataReadsThroughStoreInterface exercises the three Data reads --
 // GetProjectInventory, ListProjectRules, and ListArchiveWorktreeCandidates --
-// through the db.Store interface rather than the concrete *Store type,
+// through the archivedb.Store interface rather than the concrete *Store type,
 // proving the PG backend satisfies the same server-facing capability surface
-// as SQLite and DuckDB (internal/db/store_contract_test.go and
-// internal/duckdb/store_contract_test.go run the equivalent case for those
-// backends). Task 6 and Task 8's tests already cover per-method parity in
+// as SQLite (internal/archivedb/store_contract_test.go runs the equivalent case for
+// that backend). Task 6 and Task 8's tests already cover per-method parity in
 // depth; this test's job is narrower: prove all three methods are reachable
-// through db.Store on a store built the way the HTTP server builds it.
+// through archivedb.Store on a store built the way the HTTP server builds it.
 func TestPGDataReadsThroughStoreInterface(t *testing.T) {
-	const schema = "agentsview_data_reads_test"
+	t.Parallel()
+	const schema = pgPushTestSchema
 	sync, localDB, pg, ctx := newSessionProvenancePushSync(t, schema)
 
 	// seedPGCandidateSessionNoSnapshot (worktree_candidates_pgtest_test.go)
@@ -42,9 +44,9 @@ func TestPGDataReadsThroughStoreInterface(t *testing.T) {
 	_, err = sync.Push(ctx, false, nil)
 	require.NoError(t, err, "Push")
 
-	var store db.Store = &Store{pg: pg}
+	var store archivedb.Store = &Store{pg: pg}
 
-	inventory, err := store.GetProjectInventory(ctx, db.ProjectDateFilter{})
+	inventory, err := store.GetProjectInventory(ctx, projectdb.ProjectDateFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, inventory.TotalProjects)
 	assert.Equal(t, 2, inventory.TotalSessions)
@@ -60,7 +62,7 @@ func TestPGDataReadsThroughStoreInterface(t *testing.T) {
 
 	projects, err := store.BuildProjectIdentityMap(ctx, []string{"alpha"})
 	require.NoError(t, err)
-	candidates, err := store.ListArchiveWorktreeCandidates(ctx, db.ArchiveWorktreeCandidateRequest{
+	candidates, err := store.ListArchiveWorktreeCandidates(ctx, projectdb.ArchiveWorktreeCandidateRequest{
 		ProjectLabel: export.SafeProjectDisplayLabel("alpha"),
 		ProjectKey:   projects["alpha"].ProjectKey,
 	})

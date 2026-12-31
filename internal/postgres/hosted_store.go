@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"sync"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 // HostedStore is the explicit public identity boundary around physical queries.
@@ -33,7 +35,7 @@ type hostedCursorState struct {
 	key [32]byte
 }
 
-var _ db.Store = (*HostedStore)(nil)
+var _ archivedb.Store = (*HostedStore)(nil)
 
 type hostedRevision struct{ Identity, Selection, Corpus int64 }
 
@@ -46,7 +48,7 @@ const (
 
 var (
 	ErrHostedIdentityChanged = errors.New("hosted identity changed during read; retry the request")
-	ErrHostedCursor          = fmt.Errorf("invalid or expired hosted cursor: %w", db.ErrInvalidCursor)
+	ErrHostedCursor          = fmt.Errorf("invalid or expired hosted cursor: %w", listingdb.ErrInvalidCursor)
 )
 
 func newHostedAdapter(ctx context.Context, pg *sql.DB, tenant string) (*HostedStore, error) {
@@ -76,7 +78,11 @@ func newHostedAdapter(ctx context.Context, pg *sql.DB, tenant string) (*HostedSt
 	if err != nil {
 		return nil, err
 	}
-	h := &HostedStore{physical: &Store{pg: pg, ownedDB: pg, hostedRelations: true}, core: core, tenant: tenant, cursor: &hostedCursorState{}}
+	cockroach, encoding, err := pgEngine(ctx, pg)
+	if err != nil {
+		return nil, err
+	}
+	h := &HostedStore{physical: &Store{pg: pg, ownedDB: pg, hostedRelations: true, cockroach: cockroach, serverEncoding: encoding}, core: core, tenant: tenant, cursor: &hostedCursorState{}}
 	core.curationGuard = h.guardCurationIdentity
 	if _, err = rand.Read(h.cursor.key[:]); err != nil {
 		return nil, err
@@ -85,6 +91,8 @@ func newHostedAdapter(ctx context.Context, pg *sql.DB, tenant string) (*HostedSt
 }
 func (h *HostedStore) DB() *sql.DB  { return h.physical.DB() }
 func (h *HostedStore) Close() error { return h.physical.Close() }
+
+func (h *HostedStore) MemoryBackendName() string { return h.physical.MemoryBackendName() }
 func (h *HostedStore) SetCustomPricing(p map[string]config.CustomModelRate) {
 	h.physical.SetCustomPricing(p)
 }
@@ -236,8 +244,8 @@ func (h *HostedStore) openCursor(token string, r hostedRevision) (string, error)
 
 // Public cursor helpers accept public coordinates only; physical cursor work
 // stays inside ListSessions/GetSidebarSessionIndex.
-func (h *HostedStore) EncodeCursor(c db.SessionCursor) string {
-	token, err := hostedRead(context.Background(), h, func(h *HostedStore, r hostedRevision) (string, error) {
+func (h *HostedStore) EncodeCursor(c db.SessionCursor) (string, error) {
+	return hostedRead(context.Background(), h, func(h *HostedStore, r hostedRevision) (string, error) {
 		id, err := h.resolve(context.Background(), c.ID)
 		if err != nil {
 			return "", err
@@ -247,12 +255,12 @@ func (h *HostedStore) EncodeCursor(c db.SessionCursor) string {
 		}
 		physical := c
 		physical.ID = id.SessionID
-		return h.sealCursor(h.physical.EncodeCursor(physical), r)
+		cursor, err := h.physical.EncodeCursor(physical)
+		if err != nil {
+			return "", err
+		}
+		return h.sealCursor(cursor, r)
 	})
-	if err != nil {
-		return ""
-	}
-	return token
 }
 
 func (h *HostedStore) DecodeCursor(token string) (db.SessionCursor, error) {

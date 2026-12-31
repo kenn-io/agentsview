@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -29,7 +30,7 @@ func codexTrashCapture(t *testing.T, device, trashed, active string, trashAtSour
 		paths[id] = path
 	}
 	opts := newImportCapture(t, device, "source", RootSpec{Provider: "codex", Path: home})
-	source, err := db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db"))
+	source, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db")))
 	require.NoError(t, err)
 	for _, id := range []string{trashed, active} {
 		require.NoError(t, source.UpsertSession(ctx, db.Session{
@@ -72,7 +73,7 @@ func TestReparseSuppressesTrashedCodexSessions(t *testing.T) {
 					require.NoError(t, os.RemoveAll(filepath.Join(root.OriginalPath, "sessions")))
 				}
 			}
-			var database *db.DB
+			var database *archivedb.DB
 			var archive *Archive
 			var err error
 			sessionID := func(id string) string { return foreign + "~codex:" + id }
@@ -80,10 +81,12 @@ func TestReparseSuppressesTrashedCodexSessions(t *testing.T) {
 				seedPath := filepath.Join(t.TempDir(), "seed")
 				_, err = Seed(ctx, filepath.Join(opts.Destination, "capture.json"), seedPath, nil)
 				require.NoError(t, err)
-				database, err = db.OpenIsolatedContext(ctx, filepath.Join(seedPath, "sessions.db"))
+				database, err = archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seedPath, "sessions.db")))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, database.Close()) })
 				archive, err = Open(ctx, database, seedPath, nil)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, archive.Close()) })
 				sessionID = func(id string) string { return "codex:" + id }
 			} else {
 				data := t.TempDir()
@@ -92,12 +95,11 @@ func TestReparseSuppressesTrashedCodexSessions(t *testing.T) {
 				require.NoError(t, database.EnableArchiveOnly(ctx))
 				archive, err = Open(ctx, database, data, nil)
 				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, archive.Close()) })
 				report, importErr := archive.Import(ctx, spec)
 				require.NoError(t, importErr)
 				require.Empty(t, report.Gaps)
 			}
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, archive.Close()) })
 			if tt.restore {
 				count, err := database.RestoreSession(ctx, sessionID(trashed))
 				require.NoError(t, err)
@@ -143,7 +145,7 @@ func TestReparsePreservesActiveCodexSiblingBesideTrash(t *testing.T) {
 	const parent = "019eb791-cf7d-75c1-8439-9ed74c122e02"
 	const child = "019eb791-cf7d-75c1-8439-9ed74c122e03"
 	opts := codexTrashCapture(t, owner, parent, child, false)
-	source, err := db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db"))
+	source, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(opts.DataDir, "sessions.db")))
 	require.NoError(t, err)
 	fork, err := source.GetSessionFull(ctx, "codex:"+child)
 	require.NoError(t, err)
@@ -170,7 +172,7 @@ func TestReparsePreservesActiveCodexSiblingBesideTrash(t *testing.T) {
 	seedPath := filepath.Join(t.TempDir(), "seed")
 	_, err = Seed(ctx, filepath.Join(opts.Destination, "capture.json"), seedPath, nil)
 	require.NoError(t, err)
-	seeded, err := db.OpenIsolatedContext(ctx, filepath.Join(seedPath, "sessions.db"))
+	seeded, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seedPath, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, seeded.Close()) })
 	archive, err := Open(ctx, seeded, seedPath, nil)

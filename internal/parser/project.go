@@ -3,8 +3,8 @@ package parser
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -18,14 +18,15 @@ import (
 
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/pathutil"
+	"go.kenn.io/kit/consolewindow"
 )
 
-// osStat and osLstat are indirected through vars so tests can intercept
+// OsStat and OsLstat are indirected through vars so tests can intercept
 // stat calls from the git-root walker. Production code always uses os.Stat
 // and os.Lstat via these bindings.
 var (
-	osStat  = os.Stat
-	osLstat = os.Lstat
+	OsStat  = os.Stat
+	OsLstat = os.Lstat
 )
 
 // errRefusedGitEntry marks a .git entry whose symlink target the
@@ -36,21 +37,21 @@ var errRefusedGitEntry = errors.New(
 )
 
 // statGitEntry types a .git entry without following a refused symlink: it
-// Lstats first, and only follows (via osStat) when the entry is not a link
+// Lstats first, and only follows (via OsStat) when the entry is not a link
 // or its link target passes the gitfile-target guard. A refused link
 // returns errRefusedGitEntry; info is non-nil exactly when err is nil.
 func statGitEntry(gitPath string) (os.FileInfo, error) {
-	info, err := osLstat(gitPath)
+	info, err := OsLstat(gitPath)
 	if err != nil {
 		return nil, err
 	}
 	if info.Mode()&os.ModeSymlink == 0 {
 		return info, nil
 	}
-	if !probeGitfileTarget(gitPath) {
+	if !ProbeGitfileTarget(gitPath) {
 		return nil, errRefusedGitEntry
 	}
-	return osStat(gitPath)
+	return OsStat(gitPath)
 }
 
 // allowProtectedPathProbes lets metadata discovery read recorded paths
@@ -81,12 +82,12 @@ func SetAllowProtectedPathProbes(allow bool) {
 	allowProtectedPathProbes.Store(allow)
 }
 
-// probeGitRootForCwd and probeGitfileTarget are indirected through vars so
+// ProbeGitRootForCwd and ProbeGitfileTarget are indirected through vars so
 // tests can force the guards' decisions without building a real protected
 // home layout.
 var (
-	probeGitRootForCwd = defaultProbeGitRootForCwd
-	probeGitfileTarget = defaultProbeMetadataPath
+	ProbeGitRootForCwd = defaultProbeGitRootForCwd
+	ProbeGitfileTarget = defaultProbeMetadataPath
 )
 
 // classifyProbePath classifies cleaned for the local process: real GOOS,
@@ -264,7 +265,7 @@ func extractProjectFromCwdWithBranchPolicy(
 	if cwd == "" {
 		return ""
 	}
-	winPath := looksLikeWindowsPath(cwd)
+	winPath := LooksLikeWindowsPath(cwd)
 	norm := cwd
 	if winPath {
 		norm = strings.ReplaceAll(cwd, "\\", "/")
@@ -279,7 +280,7 @@ func extractProjectFromCwdWithBranchPolicy(
 	// the prefix once before walking.
 	if discoverFilesystem && filepath.IsAbs(cleaned) &&
 		!isForeignOSPath(cwd, cleaned, winPath) &&
-		probeGitRootForCwd(cleaned) {
+		ProbeGitRootForCwd(cleaned) {
 		rootResult := projectRootMemoFrom(ctx).root(cleaned, func() gitRootResult {
 			root, linked := findGitRepoRootCtx(ctx, cleaned)
 			return gitRootResult{root: root, linked: linked}
@@ -446,7 +447,7 @@ func allASCIIDigits(s string) bool {
 var autofsMountSource = runMountCommand
 
 func runMountCommand(ctx context.Context) ([]byte, error) {
-	return exec.CommandContext(ctx, "/sbin/mount").Output()
+	return consolewindow.CommandContext(ctx, "/sbin/mount").Output()
 }
 
 // autofsPrefixes holds path prefixes that autofs is actively
@@ -571,7 +572,7 @@ type autofsProbeEntry struct {
 // session.
 //
 // Writes go through autofsProbeSF to collapse concurrent misses
-// for the same key into a single osStat call — critical because
+// for the same key into a single OsStat call — critical because
 // sync workers probe in parallel.
 var (
 	autofsProbesMu sync.Mutex
@@ -609,7 +610,7 @@ func autofsFirstLevelResolves(prefix, cleaned string) bool {
 		if resolves, ok := lookupAutofsProbe(key); ok {
 			return resolves, nil
 		}
-		_, err := osStat(key)
+		_, err := OsStat(key)
 		resolves := err == nil
 		storeAutofsProbe(key, resolves)
 		return resolves, nil
@@ -636,11 +637,11 @@ func storeAutofsProbe(key string, resolves bool) {
 	autofsProbesMu.Unlock()
 }
 
-// looksLikeWindowsPath returns true when cwd appears to use
+// LooksLikeWindowsPath returns true when cwd appears to use
 // Windows path conventions: a drive letter (e.g. "C:\...") or a
 // UNC prefix ("\\server\..."). On POSIX, backslash is a legal
 // filename character so we must not blindly rewrite it.
-func looksLikeWindowsPath(cwd string) bool {
+func LooksLikeWindowsPath(cwd string) bool {
 	if len(cwd) >= 3 && cwd[1] == ':' && cwd[2] == '\\' {
 		c := cwd[0]
 		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
@@ -675,7 +676,7 @@ func findGitRepoRootCtx(ctx context.Context, cwd string) (string, bool) {
 
 	dir := cwd
 	cwdMissing := false
-	if info, err := osStat(dir); err == nil {
+	if info, err := OsStat(dir); err == nil {
 		if !info.IsDir() {
 			dir = filepath.Dir(dir)
 		}
@@ -696,7 +697,7 @@ func findGitRepoRootCtx(ctx context.Context, cwd string) (string, bool) {
 	if cwdMissing {
 		sibDir := dir
 		for {
-			if _, err := osStat(sibDir); err == nil {
+			if _, err := OsStat(sibDir); err == nil {
 				break
 			}
 			parent := filepath.Dir(sibDir)
@@ -789,8 +790,8 @@ func scanSiblingRepoCandidates(dir string) siblingScanResult {
 		result.selfIsRepo = true
 		return result
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	entries, ok := readSiblingScanEntries(dir)
+	if !ok {
 		return result
 	}
 	worktreeMarker := string(filepath.Separator) + ".git" +
@@ -815,7 +816,7 @@ func scanSiblingRepoCandidates(dir string) siblingScanResult {
 		// them — and a guarded sibling holding a real .git directory
 		// would flow into deletedChildIsWorktree's ReadDir. The lexical
 		// check answers without touching the filesystem.
-		if !probeGitfileTarget(gitPath) {
+		if !ProbeGitfileTarget(gitPath) {
 			continue
 		}
 		info, err := statGitEntry(gitPath)
@@ -888,6 +889,29 @@ func scanSiblingRepoCandidates(dir string) siblingScanResult {
 	return result
 }
 
+// maxSiblingScanEntries bounds the directories a deleted cwd's sibling scan
+// will read. Worktree containers hold a few hundred checkouts at most. A
+// deleted cwd whose nearest existing ancestor is a temp directory with tens of
+// thousands of entries would otherwise vet and stat every entry, which took
+// seconds on each pass that resolved the stale path. Serial tests lower it.
+var maxSiblingScanEntries = 1024
+
+// readSiblingScanEntries lists dir for the sibling scan. It reports false when
+// dir cannot be read or holds more than maxSiblingScanEntries entries, which
+// rules dir out as a worktree container.
+func readSiblingScanEntries(dir string) ([]os.DirEntry, bool) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	entries, err := f.ReadDir(maxSiblingScanEntries + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, false
+	}
+	return entries, len(entries) <= maxSiblingScanEntries
+}
+
 // deletedChildIsWorktree checks whether the first missing
 // path component (the deleted child under dir) matches an
 // entry in the repo's .git/worktrees/ directory.
@@ -907,7 +931,7 @@ func deletedChildIsWorktree(
 	// The .git entry was vetted by the sibling scan, but worktrees inside
 	// a real .git directory can itself be a symlink; vet the exact path
 	// (classification follows links) before enumerating through it.
-	if !probeGitfileTarget(wtDir) {
+	if !ProbeGitfileTarget(wtDir) {
 		return false
 	}
 	entries, err := os.ReadDir(wtDir)
@@ -965,7 +989,7 @@ func repoRootFromGitFile(repoDir, gitFilePath string) string {
 // .git entry itself is vetted first: it lives in the already-vetted dir, but
 // as a symlink it can lead anywhere, and reading it would follow the link.
 func gitFileTargetsProbeable(dir, gitPath string) bool {
-	if !probeGitfileTarget(gitPath) {
+	if !ProbeGitfileTarget(gitPath) {
 		return false
 	}
 	gitDir := readGitDirFromFile(gitPath)
@@ -977,14 +1001,14 @@ func gitFileTargetsProbeable(dir, gitPath string) bool {
 	if gitDir == "" {
 		return false
 	}
-	if !probeGitfileTarget(gitDir) {
+	if !ProbeGitfileTarget(gitDir) {
 		return false
 	}
 	// The commondir and config files sit inside vetted directories, but as
 	// symlinks they can lead anywhere; vet the exact file paths
 	// (classification follows links) before the reads that follow —
 	// readCommonDir here, gitConfigCoreBare in repoRootFromGitFile.
-	if !probeGitfileTarget(filepath.Join(gitDir, "commondir")) {
+	if !ProbeGitfileTarget(filepath.Join(gitDir, "commondir")) {
 		return false
 	}
 	commonDir := readCommonDir(gitDir, dir)
@@ -993,11 +1017,11 @@ func gitFileTargetsProbeable(dir, gitPath string) bool {
 		// effective common directory holding config and HEAD. Vet them
 		// exactly — inside a vetted directory, a file symlink can still
 		// lead into a guarded folder.
-		return probeGitfileTarget(filepath.Join(gitDir, "config")) &&
-			probeGitfileTarget(filepath.Join(gitDir, "HEAD"))
+		return ProbeGitfileTarget(filepath.Join(gitDir, "config")) &&
+			ProbeGitfileTarget(filepath.Join(gitDir, "HEAD"))
 	}
-	return probeGitfileTarget(commonDir) &&
-		probeGitfileTarget(filepath.Join(commonDir, "config"))
+	return ProbeGitfileTarget(commonDir) &&
+		ProbeGitfileTarget(filepath.Join(commonDir, "config"))
 }
 
 func readGitDirFromFile(path string) string {
@@ -1090,14 +1114,15 @@ func trimBranchSuffix(name, gitBranch string) string {
 		return name
 	}
 
-	for _, sep := range []string{"-", "_"} {
+	// "." covers worktrunk's default sibling layout, "<repo>.<branch>".
+	for _, sep := range []string{"-", "_", "."} {
 		suffix := sep + branchToken
 		if strings.HasSuffix(
 			strings.ToLower(name),
 			strings.ToLower(suffix),
 		) {
 			base := strings.TrimRight(
-				name[:len(name)-len(suffix)], "-_",
+				name[:len(name)-len(suffix)], "-_.",
 			)
 			if base != "" {
 				return base

@@ -3,13 +3,31 @@
   "addLabels": ["dependencies"],
   "extends": ["config:recommended", "schedule:weekly", "github>kenn-io/actions//renovate/release-age"],
   "timezone": "America/New_York",
-  "enabledManagers": ["github-actions", "gomod", "npm"],
+  "enabledManagers": ["docker-compose", "dockerfile", "github-actions", "gomod", "bun", "cargo", "pep621", "custom.regex"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": ["# renovate: datasource=docker\\s+image=\"(?<depName>[^:\"\\s]+):(?<currentValue>[^@\"\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?\""],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "bun": {
+    "lockFileMaintenance": {
+      "enabled": true
+    }
+  },
   "osvVulnerabilityAlerts": true,
   "prCreation": "not-pending",
   "constraints": {
     "ghActionsLock": "v0.3.0"
   },
   "packageRules": [
+    {
+      "matchManagers": ["dockerfile"],
+      "groupName": "Dockerfile dependencies",
+      "groupSlug": "dockerfile-dependencies"
+    },
     {
       "matchManagers": ["github-actions"],
       "groupName": "GitHub Actions dependencies",
@@ -26,15 +44,15 @@
       "postUpdateOptions": ["gomodUpdateImportPaths", "gomodTidy"]
     },
     {
-      "matchManagers": ["npm"],
+      "matchManagers": ["bun"],
       "groupName": "JavaScript dependencies",
       "groupSlug": "javascript-dependencies"
     },
     {
       "description": [
-        "Update Vite+, its Vite alias, and Vitest together so npm can regenerate the lockfile."
+        "Update Vite+, its Vite alias, and Vitest together so Bun can regenerate the lockfile."
       ],
-      "matchManagers": ["npm"],
+      "matchManagers": ["bun"],
       "matchPackageNames": [
         "vite-plus",
         "@voidzero-dev/vite-plus-core",
@@ -48,7 +66,7 @@
       "description": [
         "Vite+ selects these bundled versions. Update direct pins to match Vite+ toolchain upgrades, never independently."
       ],
-      "matchManagers": ["npm"],
+      "matchManagers": ["bun"],
       "matchPackageNames": [
         "vite",
         "rolldown",
@@ -60,7 +78,7 @@
       "enabled": false
     },
     {
-      "matchManagers": ["npm"],
+      "matchManagers": ["bun"],
       "matchPackageNames": ["typescript"],
       "allowedVersions": "<7"
     },
@@ -73,18 +91,38 @@
       "allowedVersions": "<2"
     },
     {
-      "description": [
-        "tools/go.mod pins the kit checkers by hand. kennlint config -check must match the kit plugin version in .custom-gcl.yml, so bump them together."
-      ],
-      "matchManagers": ["gomod"],
-      "matchFileNames": ["tools/go.mod"],
+      "matchManagers": ["cargo"],
+      "groupName": "Rust dependencies",
+      "groupSlug": "rust-dependencies"
+    },
+    {
+      "description": ["zip and flate2 are here only to turn on Deflate in the copies that tauri-plugin-updater uses. A new major version would be a second copy, and the Windows updater could no longer unpack a release. Move them when the plugin does."],
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["zip", "flate2"],
+      "matchUpdateTypes": ["major"],
       "enabled": false
+    },
+    {
+      "matchManagers": ["pep621"],
+      "groupName": "Docs dependencies",
+      "groupSlug": "docs-dependencies"
     },
     {
       "description": ["Group kenn-io releases. The shared release-age preset lets them skip the wait and the weekly window."],
       "matchPackageNames": ["kenn-io/**", "github.com/kenn-io/**", "go.kenn.io/**", "@kenn-io/**"],
       "groupName": "kenn-io dependencies",
       "groupSlug": "kenn-io-dependencies"
+    },
+    {
+      "description": ["CI, Compose, and the Go integration tests run the same ClickHouse, so their pins move together."],
+      "matchPackageNames": ["clickhouse/clickhouse-server"],
+      "groupName": "ClickHouse",
+      "groupSlug": "clickhouse"
+    },
+    {
+      "matchPackageNames": ["j178/prek"],
+      "groupName": "prek",
+      "groupSlug": "prek"
     }
   ]
 }

@@ -9,8 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestSessionAnnotationWritesDuringSync(t *testing.T) {
@@ -31,14 +32,6 @@ func TestSessionAnnotationWritesDuringSync(t *testing.T) {
 					_, err := engine.UpdateSessionLabels(ctx, "worker", []string{"second"}, []string{"first"})
 					return err
 				}, []string{"second"}, nil, "proj"},
-				{"set parent", func(ctx context.Context, engine *Engine) error {
-					_, err := engine.SetSessionExternalParent(ctx, "worker", "manager")
-					return err
-				}, []string{"second"}, new("manager"), "proj"},
-				{"clear parent", func(ctx context.Context, engine *Engine) error {
-					_, err := engine.ClearSessionExternalParent(ctx, "worker")
-					return err
-				}, []string{"second"}, nil, "proj"},
 				{"assign project", func(ctx context.Context, engine *Engine) error {
 					_, err := engine.AssignSessionProject(ctx, "worker", "assigned")
 					return err
@@ -50,15 +43,15 @@ func TestSessionAnnotationWritesDuringSync(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					fx := newEngineFixture(t)
-					databases := []*db.DB{fx.db}
-					var replacement *db.DB
+					databases := []*archivedb.DB{fx.db}
+					var replacement *archivedb.DB
 					release := make(chan struct{})
 					releaseLock := sync.OnceFunc(func() { close(release) })
 					if condition == "swapped handle" {
 						replacement = openTestDB(t)
 						databases = append(databases, replacement)
 						// In-process rebuilds temporarily point the engine at the replacement.
-						fx.engine.db = replacement
+						fx.engine.writer.DB = replacement
 					} else {
 						held := make(chan struct{})
 						exclusive := make(chan error, 1)
@@ -87,10 +80,6 @@ func TestSessionAnnotationWritesDuringSync(t *testing.T) {
 							labels = []string{"first"}
 						}
 						_, err := fx.db.SetSessionLabels(t.Context(), "worker", labels)
-						require.NoError(t, err)
-					}
-					if tc.name == "clear parent" {
-						_, err := fx.db.SetSessionExternalParent(t.Context(), "worker", "manager")
 						require.NoError(t, err)
 					}
 					if tc.name == "clear project" {
@@ -153,8 +142,9 @@ func TestSessionAnnotationWritesDuringSync(t *testing.T) {
 }
 
 func TestSessionAnnotationWritesEmitOnlyOnChange(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	fx.engineWithEmitter(t.Context(), emitter)
 	ctx := t.Context()
 	for _, id := range []string{"manager", "worker"} {
@@ -162,11 +152,9 @@ func TestSessionAnnotationWritesEmitOnlyOnChange(t *testing.T) {
 	}
 	expectEmits := func(t *testing.T, want int, step string) {
 		t.Helper()
-		got := emitter.got()
+		got := emitter.Scopes()
 		assert.Len(t, got, want, step)
-		emitter.mu.Lock()
-		emitter.scopes = nil
-		emitter.mu.Unlock()
+		emitter.Reset()
 	}
 
 	_, err := fx.engine.UpdateSessionLabels(ctx, "worker", []string{"ticket=A"}, nil)
@@ -187,17 +175,4 @@ func TestSessionAnnotationWritesEmitOnlyOnChange(t *testing.T) {
 	_, err = fx.engine.SetSessionLabels(ctx, "not-synced", []string{"ticket=A"})
 	require.NoError(t, err)
 	expectEmits(t, 0, "labeling a session that has not synced")
-
-	_, err = fx.engine.SetSessionExternalParent(ctx, "worker", "manager")
-	require.NoError(t, err)
-	expectEmits(t, 1, "applying a parent link")
-	_, err = fx.engine.SetSessionExternalParent(ctx, "worker", "manager")
-	require.NoError(t, err)
-	expectEmits(t, 0, "re-recording the same parent link")
-	_, err = fx.engine.SetSessionExternalParent(ctx, "pending", "manager")
-	require.NoError(t, err)
-	expectEmits(t, 0, "linking a session that has not synced")
-	_, err = fx.engine.ClearSessionExternalParent(ctx, "worker")
-	require.NoError(t, err)
-	expectEmits(t, 1, "clearing an applied parent link")
 }

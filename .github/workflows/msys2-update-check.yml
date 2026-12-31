@@ -1,7 +1,12 @@
 name: MSYS2 Update Check
 
 env:
+  API_VERSION_BASE: HEAD^1
   GOTRACEBACK: all
+  # A stalled git download fails after 30 seconds instead of hanging until the
+  # job times out. The checkout action then tries again, up to three times.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
   # "|" falls back to direct on any proxy error (e.g. HTTP/2 INTERNAL_ERROR), not just 404/410.
   GOPROXY: "https://proxy.golang.org|direct"
   # Compile with module-relative source paths so identical source shares one
@@ -13,6 +18,10 @@ env:
 # If this workflow fails, update the pinned SHA and packages in ci.yml.
 
 on:
+  # Exercise changes to this workflow with updated packages before merging.
+  pull_request:
+    paths:
+      - .github/workflows/msys2-update-check.yml
   schedule:
     - cron: "0 9 * * 1"  # Every Monday at 09:00 UTC
   workflow_dispatch:
@@ -37,12 +46,19 @@ jobs:
             timeout: 27
             package: ./cmd/agentsview
             skip: '^Test[A-P]'
-          - name: Capture, Database, Parser
+          - name: Capture, Parser
             timeout: 38
-            package: ./internal/capture ./internal/db ./internal/parser
-          - name: DuckDB
-            timeout: 27
-            package: ./internal/duckdb
+            package: ./internal/capture ./internal/parser/...
+          # The full database suite exceeds the per-package timeout on Windows.
+          # Complementary filters run every test on exactly one runner.
+          - name: Database A-M
+            timeout: 38
+            package: ./internal/db
+            run: '^Test[A-M]'
+          - name: Database remaining
+            timeout: 38
+            package: ./internal/db
+            skip: '^Test[A-M]'
           # Match normal Windows CI; complementary filters cover every sync test.
           - name: Sync A-R
             timeout: 27
@@ -57,7 +73,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
+          # Tests compare API versions with the parent commit (HEAD^1).
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Prepare Windows Go paths
@@ -73,7 +90,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.48.3
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.82.0
 
       - name: Restore pricing snapshot
         shell: bash
@@ -119,11 +136,10 @@ jobs:
               'go.kenn.io/agentsview/cmd/agentsview'
               'go.kenn.io/agentsview/internal/capture'
               'go.kenn.io/agentsview/internal/db'
-              'go.kenn.io/agentsview/internal/duckdb'
               'go.kenn.io/agentsview/internal/parser'
               'go.kenn.io/agentsview/internal/sync'
             )
-            $packages = $packages | Where-Object { $_ -notin $isolatedPackages }
+            $packages = $packages | Where-Object { $_ -notin $isolatedPackages -and $_ -notlike 'go.kenn.io/agentsview/internal/parser/*' }
           }
           go test -tags "fts5" $packages -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -v -count=1 -timeout=20m
         env:

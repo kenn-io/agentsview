@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -87,7 +88,7 @@ func buildArchiveFixture(t *testing.T, dir string, excluded []string) string {
 	inputs := filepath.Join(dir, "inputs")
 	data := filepath.Join(inputs, "application")
 	require.NoError(t, os.MkdirAll(data, 0o700))
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		for _, id := range excluded {
@@ -120,10 +121,11 @@ func buildArchiveFixture(t *testing.T, dir string, excluded []string) string {
 	seed := filepath.Join(inputs, "seed")
 	_, err = rawarchive.Seed(ctx, filepath.Join(capture, "capture.json"), seed, nil)
 	require.NoError(t, err)
-	database, err = db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db"))
+	database, err = archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db")))
 	require.NoError(t, err)
 	archive, err := rawarchive.Open(ctx, database, seed, nil)
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, archive.Close()) })
 	// A later changed capture retains an unaccepted manifest in the vault.
 	options.IdentityFrom = filepath.Join(capture, "capture.json")
 	options.Destination = filepath.Join(inputs, "capture-again")

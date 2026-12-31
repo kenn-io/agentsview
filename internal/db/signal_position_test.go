@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"slices"
@@ -7,35 +7,38 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestToolCallsByPositionResultEvidence(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "s1", "project-a")
+	t.Parallel()
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "project-a")
 	cases := []struct {
 		summary string
-		events  []ToolResultEvent
+		events  []db.ToolResultEvent
 		unknown bool
 		length  int
 	}{
 		{"[image]", nil, true, 7},
-		{"[image]", []ToolResultEvent{{Content: ""}}, false, 7},
+		{"[image]", []db.ToolResultEvent{{Content: ""}}, false, 7},
 		{"", nil, false, 7},
-		{"", []ToolResultEvent{{Content: ""}}, false, 0},
-		{"", []ToolResultEvent{{AgentID: " a ", Content: "content"}, {AgentID: "a", Content: "[image]"}, {AgentID: "a", Content: ""}}, true, 0},
+		{"", []db.ToolResultEvent{{Content: ""}}, false, 0},
+		{"", []db.ToolResultEvent{{AgentID: " a ", Content: "content"}, {AgentID: "a", Content: "[image]"}, {AgentID: "a", Content: ""}}, true, 0},
 	}
-	positions := make([]ToolCallPosition, len(cases))
+	positions := make([]db.ToolCallPosition, len(cases))
 	for i, fixture := range cases {
 		for j := range fixture.events {
 			fixture.events[j].EventIndex = j
 		}
-		positions[i] = ToolCallPosition{MessageOrdinal: i}
-		insertMessages(t, d, Message{SessionID: "s1", Ordinal: i, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Read", Category: "Read", ResultContent: fixture.summary, ResultContentLength: fixture.length, ResultEvents: fixture.events}}})
+		positions[i] = db.ToolCallPosition{MessageOrdinal: i}
+		coretest.InsertMessages(t, d, db.Message{SessionID: "s1", Ordinal: i, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", Category: "Read", ResultContent: fixture.summary, ResultContentLength: fixture.length, ResultEvents: fixture.events}}})
 	}
-	tx, err := d.getWriter().Begin(t.Context())
+	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tx.Rollback()) }()
-	facts, err := (signalTxQuery{tx: tx, sessionID: "s1"}).ToolCallsByPosition(t.Context(), positions)
+	facts, err := db.NewSignalTxQueryForTest(tx, "s1").ToolCallsByPosition(t.Context(), positions)
 	require.NoError(t, err)
 	require.Len(t, facts, len(cases))
 	for _, fact := range facts {
@@ -45,56 +48,58 @@ func TestToolCallsByPositionResultEvidence(t *testing.T) {
 }
 
 func TestToolCallsByPositionWithinSQLiteVariableLimit(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "s1", "project-a")
-	calls := make([]ToolCall, 501)
-	positions := make([]ToolCallPosition, len(calls))
+	t.Parallel()
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "project-a")
+	calls := make([]db.ToolCall, 501)
+	positions := make([]db.ToolCallPosition, len(calls))
 	for i := range calls {
-		calls[i] = ToolCall{ToolName: "exec_command", Category: "Bash"}
-		positions[i] = ToolCallPosition{CallIndex: i}
+		calls[i] = db.ToolCall{ToolName: "exec_command", Category: "Bash"}
+		positions[i] = db.ToolCallPosition{CallIndex: i}
 	}
-	insertMessages(t, d, Message{SessionID: "s1", Ordinal: 0, Role: "assistant", ToolCalls: calls})
-	conn, err := d.getWriter().Conn(t.Context())
+	coretest.InsertMessages(t, d, db.Message{SessionID: "s1", Ordinal: 0, Role: "assistant", ToolCalls: calls})
+	conn, err := d.Writer().Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		raw.(*sqlite3.SQLiteConn).SetLimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
 		return nil
 	}))
 	require.NoError(t, conn.Close())
-	tx, err := d.getWriter().Begin(t.Context())
+	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tx.Rollback()) }()
-	q := signalTxQuery{tx: tx, sessionID: "s1"}
+	q := db.NewSignalTxQueryForTest(tx, "s1")
 	// Repeating the first position after the chunk boundary must not repeat its fact.
 	queryPositions := append(slices.Clone(positions), positions[0])
 	facts, err := q.ToolCallsByPosition(t.Context(), queryPositions)
 	require.NoError(t, err)
-	got := make([]ToolCallPosition, len(facts))
+	got := make([]db.ToolCallPosition, len(facts))
 	for i, fact := range facts {
-		got[i] = ToolCallPosition{MessageOrdinal: fact.MessageOrdinal, CallIndex: fact.CallIndex}
+		got[i] = db.ToolCallPosition{MessageOrdinal: fact.MessageOrdinal, CallIndex: fact.CallIndex}
 	}
 	assert.ElementsMatch(t, positions, got)
 }
 
 func TestToolCallsByPositionKeepsExactOccurrences(t *testing.T) {
-	d := testDB(t)
+	t.Parallel()
+	d := coretest.Open(t)
 	for _, sessionID := range []string{"s1", "s2"} {
-		insertSession(t, d, sessionID, "project-a")
+		coretest.InsertSession(t, d, sessionID, "project-a")
 		for ordinal := range 2 {
-			insertMessages(t, d, Message{
+			coretest.InsertMessages(t, d, db.Message{
 				SessionID: sessionID, Ordinal: ordinal, Role: "assistant", HasToolUse: true,
-				ToolCalls: []ToolCall{
+				ToolCalls: []db.ToolCall{
 					{SessionID: sessionID, ToolName: "exec_command", Category: "Bash", ToolUseID: "reused", ResultContent: "first"},
 					{SessionID: sessionID, ToolName: "exec_command", Category: "Bash", ToolUseID: "reused", ResultContent: "second"},
 				},
 			})
 		}
 	}
-	tx, err := d.getWriter().Begin(t.Context())
+	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, tx.Rollback()) }()
-	q := signalTxQuery{tx: tx, sessionID: "s1"}
-	facts, err := q.ToolCallsByPosition(t.Context(), []ToolCallPosition{
+	q := db.NewSignalTxQueryForTest(tx, "s1")
+	facts, err := q.ToolCallsByPosition(t.Context(), []db.ToolCallPosition{
 		{MessageOrdinal: 1, CallIndex: 0},
 		{MessageOrdinal: 0, CallIndex: 1},
 		{MessageOrdinal: 0, CallIndex: 1},
@@ -102,12 +107,58 @@ func TestToolCallsByPositionKeepsExactOccurrences(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, facts, 2, "repeated positions and other sessions must not add facts")
-	got := make(map[ToolCallPosition]string)
+	got := make(map[db.ToolCallPosition]string)
 	for _, fact := range facts {
-		got[ToolCallPosition{MessageOrdinal: fact.MessageOrdinal, CallIndex: fact.CallIndex}] = fact.ResultContent
+		got[db.ToolCallPosition{MessageOrdinal: fact.MessageOrdinal, CallIndex: fact.CallIndex}] = fact.ResultContent
 	}
-	assert.Equal(t, map[ToolCallPosition]string{
+	assert.Equal(t, map[db.ToolCallPosition]string{
 		{MessageOrdinal: 1, CallIndex: 0}: "first",
 		{MessageOrdinal: 0, CallIndex: 1}: "second",
 	}, got)
+}
+
+func TestWaitOutcomeStatus(t *testing.T) {
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "project-a")
+	for i, source := range []string{"wait_output", "subagent_notification"} {
+		events := []db.ToolResultEvent{
+			{Source: "wait_output", AgentID: "a", Status: "errored", Timestamp: "2026-01-01T00:00:00Z", Content: "failed"},
+			{Source: source, AgentID: "b", Status: "completed", Timestamp: "2026-01-01T00:00:01Z", EventIndex: 1, Content: "done"},
+		}
+		assert.Equal(t, &events[0], db.OutcomeToolResultEvent(events))
+		coretest.InsertMessages(t, d, db.Message{SessionID: "s1", Ordinal: i, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "wait", ResultEvents: events}}})
+	}
+	tx, err := d.Writer().Begin(t.Context())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, tx.Rollback()) }()
+	q := db.NewSignalTxQueryForTest(tx, "s1")
+	trailing, err := q.TrailingToolCalls(t.Context(), 2)
+	require.NoError(t, err)
+	positions, err := q.ToolCallsByPosition(t.Context(), []db.ToolCallPosition{{}, {MessageOrdinal: 1}})
+	require.NoError(t, err)
+	for _, facts := range [][]db.ToolCallSignalFact{trailing, positions} {
+		require.Len(t, facts, 2)
+		for _, fact := range facts {
+			assert.Equal(t, "errored", fact.EventStatus)
+		}
+	}
+}
+
+func TestWaitOutcomeRecovery(t *testing.T) {
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "project-a")
+	events := []db.ToolResultEvent{
+		{Source: "wait_output", AgentID: "a", Status: "errored", Content: "failed"},
+		{Source: "subagent_notification", AgentID: "a", Status: "completed", EventIndex: 1, Content: "done"},
+	}
+	assert.Equal(t, &events[1], db.OutcomeToolResultEvent(events))
+	coretest.InsertMessages(t, d, db.Message{SessionID: "s1", Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "wait", ResultEvents: events}}})
+	tx, err := d.Writer().Begin(t.Context())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, tx.Rollback()) }()
+	q := db.NewSignalTxQueryForTest(tx, "s1")
+	facts, err := q.TrailingToolCalls(t.Context(), 1)
+	require.NoError(t, err)
+	require.Len(t, facts, 1)
+	assert.Equal(t, "completed", facts[0].EventStatus)
 }

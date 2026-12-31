@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 // BenchmarkPGTrendsTerms uses the archive shape of BenchmarkSQLiteTrendsTerms:
@@ -59,7 +60,7 @@ func BenchmarkPGTrendsTerms(b *testing.B) {
 	store, err := NewStore(b.Context(), pgURL, schema, true)
 	require.NoError(b, err)
 	b.Cleanup(func() { _ = store.Close() })
-	terms, err := db.ParseTrendTerms([]string{"seam"})
+	terms, err := analyticsdb.ParseTrendTerms([]string{"seam"})
 	require.NoError(b, err)
 	for _, fc := range []struct {
 		name   string
@@ -72,7 +73,7 @@ func BenchmarkPGTrendsTerms(b *testing.B) {
 		b.Run(fc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				resp, err := store.GetTrendsTerms(b.Context(), fc.filter, terms, "week")
+				resp, err := store.loadTrendsTerms(b.Context(), fc.filter, terms, "week")
 				require.NoError(b, err)
 				require.Positive(b, resp.MessageCount)
 				require.Positive(b, resp.Series[0].Total)

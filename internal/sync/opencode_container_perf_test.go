@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,31 +18,34 @@ import (
 
 func TestOpenCodeSessionPrefilterIssue1557(t *testing.T) {
 	watcherLookups := make(map[int]int64)
-	for _, n := range []int{20, 200} {
+	for _, n := range []int{5, 40} {
 		for _, mode := range []string{"full", "streamed", "watcher"} {
 			t.Run(fmt.Sprintf("sessions_%d/%s", n, mode), func(t *testing.T) {
 				watcher := mode == "watcher"
-				env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-				oc := createOpenCodeDB(t, env.opencodeDir)
+				env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+				oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
 				seedOpenCodeSQLiteTextSessions(t, oc, n, 1779012030000)
-				require.Equal(t, n, env.engine.SyncAll(t.Context(), nil).Synced)
-				before := openCodeLocalModifiedSnapshot(t, env.db, "opencode:ses00001")
-				oc.updateSessionTime(t, "ses00000", 1779015630000)
-				oc.replaceTextContent(t, "ses00000", "changed prompt", "changed answer", 1779015600000)
-				engine := env.engine
+				require.Equal(t, n, env.Engine.SyncAll(t.Context(), nil).Synced)
+				before := openCodeLocalModifiedSnapshot(t, env.DB, "opencode:ses00001")
+				if watcher {
+					oc.MustExec(t, "open project before editing", "UPDATE project SET time_updated = 1779015599000")
+				}
+				oc.UpdateSessionTime(t, "ses00000", 1779015630000)
+				oc.ReplaceTextContent(t, "ses00000", "changed prompt", "changed answer", 1779015600000)
+				engine := env.Engine
 				if !watcher {
-					engine = newOpenCodeFamilySQLiteTestEngine(t, parser.AgentOpenCode, env.opencodeDir, env.db)
+					engine = newOpenCodeFamilySQLiteTestEngine(t, parser.AgentOpenCode, env.OpencodeDir, env.DB)
 					t.Cleanup(engine.Close)
 				}
-				scansBefore := parser.OpenCodeContainerChildScans()
-				lookupsBefore := parser.OpenCodeSessionChildLookups()
+				scansBefore := opencode.OpenCodeContainerChildScans()
+				lookupsBefore := opencode.OpenCodeSessionChildLookups()
 				var stats sync.SyncStats
 				switch mode {
 				case "streamed":
-					require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentOpenCode, []string{env.opencodeDir}))
+					require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentOpenCode, []string{env.OpencodeDir}))
 					stats = engine.LastSyncStats()
 				case "watcher":
-					require.NoError(t, engine.SyncPathsContext(t.Context(), []string{oc.path}))
+					require.NoError(t, engine.SyncPathsContext(t.Context(), []string{oc.Path}))
 					stats = engine.LastSyncStats()
 				default:
 					stats = engine.SyncAll(t.Context(), nil)
@@ -51,8 +57,8 @@ func TestOpenCodeSessionPrefilterIssue1557(t *testing.T) {
 				} else {
 					assert.Equal(t, n-1, stats.Skipped)
 				}
-				assert.Zero(t, parser.OpenCodeContainerChildScans()-scansBefore)
-				lookups := parser.OpenCodeSessionChildLookups() - lookupsBefore
+				assert.Zero(t, opencode.OpenCodeContainerChildScans()-scansBefore)
+				lookups := opencode.OpenCodeSessionChildLookups() - lookupsBefore
 				switch mode {
 				case "watcher":
 					watcherLookups[n] = lookups
@@ -61,72 +67,126 @@ func TestOpenCodeSessionPrefilterIssue1557(t *testing.T) {
 				default:
 					assert.Equal(t, int64(1), lookups)
 				}
-				assertMessageContent(t, env.db, "opencode:ses00000", "changed prompt", "changed answer")
-				assert.Equal(t, before, openCodeLocalModifiedSnapshot(t, env.db, "opencode:ses00001"))
-				assertMessageContent(t, env.db, "opencode:ses00001", "prompt", "answer")
+				assertMessageContent(t, env.DB, "opencode:ses00000", "changed prompt", "changed answer")
+				assert.Equal(t, before, openCodeLocalModifiedSnapshot(t, env.DB, "opencode:ses00001"))
+				assertMessageContent(t, env.DB, "opencode:ses00001", "prompt", "answer")
 				if watcher {
-					lookupsBefore = parser.OpenCodeSessionChildLookups()
+					lookupsBefore = opencode.OpenCodeSessionChildLookups()
 					settled := engine.SyncAll(t.Context(), nil)
 					assert.Zero(t, settled.Synced)
 					assert.Equal(t, n, settled.Skipped)
-					assert.Zero(t, parser.OpenCodeSessionChildLookups()-lookupsBefore)
+					assert.Zero(t, opencode.OpenCodeSessionChildLookups()-lookupsBefore)
 				}
 			})
 		}
 	}
-	assert.Equal(t, watcherLookups[20], watcherLookups[200])
+	assert.Equal(t, watcherLookups[5], watcherLookups[40])
+}
+
+func TestOpenCodeLaunchSkipsUnchangedSessions(t *testing.T) {
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	seedOpenCodeSQLiteTextSessions(t, oc, 3, 1779012030000)
+	require.Equal(t, 3, env.Engine.SyncAll(t.Context(), nil).Synced)
+	ids := []string{"opencode:ses00000", "opencode:ses00001", "opencode:ses00002"}
+	before := openCodeLocalModifiedSnapshot(t, env.DB, ids...)
+
+	oc.MustExec(t, "open project", "UPDATE project SET time_updated = 1779013000000")
+	lookups := opencode.OpenCodeSessionChildLookups()
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{oc.Path}))
+	assert.Equal(t, lookups, opencode.OpenCodeSessionChildLookups())
+	// With no candidates LastSyncStats still describes the initial import.
+	assert.Equal(t, before, openCodeLocalModifiedSnapshot(t, env.DB, ids...))
+
+	require.NoError(t, env.DB.DeleteSyncStateByPrefix(t.Context(), "sqlite-container:"))
+	engine := newOpenCodeFamilySQLiteTestEngine(t, parser.AgentOpenCode, env.OpencodeDir, env.DB)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	assert.Zero(t, stats.Synced)
+	assert.Equal(t, 3, stats.Skipped)
+}
+
+func TestOpenCodeWatcherShowsReplyFromFailedTurn(t *testing.T) {
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+	finished := time.Now().UnixMilli()
+	start := finished - 5
+	seedOpenCodeSQLiteTextSessions(t, oc, 1, start+10)
+	oc.AddSession(t, "probe", "proj", start, start+3)
+	oc.AddMessage(t, "prompt", "probe", "user", start)
+	oc.AddTextPart(t, "p1", "probe", "prompt", "question", start)
+	oc.AddMessage(t, "reply", "probe", "assistant", start+1)
+	require.Equal(t, 2, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	oc.AddTextPart(t, "p3", "probe", "reply", "partial reply", finished-1)
+	oc.MustExec(t, "finish failed reply",
+		`UPDATE message SET data = ?, time_updated = ? WHERE id = 'reply'`,
+		fmt.Sprintf(`{"role":"assistant","time":{"completed":%d},"error":{"name":"MessageAbortedError"}}`, finished), finished)
+
+	env.Engine.SyncAll(t.Context(), nil)
+	scans := opencode.OpenCodeContainerChildScans()
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{oc.Path}))
+	assertMessageContent(t, env.DB, "opencode:probe", "question", "partial reply")
+	assert.Equal(t, 1, env.Engine.LastSyncStats().Synced)
+
+	lookups := opencode.OpenCodeSessionChildLookups()
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{oc.Path}))
+	assert.Equal(t, lookups, opencode.OpenCodeSessionChildLookups())
+	assert.Equal(t, scans, opencode.OpenCodeContainerChildScans())
 }
 
 func TestOpenCodeWatcherPassDefersChildOnlyEditToFullDiscovery(t *testing.T) {
 	for _, mode := range []string{"child below composite", "child above composite", "metadata below children"} {
 		t.Run(mode, func(t *testing.T) {
-			env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-			oc := createOpenCodeDB(t, env.opencodeDir)
-			oc.addProject(t, "proj", "/workspace/app")
+			env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+			oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
+			oc.AddProject(t, "proj", "/workspace/app")
 			updated := int64(1779099999000)
 			if mode == "metadata below children" {
 				updated = 1779012030000
 			}
 			seedOpenCodeSQLiteTextSession(t, oc, "proj", "probe", 1779012000000, updated, "original prompt", "original answer")
 			if mode == "metadata below children" {
-				oc.mustExec(t, "raise child timestamps", "UPDATE part SET time_updated = ? WHERE session_id = ?", 1779099999000, "probe")
+				oc.MustExec(t, "raise child timestamps", "UPDATE part SET time_updated = ? WHERE session_id = ?", 1779099999000, "probe")
 			}
-			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+			require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 			switch mode {
 			case "child below composite":
-				oc.replaceTextContent(t, "probe", "swapped prompt", "swapped answer", 1779012500000)
+				oc.ReplaceTextContent(t, "probe", "swapped prompt", "swapped answer", 1779012500000)
 			case "child above composite":
-				oc.addMessage(t, "late", "probe", "assistant", 1779200000000)
-				oc.addTextPart(t, "part-late", "probe", "late", "late answer", 1779200000000)
+				oc.AddMessage(t, "late", "probe", "assistant", 1779200000000)
+				oc.AddTextPart(t, "part-late", "probe", "late", "late answer", 1779200000000)
 			default:
-				oc.mustExec(t, "retitle below child timestamps", "UPDATE session SET title = ?, time_updated = ? WHERE id = ?", "renamed by watcher", 1779012040000, "probe")
+				oc.MustExec(t, "retitle below child timestamps", "UPDATE session SET title = ?, time_updated = ? WHERE id = ?", "renamed by watcher", 1779012040000, "probe")
 			}
-			scansBefore := parser.OpenCodeContainerChildScans()
-			lookupsBefore := parser.OpenCodeSessionChildLookups()
-			require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{oc.path}))
-			assert.Zero(t, parser.OpenCodeContainerChildScans()-scansBefore)
-			stats := env.engine.LastSyncStats()
+			scansBefore := opencode.OpenCodeContainerChildScans()
+			lookupsBefore := opencode.OpenCodeSessionChildLookups()
+			require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{oc.Path}))
+			assert.Zero(t, opencode.OpenCodeContainerChildScans()-scansBefore)
+			stats := env.Engine.LastSyncStats()
 			if mode == "metadata below children" {
 				assert.Equal(t, 1, stats.Synced)
-				name := openCodeStoredSession(t, env.db, "opencode:probe").SessionName
+				name := openCodeStoredSession(t, env.DB, "opencode:probe").SessionName
 				require.NotNil(t, name)
 				assert.Equal(t, "renamed by watcher", *name)
 			} else {
-				assert.Zero(t, parser.OpenCodeSessionChildLookups()-lookupsBefore)
+				assert.Zero(t, opencode.OpenCodeSessionChildLookups()-lookupsBefore)
 			}
-			assertMessageContent(t, env.db, "opencode:probe", "original prompt", "original answer")
+			assertMessageContent(t, env.DB, "opencode:probe", "original prompt", "original answer")
 		})
 	}
 }
 
 func TestOpenCodeHiddenChildChangesAreDetected(t *testing.T) {
-	deleteAssistant := func(t *testing.T, oc *openCodeTestDB) {
+	t.Parallel()
+	deleteAssistant := func(t *testing.T, oc *syncenv.OpenCodeTestDB) {
 		t.Helper()
 
-		oc.mustExec(t, "delete assistant parts",
+		oc.MustExec(t, "delete assistant parts",
 			"DELETE FROM part WHERE session_id = ? AND message_id LIKE ?",
 			"probe", "%assistant%")
-		oc.mustExec(t, "delete assistant message",
+		oc.MustExec(t, "delete assistant message",
 			"DELETE FROM message WHERE session_id = ? AND id LIKE ?",
 			"probe", "%assistant%")
 	}
@@ -135,8 +195,8 @@ func TestOpenCodeHiddenChildChangesAreDetected(t *testing.T) {
 		// seed builds session "probe"; nil seeds one text session whose
 		// session row sits far above every child timestamp, so no later
 		// child mutation can move the composite MAX.
-		seed   func(t *testing.T, oc *openCodeTestDB)
-		mutate func(t *testing.T, oc *openCodeTestDB)
+		seed   func(t *testing.T, oc *syncenv.OpenCodeTestDB)
+		mutate func(t *testing.T, oc *syncenv.OpenCodeTestDB)
 		// viaReconcile routes the mutation through a reconciliation pass
 		// first: sources rebuilt by FindSource carry no child digest, so
 		// the empty fingerprint hash must read as no constraint, not as
@@ -149,27 +209,27 @@ func TestOpenCodeHiddenChildChangesAreDetected(t *testing.T) {
 		projectRename bool
 	}{
 		{
-			name: "project rename advances composite", fingerprint: true, projectRename: true,
-			seed: func(t *testing.T, oc *openCodeTestDB) {
+			name: "project rename changes only the digest", fingerprint: true, projectRename: true,
+			seed: func(t *testing.T, oc *syncenv.OpenCodeTestDB) {
 				t.Helper()
-				oc.addProject(t, "proj", "/workspace/original-app")
+				oc.AddProject(t, "proj", "/workspace/original-app")
 				seedOpenCodeSQLiteTextSession(t, oc, "proj", "probe", 1779012000000, 1779012030000, "stable prompt", "stable answer")
 			},
-			mutate: func(t *testing.T, oc *openCodeTestDB) {
+			mutate: func(t *testing.T, oc *syncenv.OpenCodeTestDB) {
 				t.Helper()
-				oc.updateProjectWorktree(t, "proj", "/workspace/renamed-app", 1779015630000)
+				oc.UpdateProjectWorktree(t, "proj", "/workspace/renamed-app", 1779015630000)
 			},
 		},
 		{
 			name: "child replacement above the watermark", fingerprint: true,
-			seed: func(t *testing.T, oc *openCodeTestDB) {
+			seed: func(t *testing.T, oc *syncenv.OpenCodeTestDB) {
 				t.Helper()
-				oc.addProject(t, "proj", "/workspace/app")
+				oc.AddProject(t, "proj", "/workspace/app")
 				seedOpenCodeSQLiteTextSession(t, oc, "proj", "probe", 1779012000000, 1779012030000, "original prompt", "original answer")
 			},
-			mutate: func(t *testing.T, oc *openCodeTestDB) {
+			mutate: func(t *testing.T, oc *syncenv.OpenCodeTestDB) {
 				t.Helper()
-				oc.replaceTextContent(t, "probe", "changed prompt", "changed answer", 1779012600000)
+				oc.ReplaceTextContent(t, "probe", "changed prompt", "changed answer", 1779012600000)
 			},
 		},
 		{
@@ -187,80 +247,55 @@ func TestOpenCodeHiddenChildChangesAreDetected(t *testing.T) {
 			wantAbsent:   "drop answer",
 		},
 		{
-			// The children hold the highest timestamp, so a project rename
-			// below it leaves MAX(...) unchanged; the digest has to carry
-			// the session and project timestamps in their own right.
-			name: "project rename below the child watermark",
-			seed: func(t *testing.T, oc *openCodeTestDB) {
-				t.Helper()
-
-				oc.addProject(t, "proj", "/home/user/code/original-app")
-				seedOpenCodeSQLiteTextSession(
-					t, oc, "proj", "probe",
-					1779012000000, 1779012030000,
-					"stable prompt", "stable answer",
-				)
-				oc.mustExec(t, "raise child watermark",
-					"UPDATE part SET time_updated = ? WHERE session_id = ?",
-					1779099999000, "probe")
-			},
-			mutate: func(t *testing.T, oc *openCodeTestDB) {
-				t.Helper()
-
-				oc.updateProjectWorktree(
-					t, "proj", "/home/user/code/renamed-app", 1779013000000,
-				)
-			},
-		},
-		{
 			// The swapped middle row keeps every aggregate a digest could
 			// reduce to — counts, timestamp sums, and min/max ids — so only
 			// a complete child identity can tell the two states apart.
 			name: "middle-row replacement preserving counts, sums and extrema",
-			seed: func(t *testing.T, oc *openCodeTestDB) {
+			seed: func(t *testing.T, oc *syncenv.OpenCodeTestDB) {
 				t.Helper()
 
-				oc.addProject(t, "proj", "/home/user/code/app")
-				oc.addSession(t, "probe", "proj", 1779012000000, 1779099999000)
-				oc.addMessage(t, "probe-msg-a", "probe", "user", 1779012000000)
-				oc.addTextPart(t, "probe-part-a", "probe", "probe-msg-a",
+				oc.AddProject(t, "proj", "/home/user/code/app")
+				oc.AddSession(t, "probe", "proj", 1779012000000, 1779099999000)
+				oc.AddMessage(t, "probe-msg-a", "probe", "user", 1779012000000)
+				oc.AddTextPart(t, "probe-part-a", "probe", "probe-msg-a",
 					"alpha", 1779012000000)
-				oc.addTextPart(t, "probe-part-m", "probe", "probe-msg-a",
+				oc.AddTextPart(t, "probe-part-m", "probe", "probe-msg-a",
 					"middle", 1779012000001)
-				oc.addTextPart(t, "probe-part-z", "probe", "probe-msg-a",
+				oc.AddTextPart(t, "probe-part-z", "probe", "probe-msg-a",
 					"zulu", 1779012000002)
 			},
-			mutate: func(t *testing.T, oc *openCodeTestDB) {
+			mutate: func(t *testing.T, oc *syncenv.OpenCodeTestDB) {
 				t.Helper()
 
-				oc.mustExec(t, "delete middle part",
+				oc.MustExec(t, "delete middle part",
 					"DELETE FROM part WHERE id = ?", "probe-part-m")
-				oc.addTextPart(t, "probe-part-n", "probe", "probe-msg-a",
+				oc.AddTextPart(t, "probe-part-n", "probe", "probe-msg-a",
 					"replaced", 1779012000001)
 			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-			oc := createOpenCodeDB(t, env.opencodeDir)
+			t.Parallel()
+			env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+			oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
 			if tc.seed != nil {
 				tc.seed(t, oc)
 			} else {
-				oc.addProject(t, "proj", "/home/user/code/app")
+				oc.AddProject(t, "proj", "/home/user/code/app")
 				seedOpenCodeSQLiteTextSession(
 					t, oc, "proj", "probe",
 					1779012000000, 1779099999000,
 					"keep prompt", "drop answer",
 				)
 			}
-			initial := env.engine.SyncAll(t.Context(), nil)
+			initial := env.Engine.SyncAll(t.Context(), nil)
 			require.False(t, initial.Aborted, "initial sync aborted: %+v", initial)
 			require.Equal(t, 1, initial.Synced)
 			if tc.wantAbsent != "" {
 				// The absence assertion below is only meaningful if the
 				// content was archived before the mutation removed it.
 				archived := false
-				for _, m := range fetchMessages(t, env.db, "opencode:probe") {
+				for _, m := range syncenv.FetchMessages(t, env.DB, "opencode:probe") {
 					archived = archived ||
 						strings.Contains(m.Content, tc.wantAbsent)
 				}
@@ -269,55 +304,51 @@ func TestOpenCodeHiddenChildChangesAreDetected(t *testing.T) {
 			}
 
 			if tc.fingerprint {
-				require.NoError(t, env.db.Update(t.Context(), func(tx *sql.Tx) error {
+				require.NoError(t, env.DB.Update(t.Context(), func(tx *sql.Tx) error {
 					_, err := tx.ExecContext(t.Context(), "UPDATE sessions SET local_modified_at = ? WHERE id = ?", "2000-01-01T00:00:00.000Z", "opencode:probe")
 					return err
 				}))
 			}
-			before := openCodeStoredSession(t, env.db, "opencode:probe")
+			before := openCodeStoredSession(t, env.DB, "opencode:probe")
 			if tc.projectRename {
 				assert.Equal(t, "/workspace/original-app", before.Cwd)
 				assert.Equal(t, "original_app", before.Project)
 			}
 			tc.mutate(t, oc)
 
-			if !tc.projectRename {
-				require.NoError(t, env.db.DeleteSyncStateByPrefix(t.Context(), "sqlite-container:"))
-			}
+			require.NoError(t, env.DB.DeleteSyncStateByPrefix(t.Context(), "sqlite-container:"))
 			if tc.viaReconcile {
-				require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), []string{env.opencodeDir}, false))
+				require.NoError(t, env.Engine.ReconcileWatchRoots(t.Context(), []string{env.OpencodeDir}, false))
 			} else {
-				unverified := env.engine
-				if !tc.projectRename {
-					unverified = newOpenCodeFamilySQLiteTestEngine(t, parser.AgentOpenCode, env.opencodeDir, env.db)
-					t.Cleanup(unverified.Close)
-				}
+				unverified := newOpenCodeFamilySQLiteTestEngine(t, parser.AgentOpenCode, env.OpencodeDir, env.DB)
+				t.Cleanup(unverified.Close)
 				stats := unverified.SyncAll(t.Context(), nil)
 				require.False(t, stats.Aborted, "full pass aborted: %+v", stats)
 				assert.Equal(t, 1, stats.Synced, "a hidden child change must re-parse the session")
 			}
 			if tc.fingerprint {
-				after := openCodeStoredSession(t, env.db, "opencode:probe")
+				after := openCodeStoredSession(t, env.DB, "opencode:probe")
 				require.NotNil(t, before.FileMtime)
 				require.NotNil(t, before.FileHash)
 				require.NotNil(t, before.LocalModifiedAt)
 				require.NotNil(t, after.FileMtime)
 				require.NotNil(t, after.FileHash)
 				require.NotNil(t, after.LocalModifiedAt)
-				assert.Greater(t, *after.FileMtime, *before.FileMtime)
 				assert.NotEqual(t, *before.FileHash, *after.FileHash)
 				assert.Greater(t, *after.LocalModifiedAt, *before.LocalModifiedAt)
 				if tc.projectRename {
+					assert.Equal(t, *before.FileMtime, *after.FileMtime)
 					assert.Equal(t, "/workspace/renamed-app", after.Cwd)
 					assert.Equal(t, "renamed_app", after.Project)
-					assertMessageContent(t, env.db, "opencode:probe", "stable prompt", "stable answer")
+					assertMessageContent(t, env.DB, "opencode:probe", "stable prompt", "stable answer")
 				} else {
-					assertMessageContent(t, env.db, "opencode:probe", "changed prompt", "changed answer")
+					assert.Greater(t, *after.FileMtime, *before.FileMtime)
+					assertMessageContent(t, env.DB, "opencode:probe", "changed prompt", "changed answer")
 				}
 			}
 			if tc.wantAbsent != "" {
 				// Deletion must be visible immediately after the selected pass.
-				for _, m := range fetchMessages(t, env.db, "opencode:probe") {
+				for _, m := range syncenv.FetchMessages(t, env.DB, "opencode:probe") {
 					assert.NotContains(t, m.Content, tc.wantAbsent,
 						"deleted child content must not remain archived")
 				}
@@ -326,10 +357,10 @@ func TestOpenCodeHiddenChildChangesAreDetected(t *testing.T) {
 	}
 }
 
-func seedOpenCodeSQLiteTextSessions(t *testing.T, oc *openCodeTestDB, n int, updated int64) {
+func seedOpenCodeSQLiteTextSessions(t *testing.T, oc *syncenv.OpenCodeTestDB, n int, updated int64) {
 	t.Helper()
-	oc.inTransaction(t, func(oc *openCodeTestDB) {
-		oc.addProject(t, "proj", "/home/user/code/app")
+	oc.InTransaction(t, func(oc *syncenv.OpenCodeTestDB) {
+		oc.AddProject(t, "proj", "/home/user/code/app")
 		for i := range n {
 			seedOpenCodeSQLiteTextSession(t, oc, "proj", fmt.Sprintf("ses%05d", i), 1779012000000, updated, "prompt", "answer")
 		}

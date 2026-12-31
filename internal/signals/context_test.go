@@ -1,11 +1,15 @@
 package signals
 
 import (
+	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/pricing"
 )
 
 func TestComputeContextPressure_NoData(t *testing.T) {
@@ -15,11 +19,16 @@ func TestComputeContextPressure_NoData(t *testing.T) {
 }
 
 func TestCountCompactions(t *testing.T) {
+	steady := ContextTokenRow{ContextTokens: 1000, HasContextTokens: true}
+	zero := ContextTokenRow{HasContextTokens: true}
+	drop := ContextTokenRow{ContextTokens: 500, HasContextTokens: true}
 	tests := []struct {
 		name   string
 		tokens []ContextTokenRow
 		want   int
 	}{
+		{"steady across zero usage", []ContextTokenRow{steady, zero, steady}, 0},
+		{"drop across zero usage", []ContextTokenRow{steady, zero, drop}, 1},
 		{
 			"empty",
 			nil,
@@ -212,6 +221,7 @@ func TestLookupWindowSize(t *testing.T) {
 		model string
 		want  int
 	}{
+		{"GPT 4.1", "gpt-4.1", 1_047_576},
 		{"exact claude-opus-4-6", "claude-opus-4-6", 1_000_000},
 		{"exact gpt-4o-mini", "gpt-4o-mini", 128_000},
 		{"exact gpt-4o", "gpt-4o", 128_000},
@@ -229,6 +239,27 @@ func TestLookupWindowSize(t *testing.T) {
 			"gpt-4o with date suffix",
 			"gpt-4o-2024-08-06", 128_000,
 		},
+		{"claude-opus-5.5", "claude-opus-5.5", 1_000_000},
+		{"claude-sonnet-5.5", "claude-sonnet-5.5", 1_000_000},
+		{"claude-haiku-5.5", "claude-haiku-5.5", 1_000_000},
+		{"claude-opus-4-7", "claude-opus-4-7", 1_000_000},
+		{"gpt-6.1-sol prefix", "gpt-6.1-sol", 922_000},
+		{"gpt-6-astra prefix", "gpt-6-astra", 922_000},
+		{"gpt-5.6-luna prefix", "gpt-5.6-luna", 922_000},
+		{"gpt-5.4-mini before gpt-5.4", "gpt-5.4-mini", 272_000},
+		{"gpt-5.3-codex before gpt-5.3", "gpt-5.3-codex", 272_000},
+		{"gpt-5.3", "gpt-5.3", 128_000},
+		{"gpt-5.2 via gpt-5 dot delimiter", "gpt-5.2", 272_000},
+		{"gemini-4-argon prefix", "gemini-4-argon", 1_000_000},
+		{"gemini-3.7-flash prefix", "gemini-3.7-flash", 1_000_000},
+		{"gemini-3.8-live-extended-thinking", "gemini-3.8-live-extended-thinking", 131_072},
+		{"gemini-4-live-translate before gemini-4-live", "gemini-4-live-translate", 16_384},
+		{"gemini-3.1-flash-image-preview before image", "gemini-3.1-flash-image-preview", 65_536},
+		{"gemini-3-pro-image-preview", "gemini-3-pro-image-preview", 65_536},
+		{"gpt-5.6-cyber before gpt-5.6", "gpt-5.6-cyber", 272_000},
+		{"gpt-5.1-codex-max", "gpt-5.1-codex-max", 400_000},
+		{"gpt-5.2-chat-latest", "gpt-5.2-chat-latest", 128_000},
+		{"gpt-5-pro dated", "gpt-5-pro-2025-10-06", 400_000},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -408,4 +439,35 @@ func TestCountMidTaskCompactions(t *testing.T) {
 			assert.Equal(t, tc.wantMidTaskCount, got)
 		})
 	}
+}
+
+func TestContextWindowsMatchShippedPrices(t *testing.T) {
+	for _, price := range pricing.FallbackPricing() {
+		name, _, _ := strings.Cut(price.ModelPattern, "@")
+		if strings.HasPrefix(name, "claude-") || strings.HasPrefix(name, "gpt-4.") ||
+			strings.HasPrefix(name, "gpt-5") || strings.HasPrefix(name, "gpt-6") {
+			assert.Positive(t, lookupWindowSize(name), name)
+		}
+	}
+	var providers []struct {
+		ID     string
+		Models []struct {
+			ID     string
+			Window int `json:"context_window"`
+		}
+	}
+	require.NoError(t, json.Unmarshal(pricing.EmbeddedGenAIDocument().RawJSON(), &providers))
+	matched := 0
+	for _, provider := range providers {
+		if provider.ID != "anthropic" {
+			continue
+		}
+		for _, model := range provider.Models {
+			if model.Window > 0 {
+				assert.Equal(t, model.Window, lookupWindowSize(model.ID), model.ID)
+				matched++
+			}
+		}
+	}
+	assert.Positive(t, matched)
 }

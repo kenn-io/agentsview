@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -162,7 +164,7 @@ func TestServeRefusesAnArchiveOnlyDatabase(t *testing.T) {
 	// An archive-only database holds another machine's sessions. HTTP refuses
 	// to publish from it, and so must SSH.
 	cfg.DBPath = filepath.Join(t.TempDir(), "sessions.db")
-	archive, err := db.Open(t.Context(), cfg.DBPath)
+	archive, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	require.NoError(t, archive.EnableArchiveOnly(t.Context()))
 	require.NoError(t, archive.Close())
@@ -176,7 +178,9 @@ func TestServeRefusesAnArchiveOnlyDatabase(t *testing.T) {
 	}{
 		{OpTargets, serveRequest{}},
 		{OpManifest, serveRequest{Targets: &allowed}},
+		{OpOriginMetadata, serveRequest{OriginMetadata: &remotesync.OriginMetadataRequest{}}},
 		{OpArchive, serveRequest{Archive: &remotesync.ArchiveRequest{TargetSet: allowed}}},
+		{OpDirectoryIdentities, serveRequest{Directories: []string{claudeDir}}},
 	} {
 		t.Run(string(tt.op), func(t *testing.T) {
 			tt.request.ProtocolVersion = remotesync.ProtocolVersion
@@ -263,6 +267,43 @@ func TestServeArchiveStreamsSessionTar(t *testing.T) {
 	assert.True(t, slices.ContainsFunc(names, func(name string) bool {
 		return strings.HasSuffix(name, want)
 	}), "archive %v has no entry ending in %s", names, want)
+}
+
+func TestServeSessionOnlySQLiteArchive(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "data.sqlite3")
+	db, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	_, err = db.ExecContext(t.Context(), `PRAGMA journal_mode=WAL;
+		CREATE TABLE conversations_v2(conversation_id TEXT);
+		INSERT INTO conversations_v2 VALUES ('example-conversation');
+		CREATE TABLE auth_kv(value TEXT);
+		INSERT INTO auth_kv VALUES ('private-login');`)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "auth.json"), []byte("private-login"), 0o600))
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: {root}}}
+	targets, err := remotesync.ResolveTargets(t.Context(), cfg)
+	require.NoError(t, err)
+	for _, files := range [][]string{nil, {path}, {path + "-wal"}} {
+		in := encodeServeRequest(t, serveRequest{
+			ProtocolVersion: remotesync.ProtocolVersion,
+			Archive:         &remotesync.ArchiveRequest{TargetSet: targets, DeltaFiles: files},
+		})
+		var out bytes.Buffer
+		err := Serve(t.Context(), OpArchive, cfg, in, &out)
+		if len(files) > 0 && files[0] != path {
+			var rejected *ServeError
+			require.ErrorAs(t, err, &rejected)
+			assert.Equal(t, CodeForbidden, rejected.Code)
+			continue
+		}
+		require.NoError(t, err)
+		body := decodeServeResponse(t, &out)
+		assert.True(t, bytes.Contains(body, []byte("example-conversation")))
+		assert.False(t, bytes.Contains(body, []byte("private-login")))
+	}
 }
 
 func TestClassifyServeError(t *testing.T) {

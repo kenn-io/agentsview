@@ -1,0 +1,3 @@
+{"id":"a1","timestamp":1778749187168,"type":"message","role":"assistant","content":[{"type":"output_text","text":"one"}],"providerData":{"rawUsage":{"prompt_tokens":100000,"cache_read_input_tokens":40000,"cache_creation_input_tokens":50000}}}
+{"id":"a2","timestamp":1778749188168,"type":"message","role":"assistant","content":[{"type":"output_text","text":"two"}],"providerData":{"rawUsage":{"prompt_tokens":100000,"cache_read_input_tokens":0,"prompt_tokens_details":{"cached_tokens":80000}}}}
+{"id":"a3","timestamp":1778749189168,"type":"message","role":"assistant","content":[{"type":"output_text","text":"three"}],"providerData":{"rawUsage":{"prompt_tokens":100000,"cacheReadInputTokens":5000,"prompt_tokens_details":{"cached_tokens":10000},"prompt_cache_hit_tokens":30000}}}

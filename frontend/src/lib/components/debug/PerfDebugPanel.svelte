@@ -1,6 +1,6 @@
 <script lang="ts">
   import { m } from "../../i18n/index.js";
-  import { IconButton } from "@kenn-io/kit-ui";
+  import { IconButton, overlayScrollbars } from "@kenn-io/kit-ui";
   import { perf } from "../../stores/perf.svelte.js";
   import { XIcon } from "../../icons.js";
 
@@ -10,9 +10,7 @@
   );
 
   function formatMs(value: number): string {
-    return value >= 1000
-      ? `${(value / 1000).toFixed(2)}s`
-      : `${Math.round(value)}ms`;
+    return value >= 1000 ? `${(value / 1000).toFixed(2)}s` : `${Math.round(value)}ms`;
   }
 
   function formatBytes(value: number | undefined): string {
@@ -24,27 +22,23 @@
     return `${value} B`;
   }
 
+  let panelEl = $state<HTMLElement>();
+  let headingEl = $state<HTMLDivElement>();
+
   function formatTime(value: number): string {
     return new Date(value).toLocaleTimeString();
   }
 </script>
 
 {#if perf.panelOpen}
-  <section
-    class="perf-panel kit-popover-card"
-    aria-label={m.perf_aria_label()}
-  >
+  <section class="perf-panel kit-popover-card" aria-label={m.perf_aria_label()} bind:this={panelEl}>
     <header class="perf-header">
       <div>
         <div class="title">{m.perf_title()}</div>
         <div class="subtitle">{m.perf_samples({ count: perf.entries.length })}</div>
       </div>
       <div class="header-actions">
-        <button
-          class="text-btn"
-          onclick={() => perf.clear()}
-          disabled={perf.entries.length === 0}
-        >
+        <button class="text-btn" onclick={() => perf.clear()} disabled={perf.entries.length === 0}>
           {m.perf_clear()}
         </button>
         <IconButton
@@ -69,8 +63,12 @@
       </div>
     {/if}
 
-    <div class="entry-table" role="table">
-      <div class="entry-row entry-heading" role="row">
+    <div
+      class="entry-table"
+      role="table"
+      {@attach overlayScrollbars({ axis: "both", host: panelEl, insetTop: headingEl })}
+    >
+      <div class="entry-row entry-heading" role="row" bind:this={headingEl}>
         <span>{m.perf_col_time()}</span>
         <span>{m.perf_col_route()}</span>
         <span>{m.perf_col_name()}</span>

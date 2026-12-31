@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -35,7 +36,7 @@ func chPlanUsage(weekly float64) *db.SessionPlanUsage {
 	}
 }
 
-func pushedStoreWithPlanUsage(t *testing.T, p *db.SessionPlanUsage) (*Store, *Sync, *db.DB, Target) {
+func pushedStoreWithPlanUsage(t *testing.T, p *db.SessionPlanUsage) (*Store, *Sync, *archivedb.DB, Target) {
 	t.Helper()
 	local, target := seedFixture(t)
 	require.NoError(t, local.ReplaceSessionPlanUsage(t.Context(), fixtureAlphaID, p))
@@ -85,7 +86,7 @@ func TestClickHouseDeleteClearsPlanUsage(t *testing.T) {
 	require.NoError(t, local.SoftDeleteSession(t.Context(), fixtureAlphaID))
 	deleted, err := local.DeleteSessionIfTrashed(t.Context(), fixtureAlphaID)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, deleted)
+	require.EqualValues(t, 2, deleted, "the session and its subagent")
 	_, err = s.Push(ctx, false, nil)
 	require.NoError(t, err)
 
@@ -113,13 +114,13 @@ func TestClickHouseSameSessionFromTwoMachines(t *testing.T) {
 	dsn, database := chtest.FreshDatabase(t)
 	target := Target{URL: dsn, Database: database}
 	type machine struct {
-		local *db.DB
+		local *archivedb.DB
 		sync  *Sync
 	}
 	open := func(name string, weekly float64) machine {
 		// A fresh archive, not the shared test template, so each machine
 		// has its own archive ID as two real installs do.
-		local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+		local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 		require.NoError(t, err)
 		t.Cleanup(func() { assert.NoError(t, local.Close()) })
 		sess := fixtureSession(id, "cloud", "shared thread", "2026-10-01T09:00:00.000Z", 0)

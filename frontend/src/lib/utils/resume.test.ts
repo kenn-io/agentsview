@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vite-plus/test";
-import { buildResumeCommand, formatResumeResponseCommand, supportsResume } from "./resume.js";
+import {
+  buildResumeCommand,
+  canResumeSession,
+  formatResumeResponseCommand,
+  supportsResume,
+} from "./resume.js";
 
 describe("supportsResume", () => {
   it("returns true for supported agents", () => {
@@ -11,6 +16,7 @@ describe("supportsResume", () => {
     expect(supportsResume("copilot")).toBe(true);
     expect(supportsResume("cursor")).toBe(true);
     expect(supportsResume("gemini")).toBe(true);
+    expect(supportsResume("antigravity-cli")).toBe(true);
     expect(supportsResume("opencode")).toBe(true);
     expect(supportsResume("amp")).toBe(true);
     expect(supportsResume("kiro")).toBe(true);
@@ -129,14 +135,25 @@ describe("buildResumeCommand", () => {
   });
 
   it("leaves unsupported and no-model commands unchanged", () => {
-    expect(buildResumeCommand("gemini", "run-1", { model: "model-bearing-non-target" })).toBe(
-      "gemini --resume run-1",
+    expect(buildResumeCommand("amp", "run-1", { model: "model-bearing-non-target" })).toBe(
+      "amp --resume run-1",
     );
     expect(buildResumeCommand("claude", "run-1", { model: "" })).toBe("claude --resume run-1");
   });
 
-  it("generates gemini resume command", () => {
-    expect(buildResumeCommand("gemini", "gemini:sess-2")).toBe("gemini --resume sess-2");
+  it("requires the server to resolve the Gemini project directory", () => {
+    expect(buildResumeCommand("gemini", "gemini:sess-2")).toBeNull();
+  });
+
+  it.each([
+    [{ agent: "antigravity-cli", id: "antigravity-cli:abc-123", cwd: "/work" }, true],
+    [{ agent: "antigravity-cli", id: "antigravity-cli:implicit-abc", cwd: "/work" }, false],
+    [{ agent: "antigravity-cli", id: "host~antigravity-cli:implicit-abc", cwd: "/work" }, false],
+    [{ agent: "antigravity-cli", id: "antigravity-cli:implicit-abc~cohort", cwd: "/work" }, false],
+    [{ agent: "gemini", id: "gemini:abc" }, true],
+    [{ agent: "gemini", id: "gemini:abc", relationship_type: "subagent" }, false],
+  ])("checks resume for %o", (session, expected) => {
+    expect(canResumeSession(session)).toBe(expected);
   });
 
   it("returns null for cursor (server-only resume)", () => {
@@ -172,6 +189,9 @@ describe("buildResumeCommand", () => {
   });
 
   it("generates copilot resume command", () => {
+    expect(buildResumeCommand("copilot", "copilot:parent:subagent:worker")).toBe(
+      "copilot --resume=parent",
+    );
     expect(buildResumeCommand("copilot", "copilot:a108ddbe-acdb-42f4-a35e-6c2938bf038b")).toBe(
       "copilot --resume=a108ddbe-acdb-42f4-a35e-6c2938bf038b",
     );
@@ -237,8 +257,8 @@ describe("buildResumeCommand", () => {
   });
 
   it("quotes backtick injection attempts", () => {
-    const cmd = buildResumeCommand("gemini", "gemini:`rm -rf /`");
-    expect(cmd).toBe("gemini --resume '`rm -rf /`'");
+    const cmd = buildResumeCommand("amp", "amp:`rm -rf /`");
+    expect(cmd).toBe("amp --resume '`rm -rf /`'");
   });
 
   it("quotes $VAR expansion attempts", () => {
@@ -301,6 +321,18 @@ describe("formatResumeResponseCommand", () => {
     );
   });
 
+  it("enters a Windows cursor cwd with PowerShell", () => {
+    expect(
+      formatResumeResponseCommand("cursor", {
+        command: "cursor agent --resume chat-7 --workspace 'C:\\work'",
+        cwd: "C:\\work\\it's",
+      }),
+    ).toBe(
+      "Set-Location -LiteralPath 'C:\\work\\it''s' -ErrorAction Stop; " +
+        "cursor agent --resume chat-7 --workspace 'C:\\work'",
+    );
+  });
+
   it("returns bare cursor command when cwd is unavailable", () => {
     expect(
       formatResumeResponseCommand("cursor", {
@@ -311,5 +343,32 @@ describe("formatResumeResponseCommand", () => {
 
   it("returns null for missing backend command", () => {
     expect(formatResumeResponseCommand("cursor", null)).toBeNull();
+  });
+});
+
+describe("Claude forks and subagents", () => {
+  const sessionId = "11111111-2222-3333-4444-555555555555";
+
+  it.each([
+    [`${sessionId}-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee`, sessionId],
+    [`host~claude:${sessionId}-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee`, sessionId],
+  ])("resumes %s as %s", (id, expected) => {
+    expect(buildResumeCommand("claude", id)).toBe(`claude --resume ${expected}`);
+  });
+
+  it.each([
+    ["agent-a1b2c3", "subagent"],
+    ["claude:agent-a1b2c3", "subagent"],
+    ["host~agent-a1b2c3", "fork"],
+    [`agent-one~${"a".repeat(64)}`, "subagent"],
+  ])("does not offer resume for subagent %s", (id, relationship_type) => {
+    expect(canResumeSession({ agent: "claude", id, relationship_type })).toBe(false);
+  });
+
+  // A hosted listing can give a conversation its subagent's name.
+  it("offers resume for a conversation with a subagent-shaped ID", () => {
+    expect(canResumeSession({ agent: "claude", id: "agent-child", relationship_type: "" })).toBe(
+      true,
+    );
   });
 });

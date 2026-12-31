@@ -10,6 +10,7 @@ export interface DbCommitLink {
   committed_at: string;
   message_ordinal: number;
   missing: boolean;
+  origin?: string;
   repository: string;
   session_id: string;
   sha: string;

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -82,7 +83,7 @@ func (db *DB) MessageContentFingerprints(ctx context.Context,
 	out := make(map[string]MessageContentAggregate, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, COUNT(*), SUM(content_length),
 				MAX(content_length),
 				MIN(content_length)
@@ -120,11 +121,11 @@ func (db *DB) MessageTokenFingerprints(ctx context.Context,
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, ordinal, model, reasoning_effort, provider_id, token_usage, context_tokens,
 				output_tokens, has_context_tokens, has_output_tokens,
 				claude_message_id, claude_request_id,
-				source_type, source_subtype, prompt_source, source_uuid,
+				source_type, source_subtype, prompt_source, direct_skills, source_uuid,
 				source_parent_uuid, is_sidechain, is_compact_boundary
 			 FROM messages
 			 WHERE session_id IN (`+ph+`)
@@ -144,7 +145,7 @@ func (db *DB) MessageTokenFingerprints(ctx context.Context,
 				&r.contextTokens, &r.outputTokens,
 				&r.hasContextTokens, &r.hasOutputTokens,
 				&r.claudeMessageID, &r.claudeRequestID,
-				&r.sourceType, &r.sourceSubtype, &r.promptSource, &r.sourceUUID,
+				&r.sourceType, &r.sourceSubtype, &r.promptSource, &r.directSkills, &r.sourceUUID,
 				&r.sourceParentUUID, &r.isSidechain, &r.isCompactBoundary,
 			); err != nil {
 				return err
@@ -171,7 +172,7 @@ func (db *DB) MessageContentHashFingerprints(ctx context.Context,
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, ordinal, content, content_length
 			 FROM messages
 			 WHERE session_id IN (`+ph+`)
@@ -216,7 +217,7 @@ func (db *DB) MessageRoleTimeFingerprintsWithTimestampNormalizer(ctx context.Con
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, ordinal, role, COALESCE(timestamp, '')
 			 FROM messages
 			 WHERE session_id IN (`+ph+`)
@@ -260,7 +261,7 @@ func (db *DB) MessageFlagsFingerprints(ctx context.Context,
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, ordinal, is_system, has_thinking,
 				has_tool_use, thinking_text
 			 FROM messages
@@ -296,15 +297,47 @@ func (db *DB) MessageFlagsFingerprints(ctx context.Context,
 	return out, nil
 }
 
-// MessageDialogueFingerprints hashes stored dialogue in ordinal order: the
-// non-NULL dialogue_text values that StoredDialogue writes to every backend.
-// Sessions with no stored dialogue have an empty fingerprint.
+// MessageDialogueCopy identifies a classified copy by its mirrored content.
+type MessageDialogueCopy struct {
+	SessionID string
+	Ordinal   int
+	Hash      [sha256.Size]byte
+}
+
+// MessageDialogueCopies includes explicit copies awaiting SQLite deduplication.
+func (db *DB) MessageDialogueCopies(ctx context.Context, sessionIDs []string) ([]MessageDialogueCopy, error) {
+	var copies []MessageDialogueCopy
+	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
+		ph, args := sessionIDArgs(chunk)
+		rows, err := db.Reader().Query(ctx, `SELECT session_id, ordinal, content
+			FROM messages WHERE session_id IN (`+ph+`) AND thinking_text = ''
+			AND (dialogue_is_content OR dialogue_text = content)`, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var copyRow MessageDialogueCopy
+			var content string
+			if err := rows.Scan(&copyRow.SessionID, &copyRow.Ordinal, &content); err != nil {
+				return err
+			}
+			copyRow.Hash = sha256.Sum256([]byte(SanitizeUTF8(content)))
+			copies = append(copies, copyRow)
+		}
+		return rows.Err()
+	})
+	return copies, err
+}
+
+// MessageDialogueFingerprints hashes classified dialogue in ordinal order.
+// A marked copy and an explicit projection with the same text hash alike.
 func (db *DB) MessageDialogueFingerprints(ctx context.Context, sessionIDs []string) (map[string]string, error) {
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `SELECT session_id, ordinal, dialogue_text
-            FROM messages WHERE session_id IN (`+ph+`) AND dialogue_text IS NOT NULL
+		rows, err := db.Reader().Query(ctx, `SELECT session_id, ordinal, `+sqliteDialogueExprBare+`
+            FROM messages WHERE session_id IN (`+ph+`) AND (dialogue_text IS NOT NULL OR dialogue_is_content)
             ORDER BY session_id, ordinal`, args...)
 		if err != nil {
 			return err
@@ -347,7 +380,7 @@ func (db *DB) SystemMessageFingerprints(ctx context.Context,
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, ordinal FROM messages
 			WHERE session_id IN (`+ph+`) AND is_system = 1
 			ORDER BY session_id, ordinal`,
@@ -388,7 +421,7 @@ func (db *DB) ToolCallCounts(ctx context.Context, sessionIDs []string) (map[stri
 	out := make(map[string]int, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, COUNT(*) FROM tool_calls
 			WHERE session_id IN (`+ph+`)
 			GROUP BY session_id`,
@@ -422,7 +455,7 @@ func (db *DB) ToolCallContentFingerprints(ctx context.Context,
 	out := make(map[string]int64, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, COALESCE(SUM(result_content_length), 0)
 			FROM tool_calls
 			WHERE session_id IN (`+ph+`)
@@ -456,8 +489,8 @@ func (db *DB) ToolCallFingerprints(ctx context.Context,
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
-			SELECT tc.session_id, m.ordinal, tc.tool_name, tc.category,
+		rows, err := db.Reader().Query(ctx, `
+			SELECT tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category,
 				COALESCE(tc.tool_use_id, ''), COALESCE(tc.input_json, ''),
 				COALESCE(tc.skill_name, ''),
 				COALESCE(tc.subagent_session_id, ''),
@@ -467,7 +500,7 @@ func (db *DB) ToolCallFingerprints(ctx context.Context,
 			 FROM tool_calls tc
 			 JOIN messages m ON m.id = tc.message_id
 			 WHERE tc.session_id IN (`+ph+`)
-			 ORDER BY tc.session_id, m.ordinal ASC, tc.id ASC`,
+			 ORDER BY tc.session_id, m.ordinal ASC, COALESCE(tc.call_index, 2147483647) ASC, tc.id ASC`,
 			args...,
 		)
 		if err != nil {
@@ -479,16 +512,22 @@ func (db *DB) ToolCallFingerprints(ctx context.Context,
 		for rows.Next() {
 			var sessionID string
 			var r ToolCallFingerprintFields
+			var callIndex sql.NullInt64
 			if err := rows.Scan(
-				&sessionID, &r.MessageOrdinal, &r.ToolName, &r.Category,
+				&sessionID, &r.MessageOrdinal, &callIndex, &r.ToolName, &r.Category,
 				&r.ToolUseID, &r.InputValue, &r.SkillName,
 				&r.SubagentSessionID, &r.ResultContentLength,
 				&r.ResultValue, &r.FilePathValue, &r.ObservedOutcome, &r.ObservedRepeat, &r.SequenceEnding,
 			); err != nil {
 				return err
 			}
-			r.CallIndex = indexer.next(sessionID, r.MessageOrdinal)
-			r.appendTo(builders.get(sessionID))
+			pos := indexer.next(sessionID, r.MessageOrdinal)
+			if callIndex.Valid && int(callIndex.Int64) > pos {
+				r.CallIndex = int(callIndex.Int64)
+			} else {
+				r.CallIndex = pos
+			}
+			r.AppendTo(builders.get(sessionID))
 		}
 		if err := rows.Err(); err != nil {
 			return err
@@ -511,7 +550,7 @@ func (db *DB) ToolResultEventFingerprintsWithTimestampNormalizer(ctx context.Con
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `
+		rows, err := db.Reader().Query(ctx, `
 			SELECT session_id, tool_call_message_ordinal, call_index,
 				event_index, COALESCE(tool_use_id, ''),
 				COALESCE(agent_id, ''),
@@ -567,7 +606,7 @@ func (db *DB) SessionSecretFindingsBySession(
 	}
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().QueryContext(ctx, `
+		rows, err := db.Reader().QueryContext(ctx, `
 			SELECT session_id, rule_name, confidence,
 			       location_kind, message_ordinal, call_index, event_index,
 			       match_start, match_end, match_index,
@@ -611,7 +650,7 @@ func (db *DB) PinnedMessagesBySession(
 	out := make(map[string][]PinnedMessage, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().QueryContext(ctx,
+		rows, err := db.Reader().QueryContext(ctx,
 			"SELECT "+pinnedBaseCols+
 				" FROM pinned_messages WHERE session_id IN ("+ph+")"+
 				" ORDER BY session_id, created_at DESC",
@@ -655,6 +694,7 @@ type tokenFingerprintRow struct {
 	sourceType        string
 	sourceSubtype     string
 	promptSource      string
+	directSkills      string
 	sourceUUID        string
 	sourceParentUUID  string
 	isSidechain       bool
@@ -695,6 +735,9 @@ func (r tokenFingerprintRow) appendTo(b *strings.Builder) {
 		len(srcParentUUID), srcParentUUID,
 		r.isSidechain, r.isCompactBoundary,
 	)
+	if r.directSkills != "" {
+		fmt.Fprintf(b, "skills%d:%s;", len(r.directSkills), r.directSkills)
+	}
 }
 
 func appendContentHashFingerprintRow(
@@ -762,7 +805,7 @@ func (r ToolCallFingerprintFields) sanitized() ToolCallFingerprintFields {
 	return r
 }
 
-func (r ToolCallFingerprintFields) appendTo(b *strings.Builder) {
+func (r ToolCallFingerprintFields) AppendTo(b *strings.Builder) {
 	AppendToolCallFingerprintFields(b, r.sanitized())
 }
 
@@ -879,18 +922,19 @@ func MessageComparisonRow(m Message, normalizeTimestamp func(string) string) Mes
 	appendContentHashFingerprintRow(&contentHash, m.Ordinal, m.ContentLength, m.Content)
 	appendRoleTimeFingerprintRow(&roleTime, m.Ordinal, m.Role, m.Timestamp, normalizeTimestamp)
 	flagsFingerprintRow{ordinal: m.Ordinal, isSystem: m.IsSystem, hasThinking: m.HasThinking, hasToolUse: m.HasToolUse, thinkingText: m.ThinkingText}.appendTo(&flags)
-	if stored, _ := StoredDialogue(m.Content, m.ThinkingText, m.DialogueText); stored != nil {
-		EncodeMessageDialogueFingerprint(&dialogue, m.Ordinal, *stored)
+	if m.DialogueText != nil {
+		EncodeMessageDialogueFingerprint(&dialogue, m.Ordinal, *m.DialogueText)
 	}
 	tokenFingerprintRow{
 		ordinal: m.Ordinal, model: m.Model, reasoningEffort: m.ReasoningEffort, providerID: m.ProviderID, tokenUsage: string(m.TokenUsage),
 		contextTokens: m.ContextTokens, outputTokens: m.OutputTokens, hasContextTokens: m.HasContextTokens, hasOutputTokens: m.HasOutputTokens,
 		claudeMessageID: m.ClaudeMessageID, claudeRequestID: m.ClaudeRequestID, sourceType: m.SourceType, sourceSubtype: m.SourceSubtype,
-		promptSource: m.PromptSource, sourceUUID: m.SourceUUID, sourceParentUUID: m.SourceParentUUID, isSidechain: m.IsSidechain, isCompactBoundary: m.IsCompactBoundary,
+		directSkills: m.DirectSkills.Encode(), promptSource: m.PromptSource, sourceUUID: m.SourceUUID, sourceParentUUID: m.SourceParentUUID, isSidechain: m.IsSidechain, isCompactBoundary: m.IsCompactBoundary,
 	}.appendTo(&token)
 	for i, tc := range m.ToolCalls {
+		callIndex := ResolvedToolCallIndex(i, tc)
 		call := ToolCallFingerprintFields{
-			MessageOrdinal: m.Ordinal, CallIndex: i, ToolName: tc.ToolName, Category: tc.Category, ToolUseID: tc.ToolUseID, InputValue: tc.InputJSON,
+			MessageOrdinal: m.Ordinal, CallIndex: callIndex, ToolName: tc.ToolName, Category: tc.Category, ToolUseID: tc.ToolUseID, InputValue: tc.InputJSON,
 			SkillName: tc.SkillName, SubagentSessionID: tc.SubagentSessionID, ResultContentLength: tc.ResultContentLength,
 			ResultValue: DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents), FilePathValue: tc.FilePath,
 		}
@@ -906,7 +950,7 @@ func MessageComparisonRow(m Message, normalizeTimestamp func(string) string) Mes
 		call.appendComparisonTo(&toolCalls)
 		for _, ev := range tc.ResultEvents {
 			toolResultEventFingerprintRow{
-				messageOrdinal: m.Ordinal, callIndex: i, eventIndex: ev.EventIndex, toolUseID: ev.ToolUseID, agentID: ev.AgentID,
+				messageOrdinal: m.Ordinal, callIndex: callIndex, eventIndex: ev.EventIndex, toolUseID: ev.ToolUseID, agentID: ev.AgentID,
 				subagentSessionID: ev.SubagentSessionID, source: ev.Source, status: ev.Status, content: ev.Content, contentLength: ev.ContentLength, timestamp: ev.Timestamp,
 			}.appendTo(&toolResults, normalizeTimestamp)
 		}

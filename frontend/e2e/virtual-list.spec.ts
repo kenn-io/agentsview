@@ -4,19 +4,16 @@ import {
   handleSessionsRoute,
   sessionsRoutePattern,
 } from "./helpers/mock-sessions";
-import { ITEM_HEIGHT } from "../src/lib/components/sidebar/session-list-utils";
 import { getScrollTop, scrollListTo, waitForScrollHeight } from "./helpers/virtual-list-helpers";
 import { SessionsPage } from "./pages/sessions-page";
 
 const TOTAL_SESSIONS = 500;
-const DEEP_SESSIONS = 2000;
+const DEEP_SESSIONS = 64;
 const MIDDLE_INDEX = Math.floor(DEEP_SESSIONS / 2);
 const LAST_INDEX = DEEP_SESSIONS - 1;
-const DEEP_SCROLL_HEIGHT = DEEP_SESSIONS * ITEM_HEIGHT;
 
 /** Expected header text after all deep sessions load (en-US). */
-// The header shows counts from 1,000 in compact form with one decimal.
-const DEEP_COUNT_TEXT = "2.0K sessions";
+const DEEP_COUNT_TEXT = "64 sessions";
 
 const sessions = createMockSessions(TOTAL_SESSIONS, "session", (i) =>
   i % 2 === 0 ? "project-alpha" : "project-beta",
@@ -24,7 +21,7 @@ const sessions = createMockSessions(TOTAL_SESSIONS, "session", (i) =>
 
 const deepSessions = createMockSessions(DEEP_SESSIONS, "deep-session", () => "deep");
 
-const tinySessions = [sessions[0]];
+const tinySessions = sessions.slice(0, 1);
 
 test.describe("Virtual list behavior", () => {
   let sp: SessionsPage;
@@ -96,19 +93,28 @@ test.describe("Virtual list behavior", () => {
   });
 
   test("scrolls to an unloaded middle range", async () => {
+    const targetRequests: string[] = [];
+    sp.page.on("request", (request) => {
+      if (
+        new URL(request.url()).pathname.endsWith(`/api/v1/sessions/deep-session-${MIDDLE_INDEX}`)
+      ) {
+        targetRequests.push(request.url());
+      }
+    });
     await sp.filterByProject("deep");
 
-    // Wait for all pages to load so scrollHeight reflects the
-    // full dataset. The virtual list sizes itself from
-    // sessions.length, so scrolling before loading completes
-    // would land at the wrong position.
+    // The sidebar index returns all rows at once; wait for the list to size itself.
     await expect(sp.sessionListHeader).toContainText(DEEP_COUNT_TEXT, { timeout: 15_000 });
-    await waitForScrollHeight(sp.sessionListScroll, DEEP_SCROLL_HEIGHT);
+    const rowHeight = await sp.sessionItems
+      .nth(1)
+      .evaluate((row) => row.getBoundingClientRect().height);
+    await waitForScrollHeight(sp.sessionListScroll, DEEP_SESSIONS * rowHeight);
+    expect(targetRequests).toHaveLength(0);
 
     await scrollListTo(sp.sessionListScroll, "middle");
 
     await expect(
-      sp.page.getByRole("button", {
+      sp.page.getByRole("link", {
         name: new RegExp(`Hello from deep-session ${MIDDLE_INDEX}`, "i"),
       }),
     ).toBeVisible({ timeout: 10_000 });
@@ -118,12 +124,15 @@ test.describe("Virtual list behavior", () => {
     await sp.filterByProject("deep");
 
     await expect(sp.sessionListHeader).toContainText(DEEP_COUNT_TEXT, { timeout: 15_000 });
-    await waitForScrollHeight(sp.sessionListScroll, DEEP_SCROLL_HEIGHT);
+    const rowHeight = await sp.sessionItems
+      .first()
+      .evaluate((row) => row.getBoundingClientRect().height);
+    await waitForScrollHeight(sp.sessionListScroll, DEEP_SESSIONS * rowHeight);
 
     await scrollListTo(sp.sessionListScroll, "bottom");
 
     await expect(
-      sp.page.getByRole("button", {
+      sp.page.getByRole("link", {
         name: new RegExp(`Hello from deep-session ${LAST_INDEX}`, "i"),
       }),
     ).toBeVisible({ timeout: 10_000 });

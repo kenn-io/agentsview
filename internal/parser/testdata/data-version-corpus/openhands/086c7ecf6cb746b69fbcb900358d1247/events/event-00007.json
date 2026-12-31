@@ -1,0 +1,8 @@
+{
+  "kind": "UserRejectObservation",
+  "rejection_reason": "Keep the original",
+  "id": "e7",
+  "tool_name": "terminal",
+  "tool_call_id": "call-6",
+  "timestamp": "2026-04-02T15:25:47.706887"
+}

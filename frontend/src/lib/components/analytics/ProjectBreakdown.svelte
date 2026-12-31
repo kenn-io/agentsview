@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatCount } from "../../utils/format.js";
+  import { formatCount, truncate } from "../../utils/format.js";
   import { analytics } from "../../stores/analytics.svelte.js";
   import PanelStatus from "./PanelStatus.svelte";
   import type { DbProjectAnalytics as ProjectAnalytics } from "../../api/generated/index.js";
@@ -14,9 +14,7 @@
     const projects = analytics.projects?.projects;
     if (!projects || projects.length === 0) return [];
 
-    const sorted = [...projects].sort(
-      (a, b) => b.messages - a.messages,
-    );
+    const sorted = [...projects].sort((a, b) => b.messages - a.messages);
 
     if (sorted.length <= MAX_PROJECTS) return sorted;
 
@@ -36,23 +34,14 @@
     return [...top, other];
   });
 
-  const maxMessages = $derived(
-    rows.length > 0
-      ? Math.max(...rows.map((r) => r.messages), 1)
-      : 1,
-  );
+  const maxMessages = $derived(rows.length > 0 ? Math.max(...rows.map((r) => r.messages), 1) : 1);
 
   function barWidth(messages: number): number {
     return (messages / maxMessages) * 100;
   }
 
-  function truncateName(name: string, max: number): string {
-    if (name.length <= max) return name;
-    return name.slice(0, max - 1) + "\u2026";
-  }
-
   function handleClick(project: ProjectAnalytics) {
-    if (project.name.startsWith("Other (")) return;
+    if (isOther(project)) return;
     analytics.setProject(project.name);
   }
 
@@ -62,13 +51,11 @@
     text: string;
   } | null>(null);
 
-  function handleHover(
-    e: MouseEvent,
-    project: ProjectAnalytics,
-  ) {
-    const rect = (
-      e.currentTarget as HTMLElement
-    ).getBoundingClientRect();
+  function isOther(project: ProjectAnalytics): boolean {
+    return project.name.startsWith("Other (");
+  }
+
+  function detailParts(project: ProjectAnalytics): string[] {
     const agents = Object.entries(project.agents)
       .sort(([, a], [, b]) => b - a)
       .map(([name, count]) => `${name}: ${count}`)
@@ -84,10 +71,17 @@
       }),
     ];
     if (agents) parts.push(agents);
+    return parts;
+  }
+
+  // Hover and keyboard focus show the same details; screen readers get
+  // them from the row text.
+  function showTip(el: EventTarget | null, project: ProjectAnalytics) {
+    const rect = (el as HTMLElement).getBoundingClientRect();
     tooltip = {
       x: rect.left + rect.width / 2,
       y: rect.top - 4,
-      text: parts.join(" | "),
+      text: detailParts(project).join(" | "),
     };
   }
 
@@ -95,6 +89,19 @@
     tooltip = null;
   }
 </script>
+
+{#snippet rowContent(project: ProjectAnalytics)}
+  <span class="project-name" title={project.name} aria-hidden="true">
+    {truncate(project.name, 24)}
+  </span>
+  <span class="bar-track" aria-hidden="true">
+    <span class="bar-fill" style="width: {barWidth(project.messages)}%"></span>
+  </span>
+  <span class="bar-value" aria-hidden="true">
+    {formatCount(project.messages)}
+  </span>
+  <span class="kit-sr-only">{[project.name, ...detailParts(project)].join(", ")}</span>
+{/snippet}
 
 <div class="breakdown-container">
   <div class="breakdown-header">
@@ -115,40 +122,37 @@
     onRetry={() => analytics.fetchProjects()}
   />
   {#if rows.length > 0}
-    <div class="bar-list">
-      {#each rows as project, i}
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="bar-list" role="list">
+      {#each rows as project}
         <div
-          class="bar-row"
-          class:clickable={!project.name.startsWith("Other (")}
-          class:selected={analytics.project === project.name}
-          class:dimmed={analytics.project !== "" && analytics.project !== project.name}
-          onclick={() => handleClick(project)}
-          onmouseenter={(e) => handleHover(e, project)}
+          role="listitem"
+          onmouseenter={(e) => showTip(e.currentTarget, project)}
           onmouseleave={handleLeave}
         >
-          <span class="project-name" title={project.name}>
-            {truncateName(project.name, 24)}
-          </span>
-          <div class="bar-track">
-            <div
-              class="bar-fill"
-              style="width: {barWidth(project.messages)}%"
-            ></div>
-          </div>
-          <span class="bar-value">
-            {formatCount(project.messages)}
-          </span>
+          {#if isOther(project)}
+            <div class="bar-row" class:dimmed={analytics.project !== ""}>
+              {@render rowContent(project)}
+            </div>
+          {:else}
+            <button
+              type="button"
+              class="bar-row clickable"
+              class:selected={analytics.project === project.name}
+              class:dimmed={analytics.project !== "" && analytics.project !== project.name}
+              aria-pressed={analytics.project === project.name}
+              onclick={() => handleClick(project)}
+              onfocus={(e) => showTip(e.currentTarget, project)}
+              onblur={handleLeave}
+            >
+              {@render rowContent(project)}
+            </button>
+          {/if}
         </div>
       {/each}
     </div>
 
     {#if tooltip}
-      <div
-        class="tooltip"
-        style="left: {tooltip.x}px; top: {tooltip.y}px;"
-      >
+      <div class="tooltip" style="left: {tooltip.x}px; top: {tooltip.y}px;">
         <span>{tooltip.text}</span>
       </div>
     {/if}
@@ -189,6 +193,8 @@
 
   .bar-row {
     display: flex;
+    width: 100%;
+    text-align: left;
     align-items: center;
     gap: 8px;
     padding: 2px 4px;
@@ -205,9 +211,7 @@
   }
 
   .bar-row.selected {
-    background: color-mix(
-      in srgb, var(--accent-blue) 12%, transparent
-    );
+    background: color-mix(in srgb, var(--accent-blue) 12%, transparent);
   }
 
   .bar-row.dimmed {
@@ -229,6 +233,7 @@
   }
 
   .bar-track {
+    display: block;
     flex: 1;
     height: 14px;
     background: var(--bg-inset);
@@ -237,6 +242,7 @@
   }
 
   .bar-fill {
+    display: block;
     height: 100%;
     background: var(--accent-blue);
     border-radius: 2px;

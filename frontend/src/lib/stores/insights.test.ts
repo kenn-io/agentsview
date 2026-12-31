@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import { insights } from "./insights.svelte.js";
 import type { Session } from "../api/types.js";
 import type { DbInsight as Insight } from "../api/generated/index.js";
+import { makeInsight } from "../test-support/insights.js";
 
 const api = vi.hoisted(() => {
   class MockApiError extends Error {
@@ -42,22 +43,6 @@ vi.mock("../api/generated/index", () => ({
   },
 }));
 
-function makeInsight(overrides: Partial<Insight> = {}): Insight {
-  return {
-    id: 1,
-    type: "daily_activity",
-    date_from: "2025-01-15",
-    date_to: "2025-01-15",
-    project: null,
-    agent: "claude",
-    model: "claude-sonnet-4-20250514",
-    prompt: null,
-    content: "# Summary\nThings happened.",
-    created_at: "2025-01-15T12:00:00.000Z",
-    ...overrides,
-  };
-}
-
 function makeSession(overrides: Partial<Session> = {}): Session {
   return {
     compaction_count: 0,
@@ -78,14 +63,14 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     machine: "local",
     agent: "claude",
     first_message: "hello",
-    started_at: "2026-07-05T14:30:00Z",
-    ended_at: "2026-07-05T14:45:00Z",
+    started_at: new Date(2026, 6, 5, 11, 0).toISOString(),
+    ended_at: new Date(2026, 6, 5, 11, 15).toISOString(),
     message_count: 2,
     user_message_count: 1,
     total_output_tokens: 0,
     peak_context_tokens: 0,
     is_automated: false,
-    created_at: "2026-07-05T14:30:00Z",
+    created_at: new Date(2026, 6, 5, 11, 0).toISOString(),
     ...overrides,
   };
 }
@@ -96,6 +81,7 @@ beforeEach(() => {
   insights.selectedId = null;
   insights.selectedTaskId = null;
   insights.loading = false;
+  insights.error = null;
   insights.tasks = [];
   insights.setDateFrom("2025-01-15");
   insights.setDateTo("2025-01-15");
@@ -149,6 +135,22 @@ describe("load", () => {
     expect(api.listInsights).toHaveBeenCalledWith();
     expect(insights.items).toHaveLength(2);
     expect(insights.loading).toBe(false);
+  });
+
+  it("reports a failed list read, keeps saved reports, and clears the error on success", async () => {
+    const saved = makeInsight({ id: 2 });
+    insights.items = [saved];
+    vi.mocked(api.listInsights).mockRejectedValueOnce(new Error("insights table missing"));
+    await insights.load();
+
+    expect(insights.items).toEqual([saved]);
+    expect(insights.error).toBe("insights table missing");
+
+    vi.mocked(api.listInsights).mockResolvedValueOnce({ insights: [makeInsight({ id: 3 })] });
+    await insights.load();
+
+    expect(insights.error).toBeNull();
+    expect(insights.items).toHaveLength(1);
   });
 
   it("clears selectedId when insight no longer in list", async () => {
@@ -369,6 +371,7 @@ describe("generate (multi-task)", () => {
         kind: "tool_reliability_review",
         llm_opt_in: true,
         prompt: "Focus on retries",
+        filters: { include_one_shot: true },
         automated_scope: "human",
       }),
       expect.any(Function),
@@ -396,6 +399,24 @@ describe("generate (multi-task)", () => {
       expect.any(Function),
     );
     expect(insights.selectedTaskId).toBe(insights.tasks[0]?.clientId);
+  });
+
+  it("dates a session report by the session's local day", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    api.generateInsight.mockReturnValueOnce({ abort: vi.fn(), done: new Promise(() => {}) });
+
+    try {
+      // 7 pm on July 5 in Los Angeles.
+      insights.generateForSession(makeSession({ started_at: "2026-07-06T02:00:00Z" }));
+
+      expect(api.generateInsight).toHaveBeenCalledWith(
+        expect.objectContaining({ date_from: "2026-07-05", date_to: "2026-07-05" }),
+        expect.any(Function),
+        expect.any(Function),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("generates and retries a tool-effectiveness report for a single session", async () => {
@@ -440,7 +461,7 @@ describe("generate (multi-task)", () => {
       done: Promise.resolve(makeInsight({ id: 31 })),
     });
 
-    insights.generate();
+    insights.generate(false);
 
     expect(api.generateInsight).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -448,6 +469,7 @@ describe("generate (multi-task)", () => {
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         automated_scope: "all",
         filters: {
+          include_one_shot: false,
           agent: "codex",
         },
       }),
@@ -560,6 +582,7 @@ describe("generate (multi-task)", () => {
         llm_opt_in: true,
         automated_scope: "automated",
         filters: {
+          include_one_shot: true,
           agent: "codex",
         },
       },
@@ -625,6 +648,41 @@ describe("generate (multi-task)", () => {
     doneResolve(makeInsight({ id: 222 }));
     await new Promise((r) => setTimeout(r, 0));
     expect(insights.tasks).toHaveLength(0);
+  });
+
+  it("clears an earlier failed task when the next generation succeeds", async () => {
+    const newInsight = makeInsight({ id: 10 });
+    vi.mocked(api.listInsights).mockResolvedValue({ insights: [newInsight] });
+    vi.mocked(api.generateInsight)
+      .mockReturnValueOnce({ abort: vi.fn(), done: Promise.reject(new Error("overloaded")) })
+      .mockReturnValueOnce({ abort: vi.fn(), done: Promise.resolve(newInsight) });
+
+    insights.generate();
+    await new Promise((r) => setTimeout(r, 0));
+    insights.generate();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(insights.selectedTask).toBeUndefined();
+    expect(insights.selectedId).toBe(10);
+  });
+
+  it("keeps a report clicked right after a generation", async () => {
+    const oldest = makeInsight({ id: 1 });
+    const newInsight = makeInsight({ id: 10 });
+    // The saved list is capped, so a full one stops short of the oldest report.
+    vi.mocked(api.listInsights).mockResolvedValue({ insights: [newInsight] });
+    vi.mocked(api.generateInsight).mockReturnValueOnce({
+      abort: vi.fn(),
+      done: Promise.resolve(newInsight),
+    });
+    insights.items = [oldest];
+
+    insights.generate();
+    await Promise.resolve();
+    insights.select(oldest.id);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(insights.selectedItem).toEqual(oldest);
   });
 
   it("calls load instead of prepend when filters changed", async () => {
@@ -829,13 +887,32 @@ describe("cancelAll", () => {
 });
 
 describe("load error handling", () => {
-  it("clears items on API error", async () => {
+  it("does not bring back a report deleted while a list read was in flight", async () => {
+    const kept = makeInsight({ id: 1 });
+    const deleted = makeInsight({ id: 2 });
+    insights.items = [kept, deleted];
+    let resolveList!: (value: { insights: Insight[] }) => void;
+    vi.mocked(api.listInsights).mockImplementationOnce(
+      () => new Promise((resolve) => (resolveList = resolve)),
+    );
+    const listing = insights.load();
+
+    await insights.deleteItem(2);
+    resolveList({ insights: [kept, deleted] });
+    await listing;
+
+    expect(insights.items.map((item) => item.id)).toEqual([1]);
+    expect(insights.loading).toBe(false);
+  });
+
+  it("keeps items and reports the error on API error", async () => {
     insights.items = [makeInsight({ id: 1 })];
     vi.mocked(api.listInsights).mockRejectedValueOnce(new Error("network error"));
 
     await insights.load();
 
-    expect(insights.items).toHaveLength(0);
+    expect(insights.items).toHaveLength(1);
+    expect(insights.error).toBe("network error");
     expect(insights.loading).toBe(false);
   });
 

@@ -1,0 +1,12 @@
+{
+  "version": 236,
+  "digest": "5ecdc72da8a9d40e79799efa493ac33f767cbed68879b7eb2de7c65dfa4f07d8",
+  "providers": {
+    "hermes": {
+      "skills.jsonl": "d276e902400e2ce1131dbbcacbe215ebc3398af11761590bf59d7a7aad06a3d3"
+    },
+    "zencoder": {
+      "abc-123-def.jsonl": "d07970f72b92e3ba7883538d114830202b08b1ef8d79c80f7cd3d7425b452921"
+    }
+  }
+}

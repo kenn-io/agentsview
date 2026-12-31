@@ -22,8 +22,7 @@ type pgActivityKept struct {
 func (s *Store) activityKeptVersion(ctx context.Context, pricingDigest string) (string, error) {
 	// Include the table identity so recreating the journal
 	// cannot validate a report built against the previous schema.
-	var oid uint32
-	err := s.pg.QueryRowContext(ctx, `SELECT 'usage_session_changes'::regclass::oid`).Scan(&oid)
+	oid, err := usageJournalOID(ctx, s.pg)
 	if isUndefinedTable(err) || isInsufficientPrivilege(err) {
 		return "", nil
 	}
@@ -61,6 +60,10 @@ func (s *Store) keptActivityReport(ctx context.Context, selection, version strin
 	if len(changed) > 0 {
 		_, ids, err := s.activityReportSessions(ctx, f, rangeStart, rangeEnd, changed)
 		if err != nil || len(ids) > 0 {
+			return kept.Report{}, through, false, err
+		}
+		_, evidenceIDs, err := s.activityReportSessionsWhere(ctx, db.AnalyticsFilter{Timezone: f.Timezone, IncludeSubagents: true, IncludeForks: true}, rangeStart, rangeEnd, changed, true)
+		if err != nil || len(evidenceIDs) > 0 {
 			return kept.Report{}, through, false, err
 		}
 		var overlaps bool

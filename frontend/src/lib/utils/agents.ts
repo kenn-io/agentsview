@@ -52,7 +52,9 @@ export const KNOWN_AGENTS: readonly AgentMeta[] = [
     label: "Visual Studio Copilot",
   },
   { name: "pi", color: "var(--accent-indigo)", label: "Pi" },
+  { name: "pi-roam", color: "var(--accent-indigo)", label: "Pi Roam" },
   { name: "stepcode", color: "var(--accent-indigo)", label: "StepCode" },
+  { name: "direct-api", color: "var(--accent-indigo)", label: "Direct API" },
   { name: "fx", color: "var(--accent-sky)", label: "fx" },
   { name: "tau", color: "var(--accent-amber)", label: "Tau" },
   {
@@ -84,6 +86,7 @@ export const KNOWN_AGENTS: readonly AgentMeta[] = [
   },
   { name: "iflow", color: "var(--accent-sky)", label: "iFlow" },
   { name: "junie", color: "var(--accent-lime)", label: "Junie" },
+  { name: "factory", color: "var(--accent-orange)", label: "Factory Droid" },
   { name: "kimi", color: "var(--accent-pink)", label: "Kimi" },
   {
     name: "kimi-work",
@@ -92,6 +95,7 @@ export const KNOWN_AGENTS: readonly AgentMeta[] = [
   },
   { name: "claude-ai", color: "var(--accent-violet)", label: "Claude.ai" },
   { name: "chatgpt", color: "var(--accent-lime)", label: "ChatGPT" },
+  { name: "grok-web", color: "var(--accent-black)", label: "Grok Web" },
   { name: "kiro", color: "var(--accent-lime)", label: "Kiro" },
   { name: "kiro-ide", color: "var(--accent-lime)", label: "Kiro IDE" },
   { name: "cortex", color: "var(--accent-cyan)", label: "Cortex Code" },
@@ -121,11 +125,20 @@ export const KNOWN_AGENTS: readonly AgentMeta[] = [
   { name: "codebuff", color: "var(--accent-amber)", label: "Codebuff" },
   { name: "freebuff", color: "var(--accent-sky)", label: "Freebuff" },
   {
+    name: "freebuff-desktop",
+    color: "var(--accent-pink)",
+    label: "Freebuff Desktop",
+  },
+  {
     name: "crush",
     color: "var(--accent-coral)",
     label: "Charm Crush",
   },
   { name: "muse", color: "var(--accent-sky)", label: "Muse Code" },
+  { name: "muse-personal", color: "var(--accent-teal)", label: "Muse Personal" },
+  { name: "alma", color: "var(--accent-rose)", label: "Alma" },
+  { name: "octop", color: "var(--accent-blue)", label: "Octop" },
+  { name: "rovo", color: "var(--accent-blue)", label: "Rovo CLI" },
 ];
 
 const agentColorMap = new Map(KNOWN_AGENTS.map((a) => [a.name, a.color]));

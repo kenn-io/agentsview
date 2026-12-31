@@ -1,24 +1,39 @@
 <script lang="ts">
   import { m } from "../../i18n/index.js";
   import {
+    backdropCloses,
     Button,
+    CopyValue,
+    EmptyState,
+    escapeLayer,
+    foldText,
+    IconButton,
     KbdBadge,
+    overlayScrollbars,
     SegmentedControl,
+    trapFocus,
     type SegmentedControlOption,
   } from "@kenn-io/kit-ui";
-  import { SearchIcon } from "../../icons.js";
+  import { EraserIcon, SearchIcon } from "../../icons.js";
   import { tick, onDestroy, untrack } from "svelte";
   import { ui } from "../../stores/ui.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { searchStore } from "../../stores/search.svelte.js";
+  import { sync } from "../../stores/sync.svelte.js";
+  import { supportsLocalDateSearch } from "../../api/remoteVersion.js";
+  import { protectFindInput } from "../../search/find-input.js";
+  import StateNotice from "../shared/StateNotice.svelte";
   import { router } from "../../stores/router.svelte.js";
   import {
     formatRelativeTime,
     truncate,
-    sanitizeSnippet, highlightTerms,
+    sanitizeSnippet,
+    highlightTerms,
+    searchTerms,
+    shortenLeadIn,
   } from "../../utils/format.js";
+  import { createOccurrenceMatcher, prepareSearchText } from "../../search/dom-text.js";
   import { agentInk, agentLabel } from "../../utils/agents.js";
-  import { copyToClipboard } from "../../utils/clipboard.js";
   import { stripIdPrefix } from "../../utils/resume.js";
   import { normalizeMessagePreview } from "../../utils/messages.js";
   import { EmbeddingsService, type VectorBuildStatus } from "../../api/generated/index.js";
@@ -29,12 +44,17 @@
   import type { Session } from "../../api/types.js";
   import type {
     PaletteSearchResult,
+    RetainedSearch,
     SearchMode,
   } from "../../stores/search.svelte.js";
 
+  let paletteEl = $state<HTMLDivElement>();
   let hintStatus = $state<VectorBuildStatus | null>(null);
+  // The Turn on hint sits under keyword results: Full text's, or Hybrid's
+  // when search by meaning couldn't serve.
+  const keywordResults = $derived(searchStore.mode === "fulltext" || !!searchStore.note);
   $effect(() => {
-    if (searchStore.mode !== "fulltext") return;
+    if (!keywordResults) return;
     hintStatus = null;
     const controller = new AbortController();
     void EmbeddingsService.getApiV1EmbeddingsStatus({}, { signal: controller.signal })
@@ -54,46 +74,60 @@
     { title: 54, snippet: 76 },
     { title: 66, snippet: 84 },
   ];
-  let project = $state(sessions.filters.project);
-  let selectedIndex: number = $state(0);
-  let inputValue: string = $state(searchStore.query ?? "");
+  // An open after a picked result reopens that search, with the picked
+  // result selected. Any other open starts from the sidebar's project.
+  const restored = searchStore.restore(sessions.filters.includeAutomated);
+  let project = $state(restored?.project ?? sessions.filters.project);
+  let selectedIndex: number = $state(restored?.selectedIndex ?? 0);
+  // 0: the result itself; 1: its copy-session-ID cell.
+  let selectedColumn = $state<0 | 1>(0);
+  const composition = { composing: false };
+  const uid = $props.id();
+  const gridId = `${uid}-results`;
+  let inputValue: string = $state(restored?.query ?? "");
+  // Set when the palette closes on a picked result.
+  let retainOnClose: RetainedSearch | null = null;
   let searchModeOptions = $derived<SegmentedControlOption[]>([
     { value: "fulltext", label: m.command_palette_mode_fulltext() },
     { value: "semantic", label: m.command_palette_mode_semantic() },
     { value: "hybrid", label: m.command_palette_mode_hybrid() },
   ]);
 
-  // Clear state and reset sort whenever the palette is unmounted, regardless
-  // of close path (Escape key, overlay click, command-palette toggle, or any other
-  // mechanism). This ensures stale results and in-flight requests are always
-  // cancelled even when the caller bypasses close().
+  // Closing on a picked result keeps the search for the next open. Every
+  // other close path (Escape key, overlay click, command-palette toggle, or any
+  // other mechanism) clears state and resets sort and range on unmount, so
+  // stale results and in-flight requests are cancelled even when the caller
+  // bypasses close().
   onDestroy(() => {
     searchStore.endSession();
+    if (retainOnClose) {
+      searchStore.retain(retainOnClose);
+      return;
+    }
     searchStore.clear();
     searchStore.resetSort();
     searchStore.resetRange();
   });
 
-  // Most Chinese, Japanese, and Korean words are one or two characters long,
-  // so the three-character minimum that suits Latin text would keep common
-  // CJK queries such as "消融" from ever reaching the server.
-  const CJK_TEXT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+  // Two characters can form a whole word in unspaced text, such as 消融 or ดี.
+  const UNSPACED_TEXT =
+    /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
   function isServerSearchQuery(query: string): boolean {
-    if (CJK_TEXT.test(query)) return Array.from(query).length >= 2;
+    if (UNSPACED_TEXT.test(query)) return Array.from(query).length >= 2;
     return query.length >= 3;
   }
 
   // Filtered recent sessions (client-side filter)
   let recentSessions = $derived.by(() => {
     if (inputValue.length > 0 && !isServerSearchQuery(inputValue)) {
-      const q = inputValue.toLowerCase();
+      const q = foldText(inputValue);
       return sessions.sessions
         .filter(
           (s) =>
-            s.project.toLowerCase().includes(q) ||
-            (s.display_name?.toLowerCase().includes(q) ?? false) ||
-            (sessions.view(s).first_message?.toLowerCase().includes(q) ?? false),
+            foldText(s.project).includes(q) ||
+            foldText(s.display_name ?? "").includes(q) ||
+            foldText(sessions.view(s).first_message ?? "").includes(q),
         )
         .slice(0, 10);
     }
@@ -107,16 +141,70 @@
   // else recent sessions
   let showSearchResults = $derived(isServerSearchQuery(inputValue));
 
+  // A bounded Full text search sends the browser timezone. A server known to
+  // predate local-day filtering ignores it and filters by UTC; the search still
+  // runs, so only warn. An unknown version (not yet loaded) stays quiet.
+  let utcDateFilter = $derived(
+    showSearchResults &&
+      searchStore.mode === "fulltext" &&
+      !(searchStore.range.mode === "relative" && searchStore.range.days === 0) &&
+      sync.serverVersion !== null &&
+      !supportsLocalDateSearch(sync.serverVersion.api_version),
+  );
+
+  // A Full text search with more matches than it loaded ends in a row that
+  // loads the next page. It is a grid row after the results, so selection
+  // reaches it by arrow keys or the pointer like any result.
+  function isMoreRowShown(): boolean {
+    return showSearchResults && areResultsListed() && searchStore.next > 0;
+  }
+  let hasMore = $derived(isMoreRowShown());
+  let moreIndex = $derived(searchStore.results.length);
+
   let totalItems = $derived(
     showSearchResults
-      ? searchStore.results.length
+      ? searchStore.isSearching
+        ? 0
+        : searchStore.results.length + (hasMore ? 1 : 0)
       : recentSessions.length,
   );
+
+  // Whether the results grid is on screen; the input names it only then.
+  // Key handling reads it fresh through areResultsListed().
+  function areResultsListed(): boolean {
+    return showSearchResults
+      ? !searchStore.isSearching && !searchStore.error && searchStore.results.length > 0
+      : recentSessions.length > 0;
+  }
+  let resultsListed = $derived(areResultsListed());
+
+  // Only search results have a copy cell.
+  let activeColumn = $derived<0 | 1>(
+    selectedColumn === 1 &&
+      showSearchResults &&
+      resultsListed &&
+      selectedIndex >= 0 &&
+      selectedIndex < searchStore.results.length
+      ? 1
+      : 0,
+  );
+
+  // A shorter result list can leave the selection past its end; keep it on
+  // a row that exists so the input's active cell and Enter still work.
+  $effect.pre(() => {
+    const last = Math.max(totalItems - 1, 0);
+    if (selectedIndex > last) selectedIndex = last;
+  });
+
+  function cellId(row: number, column: 0 | 1): string {
+    return `${uid}-cell-${row}-${column}`;
+  }
 
   function handleInput(e: Event) {
     const target = e.target as HTMLInputElement;
     inputValue = target.value;
     selectedIndex = 0;
+    selectedColumn = 0;
 
     if (isServerSearchQuery(inputValue)) {
       searchStore.search(inputValue, project);
@@ -125,74 +213,95 @@
     }
   }
 
-  function handleKeydown(e: KeyboardEvent) {
-    const interactiveTarget =
-      e.target !== inputRef &&
-      e.target instanceof Element &&
-      e.target.closest(
-        "button, a[href], input, select, textarea, [contenteditable='true'], " +
-          "[role='button'], [role='checkbox'], [role='combobox'], " +
-          // kit-ui-check-ignore: selector list for interactive event targets, not toggle markup
-          "[role='menuitem'], [role='radio'], [role='switch'], [role='tab']",
-      );
-    if (e.key !== "Escape" && interactiveTarget) return;
+  // Starts over, as a fresh open would: no query, the sidebar's project, and
+  // the default sort and date range.
+  function clearSearch() {
+    inputValue = "";
+    project = sessions.filters.project;
+    selectedIndex = 0;
+    selectedColumn = 0;
+    searchStore.clear();
+    searchStore.resetSort();
+    searchStore.resetRange();
+    inputRef?.focus();
+  }
 
-    if (e.key === "ArrowDown") {
+  // Result rows form a grid the input controls (the ARIA combobox pattern):
+  // focus stays in the input, and arrows move the active cell. Column 0
+  // opens the result; column 1, on search results, copies its session ID.
+  function handleKeydown(e: KeyboardEvent) {
+    // While a search runs, the store still holds the previous results, which
+    // are not shown; arrows and Enter must not act on those hidden rows.
+    const listed = areResultsListed();
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter") && !listed) {
       e.preventDefault();
-      selectedIndex = Math.min(selectedIndex + 1, totalItems - 1);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      selectedIndex = Math.max(0, Math.min(selectedIndex + 1, totalItems - 1));
+      // The more row has one cell. A copy-cell column carried onto it would
+      // return, once its rows load, on the first new result's copy cell.
+      if (isMoreRowShown() && selectedIndex === moreIndex) selectedColumn = 0;
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       selectedIndex = Math.max(selectedIndex - 1, 0);
+    } else if (
+      e.key === "ArrowRight" &&
+      activeColumn === 0 &&
+      showSearchResults &&
+      listed &&
+      selectedIndex < searchStore.results.length
+    ) {
+      // Only past the end of the text, so the caret still moves within it.
+      const input = e.currentTarget as HTMLInputElement;
+      const end = input.value.length;
+      if (input.selectionStart === end && input.selectionEnd === end) {
+        e.preventDefault();
+        selectedColumn = 1;
+      }
+    } else if (e.key === "ArrowLeft" && activeColumn === 1) {
+      e.preventDefault();
+      selectedColumn = 0;
     } else if (e.key === "Enter") {
       e.preventDefault();
-      selectCurrent();
+      if (activeColumn === 1) {
+        document
+          .getElementById(cellId(selectedIndex, 1))
+          ?.querySelector<HTMLElement>('[role="button"]')
+          ?.click();
+      } else {
+        selectCurrent();
+      }
     }
   }
 
-  // The range picker claims Escape at document level. Handle the outer
-  // palette at window level so one keypress dismisses only the top layer.
-  function handleEscape(e: KeyboardEvent) {
-    if (e.key === "Escape" && !e.defaultPrevented) {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    }
+  // The copy control inside a cell stays out of the tab order, like the
+  // cells themselves: the input drives the grid.
+  function untabbable(cell: HTMLElement) {
+    const button = cell.querySelector<HTMLElement>('[role="button"]');
+    if (button) button.tabIndex = -1;
   }
 
-  function retryActiveMode(target: EventTarget | null): boolean {
-    const radio = target instanceof Element
-      ? target.closest<HTMLElement>('[role="radio"]')
-      : null;
-    if (
-      radio?.getAttribute("aria-checked") !== "true" ||
-      searchStore.mode === "fulltext" ||
-      searchStore.error === null ||
-      !inputValue.trim()
-    ) {
-      return false;
-    }
-    searchStore.retry();
-    selectedIndex = 0;
-    return true;
+  // A typed query is a layer too: the first press clears it, the next closes.
+  function handleEscape() {
+    if (inputValue) clearSearch();
+    else close();
   }
 
-  function handleControlClick(e: MouseEvent) {
-    retryActiveMode(e.target);
-  }
-
-  function handleControlKeydown(e: KeyboardEvent) {
-    if (e.key === "Escape") return;
-    e.stopPropagation();
-    if (
-      (e.key === "Enter" || e.key === " ") &&
-      retryActiveMode(e.target)
-    ) {
-      e.preventDefault();
-    }
+  // Selects the more row's single cell before loading, so a click without a
+  // hover still lands on the first new result's open cell.
+  function loadMore() {
+    selectedIndex = moreIndex;
+    selectedColumn = 0;
+    void searchStore.loadMore();
   }
 
   function selectCurrent() {
+    if (showSearchResults && searchStore.isSearching) return;
     if (showSearchResults) {
+      if (isMoreRowShown() && selectedIndex === moreIndex) {
+        loadMore();
+        return;
+      }
       const result = searchStore.results[selectedIndex];
       if (result) {
         selectSearchResult(result);
@@ -211,11 +320,13 @@
   // starts hydration under the old route, where it can be cancelled
   // or lost (#1190).
   function selectSession(s: Session) {
+    retainSelection(recentSessions.indexOf(s));
     router.navigateToSession(s.id);
     close();
   }
 
   function selectSearchResult(r: PaletteSearchResult) {
+    retainSelection(searchStore.results.indexOf(r));
     router.navigateToSession(r.session_id);
     if (r.ordinal !== -1) {
       ui.scrollToOrdinal(r.ordinal, r.session_id);
@@ -227,30 +338,13 @@
     close();
   }
 
+  function retainSelection(index: number) {
+    retainOnClose = { query: inputValue, project, selectedIndex: Math.max(index, 0) };
+  }
+
   function close() {
     inputValue = "";
     ui.activeModal = null;
-  }
-
-  // A click event targets the common ancestor of its mousedown and mouseup, so a
-  // drag crossing the palette edge (selecting the query text, say) targets the
-  // overlay. Dismiss only when press and release both land on the overlay.
-  let pressedOverlay = false;
-
-  function isOverlay(e: MouseEvent) {
-    return (e.target as HTMLElement).classList.contains("palette-overlay");
-  }
-
-  function handleOverlayMousedown(e: MouseEvent) {
-    pressedOverlay = isOverlay(e);
-  }
-
-  function handleOverlayMouseup(e: MouseEvent) {
-    const pressed = pressedOverlay;
-    pressedOverlay = false;
-    if (pressed && isOverlay(e)) {
-      close();
-    }
   }
 
   $effect(() => {
@@ -265,49 +359,106 @@
   $effect(() => {
     const _idx = selectedIndex;
     tick().then(() => {
-      const el = document.querySelector(
-        ".palette-results .palette-item.selected",
-      );
+      const el = document.querySelector(".palette-results .palette-item.selected");
       if (el) el.scrollIntoView({ block: "nearest" });
     });
   });
 </script>
 
-<svelte:window onkeydown={handleEscape} />
+<!-- A snippet is one line, so it starts near its first match to keep it in view. -->
+{#snippet snippetText(result: PaletteSearchResult)}
+  {#if result.snippetFormat !== "plain-text" && /<mark>/i.test(result.snippet)}
+    {@const mark = result.snippet.search(/<mark>/i)}
+    {@html sanitizeSnippet(
+      shortenLeadIn(result.snippet.slice(0, mark)) + result.snippet.slice(mark),
+    )}
+  {:else}
+    <!-- Backends without match markers get the query words emphasized here. -->
+    {@const segments = highlightTerms(result.snippet, inputValue)}
+    {#each segments as segment, i}
+      {#if segment.match}
+        <mark>{segment.text}</mark>
+      {:else}
+        {i === 0 && segments.length > 1 ? shortenLeadIn(segment.text) : segment.text}
+      {/if}
+    {/each}
+  {/if}
+{/snippet}
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- Marks why a project name matched. A match past the usual cut moves to the
+     front so it stays visible. -->
+{#snippet matchedProject(name: string)}
+  {@const match = createOccurrenceMatcher(searchTerms(inputValue).join(" "))(
+    prepareSearchText(name),
+  )[0]}
+  {#if match}
+    {@const from = match.end < 20 ? 0 : match.start}
+    {@const lead = from ? "…" : ""}
+    {@const start = lead.length + match.start - from}
+    {@const end = lead.length + match.end - from}
+    {@const shown = truncate(lead + name.slice(from), Math.max(20, end + 1))}
+    {shown.slice(0, start)}<mark>{shown.slice(start, end)}</mark>{shown.slice(end)}
+  {:else}
+    {truncate(name, 20)}
+  {/if}
+{/snippet}
+
+<!-- The backdrop: a press that starts and ends on it closes the palette;
+     keyboard users clear it, then close it, with Escape. Both share kit-ui's
+     layer stack, so a list open in the palette closes first. -->
 <div
   class="palette-overlay"
-  onmousedown={handleOverlayMousedown}
-  onmouseup={handleOverlayMouseup}
-  onkeydown={handleKeydown}
+  role="presentation"
+  {@attach (overlay) => escapeLayer(handleEscape, overlay)}
+  {@attach backdropCloses(close)}
 >
-  <div class="palette">
-    <div class="palette-input-wrap">
+  <!-- trapFocus keeps Tab inside the modal and restores focus on close. -->
+  <div
+    class="palette"
+    bind:this={paletteEl}
+    role="dialog"
+    aria-modal="true"
+    aria-label={m.command_palette_dialog_label()}
+    tabindex="-1"
+    {@attach trapFocus}
+  >
+    <div class="palette-input-wrap" use:protectFindInput={composition}>
       <SearchIcon class="search-icon" size="14" strokeWidth="2" aria-hidden="true" />
       <input
         bind:this={inputRef}
         type="text"
         class="palette-input"
+        /* kit-ui-check-ignore: the ARIA combobox pattern for a search launcher; kit-ui dropdowns pick a value instead. */
+        role="combobox"
+        aria-label={m.command_palette_input_label()}
+        aria-autocomplete="list"
+        aria-haspopup="grid"
+        aria-expanded={resultsListed}
+        aria-controls={resultsListed ? gridId : undefined}
+        aria-activedescendant={
+          resultsListed && selectedIndex >= 0 ? cellId(selectedIndex, activeColumn) : undefined
+        }
         placeholder={m.command_palette_placeholder()}
         value={inputValue}
         oninput={handleInput}
+        onkeydown={handleKeydown}
       />
+      {#if inputValue}
+        <IconButton size="sm" ariaLabel={m.command_palette_clear_search()} onclick={clearSearch}>
+          <EraserIcon size="14" aria-hidden="true" />
+        </IconButton>
+      {/if}
       <KbdBadge keys={["Esc"]} joiner="compact" ariaLabel="Escape" />
     </div>
 
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div
-      class="palette-controls"
-      onclick={handleControlClick}
-      onkeydown={handleControlKeydown}
-    >
+    <div class="palette-controls">
       <SegmentedControl
         options={searchModeOptions}
         value={searchStore.mode}
         onchange={(value) => {
           searchStore.setMode(value as SearchMode);
           selectedIndex = 0;
+          selectedColumn = 0;
         }}
         ariaLabel={m.command_palette_search_mode_label()}
       />
@@ -319,6 +470,7 @@
             project = value;
             searchStore.search(inputValue, project);
             selectedIndex = 0;
+            selectedColumn = 0;
           }}
         />
         <RangePicker
@@ -326,6 +478,7 @@
           onSelect={(selection) => {
             searchStore.setRange(selection);
             selectedIndex = 0;
+            selectedColumn = 0;
           }}
           align="right"
         />
@@ -333,31 +486,72 @@
       {#if showSearchResults && searchStore.mode === "fulltext"}
         <div class="palette-sort">
           <button
+            type="button"
             class="sort-btn"
             class:active={searchStore.sort === "relevance"}
+            aria-pressed={searchStore.sort === "relevance"}
             onmousedown={(e: MouseEvent) => e.preventDefault()}
-            onclick={() => { searchStore.setSort("relevance"); selectedIndex = 0; }}
-          >{m.command_palette_relevance()}</button>
+            onclick={() => {
+              searchStore.setSort("relevance");
+              selectedIndex = 0;
+              selectedColumn = 0;
+            }}
+          >
+            {m.command_palette_relevance()}
+          </button>
           <button
+            type="button"
             class="sort-btn"
             class:active={searchStore.sort === "recency"}
+            aria-pressed={searchStore.sort === "recency"}
             onmousedown={(e: MouseEvent) => e.preventDefault()}
-            onclick={() => { searchStore.setSort("recency"); selectedIndex = 0; }}
-          >{m.command_palette_recency()}</button>
+            onclick={() => {
+              searchStore.setSort("recency");
+              selectedIndex = 0;
+              selectedColumn = 0;
+            }}
+          >
+            {m.command_palette_recency()}
+          </button>
         </div>
       {/if}
       {#if searchStore.mode !== "fulltext" && !searchStore.error}
-        <a class="palette-server-settings" href="https://agentsview.io/docs/semantic-search/#named-embeddings-servers" target="_blank" rel="noreferrer">{m.command_palette_semantic_setup_local_link()}</a>
+        <a
+          class="palette-server-settings"
+          href="https://agentsview.io/docs/semantic-search/#named-embeddings-servers"
+          target="_blank"
+          rel="noreferrer"
+        >
+          {m.command_palette_semantic_setup_local_link()}
+        </a>
       {/if}
     </div>
+
+    {#if utcDateFilter}
+      <div class="palette-note">
+        <StateNotice role="status" description={m.command_palette_local_date_unsupported()} />
+      </div>
+    {/if}
+
+    {#if showSearchResults && !searchStore.isSearching && searchStore.note}
+      <div class="palette-note">
+        <StateNotice role="status" description={searchStore.note} />
+      </div>
+    {/if}
 
     <!-- Always mounted and outside the busy results, so screen readers
          announce "Searching..." when the text appears. -->
     <div class="kit-sr-only palette-search-status" role="status">
-      {showSearchResults && searchStore.isSearching ? m.command_palette_searching() : ""}
+      {showSearchResults && (searchStore.isSearching || searchStore.isLoadingMore)
+        ? m.command_palette_searching()
+        : ""}
     </div>
 
-    <div class="palette-results" aria-busy={showSearchResults && searchStore.isSearching}>
+    <div
+      class="palette-results"
+      aria-busy={showSearchResults && searchStore.isSearching}
+      {@attach overlayScrollbars({ axis: "y", host: paletteEl })}
+    >
       {#if showSearchResults}
         {#if searchStore.isSearching}
           <!-- Placeholder rows shaped like results keep the palette at a
@@ -384,93 +578,207 @@
             {#if searchStore.error.kind === "timeout"}
               <strong>{m.command_palette_search_timeout_title()}</strong>
               <span>{m.command_palette_search_timeout_detail()}</span>
-              <div class="palette-error-action">
-                <Button
-                  size="sm"
-                  tone="info"
-                  surface="soft"
-                  label={m.shared_retry()}
-                  onclick={() => searchStore.retry()}
-                />
-              </div>
             {:else}
               <strong>{m.command_palette_search_error()}</strong>
               <span>{searchStore.error.detail ?? m.command_palette_search_failed()}</span>
             {/if}
+            <div class="palette-error-action">
+              <Button
+                size="sm"
+                tone="info"
+                surface="soft"
+                label={m.shared_retry()}
+                onclick={() => {
+                  inputRef?.focus();
+                  selectedIndex = 0;
+                  selectedColumn = 0;
+                  searchStore.retry();
+                }}
+              />
+            </div>
           </div>
         {:else if searchStore.results.length === 0}
-          <div class="palette-empty">{m.command_palette_no_results()}</div>
+          <EmptyState
+            align="top"
+            class="palette-empty"
+            title={m.command_palette_no_results()}
+            description={m.command_palette_no_results_hint()}
+          />
         {:else}
-          {#each searchStore.results as result, i}
-            <button
-              class="palette-item"
-              class:selected={i === selectedIndex}
-              onclick={() => selectSearchResult(result)}
-              onmouseenter={() => (selectedIndex = i)}
-            >
-              <span class="item-body">
-                {#if result.name}
-                  <span class="item-name">{truncate(result.name, 60)}</span>
-                {/if}
-                {#if result.snippet && result.snippet.replace(/<\/?mark>/g, '') !== result.name}
-                  <span class="item-snippet">
-                    {#if result.snippetFormat !== "plain-text" && /<mark>/i.test(result.snippet)}
-                      {@html sanitizeSnippet(result.snippet)}
-                    {:else}
-                      <!-- Backends without match markers get the query words emphasized here. -->
-                      {#each highlightTerms(result.snippet, inputValue) as segment}{#if segment.match}<mark>{segment.text}</mark>{:else}{segment.text}{/if}{/each}
+          <!-- Cells are virtual-focus targets of the input (aria-activedescendant),
+               so they stay out of the tab order and keep focus in the input
+               when pressed. -->
+          <div role="grid" id={gridId} aria-label={m.command_palette_search_results()}>
+            {#each searchStore.results as result, i}
+              {@const displayId = stripIdPrefix(result.session_id, result.agent)}
+              <div class="palette-row" role="row">
+                <button
+                  type="button"
+                  role="gridcell"
+                  id={cellId(i, 0)}
+                  tabindex="-1"
+                  class="palette-item has-copy"
+                  class:selected={i === selectedIndex}
+                  aria-selected={i === selectedIndex && activeColumn === 0}
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => selectSearchResult(result)}
+                  onmouseenter={() => {
+                    selectedIndex = i;
+                    selectedColumn = 0;
+                  }}
+                >
+                  <span class="item-body">
+                    {#if result.name}
+                      <span class="item-name">{truncate(result.name, 60)}</span>
+                    {/if}
+                    {#if result.snippet && result.snippet.replace(/<\/?mark>/g, "") !== result.name}
+                      <span class="item-snippet">
+                        {@render snippetText(result)}
+                      </span>
                     {/if}
                   </span>
-                {/if}
-              </span>
-              <span class="item-agent" style:--agent-ink={agentInk(result.agent)}>{agentLabel(result.agent)}</span>
-              <span class="item-meta">
-                {truncate(result.project, 20)}{result.timestamp ? ' · ' + formatRelativeTime(result.timestamp) : ''}
-              </span>
-              <!-- svelte-ignore a11y_click_events_have_key_events -->
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <span
-                class="item-id"
-                title={m.command_palette_copy_session_id()}
-                onclick={(e) => {
-                  e.stopPropagation();
-                  copyToClipboard(result.session_id);
-                }}
-              >{stripIdPrefix(result.session_id, result.agent).slice(0, 8)}</span>
-            </button>
-          {/each}
+                  <span class="item-agent" style:--agent-ink={agentInk(result.agent)}>
+                    {agentLabel(result.agent)}
+                  </span>
+                  <span class="item-meta search-meta">
+                    <span class="item-project">{@render matchedProject(result.project)}</span>
+                    {#if result.timestamp}
+                      <span class="item-date">
+                        {"\u00a0· "}{formatRelativeTime(result.timestamp, ui.alwaysShowYear)}
+                      </span>
+                    {/if}
+                  </span>
+                </button>
+                <!-- Shows the eight characters after any agent prefix and copies
+                     the canonical ID; the indent scrolls the prefix out of view. -->
+                <div
+                  role="gridcell"
+                  id={cellId(i, 1)}
+                  tabindex="-1"
+                  class="item-id"
+                  class:active={i === selectedIndex && activeColumn === 1}
+                  aria-selected={i === selectedIndex && activeColumn === 1}
+                  aria-label={m.command_palette_copy_session_id_value({ id: result.session_id })}
+                  style:--id-prefix="{result.session_id.length - displayId.length}ch"
+                  onmousedown={(e) => e.preventDefault()}
+                  onmouseenter={() => (selectedIndex = i)}
+                  {@attach untabbable}
+                >
+                  <CopyValue
+                    value={result.session_id}
+                    label={m.command_palette_copy_session_id()}
+                    ariaLabel={m.command_palette_copy_session_id_value({ id: result.session_id })}
+                    copiedLabel={m.common_copied()}
+                    failedLabel={m.common_copy_failed()}
+                  />
+                </div>
+              </div>
+            {/each}
+            {#if hasMore}
+              {@const moreSelected = selectedIndex === moreIndex}
+              <div class="palette-row" role="row">
+                <button
+                  type="button"
+                  role="gridcell"
+                  id={cellId(moreIndex, 0)}
+                  tabindex="-1"
+                  class="palette-item palette-more"
+                  class:selected={moreSelected}
+                  aria-selected={moreSelected}
+                  aria-disabled={searchStore.isLoadingMore}
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={loadMore}
+                  onmouseenter={() => {
+                    selectedIndex = moreIndex;
+                    selectedColumn = 0;
+                  }}
+                >
+                  {#if searchStore.isLoadingMore}
+                    {m.command_palette_searching()}
+                  {:else if searchStore.moreFailed}
+                    {m.command_palette_search_failed()}
+                  {:else}
+                    {m.command_palette_show_more()}
+                  {/if}
+                </button>
+              </div>
+            {/if}
+          </div>
         {/if}
       {:else}
-        <div class="palette-section-label">{m.command_palette_recent_sessions()}</div>
-        {#each recentSessions as session, i}
-          {@const preview = session.display_name ?? normalizeMessagePreview(sessions.view(session).first_message)}
-          <button
-            class="palette-item"
-            class:selected={i === selectedIndex}
-            onclick={() => selectSession(session)}
-            onmouseenter={() => (selectedIndex = i)}
-          >
-            <span class="item-body">
-              <span class="item-name">{preview
-                ? truncate(preview, 60)
-                : session.project}</span>
-            </span>
-            <span class="item-agent" style:--agent-ink={agentInk(session.agent)}>{agentLabel(session.agent, session.agent_label)}</span>
-            <span class="item-meta">
-              {formatRelativeTime(session.ended_at ?? session.started_at)}
-            </span>
-          </button>
-        {/each}
+        <div class="palette-section-label" id="{uid}-recent-label">
+          {m.command_palette_recent_sessions()}
+        </div>
+        {#if recentSessions.length > 0}
+          <div role="grid" id={gridId} aria-labelledby="{uid}-recent-label">
+            {#each recentSessions as session, i}
+              {@const preview =
+                session.display_name ??
+                normalizeMessagePreview(sessions.view(session).first_message)}
+              <div class="palette-row" role="row">
+                <button
+                  type="button"
+                  role="gridcell"
+                  id={cellId(i, 0)}
+                  tabindex="-1"
+                  class="palette-item"
+                  class:selected={i === selectedIndex}
+                  aria-selected={i === selectedIndex}
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => selectSession(session)}
+                  onmouseenter={() => (selectedIndex = i)}
+                >
+                  <span class="item-body">
+                    <span class="item-name">
+                      {preview ? truncate(preview, 60) : session.project}
+                    </span>
+                  </span>
+                  <span class="item-agent" style:--agent-ink={agentInk(session.agent)}>
+                    {agentLabel(session.agent, session.agent_label)}
+                  </span>
+                  <span class="item-meta">
+                    {formatRelativeTime(session.ended_at ?? session.started_at, ui.alwaysShowYear)}
+                  </span>
+                </button>
+              </div>
+            {/each}
+          </div>
+        {/if}
       {/if}
-      {#if showSearchResults && !searchStore.isSearching && !searchStore.error && searchStore.mode === "fulltext"}
-        <div class="meaning-hint"><SearchByMeaningControl status={hintStatus} hint onchange={() => { hintStatus = null; searchStore.setMode("semantic"); }} /></div>
+      {#if
+        showSearchResults &&
+        !searchStore.isSearching &&
+        !searchStore.error &&
+        keywordResults &&
+        hintStatus?.setup?.action === "turn-on"
+      }
+        <div class="meaning-hint">
+          <SearchByMeaningControl
+            status={hintStatus}
+            hint
+            onchange={() => {
+              hintStatus = null;
+              searchStore.setMode("semantic");
+            }}
+          />
+        </div>
       {/if}
     </div>
   </div>
 </div>
 
 <style>
-  .meaning-hint { padding: 8px 16px; }
+  .meaning-hint {
+    padding: 8px 16px;
+  }
+  .palette-note {
+    padding: 6px 14px;
+    border-bottom: 1px solid var(--border-default);
+    font-size: 12px;
+  }
+  .palette-note :global(.state-notice__body) {
+    font-size: 12px;
+  }
   .palette-overlay {
     position: fixed;
     /* kit-ui-check-ignore: top-aligned command-palette overlay with palette-owned focus handling; kit-ui Modal's centered dialog chrome does not apply — adopting kit-ui CommandPalette wholesale is tracked as a follow-up */
@@ -529,21 +837,20 @@
      scroll-padding keeps keyboard selection out of it. */
   .palette-results {
     --palette-fade: 28px;
+    /* The eight-character ID box with its copy icon showing (touch screens
+       and the keyboard-selected cell). */
+    --palette-id-width: 90px;
     overflow-y: auto;
     flex: 1;
     padding: 4px 0 var(--palette-fade);
     scroll-padding-bottom: var(--palette-fade);
-    mask-image: linear-gradient(
-      to bottom,
-      #000 calc(100% - var(--palette-fade)),
-      transparent
-    );
+    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--palette-fade)), transparent);
   }
 
   .palette-controls {
     --kit-control-font-size: 12px;
     --typeahead-min-width: 120px;
-    --typeahead-max-width: 140px;
+    --typeahead-max-width: 120px;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -585,6 +892,12 @@
     letter-spacing: 0.05em;
   }
 
+  /* The copy-ID cell is a sibling of the result cell, laid over the
+     gutter the result reserves for it, so the row reads as one line. */
+  .palette-row {
+    position: relative;
+  }
+
   /* Metadata sits on the title baseline instead of floating between the
      title and the snippet. */
   .palette-item {
@@ -599,7 +912,17 @@
     transition: background 0.05s;
   }
 
-:global(:root.dark) .item-snippet :global(mark) {
+  .palette-item.has-copy {
+    padding-right: calc(14px + var(--palette-id-width) + var(--space-4));
+  }
+
+  .palette-more {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+  }
+
+  :global(:root.dark) .item-snippet :global(mark),
+  :global(:root.dark) .item-project mark {
     background: color-mix(in srgb, var(--accent-amber) 35%, transparent);
     color: var(--text-primary);
   }
@@ -608,12 +931,21 @@
     --selected-result-tint: 16%;
   }
 
-  .palette-item:hover {
+  /* Muted ink sits just under 4.5:1 on the stronger dark selection tint. */
+  :global(:root.dark) .palette-item.selected .item-snippet {
+    color: var(--text-secondary);
+  }
+
+  .palette-row:hover .palette-item:not(.selected) {
     background: var(--bg-surface-hover);
   }
 
   .palette-item.selected {
-    background: color-mix(in srgb, var(--accent-blue) var(--selected-result-tint, 9%), var(--bg-surface));
+    background: color-mix(
+      in srgb,
+      var(--accent-blue) var(--selected-result-tint, 9%),
+      var(--bg-surface)
+    );
     box-shadow: inset 3px 0 0 var(--accent-blue);
     /* Square the stripe's edge so the bar stays straight. */
     border-start-start-radius: 0;
@@ -666,6 +998,21 @@
     padding-top: 2px;
     text-align: right;
     font-variant-numeric: tabular-nums;
+  }
+
+  .search-meta {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  .item-project {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .item-date {
+    flex-shrink: 0;
   }
 
   /* Laid out like .palette-item, so rows land about where results will.
@@ -727,11 +1074,9 @@
     }
   }
 
-  .palette-empty {
-    padding: 16px;
-    text-align: center;
-    color: var(--text-muted);
-    font-size: 13px;
+  /* The meaning-search hint follows, so kit-ui's page-sized top gap is too big. */
+  :global(.kit-empty-state.palette-empty) {
+    padding: var(--space-6) var(--space-4);
   }
 
   .palette-error {
@@ -771,6 +1116,7 @@
   }
 
   .sort-btn {
+    min-height: 24px;
     padding: 3px 10px;
     font-size: 12px;
     border: none;
@@ -793,7 +1139,8 @@
     font-weight: var(--selected-strong-weight);
   }
 
-  .item-snippet :global(mark) {
+  .item-snippet :global(mark),
+  .item-project mark {
     padding: 0 1px;
     border-radius: 2px;
     background: color-mix(in srgb, var(--accent-amber) 26%, transparent);
@@ -801,22 +1148,26 @@
   }
 
   .item-id {
-    margin-top: 1px;
-    width: 72px;
-    text-align: right;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--text-muted);
-    white-space: nowrap;
-    flex-shrink: 0;
-    cursor: pointer;
-    padding: 1px 3px;
-    border-radius: var(--radius-sm);
+    position: absolute;
+    top: 5px;
+    right: 14px;
+    display: flex;
+    justify-content: flex-end;
+    min-width: var(--palette-id-width);
   }
 
-  .item-id:hover {
-    background: var(--bg-inset);
-    color: var(--text-primary);
+  .item-id :global(.kit-copy-value__value) {
+    max-width: 8ch;
+    text-overflow: clip;
+    text-indent: calc(-1 * var(--id-prefix, 0ch));
+  }
+
+  .item-id.active :global(.kit-copy-value) {
+    background: var(--bg-surface-hover);
+  }
+
+  .item-id.active :global(.kit-copy-value__icon) {
+    visibility: visible;
   }
 
   /* Phones: the agent, metadata, and ID would leave the title and snippet
@@ -858,6 +1209,24 @@
       overflow: hidden;
       text-overflow: ellipsis;
       text-align: left;
+    }
+
+    /* The ID moves to the second line, beside the agent and metadata. */
+    .palette-item.has-copy {
+      padding-right: 14px;
+    }
+
+    .palette-item.has-copy .item-meta {
+      margin-right: calc(var(--palette-id-width) + var(--space-4));
+    }
+
+    .item-id {
+      top: auto;
+      bottom: 7px;
+    }
+
+    .search-meta {
+      justify-content: flex-start;
     }
   }
 </style>

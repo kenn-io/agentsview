@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
@@ -25,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pricing/catalog"
 	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/kit/consolewindow"
 )
 
 var defaultOutputPath = filepath.FromSlash(
@@ -40,8 +40,8 @@ func mustRate(dollars string) money.Money {
 }
 
 const (
-	defaultSnapshotRef      = "8ebb4aa694bf544c465d6c78aa2c465b4cd14ef5"
-	defaultSnapshotSHA256   = "75097ea1199a3f53590ccbf6ec61aa05a0c471ffc2f44018925d4a895ab5a3e8"
+	defaultSnapshotRef      = "34ca3fb190a71005f6d3021ea009fa3af5568f83"
+	defaultSnapshotSHA256   = "9dc7ee9eb9b8263f8c84a6dfe4672d07e4df990be416c0346439b848793a7226"
 	defaultSnapshotBranch   = "litellm-pricing-snapshot"
 	defaultSnapshotFile     = "litellm_snapshot.json.gz"
 	defaultSnapshotBaseURL  = "https://raw.githubusercontent.com/kenn-io/agentsview"
@@ -336,7 +336,7 @@ func restoreSnapshotFileFromGit(ctx context.Context, tmp, ref, snapshotPath, bra
 		return fmt.Errorf("creating temp snapshot: %w", err)
 	}
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "git", "show", ref+":"+snapshotPath)
+	cmd := consolewindow.CommandContext(ctx, "git", "show", ref+":"+snapshotPath)
 	cmd.Stdout = file
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
@@ -418,7 +418,7 @@ func ensureGitCommit(ctx context.Context, ref, branch string) error {
 }
 
 func fetchGitRef(ctx context.Context, refspec string) error {
-	cmd := exec.CommandContext(ctx, "git", "fetch", "--depth=1", "origin", refspec)
+	cmd := consolewindow.CommandContext(ctx, "git", "fetch", "--depth=1", "origin", refspec)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf(
@@ -432,7 +432,7 @@ func fetchGitRef(ctx context.Context, refspec string) error {
 }
 
 func gitCommand(ctx context.Context, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := consolewindow.CommandContext(ctx, "git", args...)
 	return cmd.Run()
 }
 

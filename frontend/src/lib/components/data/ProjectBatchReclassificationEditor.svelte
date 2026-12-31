@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Chip } from "@kenn-io/kit-ui";
+  import { Button, Chip, overlayScrollbars } from "@kenn-io/kit-ui";
   import { onDestroy, onMount } from "svelte";
   import {
     DataService,
@@ -68,13 +68,15 @@
   const previewRead = new LatestRead();
 
   const usableCandidates = $derived(candidates.filter((entry) => entry.candidate.available));
-  const saveLabel = $derived(refreshing
-    ? m.data_reclassify_refreshing()
-    : applying
-    ? m.data_batch_saving_progress({ saved: savedCount, count: usableCandidates.length })
-    : reviewing
-    ? m.data_reclassify_confirm_save()
-    : m.data_batch_save({ count: usableCandidates.length }));
+  const saveLabel = $derived(
+    refreshing
+      ? m.data_reclassify_refreshing()
+      : applying
+        ? m.data_batch_saving_progress({ saved: savedCount, count: usableCandidates.length })
+        : reviewing
+          ? m.data_reclassify_confirm_save()
+          : m.data_batch_save({ count: usableCandidates.length }),
+  );
   const matchedSessions = $derived(
     new Set(previews.flatMap(({ preview }) => preview.matched_session_ids)).size,
   );
@@ -85,9 +87,9 @@
     new Set(previews.flatMap(({ preview }) => preview.matched_projects)).size,
   );
   const reachesUnselectedProjects = $derived(
-    previews.some(({ preview }) => preview.matched_project_keys.some(
-      (key) => !rows.some((row) => row.project_key === key),
-    )),
+    previews.some(({ preview }) =>
+      preview.matched_project_keys.some((key) => !rows.some((row) => row.project_key === key)),
+    ),
   );
   const canApply = $derived(
     !readOnly &&
@@ -115,11 +117,14 @@
       const results = await Promise.all(
         rows.map(async (row) => ({
           row,
-          response: await DataService.getApiV1DataProjectReclassificationCandidates({
+          response: await DataService.getApiV1DataProjectReclassificationCandidates(
+            {
               project_label: row.label,
               project_key: row.project_key,
               ...data.dateParams,
-            }, { signal }),
+            },
+            { signal },
+          ),
         })),
       );
       if (!candidatesRead.isCurrent(signal)) return;
@@ -133,9 +138,8 @@
       onCandidateCount?.(candidates.length);
     } catch (error) {
       if (isAbortError(error) || !candidatesRead.isCurrent(signal)) return;
-      candidatesError = error instanceof Error
-        ? error.message
-        : m.data_reclassify_candidates_failed();
+      candidatesError =
+        error instanceof Error ? error.message : m.data_reclassify_candidates_failed();
     } finally {
       if (candidatesRead.finish(signal)) candidatesLoading = false;
     }
@@ -206,7 +210,9 @@
       const results = await Promise.all(
         usableCandidates.map(async (entry) => ({
           entry,
-          preview: await SettingsService.postApiV1SettingsWorktreeMappingsPreview(draft(entry), { signal }),
+          preview: await SettingsService.postApiV1SettingsWorktreeMappingsPreview(draft(entry), {
+            signal,
+          }),
         })),
       );
       if (!previewRead.isCurrent(signal)) return;
@@ -214,9 +220,7 @@
     } catch (error) {
       if (isAbortError(error) || !previewRead.isCurrent(signal)) return;
       previews = [];
-      previewError = error instanceof Error
-        ? error.message
-        : m.data_reclassify_preview_failed();
+      previewError = error instanceof Error ? error.message : m.data_reclassify_preview_failed();
     } finally {
       if (previewRead.finish(signal)) previewLoading = false;
     }
@@ -245,7 +249,10 @@
     savedCount = 0;
     const target = previews[0]?.preview.normalized_project || targetProject.trim();
     try {
-      const requests = previews.map(({ entry, preview }) => ({ requestBody: draft(entry), accepted: preview }));
+      const requests = previews.map(({ entry, preview }) => ({
+        requestBody: draft(entry),
+        accepted: preview,
+      }));
       const savedRuleStates = new Map<string, string>();
       const savedSessionIDs = new Set<string>();
       for (const { requestBody, accepted } of requests) {
@@ -254,21 +261,27 @@
         // Before our first write on a machine, require the exact reviewed token.
         // Later writes may only account for our own rule edits and sessions
         // already moved to this batch's destination, including overlapping rules.
-        const unchanged = savedState === undefined
-          ? current.mapping_token === accepted.mapping_token
-          : current.mapping_set_token === savedState &&
-            current.normalized_project === accepted.normalized_project &&
-            sameIDs(current.matched_session_ids, accepted.matched_session_ids) &&
-            sameIDs(current.updated_session_ids, accepted.updated_session_ids.filter((id) => !savedSessionIDs.has(id))) &&
-            current.matched_projects.every((project) =>
-              project === target || accepted.matched_projects.includes(project));
+        const unchanged =
+          savedState === undefined
+            ? current.mapping_token === accepted.mapping_token
+            : current.mapping_set_token === savedState &&
+              current.normalized_project === accepted.normalized_project &&
+              sameIDs(current.matched_session_ids, accepted.matched_session_ids) &&
+              sameIDs(
+                current.updated_session_ids,
+                accepted.updated_session_ids.filter((id) => !savedSessionIDs.has(id)),
+              ) &&
+              current.matched_projects.every(
+                (project) => project === target || accepted.matched_projects.includes(project),
+              );
         if (!unchanged) {
           await refreshChangedImpact();
           return;
         }
         const result = await SettingsService.postApiV1SettingsWorktreeMappingsReclassify({
-            ...requestBody, mapping_token: current.mapping_token,
-          });
+          ...requestBody,
+          mapping_token: current.mapping_token,
+        });
         savedRuleStates.set(requestBody.machine, result.result.mapping_set_token);
         for (const id of current.updated_session_ids) savedSessionIDs.add(id);
         savedCount += 1;
@@ -281,7 +294,12 @@
       if (refreshed) onComplete(target, savedCount);
     } catch (error) {
       if (disposed) return;
-      if (typeof error === "object" && error !== null && "status" in error && error.status === 409) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "status" in error &&
+        error.status === 409
+      ) {
         await refreshChangedImpact();
       } else {
         applyError = error instanceof Error ? error.message : m.data_reclassify_apply_failed();
@@ -294,13 +312,15 @@
     }
   }
 
+  let editorEl: HTMLDivElement | undefined = $state();
+
   function cancel() {
     targetProject = "";
     clearPreview();
   }
 </script>
 
-<div class="editor">
+<div class="editor" bind:this={editorEl}>
   <section class="composer">
     <div class="composer-heading">
       <div>
@@ -334,7 +354,7 @@
 
         <div class="action-row">
           {#if reviewing && !applying && !applied}
-            <Button label={m.data_reclassify_back()} onclick={() => reviewing = false} />
+            <Button label={m.data_reclassify_back()} onclick={() => (reviewing = false)} />
           {/if}
           <Button
             class="bulk-save"
@@ -353,7 +373,7 @@
                 aria-valuemin="0"
                 aria-valuemax={usableCandidates.length}
                 aria-valuenow={savedCount}
-                style:width={`${usableCandidates.length ? savedCount / usableCandidates.length * 100 : 0}%`}
+                style:width={`${usableCandidates.length ? (savedCount / usableCandidates.length) * 100 : 0}%`}
               ></span>
             {/if}
           </Button>
@@ -378,13 +398,17 @@
       {#if conflict}
         <p class="warning" role="alert">
           {m.data_reclassify_conflict()}
-          {#if savedCount > 0}{m.data_batch_partial_save({ saved: savedCount, count: usableCandidates.length })}{/if}
+          {#if savedCount > 0}
+            {m.data_batch_partial_save({ saved: savedCount, count: usableCandidates.length })}
+          {/if}
         </p>
       {/if}
       {#if applyError}
         <p class="error-text">
           {applyError}
-          {#if savedCount > 0}{m.data_batch_partial_save({ saved: savedCount, count: usableCandidates.length })}{/if}
+          {#if savedCount > 0}
+            {m.data_batch_partial_save({ saved: savedCount, count: usableCandidates.length })}
+          {/if}
         </p>
       {/if}
       {#if applied && !refreshing}
@@ -392,7 +416,7 @@
       {/if}
     {/if}
   </section>
-  <section class="suggestions">
+  <section class="suggestions" {@attach overlayScrollbars({ axis: "y", host: editorEl })}>
     <div class="section-heading">
       <div>
         <h4>{m.data_batch_folders_heading()}</h4>
@@ -418,8 +442,16 @@
             </div>
             <div class="folder-meta">
               <span>{entry.candidate.machine}</span>
-              <span>{m.data_reclassify_candidate_sessions({ count: entry.candidate.contributing_sessions })}</span>
-              <Chip size="xs" tone={entry.candidate.available ? "muted" : "warning"} uppercase={false}>
+              <span>
+                {m.data_reclassify_candidate_sessions({
+                  count: entry.candidate.contributing_sessions,
+                })}
+              </span>
+              <Chip
+                size="xs"
+                tone={entry.candidate.available ? "muted" : "warning"}
+                uppercase={false}
+              >
                 {entry.candidate.available
                   ? evidenceLabel(entry.candidate.evidence_kind)
                   : m.data_reclassify_evidence_unavailable()}
@@ -434,20 +466,30 @@
       {#if onOpenRules && usableCandidates[0]}
         <p class="rules-note">
           {m.data_reclassify_managed_in_rules()}
-          <button class="link-btn" onclick={() => onOpenRules?.(usableCandidates[0]!.candidate.machine)}>
+          <button
+            class="link-btn"
+            onclick={() => onOpenRules?.(usableCandidates[0]!.candidate.machine)}
+          >
             {m.data_reclassify_open_rules()}
           </button>
         </p>
       {/if}
       {#if !readOnly}
-        <Button label={m.data_reclassify_cancel()} disabled={applying || refreshing || applied} onclick={cancel} />
+        <Button
+          label={m.data_reclassify_cancel()}
+          disabled={applying || refreshing || applied}
+          onclick={cancel}
+        />
       {/if}
     </div>
   </section>
 </div>
 
 <style>
-  .action-row :global(.bulk-save) { position: relative; overflow: hidden; }
+  .action-row :global(.bulk-save) {
+    position: relative;
+    overflow: hidden;
+  }
   .save-progress {
     position: absolute;
     inset-inline-start: 0;
@@ -472,8 +514,15 @@
     padding: 12px 14px;
   }
 
-  .suggestions { min-height: 0; overflow-y: auto; }
-  .composer { flex: none; background: var(--bg-inset); border-bottom: 1px solid var(--border-muted); }
+  .suggestions {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .composer {
+    flex: none;
+    background: var(--bg-inset);
+    border-bottom: 1px solid var(--border-muted);
+  }
 
   .section-heading,
   .composer-heading,
@@ -490,7 +539,11 @@
     gap: 12px;
   }
 
-  h4 { margin: 0; color: var(--text-primary); font-size: 12px; }
+  h4 {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: 12px;
+  }
   .section-heading p,
   .composer-heading p {
     margin: 3px 0 0;
@@ -509,8 +562,12 @@
     padding: 10px 11px;
     border-bottom: 1px solid var(--border-muted);
   }
-  .folder-row:last-child { border-bottom: 0; }
-  .folder-row.unavailable { opacity: 0.65; }
+  .folder-row:last-child {
+    border-bottom: 0;
+  }
+  .folder-row.unavailable {
+    opacity: 0.65;
+  }
 
   .folder-source {
     color: var(--text-primary);
@@ -550,15 +607,45 @@
     font-size: 10px;
   }
 
-  .destination-label { font-size: var(--font-size-sm); }
-  .secondary-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
-  .destination-actions { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--space-5); }
-  .action-row { flex: none; justify-content: flex-end; gap: var(--space-4); }
+  .destination-label {
+    font-size: var(--font-size-sm);
+  }
+  .secondary-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+  }
+  .destination-actions {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: var(--space-5);
+  }
+  .action-row {
+    flex: none;
+    justify-content: flex-end;
+    gap: var(--space-4);
+  }
   .muted,
-  .rules-note { color: var(--text-muted); font-size: 11px; }
-  .warning { color: var(--accent-orange); font-size: 11px; }
-  .error-text { color: var(--accent-red); font-size: 11px; }
-  .muted, .rules-note, .warning, .error-text { margin: 0; }
+  .rules-note {
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+  .warning {
+    color: var(--accent-orange);
+    font-size: 11px;
+  }
+  .error-text {
+    color: var(--accent-red);
+    font-size: 11px;
+  }
+  .muted,
+  .rules-note,
+  .warning,
+  .error-text {
+    margin: 0;
+  }
 
   .link-btn {
     margin-left: 4px;
@@ -569,5 +656,4 @@
     font: inherit;
     cursor: pointer;
   }
-
 </style>

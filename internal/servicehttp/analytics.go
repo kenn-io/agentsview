@@ -11,7 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -66,7 +66,7 @@ func newAnalyticsQuery(req service.AnalyticsRequest) (analyticsQuery, error) {
 
 func (b *httpBackend) ToolAnalytics(
 	ctx context.Context, req service.AnalyticsRequest,
-) (*db.ToolsAnalyticsResponse, error) {
+) (*analyticsdb.ToolsAnalyticsResponse, error) {
 	f, err := newAnalyticsQuery(req)
 	if err != nil {
 		return nil, err
@@ -88,9 +88,39 @@ func (b *httpBackend) ToolAnalytics(
 	return response.JSON200, nil
 }
 
+func (b *httpBackend) SkillAnalytics(
+	ctx context.Context, req service.SkillAnalyticsRequest,
+) (*analyticsdb.SkillsAnalyticsResponse, error) {
+	granularity, err := service.NormalizeTrendGranularity(req.Granularity)
+	if err != nil {
+		return nil, err
+	}
+	f, err := newAnalyticsQuery(req.AnalyticsRequest)
+	if err != nil {
+		return nil, err
+	}
+	q := &apiclient.GetAPIV1AnalyticsSkillsQuery{
+		From: f.from, To: f.to, Timezone: f.timezone, Project: f.project, Agent: f.agent,
+		Machine: f.machine, IncludeOneShot: f.includeOneShot, IncludeAutomated: f.includeAutomated,
+		Granularity: new(apiclient.GetAPIV1AnalyticsSkillsQueryGranularity(granularity)),
+	}
+	api, err := b.apiClient(b.longRunningClient)
+	if err != nil {
+		return nil, err
+	}
+	response, err := api.GetAPIV1AnalyticsSkillsWithResponse(ctx, &apiclient.GetAPIV1AnalyticsSkillsRequestOptions{Query: q})
+	if response == nil {
+		return nil, err
+	}
+	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
+		return nil, err
+	}
+	return response.JSON200, nil
+}
+
 func (b *httpBackend) SignalAnalytics(
 	ctx context.Context, req service.AnalyticsRequest,
-) (*db.SignalsAnalyticsResponse, error) {
+) (*analyticsdb.SignalsAnalyticsResponse, error) {
 	f, err := newAnalyticsQuery(req)
 	if err != nil {
 		return nil, err
@@ -114,8 +144,8 @@ func (b *httpBackend) SignalAnalytics(
 
 func (b *httpBackend) SignalSessions(
 	ctx context.Context, req service.SignalSessionsRequest,
-) (*db.SignalSessionsResponse, error) {
-	if !db.IsSupportedAnalyticsSignal(req.Signal) {
+) (*analyticsdb.SignalSessionsResponse, error) {
+	if !analyticsdb.IsSupportedAnalyticsSignal(req.Signal) {
 		return nil, &service.AnalyticsInputError{Msg: "unsupported signal"}
 	}
 	f, err := newAnalyticsQuery(req.AnalyticsRequest)
@@ -144,15 +174,15 @@ func (b *httpBackend) SignalSessions(
 	return response.JSON200, nil
 }
 
-// ActivityReport fetches the report, then follows the daemon's session
-// cursor so BySession holds every row, matching the direct backend.
+// ActivityReport requests every session, following the cursor when an older
+// daemon returns a paginated report.
 func (b *httpBackend) ActivityReport(
 	ctx context.Context, req service.ActivityReportRequest,
 ) (*activity.Report, error) {
 	if _, _, err := service.BuildActivityReportSelection(req, time.Now()); err != nil {
 		return nil, err
 	}
-	q := &apiclient.GetAPIV1ActivityReportQuery{}
+	q := &apiclient.GetAPIV1ActivityReportQuery{AllSessions: new(true)}
 	if req.Preset != "" {
 		q.Preset = new(apiclient.GetAPIV1ActivityReportQueryPreset(req.Preset))
 	}
@@ -230,4 +260,38 @@ func (b *httpBackend) ActivityReport(
 		}
 	}
 	return report, nil
+}
+
+func (b *httpBackend) TermTrends(
+	ctx context.Context, req service.TermTrendsRequest,
+) (*analyticsdb.TrendsTermsResponse, error) {
+	// Validate terms and granularity locally so both backends reject bad
+	// input with the same message.
+	if _, _, _, err := service.BuildTermTrendsQuery(req, time.Now()); err != nil {
+		return nil, err
+	}
+	f, err := newAnalyticsQuery(req.AnalyticsRequest)
+	if err != nil {
+		return nil, err
+	}
+	api, err := b.apiClient(b.longRunningClient)
+	if err != nil {
+		return nil, err
+	}
+	query := &apiclient.GetAPIV1TrendsTermsQuery{
+		From: f.from, To: f.to, Timezone: f.timezone, Project: f.project, Agent: f.agent,
+		Machine: f.machine, IncludeOneShot: f.includeOneShot, IncludeAutomated: f.includeAutomated,
+		Term: req.Terms,
+	}
+	if req.Granularity != "" {
+		query.Granularity = new(apiclient.GetAPIV1TrendsTermsQueryGranularity(req.Granularity))
+	}
+	response, err := api.GetAPIV1TrendsTermsWithResponse(ctx, &apiclient.GetAPIV1TrendsTermsRequestOptions{Query: query})
+	if response == nil {
+		return nil, err
+	}
+	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
+		return nil, err
+	}
+	return response.JSON200, nil
 }

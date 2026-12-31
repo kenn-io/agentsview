@@ -15,10 +15,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 // writeCodebuffTestFiles creates the three files that make up a Codebuff
@@ -92,6 +96,7 @@ func createCodebuffSingleSession(t *testing.T) (root, chatPath string) {
 // bytes. The stat-only freshness gate (providerSourceFreshBeforeFingerprint)
 // should prevent the fingerprint from being called for unchanged sources.
 func TestSyncAllCodebuffBoundedPerEventWork(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -287,7 +292,7 @@ func newCodebuffCountingEngine(
 ) (*sync.Engine, *codebuffFingerprintCountingProvider) {
 	t.Helper()
 	database := dbtest.OpenTestDB(t)
-	innerFactory, ok := parser.ProviderFactoryByType(parser.AgentCodebuff)
+	innerFactory, ok := providers.FactoryByType(parser.AgentCodebuff)
 	require.True(t, ok, "codebuff factory must be registered")
 	inner := innerFactory.NewProvider(parser.ProviderConfig{
 		Roots:   []string{root},
@@ -335,6 +340,7 @@ func newCodebuffCountingEngine(
 // regression that scales per-event work with archive size surfaces as
 // fingerprint count > 1 only on the larger archive.
 func TestSyncCodebuffPerEventWorkIsCardinalityIndependent(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -366,7 +372,7 @@ func TestSyncCodebuffPerEventWorkIsCardinalityIndependent(t *testing.T) {
 		// source. Each digest still matches the current stat snapshot,
 		// so providerSourceFreshBeforeFingerprint short-circuits
 		// through the production digest arm (stored == digest plus
-		// providerFreshDigestSourceCurrentInDB) and provider.Fingerprint
+		// ProviderFreshDigestSourceCurrentInDB) and provider.Fingerprint
 		// is not called. A regression that lets the freshness gate
 		// fall through on unchanged sessions surfaces here as a
 		// non-zero call count for either archive — both must remain
@@ -451,7 +457,7 @@ func codebuffMetaOnlySessionFiles(
 }
 
 // TestSyncCodebuffMetaOnlySessionKeepsCounts pins the regression
-// the roborev review identified at internal/parser/codebuff.go:131:
+// the roborev review identified at internal/parser/codebuff/codebuff.go:131:
 // when a codebuff session's chat-messages.json is empty but
 // chat-meta.json reports a non-zero messageCount, the sync engine
 // must preserve the meta-derived counts on the row. Without
@@ -465,6 +471,7 @@ func codebuffMetaOnlySessionFiles(
 // reconciliation pass, or the db.Session write — surfaces as
 // MessageCount == 0 here.
 func TestSyncCodebuffMetaOnlySessionKeepsCounts(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -514,15 +521,16 @@ func TestSyncCodebuffMetaOnlySessionKeepsCounts(t *testing.T) {
 }
 
 // TestSyncCodebuffMetaOnlyDriftReparsesSession pins the roborev LOW
-// carryover at internal/parser/codebuff_provider.go:194 and the matching
-// freshness gate in internal/sync/engine.go around line 12253: a future
-// regression that drops chat-meta.json from the composite stat would
+// carryover at internal/parser/codebuff/codebuff_provider.go:194 and the matching
+// freshness gate in ProcessProviderFile (internal/sync/sourcefile/process.go): a
+// future regression that drops chat-meta.json from the composite stat would
 // silently orphan rows whose only on-disk change is a meta touch. The
 // stat-only freshness gate must observe the meta-only mtime bump and
 // reparse exactly one session while leaving the other five unchanged.
 //
 // chat-messages.json and run-state.json stay on disk untouched.
 func TestSyncCodebuffMetaOnlyDriftReparsesSession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -564,8 +572,8 @@ func TestSyncCodebuffMetaOnlyDriftReparsesSession(t *testing.T) {
 }
 
 // TestSyncCodebuffRunStateOnlyDriftReparsesSession pins the run-state.json
-// leg of the freshness composite trio at internal/parser/codebuff_provider.go:196
-// and engine.go around line 12260: a future regression that drops
+// leg of the freshness composite trio at internal/parser/codebuff/codebuff_provider.go:196
+// and ProcessProviderFile in engine_process_file.go: a future regression that drops
 // run-state.json from the composite stat would silently orphan rows whose
 // only on-disk change is a run-state touch (e.g. when the upstream agent
 // accumulates credits without appending to chat-messages.json). The
@@ -574,6 +582,7 @@ func TestSyncCodebuffMetaOnlyDriftReparsesSession(t *testing.T) {
 //
 // chat-messages.json and chat-meta.json stay on disk untouched.
 func TestSyncCodebuffRunStateOnlyDriftReparsesSession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -638,6 +647,7 @@ func TestSyncCodebuffRunStateOnlyDriftReparsesSession(t *testing.T) {
 // the two files removes a subtle flake risk if the host filesystem
 // has a coarser-than-10ms mtime resolution.
 func TestSyncCodebuffMetaAndRunStateCompositeDriftReparsesSession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -704,6 +714,7 @@ func TestSyncCodebuffMetaAndRunStateCompositeDriftReparsesSession(t *testing.T) 
 // detect companion-file deletions that would otherwise be invisible to
 // the individual-file mtime composite.
 func TestSyncCodebuffCompanionFileDeletionReparsesSession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -758,6 +769,7 @@ func TestSyncCodebuffCompanionFileDeletionReparsesSession(t *testing.T) {
 // MultiFileStatHasher type assertion would not surface the inner
 // codebuffSourceSet through the wrapper.
 func TestSyncCodebuffProviderStatHashSideTable(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -818,6 +830,7 @@ func TestSyncCodebuffProviderStatHashSideTable(t *testing.T) {
 // inputs (the rewritten logical key instead of the physical file, Issue 3)
 // sees the digest stay constant and the warm sync also continues to skip.
 func TestSyncCodebuffProviderStatHashSiblingDriftForcesReparse(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -879,7 +892,7 @@ func TestSyncCodebuffProviderStatHashSiblingDriftForcesReparse(t *testing.T) {
 
 // TestSyncCodebuffProviderStatHashRemoteStoresUnderLogicalKey pins Issue 3
 // at end-to-end behavior: a remote-import sync that wires the engine
-// with a pathRewriter mapping the on-disk chat-messages.json to a
+// with a PathRewriter mapping the on-disk chat-messages.json to a
 // canonical "host:/remote/path" key must persist the per-component
 // freshness digest under the logical key, not the physical file. A
 // regression that hashes the rewritten key (Issue 3) would compute a
@@ -894,6 +907,7 @@ func TestSyncCodebuffProviderStatHashSiblingDriftForcesReparse(t *testing.T) {
 // to prove the digest is computed from the physical on-disk file
 // (not the logical path that would stat-empty).
 func TestSyncCodebuffProviderStatHashRemoteStoresUnderLogicalKey(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1013,6 +1027,7 @@ func TestSyncCodebuffProviderStatHashRemoteStoresUnderLogicalKey(t *testing.T) {
 //     per-row gate suppressed digest persist despite a non-nil
 //     staged hash.
 func TestSyncCodebuffCwdFilteredSourceDoesNotPersistStatHash(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1072,6 +1087,7 @@ func TestSyncCodebuffCwdFilteredSourceDoesNotPersistStatHash(t *testing.T) {
 // would never reach the tombstone, only mark the source via the
 // in-memory skip cache.
 func TestSyncCodebuffMissingSourceClearsProviderStatHash(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1119,11 +1135,11 @@ func TestSyncCodebuffMissingSourceClearsProviderStatHash(t *testing.T) {
 	const sessionID = "freebuff:project-0:2026-07-15T10-00-00.000Z"
 	full, err := database.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
-	assertSourceMissingState(t, full)
+	syncfixture.AssertSourceMissingState(t, full)
 	sess, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, sess, "a missing source must not hide the archived session")
-	assertSessionMessageCount(t, database, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 1)
 
 	_, hasAfter, err := database.GetProviderStatHash(
 		t.Context(), parser.AgentCodebuff, chatPath,
@@ -1148,6 +1164,7 @@ func TestSyncCodebuffMissingSourceClearsProviderStatHash(t *testing.T) {
 // the staging block stamps the digest, so the warm sync must
 // repopulate the row.
 func TestSyncCodebuffColdStartForcesFingerprintUntilStamped(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1215,6 +1232,7 @@ func TestSyncCodebuffColdStartForcesFingerprintUntilStamped(t *testing.T) {
 // match and short-circuit the source, leaving classification, costs, or
 // metadata stale despite FingerprintHashRequiredForFreshness.
 func TestSyncCodebuffSameSizeSameMtimeRewriteIsDetected(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1311,6 +1329,7 @@ func TestSyncCodebuffSameSizeSameMtimeRewriteIsDetected(t *testing.T) {
 // parameter so the source reaches the per-component digest gate, which
 // then forces a full fingerprint and detects the content drift.
 func TestSyncCodebuffIncrementalCutoffDetectsCtimeDrift(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1393,7 +1412,7 @@ func TestSyncCodebuffIncrementalCutoffDetectsCtimeDrift(t *testing.T) {
 // TestSyncCodebuffSingleSessionWritesProviderStatHash pins Issue 4b:
 // a single-session sync (SyncSingleSession) that writes through
 // writeSessionFull must also persist the staged
-// res.providerStatHash, mirroring the per-row persist gate in
+// res.ProviderStatHash, mirroring the per-row persist gate in
 // flushPending. Without this, single-session syncs leave
 // provider_freshness empty for Codebuff/Freebuff and the next
 // warm pass short-circuits on a coincidental size/mtime match
@@ -1401,6 +1420,7 @@ func TestSyncCodebuffIncrementalCutoffDetectsCtimeDrift(t *testing.T) {
 // per-row gate for the single-session path surfaces here as a
 // missing digest after SyncSingleSession.
 func TestSyncCodebuffSingleSessionWritesProviderStatHash(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1441,7 +1461,7 @@ func TestSyncCodebuffSingleSessionWritesProviderStatHash(t *testing.T) {
 // forwarding method, so the engine must NOT register a hasher unless the
 // provider explicitly declares the multi-file capability. Without the
 // gate every Claude/Codex/RooCode/KiloLegacy/etc. provider would land in
-// providerStatHashers as a 0-returning stub, store a 0 digest on first
+// ProviderStatHashers as a 0-returning stub, store a 0 digest on first
 // cold sync, then short-circuit every warm pass on a 0==0 match --
 // every non-Codebuff SourceSet agent's parse left stale.
 //
@@ -1452,6 +1472,7 @@ func TestSyncCodebuffSingleSessionWritesProviderStatHash(t *testing.T) {
 // persisted stat digest spares a full-content fingerprint on every
 // fresh-process sweep.
 func TestSyncEngineProviderStatHashersRegistrationIsCapabilityGated(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1460,7 +1481,7 @@ func TestSyncEngineProviderStatHashersRegistrationIsCapabilityGated(t *testing.T
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		// No AgentDirs: the engine is registered with the default
 		// factory map but discovers nothing; that is sufficient to
-		// populate providerStatHashers at construction time.
+		// populate ProviderStatHashers at construction time.
 		Machine: "local",
 	})
 	t.Cleanup(engine.Close)
@@ -1506,6 +1527,7 @@ func TestSyncEngineProviderStatHashersRegistrationIsCapabilityGated(t *testing.T
 // (b); a sum-of-sizes reduction would miss (a). The watcher polls
 // SourceMtime continuously, so the lookup must stay stat-only.
 func TestSourceMtimeCodebuffUsesPerFileHash(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -1613,7 +1635,7 @@ func TestSourceMtimeCodebuffUsesPerFileHash(t *testing.T) {
 // codebuffAssertSessionMessageCount requires the stored session to exist with
 // the given message count.
 func codebuffAssertSessionMessageCount(
-	t *testing.T, database *db.DB, sessionID string, want int,
+	t *testing.T, database *archivedb.DB, sessionID string, want int,
 ) {
 	t.Helper()
 	sess, err := database.GetSession(t.Context(), sessionID)
@@ -1628,6 +1650,7 @@ func codebuffAssertSessionMessageCount(
 // for debug siblings and atomic-write temp files do not reparse the session,
 // while events for data files still do.
 func TestSyncCodebuffNonDataWatchEventsDoNotReparse(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1670,6 +1693,7 @@ func TestSyncCodebuffNonDataWatchEventsDoNotReparse(t *testing.T) {
 // nested blocks reach the archive as a child session linked to its parent's
 // Task call.
 func TestSyncCodebuffNestedSubagentSessionsPersist(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1769,12 +1793,11 @@ func writeCodebuffSubagentTranscript(
 	require.NoError(t, os.Chtimes(chatPath, future, future))
 }
 
-// TestSyncCodebuffSubagentSessionLifecycleIsPerSession pins that parent and
-// subagent sessions keep independent trash and cleanup state even though they
-// share one transcript file: trashing one session never removes another, a
-// resync never resurrects a trashed session, and a subagent whose block left
-// the transcript is kept as a source-missing archive row.
+// Trashing a parent takes its subagents. Trashing a subagent affects neither
+// its parent nor its siblings. Resync keeps trashed sessions in the trash
+// and marks subagents missing from the shared transcript as source-missing.
 func TestSyncCodebuffSubagentSessionLifecycleIsPerSession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1804,11 +1827,10 @@ func TestSyncCodebuffSubagentSessionLifecycleIsPerSession(t *testing.T) {
 			trashed:    []string{childA},
 		},
 		{
-			name:       "trashed parent does not remove its subagents",
+			name:       "trashed parent takes its subagents",
 			trash:      parentID,
 			rewriteIDs: []string{"agent-a", "agent-b"},
-			live:       map[string]int{childA: 2, childB: 2},
-			trashed:    []string{parentID},
+			trashed:    []string{parentID, childA, childB},
 		},
 		{
 			name:          "removed agent block is marked source-missing",
@@ -1819,6 +1841,7 @@ func TestSyncCodebuffSubagentSessionLifecycleIsPerSession(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root, chatPath := createCodebuffSingleSession(t)
 			writeCodebuffSubagentTranscript(
 				t, chatPath, []string{"agent-a", "agent-b"}, 0,
@@ -1861,7 +1884,7 @@ func TestSyncCodebuffSubagentSessionLifecycleIsPerSession(t *testing.T) {
 			for _, id := range tt.sourceMissing {
 				full, err := database.GetSessionFull(t.Context(), id)
 				require.NoError(t, err)
-				assertSourceMissingState(t, full)
+				syncfixture.AssertSourceMissingState(t, full)
 			}
 		})
 	}
@@ -1873,6 +1896,7 @@ func TestSyncCodebuffSubagentSessionLifecycleIsPerSession(t *testing.T) {
 // left live beside the new one, and a session the user trashed under the old
 // classification is not brought back under the new one.
 func TestSyncCodebuffReclassificationKeepsOneLiveIdentity(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1898,13 +1922,13 @@ func TestSyncCodebuffReclassificationKeepsOneLiveIdentity(t *testing.T) {
 		{
 			name:    "trashed parent stays removed after reclassification",
 			trash:   freeParent,
-			live:    []string{paidChild},
-			absent:  []string{paidParent, freeChild},
-			trashed: []string{freeParent},
+			absent:  []string{paidParent, paidChild},
+			trashed: []string{freeParent, freeChild},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root, chatPath := createCodebuffSingleSession(t)
 			writeCodebuffSubagentTranscript(
 				t, chatPath, []string{"agent-a"}, 0,
@@ -1954,6 +1978,87 @@ func TestSyncCodebuffReclassificationKeepsOneLiveIdentity(t *testing.T) {
 				require.NotNil(t, full, "trashed %s must be kept", id)
 				assert.NotNil(t, full.DeletedAt, "%s must stay trashed", id)
 			}
+		})
+	}
+}
+
+func TestSyncCodebuffReportedCountWithoutMessages(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root, chatPath := createCodebuffSingleSession(t)
+	require.NoError(t, os.WriteFile(chatPath, []byte("[]"), 0o600))
+	d := dbtest.OpenTestDB(t)
+	e := sync.NewEngine(ctx, d, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodebuff: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(e.Close)
+	const id = "freebuff:project-0:2026-07-15T10-00-00.000Z"
+	require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+	messages, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Empty(t, messages)
+	check := func(count int, prompt string) {
+		t.Helper()
+		s, err := d.GetSessionFull(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		assert.Equal(t, count, s.MessageCount)
+		assert.Equal(t, new(prompt), s.FirstMessage)
+	}
+	check(1, "Single source")
+	meta := filepath.Join(filepath.Dir(chatPath), "chat-meta.json")
+	require.NoError(t, os.WriteFile(meta, []byte(`{"messageCount":2,"firstPrompt":"Changed"}`), 0o600))
+	e.SyncAll(ctx, nil)
+	check(2, "Changed")
+	require.NoError(t, os.WriteFile(meta, []byte(`{"messageCount":0,"firstPrompt":"Zero"}`), 0o600))
+	e.SyncAll(ctx, nil)
+	check(0, "Zero")
+	require.NoError(t, os.WriteFile(meta, []byte(`{"messageCount":3,"firstPrompt":"Rebuilt"}`), 0o600))
+	require.False(t, e.ResyncAll(ctx, nil).Aborted)
+	check(3, "Rebuilt")
+	require.NoError(t, os.WriteFile(meta, []byte(`{"firstPrompt":"Omitted"}`), 0o600))
+	require.False(t, e.ResyncAll(ctx, nil).Aborted)
+	check(0, "Omitted")
+}
+
+func TestSyncCodebuffEmptiedUsageOnly(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []parser.AgentType{parser.AgentCodebuff, parser.AgentFreebuff} {
+		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			root, chat := createCodebuffSingleSession(t)
+			dir := filepath.Dir(chat)
+			meta := `{"messageCount":0}`
+			if agent == parser.AgentCodebuff {
+				require.NoError(t, os.Remove(filepath.Join(dir, "run-state.json")))
+				meta = `{}`
+			}
+			d := dbtest.OpenTestDB(t)
+			d.SetArchiveContent(config.ArchiveContentUsage)
+			e := sync.NewEngine(ctx, d, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentCodebuff: {root}},
+				Machine:   "local",
+			})
+			t.Cleanup(e.Close)
+			id := string(agent) + ":project-0:2026-07-15T10-00-00.000Z"
+			require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+			messages, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Empty(t, messages)
+			before, err := d.GetSessionFull(ctx, id)
+			require.NoError(t, err)
+			require.NotNil(t, before)
+			require.Equal(t, 1, before.MessageCount)
+
+			require.NoError(t, os.WriteFile(chat, []byte("[]"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "chat-meta.json"), []byte(meta), 0o600))
+			e.SyncAll(ctx, nil)
+			after, err := d.GetSessionFull(ctx, id)
+			require.NoError(t, err)
+			require.NotNil(t, after)
+			assert.Equal(t, before.MessageCount, after.MessageCount)
 		})
 	}
 }

@@ -10,37 +10,20 @@ import (
 
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
-type recordingProviderFactory struct {
-	inner   parser.ProviderFactory
-	configs *[]parser.ProviderConfig
-}
-
-func (f recordingProviderFactory) Definition() parser.AgentDef {
-	return f.inner.Definition()
-}
-
-func (f recordingProviderFactory) Capabilities() parser.Capabilities {
-	return f.inner.Capabilities()
-}
-
-func (f recordingProviderFactory) NewProvider(
-	cfg parser.ProviderConfig,
-) parser.Provider {
-	*f.configs = append(*f.configs, cfg)
-	return f.inner.NewProvider(cfg)
-}
-
-func TestAiderPathRewriterSurvivesChangedAndParseDiffRoutes(t *testing.T) {
-	path := writeAiderHistory(t)
+func TestAiderPathRewriterSurvivesChangedPathRoute(t *testing.T) {
+	t.Parallel()
+	path := syncfixture.WriteAiderHistory(t)
 	root := filepath.Dir(filepath.Dir(path))
 	rewriter := func(candidate string) string {
 		return strings.Replace(candidate, root, "/remote", 1)
 	}
 
 	var aiderFactory parser.ProviderFactory
-	for _, candidate := range parser.ProviderFactories() {
+	for _, candidate := range providers.Factories() {
 		if candidate.Definition().Type == parser.AgentAider {
 			aiderFactory = candidate
 			break
@@ -55,8 +38,8 @@ func TestAiderPathRewriterSurvivesChangedAndParseDiffRoutes(t *testing.T) {
 		Machine:      "remote-host",
 		PathRewriter: rewriter,
 		ProviderFactories: []parser.ProviderFactory{
-			recordingProviderFactory{
-				inner: aiderFactory, configs: &configs,
+			syncfixture.RecordingProviderFactory{
+				Inner: aiderFactory, Configs: &configs,
 			},
 		},
 	})
@@ -71,14 +54,4 @@ func TestAiderPathRewriterSurvivesChangedAndParseDiffRoutes(t *testing.T) {
 	require.NotEmpty(t, configs)
 	assert.NotNil(t, configs[0].PathRewriter,
 		"changed-path provider must receive remote identity")
-
-	configs = nil
-	diffFiles, err := engine.parseDiffProviderSources(
-		t.Context(), parser.AgentAider,
-	)
-	require.NoError(t, err)
-	require.NotEmpty(t, diffFiles)
-	require.NotEmpty(t, configs)
-	assert.NotNil(t, configs[0].PathRewriter,
-		"parse-diff provider must receive remote identity")
 }

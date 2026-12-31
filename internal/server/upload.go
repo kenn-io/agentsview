@@ -1,14 +1,17 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
 	"go.kenn.io/kit/atomicfile"
@@ -168,15 +171,16 @@ func cleanupCommittedUpload(upload committedUpload) {
 // sessionBatchWriteFromParsed maps parsed session and messages
 // to DB types for an upload transaction.
 func sessionBatchWriteFromParsed(
+	ctx context.Context,
 	sess parser.ParsedSession,
 	msgs []parser.ParsedMessage,
-) db.SessionBatchWrite {
+) (db.SessionBatchWrite, error) {
 	hasTotal, hasPeak := sess.TokenCoverage(msgs)
 	dbSess := db.Session{
 		ID:                   sess.ID,
 		Project:              sess.Project,
 		Machine:              sess.Machine,
-		MessageCount:         sess.MessageCount,
+		Cwd:                  sess.Cwd,
 		UserMessageCount:     sess.UserMessageCount,
 		ParentSessionID:      strPtr(sess.ParentSessionID),
 		RelationshipType:     string(sess.RelationshipType),
@@ -188,6 +192,7 @@ func sessionBatchWriteFromParsed(
 		FileSize:             int64Ptr(sess.File.Size),
 		FileMtime:            int64Ptr(sess.File.Mtime),
 		FileHash:             strPtr(sess.File.Hash),
+		LaunchedRuns:         slices.Clone(sess.LaunchedRuns),
 	}
 	db.ApplyParsedSessionIdentity(&dbSess, sess)
 	if sess.FirstMessage != "" {
@@ -201,45 +206,29 @@ func sessionBatchWriteFromParsed(
 		dbSess.EndedAt = timeutil.Ptr(sess.EndedAt)
 	}
 
-	dbMsgs := make([]db.Message, len(msgs))
-	for i, m := range msgs {
-		hasCtx, hasOut := m.TokenPresence()
-		dbMsgs[i] = db.Message{
-			SessionID:         sess.ID,
-			Ordinal:           m.Ordinal,
-			Role:              string(m.Role),
-			Content:           m.Content,
-			Timestamp:         timeutil.Format(m.Timestamp),
-			HasThinking:       m.HasThinking,
-			HasToolUse:        m.HasToolUse,
-			ContentLength:     m.ContentLength,
-			IsSystem:          m.IsSystem,
-			IsCompactBoundary: m.IsCompactBoundary,
-			Model:             m.Model,
-			ReasoningEffort:   m.ReasoningEffort,
-			TokenUsage:        m.TokenUsage,
-			PromptSource:      m.PromptSource,
-			SourceType:        m.SourceType,
-			SourceSubtype:     m.SourceSubtype,
-			SourceUUID:        m.SourceUUID,
-			SourceParentUUID:  m.SourceParentUUID,
-			IsSidechain:       m.IsSidechain,
-			ContextTokens:     m.ContextTokens,
-			OutputTokens:      m.OutputTokens,
-			HasContextTokens:  hasCtx,
-			HasOutputTokens:   hasOut,
-		}
+	dbMsgs, err := ingest.ConvertMessagesContext(ctx, sess.ID, sess.Agent, msgs, nil)
+	if err != nil {
+		return db.SessionBatchWrite{}, err
 	}
+	dbSess.MessageCount = len(dbMsgs)
 
 	// Signals and Findings are intentionally not computed for uploads:
 	// the upload path does not run the sync engine's derived-data
 	// pipeline, so zero-valued signal columns and no findings rows are
 	// the expected state for freshly uploaded sessions.
+	// An upload is a full parse of the transcript, so its session total
+	// replaces the stored one, removing it when the upload has none.
+	// Uploads parse with the running parser, so the stored session carries
+	// the current data version; without it readers treat a fresh upload as
+	// an old parse and subtract split-response duplicates a second time.
 	return db.SessionBatchWrite{
-		Session:         dbSess,
-		Messages:        dbMsgs,
-		ReplaceMessages: true,
-	}
+		Session:             dbSess,
+		Messages:            dbMsgs,
+		ReplaceMessages:     true,
+		SessionTotal:        ingest.ConvertSessionTotal(sess.SessionTotal),
+		ReplaceSessionTotal: true,
+		DataVersion:         db.CurrentDataVersion(),
+	}, nil
 }
 
 // isSafeName rejects names containing path separators, "..",

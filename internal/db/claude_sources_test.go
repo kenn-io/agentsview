@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"database/sql"
@@ -6,17 +6,20 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestClaudeSubagentSourcesCommitWithMessages(t *testing.T) {
-	database := testDB(t)
-	write := SessionBatchWrite{
-		Session:               Session{ID: "agent-reviewer", Project: "project", Agent: "claude", Machine: "local"},
-		Messages:              []Message{{SessionID: "agent-reviewer", Ordinal: 0, Role: "user", Content: "original"}},
+	t.Parallel()
+	database := coretest.Open(t)
+	write := db.SessionBatchWrite{
+		Session:               db.Session{ID: "agent-reviewer", Project: "project", Agent: "claude", Machine: "local"},
+		Messages:              []db.Message{{SessionID: "agent-reviewer", Ordinal: 0, Role: "user", Content: "original"}},
 		ClaudeSubagentSources: []string{"/sources/first.jsonl", "/sources/second.jsonl"},
 		ReplaceMessages:       true,
 	}
-	result, err := database.WriteSessionBatchContext(t.Context(), []SessionBatchWrite{write})
+	result, err := database.WriteSessionBatchContext(t.Context(), []db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.WrittenSessions)
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
@@ -27,7 +30,7 @@ func TestClaudeSubagentSourcesCommitWithMessages(t *testing.T) {
 	}))
 	write.Messages[0].Content = "must roll back"
 	write.ClaudeSubagentSources = []string{"/sources/first.jsonl", "/sources/rejected.jsonl"}
-	result, err = database.WriteSessionBatchContext(t.Context(), []SessionBatchWrite{write})
+	result, err = database.WriteSessionBatchContext(t.Context(), []db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.FailedSessions)
 	paths, err := database.GetClaudeSubagentSources(t.Context(), "agent-reviewer")
@@ -42,7 +45,7 @@ func TestClaudeSubagentSourcesCommitWithMessages(t *testing.T) {
 	write.Messages[0].Ordinal = 1
 	write.Messages[0].Content = "appended"
 	write.ClaudeSubagentSources = []string{"/sources/third.jsonl"}
-	result, err = database.WriteSessionBatchContext(t.Context(), []SessionBatchWrite{write})
+	result, err = database.WriteSessionBatchContext(t.Context(), []db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.WrittenSessions)
 	paths, err = database.GetClaudeSubagentSources(t.Context(), "agent-reviewer")
@@ -52,7 +55,7 @@ func TestClaudeSubagentSourcesCommitWithMessages(t *testing.T) {
 	write.ReplaceMessages = true
 	write.Messages[0].Ordinal = 0
 	write.ClaudeSubagentSources = []string{"/sources/first.jsonl"}
-	result, err = database.WriteSessionBatchContext(t.Context(), []SessionBatchWrite{write})
+	result, err = database.WriteSessionBatchContext(t.Context(), []db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.WrittenSessions)
 	paths, err = database.GetClaudeSubagentSources(t.Context(), "agent-reviewer")
@@ -61,11 +64,12 @@ func TestClaudeSubagentSourcesCommitWithMessages(t *testing.T) {
 }
 
 func TestClaudeSubagentSourcesWritableUpgradePreservesHistory(t *testing.T) {
-	database := testDB(t)
-	require.NoError(t, database.UpsertSession(t.Context(), Session{
+	t.Parallel()
+	database := coretest.Open(t)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "existing", Project: "project", Agent: "claude",
 	}))
-	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "existing", []Message{{
+	require.NoError(t, database.ReplaceSessionMessages(t.Context(), "existing", []db.Message{{
 		SessionID: "existing", Ordinal: 0, Role: "user", Content: "archived",
 	}}))
 	// Reproduce the previous released schema in this isolated fixture.
@@ -75,7 +79,7 @@ func TestClaudeSubagentSourcesWritableUpgradePreservesHistory(t *testing.T) {
 	}))
 	path := database.Path()
 	require.NoError(t, database.Close())
-	migrated, err := Open(t.Context(), path)
+	migrated, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, migrated.Close()) })
 	paths, err := migrated.GetClaudeSubagentSources(t.Context(), "existing")

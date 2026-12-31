@@ -11,16 +11,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
-// seedPGCandidateSession inserts a minimal session with one message. Unlike
-// DuckDB, PostgreSQL's push preserves each session's own Machine field, so
-// worktree candidate fixtures can exercise real cross-machine grouping.
+// seedPGCandidateSession inserts a minimal session with one message.
+// PostgreSQL's push preserves each session's own Machine field, so worktree candidate fixtures can exercise real cross-machine grouping.
 func seedPGCandidateSession(
-	t *testing.T, localDB *db.DB, id, project, machine, cwd, started string,
+	t *testing.T, localDB *archivedb.DB, id, project, machine, cwd, started string,
 ) {
 	t.Helper()
 	ended := started
@@ -37,7 +37,7 @@ func seedPGCandidateSession(
 // via the public UpsertProjectIdentityObservation API (SessionID set),
 // overriding the placeholder row the sessions-insert trigger created.
 func setPGCandidateSnapshot(
-	t *testing.T, ctx context.Context, localDB *db.DB,
+	t *testing.T, ctx context.Context, localDB *archivedb.DB,
 	id, project, machine, root, worktreeRoot string,
 ) {
 	t.Helper()
@@ -54,7 +54,7 @@ func setPGCandidateSnapshot(
 // uninspected placeholder in place. Publication must omit that row so the
 // mirror sees the same non-authoritative evidence as SQLite.
 func seedPGCandidateSessionNoSnapshot(
-	t *testing.T, _ context.Context, localDB *db.DB,
+	t *testing.T, _ context.Context, localDB *archivedb.DB,
 	id, project, machine, cwd, started string,
 ) {
 	t.Helper()
@@ -72,7 +72,8 @@ func seedPGCandidateSessionNoSnapshot(
 // snapshot group spans an old (2020) and a new (2025) session, both of which
 // must appear in the combined group.
 func TestPGWorktreeCandidatesArchiveWideMatchesSQLite(t *testing.T) {
-	const schema = "agentsview_worktree_candidates_test"
+	t.Parallel()
+	const schema = pgPushTestSchema
 	sync, localDB, pg, ctx := newSessionProvenancePushSync(t, schema)
 	const project = "candidate-project"
 	const machine = "host-a.example"
@@ -114,7 +115,7 @@ func TestPGWorktreeCandidatesArchiveWideMatchesSQLite(t *testing.T) {
 
 	projects, err := localDB.BuildProjectIdentityMap(ctx, []string{project})
 	require.NoError(t, err, "local BuildProjectIdentityMap")
-	req := db.ArchiveWorktreeCandidateRequest{
+	req := projectdb.ArchiveWorktreeCandidateRequest{
 		ProjectLabel: export.SafeProjectDisplayLabel(project),
 		ProjectKey:   projects[project].ProjectKey,
 	}
@@ -145,7 +146,7 @@ func TestPGWorktreeCandidatesArchiveWideMatchesSQLite(t *testing.T) {
 		"the other-machine session forms its own group despite sharing a cwd")
 	assert.Equal(t, "fallback", localCandidates[4].EvidenceKind)
 
-	filter := db.ProjectDateFilter{DateFrom: "2020-01-01", DateTo: "2020-01-31", Timezone: "UTC"}
+	filter := projectdb.ProjectDateFilter{DateFrom: "2020-01-01", DateTo: "2020-01-31", Timezone: "UTC"}
 	req.ProjectDateFilter = filter
 	localFiltered, err := localDB.ListArchiveWorktreeCandidates(ctx, req)
 	require.NoError(t, err)
@@ -166,7 +167,8 @@ func TestPGWorktreeCandidatesArchiveWideMatchesSQLite(t *testing.T) {
 }
 
 func TestPGWorktreeCandidatesCollapseObservedParents(t *testing.T) {
-	push, local, pg, ctx := newSessionProvenancePushSync(t, "agentsview_candidate_parents_test")
+	t.Parallel()
+	push, local, pg, ctx := newSessionProvenancePushSync(t, pgPushTestSchema)
 	for id, cwd := range map[string]string{
 		"worktree-a": "/srv/repo/.claude/worktrees/run-a",
 		"worktree-b": "/srv/repo/.claude/worktrees/run-b/src",
@@ -179,7 +181,7 @@ func TestPGWorktreeCandidatesCollapseObservedParents(t *testing.T) {
 	require.NoError(t, err)
 	projects, err := local.BuildProjectIdentityMap(ctx, []string{"selected"})
 	require.NoError(t, err)
-	request := db.ArchiveWorktreeCandidateRequest{
+	request := projectdb.ArchiveWorktreeCandidateRequest{
 		ProjectLabel: "selected", ProjectKey: projects["selected"].ProjectKey,
 	}
 	want, err := local.ListArchiveWorktreeCandidates(ctx, request)
@@ -195,8 +197,9 @@ func TestPGWorktreeCandidatesCollapseObservedParents(t *testing.T) {
 }
 
 func TestPGWorktreeCandidatesUseSessionDatabaseGeneration(t *testing.T) {
+	t.Parallel()
 	const (
-		schema        = "agentsview_worktree_candidates_generation_test"
+		schema        = pgPushTestSchema
 		sessionID     = "generation-session"
 		machine       = "host-a.example"
 		oldProject    = "old-project"
@@ -205,7 +208,7 @@ func TestPGWorktreeCandidatesUseSessionDatabaseGeneration(t *testing.T) {
 		newGeneration = "aaaa-new-generation"
 	)
 	_, localDB, pg, ctx := newSessionProvenancePushSync(t, schema)
-	newFilteredSync := func(source *db.DB, project string) *Sync {
+	newFilteredSync := func(source *archivedb.DB, project string) *Sync {
 		scope := pushSyncStateScope("", []string{project}, nil)
 		return &Sync{
 			pg: pg, local: source, machine: "workstation",
@@ -228,9 +231,8 @@ func TestPGWorktreeCandidatesUseSessionDatabaseGeneration(t *testing.T) {
 	require.NoError(t, err)
 	archiveSalt, err := localDB.GetArchiveSalt(ctx)
 	require.NoError(t, err)
-	newLocalDB, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "new-local.db"))
+	newLocalDB, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "new-local.db")))
 	require.NoError(t, err)
-	dbtest.SeedPricingMeta(t, newLocalDB)
 	t.Cleanup(func() { require.NoError(t, newLocalDB.Close()) })
 	require.NoError(t, newLocalDB.SetArchiveIdentityForTest(
 		ctx, archiveID, archiveSalt,
@@ -259,7 +261,7 @@ func TestPGWorktreeCandidatesUseSessionDatabaseGeneration(t *testing.T) {
 	store := &Store{pg: pg}
 	projects, err := store.BuildProjectIdentityMap(ctx, []string{newProject})
 	require.NoError(t, err)
-	request := db.ArchiveWorktreeCandidateRequest{
+	request := projectdb.ArchiveWorktreeCandidateRequest{
 		ProjectLabel: export.SafeProjectDisplayLabel(newProject),
 		ProjectKey:   projects[newProject].ProjectKey,
 	}

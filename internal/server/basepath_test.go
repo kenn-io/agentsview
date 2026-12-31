@@ -10,6 +10,7 @@ import (
 )
 
 func TestBasePath_StripsPrefixForAPI(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 0, WithBasePath("/app"))
 
 	req := httptest.NewRequestWithContext(t.Context(), "GET", "/app/api/v1/sessions", nil)
@@ -30,6 +31,7 @@ func TestBasePath_StripsPrefixForAPI(t *testing.T) {
 }
 
 func TestBasePath_RedirectsBarePrefix(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 0, WithBasePath("/app"))
 
 	req := httptest.NewRequestWithContext(t.Context(), "GET", "/app", nil)
@@ -41,6 +43,7 @@ func TestBasePath_RedirectsBarePrefix(t *testing.T) {
 }
 
 func TestBasePath_InjectsBaseHrefIntoHTML(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 0, WithBasePath("/viewer"))
 
 	req := httptest.NewRequestWithContext(t.Context(), "GET", "/viewer/", nil)
@@ -53,6 +56,7 @@ func TestBasePath_InjectsBaseHrefIntoHTML(t *testing.T) {
 }
 
 func TestBasePath_RewritesAssetPaths(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 0, WithBasePath("/viewer"))
 
 	req := httptest.NewRequestWithContext(t.Context(), "GET", "/viewer/", nil)
@@ -75,6 +79,7 @@ func TestBasePath_RewritesAssetPaths(t *testing.T) {
 }
 
 func TestBasePath_SPAFallbackServesIndex(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 0, WithBasePath("/app"))
 
 	// A non-existent path should fall back to index.html
@@ -89,6 +94,7 @@ func TestBasePath_SPAFallbackServesIndex(t *testing.T) {
 }
 
 func TestBasePath_RejectsSiblingPath(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 0, WithBasePath("/app"))
 
 	// /appfoo should NOT be handled — only /app or /app/...
@@ -102,6 +108,7 @@ func TestBasePath_RejectsSiblingPath(t *testing.T) {
 }
 
 func TestBasePath_TrailingSlashNormalized(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 0, WithBasePath("/app/"))
 
 	// WithBasePath trims trailing slash.

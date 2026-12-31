@@ -36,7 +36,15 @@ export function parseToolInput(inputJson: string | undefined): ParsedToolInput {
   return { params: null, raw: inputJson };
 }
 
-function isTaskCall(toolCall: ToolCall | undefined): boolean {
+/** Use the archived path for reads whose input stores a URI or a quoted path. */
+export function toolParams(toolCall: ToolCall | undefined): Record<string, unknown> | null {
+  const { params } = parseToolInput(toolCall?.input_json);
+  return toolCall?.category === "Read" && toolCall.file_path
+    ? { ...params, file_path: toolCall.file_path }
+    : params;
+}
+
+export function isTaskCall(toolCall: ToolCall | undefined): boolean {
   return (
     toolCall?.tool_name === "Task" ||
     toolCall?.tool_name === "Agent" ||
@@ -53,7 +61,7 @@ function presentTags(tags: Array<MetaTag | false>): MetaTag[] | null {
 /** Labeled fields a tool block shows above its input. In-session find
  *  indexes each value, so ToolBlock and the search index share this list. */
 export function toolMetaTags(toolCall: ToolCall | undefined): MetaTag[] | null {
-  const { params } = parseToolInput(toolCall?.input_json);
+  const params = toolParams(toolCall);
   if (!params || !toolCall) return null;
   const text = (value: unknown) => String(value);
   const task =

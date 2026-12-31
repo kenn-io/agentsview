@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, IconButton, showFlash } from "@kenn-io/kit-ui";
+  import { Button, IconButton, overlayScrollbars, showFlash } from "@kenn-io/kit-ui";
   import { onDestroy, onMount } from "svelte";
   import {
     DataService,
@@ -16,6 +16,7 @@
   import MessageContent from "../content/MessageContent.svelte";
   import type { DbProjectInfo as ProjectInfo } from "../../api/generated/index.js";
   import ProjectTypeahead from "../layout/ProjectTypeahead.svelte";
+  import LoadError from "../shared/LoadError.svelte";
 
   interface Props {
     projectKey: string;
@@ -34,6 +35,7 @@
   let activeIndex = $state(0);
   let loading = $state(true);
   let loadError = $state("");
+  let nextPageFailed = $state(false);
   let messagesBySession = $state<Record<string, Message[]>>({});
   let messagesLoadingId = $state("");
   let messagesError = $state("");
@@ -45,9 +47,7 @@
   const messagesRead = new LatestRead();
 
   const activeSession = $derived(sessions[activeIndex]);
-  const activeMessages = $derived(
-    activeSession ? (messagesBySession[activeSession.id] ?? []) : [],
-  );
+  const activeMessages = $derived(activeSession ? (messagesBySession[activeSession.id] ?? []) : []);
 
   onMount(() => void loadSessions());
   onDestroy(() => {
@@ -59,16 +59,25 @@
     const signal = sessionsRead.begin();
     if (append) loadingMore = true;
     else loading = true;
-    loadError = "";
     try {
-      const response = await DataService.getApiV1DataProjectsByProjectKeySessions({
+      const response = await DataService.getApiV1DataProjectsByProjectKeySessions(
+        {
           projectKey,
-        }, { ...data.dateParams, cursor: append ? nextCursor : undefined, limit: 20, include_automated: data.includeAutomatedPreviews }, { signal });
+        },
+        {
+          ...data.dateParams,
+          cursor: append ? nextCursor : undefined,
+          limit: 20,
+          include_automated: data.includeAutomatedPreviews,
+        },
+        { signal },
+      );
       if (!sessionsRead.isCurrent(signal)) return false;
       const page = (response.sessions ?? []) as DbSession[];
       sessions = append ? [...sessions, ...page] : page;
       total = response.total;
       nextCursor = response.next_cursor;
+      loadError = "";
       if (!append) {
         activeIndex = 0;
         targetProject = "";
@@ -79,6 +88,7 @@
     } catch (error) {
       if (isAbortError(error) || !sessionsRead.isCurrent(signal)) return false;
       loadError = m.data_reclassify_session_preview_failed();
+      nextPageFailed = append;
       return false;
     } finally {
       if (sessionsRead.finish(signal)) {
@@ -91,7 +101,7 @@
   async function move(offset: number) {
     if (loadingMore || loading || assigning) return;
     if (offset > 0 && activeIndex === sessions.length - 1 && nextCursor) {
-      if (!await loadSessions(true)) return;
+      if (!(await loadSessions(true))) return;
     }
     const nextIndex = Math.max(0, Math.min(sessions.length - 1, activeIndex + offset));
     if (nextIndex === activeIndex) return;
@@ -110,9 +120,12 @@
     assignmentError = "";
     assignmentRefreshError = "";
     try {
-      const assignment = await SettingsService.putApiV1SettingsSessionProjectAssignmentsBySessionId({
+      const assignment = await SettingsService.putApiV1SettingsSessionProjectAssignmentsBySessionId(
+        {
           sessionId: session.id,
-        }, { project: target });
+        },
+        { project: target },
+      );
       let inventoryRefreshed = false;
       try {
         inventoryRefreshed = await onAssigned(assignment.project);
@@ -128,9 +141,7 @@
         tone: "success",
       });
     } catch (error) {
-      assignmentError = error instanceof Error
-        ? error.message
-        : m.data_session_assignment_failed();
+      assignmentError = error instanceof Error ? error.message : m.data_session_assignment_failed();
     } finally {
       assigning = false;
     }
@@ -143,9 +154,11 @@
     assignmentError = "";
     assignmentRefreshError = "";
     try {
-      const cleared = await SettingsService.deleteApiV1SettingsSessionProjectAssignmentsBySessionId({
+      const cleared = await SettingsService.deleteApiV1SettingsSessionProjectAssignmentsBySessionId(
+        {
           sessionId: session.id,
-        });
+        },
+      );
       let inventoryRefreshed = false;
       try {
         inventoryRefreshed = await onAssigned(cleared.project);
@@ -160,9 +173,8 @@
         tone: "success",
       });
     } catch (error) {
-      assignmentError = error instanceof Error
-        ? error.message
-        : m.data_session_assignment_clear_failed();
+      assignmentError =
+        error instanceof Error ? error.message : m.data_session_assignment_clear_failed();
     } finally {
       assigning = false;
     }
@@ -176,13 +188,17 @@
     const signal = messagesRead.begin();
     messagesLoadingId = sessionId;
     try {
-      const response = await SessionsService.getApiV1SessionsByIdMessages({
+      const response = await SessionsService.getApiV1SessionsByIdMessages(
+        {
           id: sessionId,
-        }, {
+        },
+        {
           limit: 12,
           direction: "asc",
           roles: "user,assistant",
-        }, { signal });
+        },
+        { signal },
+      );
       if (!messagesRead.isCurrent(signal)) return;
       // The generated message list has the same temporary `any[]` boundary
       // as the session list above.
@@ -198,6 +214,14 @@
     }
   }
 </script>
+
+{#snippet loadFailure()}
+  <LoadError
+    label={loadError}
+    message={loadError}
+    onRetry={() => void loadSessions(nextPageFailed)}
+  />
+{/snippet}
 
 <section class="project-session-previews">
   <div class="preview-header">
@@ -219,7 +243,9 @@
 
     {#if expanded && activeSession}
       <div class="carousel-nav">
-        <span>{m.data_reclassify_session_preview_position({ current: activeIndex + 1, count: total })}</span>
+        <span>
+          {m.data_reclassify_session_preview_position({ current: activeIndex + 1, count: total })}
+        </span>
         <div class="carousel-buttons">
           <IconButton
             size="sm"
@@ -232,7 +258,12 @@
           <IconButton
             size="sm"
             ariaLabel={m.data_reclassify_session_preview_next()}
-            disabled={assigning || loading || loadingMore || (activeIndex === sessions.length - 1 && !nextCursor)}
+            disabled={
+              assigning ||
+              loading ||
+              loadingMore ||
+              (activeIndex === sessions.length - 1 && !nextCursor)
+            }
             onclick={() => move(1)}
           >
             <ChevronRightIcon size="14" aria-hidden="true" />
@@ -256,32 +287,38 @@
     </IconButton>
   </div>
 
-  {#if loading}
+  <!-- A failed later page keeps the sessions already loaded below its card. -->
+  {#if loadError && nextPageFailed && !loading}
+    {@render loadFailure()}
+  {/if}
+
+  {#if loadError && !nextPageFailed}
+    {@render loadFailure()}
+  {:else if loading}
     <p class="preview-status">{m.data_reclassify_session_preview_loading()}</p>
-  {:else if loadError}
-    <p class="preview-status error-text">{loadError}</p>
   {:else if expanded && !activeSession}
-    <p class="preview-status">{data.includeAutomatedPreviews
-      ? m.data_reclassify_session_preview_no_message()
-      : m.data_reclassify_session_preview_filtered_empty()}</p>
+    <p class="preview-status">
+      {data.includeAutomatedPreviews
+        ? m.data_reclassify_session_preview_no_message()
+        : m.data_reclassify_session_preview_filtered_empty()}
+    </p>
   {:else if expanded && activeSession}
     <div class="carousel" aria-live="polite">
-      <div class="session-transcript">
+      <div class="session-transcript" {@attach overlayScrollbars({ axis: "y" })}>
         {#if messagesLoadingId === activeSession.id}
           <p class="preview-status">{m.data_reclassify_session_preview_loading()}</p>
         {:else if messagesError}
-          <p class="preview-status error-text">{messagesError}</p>
+          <LoadError
+            label={messagesError}
+            message={messagesError}
+            onRetry={() => void loadMessages(activeSession.id)}
+          />
         {:else if activeMessages.length === 0}
           <p class="preview-status">{m.data_reclassify_session_preview_no_message()}</p>
         {:else}
           {#each activeMessages as message (message.id)}
             <div class="preview-message">
-              <MessageContent
-                {message}
-                session={activeSession}
-                compact
-                allowMutations={false}
-              />
+              <MessageContent {message} session={activeSession} compact allowMutations={false} />
             </div>
           {/each}
         {/if}
@@ -323,18 +360,20 @@
             />
             <Button
               size="sm"
-              label={assigning
-                ? m.data_session_assignment_saving()
-                : m.data_session_assignment_save()}
+              label={
+                assigning ? m.data_session_assignment_saving() : m.data_session_assignment_save()
+              }
               disabled={!targetProject.trim() || assigning}
               onclick={() => void assignActiveSession()}
             />
             {#if activeSession.project_assigned}
               <Button
                 size="sm"
-                label={assigning
-                  ? m.data_session_assignment_clearing()
-                  : m.data_session_assignment_use_automatic()}
+                label={
+                  assigning
+                    ? m.data_session_assignment_clearing()
+                    : m.data_session_assignment_use_automatic()
+                }
                 disabled={assigning}
                 onclick={() => void clearActiveAssignment()}
               />
@@ -399,7 +438,9 @@
     align-items: center;
   }
 
-  .preview-header { gap: 8px; }
+  .preview-header {
+    gap: 8px;
+  }
 
   .carousel-nav {
     flex: none;

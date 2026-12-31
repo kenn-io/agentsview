@@ -13,7 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/document/ocr"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -28,7 +30,7 @@ func inlineImage(payload string) string {
 // callContent and whose call at ordinal 3 returns eventContent as a result
 // event. Its name matches the event image's text, so that image's anchor
 // must win over the name match.
-func writeImageSession(t *testing.T, local *db.DB, callContent, eventContent, ts string) {
+func writeImageSession(t *testing.T, local *archivedb.DB, callContent, eventContent, ts string) {
 	t.Helper()
 	sess := fixtureSession(imageSessionID, "image", "show screenshots", ts, 4)
 	sess.UserMessageCount = 2
@@ -73,9 +75,10 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	search := func(t *testing.T, read interface {
-		Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, error)
+		Search(ctx context.Context, f db.SearchFilter) (searchdb.SearchPage, error)
 		SearchContent(ctx context.Context, f db.ContentSearchFilter) (db.ContentSearchPage, error)
-	}, query, pattern string) (global, substring, regex []searchHit) {
+	}, query, pattern string,
+	) (global, substring, regex []searchHit) {
 		t.Helper()
 		page, err := read.Search(ctx, db.SearchFilter{Query: query, Limit: 20})
 		require.NoError(t, err)
@@ -149,17 +152,36 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 	assert.Equal(t, 1, result.SessionsPushed, "OCR alone republishes the session")
 	assertRows(t)
 	assertSearch(t, "invoice", `invoice \d+`, 1, "Read")
-	assertSearch(t, "receipt", `rec.ipt 99`, 3, "")
+	assertSearch(t, "receipt", `rec.ipt 99`, 3, "View")
 	page, err := store.Search(ctx, db.SearchFilter{Query: "invoice", Limit: 5})
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
 	assert.Equal(t, "invoice 4827", page.Results[0].Snippet)
 	for project, want := range map[string]int{"image": 1, "alpha": 0} {
-		page, err := store.Search(ctx, db.SearchFilter{Query: "invoice", Project: project,
-			DateFrom: "2026-01-01", DateTo: "2026-12-31", Limit: 5})
+		page, err := store.Search(ctx, db.SearchFilter{
+			Query: "invoice", Project: project,
+			DateFrom: "2026-01-01", DateTo: "2026-12-31", Limit: 5,
+		})
 		require.NoError(t, err)
 		assert.Len(t, page.Results, want, "project %s", project)
 	}
+
+	t.Run("snippet keeps whole characters", func(t *testing.T) {
+		// Both edges of the 200-character window land inside a joined emoji.
+		const coder = "\U0001f469\u200d\U0001f4bb"
+		window := strings.Repeat("y", 99) + "wholecharterm" + strings.Repeat("z", 86)
+		text := strings.Repeat("x", 100) + coder + window + coder + "tail"
+		require.NoError(t, local.SaveImageText(ctx, callHash, identity, text, false))
+		_, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+		page, err := store.Search(ctx, db.SearchFilter{Query: "wholecharterm", Limit: 5})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Equal(t, window, page.Results[0].Snippet)
+		require.NoError(t, local.SaveImageText(ctx, callHash, identity, "invoice 4827", false))
+		_, err = syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+	})
 
 	t.Run("unchanged push keeps rows", func(t *testing.T) {
 		result, err := syncer.Push(ctx, false, nil)
@@ -182,11 +204,10 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 		assertSearch(t, "invoice", `invoice \d+ total`, 1, "Read")
 	})
 
-	t.Run("backfill after archive rebuild", func(t *testing.T) {
+	t.Run("requested full push restores deleted rows", func(t *testing.T) {
 		_, err := store.DB().ExecContext(ctx, `DELETE FROM image_text WHERE 1 SETTINGS mutations_sync=2`)
 		require.NoError(t, err)
-		require.NoError(t, local.SetDatabaseIDForTest(ctx, "rebuilt-archive"))
-		result, err := syncer.Push(ctx, false, nil)
+		result, err := syncer.Push(ctx, true, nil)
 		require.NoError(t, err)
 		assert.True(t, result.Full)
 		assert.Zero(t, result.Errors)
@@ -200,7 +221,7 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 		require.NoError(t, err)
 		assertRows(t)
 		assertSearch(t, "invoice", `invoice \d+`, -1, "")
-		assertSearch(t, "receipt", `rec.ipt 99`, 3, "")
+		assertSearch(t, "receipt", `rec.ipt 99`, 3, "View")
 	})
 
 	t.Run("session deleted", func(t *testing.T) {
@@ -325,11 +346,46 @@ func TestClickHouseImageTextHiddenAfterNewerSessionRow(t *testing.T) {
 		assert.Len(t, content.Matches, want)
 	}
 	check(1)
-	_, err = syncer.conn.ExecContext(ctx, `INSERT INTO sessions SELECT * REPLACE (push_version + 1 AS push_version, 172 AS data_version, 'older' AS agentsview_push_fingerprint) FROM sessions FINAL WHERE id=?`, imageSessionID)
+	_, err = syncer.conn.ExecContext(ctx, `INSERT INTO sessions SELECT * REPLACE (push_version + 1 AS push_version, push_version + 1 AS content_version, 172 AS data_version, 'older' AS agentsview_push_fingerprint) FROM sessions FINAL WHERE id=?`, imageSessionID)
 	require.NoError(t, err)
 	check(0)
 	result, err = syncer.Push(ctx, true, nil)
 	require.NoError(t, err)
 	require.Zero(t, result.Errors)
+	check(1)
+}
+
+func TestClickHousePromptImageTextPushAndSearch(t *testing.T) {
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	image := "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nprompt")) + ")\nquestion"
+	sess := fixtureSession("prompt-image", "image", "question", "2026-01-12T00:00:00.000Z", 1)
+	sess.UserMessageCount = 1
+	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: sess, Messages: []db.Message{fixtureMessage("prompt-image", 0, "user", image, "2026-01-12T00:00:00.000Z")}, DataVersion: 1, ReplaceMessages: true}})
+	require.NoError(t, err)
+	require.NoError(t, local.BackfillImageTextOccurrences(ctx))
+	hash := db.MarkdownAssetImages(image)[0].SHA256
+	require.NoError(t, local.SaveImageText(ctx, hash, ocr.Identity{Fingerprint: "proc", Provider: "glm-ocr", Model: "glm-ocr", Revision: "r1"}, "port 8080 occupied", false))
+	syncer := newTestSync(t, local, target, storage.PusherOptions{})
+	push := func() { t.Helper(); _, err := syncer.Push(ctx, false, nil); require.NoError(t, err) }
+	push()
+	store, err := NewStore(ctx, target)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	check := func(want int) {
+		t.Helper()
+		page, err := store.Search(ctx, db.SearchFilter{Query: "occupied"})
+		require.NoError(t, err)
+		require.Len(t, page.Results, want)
+		for _, mode := range []string{"substring", "regex"} {
+			page, err := store.SearchContent(ctx, db.ContentSearchFilter{Pattern: "8080 occupied", Mode: mode, Sources: []string{"messages"}, IncludeOneShot: true, IncludeAutomated: true})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, want)
+			if want > 0 {
+				require.Equal(t, 0, page.Matches[0].Ordinal)
+				require.Equal(t, "message", page.Matches[0].Location)
+			}
+		}
+	}
 	check(1)
 }

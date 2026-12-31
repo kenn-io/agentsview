@@ -282,11 +282,7 @@ func ResolveProjectReference(
 		reference.Checkout = CheckoutReference{State: CheckoutUnknown}
 	}
 
-	rootPath := input.RootPath
-	if rootPath == "" {
-		rootPath = input.WorktreeRootPath
-	}
-	normalizedRoot, hasRoot := NormalizeStoredRootPath(rootPath)
+	normalizedRoot, hasRoot := NormalizeStoredRootPath(projectRootPath(input.RootPath, input.WorktreeRootPath))
 	hasLocalScope := strings.TrimSpace(scope.ArchiveID) != "" &&
 		strings.TrimSpace(scope.ArchiveSalt) != "" &&
 		strings.TrimSpace(scope.MachineID) != ""
@@ -312,14 +308,7 @@ func ResolveProjectReference(
 		reference.Worktree.Relationship == WorktreeLinked
 	localRepositoryKey := ""
 	if hasRoot && hasLocalScope && hasRepositoryContext {
-		repositoryPath := input.RepositoryPath
-		if repositoryPath == "" {
-			repositoryPath = rootPath
-		}
-		normalizedRepository, ok := NormalizeStoredRootPath(repositoryPath)
-		if !ok {
-			normalizedRepository = normalizedRoot
-		}
+		normalizedRepository := projectRepositoryPath(normalizedRoot, input.RepositoryPath)
 		localRepositoryKey = scopedProjectKey(
 			"repo1", "agentsview/repository/root/v1", scope.ArchiveSalt,
 			scope.ArchiveID, scope.MachineID, normalizedRepository,
@@ -367,6 +356,32 @@ func ResolveProjectReference(
 	return reference
 }
 
+// ProjectRepositoryPath returns the stored path used for a local repository key.
+func ProjectRepositoryPath(rootPath, worktreeRootPath, repositoryPath string) string {
+	root := projectRootPath(rootPath, worktreeRootPath)
+	if _, ok := NormalizeStoredRootPath(root); !ok {
+		return ""
+	}
+	if _, ok := NormalizeStoredRootPath(repositoryPath); ok {
+		return repositoryPath
+	}
+	return root
+}
+
+func projectRootPath(rootPath, worktreeRootPath string) string {
+	if rootPath == "" {
+		return worktreeRootPath
+	}
+	return rootPath
+}
+
+func projectRepositoryPath(normalizedRoot, repositoryPath string) string {
+	if repository, ok := NormalizeStoredRootPath(repositoryPath); ok {
+		return repository
+	}
+	return normalizedRoot
+}
+
 // AggregateIdentityScope derives a deterministic private label-key scope for
 // an unselected shared-store dashboard. Per-observation project identities
 // remain archive-scoped; only aggregate catalog keys use this synthetic scope.
@@ -394,7 +409,7 @@ func AggregateIdentityScope(scopes []IdentityScope) IdentityScope {
 }
 
 // LegacySharedStoreIdentityScope provides a deterministic response scope for
-// PostgreSQL and DuckDB stores populated before source archive identities were
+// PostgreSQL and ClickHouse stores populated before source archive identities were
 // published. Shared-store catalog keys are response-scoped selectors, not
 // durable project identities; this fallback prevents unrelated labels from
 // collapsing without scanning or mutating legacy session rows.
@@ -531,8 +546,7 @@ func validWorktreeRelationship(value WorktreeRelationship) bool {
 }
 
 func NormalizeRootPath(raw string) (normalized string, ok bool, err error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.Contains(raw, "://") {
+	if strings.TrimSpace(raw) == "" || strings.Contains(raw, "://") {
 		return "", false, nil
 	}
 	if looksWindowsDrivePath(raw) {
@@ -568,9 +582,11 @@ func NormalizeRootPath(raw string) (normalized string, ok bool, err error) {
 	return filepath.Clean(abs), true, nil
 }
 
+// NormalizeStoredRootPath normalizes an archived path without filesystem access.
+// Keys for POSIX paths containing backslashes or edge whitespace change within
+// existing export versions.
 func NormalizeStoredRootPath(raw string) (normalized string, ok bool) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.Contains(raw, "://") {
+	if strings.TrimSpace(raw) == "" || strings.Contains(raw, "://") {
 		return "", false
 	}
 	if looksWindowsDrivePath(raw) {
@@ -580,9 +596,7 @@ func NormalizeStoredRootPath(raw string) (normalized string, ok bool) {
 		return "", false
 	}
 	if strings.HasPrefix(raw, "/") {
-		cleaned := path.Clean("/" + strings.TrimLeft(
-			strings.ReplaceAll(raw, "\\", "/"), "/",
-		))
+		cleaned := path.Clean(raw)
 		return cleaned, true
 	}
 	if !filepath.IsAbs(raw) {
@@ -1260,4 +1274,57 @@ func resolveLiveRootPath(cleaned string) (string, bool) {
 		return "", false
 	}
 	return filepath.ToSlash(filepath.Clean(abs)), true
+}
+
+// LocalRepositoryLabel names a repository without a usable remote, so its
+// checkout path never leaves the machine.
+const LocalRepositoryLabel = "Local repository"
+
+// RepositoryTouchReference resolves a touched checkout into a catalog-safe
+// reference: no project key, worktree, or checkout details. A checkout whose
+// remote is missing or ambiguous is labeled LocalRepositoryLabel and keeps an
+// opaque checkout identity, so distinct checkouts stay distinct.
+func RepositoryTouchReference(obs ProjectIdentityObservation, scope IdentityScope) (ProjectReference, bool) {
+	label := SafeProjectDisplayLabel(obs.Project)
+	ref := ResolveProjectReferenceFromObservation(obs, scope)
+	if _, ok := NormalizeGitRemote(obs.GitRemote); !ok || ref.Resolution == ProjectResolutionAmbiguous {
+		label = LocalRepositoryLabel
+		obs.GitRemote = ""
+		obs.RemoteResolution = ProjectResolutionUnknown
+		if obs.RepositoryPath == "" {
+			obs.RepositoryPath = obs.RootPath
+		}
+		local := ResolveProjectReferenceFromObservation(obs, scope)
+		ref.Identity = local.Identity
+		if ref.Resolution != ProjectResolutionAmbiguous {
+			ref.Resolution = local.Resolution
+		}
+	}
+	if ref.Identity == nil || label == "" {
+		return ProjectReference{}, false
+	}
+	return ProjectReference{DisplayLabel: label, Resolution: ref.Resolution, Identity: ProjectCatalogIdentity(ref.Identity)}, true
+}
+
+// WithholdLocalTouchEvidence makes touches fit for reporting and shared
+// output. A stored touch records the checkout found on this machine when it
+// was observed, and its keys may stand for several spellings of a folder, so
+// nothing ties them to the folder the call ran in. A machine-root touch, or a
+// touch whose remote was marked unknown, loses its identity and, if resolved,
+// becomes unknown; any other remote touch keeps its remote. A resolved
+// machine-root touch marked PathExact keeps its identity: its key names one
+// folder spelling, and a local repository is identified by its folder.
+func WithholdLocalTouchEvidence(refs []ProjectReference) {
+	for i := range refs {
+		exact := refs[i].PathExact && refs[i].Resolution == ProjectResolutionResolved
+		if refs[i].Identity == nil || exact && refs[i].Identity.Kind == ProjectKindMachineRoot ||
+			refs[i].Identity.Kind != ProjectKindMachineRoot && refs[i].Resolution != ProjectResolutionUnknown {
+			continue
+		}
+		refs[i].LocalAncestorRootKeys = nil
+		if refs[i].Resolution == ProjectResolutionResolved {
+			refs[i].Resolution = ProjectResolutionUnknown
+		}
+		refs[i].Identity, refs[i].DisplayLabel = nil, LocalRepositoryLabel
+	}
 }

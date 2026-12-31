@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
-import { dismissable } from "@kenn-io/kit-ui";
+import { m } from "../i18n/index.js";
+import * as kit from "@kenn-io/kit-ui";
 import { ui } from "../stores/ui.svelte.js";
 import { sessions } from "../stores/sessions.svelte.js";
 import { starred } from "../stores/starred.svelte.js";
@@ -9,6 +10,7 @@ import { messages } from "../stores/messages.svelte.js";
 import { sync } from "../stores/sync.svelte.js";
 import { inSessionSearch } from "../stores/inSessionSearch.svelte.js";
 import { SessionsService, SyncService } from "../api/generated/index";
+import * as runtime from "../api/runtime.js";
 import { copyToClipboard } from "../utils/clipboard.js";
 import AppHeader from "../components/layout/AppHeader.svelte";
 import SidebarToggleButton from "../components/layout/SidebarToggleButton.svelte";
@@ -53,10 +55,13 @@ describe("registerShortcuts", () => {
     ui.selectedOrdinal = null;
     sessions.activeSessionId = null;
     sessions.sessions = [];
+    sessions.selectMode = false;
+    sessions.clearSelection();
     starred.filterOnly = false;
     for (const id of starred.ids) {
       starred.unstar(id);
     }
+    vi.spyOn(sync, "hostSessionActionsAvailable", "get").mockReturnValue(true);
     navigateMessage = vi.fn();
     navigateUserPrompt = vi.fn();
     cleanup = registerShortcuts({ navigateMessage, navigateUserPrompt });
@@ -85,6 +90,35 @@ describe("registerShortcuts", () => {
       unmount(header);
       sync.serverVersion = null;
     }
+  });
+
+  it("does not copy a Claude resume command when host actions are unavailable", async () => {
+    vi.spyOn(sync, "hostSessionActionsAvailable", "get").mockReturnValue(false);
+    sessions.sessions = [
+      { id: "claude:copied", agent: "claude" } as (typeof sessions.sessions)[number],
+    ];
+    sessions.activeSessionId = "claude:copied";
+    const resume = vi
+      .spyOn(SessionsService, "postApiV1SessionsByIdResume")
+      .mockRejectedValue(new Error("detached"));
+    fireKey("c");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(resume).not.toHaveBeenCalled();
+    expect(copyToClipboard).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    new runtime.ApiError(409, "original transcript is gone", "transcript_missing"),
+    new runtime.ApiError(400, "Claude Code cannot resume a subagent"),
+  ])("does not build a resume command after %s", async (error) => {
+    const flash = vi.spyOn(kit, "showFlash");
+    sessions.sessions = [{ id: "gone", agent: "claude" } as (typeof sessions.sessions)[number]];
+    sessions.activeSessionId = "gone";
+    vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(error);
+    fireKey("c");
+    await vi.waitFor(() => expect(flash).toHaveBeenCalledOnce());
+    expect(copyToClipboard).not.toHaveBeenCalled();
   });
 
   describe("remote c copy", () => {
@@ -131,7 +165,6 @@ describe("registerShortcuts", () => {
       if (fallback) resume.mockRejectedValue(new Error("offline"));
       else
         resume.mockResolvedValue({
-          launched: false,
           command:
             agent === "cursor"
               ? "cursor agent --resume abc-123"
@@ -142,10 +175,25 @@ describe("registerShortcuts", () => {
       await Promise.resolve();
       await Promise.resolve();
       if (agent === "unknown") expect(resume).not.toHaveBeenCalled();
-      else expect(resume).toHaveBeenCalledExactlyOnceWith({ id }, { command_only: true });
+      else expect(resume).toHaveBeenCalledExactlyOnceWith({ id }, {});
       if (expected) expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith(expected);
       else expect(copyToClipboard).not.toHaveBeenCalled();
     });
+  });
+
+  it("does not request an Antigravity resume command without a workspace", async () => {
+    const id = "antigravity-cli:abc";
+    sessions.sessions = [
+      { id, agent: "antigravity-cli", cwd: "" } as (typeof sessions.sessions)[number],
+    ];
+    sessions.activeSessionId = id;
+    const resume = vi
+      .spyOn(SessionsService, "postApiV1SessionsByIdResume")
+      .mockResolvedValue({ command: "" });
+    fireKey("c");
+    await Promise.resolve();
+    expect(resume).not.toHaveBeenCalled();
+    expect(copyToClipboard).not.toHaveBeenCalled();
   });
 
   describe("Cmd+K modal toggle", () => {
@@ -181,12 +229,6 @@ describe("registerShortcuts", () => {
       expect(ui.activeModal).toBeNull();
     });
 
-    it("should close publish modal on Escape", () => {
-      ui.activeModal = "publish";
-      fireKey("Escape");
-      expect(ui.activeModal).toBeNull();
-    });
-
     it("should deselect session when no modal is open", () => {
       sessions.activeSessionId = "s1";
       fireKey("Escape");
@@ -213,7 +255,7 @@ describe("registerShortcuts", () => {
       // listens on document and is registered when the popover opens,
       // after the app shortcuts.
       const dismiss = vi.fn();
-      const stop = dismissable({ owners: () => [], dismiss });
+      const stop = kit.dismissable({ owners: () => [], dismiss });
       try {
         fireKey("Escape", { cancelable: true });
         expect(dismiss).toHaveBeenCalledOnce();
@@ -232,20 +274,55 @@ describe("registerShortcuts", () => {
       expect(ui.activeModal).toBeNull();
       expect(sessions.activeSessionId).toBe("s1");
     });
-  });
 
-  describe("Publish shortcut", () => {
-    it("opens publish modal with the active session target", () => {
-      sessions.activeSessionId = "sess-123";
+    it("leaves multi-select before it closes the session", () => {
+      router.route = "sessions";
+      sessions.activeSessionId = "s1";
+      sessions.toggleSelectMode();
+      sessions.selectAll(["s1", "s2"]);
 
-      fireKey("p");
+      fireCancelableKey("Escape");
+      expect(sessions.selectedIds.size).toBe(0);
+      expect(sessions.selectMode).toBe(false);
+      expect(sessions.activeSessionId).toBe("s1");
 
-      expect(ui.activeModal).toBe("publish");
-      expect(ui.publishSecret).toBe(false);
-      expect(ui.publishTarget).toEqual({
-        kind: "session",
-        id: "sess-123",
-      });
+      // A held key repeats. Its repeats belong to the first press.
+      fireCancelableKey("Escape", { repeat: true });
+      expect(sessions.activeSessionId).toBe("s1");
+
+      fireCancelableKey("Escape");
+      expect(sessions.activeSessionId).toBeNull();
+    });
+
+    it("closes a modal and the find bar before it clears selected sessions", () => {
+      router.route = "sessions";
+      sessions.toggleSelectMode();
+      sessions.selectAll(["s1"]);
+      ui.activeModal = "shortcuts";
+      inSessionSearch.open();
+
+      fireCancelableKey("Escape");
+      expect(ui.activeModal).toBeNull();
+      fireCancelableKey("Escape");
+      expect(inSessionSearch.isOpen).toBe(false);
+      expect(sessions.selectedIds.size).toBe(1);
+      fireCancelableKey("Escape");
+      expect(sessions.selectedIds.size).toBe(0);
+    });
+
+    it("keeps selected sessions when Escape is pressed on another page or in a field", () => {
+      router.route = "usage";
+      sessions.toggleSelectMode();
+      sessions.selectAll(["s1"]);
+      fireCancelableKey("Escape");
+      expect(sessions.selectedIds.size).toBe(1);
+
+      router.route = "sessions";
+      const input = document.createElement("input");
+      document.body.append(input);
+      input.focus();
+      fireCancelableKey("Escape");
+      expect(sessions.selectedIds.size).toBe(1);
     });
   });
 
@@ -269,6 +346,29 @@ describe("registerShortcuts", () => {
   });
 
   describe("arrow target", () => {
+    it.each(["ArrowDown", "ArrowUp"])("leaves %s to a focused Usage region", (key) => {
+      const previousRoute = router.route;
+      router.route = "usage";
+      const region = document.createElement("div");
+      region.tabIndex = 0;
+      document.body.appendChild(region);
+      region.focus();
+      try {
+        expect(fireCancelableKey(key).defaultPrevented).toBe(false);
+        expect(navigateMessage).not.toHaveBeenCalled();
+      } finally {
+        router.route = previousRoute;
+      }
+    });
+
+    it.each(["ArrowDown", "ArrowUp"])(
+      "leaves %s to the dashboard when no session is open",
+      (key) => {
+        expect(fireCancelableKey(key).defaultPrevented).toBe(false);
+        expect(navigateMessage).not.toHaveBeenCalled();
+      },
+    );
+
     function mountSessionList(
       navigate = (delta: number) =>
         sessions.navigateSession(
@@ -298,6 +398,7 @@ describe("registerShortcuts", () => {
     });
 
     it("switches panes after deliberate pointer interaction, not hover", () => {
+      sessions.activeSessionId = "s1";
       const navigateSessions = vi.fn();
       const list = mountSessionList(navigateSessions);
       const row = document.createElement("button");
@@ -332,6 +433,7 @@ describe("registerShortcuts", () => {
     });
 
     it("uses session navigation after a sidebar control interaction", () => {
+      sessions.activeSessionId = "s1";
       const navigateSessions = vi.fn();
       const sidebar = document.createElement("aside");
       sidebar.id = "session-sidebar";
@@ -352,6 +454,23 @@ describe("registerShortcuts", () => {
       expect(navigateSessions).toHaveBeenCalledWith(1);
       expect(navigateMessage).not.toHaveBeenCalled();
     });
+
+    it.each(["ArrowDown", "ArrowUp"])(
+      "leaves %s to the dashboard after sidebar interaction and closing a session",
+      (key) => {
+        const navigateSessions = vi.fn();
+        const list = mountSessionList(navigateSessions);
+        list.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+
+        expect(fireCancelableKey(key).defaultPrevented).toBe(false);
+        sessions.activeSessionId = "s1";
+        fireKey("Escape");
+        expect(sessions.activeSessionId).toBeNull();
+        expect(fireCancelableKey(key).defaultPrevented).toBe(false);
+        expect(navigateSessions).not.toHaveBeenCalled();
+        expect(navigateMessage).not.toHaveBeenCalled();
+      },
+    );
 
     it("keeps arrow navigation within the starred-only list", () => {
       const list = mountSessionList();
@@ -393,6 +512,7 @@ describe("registerShortcuts", () => {
     });
 
     it("keeps message fallback and native vetoes", () => {
+      sessions.activeSessionId = "s1";
       const list = mountSessionList();
       list.appendChild(document.createElement("button"));
       fireKey("ArrowDown");
@@ -403,7 +523,7 @@ describe("registerShortcuts", () => {
       input.focus();
       fireKey("ArrowDown");
       expect(navigateMessage).toHaveBeenCalledTimes(1);
-      expect(sessions.activeSessionId).toBeNull();
+      expect(sessions.activeSessionId).toBe("s1");
     });
 
     it("does not route arrows from a dialog through the message fallback", () => {
@@ -422,6 +542,7 @@ describe("registerShortcuts", () => {
     });
 
     it("clears the list route when the component disconnects", () => {
+      sessions.activeSessionId = "s1";
       const list = mountSessionList();
       list.remove();
       fireKey("ArrowDown");
@@ -429,6 +550,7 @@ describe("registerShortcuts", () => {
     });
 
     it("routes arrows to messages after mobile auto-close hides the sidebar", () => {
+      sessions.activeSessionId = "s1";
       const navigateSessions = vi.fn();
       const sidebar = document.createElement("aside");
       document.body.appendChild(sidebar);
@@ -444,13 +566,14 @@ describe("registerShortcuts", () => {
     });
 
     it("clears the list route when registration is unregistered", () => {
+      sessions.activeSessionId = "s1";
       const list = mountSessionList();
       detachSessionList?.();
       detachSessionList = undefined;
       list.appendChild(document.createElement("button"));
       fireKey("ArrowDown");
       expect(navigateMessage).toHaveBeenCalledWith(1);
-      expect(sessions.activeSessionId).toBeNull();
+      expect(sessions.activeSessionId).toBe("s1");
     });
   });
 
@@ -892,7 +1015,6 @@ describe("registerShortcuts", () => {
       },
     ];
     vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockResolvedValue({
-      launched: false,
       command: "claude --resume run:keyboard-session",
       cwd: "/tmp/project",
     });
@@ -1157,19 +1279,61 @@ describe("go to session shortcut", () => {
   });
 });
 
-describe("export shortcut telemetry", () => {
-  it("reports export_run html when e opens the active session's export", () => {
+describe("export shortcut", () => {
+  let cleanup: () => void;
+  let previousToken: string;
+
+  beforeEach(() => {
+    previousToken = runtime.getAuthToken();
+    runtime.setAuthToken("test-token");
+    sessions.activeSessionId = "deepseek-harness:child%7E/%25?#";
+    cleanup = registerShortcuts({ navigateMessage: vi.fn(), navigateUserPrompt: vi.fn() });
+  });
+
+  afterEach(() => {
+    cleanup();
+    sessions.activeSessionId = null;
+    runtime.setAuthToken(previousToken);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("downloads the active session with authentication and reports one HTML export", async () => {
     vi.mocked(reportTelemetry).mockClear();
-    vi.spyOn(window, "open").mockReturnValue(null);
-    const cleanup = registerShortcuts({ navigateMessage: vi.fn(), navigateUserPrompt: vi.fn() });
-    sessions.activeSessionId = "session-1";
-    try {
-      fireKey("e");
-      expect(reportTelemetry).toHaveBeenCalledExactlyOnceWith("export_run", { format: "html" });
-    } finally {
-      cleanup();
-      sessions.activeSessionId = null;
-      vi.restoreAllMocks();
-    }
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response("html"));
+    vi.stubGlobal("fetch", request);
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static override createObjectURL = () => "blob:export";
+        static override revokeObjectURL = vi.fn();
+      },
+    );
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const flash = vi.spyOn(kit, "showFlash").mockReturnValue(1);
+    fireKey("e");
+    await vi.waitFor(() =>
+      expect(flash).toHaveBeenCalledExactlyOnceWith(m.export_html_includes_output()),
+    );
+    expect(click).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      "/api/v1/sessions/deepseek-harness%3Achild%257E%2F%2525%3F%23/export",
+      expect.anything(),
+    );
+    const headers = new Headers(request.mock.calls[0]?.[1]?.headers);
+    expect(headers.get("Authorization")).toBe("Bearer test-token");
+    expect(open).not.toHaveBeenCalled();
+    expect(reportTelemetry).toHaveBeenCalledExactlyOnceWith("export_run", { format: "html" });
+  });
+
+  it("shows the server error when the HTML export fails", async () => {
+    const response = new Response("Export unavailable", { status: 503 });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    const flash = vi.spyOn(kit, "showFlash").mockReturnValue(1);
+    fireKey("e");
+    await vi.waitFor(() => {
+      expect(flash).toHaveBeenCalledWith("Export unavailable", { tone: "danger" });
+    });
   });
 });

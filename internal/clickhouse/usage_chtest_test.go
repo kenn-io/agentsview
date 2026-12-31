@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/storage"
@@ -44,7 +45,7 @@ func TestClickHouseConfiguredAliasKimiPricing(t *testing.T) {
 	require.NoError(t, err)
 	store.SetCustomPricing(custom)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	daily, err := store.GetDailyUsage(ctx, db.UsageFilter{From: "2026-07-19", To: "2026-07-19", Timezone: "UTC", Model: "gateway-kimi"})
+	daily, err := store.GetDailyUsage(ctx, usagedb.UsageFilter{From: "2026-07-19", To: "2026-07-19", Timezone: "UTC", Model: "gateway-kimi"})
 	require.NoError(t, err)
 	assert.Equal(t, money.MustParseDollars("3"), daily.Totals.TotalCost)
 	session, err := store.GetSessionUsage(ctx, "alias-after", true)
@@ -89,7 +90,7 @@ func TestClickHouseUsageCostFromFixture(t *testing.T) {
 	assert.GreaterOrEqual(t, got.Cost.Microdollars, eventCost.Microdollars,
 		"session cost should include the seeded usage-event cost")
 
-	filter := db.UsageFilter{
+	filter := usagedb.UsageFilter{
 		From:     "2026-01-10",
 		To:       "2026-01-10",
 		Timezone: "UTC",
@@ -140,7 +141,7 @@ func TestSessionUsageReadsOnlyItsSession(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Equal(t, want.BreakdownCount, got.BreakdownCount)
 
-	_, err = conn.ExecContext(ctx, `SYSTEM FLUSH LOGS`)
+	_, err = conn.ExecContext(ctx, `SYSTEM FLUSH LOGS query_log`)
 	require.NoError(t, err)
 	var queries, read uint64
 	require.NoError(t, conn.QueryRowContext(ctx, `

@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+
+	"go.kenn.io/kit/selfupdate"
 )
 
 // ExtractZip extracts a zip file to a temporary directory.
@@ -36,12 +39,17 @@ func ExtractZip(zipPath string) (string, func(), error) {
 }
 
 func extractZipFile(destDir string, f *zip.File) error {
-	dest := filepath.Join(destDir, f.Name)
-	if !strings.HasPrefix(
-		filepath.Clean(dest),
-		filepath.Clean(destDir)+string(os.PathSeparator),
-	) {
+	// Kit checks containment on this host. Reject Windows separators and
+	// drive prefixes on Unix too, without rewriting distinct ZIP names.
+	name := path.Clean(f.Name)
+	dest, err := selfupdate.SanitizeArchivePath(destDir, f.Name)
+	if err != nil || strings.ContainsRune(f.Name, '\\') ||
+		(len(f.Name) >= 2 && f.Name[1] == ':') || (len(name) >= 2 && name[1] == ':') ||
+		(name == "." && !f.FileInfo().IsDir()) {
 		return fmt.Errorf("illegal path in zip: %s", f.Name)
+	}
+	if f.Mode()&os.ModeSymlink != 0 {
+		return nil
 	}
 
 	if f.FileInfo().IsDir() {

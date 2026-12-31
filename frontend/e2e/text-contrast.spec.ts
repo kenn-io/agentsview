@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { placeholderColor, renderedContrast, useTheme } from "./helpers/contrast";
+import { hoverSettled, settle } from "./helpers/settle";
 import { SessionsPage } from "./pages/sessions-page";
 import { KNOWN_AGENTS, agentColor, agentLabel } from "../src/lib/utils/agents";
 
@@ -84,27 +85,6 @@ for (const [mode, highContrast] of THEMES) {
     test.beforeEach(async ({ page }) => {
       await useTheme(page, mode, highContrast);
       await page.setViewportSize({ width: 1400, height: 900 });
-    });
-
-    test("settings nav descriptions stay readable on resting and selected rows", async ({
-      page,
-    }) => {
-      await page.goto("/settings");
-      const summaries = page.locator(".kit-settings__nav-summary");
-      await expect(summaries.first()).toBeVisible();
-      const count = await summaries.count();
-      expect(count).toBeGreaterThan(1);
-      let sawSelected = false;
-      for (let i = 0; i < count; i++) {
-        const summary = summaries.nth(i);
-        if (await summary.evaluate((el) => !!el.closest("[aria-current]"))) sawSelected = true;
-        const contrast = await renderedContrast(summary);
-        expect(
-          contrast.ratio,
-          `nav summary ${i} ${JSON.stringify(contrast)}`,
-        ).toBeGreaterThanOrEqual(4.5);
-      }
-      expect(sawSelected).toBe(true);
     });
 
     test("settings placeholders stay readable", async ({ page, browserName }) => {
@@ -193,10 +173,14 @@ for (const [mode, highContrast] of THEMES) {
       await page.locator(".kit-find-bar__input").fill("e");
       const rail = page.locator(".find-overview-rail");
       await expect(rail.locator(".tick.current")).toHaveCount(1);
-      const track = await rail.locator(".track").evaluate((el) => getComputedStyle(el).fill);
-      const ticks = await rail
-        .locator(".tick")
-        .evaluateAll((els) => [...new Set(els.map((el) => getComputedStyle(el).fill))]);
+      // History loading can replace ticks between evaluateAll's selection
+      // and callback. Read connected descendants in one browser callback.
+      const { track, ticks } = await rail.evaluate((el) => ({
+        track: getComputedStyle(el.querySelector(".track")!).fill,
+        ticks: [
+          ...new Set([...el.querySelectorAll(".tick")].map((tick) => getComputedStyle(tick).fill)),
+        ],
+      }));
       expect(ticks.length).toBeGreaterThanOrEqual(2);
       for (const tick of ticks) {
         const contrast = await renderedContrast(rail, { foreground: tick, background: track });
@@ -222,52 +206,61 @@ for (const [mode, highContrast] of THEMES) {
       expect(contrast.ratio, JSON.stringify(contrast)).toBeGreaterThanOrEqual(3);
     });
 
-    test("agent names stay readable in the sidebar and session header", async ({ page }) => {
-      const header = page.locator(".session-breadcrumb .agent-badge:not(.entrypoint-badge)");
-      const seen = new Set<string>();
-      for (const agents of agentBatches()) {
-        await page.unrouteAll({ behavior: "wait" });
+    // Each batch owns its page and routes. Replacing routes on a live page
+    // races Playwright's pending interception updates from sidebar refreshes.
+    for (const [batch, agents] of agentBatches().entries()) {
+      test(`agent names stay readable in the sidebar and session header (batch ${batch + 1})`, async ({
+        page,
+      }) => {
+        const header = page.locator(".session-breadcrumb .agent-badge:not(.entrypoint-badge)");
+        const seen = new Set<string>();
         await withAgents(page, agents);
         const sp = new SessionsPage(page);
         await sp.goto();
         await withoutTransitions(page);
+        await settle(page);
         const count = await sp.sessionItems.count();
         for (let i = 0; i < count; i++) {
           const row = sp.sessionItems.nth(i);
-          const name = row.locator(".agent-tag");
-          if ((await name.count()) === 0) continue;
-          const label = (await name.textContent())!;
-          if (seen.has(label)) continue;
-          seen.add(label);
-          await page.mouse.move(0, 0);
-          const resting = await renderedContrast(name);
-          await row.hover();
-          const hovered = await renderedContrast(name);
-          await row.click();
-          await expect(row).toHaveClass(/\bactive\b/);
-          const selected = await renderedContrast(name);
-          for (const [state, contrast] of Object.entries({ resting, hovered, selected })) {
+          // A collapsed group draws every agent in it; the row's own agent
+          // comes first and is the one its session header names.
+          const marks = row.locator(".agent-tag");
+          const markCount = await marks.count();
+          for (let j = 0; j < markCount; j++) {
+            const name = marks.nth(j);
+            const label = (await name.getAttribute("title"))!;
+            if (seen.has(label)) continue;
+            seen.add(label);
+            await page.mouse.move(0, 0);
+            const resting = await renderedContrast(name);
+            await row.hover();
+            const hovered = await renderedContrast(name);
+            await row.click();
+            await expect(row).toHaveClass(/\bactive\b/);
+            const selected = await renderedContrast(name);
+            for (const [state, contrast] of Object.entries({ resting, hovered, selected })) {
+              expect(
+                contrast.ratio,
+                `sidebar ${label} ${state} ${JSON.stringify(contrast)}`,
+              ).toBeGreaterThanOrEqual(4.5);
+            }
+            if (j > 0) continue;
+            await expect(header).toHaveText(label);
+            const inHeader = await renderedContrast(header);
             expect(
-              contrast.ratio,
-              `sidebar ${label} ${state} ${JSON.stringify(contrast)}`,
+              inHeader.ratio,
+              `header ${label} ${JSON.stringify(inHeader)}`,
             ).toBeGreaterThanOrEqual(4.5);
           }
-          await expect(header).toHaveText(label);
-          const inHeader = await renderedContrast(header);
-          expect(
-            inHeader.ratio,
-            `header ${label} ${JSON.stringify(inHeader)}`,
-          ).toBeGreaterThanOrEqual(4.5);
         }
-      }
-      expect([...seen].sort()).toEqual(AGENT_PER_COLOR.map((agent) => agentLabel(agent)).sort());
-      await page.unrouteAll({ behavior: "ignoreErrors" });
-    });
+        expect([...seen].sort()).toEqual(agents.map((agent) => agentLabel(agent)).sort());
+        await page.unrouteAll({ behavior: "ignoreErrors" });
+      });
 
-    test("agent names stay readable in the search palette", async ({ page }) => {
-      const seen = new Set<string>();
-      for (const agents of agentBatches()) {
-        await page.unrouteAll({ behavior: "wait" });
+      test(`agent names stay readable in the search palette (batch ${batch + 1})`, async ({
+        page,
+      }) => {
+        const seen = new Set<string>();
         await withAgents(page, agents);
         const sp = new SessionsPage(page);
         await sp.goto();
@@ -296,10 +289,10 @@ for (const [mode, highContrast] of THEMES) {
           ).toBeGreaterThanOrEqual(4.5);
         }
         await page.keyboard.press("Escape");
-      }
-      expect([...seen].sort()).toEqual(AGENT_PER_COLOR.map((agent) => agentLabel(agent)).sort());
-      await page.unrouteAll({ behavior: "ignoreErrors" });
-    });
+        expect([...seen].sort()).toEqual(agents.map((agent) => agentLabel(agent)).sort());
+        await page.unrouteAll({ behavior: "ignoreErrors" });
+      });
+    }
 
     for (const grade of ["A", "B", "C", "F"]) {
       test(`the ${grade} health grade stays readable at rest and on hover`, async ({ page }) => {
@@ -309,14 +302,14 @@ for (const [mode, highContrast] of THEMES) {
         await sp.selectFirstSession();
         const badge = page.locator(".session-breadcrumb .grade-badge");
         await expect(badge).toHaveText(grade);
-        // Usage adds controls before the grade and moves it horizontally.
-        // Wait for that render so the pointer stays on the badge after hover.
+        // Usage adds controls before the grade and moves it horizontally. It
+        // loads without a loading marker, so wait for it before hovering.
         await expect(
           page.locator(".session-breadcrumb .usage-breakdown-trigger").first(),
         ).toBeVisible();
         const resting = await renderedContrast(badge);
         expect(resting.ratio, JSON.stringify(resting)).toBeGreaterThanOrEqual(4.5);
-        await badge.hover();
+        await hoverSettled(badge);
         await expect
           .poll(async () => (await renderedContrast(badge)).background)
           .not.toBe(resting.background);

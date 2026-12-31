@@ -11,12 +11,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 func TestStoreGetAnalyticsActivityModelFilterCountsOnlyMatchingMessages(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_activity_model_messages_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -57,7 +59,8 @@ func TestStoreGetAnalyticsActivityModelFilterCountsOnlyMatchingMessages(
 func TestStoreGetAnalyticsActivityModelFilterKeepsNullTimestampSessionsWithoutTimeFilter(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_activity_model_null_ts_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -98,7 +101,8 @@ func TestStoreGetAnalyticsActivityModelFilterKeepsNullTimestampSessionsWithoutTi
 func TestStoreGetAnalyticsActivityModelAndHourFilterUseSameMessage(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_activity_model_hour_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -135,7 +139,8 @@ func TestStoreGetAnalyticsActivityModelAndHourFilterUseSameMessage(
 func TestStoreGetAnalyticsActivityModelAndHourFilterKeepsPairedUserTurn(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_activity_model_hour_paired_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -179,7 +184,8 @@ func TestStoreGetAnalyticsActivityModelAndHourFilterKeepsPairedUserTurn(
 func TestStoreGetAnalyticsHeatmapSessionsModelAndHourFilterKeepsPairedUserTurn(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_heatmap_sessions_paired_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -219,7 +225,8 @@ func TestStoreGetAnalyticsHeatmapSessionsModelAndHourFilterKeepsPairedUserTurn(
 func TestStoreGetAnalyticsTopSessionsDurationModelAndHourFilterKeepsPairedUserTurn(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_top_duration_paired_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -260,7 +267,8 @@ func TestStoreGetAnalyticsTopSessionsDurationModelAndHourFilterKeepsPairedUserTu
 func TestStoreGetAnalyticsActivityModelAndHourFilterCountsOnlyMatchingHourRows(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_activity_model_hour_rows_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -311,7 +319,8 @@ func TestStoreGetAnalyticsActivityModelAndHourFilterCountsOnlyMatchingHourRows(
 func TestStoreGetAnalyticsHourOfWeekModelFilterCountsOnlyMatchingMessages(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_hour_of_week_model_messages_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -348,7 +357,8 @@ func TestStoreGetAnalyticsHourOfWeekModelFilterCountsOnlyMatchingMessages(
 func TestStoreGetAnalyticsHourOfWeekModelFilterIncludesPairedUserTurns(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_hour_of_week_model_paired_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -387,7 +397,8 @@ func TestStoreGetAnalyticsHourOfWeekModelFilterIncludesPairedUserTurns(
 func TestStoreGetAnalyticsToolsModelFilterCountsOnlyMatchingToolCalls(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_tools_model_calls_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -449,7 +460,8 @@ func TestStoreGetAnalyticsToolsModelFilterCountsOnlyMatchingToolCalls(
 func TestStoreGetAnalyticsToolsModelAndHourFilterCountsOnlyMatchingHourToolCalls(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_tools_model_hour_calls_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -502,7 +514,8 @@ func TestStoreGetAnalyticsToolsModelAndHourFilterCountsOnlyMatchingHourToolCalls
 func TestStoreGetAnalyticsSkillsModelFilterCountsOnlyMatchingSkillCalls(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_skills_model_calls_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -552,7 +565,8 @@ func TestStoreGetAnalyticsSkillsModelFilterCountsOnlyMatchingSkillCalls(
 func TestStoreGetAnalyticsSummaryModelFilterCountsOnlyMatchingMessages(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_summary_model_messages_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -595,7 +609,8 @@ func TestStoreGetAnalyticsSummaryModelFilterCountsOnlyMatchingMessages(
 func TestStoreGetAnalyticsSummaryModelsUseMatchingHourRowsOnly(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_summary_hour_models_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -633,7 +648,8 @@ func TestStoreGetAnalyticsSummaryModelsUseMatchingHourRowsOnly(
 func TestStoreGetAnalyticsSummaryModelFilterUsesFilteredOutputTokens(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_summary_model_output_tokens_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -691,7 +707,8 @@ func TestStoreGetAnalyticsSummaryModelFilterUsesFilteredOutputTokens(
 func TestStoreGetAnalyticsProjectsModelFilterCountsOnlyMatchingMessages(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_projects_model_messages_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -731,7 +748,8 @@ func TestStoreGetAnalyticsProjectsModelFilterCountsOnlyMatchingMessages(
 func TestStoreGetAnalyticsHeatmapModelFilterCountsOnlyMatchingMessages(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_heatmap_model_messages_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -768,7 +786,8 @@ func TestStoreGetAnalyticsHeatmapModelFilterCountsOnlyMatchingMessages(
 func TestStoreGetAnalyticsHeatmapModelFilterUsesFilteredOutputTokens(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_heatmap_model_output_tokens_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -823,7 +842,8 @@ func TestStoreGetAnalyticsHeatmapModelFilterUsesFilteredOutputTokens(
 func TestStoreGetAnalyticsTopSessionsMessagesUseFilteredModelCounts(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_top_sessions_model_messages_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -876,7 +896,8 @@ func TestStoreGetAnalyticsTopSessionsMessagesUseFilteredModelCounts(
 func TestStoreGetAnalyticsTopSessionsOutputTokensUseFilteredModelTotals(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_top_sessions_model_output_tokens_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -944,12 +965,13 @@ func TestStoreGetAnalyticsTopSessionsOutputTokensUseFilteredModelTotals(
 
 // The model-scoped messages/output_tokens path drops the SQL LIMIT to re-rank
 // by filtered counts in Go, so it must reapply the top-10 cap before returning
-// like SQLite and DuckDB. Seed more than 10 model-matching sessions and assert
+// like SQLite. Seed more than 10 model-matching sessions and assert
 // both metrics still cap at 10 with the highest-count session first.
 func TestStoreGetAnalyticsTopSessionsModelFilterCapsAtTen(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_top_sessions_model_cap_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	const sessionCount = 12
@@ -988,10 +1010,10 @@ func TestStoreGetAnalyticsTopSessionsModelFilterCapsAtTen(
 	for _, tc := range []struct {
 		metric string
 		topVal int
-		field  func(db.TopSession) int
+		field  func(analyticsdb.TopSession) int
 	}{
-		{"messages", 12, func(s db.TopSession) int { return s.MessageCount }},
-		{"output_tokens", 120, func(s db.TopSession) int { return s.OutputTokens }},
+		{"messages", 12, func(s analyticsdb.TopSession) int { return s.MessageCount }},
+		{"output_tokens", 120, func(s analyticsdb.TopSession) int { return s.OutputTokens }},
 	} {
 		t.Run(tc.metric, func(t *testing.T) {
 			resp, err := store.GetAnalyticsTopSessions(ctx, db.AnalyticsFilter{
@@ -1009,10 +1031,56 @@ func TestStoreGetAnalyticsTopSessionsModelFilterCapsAtTen(
 	}
 }
 
+func TestStoreGetAnalyticsVelocityGeminiApps(t *testing.T) {
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
+	ctx := t.Context()
+	_, err := store.DB().ExecContext(ctx, `
+		INSERT INTO sessions (id, machine, project, agent, started_at, ended_at, message_count) VALUES
+		('normal', 'test-machine', 'alpha', 'claude', '2024-06-01T09:00:00Z', '2024-06-01T09:01:00Z', 2),
+		('origin~gemini-apps:hash', 'test-machine', 'alpha', 'gemini-apps', '2024-06-01T09:00:00Z', '2024-06-01T09:00:00Z', 2),
+		('gemini-apps:c_example', 'test-machine', 'alpha', 'gemini-apps', '2024-06-01T09:00:00Z', '2024-06-01T09:00:00Z', 2),
+		('gemini-apps:c_example2', 'test-machine', 'alpha', 'gemini-apps', '2024-06-01T09:00:00Z', '2024-06-01T09:00:00Z', 2),
+		('origin~gemini-apps:hash2', 'test-machine', 'alpha', 'gemini-apps', '2024-06-01T09:00:00Z', '2024-06-01T09:00:00Z', 2);
+		INSERT INTO messages (session_id, ordinal, role, content, timestamp, content_length, is_system) VALUES
+		('normal', 0, 'user', 'q', '2024-06-01T09:00:00Z', 1, FALSE),
+		('normal', 1, 'assistant', 'a', '2024-06-01T09:01:00Z', 1, FALSE),
+		('origin~gemini-apps:hash', 0, 'user', 'q', '2024-06-01T09:00:00Z', 1, FALSE),
+		('origin~gemini-apps:hash', 1, 'assistant', 'a', '2024-06-01T09:00:00Z', 1, FALSE),
+		('gemini-apps:c_example', 0, 'user', 'q', '2024-06-01T09:00:00Z', 1, FALSE),
+		('gemini-apps:c_example', 1, 'assistant', 'a', '2024-06-01T09:00:00Z', 1, FALSE),
+		('gemini-apps:c_example2', 0, 'user', 'q', '2024-06-01T09:00:00Z', 1, FALSE),
+		('gemini-apps:c_example2', 1, 'assistant', 'a', '2024-06-01T09:00:00Z', 1, FALSE),
+		('origin~gemini-apps:hash2', 0, 'user', 'q', '2024-06-01T09:00:00Z', 1, FALSE),
+		('origin~gemini-apps:hash2', 1, 'assistant', 'a', '2024-06-01T09:00:00Z', 1, FALSE)`)
+	require.NoError(t, err)
+	resp, err := store.GetAnalyticsVelocity(ctx, db.AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC"})
+	require.NoError(t, err)
+	assert.Equal(t, 60.0, resp.Overall.FirstResponseSec.P50)
+}
+
+func TestStoreGetAnalyticsVelocityTurnCycleSkipsToolOutput(t *testing.T) {
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
+	ctx := t.Context()
+	_, err := store.DB().ExecContext(ctx, `
+		INSERT INTO sessions (id, machine, project, agent, started_at, ended_at, message_count) VALUES
+		('attached', 'test-machine', 'alpha', 'claude', '2024-06-01T09:00:00Z', '2024-06-01T09:01:00Z', 3);
+		INSERT INTO messages (session_id, ordinal, role, content, timestamp, content_length, is_system) VALUES
+		('attached', 0, 'user', 'q', '2024-06-01T09:00:00Z', 1, FALSE),
+		('attached', 1, 'tool', 'file', '2024-06-01T09:00:00Z', 4, FALSE),
+		('attached', 2, 'assistant', 'a', '2024-06-01T09:01:00Z', 1, FALSE)`)
+	require.NoError(t, err)
+	resp, err := store.GetAnalyticsVelocity(ctx, db.AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC"})
+	require.NoError(t, err)
+	assert.Equal(t, 60.0, resp.Overall.TurnCycleSec.P50)
+}
+
 func TestStoreGetAnalyticsVelocityModelFilterUsesMatchingRowsOnly(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_velocity_model_rows_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -1036,39 +1104,54 @@ func TestStoreGetAnalyticsVelocityModelFilterUsesMatchingRowsOnly(
 			 '2024-06-01T09:00:10Z'::timestamptz, 20, FALSE, 'claude-3-5-sonnet'),
 			('velocity-model-rows-001', 2, 'user', 'gpt q',
 			 '2024-06-01T09:10:00Z'::timestamptz, 5, FALSE, ''),
-			('velocity-model-rows-001', 3, 'assistant', 'reply',
-			 '2024-06-01T09:11:00Z'::timestamptz, 5, FALSE, 'gpt-4o')`)
+			('velocity-model-rows-001', 3, 'assistant', 'こんにちは',
+			 '2024-06-01T09:11:00Z'::timestamptz, 15, FALSE, 'gpt-4o')`)
 	require.NoError(t, err, "insert messages")
 	_, err = store.DB().ExecContext(ctx, `
 		INSERT INTO tool_calls (
-			session_id, tool_name, category, call_index, message_ordinal
+			session_id, tool_name, category, call_index, message_ordinal, tool_use_id
 		) VALUES
-			('velocity-model-rows-001', 'Read', 'Read', 0, 1),
-			('velocity-model-rows-001', 'Bash', 'Bash', 1, 1),
-			('velocity-model-rows-001', 'Grep', 'Grep', 2, 1),
-			('velocity-model-rows-001', 'Edit', 'Edit', 0, 3),
-			('velocity-model-rows-001', 'Write', 'Write', 1, 3)`)
+			('velocity-model-rows-001', 'Read', 'Read', 0, 1, ''),
+			('velocity-model-rows-001', 'Bash', 'Bash', 1, 1, ''),
+			('velocity-model-rows-001', 'Grep', 'Grep', 2, 1, ''),
+			('velocity-model-rows-001', 'apply_patch', 'Edit', 0, 3, 'patch#0'),
+			('velocity-model-rows-001', 'apply_patch', 'Edit', 2, 3, 'patch#1'),
+			('velocity-model-rows-001', 'Write', 'Write', 1, 3, 'w')`)
 	require.NoError(t, err, "insert tool_calls")
 
-	resp, err := store.GetAnalyticsVelocity(ctx, db.AnalyticsFilter{
-		From: "2024-06-01", To: "2024-06-01", Timezone: "UTC",
-		Model: "gpt-4o",
-	})
-	require.NoError(t, err, "GetAnalyticsVelocity")
-	assert.Equal(t, 60.0, resp.Overall.FirstResponseSec.P50,
-		"FirstResponse P50")
-	assert.Equal(t, 2.0, resp.Overall.MsgsPerActiveMin,
-		"MsgsPerActiveMin")
-	assert.Equal(t, 5.0, resp.Overall.CharsPerActiveMin,
-		"CharsPerActiveMin")
-	assert.Equal(t, 2.0, resp.Overall.ToolCallsPerActiveMin,
-		"ToolCallsPerActiveMin")
+	for _, tc := range []struct {
+		model string
+		calls int
+		rate  float64
+	}{{"gpt-4o", 2, 2}, {"", 5, 0.8}} {
+		f := db.AnalyticsFilter{
+			From: "2024-06-01", To: "2024-06-01", Timezone: "UTC",
+			Model: tc.model,
+		}
+		activity, err := store.GetAnalyticsActivity(ctx, f, "day")
+		require.NoError(t, err)
+		require.Len(t, activity.Series, 1)
+		assert.Equal(t, tc.calls, activity.Series[0].ToolCalls)
+		resp, err := store.GetAnalyticsVelocity(ctx, f)
+		require.NoError(t, err, "GetAnalyticsVelocity")
+		assert.Equal(t, tc.rate, resp.Overall.ToolCallsPerActiveMin)
+		if tc.model == "" {
+			continue
+		}
+		assert.Equal(t, 60.0, resp.Overall.FirstResponseSec.P50,
+			"FirstResponse P50")
+		assert.Equal(t, 2.0, resp.Overall.MsgsPerActiveMin,
+			"MsgsPerActiveMin")
+		assert.Equal(t, 5.0, resp.Overall.CharsPerActiveMin,
+			"CharsPerActiveMin")
+	}
 }
 
 func TestStoreGetAnalyticsVelocityModelFilterPreservesSubsecondTimestamps(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_velocity_model_subsecond_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -1107,7 +1190,8 @@ func TestStoreGetAnalyticsVelocityModelFilterPreservesSubsecondTimestamps(
 func TestStoreGetAnalyticsVelocityModelFilterCountsNullTimestampToolCallsWithoutTimeFilter(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_velocity_model_null_tool_ts_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -1162,7 +1246,8 @@ func TestStoreGetAnalyticsVelocityModelFilterCountsNullTimestampToolCallsWithout
 func TestStoreGetAnalyticsSignalSessionsModelFilterKeepsParserUserEvidence(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_signal_model_parser_user_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -1203,7 +1288,8 @@ func TestStoreGetAnalyticsSignalSessionsModelFilterKeepsParserUserEvidence(
 func TestStoreGetAnalyticsSessionShapeModelFilterUsesMatchingRowsOnly(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_shape_model_rows_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -1283,7 +1369,8 @@ func TestStoreGetAnalyticsSessionShapeModelFilterUsesMatchingRowsOnly(
 func TestStoreGetAnalyticsVelocityModelFilterUsesMatchingComplexityBucket(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(t, "agentsview_velocity_model_complexity_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -1345,11 +1432,42 @@ func TestStoreGetAnalyticsVelocityModelFilterUsesMatchingComplexityBucket(
 	assert.Equal(t, 1, resp.ByComplexity[0].Sessions, "Sessions")
 }
 
-func findPGHOWCell(cells []db.HourOfWeekCell, dow, hour int) int {
+func findPGHOWCell(cells []analyticsdb.HourOfWeekCell, dow, hour int) int {
 	for _, cell := range cells {
 		if cell.DayOfWeek == dow && cell.Hour == hour {
 			return cell.Messages
 		}
 	}
 	return -1
+}
+
+func TestTopSessionsSelectedModelTime(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	_, store := prepareUsageSchema(t, usageTestSchema)
+	_, err := store.DB().ExecContext(ctx, `INSERT INTO sessions(id,machine,project,agent,started_at,ended_at,message_count,user_message_count) VALUES
+ ('mixed','local','proj','claude','2024-06-01T09:00:00Z','2024-06-01T09:07:00Z',4,2)`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `INSERT INTO messages(session_id,ordinal,role,content,timestamp,content_length,is_system,model) VALUES
+ ('mixed',0,'user','q','2024-06-01T09:00:00Z',1,false,''),
+ ('mixed',1,'assistant','a','2024-06-01T09:01:00Z',1,false,'alpha'),
+ ('mixed',2,'user','q','2024-06-01T09:02:00Z',1,false,''),
+ ('mixed',3,'assistant','a','2024-06-01T09:07:00Z',1,false,'beta')`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `INSERT INTO usage_events(session_id,source,model,output_tokens,dedup_key) VALUES
+ ('mixed','provider','alpha',42,'selected'),('mixed','provider','beta',88,'other')`)
+	require.NoError(t, err)
+	filter := db.AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", Model: "alpha"}
+	top, err := store.GetAnalyticsTopSessions(ctx, filter, "duration")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 1)
+	assert.Equal(t, 1.0, top.Sessions[0].ActiveDurationMin)
+	top, err = store.GetAnalyticsTopSessions(ctx, filter, "output_tokens")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 1)
+	assert.Equal(t, 42, top.Sessions[0].OutputTokens)
+	heatmap, err := store.GetAnalyticsHeatmap(ctx, filter, "output_tokens")
+	require.NoError(t, err)
+	require.Len(t, heatmap.Entries, 1)
+	assert.Equal(t, 42, heatmap.Entries[0].Value)
 }

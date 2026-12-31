@@ -11,7 +11,9 @@ const virtualizerMock = vi.hoisted(() => ({
   options: { count: 0 },
   scrollOffset: 0,
   scrollRect: { height: 500 },
-  getVirtualItems: vi.fn(() => [] as { index: number; key: string; start: number; end: number }[]),
+  getVirtualItems: vi.fn(
+    () => [] as { index: number; key: string | number | bigint; start: number; end: number }[],
+  ),
   getTotalSize: vi.fn(() => 1000),
   measureElement: vi.fn(),
   scrollToIndex: vi.fn(),
@@ -21,13 +23,15 @@ const virtualizerMock = vi.hoisted(() => ({
 }));
 vi.mock("../../virtual/createVirtualizer.svelte.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../virtual/createVirtualizer.svelte.js")>()),
-  createVirtualizer: (read: () => { count: number }) => ({
+  createVirtualizer: (
+    read: () => { count: number; getItemKey?: (index: number) => string | number | bigint },
+  ) => ({
     get instance() {
       virtualizerMock.options.count = read().count;
       virtualizerMock.getVirtualItems.mockReturnValue(
         Array.from({ length: read().count }, (_, index) => ({
           index,
-          key: `search-row-${index}`,
+          key: read().getItemKey?.(index) ?? `search-row-${index}`,
           start: index * 120,
           end: (index + 1) * 120,
         })),
@@ -110,6 +114,51 @@ afterEach(async () => {
 });
 
 describe("MessageList search visibility", () => {
+  it("finds and opens delegation messages", async () => {
+    messages.messages = [
+      message(
+        0,
+        "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=needle first",
+        {
+          role: "user",
+          is_system: true,
+        },
+      ),
+      message(
+        1,
+        "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=needle follow-up",
+        {
+          role: "user",
+          is_system: true,
+        },
+      ),
+    ];
+    messages.messageCount = 2;
+    ui.showAllBlocks();
+    ui.setTranscriptMode("normal");
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    inSessionSearch.open();
+    inSessionSearch.query = "needle";
+    await tick();
+    await vi.advanceTimersByTimeAsync(200);
+    await tick();
+    expect(inSessionSearch.total).toBe(2);
+    const cards = document.querySelectorAll<HTMLDetailsElement>(".system-boundary details");
+    expect(cards[0]?.open).toBe(true);
+    expect(cards[1]?.open).toBe(false);
+    expect(cards[0]?.querySelector('[data-search-current="true"]')).not.toBeNull();
+    cards[1]?.querySelector("summary")?.click();
+    await tick();
+    expect(cards[1]?.open).toBe(true);
+    inSessionSearch.next();
+    await tick();
+    expect(cards[1]?.open).toBe(true);
+    inSessionSearch.next();
+    await tick();
+    expect(cards[1]?.open).toBe(true);
+  });
+
   it("respects block filters and focused mode while searching without changing preferences", async () => {
     component = mount(MessageList, { target: document.body });
     await tick();

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 var _ db.UnitBoundsQuerier = (*Store)(nil)
@@ -18,8 +19,8 @@ const (
 )
 
 func clickhouseEmbeddableUserSQL(alias string) string {
-	return fmt.Sprintf("%[1]s.role = 'user' AND %[1]s.is_system = false AND %[2]s",
-		alias, db.ClickHouseSystemPrefixSQL(alias+".content", alias+".role"))
+	return db.DialoguePredicate(alias) + " AND " + fmt.Sprintf("%[1]s.role = 'user' AND %[1]s.is_system = false AND %[2]s",
+		alias, searchdb.ClickHouseSystemPrefixSQL(alias+".content", alias+".role"))
 }
 
 func (s *Store) NearestUserBoundaries(
@@ -41,8 +42,9 @@ func (s *Store) scanUserBoundaryOrdinals(
 	query := `
 		WITH spans AS (` + strings.Join(parts, " UNION ALL ") + `)
 		SELECT sp.idx, m.ordinal
-		FROM spans sp JOIN messages m ON m.session_id = sp.session_id
-		WHERE ` + clickhouseEmbeddableUserSQL("m")
+		FROM spans sp JOIN (SELECT * FROM messages WHERE session_id IN (SELECT session_id FROM spans)) m
+			ON m.session_id = sp.session_id
+		WHERE ` + clickhouseEmbeddableUserSQL("m") + systemPrefixSettings
 	rows, err := s.queryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("querying clickhouse nearest user boundaries: %w", err)
@@ -101,8 +103,8 @@ func (s *Store) loadExtentMessages(
 	}
 	rows, err := s.queryContext(ctx, `
 		SELECT session_id, ordinal, role, is_system, is_sidechain, content
-		FROM messages
-		WHERE session_id IN (`+strings.Join(placeholders, ",")+`)
+		FROM messages m
+		WHERE `+db.DialoguePredicate("m")+` AND session_id IN (`+strings.Join(placeholders, ",")+`)
 		ORDER BY session_id, ordinal`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying clickhouse run-extent messages: %w", err)
@@ -196,6 +198,7 @@ type anchorMeta struct {
 	parentSessionID string
 	role            sql.NullString
 	sidechain       sql.NullBool
+	system          sql.NullBool
 	embeddable      sql.NullBool
 	missing         bool
 }
@@ -233,6 +236,7 @@ func (s *Store) deriveLexicalUnits(
 		matches[i].Relationship = metas[i].relationship
 		matches[i].ParentSessionID = metas[i].parentSessionID
 		matches[i].Sidechain = anchors[i].Sidechain
+		matches[i].System = metas[i].system.Valid && metas[i].system.Bool
 		matches[i].Subordinate = anchors[i].Sidechain ||
 			db.SubordinateSession(metas[i].relationship, metas[i].parentSessionID)
 	}
@@ -271,6 +275,11 @@ func (s *Store) fillAnchorMeta(
 	return metas, nil
 }
 
+// refMessagesSQL reads the messages named by a refs(session_id, ordinal) CTE
+// by primary key. ClickHouse does not pass a join's keys to the read of its
+// other side, so joining messages directly loads the whole table.
+const refMessagesSQL = `(SELECT * FROM messages WHERE (session_id, ordinal) IN (SELECT session_id, ordinal FROM refs))`
+
 func (s *Store) lookupAnchorMetaChunk(
 	ctx context.Context, refs []anchorKey, out map[anchorKey]anchorMeta,
 ) error {
@@ -284,13 +293,13 @@ func (s *Store) lookupAnchorMetaChunk(
 		WITH refs AS (` + strings.Join(parts, " UNION ALL ") + `)
 		SELECT r.session_id, r.ordinal,
 			s.relationship_type, COALESCE(s.parent_session_id, ''), s.machine, COALESCE(s.display_name, s.session_name),
-			m.role, m.is_sidechain,
-			if(m.is_system = false AND ` +
-		db.ClickHouseSystemPrefixSQL("m.content", "m.role") +
+			m.role, m.is_sidechain, m.is_system,
+			if(m.is_system = false AND ` + db.DialoguePredicate("m") + " AND " +
+		searchdb.ClickHouseSystemPrefixSQL("m.content", "m.role") +
 		`, true, false)
 		FROM refs r
 		JOIN sessions s ON s.id = r.session_id
-		LEFT JOIN messages m ON m.session_id = r.session_id AND m.ordinal = r.ordinal`
+		LEFT JOIN ` + refMessagesSQL + ` m ON m.session_id = r.session_id AND m.ordinal = r.ordinal` + systemPrefixSettings
 	rows, err := s.queryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("looking up clickhouse match anchors: %w", err)
@@ -302,7 +311,7 @@ func (s *Store) lookupAnchorMetaChunk(
 		if err := rows.Scan(&key.sessionID, &key.ordinal,
 			&meta.relationship, &meta.parentSessionID,
 			&meta.machine, &meta.displayName,
-			&meta.role, &meta.sidechain, &meta.embeddable); err != nil {
+			&meta.role, &meta.sidechain, &meta.system, &meta.embeddable); err != nil {
 			return fmt.Errorf("scanning clickhouse match anchor: %w", err)
 		}
 		out[key] = meta

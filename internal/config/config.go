@@ -29,26 +29,19 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/gofrs/flock"
 	"github.com/spf13/pflag"
+	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
+	"go.kenn.io/agentsview/internal/worktree"
 	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/kit/configedit"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedlocal/embedassets"
+	"go.kenn.io/kit/fsname"
 )
-
-// TerminalConfig holds terminal launch preferences.
-type TerminalConfig struct {
-	// Mode: "auto" (detect terminal), "custom" (use CustomBin),
-	// or "clipboard" (never launch, always copy).
-	Mode string `json:"mode" toml:"mode"`
-	// CustomBin is the terminal binary path (used when Mode == "custom").
-	CustomBin string `json:"custom_bin,omitempty" toml:"custom_bin"`
-	// CustomArgs is a template for terminal args. Use {cmd} as
-	// placeholder for the resume command (e.g. "-- bash -c {cmd}").
-	CustomArgs string `json:"custom_args,omitempty" toml:"custom_args"`
-}
 
 // ProxyConfig controls an optional managed reverse proxy.
 type ProxyConfig struct {
@@ -119,6 +112,49 @@ var pgConfigKeys = map[string]struct{}{
 	"push_vectors":     {},
 }
 
+// ClickHouseTuning holds optional ClickHouse connection and serve tuning
+// overrides. Nil fields keep the URL parameter or backend default.
+type ClickHouseTuning struct {
+	MaxOpenConns                 *int `toml:"max_open_conns" json:"max_open_conns,omitempty"`
+	MaxThreads                   *int `toml:"max_threads" json:"max_threads,omitempty"`
+	ActivityPairingMaxSlices     *int `toml:"activity_pairing_max_slices" json:"activity_pairing_max_slices,omitempty"`
+	ActivityPairingSliceSessions *int `toml:"activity_pairing_slice_sessions" json:"activity_pairing_slice_sessions,omitempty"`
+	ActivitySessionMemoMiB       *int `toml:"activity_session_memo_mib" json:"activity_session_memo_mib,omitempty"`
+}
+
+type chTuningSpec struct {
+	key, envVar string
+	min         int
+	ptr         func(*ClickHouseTuning) **int
+}
+
+var clickHouseTuningSpecs = [...]chTuningSpec{
+	{"max_open_conns", "AGENTSVIEW_CLICKHOUSE_MAX_OPEN_CONNS", 1, func(t *ClickHouseTuning) **int { return &t.MaxOpenConns }},
+	{"max_threads", "AGENTSVIEW_CLICKHOUSE_MAX_THREADS", 0, func(t *ClickHouseTuning) **int { return &t.MaxThreads }},
+	{"activity_pairing_max_slices", "AGENTSVIEW_CLICKHOUSE_ACTIVITY_PAIRING_MAX_SLICES", 1, func(t *ClickHouseTuning) **int { return &t.ActivityPairingMaxSlices }},
+	{"activity_pairing_slice_sessions", "AGENTSVIEW_CLICKHOUSE_ACTIVITY_PAIRING_SLICE_SESSIONS", 1, func(t *ClickHouseTuning) **int { return &t.ActivityPairingSliceSessions }},
+	{"activity_session_memo_mib", "AGENTSVIEW_CLICKHOUSE_ACTIVITY_SESSION_MEMO_MIB", 1, func(t *ClickHouseTuning) **int { return &t.ActivitySessionMemoMiB }},
+}
+
+// Validate rejects out-of-range ClickHouse tuning values.
+func (t ClickHouseTuning) Validate(prefix string) error {
+	for _, s := range clickHouseTuningSpecs {
+		if v := *s.ptr(&t); v != nil && *v < s.min {
+			return fmt.Errorf("%s %s must be at least %d, got %d; remove the key to use the default", prefix, s.key, s.min, *v)
+		}
+	}
+	return nil
+}
+
+func mergeClickHouseTuning(dst *ClickHouseTuning, src ClickHouseTuning) {
+	for _, s := range clickHouseTuningSpecs {
+		if v := *s.ptr(&src); v != nil {
+			p := s.ptr(dst)
+			*p = v
+		}
+	}
+}
+
 // ClickHouseConfig holds ClickHouse connection settings for push and serve.
 type ClickHouseConfig struct {
 	URL             string   `toml:"url" json:"url"`
@@ -135,6 +171,7 @@ type ClickHouseConfig struct {
 	// batches mean fewer part rewrites but more session payloads in memory
 	// at once. Nil keeps the push default.
 	PushBatchSize *int `toml:"push_batch_size" json:"push_batch_size,omitempty"`
+	ClickHouseTuning
 }
 
 // PushVectorsEnabled reports whether clickhouse push should run its vector
@@ -147,6 +184,7 @@ type clickHouseEnvOverrides struct {
 	URL         string
 	Database    string
 	MachineName string
+	Tuning      [len(clickHouseTuningSpecs)]string
 }
 
 // ResolvedClickHouseTarget is one ClickHouse target after target selection,
@@ -168,42 +206,17 @@ var clickHouseConfigKeys = map[string]struct{}{
 	"push_batch_size":  {},
 }
 
-// DuckDBConfig holds DuckDB mirror and Quack connection settings.
-//
-//nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
-type DuckDBConfig struct {
-	Path          string `toml:"path" json:"path"`
-	URL           string `toml:"url" json:"url"`
-	Token         string `toml:"token" json:"token,omitempty"`
-	MachineName   string `toml:"machine_name" json:"machine_name"`
-	AllowInsecure bool   `toml:"allow_insecure" json:"allow_insecure"`
-	// AttachTimeout bounds how long a remote Quack ATTACH (and its cheap TCP
-	// preflight) may run before the client gives up, so an unresponsive
-	// endpoint fails fast instead of hanging forever. Zero selects the
-	// package default; a negative value disables the guard.
-	AttachTimeout   time.Duration `toml:"attach_timeout" json:"attach_timeout,omitzero"`
-	Projects        []string      `toml:"projects" json:"projects,omitempty"`
-	ExcludeProjects []string      `toml:"exclude_projects" json:"exclude_projects,omitempty"`
-}
-
-type duckDBConfigJSON DuckDBConfig
-
-func (c DuckDBConfig) MarshalJSONTo(out *jsontext.Encoder) error {
-	return jsonutil.MarshalDurationFields(out, duckDBConfigJSON(c))
-}
-
-func (c *DuckDBConfig) UnmarshalJSONFrom(in *jsontext.Decoder) error {
-	var decoded duckDBConfigJSON
-	if err := jsonutil.UnmarshalDurationFields(in, &decoded); err != nil {
-		return err
+func init() {
+	for _, s := range clickHouseTuningSpecs {
+		clickHouseConfigKeys[s.key] = struct{}{}
 	}
-	*c = DuckDBConfig(decoded)
-	return nil
 }
 
 // VectorConfig holds settings for the optional local semantic-search
 // vector index (embeddings + vectors.db).
 type VectorConfig struct {
+	env environ.Env // set by Config.shareEnv
+
 	Enabled bool   `toml:"enabled" json:"enabled"`
 	DBPath  string `toml:"db_path" json:"db_path,omitempty"`
 	// IncludeAutomated controls whether automated (e.g. roborev) sessions'
@@ -215,6 +228,11 @@ type VectorConfig struct {
 	// `embeddings build --include-automated` can override this for a
 	// one-off build; see that flag's help for the scheduled-build caveat.
 	IncludeAutomated bool `toml:"include_automated" json:"include_automated"`
+	// Agents limits local message embeddings to these session agent IDs.
+	// An empty list includes all agents.
+	Agents []string `toml:"agents" json:"agents,omitempty"`
+	// Roles limits message embeddings to user or assistant; empty includes both.
+	Roles []string `toml:"roles" json:"roles,omitempty"`
 	// RecallMaxRevisionLag is how many Recall corpus revisions the Recall
 	// vector index may trail the corpus and still answer vector and hybrid
 	// queries. Every insert, delete, or text edit of an accepted Recall entry
@@ -287,7 +305,10 @@ type VectorEmbeddingsConfig struct {
 // and capacity settings only; the model identity lives on
 // VectorEmbeddingsConfig.
 type VectorEmbeddingsServerConfig struct {
+	env environ.Env // set by Config.shareEnv
+
 	Endpoint string `toml:"endpoint" json:"endpoint"`
+	API      string `toml:"api" json:"api,omitempty"`
 	Local    bool   `toml:"local" json:"local,omitempty"`
 	// OllamaCPUFallback retries invalid Metal vectors once through Ollama's
 	// native CPU embedding path. It is transport-only and defaults to false.
@@ -295,8 +316,13 @@ type VectorEmbeddingsServerConfig struct {
 	// APIKeyEnv names the environment variable holding the API key.
 	// Empty means anonymous access.
 	APIKeyEnv string `toml:"api_key_env" json:"api_key_env,omitempty"`
+	// APIKeyFile names a private file holding the API key, read when the
+	// [vector] section loads. It is the alternative to APIKeyEnv.
+	APIKeyFile string `toml:"api_key_file" json:"api_key_file,omitempty"`
 	// BatchSize is the number of inputs sent per HTTP call. Default 32, or 8
-	// for a built-in server (no endpoint).
+	// for a built-in server (no endpoint). Builds against a loopback Ollama
+	// endpoint (port 11434) with neither this nor Concurrency set use 8
+	// (see FillShape).
 	BatchSize int `toml:"batch_size" json:"batch_size"`
 	// MaxBatchTokens is the provider's maximum total input tokens per HTTP
 	// call. When set with ModelContextTokens, builds reduce BatchSize so the
@@ -306,7 +332,9 @@ type VectorEmbeddingsServerConfig struct {
 	// build against this server. Sequential requests leave a build
 	// round-trip-bound against remote endpoints, so the default is 4;
 	// servers that process one request at a time simply queue the extras.
-	// A built-in server runs on the CPU, so its default is 1.
+	// A built-in server runs on the CPU, so its default is 1, as is a build
+	// against a loopback Ollama endpoint with neither value set (see
+	// FillShape).
 	Concurrency int `toml:"concurrency" json:"concurrency"`
 	// Timeout is a parseable duration string applied to each HTTP
 	// call. Default "30s", or "5m" for a built-in server (no endpoint).
@@ -318,22 +346,65 @@ type VectorEmbeddingsServerConfig struct {
 	// 0 means one attempt. Default 3.
 	MaxRetries int `toml:"max_retries" json:"max_retries"`
 
-	// apiKey is read from AGENTSVIEW_EMBEDDINGS_API_KEY or
-	// AGENTSVIEW_EMBEDDINGS_API_KEY_FILE for the deployment server; it takes
-	// precedence over APIKeyEnv.
+	// apiKey is read from APIKeyFile, or from AGENTSVIEW_EMBEDDINGS_API_KEY
+	// or AGENTSVIEW_EMBEDDINGS_API_KEY_FILE for the deployment server; it
+	// takes precedence over APIKeyEnv.
 	apiKey string
+
+	// cpuFill marks a config-file server on a loopback host at Ollama's port
+	// whose file sets neither batch_size, concurrency, nor
+	// ollama_cpu_fallback.
+	cpuFill bool
 }
 
-const defaultNomicModel = "nomic-embed-text"
+// FillShape returns the batch size and concurrency a build uses against this
+// server. A loopback Ollama endpoint with neither value written works one
+// request at a time on the CPU, so it gets the built-in server's 8 and 1;
+// every other server gets BatchSize and Concurrency.
+func (s VectorEmbeddingsServerConfig) FillShape() (batchSize, concurrency int) {
+	if s.cpuFill {
+		return defaultBuiltinEmbeddingsBatchSize, defaultBuiltinEmbeddingsConcurrency
+	}
+	return s.BatchSize, s.Concurrency
+}
+
+const (
+	defaultModel            = embedlocal.Granite30MModel
+	defaultNomicModel       = "nomic-embed-text"
+	nomicMaxInputChars      = 4000
+	graniteMaxInputChars    = 1500
+	nomicModelContextTokens = 2048
+	nomicQueryPrefix        = "search_query: "
+	nomicDocumentPrefix     = "search_document: "
+	geminiQueryPrefix       = "task: search result | query: "
+	geminiDocumentPrefix    = "title: none | text: "
+)
+
+// BuiltinModel returns the model selected for local discovery.
+func (c VectorEmbeddingsConfig) BuiltinModel() string {
+	if c.Model == "" {
+		return defaultModel
+	}
+	return c.Model
+}
+
+func hasImplicitNomicRecipe(defined func(string) bool) bool {
+	return slices.ContainsFunc([]string{"dimension", "request_dimensions", "max_input_chars", "model_context_tokens", "query_prefix", "document_prefix", "input_suffix"}, defined)
+}
 
 func isNomicModel(model string) bool {
 	return model == defaultNomicModel || model == "nomic-embed-text:latest" || model == "nomic-embed-text:v1.5"
 }
 
+func hasNomicDefaults(model string) bool {
+	info, ok := embedlocal.TextInfoFor(model)
+	return isNomicModel(model) || model == "nomic-embed-text-v1.5" || model == "nomic-ai/nomic-embed-text-v1.5" || (ok && info.Name == embedlocal.TextModel)
+}
+
 // ServerNames returns the available server names, including automatic
-// discovery when an untagged Nomic recipe has no configured server table.
+// discovery when a built-in default or untagged Nomic recipe has no server table.
 func (c VectorEmbeddingsConfig) ServerNames() []string {
-	if c.Servers == nil && c.Model == defaultNomicModel {
+	if c.Servers == nil && (c.Model == defaultModel || c.Model == defaultNomicModel) {
 		return []string{"automatic"}
 	}
 	return sortedServerNames(c.Servers)
@@ -360,7 +431,7 @@ func (c VectorEmbeddingsConfig) Server(name string) (string, VectorEmbeddingsSer
 		name = c.ResolvedDefaultServer()
 	}
 	s, ok := c.Servers[name]
-	if !ok && name == "automatic" && c.Servers == nil && c.Model == defaultNomicModel {
+	if !ok && name == "automatic" && c.Servers == nil && (c.Model == defaultModel || c.Model == defaultNomicModel) {
 		return name, normalizedEmbeddingsServers(map[string]VectorEmbeddingsServerConfig{"automatic": {}}, toml.MetaData{})[name], nil
 	}
 	if !ok {
@@ -410,12 +481,17 @@ func normalizedEmbeddingsServers(
 			concurrency = defaultBuiltinEmbeddingsConcurrency
 			timeout = defaultBuiltinEmbeddingsTimeout.String()
 		}
-		if !meta.IsDefined("vector", "embeddings", "servers", name, "batch_size") {
+		batchSet := meta.IsDefined("vector", "embeddings", "servers", name, "batch_size")
+		concurrencySet := meta.IsDefined("vector", "embeddings", "servers", name, "concurrency")
+		if !batchSet {
 			s.BatchSize = batchSize
 		}
-		if !meta.IsDefined("vector", "embeddings", "servers", name, "concurrency") {
+		if !concurrencySet {
 			s.Concurrency = concurrency
 		}
+		s.cpuFill = !batchSet && !concurrencySet && !s.OllamaCPUFallback &&
+			meta.IsDefined("vector", "embeddings", "servers", name) &&
+			IsLoopbackOllamaEndpoint(s.Endpoint)
 		if s.Timeout == "" {
 			s.Timeout = timeout
 		}
@@ -425,6 +501,23 @@ func normalizedEmbeddingsServers(
 		out[name] = s
 	}
 	return out
+}
+
+// IsOllamaDefaultPort reports whether endpoint names Ollama's default port.
+func IsOllamaDefaultPort(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	return err == nil && u.Port() == "11434"
+}
+
+// IsLoopbackOllamaEndpoint reports whether endpoint names a loopback host on
+// Ollama's default port. Hosts match case-insensitively with one optional
+// trailing dot.
+func IsLoopbackOllamaEndpoint(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil || !IsOllamaDefaultPort(endpoint) {
+		return false
+	}
+	return isLoopbackHost(strings.TrimSuffix(strings.ToLower(u.Hostname()), "."))
 }
 
 // sortedServerNames returns the configured server names in sorted order,
@@ -476,15 +569,31 @@ func rejectUnknownVectorKeys(meta toml.MetaData) error {
 
 // VectorEmbedConfig configures when the daemon runs embedding work.
 type VectorEmbedConfig struct {
-	// RunAfterSync enables debounced embedding of sync deltas.
+	// RunAfterSync enables scheduled embedding builds after session syncs.
 	// Defaults to true when unset; read it via RunAfterSyncEnabled.
 	RunAfterSync *bool `toml:"run_after_sync" json:"run_after_sync,omitempty"`
 	// Recall explicitly permits automatic Recall embedding. It defaults to
 	// false because Recall entries may contain distilled private content.
 	Recall bool `toml:"recall" json:"recall"`
-	// BackstopInterval is a parseable duration string for a periodic
-	// full rescan. Default "24h"; a negative duration disables it.
+	// SettleAfter delays re-embedding edited message documents.
+	SettleAfter time.Duration `toml:"settle_after,omitempty" json:"settle_after,omitzero"`
+	// BackstopInterval is how often a periodic full rescan runs, read via
+	// ParseBackstopInterval. Default "24h"; "off" disables it.
 	BackstopInterval string `toml:"backstop_interval" json:"backstop_interval"`
+}
+
+// ParseBackstopInterval reads a backstop_interval setting. "off", zero, or a
+// negative duration disables the periodic pass and returns 0; zero matches
+// what a remote host's interval = "0s" means.
+func ParseBackstopInterval(s string) (time.Duration, error) {
+	if strings.EqualFold(strings.TrimSpace(s), "off") {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, err
+	}
+	return max(d, 0), nil
 }
 
 // DefaultRecallMaxRevisionLag is the default [vector]
@@ -497,6 +606,18 @@ const DefaultRecallMaxRevisionLag = 256
 func (c VectorConfig) Validate() error {
 	if !c.Enabled {
 		return nil
+	}
+	for _, agent := range c.Agents {
+		if !slices.ContainsFunc(parser.Registry, func(def parser.AgentDef) bool {
+			return slices.Contains(parser.ProviderStoredAgents(def.Type), parser.AgentType(agent))
+		}) {
+			return fmt.Errorf("[vector] agents: unknown agent %q", agent)
+		}
+	}
+	for _, role := range c.Roles {
+		if role != "user" && role != "assistant" {
+			return fmt.Errorf("[vector] roles: unknown role %q", role)
+		}
 	}
 	if c.RecallMaxRevisionLag < 0 {
 		return fmt.Errorf(
@@ -522,13 +643,37 @@ func (c VectorConfig) Validate() error {
 	if err := c.Embeddings.validateServers(); err != nil {
 		return err
 	}
-	backstop, err := time.ParseDuration(c.Embed.BackstopInterval)
-	if err != nil {
+	if c.Embed.SettleAfter < 0 {
+		return errors.New("[vector.embed] settle_after must not be negative")
+	}
+	if _, err := ParseBackstopInterval(c.Embed.BackstopInterval); err != nil {
 		return fmt.Errorf("[vector.embed] invalid backstop_interval %q: %w", c.Embed.BackstopInterval, err)
 	}
-	if backstop == 0 {
-		return errors.New("[vector.embed] backstop_interval must not be zero; " +
-			"use a negative value to disable or omit for the 24h default")
+	return nil
+}
+
+// resolveVectorSecrets validates the section and, when it is enabled, reads
+// each server's api_key_file.
+func resolveVectorSecrets(c *VectorConfig) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if !c.Enabled {
+		return nil
+	}
+	for _, name := range sortedServerNames(c.Embeddings.Servers) {
+		server := c.Embeddings.Servers[name]
+		if strings.TrimSpace(server.APIKeyFile) == "" {
+			continue
+		}
+		key, err := readSettingSecretFile(c.env,
+			fmt.Sprintf("[vector.embeddings.servers.%s] api_key_file", name),
+			server.APIKeyFile)
+		if err != nil {
+			return err
+		}
+		server.apiKey = key
+		c.Embeddings.Servers[name] = server
 	}
 	return nil
 }
@@ -571,7 +716,7 @@ func (c VectorEmbeddingsConfig) EmbedRoles() embedconfig.Roles {
 // agentsview has always accepted plaintext endpoints on the local network, so
 // private addresses and host names are trusted.
 func (c VectorEmbeddingsServerConfig) EmbedDeployment() embedconfig.Deployment {
-	return embedconfig.Deployment{BaseURL: c.Endpoint, TrustPrivateNetwork: true}
+	return embedconfig.Deployment{API: embedconfig.API(c.API), BaseURL: c.Endpoint, TrustPrivateNetwork: true}
 }
 
 // EmbedTransport maps the server timeout onto kit's transport contract.
@@ -583,16 +728,21 @@ func (c VectorEmbeddingsServerConfig) EmbedTransport() (embedconfig.Transport, e
 	return embedconfig.Transport{Timeout: timeout}, nil
 }
 
-// APIKey returns a deployment-provided key when set. Otherwise it reads the
-// environment variable named by APIKeyEnv, returning "" when unset.
-func (c VectorEmbeddingsServerConfig) APIKey() string {
+// APIKey returns the key read when the config loaded, or a
+// deployment-provided key. Otherwise it reads APIKeyFile, which a command
+// that loaded the config without the [vector] scope has not read yet, or the
+// environment variable APIKeyEnv names. It returns "" when no key is set.
+func (c VectorEmbeddingsServerConfig) APIKey() (string, error) {
 	if c.apiKey != "" {
-		return c.apiKey
+		return c.apiKey, nil
+	}
+	if strings.TrimSpace(c.APIKeyFile) != "" {
+		return readSettingSecretFile(c.env, "api_key_file", c.APIKeyFile)
 	}
 	if c.APIKeyEnv == "" {
-		return ""
+		return "", nil
 	}
-	return os.Getenv(c.APIKeyEnv)
+	return c.env.Get(c.APIKeyEnv), nil
 }
 
 // validateServers checks available servers, their default and transport
@@ -617,20 +767,25 @@ func (c VectorEmbeddingsConfig) validateServers() error {
 	}
 	local := c.Servers == nil
 	for _, name := range sortedServerNames(c.Servers) {
-		if c.Servers[name].Local && !isNomicModel(c.Model) {
-			return fmt.Errorf("[vector.embeddings.servers.%s] local requires nomic-embed-text; changing models requires rebuilding the index", name)
+		if _, ok := embedlocal.TextInfoFor(c.Model); c.Servers[name].Local && !ok {
+			return fmt.Errorf("[vector.embeddings.servers.%s] local requires a supported built-in model", name)
 		}
 		local = local || c.Servers[name].Local
 		if err := c.Servers[name].validate(name, c.ModelContextTokens); err != nil {
 			return err
 		}
 	}
-	if local {
+	if local && isNomicModel(c.Model) {
 		if c.Dimension > 768 {
 			return fmt.Errorf("[vector.embeddings] dimension must be at most 768 for local %q, got %d", c.Model, c.Dimension)
 		}
 		if c.Dimension < 768 && !c.RequestDimensions {
 			return errors.New("[vector.embeddings] request_dimensions must be true for local Nomic dimensions below 768")
+		}
+	} else if local {
+		info, ok := embedlocal.TextInfoFor(c.Model)
+		if !ok || c.Dimension != info.Dimensions {
+			return fmt.Errorf("[vector.embeddings] dimension must match the built-in model width for local %q; set model = \"nomic-embed-text\" to keep Nomic", c.Model)
 		}
 	}
 	return nil
@@ -639,11 +794,18 @@ func (c VectorEmbeddingsConfig) validateServers() error {
 // validate checks one named server's transport settings.
 func (c VectorEmbeddingsServerConfig) validate(name string, modelContextTokens int) error {
 	section := fmt.Sprintf("[vector.embeddings.servers.%s]", name)
+	if c.API != "" && c.API != "openai" && c.API != "kit" {
+		return fmt.Errorf("%s api must be openai or kit", section)
+	}
 	if c.Local && c.Endpoint != "" {
 		return fmt.Errorf("%s local cannot be combined with endpoint", section)
 	}
 	if c.Endpoint == "" && !c.Local {
 		return fmt.Errorf("%s endpoint is required", section)
+	}
+	if err := oneSecretSource(section, "api_key_env", c.APIKeyEnv,
+		"api_key_file", c.APIKeyFile); err != nil {
+		return err
 	}
 	endpoint, err := c.EmbedDeployment().Canonical()
 	if err != nil && !c.Local {
@@ -696,8 +858,7 @@ func (c VectorEmbedConfig) RunAfterSyncEnabled() bool {
 
 // AutomatedConfig holds user-supplied additions to the
 // automated-session classifier. Parse-only; all semantic
-// normalization (trim, dedupe, length cap, built-in overlap
-// drop) happens inside the db setters.
+// normalization (trim, dedupe, length cap) happens inside the db setters.
 type AutomatedConfig struct {
 	Prefixes     []string `toml:"prefixes" json:"prefixes,omitempty"`
 	Substrings   []string `toml:"substrings" json:"substrings,omitempty"`
@@ -807,13 +968,21 @@ type AgentConfig struct {
 // InsightsConfig controls an optional OpenAI-compatible chat-completions
 // endpoint for generated insights.
 type InsightsConfig struct {
+	env environ.Env // set by Config.shareEnv
+
 	Endpoint  string `json:"endpoint,omitempty" toml:"endpoint"`
 	Model     string `json:"model,omitempty" toml:"model"`
 	APIKeyEnv string `json:"api_key_env,omitempty" toml:"api_key_env"`
-	AllowHTTP bool   `json:"allow_http,omitempty" toml:"allow_http"`
+	// APIKeyFile names a private file holding the API key, read when the
+	// section loads. It is the alternative to APIKeyEnv.
+	APIKeyFile string `json:"api_key_file,omitempty" toml:"api_key_file"`
+	AllowHTTP  bool   `json:"allow_http,omitempty" toml:"allow_http"`
 	// DefaultAgent selects the agent CLI insight generation uses when a
 	// request does not choose one. Empty keeps DefaultInsightAgent.
 	DefaultAgent string `json:"default_agent,omitempty" toml:"default_agent"`
+
+	// apiKey holds the key read from APIKeyFile.
+	apiKey string
 }
 
 // DefaultInsightAgent is the insight agent used when neither the request nor
@@ -850,13 +1019,33 @@ func ParseInsightAgent(value string) (string, error) {
 	)
 }
 
-// APIKey reads the configured key from the environment. The key itself is
-// intentionally never part of the serialized configuration.
+// APIKey returns the key read from APIKeyFile, or else the value of the
+// environment variable APIKeyEnv names. The key itself is intentionally never
+// part of the serialized configuration.
 func (c InsightsConfig) APIKey() string {
+	if c.apiKey != "" {
+		return c.apiKey
+	}
 	if strings.TrimSpace(c.APIKeyEnv) == "" {
 		return ""
 	}
-	return os.Getenv(strings.TrimSpace(c.APIKeyEnv))
+	return c.env.Get(strings.TrimSpace(c.APIKeyEnv))
+}
+
+// resolveInsightsSecrets validates the section and reads APIKeyFile.
+func resolveInsightsSecrets(c *InsightsConfig) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(c.APIKeyFile) == "" {
+		return nil
+	}
+	key, err := readSettingSecretFile(c.env, "[insights] api_key_file", c.APIKeyFile)
+	if err != nil {
+		return err
+	}
+	c.apiKey = key
+	return nil
 }
 
 // Validate checks endpoint intent, transport safety, and the default agent.
@@ -869,9 +1058,14 @@ func (c InsightsConfig) Validate() error {
 	endpoint := strings.TrimSpace(c.Endpoint)
 	model := strings.TrimSpace(c.Model)
 	configured := endpoint != "" || model != "" ||
-		strings.TrimSpace(c.APIKeyEnv) != "" || c.AllowHTTP
+		strings.TrimSpace(c.APIKeyEnv) != "" ||
+		strings.TrimSpace(c.APIKeyFile) != "" || c.AllowHTTP
 	if !configured {
 		return nil
+	}
+	if err := oneSecretSource("[insights]", "api_key_env", c.APIKeyEnv,
+		"api_key_file", c.APIKeyFile); err != nil {
+		return err
 	}
 	if endpoint == "" || model == "" {
 		return errors.New("[insights] endpoint and model are required together")
@@ -1044,8 +1238,6 @@ func (a ArchiveContent) UsageOnly() bool {
 // The SSH transport takes no URL or Token and uses Destination, or Host when
 // Destination is empty, as the ssh destination. A zero/empty Interval disables
 // periodic remote sync for this host.
-//
-//nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type RemoteHost struct {
 	Host      string          `toml:"host" json:"host"`
 	Transport RemoteTransport `toml:"transport,omitempty" json:"transport,omitempty"`
@@ -1085,24 +1277,37 @@ type SessionSource struct {
 	Agent   parser.AgentType `toml:"agent" json:"agent"`
 	Dir     string           `toml:"dir" json:"dir"`
 	Machine string           `toml:"machine,omitempty" json:"machine,omitempty"`
+	// Identities names a project identity file that the source machine
+	// exported with 'agentsview project identities'.
+	Identities string `toml:"identities,omitempty" json:"-"`
 }
 
 type sessionSourceConfig struct {
-	Agent   string  `toml:"agent"`
-	Dir     string  `toml:"dir"`
-	Machine *string `toml:"machine"`
+	Agent      string  `toml:"agent"`
+	Dir        string  `toml:"dir"`
+	Machine    *string `toml:"machine"`
+	Identities string  `toml:"identities"`
 }
 
 // Config holds all application configuration.
 //
 //nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type Config struct {
+	env environ.Env
+
+	RawSync RawSyncConfig `json:"raw_sync" toml:"raw_sync"`
 	// CodexCloud is the [agents.codex-cloud] table, read from config.toml
 	// only.
 	CodexCloud CodexCloudConfig `json:"-" toml:"-"`
 	// ClaudeAI is the organizations setting of [agents.claude-ai], read
 	// from config.toml only.
-	ClaudeAI             ClaudeAIConfig              `json:"-" toml:"-"`
+	ClaudeAI ClaudeAIConfig `json:"-" toml:"-"`
+	// ChatGPT is the [agents.chatgpt] table of saved Projects, read from
+	// config.toml and written by UpdateChatGPT.
+	ChatGPT ChatGPTConfig `json:"-" toml:"-"`
+	// T3StateDB is the path of T3 Code's state database. Empty turns off
+	// T3 thread lookups.
+	T3StateDB            string                      `json:"-" toml:"-"`
 	Host                 string                      `json:"host" toml:"host"`
 	Port                 int                         `json:"port" toml:"port"`
 	ChartPalette         ChartPalette                `json:"chart_palette" toml:"chart_palette"`
@@ -1118,15 +1323,18 @@ type Config struct {
 	CursorAdminAPIKey    string                      `json:"cursor_admin_api_key,omitempty" toml:"cursor_admin_api_key"`
 	CursorAdminEmail     string                      `json:"cursor_admin_email,omitempty" toml:"cursor_admin_email"`
 	CursorAdminUserID    string                      `json:"cursor_admin_user_id,omitempty" toml:"cursor_admin_user_id"`
+	ResolvePushLinks     bool                        `json:"resolve_push_links" toml:"resolve_push_links"`
 	GithubToken          string                      `json:"github_token,omitempty" toml:"github_token"`
-	Terminal             TerminalConfig              `json:"terminal,omitempty" toml:"terminal"`
 	AuthToken            string                      `json:"auth_token,omitempty" toml:"auth_token"`
 	RequireAuth          bool                        `json:"require_auth" toml:"require_auth"`
+	AcceptSessionPush    bool                        `json:"-" toml:"accept_session_push"`
 	NoBrowser            bool                        `json:"no_browser" toml:"no_browser"`
 	DisableUpdateCheck   bool                        `json:"disable_update_check" toml:"disable_update_check"`
+	DisablePromo         bool                        `json:"-" toml:"disable_promo"`
 	PersistentDaemon     bool                        `json:"-" toml:"-"`
 	NoSync               bool                        `json:"-" toml:"-"`
 	SkipInitialSync      bool                        `json:"-" toml:"-"`
+	CollectOnNoSync      bool                        `json:"-" toml:"-"`
 	ArchiveContent       ArchiveContent              `json:"archive_content" toml:"archive_content"`
 	PG                   PGConfig                    `json:"pg,omitempty" toml:"pg"`
 	DefaultPG            string                      `json:"default_pg,omitempty" toml:"default_pg"`
@@ -1134,7 +1342,6 @@ type Config struct {
 	ClickHouse           ClickHouseConfig            `json:"clickhouse,omitempty" toml:"clickhouse"`
 	DefaultClickHouse    string                      `json:"default_clickhouse,omitempty" toml:"default_clickhouse"`
 	ClickHouseTargets    map[string]ClickHouseConfig `json:"-" toml:"-"`
-	DuckDB               DuckDBConfig                `json:"duckdb,omitempty" toml:"duckdb"`
 	Vector               VectorConfig                `json:"vector,omitempty" toml:"vector"`
 	Recall               RecallConfig                `json:"recall,omitempty" toml:"recall"`
 	ImageText            ImageTextConfig             `json:"image_text,omitempty" toml:"image_text"`
@@ -1152,16 +1359,40 @@ type Config struct {
 	InstallationCreatedAt time.Time `json:"-" toml:"-"`
 	// LocalMachineName is the display label, defaulting to the system hostname.
 	LocalMachineName string `json:"-" toml:"local_machine_name"`
+	// ReportingMachineID is the machine identity that per-machine reporting
+	// exports name as this host, when it differs from InstallationID.
+	ReportingMachineID string `json:"-" toml:"reporting_machine_id"`
+	// CursorAdminAPIKeyFile names a private file holding the Cursor admin API
+	// key, read by ResolveCursorAdminAPIKey.
+	CursorAdminAPIKeyFile string `json:"-" toml:"cursor_admin_api_key_file"`
+
+	// CursorMaxTranscriptMB is the largest Cursor agent transcript, in MiB,
+	// that sync imports. A larger transcript is skipped with a warning.
+	// Zero means parser.DefaultCursorMaxTranscriptMB.
+	CursorMaxTranscriptMB int `json:"-" toml:"cursor_max_transcript_mb"`
+
+	// AssetsMaxMB caps stored image bytes in MiB; zero disables eviction.
+	AssetsMaxMB              int `json:"-" toml:"assets_max_mb"`
+	ToolPayloadRetentionDays int `json:"tool_payload_retention_days,omitempty" toml:"tool_payload_retention_days"`
 
 	// AgentDirs maps each AgentType to its configured
 	// directories. Single-dir agents store a one-element
 	// slice; unconfigured agents use nil.
 	AgentDirs map[parser.AgentType][]string `json:"-" toml:"-"`
+	// Orca copies login files into chat homes. Only explicitly configured
+	// homes may be offered for whole-directory remote sync.
+	LocalOrcaDirs []string `json:"-" toml:"-"`
+
+	// WorktreeMappings contains validated local project rules from config.toml.
+	WorktreeMappings []worktree.Rule `json:"-" toml:"worktree_mappings,omitempty"`
 
 	// SessionSources contains resolved structured sources. SourceMachines maps
 	// each effective configured root to its machine label for sync.
 	SessionSources []SessionSource                        `json:"-" toml:"-"`
 	SourceMachines map[parser.AgentType]map[string]string `json:"-" toml:"-"`
+	// SourceIdentities maps a remote source machine to the project identity
+	// file it exported, from session_sources identities settings.
+	SourceIdentities map[string]string `json:"-" toml:"-"`
 	// ProviderMetadata holds provider-resolved metadata directories keyed by
 	// canonical transcript root. It is computed once while loading configuration.
 	ProviderMetadata     map[parser.AgentType]map[string][]string `json:"-" toml:"-"`
@@ -1176,8 +1407,13 @@ type Config struct {
 	// set so loadFile doesn't override env-set values.
 	agentDirSource map[parser.AgentType]dirSource
 
+	fileAgentDirs    map[parser.AgentType][]string
+	defaultAgentDirs map[parser.AgentType][]string
+	envAgentDirs     map[parser.AgentType][]string
+
 	ResultContentBlockedCategories []string         `json:"result_content_blocked_categories,omitempty" toml:"result_content_blocked_categories"`
 	ToolResultImages               ToolResultImages `json:"tool_result_images,omitempty" toml:"tool_result_images"`
+	NoTrailerScan                  bool             `json:"disable_commit_trailer_scan,omitempty" toml:"disable_commit_trailer_scan"`
 
 	// SyncIncludeCwdPrefixes, when non-empty, restricts local session
 	// ingestion to sessions whose working directory equals one of the
@@ -1209,8 +1445,12 @@ type Config struct {
 	SyncIdleAfter     time.Duration `json:"sync_idle_after,omitzero" toml:"sync_idle_after"`
 	DaemonIdleTimeout time.Duration `json:"daemon_idle_timeout,omitzero" toml:"daemon_idle_timeout"`
 
-	// SyncInterval is the minimum time between starts of watcher-triggered syncs.
+	// SyncInterval is the minimum time between starts of watcher-triggered
+	// syncs while someone is watching the archive, and in archive push commands.
 	SyncInterval time.Duration `json:"sync_interval,omitzero" toml:"sync_interval"`
+	// BackgroundSyncInterval is the same minimum for the daemon while nobody is
+	// watching. Restart to apply changes.
+	BackgroundSyncInterval time.Duration `json:"background_sync_interval,omitzero" toml:"background_sync_interval"`
 
 	ModelAliases       map[string]string          `json:"model_aliases,omitempty" toml:"model_aliases"`
 	CustomModelPricing map[string]CustomModelRate `json:"custom_model_pricing,omitempty" toml:"custom_model_pricing"`
@@ -1229,6 +1469,8 @@ type Config struct {
 	HostExplicit bool `json:"-" toml:"-"`
 	// PortExplicit is true when the user passed --port on the CLI.
 	PortExplicit bool `json:"-" toml:"-"`
+	// AuthSettingsSaved records that Settings owns authentication for this lifetime.
+	AuthSettingsSaved bool `json:"-" toml:"-"`
 
 	// DeploymentEmbeddings is the embedding transport from deployment env,
 	// set only without a [vector] section.
@@ -1265,6 +1507,13 @@ func (c *Config) UnmarshalJSONFrom(in *jsontext.Decoder) error {
 	return nil
 }
 
+// BackgroundSyncFloor is the minimum time between watcher-triggered syncs in
+// the daemon while nobody is watching the archive: background_sync_interval,
+// or sync_interval when that is longer or the background interval is off.
+func (c Config) BackgroundSyncFloor() time.Duration {
+	return max(c.BackgroundSyncInterval, c.SyncInterval)
+}
+
 func (c Config) ResolvedChartPalette() ChartPalette {
 	if c.ChartPalette == "" {
 		return DefaultChartPalette
@@ -1285,24 +1534,27 @@ func (c Config) AgentDisabled(agent parser.AgentType) bool {
 	return slices.Contains(c.DisabledAgents, agent)
 }
 
+// HasEnabledS3Root reports whether any enabled agent scans an S3 root.
+func (c Config) HasEnabledS3Root() bool {
+	for agent, roots := range c.AgentDirs {
+		if c.AgentDisabled(agent) {
+			continue
+		}
+		for _, root := range roots {
+			if strings.HasPrefix(root, "s3://") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (c Config) ConfiguredDirs(agent parser.AgentType) []string {
 	return append([]string(nil), c.AgentDirs[agent]...)
 }
 
 func (c Config) ResolveDirs(agent parser.AgentType) []string {
 	return c.ConfiguredDirs(agent)
-}
-
-// LocalProviderFactories returns the provider set used for local filesystem
-// ingestion. Remote import and export deliberately use the full registry.
-func (c Config) LocalProviderFactories() []parser.ProviderFactory {
-	factories := parser.ProviderFactories()
-	for i, factory := range factories {
-		factories[i] = parser.ConfigureProviderFactory(factory, c.ProviderMetadata[factory.Definition().Type])
-	}
-	return slices.DeleteFunc(factories, func(factory parser.ProviderFactory) bool {
-		return c.AgentDisabled(factory.Definition().Type)
-	})
 }
 
 func NormalizeDisabledAgents(
@@ -1356,6 +1608,16 @@ func (c *Config) IsUserConfigured(
 // passed to remote sync. Returns an aggregated error naming every
 // offending entry, or nil when all entries are valid.
 func (c Config) ValidateRemoteHosts() error {
+	return c.validateRemoteHosts(false)
+}
+
+// ValidateAutomaticRemoteHosts validates identities for all hosts and transports
+// only for hosts selected for automatic collection.
+func (c Config) ValidateAutomaticRemoteHosts() error {
+	return c.validateRemoteHosts(true)
+}
+
+func (c Config) validateRemoteHosts(automaticOnly bool) error {
 	var problems []string
 	seen := make(map[string]int, len(c.RemoteHosts))
 	for i, h := range c.RemoteHosts {
@@ -1368,7 +1630,9 @@ func (c Config) ValidateRemoteHosts() error {
 				fmt.Sprintf("entry %d (%q): invalid interval %s",
 					i+1, h.Host, h.Interval))
 		}
-		problems = append(problems, validateRemoteTransport(i+1, h)...)
+		if !automaticOnly || h.Interval > 0 {
+			problems = append(problems, validateRemoteTransport(i+1, h)...)
+		}
 		// Remote sync namespaces sessions and cached state by host.
 		if h.Host != "" {
 			if first, ok := seen[h.Host]; ok {
@@ -1447,8 +1711,8 @@ func validateRemoteHTTPURL(raw string) error {
 }
 
 // Default returns a Config with default values.
-func Default() (Config, error) {
-	home, err := os.UserHomeDir()
+func (l Loader) Default() (Config, error) {
+	home, err := l.env.HomeDir()
 	if err != nil {
 		return Config{}, fmt.Errorf(
 			"determining home directory: %w", err,
@@ -1465,13 +1729,15 @@ func Default() (Config, error) {
 
 	agentDirs := make(map[parser.AgentType][]string)
 	agentDirSource := make(map[parser.AgentType]dirSource)
+	defaultAgentDirs := make(map[parser.AgentType][]string)
+	var localOrcaDirs []string
 	for _, def := range parser.Registry {
 		dirs := make([]string, 0, len(def.DefaultDirs))
 		root := ""
 		if def.DefaultRootEnvVar != "" {
-			root = os.Getenv(def.DefaultRootEnvVar)
+			root = l.env.Get(def.DefaultRootEnvVar)
 		}
-		for _, rel := range def.DefaultDirs {
+		for _, rel := range DefaultDirsForHome(def, home) {
 			if root != "" {
 				dirs = append(dirs, reRootDefaultDir(root, rel, def.DefaultRootDir))
 				continue
@@ -1479,23 +1745,47 @@ func Default() (Config, error) {
 			dirs = append(dirs, filepath.Join(home, rel))
 		}
 		if def.Type == parser.AgentCodeBuddy && runtime.GOOS == "windows" {
-			if localAppData := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(localAppData) {
+			if localAppData := l.env.Get("LOCALAPPDATA"); filepath.IsAbs(localAppData) {
 				dirs[0] = filepath.Join(localAppData, "CodeBuddyExtension", "Data")
+			}
+		}
+		// CODEBUDDY_CONFIG_DIR relocates the CodeBuddy CLI and IDE 5.x home,
+		// as it does for CodeBuddy itself.
+		if def.Type == parser.AgentCodeBuddy {
+			if home := l.env.Get("CODEBUDDY_CONFIG_DIR"); strings.TrimSpace(home) != "" && filepath.IsAbs(home) {
+				dirs[len(dirs)-1] = filepath.Join(home, "projects")
 			}
 		}
 		// XDG_STATE_HOME replaces the state directory, including both .local
 		// and state components of the home-relative default.
 		if def.Type == parser.AgentEvener {
-			if stateHome := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(stateHome) {
+			if stateHome := l.env.Get("XDG_STATE_HOME"); filepath.IsAbs(stateHome) {
 				dirs = []string{filepath.Join(stateHome, "evener")}
+			}
+		}
+		// Alma's folder follows XDG_CONFIG_HOME on Linux and APPDATA on
+		// Windows, as Electron's does. On macOS this is already the default.
+		if def.Type == parser.AgentAlma {
+			if configDir, err := l.env.ConfigDir(); err == nil && filepath.IsAbs(configDir) {
+				standard := ".config/alma"
+				if runtime.GOOS == "windows" {
+					standard = "AppData/Roaming/alma"
+				}
+				if i := slices.Index(def.DefaultDirs, standard); i >= 0 && runtime.GOOS != "darwin" {
+					dirs[i] = filepath.Join(configDir, "alma")
+				}
+			}
+			// The server without a desktop app keeps its data here instead.
+			if dataHome := l.env.Get("XDG_DATA_HOME"); filepath.IsAbs(dataHome) {
+				dirs[slices.Index(def.DefaultDirs, ".local/share/alma")] = filepath.Join(dataHome, "alma")
 			}
 		}
 		// CRUSH_GLOBAL_DATA and XDG_DATA_HOME override Crush's default
 		// data directory following the upstream XDG conventions.
 		if def.Type == parser.AgentCrush && root == "" {
-			if crushGlobal := os.Getenv("CRUSH_GLOBAL_DATA"); crushGlobal != "" && filepath.IsAbs(crushGlobal) {
+			if crushGlobal := l.env.Get("CRUSH_GLOBAL_DATA"); crushGlobal != "" && filepath.IsAbs(crushGlobal) {
 				dirs = []string{crushGlobal}
-			} else if xdgData := os.Getenv("XDG_DATA_HOME"); xdgData != "" && filepath.IsAbs(xdgData) {
+			} else if xdgData := l.env.Get("XDG_DATA_HOME"); xdgData != "" && filepath.IsAbs(xdgData) {
 				dirs = []string{filepath.Join(xdgData, "crush")}
 			}
 		}
@@ -1508,11 +1798,21 @@ func Default() (Config, error) {
 				filepath.Join(home, ".hermes", "profiles"),
 			)
 		}
+		if root == "" {
+			extra := resolveMetaHarnessDefaultDirs(l.env, def.Type, home)
+			if def.Type == parser.AgentAntigravity {
+				localOrcaDirs = extra
+			}
+			dirs = append(dirs, extra...)
+		}
 		agentDirs[def.Type] = dirs
+		defaultAgentDirs[def.Type] = slices.Clone(dirs)
 		agentDirSource[def.Type] = dirDefault
 	}
 
-	return Config{
+	cfg := Config{
+		env:                            l.env,
+		T3StateDB:                      T3CodeStateDB(l.env, home),
 		Host:                           "127.0.0.1",
 		Port:                           8080,
 		ChartPalette:                   DefaultChartPalette,
@@ -1522,14 +1822,18 @@ func Default() (Config, error) {
 		WriteTimeout:                   30 * time.Second,
 		LocalMachineName:               hostname,
 		AgentDirs:                      agentDirs,
+		LocalOrcaDirs:                  localOrcaDirs,
 		agentDirSource:                 agentDirSource,
+		defaultAgentDirs:               defaultAgentDirs,
+		envAgentDirs:                   make(map[parser.AgentType][]string),
 		SourceMachines:                 make(map[parser.AgentType]map[string]string),
 		WatchExcludePatterns:           []string{".git", "node_modules", "__pycache__", ".venv", "venv", "vendor", ".next", "*.lock*"},
 		ResultContentBlockedCategories: []string{"Read", "Glob"},
 		EventsCoalesceInterval:         10 * time.Second,
 		DaemonIdleTimeout:              20 * time.Minute,
 		SyncIdleAfter:                  10 * time.Minute,
-		SyncInterval:                   5 * time.Second,
+		SyncInterval:                   defaultSyncInterval,
+		BackgroundSyncInterval:         defaultBackgroundSyncInterval,
 		Agent:                          map[string]AgentConfig{},
 		CodexCloud:                     defaultCodexCloudConfig(),
 		Vector: VectorConfig{
@@ -1551,7 +1855,9 @@ func Default() (Config, error) {
 		},
 		Friction: FrictionConfig{BackfillDays: DefaultFrictionBackfillDays},
 		Kata:     defaultKataConfig(),
-	}, nil
+	}
+	cfg.shareEnv()
+	return cfg, nil
 }
 
 func reRootDefaultDir(root, rel, defaultRoot string) string {
@@ -1584,6 +1890,18 @@ func dedupeTrimmedStrings(values []string) []string {
 	return out
 }
 
+// DefaultDirsForHome returns the relative session directories selected for this home.
+func DefaultDirsForHome(def parser.AgentDef, home string) []string {
+	if def.Type != parser.AgentQwenPaw {
+		return def.DefaultDirs
+	}
+	// QwenPaw keeps using an existing CoPaw installation after the rename.
+	if _, err := os.Stat(filepath.Join(home, ".copaw")); err == nil {
+		return def.DefaultDirs[:1]
+	}
+	return def.DefaultDirs[1:]
+}
+
 // AgentHomeDirs derives the native session roots that an agent keeps under
 // an alternate home directory, mirroring how DefaultRootEnvVar re-roots the
 // agent's default directories. It returns nil for agents without defaults.
@@ -1592,7 +1910,7 @@ func AgentHomeDirs(def parser.AgentDef, home string) []string {
 		return nil
 	}
 	dirs := make([]string, 0, len(def.DefaultDirs))
-	for _, rel := range def.DefaultDirs {
+	for _, rel := range DefaultDirsForHome(def, home) {
 		dirs = append(dirs, reRootDefaultDir(home, rel, def.DefaultRootDir))
 	}
 	return dirs
@@ -1601,8 +1919,8 @@ func AgentHomeDirs(def parser.AgentDef, home string) []string {
 // Load builds a Config by layering: defaults < config file < env < flags.
 // The provided FlagSet must already be parsed by the caller.
 // Only flags that were explicitly set override the lower layers.
-func Load(fs *flag.FlagSet) (Config, error) {
-	cfg, err := loadConfigLayers(0)
+func (l Loader) Load(fs *flag.FlagSet) (Config, error) {
+	cfg, err := l.loadConfigLayers(0)
 	if err != nil {
 		return cfg, err
 	}
@@ -1614,13 +1932,29 @@ func Load(fs *flag.FlagSet) (Config, error) {
 }
 
 // LoadPFlags builds a Config from a parsed Cobra/pflag FlagSet.
-func LoadPFlags(fs *pflag.FlagSet) (Config, error) {
-	return LoadPFlagsFor(fs, 0)
+func (l Loader) LoadPFlags(fs *pflag.FlagSet) (Config, error) {
+	return l.LoadPFlagsFor(fs, 0)
+}
+
+// LoadSettingsRestartConfig keeps a successful Settings auth save authoritative
+// across Settings restarts while reading later edits to the saved config.
+func (l Loader) LoadSettingsRestartConfig(current Config, fs *pflag.FlagSet) (Config, error) {
+	cfg, err := l.LoadPFlags(fs)
+	if err != nil || !current.AuthSettingsSaved {
+		return cfg, err
+	}
+	saved, err := l.loadReadOnlyFor(ScopeLocal, current.DataDir)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.RequireAuth = saved.RequireAuth
+	cfg.AuthSettingsSaved = true
+	return cfg, nil
 }
 
 // LoadPFlagsFor loads a command's config, warning about invalid unused sections.
-func LoadPFlagsFor(fs *pflag.FlagSet, scope ValidationScope) (Config, error) {
-	cfg, err := loadConfigLayers(scope)
+func (l Loader) LoadPFlagsFor(fs *pflag.FlagSet, scope ValidationScope) (Config, error) {
+	cfg, err := l.loadConfigLayers(scope)
 	if err != nil {
 		return cfg, err
 	}
@@ -1635,8 +1969,8 @@ func LoadPFlagsFor(fs *pflag.FlagSet, scope ValidationScope) (Config, error) {
 // replica or mirror instead of the local archive, from a parsed Cobra/pflag
 // FlagSet. It uses isolated serve defaults so the remote serve never picks up
 // the local archive path.
-func LoadRemoteServePFlags(fs *pflag.FlagSet) (Config, error) {
-	cfg, err := loadPGServeBase()
+func (l Loader) LoadRemoteServePFlags(fs *pflag.FlagSet) (Config, error) {
+	cfg, err := l.loadPGServeBase()
 	if err != nil {
 		return cfg, err
 	}
@@ -1647,8 +1981,8 @@ func LoadRemoteServePFlags(fs *pflag.FlagSet) (Config, error) {
 	return cfg, nil
 }
 
-func loadPGServeBase() (Config, error) {
-	cfg, err := Default()
+func (l Loader) loadPGServeBase() (Config, error) {
+	cfg, err := l.Default()
 	if err != nil {
 		return cfg, err
 	}
@@ -1679,13 +2013,13 @@ func loadPGServeBase() (Config, error) {
 // LoadMinimal builds a Config from defaults, env, and config file,
 // without parsing CLI flags. Use this for subcommands that manage
 // their own flag sets.
-func LoadMinimal() (Config, error) {
-	return LoadMinimalFor(0)
+func (l Loader) LoadMinimal() (Config, error) {
+	return l.LoadMinimalFor(0)
 }
 
 // LoadMinimalFor loads a command's config without flags. Zero scope is strict.
-func LoadMinimalFor(scope ValidationScope) (Config, error) {
-	cfg, err := loadConfigLayers(scope)
+func (l Loader) LoadMinimalFor(scope ValidationScope) (Config, error) {
+	cfg, err := l.loadConfigLayers(scope)
 	if err != nil {
 		return cfg, err
 	}
@@ -1696,8 +2030,8 @@ func LoadMinimalFor(scope ValidationScope) (Config, error) {
 }
 
 // loadConfigLayers leaves runtime roots unresolved until flags are applied.
-func loadConfigLayers(scope ValidationScope) (Config, error) {
-	cfg, err := Default()
+func (l Loader) loadConfigLayers(scope ValidationScope) (Config, error) {
+	cfg, err := l.Default()
 	if err != nil {
 		return cfg, err
 	}
@@ -1734,23 +2068,23 @@ func finishLoadedConfig(cfg *Config) error {
 // LoadReadOnly builds a Config from defaults, env, and config.toml without
 // writing config migrations or generated secrets. Use it for diagnostic
 // commands that must not mutate user state.
-func LoadReadOnly() (Config, error) {
-	return LoadReadOnlyFor(0)
+func (l Loader) LoadReadOnly() (Config, error) {
+	return l.LoadReadOnlyFor(0)
 }
 
 // LoadReadOnlyFor loads scoped config without migrations or generated secrets.
-func LoadReadOnlyFor(scope ValidationScope) (Config, error) {
-	return loadReadOnlyFor(scope, "")
+func (l Loader) LoadReadOnlyFor(scope ValidationScope) (Config, error) {
+	return l.loadReadOnlyFor(scope, "")
 }
 
 // LoadReadOnlyAt validates the complete config in dataDir, including deployment
 // environment, without migrations or generated secrets.
-func LoadReadOnlyAt(dataDir string) (Config, error) {
-	return loadReadOnlyFor(0, dataDir)
+func (l Loader) LoadReadOnlyAt(dataDir string) (Config, error) {
+	return l.loadReadOnlyFor(0, dataDir)
 }
 
-func loadReadOnlyFor(scope ValidationScope, dataDir string) (Config, error) {
-	cfg, err := Default()
+func (l Loader) loadReadOnlyFor(scope ValidationScope, dataDir string) (Config, error) {
+	cfg, err := l.Default()
 	if err != nil {
 		return cfg, err
 	}
@@ -1817,7 +2151,7 @@ func (c *Config) migrateJSONToTOML() error {
 		if err := toml.NewEncoder(&buf).Encode(m); err != nil {
 			return fmt.Errorf("encoding config.toml: %w", err)
 		}
-		if err := os.WriteFile(tomlPath, buf.Bytes(), 0o600); err != nil {
+		if err := writeConfigFileAtomically(tomlPath, buf.Bytes()); err != nil {
 			return fmt.Errorf("writing config.toml: %w", err)
 		}
 		if err := atomicfile.Replace(jsonPath, jsonPath+".bak"); err != nil {
@@ -1836,7 +2170,9 @@ func (c *Config) loadFileReadOnly() error {
 }
 
 func (c *Config) loadFileWithMigration(migrate bool) error {
-	if migrate {
+	envHosted, envSet, envErr := hostedRawEnv(c.env)
+	canMigrate := migrate && envErr == nil
+	if canMigrate {
 		if err := c.migrateJSONToTOML(); err != nil {
 			return err
 		}
@@ -1845,17 +2181,35 @@ func (c *Config) loadFileWithMigration(migrate bool) error {
 		}
 	}
 
+	if err := c.loadConfigFile(canMigrate); err != nil {
+		return err
+	}
+	if envErr != nil {
+		return envErr
+	}
+	if envSet {
+		c.RawSync.Hosted = envHosted
+	}
+	// The variable only opts out, so it cannot undo an opt-out in the file.
+	if v := c.env.Get("AGENTSVIEW_DISABLE_UPDATE_CHECK"); v == "1" || v == "true" {
+		c.DisableUpdateCheck = true
+	}
+	// KENN_NO_PROMO is shared by Kenn tools and also only opts out.
+	if v := c.env.Get("KENN_NO_PROMO"); v == "1" || v == "true" {
+		c.DisablePromo = true
+	}
+	return nil
+}
+
+func (c *Config) loadConfigFile(migrated bool) error {
 	path := c.configPath()
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		if migrate {
+	data, err := readSharedFile(path)
+	if os.IsNotExist(err) {
+		if migrated {
 			return nil
 		}
 		return c.loadLegacyJSONReadOnly()
-	} else if err != nil {
-		return fmt.Errorf("checking config: %w", err)
 	}
-
-	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("reading config: %w", err)
 	}
@@ -1947,12 +2301,19 @@ func (c *Config) applyConfigTOML(data string) error {
 		return err
 	}
 	var file struct {
+		RawSync                        any                    `toml:"raw_sync"`
 		LocalMachineName               *string                `toml:"local_machine_name"`
+		ReportingMachineID             string                 `toml:"reporting_machine_id"`
 		GithubToken                    string                 `toml:"github_token"`
+		ResolvePushLinks               bool                   `toml:"resolve_push_links"`
 		CursorSecret                   string                 `toml:"cursor_secret"`
 		CursorAdminAPIKey              string                 `toml:"cursor_admin_api_key"`
+		CursorAdminAPIKeyFile          string                 `toml:"cursor_admin_api_key_file"`
 		CursorAdminEmail               string                 `toml:"cursor_admin_email"`
 		CursorAdminUserID              string                 `toml:"cursor_admin_user_id"`
+		CursorMaxTranscriptMB          int                    `toml:"cursor_max_transcript_mb"`
+		ToolPayloadRetentionDays       int                    `toml:"tool_payload_retention_days"`
+		AssetsMaxMB                    int                    `toml:"assets_max_mb"`
 		Host                           string                 `toml:"host"`
 		Port                           int                    `toml:"port"`
 		ChartPalette                   ChartPalette           `toml:"chart_palette"`
@@ -1966,17 +2327,18 @@ func (c *Config) applyConfigTOML(data string) error {
 		ScanProtectedPaths             bool                   `toml:"scan_protected_paths"`
 		ResultContentBlockedCategories []string               `toml:"result_content_blocked_categories"`
 		ToolResultImages               string                 `toml:"tool_result_images"`
-		Terminal                       TerminalConfig         `toml:"terminal"`
+		NoTrailerScan                  bool                   `toml:"disable_commit_trailer_scan"`
 		AuthToken                      string                 `toml:"auth_token"`
 		RequireAuth                    bool                   `toml:"require_auth"`
+		AcceptSessionPush              bool                   `toml:"accept_session_push"`
 		RemoteAccess                   bool                   `toml:"remote_access"`
 		DisableUpdateCheck             bool                   `toml:"disable_update_check"`
+		DisablePromo                   bool                   `toml:"disable_promo"`
 		ArchiveContent                 string                 `toml:"archive_content"`
 		DefaultPG                      string                 `toml:"default_pg"`
 		PG                             PGConfig               `toml:"pg"`
 		DefaultClickHouse              string                 `toml:"default_clickhouse"`
 		ClickHouse                     ClickHouseConfig       `toml:"clickhouse"`
-		DuckDB                         DuckDBConfig           `toml:"duckdb"`
 		Vector                         VectorConfig           `toml:"vector"`
 		Recall                         RecallConfig           `toml:"recall"`
 		ImageText                      ImageTextConfig        `toml:"image_text"`
@@ -1990,19 +2352,40 @@ func (c *Config) applyConfigTOML(data string) error {
 		DaemonIdleTimeout              time.Duration          `toml:"daemon_idle_timeout"`
 		SyncIdleAfter                  time.Duration          `toml:"sync_idle_after"`
 		SyncInterval                   time.Duration          `toml:"sync_interval"`
+		BackgroundSyncInterval         time.Duration          `toml:"background_sync_interval"`
 		RemoteHosts                    []RemoteHost           `toml:"remote_hosts"`
 		ArchiveSources                 []ArchiveSource        `toml:"archive_sources"`
 		SessionSources                 []sessionSourceConfig  `toml:"session_sources"`
+		WorktreeMappings               []worktree.Rule        `toml:"worktree_mappings"`
 		ModelAliases                   map[string]string      `toml:"model_aliases"`
 	}
 	meta, err := toml.Decode(data, &file)
 	if err != nil {
 		return fmt.Errorf("parsing config: %w", err)
 	}
+	rawSync, err := decodeRawSyncValue(file.RawSync)
+	if err != nil {
+		return err
+	}
+	c.RawSync = rawSync
 	for _, key := range meta.Undecoded() {
-		if len(key) > 0 && key[0] == "archive_sources" {
-			return fmt.Errorf("unknown archive source setting %s", key.String())
+		if len(key) == 0 {
+			continue
 		}
+		switch key[0] {
+		case "archive_sources":
+			return fmt.Errorf("unknown archive source setting %s", key.String())
+		case "worktree_mappings":
+			return fmt.Errorf("unknown worktree mapping setting %s", key.String())
+		case "recall":
+			if len(key) == 3 && key[1] == "extract" {
+				return fmt.Errorf("unknown recall extraction setting %s", key.String())
+			}
+		}
+	}
+	c.WorktreeMappings, err = normalizeWorktreeMappings(c.env, file.WorktreeMappings)
+	if err != nil {
+		return err
 	}
 	c.ArchiveSources = file.ArchiveSources
 	if err := c.ValidateArchiveSources(); err != nil {
@@ -2048,14 +2431,31 @@ func (c *Config) applyConfigTOML(data string) error {
 		}
 		c.LocalMachineName = name
 	}
-	if file.CursorAdminAPIKey != "" && c.CursorAdminAPIKey == "" {
+	if file.ReportingMachineID != "" {
+		if err := ValidateInstallationID(file.ReportingMachineID); err != nil {
+			return fmt.Errorf("reporting_machine_id: %w", err)
+		}
+		c.ReportingMachineID = file.ReportingMachineID
+	}
+	if err := oneSecretSource("", "cursor_admin_api_key", file.CursorAdminAPIKey,
+		"cursor_admin_api_key_file", file.CursorAdminAPIKeyFile); err != nil {
+		return err
+	}
+	// An environment key replaces both config-file sources.
+	if c.CursorAdminAPIKey == "" {
 		c.CursorAdminAPIKey = file.CursorAdminAPIKey
+		c.CursorAdminAPIKeyFile = strings.TrimSpace(file.CursorAdminAPIKeyFile)
 	}
 	if file.CursorAdminEmail != "" && c.CursorAdminEmail == "" {
 		c.CursorAdminEmail = file.CursorAdminEmail
 	}
 	if file.CursorAdminUserID != "" && c.CursorAdminUserID == "" {
 		c.CursorAdminUserID = file.CursorAdminUserID
+	}
+	c.AssetsMaxMB = file.AssetsMaxMB
+	c.ToolPayloadRetentionDays = file.ToolPayloadRetentionDays
+	if file.CursorMaxTranscriptMB != 0 {
+		c.CursorMaxTranscriptMB = file.CursorMaxTranscriptMB
 	}
 	if file.Host != "" {
 		c.Host = file.Host
@@ -2113,14 +2513,17 @@ func (c *Config) applyConfigTOML(data string) error {
 		}
 		c.ToolResultImages = policy
 	}
-	if file.Terminal.Mode != "" {
-		c.Terminal = file.Terminal
+	if meta.IsDefined("disable_commit_trailer_scan") {
+		c.NoTrailerScan = file.NoTrailerScan
 	}
 	if file.AuthToken != "" && c.AuthToken == "" {
 		c.AuthToken = file.AuthToken
 	}
 	c.RequireAuth = file.RequireAuth || file.RemoteAccess
+	c.AcceptSessionPush = file.AcceptSessionPush
 	c.DisableUpdateCheck = file.DisableUpdateCheck
+	c.DisablePromo = file.DisablePromo
+	c.ResolvePushLinks = file.ResolvePushLinks
 	if meta.IsDefined("archive_content") {
 		policy, err := ParseArchiveContent(file.ArchiveContent)
 		if err != nil {
@@ -2204,32 +2607,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		if legacyCH.PushBatchSize != nil {
 			c.ClickHouse.PushBatchSize = legacyCH.PushBatchSize
 		}
-	}
-	// Merge duckdb field-by-field so env vars override only
-	// the fields they set, preserving config-file settings.
-	if file.DuckDB.Path != "" && c.DuckDB.Path == "" {
-		c.DuckDB.Path = file.DuckDB.Path
-	}
-	if file.DuckDB.URL != "" && c.DuckDB.URL == "" {
-		c.DuckDB.URL = file.DuckDB.URL
-	}
-	if file.DuckDB.Token != "" && c.DuckDB.Token == "" {
-		c.DuckDB.Token = file.DuckDB.Token
-	}
-	if file.DuckDB.MachineName != "" && c.DuckDB.MachineName == "" {
-		c.DuckDB.MachineName = file.DuckDB.MachineName
-	}
-	if file.DuckDB.AllowInsecure {
-		c.DuckDB.AllowInsecure = true
-	}
-	if file.DuckDB.AttachTimeout != 0 && c.DuckDB.AttachTimeout == 0 {
-		c.DuckDB.AttachTimeout = file.DuckDB.AttachTimeout
-	}
-	if file.DuckDB.Projects != nil && c.DuckDB.Projects == nil {
-		c.DuckDB.Projects = file.DuckDB.Projects
-	}
-	if file.DuckDB.ExcludeProjects != nil && c.DuckDB.ExcludeProjects == nil {
-		c.DuckDB.ExcludeProjects = file.DuckDB.ExcludeProjects
+		mergeClickHouseTuning(&c.ClickHouse.ClickHouseTuning, legacyCH.ClickHouseTuning)
 	}
 	if file.Vector.Enabled {
 		c.Vector.Enabled = true
@@ -2242,6 +2620,12 @@ func (c *Config) applyConfigTOML(data string) error {
 	// section fields' treatment even though both currently agree.
 	if meta.IsDefined("vector", "include_automated") {
 		c.Vector.IncludeAutomated = file.Vector.IncludeAutomated
+	}
+	if meta.IsDefined("vector", "agents") {
+		c.Vector.Agents = file.Vector.Agents
+	}
+	if meta.IsDefined("vector", "roles") {
+		c.Vector.Roles = file.Vector.Roles
 	}
 	if meta.IsDefined("vector", "recall_max_revision_lag") {
 		c.Vector.RecallMaxRevisionLag = file.Vector.RecallMaxRevisionLag
@@ -2276,22 +2660,30 @@ func (c *Config) applyConfigTOML(data string) error {
 	if meta.IsDefined("vector", "embeddings", "servers") {
 		c.Vector.Embeddings.Servers = normalizedEmbeddingsServers(file.Vector.Embeddings.Servers, meta)
 	}
-	if c.Vector.Enabled && c.Vector.Embeddings.Model == "" && !meta.IsDefined("vector", "embeddings", "servers") {
-		c.Vector.Embeddings.Model = defaultNomicModel
+	nomic := hasImplicitNomicRecipe(func(key string) bool { return meta.IsDefined("vector", "embeddings", key) })
+	if (c.Vector.Enabled || nomic) && c.Vector.Embeddings.Model == "" && !meta.IsDefined("vector", "embeddings", "servers") {
+		c.Vector.Embeddings.Model = defaultModel
+		if nomic {
+			c.Vector.Embeddings.Model = defaultNomicModel
+		}
+		info, _ := embedlocal.TextInfoFor(c.Vector.Embeddings.Model)
 		if !meta.IsDefined("vector", "embeddings", "dimension") {
-			c.Vector.Embeddings.Dimension = 768
+			c.Vector.Embeddings.Dimension = info.Dimensions
 		}
 		if !meta.IsDefined("vector", "embeddings", "max_input_chars") {
-			c.Vector.Embeddings.MaxInputChars = 4000
+			c.Vector.Embeddings.MaxInputChars = graniteMaxInputChars
+			if nomic {
+				c.Vector.Embeddings.MaxInputChars = nomicMaxInputChars
+			}
 		}
 		if !meta.IsDefined("vector", "embeddings", "model_context_tokens") {
-			c.Vector.Embeddings.ModelContextTokens = 2048
+			c.Vector.Embeddings.ModelContextTokens = info.MaxTokens
 		}
 		if !meta.IsDefined("vector", "embeddings", "query_prefix") {
-			c.Vector.Embeddings.QueryPrefix = "search_query: "
+			c.Vector.Embeddings.QueryPrefix = info.QueryPrefix
 		}
 		if !meta.IsDefined("vector", "embeddings", "document_prefix") {
-			c.Vector.Embeddings.DocumentPrefix = "search_document: "
+			c.Vector.Embeddings.DocumentPrefix = info.DocumentPrefix
 		}
 	}
 	if file.Vector.Embed.RunAfterSync != nil {
@@ -2299,6 +2691,9 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	if meta.IsDefined("vector", "embed", "recall") {
 		c.Vector.Embed.Recall = file.Vector.Embed.Recall
+	}
+	if meta.IsDefined("vector", "embed", "settle_after") {
+		c.Vector.Embed.SettleAfter = file.Vector.Embed.SettleAfter
 	}
 	if file.Vector.Embed.BackstopInterval != "" {
 		c.Vector.Embed.BackstopInterval = file.Vector.Embed.BackstopInterval
@@ -2315,6 +2710,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		c.Insights.Endpoint = strings.TrimSpace(c.Insights.Endpoint)
 		c.Insights.Model = strings.TrimSpace(c.Insights.Model)
 		c.Insights.APIKeyEnv = strings.TrimSpace(c.Insights.APIKeyEnv)
+		c.Insights.APIKeyFile = strings.TrimSpace(c.Insights.APIKeyFile)
 		c.Insights.DefaultAgent = strings.ToLower(
 			strings.TrimSpace(c.Insights.DefaultAgent),
 		)
@@ -2366,6 +2762,9 @@ func (c *Config) applyConfigTOML(data string) error {
 	if meta.IsDefined("sync_interval") {
 		c.SyncInterval = file.SyncInterval
 	}
+	if meta.IsDefined("background_sync_interval") {
+		c.BackgroundSyncInterval = file.BackgroundSyncInterval
+	}
 	if file.Automated.Prefixes != nil {
 		c.Automated.Prefixes = file.Automated.Prefixes
 	}
@@ -2414,6 +2813,7 @@ func (c *Config) applyConfigTOML(data string) error {
 
 	c.CodexCloud = parseCodexCloudTable(c.configPath(), raw["agents"])
 	c.ClaudeAI = parseClaudeAITable(c.configPath(), raw["agents"])
+	c.ChatGPT = parseChatGPTTable(c.configPath(), raw["agents"])
 	if err := c.applyAgentDirectories(raw["agents"]); err != nil {
 		return err
 	}
@@ -2430,11 +2830,129 @@ func (c *Config) ConfiguredAgentHomes(agent parser.AgentType) []string {
 	return append([]string(nil), homes...)
 }
 
+// Interval settings take these values while the config file omits their keys.
+const (
+	defaultSyncInterval           = 5 * time.Second
+	defaultBackgroundSyncInterval = 10 * time.Minute
+)
+
+// ScanDirs returns the primary configured roots, excluding homes and sources.
+func (c *Config) ScanDirs(agent parser.AgentType) ([]string, string) {
+	if dirs, ok := c.envAgentDirs[agent]; ok {
+		return slices.Clone(dirs), "env"
+	}
+	if dirs, ok := c.fileAgentDirs[agent]; ok {
+		cleaned := make([]string, 0, len(dirs))
+		for _, dir := range dedupeTrimmedStrings(dirs) {
+			if !containsSessionRoot(c.env, cleaned, dir) {
+				cleaned = append(cleaned, dir)
+			}
+		}
+		return cleaned, "saved"
+	}
+	return slices.Clone(c.defaultAgentDirs[agent]), "default"
+}
+
+// SavedAgentDirs returns the file value, with nil meaning the key is absent.
+func (c *Config) SavedAgentDirs(agent parser.AgentType) []string {
+	return slices.Clone(c.fileAgentDirs[agent])
+}
+
+// NormalizeAgentDirs validates editable roots while retaining their spelling,
+// except that an S3 scheme is lowercased to the form discovery recognizes.
+func (c *Config) NormalizeAgentDirs(values map[string][]string) (map[parser.AgentType][]string, error) {
+	out := make(map[parser.AgentType][]string, len(values))
+	for name, dirs := range values {
+		agent := parser.AgentType(strings.ToLower(strings.TrimSpace(name)))
+		def, ok := parser.AgentByType(agent)
+		if !ok || (!def.FileBased && def.EnvVar == "") || def.DataDirRoot != "" {
+			return nil, fmt.Errorf("scan_dirs: unsupported session provider %q", name)
+		}
+		if _, ok := out[agent]; ok {
+			return nil, fmt.Errorf("scan_dirs: duplicate provider %q", name)
+		}
+		if _, ok := c.envAgentDirs[agent]; ok {
+			return nil, fmt.Errorf("scan_dirs: an environment variable controls %s folders", agent)
+		}
+		if dirs == nil {
+			out[agent] = nil
+			continue
+		}
+		cleaned := make([]string, 0, len(dirs))
+		for _, raw := range dirs {
+			dir := canonicalS3Scheme(fsname.UnquoteWindowsPath(strings.TrimSpace(raw)))
+			if dir == "" {
+				continue
+			}
+			if containsSessionRoot(c.env, cleaned, dir) {
+				return nil, fmt.Errorf("scan_dirs: folder %q is already listed", dir)
+			}
+			if _, _, err := normalizeRuntimeSessionRoot(c.env, agent, dir); err != nil {
+				return nil, fmt.Errorf("scan_dirs: %s: %w", agent, err)
+			}
+			if rest, isS3 := strings.CutPrefix(dir, "s3://"); isS3 {
+				bucket, _, _ := strings.Cut(rest, "/")
+				u, err := url.Parse("s3://" + bucket)
+				if err != nil || u.Host == "" {
+					return nil, fmt.Errorf("scan_dirs: S3 root %q must include a bucket", dir)
+				}
+				if strings.ContainsAny(bucket, "?#") {
+					return nil, fmt.Errorf("scan_dirs: S3 root %q cannot contain a query or fragment", dir)
+				}
+			}
+			if !filepath.IsAbs(dir) && !strings.HasPrefix(dir, "~/") && !strings.HasPrefix(dir, "s3://") && !slices.Contains(c.fileAgentDirs[agent], dir) {
+				return nil, fmt.Errorf("scan_dirs: %q: use an absolute path or a path starting with ~/", dir)
+			}
+			cleaned = append(cleaned, dir)
+		}
+		out[agent] = cleaned
+	}
+	return out, nil
+}
+
+// canonicalS3Scheme lowercases an S3 root's scheme, leaving the bucket and
+// path as written.
+func canonicalS3Scheme(dir string) string {
+	if len(dir) >= len("s3://") && strings.EqualFold(dir[:len("s3://")], "s3://") {
+		return "s3://" + dir[len("s3://"):]
+	}
+	return dir
+}
+
+// containsSessionRoot reports whether roots holds a spelling of dir that the
+// config compares as the same root, so the first spelling stays.
+func containsSessionRoot(env environ.Env, roots []string, dir string) bool {
+	key := func(root string) string {
+		expanded, err := normalizeSessionSourceDir(env, root)
+		if err != nil {
+			return root
+		}
+		k, err := sessionSourceComparisonKey(expanded)
+		if err != nil {
+			return root
+		}
+		return k
+	}
+	want := key(dir)
+	return slices.ContainsFunc(roots, func(root string) bool { return key(root) == want })
+}
+
+// SettingInFile reports whether the config file sets key. An unreadable file
+// counts as set so a restore never drops a value it cannot see.
+func (c *Config) SettingInFile(key string) bool {
+	existing, err := c.readConfigMap()
+	if err != nil {
+		return true
+	}
+	_, ok := existing[key]
+	return ok
+}
+
 // NormalizeAgentHomes validates a settings update for alternate agent
 // homes. It rejects agents without home support and empty or S3 entries,
 // trims whitespace, and drops repeated spellings while keeping order.
 func NormalizeAgentHomes(
-	values map[string][]string,
+	env environ.Env, values map[string][]string,
 ) (map[parser.AgentType][]string, error) {
 	normalized := make(map[parser.AgentType][]string, len(values))
 	for rawAgent, homes := range values {
@@ -2455,8 +2973,8 @@ func NormalizeAgentHomes(
 		seen := make(map[string]struct{}, len(homes))
 		cleaned := make([]string, 0, len(homes))
 		for i, raw := range homes {
-			home := strings.TrimSpace(raw)
-			if _, err := normalizeAgentHomeDir(home); err != nil {
+			home := fsname.UnquoteWindowsPath(strings.TrimSpace(raw))
+			if _, err := normalizeAgentHomeDir(env, home); err != nil {
 				return nil, fmt.Errorf(
 					"agent_homes: agents.%s.homes: entry %d: %w", def.Type, i+1, err)
 			}
@@ -2491,8 +3009,7 @@ func (c *Config) ensureCursorSecret() error {
 			return fmt.Errorf("generating secret: %w", err)
 		}
 		secret := base64.StdEncoding.EncodeToString(b)
-		existing["cursor_secret"] = secret
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.writeGeneratedSecret(existing, "cursor_secret", secret); err != nil {
 			return err
 		}
 		c.CursorSecret = secret
@@ -2504,29 +3021,101 @@ func (c *Config) ensureCursorSecret() error {
 // an empty map if the file does not exist.
 func (c *Config) readConfigMap() (map[string]any, error) {
 	existing := make(map[string]any)
-	data, err := os.ReadFile(c.configPath())
+	data, err := readSharedFile(c.configPath())
 	if err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("reading config: %w", err)
 	}
 	if err == nil {
 		if _, err := toml.Decode(string(data), &existing); err != nil {
-			return nil, fmt.Errorf("existing config invalid: %w", err)
+			return nil, fmt.Errorf("%w: existing config invalid: %w", ErrConfigEdit, err)
 		}
 	}
 	return existing, nil
 }
 
-// writeConfigMap encodes a map as TOML and writes it to the
-// config file.
-func (c *Config) writeConfigMap(m map[string]any) error {
-	var buf bytes.Buffer
-	if err := toml.NewEncoder(&buf).Encode(m); err != nil {
-		return fmt.Errorf("marshaling config: %w", err)
+func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string) error {
+	if _, present := existing[key]; present {
+		return c.writeConfigValue(key, value)
 	}
-	if err := os.WriteFile(c.configPath(), buf.Bytes(), 0o600); err != nil {
+
+	data, err := readSharedFile(c.configPath())
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("reading config: %w", err)
+	}
+	var buf bytes.Buffer
+	for _, mark := range []string{"\uFEFF", "\xff\xfe", "\xfe\xff"} {
+		if rest, ok := bytes.CutPrefix(data, []byte(mark)); ok {
+			buf.WriteString(mark)
+			data = rest
+			break
+		}
+	}
+
+	// Insert before any table, keeping the original TOML and its comments intact.
+	fmt.Fprintf(&buf, "%s = %q\n", key, value)
+	buf.Write(data)
+	return writeConfigFileAtomically(c.configPath(), buf.Bytes())
+}
+
+func (c *Config) writeConfigValue(key string, value any) error {
+	return c.editConfig(func(doc map[string]any) error {
+		doc[key] = value
+		return nil
+	})
+}
+
+// editConfig runs under the caller's config lock.
+func (c *Config) editConfig(change func(map[string]any) error) error {
+	return c.editConfigFile(false, change)
+}
+
+// A new inline secret must be private from the moment the file is replaced,
+// even if the previous config was readable by other users.
+func (c *Config) editConfigFile(private bool, change func(map[string]any) error) error {
+	data, err := readSharedFile(c.configPath())
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("reading config file: %w", err)
+	}
+	edited, err := editConfigTOML(data, change)
+	if err != nil {
+		return err
+	}
+	if private {
+		err = atomicfile.WriteFile(c.configPath(), edited, atomicfile.WithFollowLink(), atomicfile.WithPrivate())
+	} else if !bytes.Equal(data, edited) {
+		err = writeConfigFileAtomically(c.configPath(), edited)
+	}
+	if err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
 	return nil
+}
+
+// ErrConfigEdit marks refusals to parse or safely edit config.toml.
+var ErrConfigEdit = errors.New("cannot edit config.toml")
+
+func editConfigTOML(data []byte, change func(map[string]any) error) ([]byte, error) {
+	var changeErr error
+	rules := configedit.Rules{RowKeys: map[string][]string{"agents.chatgpt.projects": {"id"}}}
+	edited, err := configedit.Edit(data, rules, func(doc map[string]any) error {
+		changeErr = change(doc)
+		return changeErr
+	})
+	if changeErr != nil {
+		return nil, changeErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConfigEdit, err)
+	}
+	return edited, nil
+}
+
+// writeConfigFileAtomically replaces the config so a failed write leaves the
+// old file intact. It writes through a symlinked config and keeps the
+// existing file's mode. Callers hold the config lock.
+func writeConfigFileAtomically(path string, data []byte) error {
+	return atomicfile.WriteFile(path, data,
+		atomicfile.WithFollowLink(), atomicfile.WithPreserveMode())
 }
 
 func (c *Config) withConfigLock(fn func() error) error {
@@ -2557,16 +3146,16 @@ func (c *Config) withFileLock(lockPath string, fn func() error) error {
 // dataDirFromEnv returns the data directory from the environment, preferring
 // AGENTSVIEW_DATA_DIR and falling back to the legacy AGENT_VIEWER_DATA_DIR.
 // Returns "" when neither is set.
-func dataDirFromEnv() string {
-	if v := os.Getenv("AGENTSVIEW_DATA_DIR"); v != "" {
+func dataDirFromEnv(env environ.Env) string {
+	if v := env.Get("AGENTSVIEW_DATA_DIR"); v != "" {
 		return v
 	}
-	return os.Getenv("AGENT_VIEWER_DATA_DIR")
+	return env.Get("AGENT_VIEWER_DATA_DIR")
 }
 
 func (c *Config) loadEnv() {
 	for _, def := range parser.Registry {
-		if v := firstEnv(def.EnvVar, def.NativeEnvVar); v != "" {
+		if v := firstEnv(c.env, def.EnvVar, def.NativeEnvVar); v != "" {
 			if def.Type == parser.AgentGoose {
 				v = parser.ResolveGoosePathRoot(v)
 				if v == "" {
@@ -2577,76 +3166,57 @@ func (c *Config) loadEnv() {
 			}
 			c.AgentDirs[def.Type] = []string{v}
 			c.agentDirSource[def.Type] = dirEnv
+			c.envAgentDirs[def.Type] = []string{v}
 		}
 	}
-	if v := dataDirFromEnv(); v != "" {
+	if v := dataDirFromEnv(c.env); v != "" {
 		c.DataDir = v
 	}
-	if v := os.Getenv("AGENTSVIEW_AUTH_TOKEN"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_AUTH_TOKEN"); v != "" {
 		c.AuthToken = v
 	}
-	if v := os.Getenv("AGENTSVIEW_PG_URL"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_PG_URL"); v != "" {
 		c.pgEnvOverrides.URL = v
 	}
-	if v := os.Getenv("AGENTSVIEW_PG_SCHEMA"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_PG_SCHEMA"); v != "" {
 		c.pgEnvOverrides.Schema = v
 	}
-	if v := os.Getenv("AGENTSVIEW_PG_MACHINE"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_PG_MACHINE"); v != "" {
 		c.pgEnvOverrides.MachineName = v
 	}
-	if v := os.Getenv("AGENTSVIEW_CLICKHOUSE_URL"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_CLICKHOUSE_URL"); v != "" {
 		c.clickHouseEnvOverrides.URL = v
 	}
-	if v := os.Getenv("AGENTSVIEW_CLICKHOUSE_DATABASE"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_CLICKHOUSE_DATABASE"); v != "" {
 		c.clickHouseEnvOverrides.Database = v
 	}
-	if v := os.Getenv("AGENTSVIEW_CLICKHOUSE_MACHINE"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_CLICKHOUSE_MACHINE"); v != "" {
 		c.clickHouseEnvOverrides.MachineName = v
 	}
-	if v := firstEnv(
+	for i, s := range clickHouseTuningSpecs {
+		if v := c.env.Get(s.envVar); v != "" {
+			c.clickHouseEnvOverrides.Tuning[i] = v
+		}
+	}
+	if v := firstEnv(c.env,
 		"AGENTSVIEW_CURSOR_ADMIN_API_KEY",
 		"CURSOR_ADMIN_API_KEY",
 	); v != "" {
 		c.CursorAdminAPIKey = v
 	}
-	if v := firstEnv(
+	if v := firstEnv(c.env,
 		"AGENTSVIEW_CURSOR_ADMIN_EMAIL",
 		"CURSOR_ADMIN_EMAIL",
 	); v != "" {
 		c.CursorAdminEmail = v
 	}
-	if v := firstEnv(
+	if v := firstEnv(c.env,
 		"AGENTSVIEW_CURSOR_ADMIN_USER_ID",
 		"CURSOR_ADMIN_USER_ID",
 	); v != "" {
 		c.CursorAdminUserID = v
 	}
-	if v := os.Getenv("AGENTSVIEW_DUCKDB_PATH"); v != "" {
-		c.DuckDB.Path = v
-	}
-	if v := os.Getenv("AGENTSVIEW_DUCKDB_URL"); v != "" {
-		c.DuckDB.URL = v
-	}
-	if v := os.Getenv("AGENTSVIEW_DUCKDB_TOKEN"); v != "" {
-		c.DuckDB.Token = v
-	}
-	if v := os.Getenv("AGENTSVIEW_DUCKDB_MACHINE"); v != "" {
-		c.DuckDB.MachineName = v
-	}
-	if v := os.Getenv("AGENTSVIEW_DUCKDB_ATTACH_TIMEOUT"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			c.DuckDB.AttachTimeout = d
-		} else {
-			log.Printf(
-				"warning: invalid AGENTSVIEW_DUCKDB_ATTACH_TIMEOUT %q: %v",
-				v, err,
-			)
-		}
-	}
-	if v := os.Getenv("AGENTSVIEW_DISABLE_UPDATE_CHECK"); v != "" {
-		c.DisableUpdateCheck = v == "1" || v == "true"
-	}
-	if v := os.Getenv("AGENTSVIEW_ARCHIVE_CONTENT"); v != "" {
+	if v := c.env.Get("AGENTSVIEW_ARCHIVE_CONTENT"); v != "" {
 		if policy, err := ParseArchiveContent(v); err == nil {
 			c.ArchiveContent = policy
 		} else {
@@ -2657,9 +3227,9 @@ func (c *Config) loadEnv() {
 	}
 }
 
-func firstEnv(names ...string) string {
+func firstEnv(env environ.Env, names ...string) string {
 	for _, name := range names {
-		if v := os.Getenv(name); v != "" {
+		if v := env.Get(name); v != "" {
 			return v
 		}
 	}
@@ -2732,7 +3302,7 @@ func RegisterServeFlags(fs *flag.FlagSet) {
 	)
 	fs.Bool(
 		"no-browser", false,
-		"Don't open browser on startup",
+		"No effect; the server never opens a browser",
 	)
 	fs.Bool(
 		"no-sync", false,
@@ -2752,7 +3322,7 @@ func RegisterServeFlags(fs *flag.FlagSet) {
 	)
 	fs.Duration(
 		"write-timeout", 30*time.Second,
-		"Max time to write an API response before a 503 request-timed-out; raise for slow aggregates over large datasets (0 disables)",
+		"Max API response time before a 503 (0 disables); some long-running routes are exempt",
 	)
 }
 
@@ -2800,7 +3370,7 @@ func RegisterServePFlags(fs *pflag.FlagSet) {
 	)
 	fs.Bool(
 		"no-browser", false,
-		"Don't open browser on startup",
+		"No effect; the server never opens a browser",
 	)
 	fs.Bool(
 		"no-sync", false,
@@ -2820,7 +3390,7 @@ func RegisterServePFlags(fs *pflag.FlagSet) {
 	)
 	fs.Duration(
 		"write-timeout", 30*time.Second,
-		"Max time to write an API response before a 503 request-timed-out; raise for slow aggregates over large datasets (0 disables)",
+		"Max API response time before a 503 (0 disables); some long-running routes are exempt",
 	)
 }
 
@@ -2908,7 +3478,33 @@ func splitFlagList(value string) []string {
 	return out
 }
 
+// shareEnv gives each section that reads a secret the environment the config
+// was loaded from.
+func (c *Config) shareEnv() {
+	if c.env == (environ.Env{}) {
+		return
+	}
+	c.Insights.env = c.env
+	c.Kata.env = c.env
+	c.Integrations.Docbank.env = c.env
+	c.RawSync.env = c.env
+	c.Vector.env = c.env
+	for name, server := range c.Vector.Embeddings.Servers {
+		server.env = c.env
+		c.Vector.Embeddings.Servers[name] = server
+	}
+	if c.DeploymentEmbeddings != nil {
+		c.DeploymentEmbeddings.env = c.env
+	}
+	c.Recall.Extract.env = c.env
+	for name, server := range c.Recall.Extract.Servers {
+		server.env = c.env
+		c.Recall.Extract.Servers[name] = server
+	}
+}
+
 func finalize(cfg *Config) error {
+	cfg.shareEnv()
 	if err := expandLocalPaths(cfg); err != nil {
 		return err
 	}
@@ -2928,6 +3524,69 @@ func finalize(cfg *Config) error {
 	return cfg.validateSections()
 }
 
+func (c *Config) hasReplicaTarget(requireVectorPush bool) (bool, error) {
+	pg, err := c.ResolvePGTargets()
+	if err != nil {
+		return false, err
+	}
+	for _, target := range pg {
+		if target.Config.URL != "" && (!requireVectorPush || target.Config.PushVectorsEnabled()) {
+			return true, nil
+		}
+	}
+	ch, err := c.ResolveClickHouseTargets()
+	if err != nil {
+		return false, err
+	}
+	for _, target := range ch {
+		if target.Config.URL != "" && (!requireVectorPush || target.Config.PushVectorsEnabled()) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// CanMigrateStockOllama excludes explicit choices, including the "default" server
+// written by embeddings switch. A manual index can't rebuild on its own.
+func (c *Config) CanMigrateStockOllama() bool {
+	e := c.Vector.Embeddings
+	if !c.Vector.Enabled || c.DeploymentEmbeddings != nil || !isNomicModel(e.Model) || len(e.Servers) != 1 {
+		return false
+	}
+	name, server, err := e.Server("")
+	if err != nil || (name == "default" && e.DefaultServer == "") || server.API != "" || server.APIKeyFile != "" || server.APIKeyEnv != "" || server.validate(name, e.ModelContextTokens) != nil || server.OllamaCPUFallback || !IsLoopbackOllamaEndpoint(server.Endpoint) {
+		return false
+	}
+	u, err := url.Parse(server.Endpoint)
+	if err != nil || u.Scheme != "http" || strings.TrimSuffix(u.Path, "/") != "/v1" {
+		return false
+	}
+	if e.Dimension != 768 || e.RequestDimensions || e.InputSuffix != "" ||
+		(e.QueryPrefix != "" && e.QueryPrefix != nomicQueryPrefix) || (e.DocumentPrefix != "" && e.DocumentPrefix != nomicDocumentPrefix) ||
+		(e.MaxInputChars != 8192 && e.MaxInputChars != nomicMaxInputChars) ||
+		(e.ModelContextTokens != 0 && e.ModelContextTokens != nomicModelContextTokens && e.ModelContextTokens != 32000) {
+		return false
+	}
+	auto := c.Vector.Embed
+	backstop, err := ParseBackstopInterval(auto.BackstopInterval)
+	if err != nil || (!auto.RunAfterSyncEnabled() && backstop == 0) {
+		return false
+	}
+	if _, err := embedassets.CurrentBundle(); err != nil {
+		return false
+	}
+	replica, err := c.hasReplicaTarget(false)
+	return err == nil && !replica
+}
+
+// useInstalledGranite replaces the stock Ollama recipe after installation.
+func useInstalledGranite(embeddings map[string]any) {
+	info, _ := embedlocal.TextInfoFor(defaultModel)
+	embeddings["model"], embeddings["dimension"] = defaultModel, info.Dimensions
+	embeddings["max_input_chars"], embeddings["model_context_tokens"] = graniteMaxInputChars, info.MaxTokens
+	embeddings["query_prefix"], embeddings["document_prefix"] = info.QueryPrefix, info.DocumentPrefix
+}
+
 func (c *Config) resolveSessionSources() error {
 	type rootState struct {
 		dir     string
@@ -2935,6 +3594,7 @@ func (c *Config) resolveSessionSources() error {
 	}
 
 	resolved := make([]SessionSource, 0)
+	var localOrcaDirs []string
 	rootsByAgent := make(map[parser.AgentType]map[string]rootState, len(c.AgentDirs))
 	metadata := make(map[parser.AgentType]map[string][]string)
 	recordMetadata := func(agent parser.AgentType, canonical, metadataDir string) {
@@ -2957,7 +3617,7 @@ func (c *Config) resolveSessionSources() error {
 			if value == "" {
 				continue
 			}
-			value, metadataDir, err := normalizeRuntimeSessionRoot(def.Type, value)
+			value, metadataDir, err := normalizeRuntimeSessionRoot(c.env, def.Type, value)
 			if err != nil {
 				return fmt.Errorf("resolve %s session source %q: %w", def.Type, rawDir, err)
 			}
@@ -2967,14 +3627,21 @@ func (c *Config) resolveSessionSources() error {
 					"resolve %s session source %q: %w", def.Type, value, err,
 				)
 			}
-			if existing, ok := seen[key]; ok {
-				recordMetadata(def.Type, existing.dir, metadataDir)
-				continue
+			existing, duplicate := seen[key]
+			if duplicate {
+				value = existing.dir
+			}
+			if def.Type == parser.AgentAntigravity && !c.IsUserConfigured(def.Type) &&
+				slices.Contains(c.LocalOrcaDirs, rawDir) {
+				localOrcaDirs = append(localOrcaDirs, value)
 			}
 			recordMetadata(def.Type, value, metadataDir)
+			if duplicate {
+				continue
+			}
 			seen[key] = rootState{
 				dir:     value,
-				machine: c.InstallationID,
+				machine: c.LocalSessionMachine(),
 			}
 			dirs = append(dirs, value)
 		}
@@ -2994,14 +3661,14 @@ func (c *Config) resolveSessionSources() error {
 			rootsByAgent[def.Type] = seen
 		}
 		for i, rawHome := range homes {
-			home, err := normalizeAgentHomeDir(rawHome)
+			home, err := normalizeAgentHomeDir(c.env, rawHome)
 			if err != nil {
 				problems = append(problems,
 					fmt.Sprintf("agents.%s.homes: entry %d: %v", def.Type, i+1, err))
 				continue
 			}
 			for _, rawDir := range AgentHomeDirs(def, home) {
-				dir, metadataDir, err := normalizeRuntimeSessionRoot(def.Type, rawDir)
+				dir, metadataDir, err := normalizeRuntimeSessionRoot(c.env, def.Type, rawDir)
 				if err != nil {
 					problems = append(problems, fmt.Sprintf("agents.%s.homes: entry %d: %v", def.Type, i+1, err))
 					continue
@@ -3017,7 +3684,7 @@ func (c *Config) resolveSessionSources() error {
 					continue
 				}
 				recordMetadata(def.Type, dir, metadataDir)
-				seen[key] = rootState{dir: dir, machine: c.InstallationID}
+				seen[key] = rootState{dir: dir, machine: c.LocalSessionMachine()}
 				c.AgentDirs[def.Type] = append(c.AgentDirs[def.Type], dir)
 			}
 			c.agentDirSource[def.Type] = dirFile
@@ -3046,9 +3713,7 @@ func (c *Config) resolveSessionSources() error {
 				fmt.Sprintf("entry %d (%s): %s keeps its sessions in the AgentsView data directory and takes no session_sources entry", entry, agent, agent))
 			continue
 		}
-		factory, hasFactory := parser.ProviderFactoryByType(agent)
-		if !hasFactory ||
-			factory.Capabilities().Source.DiscoverSources != parser.CapabilitySupported {
+		if parser.ProviderMigrationModes()[agent] == parser.ProviderMigrationImportOnly {
 			problems = append(problems,
 				fmt.Sprintf("entry %d (%s): session_sources requires a discoverable filesystem provider; %s is import-only", entry, agent, agent))
 			continue
@@ -3059,13 +3724,38 @@ func (c *Config) resolveSessionSources() error {
 				fmt.Sprintf("entry %d (%s): dir %q is an S3 root; session_sources supports filesystem roots only, so configure S3 through the existing per-agent directory setting", entry, agent, input.Dir))
 			continue
 		}
-		dir, metadataDir, err := normalizeRuntimeSessionRoot(agent, input.Dir)
+		dir, metadataDir, err := normalizeRuntimeSessionRoot(c.env, agent, input.Dir)
 		if err != nil {
 			problems = append(problems,
 				fmt.Sprintf("entry %d (%s): %v", entry, agent, err))
 			continue
 		}
-		machine := c.InstallationID
+		machine := c.LocalSessionMachine()
+		identities := ""
+		if raw := strings.TrimSpace(input.Identities); raw != "" {
+			if input.Machine == nil {
+				problems = append(problems,
+					fmt.Sprintf("entry %d (%s): identities requires machine, because the file describes another machine's sessions", entry, agent))
+				continue
+			}
+			if strings.ContainsRune(raw, '\x00') {
+				problems = append(problems,
+					fmt.Sprintf("entry %d (%s): identities %q contains a NUL byte", entry, agent, input.Identities))
+				continue
+			}
+			expanded, err := pathutil.ExpandHomeIn(c.env, raw)
+			if err != nil {
+				problems = append(problems,
+					fmt.Sprintf("entry %d (%s): expanding identities %q: %v", entry, agent, input.Identities, err))
+				continue
+			}
+			if !filepath.IsAbs(expanded) {
+				problems = append(problems,
+					fmt.Sprintf("entry %d (%s): identities %q must be an absolute path", entry, agent, input.Identities))
+				continue
+			}
+			identities = filepath.Clean(expanded)
+		}
 		if input.Machine != nil {
 			machine = strings.TrimSpace(*input.Machine)
 			if machine == "" {
@@ -3104,10 +3794,33 @@ func (c *Config) resolveSessionSources() error {
 			c.AgentDirs[agent] = append(c.AgentDirs[agent], dir)
 		}
 		recordMetadata(agent, dir, metadataDir)
+		if agent == parser.AgentAntigravity {
+			// An explicit source can also be a default discovered through an alias.
+			localOrcaDirs = slices.DeleteFunc(localOrcaDirs, func(root string) bool { return root == dir })
+		}
 		c.agentDirSource[agent] = dirFile
 		resolved = append(resolved, SessionSource{
-			Agent: agent, Dir: dir, Machine: machine,
+			Agent: agent, Dir: dir, Machine: machine, Identities: identities,
 		})
+	}
+	sourceIdentities := make(map[string]string)
+	identityMachines := make(map[string]string)
+	for _, source := range resolved {
+		if source.Identities == "" {
+			continue
+		}
+		if existing, ok := sourceIdentities[source.Machine]; ok && existing != source.Identities {
+			problems = append(problems,
+				fmt.Sprintf("machine %q names two identities files, %q and %q; use one file per machine", source.Machine, existing, source.Identities))
+			continue
+		}
+		if owner, ok := identityMachines[source.Identities]; ok && owner != source.Machine {
+			problems = append(problems,
+				fmt.Sprintf("identities %q is named by machines %q and %q; a file describes one machine", source.Identities, owner, source.Machine))
+			continue
+		}
+		sourceIdentities[source.Machine] = source.Identities
+		identityMachines[source.Identities] = source.Machine
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("session_sources: %s", strings.Join(problems, "; "))
@@ -3125,7 +3838,9 @@ func (c *Config) resolveSessionSources() error {
 		sourceMachines[agent] = machines
 	}
 	c.SessionSources = resolved
+	c.LocalOrcaDirs = localOrcaDirs
 	c.SourceMachines = sourceMachines
+	c.SourceIdentities = sourceIdentities
 	c.ProviderMetadata = metadata
 	return nil
 }
@@ -3140,11 +3855,11 @@ func sessionSourceComparisonKey(dir string) (string, error) {
 // Runtime scan roots are canonical absolute paths. The original home's
 // absolute path is kept separately for sidecars when only its session
 // directory is linked into another home.
-func normalizeRuntimeSessionRoot(agent parser.AgentType, raw string) (dir, metadataDir string, err error) {
+func normalizeRuntimeSessionRoot(env environ.Env, agent parser.AgentType, raw string) (dir, metadataDir string, err error) {
 	if strings.HasPrefix(strings.ToLower(raw), "s3://") {
 		return raw, "", nil
 	}
-	expanded, err := normalizeSessionSourceDir(raw)
+	expanded, err := normalizeSessionSourceDir(env, raw)
 	if err != nil {
 		return "", "", err
 	}
@@ -3154,7 +3869,7 @@ func normalizeRuntimeSessionRoot(agent parser.AgentType, raw string) (dir, metad
 // normalizeAgentHomeDir validates and expands one alternate agent home.
 // Homes are local directories only: the derived session roots must be
 // watched and read through the filesystem provider paths.
-func normalizeAgentHomeDir(raw string) (string, error) {
+func normalizeAgentHomeDir(env environ.Env, raw string) (string, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
 		return "", errors.New("home is required")
@@ -3162,10 +3877,10 @@ func normalizeAgentHomeDir(raw string) (string, error) {
 	if strings.HasPrefix(strings.ToLower(value), "s3://") {
 		return "", fmt.Errorf("home %q is an S3 root; homes must be local directories, so configure S3 through the per-agent directory setting", raw)
 	}
-	return normalizeSessionSourceDir(value)
+	return normalizeSessionSourceDir(env, value)
 }
 
-func normalizeSessionSourceDir(raw string) (string, error) {
+func normalizeSessionSourceDir(env environ.Env, raw string) (string, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
 		return "", errors.New("dir is required")
@@ -3178,7 +3893,7 @@ func normalizeSessionSourceDir(raw string) (string, error) {
 	// root is never scanned and cannot deduplicate against, or relabel, the
 	// equivalent expanded legacy root. This resolves the path only; separator
 	// and case spelling are still left exactly as configured.
-	expanded, err := pathutil.ExpandHome(value)
+	expanded, err := pathutil.ExpandHomeIn(env, value)
 	if err != nil {
 		return "", fmt.Errorf("expanding dir %q: %w", raw, err)
 	}
@@ -3432,6 +4147,14 @@ func isReservedPGTargetName(name string) bool {
 	return isReservedMirrorTargetName(name)
 }
 
+// ValidateProjectFilters rejects ambiguous include/exclude project lists.
+func ValidateProjectFilters(projects, excludeProjects []string) error {
+	if len(projects) > 0 && len(excludeProjects) > 0 {
+		return errors.New("projects and exclude_projects are mutually exclusive")
+	}
+	return nil
+}
+
 func parsePGConfigSection(value any) (PGConfig, map[string]PGConfig, error) {
 	return parseNamedTargetSection[PGConfig](
 		"pg", "PG", value, pgConfigKeys, isReservedPGTargetName,
@@ -3448,12 +4171,12 @@ func parseClickHouseConfigSection(value any) (ClickHouseConfig, map[string]Click
 // defaults and environment overrides, without reading any files.
 // Use this to determine where migration should target before
 // calling Load or LoadMinimal.
-func ResolveDataDir() (string, error) {
-	cfg, err := Default()
+func (l Loader) ResolveDataDir() (string, error) {
+	cfg, err := l.Default()
 	if err != nil {
 		return "", err
 	}
-	if v := dataDirFromEnv(); v != "" {
+	if v := dataDirFromEnv(l.env); v != "" {
 		cfg.DataDir = v
 	}
 	if err := expandDataDir(&cfg); err != nil {
@@ -3576,10 +4299,10 @@ func (c *Config) resolvePGConfig(
 		if c.pgEnvOverrides.MachineName != "" {
 			pg.MachineName = c.pgEnvOverrides.MachineName
 		}
-		if active, err := deploymentVarsActive("AGENTSVIEW_PG_ALLOW_INSECURE"); err != nil {
+		if active, err := deploymentVarsActive(c.env, "AGENTSVIEW_PG_ALLOW_INSECURE"); err != nil {
 			return pg, err
 		} else if active {
-			if v, set, err := lookupEnvBool("AGENTSVIEW_PG_ALLOW_INSECURE"); err != nil {
+			if v, set, err := lookupEnvBool(c.env, "AGENTSVIEW_PG_ALLOW_INSECURE"); err != nil {
 				return pg, err
 			} else if set {
 				pg.AllowInsecure = v
@@ -3587,7 +4310,7 @@ func (c *Config) resolvePGConfig(
 		}
 	}
 	if pg.URL != "" {
-		expanded, err := expandBracedEnv(pg.URL)
+		expanded, err := expandBracedEnv(c.env, pg.URL)
 		if err != nil {
 			return pg, fmt.Errorf("expanding url: %w", err)
 		}
@@ -3736,15 +4459,9 @@ func (c *Config) RawClickHouseTarget(name string) (ClickHouseConfig, error) {
 func (c *Config) resolveClickHouseConfig(
 	name string, ch ClickHouseConfig, applyDefaultEnv bool,
 ) (ClickHouseConfig, error) {
-	if ch.PushBatchSize != nil && *ch.PushBatchSize < 1 {
-		section := "[clickhouse]"
-		if name != "" {
-			section = "[clickhouse." + name + "]"
-		}
-		return ch, fmt.Errorf(
-			"%s push_batch_size must be at least 1, got %d; remove the key to use the default",
-			section, *ch.PushBatchSize,
-		)
+	section := "[clickhouse]"
+	if name != "" {
+		section = "[clickhouse." + name + "]"
 	}
 	if applyDefaultEnv {
 		if c.clickHouseEnvOverrides.URL != "" {
@@ -3756,9 +4473,25 @@ func (c *Config) resolveClickHouseConfig(
 		if c.clickHouseEnvOverrides.MachineName != "" {
 			ch.MachineName = c.clickHouseEnvOverrides.MachineName
 		}
+		for i, s := range clickHouseTuningSpecs {
+			if raw := c.clickHouseEnvOverrides.Tuning[i]; raw != "" {
+				v, err := strconv.Atoi(strings.TrimSpace(raw))
+				if err != nil {
+					return ch, fmt.Errorf("invalid %s=%q: must be an integer", s.envVar, raw)
+				}
+				p := s.ptr(&ch.ClickHouseTuning)
+				*p = &v
+			}
+		}
+	}
+	if ch.PushBatchSize != nil && *ch.PushBatchSize < 1 {
+		return ch, fmt.Errorf("%s push_batch_size must be at least 1, got %d; remove the key to use the default", section, *ch.PushBatchSize)
+	}
+	if err := ch.Validate(section); err != nil {
+		return ch, err
 	}
 	if ch.URL != "" {
-		expanded, err := expandBracedEnv(ch.URL)
+		expanded, err := expandBracedEnv(c.env, ch.URL)
 		if err != nil {
 			return ch, fmt.Errorf("expanding url: %w", err)
 		}
@@ -3861,42 +4594,14 @@ func (c *Config) ResolveClickHouseTargets() ([]ResolvedClickHouseTarget, error) 
 	return targets, nil
 }
 
-// ResolveDuckDB returns a copy of DuckDB config with defaults applied
-// and environment variables expanded in path, URL, and token.
-func (c *Config) ResolveDuckDB() (DuckDBConfig, error) {
-	duck := c.DuckDB
-	if duck.Path != "" {
-		expanded, err := expandBracedEnv(duck.Path)
-		if err != nil {
-			return duck, fmt.Errorf("expanding path: %w", err)
-		}
-		expanded, err = pathutil.ExpandHome(expanded)
-		if err != nil {
-			return duck, fmt.Errorf("expanding path: %w", err)
-		}
-		duck.Path = expanded
+// ResolveCursorAdminAPIKey returns the Cursor admin API key from the
+// environment or cursor_admin_api_key, or reads the file
+// cursor_admin_api_key_file names. It returns "" when none is set.
+func (c *Config) ResolveCursorAdminAPIKey() (string, error) {
+	if c.CursorAdminAPIKey != "" || c.CursorAdminAPIKeyFile == "" {
+		return c.CursorAdminAPIKey, nil
 	}
-	if duck.URL != "" {
-		expanded, err := expandBracedEnv(duck.URL)
-		if err != nil {
-			return duck, fmt.Errorf("expanding url: %w", err)
-		}
-		duck.URL = expanded
-	}
-	if duck.Token != "" {
-		expanded, err := expandBracedEnv(duck.Token)
-		if err != nil {
-			return duck, fmt.Errorf("expanding token: %w", err)
-		}
-		duck.Token = expanded
-	}
-	if duck.Path == "" {
-		duck.Path = filepath.Join(c.DataDir, "sessions.duckdb")
-	}
-	if duck.MachineName == "" {
-		duck.MachineName = c.InstallationID
-	}
-	return duck, nil
+	return readSettingSecretFile(c.env, "cursor_admin_api_key_file", c.CursorAdminAPIKeyFile)
 }
 
 var (
@@ -3928,9 +4633,9 @@ var bareEnvWarned sync.Map
 // expanded as a whole-string shortcut. Bare $VAR references embedded
 // in a larger string (e.g. "postgres://$USER@host") are NOT expanded;
 // use ${VAR} syntax instead.
-func expandBracedEnv(s string) (string, error) {
+func expandBracedEnv(env environ.Env, s string) (string, error) {
 	if parts := bareEnvPattern.FindStringSubmatch(s); parts != nil {
-		val, ok := os.LookupEnv(parts[1])
+		val, ok := env.Lookup(parts[1])
 		if !ok {
 			return "", fmt.Errorf("environment variable %s is not set", parts[1])
 		}
@@ -3940,7 +4645,7 @@ func expandBracedEnv(s string) (string, error) {
 	// Warn about bare $VAR references that won't be expanded.
 	if remaining := bracedEnvPattern.ReplaceAllString(s, ""); partialBareEnvPattern.MatchString(remaining) {
 		for _, m := range partialBareEnvPattern.FindAllStringSubmatch(remaining, -1) {
-			if _, set := os.LookupEnv(m[1]); set {
+			if _, set := env.Lookup(m[1]); set {
 				if _, warned := bareEnvWarned.LoadOrStore(m[1], true); !warned {
 					log.Printf("warning: pg.url contains bare $%s which will NOT be expanded; use ${%s} syntax instead", m[1], m[1])
 				}
@@ -3951,7 +4656,7 @@ func expandBracedEnv(s string) (string, error) {
 	var missingVars []string
 	result := bracedEnvPattern.ReplaceAllStringFunc(s, func(match string) string {
 		name := bracedEnvPattern.FindStringSubmatch(match)[1]
-		val, ok := os.LookupEnv(name)
+		val, ok := env.Lookup(name)
 		if !ok {
 			missingVars = append(missingVars, name)
 			return ""
@@ -3965,28 +4670,13 @@ func expandBracedEnv(s string) (string, error) {
 	return result, nil
 }
 
-// SaveTerminalConfig persists terminal settings to the config file.
-func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
-	live := tc
-	expanded, err := pathutil.ExpandHome(live.CustomBin)
-	if err != nil {
-		return fmt.Errorf("expanding terminal custom binary: %w", err)
+func setConfigKey(table map[string]any, name string, value any) {
+	for key := range table {
+		if key != name && strings.EqualFold(key, name) {
+			delete(table, key)
+		}
 	}
-	live.CustomBin = expanded
-
-	return c.withConfigLock(func() error {
-		existing, err := c.readConfigMap()
-		if err != nil {
-			return fmt.Errorf("reading config file: %w", err)
-		}
-
-		existing["terminal"] = tc
-		if err := c.writeConfigMap(existing); err != nil {
-			return err
-		}
-		c.Terminal = live
-		return nil
-	})
+	table[name] = value
 }
 
 // SaveSettings persists a partial settings update to the config file.
@@ -3994,6 +4684,17 @@ func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
 // the keys present in patch are written; other config keys are preserved.
 func (c *Config) SaveSettings(patch map[string]any) error {
 	patch = maps.Clone(patch)
+	frictionEnabled, hasFriction := patch["friction_enabled"]
+	delete(patch, "friction_enabled")
+	if value, ok := patch["archive_content"]; ok {
+		policy, ok := value.(ArchiveContent)
+		if !ok {
+			return errors.New("archive_content must use the typed configuration value")
+		}
+		if _, err := ParseArchiveContent(string(policy)); err != nil {
+			return err
+		}
+	}
 	if value, ok := patch["tool_result_images"]; ok {
 		policy, ok := value.(ToolResultImages)
 		if !ok {
@@ -4046,59 +4747,59 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 		for agent, dirs := range homes {
 			raw[string(agent)] = dirs
 		}
-		normalized, err := NormalizeAgentHomes(raw)
+		normalized, err := NormalizeAgentHomes(c.env, raw)
 		if err != nil {
 			return err
 		}
 		agentHomes = normalized
 		delete(patch, "agent_homes")
 	}
+	agentDirs, err := c.agentDirsFromPatch(patch)
+	if err != nil {
+		return err
+	}
 	return c.withConfigLock(func() error {
-		existing, err := c.readConfigMap()
-		if err != nil {
-			return fmt.Errorf("reading config file: %w", err)
-		}
-
-		if _, err := convertAgentTableMap(existing); err != nil {
-			return err
-		}
-		if err := setAgentHomes(existing, agentHomes); err != nil {
-			return err
-		}
-
-		for key, value := range patch {
-			if value == nil {
-				delete(existing, key)
-				continue
+		if err := c.editConfig(func(existing map[string]any) error {
+			if _, err := convertAgentTableMap(existing); err != nil {
+				return err
 			}
-			existing[key] = value
-		}
+			if err := setAgentList(existing, "homes", agentHomes); err != nil {
+				return err
+			}
 
-		// When require_auth is written, remove the legacy
-		// remote_access key so it cannot override on next load.
-		if _, ok := patch["require_auth"]; ok {
-			delete(existing, "remote_access")
-		}
+			if err := setAgentList(existing, "dirs", agentDirs); err != nil {
+				return err
+			}
+			if hasFriction {
+				table, err := configTable(existing, "friction")
+				if err != nil {
+					return err
+				}
+				table["enabled"] = frictionEnabled
+			}
+			for key, value := range patch {
+				if value == nil {
+					delete(existing, key)
+					continue
+				}
+				if interval, ok := value.(time.Duration); ok {
+					value = interval.String()
+				}
+				existing[key] = value
+			}
 
-		if err := c.writeConfigMap(existing); err != nil {
+			if auth, ok := patch["require_auth"]; ok {
+				setConfigKey(existing, "require_auth", auth)
+				maps.DeleteFunc(existing, func(key string, _ any) bool { return strings.EqualFold(key, "remote_access") })
+			}
+			return nil
+		}); err != nil {
 			return err
 		}
 
 		// Update in-memory config for known keys.
-		if v, ok := patch["terminal"]; ok {
-			if tc, ok := v.(TerminalConfig); ok {
-				c.Terminal = tc
-			} else if m, ok := v.(map[string]any); ok {
-				if s, ok := m["mode"].(string); ok {
-					c.Terminal.Mode = s
-				}
-				if s, ok := m["custom_bin"].(string); ok {
-					c.Terminal.CustomBin = s
-				}
-				if s, ok := m["custom_args"].(string); ok {
-					c.Terminal.CustomArgs = s
-				}
-			}
+		if hasFriction {
+			c.Friction.Enabled = frictionEnabled.(bool)
 		}
 		if v, ok := patch["github_token"]; ok {
 			if s, ok := v.(string); ok {
@@ -4113,6 +4814,7 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 		if v, ok := patch["require_auth"]; ok {
 			if b, ok := v.(bool); ok {
 				c.RequireAuth = b
+				c.AuthSettingsSaved = true
 			}
 		}
 		if v, ok := patch["chart_palette"]; ok {
@@ -4125,10 +4827,22 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 				c.ZoomLevel = new(zoom)
 			}
 		}
+		if v, ok := patch["archive_content"].(ArchiveContent); ok {
+			c.ArchiveContent = v
+		}
+		if v, ok := patch["sync_include_cwd_prefixes"].([]string); ok {
+			c.SyncIncludeCwdPrefixes = slices.Clone(v)
+		}
+		if v, ok := patch["result_content_blocked_categories"].([]string); ok {
+			c.ResultContentBlockedCategories = slices.Clone(v)
+		}
 		if v, ok := patch["tool_result_images"]; ok {
 			if policy, ok := v.(ToolResultImages); ok {
 				c.ToolResultImages = policy
 			}
+		}
+		if v, ok := patch["disable_update_check"].(bool); ok {
+			c.DisableUpdateCheck = v
 		}
 		if v, ok := patch["disabled_agents"]; ok {
 			if agents, ok := v.([]parser.AgentType); ok {
@@ -4145,8 +4859,61 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 			}
 			c.agentHomes[agent] = append([]string(nil), dirs...)
 		}
+		for agent, dirs := range agentDirs {
+			if c.fileAgentDirs == nil {
+				c.fileAgentDirs = make(map[parser.AgentType][]string)
+			}
+			if dirs == nil {
+				delete(c.fileAgentDirs, agent)
+			} else {
+				c.fileAgentDirs[agent] = slices.Clone(dirs)
+			}
+		}
+		c.applyIntervalPatch(patch)
 		return nil
 	})
+}
+
+// applyIntervalPatch updates the in-memory intervals from a saved patch. A nil
+// value removed the key from the file, so the built-in default applies again.
+func (c *Config) applyIntervalPatch(patch map[string]any) {
+	if value, ok := patch["sync_interval"]; ok {
+		if c.SyncInterval, ok = value.(time.Duration); !ok {
+			c.SyncInterval = defaultSyncInterval
+		}
+	}
+	if value, ok := patch["background_sync_interval"]; ok {
+		if c.BackgroundSyncInterval, ok = value.(time.Duration); !ok {
+			c.BackgroundSyncInterval = defaultBackgroundSyncInterval
+		}
+	}
+}
+
+// agentDirsFromPatch removes the scan folder update from patch and validates
+// it. The restore_agent_dirs key carries roots a failed apply puts back.
+func (c *Config) agentDirsFromPatch(patch map[string]any) (map[parser.AgentType][]string, error) {
+	key := "agent_dirs"
+	if _, ok := patch["restore_agent_dirs"]; ok {
+		key = "restore_agent_dirs"
+	}
+	value, ok := patch[key]
+	if !ok {
+		return nil, nil
+	}
+	dirs, ok := value.(map[parser.AgentType][]string)
+	if !ok {
+		return nil, fmt.Errorf("%s must use typed session provider values", key)
+	}
+	delete(patch, key)
+	if key == "restore_agent_dirs" {
+		// Restore saved values even when their paths are no longer accessible.
+		return dirs, nil
+	}
+	raw := make(map[string][]string, len(dirs))
+	for agent, list := range dirs {
+		raw[string(agent)] = list
+	}
+	return c.NormalizeAgentDirs(raw)
 }
 
 // EnsureAuthToken generates and persists an auth token if one does
@@ -4170,8 +4937,7 @@ func (c *Config) EnsureAuthToken() error {
 			return fmt.Errorf("generating auth token: %w", err)
 		}
 		token := base64.URLEncoding.WithPadding(base64.NoPadding).EncodeToString(b)
-		existing["auth_token"] = token
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.writeGeneratedSecret(existing, "auth_token", token); err != nil {
 			return err
 		}
 		c.AuthToken = token
@@ -4208,13 +4974,7 @@ func ValidateArtifactOriginID(origin string) error {
 // SaveGithubToken persists the GitHub token to the config file.
 func (c *Config) SaveGithubToken(token string) error {
 	return c.withConfigLock(func() error {
-		existing, err := c.readConfigMap()
-		if err != nil {
-			return fmt.Errorf("reading config file: %w", err)
-		}
-
-		existing["github_token"] = token
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.writeConfigValue("github_token", token); err != nil {
 			return fmt.Errorf("writing config: %w", err)
 		}
 		c.GithubToken = token
@@ -4237,7 +4997,7 @@ func (invalidVectorSetupError) Is(target error) bool { return target == ErrInval
 func (c *Config) VectorSetupEmbeddings() (VectorEmbeddingsConfig, error) {
 	var embeddings VectorEmbeddingsConfig
 	err := c.withConfigLock(func() error {
-		_, candidate, err := c.vectorSetupCandidate()
+		_, candidate, err := c.vectorSetupCandidate(nil)
 		if err == nil {
 			embeddings = candidate.Vector.Embeddings
 		}
@@ -4246,19 +5006,295 @@ func (c *Config) VectorSetupEmbeddings() (VectorEmbeddingsConfig, error) {
 	return embeddings, err
 }
 
-// SaveVectorSetup records the selected action while keeping omitted defaults omitted.
-func (c *Config) SaveVectorSetup() error {
+// SaveVectorEmbeddingsServer replaces the configured servers with one named
+// server after validating the complete config.
+func (c *Config) SaveVectorEmbeddingsServer(
+	endpoint, model string, dimension int, apiKeyFile, api string, resetRecipe bool,
+) error {
+	if err := c.migrateJSONToTOML(); err != nil {
+		return err
+	}
 	return c.withConfigLock(func() error {
-		existing, _, err := c.vectorSetupCandidate()
+		existing, _, err := c.vectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile, api, resetRecipe)
 		if err != nil {
 			return err
 		}
-		return c.writeConfigMap(existing)
+		return c.writeConfigValue("vector", existing["vector"])
 	})
 }
 
-func (c *Config) vectorSetupCandidate() (map[string]any, Config, error) {
+// VectorEmbeddingsServerCandidate returns the validated in-memory config that
+// SaveVectorEmbeddingsServer would write, without changing the saved config.
+func (c *Config) VectorEmbeddingsServerCandidate(
+	endpoint, model string, dimension int, apiKeyFile, api string, resetRecipe bool,
+) (VectorEmbeddingsConfig, error) {
+	var embeddings VectorEmbeddingsConfig
+	err := c.withConfigLock(func() error {
+		_, candidate, err := c.vectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile, api, resetRecipe)
+		if err != nil {
+			return err
+		}
+		embeddings = candidate.Vector.Embeddings
+		return nil
+	})
+	return embeddings, err
+}
+
+func (c *Config) vectorEmbeddingsServerCandidate(
+	endpoint, model string, dimension int, apiKeyFile, api string, resetRecipe bool,
+) (map[string]any, Config, error) {
+	server := map[string]any{"endpoint": endpoint}
+	if api != "" {
+		server["api"] = api
+	}
+	if apiKeyFile != "" {
+		server["api_key_file"] = apiKeyFile
+	}
+	existing, candidate, err := c.vectorSetupCandidateFrom(c.readConfigMapOrLegacy, func(section map[string]any) {
+		embeddings, _ := section["embeddings"].(map[string]any)
+		oldModel, _ := embeddings["model"].(string)
+		_, hasServers := embeddings["servers"]
+		nomic := hasImplicitNomicRecipe(func(key string) bool { _, ok := embeddings[key]; return ok })
+		preserveDefaultModelConfig := oldModel == "" && !hasServers && (model == defaultModel && !nomic || model == defaultNomicModel && nomic)
+		if oldModel == model {
+			servers, _ := embeddings["servers"].(map[string]any)
+			name, _ := embeddings["default_server"].(string)
+			if name == "" && len(servers) == 1 {
+				for name = range servers {
+				}
+			}
+			previous, _ := servers[name].(map[string]any)
+			for _, key := range []string{"timeout", "batch_size", "max_batch_tokens", "concurrency", "max_retries"} {
+				if value, ok := previous[key]; ok {
+					server[key] = value
+				}
+			}
+		}
+		if embeddings == nil || (oldModel != model && !preserveDefaultModelConfig) {
+			embeddings = make(map[string]any)
+		}
+		if resetRecipe {
+			for _, key := range []string{"query_prefix", "document_prefix", "input_suffix"} {
+				delete(embeddings, key)
+			}
+		}
+		delete(embeddings, "default_server")
+		embeddings["model"] = model
+		embeddings["dimension"] = dimension
+		embeddings["servers"] = map[string]any{"default": server}
+		if oldModel != model || resetRecipe {
+			defaults := map[string]any{}
+			if hasNomicDefaults(model) {
+				defaults["query_prefix"] = nomicQueryPrefix
+				defaults["document_prefix"] = nomicDocumentPrefix
+				if oldModel != model {
+					defaults["max_input_chars"] = nomicMaxInputChars
+					defaults["model_context_tokens"] = nomicModelContextTokens
+				}
+			} else if info, ok := embedlocal.TextInfoFor(model); ok {
+				defaults["query_prefix"] = info.QueryPrefix
+				defaults["document_prefix"] = info.DocumentPrefix
+				if model == defaultModel && oldModel != model {
+					defaults["max_input_chars"] = graniteMaxInputChars
+					defaults["model_context_tokens"] = info.MaxTokens
+				}
+			} else if model == "gemini-embedding-2" || model == "gemini-embedding-2-preview" {
+				defaults["query_prefix"] = geminiQueryPrefix
+				defaults["document_prefix"] = geminiDocumentPrefix
+			}
+			for key, value := range defaults {
+				if _, ok := embeddings[key]; !ok {
+					embeddings[key] = value
+				}
+			}
+		}
+		section["embeddings"] = embeddings
+	})
+	if err != nil {
+		return nil, Config{}, err
+	}
+	if err := candidate.ApplyDeploymentEmbeddings(); err != nil {
+		return nil, Config{}, invalidVectorSetupError{err}
+	}
+	return existing, candidate, nil
+}
+
+// VectorExplicitlyDisabled reports a saved opt-out.
+func (c *Config) VectorExplicitlyDisabled() (bool, error) {
 	existing, err := c.readConfigMap()
+	if err != nil {
+		return false, err
+	}
+	section, _ := existing["vector"].(map[string]any)
+	enabled, ok := section["enabled"].(bool)
+	return ok && !enabled, nil
+}
+
+// SharedVectorSetup returns an in-memory setup when the current settings
+// permit it: the named server when one is given, else the built-in server.
+func (c *Config) SharedVectorSetup(named *embedlocal.Server, turnOn bool) (Config, bool, error) {
+	var candidate Config
+	eligible := false
+	err := c.withConfigLock(func() error {
+		existing, err := c.readConfigMap()
+		if err != nil {
+			return err
+		}
+		if !turnOn && (c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultNomicModel)) {
+			return nil
+		}
+		section, _ := existing["vector"].(map[string]any)
+		if enabled, ok := section["enabled"].(bool); !turnOn && ok && !enabled {
+			return nil
+		}
+		embeddings, _ := section["embeddings"].(map[string]any)
+		if model, _ := embeddings["model"].(string); model != "" && model != defaultNomicModel {
+			return nil
+		}
+		if _, ok := embeddings["servers"]; ok {
+			return nil
+		}
+		if _, ok := embeddings["default_server"]; ok {
+			return nil
+		}
+		if pushes, err := c.hasReplicaTarget(true); err != nil || pushes {
+			return err
+		}
+		if named != nil {
+			_, candidate, err = c.vectorEmbeddingsServerCandidate(named.URL, named.Model, named.Dimensions, "", "", false)
+			if err != nil {
+				return err
+			}
+			// The recorded dimensions may be below the model's default.
+			candidate.Vector.Embeddings.RequestDimensions = true
+			candidate.Vector.DBPath = c.Vector.DBPath
+			eligible = true
+			return nil
+		}
+		_, candidate, err = c.vectorSetupCandidate(nil)
+		if err != nil {
+			return err
+		}
+		candidate.Vector.DBPath = c.Vector.DBPath
+		name, server, err := candidate.Vector.Embeddings.Server("")
+		if err != nil {
+			return err
+		}
+		server.Local = true
+		candidate.Vector.Embeddings.Servers = map[string]VectorEmbeddingsServerConfig{name: server}
+		eligible = true
+		return nil
+	})
+	return candidate, eligible, err
+}
+
+// SetVectorDisabled saves an explicit opt-out or removes it to follow the shared choice.
+func (c *Config) SetVectorDisabled(disabled bool) error {
+	return c.withConfigLock(func() error {
+		if !disabled {
+			// Don't overwrite a saved on choice made during setup.
+			off, err := c.VectorExplicitlyDisabled()
+			if err != nil || !off {
+				return err
+			}
+		}
+		existing, _, err := c.vectorSetupCandidate(func(section map[string]any) {
+			if disabled {
+				section["enabled"] = false
+			} else {
+				delete(section, "enabled")
+			}
+		})
+		if err != nil {
+			return err
+		}
+		return c.writeConfigValue("vector", existing["vector"])
+	})
+}
+
+// SaveVectorSetup records the selected action while keeping omitted defaults omitted.
+func (c *Config) SaveVectorSetup() error {
+	return c.withConfigLock(func() error {
+		existing, _, err := c.vectorSetupCandidate(nil)
+		if err != nil {
+			return err
+		}
+		return c.writeConfigValue("vector", existing["vector"])
+	})
+}
+
+// SaveInstalledGranite moves this config and the saved one from stock Ollama to
+// the installed Granite model. It refuses if the saved setup is no longer stock.
+func (c *Config) SaveInstalledGranite() error {
+	if err := c.migrateJSONToTOML(); err != nil {
+		return err
+	}
+	return c.withConfigLock(func() error {
+		disabled, err := c.VectorExplicitlyDisabled()
+		if err != nil {
+			return err
+		}
+		existing, saved, err := c.vectorSetupCandidate(nil)
+		if err != nil {
+			return err
+		}
+		if disabled || !saved.CanMigrateStockOllama() {
+			return errors.New("the saved embeddings setup is no longer stock Ollama")
+		}
+		section := existing["vector"].(map[string]any)
+		embeddings, _ := section["embeddings"].(map[string]any)
+		servers, _ := embeddings["servers"].(map[string]any)
+		server, ok := servers[saved.Vector.Embeddings.ResolvedDefaultServer()].(map[string]any)
+		if !ok {
+			return errors.New("missing saved Ollama server table")
+		}
+		delete(server, "endpoint")
+		server["local"] = true
+		useInstalledGranite(embeddings)
+		if err := c.writeConfigValue("vector", section); err != nil {
+			return err
+		}
+		_, saved, err = c.vectorSetupCandidate(nil)
+		if err == nil {
+			c.Vector.Embeddings = saved.Vector.Embeddings
+		}
+		return err
+	})
+}
+
+// readConfigMapOrLegacy reads config.toml, or an unmigrated config.json when
+// config.toml is absent, without changing either file.
+func (c *Config) readConfigMapOrLegacy() (map[string]any, error) {
+	if _, err := os.Stat(c.configPath()); !os.IsNotExist(err) {
+		return c.readConfigMap()
+	}
+	existing := make(map[string]any)
+	data, err := os.ReadFile(c.jsonConfigPath())
+	if os.IsNotExist(err) {
+		return existing, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading config.json: %w", err)
+	}
+	converted, err := legacyJSONToTOML(data)
+	if err != nil {
+		return nil, err
+	}
+	_, err = toml.Decode(converted, &existing)
+	return existing, err
+}
+
+func (c *Config) vectorSetupCandidate(
+	mutate func(section map[string]any),
+) (map[string]any, Config, error) {
+	return c.vectorSetupCandidateFrom(c.readConfigMap, mutate)
+}
+
+func (c *Config) vectorSetupCandidateFrom(
+	read func() (map[string]any, error),
+	mutate func(section map[string]any),
+) (map[string]any, Config, error) {
+	existing, err := read()
 	if err != nil {
 		if _, ok := errors.AsType[toml.ParseError](err); ok {
 			err = invalidVectorSetupError{err}
@@ -4273,12 +5309,15 @@ func (c *Config) vectorSetupCandidate() (map[string]any, Config, error) {
 		section = make(map[string]any)
 	}
 	section["enabled"] = true
+	if mutate != nil {
+		mutate(section)
+	}
 	existing["vector"] = section
 	encoded, err := toml.Marshal(existing)
 	if err != nil {
 		return nil, Config{}, err
 	}
-	candidate, err := Default()
+	candidate, err := From(c.env).Default()
 	if err != nil {
 		return nil, Config{}, err
 	}
@@ -4286,7 +5325,8 @@ func (c *Config) vectorSetupCandidate() (map[string]any, Config, error) {
 	if err := candidate.applyConfigTOML(string(encoded)); err != nil {
 		return nil, Config{}, invalidVectorSetupError{err}
 	}
-	if err := candidate.Vector.Validate(); err != nil {
+	candidate.shareEnv()
+	if err := resolveVectorSecrets(&candidate.Vector); err != nil {
 		return nil, Config{}, invalidVectorSetupError{err}
 	}
 	return existing, candidate, nil

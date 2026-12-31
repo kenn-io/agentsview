@@ -15,11 +15,18 @@ const ImageTextDataVersion = 173
 
 // MirrorDataVersion marks mirror rows carrying image text for older binaries.
 func MirrorDataVersion(version int, hasImageText bool) int {
+	// Version 207 changes archive exports only; mirror sessions retain version 206.
+	if version == 207 {
+		version = 206
+	}
 	if hasImageText {
 		return max(version, ImageTextDataVersion)
 	}
 	return version
 }
+
+// CurrentMirrorDataVersion is the version mirror sessions written now carry.
+func CurrentMirrorDataVersion() int { return MirrorDataVersion(DataVersion, false) }
 
 type ImageTextOccurrence struct {
 	CallID, EventID int64
@@ -27,14 +34,14 @@ type ImageTextOccurrence struct {
 	Hash            string
 }
 type PendingImageText struct {
-	Content         string
-	CallID, EventID int64
-	Index           int
+	Content   string
+	MessageID int64
+	Index     int
 }
 
 // ImageTextRow is one successful extraction at a portable source location.
-// SourceKind is "tool_call" for a call's result content and "event" for a
-// tool result event; EventIndex is zero for tool calls.
+// SourceKind is "message" for a prompt, "tool_call" for a call result, and
+// "event" for a tool result event. CallIndex and EventIndex are zero for prompts.
 type ImageTextRow struct {
 	SessionID      string `json:"session_id"`
 	SourceKind     string `json:"source_kind"`
@@ -51,40 +58,50 @@ type ImageTextRow struct {
 }
 
 // PendingImageText lists hashes never attempted before due retries, oldest
-// retry first, with the newest occurrence first among equally eligible images.
+// retry first, preferring the most recent session among equally eligible images.
 func (db *DB) PendingImageText(ctx context.Context, processor string, now time.Time, limit int) ([]string, error) {
-	rows, err := db.getReader().QueryContext(ctx, `SELECT o.image_hash FROM image_text_occurrences o LEFT JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.processor=?
+	rows, err := db.Reader().QueryContext(ctx, `SELECT o.image_hash FROM image_text_occurrences o JOIN sessions s ON s.id=o.session_id LEFT JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.processor=?
  WHERE c.image_hash IS NULL OR (c.succeeded=0 AND c.retry_at<=?)
- GROUP BY o.image_hash ORDER BY MAX(c.image_hash IS NOT NULL), MAX(c.retry_at), MAX(o.rowid) DESC, o.image_hash LIMIT ?`, processor, now.UTC().Format(time.RFC3339), limit)
+ GROUP BY o.image_hash ORDER BY MAX(c.image_hash IS NOT NULL), MAX(c.retry_at), MAX(julianday(COALESCE(NULLIF(s.ended_at,''), NULLIF(s.started_at,''), s.created_at))) DESC, MAX(o.rowid) DESC, o.image_hash LIMIT ?`, processor, now.UTC().Format(time.RFC3339), limit)
 	if err != nil {
 		return nil, err
 	}
-	return scanStrings(rows)
+	return ScanStrings(rows)
 }
 
-// ImageTextSources pages retained copies so a widely shared image stays bounded.
-func (db *DB) ImageTextSources(ctx context.Context, hash string, offset, limit int) ([]PendingImageText, error) {
-	rows, err := db.getReader().QueryContext(ctx, `SELECT COALESCE(e.content,tc.result_content,''),o.image_index,COALESCE(o.call_id,0),COALESCE(o.event_id,0)
- FROM image_text_occurrences o LEFT JOIN tool_calls tc ON tc.id=o.call_id LEFT JOIN tool_result_events e ON e.id=o.event_id
- WHERE o.image_hash=? ORDER BY o.session_id,o.call_id,o.event_id,o.image_index LIMIT ? OFFSET ?`, hash, limit, offset)
+// ImageTextSources lists the row of every retained copy of an image in the order to try them.
+// It leaves out content so a widely shared image stays bounded; ImageTextSource loads one copy.
+func (db *DB) ImageTextSources(ctx context.Context, hash string) ([]int64, error) {
+	rows, err := db.Reader().QueryContext(ctx, `SELECT rowid FROM image_text_occurrences
+ WHERE image_hash=? ORDER BY session_id,call_id,event_id,message_id,image_index`, hash)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []PendingImageText
+	var out []int64
 	for rows.Next() {
-		var p PendingImageText
-		if err := rows.Scan(&p.Content, &p.Index, &p.CallID, &p.EventID); err != nil {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		out = append(out, p)
+		out = append(out, id)
 	}
 	return out, rows.Err()
 }
 
+// ImageTextSource loads one listed copy. It returns sql.ErrNoRows when a sync
+// has replaced the image there, so its content never belongs to another image.
+func (db *DB) ImageTextSource(ctx context.Context, hash string, id int64) (PendingImageText, error) {
+	var p PendingImageText
+	err := db.Reader().QueryRowContext(ctx, `SELECT COALESCE(e.content,tc.result_content,m.content,''),o.image_index,COALESCE(o.message_id,0)
+ FROM image_text_occurrences o LEFT JOIN tool_calls tc ON tc.id=o.call_id LEFT JOIN tool_result_events e ON e.id=o.event_id LEFT JOIN messages m ON m.id=o.message_id
+ WHERE o.rowid=? AND o.image_hash=?`, id, hash).Scan(&p.Content, &p.Index, &p.MessageID)
+	return p, err
+}
+
 func (db *DB) requireImageTextStorage() error {
-	if db.ArchiveContent().OmitsToolContent() {
-		return fmt.Errorf("%w: image text requires tool result content", ErrArchiveContentExcluded)
+	if db.ArchiveContent().UsageOnly() {
+		return fmt.Errorf("%w: image text requires transcript content", ErrArchiveContentExcluded)
 	}
 	return nil
 }
@@ -93,14 +110,14 @@ func (db *DB) SaveImageText(ctx context.Context, hash string, identity ocr.Ident
 	if err := db.requireImageTextStorage(); err != nil {
 		return err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 	if failure {
-		_, err := db.getWriter().ExecContext(ctx, `INSERT INTO image_text_cache(id,image_hash,processor,provider,model,revision,failures,retry_at) SELECT (SELECT COALESCE(MIN(id),0)-1 FROM image_text_cache),?,?,?,?,?,1,? WHERE EXISTS (SELECT 1 FROM image_text_occurrences WHERE image_hash=?)
+		_, err := db.Writer().ExecContext(ctx, `INSERT INTO image_text_cache(id,image_hash,processor,provider,model,revision,failures,retry_at) SELECT (SELECT COALESCE(MIN(id),0)-1 FROM image_text_cache),?,?,?,?,?,1,? WHERE EXISTS (SELECT 1 FROM image_text_occurrences WHERE image_hash=?)
 			ON CONFLICT(image_hash,processor) DO UPDATE SET failures=failures+1, retry_at=strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+' || min(3600, 60 * (1 << min(failures, 6))) || ' seconds')`, hash, identity.Fingerprint, identity.Provider, identity.Model, identity.Revision, time.Now().UTC().Add(time.Minute).Format(time.RFC3339), hash)
 		return err
 	}
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -110,7 +127,7 @@ func (db *DB) SaveImageText(ctx context.Context, hash string, identity ocr.Ident
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_cache WHERE image_hash=? AND processor<>? AND EXISTS (SELECT 1 FROM image_text_cache WHERE image_hash=? AND processor=? AND succeeded=1)`, hash, identity.Fingerprint, hash, identity.Fingerprint); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_cache WHERE image_hash=? AND processor<>? AND EXISTS (SELECT 1 FROM image_text_cache WHERE image_hash=? AND processor=? AND succeeded=1 AND text<>'')`, hash, identity.Fingerprint, hash, identity.Fingerprint); err != nil {
 		return err
 	}
 	// Advance the mirror cursor without invalidating Recall's content stamp.
@@ -122,38 +139,59 @@ func (db *DB) SaveImageText(ctx context.Context, hash string, identity ocr.Ident
 	return tx.Commit()
 }
 
+func markImageTextSessionsModifiedTx(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `UPDATE sessions SET sync_marker=MAX(COALESCE(sync_marker,''),strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id IN (SELECT DISTINCT o.session_id FROM image_text_occurrences o JOIN image_text_cache c ON c.image_hash=o.image_hash WHERE c.succeeded=1 AND c.text<>'')`)
+	return err
+}
+
+// HasImageTextData reports whether any image-text cache, occurrence, or
+// backfill marker rows are stored. Uses a read connection so disabled-feature
+// startup checks stay lock-free.
+func (db *DB) HasImageTextData(ctx context.Context) (bool, error) {
+	var has bool
+	err := db.Reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM image_text_cache)
+		OR EXISTS(SELECT 1 FROM image_text_occurrences)
+		OR EXISTS(SELECT 1 FROM stats WHERE key=?)`, ImageTextBackfillKey).Scan(&has)
+	return has, err
+}
+
 // ClearImageText removes the active index and published matches. Cached text
-// is removed when image text is disabled.
+// is removed when image text is disabled. Retries across a writer handoff so
+// deferred post-listen cleanup runs immediately once a startup rebuild reopens
+// the writer instead of waiting on task backoff.
 func (db *DB) ClearImageText(ctx context.Context) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	has, err := db.HasImageTextData(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err = tx.ExecContext(ctx, `UPDATE sessions SET sync_marker=MAX(COALESCE(sync_marker,''),strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id IN (SELECT DISTINCT o.session_id FROM image_text_occurrences o JOIN image_text_cache c ON c.image_hash=o.image_hash WHERE c.succeeded=1 AND c.text<>'')`); err != nil {
-		return err
+	if !has {
+		return nil
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_occurrences`); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, imageTextBackfillKey); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM image_text_cache`); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err = RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
+		return struct{}{}, db.Update(ctx, func(tx *sql.Tx) error {
+			if err := markImageTextSessionsModifiedTx(ctx, tx); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM image_text_occurrences`); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, ImageTextBackfillKey); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `DELETE FROM image_text_cache`)
+			return err
+		})
+	})
+	return err
 }
 
 func (db *DB) CopyImageTextFrom(ctx context.Context, sourcePath string) (bool, error) {
 	if err := db.requireImageTextStorage(); err != nil {
 		return false, err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	conn, err := db.getWriter().Conn(ctx)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	conn, err := db.Writer().Conn(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -161,9 +199,9 @@ func (db *DB) CopyImageTextFrom(ctx context.Context, sourcePath string) (bool, e
 	if _, err = conn.ExecContext(ctx, `ATTACH DATABASE ? AS old_db`, sourcePath); err != nil {
 		return false, err
 	}
-	defer func() { _, _ = execWithoutCancel(ctx, conn, `DETACH DATABASE old_db`) }()
+	defer func() { _, _ = ExecWithoutCancel(ctx, conn, `DETACH DATABASE old_db`) }()
 	var enabled bool
-	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM old_db.stats WHERE key=? AND value!=0)`, imageTextBackfillKey).Scan(&enabled); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM old_db.stats WHERE key=? AND (value>0 OR EXISTS (SELECT 1 FROM old_db.image_text_cache)))`, ImageTextBackfillKey).Scan(&enabled); err != nil {
 		return false, err
 	}
 	if _, err = conn.ExecContext(ctx, `INSERT OR IGNORE INTO image_text_cache(id,image_hash,processor,provider,model,revision,text,succeeded,failures,retry_at,updated_at) SELECT (SELECT COALESCE(MIN(id),0) FROM main.image_text_cache)-ROW_NUMBER() OVER (),image_hash,processor,provider,model,revision,text,succeeded,failures,retry_at,updated_at FROM old_db.image_text_cache c`); err != nil {
@@ -179,7 +217,7 @@ func (db *DB) SessionImageTextRows(ctx context.Context, id string) ([]ImageTextR
 
 // SessionImageTextRowsBySession reads mirror image text in one archive snapshot.
 func (db *DB) SessionImageTextRowsBySession(ctx context.Context, ids []string) (map[string][]ImageTextRow, error) {
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
@@ -195,20 +233,20 @@ func (db *DB) SessionImageTextRowsBySession(ctx context.Context, ids []string) (
 	return out, tx.Commit()
 }
 
-func sessionImageTextRows(ctx context.Context, q messageRowsQuerier, ids []string) ([]ImageTextRow, error) {
+func sessionImageTextRows(ctx context.Context, q MessageRowsQuerier, ids []string) ([]ImageTextRow, error) {
 	selected, err := json.Marshal(ids)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := q.QueryContext(ctx, `SELECT o.session_id,
-		CASE WHEN o.event_id IS NULL THEN 'tool_call' ELSE 'event' END,
+		CASE WHEN o.message_id IS NOT NULL THEN 'message' WHEN o.event_id IS NULL THEN 'tool_call' ELSE 'event' END,
 		COALESCE(e.tool_call_message_ordinal,m.ordinal),COALESCE(e.call_index,tc.call_index,0),COALESCE(e.event_index,0),
 		o.image_index,o.image_hash,c.processor,c.provider,c.model,c.revision,c.text
 		FROM image_text_occurrences o
 		JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.succeeded=1 AND c.text<>''
 		LEFT JOIN tool_result_events e ON e.id=o.event_id
 		LEFT JOIN tool_calls tc ON tc.id=o.call_id
-		LEFT JOIN messages m ON m.id=tc.message_id
+		LEFT JOIN messages m ON m.id=COALESCE(o.message_id,tc.message_id)
 		WHERE o.session_id IN (SELECT value FROM json_each(?))
 		  AND (e.id IS NOT NULL OR m.id IS NOT NULL)
 		ORDER BY 1,2,3,4,5,6,8`, string(selected))

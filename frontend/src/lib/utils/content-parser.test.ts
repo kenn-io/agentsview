@@ -1,5 +1,14 @@
 import { describe, it, expect } from "vite-plus/test";
-import { parseContent, isToolOnly, enrichSegments, hasVisibleSegments } from "./content-parser.js";
+import {
+  parseContent,
+  parseMessageContent,
+  parseSkillInvocation,
+  isToolOnly,
+  enrichSegments,
+  hasVisibleSegments,
+  parseTypedPrompt,
+  splitHarnessFolds,
+} from "./content-parser.js";
 import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/generated/index.js";
 
 let nextId = 1;
@@ -91,6 +100,29 @@ describe("parseContent", () => {
     ]);
   });
 
+  function codeBlock(content: string) {
+    return parseContent(content).find((s) => s.type === "code");
+  }
+
+  it.each([
+    [
+      "spaces",
+      "  ```diff\n  -old\n  +new\n     kept\n \tkept\n  ```",
+      "diff",
+      "-old\n+new\n   kept\n\tkept\n",
+    ],
+    ["tabs", "\t```diff\n\t-old\n\t+new\n\t```", "diff", "-old\n+new\n"],
+    [
+      "an info string",
+      "  ```DIFF config.yml\n  -old\n  +new\n  ```",
+      "DIFF config.yml",
+      "-old\n+new\n",
+    ],
+    ["another language", "  ```python\n  print(1)\n  ```", "python", "  print(1)\n"],
+  ])("handles fence indentation with %s", (_name, source, label, content) => {
+    expect(codeBlock(source)).toMatchObject({ label, content });
+  });
+
   it("keeps nested shorter fences inside longer code blocks", () => {
     const content =
       '````markdown\nSome context paragraph.\n\n```qmd\nauthor: "Jane Doe"\n```\n\nMore context here.\n````';
@@ -165,6 +197,287 @@ describe("parseContent", () => {
   });
 });
 
+describe("parseContent - folded harness envelopes", () => {
+  const fold = (text: string) => parseContent(text, false, undefined, undefined, true);
+  const folds = (text: string) => fold(text).filter((segment) => segment.type === "xml-fold");
+  const instructions =
+    "<t3_code_instructions>\n## Interaction mode\n\n[Thinking] not thinking\n</t3_code_instructions>";
+  const instructionsBody = "## Interaction mode\n\n[Thinking] not thinking";
+  const request = (body: string) => `<user_request>\n${body}\n</user_request>`;
+  const tail =
+    "<runtime_info>harness</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
+  const muse = tail;
+  const guidance = "Use short sentences.\n\n[T3 Code a26600e6ef9f2f8a]";
+  const acp = "<t3_code_instructions>\n" + guidance + "\n</t3_code_instructions>";
+
+  it("folds first-turn ACP instructions and runtime blocks but keeps feedback visible", () => {
+    const prompt = request("Example");
+    expect(fold(prompt + "\n\n" + acp + "\n" + tail + "\nFeedback")).toEqual([
+      { type: "text", content: prompt },
+      { type: "xml-fold", label: "t3_code_instructions", content: guidance },
+      { type: "xml-fold", label: "runtime_info", content: "harness" },
+      { type: "xml-fold", label: "pull_request_linking", content: "links" },
+      { type: "text", content: "Feedback" },
+    ]);
+  });
+
+  it("folds only the final ACP instructions after a request quoting a whole turn", () => {
+    const prompt = request("Explain this:\n" + request("Example") + "\n\n" + acp);
+    const text = prompt + "\n\n" + acp;
+    const block = { type: "xml-fold", label: "t3_code_instructions", content: guidance };
+    expect(fold(text)).toEqual([{ type: "text", content: prompt }, block]);
+    expect(parseTypedPrompt(text)).toEqual([{ type: "text", content: prompt + "\n\n" }, block]);
+  });
+
+  it.each([
+    request("Example") + "\n\n" + instructions,
+    request("Example") + "\n\n" + acp.replace("a266", "xxxx"),
+    request("Example") + "\n\n" + acp + "\nExplain this.",
+    request("Example") + " " + acp,
+    "Quote:\n" + request("Example") + "\n\n" + acp,
+    request("Example") + "\n\n" + tail,
+  ])("leaves lookalikes unfolded: %s", (text) => {
+    expect(folds(text)).toEqual([]);
+  });
+
+  it("keeps a pasted second envelope and thinking marker literal", () => {
+    const pasted = muse + "\n[Thinking] keep this";
+    expect(fold(muse + "\n" + pasted).slice(2)).toEqual([{ type: "text", content: pasted }]);
+  });
+
+  it("folds the leading block and keeps the typed request as text", () => {
+    expect(fold(`${instructions}\n\n${request("Fix the flaky test")}`)).toEqual([
+      { type: "xml-fold", label: "t3_code_instructions", content: instructionsBody },
+      { type: "text", content: request("Fix the flaky test") },
+    ]);
+  });
+
+  it.each([
+    ["on the next lines", "\n\n"],
+    ["on the same line", " "],
+  ])("folds the blocks that end the message after the request %s", (_, gap) => {
+    expect(fold(`${instructions}\n\n${request("Fix it")}${gap}${tail}`)).toEqual([
+      { type: "xml-fold", label: "t3_code_instructions", content: instructionsBody },
+      { type: "text", content: request("Fix it") },
+      { type: "xml-fold", label: "runtime_info", content: "harness" },
+      { type: "xml-fold", label: "pull_request_linking", content: "links" },
+    ]);
+  });
+
+  it("folds the leading pair when the typed text follows the last closing tag on its line", () => {
+    expect(fold(`${muse}Review the change.`)).toEqual([
+      { type: "xml-fold", label: "runtime_info", content: "harness" },
+      { type: "xml-fold", label: "pull_request_linking", content: "links" },
+      { type: "text", content: "Review the change." },
+    ]);
+  });
+
+  it("folds the leading pair when the typed text starts on the next line", () => {
+    expect(fold(`${muse}\nReview the change.`)).toEqual([
+      { type: "xml-fold", label: "runtime_info", content: "harness" },
+      { type: "xml-fold", label: "pull_request_linking", content: "links" },
+      { type: "text", content: "Review the change." },
+    ]);
+  });
+
+  it.each([
+    ["the pair with text after it", `${tail}\nmore typed text`],
+    [
+      "the pair reversed",
+      "<pull_request_linking>\nlinks\n</pull_request_linking>\n\n<runtime_info>harness</runtime_info>",
+    ],
+    ["half of the pair", "<runtime_info>harness</runtime_info>"],
+    ["a question", "Why was this injected?"],
+  ])("leaves a whole message as text when %s follows the request", (_, after) => {
+    const text = `${instructions}\n\n${request("Fix it")}\n\n${after}`;
+    expect(folds(text)).toEqual([]);
+  });
+
+  it("leaves a trailing pair after a request with no instructions block as text", () => {
+    expect(folds(`${request("Fix it")}\n\n${tail}`)).toEqual([]);
+  });
+
+  it("keeps a second pair typed after the leading pair's text as text", () => {
+    const typed = `Compare this:\n${muse}`;
+    expect(folds(`${muse}${typed}`)).toHaveLength(2);
+    expect(fold(`${muse}${typed}`).at(-1)).toEqual({ type: "text", content: typed });
+  });
+
+  it("keeps a tag typed right after the leading pair as text", () => {
+    const typed = "<runtime_info>my example</runtime_info> is the tag.";
+    expect(fold(`${muse}${typed}`).at(-1)).toEqual({ type: "text", content: typed });
+    expect(folds(`${muse}${typed}`)).toHaveLength(2);
+  });
+
+  it.each([
+    ["a lone opener", "<runtime_info>\nKeep this sentence visible.", "Keep this sentence visible."],
+    ["a complete element", "<runtime_info>my example</runtime_info>\nKeep this.", "my example"],
+    ["an unclosed fence", "```sql\nselect 1;", "select 1;"],
+    ["an unclosed fence that a later fence could close", "```\nfirst", "first"],
+    ["a fence holding backticks", "```literal```\n`a", "literal"],
+    ["a thinking marker", "Why does [Thinking] appear?", "appear?"],
+    ["a quoted closing tag", "Explain </user_request> here", "Explain"],
+  ])("never folds or spans %s inside the typed request", (_, body, kept) => {
+    const tailWithFence =
+      "<runtime_info>Use\n```\npwd\n```</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
+    const text = `${instructions}\n\n${request(body)}\n${tailWithFence}`;
+    expect(folds(text).map((segment) => segment.label)).toEqual([
+      "t3_code_instructions",
+      "runtime_info",
+      "pull_request_linking",
+    ]);
+    const unfolded = fold(text).filter((segment) => segment.type !== "xml-fold");
+    expect(unfolded.map((segment) => segment.content).join("\n")).toContain(kept);
+    expect(unfolded.map((segment) => segment.content).join("\n")).not.toMatch(
+      /harness|pwd|links|Interaction mode/,
+    );
+  });
+
+  it.each([
+    ["a fence", "```xml\n<runtime_info>x</runtime_info>\n```"],
+    ["inline code", "\\` literal `a\n<runtime_info>x</runtime_info>\nb`"],
+    ["prose", "Here is the tag:\n<runtime_info>x</runtime_info>"],
+    ["indentation", "    <t3_code_instructions>example</t3_code_instructions>"],
+    ["a lone runtime element", "<runtime_info>example</runtime_info> is the tag to change."],
+    [
+      "a quoted closing tag",
+      "Explain </user_request>\n<runtime_info>x</runtime_info>\n\n<pull_request_linking>y</pull_request_linking>",
+    ],
+    ["an unclosed block", "<t3_code_instructions>\nno end"],
+    [
+      "a pasted turn whose follow-up names the closing tag",
+      "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\nFix it\n</user_request>\nExplain the last tag </user_request>",
+    ],
+    [
+      "a pasted turn whose follow-up ends with the closing tag on its own line",
+      "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\nFix it\n</user_request>\nExplain this last tag:\n</user_request>",
+    ],
+    [
+      "a request opener with text on its line",
+      "<t3_code_instructions>\nMy example rule\n</t3_code_instructions>\n\n<user_request>Explain the rule above.\n</user_request>",
+    ],
+    [
+      "an indented request",
+      "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n    <user_request>\nFix it\n</user_request>",
+    ],
+    [
+      "a request that never closes",
+      "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\nFix it",
+    ],
+    [
+      "a newline",
+      "\n<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<user_request>\nFix it\n</user_request>",
+    ],
+    [
+      "a byte order mark",
+      "\uFEFF<runtime_info>a</runtime_info>\n\n<pull_request_linking>b</pull_request_linking>Hi",
+    ],
+    [
+      "a block with no request after it",
+      "<t3_code_instructions>my example</t3_code_instructions>\nPlease explain this element.",
+    ],
+    ["an unlisted tag", "<rules>\nbody\n</rules>"],
+  ])("leaves a message that starts with %s unfolded", (_, content) => {
+    expect(folds(content)).toEqual([]);
+  });
+
+  it("adds no empty text between or after folds", () => {
+    const pair = "<runtime_info>a</runtime_info> <pull_request_linking>b</pull_request_linking>";
+    expect(fold(`${pair}Hi`).map((segment) => segment.type)).toEqual([
+      "xml-fold",
+      "xml-fold",
+      "text",
+    ]);
+    const onlyFolds = makeMsg({ role: "user", content: `${pair}\n  ` });
+    expect(hasVisibleSegments(onlyFolds, (type) => type === "user")).toBe(false);
+  });
+
+  it("folds a trailing pair that quotes the request's closing tag at a line start", () => {
+    const quoting =
+      "<runtime_info>\nsee\n</user_request>\n</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
+    expect(
+      folds(`${instructions}\n\n${request("Fix it")}\n\n${quoting}`).map(
+        (segment) => segment.label,
+      ),
+    ).toEqual(["t3_code_instructions", "runtime_info", "pull_request_linking"]);
+  });
+
+  it("strips CRLF line breaks around a folded body in every layout", () => {
+    const head =
+      "<t3_code_instructions>\r\nrules\r\n</t3_code_instructions>\r\n\r\n<user_request>\r\nx\r\n</user_request>";
+    const crlfPair =
+      "<runtime_info>\r\nharness\r\n</runtime_info>\r\n\r\n<pull_request_linking>\r\nlinks\r\n</pull_request_linking>";
+    const contents = (text: string) => folds(text).map((segment) => segment.content);
+    expect(contents(head)).toEqual(["rules"]);
+    expect(contents(`${head}\r\n\r\n${crlfPair}`)).toEqual(["rules", "harness", "links"]);
+    expect(contents(`${crlfPair}Review it`)).toEqual(["harness", "links"]);
+  });
+
+  it("folds a real turn whose request quotes a line-start closing tag before the trailing pair", () => {
+    const body = "Look at this:\n```xml\n</user_request>\n```";
+    const text = `${instructions}\n\n${request(body)}\n\n${tail}`;
+    expect(folds(text).map((segment) => segment.label)).toEqual([
+      "t3_code_instructions",
+      "runtime_info",
+      "pull_request_linking",
+    ]);
+    expect(fold(text).find((segment) => segment.type === "code")?.content).toBe(
+      "</user_request>\n",
+    );
+  });
+
+  it("keeps a follow-up typed after a fenced envelope example visible", () => {
+    const body = "```xml\n</user_request>\n<runtime_info>\n```\nKeep my follow-up visible.";
+    const text = `${instructions}\n\n${request(body)}\n\n${tail}`;
+    const unfolded = fold(text).filter((segment) => segment.type !== "xml-fold");
+    expect(unfolded.map((segment) => segment.content).join("\n")).toContain(
+      "Keep my follow-up visible.",
+    );
+  });
+
+  it("leaves an Antigravity turn whose request quotes a line-start closing tag as text", () => {
+    expect(folds(`${instructions}\n\n${request("Quote:\n</user_request>\nend")}`)).toEqual([]);
+  });
+
+  it("keeps a marker inside a fold from pairing with text after it", () => {
+    const text =
+      "<t3_code_instructions>\nMention [Thinking] here\n</t3_code_instructions>\n\n<user_request>\n```ts\nconst answer = 42;\n```\n\nWhy did [/Thinking] fail?\n</user_request>";
+    expect(fold(text).map((segment) => segment.type)).toEqual(["xml-fold", "text", "code", "text"]);
+  });
+
+  it("caches folded and unfolded parses of one message apart", () => {
+    const id = 990001;
+    const text = `${instructions}\n\n${request("Fix it")}`;
+    expect(parseContent(text, false, id, text.length, false)[0]?.type).toBe("text");
+    expect(parseContent(text, false, id, text.length, true)[0]?.type).toBe("xml-fold");
+  });
+
+  it.each([
+    ["indentation", "    const a = 1;\n    const b = 2;"],
+    ["quoted request tags", request("quoted")],
+  ])("keeps %s in the text sent with Muse blocks", (_, typed) => {
+    expect(splitHarnessFolds(`${muse}\n\n${typed}\n`).text).toBe(typed);
+  });
+
+  it("folds nothing unless asked, as for assistant messages", () => {
+    const text = `${instructions}\n\n${request("Fix it")}`;
+    expect(parseContent(text).some((segment) => segment.type === "xml-fold")).toBe(false);
+  });
+
+  it("shows a user turn's folds only while both the user and system filters are on", () => {
+    const onlyFolds = makeMsg({ role: "user", content: muse });
+    expect(hasVisibleSegments(onlyFolds, (type) => type === "system" || type === "user")).toBe(
+      true,
+    );
+    expect(hasVisibleSegments(onlyFolds, (type) => type === "system")).toBe(false);
+    expect(hasVisibleSegments(onlyFolds, (type) => type === "user")).toBe(false);
+    const content = `${instructions}\n\n${request("Fix it")}`;
+    const assistant = makeMsg({ role: "assistant", content });
+    expect(hasVisibleSegments(assistant, (type) => type === "system")).toBe(false);
+    expect(hasVisibleSegments(assistant, (type) => type === "assistant")).toBe(true);
+  });
+});
+
 describe("parseContent - thinking blocks", () => {
   it("separates thinking from following text at blank line", () => {
     const text = "[Thinking]\nsome thoughts\n\nHere is my response";
@@ -202,6 +515,15 @@ describe("parseContent - thinking blocks", () => {
     const textSegs = segments.filter((s) => s.type === "text");
     expect(textSegs).toHaveLength(1);
     expect(textSegs[0]!.content).toBe("The answer is 42.");
+  });
+
+  it("keeps all reasoning after a fenced thinking example", () => {
+    const text = "~~~\n[Thinking]\n~~~\n[Thinking]\nfirst\n\nsecond\n[/Thinking]\nReply";
+    expect(parseContent(text)).toMatchObject([
+      { type: "code", content: "[Thinking]\n" },
+      { type: "thinking", content: "first\n\nsecond" },
+      { type: "text", content: "\nReply" },
+    ]);
   });
 
   it("uses [/Thinking] end marker to delimit content", () => {
@@ -402,6 +724,12 @@ describe("parseContent - hasToolUse flag", () => {
   it("parses tool blocks normally when hasToolUse is true (default)", () => {
     const segments = parseContent("[Bash]\n$ echo hi");
     expect(segments[0]!.type).toBe("tool");
+  });
+
+  it.each(["Find: *.[ch]", "Read: app/[id]/page.tsx"])("keeps brackets in %s", (tool) => {
+    expect(parseContent(`[${tool}]\noutput`)).toMatchObject([
+      { type: "tool", label: tool.replace(":", " :"), content: "output" },
+    ]);
   });
 
   it("does not cross-contaminate cache between modes", () => {
@@ -973,6 +1301,20 @@ describe("hasVisibleSegments", () => {
     expect(hasVisibleSegments(m, noUser)).toBe(true);
   });
 
+  it("skill invocation row answers to the system filter, not its user role", () => {
+    const m = makeMsg({
+      role: "user",
+      content: "[Skill: review]\nReferences are relative to /skills/review.\n[/Skill]",
+      is_system: true,
+      source_subtype: "skill_invocation",
+    });
+    const noSystem = visibilityFrom(new Set(["user", "assistant", "thinking", "tool", "code"]));
+    const noUser = visibilityFrom(new Set(["assistant", "thinking", "tool", "code", "system"]));
+
+    expect(hasVisibleSegments(m, noSystem)).toBe(false);
+    expect(hasVisibleSegments(m, noUser)).toBe(true);
+  });
+
   it("boundary card ignores the filters its body would parse into", () => {
     const body = "```sh\nexit 2\n```";
     const noCode = visibilityFrom(new Set(["user", "assistant", "thinking", "tool", "system"]));
@@ -1127,6 +1469,9 @@ describe("hasVisibleSegments", () => {
     expect(hasVisibleSegments(m, onlyThinking)).toBe(true);
     const onlyTool = visibilityFrom(new Set(["tool"]));
     expect(hasVisibleSegments(m, onlyTool)).toBe(true);
+    // In a typed prompt the same marker is the person's own text.
+    const prompt = makeMsg({ role: "user", content: "[Thinking]\nwhy this marker?\n[/Thinking]" });
+    expect(hasVisibleSegments(prompt, visibilityFrom(new Set(["user"])))).toBe(true);
   });
 
   it("message with thinking + tool hidden when neither is visible", () => {
@@ -1229,4 +1574,180 @@ describe("Codex Cloud tool markers", () => {
     expect(isToolOnly(msg)).toBe(true);
     expect(parseContent(content, true).filter((segment) => segment.type !== "tool")).toEqual([]);
   });
+});
+
+describe("parseSkillInvocation", () => {
+  it("reads the whole body when it contains a literal closing marker", () => {
+    const content =
+      "[Skill: review]\nUse `[/Skill]` like this:\n\n```\n[/Skill]\n```\n\nDone.\n[/Skill]";
+    expect(parseSkillInvocation(content)).toEqual({
+      type: "skill",
+      label: "review",
+      content: "Use `[/Skill]` like this:\n\n```\n[/Skill]\n```\n\nDone.",
+    });
+  });
+
+  it("returns null for content outside the envelope", () => {
+    expect(parseSkillInvocation("plain text")).toBeNull();
+    expect(parseSkillInvocation("[Skill: x]\nbody")).toBeNull();
+  });
+});
+
+describe("parseTypedPrompt", () => {
+  const fence = "```sh\nls\n```";
+  const picture = "![image](data:image/gif;base64,R0lGODlh)";
+  const typed = (text: string) =>
+    parseTypedPrompt(text).map((segment) => [segment.type, segment.content]);
+
+  it("keeps a leading line break, trailing spaces, and Markdown as typed", () => {
+    const content = "\n  __init__.py `x` # no  ";
+    expect(typed(content)).toEqual([["text", content]]);
+  });
+
+  it("keeps blank lines typed around a fence and drops the fence's own breaks", () => {
+    expect(typed(`a\n\n  ${fence}\n\n  b`)).toEqual([
+      ["text", "a\n\n"],
+      ["code", "ls\n"],
+      ["text", "\n  b"],
+    ]);
+  });
+
+  it("recognises a fence with CRLF line endings", () => {
+    expect(typed("a\r\n```sh\r\nls\r\n```\r\nb")).toEqual([
+      ["text", "a\r\n"],
+      ["code", "ls\r\n"],
+      ["text", "b"],
+    ]);
+  });
+
+  it("shows a picture after a closed fence and keeps one inside as code", () => {
+    expect(typed(`${fence}\n${picture}`)).toEqual([
+      ["code", "ls\n"],
+      ["images", picture],
+    ]);
+    expect(typed(`\`\`\`\n${picture}\n\`\`\``)).toEqual([["code", `${picture}\n`]]);
+    expect(typed(`\`\`\`\nls\n${picture}`)).toEqual([
+      ["text", "```\nls\n"],
+      ["images", picture],
+    ]);
+  });
+});
+
+describe("transcript markers", () => {
+  it("keeps prose and Bash separate after Grep searches for an opening bracket", () => {
+    expect(parseContent("[Grep: \\[]\n\nNext step.\n\n[Bash]\n$ pwd")).toMatchObject([
+      { type: "tool", label: "Grep : \\[" },
+      { type: "text", content: "Next step." },
+      { type: "tool", label: "Bash", content: "$ pwd" },
+    ]);
+  });
+
+  it.each(["[Grep: [A-Z][a-z]+]", "[Grep: handlers[name](]"])(
+    "recognizes %s as a tool",
+    (content) => {
+      expect(parseContent(content)).toMatchObject([{ type: "tool" }]);
+    },
+  );
+
+  it.each([
+    "[Read [one] and [two]](url)",
+    "[Read the guide]: http://example.org",
+    "[Findings] keep this.",
+    "[Read more][g]",
+    "[Read the [beta] guide](url)",
+  ])("keeps %s as prose", (content) => {
+    expect(parseContent(content)).toEqual([{ type: "text", content }]);
+  });
+
+  it("recognizes an escaped bracket in a search pattern", () => {
+    expect(parseContent("[Grep: \\](abc)]")).toMatchObject([{ type: "tool" }]);
+  });
+
+  it("bounds reasoning after a literal backtick in code", () => {
+    const text = "~~~\n`\n~~~\n[Thinking]\n`\n```\n[/Thinking]\n```js\n42\n```";
+    expect(parseContent(text).map((s) => s.type)).toEqual(["code", "thinking", "code"]);
+  });
+
+  it("recognizes OpenHands TaskTracker", () => {
+    expect(parseContent("[TaskTracker]")).toMatchObject([{ type: "tool", label: "TaskTracker" }]);
+  });
+
+  it.each([
+    ["Thinking", "Thinking"],
+    ["Skill: test", "Skill"],
+  ])("bounds fences inside %s", (open, close) => {
+    const text = `[${open}]\n\`\`\`\n[/${close}]\n[Bash]\n$ pwd\n\n\`\`\`js\n42\n\`\`\``;
+    expect(parseContent(text).map((s) => s.type)).toEqual([close.toLowerCase(), "tool", "code"]);
+  });
+
+  it("ends Bash at a CRLF blank line before a fence", () => {
+    const text = "[Bash]\r\n$ pwd\r\n\r\n~~~txt\r\nexample\r\n~~~\r\nNext.";
+    expect(parseContent(text)).toMatchObject([
+      { type: "tool", label: "Bash", content: "$ pwd" },
+      { type: "code", content: "example\r\n" },
+      { type: "text", content: "\nNext." },
+    ]);
+  });
+
+  it.each(["Read more", "Edit on GitHub", "Task force", "Find: examples"])(
+    "keeps the %s link before Bash",
+    (caption) => {
+      const prose = `[${caption}](https://example.org/guide) explains this.`;
+      const msg = makeMsg({
+        content: prose + "\n\n[Bash]\n$ pwd",
+        has_tool_use: true,
+        tool_calls: [
+          { call_index: 0, tool_name: "Bash", category: "Bash", input_json: '{"command":"pwd"}' },
+        ],
+      });
+      expect(enrichSegments(parseMessageContent(msg), msg.tool_calls)).toMatchObject([
+        { type: "text", content: prose },
+        { type: "tool", label: "Bash", toolCall: msg.tool_calls![0] },
+      ]);
+      expect(hasVisibleSegments(msg, (type) => type === "assistant")).toBe(true);
+    },
+  );
+
+  it("keeps user thinking markers literal", () => {
+    const content = "Note\n[Thinking]\nexample";
+    expect(parseMessageContent(makeMsg({ role: "user", content }))).toEqual([
+      { type: "text", content },
+    ]);
+  });
+
+  it.each([
+    "```js\r\nconst answer = 42;\r\n```",
+    "~~~txt\n[Thinking]\nexample\n[/Thinking]\n~~~",
+    "~~~txt\r\n[Bash]\r\n~~~",
+  ])("keeps markers in code: %s", (fence) => {
+    expect(parseContent(fence + "\r\nNext.")).toMatchObject([
+      { type: "code" },
+      { type: "text", content: "\nNext." },
+    ]);
+  });
+
+  it("does not pair inline ticks across fences", () => {
+    const content = '```python\nquote = "`"\n```\n\n[Bash]\n$ echo `pwd`';
+    expect(parseContent(content)).toMatchObject([
+      { type: "code" },
+      { type: "tool", label: "Bash" },
+    ]);
+  });
+});
+
+it.each(["\n", "\r\n"])("keeps the fence after multiline inline thinking intact (%j)", (nl) => {
+  const prose = ["`example", "[Thinking]`"].join(nl);
+  const code = ["[/Thinking]", "[Bash]", ""].join(nl);
+  expect(parseContent([prose, "```txt", code + "```"].join(nl))).toMatchObject([
+    { type: "text", content: prose },
+    { type: "code", content: code },
+  ]);
+});
+
+it.each([
+  ["Thinking", "Thinking"],
+  ["Skill: x", "Skill"],
+])("keeps the fence after inline %s intact", (open, close) => {
+  const text = "`[" + open + "]`\n```txt\n[/" + close + "]\n[Bash]\n```";
+  expect(parseContent(text).map((s) => s.type)).toEqual(["text", "code"]);
 });

@@ -8,20 +8,24 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 type usageCatalogStore struct {
-	db.Store
+	archivedb.Store
 	labelReads, catalogReads int
 }
 
@@ -84,7 +88,7 @@ func TestResolveUsageProjectKeysSharesCatalog(t *testing.T) {
 	}
 }
 
-func seedPairwiseUsageFixture(t *testing.T, d *db.DB) {
+func seedPairwiseUsageFixture(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 
 	type usageSeed struct {
@@ -152,7 +156,44 @@ func seedPairwiseUsageFixture(t *testing.T, d *db.DB) {
 	}
 }
 
-func seedCommaProjectUsageFixture(t *testing.T, d *db.DB) {
+func seedCollidingBranchProjectFixture(t *testing.T, d *archivedb.DB) {
+	t.Helper()
+
+	seeds := []struct {
+		id      string
+		project string
+		input   int
+	}{
+		{id: "usage-private-first", project: "/Users/example/one/private/repo", input: 10},
+		{id: "usage-private-second", project: "/Users/example/two/private/repo", input: 20},
+	}
+	for i, seed := range seeds {
+		started := fmt.Sprintf("2024-06-01T1%d:00:00Z", i)
+		assistant := dbtest.AsstMsg(seed.id, 1, "done")
+		assistant.Timestamp = started
+		assistant.Model = "test-model"
+		assistant.TokenUsage = fmt.Appendf(nil, `{"input_tokens":%d}`, seed.input)
+		dbtest.SeedSessionWithMessages(
+			t,
+			d,
+			seed.id,
+			seed.project,
+			[]db.Message{
+				dbtest.UserMsg(seed.id, 0, "compare branch usage"),
+				assistant,
+			},
+			dbtest.WithMessageCounts(2, 1),
+			func(s *db.Session) {
+				s.Agent = "claude"
+				s.GitBranch = "main"
+				s.StartedAt = &started
+				s.EndedAt = &started
+			},
+		)
+	}
+}
+
+func seedCommaProjectUsageFixture(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	started := "2024-06-01T09:00:00Z"
 	for _, seed := range []struct {
@@ -212,6 +253,18 @@ func assistantUsageMsg(
 	return msg
 }
 
+func TestBuildUsageFilter_DefaultDatesInReportTimezone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		// The clock starts at midnight UTC on January 1, 2000.
+		time.Sleep(20 * time.Hour)
+		f, err := service.BuildUsageFilter(service.UsageRequest{Timezone: "Asia/Tokyo"}, service.ModelGroups{})
+		require.NoError(t, err)
+		assert.Equal(t, "2000-01-02", f.To)
+		assert.Equal(t, "1999-12-04", f.From)
+	})
+}
+
 func TestBuildUsageFilter_ValidMapping(t *testing.T) {
 	t.Parallel()
 	f, err := service.BuildUsageFilter(service.UsageRequest{
@@ -221,18 +274,30 @@ func TestBuildUsageFilter_ValidMapping(t *testing.T) {
 		Agent:        "claude",
 		Model:        "group",
 		ExcludeModel: "group",
+		GitBranch:    "proj\x1fmain",
 		// IncludeOneShot/IncludeAutomated default false -> exclude true.
 	}, service.NewModelGroups(map[string]string{"model-a": "group", "model-b": "group"}))
 	require.NoError(t, err)
 	assert.Equal(t, "2024-06-01", f.From)
 	assert.Equal(t, "2024-06-15", f.To)
 	assert.Equal(t, "proj", f.Project)
+	assert.Equal(t, "proj\x1fmain", f.GitBranch)
 	assert.Equal(t, "UTC", f.Timezone, "empty timezone defaults to UTC")
 	assert.True(t, f.ExcludeOneShot, "IncludeOneShot=false -> ExcludeOneShot=true")
 	assert.True(t, f.ExcludeAutomated, "IncludeAutomated=false -> ExcludeAutomated=true")
 	assert.True(t, f.Breakdowns, "summary needs per-day breakdowns")
 	assert.Equal(t, "group,model-a,model-b", f.Model)
 	assert.Equal(t, "group,model-a,model-b", f.ExcludeModel)
+	assert.False(t, f.BranchBreakdowns,
+		"branch aggregation is opt-in independently of ordinary breakdowns")
+
+	branchBreakdowns := true
+	f, err = service.BuildUsageFilter(service.UsageRequest{
+		From: "2024-06-01", To: "2024-06-15",
+		BranchBreakdowns: &branchBreakdowns,
+	}, service.ModelGroups{})
+	require.NoError(t, err)
+	assert.True(t, f.BranchBreakdowns)
 }
 
 func TestBuildUsageFilter_IncludeFlagsInvert(t *testing.T) {
@@ -365,6 +430,92 @@ func TestHTTPBackend_UsageSummary_SendsExplicitIncludeOneShot(t *testing.T) {
 	}
 }
 
+// An older daemon ignores branch_breakdowns and would return a summary with
+// no branch totals, which reads as "no usage on any branch".
+func TestHTTPBackend_UsageSummary_BranchBreakdownsNeedCurrentServer(t *testing.T) {
+	t.Parallel()
+	var summaryRequests int
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			summaryRequests++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"from":"x","to":"y"}`))
+		}))
+	t.Cleanup(srv.Close)
+	older := servicehttp.NewHTTPBackendForServer(srv.URL, "", servicehttp.HTTPServerCapabilities{
+		APIVersion: service.UsageBranchBreakdownsAPIVersion - 1,
+	})
+
+	_, err := older.UsageSummary(t.Context(), service.UsageRequest{BranchBreakdowns: new(true)})
+	require.ErrorContains(t, err, "does not support usage totals by branch")
+	assert.Zero(t, summaryRequests)
+
+	// The same server still answers a summary that does not ask for branches.
+	_, err = older.UsageSummary(t.Context(), service.UsageRequest{BranchBreakdowns: new(false)})
+	require.NoError(t, err)
+	assert.Equal(t, 1, summaryRequests)
+}
+
+func TestHTTPBackend_UsageSummary_SerializesBranchFilters(t *testing.T) {
+	t.Parallel()
+	var gitBranch, selectedGitBranch, branchBreakdowns string
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			gitBranch = r.URL.Query().Get("git_branch")
+			selectedGitBranch = r.URL.Query().Get("selected_git_branch")
+			branchBreakdowns = r.URL.Query().Get("branch_breakdowns")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"from":"x","to":"y"}`))
+		}))
+	t.Cleanup(srv.Close)
+	svc := servicehttp.NewHTTPBackendForServer(srv.URL, "", servicehttp.HTTPServerCapabilities{
+		APIVersion: service.UsageBranchBreakdownsAPIVersion,
+	})
+	includeBranchBreakdowns := true
+
+	_, err := svc.UsageSummary(t.Context(), service.UsageRequest{
+		From:              "2024-06-01",
+		To:                "2024-06-02",
+		GitBranch:         "alpha\x1fmain",
+		SelectedGitBranch: "pl1:sha256:alpha\x1fmain",
+		BranchBreakdowns:  &includeBranchBreakdowns,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "alpha\x1fmain", gitBranch)
+	assert.Equal(t, "pl1:sha256:alpha\x1fmain", selectedGitBranch)
+	assert.Equal(t, "true", branchBreakdowns)
+}
+
+func TestHTTPBackend_UsageSummary_ReturnsBranchTotals(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"from":"2024-06-01","to":"2024-06-02",` +
+				`"branchTotals":[{"project_key":"pl1:sha256:alpha",` +
+				`"project":"alpha","branch":"main","inputTokens":120,` +
+				`"outputTokens":30,"cacheCreationTokens":4,` +
+				`"cacheReadTokens":9,"cost":{"microdollars":1250000}}]}`))
+		}))
+	t.Cleanup(srv.Close)
+	svc := servicehttp.NewHTTPBackend(srv.URL, "", false, "")
+
+	res, err := svc.UsageSummary(t.Context(), service.UsageRequest{
+		From: "2024-06-01", To: "2024-06-02",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []service.BranchTotal{{
+		ProjectKey:          "pl1:sha256:alpha",
+		Project:             "alpha",
+		Branch:              "main",
+		InputTokens:         120,
+		OutputTokens:        30,
+		CacheCreationTokens: 4,
+		CacheReadTokens:     9,
+		Cost:                money.MustParseDollars("1.25"),
+	}}, res.BranchTotals)
+}
+
 // A read-only daemon (pg serve) returns 501 for usage; the HTTP backend
 // maps that to the shared db.ErrReadOnly sentinel.
 func TestHTTPBackend_UsageSummary_ReadOnly(t *testing.T) {
@@ -385,28 +536,166 @@ func TestHTTPBackend_UsageSummary_ReadOnly(t *testing.T) {
 }
 
 type pairwiseErrorStore struct {
-	db.Store
+	archivedb.Store
 	leftStarted  chan struct{}
 	rightStarted chan struct{}
 	canceled     chan error
 	err          error
 }
 
-func (s *pairwiseErrorStore) GetDailyUsage(ctx context.Context, f db.UsageFilter) (db.DailyUsageResult, error) {
+type pairwiseCountingStore struct {
+	archivedb.Store
+	reads    atomic.Int32
+	filtered atomic.Int32
+}
+
+func (s *pairwiseCountingStore) GetDailyUsage(ctx context.Context, f usagedb.UsageFilter) (usagedb.DailyUsageResult, error) {
+	s.reads.Add(1)
+	if len(f.ProjectFilterLabels()) > 0 {
+		s.filtered.Add(1)
+	}
+	return s.Store.GetDailyUsage(ctx, f)
+}
+
+type unsupportedUsageCountStore struct {
+	archivedb.Store
+	matchingSessionCounts atomic.Int32
+}
+
+func (s *unsupportedUsageCountStore) GetDailyUsage(
+	ctx context.Context, f usagedb.UsageFilter,
+) (usagedb.DailyUsageResult, error) {
+	result, err := s.Store.GetDailyUsage(ctx, f)
+	if err == nil {
+		result.CatchingUp = f.Partial
+	}
+	return result, err
+}
+
+func (s *unsupportedUsageCountStore) GetUsageMatchingSessionCount(
+	ctx context.Context, f usagedb.UsageFilter,
+) (int, error) {
+	s.matchingSessionCounts.Add(1)
+	return 1, nil
+}
+
+func TestDirectBackend_UsageSummarySkipsUnsupportedCountWhileCatchingUp(t *testing.T) {
+	t.Parallel()
+
+	d := dbtest.OpenTestDB(t)
+	store := &unsupportedUsageCountStore{Store: d}
+	backend := service.NewReadOnlyBackend(store)
+	req := service.UsageRequest{
+		Partial: true, From: "2024-06-01", To: "2024-06-01", Timezone: "UTC",
+		Agent: "copilot,vscode-copilot", IncludeOneShot: true,
+	}
+
+	partial, err := backend.UsageSummary(t.Context(), req)
+	require.NoError(t, err)
+	require.True(t, partial.CatchingUp)
+	assert.Nil(t, partial.UnsupportedUsage)
+	assert.Zero(t, store.matchingSessionCounts.Load())
+}
+
+func TestDirectBackend_UsagePairwiseComparison_UsesRankingSides(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	seedPairwiseUsageFixture(t, d)
+	var prepares atomic.Int32
+	d.SetUsageWindowPrepareForTest(func(context.Context) { prepares.Add(1) })
+	store := &pairwiseCountingStore{Store: d}
+	backend := service.NewReadOnlyBackend(store)
+	_, err := backend.UsagePairwiseComparison(t.Context(), service.UsagePairwiseComparisonRequest{
+		From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", IncludeOneShot: true,
+	})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, store.reads.Load())
+	assert.EqualValues(t, 1, prepares.Load())
+}
+
+func TestDirectBackend_UsagePairwiseComparison_MixedPricing(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	seedPairwiseUsageFixture(t, d)
+	started := "2024-06-01T12:00:00Z"
+	dbtest.SeedSessionWithMessages(t, d, "unknown", "alpha", []db.Message{{
+		SessionID: "unknown", Ordinal: 0, Role: "assistant", Timestamp: started,
+		Model: "unknown-model", TokenUsage: []byte(`{"input_tokens":50}`),
+	}}, func(s *db.Session) { s.Agent = "codex"; s.StartedAt = &started })
+	catalog, err := d.BuildProjectIdentityMap(t.Context(), []string{"alpha", "beta"})
+	require.NoError(t, err)
+	backend := service.NewDirectBackend(d, nil)
+	req := service.UsagePairwiseComparisonRequest{
+		From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", IncludeOneShot: true, IncludeAutomated: true,
+		LeftDimension: "project", LeftValue: catalog["alpha"].ProjectKey,
+		RightDimension: "project", RightValue: catalog["beta"].ProjectKey,
+	}
+	direct, err := backend.UsagePairwiseComparison(t.Context(), req)
+	require.NoError(t, err)
+	require.True(t, direct.Left.Unpriced)
+	req.FallbackToDefault = true
+	ranked, err := backend.UsagePairwiseComparison(t.Context(), req)
+	require.NoError(t, err)
+	assert.Equal(t, direct.Left, ranked.Left)
+}
+
+func TestDirectBackend_UsagePairwiseComparison_ReadsInexactSide(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	for _, row := range []struct{ id, project, model, at string }{
+		{"first", "alpha", "model-a", "2024-06-01T09:00:00Z"},
+		{"second", "beta", "model-b", "2024-06-01T10:00:00Z"},
+	} {
+		dbtest.SeedSessionWithMessages(t, d, row.id, row.project, []db.Message{{
+			SessionID: row.id, Ordinal: 0, Role: "assistant", Timestamp: row.at,
+			Model: row.model, SourceUUID: "shared", TokenUsage: []byte(`{"input_tokens":100}`),
+		}}, func(s *db.Session) { s.Agent = "codex"; s.StartedAt = &row.at })
+	}
+	started := "2024-06-01T11:00:00Z"
+	dbtest.SeedSessionWithMessages(t, d, "third", "beta", []db.Message{{
+		SessionID: "third", Ordinal: 0, Role: "assistant", Timestamp: started,
+		Model: "model-c", TokenUsage: []byte(`{"input_tokens":50}`),
+	}}, func(s *db.Session) { s.Agent = "codex"; s.StartedAt = &started })
+	ranking, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", Breakdowns: true, PairwiseSides: true})
+	require.NoError(t, err)
+	require.NotNil(t, ranking.Pairwise)
+	_, exact := ranking.Pairwise.Side("project", []string{"beta"})
+	require.False(t, exact, "%+v", ranking.Pairwise)
+	var betaKey string
+	for _, project := range ranking.Daily[0].ProjectBreakdowns {
+		if project.Project == "beta" {
+			betaKey = project.ProjectKey
+		}
+	}
+	require.NotEmpty(t, betaKey)
+	store := &pairwiseCountingStore{Store: d}
+	backend := service.NewReadOnlyBackend(store)
+	for i := range 2 {
+		result, err := backend.UsagePairwiseComparison(t.Context(), service.UsagePairwiseComparisonRequest{
+			From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", IncludeOneShot: true, IncludeAutomated: true,
+			LeftDimension: "model", LeftValue: "model-a", RightDimension: "project", RightValue: betaKey, FallbackToDefault: true,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 150, result.Right.TotalTokens)
+		assert.True(t, result.Left.Unpriced)
+		assert.EqualValues(t, 3*(i+1), store.reads.Load())
+		assert.EqualValues(t, i+1, store.filtered.Load())
+	}
+}
+
+func (s *pairwiseErrorStore) GetDailyUsage(ctx context.Context, f usagedb.UsageFilter) (usagedb.DailyUsageResult, error) {
 	if f.Model == "claude-sonnet-4-20250514" {
 		close(s.leftStarted)
 		select {
 		case <-s.rightStarted:
 		case <-ctx.Done():
-			return db.DailyUsageResult{}, ctx.Err()
+			return usagedb.DailyUsageResult{}, ctx.Err()
 		}
-		return db.DailyUsageResult{}, s.err
+		return usagedb.DailyUsageResult{}, s.err
 	}
 	close(s.rightStarted)
 	<-s.leftStarted
 	<-ctx.Done()
 	s.canceled <- ctx.Err()
-	return db.DailyUsageResult{}, ctx.Err()
+	return usagedb.DailyUsageResult{}, ctx.Err()
 }
 
 func TestDirectBackend_UsagePairwiseComparison_ParallelReadsCancelOnError(t *testing.T) {
@@ -428,7 +717,7 @@ func TestDirectBackend_UsagePairwiseComparison_ParallelReadsCancelOnError(t *tes
 }
 
 func TestDirectBackend_UsagePairwiseComparison_PreparesOnce(t *testing.T) {
-	for _, selection := range []string{"default", "explicit"} {
+	for _, selection := range []string{"explicit"} {
 		t.Run(selection, func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
 			seedPairwiseUsageFixture(t, d)
@@ -617,6 +906,105 @@ func TestDirectBackend_UsageSummary_ExcludesOpaqueProjectKey(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, filtered.ProjectTotals, 1)
 	assert.Equal(t, "alpha", filtered.ProjectTotals[0].Project)
+}
+
+func TestDirectBackend_UsageSummary_FiltersProjectKeyQualifiedBranch(t *testing.T) {
+	t.Parallel()
+
+	d := dbtest.OpenTestDB(t)
+	seedCollidingBranchProjectFixture(t, d)
+	be := service.NewDirectBackend(d, nil)
+	branchBreakdowns := true
+	base := service.UsageRequest{
+		From: "2024-06-01", To: "2024-06-01", Timezone: "UTC",
+		IncludeOneShot:   true,
+		BranchBreakdowns: &branchBreakdowns,
+	}
+	summary, err := be.UsageSummary(t.Context(), base)
+	require.NoError(t, err)
+	require.Len(t, summary.BranchTotals, 2)
+
+	var selected service.BranchTotal
+	for _, branch := range summary.BranchTotals {
+		if branch.InputTokens == 20 {
+			selected = branch
+		}
+	}
+	require.NotEmpty(t, selected.ProjectKey)
+	assert.Empty(t, selected.Project)
+
+	base.GitBranch = db.EncodeBranchFilterToken(selected.ProjectKey, selected.Branch)
+	filtered, err := be.UsageSummary(t.Context(), base)
+	require.NoError(t, err)
+	require.Len(t, filtered.BranchTotals, 1)
+	assert.Equal(t, selected.ProjectKey, filtered.BranchTotals[0].ProjectKey)
+	assert.Equal(t, 20, filtered.Totals.InputTokens)
+}
+
+// The usage page names its branch selection by opaque project key, while an
+// older shared URL names the sidebar branch filter by raw project label. The
+// browser cannot see a path-like label, so only the server can match the two.
+func TestDirectBackend_UsageSummary_IntersectsSelectedBranchWithLegacyFilter(t *testing.T) {
+	t.Parallel()
+
+	d := dbtest.OpenTestDB(t)
+	seedCollidingBranchProjectFixture(t, d)
+	be := service.NewDirectBackend(d, nil)
+	branchBreakdowns := true
+	base := service.UsageRequest{
+		From: "2024-06-01", To: "2024-06-01", Timezone: "UTC",
+		IncludeOneShot:   true,
+		BranchBreakdowns: &branchBreakdowns,
+	}
+	summary, err := be.UsageSummary(t.Context(), base)
+	require.NoError(t, err)
+	var secondKey string
+	for _, branch := range summary.BranchTotals {
+		if branch.InputTokens == 20 {
+			secondKey = branch.ProjectKey
+		}
+	}
+	require.NotEmpty(t, secondKey)
+
+	for _, tc := range []struct {
+		name      string
+		sidebar   string
+		wantInput int
+	}{
+		{"legacy label of the same project", "/Users/example/two/private/repo\x1fmain", 20},
+		{"plain branch name", "main", 20},
+		{"legacy label of another project", "/Users/example/one/private/repo\x1fmain", 0},
+		{"another branch", "dev", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := base
+			req.GitBranch = tc.sidebar
+			req.SelectedGitBranch = db.EncodeBranchFilterToken(secondKey, "main")
+			got, err := be.UsageSummary(t.Context(), req)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantInput, got.Totals.InputTokens)
+		})
+	}
+}
+
+func TestDirectBackend_UsageSummary_RejectsUnknownBranchProjectKey(t *testing.T) {
+	t.Parallel()
+
+	d := dbtest.OpenTestDB(t)
+	seedCollidingBranchProjectFixture(t, d)
+	be := service.NewDirectBackend(d, nil)
+	branchBreakdowns := true
+	_, err := be.UsageSummary(t.Context(), service.UsageRequest{
+		From: "2024-06-01", To: "2024-06-01", Timezone: "UTC",
+		IncludeOneShot:   true,
+		BranchBreakdowns: &branchBreakdowns,
+		GitBranch:        db.EncodeBranchFilterToken("pl1:sha256:missing", "main"),
+	})
+
+	var inputErr *service.UsageInputError
+	require.ErrorAs(t, err, &inputErr)
+	assert.Equal(t, service.UsageErrorCodeUnknownProjectKey, inputErr.Code)
 }
 
 func TestDirectBackend_UsageSummary_ExcludesSubagentOnlyProjectKey(t *testing.T) {
@@ -889,17 +1277,17 @@ func TestHTTPBackend_UsagePairwiseComparison_SerializesRequest(t *testing.T) {
 }
 
 type pairwiseRankingStore struct {
-	db.Store
-	filters chan db.UsageFilter
-	ranking db.DailyUsageResult
+	archivedb.Store
+	filters chan usagedb.UsageFilter
+	ranking usagedb.DailyUsageResult
 }
 
-func (s *pairwiseRankingStore) GetDailyUsage(_ context.Context, f db.UsageFilter) (db.DailyUsageResult, error) {
+func (s *pairwiseRankingStore) GetDailyUsage(_ context.Context, f usagedb.UsageFilter) (usagedb.DailyUsageResult, error) {
 	s.filters <- f
 	if f.Breakdowns {
 		return s.ranking, nil
 	}
-	return db.DailyUsageResult{}, nil
+	return usagedb.DailyUsageResult{}, nil
 }
 
 func TestDirectBackend_UsagePairwiseComparison_ProjectDefault(t *testing.T) {
@@ -945,11 +1333,13 @@ func TestDirectBackend_UsagePairwiseComparison_ProjectDefault(t *testing.T) {
 		t.Parallel()
 		d := dbtest.OpenTestDB(t)
 		seedCommaProjectUsageFixture(t, d)
-		ranking, err := d.GetDailyUsage(t.Context(), db.UsageFilter{
+		ranking, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 			From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", Breakdowns: true,
 		})
 		require.NoError(t, err)
-		store := &pairwiseRankingStore{Store: d, filters: make(chan db.UsageFilter, 3), ranking: ranking}
+		// Oversized rankings omit side evidence and require filtered reads.
+		ranking.Pairwise = nil
+		store := &pairwiseRankingStore{Store: d, filters: make(chan usagedb.UsageFilter, 3), ranking: ranking}
 		res, err := service.NewReadOnlyBackend(store).UsagePairwiseComparison(t.Context(), service.UsagePairwiseComparisonRequest{
 			Timezone: "UTC", Breakdowns: new(false), IncludeOneShot: true,
 		})
@@ -980,6 +1370,15 @@ func TestUsageModelGroups(t *testing.T) {
 	msg := dbtest.AsstMsg("other", 1, "done")
 	msg.Timestamp, msg.Model, msg.TokenUsage = started, "other", []byte(`{"input_tokens":5}`)
 	dbtest.SeedSessionWithMessages(t, d, "other", "gamma", []db.Message{dbtest.UserMsg("other", 0, "hello"), msg}, dbtest.WithMessageCounts(2, 1), func(s *db.Session) { s.StartedAt, s.EndedAt = &started, &started })
+	t.Run("unpriced names", func(t *testing.T) {
+		be := service.NewDirectBackend(d, nil, service.WithModelGroups(service.NewModelGroups(map[string]string{"other": "custom"})))
+		req := service.UsageRequest{From: "2024-06-01", To: "2024-06-01", IncludeOneShot: true, GroupModels: true}
+		grouped, err := be.UsageSummary(t.Context(), req)
+		require.NoError(t, err)
+		assert.Contains(t, grouped.UnpricedModels, "other")
+		require.Len(t, grouped.Daily, 1)
+		assert.Contains(t, grouped.Daily[0].UnpricedModels, "other")
+	})
 	t.Run("aliases", func(t *testing.T) {
 		groups := service.NewModelGroups(map[string]string{
 			"claude-sonnet-4-20250514": "group", "gpt-4o": "group", "absent": "group",
@@ -1112,4 +1511,49 @@ func TestUsageModelGroups(t *testing.T) {
 		require.Len(t, summary.ModelTotals, 1)
 		assert.Equal(t, "group", summary.ModelTotals[0].Model)
 	})
+}
+
+func TestDefaultUsageDateRange(t *testing.T) {
+	now := time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name  string
+		from  string
+		to    string
+		wantF string
+		wantT string
+	}{
+		{
+			name:  "no flags returns 30-day window",
+			wantF: "2024-05-17",
+			wantT: "2024-06-15",
+		},
+		{
+			name:  "explicit from fills to",
+			from:  "2024-01-01",
+			wantF: "2024-01-01",
+			wantT: "2024-06-15",
+		},
+		{
+			name:  "explicit to fills from",
+			to:    "2024-01-31",
+			wantF: "2024-01-02",
+			wantT: "2024-01-31",
+		},
+		{
+			name:  "explicit range preserved",
+			from:  "2024-01-01",
+			to:    "2024-01-31",
+			wantF: "2024-01-01",
+			wantT: "2024-01-31",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			gotF, gotT := service.DefaultDateRange(tc.from, tc.to, now)
+			assert.Equal(t, tc.wantF, gotF)
+			assert.Equal(t, tc.wantT, gotT)
+		})
+	}
 }

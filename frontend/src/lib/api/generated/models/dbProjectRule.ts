@@ -5,12 +5,14 @@
 export interface DbProjectRule {
   created_at: string;
   enabled: boolean;
+  from_config?: boolean;
   governed_sessions: number;
   id: number;
   layout: string;
   machine: string;
   original_project: string;
   path_prefix: string;
+  pattern: string;
   project: string;
   source_archive_id: string;
   updated_at: string;

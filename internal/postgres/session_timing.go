@@ -7,10 +7,12 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 // GetSessionTiming computes the per-session timing summary on the PG
-// read store. Mirrors the SQLite implementation in internal/db/timing.go;
+// read store. Mirrors the SQLite implementation in internal/db/analyticsdb/timing.go;
 // only the dialect-specific SQL changes. The shared AssembleTiming
 // helper does the stitching, attribution, and aggregation.
 //
@@ -37,7 +39,7 @@ func (s *Store) GetSessionTiming(
 	if err != nil {
 		return nil, err
 	}
-	return db.AssembleTiming(sess, turnRows, callRows, time.Now().UTC()), nil
+	return analyticsdb.AssembleTiming(sess, turnRows, callRows, time.Now().UTC()), nil
 }
 
 func (s *Store) queryTurnRows(
@@ -47,7 +49,7 @@ func (s *Store) queryTurnRows(
 		SELECT
 		  m2.ordinal, m2.timestamp, m2.has_tool_use,
 		  m2.role, m2.is_system, m2.is_system_prefixed,
-		  m2.source_subtype, m2.content_length,
+		  m2.source_subtype, m2.content_length, m2.direct_skills,
 		  CASE
 		    WHEN NOT m2.has_tool_use THEN NULL
 		    WHEN m2.delta_ms < 0    THEN NULL
@@ -57,8 +59,8 @@ func (s *Store) queryTurnRows(
 		  SELECT
 		    m.session_id, m.ordinal, m.timestamp, m.has_tool_use,
 		    m.role, m.is_system,
-		    CASE WHEN `+db.PostgresSystemPrefixSQL("m.content", "m.role")+` THEN FALSE ELSE TRUE END AS is_system_prefixed,
-		    m.source_subtype, m.content_length,
+		    CASE WHEN `+searchdb.PostgresSystemPrefixSQL("m.content", "m.role")+` THEN FALSE ELSE TRUE END AS is_system_prefixed,
+		    m.source_subtype, m.content_length, m.direct_skills,
 		    (EXTRACT(EPOCH FROM (
 		      COALESCE(
 		        LEAD(m.timestamp) OVER (ORDER BY m.ordinal),
@@ -85,8 +87,9 @@ func (s *Store) queryTurnRows(
 		var role, sourceSubtype string
 		var isSystem, isSystemPrefixed bool
 		var contentLength int
+		var skills db.SkillInvocations
 		var dur sql.NullInt64
-		if err := rows.Scan(&ordinal, &ts, &hasToolUse, &role, &isSystem, &isSystemPrefixed, &sourceSubtype, &contentLength, &dur); err != nil {
+		if err := rows.Scan(&ordinal, &ts, &hasToolUse, &role, &isSystem, &isSystemPrefixed, &sourceSubtype, &contentLength, &skills, &dur); err != nil {
 			return nil, fmt.Errorf("scanning timing turn: %w", err)
 		}
 		r := db.TurnRow{
@@ -98,6 +101,7 @@ func (s *Store) queryTurnRows(
 			IsSystemPrefixed: isSystemPrefixed,
 			SourceSubtype:    sourceSubtype,
 			ContentLength:    contentLength,
+			DirectSkills:     skills,
 		}
 		if ts != nil {
 			r.Timestamp = FormatISO8601(*ts)
@@ -121,12 +125,13 @@ func (s *Store) queryCallRowsWithJoin(ctx context.Context, sessionID, subagentJo
 	rows, err := s.pg.QueryContext(ctx, `
 		SELECT
 		  tc.message_ordinal,
+		  tc.call_index,
 		  tc.tool_use_id,
 		  tc.tool_name,
 		  tc.category,
 		  tc.skill_name,
 		  tc.subagent_session_id,
-		  tc.input_json,
+		  tc.input_json, COALESCE(tc.file_path, ''),
 		  (
 		    SELECT tre.timestamp
 		    FROM tool_result_events tre
@@ -156,7 +161,7 @@ func (s *Store) queryCallRowsWithJoin(ctx context.Context, sessionID, subagentJo
 		FROM tool_calls tc
 		`+subagentJoin+`
 		WHERE tc.session_id = $1
-		ORDER BY tc.message_ordinal, tc.id
+		ORDER BY tc.message_ordinal, tc.call_index, tc.id
 	`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("querying timing calls: %w", err)
@@ -165,21 +170,23 @@ func (s *Store) queryCallRowsWithJoin(ctx context.Context, sessionID, subagentJo
 
 	var out []db.CallRow
 	for rows.Next() {
-		var msgOrdinal int
+		var msgOrdinal, callIndex int
 		var toolUseID, inputJSON, skill, sub sql.NullString
 		var executionStarted, executionCompleted, subagentStarted, subagentEnded *time.Time
-		var toolName, category string
+		var toolName, category, filePath string
 		if err := rows.Scan(
-			&msgOrdinal, &toolUseID, &toolName, &category,
-			&skill, &sub, &inputJSON, &executionStarted, &executionCompleted,
+			&msgOrdinal, &callIndex, &toolUseID, &toolName, &category,
+			&skill, &sub, &inputJSON, &filePath, &executionStarted, &executionCompleted,
 			&subagentStarted, &subagentEnded,
 		); err != nil {
 			return nil, fmt.Errorf("scanning timing call: %w", err)
 		}
 		r := db.CallRow{
 			MessageID: int64(msgOrdinal),
+			CallIndex: callIndex,
 			ToolName:  toolName,
 			Category:  category,
+			FilePath:  filePath,
 		}
 		if toolUseID.Valid {
 			r.ToolUseID = toolUseID.String

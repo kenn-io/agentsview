@@ -155,6 +155,16 @@ describe("sessionLabel", () => {
       { s: session({ first_message: "x".repeat(200) }) },
       `${"x".repeat(90)}…`,
     ],
+    [
+      "no space before the ellipsis",
+      { s: session({ first_message: `${"x".repeat(89)} yyy` }) },
+      `${"x".repeat(89)}…`,
+    ],
+    [
+      "a short message keeps its own ellipsis spacing",
+      { s: session({ first_message: "Wait …" }) },
+      "Wait …",
+    ],
     ["project when there is no message", { s: session({}) }, "proj"],
     ["raw id for a session missing from the archive", {}, "s"],
   ])("%s", (_name, sessions, expected) => {

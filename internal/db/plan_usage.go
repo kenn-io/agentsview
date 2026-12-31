@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
-	"strconv"
-	"strings"
 )
 
 // SessionPlanUsage is one session's row in session_plan_usage: the latest
@@ -172,31 +170,12 @@ func ScanSessionPlanUsage(scan func(dest ...any) error) (*SessionPlanUsage, erro
 	return &p, nil
 }
 
-// ReplaceSessionPlanUsage replaces one session's plan usage row. A nil p
-// removes the row.
-func (db *DB) ReplaceSessionPlanUsage(
-	ctx context.Context, sessionID string, p *SessionPlanUsage,
-) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-
-	tx, err := db.getWriter().Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("beginning plan usage tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := replaceSessionPlanUsageTx(tx, sessionID, p, true); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// replaceSessionPlanUsageTx writes or removes the row and, when either
+// ReplaceSessionPlanUsageTx writes or removes the row and, when either
 // changed the table, bumps local_modified_at so push targets re-select the
 // session, as a usage event replace does. With enqueueArtifact it also
 // queues the session for artifact export, since no sessions column the
 // export trigger watches changes; batch writes queue the session themselves.
-func replaceSessionPlanUsageTx(
+func ReplaceSessionPlanUsageTx(
 	tx transactionQueries, sessionID string, p *SessionPlanUsage,
 	enqueueArtifact bool,
 ) error {
@@ -253,16 +232,8 @@ func bumpLocalModifiedTx(tx transactionQueries, sessionID, after string) error {
 	return nil
 }
 
-// GetSessionPlanUsage returns one session's plan usage row, or nil when
-// the session has none.
-func (db *DB) GetSessionPlanUsage(
-	ctx context.Context, sessionID string,
-) (*SessionPlanUsage, error) {
-	return sessionPlanUsageWithQuerier(ctx, db.getReader(), sessionID)
-}
-
-func sessionPlanUsageWithQuerier(
-	ctx context.Context, q messageRowsQuerier, sessionID string,
+func SessionPlanUsageWithQuerier(
+	ctx context.Context, q MessageRowsQuerier, sessionID string,
 ) (*SessionPlanUsage, error) {
 	rows, err := q.QueryContext(ctx,
 		`SELECT `+SessionPlanUsageColumns+` FROM session_plan_usage WHERE session_id = ?`,
@@ -280,73 +251,4 @@ func sessionPlanUsageWithQuerier(
 		return nil, fmt.Errorf("scanning plan usage for %s: %w", sessionID, err)
 	}
 	return p, rows.Err()
-}
-
-// PlanUsageFingerprints returns each session's plan usage row as one
-// exact string, "" for a session with no row. Push targets compare it to
-// detect plan usage changes, as they do usage event fingerprints.
-func (db *DB) PlanUsageFingerprints(
-	ctx context.Context, sessionIDs []string,
-) (map[string]string, error) {
-	out := make(map[string]string, len(sessionIDs))
-	for _, id := range sessionIDs {
-		out[id] = ""
-	}
-	const batchSize = 900
-	for start := 0; start < len(sessionIDs); start += batchSize {
-		batch := sessionIDs[start:min(start+batchSize, len(sessionIDs))]
-		if err := appendPlanUsageFingerprints(ctx, db.getReader(), out, batch); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
-
-func appendPlanUsageFingerprints(
-	ctx context.Context, q messageRowsQuerier, out map[string]string, sessionIDs []string,
-) error {
-	args := make([]any, len(sessionIDs))
-	for i, id := range sessionIDs {
-		args[i] = id
-	}
-	rows, err := q.QueryContext(ctx,
-		`SELECT session_id, `+SessionPlanUsageColumns+` FROM session_plan_usage
-		WHERE session_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")+`)`,
-		args...,
-	)
-	if err != nil {
-		return fmt.Errorf("querying plan usage fingerprints: %w", err)
-	}
-	defer rows.Close()
-	text := func(s string) sql.NullString { return sql.NullString{String: s, Valid: true} }
-	for rows.Next() {
-		var sessionID, dataStatus, usageSource, groupsJSON string
-		var outcomeKind, countedUnder string
-		var hasPlanUsage, final, hasCoverage bool
-		var uncaptured int
-		var dataAsOf, outcomeAt, lastCaptureAt, credits sql.NullString
-		var weekly, fiveHour sql.NullFloat64
-		if err := rows.Scan(
-			&sessionID, &hasPlanUsage, &dataAsOf, &dataStatus, &usageSource,
-			&weekly, &fiveHour, &credits, &groupsJSON, &final,
-			&outcomeKind, &outcomeAt, &countedUnder, &hasCoverage,
-			&lastCaptureAt, &uncaptured,
-		); err != nil {
-			return fmt.Errorf("scanning plan usage fingerprint: %w", err)
-		}
-		var b strings.Builder
-		fmt.Fprintf(&b, "%t|%t|%t|%d|", hasPlanUsage, final, hasCoverage, uncaptured)
-		for _, s := range []sql.NullString{
-			dataAsOf, text(dataStatus), text(usageSource), credits,
-			text(groupsJSON), text(outcomeKind), outcomeAt,
-			text(countedUnder), lastCaptureAt,
-		} {
-			fmt.Fprintf(&b, "%t:%d:%s|", s.Valid, len(s.String), s.String)
-		}
-		for _, f := range []sql.NullFloat64{weekly, fiveHour} {
-			fmt.Fprintf(&b, "%t:%s|", f.Valid, strconv.FormatFloat(f.Float64, 'g', -1, 64))
-		}
-		out[sessionID] = b.String()
-	}
-	return rows.Err()
 }

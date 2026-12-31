@@ -94,6 +94,46 @@ async function resolvedColor(
 }
 
 test.describe("Appearance accessibility", () => {
+  test("paints the saved dark theme before the app loads", async ({ page, browserName }) => {
+    // WebKit's screenshot waits for fonts, which cannot settle while the entry script is held.
+    test.skip(browserName === "webkit", "WebKit cannot capture a page that is still loading");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.addInitScript(() => localStorage.setItem("theme", "dark"));
+    const entry = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/assets/index-*.js", async (route) => {
+      entry.resolve();
+      await release.promise;
+      await route.continue();
+    });
+    try {
+      await page.goto("/", { waitUntil: "commit" });
+      await entry.promise;
+      // The hidden document can have a dark background while the browser still paints white.
+      await expect
+        .poll(
+          async () => {
+            const pixel = await page.screenshot({ clip: { x: 0, y: 0, width: 1, height: 1 } });
+            return page.evaluate(
+              async (source) => {
+                const image = new Image();
+                image.src = source;
+                await image.decode();
+                const context = document.createElement("canvas").getContext("2d")!;
+                context.drawImage(image, 0, 0);
+                return Math.max(...context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+              },
+              `data:image/png;base64,${pixel.toString("base64")}`,
+            );
+          },
+          { timeout: 2000 },
+        )
+        .toBeLessThan(32);
+    } finally {
+      release.resolve();
+    }
+  });
+
   test("keeps Quality semantic wrappers as rendered layout boxes", async ({ page }) => {
     let failSignals = false;
     await page.route("**/api/v1/analytics/signals*", (route) => {
@@ -428,7 +468,10 @@ async function openAppearance(page: Page, url: string) {
 }
 
 async function expectZoom(page: Page, label: string, css: string, stored: string | null) {
-  await expect(page.getByTitle("Zoom", { exact: true })).toHaveText(`Zoom ${label}`);
+  await expect(page.getByTitle("Zoom", { exact: true })).toHaveAttribute(
+    "aria-label",
+    `Zoom: ${label}`,
+  );
   await expect.poll(() => readZoom(page)).toBe(css);
   expect(await page.evaluate(() => localStorage.getItem("agentsview-zoom-level"))).toBe(stored);
   expect(await page.evaluate(() => localStorage.getItem("agentsview-font-scale"))).toBeNull();
@@ -730,4 +773,252 @@ test("the codex-cloud status tooltip follows its trigger and wraps long paths at
   expect(trigger.y - (tooltip.y + tooltip.height)).toBeLessThanOrEqual(16);
   // A long path wraps inside the bubble instead of running past its edge.
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test.describe("Named kit-ui themes", () => {
+  function rootToken(page: Page, name: string): Promise<string> {
+    return page.evaluate(
+      (token) => getComputedStyle(document.documentElement).getPropertyValue(token).trim(),
+      name,
+    );
+  }
+
+  function kitTheme(page: Page): Promise<string | null> {
+    return page.evaluate(() => document.documentElement.getAttribute("data-kit-theme"));
+  }
+
+  test("the default look stays unthemed across theme toggles", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("theme", "light"));
+    const sp = new SessionsPage(page);
+    await sp.goto();
+
+    expect(await kitTheme(page)).toBeNull();
+    expect(await rootToken(page, "--bg-primary")).toBe("#f0f0ee");
+
+    await page.getByRole("button", { name: /^Change theme/ }).click();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    expect(await kitTheme(page)).toBeNull();
+    expect(await rootToken(page, "--bg-primary")).toBe("#0c0d10");
+    expect(await rootToken(page, "--bg-surface")).toBe("#14151a");
+    const sidebar = page.locator(".sidebar");
+    await expect(sidebar).toHaveCSS("background-color", "rgb(12, 13, 16)");
+
+    // Dark transcript cards stay lifted at or above --bg-surface, while code
+    // blocks sit recessed darker than their parent assistant cards.
+    const root = page.locator("html");
+    const bgSurface = await resolvedColor(root, "--bg-surface");
+    const assistantBg = await resolvedColor(root, "--assistant-bg");
+    const toolBg = await resolvedColor(root, "--tool-bg");
+    const codeBg = await resolvedColor(root, "--code-bg");
+    expect(luminance(assistantBg)).toBeGreaterThanOrEqual(luminance(bgSurface));
+    expect(luminance(toolBg)).toBeGreaterThanOrEqual(luminance(assistantBg));
+    expect(luminance(codeBg)).toBeLessThan(luminance(assistantBg));
+  });
+
+  test("a selected quiet theme keeps the app's teal, fonts, and selection ink", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "light");
+      // kit-ui's theme store restores the theme name from this key.
+      localStorage.setItem("theme-name", "quiet");
+      localStorage.setItem("agentsview-group-mode", "agent");
+    });
+    await page.goto("/");
+
+    await expect(page.locator("html")).toHaveAttribute("data-kit-theme", "quiet");
+    // Quiet's own surface, so themes.css is part of the bundle.
+    expect(await rootToken(page, "--bg-primary")).toBe("#f7f8fa");
+    expect(await rootToken(page, "--accent-teal")).toBe("#0d9488");
+    expect(await rootToken(page, "--font-sans")).toMatch(/^"Inter"/);
+    expect(await rootToken(page, "--font-mono")).toMatch(/^"JetBrains Mono"/);
+    const ink = await page.evaluate(() => ({
+      text: getComputedStyle(document.body).color,
+      selection: getComputedStyle(document.body, "::selection").color,
+    }));
+    expect(ink.selection).toBe(ink.text);
+
+    await page.getByRole("button", { name: /^Change theme/ }).click();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    expect(await kitTheme(page)).toBe("quiet");
+    expect(await rootToken(page, "--accent-teal")).toBe("#2dd4bf");
+    await page.mouse.move(1500, 850);
+    const header = page.locator(".group-header").first();
+    await expect(header).toBeVisible();
+    const inset = await resolvedColor(page.locator("html"), "--bg-inset");
+    await expect.poll(() => resolvedColor(header, "background-color")).toEqual(inset);
+  });
+
+  test("the host can select the quiet light theme", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "light");
+      localStorage.setItem("agentsview-group-mode", "agent");
+      (globalThis as typeof globalThis & { __KIT_UI_HOST_THEME__: string }).__KIT_UI_HOST_THEME__ =
+        "quiet";
+    });
+    await page.goto("/");
+
+    await expect(page.locator("html")).toHaveAttribute("data-kit-theme", "quiet");
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(247, 248, 250)");
+    const header = page.locator(".group-header").first();
+    await expect(header).toBeVisible();
+    expect(await resolvedColor(header, "background-color")).toEqual(
+      await resolvedColor(page.locator("html"), "--bg-inset"),
+    );
+  });
+
+  test("live host choice switches workspace themes while keeping bundled fonts and teal", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "light");
+      type Choice = string | null;
+      const listeners = new Set<(value: Choice) => void>();
+      let current: Choice = "slate";
+      const g = globalThis as typeof globalThis & {
+        __KIT_UI_HOST_THEME_CHOICE__?: {
+          subscribe: (run: (value: Choice) => void) => () => void;
+        };
+        __setHostTheme?: (value: Choice) => void;
+      };
+      g.__KIT_UI_HOST_THEME_CHOICE__ = {
+        subscribe(run) {
+          listeners.add(run);
+          run(current);
+          return () => listeners.delete(run);
+        },
+      };
+      g.__setHostTheme = (value: Choice) => {
+        current = value;
+        for (const run of listeners) run(current);
+      };
+    });
+    const sp = new SessionsPage(page);
+    await sp.goto();
+
+    expect(await kitTheme(page)).toBe("slate");
+    expect(await rootToken(page, "--bg-primary")).toBe("#e8eeee");
+    expect(await rootToken(page, "--font-sans")).toMatch(/^"Inter"/);
+    expect(await rootToken(page, "--font-mono")).toMatch(/^"JetBrains Mono"/);
+    expect(await rootToken(page, "--accent-teal")).toBe("#0d9488");
+
+    await page.evaluate(() => {
+      (
+        globalThis as typeof globalThis & { __setHostTheme?: (v: string | null) => void }
+      ).__setHostTheme?.("manila");
+    });
+    expect(await kitTheme(page)).toBe("manila");
+    expect(await rootToken(page, "--bg-primary")).toBe("#ebe6da");
+    expect(await rootToken(page, "--font-sans")).toMatch(/^"Inter"/);
+
+    await page.evaluate(() => {
+      (
+        globalThis as typeof globalThis & { __setHostTheme?: (v: string | null) => void }
+      ).__setHostTheme?.("evergreen");
+    });
+    expect(await kitTheme(page)).toBe("evergreen");
+    expect(await rootToken(page, "--bg-primary")).toBe("#e7dfc6");
+    expect(await rootToken(page, "--font-sans")).toMatch(/^"Inter"/);
+
+    await page.getByRole("button", { name: /^Change theme/ }).click();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    expect(await rootToken(page, "--bg-primary")).toBe("#151c18");
+    expect(await rootToken(page, "--accent-teal")).toBe("#2dd4bf");
+  });
+
+  test("host-supplied token themes override kit.app cleanly while high contrast and touch sizing still win", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "light");
+      const g = globalThis as typeof globalThis & {
+        __KIT_UI_HOST_THEME_CHOICE__?: {
+          subscribe: (run: (value: unknown) => void) => () => void;
+        };
+      };
+      g.__KIT_UI_HOST_THEME_CHOICE__ = {
+        subscribe(run) {
+          run({
+            name: "harbor",
+            tokens: {
+              light: {
+                "--bg-primary": "#e9eef2",
+                "--text-primary": "#17202a",
+                "--accent-orange": "#c2590a",
+                "--font-sans": "Georgia, serif",
+              },
+              dark: {
+                "--bg-primary": "#1a2128",
+                "--text-primary": "#eef1f4",
+                "--accent-orange": "#f59e0b",
+                "--font-sans": "Georgia, serif",
+              },
+            },
+          });
+          return () => {};
+        },
+      };
+    });
+    await openAppearance(page, "/settings");
+
+    // Light mode: @layer kit.host overrides both kit.tokens and kit.app.
+    expect(await kitTheme(page)).toBe("harbor");
+    expect(await rootToken(page, "--bg-primary")).toBe("#e9eef2");
+    expect(await rootToken(page, "--accent-orange")).toBe("#c2590a");
+    expect(await rootToken(page, "--font-sans")).toBe("Georgia, serif");
+    // Unlayered app invariant keeps --accent-teal distinct from --accent-cyan.
+    expect(await rootToken(page, "--accent-teal")).toBe("#0d9488");
+
+    // Dark mode: dark host tokens apply without light-mode leakage.
+    await page.getByRole("button", { name: /^Change theme/ }).click();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    expect(await rootToken(page, "--bg-primary")).toBe("#1a2128");
+    expect(await rootToken(page, "--accent-orange")).toBe("#f59e0b");
+    expect(await rootToken(page, "--accent-teal")).toBe("#2dd4bf");
+
+    // High contrast (unlayered) beats @layer kit.host in both dark and light modes.
+    const root = page.locator("html");
+    await page.getByRole("switch", { name: "High contrast", exact: true }).check();
+    await expect(root).toHaveClass(/\bhigh-contrast\b/);
+    // A stylesheet load makes the host theme reapply saved appearance preferences.
+    await page.addStyleTag({ content: "/* Host stylesheet loaded after appearance changes. */" });
+    expect(await resolvedColor(root, "--text-primary")).toEqual([255, 255, 255]);
+
+    await page.getByRole("button", { name: /^Change theme/ }).click();
+    await expect(root).not.toHaveClass(/\bdark\b/);
+    await expect(root).toHaveClass(/\bhigh-contrast\b/);
+    expect(await resolvedColor(root, "--text-primary")).toEqual([0, 0, 0]);
+
+    // Touch typography scale (kit-type-touch) still applies cleanly.
+    const body = page.locator("body");
+    await expect(body).toHaveCSS("font-size", "13px");
+    await page.evaluate(() => document.documentElement.classList.add("kit-type-touch"));
+    await expect(body).toHaveCSS("font-size", "16px");
+  });
+
+  test("host-selected dark group headers are lighter than the sidebar", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "dark");
+      localStorage.setItem("agentsview-group-mode", "agent");
+      (
+        globalThis as typeof globalThis & {
+          __KIT_UI_HOST_THEME_CHOICE__: { subscribe: (run: (theme: string) => void) => () => void };
+        }
+      ).__KIT_UI_HOST_THEME_CHOICE__ = {
+        subscribe(run) {
+          run(new URLSearchParams(location.search).get("test-host-theme")!);
+          return () => {};
+        },
+      };
+    });
+    for (const theme of ["quiet", "slate", "manila"]) {
+      await page.goto(`/?test-host-theme=${theme}`);
+      const header = page.locator(".group-header").first();
+      await expect(header).toBeVisible();
+      const sidebar = page.locator(".sidebar");
+      expect(luminance(await resolvedColor(header, "background-color"))).toBeGreaterThan(
+        luminance(await resolvedColor(sidebar, "background-color")),
+      );
+    }
+  });
 });

@@ -7,17 +7,25 @@ import (
 	"io"
 	"log"
 	"os"
-	"sort"
 	stdsync "sync"
 	"sync/atomic"
 	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivepush"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
+	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -34,22 +42,6 @@ type archiveWriteBackend interface {
 		projects []string,
 		excludeProjects []string,
 	) (storage.PushResult, error)
-	DuckDBPush(
-		ctx context.Context,
-		duckCfg config.DuckDBConfig,
-		cfg DuckDBPushConfig,
-		projects []string,
-		excludeProjects []string,
-	) (storage.MirrorPushResult, error)
-	DuckDBPushWatch(
-		ctx context.Context,
-		duckCfg config.DuckDBConfig,
-		cfg DuckDBPushConfig,
-		projects []string,
-		excludeProjects []string,
-		debounce time.Duration,
-		interval time.Duration,
-	) error
 	// ReplicaPushWatch runs the long-lived watch loop that pushes into
 	// target through backend on change and on a periodic floor.
 	ReplicaPushWatch(
@@ -68,16 +60,14 @@ type archiveWriteBackend interface {
 // needed to verify production startup ordering. Nil hooks use the real watcher,
 // timers, push implementations, and local startup sync.
 type archivePushWatchHooks struct {
-	startWatcher func(
-		config.Config, *syncpkg.Engine, syncpkg.WatchCallback, syncpkg.WatcherOptions,
+	startArchiveNotifications func(context.Context, func()) (stop, open func())
+	startWatcher              func(
+		config.Config, *syncpkg.Engine, filewatch.WatchCallback, filewatch.WatcherOptions,
 	) (func(), func(), []string)
 	newLoop func(
 		string, time.Duration, time.Duration,
-		func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+		func(context.Context, pushReason, *filewatch.WatchBatch) error,
 	) (*pushLoop, func())
-	duckDBPush func(
-		context.Context, pushReason, bool,
-	) (storage.MirrorPushResult, error)
 	replicaPush func(
 		context.Context, pushReason, ReplicaPushConfig,
 	) (storage.PushResult, error)
@@ -85,7 +75,6 @@ type archivePushWatchHooks struct {
 		context.Context, *syncpkg.Engine, bool,
 	) (bool, error)
 	newReplicaPusher   func(*syncpkg.Engine) *replicaPusher
-	newDuckDBPusher    func(*syncpkg.Engine) *duckDBPusher
 	newUnwatchedPoller func(context.Context, unwatchedPollSyncer) unwatchedRootPoller
 }
 
@@ -103,7 +92,7 @@ type unwatchedRootPoller interface {
 // unavailable scopes to their polling probes, and the interval push runs a
 // plain SyncAll that never tombstones missed deletions, so without this owner
 // a deletion lost while a root was unavailable would stay active in the
-// archive (and every pushed mirror) indefinitely after the root returns.
+// archive (and every pushed replica) indefinitely after the root returns.
 func newArchivePushUnwatchedPoller(
 	ctx context.Context,
 	hooks *archivePushWatchHooks,
@@ -123,22 +112,22 @@ func startArchivePushWatcher(
 	hooks *archivePushWatchHooks,
 	cfg config.Config,
 	engine *syncpkg.Engine,
-	callback syncpkg.WatchCallback,
-	options syncpkg.WatcherOptions,
+	callback filewatch.WatchCallback,
+	options filewatch.WatcherOptions,
 ) (func(), func(), []string, func(context.Context) error) {
 	if hooks != nil && hooks.startWatcher != nil {
 		stop, open, unwatched := hooks.startWatcher(cfg, engine, callback, options)
 		return stop, open, unwatched, nil
 	}
-	stop, open, unwatched, _, flush := startFileWatcher(cfg, engine, callback, options)
-	return stop, open, unwatched, flush
+	watcher := startFileWatcher(cfg, cfg.SyncInterval, engine, callback, options)
+	return watcher.stop, watcher.openDispatch, watcher.unwatchedDirs, watcher.flushPending
 }
 
 func newArchivePushLoop(
 	hooks *archivePushWatchHooks,
 	label string,
 	debounce, interval time.Duration,
-	push func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+	push func(context.Context, pushReason, *filewatch.WatchBatch) error,
 ) (*pushLoop, func()) {
 	if hooks != nil && hooks.newLoop != nil {
 		return hooks.newLoop(label, debounce, interval, push)
@@ -149,8 +138,8 @@ func newArchivePushLoop(
 
 func archivePushWatchWatcherOptions(
 	notifyCoverageDegraded func([]string) error, poller unwatchedRootPoller,
-) syncpkg.WatcherOptions {
-	return syncpkg.WatcherOptions{
+) filewatch.WatcherOptions {
+	return filewatch.WatcherOptions{
 		OnCoverageDegraded: func(roots []string) error {
 			// Degraded coverage needs both owners: the poller reconciles
 			// the affected roots authoritatively (including tombstoning
@@ -167,35 +156,21 @@ func archivePushWatchWatcherOptions(
 			}
 			return notifyCoverageDegraded(roots)
 		},
-		OnPollingRequired: func(obligation syncpkg.PollingObligation) error {
+		OnPollingRequired: func(obligation filewatch.PollingObligation) error {
 			return poller.AddObligation(syncObligationToPoller(obligation))
 		},
 		OnPollingReleased: poller.RemoveObligation,
 	}
 }
 
-func completeDuckDBWatchPush(
-	res storage.MirrorPushResult, reason pushReason, full bool,
-) error {
-	logDuckDBWatchPushResult(res, reason)
-	if full && res.Diagnostics.Deferred && !res.ArchiveRebuilt {
-		// A deferred push wrote nothing, so the requested full push is
-		// still owed. After a daemon rebuilt the archive the mirror pushes
-		// in full anyway, and asking again would rebuild the archive again.
-		return storage.PushNotStartedError{
-			Err: fmt.Errorf("full push deferred: %s", res.Diagnostics.DeferredReason),
-		}
-	}
-	if res.Errors > 0 {
-		return fmt.Errorf("%d session(s) failed to push", res.Errors)
-	}
-	return nil
-}
-
 func completeReplicaWatchPush(
 	label, displayName string, res storage.PushResult, reason pushReason,
 ) error {
 	logReplicaWatchPushResult(label, displayName, res, reason)
+	if n := res.Vectors.SessionsUncleared; n > 0 {
+		log.Printf("%s: %s", label, unclearedVectorsMessage(n,
+			"`agentsview replica pg vectors drop <id>` for the same target"))
+	}
 	if res.Errors > 0 {
 		log.Printf("%s: %d session(s) failed to push; will retry", label, res.Errors)
 		return fmt.Errorf("%d session(s) failed to push", res.Errors)
@@ -204,7 +179,7 @@ func completeReplicaWatchPush(
 }
 
 func notifyPushForWatchBatch(
-	ctx context.Context, loop *pushLoop, batch syncpkg.WatchBatch,
+	ctx context.Context, loop *pushLoop, batch filewatch.WatchBatch,
 ) error {
 	if !watchBatchNeedsPushAck(batch) {
 		loop.NotifyBatch(batch)
@@ -223,7 +198,7 @@ func notifyPushForWatchBatchWithConfig(
 	ctx context.Context,
 	loop *pushLoop,
 	cfg config.Config,
-	batch syncpkg.WatchBatch,
+	batch filewatch.WatchBatch,
 ) error {
 	if watchBatchIsAffirmativelyNonData(ctx, cfg, batch) {
 		return nil
@@ -240,7 +215,7 @@ type watchPathRelevanceProvider struct {
 func watchBatchIsAffirmativelyNonData(
 	ctx context.Context,
 	cfg config.Config,
-	batch syncpkg.WatchBatch,
+	batch filewatch.WatchBatch,
 ) bool {
 	if ctx.Err() != nil || len(batch.Paths) == 0 || batch.FullSync ||
 		batch.LostEvents || len(batch.ReconcileRoots) > 0 ||
@@ -248,8 +223,8 @@ func watchBatchIsAffirmativelyNonData(
 		return false
 	}
 
-	providers := configuredWatchPathRelevanceProviders(cfg)
-	if len(providers) == 0 {
+	providers, err := configuredWatchPathRelevanceProviders(ctx, cfg)
+	if err != nil || len(providers) == 0 {
 		return false
 	}
 	for _, path := range batch.Paths {
@@ -283,10 +258,11 @@ func watchBatchIsAffirmativelyNonData(
 }
 
 func configuredWatchPathRelevanceProviders(
+	ctx context.Context,
 	cfg config.Config,
-) []watchPathRelevanceProvider {
-	var providers []watchPathRelevanceProvider
-	for _, factory := range cfg.LocalProviderFactories() {
+) ([]watchPathRelevanceProvider, error) {
+	var found []watchPathRelevanceProvider
+	for _, factory := range providers.Local(cfg.ProviderMetadata, cfg.AgentDisabled) {
 		relevanceSupported := factory.Capabilities().Source.ChangedPathRelevance ==
 			parser.CapabilitySupported
 		roots := cfg.ResolveDirs(factory.Definition().Type)
@@ -295,50 +271,51 @@ func configuredWatchPathRelevanceProviders(
 				continue
 			}
 			root = absRootPath(root)
-			var provider parser.Provider
-			if relevanceSupported {
-				provider = factory.NewProvider(parser.ProviderConfig{
-					Roots: []string{root},
-				})
+			if !relevanceSupported {
+				found = append(found, watchPathRelevanceProvider{root: root})
+				continue
 			}
-			providers = append(providers, watchPathRelevanceProvider{
+			provider := factory.NewProvider(parser.ProviderConfig{
+				Roots: []string{root},
+			})
+			found = append(found, watchPathRelevanceProvider{
 				provider:           provider,
 				root:               root,
-				relevanceSupported: relevanceSupported,
+				relevanceSupported: true,
 			})
+			// A provider can watch directories outside its configured root,
+			// as Codex watches its home directory for the title index. Events
+			// there match the provider only through those watch roots.
+			watchRoots, err := parser.ResolveWatchRoots(ctx, provider)
+			if err != nil {
+				return nil, err
+			}
+			for _, watchRoot := range watchRoots {
+				path := absRootPath(watchRoot.Path)
+				if path == root {
+					continue
+				}
+				found = append(found, watchPathRelevanceProvider{
+					provider:           provider,
+					root:               path,
+					relevanceSupported: true,
+				})
+			}
 		}
 	}
-	return providers
+	return found, nil
 }
 
-func watchBatchNeedsPushAck(batch syncpkg.WatchBatch) bool {
+func watchBatchNeedsPushAck(batch filewatch.WatchBatch) bool {
 	if batch.FullSync || len(batch.ReconcileRoots) > 0 {
 		return true
 	}
 	for _, rename := range batch.Renames {
-		if rename.ItemType != syncpkg.ItemIsFile {
+		if rename.ItemType != filewatch.ItemIsFile {
 			return true
 		}
 	}
 	return false
-}
-
-func watchRecoveryForBatch(
-	cfg config.Config, batch *syncpkg.WatchBatch,
-) *syncpkg.WatchRecoveryScope {
-	if batch == nil || (!batch.FullSync && len(batch.Renames) == 0) {
-		return nil
-	}
-	probed := probeWatchRecoveryScope(cfg)
-	deferred := make([]string, 0, len(probed.deferred))
-	for root := range probed.deferred {
-		deferred = append(deferred, root)
-	}
-	sort.Strings(deferred)
-	return &syncpkg.WatchRecoveryScope{
-		AvailableRoots: append([]string(nil), probed.available...),
-		DeferredRoots:  deferred,
-	}
 }
 
 var errNoWritableDaemon = errors.New("no writable agentsview daemon is running; start the agentsview collector or server")
@@ -346,15 +323,18 @@ var errNoWritableDaemon = errors.New("no writable agentsview daemon is running; 
 func resolveArchiveWriteBackend(
 	ctx context.Context,
 	appCfg config.Config,
-	intent transportIntent,
+	intent daemonctl.TransportIntent,
 ) (archiveWriteBackend, func(), error) {
-	tr, err := ensureTransportContext(
+	if appCfg.HostedRawMode() {
+		return nil, nil, config.ErrHostedRawMode
+	}
+	tr, err := daemonctl.EnsureTransport(
 		ctx, &appCfg, intent, 0,
 	)
 	if err != nil {
 		return nil, nil, err
 	}
-	if tr.Mode == transportHTTP && !tr.ReadOnly {
+	if tr.Mode == daemonctl.TransportHTTP && !tr.ReadOnly {
 		if tr.Runtime != nil && tr.Runtime.NoSync {
 			appCfg.NoSync = true
 		}
@@ -363,20 +343,20 @@ func resolveArchiveWriteBackend(
 			tr:     tr,
 		}, func() {}, nil
 	}
-	if tr.Mode != transportHTTP && tr.DirectReadOnly {
+	if tr.Mode != daemonctl.TransportHTTP && tr.DirectReadOnly {
 		return nil, nil, errors.New(
 			"local daemon owns the SQLite archive but is not " +
 				"responding; refusing to write directly",
 		)
 	}
 	if appCfg.RequireDaemon {
-		if tr.Mode == transportHTTP {
+		if tr.Mode == daemonctl.TransportHTTP {
 			return nil, nil, fmt.Errorf("daemon at %s is read-only: %w", tr.URL, db.ErrReadOnly)
 		}
 		return nil, nil, errNoWritableDaemon
 	}
 
-	database, writeLock, err := openWriteDB(ctx, appCfg)
+	database, writeLock, err := daemonctl.OpenWriteDB(ctx, appCfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -385,7 +365,7 @@ func resolveArchiveWriteBackend(
 		database: database,
 	}
 	return backend, func() {
-		closeWriteDB(database, writeLock)
+		daemonctl.CloseWriteDB(database, writeLock)
 	}, nil
 }
 
@@ -405,7 +385,7 @@ func requireDaemonSourceSync(ctx context.Context, cfg config.Config) error {
 
 type daemonArchiveWriteBackend struct {
 	appCfg     config.Config
-	tr         transport
+	tr         daemonctl.Transport
 	watchHooks *archivePushWatchHooks
 }
 
@@ -463,14 +443,14 @@ func startDaemonPushHeartbeatTo(w io.Writer, label string) func() {
 // progress events. A push that waits for a local sync prints a line each time
 // the daemon reports the wait. The returned finish func stops the heartbeat
 // (if no event ever arrived) and clears the in-place line.
-func daemonPushProgress[P any](
-	label string, phase func(P) string, render func(P),
-) (onProgress func(P), finish func()) {
+func daemonPushProgress(
+	label string, render func(storage.PushProgress),
+) (onProgress func(storage.PushProgress), finish func()) {
 	stop := startDaemonPushHeartbeat(label)
 	var once, waitOnce stdsync.Once
 	stopHeartbeat := func() { once.Do(stop) }
-	onProgress = func(p P) {
-		switch phase(p) {
+	onProgress = func(p storage.PushProgress) {
+		switch p.Phase {
 		case storage.PushPhaseWaiting:
 			waitOnce.Do(func() {
 				fmt.Println("Waiting for another push on the daemon to finish...")
@@ -492,12 +472,6 @@ func daemonPushProgress[P any](
 	}
 }
 
-// pushProgressPhase and mirrorPushProgressPhase read a progress report's
-// phase for daemonPushProgress.
-func pushProgressPhase(p storage.PushProgress) string { return p.Phase }
-
-func mirrorPushProgressPhase(p storage.MirrorPushProgress) string { return p.Phase }
-
 func (b daemonArchiveWriteBackend) ReplicaPush(
 	ctx context.Context,
 	backend storage.Replica,
@@ -509,147 +483,45 @@ func (b daemonArchiveWriteBackend) ReplicaPush(
 	if cfg.Embed {
 		return storage.PushResult{}, errEmbedNeedsLocalArchive
 	}
-	operation, err := replicaPushOperation(backend.Name())
+	operation, err := query.ReplicaPushOperation(backend.Name())
 	if err != nil {
 		return storage.PushResult{}, err
 	}
+	renderProgress := newReplicaPushProgressPrinter()
+	if cfg.Health != nil {
+		baseRender := renderProgress
+		renderProgress = func(p storage.PushProgress) {
+			cfg.Health.progress(p)
+			baseRender(p)
+		}
+	}
 	onProgress, finish := daemonPushProgress(
-		backend.DisplayName(), pushProgressPhase, newReplicaPushProgressPrinter(),
+		backend.DisplayName(), renderProgress,
 	)
 	defer finish()
-	return postDaemonPush[storage.PushResult](
-		ctx, b.tr, b.appCfg.AuthToken, operation,
-		apiclient.DaemonPushRequest{
-			Full:            cfg.Full,
-			Projects:        projects,
-			ExcludeProjects: excludeProjects,
-			Replica: &apiclient.DaemonReplicaTarget{
-				URL:           target.Target.URL,
-				Schema:        new(target.Target.Schema),
-				MachineName:   target.Target.MachineName,
-				AllowInsecure: new(target.Target.AllowInsecure),
-				PushVectors:   new(target.Target.PushVectors),
-				PushBatchSize: new(int64(target.Target.PushBatchSize)),
-			},
-			SyncStateTarget:                new(target.SyncStateTarget()),
-			MigrateLegacySyncState:         new(target.MigrateLegacySyncState()),
-			NoVectors:                      new(cfg.NoVectors),
-			ScopeVectorsToChangedSessions:  new(cfg.ScopeVectorsToChangedSessions),
-			LastReconciledVectorGeneration: new(cfg.LastReconciledVectorGeneration),
-			WatchBatch:                     generatedWatchBatch(cfg.WatchBatch),
-			WatchRecovery:                  generatedWatchRecovery(cfg.WatchRecovery),
+	request := apiclient.DaemonPushRequest{
+		Full:            cfg.Full,
+		Projects:        projects,
+		ExcludeProjects: excludeProjects,
+		Replica: &apiclient.DaemonReplicaTarget{
+			URL:           target.Target.URL,
+			Schema:        new(target.Target.Schema),
+			MachineName:   target.Target.MachineName,
+			AllowInsecure: new(target.Target.AllowInsecure),
+			PushVectors:   new(target.Target.PushVectors),
+			PushBatchSize: new(int64(target.Target.PushBatchSize)),
 		},
-		onProgress,
-	)
-}
-
-func (b daemonArchiveWriteBackend) DuckDBPush(
-	ctx context.Context,
-	duckCfg config.DuckDBConfig,
-	cfg DuckDBPushConfig,
-	projects []string,
-	excludeProjects []string,
-) (storage.MirrorPushResult, error) {
-	return b.duckDBPush(ctx, duckCfg, cfg, projects, excludeProjects)
-}
-
-func (b daemonArchiveWriteBackend) DuckDBPushWatch(
-	ctx context.Context,
-	duckCfg config.DuckDBConfig,
-	cfg DuckDBPushConfig,
-	projects []string,
-	excludeProjects []string,
-	debounce time.Duration,
-	interval time.Duration,
-) error {
-	if err := requireDaemonSourceSync(ctx, b.appCfg); err != nil {
-		return err
+		SyncStateTarget:                new(target.SyncStateTarget()),
+		MigrateLegacySyncState:         new(target.MigrateLegacySyncState()),
+		NoVectors:                      new(cfg.NoVectors),
+		ScopeVectorsToChangedSessions:  new(cfg.ScopeVectorsToChangedSessions),
+		LastReconciledVectorGeneration: new(cfg.LastReconciledVectorGeneration),
 	}
-	debounce, interval = watchTimings(debounce, interval)
-	pushWriter := b.watchPushWriter()
-	push := func(
-		pctx context.Context, reason pushReason, full bool,
-		_ *syncpkg.WatchBatch,
-	) error {
-		pushCfg := cfg
-		pushCfg.Full = full
-		// Automatic watch pushes publish held mirrors and skip archive-scale diagnostics.
-		pushCfg.Automatic = true
-		var res storage.MirrorPushResult
-		var err error
-		if b.watchHooks != nil && b.watchHooks.duckDBPush != nil {
-			res, err = b.watchHooks.duckDBPush(pctx, reason, full)
-		} else {
-			writer, cleanup, werr := pushWriter(pctx)
-			if werr != nil {
-				return storage.PushNotStartedError{Err: werr}
-			}
-			defer cleanup()
-			res, err = writer.DuckDBPush(
-				pctx, duckCfg, pushCfg, projects, excludeProjects,
-			)
-		}
-		if err != nil {
-			return err
-		}
-		return completeDuckDBWatchPush(res, reason, full)
+	if cfg.NoSourceSync {
+		request.NoSourceSync = new(true)
 	}
-	return archivePushWatch{
-		hooks:    b.watchHooks,
-		appCfg:   b.appCfg,
-		label:    "duckdb watch",
-		debounce: debounce,
-		interval: interval,
-		full:     cfg.Full,
-		push:     push,
-	}.run(ctx)
-}
-
-func (b daemonArchiveWriteBackend) duckDBPush(
-	ctx context.Context,
-	duckCfg config.DuckDBConfig,
-	cfg DuckDBPushConfig,
-	projects []string,
-	excludeProjects []string,
-) (storage.MirrorPushResult, error) {
-	if err := mirrorBackend.ValidatePushTarget(duckCfg); err != nil {
-		return storage.MirrorPushResult{}, err
-	}
-	// Never send a mirror path to the daemon: the daemon pins pushes to its
-	// own resolved path and rejects any request naming a different one, and
-	// a configured RELATIVE path absolutizes against each process's cwd, so
-	// the CLI and daemon can disagree on the absolute form of the same
-	// configured path. An empty path defers to the server's pinned path;
-	// non-path fields (machine name, filters) still apply.
-	duckCfg.Path = ""
-	onProgress, finish := daemonPushProgress(
-		mirrorBackend.DisplayName(), mirrorPushProgressPhase, func(p storage.MirrorPushProgress) {
-			fmt.Printf(
-				"\rPushing... %d/%d sessions, %d messages\x1b[K",
-				p.SessionsDone, p.SessionsTotal, p.MessagesDone,
-			)
-		},
-	)
-	defer finish()
-	return postDaemonPush[storage.MirrorPushResult](
-		ctx, b.tr, b.appCfg.AuthToken, mirrorPushOperation,
-		apiclient.DaemonPushRequest{
-			Full:            cfg.Full,
-			Projects:        projects,
-			ExcludeProjects: excludeProjects,
-			Duckdb: &apiclient.ConfigDuckDBConfig{
-				Path:            duckCfg.Path,
-				URL:             duckCfg.URL,
-				Token:           new(duckCfg.Token),
-				MachineName:     duckCfg.MachineName,
-				AllowInsecure:   duckCfg.AllowInsecure,
-				AttachTimeout:   new(int64(duckCfg.AttachTimeout)),
-				Projects:        duckCfg.Projects,
-				ExcludeProjects: duckCfg.ExcludeProjects,
-			},
-			Automatic: new(cfg.Automatic),
-		},
-		onProgress,
+	return query.PostDaemonPush[storage.PushResult](
+		ctx, b.tr, b.appCfg.AuthToken, operation, request, onProgress,
 	)
 }
 
@@ -673,9 +545,10 @@ func (b daemonArchiveWriteBackend) ReplicaPushWatch(
 	pushWriter := b.watchPushWriter()
 	label := backend.Name() + " watch"
 	vectors := newVectorReconcile()
+	ready := false
 	push := func(
 		pctx context.Context, reason pushReason, full bool,
-		batch *syncpkg.WatchBatch,
+		batch *filewatch.WatchBatch,
 	) error {
 		cfg.Health.start()
 		err := vectors.push(
@@ -683,8 +556,7 @@ func (b daemonArchiveWriteBackend) ReplicaPushWatch(
 			func(opts storage.PushOptions) (storage.PushResult, error) {
 				pushCfg := cfg
 				pushCfg.Full = full
-				pushCfg.WatchBatch = batch
-				pushCfg.WatchRecovery = watchRecoveryForBatch(b.appCfg, batch)
+				pushCfg.NoSourceSync = ready && reason == reasonArchiveChange
 				pushCfg.ScopeVectorsToChangedSessions = opts.ScopeVectorsToChangedSessions
 				pushCfg.LastReconciledVectorGeneration = opts.LastReconciledVectorGeneration
 				if b.watchHooks != nil && b.watchHooks.replicaPush != nil {
@@ -701,17 +573,21 @@ func (b daemonArchiveWriteBackend) ReplicaPushWatch(
 			},
 		)
 		cfg.Health.finish(err)
+		if err == nil {
+			ready = true
+		}
 		return err
 	}
 	return archivePushWatch{
-		hooks:    b.watchHooks,
-		appCfg:   b.appCfg,
-		label:    label,
-		debounce: debounce,
-		interval: interval,
-		full:     cfg.Full,
-		push:     push,
-		wake:     cfg.LifecycleWake,
+		hooks:              b.watchHooks,
+		appCfg:             b.appCfg,
+		label:              label,
+		debounce:           debounce,
+		interval:           interval,
+		full:               cfg.Full,
+		push:               push,
+		startNotifications: b.startArchiveNotifications,
+		wake:               cfg.LifecycleWake,
 	}.run(ctx)
 }
 
@@ -727,7 +603,7 @@ func (b daemonArchiveWriteBackend) watchPushWriter() func(
 		if used.CompareAndSwap(false, true) {
 			return b, func() {}, nil
 		}
-		return resolveArchiveWriteBackend(ctx, b.appCfg, transportIntentLongLived)
+		return resolveArchiveWriteBackend(ctx, b.appCfg, daemonctl.IntentLongLived)
 	}
 }
 
@@ -744,8 +620,8 @@ func watchTimings(debounce, interval time.Duration) (time.Duration, time.Duratio
 
 type localArchiveWriteBackend struct {
 	appCfg        config.Config
-	database      *db.DB
-	ensurePricing func(context.Context, *db.DB) error
+	database      *archivedb.DB
+	ensurePricing func(context.Context, *archivedb.DB) error
 	watchHooks    *archivePushWatchHooks
 }
 
@@ -792,13 +668,38 @@ func (b *localArchiveWriteBackend) ReplicaPush(
 		}
 		embedder.buildOnPrepare = true
 		embedder.out = os.Stdout
-		defer closeVectorPushSource(embedder)
+		defer vectors.CloseVectorPushSource(embedder)
 		// Adopt the published recipe before the local sync, so a missing
 		// or ambiguous recipe fails before any session work.
 		if err := embedder.resolve(ctx); err != nil {
 			return storage.PushResult{}, err
 		}
 	}
+	var vectorSource storage.VectorPushSource
+	if embedder != nil {
+		vectorSource = embedder
+	} else {
+		vectorSource = replicaVectorPushSource(b.appCfg, target, cfg)
+		defer vectors.CloseVectorPushSource(vectorSource)
+	}
+	session := archivepush.ReplicaSession{
+		Connect: func(c context.Context) (storage.Pusher, error) {
+			cli.ApplyClassifierConfig(b.appCfg)
+			return backend.NewPusher(
+				c, target.Target, b.database,
+				replicaPusherOptions(target, projects, excludeProjects, vectorSource),
+			)
+		},
+		EnsurePricing: b.ensureCurrentPricing,
+		OnStage:       printReplicaPushStage(backend.DisplayName()),
+	}
+	defer session.Close()
+	// Connect before the local sync so an unreachable replica fails before
+	// discovery and the file scan. The push reuses this connection.
+	if err := session.Open(ctx); err != nil {
+		return storage.PushResult{}, storage.PushNotStartedError{Err: err}
+	}
+
 	didResync, err := runLocalSyncAuthoritative(
 		ctx, b.appCfg, b.database, cfg.Full,
 	)
@@ -811,31 +712,16 @@ func (b *localArchiveWriteBackend) ReplicaPush(
 	if err := ctx.Err(); err != nil {
 		return storage.PushResult{}, err
 	}
-
-	var vectorSource storage.VectorPushSource
-	if embedder != nil {
-		vectorSource = embedder
-	} else {
-		vectorSource = replicaVectorPushSource(b.appCfg, target, cfg)
-		defer closeVectorPushSource(vectorSource)
-	}
-	session := archivepush.ReplicaSession{
-		Connect: func(c context.Context) (storage.Pusher, error) {
-			applyClassifierConfig(b.appCfg)
-			return backend.NewPusher(
-				c, target.Target, b.database,
-				replicaPusherOptions(target, projects, excludeProjects, vectorSource),
-			)
-		},
-		EnsurePricing: b.ensureCurrentPricing,
-		OnStage:       printReplicaPushStage(backend.DisplayName()),
-	}
-	defer session.Close()
+	printer := newReplicaPushProgressPrinter()
 	result, err := session.Push(ctx, storage.PushOptions{
 		Full:                           cfg.Full || didResync,
+		RewriteUnchanged:               cfg.Full,
 		ScopeVectorsToChangedSessions:  cfg.ScopeVectorsToChangedSessions,
 		LastReconciledVectorGeneration: cfg.LastReconciledVectorGeneration,
-	}, newReplicaPushProgressPrinter())
+	}, func(p storage.PushProgress) {
+		cfg.Health.progress(p)
+		printer(p)
+	})
 	fmt.Print("\r\033[K")
 	return result, err
 }
@@ -866,153 +752,6 @@ func printReplicaPushStage(display string) func(archivepush.Stage) func() {
 	}
 }
 
-func (b *localArchiveWriteBackend) DuckDBPush(
-	ctx context.Context,
-	duckCfg config.DuckDBConfig,
-	cfg DuckDBPushConfig,
-	projects []string,
-	excludeProjects []string,
-) (storage.MirrorPushResult, error) {
-	if err := b.database.RequireSourceSync(ctx); err != nil {
-		return storage.MirrorPushResult{}, err
-	}
-	if err := mirrorBackend.ValidatePushTarget(duckCfg); err != nil {
-		return storage.MirrorPushResult{}, err
-	}
-	didResync, err := runLocalSyncAuthoritative(
-		ctx, b.appCfg, b.database, cfg.Full,
-	)
-	if err != nil {
-		return storage.MirrorPushResult{}, err
-	}
-
-	fmt.Println("Starting DuckDB push...")
-	return b.duckDBMirrorPush(
-		ctx, duckCfg, cfg, projects, excludeProjects, cfg.Full || didResync,
-	)
-}
-
-func (b *localArchiveWriteBackend) duckDBMirrorPush(
-	ctx context.Context,
-	duckCfg config.DuckDBConfig,
-	cfg DuckDBPushConfig,
-	projects []string,
-	excludeProjects []string,
-	forceFull bool,
-) (storage.MirrorPushResult, error) {
-	if err := mirrorBackend.ValidatePushTarget(duckCfg); err != nil {
-		return storage.MirrorPushResult{}, err
-	}
-	result, err := archivepush.MirrorPush{
-		Mirror:  mirrorBackend,
-		Config:  duckCfg,
-		Archive: b.database,
-		Options: storage.MirrorPushOptions{
-			Projects:        projects,
-			ExcludeProjects: excludeProjects,
-			Automatic:       cfg.Automatic,
-		},
-		EnsurePricing: b.ensureCurrentPricing,
-	}.Push(ctx, forceFull, func(p storage.MirrorPushProgress) {
-		fmt.Printf(
-			"\rPushing... %d/%d sessions, %d messages\x1b[K",
-			p.SessionsDone, p.SessionsTotal, p.MessagesDone,
-		)
-	})
-	fmt.Print("\r\033[K")
-	if err != nil {
-		return storage.MirrorPushResult{}, err
-	}
-	return result, nil
-}
-
-func (b *localArchiveWriteBackend) newDuckDBPusher(
-	duckCfg config.DuckDBConfig,
-	cfg DuckDBPushConfig,
-	projects, exclude []string,
-) *duckDBPusher {
-	pushCfg := cfg
-	pushCfg.Automatic = true
-	return &duckDBPusher{
-		mirrorPush: func(c context.Context, forceFull bool) (
-			storage.MirrorPushResult, error,
-		) {
-			return b.duckDBMirrorPush(
-				c, duckCfg, pushCfg, projects, exclude, forceFull,
-			)
-		},
-	}
-}
-
-func (b *localArchiveWriteBackend) DuckDBPushWatch(
-	ctx context.Context,
-	duckCfg config.DuckDBConfig,
-	cfg DuckDBPushConfig,
-	projects []string,
-	exclude []string,
-	debounce time.Duration,
-	interval time.Duration,
-) error {
-	engine, err := b.startWatchEngine(ctx, nil)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil
-		}
-		return err
-	}
-	defer engine.Close()
-
-	var pusher *duckDBPusher
-	if b.watchHooks != nil && b.watchHooks.newDuckDBPusher != nil {
-		pusher = b.watchHooks.newDuckDBPusher(engine)
-	} else {
-		pusher = b.newDuckDBPusher(duckCfg, cfg, projects, exclude)
-	}
-
-	debounce, interval = watchTimings(debounce, interval)
-	return archivePushWatch{
-		hooks:    b.watchHooks,
-		appCfg:   b.appCfg,
-		engine:   engine,
-		database: b.database,
-		label:    "duckdb watch",
-		debounce: debounce,
-		interval: interval,
-		full:     cfg.Full,
-		push:     ignoreWatchBatch(pusher.push),
-	}.run(ctx)
-}
-
-func logDuckDBWatchPushResult(res storage.MirrorPushResult, reason pushReason) {
-	if res.Diagnostics.Deferred {
-		log.Printf(
-			"duckdb watch: push deferred: %s (%s)",
-			res.Diagnostics.DeferredReason, reason,
-		)
-		return
-	}
-	if res.Diagnostics.Cutoff != "" {
-		log.Printf(
-			"duckdb watch: source %s; wrote sessions %s, messages %d (%s)",
-			formatDuckDBPushSource(res.Diagnostics),
-			formatDuckDBPushSessionCounts(res.Diagnostics.PushedSessions),
-			res.MessagesPushed,
-			reason,
-		)
-	}
-	if res.Errors > 0 {
-		log.Printf(
-			"duckdb watch: pushed %d sessions, %d messages, %d errors (%s)",
-			res.SessionsPushed, res.MessagesPushed, res.Errors, reason,
-		)
-		return
-	}
-	log.Printf(
-		"duckdb watch: pushed %d sessions, %d messages (%s)",
-		res.SessionsPushed, res.MessagesPushed, reason,
-	)
-}
-
 func (b *localArchiveWriteBackend) ReplicaPushWatch(
 	ctx context.Context,
 	backend storage.Replica,
@@ -1024,6 +763,17 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 	interval time.Duration,
 ) error {
 	debounce, interval = watchTimings(debounce, interval)
+	var hosts []config.RemoteHost
+	if backend.Name() == "pg" {
+		if err := b.appCfg.ValidateAutomaticRemoteHosts(); err != nil {
+			return err
+		}
+		for _, host := range b.appCfg.RemoteHosts {
+			if host.Interval > 0 {
+				hosts = append(hosts, host)
+			}
+		}
+	}
 	var embedder *replicaEmbedder
 	var emitter syncpkg.Emitter
 	if cfg.Embed {
@@ -1048,7 +798,7 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 	if b.watchHooks != nil && b.watchHooks.newReplicaPusher != nil {
 		pusher = b.watchHooks.newReplicaPusher(engine)
 		if embedder != nil {
-			defer closeVectorPushSource(embedder)
+			defer vectors.CloseVectorPushSource(embedder)
 		}
 	} else {
 		// One vectors.db adapter for the watch loop's lifetime: connect runs on
@@ -1062,11 +812,11 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		} else {
 			vectorSource = replicaVectorPushSource(b.appCfg, target, cfg)
 		}
-		defer closeVectorPushSource(vectorSource)
+		defer vectors.CloseVectorPushSource(vectorSource)
 		pusher = b.newReplicaPusher(
 			backend,
 			func(c context.Context) (storage.Pusher, error) {
-				applyClassifierConfig(b.appCfg)
+				cli.ApplyClassifierConfig(b.appCfg)
 				return backend.NewPusher(
 					c, target.Target, b.database,
 					replicaPusherOptions(target, projects, exclude, vectorSource),
@@ -1078,6 +828,10 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		pusher.session.FrictionReview = engine
 	}
 	pusher.vectors.fullPending = cfg.Full
+	pusher.vectors.rewritePending = cfg.Full
+	if cfg.Health != nil {
+		pusher.onProgress = cfg.Health.progress
+	}
 	defer pusher.session.Close()
 
 	fmt.Printf(
@@ -1100,7 +854,7 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		}
 		return err
 	}
-	return archivePushWatch{
+	watch := archivePushWatch{
 		hooks:    b.watchHooks,
 		appCfg:   b.appCfg,
 		engine:   engine,
@@ -1111,7 +865,76 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		full:     cfg.Full,
 		push:     ignoreWatchBatch(push),
 		wake:     cfg.LifecycleWake,
-	}.run(ctx)
+	}
+	if len(hosts) > 0 {
+		fullPulls := new(remoteFullPulls)
+		watch.startupSync = pgWatchStartupSync(b.appCfg, b.database, hosts, fullPulls)
+		watch.startRemotes = func(ctx context.Context, loop *pushLoop) {
+			emitter := syncpkg.NotifyTeeEmitter{Notify: loop.NotifyDirty}
+			if embedder != nil {
+				emitter.Primary = embedder
+			}
+			var workers stdsync.WaitGroup
+			for _, host := range hosts {
+				workers.Go(func() {
+					attempt := scheduledRemoteAttempt(ctx, b.appCfg, b.database, engine, host, fullPulls)
+					runRemoteHostSyncLoop(ctx, host.Host, host.Interval, notifyPartialRemote(attempt, emitter), emitter, nil, nil)
+				})
+			}
+			workers.Wait()
+		}
+	}
+	return watch.run(ctx)
+}
+
+// scheduledRemoteAttempt is one watcher pull of host: the HTTP cleanup registry
+// first, then the host's fixed timeout, so waiting for other pulls is never
+// charged. The pull is full while fullPulls still holds a request for host.
+func scheduledRemoteAttempt(ctx context.Context, cfg config.Config, database *archivedb.DB, engine *syncpkg.Engine, host config.RemoteHost, fullPulls *remoteFullPulls) func() (bool, error) {
+	return remoteHostSyncFunc(ctx, cfg, database, engine, host, fullPulls.run(runBackgroundRemoteSync))
+}
+
+func notifyPartialRemote(attempt func() (bool, error), emitter syncpkg.Emitter) func() (bool, error) {
+	return func() (bool, error) {
+		changed, err := attempt()
+		if changed && err != nil {
+			emitter.Emit("sessions")
+		}
+		return changed, err
+	}
+}
+
+// remoteFullPulls tracks push-watcher hosts that still owe a full pull after a
+// rebuild until that full pull succeeds.
+type remoteFullPulls struct {
+	mu      stdsync.Mutex
+	pending map[string]bool
+}
+
+func (p *remoteFullPulls) request(hosts []config.RemoteHost) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pending == nil {
+		p.pending = make(map[string]bool, len(hosts))
+	}
+	for _, host := range hosts {
+		p.pending[host.Host] = true
+	}
+}
+
+func (p *remoteFullPulls) run(run remoteSyncRunner) remoteSyncRunner {
+	return func(ctx context.Context, cfg config.Config, database *archivedb.DB, host config.RemoteHost, full bool) (remotesync.SyncStats, error) {
+		p.mu.Lock()
+		full = full || p.pending[host.Host]
+		p.mu.Unlock()
+		stats, err := run(ctx, cfg, database, host, full)
+		if err == nil && full {
+			p.mu.Lock()
+			delete(p.pending, host.Host)
+			p.mu.Unlock()
+		}
+		return stats, err
+	}
 }
 
 // startWatchEngine prepares a watch that owns the archive and returns the sync
@@ -1122,6 +945,9 @@ func (b *localArchiveWriteBackend) startWatchEngine(
 	if err := b.database.RequireSourceSync(ctx); err != nil {
 		return nil, err
 	}
+	if err := checkDeploymentSessionAccess(ctx, b.appCfg, os.Stderr); err != nil {
+		return nil, err
+	}
 	for _, def := range parser.Registry {
 		if !b.appCfg.IsUserConfigured(def.Type) {
 			continue
@@ -1129,7 +955,7 @@ func (b *localArchiveWriteBackend) startWatchEngine(
 		warnMissingDirs(b.appCfg.ResolveDirs(def.Type), string(def.Type))
 	}
 	cleanResyncTemp(b.appCfg.DBPath)
-	cfg := localSyncEngineConfig(b.appCfg)
+	cfg := syncutil.EngineConfig(b.appCfg)
 	cfg.Emitter = emitter
 	return syncpkg.NewEngine(ctx, b.database, cfg), nil
 }
@@ -1139,8 +965,8 @@ func (b *localArchiveWriteBackend) startWatchEngine(
 // only the archive.
 func ignoreWatchBatch(
 	push func(context.Context, pushReason, bool) error,
-) func(context.Context, pushReason, bool, *syncpkg.WatchBatch) error {
-	return func(ctx context.Context, reason pushReason, full bool, _ *syncpkg.WatchBatch) error {
+) func(context.Context, pushReason, bool, *filewatch.WatchBatch) error {
+	return func(ctx context.Context, reason pushReason, full bool, _ *filewatch.WatchBatch) error {
 		return push(ctx, reason, full)
 	}
 }
@@ -1166,24 +992,6 @@ func runPGWatchStartupSync(
 		return didResync, errors.New("startup sync processing incomplete")
 	}
 	return didResync, nil
-}
-
-func generatedWatchBatch(batch *syncpkg.WatchBatch) *apiclient.SyncWatchBatch {
-	if batch == nil {
-		return nil
-	}
-	out := &apiclient.SyncWatchBatch{Paths: batch.Paths, ReconcileRoots: batch.ReconcileRoots, FullSync: new(batch.FullSync), LostEvents: new(batch.LostEvents)}
-	for _, rename := range batch.Renames {
-		out.Renames = append(out.Renames, apiclient.SyncWatchRename{Path: rename.Path, Root: new(rename.Root), Agent: new(rename.Agent), ItemType: new(int32(rename.ItemType))})
-	}
-	return out
-}
-
-func generatedWatchRecovery(scope *syncpkg.WatchRecoveryScope) *apiclient.SyncWatchRecoveryScope {
-	if scope == nil {
-		return nil
-	}
-	return &apiclient.SyncWatchRecoveryScope{AvailableRoots: scope.AvailableRoots, DeferredRoots: scope.DeferredRoots}
 }
 
 // replicaPusherOptions scopes one push session to the target's sync-state

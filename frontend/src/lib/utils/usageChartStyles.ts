@@ -2,11 +2,13 @@ import type { UsageSummaryResponse } from "../api/generated/index";
 import type { SeriesStyle } from "@kenn-io/kit-ui/utils/palette";
 import { orderedChartSeriesStyleMap, type ChartPalette } from "./chartPalette.js";
 import { calmSeriesColor } from "./calmSeriesColor.js";
+import { branchFilterToken } from "../branchFilters.js";
 
 export interface UsageChartStyleMaps {
   project: ReadonlyMap<string, SeriesStyle>;
   model: ReadonlyMap<string, SeriesStyle>;
   agent: ReadonlyMap<string, SeriesStyle>;
+  branch: ReadonlyMap<string, SeriesStyle>;
 }
 
 function rankedIds(costs: ReadonlyMap<string, number>): string[] {
@@ -96,6 +98,7 @@ export function usageChartStyleMaps(
   const projects = new Map<string, number>();
   const models = new Map<string, number>();
   const agents = new Map<string, number>();
+  const branches = new Map<string, number>();
 
   for (const item of summary?.projectTotals ?? []) {
     projects.set(item.project_key, item.cost.microdollars);
@@ -106,10 +109,17 @@ export function usageChartStyleMaps(
   for (const item of summary?.agentTotals ?? []) {
     agents.set(item.agent, item.cost.microdollars);
   }
+  for (const item of summary?.branchTotals ?? []) {
+    branches.set(
+      branchFilterToken(item.project_key || item.project, item.branch),
+      item.cost.microdollars,
+    );
+  }
 
   const dailyProjects = new Map<string, number>();
   const dailyModels = new Map<string, number>();
   const dailyAgents = new Map<string, number>();
+  const dailyBranches = new Map<string, number>();
   for (const day of summary?.daily ?? []) {
     for (const item of day.projectBreakdowns ?? []) {
       addCost(dailyProjects, item.project_key, item.cost.microdollars);
@@ -120,15 +130,24 @@ export function usageChartStyleMaps(
     for (const item of day.agentBreakdowns ?? []) {
       addCost(dailyAgents, item.agent, item.cost.microdollars);
     }
+    for (const item of day.branchBreakdowns ?? []) {
+      addCost(
+        dailyBranches,
+        branchFilterToken(item.project_key || item.project, item.branch),
+        item.cost.microdollars,
+      );
+    }
   }
 
   for (const [id, cost] of dailyProjects) projects.set(id, cost);
   for (const [id, cost] of dailyModels) models.set(id, cost);
   for (const [id, cost] of dailyAgents) agents.set(id, cost);
+  for (const [id, cost] of dailyBranches) branches.set(id, cost);
 
   return {
     project: usageStyleMap(rankedIds(projects), palette, options),
     model: usageStyleMap(rankedIds(models), palette, options),
     agent: usageStyleMap(rankedIds(agents), palette, options),
+    branch: usageStyleMap(rankedIds(branches), palette, options),
   };
 }

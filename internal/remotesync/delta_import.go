@@ -10,9 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 type JournalOutcome string
@@ -63,7 +66,7 @@ type PreparedDeltaImport struct {
 	DisarmedJournal MirrorChangeJournal
 	Stats           SyncStats
 
-	database            *db.DB
+	database            *archivedb.DB
 	layout              importLayout
 	config              syncpkg.EngineConfig
 	plan                syncpkg.ChangedPathPlan
@@ -75,10 +78,10 @@ type PreparedDeltaImport struct {
 	forceFullParse      bool
 	requiredDataVersion int
 	progress            syncpkg.ProgressFunc
-	save                func(*db.DB, *syncpkg.Engine, remotePathMap) error
+	save                func(*archivedb.DB, *syncpkg.Engine, remotePathMap) error
 	apply               func(context.Context, string, []string, map[string]int64) error
 
-	antigravityTitleStates map[string]parser.SQLiteContainerState
+	antigravityTitleStates map[string]antigravity.AntigravityTitleState
 }
 
 func (im Importer) PreparePending(
@@ -127,6 +130,7 @@ func (im Importer) PreparePending(
 	}
 	config.ArchiveContent = im.DB.ArchiveContent()
 	config.CompleteSourceMirror = im.completeSourceMirror
+	config.OriginMetadata = im.OriginMetadata
 
 	physicalPaths := make([]string, 0, len(request.Journal.Entries))
 	for _, entry := range request.Journal.Entries {
@@ -161,7 +165,12 @@ func (im Importer) PreparePending(
 	)
 
 	full := request.Journal.FullImport || request.FullReason != "" || im.Full
-	ensureVisualStudioCopilotRemoteSkipMigration(ctx, im.DB, im.Host)
+	if err := serialize(ctx, func() error {
+		ensureVisualStudioCopilotRemoteSkipMigration(ctx, im.DB, im.Host)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
 	remoteCache, err := loadPlannedRemoteSkipCache(
 		ctx, im.DB, im.Host, layout, plan, request.Journal, full,
 	)
@@ -202,12 +211,12 @@ func (im Importer) PreparePending(
 	deleted := removedRemoteSkipCacheKeys(remoteCache, pruned)
 	var persistErr error
 	if len(deleted) > 0 {
-		if request.Journal.InvalidateAll ||
-			request.ResetAttemptCache && request.ScopedProviders == nil {
-			persistErr = replace(ctx, im.Host, pruned)
-		} else {
-			persistErr = apply(ctx, im.Host, deleted, nil)
-		}
+		persistErr = serialize(ctx, func() error {
+			if request.Journal.InvalidateAll || request.ResetAttemptCache && request.ScopedProviders == nil {
+				return replace(ctx, im.Host, pruned)
+			}
+			return apply(ctx, im.Host, deleted, nil)
+		})
 	}
 	if persistErr != nil {
 		return nil, fmt.Errorf("persist pruned remote skip cache: %w", persistErr)
@@ -304,6 +313,7 @@ func (pending *PreparedDeltaImport) Execute(
 	}
 	stats.ProcessingDuration = time.Since(processingStart)
 	stats.SessionsSynced = engineStats.Synced + engineStats.TitlesUpdated
+	stats.ArchiveChanged = engineStats.ChangedArchive()
 	stats.SessionsTotal = engineStats.TotalSessions
 	stats.Skipped = engineStats.Skipped
 	stats.Failed = engineStats.Failed
@@ -311,7 +321,7 @@ func (pending *PreparedDeltaImport) Execute(
 	stats.incomplete = !engineStats.ProcessingComplete()
 
 	cachePersistStart := time.Now()
-	if err := pending.persistSkipCache(ctx, pending.database, engine); err != nil {
+	if err := serialize(ctx, func() error { return pending.persistSkipCache(ctx, pending.database, engine) }); err != nil {
 		stats.CachePersistDuration += time.Since(cachePersistStart)
 		stats.JournalOutcome = JournalCachePersistFailed
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -321,19 +331,23 @@ func (pending *PreparedDeltaImport) Execute(
 		return stats, err
 	}
 	stats.CachePersistDuration += time.Since(cachePersistStart)
+	partial := ctx.Err() == nil && (processErr == nil || changedResult.IncompleteOnly) &&
+		tolerableFileFailures(engineStats)
+	if partial {
+		processErr = nil
+	}
 	switch {
 	case ctx.Err() != nil:
 		stats.JournalOutcome = JournalCancelled
 		processErr = ctx.Err()
 	case processErr != nil:
 		stats.JournalOutcome = JournalProcessingFailures
+	case partial:
+		stats.JournalOutcome = JournalProcessingFailures
 	case deltaImportOutcome(engineStats) != JournalRetired:
 		stats.JournalOutcome = deltaImportOutcome(engineStats)
 		if processErr == nil {
-			processErr = fmt.Errorf(
-				"remote import processing incomplete: aborted=%t failed=%d deferred=%d",
-				engineStats.Aborted, engineStats.Failed, engineStats.Deferred,
-			)
+			processErr = requireCompleteProcessing(engineStats)
 		}
 	default:
 		if err := ctx.Err(); err != nil {
@@ -342,9 +356,9 @@ func (pending *PreparedDeltaImport) Execute(
 			break
 		}
 		versionPersistStart := time.Now()
-		if err := pending.persistImportDataVersion(
-			context.WithoutCancel(ctx), pending.database,
-		); err != nil {
+		if err := serialize(ctx, func() error {
+			return pending.persistImportDataVersion(context.WithoutCancel(ctx), pending.database)
+		}); err != nil {
 			stats.CachePersistDuration += time.Since(versionPersistStart)
 			stats.JournalOutcome = JournalCachePersistFailed
 			pending.Stats = stats
@@ -364,7 +378,7 @@ func (pending *PreparedDeltaImport) Execute(
 }
 
 func (pending *PreparedDeltaImport) persistImportDataVersion(
-	ctx context.Context, database *db.DB,
+	ctx context.Context, database *archivedb.DB,
 ) error {
 	if pending.requiredDataVersion == 0 {
 		return nil
@@ -378,7 +392,7 @@ func (pending *PreparedDeltaImport) persistImportDataVersion(
 }
 
 func (pending *PreparedDeltaImport) persistSkipCache(ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *syncpkg.Engine,
 ) error {
 	if pending.save != nil {
@@ -419,7 +433,7 @@ func (pending *PreparedDeltaImport) persistSkipCache(ctx context.Context,
 }
 
 func (pending *PreparedDeltaImport) persistRetrySafeSkipCache(ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	engine *syncpkg.Engine,
 ) error {
 	remoteCache := remoteRetrySafeEngineSkipCache(engine, pending.layout.paths)
@@ -439,7 +453,7 @@ type plannedRemoteSkipCacheScope struct {
 
 func loadPlannedRemoteSkipCache(
 	ctx context.Context,
-	database *db.DB,
+	database *archivedb.DB,
 	host string,
 	layout importLayout,
 	plan syncpkg.ChangedPathPlan,
@@ -676,7 +690,7 @@ func journalPhysicalPaths(
 
 func remoteCacheFamily(key string) (string, parser.AgentType) {
 	base, _, _ := strings.Cut(key, "?source_hash=")
-	path, suffix := syncpkg.SplitProviderSkipCachePath(base)
+	path, suffix := sourcefile.SplitProviderSkipCachePath(base)
 	if suffix == "" {
 		return path, ""
 	}

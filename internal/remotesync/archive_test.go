@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -160,21 +161,18 @@ func TestArchivesSnapshotWALCommitBeforeCheckpoint(t *testing.T) {
 					Dirs: map[parser.AgentType][]string{
 						parser.AgentHermes: {stateDB},
 					},
-					ExtraFiles: hermesTestSidecars(stateDB),
 				})
 			},
 		},
 		{
 			name: "delta archive",
 			write: func(w io.Writer, stateDB string) error {
-				wal := stateDB + "-wal"
 				allowed := TargetSet{
 					Dirs: map[parser.AgentType][]string{
 						parser.AgentHermes: {stateDB},
 					},
-					ExtraFiles: hermesTestSidecars(stateDB),
 				}
-				return WriteArchiveFiles(t.Context(), w, allowed, []string{stateDB, wal})
+				return WriteArchiveFiles(t.Context(), w, allowed, []string{stateDB})
 			},
 		},
 	}
@@ -195,19 +193,35 @@ func TestArchivesSnapshotWALCommitBeforeCheckpoint(t *testing.T) {
 				antigravity parser.AgentType
 				write       func(io.Writer, string) error
 			}{
-				name: string(agent) + " WAL-only delta", antigravity: agent,
+				name: string(agent) + " delta with a pending WAL commit", antigravity: agent,
 				write: func(w io.Writer, stateDB string) error {
-					return WriteArchiveFiles(t.Context(), w, TargetSet{Dirs: map[parser.AgentType][]string{agent: {filepath.Dir(stateDB)}}}, []string{stateDB + "-wal"})
+					return WriteArchiveFiles(t.Context(), w, TargetSet{Dirs: map[parser.AgentType][]string{agent: {filepath.Dir(stateDB)}}}, []string{stateDB})
 				},
 			},
 		)
 	}
+	tests = append(tests, struct {
+		name        string
+		antigravity parser.AgentType
+		write       func(io.Writer, string) error
+	}{
+		name: "nested Antigravity IDE full archive", antigravity: parser.AgentAntigravity,
+		write: func(w io.Writer, stateDB string) error {
+			root := filepath.Dir(filepath.Dir(stateDB))
+			targets, err := ResolveTargets(t.Context(), config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravity: {root}}})
+			if err != nil {
+				return err
+			}
+			return WriteArchive(t.Context(), w, targets)
+		},
+	})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stateDB := filepath.Join(t.TempDir(), "profile", "state.db")
 			require.NoError(t, os.MkdirAll(filepath.Dir(stateDB), 0o755))
 			table, idColumn, id := "sessions", "id", "database-only"
 			if tt.antigravity != "" {
+				require.NoError(t, os.MkdirAll(filepath.Join(filepath.Dir(stateDB), "conversations"), 0o755))
 				stateDB = dbtest.SetAntigravityTitle(t, filepath.Dir(stateDB), "First")
 				table, idColumn, id = "conversation_summaries", "conversation_id", dbtest.AntigravityTitleID
 			} else {
@@ -226,9 +240,8 @@ func TestArchivesSnapshotWALCommitBeforeCheckpoint(t *testing.T) {
 			wal := stateDB + "-wal"
 			require.FileExists(t, wal)
 
-			stateInfo, err := os.Stat(stateDB)
-			require.NoError(t, err)
-			archiveWriter := newBlockAfterBytesWriter(512 + stateInfo.Size())
+			// Block in the filtered database payload, whose size differs from the source.
+			archiveWriter := newBlockAfterBytesWriter(4096)
 			errCh := make(chan error, 1)
 			go func() { errCh <- tt.write(archiveWriter, stateDB) }()
 
@@ -405,14 +418,6 @@ func TestWriteArchiveOmitsSnapshotWhenSourceVanishesMidBackup(t *testing.T) {
 		Dirs: map[parser.AgentType][]string{parser.AgentHermes: {stateDB}},
 	}))
 	assert.Empty(t, archiveEntries(t, archive.Bytes()))
-}
-
-func hermesTestSidecars(stateDB string) []string {
-	return []string{
-		stateDB + "-wal",
-		stateDB + "-shm",
-		stateDB + "-journal",
-	}
 }
 
 func archiveNameForTest(t *testing.T, p string) string {
@@ -657,7 +662,7 @@ func TestWriteArchiveFilesSkipsFilesOutsideAllowedRoots(t *testing.T) {
 	assert.Contains(t, names[0], "s.jsonl")
 }
 
-func TestWriteArchiveFilesPreservesNonHermesStateDB(t *testing.T) {
+func TestWriteArchiveFilesOmitsInvalidStateDB(t *testing.T) {
 	root := t.TempDir()
 	stateDB := filepath.Join(root, "nested", "state.db")
 	require.NoError(t, os.MkdirAll(filepath.Dir(stateDB), 0o755))
@@ -669,13 +674,7 @@ func TestWriteArchiveFilesPreservesNonHermesStateDB(t *testing.T) {
 		ExtraFiles: []string{stateDB},
 	}, []string{stateDB}))
 
-	tr := tar.NewReader(&buf)
-	hdr, err := tr.Next()
-	require.NoError(t, err)
-	assert.Equal(t, archiveNameForTest(t, stateDB), hdr.Name)
-	body, err := io.ReadAll(tr)
-	require.NoError(t, err)
-	assert.Equal(t, "raw non-Hermes state", string(body))
+	assert.Empty(t, archiveEntries(t, buf.Bytes()))
 }
 
 func TestResolveDeltaFilePath(t *testing.T) {

@@ -3,6 +3,7 @@ package server_test
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -23,6 +26,28 @@ import (
 // activityDate is a fixed past calendar day so the activity report is
 // deterministic and complete (non-partial) regardless of wall clock.
 const activityDate = "2025-06-02"
+
+func TestActivityReportEndpointAllSessions(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	started, ended := activityDate+"T10:00:00Z", activityDate+"T10:02:00Z"
+	for i := range activity.DefaultSessionPageLimit + 1 {
+		id := fmt.Sprintf("session-%d", i)
+		te.seedSession(t, id, "project-a", 2, func(s *db.Session) {
+			s.StartedAt, s.EndedAt = &started, &ended
+		})
+		te.seedMessages(t, id, 2, func(i int, m *db.Message) {
+			m.Timestamp = []string{started, ended}[i]
+		})
+	}
+	response := te.get(t, "/api/v1/activity/report?preset=day&date="+activityDate+"&timezone=UTC&all_sessions=true")
+	assertStatus(t, response, http.StatusOK)
+	report := decode[activity.Report](t, response)
+	assert.Len(t, report.BySession, activity.DefaultSessionPageLimit+1)
+	assert.Equal(t, activity.DefaultSessionPageLimit+1, report.SessionsTotal)
+	assert.Empty(t, report.ReportID)
+	assert.Empty(t, report.SessionsNextCursor)
+}
 
 func TestActivityReportValidatesSizeBeforeResolvingMachine(t *testing.T) {
 	te := setup(t)
@@ -56,14 +81,30 @@ func TestActivityReportRejectsFilterWhoseSignedIDExceedsLimit(t *testing.T) {
 		"automation": {"all"},
 	}
 
-	req := httptest.NewRequestWithContext(t.Context(),
-		http.MethodGet, "/api/v1/activity/report?"+values.Encode(), nil,
-	)
-	req.Header.Set("Accept", "text/event-stream")
-	response := httptest.NewRecorder()
-	te.handler.ServeHTTP(response, req)
-	assertStatus(t, response, http.StatusBadRequest)
-	assert.Contains(t, response.Body.String(), "report ID")
+	for _, tc := range []struct {
+		name        string
+		allSessions bool
+		status      int
+	}{
+		{"paged", false, http.StatusBadRequest},
+		{"all sessions", true, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.allSessions {
+				values.Set("all_sessions", "true")
+			}
+			req := httptest.NewRequestWithContext(t.Context(),
+				http.MethodGet, "/api/v1/activity/report?"+values.Encode(), nil,
+			)
+			req.Header.Set("Accept", "text/event-stream")
+			response := httptest.NewRecorder()
+			te.handler.ServeHTTP(response, req)
+			assertStatus(t, response, tc.status)
+			if !tc.allSessions {
+				assert.Contains(t, response.Body.String(), "report ID")
+			}
+		})
+	}
 }
 
 // seedActivityReportFixture seeds two sessions that overlap in wall-clock
@@ -119,6 +160,59 @@ func seedActivityReportFixture(t *testing.T, te *testEnv) {
 			},
 		)
 	}
+}
+
+func TestActivityReportEndpoint_ModelAliases(t *testing.T) {
+	t.Parallel()
+	te := setup(t, func(c *config.Config) {
+		c.ModelAliases = map[string]string{
+			"m-00000000a1": "vendor/group",
+			"m-00000000b2": "vendor/group",
+		}
+	})
+	times := []string{
+		activityDate + "T10:00:00Z",
+		activityDate + "T10:02:00Z",
+		activityDate + "T10:04:00Z",
+	}
+	for _, seeded := range []struct {
+		id, project, model string
+	}{
+		{"alias-a", "alpha", "m-00000000a1"},
+		{"alias-b", "beta", "m-00000000b2"},
+	} {
+		started, ended := times[0], times[len(times)-1]
+		te.seedSession(t, seeded.id, seeded.project, len(times),
+			func(s *db.Session) {
+				s.Agent = "claude"
+				s.StartedAt = &started
+				s.EndedAt = &ended
+			})
+		model := seeded.model
+		te.seedMessages(t, seeded.id, len(times),
+			func(i int, m *db.Message) {
+				m.Timestamp = times[i]
+				m.Model = model
+			})
+	}
+
+	w := te.get(t, buildPathURL("/api/v1/activity/report", map[string]string{
+		"preset": "day", "date": activityDate, "timezone": "UTC",
+	}))
+	assertStatus(t, w, http.StatusOK)
+	report := decode[activity.Report](t, w)
+
+	require.Len(t, report.BySession, 2)
+	for _, row := range report.BySession {
+		assert.Equal(t, "vendor/group", row.PrimaryModel,
+			"session %s must show the alias group", row.SessionID)
+		assert.Equal(t, []string{"vendor/group"}, row.Models)
+	}
+	require.Len(t, report.ByModel, 1,
+		"both gateway keys belong to one group")
+	assert.Equal(t, "vendor/group", report.ByModel[0].Key)
+	assert.Positive(t, report.ByModel[0].AgentMinutes)
+	assert.Equal(t, 1, report.Totals.DistinctModels)
 }
 
 func TestActivityReportEndpoint_Presets(t *testing.T) {
@@ -193,6 +287,7 @@ func TestActivityReportEndpoint_Presets(t *testing.T) {
 }
 
 func TestActivityReportJSONIncludesExportMetadata(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedActivityReportMetadataFixture(t, te)
 
@@ -283,7 +378,7 @@ func activityReportFallbackModel(t *testing.T) string {
 	return ""
 }
 
-func seedFallbackModelPricing(t *testing.T, database *db.DB, model string) {
+func seedFallbackModelPricing(t *testing.T, database *archivedb.DB, model string) {
 	t.Helper()
 	for _, p := range pricing.FallbackPricing() {
 		if p.ModelPattern != model {
@@ -309,6 +404,7 @@ func seedFallbackModelPricing(t *testing.T, database *db.DB, model string) {
 // MUST appear in the report. A refactor flipping those flags to match
 // the analytics defaults would drop these sessions and fail here.
 func TestActivityReportEndpoint_IncludesOneShotAndAutomated(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	// One-shot: a single user message (user_message_count = 1).
@@ -514,6 +610,7 @@ func TestActivityReportEndpoint_AutomationFilter(t *testing.T) {
 // TestActivityReportEndpoint_GitBranchFilter guards that /activity/report honors
 // the git_branch filter (it previously ignored the param).
 func TestActivityReportEndpoint_GitBranchFilter(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seed := []struct {
 		id, branch, started, ended string
@@ -675,6 +772,7 @@ func TestActivityReportEndpointNegotiatesProgressAndPagesSessions(t *testing.T) 
 }
 
 func TestActivityReportSessionPageRefreshKeepsRequestedSort(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedActivityReportFixture(t, te)
 	initialResponse := te.get(t, "/api/v1/activity/report?preset=day&date="+
@@ -726,6 +824,7 @@ func sessionProjects(rows []activity.SessionRow) []string {
 }
 
 func TestActivityReportSessionPageRefreshesAfterIdentityOnlyChange(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedActivityReportFixture(t, te)
 	path := "/api/v1/activity/report?preset=day&date=" + activityDate +

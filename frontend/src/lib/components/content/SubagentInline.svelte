@@ -3,13 +3,13 @@
 <script lang="ts">
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import type { Session } from "../../api/types.js";
-import type { DbMessage as Message } from "../../api/generated/index.js";
+  import type { DbMessage as Message } from "../../api/generated/index.js";
   import { SessionsService } from "../../api/generated/index";
-  import {
-    isAbortError,
-  } from "../../api/runtime.js";
-  import { formatTokenUsage } from "../../utils/format.js";
+  import { isAbortError } from "../../api/runtime.js";
+  import { formatFullCount, formatTokenUsage } from "../../utils/format.js";
+  import { sessionDisplayId } from "../../utils/sessionDisplayId.js";
   import { computeMainModel } from "../../utils/model.js";
+  import { modelAliases } from "../../stores/modelAliases.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { router } from "../../stores/router.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
@@ -17,17 +17,17 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   import SystemBoundaryCard from "../system/SystemBoundaryCard.svelte";
   import { fileReferences } from "../../stores/file-references.svelte.js";
   import MessageContent from "./MessageContent.svelte";
-  import {
-    ChevronRightIcon,
-    ExternalLinkIcon,
-  } from "../../icons.js";
+  import { ChevronRightIcon, ExternalLinkIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
   import { LatestRead } from "../../utils/latest-read.js";
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
 
   interface Props {
     sessionId: string;
   }
+
+  // One page of the messages API, which is all this inline view loads.
+  const MESSAGE_LIMIT = 1000;
 
   let { sessionId }: Props = $props();
   let expanded = $state(false);
@@ -52,40 +52,56 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   let subagentSession = $derived(sessions.childSessions.get(sessionId) ?? null);
   let tokenSourceSession = $derived(sessionMeta ?? subagentSession);
 
-  async function toggleExpand() {
+  // A direct child refetches only when its own revision changes. A subagent
+  // launched by another subagent is not in the list, so any reload refetches it.
+  // A changed row is newer than the fetched details, so they go, even if the
+  // refetch is collapsed away before it replies.
+  let childRevision = $derived(subagentSession?.transcript_revision ?? sessions.childSessions);
+  $effect(() => {
+    void childRevision;
+    untrack(() => {
+      if (subagentSession) sessionMeta = null;
+      if (expanded) void load();
+    });
+  });
+
+  function toggleExpand() {
     expanded = !expanded;
     if (!expanded) {
       nestedRead.cancel();
       loading = false;
       return;
     }
-    if (expanded && !messages) {
-      const signal = nestedRead.begin();
-      loading = true;
-      error = null;
-      try {
-        const [resp, meta] = await Promise.all([
-          SessionsService.getApiV1SessionsByIdMessages(
-                { id: sessionId },
-                { limit: 1000 },
-                { signal },
-              ),
-          (SessionsService.getApiV1SessionsById({ id: sessionId }, { signal })).catch((e) => {
-            if (isAbortError(e)) throw e;
-            return null;
-          }),
-        ]);
-        if (!nestedRead.isCurrent(signal)) return;
-        messages = resp.messages;
-        sessionMeta = meta;
-      } catch (e) {
-        if (isAbortError(e) || !nestedRead.isCurrent(signal)) return;
-        error = e instanceof Error
-          ? e.message
-          : m.subagent_inline_failed_to_load();
-      } finally {
-        if (nestedRead.finish(signal)) loading = false;
-      }
+    void load();
+  }
+
+  async function load() {
+    const signal = nestedRead.begin();
+    // Rows already on screen stay until the new ones arrive.
+    loading = !messages;
+    error = null;
+    try {
+      const resp = await SessionsService.getApiV1SessionsByIdMessages(
+        { id: sessionId },
+        { limit: MESSAGE_LIMIT },
+        { signal },
+      );
+      if (!nestedRead.isCurrent(signal)) return;
+      // A growing transcript can cross the limit while the page loads.
+      const meta = await SessionsService.getApiV1SessionsById({ id: sessionId }, { signal }).catch(
+        (e) => {
+          if (isAbortError(e)) throw e;
+          return null;
+        },
+      );
+      if (!nestedRead.isCurrent(signal)) return;
+      messages = resp.messages;
+      sessionMeta = meta;
+    } catch (e) {
+      if (isAbortError(e) || !nestedRead.isCurrent(signal)) return;
+      error = e instanceof Error ? e.message : m.subagent_inline_failed_to_load();
+    } finally {
+      if (nestedRead.finish(signal)) loading = false;
     }
   }
 
@@ -95,30 +111,43 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     router.navigateToSession(sessionId);
   }
 
-  let agentLabel = $derived(sessionMeta?.agent ?? null);
+  let agentLabel = $derived(tokenSourceSession?.agent ?? null);
   let messageCountLabel = $derived(
     tokenSourceSession
       ? m.subagent_inline_message_count({
           count: tokenSourceSession.message_count,
+          countLabel: formatFullCount(tokenSourceSession.message_count),
         })
       : null,
   );
+  // Some agents' stored counts run above the rows of a complete list, so only a
+  // full page is reported as cut off.
+  let cutOffLabel = $derived(
+    messages && messages.length >= MESSAGE_LIMIT
+      ? firstMessagesLabel(messages.length, tokenSourceSession?.message_count)
+      : null,
+  );
+  // A nested subagent whose details request failed has no total.
+  function firstMessagesLabel(loaded: number, total: number | undefined) {
+    const shown = formatFullCount(loaded);
+    if (total === undefined) return m.subagent_inline_first_messages_no_total({ shown });
+    return total > loaded
+      ? m.subagent_inline_first_messages({ shown, total: formatFullCount(total) })
+      : null;
+  }
   let subagentModel = $derived(
-    messages && sessionMeta &&
-    messages.length >= sessionMeta.message_count
-      ? computeMainModel(messages)
+    messages && tokenSourceSession && messages.length >= tokenSourceSession.message_count
+      ? computeMainModel(messages, modelAliases.map)
       : "",
   );
   let subagentHasContextTokens = $derived(
     tokenSourceSession
-      ? (tokenSourceSession.has_peak_context_tokens ??
-        tokenSourceSession.peak_context_tokens > 0)
+      ? (tokenSourceSession.has_peak_context_tokens ?? tokenSourceSession.peak_context_tokens > 0)
       : false,
   );
   let subagentHasOutputTokens = $derived(
     tokenSourceSession
-      ? (tokenSourceSession.has_total_output_tokens ??
-        tokenSourceSession.total_output_tokens > 0)
+      ? (tokenSourceSession.has_total_output_tokens ?? tokenSourceSession.total_output_tokens > 0)
       : false,
   );
   let subagentTokenSummary = $derived(
@@ -146,7 +175,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       {#if messageCountLabel}
         <span class="toggle-meta">{messageCountLabel}</span>
       {/if}
-      <span class="toggle-session-id">{sessionId.slice(0, 12)}</span>
+      <span class="toggle-session-id">{sessionDisplayId(sessionId).slice(0, 12)}</span>
       {#if subagentTokenSummary}
         <span class="toggle-tokens">({subagentTokenSummary})</span>
       {/if}
@@ -172,30 +201,34 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       {#if fileReferences.enabled}
         <div class="subagent-status">{m.docbank_subagent_open_session()}</div>
       {/if}
+      {#if cutOffLabel}
+        <div class="subagent-status subagent-cut-off">{cutOffLabel}</div>
+      {/if}
       {#if loading}
         <div class="subagent-status">{m.subagent_inline_loading()}</div>
-      {:else if error}
-        <div class="subagent-status subagent-error" {@attach errorTelemetry("session")}>{error}</div>
-      {:else if messages && messages.length > 0}
-        {#each messages as message}
-          {#if isHookSuccessMessage(message)}
-            {#if ui.isBlockVisible("hook")}
-              <SystemBoundaryCard
-                subtype={message.source_subtype!}
-                content={message.content}
-                timestamp={message.timestamp}
-              />
+      {:else}
+        {#if error}
+          <div class="subagent-status subagent-error" {@attach errorTelemetry("session")}>
+            {error}
+          </div>
+        {/if}
+        {#if messages && messages.length > 0}
+          {#each messages as message}
+            {#if isHookSuccessMessage(message)}
+              {#if ui.isBlockVisible("hook")}
+                <SystemBoundaryCard
+                  subtype={message.source_subtype!}
+                  content={message.content}
+                  timestamp={message.timestamp}
+                />
+              {/if}
+            {:else}
+              <MessageContent {message} session={tokenSourceSession} isSubagentContext={true} />
             {/if}
-          {:else}
-            <MessageContent
-              {message}
-              session={tokenSourceSession}
-              isSubagentContext={true}
-            />
-          {/if}
-        {/each}
-      {:else if messages}
-        <div class="subagent-status">{m.subagent_inline_no_messages()}</div>
+          {/each}
+        {:else if messages && !error}
+          <div class="subagent-status">{m.subagent_inline_no_messages()}</div>
+        {/if}
       {/if}
     </div>
   {/if}
@@ -209,14 +242,16 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
 
   .subagent-header {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
   }
 
   .subagent-toggle {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
+    gap: 4px 6px;
+    /* Wrapped lines start under the label; the chevron hangs to its left. */
+    padding: 6px 10px 6px 28px;
     flex: 1;
     min-width: 0;
     text-align: left;
@@ -235,6 +270,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     align-items: center;
     transition: transform 0.15s;
     flex-shrink: 0;
+    margin-left: -18px;
   }
 
   .toggle-chevron.open {
@@ -272,11 +308,14 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     gap: 4px;
     font-size: 10px;
     color: var(--text-secondary);
-    padding: 6px 10px;
+    /* Centers on the toggle's first line when its details wrap. */
+    padding: 7px 10px;
     white-space: nowrap;
     flex-shrink: 0;
     text-decoration: none;
-    transition: color 0.1s, background 0.1s;
+    transition:
+      color 0.1s,
+      background 0.1s;
   }
 
   .open-session-link:hover {
@@ -323,6 +362,17 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     padding: 8px 14px;
     font-size: 12px;
     color: var(--text-muted);
+  }
+
+  /* These share the left edge of the message rows shown under them. */
+  .subagent-cut-off,
+  .subagent-error {
+    padding-inline: 16px;
+  }
+
+  /* Sits between the header and the first message, not in a panel of its own. */
+  .subagent-cut-off {
+    padding-block: 0;
   }
 
   .subagent-error {

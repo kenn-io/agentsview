@@ -12,6 +12,7 @@ push=false
 expected_assets=(
   "architecture.svg"
   "og-image.png"
+  "og-image-square.png"
 )
 
 usage() {

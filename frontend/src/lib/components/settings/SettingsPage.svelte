@@ -1,10 +1,11 @@
 <script lang="ts">
   import {
     Button,
+    foldText,
+    overlayScrollbars,
     SearchInput,
     SettingsLayout,
     SettingsSection,
-    TextInput,
     type SettingsCategory,
   } from "@kenn-io/kit-ui";
   import { onMount } from "svelte";
@@ -12,169 +13,115 @@
   import { sync } from "../../stores/sync.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { router } from "../../stores/router.svelte.js";
-  import { setAuthToken, getAuthToken, setServerUrl, isRemoteConnection } from "../../api/runtime.js";
+  import AuthPrompt from "./AuthPrompt.svelte";
+  import { isRemoteConnection } from "../../api/runtime.js";
+  import { remoteChange } from "../../stores/remoteChange.svelte.js";
   import { m } from "../../i18n/index.js";
   import AppearanceSettings from "./AppearanceSettings.svelte";
   import AgentDirSettings from "./AgentDirSettings.svelte";
+  import SyncSettings from "./SyncSettings.svelte";
   import DateRangeSettings from "./DateRangeSettings.svelte";
-  import TerminalSettings from "./TerminalSettings.svelte";
-  import ArchiveContentSettings from "./ArchiveContentSettings.svelte";
   import EmbeddingsSettings from "./EmbeddingsSettings.svelte";
-  import ToolImageCleanup from "./ToolImageCleanup.svelte";
+  import RecallSettings from "./RecallSettings.svelte";
+  import PrivacyStorageSettings from "./PrivacyStorageSettings.svelte";
   import GithubSettings from "./GithubSettings.svelte";
   import LanguageSettings from "./LanguageSettings.svelte";
   import RemoteSettings from "./RemoteSettings.svelte";
-  import { settingsPanels } from "./settingsPanels.js";
+  import LoadError from "../shared/LoadError.svelte";
+  import LoadingState from "../shared/LoadingState.svelte";
+  import { movedSettingsPanels, settingsPanels } from "./settingsPanels.js";
 
-  let authTokenInput: string = $state("");
-  let active = $state(router.params.panel ?? "appearance");
+  let active = $derived(
+    movedSettingsPanels.get(router.params.panel ?? "") ?? router.params.panel ?? "appearance",
+  );
   let searchQuery = $state("");
   let pageElement: HTMLElement;
   const panels = $derived(settingsPanels());
 
-  function normalizeSearchText(value: string): string {
-    return value
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase();
-  }
-
   const categories: SettingsCategory[] = $derived.by(() => {
-    const query = normalizeSearchText(searchQuery.trim());
+    const query = foldText(searchQuery.trim());
     return panels
       .filter(
         (panel) =>
           query === "" ||
-          normalizeSearchText(
+          foldText(
             `${panel.label} ${panel.title} ${panel.group} ${panel.description} ${panel.keywords}`,
           ).includes(query),
       )
       .map((panel) => ({
         id: panel.id,
         label: panel.label,
-        icon: panel.icon,
         group: panel.group,
-        summary: panel.description,
       }));
   });
   const layoutCategories: SettingsCategory[] = $derived.by(() => {
     if (categories.length > 0) return categories;
     const activePanel = panels.find((panel) => panel.id === active);
     return activePanel
-      ? [{
-          id: activePanel.id,
-          label: activePanel.label,
-          group: activePanel.group,
-          summary: activePanel.description,
-        }]
+      ? [
+          {
+            id: activePanel.id,
+            label: activePanel.label,
+            group: activePanel.group,
+          },
+        ]
       : [];
   });
   const displayedActive = $derived(
-    categories.some((category) => category.id === active)
-      ? active
-      : (categories[0]?.id ?? active),
+    categories.some((category) => category.id === active) ? active : (categories[0]?.id ?? active),
   );
-  const noSearchResults = $derived(
-    searchQuery.trim() !== "" && categories.length === 0,
-  );
+  const noSearchResults = $derived(searchQuery.trim() !== "" && categories.length === 0);
   const searchStatus = $derived.by(() => {
     if (searchQuery.trim() === "") return "";
     if (noSearchResults) return m.settings_search_empty();
     const activePanel = panels.find((panel) => panel.id === displayedActive);
-    return activePanel
-      ? m.settings_search_result({ category: activePanel.label })
-      : "";
+    return activePanel ? m.settings_search_result({ category: activePanel.label }) : "";
   });
 
   $effect(() => {
     void displayedActive;
-    const scroller = pageElement?.querySelector<HTMLElement>(
-      ".kit-settings__scroll",
-    );
+    const scroller = pageElement?.querySelector<HTMLElement>(".kit-settings__scroll");
     if (scroller) scroller.scrollTop = 0;
   });
 
-  onMount(() => {
-    authTokenInput = getAuthToken();
-    settings.load();
-  });
-
-  function handleAuthSubmit() {
-    const token = authTokenInput.trim();
-    if (!token) return;
-    setAuthToken(token);
-    window.location.reload();
-  }
+  onMount(() => void settings.load());
 </script>
 
-<div
-  class="settings-page"
-  class:settings-no-results={noSearchResults}
-  bind:this={pageElement}
->
+<div class="settings-page" class:settings-no-results={noSearchResults} bind:this={pageElement}>
   {#if settings.loading || !settings.loaded || settings.needsAuth || settings.error}
-    <div class="settings-standalone">
+    <div class="settings-standalone" {@attach overlayScrollbars({ axis: "y" })}>
       <div class="settings-header">
         <h2 class="settings-title">{m.settings_title()}</h2>
       </div>
 
-      {#if settings.loading || !settings.loaded}
-        <div class="settings-loading">{m.settings_loading()}</div>
+      {#if settings.error}
+        <div class="settings-error">
+          <LoadError message={settings.error} onRetry={() => void settings.load()} />
+          {#if isRemoteConnection()}
+            <Button
+              surface="outline"
+              label={m.app_auth_disconnect_reset()}
+              disabled={remoteChange.pending}
+              onclick={remoteChange.reset}
+            />
+          {/if}
+        </div>
+      {:else if settings.loading || !settings.loaded}
+        <LoadingState label={m.settings_loading()} />
       {:else if settings.needsAuth}
         <div class="auth-prompt">
-          <h3 class="auth-title">{m.app_auth_title()}</h3>
-          <p class="auth-description">
-            {m.app_auth_description()}
-          </p>
-          <div class="auth-field">
-            <TextInput
-              class="auth-input"
-              size="md"
-              type="password"
-              placeholder={m.app_auth_placeholder()}
-              bind:value={authTokenInput}
-              onkeydown={(e) => { if (e.key === "Enter") handleAuthSubmit(); }}
-            />
-            <button
-              class="auth-btn"
-              disabled={!authTokenInput.trim()}
-              onclick={handleAuthSubmit}
-            >
-              {m.app_auth_authenticate()}
-            </button>
-          </div>
-          <button
-            class="auth-disconnect"
-            onclick={() => {
-              setAuthToken("");
-              setServerUrl("");
-              settings.needsAuth = false;
-              settings.load();
-            }}
-          >
-            {m.app_auth_disconnect_reset()}
-          </button>
-        </div>
-      {:else if settings.error}
-        <div class="settings-error">
-          <p>{settings.error}</p>
-          {#if isRemoteConnection()}
-            <button
-              class="auth-disconnect"
-              onclick={() => {
-                setAuthToken("");
-                setServerUrl("");
-                window.location.reload();
-              }}
-            >
-              {m.app_auth_disconnect_reset()}
-            </button>
-          {/if}
+          <AuthPrompt />
         </div>
       {/if}
     </div>
   {:else}
-    <SettingsLayout categories={layoutCategories} bind:active title={m.settings_title()}>
+    <SettingsLayout
+      categories={layoutCategories}
+      bind:active={
+        () => active, (value) => router.replaceParams({ ...router.params, panel: value })
+      }
+      title={m.settings_title()}
+    >
       {#snippet sidebarHeader()}
         <SearchInput
           bind:value={searchQuery}
@@ -197,26 +144,24 @@
       {#snippet panel(activeId)}
         {#each panels as meta (meta.id)}
           <div class="settings-panel" hidden={meta.id !== activeId}>
-            <SettingsSection title={meta.title} description={meta.description}>
+            <SettingsSection title={meta.title}>
               {#if meta.id === "appearance"}
                 <AppearanceSettings />
-              {:else if meta.id === "language"}
-                <LanguageSettings />
-              {:else if meta.id === "date-ranges"}
-                <DateRangeSettings />
-              {:else if meta.id === "terminal"}
-                <TerminalSettings />
+              {:else if meta.id === "general"}
+                <div class="panel-stack">
+                  <LanguageSettings />
+                  <DateRangeSettings />
+                </div>
               {:else if meta.id === "agent-directories"}
                 <AgentDirSettings />
+              {:else if meta.id === "sync"}
+                <SyncSettings />
               {:else if meta.id === "tool-result-images"}
-                <!-- What ingestion keeps from new tool results, then the
-                     cleanup of images already stored. -->
-                <div class="tool-images-panel">
-                  <ArchiveContentSettings />
-                  <ToolImageCleanup />
-                </div>
+                <PrivacyStorageSettings />
               {:else if meta.id === "embeddings"}
                 <EmbeddingsSettings />
+              {:else if meta.id === "recall"}
+                <RecallSettings />
               {:else if meta.id === "github"}
                 <GithubSettings />
               {:else if meta.id === "remote-access"}
@@ -228,22 +173,18 @@
       {/snippet}
       {#snippet footer()}
         {#if !sync.archiveOnly}
-        <Button
-          onclick={() => {
-            if (!sync.readOnly) ui.activeModal = "resync";
-          }}
-          disabled={sync.readOnly}
-          title={sync.readOnly
-            ? m.settings_resync_title_unavailable()
-            : m.resync_title()}
-        >
-          {m.resync_title()}
-        </Button>
-        <span class="settings-actions-hint">
-          {sync.readOnly
-            ? m.settings_resync_unavailable_hint()
-            : m.settings_resync_hint()}
-        </span>
+          <Button
+            onclick={() => {
+              if (!sync.readOnly) ui.activeModal = "resync";
+            }}
+            disabled={sync.readOnly}
+            title={sync.readOnly ? m.settings_resync_title_unavailable() : m.resync_title()}
+          >
+            {m.resync_title()}
+          </Button>
+          <span class="settings-actions-hint">
+            {sync.readOnly ? m.settings_resync_unavailable_hint() : m.settings_resync_hint()}
+          </span>
         {/if}
       {/snippet}
     </SettingsLayout>
@@ -282,7 +223,7 @@
     margin: 0;
   }
 
-  .tool-images-panel {
+  .panel-stack {
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
@@ -292,14 +233,8 @@
     display: none;
   }
 
-  /* Reserve the scrollbar's width up front so the centered panel does not
-     shift when switching to a panel tall enough to scroll. */
-  .settings-page :global(.kit-settings__scroll) {
-    scrollbar-gutter: stable;
-  }
-
-  /* Local overrides of kit-ui SettingsLayout: readable nav summaries and
-     the app-wide neutral selected state. */
+  /* Local overrides of kit-ui SettingsLayout: the app-wide neutral
+     selected state. */
   @media (min-width: 761px) {
     .settings-page :global(.kit-settings .kit-settings__sidebar) {
       width: 236px;
@@ -314,9 +249,6 @@
       gap: var(--space-4);
     }
 
-    /* A few pixels between items and between each name and its
-       description separate the entries; the tighter group-title margin and
-       description line height pay for them so the nav still fits. */
     .settings-page :global(.kit-settings .kit-settings__nav) {
       gap: var(--space-1);
       padding-bottom: var(--space-2);
@@ -325,29 +257,6 @@
     .settings-page :global(.kit-settings .kit-settings__nav-item) {
       padding-block: var(--space-2);
     }
-
-    .settings-page :global(.kit-settings .kit-settings__nav-text) {
-      gap: var(--space-2);
-    }
-
-    .settings-page :global(.kit-settings .kit-settings__group-title) {
-      padding-top: var(--space-3);
-      padding-bottom: var(--space-1);
-    }
-
-    .settings-page :global(.kit-settings .kit-settings__group-title:not(:first-child)) {
-      margin-top: var(--space-1);
-    }
-  }
-
-  /* Descriptions stay clearly below the item names, which use primary
-     ink at a heavier weight. Muted ink keeps them above 4.5:1 on the
-     selected row's fill as well as the nav surface. */
-  .settings-page :global(.kit-settings .kit-settings__nav-summary) {
-    font-size: 11px;
-    font-weight: 400;
-    line-height: 1.2;
-    color: var(--text-muted);
   }
 
   .settings-page :global(.kit-settings__nav-item) {
@@ -368,8 +277,8 @@
      space-between rows so controls start on a shared edge everywhere.
      Rows with a single child (checkboxes, notes) span both columns. */
   .settings-page :global(.kit-settings__panel) {
-    /* Panels with their own row grids (providers, remote access, tool-result
-       images) read the same label width. */
+    /* Panels with their own row grids (providers, remote access, privacy
+       and storage) read the same label width. */
     --setting-label-width: 222px;
     /* One control height for every settings control: buttons, inputs, and
        typeahead triggers read this through kit-ui. */
@@ -430,14 +339,19 @@
 
   /* Segments sit inside the track's 2px padding, so the track itself
      lands on the shared control height. */
-  .settings-page :global(.kit-settings__panel .kit-segmented:not(.kit-segmented--borderless) .kit-segmented__btn) {
+  .settings-page
+    :global(
+      .kit-settings__panel .kit-segmented:not(.kit-segmented--borderless) .kit-segmented__btn
+    ) {
     min-height: calc(var(--kit-control-height) - 4px);
   }
 
   /* Disabled and read-only controls share app.css's disabled ink: clearly
      fainter than enabled controls, without the uneven look of opacity. */
-  .settings-page :global(.kit-settings__panel button:disabled:not(.kit-button--solid.kit-button--info)),
-  .settings-page :global(.kit-settings__footer .kit-button:disabled:not(.kit-button--solid.kit-button--info)),
+  .settings-page
+    :global(.kit-settings__panel button:disabled:not(.kit-button--solid.kit-button--info)),
+  .settings-page
+    :global(.kit-settings__footer .kit-button:disabled:not(.kit-button--solid.kit-button--info)),
   .settings-page :global(.kit-settings__panel .kit-segmented__btn:disabled),
   .settings-page :global(.kit-settings__panel .kit-toggle--disabled),
   .settings-page :global(.kit-settings__panel .kit-text-input--disabled) {
@@ -461,8 +375,10 @@
 
   /* Every other disabled button, destructive and footer included, matches
      the disabled primary in app.css: faint edge, no fill, disabled ink. */
-  .settings-page :global(.kit-settings__panel .kit-button:disabled:not(.kit-button--solid.kit-button--info)),
-  .settings-page :global(.kit-settings__footer .kit-button:disabled:not(.kit-button--solid.kit-button--info)) {
+  .settings-page
+    :global(.kit-settings__panel .kit-button:disabled:not(.kit-button--solid.kit-button--info)),
+  .settings-page
+    :global(.kit-settings__footer .kit-button:disabled:not(.kit-button--solid.kit-button--info)) {
     background: transparent;
     border-color: var(--disabled-edge);
     box-shadow: none;
@@ -473,7 +389,9 @@
      secondary ink of other enabled controls), so the shared disabled ink
      sat too close to them. Disabled segments take one more step down, the
      same muted share light's disabled ink uses. */
-  :global(:root.dark) .settings-page :global(.kit-settings__panel .kit-segmented__btn:disabled:not(.active)) {
+  :global(:root.dark)
+    .settings-page
+    :global(.kit-settings__panel .kit-segmented__btn:disabled:not(.active)) {
     color: color-mix(in srgb, var(--text-muted) 58%, var(--bg-surface));
   }
 
@@ -492,7 +410,10 @@
      the accent into the surface color in both themes (mixing into the
      border kept dark tracks bright enough to look live), and the knob
      steps down from white. */
-  .settings-page :global(.kit-settings__panel .kit-toggle--disabled .kit-toggle__input:checked + .kit-toggle__track) {
+  .settings-page
+    :global(
+      .kit-settings__panel .kit-toggle--disabled .kit-toggle__input:checked + .kit-toggle__track
+    ) {
     background: color-mix(in srgb, var(--accent-blue) 30%, var(--bg-surface));
   }
 
@@ -500,7 +421,9 @@
     background: color-mix(in srgb, var(--text-muted) 35%, var(--bg-surface));
   }
 
-  :global(:root.dark) .settings-page :global(.kit-settings__panel .kit-toggle--disabled .kit-toggle__knob) {
+  :global(:root.dark)
+    .settings-page
+    :global(.kit-settings__panel .kit-toggle--disabled .kit-toggle__knob) {
     background: color-mix(in srgb, var(--text-muted) 70%, var(--bg-surface));
   }
 
@@ -527,24 +450,11 @@
     font-size: var(--font-size-sm);
   }
 
-  .settings-loading,
   .settings-error {
-    font-size: 13px;
-    color: var(--text-muted);
-    padding: 40px 0;
-    text-align: center;
-  }
-
-  .settings-error {
-    color: var(--accent-red, #ef4444);
     display: flex;
     flex-direction: column;
-    align-items: center;
+    align-items: stretch;
     gap: 8px;
-  }
-
-  .settings-error p {
-    margin: 0;
   }
 
   .settings-actions-hint {
@@ -555,71 +465,5 @@
   .auth-prompt {
     text-align: center;
     padding: 40px 20px;
-  }
-
-  .auth-title {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--text-primary);
-    margin: 0 0 8px;
-  }
-
-  .auth-description {
-    font-size: 13px;
-    color: var(--text-muted);
-    margin: 0 0 20px;
-    max-width: 400px;
-    margin-left: auto;
-    margin-right: auto;
-  }
-
-  .auth-field {
-    display: flex;
-    gap: 8px;
-    justify-content: center;
-    max-width: 400px;
-    margin: 0 auto;
-  }
-
-  :global(.auth-input.kit-text-input) {
-    flex: 1;
-    height: 34px;
-    font-family: var(--font-mono, monospace);
-  }
-
-  .auth-btn {
-    height: 34px;
-    padding: 0 16px;
-    border-radius: var(--radius-sm);
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--accent-blue-foreground);
-    background: var(--accent-blue);
-    border: none;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-
-  .auth-btn:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: default;
-  }
-
-  .auth-btn:hover:not(:disabled) {
-    opacity: 0.9;
-  }
-
-  .auth-disconnect {
-    margin-top: 12px;
-    background: none;
-    border: none;
-    color: var(--text-muted);
-    font-size: 12px;
-    cursor: pointer;
-    text-decoration: underline;
-  }
-
-  .auth-disconnect:hover {
-    color: var(--text-secondary);
   }
 </style>

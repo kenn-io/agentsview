@@ -2,42 +2,41 @@ package catalog
 
 import (
 	"encoding/json/jsontext"
+	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/dlclark/regexp2/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/money"
 )
 
-func TestParseGenAIRateRejectsNegativePrices(t *testing.T) {
-	tests := []struct {
-		name string
-		raw  string
-	}{
-		{name: "scalar", raw: `-0.0000004`},
-		{name: "tier base", raw: `{"base": -0.0000004, "tiers": []}`},
-		{
-			name: "tier price",
-			raw:  `{"base": 0, "tiers": [{"start": 0, "price": -0.0000004}]}`,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseGenAIRate(jsontext.Value(tt.raw))
-			assert.ErrorContains(t, err, "must be non-negative")
-		})
-	}
-}
-
-func TestParseGenAIRateAcceptsZeroPrices(t *testing.T) {
-	for _, raw := range []string{
-		`0`,
-		`{"base": 0, "tiers": [{"start": 0, "price": 0}]}`,
+func TestParseGenAIRatePriceSign(t *testing.T) {
+	for _, tt := range []struct{ name, format string }{
+		{"scalar", `%s`},
+		{"tier base", `{"base":%s,"tiers":[]}`},
+		{"tier price", `{"base":0,"tiers":[{"start":0,"price":%s}]}`},
 	} {
-		_, err := parseGenAIRate(jsontext.Value(raw))
-		assert.NoError(t, err)
+		t.Run(tt.name, func(t *testing.T) {
+			// The sign is checked before rounding, even below half a microdollar.
+			for _, price := range []string{"-1", "-0.0000005", "-0.0000004", "-1e-9"} {
+				_, err := parseGenAIRate(jsontext.Value(fmt.Sprintf(tt.format, price)))
+				require.ErrorContains(t, err, "must be non-negative", "price %s", price)
+			}
+			for _, tc := range []struct {
+				price string
+				want  int64
+			}{
+				{"-0E-9", 0}, {"0", 0}, {"4e-7", 0}, {"0.0000005", 1},
+			} {
+				rate, err := parseGenAIRate(jsontext.Value(fmt.Sprintf(tt.format, tc.price)))
+				require.NoError(t, err, "price %s", tc.price)
+				assert.Equal(t, tc.want, rate.at(0).Microdollars, "price %s", tc.price)
+			}
+		})
 	}
 }
 
@@ -261,4 +260,72 @@ func TestGenAIPricesCaseInsensitiveRulesKeepDeclarationOrder(t *testing.T) {
 			assert.Equal(t, tc.pattern, got.ModelPattern)
 		})
 	}
+}
+
+func TestGenAIPricesPriceChangesListsEveryRateBoundary(t *testing.T) {
+	prices, err := ParseGenAIPrices([]byte(`[
+		{
+			"id": "offpeak",
+			"name": "Off Peak",
+			"api_pattern": "https://example.invalid",
+			"model_match": {"contains": "night-model"},
+			"models": [{
+				"id": "night-model",
+				"match": {"equals": "night-model"},
+				"prices": [
+					{"prices": {"input_mtok": 10}},
+					{"constraint": {"start_date": "2026-08-02"}, "prices": {"input_mtok": 8}},
+					{"constraint": {"start_time": "22:00:00+00:00", "end_time": "02:00:00+00:00"},
+					 "prices": {"input_mtok": 2}}
+				]
+			}]
+		}
+	]`))
+	require.NoError(t, err)
+	from := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 8, 2, 23, 30, 0, 0, time.UTC)
+	changes := prices.PriceChanges(from, to)
+	assert.Equal(t, []time.Time{
+		time.Date(2026, 8, 1, 22, 0, 0, 0, time.UTC),
+		time.Date(2026, 8, 2, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 8, 2, 2, 0, 0, 0, time.UTC),
+		time.Date(2026, 8, 2, 22, 0, 0, 0, time.UTC),
+	}, changes)
+	// Between two adjacent boundaries every instant resolves alike.
+	bounds := append(append([]time.Time{from}, changes...), to)
+	for i := range len(bounds) - 1 {
+		first, ok := prices.Resolve("", "night-model", bounds[i])
+		require.True(t, ok)
+		for at := bounds[i]; at.Before(bounds[i+1]); at = at.Add(7 * time.Minute) {
+			got, ok := prices.Resolve("", "night-model", at)
+			require.True(t, ok)
+			assert.Equal(t, first.InputPerMTok, got.InputPerMTok, "at %s", at)
+		}
+	}
+	assert.Empty(t, prices.PriceChanges(to, from))
+}
+
+func TestGenAIRegexMatchInSynctestBubbleLeavesNoClockGoroutine(t *testing.T) {
+	prices, err := ParseGenAIPrices([]byte(`[
+		{
+			"id": "mistral",
+			"name": "Mistral",
+			"api_pattern": "https://example.invalid",
+			"model_match": {"regex": "^(?![^/]+/)mistral"},
+			"models": [{
+				"id": "mistral-small",
+				"match": {"regex": "^mistral-small-\\d+$"},
+				"prices": {"input_mtok": 1}
+			}]
+		}
+	]`))
+	require.NoError(t, err)
+	// Stop the shared clock so the match below must start it again.
+	// synctest.Test panics when a goroutine started in the bubble is still
+	// blocked after the test function returns.
+	regexp2.StopTimeoutClock()
+	synctest.Test(t, func(t *testing.T) {
+		_, ok := prices.Resolve("", "mistral-small-2603", time.Time{})
+		assert.True(t, ok)
+	})
 }

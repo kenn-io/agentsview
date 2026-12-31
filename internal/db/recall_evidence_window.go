@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 type recallEvidenceValidationError struct {
@@ -27,7 +29,7 @@ func invalidRecallEvidencef(format string, args ...any) error {
 	}
 }
 
-func isRecallEvidenceValidationError(err error) bool {
+func IsRecallEvidenceValidationError(err error) bool {
 	_, hasValidationErr := errors.AsType[*recallEvidenceValidationError](err)
 	return hasValidationErr
 }
@@ -42,30 +44,29 @@ const (
 		  AND source_uuid != ''`
 )
 
-type recallEvidenceRevocationReason string
+type RecallEvidenceRevocationReason string
 
 const (
-	recallEvidenceRevocationStartEndpointUnresolved     recallEvidenceRevocationReason = "start_endpoint_unresolved"
-	recallEvidenceRevocationEndEndpointUnresolved       recallEvidenceRevocationReason = "end_endpoint_unresolved"
-	recallEvidenceRevocationInvalidResolvedRange        recallEvidenceRevocationReason = "invalid_resolved_range"
-	recallEvidenceRevocationWindowInvalid               recallEvidenceRevocationReason = "window_invalid"
-	recallEvidenceRevocationSelectionInvalid            recallEvidenceRevocationReason = "selection_invalid"
-	recallEvidenceRevocationMissingDigest               recallEvidenceRevocationReason = "missing_digest"
-	recallEvidenceRevocationContentDigestMismatch       recallEvidenceRevocationReason = "content_digest_mismatch"
-	recallEvidenceRevocationEvidenceDroppedDuringResync recallEvidenceRevocationReason = "evidence_dropped_during_resync"
+	recallEvidenceRevocationStartEndpointUnresolved RecallEvidenceRevocationReason = "start_endpoint_unresolved"
+	recallEvidenceRevocationEndEndpointUnresolved   RecallEvidenceRevocationReason = "end_endpoint_unresolved"
+	recallEvidenceRevocationInvalidResolvedRange    RecallEvidenceRevocationReason = "invalid_resolved_range"
+	recallEvidenceRevocationWindowInvalid           RecallEvidenceRevocationReason = "window_invalid"
+	recallEvidenceRevocationSelectionInvalid        RecallEvidenceRevocationReason = "selection_invalid"
+	recallEvidenceRevocationMissingDigest           RecallEvidenceRevocationReason = "missing_digest"
+	recallEvidenceRevocationContentDigestMismatch   RecallEvidenceRevocationReason = "content_digest_mismatch"
 )
 
 type recallEvidenceRevocationEvent struct {
 	entryID   string
 	sessionID string
-	reason    recallEvidenceRevocationReason
+	reason    RecallEvidenceRevocationReason
 }
 
-// recallEvidenceRevocationEvents buffers diagnostics until the transaction
+// RecallEvidenceRevocationEvents buffers diagnostics until the transaction
 // owner confirms its outermost commit succeeded.
-type recallEvidenceRevocationEvents []recallEvidenceRevocationEvent
+type RecallEvidenceRevocationEvents []recallEvidenceRevocationEvent
 
-func (events recallEvidenceRevocationEvents) flush() {
+func (events RecallEvidenceRevocationEvents) Flush() {
 	for _, event := range events {
 		log.Printf(
 			"recall: revoked provenance entry=%s session=%s reason=%s",
@@ -132,42 +133,9 @@ type RecallEvidenceSelectionMetadata struct {
 	ToolUseIDs             []string `json:"tool_use_ids,omitempty"`
 }
 
-// BuildRecallEvidenceWindow loads an exact, gap-free transcript range and
-// fingerprints the representation the host may supply to an extractor.
-func (db *DB) BuildRecallEvidenceWindow(
+func BuildRecallEvidenceWindow(
 	ctx context.Context,
-	sessionID string,
-	messageStartOrdinal int,
-	messageEndOrdinal int,
-) (RecallEvidenceWindow, error) {
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return RecallEvidenceWindow{}, fmt.Errorf(
-			"beginning recall evidence snapshot: %w", err,
-		)
-	}
-	defer func() { _ = tx.Rollback() }()
-	window, err := buildRecallEvidenceWindow(
-		ctx,
-		tx,
-		sessionID,
-		messageStartOrdinal,
-		messageEndOrdinal,
-	)
-	if err != nil {
-		return RecallEvidenceWindow{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return RecallEvidenceWindow{}, fmt.Errorf(
-			"committing recall evidence snapshot: %w", err,
-		)
-	}
-	return window, nil
-}
-
-func buildRecallEvidenceWindow(
-	ctx context.Context,
-	queryer messageRowsQuerier,
+	queryer MessageRowsQuerier,
 	sessionID string,
 	messageStartOrdinal int,
 	messageEndOrdinal int,
@@ -499,9 +467,21 @@ func recallEvidenceAuthorizationDigest(
 	})
 }
 
+// exactStrings writes a string that is not UTF-8 as its bytes. Tool names and IDs
+// come from transcripts and can hold broken characters, and a replacement
+// character would give different names the same digest.
+var exactStrings = json.WithMarshalers(json.MarshalToFunc(func(enc *jsontext.Encoder, s string) error {
+	if utf8.ValidString(s) {
+		return errors.ErrUnsupported
+	}
+	return json.MarshalEncode(enc, struct {
+		Bytes []byte `json:"invalid_utf8"`
+	}{[]byte(s)})
+}))
+
 func digestRecallEvidenceCanonical(value any) (string, error) {
 	digest := sha256.New()
-	if err := json.MarshalWrite(digest, value); err != nil {
+	if err := json.MarshalWrite(digest, value, exactStrings); err != nil {
 		return "", fmt.Errorf("encoding canonical recall evidence: %w", err)
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
@@ -541,16 +521,16 @@ type recallEvidenceGroup struct {
 	toolUseIDs  []string
 }
 
-// reconcileRecallEvidenceForSessionTx verifies every currently trusted
+// ReconcileRecallEvidenceForSessionTx verifies every currently trusted
 // evidence selection for sessionID against messages and tool calls visible in
 // tx. Invalid selections revoke the parent entry without deleting historical
 // evidence. Structural database failures are returned so the caller's
 // transcript mutation rolls back atomically.
-func reconcileRecallEvidenceForSessionTx(
+func ReconcileRecallEvidenceForSessionTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	sessionID string,
-	pending *recallEvidenceRevocationEvents,
+	pending *RecallEvidenceRevocationEvents,
 ) error {
 	groups, err := loadTrustedRecallEvidenceGroupsTx(ctx, tx, sessionID)
 	if err != nil {
@@ -570,7 +550,7 @@ func reconcileRecallEvidenceForSessionTx(
 				return err
 			}
 			if startOrdinal < 0 {
-				if err := revokeRecallEvidenceEntryTx(
+				if err := RevokeRecallEvidenceEntryTx(
 					ctx,
 					tx,
 					group.key.entryID,
@@ -594,7 +574,7 @@ func reconcileRecallEvidenceForSessionTx(
 				return err
 			}
 			if endOrdinal < 0 {
-				if err := revokeRecallEvidenceEntryTx(
+				if err := RevokeRecallEvidenceEntryTx(
 					ctx,
 					tx,
 					group.key.entryID,
@@ -608,7 +588,7 @@ func reconcileRecallEvidenceForSessionTx(
 			}
 		}
 		if startOrdinal < 0 || endOrdinal < 0 || endOrdinal < startOrdinal {
-			if err := revokeRecallEvidenceEntryTx(
+			if err := RevokeRecallEvidenceEntryTx(
 				ctx,
 				tx,
 				group.key.entryID,
@@ -621,7 +601,7 @@ func reconcileRecallEvidenceForSessionTx(
 			continue
 		}
 
-		window, err := buildRecallEvidenceWindow(
+		window, err := BuildRecallEvidenceWindow(
 			ctx,
 			tx,
 			sessionID,
@@ -629,8 +609,8 @@ func reconcileRecallEvidenceForSessionTx(
 			endOrdinal,
 		)
 		if err != nil {
-			if isRecallEvidenceValidationError(err) {
-				if err := revokeRecallEvidenceEntryTx(
+			if IsRecallEvidenceValidationError(err) {
+				if err := RevokeRecallEvidenceEntryTx(
 					ctx,
 					tx,
 					group.key.entryID,
@@ -650,8 +630,8 @@ func reconcileRecallEvidenceForSessionTx(
 			ToolUseIDs:          group.toolUseIDs,
 		})
 		if err != nil {
-			if isRecallEvidenceValidationError(err) {
-				if err := revokeRecallEvidenceEntryTx(
+			if IsRecallEvidenceValidationError(err) {
+				if err := RevokeRecallEvidenceEntryTx(
 					ctx,
 					tx,
 					group.key.entryID,
@@ -666,7 +646,7 @@ func reconcileRecallEvidenceForSessionTx(
 			return err
 		}
 		if group.key.contentDigest == "" {
-			if err := revokeRecallEvidenceEntryTx(
+			if err := RevokeRecallEvidenceEntryTx(
 				ctx,
 				tx,
 				group.key.entryID,
@@ -679,7 +659,7 @@ func reconcileRecallEvidenceForSessionTx(
 			continue
 		}
 		if group.key.contentDigest != metadata.ContentDigest {
-			if err := revokeRecallEvidenceEntryTx(
+			if err := RevokeRecallEvidenceEntryTx(
 				ctx,
 				tx,
 				group.key.entryID,
@@ -690,6 +670,15 @@ func reconcileRecallEvidenceForSessionTx(
 				return err
 			}
 			continue
+		}
+		// The digest already matches. Rewriting unchanged pointers would fire
+		// the evidence trigger and invalidate open bounded-list cursors.
+		if startOrdinal == group.key.messageStartOrdinal && endOrdinal == group.key.messageEndOrdinal &&
+			metadata.MessageStartSourceUUID == group.key.messageStartSourceID && metadata.MessageEndSourceUUID == group.key.messageEndSourceID {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE recall_entries SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, group.key.entryID); err != nil {
+			return fmt.Errorf("updating reconciled recall entry %s: %w", group.key.entryID, err)
 		}
 		for _, evidenceID := range group.evidenceIDs {
 			if _, err := tx.ExecContext(ctx, `
@@ -807,13 +796,13 @@ func uniqueRecallEvidenceOrdinalTx(
 	return int(ordinal.Int64), nil
 }
 
-func revokeRecallEvidenceEntryTx(
+func RevokeRecallEvidenceEntryTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	entryID string,
 	sessionID string,
-	reason recallEvidenceRevocationReason,
-	pending *recallEvidenceRevocationEvents,
+	reason RecallEvidenceRevocationReason,
+	pending *RecallEvidenceRevocationEvents,
 ) error {
 	result, err := tx.ExecContext(ctx, `
 		UPDATE recall_entries
@@ -843,49 +832,6 @@ func revokeRecallEvidenceEntryTx(
 			sessionID: sessionID,
 			reason:    reason,
 		})
-	}
-	return nil
-}
-
-func reconcileAllRecallEvidenceTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	pending *recallEvidenceRevocationEvents,
-) error {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT e.session_id
-		FROM recall_evidence e
-		JOIN recall_entries r ON r.id = e.entry_id
-		WHERE r.provenance_ok = 1
-		ORDER BY e.session_id ASC`)
-	if err != nil {
-		return fmt.Errorf("querying recall evidence sessions: %w", err)
-	}
-	defer rows.Close()
-	var sessionIDs []string
-	for rows.Next() {
-		var sessionID string
-		if err := rows.Scan(&sessionID); err != nil {
-			rows.Close()
-			return fmt.Errorf("scanning recall evidence session: %w", err)
-		}
-		sessionIDs = append(sessionIDs, sessionID)
-	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("closing recall evidence sessions: %w", err)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("reading recall evidence sessions: %w", err)
-	}
-	for _, sessionID := range sessionIDs {
-		if err := reconcileRecallEvidenceForSessionTx(
-			ctx,
-			tx,
-			sessionID,
-			pending,
-		); err != nil {
-			return err
-		}
 	}
 	return nil
 }

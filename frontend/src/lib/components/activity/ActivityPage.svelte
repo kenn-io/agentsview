@@ -1,13 +1,8 @@
 <script lang="ts">
   import { formatCount } from "../../utils/format.js";
-  import { errorTelemetry } from "../../utils/error-telemetry.js";
   import { formatDateTime, m } from "../../i18n/index.js";
   import { onMount, untrack } from "svelte";
-  import {
-    activity,
-    localDateStr,
-    type Automation,
-  } from "../../stores/activity.svelte.js";
+  import { activity, localDateStr, type Automation } from "../../stores/activity.svelte.js";
   import type { ActivityReportProgress } from "../../api/activity-report.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
@@ -20,19 +15,26 @@
   } from "../../stores/yokedDates.svelte.js";
   import ProjectTypeahead from "../layout/ProjectTypeahead.svelte";
   import FilterChip from "../shared/FilterChip.svelte";
-  import { Card, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
+  import {
+    Card,
+    EmptyState,
+    overlayScrollbars,
+    Typeahead,
+    type TypeaheadOption,
+  } from "@kenn-io/kit-ui";
+  import LoadError from "../shared/LoadError.svelte";
   import RefreshControl from "../shared/RefreshControl.svelte";
+  import BranchPicker from "../shared/BranchPicker.svelte";
+  import { searchBranches } from "../../api/client.js";
   import {
-    addDays,
-    endOfMonth,
-    startOfIsoWeek,
-    startOfMonth,
-  } from "../../utils/dates.js";
+    branchPickerValues,
+    branchTokenLabel,
+    reconcileBranchFilterValues,
+    splitBranchFilterToken,
+  } from "../../branchFilters.js";
+  import { addDays, endOfMonth, startOfIsoWeek, startOfMonth } from "../../utils/dates.js";
   import RangePicker from "../shared/RangePicker.svelte";
-  import {
-    resolveRange,
-    type RangeSelection,
-  } from "../shared/rangeSelection.js";
+  import { resolveRange, type RangeSelection } from "../shared/rangeSelection.js";
   import SummaryCards from "./SummaryCards.svelte";
   import ConcurrencyTimeline from "./ConcurrencyTimeline.svelte";
   import SessionsTable from "./SessionsTable.svelte";
@@ -99,16 +101,14 @@
   // instead of loading the next page of the list still on screen.
   let retrySessions: (() => void) | null = null;
 
-  async function selectRange(
-    sel: { start: number; end: number; label: string } | null,
-  ) {
+  async function selectRange(sel: { start: number; end: number; label: string } | null) {
     retrySessions = () => void selectRange(sel);
     const generation = activity.reportGeneration;
     if (
-      await activity.loadSessionPage({
+      (await activity.loadSessionPage({
         bucketRange: sel ? { start: sel.start, end: sel.end } : null,
-      })
-      && activity.reportGeneration === generation
+      })) &&
+      activity.reportGeneration === generation
     ) {
       rangeFilter = sel;
     }
@@ -164,11 +164,7 @@
   function scheduleTodayRollover(): void {
     const now = new Date();
     today = localDateStr(now);
-    const nextMidnight = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() + 1,
-    );
+    const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
     todayRolloverTimer = setTimeout(() => {
       today = localDateStr(new Date());
       scheduleTodayRollover();
@@ -216,9 +212,30 @@
       }),
     ];
   });
+  const branchProjects = $derived(activity.project ? [activity.project] : []);
+  const selectedBranchNames = $derived(
+    branchPickerValues(activity.branch ? [activity.branch] : []),
+  );
+  // A link can carry a branch of one project. The picker lists names only,
+  // so its trigger names that project; "main" alone would read as main in
+  // every project.
+  const selectedBranchLabel = $derived(
+    splitBranchFilterToken(activity.branch).project
+      ? branchTokenLabel(activity.branch, m.shared_no_branch())
+      : undefined,
+  );
+
+  function searchActivityBranches(params: { projects?: string[]; search: string; limit: number }) {
+    return searchBranches({
+      ...params,
+      includeOneShot: true,
+      includeAutomated: true,
+      scope: "all",
+    });
+  }
   const automationOptions: TypeaheadOption[] = $derived([
     {
-      name: "all",
+      name: "",
       label: m.activity_all_sessions(),
       displayLabel: m.filter_dropdown_all(),
     },
@@ -259,16 +276,12 @@
       activity.setCustomRange(
         range.from,
         range.to,
-        yokeState?.mode === "rolling"
-          ? yokeState.windowDays ?? null
-          : null,
+        yokeState?.mode === "rolling" ? (yokeState.windowDays ?? null) : null,
       );
     }
     if (yokeState) {
       yokedDates.updateFromPanel(yokeState);
-      lastActivityDateSignature = dateSignature(
-        currentActivityPanelDate(),
-      );
+      lastActivityDateSignature = dateSignature(currentActivityPanelDate());
     }
     activity.load();
   }
@@ -313,29 +326,18 @@
 
   function dateSignature(state: PanelDateState | null): string {
     if (!state) return "";
-    return [
-      state.mode ?? "fixed",
-      state.windowDays ?? "",
-      state.from,
-      state.to,
-    ].join(":");
+    return [state.mode ?? "fixed", state.windowDays ?? "", state.from, state.to].join(":");
   }
 
   function hasActivityDateParams(params: Record<string, string>): boolean {
-    return (
-      !!params.preset ||
-      !!params.date ||
-      !!params.from ||
-      !!params.to ||
-      !!params.window_days
-    );
+    return !!params.preset || !!params.date || !!params.from || !!params.to || !!params.window_days;
   }
 
   function applyActivityPanelDate(state: PanelDateState): void {
     activity.setCustomRange(
       state.from,
       state.to,
-      state.mode === "rolling" ? state.windowDays ?? null : null,
+      state.mode === "rolling" ? (state.windowDays ?? null) : null,
     );
   }
 
@@ -350,9 +352,7 @@
     const params = seed ? rangeToActivityParams(seed) : {};
     const state = panelDateState(params.from ?? "", params.to ?? "", {
       mode: params.window_days ? "rolling" : "fixed",
-      windowDays: params.window_days
-        ? Number.parseInt(params.window_days, 10)
-        : undefined,
+      windowDays: params.window_days ? Number.parseInt(params.window_days, 10) : undefined,
     });
     if (state) applyActivityPanelDate(state);
   }
@@ -373,8 +373,15 @@
     activity.load();
   }
 
+  function onBranchChange(values: string[]) {
+    activity.setBranch(
+      reconcileBranchFilterValues(activity.branch ? [activity.branch] : [], values)[0] ?? "",
+    );
+    activity.load();
+  }
+
   function onAutomationChange(value: string) {
-    activity.setAutomation(value as Automation);
+    activity.setAutomation((value || "all") as Automation);
     activity.load();
   }
 
@@ -460,10 +467,28 @@
       />
     </FilterChip>
 
+    <BranchPicker
+      mode="single"
+      selected={selectedBranchNames}
+      projects={branchProjects}
+      search={searchActivityBranches}
+      label={m.activity_filter_by_branch()}
+      allLabel={m.activity_all_branches()}
+      idleLabel={m.activity_branch()}
+      selectedLabel={selectedBranchLabel}
+      placeholder={m.activity_filter_branches_placeholder()}
+      clearSearchLabel={m.shared_branch_clear_search()}
+      loadingLabel={m.shared_branch_loading()}
+      emptyLabel={m.shared_branch_no_match()}
+      refineLabel={m.shared_branch_refine()}
+      noBranchLabel={m.shared_no_branch()}
+      onChange={onBranchChange}
+    />
+
     <FilterChip active={activity.automation !== "all"}>
       <Typeahead
         options={automationOptions}
-        value={activity.automation}
+        value={activity.automation === "all" ? "" : activity.automation}
         fallbackLabel={m.filter_dropdown_all()}
         placeholder={m.activity_filter_automation_placeholder()}
         title={m.activity_filter_by_automation()}
@@ -494,13 +519,22 @@
     {/if}
   </div>
 
-  <div class="activity-content">
+  <div class="activity-content" {@attach overlayScrollbars({ axis: "y" })}>
     <!-- Report-first ordering: once a report is loaded it stays mounted through
          every background refresh, so a periodic/SSE-driven reload updates props
          in place instead of swapping in the full-screen "Loading" state and
          remounting the charts (which read as a blank flash). The loading and
-         error states only show before the first report exists. -->
+         error states only show before the first report exists; a failed
+         refresh shows its error above the report it kept. -->
     {#if activity.report}
+      {#if activity.error}
+        <!-- A background retry keeps the report if it fails again. -->
+        <LoadError
+          message={activity.error}
+          onRetry={() => activity.load({ background: true })}
+          telemetry="analytics"
+        />
+      {/if}
       <SummaryCards report={activity.report} />
       <Card level="default" padding="none" class="chart-panel">
         <ConcurrencyTimeline
@@ -561,14 +595,9 @@
         </Card>
       </div>
     {:else if activity.error}
-      <div class="status error" {@attach errorTelemetry("analytics")}>
-        <span>{activity.error}</span>
-        <button class="retry-btn" onclick={() => activity.load()}>
-          {m.shared_retry()}
-        </button>
-      </div>
+      <LoadError message={activity.error} onRetry={() => activity.load()} telemetry="analytics" />
     {:else}
-      <div class="status">{m.shared_no_data_for_period()}</div>
+      <EmptyState align="top" title={m.shared_no_data_for_period()} />
     {/if}
 
     <!-- Range-scoped, not report-filter-scoped: kept outside the loading/error
@@ -579,15 +608,10 @@
          otherwise fetch an insight for the wrong span while the report loads). -->
     {#if activity.report}
       <Card level="default" padding="none" class="chart-panel">
-        <ActivityInsight
-          dateFrom={insightFrom}
-          dateTo={insightTo}
-          timezone={activity.timezone}
-        />
+        <ActivityInsight dateFrom={insightFrom} dateTo={insightTo} />
       </Card>
     {/if}
   </div>
-
 </div>
 
 <style>
@@ -622,7 +646,9 @@
   .activity-partial-note {
     margin-left: auto;
     font-size: 11px;
-    color: var(--accent-amber);
+    /* Amber mixed toward the primary ink keeps the 11px note above 4.5:1;
+       plain light amber is about 3.2:1 on white. */
+    color: color-mix(in srgb, var(--accent-amber) 65%, var(--text-primary));
     white-space: nowrap;
   }
 
@@ -694,52 +720,51 @@
     animation: skeleton-pulse 1.8s ease-in-out infinite alternate;
   }
 
-  .skeleton-value { width: 44px; height: 18px; }
-  .skeleton-label { width: 72px; height: 10px; }
-  .skeleton-tabs { width: 300px; height: 22px; }
-  .skeleton-control { width: 140px; height: 22px; margin-left: auto; }
-  .skeleton-plot { height: 190px; }
-  .skeleton-heading { width: 80px; height: 12px; }
-  .skeleton-cell-wide { flex: 2; height: 10px; }
-  .skeleton-cell { flex: 1; height: 10px; }
+  .skeleton-value {
+    width: 44px;
+    height: 18px;
+  }
+  .skeleton-label {
+    width: 72px;
+    height: 10px;
+  }
+  .skeleton-tabs {
+    width: 300px;
+    height: 22px;
+  }
+  .skeleton-control {
+    width: 140px;
+    height: 22px;
+    margin-left: auto;
+  }
+  .skeleton-plot {
+    height: 190px;
+  }
+  .skeleton-heading {
+    width: 80px;
+    height: 12px;
+  }
+  .skeleton-cell-wide {
+    flex: 2;
+    height: 10px;
+  }
+  .skeleton-cell {
+    flex: 1;
+    height: 10px;
+  }
 
   @keyframes skeleton-pulse {
-    from { opacity: 1; }
-    to { opacity: 0.5; }
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0.5;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
     .skeleton-bar {
       animation: none;
     }
-  }
-
-  .status {
-    color: var(--text-muted);
-    font-size: 12px;
-    padding: 24px;
-    text-align: center;
-  }
-
-  .status.error {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    color: var(--accent-red);
-  }
-
-  .retry-btn {
-    padding: 2px 8px;
-    border: 1px solid var(--accent-red);
-    border-radius: var(--radius-sm);
-    font-size: 11px;
-    color: var(--accent-red);
-    cursor: pointer;
-  }
-
-  .retry-btn:hover {
-    background: var(--accent-red);
-    color: var(--accent-red-foreground);
   }
 </style>

@@ -7,8 +7,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/rawarchive"
 	syncer "go.kenn.io/agentsview/internal/sync"
@@ -20,7 +22,7 @@ func backupSourceRoots(t *testing.T, inputs string, roots []rawarchive.RootSpec)
 	ctx := t.Context()
 	data := filepath.Join(inputs, "application")
 	require.NoError(t, os.MkdirAll(data, 0o700))
-	database, err := db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db"))
+	database, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	dbtest.WriteTestFile(t, filepath.Join(data, "telemetry-install-id"), []byte(sourceDevice))
@@ -31,10 +33,11 @@ func backupSourceRoots(t *testing.T, inputs string, roots []rawarchive.RootSpec)
 	seed := filepath.Join(inputs, "seed")
 	_, err = rawarchive.Seed(ctx, filepath.Join(capture, "capture.json"), seed, nil)
 	require.NoError(t, err)
-	database, err = db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db"))
+	database, err = archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(seed, "sessions.db")))
 	require.NoError(t, err)
 	archive, err := rawarchive.Open(ctx, database, seed, nil)
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, archive.Close()) })
 	repo := filepath.Join(t.TempDir(), "repository")
 	report, err := archive.Backup(ctx, repo, settings, "test")
 	require.NoError(t, err)
@@ -91,9 +94,9 @@ func TestAttachedSourceRetainsContinuationsAndForks(t *testing.T) {
 	require.Len(t, sources, 3)
 	key := db.ArchiveAttachmentKey{RepositoryID: index.Info.RepositoryID, SnapshotID: index.Info.SnapshotID}
 	require.NoError(t, receiver.RegisterArchiveAttachment(t.Context(), key, index.ArchiveID))
-	targets := make([]db.ArchiveSourceTarget, 0, len(sources))
+	targets := make([]rebuilddb.ArchiveSourceTarget, 0, len(sources))
 	for _, item := range sources {
-		targets = append(targets, db.ArchiveSourceTarget{Provenance: index.provenance(item), Target: "target"})
+		targets = append(targets, rebuilddb.ArchiveSourceTarget{Provenance: index.provenance(item), Target: "target"})
 	}
 	require.NoError(t, receiver.SetArchiveAttachmentTargets(t.Context(), key, "target", targets))
 	for _, item := range sources {

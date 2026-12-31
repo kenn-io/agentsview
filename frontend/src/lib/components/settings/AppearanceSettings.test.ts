@@ -22,6 +22,7 @@ const settingsService = SettingsService as unknown as {
   putApiV1Settings: ReturnType<typeof vi.fn>;
 };
 const originalIsDesktop = sync.isDesktop;
+const originalMatchMedia = window.matchMedia.bind(window);
 
 describe("AppearanceSettings", () => {
   beforeEach(() => {
@@ -34,7 +35,6 @@ describe("AppearanceSettings", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     settings.chartPalette = "agentsview";
     settings.readOnly = false;
@@ -51,6 +51,7 @@ describe("AppearanceSettings", () => {
     messageColors.applyPreset("default");
     ui.setZoomLevel(100);
     ui.renderUnknownXmlBlocksAsPreformatted = false;
+    ui.alwaysShowYear = false;
     if (ui.highContrast) ui.toggleHighContrast();
     settings.chartPalette = "agentsview";
     settings.readOnly = false;
@@ -63,6 +64,47 @@ describe("AppearanceSettings", () => {
     cleanup();
   });
 
+  it("returns a pinned theme to following the device appearance", async () => {
+    // A controllable prefers-color-scheme query, starting dark.
+    const listeners = new Set<(e: MediaQueryListEvent) => void>();
+    const query = {
+      matches: true,
+      media: "(prefers-color-scheme: dark)",
+      addEventListener: (_: string, fn: (e: MediaQueryListEvent) => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: (e: MediaQueryListEvent) => void) =>
+        listeners.delete(fn),
+    };
+    const matchMedia = vi
+      .spyOn(window, "matchMedia")
+      .mockImplementation((q) =>
+        q === query.media ? (query as unknown as MediaQueryList) : originalMatchMedia(q),
+      );
+    const root = document.documentElement;
+    try {
+      ui.theme = "light";
+      const { getByRole } = render(AppearanceSettings);
+      const group = getByRole("radiogroup", { name: "Theme" });
+      expect(root.classList.contains("dark")).toBe(false);
+
+      await fireEvent.click(within(group).getByRole("radio", { name: "Match device" }));
+      expect(localStorage.getItem("theme")).toBe("system");
+      expect(root.classList.contains("dark")).toBe(true);
+
+      // The OS switches to light; the page follows without a reload.
+      query.matches = false;
+      for (const fn of listeners) fn({ matches: false } as MediaQueryListEvent);
+      expect(root.classList.contains("dark")).toBe(false);
+
+      await fireEvent.click(within(group).getByRole("radio", { name: "Dark" }));
+      expect(localStorage.getItem("theme")).toBe("dark");
+      expect(listeners.size).toBe(0);
+      expect(root.classList.contains("dark")).toBe(true);
+    } finally {
+      ui.theme = "light";
+      matchMedia.mockRestore();
+    }
+  });
+
   it.each([false, true])("shares one Zoom selector with desktop=%s", async (isDesktop) => {
     Object.defineProperty(sync, "isDesktop", {
       value: isDesktop,
@@ -72,7 +114,7 @@ describe("AppearanceSettings", () => {
     ui.setZoomLevel(120);
     const { getByTitle, getByRole, getAllByRole, queryByText } = render(AppearanceSettings);
     expect(getByTitle("Zoom").textContent).toContain("120%");
-    expect(getByRole("button", { name: "Zoom 120%" })).toBeTruthy();
+    expect(getByRole("button", { name: "Zoom: 120%" })).toBeTruthy();
     expect(queryByText("Text size")).toBeNull();
     expect(queryByText("Desktop zoom")).toBeNull();
     await fireEvent.click(getByTitle("Zoom"));
@@ -105,7 +147,7 @@ describe("AppearanceSettings", () => {
     settings.readOnly = true;
     const { getByRole, getByTitle } = render(AppearanceSettings);
 
-    expect((getByRole("button", { name: "Zoom 100%" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((getByRole("button", { name: "Zoom: 100%" }) as HTMLButtonElement).disabled).toBe(false);
     await fireEvent.click(getByTitle("Zoom"));
     await fireEvent.mouseDown(getByRole("option", { name: "120%" }));
     await waitFor(() => expect(getByTitle("Zoom").textContent).toContain("120%"));
@@ -122,7 +164,6 @@ describe("AppearanceSettings", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" as const },
     };
     let finishPalette!: (value: typeof paletteResponse) => void;
     settingsService.putApiV1Settings.mockReturnValueOnce(
@@ -158,6 +199,15 @@ describe("AppearanceSettings", () => {
     expect(ui.zoomLevel).toBe(100);
   });
 
+  it("toggles the year display", async () => {
+    const { getByRole } = render(AppearanceSettings);
+    const toggle = getByRole("switch", { name: "Always show year" });
+    expect((toggle as HTMLInputElement).checked).toBe(false);
+    await fireEvent.click(toggle);
+    expect(ui.alwaysShowYear).toBe(true);
+    expect((toggle as HTMLInputElement).checked).toBe(true);
+  });
+
   it("toggles rendering unknown XML blocks as preformatted text", async () => {
     const { getByRole } = render(AppearanceSettings);
     const checkbox = getByRole("switch", {
@@ -189,7 +239,6 @@ describe("AppearanceSettings", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     const { getByRole } = render(AppearanceSettings);
 
@@ -211,7 +260,6 @@ describe("AppearanceSettings", () => {
       port: 8080,
       read_only: true,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     const { getByRole } = render(AppearanceSettings);
 
@@ -280,7 +328,7 @@ describe("AppearanceSettings", () => {
 
       const group = within(getByRole("group", { name: "Color for Tool calls" }));
       // --accent-amber in the light theme.
-      expect(group.getByRole("textbox", { name: "Hex color" })).toHaveProperty("value", "#d97706");
+      expect(group.getByRole("textbox", { name: "Hex color" })).toHaveProperty("value", "#a64b08");
       expect(queryByText(/hard to see|hard to read/)).toBeNull();
       expect(messageColors.isDefault).toBe(true);
     });

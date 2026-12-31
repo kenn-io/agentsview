@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/readbase"
 )
 
@@ -16,9 +16,9 @@ import (
 // the next request scans those sessions again and returns full counts.
 func TestFrustrationMarkersAreNotMemoizedAfterFailedScan(t *testing.T) {
 	t.Parallel()
-	store, _, _ := newPushedStore(t)
-	rows := func() []db.SignalRow {
-		return []db.SignalRow{{ID: fixtureAlphaID}, {ID: fixtureBetaID}}
+	store := newClonedReadStore(t)
+	rows := func() []analyticsdb.SignalRow {
+		return []analyticsdb.SignalRow{{ID: fixtureAlphaID}, {ID: fixtureBetaID}}
 	}
 	versions := map[string]uint64{fixtureAlphaID: 7, fixtureBetaID: 7}
 	// Listing rows without stored counts, as an older writer leaves them.

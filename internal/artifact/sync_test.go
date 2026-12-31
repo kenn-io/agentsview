@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/money"
 )
 
 func TestArtifactSyncTwoNodeFolderRoundTripAndReplay(t *testing.T) {
@@ -30,6 +31,8 @@ func TestArtifactSyncTwoNodeFolderRoundTripAndReplay(t *testing.T) {
 	originA := "laptop-a1b2c3"
 	originB := "desktop-d4e5f6"
 	seedSession(t, databaseA, "one", "alpha")
+	total := &db.SessionUsageTotal{Source: "claude-cost-state", SubagentScope: "included", Cost: new(money.MustParseDollars("0.578755")), Models: []db.SessionUsageTotalModel{{Model: "fixture", InputTokens: 10}}}
+	require.NoError(t, databaseA.ReplaceSessionUsageTotal(t.Context(), "one", total))
 
 	published, err := SyncWithRepository(
 		t.Context(),
@@ -60,6 +63,9 @@ func TestArtifactSyncTwoNodeFolderRoundTripAndReplay(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Equal(t, originA, session.Machine)
+	recorded, err := databaseB.GetSessionUsageTotal(t.Context(), session.ID)
+	require.NoError(t, err)
+	assert.Equal(t, total, recorded)
 	messages, err := databaseB.GetMessages(
 		t.Context(),
 		originA+"~one",
@@ -573,4 +579,56 @@ func TestArchiveOnlyRefusesArtifactExchange(t *testing.T) {
 	entries, err := os.ReadDir(target)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
+}
+
+func TestArtifactSyncPreservesPromptDialogue(t *testing.T) {
+	target := t.TempDir()
+	source, destination := testDB(t), testDB(t)
+	repoA, err := OpenRepository(t.Context(), t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, repoA.Close()) })
+	repoB, err := OpenRepository(t.Context(), t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, repoB.Close()) })
+	seedSession(t, source, "one", "alpha", func(s *db.Session) { s.MessageCount = 3; s.UserMessageCount = 3 })
+	require.NoError(t, source.ReplaceSessionMessages(t.Context(), "one", []db.Message{
+		{SessionID: "one", Ordinal: 0, Role: "user", Content: "https://github.com/o/r/pull/1", ContentLength: 29},
+		{SessionID: "one", Ordinal: 1, Role: "user", Content: "https://github.com/o/r/pull/2", DialogueText: new(""), ContentLength: 29},
+		{SessionID: "one", Ordinal: 2, Role: "user", Content: "https://github.com/o/r/pull/3 https://github.com/o/r/pull/4", DialogueText: new("https://github.com/o/r/pull/3"), ContentLength: 59},
+	}))
+	_, err = SyncWithRepository(t.Context(), source, repoA, SyncOptions{Target: target, Origin: "laptop-a1b2c3"})
+	require.NoError(t, err)
+	_, err = SyncWithRepository(t.Context(), destination, repoB, SyncOptions{Target: target, Origin: "desktop-d4e5f6"})
+	require.NoError(t, err)
+	got, err := destination.GetMessages(t.Context(), "laptop-a1b2c3~one", 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, got, 3)
+	assert.Nil(t, got[0].DialogueText)
+	assert.Equal(t, new(""), got[1].DialogueText)
+	assert.Equal(t, new("https://github.com/o/r/pull/3"), got[2].DialogueText)
+}
+
+func TestDrainArtifactSyncImportsReportsWritesBeforeCancellation(t *testing.T) {
+	source := testExportDB(t)
+	seedSession(t, source, "one", "project")
+	store := newTestArtifactStore(t)
+	_, err := ExportToStore(t.Context(), source, store, ExportOptions{Origin: contractOrigin, Full: true})
+	require.NoError(t, err)
+	destination := testDB(t)
+	coordinator := NewStoreImportCoordinator(destination, store, importLocalOrigin)
+	recordAllImportEntries(t, coordinator, store, contractOrigin)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	coordinator.hooks = &importCoordinatorHooks{afterSessionWrite: func() error {
+		cancel()
+		return ctx.Err()
+	}}
+	var result SyncResult
+	_, err = drainArtifactSyncImportsWithRounds(ctx, coordinator, &result, 1)
+	require.ErrorIs(t, err, context.Canceled)
+	session, err := destination.GetSessionFull(t.Context(), contractOrigin+"~one")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, 1, result.ImportedSessions)
+	assert.Equal(t, 2, result.ImportedMessages)
 }

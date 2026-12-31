@@ -1,6 +1,7 @@
 <script lang="ts">
   import { DateRangePicker as KitRangePicker, type RangePreset } from "@kenn-io/kit-ui";
   import { getLocale, m } from "../../i18n/index.js";
+  import { allFromDate } from "./dateRangeSelector.js";
   import { RELATIVE_PRESETS, type RangeSelection } from "./rangeSelection.js";
 
   // Thin wrapper over kit-ui's RangePicker: same call-site API as the old
@@ -45,9 +46,7 @@
   // kit-ui substitutes "{days}" into this template itself, so render the app
   // message with a sentinel count and swap it for kit-ui's placeholder. The
   // plural "other" form is used for every non-preset day count.
-  const lastDaysLabel = $derived(
-    m.shared_range_last_days({ count: 0 }).replace("0", "{days}"),
-  );
+  const lastDaysLabel = $derived(m.shared_range_last_days({ count: 0 }).replace("0", "{days}"));
 
   // kit-ui substitutes "{date}" into this template itself, so pass the app
   // message through with its slot intact — date-first locales (zh,
@@ -59,7 +58,7 @@
   {selection}
   {onSelect}
   {busy}
-  earliestDate={earliestSession}
+  earliestDate={earliestSession ? allFromDate(earliestSession) : null}
   {align}
   {maxDate}
   {block}

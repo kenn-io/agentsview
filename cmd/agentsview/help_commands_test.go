@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 )
 
 // Core commands must carry an example, and leaf commands an explanation.
@@ -19,14 +20,23 @@ var agentHelpCoreCommands = []string{
 	"serve", "serve status", "serve stop", "daemon", "daemon start", "daemon stop", "daemon status", "daemon restart", "openapi", "update", "mcp",
 	"source", "source list", "source sync", "source import", "source chrome", "source raw", "source cursor", "source cursor sync-usage",
 	"project", "project list", "report", "report stats", "report activity", "report usage", "report usage daily", "report usage statusline",
-	"replica", "replica pg", "replica duckdb", "replica clickhouse", "index", "index embeddings", "index classifier", "archive diff",
-	"session", "session list", "session get", "session messages", "session tool-calls", "session search", "session usage", "session usage-batch", "session watch", "session export", "session sync", "session label", "session parent", "session health", "session prune",
+	"replica", "replica pg", "replica clickhouse", "index", "index embeddings", "index embeddings switch", "index classifier", "archive diff",
+	"session", "session list", "session get", "session messages", "session tool-calls", "session search", "session usage", "session usage-batch", "session watch", "session export", "session materialize", "session sync", "session label", "session parent", "session health", "session prune",
 	"recall", "insight", "friction", "memory", "skills", "secrets", "export", "doctor",
+}
+
+func TestEmbeddingsSwitchHelpNomicDefaults(t *testing.T) {
+	t.Parallel()
+	help, err := clitest.ExecuteCommand(newRootCommand(), "index", "embeddings", "switch", "--help")
+	require.NoError(t, err)
+	for _, text := range []string{"nomic-embed-text, ", "nomic-embed-text:latest", "nomic-embed-text:v1.5", "nomic-embed-text-v1.5", "nomic-ai/nomic-embed-text-v1.5", "search_query: ", "search_document: ", "gemini-embedding-2", "gemini-embedding-2-preview", "--api string", "--reset-recipe"} {
+		assert.Contains(t, help, text)
+	}
 }
 
 func TestAgentAdvertisedCommandsParse(t *testing.T) {
 	root := newRootCommand()
-	help, err := executeCommand(root, "--help")
+	help, err := clitest.ExecuteCommand(root, "--help")
 	require.NoError(t, err)
 	sources := map[string]string{"root help": help}
 	walkHelpCommands(root, func(cmd *cobra.Command) {
@@ -42,7 +52,7 @@ func TestAgentAdvertisedCommandsParse(t *testing.T) {
 			}
 		}
 		args := append(strings.Fields(path), "--help")
-		rendered, err := executeCommand(newRootCommand(), args...)
+		rendered, err := clitest.ExecuteCommand(newRootCommand(), args...)
 		require.NoError(t, err, "%s help", cmd.CommandPath())
 		assert.Contains(t, rendered, cmd.CommandPath())
 		if slices.Contains(agentHelpCoreCommands, path) {
@@ -59,7 +69,7 @@ func TestAgentAdvertisedCommandsParse(t *testing.T) {
 	})
 	assert.Contains(t, help, "Agent quick start:")
 	assert.Contains(t, help, "Search and reports:")
-	tokenUseHelp, err := executeCommand(newRootCommand(), "token-use", "--help")
+	tokenUseHelp, err := clitest.ExecuteCommand(newRootCommand(), "token-use", "--help")
 	require.NoError(t, err, "token-use help")
 	require.NotEmpty(t, tokenUseHelp, "token-use help must be rendered")
 	assert.Contains(t, tokenUseHelp, "Deprecated: use 'agentsview session usage ID --json'.")

@@ -14,6 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/server"
@@ -30,6 +33,7 @@ func hostedMachineOutcome(content string) rawderive.ParsedManifest {
 }
 
 func TestHostedSourceMachinesLabelsWithoutSessions(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	f.accept(t, "device-a", "unprojected", "")
 	_, err := f.runtime.ExecContext(t.Context(), `UPDATE raw_devices SET display_name='Workstation A' WHERE device_id='device-a'`)
@@ -69,6 +73,7 @@ func newHostedBranchExclusionFixture(t *testing.T) *HostedStore {
 }
 
 func TestHostedSourceMachinesExcludedBranch(t *testing.T) {
+	t.Parallel()
 	h := newHostedBranchExclusionFixture(t)
 	machines, err := h.GetMachines(t.Context(), false, false)
 	require.NoError(t, err)
@@ -113,6 +118,7 @@ func newHostedCoalescedMachinesFixture(t *testing.T) (projectionFixture, *Hosted
 }
 
 func TestHostedSourceMachinesFilterCoalescedSessions(t *testing.T) {
+	t.Parallel()
 	_, h := newHostedCoalescedMachinesFixture(t)
 	resolved, err := db.ResolveMachineFilter(t.Context(), h, "Workstation A")
 	require.NoError(t, err)
@@ -139,7 +145,7 @@ func TestHostedSourceMachinesFilterCoalescedSessions(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 1, summary.TotalSessions)
 			assert.Equal(t, 2, summary.TotalMessages)
-			usage, err := h.GetDailyUsage(t.Context(), db.UsageFilter{Machine: machine, From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"})
+			usage, err := h.GetDailyUsage(t.Context(), usagedb.UsageFilter{Machine: machine, From: "2026-01-01", To: "2026-01-01", Timezone: "UTC"})
 			require.NoError(t, err)
 			assert.Equal(t, 11, usage.Totals.InputTokens)
 			assert.Equal(t, 7, usage.Totals.OutputTokens)
@@ -166,13 +172,14 @@ func TestHostedSourceMachinesFilterCoalescedSessions(t *testing.T) {
 	response := httptest.NewRecorder()
 	app.Handler().ServeHTTP(response, req)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	var httpPage db.SessionPage
+	var httpPage listingdb.SessionPage
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &httpPage))
 	require.Len(t, httpPage.Sessions, 1)
 	assert.Equal(t, "codex:portable", httpPage.Sessions[0].ID)
 }
 
 func TestHostedStatsMachineAndSessionCounts(t *testing.T) {
+	t.Parallel()
 	f, h := newHostedCoalescedMachinesFixture(t)
 	_, err := f.runtime.ExecContext(t.Context(), `INSERT INTO sessions
 		(id, project, machine, agent, message_count, user_message_count, relationship_type, parent_session_id, started_at)
@@ -187,6 +194,7 @@ func TestHostedStatsMachineAndSessionCounts(t *testing.T) {
 }
 
 func TestHostedSourceMachinesCatalogFlags(t *testing.T) {
+	t.Parallel()
 	f, h := newHostedCoalescedMachinesFixture(t)
 	// Catalog flags must retain automated one-shot sources when automation is
 	// included.
@@ -209,6 +217,7 @@ func TestHostedSourceMachinesCatalogFlags(t *testing.T) {
 }
 
 func TestHostedSourceMachinesContributorInvalidatesCursor(t *testing.T) {
+	t.Parallel()
 	f, h := newHostedCoalescedMachinesFixture(t)
 
 	page, err := h.ListSessions(t.Context(), db.SessionFilter{Limit: 1})
@@ -221,6 +230,7 @@ func TestHostedSourceMachinesContributorInvalidatesCursor(t *testing.T) {
 }
 
 func TestHostedSourceMachinesKeepDivergentVariantsSeparate(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	for _, device := range []string{"device-a", "device-b"} {
 		m, _ := f.accept(t, device, "capture-"+device, "")
@@ -247,6 +257,7 @@ func TestHostedSourceMachinesKeepDivergentVariantsSeparate(t *testing.T) {
 }
 
 func TestHostedSourceMachinesIncludePrefixCopies(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	a, _ := f.accept(t, "device-a", "short-a", "")
 	short := hostedMachineOutcome("shared prefix")
@@ -256,7 +267,7 @@ func TestHostedSourceMachinesIncludePrefixCopies(t *testing.T) {
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, b), b, hostedMachineOutcome("shared prefix")))
 	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
 	require.NoError(t, err)
-	inventory, err := h.GetProjectInventory(t.Context(), db.ProjectDateFilter{})
+	inventory, err := h.GetProjectInventory(t.Context(), projectdb.ProjectDateFilter{})
 	require.NoError(t, err)
 	require.Len(t, inventory.Projects, 1)
 	assert.Equal(t, 1, inventory.Projects[0].Sessions)
@@ -281,6 +292,7 @@ func TestHostedSourceMachinesIncludePrefixCopies(t *testing.T) {
 }
 
 func TestHostedSourceMachinesFollowRetainedProof(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	a, acceptedA := f.accept(t, "device-a", "capture-a", "")
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, a), a, hostedMachineOutcome("retained needle")))
@@ -320,6 +332,7 @@ func TestHostedSourceMachinesFollowRetainedProof(t *testing.T) {
 }
 
 func TestHostedSourceMachinesOpaqueDeviceSelector(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	m, _ := f.accept(t, "device,研发", "capture-opaque", "")
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, hostedMachineOutcome("opaque device needle")))

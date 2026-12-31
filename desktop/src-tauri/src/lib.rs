@@ -26,6 +26,8 @@ use tauri::plugin::Builder as PluginBuilder;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use tauri::tray::TrayIconBuilder;
 use tauri::utils::config::BackgroundThrottlingPolicy;
+#[cfg(target_os = "linux")]
+use tauri::webview::PageLoadEvent;
 use tauri::{
     App, AppHandle, Emitter, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
@@ -36,6 +38,13 @@ use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_updater::UpdaterExt;
+
+mod auto_update;
+mod desktop_settings;
+#[cfg(all(test, windows))]
+mod update_archive_tests;
+#[cfg(test)]
+mod updater_key;
 
 const HOST: &str = "127.0.0.1";
 const LOCALHOST: &str = "localhost";
@@ -273,9 +282,9 @@ impl DeepLinkDispatch {
 
     // Startup owns navigation until its redirect finishes. Completing that
     // redirect starts fresh probe history so a later probe cannot repeat it.
-    fn observe_backend(&mut self, port: u16, reachable: bool) -> bool {
+    fn observe_backend(&mut self, port: u16, result: BackendProbe) -> bool {
         match self {
-            DeepLinkDispatch::Live(probe) => probe.observe(port, reachable),
+            DeepLinkDispatch::Live(probe) => probe.observe(port, result),
             DeepLinkDispatch::Deferred(_) | DeepLinkDispatch::Redirecting(_) => false,
         }
     }
@@ -354,6 +363,21 @@ enum BackendRecoveryAction {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Chrome native messaging calls the AppImage with `chrome-host`; hand
+    // off to the sibling Go binary so Tauri never opens a window.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("chrome-host")) {
+        use std::os::unix::process::CommandExt;
+        let err = std::env::current_exe()
+            .map(|exe| {
+                std::process::Command::new(exe.with_file_name("agentsview"))
+                    .args(std::env::args_os().skip(1))
+                    .exec()
+            })
+            .unwrap_or_else(|err| err);
+        eprintln!("[agentsview] chrome-host exec failed: {err}");
+        std::process::exit(1);
+    }
     // WebKitGTK 2.40+ DMABUF renderer aborts on some Linux EGL
     // setups (NVIDIA, headless, certain Wayland sessions); fall
     // back to the legacy compositing path unless the user opted
@@ -365,22 +389,13 @@ pub fn run() {
     #[cfg(target_os = "linux")]
     apply_appimage_host_wayland_preload();
 
-    let mut updater_builder = tauri_plugin_updater::Builder::new();
-    // Override the placeholder pubkey from tauri.conf.json with
-    // the real key when baked in at compile time via env var.
-    if let Some(pubkey) = option_env!("AGENTSVIEW_UPDATER_PUBKEY") {
-        if !pubkey.is_empty() {
-            updater_builder = updater_builder.pubkey(pubkey.to_string());
-        }
-    }
-
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             show_main_window(app);
         }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(updater_builder.build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(init_navigation_guard_plugin())
@@ -391,7 +406,11 @@ pub fn run() {
             claude_auth_connect,
             claude_auth_fetch,
             claude_auth_close,
-            claude_auth_fetch_result
+            claude_auth_fetch_result,
+            desktop_settings::read_remote_selection,
+            desktop_settings::persist_remote_selection,
+            desktop_settings::read_desktop_preferences,
+            desktop_settings::persist_desktop_preferences
         ]);
 
     #[cfg(target_os = "macos")]
@@ -399,6 +418,47 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .ok_or("missing main window configuration")?;
+            let mut window = WebviewWindowBuilder::from_config(app, config)?;
+            let startup_theme = desktop_settings::startup_theme(app.handle());
+            let dark_background = tauri::window::Color(12, 13, 16, 255);
+            if let Some(mode) = startup_theme.as_deref() {
+                if mode == "dark" {
+                    window = window.background_color(dark_background);
+                }
+                // Seed each loopback port once so reloads keep changes made since launch.
+                window = window.initialization_script(format!(
+                    r#"window.__AGENTSVIEW_THEME__ = "{mode}";
+                    try {{
+                        if (!sessionStorage.getItem("agentsview-theme-initialized")) {{
+                            localStorage.setItem("theme", window.__AGENTSVIEW_THEME__);
+                            sessionStorage.setItem("agentsview-theme-initialized", "1");
+                        }}
+                    }} catch {{}}"#
+                ));
+            }
+            // On Linux the window's color also sits behind the menu bar and hides its
+            // dark labels, so drop it once a page has loaded. The webview keeps its own.
+            #[cfg(target_os = "linux")]
+            {
+                window = window.on_page_load(|window, payload| {
+                    if payload.event() == PageLoadEvent::Finished {
+                        let _ = window.as_ref().window().set_background_color(None);
+                    }
+                });
+            }
+            let window = window.build()?;
+            if !matches!(startup_theme.as_deref(), Some("light" | "dark"))
+                && matches!(window.theme(), Ok(tauri::Theme::Dark))
+            {
+                let _ = window.set_background_color(Some(dark_background));
+            }
             setup_deep_link_handling(app);
             if let Err(err) = setup_menu(app) {
                 eprintln!("[agentsview] failed to set up desktop menu: {err}");
@@ -427,16 +487,19 @@ pub fn run() {
                 Err(DataVersionPreflightError::TooNew(message)) => {
                     eprintln!("[agentsview] data version preflight rejected archive: {message}");
                     let window = main_window(app)?;
+                    let auto_update = auto_update_enabled();
                     spawn_preflight_error_render(
                         window,
                         "AgentsView needs an update",
                         too_new_archive_status_message(message.as_str()).as_str(),
-                        too_new_archive_footer_message(),
+                        too_new_archive_footer_message(auto_update),
                     );
-                    let handle = app.handle().clone();
-                    tauri::async_runtime::spawn(async move {
-                        check_for_updates(&handle, false).await;
-                    });
+                    if auto_update {
+                        let handle = app.handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            check_for_updates(&handle, false).await;
+                        });
+                    }
                 }
                 Err(DataVersionPreflightError::Failed(message)) => {
                     let window = main_window(app)?;
@@ -1067,8 +1130,24 @@ fn combined_preflight_output(stdout: &str, stderr: &str) -> Option<String> {
     None
 }
 
+// Focusing the window for a deep link can start a health check after
+// beforeunload, or cancel one already in flight. Neither should redirect
+// the departing page back to the home screen.
+const WEBVIEW_LIFECYCLE: &str = "
+    window.addEventListener('beforeunload', () => window.__AGENTSVIEW_LEAVING__ = true);
+    window.addEventListener('pageshow', () => window.__AGENTSVIEW_LEAVING__ = false);
+";
+
+const NAVIGATION_CANCELED: &str = "window.__AGENTSVIEW_LEAVING__ = false";
+
 fn init_navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     PluginBuilder::new("navigation-guard")
+        // An older desktop can load a newer daemon's UI. Advertise the settings
+        // commands before any of that page's scripts run, only on the local UI.
+        .js_init_script(format!(
+            "{WEBVIEW_LIFECYCLE}
+             if (location.protocol === 'http:') window.__AGENTSVIEW_DESKTOP_SETTINGS__ = true;"
+        ))
         .on_navigation(|webview, url| {
             if webview.label() == CLAUDE_AUTH_WINDOW_LABEL {
                 return url.scheme() == "https";
@@ -1080,6 +1159,9 @@ fn init_navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlug
             if is_allowed_navigation_url(url, backend_port) {
                 return true;
             }
+            // WebView2 can fire beforeunload without a matching pageshow
+            // when we cancel navigation and keep the current page.
+            let _ = webview.eval(NAVIGATION_CANCELED);
             if is_allowed_external_open_url(url) {
                 if let Err(err) = webview
                     .app_handle()
@@ -2075,7 +2157,7 @@ fn startup_error_script(title: &str, message: &str, detail: &str, footer: &str) 
                 status.insertAdjacentElement('afterend', detail);\
             }}\
             detail.textContent = {detail};\
-            detail.style.cssText = 'margin:14px 0 0;padding:12px;border:1px solid #f0b8b8;border-radius:8px;background:#fff7f7;color:#5f1f1f;font:12px/1.45 Consolas,Menlo,monospace;white-space:pre-wrap;max-height:280px;overflow:auto;';\
+            detail.style.cssText = 'margin:14px 0 0;padding:12px;border:1px solid var(--detail-border,#f0b8b8);border-radius:8px;background:var(--detail-bg,#fff7f7);color:var(--detail-ink,#5f1f1f);font:12px/1.45 Consolas,Menlo,monospace;white-space:pre-wrap;max-height:280px;overflow:auto;';\
             var meter = document.querySelector('.meter');\
             if (meter) meter.style.display = 'none';\
             var stages = document.querySelector('.stage-list');\
@@ -2134,7 +2216,10 @@ fn too_new_archive_status_message(_detail: &str) -> String {
         .to_string()
 }
 
-fn too_new_archive_footer_message() -> &'static str {
+fn too_new_archive_footer_message(auto_update: bool) -> &'static str {
+    if !auto_update {
+        return "Automatic update checks are off. Use Check for Updates from the AgentsView menu or install the latest release manually.";
+    }
     "AgentsView is checking for updates now. If no update appears, use Check for Updates from the AgentsView menu or install the latest release manually."
 }
 
@@ -2231,28 +2316,10 @@ fn desktop_route_url(host: BackendHost, port: u16, route: &str) -> String {
 /// navigate to the backend URL which spawns a fresh content process.
 ///
 /// Layer 2: if eval succeeds (content process alive), the injected
-/// JS pings the backend and reloads on failure — covers
-/// alive-but-disconnected WebViews.
+/// JS redirects on a connection failure or server error. A timeout
+/// alone leaves the page intact while the backend catches up.
 fn recover_webview(window: &WebviewWindow, host: BackendHost, port: u16) {
-    // Probe the sidecar at its absolute URL (not relative) so we
-    // always hit the correct port even if the WebView is still on
-    // a stale origin from a previous sidecar instance. No auth
-    // header — the local sidecar doesn't require it, and sending
-    // one to a random service on the old port would leak the token.
-    //
-    // Uses AbortController+setTimeout instead of AbortSignal.timeout
-    // for compatibility with older WebKit (macOS 12 / Safari 15).
-    let probe = format!("http://{}:{port}/api/v1/version", host.web_host());
-    let target = desktop_redirect_url(host, port);
-    let health_js = format!(
-        "(function(){{\
-        var c=new AbortController();\
-        setTimeout(function(){{c.abort()}},3000);\
-        fetch('{probe}',{{signal:c.signal}})\
-        .then(function(r){{if(r.status>=500)throw r}})\
-        .catch(function(){{location.href='{target}'}})\
-        }})()"
-    );
+    let health_js = webview_health_script(host, port);
     match window.eval(health_js) {
         Ok(()) => {}
         Err(err) => {
@@ -2263,6 +2330,28 @@ fn recover_webview(window: &WebviewWindow, host: BackendHost, port: u16) {
             }
         }
     }
+}
+
+fn webview_health_script(host: BackendHost, port: u16) -> String {
+    // Probe the sidecar at its absolute URL (not relative) so we
+    // always hit the correct port even if the WebView is still on
+    // a stale origin from a previous sidecar instance. No auth
+    // header — the local sidecar doesn't require it, and sending
+    // one to a random service on the old port would leak the token.
+    //
+    // Uses AbortController+setTimeout instead of AbortSignal.timeout
+    // for compatibility with older WebKit (macOS 12 / Safari 15).
+    let probe = format!("http://{}:{port}/api/v1/version", host.web_host());
+    let target = desktop_redirect_url(host, port);
+    format!(
+        "(function(){{\
+        var c=new AbortController();\
+        setTimeout(function(){{c.abort()}},3000);\
+        fetch('{probe}',{{signal:c.signal}})\
+        .then(function(r){{if(r.status>=500)throw r}})\
+        .catch(function(){{if(!c.signal.aborted&&!window.__AGENTSVIEW_LEAVING__)location.href='{target}'}})\
+        }})()"
+    )
 }
 
 fn redirect_when_ready(
@@ -3683,17 +3772,17 @@ impl Drop for UpdateGuard {
     }
 }
 
-fn schedule_auto_update_check(handle: AppHandle) {
-    let disabled = std::env::var("AGENTSVIEW_DESKTOP_AUTOUPDATE")
-        .map(|v| v == "0")
-        .unwrap_or(false);
-    if disabled {
-        return;
-    }
+fn auto_update_enabled() -> bool {
+    let desktop_override = std::env::var("AGENTSVIEW_DESKTOP_AUTOUPDATE").ok();
+    auto_update::enabled(desktop_override.as_deref(), sidecar_env())
+}
 
+fn schedule_auto_update_check(handle: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(5)).await;
-        check_for_updates(&handle, true).await;
+        if auto_update_enabled() {
+            check_for_updates(&handle, true).await;
+        }
     });
 }
 
@@ -4232,38 +4321,44 @@ fn restart_backend_after_update(handle: AppHandle) {
 /// suspended web view could not notice can be recovered from.
 #[derive(Debug, Default)]
 struct BackendProbeState {
-    last: Option<(u16, bool)>,
+    last: Option<(u16, Option<String>)>,
+    was_down: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BackendProbe {
+    Down,
+    Slow,
+    Answered(Option<String>),
 }
 
 #[derive(serde::Deserialize)]
 struct BackendPingResponse {
     ok: bool,
     service: String,
+    instance_id: Option<String>,
 }
 
 impl BackendProbeState {
-    /// Records one probe result and reports whether the current page needs
-    /// to be reloaded.
-    ///
-    /// The window is reloaded when a reachable backend is not the one the
-    /// window was last known to be on: it answers on a different port, or it
-    /// answers again after having been unreachable. A backend that comes back
-    /// on the same port may be a different process, so the down-then-up
-    /// transition is the signal. Recovery fires once per transition, never on
-    /// every probe, and never while the backend is down, because there would
-    /// be nothing to reload.
-    ///
-    /// The first observation never reloads: start-up has already pointed the
-    /// window at the backend.
-    fn observe(&mut self, port: u16, reachable: bool) -> bool {
-        let previous = self.last.replace((port, reachable));
-        if !reachable {
+    /// Reload on a port change. On the same port, a restart between
+    /// successful probes may already have reloaded the page via Settings.
+    /// Only check for recovery after a failed probe, counting a slow
+    /// read only if we have a previous instance ID to compare.
+    fn observe(&mut self, port: u16, result: BackendProbe) -> bool {
+        let BackendProbe::Answered(id) = result else {
+            if result == BackendProbe::Down || matches!(self.last, Some((_, Some(_)))) {
+                self.was_down = true;
+            }
             return false;
-        }
-        match previous {
-            None => false,
-            Some((last_port, last_reachable)) => !last_reachable || last_port != port,
-        }
+        };
+        let reload = match (&self.last, &id) {
+            (Some((previous_port, _)), _) if *previous_port != port => true,
+            (Some((_, Some(previous_id))), Some(id)) => self.was_down && previous_id != id,
+            _ => self.was_down,
+        };
+        self.last = Some((port, id));
+        self.was_down = false;
+        reload
     }
 }
 
@@ -4273,15 +4368,9 @@ fn backend_recovery_action(
     endpoint_ready: impl FnOnce(BackendEndpoint) -> bool,
 ) -> BackendRecoveryAction {
     match status {
-        BackendStatusProbe::Ready(endpoint) => {
-            if !endpoint_ready(*endpoint) {
-                return BackendRecoveryAction::None;
-            }
-            if *endpoint == stale_endpoint {
-                BackendRecoveryAction::Reload
-            } else {
-                BackendRecoveryAction::Redirect(*endpoint)
-            }
+        BackendStatusProbe::Ready(at) if *at == stale_endpoint => BackendRecoveryAction::Reload,
+        BackendStatusProbe::Ready(at) if endpoint_ready(*at) => {
+            BackendRecoveryAction::Redirect(*at)
         }
         BackendStatusProbe::NotRunning(_) => BackendRecoveryAction::Relaunch,
         _ => BackendRecoveryAction::None,
@@ -4303,23 +4392,13 @@ fn recover_backend_after_failed_probe(
     let log_sender = spawn_sidecar_log_writer(handle.clone());
     let status =
         tauri::async_runtime::block_on(probe_backend_status(handle, &log_sender, generation));
-    let action = backend_recovery_action(stale_endpoint, &status, backend_liveness_ready_at);
+    let action = backend_recovery_action(stale_endpoint, &status, backend_answers);
     match action {
         BackendRecoveryAction::None => {}
         BackendRecoveryAction::Reload => {
-            let _ = act_if_current_backend(&state, generation, stale_endpoint, || {
-                let deep_link_state = handle.state::<DeepLinkState>();
-                if let Ok(mut dispatch) = deep_link_state.dispatch.lock() {
-                    if dispatch.observe_backend(stale_port, true) {
-                        eprintln!(
-                            "[agentsview] backend returned on port {stale_port}, reloading window"
-                        );
-                        if let Err(err) = window.reload() {
-                            eprintln!("[agentsview] backend recovery reload failed: {err}");
-                        }
-                    }
-                };
-            });
+            if let probe @ BackendProbe::Answered(_) = backend_liveness_ready_at(stale_endpoint) {
+                observe_current_backend(window, handle, stale_endpoint, probe);
+            }
         }
         BackendRecoveryAction::Redirect(endpoint) => {
             let _ = act_if_current_backend(&state, generation, stale_endpoint, || {
@@ -4363,33 +4442,43 @@ fn spawn_backend_probe(window: WebviewWindow, handle: AppHandle) {
     thread::spawn(move || {
         loop {
             if let Some(endpoint) = current_backend_endpoint(&handle) {
-                let port = endpoint.port;
-                let reachable = backend_liveness_ready_at(endpoint);
-                let deep_link_state = handle.state::<DeepLinkState>();
-                let mut should_recover = false;
-                if let Ok(mut dispatch) = deep_link_state.dispatch.lock() {
-                    // Recheck after HTTP: startup may have published a new port.
-                    // Hold dispatch through the asynchronous reload request so
-                    // a new deep link or startup redirect always follows it.
-                    if current_backend_endpoint(&handle) == Some(endpoint) {
-                        if dispatch.observe_backend(port, reachable) {
-                            eprintln!(
-                                "[agentsview] backend returned on port {port}, reloading window"
-                            );
-                            if let Err(err) = window.reload() {
-                                eprintln!("[agentsview] backend recovery reload failed: {err}");
-                            }
-                        }
-                        should_recover = !reachable;
-                    }
-                };
-                if should_recover {
+                let probe = backend_liveness_ready_at(endpoint);
+                let failed = !matches!(probe, BackendProbe::Answered(_));
+                if observe_current_backend(&window, &handle, endpoint, probe) && failed {
                     recover_backend_after_failed_probe(&window, &handle, endpoint);
                 }
             }
             thread::sleep(BACKEND_PROBE_INTERVAL);
         }
     });
+}
+
+/// Reloads the window if `probe` shows the server came back or changed.
+/// Returns false if `endpoint` is no longer the current one.
+fn observe_current_backend(
+    window: &WebviewWindow,
+    handle: &AppHandle,
+    endpoint: BackendEndpoint,
+    probe: BackendProbe,
+) -> bool {
+    let port = endpoint.port;
+    let deep_link_state = handle.state::<DeepLinkState>();
+    let Ok(mut dispatch) = deep_link_state.dispatch.lock() else {
+        return false;
+    };
+    // Recheck after HTTP: startup may have published a new port.
+    // Hold dispatch through the asynchronous reload request so
+    // a new deep link or startup redirect always follows it.
+    if current_backend_endpoint(handle) != Some(endpoint) {
+        return false;
+    }
+    if dispatch.observe_backend(port, probe) {
+        eprintln!("[agentsview] backend returned on port {port}, reloading window");
+        if let Err(err) = window.reload() {
+            eprintln!("[agentsview] backend recovery reload failed: {err}");
+        }
+    }
+    true
 }
 
 fn wait_for_server_at(endpoint: BackendEndpoint, timeout: Duration) -> bool {
@@ -4430,7 +4519,7 @@ fn backend_ready_on(host: BackendHost, port: u16) -> bool {
         port,
     );
     host.socket_addrs(port).into_iter().any(|addr| {
-        read_http_response(addr, request.as_str(), BACKEND_READY_PROBE_TIMEOUT).is_some_and(
+        read_http_response(addr, request.as_str(), BACKEND_READY_PROBE_TIMEOUT).is_ok_and(
             |response| {
                 response_is_auth_challenge(response.as_slice())
                     || version_response_looks_valid(response.as_slice())
@@ -4451,24 +4540,39 @@ fn backend_liveness_ready(port: u16) -> bool {
     backend_liveness_host(port).is_some()
 }
 
-fn backend_liveness_ready_at(endpoint: BackendEndpoint) -> bool {
+fn backend_liveness_ready_at(endpoint: BackendEndpoint) -> BackendProbe {
     backend_liveness_on(endpoint.host, endpoint.port)
 }
 
-fn backend_liveness_on(host: BackendHost, port: u16) -> bool {
+fn backend_answers(endpoint: BackendEndpoint) -> bool {
+    matches!(
+        backend_liveness_ready_at(endpoint),
+        BackendProbe::Answered(_)
+    )
+}
+
+fn backend_liveness_on(host: BackendHost, port: u16) -> BackendProbe {
     let request = format!(
         "GET /api/ping HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\n\r\n",
         host.web_host(),
         port,
     );
-    host.socket_addrs(port).into_iter().any(|addr| {
-        read_http_response(addr, request.as_str(), BACKEND_LIVENESS_PROBE_TIMEOUT).is_some_and(
-            |response| {
-                response_is_auth_challenge(response.as_slice())
-                    || ping_response_looks_valid(response.as_slice())
-            },
-        )
-    })
+    let mut result = BackendProbe::Down;
+    for addr in host.socket_addrs(port) {
+        match read_http_response(addr, &request, BACKEND_LIVENESS_PROBE_TIMEOUT) {
+            Ok(response) => {
+                if response_is_auth_challenge(&response) {
+                    return BackendProbe::Answered(None);
+                }
+                if let Some(ping) = ping_response_looks_valid(&response) {
+                    return BackendProbe::Answered(ping.instance_id);
+                }
+            }
+            Err(BackendProbe::Slow) => result = BackendProbe::Slow,
+            Err(_) => {}
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -4477,27 +4581,31 @@ fn backend_liveness_host(port: u16) -> Option<BackendHost> {
     // endpoint, this probe does not wait for archive-backed state.
     [BackendHost::Ipv4, BackendHost::Ipv6]
         .into_iter()
-        .find(|host| backend_liveness_on(*host, port))
+        .find(|host| matches!(backend_liveness_on(*host, port), BackendProbe::Answered(_)))
 }
 
-fn read_http_response(addr: SocketAddr, request: &str, timeout: Duration) -> Option<Vec<u8>> {
-    let mut stream = TcpStream::connect_timeout(&addr, timeout).ok()?;
+fn read_http_response(
+    addr: SocketAddr,
+    request: &str,
+    timeout: Duration,
+) -> Result<Vec<u8>, BackendProbe> {
+    let mut stream = TcpStream::connect_timeout(&addr, timeout).map_err(|_| BackendProbe::Down)?;
 
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
 
-    if stream.write_all(request.as_bytes()).is_err() {
-        return None;
-    }
-
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|_| BackendProbe::Down)?;
     let mut buf = Vec::with_capacity(4096);
-    if stream.read_to_end(&mut buf).is_err() {
-        return None;
+    match stream.read_to_end(&mut buf) {
+        Ok(0) => Err(BackendProbe::Down),
+        Ok(_) => Ok(buf),
+        Err(err) => match err.kind() {
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => Err(BackendProbe::Slow),
+            _ => Err(BackendProbe::Down),
+        },
     }
-    if buf.is_empty() {
-        return None;
-    }
-    Some(buf)
 }
 
 fn response_is_auth_challenge(response: &[u8]) -> bool {
@@ -4529,12 +4637,10 @@ fn version_response_looks_valid(response: &[u8]) -> bool {
         && body.contains("\"data_version\"")
 }
 
-fn ping_response_looks_valid(response: &[u8]) -> bool {
-    let Some(body) = success_response_body(response) else {
-        return false;
-    };
-    serde_json::from_slice::<BackendPingResponse>(body)
-        .is_ok_and(|ping| ping.ok && ping.service == "agentsview")
+fn ping_response_looks_valid(response: &[u8]) -> Option<BackendPingResponse> {
+    serde_json::from_slice::<BackendPingResponse>(success_response_body(response)?)
+        .ok()
+        .filter(|ping| ping.ok && ping.service == "agentsview")
 }
 
 #[tauri::command]
@@ -4611,11 +4717,11 @@ async fn claude_auth_fetch(
 }
 
 fn claude_fetch_script(url: &str, request_id_json: &str) -> String {
-    let reader = include_str!("../../../frontend/chrome-extension/claude_fetch.js");
+    let reader = include_str!("../../../frontend/chrome-extension/page_fetch.js");
     format!(
         r#"(async () => {{
         {reader}
-        const result = await claudeFetch({url});
+        const result = await pageFetch({url});
         await window.__TAURI__.core.invoke("claude_auth_fetch_result", {{ payload: {{ requestId: {request_id_json}, ...result }} }});
     }})()"#
     )
@@ -4625,7 +4731,7 @@ fn validate_claude_fetch_path(path: &str) -> Result<(), String> {
     const ORGANIZATIONS_REQUEST: usize = 0;
     const CONVERSATIONS_REQUEST: usize = 1;
     const CONVERSATION_REQUEST: usize = 2;
-    let shapes: Vec<_> = include_str!("../../../internal/importer/claude_ai_requests.txt").lines().collect();
+    let shapes: Vec<_> = include_str!("../../../internal/importer/browser_requests/claude-ai.txt").lines().collect();
     if path == shapes[ORGANIZATIONS_REQUEST] {
         return Ok(());
     }
@@ -4917,13 +5023,16 @@ mod tests {
         let message = too_new_archive_status_message(
             "fatal: database data version 59 is newer than this agentsview binary's data version 49",
         );
-        let footer = too_new_archive_footer_message();
+        let footer = too_new_archive_footer_message(true);
+        let opted_out = too_new_archive_footer_message(false);
 
         assert!(message.contains("updated by a newer version of AgentsView"));
         assert!(!message.contains("database data version"));
         assert!(!message.contains("bundled backend"));
         assert!(footer.contains("checking for updates now"));
         assert!(footer.contains("Check for Updates"));
+        assert!(!opted_out.contains("checking for updates now"));
+        assert!(opted_out.contains("Check for Updates"));
     }
 
     #[test]
@@ -6522,58 +6631,64 @@ agentsview running at http://127.0.0.1:18082
 
     #[test]
     fn backend_liveness_probe_preserves_status_boundaries() {
-        let cases: &[(&str, &[u8], bool)] = &[
+        use BackendProbe::{Answered, Down};
+        let cases: &[(&str, &[u8], BackendProbe)] = &[
             (
                 "HTTP/1.0 401",
                 b"HTTP/1.0 401 Unauthorized\r\nConnection: close\r\n\r\nUnauthorized\n",
-                true,
+                Answered(None),
             ),
             (
                 "HTTP/1.1 401",
                 b"HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\nUnauthorized\n",
-                true,
+                Answered(None),
             ),
             (
                 "healthy agentsview",
-                b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"ok\":true,\"healthy\":true,\"service\":\"agentsview\",\"pid\":42}",
-                true,
+                b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"ok\":true,\"healthy\":true,\"service\":\"agentsview\",\"instance_id\":\"a\"}",
+                Answered(Some("a".into())),
             ),
             (
                 "stalled agentsview",
                 b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"ok\":true,\"healthy\":false,\"service\":\"agentsview\",\"pid\":42}",
-                true,
+                Answered(None),
             ),
             (
                 "not ok",
                 b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"ok\":false,\"service\":\"agentsview\"}",
-                false,
+                Down,
             ),
             (
                 "wrong service",
                 b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"ok\":true,\"service\":\"other\"}",
-                false,
+                Down,
             ),
             (
                 "unrelated HTML 200",
                 b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<html></html>",
-                false,
+                Down,
             ),
-            ("403", b"HTTP/1.1 403 Forbidden\r\n\r\n", false),
-            ("503", b"HTTP/1.1 503 Service Unavailable\r\n\r\n", false),
-            ("HTTP/1.1 4010", b"HTTP/1.1 4010 Invalid\r\n\r\n", false),
+            ("403", b"HTTP/1.1 403 Forbidden\r\n\r\n", Down),
+            ("503", b"HTTP/1.1 503 Service Unavailable\r\n\r\n", Down),
+            ("HTTP/1.1 4010", b"HTTP/1.1 4010 Invalid\r\n\r\n", Down),
         ];
 
-        for &(name, response, expected) in cases {
+        for (name, response, expected) in cases {
             let (port, request) = spawn_response_server(response);
-            let ready = backend_liveness_ready(port);
+            let probe = backend_liveness_ready_at(ipv4_endpoint(port));
             request.join().expect("response server should finish");
-            assert_eq!(ready, expected, "{name}");
+            assert_eq!(&probe, expected, "{name}");
         }
 
         let (port, request) = spawn_response_server(b"");
-        let ready = backend_liveness_ready(port);
+        let probe = backend_liveness_ready_at(ipv4_endpoint(port));
         request.join().expect("response server should finish");
-        assert!(!ready, "empty response");
+        assert_eq!(probe, Down, "empty response");
+
+        let listener = TcpListener::bind((HOST, 0)).expect("bind silent server");
+        let port = listener.local_addr().unwrap().port();
+        let probe = backend_liveness_ready_at(ipv4_endpoint(port));
+        assert_eq!(probe, BackendProbe::Slow, "silent server");
     }
 
     fn spawn_response_server(response: &[u8]) -> (u16, std::thread::JoinHandle<String>) {
@@ -7047,7 +7162,19 @@ agentsview running at http://127.0.0.1:18082
             "agentsview-login-shell-timeout-{stamp}-{}.sh",
             std::process::id()
         ));
-        fs::write(&script_path, "#!/bin/sh\n(sleep 2) &\nsleep 10\n").expect("write shell script");
+        let marker_path = std::env::temp_dir().join(format!(
+            "agentsview-login-shell-timeout-marker-{stamp}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&marker_path);
+        fs::write(
+            &script_path,
+            format!(
+                "#!/bin/sh\n(sleep 2; touch '{}') &\nsleep 10\n",
+                marker_path.display()
+            ),
+        )
+        .expect("write shell script");
         let mut perms = fs::metadata(&script_path)
             .expect("read shell script metadata")
             .permissions();
@@ -7059,35 +7186,81 @@ agentsview running at http://127.0.0.1:18082
         // for the script we just wrote. Retry a few times on that
         // race so cargo test -j N doesn't flake.
         let mut attempts_left = 5;
-        let (result, elapsed) = loop {
-            let started = Instant::now();
+        let result = loop {
             let result = try_run_login_shell_env(
                 script_path.to_str().expect("script path utf-8"),
                 Duration::from_millis(120),
             );
-            let elapsed = started.elapsed();
             match &result {
                 Err(LoginShellEnvError::Spawn(e)) if e.raw_os_error() == Some(26) => {
                     attempts_left -= 1;
                     if attempts_left == 0 {
-                        break (result, elapsed);
+                        break result;
                     }
                     thread::sleep(Duration::from_millis(50));
                     continue;
                 }
-                _ => break (result, elapsed),
+                _ => break result,
             }
         };
+        let marker_existed = marker_path.exists();
         let _ = fs::remove_file(&script_path);
+        let _ = fs::remove_file(&marker_path);
 
         match result {
             Err(LoginShellEnvError::Timeout { .. }) => {}
             other => panic!("expected Timeout error; got {other:?}"),
         }
         assert!(
-            elapsed < Duration::from_secs(1),
-            "timeout path took too long: {elapsed:?}"
+            !marker_existed,
+            "timeout path waited for backgrounded child instead of returning promptly"
         );
+    }
+
+    #[test]
+    fn focus_recovery_does_not_replace_a_deep_link() {
+        let probe = webview_health_script(BackendHost::Ipv4, 18080);
+        let script = format!(
+            r#"
+            const assert = require('node:assert/strict');
+            const window = new EventTarget();
+            const location = {{ href: 'session' }};
+            let slow = true;
+            let timeout;
+            const setTimeout = fn => {{ timeout = fn; }};
+            const fetch = (_, {{signal}}) => slow
+                ? new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+                : Promise.reject(new TypeError('Load failed'));
+            {WEBVIEW_LIFECYCLE}
+            async function check() {{
+                {probe};
+                if (slow) timeout();
+                await new Promise(setImmediate);
+            }}
+            (async () => {{
+                await check();
+                assert.equal(location.href, 'session');
+                slow = false;
+                window.dispatchEvent(new Event('beforeunload'));
+                await check();
+                assert.equal(location.href, 'session');
+                {NAVIGATION_CANCELED};
+                await check();
+                assert.equal(location.href, 'http://127.0.0.1:18080?desktop=1');
+
+                location.href = 'session';
+                window.dispatchEvent(new Event('beforeunload'));
+                window.dispatchEvent(new Event('pageshow'));
+                await check();
+                assert.equal(location.href, 'http://127.0.0.1:18080?desktop=1');
+            }})();
+            "#
+        );
+        assert!(std::process::Command::new("node")
+            .args(["-e", &script])
+            .status()
+            .unwrap()
+            .success());
     }
 
     #[test]
@@ -7355,56 +7528,33 @@ agentsview running at http://127.0.0.1:18082
     // keeps running.
 
     #[test]
-    fn backend_probe_does_not_navigate_on_the_first_observation() {
-        let mut state = BackendProbeState::default();
-        assert!(
-            !state.observe(8080, true),
-            "start-up has already navigated; the first probe must not repeat it"
-        );
-        assert!(
-            !state.observe(8080, true),
-            "a backend that stays up must not be navigated again"
-        );
-    }
-
-    #[test]
-    fn backend_probe_navigates_when_the_backend_comes_back() {
-        let mut state = BackendProbeState::default();
-        assert!(!state.observe(8080, true));
-        assert!(
-            !state.observe(8080, false),
-            "there is nothing to navigate to while the backend is down"
-        );
-        assert!(
-            state.observe(8080, true),
-            "a backend that came back may be a new process, and a suspended \
-             web view cannot have noticed"
-        );
-        assert!(
-            !state.observe(8080, true),
-            "recovery happens once per outage, not on every later probe"
-        );
-    }
-
-    #[test]
-    fn backend_probe_navigates_when_the_port_changes() {
-        let mut state = BackendProbeState::default();
-        assert!(!state.observe(8080, true));
-        assert!(
-            state.observe(9090, true),
-            "a backend on a new port is a different backend"
-        );
-    }
-
-    #[test]
-    fn backend_probe_does_not_navigate_to_an_unreachable_backend() {
-        let mut state = BackendProbeState::default();
-        assert!(!state.observe(8080, true));
-        assert!(!state.observe(9090, false));
-        assert!(
-            state.observe(9090, true),
-            "the new port is navigated to once it answers"
-        );
+    fn backend_probe_reloads_once_when_the_server_changes() {
+        use BackendProbe::{Answered, Down, Slow};
+        let a = || Answered(Some("a".into()));
+        let b = || Answered(Some("b".into()));
+        for (first, gap, port, answer, reload) in [
+            (None, Some(Slow), 8080, a(), false),
+            (Some(a()), Some(Down), 8080, a(), false),
+            (Some(a()), Some(Down), 8080, b(), true),
+            (Some(a()), Some(Slow), 8080, a(), false),
+            (Some(a()), Some(Slow), 8080, b(), true),
+            (Some(a()), None, 8080, b(), false),
+            (Some(Answered(None)), Some(Slow), 8080, Answered(None), false),
+            (Some(Answered(None)), Some(Down), 8080, Answered(None), true),
+            (Some(a()), None, 9090, b(), true),
+            (Some(a()), Some(Down), 9090, a(), true),
+        ] {
+            let mut state = BackendProbeState::default();
+            if let Some(first) = first {
+                assert!(!state.observe(8080, first));
+            }
+            if let Some(gap) = gap {
+                assert!(!state.observe(port, gap));
+            }
+            let previous = format!("{state:?} -> {port} {answer:?}");
+            assert_eq!(state.observe(port, answer.clone()), reload, "{previous}");
+            assert!(!state.observe(port, answer), "{previous}");
+        }
     }
 
     #[test]
@@ -7423,12 +7573,13 @@ agentsview running at http://127.0.0.1:18082
     }
 
     #[test]
-    fn backend_recovery_reloads_when_the_same_port_returns() {
+    fn backend_recovery_reloads_the_same_address_without_a_readiness_check() {
         let endpoint = ipv4_endpoint(35035);
-        assert_eq!(
-            backend_recovery_action(endpoint, &BackendStatusProbe::Ready(endpoint), |_| true),
-            BackendRecoveryAction::Reload
-        );
+        let status = BackendStatusProbe::Ready(endpoint);
+        let action = backend_recovery_action(endpoint, &status, |_| {
+            panic!("same-address recovery should skip the readiness check")
+        });
+        assert_eq!(action, BackendRecoveryAction::Reload);
     }
 
     #[test]
@@ -7492,20 +7643,20 @@ agentsview running at http://127.0.0.1:18082
     #[test]
     fn backend_probe_preserves_startup_deep_link() {
         let mut dispatch = DeepLinkDispatch::Deferred(Some("/sessions/a".to_string()));
-        assert!(!dispatch.observe_backend(8080, false));
-        assert!(!dispatch.observe_backend(8080, true));
+        assert!(!dispatch.observe_backend(8080, BackendProbe::Down));
+        assert!(!dispatch.observe_backend(8080, BackendProbe::Answered(None)));
         assert_eq!(dispatch.take_pending().as_deref(), Some("/sessions/a"));
-        assert!(!dispatch.observe_backend(8080, true));
+        assert!(!dispatch.observe_backend(8080, BackendProbe::Answered(None)));
         assert_eq!(dispatch.finish_redirect(), None);
-        assert!(!dispatch.observe_backend(8080, true));
+        assert!(!dispatch.observe_backend(8080, BackendProbe::Answered(None)));
     }
 
     #[test]
     fn backend_probe_does_not_repeat_completed_restart_redirect() {
         for port in [8080, 9090] {
             let mut dispatch = DeepLinkDispatch::Live(BackendProbeState::default());
-            assert!(!dispatch.observe_backend(8080, true));
-            assert!(!dispatch.observe_backend(8080, false));
+            assert!(!dispatch.observe_backend(8080, BackendProbe::Answered(None)));
+            assert!(!dispatch.observe_backend(8080, BackendProbe::Down));
             dispatch.defer();
             assert_eq!(
                 dispatch.route_for_navigation("/sessions/a".to_string(), Some(port)),
@@ -7514,27 +7665,27 @@ agentsview running at http://127.0.0.1:18082
             assert_eq!(dispatch.take_pending().as_deref(), Some("/sessions/a"));
             assert_eq!(dispatch.finish_redirect(), None);
             // The whole redirect can complete between scheduled probes.
-            assert!(!dispatch.observe_backend(port, true));
+            assert!(!dispatch.observe_backend(port, BackendProbe::Answered(None)));
 
             // A later outage still reloads the current page exactly once.
-            assert!(!dispatch.observe_backend(port, false));
-            assert!(dispatch.observe_backend(port, true));
-            assert!(!dispatch.observe_backend(port, true));
+            assert!(!dispatch.observe_backend(port, BackendProbe::Down));
+            assert!(dispatch.observe_backend(port, BackendProbe::Answered(None)));
+            assert!(!dispatch.observe_backend(port, BackendProbe::Answered(None)));
         }
     }
 
     #[test]
     fn backend_probe_recovers_live_deep_link_after_outage() {
         let mut dispatch = DeepLinkDispatch::Live(BackendProbeState::default());
-        assert!(!dispatch.observe_backend(8080, true));
-        assert!(!dispatch.observe_backend(8080, false));
+        assert!(!dispatch.observe_backend(8080, BackendProbe::Answered(None)));
+        assert!(!dispatch.observe_backend(8080, BackendProbe::Down));
         assert_eq!(
             dispatch.route_for_navigation("/sessions/a".to_string(), Some(8080)),
             Some((8080, "/sessions/a".to_string()))
         );
         // Opening a link does not establish readiness; the navigation can
         // fail while the backend is down and still needs recovery afterward.
-        assert!(dispatch.observe_backend(8080, true));
+        assert!(dispatch.observe_backend(8080, BackendProbe::Answered(None)));
     }
 
     #[test]
@@ -7817,7 +7968,7 @@ mod claude_sync_tests {
         let list = format!("{base}/chat_conversations_v2?limit=50&offset=0");
         let detail = format!("{base}/chat_conversations/22222222-2222-4222-8222-222222222222?tree=True&rendering_mode=messages&consistency=strong&render_all_tools=true&include_inline_comparison=true");
         assert!(super::validate_claude_fetch_path(&list).is_ok(), "{list}");
-        for template in include_str!("../../../internal/importer/claude_ai_requests.txt").lines() {
+        for template in include_str!("../../../internal/importer/browser_requests/claude-ai.txt").lines() {
             let path = template
                 .replace("{organization}", "11111111-1111-4111-8111-111111111111")
                 .replace("{conversation}", "22222222-2222-4222-8222-222222222222")

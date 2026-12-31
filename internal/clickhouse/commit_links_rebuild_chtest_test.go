@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -14,14 +15,14 @@ import (
 )
 
 func TestClickHouseRetainedCommitLinksAfterNarrowRebuild(t *testing.T) {
-	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts} {
+	t.Parallel()
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		for _, full := range []bool{false, true} {
 			t.Run(string(policy)+map[bool]string{false: "/generation", true: "/full"}[full], func(t *testing.T) {
 				a, target := seedFixture(t)
-				b, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "b.db"))
+				b, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "b.db")))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, b.Close()) })
-				dbtest.SeedPricingMeta(t, b)
 				dbtest.SeedRetainedCommitLink(t, a, "shared", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 				dbtest.SeedRetainedCommitLink(t, b, "shared", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 				dbtest.SeedRetainedCommitLink(t, a, "distinct", "cccccccccccccccccccccccccccccccccccccccc")
@@ -32,10 +33,9 @@ func TestClickHouseRetainedCommitLinksAfterNarrowRebuild(t *testing.T) {
 				require.NoError(t, err)
 				_, err = sb.Push(t.Context(), true, nil)
 				require.NoError(t, err)
-				resident, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "resident.db"))
+				resident, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "resident.db")))
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, resident.Close()) })
-				dbtest.SeedPricingMeta(t, resident)
 				dbtest.SeedSession(t, resident, "shared", "commit-project")
 				live := newTestSync(t, resident, target, storage.PusherOptions{})
 				_, err = live.Push(t.Context(), true, nil)
@@ -58,15 +58,26 @@ func TestClickHouseRetainedCommitLinksAfterNarrowRebuild(t *testing.T) {
 					result, err := sa.Push(t.Context(), full, nil)
 					require.NoError(t, err)
 					require.True(t, i > 0 || result.Full)
-					dbtest.AssertSharedCommitLinks(t, store, 1, "dddddddddddddddddddddddddddddddddddddddd")
+					if policy == config.ArchiveContentTranscripts {
+						dbtest.AssertSharedCommitLinks(t, store, 1, "cccccccccccccccccccccccccccccccccccccccc", "dddddddddddddddddddddddddddddddddddddddd")
+					} else {
+						dbtest.AssertSharedCommitLinks(t, store, 1, "dddddddddddddddddddddddddddddddddddddddd")
+					}
 				}
 				sb = newTestSync(t, dbtest.RebuildCommitArchive(t, b, policy), target, storage.PusherOptions{})
 				_, err = sb.Push(t.Context(), full, nil)
 				require.NoError(t, err)
-				dbtest.AssertSharedCommitLinks(t, store, 1)
-				links, err := store.SessionCommitLinks(t.Context(), "shared")
-				require.NoError(t, err)
-				require.Equal(t, "legacy", links.Commits[0].Subject)
+				if policy == config.ArchiveContentTranscripts {
+					dbtest.AssertSharedCommitLinks(t, store, 1, "cccccccccccccccccccccccccccccccccccccccc", "dddddddddddddddddddddddddddddddddddddddd")
+					links, err := store.SessionCommitLinks(t.Context(), "shared")
+					require.NoError(t, err)
+					require.Equal(t, "Save the change", links.Commits[0].Subject)
+				} else {
+					dbtest.AssertSharedCommitLinks(t, store, 1)
+					links, err := store.SessionCommitLinks(t.Context(), "shared")
+					require.NoError(t, err)
+					require.Equal(t, "legacy", links.Commits[0].Subject)
+				}
 			})
 		}
 	}

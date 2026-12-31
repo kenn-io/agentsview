@@ -13,9 +13,11 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestSyncAllAttributesHermesSiblingStateDBFromSessionsRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsRoot := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(sessionsRoot, 0o755))
@@ -43,6 +45,7 @@ func TestSyncAllAttributesHermesSiblingStateDBFromSessionsRoot(t *testing.T) {
 }
 
 func TestSyncPathsAttributesHermesSiblingStateDBFromSessionsRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsRoot := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(sessionsRoot, 0o755))
@@ -69,6 +72,7 @@ func TestSyncPathsAttributesHermesSiblingStateDBFromSessionsRoot(t *testing.T) {
 func TestSyncSingleSessionAttributesHermesSiblingStateDBFromSessionsRoot(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsRoot := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(sessionsRoot, 0o755))
@@ -96,6 +100,7 @@ func TestSyncSingleSessionAttributesHermesSiblingStateDBFromSessionsRoot(
 }
 
 func TestSyncPathsHermesStateDBEventRefreshesArchive(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -112,7 +117,7 @@ func TestSyncPathsHermesStateDBEventRefreshesArchive(t *testing.T) {
 
 	engine.SyncPaths([]string{stateDB})
 
-	assertSessionState(t, database, "hermes:child", func(sess *db.Session) {
+	syncenv.AssertSessionState(t, database, "hermes:child", func(sess *db.Session) {
 		assert.Equal(t, string(parser.AgentHermes), sess.Agent)
 		assert.Equal(t, "hermes-discord", sess.Project)
 		require.NotNil(t, sess.DisplayName)
@@ -121,6 +126,7 @@ func TestSyncPathsHermesStateDBEventRefreshesArchive(t *testing.T) {
 }
 
 func TestSyncPathsHermesArchiveTranscriptEventRefreshesArchive(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -135,7 +141,7 @@ func TestSyncPathsHermesArchiveTranscriptEventRefreshesArchive(t *testing.T) {
 		Machine: "local",
 	})
 	engine.SyncPaths([]string{stateDB})
-	assertSessionState(t, database, "hermes:child", nil)
+	syncenv.AssertSessionState(t, database, "hermes:child", nil)
 
 	transcriptPath := filepath.Join(root, "sessions", "extra.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(transcriptPath), 0o755))
@@ -151,7 +157,7 @@ func TestSyncPathsHermesArchiveTranscriptEventRefreshesArchive(t *testing.T) {
 
 	engine.SyncPaths([]string{transcriptPath})
 
-	assertSessionState(t, database, "hermes:extra", func(sess *db.Session) {
+	syncenv.AssertSessionState(t, database, "hermes:extra", func(sess *db.Session) {
 		require.NotNil(t, sess.FirstMessage)
 		assert.Equal(t, "new transcript", *sess.FirstMessage)
 	})

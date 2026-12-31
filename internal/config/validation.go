@@ -1,8 +1,12 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"time"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // ValidationScope selects the sections consumed by a command. Zero validates
@@ -42,24 +46,64 @@ func (c *Config) validateSections() error {
 		name     string
 		validate func() error
 	}{
+		{ScopeLocal, "cursor_max_transcript_mb", c.applyCursorMaxTranscriptMB},
+		{ScopeLocal, "tool_payload_retention_days", func() error {
+			if c.ToolPayloadRetentionDays < 0 || c.ToolPayloadRetentionDays > int((1<<63-1)/(24*time.Hour)) {
+				return fmt.Errorf("invalid tool_payload_retention_days: %d", c.ToolPayloadRetentionDays)
+			}
+			return nil
+		}},
+		{ScopeLocal, "assets_max_mb", func() error {
+			if c.AssetsMaxMB < 0 || int64(c.AssetsMaxMB) > (1<<63-1)/(1<<20) {
+				return fmt.Errorf("invalid assets_max_mb: %d", c.AssetsMaxMB)
+			}
+			return nil
+		}},
 		{ScopeServer, "proxy", func() error { return normalizeProxyConfig(&c.Proxy) }},
 		// The public URL joins the allowed origins, so one bad value is one warning.
 		{ScopeServer, "public_url/public_origins", c.resolvePublicConfig},
 		{ScopeServer, "daemon_idle_timeout", c.validateDaemonIdleTimeout},
 		{ScopeServer, "sync_idle_after", c.validateSyncIdleAfter},
-		{ScopeVector, "[vector]", c.Vector.Validate},
-		{ScopeRecall, "[recall.extract]", c.Recall.Extract.Validate},
-		{ScopeInsights, "[insights]", c.Insights.Validate},
+		{ScopeServer, "accept_session_push", c.validateSessionPush},
+		// Sections with *_file secrets read them once they validate.
+		{ScopeVector, "[vector]", func() error { return resolveVectorSecrets(&c.Vector) }},
+		{ScopeRecall, "[recall.extract]", func() error { return resolveRecallExtractSecrets(&c.Recall.Extract) }},
+		{ScopeInsights, "[insights]", func() error { return resolveInsightsSecrets(&c.Insights) }},
 		{ScopeServer, "[image_text]", c.ImageText.Validate},
 		{ScopeServer, "[friction]", c.Friction.Validate},
-		{ScopeServer, "[kata]", c.Kata.Validate},
+		{ScopeServer, "[kata]", func() error { return resolveKataSecrets(&c.Kata) }},
 		{ScopePG, "[pg]", func() error { return c.pgConfigErr }},
 		{ScopeClickHouse, "[clickhouse]", func() error { return c.clickHouseConfigErr }},
-		{ScopeDocbank, "[integrations.docbank]", c.Integrations.Docbank.Validate},
+		{ScopeDocbank, "[integrations.docbank]", func() error { return resolveDocbankSecrets(&c.Integrations.Docbank) }},
 	} {
 		if err := c.validateSection(section.scope, section.name, section.validate); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// maxCursorTranscriptMB bounds cursor_max_transcript_mb. Sync reads a whole
+// transcript into memory, so the cap is also a memory limit per parse.
+const maxCursorTranscriptMB = 4096
+
+// applyCursorMaxTranscriptMB validates cursor_max_transcript_mb and applies it
+// process-wide, so every sync engine, worker, and S3 pass uses the same cap.
+func (c *Config) applyCursorMaxTranscriptMB() error {
+	mb := c.CursorMaxTranscriptMB
+	if mb < 0 || mb > maxCursorTranscriptMB {
+		return fmt.Errorf(
+			"cursor_max_transcript_mb must be between 1 and %d, got %d",
+			maxCursorTranscriptMB, mb,
+		)
+	}
+	parser.SetCursorMaxTranscriptMB(mb)
+	return nil
+}
+
+func (c *Config) validateSessionPush() error {
+	if c.AcceptSessionPush && !c.RequireAuth {
+		return errors.New("accept_session_push requires require_auth = true")
 	}
 	return nil
 }

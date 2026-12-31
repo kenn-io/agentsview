@@ -2,16 +2,15 @@ package main
 
 import (
 	"context"
-	"log"
 	"time"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/telemetry"
 )
 
-func startSetupTelemetry(ctx context.Context, reporter *telemetry.Reporter, cfg config.Config, database *db.DB, broadcaster *server.Broadcaster) func() {
+func startSetupTelemetry(ctx context.Context, reporter *telemetry.Reporter, cfg config.Config, database *archivedb.DB, broadcaster *server.Broadcaster) func() {
 	if !reporter.Enabled() {
 		return func() {}
 	}
@@ -29,7 +28,7 @@ func startSetupTelemetry(ctx context.Context, reporter *telemetry.Reporter, cfg 
 	}
 }
 
-func runSetupTelemetry(ctx context.Context, interval time.Duration, cfg config.Config, database *db.DB, broadcaster *server.Broadcaster, send func() error) {
+func runSetupTelemetry(ctx context.Context, interval time.Duration, cfg config.Config, database *archivedb.DB, broadcaster *server.Broadcaster, send func() error) {
 	subscribed, unsubscribe := broadcaster.Subscribe()
 	defer unsubscribe()
 	ticker := time.NewTicker(interval)
@@ -53,7 +52,6 @@ func runSetupTelemetry(ctx context.Context, interval time.Duration, cfg config.C
 		// resumes waking on broadcasts.
 		events := subscribed
 		if err != nil && ctx.Err() == nil {
-			log.Printf("capture setup telemetry: %v", err)
 			events = nil
 		}
 		select {

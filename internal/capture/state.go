@@ -33,7 +33,6 @@ const (
 
 var errAttemptExists = errors.New("capture failure result already exists")
 
-//nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type Limits struct {
 	MaxOccurrenceBytes int           `json:"max_occurrence_bytes"`
 	MaxSources         int           `json:"max_sources"`
@@ -324,7 +323,7 @@ func validateManifest(m manifest) error {
 		m.StartedAt.IsZero() {
 		return errors.New("capture manifest has invalid producer metadata")
 	}
-	if (m.ProviderSessionID != "" && !validUUID(m.ProviderSessionID)) ||
+	if (m.ProviderSessionID != "" && !ValidUUID(m.ProviderSessionID)) ||
 		provider == ProviderClaude && m.ProviderSessionID == "" {
 		return errors.New("capture manifest has an invalid provider session ID")
 	}

@@ -8,10 +8,11 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
-// AnalyticsRequest is the shared filter for tool and quality-signal
+// AnalyticsRequest is the shared filter for tool, skill, and quality-signal
 // analytics. It mirrors the /api/v1/analytics query: an empty range covers
 // the 30 days ending today (UTC), and one-shot and automated sessions are
 // excluded unless included.
@@ -24,6 +25,12 @@ type AnalyticsRequest struct {
 	Machine          string `json:"machine,omitempty"`
 	IncludeOneShot   bool   `json:"include_one_shot,omitempty"`
 	IncludeAutomated bool   `json:"include_automated,omitempty"`
+}
+
+// SkillAnalyticsRequest selects skill usage and the size of its trend buckets.
+type SkillAnalyticsRequest struct {
+	AnalyticsRequest
+	Granularity string `json:"granularity,omitempty"`
 }
 
 // SignalSessionsRequest asks for example sessions behind one quality signal.
@@ -55,6 +62,18 @@ type AnalyticsInputError struct{ Msg string }
 
 func (e *AnalyticsInputError) Error() string { return e.Msg }
 
+// NormalizeTrendGranularity validates the bucket size shared by skill and term trends.
+func NormalizeTrendGranularity(granularity string) (string, error) {
+	switch granularity {
+	case "":
+		return "week", nil
+	case "day", "week", "month":
+		return granularity, nil
+	default:
+		return "", &AnalyticsInputError{Msg: "invalid granularity: use day, week, or month"}
+	}
+}
+
 // BuildAnalyticsFilter validates req and applies the analytics defaults.
 // Machine is passed through unresolved.
 func BuildAnalyticsFilter(req AnalyticsRequest, now time.Time) (db.AnalyticsFilter, error) {
@@ -65,17 +84,7 @@ func BuildAnalyticsFilter(req AnalyticsRequest, now time.Time) (db.AnalyticsFilt
 	if _, err := time.LoadLocation(tz); err != nil {
 		return db.AnalyticsFilter{}, &AnalyticsInputError{Msg: "invalid timezone: " + tz}
 	}
-	from, to := req.From, req.To
-	if to == "" {
-		to = now.UTC().Format(time.DateOnly)
-	}
-	if from == "" {
-		end, err := time.Parse(time.DateOnly, to)
-		if err != nil {
-			end = now.UTC()
-		}
-		from = end.AddDate(0, 0, -30).Format(time.DateOnly)
-	}
+	from, to := DefaultDateRange(req.From, req.To, now.UTC())
 	if !timeutil.IsValidDate(from) || !timeutil.IsValidDate(to) {
 		return db.AnalyticsFilter{}, &AnalyticsInputError{Msg: "invalid date format: use YYYY-MM-DD"}
 	}
@@ -177,7 +186,7 @@ func (b *directBackend) analyticsFilter(
 
 func (b *directBackend) ToolAnalytics(
 	ctx context.Context, req AnalyticsRequest,
-) (*db.ToolsAnalyticsResponse, error) {
+) (*analyticsdb.ToolsAnalyticsResponse, error) {
 	f, err := b.analyticsFilter(ctx, req)
 	if err != nil {
 		return nil, err
@@ -189,9 +198,27 @@ func (b *directBackend) ToolAnalytics(
 	return &res, nil
 }
 
+func (b *directBackend) SkillAnalytics(
+	ctx context.Context, req SkillAnalyticsRequest,
+) (*analyticsdb.SkillsAnalyticsResponse, error) {
+	granularity, err := NormalizeTrendGranularity(req.Granularity)
+	if err != nil {
+		return nil, err
+	}
+	f, err := b.analyticsFilter(ctx, req.AnalyticsRequest)
+	if err != nil {
+		return nil, err
+	}
+	res, err := b.db.GetAnalyticsSkills(ctx, f, granularity)
+	if err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (b *directBackend) SignalAnalytics(
 	ctx context.Context, req AnalyticsRequest,
-) (*db.SignalsAnalyticsResponse, error) {
+) (*analyticsdb.SignalsAnalyticsResponse, error) {
 	f, err := b.analyticsFilter(ctx, req)
 	if err != nil {
 		return nil, err
@@ -205,13 +232,13 @@ func (b *directBackend) SignalAnalytics(
 
 func (b *directBackend) SignalSessions(
 	ctx context.Context, req SignalSessionsRequest,
-) (*db.SignalSessionsResponse, error) {
+) (*analyticsdb.SignalSessionsResponse, error) {
 	f, err := b.analyticsFilter(ctx, req.AnalyticsRequest)
 	if err != nil {
 		return nil, err
 	}
 	res, err := b.db.GetAnalyticsSignalSessions(ctx, f, req.Signal, req.Limit)
-	if errors.Is(err, db.ErrUnsupportedAnalyticsSignal) {
+	if errors.Is(err, analyticsdb.ErrUnsupportedAnalyticsSignal) {
 		return nil, &AnalyticsInputError{Msg: "unsupported signal"}
 	}
 	if err != nil {

@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/pricing/catalog"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
-// OpenRouterModelsMetaKey names the model_pricing sentinel row whose
-// updated_at holds the JSON list of patterns OpenRouter contributed to the
-// stored catalog. Refreshes use it to retire those rows once LiteLLM lists
+// OpenRouterModelsMetaKey names the pricing_meta entry that holds the JSON
+// list of patterns OpenRouter contributed to the stored catalog. Refreshes use it to retire those rows once LiteLLM lists
 // the same model, and push targets use it to mirror that retirement.
 const OpenRouterModelsMetaKey = "_openrouter_models"
 
@@ -22,12 +23,6 @@ func FetchOpenRouterPricingContext(
 	ctx context.Context,
 ) ([]ModelPricing, error) {
 	return catalog.FetchOpenRouterPricingContext(ctx)
-}
-
-// ParseOpenRouterPricing parses the OpenRouter /models JSON into
-// ModelPricing entries. See catalog.ParseOpenRouterPricing.
-func ParseOpenRouterPricing(data []byte) ([]ModelPricing, error) {
-	return catalog.ParseOpenRouterPricing(data)
 }
 
 // Catalog is one refresh result from the GenAI Prices, LiteLLM, and OpenRouter
@@ -131,7 +126,8 @@ func (c Catalog) Reconcile(
 		candidates[i] = p.ModelPattern
 	}
 	dropped := CoveredPatterns(covering, candidates)
-	prices = c.LiteLLM
+	prices = make([]ModelPricing, len(c.LiteLLM), len(c.LiteLLM)+len(c.OpenRouter))
+	copy(prices, c.LiteLLM)
 	for _, p := range c.OpenRouter {
 		if slices.Contains(dropped, p.ModelPattern) {
 			continue
@@ -188,16 +184,16 @@ func ShadowedPatterns(catalog, candidates []string) []string {
 	return shadowed
 }
 
-// EncodeOpenRouterModels renders an ownership list as the sentinel value.
+// EncodeOpenRouterModels renders an ownership list as the stored value.
 func EncodeOpenRouterModels(patterns []string) string {
-	if patterns == nil {
-		patterns = []string{}
+	quoted := make([]string, len(patterns))
+	for i, pattern := range patterns {
+		quoted[i] = stringutil.QuoteJSON(pattern)
 	}
-	encoded, _ := json.Marshal(patterns) // a []string always encodes
-	return string(encoded)
+	return "[" + strings.Join(quoted, ",") + "]"
 }
 
-// DecodeOpenRouterModels parses a sentinel value written by
+// DecodeOpenRouterModels parses a value written by
 // EncodeOpenRouterModels. An empty value decodes to no patterns.
 func DecodeOpenRouterModels(value string) ([]string, error) {
 	if value == "" {

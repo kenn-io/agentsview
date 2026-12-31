@@ -13,6 +13,7 @@ import (
 )
 
 func TestFrictionReviewerReviewsStaleSessionsAfterNotify(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, database, "s1", "proj")
 	dbtest.SeedMessages(t, database,
@@ -24,7 +25,7 @@ func TestFrictionReviewerReviewsStaleSessionsAfterNotify(t *testing.T) {
 	})
 	t.Cleanup(engine.Close)
 	reviewer := newFrictionReviewer()
-	reviewer.start(t.Context(), engine, nil)
+	reviewer.start(t.Context(), func() *sync.Engine { return engine }, nil)
 	t.Cleanup(reviewer.stop)
 
 	reviewer.Notify()

@@ -17,12 +17,14 @@ import (
 )
 
 func TestHostedCursorHTTPBadRequest(t *testing.T) {
+	t.Parallel()
 	store, split, _ := postgres.HostedPublicFixture(t)
 	cfg, err := config.Default()
 	require.NoError(t, err)
 	cfg.DataDir = t.TempDir()
 	app := server.New(cfg, store, nil)
-	cursor := store.EncodeCursor(db.SessionCursor{ID: "codex:portable", EndedAt: "2026-01-01T00:00:00Z"})
+	cursor, err := store.EncodeCursor(db.SessionCursor{ID: "codex:portable", EndedAt: "2026-01-01T00:00:00Z"})
+	require.NoError(t, err)
 	require.NotEmpty(t, cursor)
 	_, err = store.DecodeCursor(cursor)
 	require.NoError(t, err)

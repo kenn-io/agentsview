@@ -1,3 +1,5 @@
+import { showFlash } from "@kenn-io/kit-ui";
+import { m } from "../i18n/index.js";
 import { ui } from "../stores/ui.svelte.js";
 import { sessions } from "../stores/sessions.svelte.js";
 import { starred } from "../stores/starred.svelte.js";
@@ -5,12 +7,17 @@ import { sync } from "../stores/sync.svelte.js";
 import { router } from "../stores/router.svelte.js";
 import { ignoreShortcut } from "../search/find-input.js";
 import { inSessionSearch } from "../stores/inSessionSearch.svelte.js";
+import { openPromptPicker } from "../components/layout/prompt-picker.js";
 import { messages } from "../stores/messages.svelte.js";
-import { getExportUrl } from "../api/client.js";
+import { exportActiveSession } from "./session-export.js";
 import { SessionsService, type ResumeRequest } from "../api/generated/index";
-import { supportsResume, buildResumeCommand, formatResumeResponseCommand } from "./resume.js";
+import {
+  canResumeSession,
+  buildResumeCommand,
+  formatResumeResponseCommand,
+  reportTranscriptGone,
+} from "./resume.js";
 import { copyToClipboard } from "./clipboard.js";
-import { reportTelemetry } from "./telemetry.js";
 import { toggleSidebarWithFocus } from "./sidebar-toggle.js";
 import {
   getSessionListElement,
@@ -54,7 +61,14 @@ function handleEscape(): void {
     inSessionSearch.close();
     return;
   }
-  if (sessions.activeSessionId && !isInputFocused()) {
+  if (isInputFocused()) return;
+  // Same as Cancel in the session list's batch toolbar, which only the
+  // sessions page shows.
+  if (sessions.selectMode && router.route === "sessions") {
+    sessions.toggleSelectMode();
+    return;
+  }
+  if (sessions.activeSessionId) {
     sessions.deselectSession();
   }
 }
@@ -85,7 +99,7 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
     if (ignoreShortcut(e)) return;
     const meta = e.metaKey || e.ctrlKey;
 
-    // Cmd+K — always works
+    // Cmd+K — works everywhere
     if (meta && e.key === "k") {
       e.preventDefault();
       ui.activeModal = ui.activeModal === "commandPalette" ? null : "commandPalette";
@@ -178,54 +192,40 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
       return;
     }
 
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (router.route !== "sessions") return;
+      const target = resolveArrowTarget(
+        document.activeElement,
+        getSessionListElement(),
+        lastArrowInteraction,
+      );
+      if (target === "none" || !sessions.activeSessionId) return;
+      e.preventDefault();
+      const delta = e.key === "ArrowDown" ? 1 : -1;
+      if (target === "sessionList") navigateRegisteredSessionList(delta);
+      else opts.navigateMessage(delta);
+      return;
+    }
+
     const keyActions: Record<string, () => void> = {
       j: () => opts.navigateMessage(1),
-      ArrowDown: () => {
-        const target = resolveArrowTarget(
-          document.activeElement,
-          getSessionListElement(),
-          lastArrowInteraction,
-        );
-        if (target === "sessionList") {
-          navigateRegisteredSessionList(1);
-        } else if (target === "message") {
-          opts.navigateMessage(1);
-        }
-      },
       k: () => opts.navigateMessage(-1),
-      ArrowUp: () => {
-        const target = resolveArrowTarget(
-          document.activeElement,
-          getSessionListElement(),
-          lastArrowInteraction,
-        );
-        if (target === "sessionList") {
-          navigateRegisteredSessionList(-1);
-        } else if (target === "message") {
-          opts.navigateMessage(-1);
-        }
-      },
       "]": () => {
         sessions.navigateSession(1, starredSessionFilter());
       },
       "[": () => {
         sessions.navigateSession(-1, starredSessionFilter());
       },
+      t: () => {
+        if (sessions.activeSessionId) openPromptPicker();
+      },
       o: () => ui.toggleSort(),
       l: () => ui.cycleLayout(),
       r: () => sync.triggerSync(),
-      e: () => {
-        if (sessions.activeSessionId) {
-          window.open(getExportUrl(sessions.activeSessionId), "_blank");
-          reportTelemetry("export_run", { format: "html" });
-        }
-      },
-      p: () => {
-        const id = sessions.activeSessionId;
-        if (id) {
-          ui.publishSecret = false;
-          ui.setPublishTarget({ kind: "session", id });
-          ui.activeModal = "publish";
+      // The shortcut skips the menu, so say here what the file holds.
+      e: async () => {
+        if (await exportActiveSession()) {
+          showFlash(m.export_html_includes_output());
         }
       },
       s: () => {
@@ -234,13 +234,14 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
         }
       },
       c: () => {
-        const session = sessions.activeSession;
-        if (session && supportsResume(session.agent)) {
+        const session = sync.hostSessionActionsAvailable && sessions.activeSession;
+        if (session && canResumeSession(session)) {
           // Copy a runnable resume command. Cursor needs the backend cwd
           // applied client-side so the copied command is self-contained.
-          SessionsService.postApiV1SessionsByIdResume({ id: session.id }, {
-            command_only: true,
-          } satisfies ResumeRequest)
+          SessionsService.postApiV1SessionsByIdResume(
+            { id: session.id },
+            {} satisfies ResumeRequest,
+          )
             .then((resp) => {
               const cmd =
                 formatResumeResponseCommand(session.agent, resp) ||
@@ -249,7 +250,8 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
                 });
               if (cmd) void copyToClipboard(cmd);
             })
-            .catch(() => {
+            .catch((error) => {
+              if (reportTranscriptGone(error)) return;
               const cmd = buildResumeCommand(session.agent, session.id, {
                 model: activeResumeModel(session.id),
               });
@@ -299,9 +301,8 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
   // preventDefault; that layer, not the session, is what this press closes.
   function escapeHandler(e: KeyboardEvent) {
     if (e.key !== "Escape" || ignoreShortcut(e)) return;
-    // The palette handles Escape after its nested popovers have had a
-    // chance to claim it.
-    if (ui.activeModal === "commandPalette") return;
+    // A held key's repeats belong to the press that closed the first layer.
+    if (e.repeat) return;
     handleEscape();
   }
 

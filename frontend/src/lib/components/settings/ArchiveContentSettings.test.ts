@@ -22,6 +22,8 @@ const settingsService = SettingsService as unknown as {
 
 function makeSettingsResponse(toolResultImages: "keep" | "drop" | "offload") {
   return {
+    restart_required: toolResultImages !== "keep",
+    restart_supported: true,
     agent_dirs: {},
     chart_palette: "agentsview",
     tool_result_images: toolResultImages,
@@ -30,7 +32,6 @@ function makeSettingsResponse(toolResultImages: "keep" | "drop" | "offload") {
     port: 8080,
     read_only: false,
     require_auth: false,
-    terminal: { mode: "auto" },
   };
 }
 
@@ -40,6 +41,9 @@ describe("ArchiveContentSettings", () => {
     settings.toolResultImages = "keep";
     settings.readOnly = false;
     settings.saving = false;
+    settings.saveError = null;
+    settings.restartSupported = true;
+    settings.restartRequired = false;
   });
 
   afterEach(() => {
@@ -76,44 +80,23 @@ describe("ArchiveContentSettings", () => {
     expect(getByRole("radio", { name: "Offload" }).getAttribute("aria-checked")).toBe("true");
   });
 
-  it("shows no restart notice on first render and shows it after a saved selection", async () => {
-    settingsService.putApiV1Settings.mockResolvedValue(makeSettingsResponse("drop"));
-    const { getByRole, findByRole, queryByRole } = render(ArchiveContentSettings);
-
-    expect(queryByRole("status")).toBeNull();
-
-    await fireEvent.click(getByRole("radio", { name: "Drop" }));
-
-    expect(await findByRole("status")).toBeTruthy();
-  });
-
-  it("shows no restart notice when the save fails", async () => {
-    settingsService.putApiV1Settings.mockRejectedValue(new Error("write refused"));
-    const { getByRole, queryByRole } = render(ArchiveContentSettings);
+  it("keeps the saved policy selected when the save fails", async () => {
+    settingsService.putApiV1Settings
+      .mockResolvedValueOnce(makeSettingsResponse("drop"))
+      .mockRejectedValueOnce(new Error("write refused"));
+    const { getByRole } = render(ArchiveContentSettings);
 
     await fireEvent.click(getByRole("radio", { name: "Drop" }));
+    await fireEvent.click(getByRole("radio", { name: "Offload" }));
     await vi.waitFor(() => {
-      expect(settingsService.putApiV1Settings).toHaveBeenCalled();
+      expect(settingsService.putApiV1Settings).toHaveBeenCalledTimes(2);
     });
     await tick();
 
-    expect(queryByRole("status")).toBeNull();
     // The rejected write leaves the stored policy alone, so the control stays
     // on the value the daemon still holds.
-    expect(getByRole("radio", { name: "Keep" }).getAttribute("aria-checked")).toBe("true");
-  });
-
-  it("sets the migrate command in the hint as code without losing any of the sentence", () => {
-    const { getByText } = render(ArchiveContentSettings);
-
-    const command = getByText("agentsview db migrate --images");
-    expect(command.tagName).toBe("CODE");
-    const hint = command.closest("p");
-    expect(hint?.textContent?.replace(/\s+/g, " ").trim()).toBe(
-      "Stored results keep the policy they were written under, and switching " +
-        "back to Keep cannot restore payloads already removed. Run agentsview " +
-        "db migrate --images to project existing rows.",
-    );
+    expect(getByRole("radio", { name: "Drop" }).getAttribute("aria-checked")).toBe("true");
+    expect(settings.saveError).toBe("write refused");
   });
 
   it("disables all radios when settings are read-only", () => {

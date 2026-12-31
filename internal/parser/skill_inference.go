@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/tidwall/gjson"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // maxSkillFrontmatterSize bounds how much of a SKILL.md file is
@@ -22,7 +23,8 @@ const maxSkillFrontmatterSize = 64 << 10
 var (
 	skillNameByPath sync.Map
 	skillPathRE     = regexp.MustCompile(`(?:"([^"]*[/\\]SKILL\.md)"|'([^']*[/\\]SKILL\.md)'|(\S*[/\\]SKILL\.md)|(?:^|[\s"'])(SKILL\.md))`)
-	shellSegmentRE  = regexp.MustCompile(`\s*(?:&&|\|\||;|&|\|)\s*`)
+	skillNameRE     = regexp.MustCompile(`^[\pL\pN][\pL\pN._:-]*$`)
+	bareVersionRE   = regexp.MustCompile(`^\d+(\.\d+)+$`)
 )
 
 // searchValueFlags lists grep/rg flags (short and long) that consume
@@ -36,11 +38,28 @@ var searchValueFlags = map[string]bool{
 	"--file": true, "--glob": true, "--type": true, "--type-not": true,
 }
 
-// inferToolSkillName infers a skill name for an assistant tool
+// SkillInvocation records a single use. Direct prompt expansions have no
+// tool call. ParsedToolCall embeds this type so explicit and inferred
+// detectors set the same SkillName. Timing adds the call's position and
+// message timestamp when assembling the prompt list.
+type SkillInvocation struct {
+	SkillName string         `json:"name"`
+	Timestamp string         `json:"timestamp,omitempty"`
+	ToolCall  *SkillToolCall `json:"tool_call,omitempty"`
+}
+
+// SkillToolCall locates a call even when the provider omits its ID.
+type SkillToolCall struct {
+	MessageOrdinal int    `json:"message_ordinal"`
+	CallIndex      int    `json:"call_index"`
+	ToolUseID      string `json:"tool_use_id,omitempty"`
+}
+
+// InferToolSkillName infers a skill name for an assistant tool
 // call by trying the read-file heuristic first, then the shell
 // read-command heuristic. Used by both the Cursor JSONL and
 // plain-text transcript paths so they stay in sync.
-func inferToolSkillName(ctx context.Context, toolName, inputJSON string) string {
+func InferToolSkillName(ctx context.Context, toolName, inputJSON string) string {
 	if name := inferCursorSkillName(ctx, toolName, inputJSON); name != "" {
 		return name
 	}
@@ -48,21 +67,21 @@ func inferToolSkillName(ctx context.Context, toolName, inputJSON string) string 
 }
 
 func inferCursorSkillName(ctx context.Context, toolName, inputJSON string) string {
-	if !isCursorSkillReadTool(toolName) {
+	if !IsCursorSkillReadTool(toolName) {
 		return ""
 	}
-	return inferSkillNameFromJSONPaths(ctx, inputJSON)
+	return InferSkillNameFromJSONPaths(ctx, inputJSON)
 }
 
 func inferCodexSkillName(ctx context.Context, toolName, inputJSON string) string {
-	return inferCodexSkillNameWithBase(ctx, toolName, inputJSON, "")
+	return InferCodexSkillNameWithBase(ctx, toolName, inputJSON, "")
 }
 
-// inferCodexSkillNameWithBase infers a Codex skill name, resolving
+// InferCodexSkillNameWithBase infers a Codex skill read, resolving
 // relative SKILL.md paths against the tool call's own workdir/cwd
 // hint when present, otherwise against fallbackBaseDir (typically
 // the session working directory from session_meta).
-func inferCodexSkillNameWithBase(ctx context.Context, toolName, inputJSON, fallbackBaseDir string) string {
+func InferCodexSkillNameWithBase(ctx context.Context, toolName, inputJSON, fallbackBaseDir string) string {
 	if !isCodexShellTool(toolName) {
 		return ""
 	}
@@ -75,31 +94,47 @@ func inferCodexSkillNameWithBase(ctx context.Context, toolName, inputJSON, fallb
 		baseDir = fallbackBaseDir
 	}
 	for _, path := range skillPathsFromCommand(cmd) {
-		if name := skillNameFromPath(ctx, path, baseDir); name != "" {
+		if name := SkillNameFromPath(ctx, path, baseDir); name != "" {
 			return name
 		}
 	}
 	return ""
 }
 
-// skillPathsFromCommand extracts candidate SKILL.md paths from a shell
-// command. Each control-operator-delimited segment is handled by its
-// own leading verb: only read commands (cat/sed/... and grep/rg) yield
-// paths, so SKILL.md in an unrelated segment (e.g. `echo SKILL.md`) is
-// ignored, and a grep/rg search pattern is not mistaken for a file.
+// Inspect command arguments only. The shell parser keeps quoted operators
+// inside words and separates redirects from file operands without executing
+// any part of the captured command.
 func skillPathsFromCommand(cmd string) []string {
-	var paths []string
-	for _, seg := range shellSegmentRE.Split(cmd, -1) {
-		paths = append(paths, skillPathsFromSegment(seg)...)
+	file, err := syntax.NewParser().Parse(strings.NewReader(cmd), "")
+	if err != nil {
+		return nil
 	}
+	var paths []string
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if _, ok := node.(*syntax.FuncDecl); ok {
+			return false
+		}
+		call, ok := node.(*syntax.CallExpr)
+		if !ok {
+			return true
+		}
+		words, literal := shellWords(call.Args)
+		if len(words) == 0 || !literal[0] {
+			return true
+		}
+		for i, word := range call.Args {
+			if !literal[i] {
+				// Keep a literal folder suffix even with a variable root.
+				words[i] = strings.Trim(cmd[word.Pos().Offset():word.End().Offset()], `"`)
+			}
+		}
+		paths = append(paths, skillPathsFromArgs(words)...)
+		return true
+	})
 	return paths
 }
 
-func skillPathsFromSegment(seg string) []string {
-	tokens := tokenizeCommand(seg)
-	if len(tokens) == 0 {
-		return nil
-	}
+func skillPathsFromArgs(tokens []string) []string {
 	args := tokens[1:]
 	switch commandVerb(tokens[0]) {
 	case "grep", "rg":
@@ -137,62 +172,6 @@ func sedWritesInPlace(args []string) bool {
 		}
 	}
 	return false
-}
-
-// tokenizeCommand splits a command segment into tokens on unquoted
-// whitespace, honoring single and double quotes so a quoted argument
-// stays one token (e.g. the multi-word pattern in `grep "a b" f`).
-// Unlike a full shell lexer it treats backslash literally, preserving
-// Windows paths such as C:\skills\foo\SKILL.md.
-//
-// An unquoted output redirection (>, >>, 2>, ...) is dropped together
-// with its target token, because that target is written, not read.
-// Doing this during tokenization, rather than over the token slice
-// afterward, is what keeps a quoted ">" (a literal search pattern) from
-// being mistaken for a redirect operator once the quotes are stripped.
-func tokenizeCommand(seg string) []string {
-	var tokens []string
-	var cur strings.Builder
-	inToken := false
-	skipNext := false
-	var quote rune
-	flush := func() {
-		if !inToken {
-			return
-		}
-		if skipNext {
-			skipNext = false
-		} else {
-			tokens = append(tokens, cur.String())
-		}
-		cur.Reset()
-		inToken = false
-	}
-	for _, r := range seg {
-		switch {
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			} else {
-				cur.WriteRune(r)
-			}
-		case r == '\'' || r == '"':
-			quote = r
-			inToken = true
-		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
-			flush()
-		case r == '>':
-			// Unquoted '>' starts an output redirect: emit any preceding
-			// source token, then drop the redirect target that follows.
-			flush()
-			skipNext = true
-		default:
-			cur.WriteRune(r)
-			inToken = true
-		}
-	}
-	flush()
-	return tokens
 }
 
 // commandVerb returns the lowercased base name of a command token,
@@ -247,15 +226,15 @@ func skillPathsFromSearchArgs(args []string) []string {
 	return skillFilePaths(files)
 }
 
-func inferSkillNameFromJSONPaths(ctx context.Context, inputJSON string) string {
+func InferSkillNameFromJSONPaths(ctx context.Context, inputJSON string) string {
 	trimmed := strings.TrimSpace(inputJSON)
 	if trimmed == "" {
 		return ""
 	}
 	baseDir := skillBaseDirFromInput(trimmed)
-	if !gjson.Valid(trimmed) {
+	if !ValidJSONText(trimmed) {
 		for _, path := range skillPathsFromText(trimmed) {
-			if name := skillNameFromPath(ctx, path, baseDir); name != "" {
+			if name := SkillNameFromPath(ctx, path, baseDir); name != "" {
 				return name
 			}
 		}
@@ -277,12 +256,12 @@ func inferSkillNameFromJSONPaths(ctx context.Context, inputJSON string) string {
 			// A JSON string value is already one unescaped path, so
 			// try it whole first — the free-text regex below splits
 			// on whitespace and would truncate paths with spaces.
-			if name := skillNameFromPath(ctx, t, baseDir); name != "" {
+			if name := SkillNameFromPath(ctx, t, baseDir); name != "" {
 				found = name
 				return
 			}
 			for _, path := range skillPathsFromText(t) {
-				if name := skillNameFromPath(ctx, path, baseDir); name != "" {
+				if name := SkillNameFromPath(ctx, path, baseDir); name != "" {
 					found = name
 					return
 				}
@@ -307,7 +286,7 @@ func inferSkillNameFromJSONPaths(ctx context.Context, inputJSON string) string {
 	return found
 }
 
-func isCursorSkillReadTool(toolName string) bool {
+func IsCursorSkillReadTool(toolName string) bool {
 	switch strings.ToLower(strings.TrimSpace(toolName)) {
 	case "read", "readfile", "read_file":
 		return true
@@ -318,7 +297,7 @@ func isCursorSkillReadTool(toolName string) bool {
 
 func isCodexShellTool(toolName string) bool {
 	switch strings.ToLower(strings.TrimSpace(toolName)) {
-	case "exec_command", "shell_command", "shell", "bash":
+	case "exec_command", "shell_command", "local_shell", "shell", "bash":
 		return true
 	default:
 		return false
@@ -330,7 +309,7 @@ func skillCommandFromInput(inputJSON string) string {
 	if trimmed == "" {
 		return ""
 	}
-	if gjson.Valid(trimmed) {
+	if ValidJSONText(trimmed) {
 		g := gjson.Parse(trimmed)
 		for _, key := range []string{"cmd", "command", "script"} {
 			if s := strings.TrimSpace(g.Get(key).Str); s != "" {
@@ -373,7 +352,7 @@ func skillPathMatchHasBoundary(text string, end int) bool {
 	}
 }
 
-// skillNameFromPath derives a skill name from a captured
+// SkillNameFromPath derives a skill name from a captured
 // SKILL.md path. baseDir is the tool/session working directory
 // (when known) used to resolve relative paths before reading
 // frontmatter. A leading "~" is expanded to the user home dir.
@@ -384,7 +363,9 @@ func skillPathMatchHasBoundary(text string, end int) bool {
 // Paths carrying shell glob metacharacters are rejected: they come
 // from discovery commands (e.g. "**/SKILL.md") rather than a
 // concrete file, and would otherwise yield a bogus name like "**".
-func skillNameFromPath(ctx context.Context, path, baseDir string) string {
+// Every name, from frontmatter or from the folder, must pass
+// ValidSkillName; a name that cannot be known is "".
+func SkillNameFromPath(ctx context.Context, path, baseDir string) string {
 	path = strings.TrimSpace(path)
 	if path == "" || skillPathIsGlob(path) || !isSkillMarkdownPath(path) {
 		return ""
@@ -395,17 +376,24 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 		if skillPathIsBare(path) {
 			return ""
 		}
-		return skillNameFromParentDir(strings.ReplaceAll(path, "\\", "/"))
+		return ValidSkillName(skillNameFromParentDir(strings.ReplaceAll(path, "\\", "/")))
 	}
 	resolved, readable := resolveSkillPath(path, baseDir)
 	clean := filepath.Clean(resolved)
+	// A cached frontmatter name must not outlive permission to probe the path.
+	if readable && !defaultProbeMetadataPath(clean) {
+		if skillPathIsBare(path) {
+			return ""
+		}
+		return ValidSkillName(skillNameFromParentDir(clean))
+	}
 	if cached, ok := skillNameByPath.Load(clean); ok {
 		return cached.(string)
 	}
 
 	var name string
-	if readable && defaultProbeMetadataPath(clean) {
-		name = skillNameFromFrontmatter(clean)
+	if readable {
+		name = ValidSkillName(skillNameFromFrontmatter(clean))
 	}
 	if name == "" && !skillPathIsBare(path) {
 		// A path with a directory component names the skill via its
@@ -415,9 +403,24 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 		// a resolvable file; this keeps a read command that merely
 		// references SKILL.md (e.g. `grep SKILL.md notes.txt`) from
 		// being miscounted as the working directory's name.
-		name = skillNameFromParentDir(clean)
+		name = ValidSkillName(skillNameFromParentDir(clean))
 	}
-	skillNameByPath.Store(clean, name)
+	// An unknown name is not cached, so a later read can still find
+	// frontmatter once the file exists.
+	if name != "" {
+		skillNameByPath.Store(clean, name)
+	}
+	return name
+}
+
+// ValidSkillName returns name when it can be a skill name and ""
+// otherwise. It rejects folder names left by an unexpanded shell
+// command, such as "$d" from `cat $d/SKILL.md`, and a bare version
+// directory such as "0.3".
+func ValidSkillName(name string) string {
+	if !skillNameRE.MatchString(name) || bareVersionRE.MatchString(name) {
+		return ""
+	}
 	return name
 }
 
@@ -458,7 +461,7 @@ func expandSkillHome(path string) string {
 // tool call's input JSON (e.g. Codex exec_command "workdir").
 func skillBaseDirFromInput(inputJSON string) string {
 	trimmed := strings.TrimSpace(inputJSON)
-	if trimmed == "" || !gjson.Valid(trimmed) {
+	if trimmed == "" || !ValidJSONText(trimmed) {
 		return ""
 	}
 	g := gjson.Parse(trimmed)
@@ -501,7 +504,7 @@ func skillNameFromFrontmatter(path string) string {
 	// Open with O_NOFOLLOW and re-check via Fstat to close the
 	// window between Lstat and open, then read only a bounded
 	// prefix so a crafted path cannot exhaust memory during sync.
-	f, err := openNoFollow(path)
+	f, err := OpenNoFollow(path)
 	if err != nil {
 		return ""
 	}
@@ -537,10 +540,21 @@ func skillNameFromFrontmatter(path string) string {
 	return ""
 }
 
+// skillNameFromParentDir names a skill after the folder holding its
+// SKILL.md. A folder directly under a Nix store is "<hash>-<name>", so
+// the hash is dropped; a store folder with no name, or one named after
+// the file itself ("<hash>-SKILL.md"), names no skill.
 func skillNameFromParentDir(path string) string {
-	dir := filepath.Base(filepath.Dir(path))
+	parent := filepath.Dir(path)
+	dir := filepath.Base(parent)
 	if dir == "." || dir == string(filepath.Separator) {
 		return ""
+	}
+	if strings.HasSuffix(filepath.ToSlash(filepath.Dir(parent)), "/nix/store") {
+		_, dir, _ = strings.Cut(dir, "-")
+		if dir == "SKILL.md" {
+			return ""
+		}
 	}
 	return dir
 }

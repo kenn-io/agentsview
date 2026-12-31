@@ -2,13 +2,16 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/rawsync"
+	"go.kenn.io/kit/localrequest"
 )
 
 // contextKey is an unexported type for context keys in this package.
@@ -31,20 +34,14 @@ func isRemoteAuth(r *http.Request) bool {
 	return v
 }
 
-// isLocalhostRequest returns true only for a request that arrived as a
-// direct loopback connection (127.0.0.0/8, ::1) and was not relayed by a
-// reverse proxy. Callers use it to gate exposure of secrets (the auth token,
-// unredacted search snippets) to "local only" clients.
-//
-// RemoteAddr alone is insufficient: a managed Caddy proxy reverse-proxies to
-// the loopback backend, so every proxied request — including ones from remote
-// LAN clients allowed through the proxy — would carry a loopback RemoteAddr.
-// Proxies add X-Forwarded-For/X-Real-IP/Forwarded, so any of those headers
-// means the connection is not a direct local one and must not be trusted. A
-// genuinely local attacker spoofing these headers only denies themselves, so
-// the check fails closed.
+// isLocalhostRequest gates local-only operations. A reverse proxy can connect
+// over loopback too, so the peer address alone cannot establish local access.
 func isLocalhostRequest(r *http.Request) bool {
-	if restrictedIngress(r.Context()) || hasForwardingHeader(r) {
+	return isLocalConnection(r, false)
+}
+
+func isLocalConnection(r *http.Request, allowSameAddress bool) bool {
+	if restrictedIngress(r.Context()) || localrequest.HasForwardingHeader(r.Header) {
 		return false
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -55,16 +52,8 @@ func isLocalhostRequest(r *http.Request) bool {
 	if ip == nil {
 		return false
 	}
-	return ip.IsLoopback()
-}
-
-// hasForwardingHeader reports whether the request carries any header a reverse
-// proxy adds when relaying a client, which indicates the connection reached
-// the server through a proxy rather than directly.
-func hasForwardingHeader(r *http.Request) bool {
-	return r.Header.Get("X-Forwarded-For") != "" ||
-		r.Header.Get("X-Real-IP") != "" ||
-		r.Header.Get("Forwarded") != ""
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	return ip.IsLoopback() || (allowSameAddress && ok && ip.Equal(local.IP))
 }
 
 // protectedPath reports whether a path is subject to bearer auth and
@@ -96,6 +85,7 @@ func (s *Server) authMiddlewareRequired(next http.Handler, force bool) http.Hand
 		s.mu.RLock()
 		token := s.cfg.AuthToken
 		authRequired := force || s.cfg.RequireAuth
+		acceptSessionPush := s.cfg.AcceptSessionPush
 		writeTimeout := s.cfg.WriteTimeout
 		s.mu.RUnlock()
 		if force && (writeTimeout <= 0 || writeTimeout > 5*time.Second) {
@@ -136,10 +126,12 @@ func (s *Server) authMiddlewareRequired(next http.Handler, force bool) http.Hand
 				}
 				if errors.Is(err, rawsync.ErrUnauthorized) ||
 					errors.Is(err, rawsync.ErrInvalid) {
-					setCORSOnAuthError(w, r)
-					http.Error(w, "Unauthorized", http.StatusUnauthorized)
+					writeAuthUnauthorized(w, r)
 					return
 				}
+				// Clients retry 500s as transient; the log is the only place
+				// an operator can see the cause.
+				log.Printf("raw sync authentication failed: %v", err)
 				http.Error(w, "raw sync authentication failed", http.StatusInternalServerError)
 				return
 			}
@@ -157,7 +149,7 @@ func (s *Server) authMiddlewareRequired(next http.Handler, force bool) http.Hand
 			return
 		}
 
-		machineAuth := isRemoteSyncPath(r.URL.Path) ||
+		machineAuth := (acceptSessionPush && r.URL.Path == sessionPushPath) || isRemoteSyncPath(r.URL.Path) ||
 			(s.artifactExchangeRunner != nil &&
 				isArtifactExchangePath(r.URL.Path))
 
@@ -189,9 +181,10 @@ func (s *Server) authMiddlewareRequired(next http.Handler, force bool) http.Hand
 
 		// Check Bearer token in Authorization header. The ?token=
 		// query param fallback is restricted to SSE endpoints
-		// (see isSSEPath) because EventSource cannot set custom
-		// headers. All other endpoints must use the Authorization
-		// header.
+		// (see isSSEPath) for third-party clients built on native
+		// EventSource, which cannot set custom headers. The bundled
+		// frontend always sends the header. All other endpoints must
+		// use the Authorization header.
 		var provided string
 		auth := r.Header.Get("Authorization")
 		if t, ok := strings.CutPrefix(auth, "Bearer "); ok {
@@ -199,13 +192,11 @@ func (s *Server) authMiddlewareRequired(next http.Handler, force bool) http.Hand
 		} else if qt := r.URL.Query().Get("token"); qt != "" && isSSEPath(r.URL.Path) {
 			provided = qt
 		} else {
-			setCORSOnAuthError(w, r)
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			writeAuthUnauthorized(w, r)
 			return
 		}
-		if provided != token {
-			setCORSOnAuthError(w, r)
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		if subtle.ConstantTimeCompare([]byte(provided), []byte(token)) != 1 {
+			writeAuthUnauthorized(w, r)
 			return
 		}
 
@@ -309,6 +300,17 @@ func isRawSyncUploadPath(path string) bool {
 	}
 	remainder, ok := strings.CutPrefix(path, "/api/v1/raw-sync/uploads/")
 	return ok && remainder != "" && !strings.Contains(remainder, "/")
+}
+
+const rawSyncUnauthorizedMessage = "Unauthorized: check the device ID and credential"
+
+func writeAuthUnauthorized(w http.ResponseWriter, r *http.Request) {
+	setCORSOnAuthError(w, r)
+	if strings.HasPrefix(r.URL.Path, "/api/v1/raw-sync/") {
+		writeJSON(w, http.StatusUnauthorized, apiResponseError{Code: "unauthorized", Message: rawSyncUnauthorizedMessage})
+		return
+	}
+	http.Error(w, "Unauthorized", http.StatusUnauthorized)
 }
 
 // setCORSOnAuthError adds CORS headers to 401 responses so

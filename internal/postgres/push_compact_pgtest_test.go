@@ -5,8 +5,6 @@ package postgres
 import (
 	"context"
 	"encoding/json/jsontext"
-	"fmt"
-	"math/rand/v2"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -19,16 +17,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
 func TestPushCompactComparisons(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const id = "compact"
-	schema := fmt.Sprintf("agentsview_compact_%x", rand.Uint64())
-	url := testPGURL(t)
-	cleanNamedPGSchema(t, url, schema)
-	t.Cleanup(func() { cleanNamedPGSchema(t, url, schema) })
+	const schema = pgPushTestSchema
+	url := testPGSchemaURL(t, schema)
 	local := testDB(t)
 	messages := []db.Message{
 		{
@@ -125,12 +123,11 @@ func TestPushCompactComparisons(t *testing.T) {
 }
 
 func TestPushCompactLegacyTextRewrittenOnce(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	schema := fmt.Sprintf("agentsview_compact_legacy_%x", rand.Uint64())
+	const schema = pgPushTestSchema
 	const id = "legacy"
-	url := testPGURL(t)
-	cleanNamedPGSchema(t, url, schema)
-	t.Cleanup(func() { cleanNamedPGSchema(t, url, schema) })
+	url := testPGSchemaURL(t, schema)
 	local := testDB(t)
 	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: id, Agent: "claude", Project: "sample", Machine: "machine", MessageCount: 1}))
 	require.NoError(t, local.InsertMessages(ctx, []db.Message{{
@@ -212,6 +209,7 @@ func (c *pushResponseConn) Read(p []byte) (int, error) {
 }
 
 func TestPushCompactResponseBytesDoNotGrowWithTranscriptBodies(t *testing.T) {
+	t.Parallel()
 	small := compactPushResponseBytes(t, 4<<10)
 	large := compactPushResponseBytes(t, 256<<10)
 	assert.LessOrEqual(t, large-small, int64(32<<10), "response traffic must not grow with transcript bodies")
@@ -220,19 +218,22 @@ func TestPushCompactResponseBytesDoNotGrowWithTranscriptBodies(t *testing.T) {
 func compactPushResponseBytes(t *testing.T, size int) int64 {
 	t.Helper()
 	ctx := t.Context()
-	schema := fmt.Sprintf("agentsview_push_response_bytes_%x", rand.Uint64())
-	url := testPGURL(t)
-	cleanNamedPGSchema(t, url, schema)
-	t.Cleanup(func() { cleanNamedPGSchema(t, url, schema) })
+	const schema = pgPushTestSchema
+	url := testPGSchemaURL(t, schema)
+	if !takeFreshSchemaCopy(t, url, schema) {
+		cleanNamedPGSchema(t, url, schema)
+	}
 	local := testDB(t)
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "sample-model"}}))
 	require.NoError(t, local.UpsertGenAIPricing(ctx, db.GenAIPricingDocument{
-		Version: "test", SourceRef: "test", Source: db.GenAIPricingSourceFetched, Data: []byte(`[]`),
+		Version: "test", SourceRef: "test", Source: usagedb.GenAIPricingSourceFetched, Data: []byte(`[]`),
 	}))
 	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "growing", FileMtime: new(time.Now().Add(time.Hour).UnixNano()), FileHash: new("initial"), Agent: "claude", Project: "sample", Machine: "machine", MessageCount: 1}))
 	body := strings.Repeat("c", size)
-	edited := []db.Message{{SessionID: "growing", Ordinal: 0, Role: "assistant", Content: body, ThinkingText: strings.Repeat("t", size), DialogueText: new(strings.Repeat("d", size)), HasThinking: true, HasToolUse: true,
-		ToolCalls: []db.ToolCall{{ToolName: "Read", Category: "file", ToolUseID: "call", InputJSON: strings.Repeat("i", size), ResultContent: strings.Repeat("r", size), ResultContentLength: size, FilePath: "example.txt",
+	edited := []db.Message{{
+		SessionID: "growing", Ordinal: 0, Role: "assistant", Content: body, ThinkingText: strings.Repeat("t", size), DialogueText: new(strings.Repeat("d", size)), HasThinking: true, HasToolUse: true,
+		ToolCalls: []db.ToolCall{{
+			ToolName: "Read", Category: "file", ToolUseID: "call", InputJSON: strings.Repeat("i", size), ResultContent: strings.Repeat("r", size), ResultContentLength: size, FilePath: "example.txt",
 			ResultEvents: []db.ToolResultEvent{{Source: "tool_result", Status: "completed", Content: strings.Repeat("e", size), ContentLength: size}},
 		}},
 	}}

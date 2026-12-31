@@ -15,10 +15,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 // cursorIDESyncBubble is one synthetic cursorDiskKV bubble row.
@@ -95,7 +97,7 @@ func createCursorIDEStateDB(
 
 func newCursorIDESyncEngine(
 	t *testing.T, root string,
-) (*sync.Engine, *db.DB) {
+) (*sync.Engine, *archivedb.DB) {
 	t.Helper()
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -108,6 +110,7 @@ func newCursorIDESyncEngine(
 }
 
 func TestSyncPathsCursorIDEDeletedComposerTombstonesSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	createCursorIDEStateDB(t, dbPath, []cursorIDESyncComposer{
@@ -152,7 +155,7 @@ func TestSyncPathsCursorIDEDeletedComposerTombstonesSession(t *testing.T) {
 		t.Context(), "cursor-ide:deleted-composer",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, beforeDelete.MessageCount, archived.MessageCount,
 		"source loss must retain the archived transcript")
 	surviving, err := database.GetSessionFull(
@@ -164,6 +167,7 @@ func TestSyncPathsCursorIDEDeletedComposerTombstonesSession(t *testing.T) {
 }
 
 func TestSyncPathsCursorIDEDeletedPhysicalDBPreservesSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	createCursorIDEStateDB(t, dbPath, []cursorIDESyncComposer{{
@@ -187,6 +191,7 @@ func TestSyncPathsCursorIDEDeletedPhysicalDBPreservesSessions(t *testing.T) {
 }
 
 func TestReconcileWatchRootsCursorIDEDeletedMemberTombstonesSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	createCursorIDEStateDB(t, dbPath, []cursorIDESyncComposer{
@@ -228,7 +233,7 @@ func TestReconcileWatchRootsCursorIDEDeletedMemberTombstonesSession(t *testing.T
 		t.Context(), "cursor-ide:deleted-composer",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	surviving, err := database.GetSessionFull(
 		t.Context(), "cursor-ide:surviving-composer",
 	)
@@ -238,6 +243,7 @@ func TestReconcileWatchRootsCursorIDEDeletedMemberTombstonesSession(t *testing.T
 }
 
 func TestSyncAllCursorIDEAddedBubbleWithUnchangedTimestampReparses(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	composer := cursorIDESyncComposer{
@@ -292,6 +298,7 @@ func TestSyncAllCursorIDEAddedBubbleWithUnchangedTimestampReparses(t *testing.T)
 func TestSyncAllCursorIDEBubbleContentEditWithUnchangedComposerDocReparses(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	createCursorIDEStateDB(t, dbPath, []cursorIDESyncComposer{{
@@ -338,6 +345,7 @@ func TestSyncAllCursorIDEBubbleContentEditWithUnchangedComposerDocReparses(
 }
 
 func TestSyncAllCursorIDEEmptiedContainerRetiresAllMembers(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	createCursorIDEStateDB(t, dbPath, []cursorIDESyncComposer{{
@@ -361,12 +369,13 @@ func TestSyncAllCursorIDEEmptiedContainerRetiresAllMembers(t *testing.T) {
 
 	archived, err := database.GetSessionFull(t.Context(), "cursor-ide:only-composer")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 }
 
 func TestSyncAllCursorIDERenamedComposerWithUnchangedTimestampReparses(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	composer := cursorIDESyncComposer{
@@ -404,6 +413,7 @@ func TestSyncAllCursorIDERenamedComposerWithUnchangedTimestampReparses(
 }
 
 func TestSyncAllCursorIDESameSizeSameMtimeRewriteReparses(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	createCursorIDEStateDB(t, dbPath, []cursorIDESyncComposer{{
@@ -460,6 +470,7 @@ func TestSyncAllCursorIDESameSizeSameMtimeRewriteReparses(t *testing.T) {
 func TestSyncAllCursorIDEWipedBubblesMarkSourceMissingAndPreserveTranscript(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	createCursorIDEStateDB(t, dbPath, []cursorIDESyncComposer{{
@@ -491,12 +502,13 @@ func TestSyncAllCursorIDEWipedBubblesMarkSourceMissingAndPreserveTranscript(
 
 	archived, err := database.GetSessionFull(t.Context(), "cursor-ide:wiped-composer")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, before.MessageCount, archived.MessageCount,
 		"wiped bubble rows must not truncate the archived transcript")
 }
 
 func TestSyncAllCursorIDEPartialBubbleWipeKeepsArchivedTranscript(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	createCursorIDEStateDB(t, dbPath, []cursorIDESyncComposer{{
@@ -535,6 +547,7 @@ func TestSyncAllCursorIDEPartialBubbleWipeKeepsArchivedTranscript(t *testing.T) 
 }
 
 func TestSyncAllCursorIDEGappedComposerSurfacesAndKeepsGrowing(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	composer := cursorIDESyncComposer{
@@ -598,6 +611,7 @@ func TestSyncAllCursorIDEGappedComposerSurfacesAndKeepsGrowing(t *testing.T) {
 }
 
 func TestSyncAllCursorIDEEarlierBubbleWipeWithGrowthKeepsArchive(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	composer := cursorIDESyncComposer{
@@ -660,6 +674,7 @@ func TestSyncAllCursorIDEEarlierBubbleWipeWithGrowthKeepsArchive(t *testing.T) {
 }
 
 func TestSourceMtimeCursorIDEResolvesVirtualMemberPath(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	createCursorIDEStateDB(t, dbPath, []cursorIDESyncComposer{{
@@ -704,6 +719,7 @@ func TestSourceMtimeCursorIDEResolvesVirtualMemberPath(t *testing.T) {
 }
 
 func TestResyncAllCursorIDEKeepsArchivedTranscriptOverGapResult(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	createCursorIDEStateDB(t, dbPath, []cursorIDESyncComposer{
@@ -733,7 +749,7 @@ func TestResyncAllCursorIDEKeepsArchivedTranscriptOverGapResult(t *testing.T) {
 
 	// Wipe one bubble, then rebuild the archive. During the rebuild e.db is
 	// the fresh database, so the truncation guard must verify against the
-	// original archive (archiveStore); admitting the gap transcript there
+	// original archive (ArchiveStore); admitting the gap transcript there
 	// would put the session into the rebuild and the orphan copy would
 	// never rescue the fuller original.
 	writer, err := sql.Open("sqlite3", dbPath)
@@ -756,6 +772,7 @@ func TestResyncAllCursorIDEKeepsArchivedTranscriptOverGapResult(t *testing.T) {
 }
 
 func TestSyncAllCursorIDEEmptiedBubbleKeepsArchivedTranscript(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	createCursorIDEStateDB(t, dbPath, []cursorIDESyncComposer{{
@@ -794,6 +811,7 @@ func TestSyncAllCursorIDEEmptiedBubbleKeepsArchivedTranscript(t *testing.T) {
 }
 
 func TestSyncAllCursorIDEReplacedDatabaseFileReparses(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	composer := func(text string) cursorIDESyncComposer {
@@ -841,6 +859,7 @@ func TestSyncAllCursorIDEReplacedDatabaseFileReparses(t *testing.T) {
 // based on issue #1676. A NULL composer and a NULL bubble in sibling A must
 // leave both siblings available and the sync pass complete.
 func TestSyncAllCursorIDENullValueRowsDoNotFailThePass(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	createCursorIDEStateDB(t, dbPath, []cursorIDESyncComposer{
@@ -927,6 +946,7 @@ func TestSyncAllCursorIDENullValueRowsDoNotFailThePass(t *testing.T) {
 // through the recoverable source-missing seam, not fail the pass or drop the
 // session.
 func TestSyncAllCursorIDENullComposerKeepsArchivedTranscript(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	createCursorIDEStateDB(t, dbPath, []cursorIDESyncComposer{{
@@ -958,7 +978,7 @@ func TestSyncAllCursorIDENullComposerKeepsArchivedTranscript(t *testing.T) {
 
 	archived, err := database.GetSessionFull(t.Context(), "cursor-ide:goes-null-composer")
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 	assert.Equal(t, before.MessageCount, archived.MessageCount,
 		"a NULL composer value must not truncate the archived transcript")
 	assert.False(t, database.IsSessionExcluded(t.Context(), "cursor-ide:goes-null-composer"),
@@ -972,6 +992,7 @@ func TestSyncAllCursorIDENullComposerKeepsArchivedTranscript(t *testing.T) {
 // skip entry keyed to that version); a fresh engine must then re-parse the
 // unchanged state.vscdb and move the start to the earliest bubble.
 func TestSyncCursorIDEDataVersionUpgradeRefreshesSessionStart(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	createCursorIDEStateDB(t, dbPath, []cursorIDESyncComposer{{
@@ -1096,7 +1117,7 @@ func execCursorIDEStateDB(t *testing.T, dbPath, query string, args ...any) {
 	require.NoError(t, err)
 }
 
-func cursorIDESessionForTest(t *testing.T, database *db.DB, id string) *db.Session {
+func cursorIDESessionForTest(t *testing.T, database *archivedb.DB, id string) *db.Session {
 	t.Helper()
 	sess, err := database.GetSessionFull(t.Context(), "cursor-ide:"+id)
 	require.NoError(t, err)
@@ -1132,8 +1153,10 @@ func (p *cursorIDEAdmissionProbe) snapshot() (calls, maxYielded, maxRetained int
 }
 
 func TestReconcileCursorIDEContainerRetainsOnlyChangedMembers(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{8, 80} {
 		t.Run(fmt.Sprintf("composers=%d", n), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath := filepath.Join(root, "state.vscdb")
 			composers := make([]cursorIDESyncComposer, 0, n)
@@ -1171,7 +1194,7 @@ func TestReconcileCursorIDEContainerRetainsOnlyChangedMembers(t *testing.T) {
 			assert.Equal(t, 3, cursorIDESessionForTest(t, database, lastID).MessageCount,
 				"a composer rewritten mid-pass must be read after the rewrite")
 			deleted := cursorIDESessionForTest(t, database, "composer-0001")
-			assertSourceMissingState(t, deleted)
+			syncfixture.AssertSourceMissingState(t, deleted)
 			assert.Equal(t, 2, deleted.MessageCount)
 			untouched := cursorIDESessionForTest(t, database, "composer-0002")
 			assert.Equal(t, 2, untouched.MessageCount)
@@ -1181,6 +1204,7 @@ func TestReconcileCursorIDEContainerRetainsOnlyChangedMembers(t *testing.T) {
 }
 
 func TestReconcileCursorIDEUnrelatedWriteKeepsEveryMember(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	composers := make([]cursorIDESyncComposer, 0, 8)
@@ -1211,6 +1235,7 @@ func TestReconcileCursorIDEUnrelatedWriteKeepsEveryMember(t *testing.T) {
 }
 
 func TestReconcileCursorIDEMalformedLaterComposerPublishesNothing(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	editedID, brokenID := "aaa-edited", "zzz-broken"
@@ -1243,6 +1268,7 @@ func TestReconcileCursorIDEMalformedLaterComposerPublishesNothing(t *testing.T) 
 }
 
 func TestReconcileCursorIDECancelledContainerParsePublishesNothing(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	composers := make([]cursorIDESyncComposer, 0, 8)
@@ -1281,6 +1307,7 @@ func TestReconcileCursorIDECancelledContainerParsePublishesNothing(t *testing.T)
 // parse: a "-wal" event for a missing or header-only WAL is ignored, while a
 // WAL holding committed frames still routes to the container.
 func TestSyncPathsCursorIDEFramelessWALEventDoesNotReparse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state.vscdb")
 	walPath := dbPath + "-wal"
@@ -1345,6 +1372,7 @@ func TestSyncPathsCursorIDEFramelessWALEventDoesNotReparse(t *testing.T) {
 }
 
 func TestCursorIDEInlineToChunkedMigrationAndDigest(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "state.vscdb")
 	composer := cursorIDERetentionComposer("chunk-upgrade", 0, 2)
@@ -1393,6 +1421,7 @@ func TestCursorIDEInlineToChunkedMigrationAndDigest(t *testing.T) {
 }
 
 func TestCursorIDEIncompleteHeadersPreserveArchive(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "state.vscdb")
 	composer := cursorIDERetentionComposer("archived", 0, 2)
@@ -1443,6 +1472,7 @@ func TestCursorIDEIncompleteHeadersPreserveArchive(t *testing.T) {
 }
 
 func TestCursorIDEIncompleteHeadersAbortEmptyRebuild(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "state.vscdb")
 	composer := cursorIDERetentionComposer("rebuild-incomplete", 0, 2)

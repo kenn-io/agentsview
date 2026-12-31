@@ -19,6 +19,7 @@ import (
 	"github.com/cenkalti/backoff/v7"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
@@ -28,16 +29,15 @@ import (
 type Store interface {
 	ReadOnly() bool
 	FrictionPendingDates(ctx context.Context, first, last string, loc *time.Location) ([]string, error)
-	FrictionSubjectsForDate(ctx context.Context, date string, loc *time.Location, includeDigested bool) ([]db.FrictionSubject, error)
+	FrictionSubjectsForDate(ctx context.Context, date string, loc *time.Location, includeDigested bool) ([]frictiondb.FrictionSubject, error)
 	FrictionFindingsForSubjects(ctx context.Context, subjectIDs []string) ([]db.FrictionFinding, error)
-	FrictionUsageForSessions(ctx context.Context, sessionIDs []string) (map[string]db.FrictionSessionUsage, error)
-	FrictionArchiveSpend(ctx context.Context, from, to string, loc *time.Location) (*db.FrictionArchiveSpendSummary, error)
-	SaveFrictionDigest(ctx context.Context, d db.FrictionDigest, subjects []db.FrictionDigestSubject, patterns []db.FrictionPatternUpdate) error
-	GetFrictionDigest(ctx context.Context, date string) (*db.FrictionDigest, error)
+	SaveFrictionDigest(ctx context.Context, d frictiondb.FrictionDigest, subjects []frictiondb.FrictionDigestSubject, patterns []frictiondb.FrictionPatternUpdate) error
+	GetFrictionDigest(ctx context.Context, date string) (*frictiondb.FrictionDigest, error)
 	LatestFrictionDigestDate(ctx context.Context) (string, error)
 	FrictionDigestDates(ctx context.Context, first, last string) ([]string, error)
 	EarliestSessionDate(ctx context.Context, loc *time.Location) (string, error)
 	UpdateFrictionDigestRender(ctx context.Context, date string, markdown, summaryJSON []byte, revision int) error
+	ListFrictionPatterns(ctx context.Context, f frictiondb.FrictionPatternFilter) ([]frictiondb.FrictionPattern, string, error)
 }
 
 // DiagnosticSource yields generic diagnostic error signals dated on a local
@@ -81,6 +81,8 @@ type Report struct {
 	Date     string
 	Snapshot Snapshot
 	Written  bool
+	// Pending counts sessions a dry run left out because they still need review.
+	Pending int
 }
 
 var (
@@ -102,7 +104,7 @@ func (r *Runner) now() time.Time {
 	return r.Now()
 }
 
-func sortSubjects(subjects []db.FrictionSubject) {
+func sortSubjects(subjects []frictiondb.FrictionSubject) {
 	sort.SliceStable(subjects, func(i, j int) bool {
 		a, b := subjects[i], subjects[j]
 		if a.Machine != b.Machine {
@@ -115,7 +117,7 @@ func sortSubjects(subjects []db.FrictionSubject) {
 	})
 }
 
-func signalFromFinding(f db.FrictionFinding, s db.FrictionSubject) friction.Signal {
+func signalFromFinding(f db.FrictionFinding, s frictiondb.FrictionSubject) friction.Signal {
 	dims := friction.Dims{Agent: s.Agent, Machine: s.Machine}
 	sig := friction.Signal{
 		Kind: friction.Kind(f.Kind), SubjectID: f.SessionID, SubjectKind: s.SubjectKind, Dims: dims,
@@ -128,31 +130,73 @@ func signalFromFinding(f db.FrictionFinding, s db.FrictionSubject) friction.Sign
 	return sig
 }
 
-// patternUpdates emits one update per (fingerprint, subject), skipping
-// subjects already counted by an earlier build of the same date.
-func patternUpdates(date string, sigs []friction.Signal, skip map[string]bool) []db.FrictionPatternUpdate {
-	type key struct{ fp, subject string }
-	idx := map[key]int{}
-	out := []db.FrictionPatternUpdate{}
+// Already counted pairs refresh the example without adding occurrences.
+func patternUpdates(date string, sigs []friction.Signal, counted map[patternSubject]bool) []frictiondb.FrictionPatternUpdate {
+	idx := map[patternSubject]int{}
+	latest := map[string]friction.Signal{}
+	out := []frictiondb.FrictionPatternUpdate{}
 	for _, s := range sigs {
-		if skip[s.SubjectID] || s.SubjectKind == friction.SubjectDiagnostic {
+		if s.SubjectKind == friction.SubjectDiagnostic {
 			continue
 		}
-		k := key{s.Fingerprint(), s.SubjectID}
-		if i, ok := idx[k]; ok {
+		k := patternSubject{s.Fingerprint(), s.SubjectID}
+		if best := latest[k.Fingerprint]; !s.OccurredAt.Before(best.OccurredAt) {
+			latest[k.Fingerprint] = s
+		}
+		i, ok := idx[k]
+		if !ok {
+			i = len(out)
+			idx[k] = i
+			out = append(out, frictiondb.FrictionPatternUpdate{
+				Fingerprint: k.Fingerprint, Kind: string(s.Kind), Title: s.Title(), Date: date,
+			})
+		}
+		if !counted[k] {
 			out[i].Occurrences++
-			if s.Ordinal != nil {
-				out[i].Ordinal = s.Ordinal
-			}
-			continue
 		}
-		idx[k] = len(out)
-		out = append(out, db.FrictionPatternUpdate{
-			Fingerprint: k.fp, Kind: string(s.Kind), Title: s.Title(), Date: date,
-			SubjectID: s.SubjectID, Ordinal: s.Ordinal, Occurrences: 1,
-		})
+	}
+	for k := range idx {
+		counted[k] = true
+	}
+	for i, u := range out {
+		best := latest[u.Fingerprint]
+		out[i].SubjectID, out[i].Ordinal = best.SubjectID, best.Ordinal
 	}
 	return out
+}
+
+// countedPairs returns the pairs earlier builds of the date counted. Older
+// snapshots lack that list and their signals were not all counted, so a pair
+// counts only if the pattern's date range covers the snapshot date.
+func (r *Runner) countedPairs(ctx context.Context, prior *Snapshot) (map[patternSubject]bool, error) {
+	counted := map[patternSubject]bool{}
+	if prior == nil {
+		return counted, nil
+	}
+	pairs := slices.Clone(prior.counted)
+	for _, s := range prior.Signals {
+		pairs = append(pairs, patternSubject{s.Fingerprint(), s.SubjectID})
+	}
+	fingerprints := make([]string, len(pairs))
+	for i, pair := range pairs {
+		fingerprints[i] = pair.Fingerprint
+	}
+	recorded := map[string]bool{}
+	for chunk := range slices.Chunk(fingerprints, frictiondb.MaxFrictionFingerprints) {
+		rows, _, err := r.Store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: chunk, Limit: len(chunk)})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			recorded[row.Fingerprint] = row.FirstSeenDate <= prior.Date && prior.Date <= row.LastSeenDate
+		}
+	}
+	for _, pair := range pairs {
+		if recorded[pair.Fingerprint] {
+			counted[pair] = true
+		}
+	}
+	return counted, nil
 }
 
 // diagnosticSignals returns the date's diagnostic signals in occurrence order,
@@ -206,7 +250,7 @@ func (r *Runner) BuildDate(ctx context.Context, date string, opts BuildOptions) 
 	// changes a selected session; leave further contention to the next pass.
 	rep, err := backoff.Retry(ctx, func() (Report, error) {
 		rep, err := r.buildDate(ctx, date, opts)
-		if err != nil && !errors.Is(err, db.ErrFrictionMembershipConflict) && !errors.Is(err, db.ErrFrictionSubjectsChanged) {
+		if err != nil && !errors.Is(err, frictiondb.ErrFrictionMembershipConflict) && !errors.Is(err, frictiondb.ErrFrictionSubjectsChanged) {
 			return rep, backoff.Permanent(err)
 		}
 		return rep, err
@@ -215,6 +259,40 @@ func (r *Runner) BuildDate(ctx context.Context, date string, opts BuildOptions) 
 		return rep, errors.Join(backoff.AsRetryError(err).LastErr, context.Cause(ctx))
 	}
 	return rep, nil
+}
+
+// reviewable separates over-budget session IDs from reviewed subjects. It returns
+// ErrStaleSubjects when a writable store holds sessions saved under other
+// rules, saying to upgrade when they came from a newer AgentsView.
+func (r *Runner) reviewable(all []frictiondb.FrictionSubject, date string) ([]frictiondb.FrictionSubject, []string, int, error) {
+	var skipped []string
+	subjects := make([]frictiondb.FrictionSubject, 0, len(all))
+	stale, newer := 0, 0
+	for _, s := range all {
+		switch {
+		case s.RulesVersion == friction.SkippedRulesVersion,
+			r.Store.ReadOnly() && strings.HasSuffix(s.RulesVersion, ":skipped"):
+			skipped = append(skipped, s.SubjectID)
+		case r.Store.ReadOnly() && s.RulesVersion == "":
+			// A replica cannot review sessions whose source has review disabled.
+		case !r.Store.ReadOnly() && s.RulesVersion != friction.RulesVersion:
+			if friction.RulesVersionCurrent(s.RulesVersion) {
+				newer++
+			} else {
+				stale++
+			}
+		default:
+			subjects = append(subjects, s)
+		}
+	}
+	slices.Sort(skipped)
+	if newer > 0 {
+		return subjects, skipped, stale + newer, fmt.Errorf("%w: %d session(s) on %s were saved by a newer AgentsView; upgrade it", ErrStaleSubjects, newer, date)
+	}
+	if stale > 0 {
+		return subjects, skipped, stale, fmt.Errorf("%w: %d session(s) on %s", ErrStaleSubjects, stale, date)
+	}
+	return subjects, skipped, 0, nil
 }
 
 func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) (Report, error) {
@@ -242,22 +320,9 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 		return Report{}, err
 	}
 	sortSubjects(all)
-	subjects := make([]db.FrictionSubject, 0, len(all))
-	stale := 0
-	for _, s := range all {
-		switch {
-		case s.RulesVersion == friction.SkippedRulesVersion:
-		case r.Store.ReadOnly() && strings.HasSuffix(s.RulesVersion, ":skipped"):
-		case r.Store.ReadOnly() && s.RulesVersion == "":
-			// A replica cannot review sessions whose source has review disabled.
-		case !r.Store.ReadOnly() && s.RulesVersion != friction.RulesVersion:
-			stale++
-		default:
-			subjects = append(subjects, s)
-		}
-	}
-	if stale > 0 && !opts.DryRun {
-		return Report{}, fmt.Errorf("%w: %d session(s) on %s", ErrStaleSubjects, stale, date)
+	subjects, skipped, pending, err := r.reviewable(all, date)
+	if err != nil && !opts.DryRun {
+		return Report{}, err
 	}
 
 	ids := make([]string, len(subjects))
@@ -272,17 +337,6 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 	for _, f := range findings {
 		bySubject[f.SessionID] = append(bySubject[f.SessionID], f)
 	}
-	usage, err := r.Store.FrictionUsageForSessions(ctx, ids)
-	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return Report{}, err
-		}
-		// load_stats failures only warn (digest.rs:471-491).
-		log.Printf("friction review: %s: usage unavailable: %v", date, err)
-		usage = nil
-	}
-
-	fold := newSpendFold()
 	subAgent := map[string]bool{}
 	var signals, errorSignals []friction.Signal
 	for _, s := range subjects {
@@ -297,13 +351,6 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 			if sig.Kind == friction.KindError {
 				errorSignals = append(errorSignals, sig)
 			}
-		}
-		if u, ok := usage[s.SubjectID]; ok {
-			u.Role = "(root)"
-			if s.IsSubAgent {
-				u.Role = "subagent"
-			}
-			fold.addUsage(u)
 		}
 		signals = append(signals, sigs...)
 	}
@@ -332,67 +379,55 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 	}
 	signals = append(signals, diagnostics...)
 
-	from, to, err := db.FrictionArchiveWindow(date)
-	if err != nil {
-		return Report{}, err
-	}
-	archive, err := r.Store.FrictionArchiveSpend(ctx, from, to, loc)
-	if err != nil {
-		log.Printf("friction review: %s: archive spend hidden: %v", date, err)
-		archive = nil
-	}
-
 	snap := Snapshot{
 		Date: date, Signals: signals,
 		P0Alerts:        friction.DetectP0Alerts(errorSignals, func(id string) bool { return subAgent[id] }),
 		SessionsScanned: len(subjects),
+		SessionsSkipped: skipped,
 		Timezone:        loc.String(), RulesVersion: friction.RulesVersion,
-		Spend: fold.summary(), ArchiveSpend: archive,
 	}
 	if opts.DryRun {
-		return Report{Date: date, Snapshot: snap}, nil
+		return Report{Date: date, Snapshot: snap, Pending: pending}, nil
 	}
 
 	md := friction.RenderMarkdown(snap.DigestSnapshot)
 	summary := friction.RenderSummaryJSON(snap.DigestSnapshot)
+	counted, err := r.countedPairs(ctx, prior)
+	if err != nil {
+		return Report{}, err
+	}
+	updates := patternUpdates(date, signals, counted)
+	snap.counted = slices.SortedFunc(maps.Keys(counted), func(a, b patternSubject) int {
+		if a.Fingerprint != b.Fingerprint {
+			return strings.Compare(a.Fingerprint, b.Fingerprint)
+		}
+		return strings.Compare(a.SubjectID, b.SubjectID)
+	})
 	snapJSON, err := EncodeSnapshot(snap)
 	if err != nil {
 		return Report{}, err
 	}
 	runID := uuid.NewV7()
 	revision := 1
-	counted := map[string]bool{}
-	for _, subject := range subjects {
-		if subject.AlreadyDigested {
-			counted[subject.SubjectID] = true
-		}
-	}
 	if existing != nil {
 		revision = existing.Revision + 1
 	}
-	if prior != nil {
-		for _, s := range prior.Signals {
-			if s.SubjectKind == friction.SubjectDiagnostic {
-				counted[s.SubjectID] = true
-			}
-		}
-	}
 	sum := sha256.Sum256(md)
-	digest := db.FrictionDigest{
+	digest := frictiondb.FrictionDigest{
 		Date: date, Timezone: loc.String(), RulesVersion: friction.RulesVersion,
 		BuiltAt: r.now().UTC(), Revision: revision, SessionsScanned: snap.SessionsScanned,
 		SnapshotJSON: snapJSON, SummaryJSON: summary, Markdown: md,
 		MarkdownSHA256: hex.EncodeToString(sum[:]), RunID: runID.String(),
 	}
-	members := make([]db.FrictionDigestSubject, 0, len(subjects)+len(diagIDs))
+	members := make([]frictiondb.FrictionDigestSubject, 0, len(subjects)+len(diagIDs))
 	for _, s := range subjects {
-		members = append(members, db.FrictionDigestSubject{SubjectID: s.SubjectID, Date: date, SubjectKind: s.SubjectKind, SessionVersion: s.SessionVersion})
+		members = append(members, frictiondb.FrictionDigestSubject{SubjectID: s.SubjectID, Date: date, SubjectKind: s.SubjectKind, SessionVersion: s.SessionVersion})
 	}
 	for _, id := range diagIDs {
-		members = append(members, db.FrictionDigestSubject{SubjectID: id, Date: date, SubjectKind: friction.SubjectDiagnostic})
+		members = append(members, frictiondb.FrictionDigestSubject{SubjectID: id, Date: date, SubjectKind: friction.SubjectDiagnostic})
 	}
-	err = r.Store.SaveFrictionDigest(ctx, digest, members, patternUpdates(date, signals, counted))
-	if errors.Is(err, db.ErrFrictionDigestConflict) {
+	err = r.Store.SaveFrictionDigest(ctx, digest, members, updates)
+	if errors.Is(err, frictiondb.ErrFrictionDigestConflict) {
 		log.Printf("friction review: %s: another builder wrote this digest first", date)
 		return Report{Date: date, Snapshot: snap}, nil
 	}
@@ -416,15 +451,62 @@ func (r *Runner) backfillDays() int {
 // other dates. Each build rechecks subjects under the caller's sync barrier.
 func (r *Runner) CatchUp(ctx context.Context) ([]Report, error) {
 	var reports []Report
-	err := r.catchUp(ctx, nil, func(rep Report) { reports = append(reports, rep) })
+	err := r.catchUp(ctx, nil, nil, func(rep Report) { reports = append(reports, rep) })
 	return reports, err
+}
+
+// reviewDate reviews the sessions a build of date would read that have no
+// rules version or an older one. Findings stamped by a newer rules version are
+// left alone, so a downgrade never overwrites them. A single date without a
+// rebuild returns its saved digest unchanged, so nothing is reviewed for it.
+// Each session takes exclusive separately, so sync waits for at most one review.
+func (r *Runner) reviewDate(
+	ctx context.Context, date string, includeDigested bool,
+	exclusive func(func() error) error,
+	reviewSession func(context.Context, string) error,
+) error {
+	var subjects []frictiondb.FrictionSubject
+	skip := false
+	err := runExclusive(exclusive, func() error {
+		if !includeDigested {
+			existing, err := r.Store.GetFrictionDigest(ctx, date)
+			if err != nil || existing != nil {
+				skip = err == nil
+				return err
+			}
+		}
+		var err error
+		subjects, err = r.Store.FrictionSubjectsForDate(ctx, date, r.loc(), includeDigested)
+		return err
+	})
+	if err != nil || skip {
+		return err
+	}
+	for _, s := range subjects {
+		if friction.RulesVersionCurrent(s.RulesVersion) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := runExclusive(exclusive, func() error { return reviewSession(ctx, s.SubjectID) })
+		if err != nil {
+			return fmt.Errorf("reviewing sessions for %s: %w", date, err)
+		}
+	}
+	return nil
 }
 
 // catchUp passes each written report to onBuilt. The scheduled job passes nil
 // so each snapshot is dropped once its digest is saved; a long backfill does
 // not hold every day's findings in memory.
+//
+// With reviewSession, each day is reviewed before it is built, and a day that
+// still has stale sessions is reported after the later days are built. Without
+// it, such a day is deferred to a later pass.
 func (r *Runner) catchUp(
-	ctx context.Context, exclusive func(func() error) error, onBuilt func(Report),
+	ctx context.Context, exclusive func(func() error) error,
+	reviewSession func(context.Context, string) error, onBuilt func(Report),
 ) error {
 	loc := r.loc()
 	today := localDate(r.now(), loc)
@@ -483,13 +565,23 @@ func (r *Runner) catchUp(
 	for _, date := range diagnosticDates {
 		dates[date] = true
 	}
+	var unbuilt []error
 	for _, date := range slices.Sorted(maps.Keys(dates)) {
+		if reviewSession != nil {
+			if err := r.reviewDate(ctx, date, true, exclusive, reviewSession); err != nil {
+				return err
+			}
+		}
 		work := func() error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			rep, err := r.BuildDate(ctx, date, BuildOptions{Rebuild: true})
 			if errors.Is(err, ErrStaleSubjects) {
+				if reviewSession != nil {
+					unbuilt = append(unbuilt, err)
+					return nil
+				}
 				log.Printf("friction review: deferring %s: %v", date, err)
 				return nil
 			}
@@ -501,16 +593,11 @@ func (r *Runner) catchUp(
 			}
 			return nil
 		}
-		if exclusive == nil {
-			err = work()
-		} else {
-			err = exclusive(work)
-		}
-		if err != nil {
+		if err := runExclusive(exclusive, work); err != nil {
 			return err
 		}
 	}
-	return nil
+	return errors.Join(unbuilt...)
 }
 
 // Rerender rebuilds a digest's Markdown and summary JSON from its frozen

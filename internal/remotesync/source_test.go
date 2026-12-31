@@ -3,8 +3,11 @@ package remotesync
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -25,6 +29,9 @@ import (
 // dirSource serves one remote directory tree in-process with the same
 // package functions the remote side uses.
 type dirSource struct {
+	// ignoreAppends serves like a server that predates DeltaAppends.
+	ignoreAppends bool
+
 	targets  TargetSet
 	encoding ArchiveEncoding
 }
@@ -60,7 +67,11 @@ func (s dirSource) Archive(ctx context.Context, request ArchiveRequest) (*Archiv
 	}
 	var err error
 	if request.DeltaFiles != nil {
-		err = WriteArchiveFiles(ctx, out, s.targets, request.DeltaFiles)
+		appends := appendBasesByPath(request.DeltaAppends)
+		if s.ignoreAppends {
+			appends = nil
+		}
+		err = writeArchiveFiles(ctx, out, s.targets, request.DeltaFiles, appends)
 	} else {
 		err = WriteArchive(ctx, out, request.TargetSet)
 	}
@@ -75,6 +86,44 @@ func (s dirSource) Archive(ctx context.Context, request ArchiveRequest) (*Archiv
 	return &ArchiveStream{Body: io.NopCloser(&buf), Encoding: s.encoding}, nil
 }
 
+type failingManifestSource struct{ dirSource }
+
+func (s failingManifestSource) Manifest(context.Context, TargetSet, func(ManifestEntry) error) (bool, error) {
+	return false, errors.New("manifest unavailable")
+}
+
+func TestRemoteSyncLogsAdvertisedRoots(t *testing.T) {
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+
+	for _, tc := range []struct {
+		name    string
+		targets TargetSet
+		want    []string
+	}{
+		{"multiple", TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentCodex: {"/remote/one", "/remote/two words"}, parser.AgentClaude: {"/remote/claude"}}}, []string{`agent=claude advertised roots=["/remote/claude"]`, `agent=codex advertised roots=["/remote/one" "/remote/two words"]`}},
+		{"empty", TargetSet{Dirs: map[parser.AgentType][]string{}}, []string{"no agent roots advertised"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs.Reset()
+			hs := RemoteSync{Host: "devbox", DataDir: t.TempDir(), DB: database, Source: failingManifestSource{dirSource{targets: tc.targets}}}
+			_, err := hs.prepare(t.Context(), nil)
+			require.ErrorContains(t, err, "manifest unavailable")
+			last := -1
+			for _, want := range tc.want {
+				index := strings.Index(logs.String(), "host=devbox "+want)
+				assert.Greater(t, index, last)
+				last = index
+			}
+		})
+	}
+}
+
 func TestRemoteSyncImportsThroughNonHTTPSource(t *testing.T) {
 	for _, encoding := range []ArchiveEncoding{ArchiveEncodingNone, ArchiveEncodingZstd} {
 		t.Run(string(encoding)+"encoding", func(t *testing.T) {
@@ -86,7 +135,7 @@ func TestRemoteSyncImportsThroughNonHTTPSource(t *testing.T) {
 					AddClaudeUser("2024-01-01T00:00:00Z", "through a source").
 					String(),
 			), 0o644))
-			database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+			database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 
@@ -114,7 +163,8 @@ func TestRemoteSyncImportsThroughNonHTTPSource(t *testing.T) {
 type paddedSource struct {
 	dirSource
 	padDir      string
-	refuseDelta bool
+	deltaStatus int
+	failBatch   int
 	deltas      *[]int
 }
 
@@ -153,21 +203,30 @@ func (s paddedSource) Archive(ctx context.Context, request ArchiveRequest) (*Arc
 			size += len(path)
 		}
 		*s.deltas = append(*s.deltas, size)
-		if s.refuseDelta {
-			return nil, &StatusError{Code: 400, Status: "400 Bad Request"}
+		if s.deltaStatus != 0 && len(*s.deltas) == s.failBatch {
+			return nil, &StatusError{Code: s.deltaStatus, Status: fmt.Sprintf("%d %s", s.deltaStatus, http.StatusText(s.deltaStatus))}
 		}
 	}
 	return s.dirSource.Archive(ctx, request)
 }
 
 func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
+	batchBytes, journalEntries, memoryBytes := mirrorBatchBytes, mirrorJournalMaxEntries, mirrorListMemoryBytes
+	// The change needs two batches, and its path list moves to disk.
+	mirrorBatchBytes, mirrorJournalMaxEntries, mirrorListMemoryBytes = 4<<10, 8, 1<<10
+	t.Cleanup(func() {
+		mirrorBatchBytes, mirrorJournalMaxEntries, mirrorListMemoryBytes = batchBytes, journalEntries, memoryBytes
+	})
 	tests := []struct {
 		name        string
-		refuseDelta bool
+		deltaStatus int
+		failBatch   int
 		wantDeltas  int
+		wantErr     bool
 	}{
-		{"in delta batches", false, 2},
-		{"from the full archive after a refused delta", true, 1},
+		{"in delta batches", 0, 0, 2, false},
+		{"from the full archive after a refused delta", 400, 1, 1, false},
+		{"server error in second batch", 500, 2, 2, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -182,7 +241,7 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 				), 0o644))
 			}
 			writeSession("project-a", "first session")
-			database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+			database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			dataDir := t.TempDir()
@@ -209,11 +268,24 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 				Host: "devbox", DataDir: dataDir, DB: database,
 				Source: paddedSource{
 					dirSource: source, padDir: padDir,
-					refuseDelta: tt.refuseDelta, deltas: &deltas,
+					deltaStatus: tt.deltaStatus, failBatch: tt.failBatch, deltas: &deltas,
 				},
 				Progress: func(p syncpkg.Progress) { progress = append(progress, p) },
 			}.Run(t.Context())
 
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Len(t, deltas, tt.wantDeltas)
+				_, err = RemoteSync{
+					Host: "devbox", DataDir: dataDir, DB: database,
+					Source: paddedSource{dirSource: source, padDir: padDir, deltas: &deltas},
+				}.Run(t.Context())
+				require.NoError(t, err)
+				sessions, err := database.ListSessions(t.Context(), db.SessionFilter{})
+				require.NoError(t, err)
+				assert.Len(t, sessions.Sessions, 2)
+				return
+			}
 			require.NoError(t, err)
 			assert.Equal(t, FullImportJournalOverflow, stats.FullReason)
 			assert.Len(t, deltas, tt.wantDeltas)
@@ -235,7 +307,7 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 				}
 			}
 			fallback := "devbox refused a partial download; downloading the full session archive instead"
-			if tt.refuseDelta {
+			if tt.deltaStatus != 0 {
 				// The first batch is refused before any of it downloads.
 				assert.Empty(t, batches)
 				assert.Contains(t, details, fallback)

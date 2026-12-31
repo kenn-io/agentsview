@@ -22,6 +22,7 @@ func codexRevertUserJSON(timestamp, text string) string {
 // whose header carries the thread id. Each file must stay its own session so
 // neither overwrites the other, with the page linked to the thread.
 func TestCodexRevertPageSessionsThroughAPI(t *testing.T) {
+	t.Parallel()
 	const (
 		threadID  = "11111111-1111-4111-8111-111111111111"
 		rolloutID = "22222222-2222-4222-8222-222222222222"

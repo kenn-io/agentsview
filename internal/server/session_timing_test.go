@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
@@ -35,6 +36,7 @@ func TestHandleSessionTiming_OK(t *testing.T) {
 }
 
 func TestHandleSessionTiming_NotFound(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/sessions/missing/timing")
@@ -89,6 +91,17 @@ func assertTimingPayload(t *testing.T, payload []byte, sessionID string, measure
 	require.NoError(t, json.Unmarshal(payload, &got))
 	assert.Equal(t, sessionID, got.SessionID)
 	assert.Equal(t, 1, got.TurnCount)
+	require.Len(t, got.PromptSkills, 2)
+	assert.Equal(t, new(0), got.PromptSkills[0].PromptOrdinal)
+	require.Len(t, got.PromptSkills[0].Skills, 2)
+	assert.Equal(t, "review", got.PromptSkills[0].Skills[0].SkillName)
+	assert.Nil(t, got.PromptSkills[0].Skills[0].ToolCall)
+	assert.Equal(t, "check", got.PromptSkills[0].Skills[1].SkillName)
+	require.NotNil(t, got.PromptSkills[0].Skills[1].ToolCall)
+	assert.Equal(t, "tu_1", got.PromptSkills[0].Skills[1].ToolCall.ToolUseID)
+	assert.Equal(t, new(2), got.PromptSkills[1].PromptOrdinal)
+	require.Len(t, got.PromptSkills[1].Skills, 1)
+	assert.Equal(t, "ship", got.PromptSkills[1].Skills[0].SkillName)
 	assert.Equal(t, 1, got.ToolCallCount)
 	assert.Equal(t, int64(6000), got.TotalDurationMs)
 	tool, unattributed := int64(0), int64(6000)
@@ -123,7 +136,7 @@ func timingExecutionEvents() []db.ToolResultEvent {
 	}
 }
 
-func seedTimingFixture(t *testing.T, d *db.DB, sessionID string, measured bool) {
+func seedTimingFixture(t *testing.T, d *archivedb.DB, sessionID string, measured bool) {
 	t.Helper()
 	const (
 		startedAt = "2026-04-26T10:00:00Z"
@@ -143,6 +156,7 @@ func seedTimingFixture(t *testing.T, d *db.DB, sessionID string, measured bool) 
 			Ordinal:       0,
 			Role:          "user",
 			Content:       "go",
+			DirectSkills:  db.SkillInvocations{{SkillName: "review"}},
 			ContentLength: 2,
 			Timestamp:     "2026-04-26T10:00:00Z",
 		},
@@ -157,6 +171,7 @@ func seedTimingFixture(t *testing.T, d *db.DB, sessionID string, measured bool) 
 			ToolCalls: []db.ToolCall{
 				{
 					ToolName:  "Bash",
+					SkillName: "check",
 					Category:  "Bash",
 					ToolUseID: "tu_1",
 					InputJSON: "{}",
@@ -168,6 +183,7 @@ func seedTimingFixture(t *testing.T, d *db.DB, sessionID string, measured bool) 
 			Ordinal:       2,
 			Role:          "user",
 			Content:       "ok",
+			DirectSkills:  db.SkillInvocations{{SkillName: "ship"}},
 			ContentLength: 2,
 			Timestamp:     "2026-04-26T10:00:06Z",
 		},
@@ -179,6 +195,7 @@ func seedTimingFixture(t *testing.T, d *db.DB, sessionID string, measured bool) 
 }
 
 func TestHandleSessionTimingWithoutCallsMatchesContract(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	dbtest.SeedSession(t, te.db, "timing-no-calls", "timing-test")
 	w := te.get(t, "/api/v1/sessions/timing-no-calls/timing")

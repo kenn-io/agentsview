@@ -26,6 +26,7 @@ import (
 // Session lifecycle changes notify background consumers. Restores also broadcast
 // sessions so open lists refresh; a failed restore emits neither notification.
 func TestSessionMutationRoutesNotifyAndRestoreBroadcasts(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "test.db")
 	database := dbtest.OpenTestDBAt(t, dbPath)
@@ -85,6 +86,8 @@ func TestSessionMutationRoutesNotifyAndRestoreBroadcasts(t *testing.T) {
 	w = do(http.MethodPost, "/api/v1/sessions/batch-delete",
 		`{"session_ids":["sess-1"]}`)
 	require.Equal(t, http.StatusNoContent, w.Code, "body: %s", w.Body.String())
+	// An inaccessible image directory cannot undo a committed deletion.
+	database.SetAssetsDir(dbPath)
 	w = do(http.MethodDelete, "/api/v1/sessions/sess-1/permanent", "")
 	require.Equal(t, http.StatusNoContent, w.Code, "body: %s", w.Body.String())
 	require.Equal(t, int32(4), notified.Load(),
@@ -112,6 +115,7 @@ func TestSessionMutationRoutesNotifyAndRestoreBroadcasts(t *testing.T) {
 }
 
 func TestSessionMutationRoutesFanOutToAllNotifiers(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "test.db")
 	database := dbtest.OpenTestDBAt(t, dbPath)
@@ -156,6 +160,7 @@ func (w *cancelOnProgressWriter) Write(b []byte) (int, error) {
 // cancellation mid-scan has already changed eligibility even though the
 // scan itself returns an error.
 func TestSecretScanNotifiesOnPartialCommit(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "test.db")
 	database := dbtest.OpenTestDBAt(t, dbPath)

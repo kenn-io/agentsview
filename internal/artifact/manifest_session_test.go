@@ -57,6 +57,8 @@ func TestManifestSessionMatchesDBSessionWireFormat(t *testing.T) {
 		// Labels are user-owned archive metadata, like stars; they stay with
 		// the archive that recorded them.
 		delete(fields, "labels")
+		// Models are derived from messages at list time, not archive content.
+		delete(fields, "models")
 		return canonicalJSON(fields)
 	}
 

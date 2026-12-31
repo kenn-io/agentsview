@@ -18,6 +18,7 @@ import (
 // after a rename is caught too. This replaces the enum-sync guard that the dropped
 // order_by enum tag used to provide.
 func TestSortKeysMatchDoc(t *testing.T) {
+	t.Parallel()
 	field, ok := reflect.TypeFor[sessionFilterInput]().FieldByName("OrderBy")
 	require.True(t, ok, "sessionFilterInput.OrderBy field")
 	doc := field.Tag.Get("doc")

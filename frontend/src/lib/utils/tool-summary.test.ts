@@ -12,6 +12,13 @@ function call(partial: Partial<ToolCall>): ToolCall {
 }
 
 describe("summarizeToolCall", () => {
+  it("shows Python without a shell prompt", () => {
+    const input_json = JSON.stringify({ command: "print(12)\nprint(34)" });
+    expect(
+      summarizeToolCall(call({ tool_name: "code_interpreter", category: "Bash", input_json })),
+    ).toBe("print(12)");
+  });
+
   it("returns null for malformed input_json", () => {
     expect(
       summarizeToolCall(call({ tool_name: "Read", category: "Read", input_json: "{not json" })),
@@ -32,6 +39,21 @@ describe("summarizeToolCall", () => {
         }),
       ),
     ).toBeNull();
+  });
+
+  it.each([
+    ["web_search", { type: "search", query: "fts5 syntax" }, "fts5 syntax"],
+    ["web_search", { type: "search", queries: ["fts5 syntax", "fts5 rank"] }, "fts5 syntax"],
+    [
+      "web_search",
+      { type: "open_page", url: "https://sqlite.org/fts5.html" },
+      "https://sqlite.org/fts5.html",
+    ],
+    ["tool_search", { query: "lookup manual", limit: 8 }, "lookup manual"],
+  ])("shows what %s searched for", (tool_name, input, want) => {
+    expect(
+      summarizeToolCall(call({ tool_name, category: "Tool", input_json: JSON.stringify(input) })),
+    ).toBe(want);
   });
 
   describe("Bash", () => {
@@ -86,6 +108,18 @@ describe("summarizeToolCall", () => {
   });
 
   describe("Read", () => {
+    it.each([{ pattern: "*.go" }, { path: "src", pattern: "*.go" }])(
+      "shows the Pi find pattern for %j",
+      (input) => {
+        const find = call({
+          tool_name: "find",
+          category: "Read",
+          input_json: JSON.stringify(input),
+        });
+        expect(summarizeToolCall(find)).toBe("*.go");
+      },
+    );
+
     it("appends a line count from result_content", () => {
       expect(
         summarizeToolCall(
@@ -145,7 +179,7 @@ describe("summarizeToolCall", () => {
       ).toBeNull();
     });
 
-    it("omits the suffix when the file reads as zero lines", () => {
+    it("counts a file that reads as a single blank line", () => {
       expect(
         summarizeToolCall(
           call({
@@ -155,7 +189,7 @@ describe("summarizeToolCall", () => {
             result_content: "\n",
           }),
         ),
-      ).toBe("a.txt");
+      ).toBe("a.txt (1 lines)");
     });
   });
 
@@ -190,6 +224,18 @@ describe("summarizeToolCall", () => {
           }),
         ),
       ).toBe("main.go (+1 -1)");
+    });
+
+    it("counts a blank line in an Edit", () => {
+      expect(
+        summarizeToolCall(
+          call({
+            tool_name: "Edit",
+            category: "Edit",
+            input_json: JSON.stringify({ file_path: "main.go", old_string: "\n", new_string: "" }),
+          }),
+        ),
+      ).toBe("main.go (+0 -1)");
     });
 
     it("treats an empty old_string (insertion) as -0", () => {
@@ -272,6 +318,18 @@ describe("summarizeToolCall", () => {
           }),
         ),
       ).toBe("out.txt (+2)");
+    });
+
+    it("counts content that is a single blank line", () => {
+      expect(
+        summarizeToolCall(
+          call({
+            tool_name: "Write",
+            category: "Write",
+            input_json: JSON.stringify({ file_path: "out.txt", content: "\n" }),
+          }),
+        ),
+      ).toBe("out.txt (+1)");
     });
 
     it("omits the suffix when content is absent", () => {
@@ -602,7 +660,7 @@ describe("summarizeToolCall", () => {
             input_json: JSON.stringify({ file_path: path }),
           }),
         ),
-      ).toBe(path.slice(0, 100) + "…");
+      ).toBe(path.slice(0, 99) + "…");
     });
 
     it("preserves short and root-marked absolute paths", () => {

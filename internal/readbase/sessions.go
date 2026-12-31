@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
-// Row is a row from either a local driver or the Quack transport.
+// Row is a row from a database driver.
 type Row interface{ Scan(...any) error }
 
 // SessionsBackend supplies every SQL operation and typed loader for session reads.
@@ -20,11 +22,12 @@ type SessionsBackend interface {
 	StarredSessionIDsSQL() (string, []any)
 	PinnedMessagesSQL(string, string) (string, []any)
 	TrashedSessionsSQL(string) string
-	ChildSessionsSQL(string) string
+	ChildSessionsSQL(string, string) (string, []any)
+	SessionTreeMarkerSQL(string) (string, []any)
 	AllMessagesSQL() string
-	SessionVersionSQL() string
+	SessionVersionColumns() string
 	GetMachineMetadataSQL(prefix string) (string, []any)
-	ListSecretFindingsSQL(f db.SecretFindingFilter) (string, []any)
+	ListSecretFindingsSQL(f annotationdb.SecretFindingFilter) (string, []any)
 	MessageWindowSQL(string, db.MessageWindow) (string, []any, bool)
 	// ScanMessages reports terminal rows.Err().
 	ScanMessages(db.MessageRows) ([]db.Message, error)
@@ -36,8 +39,8 @@ type SessionsBackend interface {
 	Dialect() db.QueryDialect
 	SessionColumns(bool) string
 	// ScanSessions reports terminal rows.Err().
-	ScanSessions(*sql.Rows, bool) ([]db.Session, error)
-	EncodeCursor(db.SessionCursor) string
+	ScanSessions(*sql.Rows, bool, bool) ([]db.Session, error)
+	EncodeCursor(db.SessionCursor) (string, error)
 	DecodeCursor(string) (db.SessionCursor, error)
 	SidebarSQL(db.SessionFilter, db.QueryDialect) (string, []any)
 	SessionSQL(bool) string
@@ -58,46 +61,47 @@ func NewSessions(backend SessionsBackend) Sessions {
 	return Sessions{backend: backend}
 }
 
-func (s Sessions) ListSessions(ctx context.Context, f db.SessionFilter) (db.SessionPage, error) {
+func (s Sessions) ListSessions(ctx context.Context, f db.SessionFilter) (listingdb.SessionPage, error) {
 	f.Limit = db.NormalizeSessionLimit(f.Limit)
 	dialect := s.backend.Dialect()
 	where, args := db.BuildSessionFilterSQL(f, dialect)
-	rs := db.ResolveSort(f)
+	rs := listingdb.ResolveSort(f)
 	total := 0
 	var cur db.SessionCursor
 	if f.Cursor != "" {
 		var err error
 		cur, err = s.backend.DecodeCursor(f.Cursor)
 		if err != nil {
-			return db.SessionPage{}, err
+			return listingdb.SessionPage{}, err
 		}
 		total = cur.Total
 	}
-	var exclusions *db.SessionExclusionCounts
+	var exclusions *listingdb.SessionExclusionCounts
 	if f.WantsExclusionCounts() {
 		var err error
-		total, exclusions, err = db.CountSessionExclusions(ctx, s.backend, f, dialect)
+		total, exclusions, err = listingdb.CountSessionExclusions(ctx, s.backend, f, dialect)
 		if err != nil {
-			return db.SessionPage{}, fmt.Errorf("counting session exclusions: %w", err)
+			return listingdb.SessionPage{}, fmt.Errorf("counting session exclusions: %w", err)
 		}
 	} else if total <= 0 {
 		if err := s.backend.QueryRowContext(ctx,
 			CountSessionsSQL(dialect.SignedAggregate("COUNT(*)"), where), args...,
 		).Scan(&total); err != nil {
-			return db.SessionPage{}, fmt.Errorf("counting %s sessions: %w", s.backend.MemoryBackendName(), err)
+			return listingdb.SessionPage{}, fmt.Errorf("counting %s sessions: %w", s.backend.MemoryBackendName(), err)
 		}
 	}
 	cursorArgs := append([]any{}, args...)
 	pageBuilder := db.NewQueryBuilder(dialect, len(args))
 	cursorWhere := where
 	if f.Cursor != "" {
-		vals, err := db.CursorPredicateValues(cur, rs)
+		vals, err := listingdb.CursorPredicateValues(cur, rs)
 		if err != nil {
-			return db.SessionPage{}, err
+			return listingdb.SessionPage{}, err
 		}
 		cursorWhere += " AND " + pageBuilder.CursorPredicate(rs, f, vals, cur.ID)
 	}
 	columns := s.backend.SessionColumns(f.IncludeSource)
+	columns, activity := dialect.SessionPageColumns(columns, rs)
 	query := "SELECT " + columns +
 		" FROM sessions WHERE " + cursorWhere + " " +
 		pageBuilder.OrderByClause(rs, f) + " " +
@@ -105,22 +109,29 @@ func (s Sessions) ListSessions(ctx context.Context, f db.SessionFilter) (db.Sess
 	cursorArgs = append(cursorArgs, pageBuilder.Args()...)
 	rows, err := s.backend.QueryContext(ctx, query, cursorArgs...) //nolint:kennlint // rowserrcheck: ScanSessions checks rows.Err().
 	if err != nil {
-		return db.SessionPage{}, fmt.Errorf("querying %s sessions: %w", s.backend.MemoryBackendName(), err)
+		return listingdb.SessionPage{}, fmt.Errorf("querying %s sessions: %w", s.backend.MemoryBackendName(), err)
 	}
 	defer rows.Close()
-	sessions, err := s.backend.ScanSessions(rows, f.IncludeSource)
+	sessions, err := s.backend.ScanSessions(rows, f.IncludeSource, activity)
 	if err != nil {
-		return db.SessionPage{}, err
+		return listingdb.SessionPage{}, err
 	}
 	exclusions.LoadChildren(ctx, s.backend, f, dialect, total)
-	page := db.BuildSessionPage(sessions, total, f, rs, s.backend.EncodeCursor)
+	page, err := listingdb.BuildSessionPage(sessions, total, f, rs, s.backend.EncodeCursor)
+	if err != nil {
+		return listingdb.SessionPage{}, err
+	}
+	if err := listingdb.LoadSessionModels(ctx, s.backend, dialect, page.Sessions); err != nil {
+		return listingdb.SessionPage{}, err
+	}
 	page.ExclusionCounts = exclusions
 	return page, nil
 }
 
-func (s Sessions) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (db.SidebarSessionIndex, error) {
+func (s Sessions) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (listingdb.SidebarSessionIndex, error) {
 	f.IncludeChildren = true
 	f.IncludeOrphans = true
+	f.SidebarTree = true
 	if f.Limit > 0 || f.Cursor != "" || f.Starred {
 		return s.getSidebarSessionIndexPage(ctx, f)
 	}
@@ -128,31 +139,30 @@ func (s Sessions) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter
 	dialect := s.backend.Dialect()
 	rootFilter := f
 	rootFilter.IncludeChildren = false
-	rootWhere, args := db.BuildSessionBaseFilterSQL(rootFilter, dialect)
-	rootWhere += " AND " + db.BuildCanonicalRootWhere(dialect, "sessions", f.IncludeOrphans)
+	rootWhere, args := db.BuildSidebarRootSQL(rootFilter, dialect)
 	query := CountSessionsSQL(dialect.SignedAggregate("COUNT(*)"), rootWhere)
 	var total int
 	if err := s.backend.QueryRowContext(ctx, query, args...).Scan(&total); err != nil {
-		return db.SidebarSessionIndex{}, fmt.Errorf("counting %s sidebar roots: %w", s.backend.MemoryBackendName(), err)
+		return listingdb.SidebarSessionIndex{}, fmt.Errorf("counting %s sidebar roots: %w", s.backend.MemoryBackendName(), err)
 	}
 	query, args = s.backend.SidebarSQL(f, dialect)
 	rows, err := s.backend.QueryContext(ctx, query, args...)
 	if err != nil {
-		return db.SidebarSessionIndex{}, fmt.Errorf("querying %s sidebar session index: %w", s.backend.MemoryBackendName(), err)
+		return listingdb.SidebarSessionIndex{}, fmt.Errorf("querying %s sidebar session index: %w", s.backend.MemoryBackendName(), err)
 	}
 
 	defer rows.Close()
 
-	index := db.SidebarSessionIndex{Sessions: []db.SidebarSessionIndexRow{}, Total: total}
+	index := listingdb.SidebarSessionIndex{Sessions: []listingdb.SidebarSessionIndexRow{}, Total: total}
 	for rows.Next() {
 		row, err := s.scanSidebarRow(rows, nil)
 		if err != nil {
-			return db.SidebarSessionIndex{}, err
+			return listingdb.SidebarSessionIndex{}, err
 		}
 		index.Sessions = append(index.Sessions, row)
 	}
 	if err := rows.Err(); err != nil {
-		return db.SidebarSessionIndex{}, fmt.Errorf("iterating %s sidebar session index: %w", s.backend.MemoryBackendName(), err)
+		return listingdb.SidebarSessionIndex{}, fmt.Errorf("iterating %s sidebar session index: %w", s.backend.MemoryBackendName(), err)
 	}
 	return index, nil
 }
@@ -187,41 +197,52 @@ func (s Sessions) ListTrashedSessions(ctx context.Context) ([]db.Session, error)
 		return nil, fmt.Errorf("listing %s trash: %w", s.backend.MemoryBackendName(), err)
 	}
 	defer rows.Close()
-	return s.backend.ScanSessions(rows, false)
+	return s.backend.ScanSessions(rows, false, false)
 }
 
 func (s Sessions) GetChildSessions(ctx context.Context, parentID string) ([]db.Session, error) {
-	rows, err := s.backend.QueryContext(ctx, s.backend.ChildSessionsSQL(s.backend.SessionColumns(false)), parentID) //nolint:kennlint // rowserrcheck: ScanSessions checks rows.Err().
+	query, args := s.backend.ChildSessionsSQL(s.backend.SessionColumns(false), parentID)
+	rows, err := s.backend.QueryContext(ctx, query, args...) //nolint:kennlint // rowserrcheck: ScanSessions checks rows.Err().
 	if err != nil {
 		return nil, fmt.Errorf("querying %s child sessions: %w", s.backend.MemoryBackendName(), err)
 	}
 	defer rows.Close()
-	return s.backend.ScanSessions(rows, false)
+	return s.backend.ScanSessions(rows, false, false)
+}
+
+type sessionVersionRow struct {
+	count       int
+	mtime       sql.NullInt64
+	hash        sql.NullString
+	updated     any
+	fingerprint string
+}
+
+func (v *sessionVersionRow) fields() []any {
+	return []any{&v.count, &v.mtime, &v.hash, &v.updated, &v.fingerprint}
+}
+
+func (v *sessionVersionRow) version(backend SessionsBackend) int64 {
+	mtime, hash := "", ""
+	if v.mtime.Valid {
+		mtime = strconv.FormatInt(v.mtime.Int64, 10)
+	}
+	if v.hash.Valid {
+		hash = v.hash.String
+	}
+	return db.SessionVersionMarker(mtime, hash, backend.FormatTime(v.updated), v.fingerprint)
 }
 
 func (s Sessions) GetSessionVersion(ctx context.Context, id string) (int, int64, bool) {
-	var count int
-	var fileMtime sql.NullInt64
-	var fileHash sql.NullString
-	var updated any
-	var fingerprint string
-	err := s.backend.QueryRowContext(ctx, s.backend.SessionVersionSQL(), id).Scan(&count, &fileMtime, &fileHash, &updated, &fingerprint)
-	if err != nil {
+	var v sessionVersionRow
+	if err := s.backend.QueryRowContext(ctx, "SELECT "+s.backend.SessionVersionColumns()+" FROM sessions WHERE id = ?", id).Scan(v.fields()...); err != nil {
 		return 0, 0, false
 	}
-	fileMtimePart := ""
-	if fileMtime.Valid {
-		fileMtimePart = strconv.FormatInt(fileMtime.Int64, 10)
-	}
-	fileHashPart := ""
-	if fileHash.Valid {
-		fileHashPart = fileHash.String
-	}
-	return count, db.SessionVersionMarker(fileMtimePart, fileHashPart, s.backend.FormatTime(updated), fingerprint), true
+	return v.count, v.version(s.backend), true
 }
 
-func (s Sessions) scanSidebarRow(rows *sql.Rows, dest []any) (db.SidebarSessionIndexRow, error) {
-	var row db.SidebarSessionIndexRow
+func (s Sessions) scanSidebarRow(rows *sql.Rows, dest []any) (listingdb.SidebarSessionIndexRow, error) {
+	var row listingdb.SidebarSessionIndexRow
 	var startedAt, endedAt, createdAt any
 	dest = append(dest,
 		&row.ID, &row.ParentSessionID, &row.RelationshipType,
@@ -232,7 +253,7 @@ func (s Sessions) scanSidebarRow(rows *sql.Rows, dest []any) (db.SidebarSessionI
 		&row.TranscriptRevision, &row.IsAutomated, &row.IsTeammate,
 	)
 	if err := rows.Scan(dest...); err != nil {
-		return db.SidebarSessionIndexRow{}, fmt.Errorf("scanning %s sidebar session index: %w", s.backend.MemoryBackendName(), err)
+		return listingdb.SidebarSessionIndexRow{}, fmt.Errorf("scanning %s sidebar session index: %w", s.backend.MemoryBackendName(), err)
 	}
 	if v := s.backend.FormatTime(startedAt); v != "" {
 		row.StartedAt = &v
@@ -244,7 +265,7 @@ func (s Sessions) scanSidebarRow(rows *sql.Rows, dest []any) (db.SidebarSessionI
 	return row, nil
 }
 
-func (s Sessions) getSidebarSessionIndexPage(ctx context.Context, f db.SessionFilter) (db.SidebarSessionIndex, error) {
+func (s Sessions) getSidebarSessionIndexPage(ctx context.Context, f db.SessionFilter) (listingdb.SidebarSessionIndex, error) {
 	f.Limit = db.NormalizeSessionLimit(f.Limit)
 	dialect := s.backend.Dialect()
 	var cur db.SessionCursor
@@ -252,21 +273,21 @@ func (s Sessions) getSidebarSessionIndexPage(ctx context.Context, f db.SessionFi
 		var err error
 		cur, err = s.backend.DecodeCursor(f.Cursor)
 		if err != nil {
-			return db.SidebarSessionIndex{}, err
+			return listingdb.SidebarSessionIndex{}, err
 		}
 	}
-	index := db.SidebarSessionIndex{Sessions: []db.SidebarSessionIndexRow{}, Total: cur.Total}
+	index := listingdb.SidebarSessionIndex{Sessions: []listingdb.SidebarSessionIndexRow{}, Total: cur.Total}
 	queries := SessionQueries{}
 	if index.Total <= 0 {
 		query, args := queries.SidebarRootPageSQL(f, dialect, cur, true)
 		if err := s.backend.QueryRowContext(ctx, query, args...).Scan(&index.Total); err != nil {
-			return db.SidebarSessionIndex{}, fmt.Errorf("counting %s sidebar roots: %w", s.backend.MemoryBackendName(), err)
+			return listingdb.SidebarSessionIndex{}, fmt.Errorf("counting %s sidebar roots: %w", s.backend.MemoryBackendName(), err)
 		}
 	}
 	query, args := queries.SidebarRootPageSQL(f, dialect, cur, false)
 	rows, err := s.backend.QueryContext(ctx, query, args...)
 	if err != nil {
-		return db.SidebarSessionIndex{}, fmt.Errorf("querying %s sidebar root page: %w", s.backend.MemoryBackendName(), err)
+		return listingdb.SidebarSessionIndex{}, fmt.Errorf("querying %s sidebar root page: %w", s.backend.MemoryBackendName(), err)
 	}
 	defer rows.Close()
 	ids := []string{}
@@ -275,30 +296,33 @@ func (s Sessions) getSidebarSessionIndexPage(ctx context.Context, f db.SessionFi
 		var id string
 		var activity any
 		if err := rows.Scan(&id, &activity); err != nil {
-			return db.SidebarSessionIndex{}, fmt.Errorf("scanning %s sidebar root page: %w", s.backend.MemoryBackendName(), err)
+			return listingdb.SidebarSessionIndex{}, fmt.Errorf("scanning %s sidebar root page: %w", s.backend.MemoryBackendName(), err)
 		}
 		ids = append(ids, id)
 		activities = append(activities, s.backend.FormatTime(activity))
 	}
 	if err := rows.Err(); err != nil {
-		return db.SidebarSessionIndex{}, fmt.Errorf("iterating %s sidebar root page: %w", s.backend.MemoryBackendName(), err)
+		return listingdb.SidebarSessionIndex{}, fmt.Errorf("iterating %s sidebar root page: %w", s.backend.MemoryBackendName(), err)
 	}
 	if err := rows.Close(); err != nil {
-		return db.SidebarSessionIndex{}, err
+		return listingdb.SidebarSessionIndex{}, err
 	}
 	if len(ids) == 0 {
 		return index, nil
 	}
 	if len(ids) > f.Limit {
 		ids = ids[:f.Limit]
-		index.NextCursor = s.backend.EncodeCursor(db.SessionCursor{
+		index.NextCursor, err = s.backend.EncodeCursor(db.SessionCursor{
 			EndedAt: activities[f.Limit-1], ID: ids[f.Limit-1], Total: index.Total,
 		})
+		if err != nil {
+			return listingdb.SidebarSessionIndex{}, err
+		}
 	}
 	query, args = queries.SidebarTreePageSQL(f, dialect, ids)
 	treeRows, err := s.backend.QueryContext(ctx, query, args...)
 	if err != nil {
-		return db.SidebarSessionIndex{}, fmt.Errorf("querying %s sidebar tree page: %w", s.backend.MemoryBackendName(), err)
+		return listingdb.SidebarSessionIndex{}, fmt.Errorf("querying %s sidebar tree page: %w", s.backend.MemoryBackendName(), err)
 	}
 	defer treeRows.Close()
 	// A session reachable from several roots belongs to the earliest root.
@@ -307,7 +331,7 @@ func (s Sessions) getSidebarSessionIndexPage(ctx context.Context, f db.SessionFi
 		var rootID string
 		row, err := s.scanSidebarRow(treeRows, []any{&rootID})
 		if err != nil {
-			return db.SidebarSessionIndex{}, err
+			return listingdb.SidebarSessionIndex{}, err
 		}
 		if _, exists := seen[row.ID]; exists {
 			continue
@@ -316,7 +340,39 @@ func (s Sessions) getSidebarSessionIndexPage(ctx context.Context, f db.SessionFi
 		index.Sessions = append(index.Sessions, row)
 	}
 	if err := treeRows.Err(); err != nil {
-		return db.SidebarSessionIndex{}, fmt.Errorf("iterating %s sidebar tree page: %w", s.backend.MemoryBackendName(), err)
+		return listingdb.SidebarSessionIndex{}, fmt.Errorf("iterating %s sidebar tree page: %w", s.backend.MemoryBackendName(), err)
 	}
 	return index, nil
+}
+
+// GetSessionTreeMarker reads the parent and its direct children together.
+func (s Sessions) GetSessionTreeMarker(ctx context.Context, id string) (db.SessionTreeSnapshot, error) {
+	query, args := s.backend.SessionTreeMarkerSQL(id)
+	rows, err := s.backend.QueryContext(ctx, query, args...)
+	if err != nil {
+		return db.SessionTreeSnapshot{}, err
+	}
+	defer rows.Close()
+	var parent *db.SessionTreeEntry
+	var children []db.SessionTreeEntry
+	for rows.Next() {
+		var e db.SessionTreeEntry
+		var v sessionVersionRow
+		if err := rows.Scan(append([]any{&e.ID}, v.fields()...)...); err != nil {
+			return db.SessionTreeSnapshot{}, err
+		}
+		e.Count, e.Version = v.count, v.version(s.backend)
+		if e.ID == id {
+			parent = &e
+		} else {
+			children = append(children, e)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return db.SessionTreeSnapshot{}, err
+	}
+	if parent == nil {
+		return db.SessionTreeSnapshot{}, errors.New("session not found")
+	}
+	return db.NewSessionTreeSnapshot(append([]db.SessionTreeEntry{*parent}, children...))
 }

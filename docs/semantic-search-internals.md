@@ -51,8 +51,9 @@ The index does not embed every message individually. The embeddable universe —
   `is_sidechain` transitions, and a size cap of `4 × max_input_chars` runes. A
   run closes after the message that reaches the cap; the next message starts a
   new run keyed by its own first member. Sidechain blocks form separate runs.
-  Member texts are joined in ordinal order with a single blank line (`"\n\n"`);
-  no role labels, markers, or metadata are injected into the embedded text.
+  Member texts are joined in ordinal order with a single blank line
+  (`"\n\n"`); no role labels, markers, or metadata are injected into the
+  embedded text.
 
 The boundary term is deliberately "embeddable user row", not "human turn": user
 rows the system-prefix filter excludes (interruptions, task notifications,
@@ -156,19 +157,19 @@ exists:
   version, so the next build takes the existing first-ever full-build path.
   `embeddings activate` and `retire` also open read-write on their direct
   (no-daemon) path (`directGenerationAction` in
-  `cmd/agentsview/embeddings.go`), so against a mismatched `vectors.db` they
-  trigger the same reset and then fail with "generation not found", the reset
-  having removed every generation. `vectors.db` is disposable by design;
+  `internal/cli/vectors/embeddings.go`), so against a mismatched `vectors.db`
+  they trigger the same reset and then fail with "generation not found", the
+  reset having removed every generation. `vectors.db` is disposable by design;
   `sessions.db` is never reset this way.
 - **Read path** (read-only `Open`: CLI reads, direct-install search): `Open`
   succeeds without touching any table, but every subsequent `Search`,
   `StaleActive`, `Generations`, or `ResolveMessageUnits` call fails closed
   with the typed sentinel `vector.ErrMirrorVersionMismatch` ("vector index was
-  built by an incompatible version: run `agentsview embeddings build`") rather
-  than risk misreading rows shaped by a different scheme. The search wiring
-  maps the sentinel onto `ErrSemanticUnavailable`, so it surfaces exactly like
-  the stale-fingerprint gate — semantic search stays wired and returns
-  rebuild-required (HTTP 501) instead of silently unwiring.
+  built by an incompatible version: run `agentsview index embeddings build`")
+  rather than risk misreading rows shaped by a different scheme. The search
+  wiring maps the sentinel onto `ErrSemanticUnavailable`, so it surfaces
+  exactly like the stale-fingerprint gate — semantic search stays wired and
+  returns rebuild-required (HTTP 501) instead of silently unwiring.
 
 The mirror version and the generation fingerprint (next section) are two
 independent gates, and both are required: the version resets incompatible mirror
@@ -181,11 +182,11 @@ The vector index moves through kit's generation lifecycle: **building → active
 retired**. A generation's fingerprint is derived from `model` + `dimension` +
 the params map
 `{max_input_chars, doc_unit_scheme: "run_v1", chunk_overlap_chars}`
-(`vectorGeneration` in `cmd/agentsview/embeddings.go`), plus `query_prefix`,
-`document_prefix`, `input_suffix`, and `request_dimensions` when configured — an
-unset value is omitted from the map rather than included as `""`/`false`, so
-configs written before those keys existed keep their fingerprints.
-`chunk_overlap_chars` is computed by `vector.ChunkOverlap` —
+(`VectorGeneration` in `internal/cli/vectors/embeddings.go`), plus
+`query_prefix`, `document_prefix`, `input_suffix`, and `request_dimensions` when
+configured — an unset value is omitted from the map rather than included as
+`""`/`false`, so configs written before those keys existed keep their
+fingerprints. `chunk_overlap_chars` is computed by `vector.ChunkOverlap` —
 `max_input_chars * 15 / 100` — the same function `Open` uses for kit's
 `SplitOptions`, so the split behavior and its fingerprint can never drift apart.
 Changing any input — the model, the dimension, whether reduced output dimensions
@@ -321,13 +322,25 @@ or periodic retry. The document is attempted again only when its content changes
 (a new `content_hash`), a full rebuild clears the generation's stamps, or a
 config change creates a generation with a new fingerprint.
 
-### Scope (`include_automated`)
+### Scope (`include_automated`, `agents`, `roles`)
 
 Whether automated sessions are in the embeddable universe is stored in
-`vector_meta` (`scope_include_automated`). Changing it — in config or via the
-one-off `--include-automated` flag — forces a full mirror *reconciliation*, not
-a re-embed: it inserts or removes rows to match the new scope, but documents
-that stay in scope and are unchanged keep their existing stamps.
+`vector_meta` (`scope_include_automated`). The `[vector] agents` list is stored
+as `scope_agents`, sorted, deduplicated, and comma-joined. A missing key reads
+as an empty list, so an upgrade forces no rescan. A `[vector] roles` list that
+names one role appends `;roles=<role>` to the `scope_agents` value; with both
+roles or none, the value has no suffix and matches what older versions store.
+Before downgrading to a version without `roles`, remove the key from the config
+so that version can start. Its next build reconciles the index to include both
+roles. Only the local message store applies either list; Recall and hosted
+PostgreSQL embeddings ignore them. The scan reads both roles before filtering,
+even when only one is embedded.
+
+Changing any of these values forces a full mirror *reconciliation*, not a
+re-embed: it inserts or removes rows to match the new scope, but documents that
+stay in scope and are unchanged keep their existing stamps. `include_automated`
+can change in config or via the one-off `--include-automated` flag; `agents` and
+`roles` come only from config.
 
 The run cap is stored as `run_max_runes` in the store's metadata. A missing or
 changed cap forces one full reconciliation, including idle sessions older than
@@ -347,10 +360,10 @@ never contend with archive writes:
 - Without a daemon, the CLI takes the same `vectors.write.lock` itself and runs
   the build in-process.
 
-The after-sync scheduler debounces sync-completion signals about 30s before
-triggering a build, and never blocks sync on embedding. A build already in
-progress causes a new trigger to be dropped, not queued — the pending state is
-left set so the next debounce or backstop tick picks it up. A periodic backstop
+On AC power with no other build running, the after-sync scheduler starts a build
+within 30s of the first sync-completion signal (encoding and search results can
+finish later), and never blocks sync on embedding. Changes announced during a
+build trigger a follow-up as soon as it finishes. A periodic backstop
 (`backstop_interval`, default 24h) runs a full reconciliation independent of
 sync activity, to catch stragglers from crashes or transient encode failures; if
 a backstop tick lands while a build is already running, it's remembered so the
@@ -456,9 +469,10 @@ uniform. The HTTP response serializes `db.ContentMatch` directly; the MCP
   lexical output must not flicker with index state.
 
 Derived and embedded spans differ for capped assistant runs, sessions excluded
-from the build (`include_automated = false`), and messages newer than the last
-mirror refresh. There is deliberately no provenance discriminator field on the
-wire — the mode implies it.
+from the build (`include_automated = false` or omitted from `agents`), messages
+whose role is omitted from `roles`, and messages newer than the last mirror
+refresh. There is deliberately no provenance discriminator field on the wire —
+the mode implies it.
 
 Hybrid unit-less rows (FTS hits whose message resolves to no mirror unit) are
 classified **before** scope filtering and the RRF merge, so `scope` exclusion,
@@ -499,9 +513,9 @@ with `is_sidechain` false; session lineage still applies.
 Automation gating is deliberately ignored: derivation is structural, so matches
 inside automated sessions still get real ranges. The invariant, pinned by the
 reducer-equivalence test in `internal/db/unit_range_test.go`: derivation at any
-member ordinal of any unit produced by
-an uncapped `ScanEmbeddableUnits(include_automated = true)` scan returns
-exactly that unit's `[Ordinal, OrdinalEnd]`.
+member ordinal of any unit produced by an uncapped
+`ScanEmbeddableUnits(include_automated = true)` scan returns exactly that unit's
+`[Ordinal, OrdinalEnd]`.
 
 `subordinate` for derived rows uses the reducer's formula: session-subordinate
 (`relationship_type IN ('subagent','fork')`, or parent-linked with
@@ -514,10 +528,10 @@ backend-neutral seam, `UnitBoundsQuerier`, with two batched methods:
 `NearestUserBoundaries` (the nearest exclusive embeddable-user boundaries around
 each probe) and `RunExtents` (the first/last member ordinals of the anchor's
 same-sidechain run within an exclusive interval). `internal/db`,
-`internal/postgres`, and `internal/duckdb` each implement the seam with their
-own dialect SQL; `internal/db` never references the other stores, and co-located
-parity and reducer-parity tests in each package pin identical observable output
-across backends.
+`internal/postgres`, and `internal/clickhouse` each implement the seam with
+their own dialect SQL; `internal/db` never references the other stores, and
+co-located parity and reducer-parity tests in each package pin identical
+observable output across backends.
 
 - **Shared resolvers, SQL-only backends.** `ResolveUserBoundaries` and
   `ResolveRunExtents` own the orchestration — probe dedup, chunking at the
@@ -577,6 +591,9 @@ covers the invariants.
   content duplicated into PG so snippets and anchoring reuse the exact local
   mirror semantics (rebuilding content from `messages` at query time would
   need duplicate extraction logic that can drift).
+- Kit attaches to each application-owned chunk table for replacement and raw
+  nearest-chunk search. AgentsView owns generations, document metadata, and
+  result hydration.
 - `vector_chunks_g<id>` is one table per generation with a `halfvec(N)` column
   and an HNSW cosine index. Per-generation tables are required because a
   pgvector column has a fixed typed dimension; `halfvec` stays under HNSW's
@@ -679,10 +696,8 @@ covers the invariants.
   below k for large fetches, so each search runs
   `SET LOCAL hnsw.ef_search = clamp(k, 40, 1000)` in the query transaction.
   For k past pgvector's 1000 ceiling, `hnsw.iterative_scan = 'relaxed_order'`
-  (pgvector >= 0.8) lets the scan continue; the GUC is probed with
-  `current_setting(..., missing_ok)` first so older pgvector skips it instead
-  of aborting the transaction.
-- The hybrid keyword leg selects ILIKE candidates in recency order over the
+  lets the scan continue. Semantic search requires pgvector 0.8.0 or newer.
+- The hybrid keyword leg ranks word matches by count and recency over the
   embedded-universe predicates, resolves them to units through
   `ResolveMessageUnits` point lookups against `vector_documents`, and feeds
   the shared RRF merge — everything after candidate selection matches the
@@ -691,17 +706,20 @@ covers the invariants.
 
 ## Error taxonomy
 
-CLI and MCP hybrid requests opt into one keyword-only retry after
-`ErrSemanticUnavailable`. A successful retry returns `effective_mode: hybrid_keyword`
-and a reason in `note`. Semantic-only requests and HTTP callers that leave
+SQLite runs both hybrid lookups concurrently.
+
+After `ErrSemanticUnavailable` or `ErrSemanticTransient`, hybrid requests from
+the palette, CLI, and MCP let the keyword lookup finish or run it once if it
+never started. The response reports `effective_mode: hybrid_keyword` and a
+reason in `note`. Semantic-only requests and HTTP callers that leave
 `allow_keyword_fallback` off still receive the errors below.
 
 Two sentinel errors classify semantic/hybrid failures:
 
-| Sentinel                 | Meaning                                                                                                                                        | HTTP |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| `ErrSemanticUnavailable` | Not enabled/configured, index never finished a build, still building, stale (fingerprint mismatch), or built by an incompatible mirror version | 501  |
-| `ErrSemanticTransient`   | Embeddings endpoint unreachable or timed out at query time — retryable                                                                         | 503  |
+| Sentinel                 | Meaning                                                                                                                                                             | HTTP |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
+| `ErrSemanticUnavailable` | Not enabled/configured, local model missing, index never finished a build, still building, stale (fingerprint mismatch), or built by an incompatible mirror version | 501  |
+| `ErrSemanticTransient`   | Embeddings endpoint unreachable or timed out at query time — retryable                                                                                              | 503  |
 
 `vector.ErrMirrorVersionMismatch` is not a third sentinel at this layer: the
 search wiring translates it onto `ErrSemanticUnavailable`, preserving its
@@ -710,8 +728,9 @@ stale-fingerprint case.
 
 The distinction matters for callers: 501 means the feature will not work until
 something is configured or built; 503 means it should work and is worth
-retrying. Calls that return an error surface the cause-specific remediation
-text described in the [user-facing error taxonomy](/docs/semantic-search/#error-taxonomy).
+retrying. Calls that return an error surface the cause-specific remediation text
+described in the
+[user-facing error taxonomy](/docs/semantic-search/#error-taxonomy).
 
 ## Skill generation
 
@@ -748,4 +767,5 @@ MIT; the
 [adaptation record](https://github.com/kenn-io/agentsview/blob/main/docs/internal/episodic-memory-adaptation.md)
 documents the source and deviations. The `agentsview` binary installs standalone
 artifacts. The native `plugins/agentsview-memory` package bundles the same
-recall artifacts with the focused MCP profile and a SessionStart lifecycle hook.
+recall artifacts with the AgentsView MCP server and a SessionStart lifecycle
+hook.

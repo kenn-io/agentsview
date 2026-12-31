@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 const sid = "7d3f0e91-2c4b-4e2a-9c1b-44a7f3d8a1e2"
@@ -87,7 +88,7 @@ func rawFromDB(t *testing.T, msgs []db.Message) ([]friction.RawMessage, []fricti
 		for i, tc := range m.ToolCalls {
 			c := friction.RawToolCall{
 				MessageOrdinal: m.Ordinal, CallIndex: i,
-				ToolName: tc.ToolName, Category: tc.Category,
+				ToolName: tc.ToolName, ToolUseID: tc.ToolUseID, Category: tc.Category,
 				InputJSON: tc.InputJSON, ResultContent: tc.ResultContent,
 				Timestamp: at, FilePath: tc.FilePath,
 			}
@@ -120,6 +121,42 @@ func detectors(sigs []friction.Signal) []string {
 		out = append(out, s.Detector)
 	}
 	return out
+}
+
+func TestCodexPatchEventsPreserveChurnWithoutRunaway(t *testing.T) {
+	var rows []db.Message
+	for i := range 50 {
+		ordinal := i * 3
+		rows = append(rows, db.Message{SessionID: sid, Ordinal: ordinal, Role: "assistant", Timestamp: ts(i), ToolCalls: []db.ToolCall{{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf("script %d", i)}}})
+		for j, path := range []string{"src/a.go", "src/b.go"} {
+			rows = append(rows, db.Message{SessionID: sid, Ordinal: ordinal + j + 1, Role: "assistant", Timestamp: ts(i), SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: path}}})
+		}
+	}
+	check := func(t *testing.T, messages []db.Message) {
+		t.Helper()
+		u, err := ingest.ComputeSessionFriction(db.Session{ID: sid, Agent: "codex"}, messages, nil, ingest.FrictionOptions{})
+		require.NoError(t, err)
+		var churn []string
+		for _, finding := range u.Findings {
+			assert.NotEqual(t, friction.PatternDetector(friction.PatternIterationRunaway), finding.Detector)
+			if finding.Detector == friction.PatternDetector(friction.PatternEditChurn) {
+				churn = append(churn, finding.Text)
+			}
+		}
+		require.Len(t, churn, 2)
+		assert.Contains(t, churn[0]+churn[1], "a.go")
+		assert.Contains(t, churn[0]+churn[1], "b.go")
+	}
+	t.Run("ingest", func(t *testing.T) { check(t, rows) })
+	t.Run("archive", func(t *testing.T) {
+		d := dbtest.OpenTestDB(t)
+		dbtest.SeedSession(t, d, sid, "app", dbtest.WithMessageCount(len(rows)))
+		dbtest.SeedMessages(t, d, rows...)
+		stored, ok, err := d.GetFrictionMessages(t.Context(), sid)
+		require.NoError(t, err)
+		require.True(t, ok)
+		check(t, stored)
+	})
 }
 
 func TestArchivedClaudeSession(t *testing.T) {
@@ -287,7 +324,7 @@ func TestArchivedOpenHandsActionSummary(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(filepath.Join(session, "events", "event-00001-action.json"), event, 0o600))
-			provider, ok := parser.NewProvider(parser.AgentOpenHands, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := providers.New(parser.AgentOpenHands, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			ref, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{StoredFilePath: session})
 			require.NoError(t, err)

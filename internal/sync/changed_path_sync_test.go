@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -12,9 +13,69 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
+func TestSyncChangedPathPlanGrokDeletedSession(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	database := dbtest.OpenTestDB(t)
+	missingSummary := filepath.Join(root, "D%3A%5CRepos", "session-1", "summary.json")
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
+		ID: "grok:session-1", Agent: "grok", Project: "fixture", Machine: "remote", FilePath: &missingSummary,
+	}))
+	liveSummary := filepath.Join(root, "D%3A%5CRepos", "session-2", "summary.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(liveSummary), 0o755))
+	require.NoError(t, os.WriteFile(liveSummary, []byte(`{"summary":"Present session","firstPrompt":"hello"}`), 0o644))
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "remote", Ephemeral: true,
+	})
+	t.Cleanup(engine.Close)
+	path := filepath.Join(root, "D%3A%5CRepos", "session-1", "updates.jsonl")
+	livePath := filepath.Join(filepath.Dir(liveSummary), "updates.jsonl")
+	plan, err := engine.PlanChangedPathsContext(t.Context(), []string{path, livePath})
+	require.NoError(t, err)
+	assert.Empty(t, plan.FallbackProviders)
+	result, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
+	require.NoError(t, err)
+	assert.Zero(t, result.Stats.Failed)
+	retained, err := database.GetSession(t.Context(), "grok:session-1")
+	require.NoError(t, err)
+	require.NotNil(t, retained)
+	assert.Nil(t, retained.DeletedAt)
+	live, err := database.GetSession(t.Context(), "grok:session-2")
+	require.NoError(t, err)
+	require.NotNil(t, live)
+}
+
+func TestSyncChangedPathPlanSourceRefreshFullParseCause(t *testing.T) {
+	fx := newEngineFixture(t)
+	t.Cleanup(fx.engine.Close)
+	path := fx.writeClaudeSession(t, "proj", "source-refresh.jsonl", "first")
+	require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.ClaudeUserJSON("second", "2024-01-01T00:00:02Z") + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	plan, err := fx.engine.PlanChangedPathsContext(t.Context(), []string{path})
+	require.NoError(t, err)
+	require.Len(t, plan.Files, 1)
+	scope := plan.PruneScope(map[string]struct{}{path: {}})
+	require.Len(t, scope.Files, 1)
+	logs := syncfixture.CaptureCompressedRolloutLog(t)
+	result, err := fx.engine.SyncChangedPathPlanWithOptionsContext(t.Context(), plan, ChangedPathSyncOptions{ForceFullParse: scope}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Stats.Synced)
+	assert.Contains(t, logs.String(), "full parse claude "+path+": source refresh")
+	fx.engine.SyncAllForceParse(t.Context(), nil)
+	assert.Contains(t, logs.String(), "full parse claude "+path+": forced full sync")
+}
+
 func TestSyncChangedPathPlanDoesNotTombstonePendingDeletion(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	deletedPath := filepath.Join(t.TempDir(), "deleted.jsonl")
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -37,6 +98,7 @@ func TestSyncChangedPathPlanDoesNotTombstonePendingDeletion(t *testing.T) {
 }
 
 func TestSyncChangedPathPlanReportsOnlyMtimeCacheSuppression(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "cached.jsonl")
@@ -45,19 +107,19 @@ func TestSyncChangedPathPlanReportsOnlyMtimeCacheSuppression(t *testing.T) {
 		Provider: parser.AgentCowork, Key: path,
 		DisplayPath: path, FingerprintKey: path,
 	}
-	provider := newProcessFixtureProvider(source, fingerprint, parser.ParseOutcome{})
+	provider := syncfixture.NewFixtureProvider(source, fingerprint, parser.ParseOutcome{})
 	provider.Caps.Sync.SkipCacheFreshWithoutStoredRow = true
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCowork: {root}},
 		Machine:   "remote", Ephemeral: true,
-		ProviderFactories: []parser.ProviderFactory{processFixtureFactory{provider: provider}},
+		ProviderFactories: []parser.ProviderFactory{syncfixture.FixtureFactory{Provider: provider}},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			parser.AgentCowork: parser.ProviderMigrationProviderAuthoritative,
 		},
 	})
 	t.Cleanup(engine.Close)
-	cacheKey := providerAgentSkipCacheKey(path, parser.AgentCowork)
-	engine.skipCache[cacheKey] = fingerprint.MTimeNS
+	cacheKey := sessionwrite.ProviderAgentSkipCacheKey(path, parser.AgentCowork)
+	engine.writer.SkipCache[cacheKey] = fingerprint.MTimeNS
 	file := parser.DiscoveredFile{
 		Path: path, Agent: parser.AgentCowork,
 		ProviderSource: &source, ProviderProcess: true,
@@ -76,10 +138,11 @@ func TestSyncChangedPathPlanReportsOnlyMtimeCacheSuppression(t *testing.T) {
 	assert.Equal(t, 1, result.Stats.Skipped)
 	assert.Equal(t, map[string]struct{}{changedPathSourceKey(file): {}}, result.CachedSourceKeys)
 	assert.Empty(t, result.CachedFallbackProviders)
-	assert.NotContains(t, provider.calls, "parse")
+	assert.NotContains(t, provider.Calls, "parse")
 }
 
 func TestSyncChangedPathPlanFullParseScopeUsesDurableAttemptCache(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		plan           func(parser.DiscoveredFile) ChangedPathPlan
@@ -143,16 +206,17 @@ func TestSyncChangedPathPlanFullParseScopeUsesDurableAttemptCache(t *testing.T) 
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			database := dbtest.OpenTestDB(t)
 			root := t.TempDir()
-			path, fingerprint := writeProcessProviderSource(t, root, "armed.jsonl")
-			source := processFixtureSource(path)
-			provider := newProcessFixtureProvider(
+			path, fingerprint := syncfixture.WriteProviderSource(t, root, "armed.jsonl")
+			source := syncfixture.FixtureSource(path)
+			provider := syncfixture.NewFixtureProvider(
 				source, fingerprint, parser.ParseOutcome{ResultSetComplete: true},
 			)
 			provider.Caps.Sync.SkipCacheFreshWithoutStoredRow = true
 			if tc.fallback {
-				provider.discovered = []parser.SourceRef{source}
+				provider.Discovered = []parser.SourceRef{source}
 			}
 			engine := NewEngine(t.Context(), database, EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{
@@ -160,7 +224,7 @@ func TestSyncChangedPathPlanFullParseScopeUsesDurableAttemptCache(t *testing.T) 
 				},
 				Machine: "remote", Ephemeral: true,
 				ProviderFactories: []parser.ProviderFactory{
-					processFixtureFactory{provider: provider},
+					syncfixture.FixtureFactory{Provider: provider},
 				},
 				ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 					parser.AgentCowork: parser.ProviderMigrationProviderAuthoritative,
@@ -168,7 +232,7 @@ func TestSyncChangedPathPlanFullParseScopeUsesDurableAttemptCache(t *testing.T) 
 			})
 			t.Cleanup(engine.Close)
 			if tc.cached {
-				engine.skipCache[providerAgentSkipCacheKey(path, parser.AgentCowork)] = fingerprint.MTimeNS
+				engine.writer.SkipCache[sessionwrite.ProviderAgentSkipCacheKey(path, parser.AgentCowork)] = fingerprint.MTimeNS
 			}
 			file := parser.DiscoveredFile{
 				Path: path, Agent: parser.AgentCowork,
@@ -183,17 +247,18 @@ func TestSyncChangedPathPlanFullParseScopeUsesDurableAttemptCache(t *testing.T) 
 			assert.Equal(t, 1, result.FilesProcessed)
 			if tc.cached {
 				assert.Equal(t, 1, result.Stats.Skipped)
-				assert.Empty(t, provider.parseRequests)
+				assert.Empty(t, provider.ParseRequests)
 			} else {
 				assert.Zero(t, result.Stats.Skipped)
-				require.Len(t, provider.parseRequests, 1)
-				assert.True(t, provider.parseRequests[0].ForceParse)
+				require.Len(t, provider.ParseRequests, 1)
+				assert.True(t, provider.ParseRequests[0].ForceParse)
 			}
 		})
 	}
 }
 
 func TestSyncChangedPathPlanFallbackDiscoveryStaysProviderBounded(t *testing.T) {
+	t.Parallel()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
 	var callsA, callsB int
@@ -229,11 +294,12 @@ func TestSyncChangedPathPlanFallbackDiscoveryStaysProviderBounded(t *testing.T) 
 }
 
 func TestSyncChangedPathPlanRemoteForceReplacePreservesMissingOwnedMember(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
-	path, fingerprint := writeProcessProviderSource(t, root, "container.jsonl")
-	source := processFixtureSource(path)
-	provider := newProcessFixtureProvider(source, fingerprint, parser.ParseOutcome{
+	path, fingerprint := syncfixture.WriteProviderSource(t, root, "container.jsonl")
+	source := syncfixture.FixtureSource(path)
+	provider := syncfixture.NewFixtureProvider(source, fingerprint, parser.ParseOutcome{
 		SkipReason:        parser.SkipNonInteractive,
 		ResultSetComplete: true,
 		ForceReplace:      true,
@@ -246,7 +312,7 @@ func TestSyncChangedPathPlanRemoteForceReplacePreservesMissingOwnedMember(t *tes
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCowork: {root}},
 		Machine:   "remote", Ephemeral: true,
-		ProviderFactories: []parser.ProviderFactory{processFixtureFactory{provider: provider}},
+		ProviderFactories: []parser.ProviderFactory{syncfixture.FixtureFactory{Provider: provider}},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			parser.AgentCowork: parser.ProviderMigrationProviderAuthoritative,
 		},
@@ -270,8 +336,9 @@ func TestSyncChangedPathPlanRemoteForceReplacePreservesMissingOwnedMember(t *tes
 }
 
 func TestRemoteChangedPathWorkBoundedByPlannedSources(t *testing.T) {
+	t.Parallel()
 	run := func(t *testing.T, unrelatedRoots int) (
-		providerCalls, unrelatedDiscoveries, globalLinkPasses int,
+		providerCalls, unrelatedProviders, unrelatedDiscoveries, globalLinkPasses int,
 	) {
 		t.Helper()
 		database := dbtest.OpenTestDB(t)
@@ -282,13 +349,14 @@ func TestRemoteChangedPathWorkBoundedByPlannedSources(t *testing.T) {
 			Provider: parser.AgentCowork, Key: path,
 			DisplayPath: path, FingerprintKey: path,
 		}
-		provider := newProcessFixtureProvider(source, fingerprint, parser.ParseOutcome{})
+		provider := syncfixture.NewFixtureProvider(source, fingerprint, parser.ParseOutcome{})
 		provider.Caps.Sync.SkipCacheFreshWithoutStoredRow = true
 		unrelatedAgent := parser.AgentType("unrelated-provider")
 		unrelatedFactory := changedPathPlanFactory{
 			agent: unrelatedAgent, caps: changedPathPlanCapabilities(),
 		}
 		unrelatedFactory.provider = func(parser.ProviderConfig) *changedPathPlanProvider {
+			unrelatedProviders++
 			return &changedPathPlanProvider{discoveries: &unrelatedDiscoveries}
 		}
 		roots := make([]string, 0, unrelatedRoots)
@@ -301,7 +369,7 @@ func TestRemoteChangedPathWorkBoundedByPlannedSources(t *testing.T) {
 			},
 			Machine: "remote", Ephemeral: true,
 			ProviderFactories: []parser.ProviderFactory{
-				processFixtureFactory{provider: provider}, unrelatedFactory,
+				syncfixture.FixtureFactory{Provider: provider}, unrelatedFactory,
 			},
 			ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 				parser.AgentCowork: parser.ProviderMigrationProviderAuthoritative,
@@ -309,33 +377,87 @@ func TestRemoteChangedPathWorkBoundedByPlannedSources(t *testing.T) {
 			},
 		})
 		t.Cleanup(engine.Close)
-		engine.skipCache[providerAgentSkipCacheKey(path, parser.AgentCowork)] = fingerprint.MTimeNS
+		engine.writer.SkipCache[sessionwrite.ProviderAgentSkipCacheKey(path, parser.AgentCowork)] = fingerprint.MTimeNS
 		file := parser.DiscoveredFile{
 			Path: path, Agent: parser.AgentCowork,
 			ProviderSource: &source, ProviderProcess: true,
 		}
-		metrics := &reconciliationRuntimeMetrics{}
+		metrics := &sessionwrite.ReconciliationRuntimeMetrics{}
 		ctx := context.WithValue(
-			t.Context(), reconciliationMetricsContextKey{}, metrics,
+			t.Context(), sessionwrite.ReconciliationMetricsContextKey{}, metrics,
 		)
+		unrelatedProviders = 0 // the engine constructs each provider once at start
 		result, err := engine.SyncChangedPathPlanContext(ctx, ChangedPathPlan{
 			Files: []parser.DiscoveredFile{file},
 		}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, 1, result.FilesProcessed)
-		return len(provider.calls), unrelatedDiscoveries,
-			metrics.snapshot(ReconciliationMetrics{}).GlobalLinkPasses
+		return len(provider.Calls), unrelatedProviders, unrelatedDiscoveries,
+			metrics.Snapshot(sessionwrite.ReconciliationMetrics{}).GlobalLinkPasses
 	}
 
 	var baselineCalls int
 	for _, cardinality := range []int{1, 1_000, 10_000} {
-		calls, unrelated, globalLinks := run(t, cardinality)
+		calls, providers, unrelated, globalLinks := run(t, cardinality)
 		if cardinality == 1 {
 			baselineCalls = calls
 		}
 		assert.Equal(t, baselineCalls, calls)
+		assert.Zero(t, providers, "a planned source must not construct unrelated providers")
 		assert.Zero(t, unrelated)
 		assert.Zero(t, globalLinks,
 			"bounded changed-path work must not invoke archive-wide linking")
+	}
+}
+
+func TestClaudeSubagentIndexAttachedInChangedPathPasses(t *testing.T) {
+	t.Parallel()
+	for name, run := range map[string]func(t *testing.T, engine *Engine, fixture *syncfixture.ClaudeIndexFixture){
+		"syncChangedPathsLocked": func(t *testing.T, engine *Engine, fixture *syncfixture.ClaudeIndexFixture) {
+			t.Helper()
+			engine.syncMu.Lock()
+			_, _, err := engine.syncChangedPathsLocked(t.Context(), []string{fixture.First, fixture.Second})
+			engine.syncMu.Unlock()
+			require.NoError(t, err)
+		},
+		"SyncChangedPathPlanWithOptionsContext": func(t *testing.T, engine *Engine, fixture *syncfixture.ClaudeIndexFixture) {
+			t.Helper()
+			var plan ChangedPathPlan
+			for _, path := range []string{fixture.First, fixture.Second} {
+				plan.Files = append(plan.Files, parser.DiscoveredFile{
+					Path: path, Agent: parser.AgentClaude, ProviderProcess: true,
+					ProviderSource: &parser.SourceRef{
+						Provider: parser.AgentClaude, Key: path,
+						DisplayPath: path, FingerprintKey: path,
+					},
+				})
+			}
+			_, err := engine.SyncChangedPathPlanWithOptionsContext(
+				t.Context(), plan, ChangedPathSyncOptions{}, nil,
+			)
+			require.NoError(t, err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := syncfixture.NewClaudeIndexFixture(t)
+			engine := NewEngine(t.Context(), dbtest.OpenTestDB(t), claudeIndexConfig(fixture))
+			t.Cleanup(engine.Close)
+			run(t, engine, fixture)
+			fixture.AssertSharedIndex(t)
+		})
+	}
+}
+
+func claudeIndexConfig(fixture *syncfixture.ClaudeIndexFixture) EngineConfig {
+	return EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude: {fixture.Root},
+		},
+		Machine:           "local",
+		ProviderFactories: []parser.ProviderFactory{fixture.Factory},
+		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
+			parser.AgentClaude: parser.ProviderMigrationProviderAuthoritative,
+		},
 	}
 }

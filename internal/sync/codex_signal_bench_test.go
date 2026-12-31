@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -44,7 +45,7 @@ func benchCodexQuietAppendSignals(b *testing.B, turns int) {
 	ctx := b.Context()
 	root, path, uuid := writeCodexSignalBenchmarkTranscript(b, turns)
 
-	database, err := db.Open(ctx, filepath.Join(b.TempDir(), "bench.db"))
+	database, err := archivedb.Wrap(db.Open(ctx, filepath.Join(b.TempDir(), "bench.db")))
 	require.NoError(b, err)
 	engine := NewEngine(ctx, database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -64,10 +65,9 @@ func benchCodexQuietAppendSignals(b *testing.B, turns int) {
 
 	// Disable the debounce so every append pays the full inline
 	// signals+secrets maintenance; nothing is amortized across iterations.
-	engine.signalSched.mu.Lock()
-	engine.signalSched.interval = 0
-	engine.signalSched.quiet = 0
-	engine.signalSched.mu.Unlock()
+	engine.writer.SignalSched.Mu.Lock()
+	engine.writer.SignalSched.Interval = 0
+	engine.writer.SignalSched.Mu.Unlock()
 
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(b, err)
@@ -94,7 +94,7 @@ func benchCodexQuietAppendSignals(b *testing.B, turns int) {
 		)
 	}
 
-	loadsBefore := database.MessagesLoadCount()
+	loadsBefore := database.MessagesLoads.Load()
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := range b.N {
@@ -107,7 +107,7 @@ func benchCodexQuietAppendSignals(b *testing.B, turns int) {
 		}
 	}
 	b.StopTimer()
-	require.Equal(b, loadsBefore, database.MessagesLoadCount(),
+	require.Equal(b, loadsBefore, database.MessagesLoads.Load(),
 		"the maintained quiet append must never call GetAllMessages")
 
 	sess, err := database.GetSessionFull(
@@ -133,7 +133,7 @@ func BenchmarkCodexColdFullSync(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		database, err := db.Open(ctx, filepath.Join(b.TempDir(), "bench.db"))
+		database, err := archivedb.Wrap(db.Open(ctx, filepath.Join(b.TempDir(), "bench.db")))
 		require.NoError(b, err)
 		engine := NewEngine(ctx, database, EngineConfig{
 			AgentDirs: map[parser.AgentType][]string{

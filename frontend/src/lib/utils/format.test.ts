@@ -3,8 +3,10 @@ import { setLocale } from "../i18n/index.js";
 import { testMoney } from "../test/money.js";
 import {
   formatRelativeTime,
+  formatTimestamp,
   sanitizeSnippet,
   highlightTerms,
+  shortenLeadIn,
   _resetNonceCounter,
   formatCost,
   formatCount,
@@ -39,6 +41,21 @@ describe("formatRelativeTime", () => {
     expect(formatRelativeTime("2026-06-17T12:00:00Z")).toBe("刚刚");
     expect(formatRelativeTime("2026-06-17T11:58:00Z")).toBe("2 分钟前");
     expect(formatRelativeTime("2026-06-15T12:00:00Z")).toBe("2 天前");
+  });
+});
+
+describe("date and time with the year", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("shows the year and time when requested", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-03T14:32:00"));
+    expect(formatRelativeTime("2026-06-03T14:30:00", true)).toBe("Jun 3, 2026, 02:30 PM");
+    expect(formatTimestamp("2024-06-01T14:30:00", true)).toBe("Jun 1, 2024, 02:30 PM");
+    expect(formatRelativeTime("2024-06-01T14:30:00")).toBe("Jun 1");
+    expect(formatTimestamp("2024-06-01T14:30:00")).toBe("Jun 1, 02:30 PM");
   });
 });
 
@@ -199,11 +216,18 @@ describe("highlightTerms", () => {
       { text: 'parser"', match: true },
       { text: " b", match: false },
     ]);
-    expect(highlightTerms("the goldmark v2 api", '"goldmark v2"')).toEqual([
-      { text: "the ", match: false },
-      { text: "goldmark v2", match: true },
-      { text: " api", match: false },
-    ]);
+    for (const query of [
+      '"goldmark v2"',
+      "“goldmark v2”",
+      "„goldmark v2“",
+      "«\u202fgoldmark v2\u202f»",
+    ]) {
+      expect(highlightTerms("the goldmark v2 api", query)).toEqual([
+        { text: "the ", match: false },
+        { text: "goldmark v2", match: true },
+        { text: " api", match: false },
+      ]);
+    }
   });
 
   it("uses phrase syntax only when the query starts with a quote, like the backend", () => {
@@ -253,5 +277,15 @@ describe("highlightTerms", () => {
     expect(highlightTerms("nothing here", "goldmark")).toEqual([
       { text: "nothing here", match: false },
     ]);
+  });
+});
+
+describe("shortenLeadIn", () => {
+  it("keeps grapheme clusters intact when cutting at the lead-in boundary", () => {
+    const combining = "a".repeat(30) + "e\u0301" + "b".repeat(23);
+    expect(shortenLeadIn(combining)).toBe("...e\u0301" + "b".repeat(23));
+
+    const zwj = "a".repeat(30) + "👨‍👩‍👧‍👦" + "b".repeat(23);
+    expect(shortenLeadIn(zwj)).toBe("...👨‍👩‍👧‍👦" + "b".repeat(23));
   });
 });

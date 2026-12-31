@@ -8,7 +8,9 @@
         "local savedNumber = saved: number",
         "local countNumber = count: number"
       ],
-      "match": { "*": "{countNumber}개 중 {savedNumber}개 저장 중…" }
+      "match": {
+        "*": "{countNumber}개 중 {savedNumber}개 저장 중…"
+      }
     }
   ],
   "data_candidate_worktree_prefix": "워크트리 접두 경로",
@@ -33,8 +35,14 @@
   "app_auth_placeholder": "인증 토큰 붙여넣기",
   "app_auth_authenticate": "인증",
   "app_auth_disconnect_reset": "연결 해제 및 재설정",
+  "app_remote_restore_failed": "서버 설정을 복원할 수 없습니다",
+  "app_remote_restore_help": "아직 보관함을 열지 않았습니다. 다시 시도하거나 저장된 연결을 변경하지 않고 로컬 보관함을 사용하세요.",
+  "app_remote_use_local_once": "이번만 로컬 보관함 사용",
+  "app_auth_save_failed": "서버 선택을 저장하지 못해 변경되지 않았습니다. 다시 시도하세요.",
+  "session_delete_failed": "휴지통으로 이동할 수 없습니다: {reason}",
   "app_undo_session_deleted": "세션이 삭제되었습니다",
   "app_undo_undo": "실행 취소",
+  "app_undo_dismiss": "닫기",
   "nav_toggle_sidebar": "사이드바 전환",
   "nav_toggle_sidebar_shortcut": "사이드바 전환 (b)",
   "nav_open_sidebar": "사이드바 열기",
@@ -47,7 +55,6 @@
   "nav_activity": "활동",
   "nav_more_navigation": "추가 내비게이션",
   "nav_more": "더 보기",
-  "nav_trends": "트렌드",
   "nav_recall": "리콜",
   "nav_pinned": "고정됨",
   "nav_quality": "품질",
@@ -79,11 +86,14 @@
   "header_actions_follow_latest": "최신 메시지 따라가기",
   "header_actions_toggle_sort": "정렬 순서 전환 (o)",
   "header_actions_download_html": "HTML 내보내기 다운로드",
+  "header_actions_download_html_hint": "명령 출력 포함",
+  "export_html_includes_output": "HTML 파일에는 명령 출력이 포함됩니다.",
   "header_actions_copy_markdown_link": "마크다운 내보내기 링크 복사",
+  "header_actions_copy_markdown_link_visible": "블록 필터를 적용한 마크다운 링크 복사",
+  "header_actions_copy_as_markdown": "마크다운으로 복사",
   "header_actions_copy_source_path": "소스 파일 경로 복사",
-  "header_actions_publish_public": "공개 Gist 게시",
-  "header_actions_publish_secret": "비밀 Gist 게시",
   "header_actions_more_actions": "추가 작업",
+  "header_actions_more_actions_status": "추가 작업: {status}",
   "header_actions_refresh_data": "데이터 새로고침",
   "header_actions_refresh_data_shortcut": "데이터 새로고침 (r)",
   "header_actions_sync_sessions": "세션 동기화",
@@ -94,14 +104,18 @@
   "header_actions_import_archive_only": "보관 전용 모드에서는 가져올 수 없습니다",
   "header_actions_import_conversations": "대화 가져오기",
   "header_actions_import": "가져오기",
-  "header_actions_import_claude_syncing": "Claude.ai 동기화가 실행 중입니다. 가져오기를 열어 진행 상황을 확인하거나 중지하세요.",
-  "header_actions_toggle_theme": "테마 전환",
+  "header_actions_import_syncing": "{service} 동기화가 실행 중입니다. 가져오기를 열어 진행 상황을 확인하거나 중지하세요.",
+  "header_actions_change_theme": "테마 변경 (현재: {mode})",
   "header_actions_settings": "설정",
   "header_actions_keyboard_shortcuts": "키보드 단축키",
   "header_actions_keyboard_shortcuts_shortcut": "키보드 단축키 (?)",
   "status_bar_archive_stale": "아카이브 결과가 오래되었을 수 있습니다.",
+  "status_bar_upgrade_pending": "파서 업데이트 후 일부 세션 결과가 오래되었을 수 있습니다.",
+  "status_bar_writes_paused": "아카이브 변경이 일시 중지되었습니다.",
   "status_bar_archive_rebuilding": "아카이브 결과가 오래되었을 수 있습니다. 재구축이 끝날 때까지 변경이 일시 중지됩니다.",
   "status_bar_archive_stale_rebuild": "아카이브 결과가 오래되었을 수 있습니다. 클릭하여 재구축하세요.",
+  "status_bar_remote_sync_failed": "{host}: {reason}, 마지막 동기화 {time}",
+  "status_bar_remote_sync_failed_never": "{host}: {reason}, 동기화한 적 없음",
   "status_bar_sync_failed": "동기화 실패",
   "status_bar_sessions": [
     {
@@ -135,6 +149,7 @@
   "status_bar_remote_unreachable_title": "원격 서버에 연결할 수 없습니다. 설정을 열어 URL, 토큰을 확인하거나 연결을 해제하세요.",
   "status_bar_remote_unreachable": "원격 서버에 연결할 수 없음",
   "status_bar_sync_not_ready": "동기화 준비되지 않음",
+  "status_bar_status_unavailable": "상태를 불러올 수 없음",
   "status_bar_zoom_out": "축소 ({shortcut} -)",
   "status_bar_reset_zoom": "확대/축소 재설정 ({shortcut} 0)",
   "status_bar_zoom_in": "확대 ({shortcut} +)",
@@ -148,6 +163,7 @@
   "status_bar_synced_ago": "{time} 동기화됨",
   "status_bar_build": "빌드: {commit}",
   "command_palette_placeholder": "세션 및 메시지 검색...",
+  "command_palette_clear_search": "검색 지우기",
   "command_palette_search_mode_label": "검색 모드",
   "command_palette_mode_fulltext": "전체 텍스트",
   "command_palette_mode_semantic": "시맨틱",
@@ -160,8 +176,8 @@
   "command_palette_semantic_setup_local_link": "서버 설정",
   "command_palette_semantic_setup_build_step": "2. 데몬을 다시 시작하고 인덱스를 빌드하세요. CLI가 첫 다운로드 전에 승인을 요청합니다:",
   "command_palette_semantic_copy_config": "설정 스니펫 복사",
-  "command_palette_semantic_copy_command": "명령어 복사",
   "command_palette_semantic_copied": "복사됨!",
+  "command_palette_semantic_copy_failed": "복사하지 못했습니다. 명령을 선택하여 복사하세요.",
   "command_palette_semantic_disabled_title": "시맨틱 검색이 비활성화되어 있습니다",
   "command_palette_semantic_ready_title": "시맨틱 인덱스가 아직 빌드되지 않았습니다",
   "command_palette_semantic_ready_intro": "시맨틱 검색은 설정되어 있지만, 이 아카이브의 임베딩 인덱스가 아직 빌드되지 않았습니다.",
@@ -173,21 +189,24 @@
   "command_palette_relevance": "관련성",
   "command_palette_recency": "최신순",
   "command_palette_searching": "검색 중...",
+  "command_palette_local_date_unsupported": "이 서버는 날짜를 UTC 기준으로 필터링합니다. 현지 날짜로 필터링하려면 서버를 업데이트하세요.",
+  "command_palette_show_more": "결과 더 보기",
   "command_palette_no_results": "결과 없음",
+  "command_palette_no_results_hint": "검색어를 바꾸거나 필터를 지우세요.",
   "command_palette_copy_session_id": "세션 ID 복사",
+  "command_palette_copy_session_id_value": "세션 ID {id} 복사",
+  "command_palette_dialog_label": "세션 검색",
+  "command_palette_input_label": "세션 및 메시지 검색",
+  "command_palette_search_results": "검색 결과",
   "command_palette_recent_sessions": "최근 세션",
   "session_breadcrumb_back_to_sessions": "세션으로 돌아가기",
   "session_breadcrumb_sessions": "세션",
-  "session_breadcrumb_resume_session_in_terminal": "터미널에서 세션 재개",
   "session_breadcrumb_session_actions": "세션 작업",
   "session_breadcrumb_resume_session": "세션 재개",
   "session_breadcrumb_resume": "재개",
   "session_breadcrumb_open": "열기",
-  "session_breadcrumb_default_terminal": "기본 터미널",
   "session_breadcrumb_copy_command": "명령어 복사",
   "session_breadcrumb_copy_directory_path": "디렉터리 경로 복사",
-  "session_breadcrumb_open_in": "다음으로 열기",
-  "session_breadcrumb_copy_session_id": "세션 ID 복사",
   "session_breadcrumb_copy_session_id_value": "세션 ID 복사: {id}",
   "session_breadcrumb_copied": "복사됨!",
   "session_breadcrumb_estimated_session_cost": "예상 세션 비용",
@@ -220,14 +239,12 @@
   "session_breadcrumb_find_in_session_shortcut": "세션에서 찾기 (/)",
   "session_breadcrumb_rename": "이름 변경",
   "session_breadcrumb_delete": "삭제",
-  "session_breadcrumb_resumed_in": "{target}에서 재개됨",
   "session_breadcrumb_command_copied": "명령어가 복사되었습니다!",
   "session_breadcrumb_failed": "실패",
   "session_breadcrumb_not_supported": "지원되지 않음",
+  "session_resume_transcript_gone": "재개할 수 없음: 원본 transcript가 더 이상 없습니다",
   "session_breadcrumb_no_path_available": "사용 가능한 경로 없음",
   "session_breadcrumb_path_copied": "경로가 복사되었습니다!",
-  "session_breadcrumb_opened_in": "{target}에서 열림",
-  "session_breadcrumb_failed_to_open": "열기 실패",
   "session_breadcrumb_open_in_codex_desktop": "Codex Desktop에서 열기",
   "session_breadcrumb_open_in_claude_code": "Claude Code에서 열기",
   "session_breadcrumb_summary_mode": "요약 모드",
@@ -280,7 +297,9 @@
   "message_content_role_agent": "에이전트",
   "message_content_role_teammate": "팀원",
   "message_content_role_user": "사용자",
+  "message_content_role_tool": "도구 출력",
   "message_content_copy_message": "메시지 복사",
+  "message_content_copy_link": "메시지 링크 복사",
   "message_content_copied_message": "메시지가 복사되었습니다",
   "message_content_copied": "복사됨!",
   "message_content_code_collapsed_with_language": "코드 블록 접힘 · {language} · 펼치기",
@@ -291,6 +310,7 @@
   "message_content_pin_message": "메시지 고정",
   "message_content_unpinned": "고정 해제됨",
   "message_content_pinned": "고정됨",
+  "message_content_prompt_mode": "프롬프트 형식",
   "message_content_running_duration": "실행 중 {duration}+",
   "message_content_turn_summary": [
     {
@@ -323,6 +343,25 @@
   "tool_call_group_copied_tool_calls": "도구 호출이 복사되었습니다",
   "tool_call_group_copied": "복사됨!",
   "tool_call_group_running_duration": "실행 중 {duration}+",
+  "tool_call_group_show_more": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "{count}개 더 표시"
+      }
+    }
+  ],
+  "tool_call_group_show_all": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "전체 {count}개 표시"
+      }
+    }
+  ],
+  "tool_call_group_show_fewer": "간략히 보기",
   "parallel_group_label": "병렬",
   "parallel_group_call_count": [
     {
@@ -337,10 +376,10 @@
   "subagent_inline_label": "서브에이전트 세션",
   "subagent_inline_message_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=other": "메시지 {count}개"
+        "countPlural=other": "메시지 {countLabel}개"
       }
     }
   ],
@@ -350,6 +389,13 @@
   "shared_failed_to_load": "불러오기 실패",
   "subagent_inline_loading": "불러오는 중...",
   "subagent_inline_no_messages": "메시지 없음",
+  "subagent_inline_first_messages": "전체 메시지 {total}개 중 처음 {shown}개",
+  "subagent_inline_first_messages_no_total": "처음 메시지 {shown}개",
+  "markdown_alert_note": "참고",
+  "markdown_alert_tip": "팁",
+  "markdown_alert_important": "중요",
+  "markdown_alert_warning": "경고",
+  "markdown_alert_caution": "주의",
   "skill_block_label": "스킬: {name}",
   "tool_block_copy_input": "입력 복사",
   "tool_block_copied_input": "입력이 복사되었습니다",
@@ -377,6 +423,8 @@
   "tool_block_image_open": "이미지를 원본 크기로 보기",
   "tool_block_image_close": "원본 크기 이미지 닫기",
   "thinking_block_label": "사고",
+  "xml_fold_expand": "<{tag}> 펼치기",
+  "xml_fold_collapse": "<{tag}> 접기",
   "compact_boundary_title": "이 지점에서 컨텍스트 창이 컴팩션되었습니다",
   "compact_boundary_label": "컨텍스트 컴팩션됨",
   "transcript_empty_messages": [
@@ -406,6 +454,10 @@
   "sidebar_clear_selection": "선택 해제",
   "sidebar_batch_clear": "지우기",
   "sidebar_batch_all": "전체",
+  "sidebar_message_count_range": "{min}-{max} 메시지",
+  "sidebar_message_count_min": "{min}+ 메시지",
+  "sidebar_message_count_max": "≤{max} 메시지",
+  "sidebar_clear_message_count_filter": "메시지 수 필터 지우기",
   "sidebar_selected_count": "{countLabel}개 선택됨",
   "sidebar_move_selected_to_trash": "선택한 세션을 휴지통으로 이동",
   "sidebar_deleting": "삭제 중...",
@@ -436,6 +488,7 @@
   "sidebar_filters_include_automated": "자동화된 세션 포함",
   "sidebar_filters_project": "프로젝트",
   "sidebar_filters_hide_unknown": "알 수 없음 숨기기",
+  "sidebar_filters_hide_project": "{project} 숨기기",
   "sidebar_filters_agent": "에이전트",
   "sidebar_filters_search_agents": "에이전트 검색...",
   "sidebar_filters_all_agents": "모든 에이전트",
@@ -446,6 +499,9 @@
   "sidebar_filters_machine_update_failed": "머신 필터를 업데이트하지 못했습니다. 다시 시도해 주세요.",
   "sidebar_filters_search_machines": "머신 검색...",
   "sidebar_filters_no_machines": "머신 없음",
+  "sidebar_filters_branch": "브랜치",
+  "sidebar_filters_search_branches": "브랜치 검색...",
+  "sidebar_filters_no_branches": "브랜치 없음",
   "sidebar_filters_min_prompts": "최소 프롬프트 수",
   "sidebar_filters_clear_filters": "필터 지우기",
   "sidebar_filters_labels": "레이블",
@@ -461,16 +517,20 @@
   "sidebar_row_star_session": "세션 고정",
   "sidebar_row_unstar_session": "세션 고정 해제",
   "sidebar_row_rename": "이름 변경",
-  "sidebar_row_user_message_count": [
+  "sidebar_row_prompt_count": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "사용자 메시지 {countLabel}개" }
+      "match": {
+        "countPlural=other": "사용자 메시지 {countLabel}개"
+      }
     }
   ],
+  "sidebar_row_automated": "자동화된 실행",
   "sidebar_row_open_in_new_tab": "새 탭에서 열기",
   "sidebar_row_delete": "삭제",
   "sidebar_row_change_project": "프로젝트 변경…",
+  "sidebar_row_actions": "세션 작업",
   "shared_all_projects": "모든 프로젝트",
   "shared_project_filter_placeholder": "프로젝트 필터링...",
   "shared_select_project": "프로젝트 선택",
@@ -478,6 +538,7 @@
   "shared_active_filters_label": "필터:",
   "shared_active_filters_clear_project": "프로젝트 필터 지우기",
   "shared_active_filters_remove_machine": "{machine} 필터 제거",
+  "shared_active_filters_remove_branch": "{branch} 브랜치 필터 제거",
   "shared_active_filters_remove_agent": "{agent} 필터 제거",
   "shared_active_filters_clear_min_prompts": "최소 프롬프트 필터 지우기",
   "shared_active_filters_min_prompts": "≥{count} 프롬프트",
@@ -570,16 +631,24 @@
   "shared_relative_hours_ago": "{count}시간 전",
   "shared_relative_days_ago": "{count}일 전",
   "shared_retry": "재시도",
+  "shared_try_again": "다시 시도",
+  "shared_copy_details": "세부 정보 복사",
+  "shared_error_code": "오류 코드",
+  "shared_unreachable": "서버에 연결할 수 없습니다.",
+  "shared_error_network": "네트워크",
+  "shared_error_unknown": "알 수 없음",
   "shared_refresh": "새로고침",
   "shared_no_data": "데이터 없음",
   "shared_no_data_for_period": "이 기간에 대한 데이터가 없습니다",
   "shared_no_sessions_in_range": "범위 내 세션 없음",
   "shared_none": "없음",
   "shared_other": "기타",
-  "shared_no_branch": "(브랜치 없음)",
+  "shared_no_branch": "(알 수 없는 브랜치)",
   "shared_unknown": "알 수 없음",
   "analytics_refresh": "분석 새로고침",
   "analytics_export_csv": "CSV 내보내기",
+  "analytics_load_failed": "분석을 불러올 수 없습니다",
+  "analytics_loading": "분석 불러오는 중...",
   "analytics_activity_by_day_hour": "요일 및 시간별 활동",
   "analytics_summary_sessions": "세션",
   "analytics_summary_sessions_scope": "{range} · 서브에이전트 포함",
@@ -589,9 +658,6 @@
   "analytics_summary_messages_per_session": "세션당 메시지",
   "analytics_summary_median_p90": "중앙값 {median} / p90 {p90}",
   "analytics_summary_concentration": "집중도",
-  "analytics_status_active": "활성",
-  "analytics_status_stale": "정체됨",
-  "analytics_status_unclean": "비정상 종료",
   "analytics_filters_clear_date": "날짜 필터 지우기",
   "analytics_filters_remove_status": "상태 필터에서 {status} 제거",
   "analytics_filters_status": "상태: {status}",
@@ -786,6 +852,7 @@
   "analytics_skill_trend_empty": "스킬 사용 데이터가 없습니다",
   "usage_model": "모델",
   "usage_models": "모델",
+  "usage_branch": "브랜치",
   "usage_mode_label": "사용량 지표",
   "usage_mode_cost": "비용",
   "usage_mode_tokens": "토큰",
@@ -799,10 +866,13 @@
   "usage_token_type_output": "출력",
   "usage_selected_tokens": "선택한 토큰",
   "usage_top_sessions_by_selected_tokens": "{tokenTypes} 기준 상위 세션",
+  "usage_catching_up": "최근 세션 업데이트 중",
+  "usage_showing_saved_totals": "저장된 합계 표시 중",
   "usage_refresh": "사용량 데이터 새로고침",
   "usage_summary_total_cost": "총 비용",
   "usage_summary_total_tokens": "총 토큰",
   "usage_summary_copilot_ai_credits": "Copilot AI 크레딧",
+  "usage_summary_copilot_ai_credits_partial": "일부만 집계: {models} 요금 없음",
   "usage_summary_unsupported_copilot_no_token_data": "이 기간에 해당하는 Copilot 세션이 있지만, Copilot은 메시지별 토큰 사용량을 기록하지 않습니다.",
   "usage_summary_unsupported_generic": "일치하는 세션에 토큰 사용량 데이터가 없습니다.",
   "usage_summary_total_input": "총 입력",
@@ -812,8 +882,19 @@
   "usage_summary_peak_day_tokens": "최대치 발생일",
   "usage_summary_cache_hit": "캐시 적중률",
   "usage_summary_vs_prior": "이전 대비 {value}",
+  "usage_summary_excludes_unpriced": "가격 정보가 없어 제외됨: {models}",
   "usage_summary_cached_tokens": "{value} 캐시됨",
   "usage_summary_avg_day": "일 평균",
+  "usage_hidden_cost": "+{value} 숨김",
+  "usage_hidden_counted": "숨김 {value} 포함",
+  "usage_hidden_hide": "숨기기",
+  "usage_hidden_title_both": "세션 필터로 숨겨진 자동 및 원샷 세션입니다. 클릭하면 포함합니다.",
+  "usage_hidden_title_automated": "세션 필터로 숨겨진 자동 세션입니다. 클릭하면 포함합니다.",
+  "usage_hidden_title_one_shot": "세션 필터로 숨겨진 원샷 세션입니다. 클릭하면 포함합니다.",
+  "usage_hidden_hide_title_both": "자동 및 원샷 세션을 다시 숨깁니다.",
+  "usage_hidden_hide_title_automated": "자동 세션을 다시 숨깁니다.",
+  "usage_hidden_hide_title_one_shot": "원샷 세션을 다시 숨깁니다.",
+  "usage_summary_refresh_failed": "합계를 새로 고치지 못했습니다",
   "usage_filter_all": "{label}: 전체",
   "usage_filter_selected": "{label}: {countLabel}개 선택됨",
   "usage_filter_none": "{label}: 없음",
@@ -832,14 +913,16 @@
   ],
   "usage_cost_over_time_title": "시간대별 비용",
   "usage_tokens_over_time_title": "시간대별 토큰",
+  "usage_unattributed": "미귀속",
+  "usage_unpriced": "가격 정보 없음",
   "usage_cost_attribution_title": "비용 배분",
   "usage_tokens_attribution_title": "토큰 배분",
   "usage_attribution_treemap": "트리맵",
   "usage_attribution_list": "목록",
-  "usage_label_scale_title": "레이블 크기 척도",
-  "usage_label_scale_linear": "선형",
-  "usage_label_scale_sqrt": "제곱근",
-  "usage_label_scale_log": "로그",
+  "usage_tile_scale_title": "타일 크기 척도",
+  "usage_tile_scale_linear": "선형",
+  "usage_tile_scale_sqrt": "제곱근",
+  "usage_tile_scale_log": "로그",
   "usage_chart_style": "차트 스타일",
   "usage_chart_style_smooth": "부드럽게",
   "usage_chart_style_lines": "선",
@@ -869,23 +952,25 @@
   "settings_search_keywords_appearance": "테마 대비 레이아웃 텍스트 글꼴 블록 theme contrast layout text font blocks 확대 축소 zoom 색상 색각 color 너비 width",
   "settings_search_keywords_language": "언어 로캘 번역 language locale translation",
   "settings_search_keywords_date_ranges": "날짜 범위 연결 페이지 date range linked pages",
-  "settings_search_keywords_terminal": "터미널 재개 실행 바이너리 인수 클립보드 terminal resume launch binary arguments clipboard",
   "settings_search_keywords_agent_directories": "에이전트 디렉터리 경로 스캔 세션 agent directories paths scan sessions",
   "settings_search_keywords_embeddings": "임베딩 시맨틱 검색 벡터 인덱스 세대 embeddings semantic search vectors index generations",
-  "settings_search_keywords_github": "GitHub Gist 토큰 게시 통합 token publish integration",
+  "settings_search_keywords_github": "GitHub 토큰 풀 리퀘스트 통합 token integration",
   "settings_search_keywords_remote_access": "원격 서버 연결 인증 토큰 네트워크 remote server connection auth token network",
   "settings_loading": "설정을 불러오는 중...",
   "settings_save_error_label": "오류",
   "settings_load_failed": "설정을 불러오지 못했습니다",
   "settings_save_failed": "설정을 저장하지 못했습니다",
   "settings_date_ranges_title": "날짜 범위",
-  "settings_date_ranges_description": "세션, 사용량, 활동, 트렌드, 품질 페이지에서 선택한 날짜 범위를 공유합니다.",
+  "settings_date_ranges_description": "세션, 사용량, 활동, 품질 페이지에서 선택한 날짜 범위를 공유합니다.",
   "settings_date_ranges_link": "페이지 간 날짜 범위 연결",
   "settings_resync_title_unavailable": "읽기 전용 모드에서는 전체 재동기화를 사용할 수 없습니다",
   "settings_resync_unavailable_hint": "읽기 전용 백엔드에 연결된 동안에는 사용할 수 없습니다",
   "settings_resync_hint": "모든 세션 파일을 처음부터 다시 스캔합니다",
   "settings_language_title": "언어",
   "settings_language_description": "인터페이스 언어를 선택하세요.",
+  "settings_search_previous_embeddings_description": "세션 콘텐츠 시맨틱 검색 인덱스의 빌드 상태입니다.",
+  "settings_general_title": "일반",
+  "settings_general_description": "언어, 날짜 범위 및 터미널.",
   "settings_language_label": "인터페이스 언어",
   "settings_language_english": "English",
   "settings_language_simplified_chinese": "简体中文",
@@ -911,7 +996,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "프로젝트 {countNumber}개" }
+      "match": {
+        "countPlural=other": "프로젝트 {countNumber}개"
+      }
     }
   ],
   "data_summary_sessions": [
@@ -922,7 +1009,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "세션 {countNumber}개" }
+      "match": {
+        "countPlural=other": "세션 {countNumber}개"
+      }
     }
   ],
   "data_summary_machines": [
@@ -933,7 +1022,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "머신 {countNumber}대" }
+      "match": {
+        "countPlural=other": "머신 {countNumber}대"
+      }
     }
   ],
   "data_summary_folder_suggestions": [
@@ -944,7 +1035,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "폴더 제안 {countNumber}개" }
+      "match": {
+        "countPlural=other": "폴더 제안 {countNumber}개"
+      }
     }
   ],
   "data_summary_governed": [
@@ -955,7 +1048,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "규칙이 적용된 세션 {countNumber}개" }
+      "match": {
+        "countPlural=other": "규칙이 적용된 세션 {countNumber}개"
+      }
     }
   ],
   "data_selection_hint": "프로젝트를 클릭한 다음 Shift-클릭하여 범위를 선택하세요.",
@@ -967,7 +1062,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "프로젝트 {countNumber}개 선택됨" }
+      "match": {
+        "countPlural=other": "프로젝트 {countNumber}개 선택됨"
+      }
     }
   ],
   "data_selection_clear": "지우기",
@@ -980,7 +1077,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "프로젝트 {countNumber}개 선택됨" }
+      "match": {
+        "countPlural=other": "프로젝트 {countNumber}개 선택됨"
+      }
     }
   ],
   "data_batch_label": "일괄",
@@ -998,7 +1097,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "폴더 {countNumber}개" }
+      "match": {
+        "countPlural=other": "폴더 {countNumber}개"
+      }
     }
   ],
   "data_batch_target_project": "선택한 폴더를 매핑할 프로젝트",
@@ -1011,7 +1112,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "수정 {countNumber}개 저장" }
+      "match": {
+        "countPlural=other": "수정 {countNumber}개 저장"
+      }
     }
   ],
   "data_batch_partial_save": "{count}개 중 {saved}개를 저장했습니다.",
@@ -1033,7 +1136,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "활성화된 규칙 {countNumber}개가 이 프로젝트를 대상으로 함" }
+      "match": {
+        "countPlural=other": "활성화된 규칙 {countNumber}개가 이 프로젝트를 대상으로 함"
+      }
     }
   ],
   "data_recorded_original": "규칙의 원본 레이블로 기록됨",
@@ -1064,7 +1169,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "세션 {countNumber}개" }
+      "match": {
+        "countPlural=other": "세션 {countNumber}개"
+      }
     }
   ],
   "data_reclassify_cwd_unavailable": "이 폴더는 사용할 수 없거나 파일 시스템 루트를 나타내므로 안전하게 매핑할 수 없습니다.",
@@ -1083,7 +1190,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "세션 {countNumber}개 일치" }
+      "match": {
+        "countPlural=other": "세션 {countNumber}개 일치"
+      }
     }
   ],
   "data_reclassify_sessions_changing": [
@@ -1094,7 +1203,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "세션 {countNumber}개 변경 예정" }
+      "match": {
+        "countPlural=other": "세션 {countNumber}개 변경 예정"
+      }
     }
   ],
   "data_reclassify_projects_affected": [
@@ -1105,7 +1216,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "프로젝트 {countNumber}개" }
+      "match": {
+        "countPlural=other": "프로젝트 {countNumber}개"
+      }
     }
   ],
   "data_reclassify_normalized_target": "{project}(으)로 저장됩니다",
@@ -1118,7 +1231,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "세션 {countNumber}개" }
+      "match": {
+        "countPlural=other": "세션 {countNumber}개"
+      }
     }
   ],
   "data_reclassify_session_preview_count": [
@@ -1145,7 +1260,7 @@
   "data_reclassify_session_preview_next_project": "수정 후",
   "data_reclassify_session_preview_folder": "세션 폴더",
   "data_session_assignment_heading": "세션 프로젝트",
-  "data_session_assignment_intro": "이 세션만 변경합니다. 폴더와 폴더 규칙은 변경되지 않습니다.",
+  "data_session_assignment_intro": "따로 할당하지 않은 서브에이전트도 이동합니다. 폴더와 규칙은 변경되지 않습니다.",
   "data_session_assignment_target": "이 세션을 이동할 프로젝트",
   "data_session_assignment_save": "세션 할당",
   "data_session_assignment_saving": "할당 중…",
@@ -1199,6 +1314,7 @@
   "recent_edits_truncated": "전체 {total}건 중 최근 {shown}건 표시",
   "recent_edits_load_more": "더 보기",
   "recent_edits_refresh": "목록 다시 불러오기",
+  "recent_edits_changed": "이 편집 내용이 변경되었습니다.",
   "recent_edits_search_placeholder": "파일 경로로 필터링",
   "recent_edits_clear_search": "파일 경로 검색 지우기",
   "recent_edits_col_project": "프로젝트",
@@ -1222,6 +1338,8 @@
   "activity_all_agents": "모든 에이전트",
   "activity_filter_by_machine": "머신으로 필터링",
   "activity_all_machines": "모든 머신",
+  "activity_filter_by_branch": "브랜치로 필터링",
+  "activity_all_branches": "모든 브랜치",
   "activity_filter_by_automation": "자동화 여부로 필터링",
   "activity_all_sessions": "모든 세션",
   "activity_interactive": "대화형",
@@ -1230,6 +1348,7 @@
   "activity_project": "프로젝트",
   "activity_model": "모델",
   "activity_agent": "에이전트",
+  "activity_branch": "브랜치",
   "activity_min_unit": " 분",
   "activity_breakdown": "세부 내역",
   "activity_view_in_data": "데이터에서 {project} 보기",
@@ -1482,12 +1601,10 @@
   "recall_generated_select_session_agent": "에이전트별 보고서 세션 필터링",
   "recall_generated_archive_label": "저장된 생성 인사이트",
   "recall_generated_export": "내보내기",
-  "recall_generated_publish": "게시",
-  "recall_generated_publish_secret": "비공개",
+  "recall_generated_single_turn_human_hidden": "사람이 시작한 단일 턴 세션 숨김",
   "recall_generated_group_sessions": "세션",
   "recall_generated_group_report": "보고서",
   "recall_generated_read_only_reason": "이 아카이브는 읽기 전용이라 여기서 새 보고서를 생성할 수 없습니다.",
-  "recall_page_subtitle": "추출된 항목과 추출 범위를 살펴봅니다.",
   "recall_page_search_placeholder": "리콜 항목 검색…",
   "recall_page_clear_search": "리콜 검색 지우기",
   "recall_page_type_filter": "항목 유형",
@@ -1507,7 +1624,6 @@
   "recall_page_review_archive_title": "Recall 항목 보관",
   "recall_page_review_archive_message": "“{title}”을(를) 거부됨으로 보관하시겠습니까? 제공되는 Recall 코퍼스에서 계속 제외됩니다.",
   "recall_page_review_cancel": "취소",
-  "recall_page_review_close": "보관 확인 닫기",
   "recall_page_review_error": "이 Recall 항목을 검토할 수 없습니다: {error}",
   "recall_page_table_label": "리콜 항목",
   "recall_page_fact_column": "사실",
@@ -1518,14 +1634,12 @@
   "recall_page_uncertainty_label": "불확실성",
   "recall_page_loading": "리콜 항목을 불러오는 중…",
   "recall_page_empty": "이 필터와 일치하는 리콜 항목이 없습니다.",
-  "recall_page_error": "리콜 항목을 불러올 수 없습니다.",
   "recall_page_load_more": "더 보기",
   "recall_page_loading_more": "더 불러오는 중…",
   "recall_page_ranked_result_cap": "순위 검색은 처음 {countLabel}개의 일치 항목으로 제한됩니다.",
   "recall_page_entries_shown": "표시된 항목: {countLabel}",
   "recall_page_extraction_title": "추출 상태",
   "recall_page_extraction_unconfigured": "리콜 추출이 구성되지 않았습니다.",
-  "recall_page_extraction_error": "추출 상태를 불러올 수 없습니다.",
   "recall_page_status_done": "완료 {countLabel}",
   "recall_page_status_failed": "실패 {countLabel}",
   "recall_page_status_eligible": "대상 {countLabel}",
@@ -1546,7 +1660,6 @@
   "recall_page_progress_units_column": "단위",
   "recall_page_progress_updated_column": "업데이트",
   "recall_page_progress_empty": "대기 중이거나 부분 완료 또는 실패한 추출 세션이 없습니다.",
-  "recall_page_progress_error": "추출 진행 상황을 불러올 수 없습니다.",
   "recall_page_progress_retry_ready": "재시도 가능",
   "recall_page_progress_retry_after": "{date} 이후 재시도",
   "recall_page_progress_load_more": "진행 상황 더 보기",
@@ -1557,7 +1670,6 @@
   "recall_page_generation_activate_title": "세대 활성화",
   "recall_page_generation_retire_title": "세대 폐기",
   "recall_page_generation_cancel": "취소",
-  "recall_page_generation_close": "세대 확인 닫기",
   "recall_page_generation_activate_message": "{model} ({fingerprint})을(를) 활성화하시겠습니까? 자동 항목이 현재 제공 중인 머신 추출 코퍼스를 대체합니다.",
   "recall_page_generation_retire_message": "{model} ({fingerprint})을(를) 폐기하시겠습니까? 자동 항목은 보관 상태로 유지됩니다.",
   "recall_page_generation_action_error": "추출 세대를 업데이트할 수 없습니다: {error}",
@@ -1567,10 +1679,8 @@
   "session_vitals_session": "세션",
   "session_vitals_repository": "저장소",
   "session_vitals_worktree": "작업 트리",
-  "session_vitals_copy_repository": "저장소 복사",
-  "session_vitals_repository_copied": "저장소 복사됨",
-  "session_vitals_copy_worktree": "작업 트리 복사",
-  "session_vitals_worktree_copied": "작업 트리 복사됨",
+  "session_vitals_copy_repository": "저장소 복사: {value}",
+  "session_vitals_copy_worktree": "작업 트리 복사: {value}",
   "session_vitals_pull_requests": "풀 리퀘스트",
   "session_vitals_open_pull_request": "새 탭에서 {pr} 열기",
   "session_vitals_labels": "레이블",
@@ -1615,6 +1725,8 @@
   "session_vitals_now": "지금",
   "code_block_copy": "코드 블록 복사",
   "code_block_copy_title": "코드 복사",
+  "common_copy_failed": "복사할 수 없습니다",
+  "common_copy_command": "명령 복사: {command}",
   "common_copied": "복사됨!",
   "compact_boundary_show_full": "전체 요약 표시",
   "find_bar_no_results": "결과 없음",
@@ -1640,6 +1752,29 @@
   "signal_panel_no_penalties": "감점 없음",
   "signal_panel_penalties": "감점:",
   "signal_panel_penalty_title": "{label}이(가) 점수에서 {value}만큼 차감됨",
+  "grade_outcome_completed": "완료됨",
+  "grade_outcome_abandoned": "중단됨",
+  "grade_outcome_errored": "오류 발생",
+  "grade_outcome_unknown": "결과 알 수 없음",
+  "grade_basis_outcome": "결과",
+  "grade_basis_tool_health": "도구 상태",
+  "grade_basis_context_pressure": "컨텍스트 압박",
+  "grade_basis_prompt_quality": "프롬프트 품질",
+  "grade_basis_context_quality": "컨텍스트 품질",
+  "grade_basis_workflow_quality": "워크플로 품질",
+  "grade_penalty_outcome_errored": "결과(오류)",
+  "grade_penalty_outcome_abandoned": "결과(중단)",
+  "grade_penalty_tool_failure_signals": "도구 실패",
+  "grade_penalty_tool_retries": "재시도",
+  "grade_penalty_edit_churn": "편집 반복",
+  "grade_penalty_consecutive_failures": "연속 실패",
+  "grade_penalty_compactions": "컴팩션",
+  "grade_penalty_mid_task_compactions": "작업 중 컴팩션",
+  "grade_penalty_context_pressure_high": "컨텍스트 압박",
+  "grade_penalty_repeated_failing_tool_cycles": "반복 실패하는 도구 사이클",
+  "grade_penalty_constraintless_first_prompt": "구조 없는 작업 시작",
+  "grade_penalty_missing_success_criteria": "성공 기준 누락",
+  "grade_penalty_stuck_repeated_prompts": "반복되는 막힌 프롬프트",
   "subagent_inline_subagent_session": "서브에이전트 세션",
   "thinking_block_thinking": "사고",
   "perf_aria_label": "성능 디버그",
@@ -1674,6 +1809,14 @@
   "import_or_browse": "또는 클릭하여 찾아보기",
   "import_cancel": "취소",
   "import_import": "가져오기",
+  "import_refusal_diverged": "아카이브에 있는 메시지와 내용이 다릅니다",
+  "import_refusal_shorter_export": "아카이브에 있는 버전보다 메시지가 적습니다",
+  "import_refusal_trashed": "휴지통에 있습니다. 복원한 후 다시 가져오세요.",
+  "import_refusal_unreadable": "이 파일에서 읽을 수 없습니다",
+  "import_refusal_transient": "가져오지 못했습니다. 다시 시도하세요.",
+  "import_replace": "바꾸기",
+  "import_replace_aria": "{title} 바꾸기",
+  "import_replace_note": "아카이브에 있는 버전은 휴지통으로 이동합니다.",
   "insights_page_all_agents": "모든 에이전트",
   "insights_page_template_prompt_maturity": "프롬프트 성숙도",
   "insights_page_template_context_setup": "컨텍스트 설정",
@@ -1691,6 +1834,7 @@
   "friction_review_summary_unavailable": "이 아카이브에서는 요약을 생성할 수 없습니다.",
   "insights_page_scope_no_automated": "자동화 없음",
   "insights_page_scope_both": "둘 다",
+  "insights_page_scope_both_chip": "자동화 포함",
   "insights_page_scope_only_automated": "자동화만",
   "insights_page_could_not_load_examples": "예시를 불러올 수 없습니다",
   "insights_page_date_range": "{from} ~ {to}",
@@ -1736,11 +1880,9 @@
   "quality_page_refresh": "품질 새로고침",
   "quality_page_help_intro": "품질 신호와 권장 사항은 세션 데이터에서 직접 계산됩니다.",
   "quality_page_help_docs": "품질 문서 읽기",
-  "insights_page_could_not_load": "결정론적 인사이트를 불러올 수 없습니다.",
   "insights_page_retry": "재시도",
   "insights_page_no_scored_data": "이 기간에는 채점된 품질 데이터가 없습니다.",
   "insights_page_no_scored_data_hint": "Phase 3 품질 신호로 세션을 동기화하거나 백필하여 프롬프트, 컨텍스트, 워크플로, 도구 패턴을 채우세요.",
-  "insights_page_cached_warning": "캐시된 결정론적 데이터를 표시하고 있습니다. 최신 새로고침 실패: {error}",
   "insights_page_average_score": "평균 점수",
   "insights_page_no_scored_sessions": "채점된 세션 없음",
   "insights_page_scored_sessions": "채점된 세션",
@@ -1918,26 +2060,9 @@
   "confirm_delete_cancel": "취소",
   "confirm_delete_deleting": "삭제 중...",
   "confirm_delete_move_to_trash": "휴지통으로 이동",
-  "publish_title_secret": "비밀 GitHub Gist로 게시",
-  "publish_title_public": "공개 GitHub Gist로 게시",
-  "publish_close": "게시 대화상자 닫기",
-  "publish_setup_text": "{scope} 범위를 가진 GitHub 개인 액세스 토큰을 입력하세요.",
-  "publish_create_token": "GitHub에서 토큰 생성",
-  "publish_save_and_publish": "저장 및 게시",
-  "publish_creating_secret": "비밀 GitHub Gist 생성 중...",
-  "publish_creating_public": "공개 GitHub Gist 생성 중...",
-  "publish_view_url": "URL 보기",
-  "publish_copy": "복사",
-  "publish_gist_url": "Gist URL",
-  "publish_open_in_browser": "브라우저에서 열기",
-  "publish_close_btn": "닫기",
-  "publish_retry": "재시도",
-  "publish_save_token_failed": "토큰 저장 실패",
-  "publish_no_session_selected": "선택된 세션 없음",
-  "publish_failed": "게시 실패",
   "resync_title": "전체 재동기화",
   "resync_close": "재동기화 대화상자 닫기",
-  "resync_confirm_text": "모든 세션 파일을 처음부터 다시 파싱합니다. 기존 세션은 제자리에서 업데이트되며 데이터는 삭제되지 않습니다. 업그레이드 후 또는 세션이 잘못 표시될 때 사용하세요.",
+  "resync_confirm_text": "모든 세션 파일을 처음부터 다시 파싱합니다. 기존 세션은 제자리에서 업데이트됩니다. 업그레이드 후 또는 세션이 잘못 표시될 때 사용하세요.",
   "resync_cancel": "취소",
   "resync_start": "전체 재동기화 시작",
   "resync_syncing_progress": "{done} / {total} 세션 동기화 중...",
@@ -1966,20 +2091,22 @@
   "shortcuts_trigger_sync": "동기화 실행",
   "shortcuts_star_session": "세션 고정 / 고정 해제",
   "shortcuts_export_session": "세션 내보내기",
-  "shortcuts_publish_gist": "Gist에 게시",
   "shortcuts_copy_resume": "재개 명령어 복사",
   "shortcuts_delete_session": "세션 삭제",
   "shortcuts_show_modal": "이 모달 표시",
   "shortcuts_zoom_in": "확대",
   "shortcuts_zoom_out": "축소",
   "shortcuts_reset_zoom": "확대/축소 재설정",
+  "shortcuts_search": "단축키 검색",
+  "shortcuts_or": "또는",
+  "shortcuts_no_match": "일치하는 단축키 없음",
   "shortcuts_title": "키보드 단축키",
   "shortcuts_close": "단축키 닫기",
   "update_title": "소프트웨어 업데이트",
   "update_close": "업데이트 대화상자 닫기",
   "update_available": "새 버전을 사용할 수 있습니다: {version}",
   "update_current": "현재 {version}을(를) 사용 중입니다.",
-  "update_instructions": "설치하려면 명령줄에서 {cmd}을(를) 실행하세요.",
+  "update_instructions": "AgentsView를 설치한 방법으로 업데이트하세요.",
   "update_latest": "최신 버전({version})을 사용 중입니다.",
   "update_close_btn": "닫기",
   "pinned_title": "고정된 메시지",
@@ -1997,11 +2124,10 @@
   "pinned_unpin": "고정 해제",
   "settings_session_providers_title": "세션 공급자",
   "settings_session_providers_description": "AgentsView가 검색하고 동기화할 에이전트 세션 소스를 선택합니다.",
-  "settings_session_providers_not_configured": "구성된 디렉터리 없음",
   "settings_session_providers_enable_aria": "{provider} 세션 동기화 사용",
   "settings_session_providers_enabled": "사용",
   "settings_session_providers_disabled": "사용 안 함",
-  "settings_session_providers_applied_notice": "AgentsView에 변경 사항이 적용되었습니다. 별도의 푸시 감시 프로세스에도 적용하려면 해당 프로세스를 다시 시작하세요.",
+  "settings_session_providers_applied_notice": "저장했습니다. 변경 사항은 현재 동기화가 끝난 후 적용됩니다. 별도의 push-watch 프로세스도 다시 시작하세요.",
   "settings_session_providers_save_failed": "세션 공급자를 업데이트하지 못했습니다. 이전 선택이 계속 적용됩니다.",
   "settings_session_providers_homes_title": "대체 홈 디렉터리",
   "settings_session_providers_homes_hint": "사용자 지정 {envVar}와 같은 에이전트 홈 디렉터리를 추가합니다. AgentsView가 세션 디렉터리를 자동으로 찾습니다.",
@@ -2009,6 +2135,26 @@
   "settings_session_providers_homes_add": "홈 추가",
   "settings_session_providers_homes_input_aria": "새 {provider} 홈 디렉터리",
   "settings_session_providers_homes_remove_aria": "{provider} 홈 {home} 제거",
+  "settings_scan_dirs_title": "스캔 폴더",
+  "settings_scan_dirs_default_hint": "기본 제공 폴더입니다. 편집하면 내 목록으로 저장됩니다.",
+  "settings_scan_dirs_s3_hint": "수집이 활성화된 동안 S3 폴더는 15분마다 동기화됩니다. 더 빨리 가져오려면 수동으로 동기화하세요.",
+  "settings_scan_dirs_env_hint": "환경 변수로 설정되어 있습니다.",
+  "settings_scan_dirs_empty": "설정된 스캔 폴더 없음",
+  "settings_scan_dirs_use_defaults": "기본값 사용",
+  "settings_scan_dirs_duplicate": "이미 목록에 있는 폴더입니다",
+  "settings_scan_dirs_placeholder": "절대 경로 또는 ~/…",
+  "settings_scan_dirs_add": "폴더 추가",
+  "settings_scan_dirs_input_aria": "{provider} 스캔 폴더 {dir}",
+  "settings_scan_dirs_new_aria": "새 {provider} 스캔 폴더",
+  "settings_scan_dirs_remove_aria": "{provider} 스캔 폴더 {dir} 제거",
+  "settings_sync_title": "동기화",
+  "settings_sync_description": "AgentsView가 세션을 동기화하는 주기입니다.",
+  "settings_search_keywords_sync": "동기화 간격 새로고침 백그라운드 유휴 폴링 sync interval background idle",
+  "settings_sync_open": "열려 있을 때",
+  "settings_sync_background": "아무도 보고 있지 않을 때",
+  "settings_sync_same_as_open": "열려 있을 때와 같음",
+  "settings_sync_idle_hint": "{duration} 동안 사용하지 않으면 백그라운드 동기화가 멈춥니다. AgentsView를 열면 먼저 따라잡습니다.",
+  "settings_sync_pending_hint": "변경 사항은 현재 동기화가 끝난 후 적용됩니다.",
   "appearance_layout_default": "기본",
   "appearance_layout_compact": "컴팩트",
   "appearance_layout_stream": "스트림",
@@ -2021,6 +2167,7 @@
   "appearance_title": "화면 표시",
   "appearance_description": "테마, 레이아웃, 차트 색상, 블록 표시 여부 설정입니다.",
   "appearance_theme": "테마",
+  "appearance_match_device": "기기 설정 따르기",
   "appearance_light": "라이트",
   "appearance_dark": "다크",
   "appearance_chart_palette": "차트 색상",
@@ -2028,6 +2175,7 @@
   "appearance_chart_palette_matplotlib": "Matplotlib",
   "appearance_chart_palette_colorblind": "색각 이상 친화",
   "appearance_message_layout": "메시지 레이아웃",
+  "appearance_always_show_year": "항상 연도 표시",
   "appearance_reading_width": "읽기 너비",
   "appearance_reading_width_default": "기본",
   "appearance_reading_width_wider": "넓게",
@@ -2036,17 +2184,18 @@
   "settings_github_token_saved": "GitHub 토큰이 저장되었습니다.",
   "settings_github_save_failed": "토큰 저장에 실패했습니다",
   "settings_github_title": "GitHub 연동",
-  "settings_github_description": "세션을 GitHub Gist로 게시할 때 사용하는 토큰입니다.",
+  "settings_github_description": "풀 리퀘스트 합계를 불러올 때 사용하는 토큰입니다.",
   "settings_github_status": "상태",
   "settings_github_configured": "설정됨",
   "settings_github_not_configured": "설정되지 않음",
   "settings_github_saving": "저장 중...",
   "settings_github_save_token": "토큰 저장",
   "settings_embeddings_title": "시맨틱 임베딩",
-  "settings_embeddings_description": "세션 콘텐츠 시맨틱 검색 인덱스의 빌드 상태입니다.",
+  "settings_embeddings_description": "내용을 기준으로 세션을 찾습니다.",
   "settings_embeddings_loading": "임베딩 상태를 불러오는 중...",
   "settings_embeddings_unavailable": "이 서버에서는 시맨틱 검색 임베딩을 사용할 수 없습니다.",
   "settings_embeddings_load_failed": "임베딩 상태를 불러오지 못했습니다",
+  "settings_embeddings_retry_build": "빌드 다시 시도",
   "settings_embeddings_model_label": "모델",
   "settings_embeddings_dimension_label": "차원",
   "settings_embeddings_scanning_hint": "세션 변경 사항을 스캔하는 중입니다 - 전체 작업량은 아직 알 수 없습니다.",
@@ -2074,21 +2223,20 @@
   "settings_embeddings_state_building": "빌드 중",
   "settings_embeddings_state_retired": "사용 중지됨",
   "settings_embeddings_coverage": "임베딩됨 {embeddedLabel} · 누락 {missingLabel}",
+  "settings_remote_live_updates_unavailable": "세션이 실시간으로 업데이트되지 않습니다. 이 서버는 API {apiVersion}을(를) 사용합니다. API {requiredVersion}(으)로 업그레이드하거나 새로 고쳐 새 메시지를 확인하세요.",
   "settings_remote_connected_version": "연결됨 (v{version})",
   "settings_remote_server_returned": "서버가 {status}를 반환했습니다",
   "settings_remote_connection_failed": "연결 실패",
-  "settings_remote_connected_reloading": "연결됨. 새로고침 중...",
-  "settings_remote_disconnected_reloading": "연결 해제됨. 새로고침 중...",
   "settings_remote_title": "원격 접속",
   "settings_remote_description": "원격 agentsview 서버에 연결하거나 이 인스턴스의 원격 접속을 활성화합니다.",
   "settings_remote_require_auth": "인증 토큰 필요",
   "settings_remote_enabled": "사용",
   "settings_remote_disabled": "사용 안 함",
-  "settings_remote_restart_note": "참고: 인증 설정을 변경하려면 서버를 재시작해야 적용됩니다.",
+  "settings_remote_restart_note": "인증 변경은 즉시 적용됩니다.",
   "settings_remote_security_warning": "경고: 원격 연결은 암호화되지 않은 HTTP를 사용합니다. 전송 중 데이터를 보호하려면 보안 터널(Tailscale, SSH 터널, 또는 TLS를 적용한 리버스 프록시)을 사용하세요.",
   "settings_remote_auth_token": "인증 토큰",
   "settings_remote_copied": "복사됨",
-  "settings_remote_copy": "복사",
+  "settings_remote_copy_token": "인증 토큰 복사: {token}",
   "settings_remote_server": "서버",
   "settings_remote_listening_all": "모든 인터페이스({port} 포트)에서 대기 중입니다. 컴퓨터의 IP 주소나 호스트 이름으로 연결하세요.",
   "settings_remote_remote_connection": "원격 연결",
@@ -2100,17 +2248,20 @@
   "settings_remote_testing": "테스트 중...",
   "settings_remote_test_connection": "연결 테스트",
   "settings_remote_connect": "연결",
-  "settings_terminal_mode_auto": "자동 감지",
-  "settings_terminal_mode_custom": "사용자 지정",
-  "settings_terminal_mode_clipboard": "클립보드만 사용",
-  "settings_terminal_title": "터미널",
-  "settings_terminal_description": "터미널에서 세션을 재개하는 방식을 구성합니다.",
-  "settings_terminal_launch_mode": "실행 모드",
-  "settings_terminal_terminal_binary": "터미널 실행 파일",
-  "settings_terminal_arguments": "인수",
-  "settings_terminal_args_hint": "(플레이스홀더로 \\{cmd\\} 사용)",
-  "settings_terminal_saving": "저장 중...",
-  "settings_terminal_save": "저장",
+  "settings_restart_now": "지금 재시작",
+  "settings_restart_restarting": "재시작 중…",
+  "settings_restart_consequence": "재시작하면 이 페이지가 잠시 중단되고 진행 중인 동기화가 중지됩니다.",
+  "settings_restart_sign_in": "다시 로그인해야 할 수 있습니다.",
+  "settings_restart_manual": "AgentsView를 시작한 방법으로 다시 시작한 다음 이 페이지를 새로 고치세요.",
+  "settings_restart_reconnect_failed": "AgentsView에 다시 연결되지 않았습니다. 아직 시작 중일 수 있습니다.",
+  "settings_restart_check_connection": "연결 확인",
+  "settings_restart_request_uncertain": "재시작 요청이 AgentsView에 전달되지 않았을 수 있습니다.",
+  "settings_restart_address": "{command}를 실행하고 표시된 주소를 여세요.",
+  "settings_restart_if_stopped": "서버가 중지되었거나 다시 시작되지 않았다면 처음 시작한 방법으로 AgentsView를 다시 시작하고 이 페이지를 새로고침하세요.",
+  "settings_restart_identify_failed": "실행 중인 서버를 확인할 수 없습니다",
+  "settings_restart_status_missing": "설정은 저장되었지만 서버가 재시작 필요 여부를 알리지 않았습니다. 설정을 적용하려면 AgentsView를 업데이트하고 재시작하세요.",
+  "settings_restart_refused": "이 페이지에서 AgentsView를 다시 시작하지 못했습니다.",
+  "settings_restart_reason": "이유: {error}.",
   "worktree_failed_load": "매핑을 불러오지 못했습니다",
   "worktree_failed_save": "매핑 저장에 실패했습니다",
   "worktree_failed_delete": "매핑 삭제에 실패했습니다",
@@ -2121,6 +2272,11 @@
   "worktree_layout": "레이아웃",
   "worktree_layout_explicit": "명시적",
   "worktree_layout_repo_dot_worktrees": "{repo}.worktrees/{branch}",
+  "worktree_layout_pattern": "패턴",
+  "worktree_pattern": "패턴",
+  "worktree_pattern_hint": "*는 폴더 이름에서 한 글자 이상과 일치합니다. {placeholder}.* 패턴에서는 일치하는 가장 짧은 접두사가 프로젝트 이름이 되므로 next.js.feature는 next로 분류됩니다. 저장소 이름에 없는 구분자를 선택하세요.",
+  "worktree_config_rule": "config.toml",
+  "worktree_config_rule_hint": "config.toml에 선언되어 있습니다. 변경하려면 파일을 수정한 후 다시 시작하세요.",
   "worktree_parent_directory": "상위 디렉터리",
   "worktree_parent_directory_hint": "repo.worktrees 폴더를 포함하는 디렉터리를 입력하세요.",
   "worktree_project_required": "명시적 매핑에는 프로젝트가 필요합니다.",
@@ -2149,12 +2305,14 @@
   "worktree_disable_confirm_title": "매핑을 비활성화할까요?",
   "worktree_delete_confirm_action": "매핑 삭제",
   "worktree_disable_confirm_action": "매핑 비활성화",
-  "worktree_confirmation_close": "매핑 확인 닫기",
-  "worktree_change_warning": "이미 재분류된 세션은 처음에는 현재 프로젝트를 유지하지만, 소스 파일이 남아 있는 세션은 나중에 다시 구문 분석하거나 전체 재동기화할 때 파서가 파생한 이름으로 되돌아갈 수 있습니다. 고아 세션은 저장된 분류를 유지합니다.",
+  "worktree_change_warning": "세션은 당분간 현재 프로젝트를 유지합니다. 나중에 다시 구문 분석하거나 전체 재동기화하면 소스 파일에서 프로젝트 이름을 복원할 수 있습니다. 파일이 없으면 전체 재동기화에서 저장된 프로젝트 식별 정보나 저장소 정보를 사용할 수 있습니다. 복원에 쓸 정보가 없으면 현재 프로젝트를 유지합니다.",
   "system_boundary_continuation": "세션 이어하기",
   "system_boundary_resume": "세션 재개",
   "system_boundary_interrupted": "요청 중단됨",
   "system_boundary_task_notification": "작업 알림",
+  "system_boundary_task_report": "작업 보고서",
+  "system_boundary_pull_request_update": "풀 리퀘스트 업데이트",
+  "system_boundary_scheduled_prompt": "예약 프롬프트",
   "system_boundary_stop_hook": "중지 훅 피드백",
   "system_boundary_hook_success": "훅 출력",
   "system_boundary_stop_hook_summary": "중지 훅 요약",
@@ -2182,25 +2340,7 @@
   "trash_restore": "복원",
   "trash_permanently_delete": "영구 삭제",
   "trash_delete_forever": "영구 삭제",
-  "trends_term": "용어",
-  "trends_per1k_messages": "메시지 1,000건당",
-  "trends_count": "개수",
-  "trends_occurrences_per1k": "발생 횟수 / 메시지 1,000건",
-  "trends_no_occurrences_in_range": "이 범위에는 발생 항목이 없습니다",
-  "trends_occurrences": "발생 횟수",
-  "trends_no_trend_data": "트렌드 데이터 없음",
-  "trends_chart_aria_normalized": "메시지 1,000건당 용어 발생 트렌드",
-  "trends_chart_aria": "용어 발생 트렌드",
-  "trends_title": "트렌드",
-  "trends_date_range": "{from} ~ {to}",
-  "trends_reset": "초기화",
-  "trends_refreshing": "다시 계산 중",
-  "trends_refresh": "다시 계산",
-  "trends_terms": "용어",
-  "trends_one_per_line": "한 줄에 하나씩",
   "trends_group_by": "그룹 기준",
-  "trends_normalize": "메시지 수로 정규화",
-  "trends_computing": "트렌드 계산 중...",
   "usage_cost_attribution": "비용 귀속",
   "usage_project": "프로젝트",
   "usage_agent": "에이전트",
@@ -2266,9 +2406,11 @@
   "activity_insight_no_matching_agents": "일치하는 에이전트 없음",
   "activity_filter_agents_placeholder": "에이전트 필터링",
   "activity_filter_machines_placeholder": "머신 필터링",
+  "activity_filter_branches_placeholder": "브랜치 필터링",
   "activity_filter_automation_placeholder": "자동화 필터링",
   "activity_no_matching_agents": "일치하는 에이전트 없음",
   "activity_no_matching_machines": "일치하는 머신 없음",
+  "activity_no_matching_branches": "일치하는 브랜치 없음",
   "activity_no_automation_filters": "자동화 필터 없음",
   "activity_loading_report": "활동 보고서 로드 중...",
   "activity_report_progress": "활동 처리 중… {count}개 행",
@@ -2286,12 +2428,11 @@
   "settings_tool_result_images_keep": "유지",
   "settings_tool_result_images_drop": "삭제",
   "settings_tool_result_images_offload": "별도 저장",
-  "settings_tool_result_images_hint": "이미 저장된 결과는 기록될 당시의 정책을 유지하며, 유지로 되돌려도 이미 삭제된 데이터는 복원되지 않습니다. 기존 행은 agentsview db migrate --images 로 처리합니다.",
-  "settings_tool_result_images_restart_notice": "이 변경을 새로 수집되는 세션에 적용하려면 AgentsView 데몬을 다시 시작하세요.",
+  "settings_images_when_saving": "저장할 때",
+  "settings_images_stored": "저장된 이미지",
+  "settings_tool_result_images_hint": "저장된 결과는 원래 이미지 설정을 유지하지만, 전체 재동기화에서 원본 파일을 다시 읽는 세션에는 현재 설정이 적용됩니다. 삭제는 프롬프트에 붙여 넣은 이미지에도 적용됩니다. 유지로 바꿔도 삭제된 이미지는 복원되지 않습니다.",
   "settings_tool_images_title": "도구 결과 이미지",
-  "settings_tool_images_description": "도구 결과 내에 저장된 인라인 이미지.",
-  "settings_search_keywords_tool_images": "이미지 도구 결과 제거 정리 페이로드 바이트 저장소 아카이브 콘텐츠 보존 플레이스홀더 저장 archive content images retention tool results placeholders storage",
-  "settings_image_cleanup_intro": "인라인 이미지 페이로드가 포함된 저장된 도구 결과를 미리 보고, 해당 페이로드를 읽기 쉬운 자리 표시자로 교체합니다.",
+  "settings_image_cleanup_intro": "옮기면 저장된 PNG, JPEG, WebP, GIF 이미지가 별도 파일로 이동하며 계속 볼 수 있습니다. 다른 형식의 인라인 이미지는 도구 결과에 남습니다. 제거하면 자리 표시자로 바뀝니다.",
   "settings_image_cleanup_project_label": "프로젝트 포함",
   "settings_image_cleanup_project_placeholder": "모든 프로젝트",
   "settings_image_cleanup_before_label": "종료 날짜 이전",
@@ -2299,10 +2440,10 @@
   "settings_image_cleanup_preview": "미리 보기",
   "settings_image_cleanup_previewing": "미리 보는 중…",
   "settings_image_cleanup_preview_failed": "미리 보기에 실패했습니다.",
-  "settings_image_cleanup_unavailable": "이미지 제거는 이 기기의 로컬 아카이브에 대해서만 실행됩니다.",
-  "settings_image_cleanup_proxy_denied": "이미지 제거는 프록시나 포트 포워딩이 아니라 이 컴퓨터에서 직접 연 AgentsView에서 실행해야 합니다.",
-  "settings_image_cleanup_read_only": "이 아카이브는 읽기 전용이므로 저장된 행을 변경할 수 없습니다.",
+  "settings_image_cleanup_unavailable": "이 작업은 이 기기의 로컬 아카이브에 대해서만 실행됩니다.",
+  "settings_image_cleanup_proxy_denied": "이 작업은 프록시나 포트 포워딩이 아니라 이 컴퓨터에서 직접 연 AgentsView에서 실행해야 합니다.",
   "settings_image_cleanup_empty": "이 선택 항목의 저장된 도구 결과에는 인라인 이미지 페이로드가 없습니다.",
+  "settings_image_cleanup_move_empty": "이 선택 항목에 옮길 PNG, JPEG, WebP, GIF 이미지가 없습니다.",
   "settings_image_cleanup_sessions": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
@@ -2331,12 +2472,11 @@
   "settings_image_cleanup_column_decoded": "디코딩됨",
   "settings_image_cleanup_apply": "이미지 페이로드 제거",
   "settings_image_cleanup_applying": "제거 중…",
-  "settings_image_cleanup_apply_failed": "이미지 제거가 완료되지 않았습니다. 일부 세션이 이미 변경되었을 수 있습니다. 다시 시도하기 전에 미리 보기를 다시 실행하세요.",
+  "settings_image_cleanup_apply_failed": "이미지 정리가 완료되지 않았습니다. 일부 세션이 이미 변경되었을 수 있습니다. 다시 시도하기 전에 미리 보기를 다시 실행하세요.",
   "settings_image_cleanup_busy": "다른 아카이브 유지 관리 작업이 이미 실행 중입니다. 완료된 후 다시 시도하세요.",
   "settings_image_cleanup_confirm_title": "저장된 이미지 페이로드를 제거하시겠습니까?",
-  "settings_image_cleanup_confirm_close": "닫기",
   "settings_image_cleanup_confirm_scope": "정리는 시작 시 이 필터와 일치하는 모든 세션을 포함하므로 이 미리 보기 이후에 새로운 일치 콘텐츠가 추가될 수 있습니다.",
-  "settings_image_cleanup_confirm_body": "이 작업은 선택된 저장 도구 결과를 제자리에서 다시 쓰며 취소할 수 없습니다. 공급자 전사 및 독립 이미지 파일은 변경되지 않습니다.",
+  "settings_image_cleanup_confirm_body": "선택한 도구 결과와 프롬프트 이미지를 다시 쓰며 되돌릴 수 없습니다. 원본 기록은 변경되지 않습니다. 사용하지 않는 이미지 파일은 삭제됩니다.",
   "settings_image_cleanup_confirm_action": "제거",
   "settings_image_cleanup_cancel": "취소",
   "settings_image_cleanup_applied": "이미지 제거가 완료되었습니다.",
@@ -2350,7 +2490,38 @@
       }
     }
   ],
-  "settings_image_cleanup_compact_note": "페이로드를 제거하면 저장된 행이 다시 작성됩니다. agentsview db compact를 실행할 때까지 아카이브 파일 크기는 유지됩니다.",
+  "settings_image_cleanup_compact_note": "압축하기 전까지 아카이브 파일 크기는 유지됩니다.",
+  "settings_image_cleanup_needs_local": "이동, 제거, 압축에는 이 창에서 쓸 수 있는 로컬 아카이브가 필요합니다.",
+  "settings_image_cleanup_action_label": "이미지 작업",
+  "settings_image_cleanup_mode_move": "파일로 이동",
+  "settings_image_cleanup_mode_remove": "제거",
+  "settings_image_cleanup_move": "이미지 이동",
+  "settings_image_cleanup_moving": "이동 중…",
+  "settings_image_cleanup_moved": [
+    {
+      "declarations": [
+        "input payloads",
+        "input payloadsLabel",
+        "input sessions",
+        "input sessionsLabel",
+        "local payloadsPlural = payloads: plural",
+        "local sessionsPlural = sessions: plural"
+      ],
+      "selectors": ["payloadsPlural", "sessionsPlural"],
+      "match": {
+        "payloadsPlural=one, sessionsPlural=one": "세션 {sessionsLabel}개에서 이미지 {payloadsLabel}개를 이동했습니다",
+        "payloadsPlural=one, sessionsPlural=other": "세션 {sessionsLabel}개에서 이미지 {payloadsLabel}개를 이동했습니다",
+        "payloadsPlural=other, sessionsPlural=one": "세션 {sessionsLabel}개에서 이미지 {payloadsLabel}개를 이동했습니다",
+        "payloadsPlural=other, sessionsPlural=other": "세션 {sessionsLabel}개에서 이미지 {payloadsLabel}개를 이동했습니다"
+      }
+    }
+  ],
+  "settings_image_cleanup_compact_label": "아카이브 파일",
+  "settings_image_cleanup_compact": "아카이브 압축",
+  "settings_image_cleanup_compacting": "압축 중…",
+  "settings_image_cleanup_compacted": "아카이브 공간 {size} 확보됨.",
+  "settings_image_cleanup_compacted_none": "확보할 아카이브 공간이 없습니다.",
+  "settings_image_cleanup_compact_failed": "압축하지 못했습니다.",
   "appearance_render_unknown_xml_blocks": "알 수 없는 XML 블록을 미리 서식이 지정된 텍스트로 표시",
   "go_to_session_title": "세션으로 이동",
   "go_to_session_input_label": "세션 ID 또는 UUID",
@@ -2375,10 +2546,11 @@
   "analytics_outcome_include_prs": "풀 리퀘스트 포함",
   "analytics_outcome_include_prs_hint": "저장소마다 GitHub에 조회하므로 몇 분이 걸릴 수 있습니다.",
   "analytics_outcome_backend_unavailable": "이 백엔드에서는 결과 합계를 사용할 수 없습니다.",
-  "analytics_outcome_configure_github": "풀 리퀘스트 합계를 불러오려면 설정에서 GitHub를 구성하세요.",
+  "analytics_outcome_configure_github": "풀 리퀘스트 합계를 불러오려면 GitHub 토큰을 추가하세요.",
+  "analytics_outcome_add_github_token": "GitHub 토큰 추가",
   "analytics_outcome_loading": "git 기록을 읽는 중...",
   "analytics_outcome_empty": "이 기간에 git 활동이 없습니다.",
-  "analytics_outcome_filters_unsupported": "결과 합계를 보려면 머신, 모델, 종료 상태, 최소 메시지 수, 최근 활동, 시간대 필터를 해제하세요.",
+  "analytics_outcome_filters_unsupported": "결과 합계를 보려면 브랜치, 머신, 모델, 종료 상태, 최소 메시지 수, 최근 활동, 시간대 필터를 해제하세요.",
   "analytics_outcome_partial": "집계되지 않음:",
   "analytics_outcome_partial_entry": "{repo} ({op}): {reason}",
   "session_breadcrumb_session_health_and_tool_sequences": "세션 상태 및 도구 시퀀스",
@@ -2549,28 +2721,30 @@
   "tool_sequences_full_input_in_message": "전체 입력은 메시지 {ordinal}에 있습니다.",
   "tool_sequences_full_result_in_message": "전체 결과는 메시지 {ordinal}에 있습니다.",
   "tool_sequences_retry": "다시 시도",
-  "import_claude_connect": "로그인",
-  "import_claude_sync_running": "Chrome 동기화가 이미 진행 중입니다.",
-  "import_claude_sync": "동기화",
-  "import_claude_chrome_title": "Chrome",
+  "import_sync_connect": "로그인",
+  "import_sync_running": "Chrome 동기화가 이미 진행 중입니다.",
+  "import_sync": "동기화",
+  "import_sync_chrome_title": "Chrome",
   "import_claude_desktop_title": "계정",
-  "import_claude_status_disconnected": "연결 안 됨",
-  "import_claude_status_connected": "연결됨",
-  "import_claude_status_signed_out": "로그아웃됨",
-  "import_claude_status_update": "업데이트 필요",
-  "import_claude_stop": "중지",
-  "import_claude_terminal": "터미널",
-  "import_claude_copy_command": "명령 복사",
-  "import_claude_setup_load": "그런 다음 AgentsView를 다시 시작하고 {url}을 열고 개발자 모드를 켠 뒤 압축해제된 확장 프로그램을 로드합니다를 선택하고 표시된 폴더를 선택하세요.",
-  "import_claude_open_chrome": "AgentsView 확장 프로그램을 사용 설정한 상태로 Chrome을 여세요. AgentsView를 시작한 후 설정을 실행했다면 AgentsView를 다시 시작하세요.",
-  "import_claude_tab_note": "열린 claude.ai 탭이 없으면 동기화가 백그라운드에서 탭을 엽니다. 동기화 후에도 탭은 열린 상태로 유지됩니다.",
-  "import_claude_signed_out": "AgentsView 확장 프로그램이 설치된 Chrome 프로필에서 claude.ai에 로그인하세요. 확장 프로그램은 하나의 Chrome 프로필에서만 활성화하세요. 동기화는 가장 먼저 연결된 프로필을 사용합니다.",
-  "import_claude_reload_extension": "그런 다음 {url}에서 확장 프로그램을 새로고침하세요.",
-  "import_claude_update_app": "AgentsView를 업그레이드했다면 다시 시작하세요.",
-  "import_claude_syncing": "동기화 중...",
-  "import_claude_sync_background": "이 대화 상자를 닫아도 동기화는 계속됩니다.",
-  "import_claude_sync_failed": "동기화 실패",
-  "import_claude_sign_in_failed": "로그인 실패",
+  "import_sync_status_disconnected": "연결 안 됨",
+  "import_sync_status_connected": "연결됨",
+  "import_sync_status_signed_out": "로그아웃됨",
+  "import_sync_status_update": "업데이트 필요",
+  "import_sync_stop": "중지",
+  "import_sync_setup": "Chrome 설정",
+  "import_sync_setup_failed": "설정 실패",
+  "import_sync_extension_folder": "확장 프로그램 폴더",
+  "import_sync_copy_folder": "확장 프로그램 폴더 복사",
+  "import_sync_setup_load": "{url}을 엽니다. 목록의 AgentsView가 이 폴더에서 로드된 것이면 새로고침을 클릭하세요. 그렇지 않으면 다른 폴더에서 로드된 AgentsView를 제거하고, 개발자 모드를 켠 뒤 압축해제된 확장 프로그램을 로드합니다를 선택하고 이 폴더를 선택하세요.",
+  "import_sync_launcher_missing": "이 AgentsView의 Chrome 런처가 이동된 AppImage처럼 더 이상 해당 위치에 없는 프로그램을 가리킵니다. Chrome Sync가 연결되지 않으면 Chrome 설정을 클릭해 해결하세요.",
+  "import_sync_open_chrome": "AgentsView 확장 프로그램을 사용 설정한 상태로 Chrome을 여세요.",
+  "import_sync_tab_note": "열린 {site} 탭이 없으면 동기화가 백그라운드에서 탭을 엽니다. 동기화 후에도 탭은 열린 상태로 유지됩니다.",
+  "import_sync_signed_out": "AgentsView 확장 프로그램이 설치된 Chrome 프로필에서 {site}에 로그인하세요. 확장 프로그램은 하나의 Chrome 프로필에서만 활성화하세요. 동기화는 가장 먼저 연결된 프로필을 사용합니다.",
+  "import_sync_update_app": "마지막 동기화 때 Chrome의 AgentsView 확장 프로그램이 이 버전과 맞지 않았습니다. Chrome을 설정해 업데이트한 다음 다시 동기화하세요.",
+  "import_sync_syncing": "동기화 중...",
+  "import_sync_background": "이 대화 상자를 닫아도 동기화는 계속됩니다.",
+  "import_sync_failed": "동기화 실패",
+  "import_sync_sign_in_failed": "로그인 실패",
   "import_claude_desktop_note": "로그인에는 이메일로 받은 코드를 사용합니다. Google 계정은 Chrome의 웹 UI에서 동기화하세요.",
   "usage_click_project": "클릭하여 {label}에 집중, 두 번 클릭하여 그룹과 세션 열기",
   "usage_click_project_hint": "프로젝트를 선택하면 페이지가 필터링되고, 열면 그룹과 세션이 표시됩니다.",
@@ -2881,6 +3055,10 @@
   "status_bar_codex_cloud_live_attention": "Codex Cloud: 실시간 토큰 확인 필요",
   "status_bar_codex_cloud_oldest_failure": "가장 오래된 실패: {time}",
   "status_bar_codex_cloud_last_success": "마지막 동기화 성공: {time}",
+  "shared_branch_clear_search": "브랜치 검색 지우기",
+  "shared_branch_loading": "브랜치를 불러오는 중…",
+  "shared_branch_no_match": "일치하는 브랜치가 없습니다",
+  "shared_branch_refine": "더 많은 브랜치가 있습니다. 검색어를 구체화하세요.",
   "status_bar_codex_cloud_homes": "Codex 홈: {homes}",
   "appearance_message_colors": "메시지 색상",
   "appearance_message_colors_description": "메시지 유형마다 고유한 색상을 지정합니다. 색각 이상 프리셋은 흔한 색각 이상에서도 구분되는 색조를 사용하고 선 패턴을 더해, 유형을 색상뿐 아니라 모양으로도 구분합니다.",
@@ -2927,7 +3105,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "다이제스트 {countNumber}개를 생성했습니다" }
+      "match": {
+        "countPlural=other": "다이제스트 {countNumber}개를 생성했습니다"
+      }
     }
   ],
   "friction_build_nothing": "완료된 모든 날에 이미 다이제스트가 있습니다.",
@@ -2966,6 +3146,7 @@
       }
     }
   ],
+  "friction_skipped_budget": "검토 한도를 초과해 건너뛴 세션: {count}",
   "friction_clean_title": "마찰이 없습니다",
   "friction_clean_hint": [
     {
@@ -2997,7 +3178,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "세션 {countNumber}개 검사" }
+      "match": {
+        "countPlural=other": "세션 {countNumber}개 검사"
+      }
     }
   ],
   "friction_headline_title": "확인 필요",
@@ -3012,7 +3195,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber}회 발생" }
+      "match": {
+        "countPlural=other": "{countNumber}회 발생"
+      }
     }
   ],
   "friction_pattern_sessions": [
@@ -3023,7 +3208,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "세션 {countNumber}개" }
+      "match": {
+        "countPlural=other": "세션 {countNumber}개"
+      }
     }
   ],
   "friction_pattern_first_seen": "처음 발견 {date}",
@@ -3044,7 +3231,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "중단 {countNumber}회" }
+      "match": {
+        "countPlural=other": "중단 {countNumber}회"
+      }
     }
   ],
   "friction_kind_correction": "수정 지시",
@@ -3056,7 +3245,9 @@
   "friction_kind_interruption": "중단",
   "friction_kind_diagnostic": "진단",
   "friction_disabled_title": "이 서버에서는 마찰 로그가 꺼져 있습니다",
-  "friction_disabled_hint": "이 서버는 다이제스트를 만들지 않습니다. config.toml에서 [friction] enabled = true로 설정하고 데몬을 다시 시작하세요. 읽기 전용 아카이브에서는 다이제스트를 만들 수 없습니다.",
+  "friction_disabled_hint": "이 AgentsView 서버에서는 이 페이지에서 마찰 로그를 켤 수 없습니다.",
+  "friction_enable_hint": "마찰 로그는 매일의 세션에서 수정, 도구 오류, 우회 방법을 찾습니다. 켜면 AgentsView가 다시 시작됩니다.",
+  "friction_turn_on": "켜기",
   "friction_markdown_title": "Markdown",
   "friction_markdown_show": "Markdown 표시",
   "friction_markdown_copy": "Markdown 복사",
@@ -3091,10 +3282,12 @@
   "meaning_name": "의미로 검색",
   "meaning_off": "꺼짐",
   "meaning_on": "켜짐",
+  "meaning_on_server": "켜짐 · {server}",
   "meaning_uses_ollama": "켜면 Ollama를 사용합니다",
   "meaning_ollama": "켜짐 · Ollama",
   "meaning_turning_on": "켜는 중",
   "meaning_turn_on": "켜기",
+  "meaning_turn_off": "끄기",
   "meaning_download": "모든 Kenn 앱이 공유할 {size}를 한 번 다운로드합니다",
   "meaning_downloaded": "이 컴퓨터에 이미 있음",
   "meaning_configured": "설정된 서버 사용",
@@ -3110,11 +3303,143 @@
     {
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
-      "match": { "countPlural=one": "텍스트 구간", "countPlural=other": "텍스트 구간" }
+      "match": {
+        "countPlural=one": "텍스트 구간",
+        "countPlural=other": "텍스트 구간"
+      }
     }
   ],
+  "import_sync_remote_unavailable": "브라우저 동기화는 로컬 인스턴스에서 사용할 수 있습니다.",
+  "import_sync_server_unavailable": "이 서버에서는 브라우저 동기화를 사용할 수 없습니다.",
   "empty_archive_title": "아직 세션이 없습니다",
-  "empty_archive_desc": "AgentsView는 이 폴더에서 세션을 읽습니다. 에이전트가 이 중 한 곳에 기록하면 여기에 표시됩니다.",
+  "empty_archive_lead": "AgentsView는 Claude Code, Codex, Gemini CLI, Cursor 및 기타 코딩 에이전트의 세션 로그를 자동으로 색인합니다.",
+  "empty_archive_detected_title": "감지된 에이전트",
+  "empty_archive_detected_remote_title": "서버에서 감지됨",
+  "empty_archive_none_found": "활성화된 공급자의 폴더를 찾지 못했습니다",
+  "empty_archive_none_found_desc": "활성화된 코딩 에이전트에서 세션을 시작한 다음 동기화하세요. 설정 > 세션 공급자에서 에이전트를 활성화하거나 다른 폴더를 선택하세요.",
   "empty_archive_choose_folders": "폴더 선택",
-  "usage_tooltip_no_usage": "사용 없음"
+  "empty_archive_sync_now": "지금 동기화",
+  "empty_archive_checked_folders": "AgentsView가 확인하는 폴더",
+  "empty_archive_import_title": "채팅 가져오기",
+  "empty_archive_agent_prompt_title": "코딩 에이전트로 설정",
+  "empty_archive_agent_prompt_desc": "AgentsView가 실행 중인 컴퓨터의 코딩 에이전트에서 실행하세요.",
+  "empty_archive_copy_prompt": "프롬프트 복사",
+  "empty_archive_prompt_copied": "복사됨",
+  "empty_archive_prompt_copied_status": "프롬프트를 복사했습니다",
+  "empty_archive_copy_failed": "복사하지 못했습니다. 프롬프트를 선택해 복사하세요.",
+  "empty_archive_docs": "문서",
+  "empty_archive_docs_quickstart": "빠른 시작",
+  "empty_archive_docs_discovery": "세션 탐색",
+  "empty_archive_docs_agent_setup": "에이전트 설정",
+  "empty_archive_import_chatgpt": "ChatGPT 내보내기 가져오기",
+  "empty_archive_import_claude": "Claude.ai 내보내기 가져오기",
+  "empty_archive_sync_browser": "브라우저에서 ChatGPT 또는 Claude.ai 동기화",
+  "empty_archive_chatgpt_desc": "ChatGPT 설정, 데이터 제어에서 이메일로 받는 .zip",
+  "empty_archive_claude_desc": "Claude.ai 설정, 개인정보에서 받은 .zip",
+  "empty_archive_browser_desc": "내보내기 없이 가져옵니다. 새 채팅을 가져오려면 다시 동기화하세요.",
+  "empty_archive_choose_file": "파일 선택",
+  "empty_archive_set_up": "설정",
+  "usage_tooltip_no_usage": "사용 없음",
+  "usage_tooltip_total": "합계",
+  "session_toc_toggle": "프롬프트로 이동",
+  "session_toc_toggle_shortcut": "프롬프트로 이동 (T)",
+  "session_toc_empty": "이 세션에 프롬프트가 없습니다",
+  "session_toc_loading": "프롬프트를 불러오는 중…",
+  "session_toc_more": "{total}개 중 최신 {shown}개 표시. 입력해 범위를 좁히세요.",
+  "session_toc_load_failed": "프롬프트를 불러올 수 없습니다",
+  "session_toc_empty_prompt": "빈 프롬프트",
+  "session_toc_search": "프롬프트 검색",
+  "session_toc_no_match": "일치하는 프롬프트가 없습니다",
+  "shortcuts_toggle_session_toc": "프롬프트로 이동",
+  "session_diagnostics_hide": "진단 숨기기",
+  "import_chatgpt_sync_scope": "동기화 범위",
+  "import_chatgpt_sync_regular": "일반 대화",
+  "import_chatgpt_project_url": "ChatGPT 프로젝트 링크",
+  "import_chatgpt_project_name": "프로젝트 이름(선택 사항)",
+  "import_chatgpt_save_project": "프로젝트 저장",
+  "import_chatgpt_projects_error": "ChatGPT 프로젝트 오류",
+  "import_chatgpt_remove_project": "{name} 제거",
+  "settings_privacy_storage_title": "개인정보 및 저장",
+  "settings_privacy_storage_description": "AgentsView가 세션에서 보관하는 내용과 수집하는 프로젝트입니다.",
+  "settings_search_keywords_privacy_storage": "개인정보 저장 아카이브 콘텐츠 보존 대화록 사용량 도구 결과 카테고리 프로젝트 폴더 수집 제한 재시작 이미지 정리 자리표시자 크기 이동 파일 압축 공간",
+  "settings_privacy_stored_title": "저장할 내용",
+  "settings_privacy_content_label": "세션 내용",
+  "settings_privacy_content_full": "전체",
+  "settings_privacy_content_transcripts": "대화록",
+  "settings_privacy_content_usage": "사용량만",
+  "settings_privacy_content_full_hint": "메시지, 추론, 도구 호출과 그 결과를 저장합니다.",
+  "settings_privacy_content_transcripts_hint": "메시지와 추론 텍스트(에이전트가 메시지에서 반복한 도구 출력 포함)와 실행한 도구를 저장합니다. 구조화된 도구 입력과 결과는 저장하지 않습니다.",
+  "settings_privacy_content_usage_hint": "토큰 및 비용 보고서에 필요한 정보만 저장합니다.",
+  "settings_privacy_blocked_label": "결과를 제외할 도구",
+  "settings_privacy_blocked_tool": "스킬, 웹, 계획 및 일부 MCP 도구",
+  "settings_privacy_blocked_other": "그 외 모두(대부분의 MCP 도구 포함)",
+  "settings_privacy_blocked_disabled_hint": "이 내용 설정은 구조화된 도구 결과를 저장하지 않습니다.",
+  "settings_privacy_blocked_full_hint": "구조화된 도구 결과만 제외됩니다. 에이전트가 해당 텍스트를 반복할 수 있습니다.",
+  "settings_privacy_upload_hint": "업로드한 파일은 아카이브에서 제외된 내용을 포함해 보낸 그대로 저장됩니다. 재동기화는 이 파일을 읽지 않습니다.",
+  "settings_privacy_projects_title": "프로젝트",
+  "settings_privacy_collect_label": "수집 위치",
+  "settings_privacy_collect_all": "모든 폴더",
+  "settings_privacy_collect_chosen": "선택한 폴더",
+  "settings_privacy_collect_hint": "로컬 동기화는 기록된 폴더가 없는 세션을 건너뜁니다. 가져오기, 업로드, 원격 전송에는 이 제한이 적용되지 않습니다.",
+  "settings_privacy_folder_aria": "폴더 {folder}",
+  "settings_privacy_folder_remove_aria": "{folder} 제거",
+  "settings_privacy_folder_new_aria": "추가할 폴더",
+  "settings_privacy_folder_add": "추가",
+  "settings_privacy_folders_required": "폴더를 추가하거나 모든 폴더에서 수집하세요.",
+  "settings_privacy_pending_title": "대기 중인 변경 사항",
+  "settings_privacy_content_narrower": "저장된 세션은 AgentsView가 다시 쓸 때까지 내용을 유지합니다. 전체 재동기화를 하면 이 설정에서 제외하는 내용이 영구히 삭제됩니다.",
+  "settings_privacy_content_usage_note": "동기화가 세션을 다시 쓸 때까지 이전에 저장된 텍스트가 계속 검색될 수 있습니다.",
+  "settings_privacy_content_wider": "전체 재동기화는 원본 파일에서 다시 읽는 세션에서만 내용을 복원합니다.",
+  "settings_privacy_categories_added": "저장된 결과는 동기화가 세션을 다시 쓸 때까지 남으며, 일반 동기화도 세션을 다시 쓸 수 있습니다. 전체 재동기화는 다시 읽는 세션에서만 결과를 제거합니다. 선택한 폴더 밖의 세션이나 원본 파일이 없는 세션처럼 복사만 되는 세션에는 계속 남습니다.",
+  "settings_privacy_categories_removed": "새 결과는 저장됩니다. 전체 재동기화는 원본 파일에서 다시 읽는 세션에서만 이전 결과를 복원합니다.",
+  "settings_privacy_folders_changed": "재시작 후 로컬 세션은 허용된 폴더에서 수집됩니다. 그 밖에 저장된 로컬 세션은 남지만 업데이트되지 않습니다.",
+  "settings_privacy_save": "저장",
+  "settings_privacy_saving": "저장 중…",
+  "settings_privacy_discard": "취소",
+  "settings_privacy_restart_notice": "저장한 변경 사항은 AgentsView를 재시작한 뒤 적용됩니다.",
+  "settings_updates_label": "업데이트 확인",
+  "settings_updates_automatic": "자동으로 업데이트 확인",
+  "settings_updates_hint": "데스크톱 앱은 열릴 때 확인합니다. 메뉴에서는 언제든지 확인할 수 있습니다.",
+  "settings_updates_remote_hint": "연결된 서버에만 적용됩니다. 이 컴퓨터의 AgentsView를 변경하려면 먼저 연결을 해제하세요.",
+  "settings_recall_description": "끝난 세션을 리콜 항목으로 바꿀 모델을 고릅니다.",
+  "settings_search_keywords_recall": "리콜 추출 모델 서버 ollama api 키 교훈",
+  "settings_recall_unavailable": "이 서버에서는 리콜 설정을 바꿀 수 없습니다.",
+  "settings_recall_server_label": "모델 서버",
+  "settings_recall_server_keep": "세션 텍스트가 이 서버로 전송됩니다. 저장된 서버를 유지하려면 비워 두세요.",
+  "settings_recall_server_hint": "세션 텍스트가 이 서버로 전송됩니다.",
+  "settings_recall_key_label": "API 키",
+  "settings_recall_key_placeholder": "Ollama에는 필요 없음",
+  "settings_recall_key_saved": "저장된 키",
+  "settings_recall_key_remove": "저장된 키 삭제",
+  "settings_recall_key_keep": "저장된 키 유지",
+  "settings_recall_key_removing": "테스트를 누른 뒤 저장하면 저장된 키가 삭제됩니다.",
+  "settings_recall_key_removing_off": "테스트를 누른 뒤 Recall을 켜면 저장된 키가 삭제됩니다.",
+  "settings_recall_key_env": "환경 변수에서 가져옴",
+  "settings_recall_model_label": "모델",
+  "settings_recall_model_placeholder": "테스트를 눌러 모델 불러오기",
+  "settings_recall_model_choose": "모델 선택",
+  "settings_recall_model_none": "일치하는 모델 없음",
+  "settings_recall_model_type_hint": "모델 이름을 입력한 뒤 테스트하세요.",
+  "settings_recall_test": "테스트",
+  "settings_recall_testing": "테스트 중",
+  "settings_recall_test_failed": "모델 서버에 연결하지 못했습니다.",
+  "settings_recall_test_found": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "모델 {countLabel}개를 찾았습니다",
+        "countPlural=other": "모델 {countLabel}개를 찾았습니다"
+      }
+    }
+  ],
+  "settings_recall_test_none": "서버가 모델을 나열하지 않았습니다.",
+  "settings_recall_test_works": "모델이 작동합니다",
+  "settings_recall_toggle_label": "리콜",
+  "settings_recall_save": "저장",
+  "settings_recall_saving": "저장 중…",
+  "settings_recall_test_needed": "테스트를 눌러 이 모델을 확인하세요.",
+  "settings_recall_save_failed": "리콜 설정을 저장하지 못했습니다.",
+  "settings_recall_restart_notice": "리콜을 변경하면 AgentsView가 다시 시작되고 이 페이지를 다시 불러옵니다. 다른 설정을 먼저 저장하세요.",
+  "recall_page_set_up": "리콜 설정"
 }

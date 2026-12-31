@@ -1,15 +1,13 @@
 <script lang="ts">
-  import { errorTelemetry } from "../../utils/error-telemetry.js";
+  import { overlayScrollbars } from "@kenn-io/kit-ui";
+  import LoadError from "../shared/LoadError.svelte";
   import { usage } from "../../stores/usage.svelte.js";
   import { router } from "../../stores/router.svelte.js";
   import { formatCount } from "../../utils/format.js";
   import { formatAgentName, truncate } from "../../utils/format.js";
   import { m } from "../../i18n/index.js";
   import { formatMoney } from "../../money.js";
-  import {
-    ALL_TOKEN_TYPES,
-    sumSelectedTokens,
-  } from "../../stores/usageTokenTypes.js";
+  import { ALL_TOKEN_TYPES, sumSelectedTokens } from "../../stores/usageTokenTypes.js";
 
   function handleRowClick(sessionId: string) {
     router.navigateToSession(sessionId);
@@ -49,52 +47,41 @@
   </h3>
 
   {#if usage.errors.topSessions}
-    <div class="error" {@attach errorTelemetry("analytics")}>
-      {usage.errors.topSessions}
-      <button
-        class="retry-btn"
-        onclick={() => usage.fetchTopSessions()}
-      >
-        {m.shared_retry()}
-      </button>
-    </div>
+    <LoadError
+      message={usage.errors.topSessions}
+      onRetry={() => void usage.fetchTopSessions()}
+      telemetry="analytics"
+    />
   {:else if sessions.length > 0}
-    <div class="session-list">
+    <div class="session-list" {@attach overlayScrollbars({ axis: "y" })}>
       {#each sessions as row, i (row.sessionId)}
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-          class="session-row"
-          onclick={() => handleRowClick(row.sessionId)}
-        >
+        <button type="button" class="session-row" onclick={() => handleRowClick(row.sessionId)}>
           <span class="rank">{i + 1}</span>
-          <div class="session-info">
+          <span class="session-info">
             <span class="session-label">
               <span class="agent-pill">
                 {formatAgentName(row.agent)}
               </span>
               {truncate(row.displayName || row.sessionId.slice(0, 12), 100)}
             </span>
-            <span class="session-project">
-              {row.project} &middot; {row.sessionId}
-            </span>
-          </div>
+            <span class="session-project">{row.project} &middot; {row.sessionId}</span>
+          </span>
           <span class="session-tokens">
             {formatCount(
-              isTokenMode
-                ? sumSelectedTokens(row, usage.selectedTokenTypes)
-                : row.totalTokens,
+              isTokenMode ? sumSelectedTokens(row, usage.selectedTokenTypes) : row.totalTokens,
             )}
           </span>
           {#if !isTokenMode}
             <span class="session-cost">
-              {formatMoney(row.cost)}
+              {row.unpriced && row.cost.microdollars === 0
+                ? m.usage_unpriced()
+                : formatMoney(row.cost)}
             </span>
           {/if}
-        </div>
+        </button>
       {/each}
     </div>
-  {:else}
+  {:else if usage.topSessions !== null}
     <div class="empty">{m.shared_no_sessions_in_range()}</div>
   {/if}
 </div>
@@ -123,6 +110,8 @@
 
   .session-row {
     display: flex;
+    width: 100%;
+    text-align: left;
     align-items: center;
     gap: 8px;
     padding: 4px 6px;
@@ -206,23 +195,5 @@
     font-size: 12px;
     padding: 24px;
     text-align: center;
-  }
-
-  .error {
-    color: var(--accent-red);
-    font-size: 12px;
-    padding: 12px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .retry-btn {
-    padding: 2px 8px;
-    border: 1px solid currentColor;
-    border-radius: var(--radius-sm);
-    font-size: 11px;
-    color: inherit;
-    cursor: pointer;
   }
 </style>

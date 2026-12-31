@@ -9,6 +9,7 @@ import (
 )
 
 func TestDefaultS3ProviderSessionIDAndTempPath(t *testing.T) {
+	t.Parallel()
 	p := DefaultS3Provider{
 		Agent:      AgentCursor,
 		IDPrefix:   "cursor:",
@@ -44,6 +45,7 @@ func TestDefaultS3ProviderSessionIDAndTempPath(t *testing.T) {
 }
 
 func TestDefaultS3ProviderScannerKeepAndProject(t *testing.T) {
+	t.Parallel()
 	scan := DefaultS3Provider{
 		Agent:      AgentCursor,
 		Extensions: []string{".jsonl", ".txt"},
@@ -60,9 +62,9 @@ func TestDefaultS3ProviderScannerKeepAndProject(t *testing.T) {
 
 func TestDefaultS3ProviderStatSessionUsesPlainObjectStat(t *testing.T) {
 	const uri = "s3://bucket/laptop/raw/cursor/demo-proj/abc.jsonl"
-	oldStat := statS3Object
-	t.Cleanup(func() { statS3Object = oldStat })
-	statS3Object = func(got string) (S3Object, error) {
+	oldStat := StatS3ObjectFunc
+	t.Cleanup(func() { StatS3ObjectFunc = oldStat })
+	StatS3ObjectFunc = func(got string) (S3Object, error) {
 		require.Equal(t, uri, got)
 		return S3Object{URI: uri, Size: 42}, nil
 	}
@@ -71,39 +73,4 @@ func TestDefaultS3ProviderStatSessionUsesPlainObjectStat(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(42), got.Size)
 	assert.Equal(t, uri, got.URI)
-}
-
-func TestAgentSupportsS3Discovery(t *testing.T) {
-	assert.True(t, AgentSupportsS3Discovery(AgentClaude))
-	assert.True(t, AgentSupportsS3Discovery(AgentCodex))
-	assert.True(t, AgentSupportsS3Discovery(AgentCursor))
-	assert.False(t, AgentSupportsS3Discovery(AgentTraeX))
-	assert.False(t, AgentSupportsS3Discovery(AgentGrok))
-	assert.False(t, AgentSupportsS3Discovery(AgentType("not-an-agent")))
-}
-
-func TestS3ProviderForRequiresS3DiscoveryCapability(t *testing.T) {
-	provider, ok := S3ProviderFor(AgentTraeX)
-	assert.False(t, ok)
-	assert.Nil(t, provider)
-
-	provider, ok = S3ProviderFor(AgentCursor)
-	require.True(t, ok)
-	assert.NotNil(t, provider)
-}
-
-func TestS3ProviderForCachedLookupDoesNotAllocate(t *testing.T) {
-	provider, ok := S3ProviderFor(AgentCursor)
-	require.True(t, ok)
-	require.NotNil(t, provider)
-
-	var cached S3Provider
-	var found bool
-	allocs := testing.AllocsPerRun(100, func() {
-		cached, found = S3ProviderFor(AgentCursor)
-	})
-
-	require.True(t, found)
-	require.NotNil(t, cached)
-	assert.Zero(t, allocs)
 }

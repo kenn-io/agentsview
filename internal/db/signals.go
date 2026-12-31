@@ -5,6 +5,11 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"slices"
+	"time"
+
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/signals"
 )
 
 const signalsBackfillMarker = "session_quality_signals_v1"
@@ -51,6 +56,141 @@ type ToolObservation struct {
 	SequenceEnding *string
 }
 
+// SessionSignalRefreshInput holds persisted signal columns and trailing
+// assistant message text needed to recompute outcome, recency, and health
+// score after is_automated changes.
+type SessionSignalRefreshInput struct {
+	IsAutomated                 bool
+	MessageCount                int
+	EndedAt                     *string
+	EndedWithRole               string
+	FinalFailureStreak          int
+	LastAssistantText           string
+	SignalsPendingSince         *string
+	HasToolCalls                bool
+	ToolFailureSignalCount      int
+	ToolRetryCount              int
+	EditChurnCount              int
+	ConsecutiveFailureMax       int
+	HasContextData              bool
+	CompactionCount             int
+	MidTaskCompactionCount      int
+	ContextPressureMax          *float64
+	ShortPromptCount            int
+	UnstructuredStart           bool
+	MissingSuccessCriteriaCount int
+	MissingVerificationCount    int
+	DuplicatePromptCount        int
+	NoCodeContextCount          int
+	RunawayToolLoopCount        int
+}
+
+// SessionSignalRefreshResult holds the refreshed outcome, recency, and health
+// columns for a session whose automation status changed.
+type SessionSignalRefreshResult struct {
+	Outcome             string
+	OutcomeConfidence   string
+	SignalsPendingSince *string
+	HealthScore         *int
+	HealthGrade         *string
+}
+
+// Matches reports whether r equals the stored signal columns.
+func (r SessionSignalRefreshResult) Matches(
+	outcome, confidence string,
+	pending *string,
+	score *int,
+	grade *string,
+) bool {
+	return r.Outcome == outcome &&
+		r.OutcomeConfidence == confidence &&
+		equalOptional(r.SignalsPendingSince, pending) &&
+		equalOptional(r.HealthScore, score) &&
+		equalOptional(r.HealthGrade, grade)
+}
+
+func equalOptional[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// RefreshIfChanged applies trailing visible message metadata, recomputes
+// outcome, recency, and health score at now, and reports whether any stored
+// signal column changed.
+func (in *SessionSignalRefreshInput) RefreshIfChanged(
+	lastRole, lastContent, curOutcome, curConfidence string,
+	curScore *int, curGrade *string, now time.Time,
+) (SessionSignalRefreshResult, bool) {
+	if in.EndedWithRole == "" && lastRole != "" {
+		in.EndedWithRole = lastRole
+	}
+	if lastRole == "assistant" {
+		in.LastAssistantText = lastContent
+	}
+	next := RecomputeSignalsForAutomationChange(*in, now)
+	return next, !next.Matches(curOutcome, curConfidence, in.SignalsPendingSince, curScore, curGrade)
+}
+
+// RecomputeSignalsForAutomationChange derives outcome, recency, and health
+// score from persisted signal columns at observation time now.
+func RecomputeSignalsForAutomationChange(
+	in SessionSignalRefreshInput, now time.Time,
+) SessionSignalRefreshResult {
+	var lastActivity time.Time
+	if in.EndedAt != nil {
+		lastActivity, _ = time.Parse(time.RFC3339Nano, *in.EndedAt)
+	}
+	outcome := signals.ClassifyOutcomeAt(signals.OutcomeInput{
+		IsAutomated:        in.IsAutomated,
+		MessageCount:       in.MessageCount,
+		EndedWithRole:      in.EndedWithRole,
+		FinalFailureStreak: in.FinalFailureStreak,
+		LastAssistantText:  in.LastAssistantText,
+		LastActivity:       lastActivity,
+	}, now)
+	score := signals.ComputeHealthScore(signals.ScoreInput{
+		Outcome:                outcome.Outcome,
+		OutcomeConfidence:      outcome.Confidence,
+		HasToolCalls:           in.HasToolCalls,
+		FailureSignalCount:     in.ToolFailureSignalCount,
+		RetryCount:             in.ToolRetryCount,
+		EditChurnCount:         in.EditChurnCount,
+		ConsecutiveFailMax:     in.ConsecutiveFailureMax,
+		HasContextData:         in.HasContextData,
+		CompactionCount:        in.CompactionCount,
+		MidTaskCompactionCount: in.MidTaskCompactionCount,
+		PressureMax:            in.ContextPressureMax,
+		Heuristics: signals.HeuristicSignals{
+			ShortPromptCount:            in.ShortPromptCount,
+			UnstructuredStart:           in.UnstructuredStart,
+			MissingSuccessCriteriaCount: in.MissingSuccessCriteriaCount,
+			MissingVerificationCount:    in.MissingVerificationCount,
+			DuplicatePromptCount:        in.DuplicatePromptCount,
+			NoCodeContextCount:          in.NoCodeContextCount,
+			RunawayToolLoopCount:        in.RunawayToolLoopCount,
+		},
+	})
+	res := SessionSignalRefreshResult{
+		Outcome:           outcome.Outcome,
+		OutcomeConfidence: outcome.Confidence,
+		HealthScore:       score.Score,
+	}
+	if outcome.IsRecent {
+		if in.SignalsPendingSince != nil {
+			res.SignalsPendingSince = in.SignalsPendingSince
+		} else {
+			pending := now.UTC().Format(time.RFC3339)
+			res.SignalsPendingSince = &pending
+		}
+	}
+	if score.Grade != "" {
+		res.HealthGrade = &score.Grade
+	}
+	return res
+}
+
 // usageOnlySignalUpdate is the canonical derived-signal state for an archive
 // that deliberately omits the transcript content those signals require. The
 // current quality and friction versions mark the empty results as intentional
@@ -65,7 +205,7 @@ func usageOnlySignalUpdate() SessionSignalUpdate {
 	}
 }
 
-func settleUsageOnlySignalsTx(
+func SettleUsageOnlySignalsTx(
 	tx transactionQueries, sessionID string,
 ) error {
 	if err := updateSessionSignalsTx(
@@ -76,29 +216,32 @@ func settleUsageOnlySignalsTx(
 	if _, err := tx.Exec(`DELETE FROM session_signal_state WHERE session_id = ?`, sessionID); err != nil {
 		return fmt.Errorf("clearing usage-only signal state: %w", err)
 	}
-	return replaceSecretFindingsTx(tx, sessionID, nil, 0, "")
+	if _, err := tx.Exec(`DELETE FROM session_frustration_markers WHERE session_id = ?`, sessionID); err != nil {
+		return fmt.Errorf("clearing usage-only frustration markers: %w", err)
+	}
+	return ReplaceSecretFindingsTx(tx, sessionID, nil, 0, "")
 }
 
 // SettleUsageOnlySignals atomically clears transcript-derived signal state and
 // records the current signal version. It also heals compact archives created
 // before usage-only writes persisted that terminal state.
 func (db *DB) SettleUsageOnlySignals(ctx context.Context, sessionID string) error {
-	if !db.usageOnlyStorage() {
+	if !db.UsageOnlyStorage() {
 		return fmt.Errorf(
 			"settling usage-only signals for %s on a full-content database",
 			sessionID,
 		)
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning usage-only signal tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := settleUsageOnlySignalsTx(tx, sessionID); err != nil {
+	if err := SettleUsageOnlySignalsTx(tx, sessionID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -113,16 +256,16 @@ func (db *DB) SettleUsageOnlySignals(ctx context.Context, sessionID string) erro
 func (db *DB) UpdateSessionSignals(ctx context.Context,
 	sessionID string, u SessionSignalUpdate,
 ) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
-	tx, err := db.getWriter().Begin(ctx)
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if db.usageOnlyStorage() {
-		err = settleUsageOnlySignalsTx(tx, sessionID)
+	if db.UsageOnlyStorage() {
+		err = SettleUsageOnlySignalsTx(tx, sessionID)
 	} else {
 		if db.ArchiveContent().OmitsToolContent() {
 			u.ToolObservations = []ToolObservation{}
@@ -138,10 +281,10 @@ func (db *DB) UpdateSessionSignals(ctx context.Context,
 // updateSessionSignalsTx writes signal columns within an existing transaction.
 // Caller owns the lock and transaction lifecycle. It deliberately does NOT
 // write secret_leak_count/secrets_rules_version: those are owned solely by the
-// secret-finding replacement path (replaceSecretFindingsTx), so a signals-only
+// secret-finding replacement path (ReplaceSecretFindingsTx), so a signals-only
 // recompute cannot reset them while findings still exist. The two secret fields
 // on SessionSignalUpdate are carried here only so callers can forward them to
-// replaceSecretFindingsTx alongside the findings.
+// ReplaceSecretFindingsTx alongside the findings.
 func updateSessionSignalsTx(
 	tx transactionQueries, sessionID string, u SessionSignalUpdate,
 ) error {
@@ -322,7 +465,7 @@ func changedToolObservationsTx(tx transactionQueries, sessionID string, wanted m
 func (db *DB) PendingSignalSessions(
 	ctx context.Context, cutoff string,
 ) ([]string, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
+	rows, err := db.Reader().QueryContext(ctx, `
 		SELECT id FROM sessions
 		WHERE signals_pending_since IS NOT NULL
 		  AND signals_pending_since < ?`, cutoff)
@@ -360,21 +503,17 @@ func (db *DB) BackfillSignals(
 	ctx context.Context,
 	computeFn func(ctx context.Context, sessionID string) error,
 ) error {
-	db.mu.Lock()
 	var done int
-	if err := db.getWriter().QueryRow(ctx,
+	if err := db.Reader().QueryRowContext(ctx,
 		`SELECT count(*)
 		 FROM stats
 		 WHERE key = ? AND value != 0`,
 		signalsBackfillMarker,
 	).Scan(&done); err != nil {
-		db.mu.Unlock()
 		return fmt.Errorf(
 			"probing signals backfill marker: %w", err,
 		)
 	}
-	db.mu.Unlock()
-
 	// Filter on the stored signal version even when the completion
 	// marker is unset: quality_signal_version defaults to 0, so
 	// sessions that never had signals computed always qualify, while
@@ -394,7 +533,7 @@ func (db *DB) BackfillSignals(
 	// every session. Healing them automatically would mean either
 	// permanent grandfathering state or a full-archive recompute at
 	// upgrade -- both worse than the edge.
-	rows, err := db.getReader().QueryContext(ctx,
+	rows, err := db.Reader().QueryContext(ctx,
 		`SELECT id FROM sessions
 		 WHERE message_count > 0 AND quality_signal_version < ?`,
 		CurrentQualitySignalVersion,
@@ -476,9 +615,9 @@ func (db *DB) BackfillSignals(
 // where every session is rewritten through the inline signal
 // path, so the post-resync BackfillSignals call is a no-op.
 func (db *DB) MarkSignalsBackfillDone(ctx context.Context) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	_, err := db.getWriter().Exec(ctx,
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	_, err := db.Writer().Exec(ctx,
 		`INSERT INTO stats (key, value) VALUES (?, 1)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 		signalsBackfillMarker,
@@ -505,12 +644,60 @@ func ApplyToolObservations(messages []Message, observations []ToolObservation) {
 		}
 	}
 	for _, fact := range observations {
-		calls := byOrdinal[fact.MessageOrdinal]
-		if fact.CallIndex < 0 || fact.CallIndex >= len(calls) {
+		call := FindToolCallByIndex(byOrdinal[fact.MessageOrdinal], fact.CallIndex)
+		if call == nil {
 			continue
 		}
-		call := &calls[fact.CallIndex]
 		outcome, repeat := fact.Outcome, fact.Repeat
 		call.ObservedOutcome, call.ObservedRepeat, call.SequenceEnding = &outcome, &repeat, fact.SequenceEnding
 	}
+}
+
+// ExtractToolCallRows builds the signal analyzer input from normalized calls.
+func ExtractToolCallRows(messages []Message) []signals.ToolCallRow {
+	return KeptToolCallRows(AllToolCallRows(messages))
+}
+
+// KeptToolCallRows excludes rewound turns from scoring and sequences.
+func KeptToolCallRows(rows []signals.ToolCallRow) []signals.ToolCallRow {
+	withdrawn := func(row signals.ToolCallRow) bool { return row.SourceSubtype == parser.SourceSubtypeWithdrawn }
+	if slices.ContainsFunc(rows, withdrawn) {
+		return slices.DeleteFunc(slices.Clone(rows), withdrawn)
+	}
+	return rows
+}
+
+// AllToolCallRows includes rewound calls so their results remain available to file history.
+func AllToolCallRows(messages []Message) []signals.ToolCallRow {
+	rows := make([]signals.ToolCallRow, 0)
+	for _, message := range messages {
+		for callIndex, call := range message.ToolCalls {
+			RestoreToolCallResultContent(&call)
+			status := ""
+			if outcome := OutcomeToolResultEvent(call.ResultEvents); outcome != nil {
+				status = outcome.Status
+			}
+			rows = append(rows, signals.ToolCallRow{
+				ToolName: call.ToolName, Category: call.Category, SourceSubtype: message.SourceSubtype,
+				InputJSON: call.InputJSON, ResultContent: call.ResultContent,
+				FilePath:       call.FilePath,
+				MessageOrdinal: message.Ordinal, CallIndex: ResolvedToolCallIndex(callIndex, call),
+				ToolUseID: call.ToolUseID, ResultContentLength: call.ResultContentLength,
+				EventStatus:          status,
+				ResultContentUnknown: toolResultContentUnknown(call),
+			})
+		}
+	}
+	return rows
+}
+
+// toolResultContentUnknown classifies individual retained results before agent
+// labels and separators are added for display. Selection matches the summary's
+// latest nonempty result per agent, including the anonymous result.
+func toolResultContentUnknown(call ToolCall) bool {
+	events := make([]signals.ResultContentEvidence, len(call.ResultEvents))
+	for i, event := range call.ResultEvents {
+		events[i] = signals.ResultContentEvidence{AgentID: event.AgentID, Content: event.Content}
+	}
+	return signals.ToolResultContentUnknown(call.ResultContent, len(events), events)
 }

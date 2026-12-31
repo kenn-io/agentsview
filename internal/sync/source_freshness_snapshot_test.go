@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"context"
 	"database/sql"
 	"os"
 	"sync/atomic"
@@ -11,11 +10,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 func TestSourceFreshnessSnapshotPassParity(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"unchanged", "stale", "project"} {
 		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
 			var fixture []byte
 			var want *db.Session
 			var wantMessages []db.Message
@@ -54,9 +56,7 @@ func TestSourceFreshnessSnapshotPassParity(t *testing.T) {
 				fx.engine.SetSoleArchiveWriter(enabled)
 				var statHashReads, fileSizeReads atomic.Int32
 				if scenario == "unchanged" {
-					reader := fx.db.Reader().(interface {
-						Conn(context.Context) (*sql.Conn, error)
-					})
+					reader := fx.db.Reader()
 					// Hold all four reader connections while registering, so every
 					// worker uses an observed connection once they're released.
 					var conns []*sql.Conn
@@ -110,9 +110,7 @@ func TestSourceFreshnessSnapshotPassParity(t *testing.T) {
 				row.DeletedAt = nil
 				messages, err := fx.db.GetAllMessages(t.Context(), "warm")
 				require.NoError(t, err)
-				for i := range messages {
-					messages[i].ID = 0
-				}
+				clearGeneratedMessageIDs(messages)
 				if !enabled {
 					want = row
 					wantMessages = messages
@@ -128,9 +126,10 @@ func TestSourceFreshnessSnapshotPassParity(t *testing.T) {
 }
 
 func TestSourceFreshnessSnapshotProviderSelection(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)
 	ctx := t.Context()
-	require.Nil(t, sourceFreshnessSnapshotFrom(fx.engine.withSourceFreshnessSnapshot(ctx, []parser.DiscoveredFile{{Agent: parser.AgentVibe}})))
-	require.NotNil(t, sourceFreshnessSnapshotFrom(fx.engine.withSourceFreshnessSnapshot(ctx, []parser.DiscoveredFile{{Agent: parser.AgentClaude}})))
+	require.Nil(t, sourcefile.SourceFreshnessSnapshotFrom(fx.engine.withSourceFreshnessSnapshot(ctx, []parser.DiscoveredFile{{Agent: parser.AgentVibe}})))
+	require.NotNil(t, sourcefile.SourceFreshnessSnapshotFrom(fx.engine.withSourceFreshnessSnapshot(ctx, []parser.DiscoveredFile{{Agent: parser.AgentClaude}})))
 }

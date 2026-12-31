@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/server"
@@ -28,6 +29,7 @@ var tokenUsageJSON = jsontext.Value(
 )
 
 func TestParseUsageFilterDefaults(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	// No params at all -> defaults should kick in.
@@ -42,6 +44,7 @@ func TestParseUsageFilterDefaults(t *testing.T) {
 }
 
 func TestParseUsageFilterExplicit(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, buildPathURL("/api/v1/usage/summary",
@@ -61,6 +64,7 @@ func TestParseUsageFilterExplicit(t *testing.T) {
 }
 
 func TestParseUsageFilterDefaultsIncludeOneShot(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	te.seedSession(t, "usage-one-shot", "alpha", 1,
@@ -94,6 +98,7 @@ func TestParseUsageFilterDefaultsIncludeOneShot(t *testing.T) {
 }
 
 func TestParseUsageFilterInvalidDate(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, buildPathURL("/api/v1/usage/summary",
@@ -204,6 +209,7 @@ func seedUsagePairwiseEnv(t *testing.T, te *testEnv) {
 }
 
 func TestHandleUsageSummaryJSONShape(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedUsageEnv(t, te)
 
@@ -236,6 +242,7 @@ func TestHandleUsageSummaryJSONShape(t *testing.T) {
 }
 
 func TestHandleUsageSummaryIncludesUnsupportedCopilotSignal(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedCopilotNoTokenSession(t, te, "copilot-unsupported")
 
@@ -256,6 +263,7 @@ func TestHandleUsageSummaryIncludesUnsupportedCopilotSignal(t *testing.T) {
 }
 
 func TestHandleUsageSummarySkipsUnsupportedCopilotSignalForMixedFilters(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedCopilotNoTokenSession(t, te, "copilot-unsupported")
 	seedUsageEnv(t, te)
@@ -274,6 +282,7 @@ func TestHandleUsageSummarySkipsUnsupportedCopilotSignalForMixedFilters(t *testi
 }
 
 func TestHandleUsageSummaryIncludesCursorUsageEvents(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	require.NoError(t, te.db.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{
@@ -307,6 +316,7 @@ func TestHandleUsageSummaryIncludesCursorUsageEvents(t *testing.T) {
 }
 
 func TestHandleUsageTopSessionsEmpty(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, buildPathURL(
@@ -318,12 +328,13 @@ func TestHandleUsageTopSessionsEmpty(t *testing.T) {
 		}))
 	assertStatus(t, w, http.StatusOK)
 
-	var entries []db.TopSessionEntry
+	var entries []usagedb.TopSessionEntry
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &entries))
 	assert.NotNil(t, entries, "expected non-null JSON array")
 }
 
 func TestHandleUsageTopSessionsLimit(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedUsageEnv(t, te)
 
@@ -337,12 +348,13 @@ func TestHandleUsageTopSessionsLimit(t *testing.T) {
 		}))
 	assertStatus(t, w, http.StatusOK)
 
-	var entries []db.TopSessionEntry
+	var entries []usagedb.TopSessionEntry
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &entries))
 	assert.LessOrEqual(t, len(entries), 1)
 }
 
 func TestHandleUsageTopSessionsRanksBySelectedTokenTypes(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	require.NoError(t, te.db.SetSyncState(t.Context(), db.MachineAliasKeyPrefix+"old-owner", "test"))
 	for _, fixture := range []struct {
@@ -388,7 +400,7 @@ func TestHandleUsageTopSessionsRanksBySelectedTokenTypes(t *testing.T) {
 		}))
 	assertStatus(t, w, http.StatusOK)
 
-	var entries []db.TopSessionEntry
+	var entries []usagedb.TopSessionEntry
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &entries))
 	require.Len(t, entries, 1)
 	assert.Equal(t, "output-heavy", entries[0].SessionID)
@@ -398,6 +410,7 @@ func TestHandleUsageTopSessionsRanksBySelectedTokenTypes(t *testing.T) {
 }
 
 func TestHandleUsageTopSessionsRejectsUnknownTokenType(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, buildPathURL(
@@ -408,6 +421,7 @@ func TestHandleUsageTopSessionsRejectsUnknownTokenType(t *testing.T) {
 }
 
 func TestHandleUsagePairwiseComparisonJSONShape(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedUsagePairwiseEnv(t, te)
 
@@ -437,6 +451,7 @@ func TestHandleUsagePairwiseComparisonJSONShape(t *testing.T) {
 }
 
 func TestHandleUsagePairwiseComparisonEmptyDefault(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	w := te.get(t, buildPathURL("/api/v1/usage/pairwise-comparison", map[string]string{
 		"from": "2024-06-01", "to": "2024-06-01", "timezone": "UTC",
@@ -454,6 +469,7 @@ func TestHandleUsagePairwiseComparisonEmptyDefault(t *testing.T) {
 }
 
 func TestHandleUsagePairwiseComparisonValidation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	cases := []map[string]string{
@@ -493,6 +509,7 @@ func TestHandleUsagePairwiseComparisonValidation(t *testing.T) {
 // TestUsageSummaryErrorRedaction verifies internal errors
 // don't leak DB details.
 func TestUsageSummaryErrorRedaction(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.db.Close()
 
@@ -505,8 +522,9 @@ func TestUsageSummaryErrorRedaction(t *testing.T) {
 }
 
 func TestHandleUsageTopSessionsGroupsByProjectKey(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
-	conn, err := sql.Open("sqlite3", te.db.Path())
+	conn, err := sql.Open("agentsview_archive_sqlite3", te.db.Path())
 	require.NoError(t, err)
 	defer conn.Close()
 	dbtest.SeedUsageGroups(t, conn)
@@ -563,6 +581,7 @@ func TestUsageSummaryModelGroups(t *testing.T) {
 }
 
 func TestUsageTopSessionsModelGroup(t *testing.T) {
+	t.Parallel()
 	te := setup(t, func(c *config.Config) {
 		c.ModelAliases = map[string]string{"claude-sonnet-4-20250514": "group", "gpt-4o": "group"}
 	})
@@ -583,7 +602,7 @@ func TestUsageTopSessionsModelGroup(t *testing.T) {
 		"from": "2024-06-01", "to": "2024-06-01", "timezone": "UTC", "model": "group",
 	}))
 	assertStatus(t, w, http.StatusOK)
-	entries := decode[[]db.TopSessionEntry](t, w)
+	entries := decode[[]usagedb.TopSessionEntry](t, w)
 	ids := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		ids = append(ids, entry.SessionID)

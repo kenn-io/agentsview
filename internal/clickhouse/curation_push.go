@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 )
 
 // curationSnapshot is the local in-scope star and pin state.
@@ -36,12 +37,12 @@ func (s *Sync) loadCurationSnapshot(ctx context.Context) (curationSnapshot, erro
 }
 
 // fingerprint hashes starred ids and pin id/note state so a note-only edit
-// still refreshes. It matches the DuckDB mirror's payload shape.
+// still refreshes.
 func (snap curationSnapshot) fingerprint() (string, error) {
-	pinned := make([]db.PinCurationEntry, 0, len(snap.pinsBySession))
+	pinned := make([]annotationdb.PinCurationEntry, 0, len(snap.pinsBySession))
 	for _, pins := range snap.pinsBySession {
 		for _, p := range pins {
-			entry := db.PinCurationEntry{ID: p.ID, MessageID: p.MessageID, CreatedAt: p.CreatedAt}
+			entry := annotationdb.PinCurationEntry{ID: p.ID, MessageID: p.MessageID, CreatedAt: p.CreatedAt}
 			if p.Note != nil {
 				entry.Note = *p.Note
 				entry.HasNote = true
@@ -49,7 +50,7 @@ func (snap curationSnapshot) fingerprint() (string, error) {
 			pinned = append(pinned, entry)
 		}
 	}
-	slices.SortFunc(pinned, func(a, b db.PinCurationEntry) int {
+	slices.SortFunc(pinned, func(a, b annotationdb.PinCurationEntry) int {
 		if c := cmp.Compare(a.MessageID, b.MessageID); c != 0 {
 			return c
 		}
@@ -57,7 +58,7 @@ func (snap curationSnapshot) fingerprint() (string, error) {
 	})
 	payload := struct {
 		Starred []string
-		Pinned  []db.PinCurationEntry
+		Pinned  []annotationdb.PinCurationEntry
 	}{Starred: db.SortedCopy(snap.starred), Pinned: pinned}
 	data, err := json.Marshal(payload)
 	if err != nil {

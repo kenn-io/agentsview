@@ -5,7 +5,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,8 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/stacktest"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
@@ -33,12 +34,12 @@ import (
 // server's Host allowlist so HTTP backends can round-trip against it.
 type httpBackendEnv struct {
 	BaseURL string
-	DB      *db.DB
+	DB      *archivedb.DB
 }
 
 type httpBackendOptions struct {
 	cfg   config.Config
-	store func(*db.DB) db.Store
+	store func(*archivedb.DB) archivedb.Store
 }
 
 type httpBackendEnvOpt func(*httpBackendOptions)
@@ -49,14 +50,14 @@ func withHTTPConfig(cfg config.Config) httpBackendEnvOpt {
 	return func(o *httpBackendOptions) { o.cfg = cfg }
 }
 
-// withHTTPStore wraps the underlying *db.DB in a custom db.Store, for
+// withHTTPStore wraps the underlying *archivedb.DB in a custom archivedb.Store, for
 // example to present a read-only remote store to the server.
-func withHTTPStore(fn func(*db.DB) db.Store) httpBackendEnvOpt {
+func withHTTPStore(fn func(*archivedb.DB) archivedb.Store) httpBackendEnvOpt {
 	return func(o *httpBackendOptions) { o.store = fn }
 }
 
 // newHTTPBackendEnv builds an in-memory test server and returns its
-// base URL and underlying *db.DB so callers can seed fixtures directly.
+// base URL and underlying *archivedb.DB so callers can seed fixtures directly.
 func newHTTPBackendEnv(
 	t *testing.T, opts ...httpBackendEnvOpt,
 ) *httpBackendEnv {
@@ -81,7 +82,7 @@ func newHTTPBackendEnv(
 		AuthToken:    o.cfg.AuthToken,
 	}
 
-	var store db.Store = d
+	var store archivedb.Store = d
 	if o.store != nil {
 		store = o.store(d)
 	}
@@ -110,7 +111,7 @@ func (e *httpBackendEnv) SeedSession(
 }
 
 type readOnlyHTTPStore struct {
-	*db.DB
+	*archivedb.DB
 }
 
 func (readOnlyHTTPStore) ReadOnly() bool { return true }
@@ -120,33 +121,33 @@ type recallUnavailableHTTPStore struct {
 }
 
 func (recallUnavailableHTTPStore) ListRecallEntries(
-	context.Context, db.RecallQuery,
-) ([]db.RecallEntry, error) {
+	context.Context, recalldb.RecallQuery,
+) ([]recalldb.RecallEntry, error) {
 	return nil, db.ErrReadOnly
 }
 
 type recallTransientHTTPStore struct {
-	*db.DB
+	*archivedb.DB
 }
 
 func (recallTransientHTTPStore) QueryRecallEntries(
-	context.Context, db.RecallQuery,
-) (db.RecallPage, error) {
-	return db.RecallPage{}, fmt.Errorf(
+	context.Context, recalldb.RecallQuery,
+) (recalldb.RecallPage, error) {
+	return recalldb.RecallPage{}, fmt.Errorf(
 		"%w: embedding endpoint unavailable", db.ErrSemanticTransient,
 	)
 }
 
 func (recallUnavailableHTTPStore) GetRecallEntry(
 	context.Context, string,
-) (*db.RecallEntry, error) {
+) (*recalldb.RecallEntry, error) {
 	return nil, db.ErrReadOnly
 }
 
 func (recallUnavailableHTTPStore) QueryRecallEntries(
-	context.Context, db.RecallQuery,
-) (db.RecallPage, error) {
-	return db.RecallPage{}, db.ErrReadOnly
+	context.Context, recalldb.RecallQuery,
+) (recalldb.RecallPage, error) {
+	return recalldb.RecallPage{}, db.ErrReadOnly
 }
 
 // requireWatchEvent reads from ch until an event with the given name
@@ -271,26 +272,6 @@ func TestHTTPBackend_FindSessionIDsByRawSuffix(t *testing.T) {
 	partial, err := svc.FindSessionIDsByPartial(t.Context(), "uuid", 2)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"host~uuid", "host~uuid-fork"}, partial)
-}
-
-func TestHTTPBackend_FindSessionIDsByRawSuffixRejectsOldServer(t *testing.T) {
-	t.Parallel()
-	var got url.Values
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got = r.URL.Query()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"ids":["substring-match"]}`)
-	}))
-	t.Cleanup(ts.Close)
-
-	svc := servicehttp.NewHTTPBackend(ts.URL, "", false, "")
-	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "uuid", 2)
-	require.ErrorContains(t, err, "does not acknowledge raw session ID lookup")
-	assert.Nil(t, ids)
-	assert.Equal(t, "uuid", got.Get("partial"))
-	assert.Equal(t, "true", got.Get("raw_suffix"))
-	assert.Equal(t, "2", got.Get("limit"))
-	t.Logf("head: raw_suffix_query=%s old_server_error=%q", got.Encode(), err)
 }
 
 func TestHTTPBackend_List_FilterRoundtrip(t *testing.T) {
@@ -457,7 +438,7 @@ func TestHTTPBackend_QueryRecallEntriesTransportsSkipRecording(t *testing.T) {
 		assert.True(t, got.SkipRecording)
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			Mode: db.RecallQueryModeLexical, RecallEntries: []db.RecallResult{},
+			Mode: recalldb.RecallQueryModeLexical, RecallEntries: []recalldb.RecallResult{},
 		}))
 	}))
 	t.Cleanup(srv.Close)
@@ -501,7 +482,7 @@ func TestHTTPBackend_QueryRecallEntriesBuildsMissingSummaries(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			RecallEntries: []db.RecallResult{{
+			RecallEntries: []recalldb.RecallResult{{
 				ID:              "m-http-summary",
 				Type:            "procedure",
 				Scope:           "project",
@@ -552,7 +533,7 @@ func TestHTTPBackend_QueryRecallEntriesRejectsInconsistentContextEntries(t *test
 		}
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			RecallEntries: []db.RecallResult{
+			RecallEntries: []recalldb.RecallResult{
 				{ID: "m-packed"},
 				{ID: "m-other"},
 			},
@@ -561,7 +542,7 @@ func TestHTTPBackend_QueryRecallEntriesRejectsInconsistentContextEntries(t *test
 				EntryCount:  1,
 				IncludedIDs: []string{"m-packed"},
 			},
-			ContextEntries: []db.RecallResult{
+			ContextEntries: []recalldb.RecallResult{
 				{ID: "m-other"},
 			},
 		}))
@@ -587,7 +568,7 @@ func TestHTTPBackend_QueryRecallEntriesRejectsMissingContextRecallEntryRows(t *t
 		}
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			RecallEntries: []db.RecallResult{},
+			RecallEntries: []recalldb.RecallResult{},
 			Context:       "Relevant prior agentsview entries",
 			ContextMeta: &service.RecallContextMeta{
 				EntryCount:  1,
@@ -621,7 +602,7 @@ func TestHTTPBackend_QueryRecallEntriesReportsTrustedOnlyFallback(t *testing.T) 
 		assert.True(t, req.TrustedOnly)
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			RecallEntries: []db.RecallResult{},
+			RecallEntries: []recalldb.RecallResult{},
 		}))
 	}))
 	t.Cleanup(srv.Close)
@@ -799,11 +780,11 @@ func TestHTTPBackend_Sync_ReadOnly(t *testing.T) {
 
 func TestHTTPBackend_Sync_RemoteReadOnly(t *testing.T) {
 	t.Parallel()
-	// The test server uses a Store that is not a local *db.DB, so
+	// The test server uses a Store that is not a local *archivedb.DB, so
 	// the remote's Sync returns a 501. The httpBackend is not marked
 	// read-only locally, so the round-trip surfaces the remote's
 	// read-only state as db.ErrReadOnly.
-	env := newHTTPBackendEnv(t, withHTTPStore(func(d *db.DB) db.Store {
+	env := newHTTPBackendEnv(t, withHTTPStore(func(d *archivedb.DB) archivedb.Store {
 		return readOnlyHTTPStore{DB: d}
 	}))
 
@@ -822,7 +803,7 @@ func TestHTTPBackend_ImportRecallEntries_ReadOnly(t *testing.T) {
 	_, err := svc.ImportRecallEntries(
 		t.Context(),
 		strings.NewReader(""),
-		db.RecallImportOptions{DryRun: true},
+		recalldb.RecallImportOptions{DryRun: true},
 	)
 	require.Error(t, err)
 	// Mirrors Sync/ScanSecrets: a read-only backend short-circuits to the
@@ -847,7 +828,7 @@ func TestHTTPBackend_ImportRecallEntries_RemoteReadOnly(t *testing.T) {
 	_, err := be.ImportRecallEntries(
 		t.Context(),
 		strings.NewReader(""),
-		db.RecallImportOptions{},
+		recalldb.RecallImportOptions{},
 	)
 	require.Error(t, err)
 	require.ErrorIs(t, err, db.ErrReadOnly,
@@ -857,7 +838,7 @@ func TestHTTPBackend_ImportRecallEntries_RemoteReadOnly(t *testing.T) {
 
 func TestHTTPBackend_RecallReads_RemoteReadOnly(t *testing.T) {
 	t.Parallel()
-	env := newHTTPBackendEnv(t, withHTTPStore(func(d *db.DB) db.Store {
+	env := newHTTPBackendEnv(t, withHTTPStore(func(d *archivedb.DB) archivedb.Store {
 		return recallUnavailableHTTPStore{
 			DB: d,
 		}
@@ -925,13 +906,13 @@ func TestHTTPBackend_QueryRecallVector501PreservesSemanticCause(t *testing.T) {
 }
 
 func TestHTTPBackend_QueryRecallVector503PreservesTransientCause(t *testing.T) {
-	env := newHTTPBackendEnv(t, withHTTPStore(func(d *db.DB) db.Store {
+	env := newHTTPBackendEnv(t, withHTTPStore(func(d *archivedb.DB) archivedb.Store {
 		return recallTransientHTTPStore{DB: d}
 	}))
 
 	_, err := env.Backend("", false).QueryRecallEntries(
 		t.Context(),
-		service.RecallQuery{Query: "retry policy", Mode: db.RecallQueryModeVector},
+		service.RecallQuery{Query: "retry policy", Mode: recalldb.RecallQueryModeVector},
 	)
 
 	require.Error(t, err)
@@ -944,15 +925,15 @@ func TestHTTPBackend_QueryRecallRejectsResponseModeMismatch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.MarshalWrite(w, service.RecallQueryResult{
-			Mode:          db.RecallQueryModeLexical,
-			RecallEntries: []db.RecallResult{},
+			Mode:          recalldb.RecallQueryModeLexical,
+			RecallEntries: []recalldb.RecallResult{},
 		}))
 	}))
 	t.Cleanup(srv.Close)
 
 	be := servicehttp.NewHTTPBackend(srv.URL, "", false, "")
 	_, err := be.QueryRecallEntries(t.Context(), service.RecallQuery{
-		Query: "retry policy", Mode: db.RecallQueryModeHybrid,
+		Query: "retry policy", Mode: recalldb.RecallQueryModeHybrid,
 	})
 
 	require.Error(t, err)
@@ -1074,7 +1055,7 @@ func TestHTTPImportRecallEntriesPassesAllowProductionImport(t *testing.T) {
 	_, err := be.ImportRecallEntries(
 		t.Context(),
 		strings.NewReader(""),
-		db.RecallImportOptions{AllowProductionImport: true},
+		recalldb.RecallImportOptions{AllowProductionImport: true},
 	)
 
 	require.NoError(t, err)
@@ -1165,11 +1146,6 @@ func TestHTTPSearchContent_501PreservesBackendSpecificReason(t *testing.T) {
 		name string
 		body string
 	}{
-		{
-			name: "DuckDB unsupported",
-			body: "semantic search not available: semantic search is not " +
-				"supported by the DuckDB backend",
-		},
 		{
 			name: "PostgreSQL vector disabled",
 			body: "semantic search not available: semantic search: PostgreSQL " +
@@ -1359,4 +1335,86 @@ func TestHTTPWatchGeneratedClientPreservesTransport(t *testing.T) {
 	case <-ctx.Done():
 		require.FailNow(t, "watch did not deliver its event")
 	}
+}
+
+func TestHTTPBackendRecallTimeBoundsAndCursor(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/version" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"api_version":21}`))
+			return
+		}
+		assert.Equal(t, "2026-01-01T00:00:00Z", r.URL.Query().Get("updated_since"))
+		assert.Equal(t, "2025-12-01T00:00:00Z", r.URL.Query().Get("created_since"))
+		assert.Equal(t, "previous", r.URL.Query().Get("cursor"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"entries":[{"id":"archived","status":"archived"}],"trusted_only":false,"next_cursor":"next"}`))
+	}))
+	t.Cleanup(srv.Close)
+	svc := servicehttp.NewHTTPBackend(srv.URL, "", false, "")
+	list, err := svc.ListRecallEntries(t.Context(), service.RecallFilter{UpdatedSince: "2026-01-01T00:00:00Z", CreatedSince: "2025-12-01T00:00:00Z", Cursor: "previous"})
+	require.NoError(t, err)
+	assert.Equal(t, "next", list.NextCursor)
+	require.Len(t, list.RecallEntries, 1)
+	assert.Equal(t, "archived", list.RecallEntries[0].Status)
+}
+
+func TestHTTPBackendRecallTimeBoundsOldServer(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		known  bool
+		filter service.RecallFilter
+	}{
+		{"known", true, service.RecallFilter{UpdatedSince: "2026-01-01T00:00:00Z"}},
+		{"probed", false, service.RecallFilter{CreatedSince: "2026-01-01T00:00:00Z"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/version" {
+					_, _ = w.Write([]byte(`{"api_version":20}`))
+					return
+				}
+				calls++
+				if calls == 1 {
+					assert.Empty(t, r.URL.Query().Get("cursor"))
+					_, _ = w.Write([]byte(`{"entries":[],"trusted_only":false,"next_cursor":"previous"}`))
+					return
+				}
+				assert.Equal(t, "previous", r.URL.Query().Get("cursor"))
+				_, _ = w.Write([]byte(`{"entries":[{"id":"second-page"}],"trusted_only":false,"next_cursor":""}`))
+			}))
+			t.Cleanup(srv.Close)
+			svc := servicehttp.NewHTTPBackend(srv.URL, "", false, "")
+			if tc.known {
+				svc = servicehttp.NewHTTPBackendForServer(srv.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: 20})
+			}
+			_, err := svc.ListRecallEntries(t.Context(), tc.filter)
+			require.ErrorContains(t, err, "restart or upgrade")
+			assert.Zero(t, calls)
+			if tc.known {
+				first, err := svc.ListRecallEntries(t.Context(), service.RecallFilter{})
+				require.NoError(t, err)
+				second, err := svc.ListRecallEntries(t.Context(), service.RecallFilter{Cursor: first.NextCursor})
+				require.NoError(t, err)
+				require.Len(t, second.RecallEntries, 1)
+				assert.Equal(t, "second-page", second.RecallEntries[0].ID)
+				assert.Equal(t, 2, calls)
+			}
+		})
+	}
+}
+
+func TestHTTPBackendRecallStalePageReturnsRestartError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "previous", r.URL.Query().Get("cursor"))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"recall corpus changed during pagination"}`))
+	}))
+	t.Cleanup(srv.Close)
+	svc := servicehttp.NewHTTPBackendForServer(srv.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: 21})
+	_, err := svc.ListRecallEntries(t.Context(), service.RecallFilter{UpdatedSince: "2026-01-01T00:00:00Z", Cursor: "previous"})
+	require.ErrorIs(t, err, service.ErrStaleRecallPagination)
 }

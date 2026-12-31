@@ -15,7 +15,8 @@ import {
   type GenerateInsightHandle,
   type InsightLogEvent,
 } from "../api/client.js";
-import { localDateStr } from "../utils/dates.js";
+import { localDateStr, today } from "../utils/dates.js";
+import { failureMessage } from "../utils/failure.js";
 import { LatestRead } from "../utils/latest-read.js";
 
 /** Agent used until the server reports a configured default. */
@@ -60,8 +61,8 @@ interface GenerationSnapshot {
 }
 
 class InsightsStore {
-  dateFrom: string = $state(localDateStr(new Date()));
-  dateTo: string = $state(localDateStr(new Date()));
+  dateFrom: string = $state(today());
+  dateTo: string = $state(today());
   type: InsightType = $state("daily_activity");
   cannedKind: CannedInsightKind = $state("prompt_maturity_review");
   project: string = $state("");
@@ -75,12 +76,16 @@ class InsightsStore {
   selectedId: number | null = $state(null);
   selectedTaskId: string | null = $state(null);
   loading = $state(false);
+  /** Why the last list load failed; null after a load succeeds. */
+  error: string | null = $state(null);
   promptText: string = $state("");
   tasks: InsightTask[] = $state([]);
 
   #handles = new Map<string, GenerateInsightHandle>();
   #nextTaskId = 0;
   #version = 0;
+  /** Set once something else picks the dates; until then they mean today. */
+  #datesChosen = false;
   #listRead = new LatestRead();
 
   get selectedItem(): DbInsight | undefined {
@@ -104,15 +109,15 @@ class InsightsStore {
       const res = await InsightsService.getApiV1Insights({}, { signal });
       if (this.#version === v && this.#listRead.isCurrent(signal)) {
         this.items = res.insights;
+        this.error = null;
         if (this.selectedId !== null && !this.items.some((s) => s.id === this.selectedId)) {
           this.selectedId = null;
         }
       }
     } catch (e) {
       if (isAbortError(e) || !this.#listRead.isCurrent(signal)) return;
-      if (this.#version === v) {
-        this.items = [];
-      }
+      // Saved reports from an earlier read stay listed under the error.
+      if (this.#version === v) this.error = failureMessage(e);
     } finally {
       if (this.#listRead.finish(signal)) {
         this.loading = false;
@@ -127,11 +132,19 @@ class InsightsStore {
   }
 
   setDateFrom(date: string) {
+    this.#datesChosen = true;
     this.dateFrom = date;
   }
 
   setDateTo(date: string) {
+    this.#datesChosen = true;
     this.dateTo = date;
+  }
+
+  /** Moves untouched dates to today, for an app left open overnight. */
+  refreshDefaultDates() {
+    if (this.#datesChosen) return;
+    this.dateFrom = this.dateTo = today();
   }
 
   setType(type: InsightType) {
@@ -186,7 +199,32 @@ class InsightsStore {
     this.selectedId = null;
   }
 
-  generate() {
+  /** The all-projects daily report run for exactly this range: the latest
+   *  running one, else the latest failed one. */
+  rangeTask(dateFrom: string, dateTo: string): InsightTask | undefined {
+    const runs = this.tasks.filter(
+      (t) =>
+        t.type === "daily_activity" && !t.project && t.dateFrom === dateFrom && t.dateTo === dateTo,
+    );
+    return runs.findLast((t) => t.status === "generating") ?? runs.at(-1);
+  }
+
+  generateForRange(dateFrom: string, dateTo: string) {
+    const previous = this.rangeTask(dateFrom, dateTo);
+    if (previous?.status === "error") this.dismissTask(previous.clientId);
+    this.#startGeneration({
+      type: "daily_activity",
+      dateFrom,
+      dateTo,
+      project: "",
+      agent: this.requestAgent,
+      promptText: "",
+      automatedScope: "human",
+    });
+  }
+
+  generate(includeOneShot = true) {
+    this.refreshDefaultDates();
     this.#startGeneration({
       type: this.type,
       dateFrom: this.dateFrom,
@@ -198,7 +236,12 @@ class InsightsStore {
       automatedScope: this.automatedScope,
       sessionId: undefined,
       sessionFilters:
-        this.type === "llm_canned" && this.sessionAgent ? { agent: this.sessionAgent } : undefined,
+        this.type === "llm_canned"
+          ? {
+              include_one_shot: includeOneShot,
+              ...(this.sessionAgent ? { agent: this.sessionAgent } : {}),
+            }
+          : undefined,
     });
   }
 
@@ -208,8 +251,8 @@ class InsightsStore {
   ) {
     const date = sessionInsightDate(session);
     this.type = type;
-    this.dateFrom = date;
-    this.dateTo = date;
+    this.setDateFrom(date);
+    this.setDateTo(date);
     this.project = session.project || "";
     this.automatedScope = "human";
     this.#startGeneration(
@@ -322,10 +365,10 @@ class InsightsStore {
         this.#handles.delete(clientId);
         this.tasks = this.tasks.filter((t) => t.clientId !== clientId);
 
-        const filtersMatch = this.project === snap.project;
-        if (filtersMatch) {
-          this.items = [insight, ...this.items.filter((s) => s.id !== insight.id)];
-          this.selectedId = insight.id;
+        // Listed first, so the report survives a failed list read.
+        this.items = [insight, ...this.items.filter((s) => s.id !== insight.id)];
+        if (this.project === snap.project) {
+          this.select(insight.id);
         } else {
           void this.load();
         }
@@ -365,6 +408,9 @@ class InsightsStore {
         return;
       }
     }
+    // A list read still in flight may predate the delete and would bring
+    // the report back, so drop its result.
+    this.#version++;
     this.items = this.items.filter((s) => s.id !== id);
     if (this.selectedId === id) {
       this.selectedId = null;
@@ -382,5 +428,5 @@ export const insights = new InsightsStore();
 
 function sessionInsightDate(session: Session): string {
   const ts = session.started_at || session.ended_at || session.created_at;
-  return ts.slice(0, 10);
+  return localDateStr(new Date(ts));
 }

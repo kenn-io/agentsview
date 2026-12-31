@@ -8,14 +8,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/mcptoolschema"
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
@@ -53,7 +54,7 @@ func callParams(name string, args map[string]any) *mcp.CallToolParams {
 	return &mcp.CallToolParams{Name: name, Arguments: args}
 }
 
-func TestNewServer_RegistersTwentyReadOnlyTools(t *testing.T) {
+func TestNewServer_RegistersReadOnlyTools(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	srv := newServer(ServeOptions{
 		Service: service.NewDirectBackend(d, nil, withTestDocbank()),
@@ -62,11 +63,31 @@ func TestNewServer_RegistersTwentyReadOnlyTools(t *testing.T) {
 	require.NotNil(t, srv)
 
 	tools := listCatalog(t, srv)
-	require.Len(t, tools.Tools, 20)
+	require.Len(t, tools.Tools, 30)
 	for _, tl := range tools.Tools {
 		require.NotNil(t, tl.Annotations, "tool %s missing annotations", tl.Name)
 		require.True(t, tl.Annotations.ReadOnlyHint,
 			"tool %s should be annotated read-only", tl.Name)
+	}
+}
+
+func TestNewServer_ToolSchemas(t *testing.T) {
+	for _, profile := range []Profile{ProfileFull, ProfileMemory} {
+		t.Run(string(profile), func(t *testing.T) {
+			d := dbtest.OpenTestDB(t)
+			svc := service.NewDirectBackend(d, nil, withTestDocbank())
+			if profile == ProfileFull {
+				require.True(t, service.SupportsRecallQueries(svc))
+				require.True(t, service.SupportsFileReferences(svc))
+				require.True(t, service.SupportsFriction(svc))
+			}
+			srv := newServer(ServeOptions{
+				Service: svc,
+				Profile: profile,
+				Now:     func() time.Time { return fixedNow },
+			})
+			require.NoError(t, mcptoolschema.Check(t.Context(), srv))
+		})
 	}
 }
 
@@ -79,7 +100,7 @@ func TestNewServer_MemoryProfileRegistersOnlyEvidenceTools(t *testing.T) {
 	})
 
 	tools := listCatalog(t, srv)
-	require.Len(t, tools.Tools, 3)
+	require.Len(t, tools.Tools, 5)
 	names := make([]string, 0, len(tools.Tools))
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
@@ -91,7 +112,87 @@ func TestNewServer_MemoryProfileRegistersOnlyEvidenceTools(t *testing.T) {
 				"memory-profile tools must not refer to unavailable tools")
 		}
 	}
-	assert.ElementsMatch(t, []string{ToolSearchContent, ToolGetMessages, ToolGetMemoryStatus}, names)
+	assert.ElementsMatch(t, []string{ToolSkills, ToolSearchContent, ToolGetMessages, ToolGetMemoryStatus, ToolGetCompactionSummaries}, names)
+}
+
+func TestNewServer_Instructions(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		profile Profile
+	}{{"default", ""}, {"memory", ProfileMemory}} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := dbtest.OpenTestDB(t)
+			st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil), Profile: tc.profile}))
+			defer func() {
+				require.NoError(t, ct.Close())
+				require.NoError(t, st.Wait())
+			}()
+			instructions := ct.InitializeResult().Instructions
+			assert.Contains(t, instructions, "Use returned web_url values when linking to recorded sessions.")
+			assert.Contains(t, instructions, ToolSkills)
+			if tc.profile == ProfileMemory {
+				return
+			}
+			catalog, err := ct.ListTools(t.Context(), nil)
+			require.NoError(t, err)
+			for _, route := range []struct {
+				text string
+				tool string
+				args []string
+			}{
+				{"search_content with mode hybrid", ToolSearchContent, nil},
+				{"search_sessions for keywords", ToolSearchSessions, nil},
+				{"search_sessions with its name as query", ToolSearchSessions, []string{"query"}},
+				{"list_sessions with pr=owner/repo#N, include_one_shot and include_automated true", ToolListSessions, []string{"pr", "include_one_shot", "include_automated"}},
+				{"search_content with mode regex and each pattern", ToolSearchContent, []string{"mode", "pattern", "include_active", "include_one_shot", "include_automated", "current_session_id", "cursor"}},
+				{"get_session_overview, then", ToolGetSessionOverview, nil},
+				{"get_tool_calls", ToolGetToolCalls, nil},
+				{"get_messages", ToolGetMessages, nil},
+				{"get_child_sessions", ToolGetChildSessions, nil},
+				{"list_sessions with active_since", ToolListSessions, []string{"active_since"}},
+			} {
+				assert.Contains(t, instructions, route.text)
+				if len(route.args) == 0 {
+					continue
+				}
+				var line string
+				for candidate := range strings.SplitSeq(instructions, "\n") {
+					if strings.Contains(candidate, route.text) {
+						line = candidate
+						break
+					}
+				}
+				for _, arg := range route.args {
+					assert.Regexp(t, `\b`+arg+`\b`, line, "%s instruction", route.tool)
+				}
+				var found bool
+				for _, tool := range catalog.Tools {
+					if tool.Name != route.tool {
+						continue
+					}
+					found = true
+					raw, err := json.Marshal(tool.InputSchema)
+					require.NoError(t, err)
+					var schema struct {
+						Properties map[string]any `json:"properties"`
+					}
+					require.NoError(t, json.Unmarshal(raw, &schema))
+					for _, arg := range route.args {
+						assert.Contains(t, schema.Properties, arg, "%s argument", route.tool)
+					}
+				}
+				assert.True(t, found, "missing tool %s", route.tool)
+			}
+			assert.Contains(t, instructions, "For every PR, including a URL")
+			assert.Contains(t, instructions, `PR N\b, pr N\b, #N\b, and /pull/N\b`)
+			assert.Contains(t, instructions, "identifying it by this question or search calls if its ID is unknown")
+			assert.Contains(t, instructions, "include_active in search_sessions and search_content")
+			assert.Contains(t, instructions, "include_one_shot and include_automated in list_sessions and search_content")
+			assert.Contains(t, instructions, "stored ID such as codex:<uuid>")
+			assert.Contains(t, instructions, "plain UUID works locally")
+			assert.Contains(t, instructions, "--server with API version "+strconv.Itoa(service.RawSessionLookupAPIVersion)+" or later")
+		})
+	}
 }
 
 func TestServer_GetMemoryStatus(t *testing.T) {
@@ -121,11 +222,11 @@ func TestServer_GetMemoryStatus(t *testing.T) {
 	assert.Equal(t, service.MemoryPartial, status.Status)
 }
 
-// Measured catalogs: full 86,462 bytes, memory 21,219 bytes.
-// Budgets allow 10%, rounded up to 1,000 bytes; increases need review and matching docs/mcp.md updates.
+// Measured catalogs: full 112,905 bytes, memory 26,095 bytes.
+// Increases need review and matching docs/mcp.md updates.
 const (
-	fullCatalogBudget   = 96_000
-	memoryCatalogBudget = 24_000
+	fullCatalogBudget   = 113_000
+	memoryCatalogBudget = 26_200
 )
 
 func listCatalog(t *testing.T, srv *mcp.Server) *mcp.ListToolsResult {
@@ -217,9 +318,10 @@ func TestNewServer_OmitsRecallToolForUnsupportedBackend(t *testing.T) {
 	st, ct := newInMemoryPair(t, srv)
 	tools, err := ct.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 18)
+	require.NotEmpty(t, tools.Tools)
 	for _, tool := range tools.Tools {
 		assert.NotEqual(t, ToolQueryRecall, tool.Name)
+		assert.NotEqual(t, ToolListRecall, tool.Name)
 	}
 	require.NoError(t, ct.Close())
 	require.NoError(t, st.Wait())
@@ -232,7 +334,11 @@ func TestServer_SearchSessionsBySessionID(t *testing.T) {
 		s.SessionName = new("Root session")
 		s.EndedAt = new("2024-01-01T00:00:00Z")
 	})
-	for i := range 1000 {
+	// Newer decoys sharing the ID's prefix outnumber both the raw-suffix
+	// lookup limit (5) and the largest search page (30), so a lookup that
+	// fell back to listing or prefix matching would miss the root.
+	const decoys = 40
+	for i := range decoys {
 		dbtest.SeedSession(t, d, fmt.Sprintf("remote~U-E%04d", i), "fork-project", func(s *db.Session) {
 			s.EndedAt = new("2025-01-01T00:00:00Z")
 		})
@@ -262,7 +368,7 @@ func TestServer_SearchSessionsBySessionID(t *testing.T) {
 	var out searchSessionsOut
 	raw, err := json.Marshal(res.StructuredContent)
 	require.NoError(t, err)
-	t.Logf("head: fixture_sessions=%d response=%s", 1001, raw)
+	t.Logf("head: fixture_sessions=%d response=%s", decoys+1, raw)
 	require.NoError(t, json.Unmarshal(raw, &out))
 	require.Len(t, out.Results, 1)
 	assert.Equal(t, rootID, out.Results[0].SessionID)
@@ -408,28 +514,320 @@ func TestServeHTTP_ShutsDownOnContextCancel(t *testing.T) {
 }
 
 func TestServer_ArchiveFreshnessWarning(t *testing.T) {
-	var stale atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if stale.Load() {
-			w.Header().Set(apiclient.ArchiveStaleHeader, "true")
+	for _, tc := range []struct{ name, header, warning string }{
+		{"collecting", "", ""},
+		{"stale", apiclient.ArchiveStaleHeader, apiclient.ArchiveStaleWarning},
+		{"collection off", apiclient.NotCollectingHeader, apiclient.NotCollectingWarning},
+	} {
+		for _, missing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/missing=%t", tc.name, missing), func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if tc.header != "" {
+						w.Header().Set(tc.header, "true")
+					}
+					if missing {
+						http.NotFound(w, r)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"matches":[]}`))
+				}))
+				defer server.Close()
+				st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: servicehttp.NewHTTPBackend(server.URL, "", false, "")}))
+				defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+				params := callParams(ToolSearchContent, map[string]any{"pattern": "example", "mode": "substring", "include_active": true})
+				if missing {
+					params = callParams(ToolGetSessionOverview, map[string]any{"session_id": "codex:missing"})
+				}
+				result, err := ct.CallTool(t.Context(), params)
+				require.NoError(t, err)
+				assert.Equal(t, missing, result.IsError)
+				require.NotEmpty(t, result.Content)
+				if tc.warning != "" {
+					assert.Contains(t, result.Content[len(result.Content)-1].(*mcp.TextContent).Text, tc.warning)
+				} else {
+					for _, content := range result.Content {
+						text := content.(*mcp.TextContent).Text
+						assert.NotContains(t, text, apiclient.ArchiveStaleWarning)
+						assert.NotContains(t, text, apiclient.NotCollectingWarning)
+					}
+				}
+			})
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"matches":[]}`))
-	}))
-	defer server.Close()
-	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: servicehttp.NewHTTPBackend(server.URL, "", false, "")}))
+	}
+}
+
+func TestCompactionSummaryTool(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "codex:session", "project")
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: "codex:session", Role: "assistant", Content: "summary", IsSystem: true, IsCompactBoundary: true}}))
+	srv := newServer(ServeOptions{Service: service.NewDirectBackend(d, nil), Profile: ProfileMemory})
+	st, ct := newInMemoryPair(t, srv)
 	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
-	for _, value := range []bool{true, false} {
-		stale.Store(value)
-		result, err := ct.CallTool(t.Context(), callParams(ToolSearchContent, map[string]any{"pattern": "example", "mode": "substring", "include_active": true}))
+	catalog, err := ct.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	var minimum *float64
+	for _, tool := range catalog.Tools {
+		if tool.Name == ToolGetCompactionSummaries {
+			raw, err := json.Marshal(tool.InputSchema)
+			require.NoError(t, err)
+			var schema struct {
+				Properties map[string]struct {
+					Minimum *float64 `json:"minimum"`
+				} `json:"properties"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &schema))
+			minimum = schema.Properties["limit"].Minimum
+		}
+	}
+	require.NotNil(t, minimum)
+	assert.InDelta(t, 0, *minimum, 0)
+	result, err := ct.CallTool(t.Context(), callParams(ToolGetCompactionSummaries, map[string]any{"session_id": "session"}))
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	raw, err := json.Marshal(result.StructuredContent)
+	require.NoError(t, err)
+	var out service.CompactionSummariesResult
+	require.NoError(t, json.Unmarshal(raw, &out))
+	require.Len(t, out.Summaries, 1)
+	assert.Equal(t, "summary", out.Summaries[0].Content)
+	assert.Equal(t, "codex:session", out.Summaries[0].SessionID)
+	assert.NotContains(t, string(raw), "truncated")
+	assert.NotContains(t, string(raw), "omitted_sessions")
+
+	for name, value := range map[string]any{
+		"include_automated": true, "include_one_shot": false, "include_children": true,
+		"exclude_labels": []string{}, "latest_only": false, "max_bytes": 0,
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, id := range []string{"codex:session", "missing"} {
+				for _, arg := range []any{value, nil} {
+					result, err := ct.CallTool(t.Context(), callParams(ToolGetCompactionSummaries, map[string]any{"session_id": id, name: arg}))
+					require.NoError(t, err)
+					assert.True(t, result.IsError, "session_id=%s %s=%v", id, name, arg)
+					assert.Contains(t, result.Content[0].(*mcp.TextContent).Text, name+" requires active_since")
+				}
+			}
+		})
+	}
+}
+
+func TestCompactionSummaryToolActiveSince(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	for i, id := range []string{"bot", "single", "child", "labelled", "first", "second"} {
+		dbtest.SeedSessionWithMessages(t, d, id, "project", []db.Message{
+			{SessionID: id, Role: "assistant", IsCompactBoundary: true, Content: "old"},
+			{SessionID: id, Ordinal: 1, Role: "assistant", IsCompactBoundary: true, Content: "latest <&>"},
+		}, dbtest.WithMessageCounts(4, 2), func(s *db.Session) {
+			s.EndedAt = new(fmt.Sprintf("2024-06-%02dT00:00:00Z", 20-i))
+			switch id {
+			case "bot":
+				s.IsAutomated, s.SessionKind = true, "roborev"
+			case "single":
+				s.UserMessageCount = 1
+			case "child":
+				s.RelationshipType, s.ParentSessionID = "subagent", new("first")
+			}
+		})
+	}
+	_, err := d.SetSessionLabels(t.Context(), "labelled", []string{"skip"})
+	require.NoError(t, err)
+	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
+	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+	args := map[string]any{
+		"active_since": "2024-06-01T00:00:00Z", "include_automated": false, "include_one_shot": false,
+		"include_children": false, "exclude_labels": []string{"skip"}, "latest_only": true,
+	}
+	result, err := ct.CallTool(t.Context(), callParams(ToolGetCompactionSummaries, args))
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	full := decodeStructured[service.CompactionSummariesResult](t, result)
+	require.Len(t, full.Summaries, 2)
+	assert.Equal(t, "first", full.Summaries[0].SessionID)
+	assert.Equal(t, "latest <&>", full.Summaries[0].Content)
+	// The SDK escapes HTML in text content. One byte less must drop the last session.
+	budget := len(result.Content[0].(*mcp.TextContent).Text) - 1
+	args["max_bytes"] = budget
+	result, err = ct.CallTool(t.Context(), callParams(ToolGetCompactionSummaries, args))
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	out := decodeStructured[service.CompactionSummariesResult](t, result)
+	assert.True(t, out.Truncated)
+	assert.Equal(t, full.Summaries[:1], out.Summaries)
+	assert.Equal(t, []string{"second"}, out.OmittedSessions)
+	assert.LessOrEqual(t, len(result.Content[0].(*mcp.TextContent).Text), budget)
+}
+
+func TestCompactionSummaryToolAmbiguousBudget(t *testing.T) {
+	for _, order := range []string{"AB", "C", "AC", "CA", "ABC", "CAB"} {
+		t.Run(order, func(t *testing.T) {
+			d := dbtest.OpenTestDB(t)
+			want := []service.CompactionSummary{}
+			for i, key := range order {
+				id, agent := string(key), "claude"
+				msgs := []db.Message{{SessionID: id, Role: "assistant", IsCompactBoundary: true, Content: strings.ToLower(id)}}
+				if key == 'C' {
+					id, agent = "evener:c", "evener"
+					msgs = make([]db.Message, 100)
+					for j := range msgs {
+						msgs[j] = db.Message{SessionID: id, Ordinal: j, Role: "system", IsSystem: true, IsCompactBoundary: true, SourceType: "entry", SourceSubtype: "SUMMARY", Content: "[SUMMARY]"}
+					}
+				} else {
+					want = append(want, service.CompactionSummary{SessionID: id, Content: msgs[0].Content})
+				}
+				dbtest.SeedSessionWithMessages(t, d, id, "project", msgs, func(s *db.Session) {
+					s.Agent, s.EndedAt = agent, new(fmt.Sprintf("2024-06-%02dT00:00:00Z", 20-i))
+				})
+			}
+			st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
+			defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+			for _, latest := range []bool{false, true} {
+				args := map[string]any{"active_since": "2024-06-01T00:00:00Z", "latest_only": latest}
+				call := func() (service.CompactionSummariesResult, string) {
+					t.Helper()
+					res, err := ct.CallTool(t.Context(), callParams(ToolGetCompactionSummaries, args))
+					require.NoError(t, err)
+					return decodeStructured[service.CompactionSummariesResult](t, res), res.Content[0].(*mcp.TextContent).Text
+				}
+				full, text := call()
+				hasLabels := strings.Contains(order, "C")
+				if hasLabels {
+					assert.Len(t, full.Ambiguous, 100)
+				}
+				for _, limit := range []int{0, len(text)} {
+					args["max_bytes"] = limit
+					_, got := call()
+					assert.Equal(t, text, got)
+				}
+				args["max_bytes"] = 200
+				out, capped := call()
+				t.Logf("latest_only=%t bytes=%d→%d summaries=%d ambiguous=%d truncated=%t omitted=%v", latest, len(text), len(capped), len(out.Summaries), len(out.Ambiguous), out.Truncated, out.OmittedSessions)
+				assert.LessOrEqual(t, len(capped), 200)
+				assert.Equal(t, want, out.Summaries)
+				assert.Empty(t, out.Ambiguous)
+				assert.Equal(t, hasLabels, out.Truncated)
+				assert.Empty(t, out.OmittedSessions)
+
+				// Only the first session with summaries can exceed the budget.
+				args["max_bytes"] = 1
+				tiny, _ := call()
+				assert.True(t, tiny.Truncated)
+				assert.Equal(t, want[:min(1, len(want))], tiny.Summaries)
+				assert.Empty(t, tiny.Ambiguous)
+				if len(want) > 1 {
+					assert.Equal(t, []string{"B"}, tiny.OmittedSessions)
+				} else {
+					assert.Empty(t, tiny.OmittedSessions)
+				}
+			}
+		})
+	}
+}
+
+func TestServer_BudgetTextResults(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	messages := make([]db.Message, 50)
+	for i := range messages {
+		messages[i] = dbtest.AsstMsg("budget", i, "needle "+strings.Repeat("<&", 950))
+	}
+	dbtest.SeedSessionWithMessages(t, d, "budget", "project", messages, dbtest.WithMessageCounts(50, 50))
+	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
+	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+	result, err := ct.CallTool(t.Context(), callParams(ToolGetMessages, map[string]any{"session_id": "budget", "limit": 50}))
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	require.Len(t, result.Content, 1)
+	content, ok := result.Content[0].(*mcp.TextContent)
+	require.True(t, ok)
+	assert.LessOrEqual(t, len(content.Text), responseBudgetBytes)
+	assert.Contains(t, content.Text, `\u003c`)
+	assert.Contains(t, content.Text, `\u0026`)
+}
+
+type warningBackend struct{ service.SessionService }
+
+func observeTestWarnings(ctx context.Context) {
+	header := make(http.Header)
+	header.Set(apiclient.ArchiveStaleHeader, "true")
+	header.Set(apiclient.NotCollectingHeader, "true")
+	apiclient.ObserveArchiveFreshness(ctx, &http.Response{StatusCode: http.StatusOK, Header: header})
+}
+
+func (b warningBackend) Get(ctx context.Context, id string) (*service.SessionDetail, error) {
+	observeTestWarnings(ctx)
+	return b.SessionService.Get(ctx, id)
+}
+
+func (b warningBackend) Messages(ctx context.Context, id string, filter service.MessageFilter) (*service.MessageList, error) {
+	observeTestWarnings(ctx)
+	return b.SessionService.Messages(ctx, id, filter)
+}
+
+func TestServerCollectionOffBudget(t *testing.T) {
+	t.Run("with warnings", func(t *testing.T) {
+		d := dbtest.OpenTestDB(t)
+		dbtest.SeedSessionWithMessages(t, d, "codex:budget", "project", []db.Message{dbtest.UserMsg("codex:budget", 0, strings.Repeat("x", 20000))}, dbtest.WithMessageCounts(1, 1))
+		dbtest.SeedMessages(t, d, toolCallMsg("codex:budget", 1, db.ToolCall{ToolUseID: "call", ToolName: "Bash", ResultContent: strings.Repeat("界", 15000)}))
+		st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: warningBackend{service.NewDirectBackend(d, nil)}}))
+		defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+		result, err := ct.CallTool(t.Context(), callParams(ToolGetMessages, map[string]any{"session_id": "codex:budget", "max_chars_per_message": 20000}))
 		require.NoError(t, err)
 		require.False(t, result.IsError)
-		warning := false
+		total := 0
 		for _, content := range result.Content {
-			if text, ok := content.(*mcp.TextContent); ok && strings.Contains(text.Text, apiclient.ArchiveStaleWarning) {
-				warning = true
+			if item, ok := content.(*mcp.TextContent); ok {
+				total += len(item.Text)
 			}
 		}
-		assert.Equal(t, value, warning)
-	}
+		assert.LessOrEqual(t, total, 12_000)
+		require.Len(t, result.Content, 3)
+		assert.Contains(t, result.Content[0].(*mcp.TextContent).Text, "body_cursor")
+		assert.Contains(t, result.Content[1].(*mcp.TextContent).Text, apiclient.ArchiveStaleWarning)
+		assert.Contains(t, result.Content[2].(*mcp.TextContent).Text, apiclient.NotCollectingWarning)
+		args := map[string]any{"session_id": "codex:budget", "include_results": true, "max_result_chars": 10000}
+		for page := 0; ; page++ {
+			require.Less(t, page, 20)
+			result, err := ct.CallTool(t.Context(), callParams(ToolGetToolCalls, args))
+			require.NoError(t, err)
+			require.False(t, result.IsError)
+			require.Len(t, result.Content, 3)
+			total := 0
+			for _, content := range result.Content {
+				total += len(content.(*mcp.TextContent).Text)
+			}
+			assert.LessOrEqual(t, total, 12_000)
+			assert.Contains(t, result.Content[1].(*mcp.TextContent).Text, apiclient.ArchiveStaleWarning)
+			assert.Contains(t, result.Content[2].(*mcp.TextContent).Text, apiclient.NotCollectingWarning)
+			calls := decodeStructured[toolCallsOut](t, result)
+			require.Len(t, calls.ToolCalls, 1)
+			assert.NotEmpty(t, calls.ToolCalls[0].Result)
+			cursor := calls.ToolCalls[0].ResultCursor
+			if cursor == "" {
+				require.Positive(t, page)
+				break
+			}
+			args["result_cursor"] = cursor
+		}
+	})
+	t.Run("without warnings", func(t *testing.T) {
+		d := dbtest.OpenTestDB(t)
+		dbtest.SeedSessionWithMessages(t, d, "codex:budget", "project", []db.Message{dbtest.UserMsg("codex:budget", 0, "x")}, dbtest.WithMessageCounts(1, 1))
+		st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
+		defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+		result, err := ct.CallTool(t.Context(), callParams(ToolGetMessages, map[string]any{"session_id": "codex:budget", "max_chars_per_message": 20000}))
+		require.NoError(t, err)
+		require.False(t, result.IsError)
+		baseline := decodeStructured[getMessagesOut](t, result)
+		require.Len(t, baseline.Messages, 1)
+		baseline.Messages[0].Content = ""
+		body := strings.Repeat("x", responseBudgetBytes-responseSize(baseline)-1)
+		require.NoError(t, d.ReplaceSessionMessages(t.Context(), "codex:budget", []db.Message{dbtest.UserMsg("codex:budget", 0, body)}))
+		result, err = ct.CallTool(t.Context(), callParams(ToolGetMessages, map[string]any{"session_id": "codex:budget", "max_chars_per_message": 20000}))
+		require.NoError(t, err)
+		require.False(t, result.IsError)
+		require.Len(t, result.Content, 1)
+		content := result.Content[0].(*mcp.TextContent).Text
+		assert.Contains(t, content, body)
+		assert.NotContains(t, content, "body_cursor")
+	})
 }

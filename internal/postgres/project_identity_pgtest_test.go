@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 
 	"github.com/stretchr/testify/assert"
@@ -57,6 +57,7 @@ func readIdentityRows(
 // per-row upsert loop produced, across the fallback-vs-real-remote cases
 // the per-row logic encodes.
 func TestSyncProjectIdentityObservationsBatchMatchesSequential(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	const schema = "agentsview_projident_batch_test"
 	pg, err := Open(t.Context(), pgURL, schema, true)
@@ -230,6 +231,7 @@ func TestSyncProjectIdentityObservationsBatchMatchesSequential(t *testing.T) {
 }
 
 func TestPGListProjectIdentityObservationsChunksLargeLabelLists(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	const schema = "agentsview_project_identity_chunk_test"
 	pg, err := Open(t.Context(), pgURL, schema, true)
@@ -287,6 +289,7 @@ func TestPGListProjectIdentityObservationsChunksLargeLabelLists(t *testing.T) {
 }
 
 func TestPGSourceArchiveScopeRejectsSaltMismatch(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	const schema = "agentsview_project_identity_salt_mismatch_test"
 	pg, err := Open(t.Context(), pgURL, schema, true)
@@ -304,6 +307,7 @@ func TestPGSourceArchiveScopeRejectsSaltMismatch(t *testing.T) {
 }
 
 func TestPGUsageGroups(t *testing.T) {
+	t.Parallel()
 	const schema = "agentsview_usage_groups_test"
 	pg, err := Open(t.Context(), testPGURL(t), schema, true)
 	require.NoError(t, err)
@@ -317,10 +321,10 @@ func TestPGUsageGroups(t *testing.T) {
 	require.NoError(t, err)
 	store := &Store{pg: pg}
 	for _, grouped := range []bool{false, true} {
-		rows, err := store.GetTopSessionsByCost(t.Context(), db.UsageFilter{TopSessionsByGroup: grouped}, 100)
+		rows, err := store.GetTopSessionsByCost(t.Context(), usagedb.UsageFilter{TopSessionsByGroup: grouped}, 100)
 		require.NoError(t, err)
-		byID := make(map[string]db.TopSessionEntry)
-		byGroup := make(map[string]db.TopSessionEntry)
+		byID := make(map[string]usagedb.TopSessionEntry)
+		byGroup := make(map[string]usagedb.TopSessionEntry)
 		for _, row := range rows {
 			byID[row.SessionID] = row
 			if row.Project == "hermes-cron" {

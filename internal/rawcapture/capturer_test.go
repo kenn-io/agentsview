@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawsync"
 )
@@ -145,7 +147,7 @@ func TestCapturerClaudeLineageParentGrowthReusesFork(t *testing.T) {
 	forkPath := filepath.Join(project, "fork.jsonl")
 	require.NoError(t, os.WriteFile(parentPath, []byte(`{"type":"user","uuid":"u1","parentUuid":null,"message":{"content":"question"}}`+"\n"), 0o600))
 	require.NoError(t, os.WriteFile(forkPath, []byte(`{"type":"user","uuid":"u1","parentUuid":null,"sessionKind":"bg","message":{"content":"question"}}`+"\n"), 0o600))
-	provider, supported := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
+	provider, supported := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, supported)
 	sources, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{Path: forkPath})
 	require.NoError(t, err)
@@ -181,7 +183,7 @@ func TestCapturerEvenerLineageParentGrowthReusesFork(t *testing.T) {
 	require.NoError(t, os.WriteFile(parentPath, []byte("parent prefix\n"), 0o600))
 	require.NoError(t, os.WriteFile(forkPath, []byte("fork transcript\n"), 0o600))
 	require.NoError(t, os.WriteFile(metaPath, []byte(`{"id":"fork","parent_session_id":"parent","divergence_turn":2}`), 0o600))
-	provider, supported := parser.NewProvider(parser.AgentEvener, parser.ProviderConfig{Roots: []string{root}})
+	provider, supported := providers.New(parser.AgentEvener, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, supported)
 	source, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{RawSessionID: "fork"})
 	require.NoError(t, err)
@@ -1461,7 +1463,8 @@ func TestCapturerPreservesAndSanitizesObservationIOErrors(t *testing.T) {
 }
 
 func TestAssessCaptureSanitizesOpenFileErrors(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
+	root := t.TempDir()
+	path := filepath.Join(root, "session.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("one\n"), 0o600))
 	file, err := os.Open(path)
 	require.NoError(t, err)
@@ -1470,18 +1473,26 @@ func TestAssessCaptureSanitizesOpenFileErrors(t *testing.T) {
 	identity := stableFileIdentity(file, info)
 	require.NotEmpty(t, identity)
 	require.NoError(t, file.Close())
+	rootHandle, err := os.OpenRoot(root)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, rootHandle.Close()) })
+	want := syscall.EIO
+	capturer := &Capturer{files: defaultFileOperations()}
+	capturer.files.openRoot = func(*os.Root, string) (*os.File, error) {
+		return nil, &os.PathError{Op: "open", Path: path, Err: want}
+	}
 	observed := []observedCaptureEntry{{
 		planned: parser.RawCaptureEntry{Path: "session.jsonl", Appendable: true},
-		file:    file, info: info, identity: identity,
+		root:    rootHandle, relative: "session.jsonl", info: info, identity: identity,
 	}}
 	base := rawcheckpoint.CaptureBaseState{Entries: []rawcheckpoint.CapturedEntry{{
 		Path: "session.jsonl", Length: info.Size(), FileIdentity: identity,
 		PrefixSHA256: strings.Repeat("a", 64), Appendable: true,
 	}}}
 
-	_, err = (&Capturer{}).assessCapture(t.Context(), observed, info.Size(), base, true)
+	_, err = capturer.assessCapture(t.Context(), observed, info.Size(), base, true)
 
-	require.Error(t, err)
+	require.ErrorIs(t, err, want)
 	assert.NotContains(t, err.Error(), path)
 	assert.Contains(t, err.Error(), `session.jsonl`)
 }
@@ -1590,6 +1601,52 @@ func TestCapturerRejectsFullReplacementOutsideManifestLimits(t *testing.T) {
 	_, ok, readErr := store.NextGeneration(t.Context())
 	require.NoError(t, readErr)
 	assert.False(t, ok)
+}
+
+func TestCapturerRejectsOversizedCanonicalManifestWithoutFailing(t *testing.T) {
+	store, _ := openCapturerTestStore(t, 1<<20)
+	provider, source, _ := captureFileProvider(t, "one\n")
+	capturer := New(store)
+	capturer.manifestLimits = rawsync.DefaultManifestLimits()
+	capturer.manifestLimits.MaxCanonicalBytes = 64
+	var logged strings.Builder
+	previous := log.Writer()
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	result, err := capturer.Capture(t.Context(), provider, source)
+
+	require.NoError(t, err)
+	assert.Equal(t, StatusRejected, result.Status)
+	assert.Empty(t, result.CaptureID)
+	require.NotEmpty(t, result.Source.SourceKey)
+	assert.Contains(t, logged.String(), result.Source.SourceKey)
+	assert.Contains(t, logged.String(), "manifest size measures entry metadata")
+	assert.Contains(t, logged.String(), "fewer entries or shorter paths")
+	assert.Contains(t, logged.String(), "canonical manifest exceeds 64 bytes")
+	_, queued, readErr := store.NextGeneration(t.Context())
+	require.NoError(t, readErr)
+	assert.False(t, queued, "a rejected source is never queued")
+	usage, readErr := store.OutboxUsage(t.Context())
+	require.NoError(t, readErr)
+	assert.Zero(t, usage.ReservedBytes, "the reservation is released")
+}
+
+func TestCapturerCleanupFailureOverridesRejectedManifest(t *testing.T) {
+	store, _ := openCapturerTestStore(t, 1<<20)
+	provider, source, _ := captureFileProvider(t, "one\n")
+	capturer := New(store)
+	capturer.manifestLimits = rawsync.DefaultManifestLimits()
+	capturer.manifestLimits.MaxCanonicalBytes = 64
+	wantCleanup := errors.New("cleanup failed")
+	capturer.discardObjects = func(context.Context, []rawsync.ObjectRef) error {
+		return wantCleanup
+	}
+
+	result, err := capturer.Capture(t.Context(), provider, source)
+
+	require.ErrorIs(t, err, wantCleanup)
+	assert.Equal(t, Result{}, result)
 }
 
 func uploadCanonicalBytes(
@@ -1704,4 +1761,63 @@ func TestCapturerRejectsEscapeBetweenRootedStatAndOpen(t *testing.T) {
 	_, found, err := store.NextGeneration(t.Context())
 	require.NoError(t, err)
 	assert.False(t, found)
+}
+
+func TestCapturerSkipsDamagedAntigravityDatabase(t *testing.T) {
+	root := t.TempDir()
+	const id = "11111111-2222-3333-4444-555555555552"
+	primary := filepath.Join(root, "conversations", id+".db")
+	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
+	conversation, err := sql.Open(sqliteSnapshotDriverName, primary)
+	require.NoError(t, err)
+	_, err = conversation.ExecContext(t.Context(), `CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)`)
+	require.NoError(t, err)
+	var page, size int64
+	require.NoError(t, conversation.QueryRowContext(t.Context(), `SELECT rootpage FROM sqlite_master WHERE name = 'steps'`).Scan(&page))
+	require.NoError(t, conversation.QueryRowContext(t.Context(), `PRAGMA page_size`).Scan(&size))
+	require.NoError(t, conversation.Close())
+	bad := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555551.db")
+	require.NoError(t, os.WriteFile(bad, []byte("not a database"), 0o600))
+	unsupported := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555553.db")
+	data, err := os.ReadFile(primary)
+	require.NoError(t, err)
+	damaged := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555554.db")
+	broken := append([]byte(nil), data...)
+	broken[(page-1)*size] = 0 // Invalid b-tree page type.
+	require.NoError(t, os.WriteFile(damaged, broken, 0o600))
+	missing := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555555.db")
+	other, err := sql.Open(sqliteSnapshotDriverName, missing)
+	require.NoError(t, err)
+	_, err = other.ExecContext(t.Context(), `CREATE TABLE other(id INTEGER)`)
+	require.NoError(t, err)
+	require.NoError(t, other.Close())
+	data[47] = 5 // SQLite supports schema formats 1 through 4.
+	require.NoError(t, os.WriteFile(unsupported, data, 0o600))
+	provider, ok := providers.New(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	store, _ := openCapturerTestStore(t, 1<<20)
+	capturer := New(store)
+	smallStore, _ := openCapturerTestStore(t, 1)
+	smallQueue := New(smallStore)
+	statuses := make(map[string]Status)
+	complete, err := provider.(parser.StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(t.Context(), func(source parser.SourceRef) error {
+		if source.Key == damaged || source.Key == primary {
+			result, err := smallQueue.Capture(t.Context(), provider, source)
+			require.NoError(t, err)
+			if source.Key == damaged {
+				assert.Equal(t, StatusRejected, result.Status)
+			} else {
+				assert.Equal(t, StatusDegraded, result.Status)
+			}
+		}
+		result, err := capturer.Capture(t.Context(), provider, source)
+		statuses[source.Key] = result.Status
+		return err
+	})
+	require.NoError(t, err)
+	assert.True(t, complete)
+	assert.Equal(t, map[string]Status{
+		damaged: StatusRejected, bad: StatusRejected, unsupported: StatusRejected,
+		primary: StatusCaptured, missing: StatusCaptured,
+	}, statuses)
 }

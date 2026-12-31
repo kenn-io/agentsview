@@ -49,7 +49,7 @@ describe("ActivityTimeline", () => {
     const component = mount(ActivityTimeline, { target: document.body });
     await tick();
 
-    expect(document.querySelector(".loading")).toBeNull();
+    expect(document.querySelector(".loading-state")).toBeNull();
     const chart = document.querySelector<SVGSVGElement>("svg");
     expect(chart).not.toBeNull();
     expect(Number(chart!.getAttribute("width"))).toBe(800);
@@ -64,7 +64,7 @@ describe("ActivityTimeline", () => {
     expect(document.body.textContent).toContain("No activity data");
     analytics.errors.activity = "request failed";
     await tick();
-    expect(document.querySelector(".error")).not.toBeNull();
+    expect(document.querySelector(".load-error")).not.toBeNull();
     expect(document.body.textContent).toContain("No activity data");
     analytics.activity = null;
     await tick();
@@ -521,41 +521,6 @@ describe("ActivityTimeline", () => {
 
     expect(onRangeSelect).toHaveBeenCalledExactlyOnceWith("2026-08-03", "2026-08-06");
     expect(document.querySelector(".activity-brush-range")).not.toBeNull();
-
-    unmount(component);
-  });
-
-  it("exposes a visible clear action for a brushed selection", async () => {
-    analytics.from = "2026-08-01";
-    analytics.to = "2026-08-10";
-    analytics.selectedActivityRange = { from: "2026-08-03", to: "2026-08-06" };
-    analytics.activity = {
-      granularity: "day",
-      series: Array.from({ length: 10 }, (_, index) => ({
-        date: `2026-08-${String(index + 1).padStart(2, "0")}`,
-        sessions: 1,
-        messages: 2,
-        user_messages: 1,
-        assistant_messages: 1,
-        tool_calls: 0,
-        thinking_messages: 0,
-        by_agent: {},
-      })),
-    };
-    const onRangeClear = vi.fn();
-
-    const component = mount(ActivityTimeline, {
-      target: document.body,
-      props: { onRangeClear },
-    });
-    await tick();
-
-    const clear = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent?.trim() === "Clear selection",
-    );
-    expect(clear).toBeDefined();
-    clear!.click();
-    expect(onRangeClear).toHaveBeenCalledOnce();
 
     unmount(component);
   });

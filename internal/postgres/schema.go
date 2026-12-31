@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/searchtext"
 )
 
 const (
@@ -29,97 +30,7 @@ type columnMigration struct {
 	table  string
 	column string
 	def    string
-	desc   string
 }
-
-// fallback_key remains in the installed signature so CREATE OR REPLACE can
-// upgrade existing databases; extraction is deliberately governed by
-// json_path for both valid and supported malformed values.
-const postgresUsageJSONHelperDDL = `
-CREATE OR REPLACE FUNCTION agentsview_json_integer(
-    raw_value TEXT, json_path TEXT[], fallback_key TEXT
-) RETURNS TEXT
-LANGUAGE PLpgSQL
-IMMUTABLE
-AS $function$
-DECLARE
-    parsed JSONB;
-    counter TEXT;
-    repaired TEXT;
-BEGIN
-    parsed := raw_value::JSONB;
-    counter := parsed #>> json_path;
-    IF counter ~ '^-?[0-9]+$' THEN
-        RETURN counter;
-    END IF;
-    RETURN NULL;
-EXCEPTION WHEN OTHERS THEN
-    BEGIN
-        repaired := raw_value || repeat('}', GREATEST(
-            length(raw_value) - length(replace(raw_value, '{', '')) -
-            (length(raw_value) - length(replace(raw_value, '}', ''))),
-            0));
-        parsed := repaired::JSONB;
-        counter := parsed #>> json_path;
-        IF counter ~ '^-?[0-9]+$' THEN
-            RETURN counter;
-        END IF;
-        RETURN NULL;
-    EXCEPTION WHEN OTHERS THEN
-        RETURN NULL;
-    END;
-END;
-$function$;`
-
-// cockroachUsageJSONHelperDDL avoids PL/pgSQL exception blocks, which older
-// CockroachDB releases reject. json_valid guards the JSONB cast; end-truncated
-// legacy objects are balanced before the exact requested path is extracted.
-const cockroachUsageJSONHelperDDL = `
-CREATE OR REPLACE FUNCTION agentsview_json_integer(
-    raw_value TEXT, json_path TEXT[], fallback_key TEXT
-) RETURNS TEXT
-LANGUAGE SQL
-IMMUTABLE
-AS $function$
-SELECT CASE
-    WHEN json_valid(candidate_value) THEN
-        CASE
-            WHEN (candidate_value::JSONB #>> json_path) ~ '^-?[0-9]+$'
-                THEN candidate_value::JSONB #>> json_path
-            ELSE NULL
-        END
-    ELSE NULL
-END
-FROM (
-    SELECT CASE
-        WHEN json_valid(raw_value) THEN raw_value
-        ELSE raw_value || repeat('}', GREATEST(
-            length(raw_value) - length(replace(raw_value, '{', '')) -
-            (length(raw_value) - length(replace(raw_value, '}', ''))),
-            0))
-        END AS candidate_value
-) repaired
-$function$;`
-
-const usageJSONHelperProbe = `
-SELECT
-    agentsview_json_integer(
-        '{"metadata":{"output_tokens":900},"output_tokens":"42"}',
-        ARRAY['output_tokens'], 'output_tokens'),
-    agentsview_json_integer(
-        '{"metadata":{"web_search_requests":9},"server_tool_use":{"web_search_requests":"2"}}',
-        ARRAY['server_tool_use', 'web_search_requests'],
-        'web_search_requests'),
-    agentsview_json_integer(
-        '{"output_tokens":"7"',
-        ARRAY['output_tokens'], 'output_tokens'),
-    agentsview_json_integer(
-        '{"metadata":{"output_tokens":900},"output_tokens":"42"',
-        ARRAY['output_tokens'], 'output_tokens'),
-    agentsview_json_integer(
-        '{"metadata":{"web_search_requests":9},"server_tool_use":{"web_search_requests":"2"',
-        ARRAY['server_tool_use', 'web_search_requests'],
-        'web_search_requests')`
 
 // sessionPlanUsageDDL mirrors SQLite's session_plan_usage. Times stay
 // the archive's RFC 3339 text and groups its JSON text, so every backend
@@ -147,10 +58,20 @@ CREATE TABLE IF NOT EXISTS session_plan_usage (
 );
 `
 
+// pricingMetaDDL holds pricing bookkeeping that is not a price, such as
+// the OpenRouter ownership list.
+const pricingMetaDDL = `
+CREATE TABLE IF NOT EXISTS pricing_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+`
+
 const commitLinksDDL = `
 CREATE TABLE IF NOT EXISTS commit_links (
     session_id TEXT NOT NULL, sha TEXT NOT NULL,
     branch TEXT NOT NULL, subject TEXT NOT NULL, repository TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT '',
     message_ordinal INTEGER NOT NULL, call_index INTEGER NOT NULL, tool_use_id TEXT NOT NULL,
     committed_at TEXT NOT NULL, turn_ordinal INTEGER, turn_text TEXT NOT NULL,
     project TEXT NOT NULL, retained BOOLEAN NOT NULL, PRIMARY KEY(session_id,sha)
@@ -175,11 +96,40 @@ const retainedCommitLinksDDL = `
 CREATE TABLE IF NOT EXISTS retained_commit_links (
     source_archive_id TEXT NOT NULL, session_id TEXT NOT NULL, sha TEXT NOT NULL,
     branch TEXT NOT NULL, subject TEXT NOT NULL, repository TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT '',
     message_ordinal INTEGER NOT NULL, call_index INTEGER NOT NULL, tool_use_id TEXT NOT NULL,
     committed_at TEXT NOT NULL, PRIMARY KEY(source_archive_id,session_id,sha)
 );
 CREATE INDEX IF NOT EXISTS idx_retained_commit_links_session_sha ON retained_commit_links(session_id,sha);
 CREATE INDEX IF NOT EXISTS idx_retained_commit_links_sha ON retained_commit_links(sha);
+`
+
+const cursorUsageConversationsDDL = `
+CREATE TABLE IF NOT EXISTS cursor_usage_conversations (
+    id BIGSERIAL PRIMARY KEY,
+    agent TEXT NOT NULL DEFAULT 'cursor',
+    occurred_at TIMESTAMPTZ NOT NULL,
+    model TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT '',
+    input_tokens BIGINT NOT NULL DEFAULT 0,
+    output_tokens BIGINT NOT NULL DEFAULT 0,
+    cache_write_tokens BIGINT NOT NULL DEFAULT 0,
+    cache_read_tokens BIGINT NOT NULL DEFAULT 0,
+    charged_microdollars BIGINT NOT NULL DEFAULT 0,
+    cursor_token_fee_microdollars BIGINT NOT NULL DEFAULT 0,
+    user_id TEXT NOT NULL DEFAULT '',
+    user_email TEXT NOT NULL DEFAULT '',
+    is_headless BOOLEAN NOT NULL DEFAULT FALSE,
+    dedup_key TEXT NOT NULL DEFAULT '',
+    fingerprint TEXT NOT NULL DEFAULT ''
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cursor_usage_conversations_dedup
+    ON cursor_usage_conversations (dedup_key)
+    WHERE dedup_key != '';
+
+CREATE INDEX IF NOT EXISTS idx_cursor_usage_conversations_occurred
+    ON cursor_usage_conversations (occurred_at);
 `
 
 // coreDDL creates the tables and indexes. It uses unqualified
@@ -227,9 +177,16 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_message_count INT NOT NULL DEFAULT 0,
     parent_session_id  TEXT,
     parser_parent_session_id TEXT,
+    external_parent_session_id TEXT,
+    forked_from_session_id TEXT NOT NULL DEFAULT '',
+    parser_relationship_type TEXT,
+    relationship_inferred BOOLEAN NOT NULL DEFAULT FALSE,
+    spawn_linked       BOOLEAN NOT NULL DEFAULT FALSE,
+    received_by_push   BOOLEAN NOT NULL DEFAULT FALSE,
+    offered_curation   TEXT[] NOT NULL DEFAULT '{}',
     relationship_type  TEXT NOT NULL DEFAULT '',
-    total_output_tokens INT NOT NULL DEFAULT 0,
-    peak_context_tokens INT NOT NULL DEFAULT 0,
+    total_output_tokens BIGINT NOT NULL DEFAULT 0,
+    peak_context_tokens BIGINT NOT NULL DEFAULT 0,
     has_total_output_tokens BOOLEAN NOT NULL DEFAULT FALSE,
     has_peak_context_tokens BOOLEAN NOT NULL DEFAULT FALSE,
     is_automated       BOOLEAN NOT NULL DEFAULT FALSE,
@@ -278,6 +235,7 @@ CREATE TABLE IF NOT EXISTS messages (
     content        TEXT NOT NULL,
     thinking_text  TEXT NOT NULL DEFAULT '',
     dialogue_text  TEXT,
+    dialogue_is_content BOOLEAN NOT NULL DEFAULT FALSE,
     timestamp      TIMESTAMPTZ,
     has_thinking   BOOLEAN NOT NULL DEFAULT FALSE,
     has_tool_use   BOOLEAN NOT NULL DEFAULT FALSE,
@@ -288,6 +246,8 @@ CREATE TABLE IF NOT EXISTS messages (
     token_usage    TEXT NOT NULL DEFAULT '',
     context_tokens INT NOT NULL DEFAULT 0,
     output_tokens  INT NOT NULL DEFAULT 0,
+    usage_output_tokens       BIGINT,
+    usage_web_search_requests BIGINT,
     provider_id    TEXT NOT NULL DEFAULT '',
     has_context_tokens BOOLEAN NOT NULL DEFAULT FALSE,
     has_output_tokens  BOOLEAN NOT NULL DEFAULT FALSE,
@@ -296,6 +256,7 @@ CREATE TABLE IF NOT EXISTS messages (
     source_type        TEXT NOT NULL DEFAULT '',
     source_subtype     TEXT NOT NULL DEFAULT '',
     prompt_source      TEXT NOT NULL DEFAULT '',
+    direct_skills      TEXT NOT NULL DEFAULT '',
     source_uuid        TEXT NOT NULL DEFAULT '',
     source_parent_uuid TEXT NOT NULL DEFAULT '',
     is_sidechain       BOOLEAN NOT NULL DEFAULT FALSE,
@@ -319,11 +280,11 @@ CREATE TABLE IF NOT EXISTS usage_events (
     source TEXT NOT NULL,
     model TEXT NOT NULL,
     provider_id TEXT NOT NULL DEFAULT '',
-    input_tokens INT NOT NULL DEFAULT 0,
-    output_tokens INT NOT NULL DEFAULT 0,
-    cache_creation_input_tokens INT NOT NULL DEFAULT 0,
-    cache_read_input_tokens INT NOT NULL DEFAULT 0,
-    reasoning_tokens INT NOT NULL DEFAULT 0,
+    input_tokens BIGINT NOT NULL DEFAULT 0,
+    output_tokens BIGINT NOT NULL DEFAULT 0,
+    cache_creation_input_tokens BIGINT NOT NULL DEFAULT 0,
+    cache_read_input_tokens BIGINT NOT NULL DEFAULT 0,
+    reasoning_tokens BIGINT NOT NULL DEFAULT 0,
     cost_microdollars BIGINT,
     cost_status TEXT NOT NULL DEFAULT '',
     cost_source TEXT NOT NULL DEFAULT '',
@@ -342,7 +303,7 @@ CREATE INDEX IF NOT EXISTS idx_usage_events_session
 
 CREATE INDEX IF NOT EXISTS idx_usage_events_occurred
     ON usage_events (occurred_at);
-` + sessionPlanUsageDDL + `
+` + sessionPlanUsageDDL + sessionUsageTotalsDDL + `
 CREATE TABLE IF NOT EXISTS cursor_usage_events (
     id BIGSERIAL PRIMARY KEY,
     agent TEXT NOT NULL DEFAULT 'cursor',
@@ -371,6 +332,7 @@ CREATE INDEX IF NOT EXISTS idx_cursor_usage_events_occurred
 CREATE INDEX IF NOT EXISTS idx_cursor_usage_events_model
     ON cursor_usage_events (model);
 
+` + cursorUsageConversationsDDL + `
 CREATE TABLE IF NOT EXISTS starred_sessions (
     session_id TEXT PRIMARY KEY,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -426,7 +388,7 @@ CREATE TABLE IF NOT EXISTS model_pricing (
     cache_creation_microdollars_per_mtok BIGINT NOT NULL DEFAULT 0,
     cache_creation_1h_microdollars_per_mtok BIGINT NOT NULL DEFAULT 0,
     cache_read_microdollars_per_mtok BIGINT NOT NULL DEFAULT 0,
-    updated_at TEXT NOT NULL DEFAULT ''
+    updated_at TIMESTAMPTZ
 );
 
 CREATE TABLE IF NOT EXISTS model_pricing_bands (
@@ -438,7 +400,7 @@ CREATE TABLE IF NOT EXISTS model_pricing_bands (
     cache_creation_microdollars_per_mtok BIGINT NOT NULL,
     cache_creation_1h_microdollars_per_mtok BIGINT NOT NULL DEFAULT 0,
     cache_read_microdollars_per_mtok BIGINT NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ,
     PRIMARY KEY (model_pattern, above_input_tokens)
 );
 
@@ -448,9 +410,10 @@ CREATE TABLE IF NOT EXISTS genai_pricing (
     source_ref TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL,
     data_json BYTEA NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT ''
+    updated_at TIMESTAMPTZ
 );
 
+` + pricingMetaDDL + `
 CREATE TABLE IF NOT EXISTS source_archives (
     source_archive_id   TEXT PRIMARY KEY,
     source_archive_salt TEXT NOT NULL
@@ -566,6 +529,7 @@ CREATE TABLE IF NOT EXISTS source_worktree_project_mappings (
     original_project  TEXT NOT NULL DEFAULT '',
     enabled           BOOLEAN NOT NULL DEFAULT TRUE,
     updated_at        TEXT NOT NULL DEFAULT '',
+    pattern           TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (source_archive_id, machine, path_prefix)
 );
 
@@ -618,6 +582,10 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_session
 
 CREATE INDEX IF NOT EXISTS idx_tool_calls_session_category
     ON tool_calls (session_id, category);
+
+CREATE INDEX IF NOT EXISTS idx_tool_calls_subagent
+    ON tool_calls (subagent_session_id)
+    WHERE subagent_session_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS tool_result_events (
     id                        BIGSERIAL PRIMARY KEY,
@@ -780,6 +748,145 @@ CREATE TABLE IF NOT EXISTS friction_filing_state (
     updated_at      TIMESTAMPTZ NOT NULL
 );
 `
+
+// movePricingMetaPG moves pricing metadata out of model_pricing. Older
+// pushes kept the OpenRouter ownership list as a model_pricing row whose
+// pattern starts with "_", with the list in updated_at. A key already in
+// pricing_meta was written by a newer push, so it wins. One statement
+// deletes and copies the rows, so a reader never sees both layouts or
+// neither, inside or outside a caller's transaction.
+func movePricingMetaPG(ctx context.Context, conn storeExecutor) error {
+	if _, err := conn.ExecContext(ctx, `
+		WITH moved AS (
+			DELETE FROM model_pricing
+			WHERE model_pattern LIKE '\_%' ESCAPE '\'
+			RETURNING model_pattern, updated_at
+		)
+		INSERT INTO pricing_meta (key, value)
+		SELECT model_pattern, updated_at FROM moved
+		ON CONFLICT (key) DO NOTHING`); err != nil {
+		return fmt.Errorf("moving pg pricing metadata to pricing_meta: %w", err)
+	}
+	return nil
+}
+
+// migratePricingLayoutPG moves pricing metadata into pricing_meta and
+// then types the pricing times, which the metadata kept as text. It first
+// finishes any rename an earlier start left undone, because the move reads
+// model_pricing.updated_at and a start that stopped after dropping the text
+// column leaves only updated_at_typed.
+func migratePricingLayoutPG(ctx context.Context, conn storeExecutor) error {
+	types, err := pricingTimeColumnTypesPG(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if err := finishPricingTimeRenamesPG(ctx, conn, types); err != nil {
+		return err
+	}
+	if err := movePricingMetaPG(ctx, conn); err != nil {
+		return err
+	}
+	return typePricingTimesPG(ctx, conn, types)
+}
+
+// pricingTimeTables are the pricing tables whose updated_at older stores
+// kept as text.
+var pricingTimeTables = []string{
+	"model_pricing", "model_pricing_bands", "genai_pricing",
+}
+
+// typePricingTimesPG converts the pricing tables' updated_at columns from
+// text to timestamptz. Older stores kept them as text because pricing
+// metadata shared model_pricing (see movePricingMetaPG). An empty time
+// becomes NULL. CockroachDB converts a column type only outside a
+// transaction and behind an experimental setting, so each table copies the
+// times into a new column instead. Every step can be repeated, and
+// finishPricingTimeRenamesPG completes the last one, so a run that stops
+// partway finishes on the next start. types holds the column types from
+// pricingTimeColumnTypesPG.
+func typePricingTimesPG(
+	ctx context.Context, conn storeExecutor, types map[string]map[string]string,
+) error {
+	for _, table := range pricingTimeTables {
+		if types[table]["updated_at"] != "text" {
+			continue
+		}
+		for _, statement := range []string{
+			"ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS updated_at_typed TIMESTAMPTZ",
+			"UPDATE " + table + " SET updated_at_typed = NULLIF(updated_at, '')::timestamptz",
+			"ALTER TABLE " + table + " DROP COLUMN updated_at",
+		} {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("typing pg %s.updated_at: %w", table, err)
+			}
+		}
+		if err := renamePricingTimePG(ctx, conn, table); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// finishPricingTimeRenamesPG renames updated_at_typed to updated_at on
+// each pricing table where typePricingTimesPG dropped the text column but
+// stopped before the rename. A renamed table has no text column left, so
+// typePricingTimesPG skips it.
+func finishPricingTimeRenamesPG(
+	ctx context.Context, conn storeExecutor, types map[string]map[string]string,
+) error {
+	for _, table := range pricingTimeTables {
+		columns := types[table]
+		if columns["updated_at"] != "" || columns["updated_at_typed"] == "" {
+			continue
+		}
+		if err := renamePricingTimePG(ctx, conn, table); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func renamePricingTimePG(ctx context.Context, conn storeExecutor, table string) error {
+	if _, err := conn.ExecContext(ctx,
+		"ALTER TABLE "+table+" RENAME COLUMN updated_at_typed TO updated_at",
+	); err != nil {
+		return fmt.Errorf("renaming pg %s.updated_at: %w", table, err)
+	}
+	return nil
+}
+
+// pricingTimeColumnTypesPG returns the data types of the pricing tables'
+// updated_at columns, and of the column typePricingTimesPG copies them
+// into, by table and column.
+func pricingTimeColumnTypesPG(
+	ctx context.Context, conn hostedQuerier,
+) (map[string]map[string]string, error) {
+	rows, err := conn.QueryContext(ctx, `
+		SELECT table_name, column_name, data_type
+		FROM information_schema.columns
+		WHERE table_schema = current_schema()
+		  AND table_name IN ('model_pricing', 'model_pricing_bands', 'genai_pricing')
+		  AND column_name IN ('updated_at', 'updated_at_typed')`)
+	if err != nil {
+		return nil, fmt.Errorf("reading pg pricing column types: %w", err)
+	}
+	defer rows.Close()
+	types := make(map[string]map[string]string)
+	for rows.Next() {
+		var table, column, dataType string
+		if err := rows.Scan(&table, &column, &dataType); err != nil {
+			return nil, fmt.Errorf("scanning pg pricing column types: %w", err)
+		}
+		if types[table] == nil {
+			types[table] = make(map[string]string)
+		}
+		types[table][column] = dataType
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading pg pricing column types: %w", err)
+	}
+	return types, nil
+}
 
 func migrateMoneyColumnsPG(
 	ctx context.Context,
@@ -1005,60 +1112,6 @@ func rekeyMigratedCursorUsageEventsPG(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-func probeUsageJSONHelper(ctx context.Context, db *sql.DB) error {
-	var outputTokens, webSearchRequests, malformedOutput string
-	var malformedScopedOutput, malformedScopedWebSearch string
-	if err := db.QueryRowContext(ctx, usageJSONHelperProbe).Scan(
-		&outputTokens, &webSearchRequests, &malformedOutput,
-		&malformedScopedOutput, &malformedScopedWebSearch,
-	); err != nil {
-		return err
-	}
-	if outputTokens != "42" || webSearchRequests != "2" ||
-		malformedOutput != "7" || malformedScopedOutput != "42" ||
-		malformedScopedWebSearch != "2" {
-		return fmt.Errorf(
-			"unexpected extraction results: output=%q web_search=%q "+
-				"malformed=%q malformed_scoped_output=%q "+
-				"malformed_scoped_web_search=%q",
-			outputTokens, webSearchRequests, malformedOutput,
-			malformedScopedOutput, malformedScopedWebSearch,
-		)
-	}
-	return nil
-}
-
-func ensureUsageJSONHelper(ctx context.Context, db *sql.DB) error {
-	_, primaryErr := db.ExecContext(ctx, postgresUsageJSONHelperDDL)
-	if primaryErr == nil {
-		primaryErr = probeUsageJSONHelper(ctx, db)
-		if primaryErr == nil {
-			return nil
-		}
-	}
-
-	if _, err := db.ExecContext(ctx, cockroachUsageJSONHelperDDL); err != nil {
-		return fmt.Errorf(
-			"creating usage JSON helper: PL/pgSQL implementation failed: %v; "+
-				"SQL fallback failed: %w",
-			primaryErr, err,
-		)
-	}
-	if err := probeUsageJSONHelper(ctx, db); err != nil {
-		return fmt.Errorf(
-			"validating Cockroach-compatible usage JSON helper "+
-				"after PL/pgSQL implementation failed (%v): %w",
-			primaryErr, err,
-		)
-	}
-	log.Printf(
-		"pg schema: using Cockroach-compatible SQL usage JSON helper "+
-			"after PL/pgSQL probe failed: %v",
-		primaryErr,
-	)
-	return nil
-}
-
 // lockSyncMetadataRow holds a row lock on the sync_metadata row named key
 // until tx ends, creating the row first if needed. A row lock is used instead
 // of pg_advisory_xact_lock because supported CockroachDB versions do not
@@ -1081,28 +1134,53 @@ func lockSyncMetadataRow(ctx context.Context, tx *sql.Tx, key string) error {
 	return nil
 }
 
-func accountUsageTokensWidePG(ctx context.Context, db pgProjectIdentityExecer) bool {
+type wideTokenTablePG struct {
+	table   string
+	columns []string
+}
+
+// wideTokenTablesPG lists counters that add up many requests and can pass the 2.1
+// billion that INT holds. Counters of one message are limited far below that.
+var wideTokenTablesPG = []wideTokenTablePG{
+	// A push needs this first one; the others wait for the schema owner.
+	{"cursor_usage_events", []string{"input_tokens", "output_tokens", "cache_write_tokens", "cache_read_tokens"}},
+	{"usage_events", []string{
+		"input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "reasoning_tokens",
+	}},
+	{"sessions", []string{"total_output_tokens", "peak_context_tokens"}},
+}
+
+// tokenColumnsWidePG reports whether these counters are all BIGINT, in one query
+// for all tables.
+func tokenColumnsWidePG(ctx context.Context, db pgProjectIdentityExecer, tables ...wideTokenTablePG) bool {
+	count := 0
+	var match []string
+	for _, t := range tables {
+		count += len(t.columns)
+		match = append(match, "(table_name = '"+t.table+"' AND column_name IN ('"+strings.Join(t.columns, "', '")+"'))")
+	}
 	var wide bool
 	err := db.QueryRowContext(ctx, `
-		SELECT COUNT(*) = 4 FROM information_schema.columns
+		SELECT COUNT(*) = $1 FROM information_schema.columns
 		WHERE table_schema = current_schema()
-		  AND table_name = 'cursor_usage_events'
-		  AND column_name IN ('input_tokens', 'output_tokens',
-		                      'cache_write_tokens', 'cache_read_tokens')
-		  AND data_type = 'bigint'`).Scan(&wide)
+		  AND data_type = 'bigint'
+		  AND (`+strings.Join(match, " OR ")+`)`, count).Scan(&wide)
 	return err == nil && wide
 }
 
-func migrateAccountUsageCountersPG(ctx context.Context, db pgProjectIdentityExecer) error {
-	if accountUsageTokensWidePG(ctx, db) {
+// widenTokenColumnsPG rewrites a table once when its counters are still INT.
+func widenTokenColumnsPG(ctx context.Context, db pgProjectIdentityExecer) error {
+	if tokenColumnsWidePG(ctx, db, wideTokenTablesPG...) {
 		return nil
 	}
-	if _, err := db.ExecContext(ctx, `ALTER TABLE cursor_usage_events
-		ALTER COLUMN input_tokens TYPE BIGINT,
-		ALTER COLUMN output_tokens TYPE BIGINT,
-		ALTER COLUMN cache_write_tokens TYPE BIGINT,
-		ALTER COLUMN cache_read_tokens TYPE BIGINT`); err != nil {
-		return fmt.Errorf("widening PG account usage counters: %w", err)
+	for _, t := range wideTokenTablesPG {
+		if tokenColumnsWidePG(ctx, db, t) {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, "ALTER TABLE "+t.table+
+			" ALTER COLUMN "+strings.Join(t.columns, " TYPE BIGINT, ALTER COLUMN ")+" TYPE BIGINT"); err != nil {
+			return fmt.Errorf("widening PG %s token counters: %w", t.table, err)
+		}
 	}
 	return nil
 }
@@ -1116,19 +1194,39 @@ func migrateAccountUsageCountersPG(ctx context.Context, db pgProjectIdentityExec
 func EnsureSchema(
 	ctx context.Context, db *sql.DB, schema string,
 ) error {
+	_, err := ensureSchemaPG(ctx, db, schema, nil)
+	return err
+}
+
+func deferContentIndexesPG(ctx context.Context, db *sql.DB) (bool, error) {
+	version, err := sessionVersionColumnPG(ctx, db)
+	if err != nil || version == "crdb_internal_mvcc_timestamp" {
+		return false, err
+	}
+	hasRows, err := pgTableHasRows(ctx, db, "messages")
+	return !hasRows, err
+}
+
+// ensureSchemaPG is EnsureSchema that also reports whether every optional
+// setup step succeeded. A step that failed, for example for lack of a
+// privilege, may succeed on a later push.
+func ensureSchemaPG(
+	ctx context.Context, db *sql.DB, schema string, deferred *bool,
+) (optional bool, err error) {
 	start := time.Now()
+	optional = true
 	quoted, err := quoteIdentifier(schema)
 	if err != nil {
-		return fmt.Errorf("invalid schema name: %w", err)
+		return false, fmt.Errorf("invalid schema name: %w", err)
 	}
 	if err := CheckDataVersionCompat(ctx, db); err != nil {
-		return err
+		return false, err
 	}
 	step := time.Now()
 	if _, err := db.ExecContext(ctx,
 		"CREATE SCHEMA IF NOT EXISTS "+quoted,
 	); err != nil {
-		return fmt.Errorf("creating pg schema: %w", err)
+		return false, fmt.Errorf("creating pg schema: %w", err)
 	}
 	log.Printf(
 		"pg schema: create schema step completed in %s",
@@ -1136,27 +1234,20 @@ func EnsureSchema(
 	)
 	step = time.Now()
 	if _, err := db.ExecContext(ctx, coreDDL); err != nil {
-		return fmt.Errorf("creating pg tables: %w", err)
+		return false, fmt.Errorf("creating pg tables: %w", err)
 	}
+	optional = ensureFrustrationCountsPG(ctx, db) && optional
 	if _, err := db.ExecContext(ctx, frictionDDL); err != nil {
-		return fmt.Errorf("creating pg friction tables: %w", err)
+		return false, fmt.Errorf("creating pg friction tables: %w", err)
 	}
 	if _, err := db.ExecContext(ctx, frictionReviewDDL); err != nil {
-		return fmt.Errorf("creating pg friction review tables: %w", err)
+		return false, fmt.Errorf("creating pg friction review tables: %w", err)
 	}
 	if err := ensureRawIngestSchemaPG(ctx, db); err != nil {
-		return err
+		return false, err
 	}
 	log.Printf(
 		"pg schema: core DDL step completed in %s",
-		time.Since(step).Round(time.Millisecond),
-	)
-	step = time.Now()
-	if err := ensureUsageJSONHelper(ctx, db); err != nil {
-		return err
-	}
-	log.Printf(
-		"pg schema: usage JSON helper step completed in %s",
 		time.Since(step).Round(time.Millisecond),
 	)
 
@@ -1169,23 +1260,27 @@ func EnsureSchema(
 		"model_pricing_bands",
 	)
 	if err != nil {
-		return err
+		return false, err
 	}
 	log.Printf(
 		"pg schema: loaded existing columns in %s",
 		time.Since(step).Round(time.Millisecond),
 	)
 	if err := migrateMoneyColumnsPG(ctx, db, existingColumns); err != nil {
-		return err
+		return false, err
 	}
-	if err := migrateAccountUsageCountersPG(ctx, db); err != nil {
-		return err
+	if err := migratePricingLayoutPG(ctx, db); err != nil {
+		return false, err
 	}
 	step = time.Now()
 	tokenCoverageColumnsAdded := false
 	addedColumns, err := ensureColumns(ctx, db, existingColumns, alters)
 	if err != nil {
-		return err
+		return false, err
+	}
+	// An old schema gets some of these columns only just above.
+	if err := widenTokenColumnsPG(ctx, db); err != nil {
+		return false, err
 	}
 	for _, column := range addedColumns {
 		switch column {
@@ -1201,12 +1296,12 @@ func EnsureSchema(
 		len(addedColumns),
 	)
 	if err := repairLegacySourceMissingDeletionPG(ctx, db); err != nil {
-		return err
+		return false, err
 	}
 	step = time.Now()
 	remoteScrubbed, err := scrubProjectIdentityGitRemoteCredentialsPG(ctx, db)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if remoteScrubbed {
 		log.Printf(
@@ -1225,20 +1320,12 @@ func EnsureSchema(
 		`CREATE INDEX IF NOT EXISTS idx_sessions_termination_status
 		 ON sessions(termination_status)`,
 	); err != nil {
-		return fmt.Errorf(
+		return false, fmt.Errorf(
 			"creating idx_sessions_termination_status: %w", err,
 		)
 	}
-	if err := backfillIsAutomatedPG(ctx, db); err != nil {
-		return err
-	}
-	log.Printf(
-		"pg schema: automated-session backfill step completed in %s",
-		time.Since(step).Round(time.Millisecond),
-	)
-	step = time.Now()
 	if err := dedupeStoredDialoguePG(ctx, db); err != nil {
-		return err
+		return false, err
 	}
 	log.Printf(
 		"pg schema: dialogue deduplication step completed in %s",
@@ -1246,24 +1333,53 @@ func EnsureSchema(
 	)
 	step = time.Now()
 	if err := createMissingPreparationIndexesPG(ctx, db); err != nil {
-		return err
+		return false, err
 	}
 	if err := createPartialIndexesPG(ctx, db); err != nil {
-		return err
+		return false, err
 	}
 	log.Printf(
 		"pg schema: partial indexes step completed in %s",
 		time.Since(step).Round(time.Millisecond),
 	)
 	step = time.Now()
-	if err := createContentSearchIndexesPG(ctx, db); err != nil {
-		log.Printf("pg schema: content search indexes unavailable, search will scan: %v", err)
+	filled, err := fillMessageUsageCountersPG(ctx, db)
+	if err != nil {
+		return false, err
+	}
+	log.Printf(
+		"pg schema: message usage counter backfill completed in %s"+
+			" (%d row(s) filled)",
+		time.Since(step).Round(time.Millisecond), filled,
+	)
+	step = time.Now()
+	if err := backfillIsAutomatedPG(ctx, db); err != nil {
+		return false, err
+	}
+	log.Printf(
+		"pg schema: automated-session backfill step completed in %s",
+		time.Since(step).Round(time.Millisecond),
+	)
+	step = time.Now()
+	if deferred != nil {
+		*deferred, err = deferContentIndexesPG(ctx, db)
+		if err != nil {
+			return false, err
+		}
+	}
+	if deferred == nil || !*deferred {
+		optional = ensureKeywordIndexes(ctx, db, schema) && optional
+		if err := createContentSearchIndexesPG(ctx, db); err != nil {
+			optional = false
+			log.Printf("pg schema: content search indexes unavailable, search will scan: %v", err)
+		}
 	}
 	log.Printf(
 		"pg schema: content search index step completed in %s",
 		time.Since(step).Round(time.Millisecond),
 	)
 	if _, err := ensureVectorBaseSchemaPG(ctx, db); err != nil {
+		optional = false
 		log.Printf("pg schema: vector schema setup failed: %v", err)
 	}
 	step = time.Now()
@@ -1271,10 +1387,10 @@ func EnsureSchema(
 		ctx, db, tokenCoverageColumnsAdded,
 	)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !runRepair {
-		ensureUsageChangeJournalPG(ctx, db)
+		optional = ensureUsageChangeJournalPG(ctx, db) && optional
 		log.Printf(
 			"pg schema: token coverage repair check completed"+
 				" in %s (repair skipped)",
@@ -1284,7 +1400,7 @@ func EnsureSchema(
 			"pg schema: EnsureSchema completed in %s",
 			time.Since(start).Round(time.Millisecond),
 		)
-		return nil
+		return optional, nil
 	}
 	log.Printf(
 		"pg schema: token coverage repair check completed"+
@@ -1293,7 +1409,7 @@ func EnsureSchema(
 	)
 	step = time.Now()
 	if err := backfillTokenCoverageFlags(ctx, db); err != nil {
-		return err
+		return false, err
 	}
 	log.Printf(
 		"pg schema: token coverage backfill step completed in %s",
@@ -1301,9 +1417,9 @@ func EnsureSchema(
 	)
 	step = time.Now()
 	if err := markTokenCoverageRepairDone(ctx, db); err != nil {
-		return err
+		return false, err
 	}
-	ensureUsageChangeJournalPG(ctx, db)
+	optional = ensureUsageChangeJournalPG(ctx, db) && optional
 	log.Printf(
 		"pg schema: token coverage repair marker stored in %s",
 		time.Since(step).Round(time.Millisecond),
@@ -1312,7 +1428,7 @@ func EnsureSchema(
 		"pg schema: EnsureSchema completed in %s",
 		time.Since(start).Round(time.Millisecond),
 	)
-	return nil
+	return optional, nil
 }
 
 var preparationIndexesPG = []struct{ name, ddl string }{
@@ -1353,52 +1469,11 @@ func createMissingPreparationIndexesPG(ctx context.Context, pg *sql.DB) error {
 // createPartialIndexesPG creates partial indexes on the PG schema.
 // Idempotent via IF NOT EXISTS.
 func createPartialIndexesPG(ctx context.Context, db pgSessionExecer) error {
-	indexes := []string{
-		`CREATE INDEX IF NOT EXISTS idx_sessions_raw_group ON sessions(raw_group_id) WHERE raw_group_id <> ''`,
-		// Match SQLite's bounded Activity terminal-event lookup, including
-		// completions that outlive a session's ended_at metadata.
-		`CREATE INDEX IF NOT EXISTS idx_tool_result_events_terminal
-		 ON tool_result_events(session_id, timestamp)
-		 WHERE source = 'tool_execution'
-		   AND status IN ('completed', 'errored')
-		   AND timestamp IS NOT NULL`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_cwd
-		 ON sessions(cwd) WHERE cwd != ''`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_project_git_branch
-		 ON sessions(project, git_branch) WHERE git_branch != ''`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_compact_boundary
-		 ON messages(session_id, ordinal) WHERE is_compact_boundary = TRUE`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_sidechain
-		 ON messages(session_id) WHERE is_sidechain = TRUE`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_source_uuid
-		 ON messages(source_uuid) WHERE source_uuid != ''`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_usage_covering
-		 ON messages(timestamp, session_id, ordinal, model,
-		             claude_message_id, claude_request_id)
-		 WHERE token_usage != ''
-		   AND model != ''
-		   AND model != '<synthetic>'`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_activity_timestamp
-		 ON messages(timestamp, session_id, ordinal)
-		 WHERE timestamp IS NOT NULL`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_has_secret
-		 ON sessions(secret_leak_count) WHERE secret_leak_count > 0`,
-		// idx_sessions_labels backs the label filter's array containment,
-		// SQLite probes the session_labels primary key (session_id, label).
-		`CREATE INDEX IF NOT EXISTS idx_sessions_labels
-		 ON sessions USING GIN (labels)`,
-		// idx_tool_calls_file_path backs the cross-session Recent Edits feed.
-		// Created here, after the file_path column migration, mirroring the
-		// SQLite partial index so legacy schemas migrate cleanly.
-		`CREATE INDEX IF NOT EXISTS idx_tool_calls_file_path
-		 ON tool_calls(file_path) WHERE file_path IS NOT NULL`,
-		// idx_messages_session_role backs the dense-flow unit-range boundary
-		// fetch (user ordinals by session), mirroring the SQLite index.
-		`CREATE INDEX IF NOT EXISTS idx_messages_session_role
-		 ON messages(session_id, role)`,
-	}
-	for _, ddl := range indexes {
-		if _, err := db.ExecContext(ctx, ddl); err != nil {
+	for _, index := range partialIndexesPG {
+		if index.name == "idx_sessions_termination_status" {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, index.ddl); err != nil {
 			return fmt.Errorf("creating PG index: %w", err)
 		}
 	}
@@ -1408,6 +1483,29 @@ func createPartialIndexesPG(ctx context.Context, db pgSessionExecer) error {
 		return fmt.Errorf("dropping legacy PG usage index: %w", err)
 	}
 	return nil
+}
+
+type trigramIndexPG struct{ name, table, column string }
+
+var toolSearchIndexesPG = []trigramIndexPG{
+	{"idx_tool_calls_input_trgm", "tool_calls", "input_json"},
+	{"idx_tool_calls_result_trgm", "tool_calls", "result_content"},
+	{"idx_tool_result_events_content_trgm", "tool_result_events", "content"},
+}
+
+func pgTrgmSchema(ctx context.Context, pg hostedQuerier) (string, error) {
+	var schema string
+	err := pg.QueryRowContext(ctx, `SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pg_trgm'`).Scan(&schema)
+	if err != nil {
+		return "", err
+	}
+	return quoteIdentifier(schema)
+}
+
+var contentSearchIndexesPG = []trigramIndexPG{
+	{"idx_messages_content_trgm", "messages", "content"},
+	{"idx_messages_dialogue_trgm", "messages", "COALESCE(dialogue_text, content)"},
+	{"idx_messages_thinking_trgm", "messages", "thinking_text"},
 }
 
 // createContentSearchIndexesPG accelerates content, dialogue, and thinking
@@ -1421,21 +1519,13 @@ func createContentSearchIndexesPG(ctx context.Context, pg interface {
 	if _, err := pg.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS pg_trgm`); err != nil {
 		return err
 	}
-	var extSchema string
-	if err := pg.QueryRowContext(ctx, `SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pg_trgm'`).Scan(&extSchema); err != nil {
-		return err
-	}
-	quotedExt, err := quoteIdentifier(extSchema)
+	quotedExt, err := pgTrgmSchema(ctx, pg)
 	if err != nil {
 		return err
 	}
 	// Disable the pending list so continuous ingest cannot grow it unbounded.
-	for _, index := range []struct{ name, expression string }{
-		{"idx_messages_content_trgm", "content"},
-		{"idx_messages_dialogue_trgm", "(COALESCE(dialogue_text, content))"},
-		{"idx_messages_thinking_trgm", "thinking_text"},
-	} {
-		if _, err := pg.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON messages USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, index.expression, quotedExt)); err != nil {
+	for _, index := range contentSearchIndexesPG {
+		if _, err := pg.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON messages USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, searchtext.PostgresText(index.column), quotedExt)); err != nil {
 			return err
 		}
 	}
@@ -1444,9 +1534,149 @@ func createContentSearchIndexesPG(ctx context.Context, pg interface {
 	return err
 }
 
+// BuildToolSearchIndexes installs or repairs the optional tool-text indexes.
+// Without extension installation, pg_trgm must already be in public.
+func BuildToolSearchIndexes(ctx context.Context, pg *sql.DB, schema string, installExtension bool) error {
+	complete, err := createMissingToolSearchIndexesPG(ctx, pg, schema, installExtension)
+	if err != nil {
+		return err
+	}
+	if !complete {
+		return errors.New("tool search indexes are unavailable or another build is running")
+	}
+	return nil
+}
+
+func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema string, installExtension bool) (complete bool, err error) {
+	quotedSchema, err := quoteIdentifier(schema)
+	if err != nil {
+		return false, err
+	}
+	ext, err := pgTrgmSchema(ctx, pg)
+	if errors.Is(err, sql.ErrNoRows) {
+		if !installExtension {
+			return false, nil
+		}
+		version, versionErr := sessionVersionColumnPG(ctx, pg)
+		if versionErr != nil {
+			return false, versionErr
+		}
+		if version == "crdb_internal_mvcc_timestamp" {
+			return false, nil
+		}
+		if _, err := pg.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS pg_trgm`); err != nil {
+			return false, err
+		}
+		ext, err = pgTrgmSchema(ctx, pg)
+	}
+	if err != nil {
+		return false, err
+	}
+	if !installExtension && ext != `"public"` {
+		return false, nil
+	}
+	if ready, err := toolSearchIndexesReady(ctx, pg, schema); err != nil || ready {
+		return ready, err
+	}
+	conn, err := pg.Conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	cleanupDone := pgConnCleanupDone(conn)
+	const lockSQL = `hashtextextended('agentsview-tool-indexes:' || $1, 0)`
+	var locked bool
+	if err = conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(`+lockSQL+`)`, schema).Scan(&locked); err != nil {
+		return false, err
+	}
+	if !locked {
+		return false, nil
+	}
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		var unlocked bool
+		unlockErr := conn.QueryRowContext(cleanupCtx, `SELECT pg_advisory_unlock(`+lockSQL+`)`, schema).Scan(&unlocked)
+		if unlockErr != nil || !unlocked {
+			discardPGConn(cleanupCtx, conn, cleanupDone)
+			if err == nil {
+				err = fmt.Errorf("unlock tool search indexes: %w", errors.Join(unlockErr, errors.New("advisory unlock failed")))
+				complete = false
+			}
+		}
+	}()
+	if err := ensureTrigramIndexesPG(ctx, conn, schema, quotedSchema, ext, toolSearchIndexesPG); err != nil {
+		return false, err
+	}
+	return toolSearchIndexesReady(ctx, conn, schema)
+}
+
+func ensureTrigramIndexesPG(ctx context.Context, conn *sql.Conn, schema, quotedSchema, ext string, indexes []trigramIndexPG) error {
+	for _, index := range indexes {
+		ready, err := trigramIndexReady(ctx, conn, schema, index)
+		if err != nil {
+			return err
+		}
+		if ready {
+			continue
+		}
+		if _, err = conn.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+quotedSchema+`.`+index.name); err != nil {
+			return err
+		}
+		if _, err = conn.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %s.%s USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, quotedSchema, index.table, searchtext.PostgresText(index.column), ext)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func toolSearchIndexesReady(ctx context.Context, db hostedQuerier, schema string) (bool, error) {
+	ready := true
+	for _, index := range toolSearchIndexesPG {
+		valid, err := trigramIndexReady(ctx, db, schema, index)
+		if err != nil {
+			return false, err
+		}
+		ready = ready && valid
+	}
+	return ready, nil
+}
+
+func trigramIndexReady(ctx context.Context, db hostedQuerier, schema string, index trigramIndexPG) (bool, error) {
+	var valid, matches bool
+	var expression string
+	err := db.QueryRowContext(ctx, `SELECT i.indisvalid,
+		COALESCE(am.amname = 'gin' AND tbl.relname = $3
+		AND i.indnkeyatts = 1 AND i.indnatts = 1 AND i.indpred IS NULL
+		AND opc.opcname = 'gin_trgm_ops', FALSE),
+		COALESCE(pg_get_expr(i.indexprs, i.indrelid), a.attname::text, '')
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_index i ON i.indexrelid = c.oid
+		JOIN pg_class tbl ON tbl.oid = i.indrelid
+		JOIN pg_am am ON am.oid = c.relam
+		LEFT JOIN pg_attribute a ON a.attrelid = tbl.oid AND a.attnum = i.indkey[0]
+		LEFT JOIN pg_opclass opc ON opc.oid = i.indclass[0]
+		WHERE n.nspname = $1 AND c.relname = $2`, schema, index.name, index.table).Scan(&valid, &matches, &expression)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// Only replace a recognized legacy index or an interrupted build.
+	if matches && expression == index.column {
+		return false, nil
+	}
+	if !matches || expression != searchtext.PostgresText(index.column) {
+		return false, fmt.Errorf("index %s has a different definition", index.name)
+	}
+	return valid, nil
+}
+
 // backfillIsAutomatedPG corrects stale automation verdicts. Per-row
 // classifier stamps track freshness when available; deleting the global
 // metadata key requests a complete recheck.
+// Run repairs that bump updated_at first, because they clear audit stamps.
 func backfillIsAutomatedPG(
 	ctx context.Context, pg *sql.DB,
 ) error {
@@ -1456,14 +1686,12 @@ func backfillIsAutomatedPG(
 
 // runSchemaDataRepairsPG runs the correctness repairs that
 // EnsureSchema performs: it recomputes is_automated, backfills
-// source-curation baselines, scrubs stored project remotes, and repairs
-// token-coverage flags. The one-time automation tracking installation
+// source-curation baselines, scrubs stored project remotes, fills message
+// usage counters an older binary left empty, and repairs token-coverage
+// flags. The one-time automation tracking installation
 // holds an exclusive sessions lock until commit, blocking reads and writes.
 // Subsequent repairs use row-level writes.
 func runSchemaDataRepairsPG(ctx context.Context, db *sql.DB) error {
-	if err := backfillIsAutomatedPG(ctx, db); err != nil {
-		return err
-	}
 	if _, err := runSourceCurationBackfill(ctx, db, false); err != nil {
 		return err
 	}
@@ -1477,6 +1705,12 @@ func runSchemaDataRepairsPG(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if _, err := scrubProjectIdentityGitRemoteCredentialsPG(ctx, db); err != nil {
+		return err
+	}
+	if _, err := fillMessageUsageCountersPG(ctx, db); err != nil {
+		return err
+	}
+	if err := backfillIsAutomatedPG(ctx, db); err != nil {
 		return err
 	}
 	runRepair, err := shouldRunTokenCoverageRepair(ctx, db, false)
@@ -1494,16 +1728,16 @@ func runSchemaDataRepairsPG(ctx context.Context, db *sql.DB) error {
 
 // dedupeStoredDialoguePG applies db.StoredDialogue to rows pushed before it:
 // a dialogue_text that repeats content on a message without thinking text
-// becomes NULL, which search already reads as content. The marker and the
-// UPDATE share one statement, so the rewrite runs once and a failure retries
-// it whole.
+// becomes a marked NULL, which search already reads as content. Rows already
+// deduped by an older release have no classification evidence. The migration
+// key and UPDATE share one statement so any failure retries the whole rewrite.
 func dedupeStoredDialoguePG(ctx context.Context, pg pgSessionExecer) error {
 	_, err := pg.ExecContext(ctx, `
 		WITH migration AS (
 			INSERT INTO sync_metadata (key, value) VALUES ($1, '1')
 			ON CONFLICT (key) DO NOTHING RETURNING key
 		)
-		UPDATE messages SET dialogue_text = NULL
+		UPDATE messages SET dialogue_text = NULL, dialogue_is_content = TRUE
 		WHERE dialogue_text = content AND thinking_text = ''
 		  AND EXISTS (SELECT 1 FROM migration)`, dialogueDedupeMetadataKey)
 	if err != nil {
@@ -1511,6 +1745,9 @@ func dedupeStoredDialoguePG(ctx context.Context, pg pgSessionExecer) error {
 	}
 	return nil
 }
+
+// codexThreadIDPattern matches the ID of a Codex thread, but not of its pages.
+const codexThreadIDPattern = `(^|~)(codex|traex|augure-code):[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`
 
 // Backfill only thread deletion decisions present before per-file identities.
 // The marker and updates share one statement so retries cannot widen subsequent
@@ -1523,14 +1760,14 @@ func backfillCodexThreadScopePG(ctx context.Context, pg pgSessionExecer) error {
 		), exclusions AS (
 			UPDATE excluded_sessions SET include_codex_pages = TRUE
 			WHERE id ~ $2 AND EXISTS (SELECT 1 FROM migration)
+			RETURNING id
 		)
 		UPDATE sessions SET trash_includes_codex_pages = TRUE,
 			source_trash_includes_codex_pages = (source_deleted_at IS NOT NULL)
 		WHERE id ~ $2 AND agent IN ('codex', 'traex', 'augure-code')
 		  AND provenance_kind = 'legacy' AND deleted_at IS NOT NULL
 		  AND deletion_cause IS DISTINCT FROM 'source_missing'
-		  AND EXISTS (SELECT 1 FROM migration)`, codexThreadScopeMetadataKey,
-		`(^|~)(codex|traex|augure-code):[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+		  AND EXISTS (SELECT 1 FROM migration)`, codexThreadScopeMetadataKey, codexThreadIDPattern)
 	if err != nil {
 		return fmt.Errorf("preserving legacy Codex deletion scope: %w", err)
 	}
@@ -2297,13 +2534,9 @@ func pgHasIndex(ctx context.Context, db *sql.DB, name string) bool {
 func CheckSchemaCompat(
 	ctx context.Context, db *sql.DB,
 ) error {
-	if err := probeUsageJSONHelper(ctx, db); err != nil {
-		return fmt.Errorf(
-			"usage JSON helper missing or incompatible: %w",
-			err,
-		)
+	if _, err := db.ExecContext(ctx, `SELECT id, agent, occurred_at, model, kind, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens, charged_microdollars, cursor_token_fee_microdollars, user_id, user_email, is_headless, dedup_key, fingerprint FROM cursor_usage_conversations LIMIT 0`); err != nil {
+		return fmt.Errorf("cursor_usage_conversations table missing required columns: %w", err)
 	}
-
 	_, err := db.ExecContext(ctx,
 		`SELECT updated_at, `+pgSessionCols+`
 		 FROM sessions LIMIT 0`)
@@ -2315,7 +2548,7 @@ func CheckSchemaCompat(
 	}
 
 	_, err = db.ExecContext(ctx,
-		`SELECT source_display_name, source_deleted_at, deletion_cause, source_trash_includes_codex_pages, owner_marker
+		`SELECT source_display_name, source_deleted_at, deletion_cause, source_trash_includes_codex_pages, owner_marker, external_parent_session_id, parser_relationship_type, relationship_inferred, spawn_linked, received_by_push
 		 FROM sessions LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf(
@@ -2349,13 +2582,14 @@ func CheckSchemaCompat(
 	}
 
 	_, err = db.ExecContext(ctx,
-		`SELECT session_id, ordinal, role, content, thinking_text, dialogue_text,
+		`SELECT session_id, ordinal, role, content, thinking_text, dialogue_text, dialogue_is_content,
 			timestamp, has_thinking, has_tool_use,
 			content_length, is_system, model, reasoning_effort, token_usage,
 			context_tokens, output_tokens, provider_id,
+			usage_output_tokens, usage_web_search_requests,
 			has_context_tokens, has_output_tokens,
 			claude_message_id, claude_request_id,
-			source_type, source_subtype, prompt_source, source_uuid,
+			source_type, source_subtype, prompt_source, direct_skills, source_uuid,
 			source_parent_uuid, is_sidechain,
 			is_compact_boundary
 		 FROM messages LIMIT 0`)
@@ -2444,6 +2678,16 @@ func CheckSchemaCompat(
 		)
 	}
 
+	_, err = db.ExecContext(ctx,
+		`SELECT session_id, `+sessionUsageTotalColumns+`
+		 FROM session_usage_totals LIMIT 0`)
+	if err != nil {
+		return fmt.Errorf(
+			"session_usage_totals table missing required columns: %w",
+			err,
+		)
+	}
+
 	hasModelPricing := true
 	_, err = db.ExecContext(ctx,
 		`SELECT input_microdollars_per_mtok,
@@ -2463,6 +2707,18 @@ func CheckSchemaCompat(
 	}
 
 	if hasModelPricing {
+		types, err := pricingTimeColumnTypesPG(ctx, db)
+		if err != nil {
+			return err
+		}
+		for _, table := range pricingTimeTables {
+			if types[table]["updated_at"] == "text" {
+				return errors.New(
+					"pg pricing tables come from an older agentsview version; " +
+						"run `agentsview replica pg push` to upgrade them")
+			}
+		}
+
 		_, err = db.ExecContext(ctx,
 			`SELECT model_pattern, above_input_tokens,
 				input_microdollars_per_mtok, output_microdollars_per_mtok,
@@ -2562,7 +2818,7 @@ func CheckSchemaCompat(
 	}
 	_, err = db.ExecContext(ctx,
 		`SELECT source_archive_id, machine, path_prefix, layout, project,
-			original_project, enabled, updated_at
+			pattern, original_project, enabled, updated_at
 		 FROM source_worktree_project_mappings LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf(
@@ -2591,7 +2847,7 @@ func CheckSchemaCompat(
 // display labels from it.
 func checkPushSchemaCompat(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx,
-		`SELECT prompt_evidence_discarded FROM sessions LIMIT 0`)
+		`SELECT prompt_evidence_discarded, offered_curation FROM sessions LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf(
 			"sessions table missing push columns: %w", err)
@@ -2601,6 +2857,15 @@ func checkPushSchemaCompat(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf(
 			"sessions table missing friction columns: %w", err)
+	}
+	if _, err = db.ExecContext(ctx, `SELECT error_group_key FROM friction_findings LIMIT 0`); err != nil {
+		return fmt.Errorf("friction_findings table missing error group key: %w", err)
+	}
+	if _, err = db.ExecContext(ctx, `SELECT origin FROM commit_links LIMIT 0`); err != nil {
+		return fmt.Errorf("commit_links table missing origin column: %w", err)
+	}
+	if _, err = db.ExecContext(ctx, `SELECT origin FROM retained_commit_links LIMIT 0`); err != nil {
+		return fmt.Errorf("retained_commit_links table missing origin column: %w", err)
 	}
 	return nil
 }
@@ -2641,6 +2906,7 @@ func pushSchemaCurrent(ctx context.Context, db *sql.DB) bool {
 		!pgHasTable(ctx, db, "friction_issue_links") ||
 		!pgHasTable(ctx, db, "friction_filing_state") ||
 		!pgHasTable(ctx, db, "cursor_usage_events") ||
+		!pgHasTable(ctx, db, "cursor_usage_conversations") ||
 		!pgHasTable(ctx, db, "friction_findings") {
 		return false
 	}
@@ -2650,8 +2916,9 @@ func pushSchemaCurrent(ctx context.Context, db *sql.DB) bool {
 	// so repeated pushes cannot duplicate cursor usage rows.
 	// A push may provision the schema for a read-only serve role. Include
 	// the Activity index so that upgrading through push installs it too.
-	return accountUsageTokensWidePG(ctx, db) &&
+	return tokenColumnsWidePG(ctx, db, wideTokenTablesPG[0]) &&
 		pgHasIndex(ctx, db, "idx_cursor_usage_events_dedup") &&
+		pgHasIndex(ctx, db, "idx_cursor_usage_conversations_dedup") &&
 		pgHasIndex(ctx, db, "idx_tool_result_events_terminal")
 }
 

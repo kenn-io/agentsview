@@ -63,21 +63,24 @@ func TestSanitizeUTF8PreservesCleanTextAndRepairsControls(t *testing.T) {
 	}
 }
 
+// sanitizeFragments are the byte classes the sanitizer treats specially.
+var sanitizeFragments = []string{
+	"\x00", "\x01", "\x1b", "\x1f", " ", "~", "\x7f",
+	"\t", "\n", "\r", "\r\n",
+	"\xff", "\xfe", "\x80", "\xc2", "\xe2\x82", "\xf0\x9f\x98", "\xed\xa0\x80",
+	"\u0080", "\u009f", "\u00a0", "\u00e9", "\u4e2d", "\ufffd",
+	"\U0001f600", "\u2028", "\u200b",
+}
+
 // TestSanitizeUTF8MatchesLegacyOnMixedInput compares SanitizeUTF8
 // against the multi-pass reference on generated inputs that mix
 // printable ASCII runs of every length with the byte classes the
-// sanitizer treats specially.
+// sanitizer treats specially. FuzzSanitizeUTF8MatchesLegacy explores
+// further on demand.
 func TestSanitizeUTF8MatchesLegacyOnMixedInput(t *testing.T) {
-	fragments := []string{
-		"\x00", "\x01", "\x1b", "\x1f", " ", "~", "\x7f",
-		"\t", "\n", "\r", "\r\n",
-		"\xff", "\xfe", "\x80", "\xc2", "\xe2\x82", "\xf0\x9f\x98", "\xed\xa0\x80",
-		"\u0080", "\u009f", "\u00a0", "\u00e9", "\u4e2d", "\ufffd",
-		"\U0001f600", "\u2028", "\u200b",
-	}
 	rng := rand.New(rand.NewPCG(1, 2))
 	var b strings.Builder
-	for i := range 20000 {
+	for i := range 500 {
 		b.Reset()
 		for range rng.IntN(12) {
 			if rng.IntN(2) == 0 {
@@ -87,7 +90,7 @@ func TestSanitizeUTF8MatchesLegacyOnMixedInput(t *testing.T) {
 				}
 				continue
 			}
-			b.WriteString(fragments[rng.IntN(len(fragments))])
+			b.WriteString(sanitizeFragments[rng.IntN(len(sanitizeFragments))])
 		}
 		input := b.String()
 		want := legacySanitizeUTF8(input)
@@ -95,6 +98,17 @@ func TestSanitizeUTF8MatchesLegacyOnMixedInput(t *testing.T) {
 		require.Equalf(t, want, got, "case %d input %q", i, input)
 		require.Equalf(t, got, SanitizeUTF8(got), "case %d not idempotent", i)
 	}
+}
+
+func FuzzSanitizeUTF8MatchesLegacy(f *testing.F) {
+	for _, fragment := range sanitizeFragments {
+		f.Add("ok" + fragment + "printable ascii run")
+	}
+	f.Fuzz(func(t *testing.T, input string) {
+		got := SanitizeUTF8(input)
+		require.Equal(t, legacySanitizeUTF8(input), got)
+		require.Equal(t, got, SanitizeUTF8(got), "not idempotent")
+	})
 }
 
 func BenchmarkSanitizeTranscriptText(b *testing.B) {

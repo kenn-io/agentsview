@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 )
 
 type hostedPendingSelectionTracer struct {
@@ -35,6 +36,7 @@ func (tracer *hostedPendingSelectionTracer) TraceQueryEnd(ctx context.Context, _
 }
 
 func TestHostedPublicReadsDuringPendingSelection(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, argument string
 		deny, probe    bool
@@ -65,7 +67,7 @@ func TestHostedPublicReadsDuringPendingSelection(t *testing.T) {
 				_, err := f.sink.SelectSourceGeneration(t.Context(), pending, "parser-1")
 				require.NoError(t, err)
 			}
-			var page db.SearchPage
+			var page searchdb.SearchPage
 			if tc.probe {
 				_, err = h.ActivityReportSourceProbe(t.Context())
 			} else {

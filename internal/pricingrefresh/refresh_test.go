@@ -14,7 +14,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pricing"
@@ -228,7 +230,7 @@ func TestRefreshIfStaleStoresGenAIDocumentWhenLiteLLMFails(t *testing.T) {
 	require.NotNil(t, stored)
 	assert.Equal(t, document.Version, stored.Version)
 	assert.Equal(t, "upstream-main", stored.SourceRef)
-	assert.Equal(t, db.GenAIPricingSourceFetched, stored.Source)
+	assert.Equal(t, usagedb.GenAIPricingSourceFetched, stored.Source)
 	assert.Equal(t, raw, stored.Data)
 }
 
@@ -412,12 +414,12 @@ func TestEnsureCurrentCancellationAllowsImmediateRetry(t *testing.T) {
 func TestCanceledRefreshAllowsImmediateRetry(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		refresh func(context.Context, *db.DB, func(context.Context) (pricing.Catalog, error), time.Time) (bool, error)
+		refresh func(context.Context, *archivedb.DB, func(context.Context) (pricing.Catalog, error), time.Time) (bool, error)
 	}{
-		{"Ensure", func(ctx context.Context, database *db.DB, fetch func(context.Context) (pricing.Catalog, error), now time.Time) (bool, error) {
+		{"Ensure", func(ctx context.Context, database *archivedb.DB, fetch func(context.Context) (pricing.Catalog, error), now time.Time) (bool, error) {
 			return Ensure(ctx, database, false, fetch, now)
 		}},
-		{"RefreshIfStale", func(ctx context.Context, database *db.DB, fetch func(context.Context) (pricing.Catalog, error), now time.Time) (bool, error) {
+		{"RefreshIfStale", func(ctx context.Context, database *archivedb.DB, fetch func(context.Context) (pricing.Catalog, error), now time.Time) (bool, error) {
 			return RefreshIfStale(ctx, database, fetch, time.Hour, now)
 		}},
 	} {
@@ -501,13 +503,164 @@ func TestRefreshCurrentFetchesDespiteRecentAttempt(t *testing.T) {
 		return pricing.Catalog{LiteLLM: []pricing.ModelPricing{{
 			ModelPattern: "scheduled-model",
 		}}}, nil
-	}, now)
+	}, now, nil)
 
 	require.NoError(t, err)
 	price, err := database.GetModelPricing("scheduled-model")
 	require.NoError(t, err)
 	require.NotNil(t, price)
 	assertPricingAttemptMeta(t, database, now.Format(time.RFC3339))
+}
+
+func TestRefreshCurrentReleasesWriteLockDuringFetch(t *testing.T) {
+	database := testDB(t)
+	now := pricingTestNow()
+	previous := seedPricingAttempt(t, database, now, 2*time.Hour)
+
+	var held atomic.Bool
+	var lockCalls atomic.Int32
+	withWriteLock := func(_ context.Context, work func() error) error {
+		lockCalls.Add(1)
+		held.Store(true)
+		defer held.Store(false)
+		return work()
+	}
+
+	var heldDuringFetch bool
+	err := refreshCurrent(t.Context(), database, func(
+		context.Context,
+	) (pricing.Catalog, error) {
+		heldDuringFetch = held.Load()
+		return pricing.Catalog{LiteLLM: []pricing.ModelPricing{{
+			ModelPattern: "unlocked-fetch-model",
+		}}}, nil
+	}, now, withWriteLock)
+	require.NoError(t, err)
+	assert.False(t, heldDuringFetch, "write lock must not be held during network fetch")
+	assert.Equal(t, int32(2), lockCalls.Load(), "expected pre-fetch and post-fetch write locks")
+	price, err := database.GetModelPricing("unlocked-fetch-model")
+	require.NoError(t, err)
+	require.NotNil(t, price)
+
+	// Canceling during fetch must restore the previous attempt under the write lock.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	lockCalls.Store(0)
+	err = refreshCurrent(ctx, database, func(
+		context.Context,
+	) (pricing.Catalog, error) {
+		assert.False(t, held.Load())
+		cancel()
+		return pricing.Catalog{}, context.Canceled
+	}, now.Add(time.Minute), withWriteLock)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, int32(2), lockCalls.Load(), "expected pre-fetch and restore write locks")
+	assertPricingAttemptMeta(t, database, now.Format(time.RFC3339))
+	assert.NotEqual(t, previous, now.Format(time.RFC3339))
+}
+
+func TestRefreshCurrentCancelRestoreTimesOutBehindHeldLock(t *testing.T) {
+	tests := []struct {
+		name      string
+		cancelIn  string
+		fetchBody func(context.Context, context.CancelFunc, func()) (pricing.Catalog, error)
+	}{
+		{
+			name:     "during fetch",
+			cancelIn: "fetch",
+			fetchBody: func(ctx context.Context, cancel context.CancelFunc, holdLock func()) (pricing.Catalog, error) {
+				holdLock()
+				cancel()
+				return pricing.Catalog{}, ctx.Err()
+			},
+		},
+		{
+			name:     "during post-fetch lock wait",
+			cancelIn: "post-fetch",
+			fetchBody: func(_ context.Context, _ context.CancelFunc, holdLock func()) (pricing.Catalog, error) {
+				holdLock()
+				return pricing.Catalog{LiteLLM: []pricing.ModelPricing{{
+					ModelPattern: "post-fetch-cancel-model",
+				}}}, nil
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				database := testDB(t)
+				now := pricingTestNow()
+				seedPricingAttempt(t, database, now, 2*time.Hour)
+
+				lockCh := make(chan struct{}, 1)
+				lockCh <- struct{}{}
+				var lockHeld atomic.Bool
+				holdLock := func() {
+					<-lockCh
+					lockHeld.Store(true)
+				}
+				releaseLock := func() {
+					if lockHeld.CompareAndSwap(true, false) {
+						lockCh <- struct{}{}
+					}
+				}
+				defer releaseLock()
+
+				postFetchWaiting := make(chan struct{}, 1)
+				var calls atomic.Int32
+				withWriteLock := func(ctx context.Context, work func() error) error {
+					call := calls.Add(1)
+					if tt.cancelIn == "post-fetch" && call == 2 {
+						postFetchWaiting <- struct{}{}
+					}
+					select {
+					case <-lockCh:
+						defer func() { lockCh <- struct{}{} }()
+						return work()
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				done := make(chan error, 1)
+				go func() {
+					done <- refreshCurrent(ctx, database, func(fetchCtx context.Context) (pricing.Catalog, error) {
+						return tt.fetchBody(fetchCtx, cancel, holdLock)
+					}, now, withWriteLock)
+				}()
+
+				if tt.cancelIn == "post-fetch" {
+					synctest.Wait()
+					select {
+					case <-postFetchWaiting:
+					default:
+						require.FailNow(t, "refresh did not reach post-fetch lock wait")
+					}
+					cancel()
+				}
+
+				synctest.Wait()
+				select {
+				case err := <-done:
+					require.FailNowf(t, "cleanup exited before timeout", "err=%v", err)
+				default:
+				}
+
+				time.Sleep(cancelRestoreTimeout)
+				synctest.Wait()
+				select {
+				case err := <-done:
+					require.ErrorIs(t, err, context.Canceled)
+					require.NotErrorIs(t, err, context.DeadlineExceeded)
+				default:
+					require.FailNow(t, "canceled refresh did not bound its cleanup wait")
+				}
+			})
+		})
+	}
 }
 
 func TestRefreshCurrentSkipsWhileEnsureCurrentInFlight(t *testing.T) {
@@ -551,7 +704,7 @@ func TestRefreshCurrentSkipsWhileEnsureCurrentInFlight(t *testing.T) {
 					return pricing.Catalog{LiteLLM: []pricing.ModelPricing{{
 						ModelPattern: "scheduled-model",
 					}}}, nil
-				}, now.Add(time.Minute),
+				}, now.Add(time.Minute), nil,
 			)
 		}()
 
@@ -583,7 +736,7 @@ func TestRefreshCurrentSkipsWhileEnsureCurrentInFlight(t *testing.T) {
 	})
 }
 
-func testDB(t *testing.T) *db.DB {
+func testDB(t *testing.T) *archivedb.DB {
 	t.Helper()
 	return dbtest.OpenTestDBAt(
 		t, filepath.Join(t.TempDir(), "sessions.db"),
@@ -596,7 +749,7 @@ func pricingTestNow() time.Time {
 
 func seedPricingAttempt(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	now time.Time,
 	age time.Duration,
 ) string {
@@ -610,7 +763,7 @@ func seedPricingAttempt(
 
 func assertPricingAttemptMeta(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	want string,
 ) {
 	t.Helper()

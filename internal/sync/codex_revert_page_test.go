@@ -10,8 +10,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -24,64 +28,13 @@ const (
 	otherThreadID = "66666666-6666-4666-8666-666666666666"
 )
 
-const paginationThread = "11111111-1111-4111-8111-111111111111"
-
-var paginationRollouts = []string{
-	paginationThread,
-	"22222222-2222-4222-8222-222222222222",
-	"33333333-3333-4333-8333-333333333333",
-	"44444444-4444-4444-8444-444444444444",
-	"55555555-5555-4555-8555-555555555555",
-}
-
-func codexUserEntryJSON(timestamp, text string) string {
-	return `{"type":"response_item","timestamp":"` + timestamp +
-		`","payload":{"type":"message","role":"user","content":` +
-		`[{"type":"input_text","text":"` + text + `"}]}}`
-}
-
-func codexAssistantEntryJSON(timestamp, text string) string {
-	return fmt.Sprintf(`{"type":"response_item","timestamp":%q,"payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":%q}]}}`, timestamp, text)
-}
-
-func codexTokenCountJSON(timestamp string, input, output int) string {
-	return fmt.Sprintf(`{"type":"event_msg","timestamp":%q,"payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":%d,"output_tokens":%d}}}}`, timestamp, input, output)
-}
-
-// writeCodexRollout writes one rollout file into the dated Codex layout and
-// returns its path.
-func writeCodexRollout(t *testing.T, root, day, name, content string) string {
-	t.Helper()
-	dir := filepath.Join(root, "2026", "09", day)
-	require.NoError(t, os.MkdirAll(dir, 0o755), "mkdir codex day dir")
-	path := filepath.Join(dir, name)
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600), "write rollout")
-	return path
-}
-
-// codexRevertMeta returns a page session_meta; an empty base omits history_base.
-func codexRevertMeta(timestamp, base string, ordinal int) string {
-	return codexRevertMetaFor(paginationThread, timestamp, base, ordinal)
-}
-
-// codexRevertMetaFor writes the header as id. The current shape passes the
-// thread id; the older Codex Desktop shape passes the page's own rollout id
-// while session_id still names the thread.
-func codexRevertMetaFor(id, timestamp, base string, ordinal int) string {
-	extra := map[string]any{"session_id": paginationThread, "history_mode": "paginated"}
-	if base != "" {
-		extra["history_base"] = map[string]any{"thread_id": base, "end_ordinal_exclusive": ordinal}
-	}
-	return testjsonl.CodexSessionMetaWithFieldsJSON(id, "/work/project", "codex_cli_rs", timestamp, extra)
-}
-
 // paginationSessionID is the session id of file page: the thread for page 0,
-// else the thread's revert page for paginationRollouts[page].
+// else the thread's revert page for PaginationRollouts[page].
 func paginationSessionID(page int) string {
 	if page == 0 {
-		return "codex:" + paginationThread
+		return "codex:" + syncfixture.PaginationThread
 	}
-	return "codex:" + paginationThread + "_" + paginationRollouts[page]
+	return "codex:" + syncfixture.PaginationThread + "_" + syncfixture.PaginationRollouts[page]
 }
 
 // paginationParent is the parent a page names: the thread when every page
@@ -96,68 +49,16 @@ func paginationParent(page int, previousRollout bool) string {
 	return paginationSessionID(0)
 }
 
-func writeCodexUsagePage(t *testing.T, root string, page int, crossDay, previousRollout bool) string {
-	t.Helper()
-	return writeCodexUsagePageAs(t, root, page, crossDay, previousRollout, false)
-}
-
 // writeCodexLegacyUsagePage writes page with the older header, whose id is the
 // page's own rollout. Page 0 is the thread and has no older shape.
 func writeCodexLegacyUsagePage(t *testing.T, root string, page int, crossDay, previousRollout bool) string {
 	t.Helper()
-	return writeCodexUsagePageAs(t, root, page, crossDay, previousRollout, true)
-}
-
-func writeCodexUsagePageAs(t *testing.T, root string, page int, crossDay, previousRollout, legacy bool) string {
-	t.Helper()
-	headerID := paginationThread
-	if legacy && page > 0 {
-		headerID = paginationRollouts[page]
-	}
-	day := 24 + page
-	timestamp := fmt.Sprintf("2026-09-%02dT04:00:00Z", day)
-	base := ""
-	if page > 0 {
-		base = paginationThread
-		if previousRollout {
-			base = paginationRollouts[page-1]
-		}
-	}
-	identity := paginationThread
-	if page > 0 {
-		identity += "_" + paginationRollouts[page]
-	}
-	dirDay := "24"
-	if crossDay {
-		dirDay = fmt.Sprintf("%02d", day)
-	}
-	return writeCodexRollout(t, root, dirDay,
-		fmt.Sprintf("rollout-2026-09-%02dT12-00-00-%s.jsonl", day, identity),
-		testjsonl.JoinJSONL(
-			codexRevertMetaFor(headerID, timestamp, base, page*5),
-			fmt.Sprintf(`{"type":"turn_context","timestamp":%q,"payload":{"model":"gpt-5","turn_id":"turn-%d"}}`, timestamp, page),
-			codexUserEntryJSON(timestamp, fmt.Sprintf("Request %d", page)),
-			codexAssistantEntryJSON(timestamp, fmt.Sprintf("Response %d", page)),
-			codexTokenCountJSON(timestamp, (page+1)*100, (page+1)*10),
-		))
-}
-
-func dailyOutputTokens(t *testing.T, database *db.DB) (map[string]int, int) {
-	t.Helper()
-	usage, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
-		From: "2026-09-24", To: "2026-09-28", Timezone: "Asia/Shanghai",
-	})
-	require.NoError(t, err)
-	got := make(map[string]int)
-	for _, day := range usage.Daily {
-		got[day.Date] = day.OutputTokens
-	}
-	return got, usage.Totals.OutputTokens
+	return syncfixture.WriteCodexUsagePageAs(t, root, page, crossDay, previousRollout, true)
 }
 
 // assertCodexPaginationUsage checks that each file's session holds its own two
 // messages and parent, and that daily usage counts each file's tokens once.
-func assertCodexPaginationUsage(t *testing.T, database *db.DB, pages int, previousRollout bool) {
+func assertCodexPaginationUsage(t *testing.T, database *archivedb.DB, pages int, previousRollout bool) {
 	t.Helper()
 	want := make(map[string]int)
 	for page := range pages {
@@ -179,12 +80,12 @@ func assertCodexPaginationUsage(t *testing.T, database *db.DB, pages int, previo
 		}
 		want[fmt.Sprintf("2026-09-%02d", 24+page)] = (page + 1) * 10
 	}
-	got, total := dailyOutputTokens(t, database)
+	got, total := syncfixture.DailyOutputTokens(t, database)
 	assert.Equal(t, want, got, "Usage must retain the original dates without double-counting")
 	assert.Equal(t, pages*(pages+1)*5, total)
 }
 
-func newCodexRevertEngine(t *testing.T, database *db.DB, roots ...string) *Engine {
+func newCodexRevertEngine(t *testing.T, database *archivedb.DB, roots ...string) *Engine {
 	t.Helper()
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: roots},
@@ -194,18 +95,8 @@ func newCodexRevertEngine(t *testing.T, database *db.DB, roots ...string) *Engin
 	return engine
 }
 
-func messageContents(t *testing.T, database *db.DB, id string) []string {
-	t.Helper()
-	messages, err := database.GetAllMessages(t.Context(), id)
-	require.NoError(t, err)
-	texts := make([]string, 0, len(messages))
-	for _, m := range messages {
-		texts = append(texts, m.Content)
-	}
-	return texts
-}
-
 func TestCodexRevertPagesFormATree(t *testing.T) {
+	t.Parallel()
 	const (
 		pageA = "22222222-2222-4222-8222-222222222222"
 		pageB = "33333333-3333-4333-8333-333333333333"
@@ -215,45 +106,45 @@ func TestCodexRevertPagesFormATree(t *testing.T) {
 	turn := func(ts, prompt, reply string, output int) []string {
 		return []string{
 			fmt.Sprintf(`{"type":"turn_context","timestamp":%q,"payload":{"model":"gpt-5","turn_id":%q}}`, ts, prompt),
-			codexUserEntryJSON(ts, prompt),
-			codexAssistantEntryJSON(ts, reply),
-			codexTokenCountJSON(ts, output*10, output),
+			syncfixture.CodexUserEntryJSON(ts, prompt),
+			syncfixture.CodexAssistantEntryJSON(ts, reply),
+			syncfixture.CodexTokenCountJSON(ts, output*10, output),
 		}
 	}
 	head := []string{testjsonl.CodexSessionMetaWithFieldsJSON(
-		paginationThread, "/work/project", "codex_cli_rs", "2026-09-01T10:00:00Z",
+		syncfixture.PaginationThread, "/work/project", "codex_cli_rs", "2026-09-01T10:00:00Z",
 		map[string]any{"history_mode": "paginated"})}
 	head = append(head, turn("2026-09-01T10:00:01Z", "turn 1", "reply 1", 1)...)
 	head = append(head, turn("2026-09-01T10:00:02Z", "turn 2", "reply 2", 2)...)
 	head = append(head, turn("2026-09-01T10:00:03Z", "turn 3", "reply 3", 4)...)
-	writeCodexRollout(t, root, "01", "rollout-2026-09-01T10-00-00-"+paginationThread+".jsonl",
+	syncfixture.WriteCodexRollout(t, root, "01", "rollout-2026-09-01T10-00-00-"+syncfixture.PaginationThread+".jsonl",
 		testjsonl.JoinJSONL(head...))
 	// Page A undoes turn 3, page B undoes turns 2 and 3; both base on the head.
-	writeCodexRollout(t, root, "01", "rollout-2026-09-01T11-00-00-"+paginationThread+"_"+pageA+".jsonl",
-		testjsonl.JoinJSONL(append([]string{codexRevertMeta("2026-09-01T11:00:00Z", paginationThread, 7)},
+	syncfixture.WriteCodexRollout(t, root, "01", "rollout-2026-09-01T11-00-00-"+syncfixture.PaginationThread+"_"+pageA+".jsonl",
+		testjsonl.JoinJSONL(append([]string{syncfixture.CodexRevertMeta("2026-09-01T11:00:00Z", syncfixture.PaginationThread, 7)},
 			turn("2026-09-01T11:00:01Z", "page A turn", "page A reply", 8)...)...))
-	writeCodexRollout(t, root, "02", "rollout-2026-09-02T11-00-00-"+paginationThread+"_"+pageB+".jsonl",
-		testjsonl.JoinJSONL(append([]string{codexRevertMeta("2026-09-02T11:00:00Z", paginationThread, 4)},
+	syncfixture.WriteCodexRollout(t, root, "02", "rollout-2026-09-02T11-00-00-"+syncfixture.PaginationThread+"_"+pageB+".jsonl",
+		testjsonl.JoinJSONL(append([]string{syncfixture.CodexRevertMeta("2026-09-02T11:00:00Z", syncfixture.PaginationThread, 4)},
 			turn("2026-09-02T11:00:01Z", "page B turn", "page B reply", 16)...)...))
 	// Page C reverts to before the first turn and has no base.
-	writeCodexRollout(t, root, "03", "rollout-2026-09-03T11-00-00-"+paginationThread+"_"+pageC+".jsonl",
-		testjsonl.JoinJSONL(append([]string{codexRevertMeta("2026-09-03T11:00:00Z", "", 0)},
+	syncfixture.WriteCodexRollout(t, root, "03", "rollout-2026-09-03T11-00-00-"+syncfixture.PaginationThread+"_"+pageC+".jsonl",
+		testjsonl.JoinJSONL(append([]string{syncfixture.CodexRevertMeta("2026-09-03T11:00:00Z", "", 0)},
 			turn("2026-09-03T11:00:01Z", "page C turn", "page C reply", 32)...)...))
 
 	database := openTestDB(t)
 	engine := newCodexRevertEngine(t, database, root)
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 
-	headID := "codex:" + paginationThread
+	headID := "codex:" + syncfixture.PaginationThread
 	assert.Equal(t,
 		[]string{"turn 1", "reply 1", "turn 2", "reply 2", "turn 3", "reply 3"},
-		messageContents(t, database, headID),
+		syncfixture.MessageContents(t, database, headID),
 		"the head keeps the undone turns")
 	for _, tc := range []struct{ rollout, label string }{{pageA, "A"}, {pageB, "B"}, {pageC, "C"}} {
 		id := headID + "_" + tc.rollout
 		assert.Equal(t,
 			[]string{"page " + tc.label + " turn", "page " + tc.label + " reply"},
-			messageContents(t, database, id))
+			syncfixture.MessageContents(t, database, id))
 		sess, err := database.GetSession(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, sess)
@@ -262,7 +153,7 @@ func TestCodexRevertPagesFormATree(t *testing.T) {
 		assert.Equal(t, "continuation", sess.RelationshipType)
 	}
 
-	usage, err := database.GetDailyUsage(t.Context(), db.UsageFilter{
+	usage, err := database.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 		From: "2026-09-01", To: "2026-09-03", Timezone: "UTC",
 	})
 	require.NoError(t, err)
@@ -270,6 +161,7 @@ func TestCodexRevertPagesFormATree(t *testing.T) {
 }
 
 func TestCodexRevertPagesRetainDailyUsage(t *testing.T) {
+	t.Parallel()
 	for _, layout := range []struct {
 		name     string
 		crossDay bool
@@ -282,9 +174,10 @@ func TestCodexRevertPagesRetainDailyUsage(t *testing.T) {
 	} {
 		for _, staged := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/staged=%t", layout.name, staged), func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				for page := range 3 {
-					writeCodexUsagePage(t, root, page, layout.crossDay, layout.previous)
+					syncfixture.WriteCodexUsagePage(t, root, page, layout.crossDay, layout.previous)
 				}
 				database := openTestDB(t)
 				cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"}
@@ -300,7 +193,7 @@ func TestCodexRevertPagesRetainDailyUsage(t *testing.T) {
 				require.Zero(t, engine.SyncAllSince(t.Context(), time.Time{}, nil).Failed)
 				assertCodexPaginationUsage(t, database, 3, layout.previous)
 
-				path := writeCodexUsagePage(t, root, 3, layout.crossDay, layout.previous)
+				path := syncfixture.WriteCodexUsagePage(t, root, 3, layout.crossDay, layout.previous)
 				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{path}))
 				assertCodexPaginationUsage(t, database, 4, layout.previous)
 				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{path}))
@@ -320,10 +213,11 @@ func TestCodexRevertPagesRetainDailyUsage(t *testing.T) {
 }
 
 func TestCodexRevertPageSinceSyncParsesOnlyChangedPage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	old := time.Now().Add(-2 * time.Hour)
 	for page := range 3 {
-		path := writeCodexUsagePage(t, root, page, true, true)
+		path := syncfixture.WriteCodexUsagePage(t, root, page, true, true)
 		require.NoError(t, os.Chtimes(path, old, old))
 	}
 	database := openTestDB(t)
@@ -339,7 +233,7 @@ func TestCodexRevertPageSinceSyncParsesOnlyChangedPage(t *testing.T) {
 		before[sess.ID] = sess.LocalModifiedAt
 	}
 
-	writeCodexUsagePage(t, root, 3, true, true)
+	syncfixture.WriteCodexUsagePage(t, root, 3, true, true)
 	stats := engine.SyncAllSince(t.Context(), time.Now().Add(-time.Hour), nil)
 	require.Zero(t, stats.Failed)
 	assert.Equal(t, 1, stats.Synced, "only the new page is parsed")
@@ -353,12 +247,13 @@ func TestCodexRevertPageSinceSyncParsesOnlyChangedPage(t *testing.T) {
 }
 
 func TestCodexRevertPageArchiveMoveKeepsOneSession(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	dated := filepath.Join(base, "sessions")
 	archived := filepath.Join(base, "archived_sessions")
 	require.NoError(t, os.MkdirAll(archived, 0o755))
-	writeCodexUsagePage(t, dated, 0, true, false)
-	pagePath := writeCodexUsagePage(t, dated, 1, true, false)
+	syncfixture.WriteCodexUsagePage(t, dated, 0, true, false)
+	pagePath := syncfixture.WriteCodexUsagePage(t, dated, 1, true, false)
 	pageID := paginationSessionID(1)
 
 	database := openTestDB(t)
@@ -401,9 +296,10 @@ func TestCodexRevertPageArchiveMoveKeepsOneSession(t *testing.T) {
 }
 
 func TestCodexRevertPageSourceMtimeTracksThePage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
-	writeCodexUsagePage(t, root, 0, true, false)
-	pagePath := writeCodexUsagePage(t, root, 1, true, false)
+	syncfixture.WriteCodexUsagePage(t, root, 0, true, false)
+	pagePath := syncfixture.WriteCodexUsagePage(t, root, 1, true, false)
 	database := openTestDB(t)
 	engine := newCodexRevertEngine(t, database, root)
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
@@ -421,34 +317,35 @@ func TestCodexRevertPageSourceMtimeTracksThePage(t *testing.T) {
 }
 
 func TestSyncPathsCodexIndexEventRefreshesRevertPageName(t *testing.T) {
+	t.Parallel()
 	const (
 		otherThread = "66666666-6666-4666-8666-666666666666"
 		otherPage   = "77777777-7777-4777-8777-777777777777"
 	)
 	home := t.TempDir()
 	root := filepath.Join(home, "sessions")
-	headPath := writeCodexUsagePage(t, root, 0, true, true)
-	page1Path := writeCodexUsagePage(t, root, 1, true, true)
-	page2Path := writeCodexUsagePage(t, root, 2, true, true)
-	writeCodexRollout(t, root, "24", "rollout-2026-09-24T13-00-00-"+otherThread+".jsonl",
+	headPath := syncfixture.WriteCodexUsagePage(t, root, 0, true, true)
+	page1Path := syncfixture.WriteCodexUsagePage(t, root, 1, true, true)
+	page2Path := syncfixture.WriteCodexUsagePage(t, root, 2, true, true)
+	syncfixture.WriteCodexRollout(t, root, "24", "rollout-2026-09-24T13-00-00-"+otherThread+".jsonl",
 		testjsonl.JoinJSONL(
 			testjsonl.CodexSessionMetaJSON(otherThread, "/work/project", "codex_cli_rs", "2026-09-24T05:00:00Z"),
-			codexUserEntryJSON("2026-09-24T05:00:01Z", "other thread"),
+			syncfixture.CodexUserEntryJSON("2026-09-24T05:00:01Z", "other thread"),
 		))
-	writeCodexRollout(t, root, "24", "rollout-2026-09-24T14-00-00-"+otherThread+"_"+otherPage+".jsonl",
+	syncfixture.WriteCodexRollout(t, root, "24", "rollout-2026-09-24T14-00-00-"+otherThread+"_"+otherPage+".jsonl",
 		testjsonl.JoinJSONL(
 			testjsonl.CodexSessionMetaWithFieldsJSON(otherThread, "/work/project", "codex_cli_rs", "2026-09-24T06:00:00Z",
 				map[string]any{"history_mode": "paginated", "history_base": map[string]any{"thread_id": otherThread}}),
-			codexUserEntryJSON("2026-09-24T06:00:01Z", "other page"),
+			syncfixture.CodexUserEntryJSON("2026-09-24T06:00:01Z", "other page"),
 		))
 	indexPath := filepath.Join(home, parser.CodexSessionIndexFilename)
 	writeIndex := func(title string, mtime time.Time) {
 		t.Helper()
 		require.NoError(t, os.WriteFile(indexPath, fmt.Appendf(nil,
 			`{"id":"%s","thread_name":"%s"}`+"\n"+`{"id":"%s","thread_name":"Other title"}`+"\n",
-			paginationThread, title, otherThread), 0o644))
+			syncfixture.PaginationThread, title, otherThread), 0o644))
 		require.NoError(t, os.Chtimes(indexPath, mtime, mtime))
-		parser.EvictCodexSessionIndex(indexPath)
+		codex.EvictCodexSessionIndex(indexPath)
 	}
 	writeIndex("Original title", time.Now().Add(-2*time.Hour))
 
@@ -490,6 +387,7 @@ func TestSyncPathsCodexIndexEventRefreshesRevertPageName(t *testing.T) {
 }
 
 func TestCodexRevertPageUpgradeReplacesStaleThreadRow(t *testing.T) {
+	t.Parallel()
 	const goneOrphan = "99999999-9999-4999-8999-999999999999"
 	for _, tc := range []struct {
 		name                     string
@@ -501,10 +399,11 @@ func TestCodexRevertPageUpgradeReplacesStaleThreadRow(t *testing.T) {
 		{"both_missing", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			var headPath, lastPath string
 			for page := range 3 {
-				lastPath = writeCodexUsagePage(t, root, page, true, true)
+				lastPath = syncfixture.WriteCodexUsagePage(t, root, page, true, true)
 				if page == 0 {
 					headPath = lastPath
 				}
@@ -556,7 +455,7 @@ func TestCodexRevertPageUpgradeReplacesStaleThreadRow(t *testing.T) {
 			}))
 			path := database.Path()
 			require.NoError(t, database.Close())
-			raw, err := sql.Open("sqlite3", path)
+			raw, err := sql.Open("agentsview_archive_sqlite3", path)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = raw.Close() })
 			_, err = raw.ExecContext(t.Context(), "PRAGMA foreign_keys = ON")
@@ -576,7 +475,7 @@ func TestCodexRevertPageUpgradeReplacesStaleThreadRow(t *testing.T) {
 				require.NoError(t, os.Remove(lastPath))
 			}
 
-			reopened, err := db.OpenIsolated(t.Context(), path)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = reopened.Close() })
 			require.True(t, reopened.NeedsResync())
@@ -615,13 +514,13 @@ func TestCodexRevertPageUpgradeReplacesStaleThreadRow(t *testing.T) {
 				for page := 1; page < 3; page++ {
 					assert.Equal(t,
 						[]string{fmt.Sprintf("Request %d", page), fmt.Sprintf("Response %d", page)},
-						messageContents(t, reopened, paginationSessionID(page)))
+						syncfixture.MessageContents(t, reopened, paginationSessionID(page)))
 				}
-				got, _ := dailyOutputTokens(t, reopened)
+				got, _ := syncfixture.DailyOutputTokens(t, reopened)
 				assert.Equal(t, map[string]int{"2026-09-25": 20, "2026-09-26": 30}, got)
 			} else if tc.pageMissing {
-				assert.Equal(t, []string{"Request 2", "Response 2"}, messageContents(t, reopened, paginationSessionID(2)))
-				got, _ := dailyOutputTokens(t, reopened)
+				assert.Equal(t, []string{"Request 2", "Response 2"}, syncfixture.MessageContents(t, reopened, paginationSessionID(2)))
+				got, _ := syncfixture.DailyOutputTokens(t, reopened)
 				assert.Equal(t, map[string]int{"2026-09-24": 10, "2026-09-25": 20, "2026-09-26": 30}, got)
 				page, err := reopened.GetSession(t.Context(), paginationSessionID(2))
 				require.NoError(t, err)
@@ -632,13 +531,14 @@ func TestCodexRevertPageUpgradeReplacesStaleThreadRow(t *testing.T) {
 				assertCodexPaginationUsage(t, reopened, 3, true)
 				assert.Equal(t, headPath, reopened.GetSessionFilePath(t.Context(), threadID))
 			}
-			assert.Equal(t, []string{"Retain this archived message"}, messageContents(t, reopened, "retained"))
-			assert.Equal(t, []string{"Codex orphan"}, messageContents(t, reopened, "codex:"+goneOrphan))
+			assert.Equal(t, []string{"Retain this archived message"}, syncfixture.MessageContents(t, reopened, "retained"))
+			assert.Equal(t, []string{"Codex orphan"}, syncfixture.MessageContents(t, reopened, "codex:"+goneOrphan))
 		})
 	}
 }
 
 func TestCodexRevertPageRebuildPreservesDeletionState(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		version     int
@@ -659,12 +559,13 @@ func TestCodexRevertPageRebuildPreservesDeletionState(t *testing.T) {
 		{"remote_upgrade_deleted_missing_page", 130, false, "host_a~", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
-			headPath := writeCodexUsagePage(t, root, 0, true, true)
+			headPath := syncfixture.WriteCodexUsagePage(t, root, 0, true, true)
 			var missingPath string
 			var missingContent []byte
 			for page := 1; page < 3; page++ {
-				pagePath := writeCodexUsagePage(t, root, page, true, true)
+				pagePath := syncfixture.WriteCodexUsagePage(t, root, page, true, true)
 				if tc.missingPage && page == 2 {
 					missingPath = pagePath
 					var err error
@@ -698,7 +599,7 @@ func TestCodexRevertPageRebuildPreservesDeletionState(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
 
-			reopened, err := db.OpenIsolated(t.Context(), path)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = reopened.Close() })
 			engine := NewEngine(t.Context(), reopened, EngineConfig{
@@ -721,13 +622,13 @@ func TestCodexRevertPageRebuildPreservesDeletionState(t *testing.T) {
 						// The saved transcript belongs to this page, while the
 						// thread row retains the inherited trash scope.
 						assert.True(t, reopened.IsSessionTrashed(t.Context(), threadID))
-						assert.Equal(t, []string{"Hidden thread"}, messageContents(t, reopened, id))
+						assert.Equal(t, []string{"Hidden thread"}, syncfixture.MessageContents(t, reopened, id))
 						continue
 					}
 					if tc.trash {
 						assert.True(t, reopened.IsSessionTrashed(t.Context(), id))
 						assert.Equal(t, []string{fmt.Sprintf("Request %d", page), fmt.Sprintf("Response %d", page)},
-							messageContents(t, reopened, id), "trash retains the page's content")
+							syncfixture.MessageContents(t, reopened, id), "trash retains the page's content")
 					} else {
 						assert.True(t, reopened.IsSessionExcluded(t.Context(), id))
 					}
@@ -750,7 +651,7 @@ func TestCodexRevertPageRebuildPreservesDeletionState(t *testing.T) {
 					assert.Nil(t, page, "a returning file must stay deleted after the upgrade")
 				} else {
 					require.NotNil(t, page, "new per-file deletions must allow sibling pages")
-					assert.Equal(t, []string{"Request 2", "Response 2"}, messageContents(t, reopened, page.ID))
+					assert.Equal(t, []string{"Request 2", "Response 2"}, syncfixture.MessageContents(t, reopened, page.ID))
 				}
 			}
 		})
@@ -758,24 +659,25 @@ func TestCodexRevertPageRebuildPreservesDeletionState(t *testing.T) {
 }
 
 func TestCodexRevertPageSpawnedSubagentLinksToThePage(t *testing.T) {
+	t.Parallel()
 	const childID = "88888888-8888-4888-8888-888888888888"
 	root := t.TempDir()
-	writeCodexUsagePage(t, root, 0, true, false)
-	writeCodexRollout(t, root, "25",
-		"rollout-2026-09-25T12-00-00-"+paginationThread+"_"+paginationRollouts[1]+".jsonl",
+	syncfixture.WriteCodexUsagePage(t, root, 0, true, false)
+	syncfixture.WriteCodexRollout(t, root, "25",
+		"rollout-2026-09-25T12-00-00-"+syncfixture.PaginationThread+"_"+syncfixture.PaginationRollouts[1]+".jsonl",
 		testjsonl.JoinJSONL(
-			codexRevertMeta("2026-09-25T04:00:00Z", paginationThread, 5),
-			codexUserEntryJSON("2026-09-25T04:00:01Z", "delegate"),
+			syncfixture.CodexRevertMeta("2026-09-25T04:00:00Z", syncfixture.PaginationThread, 5),
+			syncfixture.CodexUserEntryJSON("2026-09-25T04:00:01Z", "delegate"),
 			testjsonl.CodexFunctionCallWithCallIDJSON("spawn_agent", "call_spawn",
 				map[string]any{"task_name": "helper"}, "2026-09-25T04:00:02Z"),
 			testjsonl.CodexSubagentActivityJSON("started", "call_spawn", childID,
 				"/root/helper", "2026-09-25T04:00:03Z"),
 		))
-	writeCodexRollout(t, root, "25", "rollout-2026-09-25T12-01-00-"+childID+".jsonl",
+	syncfixture.WriteCodexRollout(t, root, "25", "rollout-2026-09-25T12-01-00-"+childID+".jsonl",
 		testjsonl.JoinJSONL(
-			testjsonl.CodexSubagentSessionMetaJSON(childID, paginationThread,
+			testjsonl.CodexSubagentSessionMetaJSON(childID, syncfixture.PaginationThread,
 				"/work/project", "codex_cli_rs", "2026-09-25T04:00:03Z"),
-			codexAssistantEntryJSON("2026-09-25T04:00:04Z", "done"),
+			syncfixture.CodexAssistantEntryJSON("2026-09-25T04:00:04Z", "done"),
 		))
 
 	database := openTestDB(t)
@@ -792,6 +694,7 @@ func TestCodexRevertPageSpawnedSubagentLinksToThePage(t *testing.T) {
 }
 
 func TestCodexOlderHeaderRevertPageSecondSyncReparsesNothing(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	root := filepath.Join(home, "sessions")
 	for page := range 3 {
@@ -799,8 +702,8 @@ func TestCodexOlderHeaderRevertPageSecondSyncReparsesNothing(t *testing.T) {
 	}
 	indexPath := filepath.Join(home, parser.CodexSessionIndexFilename)
 	require.NoError(t, os.WriteFile(indexPath, fmt.Appendf(nil,
-		`{"id":"%s","thread_name":"Thread title"}`+"\n", paginationThread), 0o644))
-	parser.EvictCodexSessionIndex(indexPath)
+		`{"id":"%s","thread_name":"Thread title"}`+"\n", syncfixture.PaginationThread), 0o644))
+	codex.EvictCodexSessionIndex(indexPath)
 
 	database := openTestDB(t)
 	engine := newCodexRevertEngine(t, database, root)
@@ -824,6 +727,7 @@ func TestCodexOlderHeaderRevertPageSecondSyncReparsesNothing(t *testing.T) {
 // and deletions follow each page to codex:<thread>_<rollout>, whether the
 // source files are present, gone, or never existed on this machine.
 func TestCodexOlderHeaderRevertPageUpgradeMovesCuration(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		prefix      string
@@ -838,6 +742,7 @@ func TestCodexOlderHeaderRevertPageUpgradeMovesCuration(t *testing.T) {
 		{"archive_only_http_mirror", "host_a~", false, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			paths := make([]string, 4)
 			for page := range 4 {
@@ -849,12 +754,12 @@ func TestCodexOlderHeaderRevertPageUpgradeMovesCuration(t *testing.T) {
 				}
 				// A resync that discovers nothing is refused to protect the
 				// archive, so one unrelated session keeps discovery non-empty.
-				writeCodexRollout(t, root, "20", "rollout-2026-09-20T10-00-00-"+otherThreadID+".jsonl",
+				syncfixture.WriteCodexRollout(t, root, "20", "rollout-2026-09-20T10-00-00-"+otherThreadID+".jsonl",
 					`{"type":"session_meta","timestamp":"2026-09-20T10:00:00Z","payload":{"id":"`+otherThreadID+`","cwd":"/tmp/other"}}`+"\n"+
-						codexUserEntryJSON("2026-09-20T10:00:01Z", "Unrelated")+"\n"+
-						codexAssistantEntryJSON("2026-09-20T10:00:02Z", "Reply")+"\n")
+						syncfixture.CodexUserEntryJSON("2026-09-20T10:00:01Z", "Unrelated")+"\n"+
+						syncfixture.CodexAssistantEntryJSON("2026-09-20T10:00:02Z", "Reply")+"\n")
 			}
-			rolloutID := func(page int) string { return tc.prefix + "codex:" + paginationRollouts[page] }
+			rolloutID := func(page int) string { return tc.prefix + "codex:" + syncfixture.PaginationRollouts[page] }
 			pageID := func(page int) string { return tc.prefix + paginationSessionID(page) }
 
 			database := openTestDB(t)
@@ -903,7 +808,7 @@ func TestCodexOlderHeaderRevertPageUpgradeMovesCuration(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
 
-			reopened, err := db.OpenIsolated(t.Context(), path)
+			reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = reopened.Close() })
 			if tc.archiveOnly {

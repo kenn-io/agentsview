@@ -17,13 +17,15 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"go.kenn.io/agentsview/internal/config"
 )
 
 // DefaultDatabase is the ClickHouse database the mirror uses when the
 // configuration names none.
 const DefaultDatabase = "agentsview"
 
-// Target identifies one ClickHouse mirror.
+// Target identifies one ClickHouse mirror and its optional tuning overrides.
 type Target struct {
 	// URL is a clickhouse-go DSN: clickhouse://user:pass@host:9000/db?secure=true
 	// for the native protocol or https://host:8443/db for HTTP.
@@ -31,6 +33,7 @@ type Target struct {
 	// Database overrides the DSN path. Empty falls back to the DSN path, then
 	// DefaultDatabase.
 	Database string
+	config.ClickHouseTuning
 }
 
 // DatabaseName returns the database the mirror tables live in.
@@ -67,7 +70,8 @@ func parseDSN(dsn string) (*clickhouse.Options, error) {
 func normalizeDSN(dsn string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
-		return "", fmt.Errorf("parsing clickhouse url: %w", err)
+		// The parse error quotes the URL, password included.
+		return "", errors.New("check the host and port, and percent-encode special characters in the password")
 	}
 	if !strings.EqualFold(u.Scheme, "https") {
 		return dsn, nil
@@ -205,7 +209,7 @@ func Open(ctx context.Context, t Target) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openDatabase(ctx, t.URL, database, 0)
+	return openDatabase(ctx, t, database, 0)
 }
 
 // openPages opens the serve pool for page reads; see pageMaxOpenConns.
@@ -214,23 +218,48 @@ func openPages(ctx context.Context, t Target) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openDatabase(ctx, t.URL, database, pageMaxOpenConns)
+	return openDatabase(ctx, t, database, pageMaxOpenConns)
 }
 
 // OpenForAdmin connects to a database that already exists on the server so
 // EnsureSchema can CREATE the mirror database. The DSN path is often the
 // not-yet-created mirror, so the bootstrap database is `default`.
 func OpenForAdmin(ctx context.Context, t Target) (*sql.DB, error) {
-	return openDatabase(ctx, t.URL, "default", 0)
+	return openDatabase(ctx, t, "default", 0)
 }
 
-// openDatabase opens a pool of poolSize connections, or of the URL's
-// max_open_conns (default defaultMaxOpenConns) when poolSize is 0.
-func openDatabase(ctx context.Context, dsn, database string, poolSize int) (*sql.DB, error) {
-	opt, err := connectOptions(dsn, database, poolSize)
+// compactionReadTimeout is how long one OPTIMIZE may run before the push stops
+// waiting for it. The server sends nothing while it merges, so the driver's
+// default five-minute read timeout would end the wait for a large table on a
+// slow server while the merge keeps running.
+const compactionReadTimeout = time.Hour
+
+// openCompaction opens the one-connection pool a push compacts through; see
+// compactionReadTimeout.
+func openCompaction(ctx context.Context, t Target) (*sql.DB, error) {
+	database, err := t.DatabaseName()
 	if err != nil {
 		return nil, err
 	}
+	opt, err := connectOptions(t, database, 1)
+	if err != nil {
+		return nil, err
+	}
+	opt.ReadTimeout = max(opt.ReadTimeout, compactionReadTimeout)
+	return openWithOptions(ctx, t.URL, opt)
+}
+
+// openDatabase opens a pool of poolSize connections, or of the target/URL's
+// max_open_conns (default defaultMaxOpenConns) when poolSize is 0.
+func openDatabase(ctx context.Context, t Target, database string, poolSize int) (*sql.DB, error) {
+	opt, err := connectOptions(t, database, poolSize)
+	if err != nil {
+		return nil, err
+	}
+	return openWithOptions(ctx, t.URL, opt)
+}
+
+func openWithOptions(ctx context.Context, dsn string, opt *clickhouse.Options) (*sql.DB, error) {
 	conn := clickhouse.OpenDB(opt)
 	conn.SetMaxOpenConns(opt.MaxOpenConns)
 	conn.SetMaxIdleConns(opt.MaxIdleConns)
@@ -255,7 +284,7 @@ func openBulk(ctx context.Context, t Target) (clickhouse.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	opt, err := connectOptions(t.URL, database, 0)
+	opt, err := connectOptions(t, database, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -272,10 +301,14 @@ func openBulk(ctx context.Context, t Target) (clickhouse.Conn, error) {
 	return conn, nil
 }
 
-// connectOptions parses dsn and applies the mirror's connection settings.
-// A max_threads or max_open_conns in the URL wins over the default.
-func connectOptions(dsn, database string, poolSize int) (*clickhouse.Options, error) {
-	opt, err := parseDSN(dsn)
+// connectOptions parses t.URL and applies the mirror's connection settings.
+// Explicit tuning fields on t take precedence over URL parameters, which in
+// turn override the compiled defaults.
+func connectOptions(t Target, database string, poolSize int) (*clickhouse.Options, error) {
+	if err := t.Validate("clickhouse"); err != nil {
+		return nil, err
+	}
+	opt, err := parseDSN(t.URL)
 	if err != nil {
 		return nil, fmt.Errorf("parsing clickhouse url: %w", err)
 	}
@@ -284,12 +317,16 @@ func connectOptions(dsn, database string, poolSize int) (*clickhouse.Options, er
 		opt.Settings = clickhouse.Settings{}
 	}
 	opt.Settings["final"] = 1
-	if _, ok := opt.Settings["max_threads"]; !ok {
+	if t.MaxThreads != nil {
+		opt.Settings["max_threads"] = *t.MaxThreads
+	} else if _, ok := opt.Settings["max_threads"]; !ok {
 		opt.Settings["max_threads"] = defaultMaxThreads
 	}
 	switch {
 	case poolSize > 0:
 		opt.MaxOpenConns = poolSize
+	case t.MaxOpenConns != nil:
+		opt.MaxOpenConns = *t.MaxOpenConns
 	case opt.MaxOpenConns <= 0:
 		opt.MaxOpenConns = defaultMaxOpenConns
 	}
@@ -316,8 +353,19 @@ func IsPermissionError(err error) bool {
 	return ok && ex.Code == codeAccessDenied
 }
 
+func isUnknownDatabaseError(err error) bool {
+	ex, ok := errors.AsType[*clickhouse.Exception](err)
+	return ok && ex.Code == codeUnknownDatabase
+}
+
 func isMissingTableError(err error) bool {
 	ex, ok := errors.AsType[*clickhouse.Exception](err)
 	return ok &&
 		(ex.Code == codeUnknownTable || ex.Code == codeUnknownDatabase)
+}
+
+func isMissingTableOrColumnError(err error) bool {
+	ex, ok := errors.AsType[*clickhouse.Exception](err)
+	return ok &&
+		(ex.Code == codeUnknownTable || ex.Code == codeUnknownDatabase || ex.Code == codeUnknownIdentifier)
 }

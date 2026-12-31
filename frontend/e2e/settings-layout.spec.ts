@@ -1,5 +1,9 @@
 import { expect, test, type Page, type Response } from "@playwright/test";
 
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 async function openSettledSettings(page: Page) {
   const responses: Response[] = [];
   const settingsLoaded = new Promise<void>((resolve) => {
@@ -55,8 +59,8 @@ test.describe("Settings layout", () => {
     await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
     await expect(page.getByRole("button", { name: "Full Resync" })).toBeVisible();
 
-    await nav.locator("button", { hasText: "Terminal" }).click();
-    await expect(page.getByRole("heading", { name: "Terminal" })).toBeVisible();
+    await nav.locator("button", { hasText: "General" }).click();
+    await expect(page.getByRole("heading", { name: "General", exact: true })).toBeVisible();
     await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);
   });
 
@@ -68,8 +72,8 @@ test.describe("Settings layout", () => {
     await expect(search).toBeVisible();
 
     const nav = page.getByRole("navigation", { name: "Settings" });
-    await nav.locator("button", { hasText: "Terminal" }).click();
-    await expect(page.getByRole("heading", { name: "Terminal" })).toBeVisible();
+    await nav.locator("button", { hasText: "General" }).click();
+    await expect(page.getByRole("heading", { name: "General", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Full Resync" })).toBeVisible();
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -121,11 +125,8 @@ test.describe("Settings layout", () => {
       await nav.locator("button", { hasText: name }).click();
       await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
     }
-    // Columns are measured from the open panel's left edge. In WebKit the
-    // centered panel moves 3px between panels that scroll and panels that
-    // do not, because WebKit reserves no scrollbar-gutter space for the
-    // app's ::-webkit-scrollbar width (see scrollbar-layout.spec.ts). This
-    // test checks where controls sit inside a panel.
+    // Columns are measured from the open panel's left edge so this test checks
+    // where controls sit inside a panel independently of outer centering.
     const panelLeft = () => panel.evaluate((element) => element.getBoundingClientRect().left);
     const leftOf = (selector: string) =>
       panel
@@ -213,21 +214,23 @@ test.describe("Settings layout", () => {
     expect(await leftOf(".actions .kit-button:first-child")).toEqual([column]);
     expect(new Set(await rowControlHeights())).toEqual(new Set([28]));
 
-    await openPanel("Tool-result images");
+    await openPanel("Privacy & storage");
     // The ingest policy and the cleanup filters share one control edge.
-    expect(await leftOf(".setting-row > .control-stack")).toEqual([column]);
+    expect(await leftOf(".archive-content-settings .setting-row > .control-stack")).toEqual([
+      column,
+    ]);
     expect(await leftOf(".setting-row > .kit-text-input")).toEqual([column, column]);
     expect(await leftOf(".action-row .kit-button")).toEqual([column]);
     expect(new Set(await rowControlHeights())).toEqual(new Set([28]));
 
+    await openPanel("General");
+    expect(await leftOf(".setting-row > .kit-typeahead")).toEqual([column]);
+    expect(await leftOf(".setting-row > .kit-toggle")).toEqual([column]);
+
     // Panels with a single setting do not reserve the shared label column:
     // the control follows its label one 16px gap later, and anything under
     // the control (GitHub's token field) starts on that same edge.
-    const compactPanels = [
-      ["GitHub", "GitHub integration", ".status-value"],
-      ["Date ranges", "Date ranges", ".kit-toggle"],
-      ["Language", "Language", ".kit-typeahead"],
-    ] as const;
+    const compactPanels = [["GitHub", "GitHub integration", ".status-value"]] as const;
     for (const [name, heading, control] of compactPanels) {
       await openPanel(name, heading);
       const row = panel.locator(".setting-row").first();
@@ -254,16 +257,17 @@ test.describe("Settings layout", () => {
     await page.goto("/settings");
 
     const nav = page.getByRole("navigation", { name: "Configuración" });
-    await nav.locator("button", { hasText: "Imágenes de resultados de herramienta" }).click();
-    await expect(
-      page.getByRole("heading", { name: "Imágenes de resultados de herramienta" }),
-    ).toBeVisible();
+    await nav.locator("button", { hasText: "Apariencia" }).click();
+    await expect(page.getByRole("heading", { name: "Apariencia" })).toBeVisible();
 
-    const row = page.locator(".archive-content-settings .setting-row.option-row");
-    await expect(row.locator(".setting-label")).toHaveText("Imágenes de resultados de herramienta");
+    const label = "Mostrar los bloques XML desconocidos como texto preformateado";
+    const row = page
+      .locator(".setting-row")
+      .filter({ has: page.getByText(label, { exact: true }) });
+    await expect(row.locator(".setting-label")).toHaveText(label);
     const layout = await row.evaluate((element) => {
       const label = element.querySelector<HTMLElement>(".setting-label")!;
-      const control = element.querySelector(".kit-segmented")!.getBoundingClientRect();
+      const control = element.querySelector(".kit-toggle")!.getBoundingClientRect();
       const labelRect = label.getBoundingClientRect();
       return {
         clearOfControl: labelRect.right <= control.left,
@@ -293,23 +297,29 @@ test.describe("Settings layout", () => {
     await openSettledSettings(page);
 
     const nav = page.getByRole("navigation", { name: "Settings" });
-    await nav.locator("button", { hasText: "Terminal" }).click();
-    await page.getByRole("radio", { name: "Custom", exact: true }).click();
+    await nav.locator("button", { hasText: "GitHub" }).click();
+    await expect(
+      page.getByRole("heading", { name: "GitHub integration", exact: true }),
+    ).toBeVisible();
 
-    const binary = page.getByLabel("Terminal binary");
-    await binary.fill("/usr/bin/kitty");
+    const tokenInput = page.locator(".github-token-form input");
+    await tokenInput.fill("draft-token-value");
 
     const search = page.getByRole("searchbox", { name: "Search settings" });
     await search.fill("no such setting");
 
     await expect(page.getByText("No matching settings", { exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Terminal" })).toHaveCount(0);
-    await expect(page.locator("#terminal-bin")).toBeHidden();
+    await expect(
+      page.getByRole("heading", { name: "GitHub integration", exact: true }),
+    ).toHaveCount(0);
+    await expect(tokenInput).toBeHidden();
 
     await search.fill("");
 
-    await expect(page.getByRole("heading", { name: "Terminal" })).toBeVisible();
-    await expect(binary).toHaveValue("/usr/bin/kitty");
+    await expect(
+      page.getByRole("heading", { name: "GitHub integration", exact: true }),
+    ).toBeVisible();
+    await expect(tokenInput).toHaveValue("draft-token-value");
   });
 });
 
@@ -328,7 +338,8 @@ async function withLongProviderPaths(page: Page) {
         session_providers: [
           {
             ...first,
-            dirs: [
+            scan_dirs_state: "env",
+            scan_dirs: [
               "/Users/someone/Library/Application Support/AnExtremelyLongApplicationDirectoryNameWithNoSeparatorsAtAll/sessions",
             ],
             homes_supported: true,
@@ -486,7 +497,11 @@ test("Embeddings status values stay inside the panel on a phone", async ({ page 
   );
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/settings");
-  await page.locator(".kit-settings__nav").getByText("Embeddings", { exact: true }).first().click();
+  await page
+    .locator(".kit-settings__nav")
+    .getByText("Search by meaning", { exact: true })
+    .first()
+    .click();
   const grid = page.locator(".status-grid").first();
   await expect(grid).toBeVisible();
   const layout = await grid.evaluate((element) => {

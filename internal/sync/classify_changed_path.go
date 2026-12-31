@@ -5,6 +5,8 @@ package sync
 import (
 	"path/filepath"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/filewatch"
 )
 
 // changedPathWithinAnyRoot reports whether path lies within at least
@@ -34,6 +36,5 @@ func changedPathWithinRoot(path, root string) bool {
 	if root == string(filepath.Separator) {
 		return strings.HasPrefix(path, root)
 	}
-	return strings.HasPrefix(path, root+string(filepath.Separator)) ||
-		strings.HasPrefix(path, root+"#")
+	return len(path) > len(root) && strings.HasPrefix(path, root) && filewatch.IsPathBoundary(path[len(root)])
 }

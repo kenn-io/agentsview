@@ -12,17 +12,59 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestIncompleteDiscoveryScopesRequireCompleteFailureCoverage(t *testing.T) {
+	root := t.TempDir()
+	scope := DiscoveryScope{Root: root, Path: filepath.Join(root, "unavailable"), Subtree: true}
+	localised := IncompleteDiscoveryScope(AgentType("filesystem"), scope, "read subtree", os.ErrNotExist)
+	opaque := errors.New("archive writer failed")
+	var excessive []error
+	for i := range 257 {
+		excessive = append(excessive, IncompleteDiscoveryScope(AgentType("filesystem"), DiscoveryScope{
+			Root: root, Path: filepath.Join(root, fmt.Sprintf("missing-%d", i)), Subtree: true,
+		}, "read subtree", os.ErrNotExist))
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want []DiscoveryScope
+	}{
+		{name: "localised", err: localised, want: []DiscoveryScope{scope}},
+		{name: "wrapped", err: fmt.Errorf("discovery: %w", localised), want: []DiscoveryScope{scope}},
+		{name: "duplicate", err: errors.Join(localised, localised), want: []DiscoveryScope{scope}},
+		{name: "opaque", err: opaque},
+		{name: "mixed", err: errors.Join(localised, opaque)},
+		{name: "wrapped mixed", err: fmt.Errorf("discovery: %w", errors.Join(localised, opaque))},
+		{name: "canceled", err: errors.Join(localised, context.Canceled)},
+		{name: "too many scopes", err: errors.Join(excessive...)},
+		{name: "outside root", err: IncompleteDiscoveryScope(AgentType("filesystem"), DiscoveryScope{
+			Root: root, Path: filepath.Join(root, "..", "outside"), Subtree: true,
+		}, "read subtree", os.ErrNotExist)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scopes, complete := IncompleteDiscoveryScopes(tc.err)
+			assert.Equal(t, struct {
+				Scopes   []DiscoveryScope
+				Complete bool
+			}{tc.want, len(tc.want) > 0}, struct {
+				Scopes   []DiscoveryScope
+				Complete bool
+			}{scopes, complete})
+		})
+	}
+}
+
 func TestStreamDirectoryTreeContinuesAfterUnreadableSubtree(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	nested := filepath.Join(root, "a-nested")
 	require.NoError(t, os.Mkdir(nested, 0o755))
 	healthy := filepath.Join(root, "z-healthy.jsonl")
 	require.NoError(t, os.WriteFile(healthy, []byte("{}\n"), 0o600))
 	injected := errors.New("subtree unavailable")
-	ctx := withStreamingDirectoryReader(t.Context(), func(
+	ctx := WithStreamingDirectoryReader(t.Context(), func(
 		ctx context.Context, dir string, yield func(os.DirEntry) error,
 	) error {
-		if samePath(dir, nested) {
+		if SamePath(dir, nested) {
 			return injected
 		}
 		entries, err := os.ReadDir(dir)
@@ -38,7 +80,7 @@ func TestStreamDirectoryTreeContinuesAfterUnreadableSubtree(t *testing.T) {
 	})
 	var yielded []string
 
-	err := streamDirectoryTree(ctx, root, func(path string, _ os.DirEntry) error {
+	err := StreamDirectoryTree(ctx, root, func(path string, _ os.DirEntry) error {
 		yielded = append(yielded, path)
 		return nil
 	})
@@ -50,6 +92,7 @@ func TestStreamDirectoryTreeContinuesAfterUnreadableSubtree(t *testing.T) {
 }
 
 func TestStreamDirectoryTreeYieldErrorAbortsImmediately(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, name := range []string{"a.jsonl", "b.jsonl"} {
 		require.NoError(t, os.WriteFile(
@@ -59,7 +102,7 @@ func TestStreamDirectoryTreeYieldErrorAbortsImmediately(t *testing.T) {
 	injected := errors.New("stop consumer")
 	calls := 0
 
-	err := streamDirectoryTree(t.Context(), root, func(
+	err := StreamDirectoryTree(t.Context(), root, func(
 		string, os.DirEntry,
 	) error {
 		calls++
@@ -71,6 +114,7 @@ func TestStreamDirectoryTreeYieldErrorAbortsImmediately(t *testing.T) {
 }
 
 func TestStreamDirectoryEntriesBoundsUnderlyingReadBatch(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for i := range 300 {
 		path := filepath.Join(dir, fmt.Sprintf("entry-%03d", i))
@@ -83,7 +127,7 @@ func TestStreamDirectoryEntriesBoundsUnderlyingReadBatch(t *testing.T) {
 	)
 	count := 0
 
-	err := streamDirectoryEntries(ctx, dir, func(os.DirEntry) error {
+	err := StreamDirectoryEntries(ctx, dir, func(os.DirEntry) error {
 		count++
 		return nil
 	})
@@ -91,31 +135,33 @@ func TestStreamDirectoryEntriesBoundsUnderlyingReadBatch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 300, count)
 	assert.Positive(t, maxBuffered)
-	assert.LessOrEqual(t, maxBuffered, streamingDirectoryBatchSize)
+	assert.LessOrEqual(t, maxBuffered, StreamingDirectoryBatchSize)
 }
 
 func TestStreamDirectoryEntriesStopsAfterMidTraversalCancellation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
-	for i := range streamingDirectoryBatchSize * 3 {
+	for i := range StreamingDirectoryBatchSize * 3 {
 		path := filepath.Join(dir, fmt.Sprintf("entry-%03d", i))
 		require.NoError(t, os.WriteFile(path, nil, 0o600))
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	count := 0
 
-	err := streamDirectoryEntries(ctx, dir, func(os.DirEntry) error {
+	err := StreamDirectoryEntries(ctx, dir, func(os.DirEntry) error {
 		count++
-		if count == streamingDirectoryBatchSize+1 {
+		if count == StreamingDirectoryBatchSize+1 {
 			cancel()
 		}
 		return nil
 	})
 
 	require.ErrorIs(t, err, context.Canceled)
-	assert.Equal(t, streamingDirectoryBatchSize+1, count)
+	assert.Equal(t, StreamingDirectoryBatchSize+1, count)
 }
 
 func TestStreamDirectoryEntriesRejectsReplacementWhilePaused(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "sessions")
 	require.NoError(t, os.Mkdir(dir, 0o700))
 	for _, name := range []string{"a.jsonl", "b.jsonl"} {
@@ -132,10 +178,10 @@ func TestStreamDirectoryEntriesRejectsReplacementWhilePaused(t *testing.T) {
 		}
 		return nil
 	})
-	ctx = withRawCaptureStreamingTraversal(ctx)
+	ctx = WithRawCaptureStreamingTraversal(ctx)
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- streamDirectoryEntries(ctx, dir, func(os.DirEntry) error {
+		errCh <- StreamDirectoryEntries(ctx, dir, func(os.DirEntry) error {
 			return nil
 		})
 	}()
@@ -147,5 +193,5 @@ func TestStreamDirectoryEntriesRejectsReplacementWhilePaused(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "replacement.jsonl"), nil, 0o600))
 	close(resume)
 
-	assert.ErrorIs(t, <-errCh, errStreamingDirectoryChanged)
+	assert.ErrorIs(t, <-errCh, ErrStreamingDirectoryChanged)
 }

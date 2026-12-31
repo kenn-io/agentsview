@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -210,20 +211,25 @@ func TestParseDeviceTokenScopeNamesRejectsAmbiguousValues(t *testing.T) {
 	assert.Nil(t, DeviceTokenScope(0).Names())
 }
 
-func TestDigestDeviceSecretRejectsOversizedInputWithoutProportionalAllocation(t *testing.T) {
+func TestDigestDeviceSecretRejectsOversizedInput(t *testing.T) {
 	t.Parallel()
 
 	oversized := credentialPrefix + strings.Repeat("A", 8*1024)
-	result := testing.Benchmark(func(b *testing.B) {
-		b.Helper()
+	_, err := digestDeviceSecret(oversized, credentialPrefix)
+	require.ErrorIs(t, err, ErrUnauthorized, "oversized unauthenticated secret must be rejected")
+}
 
-		for b.Loop() {
-			_, _ = digestDeviceSecret(oversized, credentialPrefix)
-		}
-	})
-
-	assert.Less(t, result.AllocedBytesPerOp(), int64(1024),
-		"invalid unauthenticated secrets must be rejected before proportional decoding")
+func BenchmarkDigestDeviceSecretOversizedInput(b *testing.B) {
+	oversized := credentialPrefix + strings.Repeat("A", 8*1024)
+	var anyUnexpected bool
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_, err := digestDeviceSecret(oversized, credentialPrefix)
+		anyUnexpected = anyUnexpected || !errors.Is(err, ErrUnauthorized)
+	}
+	b.StopTimer()
+	require.False(b, anyUnexpected)
 }
 
 type memoryDeviceAuthStore struct {

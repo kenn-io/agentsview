@@ -1,5 +1,5 @@
 // ABOUTME: Read-only MCP tools for archive-wide reports: the Activity
-// ABOUTME: report, tool usage, quality signals, and usage comparison.
+// ABOUTME: report, tool and skill usage, quality signals, term trends, and usage comparison.
 package mcp
 
 import (
@@ -10,7 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"go.kenn.io/agentsview/internal/activity"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -21,10 +21,11 @@ const (
 	maxSignalExamples       = 20
 )
 
-// analyticsIn is the filter shared by get_tool_usage and get_quality_signals.
+// analyticsIn is the shared filter for archive analytics tools.
 type analyticsIn struct {
-	From             string `json:"from,omitempty" jsonschema:"Range start date (YYYY-MM-DD). Default: 30 days before to."`
-	To               string `json:"to,omitempty" jsonschema:"Range end date (YYYY-MM-DD). Default: today (UTC)."`
+	Timezone         string `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
+	From             string `json:"from,omitempty" jsonschema:"Range start date (YYYY-MM-DD). Default: 29 days before to."`
+	To               string `json:"to,omitempty" jsonschema:"Range end date (YYYY-MM-DD). Default: today in timezone."`
 	Project          string `json:"project,omitempty" jsonschema:"Filter by project."`
 	Agent            string `json:"agent,omitempty" jsonschema:"Filter by agent."`
 	Machine          string `json:"machine,omitempty" jsonschema:"Exact ID or alias, comma-separated IDs or aliases, or one unique whole display name. IDs and aliases take precedence; unknown or ambiguous selectors return an error."`
@@ -32,23 +33,64 @@ type analyticsIn struct {
 	IncludeAutomated bool   `json:"include_automated,omitempty" jsonschema:"Include automated sessions. Default false."`
 }
 
-func (in analyticsIn) request() service.AnalyticsRequest {
-	return service.AnalyticsRequest{
-		From: in.From, To: in.To, Project: in.Project, Agent: in.Agent, Machine: in.Machine,
-		IncludeOneShot: in.IncludeOneShot, IncludeAutomated: in.IncludeAutomated,
+func (t *toolset) analyticsRequest(in analyticsIn) (service.AnalyticsRequest, error) {
+	zone, err := toolTimezone(in.Timezone)
+	if err != nil {
+		return service.AnalyticsRequest{}, err
 	}
+	return service.AnalyticsRequest{
+		From: in.From, To: t.reportEnd(in.To, zone), Timezone: zone, Project: in.Project, Agent: in.Agent, Machine: in.Machine,
+		IncludeOneShot: in.IncludeOneShot, IncludeAutomated: in.IncludeAutomated,
+	}, nil
 }
 
 // --- get_tool_usage ---
 
+type toolUsageOut struct {
+	Timezone                            string `json:"timezone"`
+	*analyticsdb.ToolsAnalyticsResponse `json:",inline"`
+}
+
 func (t *toolset) toolUsage(
 	ctx context.Context, _ *mcp.CallToolRequest, in analyticsIn,
-) (*mcp.CallToolResult, *db.ToolsAnalyticsResponse, error) {
-	res, err := t.svc.ToolAnalytics(ctx, in.request())
+) (*mcp.CallToolResult, *toolUsageOut, error) {
+	filter, err := t.analyticsRequest(in)
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, res, nil
+	res, err := t.svc.ToolAnalytics(ctx, filter)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, &toolUsageOut{Timezone: filter.Timezone, ToolsAnalyticsResponse: res}, nil
+}
+
+// --- get_skill_usage ---
+
+type skillUsageIn struct {
+	analyticsIn `json:",inline"`
+	Granularity string `json:"granularity,omitempty" jsonschema:"Bucket size: day, week (default), or month."`
+}
+
+type skillUsageOut struct {
+	Timezone                             string `json:"timezone"`
+	*analyticsdb.SkillsAnalyticsResponse `json:",inline"`
+}
+
+func (t *toolset) skillUsage(
+	ctx context.Context, _ *mcp.CallToolRequest, in skillUsageIn,
+) (*mcp.CallToolResult, *skillUsageOut, error) {
+	filter, err := t.analyticsRequest(in.analyticsIn)
+	if err != nil {
+		return nil, nil, err
+	}
+	res, err := t.svc.SkillAnalytics(ctx, service.SkillAnalyticsRequest{
+		AnalyticsRequest: filter, Granularity: in.Granularity,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, &skillUsageOut{Timezone: filter.Timezone, SkillsAnalyticsResponse: res}, nil
 }
 
 // --- get_quality_signals ---
@@ -60,24 +102,29 @@ type qualitySignalsIn struct {
 }
 
 type qualitySignalsOut struct {
-	Signals  *db.SignalsAnalyticsResponse `json:"signals"`
-	Examples *db.SignalSessionsResponse   `json:"examples,omitempty"`
+	Timezone string                                `json:"timezone"`
+	Signals  *analyticsdb.SignalsAnalyticsResponse `json:"signals"`
+	Examples *analyticsdb.SignalSessionsResponse   `json:"examples,omitempty"`
 }
 
 func (t *toolset) qualitySignals(
 	ctx context.Context, _ *mcp.CallToolRequest, in qualitySignalsIn,
 ) (*mcp.CallToolResult, qualitySignalsOut, error) {
-	if in.Signal != "" && !db.IsSupportedAnalyticsSignal(in.Signal) {
+	if in.Signal != "" && !analyticsdb.IsSupportedAnalyticsSignal(in.Signal) {
 		return nil, qualitySignalsOut{}, fmt.Errorf("unsupported signal %q", in.Signal)
 	}
-	signals, err := t.svc.SignalAnalytics(ctx, in.request())
+	filter, err := t.analyticsRequest(in.analyticsIn)
 	if err != nil {
 		return nil, qualitySignalsOut{}, err
 	}
-	out := qualitySignalsOut{Signals: signals}
+	signals, err := t.svc.SignalAnalytics(ctx, filter)
+	if err != nil {
+		return nil, qualitySignalsOut{}, err
+	}
+	out := qualitySignalsOut{Timezone: filter.Timezone, Signals: signals}
 	if in.Signal != "" {
 		out.Examples, err = t.svc.SignalSessions(ctx, service.SignalSessionsRequest{
-			AnalyticsRequest: in.request(), Signal: in.Signal,
+			AnalyticsRequest: filter, Signal: in.Signal,
 			Limit: clampLimit(in.Examples, defaultSignalExamples, maxSignalExamples),
 		})
 		if err != nil {
@@ -87,14 +134,43 @@ func (t *toolset) qualitySignals(
 	return nil, out, nil
 }
 
+// --- get_term_trends ---
+
+type termTrendsIn struct {
+	analyticsIn `json:",inline"`
+	Terms       []string `json:"terms" jsonschema:"Terms to count, one series each, max 12. Separate variants with |. Single words match on word boundaries and also count a plural formed by adding s."`
+	Granularity string   `json:"granularity,omitempty" jsonschema:"Bucket size: day, week (default), or month."`
+}
+
+type termTrendsOut struct {
+	Timezone                         string `json:"timezone"`
+	*analyticsdb.TrendsTermsResponse `json:",inline"`
+}
+
+func (t *toolset) termTrends(
+	ctx context.Context, _ *mcp.CallToolRequest, in termTrendsIn,
+) (*mcp.CallToolResult, *termTrendsOut, error) {
+	filter, err := t.analyticsRequest(in.analyticsIn)
+	if err != nil {
+		return nil, nil, err
+	}
+	res, err := t.svc.TermTrends(ctx, service.TermTrendsRequest{
+		AnalyticsRequest: filter, Terms: in.Terms, Granularity: in.Granularity,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, &termTrendsOut{Timezone: filter.Timezone, TrendsTermsResponse: res}, nil
+}
+
 // --- get_activity_report ---
 
 type activityReportIn struct {
+	Timezone       string `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	Preset         string `json:"preset,omitempty" jsonschema:"day (default), week, month, or custom."`
 	Date           string `json:"date,omitempty" jsonschema:"Day inside the day, week, or month to report (YYYY-MM-DD). Default: today in timezone."`
 	From           string `json:"from,omitempty" jsonschema:"Custom range start (RFC3339)."`
 	To             string `json:"to,omitempty" jsonschema:"Custom range end (RFC3339)."`
-	Timezone       string `json:"timezone,omitempty" jsonschema:"IANA timezone for the range, e.g. America/New_York. Default UTC."`
 	Project        string `json:"project,omitempty" jsonschema:"Filter by project."`
 	Agent          string `json:"agent,omitempty" jsonschema:"Filter by agent."`
 	Machine        string `json:"machine,omitempty" jsonschema:"Exact ID or alias, comma-separated IDs or aliases, or one unique whole display name. IDs and aliases take precedence; unknown or ambiguous selectors return an error."`
@@ -133,8 +209,12 @@ func (t *toolset) activityReport(
 	default:
 		return nil, activityReportOut{}, errors.New("sessions_sort must be agent_minutes or cost")
 	}
+	zone, err := toolTimezone(in.Timezone)
+	if err != nil {
+		return nil, activityReportOut{}, err
+	}
 	report, err := t.svc.ActivityReport(ctx, service.ActivityReportRequest{
-		Preset: in.Preset, Date: in.Date, From: in.From, To: in.To, Timezone: in.Timezone,
+		Preset: in.Preset, Date: in.Date, From: in.From, To: in.To, Timezone: zone,
 		Project: in.Project, Agent: in.Agent, Machine: in.Machine, Automation: in.Automation,
 	})
 	if err != nil {
@@ -162,6 +242,7 @@ func (t *toolset) activityReport(
 // --- compare_usage ---
 
 type compareUsageIn struct {
+	Timezone  string `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	Dimension string `json:"dimension" jsonschema:"What the two sides name: model or project."`
 	Left      string `json:"left" jsonschema:"Left side: one model or project name, or several separated by commas."`
 	Right     string `json:"right" jsonschema:"Right side, in the same form as left."`
@@ -171,14 +252,23 @@ type compareUsageIn struct {
 	Machine   string `json:"machine,omitempty" jsonschema:"Exact ID or alias, comma-separated IDs or aliases, or one unique whole display name. IDs and aliases take precedence; unknown or ambiguous selectors return an error."`
 }
 
+type compareUsageOut struct {
+	Timezone                                 string `json:"timezone"`
+	*service.UsagePairwiseComparisonResponse `json:",inline"`
+}
+
 func (t *toolset) compareUsage(
 	ctx context.Context, _ *mcp.CallToolRequest, in compareUsageIn,
-) (*mcp.CallToolResult, *service.UsagePairwiseComparisonResponse, error) {
+) (*mcp.CallToolResult, *compareUsageOut, error) {
 	if in.Dimension != "model" && in.Dimension != "project" {
 		return nil, nil, errors.New("dimension must be model or project")
 	}
+	zone, err := toolTimezone(in.Timezone)
+	if err != nil {
+		return nil, nil, err
+	}
 	res, err := t.svc.UsagePairwiseComparison(ctx, service.UsagePairwiseComparisonRequest{
-		From: in.From, To: in.To, Agent: in.Agent, Machine: in.Machine,
+		From: in.From, To: t.reportEnd(in.To, zone), Timezone: zone, Agent: in.Agent, Machine: in.Machine,
 		// Count one-shot sessions like get_usage_summary does.
 		IncludeOneShot: true,
 		LeftDimension:  in.Dimension, LeftValue: in.Left,
@@ -187,5 +277,5 @@ func (t *toolset) compareUsage(
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, res, nil
+	return nil, &compareUsageOut{Timezone: zone, UsagePairwiseComparisonResponse: res}, nil
 }

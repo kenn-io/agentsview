@@ -17,19 +17,39 @@ printf '%s\n' \
     '#!/usr/bin/env bash' \
     'set -euo pipefail' \
     ': > "${E2E_TEST_FIXTURE_MARKER:?}"' \
+    ': > "${2:?missing fixture output path}"' \
     > "$FIXTURE"
-# shellcheck disable=SC2016
-printf '%s\n' \
-    '#!/usr/bin/env bash' \
-    'set -euo pipefail' \
-    'printf '\''%s\n'\'' "$@" > "${E2E_TEST_ARGS:?}"' \
-    > "$SERVER"
+cat > "$SERVER" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+dir="$(dirname "$0")"
+[[ -d "$HOME" && "$HOME" == "$dir/run/"* && "$USERPROFILE" == "$HOME" ]] || exit 1
+[[ -z "${T3CODE_HOME-}" && -z "${XDG_DATA_HOME-}" ]] || exit 1
+if [[ -f "$dir/wait" ]]; then
+    pid_file="$dir/server-pid"
+    if [[ -n "${AGENTSVIEW_AUTH_TOKEN-}" ]]; then
+        pid_file="$dir/auth-server-pid"
+    fi
+    printf '%s\n' "$$" > "$pid_file.tmp"
+    mv "$pid_file.tmp" "$pid_file"
+    exec sleep 600
+fi
+printf '%s\n' "$@" > "$dir/server-args"
+EOF
 chmod +x "$FIXTURE" "$SERVER"
 
+# e2e-server.sh makes its data dir under TMPDIR, which must be empty again once
+# the script has exited.
+RUN_TMP="$TEST_TMP/run"
+mkdir "$RUN_TMP"
+
 common_env=(
+    "TMPDIR=$RUN_TMP"
     "E2E_PREBUILT_FIXTURE=$FIXTURE"
     "E2E_PREBUILT_SERVER=$SERVER"
-    "E2E_TEST_ARGS=$ARGS_FILE"
+    "AGENTSVIEW_E2E_AUTH_PORT="
+    "T3CODE_HOME=$TEST_TMP/t3"
+    "XDG_DATA_HOME=$TEST_TMP/data"
     "E2E_TEST_FIXTURE_MARKER=$FIXTURE_MARKER"
 )
 
@@ -49,6 +69,15 @@ assert_server_port() {
     exit 1
 }
 
+assert_run_tmp_empty() {
+    local leftovers
+    leftovers="$(ls -A "$RUN_TMP")"
+    if [[ -n "$leftovers" ]]; then
+        printf 'e2e-server.sh left files in TMPDIR: %s\n' "$leftovers" >&2
+        exit 1
+    fi
+}
+
 run_valid() {
     local mode="$1"
     local value="$2"
@@ -63,6 +92,7 @@ run_valid() {
     fi
     test -f "$FIXTURE_MARKER"
     assert_server_port "$want"
+    assert_run_tmp_empty
 }
 
 run_invalid() {
@@ -79,6 +109,45 @@ run_invalid() {
         printf 'invalid port %q reached the fixture or server\n' "$value" >&2
         exit 1
     fi
+    assert_run_tmp_empty
+}
+
+# CI and Playwright stop the script with SIGTERM while the server is running.
+run_terminated() {
+    local pid_file="$TEST_TMP/server-pid" auth_pid_file="$TEST_TMP/auth-server-pid"
+    rm -f "$ARGS_FILE" "$FIXTURE_MARKER" "$pid_file" "$auth_pid_file"
+    touch "$TEST_TMP/wait"
+    env "${common_env[@]}" \
+        AGENTSVIEW_E2E_AUTH_PORT=48124 AGENTSVIEW_E2E_AUTH_TOKEN=test-token \
+        bash "$ROOT/scripts/e2e-server.sh" > "$TEST_TMP/stdout" 2> "$TEST_TMP/stderr" &
+    local script_pid=$!
+    local tries=0
+    until [[ -s "$pid_file" && -s "$auth_pid_file" ]]; do
+        if ! kill -0 "$script_pid" 2> /dev/null || ((++tries > 100)); then
+            printf 'server stub did not start\n' >&2
+            cat "$TEST_TMP/stderr" >&2
+            kill -TERM "$script_pid" 2> /dev/null || true
+            wait "$script_pid" 2> /dev/null || true
+            exit 1
+        fi
+        sleep 0.1
+    done
+    kill -TERM "$script_pid"
+    local status=0
+    wait "$script_pid" || status=$?
+    if [[ "$status" -ne 143 ]]; then
+        printf 'expected exit status 143 after SIGTERM, got %s\n' "$status" >&2
+        exit 1
+    fi
+    local server_pid
+    for server_pid in "$(cat "$pid_file")" "$(cat "$auth_pid_file")"; do
+        if kill -0 "$server_pid" 2> /dev/null; then
+            kill -KILL "$server_pid"
+            printf 'e2e-server.sh left server %s running after SIGTERM\n' "$server_pid" >&2
+            exit 1
+        fi
+    done
+    assert_run_tmp_empty
 }
 
 run_valid unset "" 8090
@@ -88,5 +157,7 @@ run_valid set 48123 48123
 for invalid in 0 -1 65536 1.5 abc " 80 "; do
     run_invalid "$invalid"
 done
+
+run_terminated
 
 printf 'e2e server port tests passed\n'

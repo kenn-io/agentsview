@@ -8,6 +8,7 @@ import (
 	"log"
 	"strconv"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -86,8 +87,15 @@ func ReplicaTarget(pg config.PGConfig) storage.ReplicaTarget {
 // negotiated by sslmode at connect time, not rejected up front.
 func (Backend) ValidateTarget(storage.ReplicaTarget) error { return nil }
 
+func rejectClickHouseTuning(t config.ClickHouseTuning) error {
+	if t != (config.ClickHouseTuning{}) {
+		return errors.New("clickhouse tuning settings are not accepted by PostgreSQL targets")
+	}
+	return nil
+}
+
 func (Backend) NewPusher(
-	ctx context.Context, target storage.ReplicaTarget, local *db.DB,
+	ctx context.Context, target storage.ReplicaTarget, local *archivedb.DB,
 	opts storage.PusherOptions,
 ) (storage.Pusher, error) {
 	// The PostgreSQL push has a fixed batch size, so a requested one would
@@ -97,6 +105,9 @@ func (Backend) NewPusher(
 			"push_batch_size is a ClickHouse setting; PostgreSQL push does not accept it (got %d)",
 			target.PushBatchSize,
 		)
+	}
+	if err := rejectClickHouseTuning(target.ClickHouseTuning); err != nil {
+		return nil, err
 	}
 	s, err := New(
 		ctx, target.URL, target.Schema, local,
@@ -111,6 +122,9 @@ func (Backend) NewPusher(
 func (Backend) OpenStore(
 	ctx context.Context, target storage.ReplicaTarget,
 ) (storage.ReplicaStore, error) {
+	if err := rejectClickHouseTuning(target.ClickHouseTuning); err != nil {
+		return nil, err
+	}
 	store, err := NewStore(ctx, target.URL, target.Schema, target.AllowInsecure)
 	if err != nil {
 		return nil, err
@@ -124,8 +138,15 @@ func (Backend) OpenStore(
 func (Backend) OpenServeStore(
 	ctx context.Context, target storage.ReplicaTarget,
 ) (storage.ReplicaStore, error) {
+	if err := rejectClickHouseTuning(target.ClickHouseTuning); err != nil {
+		return nil, err
+	}
 	store, err := NewStore(ctx, target.URL, target.Schema, target.AllowInsecure)
 	if err != nil {
+		return nil, err
+	}
+	if err := sizeServePool(ctx, store.DB(), store.cockroach); err != nil {
+		_ = store.Close()
 		return nil, err
 	}
 	if err := prepareServeStore(ctx, store, target.Schema); err != nil {
@@ -199,10 +220,15 @@ func prepareServeStore(ctx context.Context, store *Store, schema string) error {
 	if err != nil {
 		return err
 	}
-	if err := EnsureSchema(ctx, pool, schema); err != nil {
+	readOnly := false
+	base, err := EnsureServeBaseSchema(ctx, pool, schema)
+	if err != nil {
 		if !IsReadOnlyError(err) {
 			return fmt.Errorf("schema migration failed: %w", err)
 		}
+		readOnly = true
+	} else {
+		store.scheduleServeMaintenance(schema, base)
 	}
 	if err := checkSchemaUsage(ctx, pool, schema); err != nil {
 		if errors.Is(err, errNoSchemaUsage) {
@@ -215,6 +241,15 @@ func prepareServeStore(ctx context.Context, store *Store, schema string) error {
 	}
 	if err := CheckDataVersionCompat(ctx, pool); err != nil {
 		return err
+	}
+	if readOnly {
+		pending, err := pgUsageCountersBackfillPending(ctx, pool, schema, false)
+		if err != nil {
+			return fmt.Errorf("checking PostgreSQL usage counter readiness: %w", err)
+		}
+		if pending {
+			store.scheduleReadOnlyUsageCounterWatch(schema)
+		}
 	}
 	if err := store.DetectInsightGenerationAvailability(ctx); err != nil {
 		return fmt.Errorf(
@@ -229,7 +264,7 @@ func prepareServeStore(ctx context.Context, store *Store, schema string) error {
 // A watermark read failure is a warning, not a status failure: the
 // watermark is informational while the PostgreSQL query proves connectivity.
 func (b Backend) Status(
-	ctx context.Context, local *db.DB, target storage.ConfiguredReplica,
+	ctx context.Context, local *archivedb.DB, target storage.ConfiguredReplica,
 	projects, excludeProjects []string,
 ) (storage.ReplicaStatus, error) {
 	lastPush := ""
@@ -259,7 +294,7 @@ func (b Backend) Status(
 // LastPushAt reads the per-target watermark PostgreSQL pushes keep in the
 // archive's sync state.
 func (Backend) LastPushAt(
-	ctx context.Context, local *db.DB, target storage.ConfiguredReplica,
+	ctx context.Context, local *archivedb.DB, target storage.ConfiguredReplica,
 	projects, excludeProjects []string,
 ) (string, error) {
 	if local == nil {
@@ -305,6 +340,13 @@ func (Backend) OpenVectorSearcher(
 	if err != nil {
 		return nil, "", err
 	}
+	hasHalfvec, version, err := vectorHalfvecAvailable(ctx, pool)
+	if err != nil {
+		return nil, "", err
+	}
+	if reason := vectorUnavailableReason(hasHalfvec, version); reason != "" {
+		return nil, reason, nil
+	}
 	genID, dim, ok, err := LookupVectorGeneration(ctx, pool, gen.Fingerprint)
 	if err != nil {
 		return nil, "", fmt.Errorf("looking up PG vector generation: %w", err)
@@ -329,6 +371,9 @@ func (Backend) OpenVectorSearcher(
 // never imports this package; only this backend opens them, so any other
 // type is a programming error.
 func asStore(store storage.ReplicaStore) (*Store, error) {
+	if hosted, ok := store.(*HostedStore); ok {
+		return hosted.physical, nil
+	}
 	pgStore, ok := store.(*Store)
 	if !ok {
 		return nil, fmt.Errorf("pg store is %T, not *postgres.Store", store)

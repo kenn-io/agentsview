@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
@@ -10,14 +11,17 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -111,6 +115,9 @@ func (c *pricingProbeConn) ExecContext(
 func (c *pricingProbeConn) QueryContext(
 	ctx context.Context, query string, _ []driver.NamedValue,
 ) (driver.Rows, error) {
+	if strings.Contains(strings.ToLower(query), "from pricing_meta") {
+		return &pricingProbeRows{columns: []string{"value"}}, nil
+	}
 	if strings.Contains(strings.ToLower(query), "from genai_pricing") {
 		c.state.mu.Lock()
 		values := append([][]driver.Value(nil), c.state.genAIRows...)
@@ -118,6 +125,14 @@ func (c *pricingProbeConn) QueryContext(
 		c.state.mu.Unlock()
 		if err != nil {
 			return nil, err
+		}
+		if strings.Contains(query, "sha256(data_json)") {
+			// PostgreSQL answers the digest query with the binary SHA-256
+			// of the stored document.
+			for i, row := range values {
+				sum := sha256.Sum256(row[3].([]byte))
+				values[i] = []driver.Value{row[0], row[1], row[2], sum[:], row[4]}
+			}
 		}
 		return &pricingProbeRows{columns: []string{
 			"version", "source_ref", "source", "data_json", "updated_at",
@@ -204,7 +219,7 @@ func (s *pricingProbeState) unblockNextQuery() {
 }
 
 func TestCustomPricingOverridesPricingMap(t *testing.T) {
-	fallback := db.FallbackPricingMap()
+	fallback := db.FallbackRateMap()
 	tests := []struct {
 		name       string
 		dbPrices   []db.ModelPricing
@@ -332,7 +347,7 @@ func TestLoadPricingMapSharesConcurrentDBRows(t *testing.T) {
 		t.Cleanup(releaseBlock)
 		state := &pricingProbeState{
 			rows: [][]driver.Value{{
-				"db-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), "2026-06-08",
+				"db-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC),
 			}},
 			block: block,
 		}
@@ -370,21 +385,6 @@ func TestLoadPricingMapSharesConcurrentDBRows(t *testing.T) {
 	})
 }
 
-func TestLoadPricingMapUsesFallbackForSentinelOnlyCatalog(t *testing.T) {
-	state := &pricingProbeState{rows: [][]driver.Value{{
-		"_fallback_version", int64(0), int64(0), int64(0), int64(0), int64(0), "v1",
-		nil, nil, nil, nil, nil, nil, nil,
-	}}}
-	store := &Store{pg: newPricingProbeDB(t, state)}
-
-	rows, err := store.loadPricingMap(t.Context())
-	require.NoError(t, err)
-	byPattern := pricingRowsByPattern(rows)
-
-	assert.NotContains(t, byPattern, "_fallback_version")
-	assert.Contains(t, byPattern, "gpt-5.5")
-}
-
 func TestLoadPricingMapUsesEmbeddedGenAIWhenTableMissing(t *testing.T) {
 	state := &pricingProbeState{
 		genAIErr: &pgconn.PgError{Code: "42P01", Message: `relation "genai_pricing" does not exist`},
@@ -408,7 +408,7 @@ func TestLoadPricingMapUsesEmbeddedGenAIWhenTableMissing(t *testing.T) {
 func TestLoadPricingMapUsesDBRowsAsEffectiveTable(t *testing.T) {
 	state := &pricingProbeState{
 		rows: [][]driver.Value{{
-			"db-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), "2026-06-08",
+			"db-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC),
 		}},
 	}
 	pg := newPricingProbeDB(t, state)
@@ -431,7 +431,7 @@ func TestLoadPricingMapKeepsSharedDBRowsForActiveCaller(t *testing.T) {
 		defer unblock()
 		state := &pricingProbeState{
 			rows: [][]driver.Value{{
-				"db-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), "2026-06-08",
+				"db-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC),
 			}},
 			block: block,
 		}
@@ -487,7 +487,7 @@ func TestLoadPricingMapCancelsDBRowsWithCaller(t *testing.T) {
 				defer close(block)
 				state := &pricingProbeState{
 					rows: [][]driver.Value{{
-						"db-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), "2026-06-08",
+						"db-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC),
 					}},
 					block: block,
 					done:  make(chan struct{}),
@@ -528,7 +528,7 @@ func TestLoadPricingMapStartsFreshLoadAfterAllWaitersCancel(t *testing.T) {
 		defer close(releaseCanceledQuery)
 		state := &pricingProbeState{
 			rows: [][]driver.Value{{
-				"db-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), "2026-06-08",
+				"db-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC),
 			}},
 			block:            block,
 			afterCancelBlock: releaseCanceledQuery,
@@ -567,7 +567,7 @@ func TestSetCustomPricingForgetsInFlightPricingLoad(t *testing.T) {
 		defer close(block)
 		state := &pricingProbeState{
 			rows: [][]driver.Value{{
-				"db-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), "2026-06-08",
+				"db-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC),
 			}},
 			block: block,
 		}
@@ -602,7 +602,7 @@ func TestSetCustomPricingForgetsInFlightPricingLoad(t *testing.T) {
 func TestLoadPricingMapReloadsAfterCompletedDBRows(t *testing.T) {
 	state := &pricingProbeState{
 		rows: [][]driver.Value{{
-			"db-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), "2026-06-08",
+			"db-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC),
 		}},
 	}
 	pg := newPricingProbeDB(t, state)
@@ -611,7 +611,7 @@ func TestLoadPricingMapReloadsAfterCompletedDBRows(t *testing.T) {
 	first, err := store.loadPricingMap(t.Context())
 	require.NoError(t, err, "first loadPricingMap")
 	state.setRows([][]driver.Value{{
-		"db-model", int64(7000000), int64(2000000), int64(3000000), int64(0), int64(4000000), "2026-06-08",
+		"db-model", int64(7000000), int64(2000000), int64(3000000), int64(0), int64(4000000), time.Date(2026, 6, 8, 0, 0, 0, 0, time.UTC),
 	}})
 	second, err := store.loadPricingMap(t.Context())
 	require.NoError(t, err, "second loadPricingMap")
@@ -652,7 +652,7 @@ func TestLoadPricingMapDoesNotCacheMissingTableFallback(t *testing.T) {
 }
 
 func TestPGPricingUpsertStatementBatchesRows(t *testing.T) {
-	query, args := pgPricingUpsertStatement([]db.ModelPricing{
+	query, args, err := pgPricingUpsertStatement([]db.ModelPricing{
 		{
 			ModelPattern:         "model-a",
 			InputPerMTok:         money.MustParseDollars("1"),
@@ -666,9 +666,10 @@ func TestPGPricingUpsertStatementBatchesRows(t *testing.T) {
 			OutputPerMTok:        money.MustParseDollars("6"),
 			CacheCreationPerMTok: money.MustParseDollars("7"),
 			CacheReadPerMTok:     money.MustParseDollars("8"),
-			UpdatedAt:            "source-time",
+			UpdatedAt:            "2026-02-01T12:30:00.250Z",
 		},
-	}, "call-time")
+	}, "2026-03-01T00:00:00Z")
+	require.NoError(t, err)
 
 	assert.Contains(t, query,
 		"VALUES ($1, $2, $3, $4, $5, $6, $7), "+
@@ -681,24 +682,17 @@ func TestPGPricingUpsertStatementBatchesRows(t *testing.T) {
 	assert.Contains(t, query, "RETURNING model_pattern")
 	require.Len(t, args, 14)
 	assert.Equal(t, "model-a", args[0])
-	assert.Equal(t, "call-time", args[6])
+	assert.Equal(t, time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), args[6])
 	assert.Equal(t, "model-b", args[7])
-	assert.Equal(t, "source-time", args[13])
+	assert.Equal(t,
+		time.Date(2026, 2, 1, 12, 30, 0, 250_000_000, time.UTC), args[13])
 }
 
-func TestPGPricingMetaUpsertStatement(t *testing.T) {
-	query, args := pgPricingMetaUpsertStatement([]db.ModelPricing{
-		{ModelPattern: "_openrouter_models", UpdatedAt: `["a"]`},
-		{ModelPattern: "_fallback_version", UpdatedAt: "v3"},
-	})
-
-	assert.Contains(t, query, "VALUES ($1, 0, 0, 0, 0, 0, $2), ($3, 0, 0, 0, 0, 0, $4)")
-	assert.Contains(t, query, "DO UPDATE SET\n\t\tupdated_at = EXCLUDED.updated_at")
-	assert.NotContains(t, query, "timestamptz",
-		"sentinel values are opaque and must not be cast")
-	assert.Equal(t, []any{
-		"_openrouter_models", `["a"]`, "_fallback_version", "v3",
-	}, args)
+func TestPGPricingUpsertStatementRejectsUnreadableTime(t *testing.T) {
+	_, _, err := pgPricingUpsertStatement([]db.ModelPricing{{
+		ModelPattern: "model-a", UpdatedAt: "yesterday",
+	}}, "2026-03-01T00:00:00Z")
+	require.ErrorContains(t, err, `"yesterday"`)
 }
 
 func TestPGPricingDeleteStatement(t *testing.T) {
@@ -713,7 +707,7 @@ func TestPGPricingDeleteStatement(t *testing.T) {
 
 func TestSyncModelPricingSkipsWriteWhenRemoteRowsUnchanged(t *testing.T) {
 	ctx := t.Context()
-	local, err := db.Open(ctx, t.TempDir()+"/local.db")
+	local, err := archivedb.Wrap(db.Open(ctx, t.TempDir()+"/local.db"))
 	require.NoError(t, err, "open local db")
 	t.Cleanup(func() { local.Close() })
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{
@@ -725,16 +719,16 @@ func TestSyncModelPricingSkipsWriteWhenRemoteRowsUnchanged(t *testing.T) {
 	}}), "seed local pricing")
 	require.NoError(t, local.UpsertGenAIPricing(ctx, db.GenAIPricingDocument{
 		Version: "genai-prices-test", SourceRef: "upstream-ref",
-		Source: db.GenAIPricingSourceFetched, Data: []byte(`{"test":true}`),
+		Source: usagedb.GenAIPricingSourceFetched, Data: []byte(`{"test":true}`),
 	}), "seed local GenAI pricing")
 
 	state := &pricingProbeState{
 		rows: [][]driver.Value{{
-			"same-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), "old",
+			"same-model", int64(1000000), int64(2000000), int64(3000000), int64(0), int64(4000000), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		}},
 		genAIRows: [][]driver.Value{{
-			"genai-prices-test", "upstream-ref", db.GenAIPricingSourceFetched,
-			[]byte(`{"test":true}`), "old",
+			"genai-prices-test", "upstream-ref", usagedb.GenAIPricingSourceFetched,
+			[]byte(`{"test":true}`), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		}},
 	}
 	pg := newPricingProbeDB(t, state)

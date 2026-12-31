@@ -8,11 +8,11 @@ import "sync"
 type FrustrationMarkerMemo struct {
 	mu         sync.Mutex
 	generation uint64
-	counts     map[string]frustrationMarkerEntry
+	Counts     map[string]frustrationMarkerEntry
 }
 
 type frustrationMarkerEntry struct {
-	version string
+	Version string
 	count   int
 }
 
@@ -25,8 +25,8 @@ func (m *FrustrationMarkerMemo) Generation() uint64 {
 func (m *FrustrationMarkerMemo) Lookup(generation uint64, id, version string) (int, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	entry, ok := m.counts[id]
-	if !ok || generation != m.generation || entry.version != version {
+	entry, ok := m.Counts[id]
+	if !ok || generation != m.generation || entry.Version != version {
 		return 0, false
 	}
 	return entry.count, true
@@ -38,10 +38,10 @@ func (m *FrustrationMarkerMemo) Store(generation uint64, id, version string, cou
 	if generation != m.generation {
 		return
 	}
-	if m.counts == nil {
-		m.counts = make(map[string]frustrationMarkerEntry)
+	if m.Counts == nil {
+		m.Counts = make(map[string]frustrationMarkerEntry)
 	}
-	m.counts[id] = frustrationMarkerEntry{version: version, count: count}
+	m.Counts[id] = frustrationMarkerEntry{Version: version, count: count}
 }
 
 func (m *FrustrationMarkerMemo) Swap(swap func()) {
@@ -49,5 +49,5 @@ func (m *FrustrationMarkerMemo) Swap(swap func()) {
 	defer m.mu.Unlock()
 	swap()
 	m.generation++
-	m.counts = nil
+	m.Counts = nil
 }

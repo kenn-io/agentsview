@@ -6,11 +6,12 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
-// SourceSubtypeInterrupted marks Claude's interrupted-request system rows.
-const SourceSubtypeInterrupted = "interrupted"
+// SourceSubtypeInterrupted marks interrupted-request system rows.
+const SourceSubtypeInterrupted = parser.SourceSubtypeInterrupted
 
 // RawMessage is one archived message row, as the caller read it from
 // the store. The adapter never reads the store itself.
@@ -27,11 +28,12 @@ type RawMessage struct {
 	HasContextTokens  bool
 }
 
-// RawToolCall is one archived tool call. LastEventContent and
-// EventStatus come from the call's last tool_result_events row.
+// RawToolCall is one archived tool call. LastEventContent, LastEventSource,
+// and EventStatus come from the call's last tool_result_events row.
 // Timestamp is the call's time when known; zero falls back to the
 // owning message's timestamp.
 type RawToolCall struct {
+	ToolUseID           string
 	MessageOrdinal      int
 	CallIndex           int
 	ToolName            string
@@ -40,6 +42,7 @@ type RawToolCall struct {
 	FilePath            string
 	ResultContent       string
 	LastEventContent    string
+	LastEventSource     string
 	EventStatus         string
 	ContentFailure      bool
 	ContentFailureKnown bool
@@ -74,7 +77,7 @@ type SessionInput struct {
 
 func (c RawToolCall) row() signals.ToolCallRow {
 	return signals.ToolCallRow{
-		ToolName:            c.ToolName,
+		ToolName: c.ToolName, ToolUseID: c.ToolUseID,
 		Category:            c.Category,
 		InputJSON:           c.InputJSON,
 		FilePath:            c.FilePath,
@@ -108,7 +111,11 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 	})
 
 	msgTime := make(map[int]time.Time, len(msgs))
+	derivedEvents := make(map[int]string)
 	for _, m := range msgs {
+		if parser.IsCodexDerivedToolEvent(m.SourceSubtype) {
+			derivedEvents[m.Ordinal] = m.SourceSubtype
+		}
 		if _, ok := msgTime[m.Ordinal]; !ok {
 			msgTime[m.Ordinal] = m.Timestamp
 		}
@@ -126,9 +133,16 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		if c.EventStatus != "" && c.LastEventContent != "" {
 			text = c.LastEventContent
 		}
+		failed := signals.IsFailure(c.row())
+		// The Codex parser defaults statusless custom outputs to completed.
+		// Interpret the producer's result here so backfill also repairs findings
+		// for already archived transcripts whose source files are gone.
+		if c.EventStatus == "completed" && isCodexPatchOutput(dims.Agent, c.ToolName, c.LastEventSource) {
+			failed = CodexPatchFailed(c.LastEventContent)
+		}
 		in.Messages = append(in.Messages, Message{
 			Ordinal: c.MessageOrdinal, Role: "tool", Text: text,
-			Failed:   signals.IsFailure(c.row()),
+			Failed:   failed,
 			ToolName: c.ToolName, NoiseName: NoiseToolName(c.ToolName, c.Category),
 			CallIndex: c.CallIndex, Timestamp: callTime(c),
 		})
@@ -156,9 +170,8 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		case m.IsSystem || m.SourceSubtype == "tool_result":
 			// System and tool-result rows do not enter the correction stream.
 		case m.Role == "user":
-			in.Messages = append(in.Messages, Message{
-				Ordinal: m.Ordinal, Role: m.Role, Text: m.Content, Timestamp: m.Timestamp,
-			})
+			text, _ := parser.SplitUserImageLines(m.Content)
+			in.Messages = append(in.Messages, Message{Ordinal: m.Ordinal, Role: m.Role, Text: text, Timestamp: m.Timestamp})
 			in.Patterns.UserOrdinals = append(in.Patterns.UserOrdinals, m.Ordinal)
 		case m.Role == "assistant":
 			in.Messages = append(in.Messages, Message{
@@ -176,13 +189,19 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		emitCall(calls[j])
 	}
 
-	ordinals := make([]signals.ToolCallOrdinal, 0, len(calls))
 	for _, c := range calls {
-		in.Patterns.Calls = append(in.Patterns.Calls, c.row())
+		row := c.row()
+		row.SourceSubtype = derivedEvents[c.MessageOrdinal]
+		in.Patterns.Calls = append(in.Patterns.Calls, row)
 		in.Patterns.CallTimes = append(in.Patterns.CallTimes, callTime(c))
-		ordinals = append(ordinals, signals.ToolCallOrdinal{MessageOrdinal: c.MessageOrdinal, ToolName: c.ToolName})
+		if row.SourceSubtype != "" {
+			if in.Patterns.IterationExcluded == nil {
+				in.Patterns.IterationExcluded = make(map[int]bool)
+			}
+			in.Patterns.IterationExcluded[len(in.Patterns.Calls)-1] = true
+		}
 	}
-	in.Patterns.MidTaskCompactions = signals.CountMidTaskCompactions(in.Patterns.CompactBoundaries, ordinals)
+	in.Patterns.MidTaskCompactions = signals.CountMidTaskCompactions(in.Patterns.CompactBoundaries, signals.CompactionCallOrdinals(in.Patterns.Calls))
 	in.Patterns.PressureMax = opts.PressureMax
 	if opts.PressureMax != nil {
 		in.Patterns.PressureAt = peakContextTime(msgs)

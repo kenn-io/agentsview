@@ -2,13 +2,17 @@ package service_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -20,7 +24,7 @@ const fakeAWSKey = "AKIA" + "7QHWN2DKR4FYPLJM"
 // whose content contains the given text. The session has UserMessageCount=2
 // so it is not excluded by the default one-shot filter.
 func seedServiceSearchSession(
-	t *testing.T, d *db.DB, id, project, msgContent string,
+	t *testing.T, d *archivedb.DB, id, project, msgContent string,
 ) {
 	t.Helper()
 	dbtest.SeedSessionWithMessages(t, d, id, project, []db.Message{
@@ -69,12 +73,13 @@ func TestDirectSearchContentFTSSourceGuard(t *testing.T) {
 	assert.Contains(t, err.Error(), "messages only")
 }
 
-// fakeContentStore is a minimal db.Store fake for context-enrichment tests:
+// fakeContentStore is a minimal archivedb.Store fake for context-enrichment tests:
 // only SearchContent and GetMessagesWindow are implemented; every other
 // Store method comes from the embedded nil interface and would panic if a
 // test path reached it (none of these tests exercise anything else).
 type fakeContentStore struct {
-	db.Store
+	mu sync.Mutex
+	archivedb.Store
 	page           db.ContentSearchPage
 	pagesByPattern map[string]db.ContentSearchPage
 	lastFilter     db.ContentSearchFilter
@@ -93,6 +98,8 @@ func contextWindowKey(sessionID string, anchor int) string {
 func (f *fakeContentStore) SearchContent(
 	_ context.Context, filter db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.lastFilter = filter
 	f.filters = append(f.filters, filter)
 	// The fake's pages are complete result sets.
@@ -121,8 +128,8 @@ func TestDirectSearchContentConceptsIntersectAndRankSessions(t *testing.T) {
 	be := service.NewReadOnlyBackend(store)
 
 	res, err := be.SearchContent(t.Context(), service.ContentSearchRequest{
-		Concepts: []string{" auth model ", "retry policy"},
-		Project:  "agentsview", Agent: "codex", SessionID: "target",
+		Concepts: []string{" auth model ", "retry policy"}, Mode: "hybrid",
+		Project: "agentsview", Agent: "codex", SessionID: "target",
 		GitBranchExact: "feature/memory", DateFrom: "2026-08-01",
 		DateTo: "2026-09-20", ExcludeSessionIDs: []string{"current"},
 		Scope: "top", Limit: 10,
@@ -151,8 +158,7 @@ func TestDirectSearchContentConceptsIntersectAndRankSessions(t *testing.T) {
 	assert.InDelta(t, 0.7, *res.Matches[1].Score, 0.0001)
 
 	require.Len(t, store.filters, 2)
-	assert.Equal(t, "auth model", store.filters[0].Pattern)
-	assert.Equal(t, "retry policy", store.filters[1].Pattern)
+	assert.ElementsMatch(t, []string{"auth model", "retry policy"}, []string{store.filters[0].Pattern, store.filters[1].Pattern})
 	for _, filter := range store.filters {
 		assert.Equal(t, "semantic", filter.Mode)
 		assert.Equal(t, "agentsview", filter.Project)
@@ -179,7 +185,6 @@ func TestDirectSearchContentConceptsRejectInvalidRequests(t *testing.T) {
 		{"six", service.ContentSearchRequest{Concepts: []string{"a", "b", "c", "d", "e", "f"}}, "between 2 and 5"},
 		{"blank", service.ContentSearchRequest{Concepts: []string{"a", " "}}, "must not be blank"},
 		{"duplicate", service.ContentSearchRequest{Concepts: []string{"a", " a"}}, "must be distinct"},
-		{"mode", service.ContentSearchRequest{Concepts: []string{"a", "b"}, Mode: "hybrid"}, "mode must be semantic"},
 		{"cursor", service.ContentSearchRequest{Concepts: []string{"a", "b"}, Cursor: 1}, "cursor is not supported"},
 		{"limit", service.ContentSearchRequest{Concepts: []string{"a", "b"}, Limit: 51}, "limit must be between 1 and 50"},
 	} {
@@ -251,6 +256,7 @@ func TestDirectSearchContentConceptsBoundCandidatesAndReportTruncation(t *testin
 // conceptVectorSearcher returns a fixed ranking for each concept and records
 // every candidate count it was asked for.
 type conceptVectorSearcher struct {
+	mu   sync.Mutex
 	hits map[string][]db.VectorHit
 	ks   map[string][]int
 }
@@ -259,6 +265,8 @@ func (s *conceptVectorSearcher) PrepareSemanticSearch(
 	_ context.Context, query string,
 ) (db.VectorSearchPage, int, error) {
 	return func(_ context.Context, k int) ([]db.VectorHit, bool, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		s.ks[query] = append(s.ks[query], k)
 		hits := s.hits[query]
 		return hits[:min(k, len(hits))], len(hits) < k, nil
@@ -366,6 +374,51 @@ func contextWindowFixture(sessionID string, anchor int) []db.Message {
 		{SessionID: sessionID, Ordinal: anchor, Role: "user", Content: "anchor"},
 		{SessionID: sessionID, Ordinal: anchor + 1, Role: "assistant", Content: "after1"},
 		{SessionID: sessionID, Ordinal: anchor + 2, Role: "user", Content: "after2"},
+	}
+}
+
+func TestDirectSearchContentContextCountsVisibleMessages(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	const id = "review"
+	msgs := []db.Message{
+		dbtest.UserMsg(id, 0, "Start"),
+		dbtest.AsstMsg(id, 1, "Which migration?"),
+		dbtest.UserMsg(id, 2, "Notes loaded"),
+		dbtest.UserMsg(id, 3, "<system-reminder>Notes saved</system-reminder>"),
+		dbtest.UserMsg(id, 4, "Settings loaded"),
+		dbtest.AsstMsg(id, 5, "I propose amber"),
+		dbtest.UserMsg(id, 6, "Notes loaded"),
+		dbtest.UserMsg(id, 7, "<system-reminder>Notes saved</system-reminder>"),
+		dbtest.UserMsg(id, 8, "Approved"),
+		dbtest.AsstMsg(id, 9, "Done"),
+	}
+	msgs[2].IsSystem, msgs[4].IsSystem, msgs[6].IsSystem = true, true, true
+	dbtest.SeedSessionWithMessages(t, d, id, "proj", msgs, dbtest.WithMessageCounts(len(msgs), 2))
+	be := service.NewReadOnlyBackend(d)
+	for _, tc := range []struct {
+		pattern       string
+		exclude       bool
+		before, after []int
+	}{
+		{"amber", true, []int{0, 1}, []int{8, 9}},
+		{"amber", false, []int{3, 4}, []int{6, 7}},
+		{"Which", true, []int{0}, []int{5, 8}},
+	} {
+		res, err := be.SearchContent(t.Context(), service.ContentSearchRequest{
+			Pattern: tc.pattern, Mode: "substring", Context: 2, ExcludeSystem: tc.exclude,
+		})
+		require.NoError(t, err)
+		require.Len(t, res.Matches, 1)
+		m := res.Matches[0]
+		require.Len(t, m.ContextBefore, len(tc.before))
+		require.Len(t, m.ContextAfter, len(tc.after))
+		for i, ordinal := range tc.before {
+			assert.Equal(t, ordinal, m.ContextBefore[i].Ordinal)
+		}
+		for i, ordinal := range tc.after {
+			assert.Equal(t, ordinal, m.ContextAfter[i].Ordinal)
+		}
 	}
 }
 
@@ -550,4 +603,55 @@ func TestDirectSearchContentContextSkipsNegativeOrdinal(t *testing.T) {
 	require.Len(t, res.Matches, 1)
 	assert.Nil(t, res.Matches[0].ContextBefore)
 	assert.Nil(t, res.Matches[0].ContextAfter)
+}
+
+type cancelConceptStore struct {
+	archivedb.Store
+	started     chan struct{}
+	canceledErr error
+}
+
+func (s *cancelConceptStore) HasSemantic() bool { return true }
+func (s *cancelConceptStore) ReadOnly() bool    { return true }
+func (s *cancelConceptStore) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db.ContentSearchPage, error) {
+	if f.Pattern == "fail" {
+		select {
+		case <-s.started:
+			return db.ContentSearchPage{}, errors.New("concept failed")
+		case <-ctx.Done():
+			return db.ContentSearchPage{}, ctx.Err()
+		}
+	}
+	close(s.started)
+	<-ctx.Done()
+	s.canceledErr = ctx.Err()
+	return db.ContentSearchPage{}, ctx.Err()
+}
+
+func TestDirectSearchContentConceptsCancelsOtherLeg(t *testing.T) {
+	store := &cancelConceptStore{started: make(chan struct{})}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, err := service.NewReadOnlyBackend(store).SearchContent(ctx, service.ContentSearchRequest{Concepts: []string{"fail", "blocked"}})
+	require.ErrorContains(t, err, "concept failed")
+	assert.ErrorIs(t, store.canceledErr, context.Canceled)
+}
+
+func TestContentContextSkipsWithdrawnMessages(t *testing.T) {
+	t.Parallel()
+	store := &fakeContentStore{
+		page: db.ContentSearchPage{Matches: []db.ContentMatch{{SessionID: "s", Ordinal: 1}}},
+		windows: map[string][]db.Message{
+			contextWindowKey("s", 1): {
+				{Ordinal: 0, IsSystem: true, SourceSubtype: "withdrawn", Content: "old"},
+				{Ordinal: 1, Content: "new"},
+				{Ordinal: 2, IsSystem: true, Content: "notice"},
+			},
+		},
+	}
+	res, err := service.NewReadOnlyBackend(store).SearchContent(t.Context(), service.ContentSearchRequest{Pattern: "new", Context: 1})
+	require.NoError(t, err)
+	require.Len(t, res.Matches, 1)
+	assert.Empty(t, res.Matches[0].ContextBefore)
+	assert.Len(t, res.Matches[0].ContextAfter, 1)
 }

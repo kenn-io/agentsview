@@ -16,79 +16,16 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
-
-// A result moved to a derived id keeps its retry flag, so an incomplete
-// parse is not stamped current under the new id.
-func TestSourceCollisionKeepsRetryFlag(t *testing.T) {
-	root := t.TempDir()
-	chats := filepath.Join(root, "tmp", "hash", "chats")
-	require.NoError(t, os.MkdirAll(chats, 0o755))
-	owner := filepath.Join(chats, "session-2026-01-01T09-00-owner.json")
-	other := filepath.Join(chats, "session-2026-01-01T10-00-other.json")
-	for _, path := range []string{owner, other} {
-		require.NoError(t, os.WriteFile(path, []byte("{}"), 0o644))
-	}
-	database := openTestDB(t)
-	const id = "gemini:shared"
-	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
-		ID: id, Project: "p", Machine: "local", Agent: string(parser.AgentGemini), FilePath: &owner,
-	}))
-	provider, ok := parser.NewProvider(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	e := NewEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local",
-	})
-	t.Cleanup(e.Close)
-
-	res := processResult{
-		results: []parser.ParseResult{{Session: parser.ParsedSession{
-			ID: id, Agent: parser.AgentGemini, File: parser.FileInfo{Path: other},
-			ParentSessionID: "gemini:spawner", RelationshipType: parser.RelSubagent,
-		}}},
-		retrySessionIDs: map[string]bool{id: true},
-	}
-	e.applyProviderFilePathPolicies(t.Context(), provider, parser.AgentGemini, other, &res, e.idPrefix)
-
-	require.Len(t, res.results, 1)
-	altID := parser.AltSessionID(id, other)
-	assert.Equal(t, altID, res.results[0].Session.ID)
-	assert.True(t, res.needsRetryForSession(altID))
-	// The derived session links to the session it shares an id with, even
-	// when its parser recorded another parent.
-	assert.Equal(t, id, res.results[0].Session.ParentSessionID)
-	assert.Equal(t, parser.RelContinuation, res.results[0].Session.RelationshipType)
-}
-
-// A failed ownership lookup skips the source this pass so it retries, rather
-// than treating the id as unowned.
-func TestSourceCollisionLookupErrorSkipsSource(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "tmp", "hash", "chats", "session-2026-01-01T10-00-a.json")
-	provider, ok := parser.NewProvider(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	e := NewEngine(t.Context(), openTestDB(t), EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local",
-	})
-	t.Cleanup(e.Close)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	res := processResult{results: []parser.ParseResult{{Session: parser.ParsedSession{
-		ID: "gemini:shared", Agent: parser.AgentGemini, File: parser.FileInfo{Path: path},
-	}}}}
-	e.applyProviderFilePathPolicies(ctx, provider, parser.AgentGemini, path, &res, e.idPrefix)
-
-	require.Error(t, res.err)
-	assert.Contains(t, res.err.Error(), "session path records")
-	assert.True(t, res.noCacheSkip)
-	assert.Empty(t, res.results)
-}
 
 // Every sync pass, watcher-driven ones included, starts without the previous
 // pass's claims, so a claim whose write never landed can't push a file onto a
 // derived id.
 func TestChangedPathSyncResetsSourceClaims(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	chats := filepath.Join(root, "tmp", "hash", "chats")
 	require.NoError(t, os.MkdirAll(chats, 0o755))
@@ -101,7 +38,7 @@ func TestChangedPathSyncResetsSourceClaims(t *testing.T) {
 	t.Cleanup(e.Close)
 	stale := filepath.Join(chats, "session-2026-01-01T09-00-stale.json")
 	require.NoError(t, os.WriteFile(stale, []byte("{}"), 0o644))
-	e.sourceClaims = map[string]string{"gemini:shared": stale}
+	e.files.SourceClaims = map[string]string{"gemini:shared": stale}
 
 	require.NoError(t, e.SyncPathsContext(t.Context(), []string{path}))
 
@@ -150,9 +87,9 @@ func TestS3CursorSharedSessionProjects(t *testing.T) {
 			mtime := time.Unix(100, 0)
 			var fetches atomic.Int32
 			var beforeFetch func() error
-			oldFetch := fetchS3Object
-			t.Cleanup(func() { fetchS3Object = oldFetch })
-			fetchS3Object = func(uri string) (io.ReadCloser, error) {
+			oldFetch := sourcefile.FetchS3Object
+			t.Cleanup(func() { sourcefile.FetchS3Object = oldFetch })
+			sourcefile.FetchS3Object = func(uri string) (io.ReadCloser, error) {
 				if beforeFetch != nil {
 					if err := beforeFetch(); err != nil {
 						return nil, err
@@ -166,7 +103,7 @@ func TestS3CursorSharedSessionProjects(t *testing.T) {
 			database := openTestDB(t)
 			def, ok := parser.AgentByType(parser.AgentCursor)
 			require.True(t, ok)
-			provider := &processFixtureProvider{Def: def, Caps: parser.Capabilities{
+			provider := &syncfixture.FixtureProvider{Def: def, Caps: parser.Capabilities{
 				Source: parser.SourceCapabilities{DiscoverSources: parser.CapabilitySupported, SharedSessionIDs: parser.CapabilitySupported},
 			}}
 			source := func(i int) parser.SourceRef {
@@ -184,15 +121,15 @@ func TestS3CursorSharedSessionProjects(t *testing.T) {
 			newEngine := func(roots []string) *Engine {
 				engine := NewEngine(t.Context(), database, EngineConfig{
 					AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: roots}, Machine: "local",
-					DisableFilesystemProjectDiscovery: true, ProviderFactories: []parser.ProviderFactory{processFixtureFactory{provider: provider}},
+					DisableFilesystemProjectDiscovery: true, ProviderFactories: []parser.ProviderFactory{syncfixture.FixtureFactory{Provider: provider}},
 				})
 				t.Cleanup(engine.Close)
-				engine.workerCountOverride = 2
+				engine.writer.WorkerCountOverride = 2
 				return engine
 			}
 			engine := newEngine(roots)
 			if tt.batch {
-				provider.discovered = []parser.SourceRef{source(tt.order[0]), source(tt.order[1])}
+				provider.Discovered = []parser.SourceRef{source(tt.order[0]), source(tt.order[1])}
 				require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 				for i, uri := range paths {
 					storedIDs, err := database.ListSessionIDsByFilePath(t.Context(), uri, "cursor")
@@ -210,7 +147,7 @@ func TestS3CursorSharedSessionProjects(t *testing.T) {
 						engine.Close()
 						engine = newEngine(roots[i : i+1])
 					}
-					provider.discovered = []parser.SourceRef{source(i)}
+					provider.Discovered = []parser.SourceRef{source(i)}
 					stats := engine.SyncAll(t.Context(), nil)
 					require.Zero(t, stats.Failed)
 				}
@@ -230,16 +167,16 @@ func TestS3CursorSharedSessionProjects(t *testing.T) {
 				}))
 				if tt.cachedLost {
 					// Main cached the first object before the second overwrote its row.
-					engine.cacheSkip(paths[0], mtime.UnixNano(), "s3-meta:stable")
+					engine.writer.CacheSkip(paths[0], mtime.UnixNano(), "s3-meta:stable")
 				}
 			}
-			provider.discovered = []parser.SourceRef{source(0), source(1)}
+			provider.Discovered = []parser.SourceRef{source(0), source(1)}
 			if tt.lookupError {
-				oldLookup := lookupS3Provider
-				t.Cleanup(func() { lookupS3Provider = oldLookup })
-				lookupS3Provider = func(agent parser.AgentType) (parser.S3Provider, bool) {
+				oldLookup := sourcefile.LookupS3Provider
+				t.Cleanup(func() { sourcefile.LookupS3Provider = oldLookup })
+				sourcefile.LookupS3Provider = func(agent parser.AgentType) (parser.S3Provider, bool) {
 					// A maintenance handoff temporarily closes the archive's connections.
-					lookupS3Provider = oldLookup
+					sourcefile.LookupS3Provider = oldLookup
 					require.NoError(t, database.CloseConnections(t.Context()))
 					_, err := database.ListSessionIDsByFilePath(t.Context(), paths[0], "cursor")
 					require.Error(t, err)
@@ -279,7 +216,7 @@ func TestS3CursorSharedSessionProjects(t *testing.T) {
 				missing, err := database.ListSessionIDsByFilePath(t.Context(), paths[0], "cursor")
 				require.NoError(t, err)
 				require.Empty(t, missing, "main's cached overwritten source remains missing after ordinary sync")
-				needsResync, _, err := db.ArchiveResyncState(t.Context(), database.Path())
+				needsResync, _, _, err := db.ArchiveResyncState(t.Context(), database.Path())
 				require.NoError(t, err)
 				require.True(t, needsResync, "the data-version bump must schedule recovery")
 			}
@@ -303,9 +240,9 @@ func TestS3CursorSharedSessionProjects(t *testing.T) {
 					require.NoError(t, err)
 					require.NotNil(t, session)
 					assert.Equal(t, "host-a", session.Machine)
-					assert.Equal(t, uri, derefString(session.FilePath))
+					assert.Equal(t, uri, sessionwrite.DerefString(session.FilePath))
 					if ids[i] != baseID {
-						assert.Equal(t, baseID, derefString(session.ParentSessionID))
+						assert.Equal(t, baseID, sessionwrite.DerefString(session.ParentSessionID))
 						assert.Equal(t, "continuation", session.RelationshipType)
 					}
 					messages, err := database.GetAllMessages(t.Context(), ids[i])
@@ -358,7 +295,7 @@ func TestS3CursorSharedSessionProjects(t *testing.T) {
 				`{"role":"user","message":{"content":"Project B"}}` + "\n" + `{"role":"assistant","message":{"content":"Answer B updated"}}` + "\n",
 			}[upgrade]
 			answers[upgrade] += " updated"
-			provider.discovered = []parser.SourceRef{source(0), source(1)}
+			provider.Discovered = []parser.SourceRef{source(0), source(1)}
 			stats = engine.SyncAllSince(t.Context(), mtime.Add(time.Hour), nil)
 			require.Zero(t, stats.Failed)
 			verify()

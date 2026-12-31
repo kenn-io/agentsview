@@ -1,9 +1,12 @@
 package remotesync
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"sync"
+
+	"go.kenn.io/agentsview/internal/lockctx"
 )
 
 type cleanupRetrier interface {
@@ -47,7 +50,19 @@ func (r *CleanupRegistry) Run(
 ) (SyncStats, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.runLocked(run)
+}
 
+// RunCtx stops waiting for the registry when ctx is canceled.
+func (r *CleanupRegistry) RunCtx(ctx context.Context, run func() (SyncStats, error)) (SyncStats, error) {
+	if err := lockctx.Lock(ctx, &r.mu); err != nil {
+		return SyncStats{}, err
+	}
+	defer r.mu.Unlock()
+	return r.runLocked(run)
+}
+
+func (r *CleanupRegistry) runLocked(run func() (SyncStats, error)) (SyncStats, error) {
 	if r.pending != nil {
 		if pending := retryCleanup(r.pending); pending != nil {
 			r.pending = pending

@@ -17,6 +17,7 @@ import type {
 } from "../models";
 
 import { orvalFetch } from "../../runtime.ts";
+import { orvalRequest } from "../../runtime.ts";
 
 export const getPostApiV1EmbeddingsBuildUrl = () => {
   return `/api/v1/embeddings/build`;
@@ -197,6 +198,22 @@ export const postApiV1EmbeddingsGenerationsByIdRetire = async (
   });
 };
 
+export const getDeleteApiV1EmbeddingsSetupUrl = () => {
+  return `/api/v1/embeddings/setup`;
+};
+
+/**
+ * @summary Turn off search by meaning
+ */
+export const deleteApiV1EmbeddingsSetup = async (
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<void> => {
+  return orvalFetch<void>(getDeleteApiV1EmbeddingsSetupUrl(), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
 export const getPostApiV1EmbeddingsSetupUrl = () => {
   return `/api/v1/embeddings/setup`;
 };
@@ -261,5 +278,21 @@ export const getApiV1EmbeddingsStatus = async (
   return orvalFetch<VectorBuildStatus>(getGetApiV1EmbeddingsStatusUrl(params), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getPostApiV1EmbeddingsSwitchDrainUrl = () => {
+  return `/api/v1/embeddings/switch-drain`;
+};
+
+/**
+ * @summary Wait for embeddings builds before switching
+ */
+export const postApiV1EmbeddingsSwitchDrain = async (
+  options?: Parameters<typeof orvalRequest>[1],
+): Promise<Response> => {
+  return orvalRequest<Response>(getPostApiV1EmbeddingsSwitchDrainUrl(), {
+    ...options,
+    method: "POST",
   });
 };

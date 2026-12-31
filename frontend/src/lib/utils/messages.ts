@@ -29,18 +29,55 @@ export const HOOK_SUBTYPES = new Set([
   "stop_hook_summary",
 ]);
 
-// Subtypes the Claude parser promotes into visible system messages
-// that the SPA renders via SystemBoundaryCard. These must pass
-// through the MessageList filter even though is_system=true.
+/** Subtype of a Pi `/skill:NAME` expansion stored as its own system row. */
+export const SKILL_INVOCATION_SUBTYPE = "skill_invocation";
+
+export function delegationSubtype(m: Message): string | undefined {
+  if (m.source_subtype && m.source_type !== "SYSTEM_MESSAGE") return m.source_subtype;
+  if (!m.is_system) return m.source_subtype || undefined;
+  const content = m.content.trim();
+  if (
+    content.startsWith("[Message] ") &&
+    content.includes(" sender=") &&
+    content.includes(" content=")
+  ) {
+    return "peer_message";
+  }
+  return m.source_subtype || undefined;
+}
+
+/** System cards whose text in-session find searches. */
+export const SEARCHABLE_CARD_SUBTYPES = new Set([
+  "peer_message",
+  "task_report",
+  "pull_request_update",
+  "scheduled_prompt",
+  "hook_reply",
+]);
+
+// Subtypes the parsers, or foldDeliveries, promote into visible system messages. Most render via
+// SystemBoundaryCard; skill_invocation renders as an ordinary message row
+// (see isSkillInvocationMessage). These must pass through the MessageList
+// filter even though is_system=true.
 const VISIBLE_SYSTEM_SUBTYPES = new Set([
+  SKILL_INVOCATION_SUBTYPE,
   "continuation",
   "resume",
   "interrupted",
   "task_notification",
   "stop_hook",
-  "peer_message",
+  ...SEARCHABLE_CARD_SUBTYPES,
   ...HOOK_SUBTYPES,
 ]);
+
+/**
+ * Reports whether the message is a skill expansion row. It stays on role
+ * "user" but is not a prompt; the transcript renders its
+ * `[Skill: NAME]...[/Skill]` content as a collapsed skill block.
+ */
+export function isSkillInvocationMessage(m: Message): boolean {
+  return m.is_system === true && m.source_subtype === SKILL_INVOCATION_SUBTYPE;
+}
 
 /**
  * Reports whether the transcript renders this message as a system boundary
@@ -48,10 +85,10 @@ const VISIBLE_SYSTEM_SUBTYPES = new Set([
  * rows on role "user" so analytics do not count them as assistant replies,
  * so the role alone cannot tell them apart.
  */
-export function isSystemBoundaryMessage(m: Message): m is Message & { source_subtype: string } {
-  if (m.is_compact_boundary) return false;
-  if (!m.is_system) return false;
-  return !!m.source_subtype && m.source_subtype !== "compact_boundary";
+export function systemBoundarySubtype(m: Message): string | undefined {
+  if (m.is_compact_boundary || !m.is_system || isSkillInvocationMessage(m)) return undefined;
+  const subtype = delegationSubtype(m);
+  return subtype && subtype !== "compact_boundary" ? subtype : undefined;
 }
 
 /** Reports whether the message carries imported hook output. */
@@ -70,15 +107,15 @@ export function isHookSuccessMessage(m: Message): boolean {
  * then falls back to prefix detection for parsers that don't set it.
  *
  * Compact boundary messages and promoted system-subtype messages
- * (continuation, resume, interrupted, task_notification, stop_hook,
- * peer_message)
- * are system-flagged but rendered as dividers/cards, so they are
+ * (VISIBLE_SYSTEM_SUBTYPES) are system-flagged but rendered as dividers/cards, so they are
  * kept visible here. Hook output rows are system-flagged too and are
  * rendered as their own card, so they stay visible as well.
  */
+// Keep row visibility in sync with markdownHiddenRow in internal/server/export_markdown_filter.go.
 export function isSystemMessage(m: Message): boolean {
   if (m.is_compact_boundary) return false;
-  if (m.source_subtype && VISIBLE_SYSTEM_SUBTYPES.has(m.source_subtype)) {
+  const subtype = delegationSubtype(m);
+  if (subtype && VISIBLE_SYSTEM_SUBTYPES.has(subtype)) {
     return false;
   }
   if (m.is_system) return true;
@@ -154,9 +191,37 @@ export interface MessagePreview {
   isShell: boolean;
 }
 
+// Keep this format in sync with the archive's leading attachment lines.
+const userImageLine =
+  /^!\[image\]\((asset:\/\/[a-f0-9]{64}\.(?:png|jpg|jpeg|webp|gif)|data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+)\)$/;
+export const IMAGE_UNAVAILABLE = "[image unavailable]";
+
+export function splitUserImageLines(content: string) {
+  const groups: (string[] | null)[] = [];
+  let start = 0;
+  while (start < content.length) {
+    const newline = content.indexOf("\n", start);
+    const end = newline === -1 ? content.length : newline;
+    const line = content.slice(start, end);
+    const ref = userImageLine.exec(line)?.[1];
+    if (ref) {
+      const group = groups.at(-1);
+      if (group) group.push(ref);
+      else groups.push([ref]);
+    } else if (line === IMAGE_UNAVAILABLE) {
+      groups.push(null);
+    } else {
+      break;
+    }
+    start = newline === -1 ? end : end + 1;
+  }
+  if (start !== 0 && content[start] === "\n") start++;
+  return { groups, text: content.slice(start) };
+}
+
 /**
  * Build a one-line preview of a session's first message.
- * A leading `<system-reminder>` envelope, bare or attributed, is dropped first.
+ * Drop leading image attachments and a bare or attributed `<system-reminder>` envelope.
  * Claude Code's shell-shortcut wrappers are replaced with the human-typed form
  * and flagging whether the original was a shell shortcut so the
  * caller can render the label as code.
@@ -166,16 +231,17 @@ export interface MessagePreview {
  */
 export function previewMessage(text: string | null | undefined): MessagePreview {
   if (!text) return { text: "", isShell: false };
-  const source = stripLeadingReminderEnvelopes(text);
+  const { text: prompt } = splitUserImageLines(text);
+  const source = stripLeadingReminderEnvelopes(prompt);
   const isShell = /<bash-(?:input|stdout|stderr)>/.test(source);
   const out = source
     .replace(/<bash-input>([\s\S]*?)<\/bash-input>/g, (_, cmd: string) => `!${cmd.trim()}`)
     .replace(/<bash-(?:stdout|stderr)>([\s\S]*?)<\/bash-(?:stdout|stderr)>/g, (_, body: string) =>
       body.trim(),
     );
-  if (source !== text && !out.trim()) {
-    const originalIsShell = /<bash-(?:input|stdout|stderr)>/.test(text);
-    const originalOut = text
+  if (source !== prompt && !out.trim()) {
+    const originalIsShell = /<bash-(?:input|stdout|stderr)>/.test(prompt);
+    const originalOut = prompt
       .replace(/<bash-input>([\s\S]*?)<\/bash-input>/g, (_, cmd: string) => `!${cmd.trim()}`)
       .replace(/<bash-(?:stdout|stderr)>([\s\S]*?)<\/bash-(?:stdout|stderr)>/g, (_, body: string) =>
         body.trim(),
@@ -183,6 +249,34 @@ export function previewMessage(text: string | null | undefined): MessagePreview 
     return { text: originalOut, isShell: originalIsShell };
   }
   return { text: out, isShell };
+}
+
+// Claude Code stores a shell shortcut's output as its own user row that
+// wraps the entire output in a stdout or stderr block.
+const SHELL_OUTPUT_RE = /^<bash-(stdout|stderr)>[\s\S]*<\/bash-\1>$/;
+
+/**
+ * Reports whether a message is a prompt someone typed: not injected
+ * context, tool output stored on the user role, shell output, or a
+ * boundary card.
+ */
+export function isPromptMessage(m: Message): boolean {
+  if (m.role !== "user" || m.is_compact_boundary || m.is_system) return false;
+  if (m.source_subtype === "tool_result") return false;
+  if (SHELL_OUTPUT_RE.test(stripLeadingReminderEnvelopes(m.content).trim())) return false;
+  return !isSystemMessage(m);
+}
+
+/**
+ * Reports whether the transcript can show a message's text literally: a
+ * prompt other than a `!` shell command, which is one complete wrapper tag.
+ */
+export function isTypedPrompt(m: Message): boolean {
+  if (!isPromptMessage(m)) return false;
+  const source = stripLeadingReminderEnvelopes(splitUserImageLines(m.content).text);
+  const text = source.trim();
+  const close = "</bash-input>";
+  return !(text.startsWith("<bash-input>") && text.indexOf(close) === text.length - close.length);
 }
 
 /** Plain-text variant of `previewMessage` for non-visual callers

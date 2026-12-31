@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 )
 
@@ -172,25 +173,25 @@ func (s *Store) FrictionPendingDates(ctx context.Context, first, last string, lo
 
 const frictionSubjectsSQL = `
  WITH candidates AS (
-  SELECT s.id, '' AS digest_date
+  SELECT s.id
   FROM sessions s
   WHERE s.deleted_at IS NULL
    AND COALESCE(s.ended_at, s.started_at) >= $1
    AND COALESCE(s.ended_at, s.started_at) < $2
    AND NOT EXISTS (SELECT 1 FROM friction_digest_sessions ds WHERE ds.subject_id = s.id)
   UNION ALL
-  SELECT subject_id, date FROM friction_digest_sessions WHERE $3 AND date = $4
+  SELECT subject_id FROM friction_digest_sessions WHERE $3 AND date = $4
  )
  SELECT s.id, s.machine, COALESCE(s.file_path, ''), s.agent,
   (s.parent_session_id IS NOT NULL AND s.relationship_type = 'subagent'),
   COALESCE(s.ended_at, s.started_at), s.friction_rules_version,
-  c.digest_date, s.%s::text
+  s.%s::text
  FROM candidates c JOIN sessions s ON s.id = c.id
- WHERE s.deleted_at IS NULL AND s.friction_rules_version NOT LIKE '%%:skipped'`
+ WHERE s.deleted_at IS NULL`
 
 func (s *Store) FrictionSubjectsForDate(
 	ctx context.Context, date string, loc *time.Location, includeDigested bool,
-) ([]db.FrictionSubject, error) {
+) ([]frictiondb.FrictionSubject, error) {
 	from, to, err := db.FrictionDayBounds(date, loc)
 	if err != nil {
 		return nil, err
@@ -209,23 +210,21 @@ func (s *Store) FrictionSubjectsForDate(
 		return nil, fmt.Errorf("listing friction subjects: %w", err)
 	}
 	defer rows.Close()
-	out := []db.FrictionSubject{}
+	out := []frictiondb.FrictionSubject{}
 	for rows.Next() {
 		var (
-			sub        db.FrictionSubject
-			machine    string
-			last       sql.NullTime
-			digestDate string
+			sub     frictiondb.FrictionSubject
+			machine string
+			last    sql.NullTime
 		)
 		if err := rows.Scan(&sub.SubjectID, &machine, &sub.FilePath, &sub.Agent,
-			&sub.IsSubAgent, &last, &sub.RulesVersion, &digestDate, &sub.SessionVersion); err != nil {
+			&sub.IsSubAgent, &last, &sub.RulesVersion, &sub.SessionVersion); err != nil {
 			return nil, fmt.Errorf("scanning friction subject: %w", err)
 		}
 		if last.Valid {
 			sub.LastActivity = last.Time.UTC()
 		}
 		sub.SubjectKind = friction.SubjectSession
-		sub.AlreadyDigested = digestDate != ""
 		sub.Machine = machine
 		if label := labels[machine]; label != "" {
 			sub.Machine = label
@@ -303,8 +302,8 @@ func (s *Store) frictionFindingsChunk(
 }
 
 func (s *Store) SaveFrictionDigest(
-	ctx context.Context, d db.FrictionDigest,
-	subjects []db.FrictionDigestSubject, patterns []db.FrictionPatternUpdate,
+	ctx context.Context, d frictiondb.FrictionDigest,
+	subjects []frictiondb.FrictionDigestSubject, patterns []frictiondb.FrictionPatternUpdate,
 ) error {
 	column, err := sessionVersionColumnPG(ctx, s.pg)
 	if err != nil {
@@ -327,13 +326,13 @@ func (s *Store) SaveFrictionDigest(
 		var version string
 		err := tx.QueryRowContext(ctx, `SELECT `+column+`::text FROM sessions WHERE id = $1`, sub.SubjectID).Scan(&version)
 		if errors.Is(err, sql.ErrNoRows) {
-			return db.ErrFrictionSubjectsChanged
+			return frictiondb.ErrFrictionSubjectsChanged
 		}
 		if err != nil {
 			return fmt.Errorf("checking friction session version: %w", err)
 		}
 		if version != sub.SessionVersion {
-			return db.ErrFrictionSubjectsChanged
+			return frictiondb.ErrFrictionSubjectsChanged
 		}
 	}
 	if d.Revision <= 1 {
@@ -363,7 +362,7 @@ func (s *Store) SaveFrictionDigest(
 	if n, err := res.RowsAffected(); err != nil {
 		return fmt.Errorf("writing friction digest %s: %w", d.Date, err)
 	} else if n == 0 {
-		return db.ErrFrictionDigestConflict
+		return frictiondb.ErrFrictionDigestConflict
 	}
 	for _, sub := range subjects {
 		res, err := tx.ExecContext(ctx, `
@@ -381,7 +380,7 @@ func (s *Store) SaveFrictionDigest(
 				return fmt.Errorf("checking friction membership: %w", err)
 			}
 			if date != d.Date {
-				return db.ErrFrictionMembershipConflict
+				return frictiondb.ErrFrictionMembershipConflict
 			}
 		}
 	}
@@ -395,7 +394,7 @@ func (s *Store) SaveFrictionDigest(
 				kind = EXCLUDED.kind,
 				title = EXCLUDED.title,
 				occurrence_count = friction_patterns.occurrence_count + EXCLUDED.occurrence_count,
-				session_count = friction_patterns.session_count + 1,
+				session_count = friction_patterns.session_count + LEAST(EXCLUDED.occurrence_count, 1),
 				first_seen_date = LEAST(friction_patterns.first_seen_date, EXCLUDED.first_seen_date),
 				last_subject_id = CASE WHEN EXCLUDED.last_seen_date >= friction_patterns.last_seen_date
 					THEN EXCLUDED.last_subject_id ELSE friction_patterns.last_subject_id END,
@@ -412,9 +411,9 @@ func (s *Store) SaveFrictionDigest(
 	return nil
 }
 
-func (s *Store) GetFrictionDigest(ctx context.Context, date string) (*db.FrictionDigest, error) {
+func (s *Store) GetFrictionDigest(ctx context.Context, date string) (*frictiondb.FrictionDigest, error) {
 	var (
-		d                     db.FrictionDigest
+		d                     frictiondb.FrictionDigest
 		snapshot, summary, md string
 	)
 	err := s.pg.QueryRowContext(ctx, `
@@ -475,21 +474,9 @@ func (s *Store) UpdateFrictionDigestRender(
 	if n, err := res.RowsAffected(); err != nil {
 		return fmt.Errorf("re-rendering friction digest %s: %w", date, err)
 	} else if n == 0 {
-		return db.ErrFrictionDigestConflict
+		return frictiondb.ErrFrictionDigestConflict
 	}
 	return nil
-}
-
-func (s *Store) FrictionUsageForSessions(
-	ctx context.Context, sessionIDs []string,
-) (map[string]db.FrictionSessionUsage, error) {
-	return db.FrictionUsageForSessionsFrom(ctx, s, sessionIDs)
-}
-
-func (s *Store) FrictionArchiveSpend(
-	ctx context.Context, from, to string, loc *time.Location,
-) (*db.FrictionArchiveSpendSummary, error) {
-	return db.FrictionArchiveSpendFrom(ctx, s, from, to, loc)
 }
 
 // FrictionDigestDates lists stored dates without loading their snapshots.

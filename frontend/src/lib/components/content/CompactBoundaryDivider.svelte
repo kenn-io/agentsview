@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { Disclosure } from "@kenn-io/kit-ui";
+  import { Disclosure, overlayScrollbars } from "@kenn-io/kit-ui";
   import type { DbMessage as Message } from "../../api/generated/index.js";
-  import { formatTimestamp } from "../../utils/format.js";
+  import { ui } from "../../stores/ui.svelte.js";
+  import { formatTimestamp, truncate } from "../../utils/format.js";
   import { RefreshCwIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
 
@@ -15,9 +16,7 @@
   let preview = $derived.by(() => {
     if (content.length === 0) return "";
     const firstLine = content.split("\n")[0]!;
-    return firstLine.length > 140
-      ? firstLine.slice(0, 140) + "…"
-      : firstLine;
+    return truncate(firstLine, 141);
   });
   let hasMore = $derived(content.length > 0 && content !== preview);
 </script>
@@ -31,7 +30,7 @@
     {m.compact_boundary_label()}
     {#if message.timestamp}
       <span class="boundary-time">
-        &middot; {formatTimestamp(message.timestamp)}
+        &middot; {formatTimestamp(message.timestamp, ui.alwaysShowYear)}
       </span>
     {/if}
   </span>
@@ -44,7 +43,7 @@
         <span class="boundary-summary">{preview}</span>
       {/snippet}
       {#snippet meta()}{m.compact_boundary_show_full_summary()}{/snippet}
-      <pre class="boundary-full">{content}</pre>
+      <pre class="boundary-full" {@attach overlayScrollbars({ axis: "x" })}>{content}</pre>
     </Disclosure>
   {:else}
     <div class="boundary-preview">{preview}</div>
@@ -66,9 +65,7 @@
   .boundary-line {
     flex: 1;
     height: 1px;
-    background: color-mix(
-      in srgb, var(--accent-amber) 35%, transparent
-    );
+    background: color-mix(in srgb, var(--accent-amber) 35%, transparent);
   }
   .boundary-label {
     display: inline-flex;
@@ -90,16 +87,12 @@
   :global(.boundary-details) {
     margin: 4px 12px 6px;
     padding: 6px 10px;
-    background: color-mix(
-      in srgb, var(--accent-amber) 8%, transparent
-    );
-    border-left: 2px solid
-      color-mix(in srgb, var(--accent-amber) 50%, transparent);
+    background: color-mix(in srgb, var(--accent-amber) 8%, transparent);
+    border-left: 2px solid color-mix(in srgb, var(--accent-amber) 50%, transparent);
     color: var(--text-secondary);
     font-size: 12px;
     line-height: 1.5;
-    border-radius: 0 var(--radius-sm, 4px)
-      var(--radius-sm, 4px) 0;
+    border-radius: 0 var(--radius-sm, 4px) var(--radius-sm, 4px) 0;
   }
   /* Match the short preview's text in the shared toggle row. */
   .boundary-summary {

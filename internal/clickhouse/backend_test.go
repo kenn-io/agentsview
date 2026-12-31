@@ -1,12 +1,16 @@
 package clickhouse
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -34,4 +38,64 @@ func TestNewPusherRejectsNegativePushBatchSize(t *testing.T) {
 		PushBatchSize: -1,
 	}, nil, storage.PusherOptions{})
 	require.EqualError(t, err, "clickhouse push_batch_size must be at least 1, got -1")
+}
+
+func TestNewChecksConnectivityAndToleratesMissingDatabase(t *testing.T) {
+	local := dbtest.OpenTestDB(t)
+
+	for _, tc := range []struct {
+		name string
+		url  string
+	}{
+		{name: "unreachable native", url: "clickhouse://127.0.0.1:1/agentsview"},
+		{name: "unreachable http", url: "http://127.0.0.1:1/agentsview"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := New(t.Context(), Target{URL: tc.url}, local, "test", storage.PusherOptions{})
+			if s != nil {
+				t.Cleanup(func() { _ = s.Close() })
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "connecting to clickhouse")
+		})
+	}
+
+	t.Run("missing mirror database succeeds without holding a connection", func(t *testing.T) {
+		var requests int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests++
+			w.Header().Set("X-ClickHouse-Exception-Code", "81")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, "Code: 81. DB::Exception: Database agentsview_missing does not exist. (UNKNOWN_DATABASE)")
+		}))
+		t.Cleanup(srv.Close)
+
+		s, err := New(
+			t.Context(), Target{URL: srv.URL + "/agentsview_missing"},
+			local, "test", storage.PusherOptions{},
+		)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+		assert.Positive(t, requests, "New must probe the ClickHouse server")
+		assert.Nil(t, s.conn, "a missing database leaves connection creation to EnsureSchema")
+	})
+
+	t.Run("authentication error fails immediately", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-ClickHouse-Exception-Code", "516")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = fmt.Fprint(w, "Code: 516. DB::Exception: Authentication failed. (AUTHENTICATION_FAILED)")
+		}))
+		t.Cleanup(srv.Close)
+
+		s, err := New(
+			t.Context(), Target{URL: srv.URL + "/agentsview"},
+			local, "test", storage.PusherOptions{},
+		)
+		if s != nil {
+			t.Cleanup(func() { _ = s.Close() })
+		}
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "connecting to clickhouse")
+	})
 }

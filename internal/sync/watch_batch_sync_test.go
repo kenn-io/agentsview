@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -13,8 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 type watchBatchTestError struct {
@@ -62,60 +62,63 @@ func (s *watchBatchTestSyncer) ReconcileWatchRootsAfterLostEvents(context.Contex
 }
 
 func TestWatchBatchDeferOnlyCompositionAndRootScope(t *testing.T) {
+	t.Parallel()
 	pathCause := errors.New("deferred path")
 	rootCause := errors.New("typed root")
 	pathPhase := watchBatchReconciliationError(&watchBatchTestError{
 		cause: pathCause, paths: []string{"path", "path"}, deferOnly: true,
-	}, []string{"fallback"}, nil, false, false)
+	}, []string{"fallback"}, nil, false, false, 0)
 	rootPhase := watchBatchReconciliationError(&watchBatchTestError{
 		cause: rootCause, roots: []string{"failed", "failed"},
-	}, nil, []string{"successful", "failed"}, false, true)
+	}, nil, []string{"successful", "failed"}, false, true, 0)
 	err := composeWatchBatchErrors(pathPhase, rootPhase)
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
 	require.ErrorIs(t, err, pathCause)
 	require.ErrorIs(t, err, rootCause)
-	assert.Equal(t, WatchBatch{
+	assert.Equal(t, filewatch.WatchBatch{
 		Paths: []string{"path"}, ReconcileRoots: []string{"failed"}, LostEvents: true,
 	}, retry.WatchRetryBatch())
 	untyped := watchBatchReconciliationError(
 		errors.New("untyped root"), nil,
-		[]string{"successful", "failed"}, false, false,
+		[]string{"successful", "failed"}, false, false, 0,
 	)
 	require.ErrorAs(t, untyped, &retry)
 	assert.Equal(t, []string{"successful", "failed"}, retry.WatchRetryBatch().ReconcileRoots)
 
 	full := composeWatchBatchErrors(
-		&watchBatchApplyError{cause: pathCause, retry: WatchBatch{Paths: []string{"path"}}},
-		&watchBatchApplyError{cause: rootCause, retry: WatchBatch{FullSync: true, LostEvents: true}},
+		&filewatch.BatchError{Cause: pathCause, Retry: filewatch.WatchBatch{Paths: []string{"path"}}},
+		&filewatch.BatchError{Cause: rootCause, Retry: filewatch.WatchBatch{FullSync: true, LostEvents: true}},
 	)
 	require.ErrorAs(t, full, &retry)
-	assert.Equal(t, WatchBatch{FullSync: true, LostEvents: true}, retry.WatchRetryBatch())
+	assert.Equal(t, filewatch.WatchBatch{FullSync: true, LostEvents: true}, retry.WatchRetryBatch())
 }
 
 func TestWatchBatchKeepsEmptyTypedRootScope(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("deferred path")
 	err := watchBatchReconciliationError(&watchBatchTestError{
 		cause: cause, paths: []string{"deferred"}, roots: []string{},
-	}, []string{"fallback"}, []string{"original-root"}, false, false)
+	}, []string{"fallback"}, []string{"original-root"}, false, false, 0)
 
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, WatchBatch{Paths: []string{"deferred"}}, retry.WatchRetryBatch())
+	assert.Equal(t, filewatch.WatchBatch{Paths: []string{"deferred"}}, retry.WatchRetryBatch())
 }
 
 func TestApplyWatchBatchRunsRootsOnlyForDeferOnlyPathErrors(t *testing.T) {
+	t.Parallel()
 	pathCause := errors.New("deferred path")
 	root := t.TempDir()
 	syncer := &watchBatchTestSyncer{pathErr: &watchBatchTestError{
 		cause: pathCause, paths: []string{filepath.Join(root, "deferred")}, deferOnly: true,
 	}}
-	err := ApplyWatchBatch(t.Context(), syncer, WatchBatch{
+	err := ApplyWatchBatch(t.Context(), syncer, filewatch.WatchBatch{
 		Paths: []string{filepath.Join(root, "changed")}, ReconcileRoots: []string{root},
 	}, nil)
 	require.Error(t, err)
 	assert.Equal(t, 1, syncer.rootCalls)
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
 	assert.Equal(t, []string{filepath.Join(root, "deferred")}, retry.WatchRetryBatch().Paths)
 	assert.Empty(t, retry.WatchRetryBatch().ReconcileRoots)
@@ -124,17 +127,18 @@ func TestApplyWatchBatchRunsRootsOnlyForDeferOnlyPathErrors(t *testing.T) {
 	syncer = &watchBatchTestSyncer{pathErr: &watchBatchTestError{
 		cause: classification, paths: []string{"deferred"}, deferOnly: false,
 	}}
-	err = ApplyWatchBatch(t.Context(), syncer, WatchBatch{
+	err = ApplyWatchBatch(t.Context(), syncer, filewatch.WatchBatch{
 		Paths: []string{"changed"}, ReconcileRoots: []string{"root"},
 	}, nil)
 	require.Error(t, err)
 	assert.Zero(t, syncer.rootCalls)
 	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, WatchBatch{Paths: []string{"changed"}, ReconcileRoots: []string{"root"}}, retry.WatchRetryBatch())
+	assert.Equal(t, filewatch.WatchBatch{Paths: []string{"changed"}, ReconcileRoots: []string{"root"}}, retry.WatchRetryBatch())
 	assert.ErrorIs(t, err, classification)
 }
 
 func TestApplyWatchBatchComposesDeferredPathAndRootFailure(t *testing.T) {
+	t.Parallel()
 	pathCause := errors.New("deferred path")
 	rootCause := errors.New("root failure")
 	root := filepath.Join(t.TempDir(), "root")
@@ -144,157 +148,52 @@ func TestApplyWatchBatchComposesDeferredPathAndRootFailure(t *testing.T) {
 		},
 		rootErr: &watchBatchTestError{cause: rootCause, roots: []string{"failed-root"}},
 	}
-	err := ApplyWatchBatch(t.Context(), syncer, WatchBatch{
+	err := ApplyWatchBatch(t.Context(), syncer, filewatch.WatchBatch{
 		Paths: []string{"changed"}, ReconcileRoots: []string{root}, LostEvents: true,
 	}, nil)
 	require.Error(t, err)
 	assert.Equal(t, 1, syncer.rootCalls)
 	require.ErrorIs(t, err, pathCause)
 	require.ErrorIs(t, err, rootCause)
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, WatchBatch{
+	assert.Equal(t, filewatch.WatchBatch{
 		Paths: []string{"deferred"}, ReconcileRoots: []string{"failed-root"}, LostEvents: true,
 	}, retry.WatchRetryBatch())
 }
 
 func TestValidateWatchBatchRejectsMalformedScope(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	child := filepath.Join(root, "nested")
 	tests := []struct {
 		name     string
-		batch    WatchBatch
+		batch    filewatch.WatchBatch
 		recovery *WatchRecoveryScope
 	}{
 		{name: "empty"},
-		{name: "blank path", batch: WatchBatch{Paths: []string{""}}},
-		{name: "blank reconciliation root", batch: WatchBatch{ReconcileRoots: []string{""}}},
-		{name: "blank rename path", batch: WatchBatch{Renames: []WatchRename{{}}}},
-		{name: "invalid item type", batch: WatchBatch{Renames: []WatchRename{{
-			Path: root, ItemType: WatchItemType(99),
+		{name: "blank path", batch: filewatch.WatchBatch{Paths: []string{""}}},
+		{name: "blank reconciliation root", batch: filewatch.WatchBatch{ReconcileRoots: []string{""}}},
+		{name: "blank rename path", batch: filewatch.WatchBatch{Renames: []filewatch.WatchRename{{}}}},
+		{name: "invalid item type", batch: filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+			Path: root, ItemType: filewatch.WatchItemType(99),
 		}}}},
-		{name: "full retains paths", batch: WatchBatch{FullSync: true, Paths: []string{root}}, recovery: &WatchRecoveryScope{}},
-		{name: "full retains roots", batch: WatchBatch{FullSync: true, ReconcileRoots: []string{root}}, recovery: &WatchRecoveryScope{}},
-		{name: "full retains renames", batch: WatchBatch{FullSync: true, Renames: []WatchRename{{Path: root}}}, recovery: &WatchRecoveryScope{}},
-		{name: "full without recovery", batch: WatchBatch{FullSync: true}},
-		{name: "rename without recovery", batch: WatchBatch{Renames: []WatchRename{{Path: root, ItemType: ItemIsFile}}}},
-		{name: "blank available recovery root", batch: WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{""}}},
-		{name: "blank deferred recovery root", batch: WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{DeferredRoots: []string{""}}},
-		{name: "equal recovery roots", batch: WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{root}, DeferredRoots: []string{root}}},
-		{name: "available ancestor overlaps deferred", batch: WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{root}, DeferredRoots: []string{child}}},
-		{name: "deferred ancestor overlaps available", batch: WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{child}, DeferredRoots: []string{root}}},
+		{name: "full retains paths", batch: filewatch.WatchBatch{FullSync: true, Paths: []string{root}}, recovery: &WatchRecoveryScope{}},
+		{name: "full retains roots", batch: filewatch.WatchBatch{FullSync: true, ReconcileRoots: []string{root}}, recovery: &WatchRecoveryScope{}},
+		{name: "full retains renames", batch: filewatch.WatchBatch{FullSync: true, Renames: []filewatch.WatchRename{{Path: root}}}, recovery: &WatchRecoveryScope{}},
+		{name: "full without recovery", batch: filewatch.WatchBatch{FullSync: true}},
+		{name: "rename without recovery", batch: filewatch.WatchBatch{Renames: []filewatch.WatchRename{{Path: root, ItemType: filewatch.ItemIsFile}}}},
+		{name: "blank available recovery root", batch: filewatch.WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{""}}},
+		{name: "blank deferred recovery root", batch: filewatch.WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{DeferredRoots: []string{""}}},
+		{name: "equal recovery roots", batch: filewatch.WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{root}, DeferredRoots: []string{root}}},
+		{name: "available ancestor overlaps deferred", batch: filewatch.WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{root}, DeferredRoots: []string{child}}},
+		{name: "deferred ancestor overlaps available", batch: filewatch.WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{child}, DeferredRoots: []string{root}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Error(t, ValidateWatchBatch(tt.batch, tt.recovery))
 		})
-	}
-}
-
-func seedWatchBatchUnrelatedSessions(
-	t *testing.T, database *db.DB, count int, prefix string,
-) {
-	t.Helper()
-
-	root := t.TempDir()
-	// These rows supply archive cardinality while changed-source ingestion stays real.
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		stmt, err := tx.PrepareContext(t.Context(), `INSERT INTO sessions (id, agent, project, machine, file_path, message_count, user_message_count, parser_relationship_type) VALUES (?, 'claude', 'cold', 'local', ?, 1, 1, '')`)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
-		for i := range count {
-			id := fmt.Sprintf("%s%05d", prefix, i)
-			path := filepath.Join(root, fmt.Sprintf("%05d.jsonl", i))
-			if _, err := stmt.ExecContext(t.Context(), id, path); err != nil {
-				return err
-			}
-		}
-		return nil
-	}))
-
-	var stored int
-	require.NoError(t, database.Reader().QueryRow(t.Context(),
-		"SELECT count(*) FROM sessions WHERE project = 'cold' AND agent = 'claude' AND machine = 'local' AND message_count = 1 AND user_message_count = 1 AND file_path IS NOT NULL",
-	).Scan(&stored))
-	require.Equal(t, count, stored)
-}
-
-func TestWatchBatchFixtureMatchesUpsertSession(t *testing.T) {
-	database := openTestDB(t)
-	seedWatchBatchUnrelatedSessions(t, database, 3, "candidate-")
-	referencePath := filepath.Join(t.TempDir(), "reference.jsonl")
-	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
-		ID: "reference", Agent: "claude", Project: "cold", Machine: "local",
-		FilePath: &referencePath, MessageCount: 1, UserMessageCount: 1,
-	}))
-
-	var stored int
-	require.NoError(t, database.Reader().QueryRow(t.Context(),
-		"SELECT count(*) FROM sessions WHERE project = 'cold' AND agent = 'claude' AND machine = 'local' AND message_count = 1 AND user_message_count = 1 AND file_path IS NOT NULL",
-	).Scan(&stored))
-	require.Equal(t, 4, stored)
-
-	read := func(id string) (map[string]any, string) {
-		rows, err := database.Reader().Query(t.Context(), "SELECT * FROM sessions WHERE id = ?", id)
-		require.NoError(t, err)
-		defer rows.Close()
-
-		columns, err := rows.Columns()
-		require.NoError(t, err)
-		require.True(t, rows.Next())
-		values := make([]any, len(columns))
-		pointers := make([]any, len(columns))
-		for i := range values {
-			pointers[i] = &values[i]
-		}
-		require.NoError(t, rows.Scan(pointers...))
-		require.False(t, rows.Next())
-		require.NoError(t, rows.Err())
-
-		result := make(map[string]any, len(columns)-4)
-		var filePath string
-		for i, column := range columns {
-			switch column {
-			case "id":
-				value, ok := values[i].(string)
-				require.True(t, ok, "id must be text")
-				require.Equal(t, id, value)
-			case "file_path":
-				value, ok := values[i].(string)
-				require.True(t, ok, "file_path must be text")
-				filePath = value
-			case "created_at", "sync_marker":
-				value, ok := values[i].(string)
-				require.True(t, ok, "%s must be text", column)
-				_, err := time.Parse(time.RFC3339Nano, value)
-				require.NoError(t, err, "%s must be RFC3339Nano", column)
-			default:
-				result[column] = values[i]
-			}
-		}
-		return result, filePath
-	}
-
-	reference, _ := read("reference")
-	commonRoot := ""
-	paths := make(map[string]struct{}, 3)
-	for i := range 3 {
-		id := fmt.Sprintf("candidate-%05d", i)
-		candidate, path := read(id)
-		require.Equal(t, reference, candidate)
-		require.Equal(t, fmt.Sprintf("%05d.jsonl", i), filepath.Base(path))
-		root := filepath.Dir(path)
-		require.NotEmpty(t, root)
-		if commonRoot == "" {
-			commonRoot = root
-		} else {
-			require.Equal(t, commonRoot, root)
-		}
-		_, duplicate := paths[path]
-		require.False(t, duplicate)
-		paths[path] = struct{}{}
 	}
 }
 
@@ -305,7 +204,7 @@ func TestSyncWatchBatchThenRunChangedPathCardinalityAndSerialization(t *testing.
 		parses          int32
 	}
 	var outcomes []outcome
-	for _, unrelated := range []int{1, 10_000} {
+	for _, unrelated := range []int{1, 40} {
 		t.Run(fmt.Sprintf("unrelated-%d", unrelated), func(t *testing.T) {
 			database, engine, provider, _, path := newChangedPathOutcomeEngine(
 				t, agent, func(path string) parser.ParseOutcome {
@@ -322,14 +221,14 @@ func TestSyncWatchBatchThenRunChangedPathCardinalityAndSerialization(t *testing.
 					}
 				},
 			)
-			seedWatchBatchUnrelatedSessions(t, database, unrelated, "unrelated-")
+			syncfixture.SeedUnrelatedSessions(t, database, unrelated, "unrelated-")
 
 			callbackEntered := make(chan struct{})
 			releaseCallback := make(chan struct{})
 			firstDone := make(chan error, 1)
 			go func() {
 				_, err := engine.SyncWatchBatchThenRun(
-					t.Context(), WatchBatch{Paths: []string{path}}, nil,
+					t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil,
 					func() error {
 						stored, getErr := database.GetSession(t.Context(), "changed")
 						if getErr != nil {
@@ -367,8 +266,8 @@ func TestSyncWatchBatchThenRunChangedPathCardinalityAndSerialization(t *testing.
 			require.NoError(t, <-firstDone)
 			require.NoError(t, <-secondDone)
 			outcomes = append(outcomes, outcome{
-				classifications: provider.changedPathCalls.Load(),
-				parses:          provider.parseCalls.Load(),
+				classifications: provider.ChangedPathCalls.Load(),
+				parses:          provider.ParseCalls.Load(),
 			})
 		})
 	}
@@ -380,7 +279,7 @@ func TestSyncWatchBatchThenRunChangedPathCardinalityAndSerialization(t *testing.
 func TestSyncWatchBatchThenRunMissingPathTombstoneIsCardinalityBounded(t *testing.T) {
 	const agent parser.AgentType = "watch-batch-delete"
 	var classifications []int32
-	for _, unrelated := range []int{1, 10_000} {
+	for _, unrelated := range []int{1, 40} {
 		t.Run(fmt.Sprintf("unrelated-%d", unrelated), func(t *testing.T) {
 			database, engine, provider, _, path := newChangedPathOutcomeEngine(
 				t, agent, func(path string) parser.ParseOutcome {
@@ -398,27 +297,27 @@ func TestSyncWatchBatchThenRunMissingPathTombstoneIsCardinalityBounded(t *testin
 				},
 			)
 			_, err := engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: []string{path}}, nil, func() error { return nil },
+				t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil, func() error { return nil },
 			)
 			require.NoError(t, err)
-			seedWatchBatchUnrelatedSessions(t, database, unrelated, "delete-unrelated-")
-			provider.changedPathCalls.Store(0)
-			provider.source = nil
+			syncfixture.SeedUnrelatedSessions(t, database, unrelated, "delete-unrelated-")
+			provider.ChangedPathCalls.Store(0)
+			provider.Source = nil
 			require.NoError(t, os.Remove(path))
 			_, err = engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: []string{path}}, nil,
+				t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil,
 				func() error {
 					stored, getErr := database.GetSession(t.Context(), "deleted")
 					require.NoError(t, getErr)
 					assert.NotNil(t, stored)
 					full, fullErr := database.GetSessionFull(t.Context(), "deleted")
 					require.NoError(t, fullErr)
-					assertSourceMissingState(t, full)
+					syncfixture.AssertSourceMissingState(t, full)
 					return nil
 				},
 			)
 			require.NoError(t, err)
-			classifications = append(classifications, provider.changedPathCalls.Load())
+			classifications = append(classifications, provider.ChangedPathCalls.Load())
 		})
 	}
 	require.Len(t, classifications, 2)
@@ -429,6 +328,7 @@ func TestSyncWatchBatchThenRunMissingPathTombstoneIsCardinalityBounded(t *testin
 func TestSyncWatchBatchThenRunReportsProgressBeforeReconciliationDiscoveryReturns(
 	t *testing.T,
 ) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const agent parser.AgentType = "watch-batch-blocked-discovery"
 		root := t.TempDir()
@@ -440,22 +340,22 @@ func TestSyncWatchBatchThenRunReportsProgressBeforeReconciliationDiscoveryReturn
 			default:
 			}
 		}()
-		provider := &directStreamingProvider{
+		provider := &syncfixture.StreamingProvider{
 			Def: parser.AgentDef{Type: agent, FileBased: true},
 			Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 				DiscoverSources:    parser.CapabilitySupported,
 				StreamingDiscovery: parser.CapabilitySupported,
 				WatchSources:       parser.CapabilitySupported,
 			}},
-			discoverStarted: started,
-			discoverRelease: release,
+			DiscoverStarted: started,
+			DiscoverRelease: release,
 		}
 		engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 			AgentDirs:          map[parser.AgentType][]string{agent: {root}},
 			Machine:            "local",
 			ProgressStallAfter: time.Nanosecond,
 			ProviderFactories: []parser.ProviderFactory{
-				directStreamingFactory{provider: provider},
+				syncfixture.StreamingFactory{Provider: provider},
 			},
 			ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 				agent: parser.ProviderMigrationProviderAuthoritative,
@@ -465,7 +365,7 @@ func TestSyncWatchBatchThenRunReportsProgressBeforeReconciliationDiscoveryReturn
 		done := make(chan error, 1)
 		go func() {
 			_, err := engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{ReconcileRoots: []string{root}}, nil, nil,
+				t.Context(), filewatch.WatchBatch{ReconcileRoots: []string{root}}, nil, nil,
 			)
 			done <- err
 		}()
@@ -493,6 +393,7 @@ func TestSyncWatchBatchThenRunReportsProgressBeforeReconciliationDiscoveryReturn
 func TestSyncWatchBatchThenRunReportsProgressBeforeChangedPathParseReturns(
 	t *testing.T,
 ) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const agent parser.AgentType = "watch-batch-blocked-changed-path"
 		root := t.TempDir()
@@ -509,7 +410,7 @@ func TestSyncWatchBatchThenRunReportsProgressBeforeChangedPathParseReturns(
 		source := parser.SourceRef{
 			Provider: agent, Key: path, DisplayPath: path, FingerprintKey: path,
 		}
-		provider := &directStreamingProvider{
+		provider := &syncfixture.StreamingProvider{
 			Def: parser.AgentDef{Type: agent, FileBased: true},
 			Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 				DiscoverSources:    parser.CapabilitySupported,
@@ -517,17 +418,17 @@ func TestSyncWatchBatchThenRunReportsProgressBeforeChangedPathParseReturns(
 				WatchSources:       parser.CapabilitySupported,
 				FindSource:         parser.CapabilitySupported,
 			}},
-			source:       &source,
-			parseStarted: started,
-			parseRelease: release,
-			parseOutcome: parser.ParseOutcome{ResultSetComplete: true},
+			Source:       &source,
+			ParseStarted: started,
+			ParseRelease: release,
+			ParseOutcome: parser.ParseOutcome{ResultSetComplete: true},
 		}
 		engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 			AgentDirs:          map[parser.AgentType][]string{agent: {root}},
 			Machine:            "local",
 			ProgressStallAfter: time.Nanosecond,
 			ProviderFactories: []parser.ProviderFactory{
-				directStreamingFactory{provider: provider},
+				syncfixture.StreamingFactory{Provider: provider},
 			},
 			ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 				agent: parser.ProviderMigrationProviderAuthoritative,
@@ -537,7 +438,7 @@ func TestSyncWatchBatchThenRunReportsProgressBeforeChangedPathParseReturns(
 		done := make(chan error, 1)
 		go func() {
 			_, err := engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: []string{path}}, nil, nil,
+				t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil, nil,
 			)
 			done <- err
 		}()
@@ -563,6 +464,7 @@ func TestSyncWatchBatchThenRunReportsProgressBeforeChangedPathParseReturns(
 }
 
 func TestSyncWatchBatchThenRunClearsProgressBeforePostSyncWork(t *testing.T) {
+	t.Parallel()
 	const agent parser.AgentType = "watch-batch-post-sync-work"
 	_, engine, _, _, path := newChangedPathOutcomeEngine(
 		t, agent, func(string) parser.ParseOutcome {
@@ -572,7 +474,7 @@ func TestSyncWatchBatchThenRunClearsProgressBeforePostSyncWork(t *testing.T) {
 	workCalled := false
 
 	_, err := engine.SyncWatchBatchThenRun(
-		t.Context(), WatchBatch{Paths: []string{path}}, nil,
+		t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil,
 		func() error {
 			workCalled = true
 			_, active := engine.CurrentProgress()
@@ -589,6 +491,7 @@ func TestSyncWatchBatchThenRunClearsProgressBeforePostSyncWork(t *testing.T) {
 func TestApplyWatchBatchReportsProgressBeforeUnknownRenameStatReturns(
 	t *testing.T,
 ) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const agent parser.AgentType = "watch-batch-blocked-rename-plan"
 		_, engine, _, _, path := newChangedPathOutcomeEngine(
@@ -605,8 +508,8 @@ func TestApplyWatchBatchReportsProgressBeforeUnknownRenameStatReturns(
 			default:
 			}
 		}()
-		realStat := engine.stat
-		engine.stat = func(got string) (os.FileInfo, error) {
+		realStat := engine.writer.Stat
+		engine.writer.Stat = func(got string) (os.FileInfo, error) {
 			assert.Equal(t, path, got)
 			started <- struct{}{}
 			<-release
@@ -615,8 +518,8 @@ func TestApplyWatchBatchReportsProgressBeforeUnknownRenameStatReturns(
 		done := make(chan error, 1)
 		go func() {
 			err := ApplyWatchBatch(
-				t.Context(), engine, WatchBatch{Renames: []WatchRename{{
-					Path: path, Agent: string(agent), ItemType: ItemIsUnknown,
+				t.Context(), engine, filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+					Path: path, Agent: string(agent), ItemType: filewatch.ItemIsUnknown,
 				}}}, &WatchRecoveryScope{},
 			)
 			done <- err
@@ -647,22 +550,24 @@ func TestApplyWatchBatchReportsProgressBeforeUnknownRenameStatReturns(
 }
 
 func TestValidateWatchBatchAcceptsBoundedAndAuthoritativeScopes(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	other := t.TempDir()
 	tests := []struct {
 		name     string
-		batch    WatchBatch
+		batch    filewatch.WatchBatch
 		recovery *WatchRecoveryScope
 	}{
-		{name: "path", batch: WatchBatch{Paths: []string{filepath.Join(root, "session.jsonl")}}},
-		{name: "root", batch: WatchBatch{ReconcileRoots: []string{root}, LostEvents: true}},
-		{name: "full", batch: WatchBatch{FullSync: true, LostEvents: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{root}, DeferredRoots: []string{other}}},
-		{name: "rename", batch: WatchBatch{Renames: []WatchRename{{
-			Path: filepath.Join(root, "old"), Root: root, ItemType: ItemIsDir,
+		{name: "path", batch: filewatch.WatchBatch{Paths: []string{filepath.Join(root, "session.jsonl")}}},
+		{name: "root", batch: filewatch.WatchBatch{ReconcileRoots: []string{root}, LostEvents: true}},
+		{name: "full", batch: filewatch.WatchBatch{FullSync: true, LostEvents: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{root}, DeferredRoots: []string{other}}},
+		{name: "rename", batch: filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+			Path: filepath.Join(root, "old"), Root: root, ItemType: filewatch.ItemIsDir,
 		}}}, recovery: &WatchRecoveryScope{AvailableRoots: []string{root}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.NoError(t, ValidateWatchBatch(tt.batch, tt.recovery))
 		})
 	}

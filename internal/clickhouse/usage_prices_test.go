@@ -2,6 +2,7 @@ package clickhouse
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
@@ -38,6 +40,66 @@ func TestUsageLookupModelResolvesCodexAutoReview(t *testing.T) {
 		chUsageLookupModel("codex-auto-review", "2026-10-01T12:00:00Z"))
 	assert.Equal(t, "gpt-5.6-luna",
 		chUsageLookupModel("openai/codex-auto-review", ""))
+}
+
+func TestUsageLookupModelResolvesGemini4(t *testing.T) {
+	assert.Equal(t, "gemini/gemini-4-neon",
+		chUsageLookupModel("gemini-4-neon", "2026-11-21T12:00:00Z"))
+	assert.Equal(t, "gemini/gemini-4-neon",
+		chUsageLookupModel("gemini-neon", "2026-12-19T12:00:00Z"))
+	assert.Equal(t, "gemini/gemini-helium",
+		chUsageLookupModel("gemini-helium", "2026-12-19T12:00:00Z"))
+	assert.Equal(t, "vertex_ai/gemini-4-neon",
+		chUsageLookupModel("vertex_ai/gemini-4-neon", "2026-11-21T12:00:00Z"))
+	assert.Equal(t, "vertex_ai/gemini-helium",
+		chUsageLookupModel("vertex_ai/gemini-helium", "2026-12-19T12:00:00Z"))
+}
+
+func TestUsageLookupModelResolvesGemini31Pro(t *testing.T) {
+	assert.Equal(t, "gemini-3.1-pro-preview",
+		chUsageLookupModel("gemini-3.1-pro", "2026-11-21T12:00:00Z"))
+	assert.Equal(t, "deepinfra/google/gemini-3.1-pro",
+		chUsageLookupModel("deepinfra/google/gemini-3.1-pro", "2026-11-21T12:00:00Z"))
+}
+
+func TestUsagePriceContextCustomPricedDetectsGeminiDisplayNameTarget(t *testing.T) {
+	resolver := export.NewPricingResolver([]export.EffectivePricingRow{
+		{
+			ModelPattern: "gemini/gemini-4-neon",
+			Rates: export.ModelRates{
+				InputPerMTok: money.MustParseDollars("9"),
+				Source:       export.PricingRowSourceCustom,
+			},
+		},
+		{
+			ModelPattern: "gemini/gemini-helium",
+			Rates: export.ModelRates{
+				InputPerMTok: money.MustParseDollars("9"),
+				Source:       export.PricingRowSourceCustom,
+			},
+		},
+		{
+			ModelPattern: "gemini-3.1-pro-preview",
+			Rates: export.ModelRates{
+				InputPerMTok: money.MustParseDollars("9"),
+				Source:       export.PricingRowSourceCustom,
+			},
+		},
+	})
+	for _, model := range []string{
+		"Gemini 4 Neon (High)",
+		"Gemini Neon (High)",
+		"gemini-neon",
+		"Gemini Helium (High)",
+		"gemini-helium",
+		"Gemini 3.1 Pro (High)",
+	} {
+		ctx := chUsagePriceContext{
+			ReportedModel:  model,
+			CanonicalModel: model,
+		}
+		assert.True(t, ctx.customPriced(resolver), model)
+	}
 }
 
 func usagePriceTestDigest(
@@ -170,8 +232,17 @@ func TestUsagePricingDigestFollowsResolutionToNewRow(t *testing.T) {
 }
 
 // A stored context must replay into the pricing block exactly what pricing
-// every event would have recorded.
+// every event would have recorded, whether a group holds one event or many.
 func TestUsagePriceContextReplaysPricingBlock(t *testing.T) {
+	for _, groupEvents := range []int{1, 3} {
+		t.Run(fmt.Sprintf("%d events per group", groupEvents), func(t *testing.T) {
+			testUsagePriceContextReplaysPricingBlock(t, groupEvents)
+		})
+	}
+}
+
+func testUsagePriceContextReplaysPricingBlock(t *testing.T, groupEvents int) {
+	t.Helper()
 	rows := usagePriceTestRows("1", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	type event struct {
 		input    chUsagePriceInput
@@ -192,14 +263,16 @@ func TestUsagePriceContextReplaysPricingBlock(t *testing.T) {
 	pricer := export.NewPricingResolver(rows)
 	for _, e := range events {
 		in := e.input
-		_, _, _, _, err := chUsageAggregateResolvedCost(
-			in.model, in.priceModel, in.providerID, time.Time{},
-			in.inputTok, in.outputTok, in.cacheCr, in.cacheCr1h, in.cacheRd,
-			chBillable(in, in.inputTok), chBillable(in, in.outputTok), 0,
-			chBillable(in, in.cacheCr), chBillable(in, in.cacheCr1h),
-			chBillable(in, in.cacheRd), 0, 0, in.reported,
-			in.hasOrdinal, direct)
-		require.NoError(t, err)
+		for range groupEvents {
+			_, _, _, _, err := chUsageAggregateResolvedCost(
+				in.model, in.priceModel, in.providerID, time.Time{},
+				in.inputTok, in.outputTok, in.cacheCr, in.cacheCr1h, in.cacheRd,
+				chBillable(in, in.inputTok), chBillable(in, in.outputTok), 0,
+				chBillable(in, in.cacheCr), chBillable(in, in.cacheCr1h),
+				chBillable(in, in.cacheRd), 0, 0, in.reported,
+				in.hasOrdinal, direct)
+			require.NoError(t, err)
+		}
 
 		contexts := map[string]string{}
 		rec, err := chPriceUsageInput(in, pricer, contexts)
@@ -211,7 +284,10 @@ func TestUsagePriceContextReplaysPricingBlock(t *testing.T) {
 		}
 		stored, err := decodeUsagePriceContext(contexts[contextID])
 		require.NoError(t, err)
-		require.NoError(t, stored.record(replayed, e.wantKind, rec.bandAbove, 1))
+		group := chDailyUsageGroupRow{InputTok: in.inputTok, ContextID: contextID, Kind: e.wantKind, BandAbove: rec.bandAbove, Events: groupEvents}
+		_, _, missing, err := chUsageGroupCost(group, map[string]chUsagePriceContext{contextID: stored}, "", replayed)
+		require.NoError(t, err)
+		assert.Equal(t, e.input.model == "unknown-model", missing)
 	}
 
 	want, err := direct.BuildBlock()
@@ -237,10 +313,10 @@ func chBillable(in chUsagePriceInput, tokens int) int {
 // models as a long-lived mirror prices. Every push and every reader catalog
 // reload pays this.
 func BenchmarkUsagePricingDigest(b *testing.B) {
-	embedded := db.EmbeddedGenAIPricingDocument()
-	genAI, err := genAIEffectivePricingRow(&embedded)
+	embedded := usagedb.EmbeddedGenAIPricingDocument()
+	genAI, err := db.GenAIEffectivePricingRow(&embedded)
 	require.NoError(b, err)
-	rows := append(db.MirrorPricingRows(db.FallbackPricingMap()), genAI)
+	rows := append(usagedb.MirrorPricingRows(db.FallbackRateMap()), genAI)
 	patterns := make([]string, 0, len(rows))
 	for _, row := range rows {
 		if row.ModelPattern != "" {
@@ -280,7 +356,7 @@ func genAIHistoryDocument(t *testing.T, histBase, otherBase string) db.GenAIPric
 	require.NoError(t, err)
 	return db.GenAIPricingDocument{
 		Version: prices.Version(), SourceRef: "test",
-		Source: db.GenAIPricingSourceFetched, Data: data,
+		Source: usagedb.GenAIPricingSourceFetched, Data: data,
 		UpdatedAt: "2026-01-01T00:00:00Z",
 	}
 }
@@ -288,7 +364,7 @@ func genAIHistoryDocument(t *testing.T, histBase, otherBase string) db.GenAIPric
 func genAIHistoryRows(t *testing.T, histBase, otherBase string) []export.EffectivePricingRow {
 	t.Helper()
 	document := genAIHistoryDocument(t, histBase, otherBase)
-	genAI, err := genAIEffectivePricingRow(&document)
+	genAI, err := db.GenAIEffectivePricingRow(&document)
 	require.NoError(t, err)
 	return []export.EffectivePricingRow{genAI}
 }
@@ -341,4 +417,13 @@ func TestUsagePricingDigestSurvivesBillingOverflow(t *testing.T) {
 		usagePriceTestDigest(t, rows(8_500_000_000_000_000_000), model),
 		"another overflowing rate changes the records' contexts")
 	assert.NotEqual(t, overflowing, usagePriceTestDigest(t, rows(1_000_000), model))
+}
+
+func TestUnpricedReasoningOnlyGroup(t *testing.T) {
+	t.Parallel()
+	row := chDailyUsageGroupRow{Kind: chUsagePriceKindAggregate, Events: 1, BillableOutput: 42}
+	contexts := map[string]chUsagePriceContext{"": {ReportedModel: "unknown-gateway"}}
+	_, _, missing, err := chPricedUsageGroupCost(row, contexts, "", export.NewPricingResolver(nil))
+	require.NoError(t, err)
+	assert.True(t, missing)
 }

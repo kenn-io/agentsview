@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	UsageDailySchemaVersion     = 6
-	ActivityReportSchemaVersion = 8
-	SessionSummarySchemaVersion = 7
+	UsageDailySchemaVersion            = 6
+	ActivityReportSchemaVersion        = 9
+	SessionSummarySchemaVersion        = 7
+	SessionSummaryIDOrderSchemaVersion = 8
 )
 
 // CostSource is a closed contract enum. Adding a value requires a schema version
@@ -48,6 +49,7 @@ type ModelPricingProvenance struct {
 }
 
 type EffectiveModelRate struct {
+	StandardRateEstimate  bool        `json:"standard_rate_estimate,omitempty,omitzero"`
 	PricedModel           string      `json:"priced_model"`
 	MatchedPattern        *string     `json:"matched_pattern"`
 	InputCostPerMTok      money.Money `json:"input_cost_per_mtok"`
@@ -153,12 +155,21 @@ type CheckoutReference struct {
 }
 
 type ProjectReference struct {
-	ProjectKey   string            `json:"project_key"`
-	DisplayLabel string            `json:"display_label"`
-	Resolution   ProjectResolution `json:"resolution"`
-	Identity     *ProjectIdentity  `json:"identity,omitempty"`
-	Worktree     WorktreeReference `json:"worktree"`
-	Checkout     CheckoutReference `json:"checkout"`
+	ProjectKey            string            `json:"project_key"`
+	DisplayLabel          string            `json:"display_label"`
+	Resolution            ProjectResolution `json:"resolution"`
+	Identity              *ProjectIdentity  `json:"identity,omitempty"`
+	Worktree              WorktreeReference `json:"worktree"`
+	Checkout              CheckoutReference `json:"checkout"`
+	LocalAncestorRootKeys []string          `json:"local_ancestor_root_keys,omitempty"`
+	Shell                 bool              `json:"shell,omitzero"`
+	ReadOnly              bool              `json:"read_only,omitzero"`
+	// PathExact marks a touch whose folder key keeps the folder's exact
+	// spelling, so reports can count it under its local repository.
+	PathExact bool `json:"path_exact,omitzero"`
+	// PathWithheld marks a session whose recorded folder was blanked because
+	// it is unverified. Reporting still treats it as the session's own evidence.
+	PathWithheld bool `json:"-"`
 }
 
 type RemoteSelection struct {
@@ -173,6 +184,9 @@ type ProjectMapEntry struct {
 	ProjectKey   string            `json:"-"`
 	Resolution   ProjectResolution `json:"resolution"`
 	Identity     *ProjectIdentity  `json:"identity,omitempty"`
+	// StartFolderOnly is set only on request: every contributor started in a
+	// requested folder. Absent means not proven.
+	StartFolderOnly bool `json:"start_folder_only,omitzero"`
 }
 
 type ProjectIdentityInput struct {
@@ -213,6 +227,11 @@ type ProjectIdentityObservation struct {
 	// SourceRecorded marks a repository URL the session source recorded,
 	// which may repair a stored snapshot that lacks one. It is not stored.
 	SourceRecorded bool `json:"-"`
+	// PathExact marks a root path the session source recorded in this write.
+	PathExact bool `json:"-"`
+	// OriginImported marks an authoritative per-session identity loaded from
+	// origin metadata, exempting it from local checkout freshness checks.
+	OriginImported bool `json:"-"`
 }
 
 type SessionExportCursor struct {

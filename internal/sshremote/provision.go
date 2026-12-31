@@ -30,11 +30,13 @@ type remoteBinary struct {
 	shellPath string
 	// present is a shell test that succeeds while the executable exists.
 	present string
+	// directoryIdentities reports that it can serve OpDirectoryIdentities.
+	directoryIdentities bool
 }
 
 func cachedBinary(id string) remoteBinary {
 	path := `"` + remoteBinDir + "/" + id + `/agentsview"`
-	return remoteBinary{shellPath: path, present: "[ -e " + path + " ]"}
+	return remoteBinary{shellPath: path, present: "[ -e " + path + " ]", directoryIdentities: true}
 }
 
 var pathBinary = remoteBinary{
@@ -43,7 +45,7 @@ var pathBinary = remoteBinary{
 }
 
 func requireIdentity(id string) error {
-	if !identityPattern.MatchString(id) {
+	if strings.HasPrefix(id, ".") || !identityPattern.MatchString(id) {
 		return fmt.Errorf("invalid remote binary identity %q", id)
 	}
 	return nil
@@ -210,7 +212,9 @@ func (p Provisioner) Ensure(ctx context.Context) (remoteBinary, error) {
 		}
 	}
 	if report.path != nil && report.path.ProtocolVersion == remotesync.ProtocolVersion {
-		return pathBinary, nil
+		bin := pathBinary
+		bin.directoryIdentities = report.path.DirectoryIdentities
+		return bin, nil
 	}
 	remote, err := report.platform()
 	if err != nil {

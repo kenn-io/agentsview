@@ -10,22 +10,8 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 )
 
-// ListModelPricing returns every pricing row, including sentinel
-// metadata rows (for example `_fallback_version`).
-func (db *DB) ListModelPricing(
-	ctx context.Context,
-) ([]ModelPricing, error) {
-	return db.listModelPricing(ctx)
-}
-
-func (db *DB) listModelPricing(
-	ctx context.Context,
-) ([]ModelPricing, error) {
-	return listModelPricingFrom(ctx, db.getReader())
-}
-
-func listModelPricingFrom(
-	ctx context.Context, q messageRowsQuerier,
+func ListModelPricingFrom(
+	ctx context.Context, q MessageRowsQuerier,
 ) ([]ModelPricing, error) {
 	rows, err := q.QueryContext(
 		ctx,

@@ -9,5 +9,7 @@ func ApplyParsedSessionIdentity(dst *Session, src parser.ParsedSession) {
 	dst.AgentLabel = src.AgentLabel
 	dst.Entrypoint = src.Entrypoint
 	dst.SessionKind = src.SessionKind
+	dst.RecordedProject = src.RecordedProject
 	dst.PRLinks = src.PRLinks
+	dst.ForkedFromSessionID = src.ForkedFromSessionID
 }

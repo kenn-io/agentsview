@@ -1,25 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-  truncate,
   pathDisplayValue,
   extractToolParamMeta,
   generateFallbackContent,
   toolCopyText,
 } from "./tool-params.js";
-
-describe("truncate", () => {
-  it("returns short strings unchanged", () => {
-    expect(truncate("hello", 10)).toBe("hello");
-  });
-
-  it("truncates at max and appends ellipsis", () => {
-    expect(truncate("abcdef", 3)).toBe("abc\u2026");
-  });
-
-  it("returns exact-length strings unchanged", () => {
-    expect(truncate("abc", 3)).toBe("abc");
-  });
-});
 
 describe("pathDisplayValue", () => {
   it.each([
@@ -32,7 +17,7 @@ describe("pathDisplayValue", () => {
 
   it("caps long relative paths", () => {
     const path = "src/" + "nested/".repeat(30) + "file.ts";
-    expect(pathDisplayValue(path)).toBe(path.slice(0, 100) + "…");
+    expect(pathDisplayValue(path)).toBe(path.slice(0, 99) + "…");
   });
 });
 
@@ -168,9 +153,9 @@ describe("extractToolParamMeta", () => {
       {
         label: "description",
         value: description,
-        displayValue: `${description.slice(0, 80)}\u2026`,
+        displayValue: `${description.slice(0, 79)}\u2026`,
       },
-      { label: "env", value: envText, displayValue: `${envText.slice(0, 80)}\u2026` },
+      { label: "env", value: envText, displayValue: `${envText.slice(0, 79)}\u2026` },
       { label: "timeout", value: "600000" },
     ]);
   });
@@ -288,6 +273,27 @@ describe("extractToolParamMeta", () => {
 });
 
 describe("generateFallbackContent", () => {
+  it("renders and copies newline-terminated edits without extra lines", () => {
+    const params = { file_path: "a.txt", old_string: "red\n", new_string: "blue\n" };
+    const expected = "@@ -1,1 +1,1 @@\n-red\n+blue";
+    expect(generateFallbackContent("Edit", params)).toBe(expected);
+    expect(toolCopyText("Edit", "Edit", params)).toBe(expected);
+  });
+
+  it.each([
+    ["", "blue\n", "@@ -0,0 +1,1 @@\n+blue"],
+    ["red\n\n", "", "@@ -1,2 +0,0 @@\n-red\n-"],
+    ["", "", "@@ -0,0 +0,0 @@"],
+    ["\n", "\n", "@@ -1,1 +1,1 @@\n-\n+"],
+    ["}", "}\n", "@@ -1,1 +1,1 @@\n-}\n+}"],
+    ["}\n", "}", "@@ -1,1 +1,1 @@\n-}\n+}"],
+    ["red", "blue\n", "@@ -1,1 +1,1 @@\n-red\n+blue"],
+  ])("renders and copies edits with empty and blank lines", (old_string, new_string, expected) => {
+    const params = { old_string, new_string };
+    expect(generateFallbackContent("Edit", params)).toBe(expected);
+    expect(toolCopyText("Edit", "Edit", params)).toBe(expected);
+  });
+
   it("returns null for Task tool", () => {
     expect(generateFallbackContent("Task", { prompt: "do stuff" })).toBeNull();
   });
@@ -327,7 +333,7 @@ describe("generateFallbackContent", () => {
       old_string: "",
       new_string: "const x = 1;",
     });
-    expect(result).toBe("@@ -1,1 +1,1 @@\n-\n+const x = 1;");
+    expect(result).toBe("@@ -0,0 +1,1 @@\n+const x = 1;");
   });
 
   it("shows diff for Edit tool using opencode camelCase field names", () => {
@@ -600,16 +606,6 @@ describe("generateFallbackContent - Bash", () => {
     expect(result).not.toContain("…");
   });
 
-  it("caps Bash commands at MAX_DIFF_LINES", () => {
-    const longCommand = Array.from({ length: 250 }, (_, i) => `echo ${i}`).join("\n");
-    const result = generateFallbackContent("Bash", {
-      command: longCommand,
-    })!;
-    expect(result).toContain("lines total)");
-    const lines = result.split("\n");
-    expect(lines.length).toBeLessThanOrEqual(202);
-  });
-
   it("handles run_command tool name (Gemini)", () => {
     const result = generateFallbackContent("run_command", {
       command: "go test ./...",
@@ -633,16 +629,6 @@ describe("generateFallbackContent - generic no-truncation", () => {
     })!;
     expect(result).toBe(`data: ${longValue}`);
     expect(result).not.toContain("…");
-  });
-
-  it("caps generic content at line count", () => {
-    const longValue = Array.from({ length: 250 }, (_, i) => `line ${i}`).join("\n");
-    const result = generateFallbackContent("CustomTool", {
-      data: longValue,
-    })!;
-    expect(result).toContain("lines total)");
-    const lines = result.split("\n");
-    expect(lines.length).toBeLessThanOrEqual(202);
   });
 });
 

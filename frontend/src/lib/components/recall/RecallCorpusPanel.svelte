@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { formatCount } from "../../utils/format.js";
   import {
     Button,
     Card,
+    ConfirmDialog,
     EmptyState,
-    Modal,
     PageHeader,
     SearchInput,
     SegmentedControl,
@@ -24,14 +25,23 @@
     RecallExtractionStatus,
     RecallReviewAction,
   } from "../../api/types/recall.js";
-  import { ApiError, isAbortError, responseTimingOf, type ResponseTiming } from "../../api/runtime.js";
+  import {
+    ApiError,
+    isAbortError,
+    responseTimingOf,
+    type ResponseTiming,
+  } from "../../api/runtime.js";
   import { formatDateTime, m } from "../../i18n/index.js";
   import { ChevronDownIcon, ChevronRightIcon, SearchIcon } from "../../icons.js";
   import { router } from "../../stores/router.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
+  import { sync } from "../../stores/sync.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import RefreshControl from "../shared/RefreshControl.svelte";
+  import LoadError from "../shared/LoadError.svelte";
+  import LoadingState from "../shared/LoadingState.svelte";
+  import { failureMessage } from "../../utils/failure.js";
   import { LiveQuery } from "../../utils/liveQuery.svelte.js";
   import { queryStepFrom, type QueryStep } from "../../utils/refresh.js";
 
@@ -57,14 +67,15 @@
     generation: RecallExtractGeneration;
   };
 
+  const ENTRIES_PAGE = 200;
   let entries = $state<RecallEntry[]>([]);
   let nextCursor = $state("");
   let resultCap = $state(0);
   let status = $state<RecallExtractionStatus | null>(null);
   let entriesLoading = $state(true);
-  let entriesFailed = $state(false);
+  let entriesError: string | null = $state(null);
   let statusLoading = $state(true);
-  let statusFailed = $state(false);
+  let statusError: string | null = $state(null);
   let entriesUpdatedAt = $state<number | null>(null);
   let statusUpdatedAt = $state<number | null>(null);
   // Wall-clock ms of the most recent query, request start to data applied:
@@ -91,7 +102,7 @@
   let progressState = $state<"" | RecallExtractProgressState>("");
   let progressNextCursor = $state("");
   let progressLoading = $state(false);
-  let progressFailed = $state(false);
+  let progressError: string | null = $state(null);
   let generationAction = $state<GenerationAction | null>(null);
   let generationActionLoading = $state(false);
   let generationActionError = $state("");
@@ -148,12 +159,11 @@
       label: m.recall_page_all_generations(),
       displayLabel: m.recall_page_all_generations(),
     },
-    ...(status?.source_runs ?? [])
-      .map((sourceRun) => ({
-        name: sourceRun,
-        label: sourceRun,
-        displayLabel: sourceRun,
-      })),
+    ...(status?.source_runs ?? []).map((sourceRun) => ({
+      name: sourceRun,
+      label: sourceRun,
+      displayLabel: sourceRun,
+    })),
   ]);
   const reviewOptions = $derived.by((): TypeaheadOption[] => [
     {
@@ -193,25 +203,26 @@
     const signal = entriesRead.begin();
     const appending = cursor !== "";
     entriesLoading = true;
-    entriesFailed = false;
+    entriesError = null;
     const live = publishTiming ? liveQuery.begin(startedAt) : null;
     const liveStep = live === null ? 0 : liveQuery.start("entries", startedAt);
     let load: LoadTiming | null = null;
     try {
-      const page = await RecallService.getApiV1RecallEntries({
-        limit: 200,
-        q: query || undefined,
-        project: project || undefined,
-        type: entryType || undefined,
-        source_run_id: generation || undefined,
-        status: reviewState === "human_rejected" ? "archived" : undefined,
-        review_state: reviewState || undefined,
-        cursor: cursor || undefined,
-      }, { signal });
+      const page = await RecallService.getApiV1RecallEntries(
+        {
+          limit: ENTRIES_PAGE,
+          q: query || undefined,
+          project: project || undefined,
+          type: entryType || undefined,
+          source_run_id: generation || undefined,
+          status: reviewState === "human_rejected" ? "archived" : undefined,
+          review_state: reviewState || undefined,
+          cursor: cursor || undefined,
+        },
+        { signal },
+      );
       if (!entriesRead.isCurrent(signal)) return null;
-      entries = appending
-        ? [...entries, ...page.entries]
-        : page.entries;
+      entries = appending ? [...entries, ...page.entries] : page.entries;
       nextCursor = page.next_cursor ?? "";
       resultCap = page.result_cap ?? 0;
       entriesUpdatedAt = Date.now();
@@ -228,12 +239,14 @@
         // reported its own step to the live query.
         return await loadEntries("", publishTiming);
       }
+      // A failed next page keeps the rows already shown; Retry asks for
+      // that page again.
       if (!appending) {
         entries = [];
         nextCursor = "";
         resultCap = 0;
-        entriesFailed = true;
       }
+      entriesError = failureMessage(error);
       return null;
     } finally {
       if (live !== null) {
@@ -249,7 +262,7 @@
     const startedAt = performance.now();
     const signal = statusRead.begin();
     statusLoading = true;
-    statusFailed = false;
+    statusError = null;
     try {
       const next = await RecallService.getApiV1RecallExtractionStatus({ signal });
       if (!statusRead.isCurrent(signal)) return null;
@@ -259,37 +272,40 @@
     } catch (error) {
       if (isAbortError(error) || !statusRead.isCurrent(signal)) return null;
       status = null;
-      statusFailed = true;
+      statusError = failureMessage(error);
       return null;
     } finally {
       if (statusRead.finish(signal)) statusLoading = false;
     }
   }
 
+  const PROGRESS_PAGE = 50;
+
   async function loadProgress(cursor = "") {
     const signal = progressRead.begin();
     const appending = cursor !== "";
     progressLoading = true;
-    progressFailed = false;
+    progressError = null;
     try {
-      const page = await RecallService.getApiV1RecallExtractionProgress({
-        limit: 50,
-        generation: status?.fingerprint || undefined,
-        state: progressState || undefined,
-        cursor: cursor || undefined,
-      }, { signal });
+      const page = await RecallService.getApiV1RecallExtractionProgress(
+        {
+          limit: PROGRESS_PAGE,
+          generation: status?.fingerprint || undefined,
+          state: progressState || undefined,
+          cursor: cursor || undefined,
+        },
+        { signal },
+      );
       if (!progressRead.isCurrent(signal)) return;
-      progress = appending
-        ? [...progress, ...page.progress]
-        : page.progress;
+      progress = appending ? [...progress, ...page.progress] : page.progress;
       progressNextCursor = page.next_cursor ?? "";
     } catch (error) {
       if (isAbortError(error) || !progressRead.isCurrent(signal)) return;
       if (!appending) {
         progress = [];
         progressNextCursor = "";
-        progressFailed = true;
       }
+      progressError = failureMessage(error);
     } finally {
       if (progressRead.finish(signal)) progressLoading = false;
     }
@@ -338,7 +354,10 @@
       statusLoad.seq === statusLoadSeq
     ) {
       queryDurationMs = performance.now() - startedAt;
-      querySteps = [stepOf("entries", entriesLoad, startedAt), stepOf("status", statusLoad, startedAt)];
+      querySteps = [
+        stepOf("entries", entriesLoad, startedAt),
+        stepOf("status", statusLoad, startedAt),
+      ];
     }
     if (progressExpanded) await loadProgress();
   }
@@ -374,7 +393,9 @@
       if (action.kind === "activate") {
         await RecallService.postApiV1RecallExtractionActivate();
       } else {
-        await RecallService.postApiV1RecallExtractionGenerationsByFingerprintRetire({ fingerprint: action.generation.fingerprint });
+        await RecallService.postApiV1RecallExtractionGenerationsByFingerprintRetire({
+          fingerprint: action.generation.fingerprint,
+        });
       }
       await refreshRecall();
       generationAction = null;
@@ -417,27 +438,25 @@
   }
 
   function isReviewable(entry: RecallEntry): boolean {
-    return entry.status === "accepted" &&
-      entry.review_state === "unreviewed_auto";
+    return entry.status === "accepted" && entry.review_state === "unreviewed_auto";
   }
 
   function keepAfterReview(entry: RecallEntry): boolean {
-    return entry.status === "accepted" &&
-      (!reviewState || entry.review_state === reviewState);
+    return entry.status === "accepted" && (!reviewState || entry.review_state === reviewState);
   }
 
-  async function submitReview(
-    entry: RecallEntry,
-    action: RecallReviewAction,
-  ) {
+  async function submitReview(entry: RecallEntry, action: RecallReviewAction) {
     if (reviewingEntryIds.includes(entry.id)) return;
     reviewingEntryIds = [...reviewingEntryIds, entry.id];
     reviewErrors = { ...reviewErrors, [entry.id]: "" };
     try {
-      const updated = await RecallService.postApiV1RecallEntriesByIdReview({ id: entry.id }, { action });
+      const updated = await RecallService.postApiV1RecallEntriesByIdReview(
+        { id: entry.id },
+        { action },
+      );
       const keep = keepAfterReview(updated);
       entries = keep
-        ? entries.map((item) => item.id === updated.id ? updated : item)
+        ? entries.map((item) => (item.id === updated.id ? updated : item))
         : entries.filter((item) => item.id !== updated.id);
       if (!keep) {
         expandedEntryIds = expandedEntryIds.filter((id) => id !== updated.id);
@@ -474,10 +493,7 @@
   }
 
   function jumpToEvidence(evidence: RecallEvidence) {
-    ui.scrollToOrdinal(
-      evidence.message_start_ordinal,
-      evidence.session_id,
-    );
+    ui.scrollToOrdinal(evidence.message_start_ordinal, evidence.session_id);
     router.navigateToSession(evidence.session_id);
   }
 
@@ -506,68 +522,22 @@
     };
   });
 
+  const configured = $derived(status?.configured ?? false);
+  const fingerprint = $derived(status?.fingerprint);
   $effect(() => {
     if (!progressExpanded) return;
     void progressState;
-    void status?.fingerprint;
-    void loadProgress();
+    void fingerprint;
+    // loadProgress reads status too; only a new generation or filter reloads.
+    untrack(() => void loadProgress());
   });
 </script>
 
-{#snippet generationActionFooter()}
-  {#if generationAction}
-    <span class="generation-modal-actions">
-      <Button
-        label={m.recall_page_generation_cancel()}
-        tone="neutral"
-        surface="outline"
-        disabled={generationActionLoading}
-        onclick={closeGenerationAction}
-      />
-      <Button
-        label={generationAction.kind === "activate"
-          ? m.recall_page_generation_activate_title()
-          : m.recall_page_generation_retire_title()}
-        tone={generationAction.kind === "activate" ? "info" : "danger"}
-        surface="solid"
-        disabled={generationActionLoading}
-        onclick={confirmGenerationAction}
-      />
-    </span>
-  {/if}
-{/snippet}
-
-{#snippet archiveReviewFooter()}
-  {#if archiveEntry}
-    {@const busy = reviewingEntryIds.includes(archiveEntry.id)}
-    <span class="review-modal-actions">
-      <Button
-        label={m.recall_page_review_cancel()}
-        tone="neutral"
-        surface="outline"
-        disabled={busy}
-        onclick={closeArchiveReview}
-      />
-      <Button
-        label={m.recall_page_review_archive()}
-        tone="danger"
-        surface="solid"
-        disabled={busy}
-        onclick={() => submitReview(archiveEntry!, "archive")}
-      />
-    </span>
-  {/if}
-{/snippet}
-
 <div class="recall-corpus-panel">
   <div class="recall-corpus-heading">
-    <PageHeader
-      title={m.recall_page_title()}
-      description={m.recall_page_subtitle()}
-      level={2}
-    >
+    <PageHeader title={m.recall_page_title()} level={2}>
       {#snippet actions()}
-        {#if !entriesLoading && !entriesFailed}
+        {#if !entriesLoading && entriesError === null}
           <span class="entry-count">
             {m.recall_page_entries_shown({
               countLabel: formatCount(entries.length),
@@ -594,19 +564,18 @@
         <div class="extraction-actions">
           {#if status?.configured && status.generations?.length}
             <span class="generation-state">
-              {status.generations.find(
-                (item) => item.fingerprint === status?.fingerprint,
-              )?.state ?? status.generations[0]?.state}
+              {status.generations.find((item) => item.fingerprint === status?.fingerprint)?.state ??
+                status.generations[0]?.state}
             </span>
           {/if}
-          {#if !statusLoading && !statusFailed && status?.progress_available}
+          {#if !statusLoading && statusError === null && status?.progress_available}
             <Button
               size="sm"
               tone="neutral"
               surface="outline"
-              label={progressExpanded
-                ? m.recall_page_progress_hide()
-                : m.recall_page_progress_show()}
+              label={
+                progressExpanded ? m.recall_page_progress_hide() : m.recall_page_progress_show()
+              }
               onclick={toggleProgress}
             />
           {/if}
@@ -614,38 +583,64 @@
       </div>
       {#if statusLoading}
         <p class="status-state">{m.recall_page_loading()}</p>
-      {:else if statusFailed}
-        <p class="status-state status-error">
-          {m.recall_page_extraction_error()}
-        </p>
+      {:else if statusError}
+        <LoadError
+          class="status-load-error"
+          message={statusError}
+          onRetry={() => void loadStatus()}
+        />
       {:else if !status?.configured}
         <p class="status-state">
           {m.recall_page_extraction_unconfigured()}
         </p>
+        {#if !sync.readOnly}
+          <Button
+            class="status-setup"
+            size="sm"
+            surface="solid"
+            tone="info"
+            label={m.recall_page_set_up()}
+            onclick={() => router.navigate("settings", { panel: "recall" })}
+          />
+        {/if}
       {:else if status.stats}
         <div class="status-metrics">
-          <span>{m.recall_page_status_done({
-            countLabel: formatCount(status.stats.done),
-          })}</span>
-          <span>{m.recall_page_status_failed({
-            countLabel: formatCount(status.stats.failed),
-          })}</span>
-          <span>{m.recall_page_status_eligible({
-            countLabel: formatCount(status.eligible_backlog ?? 0),
-          })}</span>
-          <span>{m.recall_page_status_pending({
-            countLabel: formatCount(status.stats.pending),
-          })}</span>
-          <span>{m.recall_page_status_partial({
-            countLabel: formatCount(status.stats.partial),
-          })}</span>
-          <span>{m.recall_page_status_units({
-            doneLabel: formatCount(status.stats.units_done),
-            totalLabel: formatCount(status.stats.units_total),
-          })}</span>
-          <span>{m.recall_page_status_entries({
-            countLabel: formatCount(status.stats.entries),
-          })}</span>
+          <span>
+            {m.recall_page_status_done({
+              countLabel: formatCount(status.stats.done),
+            })}
+          </span>
+          <span>
+            {m.recall_page_status_failed({
+              countLabel: formatCount(status.stats.failed),
+            })}
+          </span>
+          <span>
+            {m.recall_page_status_eligible({
+              countLabel: formatCount(status.eligible_backlog ?? 0),
+            })}
+          </span>
+          <span>
+            {m.recall_page_status_pending({
+              countLabel: formatCount(status.stats.pending),
+            })}
+          </span>
+          <span>
+            {m.recall_page_status_partial({
+              countLabel: formatCount(status.stats.partial),
+            })}
+          </span>
+          <span>
+            {m.recall_page_status_units({
+              doneLabel: formatCount(status.stats.units_done),
+              totalLabel: formatCount(status.stats.units_total),
+            })}
+          </span>
+          <span>
+            {m.recall_page_status_entries({
+              countLabel: formatCount(status.stats.entries),
+            })}
+          </span>
         </div>
       {/if}
 
@@ -662,8 +657,7 @@
                   </code>
                   <span class="generation-state">{item.state}</span>
                 </div>
-                {#if item.fingerprint === status.fingerprint &&
-                item.state !== "active"}
+                {#if item.fingerprint === status.fingerprint && item.state !== "active"}
                   <div class="generation-actions">
                     <Button
                       size="sm"
@@ -702,33 +696,24 @@
           />
           {#if progressLoading && progress.length === 0}
             <p class="progress-state">{m.recall_page_loading()}</p>
-          {:else if progressFailed}
-            <p class="progress-state status-error">
-              {m.recall_page_progress_error()}
-            </p>
+          {:else if progressError && progress.length === 0}
+            <LoadError message={progressError} onRetry={() => void loadProgress()} />
           {:else if progress.length === 0}
             <p class="progress-state">{m.recall_page_progress_empty()}</p>
           {:else}
             <div class="progress-table-shell">
-              <Table unsorted
-                ariaLabel={m.recall_page_progress_table_label()}
+              <Table
+                unsorted
+                aria-label={m.recall_page_progress_table_label()}
                 stickyHeader={false}
                 zebra={false}
                 class="progress-table"
               >
                 {#snippet header()}
-                  <TableHeaderCell
-                    label={m.recall_page_progress_session_column()}
-                  />
-                  <TableHeaderCell
-                    label={m.recall_page_progress_state_column()}
-                  />
-                  <TableHeaderCell
-                    label={m.recall_page_progress_units_column()}
-                  />
-                  <TableHeaderCell
-                    label={m.recall_page_progress_updated_column()}
-                  />
+                  <TableHeaderCell label={m.recall_page_progress_session_column()} />
+                  <TableHeaderCell label={m.recall_page_progress_state_column()} />
+                  <TableHeaderCell label={m.recall_page_progress_units_column()} />
+                  <TableHeaderCell label={m.recall_page_progress_updated_column()} />
                 {/snippet}
                 {#snippet children()}
                   {#each progress as item (`${item.generation_fingerprint}:${item.session_id}`)}
@@ -739,17 +724,20 @@
                           href={router.buildSessionHref(item.session_id)}
                           onclick={(event) => {
                             if (
-                              event.metaKey || event.ctrlKey ||
-                              event.shiftKey || event.altKey ||
+                              event.metaKey ||
+                              event.ctrlKey ||
+                              event.shiftKey ||
+                              event.altKey ||
                               event.button !== 0
-                            ) return;
+                            )
+                              return;
                             event.preventDefault();
                             router.navigateToSession(item.session_id);
                           }}
-                        >{item.session_title}</a>
-                        <span class="progress-session-meta">
-                          {item.project} · {item.agent}
-                        </span>
+                        >
+                          {item.session_title}
+                        </a>
+                        <span class="progress-session-meta">{item.project} · {item.agent}</span>
                         {#if item.last_error}
                           <span class="progress-error">{item.last_error}</span>
                         {/if}
@@ -782,15 +770,23 @@
                 {/snippet}
               </Table>
             </div>
-            {#if progressNextCursor}
+            {#if progressError}
+              <LoadError
+                class="next-page-error"
+                message={progressError}
+                onRetry={() => void loadProgress(progressNextCursor)}
+              />
+            {:else if progressNextCursor}
               <div class="progress-load-more">
                 <Button
                   size="sm"
                   tone="neutral"
                   surface="outline"
-                  label={progressLoading
-                    ? m.recall_page_progress_loading_more()
-                    : m.recall_page_progress_load_more()}
+                  label={
+                    progressLoading
+                      ? m.recall_page_progress_loading_more()
+                      : m.recall_page_progress_load_more()
+                  }
                   disabled={progressLoading}
                   onclick={() => loadProgress(progressNextCursor)}
                 />
@@ -803,48 +799,46 @@
   </Card>
 
   {#if generationAction}
-    <Modal
-      title={generationAction.kind === "activate"
-        ? m.recall_page_generation_activate_title()
-        : m.recall_page_generation_retire_title()}
-      closeLabel={m.recall_page_generation_close()}
-      tone={generationAction.kind === "activate" ? "info" : "danger"}
-      width="460px"
-      closeOnOverlayClick={!generationActionLoading}
-      onclose={closeGenerationAction}
-      footer={generationActionFooter}
-    >
-      <p class="generation-modal-copy">
-        {generationAction.kind === "activate"
-          ? m.recall_page_generation_activate_message({
-              model: generationAction.generation.model,
-              fingerprint: generationAction.generation.fingerprint,
-            })
-          : m.recall_page_generation_retire_message({
-              model: generationAction.generation.model,
-              fingerprint: generationAction.generation.fingerprint,
-            })}
-      </p>
-      {#if generationActionError}
-        <p class="generation-action-error">{generationActionError}</p>
-      {/if}
-    </Modal>
+    {@const { kind, generation } = generationAction}
+    {@const target = { model: generation.model, fingerprint: generation.fingerprint }}
+    <ConfirmDialog
+      open
+      title={
+        kind === "activate"
+          ? m.recall_page_generation_activate_title()
+          : m.recall_page_generation_retire_title()
+      }
+      message={
+        kind === "activate"
+          ? m.recall_page_generation_activate_message(target)
+          : m.recall_page_generation_retire_message(target)
+      }
+      error={generationActionError || undefined}
+      confirmLabel={
+        kind === "activate"
+          ? m.recall_page_generation_activate()
+          : m.recall_page_generation_retire()
+      }
+      cancelLabel={m.recall_page_generation_cancel()}
+      tone={kind === "activate" ? "info" : "danger"}
+      busy={generationActionLoading}
+      onconfirm={confirmGenerationAction}
+      oncancel={closeGenerationAction}
+    />
   {/if}
 
   {#if archiveEntry}
-    <Modal
+    {@const entry = archiveEntry}
+    <ConfirmDialog
+      open
       title={m.recall_page_review_archive_title()}
-      closeLabel={m.recall_page_review_close()}
-      tone="danger"
-      width="460px"
-      closeOnOverlayClick={!reviewingEntryIds.includes(archiveEntry.id)}
-      onclose={closeArchiveReview}
-      footer={archiveReviewFooter}
-    >
-      <p class="review-modal-copy">
-        {m.recall_page_review_archive_message({ title: archiveEntry.title })}
-      </p>
-    </Modal>
+      message={m.recall_page_review_archive_message({ title: entry.title })}
+      confirmLabel={m.recall_page_review_archive()}
+      cancelLabel={m.recall_page_review_cancel()}
+      busy={reviewingEntryIds.includes(entry.id)}
+      onconfirm={() => submitReview(entry, "archive")}
+      oncancel={closeArchiveReview}
+    />
   {/if}
 
   <div class="recall-toolbar">
@@ -911,10 +905,10 @@
     </p>
   {/if}
 
-  {#if entriesLoading && entries.length === 0}
-    <p class="entries-state">{m.recall_page_loading()}</p>
-  {:else if entriesFailed}
-    <p class="entries-state status-error">{m.recall_page_error()}</p>
+  {#if entriesError && entries.length === 0}
+    <LoadError message={entriesError} onRetry={() => void loadEntries()} />
+  {:else if entriesLoading && entries.length === 0}
+    <LoadingState label={m.recall_page_loading()} />
   {:else if entries.length === 0}
     <EmptyState align="top" title={m.recall_page_empty()}>
       {#snippet icon()}
@@ -923,8 +917,9 @@
     </EmptyState>
   {:else}
     <div class="recall-table-shell">
-      <Table unsorted
-        ariaLabel={m.recall_page_table_label()}
+      <Table
+        unsorted
+        aria-label={m.recall_page_table_label()}
         stickyHeader={false}
         zebra={false}
         class="recall-table"
@@ -945,9 +940,11 @@
                   type="button"
                   class="expand-button"
                   aria-expanded={expanded}
-                  aria-label={expanded
-                    ? m.recall_page_collapse_entry({ title: entry.title })
-                    : m.recall_page_expand_entry({ title: entry.title })}
+                  aria-label={
+                    expanded
+                      ? m.recall_page_collapse_entry({ title: entry.title })
+                      : m.recall_page_expand_entry({ title: entry.title })
+                  }
                   onclick={() => toggleEntry(entry.id)}
                 >
                   {#if expanded}
@@ -1029,9 +1026,11 @@
                             surface="solid"
                             label={m.recall_page_review_approve()}
                             disabled={busy || !entry.provenance_ok}
-                            title={!entry.provenance_ok
-                              ? m.recall_page_review_approve_disabled()
-                              : undefined}
+                            title={
+                              !entry.provenance_ok
+                                ? m.recall_page_review_approve_disabled()
+                                : undefined
+                            }
                             onclick={() => submitReview(entry, "approve")}
                           />
                           <Button
@@ -1069,15 +1068,19 @@
         {/snippet}
       </Table>
     </div>
-    {#if nextCursor}
+    {#if entriesError}
+      <LoadError
+        class="next-page-error"
+        message={entriesError}
+        onRetry={() => void loadEntries(nextCursor)}
+      />
+    {:else if nextCursor}
       <div class="load-more">
         <Button
           size="sm"
           tone="neutral"
           surface="outline"
-          label={entriesLoading
-            ? m.recall_page_loading_more()
-            : m.recall_page_load_more()}
+          label={entriesLoading ? m.recall_page_loading_more() : m.recall_page_load_more()}
           disabled={entriesLoading}
           onclick={() => loadEntries(nextCursor)}
         />
@@ -1139,8 +1142,7 @@
     text-transform: uppercase;
   }
 
-  .status-state,
-  .entries-state {
+  .status-state {
     padding: var(--space-6) 0;
     color: var(--text-muted);
     font-size: 12px;
@@ -1152,7 +1154,10 @@
     text-align: left;
   }
 
-  .status-error,
+  .extraction-content :global(.status-setup) {
+    margin-top: var(--space-3);
+  }
+
   .provenance-revoked {
     color: var(--slow-fg);
   }
@@ -1216,29 +1221,6 @@
     font-size: 9px;
   }
 
-  .generation-modal-actions {
-    display: contents;
-  }
-
-  .review-modal-actions {
-    display: contents;
-  }
-
-  .generation-modal-copy,
-  .generation-action-error,
-  .review-modal-copy {
-    margin: 0;
-    color: var(--text-secondary);
-    font-size: 12px;
-    line-height: 1.55;
-    overflow-wrap: anywhere;
-  }
-
-  .generation-action-error {
-    margin-top: var(--space-4);
-    color: var(--slow-fg);
-  }
-
   .progress-panel {
     margin-top: var(--space-6);
     padding-top: var(--space-5);
@@ -1254,7 +1236,7 @@
 
   .progress-table-shell {
     margin-top: var(--space-4);
-    overflow-x: auto;
+    overflow: hidden;
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
   }
@@ -1328,7 +1310,7 @@
   }
 
   .recall-table-shell {
-    overflow-x: auto;
+    overflow: hidden;
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
     background: var(--bg-surface);
@@ -1492,6 +1474,11 @@
 
   .entry-review-error {
     color: var(--slow-fg);
+  }
+
+  .recall-corpus-panel :global(.next-page-error),
+  .recall-corpus-panel :global(.status-load-error) {
+    margin-top: var(--space-4);
   }
 
   .load-more {

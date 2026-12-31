@@ -7,6 +7,7 @@ vi.mock("../../utils/telemetry.js", () => ({
 import { mount, tick, unmount } from "svelte";
 import type { DbTopSessionEntry, UsageSummaryResponse } from "../../api/generated/index";
 import { testMoney } from "../../test/money.js";
+import { formatMoney } from "../../money.js";
 
 const usageServiceMocks = vi.hoisted(() => ({
   getApiV1UsageSummary: vi.fn().mockResolvedValue({}),
@@ -30,6 +31,7 @@ import { settings } from "../../stores/settings.svelte.js";
 import { usage } from "../../stores/usage.svelte.js";
 import type { SeriesStyle } from "@kenn-io/kit-ui/utils/palette";
 import { usageChartStyleMaps } from "../../utils/usageChartStyles.js";
+import { branchFilterToken } from "../../branchFilters.js";
 
 function summaryWithAgents(agents: string[]): UsageSummaryResponse {
   return {
@@ -47,6 +49,7 @@ function summaryWithAgents(agents: string[]): UsageSummaryResponse {
     daily: [],
     projectTotals: [],
     modelTotals: [],
+    branchTotals: [],
     agentTotals: agents.map((agent, i) => ({
       agent,
       inputTokens: 60 - i * 20,
@@ -119,13 +122,14 @@ function solid(color: string): SeriesStyle {
   return { color, fill: "solid", dash: "solid", marker: "circle" };
 }
 
-function mountPanel(styleMap?: ReadonlyMap<string, SeriesStyle>) {
+function mountPanel(styleMap?: ReadonlyMap<string, SeriesStyle>, branchRowLimit?: number) {
   const groupBy = usage.toggles.attribution.groupBy;
   usage.mergeKnownProjects((usage.attributionSummary ?? usage.summary)?.projectTotals ?? [], {});
   return mount(AttributionPanel, {
     target: document.body,
     props: {
       styleMap: styleMap ?? usageChartStyleMaps(usage.summary, settings.chartPalette)[groupBy],
+      ...(branchRowLimit === undefined ? {} : { branchRowLimit }),
     },
   });
 }
@@ -413,22 +417,20 @@ describe("AttributionPanel colors", () => {
     unmount(component);
   });
 
-  it("offers the label scale only in treemap view and applies the choice", async () => {
+  it("offers the tile scale only in treemap view and resizes the tiles", async () => {
     usage.summary = summaryWithAgents(["claude", "codex"]);
     usage.mode = "cost";
     usage.toggles.attribution.groupBy = "agent";
     usage.toggles.attribution.view = "treemap";
-    usage.setAttributionLabelScale("linear");
+    usage.setAttributionTileScale("linear");
 
     const component = mountPanel();
     await tick();
     const scaleGroup = () =>
-      document.querySelector<HTMLElement>('[role="group"][aria-label="Label size scale"]');
-    const labelSizes = () =>
-      [...document.querySelectorAll<SVGTextElement>(".tile-label")].map(
-        (label) => label.style.fontSize,
-      );
-    const linearSizes = labelSizes();
+      document.querySelector<HTMLElement>('[role="group"][aria-label="Tile size scale"]');
+    const tileWidths = () =>
+      [...document.querySelectorAll("clipPath rect")].map((rect) => rect.getAttribute("width"));
+    const linearWidths = tileWidths();
 
     const log = [...scaleGroup()!.querySelectorAll("button")].find(
       (button) => button.textContent?.trim() === "Log",
@@ -436,14 +438,14 @@ describe("AttributionPanel colors", () => {
     log.click();
     await tick();
 
-    expect(usage.toggles.attribution.labelScale).toBe("log");
+    expect(usage.toggles.attribution.tileScale).toBe("log");
     expect(log.getAttribute("aria-pressed")).toBe("true");
-    expect(labelSizes()).not.toEqual(linearSizes);
+    expect(tileWidths()).not.toEqual(linearWidths);
 
     usage.setAttributionView("list");
     await tick();
     expect(scaleGroup()).toBeNull();
-    usage.setAttributionLabelScale("sqrt");
+    usage.setAttributionTileScale("linear");
     unmount(component);
   });
 
@@ -609,7 +611,7 @@ describe("AttributionPanel job groups", () => {
       await tick();
       await vi.waitFor(() => expect(usage.errors.zoom).toBe("Project failed"));
       await tick();
-      expect(document.querySelector(".empty")?.textContent).toBe("Project failed");
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain("Project failed");
       expect(reportErrorShown).toHaveBeenCalledExactlyOnceWith("analytics");
     } finally {
       await unmount(component);
@@ -792,6 +794,17 @@ describe("AttributionPanel job groups", () => {
       await vi.waitFor(() => expect(usage.loading.zoom).toBe(false));
       await tick();
       expect(usage.zoomedProject?.key).toBe("pl1:sha256:second");
+      if (action !== "button") {
+        // A key that a control in the panel already used does not leave the project.
+        const focused = document.activeElement!;
+        focused.addEventListener("keydown", (event) => event.preventDefault(), { once: true });
+        focused.dispatchEvent(
+          new KeyboardEvent("keydown", { key: action, bubbles: true, cancelable: true }),
+        );
+        await tick();
+        expect(usage.zoomedProject?.key).toBe("pl1:sha256:second");
+        expect(document.activeElement).toBe(focused);
+      }
       if (action === "button") {
         const back = [
           ...document.querySelectorAll<HTMLButtonElement>(".attribution-panel button"),
@@ -808,6 +821,39 @@ describe("AttributionPanel job groups", () => {
       await unmount(component);
     },
   );
+
+  it("does not call an open project empty while its refresh is failing", async () => {
+    usage.setOpenProject("pl1:sha256:first");
+    await vi.waitFor(() => expect(usage.loading.zoom).toBe(false));
+    await vi.waitFor(() => expect(usage.isQuerying).toBe(false));
+    usage.zoomRows = [];
+    usage.errors.zoom = "zoom refresh failed";
+    try {
+      const component = mountPanel();
+      await tick();
+
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+        "zoom refresh failed",
+      );
+      expect(document.body.textContent).not.toContain("No data for this period");
+      unmount(component);
+    } finally {
+      usage.errors.zoom = null;
+    }
+  });
+
+  it("defers empty conclusions while totals catch up", async () => {
+    const catchingUp = vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    usage.summary = summaryWithAgents([]);
+    const summaryPanel = mountPanel();
+    await tick();
+    expect(document.body.textContent).not.toContain("No data for this period");
+    catchingUp.mockReturnValue(false);
+    usage.summary = summaryWithAgents([]);
+    await tick();
+    expect(document.querySelector(".empty")?.textContent).toBe("No data for this period");
+    unmount(summaryPanel);
+  });
 
   it.each(["switching attribution dimensions", "the project leaving the refreshed summary"])(
     "handles zoom after %s",
@@ -834,4 +880,312 @@ describe("AttributionPanel job groups", () => {
       unmount(component);
     },
   );
+});
+
+function summaryWithBranches(): UsageSummaryResponse {
+  const summary = summaryWithAgents([]);
+  summary.branchTotals = [
+    {
+      project_key: "pl1:sha256:alpha",
+      project: "alpha",
+      branch: "main",
+      inputTokens: 60,
+      outputTokens: 30,
+      cacheCreationTokens: 0,
+      cacheReadTokens: 0,
+      cost: testMoney(8),
+    },
+    {
+      project_key: "pl1:sha256:alpha",
+      project: "alpha",
+      branch: "dev",
+      inputTokens: 40,
+      outputTokens: 20,
+      cacheCreationTokens: 0,
+      cacheReadTokens: 0,
+      cost: testMoney(4),
+    },
+  ];
+  return summary;
+}
+
+function manyBranches(count: number, cost: (index: number) => number) {
+  return Array.from({ length: count }, (_, index) => ({
+    project_key: `pl1:sha256:${index}`,
+    project: `project-${index}`,
+    branch: `branch-${index}`,
+    inputTokens: index,
+    outputTokens: 0,
+    cacheCreationTokens: 0,
+    cacheReadTokens: 0,
+    cost: testMoney(cost(index)),
+  }));
+}
+
+describe("AttributionPanel branch mode", () => {
+  beforeEach(() => {
+    usage.summary = summaryWithBranches();
+    usage.toggles.attribution.groupBy = "branch";
+    usage.toggles.attribution.view = "list";
+  });
+
+  afterEach(() => {
+    usage.summary = null;
+    usage.attributionSummary = null;
+    usage.toggles.attribution.groupBy = "project";
+    usage.focusedBranch = null;
+    document.body.innerHTML = "";
+    vi.restoreAllMocks();
+  });
+
+  it("shows fully unattributed usage instead of an empty branch panel", async () => {
+    usage.summary!.branchTotals = [];
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    const component = mountPanel();
+    await tick();
+
+    expect(document.querySelector(".empty")).toBeNull();
+    const row = document.querySelector<HTMLElement>(".list-row");
+    expect(row?.textContent).toContain("Unattributed");
+    expect(row?.textContent).toContain("$12.00");
+    expect(row?.textContent).toContain("100.0%");
+    row?.click();
+    expect(usage.focusedBranch).toBeNull();
+    unmount(component);
+  });
+
+  it("includes the unattributed remainder in branch percentages", async () => {
+    usage.summary!.branchTotals = [usage.summary!.branchTotals[0]!];
+    const component = mountPanel();
+    await tick();
+
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".list-row")).map((row) =>
+      row.textContent?.replace(/\s+/g, " ").trim(),
+    );
+    expect(rows).toEqual(["1 alpha/main 66.7% $8.00", "2 Unattributed 33.3% $4.00"]);
+    unmount(component);
+  });
+
+  it("focuses the clicked branch row", async () => {
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    const component = mountPanel();
+    await tick();
+
+    const row = Array.from(document.querySelectorAll<HTMLDivElement>(".list-row")).find((r) =>
+      r.textContent?.includes("alpha/dev"),
+    );
+    expect(row).toBeTruthy();
+    row?.click();
+    await tick();
+
+    expect(usage.focusedBranch).toEqual({
+      token: branchFilterToken("pl1:sha256:alpha", "dev"),
+      projectKey: "pl1:sha256:alpha",
+      label: "alpha/dev",
+    });
+    unmount(component);
+  });
+
+  it("marks selected branch rows as pressed and dims the rest", async () => {
+    usage.focusedBranch = {
+      token: branchFilterToken("pl1:sha256:alpha", "dev"),
+      projectKey: "pl1:sha256:alpha",
+      label: "alpha/dev",
+    };
+    const component = mountPanel();
+    await tick();
+
+    const rows = Array.from(document.querySelectorAll<HTMLDivElement>(".list-row"));
+    const dev = rows.find((r) => r.textContent?.includes("alpha/dev"));
+    const main = rows.find((r) => r.textContent?.includes("alpha/main"));
+    expect(dev?.getAttribute("aria-pressed")).toBe("true");
+    expect(dev?.classList.contains("dimmed")).toBe(false);
+    expect(main?.getAttribute("aria-pressed")).toBe("false");
+    expect(main?.classList.contains("dimmed")).toBe(true);
+    unmount(component);
+  });
+
+  it("names the largest branches and sums the rest into one Other row", async () => {
+    // Six branches costing 6, 5, ... 1 under a limit of four rows: the three
+    // largest are named and the other three (3 + 2 + 1) fold into one row.
+    usage.summary!.branchTotals = manyBranches(6, (index) => 6 - index);
+    usage.summary!.totals.totalCost = testMoney(21);
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+
+    const component = mountPanel(undefined, 4);
+    await tick();
+
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".list-row"));
+    expect(rows).toHaveLength(4);
+    expect(rows[0]!.textContent).toContain("project-0/branch-0");
+    expect(rows[2]!.textContent).toContain("project-2/branch-2");
+    const other = rows[3]!;
+    expect(other.textContent).toContain("Other");
+    expect(other.textContent).toContain(formatMoney(testMoney(6)));
+    expect(other.getAttribute("role")).toBeNull();
+    other.click();
+    expect(usage.focusedBranch).toBeNull();
+
+    rows[2]!.click();
+    expect(usage.focusedBranch?.token).toBe(branchFilterToken("pl1:sha256:2", "branch-2"));
+    unmount(component);
+  });
+
+  it("aggregates omitted rows into a non-interactive Other tile", async () => {
+    usage.summary!.totals.totalCost = testMoney(80);
+    usage.summary!.branchTotals = manyBranches(41, (index) => (index < 39 ? 2 : 1));
+    usage.toggles.attribution.view = "treemap";
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+
+    const component = mountPanel();
+    await tick();
+
+    const tiles = document.querySelectorAll<SVGGElement>("g.tile");
+    expect(tiles).toHaveLength(40);
+    const otherTile = Array.from(tiles).find(
+      (tile) => tile.querySelector("title")?.textContent === "Other",
+    );
+    expect(otherTile).toBeDefined();
+    expect(otherTile?.getAttribute("role")).toBeNull();
+    expect(otherTile?.getAttribute("tabindex")).toBeNull();
+
+    const otherRect = otherTile?.querySelector("rect");
+    const area =
+      Number(otherRect?.getAttribute("width")) * Number(otherRect?.getAttribute("height"));
+    expect(area / (600 * 260)).toBeCloseTo(2 / 80, 2);
+
+    otherTile?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(usage.focusedBranch).toBeNull();
+    await unmount(component);
+  });
+});
+
+describe("AttributionPanel unpriced rows", () => {
+  const cost = { inputTokens: 40, outputTokens: 20, cacheCreationTokens: 0, cacheReadTokens: 0 };
+
+  function amounts(rowSelector: string, costSelector: string) {
+    return [...document.querySelectorAll(rowSelector)].map((row) =>
+      row.querySelector(costSelector)!.textContent!.trim(),
+    );
+  }
+
+  it("reads Unpriced only for a zero-cost unpriced model", async () => {
+    const summary = summaryWithModels();
+    summary.modelTotals[1] = { ...summary.modelTotals[1]!, model: "group", cost: testMoney(0) };
+    summary.modelTotals.push({ ...summary.modelTotals[1]!, model: "free-model" });
+    // The summary list has the raw name; only the day rows carry the group's.
+    summary.unpricedModels = ["raw-name"];
+    // gpt-5.6-sol is flagged too: some of its cost is known, so it keeps it.
+    summary.daily = [
+      {
+        date: "2024-01-01",
+        ...cost,
+        totalCost: testMoney(8),
+        modelsUsed: [],
+        projectBreakdowns: [],
+        agentBreakdowns: [],
+        branchBreakdowns: [],
+        machineBreakdowns: [],
+        modelBreakdowns: ["group", "gpt-5.6-sol"].map((modelName) => ({
+          ...cost,
+          modelName,
+          cost: testMoney(modelName === "gpt-5.6-sol" ? 8 : 0),
+          unpriced: true,
+        })),
+      },
+    ];
+    usage.summary = summary;
+    usage.toggles.attribution.groupBy = "model";
+    usage.toggles.attribution.view = "list";
+    const component = mountPanel();
+    await tick();
+
+    expect(amounts(".list-row", ".list-cost")).toEqual([
+      formatMoney(testMoney(8)),
+      "Unpriced",
+      formatMoney(testMoney(0)),
+    ]);
+    const unpriced = document.querySelectorAll(".list-row")[1]!;
+    expect(unpriced.querySelector(".list-pct")!.textContent!.trim()).toBe("");
+    expect(unpriced.querySelector<HTMLElement>(".list-bar-fill")!.style.width).toBe("0%");
+    await unmount(component);
+  });
+
+  it.each(["project", "agent", "branch"] as const)(
+    "reads Unpriced for a zero-cost unpriced %s row",
+    async (groupBy) => {
+      const summary = summaryWithAgents([]);
+      const rows = [
+        { ...cost, cost: testMoney(12) },
+        { ...cost, cost: testMoney(0), unpriced: true },
+      ];
+      summary.projectTotals = rows.map((row, i) => ({
+        ...row,
+        project_key: `p${i}`,
+        project: `p${i}`,
+      }));
+      summary.agentTotals = rows.map((row, i) => ({ ...row, agent: `a${i}` }));
+      summary.branchTotals = rows.map((row, i) => ({
+        ...row,
+        project_key: "p",
+        project: "p",
+        branch: `b${i}`,
+      }));
+      usage.summary = summary;
+      usage.toggles.attribution.groupBy = groupBy;
+      usage.toggles.attribution.view = "list";
+      const component = mountPanel();
+      await tick();
+
+      expect(amounts(".list-row", ".list-cost")).toEqual([formatMoney(testMoney(12)), "Unpriced"]);
+      await unmount(component);
+    },
+  );
+
+  it("draws no treemap tile for a row without an amount", async () => {
+    const summary = summaryWithAgents(["priced", "missing"]);
+    summary.agentTotals[1] = { ...summary.agentTotals[1]!, cost: testMoney(0), unpriced: true };
+    usage.summary = summary;
+    usage.toggles.attribution.groupBy = "agent";
+    usage.toggles.attribution.view = "treemap";
+    const component = mountPanel();
+    await tick();
+
+    expect(
+      [...document.querySelectorAll("g.tile title")].map((title) => title.textContent),
+    ).toEqual([expect.stringContaining("priced")]);
+    expect(amounts(".rail-row", ".rail-cost")).toEqual([formatMoney(testMoney(8)), "Unpriced"]);
+    await unmount(component);
+  });
+
+  it("reads Unpriced for a zero-cost unpriced session in an opened project", async () => {
+    usage.summary = summaryWithDuplicateProjectLabels();
+    const session = {
+      ...cost,
+      agent: "claude",
+      project: "demo",
+      startedAt: "2024-01-01T00:00:00Z",
+      totalTokens: 60,
+    };
+    usageServiceMocks.getApiV1UsageTopSessions.mockResolvedValue([
+      { ...session, sessionId: "known", displayName: "Known", cost: testMoney(8) },
+      {
+        ...session,
+        sessionId: "missing",
+        displayName: "Missing",
+        cost: testMoney(0),
+        unpriced: true,
+      },
+    ]);
+    usage.toggles.attribution.groupBy = "project";
+    usage.toggles.attribution.view = "list";
+    const component = mountPanel();
+    await tick();
+    usage.selectedProjectKey = "pl1:sha256:first";
+    usage.setOpenProject("pl1:sha256:first");
+    await vi.waitFor(() =>
+      expect(amounts(".list-row", ".list-cost")).toEqual([formatMoney(testMoney(8)), "Unpriced"]),
+    );
+    await unmount(component);
+  });
 });

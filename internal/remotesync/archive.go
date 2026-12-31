@@ -3,49 +3,45 @@ package remotesync
 import (
 	"archive/tar"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
 )
 
 func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 	tw := tar.NewWriter(ctxio.Writer{Context: ctx, Writer: w})
 	forbidden := newForbiddenRootMatcher(targets.ForbiddenRoots)
-	snapshotSQLite := make(map[string]string)
-	for stateDB := range sqliteSnapshotTargets(targets) {
-		for _, path := range sqliteSnapshotPaths(stateDB) {
-			snapshotSQLite[path] = stateDB
-		}
-	}
 	writtenSnapshots := make(map[string]struct{})
 	writeFile := func(path string, info os.FileInfo) error {
-		clean := filepath.Clean(path)
-		if stateDB, ok := snapshotSQLite[clean]; ok {
-			if _, written := writtenSnapshots[stateDB]; written {
+		if isSessionDatabase(path) {
+			if _, written := writtenSnapshots[path]; written {
 				return nil
 			}
-			writtenSnapshots[stateDB] = struct{}{}
-			return writeSQLiteStateDBSnapshot(ctx, tw, stateDB)
+			writtenSnapshots[path] = struct{}{}
+			return writeSQLiteStateDBSnapshot(ctx, tw, path)
 		}
 		return writeArchiveFile(tw, path, info)
 	}
-	writePath := func(path string, optional bool) error {
+	writePath := func(agent parser.AgentType, path string, optional bool) error {
 		if forbidden.within(path) {
 			return nil
 		}
-		if _, snapshot := snapshotSQLite[filepath.Clean(path)]; snapshot {
-			return writeFile(path, nil)
-		}
 		if optional {
+			if isSessionDatabase(path) {
+				return writeFile(path, nil)
+			}
 			return writeOptionalArchiveFile(tw, path)
 		}
-		return writeArchivePath(tw, path, forbidden, writeFile)
+		return writeArchivePath(tw, agent, path, forbidden, writeFile)
 	}
 	for agent, dirs := range targets.Dirs {
 		if parser.RemoteSyncExcludedAgent(agent) {
@@ -55,7 +51,7 @@ func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 			continue
 		}
 		for _, root := range dirs {
-			if err := writePath(root, false); err != nil {
+			if err := writePath(agent, root, false); err != nil {
 				return err
 			}
 		}
@@ -75,13 +71,13 @@ func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 			// missing: the archive races live agents deleting tasks,
 			// and validation deliberately authorizes session-shaped
 			// files that vanished after target resolution.
-			if err := writePath(path, true); err != nil {
+			if err := writePath("", path, true); err != nil {
 				return err
 			}
 		}
 	}
-	for _, path := range targets.AllExtraFiles() {
-		if err := writePath(path, true); err != nil {
+	for _, path := range targets.exportExtraFiles() {
+		if err := writePath("", path, true); err != nil {
 			return err
 		}
 	}
@@ -91,18 +87,61 @@ func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 	return nil
 }
 
+// sqliteSnapshotRoots orders the user cache and platform temp directory.
+// An empty root selects os.TempDir.
+func sqliteSnapshotRoots() []string {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return []string{""}
+	}
+	cache = filepath.Join(cache, "agentsview", "tmp")
+	if (runtime.GOOS == "windows" && (os.Getenv("TMP") != "" || os.Getenv("TEMP") != "" || os.Getenv("SystemTemp") != "")) ||
+		(runtime.GOOS != "windows" && os.Getenv("TMPDIR") != "") {
+		return []string{"", cache}
+	}
+	return []string{cache, ""}
+}
+
+func stageSQLiteSnapshot(ctx context.Context, root, stateDB string) (string, error) {
+	if root != "" {
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			return "", err
+		}
+	}
+	dir, err := os.MkdirTemp(root, "agentsview-sqlite-snapshot-*")
+	if err != nil {
+		return "", err
+	}
+	backup := filepath.Join(dir, "source.db")
+	if err := writeSQLiteSnapshotFile(ctx, backup, stateDB); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	if err := exportSessionTables(ctx, dir, stateDB); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	// Discard the unfiltered backup before any archive bytes are streamed.
+	if err := os.Remove(backup); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
 func writeSQLiteStateDBSnapshot(ctx context.Context, tw *tar.Writer, stateDB string) error {
 	_, modTime, exists := sqliteSnapshotIdentity(ctx, stateDB)
 	if !exists {
 		return nil
 	}
-	tmpDir, err := os.MkdirTemp("", "agentsview-sqlite-snapshot-*")
-	if err != nil {
-		return fmt.Errorf("create sqlite snapshot dir: %w", err)
-	}
-	defer os.RemoveAll(tmpDir)
-	snapshotPath := filepath.Join(tmpDir, "state.db")
-	if err := writeSQLiteSnapshotFile(ctx, snapshotPath, stateDB); err != nil {
+	var tmpDir string
+	var errs []error
+	for _, root := range sqliteSnapshotRoots() {
+		dir, err := stageSQLiteSnapshot(ctx, root, stateDB)
+		if err == nil {
+			tmpDir = dir
+			break
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -110,13 +149,20 @@ func writeSQLiteStateDBSnapshot(ctx context.Context, tw *tar.Writer, stateDB str
 		// probe above and the online backup. Re-probe it: an unusable
 		// source is an omitted archive entry, exactly as if the probe
 		// had failed first, so the next manifest evicts the mirror's
-		// stale copy. A still-usable source means the failure was local
-		// (temp dir, destination write) and must propagate.
+		// stale copy. A still-usable source means the failure was local.
 		if _, _, stillUsable := sqliteSnapshotIdentity(ctx, stateDB); !stillUsable {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return nil
 		}
-		return fmt.Errorf("snapshot sqlite database %q: %w", stateDB, err)
+		errs = append(errs, err)
 	}
+	if tmpDir == "" {
+		return fmt.Errorf("snapshot sqlite database %q: %w", stateDB, errors.Join(errs...))
+	}
+	defer os.RemoveAll(tmpDir)
+	snapshotPath := filepath.Join(tmpDir, "state.db")
 	if err := os.Chtimes(snapshotPath, modTime, modTime); err != nil {
 		return fmt.Errorf("stamp sqlite database snapshot: %w", err)
 	}
@@ -142,12 +188,12 @@ func writeWindsurfArchiveFiles(ctx context.Context,
 		}
 		seen[path] = struct{}{}
 		switch filepath.Base(path) {
-		case parser.WindsurfStateDBName:
+		case windsurf.WindsurfStateDBName:
 			if err := writeSanitizedWindsurfStateDB(ctx, tw, path); err != nil {
 				return err
 			}
-		case parser.WindsurfStateDBName + "-wal",
-			parser.WindsurfStateDBName + "-shm":
+		case windsurf.WindsurfStateDBName + "-wal",
+			windsurf.WindsurfStateDBName + "-shm":
 			continue
 		case "workspace.json":
 			if err := writeOptionalArchiveFile(tw, path); err != nil {
@@ -176,8 +222,8 @@ func writeSanitizedWindsurfStateDB(ctx context.Context, tw *tar.Writer, dbPath s
 		return fmt.Errorf("create windsurf export temp dir: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
-	tmpPath := filepath.Join(tmpDir, parser.WindsurfStateDBName)
-	if err := parser.WriteSanitizedWindsurfStateDB(ctx, tmpPath, dbPath); err != nil {
+	tmpPath := filepath.Join(tmpDir, windsurf.WindsurfStateDBName)
+	if err := windsurf.WriteSanitizedWindsurfStateDB(ctx, tmpPath, dbPath); err != nil {
 		return fmt.Errorf("sanitize windsurf state db %q: %w", dbPath, err)
 	}
 	mtime := windsurfArchiveModTime(info, dbPath)
@@ -208,10 +254,19 @@ func windsurfArchiveModTime(info os.FileInfo, dbPath string) time.Time {
 	return mtime
 }
 
+// isSkippableArchiveError reports filesystem errors on a source entry that
+// indicate it vanished or cannot be read by the daemon user. Skipping
+// permission errors alongside ENOENT prevents one unreadable file from
+// failing every delta or full archive transfer for the host.
+func isSkippableArchiveError(err error) bool {
+	return os.IsNotExist(err) || os.IsPermission(err) ||
+		errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission)
+}
+
 func writeOptionalArchiveFile(tw *tar.Writer, path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if isSkippableArchiveError(err) {
 			return nil
 		}
 		return fmt.Errorf("stat archive path %q: %w", path, err)
@@ -223,7 +278,7 @@ func writeOptionalArchiveFile(tw *tar.Writer, path string) error {
 }
 
 func writeArchivePath(
-	tw *tar.Writer, root string, forbidden forbiddenRootMatcher, writeFile func(string, os.FileInfo) error,
+	tw *tar.Writer, agent parser.AgentType, root string, forbidden forbiddenRootMatcher, writeFile func(string, os.FileInfo) error,
 ) error {
 	if forbidden.within(root) {
 		return nil
@@ -236,16 +291,24 @@ func writeArchivePath(
 		return nil
 	}
 	if !info.IsDir() {
+		if !sessionEntry(agent, root, "", false) {
+			return nil
+		}
 		return writeFile(root, info)
 	}
+	cleanRoot := filepath.Clean(root)
 	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			if os.IsNotExist(err) {
+			if os.IsNotExist(err) || (filepath.Clean(path) != cleanRoot && isSkippableArchiveError(err)) {
 				return nil
 			}
 			return err
 		}
-		if forbidden.within(path) {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if forbidden.within(path) || !sessionEntry(agent, root, filepath.ToSlash(rel), entry.IsDir()) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
@@ -253,7 +316,10 @@ func writeArchivePath(
 		}
 		info, err := entry.Info()
 		if err != nil {
-			if os.IsNotExist(err) {
+			// Lstat on a direct child fails with EACCES only when root itself
+			// lacks search (+x) permission (e.g. mode 0400), so fail the root
+			// rather than returning an empty archive.
+			if os.IsNotExist(err) || (filepath.Clean(filepath.Dir(path)) != cleanRoot && isSkippableArchiveError(err)) {
 				return nil
 			}
 			return err
@@ -262,7 +328,12 @@ func writeArchivePath(
 			return nil
 		}
 		if info.IsDir() {
-			return writeArchiveHeader(tw, path, info, nil)
+			// Extraction creates parent directories for selected files. Only
+			// preserve the root itself if no sessions remain.
+			if rel == "." {
+				return writeArchiveHeader(tw, path, info, nil)
+			}
+			return nil
 		}
 		return writeFile(path, info)
 	})
@@ -274,7 +345,7 @@ func writeArchiveFile(tw *tar.Writer, path string, info os.FileInfo) error {
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if isSkippableArchiveError(err) {
 			return nil
 		}
 		return err
@@ -282,7 +353,7 @@ func writeArchiveFile(tw *tar.Writer, path string, info os.FileInfo) error {
 	defer file.Close()
 	info, err = file.Stat()
 	if err != nil {
-		if os.IsNotExist(err) {
+		if isSkippableArchiveError(err) {
 			return nil
 		}
 		return err
@@ -370,10 +441,11 @@ func writeArchiveHeader(
 
 // WriteArchiveFiles streams a tar containing exactly the given files,
 // each confined to one of allowedRoots. Entries that vanished since
-// the client's manifest diff, symlinks, and non-regular files are
-// skipped silently: deletions race live agents and are reconciled by
-// the next manifest. writeArchivePath is unsuitable here because it
-// fails on a missing root.
+// the client's manifest diff, unreadable entries (os.ErrPermission),
+// symlinks, and non-regular files are skipped silently: deletions race
+// live agents and are reconciled by the next manifest, and a single
+// unreadable file must not block every transfer for the host.
+// writeArchivePath is unsuitable here because it fails on a missing root.
 //
 // The allowed-target re-resolution is defense in depth: callers validate
 // the file list before reaching here, but the path handed to the
@@ -382,37 +454,55 @@ func writeArchiveHeader(
 // escape the resolved targets, even if a future caller forgets to
 // validate.
 func WriteArchiveFiles(ctx context.Context, w io.Writer, allowed TargetSet, files []string) error {
+	// Direct callers can also pass stale or out-of-scope names. Apply the
+	// same provider rules as PlanArchive before opening any requested file.
+	selected, _ := selectAllowedFiles(allowed, files)
+	return writeArchiveFiles(ctx, w, allowed, selected, nil)
+}
+
+// writeArchiveFiles is WriteArchiveFiles with append bases. A file with an
+// entry in appends whose copy here extends the client's mirror copy is sent
+// as an appended entry holding only its new bytes.
+func writeArchiveFiles(
+	ctx context.Context, w io.Writer, allowed TargetSet, files []string,
+	appends map[string]DeltaAppend,
+) error {
 	tw := tar.NewWriter(ctxio.Writer{Context: ctx, Writer: w})
 	forbidden := newForbiddenRootMatcher(allowed.ForbiddenRoots)
 	allowedRoots := allowed.DeltaAllowedRoots()
-	snapshotDBs := sqliteSnapshotTargets(allowed)
 	writtenSnapshots := make(map[string]struct{})
 	for _, path := range files {
 		local, ok := resolveDeltaFilePath(allowedRoots, forbidden, path)
 		if !ok {
 			continue
 		}
-		if stateDB, isSnapshotSQLite := sqliteSnapshotForArchivePath(local); isSnapshotSQLite {
-			stateDB = filepath.Clean(stateDB)
-			if _, allowed := snapshotDBs[stateDB]; allowed {
-				if _, written := writtenSnapshots[stateDB]; !written {
-					writtenSnapshots[stateDB] = struct{}{}
-					if err := writeSQLiteStateDBSnapshot(ctx, tw, stateDB); err != nil {
-						return err
-					}
+		if isSessionDatabase(local) {
+			if _, written := writtenSnapshots[local]; !written {
+				writtenSnapshots[local] = struct{}{}
+				if err := writeSQLiteStateDBSnapshot(ctx, tw, local); err != nil {
+					return err
 				}
-				continue
 			}
+			continue
 		}
 		info, err := os.Lstat(local)
 		if err != nil {
-			if os.IsNotExist(err) {
+			if isSkippableArchiveError(err) {
 				continue
 			}
 			return fmt.Errorf("stat archive file %q: %w", local, err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			continue
+		}
+		if base, ok := appends[filepath.Clean(path)]; ok {
+			appended, err := writeArchiveAppend(tw, local, base)
+			if err != nil {
+				return err
+			}
+			if appended {
+				continue
+			}
 		}
 		if err := writeArchiveFile(tw, local, info); err != nil {
 			return err

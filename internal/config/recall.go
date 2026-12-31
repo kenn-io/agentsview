@@ -1,17 +1,22 @@
 package config
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"go.kenn.io/agentsview/internal/environ"
+	"go.kenn.io/agentsview/internal/pathutil"
+	"go.kenn.io/kit/atomicfile"
 )
 
 // RecallConfig holds recall subsystem settings.
@@ -29,6 +34,8 @@ type RecallConfig struct {
 // transport only and deliberately outside that identity — moving the same
 // deployment to a new address must not orphan the corpus.
 type RecallExtractConfig struct {
+	env environ.Env // set by Config.shareEnv
+
 	Enabled bool   `toml:"enabled" json:"enabled"`
 	Model   string `toml:"model" json:"model"`
 	// Deployment labels which serving instance of Model produced the
@@ -49,13 +56,17 @@ type RecallExtractConfig struct {
 	// extracted, so sessions that resume shortly after ending settle
 	// first. Default "30m".
 	QuietPeriod string `toml:"quiet_period" json:"quiet_period"`
-	// BackstopInterval is a parseable duration string for the daemon's
-	// periodic catch-up scan. Default "1h"; a negative duration disables
-	// it (event-driven passes still run).
+	// BackstopInterval is how often the daemon's periodic full scan runs,
+	// read via ParseBackstopInterval. Default "1h"; "off" disables it
+	// (startup, sync-triggered, and periodic incremental passes still run).
 	BackstopInterval string `toml:"backstop_interval" json:"backstop_interval"`
 	// FailureBackoff is how long a failed session waits before being
 	// retried. Default "1h".
 	FailureBackoff string `toml:"failure_backoff" json:"failure_backoff"`
+	// Projects and ExcludeProjects restrict extraction to or away from exact
+	// project names. They are mutually exclusive and outside corpus identity.
+	Projects        []string `toml:"projects" json:"projects,omitempty"`
+	ExcludeProjects []string `toml:"exclude_projects" json:"exclude_projects,omitempty"`
 	// CandidateFindings selects how candidate-confidence secret findings
 	// (high-entropy assignments, JWT-shaped tokens, basic-auth URLs — the
 	// heuristics `secrets list` hides by default) gate extraction: "block"
@@ -70,12 +81,17 @@ type RecallExtractConfig struct {
 // RecallExtractServerConfig is one named extraction endpoint: transport
 // settings only; model identity lives on RecallExtractConfig.
 type RecallExtractServerConfig struct {
+	env environ.Env // set by Config.shareEnv
+
 	// Endpoint is the OpenAI-compatible base URL, e.g.
 	// "http://127.0.0.1:30000/v1".
 	Endpoint string `toml:"endpoint" json:"endpoint"`
 	// APIKeyEnv names the environment variable holding the API key.
 	// Empty means anonymous access.
 	APIKeyEnv string `toml:"api_key_env" json:"api_key_env,omitempty"`
+	// APIKeyFile names a private file holding the API key, read when the
+	// [recall.extract] section loads. It is the alternative to APIKeyEnv.
+	APIKeyFile string `toml:"api_key_file" json:"api_key_file,omitempty"`
 	// Timeout is a parseable duration string applied to each model call.
 	// Distillation calls on local models are slow; default "120s".
 	Timeout string `toml:"timeout" json:"timeout"`
@@ -89,15 +105,26 @@ type RecallExtractServerConfig struct {
 	// between parallel requests, while hosted endpoints and servers that
 	// batch concurrent requests finish a backlog faster with more.
 	Concurrency int `toml:"concurrency" json:"concurrency"`
+
+	// apiKey holds the key read from APIKeyFile.
+	apiKey string
 }
 
-// APIKey reads the API key from the environment variable named by
-// APIKeyEnv. Returns "" when APIKeyEnv is unset.
-func (s RecallExtractServerConfig) APIKey() string {
-	if s.APIKeyEnv == "" {
-		return ""
+// APIKey returns the key read when the config loaded. Otherwise it reads
+// APIKeyFile, which a command that loaded the config without the
+// [recall.extract] scope has not read yet, or the environment variable
+// APIKeyEnv names. It returns "" when no key is set.
+func (s RecallExtractServerConfig) APIKey() (string, error) {
+	if s.apiKey != "" {
+		return s.apiKey, nil
 	}
-	return os.Getenv(s.APIKeyEnv)
+	if strings.TrimSpace(s.APIKeyFile) != "" {
+		return readSettingSecretFile(s.env, "api_key_file", s.APIKeyFile)
+	}
+	if s.APIKeyEnv == "" {
+		return "", nil
+	}
+	return s.env.Get(s.APIKeyEnv), nil
 }
 
 // RecallExtractPromptsConfig selects the prompt profile and optional
@@ -155,10 +182,39 @@ func (c RecallExtractConfig) AllowCandidateFindings() bool {
 	return c.CandidateFindings == RecallCandidateFindingsAllow
 }
 
-// Validate checks the extraction config for internal consistency. When the
-// section is disabled, it validates only CandidateFindings because the
-// reconcile-only daemon path still applies that policy to a serving corpus.
+// resolveRecallExtractSecrets validates the section and, when extraction is
+// enabled, reads the selected server's api_key_file.
+func resolveRecallExtractSecrets(c *RecallExtractConfig) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if !c.Enabled {
+		return nil
+	}
+	name, server, err := c.ResolvedServer()
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(server.APIKeyFile) == "" {
+		return nil
+	}
+	key, err := readSettingSecretFile(c.env,
+		fmt.Sprintf("[recall.extract.servers.%s] api_key_file", name),
+		server.APIKeyFile)
+	if err != nil {
+		return err
+	}
+	server.apiKey = key
+	c.Servers[name] = server
+	return nil
+}
+
+// Validate checks the extraction config for internal consistency. Even
+// when disabled, the daemon applies the eligibility policy to its corpus.
 func (c RecallExtractConfig) Validate() error {
+	if err := ValidateProjectFilters(c.Projects, c.ExcludeProjects); err != nil {
+		return fmt.Errorf("[recall.extract] %w", err)
+	}
 	switch c.CandidateFindings {
 	case "", RecallCandidateFindingsBlock, RecallCandidateFindingsAllow:
 	default:
@@ -216,15 +272,10 @@ func (c RecallExtractConfig) Validate() error {
 			"[recall.extract] quiet_period must not be negative, got %q",
 			c.QuietPeriod)
 	}
-	backstop, err := time.ParseDuration(c.BackstopInterval)
-	if err != nil {
+	if _, err := ParseBackstopInterval(c.BackstopInterval); err != nil {
 		return fmt.Errorf(
 			"[recall.extract] invalid backstop_interval %q: %w",
 			c.BackstopInterval, err)
-	}
-	if backstop == 0 {
-		return errors.New("[recall.extract] backstop_interval must not be zero; " +
-			"use a negative value to disable or omit for the 1h default")
 	}
 	backoff, err := time.ParseDuration(c.FailureBackoff)
 	if err != nil {
@@ -250,14 +301,12 @@ func (s RecallExtractServerConfig) validate(name string) error {
 		return fmt.Errorf(
 			"[recall.extract.servers.%s] endpoint is required", name)
 	}
-	u, err := url.Parse(s.Endpoint)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf(
-			"[recall.extract.servers.%s] endpoint %q must be an http(s) URL",
-			name, RedactedEndpoint(s.Endpoint))
-	}
-	if err := ValidateExtractTransport(u, s.AllowHTTP); err != nil {
+	if err := ValidateExtractEndpoint(s.Endpoint, s.AllowHTTP); err != nil {
 		return fmt.Errorf("[recall.extract.servers.%s] %w", name, err)
+	}
+	if err := oneSecretSource(fmt.Sprintf("[recall.extract.servers.%s]", name),
+		"api_key_env", s.APIKeyEnv, "api_key_file", s.APIKeyFile); err != nil {
+		return err
 	}
 	timeout, err := time.ParseDuration(s.Timeout)
 	if err != nil {
@@ -318,6 +367,23 @@ func redactedEndpointURL(u *url.URL) string {
 	return redacted.String()
 }
 
+// DisplayEndpoint returns an endpoint for showing in Settings: its scheme
+// and host, then "/…" when it has a path, query, or fragment, any of which
+// can hold a credential. A saved http://127.0.0.1:11434/v1 shows as
+// http://127.0.0.1:11434/…. Logs and errors use RedactedEndpoint instead.
+func DisplayEndpoint(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return RedactedEndpoint(raw)
+	}
+	shown := u.Scheme + "://" + u.Host
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery ||
+		u.Fragment != "" {
+		shown += "/…"
+	}
+	return shown
+}
+
 // redactedEndpointQuery masks a raw query string, parsing it explicitly:
 // URL.Query() drops the segments it cannot parse along with the error, so
 // masking its output and keeping the original on "nothing masked" would
@@ -355,6 +421,16 @@ func redactedEndpointQuery(rawQuery string) string {
 // so the redactor fails closed.
 var safeEndpointParams = map[string]bool{
 	"api-version": true,
+}
+
+// ValidateExtractEndpoint requires an http(s) URL with a host that passes
+// ValidateExtractTransport.
+func ValidateExtractEndpoint(raw string, allowHTTP bool) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("endpoint %q must be an http(s) URL", RedactedEndpoint(raw))
+	}
+	return ValidateExtractTransport(u, allowHTTP)
 }
 
 // ValidateExtractTransport enforces the extraction transport privacy rule
@@ -419,6 +495,188 @@ func sortedRecallServerNames(
 	return names
 }
 
+// ErrInvalidRecallSetup marks settings SaveRecallExtract rejects, as opposed
+// to failures reading or writing files.
+var ErrInvalidRecallSetup = errors.New("invalid recall setup")
+
+type invalidRecallSetupError struct{ error }
+
+func (e invalidRecallSetupError) Unwrap() error { return e.error }
+
+func (invalidRecallSetupError) Is(target error) bool { return target == ErrInvalidRecallSetup }
+
+// RecallExtractSetup is the part of [recall.extract] that Settings edits.
+type RecallExtractSetup struct {
+	Enabled bool
+	// Endpoint is the model server's base URL. Empty keeps the saved one.
+	Endpoint string
+	Model    string
+	// APIKey replaces the saved key; "" removes it. Nil keeps the saved key
+	// unless the endpoint changes, so a key never follows to a new server.
+	APIKey *string
+	// Check runs the startup checks this package cannot, such as prompt
+	// resolution, on the config a save would write. Optional.
+	Check func(RecallExtractConfig) error
+}
+
+// recallSettingsServer names the server a save creates when none exists.
+const recallSettingsServer = "settings"
+
+// recallKeyFilePrefix starts the name of each API key file Settings writes
+// in the data directory. Each save writes a new file, so a failed save never
+// touches a key another server or the saved config still reads.
+const recallKeyFilePrefix = "recall-api-key-"
+
+// SaveRecallExtract validates and saves a Settings change to [recall.extract],
+// leaving other servers and keys alone. It edits the selected server, else
+// the only one, else one named "settings", and selects it. A new address
+// drops that server's key sources and allow_http. A typed key goes to a new
+// private file in the data directory that api_key_file names. Turning
+// extraction off changes only enabled.
+func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
+	if err := c.migrateJSONToTOML(); err != nil {
+		return err
+	}
+	return c.withConfigLock(func() error {
+		existing, err := c.readConfigMap()
+		if err != nil {
+			return err
+		}
+		extract := existing
+		for _, key := range []string{"recall", "extract"} {
+			if extract, err = configTable(extract, key); err != nil {
+				return err
+			}
+		}
+		extract["enabled"] = in.Enabled
+		var name, oldKeyFile string
+		var servers, server map[string]any
+		if in.Enabled {
+			extract["model"] = strings.TrimSpace(in.Model)
+			if servers, err = configTable(extract, "servers"); err != nil {
+				return err
+			}
+			name, _ = extract["server"].(string)
+			if name == "" && len(servers) == 1 {
+				for name = range servers {
+				}
+			}
+			if name == "" {
+				name = recallSettingsServer
+			}
+			extract["server"] = name
+			if server, err = configTable(servers, name); err != nil {
+				return err
+			}
+			previous, _ := server["endpoint"].(string)
+			endpoint := strings.TrimSpace(in.Endpoint)
+			if endpoint == "" {
+				endpoint = previous
+			}
+			server["endpoint"] = endpoint
+			moved := endpoint != previous
+			if moved {
+				delete(server, "allow_http")
+			}
+			if in.APIKey != nil || moved {
+				oldKeyFile, _ = server["api_key_file"].(string)
+				delete(server, "api_key_env")
+				delete(server, "api_key_file")
+			}
+		}
+		candidate, err := c.recallExtractCandidate(existing)
+		if err == nil && in.Enabled && in.Check != nil {
+			err = in.Check(candidate)
+		}
+		if err != nil {
+			return invalidRecallSetupError{err}
+		}
+		var keyFile string
+		if in.Enabled && in.APIKey != nil && *in.APIKey != "" {
+			keyFile = filepath.Join(c.DataDir, recallKeyFilePrefix+rand.Text())
+			if err := atomicfile.WriteNew(keyFile, []byte(*in.APIKey), atomicfile.WithPrivate()); err != nil {
+				return fmt.Errorf("writing recall API key: %w", err)
+			}
+			server["api_key_file"] = keyFile
+			// Startup rejects a key file in an unsafe location, so read the
+			// file back the way startup does before committing the config.
+			if candidate, err = c.recallExtractCandidate(existing); err != nil {
+				_ = os.Remove(keyFile)
+				return invalidRecallSetupError{err}
+			}
+		}
+		if err := c.writeConfigValue("recall", existing["recall"]); err != nil {
+			if keyFile != "" {
+				_ = os.Remove(keyFile)
+			}
+			return err
+		}
+		c.Recall.Extract = candidate
+		if c.ownsRecallKeyFile(oldKeyFile) && !c.recallKeyFileInUse(existing, oldKeyFile) {
+			// Best effort: a leftover file only holds a key no server reads.
+			_ = os.Remove(oldKeyFile)
+		}
+		return nil
+	})
+}
+
+// ownsRecallKeyFile reports whether path is a key file Settings wrote.
+func (c *Config) ownsRecallKeyFile(path string) bool {
+	return path != "" && filepath.Dir(path) == filepath.Clean(c.DataDir) &&
+		strings.HasPrefix(filepath.Base(path), recallKeyFilePrefix)
+}
+
+// recallKeyFileInUse reports whether any setting still names path.
+func (c *Config) recallKeyFileInUse(value any, path string) bool {
+	switch v := value.(type) {
+	case string:
+		got, err := pathutil.ExpandHomeIn(c.env, strings.TrimSpace(v))
+		if err != nil {
+			return false
+		}
+		if !filepath.IsAbs(got) {
+			got = filepath.Join(c.DataDir, got)
+		}
+		return got == path
+	case map[string]any:
+		for _, child := range v {
+			if c.recallKeyFileInUse(child, path) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range v {
+			if c.recallKeyFileInUse(child, path) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// recallExtractCandidate decodes the [recall.extract] section that writing
+// existing would produce and runs the checks loading it at startup runs.
+func (c *Config) recallExtractCandidate(existing map[string]any) (RecallExtractConfig, error) {
+	encoded, err := toml.Marshal(existing)
+	if err != nil {
+		return RecallExtractConfig{}, err
+	}
+	candidate, err := From(c.env).Default()
+	if err != nil {
+		return RecallExtractConfig{}, err
+	}
+	candidate.DataDir = c.DataDir
+	if err := candidate.applyConfigTOML(string(encoded)); err != nil {
+		return RecallExtractConfig{}, err
+	}
+	if err := expandLocalPaths(&candidate); err != nil {
+		return RecallExtractConfig{}, err
+	}
+	candidate.shareEnv()
+	extract := candidate.Recall.Extract
+	return extract, resolveRecallExtractSecrets(&extract)
+}
+
 // mergeRecallExtractTOML layers the config file's [recall.extract] section
 // over the defaults in c.
 func (c *Config) mergeRecallExtractTOML(file RecallConfig, meta toml.MetaData) {
@@ -452,6 +710,12 @@ func (c *Config) mergeRecallExtractTOML(file RecallConfig, meta toml.MetaData) {
 	}
 	if file.Extract.FailureBackoff != "" {
 		extract.FailureBackoff = file.Extract.FailureBackoff
+	}
+	if file.Extract.Projects != nil {
+		extract.Projects = file.Extract.Projects
+	}
+	if file.Extract.ExcludeProjects != nil {
+		extract.ExcludeProjects = file.Extract.ExcludeProjects
 	}
 	if file.Extract.CandidateFindings != "" {
 		extract.CandidateFindings = file.Extract.CandidateFindings

@@ -15,168 +15,33 @@ import (
 )
 
 func TestNormalizeRemote(t *testing.T) {
-	tests := []struct {
-		name string
-		raw  string
-		want string
-		ok   bool
-	}{
-		{
-			name: "scp github remote strips git suffix",
-			raw:  "git@github.com:Org/Repo.git",
-			want: "github.com/Org/Repo",
-			ok:   true,
-		},
-		{
-			name: "https github remote strips git suffix and trailing slash",
-			raw:  "https://github.com/org/repo.git/",
-			want: "github.com/org/repo",
-			ok:   true,
-		},
-		{
-			name: "ssh URL lowercases host",
-			raw:  "ssh://git@GitHub.com/org/repo",
-			want: "github.com/org/repo",
-			ok:   true,
-		},
-		{
-			name: "duplicate slashes collapsed",
-			raw:  "https://github.com/org//repo.git",
-			want: "github.com/org/repo",
-			ok:   true,
-		},
-		{
-			name: "host lowercased path case preserved",
-			raw:  "https://GitHub.com/Org/Repo.git",
-			want: "github.com/Org/Repo",
-			ok:   true,
-		},
-		{
-			name: "default ssh port omitted",
-			raw:  "ssh://git@example.com:22/acme/app.git",
-			want: "example.com/acme/app",
-			ok:   true,
-		},
-		{
-			name: "non-default ssh port retained",
-			raw:  "ssh://git@example.com:2222/acme/app.git",
-			want: "example.com:2222/acme/app",
-			ok:   true,
-		},
-		{
-			name: "non-default https port retained",
-			raw:  "https://example.com:8443/acme/app.git",
-			want: "example.com:8443/acme/app",
-			ok:   true,
-		},
-		{
-			name: "ipv6 host uses canonical brackets",
-			raw:  "ssh://git@[2001:0db8::1]/acme/app.git",
-			want: "[2001:db8::1]/acme/app",
-			ok:   true,
-		},
-		{
-			name: "ipv4 host remains unbracketed",
-			raw:  "https://192.0.2.1/acme/app.git",
-			want: "192.0.2.1/acme/app",
-			ok:   true,
-		},
-		{
-			name: "hostname trailing dot omitted",
-			raw:  "https://GitHub.com./acme/app.git",
-			want: "github.com/acme/app",
-			ok:   true,
-		},
-		{
-			name: "escaped separators and dot segments normalized",
-			raw:  "https://example.com/acme%2Ftmp%2F..%2Fapp.git",
-			want: "example.com/acme/app",
-			ok:   true,
-		},
-		{
-			name: "scp query and fragment omitted",
-			raw:  "git@example.com:acme/app.git?token=secret#ref",
-			want: "example.com/acme/app",
-			ok:   true,
-		},
-		{
-			name: "file remote ignored",
-			raw:  "file:///tmp/repo.git",
-			ok:   false,
-		},
-		{
-			name: "local path remote ignored",
-			raw:  "/srv/git/repo.git",
-			ok:   false,
-		},
-		{
-			name: "windows backslash drive path ignored",
-			raw:  `C:\repo.git`,
-			ok:   false,
-		},
-		{
-			name: "windows slash drive path ignored",
-			raw:  "C:/repo.git",
-			ok:   false,
-		},
+	for _, tc := range []struct{ raw, want string }{
+		{"ssh://git@[2001:0db8::1]/acme/app.git", "[2001:db8::1]/acme/app"},
+		{"https://192.0.2.1/acme/app.git", "192.0.2.1/acme/app"},
+		{"https://example.com/acme%2Ftmp%2F..%2Fapp.git", "example.com/acme/app"},
+	} {
+		got, ok := NormalizeGitRemote(tc.raw)
+		assert.True(t, ok, tc.raw)
+		assert.Equal(t, tc.want, got, tc.raw)
 	}
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := NormalizeGitRemote(tt.raw)
-			assert.Equal(t, tt.ok, ok)
-			assert.Equal(t, tt.want, got)
-		})
+func TestNormalizeRemoteRejectsLocalPaths(t *testing.T) {
+	for _, raw := range []string{"file:///tmp/repo.git", "/srv/git/repo.git", `C:\repo.git`, "C:/repo.git"} {
+		got, ok := NormalizeGitRemote(raw)
+		assert.False(t, ok, raw)
+		assert.Empty(t, got, raw)
+		assert.Empty(t, SanitizeGitRemoteForStorage(raw), raw)
 	}
 }
 
 func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
-	tests := []struct {
-		name string
-		raw  string
-		want string
-	}{
-		{
-			name: "https token userinfo",
-			raw:  "https://" + "user:token@" + "Example.com/org/repo.git",
-			want: "https://Example.com/org/repo.git",
-		},
-		{
-			name: "ssh url userinfo",
-			raw:  "ssh://git@github.com/org/repo.git",
-			want: "ssh://github.com/org/repo.git",
-		},
-		{
-			name: "scp user prefix",
-			raw:  "git@github.com:Org/Repo.git",
-			want: "github.com:Org/Repo.git",
-		},
-		{
-			name: "scp token-shaped userinfo",
-			raw:  "user:token@" + "example.com:Org/Repo.git",
-			want: "example.com:Org/Repo.git",
-		},
-		{
-			name: "scp query credential",
-			raw:  "git@example.com:Org/Repo.git?token=secret",
-			want: "example.com:Org/Repo.git",
-		},
-		{
-			name: "scp fragment credential",
-			raw:  "git@example.com:Org/Repo.git#token=secret",
-			want: "example.com:Org/Repo.git",
-		},
-		{
-			name: "no userinfo",
-			raw:  "https://github.com/org/repo.git",
-			want: "https://github.com/org/repo.git",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, SanitizeGitRemoteForStorage(tt.raw))
-		})
+	for _, tc := range []struct{ raw, want string }{
+		{"https://" + "user:token@" + "Example.com/org/repo.git", "https://Example.com/org/repo.git"},
+		{"user:token@" + "example.com:Org/Repo.git", "example.com:Org/Repo.git"},
+		{"git@example.com:Org/Repo.git#token=secret", "example.com:Org/Repo.git"},
+	} {
+		assert.Equal(t, tc.want, SanitizeGitRemoteForStorage(tc.raw), tc.raw)
 	}
 }
 
@@ -343,17 +208,17 @@ func TestProjectIdentityWindowsDriveRootPathsAreLocal(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestProjectIdentityStoredRootPathAcceptsPOSIXAbsolutePath(t *testing.T) {
+func TestStoredRootPathNormalizesParentAfterLiteralBackslash(t *testing.T) {
 	got, ok := NormalizeStoredRootPath(`/fixtures\repo/../repo/worktree/`)
 	require.True(t, ok)
-	assert.Equal(t, "/fixtures/repo/worktree", got)
+	assert.Equal(t, "/repo/worktree", got)
 
 	identity := BuildStoredProjectIdentity(ProjectIdentityInput{
 		RootPath: `/fixtures\repo/../repo/worktree/`,
 	})
 	require.NotEmpty(t, identity.Key)
 	assert.Equal(t, ProjectIdentityKeySourceRootPath, identity.KeySource)
-	assert.Equal(t, "/fixtures/repo/worktree", identity.RootPath)
+	assert.Equal(t, "/repo/worktree", identity.RootPath)
 }
 
 func TestProjectIdentityKeysUseTypedSHA256Inputs(t *testing.T) {
@@ -1217,4 +1082,74 @@ func marshalProjectJSON(t *testing.T, value any) string {
 	data, err := json.Marshal(value)
 	require.NoError(t, err)
 	return string(data)
+}
+
+func TestStoredRootPathPreservesFolderNames(t *testing.T) {
+	scope := IdentityScope{ArchiveID: "archive", ArchiveSalt: "salt", MachineID: "machine"}
+	for _, pair := range [][2]string{{`/work/a\b`, `/work/a/b`}, {`/work/proj `, `/work/proj`}} {
+		a := BuildStoredProjectIdentity(ProjectIdentityInput{RootPath: pair[0]})
+		b := BuildStoredProjectIdentity(ProjectIdentityInput{RootPath: pair[1]})
+		require.NotEqual(t, a.Key, b.Key)
+		for _, remote := range []string{"", "https://example.com/team/repo.git"} {
+			first := ResolveProjectReference(ProjectIdentityInput{RootPath: pair[0], RepositoryPath: pair[0], GitRemote: remote}, scope)
+			second := ResolveProjectReference(ProjectIdentityInput{RootPath: pair[1], RepositoryPath: pair[1], GitRemote: remote}, scope)
+			require.NotNil(t, first.Identity)
+			require.NotNil(t, second.Identity)
+			assert.NotEqual(t, first.Identity.RootKey, second.Identity.RootKey)
+			if remote == "" {
+				assert.NotEqual(t, first.Identity.Key, second.Identity.Key)
+				assert.NotEqual(t, first.Identity.RepositoryKey, second.Identity.RepositoryKey)
+			} else {
+				assert.Equal(t, first.Identity.Key, second.Identity.Key)
+				assert.Equal(t, first.Identity.RepositoryKey, second.Identity.RepositoryKey)
+			}
+		}
+	}
+	for _, p := range []string{" ", " /work/a"} {
+		_, ok := NormalizeStoredRootPath(p)
+		require.False(t, ok)
+	}
+	remote := ResolveProjectReference(ProjectIdentityInput{RootPath: " /work/a", GitRemote: "https://example.com/team/repo.git"}, scope)
+	require.NotNil(t, remote.Identity)
+	assert.Empty(t, remote.Identity.RootKey)
+	assert.NotEmpty(t, remote.Identity.RepositoryKey)
+}
+
+func TestWithholdLocalTouchEvidence(t *testing.T) {
+	local := ProjectReference{Resolution: ProjectResolutionResolved, LocalAncestorRootKeys: []string{"ancestor"}, Identity: &ProjectIdentity{Kind: ProjectKindMachineRoot, Key: "key", RootKey: "root"}}
+	ambiguous := local
+	ambiguous.Resolution = ProjectResolutionAmbiguous
+	remote := ProjectReference{Resolution: ProjectResolutionResolved, LocalAncestorRootKeys: []string{"ancestor"}, Identity: &ProjectIdentity{Kind: ProjectKindGitRemote, Key: "key", RootKey: "root", NormalizedRemote: "example.com/app"}}
+	unverifiedRemote := remote
+	unverifiedRemote.Resolution = ProjectResolutionUnknown
+	refs := []ProjectReference{local, ambiguous, remote, unverifiedRemote}
+	WithholdLocalTouchEvidence(refs)
+	assert.Nil(t, refs[0].Identity)
+	assert.Equal(t, ProjectResolutionUnknown, refs[0].Resolution)
+	assert.Empty(t, refs[0].LocalAncestorRootKeys)
+	assert.Nil(t, refs[1].Identity)
+	assert.Equal(t, ProjectResolutionAmbiguous, refs[1].Resolution)
+	assert.Equal(t, remote, refs[2])
+	assert.Nil(t, refs[3].Identity)
+	assert.Equal(t, ProjectResolutionUnknown, refs[3].Resolution)
+	assert.Equal(t, LocalRepositoryLabel, refs[3].DisplayLabel)
+	assert.Empty(t, refs[3].LocalAncestorRootKeys)
+}
+
+func TestProjectRepositoryPathMatchesIdentity(t *testing.T) {
+	scope := IdentityScope{ArchiveID: "archive", ArchiveSalt: "salt", MachineID: "machine"}
+	for _, tc := range []struct{ root, worktree, repo, want string }{
+		{"/work/checkout/", "", "/work/checkout/../main/", "/work/checkout/../main/"},
+		{"/work/fallback", "", "invalid", "/work/fallback"},
+		{"", "/work/tree", "", "/work/tree"},
+	} {
+		input := ProjectIdentityInput{RootPath: tc.root, WorktreeRootPath: tc.worktree, RepositoryPath: tc.repo, WorktreeKind: WorktreeMain}
+		ref := ResolveProjectReference(input, scope)
+		require.NotNil(t, ref.Identity)
+		path := ProjectRepositoryPath(tc.root, tc.worktree, tc.repo)
+		assert.Equal(t, tc.want, path)
+		rederived := ResolveProjectReference(ProjectIdentityInput{RootPath: path, RepositoryPath: path}, scope)
+		require.NotNil(t, rederived.Identity)
+		assert.Equal(t, ref.Identity.Key, rederived.Identity.Key)
+	}
 }

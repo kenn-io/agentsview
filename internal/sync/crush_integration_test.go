@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/crush"
 )
 
 const crushSyncTestSchema = `
@@ -42,6 +43,7 @@ const crushSyncTestSchema = `
 `
 
 func TestSyncCrushReparsesWhenRegistryProjectPathChanges(t *testing.T) {
+	t.Parallel()
 	dataDir, _, _ := writeSyncCrushDB(t)
 	oldProjectDir := filepath.Join(t.TempDir(), "old-project")
 	newProjectDir := filepath.Join(t.TempDir(), "new-project")
@@ -49,7 +51,7 @@ func TestSyncCrushReparsesWhenRegistryProjectPathChanges(t *testing.T) {
 	require.NoError(t, os.MkdirAll(newProjectDir, 0o755))
 
 	registryDir := t.TempDir()
-	registryPath := filepath.Join(registryDir, parser.CrushProjectsFileName)
+	registryPath := filepath.Join(registryDir, crush.CrushProjectsFileName)
 	registry := `{"projects":[{"path":"` + filepath.ToSlash(oldProjectDir) +
 		`","data_dir":"` + filepath.ToSlash(dataDir) + `"}]}`
 	require.NoError(t, os.WriteFile(registryPath, []byte(registry), 0o600))
@@ -83,6 +85,7 @@ func TestSyncCrushReparsesWhenRegistryProjectPathChanges(t *testing.T) {
 }
 
 func TestReconcileProviderRootsCrushDBFileRootPreservesDeletedSourceSession(t *testing.T) {
+	t.Parallel()
 	_, dbPath, sourceDB := writeSyncCrushDB(t)
 	database := openTestDB(t)
 	// Configure the database-file root that normalizeCrushRoots accepts and

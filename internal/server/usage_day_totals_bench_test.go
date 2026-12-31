@@ -14,12 +14,12 @@ import (
 	"strconv"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/db/testdata/usagefixture"
+	"go.kenn.io/agentsview/internal/db/usagedb"
+	"go.kenn.io/agentsview/internal/db/usagedb/testdata/usagefixture"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -41,7 +41,7 @@ func readUsageDayTotalsPage(ctx context.Context, s *Server, from string) ([3][]b
 	var errs [3]error
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		out, err := s.humaUsageSummary(ctx, &UsageSummaryInput{UsageFilterInput: input})
+		out, err := s.humaUsageSummary(ctx, &usagePartialSummaryInput{UsageFilterInput: input})
 		if err != nil {
 			errs[0] = err
 			return
@@ -98,7 +98,9 @@ func BenchmarkUsageDayTotalsPage(b *testing.B) {
 		require.NoError(b, err)
 		require.Positive(b, count)
 	}
-	database := usagefixture.SeedPage(b, count)
+	database, err := archivedb.Wrap(usagefixture.Open(b), nil)
+	require.NoError(b, err)
+	usagefixture.SeedPage(b, database.Usage, count)
 	s := &Server{db: database, sessions: service.NewReadOnlyBackend(database)}
 	for _, window := range usageDayTotalsPageWindows {
 		name := window.name
@@ -119,7 +121,7 @@ func BenchmarkUsageDayTotalsPage(b *testing.B) {
 	ordinal := 3
 	b.Run("first-totals-read-after-append", func(b *testing.B) {
 		b.StopTimer()
-		filter := db.UsageFilter{From: "2026-08-04", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
+		filter := usagedb.UsageFilter{From: "2026-08-04", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
 		before, err := database.GetDailyUsage(b.Context(), filter)
 		require.NoError(b, err)
 		b.ResetTimer()
@@ -136,7 +138,9 @@ func BenchmarkUsageDayTotalsPage(b *testing.B) {
 }
 
 func BenchmarkUsageDayTotalsPageBudget(b *testing.B) {
-	database := usagefixture.SeedPage(b, 30000)
+	database, err := archivedb.Wrap(usagefixture.Open(b), nil)
+	require.NoError(b, err)
+	usagefixture.SeedPage(b, database.Usage, 30000)
 	s := &Server{db: database, sessions: service.NewReadOnlyBackend(database)}
 	for _, window := range usageDayTotalsPageWindows {
 		name := window.name
@@ -156,18 +160,17 @@ func BenchmarkUsageDayTotalsPageBudget(b *testing.B) {
 	}
 }
 
-func TestUsageTopSessionsBudget(t *testing.T) {
-	if os.Getenv("AGENTSVIEW_USAGE_PAGE_GATE") == "" {
-		t.Skip("set AGENTSVIEW_USAGE_PAGE_GATE for the 30k-session timing gate")
-	}
-	database := usagefixture.SeedPage(t, 30000)
+func BenchmarkUsageTopSessionsBudget(b *testing.B) {
+	database, err := archivedb.Wrap(usagefixture.Open(b), nil)
+	require.NoError(b, err)
+	usagefixture.SeedPage(b, database.Usage, 30000)
 	conn, err := sql.Open("sqlite3", database.Path())
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET group_key='cron:'||agent||':'||substr(id,9,2), session_name='Daily report · run' WHERE id LIKE 'journal-%' AND CAST(substr(id,9) AS INTEGER)%3=0`)
-	require.NoError(t, err)
-	require.NoError(t, conn.Close())
-	require.NoError(t, database.StartUsageCacheBackfill(t.Context()))
-	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
+	require.NoError(b, err)
+	_, err = conn.ExecContext(b.Context(), `UPDATE sessions SET group_key='cron:'||agent||':'||substr(id,9,2), session_name='Daily report · run' WHERE id LIKE 'journal-%' AND CAST(substr(id,9) AS INTEGER)%3=0`)
+	require.NoError(b, err)
+	require.NoError(b, conn.Close())
+	require.NoError(b, database.StartUsageCacheBackfill(b.Context()))
+	require.NoError(b, database.WaitUsageCacheBackfill(b.Context()))
 	database.StopUsageCacheBackfill()
 	s := &Server{db: database, sessions: service.NewReadOnlyBackend(database)}
 	for _, tc := range []struct {
@@ -178,34 +181,72 @@ func TestUsageTopSessionsBudget(t *testing.T) {
 		{"top-tokens", "tokens", "", "", 20},
 		{"zoom", "cost", "project-0", "group", 100},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		b.Run(tc.name, func(b *testing.B) {
 			input := usageTopSessionsInput{From: "2026-08-04", To: "2026-08-10", Timezone: "UTC", IncludeOneShot: true, Project: tc.project, Limit: tc.limit, Sort: tc.sort, GroupBy: tc.group}
-			_, err := s.humaUsageTopSessions(t.Context(), &input)
-			require.NoError(t, err)
+			_, err := s.humaUsageTopSessions(b.Context(), &input)
+			require.NoError(b, err)
 			runtime.GC()
-			elapsed := time.Duration(1<<63 - 1)
+			b.ReportAllocs()
+			b.ResetTimer()
 			var raw []byte
-			for range 3 {
-				start := time.Now()
-				out, err := s.humaUsageTopSessions(t.Context(), &input)
-				elapsed = min(elapsed, time.Since(start))
-				require.NoError(t, err)
+			for range b.N {
+				out, err := s.humaUsageTopSessions(b.Context(), &input)
+				b.StopTimer()
+				require.NoError(b, err)
 				payload, err := json.Marshal(out.Body)
-				require.NoError(t, err)
+				require.NoError(b, err)
 				raw = payload
+				b.StartTimer()
 			}
-			t.Logf("warm %s=%s", tc.name, elapsed)
-			assert.Less(t, elapsed, time.Second/5)
+			b.StopTimer()
 			file := tc.name + ".json"
 			if dir := os.Getenv("AGENTSVIEW_USAGE_BASE_RESULTS_DIR"); dir != "" {
 				base, err := os.ReadFile(filepath.Join(dir, file))
-				require.NoError(t, err)
-				assert.Equal(t, string(base), string(raw), "base/head %s", file)
+				require.NoError(b, err)
+				require.Equal(b, string(base), string(raw), "base/head %s", file)
 			}
 			if dir := os.Getenv("AGENTSVIEW_USAGE_RESULTS_DIR"); dir != "" {
-				require.NoError(t, os.WriteFile(filepath.Join(dir, file), raw, 0o600))
+				require.NoError(b, os.WriteFile(filepath.Join(dir, file), raw, 0o600))
 			}
-			t.Logf("%s sha256=%x", tc.name, sha256.Sum256(raw))
+			b.Logf("%s sha256=%x", tc.name, sha256.Sum256(raw))
+		})
+	}
+}
+
+func BenchmarkUsageHourly(b *testing.B) {
+	count := 300
+	if raw := os.Getenv("AGENTSVIEW_BENCH_SESSIONS"); raw != "" {
+		var err error
+		count, err = strconv.Atoi(raw)
+		require.NoError(b, err)
+		require.Positive(b, count)
+	}
+	database, err := archivedb.Wrap(usagefixture.Open(b), nil)
+	require.NoError(b, err)
+	usagefixture.SeedPage(b, database.Usage, count)
+	s := &Server{db: database, sessions: service.NewReadOnlyBackend(database)}
+	for _, tc := range []struct {
+		name     string
+		from, to string
+	}{
+		{"1-day", "2026-08-04", "2026-08-04"},
+		{"7-days", "2026-08-04", "2026-08-10"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			input := UsageHourlyInput{From: tc.from, To: tc.to, Timezone: "UTC", IncludeOneShot: true, IncludeAutomated: true}
+			out, err := s.humaUsageHourly(b.Context(), &input)
+			require.NoError(b, err)
+			require.Positive(b, out.Body.Totals.InputTokens)
+			runtime.GC()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				out, err := s.humaUsageHourly(b.Context(), &input)
+				b.StopTimer()
+				require.NoError(b, err)
+				require.NotNil(b, out)
+				b.StartTimer()
+			}
 		})
 	}
 }

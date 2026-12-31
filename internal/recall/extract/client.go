@@ -19,6 +19,8 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/httputil"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/httpretry"
+	"go.kenn.io/kit/textcut"
 )
 
 // ErrContextOverflow reports a prompt the server rejected as too large for
@@ -139,11 +141,10 @@ func RefuseRedirects(req *http.Request, _ []*http.Request) error {
 }
 
 // transientError marks a failure worth retrying: network errors, timeouts,
-// rate limits, and server errors. RetryAfter carries the server's requested
-// delay, zero when it gave none.
+// rate limits, and server errors.
 type transientError struct {
 	err        error
-	retryAfter time.Duration
+	retryAfter string
 }
 
 func (e *transientError) Error() string { return e.err.Error() }
@@ -369,12 +370,9 @@ func (c *Client) distillWithRecovery(
 		if attempt+1 >= maxAttempts {
 			break
 		}
-		delay := transient.retryAfter
-		if delay <= 0 {
-			delay = c.retryBackoff() << attempt
-		}
-		if delay > maxRetryDelay {
-			delay = maxRetryDelay
+		delay, ok := httpretry.ParseRetryAfter(transient.retryAfter, time.Now(), maxRetryDelay)
+		if !ok {
+			delay = min(c.retryBackoff()<<attempt, maxRetryDelay)
 		}
 		timer := time.NewTimer(delay)
 		select {
@@ -387,6 +385,19 @@ func (c *Client) distillWithRecovery(
 	return nil, total, fmt.Errorf(
 		"distilling unit after %d attempts: %w", maxAttempts, lastErr,
 	)
+}
+
+// routeURL joins route onto the parsed endpoint path so query parameters
+// (Azure-style ?api-version=...) survive.
+func (c *Client) routeURL(route string) (*url.URL, error) {
+	endpoint, err := url.Parse(c.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"invalid endpoint %s", config.RedactedEndpoint(c.BaseURL))
+	}
+	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + route
+	endpoint.RawPath = ""
+	return endpoint, nil
 }
 
 func (c *Client) distill(
@@ -421,12 +432,10 @@ func (c *Client) distill(
 	// The route joins the parsed endpoint path so query parameters
 	// (Azure-style ?api-version=...) survive; string concatenation would
 	// land the route inside the query value.
-	endpoint, err := url.Parse(c.BaseURL)
+	endpoint, err := c.routeURL("/chat/completions")
 	if err != nil {
-		return nil, Usage{}, fmt.Errorf(
-			"invalid endpoint %s", config.RedactedEndpoint(c.BaseURL))
+		return nil, Usage{}, err
 	}
-	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + "/chat/completions"
 	request, err := http.NewRequestWithContext(
 		ctx, http.MethodPost, endpoint.String(), bytes.NewReader(body),
 	)
@@ -472,11 +481,10 @@ func (c *Client) distill(
 		// parsed before CheckRedirect runs and echoed raw by its parse
 		// error, and a malformed HTTP response is quoted verbatim — so
 		// the detail is withheld for credentialed endpoints and
-		// control-stripped and bounded otherwise. Classification needs
-		// nothing from the chain here: everything but a redirect
+		// control-stripped and bounded otherwise. Everything but a redirect
 		// refusal is transient.
 		return nil, Usage{}, &transientError{err: fmt.Errorf(
-			"posting distill request to %s: %s",
+			"%w: posting distill request to %s: %s", ErrModelServerUnreachable,
 			config.RedactedEndpoint(endpoint.String()),
 			c.transportErrorDetail(cause))}
 	}
@@ -535,12 +543,10 @@ func (c *Client) distill(
 		statusErr := fmt.Errorf(
 			"distill request failed with HTTP %d", response.StatusCode,
 		)
-		if isTransientStatus(response.StatusCode) {
+		if httputil.IsTransientStatus(response.StatusCode) {
 			return nil, Usage{}, &transientError{
-				err: statusErr,
-				retryAfter: httputil.ParseRetryAfter(
-					response.Header.Get("Retry-After"),
-				),
+				err:        statusErr,
+				retryAfter: response.Header.Get("Retry-After"),
 			}
 		}
 		return nil, Usage{}, &requestStatusError{
@@ -713,7 +719,7 @@ func (c *Client) responseDetail(raw []byte) string {
 		return "(response body withheld: endpoint URL carries " +
 			"credential material)"
 	}
-	return stringutil.SafeTruncate(stripControls(string(raw)), 200)
+	return textcut.PrefixBytes(stripControls(string(raw)), 200)
 }
 
 // transportErrorDetail prepares a transport-layer error's text for error
@@ -918,21 +924,6 @@ func strictString(data jsontext.Value, name string) (string, error) {
 // maps, slices, and strings instead of reporting a type mismatch.
 func isJSONNull(data jsontext.Value) bool {
 	return string(bytes.TrimSpace(data)) == "null"
-}
-
-// isTransientStatus reports whether an HTTP status is worth retrying:
-// timeouts, rate limits, and server-side errors. Other non-200 statuses
-// (auth failures, missing routes, validation rejections) are deterministic
-// for the same request and fail fast.
-func isTransientStatus(status int) bool {
-	if status == http.StatusNotImplemented {
-		// 501 is deterministic: the route itself is unimplemented, and
-		// retrying the identical request cannot implement it.
-		return false
-	}
-	return status == http.StatusRequestTimeout ||
-		status == http.StatusTooManyRequests ||
-		status >= 500
 }
 
 // isContextOverflowDetail reports whether a 400 body identifies an

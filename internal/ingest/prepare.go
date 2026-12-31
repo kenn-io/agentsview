@@ -32,11 +32,14 @@ type PreparedSession struct {
 	UsageEvents []db.UsageEvent
 	// PlanUsage is the session's plan usage and live-capture coverage
 	// row; nil when the parser reported neither.
-	PlanUsage  *db.SessionPlanUsage
-	Signals    db.SessionSignalUpdate
-	Findings   []db.SecretFinding
-	Friction   db.SessionFrictionUpdate
-	Validation db.ValidationStats
+	PlanUsage *db.SessionPlanUsage
+	// SessionTotal is the usage total the agent recorded for the whole
+	// session; nil when the parser reported none.
+	SessionTotal *db.SessionUsageTotal
+	Signals      db.SessionSignalUpdate
+	Findings     []db.SecretFinding
+	Friction     db.SessionFrictionUpdate
+	Validation   db.ValidationStats
 }
 
 // PrepareCandidate converts and pairs parser output before caller-owned
@@ -152,6 +155,7 @@ func finalize(
 		return PreparedSession{}, err
 	}
 	validation = addValidationStats(validation, usageValidation)
+	session.RecordParserRelationship()
 	session.RelationshipType = db.SessionRelationship(session)
 	session, messages = db.ProjectSessionForStoragePolicy(
 		session, messages, options.ArchiveContent,
@@ -170,7 +174,8 @@ func finalize(
 			candidate.Parsed.Session.PlanUsage,
 			candidate.Parsed.Session.CaptureCoverage,
 		),
-		Signals: signalUpdate, Findings: findings, Validation: validation,
+		SessionTotal: ConvertSessionTotal(candidate.Parsed.Session.SessionTotal),
+		Signals:      signalUpdate, Findings: findings, Validation: validation,
 	}, ctx.Err()
 }
 
@@ -195,7 +200,7 @@ func ApplySessionMessageDerivedFieldsContext(
 		session.UserMessageCount = user
 	}
 	session.IsAutomated = db.IsAutomatedSessionMetadata(
-		session.SessionKind,
+		session.SessionKind, session.Entrypoint,
 	) || db.IsAutomatedTranscript(
 		session.UserMessageCount, messages, session.FirstMessage,
 	)
@@ -269,12 +274,10 @@ func UsageEventTokenTotalsContext(
 	return parser.UsageEventTokenAggregateContext(ctx, rolled)
 }
 
-// dropToolResultImagesIfPolicy strips inline tool-result images when the
-// live policy drops them and the archive content mode doesn't already omit
-// tool content outright. Any caller that can hand the live parse or an
-// archived transcript back to a reader under ToolResultImagesDrop must call
-// this after that content lands in messages, since merging or restoring
-// prior content can reintroduce images the live policy no longer keeps.
+// dropToolResultImagesIfPolicy strips inline tool-result images from a newly
+// read transcript when the policy drops them and the archive content mode
+// doesn't already omit tool content. Content that history reconciliation later
+// takes from the archive keeps its images.
 func dropToolResultImagesIfPolicy(
 	messages []db.Message, options ContentOptions,
 ) []db.Message {

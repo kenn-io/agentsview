@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 const (
@@ -30,6 +31,7 @@ const (
 )
 
 func TestClaudeHookResumeKeepsOrdinaryDAGCheckpoint(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		initialHook bool
@@ -40,6 +42,7 @@ func TestClaudeHookResumeKeepsOrdinaryDAGCheckpoint(t *testing.T) {
 		{name: "hook-only append", hook: claudeHookResumeNative, id: "h1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 			env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 			path := filepath.Join(dir, "proj", "hook-resume.jsonl")
@@ -49,38 +52,38 @@ func TestClaudeHookResumeKeepsOrdinaryDAGCheckpoint(t *testing.T) {
 			}
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 			require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600))
-			env.engine.SyncAll(t.Context(), nil)
-			before := fetchMessages(t, env.db, "hook-resume")
+			env.Engine.SyncAll(t.Context(), nil)
+			before := syncenv.FetchMessages(t, env.DB, "hook-resume")
 			require.GreaterOrEqual(t, len(before), 2)
-			_, err := env.db.PinMessage(t.Context(), "hook-resume", before[1].ID, nil)
+			_, err := env.DB.PinMessage(t.Context(), "hook-resume", before[1].ID, nil)
 			require.NoError(t, err)
 			counter.full.Store(0)
 			if !tc.initialHook {
 				appendClaudeSplitLines(t, path, tc.hook)
-				env.engine.SyncPaths([]string{path})
+				env.Engine.SyncPaths([]string{path})
 			}
-			info, ok := env.db.GetSessionForIncremental(t.Context(), path, "claude")
+			info, ok := env.DB.GetSessionForIncremental(t.Context(), path, "claude")
 			require.True(t, ok)
 			assert.Equal(t, 3, info.NextOrdinal)
 			stat, err := os.Stat(path)
 			require.NoError(t, err)
 			assert.Equal(t, stat.Size(), info.FileSize)
-			rows := fetchMessages(t, env.db, "hook-resume")
+			rows := syncenv.FetchMessages(t, env.DB, "hook-resume")
 			require.Len(t, rows, 3)
 			assert.Equal(t, tc.id, rows[2].SourceUUID)
 			appendClaudeSplitLines(t, path, claudeHookResumeNextUser)
-			env.engine.SyncPaths([]string{path})
+			env.Engine.SyncPaths([]string{path})
 			assert.Zero(t, counter.full.Load(), "deferred hooks must not cause whole-source reads on the next ordinary append")
-			rows = fetchMessages(t, env.db, "hook-resume")
+			rows = syncenv.FetchMessages(t, env.DB, "hook-resume")
 			require.Len(t, rows, 4)
 			for i := range 2 {
 				assert.Equal(t, before[i].ID, rows[i].ID)
 			}
-			pins, err := env.db.ListPinnedMessages(t.Context(), "hook-resume", "")
+			pins, err := env.DB.ListPinnedMessages(t.Context(), "hook-resume", "")
 			require.NoError(t, err)
 			require.Len(t, pins, 1)
 			assert.Equal(t, before[1].ID, pins[0].MessageID)
-			info, ok = env.db.GetSessionForIncremental(t.Context(), path, "claude")
+			info, ok = env.DB.GetSessionForIncremental(t.Context(), path, "claude")
 			require.True(t, ok)
 			assert.Equal(t, 4, info.NextOrdinal)
 		})
@@ -88,6 +91,7 @@ func TestClaudeHookResumeKeepsOrdinaryDAGCheckpoint(t *testing.T) {
 }
 
 func TestClaudeHookResumeFullIncrementalAgreement(t *testing.T) {
+	t.Parallel()
 	for _, archive := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		for _, tc := range []struct {
 			name    string
@@ -133,24 +137,25 @@ func TestClaudeHookResumeFullIncrementalAgreement(t *testing.T) {
 			}, split: 3, pinHook: true},
 		} {
 			t.Run(string(archive)+"/"+tc.name, func(t *testing.T) {
-				incrementalEnv, path := testClaudeSplitMatchesFullParse(t, archive, tc.lines, tc.split, func(env *testEnv) {
+				t.Parallel()
+				incrementalEnv, path := testClaudeSplitMatchesFullParse(t, archive, tc.lines, tc.split, func(env *syncenv.Env) {
 					if tc.pinHook && archive == config.ArchiveContentFull {
-						before := fetchMessages(t, env.db, "split")
+						before := syncenv.FetchMessages(t, env.DB, "split")
 						require.Len(t, before, 3)
-						_, err := env.db.PinMessage(t.Context(), "split", before[2].ID, nil)
+						_, err := env.DB.PinMessage(t.Context(), "split", before[2].ID, nil)
 						require.NoError(t, err)
 					}
 				})
 				if tc.pinHook && archive == config.ArchiveContentFull {
-					after := fetchMessages(t, incrementalEnv.db, "split")
+					after := syncenv.FetchMessages(t, incrementalEnv.DB, "split")
 					require.Len(t, after, 3)
 					hookIndex := slices.IndexFunc(after, func(row db.Message) bool { return row.SourceUUID == "h1" })
 					require.GreaterOrEqual(t, hookIndex, 0)
-					pins, err := incrementalEnv.db.ListPinnedMessages(t.Context(), "split", "")
+					pins, err := incrementalEnv.DB.ListPinnedMessages(t.Context(), "split", "")
 					require.NoError(t, err)
 					require.Len(t, pins, 1)
 					assert.Equal(t, after[hookIndex].ID, pins[0].MessageID)
-					info, ok := incrementalEnv.db.GetSessionForIncremental(t.Context(), path, "claude")
+					info, ok := incrementalEnv.DB.GetSessionForIncremental(t.Context(), path, "claude")
 					require.True(t, ok)
 					stat, err := os.Stat(path)
 					require.NoError(t, err)

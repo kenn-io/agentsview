@@ -5,8 +5,10 @@
 package secrets
 
 import (
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Confidence levels. Definite rules are well-anchored vendor formats;
@@ -31,7 +33,8 @@ type Match struct {
 // (e.g. KEY=sk-ant-... yields only the anthropic-key finding) or is fully
 // contained in a longer candidate (e.g. a JWT's header segment is not
 // reported separately from the JWT). Redact, by contrast, masks every raw
-// span regardless of suppression.
+// span regardless of suppression, except agentsview asset reference hashes
+// (see maskableSpans).
 //
 // Matches whose span hashes to agentsview's own test fixture deny-list are
 // dropped (see agentsviewTestFixtureHashes); the filter
@@ -40,17 +43,12 @@ type Match struct {
 // package opt out via disableFixtureDenyForTest.
 func Scan(text string) []Match {
 	raw := scanRaw(text)
-	var defs []Match
-	for _, m := range raw {
-		if m.Confidence == ConfidenceDefinite {
-			defs = append(defs, m)
-		}
-	}
+	definite, candidates := newSpanIndex(raw, ConfidenceDefinite), newSpanIndex(raw, ConfidenceCandidate)
 	kept := make([]Match, 0, len(raw))
 	denyFixtures := fixtureDenyEnabled.Load()
 	for _, m := range raw {
 		if m.Confidence == ConfidenceCandidate {
-			if overlapsAny(m, defs) || containedInLongerCandidate(m, raw) {
+			if definite.overlaps(m) || candidates.containsLonger(m) {
 				continue
 			}
 		}
@@ -99,32 +97,22 @@ func scanRaw(text string) []Match {
 // subset (e.g. definite-only) through the identical match/sort logic.
 func scanRulesRaw(text string, rs []rule) []Match {
 	var out []Match
-	for i := range rs {
-		r := &rs[i]
-		if !hasPrefilter(text, r.prefilters) {
-			continue
+	if len(text) < parallelRuleBytes {
+		for i := range rs {
+			out = appendRuleMatches(out, text, &rs[i])
 		}
-		for _, loc := range r.re.FindAllStringSubmatchIndex(text, -1) {
-			s, e := loc[0], loc[1]
-			if r.group > 0 {
-				gs, ge := loc[2*r.group], loc[2*r.group+1]
-				if gs < 0 {
-					continue
-				}
-				s, e = gs, ge
-			}
-			span := text[s:e]
-			if r.validate != nil && !r.validate(span) {
-				continue
-			}
-			out = append(out, Match{
-				Rule:       r.name,
-				Confidence: r.confidence,
-				Start:      s,
-				End:        e,
-				Redacted:   r.mask(span),
-			})
+	} else {
+		// Each rule's prefilter and regexp read the whole text, so a large
+		// tool result takes many full passes in a row. Run the rules side by
+		// side and join their matches in rule order, which keeps the sort
+		// below seeing the same input as the serial loop.
+		perRule := make([][]Match, len(rs))
+		var wg sync.WaitGroup
+		for i := range rs {
+			wg.Go(func() { perRule[i] = appendRuleMatches(nil, text, &rs[i]) })
 		}
+		wg.Wait()
+		out = slices.Concat(perRule...)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Start != out[j].Start {
@@ -132,6 +120,47 @@ func scanRulesRaw(text string, rs []rule) []Match {
 		}
 		return out[i].End > out[j].End
 	})
+	return out
+}
+
+// parallelRuleBytes is the text size from which scanRulesRaw runs its rules
+// concurrently. Below it, goroutine startup costs more than the scan.
+const parallelRuleBytes = 1 << 20
+
+func appendRuleMatches(out []Match, text string, r *rule) []Match {
+	if !hasPrefilter(text, r.prefilters) {
+		return out
+	}
+	find := r.find
+	if find == nil {
+		find = r.findAll
+	}
+	for _, sp := range find(text) {
+		out = append(out, Match{
+			Rule:       r.name,
+			Confidence: r.confidence,
+			Start:      sp.start,
+			End:        sp.end,
+			Redacted:   r.mask(text[sp.start:sp.end]),
+		})
+	}
+	return out
+}
+
+// span is a byte range within a scanned text.
+type span struct{ start, end int }
+
+// findAll returns the spans of the non-overlapping matches of r.re in text
+// that pass r.validate.
+func (r *rule) findAll(text string) []span {
+	var out []span
+	for _, loc := range r.re.FindAllStringSubmatchIndex(text, -1) {
+		s, e := loc[2*r.group], loc[2*r.group+1]
+		if s < 0 || (r.validate != nil && !r.validate(text[s:e])) {
+			continue
+		}
+		out = append(out, span{s, e})
+	}
 	return out
 }
 
@@ -147,29 +176,48 @@ func hasPrefilter(text string, prefilters []string) bool {
 	return false
 }
 
-func overlapsAny(m Match, others []Match) bool {
-	for _, o := range others {
-		if m.Start < o.End && o.Start < m.End {
-			return true
-		}
-	}
-	return false
+// spanIndex answers questions about sorted matches without reading all of them for
+// each one. A long tool result can hold many thousands of matches.
+type spanIndex struct {
+	matches []Match // sorted as scanRulesRaw returns them
+	maxEnd  []int   // maxEnd[i] is the largest End in matches[:i+1]
 }
 
-// containedInLongerCandidate reports whether m's span is fully contained in
-// another candidate with a strictly larger span. This drops a sub-span
-// finding (e.g. a JWT header segment matched as high-entropy) in favor of
-// the longer, more specific candidate.
-func containedInLongerCandidate(m Match, raw []Match) bool {
-	for _, o := range raw {
-		if o.Confidence != ConfidenceCandidate {
+func newSpanIndex(raw []Match, confidence string) spanIndex {
+	var x spanIndex
+	for _, m := range raw {
+		if m.Confidence != confidence {
 			continue
 		}
-		if o.Start <= m.Start && o.End >= m.End && (o.Start < m.Start || o.End > m.End) {
-			return true
+		end := m.End
+		if n := len(x.maxEnd); n > 0 {
+			end = max(end, x.maxEnd[n-1])
 		}
+		x.matches, x.maxEnd = append(x.matches, m), append(x.maxEnd, end)
 	}
-	return false
+	return x
+}
+
+// startingBefore returns how many matches start before pos.
+func (x spanIndex) startingBefore(pos int) int {
+	return sort.Search(len(x.matches), func(i int) bool { return x.matches[i].Start >= pos })
+}
+
+func (x spanIndex) overlaps(m Match) bool {
+	n := x.startingBefore(m.End)
+	return n > 0 && x.maxEnd[n-1] > m.Start
+}
+
+// containsLonger reports whether m's span is fully contained in a strictly
+// larger one. This drops a sub-span finding (e.g. a JWT header segment matched
+// as high-entropy) in favor of the longer, more specific candidate.
+func (x spanIndex) containsLonger(m Match) bool {
+	n := x.startingBefore(m.Start)
+	if n > 0 && x.maxEnd[n-1] >= m.End {
+		return true
+	}
+	// The first match with the same start is the longest one.
+	return n < len(x.matches) && x.matches[n].Start == m.Start && x.matches[n].End > m.End
 }
 
 // Redact returns text with every secret-shaped span replaced by a masked
@@ -177,7 +225,121 @@ func containedInLongerCandidate(m Match, raw []Match) bool {
 // token) are merged so no full secret survives; a merged interval is
 // masked generically, a lone span uses its rule's mask.
 func Redact(text string) string {
-	return redactSpans(text, scanRaw(text))
+	return redactWithContext(text, false)
+}
+
+func redactWithContext(text string, secretKey bool) string {
+	return redactSpans(text, maskableSpans(text, secretKey))
+}
+
+// maskableSpans returns scanRaw(text) without spans that are only the hash
+// path of an agentsview asset reference ("asset://<sha256 hex>.png"). The
+// high-entropy-assignment candidate reads "asset:" as a key and the digest as
+// its value, but the reference names a local image by the hash of its bytes
+// and carries no secret. Masking it would break every exported image. Scan
+// still reports the candidate, so findings and RulesVersion are unchanged.
+//
+// Text can also hold escaped JSON or Go string literals, such as a Codex
+// terminal-input preview or the cut-off tail of a JSON Lines record. There the
+// "n" of a "\n" escape removes a key's leading word boundary, and a key
+// block's "\n" escapes fail the PEM body check. maskableSpans also scans a
+// copy of text where each "\n", "\r", and "\t" escape is whitespace, so the
+// mask covers those secrets too. Scan does not, so findings are unchanged.
+//
+// Both scans also run maskOnlyRules, the shapes Redact masks and Scan does not
+// report, and a candidate the context shows to be a public reference is dropped
+// (benignReference): an asset path, a repository, a hash named by its key.
+func maskableSpans(text string, secretKey bool) []Match {
+	raw := scanMaskable(text)
+	shadow, escaped := unescapeWhitespace(text)
+	var shadowMatches []Match
+	if escaped {
+		shadowMatches = scanMaskable(shadow)
+	}
+	rawSpans := make(map[span]bool, len(raw))
+	for _, m := range raw {
+		rawSpans[span{m.Start, m.End}] = true
+	}
+	shadowSpans := make(map[span]Match, len(shadowMatches))
+	for _, sm := range slices.Backward(shadowMatches) {
+		shadowSpans[span{sm.Start, sm.End}] = sm // the first match of a span wins
+	}
+	kept := raw[:0]
+	for _, m := range raw {
+		benign := benignReference(text, m, secretKey)
+		if sm, ok := shadowSpans[span{m.Start, m.End}]; ok {
+			benign = benign && benignReference(shadow, sm, secretKey)
+		}
+		if !benign {
+			kept = append(kept, m)
+		}
+	}
+	for _, m := range shadowMatches {
+		if !rawSpans[span{m.Start, m.End}] && !benignReference(shadow, m, secretKey) {
+			m.Redacted = ruleMask(m.Rule, text[m.Start:m.End])
+			kept = append(kept, m)
+		}
+	}
+	if escaped {
+		sortMatches(kept)
+	}
+	return kept
+}
+
+// ruleMask masks span with the mask of the rule named name. Rule names are
+// unique.
+func ruleMask(name, span string) string {
+	for _, rs := range [][]rule{rules, maskOnlyRules} {
+		for i := range rs {
+			if rs[i].name == name {
+				return rs[i].mask(span)
+			}
+		}
+	}
+	return maskKeepEnds(span, 0, 4)
+}
+
+// unescapeWhitespace returns text with each "\n", "\r", and "\t" escape
+// replaced by a space and a newline, so offsets into the copy are offsets into
+// text. An escaped backslash ("\\") is skipped, so "\\n" stays a backslash and
+// a letter. ok is false when text has no such escape.
+func unescapeWhitespace(text string) (string, bool) {
+	var b []byte
+	for i := 0; i+1 < len(text); i++ {
+		if text[i] != '\\' {
+			continue
+		}
+		switch text[i+1] {
+		case 'n', 'r', 't':
+			if b == nil {
+				b = []byte(text)
+			}
+			b[i], b[i+1] = ' ', '\n'
+		}
+		i++
+	}
+	if b == nil {
+		return "", false
+	}
+	return string(b), true
+}
+
+func isAssetReferencePath(text string, m Match) bool {
+	const scheme = "asset:"
+	if m.Start < len(scheme) || text[m.Start-len(scheme):m.Start] != scheme {
+		return false
+	}
+	digest, ok := strings.CutPrefix(text[m.Start:m.End], "//")
+	if !ok || len(digest) != 64 {
+		return false
+	}
+	for i := range len(digest) {
+		c := digest[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // redactSpans masks the secret spans raw within text and returns the result.
@@ -188,15 +350,68 @@ func Redact(text string) string {
 // first translate offsets to be slice-relative (see RedactWindow); this avoids
 // re-scanning the slice, which would drop grouped-rule secrets whose anchoring
 // context lies outside the slice.
+// RedactTagged is Redact for text into which another program put tags, such as
+// search highlights. tags holds the byte ranges of the tags, in order. A tag can
+// split a secret, but the text can also contain one of its own beside a secret,
+// so it searches every stretch between two tags. When a tag stands inside a
+// secret, all tags are left out of the result.
+func RedactTagged(text string, tags [][]int) string {
+	var plain strings.Builder
+	cuts := []int{0} // where each piece between tags starts in the plain text
+	prev := 0
+	for _, tag := range tags {
+		plain.WriteString(text[prev:tag[0]])
+		cuts = append(cuts, plain.Len())
+		prev = tag[1]
+	}
+	plain.WriteString(text[prev:])
+	all := plain.String()
+	var spans []Match
+	ends := append(slices.Clone(cuts[1:]), len(all))
+	for i, start := range cuts {
+		for _, end := range ends[i:] {
+			for _, m := range maskableSpans(all[start:end], false) {
+				m.Start, m.End = m.Start+start, m.End+start
+				spans = append(spans, m)
+			}
+		}
+	}
+	sortMatches(spans)
+	for _, m := range spans {
+		if slices.ContainsFunc(cuts, func(cut int) bool { return m.Start < cut && cut < m.End }) {
+			return redactSpans(all, spans)
+		}
+	}
+	var out strings.Builder
+	for i, start := range cuts {
+		end := len(all)
+		if i+1 < len(cuts) {
+			end = cuts[i+1]
+		}
+		var inside []Match
+		for _, m := range spans {
+			if m.Start >= start && m.End <= end {
+				m.Start, m.End = m.Start-start, m.End-start
+				inside = append(inside, m)
+			}
+		}
+		out.WriteString(redactSpans(all[start:end], inside))
+		if i < len(tags) {
+			out.WriteString(text[tags[i][0]:tags[i][1]])
+		}
+	}
+	return out.String()
+}
+
 func redactSpans(text string, raw []Match) string {
 	if len(raw) == 0 {
 		return text
 	}
-	type span struct {
+	type masked struct {
 		start, end int
 		rep        string
 	}
-	spans := make([]span, 0, len(raw))
+	spans := make([]masked, 0, len(raw))
 	for _, m := range raw {
 		n := len(spans)
 		if n > 0 && m.Start < spans[n-1].end {
@@ -208,7 +423,7 @@ func redactSpans(text string, raw []Match) string {
 			// Span contained within existing: keep existing rep intact.
 			continue
 		}
-		spans = append(spans, span{m.Start, m.End, m.Redacted})
+		spans = append(spans, masked{m.Start, m.End, m.Redacted})
 	}
 	var b strings.Builder
 	prev := 0
@@ -244,7 +459,7 @@ func RedactWindow(full string, lo, hi int) string {
 	if lo >= hi {
 		return ""
 	}
-	raw := scanRaw(full)
+	raw := maskableSpans(full, false)
 	lo, hi = expandToCoverSecrets(raw, lo, hi)
 	// expandToCoverSecrets guarantees every span overlapping the window is now
 	// fully inside it; translate those spans to slice-relative offsets and mask

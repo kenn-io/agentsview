@@ -87,3 +87,26 @@ func TestJointActivityCanonicalProjectAliasesSharePeak(t *testing.T) {
 	assert.InDelta(t, 2.0, report.JointActivity[0].AgentMinutes, 0)
 	assert.Equal(t, 1, report.JointActivity[0].MaxAgents)
 }
+
+func TestJointActivityBySession(t *testing.T) {
+	start := mustStart(t, "2026-07-28T12:00:00Z")
+	p := Params{RangeStart: start, RangeEnd: start.Add(5 * time.Minute), EffectiveEnd: start.Add(5 * time.Minute), Loc: time.UTC, GapCapSeconds: 300, Bucket: BucketSpec{Unit: BucketMinute, NominalSeconds: 300}}
+	var sessions []SessionMeta
+	var candidates []IntervalCandidate
+	for id := 'z'; id >= 'a'; id-- {
+		sessions = append(sessions, SessionMeta{SessionID: string(id), Project: "p", Agent: "a"})
+		candidates = append(candidates, IntervalCandidate{SessionID: string(id), Start: start, End: start.Add(time.Minute)})
+	}
+	report, err := AggregateCandidatesWithJointActivity(t.Context(), p, sessions, candidates, nil)
+	require.NoError(t, err)
+	require.Len(t, report.JointActivity, 1)
+	assert.Empty(t, report.JointActivity[0].SessionID)
+	p.JointBySession = true
+	report, err = AggregateCandidatesWithJointActivity(t.Context(), p, sessions, candidates, nil)
+	require.NoError(t, err)
+	require.Len(t, report.JointActivity, 26)
+	for i, cell := range report.JointActivity {
+		assert.Equal(t, string(rune('a'+i)), cell.SessionID)
+	}
+	assert.Equal(t, 1, report.JointActivity[0].MaxAgents)
+}

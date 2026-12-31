@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"text/tabwriter"
+	"strconv"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 func newDBAdoptMachineCommand() *cobra.Command {
@@ -27,7 +31,7 @@ func newDBAdoptMachineCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				database, err := openReadOnlyDB(cmd.Context(), cfg)
+				database, err := daemonctl.OpenReadOnlyDB(cmd.Context(), cfg)
 				if err != nil {
 					return err
 				}
@@ -36,12 +40,11 @@ func newDBAdoptMachineCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				out := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-				fmt.Fprintln(out, "Machine key\tSessions\tWorktree rules")
+				rows := [][]string{{"Machine key", "Sessions", "Worktree rules"}}
 				for _, candidate := range candidates {
-					fmt.Fprintf(out, "%q\t%d\t%d\n", candidate.Machine, candidate.Sessions, candidate.WorktreeRules)
+					rows = append(rows, []string{strconv.Quote(candidate.Machine), strconv.Itoa(candidate.Sessions), strconv.Itoa(candidate.WorktreeRules)})
 				}
-				return out.Flush()
+				return termtext.WriteTable(cmd.OutOrStdout(), rows)
 			}
 			if len(machines) == 0 {
 				return errors.New("select one or more old machine keys")
@@ -50,22 +53,18 @@ func newDBAdoptMachineCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			database, lock, err := openWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
-				applyClassifierConfig(cfg)
-				database, err := db.Open(ctx, cfg.DBPath)
-				if err != nil {
-					return nil, err
-				}
-				if err := database.AdoptMachineIdentity(ctx, cfg.InstallationID, machines); err != nil {
-					database.Close()
-					return nil, err
-				}
-				return database, nil
+			database, lock, err := daemonctl.OpenWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*archivedb.DB, error) {
+				cli.ApplyClassifierConfig(cfg)
+				return archivedb.Wrap(db.OpenWithProgress(ctx, cfg.DBPath, cfg.ArchiveContent, nil,
+					db.WithConfiguredWorktreeMappings(cfg.WorktreeMappings),
+					db.WithArchiveOwnership(func(ctx context.Context, database *db.DB) error {
+						return database.AdoptMachineIdentity(ctx, cfg.InstallationID, machines)
+					})))
 			})
 			if err != nil {
 				return err
 			}
-			defer closeWriteDB(database, lock)
+			defer daemonctl.CloseWriteDB(database, lock)
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Archive ownership recorded for installation %s.\n", cfg.InstallationID)
 			return err
 		},

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 // Unstarred unlimited reads retain the independent parent predicate. Paging
@@ -18,7 +19,7 @@ func checkHostedSidebarPages(t *testing.T, h *HostedStore, filter db.SessionFilt
 	full, err := h.GetSidebarSessionIndex(t.Context(), filter)
 	require.NoError(t, err)
 	require.Equal(t, roots, full.Total)
-	want := make(map[string]db.SidebarSessionIndexRow)
+	want := make(map[string]listingdb.SidebarSessionIndexRow)
 	for _, row := range full.Sessions {
 		want[row.ID] = row
 	}
@@ -29,7 +30,7 @@ func checkHostedSidebarPages(t *testing.T, h *HostedStore, filter db.SessionFilt
 		}
 	}
 	filter.Limit = 1
-	seen := make(map[string]db.SidebarSessionIndexRow)
+	seen := make(map[string]listingdb.SidebarSessionIndexRow)
 	cursors := make(map[string]bool)
 	for page := 0; ; page++ {
 		require.LessOrEqual(t, page, roots, "sidebar cursor did not terminate")
@@ -52,6 +53,7 @@ func checkHostedSidebarPages(t *testing.T, h *HostedStore, filter db.SessionFilt
 }
 
 func TestHostedSidebarPagesKeepMixedParentGraphs(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	m, _ := f.accept(t, "device-a", "capture-a", "")
 	parsed := projectionOutcome("raw parent")
@@ -93,4 +95,20 @@ func TestHostedSidebarPagesKeepMixedParentGraphs(t *testing.T) {
 	}
 	checkHostedSidebarPages(t, h, db.SessionFilter{Starred: true}, 2,
 		[]string{"codex:portable", "codex:child", "legacy-root", "legacy-child"})
+}
+
+func TestHostedSidebarTrashedParent(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	_, err := f.runtime.ExecContext(t.Context(), `INSERT INTO sessions
+ (id,project,machine,agent,parent_session_id,relationship_type,message_count,user_message_count,started_at,deleted_at) VALUES
+ ('older','legacy','legacy','claude',NULL,'',4,2,'2026-01-01','2026-01-03'),
+ ('newer','legacy','legacy','claude','older','continuation',4,2,'2026-01-02',NULL)`)
+	require.NoError(t, err)
+	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
+	require.NoError(t, err)
+	checkHostedSidebarPages(t, h, db.SessionFilter{}, 1, []string{"newer"})
+	stats, err := h.GetStats(t.Context(), false, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.SessionCount)
 }

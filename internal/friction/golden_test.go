@@ -48,10 +48,12 @@ func goldenDigestFixture() DigestSnapshot {
 
 func buildGoldenDocuments() map[string][]byte {
 	snap := goldenDigestFixture()
+	skipped := DigestSnapshot{Date: "2026-09-18", SessionsSkipped: []string{"s-1", "s-2"}}
 	return map[string][]byte{
-		"friction-log.md":       RenderMarkdown(snap),
-		"friction-log-empty.md": RenderMarkdown(DigestSnapshot{Date: "2026-09-17"}),
-		"summary.json":          RenderSummaryJSON(snap),
+		"friction-log-skipped.md": RenderMarkdown(skipped),
+		"friction-log.md":         RenderMarkdown(snap),
+		"friction-log-empty.md":   RenderMarkdown(DigestSnapshot{Date: "2026-09-17"}),
+		"summary.json":            RenderSummaryJSON(snap),
 	}
 }
 

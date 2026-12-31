@@ -17,6 +17,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/searchdb"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
@@ -150,7 +152,7 @@ func TestImageTextTimeout(t *testing.T) {
 		require.NoError(t, d.Reader().QueryRow(ctx, `SELECT failures FROM image_text_cache WHERE image_hash=?`, hash).Scan(&failures))
 		require.Equal(t, 1, failures)
 		require.NoError(t, manager.Run(ctx))
-		page, err := d.Search(ctx, db.SearchFilter{Query: "invoice"})
+		page, err := searchdb.New(d).Search(ctx, db.SearchFilter{Query: "invoice"})
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)
 		require.Equal(t, "fast", page.Results[0].SessionID)
@@ -220,7 +222,7 @@ func TestImageTextCorruptAssetRetriesAfterRepair(t *testing.T) {
 	manager := Manager{DB: d, Client: client}
 	require.NoError(t, manager.Run(ctx))
 	require.Contains(t, logs.String(), "no readable copy")
-	require.Contains(t, logs.String(), "content hash mismatch")
+	require.Contains(t, logs.String(), "image asset digest mismatch")
 	require.Equal(t, 1, requests)
 	var failures int
 	var retryAt string
@@ -450,4 +452,26 @@ func TestImageTextImageSizeLimit(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPromptImageTextSearch(t *testing.T) {
+	ctx := t.Context()
+	d := imageTextTestDB(t)
+	dir := t.TempDir()
+	d.SetAssetsDir(dir)
+	first := []byte("\x89PNG\r\n\x1a\nfirst")
+	second := []byte("\x89PNG\r\n\x1a\nsecond")
+	ref, _, err := assets.Put(dir, "image/png", first)
+	require.NoError(t, err)
+	content := fmt.Sprintf("[image unavailable]\n![image](%s)\n![image](data:image/png;base64,%s)\nquestion", ref, base64.StdEncoding.EncodeToString(second))
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "prompt", Project: "demo", Agent: "test", MessageCount: 1}))
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "prompt", Ordinal: 3, Role: "user", Content: content}}))
+	client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"port 8080 occupied"}]]}`, glmocr.DefaultDeploymentFingerprint)
+	})
+	require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
+	rows, err := d.SessionImageTextRows(ctx, "prompt")
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
 }

@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -24,6 +26,11 @@ import (
 	"github.com/aws/smithy-go"
 )
 
+// s3ReadTimeout bounds how long a connection may deliver nothing. It does not
+// limit a transfer that keeps making progress. A sync pass holds the sync lock
+// while it reads objects, and the SDK sets no such limit by default.
+const s3ReadTimeout = time.Minute
+
 // S3Object carries the durable source metadata needed for sync skip checks.
 type S3Object struct {
 	URI          string
@@ -33,11 +40,24 @@ type S3Object struct {
 }
 
 var (
-	listS3Objects    = listS3
+	ListS3Objects    = listS3
 	fetchS3Object    = fetchS3ObjectDefault
-	statS3Object     = statS3ObjectDefault
+	StatS3ObjectFunc = statS3ObjectDefault
 	s3EndpointRegion = regexp.MustCompile(`^s3(?:-fips)?(?:\.dualstack)?[.-]([a-z]+(?:-[a-z]+)+-[0-9]+)\.amazonaws\.com(?:\.cn)?$`)
 )
+
+// s3HTTPClient ends a request that receives nothing for s3ReadTimeout. It stays
+// on HTTP/1.1, because the timeout counts any bytes on the connection and an
+// HTTP/2 server can keep a stalled download alive with pings.
+func s3HTTPClient() *awshttp.BuildableClient {
+	return awshttp.NewBuildableClient().WithReadTimeout(s3ReadTimeout).
+		WithTransportOptions(func(tr *http.Transport) {
+			tr.Protocols = new(http.Protocols)
+			tr.Protocols.SetHTTP1(true)
+			// Cloning the SDK transport has already added h2 to this list.
+			tr.TLSClientConfig.NextProtos = nil
+		})
+}
 
 // s3Client builds an S3-compatible client from standard env vars:
 //
@@ -47,8 +67,7 @@ var (
 //	                   An "http://" prefix selects insecure transport for
 //	                   loopback endpoints, or with explicit unsafe opt-in.
 //
-// Returning an error here means an s3:// source simply yields nothing,
-// so a misconfigured store never aborts the local sync.
+// A misconfigured store produces a warning while other roots still sync.
 func s3Client(ctx context.Context, bucket string) (*s3.Client, error) {
 	endpoint, secure, err := s3EndpointConfig(os.Getenv("AWS_S3_ENDPOINT"))
 	if err != nil {
@@ -61,7 +80,7 @@ func s3Client(ctx context.Context, bucket string) (*s3.Client, error) {
 	u, err := url.Parse(scheme + endpoint)
 	if err != nil || u.Hostname() == "" || u.User != nil ||
 		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("invalid S3 endpoint: %q", endpoint)
+		return nil, errors.New("invalid S3 endpoint")
 	}
 	region := os.Getenv("AWS_REGION")
 	if region == "" {
@@ -76,6 +95,7 @@ func s3Client(ctx context.Context, bucket string) (*s3.Client, error) {
 	// Keep credentials explicit and leave checksum-mode defaults unset.
 	cl := s3.NewFromConfig(aws.Config{
 		Region: region, Credentials: s3Credentials(),
+		HTTPClient: s3HTTPClient(),
 	}, func(opts *s3.Options) {
 		// AWS, Google, and Aliyun use virtual-hosted buckets. Other custom
 		// stores keep path-style addressing.
@@ -138,15 +158,14 @@ func s3EndpointConfig(raw string) (endpoint string, secure bool, err error) {
 	case strings.HasPrefix(endpoint, "https://"):
 		endpoint = strings.TrimPrefix(endpoint, "https://")
 	case strings.Contains(endpoint, "://"):
-		return "", false, fmt.Errorf("unsupported S3 endpoint scheme: %q", raw)
+		return "", false, errors.New("unsupported S3 endpoint scheme")
 	}
 
 	if !secure && !isLoopbackS3Endpoint(endpoint) &&
 		!allowUnsafeS3Endpoint() {
-		return "", false, fmt.Errorf(
-			"insecure S3 endpoint %q is only allowed for loopback hosts; "+
+		return "", false, errors.New(
+			"insecure S3 endpoint is only allowed for loopback hosts; " +
 				"set AGENTSVIEW_ALLOW_INSECURE_S3_ENDPOINT=true to override",
-			raw,
 		)
 	}
 	return endpoint, secure, nil
@@ -204,8 +223,13 @@ func parseS3URI(uri string) (bucket, key string) {
 // listS3 lists every object under an s3://bucket/prefix, returning each
 // object's full s3:// URI plus source metadata.
 func listS3(uri string) ([]S3Object, error) {
+	return ListS3ObjectsContext(context.Background(), uri)
+}
+
+// ListS3ObjectsContext lists objects under a prefix for a caller-controlled read.
+func ListS3ObjectsContext(ctx context.Context, uri string) ([]S3Object, error) {
 	bucket, prefix := parseS3URI(uri)
-	cl, err := s3Client(context.Background(), bucket)
+	cl, err := s3Client(ctx, bucket)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +241,7 @@ func listS3(uri string) ([]S3Object, error) {
 		Bucket: new(bucket), Prefix: new(prefix), EncodingType: types.EncodingTypeUrl,
 	})
 	for pages.HasMorePages() {
-		page, err := pages.NextPage(context.Background())
+		page, err := pages.NextPage(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -252,12 +276,17 @@ func FetchS3Object(uri string) (io.ReadCloser, error) {
 }
 
 func fetchS3ObjectDefault(uri string) (io.ReadCloser, error) {
+	return FetchS3ObjectContext(context.Background(), uri)
+}
+
+// FetchS3ObjectContext opens one object with a caller-controlled context.
+func FetchS3ObjectContext(ctx context.Context, uri string) (io.ReadCloser, error) {
 	bucket, key := parseS3URI(uri)
-	cl, err := s3Client(context.Background(), bucket)
+	cl, err := s3Client(ctx, bucket)
 	if err != nil {
 		return nil, err
 	}
-	obj, err := cl.GetObject(context.Background(), &s3.GetObjectInput{
+	obj, err := cl.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: new(bucket), Key: new(key),
 	})
 	if err != nil {
@@ -268,7 +297,7 @@ func fetchS3ObjectDefault(uri string) (io.ReadCloser, error) {
 
 // StatS3Object returns durable object metadata for an s3:// URI.
 func StatS3Object(uri string) (S3Object, error) {
-	return statS3Object(uri)
+	return StatS3ObjectFunc(uri)
 }
 
 func statS3ObjectDefault(uri string) (S3Object, error) {
@@ -291,20 +320,20 @@ func statS3ObjectDefault(uri string) (S3Object, error) {
 	}, nil
 }
 
-func s3RelativePath(root, uri string) (string, bool) {
+func S3RelativePath(root, uri string) (string, bool) {
 	prefix := strings.TrimSuffix(root, "/") + "/"
 	rel := strings.TrimPrefix(uri, prefix)
 	return rel, rel != uri
 }
 
-// s3MachineFromRoot derives the source machine from an s3:// session root laid
+// S3MachineForProvider derives the source machine from an s3:// session root laid
 // out as .../<machine>/raw/<provider>, i.e. the path segment immediately
 // preceding the "raw/<provider>" boundary. provider is the agent's path segment
 // (string(Agent)), so the rule generalizes to any agent that adopts the same
 // layout rather than being limited to Claude/Codex. Returns "" when not found,
 // so callers fall back to the agentsview host machine name. This mirrors the
 // host prefix that remote sync attaches to pulled sessions.
-func s3MachineFromRoot(root, provider string) string {
+func S3MachineForProvider(root, provider string) string {
 	// segs[0] is the bucket, so "raw" must be at index >= 2 for the
 	// preceding segment to be a machine directory rather than the bucket.
 	segs := strings.Split(strings.TrimPrefix(root, "s3://"), "/")
@@ -316,14 +345,19 @@ func s3MachineFromRoot(root, provider string) string {
 	return ""
 }
 
-func pathBase(p string) string {
+// S3MachineFromRoot returns the machine identity used by S3 discovery.
+func S3MachineFromRoot(root string, agent AgentType) string {
+	return S3MachineForProvider(root, string(agent))
+}
+
+func PathBase(p string) string {
 	if _, after, ok := strings.CutLast(p, "/"); ok {
 		return after
 	}
 	return p
 }
 
-func foldS3ObjectMetadata(obj, extra S3Object) S3Object {
+func FoldS3ObjectMetadata(obj, extra S3Object) S3Object {
 	obj.Size += extra.Size
 	if extra.LastModified.After(obj.LastModified) {
 		obj.LastModified = extra.LastModified
@@ -406,11 +440,11 @@ type S3DiscoveredSource struct {
 	TranscriptMtimeNS int64
 }
 
-// s3SourceRefFromDiscoveredFile builds the SourceRef for an s3:// session object
+// S3SourceRefFromDiscoveredFile builds the SourceRef for an s3:// session object
 // enumerated by a source set's discovery. The s3 URI is the stable identity
 // across Key, DisplayPath, and FingerprintKey, and the durable object metadata
 // rides in the Opaque payload for the engine to thread into the DiscoveredFile.
-func s3SourceRefFromDiscoveredFile(root string, file DiscoveredFile) SourceRef {
+func S3SourceRefFromDiscoveredFile(root string, file DiscoveredFile) SourceRef {
 	return SourceRef{
 		Provider:       file.Agent,
 		ConfiguredRoot: root,
@@ -436,29 +470,60 @@ func s3SourceRefFromDiscoveredFile(root string, file DiscoveredFile) SourceRef {
 // the root, derives the source machine from that layout, and emits a
 // DiscoveredFile for each object Keep accepts. Keep and Project receive both the
 // raw relative path and its pre-split segments so a provider expresses its
-// selection and project rules without re-splitting. Sidecars, when set, returns
-// the companion objects whose size/mtime/fingerprint fold into the session's
-// freshness identity; providers without sidecars leave it nil, and providers
-// that derive the project from session content leave Project nil.
+// selection and project rules without re-splitting. Sidecars, when set, builds
+// a matcher for companion objects whose size, mtime, and fingerprint fold into
+// the session's freshness identity. Match order is unspecified; the fold is
+// order-insensitive. Providers without sidecars leave it nil; providers that
+// derive the project from session content leave Project nil.
 type S3SessionScanner struct {
 	Agent    AgentType
 	Keep     func(rel string, segs []string) bool
 	Project  func(rel string, segs []string) string
-	Sidecars func(uri string, all []S3Object) []S3Object
+	Sidecars func(all []S3Object) func(uri string) []S3Object
 }
 
-// s3PrefixScan is the shared S3 discovery body for the
+type s3ListingErrorsKey struct{}
+
+type s3ListingErrors struct {
+	mu       sync.Mutex
+	messages []string
+}
+
+// WithS3ListingErrors collects listing warnings across concurrent providers.
+func WithS3ListingErrors(ctx context.Context) (context.Context, func() []string) {
+	c := &s3ListingErrors{}
+	return context.WithValue(ctx, s3ListingErrorsKey{}, c), func() []string {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return slices.Clone(c.messages)
+	}
+}
+
+// RecordS3ListingErrors carries warnings with discovery results that outlive a pass.
+func RecordS3ListingErrors(ctx context.Context, messages ...string) {
+	if c, ok := ctx.Value(s3ListingErrorsKey{}).(*s3ListingErrors); ok {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.messages = append(c.messages, messages...)
+	}
+}
+
+// S3PrefixScan is the shared S3 discovery body for the
 // .../<machine>/raw/<provider> layout. Providers reuse it by supplying an
 // S3SessionScanner with their own Keep/Project predicates.
-func s3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
-	objects, err := listS3Objects(root)
+func S3PrefixScan(root string, scan S3SessionScanner) ([]DiscoveredFile, error) {
+	objects, err := ListS3Objects(root)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("list %s: %w", root, err)
 	}
-	machine := s3MachineFromRoot(root, string(scan.Agent))
+	machine := S3MachineForProvider(root, string(scan.Agent))
+	var sidecars func(string) []S3Object
+	if scan.Sidecars != nil {
+		sidecars = scan.Sidecars(objects)
+	}
 	var out []DiscoveredFile
 	for _, obj := range objects {
-		rel, ok := s3RelativePath(root, obj.URI)
+		rel, ok := S3RelativePath(root, obj.URI)
 		if !ok {
 			continue
 		}
@@ -467,9 +532,9 @@ func s3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
 			continue
 		}
 		source := obj
-		if scan.Sidecars != nil {
-			for _, sidecar := range scan.Sidecars(obj.URI, objects) {
-				source = foldS3ObjectMetadata(source, sidecar)
+		if sidecars != nil {
+			for _, sidecar := range sidecars(obj.URI) {
+				source = FoldS3ObjectMetadata(source, sidecar)
 			}
 		}
 		project := ""
@@ -488,10 +553,10 @@ func s3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
 			TranscriptMtime:   obj.LastModified.UnixNano(),
 		})
 	}
-	return out
+	return out, nil
 }
 
-func s3URIWithLast(parts []string, last string) string {
+func S3URIWithLast(parts []string, last string) string {
 	out := make([]string, 0, len(parts)+1)
 	out = append(out, parts...)
 	out = append(out, last)

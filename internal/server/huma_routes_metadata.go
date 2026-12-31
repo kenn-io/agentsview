@@ -6,7 +6,11 @@ import (
 	"net/http"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/update"
 
@@ -19,8 +23,10 @@ func (s *Server) registerMetadataRoutes() {
 	configureRouteGroup(group, "Metadata")
 
 	s.get(group, "/projects", "List projects", s.humaListProjects)
+	s.get(group, "/projects/resolve", "Resolve a directory to its project", s.humaResolveProject)
 	s.get(group, "/machines", "List machines", s.humaListMachines)
 	s.get(group, "/branches", "List branches", s.humaListBranches)
+	s.get(group, "/branch-names", "Search branch names", s.humaSearchBranchNames)
 	s.get(group, "/agents", "List agents", s.humaListAgents)
 	s.get(group, "/stats", "Get stats", s.humaGetStats)
 	s.getLong(group, "/session-stats", "Get session stats", s.humaGetSessionStats)
@@ -41,7 +47,7 @@ type machinesInput struct {
 type sessionStatsInput struct {
 	BoolIncludeInput
 	Since                 string   `query:"since" doc:"Start of window"`
-	Until                 string   `query:"until" doc:"End of window"`
+	Until                 string   `query:"until" doc:"End of window: a YYYY-MM-DD date includes that whole UTC day; a duration such as 28d or 24h, or an RFC3339 timestamp, sets an exact end. Defaults to now."`
 	Agent                 string   `query:"agent" doc:"Filter by agent"`
 	IncludeProjects       []string `query:"include_project" doc:"Restrict to these projects"`
 	ExcludeProjects       []string `query:"exclude_project" doc:"Exclude these projects"`
@@ -51,8 +57,38 @@ type sessionStatsInput struct {
 	IncludeGitHubOutcomes bool     `query:"include_github_outcomes" doc:"Include GitHub PR outcome stats"`
 }
 
+type resolveProjectInput struct {
+	Cwd string `query:"cwd" required:"true" doc:"Absolute directory on the server's machine"`
+}
+
+// humaResolveProject reports the project a session started in cwd is recorded
+// under, with the key that project_key filters accept.
+func (s *Server) humaResolveProject(
+	ctx context.Context, in *resolveProjectInput,
+) (*jsonOutput[service.ProjectResolution], error) {
+	// The path is read on this machine, so it only means something to a
+	// caller on this machine.
+	if !isLocalhostContext(ctx) {
+		return nil, apiError(http.StatusForbidden, "project resolution is only permitted from localhost")
+	}
+	resolution, err := service.ResolveProject(ctx, s.sessions, in.Cwd)
+	if err != nil {
+		if handled := handleHumaContextError(err); handled != nil {
+			return nil, handled
+		}
+		if errors.Is(err, service.ErrProjectResolveUnsupported) {
+			return nil, apiError(http.StatusNotImplemented, err.Error())
+		}
+		if _, ok := errors.AsType[*service.ProjectFilterError](err); ok {
+			return nil, apiError(http.StatusBadRequest, err.Error())
+		}
+		return nil, serverError(err)
+	}
+	return &jsonOutput[service.ProjectResolution]{Body: resolution}, nil
+}
+
 type projectsResponse struct {
-	Projects []db.ProjectInfo `json:"projects"`
+	Projects []listingdb.ProjectInfo `json:"projects"`
 }
 
 type machinesResponse struct {
@@ -68,7 +104,7 @@ func (s *Server) machineAliases(ctx context.Context) (map[string]string, error) 
 		return nil, err
 	}
 	// The old local sentinel belongs only to this archive, never a shared mirror.
-	if _, local := s.db.(*db.DB); local && s.cfg.InstallationID != "" {
+	if _, local := s.db.(*archivedb.DB); local && s.cfg.InstallationID != "" {
 		aliases["local"] = s.cfg.InstallationID
 	}
 	return aliases, nil
@@ -78,19 +114,21 @@ type branchesResponse struct {
 	Branches []db.BranchInfo `json:"branches"`
 }
 
+type branchNamesResponse = listingdb.BranchResult
+
 type agentsResponse struct {
-	Agents []db.AgentInfo `json:"agents"`
+	Agents []listingdb.AgentInfo `json:"agents"`
 }
 
 func (s *Server) humaGetStats(
 	ctx context.Context,
 	in *statsInput,
-) (*jsonOutput[db.Stats], error) {
+) (*jsonOutput[analyticsdb.Stats], error) {
 	stats, err := s.db.GetStats(ctx, !in.IncludeOneShot, !in.IncludeAutomated)
 	if err != nil {
 		return nil, serverError(err)
 	}
-	return &jsonOutput[db.Stats]{Body: stats}, nil
+	return &jsonOutput[analyticsdb.Stats]{Body: stats}, nil
 }
 
 func (s *Server) humaGetSessionStats(
@@ -123,7 +161,7 @@ func (s *Server) humaGetSessionStats(
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
 		}
-		if inputErr, ok := errors.AsType[*db.StatsInputError](err); ok {
+		if inputErr, ok := errors.AsType[*analyticsdb.StatsInputError](err); ok {
 			return nil, apiError(http.StatusBadRequest, inputErr.Msg)
 		}
 		return nil, internalError("session stats error", err)
@@ -179,6 +217,21 @@ func (s *Server) humaListMachines(
 	return &jsonOutput[machinesResponse]{Body: machinesResponse{Machines: machines, ResolvedMachines: resolved, MachineLabels: labels, MachineAliases: aliases}}, nil
 }
 
+type branchScopeParam string
+
+type branchNamesInput struct {
+	BoolIncludeInput
+	Scope    branchScopeParam `query:"scope" enum:"roots,all" doc:"Session scope: roots (default) counts only root sessions; all also counts subagent and fork sessions, matching the activity and usage rollups"`
+	Projects []string         `query:"projects,explode" doc:"Restrict to these projects before deduplicating branch names"`
+	// The usage page scopes projects by opaque key and by exclusion, so the
+	// search takes both forms and resolves keys here, where labels are known.
+	ProjectKey        string   `query:"project_key" doc:"Restrict to this opaque project key; combined with projects, only projects named by both remain"`
+	ExcludeProjects   []string `query:"exclude_projects,explode" doc:"Leave these projects out before deduplicating branch names"`
+	ExcludeProjectKey string   `query:"exclude_project_key" doc:"Comma-separated opaque project keys to leave out"`
+	Search            string   `query:"search" doc:"Case-insensitive branch name substring; a local archive also ignores accents"`
+	Limit             int      `query:"limit" minimum:"1" maximum:"100" default:"100" doc:"Maximum number of branch names"`
+}
+
 func (s *Server) humaListBranches(
 	ctx context.Context,
 	in *statsInput,
@@ -188,6 +241,43 @@ func (s *Server) humaListBranches(
 		return nil, serverError(err)
 	}
 	return &jsonOutput[branchesResponse]{Body: branchesResponse{Branches: branches}}, nil
+}
+
+func (s *Server) humaSearchBranchNames(
+	ctx context.Context,
+	in *branchNamesInput,
+) (*jsonOutput[branchNamesResponse], error) {
+	scope := db.BranchScopeRoots
+	if in.Scope == "all" {
+		scope = db.BranchScopeAll
+	}
+	// The usage resolver owns key lookup and the rule that a key naming none
+	// of the listed projects matches nothing.
+	scoped, err := service.ResolveUsageProjectKeys(ctx, s.db, service.UsageRequest{
+		ProjectLabels:        in.Projects,
+		ProjectKey:           in.ProjectKey,
+		ExcludeProjectLabels: in.ExcludeProjects,
+		ExcludeProjectKey:    in.ExcludeProjectKey,
+	})
+	if err != nil {
+		if ue, ok := errors.AsType[*service.UsageInputError](err); ok {
+			return nil, usageInputAPIError(ue)
+		}
+		return nil, serverError(err)
+	}
+	branches, err := s.db.SearchBranchNames(ctx, listingdb.BranchQuery{
+		Projects:         scoped.ProjectLabels,
+		ExcludeProjects:  scoped.ExcludeProjectLabels,
+		Search:           in.Search,
+		Limit:            in.Limit,
+		Scope:            scope,
+		ExcludeOneShot:   !in.IncludeOneShot,
+		ExcludeAutomated: !in.IncludeAutomated,
+	})
+	if err != nil {
+		return nil, serverError(err)
+	}
+	return &jsonOutput[branchNamesResponse]{Body: branches}, nil
 }
 
 func (s *Server) humaListAgents(
@@ -201,23 +291,33 @@ func (s *Server) humaListAgents(
 	return &jsonOutput[agentsResponse]{Body: agentsResponse{Agents: agents}}, nil
 }
 
+func setArchiveState(ctx context.Context, database *archivedb.DB, version *VersionInfo) (err error) {
+	if version.ArchiveOnly, err = database.IsArchiveOnly(ctx); err != nil {
+		return err
+	}
+	version.HostPathsDetached, err = database.HostPathsDetached(ctx)
+	return err
+}
+
 func (s *Server) humaGetVersion(
 	ctx context.Context,
 	_ *emptyInput,
 ) (*jsonOutput[VersionInfo], error) {
 	version := s.version
+	if s.db != nil && s.db.ReadOnly() {
+		version.ReadOnly = true
+	}
 	version.DocbankEnabled = s.cfg.Integrations.Docbank.Enabled()
-	if database, ok := s.db.(*db.DB); ok {
-		var err error
-		version.ArchiveOnly, err = database.IsArchiveOnly(ctx)
-		if err != nil {
+	if database, ok := s.db.(*archivedb.DB); ok {
+		if err := setArchiveState(ctx, database, &version); err != nil {
 			return nil, serverError(err)
 		}
 	}
 	version.InsightGenerationAvailable = supportsInsightGeneration(s.db)
-	_, version.SessionStatsAvailable = s.db.(*db.DB)
+	_, version.SessionStatsAvailable = s.db.(*archivedb.DB)
 	version.FrictionAvailable = s.frictionRunner != nil
-	_, version.FrictionReadable = s.db.(db.FrictionReader)
+	version.FrictionCanEnable = !version.FrictionAvailable && s.frictionCanEnable() && s.frictionRunAllowed(ctx)
+	_, version.FrictionReadable = s.db.(frictiondb.FrictionReader)
 	version.FrictionBuildAllowed = version.FrictionAvailable && s.frictionRunAllowed(ctx)
 	if restrictedIngress(ctx) {
 		// The restricted allowlist has no friction routes.
@@ -225,6 +325,7 @@ func (s *Server) humaGetVersion(
 		version.InsightGenerationAvailable = false
 		version.SessionStatsAvailable = false
 		version.FrictionAvailable = false
+		version.FrictionCanEnable = false
 		version.FrictionReadable = false
 		version.FrictionBuildAllowed = false
 	} else {
@@ -243,7 +344,7 @@ func (s *Server) humaGetMemoryStatus(
 		return nil, internalError("memory status error", err)
 	}
 	status.ServerVersion = s.version.Version
-	if _, local := s.db.(*db.DB); local && status.Archive.Identity == "" {
+	if _, local := s.db.(*archivedb.DB); local && status.Archive.Identity == "" {
 		status.Archive.Identity = s.cfg.InstallationID
 	}
 	return &jsonOutput[service.MemoryStatus]{Body: status}, nil
@@ -253,7 +354,10 @@ func (s *Server) humaCheckUpdate(
 	ctx context.Context,
 	_ *emptyInput,
 ) (*jsonOutput[updateCheckResponse], error) {
-	if s.cfg.DisableUpdateCheck {
+	s.mu.RLock()
+	disabled := s.cfg.DisableUpdateCheck
+	s.mu.RUnlock()
+	if disabled {
 		return &jsonOutput[updateCheckResponse]{
 			Body: updateCheckResponse{CurrentVersion: s.version.Version},
 		}, nil

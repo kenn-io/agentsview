@@ -16,6 +16,7 @@ import (
 // plan figures and capture coverage in separate objects, with and without
 // sub-agent folding.
 func TestSessionUsagePlanOnlyFlagsFalse(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const id = "codex-cloud:thread-plan"
 	te.seedSession(t, id, "my-project", 2, func(s *db.Session) {

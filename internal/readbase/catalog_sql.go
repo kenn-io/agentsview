@@ -1,6 +1,9 @@
 package readbase
 
-import "go.kenn.io/agentsview/internal/db"
+import (
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
+)
 
 func VisibleArchivesSQL() string {
 	return `SELECT DISTINCT source_archive_id
@@ -24,7 +27,7 @@ func SourceArchivesSQL() string {
 // A nil machine selects all machines; non-nil selects the exact value, including empty.
 func MappingsSQL(machine *string, dialect db.QueryDialect) (string, []any) {
 	query := `SELECT source_archive_id, machine, path_prefix, layout, project,
-		original_project, enabled, updated_at
+		pattern, original_project, enabled, updated_at
 		FROM source_worktree_project_mappings`
 	if machine == nil {
 		return query + ` ORDER BY source_archive_id, machine, path_prefix`, nil
@@ -55,7 +58,7 @@ func CandidateRowsSQL(machine *string, dialect db.QueryDialect) (string, []any) 
 	return query, b.Args()
 }
 
-func ArchiveSessionsSQL(filter db.ProjectDateFilter, dialect db.QueryDialect) (string, []any) {
+func ArchiveSessionsSQL(filter projectdb.ProjectDateFilter, dialect db.QueryDialect) (string, []any) {
 	where, args := db.BuildSessionBaseFilterSQL(filter.SessionFilter(), dialect)
 	return `SELECT id, project FROM sessions WHERE ` + where + ` ORDER BY id`, args
 }

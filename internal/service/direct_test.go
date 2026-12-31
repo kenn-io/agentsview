@@ -5,12 +5,15 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,20 +21,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/t3code/t3test"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // directTestEnv is a lightweight environment helper for testing
-// the directBackend. It holds the underlying *db.DB so test
+// the directBackend. It holds the underlying *archivedb.DB so test
 // cases can seed fixture rows directly.
 type directTestEnv struct {
-	db *db.DB
+	db *archivedb.DB
 }
 
 // InsertSession upserts a minimal session row and returns its ID.
@@ -51,6 +59,47 @@ func newDirectTestSvc(t *testing.T) (service.SessionService, *directTestEnv) {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	return service.NewDirectBackend(d, nil), &directTestEnv{db: d}
+}
+
+func TestFindSessionIDsByRawSuffixTrashedExact(t *testing.T) {
+	svc, env := newDirectTestSvc(t)
+	dbtest.SeedSession(t, env.db, "abc", "project")
+	dbtest.SeedSession(t, env.db, "codex:abc", "project")
+	require.NoError(t, env.db.SoftDeleteSession(t.Context(), "abc"))
+	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "abc", 5)
+	require.ErrorIs(t, err, db.ErrSessionTrashed)
+	assert.Empty(t, ids)
+}
+
+func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
+	const (
+		thread = "3b8f2a61-1111-4222-8333-444455556666"
+		native = "5e7a1c90-aaaa-4bbb-8ccc-ddddeeeeffff"
+	)
+	home := t.TempDir()
+	statePath := t3test.Write(t, home,
+		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native},
+		t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "never-synced"},
+	)
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "p1")
+	svc := service.NewDirectBackend(d, nil, service.WithT3Code(statePath))
+
+	for _, tc := range []struct{ name, input, want string }{
+		{"bare thread", thread, "antigravity-cli:" + native},
+		{"unarchived", "unarchived", ""},
+		{"unknown", "unknown-thread", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), tc.input, 2)
+			require.NoError(t, err)
+			if tc.want == "" {
+				assert.Empty(t, ids)
+				return
+			}
+			assert.Equal(t, []string{tc.want}, ids)
+		})
+	}
 }
 
 type cursorCommitFixture struct {
@@ -458,7 +507,7 @@ func TestDirectBackend_Stats_CursorAttributionIgnoredWhenAllMixedWithNonCursorFi
 func requireCursorAttributionSource(
 	t *testing.T,
 	stats *service.SessionStats,
-) db.CodeAttributionSource {
+) analyticsdb.CodeAttributionSource {
 	t.Helper()
 	require.NotNil(t, stats.CodeAttribution)
 	require.Len(t, stats.CodeAttribution.Sources, 1)
@@ -517,6 +566,7 @@ func TestDirectBackend_List_Empty(t *testing.T) {
 	list, err := svc.List(t.Context(), service.ListFilter{Limit: 10})
 	require.NoError(t, err)
 	assert.Equal(t, 0, list.Total)
+	assert.True(t, list.ModelsAvailable)
 }
 
 func TestDirectBackend_List_HidesStaleSecretIndicators(t *testing.T) {
@@ -767,12 +817,12 @@ func TestDirectBackend_Sync_NilEngineIsReadOnly(t *testing.T) {
 func TestDirectBackend_Sync_AmbiguousPath_ReturnsListedIDs(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	// Ephemeral engine so SyncPaths is a no-op — the test only
-	// exercises the post-sync resolver.
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Ephemeral: true})
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
+	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
 
-	path := "/tmp/forked-session.jsonl"
+	path := filepath.Join(root, "proj", "forked-session.jsonl")
 	for _, id := range []string{"fork-a", "fork-b"} {
 		require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 			ID:       id,
@@ -803,10 +853,12 @@ func TestDirectBackend_Sync_AmbiguousPath_ReturnsListedIDs(t *testing.T) {
 func TestDirectBackend_Sync_VSCopilotPhysicalPathResolvesSession(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Ephemeral: true})
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVSCopilot: {root}}})
+	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
 
-	tracePath := "/logs/20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl"
+	tracePath := filepath.Join(root, "20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl")
 	convID := "4a8f63f6-7626-4416-a874-fc7bd2c3f005"
 	virtual := tracePath + "#" + convID
 	sessionID := "visualstudio-copilot:" + convID
@@ -835,12 +887,14 @@ func TestDirectBackend_Sync_VSCopilotVS2026PhysicalPathResolvesSession(
 ) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Ephemeral: true})
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVSCopilot: {root}}})
+	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
 
 	convID := "4a8f63f6-7626-4416-a874-fc7bd2c3f005"
 	sessionPath := filepath.Join(
-		"/workspace", ".vs", "SampleApp", "copilot-chat", "thread",
+		root, ".vs", "SampleApp", "copilot-chat", "thread",
 		"sessions", convID,
 	)
 	virtual := parser.VisualStudioCopilotVirtualPath(sessionPath, convID)
@@ -867,10 +921,12 @@ func TestDirectBackend_Sync_VSCopilotVS2026PhysicalPathResolvesSession(
 func TestDirectBackend_Sync_VSCopilotPhysicalPathAmbiguous(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Ephemeral: true})
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVSCopilot: {root}}})
+	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
 
-	tracePath := "/logs/20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl"
+	tracePath := filepath.Join(root, "20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl")
 	for _, convID := range []string{
 		"4a8f63f6-7626-4416-a874-fc7bd2c3f005",
 		"c0aca2e3-d1f2-4d28-bd5e-5dab29e2be28",
@@ -897,10 +953,12 @@ func TestDirectBackend_Sync_VSCopilotPhysicalPathAmbiguous(t *testing.T) {
 func TestDirectBackend_Sync_WindsurfPhysicalDBPathResolvesSession(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Ephemeral: true})
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentWindsurf: {root}}})
+	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
 
-	dbPath := filepath.Join("/profile", "Windsurf", "User", "workspaceStorage", "hash", "state.vscdb")
+	dbPath := filepath.Join(root, "workspaceStorage", "hash", "state.vscdb")
 	virtual := parser.VirtualSourcePath(dbPath, "windsurf-session")
 	sessionID := "windsurf:windsurf-session"
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
@@ -922,10 +980,12 @@ func TestDirectBackend_Sync_WindsurfPhysicalDBPathResolvesSession(t *testing.T) 
 func TestDirectBackend_Sync_WindsurfPhysicalDBPathAmbiguous(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Ephemeral: true})
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentWindsurf: {root}}})
+	t.Cleanup(engine.Close)
 	svc := service.NewDirectBackend(d, engine)
 
-	dbPath := filepath.Join("/profile", "Windsurf", "User", "workspaceStorage", "hash", "state.vscdb")
+	dbPath := filepath.Join(root, "workspaceStorage", "hash", "state.vscdb")
 	for _, sessionID := range []string{"windsurf:a", "windsurf:b"} {
 		virtual := parser.VirtualSourcePath(dbPath, strings.TrimPrefix(sessionID, "windsurf:"))
 		require.NoError(t, d.UpsertSession(t.Context(), db.Session{
@@ -944,6 +1004,142 @@ func TestDirectBackend_Sync_WindsurfPhysicalDBPathAmbiguous(t *testing.T) {
 	msg := err.Error()
 	assert.Contains(t, msg, "2 sessions found")
 	assert.Contains(t, msg, "session sync <id>")
+}
+
+func TestDirectBackend_Sync_CodexPath(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode string
+	}{
+		{"configured duplicate path", "duplicate"},
+		{"trashed duplicate path", "trashed"},
+		{"unstored Codex ID", "unstored"},
+		{"ID whose source was removed", "removed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+			name := "rollout-2026-10-08T12-00-00-" + id + ".jsonl"
+			roots := []string{filepath.Join(root, "ordinary"), filepath.Join(root, "logs")}
+			paths := []string{
+				filepath.Join(roots[0], "2026", "10", "08", name),
+				filepath.Join(roots[1], "b", ".codex-run-v1-abc", "sessions", "2026", "10", "08", name),
+			}
+			write := func(path, content string) {
+				t.Helper()
+				meta := testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", "2026-10-08T12:00:00Z")
+				dbtest.WriteTestFile(t, path, []byte(meta+"\n"+testjsonl.CodexMsgJSON("user", content, "2026-10-08T12:00:01Z")+"\n"))
+			}
+			switch tc.mode {
+			case "duplicate", "trashed":
+				write(paths[0], "ordinary")
+				write(paths[1], "b")
+			case "unstored", "removed":
+				write(paths[1], "b")
+			}
+			d := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Machine: "local", DisableFilesystemProjectDiscovery: true, AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: roots}})
+			t.Cleanup(engine.Close)
+			if tc.mode != "unstored" {
+				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{paths[1]}))
+			}
+			input := service.SyncInput{Path: paths[0]}
+			if tc.mode == "trashed" {
+				require.NoError(t, d.SoftDeleteSession(t.Context(), "codex:"+id))
+				svc := service.NewDirectBackend(d, engine)
+				_, err := svc.Sync(t.Context(), service.SyncInput{ID: id})
+				require.ErrorIs(t, err, db.ErrSessionTrashed)
+				_, err = svc.Sync(t.Context(), input)
+				require.ErrorIs(t, err, db.ErrSessionTrashed)
+				return
+			}
+			if tc.mode == "unstored" || tc.mode == "removed" {
+				input = service.SyncInput{ID: "codex:" + id}
+			}
+			if tc.mode == "removed" {
+				require.NoError(t, os.Remove(paths[1]))
+			}
+			var opts []service.DirectBackendOption
+			if tc.mode == "unstored" {
+				// A --no-sync server still syncs a full Codex ID it hasn't stored.
+				opts = append(opts, service.WithoutUnindexedSync())
+			}
+			detail, err := service.NewDirectBackend(d, engine, opts...).Sync(t.Context(), input)
+			require.NoError(t, err)
+			require.NotNil(t, detail)
+			assert.Equal(t, "codex:"+id, detail.ID)
+		})
+	}
+}
+
+func TestDirectBackend_Sync_RemoteCodexID(t *testing.T) {
+	const uuid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	const id = "remote~codex:" + uuid
+	const root = "s3://bucket/remote/raw/codex/sessions"
+	const key = "/2026/10/08/rollout-2026-10-08T12-00-00-" + uuid + ".jsonl"
+	setup := func(t *testing.T, path string) service.SessionService {
+		t.Helper()
+		d := dbtest.OpenTestDB(t)
+		cfg := sync.EngineConfig{Machine: "local"}
+		if path != "" {
+			require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Machine: "remote", Project: "archived", FilePath: &path}))
+		}
+		if strings.HasPrefix(path, "s3://") {
+			cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentCodex: {root}}
+		}
+		engine := sync.NewEngine(t.Context(), d, cfg)
+		t.Cleanup(engine.Close)
+		return service.NewDirectBackend(d, engine)
+	}
+	t.Run("unknown", func(t *testing.T) {
+		_, err := setup(t, "").Sync(t.Context(), service.SyncInput{ID: id})
+		require.ErrorIs(t, err, service.ErrSessionNotFound)
+	})
+	t.Run("folder import", func(t *testing.T) {
+		d := dbtest.OpenTestDB(t)
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Machine: "remote", Project: "archived"}))
+		engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Machine: "local"})
+		t.Cleanup(engine.Close)
+		_, err := service.NewDirectBackend(d, engine).Sync(t.Context(), service.SyncInput{ID: id, Subagents: true})
+		require.EqualError(t, err, "cannot sync remote session "+id+" locally")
+	})
+	t.Run("SSH", func(t *testing.T) {
+		detail, err := setup(t, "remote:/archive/session.jsonl").Sync(t.Context(), service.SyncInput{ID: id})
+		require.ErrorContains(t, err, "agentsview source sync --host remote")
+		assert.Nil(t, detail)
+	})
+	t.Run("S3", func(t *testing.T) {
+		var content atomic.Value
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/bucket/remote/raw/codex/sessions"+key {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte("<Error><Code>NoSuchKey</Code></Error>"))
+				return
+			}
+			body := content.Load().(string)
+			w.Header().Set("Last-Modified", "Thu, 08 Oct 2026 12:00:00 GMT")
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(body))
+			}
+		}))
+		defer server.Close()
+		t.Setenv("AWS_S3_ENDPOINT", server.URL)
+		t.Setenv("AWS_REGION", "us-east-1")
+		t.Setenv("AWS_ACCESS_KEY_ID", "fixture")
+		t.Setenv("AWS_SECRET_ACCESS_KEY", "fixture")
+		backend := setup(t, root+key)
+		meta := testjsonl.CodexSessionMetaJSON(uuid, "/work/project", "codex_exec", "2026-10-08T12:00:00Z")
+		for _, msg := range []string{"Hello", "Hello again"} {
+			content.Store(meta + "\n" + testjsonl.CodexMsgJSON("user", msg, "2026-10-08T12:00:01Z") + "\n")
+			detail, err := backend.Sync(t.Context(), service.SyncInput{ID: id})
+			require.NoError(t, err)
+			require.NotNil(t, detail)
+			assert.Equal(t, id, detail.ID)
+			require.NotNil(t, detail.FirstMessage)
+			assert.Equal(t, msg, *detail.FirstMessage)
+		}
+	})
 }
 
 func TestDirectBackend_Sync_VSCopilotIDRefreshesOnlyRequestedConversation(t *testing.T) {
@@ -1178,7 +1374,7 @@ func writeDirectVSCopilotTrace(
 func directVSCopilotTraceLine(
 	conversationID, spanID, start, end, prompt string,
 ) string {
-	inputMessages, _ := json.Marshal(
+	inputMessages := stringutil.QuoteJSON(
 		`[{"role":"user","parts":[{"type":"text","content":"` +
 			prompt + `"}]}]`,
 	)
@@ -1193,7 +1389,7 @@ func directVSCopilotTraceLine(
 		conversationID + `"}},` +
 		`{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},` +
 		`{"key":"gen_ai.input.messages","value":{"stringValue":` +
-		string(inputMessages) + `}}` +
+		inputMessages + `}}` +
 		`]}]}]}]}`
 }
 
@@ -1223,9 +1419,9 @@ func TestDirectBackend_Messages_InvalidDirection(t *testing.T) {
 func TestReadOnlyBackend_Sync_IsReadOnly(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	// Pass the *db.DB as a db.Store; the constructor's type
+	// Pass the *archivedb.DB as a archivedb.Store; the constructor's type
 	// parameter restricts Sync capability, not read access.
-	var store db.Store = d
+	var store archivedb.Store = d
 	svc := service.NewReadOnlyBackend(store)
 
 	_, err := svc.Sync(t.Context(), service.SyncInput{
@@ -1304,6 +1500,8 @@ func TestDirectBackend_Messages_AroundMutuallyExclusiveWithFrom(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "around is mutually exclusive with from/direction")
+	_, err = svc.Messages(t.Context(), sid, service.MessageFilter{Around: &around, CompactBoundaryOnly: true})
+	assert.ErrorIs(t, err, service.ErrAroundMutuallyExclusive)
 }
 
 // TestDirectBackend_Messages_AroundMutuallyExclusiveWithDirection is the
@@ -1442,14 +1640,14 @@ func TestDirectBackend_Messages_AroundOmittedBeforeAfterNoOtherFlags(t *testing.
 	assert.Equal(t, 11, list.Count)
 }
 
-// capturingWindowStore is a minimal db.Store fake that records the
+// capturingWindowStore is a minimal archivedb.Store fake that records the
 // db.MessageWindow passed to GetMessagesWindow so tests can assert on what
 // directBackend.Messages forwards to the store without needing a real
 // dataset. GetSession supplies the stable revision that revision-bound reads
-// require; every other db.Store method comes from the embedded nil interface
+// require; every other archivedb.Store method comes from the embedded nil interface
 // and would panic if a test path reached it.
 type capturingWindowStore struct {
-	db.Store
+	archivedb.Store
 	captured db.MessageWindow
 }
 
@@ -1616,7 +1814,7 @@ func TestDirectBackend_Messages_AroundClampsOversizedWindowEndToEnd(t *testing.T
 // vsCopilotChatTraceLine builds one Visual Studio Copilot trace JSONL line
 // carrying a single user-prompt chat span for the given conversation.
 func vsCopilotChatTraceLine(conversationID, spanID, prompt string) string {
-	encoded, _ := json.Marshal(
+	encoded := stringutil.QuoteJSON(
 		`[{"role":"user","parts":[{"type":"text","content":"` + prompt +
 			`"}]}]`,
 	)
@@ -1628,7 +1826,7 @@ func vsCopilotChatTraceLine(conversationID, spanID, prompt string) string {
 		conversationID + `"}},` +
 		`{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},` +
 		`{"key":"gen_ai.input.messages","value":{"stringValue":` +
-		string(encoded) + `}}]}]}]}]}`
+		encoded + `}}]}]}]}]}`
 }
 
 // TestDirectBackendSyncVisualStudioCopilotByIDFollowsConversationToSibling
@@ -1721,4 +1919,181 @@ func TestValidateUsageRefreshRequiresCombinedID(t *testing.T) {
 	} {
 		require.ErrorIs(t, service.ValidateUsageRefresh(input), service.ErrInvalidUsageRefresh)
 	}
+}
+
+// Sync by an ID the archive hasn't stored indexes the session from its
+// transcript, while an excluded session whose transcript still exists stays
+// out.
+func TestDirectBackend_Sync_UnindexedID(t *testing.T) {
+	const claudeID = "0b5e8c1a-4f2d-4a6b-9c3e-1d2f3a4b5c6d"
+	const freebuffID = "project-0:2026-07-15T10-00-00.000Z"
+	const excludedID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+	d := dbtest.OpenTestDB(t)
+	claudeRoot, codebuffRoot := t.TempDir(), t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude:   {claudeRoot},
+			parser.AgentCodebuff: {codebuffRoot},
+		},
+		Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	backend := service.NewDirectBackend(d, engine)
+
+	writeClaude := func(id string) string {
+		t.Helper()
+		path := filepath.Join(claudeRoot, "-work-project", id+".jsonl")
+		dbtest.WriteTestFile(t, path, []byte(testjsonl.ClaudeUserWithSessionIDJSON("started minutes ago", "2026-12-10T12:00:00Z", id, "/work/project")+"\n"))
+		return path
+	}
+	writeClaude(claudeID)
+	chat := filepath.Join(codebuffRoot, "project-0", "chats", "2026-07-15T10-00-00.000Z")
+	dbtest.WriteTestFile(t, filepath.Join(chat, "chat-messages.json"),
+		[]byte(`[{"id":"user-1","variant":"user","content":"started minutes ago","timestamp":"03:04 PM"}]`))
+	dbtest.WriteTestFile(t, filepath.Join(chat, "run-state.json"),
+		[]byte(`{"sessionState":{"mainAgentState":{"agentType":"base2-free-deepseek"}}}`))
+
+	for _, tc := range []struct{ name, raw, stored string }{
+		{"Claude raw UUID", claudeID, claudeID},
+		// Found through the Codebuff folder but stored under freebuff:.
+		{"Freebuff raw ID", freebuffID, "freebuff:" + freebuffID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			detail, err := backend.Sync(t.Context(), service.SyncInput{ID: tc.raw})
+			require.NoError(t, err)
+			require.NotNil(t, detail)
+			assert.Equal(t, tc.stored, detail.ID)
+		})
+	}
+
+	t.Run("excluded", func(t *testing.T) {
+		_, err := backend.Sync(t.Context(), service.SyncInput{Path: writeClaude(excludedID)})
+		require.NoError(t, err)
+		require.NoError(t, d.DeleteSession(t.Context(), excludedID))
+
+		detail, err := backend.Sync(t.Context(), service.SyncInput{ID: excludedID})
+		require.ErrorIs(t, err, service.ErrSessionNotFound)
+		require.ErrorContains(t, err, "was not found after sync")
+		assert.Nil(t, detail)
+	})
+}
+
+func TestDirectBackendSyncPathParentTraversal(t *testing.T) {
+	const id = "0b5e8c1a-4f2d-4a6b-9c3e-1d2f3a4b5c6d"
+	d := dbtest.OpenTestDB(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
+	t.Cleanup(engine.Close)
+	path := filepath.Join(root, "p", id+".jsonl")
+	dbtest.WriteTestFile(t, path, []byte(testjsonl.ClaudeUserWithSessionIDJSON("hello", "2026-12-10T12:00:00Z", id, "/p")+"\n"))
+
+	input := service.SyncInput{Path: root + filepath.FromSlash("/missing/../p/"+id+".jsonl")}
+	detail, err := service.NewDirectBackend(d, engine).Sync(t.Context(), input)
+	if os.PathSeparator == '\\' {
+		// Windows collapses missing\.. before opening the file.
+		require.NoError(t, err)
+		require.NotNil(t, detail)
+		assert.Equal(t, id, detail.ID)
+	} else {
+		require.Error(t, err)
+		assert.Nil(t, detail)
+	}
+
+	input.Path = root + filepath.FromSlash("/p/../p/"+id+".jsonl")
+	svc := service.NewDirectBackend(d, engine)
+	detail, err = svc.Sync(t.Context(), input)
+	require.NoError(t, err)
+	require.NotNil(t, detail)
+	require.NoError(t, d.SoftDeleteSession(t.Context(), detail.ID))
+	_, err = svc.Sync(t.Context(), input)
+	require.ErrorIs(t, err, db.ErrSessionTrashed)
+}
+
+func TestDirectBackendSyncPathFailures(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
+	t.Cleanup(engine.Close)
+	svc := service.NewDirectBackend(d, engine)
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	dbtest.WriteTestFile(t, path, []byte("{}"))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "old", Agent: "claude", Project: "proj", FilePath: &path}))
+	_, err := svc.Sync(t.Context(), service.SyncInput{Path: path})
+	require.ErrorIs(t, err, service.ErrSessionNotFound)
+	require.ErrorContains(t, err, "configured agent folder")
+	_, err = svc.Sync(t.Context(), service.SyncInput{Path: "./session.jsonl"})
+	require.ErrorIs(t, err, service.ErrSessionNotFound)
+	require.ErrorContains(t, err, "absolute path on the server")
+	path = filepath.Join(root, "proj", "trashed.jsonl")
+	dbtest.WriteTestFile(t, path, []byte("{}"))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "trashed", Agent: "claude", Project: "proj", FilePath: &path}))
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "trashed"))
+	_, err = svc.Sync(t.Context(), service.SyncInput{Path: path})
+	require.ErrorIs(t, err, db.ErrSessionTrashed)
+	require.ErrorContains(t, err, "from Trash, then sync again")
+	_, err = svc.Sync(t.Context(), service.SyncInput{ID: "trashed"})
+	require.ErrorIs(t, err, db.ErrSessionTrashed)
+	require.ErrorContains(t, err, "from Trash, then sync again")
+}
+
+func TestDirectBackendSyncVirtualPath(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}}})
+	t.Cleanup(engine.Close)
+	svc := service.NewDirectBackend(d, engine)
+	path := filepath.Join(root, aider.AiderHistoryFileName())
+	for _, prompt := range []string{"before", "after editing"} {
+		dbtest.WriteTestFile(t, path, []byte("# aider chat started at 2026-06-09 14:01:00\n#### "+prompt+"  \nanswer\n"))
+		detail, err := svc.Sync(t.Context(), service.SyncInput{Path: aider.AiderVirtualPath(path, 0)})
+		require.NoError(t, err)
+		require.NotNil(t, detail.FirstMessage)
+		assert.Equal(t, prompt, *detail.FirstMessage)
+	}
+}
+
+func TestToolCallsOmitWithdrawnTurns(t *testing.T) {
+	t.Parallel()
+	svc, env := newDirectTestSvc(t)
+	dbtest.SeedWithdrawnTurns(t, env.db)
+	list, err := svc.ToolCalls(t.Context(), "withdrawn-turns")
+	require.NoError(t, err)
+	assert.Empty(t, list.ToolCalls)
+	assert.Zero(t, list.Count)
+}
+
+func TestDirectBackendSyncDamagedTranscript(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "tmp/project/chats/session-broken.json")
+	dbtest.WriteTestFile(t, path, []byte(`{"messages": invalid}`))
+	d := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	_, err := service.NewDirectBackend(d, engine).Sync(t.Context(), service.SyncInput{Path: path})
+	require.ErrorContains(t, err, path)
+	assert.Contains(t, err.Error(), "invalid")
+}
+
+func TestDirectBackendSyncUnchangedTranscript(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "tmp/project/chats/session-imported.json")
+	dbtest.WriteTestFile(t, path, []byte(`{"sessionId":"imported","projectHash":"project","startTime":"2026-01-01T00:00:00Z","messages":[{"id":"m1","timestamp":"2026-01-01T00:00:00Z","type":"user","content":"hello"}]}`))
+	d := dbtest.OpenTestDB(t)
+	emitter := &sessionEmitter{}
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Emitter: emitter, AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	svc := service.NewDirectBackend(d, engine)
+	input := service.SyncInput{Path: path}
+	detail, err := svc.Sync(t.Context(), input)
+	require.NoError(t, err)
+	require.NotNil(t, detail)
+
+	require.Equal(t, []string{"sessions"}, emitter.scopes)
+	again, err := svc.Sync(t.Context(), input)
+	require.NoError(t, err)
+	require.NotNil(t, again)
+	assert.Equal(t, []string{"sessions"}, emitter.scopes)
 }

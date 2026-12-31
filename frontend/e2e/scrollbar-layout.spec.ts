@@ -46,7 +46,22 @@ async function rightEdge(element: Locator): Promise<number> {
 
 async function expectScrollbarAppeared(scroller: Locator): Promise<void> {
   await expect.poll(() => overflows(scroller)).toBe(true);
-  expect(await scrollbarWidth(scroller)).toBeGreaterThan(0);
+  await expect(scroller).toHaveAttribute("data-kit-overlay-scroll-viewport", "");
+  expect(await scrollbarWidth(scroller)).toBe(0);
+  await scroller.evaluate((element) => {
+    element.scrollTop = element.scrollTop === 0 ? 1 : 0;
+  });
+  const track = scroller.locator(
+    'xpath=self::*[@data-kit-overlay-scroll-self]/*[@data-kit-scrollbar="y"] | parent::*[@data-kit-overlay-scroll-host]/*[@data-kit-scrollbar="y"]',
+  );
+  await expect(track).toHaveAttribute("data-visible", "true");
+  await expect
+    .poll(() =>
+      track
+        .locator('[data-kit-scrollbar-thumb="y"]')
+        .evaluate((el) => el.getBoundingClientRect().height),
+    )
+    .toBeGreaterThan(0);
 }
 
 const syntheticPins = Array.from({ length: 30 }, (_, index) => ({
@@ -62,27 +77,14 @@ const syntheticPins = Array.from({ length: 30 }, (_, index) => ({
 }));
 
 const syntheticEditedFiles = Array.from({ length: 30 }, (_, index) => ({
-  edit_count: 1,
-  edits: [],
-  edits_truncated: false,
+  call_count: 1,
+  session_count: 1,
+  calls: [],
+  calls_truncated: false,
   file_path: `/synthetic/file-${index + 1}.ts`,
   last_session_id: "synthetic-session",
   project: "synthetic-project",
 }));
-
-const syntheticTrendsResponse = {
-  granularity: "week",
-  from: "2026-01-01",
-  to: "2026-01-31",
-  message_count: 100,
-  buckets: [],
-  series: Array.from({ length: 30 }, (_, index) => ({
-    term: `synthetic term ${index + 1}`,
-    total: 30 - index,
-    variants: [`synthetic term ${index + 1}`],
-    points: [],
-  })),
-};
 
 const syntheticTrashedSessions = Array.from({ length: 12 }, (_, index) => ({
   id: `synthetic-trashed-${index + 1}`,
@@ -95,11 +97,6 @@ const syntheticTrashedSessions = Array.from({ length: 12 }, (_, index) => ({
 }));
 
 test.describe("Scrollbar layout", () => {
-  test.skip(
-    ({ browserName }) => browserName !== "chromium",
-    "WebKit reserves no scrollbar-gutter space for a ::-webkit-scrollbar width, so the shift remains",
-  );
-
   test("keeps the Pinned column in place when pins make the page scroll", async ({ page }) => {
     const release = await holdRequests(page, "**/api/v1/pins*", (route) =>
       route.fulfill({ json: { pins: syntheticPins } }),
@@ -141,40 +138,14 @@ test.describe("Scrollbar layout", () => {
     expect(await leftEdge(heading)).toBe(before);
   });
 
-  test("keeps the Trends layout in place when results fill the term table", async ({ page }) => {
-    // Thirty terms outgrow the term table, which scrolls inside its panel
-    // beside the fixed-height chart; the page itself does not scroll.
-    const release = await holdRequests(page, "**/api/v1/trends/terms*", (route) =>
-      route.fulfill({ json: syntheticTrendsResponse }),
-    );
-    await page.goto("/trends");
-
-    const scroller = page.locator(".page-scroll");
-    const heading = page.getByRole("heading", { name: "Trends" });
-    // Recompute reads "Recomputing" while the request is held. It ends the
-    // right-aligned toolbar group, so its right edge must hold either way.
-    const refresh = page.getByRole("button", { name: /^Recomput/ });
-    await expect(heading).toBeVisible();
-    expect(await overflows(scroller)).toBe(false);
-    const headingBefore = await leftEdge(heading);
-    const refreshBefore = await rightEdge(refresh);
-
-    release();
-    await expect(page.getByText("synthetic term 30", { exact: true })).toBeAttached();
-    await expectScrollbarAppeared(page.locator(".table-panel"));
-    expect(await overflows(scroller)).toBe(false);
-
-    expect(await leftEdge(heading)).toBe(headingBefore);
-    expect(await rightEdge(refresh)).toBe(refreshBefore);
-  });
-
   test("keeps the Trash column in place when restoring removes the scrollbar", async ({ page }) => {
-    await page.route("**/api/v1/trash", (route) =>
-      route.fulfill({ json: { sessions: syntheticTrashedSessions } }),
-    );
-    await page.route("**/api/v1/sessions/*/restore", (route) =>
-      route.fulfill({ json: { status: "restored" } }),
-    );
+    let trashed = syntheticTrashedSessions;
+    await page.route("**/api/v1/trash", (route) => route.fulfill({ json: { sessions: trashed } }));
+    await page.route("**/api/v1/sessions/*/restore", (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-2);
+      trashed = trashed.filter((session) => session.id !== id);
+      return route.fulfill({ json: { status: "restored" } });
+    });
     await page.goto("/trash");
 
     const scroller = page.locator(".page-scroll");
@@ -202,8 +173,8 @@ test.describe("Scrollbar layout", () => {
     const nav = page.getByRole("navigation", { name: "Settings" });
     const scroller = page.locator(".kit-settings__scroll");
     const panel = page.locator(".kit-settings__panel");
-    await nav.locator("button", { hasText: "Terminal" }).click();
-    await expect(page.getByRole("heading", { name: "Terminal" })).toBeVisible();
+    await nav.locator("button", { hasText: "General" }).click();
+    await expect(page.getByRole("heading", { name: "General", exact: true })).toBeVisible();
     expect(await overflows(scroller)).toBe(false);
     const before = await leftEdge(panel);
 
@@ -236,10 +207,10 @@ test.describe("Scrollbar layout", () => {
   test("keeps Analytics' right-aligned controls in place when results make the pane scroll", async ({
     page,
   }) => {
-    // Tall enough that the loading cards (about 2290px of pane) fit without
-    // a scrollbar, and short enough that the loaded charts (about 3790px)
-    // overflow it.
-    await page.setViewportSize({ width: 1600, height: 2600 });
+    // Tall enough that the loading skeletons (about 2940px of pane) fit
+    // without a scrollbar, and short enough that the loaded charts (about
+    // 3850px) overflow it.
+    await page.setViewportSize({ width: 1600, height: 3400 });
     const release = await holdRequests(page, "**/api/v1/analytics/**");
     await page.goto("/sessions");
 

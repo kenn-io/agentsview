@@ -2,6 +2,7 @@ import { excludedModelGroups, groupedModelCsv, toggleGroupedModel } from "../uti
 import { m } from "../i18n/index.js";
 import { queryStepFrom, refreshScopeKey, type QueryStep } from "../utils/refresh.js";
 import { LiveQuery } from "../utils/liveQuery.svelte.js";
+import { panelReads } from "../utils/limit.js";
 import type { UsagePairwiseDimension } from "../api/types/usage.js";
 import {
   UsageService,
@@ -10,18 +11,36 @@ import {
   type UsageSummaryResponse,
 } from "../api/generated/index";
 import { ApiError, isAbortError, responseTimingOf } from "../api/runtime.js";
+import { shouldExcludeUnknownProject } from "./sessionFilters.js";
 import { sessions } from "./sessions.svelte.js";
 import { perf, type PerfEntryStatus } from "./perf.svelte.js";
+import { moneyFromMicrodollars, type Money } from "../money.js";
 import { rollingRange, today } from "../utils/dates.js";
 import { ALL_TOKEN_TYPES, canonicalTokenTypes, type UsageTokenType } from "./usageTokenTypes.js";
 import {
-  isTreemapLabelScale,
-  type TreemapLabelScale,
-} from "../components/usage/treemapLabelSize.js";
+  BRANCH_LIST_SEP,
+  branchFilterToken,
+  branchFilterValue,
+  branchLabel,
+  branchNameList,
+} from "../branchFilters.js";
+import type { TreemapScale } from "../components/usage/treemapScale.js";
+import {
+  loadToggles,
+  loadUsageFilters,
+  saveToggles,
+  saveUsageFilters,
+  type AttributionView,
+  type GroupBy,
+  type TimeSeriesView,
+  type Toggles,
+} from "./usagePreferences.js";
+import { summaryForDateRange } from "./usageRangeSummary.js";
+import { DEFAULT_WINDOW_DAYS, joinCsvParts } from "./usageUrl.js";
 
 type UsageParams = NonNullable<Parameters<typeof UsageService.getApiV1UsageSummary>[0]>;
 type UsagePairwiseParams = Parameters<typeof UsageService.getApiV1UsagePairwiseComparison>[0];
-type UsagePanel = "summary" | "comparison" | "pairwise" | "topSessions" | "zoom";
+type UsagePanel = "summary" | "comparison" | "pairwise" | "topSessions" | "zoom" | "hidden";
 // Steps of a full refresh in execution order; the breakdown follows it. The
 // window summary is the second summary request made while a time range is
 // selected on the chart.
@@ -63,144 +82,8 @@ export interface UsageProjectFilterItem {
   count?: number;
 }
 
-export type GroupBy = "project" | "model" | "agent";
-export type TimeSeriesView = "smooth" | "lines" | "bars";
-export type AttributionView = "treemap" | "list" | "bars";
-
-interface Toggles {
-  timeSeries: { groupBy: GroupBy; view: TimeSeriesView };
-  attribution: { groupBy: GroupBy; view: AttributionView; labelScale: TreemapLabelScale };
-}
-
-const TOGGLES_KEY = "usage-toggles";
-
-function defaultToggles(): Toggles {
-  return {
-    timeSeries: { groupBy: "project", view: "smooth" },
-    attribution: { groupBy: "project", view: "treemap", labelScale: "sqrt" },
-  };
-}
-
-function isGroupBy(value: unknown): value is GroupBy {
-  return value === "project" || value === "model" || value === "agent";
-}
-
-function isTimeSeriesView(value: unknown): value is TimeSeriesView {
-  return value === "smooth" || value === "lines" || value === "bars";
-}
-
 function isUnknownProjectKeyError(error: unknown): boolean {
   return error instanceof ApiError && error.status === 400 && error.code === "unknown_project_key";
-}
-
-function loadToggles(): Toggles {
-  try {
-    const raw = localStorage.getItem(TOGGLES_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<Toggles>;
-      const defaults = defaultToggles();
-      // `Project | Model | Agent` selector is shared across usage
-      // panels. Migrate legacy split state by choosing one value
-      // and applying it to both widgets.
-      const sharedGroupBy = isGroupBy(parsed.timeSeries?.groupBy)
-        ? parsed.timeSeries.groupBy
-        : isGroupBy(parsed.attribution?.groupBy)
-          ? parsed.attribution.groupBy
-          : defaults.timeSeries.groupBy;
-      return {
-        timeSeries: {
-          groupBy: sharedGroupBy,
-          view: isTimeSeriesView(parsed.timeSeries?.view)
-            ? parsed.timeSeries.view
-            : defaults.timeSeries.view,
-        },
-        attribution: {
-          groupBy: sharedGroupBy,
-          view: parsed.attribution?.view ?? defaults.attribution.view,
-          labelScale: isTreemapLabelScale(parsed.attribution?.labelScale)
-            ? parsed.attribution.labelScale
-            : defaults.attribution.labelScale,
-        },
-      };
-    }
-  } catch {
-    // Corrupted localStorage — fall back to defaults.
-  }
-  return defaultToggles();
-}
-
-function saveToggles(t: Toggles): void {
-  try {
-    localStorage.setItem(TOGGLES_KEY, JSON.stringify(t));
-  } catch {
-    // localStorage full or unavailable — silently skip.
-  }
-}
-
-const DEFAULT_WINDOW_DAYS = 30;
-
-// 100 years is well beyond any realistic session history and stays
-// inside Date#setDate's safe range, so rollingRange(MAX_WINDOW_DAYS)
-// always produces valid YYYY-MM-DD strings.
-const MAX_WINDOW_DAYS = 36500;
-
-const USAGE_FILTERS_KEY = "usage-filters";
-
-export interface UsageFilterState {
-  excludedProjects: string;
-  excludedProjectKeys?: string;
-  excludedAgents: string;
-  excludedModels: string;
-}
-
-function loadUsageFilters(): UsageFilterState {
-  try {
-    const raw = localStorage.getItem(USAGE_FILTERS_KEY);
-    if (raw) {
-      const saved = JSON.parse(raw) as Partial<UsageFilterState>;
-      return {
-        excludedProjects: saved.excludedProjects ?? "",
-        excludedProjectKeys: "",
-        excludedAgents: saved.excludedAgents ?? "",
-        excludedModels: saved.excludedModels ?? "",
-      };
-    }
-  } catch {
-    // Corrupted localStorage — fall back to defaults.
-  }
-  return {
-    excludedProjects: "",
-    excludedProjectKeys: "",
-    excludedAgents: "",
-    excludedModels: "",
-  };
-}
-
-function saveUsageFilters(f: UsageFilterState): void {
-  try {
-    const data: UsageFilterState = {
-      excludedProjects: f.excludedProjects,
-      excludedAgents: f.excludedAgents,
-      excludedModels: f.excludedModels,
-    };
-    localStorage.setItem(USAGE_FILTERS_KEY, JSON.stringify(data));
-  } catch {
-    // localStorage full or unavailable — silently skip.
-  }
-}
-
-function joinCsvParts(...parts: string[]): string {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const part of parts) {
-    for (const value of part.split(",")) {
-      const trimmed = value.trim();
-      if (!trimmed || seen.has(trimmed)) continue;
-      seen.add(trimmed);
-      out.push(trimmed);
-    }
-  }
-  return out.join(",");
 }
 
 type Endpoint = "summary" | "pairwise" | "topSessions" | "zoom";
@@ -214,143 +97,7 @@ function emptyPairwiseSelection(): UsagePairwiseSelection {
 
 export type UsageMode = "cost" | "token";
 
-function selectionKey(params: UsageParams): string {
-  return [params.project_key, params.model, params.agent].join("|");
-}
-
-function summaryForDateRange(
-  summary: UsageSummaryResponse,
-  from: string,
-  to: string,
-): UsageSummaryResponse {
-  const daily = summary.daily.filter((day) => day.date >= from && day.date <= to);
-  const projectTotals = new Map<string, UsageSummaryResponse["projectTotals"][number]>();
-  const modelTotals = new Map<string, UsageSummaryResponse["modelTotals"][number]>();
-  const agentTotals = new Map<string, UsageSummaryResponse["agentTotals"][number]>();
-  let inputTokens = 0;
-  let outputTokens = 0;
-  let cacheCreationTokens = 0;
-  let cacheReadTokens = 0;
-  let totalMicrodollars = 0;
-
-  for (const day of daily) {
-    inputTokens += day.inputTokens;
-    outputTokens += day.outputTokens;
-    cacheCreationTokens += day.cacheCreationTokens;
-    cacheReadTokens += day.cacheReadTokens;
-    totalMicrodollars += day.totalCost.microdollars;
-
-    for (const item of day.projectBreakdowns ?? []) {
-      const total = projectTotals.get(item.project_key) ?? {
-        project_key: item.project_key,
-        project: item.project,
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheCreationTokens: 0,
-        cacheReadTokens: 0,
-        cost: { microdollars: 0 },
-      };
-      total.inputTokens += item.inputTokens;
-      total.outputTokens += item.outputTokens;
-      total.cacheCreationTokens += item.cacheCreationTokens;
-      total.cacheReadTokens += item.cacheReadTokens;
-      total.cost.microdollars += item.cost.microdollars;
-      projectTotals.set(item.project_key, total);
-    }
-
-    for (const item of day.modelBreakdowns ?? []) {
-      const total = modelTotals.get(item.modelName) ?? {
-        model: item.modelName,
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheCreationTokens: 0,
-        cacheReadTokens: 0,
-        cost: { microdollars: 0 },
-      };
-      total.inputTokens += item.inputTokens;
-      total.outputTokens += item.outputTokens;
-      total.cacheCreationTokens += item.cacheCreationTokens;
-      total.cacheReadTokens += item.cacheReadTokens;
-      total.cost.microdollars += item.cost.microdollars;
-      modelTotals.set(item.modelName, total);
-    }
-
-    for (const item of day.agentBreakdowns ?? []) {
-      const total = agentTotals.get(item.agent) ?? {
-        agent: item.agent,
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheCreationTokens: 0,
-        cacheReadTokens: 0,
-        cost: { microdollars: 0 },
-      };
-      total.inputTokens += item.inputTokens;
-      total.outputTokens += item.outputTokens;
-      total.cacheCreationTokens += item.cacheCreationTokens;
-      total.cacheReadTokens += item.cacheReadTokens;
-      total.cost.microdollars += item.cost.microdollars;
-      agentTotals.set(item.agent, total);
-    }
-  }
-
-  // Plan-only sessions have no usage events, so daily entries cannot place
-  // them in the range; keep each model's count from the source summary so
-  // its row still reads "Plan usage" instead of zero until the range's own
-  // summary arrives.
-  for (const source of summary.modelTotals) {
-    if (!source.planOnlySessions) continue;
-    const total = modelTotals.get(source.model) ?? {
-      model: source.model,
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheCreationTokens: 0,
-      cacheReadTokens: 0,
-      cost: { microdollars: 0 },
-    };
-    total.planOnlySessions = source.planOnlySessions;
-    modelTotals.set(source.model, total);
-  }
-
-  const byCost = <T extends { cost: { microdollars: number } }>(a: T, b: T) =>
-    b.cost.microdollars - a.cost.microdollars;
-  const cacheHitDenominator = cacheReadTokens + inputTokens;
-
-  return {
-    ...summary,
-    from,
-    to,
-    daily,
-    totals: {
-      inputTokens,
-      outputTokens,
-      cacheCreationTokens,
-      cacheReadTokens,
-      totalCost: { microdollars: totalMicrodollars },
-      // Daily entries carry no per-day savings, so a derived range cannot
-      // recompute them; the UI does not read this field for derived ranges.
-      cacheSavings: { microdollars: 0 },
-    },
-    projectTotals: [...projectTotals.values()].sort(
-      (a, b) => byCost(a, b) || a.project_key.localeCompare(b.project_key),
-    ),
-    modelTotals: [...modelTotals.values()].sort(
-      (a, b) => byCost(a, b) || a.model.localeCompare(b.model),
-    ),
-    agentTotals: [...agentTotals.values()].sort(
-      (a, b) => byCost(a, b) || a.agent.localeCompare(b.agent),
-    ),
-    cacheStats: {
-      cacheReadTokens,
-      cacheCreationTokens,
-      uncachedInputTokens: inputTokens,
-      outputTokens,
-      hitRate: cacheHitDenominator > 0 ? cacheReadTokens / cacheHitDenominator : 0,
-      savingsVsUncached: { microdollars: 0 },
-    },
-    unsupportedUsage: undefined,
-    comparison: undefined,
-  };
-}
+type PanelStep = ReturnType<UsageStore["panelStep"]>;
 
 class UsageStore {
   from: string = $state(rollingRange(DEFAULT_WINDOW_DAYS).from);
@@ -361,10 +108,15 @@ class UsageStore {
   selectedTokenTypes: UsageTokenType[] = $state([...ALL_TOKEN_TYPES]);
   selectedTimeRange: { from: string; to: string } | null = $state(null);
 
-  // Picker exclusions persist across tab switches.
+  // Picker exclusions and the included branch names persist across tab
+  // switches. Branch selection is include-based: an exclusion complement
+  // would grow with the branch catalog instead of with the user's selection.
+  // selectedGitBranch holds branch names only; a name matches that branch in
+  // every project in scope.
   excludedProjects: string = $state("");
   excludedProjectKeys: string = $state("");
   excludedAgents: string = $state("");
+  selectedGitBranch: string = $state("");
   excludedModels: string = $state("");
   knownProjects: UsageProjectFilterItem[] = $state([]);
   knownAgents: Array<{ name: string; count?: number }> = $state([]);
@@ -374,6 +126,7 @@ class UsageStore {
     this.excludedProjects = saved.excludedProjects;
     this.excludedProjectKeys = saved.excludedProjectKeys ?? "";
     this.excludedAgents = saved.excludedAgents;
+    this.selectedGitBranch = branchNameList(saved.selectedGitBranch);
     this.excludedModels = saved.excludedModels;
   }
 
@@ -381,15 +134,27 @@ class UsageStore {
   attributionSummary = $state<UsageSummaryResponse | null>(null);
   selectedProjectKey = $state("");
   selectedModel = $state("");
+  // The one (project, branch) pair focused by clicking its row in the
+  // attribution panel. Like selectedProjectKey and selectedModel it narrows
+  // the page until cleared and is never saved, so its opaque project key
+  // stays out of URLs and storage.
+  focusedBranch = $state<{ token: string; projectKey: string; label: string } | null>(null);
   // The selected-dimension-free summary over the full unbrushed window.
   referenceSummary = $state<UsageSummaryResponse | null>(null);
   private timeSeriesContextSummary = $state<UsageSummaryResponse | null>(null);
-  // Which selection the shown summary covers, so a failed reselect reports instead of showing old totals.
-  private summarySelection: string | null = null;
   // A full-window refresh is in flight, so a brush must refetch the window instead of slicing old data.
   private fullWindowPending = false;
+  private heldScope = "";
+  private catchingUpScope = $state<string | null>(null);
   isTimeRangeSummaryProvisional = $state(false);
+  get catchingUp(): boolean {
+    return this.catchingUpScope !== null;
+  }
   pairwiseComparison = $state<ServiceUsagePairwiseComparisonResponse | null>(null);
+  // Whether the summary on screen will have branch breakdowns once pending
+  // requests land. Requests ask for them only while Branch is the grouping,
+  // so choosing Branch reloads when this is false.
+  private summaryHasBranchBreakdowns = false;
   pairwiseSelection = $state<UsagePairwiseSelection>(emptyPairwiseSelection());
   private zoomed = $state(false);
 
@@ -438,6 +203,7 @@ class UsageStore {
     pairwise: false,
     topSessions: false,
     zoom: false,
+    hidden: false,
   });
   errors = $state<Record<Endpoint, string | null>>({
     summary: null,
@@ -455,6 +221,118 @@ class UsageStore {
     zoom: 0,
   };
   private fetchAllVersion = 0;
+  private scopedProject: string | null = null;
+
+  /** Cost of sessions the list's hide switches leave out of Usage, or, once
+   * the user has revealed them, the cost they add. Null when it is zero. */
+  hiddenCost = $state<Money | null>(null);
+  private hiddenScope = "";
+  /** What the user's click on the hidden line switched on, and the automated
+   * marker from before it, so Hide restores that state. Null otherwise. */
+  private revealed: { automated: boolean; oneShot: boolean; automatedFilterSet: boolean } | null =
+    $state(null);
+
+  /** The reveal's switches (both on) are unchanged, so the line offers Hide. */
+  get hiddenCounted(): boolean {
+    const f = sessions.filters;
+    const r = this.revealed;
+    return !!r && f.includeAutomated && f.includeOneShot;
+  }
+
+  /** The kinds the line is about: the revealed ones once counted, else the
+   * ones the switches hide. */
+  get hiddenKinds(): { automated: boolean; oneShot: boolean } {
+    const f = sessions.filters;
+    if (this.revealed && this.hiddenCounted) {
+      return { automated: this.revealed.automated, oneShot: this.revealed.oneShot };
+    }
+    return { automated: !f.includeAutomated, oneShot: !f.includeOneShot };
+  }
+
+  countHiddenSessions(): void {
+    const f = sessions.filters;
+    const kinds = { automated: !f.includeAutomated, oneShot: !f.includeOneShot };
+    this.revealed = { ...kinds, automatedFilterSet: f.automatedFilterSet };
+    sessions.setSessionKindFilters({
+      includeOneShot: true,
+      includeAutomated: true,
+      automatedFilterSet: f.automatedFilterSet || kinds.automated,
+    });
+  }
+
+  hideHiddenSessions(): void {
+    const r = this.revealed;
+    if (!r) return;
+    const f = sessions.filters;
+    this.revealed = null;
+    sessions.setSessionKindFilters({
+      includeOneShot: r.oneShot ? false : f.includeOneShot,
+      includeAutomated: r.automated ? false : f.includeAutomated,
+      automatedFilterSet: r.automated ? r.automatedFilterSet : f.automatedFilterSet,
+    });
+  }
+
+  /** The request that gives the other side of the comparison, or null when
+   * no note is shown: in token mode, or with both kinds on and nothing revealed. */
+  private hiddenComparison(params: UsageParams): UsageParams | null {
+    const f = sessions.filters;
+    if (this.revealed && !this.hiddenCounted) this.revealed = null;
+    const r = this.revealed;
+    if (this.mode === "token" || (!r && f.includeOneShot && f.includeAutomated)) return null;
+    // Compare against the same scope with the revealed kinds hidden again, or
+    // with every kind counted.
+    return r
+      ? {
+          ...params,
+          include_one_shot: r.oneShot ? false : f.includeOneShot,
+          include_automated: r.automated ? undefined : f.includeAutomated || undefined,
+        }
+      : { ...params, include_one_shot: true, include_automated: true };
+  }
+
+  private async fetchHiddenCost(params: UsageParams, shown: Money, fetchVersion: number) {
+    const other = this.hiddenComparison(params);
+    if (!other) {
+      this.hiddenCost = null;
+      return;
+    }
+    const r = this.revealed;
+    // Only the total matters, so skip the rest.
+    const signal = this.nextAbortSignal("hidden");
+    try {
+      const data = await panelReads.run(
+        () =>
+          UsageService.getApiV1UsageSummary(
+            { ...other, breakdowns: false, branch_breakdowns: false, session_counts: false },
+            { signal },
+          ),
+        signal,
+      );
+      if (fetchVersion !== this.fetchAllVersion) return;
+      const total = data.totals.totalCost.microdollars;
+      const diff = r ? shown.microdollars - total : total - shown.microdollars;
+      this.hiddenCost = diff > 0 ? moneyFromMicrodollars(diff) : null;
+    } catch {
+      // Hide stays usable beside the last amount while counted.
+      if (fetchVersion === this.fetchAllVersion && !this.hiddenCounted) this.hiddenCost = null;
+    } finally {
+      this.clearAbortSignal("hidden", signal);
+    }
+  }
+
+  private resetHiddenCostForScope(params: UsageParams): void {
+    // Counting or hiding changes only the include switches, so they stay out of the scope.
+    const scoped = { ...params };
+    delete scoped.include_one_shot;
+    delete scoped.include_automated;
+    const scope = refreshScopeKey(scoped);
+    if (scope === this.hiddenScope) return;
+    this.hiddenScope = scope;
+    this.abortPanel("hidden");
+    // The reveal is about the switches and stays; the amount belongs to the old scope.
+    this.hiddenCost = null;
+  }
+
   private currentPairwisePromise: Promise<FetchResult> = Promise.resolve("ok");
   private pairwiseScope = "";
   private pairwiseNeedsValidation = false;
@@ -480,6 +358,10 @@ class UsageStore {
       timezone: this.timezone,
       project: sessionFilters.project || undefined,
       machine: sessionFilters.machine || undefined,
+      git_branch: sessionFilters.branch || undefined,
+      // Rows offered for focus already pass the name filter, so the focused
+      // pair alone is the narrower of the two.
+      selected_git_branch: this.focusedBranch?.token ?? (this.selectedGitBranch || undefined),
       agent: sessionFilters.agent || undefined,
       termination: sessionFilters.termination || undefined,
       min_user_messages:
@@ -489,12 +371,9 @@ class UsageStore {
       active_since: sessionFilters.recentlyActive
         ? new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
         : undefined,
+      branch_breakdowns: this.toggles.attribution.groupBy === "branch" ? true : undefined,
     };
-    if (sessionFilters.hideUnknownProject && sessionFilters.project !== "unknown") {
-      p.exclude_project = joinCsvParts(this.excludedProjects, "unknown");
-    } else if (this.excludedProjects) {
-      p.exclude_project = this.excludedProjects;
-    }
+    p.exclude_project = this.excludedProjectNames() || undefined;
     if (this.excludedProjectKeys) {
       p.exclude_project_key = this.excludedProjectKeys;
     }
@@ -509,12 +388,39 @@ class UsageStore {
     return p;
   }
 
+  // Project names the page leaves out, as a comma-separated list.
+  private excludedProjectNames(): string {
+    const filters = sessions.filters;
+    return shouldExcludeUnknownProject(filters)
+      ? joinCsvParts(this.excludedProjects, "unknown")
+      : this.excludedProjects;
+  }
+
+  /** The project scope the page's requests apply, for the branch search. */
+  get branchSearchScope(): {
+    projects: string[];
+    projectKey: string;
+    excludeProjects: string[];
+    excludeProjectKey: string;
+  } {
+    const excluded = this.excludedProjectNames();
+    return {
+      projects: sessions.selectedProjects,
+      projectKey: this.selectedProjectKey,
+      excludeProjects: excluded ? excluded.split(",") : [],
+      excludeProjectKey: this.excludedProjectKeys,
+    };
+  }
+
   private attributionParams(): UsageParams | undefined {
     const by = this.toggles.attribution.groupBy;
     if (!this.hasSelection(by)) return undefined;
     const params = this.baseParams();
     if (by === "project") delete params.project_key;
     else if (by === "model") delete params.model;
+    // Only the focus is lifted, so sibling rows stay listed. The branch
+    // picker's names and the sidebar branch filter still scope the panel.
+    else if (by === "branch") params.selected_git_branch = this.selectedGitBranch || undefined;
     else delete params.agent;
     return params;
   }
@@ -539,7 +445,7 @@ class UsageStore {
   }
 
   pairwiseProjectLabel(key: string): string {
-    return this.summary?.projectTotals.find((entry) => entry.project_key === key)?.project ?? "";
+    return this.summary?.projectTotals.find((entry) => entry.project_key === key)?.project || key;
   }
 
   mergeKnownProjects(
@@ -661,13 +567,16 @@ class UsageStore {
   clearTimeRange(refresh = true) {
     if (this.selectedTimeRange === null) return;
     this.selectedTimeRange = null;
-    if (this.timeSeriesContextSummary) {
-      this.summary = this.timeSeriesContextSummary;
-      this.timeSeriesContextSummary = null;
-    }
+    this.restoreTimeSeriesContext();
     if (this.referenceSummary) this.attributionSummary = this.referenceSummary;
     this.isTimeRangeSummaryProvisional = false;
     if (refresh) void this.fetchAll();
+  }
+
+  private restoreTimeSeriesContext(): void {
+    if (!this.timeSeriesContextSummary) return;
+    this.summary = this.timeSeriesContextSummary;
+    this.timeSeriesContextSummary = null;
   }
 
   setPairwiseSide(side: UsagePairwiseSide, updates: Partial<UsagePairwiseSideSelection>): void {
@@ -703,6 +612,7 @@ class UsageStore {
   }
 
   isSelected(by: GroupBy, id: string): boolean {
+    if (by === "branch") return this.focusedBranch?.token === id;
     return by === "agent"
       ? sessions.isAgentSelected(id)
       : (by === "project"
@@ -711,6 +621,7 @@ class UsageStore {
   }
 
   hasSelection(by: GroupBy): boolean {
+    if (by === "branch") return this.focusedBranch !== null;
     return (
       (by === "agent"
         ? sessions.filters.agent
@@ -725,7 +636,8 @@ class UsageStore {
       sessions.filters.agent = "";
       return;
     }
-    if (by === "project") {
+    if (by === "branch") this.focusedBranch = null;
+    else if (by === "project") {
       this.selectedProjectKey = "";
       this.backToProjects();
     } else this.selectedModel = "";
@@ -734,6 +646,11 @@ class UsageStore {
 
   toggleSelection(by: GroupBy, id: string): void {
     const clear = this.isSelected(by, id);
+    if (by === "branch") {
+      this.focusedBranch = clear ? null : this.branchFocusFor(id);
+      void this.fetchAll({ preserveTimeRange: true });
+      return;
+    }
     if (by === "agent") {
       sessions.filters.agent = clear
         ? sessions.filters.agent
@@ -750,7 +667,17 @@ class UsageStore {
     void this.fetchAll({ preserveTimeRange: true });
   }
 
+  /** Clears project exclusions when the header project changes from the one
+   * last seen; the first one seen is only the baseline. */
+  resetExclusionsOnScopeChange(): void {
+    const seen = this.scopedProject ?? sessions.filters.project;
+    this.scopedProject = sessions.filters.project;
+    if (seen === this.scopedProject) return;
+    this.excludedProjects = this.excludedProjectKeys = "";
+  }
+
   private dropExcludedSelection(): void {
+    this.resetExclusionsOnScopeChange();
     sessions.filters.agent = sessions.filters.agent
       .split(",")
       .filter((agent) => !this.isAgentExcluded(agent))
@@ -759,6 +686,8 @@ class UsageStore {
       this.selectedProjectKey = "";
       this.backToProjects();
     }
+    if (this.focusedBranch && this.isProjectKeyExcluded(this.focusedBranch.projectKey))
+      this.focusedBranch = null;
     if (
       this.selectedModel &&
       (this.isModelExcluded(this.selectedModel) ||
@@ -821,6 +750,39 @@ class UsageStore {
       this.excludedModels = previous;
       void this.fetchAll({ preserveTimeRange: true });
     });
+  }
+
+  // The row a click focused, found in whichever loaded summary lists it. A
+  // row left over from before the picker's names changed is outside them and
+  // cannot be focused: the focus is sent in place of the names.
+  private branchFocusFor(
+    token: string,
+  ): { token: string; projectKey: string; label: string } | null {
+    const names = this.selectedGitBranch ? this.selectedGitBranch.split(BRANCH_LIST_SEP) : [];
+    for (const summary of [this.attributionSummary, this.summary, this.referenceSummary]) {
+      const row = summary?.branchTotals.find(
+        (total) => branchFilterToken(total.project_key, total.branch) === token,
+      );
+      if (row && names.length > 0 && !names.includes(branchFilterValue(row.branch))) return null;
+      if (row)
+        return {
+          token,
+          projectKey: row.project_key,
+          label: branchLabel(
+            row.project || m.insights_page_unassigned_project(),
+            row.branch,
+            m.shared_no_branch(),
+          ),
+        };
+    }
+    return null;
+  }
+
+  /** Replaces the branch picker's names. Editing the names drops the focus. */
+  setBranchNames(names: string[]): void {
+    this.selectedGitBranch = branchNameList(names.join(BRANCH_LIST_SEP));
+    this.focusedBranch = null;
+    void this.fetchAll();
   }
 
   private toggleCsv(csv: string, name: string): string {
@@ -894,10 +856,12 @@ class UsageStore {
   clearFilters(refresh = true): void {
     this.selectedProjectKey = "";
     this.selectedModel = "";
+    this.focusedBranch = null;
     this.backToProjects();
     this.excludedProjects = "";
     this.excludedProjectKeys = "";
     this.excludedAgents = "";
+    this.selectedGitBranch = "";
     this.excludedModels = "";
     if (refresh) void this.fetchAll();
   }
@@ -906,20 +870,31 @@ class UsageStore {
     return (
       this.selectedProjectKey !== "" ||
       this.selectedModel !== "" ||
+      this.focusedBranch !== null ||
       this.excludedProjects !== "" ||
       this.excludedProjectKeys !== "" ||
       this.excludedAgents !== "" ||
+      this.selectedGitBranch !== "" ||
       this.excludedModels !== ""
     );
   }
 
   get isQuerying(): boolean {
-    return Object.values(this.querying).some(Boolean);
+    // The hidden-spend read is a side note and never gates the page.
+    return Object.entries(this.querying).some(([panel, busy]) => busy && panel !== "hidden");
   }
 
   setMode(mode: UsageMode): boolean {
     if (this.mode === mode) return false;
     this.mode = mode;
+    this.hiddenCost = null;
+    if (mode === "cost" && this.summary) {
+      void this.fetchHiddenCost(
+        this.baseParams(),
+        this.summary.totals.totalCost,
+        this.fetchAllVersion,
+      );
+    }
     if (this.zoomedProject?.key) void this.fetchZoom();
     this.invalidatePanel("topSessions");
     this.topSessions = null;
@@ -968,6 +943,8 @@ class UsageStore {
     this.backToProjects();
     if (this.hasSelection(previous) || this.hasSelection(g))
       void this.fetchAll({ preserveTimeRange: true });
+    else if (g === "branch" && !this.summaryHasBranchBreakdowns)
+      void this.fetchAll({ preserveTimeRange: true });
   }
 
   setAttributionView(v: AttributionView) {
@@ -975,8 +952,8 @@ class UsageStore {
     saveToggles(this.toggles);
   }
 
-  setAttributionLabelScale(scale: TreemapLabelScale) {
-    this.toggles.attribution.labelScale = scale;
+  setAttributionTileScale(scale: TreemapScale) {
+    this.toggles.attribution.tileScale = scale;
     saveToggles(this.toggles);
   }
 
@@ -1010,10 +987,7 @@ class UsageStore {
     const hadSelectedRange = this.selectedTimeRange !== null;
     if (!options.preserveTimeRange && this.selectedTimeRange !== null) {
       this.selectedTimeRange = null;
-      if (this.timeSeriesContextSummary) {
-        this.summary = this.timeSeriesContextSummary;
-        this.timeSeriesContextSummary = null;
-      }
+      this.restoreTimeSeriesContext();
       this.isTimeRangeSummaryProvisional = false;
     }
     const fetchVersion = ++this.fetchAllVersion;
@@ -1023,6 +997,7 @@ class UsageStore {
     this.rollDates();
     saveUsageFilters(this);
     const params = this.baseParams();
+    this.resetHiddenCostForScope(params);
     const contextParams =
       options.preserveTimeRange && options.refreshTimeSeriesContext !== false && hadSelectedRange
         ? { ...params, from: this.from, to: this.to }
@@ -1080,6 +1055,11 @@ class UsageStore {
       await this.awaitPairwise();
       return "error";
     }
+    void this.fetchHiddenCost(
+      loadedSummary.params,
+      loadedSummary.summary.totals.totalCost,
+      fetchVersion,
+    );
     const currentTopSessionsPromise = loadedSummary.projectScopeRecovered
       ? topSessionsPromise.then(() => {
           if (fetchVersion !== this.fetchAllVersion) return "aborted";
@@ -1154,8 +1134,12 @@ class UsageStore {
     const v = ++this.versions.summary;
     this.abortPanel("comparison");
     const signal = this.nextAbortSignal("summary");
-    const getSummary = (params: UsageParams) =>
-      UsageService.getApiV1UsageSummary({ ...params, group_models: true }, { signal });
+    const getSummary = (step: PanelStep, params: UsageParams, partial = false) =>
+      step.send(
+        () =>
+          UsageService.getApiV1UsageSummary({ ...params, group_models: true, partial }, { signal }),
+        signal,
+      );
     // Only show the skeleton when we don't already have data to
     // display. Refetches triggered by live events or filter changes
     // replace data in place instead of flashing to loading state.
@@ -1165,42 +1149,68 @@ class UsageStore {
     // error state in place until we have a definitive result.
     if (isFirstLoad) this.errors.summary = null;
     const started = performance.now();
-    const liveStep = this.liveQuery.start("summary", started);
-    const liveContextStep = options.contextParams
-      ? this.liveQuery.start("contextSummary", started)
-      : 0;
-    const liveAttributionStep = attributionParams
-      ? this.liveQuery.start("attributionSummary", started)
-      : 0;
+    const summaryStep = this.panelStep("summary");
+    const contextStep = this.panelStep("contextSummary");
+    const attributionStep = this.panelStep("attributionSummary");
+    const referenceStep = this.panelStep("referenceSummary");
     // Unbrushed, the attribution request already covers the full window.
     const referenceParams =
       attributionParams && options.contextParams
         ? { ...attributionParams, from: options.contextParams.from, to: options.contextParams.to }
         : undefined;
-    const liveReferenceStep = referenceParams
-      ? this.liveQuery.start("referenceSummary", started)
-      : 0;
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     const params = options.params ?? this.baseParams();
+    // A request without breakdowns will replace a summary that has them, so
+    // choosing Branch while it is pending must still reload.
+    if (params.branch_breakdowns !== true) this.summaryHasBranchBreakdowns = false;
+    const scope = refreshScopeKey(params);
+    const heldParams: UsageParams = { ...params, from: this.from, to: this.to };
+    const heldScope = refreshScopeKey(heldParams);
+    if (this.catchingUpScope !== scope) this.catchingUpScope = null;
     try {
       const contextParams = options.contextParams;
       let data: UsageSummaryResponse;
       let contextData: UsageSummaryResponse | null = null;
       let attributionData: UsageSummaryResponse | null = null;
       let referenceData: UsageSummaryResponse | null = null;
-      if (!contextParams && !attributionParams) {
-        data = await getSummary(params);
-      } else {
+      const firstPromise = getSummary(summaryStep, params, true);
+      const rest = Promise.all([
+        contextParams ? getSummary(contextStep, contextParams, true) : null,
+        attributionParams ? getSummary(attributionStep, attributionParams, true) : null,
+        referenceParams ? getSummary(referenceStep, referenceParams, true) : null,
+      ]);
+      void rest.catch(() => {});
+      data = await firstPromise;
+      if (!data.catchingUp) [contextData, attributionData, referenceData] = await rest;
+      if (this.versions.summary !== v) return null;
+      if (
+        data.catchingUp ||
+        [contextData, attributionData, referenceData].some((result) => result?.catchingUp)
+      ) {
+        if (this.heldScope !== heldScope) {
+          this.attributionSummary = null;
+          this.referenceSummary = null;
+          this.timeSeriesContextSummary = null;
+          this.fullWindowPending = true;
+        }
+        this.heldScope = heldScope;
+        this.summary = data;
+        this.catchingUpScope = scope;
+        this.isTimeRangeSummaryProvisional = false;
+        this.loading.summary = false;
+        this.errors.summary = null;
         [data, contextData, attributionData, referenceData] = await Promise.all([
-          getSummary(params),
-          contextParams ? getSummary(contextParams) : null,
-          attributionParams ? getSummary(attributionParams) : null,
-          referenceParams ? getSummary(referenceParams) : null,
+          getSummary(summaryStep, params),
+          contextParams ? getSummary(contextStep, contextParams) : null,
+          attributionParams ? getSummary(attributionStep, attributionParams) : null,
+          referenceParams ? getSummary(referenceStep, referenceParams) : null,
         ]);
       }
       if (this.versions.summary === v) {
         this.summary = data;
-        this.summarySelection = selectionKey(params);
+        this.summaryHasBranchBreakdowns = params.branch_breakdowns === true;
+        this.heldScope = heldScope;
+        this.catchingUpScope = null;
         if (contextData !== null || this.selectedTimeRange === null) this.fullWindowPending = false;
         this.attributionSummary = attributionData;
         if (!attributionParams) this.referenceSummary = null;
@@ -1213,14 +1223,14 @@ class UsageStore {
           .map((body) => responseTimingOf(body)?.bodyAt)
           .filter((at): at is number => at !== undefined);
         const applyStartedAt = bodies.length > 0 ? Math.max(...bodies) : undefined;
-        this.noteStep("summary", liveStep, started, data, applyStartedAt);
+        this.noteStep("summary", summaryStep.id, started, data, applyStartedAt);
         if (contextData !== null) {
-          this.noteStep("contextSummary", liveContextStep, started, contextData, applyStartedAt);
+          this.noteStep("contextSummary", contextStep.id, started, contextData, applyStartedAt);
         }
         if (attributionData)
           this.noteStep(
             "attributionSummary",
-            liveAttributionStep,
+            attributionStep.id,
             started,
             attributionData,
             applyStartedAt,
@@ -1228,7 +1238,7 @@ class UsageStore {
         if (referenceData)
           this.noteStep(
             "referenceSummary",
-            liveReferenceStep,
+            referenceStep.id,
             started,
             referenceData,
             applyStartedAt,
@@ -1262,10 +1272,14 @@ class UsageStore {
       if (
         recoverProjectScope &&
         this.versions.summary === v &&
-        (this.excludedProjectKeys !== "" || this.selectedProjectKey !== "") &&
+        (this.excludedProjectKeys !== "" ||
+          this.selectedProjectKey !== "" ||
+          this.focusedBranch !== null) &&
         isUnknownProjectKeyError(e)
       ) {
+        // The API does not say which opaque key failed, so every one goes.
         this.excludedProjectKeys = "";
+        this.focusedBranch = null;
         if (this.selectedProjectKey) {
           this.selectedProjectKey = "";
           this.backToProjects();
@@ -1290,6 +1304,7 @@ class UsageStore {
       if (this.versions.summary === v) {
         // Rejected machine filters invalidate every cached scope.
         if (e instanceof ApiError && e.code === "invalid_machine_filter") {
+          this.catchingUpScope = null;
           this.summary = null;
           this.attributionSummary = null;
           this.referenceSummary = null;
@@ -1303,9 +1318,8 @@ class UsageStore {
           this.timeSeriesContextSummary !== null
         ) {
           this.invalidatePanel("pairwise");
-          this.summary = this.timeSeriesContextSummary;
+          this.restoreTimeSeriesContext();
           this.selectedTimeRange = null;
-          this.timeSeriesContextSummary = null;
           this.isTimeRangeSummaryProvisional = false;
           this.errors.summary = e instanceof Error ? e.message : m.shared_failed_to_load();
           this.attributionSummary = this.referenceSummary;
@@ -1314,7 +1328,10 @@ class UsageStore {
             : this.attributionParams();
           if (restoredAttributionParams) {
             try {
-              const restoredAttribution = await getSummary(restoredAttributionParams);
+              const restoredAttribution = await getSummary(
+                attributionStep,
+                restoredAttributionParams,
+              );
               if (this.versions.summary === v) {
                 this.attributionSummary = restoredAttribution;
                 this.referenceSummary = restoredAttribution;
@@ -1324,22 +1341,22 @@ class UsageStore {
                 console.warn("usage attribution restore failed:", attributionError);
             }
           }
-        } else if (
-          this.summary === null ||
-          (this.summarySelection !== null && selectionKey(params) !== this.summarySelection)
-        ) {
-          this.errors.summary = e instanceof Error ? e.message : m.shared_failed_to_load();
         } else {
-          console.warn("usage.fetchSummary refetch failed:", e);
+          // The last good summary stays loaded so the charts keep their
+          // colors. It may answer other filters or dates, so while this error
+          // stands the summary cards show no totals and no panel claims the
+          // period is empty.
+          this.errors.summary = e instanceof Error ? e.message : m.shared_failed_to_load();
         }
       }
     } finally {
       this.recordStep("summary", started, status);
-      this.liveQuery.abandon(liveStep);
-      this.liveQuery.abandon(liveContextStep);
-      this.liveQuery.abandon(liveAttributionStep);
-      this.liveQuery.abandon(liveReferenceStep);
-      this.clearAbortSignal("summary", signal);
+      summaryStep.end();
+      contextStep.end();
+      attributionStep.end();
+      referenceStep.end();
+      // A failed or provisional load can leave reads under this signal queued or in flight.
+      if (this.abortControllers.summary?.signal === signal) this.abortPanel("summary");
       if (this.versions.summary === v) {
         this.loading.summary = false;
       }
@@ -1355,18 +1372,25 @@ class UsageStore {
     if (this.versions.summary !== summaryVersion) return "aborted";
     const signal = this.nextAbortSignal("comparison");
     const started = performance.now();
-    const liveStep = this.liveQuery.start("comparison", started);
+    const step = this.panelStep("comparison");
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     try {
       const [comparison, loaded] = await Promise.all([
         // The card uses the summary total and priorTotalCost for its percentage, so this request needn't wait for Summary.
-        UsageService.getApiV1UsageComparison({ ...params, current_microdollars: 0 }, { signal }),
+        step.send(
+          () =>
+            UsageService.getApiV1UsageComparison(
+              { ...params, current_microdollars: 0 },
+              { signal },
+            ),
+          signal,
+        ),
         summary,
       ]);
       if (loaded && this.versions.summary === summaryVersion) {
         const applyStartedAt = performance.now();
         this.summary = { ...loaded.summary, comparison };
-        this.noteStep("comparison", liveStep, started, comparison, applyStartedAt);
+        this.noteStep("comparison", step.id, started, comparison, applyStartedAt);
         return "ok";
       }
       return "aborted";
@@ -1382,7 +1406,7 @@ class UsageStore {
       return "error";
     } finally {
       this.recordStep("comparison", started, status);
-      this.liveQuery.abandon(liveStep);
+      step.end();
       this.clearAbortSignal("comparison", signal);
     }
   }
@@ -1436,12 +1460,16 @@ class UsageStore {
     if (isFirstLoad) this.loading.pairwise = true;
     if (isFirstLoad) this.errors.pairwise = null;
     const started = performance.now();
-    const liveStep = this.liveQuery.start("pairwise", started);
+    const step = this.panelStep("pairwise");
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     try {
-      const comparison = await UsageService.getApiV1UsagePairwiseComparison(
-        { ...(request ?? params), group_models: true },
-        { signal },
+      const comparison = await step.send(
+        () =>
+          UsageService.getApiV1UsagePairwiseComparison(
+            { ...(request ?? params), group_models: true },
+            { signal },
+          ),
+        signal,
       );
       if (this.versions.pairwise === pairwiseVersion) {
         if (
@@ -1457,7 +1485,7 @@ class UsageStore {
         }
         this.pairwiseComparison = comparison;
         this.errors.pairwise = null;
-        this.noteStep("pairwise", liveStep, started, comparison);
+        this.noteStep("pairwise", step.id, started, comparison);
         return "ok";
       }
       return "aborted";
@@ -1470,16 +1498,13 @@ class UsageStore {
       if (this.versions.pairwise === pairwiseVersion) {
         if (e instanceof ApiError && e.code === "invalid_machine_filter")
           this.pairwiseComparison = null;
-        if (this.pairwiseComparison === null) {
-          this.errors.pairwise = e instanceof Error ? e.message : m.shared_failed_to_load();
-        } else {
-          console.warn("usage.fetchPairwise failed:", e);
-        }
+        // A comparison from an earlier load stays on screen with the error above it.
+        this.errors.pairwise = e instanceof Error ? e.message : m.shared_failed_to_load();
       }
       return "error";
     } finally {
       this.recordStep("pairwise", started, status);
-      this.liveQuery.abandon(liveStep);
+      step.end();
       this.clearAbortSignal("pairwise", signal);
       if (this.versions.pairwise === pairwiseVersion) {
         this.loading.pairwise = false;
@@ -1506,7 +1531,7 @@ class UsageStore {
     else void this.fetchZoom();
   }
 
-  private async fetchZoom(params: UsageParams = this.baseParams()): Promise<FetchResult> {
+  async fetchZoom(params: UsageParams = this.baseParams()): Promise<FetchResult> {
     const projectKey = this.zoomedProject?.key;
     if (!projectKey) return "ok";
     return this.fetchRanking("zoom", { ...params, group_by: "group", limit: 100 });
@@ -1548,18 +1573,18 @@ class UsageStore {
       this.errors[panel] = null;
     }
     const started = performance.now();
-    const liveStep = this.liveQuery.start(panel, started);
+    const step = this.panelStep(panel);
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     try {
-      const data = await UsageService.getApiV1UsageTopSessions(
-        { ...query, ...ranking },
-        { signal },
+      const data = await step.send(
+        () => UsageService.getApiV1UsageTopSessions({ ...query, ...ranking }, { signal }),
+        signal,
       );
       if (this.versions[panel] !== version) return "aborted";
       if (panel === "zoom") this.zoomRows = data;
       else this.topSessions = data;
       this.errors[panel] = null;
-      this.noteStep(panel, liveStep, started, data);
+      this.noteStep(panel, step.id, started, data);
       return "ok";
     } catch (error) {
       status = isAbortError(error) ? "aborted" : "error";
@@ -1568,14 +1593,16 @@ class UsageStore {
           if (panel === "zoom") this.zoomRows = null;
           else this.topSessions = null;
           this.errors[panel] = error.message;
-        } else if ((panel === "zoom" ? this.zoomRows : this.topSessions) === null) {
+        } else {
+          // Zoom rows from an earlier load stay under the error; the top
+          // sessions table shows the error in place of its rows.
           this.errors[panel] = error instanceof Error ? error.message : m.shared_failed_to_load();
-        } else console.warn(`usage.${panel} refetch failed:`, error);
+        }
       }
       return status;
     } finally {
       this.recordStep(panel, started, status);
-      this.liveQuery.abandon(liveStep);
+      step.end();
       this.clearAbortSignal(panel, signal);
       if (this.versions[panel] === version) this.loading[panel] = false;
     }
@@ -1649,6 +1676,27 @@ class UsageStore {
     });
   }
 
+  // A panel's reads under the shared read limit. Its live step starts when the
+  // first one is sent, and a read sent after `end` starts no step.
+  private panelStep(name: UsageStep) {
+    let id = 0;
+    let ended = false;
+    return {
+      get id() {
+        return id;
+      },
+      send: <T>(read: () => Promise<T>, signal: AbortSignal): Promise<T> =>
+        panelReads.run(() => {
+          if (!ended) id ||= this.liveQuery.start(name, performance.now());
+          return read();
+        }, signal),
+      end: () => {
+        ended = true;
+        this.liveQuery.abandon(id);
+      },
+    };
+  }
+
   // Called once a request's data is applied: the step spans request sent to
   // data applied and carries the request's wait/download/apply phases.
   // `liveStep` is the handle the live query gave the request when it began.
@@ -1673,66 +1721,3 @@ class UsageStore {
 }
 
 export const usage = new UsageStore();
-
-export interface UsageUrlState {
-  from: string;
-  to: string;
-  isPinned: boolean;
-  windowDays: number;
-  excludedProjects: string;
-  excludedProjectKeys: string;
-  excludedAgents: string;
-  excludedModels: string;
-}
-
-export const USAGE_DEFAULT_WINDOW_DAYS = DEFAULT_WINDOW_DAYS;
-
-export function parseWindowDays(raw: string | undefined): number | null {
-  if (!raw) return null;
-  const n = Number.parseInt(raw, 10);
-  if (!Number.isFinite(n) || n <= 0 || n > MAX_WINDOW_DAYS || String(n) !== raw) {
-    return null;
-  }
-  return n;
-}
-
-export function buildUsageUrlParams(state: UsageUrlState): Record<string, string> {
-  const params: Record<string, string> = {};
-  if (state.isPinned) {
-    if (state.from) params["from"] = state.from;
-    if (state.to) params["to"] = state.to;
-  } else if (state.windowDays > 0 && state.windowDays !== DEFAULT_WINDOW_DAYS) {
-    params["window_days"] = String(state.windowDays);
-  }
-  if (state.excludedModels) {
-    params["exclude_model"] = state.excludedModels;
-  }
-  if (state.excludedProjects) {
-    params["exclude_project"] = state.excludedProjects;
-  }
-  // Shared-store project keys are scoped to the current aggregate archive
-  // set. Keep them in live request state only; URLs outlive that scope.
-  if (state.excludedAgents) {
-    params["exclude_agent"] = state.excludedAgents;
-  }
-  return params;
-}
-
-const CSV_MERGE_URL_KEYS = new Set(["exclude_project"]);
-const SESSION_DATE_URL_KEYS = new Set(["date", "date_from", "date_to"]);
-
-export function mergeUsageAndSessionUrlParams(
-  usageParams: Record<string, string>,
-  sessionParams: Record<string, string>,
-): Record<string, string> {
-  const params = { ...usageParams };
-  for (const [key, value] of Object.entries(sessionParams)) {
-    if (SESSION_DATE_URL_KEYS.has(key)) continue;
-    if (CSV_MERGE_URL_KEYS.has(key) && params[key]) {
-      params[key] = joinCsvParts(params[key], value);
-    } else {
-      params[key] = value;
-    }
-  }
-  return params;
-}

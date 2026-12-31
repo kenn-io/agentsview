@@ -164,7 +164,7 @@ type rawGenAIMatch struct {
 // FetchGenAIPricesContext downloads and parses the current GenAI Prices v2
 // document. The returned value retains the upstream JSON for persistence.
 func FetchGenAIPricesContext(ctx context.Context) (*GenAIPrices, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := newClient()
 	return fetchGenAIPrices(ctx, client, GenAIPricesURL)
 }
 
@@ -173,7 +173,7 @@ func FetchGenAIPricesContext(ctx context.Context) (*GenAIPrices, error) {
 func FetchGenAIPricesAtRef(
 	ctx context.Context, ref string,
 ) (*GenAIPrices, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := newClient()
 	return fetchGenAIPrices(
 		ctx, client, genAIPricesBaseURL+ref+"/"+genAIPricesPath,
 	)
@@ -555,6 +555,51 @@ func parseRequiredGenAIMatch(raw jsontext.Value) (genAIMatch, error) {
 	return match, nil
 }
 
+// genAIRegexes runs every GenAI regex match on one goroutine that package
+// initialization starts. Upstream patterns use lookaheads, so they need
+// regexp2, and its MatchTimeout bounds backtracking. A timed regexp2 match
+// starts the library's shared clock goroutine from the calling goroutine when
+// the clock is idle. Called from a testing/synctest bubble, that clock joins
+// the bubble, is still sleeping when the bubble's test returns, and panics the
+// test as deadlocked. Starting the clock from this goroutine keeps it outside
+// every bubble.
+var genAIRegexes = startGenAIRegexMatcher()
+
+type genAIRegexMatcher struct {
+	// mu admits one caller at a time, so each result reaches the caller
+	// whose request produced it.
+	mu       sync.Mutex
+	requests chan genAIRegexRequest
+	results  chan bool
+}
+
+type genAIRegexRequest struct {
+	regex *regexp2.Regexp
+	text  string
+}
+
+func startGenAIRegexMatcher() *genAIRegexMatcher {
+	m := &genAIRegexMatcher{
+		requests: make(chan genAIRegexRequest),
+		results:  make(chan bool),
+	}
+	go func() {
+		for request := range m.requests {
+			// A match that times out counts as a miss.
+			matched, err := request.regex.MatchString(request.text)
+			m.results <- err == nil && matched
+		}
+	}()
+	return m
+}
+
+func (m *genAIRegexMatcher) match(regex *regexp2.Regexp, text string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.requests <- genAIRegexRequest{regex: regex, text: text}
+	return <-m.results
+}
+
 // matches reports whether text satisfies the rule. lowerText must be
 // strings.ToLower(text); callers compute it once per lookup.
 func (m genAIMatch) matches(text, lowerText string) bool {
@@ -568,8 +613,7 @@ func (m genAIMatch) matches(text, lowerText string) bool {
 	case genAIMatchContains:
 		return strings.Contains(lowerText, m.value)
 	case genAIMatchRegex:
-		matched, err := m.regex.MatchString(text)
-		return err == nil && matched
+		return genAIRegexes.match(m.regex, text)
 	case genAIMatchOr:
 		return slices.ContainsFunc(m.clauses, func(clause genAIMatch) bool {
 			return clause.matches(text, lowerText)
@@ -724,6 +768,42 @@ func (m *genAIModel) activePrices(timestamp time.Time) map[string]genAIRate {
 		}
 	}
 	return m.prices[0].prices
+}
+
+// PriceChanges returns, in order, every instant strictly between from and
+// to at which some model's active conditional price can change: each start
+// date, and each daily start and end of a time-of-day window. Resolve
+// returns the same price for every timestamp between two adjacent instants.
+func (p *GenAIPrices) PriceChanges(from, to time.Time) []time.Time {
+	if p == nil || !from.Before(to) {
+		return nil
+	}
+	var out []time.Time
+	add := func(t time.Time) {
+		if t.After(from) && t.Before(to) {
+			out = append(out, t)
+		}
+	}
+	firstDay := from.UTC().Truncate(24 * time.Hour)
+	for _, provider := range p.providers {
+		for _, model := range provider.models {
+			for _, conditional := range model.prices {
+				c := conditional.constraint
+				switch c.kind {
+				case genAIConstraintAlways:
+				case genAIConstraintStartDate:
+					add(c.startDate)
+				case genAIConstraintTimeOfDay:
+					for day := firstDay; day.Before(to); day = day.Add(24 * time.Hour) {
+						add(day.Add(c.startTime))
+						add(day.Add(c.endTime))
+					}
+				}
+			}
+		}
+	}
+	slices.SortFunc(out, time.Time.Compare)
+	return slices.CompactFunc(out, time.Time.Equal)
 }
 
 func (c genAIConstraint) active(timestamp time.Time) bool {

@@ -15,9 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/docbank"
-	docsqlite "go.kenn.io/docbank/sqlite"
-	"go.kenn.io/docbank/sqlite/mattn"
-	"go.kenn.io/docbank/sqlite/modernc"
 )
 
 const contractOrigin = "contract-a1b2c3"
@@ -107,7 +104,7 @@ type artifactStoreFactory func(t *testing.T) ArtifactStore
 func TestArtifactStoreContractDocbank(t *testing.T) {
 	t.Parallel()
 
-	for _, driver := range []docsqlite.Driver{mattn.Driver{}, modernc.Driver{}} {
+	for _, driver := range testDocbankDrivers() {
 		t.Run(driver.Name(), func(t *testing.T) {
 			t.Parallel()
 			runArtifactStoreContract(t, func(t *testing.T) ArtifactStore {
@@ -127,7 +124,7 @@ func TestArtifactStoreContractDocbank(t *testing.T) {
 func TestArtifactStoreIteratorContractDocbank(t *testing.T) {
 	t.Parallel()
 
-	for _, driver := range []docsqlite.Driver{mattn.Driver{}, modernc.Driver{}} {
+	for _, driver := range testDocbankDrivers() {
 		t.Run(driver.Name(), func(t *testing.T) {
 			t.Parallel()
 
@@ -140,36 +137,6 @@ func TestArtifactStoreIteratorContractDocbank(t *testing.T) {
 				require.NoError(t, err)
 				return newDocbankContent(vault)
 			})
-			iterable := store
-
-			originalOrigins := []string{
-				"alpha-a1b2c3",
-				"charlie-c3d4e5",
-				"echo-e5f6a7",
-				"foxtrot-f6a7b8",
-			}
-			for i, origin := range originalOrigins {
-				ref := requireContractRef(t, origin, KindCheckpoints, "cp-0000000001.json")
-				createContractArtifact(t, store, ref, []byte{byte(i + 1)})
-			}
-
-			origins, err := iterable.Origins(t.Context())
-			require.NoError(t, err)
-			firstOrigins, err := origins.Next(t.Context(), 1)
-			require.NoError(t, err)
-			assert.Equal(t, originalOrigins[:1], firstOrigins)
-
-			insertedOrigin := requireContractRef(
-				t, "bravo-b2c3d4", KindCheckpoints, "cp-0000000001.json",
-			)
-			createContractArtifact(t, store, insertedOrigin, []byte("inserted origin"))
-			restOrigins, err := origins.Next(t.Context(), 3)
-			require.ErrorIs(t, err, io.EOF)
-			assert.Equal(t, originalOrigins[1:], restOrigins)
-			_, err = origins.Next(t.Context(), 1)
-			require.ErrorIs(t, err, io.EOF)
-			require.NoError(t, origins.Close())
-
 			originalNames := []string{
 				"cp-0000000001.json",
 				"cp-0000000003.json",
@@ -180,7 +147,7 @@ func TestArtifactStoreIteratorContractDocbank(t *testing.T) {
 				ref := requireContractRef(t, contractOrigin, KindCheckpoints, name)
 				createContractArtifact(t, store, ref, []byte(name))
 			}
-			entries, err := iterable.Entries(t.Context(), contractOrigin, KindCheckpoints)
+			entries, err := store.Entries(t.Context(), contractOrigin, KindCheckpoints)
 			require.NoError(t, err)
 			firstEntries, err := entries.Next(t.Context(), 1)
 			require.NoError(t, err)
@@ -197,7 +164,7 @@ func TestArtifactStoreIteratorContractDocbank(t *testing.T) {
 			require.ErrorIs(t, err, io.EOF)
 			require.NoError(t, entries.Close())
 
-			cancelEntries, err := iterable.Entries(t.Context(), contractOrigin, KindCheckpoints)
+			cancelEntries, err := store.Entries(t.Context(), contractOrigin, KindCheckpoints)
 			require.NoError(t, err)
 			_, err = cancelEntries.Next(t.Context(), 1)
 			require.NoError(t, err)
@@ -208,11 +175,11 @@ func TestArtifactStoreIteratorContractDocbank(t *testing.T) {
 			_, err = cancelEntries.Next(t.Context(), 1)
 			require.ErrorIs(t, err, fs.ErrClosed)
 
-			closedOrigins, err := iterable.Origins(t.Context())
+			closedEntries, err := store.Entries(t.Context(), contractOrigin, KindCheckpoints)
 			require.NoError(t, err)
-			require.NoError(t, closedOrigins.Close())
-			require.NoError(t, closedOrigins.Close())
-			_, err = closedOrigins.Next(t.Context(), 1)
+			require.NoError(t, closedEntries.Close())
+			require.NoError(t, closedEntries.Close())
+			_, err = closedEntries.Next(t.Context(), 1)
 			assert.ErrorIs(t, err, fs.ErrClosed)
 		})
 	}
@@ -456,7 +423,6 @@ func runArtifactStoreContract(t *testing.T, factory artifactStoreFactory) {
 		_, err := store.Stat(t.Context(), ref)
 		require.ErrorIs(t, err, ErrArtifactNotFound)
 		assert.Empty(t, listAllContractEntries(t, store, contractOrigin, KindCheckpoints, 10))
-		assert.Empty(t, listAllContractOrigins(t, store, 10))
 
 		replacement := []byte("trusted replacement checkpoint")
 		result := createContractArtifact(t, store, ref, replacement)
@@ -464,32 +430,14 @@ func runArtifactStoreContract(t *testing.T, factory artifactStoreFactory) {
 		assert.Equal(t, replacement, readContractArtifact(t, store, ref))
 	})
 
-	t.Run("trash removes content from live reads and enumeration", func(t *testing.T) {
-		t.Parallel()
-		store := newContractStore(t, factory)
-		ref := requireContractRef(t, contractOrigin, KindCheckpoints, "cp-0000000001.json")
-		createContractArtifact(t, store, ref, []byte("unreachable checkpoint"))
-
-		require.NoError(t, store.Trash(t.Context(), ref))
-		_, err := store.Stat(t.Context(), ref)
-		require.ErrorIs(t, err, ErrArtifactNotFound)
-		_, reader, err := store.Open(t.Context(), ref)
-		assert.Nil(t, reader)
-		require.ErrorIs(t, err, ErrArtifactNotFound)
-		assert.Empty(t, listAllContractEntries(t, store, contractOrigin, KindCheckpoints, 10))
-		assert.Empty(t, listAllContractOrigins(t, store, 10))
-	})
-
 	t.Run("operations preserve cancellation", func(t *testing.T) {
 		t.Parallel()
 		store := newContractStore(t, factory)
 		existing := requireContractRef(t, contractOrigin, KindCheckpoints, "cp-0000000001.json")
 		quarantineRef := requireContractRef(t, contractOrigin, KindCheckpoints, "cp-0000000002.json")
-		trashRef := requireContractRef(t, contractOrigin, KindCheckpoints, "cp-0000000003.json")
 		createContractArtifact(t, store, existing, []byte("existing"))
 		createContractArtifact(t, store, quarantineRef, []byte("quarantine"))
-		createContractArtifact(t, store, trashRef, []byte("trash"))
-		missing := requireContractRef(t, contractOrigin, KindCheckpoints, "cp-0000000004.json")
+		missing := requireContractRef(t, contractOrigin, KindCheckpoints, "cp-0000000003.json")
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
@@ -503,17 +451,12 @@ func runArtifactStoreContract(t *testing.T, factory artifactStoreFactory) {
 			_ = reader.Close()
 		}
 		require.ErrorIs(t, err, context.Canceled)
-		_, err = store.Origins(ctx)
-		require.ErrorIs(t, err, context.Canceled)
 		_, err = store.Entries(ctx, contractOrigin, KindCheckpoints)
 		require.ErrorIs(t, err, context.Canceled)
 		require.ErrorIs(t, store.Quarantine(ctx, quarantineRef, "cancelled"), context.Canceled)
-		require.ErrorIs(t, store.Trash(ctx, trashRef), context.Canceled)
 		_, err = store.Stat(t.Context(), missing)
 		require.ErrorIs(t, err, ErrArtifactNotFound)
 		_, err = store.Stat(t.Context(), quarantineRef)
-		require.NoError(t, err)
-		_, err = store.Stat(t.Context(), trashRef)
 		assert.NoError(t, err)
 	})
 
@@ -673,24 +616,6 @@ func listAllContractEntries(
 		}
 	}
 	return entries
-}
-
-func listAllContractOrigins(t *testing.T, store ArtifactStore, limit int) []string {
-	t.Helper()
-	var origins []string
-	iterator, err := store.Origins(t.Context())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, iterator.Close()) })
-	for {
-		page, nextErr := iterator.Next(t.Context(), limit)
-		require.True(t, nextErr == nil || errors.Is(nextErr, io.EOF))
-		assert.LessOrEqual(t, len(page), limit)
-		origins = append(origins, page...)
-		if errors.Is(nextErr, io.EOF) {
-			break
-		}
-	}
-	return origins
 }
 
 func entryNames(entries []Entry) []string {

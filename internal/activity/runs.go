@@ -1,8 +1,11 @@
 package activity
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/gob"
+	"errors"
 	"runtime"
 	"slices"
 	"sort"
@@ -79,6 +82,65 @@ type sessionRun struct {
 	first, last int32
 }
 
+type encodedSessionRun struct {
+	Model       string
+	First, Last int32
+}
+
+type encodedSessionRuns struct {
+	Bounds  []int64
+	Trimmed []uint64
+	Runs    []encodedSessionRun
+}
+
+// SessionRunsWire holds the boundaries and indexes for saved runs.
+type SessionRunsWire = encodedSessionRuns
+
+// Wire returns the pieces used to clip runs to a report range.
+func (r SessionRuns) Wire() SessionRunsWire {
+	encoded := encodedSessionRuns{Bounds: r.bounds, Trimmed: r.trimmed}
+	for _, run := range r.runs {
+		encoded.Runs = append(encoded.Runs, encodedSessionRun{run.model, run.first, run.last})
+	}
+	return encoded
+}
+
+// Restore validates the boundary indexes and restores saved runs.
+func (encoded encodedSessionRuns) Restore() (SessionRuns, error) {
+	decoded := SessionRuns{bounds: encoded.Bounds, trimmed: encoded.Trimmed}
+	var next int32
+	for _, run := range encoded.Runs {
+		if run.First < next || run.Last <= run.First || int(run.Last) >= len(encoded.Bounds) {
+			return SessionRuns{}, errors.New("invalid activity run bounds")
+		}
+		decoded.runs = append(decoded.runs, sessionRun{run.Model, run.First, run.Last})
+		next = run.Last + 1
+	}
+	return decoded, nil
+}
+
+// GobEncode preserves the pieces used to clip runs to a report range.
+func (r SessionRuns) GobEncode() ([]byte, error) {
+	encoded := r.Wire()
+	var buf bytes.Buffer
+	err := gob.NewEncoder(&buf).Encode(encoded)
+	return buf.Bytes(), err
+}
+
+// GobDecode rejects invalid piece indexes in a saved run.
+func (r *SessionRuns) GobDecode(data []byte) error {
+	var encoded encodedSessionRuns
+	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&encoded); err != nil {
+		return err
+	}
+	decoded, err := encoded.Restore()
+	if err != nil {
+		return err
+	}
+	*r = decoded
+	return nil
+}
+
 // Bytes estimates the memory the runs hold.
 func (r SessionRuns) Bytes() int64 {
 	return int64(unsafe.Sizeof(r)) + 8*int64(len(r.bounds)+len(r.trimmed)) +
@@ -122,7 +184,13 @@ func (b *SessionRunsBuilder) Add(c IntervalCandidate) {
 		start = b.reach
 	}
 	b.reach, b.reached = end, true
-	model := candidateModel(c)
+	b.AddPiece(candidateModel(c), start, end, trimmed)
+}
+
+// AddPiece appends a piece Add has already resolved: it spans [start, end)
+// in Unix microseconds, starts where the session's earlier pieces reach or
+// later, and is trimmed when its candidate started under an earlier piece.
+func (b *SessionRunsBuilder) AddPiece(model string, start, end int64, trimmed bool) {
 	r := &b.runs
 	if n := len(r.runs); n > 0 && r.runs[n-1].model == model && r.bounds[r.runs[n-1].last] == start {
 		r.bounds = append(r.bounds, end)

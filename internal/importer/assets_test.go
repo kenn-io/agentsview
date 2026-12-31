@@ -8,11 +8,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 func TestBuildAssetIndex(t *testing.T) {
-	dir := t.TempDir()
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "ChatGPT [December]")
 
 	dalleDir := filepath.Join(dir, "dalle-generations")
 	require.NoError(t, os.MkdirAll(dalleDir, 0o755))
@@ -28,7 +29,30 @@ func TestBuildAssetIndex(t *testing.T) {
 		[]byte("fake upload"), 0o644,
 	))
 
+	screenshot := filepath.Join(dir, "file-AbC123-Screenshot 2026-11-30 at 10.12.44.png")
+	family := filepath.Join(dir, "file-UmjVvHK3vSEEqHPMWzLzRo-family-photo1.png")
+	photo := filepath.Join(userDir, "file_123abc-sanitized.png")
+	require.NoError(t, os.WriteFile(screenshot, []byte("screenshot"), 0o644))
+	require.NoError(t, os.WriteFile(family, []byte("family"), 0o644))
+	require.NoError(t, os.WriteFile(photo, []byte("photo"), 0o644))
+
+	// The root is scanned last, so its alias must preserve the exact match.
+	exact := filepath.Join(userDir, "file-X.png")
+	require.NoError(t, os.WriteFile(exact, []byte("exact"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "file-X-name.png"), []byte("alias"), 0o644))
+
 	idx := BuildAssetIndex(dir)
+
+	for pointer, want := range map[string]string{
+		"file-service://file-X":                      exact,
+		"file-service://file-AbC123":                 screenshot,
+		"file-service://file-UmjVvHK3vSEEqHPMWzLzRo": family,
+		"sediment://file_123abc":                     photo,
+	} {
+		got, ok := idx.Resolve(pointer)
+		require.True(t, ok)
+		assert.Equal(t, want, got)
+	}
 
 	path, ok := idx.Resolve("file-service://file-abc123")
 	assert.True(t, ok)
@@ -58,7 +82,7 @@ func TestAssetResolverAdapterCopiesThroughParserBoundary(t *testing.T) {
 	))
 
 	assetsDir := filepath.Join(t.TempDir(), "assets")
-	var resolver parser.AssetResolver = &assetResolverAdapter{
+	var resolver webchat.AssetResolver = &assetResolverAdapter{
 		index:     BuildAssetIndex(exportDir),
 		assetsDir: assetsDir,
 	}
@@ -66,7 +90,7 @@ func TestAssetResolverAdapterCopiesThroughParserBoundary(t *testing.T) {
 	srcPath, ok := resolver.Resolve("sediment://file_deadbeef")
 	require.True(t, ok)
 
-	ref, err := resolver.Copy(srcPath)
+	ref, err := resolver.Copy(srcPath, true)
 	require.NoError(t, err)
 	assert.Contains(t, ref, "asset://")
 	assert.Contains(t, ref, ".png")
@@ -81,11 +105,39 @@ func TestAssetResolverAdapterCopiesThroughParserBoundary(t *testing.T) {
 	assert.Len(t, entries, 1)
 
 	// A second reference to the same image reuses the stored object.
-	ref2, err := resolver.Copy(srcPath)
+	ref2, err := resolver.Copy(srcPath, true)
 	require.NoError(t, err)
 	assert.Equal(t, ref, ref2)
 	entries, err = os.ReadDir(assetsDir)
 	require.NoError(t, err)
 	assert.Len(t, entries, 1)
 	t.Logf("1 file for 2 copies through parser.AssetResolver: files=%d, ref=%s", len(entries), ref)
+}
+
+// TestAssetResolverAdapterCopiesDatUploads covers exports that store uploads
+// at the export root as file_<id>.dat: the pointer resolves, and the copy is
+// stored under the extension its bytes identify.
+func TestAssetResolverAdapterCopiesDatUploads(t *testing.T) {
+	exportDir := t.TempDir()
+	body := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+	require.NoError(t, os.WriteFile(
+		filepath.Join(exportDir, "file_0000000000000000000000000000abcd.dat"),
+		body, 0o644,
+	))
+
+	assetsDir := filepath.Join(t.TempDir(), "assets")
+	var resolver webchat.AssetResolver = &assetResolverAdapter{
+		index:     BuildAssetIndex(exportDir),
+		assetsDir: assetsDir,
+	}
+
+	srcPath, ok := resolver.Resolve("sediment://file_0000000000000000000000000000abcd")
+	require.True(t, ok)
+
+	ref, err := resolver.Copy(srcPath, true)
+	require.NoError(t, err)
+	assert.True(t, strings.HasSuffix(ref, ".png"), ref)
+	stored, err := os.ReadFile(filepath.Join(assetsDir, strings.TrimPrefix(ref, "asset://")))
+	require.NoError(t, err)
+	assert.Equal(t, body, stored)
 }

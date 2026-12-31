@@ -15,6 +15,8 @@ import (
 
 	"github.com/gofrs/flock"
 	"go.kenn.io/agentsview/internal/archivepush"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -29,6 +31,7 @@ type replicaPusher struct {
 	displayName string
 	session     archivepush.ReplicaSession
 	vectors     vectorReconcile
+	onProgress  func(storage.PushProgress)
 }
 
 // push copies the archive to the replica. Local sync runs separately, so the
@@ -51,7 +54,7 @@ func (p *replicaPusher) push(
 				}
 				return nil
 			}
-			res, err := p.session.Push(ctx, opts, nil)
+			res, err := p.session.Push(ctx, opts, p.onProgress)
 			if err == nil {
 				return res, nil
 			}
@@ -93,6 +96,12 @@ type vectorReconcile struct {
 	// it.
 	fullPending    bool
 	repairSessions map[string]struct{}
+	// rewritePending keeps a --full watch's request to rewrite every
+	// session, including ones the replica already holds as they are, until
+	// a full push reaches the replica. A full push the watch starts on its
+	// own, such as after a local rebuild, rewrites only what changed. Only a
+	// local owner sets it; a daemon owner sends --full with its first push.
+	rewritePending bool
 }
 
 // newVectorReconcile starts generation-wide: nothing has been reconciled yet.
@@ -106,9 +115,11 @@ func (v *vectorReconcile) options(reason pushReason, full bool) storage.PushOpti
 	repairPending := v.fullPending || len(v.repairSessions) > 0
 	return storage.PushOptions{
 		Full:                           full,
+		RewriteUnchanged:               full && v.rewritePending,
 		FullVectors:                    v.fullPending,
 		FullVectorSessions:             slices.Sorted(maps.Keys(v.repairSessions)),
 		ScopeVectorsToChangedSessions:  scopedVectorPush(reason, full, v.needed || repairPending),
+		SkipIfUnchanged:                reason == reasonChange && !full,
 		LastReconciledVectorGeneration: v.lastGeneration,
 	}
 }
@@ -117,6 +128,11 @@ func (v *vectorReconcile) options(reason pushReason, full bool) storage.PushOpti
 func (v *vectorReconcile) record(
 	opts storage.PushOptions, res storage.PushResult, err error,
 ) {
+	if _, notStarted := errors.AsType[storage.PushNotStartedError](err); opts.RewriteUnchanged && !notStarted {
+		// The replica recorded the full push and resumes it as one that
+		// rewrites every session.
+		v.rewritePending = false
+	}
 	if err != nil {
 		v.needed = true
 		return
@@ -157,7 +173,7 @@ func (v *vectorReconcile) push(
 func scopedVectorPush(
 	reason pushReason, full, reconcileNeeded bool,
 ) bool {
-	return reason == reasonChange && !full && !reconcileNeeded
+	return (reason == reasonChange || reason == reasonArchiveChange) && !full && !reconcileNeeded
 }
 
 // nextVectorReconcile folds the post-push update of the reconcile bit and
@@ -338,7 +354,7 @@ func prepareReplicaPushWatch(
 			log.Printf("%s watch: releasing lock: %v", name, rerr)
 		}
 	}
-	wake, stopLifecycle, err := installReplicaWatchLifecycle(
+	wake, stopLifecycle, err := runtimestate.InstallReplicaWatchLifecycle(
 		appCfg.DataDir, name, target.Name,
 	)
 	if err != nil {
@@ -361,7 +377,7 @@ func prepareReplicaPushWatch(
 	// A watcher that exits with an error records it as a failed push, so a
 	// service manager restarting it builds a failure streak instead of
 	// refreshing the watcher's start time on every attempt.
-	writer, closeWriter, err := resolveArchiveWriteBackend(ctx, appCfg, transportIntentLongLived)
+	writer, closeWriter, err := resolveArchiveWriteBackend(ctx, appCfg, daemonctl.IntentLongLived)
 	if err != nil {
 		err = fmt.Errorf("opening writer: %w", err)
 		cfg.Health.finish(err)

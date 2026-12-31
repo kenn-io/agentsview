@@ -1,0 +1,229 @@
+package db
+
+import (
+	"context"
+	"encoding/json/v2"
+	"fmt"
+)
+
+func ContentSessionScope(ids []string) (string, []any, error) {
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return "", nil, err
+	}
+	return "session_id IN (SELECT value FROM json_each(?))", []any{string(list)}, nil
+}
+
+// ContentSession is a session a substring walk reads and the number of
+// messages it holds.
+type ContentSession struct {
+	ID       string
+	Messages int
+}
+
+var ContentSessionPage = 256
+
+const (
+	contentSessionJulianDay    = "julianday(COALESCE(ended_at, started_at))"
+	contentSessionRecencyOrder = contentSessionJulianDay + " DESC, id ASC"
+)
+
+// ContentSessions incrementally lists a scope within the caller's snapshot.
+type ContentSessions struct {
+	q                    SessionExportQuerier
+	where                string
+	args                 []any
+	Items                []ContentSession
+	page                 int
+	Undated, Done, First bool
+	LastID               string
+	LastJD               float64
+}
+
+func NewContentSessions(ctx context.Context, q SessionExportQuerier, f ContentSearchFilter) (*ContentSessions, error) {
+	where, args := ContentScopeWhere(f)
+	s := &ContentSessions{q: q, where: where, args: args, page: ContentSessionPage, First: true}
+	wide := false
+	var err error
+	if f.SessionID == "" {
+		wide, err = IndexHasColumns(ctx, q, "idx_sessions_search_recency", searchRecencyIndexColumns)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !wide {
+		s.Items, _, err = ListScopeSessions(ctx, q, where, args, f.SessionID, 0)
+		s.Done = true
+	}
+	return s, err
+}
+
+func (s *ContentSessions) PageSQL() (string, []any) {
+	jd := contentSessionJulianDay
+	query := "SELECT id, message_count"
+	if !s.Undated {
+		query += ", " + jd
+	}
+	query += " FROM sessions INDEXED BY idx_sessions_search_recency WHERE " + s.where
+	args := append([]any(nil), s.args...)
+	if !s.Undated {
+		query += " AND " + jd + " IS NOT NULL"
+		if !s.First {
+			query += " AND " + jd + " <= ? AND (" + jd + " < ? OR id > ?)"
+			args = append(args, s.LastJD, s.LastJD, s.LastID)
+		}
+		query += " ORDER BY " + contentSessionRecencyOrder + " LIMIT ?"
+	} else {
+		query += " AND " + jd + " IS NULL"
+		if !s.First {
+			query += " AND id > ?"
+			args = append(args, s.LastID)
+		}
+		query += " ORDER BY id ASC LIMIT ?"
+	}
+	return query, append(args, s.page)
+}
+
+func (s *ContentSessions) At(ctx context.Context, i int) (ContentSession, bool, error) {
+	for i >= len(s.Items) && !s.Done {
+		query, args := s.PageSQL()
+		n := 0
+		err := func() error {
+			rows, err := s.q.QueryContext(ctx, query, args...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var item ContentSession
+				if s.Undated {
+					err = rows.Scan(&item.ID, &item.Messages)
+				} else {
+					err = rows.Scan(&item.ID, &item.Messages, &s.LastJD)
+				}
+				if err != nil {
+					return err
+				}
+				s.Items = append(s.Items, item)
+				s.LastID = item.ID
+				n++
+			}
+			return rows.Err()
+		}()
+		if err != nil {
+			return ContentSession{}, false, fmt.Errorf("listing search sessions: %w", err)
+		}
+		if n < s.page {
+			if s.Undated {
+				s.Done = true
+			} else {
+				s.Undated = true
+				s.First = true
+				s.LastID = ""
+			}
+		} else {
+			s.First = false
+			s.page *= 2
+		}
+	}
+	if i >= len(s.Items) {
+		return ContentSession{}, false, nil
+	}
+	return s.Items[i], true, nil
+}
+
+func (s *ContentSessions) MessagesAtLeast(ctx context.Context, required int64) (int64, bool, error) {
+	var total int64
+	for i := 0; ; i++ {
+		item, ok, err := s.At(ctx, i)
+		if err != nil || !ok {
+			return total, err == nil, err
+		}
+		total += int64(item.Messages)
+		if total >= required {
+			return total, false, nil
+		}
+	}
+}
+
+func (s *ContentSessions) rowsAtLeast(ctx context.Context, table string, required int64) (int64, bool, error) {
+	var total int64
+	for pos := 0; ; {
+		_, ok, err := s.At(ctx, pos)
+		if err != nil || !ok {
+			return total, err == nil, err
+		}
+		ids := make([]string, 0, len(s.Items)-pos)
+		for ; pos < len(s.Items); pos++ {
+			ids = append(ids, s.Items[pos].ID)
+		}
+		scope, args, err := ContentSessionScope(ids)
+		if err != nil {
+			return 0, false, err
+		}
+		var count int64
+		err = s.q.QueryRowContext(ctx, "SELECT count(*) FROM (SELECT 1 FROM "+table+" WHERE "+scope+" LIMIT ?)", append(args, required-total)...).Scan(&count)
+		if err != nil {
+			return 0, false, fmt.Errorf("sizing tool substring scope: %w", err)
+		}
+		total += count
+		if total >= required {
+			return total, false, nil
+		}
+	}
+}
+
+// ListScopeSessions lists the sessions matching where, newest first, then by
+// ID.
+func ListScopeSessions(
+	ctx context.Context, q MessageRowsQuerier, where string, args []any, sessionID string, capMessages int64,
+) ([]ContentSession, bool, error) {
+	query, err := ScopeSessionsSQL(ctx, q, where, sessionID)
+	if err != nil {
+		return nil, false, err
+	}
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, false, fmt.Errorf("listing search sessions: %w", err)
+	}
+	defer rows.Close()
+	var sessions []ContentSession
+	var total int64
+	for rows.Next() {
+		var s ContentSession
+		if err := rows.Scan(&s.ID, &s.Messages); err != nil {
+			return nil, false, fmt.Errorf("scanning search session: %w", err)
+		}
+		sessions = append(sessions, s)
+		total += int64(max(s.Messages, 0))
+		if capMessages > 0 && total > capMessages {
+			return sessions, false, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("listing search sessions: %w", err)
+	}
+	return sessions, true, nil
+}
+
+// ScopeSessionsSQL returns ListScopeSessions' query. Unless one session is
+// named, it reads the wide idx_sessions_search_recency, which holds every
+// column the scope reads, so listing never touches session rows or sorts.
+// Before deferred maintenance widens that index, it returns the plain query,
+// which gives the same order: julianday of an empty string and of NULL are
+// both NULL.
+func ScopeSessionsSQL(ctx context.Context, q MessageRowsQuerier, where, sessionID string) (string, error) {
+	if sessionID == "" {
+		wide, err := IndexHasColumns(ctx, q, "idx_sessions_search_recency", searchRecencyIndexColumns)
+		if err != nil {
+			return "", err
+		}
+		if wide {
+			return `SELECT id, message_count FROM sessions INDEXED BY idx_sessions_search_recency
+				WHERE ` + where + `
+				ORDER BY ` + contentSessionRecencyOrder, nil
+		}
+	}
+	return `SELECT id, message_count FROM sessions WHERE ` + where + `
+		ORDER BY julianday(COALESCE(ended_at, started_at, '')) DESC, id ASC`, nil
+}

@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 )
 
 type manifestOpenCountingStore struct {
@@ -33,17 +33,17 @@ func (s *manifestOpenCountingStore) Open(
 const emptyArtifactPublicationMapSHA256 = "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
 
 type countingPublicationAuthority struct {
-	head         db.ArtifactCheckpointHead
+	head         artifactdb.ArtifactCheckpointHead
 	headCalls    int
 	pageCalls    int
 	pageLimits   []int
-	publications []db.ArtifactPublication
+	publications []artifactdb.ArtifactPublication
 }
 
 func (a *countingPublicationAuthority) GetArtifactCheckpointHead(
 	context.Context,
 	string,
-) (db.ArtifactCheckpointHead, bool, error) {
+) (artifactdb.ArtifactCheckpointHead, bool, error) {
 	a.headCalls++
 	return a.head, true, nil
 }
@@ -53,7 +53,7 @@ func (a *countingPublicationAuthority) ArtifactPublicationPage(
 	_ string,
 	afterSessionID string,
 	limit int,
-) ([]db.ArtifactPublication, int64, bool, error) {
+) ([]artifactdb.ArtifactPublication, int64, bool, error) {
 	a.pageCalls++
 	a.pageLimits = append(a.pageLimits, limit)
 	start := 0
@@ -88,16 +88,16 @@ func TestAuthoritativePublicationStoreBoundsEmptySegmentTraversal(t *testing.T) 
 	require.NoError(t, err)
 	createTestStoreArtifact(t, content, manifestRef, manifestBody)
 
-	publications := make([]db.ArtifactPublication, transportStorePageSize+1)
+	publications := make([]artifactdb.ArtifactPublication, transportStorePageSize+1)
 	for index := range publications {
-		publications[index] = db.ArtifactPublication{
+		publications[index] = artifactdb.ArtifactPublication{
 			Origin:       origin,
 			SessionID:    fmt.Sprintf("session-%04d", index),
 			ManifestHash: manifestIdentity.SHA256,
 		}
 	}
 	authority := &countingPublicationAuthority{
-		head: db.ArtifactCheckpointHead{
+		head: artifactdb.ArtifactCheckpointHead{
 			Origin:              origin,
 			Sequence:            1,
 			PublicationRevision: 7,
@@ -125,7 +125,7 @@ func TestAuthoritativePublicationStoreBoundsEmptySegmentTraversal(t *testing.T) 
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 	assert.True(t, more)
-	assert.Equal(t, "session-0511", cursor.PublicationSessionID)
+	assert.Equal(t, fmt.Sprintf("session-%04d", transportStorePageSize-1), cursor.PublicationSessionID)
 	assert.Equal(t, 1, authority.pageCalls,
 		"one exchange may inspect only one bounded publication page per kind")
 
@@ -139,7 +139,7 @@ func TestAuthoritativePublicationStoreBoundsEmptySegmentTraversal(t *testing.T) 
 	assert.Len(t, entries, folderExchangeMaxObjects)
 	assert.True(t, more)
 	assert.Equal(t, 1, cursor.KindIndex)
-	assert.Equal(t, "session-0127", cursor.PublicationSessionID)
+	assert.Equal(t, fmt.Sprintf("session-%04d", folderExchangeMaxObjects-1), cursor.PublicationSessionID)
 	assert.Equal(t, 3, authority.pageCalls,
 		"resume reads the remaining segment page and one manifest page")
 }
@@ -164,16 +164,16 @@ func TestAuthoritativePublicationStoreChargesManifestInspection(t *testing.T) {
 	require.NoError(t, err)
 	createTestStoreArtifact(t, content.ArtifactStore, manifestRef, manifestBody)
 
-	publications := make([]db.ArtifactPublication, 3)
+	publications := make([]artifactdb.ArtifactPublication, 3)
 	for index := range publications {
-		publications[index] = db.ArtifactPublication{
+		publications[index] = artifactdb.ArtifactPublication{
 			Origin:       origin,
 			SessionID:    fmt.Sprintf("session-%04d", index),
 			ManifestHash: manifestIdentity.SHA256,
 		}
 	}
 	authority := &countingPublicationAuthority{
-		head: db.ArtifactCheckpointHead{
+		head: artifactdb.ArtifactCheckpointHead{
 			Origin:              origin,
 			Sequence:            1,
 			PublicationRevision: 7,
@@ -209,7 +209,7 @@ func TestAuthoritativePublicationStoreReadsOnlyHeadDuringConstruction(
 	t.Parallel()
 
 	origin := "local-a1b2c3"
-	authority := &countingPublicationAuthority{head: db.ArtifactCheckpointHead{
+	authority := &countingPublicationAuthority{head: artifactdb.ArtifactCheckpointHead{
 		Origin:              origin,
 		Sequence:            1,
 		PublicationRevision: 7,
@@ -238,7 +238,7 @@ func TestAuthoritativePublicationStorePagesChangedPublications(t *testing.T) {
 	origin := "local-a1b2c3"
 	checkpointBody := []byte("checkpoint")
 	checkpointIdentity := identityForBytes(t, checkpointBody)
-	authority := &countingPublicationAuthority{head: db.ArtifactCheckpointHead{
+	authority := &countingPublicationAuthority{head: artifactdb.ArtifactCheckpointHead{
 		Origin:              origin,
 		Sequence:            1,
 		PublicationRevision: 7,
@@ -281,7 +281,7 @@ func TestFolderTransportNoOpSkipsAuthoritativePublicationPages(t *testing.T) {
 	origin := "local-a1b2c3"
 	checkpointBody := []byte("checkpoint")
 	checkpointIdentity := identityForBytes(t, checkpointBody)
-	authority := &countingPublicationAuthority{head: db.ArtifactCheckpointHead{
+	authority := &countingPublicationAuthority{head: artifactdb.ArtifactCheckpointHead{
 		Origin:              origin,
 		Sequence:            1,
 		PublicationRevision: 7,
@@ -352,7 +352,7 @@ func TestFolderTransportResumesBoundedPublishedRepairAfterReopen(t *testing.T) {
 	require.NoError(t, err)
 	createTestStoreArtifact(t, content, checkpointRef, checkpointBody)
 	authority := &countingPublicationAuthority{
-		head: db.ArtifactCheckpointHead{
+		head: artifactdb.ArtifactCheckpointHead{
 			Origin:              origin,
 			Sequence:            1,
 			PublicationRevision: 7,
@@ -360,7 +360,7 @@ func TestFolderTransportResumesBoundedPublishedRepairAfterReopen(t *testing.T) {
 			CheckpointSHA256:    checkpointIdentity.SHA256,
 			CheckpointSize:      checkpointIdentity.Size,
 		},
-		publications: []db.ArtifactPublication{{
+		publications: []artifactdb.ArtifactPublication{{
 			Origin: origin, SessionID: "one",
 			ManifestHash: manifestIdentity.SHA256,
 		}},

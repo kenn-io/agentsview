@@ -9,12 +9,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestClaudeBlankThinkingUsageUpgradeRestoresUsage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project-a")
@@ -23,12 +26,12 @@ func TestClaudeBlankThinkingUsageUpgradeRestoresUsage(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "blank.jsonl"), content, 0o600))
 	archivePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.OpenIsolated(ctx, archivePath)
+	database, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 	require.NoError(t, err)
 	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"}
 	engine := sync.NewEngine(ctx, database, cfg)
 	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
-	before := fetchMessages(t, database, "blank")
+	before := syncenv.FetchMessages(t, database, "blank")
 	require.Len(t, before, 3)
 	_, err = database.PinMessage(ctx, "blank", before[2].ID, new("saved answer"))
 	require.NoError(t, err)
@@ -38,7 +41,7 @@ func TestClaudeBlankThinkingUsageUpgradeRestoresUsage(t *testing.T) {
 	// Model version 149, which dropped the blank record and its usage,
 	// without changing the source fingerprint.
 	previousVersion := 149
-	raw, err := sql.Open("sqlite3", archivePath)
+	raw, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(ctx, fmt.Sprintf(`
 		DELETE FROM messages WHERE session_id = 'blank' AND ordinal = 1;
@@ -50,7 +53,7 @@ func TestClaudeBlankThinkingUsageUpgradeRestoresUsage(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	reopened, err := db.OpenIsolated(ctx, archivePath)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(ctx, archivePath))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, reopened.Close()) }()
 	assert.False(t, reopened.NeedsResync(), "the archive upgrades in place")
@@ -60,7 +63,7 @@ func TestClaudeBlankThinkingUsageUpgradeRestoresUsage(t *testing.T) {
 	require.Zero(t, stats.Failed)
 	assert.Positive(t, stats.Synced)
 
-	after := fetchMessages(t, reopened, "blank")
+	after := syncenv.FetchMessages(t, reopened, "blank")
 	require.Len(t, after, 3)
 	assert.Equal(t, "a1", after[1].SourceUUID)
 	assert.Equal(t, "msg_blank", after[1].ClaudeMessageID)

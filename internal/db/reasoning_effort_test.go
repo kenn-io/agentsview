@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"database/sql"
@@ -7,15 +7,18 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestReasoningEffortMessageRoundTripAndBatchBoundary(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "effort-session", "proj")
+	t.Parallel()
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "effort-session", "proj")
 
-	messages := make([]Message, 39)
+	messages := make([]db.Message, 39)
 	for i := range messages {
-		messages[i] = Message{
+		messages[i] = db.Message{
 			SessionID:       "effort-session",
 			Ordinal:         i,
 			Role:            "assistant",
@@ -41,11 +44,12 @@ func TestReasoningEffortMessageRoundTripAndBatchBoundary(t *testing.T) {
 }
 
 func TestReasoningEffortMigrationDefaultsLegacyRows(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	d, err := Open(t.Context(), path)
+	d, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
-	insertSession(t, d, "legacy-effort", "proj")
-	insertMessages(t, d, Message{
+	coretest.InsertSession(t, d, "legacy-effort", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID:       "legacy-effort",
 		Ordinal:         0,
 		Role:            "assistant",
@@ -61,11 +65,11 @@ func TestReasoningEffortMigrationDefaultsLegacyRows(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 
-	migrated, err := Open(t.Context(), path)
+	migrated, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
 
 	var columnCount int
-	require.NoError(t, migrated.getReader().QueryRow(t.Context(),
+	require.NoError(t, migrated.Reader().QueryRow(t.Context(),
 		`SELECT count(*) FROM pragma_table_info('messages')
 		 WHERE name = 'reasoning_effort'`,
 	).Scan(&columnCount))
@@ -79,15 +83,16 @@ func TestReasoningEffortMigrationDefaultsLegacyRows(t *testing.T) {
 	assert.Empty(t, messages[0].ReasoningEffort)
 
 	require.NoError(t, migrated.Close())
-	reopened, err := Open(t.Context(), path)
+	reopened, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
 	require.NoError(t, reopened.Close())
 }
 
 func TestReasoningEffortChangesMessageFingerprint(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "fingerprint-session", "proj")
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{{
+	t.Parallel()
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "fingerprint-session", "proj")
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
 		SessionID: "fingerprint-session",
 		Ordinal:   0,
 		Role:      "assistant",
@@ -97,7 +102,7 @@ func TestReasoningEffortChangesMessageFingerprint(t *testing.T) {
 
 	before, err := d.MessageTokenFingerprint(t.Context(), "fingerprint-session")
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), "UPDATE messages SET reasoning_effort = ? WHERE session_id = ?", "medium", "fingerprint-session")
+	_, err = d.Writer().Exec(t.Context(), "UPDATE messages SET reasoning_effort = ? WHERE session_id = ?", "medium", "fingerprint-session")
 	require.NoError(t, err)
 	after, err := d.MessageTokenFingerprint(t.Context(), "fingerprint-session")
 	require.NoError(t, err)

@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "sessionId": "links",
+  "creationDate": 1755347684754,
+  "requests": [{
+    "requestId": "req1",
+    "timestamp": 1755347728047,
+    "message": {"text": "How do I load the config?"},
+    "response": [
+      {"value": "Call "},
+      {"kind": "inlineReference", "inlineReference": {"name": "load_config", "kind": 11, "location": {"uri": {"path": "/src/config.py"}, "range": {"startLineNumber": 3, "startColumn": 1, "endLineNumber": 3, "endColumn": 12}}}},
+      {"value": " before "},
+      {"kind": "inlineReference", "inlineReference": {"uri": {"path": "/src/config.py"}, "range": {"startLineNumber": 3, "startColumn": 1, "endLineNumber": 3, "endColumn": 12}}},
+      {"value": " is read."}
+    ]
+  }]
+}

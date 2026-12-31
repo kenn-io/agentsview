@@ -6,6 +6,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Keep captured revisions intact while making a proven stale prefix a member
@@ -55,7 +56,7 @@ func reconcileRawPrefixes(ctx context.Context, tx *sql.Tx, group string) error {
 		}
 		selected := b.CapturedSession
 		for id := range payloads {
-			if extends[selected][id] {
+			if extends[selected][id] && (!extends[id][selected] || id < selected) {
 				selected = id
 			}
 		}
@@ -81,24 +82,58 @@ func reconcileRawPrefixes(ctx context.Context, tx *sql.Tx, group string) error {
 // just rendered text. Metadata disagreements remain conflicts; only aggregate
 // and signal fields that naturally change on append are excluded.
 func rawTranscriptPrefix(short, long ingest.PreparedSession) (bool, error) {
-	if len(short.Messages) == 0 || len(short.Messages) >= len(long.Messages) || len(short.UsageEvents) > len(long.UsageEvents) {
+	if len(short.Messages) > len(long.Messages) || len(short.UsageEvents) > len(long.UsageEvents) {
+		return false, nil
+	}
+	shortInferred := db.SessionRelationshipInferred(short.Session)
+	longInferred := db.SessionRelationshipInferred(long.Session)
+	// Never merge an explicit child into an inferred worker.
+	if !shortInferred && longInferred {
+		return false, nil
+	}
+	sameTotalEqualLength := false
+	if len(short.Messages) == len(long.Messages) {
+		if len(short.UsageEvents) != len(long.UsageEvents) {
+			return false, nil
+		}
+		if !rawSessionTotalGrew(short.SessionTotal, long.SessionTotal) {
+			// Prefer the corrected total when the same messages account for
+			// the difference. The prefix keys below still compare every row.
+			corrected := short.Session.TotalOutputTokens != long.Session.TotalOutputTokens &&
+				normalizeRetainedClaudeOutputTotal(&short.Session, short.Messages) &&
+				short.Session.TotalOutputTokens == long.Session.TotalOutputTokens
+			if rawSessionTotalGrew(long.SessionTotal, short.SessionTotal) ||
+				shortInferred != longInferred ||
+				(!corrected && rawNormalizationBlocks(short.Session, long.Session)) {
+				return false, nil
+			}
+			sameTotalEqualLength = true
+		}
+	}
+	// An empty transcript cannot prove it is a prefix of a longer capture.
+	if len(short.Messages) == 0 && !sameTotalEqualLength {
 		return false, nil
 	}
 	long.Messages = long.Messages[:len(short.Messages)]
 	long.UsageEvents = long.UsageEvents[:len(short.UsageEvents)]
 	key := func(p ingest.PreparedSession) (string, error) {
 		s := &p.Session
-		s.EndedAt, s.TerminationStatus = nil, nil
-		s.MessageCount, s.UserMessageCount = 0, 0
-		s.TotalOutputTokens, s.PeakContextTokens = 0, 0
-		s.HasTotalOutputTokens, s.HasPeakContextTokens, s.IsAutomated = false, false, false
-		copyRawSignalFields(s, db.SessionSignalUpdate{})
+		if !sameTotalEqualLength {
+			s.EndedAt, s.TerminationStatus = nil, nil
+			s.MessageCount, s.UserMessageCount = 0, 0
+			s.TotalOutputTokens, s.PeakContextTokens = 0, 0
+			s.HasTotalOutputTokens, s.HasPeakContextTokens = false, false
+			// Plan usage and the agent's session total are later reports about
+			// the whole thread, so they change as the thread grows.
+			p.PlanUsage = nil
+			p.SessionTotal = nil
+		}
+		s.IsAutomated = false
+		s.RelationshipType = db.PersistedParserRelationship(*s)
+		clearRawContinuationFields(s)
 		s.QualitySignals = nil
 		p.Signals = db.SessionSignalUpdate{}
 		p.Findings = nil
-		// Plan usage is a later report about the whole thread, so it
-		// changes as the thread grows.
-		p.PlanUsage = nil
 		return rawContentRevision(p)
 	}
 	a, err := key(short)
@@ -107,4 +142,68 @@ func rawTranscriptPrefix(short, long ingest.PreparedSession) (bool, error) {
 	}
 	b, err := key(long)
 	return a == b, err
+}
+
+// clearRawContinuationFields ignores derived signals and Antigravity's
+// decoding metadata, which changes when protobuf captures migrate to SQLite.
+func clearRawContinuationFields(s *db.Session) {
+	copyRawSignalFields(s, db.SessionSignalUpdate{})
+	if s.Agent == string(parser.AgentAntigravityCLI) {
+		s.SourceVersion, s.TranscriptFidelity = "", ""
+	}
+}
+
+// rawAutomationNormalizationRank orders equal-length captures that differ only
+// in automation or relationship normalization across upgrades, preferring the
+// normalized automated form over legacy subagent representations.
+func rawAutomationNormalizationRank(s db.Session) int {
+	switch {
+	case s.IsAutomated && s.RelationshipType == "":
+		return 2
+	case s.IsAutomated:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// rawNormalizationBlocks reports whether an equal-length capture is no older
+// than long. Captures that differ only in decoding metadata have no order, so
+// they extend each other.
+func rawNormalizationBlocks(short, long db.Session) bool {
+	rank, longRank := rawAutomationNormalizationRank(short), rawAutomationNormalizationRank(long)
+	return rank > longRank || rank == longRank &&
+		short.SourceVersion == long.SourceVersion && short.TranscriptFidelity == long.TranscriptFidelity
+}
+
+// rawSessionTotalGrew reports whether next is a later cumulative snapshot of
+// the agent's session total than prev: it records more cost, or the same cost
+// over more tokens.
+func rawSessionTotalGrew(prev, next *db.SessionUsageTotal) bool {
+	if next == nil {
+		return false
+	}
+	if prev == nil {
+		return true
+	}
+	if prevCost, nextCost := rawSessionTotalCost(prev), rawSessionTotalCost(next); nextCost != prevCost {
+		return nextCost > prevCost
+	}
+	return rawSessionTotalTokens(next) > rawSessionTotalTokens(prev)
+}
+
+func rawSessionTotalCost(t *db.SessionUsageTotal) int64 {
+	if t.Cost == nil {
+		return -1
+	}
+	return t.Cost.Microdollars
+}
+
+func rawSessionTotalTokens(t *db.SessionUsageTotal) int64 {
+	var total int64
+	for _, model := range t.Models {
+		total += model.InputTokens + model.OutputTokens +
+			model.CacheCreationInputTokens + model.CacheReadInputTokens
+	}
+	return total
 }

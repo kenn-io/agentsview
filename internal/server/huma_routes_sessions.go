@@ -2,41 +2,62 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/csv"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/launch"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/pathutil"
+	"go.kenn.io/agentsview/internal/publish"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sessionwatch"
 	"go.kenn.io/agentsview/internal/signals"
-	"go.kenn.io/agentsview/internal/stringutil"
+	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/kit/textcut"
 )
 
 func (s *Server) registerSessionRoutes() {
 	group := huma.NewGroup(s.api, "/api/v1")
 	configureRouteGroup(group, "Sessions")
 
+	registerRoute(group, http.MethodGet, "/sessions/{id}/source-revision", "Read session source revision", s.humaSessionSourceRevision, s.humaTimeout(), func(op *huma.Operation) {
+		op.Description = "Compare all four fields, including created_at, with the local session to check its revision on the replica. Divergent archive copies, including restored backups, can have matching fields and different transcripts. A missing session returns 404; an unavailable revision returns 501."
+	})
 	s.get(group, "/sessions", "List sessions", s.humaListSessions)
 	s.get(group, "/sessions/sidebar-index", "List sidebar sessions", s.humaSidebarSessionIndex)
 	s.get(group, "/session-ids/resolve", "Resolve session IDs", s.humaResolveSessionIDs)
 	s.get(group, "/sessions/{id}", "Get session", s.humaGetSession)
 	s.get(group, "/sessions/{id}/messages", "List session messages", s.humaGetMessages)
+	s.post(group, "/sessions/{id}/messages/changes", "List changed session messages", s.humaMessageChanges)
 	s.get(group, "/sessions/{id}/commits", "List session commits", s.humaSessionCommits)
 	s.get(group, "/sessions/{id}/file-references", "Find session images in Docbank", s.humaFileReferences)
 	s.get(group, "/sessions/{id}/tool-calls", "List session tool calls", s.humaToolCalls)
@@ -56,12 +77,11 @@ func (s *Server) registerSessionRoutes() {
 	s.stream(group, http.MethodGet, "/events", "Watch server events", s.humaEvents)
 	s.raw(group, http.MethodGet, "/sessions/{id}/export", "Export session as HTML", "text/html", s.humaExportSession)
 	s.raw(group, http.MethodGet, "/sessions/{id}/md", "Export session as Markdown", "text/markdown", s.humaMarkdownSession)
-	s.post(group, "/sessions/{id}/publish", "Publish session", s.humaPublishSession)
-	s.post(group, "/sessions/{id}/resume", "Resume session", s.humaResumeSession)
+	s.post(group, "/sessions/{id}/resume", "Build session resume command", s.humaResumeSession)
 	s.get(group, "/sessions/{id}/directory", "Get session directory", s.humaGetSessionDir)
 	s.get(group, "/sessions/{id}/search", "Search within a session", s.humaSearchSession)
-	s.post(group, "/sessions/{id}/open", "Open session directory", s.humaOpenSession)
-	s.post(group, "/sessions/upload", "Upload a session export", s.humaUploadSession)
+	registerRoute(group, http.MethodPost, "/sessions/upload", "Upload a session export",
+		s.humaUploadSession, s.humaTimeout(), removeMultipartFiles)
 	s.patch(group, "/sessions/{id}/rename", "Rename session", s.humaRenameSession)
 	s.post(group, "/sessions/batch-delete", "Batch delete sessions", s.humaBatchDeleteSessions)
 	s.deleteRoute(group, "/sessions/{id}", "Delete session", s.humaDeleteSession)
@@ -79,7 +99,7 @@ type sessionFilterInput struct {
 	Project          string            `query:"project" doc:"Filter by project"`
 	ExcludeProject   string            `query:"exclude_project" doc:"Exclude a project"`
 	Machine          string            `query:"machine" doc:"Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400."`
-	GitBranch        string            `query:"git_branch" doc:"Filter by git branch; opaque (project, branch) tokens from the /branches endpoint"`
+	GitBranch        string            `query:"git_branch" doc:"Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted"`
 	Agent            string            `query:"agent" doc:"Filter by agent"`
 	Date             string            `query:"date" format:"date" doc:"Filter sessions active on this YYYY-MM-DD date"`
 	DateFrom         string            `query:"date_from" format:"date" doc:"Filter sessions active on or after this date"`
@@ -102,7 +122,7 @@ type sessionFilterInput struct {
 	HasSecret        bool              `query:"has_secret" doc:"Filter sessions with secret findings"`
 	Starred          bool              `query:"starred" doc:"Filter sessions by starred status"`
 	Label            []string          `query:"label,explode" doc:"Keep sessions carrying this exact label; repeat to require several"`
-	PR               string            `query:"pr" doc:"Keep sessions linked to a pull request: owner/repo, owner/repo#123, or github.com::owner/repo#123"`
+	PR               string            `query:"pr" doc:"Keep sessions linked to a pull request: owner/repo, owner/repo#123, or github.com::owner/repo#123. Includes URLs in user prompts; a mention does not mean work was done on the PR"`
 	OrderBy          string            `query:"order_by" default:"recent" doc:"Sort order: a comma-separated list of keys, each optionally suffixed :asc or :desc (e.g. messages:desc,started:asc). A key with no suffix uses the descending param, then its natural direction. Valid keys: recent, started, messages, user-messages, output-tokens, peak-context, failures, retries, edit-churn, compactions, context-pressure, health, secrets, id."`
 	Descending       optionalBoolParam `query:"descending" doc:"Default sort direction for keys in order_by that carry no explicit :asc/:desc suffix"`
 }
@@ -113,10 +133,13 @@ type SessionListFilters = sessionFilterInput
 
 // Batch selection belongs only to the session list, not sidebar discovery.
 type listSessionsInput struct {
+	Flat            bool              `query:"flat" doc:"Match child sessions individually when include_children is true"`
 	ExclusionCounts optionalBoolParam `query:"exclusion_counts" doc:"Include default-exclusion counts; true also samples hidden children, false counts only one-shot and automated sessions. First page only."`
 	SessionListFilters
-	IDs    string `query:"ids" doc:"Comma-separated list of 1 to 100 session IDs. Quote IDs containing commas or line breaks with RFC 4180 CSV quoting; IDs containing CRLF are rejected. Raw IDs include host copies; tilde-qualified IDs match exactly. Explicit filters intersect the selection; discovery exclusions do not apply."`
-	IDsSet bool
+	ProjectKey string `query:"project_key" doc:"Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project"`
+	Model      string `query:"model" doc:"Keep sessions with a message or usage event recorded under this exact model name at any time in the session; date filters select sessions by activity, not by when the model was used; applies to /api/v1/sessions, not /api/v1/sessions/sidebar-index"`
+	IDs        string `query:"ids" doc:"Comma-separated list of 1 to 100 session IDs. Quote IDs containing commas or line breaks with RFC 4180 CSV quoting; IDs containing CRLF are rejected. Raw IDs include host copies; tilde-qualified IDs match exactly. Explicit filters intersect the selection; discovery exclusions do not apply."`
+	IDsSet     bool
 }
 
 func (in *listSessionsInput) Resolve(ctx huma.Context) []error {
@@ -139,7 +162,7 @@ func parseSessionIDs(raw string) ([]string, error) {
 		service.SessionIDsRequireCSVEncoding(records[0]) {
 		members = records[0]
 	}
-	if len(members) > 100 {
+	if len(members) > service.MaxListSessionIDs {
 		return nil, apiError(http.StatusBadRequest, "ids must contain 1 to 100 non-empty session IDs")
 	}
 	ids := make([]string, 0, len(members))
@@ -157,7 +180,21 @@ func parseSessionIDs(raw string) ([]string, error) {
 	return ids, nil
 }
 
-type messageListInput struct {
+type messageChangesInput struct {
+	MessageListParams
+	Body struct {
+		Known []string `json:"known"`
+	}
+}
+
+type MessageListInput struct {
+	IncludeDigests bool `query:"include_digests" doc:"Include a digest for each message"`
+	MessageListParams
+}
+
+type MessageListParams struct {
+	IncludeDialogue  bool             `query:"include_dialogue" doc:"Include classified dialogue text keyed by message ordinal"`
+	CompactBoundary  bool             `query:"compact_boundary" doc:"Only compact boundary messages"`
 	ID               string           `path:"id" required:"true" doc:"Session ID"`
 	Limit            int              `query:"limit" minimum:"0" doc:"Maximum number of messages"`
 	Direction        messageDirection `query:"direction" enum:"asc,desc" doc:"Message ordering direction"`
@@ -182,8 +219,11 @@ type resolveSessionIDsInput struct {
 }
 
 type resolveSessionIDsResponse struct {
-	IDs       []string `json:"ids"`
-	RawSuffix bool     `json:"raw_suffix,omitempty"`
+	IDs []string `json:"ids"`
+	// RawSuffix acknowledges a completed suffix lookup.
+	RawSuffix bool `json:"raw_suffix,omitempty"`
+	// Trashed distinguishes an exact trashed ID from an ordinary miss.
+	Trashed *bool `json:"trashed,omitempty"`
 }
 
 func (in *sessionFilterInput) listFilter() (service.ListFilter, error) {
@@ -194,7 +234,7 @@ func (in *sessionFilterInput) listFilter() (service.ListFilter, error) {
 	if err != nil {
 		return service.ListFilter{}, apiError(http.StatusBadRequest, err.Error())
 	}
-	if _, err := db.ParseSortSpec(in.OrderBy); err != nil {
+	if _, err := listingdb.ParseSortSpec(in.OrderBy); err != nil {
 		return service.ListFilter{}, apiError(http.StatusBadRequest, "invalid order_by: "+err.Error())
 	}
 	limit := clampLimit(in.Limit, db.DefaultSessionLimit, db.MaxSessionLimit)
@@ -247,7 +287,7 @@ func (in *sessionFilterInput) dbFilter(includeChildren bool) (db.SessionFilter, 
 	// The order_by param is shared with the list route via this struct; reject
 	// malformed specs here too (the dropped enum used to guard every route),
 	// even though the sidebar index applies its own ordering and ignores it.
-	if _, err := db.ParseSortSpec(in.OrderBy); err != nil {
+	if _, err := listingdb.ParseSortSpec(in.OrderBy); err != nil {
 		return db.SessionFilter{}, apiError(http.StatusBadRequest, "invalid order_by: "+err.Error())
 	}
 	limit := 0
@@ -262,7 +302,7 @@ func (in *sessionFilterInput) dbFilter(includeChildren bool) (db.SessionFilter, 
 	if err != nil {
 		return db.SessionFilter{}, apiError(http.StatusBadRequest, err.Error())
 	}
-	return db.SessionFilter{
+	filter := db.SessionFilter{
 		Project:            in.Project,
 		ExcludeProject:     in.ExcludeProject,
 		Machine:            in.Machine,
@@ -287,7 +327,21 @@ func (in *sessionFilterInput) dbFilter(includeChildren bool) (db.SessionFilter, 
 		Starred:            in.Starred,
 		Labels:             labels,
 		PR:                 pr,
-	}, nil
+	}
+	if in.Outcome != "" {
+		filter.Outcome = strings.Split(in.Outcome, ",")
+	}
+	if in.HealthGrade != "" {
+		filter.HealthGrade = strings.Split(in.HealthGrade, ",")
+	}
+	if in.MinToolFailures.IsSet {
+		filter.MinToolFailures = &in.MinToolFailures.Value
+	}
+	if in.HasSecret {
+		filter.HasSecret = true
+		filter.SecretsRulesVersions = secrets.ActiveRulesVersions()
+	}
+	return filter, nil
 }
 
 func (s *Server) humaListSessions(
@@ -298,6 +352,9 @@ func (s *Server) humaListSessions(
 	if err != nil {
 		return nil, err
 	}
+	filter.Flat = in.Flat
+	filter.Model = in.Model
+	filter.ProjectKey = in.ProjectKey
 	filter.ExclusionCounts = optionalBoolValue(in.ExclusionCounts)
 	if in.IDsSet {
 		filter.IDs, err = parseSessionIDs(in.IDs)
@@ -307,10 +364,13 @@ func (s *Server) humaListSessions(
 	}
 	page, err := s.sessions.List(ctx, filter)
 	if err != nil {
-		if errors.Is(err, db.ErrInvalidCursor) {
+		if errors.Is(err, listingdb.ErrInvalidCursor) {
 			return nil, apiError(http.StatusBadRequest, "invalid cursor")
 		}
 		if errors.Is(err, db.ErrInvalidPRFilter) || errors.Is(err, db.ErrSessionLabelsInvalid) {
+			return nil, apiError(http.StatusBadRequest, err.Error())
+		}
+		if _, ok := errors.AsType[*service.ProjectFilterError](err); ok {
 			return nil, apiError(http.StatusBadRequest, err.Error())
 		}
 		return nil, serverError(err)
@@ -321,7 +381,7 @@ func (s *Server) humaListSessions(
 func (s *Server) humaSidebarSessionIndex(
 	ctx context.Context,
 	in *sessionFilterInput,
-) (*jsonOutput[db.SidebarSessionIndex], error) {
+) (*jsonOutput[listingdb.SidebarSessionIndex], error) {
 	filter, err := in.dbFilter(true)
 	if err != nil {
 		return nil, err
@@ -332,12 +392,12 @@ func (s *Server) humaSidebarSessionIndex(
 	}
 	index, err := s.db.GetSidebarSessionIndex(ctx, filter)
 	if err != nil {
-		if errors.Is(err, db.ErrInvalidCursor) {
+		if errors.Is(err, listingdb.ErrInvalidCursor) {
 			return nil, apiError(http.StatusBadRequest, "invalid cursor")
 		}
 		return nil, serverError(err)
 	}
-	return &jsonOutput[db.SidebarSessionIndex]{Body: index}, nil
+	return &jsonOutput[listingdb.SidebarSessionIndex]{Body: index}, nil
 }
 
 func (s *Server) humaResolveSessionIDs(
@@ -351,7 +411,8 @@ func (s *Server) humaResolveSessionIDs(
 	} else {
 		ids, err = s.sessions.FindSessionIDsByPartial(ctx, in.Partial, in.Limit)
 	}
-	if err != nil {
+	trashed := in.RawSuffix && errors.Is(err, db.ErrSessionTrashed)
+	if err != nil && !trashed {
 		if handled := handleHumaContextError(err); handled != nil {
 			return nil, handled
 		}
@@ -360,9 +421,11 @@ func (s *Server) humaResolveSessionIDs(
 		}
 		return nil, serverError(err)
 	}
-	return &jsonOutput[resolveSessionIDsResponse]{
-		Body: resolveSessionIDsResponse{IDs: ids, RawSuffix: in.RawSuffix},
-	}, nil
+	response := resolveSessionIDsResponse{IDs: ids, RawSuffix: in.RawSuffix}
+	if in.RawSuffix {
+		response.Trashed = new(trashed)
+	}
+	return &jsonOutput[resolveSessionIDsResponse]{Body: response}, nil
 }
 
 func (s *Server) humaGetSession(
@@ -393,10 +456,37 @@ func (s *Server) humaGetChildSessions(
 	return &jsonOutput[[]db.Session]{Body: children}, nil
 }
 
+func (s *Server) humaMessageChanges(ctx context.Context, in *messageChangesInput) (*jsonOutput[*service.MessageList], error) {
+	out, err := s.humaGetMessages(ctx, &MessageListInput{MessageListParams: in.MessageListParams, IncludeDigests: true})
+	if err != nil {
+		return nil, err
+	}
+	known := make(map[string]bool, len(in.Body.Known))
+	for _, digest := range in.Body.Known {
+		known[digest] = true
+	}
+	list := out.Body
+	messages, digests := list.Messages[:0], list.Digests[:0]
+	for i, m := range list.Messages {
+		digest := list.Digests[i]
+		if known[digest] {
+			list.Unchanged = append(list.Unchanged, m.Ordinal)
+			continue
+		}
+		messages = append(messages, m)
+		digests = append(digests, digest)
+	}
+	list.Messages, list.Digests = messages, digests
+	return out, nil
+}
+
 func (s *Server) humaGetMessages(
 	ctx context.Context,
-	in *messageListInput,
+	in *MessageListInput,
 ) (*jsonOutput[*service.MessageList], error) {
+	if s.ingestionFreshness != nil {
+		s.ingestionFreshness.RefreshSessionDuringStartupCatchup(ctx, in.ID)
+	}
 	limit := clampLimit(in.Limit, db.DefaultMessageLimit, db.MaxMessageLimit)
 	filter := service.MessageFilter{
 		Limit:            limit,
@@ -404,6 +494,7 @@ func (s *Server) humaGetMessages(
 		ExpectedRevision: in.ExpectedRevision,
 		EvidenceSource:   in.EvidenceSource,
 	}
+	filter.CompactBoundaryOnly = in.CompactBoundary
 	if in.From.IsSet {
 		filter.From = &in.From.Value
 	}
@@ -433,12 +524,31 @@ func (s *Server) humaGetMessages(
 		}
 		return nil, serverError(err)
 	}
+	if in.IncludeDigests {
+		list.Digests = make([]string, 0, len(list.Messages))
+		for i := range list.Messages {
+			data, err := json.Marshal(&list.Messages[i], json.Deterministic(true))
+			if err != nil {
+				return nil, serverError(err)
+			}
+			sum := sha256.Sum256(data)
+			list.Digests = append(list.Digests, base64.RawStdEncoding.EncodeToString(sum[:8]))
+		}
+	}
+	if in.IncludeDialogue {
+		list.DialogueText = make(map[int]string)
+		for _, m := range list.Messages {
+			if m.DialogueText != nil {
+				list.DialogueText[m.Ordinal] = *m.DialogueText
+			}
+		}
+	}
 	return &jsonOutput[*service.MessageList]{Body: list}, nil
 }
 
 // splitTrimmedNonEmpty splits s on commas, trims surrounding whitespace from
 // each part, and drops empty parts. This matches the CLI's `session search
-// --in` convention (cmd/agentsview/session_search.go) so a trailing or
+// --in` convention (internal/cli/query/session_search.go) so a trailing or
 // doubled comma (e.g. "user,") narrows the filter by one intended value
 // instead of silently adding a spurious "" element that matches nothing.
 func splitTrimmedNonEmpty(s string) []string {
@@ -528,7 +638,7 @@ func (s *Server) humaToolSequences(
 	return &jsonOutput[sessionToolSequencesResponse]{Body: *response}, nil
 }
 
-func collectSessionToolSequences(ctx context.Context, store db.Store, id string) (*sessionToolSequencesResponse, error) {
+func collectSessionToolSequences(ctx context.Context, store archivedb.Store, id string) (*sessionToolSequencesResponse, error) {
 	var messages []db.Message
 	session, err := db.ReadSessionChecked(ctx, store, id, func(*db.Session) error {
 		var err error
@@ -538,7 +648,7 @@ func collectSessionToolSequences(ctx context.Context, store db.Store, id string)
 	if err != nil || session == nil {
 		return nil, err
 	}
-	response := buildSessionToolSequences(session, ingest.ExtractToolCallRows(messages))
+	response := buildSessionToolSequences(session, signals.ProviderCalls(ingest.ExtractToolCallRows(messages)))
 	// The checked read guarantees a revision; returning it lets the client tell these sequences from the transcript it shows.
 	response.TranscriptRevision = *session.TranscriptRevision
 	return &response, nil
@@ -594,8 +704,8 @@ func projectSessionToolSequenceCall(
 	row signals.ToolCallRow,
 	outcome signals.ToolCallOutcome,
 ) sessionToolSequenceCall {
-	inputPreview := strings.Clone(stringutil.SafeTruncate(row.InputJSON, maxToolSequenceInputPreview))
-	resultPreview := strings.Clone(stringutil.SafeTruncate(row.ResultContent, maxToolSequenceResultPreview))
+	inputPreview := strings.Clone(textcut.PrefixBytes(row.InputJSON, maxToolSequenceInputPreview))
+	resultPreview := strings.Clone(textcut.PrefixBytes(row.ResultContent, maxToolSequenceResultPreview))
 	call := sessionToolSequenceCall{
 		Ordinal:              outcome.MessageOrdinal,
 		CallIndex:            outcome.CallIndex,
@@ -626,12 +736,12 @@ func projectSessionToolSequenceCall(
 func (s *Server) humaGetSessionActivity(
 	ctx context.Context,
 	in *idPathInput,
-) (*jsonOutput[*db.SessionActivityResponse], error) {
+) (*jsonOutput[*analyticsdb.SessionActivityResponse], error) {
 	resp, err := s.db.GetSessionActivity(ctx, in.ID)
 	if err != nil {
 		return nil, serverError(err)
 	}
-	return &jsonOutput[*db.SessionActivityResponse]{Body: resp}, nil
+	return &jsonOutput[*analyticsdb.SessionActivityResponse]{Body: resp}, nil
 }
 
 func (s *Server) humaSessionTiming(
@@ -658,20 +768,31 @@ type sessionUsageResponse struct {
 	Cost              money.Money `json:"cost"`
 	HasCost           bool        `json:"has_cost"`
 	// CostUSD is a deprecated compatibility alias for
-	// Cost.Microdollars/1e6; see db.SessionUsage.CostUSD.
-	CostUSD             *float64                        `json:"cost_usd,omitempty"`
-	CostSource          export.CostSource               `json:"cost_source,omitempty"`
-	AICredits           float64                         `json:"ai_credits,omitzero"`
-	Models              []string                        `json:"models"`
-	UnpricedModels      []string                        `json:"unpriced_models"`
-	BreakdownCount      int                             `json:"breakdown_count"`
-	SubagentCount       int                             `json:"subagent_count,omitzero"`
-	Breakdown           []sessionUsageBreakdownResponse `json:"breakdown"`
-	ServerRunning       bool                            `json:"server_running"`
-	RollupCost          *money.Money                    `json:"rollup_cost,omitempty"`
-	RollupCostSource    export.CostSource               `json:"rollup_cost_source,omitempty"`
-	HasRollupCost       *bool                           `json:"has_rollup_cost,omitempty"`
-	RollupSubagentCount *int                            `json:"rollup_subagent_count,omitempty"`
+	// Cost.Microdollars/1e6; see usagedb.SessionUsage.CostUSD.
+	CostUSD        *float64                        `json:"cost_usd,omitempty"`
+	CostSource     export.CostSource               `json:"cost_source,omitempty"`
+	AICredits      float64                         `json:"ai_credits,omitzero"`
+	Models         []string                        `json:"models"`
+	UnpricedModels []string                        `json:"unpriced_models"`
+	BreakdownCount int                             `json:"breakdown_count"`
+	SubagentCount  int                             `json:"subagent_count,omitzero"`
+	Breakdown      []sessionUsageBreakdownResponse `json:"breakdown"`
+	// ModelAliases maps a reported model to the group [model_aliases] names
+	// for it. Models and breakdown rows keep the reported names, so callers
+	// such as the CLI and MCP see what the source recorded; the web UI
+	// applies this map to the names it displays.
+	ModelAliases map[string]string `json:"model_aliases,omitempty"`
+	// RecordedCost compares cost with the cost the agent recorded; present
+	// only with breakdown=true and when a row carries a recorded cost.
+	RecordedCost *usagedb.SessionRecordedCost `json:"recorded_cost,omitempty"`
+	// SessionTotal is the usage total the agent recorded for the session
+	// as a whole; see usagedb.SessionUsage.SessionTotal.
+	SessionTotal        *db.SessionUsageTotal `json:"session_total,omitempty"`
+	ServerRunning       bool                  `json:"server_running"`
+	RollupCost          *money.Money          `json:"rollup_cost,omitempty"`
+	RollupCostSource    export.CostSource     `json:"rollup_cost_source,omitempty"`
+	HasRollupCost       *bool                 `json:"has_rollup_cost,omitempty"`
+	RollupSubagentCount *int                  `json:"rollup_subagent_count,omitempty"`
 	// PlanUsage carries codex-cloud plan figures. A session with only plan
 	// usage keeps has_token_data and has_cost false.
 	PlanUsage       *db.PlanUsageView       `json:"plan_usage,omitempty"`
@@ -700,6 +821,11 @@ type sessionUsageBreakdownResponse struct {
 	WebSearchRequests        int         `json:"web_search_requests,omitzero"`
 	Cost                     money.Money `json:"cost"`
 	HasCost                  bool        `json:"has_cost"`
+	// RecordedCost is the cost the agent recorded for this row, when it
+	// recorded one; RecordedCostPriced reports that it priced the row
+	// because the catalog has no rate for the model.
+	RecordedCost       *money.Money `json:"recorded_cost,omitempty"`
+	RecordedCostPriced bool         `json:"recorded_cost_priced,omitzero"`
 }
 
 type sessionUsageErrorBody struct {
@@ -721,7 +847,7 @@ func (e *sessionUsageError) GetStatus() int {
 	return e.Status
 }
 
-func newSessionUsageHumaResponse(usage *db.SessionUsage) sessionUsageResponse {
+func newSessionUsageHumaResponse(usage *usagedb.SessionUsage) sessionUsageResponse {
 	unpricedModels := usage.UnpricedModels
 	if unpricedModels == nil {
 		unpricedModels = []string{}
@@ -743,6 +869,8 @@ func newSessionUsageHumaResponse(usage *db.SessionUsage) sessionUsageResponse {
 			WebSearchRequests:        entry.WebSearchRequests,
 			Cost:                     entry.Cost,
 			HasCost:                  entry.HasCost,
+			RecordedCost:             entry.RecordedCost,
+			RecordedCostPriced:       entry.RecordedCostPriced,
 		})
 	}
 	return sessionUsageResponse{
@@ -762,6 +890,8 @@ func newSessionUsageHumaResponse(usage *db.SessionUsage) sessionUsageResponse {
 		BreakdownCount:    usage.BreakdownCount,
 		SubagentCount:     usage.SubagentCount,
 		Breakdown:         breakdown,
+		RecordedCost:      usage.RecordedCost,
+		SessionTotal:      usage.SessionTotal,
 		ServerRunning:     true,
 		PlanUsage:         usage.PlanUsage.PlanUsageView(),
 		CaptureCoverage:   usage.PlanUsage.CaptureCoverageView(),
@@ -784,7 +914,7 @@ func (s *Server) humaSessionUsage(
 		return nil, err
 	}
 	candidates, resolveErr := s.sessions.FindSessionIDsByRawSuffix(ctx, in.ID, 5)
-	if resolveErr != nil {
+	if resolveErr != nil && !errors.Is(resolveErr, db.ErrSessionTrashed) {
 		return nil, sessionUsageQueryError(resolveErr)
 	}
 	switch len(candidates) {
@@ -806,6 +936,17 @@ func (s *Server) humaSessionUsage(
 func sessionUsageQueryError(err error) error {
 	if handled := handleHumaContextError(err); handled != nil {
 		return handled
+	}
+	if errors.Is(err, db.ErrDataPreparing) {
+		headers := http.Header{}
+		headers.Add("Retry-After", writerClosedRetryAfterSeconds)
+		return huma.ErrorWithHeaders(&sessionUsageError{
+			Status: http.StatusServiceUnavailable,
+			Body: sessionUsageErrorBody{
+				Code:    "data_preparing",
+				Message: "Usage data is still being prepared. Retry shortly.",
+			},
+		}, headers)
 	}
 	if identity, ok := errors.AsType[*db.SessionIdentityError](err); ok && identity.State == "ambiguous" {
 		return &sessionUsageError{Status: http.StatusConflict, Body: sessionUsageErrorBody{
@@ -830,6 +971,11 @@ func (s *Server) exactSessionUsage(
 		if rollup == nil {
 			return nil, &sessionUsageError{Status: http.StatusNotFound, Body: sessionUsageErrorBody{Code: "session_not_found", Message: "session not found"}}
 		}
+		// The comparison covers the rows of this response's breakdown, which
+		// is the session's own usage; rollup_* fields carry the subagents.
+		if rollup.Usage.RecordedCost, err = usagedb.SummarizeRecordedCost(rollup.Usage.Breakdown); err != nil {
+			return nil, sessionUsageQueryError(err)
+		}
 		body := newSessionUsageHumaResponse(rollup.Usage)
 		if rollup.HasCost {
 			body.RollupCost = &rollup.Cost
@@ -837,13 +983,14 @@ func (s *Server) exactSessionUsage(
 		}
 		body.HasRollupCost = &rollup.HasCost
 		body.RollupSubagentCount = &rollup.SubagentCount
+		body.ModelAliases = s.modelGroups.Aliases()
 		return &jsonOutput[sessionUsageResponse]{Body: body}, nil
 	}
 	// `subagents` is additive: it changes the totals, models and breakdown
 	// in place rather than adding parallel rollup_* fields, so a caller
 	// (the CLI) gets one combined document. `rollup` above keeps its own
 	// shape because the SPA reads those fields.
-	var usage *db.SessionUsage
+	var usage *usagedb.SessionUsage
 	var err error
 	if in.Subagents {
 		usage, err = service.SessionUsageWithSubagents(
@@ -854,6 +1001,11 @@ func (s *Server) exactSessionUsage(
 	if err != nil {
 		return nil, sessionUsageQueryError(err)
 	}
+	if usage != nil {
+		if usage.RecordedCost, err = usagedb.SummarizeRecordedCost(usage.Breakdown); err != nil {
+			return nil, sessionUsageQueryError(err)
+		}
+	}
 	if usage == nil {
 		return nil, &sessionUsageError{
 			Status: http.StatusNotFound,
@@ -863,9 +1015,9 @@ func (s *Server) exactSessionUsage(
 			},
 		}
 	}
-	return &jsonOutput[sessionUsageResponse]{
-		Body: newSessionUsageHumaResponse(usage),
-	}, nil
+	body := newSessionUsageHumaResponse(usage)
+	body.ModelAliases = s.modelGroups.Aliases()
+	return &jsonOutput[sessionUsageResponse]{Body: body}, nil
 }
 
 func (s *Server) humaSearchSession(
@@ -893,27 +1045,17 @@ type sessionDirectoryResponse struct {
 	Path string `json:"path"`
 }
 
-type openSessionInput struct {
-	ID   string `path:"id" required:"true" doc:"Session ID"`
-	Body openRequest
+// resumeRequest is the JSON body for POST /api/v1/sessions/{id}/resume.
+type resumeRequest struct {
+	SkipPermissions bool `json:"skip_permissions,omitempty"`
+	ForkSession     bool `json:"fork_session,omitempty"`
+	FromOrdinal     *int `json:"from_ordinal,omitempty"`
 }
 
-type openSessionResponse struct {
-	Launched bool   `json:"launched"`
-	Opener   string `json:"opener"`
-	Path     string `json:"path"`
-}
-
-type publishSessionInput struct {
-	ID     string `path:"id" required:"true" doc:"Session ID"`
-	Secret bool   `query:"secret" doc:"Create a secret gist instead of a public one"`
-}
-
-type publishResponse struct {
-	GistID  string `json:"gist_id"`
-	GistURL string `json:"gist_url"`
-	ViewURL string `json:"view_url"`
-	RawURL  string `json:"raw_url"`
+// resumeResponse is the JSON response for a resume request.
+type resumeResponse struct {
+	Command string `json:"command"`
+	Cwd     string `json:"cwd,omitempty"`
 }
 
 type renameSessionInput struct {
@@ -947,96 +1089,56 @@ func (s *Server) humaGetSessionDir(
 	if session == nil || session.DeletedAt != nil {
 		return nil, apiError(http.StatusNotFound, "session not found")
 	}
+	return s.sessionDirectoryOutput(ctx, session)
+}
+
+// sessionDirectoryOutput hides reassigned paths in copied archives.
+func (s *Server) sessionDirectoryOutput(
+	ctx context.Context, session *db.Session,
+) (*jsonOutput[sessionDirectoryResponse], error) {
+	detached, err := s.hostPathsDetached(ctx)
+	if err != nil || detached {
+		return &jsonOutput[sessionDirectoryResponse]{}, err
+	}
 	return &jsonOutput[sessionDirectoryResponse]{
-		Body: sessionDirectoryResponse{Path: resolveSessionPath(session, filepath.IsAbs)},
+		Body: sessionDirectoryResponse{Path: launch.ResolveSessionPath(session, filepath.IsAbs)},
 	}, nil
 }
 
-func (s *Server) humaOpenSession(
-	ctx context.Context,
-	in *openSessionInput,
-) (*jsonOutput[openSessionResponse], error) {
-	if s.db.ReadOnly() {
-		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
-	}
-	session, err := s.db.GetSessionFull(ctx, in.ID)
+// requireAttachedHostPaths rejects host actions in copied archives.
+func (s *Server) requireAttachedHostPaths(ctx context.Context) error {
+	detached, err := s.hostPathsDetached(ctx)
 	if err != nil {
-		return nil, internalError("open session lookup", err)
+		return err
+	}
+	if detached {
+		return apiError(http.StatusConflict, "session actions are unavailable in a copied archive")
+	}
+	return nil
+}
+
+func (s *Server) hostPathsDetached(ctx context.Context) (bool, error) {
+	database, ok := s.db.(*archivedb.DB)
+	if !ok {
+		return false, nil
+	}
+	detached, err := database.HostPathsDetached(ctx)
+	if err != nil {
+		return false, serverError(err)
+	}
+	return detached, nil
+}
+
+// resumeSession returns the live session after rejecting copied archives.
+func (s *Server) resumeSession(ctx context.Context, id string) (*db.Session, error) {
+	session, err := s.db.GetSessionFull(ctx, id)
+	if err != nil {
+		return nil, internalError("resume: session lookup failed", err)
 	}
 	if session == nil || session.DeletedAt != nil {
 		return nil, apiError(http.StatusNotFound, "session not found")
 	}
-	projectDir := resolveSessionDir(session)
-	if projectDir == "" {
-		return nil, apiError(http.StatusBadRequest, "session has no project directory")
-	}
-	openers := detectOpeners()
-	var opener *Opener
-	for i := range openers {
-		if openers[i].ID == in.Body.OpenerID {
-			opener = &openers[i]
-			break
-		}
-	}
-	if opener == nil {
-		return nil, apiError(http.StatusBadRequest,
-			fmt.Sprintf("opener %q not found", in.Body.OpenerID))
-	}
-	if err := launchOpener(ctx, *opener, projectDir); err != nil {
-		return nil, apiError(http.StatusInternalServerError, "failed to launch")
-	}
-	return &jsonOutput[openSessionResponse]{
-		Body: openSessionResponse{
-			Launched: true,
-			Opener:   opener.Name,
-			Path:     projectDir,
-		},
-	}, nil
-}
-
-func (s *Server) humaPublishSession(
-	ctx context.Context,
-	in *publishSessionInput,
-) (*jsonOutput[publishResponse], error) {
-	token := s.githubToken(ctx)
-	if token == "" {
-		return nil, apiError(http.StatusUnauthorized, "GitHub token not configured")
-	}
-	session, msgs, err := s.sessionWithMessages(ctx, in.ID)
-	if err != nil {
-		return nil, err
-	}
-	htmlContent := generateExportHTML(session, msgs)
-	filename := session.Project + "-" + formatDateShort(session.StartedAt) + ".html"
-	first := ""
-	if session.FirstMessage != nil {
-		first = stringutil.TruncateRunes(*session.FirstMessage, 100, "...")
-	}
-	description := fmt.Sprintf("Agent session: %s - %s", session.Project, first)
-	gist, err := createGist(ctx, token, filename, description, htmlContent, !in.Secret)
-	if err != nil {
-		return nil, apiError(http.StatusBadGateway, err.Error())
-	}
-	if gist.ID == "" || gist.HTMLURL == "" {
-		return nil, apiError(http.StatusBadGateway, "GitHub API returned incomplete gist data")
-	}
-	encoded := urlPathEscape(filename)
-	rawURL := fmt.Sprintf(
-		"https://gist.githubusercontent.com/%s/%s/raw/%s",
-		gist.Owner.Login, gist.ID, encoded,
-	)
-	return &jsonOutput[publishResponse]{
-		Body: publishResponse{
-			GistID:  gist.ID,
-			GistURL: gist.HTMLURL,
-			ViewURL: "https://htmlpreview.github.io/?" + rawURL,
-			RawURL:  rawURL,
-		},
-	}, nil
-}
-
-func urlPathEscape(s string) string {
-	return url.PathEscape(s)
+	return session, s.requireAttachedHostPaths(ctx)
 }
 
 func (s *Server) humaRenameSession(
@@ -1125,7 +1227,15 @@ func (s *Server) humaBatchDeleteSessions(ctx context.Context,
 func (s *Server) humaRestoreSession(ctx context.Context,
 	in *idPathInput,
 ) (*noContentOutput, error) {
-	n, err := s.db.RestoreSession(ctx, in.ID)
+	var n int64
+	var err error
+	ids := []string{in.ID}
+	if local, ok := s.db.(*archivedb.DB); ok {
+		ids, err = local.RestoreSessionIDs(ctx, in.ID)
+		n = int64(len(ids))
+	} else {
+		n, err = s.db.RestoreSession(ctx, in.ID)
+	}
 	if err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
@@ -1134,6 +1244,16 @@ func (s *Server) humaRestoreSession(ctx context.Context,
 	}
 	if n == 0 {
 		return nil, apiError(http.StatusNotFound, "session not found or not in trash")
+	}
+	if s.engine != nil {
+		// Restoring changes no source file, so fallback polling must reconcile
+		// to read a transcript that changed while the session was in the trash.
+		s.engine.ForgetPollScans()
+	}
+	if s.ingestionFreshness != nil {
+		for _, id := range ids {
+			s.ingestionFreshness.QueueRestoredSession(ctx, id)
+		}
 	}
 	if s.broadcaster != nil {
 		s.broadcaster.Emit("sessions")
@@ -1145,7 +1265,15 @@ func (s *Server) humaRestoreSession(ctx context.Context,
 func (s *Server) humaPermanentDeleteSession(ctx context.Context,
 	in *idPathInput,
 ) (*noContentOutput, error) {
-	n, err := s.db.DeleteSessionIfTrashed(ctx, in.ID)
+	var n int64
+	err := s.tryArchiveWrite(ctx, func() error {
+		var err error
+		n, err = s.db.DeleteSessionIfTrashed(ctx, in.ID)
+		return err
+	})
+	if errors.Is(err, syncpkg.ErrSyncInProgress) {
+		return nil, apiError(http.StatusConflict, "another archive maintenance operation is already running")
+	}
 	if err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
@@ -1173,7 +1301,15 @@ func (s *Server) humaListTrash(
 func (s *Server) humaEmptyTrash(ctx context.Context,
 	_ *emptyInput,
 ) (*jsonOutput[emptyTrashResponse], error) {
-	count, err := s.db.EmptyTrash(ctx)
+	var count int
+	err := s.tryArchiveWrite(ctx, func() error {
+		var err error
+		count, err = s.db.EmptyTrash(ctx)
+		return err
+	})
+	if errors.Is(err, syncpkg.ErrSyncInProgress) {
+		return nil, apiError(http.StatusConflict, "another archive maintenance operation is already running")
+	}
 	if err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
@@ -1203,14 +1339,28 @@ type uploadSessionResponse struct {
 	Sessions  int    `json:"sessions"`
 }
 
+type markdownBlock string
+
 type markdownInput struct {
-	ID    string        `path:"id" required:"true" doc:"Session ID"`
-	Depth markdownDepth `query:"depth" enum:"1,all" doc:"Child session depth"`
+	Visible bool            `query:"visible" doc:"Apply transcript row visibility even when no block types are hidden"`
+	Hide    []markdownBlock `query:"hide,explode" enum:"user,assistant,thinking,tool,code,system,hook" doc:"Block types to leave out, matching the transcript View menu"`
+	ID      string          `path:"id" required:"true" doc:"Session ID"`
+	Depth   markdownDepth   `query:"depth" enum:"1,all" doc:"Child session depth"`
+	Reveal  bool            `query:"reveal" doc:"Export unredacted secret values; localhost callers only"`
 }
 
+type exportSessionInput struct {
+	ID     string `path:"id" required:"true" doc:"Session ID"`
+	Reveal bool   `query:"reveal" doc:"Export unredacted secret values; localhost callers only"`
+}
+
+// sessionWithMessages loads a session for HTML export. Unless reveal is set,
+// it masks detected secrets in the messages. Callers check requireLocalReveal
+// first.
 func (s *Server) sessionWithMessages(
 	ctx context.Context,
 	id string,
+	reveal bool,
 ) (*db.Session, []db.Message, error) {
 	session, err := s.db.GetSession(ctx, id)
 	if err != nil {
@@ -1223,19 +1373,31 @@ func (s *Server) sessionWithMessages(
 	if err != nil {
 		return nil, nil, apiError(http.StatusInternalServerError, err.Error())
 	}
-	return session, msgs, nil
+	return session, publish.Messages(msgs, reveal), nil
+}
+
+// requireLocalReveal rejects a request to reveal secrets from a caller that
+// is not on localhost, as secret listing and search do.
+func requireLocalReveal(ctx context.Context, reveal bool) error {
+	if reveal && !isLocalhostContext(ctx) {
+		return apiError(http.StatusForbidden, "reveal is only permitted from localhost")
+	}
+	return nil
 }
 
 func (s *Server) humaExportSession(
 	ctx context.Context,
-	in *idPathInput,
+	in *exportSessionInput,
 ) (*bytesOutput, error) {
-	session, msgs, err := s.sessionWithMessages(ctx, in.ID)
+	if err := requireLocalReveal(ctx, in.Reveal); err != nil {
+		return nil, err
+	}
+	session, msgs, err := s.sessionWithMessages(ctx, in.ID, in.Reveal)
 	if err != nil {
 		return nil, err
 	}
-	htmlContent := generateExportHTML(session, msgs)
-	filename := sanitizeFilename(session.Project + "-" + formatDateShort(session.StartedAt) + ".html")
+	htmlContent := publish.SessionHTML(session, msgs)
+	filename := pathutil.SanitizeFilename(session.Project + "-" + publish.FormatDateShort(session.StartedAt) + ".html")
 	return &bytesOutput{
 		ContentType:        "text/html; charset=utf-8",
 		ContentDisposition: fmt.Sprintf(`attachment; filename="%s"`, filename),
@@ -1247,16 +1409,23 @@ func (s *Server) humaMarkdownSession(
 	ctx context.Context,
 	in *markdownInput,
 ) (*bytesOutput, error) {
+	if err := requireLocalReveal(ctx, in.Reveal); err != nil {
+		return nil, err
+	}
 	depth := string(in.Depth)
-	tree, err := s.loadExportSessionTree(ctx, in.ID, depth, map[string]bool{}, 0)
+	tree, err := publish.LoadSessionTree(ctx, s.db, in.ID, depth, in.Reveal, map[string]bool{}, 0)
 	if err != nil {
 		return nil, serverError(err)
 	}
 	if tree == nil || tree.Session == nil {
 		return nil, apiError(http.StatusNotFound, "session not found")
 	}
-	md := generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: depth})
-	filename := sanitizeFilename(tree.Session.Project + "-" + formatDateShort(tree.Session.StartedAt) + ".md")
+	hide := map[string]bool{}
+	for _, block := range in.Hide {
+		hide[string(block)] = true
+	}
+	md := publish.SessionMarkdown(tree, publish.MarkdownOptions{Depth: depth, Hide: hide, Visible: in.Visible})
+	filename := pathutil.SanitizeFilename(tree.Session.Project + "-" + publish.FormatDateShort(tree.Session.StartedAt) + ".md")
 	return &bytesOutput{
 		ContentType:        "text/markdown; charset=utf-8",
 		ContentDisposition: fmt.Sprintf(`inline; filename="%s"`, filename),
@@ -1291,11 +1460,7 @@ func (s *Server) humaWatchSession(
 			sessionwatch.PollInterval * sessionwatch.HeartbeatTicks,
 		)
 		defer heartbeat.Stop()
-		if t, err := s.db.GetSessionTiming(streamCtx, in.ID); err != nil {
-			log.Printf("session timing initial: %v", err)
-		} else if t != nil {
-			stream.SendJSON("session.timing", t)
-		}
+		s.sendSessionFrame(streamCtx, stream, in.ID, false, false)
 		for {
 			select {
 			case <-streamCtx.Done():
@@ -1304,22 +1469,8 @@ func (s *Server) humaWatchSession(
 				if !ok {
 					return
 				}
-				if identity, ok := s.db.(db.SessionWatchStateStore); ok {
-					state, e := identity.GetSessionWatchState(in.ID)
-					if e != nil {
-						return
-					}
-					if state.State != db.SessionWatchResolved {
-						stream.SendJSON("session.identity", state)
-						return
-					}
-					stream.SendJSON("session.identity", state)
-				}
-				stream.Send("session_updated", in.ID)
-				if t, err := s.db.GetSessionTiming(streamCtx, in.ID); err != nil {
-					log.Printf("session timing update: %v", err)
-				} else if t != nil {
-					stream.SendJSON("session.timing", t)
+				if !s.sendSessionFrame(streamCtx, stream, in.ID, true, false) {
+					return
 				}
 			case <-heartbeat.C:
 				stream.Send("heartbeat", time.Now().UTC().Format(time.RFC3339))
@@ -1328,15 +1479,89 @@ func (s *Server) humaWatchSession(
 	}}, nil
 }
 
-func (s *Server) humaEvents(
-	_ context.Context,
-	_ *emptyInput,
-) (*huma.StreamResponse, error) {
-	if s.broadcaster == nil {
+func (s *Server) sendSessionFrame(ctx context.Context, stream *SSEStream, id string, update, versioned bool) bool {
+	if update {
+		identityFailed := false
+		if identity, ok := s.db.(db.SessionWatchStateStore); ok {
+			state, err := identity.GetSessionWatchState(id)
+			if err != nil {
+				if !versioned {
+					return false
+				}
+				identityFailed = true
+			} else if !stream.SendJSON("session.identity", state) {
+				return false
+			} else if state.State != db.SessionWatchResolved {
+				return true
+			}
+		}
+		marker := ""
+		if versioned && !identityFailed {
+			marker = s.sessionMarker(ctx, id)
+		}
+		if versioned && !stream.SendWithID(marker, "session_updated", id) {
+			return false
+		}
+		if !versioned && !stream.Send("session_updated", id) {
+			return false
+		}
+	}
+	if t, err := s.db.GetSessionTiming(ctx, id); err != nil {
+		log.Printf("session timing: %v", err)
+	} else if t != nil {
+		stream.SendJSON("session.timing", t)
+	}
+	return true
+}
+
+func (s *Server) sessionMarker(ctx context.Context, id string) string {
+	marker, err := s.db.GetSessionTreeMarker(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return marker.Marker
+}
+
+type eventsInput struct {
+	Sessions []string `query:"session,explode" doc:"Session IDs to watch; repeat for each session"`
+}
+
+func (s *Server) humaEvents(ctx context.Context, in *eventsInput) (*huma.StreamResponse, error) {
+	if s.broadcaster == nil && len(in.Sessions) == 0 {
 		return nil, huma.ErrorWithHeaders(
 			apiError(http.StatusServiceUnavailable, "events not available in this mode"),
 			http.Header{"Retry-After": []string{"300"}},
 		)
+	}
+	var found, missing []string
+	for _, id := range in.Sessions {
+		if identity, ok := s.db.(db.SessionWatchStateStore); ok {
+			state, err := identity.GetSessionWatchState(id)
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, serverError(err)
+				}
+				log.Printf("session watch state %q: %v", id, err)
+			}
+			if err == nil && state.State != db.SessionWatchResolved {
+				missing = append(missing, id)
+				continue
+			}
+		}
+		sess, err := s.sessions.Get(ctx, id)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, serverError(err)
+			}
+			log.Printf("session watch %q: %v", id, err)
+			found = append(found, id)
+			continue
+		}
+		if sess == nil {
+			missing = append(missing, id)
+			continue
+		}
+		found = append(found, id)
 	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		stream, ok := newHumaSSEStream(hctx)
@@ -1345,8 +1570,49 @@ func (s *Server) humaEvents(
 				apiResponseError{Message: "streaming not supported"})
 			return
 		}
-		sub, unsub := s.broadcaster.Subscribe()
-		defer unsub()
+		ctx, cancel := context.WithCancel(hctx.Context())
+		defer cancel()
+		var sub <-chan Event
+		if s.broadcaster != nil {
+			var unsub func()
+			sub, unsub = s.broadcaster.Subscribe()
+			defer unsub()
+			defer s.holdSyncInterval(filewatch.LiveInterval)()
+		}
+		type tick struct {
+			id     string
+			closed bool
+		}
+		ticks := make(chan tick)
+		for _, id := range missing {
+			if !stream.Send("session_missing", id) {
+				return
+			}
+		}
+		for _, id := range found {
+			updates := s.sessionTreeMonitor(ctx, id)
+			go func() {
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case _, ok := <-updates:
+						select {
+						case ticks <- tick{id, !ok}:
+						case <-ctx.Done():
+							return
+						}
+						if !ok {
+							return
+						}
+					}
+				}
+			}()
+			if !stream.SendWithID(s.sessionMarker(ctx, id), "session_ready", id) {
+				return
+			}
+			s.sendSessionFrame(ctx, stream, id, false, true)
+		}
 		if !stream.SendJSON("events_ready", struct{}{}) {
 			return
 		}
@@ -1356,13 +1622,23 @@ func (s *Server) humaEvents(
 		defer heartbeat.Stop()
 		for {
 			select {
-			case <-hctx.Context().Done():
+			case <-ctx.Done():
 				return
 			case ev, ok := <-sub:
 				if !ok {
 					return
 				}
 				stream.SendJSON("data_changed", map[string]string{"scope": ev.Scope})
+			case t := <-ticks:
+				if t.closed {
+					if !stream.Send("session_missing", t.id) {
+						return
+					}
+					continue
+				}
+				if !s.sendSessionFrame(ctx, stream, t.id, true, true) {
+					return
+				}
 			case <-heartbeat.C:
 				stream.Send("heartbeat", time.Now().Format(time.RFC3339))
 			}
@@ -1411,14 +1687,14 @@ func (s *Server) humaUploadSession(
 		return nil, apiError(http.StatusInternalServerError, "failed to save upload")
 	}
 	defer func() { _ = os.RemoveAll(upload.tempDir) }()
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentClaude, parser.ProviderConfig{Machine: machine},
 	)
 	if !ok {
 		return nil, apiError(http.StatusInternalServerError,
 			"claude provider unavailable")
 	}
-	uploader, ok := provider.(parser.ClaudeUploadParser)
+	uploader, ok := provider.(claude.ClaudeUploadParser)
 	if !ok {
 		return nil, apiError(http.StatusInternalServerError,
 			"claude provider does not support uploads")
@@ -1430,8 +1706,10 @@ func (s *Server) humaUploadSession(
 		return nil, apiError(http.StatusBadRequest,
 			fmt.Sprintf("parsing session: %v", err))
 	}
-	if len(results) == 0 {
-		return nil, apiError(http.StatusBadRequest, "no sessions parsed from upload")
+	if !slices.ContainsFunc(results, func(result parser.ParseResult) bool {
+		return len(result.Messages) > 0
+	}) {
+		return nil, apiError(http.StatusBadRequest, "no Claude Code messages found in upload")
 	}
 	stem := strings.TrimSuffix(safeName, ".jsonl")
 	if results[0].Session.ID != stem && parser.IsValidSessionID(results[0].Session.ID) {
@@ -1442,8 +1720,13 @@ func (s *Server) humaUploadSession(
 	}
 	writes := make([]db.SessionBatchWrite, len(results))
 	for i, pr := range results {
-		writes[i] = sessionBatchWriteFromParsed(pr.Session, pr.Messages)
+		writes[i], err = sessionBatchWriteFromParsed(ctx, pr.Session, pr.Messages)
+		if err != nil {
+			return nil, err
+		}
 		writes[i].RejectMessageCountDecrease = !in.AllowShorter
+		writes[i].KeepTrashedCopyOnlyOnPinLoss = true
+		writes[i].ReplaceOnlyUnder = filepath.Join(s.cfg.DataDir, "uploads")
 	}
 	var commitErr error
 	var uploadCommit committedUpload
@@ -1466,6 +1749,12 @@ func (s *Server) humaUploadSession(
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
 		}
+		if other, ok := errors.AsType[*db.SessionFromOtherSourceError](err); ok {
+			return nil, apiError(http.StatusConflict, fmt.Sprintf(
+				"session upload rejected: session %s is in the archive already and did not come from an upload",
+				other.SessionID,
+			))
+		}
 		if shorter, ok := errors.AsType[*db.SessionWouldShortenError](err); ok {
 			return nil, apiError(http.StatusConflict, fmt.Sprintf(
 				"session upload rejected: session %s has %d messages, upload has %d; retry with allow_shorter=true",
@@ -1486,7 +1775,7 @@ func (s *Server) humaUploadSession(
 	if s.broadcaster != nil {
 		s.broadcaster.Emit("sessions")
 	}
-	main := results[0]
+	main := writes[0]
 	return &jsonOutput[uploadSessionResponse]{
 		Body: uploadSessionResponse{
 			SessionID: main.Session.ID,
@@ -1503,23 +1792,34 @@ type resumeSessionInput struct {
 	Body resumeRequest
 }
 
+var claudeSubagentID = regexp.MustCompile(`(^|~)(claude:)?agent-[^~]*(~[0-9a-f]{64})?$`)
+
+// isClaudeSubagent reports whether id, the one the provider knows the session
+// by, names a subagent transcript. A listed ID can't say: a hosted listing
+// renames sessions.
+func isClaudeSubagent(session *db.Session, id string) bool {
+	return session.Agent == "claude" &&
+		(session.RelationshipType == "subagent" || session.RelationshipType == "fork") &&
+		claudeSubagentID.MatchString(id)
+}
+
 func (s *Server) humaResumeSession(
 	ctx context.Context,
 	in *resumeSessionInput,
 ) (*jsonOutput[resumeResponse], error) {
-	session, err := s.db.GetSessionFull(ctx, in.ID)
+	session, err := s.resumeSession(ctx, in.ID)
 	if err != nil {
-		return nil, internalError("resume: session lookup failed", err)
-	}
-	if session == nil || session.DeletedAt != nil {
-		return nil, apiError(http.StatusNotFound, "session not found")
+		return nil, err
 	}
 	req := in.Body
 	host, rawID := parser.StripHostPrefix(in.ID)
-	if host != "" && (!req.CommandOnly || req.FromOrdinal != nil) {
+	if host != "" && req.FromOrdinal != nil {
 		return nil, apiError(http.StatusBadRequest, "cannot resume remote session")
 	}
-	tmpl, ok := resumeAgents[session.Agent]
+	if session.Agent == "gemini" && session.RelationshipType == "subagent" {
+		return nil, apiError(http.StatusBadRequest, "Gemini subagents cannot be resumed")
+	}
+	tmpl, ok := launch.ResumeAgents[session.Agent]
 	if !ok {
 		return nil, apiError(http.StatusBadRequest,
 			fmt.Sprintf("agent %q does not support resume", session.Agent))
@@ -1532,10 +1832,6 @@ func (s *Server) humaResumeSession(
 		if !req.ForkSession {
 			return nil, apiError(http.StatusBadRequest,
 				"message-point fork requires fork_session")
-		}
-		if req.OpenerID != "" {
-			return nil, apiError(http.StatusBadRequest,
-				"message-point fork does not support opener_id")
 		}
 		if *req.FromOrdinal < 0 {
 			return nil, apiError(http.StatusBadRequest,
@@ -1555,93 +1851,24 @@ func (s *Server) humaResumeSession(
 		if messageIdx < 0 {
 			return nil, apiError(http.StatusNotFound, "message not found")
 		}
-		if !req.CommandOnly && s.db.ReadOnly() {
-			return nil, apiError(http.StatusNotImplemented,
-				"session launch not available in remote mode")
+		before, complete, err := launch.MessagesBeforeFork(ctx, s.db, session, msgs)
+		if err != nil {
+			return nil, internalError("resume: parent message lookup failed", err)
 		}
-		promptPath, err := writeClaudeMessagePointPrompt(
-			session, msgs[:messageIdx+1], *req.FromOrdinal,
+		promptPath, err := launch.WriteClaudeMessagePointPrompt(
+			session, before, msgs[:messageIdx+1], complete, *req.FromOrdinal,
 		)
 		if err != nil {
 			return nil, internalError("resume: prompt render failed", err)
 		}
-		launchDir, _ := resolveResumePaths(session)
-		launchCmd := claudeMessagePointLaunchCommand(
-			promptPath, req.SkipPermissions,
-		)
-		responseCmd := claudeMessagePointResponseCommand(
+		launchDir, _ := launch.ResolveResumePaths(session)
+		responseCmd := launch.ClaudeMessagePointResponseCommand(
 			promptPath, req.SkipPermissions, launchDir, runtime.GOOS,
 		)
-		if req.CommandOnly {
-			return &jsonOutput[resumeResponse]{
-				Body: resumeResponse{
-					Launched: false,
-					Command:  responseCmd,
-					Cwd:      launchDir,
-				},
-			}, nil
-		}
-		s.mu.RLock()
-		termCfg := s.cfg.Terminal
-		s.mu.RUnlock()
-		if termCfg.Mode == string(terminalModeClipboard) {
-			return &jsonOutput[resumeResponse]{
-				Body: resumeResponse{
-					Launched: false,
-					Command:  responseCmd,
-					Cwd:      launchDir,
-				},
-			}, nil
-		}
-		detectCwd := launchDir
-		if termCfg.Mode == string(terminalModeAuto) {
-			detectCwd = resumeLaunchCwd(
-				session.Agent, "auto", runtime.GOOS, launchDir,
-			)
-		}
-		termBin, termArgs, termName, termErr := detectTerminal(
-			launchCmd, detectCwd, termCfg,
-		)
-		if termErr != nil {
-			log.Printf("resume: terminal detection failed: %v", termErr)
-			return &jsonOutput[resumeResponse]{
-				Body: resumeResponse{
-					Launched: false,
-					Command:  responseCmd,
-					Cwd:      launchDir,
-					Error:    "no_terminal_found",
-				},
-			}, nil
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		// A resumed terminal belongs to the user and outlives this request.
-		proc := exec.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
-		proc.Stdout = nil
-		proc.Stderr = nil
-		proc.Stdin = nil
-		if detectCwd != "" {
-			proc.Dir = detectCwd
-		}
-		if err := proc.Start(); err != nil {
-			log.Printf("resume: launch failed via %s: %v", termName, err)
-			return &jsonOutput[resumeResponse]{
-				Body: resumeResponse{
-					Launched: false,
-					Command:  responseCmd,
-					Cwd:      launchDir,
-					Error:    "launch_failed",
-				},
-			}, nil
-		}
-		go func() { _ = proc.Wait() }()
 		return &jsonOutput[resumeResponse]{
 			Body: resumeResponse{
-				Launched: true,
-				Terminal: termName,
-				Command:  responseCmd,
-				Cwd:      launchDir,
+				Command: responseCmd,
+				Cwd:     launchDir,
 			},
 		}, nil
 	}
@@ -1653,17 +1880,24 @@ func (s *Server) humaResumeSession(
 			return nil, internalError("resume identity", err)
 		}
 	}
-	if s.db.ReadOnly() && !req.CommandOnly {
-		return nil, apiError(http.StatusNotImplemented,
-			"session launch not available in remote mode")
+	if isClaudeSubagent(session, rawID) {
+		return nil, apiError(http.StatusBadRequest,
+			"Claude Code cannot resume a subagent; resume the session that started it")
+	}
+	if err := antigravityResumeError(session, host, rawID, s.db.ReadOnly()); err != nil {
+		return nil, err
+	}
+	if s.transcriptGone(ctx, session, host) {
+		return nil, apiErrorWithCode(http.StatusConflict,
+			"transcript_missing", "original transcript is gone")
 	}
 	model := ""
-	if resumeAgentNeedsModel(session.Agent) {
+	if launch.ResumeAgentNeedsModel(session.Agent) {
 		counts, err := s.db.GetResumeModelCounts(ctx, session.ID)
 		if err != nil {
 			return nil, internalError("resume: model lookup failed", err)
 		}
-		model = primaryResumeModel(counts)
+		model = launch.PrimaryResumeModel(counts)
 	}
 	resumeTarget := rawID
 	if session.Agent == string(parser.AgentPi) && session.FilePath != nil &&
@@ -1673,195 +1907,92 @@ func (s *Server) humaResumeSession(
 			resumeTarget = strings.TrimPrefix(resumeTarget, host+":")
 		}
 	}
-	cmd := resumeCommand(session.Agent, tmpl, resumeTarget, model)
-	if session.Agent == "claude" {
-		if req.SkipPermissions {
-			cmd += " --dangerously-skip-permissions"
-		}
-		if req.ForkSession {
-			cmd += " --fork-session"
-		}
-	}
 	var launchDir, workspaceDir string
-	if host != "" {
+	if host != "" || (session.Agent == "gemini" && s.db.ReadOnly()) {
 		launchDir = session.Cwd
 	} else {
-		launchDir, workspaceDir = resolveResumePaths(session)
+		launchDir, workspaceDir = launch.ResolveResumePaths(session)
 	}
-	if session.Agent == "cursor" && workspaceDir != "" {
-		cmd += " --workspace " + shellQuote(workspaceDir)
+	buildCmd := func(quote func(string) string) string {
+		cmd := launch.ResumeCommandQuoted(session.Agent, tmpl, resumeTarget, model, quote)
+		if session.Agent == "claude" {
+			if req.SkipPermissions {
+				cmd += " --dangerously-skip-permissions"
+			}
+			if req.ForkSession {
+				cmd += " --fork-session"
+			}
+		}
+		if session.Agent == "cursor" && workspaceDir != "" {
+			cmd += " --workspace " + quote(workspaceDir)
+		}
+		return cmd
 	}
-	responseCmd := cmd
+	// Users paste the copied command on the recording machine, so it uses that machine's shell.
+	responseCmd := buildCmd(launch.ShellQuote)
+	sourcePath := ""
+	if session.FilePath != nil {
+		sourcePath = strings.TrimPrefix(*session.FilePath, host+":")
+	}
+	if launch.WindowsPath(launchDir) || launch.WindowsPath(sourcePath) {
+		responseCmd = buildCmd(launch.PowerShellArg)
+	}
 	switch session.Agent {
+	case "antigravity-cli", "gemini":
+		responseCmd = launch.CommandWithDir(responseCmd, launchDir)
 	case "claude", "kiro", "pi":
 		if host != "" {
-			responseCmd = commandWithDir(cmd, launchDir)
+			responseCmd = launch.CommandWithDir(responseCmd, launchDir)
 		} else {
-			responseCmd = commandWithCwd(cmd, launchDir)
+			responseCmd = launch.CommandWithCwd(responseCmd, launchDir)
 		}
 	}
-	if req.CommandOnly {
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: false,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-			},
-		}, nil
-	}
-	if req.OpenerID != "" {
-		return s.humaResumeWithOpener(ctx, session, rawID, cmd, responseCmd, launchDir, req.OpenerID)
-	}
-	s.mu.RLock()
-	termCfg := s.cfg.Terminal
-	s.mu.RUnlock()
-	if termCfg.Mode == string(terminalModeClipboard) {
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: false,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-			},
-		}, nil
-	}
-	detectCwd := launchDir
-	if termCfg.Mode == string(terminalModeAuto) {
-		detectCwd = resumeLaunchCwd(
-			session.Agent, "auto", runtime.GOOS, launchDir,
-		)
-	}
-	termBin, termArgs, termName, termErr := detectTerminal(cmd, detectCwd, termCfg)
-	if termErr != nil {
-		log.Printf("resume: terminal detection failed: %v", termErr)
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: false,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-				Error:    "no_terminal_found",
-			},
-		}, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	// A resumed terminal belongs to the user and outlives this request.
-	proc := exec.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
-	proc.Stdout = nil
-	proc.Stderr = nil
-	proc.Stdin = nil
-	if detectCwd != "" {
-		proc.Dir = detectCwd
-	}
-	if err := proc.Start(); err != nil {
-		log.Printf("resume: terminal start failed: %v", err)
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: false,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-				Error:    "terminal_launch_failed",
-			},
-		}, nil
-	}
-	go func() { _ = proc.Wait() }()
 	return &jsonOutput[resumeResponse]{
 		Body: resumeResponse{
-			Launched: true,
-			Terminal: termName,
-			Command:  responseCmd,
-			Cwd:      launchDir,
+			Command: responseCmd,
+			Cwd:     launchDir,
 		},
 	}, nil
 }
 
-func (s *Server) humaResumeWithOpener(ctx context.Context,
-	session *db.Session,
-	rawID string,
-	cmd string,
-	responseCmd string,
-	launchDir string,
-	openerID string,
-) (*jsonOutput[resumeResponse], error) {
-	openers := detectOpeners()
-	var opener *Opener
-	for i := range openers {
-		if openers[i].ID == openerID {
-			opener = &openers[i]
-			break
+// transcriptGone reports whether Claude Code's transcript for a local session
+// has been deleted. A transcript that can't be read doesn't count, and neither
+// does a source that lives elsewhere: remote sessions and mirrored or hosted
+// archives.
+func (s *Server) transcriptGone(
+	ctx context.Context, session *db.Session, host string,
+) bool {
+	local, ok := s.db.(*archivedb.DB)
+	if !ok || local.ReadOnly() || s.cfg.HostedRawMode() || host != "" ||
+		session.Agent != "claude" ||
+		session.FilePath == nil || *session.FilePath == "" {
+		return false
+	}
+	if s.syncEngineForLocal(ctx, local).FindSourceFile(ctx, session.ID) != "" {
+		return false
+	}
+	_, err := os.Stat(*session.FilePath)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+func antigravityResumeError(session *db.Session, host, rawID string, mirrorCopy bool) error {
+	if session.Agent != "antigravity-cli" {
+		return nil
+	}
+	if antigravity.IsAntigravityCLIImplicitID(rawID) {
+		return apiError(http.StatusBadRequest, "implicit Antigravity CLI sessions do not support resume")
+	}
+	if session.Cwd == "" || (host == "" && !mirrorCopy && !launch.IsDir(session.Cwd)) {
+		return apiError(http.StatusConflict, "session workspace is unavailable")
+	}
+	if session.FilePath != nil && *session.FilePath != "" {
+		path := filepath.FromSlash(strings.ReplaceAll(*session.FilePath, `\`, "/"))
+		root, ok := antigravity.AntigravityCLISessionRoot(path)
+		if !ok || !strings.HasSuffix(filepath.ToSlash(root), "/.gemini/antigravity-cli") {
+			return apiError(http.StatusConflict, "resuming Antigravity CLI sessions from isolated profiles is unsupported")
 		}
 	}
-	if opener == nil {
-		return nil, apiError(http.StatusBadRequest,
-			fmt.Sprintf("opener %q not found", openerID))
-	}
-	if opener.ID == "claude-desktop" {
-		if session.Agent != "claude" {
-			return nil, apiError(http.StatusBadRequest,
-				"Claude Desktop resume only supports Claude sessions")
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		proc := launchClaudeDesktop(context.WithoutCancel(ctx), rawID, launchDir)
-		if err := proc.Start(); err != nil {
-			log.Printf("resume: Claude Desktop launch failed: %v", err)
-			return &jsonOutput[resumeResponse]{
-				Body: resumeResponse{
-					Launched: false,
-					Command:  responseCmd,
-					Cwd:      launchDir,
-					Error:    "desktop_launch_failed",
-				},
-			}, nil
-		}
-		go func() { _ = proc.Wait() }()
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: true,
-				Terminal: opener.Name,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-			},
-		}, nil
-	}
-	openerCwd := resumeLaunchCwd(
-		session.Agent, opener.ID, runtime.GOOS, launchDir,
-	)
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	proc := launchResumeInOpener(context.WithoutCancel(ctx), *opener, cmd, openerCwd)
-	if proc == nil {
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: false,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-				Error:    "unsupported_opener",
-			},
-		}, nil
-	}
-	if err := proc.Start(); err != nil {
-		log.Printf("resume: opener start failed: %v", err)
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: false,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-				Error:    "terminal_launch_failed",
-			},
-		}, nil
-	}
-	go func() { _ = proc.Wait() }()
-	return &jsonOutput[resumeResponse]{
-		Body: resumeResponse{
-			Launched: true,
-			Terminal: opener.Name,
-			Command:  responseCmd,
-			Cwd:      launchDir,
-		},
-	}, nil
+	return nil
 }
 
 func (s *Server) humaFileReferences(ctx context.Context, in *idPathInput) (*jsonOutput[service.FileReferencesResult], error) {
@@ -1883,4 +2014,26 @@ func fileReferencesError(err error) error {
 	default:
 		return serverError(err)
 	}
+}
+
+type sessionSourceInput struct {
+	ID string `path:"id"`
+}
+
+func (s *Server) humaSessionSourceRevision(ctx context.Context, in *sessionSourceInput) (*jsonOutput[db.SessionSourceRevision], error) {
+	store, ok := s.db.(db.SessionSourceStore)
+	if !ok {
+		return nil, apiErrorWithCode(http.StatusNotImplemented, "revision_unavailable", "this backend does not support session source revisions")
+	}
+	revision, found, err := store.SessionSourceRevision(ctx, in.ID)
+	if errors.Is(err, db.ErrSessionRevisionUnavailable) {
+		return nil, apiErrorWithCode(http.StatusNotImplemented, "revision_unavailable", "session source revision is unavailable")
+	}
+	if err != nil {
+		return nil, serverError(err)
+	}
+	if !found {
+		return nil, huma.Error404NotFound("Session not found")
+	}
+	return &jsonOutput[db.SessionSourceRevision]{Body: revision}, nil
 }

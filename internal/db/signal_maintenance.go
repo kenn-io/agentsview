@@ -125,9 +125,7 @@ func SignalInputSnapshot(s Session) (SessionSignalInputSnapshot, error) {
 // applied but before the transaction commits. It may return a nil delta to
 // decline maintenance: the write then invalidates the signal version as
 // before and the caller debounces a full recompute.
-type SignalMaintainer interface {
-	MaintainTx(ctx context.Context, q SignalQuery) (*SignalDelta, error)
-}
+type SignalMaintainer func(ctx context.Context, q SignalQuery, appended []Message) (*SignalDelta, error)
 
 // SignalQuery is the read-only in-transaction view the maintainer uses.
 // Every read reflects the transaction's uncommitted writes.
@@ -284,6 +282,26 @@ func (q signalTxQuery) SignalState(
 	return st, true, nil
 }
 
+// Match OutcomeToolResultEvent for incremental signal updates.
+const toolOutcomeStatusSQL = `COALESCE((
+    SELECT tre.status
+    FROM tool_result_events tre
+    WHERE tre.session_id = tc.session_id
+      AND tre.tool_call_message_ordinal = m.ordinal
+      AND tre.call_index = COALESCE(tc.call_index, 0)
+    ORDER BY CASE WHEN tre.source IN ('wait_output', 'subagent_notification') AND tre.status = 'errored'
+             AND NOT EXISTS (
+                 SELECT 1 FROM tool_result_events later
+                 WHERE later.session_id = tre.session_id
+                   AND later.tool_call_message_ordinal = tre.tool_call_message_ordinal
+                   AND later.call_index = tre.call_index
+                   AND later.agent_id IS tre.agent_id
+                   AND (later.event_index, later.id) > (tre.event_index, tre.id)
+             ) THEN 0 ELSE 1 END,
+             tre.event_index DESC, tre.id DESC
+    LIMIT 1
+), '')`
+
 func (q signalTxQuery) TrailingToolCalls(
 	ctx context.Context, n int,
 ) ([]ToolCallSignalFact, error) {
@@ -292,14 +310,7 @@ func (q signalTxQuery) TrailingToolCalls(
 		       tc.tool_name, tc.category, COALESCE(tc.input_json, ''),
 		       `+ToolCallResultContentSQL("tc", "m.ordinal")+`,
 		       COALESCE(tc.result_content_length, 0), COALESCE(tc.tool_use_id, ''),
-		       COALESCE((
-		           SELECT tre.status FROM tool_result_events tre
-		           WHERE tre.session_id = tc.session_id
-		             AND tre.tool_call_message_ordinal = m.ordinal
-		             AND tre.call_index = COALESCE(tc.call_index, 0)
-		           ORDER BY tre.event_index DESC, tre.id DESC
-		           LIMIT 1
-		       ), '')
+		       `+toolOutcomeStatusSQL+`
 		FROM tool_calls tc
 		JOIN messages m ON m.id = tc.message_id
 		WHERE tc.session_id = ?
@@ -375,20 +386,13 @@ func (q signalTxQuery) toolCallsByPositionChunk(
 	const eventCountSQL = `(SELECT COUNT(*) FROM (SELECT 1 FROM tool_result_events tre WHERE tre.session_id=tc.session_id AND tre.tool_call_message_ordinal=m.ordinal AND tre.call_index=COALESCE(tc.call_index,0) LIMIT 2))`
 	rows, err := q.tx.QueryContext(ctx, `
 		WITH wanted(message_ordinal, call_index) AS (
-			VALUES `+multiRowPlaceholders(len(positions), 2)+`
+			VALUES `+MultiRowPlaceholders(len(positions), 2)+`
 		)
 		SELECT m.ordinal, COALESCE(tc.call_index, 0),
 		       tc.tool_name, tc.category, COALESCE(tc.input_json, ''),
 		       `+ToolCallResultContentSQL("tc", "m.ordinal")+`,
 		       COALESCE(tc.result_content_length, 0), COALESCE(tc.tool_use_id, ''),
-		       COALESCE((
-		           SELECT tre.status FROM tool_result_events tre
-		           WHERE tre.session_id = tc.session_id
-		             AND tre.tool_call_message_ordinal = m.ordinal
-		             AND tre.call_index = COALESCE(tc.call_index, 0)
-		           ORDER BY tre.event_index DESC, tre.id DESC
-		           LIMIT 1
-		       ), ''),
+		       `+toolOutcomeStatusSQL+`,
 		       `+eventCountSQL+`,
 		       CASE WHEN `+eventCountSQL+`=1 THEN COALESCE((SELECT tre.content FROM tool_result_events tre WHERE tre.session_id=tc.session_id AND tre.tool_call_message_ordinal=m.ordinal AND tre.call_index=COALESCE(tc.call_index,0) LIMIT 1), '') ELSE '' END
 		FROM wanted
@@ -442,7 +446,7 @@ func (q signalTxQuery) toolCallsByPositionChunk(
 			multiple = append(multiple, position)
 			index[position] = i
 			args = append(args, position.MessageOrdinal, position.CallIndex)
-			if err := ensureToolCallAgentStateTx(ctx, q.tx, q.sessionID, position); err != nil {
+			if err := EnsureToolCallAgentStateTx(ctx, q.tx, q.sessionID, position); err != nil {
 				return nil, err
 			}
 		}
@@ -450,7 +454,7 @@ func (q signalTxQuery) toolCallsByPositionChunk(
 	if len(multiple) > 0 {
 		args = append(args, q.sessionID)
 		evidence, err := q.tx.QueryContext(ctx, `
-		WITH wanted(message_ordinal, call_index) AS (VALUES `+multiRowPlaceholders(len(multiple), 2)+`)
+		WITH wanted(message_ordinal, call_index) AS (VALUES `+MultiRowPlaceholders(len(multiple), 2)+`)
 		SELECT s.message_ordinal,s.call_index,s.agent_id,e.content
 		FROM wanted JOIN tool_call_occurrence_agent_state s ON s.message_ordinal=wanted.message_ordinal AND s.call_index=wanted.call_index
 		JOIN tool_result_events e ON e.session_id=s.session_id AND e.tool_call_message_ordinal=s.message_ordinal AND e.call_index=s.call_index AND e.event_index=s.latest_evidence_event_index
@@ -534,7 +538,7 @@ func (q signalTxQuery) MessageTokenUsageUpdated(ordinal int) bool {
 // persisted state token before folding a delta.
 func (db *DB) TranscriptRevision(ctx context.Context, sessionID string) (string, error) {
 	var rev string
-	if err := db.getReader().QueryRow(ctx,
+	if err := db.Reader().QueryRow(ctx,
 		`SELECT transcript_revision FROM sessions WHERE id = ?`,
 		sessionID,
 	).Scan(&rev); err != nil {
@@ -552,7 +556,7 @@ func (db *DB) TranscriptRevision(ctx context.Context, sessionID string) (string,
 // bumps the transcript revision, so only the pre-write value is meaningful.
 func (db *DB) SessionSecretsRulesVersion(ctx context.Context, sessionID string) (string, error) {
 	var ver string
-	if err := db.getReader().QueryRow(ctx,
+	if err := db.Reader().QueryRow(ctx,
 		`SELECT secrets_rules_version FROM sessions WHERE id = ?`,
 		sessionID,
 	).Scan(&ver); err != nil {
@@ -569,7 +573,7 @@ func (db *DB) GetSessionSignalState(ctx context.Context,
 	sessionID string,
 ) (SessionSignalState, bool, error) {
 	var st SessionSignalState
-	err := db.getReader().QueryRow(ctx, `
+	err := db.Reader().QueryRow(ctx, `
 		SELECT state, transcript_revision, signal_version
 		FROM session_signal_state WHERE session_id = ?`,
 		sessionID,
@@ -590,9 +594,9 @@ func (db *DB) GetSessionSignalState(ctx context.Context,
 // state row. Full recompute paths call it after their signal columns
 // commit so later incremental deltas can fold.
 func (db *DB) UpsertSessionSignalState(ctx context.Context, st SessionSignalState) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().Begin(ctx)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning signal state tx: %w", err)
 	}
@@ -615,9 +619,9 @@ func (db *DB) ReplaceSessionSignalsIfInputsMatch(ctx context.Context,
 	update SessionSignalUpdate,
 	state SessionSignalState,
 ) (bool, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().Begin(ctx)
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("beginning conditional signal recompute tx: %w", err)
 	}
@@ -628,16 +632,16 @@ func (db *DB) ReplaceSessionSignalsIfInputsMatch(ctx context.Context,
 	if err != nil || !matches {
 		return false, err
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		update = usageOnlySignalUpdate()
 		findings = nil
 		state = SessionSignalState{}
-		if err := settleUsageOnlySignalsTx(tx, sessionID); err != nil {
+		if err := SettleUsageOnlySignalsTx(tx, sessionID); err != nil {
 			return false, err
 		}
 	}
 
-	if err := replaceSecretFindingsTx(
+	if err := ReplaceSecretFindingsTx(
 		tx, sessionID, findings, update.SecretLeakCount,
 		update.SecretsRulesVersion,
 	); err != nil {
@@ -788,7 +792,7 @@ func applySignalDeltaTx(ctx context.Context,
 	addedDefinite := 0
 	for i := range d.InsertFindings {
 		f := &d.InsertFindings[i]
-		// Unlike replaceSecretFindingsTx (which overrides RulesVersion
+		// Unlike ReplaceSecretFindingsTx (which overrides RulesVersion
 		// with the caller's stamp), this path inserts f.RulesVersion
 		// verbatim. Default an un-stamped finding to the current definite
 		// version so it stays visible to current-version listings.

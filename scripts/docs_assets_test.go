@@ -329,6 +329,7 @@ func TestZensicalDocsBuildExcludesScreenshotToolchain(t *testing.T) {
 		filepath.Join("docs", "zensical-docs.sh"))
 	installScript(t, repo, filepath.Join("docs", "scripts", "first_paint.py"))
 	installScript(t, repo, filepath.Join("docs", "scripts", "hold-first-paint.js"))
+	installScript(t, repo, filepath.Join("docs", "overrides", "partials", "logo.html"))
 	pythonPath := requireRunnablePython3(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(docsDir, "stylesheets"), 0o755))
 	require.NoError(t, os.WriteFile(
@@ -416,6 +417,14 @@ printf '<urlset></urlset>\n' > site/docs/sitemap.xml
 		append(envWithout("PYTHON"), "PYTHON="+pythonPath), scriptPath, "build")
 	require.NoError(t, err, string(output))
 	assert.FileExists(t, filepath.Join(docsDir, "site", "docs", "index.md"))
+	faviconPath := filepath.Join(
+		docsDir, "site", "docs", "assets", "images", "favicon.svg",
+	)
+	assert.FileExists(t, faviconPath)
+	faviconBytes, err := os.ReadFile(faviconPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(faviconBytes), "<svg ")
+	assert.NotContains(t, string(faviconBytes), "aria-hidden")
 	assert.FileExists(t, filepath.Join(
 		docsDir, "site", "docs", "assets", "generated", "screenshots",
 		"dashboard.png",
@@ -581,7 +590,6 @@ var builtDocsRoutes = func() []string {
 		"filesystem-sync",
 		"pg-sync",
 		"hosted-raw-sync",
-		"duckdb",
 		"clickhouse-sync",
 	}
 	routes := []string{"/", "/guide/", "/docs/"}
@@ -655,6 +663,7 @@ func minimalDocsHTML(route string, ids []string) string {
 	b.WriteString(`<meta property="og:image" content="https://agentsview.io/docs/assets/static/og-image.png">`)
 	b.WriteString(`<meta property="og:image:width" content="1200">`)
 	b.WriteString(`<meta property="og:image:height" content="630">`)
+	b.WriteString(`<meta property="og:image:alt" content="AgentsView. Browse, search, and analyze your AI coding sessions.">`)
 	b.WriteString(`<meta property="og:type" content="website">`)
 	b.WriteString(`<meta property="og:site_name" content="AgentsView">`)
 	b.WriteString(`<meta name="twitter:card" content="summary_large_image">`)
@@ -697,6 +706,7 @@ func writeStaticAssets(t *testing.T, dir, content string) {
 	files := []string{
 		"architecture.svg",
 		"og-image.png",
+		"og-image-square.png",
 	}
 	writeAssetFiles(t, dir, files, content)
 }
@@ -756,7 +766,6 @@ func writeGeneratedAssets(t *testing.T, dir, content string) {
 		"screenshots/open-session.png",
 		"screenshots/project-breakdown.png",
 		"screenshots/project-mapping-bulk.png",
-		"screenshots/publish-modal.png",
 		"screenshots/recall-corpus.png",
 		"screenshots/recent-edits.png",
 		"screenshots/remote-resume-command.png",
@@ -798,7 +807,6 @@ func writeGeneratedAssets(t *testing.T, dir, content string) {
 		"screenshots/tool-usage.png",
 		"screenshots/top-sessions.png",
 		"screenshots/top-skills.png",
-		"screenshots/trends.png",
 		"screenshots/usage-attribution.png",
 		"screenshots/usage-cache-efficiency.png",
 		"screenshots/usage-cost-trend.png",

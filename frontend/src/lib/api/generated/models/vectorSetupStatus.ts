@@ -5,11 +5,14 @@
 export interface VectorSetupStatus {
   action: string;
   busy: boolean;
+  can_turn_off?: boolean;
   downloaded_bytes: number;
   enabled: boolean;
   error?: string;
   installing: boolean;
   missing_bytes: number;
   provider: string;
+  recall_auto_enabled: boolean;
+  server?: string;
   total_bytes: number;
 }

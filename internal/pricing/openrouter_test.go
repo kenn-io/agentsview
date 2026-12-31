@@ -136,6 +136,29 @@ func TestCatalogReconcileRetiresShadowedPrevious(t *testing.T) {
 	assert.Equal(t, []string{"minimax/minimax-m3"}, retired)
 }
 
+func TestCatalogReconcileDoesNotMutateLiteLLMBackingArray(t *testing.T) {
+	backing := []ModelPricing{
+		{ModelPattern: "acme/base"},
+		{ModelPattern: "acme/sentinel"},
+	}
+	c := Catalog{
+		LiteLLM: backing[:1],
+		OpenRouter: []ModelPricing{
+			{ModelPattern: "acme/or-1"},
+			{ModelPattern: "acme/or-2"},
+		},
+	}
+
+	prices1, _, _ := c.Reconcile([]string{"acme/or-2"}, nil)
+	assert.Equal(t, "acme/sentinel", backing[1].ModelPattern)
+
+	prices2, _, _ := c.Reconcile([]string{"acme/or-1"}, nil)
+	require.Len(t, prices1, 2)
+	require.Len(t, prices2, 2)
+	assert.Equal(t, "acme/or-1", prices1[1].ModelPattern)
+	assert.Equal(t, "acme/or-2", prices2[1].ModelPattern)
+}
+
 func TestShadowedPatterns(t *testing.T) {
 	catalog := []string{"minimax/MiniMax-M3", "acme/listed", "Bare-Model"}
 

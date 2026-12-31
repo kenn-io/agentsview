@@ -1,9 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import {
-    SplitResizeHandle,
-    type SplitResizeEvent,
-  } from "@kenn-io/kit-ui";
+  import { SplitResizeHandle, type SplitResizeEvent } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import {
     SIDEBAR_DESKTOP_BREAKPOINT,
@@ -25,7 +22,6 @@
   import { sync } from "../../stores/sync.svelte.js";
   import {
     ActivityIcon,
-    ChartColumnIcon,
     DatabaseIcon,
     Grid2x2Icon,
     LayoutGridIcon,
@@ -47,82 +43,49 @@
   let layoutElement = $state<HTMLElement | null>(null);
   let layoutWidth = $state<number | null>(null);
   let viewportWidth = $state(
-    typeof window === "undefined"
-      ? SIDEBAR_DESKTOP_BREAKPOINT
-      : window.innerWidth,
+    typeof window === "undefined" ? SIDEBAR_DESKTOP_BREAKPOINT : window.innerWidth,
   );
   let resizeStartWidth = 0;
   let vitalsResizeStartWidth = 0;
 
-  const isDesktop = $derived(
-    isDesktopSidebarLayout(viewportWidth),
-  );
-  const currentLayoutWidth = $derived(
-    layoutWidth ?? viewportWidth,
-  );
+  const isDesktop = $derived(isDesktopSidebarLayout(viewportWidth));
+  const currentLayoutWidth = $derived(layoutWidth ?? viewportWidth);
   const vitalsVisible = $derived(
-    Boolean(vitals) &&
-      isDesktop &&
-      ui.vitalsOpen &&
-      sessions.activeSessionId !== null,
+    Boolean(vitals) && isDesktop && ui.vitalsOpen && sessions.activeSessionId !== null,
   );
   // The two panes share one width budget with the content column. When space
   // runs out, pane minimums win, then the content minimum, then preferred
   // widths: the sidebar clamp reserves the vitals panel's minimum footprint,
   // and the vitals clamp yields whatever the actual sidebar leaves over.
   function sidebarLayoutWidth(layoutWidthNow: number): number {
-    const vitalsReservedWidth = vitalsVisible
-      ? VITALS_WIDTH_MIN + SPLIT_HANDLE_SIZE
-      : 0;
+    const vitalsReservedWidth = vitalsVisible ? VITALS_WIDTH_MIN + SPLIT_HANDLE_SIZE : 0;
 
-    return Math.max(
-      0,
-      layoutWidthNow - SPLIT_HANDLE_SIZE - vitalsReservedWidth,
-    );
+    return Math.max(0, layoutWidthNow - SPLIT_HANDLE_SIZE - vitalsReservedWidth);
   }
   const sidebarWidth = $derived(
     isDesktop
-      ? clampSidebarWidthForLayout(
-          ui.sidebarWidth,
-          sidebarLayoutWidth(currentLayoutWidth),
-        )
+      ? clampSidebarWidthForLayout(ui.sidebarWidth, sidebarLayoutWidth(currentLayoutWidth))
       : SIDEBAR_WIDTH_DEFAULT,
   );
   const sidebarMaxWidth = $derived(
-    clampSidebarWidthForLayout(
-      SIDEBAR_WIDTH_STORAGE_MAX,
-      sidebarLayoutWidth(currentLayoutWidth),
-    ),
+    clampSidebarWidthForLayout(SIDEBAR_WIDTH_STORAGE_MAX, sidebarLayoutWidth(currentLayoutWidth)),
   );
-  const vitalsAvailableWidth = $derived(
-    vitalsLayoutWidth(currentLayoutWidth),
-  );
+  const vitalsAvailableWidth = $derived(vitalsLayoutWidth(currentLayoutWidth));
   const vitalsWidth = $derived(
     isDesktop
-      ? clampVitalsWidthForLayout(
-          ui.vitalsWidth,
-          vitalsAvailableWidth,
-        )
+      ? clampVitalsWidthForLayout(ui.vitalsWidth, vitalsAvailableWidth)
       : VITALS_WIDTH_DEFAULT,
   );
   const vitalsMaxWidth = $derived(
-    clampVitalsWidthForLayout(
-      VITALS_WIDTH_STORAGE_MAX,
-      vitalsAvailableWidth,
-    ),
+    clampVitalsWidthForLayout(VITALS_WIDTH_STORAGE_MAX, vitalsAvailableWidth),
   );
 
   // Width left for the content column and vitals panel once the sidebar and
   // both handles are spoken for.
   function vitalsLayoutWidth(layoutWidthNow: number): number {
-    const sidebarTotalWidth = ui.sidebarOpen
-      ? sidebarWidth + SPLIT_HANDLE_SIZE
-      : 0;
+    const sidebarTotalWidth = ui.sidebarOpen ? sidebarWidth + SPLIT_HANDLE_SIZE : 0;
 
-    return Math.max(
-      0,
-      layoutWidthNow - sidebarTotalWidth - SPLIT_HANDLE_SIZE,
-    );
+    return Math.max(0, layoutWidthNow - sidebarTotalWidth - SPLIT_HANDLE_SIZE);
   }
   function handleBackdropClick() {
     ui.closeSidebar();
@@ -137,12 +100,9 @@
 
   function measureLayoutWidth(): number {
     const measuredWidth =
-      layoutElement?.getBoundingClientRect().width ??
-      layoutElement?.clientWidth ??
-      viewportWidth;
+      layoutElement?.getBoundingClientRect().width ?? layoutElement?.clientWidth ?? viewportWidth;
 
-    const nextLayoutWidth =
-      measuredWidth > 0 ? measuredWidth : viewportWidth;
+    const nextLayoutWidth = measuredWidth > 0 ? measuredWidth : viewportWidth;
 
     layoutWidth = nextLayoutWidth;
     return nextLayoutWidth;
@@ -188,10 +148,7 @@
   });
 
   $effect(() => {
-    if (
-      !layoutElement ||
-      typeof ResizeObserver === "undefined"
-    ) {
+    if (!layoutElement || typeof ResizeObserver === "undefined") {
       return;
     }
 
@@ -204,7 +161,6 @@
       observer.disconnect();
     };
   });
-
 </script>
 
 <svelte:window bind:innerWidth={viewportWidth} />
@@ -248,14 +204,6 @@
       >
         <ActivityIcon size="12" strokeWidth="2" aria-hidden="true" />
         {m.nav_activity()}
-      </button>
-      <button
-        class="mobile-nav-btn"
-        class:active={router.route === "trends"}
-        onclick={() => mobileNav("trends")}
-      >
-        <ChartColumnIcon size="12" strokeWidth="2" aria-hidden="true" />
-        {m.nav_trends()}
       </button>
       <button
         class="mobile-nav-btn"
@@ -338,6 +286,7 @@
   {#if vitalsVisible}
     <SplitResizeHandle
       ariaLabel={m.session_vitals_resize()}
+      edge="end"
       ariaValueMin={VITALS_WIDTH_MIN}
       ariaValueMax={vitalsMaxWidth}
       ariaValueNow={vitalsWidth}
@@ -354,9 +303,7 @@
 <style>
   .layout {
     display: flex;
-    height: calc(
-      100vh - var(--header-height, 40px) - var(--status-bar-height, 24px)
-    );
+    height: calc(100vh - var(--header-height, 40px) - var(--status-bar-height, 24px));
     overflow: hidden;
     position: relative;
   }
@@ -367,7 +314,7 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    background: var(--bg-surface);
+    background: var(--bg-sidebar, var(--bg-surface));
   }
 
   .sidebar:not(.open) {
@@ -448,7 +395,9 @@
       color: var(--text-muted);
       border-radius: var(--radius-sm);
       white-space: nowrap;
-      transition: background 0.12s, color 0.12s;
+      transition:
+        background 0.12s,
+        color 0.12s;
     }
 
     .mobile-nav-btn:hover {
@@ -458,11 +407,7 @@
 
     .mobile-nav-btn.active {
       color: var(--accent-blue);
-      background: color-mix(
-        in srgb,
-        var(--accent-blue) 8%,
-        transparent
-      );
+      background: color-mix(in srgb, var(--accent-blue) 8%, transparent);
     }
   }
 </style>

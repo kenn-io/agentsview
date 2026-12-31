@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -23,6 +24,7 @@ import (
 // kimi-work: ID prefix, skip auxiliary daimon sessions entirely, and
 // SyncSingleSession must re-derive the same identity on resync.
 func TestSyncPathsAndSingleSession_KimiWork(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -156,7 +158,7 @@ func TestSyncKimiWorkMissingModelPricesAcrossK3Cutoff(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			result, err := testDB.GetDailyUsage(
 				t.Context(),
-				db.UsageFilter{
+				usagedb.UsageFilter{
 					From:     tt.day,
 					To:       tt.day,
 					Agent:    string(parser.AgentKimiWork),

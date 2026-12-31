@@ -5,6 +5,7 @@ import {
   type GetApiV1ActivityReportParams,
 } from "./generated/index";
 import { consumeEvents } from "./client.js";
+import { parseContractJson, stringField } from "./runtime.js";
 
 export interface ActivityReportProgress {
   phase: "loading_sessions" | "loading_usage" | "scanning_activity" | "finalizing" | "done";
@@ -44,9 +45,10 @@ export async function fetchActivityReport(
     return consumeEvents<Report>(
       res,
       ({ event, data }) => {
-        if (event === "progress") onProgress?.(JSON.parse(data));
-        if (event === "report") return JSON.parse(data);
-        if (event === "error") throw new Error(JSON.parse(data).error ?? "Activity report failed");
+        if (event === "progress") onProgress?.(parseContractJson<ActivityReportProgress>(data));
+        if (event === "report") return parseContractJson<Report>(data);
+        if (event === "error")
+          throw new Error(stringField(JSON.parse(data), "error") ?? "Activity report failed");
       },
       "Activity report stream ended without a report event",
     );

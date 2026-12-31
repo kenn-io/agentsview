@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -14,11 +15,15 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/timeutil"
+	"go.kenn.io/kit/textcut"
 )
 
 func (s *Server) registerFrictionRoutes() {
@@ -30,6 +35,7 @@ func (s *Server) registerFrictionRoutes() {
 	s.raw(group, http.MethodGet, "/friction/digests/{date}/md",
 		"Get friction digest as Markdown", "text/markdown", s.humaFrictionDigestMarkdown)
 	s.get(group, "/friction/findings", "List friction findings", s.humaListFrictionFindings)
+	s.get(group, "/friction/groups", "List friction error groups", s.humaListFrictionErrorGroups)
 	s.get(group, "/friction/patterns", "List friction patterns", s.humaListFrictionPatterns)
 	s.postLong(group, "/friction/run", "Run friction review", s.humaRunFrictionReview)
 	s.post(group, "/diagnostics", "Append a diagnostic", s.humaAppendDiagnostic)
@@ -54,6 +60,11 @@ type frictionFindingsInput struct {
 	Fingerprint string `query:"fingerprint" doc:"Pattern fingerprint (fl1:<sha256>)"`
 	Limit       int    `query:"limit" doc:"Page size, 1-1000 (default 100)"`
 	Cursor      string `query:"cursor" doc:"Cursor from next_cursor"`
+}
+
+type frictionErrorGroupsInput struct {
+	SessionID string `query:"session_id" doc:"Only count calls in this session"`
+	Limit     int    `query:"limit" doc:"Maximum groups, 1-1000 (default 100)"`
 }
 
 type frictionPatternsInput struct {
@@ -95,6 +106,7 @@ type frictionDigestResponse struct {
 	BuiltAt         time.Time         `json:"built_at"`
 	Revision        int               `json:"revision"`
 	SessionsScanned int               `json:"sessions_scanned"`
+	SessionsSkipped []string          `json:"sessions_skipped,omitempty"`
 	MarkdownSHA256  string            `json:"markdown_sha256"`
 	WebURL          string            `json:"web_url,omitempty" doc:"Friction Log page for this digest when public_url is set"`
 	Summary         frictionSummary   `json:"summary"`
@@ -127,6 +139,7 @@ type frictionSummary struct {
 	Date            string              `json:"date"`
 	SchemaVersion   int                 `json:"schema_version"`
 	SessionsScanned int                 `json:"sessions_scanned"`
+	SessionsSkipped int                 `json:"sessions_skipped,omitzero"`
 	Corrections     int                 `json:"corrections"`
 	Errors          int                 `json:"errors"`
 	Workarounds     int                 `json:"workarounds"`
@@ -171,20 +184,25 @@ type frictionFindingsResponse struct {
 }
 
 type frictionFindingItem struct {
-	SessionID      string     `json:"session_id"`
-	Kind           string     `json:"kind"`
-	Detector       string     `json:"detector"`
-	MessageOrdinal *int       `json:"message_ordinal"`
-	CallIndex      *int       `json:"call_index"`
-	ToolName       string     `json:"tool_name"`
-	Label          string     `json:"label"`
-	Text           string     `json:"text"`
-	Evidence       string     `json:"evidence"`
-	Title          string     `json:"title"`
-	Fingerprint    string     `json:"fingerprint"`
-	OccurredAt     *time.Time `json:"occurred_at"`
-	Seq            int        `json:"seq"`
-	RulesVersion   string     `json:"rules_version"`
+	SessionID      string            `json:"session_id"`
+	Kind           string            `json:"kind"`
+	Detector       string            `json:"detector"`
+	MessageOrdinal *int              `json:"message_ordinal"`
+	CallIndex      *int              `json:"call_index"`
+	ToolName       string            `json:"tool_name"`
+	Label          string            `json:"label"`
+	Text           string            `json:"text"`
+	Evidence       string            `json:"evidence"`
+	Title          string            `json:"title"`
+	Fingerprint    string            `json:"fingerprint"`
+	OccurredAt     *time.Time        `json:"occurred_at"`
+	Seq            int               `json:"seq"`
+	RulesVersion   string            `json:"rules_version"`
+	Retry          *db.FrictionRetry `json:"retry,omitempty" doc:"First later call in this session with the same tool and retained input and an explicitly successful outcome, when available."`
+}
+
+type frictionErrorGroupsResponse struct {
+	Groups []frictiondb.FrictionErrorGroup `json:"groups"`
 }
 
 type frictionPatternsResponse struct {
@@ -212,10 +230,24 @@ type frictionRunResponse struct {
 	Reports []frictionRunReport `json:"reports"`
 }
 
+// frictionRunConflictError is a failed run's error that still lists the days
+// the run saved before it failed.
+type frictionRunConflictError struct {
+	Status  int                 `json:"-"`
+	Message string              `json:"error"`
+	Reports []frictionRunReport `json:"reports"`
+}
+
+func (e *frictionRunConflictError) Error() string { return e.Message }
+
+func (e *frictionRunConflictError) GetStatus() int { return e.Status }
+
 type frictionRunReport struct {
 	Date    string          `json:"date"`
 	Written bool            `json:"written"`
 	Summary frictionSummary `json:"summary"`
+	// SessionsPending counts sessions a dry run left out because they still need review.
+	SessionsPending int `json:"sessions_pending"`
 }
 
 // --- validation and helpers ---
@@ -231,9 +263,9 @@ func validateFrictionEnum(field, value string, allowed []string) error {
 }
 
 func validateFrictionLimit(n int) error {
-	if n < 0 || n > db.MaxFrictionListLimit {
+	if n < 0 || n > frictiondb.MaxFrictionListLimit {
 		return apiError(http.StatusBadRequest,
-			fmt.Sprintf("limit must be between 1 and %d", db.MaxFrictionListLimit))
+			fmt.Sprintf("limit must be between 1 and %d", frictiondb.MaxFrictionListLimit))
 	}
 	return nil
 }
@@ -242,7 +274,7 @@ func frictionStoreError(logPrefix string, err error) error {
 	if handled := handleHumaReadOnly(err); handled != nil {
 		return handled
 	}
-	if errors.Is(err, db.ErrInvalidCursor) {
+	if errors.Is(err, listingdb.ErrInvalidCursor) {
 		return apiError(http.StatusBadRequest, "invalid cursor")
 	}
 	return internalError(logPrefix, err)
@@ -250,8 +282,8 @@ func frictionStoreError(logPrefix string, err error) error {
 
 // frictionReader returns the store's Friction Log reads. Mirrors that do not
 // store friction tables answer 501, like other remote-only gaps.
-func (s *Server) frictionReader() (db.FrictionReader, error) {
-	fr, ok := s.db.(db.FrictionReader)
+func (s *Server) frictionReader() (frictiondb.FrictionReader, error) {
+	fr, ok := s.db.(frictiondb.FrictionReader)
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "the Friction Log is not available from this backend")
 	}
@@ -289,8 +321,8 @@ func frictionSignalItems(sigs []friction.Signal, base string) []frictionSignal {
 		item := frictionSignal{
 			Kind: string(sig.Kind), Detector: sig.Detector, SubjectID: sig.SubjectID,
 			SubjectKind: cmp.Or(sig.SubjectKind, friction.SubjectSession),
-			Title:       sig.Title(), Fingerprint: sig.Fingerprint(), Text: sig.Text,
-			ToolName: sig.ToolName, Label: sig.Label, Evidence: sig.Evidence,
+			Title:       secrets.Redact(sig.Title()), Fingerprint: sig.Fingerprint(), Text: secrets.Redact(sig.Text),
+			ToolName: sig.ToolName, Label: secrets.Redact(sig.Label), Evidence: secrets.Redact(sig.Evidence),
 			MessageOrdinal: sig.Ordinal, CallIndex: sig.CallIndex,
 			Seat: sig.Dims.Seat, Agent: sig.Dims.Agent, Machine: sig.Dims.Machine,
 			Persona: sig.Dims.Persona, Channel: sig.Dims.Channel,
@@ -307,18 +339,21 @@ func frictionSignalItems(sigs []friction.Signal, base string) []frictionSignal {
 	return out
 }
 
-// frictionSessions looks up every session a digest's findings and P0 alerts
-// name. Diagnostic subjects are producer identities, not sessions.
+// frictionSessions looks up sessions named by findings, P0 alerts, and skips.
+// Diagnostic subjects are producer identities, not sessions.
 func (s *Server) frictionSessions(
-	ctx context.Context, sigs []friction.Signal, alerts map[string][]string,
+	ctx context.Context, snap friction.DigestSnapshot,
 ) (map[string]frictionSession, error) {
 	ids := make(map[string]struct{})
-	for _, sig := range sigs {
+	for _, id := range snap.SessionsSkipped {
+		ids[id] = struct{}{}
+	}
+	for _, sig := range snap.Signals {
 		if cmp.Or(sig.SubjectKind, friction.SubjectSession) == friction.SubjectSession {
 			ids[sig.SubjectID] = struct{}{}
 		}
 	}
-	for _, subjects := range alerts {
+	for _, subjects := range snap.P0Alerts {
 		for _, id := range subjects {
 			ids[id] = struct{}{}
 		}
@@ -334,10 +369,10 @@ func (s *Server) frictionSessions(
 		}
 		info := frictionSession{Agent: sess.Agent, Project: sess.Project}
 		if sess.DisplayName != nil {
-			info.DisplayName = *sess.DisplayName
+			info.DisplayName = secrets.Redact(*sess.DisplayName)
 		}
 		if sess.FirstMessage != nil {
-			info.FirstMessage = stringutil.SafeTruncate(*sess.FirstMessage, frictionSessionPreviewBytes)
+			info.FirstMessage = textcut.PrefixBytes(secrets.Redact(*sess.FirstMessage), frictionSessionPreviewBytes)
 		}
 		out[id] = info
 	}
@@ -362,7 +397,7 @@ func decodeFrictionSummary(raw []byte) (frictionSummary, error) {
 	return out, nil
 }
 
-func (s *Server) frictionDigestByDate(ctx context.Context, date string) (*db.FrictionDigest, error) {
+func (s *Server) frictionDigestByDate(ctx context.Context, date string) (*frictiondb.FrictionDigest, error) {
 	if !timeutil.IsValidDate(date) {
 		return nil, apiError(http.StatusBadRequest, "invalid date format: use YYYY-MM-DD")
 	}
@@ -380,11 +415,11 @@ func (s *Server) frictionDigestByDate(ctx context.Context, date string) (*db.Fri
 	return d, nil
 }
 
-func frictionPatternItems(rows []db.FrictionPattern) []frictionPatternItem {
+func frictionPatternItems(rows []frictiondb.FrictionPattern) []frictionPatternItem {
 	out := make([]frictionPatternItem, 0, len(rows))
 	for _, p := range rows {
 		out = append(out, frictionPatternItem{
-			Fingerprint: p.Fingerprint, Kind: p.Kind, Title: p.Title,
+			Fingerprint: p.Fingerprint, Kind: p.Kind, Title: secrets.Redact(p.Title),
 			FirstSeenDate: p.FirstSeenDate, LastSeenDate: p.LastSeenDate,
 			OccurrenceCount: p.OccurrenceCount, SessionCount: p.SessionCount,
 			LastSubjectID: p.LastSubjectID, LastOrdinal: p.LastOrdinal,
@@ -397,8 +432,8 @@ func frictionPatternItems(rows []db.FrictionPattern) []frictionPatternItem {
 // frictionDigestPatterns returns the recurrence rows for the fingerprints in
 // a digest's signals, so readers need not page through every pattern.
 func frictionDigestPatterns(
-	ctx context.Context, fr db.FrictionReader, sigs []friction.Signal,
-) ([]db.FrictionPattern, error) {
+	ctx context.Context, fr frictiondb.FrictionReader, sigs []friction.Signal,
+) ([]frictiondb.FrictionPattern, error) {
 	seen := make(map[string]bool, len(sigs))
 	fingerprints := make([]string, 0, len(sigs))
 	for _, sig := range sigs {
@@ -407,9 +442,9 @@ func frictionDigestPatterns(
 			fingerprints = append(fingerprints, fp)
 		}
 	}
-	out := []db.FrictionPattern{}
-	for chunk := range slices.Chunk(fingerprints, db.MaxFrictionFingerprints) {
-		rows, _, err := fr.ListFrictionPatterns(ctx, db.FrictionPatternFilter{
+	out := []frictiondb.FrictionPattern{}
+	for chunk := range slices.Chunk(fingerprints, frictiondb.MaxFrictionFingerprints) {
+		rows, _, err := fr.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{
 			Fingerprints: chunk, Limit: len(chunk),
 		})
 		if err != nil {
@@ -472,13 +507,18 @@ func (s *Server) humaGetFrictionDigest(
 	resp := frictionDigestResponse{
 		Date: d.Date, Timezone: d.Timezone, RulesVersion: d.RulesVersion,
 		BuiltAt: d.BuiltAt.UTC(), Revision: d.Revision, SessionsScanned: d.SessionsScanned,
-		MarkdownSHA256: d.MarkdownSHA256, Summary: summary,
+		SessionsSkipped: snap.SessionsSkipped,
+		MarkdownSHA256:  fmt.Sprintf("%x", sha256.Sum256(maskedFrictionMarkdown(d))), Summary: summary,
 		Signals:     frictionSignalItems(snap.Signals, s.frictionPublicURL()),
 		P0Alerts:    frictionP0AlertItems(snap.P0Alerts),
 		Patterns:    frictionPatternItems(patterns),
 		Diagnostics: friction.GroupDiagnostics(snap.Signals),
 	}
-	resp.Sessions, err = s.frictionSessions(ctx, snap.Signals, snap.P0Alerts)
+	for i := range resp.Diagnostics {
+		resp.Diagnostics[i].Source = secrets.Redact(resp.Diagnostics[i].Source)
+		resp.Diagnostics[i].Message = secrets.Redact(resp.Diagnostics[i].Message)
+	}
+	resp.Sessions, err = s.frictionSessions(ctx, snap.DigestSnapshot)
 	if err != nil {
 		return nil, frictionStoreError("friction digest sessions", err)
 	}
@@ -486,6 +526,12 @@ func (s *Server) humaGetFrictionDigest(
 		resp.WebURL = friction.DigestURL(base, d.Date)
 	}
 	return &jsonOutput[frictionDigestResponse]{Body: resp}, nil
+}
+
+// maskedFrictionMarkdown is the digest text that readers get. Rendering masks
+// each text; this also covers digests saved before it did.
+func maskedFrictionMarkdown(d *frictiondb.FrictionDigest) []byte {
+	return []byte(secrets.Redact(string(d.Markdown)))
 }
 
 func (s *Server) humaFrictionDigestMarkdown(
@@ -499,7 +545,7 @@ func (s *Server) humaFrictionDigestMarkdown(
 		ContentType:        "text/markdown; charset=utf-8",
 		ContentDisposition: fmt.Sprintf(`inline; filename="friction-log-%s.md"`, d.Date),
 		NoSniff:            "nosniff",
-		Body:               d.Markdown,
+		Body:               maskedFrictionMarkdown(d),
 	}, nil
 }
 
@@ -519,7 +565,7 @@ func (s *Server) humaListFrictionFindings(
 	if err != nil {
 		return nil, err
 	}
-	rows, next, err := fr.ListFrictionFindings(ctx, db.FrictionFindingFilter{
+	rows, next, err := fr.ListFrictionFindings(ctx, frictiondb.FrictionFindingFilter{
 		Date: in.Date, Kind: in.Kind, SessionID: in.SessionID,
 		Fingerprint: in.Fingerprint, Limit: in.Limit, Cursor: in.Cursor,
 	})
@@ -528,17 +574,44 @@ func (s *Server) humaListFrictionFindings(
 	}
 	out := make([]frictionFindingItem, 0, len(rows))
 	for _, r := range rows {
+		r = r.Masked()
 		out = append(out, frictionFindingItem{
 			SessionID: r.SessionID, Kind: r.Kind, Detector: r.Detector,
 			MessageOrdinal: r.MessageOrdinal, CallIndex: r.CallIndex,
 			ToolName: r.ToolName, Label: r.Label, Text: r.Text, Evidence: r.Evidence,
 			Title: r.Title, Fingerprint: r.Fingerprint, OccurredAt: r.OccurredAt,
-			Seq: r.Seq, RulesVersion: r.RulesVersion,
+			Seq: r.Seq, RulesVersion: r.RulesVersion, Retry: r.Retry,
 		})
 	}
 	return &jsonOutput[frictionFindingsResponse]{
 		Body: frictionFindingsResponse{Findings: out, NextCursor: next},
 	}, nil
+}
+
+func (s *Server) humaListFrictionErrorGroups(
+	ctx context.Context, in *frictionErrorGroupsInput,
+) (*jsonOutput[frictionErrorGroupsResponse], error) {
+	if err := validateFrictionLimit(in.Limit); err != nil {
+		return nil, err
+	}
+	if s.rawSyncTenant != "" {
+		return nil, apiError(http.StatusNotImplemented, "friction groups does not support hosted PostgreSQL tenants")
+	}
+	reader, ok := s.db.(frictiondb.FrictionErrorGroupReader)
+	if !ok {
+		return nil, apiError(http.StatusNotImplemented, "friction error groups are not available from this backend")
+	}
+	groups, err := reader.FrictionErrorGroups(ctx, in.SessionID, in.Limit)
+	if errors.Is(err, frictiondb.ErrFrictionGroupsUnavailable) {
+		return nil, apiError(http.StatusNotImplemented, frictiondb.ErrFrictionGroupsUnavailable.Error())
+	}
+	if err != nil {
+		return nil, frictionStoreError("list friction error groups", err)
+	}
+	for i := range groups {
+		groups[i].Title = secrets.Redact(groups[i].Title)
+	}
+	return &jsonOutput[frictionErrorGroupsResponse]{Body: frictionErrorGroupsResponse{Groups: groups}}, nil
 }
 
 func (s *Server) humaListFrictionPatterns(
@@ -557,7 +630,7 @@ func (s *Server) humaListFrictionPatterns(
 	if err != nil {
 		return nil, err
 	}
-	rows, next, err := fr.ListFrictionPatterns(ctx, db.FrictionPatternFilter{
+	rows, next, err := fr.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{
 		Kind: in.Kind, Since: in.Since,
 		Limit: in.Limit, Cursor: in.Cursor,
 	})
@@ -578,9 +651,21 @@ func (s *Server) humaRunFrictionReview(
 	}
 	runner := s.frictionRunner
 	if runner == nil {
-		return nil, apiError(http.StatusServiceUnavailable, "friction review is not enabled")
+		var how string
+		switch {
+		case s.frictionCanEnable():
+			how = "turn it on from the Friction Log page"
+		case s.db != nil && review.Supported(s.db, s.db.ReadOnly()):
+			how = "set [friction] enabled = true in config.toml and restart AgentsView"
+		default:
+			how = "this archive doesn't support it"
+		}
+		return nil, apiError(http.StatusServiceUnavailable, "Friction Log is off; "+how)
 	}
 	req := review.RunRequest{Date: in.Body.Date, Rebuild: in.Body.Rebuild, DryRun: in.Body.DryRun}
+	if local, ok := s.db.(*archivedb.DB); ok && !local.ReadOnly() && !req.DryRun {
+		req.ReviewSession = s.syncEngineForLocal(ctx, local).ReviewFrictionSession
+	}
 	out := []frictionRunReport{}
 	var decodeErr error
 	err := runner.Run(ctx, req, s.frictionExclusive, func(rep review.Report) {
@@ -589,10 +674,18 @@ func (s *Server) humaRunFrictionReview(
 			decodeErr = errors.Join(decodeErr, err)
 			return
 		}
-		out = append(out, frictionRunReport{Date: rep.Date, Written: rep.Written, Summary: summary})
+		out = append(out, frictionRunReport{
+			Date: rep.Date, Written: rep.Written, Summary: summary, SessionsPending: rep.Pending,
+		})
 	})
 	if err != nil && errors.Is(err, review.ErrInvalidRunDate) {
 		return nil, apiError(http.StatusBadRequest, err.Error())
+	}
+	if err != nil && errors.Is(err, review.ErrStaleSubjects) {
+		// Days the run built stay saved, so report them too.
+		return nil, &frictionRunConflictError{
+			Status: http.StatusConflict, Message: err.Error(), Reports: out,
+		}
 	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return nil, handled
@@ -601,7 +694,14 @@ func (s *Server) humaRunFrictionReview(
 		return nil, handled
 	}
 	if err = errors.Join(err, decodeErr); err != nil {
-		return nil, internalError("friction review", err)
+		herr := internalError("friction review", err)
+		// Days built before the failure stay saved, so report them too.
+		if apiErr, ok := errors.AsType[*apiResponseError](herr); ok && len(out) > 0 {
+			return nil, &frictionRunConflictError{
+				Status: apiErr.Status, Message: apiErr.Message, Reports: out,
+			}
+		}
+		return nil, herr
 	}
 	return &jsonOutput[frictionRunResponse]{Body: frictionRunResponse{Reports: out}}, nil
 }

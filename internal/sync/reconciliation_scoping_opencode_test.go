@@ -6,21 +6,24 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func seedOpenCodeContainerSessions(
-	t *testing.T, oc *openCodeTestDB, base int64, ids ...string,
+	t *testing.T, oc *syncenv.OpenCodeTestDB, base int64, ids ...string,
 ) {
 	t.Helper()
-	oc.addProject(t, "proj-1", "/home/user/code/myapp")
+	oc.AddProject(t, "proj-1", "/home/user/code/myapp")
 	for _, id := range ids {
-		oc.addSession(t, id, "proj-1", base, base+5000)
-		oc.addMessage(t, id+"-msg-u", id, "user", base)
-		oc.addMessage(t, id+"-msg-a", id, "assistant", base+1)
-		oc.addTextPart(t, id+"-part-u", id, id+"-msg-u",
+		oc.AddSession(t, id, "proj-1", base, base+5000)
+		oc.AddMessage(t, id+"-msg-u", id, "user", base)
+		oc.AddMessage(t, id+"-msg-a", id, "assistant", base+1)
+		oc.AddTextPart(t, id+"-part-u", id, id+"-msg-u",
 			"original question "+id, base)
-		oc.addTextPart(t, id+"-part-a", id, id+"-msg-a",
+		oc.AddTextPart(t, id+"-part-a", id, id+"-msg-a",
 			"original answer "+id, base+1)
 	}
 }
@@ -33,43 +36,44 @@ func seedOpenCodeContainerSessions(
 func TestReconcileProviderRootsOpenCodeContainerSyncsAndTombstonesMembers(
 	t *testing.T,
 ) {
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeDB(t, env.opencodeDir)
+	t.Parallel()
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
 	base := int64(1704067200000)
 	seedOpenCodeContainerSessions(
 		t, oc, base, "oc-container-kept", "oc-container-removed",
 	)
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 2, Synced: 2,
 	})
 
 	// One member changes and one disappears; the pass is asked about the
 	// container path, not the configured root.
-	oc.replaceTextContent(t, "oc-container-kept",
+	oc.ReplaceTextContent(t, "oc-container-kept",
 		"updated question", "updated answer", base)
-	oc.updateSessionTime(t, "oc-container-kept", base+9000)
-	oc.deleteParts(t, "oc-container-removed")
-	oc.deleteMessages(t, "oc-container-removed")
-	oc.mustExec(t, "delete session",
+	oc.UpdateSessionTime(t, "oc-container-kept", base+9000)
+	oc.DeleteParts(t, "oc-container-removed")
+	oc.DeleteMessages(t, "oc-container-removed")
+	oc.MustExec(t, "delete session",
 		"DELETE FROM session WHERE id = ?", "oc-container-removed")
 
-	require.NoError(t, env.engine.ReconcileProviderRoots(
-		t.Context(), parser.AgentOpenCode, []string{oc.path},
+	require.NoError(t, env.Engine.ReconcileProviderRoots(
+		t.Context(), parser.AgentOpenCode, []string{oc.Path},
 	))
 
-	assertMessageContent(t, env.db, "opencode:oc-container-kept",
+	assertMessageContent(t, env.DB, "opencode:oc-container-kept",
 		"updated question", "updated answer")
-	removed, err := env.db.GetSession(
+	removed, err := env.DB.GetSession(
 		t.Context(), "opencode:oc-container-removed",
 	)
 	require.NoError(t, err)
 	assert.NotNil(t, removed,
 		"a container-scoped pass leaves a removed member browsable")
-	archived, err := env.db.GetSessionFull(
+	archived, err := env.DB.GetSessionFull(
 		t.Context(), "opencode:oc-container-removed",
 	)
 	require.NoError(t, err)
-	assertSourceMissingState(t, archived)
+	syncfixture.AssertSourceMissingState(t, archived)
 }
 
 // TestReconcileProviderRootsOpenCodeMemberPassCannotTrustPartialMembership
@@ -82,33 +86,34 @@ func TestReconcileProviderRootsOpenCodeContainerSyncsAndTombstonesMembers(
 func TestReconcileProviderRootsOpenCodeMemberPassCannotTrustPartialMembership(
 	t *testing.T,
 ) {
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	oc := createOpenCodeDB(t, env.opencodeDir)
+	t.Parallel()
+	env := syncenv.SetupAgent(t, parser.AgentOpenCode)
+	oc := syncenv.CreateOpenCodeDB(t, env.OpencodeDir)
 	base := int64(1704067200000)
 	seedOpenCodeContainerSessions(t, oc, base, "oc-member-a", "oc-member-b")
-	runSyncAndAssert(t, env.engine, sync.SyncStats{
+	syncenv.RunSyncAndAssert(t, env.Engine, sync.SyncStats{
 		TotalSessions: 2, Synced: 2,
 	})
 
 	// Both members change; the pass is asked about member A only.
-	oc.replaceTextContent(t, "oc-member-a",
+	oc.ReplaceTextContent(t, "oc-member-a",
 		"updated question a", "updated answer a", base)
-	oc.updateSessionTime(t, "oc-member-a", base+9000)
-	oc.replaceTextContent(t, "oc-member-b",
+	oc.UpdateSessionTime(t, "oc-member-a", base+9000)
+	oc.ReplaceTextContent(t, "oc-member-b",
 		"updated question b", "updated answer b", base)
-	oc.updateSessionTime(t, "oc-member-b", base+9000)
+	oc.UpdateSessionTime(t, "oc-member-b", base+9000)
 
-	require.NoError(t, env.engine.ReconcileProviderRoots(
+	require.NoError(t, env.Engine.ReconcileProviderRoots(
 		t.Context(), parser.AgentOpenCode,
-		[]string{parser.OpenCodeSQLiteVirtualPath(oc.path, "oc-member-a")},
+		[]string{opencode.OpenCodeSQLiteVirtualPath(oc.Path, "oc-member-a")},
 	))
 
 	// The database does not change again between the passes, so any trust
 	// the member pass promoted is exactly what the covering pass consults.
-	require.NoError(t, env.engine.ReconcileProviderRoots(
-		t.Context(), parser.AgentOpenCode, []string{env.opencodeDir},
+	require.NoError(t, env.Engine.ReconcileProviderRoots(
+		t.Context(), parser.AgentOpenCode, []string{env.OpencodeDir},
 	))
 
-	assertMessageContent(t, env.db, "opencode:oc-member-b",
+	assertMessageContent(t, env.DB, "opencode:oc-member-b",
 		"updated question b", "updated answer b")
 }

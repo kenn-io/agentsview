@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -15,7 +16,7 @@ import (
 
 // pgReplica is the PostgreSQL replica as this binary registers it: the
 // storage.Replica contract from internal/postgres plus the PostgreSQL-only
-// HTTP capabilities `pg serve` adds on top of db.Store.
+// HTTP capabilities `pg serve` adds on top of archivedb.Store.
 type pgReplica struct {
 	postgres.Backend
 }
@@ -34,6 +35,9 @@ func (pgReplica) serveOptions(
 		return nil, nil, fmt.Errorf(
 			"pg serve store is %T, not *postgres.Store", store,
 		)
+	}
+	if err := pgStore.ConfigureUsageCache(ctx, appCfg.DataDir, target.URL, target.Schema); err != nil {
+		log.Printf("pg serve: Usage cache unavailable, using direct reads: %v", err)
 	}
 	pool := pgStore.DB()
 	if pool == nil {
@@ -61,7 +65,9 @@ func (pgReplica) serveOptions(
 		opts = append(opts, server.WithFriction(frictionRunner, frictionExcl))
 	}
 	opts = append(opts, pgKataConn(appCfg))
+	stopFrustrationFill := pgStore.StartFrustrationFill(ctx)
 	closeAll := func() error {
+		stopFrustrationFill()
 		waitFriction()
 		if closeRawSync != nil {
 			return closeRawSync()

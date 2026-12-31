@@ -15,16 +15,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/server"
 )
 
 // evalQueryResponse mirrors the fields of the (unexported) recall query
 // response that these tests assert on.
 type evalQueryResponse struct {
-	RecallEntries []db.RecallResult `json:"entries"`
-	TrustedOnly   bool              `json:"trusted_only"`
-	Context       string            `json:"context"`
+	RecallEntries []recalldb.RecallResult `json:"entries"`
+	TrustedOnly   bool                    `json:"trusted_only"`
+	Context       string                  `json:"context"`
 }
 
 type evalIngestResponse struct {
@@ -35,13 +35,14 @@ type evalIngestResponse struct {
 }
 
 func TestIngestEvalTrajectoryEndToEnd(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.post(t, "/api/v1/recall/eval/trajectories", `
 {"run_id":"run-a","trajectory_id":"traj-a","extractor_method":"eval-harness-raw-trajectory","source_version":"test-harness-v1","trajectory":{"question":"where did zaphod hide the towel","answer":"in the bathroom locker"}}
 `)
 	assertStatus(t, w, http.StatusOK)
-	got := decode[db.EvalTrajectoryIngestResult](t, w)
+	got := decode[recalldb.EvalTrajectoryIngestResult](t, w)
 	assert.Equal(t, "run-a", got.RunID)
 	assert.Equal(t, "traj-a", got.TrajectoryID)
 	assert.Equal(t, 1, got.EntriesIndexed)
@@ -81,20 +82,22 @@ func TestIngestEvalTrajectoryEndToEnd(t *testing.T) {
 }
 
 func TestIngestEvalTrajectoryIdempotent(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	body := `
 {"run_id":"run-b","trajectory_id":"traj-b","extractor_method":"eval-harness-raw-trajectory","source_version":"test-harness-v1","trajectory":{"text":"hello there general"}}
 `
 	w1 := te.post(t, "/api/v1/recall/eval/trajectories", body)
 	assertStatus(t, w1, http.StatusOK)
-	assert.Equal(t, 1, decode[db.EvalTrajectoryIngestResult](t, w1).EntriesIndexed)
+	assert.Equal(t, 1, decode[recalldb.EvalTrajectoryIngestResult](t, w1).EntriesIndexed)
 
 	w2 := te.post(t, "/api/v1/recall/eval/trajectories", body)
 	assertStatus(t, w2, http.StatusOK)
-	assert.Equal(t, 0, decode[db.EvalTrajectoryIngestResult](t, w2).EntriesIndexed)
+	assert.Equal(t, 0, decode[recalldb.EvalTrajectoryIngestResult](t, w2).EntriesIndexed)
 }
 
 func TestIngestEvalTrajectoryNotifiesOnlyWhenAcceptedCorpusChanges(t *testing.T) {
+	t.Parallel()
 	var notifications atomic.Int32
 	te := setupWithServerOpts(t, []server.Option{
 		server.WithRecallCorpusMutationNotifier(func() {
@@ -107,12 +110,12 @@ func TestIngestEvalTrajectoryNotifiesOnlyWhenAcceptedCorpusChanges(t *testing.T)
 
 	w := te.post(t, "/api/v1/recall/eval/trajectories", body)
 	assertStatus(t, w, http.StatusOK)
-	assert.Equal(t, 1, decode[db.EvalTrajectoryIngestResult](t, w).EntriesIndexed)
+	assert.Equal(t, 1, decode[recalldb.EvalTrajectoryIngestResult](t, w).EntriesIndexed)
 	assert.Equal(t, int32(1), notifications.Load())
 
 	w = te.post(t, "/api/v1/recall/eval/trajectories", body)
 	assertStatus(t, w, http.StatusOK)
-	assert.Equal(t, 0, decode[db.EvalTrajectoryIngestResult](t, w).EntriesIndexed)
+	assert.Equal(t, 0, decode[recalldb.EvalTrajectoryIngestResult](t, w).EntriesIndexed)
 	assert.Equal(t, int32(1), notifications.Load(),
 		"idempotent ingestion must not schedule an unchanged corpus")
 
@@ -120,12 +123,13 @@ func TestIngestEvalTrajectoryNotifiesOnlyWhenAcceptedCorpusChanges(t *testing.T)
 {"run_id":"run-empty","trajectory_id":"traj-empty","extractor_method":"eval-harness-raw-trajectory","source_version":"test-harness-v1","trajectory":{"n":1}}
 `)
 	assertStatus(t, w, http.StatusOK)
-	assert.Equal(t, 0, decode[db.EvalTrajectoryIngestResult](t, w).EntriesIndexed)
+	assert.Equal(t, 0, decode[recalldb.EvalTrajectoryIngestResult](t, w).EntriesIndexed)
 	assert.Equal(t, int32(1), notifications.Load(),
 		"zero-entry ingestion must not schedule an unchanged corpus")
 }
 
 func TestIngestEvalTrajectoryVersionsExposeQueryableCorpusID(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	first := decode[evalIngestResponse](t, te.post(
 		t,
@@ -162,6 +166,7 @@ func TestIngestEvalTrajectoryVersionsExposeQueryableCorpusID(t *testing.T) {
 }
 
 func TestIngestEvalTrajectoryRefusesDefaultDataDir(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	defaultDataDir := filepath.Join(home, ".agentsview")
 	te := setup(t, func(c *config.Config) {
@@ -178,6 +183,7 @@ func TestIngestEvalTrajectoryRefusesDefaultDataDir(t *testing.T) {
 }
 
 func TestIngestEvalTrajectoryAllowsDefaultDataDirWithOverride(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	defaultDataDir := filepath.Join(home, ".agentsview")
 	te := setup(t, func(c *config.Config) {
@@ -189,18 +195,20 @@ func TestIngestEvalTrajectoryAllowsDefaultDataDirWithOverride(t *testing.T) {
 {"run_id":"run-c","trajectory_id":"traj-c","extractor_method":"eval-harness-raw-trajectory","source_version":"test-harness-v1","trajectory":{"text":"hi"}}
 `)
 	assertStatus(t, w, http.StatusOK)
-	assert.Equal(t, 1, decode[db.EvalTrajectoryIngestResult](t, w).EntriesIndexed)
+	assert.Equal(t, 1, decode[recalldb.EvalTrajectoryIngestResult](t, w).EntriesIndexed)
 }
 
 func TestIngestEvalTrajectoryEmptyObjectIndexesNothing(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	w := te.post(t, "/api/v1/recall/eval/trajectories",
 		`{"run_id":"r","trajectory_id":"t","extractor_method":"eval-harness-raw-trajectory","source_version":"test-harness-v1","trajectory":{"n":1}}`)
 	assertStatus(t, w, http.StatusOK)
-	assert.Equal(t, 0, decode[db.EvalTrajectoryIngestResult](t, w).EntriesIndexed)
+	assert.Equal(t, 0, decode[recalldb.EvalTrajectoryIngestResult](t, w).EntriesIndexed)
 }
 
 func TestIngestEvalTrajectoryValidation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const path = "/api/v1/recall/eval/trajectories"
 	const validFields = `"extractor_method":"eval-harness-raw-trajectory","source_version":"test-harness-v1"`

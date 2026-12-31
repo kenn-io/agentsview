@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -41,7 +42,7 @@ func TestSQLiteConnectionMemoryPragmas(t *testing.T) {
 				t.Cleanup(func() {
 					require.NoError(t, database.Close())
 				})
-				return database.rawWriter()
+				return database.RawWriter()
 			},
 		},
 		{
@@ -53,7 +54,7 @@ func TestSQLiteConnectionMemoryPragmas(t *testing.T) {
 				t.Cleanup(func() {
 					require.NoError(t, database.Close())
 				})
-				return database.rawReader()
+				return database.RawReader()
 			},
 		},
 		{
@@ -70,7 +71,7 @@ func TestSQLiteConnectionMemoryPragmas(t *testing.T) {
 				t.Cleanup(func() {
 					require.NoError(t, readonly.Close())
 				})
-				return readonly.rawReader()
+				return readonly.RawReader()
 			},
 		},
 	}
@@ -83,7 +84,8 @@ func TestSQLiteConnectionMemoryPragmas(t *testing.T) {
 	}
 }
 
-func TestReaderPoolRetainsConfiguredBurstConnections(t *testing.T) {
+func TestReaderPoolDoesNotRetainReadAheadConnections(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	database, err := Open(t.Context(), path)
 	require.NoError(t, err)
@@ -91,7 +93,7 @@ func TestReaderPoolRetainsConfiguredBurstConnections(t *testing.T) {
 		require.NoError(t, database.Close())
 	})
 
-	reader := database.rawReader()
+	reader := database.RawReader()
 	require.Equal(t, readerMaxOpenConns, reader.Stats().MaxOpenConnections)
 
 	connections := make([]*sql.Conn, 0, readerMaxOpenConns)
@@ -106,50 +108,61 @@ func TestReaderPoolRetainsConfiguredBurstConnections(t *testing.T) {
 		require.NoError(t, conn.Close())
 	}
 	stats := reader.Stats()
-	assert.Equal(t, readerMaxOpenConns, stats.Idle)
-	assert.Zero(t, stats.MaxIdleClosed)
+	assert.Equal(t, readerMaxOpenConns-ReadAheadSlots, stats.Idle)
+	assert.EqualValues(t, ReadAheadSlots, stats.MaxIdleClosed)
 }
 
-func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
-	database := testDB(t)
-	insertSession(t, database, "summary", "project", func(s *Session) {
-		s.StartedAt = new("2024-06-01T09:00:00Z")
+func TestShortReadBulkSlots(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		database := &DB{}
+		first, err := database.AcquireBulkRead(WithShortRead(t.Context()))
+		require.NoError(t, err)
+		require.Len(t, database.BulkReads.Slots, 1)
+		assert.Empty(t, database.ShortReads.Slots)
+		for range BulkReadSlots - 1 {
+			release, ok := database.TryAcquireBulkRead()
+			require.True(t, ok)
+			defer release()
+		}
+
+		ordinary, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		_, err = database.AcquireBulkRead(ordinary)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+
+		short, ok := database.ShortReads.TryAcquire(ShortReadSlots)
+		require.True(t, ok)
+		defer short()
+
+		ctx, cancel := context.WithTimeout(WithShortRead(t.Context()), 2*time.Second)
+		defer cancel()
+		time.AfterFunc(time.Second, first)
+		release, err := database.AcquireBulkRead(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, time.Second, database.ShortReads.WaitDuration)
+		assert.Len(t, database.BulkReads.Slots, BulkReadSlots)
+		release()
+		assert.Len(t, database.BulkReads.Slots, BulkReadSlots-1)
 	})
-	reader := database.rawReader()
-	for range bulkReadSlots {
-		release, err := database.acquireBulkRead(t.Context())
-		require.NoError(t, err)
-		defer release()
-		conn, err := reader.Conn(t.Context())
-		require.NoError(t, err)
-		defer conn.Close()
-	}
-	quickCtx, quickCancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer quickCancel()
-	session, err := database.GetSession(quickCtx, "summary")
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	assert.Equal(t, "summary", session.ID)
-	probe, err := database.ActivityReportSourceProbe(quickCtx)
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, probe.SessionCount)
 }
 
 func TestAcquireBulkReadHonorsContext(t *testing.T) {
+	t.Parallel()
 	database := &DB{}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	for range 100 {
-		release, err := database.acquireBulkRead(ctx)
+		release, err := database.AcquireBulkRead(ctx)
 		if release != nil {
 			release()
 		}
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Nil(t, release)
 	}
-	releases := make([]func(), 0, bulkReadSlots)
-	for range bulkReadSlots {
-		release, err := database.acquireBulkRead(t.Context())
+	releases := make([]func(), 0, BulkReadSlots)
+	for range BulkReadSlots {
+		release, err := database.AcquireBulkRead(t.Context())
 		require.NoError(t, err)
 		releases = append(releases, release)
 	}
@@ -158,12 +171,12 @@ func TestAcquireBulkReadHonorsContext(t *testing.T) {
 			release()
 		}
 	}()
-	release, err := database.acquireBulkRead(ctx)
+	release, err := database.AcquireBulkRead(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, release)
 	releases[0]()
 	releases = releases[1:]
-	release, err = database.acquireBulkRead(t.Context())
+	release, err = database.AcquireBulkRead(t.Context())
 	require.NoError(t, err)
 	release()
 }

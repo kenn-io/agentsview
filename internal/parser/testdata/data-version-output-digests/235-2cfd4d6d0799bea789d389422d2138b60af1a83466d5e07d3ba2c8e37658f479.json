@@ -1,0 +1,9 @@
+{
+  "version": 235,
+  "digest": "2cfd4d6d0799bea789d389422d2138b60af1a83466d5e07d3ba2c8e37658f479",
+  "providers": {
+    "copilot": {
+      "session-state/receipt-reply.jsonl": "07a43293d64531c3d49f255952ae18d40e158b1b6d6e75b7ed3e568ee3b5ae12"
+    }
+  }
+}

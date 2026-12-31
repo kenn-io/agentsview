@@ -58,7 +58,7 @@ type UnitBoundsQuerier interface {
 // SubordinateSession reports the session-level subordinate classification
 // (subagent/fork-typed, or parent-linked non-continuation). Exported
 // wrapper over the existing isSubordinateSession logic so the PG and
-// DuckDB packages compute the same subordinate flag.
+// ClickHouse packages compute the same subordinate flag.
 func SubordinateSession(relationshipType, parentSessionID string) bool {
 	return isSubordinateSession(relationshipType, sql.NullString{
 		String: parentSessionID, Valid: parentSessionID != "",
@@ -506,9 +506,9 @@ func ScanRunExtentRows(rows *sql.Rows, probes []ExtentProbe, out [][2]int) error
 var _ UnitBoundsQuerier = (*DB)(nil)
 
 // unitSessionChunk caps sessions per NearestUserBoundaries statement so the
-// VALUES CTE stays inside SQLite's bind-variable limit (see maxSQLVars): a
+// VALUES CTE stays inside SQLite's bind-variable limit (see MaxSQLVars): a
 // session binds 2 variables (idx, session_id).
-const unitSessionChunk = maxSQLVars / 2
+const unitSessionChunk = MaxSQLVars / 2
 
 // embeddableUserSQL is the SQL predicate matching an embeddable user row
 // under the messages alias: user role, is_system = 0, and the SQLite dialect
@@ -516,7 +516,7 @@ const unitSessionChunk = maxSQLVars / 2
 // (The assistant-side member predicate in runExtentSelectSQL skips the
 // prefix check: SystemPrefixSQL constrains user rows only.)
 func embeddableUserSQL(alias string) string {
-	return fmt.Sprintf("%[1]s.role = 'user' AND %[1]s.is_system = 0 AND %[2]s",
+	return DialoguePredicate(alias) + " AND " + fmt.Sprintf("%[1]s.role = 'user' AND %[1]s.is_system = 0 AND %[2]s",
 		alias, SystemPrefixSQL(alias+".content", alias+".role"))
 }
 
@@ -557,7 +557,7 @@ func (db *DB) scanUserBoundaryOrdinals(
 		WHERE %s`,
 		strings.Join(values, ", "), embeddableUserSQL("m"))
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("querying nearest user boundaries: %w", err)
 	}
@@ -567,7 +567,7 @@ func (db *DB) scanUserBoundaryOrdinals(
 
 // unitExtentChunk caps extent probes per statement: a probe binds 6
 // variables (idx, session_id, o, lo, hi, sc).
-const unitExtentChunk = maxSQLVars / 6
+const unitExtentChunk = MaxSQLVars / 6
 
 // RunExtents returns, per probe, the first and last member ordinals of the
 // anchor's same-sidechain run: the nearest embeddable assistant rows of the
@@ -619,7 +619,7 @@ func runExtentSelectSQL() string {
 	         AND %[1]s
 	       ORDER BY f.ordinal DESC LIMIT 1), p.lo)
 	     AND m.role = 'assistant' AND m.is_system = 0
-	     AND m.is_sidechain = p.sc
+	     AND %[2]s AND m.is_sidechain = p.sc
 	   ORDER BY m.ordinal ASC LIMIT 1),
 	  (SELECT m.ordinal FROM messages m
 	   WHERE m.session_id = p.session_id AND m.ordinal >= p.o
@@ -629,16 +629,16 @@ func runExtentSelectSQL() string {
 	         AND %[1]s
 	       ORDER BY f.ordinal ASC LIMIT 1), p.hi)
 	     AND m.role = 'assistant' AND m.is_system = 0
-	     AND m.is_sidechain = p.sc
+	     AND %[2]s AND m.is_sidechain = p.sc
 	   ORDER BY m.ordinal DESC LIMIT 1)
-	FROM probes p`, runStopSQL())
+	FROM probes p`, runStopSQL(), DialoguePredicate("m"))
 }
 
 // runStopSQL is the stop-row predicate under alias f, correlated on p.sc: an
 // opposite-sidechain embeddable assistant row (flip) or an embeddable user
 // row (unit boundary).
 func runStopSQL() string {
-	return "((f.role = 'assistant' AND f.is_system = 0 AND f.is_sidechain <> p.sc)" +
+	return "((f.role = 'assistant' AND f.is_system = 0 AND " + DialoguePredicate("f") + " AND f.is_sidechain <> p.sc)" +
 		" OR (" + embeddableUserSQL("f") + "))"
 }
 
@@ -657,7 +657,7 @@ func (db *DB) lookupRunExtentChunk(
 	query := "WITH probes(idx, session_id, o, lo, hi, sc) AS (VALUES " +
 		strings.Join(values, ", ") + ")" + runExtentSelectSQL()
 
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	rows, err := db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("querying run extents: %w", err)
 	}

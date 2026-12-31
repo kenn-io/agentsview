@@ -17,6 +17,7 @@ const (
 	ProviderFeatureWatchRoots           = "watch roots"
 	ProviderFeatureActivityHints        = "activity hints"
 	ProviderFeatureChangedPathRelevance = "changed path relevance"
+	ProviderFeatureScopedDiscovery      = "scoped discovery"
 )
 
 // ErrUnsupportedProviderFeature identifies optional provider behavior that is
@@ -58,8 +59,21 @@ type ProviderConfig struct {
 	// RawCaptureProjectDirs preserves registry-derived project paths when a
 	// finite backfill rebuilds providers from its saved data directories.
 	RawCaptureProjectDirs map[string]string
-	Roots                 []string
-	Machine               string
+	// RawCaptureHermesProfilesContainerRoots preserves Hermes profile-container
+	// semantics when a backfill rebuilds a provider from canonical roots.
+	RawCaptureHermesProfilesContainerRoots map[string]bool
+	// RawCaptureHermesSpellings makes Hermes take each root's role from the
+	// root string itself (explicit state.db, bare sessions or plain home) and a
+	// linked profiles container's role from the spelling in MetadataDirs, which
+	// configuration resolved away. A bare sessions root that links to another
+	// directory inside its home also watches that home's database. Raw sync
+	// sets it at runtime; local sync keeps its resolved roots.
+	RawCaptureHermesSpellings bool
+	// RawCaptureMaxEntries replaces the RawCaptureMaxEntries default for
+	// custody with other manifest limits. Zero keeps the default.
+	RawCaptureMaxEntries int
+	Roots                []string
+	Machine              string
 	// StableSourceSnapshots reports that source files cannot change during
 	// parsing. Bounded capture enables it after copying quiescent transcripts
 	// so providers can classify an invalid end-of-file record as durable.
@@ -74,6 +88,9 @@ type ProviderConfig struct {
 	// path (Aider) use it to seed those IDs from the canonical remote path
 	// rather than the changing temp path. Most providers ignore it.
 	PathRewriter func(string) string
+	// StoredPathResolver maps captured client paths to materialized entries.
+	// It is available during discovery and raw plan matching, before Parse.
+	StoredPathResolver func(string) (string, bool)
 	// SQLiteContainerListsWatermarkOnly authorizes a shared SQLite container
 	// at dbPath to use its complete-membership, session/project-watermark
 	// listing for this discovery pass. The caller's container gate decides
@@ -85,8 +102,9 @@ type ProviderConfig struct {
 // Clone returns an independent config snapshot.
 func (cfg ProviderConfig) Clone() ProviderConfig {
 	cfg.Roots = cfg.RootsCopy()
-	cfg.MetadataDirs = cloneMetadataDirs(cfg.MetadataDirs)
+	cfg.MetadataDirs = CloneMetadataDirs(cfg.MetadataDirs)
 	cfg.RawCaptureProjectDirs = maps.Clone(cfg.RawCaptureProjectDirs)
+	cfg.RawCaptureHermesProfilesContainerRoots = maps.Clone(cfg.RawCaptureHermesProfilesContainerRoots)
 	cfg.SourceMachines = maps.Clone(cfg.SourceMachines)
 	return cfg
 }
@@ -110,12 +128,18 @@ type StoredFingerprintProvider interface {
 }
 
 // ParseSourceSizer reports all bytes a full parse may read, including companion
-// sources. A negative size means unknown. It affects memory admission and
-// staging, never stored fingerprints or offsets. Providers without this
-// capability use the discovered source's size.
+// sources. A negative size means unknown. Returning ErrUseDefaultParseSourceSize
+// defers to the engine's default discovered-source sizing (for example, shared
+// SQLite container member-share estimates on hybrid providers). It affects
+// memory admission and staging, never stored fingerprints or offsets. Providers
+// without this capability use the discovered source's size.
 type ParseSourceSizer interface {
 	ParseSourceSize(context.Context, SourceRef) (int64, error)
 }
+
+// ErrUseDefaultParseSourceSize tells callers of ParseSourceSizer to keep the
+// engine's default discovered-source size estimate for this source.
+var ErrUseDefaultParseSourceSize = errors.New("use default parse source size")
 
 // SourceFingerprints, and normalized ParseResults without knowing whether the
 // backing data is a file, virtual DB row, sidecar set, remote canonical path, or
@@ -232,6 +256,8 @@ type ReconciliationSourceStateProvider interface {
 type ReconciliationSourceRank struct {
 	Class   int64
 	Recency int64
+	// TieBreak resolves provider-specific representation preferences after recency.
+	TieBreak int64
 	// Path breaks otherwise equal ranks in favor of the smaller path.
 	// Providers that do not rank by path leave it empty.
 	Path string
@@ -324,7 +350,7 @@ type ProviderBase struct {
 }
 
 func (b ProviderBase) Definition() AgentDef {
-	return cloneAgentDef(b.Def)
+	return CloneAgentDef(b.Def)
 }
 
 func (b ProviderBase) Capabilities() Capabilities {
@@ -363,7 +389,7 @@ func (b ProviderBase) Fingerprint(
 	context.Context,
 	SourceRef,
 ) (SourceFingerprint, error) {
-	return SourceFingerprint{}, b.unsupported(ProviderFeatureFingerprint)
+	return SourceFingerprint{}, b.Unsupported(ProviderFeatureFingerprint)
 }
 
 func (b ProviderBase) ParseIncremental(
@@ -373,7 +399,7 @@ func (b ProviderBase) ParseIncremental(
 	return IncrementalOutcome{}, IncrementalUnsupported, nil
 }
 
-func (b ProviderBase) unsupported(feature string) error {
+func (b ProviderBase) Unsupported(feature string) error {
 	return UnsupportedProviderFeatureError{
 		Provider: b.Def.Type,
 		Feature:  feature,
@@ -393,7 +419,7 @@ func (b ProviderBase) ResolveReconciliationScopes(
 	); err != nil {
 		return ReconciliationScopePlan{}, err
 	}
-	return directoryReconciliationScopePlan(b.Config.Roots, req.Roots), nil
+	return DirectoryReconciliationScopePlan(b.Config.Roots, req.Roots), nil
 }
 
 // isRemoteReconciliationScopeRoot mirrors the sync engine's remote-root
@@ -434,12 +460,12 @@ func ValidateReconciliationScopeRoots(
 	return nil
 }
 
-// cleanReconciliationScopeRoot normalizes one local root for comparison and
+// CleanReconciliationScopeRoot normalizes one local root for comparison and
 // coverage identity. Blank roots must be discarded before this runs: cleaning
 // "" resolves to the process working directory, which can encompass configured
 // roots. This is deliberately not the spelling a scope proves itself with; see
 // reconciliationProofSpelling.
-func cleanReconciliationScopeRoot(root string) string {
+func CleanReconciliationScopeRoot(root string) string {
 	cleaned := filepath.Clean(root)
 	abs, err := filepath.Abs(cleaned)
 	if err != nil {
@@ -459,15 +485,15 @@ func reconciliationProofSpelling(root string) string {
 	return filepath.Clean(root)
 }
 
-// reconciliationScopeSamePath and reconciliationScopeWithinOrSame compare with
+// ReconciliationScopeSamePath and ReconciliationScopeWithinOrSame compare with
 // filepath.Rel semantics so equality matches the platform: case-folded per
 // element on Windows, byte-exact elsewhere.
-func reconciliationScopeSamePath(a, b string) bool {
+func ReconciliationScopeSamePath(a, b string) bool {
 	rel, err := filepath.Rel(a, b)
 	return err == nil && rel == "."
 }
 
-func reconciliationScopeWithinOrSame(path, root string) bool {
+func ReconciliationScopeWithinOrSame(path, root string) bool {
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
 		return false
@@ -476,12 +502,12 @@ func reconciliationScopeWithinOrSame(path, root string) bool {
 		!strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// descendantProofSpelling re-expresses a requested descendant in the spelling
+// DescendantProofSpelling re-expresses a requested descendant in the spelling
 // its gateway's stored sources carry. Requests arrive absolute because they
 // come from watch and polling roots, but a source discovered under a relative
 // configured root was stored relative, so an absolute descendant prefix would
 // match none of them.
-func descendantProofSpelling(gatewayClean, gatewayProof, descendant string) string {
+func DescendantProofSpelling(gatewayClean, gatewayProof, descendant string) string {
 	rel, err := filepath.Rel(gatewayClean, descendant)
 	if err != nil {
 		return descendant
@@ -502,15 +528,15 @@ func descendantProofSpelling(gatewayClean, gatewayProof, descendant string) stri
 // deleted container still resolves and its members stay reclaimable.
 type reconciliationContainerTopology func(requested string) (container string, ok bool)
 
-func directoryReconciliationScopePlan(
+func DirectoryReconciliationScopePlan(
 	configuredRoots, requestedRoots []string,
 ) ReconciliationScopePlan {
-	return containerAwareReconciliationScopePlan(
+	return ContainerAwareReconciliationScopePlan(
 		configuredRoots, requestedRoots, nil,
 	)
 }
 
-func containerAwareReconciliationScopePlan(
+func ContainerAwareReconciliationScopePlan(
 	configuredRoots, requestedRoots []string,
 	containers reconciliationContainerTopology,
 ) ReconciliationScopePlan {
@@ -535,9 +561,9 @@ func containerAwareReconciliationScopePlan(
 			required = append(required, root)
 			continue
 		}
-		clean := cleanReconciliationScopeRoot(root)
+		clean := CleanReconciliationScopeRoot(root)
 		if slices.ContainsFunc(configured, func(existing configuredScopeRoot) bool {
-			return reconciliationScopeSamePath(existing.clean, clean)
+			return ReconciliationScopeSamePath(existing.clean, clean)
 		}) {
 			continue
 		}
@@ -566,22 +592,22 @@ func containerAwareReconciliationScopePlan(
 		if strings.TrimSpace(raw) == "" || isRemoteReconciliationScopeRoot(raw) {
 			continue
 		}
-		requested := cleanReconciliationScopeRoot(raw)
+		requested := CleanReconciliationScopeRoot(raw)
 		virtual := false
 		if containers != nil {
 			if container, ok := containers(requested); ok {
-				requested = cleanReconciliationScopeRoot(container)
+				requested = CleanReconciliationScopeRoot(container)
 				virtual = true
 			}
 		}
 		exact := false
 		for _, cfg := range configured {
-			if !reconciliationScopeWithinOrSame(cfg.clean, requested) {
+			if !ReconciliationScopeWithinOrSame(cfg.clean, requested) {
 				continue
 			}
 			// The request names the configured root exactly or an ancestor
 			// covering it: the whole configured root is one atomic scope.
-			exact = exact || reconciliationScopeSamePath(cfg.clean, requested)
+			exact = exact || ReconciliationScopeSamePath(cfg.clean, requested)
 			if index, ok := fullIndex[cfg.clean]; ok {
 				appendRetry(index, raw)
 				continue
@@ -608,11 +634,11 @@ func containerAwareReconciliationScopePlan(
 		// makes a descendant scope redundant.
 		var gateway *configuredScopeRoot
 		for i, cfg := range configured {
-			if reconciliationScopeSamePath(requested, cfg.clean) ||
-				!reconciliationScopeWithinOrSame(requested, cfg.clean) {
+			if ReconciliationScopeSamePath(requested, cfg.clean) ||
+				!ReconciliationScopeWithinOrSame(requested, cfg.clean) {
 				continue
 			}
-			if gateway == nil || reconciliationScopeWithinOrSame(
+			if gateway == nil || ReconciliationScopeWithinOrSame(
 				cfg.clean, gateway.clean,
 			) {
 				gateway = &configured[i]
@@ -623,7 +649,7 @@ func containerAwareReconciliationScopePlan(
 		}
 		merged := false
 		for i := range descendants {
-			if reconciliationScopeSamePath(descendants[i].proof, requested) {
+			if ReconciliationScopeSamePath(descendants[i].proof, requested) {
 				if !slices.Contains(descendants[i].retry, raw) {
 					descendants[i].retry = append(descendants[i].retry, raw)
 				}
@@ -652,7 +678,7 @@ func containerAwareReconciliationScopePlan(
 		plan.Scopes = append(plan.Scopes, ReconciliationScope{
 			TraversalRoots: []string{gateway.display},
 			PhysicalProofScopes: []StoredSourceHintScope{{
-				Path: descendantProofSpelling(gateway.clean, gateway.proof,
+				Path: DescendantProofSpelling(gateway.clean, gateway.proof,
 					descendant.proof),
 				IncludeVirtualMembers: descendant.virtual,
 			}},
@@ -701,7 +727,7 @@ type SourceRef struct {
 	Key string
 	// DisplayPath is human-readable and may be a virtual path. For filesystem
 	// sources it is usually the path users expect to inspect. For shared stores
-	// it may be a provider virtual path such as "<db>#<sessionID>".
+	// it may be a provider virtual path such as "<db>#<SessionID>".
 	DisplayPath string
 	// FingerprintKey is the persisted lookup key for source metadata,
 	// skip-cache, and parser data-version freshness checks. Providers should set
@@ -723,7 +749,7 @@ type SourceRef struct {
 	// DiscoveryMTimeNS is an optional per-source modification time in Unix
 	// nanoseconds captured at discovery. Providers whose sources are virtual --
 	// a shared store fanned out to one source per session, where DisplayPath is
-	// "<db>#<sessionID>" and os.Stat cannot resolve a real mtime -- set it so
+	// "<db>#<SessionID>" and os.Stat cannot resolve a real mtime -- set it so
 	// ordering consumers (parse-diff's --limit sampler) can rank sources by each
 	// session's real mtime instead of a failed stat that collapses to 0. Zero
 	// means unset. It is advisory ordering metadata only: it is never persisted
@@ -776,21 +802,22 @@ func ResolveWatchRoots(
 		if err != nil {
 			return nil, err
 		}
-		return watchRootMetadata(roots), nil
+		return WatchRootMetadata(roots), nil
 	}
 	plan, err := provider.WatchPlan(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return watchRootMetadata(plan.Roots), nil
+	return WatchRootMetadata(plan.Roots), nil
 }
 
-func watchRootMetadata(roots []WatchRoot) []WatchRoot {
+func WatchRootMetadata(roots []WatchRoot) []WatchRoot {
 	out := make([]WatchRoot, 0, len(roots))
 	for _, root := range roots {
 		out = append(out, WatchRoot{
 			Path:             root.Path,
 			Recursive:        root.Recursive,
+			Optional:         root.Optional,
 			MaxDepth:         root.MaxDepth,
 			ExtraDirectories: append([]string(nil), root.ExtraDirectories...),
 			DebounceKey:      root.DebounceKey,
@@ -806,6 +833,13 @@ func watchRootMetadata(roots []WatchRoot) []WatchRoot {
 type WatchRoot struct {
 	Path      string
 	Recursive bool
+	// FollowSymlinkFiles allows metadata polls to compare regular file
+	// targets when discovery and changed-path sync both follow file links.
+	FollowSymlinkFiles bool
+	// Optional roots remain watched but do not make an audit incomplete while
+	// the path is absent. Providers use this for directories that may be created
+	// after an archive or home becomes available.
+	Optional bool
 	// MaxDepth limits a recursive root to directories at most MaxDepth
 	// levels below Path; zero means no limit. Set it when a provider reads
 	// only a fixed depth under a root whose deeper subtrees it never
@@ -917,7 +951,7 @@ type ChangedPathRequest struct {
 	// AllowWatermarkOnlySources tells providers that fan a shared container
 	// out to per-session virtual sources that the caller's downstream
 	// freshness gate can cheaply skip watermark-only sources, so the provider
-	// may answer with a bounded session-row listing instead of computing
+	// may answer with a bounded timestamp listing instead of computing
 	// every session's full child digest. Callers that consume the returned
 	// sources directly (reconciliation, tombstoning) must leave this unset to
 	// keep full-fidelity fingerprint metadata.
@@ -926,7 +960,7 @@ type ChangedPathRequest struct {
 	// pages the caller's stored freshness for the changed shared container in
 	// ascending virtual-path order. A provider answering with the bounded
 	// watermark listing merges against it during the stream and omits members
-	// whose carried watermark is already covered, so a one-session write
+	// whose listed timestamps are already covered, so a one-session write
 	// emits one source without materializing the container's full membership.
 	// Nil means the caller holds no stored authority and every source must be
 	// returned. Callers gate this on a container capture taken before the
@@ -934,15 +968,13 @@ type ChangedPathRequest struct {
 	StoredMemberFreshnessPage StoredMemberFreshnessPager
 }
 
-// StoredMemberFreshness is one stored virtual member's coverage authority: a
-// listed source at Path whose carried watermark is at or below
-// CoveredThroughNS is provably unchanged and may be omitted from a
-// changed-path listing. Rows the caller cannot vouch for (a stale data
-// version, an unparseable stored identity) are simply not emitted, which
-// keeps their sources listed.
+// StoredMemberFreshness lets a provider compare session metadata against
+// CoveredThroughNS and child updates against MTimeNS. The caller omits
+// rows it cannot vouch for so those sources stay in the listing.
 type StoredMemberFreshness struct {
 	Path             string
 	CoveredThroughNS int64
+	MTimeNS          int64 // Stored fingerprint time, including child updates.
 	// FingerprintHash is the member's committed stored fingerprint hash,
 	// opaque to the caller; providers that compare a change token instead of
 	// a watermark read it. An empty value never vouches for a member.
@@ -1044,10 +1076,16 @@ type ParseRequest struct {
 type ParseOutcome struct {
 	Results            []ParseResultOutcome
 	ExcludedSessionIDs []string
-	SourceErrors       []SourceError
-	ResultSetComplete  bool
-	ForceReplace       bool
-	SkipReason         SkipReason
+	// EmptyPlaceholderSessionIDs names deterministic session IDs for files
+	// that currently carry no recoverable session data (such as encrypted
+	// Antigravity CLI implicit/*.pb files without companions). Sync deletes
+	// a listed row only after verifying the archived row has no messages,
+	// saved usage, or user curation, without recording a permanent exclusion.
+	EmptyPlaceholderSessionIDs []string
+	SourceErrors               []SourceError
+	ResultSetComplete          bool
+	ForceReplace               bool
+	SkipReason                 SkipReason
 }
 
 // ParseResultOutcome pairs a normalized parse result with per-session retry and
@@ -1093,6 +1131,10 @@ const (
 	SkipUnsupportedSource
 	SkipNonInteractive
 	SkipShadowedBySidecar
+	// SkipOversized marks a source larger than the provider will read into
+	// memory. The source holds a session the archive cannot ingest, so the
+	// sync counts it as skipped rather than failed and keeps any stored rows.
+	SkipOversized
 )
 
 // IncrementalRequest is the append-only parse input.
@@ -1109,6 +1151,11 @@ type IncrementalRequest struct {
 	// means cold-start reconstruction. A seed the provider cannot decode
 	// must be treated as IncrementalNeedsFullParse.
 	Seed []byte
+	// ForbidPrefixRescan makes a provider whose in-memory cursor missed
+	// return ErrIncrementalPrefixNotReserved before reading the committed
+	// prefix. The zero value permits the rescan; the sync engine sets it
+	// until it has reserved memory for one.
+	ForbidPrefixRescan bool
 	// LastEntryUUID is the UUID of the last entry stored for this
 	// session, used by DAG-aware parsers (Claude) to detect when an
 	// appended tail forks away from the stored tip and must trigger a
@@ -1154,11 +1201,18 @@ type IncrementalRequest struct {
 	StoredSessionName *string
 	// StoredPRLinks lets repeated PR URLs stay incremental; nil reparses any appended valid pr-link.
 	StoredPRLinks map[string]struct{}
-	// StoredPendingUsageOrdinal is the last assistant message without token
-	// usage in the current turn, as resolved from the committed transcript.
-	// Codex uses it to attach a token_count that follows a late tool result
-	// without re-reading or rebuilding the committed prefix.
+	// PersistedToolResultSizes bounds each saved tool output a Claude parse
+	// resolves to the size the engine reserved memory for. A larger output is
+	// left unresolved; nil leaves reads at the 16 MiB cap.
+	PersistedToolResultSizes map[string]int64
+	// StoredPendingUsageOrdinal is the newest usage-less non-reasoning assistant
+	// in the current turn. Codex uses it to attach a late token count; reasoning
+	// is eligible only while newest, as in CodexCollectingSink.
 	StoredPendingUsageOrdinal *int
+	// StoredReasoningOrdinal is the newest assistant when it is usage-less reasoning.
+	StoredReasoningOrdinal *int
+	// StoredUsageTargetsExact permits a usage-only row when neither stored target exists.
+	StoredUsageTargetsExact bool
 }
 
 // IncrementalOutcome is the append-only parse output.
@@ -1179,8 +1233,11 @@ type IncrementalOutcome struct {
 	PeakContextTokens    int
 	HasTotalOutputTokens bool
 	HasPeakContextTokens bool
-	TerminationStatus    *TerminationStatus
-	ForceReplace         bool
+	// SessionTotal replaces the session's recorded total; nil keeps it.
+	SessionTotal      *ParsedSessionTotal
+	TerminationStatus *TerminationStatus
+	ForceReplace      bool
+	FullParseReason   string
 }
 
 // IncrementalStatus describes how an incremental parse attempt should proceed.
@@ -1199,212 +1256,59 @@ const (
 // fallbacks (Claude, Codex) are mapped to it at the provider seam.
 var ErrIncrementalNeedsFullParse = errors.New("incremental parse: appended lines require a replacing full parse")
 
-// ProviderFactories returns one provider factory for every registered agent.
-func ProviderFactories() []ProviderFactory {
-	factories := make([]ProviderFactory, 0, len(Registry))
+type fullParseError struct {
+	sentinel error
+	reason   string
+}
+
+func (e *fullParseError) Error() string                  { return e.sentinel.Error() + ": " + e.reason }
+func (e *fullParseError) Unwrap() error                  { return e.sentinel }
+func NeedsFullParse(sentinel error, reason string) error { return &fullParseError{sentinel, reason} }
+
+// FullParseReason returns the reason attached to an incremental fallback.
+func FullParseReason(err error) string {
+	if fallback, ok := errors.AsType[*fullParseError](err); ok {
+		return fallback.reason
+	}
+	return ""
+}
+
+// IncrementalFullParse attaches a reason to the provider-independent fallback.
+func IncrementalFullParse(reason string) error {
+	return NeedsFullParse(ErrIncrementalNeedsFullParse, reason)
+}
+
+// ErrIncrementalPrefixNotReserved reports that resuming needs a committed
+// prefix rescan the caller has not reserved memory for.
+var ErrIncrementalPrefixNotReserved = errors.New("incremental parse: prefix rescan not reserved")
+
+// ProviderSupportsGitBranch reports whether the provider's parser extracts
+// git branch metadata directly from its source format.
+func ProviderSupportsGitBranch(t AgentType) bool {
+	if t == AgentFreebuff {
+		t = AgentCodebuff
+	}
+	def, ok := AgentByType(t)
+	return ok && def.GitBranch
+}
+
+// GitBranchSupportingAgents returns every agent type whose parser extracts
+// git branch metadata directly from its source format.
+func GitBranchSupportingAgents() []AgentType {
+	var agents []AgentType
 	for _, def := range Registry {
-		factories = append(factories, providerFactoryForDef(def))
-	}
-	return factories
-}
-
-// SharesSessionIDs reports whether agent's provider declares SharedSessionIDs,
-// so its sessions may be stored under an AltSessionID.
-func SharesSessionIDs(agent AgentType) bool {
-	def, ok := AgentByType(agent)
-	return ok && providerFactoryForDef(def).Capabilities().Source.SharedSessionIDs == CapabilitySupported
-}
-
-// OwnsAppStore reports whether storedPath resolves to the provider's shared
-// state.db store, either as a bare path or as a state.db#<id> member.
-func OwnsAppStore(agent AgentType, storedPath string) bool {
-	def, ok := AgentByType(agent)
-	return ok && providerFactoryForDef(def).Capabilities().Source.AppOwnedStore == CapabilitySupported &&
-		HermesStoredPathIsAggregateArchive(ResolveSourceFilePath(storedPath))
-}
-
-func providerFactoryForDef(def AgentDef) ProviderFactory {
-	def = cloneAgentDef(def)
-	switch def.Type {
-	case AgentAntigravity:
-		return newAntigravityProviderFactory(def)
-	case AgentAntigravityCLI:
-		return newAntigravityCLIProviderFactory(def)
-	case AgentAider:
-		return newAiderProviderFactory(def)
-	case AgentAmp:
-		return newAmpProviderFactory(def)
-	case AgentJunie:
-		return newJunieProviderFactory(def)
-	case AgentClaude:
-		return newClaudeProviderFactory(def)
-	case AgentOpenClaude:
-		return newOpenClaudeProviderFactory(def)
-	case AgentClaudeAI:
-		return newImportOnlyProviderFactory(def)
-	case AgentCommandCode:
-		return newCommandCodeProviderFactory(def)
-	case AgentCrush:
-		return newCrushProviderFactory(def)
-	case AgentCodex:
-		return newCodexProviderFactory(def)
-	case AgentTraeX:
-		return newTraeXProviderFactory(def)
-	case AgentAugureCode:
-		return newAugureCodeProviderFactory(def)
-	case AgentInterpreter:
-		return newOpenInterpreterProviderFactory(def)
-	case AgentCopilot:
-		return newCopilotProviderFactory(def)
-	case AgentCowork:
-		return newCoworkProviderFactory(def)
-	case AgentCortex:
-		return newCortexProviderFactory(def)
-	case AgentCursor:
-		return newCursorProviderFactory(def)
-	case AgentCursorIDE:
-		return newCursorIDEProviderFactory(def)
-	case AgentChatGPT:
-		return newImportOnlyProviderFactory(def)
-	case AgentDeepSeekTUI:
-		return newDeepSeekTUIProviderFactory(def)
-	case AgentDeepSeekHarness:
-		return newDeepSeekHarnessProviderFactory(def)
-	case AgentCodexCloud:
-		return newCodexCloudProviderFactory(def)
-	case AgentForge:
-		return newForgeProviderFactory(def)
-	case AgentDevin:
-		return newDevinProviderFactory(def)
-	case AgentHermes:
-		return newHermesProviderFactory(def)
-	case AgentAugureDesktop:
-		return newAugureDesktopProviderFactory(def)
-	case AgentGrok:
-		return newGrokProviderFactory(def)
-	case AgentGoose:
-		return newGooseProviderFactory(def)
-	case AgentIflow:
-		return newIflowProviderFactory(def)
-	case AgentGptme:
-		return newGptmeProviderFactory(def)
-	case AgentGemini:
-		return newGeminiProviderFactory(def)
-	case AgentGeminiApps:
-		return newImportOnlyProviderFactory(def)
-	case AgentKimi:
-		return newKimiProviderFactory(def)
-	case AgentKimiWork:
-		return newKimiWorkProviderFactory(def)
-	case AgentKiro:
-		return newKiroProviderFactory(def)
-	case AgentKiroIDE:
-		return newKiroIDEProviderFactory(def)
-	case AgentKilo:
-		return newKiloProviderFactory(def)
-	case AgentKiloLegacy:
-		return newKiloLegacyProviderFactory(def)
-	case AgentMiMoCode:
-		return newMiMoCodeProviderFactory(def)
-	case AgentIcodemate:
-		return newIcodemateProviderFactory(def)
-	case AgentOpenHands:
-		return newOpenHandsProviderFactory(def)
-	case AgentOpenCode:
-		return newOpenCodeProviderFactory(def)
-	case AgentOpenCodeReview:
-		return newOpenCodeReviewProviderFactory(def)
-	case AgentOMP, AgentOMO, AgentStepCode:
-		return newPiProviderFactory(def)
-	case AgentOpenClaw:
-		return newOpenClawProviderFactory(def)
-	case AgentPiebald:
-		return newPiebaldProviderFactory(def)
-	case AgentPoolside:
-		return newPoolsideProviderFactory(def)
-	case AgentPi:
-		return newPiProviderFactory(def)
-	case AgentFx:
-		return newFxProviderFactory(def)
-	case AgentTau:
-		return newTauProviderFactory(def)
-	case AgentMuse:
-		return newMuseProviderFactory(def)
-	case AgentPrimeAgent:
-		return newPiProviderFactory(def)
-	case AgentPositron:
-		return newPositronProviderFactory(def)
-	case AgentPositAssistant:
-		return newPositAssistantProviderFactory(def)
-	case AgentQClaw:
-		return newQClawProviderFactory(def)
-	case AgentQwen:
-		return newQwenProviderFactory(def)
-	case AgentQwenPaw:
-		return newQwenPawProviderFactory(def)
-	case AgentQoder:
-		return newQoderProviderFactory(def)
-	case AgentEvener:
-		return newEvenerProviderFactory(def)
-	case AgentReasonix:
-		return newReasonixProviderFactory(def)
-	case AgentOmnigent:
-		return newOmnigentProviderFactory(def)
-	case AgentShelley:
-		return newShelleyProviderFactory(def)
-	case AgentVSCopilot:
-		return newVisualStudioCopilotProviderFactory(def)
-	case AgentVSCodeCopilot:
-		return newVSCodeCopilotProviderFactory(def)
-	case AgentWindsurf:
-		return newWindsurfProviderFactory(def)
-	case AgentTrae:
-		return newTraeProviderFactory(def)
-	case AgentVibe:
-		return newVibeProviderFactory(def)
-	case AgentZCode:
-		return newZcodeProviderFactory(def)
-	case AgentWarp:
-		return newWarpProviderFactory(def)
-	case AgentWorkBuddy:
-		return newWorkBuddyProviderFactory(def)
-	case AgentCodeBuddy:
-		return newCodeBuddyProviderFactory(def)
-	case AgentZencoder:
-		return newZencoderProviderFactory(def)
-	case AgentZed:
-		return newZedProviderFactory(def)
-	case AgentRooCode:
-		return newRooCodeProviderFactory(def)
-	case AgentCline:
-		return newClineProviderFactory(def)
-	case AgentCodebuff:
-		return newCodebuffProviderFactory(def)
-	default:
-		panic("missing provider factory for " + string(def.Type))
-	}
-}
-
-// ProviderFactoryByType returns the factory for an agent type.
-func ProviderFactoryByType(t AgentType) (ProviderFactory, bool) {
-	for _, factory := range ProviderFactories() {
-		if factory.Definition().Type == t {
-			return factory, true
+		if !def.GitBranch {
+			continue
+		}
+		agents = append(agents, def.Type)
+		if def.Type == AgentCodebuff {
+			agents = append(agents, AgentFreebuff)
 		}
 	}
-	return nil, false
+	return agents
 }
 
-// NewProvider constructs a config-bound provider for an agent type.
-func NewProvider(t AgentType, cfg ProviderConfig) (Provider, bool) {
-	factory, ok := ProviderFactoryByType(t)
-	if !ok {
-		return nil, false
-	}
-	return factory.NewProvider(cfg), true
-}
-
-func cloneAgentDef(def AgentDef) AgentDef {
+func CloneAgentDef(def AgentDef) AgentDef {
 	def.DefaultDirs = append([]string(nil), def.DefaultDirs...)
 	def.WatchSubdirs = append([]string(nil), def.WatchSubdirs...)
 	return def

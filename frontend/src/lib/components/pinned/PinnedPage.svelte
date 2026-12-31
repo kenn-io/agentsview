@@ -1,13 +1,11 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { CopyButton, EmptyState } from "@kenn-io/kit-ui";
+  import { CopyButton, EmptyState, overlayScrollbars } from "@kenn-io/kit-ui";
   import LibraryPageHeader from "../shared/LibraryPageHeader.svelte";
+  import LoadError from "../shared/LoadError.svelte";
+  import LoadingState from "../shared/LoadingState.svelte";
   import { m } from "../../i18n/index.js";
-  import {
-    ExternalLinkIcon,
-    PinIcon,
-    XIcon,
-  } from "../../icons.js";
+  import { ExternalLinkIcon, PinIcon, XIcon } from "../../icons.js";
   import { pins } from "../../stores/pins.svelte.js";
   import { generatedErrorMessage } from "../../api/runtime.js";
   import { sessions } from "../../stores/sessions.svelte.js";
@@ -17,15 +15,32 @@
   import { loadAssetImages, renderMarkdown } from "../../utils/markdown.js";
   import { highlightCodeFences } from "../../utils/highlight-fences.js";
   import { copyToClipboard } from "../../utils/clipboard.js";
-  import { normalizeMessagePreview } from "../../utils/messages.js";
+  import {
+    isTypedPrompt,
+    normalizeMessagePreview,
+    previewMessage,
+    splitUserImageLines,
+  } from "../../utils/messages.js";
+  import { parseSkillInvocation, parseTypedPrompt } from "../../utils/content-parser.js";
+  import CodeBlock from "../content/CodeBlock.svelte";
+  import PromptImages from "../content/PromptImages.svelte";
+  import XmlFoldBlock from "../content/XmlFoldBlock.svelte";
+  import PromptModeControl from "../content/PromptModeControl.svelte";
+  import type { DbMessage as Message } from "../../api/generated/index.js";
   $effect(() => {
     pins.loadAll(sessions.filters.project || undefined);
   });
+
+  function retryLoad() {
+    void pins.loadAll(sessions.filters.project || undefined);
+  }
 
   onDestroy(() => pins.cancelAllPinsRead());
 
   /** Set of expanded pin IDs. */
   let expanded: Set<number> = $state(new Set());
+  /** Typed-prompt pins switched to Formatted. */
+  let formatted: Set<number> = $state(new Set());
   let pinError = $state("");
   let failedPinId: number | null = $state(null);
 
@@ -38,6 +53,19 @@
       failedPinId = pin.id;
       pinError = generatedErrorMessage(error);
     }
+  }
+
+  // A pin carries no system flag, so a skill expansion is known by its envelope.
+  function isTypedPin(pin: import("../../api/generated/index.js").DbPinnedMessage) {
+    const message = { role: pin.role ?? "", content: pin.content ?? "" } as Message;
+    return isTypedPrompt(message) && !parseSkillInvocation(message.content);
+  }
+
+  function setFormatted(pinId: number, on: boolean) {
+    const next = new Set(formatted);
+    if (on) next.add(pinId);
+    else next.delete(pinId);
+    formatted = next;
   }
 
   function toggleExpand(pinId: number) {
@@ -60,12 +88,10 @@
         project: pin.session_project ?? "unknown",
         agent: pin.session_agent ?? "unknown",
         name:
-          pin.session_display_name
-          ?? (
-            normalizeMessagePreview(pin.session_first_message)
-            || pin.session_project
-            || pin.session_id.slice(0, 12)
-          ),
+          pin.session_display_name ??
+          (normalizeMessagePreview(pin.session_first_message) ||
+            pin.session_project ||
+            pin.session_id.slice(0, 12)),
       };
     }
     const row = sessions.byId.get(pin.session_id);
@@ -75,9 +101,7 @@
           project: s.project,
           agent: s.agent,
           // normalizeMessagePreview can return "" — use || not ?? to fall through.
-          name:
-            s.display_name
-            ?? (normalizeMessagePreview(s.first_message) || s.project),
+          name: s.display_name ?? (normalizeMessagePreview(s.first_message) || s.project),
         }
       : {
           project: "unknown",
@@ -93,17 +117,26 @@
     const ok = await copyToClipboard(content);
     if (ok) {
       copiedId = pinId;
-      setTimeout(() => { if (copiedId === pinId) copiedId = null; }, 1500);
+      setTimeout(() => {
+        if (copiedId === pinId) copiedId = null;
+      }, 1500);
     }
   }
 
-  function previewContent(content: string | null | undefined): string {
+  function previewContent(
+    content: string | null | undefined,
+    isUser: boolean,
+    typed: boolean,
+  ): string {
     if (!content) return "";
-    // Strip thinking tags and tool use markers for preview
-    const cleaned = content
-      .replace(/<antThinking>[\s\S]*?<\/antThinking>/g, "")
-      .replace(/\[tool_use:.*?\]/g, "")
-      .trim();
+    let cleaned = isUser ? previewMessage(content).text : content;
+    // Thinking tags and tool use markers someone typed are their own words.
+    if (!typed) {
+      cleaned = cleaned
+        .replace(/<antThinking>[\s\S]*?<\/antThinking>/g, "")
+        .replace(/\[tool_use:.*?\]/g, "");
+    }
+    cleaned = cleaned.replace(/^\s*\n/, "").trimEnd();
     return truncate(cleaned, 300);
   }
 </script>
@@ -117,8 +150,10 @@
     {/snippet}
   </LibraryPageHeader>
 
-  {#if pins.loading}
-    <div class="loading-state">{m.pinned_loading()}</div>
+  {#if pins.error && pins.pins.length === 0}
+    <LoadError message={pins.error} onRetry={retryLoad} />
+  {:else if pins.loading && pins.pins.length === 0}
+    <LoadingState label={m.pinned_loading()} />
   {:else if pins.pins.length === 0 && sessions.filters.project}
     <EmptyState
       align="top"
@@ -136,12 +171,19 @@
       {/snippet}
     </EmptyState>
   {:else}
+    {#if pins.error}
+      <LoadError message={pins.error} onRetry={retryLoad} />
+    {/if}
     <div class="pin-list">
       {#each pins.pins as pin (`${pin.session_id}:${pin.message_key ?? pin.id}`)}
         {@const info = getSessionInfo(pin)}
         {@const isExpanded = expanded.has(pin.id)}
-        {@const preview = previewContent(pin.content)}
-        {@const hasMore = (pin.content?.length ?? 0) > 300}
+        {@const isUser = pin.role === "user"}
+        {@const typed = !!pin.content && isTypedPin(pin)}
+        {@const preview = previewContent(pin.content, isUser, typed)}
+        {@const hasImages = isUser && splitUserImageLines(pin.content ?? "").groups.length > 0}
+        <!-- A typed prompt always expands, since the switch is in the expanded view. -->
+        {@const hasMore = typed || hasImages || (pin.content?.length ?? 0) > 300}
         <div class="pin-card" class:expanded={isExpanded}>
           {#if pinError && failedPinId === pin.id}<p role="alert">{pinError}</p>{/if}
           <div class="pin-card-header">
@@ -149,8 +191,9 @@
               class="role-badge"
               class:user={pin.role === "user"}
               class:assistant={pin.role === "assistant"}
+              class:tool={pin.role === "tool"}
             >
-              {pin.role === "user" ? "U" : "A"}
+              {pin.role === "user" ? "U" : pin.role === "tool" ? "T" : "A"}
             </span>
             <span class="pin-agent">{info.agent}</span>
             <span class="pin-session-name">{truncate(info.name, 60)}</span>
@@ -161,16 +204,41 @@
           {#if pin.unresolved}
             <div class="pin-content-preview">{m.pinned_unresolved()}</div>
           {/if}
-          {#if preview}
+          {#if preview || hasImages}
             <div class="pin-content-wrap">
-              {#if isExpanded && pin.content}
+              {#if isExpanded && typed}
+                <PromptModeControl
+                  value={formatted.has(pin.id) ? "formatted" : "raw"}
+                  onchange={(next) => setFormatted(pin.id, next === "formatted")}
+                />
+              {/if}
+              {#if isExpanded && typed && !formatted.has(pin.id)}
+                <!-- The blank line after leading pictures is the archive's, not the person's. -->
+                {@const prompt = splitUserImageLines(pin.content ?? "")}
+                <div class="pin-content-full" {@attach overlayScrollbars({ axis: "y" })}>
+                  <PromptImages groups={prompt.groups} />
+                  {#each parseTypedPrompt(prompt.text) as segment, index (index)}
+                    {#if segment.type === "images"}
+                      <PromptImages groups={segment.groups} />
+                    {:else if segment.type === "code"}
+                      <CodeBlock content={segment.content} language={segment.label} />
+                    {:else if segment.type === "xml-fold"}
+                      <XmlFoldBlock tag={segment.label ?? ""} content={segment.content} />
+                    {:else}
+                      <div class="pin-prompt-text">{segment.content}</div>
+                    {/if}
+                  {/each}
+                </div>
+              {:else if isExpanded && pin.content}
                 <div
                   class="pin-content-full markdown"
                   use:highlightCodeFences={{ content: pin.content }}
                   use:loadAssetImages={pin.content}
+                  {@attach overlayScrollbars({ axis: "y" })}
                 >
                   {@html renderMarkdown(pin.content, {
                     renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted,
+                    fileLinksAsText: true,
                   })}
                 </div>
               {:else}
@@ -191,10 +259,7 @@
             </button>
             <div class="pin-card-actions">
               {#if hasMore}
-                <button
-                  class="expand-btn"
-                  onclick={() => toggleExpand(pin.id)}
-                >
+                <button class="expand-btn" onclick={() => toggleExpand(pin.id)}>
                   {isExpanded ? m.pinned_collapse() : m.pinned_expand()}
                 </button>
               {/if}
@@ -206,11 +271,7 @@
                 copiedTitle={m.pinned_copied_message()}
                 onclick={() => handleCopy(pin.id, pin.content)}
               />
-              <button
-                class="unpin-btn"
-                title={m.pinned_unpin()}
-                onclick={() => unpin(pin)}
-              >
+              <button class="unpin-btn" title={m.pinned_unpin()} onclick={() => unpin(pin)}>
                 <XIcon size="12" strokeWidth="2.4" aria-hidden="true" />
               </button>
             </div>
@@ -233,13 +294,6 @@
     color: var(--text-muted);
     font-size: 13px;
     font-variant-numeric: tabular-nums;
-  }
-
-  .loading-state {
-    text-align: center;
-    color: var(--text-muted);
-    padding: 40px 0;
-    font-size: 13px;
   }
 
   .pin-list {
@@ -286,6 +340,11 @@
     color: var(--accent-blue-foreground);
   }
 
+  .role-badge.tool {
+    background: var(--text-muted);
+    color: var(--bg-surface);
+  }
+
   .pin-agent {
     font-size: 9px;
     font-weight: 600;
@@ -322,6 +381,15 @@
     padding: 8px 14px;
   }
 
+  .pin-content-wrap :global(.prompt-mode) {
+    margin-bottom: 8px;
+  }
+
+  .pin-prompt-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .pin-content-preview {
     font-size: 12px;
     line-height: 1.6;
@@ -346,7 +414,8 @@
   .pin-content-full :global(p:first-child) {
     margin-top: 0;
   }
-  .pin-content-full :global(p:last-child) {
+  .pin-content-full :global(p:last-child),
+  .pin-content-full :global(p:has(+ .kit-scrollbar)) {
     margin-bottom: 0;
   }
   .pin-content-full :global(code) {
@@ -356,6 +425,9 @@
     border: 1px solid var(--border-muted);
     border-radius: 4px;
     padding: 0.15em 0.4em;
+  }
+  .pin-content-full :global(code.file-link-target) {
+    color: var(--text-muted);
   }
   .pin-content-full :global(pre:not(.unknown-xml-block)) {
     background: var(--code-bg);
@@ -409,7 +481,9 @@
     cursor: pointer;
     padding: 3px 8px;
     border-radius: var(--radius-sm);
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
   }
 
   .pin-card-meta:hover {
@@ -451,7 +525,9 @@
     color: var(--text-muted);
     cursor: pointer;
     flex-shrink: 0;
-    transition: background 0.15s, color 0.15s;
+    transition:
+      background 0.15s,
+      color 0.15s;
   }
 
   .unpin-btn:hover {

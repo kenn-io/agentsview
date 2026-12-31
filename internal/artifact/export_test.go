@@ -18,7 +18,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
+	"go.kenn.io/agentsview/internal/export"
 )
 
 // exportOnlyKinds mirrors folderExchangeKinds, which are also the only kinds
@@ -40,7 +43,7 @@ func assertNoPublishedArtifacts(t *testing.T, store ArtifactStore, origin string
 // fire once an origin row exists) so sessions seeded afterward populate the
 // export queue as export tests expect. Origin-gating itself is exercised
 // directly by origin_test.go's own tests against a bare testDB.
-func testExportDB(t *testing.T) *db.DB {
+func testExportDB(t *testing.T) *archivedb.DB {
 	t.Helper()
 	database := testDB(t)
 	require.NoError(t, database.SetSyncState(t.Context(), originStateKey, contractOrigin))
@@ -53,7 +56,7 @@ func testExportDB(t *testing.T) *db.DB {
 // part of the behavior under test here.
 func seedBareExportSessions(
 	t *testing.T,
-	database *db.DB,
+	database *archivedb.DB,
 	count int,
 	idFormat string,
 	machine string,
@@ -114,7 +117,7 @@ func latestStoreCheckpointForTest(t *testing.T, store ArtifactStore, origin stri
 }
 
 type countingQueuedExportStore struct {
-	database     *db.DB
+	database     *archivedb.DB
 	queueQueries int
 	sessionLoads int
 	messageLoads int
@@ -123,7 +126,7 @@ type countingQueuedExportStore struct {
 
 func (s *countingQueuedExportStore) PendingArtifactExports(
 	ctx context.Context, limit int,
-) ([]db.ArtifactExportQueueItem, error) {
+) ([]artifactdb.ArtifactExportQueueItem, error) {
 	s.queueQueries++
 	return s.database.PendingArtifactExports(ctx, limit)
 }
@@ -150,7 +153,7 @@ func (s *countingQueuedExportStore) GetUsageEvents(
 }
 
 type countingCanonicalExportDB struct {
-	*db.DB
+	*archivedb.DB
 	sessionLoads int
 	boundedLoads int
 	messageLoads int
@@ -165,8 +168,8 @@ func (s *countingCanonicalExportDB) GetArtifactExportSession(
 }
 
 func (s *countingCanonicalExportDB) LoadArtifactExportData(
-	ctx context.Context, id string, limits db.ArtifactExportLoadLimits,
-) (db.ArtifactExportData, error) {
+	ctx context.Context, id string, limits artifactdb.ArtifactExportLoadLimits,
+) (artifactdb.ArtifactExportData, error) {
 	s.boundedLoads++
 	return s.DB.LoadArtifactExportData(ctx, id, limits)
 }
@@ -305,13 +308,13 @@ func (s *checkpointStatOverrideStore) Stat(ctx context.Context, ref Ref) (Entry,
 }
 
 type hiddenCheckpointHeadDB struct {
-	*db.DB
+	*archivedb.DB
 }
 
 func (s *hiddenCheckpointHeadDB) GetArtifactCheckpointHead(
 	context.Context, string,
-) (db.ArtifactCheckpointHead, bool, error) {
-	return db.ArtifactCheckpointHead{}, false, nil
+) (artifactdb.ArtifactCheckpointHead, bool, error) {
+	return artifactdb.ArtifactCheckpointHead{}, false, nil
 }
 
 type closeErrorVerifiedReader struct {
@@ -376,14 +379,14 @@ func (s *failingArtifactStore) Create(
 }
 
 type staleClaimExportDB struct {
-	*db.DB
+	*archivedb.DB
 	once sync.Once
 }
 
 func (s *staleClaimExportDB) ApplyArtifactPublicationChanges(
 	ctx context.Context,
 	origin string,
-	changes []db.ArtifactPublicationChange,
+	changes []artifactdb.ArtifactPublicationChange,
 ) (int64, bool, error) {
 	s.once.Do(func() {
 		_ = s.ReplaceSessionMessages(ctx, "sess-1", []db.Message{{
@@ -395,7 +398,7 @@ func (s *staleClaimExportDB) ApplyArtifactPublicationChanges(
 
 type mutateAfterCheckpointStore struct {
 	ArtifactStore
-	database *db.DB
+	database *archivedb.DB
 	session  string
 	once     sync.Once
 }
@@ -424,13 +427,12 @@ func (s *mutateAfterCheckpointStore) Create(
 
 func deterministicRejectionBatch(
 	t *testing.T,
-) (*db.DB, ArtifactStore, artifactLimits) {
+) (*archivedb.DB, ArtifactStore, artifactLimits) {
 	t.Helper()
 
 	database := testExportDB(t)
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 
 	seedSession(t, database, "rejected", "alpha")
 	_, err = ExportToStore(t.Context(), database, filesystem, ExportOptions{
@@ -475,7 +477,7 @@ func TestExportContinuesPastDeterministicRejection(t *testing.T) {
 }
 
 // Invalid token usage no longer costs a session its artifact export. The
-// db layer clears a malformed usage blob on read, in scanMessages, which
+// db layer clears a malformed usage blob on read, in ScanMessages, which
 // this export path loads through (artifact_export_load.go), so the value
 // can no longer reach the segment encoder.
 // Previously one truncated usage object -- the same corruption that
@@ -587,7 +589,7 @@ func TestFullExportRemovesPublishedNativeSessionIDRejectedByCurrentWire(t *testi
 
 	ctx := t.Context()
 	databasePath := filepath.Join(t.TempDir(), "archive.db")
-	database, err := db.Open(ctx, databasePath)
+	database, err := archivedb.Wrap(db.Open(ctx, databasePath))
 	require.NoError(t, err)
 	require.NoError(t, database.SetSyncState(ctx, originStateKey, contractOrigin))
 	store := newTestArtifactStore(t)
@@ -598,7 +600,7 @@ func TestFullExportRemovesPublishedNativeSessionIDRejectedByCurrentWire(t *testi
 	require.Len(t, claims, 1)
 	manifestHash := strings.Repeat("a", 64)
 	revision, changed, err := database.ApplyArtifactPublicationChanges(
-		ctx, contractOrigin, []db.ArtifactPublicationChange{{
+		ctx, contractOrigin, []artifactdb.ArtifactPublicationChange{{
 			SessionID:         "legacy~native",
 			Generation:        claims[0].Generation,
 			ManifestHash:      manifestHash,
@@ -627,7 +629,7 @@ func TestFullExportRemovesPublishedNativeSessionIDRejectedByCurrentWire(t *testi
 	require.NoError(t, closeAndRemoveExportSpool(publications))
 	require.NoError(t, closeAndRemoveExportSpool(checkpointBody))
 	require.NoError(t, database.RecordArtifactCheckpointHead(
-		ctx, db.ArtifactCheckpointHead{
+		ctx, artifactdb.ArtifactCheckpointHead{
 			Origin:              contractOrigin,
 			Sequence:            1,
 			PublicationRevision: revision,
@@ -639,7 +641,7 @@ func TestFullExportRemovesPublishedNativeSessionIDRejectedByCurrentWire(t *testi
 	))
 	require.NoError(t, database.Close())
 
-	database, err = db.Open(ctx, databasePath)
+	database, err = archivedb.Wrap(db.Open(ctx, databasePath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	result, err := ExportToStore(ctx, database, store, ExportOptions{
@@ -667,9 +669,8 @@ func TestExportTransientFailureDoesNotReject(t *testing.T) {
 	database := testExportDB(t)
 	seedSession(t, database, "rejected", "alpha")
 	seedSession(t, database, "valid", "alpha")
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 	failure := errors.New("injected transient store failure")
 	store := &failingArtifactStore{
 		ArtifactStore: filesystem, failKind: Kind(KindSegments), failErr: failure,
@@ -728,7 +729,7 @@ func TestExportStaleRejectionCannotConsumeMutation(t *testing.T) {
 		t.Context(), database, store,
 		ExportOptions{Origin: contractOrigin}, limits,
 	)
-	require.ErrorIs(t, err, db.ErrArtifactExportClaimStale)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactExportClaimStale)
 	_, ok, err := database.GetArtifactExportRejection(t.Context(), "rejected")
 	require.NoError(t, err)
 	assert.False(t, ok)
@@ -744,9 +745,8 @@ func TestExportToStorePublishesDependenciesBeforeCheckpointAndSkipsUnchanged(t *
 
 	database := testExportDB(t)
 	seedSession(t, database, "sess-1", "alpha")
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 	store := &recordingArtifactStore{ArtifactStore: filesystem}
 
 	result, err := ExportToStore(t.Context(), database, store, ExportOptions{
@@ -786,11 +786,42 @@ func TestExportToStorePublishesDependenciesBeforeCheckpointAndSkipsUnchanged(t *
 	assert.False(t, store.creates[1].Created)
 }
 
-func TestExportManifestVersionTracksPRLinks(t *testing.T) {
-	for _, links := range [][]db.PRLink{nil, {{URL: "https://github.com/owner/repo/pull/7", Host: "github.com", Repository: "owner/repo", Number: 7}}} {
+func TestExportSkipsPushedSessionWithLocalMachine(t *testing.T) {
+	database := testExportDB(t)
+	ctx := t.Context()
+	const origin = "push-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	require.NoError(t, database.SetSyncState(ctx, "artifact_local_machine_name", origin))
+	created, err := database.ApplySessionPush(ctx, db.SessionPushReceipt{SessionID: "pushed", SourceOrigin: origin, PayloadHash: strings.Repeat("a", 64)}, db.SessionBatchWrite{Session: db.Session{ID: "pushed", Agent: "claude", Machine: origin}, ReplaceMessages: true})
+	require.NoError(t, err)
+	require.True(t, created)
+	claims, err := database.PendingArtifactExports(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, claims, 1)
+	assert.Equal(t, "pushed", claims[0].SessionID)
+	store, err := newProtocolTestStore(t, t.TempDir())
+	require.NoError(t, err)
+	for _, full := range []bool{false, true} {
+		_, err := ExportToStore(ctx, database, store, ExportOptions{Origin: contractOrigin, Full: full})
+		require.NoError(t, err)
+		page, err := firstStoreEntryPage(ctx, store, contractOrigin, KindManifests, maxArtifactListPageSize)
+		require.NoError(t, err)
+		assert.Empty(t, page.Items)
+	}
+}
+
+func TestExportManifestVersionTracksOptionalFields(t *testing.T) {
+	links := []db.PRLink{{URL: "https://github.com/owner/repo/pull/7", Host: "github.com", Repository: "owner/repo", Number: 7}}
+	for _, tt := range []struct {
+		links      []db.PRLink
+		forkedFrom string
+		version    int
+	}{{version: 5}, {links: links, version: 6}, {forkedFrom: "original", version: 9}} {
 		database := testExportDB(t)
 		store := newTestArtifactStore(t)
-		seedSession(t, database, "sess-1", "alpha", func(sess *db.Session) { sess.PRLinks = links })
+		seedSession(t, database, "sess-1", "alpha", func(sess *db.Session) {
+			sess.PRLinks = tt.links
+			sess.ForkedFromSessionID = tt.forkedFrom
+		})
 		result, err := ExportToStore(t.Context(), database, store, ExportOptions{Origin: contractOrigin})
 		require.NoError(t, err)
 		require.Equal(t, 1, result.ExportedSessions)
@@ -800,12 +831,12 @@ func TestExportManifestVersionTracksPRLinks(t *testing.T) {
 		data := readContractArtifact(t, store, ref)
 		published, err := decodeManifestWithLimits(data, productionArtifactLimits())
 		require.NoError(t, err)
-		if len(links) == 0 {
-			assert.Equal(t, 5, published.Version)
+		assert.Equal(t, tt.version, published.Version)
+		assert.Equal(t, tt.forkedFrom, published.Session.ForkedFromSessionID)
+		if len(tt.links) == 0 {
 			assert.NotContains(t, string(data), `"pr_links"`)
 		} else {
-			assert.Equal(t, 6, published.Version)
-			assert.Equal(t, links, published.Session.PRLinks)
+			assert.Equal(t, tt.links, published.Session.PRLinks)
 		}
 	}
 }
@@ -949,9 +980,8 @@ func TestExportToStoreFullRepairsMissingDependencyWithoutNewCheckpoint(t *testin
 
 	database := testExportDB(t)
 	seedSession(t, database, "sess-1", "alpha")
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 	first, err := ExportToStore(t.Context(), database, filesystem, ExportOptions{
 		Origin: contractOrigin,
 	})
@@ -960,7 +990,9 @@ func TestExportToStoreFullRepairsMissingDependencyWithoutNewCheckpoint(t *testin
 	segments, err := firstStoreEntryPage(t.Context(), filesystem, contractOrigin, KindSegments, 10)
 	require.NoError(t, err)
 	require.Len(t, segments.Items, 1)
-	require.NoError(t, filesystem.Trash(t.Context(), segments.Items[0].Ref))
+	require.NoError(t, filesystem.Quarantine(
+		t.Context(), segments.Items[0].Ref, "simulated loss",
+	))
 	_, err = filesystem.Stat(t.Context(), segments.Items[0].Ref)
 	require.ErrorIs(t, err, ErrArtifactNotFound)
 	headBefore, ok, err := database.GetArtifactCheckpointHead(t.Context(), contractOrigin)
@@ -985,7 +1017,7 @@ func TestExportToStoreRecreatesMissingRecordedCheckpointAfterVaultReset(t *testi
 
 	database := testExportDB(t)
 	seedSession(t, database, "sess-1", "alpha")
-	first, err := newProtocolTestStore(t.TempDir())
+	first, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
 	_, err = ExportToStore(t.Context(), database, first, ExportOptions{
 		Origin: contractOrigin,
@@ -993,9 +1025,8 @@ func TestExportToStoreRecreatesMissingRecordedCheckpointAfterVaultReset(t *testi
 	require.NoError(t, err)
 	require.NoError(t, first.Close())
 
-	replacement, err := newProtocolTestStore(t.TempDir())
+	replacement, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, replacement.Close()) })
 	result, err := ExportToStore(t.Context(), database, replacement, ExportOptions{
 		Origin: contractOrigin,
 		Full:   true,
@@ -1019,9 +1050,8 @@ func TestExportToStoreChangedBatchDoesNotScanCheckpointHistory(t *testing.T) {
 
 	database := testExportDB(t)
 	seedSession(t, database, "sess-1", "alpha")
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 	store := &checkpointReadCountingStore{ArtifactStore: filesystem}
 	_, err = ExportToStore(t.Context(), database, store, ExportOptions{
 		Origin: contractOrigin,
@@ -1050,9 +1080,8 @@ func TestExportToStoreDirtyBatchDefersRecordedFutureCheckpoint(t *testing.T) {
 
 	database := testExportDB(t)
 	seedSession(t, database, "sess-1", "alpha")
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 	_, err = ExportToStore(t.Context(), database, filesystem, ExportOptions{
 		Origin: contractOrigin,
 	})
@@ -1075,7 +1104,7 @@ func TestExportToStoreDirtyBatchDefersRecordedFutureCheckpoint(t *testing.T) {
 	futureIdentity := identityForBytes(t, futureBody)
 	createCheckpointBody(t, filesystem, futureSequence, futureBody)
 	require.NoError(t, database.RecordArtifactCheckpointHead(
-		t.Context(), db.ArtifactCheckpointHead{
+		t.Context(), artifactdb.ArtifactCheckpointHead{
 			Origin: contractOrigin, Sequence: futureSequence,
 			PublicationRevision: currentHead.PublicationRevision,
 			SessionMapSHA256:    strings64("b"),
@@ -1118,7 +1147,7 @@ func TestExportToStoreUnchangedCheckpointUsesCatalogIdentityOnly(t *testing.T) {
 			database := testExportDB(t)
 			ref := requireContractRef(t, contractOrigin, KindCheckpoints, "cp-0000000001.json")
 			identity := Identity{SHA256: strings64("a"), Size: size}
-			require.NoError(t, database.RecordArtifactCheckpointHead(t.Context(), db.ArtifactCheckpointHead{
+			require.NoError(t, database.RecordArtifactCheckpointHead(t.Context(), artifactdb.ArtifactCheckpointHead{
 				Origin: contractOrigin, Sequence: 1,
 				SessionMapSHA256: strings64("b"), CheckpointSHA256: identity.SHA256,
 				CheckpointSize: identity.Size,
@@ -1142,9 +1171,8 @@ func TestExportToStoreRecordedCheckpointStatRecovery(t *testing.T) {
 
 	database := testExportDB(t)
 	seedSession(t, database, "sess-1", "alpha")
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 	_, err = ExportToStore(t.Context(), database, filesystem, ExportOptions{
 		Origin: contractOrigin,
 	})
@@ -1171,9 +1199,8 @@ func TestExportToStoreBootstrapsMissingDatabaseHeadFromLatestCheckpoint(t *testi
 
 	database := testExportDB(t)
 	seedSession(t, database, "sess-1", "alpha")
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 	_, err = ExportToStore(t.Context(), database, filesystem, ExportOptions{
 		Origin: contractOrigin,
 	})
@@ -1207,9 +1234,8 @@ func TestExportCheckpointBootstrapPropagatesOperationalOpenErrors(t *testing.T) 
 
 			database := testExportDB(t)
 			seedSession(t, database, "sess-1", "alpha")
-			filesystem, err := newProtocolTestStore(t.TempDir())
+			filesystem, err := newProtocolTestStore(t, t.TempDir())
 			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 			_, err = ExportToStore(t.Context(), database, filesystem, ExportOptions{
 				Origin: contractOrigin,
 			})
@@ -1226,9 +1252,8 @@ func TestExportCheckpointBootstrapPropagatesOperationalOpenErrors(t *testing.T) 
 func TestLatestValidCheckpointFallsBackPastSemanticCandidateAndDefersFuture(t *testing.T) {
 	t.Parallel()
 
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 	for _, candidate := range []struct {
 		name string
 		body string
@@ -1323,9 +1348,8 @@ func TestExportToStorePropagatesCheckpointCloseErrorWithoutAcknowledging(t *test
 
 	database := testExportDB(t)
 	seedSession(t, database, "sess-1", "alpha")
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 	_, err = ExportToStore(t.Context(), database, filesystem, ExportOptions{
 		Origin: contractOrigin,
 	})
@@ -1349,9 +1373,8 @@ func TestExportToStoreCancellationLeavesQueuePending(t *testing.T) {
 
 	database := testExportDB(t)
 	seedSession(t, database, "sess-1", "alpha")
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
@@ -1393,9 +1416,8 @@ func TestExportToStoreFailureKeepsClaimAndCheckpointLast(t *testing.T) {
 
 			database := testExportDB(t)
 			seedSession(t, database, "sess-1", "alpha")
-			filesystem, err := newProtocolTestStore(t.TempDir())
+			filesystem, err := newProtocolTestStore(t, t.TempDir())
 			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 			store := &failingArtifactStore{
 				ArtifactStore: filesystem, failKind: tt.failKind, failErr: failure,
 			}
@@ -1432,14 +1454,13 @@ func TestExportToStoreStaleGenerationDoesNotPublishOrAcknowledge(t *testing.T) {
 	database := testExportDB(t)
 	seedSession(t, database, "sess-1", "alpha")
 	stale := &staleClaimExportDB{DB: database}
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 
 	_, err = ExportToStore(t.Context(), stale, filesystem, ExportOptions{
 		Origin: contractOrigin,
 	})
-	require.ErrorIs(t, err, db.ErrArtifactExportClaimStale)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactExportClaimStale)
 	_, ok, err := database.GetArtifactCheckpointHead(t.Context(), contractOrigin)
 	require.NoError(t, err)
 	assert.False(t, ok)
@@ -1457,15 +1478,14 @@ func TestExportToStoreStaleGenerationAfterCheckpointDoesNotAdvanceHead(t *testin
 
 	database := testExportDB(t)
 	seedSession(t, database, "sess-1", "alpha")
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 	store := &mutateAfterCheckpointStore{ArtifactStore: filesystem, database: database}
 
 	_, err = ExportToStore(t.Context(), database, store, ExportOptions{
 		Origin: contractOrigin,
 	})
-	require.ErrorIs(t, err, db.ErrArtifactExportClaimStale)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactExportClaimStale)
 	_, ok, err := database.GetArtifactCheckpointHead(t.Context(), contractOrigin)
 	require.NoError(t, err)
 	assert.False(t, ok)
@@ -1495,16 +1515,15 @@ func TestExportToStorePublicationRevisionRejectsPhysicallyCreatedStaleCheckpoint
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "archive.db")
-	first, err := db.Open(t.Context(), path)
+	first, err := archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, first.Close()) })
 	require.NoError(t, first.SetSyncState(t.Context(), originStateKey, contractOrigin))
-	second, err := db.Open(t.Context(), path)
+	second, err := archivedb.Wrap(db.Open(t.Context(), path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, second.Close()) })
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 	ctx := t.Context()
 	seedSession(t, first, "session-a", "project")
 	claimA, err := first.ArtifactExportClaims(ctx, []string{"session-a"})
@@ -1517,11 +1536,11 @@ func TestExportToStorePublicationRevisionRejectsPhysicallyCreatedStaleCheckpoint
 	usageA, err := first.GetUsageEvents(ctx, "session-a")
 	require.NoError(t, err)
 	manifestA, _, err := exportLoadedSessionToStore(
-		ctx, filesystem, contractOrigin, sessionA, messagesA, usageA, nil, productionArtifactLimits(),
+		ctx, filesystem, contractOrigin, sessionA, artifactdb.ArtifactExportData{Messages: messagesA, UsageEvents: usageA}, productionArtifactLimits(), false,
 	)
 	require.NoError(t, err)
 	revisionA, changed, err := first.ApplyArtifactPublicationChanges(ctx, contractOrigin,
-		[]db.ArtifactPublicationChange{{
+		[]artifactdb.ArtifactPublicationChange{{
 			SessionID: "session-a", Generation: claimA[0].Generation,
 			ManifestHash: manifestA, SourceFingerprint: manifestA,
 		}})
@@ -1543,11 +1562,11 @@ func TestExportToStorePublicationRevisionRejectsPhysicallyCreatedStaleCheckpoint
 	usageB, err := second.GetUsageEvents(ctx, "session-b")
 	require.NoError(t, err)
 	manifestB, _, err := exportLoadedSessionToStore(
-		ctx, filesystem, contractOrigin, sessionB, messagesB, usageB, nil, productionArtifactLimits(),
+		ctx, filesystem, contractOrigin, sessionB, artifactdb.ArtifactExportData{Messages: messagesB, UsageEvents: usageB}, productionArtifactLimits(), false,
 	)
 	require.NoError(t, err)
 	revisionB, changed, err := second.ApplyArtifactPublicationChanges(ctx, contractOrigin,
-		[]db.ArtifactPublicationChange{{
+		[]artifactdb.ArtifactPublicationChange{{
 			SessionID: "session-b", Generation: claimB[0].Generation,
 			ManifestHash: manifestB, SourceFingerprint: manifestB,
 		}})
@@ -1567,7 +1586,7 @@ func TestExportToStorePublicationRevisionRejectsPhysicallyCreatedStaleCheckpoint
 	require.NoError(t, err)
 	require.NoError(t, closeAndRemoveExportSpool(mapB))
 	require.NoError(t, closeAndRemoveExportSpool(checkpointB))
-	require.NoError(t, second.RecordArtifactCheckpointHead(ctx, db.ArtifactCheckpointHead{
+	require.NoError(t, second.RecordArtifactCheckpointHead(ctx, artifactdb.ArtifactCheckpointHead{
 		Origin: contractOrigin, Sequence: sequenceB, PublicationRevision: snapshotB,
 		SessionMapSHA256: digestB, CheckpointSHA256: identityB.SHA256,
 		CheckpointSize: identityB.Size,
@@ -1584,12 +1603,12 @@ func TestExportToStorePublicationRevisionRejectsPhysicallyCreatedStaleCheckpoint
 		canonicalArtifactMediaType(KindCheckpoints), checkpointA)
 	require.NoError(t, err)
 	require.NoError(t, closeAndRemoveExportSpool(checkpointA))
-	err = first.RecordArtifactCheckpointHead(ctx, db.ArtifactCheckpointHead{
+	err = first.RecordArtifactCheckpointHead(ctx, artifactdb.ArtifactCheckpointHead{
 		Origin: contractOrigin, Sequence: sequenceA, PublicationRevision: snapshotA,
 		SessionMapSHA256: digestA, CheckpointSHA256: identityA.SHA256,
 		CheckpointSize: identityA.Size,
 	}, claimA)
-	require.ErrorIs(t, err, db.ErrArtifactExportClaimStale)
+	require.ErrorIs(t, err, artifactdb.ErrArtifactExportClaimStale)
 	_, err = filesystem.Stat(ctx, refA)
 	require.NoError(t, err, "the stale immutable checkpoint may exist without becoming authoritative")
 	head, ok, err := first.GetArtifactCheckpointHead(ctx, contractOrigin)
@@ -1662,9 +1681,8 @@ func TestExportToStoreCardinalityIgnoresUnrelatedArchiveBodies(t *testing.T) {
 			)
 			seedSession(t, database, "dirty", "project")
 			counted := &countingCanonicalExportDB{DB: database}
-			filesystem, err := newProtocolTestStore(t.TempDir())
+			filesystem, err := newProtocolTestStore(t, t.TempDir())
 			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 
 			result, err := ExportToStore(t.Context(), counted, filesystem, ExportOptions{
 				Origin: contractOrigin,
@@ -1683,13 +1701,12 @@ func TestExportToStoreIncrementalBatchIsBoundedAndFullStreamsAllBodies(t *testin
 	t.Parallel()
 
 	database := testExportDB(t)
-	const total = artifactExportBatchSize + 5
+	total := artifactExportBatchSize + 5
 	for i := range total {
 		seedSession(t, database, fmt.Sprintf("session-%03d", i), "project")
 	}
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 
 	result, err := ExportToStore(t.Context(), database, filesystem, ExportOptions{
 		Origin: contractOrigin,
@@ -1775,9 +1792,8 @@ func TestExportToStoreExplicitSessionIDsClaimBeyondOldestQueuePage(t *testing.T)
 	database := testExportDB(t)
 	const total = 1025
 	seedBareExportSessions(t, database, total, "session-%04d", "local")
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 
 	result, err := ExportToStore(t.Context(), database, filesystem, ExportOptions{
 		Origin: contractOrigin, SessionIDs: []string{"session-1024"},
@@ -1803,9 +1819,8 @@ func TestExportToStorePublishesEmptyAndDeletionSets(t *testing.T) {
 		t.Parallel()
 
 		database := testExportDB(t)
-		filesystem, err := newProtocolTestStore(t.TempDir())
+		filesystem, err := newProtocolTestStore(t, t.TempDir())
 		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 
 		result, err := ExportToStore(t.Context(), database, filesystem, ExportOptions{
 			Origin: contractOrigin, Full: true,
@@ -1824,9 +1839,8 @@ func TestExportToStorePublishesEmptyAndDeletionSets(t *testing.T) {
 
 		database := testExportDB(t)
 		seedSession(t, database, "sess-1", "project")
-		filesystem, err := newProtocolTestStore(t.TempDir())
+		filesystem, err := newProtocolTestStore(t, t.TempDir())
 		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 		_, err = ExportToStore(t.Context(), database, filesystem, ExportOptions{
 			Origin: contractOrigin,
 		})
@@ -2030,13 +2044,13 @@ func TestExportSkipsDeletedAndForeignSessions(t *testing.T) {
 // keeps drain()'s own unbounded internal loop non-empty forever and the test
 // hangs instead of exercising the outer cap.
 type reEnqueueOnBoundaryStore struct {
-	*db.DB
+	*archivedb.DB
 	round int
 }
 
 func (s *reEnqueueOnBoundaryStore) PendingArtifactExports(
 	ctx context.Context, limit int,
-) ([]db.ArtifactExportQueueItem, error) {
+) ([]artifactdb.ArtifactExportQueueItem, error) {
 	if limit == 1 {
 		s.round++
 		if err := s.ReplaceSessionMessages(ctx, "sess-1", []db.Message{{
@@ -2059,9 +2073,8 @@ func TestExportFullDrainCapReturnsAccumulatedResultAfterUnsettledQueue(t *testin
 	const drainRounds = 3
 	database := testExportDB(t)
 	seedSession(t, database, "sess-1", "alpha")
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 	store := &reEnqueueOnBoundaryStore{DB: database}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -2077,12 +2090,12 @@ func TestExportFullDrainCapReturnsAccumulatedResultAfterUnsettledQueue(t *testin
 }
 
 type reEnqueueAfterAcknowledgeStore struct {
-	*db.DB
+	*archivedb.DB
 	requeues int
 }
 
 func (s *reEnqueueAfterAcknowledgeStore) FinalizeArtifactExports(
-	ctx context.Context, outcomes []db.ArtifactExportOutcome,
+	ctx context.Context, outcomes []artifactdb.ArtifactExportOutcome,
 ) error {
 	if err := s.DB.FinalizeArtifactExports(ctx, outcomes); err != nil {
 		return err
@@ -2092,8 +2105,8 @@ func (s *reEnqueueAfterAcknowledgeStore) FinalizeArtifactExports(
 
 func (s *reEnqueueAfterAcknowledgeStore) RecordArtifactCheckpointHeadOutcomes(
 	ctx context.Context,
-	head db.ArtifactCheckpointHead,
-	outcomes []db.ArtifactExportOutcome,
+	head artifactdb.ArtifactCheckpointHead,
+	outcomes []artifactdb.ArtifactExportOutcome,
 ) error {
 	if err := s.DB.RecordArtifactCheckpointHeadOutcomes(ctx, head, outcomes); err != nil {
 		return err
@@ -2102,7 +2115,7 @@ func (s *reEnqueueAfterAcknowledgeStore) RecordArtifactCheckpointHeadOutcomes(
 }
 
 func (s *reEnqueueAfterAcknowledgeStore) requeue(ctx context.Context,
-	outcomes []db.ArtifactExportOutcome,
+	outcomes []artifactdb.ArtifactExportOutcome,
 ) error {
 	if len(outcomes) == 0 {
 		return nil
@@ -2120,9 +2133,8 @@ func TestExportFullDrainCapAppliesToWritesArrivingDuringDrain(t *testing.T) {
 	const drainRounds = 3
 	database := testExportDB(t)
 	seedSession(t, database, "sess-1", "alpha")
-	filesystem, err := newProtocolTestStore(t.TempDir())
+	filesystem, err := newProtocolTestStore(t, t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, filesystem.Close()) })
 	concurrent := &reEnqueueAfterAcknowledgeStore{DB: database}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -2138,14 +2150,14 @@ func TestExportFullDrainCapAppliesToWritesArrivingDuringDrain(t *testing.T) {
 }
 
 type finiteReEnqueueBoundaryStore struct {
-	*db.DB
+	*archivedb.DB
 	remaining int
 }
 
 func (s *finiteReEnqueueBoundaryStore) PendingArtifactExports(
 	ctx context.Context,
 	limit int,
-) ([]db.ArtifactExportQueueItem, error) {
+) ([]artifactdb.ArtifactExportQueueItem, error) {
 	if limit == 1 && s.remaining > 0 {
 		s.remaining--
 		if err := s.ReplaceSessionMessages(ctx, "sess-1", []db.Message{{
@@ -2248,4 +2260,76 @@ func TestExportRoundTripsSessionQualitySignals(t *testing.T) {
 		"the inner session DTO must carry no quality-signals content of its own")
 	assert.NotContains(t, string(sessionData), `"quality_signals"`,
 		"the inner session DTO must carry no quality-signals content of its own")
+}
+
+func TestExportMessageSegmentVersions(t *testing.T) {
+	plain := db.Message{Role: "user", Content: "ordinary"}
+	prompt := db.Message{Ordinal: 1, Role: "user", Content: "prompt", DialogueText: new("prompt")}
+	skill := db.Message{Ordinal: 1, Role: "user", Content: "review this", DirectSkills: db.SkillInvocations{{SkillName: "review"}, {SkillName: "test"}}}
+	touch := db.Message{Ordinal: 2, Role: "assistant", ToolCalls: []db.ToolCall{{RepositoryTouches: []export.ProjectReference{{DisplayLabel: "app", Resolution: export.ProjectResolutionResolved, Identity: &export.ProjectIdentity{Key: "p1:sha256:" + strings.Repeat("a", 64), RepositoryKey: "repo1:sha256:" + strings.Repeat("b", 64), Kind: export.ProjectKindGitRemote, NormalizedRemote: "example.com/app"}}}}}}
+	for _, tc := range []struct {
+		name            string
+		messages        []db.Message
+		segmentMessages int
+		want            [][]db.Message
+		versions        []string
+	}{
+		{
+			name: "direct skills survive a mixed segment", messages: []db.Message{plain, skill, touch}, want: [][]db.Message{{plain, skill, touch}}, versions: []string{`"v":7`},
+		},
+		{
+			name:     "repository reference raises every record to v6",
+			messages: []db.Message{plain, touch},
+			want:     [][]db.Message{{plain, touch}},
+			versions: []string{`"v":6`},
+		},
+		{
+			name:     "no dialogue keeps v4",
+			messages: []db.Message{plain},
+			want:     [][]db.Message{{plain}},
+			versions: []string{`"v":4`},
+		},
+		{
+			name:     "dialogue raises every record to v5",
+			messages: []db.Message{plain, prompt},
+			want:     [][]db.Message{{plain, prompt}},
+			versions: []string{`"v":5`},
+		},
+		{
+			name:            "version follows each segment",
+			messages:        []db.Message{plain, prompt},
+			segmentMessages: 1,
+			want:            [][]db.Message{{plain}, {prompt}},
+			versions:        []string{`"v":4`, `"v":5`},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newTestArtifactStore(t)
+			limits := productionArtifactLimits()
+			if tc.segmentMessages > 0 {
+				limits.segmentMessages = tc.segmentMessages
+			}
+			hashes, err := exportMessageSegmentsToStore(t.Context(), store, contractOrigin, "session", tc.messages, limits)
+			require.NoError(t, err)
+			require.Len(t, hashes, len(tc.want))
+			for i, hash := range hashes {
+				ref, err := NewRef(contractOrigin, KindSegments, hash+".ndjson")
+				require.NoError(t, err)
+				_, reader, err := store.Open(t.Context(), ref)
+				require.NoError(t, err)
+				data, err := io.ReadAll(reader)
+				require.NoError(t, err)
+				require.NoError(t, reader.Verify())
+				require.NoError(t, reader.Close())
+				assert.Equal(t, len(tc.want[i]), strings.Count(string(data), tc.versions[i]))
+				decoded, err := decodeSegment(data)
+				require.NoError(t, err)
+				require.Len(t, decoded, len(tc.want[i]))
+				for j, msg := range decoded {
+					assert.Equal(t, tc.want[i][j].DialogueText, msg.DialogueText)
+					assert.Equal(t, tc.want[i][j].DirectSkills, msg.DirectSkills)
+				}
+			}
+		})
+	}
 }

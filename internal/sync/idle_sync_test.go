@@ -8,17 +8,20 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
-	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestWatcherLinkWorkDoesNotScaleWithArchive(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{8, 80} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			writeGroupedClaudeFixture(t, root, "changed")
@@ -38,13 +41,13 @@ func TestWatcherLinkWorkDoesNotScaleWithArchive(t *testing.T) {
 				Machine:   "local",
 			})
 			t.Cleanup(engine.Close)
-			metrics := &reconciliationRuntimeMetrics{}
-			ctx := context.WithValue(t.Context(), reconciliationMetricsContextKey{}, metrics)
+			metrics := &sessionwrite.ReconciliationRuntimeMetrics{}
+			ctx := context.WithValue(t.Context(), sessionwrite.ReconciliationMetricsContextKey{}, metrics)
 			path := filepath.Join(root, "project", "changed.jsonl")
 			for range 3 {
 				require.NoError(t, engine.SyncPathsContext(ctx, []string{path}))
 			}
-			assert.Zero(t, metrics.snapshot(ReconciliationMetrics{}).GlobalLinkPasses,
+			assert.Zero(t, metrics.Snapshot(sessionwrite.ReconciliationMetrics{}).GlobalLinkPasses,
 				"watcher batches must never link the entire archive")
 			session, err := database.GetSession(t.Context(), "changed")
 			require.NoError(t, err)
@@ -63,6 +66,7 @@ func TestWatcherLinkWorkDoesNotScaleWithArchive(t *testing.T) {
 }
 
 func TestPollingRetriesFailedLinkWithoutNewSourceChanges(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "polled-link-retry")
@@ -86,25 +90,27 @@ func TestPollingRetriesFailedLinkWithoutNewSourceChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, engine.ReconcileProviderRootsGrouped(t.Context(), groups))
 	requireGroupedChildParent(t, database, true, "unchanged sources must not suppress a failed link retry")
-	metrics := &reconciliationRuntimeMetrics{}
-	ctx := context.WithValue(t.Context(), reconciliationMetricsContextKey{}, metrics)
+	metrics := &sessionwrite.ReconciliationRuntimeMetrics{}
+	ctx := context.WithValue(t.Context(), sessionwrite.ReconciliationMetricsContextKey{}, metrics)
 	require.NoError(t, engine.ReconcileProviderRootsGrouped(ctx, groups))
-	assert.Zero(t, metrics.snapshot(ReconciliationMetrics{}).GlobalLinkPasses,
+	assert.Zero(t, metrics.Snapshot(sessionwrite.ReconciliationMetrics{}).GlobalLinkPasses,
 		"a successful retry must let polling return to idle")
 }
 
 func TestPendingLinkRetryEmitsSessionsWithoutSourceChanges(t *testing.T) {
+	t.Parallel()
 	for _, grouped := range []bool{false, true} {
 		name := "single provider"
 		if grouped {
 			name = "grouped"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			writeGroupedClaudeFixture(t, root, "polled-link-retry")
 			seedGroupedSubagentFixture(t, database)
-			emitter := &fakeEmitter{}
+			emitter := &syncfixture.Emitter{}
 			engine := NewEngine(t.Context(), database, EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{
 					parser.AgentClaude: {root},
@@ -143,9 +149,7 @@ func TestPendingLinkRetryEmitsSessionsWithoutSourceChanges(t *testing.T) {
 			require.NotNil(t, polled)
 			require.NotNil(t, polled.LocalModifiedAt)
 			unchangedAt := *polled.LocalModifiedAt
-			emitter.mu.Lock()
-			emitter.scopes = nil
-			emitter.mu.Unlock()
+			emitter.Reset()
 
 			require.NoError(t, reconcile())
 			requireGroupedChildParent(t, database, true,
@@ -155,24 +159,23 @@ func TestPendingLinkRetryEmitsSessionsWithoutSourceChanges(t *testing.T) {
 			require.NotNil(t, polled.LocalModifiedAt)
 			assert.Equal(t, unchangedAt, *polled.LocalModifiedAt,
 				"the retry must leave the unchanged transcript untouched")
-			assert.Equal(t, []string{"sessions"}, emitter.got(),
+			assert.Equal(t, []string{"sessions"}, emitter.Scopes(),
 				"a parent-link repair must refresh clients when nothing else changed")
 
-			emitter.mu.Lock()
-			emitter.scopes = nil
-			emitter.mu.Unlock()
+			emitter.Reset()
 			require.NoError(t, reconcile())
-			assert.Empty(t, emitter.got(),
+			assert.Empty(t, emitter.Scopes(),
 				"an unchanged poll after the repair must not refresh clients")
 		})
 	}
 }
 
 func TestSyncThenRunEmitsForLinkOnlyRepair(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "unchanged")
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 		Machine:   "local", Emitter: emitter,
@@ -182,30 +185,30 @@ func TestSyncThenRunEmitsForLinkOnlyRepair(t *testing.T) {
 	require.Zero(t, initial.Failed)
 	require.False(t, database.NeedsResync())
 	seedGroupedSubagentFixture(t, database)
-	emitter.mu.Lock()
-	emitter.scopes = nil
-	emitter.mu.Unlock()
+	emitter.Reset()
 
 	stats, err := engine.SyncThenRun(t.Context(), false, nil, func(bool) error { return nil })
 	require.NoError(t, err)
 	requireGroupedChildParent(t, database, true, "the sync must repair the parent")
 	require.Zero(t, stats.Synced, "the transcript did not change")
 	assert.Equal(t, 1, stats.LinksUpdated)
-	assert.Equal(t, []string{"sync"}, emitter.got(),
+	assert.Equal(t, []string{"sync"}, emitter.Scopes(),
 		"a committed parent repair must notify clients")
 }
 
 func TestQueuedParentRepairsNotifyOnUnchangedPoll(t *testing.T) {
+	t.Parallel()
 	for _, cleanup := range []bool{false, true} {
 		name := "link"
 		if cleanup {
 			name = "cleanup"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			writeGroupedClaudeFixture(t, root, "queued-repair")
-			emitter := &fakeEmitter{}
+			emitter := &syncfixture.Emitter{}
 			engine := NewEngine(t.Context(), database, EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 				Machine:   "local", Emitter: emitter,
@@ -225,9 +228,7 @@ func TestQueuedParentRepairsNotifyOnUnchangedPoll(t *testing.T) {
 					t.Context(), []string{"grouped-child"},
 				))
 			}
-			emitter.mu.Lock()
-			emitter.scopes = nil
-			emitter.mu.Unlock()
+			emitter.Reset()
 
 			stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
 			require.NoError(t, err)
@@ -241,24 +242,23 @@ func TestQueuedParentRepairsNotifyOnUnchangedPoll(t *testing.T) {
 			}
 			require.Zero(t, stats.Synced, "the source did not change")
 			assert.Equal(t, 1, stats.LinksUpdated)
-			assert.Equal(t, []string{"sessions"}, emitter.got())
+			assert.Equal(t, []string{"sessions"}, emitter.Scopes())
 
-			emitter.mu.Lock()
-			emitter.scopes = nil
-			emitter.mu.Unlock()
+			emitter.Reset()
 			stats, _, err = engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
 			require.NoError(t, err)
 			assert.Zero(t, stats.LinksUpdated)
-			assert.Empty(t, emitter.got(), "completed repairs must not keep refreshing clients")
+			assert.Empty(t, emitter.Scopes(), "completed repairs must not keep refreshing clients")
 		})
 	}
 }
 
 func TestCanceledSyncThenRunNotifiesCommittedParentRepair(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "unchanged")
-	emitter := &fakeEmitter{}
+	emitter := &syncfixture.Emitter{}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 		Machine:   "local", Emitter: emitter,
@@ -270,9 +270,7 @@ func TestCanceledSyncThenRunNotifiesCommittedParentRepair(t *testing.T) {
 	require.NoError(t, database.QueueSubagentParentCleanupRepairs(t.Context(), []string{"grouped-child"}))
 	_, err := database.DeleteParserExcludedSessions(t.Context(), []string{"grouped-parent"})
 	require.NoError(t, err)
-	emitter.mu.Lock()
-	emitter.scopes = nil
-	emitter.mu.Unlock()
+	emitter.Reset()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	stats, err := engine.SyncThenRun(ctx, false, func(p Progress) {
@@ -291,12 +289,14 @@ func TestCanceledSyncThenRunNotifiesCommittedParentRepair(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, child)
 	assert.Nil(t, child.ParentSessionID, "queued cleanup committed despite cancellation")
-	assert.Equal(t, []string{"sync"}, emitter.got())
+	assert.Equal(t, []string{"sync"}, emitter.Scopes())
 }
 
 func TestEmptyReconciliationRetriesQueuedParentCleanup(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"partial", "full", "grouped"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			seedGroupedSubagentFixture(t, database)
@@ -306,14 +306,14 @@ func TestEmptyReconciliationRetriesQueuedParentCleanup(t *testing.T) {
 			))
 			_, err := database.DeleteParserExcludedSessions(t.Context(), []string{"grouped-parent"})
 			require.NoError(t, err)
-			emitter := &fakeEmitter{}
+			emitter := &syncfixture.Emitter{}
 			engine := NewEngine(t.Context(), database, EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 				Machine:   "local", Emitter: emitter,
 			})
 			t.Cleanup(engine.Close)
-			metrics := &reconciliationRuntimeMetrics{}
-			ctx := context.WithValue(t.Context(), reconciliationMetricsContextKey{}, metrics)
+			metrics := &sessionwrite.ReconciliationRuntimeMetrics{}
+			ctx := context.WithValue(t.Context(), sessionwrite.ReconciliationMetricsContextKey{}, metrics)
 			reconcile := func() (SyncStats, error) {
 				if mode == "grouped" {
 					return SyncStats{}, engine.ReconcileProviderRootsGrouped(ctx, []ProviderRootsGroup{
@@ -337,7 +337,7 @@ func TestEmptyReconciliationRetriesQueuedParentCleanup(t *testing.T) {
 			var queued int
 			require.NoError(t, raw.QueryRowContext(ctx, "SELECT count(*) FROM subagent_parent_cleanup_queue").Scan(&queued))
 			require.Equal(t, 1, queued, "failed cleanup must remain queued")
-			assert.Empty(t, emitter.got())
+			assert.Empty(t, emitter.Scopes())
 			_, err = raw.ExecContext(ctx, "DROP TRIGGER fail_empty_poll_cleanup")
 			require.NoError(t, err)
 
@@ -347,7 +347,7 @@ func TestEmptyReconciliationRetriesQueuedParentCleanup(t *testing.T) {
 			if mode != "grouped" {
 				assert.Equal(t, 1, stats.LinksUpdated)
 			}
-			assert.Equal(t, []string{"sessions"}, emitter.got())
+			assert.Equal(t, []string{"sessions"}, emitter.Scopes())
 			require.NoError(t, raw.QueryRowContext(ctx, "SELECT count(*) FROM subagent_parent_cleanup_queue").Scan(&queued))
 			assert.Zero(t, queued)
 			stats, err = reconcile()
@@ -355,29 +355,31 @@ func TestEmptyReconciliationRetriesQueuedParentCleanup(t *testing.T) {
 			if mode != "grouped" {
 				assert.Zero(t, stats.LinksUpdated)
 			}
-			assert.Equal(t, []string{"sessions"}, emitter.got(), "completed cleanup must not repeat notifications")
+			assert.Equal(t, []string{"sessions"}, emitter.Scopes(), "completed cleanup must not repeat notifications")
 			switch mode {
 			case "partial":
 				assert.Zero(t, engine.LastReconciliationResult().Metrics.GlobalLinkPasses)
 			case "grouped":
-				assert.Zero(t, metrics.snapshot(ReconciliationMetrics{}).GlobalLinkPasses)
+				assert.Zero(t, metrics.Snapshot(sessionwrite.ReconciliationMetrics{}).GlobalLinkPasses)
 			}
 		})
 	}
 }
 
 func TestPendingParentRepairSurvivesUnreadableSource(t *testing.T) {
+	t.Parallel()
 	for _, grouped := range []bool{false, true} {
 		name := "single provider"
 		if grouped {
 			name = "grouped"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			writeGroupedClaudeFixture(t, root, "polled-link-retry")
 			seedGroupedSubagentFixture(t, database)
-			emitter := &fakeEmitter{}
+			emitter := &syncfixture.Emitter{}
 			engine := NewEngine(t.Context(), database, EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 				Machine:   "local", Emitter: emitter,
@@ -412,34 +414,34 @@ func TestPendingParentRepairSurvivesUnreadableSource(t *testing.T) {
 				t.Skip("this environment can read mode-000 files")
 			}
 			require.ErrorIs(t, err, os.ErrPermission)
-			emitter.mu.Lock()
-			emitter.scopes = nil
-			emitter.mu.Unlock()
-			metrics := &reconciliationRuntimeMetrics{}
-			ctx := context.WithValue(t.Context(), reconciliationMetricsContextKey{}, metrics)
+			emitter.Reset()
+			metrics := &sessionwrite.ReconciliationRuntimeMetrics{}
+			ctx := context.WithValue(t.Context(), sessionwrite.ReconciliationMetricsContextKey{}, metrics)
 
-			require.ErrorContains(t, reconcile(ctx), "failed processing page: 1 failures")
+			require.ErrorContains(t, reconcile(ctx), "watch root reconciliation could not read session files")
 			requireGroupedChildParent(t, database, true,
 				"an unrelated unreadable source must not block the pending link")
-			assert.Equal(t, []string{"sessions"}, emitter.got())
+			assert.Equal(t, []string{"sessions"}, emitter.Scopes())
 			if !grouped {
 				assert.Equal(t, 1, engine.LastReconciliationResult().Metrics.GlobalLinkPasses)
 			}
-			require.ErrorContains(t, reconcile(ctx), "failed processing page: 1 failures")
+			require.ErrorContains(t, reconcile(ctx), "watch root reconciliation could not read session files")
 			if grouped {
-				assert.Equal(t, 1, metrics.snapshot(ReconciliationMetrics{}).GlobalLinkPasses)
+				assert.Equal(t, 1, metrics.Snapshot(sessionwrite.ReconciliationMetrics{}).GlobalLinkPasses)
 			} else {
 				assert.Zero(t, engine.LastReconciliationResult().Metrics.GlobalLinkPasses)
 			}
-			assert.Equal(t, []string{"sessions"}, emitter.got(),
+			assert.Equal(t, []string{"sessions"}, emitter.Scopes(),
 				"the successful retry must not repeat while the unrelated failure persists")
 		})
 	}
 }
 
 func TestScopedParentRepairsReachSyncResults(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"watcher", "plan", "single session"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			path := filepath.Join(root, "project", "parent.jsonl")
@@ -448,7 +450,7 @@ func TestScopedParentRepairsReachSyncResults(t *testing.T) {
 {"type":"assistant","timestamp":"2024-01-01T10:01:00Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"spawn","name":"Agent","input":{"prompt":"child work"}}]}}
 {"type":"user","timestamp":"2024-01-01T10:02:00Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"spawn","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"child"}}
 `), 0o600))
-			emitter := &fakeEmitter{}
+			emitter := &syncfixture.Emitter{}
 			engine := NewEngine(t.Context(), database, EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 				Machine:   "local", Emitter: emitter,
@@ -461,9 +463,7 @@ func TestScopedParentRepairsReachSyncResults(t *testing.T) {
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 				ID: "agent-child", Agent: "claude", Project: "project", Machine: "local",
 			}))
-			emitter.mu.Lock()
-			emitter.scopes = nil
-			emitter.mu.Unlock()
+			emitter.Reset()
 			switch mode {
 			case "watcher":
 				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{path}))
@@ -476,7 +476,7 @@ func TestScopedParentRepairsReachSyncResults(t *testing.T) {
 				assert.Equal(t, 1, result.Stats.LinksUpdated)
 			case "single session":
 				require.NoError(t, engine.SyncSingleSessionContext(t.Context(), "parent"))
-				assert.Contains(t, emitter.got(), "sessions")
+				assert.Contains(t, emitter.Scopes(), "sessions")
 			}
 			child, err := database.GetSession(t.Context(), "agent-child")
 			require.NoError(t, err)
@@ -487,6 +487,7 @@ func TestScopedParentRepairsReachSyncResults(t *testing.T) {
 }
 
 func TestPollingRetriesFailedLinkDespiteCachedSourceFailure(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "polled-link-retry")
@@ -523,6 +524,7 @@ func TestPollingRetriesFailedLinkDespiteCachedSourceFailure(t *testing.T) {
 }
 
 func TestUnchangedPollingSkipsGlobalLinking(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "polled")
@@ -533,95 +535,11 @@ func TestUnchangedPollingSkipsGlobalLinking(t *testing.T) {
 	t.Cleanup(engine.Close)
 	groups := []ProviderRootsGroup{{Agent: parser.AgentClaude, Roots: []string{root}}}
 	require.NoError(t, engine.ReconcileProviderRootsGrouped(t.Context(), groups))
-	metrics := &reconciliationRuntimeMetrics{}
-	ctx := context.WithValue(t.Context(), reconciliationMetricsContextKey{}, metrics)
+	metrics := &sessionwrite.ReconciliationRuntimeMetrics{}
+	ctx := context.WithValue(t.Context(), sessionwrite.ReconciliationMetricsContextKey{}, metrics)
 	for range 3 {
 		require.NoError(t, engine.ReconcileProviderRootsGrouped(ctx, groups))
 	}
-	assert.Zero(t, metrics.snapshot(ReconciliationMetrics{}).GlobalLinkPasses,
+	assert.Zero(t, metrics.Snapshot(sessionwrite.ReconciliationMetrics{}).GlobalLinkPasses,
 		"unchanged polling must not scan archive-wide spawn edges")
-}
-
-func TestCanceledChangedPathBatchRetriesLinksOnUnchangedPoll(t *testing.T) {
-	for _, watcher := range []bool{false, true} {
-		name := "plan"
-		if watcher {
-			name = "watcher"
-		}
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				database := openTestDB(t)
-				root := t.TempDir()
-				path := filepath.Join(root, "project", "parent.jsonl")
-				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-				require.NoError(t, os.WriteFile(path, []byte(`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"start"},"cwd":"/tmp","sessionId":"parent"}
-{"type":"assistant","timestamp":"2024-01-01T10:01:00Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"spawn","name":"Agent","input":{"prompt":"child work"}}]}}
-{"type":"user","timestamp":"2024-01-01T10:02:00Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"spawn","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"child"}}
-`), 0o600))
-				require.NoError(t, database.UpsertSession(t.Context(), db.Session{
-					ID: "agent-child", Agent: "claude", Project: "project", Machine: "local",
-				}))
-				const blockerAgent parser.AgentType = "cancel-blocker"
-				blockedRoot := t.TempDir()
-				blockedPath := filepath.Join(blockedRoot, "blocked.jsonl")
-				require.NoError(t, os.WriteFile(blockedPath, []byte("{}\n"), 0o600))
-				source := parser.SourceRef{Provider: blockerAgent, Key: blockedPath, DisplayPath: blockedPath, FingerprintKey: blockedPath}
-				blocker := &directStreamingProvider{
-					Def: parser.AgentDef{Type: blockerAgent, FileBased: true},
-					Caps: parser.Capabilities{Source: parser.SourceCapabilities{
-						DiscoverSources: parser.CapabilitySupported, StreamingDiscovery: parser.CapabilitySupported,
-						WatchSources: parser.CapabilitySupported, FindSource: parser.CapabilitySupported,
-					}},
-					source: &source, parseRelease: make(chan struct{}),
-				}
-				engine := NewEngine(t.Context(), database, EngineConfig{
-					AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, blockerAgent: {blockedRoot}},
-					Machine:   "local",
-					ProviderFactories: append(parser.ProviderFactories(),
-						directStreamingFactory{provider: blocker}),
-					ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
-						blockerAgent: parser.ProviderMigrationProviderAuthoritative,
-					},
-				})
-				defer engine.Close()
-				paths := []string{path, blockedPath}
-				plan, err := engine.PlanChangedPathsContext(t.Context(), paths)
-				require.NoError(t, err)
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				done := make(chan error, 1)
-				go func() {
-					if watcher {
-						done <- engine.SyncPathsContext(ctx, paths)
-					} else {
-						_, err := engine.SyncChangedPathPlanContext(ctx, plan, nil)
-						done <- err
-					}
-				}()
-				// The second provider blocks on cancellation, so the first result has
-				// entered the collector but has not yet reached the final batch flush.
-				synctest.Wait()
-				progress, active := engine.CurrentProgress()
-				require.True(t, active)
-				require.Equal(t, 1, progress.SessionsDone)
-				cancel()
-				require.ErrorIs(t, <-done, context.Canceled)
-				require.True(t, engine.LastSyncStats().Aborted)
-				require.Equal(t, 1, engine.LastSyncStats().Synced)
-				var edgeCount int
-				require.NoError(t, database.Reader().QueryRow(t.Context(), `
-					SELECT count(*) FROM tool_calls
-					WHERE session_id='parent' AND subagent_session_id='agent-child'
-				`).Scan(&edgeCount))
-				require.Equal(t, 1, edgeCount, "cancellation must preserve the committed spawn edge")
-				require.NoError(t, engine.ReconcileProviderRootsGrouped(t.Context(), []ProviderRootsGroup{
-					{Agent: parser.AgentClaude, Roots: []string{root}},
-				}))
-				child, err := database.GetSession(t.Context(), "agent-child")
-				require.NoError(t, err)
-				require.NotNil(t, child)
-				assert.Equal(t, new("parent"), child.ParentSessionID, "an unchanged poll must finish links from the canceled batch")
-			})
-		})
-	}
 }

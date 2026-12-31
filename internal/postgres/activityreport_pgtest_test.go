@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -30,7 +31,7 @@ func pgDayQuery(t *testing.T, date, tz string) activity.Query {
 
 // seedPGDailyFixture inserts two overlapping sessions on 2026-06-16
 // (UTC), each with two timestamped messages, mirroring the SQLite
-// fixture in internal/db/activityreport_test.go.
+// fixture in internal/db/analyticsdb/activityreport_test.go.
 func seedPGDailyFixture(t *testing.T, store *Store) {
 	t.Helper()
 	ctx := t.Context()
@@ -63,7 +64,8 @@ func seedPGDailyFixture(t *testing.T, store *Store) {
 }
 
 func TestPGActivityReportReadersAvoidPreparedStatements(t *testing.T) {
-	_, store := prepareUsageSchema(t, "agentsview_activity_fresh_plan_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	seedPGDailyFixture(t, store)
 	tx, err := store.DB().BeginTx(t.Context(), nil)
 	require.NoError(t, err)
@@ -86,7 +88,8 @@ func TestPGActivityReportReadersAvoidPreparedStatements(t *testing.T) {
 }
 
 func TestPGActivityReportSourceProbeUsesMirrorSchema(t *testing.T) {
-	_, store := prepareUsageSchema(t, "agentsview_activity_probe_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	before, err := store.ActivityReportSourceProbe(ctx)
@@ -109,8 +112,31 @@ func TestPGActivityReportSourceProbeUsesMirrorSchema(t *testing.T) {
 		"identity-only mirror updates must change the Activity probe")
 }
 
+// The probe reports the newest pricing time across model prices and the
+// GenAI document, so a change to either refreshes open Activity reports. A
+// table without a time does not hide the other's.
+func TestPGActivityReportSourceProbeReportsNewestPricingTime(t *testing.T) {
+	_, store := prepareUsageSchema(t, "agentsview_activity_probe_pricing_test")
+	ctx := t.Context()
+	for _, step := range []struct{ sql, want string }{
+		{`SELECT 1`, ""},
+		{`INSERT INTO genai_pricing (singleton, version, source, data_json)
+		  VALUES (1, 'v1', 'embedded', '\x7b7d')`, ""},
+		{`INSERT INTO model_pricing (model_pattern, updated_at)
+		  VALUES ('probe-model', '2026-07-01T00:00:02Z')`, "2026-07-01 00:00:02+00"},
+		{`UPDATE genai_pricing SET updated_at = '2026-07-02T00:00:00Z'`, "2026-07-02 00:00:00+00"},
+	} {
+		_, err := store.DB().ExecContext(ctx, step.sql)
+		require.NoError(t, err, step.sql)
+		probe, err := store.ActivityReportSourceProbe(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, step.want, probe.MaxPricingUpdated, step.sql)
+	}
+}
+
 func TestPGGetActivityReport(t *testing.T) {
-	_, store := prepareUsageSchema(t, "agentsview_daily_report_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 	seedPGDailyFixture(t, store)
 
@@ -125,7 +151,8 @@ func TestPGGetActivityReport(t *testing.T) {
 }
 
 func TestPGActivityReportSecondRead(t *testing.T) {
-	_, store := prepareUsageSchema(t, "agentsview_activity_second_read_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	seedPGDailyFixture(t, store)
 	ctx := t.Context()
 	q := pgDayQuery(t, "2026-06-16", "UTC")
@@ -162,11 +189,12 @@ func TestPGActivityReportSecondRead(t *testing.T) {
 // TestPGGetActivityReportOpenSessionWithInRangeMessageIncluded confirms a
 // still-open session (no ended_at) that started before the range but has a
 // message inside it is not dropped. The effective-end fallback uses the
-// session's latest message timestamp, not started_at, matching SQLite and
-// DuckDB. Mirrors the SQLite
+// session's latest message timestamp, not started_at, matching SQLite.
+// Mirrors the SQLite
 // TestGetActivityReport_OpenSessionWithInRangeMessageIncluded.
 func TestPGGetActivityReportOpenSessionWithInRangeMessageIncluded(t *testing.T) {
-	_, store := prepareUsageSchema(t, "agentsview_daily_report_open_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	// Started the day before, never closed (ended_at NULL), active in-range.
@@ -208,14 +236,15 @@ func TestPGGetActivityReportOpenSessionWithInRangeMessageIncluded(t *testing.T) 
 // its input and output tokens and computed cost in the day totals, matching
 // the SQLite reference behavior.
 func TestPGGetActivityReportUsageCostAndTokens(t *testing.T) {
-	_, store := prepareUsageSchema(t, "agentsview_daily_report_usage_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
 		INSERT INTO model_pricing (
 			model_pattern, input_microdollars_per_mtok, output_microdollars_per_mtok,
 			cache_creation_microdollars_per_mtok, cache_read_microdollars_per_mtok, updated_at
-		) VALUES ('claude-sonnet-4-20250514', 3000000, 15000000, 0, 0, 'seed')`)
+		) VALUES ('claude-sonnet-4-20250514', 3000000, 15000000, 0, 0, '2026-01-01T00:00:00Z')`)
 	require.NoError(t, err, "insert pricing")
 	_, err = store.DB().ExecContext(ctx, `
 		INSERT INTO sessions (
@@ -257,15 +286,16 @@ func TestPGGetActivityReportUsageCostAndTokens(t *testing.T) {
 }
 
 func TestPGGetActivityReportCopilotReportedCostReplacesSessionEstimates(t *testing.T) {
-	_, store := prepareUsageSchema(t, "agentsview_activity_copilot_authoritative_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 	_, err := store.DB().ExecContext(ctx, `
 		INSERT INTO model_pricing (
 			model_pattern, input_microdollars_per_mtok, output_microdollars_per_mtok,
 			cache_creation_microdollars_per_mtok, cache_read_microdollars_per_mtok, updated_at
 		) VALUES
-			('copilot-model-a', 10000000, 0, 0, 0, 'seed'),
-			('copilot-model-b', 20000000, 0, 0, 0, 'seed')`)
+			('copilot-model-a', 10000000, 0, 0, 0, '2026-01-01T00:00:00Z'),
+			('copilot-model-b', 20000000, 0, 0, 0, '2026-01-01T00:00:00Z')`)
 	require.NoError(t, err)
 	_, err = store.DB().ExecContext(ctx, `
 		INSERT INTO sessions (
@@ -312,7 +342,8 @@ func TestPGGetActivityReportCopilotReportedCostReplacesSessionEstimates(t *testi
 // GetDailyUsage, which never filters by relationship_type). The fork's
 // replayed usage row dedups away, so it adds a session row but no cost.
 func TestPGGetActivityReportIncludesSubagentUsage(t *testing.T) {
-	_, store := prepareUsageSchema(t, "agentsview_daily_report_subagent_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -320,8 +351,8 @@ func TestPGGetActivityReportIncludesSubagentUsage(t *testing.T) {
 			model_pattern, input_microdollars_per_mtok, output_microdollars_per_mtok,
 			cache_creation_microdollars_per_mtok, cache_read_microdollars_per_mtok, updated_at
 		) VALUES
-			('root-model', 3000000, 15000000, 0, 0, 'seed'),
-			('sub-model', 3000000, 15000000, 0, 0, 'seed')`)
+			('root-model', 3000000, 15000000, 0, 0, '2026-01-01T00:00:00Z'),
+			('sub-model', 3000000, 15000000, 0, 0, '2026-01-01T00:00:00Z')`)
 	require.NoError(t, err, "insert pricing")
 	_, err = store.DB().ExecContext(ctx, `
 		INSERT INTO sessions (
@@ -389,7 +420,8 @@ func TestPGGetActivityReportIncludesSubagentUsage(t *testing.T) {
 }
 
 func TestPGGetActivityReportPricingModelsOnlyIncludeDedupSurvivors(t *testing.T) {
-	_, store := prepareUsageSchema(t, "agentsview_daily_report_pricing_survivor_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -397,8 +429,8 @@ func TestPGGetActivityReportPricingModelsOnlyIncludeDedupSurvivors(t *testing.T)
 			model_pattern, input_microdollars_per_mtok, output_microdollars_per_mtok,
 			cache_creation_microdollars_per_mtok, cache_read_microdollars_per_mtok, updated_at
 		) VALUES
-			('partial-model', 3000000, 15000000, 0, 0, 'seed'),
-			('complete-model', 3000000, 15000000, 0, 0, 'seed')`)
+			('partial-model', 3000000, 15000000, 0, 0, '2026-01-01T00:00:00Z'),
+			('complete-model', 3000000, 15000000, 0, 0, '2026-01-01T00:00:00Z')`)
 	require.NoError(t, err, "insert pricing")
 	_, err = store.DB().ExecContext(ctx, `
 		INSERT INTO sessions (
@@ -442,7 +474,8 @@ func TestPGGetActivityReportPricingModelsOnlyIncludeDedupSurvivors(t *testing.T)
 // window plus the usage ts-bounds keep a session whose only activity
 // falls outside the target day from contributing to that day.
 func TestPGGetActivityReportExcludesOtherDays(t *testing.T) {
-	_, store := prepareUsageSchema(t, "agentsview_daily_report_otherday_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -497,7 +530,8 @@ func reportSessionIDsPG(sessions []activity.SessionRow) map[string]struct{} {
 // bounds: a session that began and ended on the prior day but lands
 // inside the pad must NOT appear in the target day's report.
 func TestPGGetActivityReportPriorDayWithinPadExcluded(t *testing.T) {
-	_, store := prepareUsageSchema(t, "agentsview_daily_report_pad_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -539,14 +573,15 @@ func TestPGGetActivityReportPriorDayWithinPadExcluded(t *testing.T) {
 // synthetic-model message carrying real token_usage must not inflate
 // the day totals.
 func TestPGGetActivityReportExcludesIneligibleUsage(t *testing.T) {
-	_, store := prepareUsageSchema(t, "agentsview_daily_report_eligible_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
 		INSERT INTO model_pricing (
 			model_pattern, input_microdollars_per_mtok, output_microdollars_per_mtok,
 			cache_creation_microdollars_per_mtok, cache_read_microdollars_per_mtok, updated_at
-		) VALUES ('claude-sonnet-4-20250514', 3000000, 15000000, 0, 0, 'seed')`)
+		) VALUES ('claude-sonnet-4-20250514', 3000000, 15000000, 0, 0, '2026-01-01T00:00:00Z')`)
 	require.NoError(t, err, "insert pricing")
 	_, err = store.DB().ExecContext(ctx, `
 		INSERT INTO sessions (
@@ -585,14 +620,15 @@ func TestPGGetActivityReportExcludesIneligibleUsage(t *testing.T) {
 // first-seen cross-session dedup uses timestamp order rather than database or
 // candidate-ID order.
 func TestPGGetActivityReportDedupUsesChronologicalOrder(t *testing.T) {
-	_, store := prepareUsageSchema(t, "agentsview_daily_report_chunk_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
 		INSERT INTO model_pricing (
 			model_pattern, input_microdollars_per_mtok, output_microdollars_per_mtok,
 			cache_creation_microdollars_per_mtok, cache_read_microdollars_per_mtok, updated_at
-		) VALUES ('claude-sonnet-4-20250514', 3000000, 15000000, 0, 0, 'seed')`)
+		) VALUES ('claude-sonnet-4-20250514', 3000000, 15000000, 0, 0, '2026-01-01T00:00:00Z')`)
 	require.NoError(t, err, "insert pricing")
 
 	// dup-a: earlier timestamp and 500 output tokens -> the correct global
@@ -649,8 +685,8 @@ func TestPGGetActivityReportDedupUsesChronologicalOrder(t *testing.T) {
 	ids := []string{"dup-b", "dup-a"}
 
 	q := pgDayQuery(t, "2026-06-16", "UTC")
-	lower := db.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
-	upper := db.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
+	lower := usagedb.PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
+	upper := usagedb.PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
 	pricing, err := store.loadPricingMap(ctx)
 	require.NoError(t, err)
 	digest, err := export.EffectivePricingDigest(pricing)
@@ -675,8 +711,8 @@ func TestPGGetActivityReportDedupUsesChronologicalOrder(t *testing.T) {
 func TestPGGetActivityReportFiltersAfterCrossSessionSnapshotSelection(
 	t *testing.T,
 ) {
-	_, store := prepareUsageSchema(
-		t, "agentsview_activity_filtered_snapshot_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 	_, err := store.DB().ExecContext(ctx, `
 		INSERT INTO sessions (
@@ -721,8 +757,8 @@ func TestPGGetActivityReportFiltersAfterCrossSessionSnapshotSelection(
 }
 
 func TestPGGetActivityReportDeduplicatesAfterProjectFilter(t *testing.T) {
-	_, store := prepareUsageSchema(
-		t, "agentsview_activity_filtered_dedup_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 	_, err := store.DB().ExecContext(ctx, `
 		INSERT INTO sessions (
@@ -761,7 +797,8 @@ func TestPGGetActivityReportDeduplicatesAfterProjectFilter(t *testing.T) {
 // split. Mirrors the SQLite
 // TestGetActivityReport_AutomationFilterAndSessionSplit.
 func TestPGGetActivityReportAutomationFilterAndSessionSplit(t *testing.T) {
-	_, store := prepareUsageSchema(t, "agentsview_daily_report_automation_test")
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
 	ctx := t.Context()
 
 	_, err := store.DB().ExecContext(ctx, `
@@ -836,4 +873,58 @@ func TestPGGetActivityReportAutomationFilterAndSessionSplit(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPGGetActivityReportSubagentFallsBackToParentTitle(t *testing.T) {
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
+	ctx := t.Context()
+
+	_, err := store.DB().ExecContext(ctx, `
+		INSERT INTO sessions (
+			id, machine, project, agent, session_name, first_message,
+			relationship_type, parent_session_id, deleted_at,
+			started_at, ended_at, message_count, user_message_count
+		) VALUES
+			('parent-named', 'test-machine', 'parent-proj', 'claude', 'auth-refactor', 'parent prompt',
+			 '', NULL, NULL, '2026-06-14T09:00:00Z'::timestamptz, '2026-06-14T10:00:00Z'::timestamptz, 2, 1),
+			('mid-deleted', 'test-machine', 'mid-proj', 'claude', 'deleted-mid-title', 'mid prompt',
+			 'subagent', 'parent-named', '2026-06-15T12:00:00Z'::timestamptz, '2026-06-15T09:00:00Z'::timestamptz, '2026-06-15T10:00:00Z'::timestamptz, 2, 1),
+			('child-unnamed', 'test-machine', 'child-proj', 'claude', NULL, 'private child prompt',
+			 'subagent', 'parent-named', NULL, '2026-06-16T10:00:00Z'::timestamptz, '2026-06-16T10:05:00Z'::timestamptz, 2, 1),
+			('child-through-deleted', 'test-machine', 'child-proj', 'claude', NULL, 'private leaf prompt',
+			 'subagent', 'mid-deleted', NULL, '2026-06-16T10:06:00Z'::timestamptz, '2026-06-16T10:09:00Z'::timestamptz, 2, 1),
+			('child-named', 'test-machine', 'child-proj', 'claude', 'Audit auth handler: token checks', 'private child prompt',
+			 'subagent', 'parent-named', NULL, '2026-06-16T10:10:00Z'::timestamptz, '2026-06-16T10:15:00Z'::timestamptz, 2, 1),
+			('parent-unnamed', 'test-machine', 'other-proj', 'claude', NULL, 'private parent prompt',
+			 '', NULL, NULL, '2026-06-14T09:00:00Z'::timestamptz, '2026-06-14T10:00:00Z'::timestamptz, 2, 1),
+			('child-orphan-title', 'test-machine', 'child-proj', 'claude', NULL, 'private child prompt',
+			 'subagent', 'parent-unnamed', NULL, '2026-06-16T10:20:00Z'::timestamptz, '2026-06-16T10:25:00Z'::timestamptz, 2, 1)`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `
+		INSERT INTO messages (
+			session_id, ordinal, role, content, timestamp, content_length, model
+		) VALUES
+			('child-unnamed', 1, 'user', 'go', '2026-06-16T10:00:00Z'::timestamptz, 2, ''),
+			('child-unnamed', 2, 'assistant', 'ok', '2026-06-16T10:05:00Z'::timestamptz, 2, 'opus'),
+			('child-through-deleted', 1, 'user', 'go', '2026-06-16T10:06:00Z'::timestamptz, 2, ''),
+			('child-through-deleted', 2, 'assistant', 'ok', '2026-06-16T10:09:00Z'::timestamptz, 2, 'opus'),
+			('child-named', 1, 'user', 'go', '2026-06-16T10:10:00Z'::timestamptz, 2, ''),
+			('child-named', 2, 'assistant', 'ok', '2026-06-16T10:15:00Z'::timestamptz, 2, 'opus'),
+			('child-orphan-title', 1, 'user', 'go', '2026-06-16T10:20:00Z'::timestamptz, 2, ''),
+			('child-orphan-title', 2, 'assistant', 'ok', '2026-06-16T10:25:00Z'::timestamptz, 2, 'opus')`)
+	require.NoError(t, err)
+
+	r, err := store.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
+		pgDayQuery(t, "2026-06-16", "UTC"))
+	require.NoError(t, err)
+
+	titles := make(map[string]string, len(r.BySession))
+	for _, row := range r.BySession {
+		titles[row.SessionID] = row.Title
+	}
+	assert.Equal(t, "auth-refactor", titles["child-unnamed"])
+	assert.Equal(t, "auth-refactor", titles["child-through-deleted"])
+	assert.Equal(t, "Audit auth handler: token checks", titles["child-named"])
+	assert.Equal(t, "child-proj", titles["child-orphan-title"])
 }

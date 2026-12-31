@@ -1,0 +1,27 @@
+{
+  "sessionId": "tool-errors",
+  "projectHash": "abc123def456",
+  "startTime": "2026-06-20T12:00:00Z",
+  "messages": [
+    {"id":"u1","type":"user","timestamp":"2026-06-20T12:00:00Z","content":"Read the file and run tests"},
+    {
+      "id": "a1",
+      "type": "gemini",
+      "timestamp": "2026-06-20T12:00:01Z",
+      "toolCalls": [
+        {
+          "id": "read",
+          "name": "read_file",
+          "status": "error",
+          "result": [{"functionResponse":{"id":"read","name":"read_file","response":{"error":"File not found"}}}]
+        },
+        {
+          "id": "run",
+          "name": "run_shell_command",
+          "status": "cancelled",
+          "result": [{"functionResponse":{"name":"run_shell_command","response":{"output":"Running tests","error":"User cancelled"}}}]
+        }
+      ]
+    }
+  ]
+}

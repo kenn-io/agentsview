@@ -29,16 +29,17 @@ func (b *retainedDeleteBarrier) TraceQueryStart(ctx context.Context, _ *pgx.Conn
 func (*retainedDeleteBarrier) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestPGRetainedCommitLinkPublicationRace(t *testing.T) {
+	t.Parallel()
 	for _, withPrompt := range []bool{true, false} {
 		t.Run(map[bool]string{false: "empty", true: "prompt"}[withPrompt], func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
-			a, localA, pg, _ := newSessionProvenancePushSync(t, "agentsview_commit_race_test")
+			ctx := t.Context()
+			a, localA, pg, _ := newSessionProvenancePushSync(t, "agentsview")
 			localB := testDB(t)
 			dbtest.SeedCommitLinks(t, localA)
-			dbtest.SeedCommitLinks(t, localB)
-			if !withPrompt {
-				require.NoError(t, localB.ReplaceSessionMessages(ctx, "commit-live", nil))
+			if withPrompt {
+				dbtest.SeedCommitLinks(t, localB)
+			} else {
+				dbtest.SeedSession(t, localB, "commit-live", "commit-project")
 			}
 			b := &Sync{pg: pg, local: localB, machine: "workstation", schema: a.schema, schemaDone: true}
 			require.NoError(t, localA.DeleteSession(ctx, "commit-live"))
@@ -52,6 +53,9 @@ func TestPGRetainedCommitLinkPublicationRace(t *testing.T) {
 			barrier := &retainedDeleteBarrier{make(chan struct{}), make(chan struct{})}
 			cfg.Tracer = barrier
 			traced := stdlib.OpenDB(*cfg)
+			// Fixture setup can wait for a shared database slot. Start the
+			// operation deadline only when both writers are ready.
+			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer func() { cancel(); _ = traced.Close() }()
 			a.pg = traced
 			done := make(chan error, 1)
@@ -71,7 +75,7 @@ func TestPGRetainedCommitLinkPublicationRace(t *testing.T) {
 			for range 2 {
 				links, err := store.SessionCommitLinks(ctx, "commit-live")
 				require.NoError(t, err)
-				matches, err := store.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"})
+				matches, err := store.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"}, "")
 				require.NoError(t, err)
 				got := links.Commits
 				for _, link := range matches.Commits[0].Links {

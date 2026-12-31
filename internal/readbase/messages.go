@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
 )
 
 func (s Sessions) GetMessages(ctx context.Context, sessionID string, from, limit int, asc bool) ([]db.Message, error) {
@@ -90,10 +91,7 @@ func (s Sessions) attachToolCalls(ctx context.Context, msgs []db.Message, ordina
 		}
 		tc.CallIndex = callIndex
 		if i, ok := index[ordinal]; ok && callIndex >= 0 {
-			for len(msgs[i].ToolCalls) <= callIndex {
-				msgs[i].ToolCalls = append(msgs[i].ToolCalls, db.ToolCall{})
-			}
-			msgs[i].ToolCalls[callIndex] = tc
+			msgs[i].ToolCalls = append(msgs[i].ToolCalls, tc)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -125,9 +123,10 @@ func (s Sessions) attachToolResultEvents(
 			return s.backend.ReadError(ScanToolResultEvent, err)
 		}
 		ev.Timestamp = s.backend.FormatTime(ts)
-		if i, ok := index[ordinal]; ok && callIndex >= 0 && callIndex < len(msgs[i].ToolCalls) {
-			msgs[i].ToolCalls[callIndex].ResultEvents = append(
-				msgs[i].ToolCalls[callIndex].ResultEvents, ev)
+		if i, ok := index[ordinal]; ok {
+			if tc := db.FindToolCallByIndex(msgs[i].ToolCalls, callIndex); tc != nil {
+				tc.ResultEvents = append(tc.ResultEvents, ev)
+			}
 		}
 	}
 	return rows.Err()
@@ -146,7 +145,7 @@ type activityMessage struct {
 	timestamp     time.Time
 }
 
-func (s Sessions) GetSessionActivity(ctx context.Context, sessionID string) (*db.SessionActivityResponse, error) {
+func (s Sessions) GetSessionActivity(ctx context.Context, sessionID string) (*analyticsdb.SessionActivityResponse, error) {
 	rows, err := s.backend.QueryContext(ctx, sessionActivitySQL, sessionID)
 	if err != nil {
 		return nil, s.backend.ReadError(QueryAllMessages, err)
@@ -185,14 +184,14 @@ func (s Sessions) GetSessionActivity(ctx context.Context, sessionID string) (*db
 		return nil, s.backend.ReadError(ScanAllMessages, err)
 	}
 	if len(visible) == 0 {
-		return &db.SessionActivityResponse{
-			Buckets:       []db.SessionActivityBucket{},
+		return &analyticsdb.SessionActivityResponse{
+			Buckets:       []analyticsdb.SessionActivityBucket{},
 			TotalMessages: total,
 		}, nil
 	}
 
 	anchor := minTime.Unix()
-	interval := db.SnapInterval(maxTime.Unix() - minTime.Unix())
+	interval := analyticsdb.SnapInterval(maxTime.Unix() - minTime.Unix())
 	type bucketRow struct {
 		userCount    int
 		asstCount    int
@@ -218,12 +217,12 @@ func (s Sessions) GetSessionActivity(ctx context.Context, sessionID string) (*db
 		populated[idx] = row
 		maxIdx = max(maxIdx, idx)
 	}
-	buckets := make([]db.SessionActivityBucket, maxIdx+1)
+	buckets := make([]analyticsdb.SessionActivityBucket, maxIdx+1)
 	for i := range buckets {
 		start := time.Unix(anchor+int64(i)*interval, 0).UTC()
 		end := start.Add(time.Duration(interval) * time.Second)
 		row := populated[i]
-		buckets[i] = db.SessionActivityBucket{
+		buckets[i] = analyticsdb.SessionActivityBucket{
 			StartTime:      start.Format(time.RFC3339),
 			EndTime:        end.Format(time.RFC3339),
 			UserCount:      row.userCount,
@@ -231,7 +230,7 @@ func (s Sessions) GetSessionActivity(ctx context.Context, sessionID string) (*db
 			FirstOrdinal:   row.firstOrdinal,
 		}
 	}
-	return &db.SessionActivityResponse{
+	return &analyticsdb.SessionActivityResponse{
 		Buckets:         buckets,
 		IntervalSeconds: interval,
 		TotalMessages:   total,
@@ -251,11 +250,11 @@ func (s Sessions) GetSessionTiming(ctx context.Context, sessionID string) (*db.S
 	if err != nil {
 		return nil, err
 	}
-	return db.AssembleTiming(sess, turnRows, callRows, time.Now().UTC()), nil
+	return analyticsdb.AssembleTiming(sess, turnRows, callRows, time.Now().UTC()), nil
 }
 
 // MessageWindowSQL builds ordinal windows while preserving each driver's revision projection.
-func MessageWindowSQL(columns, revision string, revisionArgs []any, sessionID string, w db.MessageWindow) (string, []any, bool) {
+func MessageWindowSQL(columns, revision string, nonSystemPredicate func(string) string, revisionArgs []any, sessionID string, w db.MessageWindow) (string, []any, bool) {
 	var roleArgs []any
 	roleClause := ""
 	if len(w.Roles) > 0 {
@@ -268,6 +267,9 @@ func MessageWindowSQL(columns, revision string, revisionArgs []any, sessionID st
 	}
 	args := append([]any(nil), revisionArgs...)
 	if w.Around != nil {
+		if w.ExcludeSystem {
+			roleClause += " AND " + nonSystemPredicate("messages")
+		}
 		anchor := *w.Around
 		args = append(args, sessionID, anchor)
 		args = append(args, roleArgs...)
@@ -285,6 +287,9 @@ func MessageWindowSQL(columns, revision string, revisionArgs []any, sessionID st
    UNION ALL SELECT * FROM (SELECT ` + columns + ` FROM messages
     WHERE session_id = ? AND ordinal > ?` + roleClause + ` ORDER BY ordinal ASC LIMIT ?) AS after_rows
   ) AS w ORDER BY w.ordinal`, args, revision != ""
+	}
+	if w.CompactBoundaryOnly {
+		roleClause += " AND is_compact_boundary = TRUE"
 	}
 	from := 0
 	if w.From != nil {

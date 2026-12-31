@@ -12,6 +12,32 @@ import type { UsageSummaryResponse } from "../../api/generated/index";
 import { MetadataService, UsageService } from "../../api/generated/index";
 import UsagePage from "./UsagePage.svelte";
 
+vi.mock("../../virtual/createVirtualizer.svelte.js", () => ({
+  createVirtualizer: (
+    options: () => {
+      count: number;
+      estimateSize: (index: number) => number;
+      getItemKey?: (index: number) => string | number;
+    },
+  ) => ({
+    get instance() {
+      const opts = options();
+      const size = opts.estimateSize(0);
+      return {
+        getTotalSize: () => opts.count * size,
+        getVirtualItems: () =>
+          Array.from({ length: opts.count }, (_, index) => ({
+            index,
+            key: opts.getItemKey?.(index) ?? index,
+            start: index * size,
+            size,
+            end: (index + 1) * size,
+          })),
+      };
+    },
+  }),
+}));
+
 async function flushEffects() {
   await tick();
   await Promise.resolve();
@@ -37,6 +63,7 @@ function usageSummaryWithUnsupported(kind?: string): UsageSummaryResponse {
     projectTotals: [],
     modelTotals: [],
     agentTotals: [],
+    branchTotals: [],
     sessionCounts: {
       total: 0,
       byProject: {},
@@ -97,6 +124,7 @@ function tenModelUsageSummary(): UsageSummaryResponse {
         projectBreakdowns: [],
         agentBreakdowns: [],
         machineBreakdowns: [],
+        branchBreakdowns: [],
       },
     ],
     from: "2026-07-01",
@@ -128,6 +156,10 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
   usage.backToProjects();
   usage.selectedProjectKey = "";
+  usage.selectedGitBranch = "";
+  usage.focusedBranch = null;
+  usage.excludedProjects = "";
+  usage.excludedProjectKeys = "";
   usage.selectedModel = "";
   usage.attributionSummary = null;
   usage.summary = null;
@@ -157,11 +189,55 @@ afterEach(() => {
   sync.stats = null;
   settings.chartPalette = "agentsview";
   sessions.projects = [];
+  sessions.filters.includeOneShot = true;
+  sessions.filters.includeAutomated = false;
   yokedDates.setEnabled(false);
   localStorage.clear();
 });
 
+// The toolbar status, without the hidden width samples that list every label.
+function refreshStatusText(): string {
+  return document.querySelector(".kit-refresh-control__text")?.textContent ?? "";
+}
+
 describe("UsagePage refresh behavior", () => {
+  it("labels catching-up totals and defers unsupported conclusions", async () => {
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    usage.summary = usageSummaryWithUnsupported("copilot-no-token-data");
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    expect(refreshStatusText()).toContain("Catching up on recent sessions");
+    expect(document.body.textContent).not.toContain("Copilot sessions matched this range");
+  });
+
+  it("labels saved totals after an exact-refresh error", async () => {
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    usage.summary = usageSummaryWithUnsupported();
+    usage.errors.summary = "Refresh failed";
+    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    // Nothing is loading any more, so the toolbar names the saved totals instead of claiming progress.
+    expect(refreshStatusText()).toContain("Showing saved totals");
+  });
+
+  it.each(["sessions", "sync"] as const)("refreshes filter choices on %s events", async (scope) => {
+    const refresh = vi.spyOn(sessions, "refreshFilterOptions").mockResolvedValue();
+    const stats = vi.spyOn(sync, "loadStats").mockResolvedValue();
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    const subscription = vi.spyOn(events, "subscribe").mockReturnValue(() => {});
+    router.route = "usage";
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    refresh.mockClear();
+    stats.mockClear();
+
+    subscription.mock.calls.at(-1)![0]({ scope });
+    expect(refresh).toHaveBeenCalled();
+    expect(stats).not.toHaveBeenCalled();
+  });
+
   function visibility() {
     let hidden = false;
     vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
@@ -215,7 +291,14 @@ describe("UsagePage refresh behavior", () => {
       deltaPct: 0,
     });
     router.route = "usage";
-    return vi.spyOn(UsageService, "getApiV1UsageSummary");
+    // The hidden-spend total-only read has its own tests; count the page reads.
+    const reads = vi.fn<typeof UsageService.getApiV1UsageSummary>();
+    vi.spyOn(UsageService, "getApiV1UsageSummary").mockImplementation((params, options) =>
+      params?.breakdowns === false
+        ? Promise.resolve(usageSummaryWithUnsupported())
+        : reads(params, options),
+    );
+    return reads;
   }
 
   async function mountLiveUsage() {
@@ -258,6 +341,43 @@ describe("UsagePage refresh behavior", () => {
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(requests).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps an in-flight usage read when an event reloads an unchanged machine", async () => {
+    const catalog = {
+      machines: ["id-a"],
+      resolved_machines: ["id-a"],
+      machine_labels: {},
+      machine_aliases: {},
+    };
+    const machines = vi.spyOn(MetadataService, "getApiV1Machines").mockResolvedValue(catalog);
+    const savedFilters = sessions.filters;
+    try {
+      router.params = { machine: "id-a" };
+      sessions.initFromParams(router.params);
+      await sessions.loadMachines();
+      const { requests, emit } = await mountLiveUsage();
+      const pending = Promise.withResolvers<UsageSummaryResponse>();
+      requests.mockReturnValueOnce(pending.promise);
+      document.querySelector<HTMLButtonElement>('button[aria-label="Refresh usage data"]')!.click();
+      await flushEffects();
+      expect(requests).toHaveBeenCalledTimes(2);
+      const signal = requests.mock.calls[1]![1]!.signal;
+      const metadata = Promise.withResolvers<typeof catalog>();
+      machines.mockReturnValueOnce(metadata.promise);
+      emit({ scope: "sessions" });
+      await flushEffects();
+      metadata.resolve(catalog);
+      await flushEffects();
+      expect(signal?.aborted).toBe(false);
+      expect(requests).toHaveBeenCalledTimes(2);
+      sessions.filters.agent = "codex";
+      await flushEffects();
+      expect(requests).toHaveBeenCalledTimes(3);
+      pending.resolve(usageSummaryWithUnsupported());
+    } finally {
+      sessions.filters = savedFilters;
+    }
   });
 
   it("starts a refresh immediately when the button is clicked", async () => {
@@ -373,7 +493,9 @@ describe("UsagePage refresh behavior", () => {
       }
       await vi.waitFor(() => expect(usage.isQuerying).toBe(false));
 
-      expect(requests.mock.calls.map(([params]) => params?.machine)).toEqual(["id-a"]);
+      // Leave out the total-only hidden-spend read; only page reads are counted.
+      const pageReads = requests.mock.calls.filter(([params]) => params?.breakdowns !== false);
+      expect(pageReads.map(([params]) => params?.machine)).toEqual(["id-a"]);
     } finally {
       if (component) await unmount(component);
       component = undefined;
@@ -394,15 +516,23 @@ describe("UsagePage refresh behavior", () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
     const saved = sessions.filters;
-    sessions.filters = { ...saved, labels: ["ticket=example"], pr: "acme/widgets" };
+    sessions.filters = {
+      ...saved,
+      excludeProjects: ["beta"],
+      labels: ["ticket=example"],
+      pr: "acme/widgets",
+    };
     router.route = "usage";
-    router.params = { project: "proj-a" };
+    router.params = { project: "proj-a", exclude_project: "gamma" };
     usage.summary = usageSummaryWithUnsupported();
     try {
       component = mount(UsagePage, { target: document.body });
       await flushEffects();
 
       expect(sessions.filters.project).toBe("proj-a");
+      expect(sessions.filters.excludeProjects).toEqual(["beta"]);
+      expect(usage.excludedProjects).toBe("gamma");
+      expect(router.params.exclude_project).toBe("gamma");
       expect(sessions.filters.labels).toEqual(["ticket=example"]);
       expect(sessions.filters.pr).toBe("acme/widgets");
     } finally {
@@ -644,7 +774,7 @@ describe("UsagePage refresh behavior", () => {
     expect(usage.excludedProjects).toBe("");
   });
 
-  it("hydrates token mode from the canonical URL before fetching", async () => {
+  it("hydrates token mode from the URL", async () => {
     vi.stubGlobal(
       "ResizeObserver",
       class {
@@ -656,9 +786,14 @@ describe("UsagePage refresh behavior", () => {
     const fetchAll = vi.spyOn(usage, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
     router.route = "usage";
-    router.params = { view: "tokens", project: "demo" };
+    router.params = { project: "demo" };
+    usage.summary = usageSummaryWithUnsupported();
 
     component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+
+    expect(usage.mode).toBe("cost");
+    router.params = { view: "tokens", project: "demo" };
     await flushEffects();
 
     expect(usage.mode).toBe("token");
@@ -905,7 +1040,7 @@ describe("UsagePage refresh behavior", () => {
     expect(document.body.textContent).toContain("Copilot sessions matched this range");
   });
 
-  it("shares full-universe model colors across Usage panels and palette changes", async () => {
+  it("shares model colors across Usage panels and repaints on theme and palette changes", async () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
     router.route = "usage";
@@ -924,6 +1059,22 @@ describe("UsagePage refresh behavior", () => {
     const firstDot = () => document.querySelector<HTMLElement>(".list-dot");
     expect(firstMark()?.getAttribute("fill")).toBe("var(--accent-blue)");
     expect(firstDot()?.style.background).toBe("var(--accent-blue)");
+
+    const root = document.documentElement;
+    const previousName = root.getAttribute("data-kit-theme");
+    const previousColor = root.style.getPropertyValue("--accent-blue");
+    const previousPriority = root.style.getPropertyPriority("--accent-blue");
+    try {
+      root.style.setProperty("--accent-blue", "#3b82f6");
+      root.setAttribute("data-kit-theme", "quiet");
+      await flushEffects();
+      expect(firstMark()?.getAttribute("fill")).toBe("#4e85e0");
+    } finally {
+      if (previousColor) root.style.setProperty("--accent-blue", previousColor, previousPriority);
+      else root.style.removeProperty("--accent-blue");
+      if (previousName === null) root.removeAttribute("data-kit-theme");
+      else root.setAttribute("data-kit-theme", previousName);
+    }
 
     settings.chartPalette = "matplotlib";
     await tick();
@@ -951,6 +1102,187 @@ describe("UsagePage refresh behavior", () => {
     await flushEffects();
 
     expect(loadAgents).toHaveBeenCalled();
+  });
+
+  it("searches branches with the active usage session filters", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    const searchBranches = vi
+      .spyOn(MetadataService, "getApiV1BranchNames")
+      .mockResolvedValue({ branches: [], has_more: false });
+    router.route = "usage";
+    router.params = {
+      include_one_shot: "false",
+      include_automated: "true",
+    };
+
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    document.querySelector<HTMLButtonElement>('button[title="Branch"]')?.click();
+
+    await vi.waitFor(() =>
+      expect(searchBranches).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include_one_shot: false,
+          include_automated: true,
+          scope: "all",
+        }),
+      ),
+    );
+  });
+
+  it("shows the focused project and branch on the branch chip", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    router.route = "usage";
+    router.params = {};
+
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    const trigger = document.querySelector<HTMLButtonElement>('button[title="Branch"]')!;
+
+    // A name matches the branch in every project, so it stands alone.
+    usage.selectedGitBranch = "main";
+    await flushEffects();
+    expect(trigger.textContent?.trim()).toBe("main");
+
+    usage.focusedBranch = {
+      token: "pl1:sha256:alpha\u001fmain",
+      projectKey: "pl1:sha256:alpha",
+      label: "alpha/main",
+    };
+    await flushEffects();
+    expect(trigger.textContent?.trim()).toBe("alpha/main");
+  });
+
+  it("sends the page's project scope to the branch search", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    const searchBranches = vi
+      .spyOn(MetadataService, "getApiV1BranchNames")
+      .mockResolvedValue({ branches: [], has_more: false });
+    router.route = "usage";
+    router.params = { exclude_project: "gamma" };
+
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    usage.excludedProjectKeys = "pl1:sha256:beta";
+    sessions.filters.hideUnknownProject = true;
+    await flushEffects();
+    document.querySelector<HTMLButtonElement>('button[title="Branch"]')?.click();
+
+    await vi.waitFor(() =>
+      expect(searchBranches).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          exclude_projects: ["gamma", "unknown"],
+          exclude_project_key: "pl1:sha256:beta",
+        }),
+      ),
+    );
+
+    // Changing the scope while the picker is open searches again.
+    const searches = searchBranches.mock.calls.length;
+    usage.excludedProjectKeys = "";
+    await vi.waitFor(() => expect(searchBranches.mock.calls.length).toBeGreaterThan(searches));
+    expect(searchBranches.mock.lastCall?.[0]?.exclude_project_key).toBeUndefined();
+    sessions.filters.hideUnknownProject = false;
+  });
+
+  it("clears URL project exclusions when the header project changes", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const requests = vi
+      .spyOn(UsageService, "getApiV1UsageSummary")
+      .mockResolvedValue(usageSummaryWithUnsupported());
+    vi.spyOn(UsageService, "getApiV1UsageTopSessions").mockResolvedValue([]);
+    vi.spyOn(UsageService, "getApiV1UsageComparison").mockResolvedValue({
+      priorFrom: "2026-06-01",
+      priorTo: "2026-06-30",
+      priorTotalCost: testMoney(0),
+      deltaPct: 0,
+    });
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    const saved = sessions.filters;
+    sessions.filters = { ...saved, project: "" };
+    router.route = "usage";
+    router.params = { exclude_project: "alpha" };
+    try {
+      component = mount(UsagePage, { target: document.body });
+      await vi.waitFor(() => expect(requests.mock.lastCall?.[0]?.exclude_project).toBe("alpha"));
+      sessions.filters.project = "alpha";
+      await vi.waitFor(() => expect(requests.mock.lastCall?.[0]?.project).toBe("alpha"));
+      expect(requests.mock.lastCall?.[0]?.exclude_project).toBeUndefined();
+    } finally {
+      usage.cancelInFlightReads();
+      sessions.filters = saved;
+    }
+  });
+
+  it("keeps a URL project exclusion when history returns to its earlier project", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const requests = vi
+      .spyOn(UsageService, "getApiV1UsageSummary")
+      .mockResolvedValue(usageSummaryWithUnsupported());
+    vi.spyOn(UsageService, "getApiV1UsageTopSessions").mockResolvedValue([]);
+    vi.spyOn(UsageService, "getApiV1UsageComparison").mockResolvedValue({
+      priorFrom: "2026-06-01",
+      priorTo: "2026-06-30",
+      priorTotalCost: testMoney(0),
+      deltaPct: 0,
+    });
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    const saved = sessions.filters;
+    sessions.filters = { ...saved, project: "alpha" };
+    router.route = "usage";
+    router.params = { project: "alpha" };
+    try {
+      component = mount(UsagePage, { target: document.body });
+      await vi.waitFor(() => expect(requests.mock.lastCall?.[0]?.project).toBe("alpha"));
+      router.params = { exclude_project: "alpha" };
+      await vi.waitFor(() => expect(requests.mock.lastCall?.[0]?.project).toBeUndefined());
+      expect(requests.mock.lastCall?.[0]?.exclude_project).toBe("alpha");
+      expect(usage.excludedProjects).toBe("alpha");
+    } finally {
+      usage.cancelInFlightReads();
+      sessions.filters = saved;
+    }
   });
 
   it("keeps billing-only agents available after filtering and deselects them", async () => {

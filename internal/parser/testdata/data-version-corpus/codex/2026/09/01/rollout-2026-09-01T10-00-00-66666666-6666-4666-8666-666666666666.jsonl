@@ -1,0 +1,7 @@
+{"type":"session_meta","timestamp":"2026-09-01T10:00:00Z","payload":{"cwd":"/work/project","originator":"codex_cli_rs","id":"66666666-6666-4666-8666-666666666666"}}
+{"type":"response_item","timestamp":"2026-09-01T10:00:01Z","payload":{"role":"user","content":[{"type":"input_text","text":"inspect skills"}]}}
+{"type":"response_item","timestamp":"2026-09-01T10:00:02Z","payload":{"type":"function_call","name":"exec_command","call_id":"call-1","arguments":"{\"cmd\":\"d=~/.claude/plugins/cache/x/kenn/0.2.29/skills/scrub-private-data; cat $d/SKILL.md\"}"}}
+{"type":"response_item","timestamp":"2026-09-01T10:00:03Z","payload":{"type":"function_call","name":"exec_command","call_id":"call-2","arguments":"{\"cmd\":\"for s in a b; do echo $s; cat $P/$s/SKILL.md; done\"}"}}
+{"type":"response_item","timestamp":"2026-09-01T10:00:04Z","payload":{"type":"function_call","name":"exec_command","call_id":"call-3","arguments":"{\"cmd\":\"cat /nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md\"}"}}
+{"type":"response_item","timestamp":"2026-09-01T10:00:05Z","payload":{"type":"function_call","name":"exec_command","call_id":"call-4","arguments":"{\"cmd\":\"cat /nix/store/zvn44cry56jxg9lqb6b9jb6cdwkbk9-hm_sqlopt/SKILL.md\"}"}}
+{"type":"response_item","timestamp":"2026-09-01T10:00:06Z","payload":{"type":"function_call","name":"exec_command","call_id":"call-5","arguments":"{\"cmd\":\"cat /skills/0.3/SKILL.md\"}"}}

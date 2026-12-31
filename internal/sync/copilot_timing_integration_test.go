@@ -14,6 +14,7 @@ import (
 )
 
 func TestCopilotBlockedResultPreservesExecutionTiming(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	eventsPath := filepath.Join(root, "session-state", "timing", "events.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(eventsPath), 0o755))

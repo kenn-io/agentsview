@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"os"
 	"runtime/pprof"
 	"time"
 )
@@ -23,9 +26,12 @@ const (
 
 // walCheckpointProgress is what a passive checkpoint reports: the pages in
 // the WAL and how many of them have been copied into the database file.
+// generation identifies the WAL's current contents; it is zero when the WAL
+// header could not be read.
 type walCheckpointProgress struct {
 	logPages          int
 	checkpointedPages int
+	generation        uint64
 }
 
 func (p walCheckpointProgress) unmovedPages() int {
@@ -38,19 +44,37 @@ func (p walCheckpointProgress) unmovedPages() int {
 func (db *DB) checkpointWALPassive(
 	ctx context.Context,
 ) (walCheckpointProgress, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
 
 	var busy int
 	var progress walCheckpointProgress
-	err := db.getWriter().QueryRowContext(
+	err := db.Writer().QueryRowContext(
 		ctx, "PRAGMA wal_checkpoint(PASSIVE)",
 	).Scan(&busy, &progress.logPages, &progress.checkpointedPages)
 	if err != nil {
 		return walCheckpointProgress{},
 			fmt.Errorf("wal checkpoint passive: %w", err)
 	}
+	progress.generation = readWALGeneration(db.Path() + "-wal")
 	return progress, nil
+}
+
+// readWALGeneration returns the salt from a WAL file header. SQLite writes new
+// salt values each time the WAL starts over from its first frame, so equal page
+// counts from different generations can be told apart. It returns zero when
+// the header cannot be read.
+func readWALGeneration(path string) uint64 {
+	file, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer file.Close()
+	var header [24]byte
+	if _, err := io.ReadFull(file, header[:]); err != nil {
+		return 0
+	}
+	return binary.BigEndian.Uint64(header[16:24])
 }
 
 // walStall describes a WAL that consecutive checkpoints could not drain.
@@ -60,19 +84,36 @@ type walStall struct {
 	unmovedPages int
 }
 
-// walStallTracker counts consecutive checkpoints that left pages unmoved.
+// walStallTracker counts consecutive checkpoints that stopped at the same
+// frame while pages were left unmoved.
 type walStallTracker struct {
 	attempts int
+	previous walCheckpointProgress
 }
 
 // observe records one checkpoint result and reports a stall once
-// walStallLogAttempts consecutive checkpoints have left pages unmoved.
+// walStallLogAttempts consecutive checkpoints have stopped at the same frame.
+//
+// Unmoved pages alone do not mean a reader is holding the WAL: while reads
+// overlap writes, every checkpoint leaves behind the frames written after the
+// oldest open read began. A checkpoint can only stop at the same frame again
+// when one read has stayed open across both checkpoints, so the count restarts
+// whenever a checkpoint moves further or the WAL starts over.
 func (t *walStallTracker) observe(
 	progress walCheckpointProgress,
 ) (walStall, bool) {
+	previous := t.previous
+	t.previous = progress
 	unmoved := progress.unmovedPages()
 	if unmoved == 0 {
 		t.attempts = 0
+		return walStall{}, false
+	}
+	if t.attempts == 0 ||
+		progress.generation != previous.generation ||
+		progress.checkpointedPages != previous.checkpointedPages ||
+		progress.logPages < previous.logPages {
+		t.attempts = 1
 		return walStall{}, false
 	}
 	t.attempts++
@@ -101,17 +142,19 @@ func readerPoolWaitDelta(
 		current.WaitDuration - previous.WaitDuration
 }
 
-// walDiagnostics is the periodic maintenance loop's state between ticks.
-type walDiagnostics struct {
-	stall       walStallTracker
-	readerStats sql.DBStats
-	bulkStats   sql.DBStats
+// WalDiagnostics is the periodic maintenance loop's state between ticks.
+type WalDiagnostics struct {
+	stall        walStallTracker
+	readerStats  sql.DBStats
+	BulkStats    sql.DBStats
+	ShortStats   sql.DBStats
+	ContentStats sql.DBStats
 }
 
-// walMaintenanceTick runs one periodic pass: it logs a WAL that is not
+// WalMaintenanceTick runs one periodic pass: it logs a WAL that is not
 // draining and a reader pool that requests are queueing for, then truncates
 // the WAL if it has grown past the threshold.
-func (db *DB) walMaintenanceTick(ctx context.Context, diag *walDiagnostics) {
+func (db *DB) WalMaintenanceTick(ctx context.Context, diag *WalDiagnostics) {
 	progress, err := db.checkpointWALPassive(ctx)
 	switch {
 	case errors.Is(err, ErrWriterClosed):
@@ -135,7 +178,7 @@ func (db *DB) walMaintenanceTick(ctx context.Context, diag *walDiagnostics) {
 		}
 	}
 
-	if reader := db.rawReader(); reader != nil {
+	if reader := db.RawReader(); reader != nil {
 		current := reader.Stats()
 		waits, waited := readerPoolWaitDelta(diag.readerStats, current)
 		diag.readerStats = current
@@ -149,20 +192,28 @@ func (db *DB) walMaintenanceTick(ctx context.Context, diag *walDiagnostics) {
 		}
 	}
 
-	db.bulkReads.waitMu.Lock()
-	current := sql.DBStats{
-		WaitCount:    db.bulkReads.waitCount,
-		WaitDuration: db.bulkReads.waitDuration,
-	}
-	db.bulkReads.waitMu.Unlock()
-	waits, waited := readerPoolWaitDelta(diag.bulkStats, current)
-	diag.bulkStats = current
-	if waited >= readerPoolWaitLogThreshold {
-		log.Printf(
-			"sqlite reader pool: %d requests waited %s in total for "+
-				"one of %d bulk read slots over the last %s",
-			waits, waited.Round(time.Millisecond), bulkReadSlots, walCheckpointInterval,
-		)
+	for _, lane := range []struct {
+		lane     *ReaderLane
+		previous *sql.DBStats
+		slots    int
+		name     string
+	}{
+		{&db.BulkReads, &diag.BulkStats, BulkReadSlots, "bulk read"},
+		{&db.ShortReads, &diag.ShortStats, ShortReadSlots, "short read"},
+		{&db.ContentScans, &diag.ContentStats, ContentScanSlots, "content scan"},
+	} {
+		lane.lane.WaitMu.Lock()
+		current := sql.DBStats{WaitCount: lane.lane.WaitCount, WaitDuration: lane.lane.WaitDuration}
+		lane.lane.WaitMu.Unlock()
+		waits, waited := readerPoolWaitDelta(*lane.previous, current)
+		*lane.previous = current
+		if waited >= readerPoolWaitLogThreshold {
+			log.Printf(
+				"sqlite reader pool: %d requests waited %s in total for "+
+					"one of %d %s slots over the last %s",
+				waits, waited.Round(time.Millisecond), lane.slots, lane.name, walCheckpointInterval,
+			)
+		}
 	}
 
 	attempted, err := db.MaybeCheckpointLargeWAL(ctx)

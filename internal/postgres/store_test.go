@@ -10,6 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 const testSchema = "agentsview_store_test"
@@ -21,13 +24,14 @@ func ensureStoreSchema(t *testing.T, pgURL string) {
 	require.NoError(t, err, "connecting to pg")
 	defer pg.Close()
 
-	_, err = pg.ExecContext(t.Context(), `
-		DROP SCHEMA IF EXISTS `+testSchema+` CASCADE;
-	`)
-	require.NoError(t, err, "dropping schema")
-
 	ctx := t.Context()
-	require.NoError(t, EnsureSchema(ctx, pg, testSchema), "creating schema")
+	if !takeFreshSchemaCopy(t, pgURL, testSchema) {
+		_, err = pg.ExecContext(ctx, `
+			DROP SCHEMA IF EXISTS `+testSchema+` CASCADE;
+		`)
+		require.NoError(t, err, "dropping schema")
+		require.NoError(t, EnsureSchema(ctx, pg, testSchema), "creating schema")
+	}
 
 	_, err = pg.ExecContext(t.Context(), `
 		INSERT INTO sessions
@@ -66,13 +70,14 @@ func ensureAnalyticsTokenStoreSchema(
 	require.NoError(t, err, "connecting to pg")
 	defer pg.Close()
 
-	_, err = pg.ExecContext(t.Context(), `
-		DROP SCHEMA IF EXISTS `+testSchema+` CASCADE;
-	`)
-	require.NoError(t, err, "dropping schema")
-
 	ctx := t.Context()
-	require.NoError(t, EnsureSchema(ctx, pg, testSchema), "creating schema")
+	if !takeFreshSchemaCopy(t, pgURL, testSchema) {
+		_, err = pg.ExecContext(ctx, `
+			DROP SCHEMA IF EXISTS `+testSchema+` CASCADE;
+		`)
+		require.NoError(t, err, "dropping schema")
+		require.NoError(t, EnsureSchema(ctx, pg, testSchema), "creating schema")
+	}
 
 	_, err = pg.ExecContext(t.Context(), `
 		INSERT INTO sessions (
@@ -114,7 +119,8 @@ func sessionIDs(sessions []db.Session) []string {
 }
 
 func TestNewStore(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -126,7 +132,8 @@ func TestNewStore(t *testing.T) {
 }
 
 func TestDetectInsightGenerationAvailability(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -140,7 +147,8 @@ func TestDetectInsightGenerationAvailability(t *testing.T) {
 }
 
 func TestProbeInsightGenerationAvailabilityTx_ReadOnly(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	pg, err := Open(t.Context(), pgURL, testSchema, true)
@@ -162,7 +170,8 @@ func TestProbeInsightGenerationAvailabilityTx_ReadOnly(t *testing.T) {
 }
 
 func TestStoreListSessions(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -188,7 +197,8 @@ func TestStoreListSessions(t *testing.T) {
 }
 
 func TestStoreListSessions_MachineMultiSelect(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -308,9 +318,9 @@ type sidebarIndexSessionSeed struct {
 }
 
 func sidebarIndexRowsByID(
-	sessions []db.SidebarSessionIndexRow,
-) map[string]db.SidebarSessionIndexRow {
-	rows := make(map[string]db.SidebarSessionIndexRow, len(sessions))
+	sessions []listingdb.SidebarSessionIndexRow,
+) map[string]listingdb.SidebarSessionIndexRow {
+	rows := make(map[string]listingdb.SidebarSessionIndexRow, len(sessions))
 	for _, s := range sessions {
 		rows[s.ID] = s
 	}
@@ -319,7 +329,7 @@ func sidebarIndexRowsByID(
 
 func requireSidebarIndexIDs(
 	t *testing.T,
-	sessions []db.SidebarSessionIndexRow,
+	sessions []listingdb.SidebarSessionIndexRow,
 	wantIDs []string,
 ) {
 	t.Helper()
@@ -332,7 +342,7 @@ func requireSidebarIndexIDs(
 }
 
 func sidebarIndexIDs(
-	sessions []db.SidebarSessionIndexRow,
+	sessions []listingdb.SidebarSessionIndexRow,
 ) []string {
 	ids := make([]string, 0, len(sessions))
 	for _, s := range sessions {
@@ -344,7 +354,8 @@ func sidebarIndexIDs(
 func TestStoreGetSidebarSessionIndexComputesIsTeammate(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	store := ensureSidebarIndexStoreSchema(t, pgURL)
 	defer store.Close()
 
@@ -368,7 +379,8 @@ func TestStoreGetSidebarSessionIndexComputesIsTeammate(
 func TestStoreGetSidebarSessionIndexReturnsDisplayNameAndProjectAssignment(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	store := ensureSidebarIndexStoreSchema(t, pgURL)
 	defer store.Close()
 
@@ -397,7 +409,8 @@ func TestStoreGetSidebarSessionIndexReturnsDisplayNameAndProjectAssignment(
 func TestStoreGetSidebarSessionIndexExcludeAutomated(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	store := ensureSidebarIndexStoreSchema(t, pgURL)
 	defer store.Close()
 
@@ -431,7 +444,8 @@ func TestStoreGetSidebarSessionIndexExcludeAutomated(
 func TestStoreGetSidebarSessionIndexExcludeOneShotKeepsAutomated(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	store := ensureSidebarIndexStoreSchema(t, pgURL)
 	defer store.Close()
 
@@ -467,7 +481,8 @@ func TestStoreGetSidebarSessionIndexExcludeOneShotKeepsAutomated(
 func TestStoreGetSidebarSessionIndexIncludesChildrenForMatchingRoot(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	store := ensureSidebarIndexStoreSchema(t, pgURL)
 	defer store.Close()
 
@@ -510,7 +525,8 @@ func TestStoreGetSidebarSessionIndexIncludesChildrenForMatchingRoot(
 }
 
 func TestStoreGetSidebarSessionIndexTotalCountsCanonicalRoots(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	store := ensureSidebarIndexStoreSchema(t, pgURL)
 	defer store.Close()
 
@@ -565,7 +581,8 @@ func TestStoreGetSidebarSessionIndexTotalCountsCanonicalRoots(t *testing.T) {
 func TestStoreGetSidebarSessionIndexPagedExcludesAutomatedDescendants(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	store := ensureSidebarIndexStoreSchema(t, pgURL)
 	defer store.Close()
 
@@ -594,6 +611,10 @@ func TestStoreGetSidebarSessionIndexPagedExcludesAutomatedDescendants(
 		s.userMessageCount = 1
 		s.isAutomated = true
 	})
+	_, err := store.DB().ExecContext(t.Context(), `
+		UPDATE sessions SET parser_parent_session_id = $1 WHERE id = $2
+	`, rootID, "automated-child")
+	require.NoError(t, err)
 
 	index, err := store.GetSidebarSessionIndex(
 		t.Context(),
@@ -615,7 +636,8 @@ func TestStoreGetSidebarSessionIndexPagedExcludesAutomatedDescendants(
 func TestStoreGetSidebarSessionIndexPaginatesContinuationsAsDescendants(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	store := ensureSidebarIndexStoreSchema(t, pgURL)
 	defer store.Close()
 
@@ -665,7 +687,8 @@ func TestStoreGetSidebarSessionIndexPaginatesContinuationsAsDescendants(
 func TestStoreGetSidebarSessionIndexPaginatesByDescendantFreshness(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	store := ensureSidebarIndexStoreSchema(t, pgURL)
 	defer store.Close()
 
@@ -715,7 +738,8 @@ func TestStoreGetSidebarSessionIndexPaginatesByDescendantFreshness(
 func TestStoreGetSidebarSessionIndexStarredIncludesStarredDescendantRoot(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	store := ensureSidebarIndexStoreSchema(t, pgURL)
 	defer store.Close()
 
@@ -757,7 +781,8 @@ func TestStoreGetSidebarSessionIndexStarredIncludesStarredDescendantRoot(
 }
 
 func TestStoreGetSidebarSessionIndexPaginatesOrphanRoots(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	store := ensureSidebarIndexStoreSchema(t, pgURL)
 	defer store.Close()
 
@@ -802,7 +827,8 @@ func TestStoreGetSidebarSessionIndexPaginatesOrphanRoots(t *testing.T) {
 }
 
 func TestStoreGetSidebarSessionIndexDoesNotPromoteSoftDeletedParentChildren(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	store := ensureSidebarIndexStoreSchema(t, pgURL)
 	defer store.Close()
 
@@ -831,7 +857,8 @@ func TestStoreGetSidebarSessionIndexDoesNotPromoteSoftDeletedParentChildren(t *t
 }
 
 func TestStoreGetSession(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -846,7 +873,8 @@ func TestStoreGetSession(t *testing.T) {
 }
 
 func TestStoreGetMessages(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -915,7 +943,8 @@ func seedActivitySession(
 }
 
 func TestStoreGetSessionActivity(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -961,7 +990,8 @@ func TestStoreGetSessionActivity(t *testing.T) {
 }
 
 func TestStoreGetSessionActivity_NoMessages(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -981,7 +1011,8 @@ func TestStoreGetSessionActivity_NoMessages(t *testing.T) {
 func TestStoreGetSessionActivity_NullTimestamps(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -1011,7 +1042,8 @@ func TestStoreGetSessionActivity_NullTimestamps(
 func TestStoreGetSessionActivity_SingleMessage(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -1040,7 +1072,8 @@ func TestStoreGetSessionActivity_SingleMessage(
 func TestStoreGetSessionActivity_PrefixInjectedExcluded(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -1086,7 +1119,8 @@ func TestStoreGetSessionActivity_PrefixInjectedExcluded(
 func TestStoreGetSessionActivity_FractionalTimestamps(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -1126,7 +1160,8 @@ func TestStoreGetSessionActivity_FractionalTimestamps(
 func TestStoreAnalyticsSummaryOutputTokenCoverage(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureAnalyticsTokenStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -1146,7 +1181,8 @@ func TestStoreAnalyticsSummaryOutputTokenCoverage(
 }
 
 func TestStoreAnalyticsHeatmapOutputTokens(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureAnalyticsTokenStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -1174,7 +1210,8 @@ func TestStoreAnalyticsHeatmapOutputTokens(t *testing.T) {
 func TestStoreAnalyticsTopSessionsOutputTokens(
 	t *testing.T,
 ) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureAnalyticsTokenStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -1202,7 +1239,8 @@ func TestStoreAnalyticsTopSessionsOutputTokens(
 }
 
 func TestStoreAnalyticsTopSessionsDisplayName(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -1241,7 +1279,7 @@ func TestStoreAnalyticsTopSessionsDisplayName(t *testing.T) {
 	)
 	require.NoError(t, err, "GetAnalyticsTopSessions")
 
-	byID := map[string]db.TopSession{}
+	byID := map[string]analyticsdb.TopSession{}
 	for _, session := range top.Sessions {
 		byID[session.ID] = session
 	}
@@ -1260,7 +1298,8 @@ func TestStoreAnalyticsTopSessionsDisplayName(t *testing.T) {
 }
 
 func TestStoreAnalyticsTopSessionsMessagesAllowRunningSessions(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -1296,7 +1335,7 @@ func TestStoreAnalyticsTopSessionsMessagesAllowRunningSessions(t *testing.T) {
 	)
 	require.NoError(t, err, "GetAnalyticsTopSessions")
 
-	byID := map[string]db.TopSession{}
+	byID := map[string]analyticsdb.TopSession{}
 	for _, session := range top.Sessions {
 		byID[session.ID] = session
 	}
@@ -1307,7 +1346,8 @@ func TestStoreAnalyticsTopSessionsMessagesAllowRunningSessions(t *testing.T) {
 }
 
 func TestStoreAnalyticsTopSessionsDurationUsesClampedActiveDuration(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -1380,7 +1420,8 @@ func TestStoreAnalyticsTopSessionsDurationUsesClampedActiveDuration(t *testing.T
 }
 
 func TestStoreAnalyticsTopSessionsDurationExcludesReversedTimestamps(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
 	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
@@ -1390,7 +1431,7 @@ func TestStoreAnalyticsTopSessionsDurationExcludesReversedTimestamps(t *testing.
 	// A reversed session (ended_at < started_at) still accumulates
 	// positive message-gap active duration, so without an eligibility
 	// guard it would rank into the duration list ordered by active
-	// duration. PostgreSQL must reject it, matching SQLite and DuckDB.
+	// duration. PostgreSQL must reject it, matching SQLite.
 	// (Empty-string timestamps are not representable in timestamptz
 	// columns, so only the reversed case applies on this backend.)
 	_, err = store.DB().ExecContext(t.Context(), `
@@ -1441,7 +1482,9 @@ func TestStoreAnalyticsTopSessionsDurationExcludesReversedTimestamps(t *testing.
 }
 
 func TestStoreWriteSurface(t *testing.T) {
-	pgURL := testPGURL(t)
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
+	ensureStoreSchema(t, pgURL)
 
 	store, err := NewStore(t.Context(), pgURL, testSchema, true)
 	require.NoError(t, err, "NewStore")
@@ -1456,7 +1499,7 @@ func TestStoreWriteSurface(t *testing.T) {
 	emptyTrashID := "store-capability-003"
 	batchTrashID := "store-capability-004"
 
-	insightID, err := store.InsertInsight(ctx, db.Insight{
+	insightID, err := store.InsertInsight(ctx, annotationdb.Insight{
 		Type:     "dashboard",
 		DateFrom: "2026-03-12",
 		DateTo:   "2026-03-12",
@@ -1478,7 +1521,7 @@ func TestStoreWriteSurface(t *testing.T) {
 	require.NotNil(t, cached)
 	assert.Equal(t, insightID, cached.ID)
 
-	listed, err := store.ListInsights(ctx, db.InsightFilter{
+	listed, err := store.ListInsights(ctx, annotationdb.InsightFilter{
 		Type: "dashboard",
 	})
 	require.NoError(t, err, "ListInsights")
@@ -1566,7 +1609,8 @@ func TestStoreWriteSurface(t *testing.T) {
 }
 
 func TestStoreListSessionsParentlessChildrenRespectFilters(t *testing.T) {
-	store := ensureSidebarIndexStoreSchema(t, testPGURL(t))
+	t.Parallel()
+	store := ensureSidebarIndexStoreSchema(t, testPGStoreURL(t))
 	defer store.Close()
 	for _, id := range []string{"worker", "dangling", "deleted", "other", "nested"} {
 		insertSidebarIndexSession(t, store, id)
@@ -1598,4 +1642,83 @@ func TestStoreListSessionsParentlessChildrenRespectFilters(t *testing.T) {
 		}
 		assert.ElementsMatch(t, tc.want, ids)
 	}
+}
+
+func TestStoreSearchBranchNamesPickerQuery(t *testing.T) {
+	pgURL := testPGURL(t)
+	ensureStoreSchema(t, pgURL)
+
+	store, err := NewStore(t.Context(), pgURL, testSchema, true)
+	require.NoError(t, err, "NewStore")
+	defer store.Close()
+
+	// The ensureStoreSchema seed session (test-project, empty branch) ended
+	// 2026-03-12T10:30Z. br-3 has no ended_at so recency falls back to
+	// started_at; br-4/br-5 tie so the pair breaks the tie alphabetically.
+	_, err = store.DB().Exec(`
+		INSERT INTO sessions
+			(id, machine, project, agent, git_branch,
+			 started_at, ended_at, message_count, user_message_count)
+		VALUES
+			('br-1', 'm', 'alpha', 'claude', 'main',
+			 '2026-03-14T09:00:00Z'::timestamptz,
+			 '2026-03-14T10:00:00Z'::timestamptz, 2, 2),
+			('br-2', 'm', 'alpha', 'claude', 'feat/x',
+			 '2026-03-15T09:00:00Z'::timestamptz,
+			 '2026-03-15T10:00:00Z'::timestamptz, 2, 2),
+			('br-3', 'm', 'beta', 'claude', 'main',
+			 '2026-03-14T12:00:00Z'::timestamptz, NULL, 2, 2),
+			('br-4', 'm', 'gamma', 'claude', 'x',
+			 '2026-03-10T09:00:00Z'::timestamptz,
+			 '2026-03-10T10:00:00Z'::timestamptz, 2, 2),
+			('br-5', 'm', 'delta', 'claude', 'x',
+			 '2026-03-10T09:00:00Z'::timestamptz,
+			 '2026-03-10T10:00:00Z'::timestamptz, 2, 2),
+			('br-6', 'm', 'alpha', 'claude', 'feature-old',
+			 '2026-03-13T09:00:00Z'::timestamptz,
+			 '2026-03-13T10:00:00Z'::timestamptz, 2, 2),
+			('br-7', 'm', 'gamma', 'claude', 'feat/x',
+			 '2026-03-20T09:00:00Z'::timestamptz,
+			 '2026-03-20T10:00:00Z'::timestamptz, 2, 2),
+			-- Newer than every row above. br-8 matches the search outside
+			-- the selected projects, and br-9 is inside them without
+			-- matching, so dropping either predicate returns it first.
+			('br-8', 'm', 'gamma', 'claude', 'feat/newest',
+			 '2026-03-22T09:00:00Z'::timestamptz,
+			 '2026-03-22T10:00:00Z'::timestamptz, 2, 2),
+			('br-9', 'm', 'alpha', 'claude', 'hotfix',
+			 '2026-03-21T09:00:00Z'::timestamptz,
+			 '2026-03-21T10:00:00Z'::timestamptz, 2, 2)
+	`)
+	require.NoError(t, err, "inserting branch sessions")
+	qualified, err := store.GetBranches(t.Context(), false, false)
+	require.NoError(t, err, "GetBranches")
+	assert.Contains(t, qualified, db.BranchInfo{
+		Project: "alpha",
+		Branch:  "feat/x",
+		Token:   "alpha\x1ffeat/x",
+	})
+
+	branches, err := store.SearchBranchNames(t.Context(), listingdb.BranchQuery{
+		Projects: []string{"alpha", "beta"},
+		Search:   "FEAT",
+		Limit:    1,
+	})
+	require.NoError(t, err, "SearchBranchNames")
+	assert.Equal(t, listingdb.BranchResult{
+		Branches: []listingdb.BranchOption{{Branch: "feat/x"}},
+		HasMore:  true,
+	}, branches, "filter selected projects before dedupe and limit+1 pagination")
+
+	// Without the exclusion, gamma's newer feat/newest would come first.
+	remaining, err := store.SearchBranchNames(t.Context(), listingdb.BranchQuery{
+		ExcludeProjects: []string{"gamma"},
+		Search:          "FEAT",
+		Limit:           1,
+	})
+	require.NoError(t, err, "SearchBranchNames with excluded projects")
+	assert.Equal(t, listingdb.BranchResult{
+		Branches: []listingdb.BranchOption{{Branch: "feat/x"}},
+		HasMore:  true,
+	}, remaining)
 }

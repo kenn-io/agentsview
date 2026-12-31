@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -59,6 +60,17 @@ func (b *blockedRemotePush) PushWithOptions(
 }
 func (*blockedRemotePush) Close() error { return nil }
 
+// funcRemotePush is a replica push target whose push runs fn.
+type funcRemotePush struct{ fn func(context.Context) error }
+
+func (funcRemotePush) EnsureSchema(context.Context) error { return nil }
+func (f funcRemotePush) PushWithOptions(
+	ctx context.Context, _ storage.PushOptions, _ func(storage.PushProgress),
+) (storage.PushResult, error) {
+	return storage.PushResult{}, f.fn(ctx)
+}
+func (funcRemotePush) Close() error { return nil }
+
 // A remote push that never finishes must not stop the local archive from
 // ingesting a session file written while the push runs.
 func TestLocalPushWatchIngestsWhileRemotePushBlocks(t *testing.T) {
@@ -87,28 +99,6 @@ func TestLocalPushWatchIngestsWhileRemotePushBlocks(t *testing.T) {
 				return b.ReplicaPushWatch(
 					ctx, pgReplica{}, storage.ConfiguredReplica{}, ReplicaPushConfig{},
 					nil, nil, time.Hour, time.Hour,
-				)
-			},
-		},
-		{
-			name: "duckdb",
-			run: func(
-				ctx context.Context, b *localArchiveWriteBackend, remote *blockedRemotePush,
-			) error {
-				b.watchHooks = &archivePushWatchHooks{
-					newDuckDBPusher: func(*syncpkg.Engine) *duckDBPusher {
-						return &duckDBPusher{
-							mirrorPush: func(
-								c context.Context, _ bool,
-							) (storage.MirrorPushResult, error) {
-								return storage.MirrorPushResult{}, remote.wait(c)
-							},
-						}
-					},
-				}
-				return b.DuckDBPushWatch(
-					ctx, config.DuckDBConfig{}, DuckDBPushConfig{}, nil, nil,
-					time.Hour, time.Hour,
 				)
 			},
 		},
@@ -207,10 +197,10 @@ func TestLocalPushWatchOpensDispatchBeforeStartupPush(t *testing.T) {
 				// An authoritative batch syncs locally and returns without
 				// waiting for the push it queues.
 				require.NoError(t, h.watcherCallback()(
-					ctx, syncpkg.WatchBatch{FullSync: true},
+					ctx, filewatch.WatchBatch{FullSync: true},
 				))
 
-				h.floor <- time.Now()
+				h.retryAfterBackoff()
 				second := receiveArchiveTest(t, h.attempts)
 				require.Equal(t, 2, second.index)
 				synctest.Wait()
@@ -275,7 +265,7 @@ func TestLocalPushWatchHoldsPushesUntilLocalSyncCompletes(t *testing.T) {
 				assert.True(t, first.full, "--full makes the first push full")
 				synctest.Wait()
 
-				h.floor <- time.Now()
+				h.retryAfterBackoff()
 				retry := receiveArchiveTest(t, h.attempts)
 				assert.False(t, retry.full,
 					"the mirror resumes a failed full push, so a retry must not start it over")
@@ -370,6 +360,7 @@ func TestLocalPushWatchBacksOffFailedStartupSyncs(t *testing.T) {
 
 // A periodic local sync queues a push only when it writes the archive.
 func TestArchiveSyncLaneQueuesPushOnlyAfterArchiveChanges(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	codexRoot := t.TempDir()
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
@@ -382,7 +373,7 @@ func TestArchiveSyncLaneQueuesPushOnlyAfterArchiveChanges(t *testing.T) {
 	lane.ready.Store(true)
 	newLoop := func() {
 		loop, ticker := newPushLoopWithLabel("test watch", time.Hour, time.Hour,
-			func(context.Context, pushReason, *syncpkg.WatchBatch) error { return nil })
+			func(context.Context, pushReason, *filewatch.WatchBatch) error { return nil })
 		t.Cleanup(ticker.Stop)
 		lane.loop = loop
 	}
@@ -418,6 +409,7 @@ func TestArchiveSyncLaneQueuesPushOnlyAfterArchiveChanges(t *testing.T) {
 // Stopping a local watch archives changes the watcher had not dispatched yet,
 // so the final push includes them.
 func TestArchiveSyncLaneSyncsBeforeFinalPush(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	codexRoot := t.TempDir()
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
@@ -442,7 +434,7 @@ func TestArchiveSyncLaneSyncsBeforeFinalPush(t *testing.T) {
 
 	var archived int
 	require.NoError(t, lane.push(t.Context(), reasonShutdown, nil, func(
-		ctx context.Context, _ pushReason, _ bool, _ *syncpkg.WatchBatch,
+		ctx context.Context, _ pushReason, _ bool, _ *filewatch.WatchBatch,
 	) error {
 		var err error
 		archived, err = database.CountSessionsForMirrorScope(ctx, nil, nil)
@@ -454,6 +446,7 @@ func TestArchiveSyncLaneSyncsBeforeFinalPush(t *testing.T) {
 // Stopping a local watch during its first push skips the final push but
 // still archives changes the watcher had not handed over.
 func TestLocalPushWatchSyncsWhenStoppedDuringStartupPush(t *testing.T) {
+	t.Parallel()
 	backend := testLocalArchiveWriteBackend(t)
 	codexRoot := t.TempDir()
 	backend.appCfg.AgentDirs = map[parser.AgentType][]string{parser.AgentCodex: {codexRoot}}
@@ -462,36 +455,43 @@ func TestLocalPushWatchSyncsWhenStoppedDuringStartupPush(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var pushes atomic.Int32
-	hooks.newDuckDBPusher = func(*syncpkg.Engine) *duckDBPusher {
-		return &duckDBPusher{mirrorPush: func(
-			pctx context.Context, _ bool,
-		) (storage.MirrorPushResult, error) {
-			if pushes.Add(1) > 1 {
-				assert.Fail(t, "stopping during the first push must not push again")
-				return storage.MirrorPushResult{}, nil
-			}
-			// A session changes while the first push runs, and the
-			// watcher has not handed it over when the watch stops.
-			uuid := "d4e5f6a7-4444-4555-8666-777788889999"
-			day := filepath.Join(codexRoot, "2026", "10", "17")
-			require.NoError(t, os.MkdirAll(day, 0o755))
-			require.NoError(t, os.WriteFile(
-				filepath.Join(day, "rollout-2026-10-17T09-00-00-"+uuid+".jsonl"),
-				[]byte(testjsonl.NewSessionBuilder().
-					AddCodexMeta("2026-10-17T09:00:00Z", uuid, "/home/user/code/api", "codex_cli_rs").
-					AddCodexMessage("2026-10-17T09:00:01Z", "user", "hello").
-					String()),
-				0o644,
-			))
-			cancel()
-			<-pctx.Done()
-			return storage.MirrorPushResult{}, pctx.Err()
-		}}
+	target := funcRemotePush{fn: func(pctx context.Context) error {
+		if pushes.Add(1) > 1 {
+			assert.Fail(t, "stopping during the first push must not push again")
+			return nil
+		}
+		// A session changes while the first push runs, and the
+		// watcher has not handed it over when the watch stops.
+		uuid := "d4e5f6a7-4444-4555-8666-777788889999"
+		day := filepath.Join(codexRoot, "2026", "10", "17")
+		require.NoError(t, os.MkdirAll(day, 0o755))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(day, "rollout-2026-10-17T09-00-00-"+uuid+".jsonl"),
+			[]byte(testjsonl.NewSessionBuilder().
+				AddCodexMeta("2026-10-17T09:00:00Z", uuid, "/home/user/code/api", "codex_cli_rs").
+				AddCodexMessage("2026-10-17T09:00:01Z", "user", "hello").
+				String()),
+			0o644,
+		))
+		cancel()
+		<-pctx.Done()
+		return pctx.Err()
+	}}
+	hooks.newReplicaPusher = func(*syncpkg.Engine) *replicaPusher {
+		return &replicaPusher{
+			session: archivepush.ReplicaSession{
+				Connect: func(context.Context) (storage.Pusher, error) {
+					return target, nil
+				},
+			},
+			vectors: newVectorReconcile(),
+		}
 	}
 	backend.watchHooks = hooks
 
-	require.NoError(t, backend.DuckDBPushWatch(
-		ctx, config.DuckDBConfig{}, DuckDBPushConfig{}, nil, nil, time.Hour, time.Hour,
+	require.NoError(t, backend.ReplicaPushWatch(
+		ctx, pgReplica{}, storage.ConfiguredReplica{}, ReplicaPushConfig{},
+		nil, nil, time.Hour, time.Hour,
 	))
 	archived, err := backend.database.CountSessionsForMirrorScope(t.Context(), nil, nil)
 	require.NoError(t, err)
@@ -528,7 +528,7 @@ func TestArchiveSyncLaneSettlesBeforePush(t *testing.T) {
 	pushDone := make(chan error, 1)
 	go func() {
 		pushDone <- lane.push(t.Context(), reasonChange, nil, func(
-			context.Context, pushReason, bool, *syncpkg.WatchBatch,
+			context.Context, pushReason, bool, *filewatch.WatchBatch,
 		) error {
 			pushed.Store(true)
 			return nil
@@ -549,13 +549,14 @@ func TestArchiveSyncLaneSettlesBeforePush(t *testing.T) {
 // full push to resume, so the next push stays full. A push that fails after
 // it started resumes on its own, so asking for full again would restart it.
 func TestArchiveSyncLaneKeepsFullUntilAPushReachesTheDestination(t *testing.T) {
+	t.Parallel()
 	lane := &archiveSyncLane{label: "test watch", openDispatch: func() {}}
 	lane.fullPending.Store(true)
 	var fullArgs []bool
 	push := func(results ...error) {
 		for _, result := range results {
 			err := lane.push(t.Context(), reasonChange, nil, func(
-				_ context.Context, _ pushReason, full bool, _ *syncpkg.WatchBatch,
+				_ context.Context, _ pushReason, full bool, _ *filewatch.WatchBatch,
 			) error {
 				fullArgs = append(fullArgs, full)
 				return result
@@ -573,6 +574,7 @@ func TestArchiveSyncLaneKeepsFullUntilAPushReachesTheDestination(t *testing.T) {
 // the sync lock until the watcher cancels it, and the final push waits for
 // that lock, so stopping the watcher afterwards would stall shutdown.
 func TestLocalPushWatchStopsWatcherBeforeFinalPush(t *testing.T) {
+	t.Parallel()
 	backend := testLocalArchiveWriteBackend(t)
 	var mu sync.Mutex
 	var events []string
@@ -592,8 +594,8 @@ func TestLocalPushWatchStopsWatcherBeforeFinalPush(t *testing.T) {
 	}}
 	backend.watchHooks = &archivePushWatchHooks{
 		startWatcher: func(
-			config.Config, *syncpkg.Engine, syncpkg.WatchCallback,
-			syncpkg.WatcherOptions,
+			config.Config, *syncpkg.Engine, filewatch.WatchCallback,
+			filewatch.WatcherOptions,
 		) (func(), func(), []string) {
 			return func() {
 				record("watcher stopped")
@@ -618,7 +620,7 @@ func TestLocalPushWatchStopsWatcherBeforeFinalPush(t *testing.T) {
 		},
 		newLoop: func(
 			label string, debounce, interval time.Duration,
-			push func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+			push func(context.Context, pushReason, *filewatch.WatchBatch) error,
 		) (*pushLoop, func()) {
 			loop, ticker := newPushLoopWithLabel(label, debounce, interval, push)
 			loop.onIdle = func() {
