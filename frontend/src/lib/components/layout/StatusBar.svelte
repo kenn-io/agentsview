@@ -395,6 +395,36 @@
     scrollbar-width: none;
   }
 
+  /* While a sync runs, the counts keep only their own width and the progress
+     text wraps, growing the bar if it must, so a phone shows all of it. With a
+     warning or failure in the bar, the group scrolls instead. */
+  :global(
+    .kit-status-bar:has(.sync-progress):not(
+        :has(.remote-sync-trigger, .remote-retry, .archive-warn)
+      )
+  ) {
+    height: auto;
+    min-height: var(--status-bar-height, 24px);
+  }
+
+  :global(
+    .kit-status-bar:has(.sync-progress):not(
+        :has(.remote-sync-trigger, .remote-retry, .archive-warn)
+      )
+      .kit-status-bar__section.kit-status-bar__section--left
+  ) {
+    flex: 0 1 auto;
+  }
+
+  :global(
+    .kit-status-bar:not(:has(.remote-sync-trigger, .remote-retry, .archive-warn)) .sync-progress
+  ) {
+    padding-block: var(--space-2);
+    line-height: 1.2;
+    text-align: center;
+    white-space: normal;
+  }
+
   /* A remote failure shrinks to its minimum before the version does. Its
      width is capped so a long reason ellipsizes on one line after the host
      instead of filling the bar; the full text opens in the panel. */

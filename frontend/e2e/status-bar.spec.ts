@@ -92,3 +92,63 @@ test("the rebuilding warning reads from its start", async ({ page }) => {
   await page.mouse.wheel(-(await clipped(progress)).start, 0);
   await expect.poll(() => clipped(progress)).toEqual({ start: 0, end: 0 });
 });
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("sync progress is readable from start to end", async ({ page }) => {
+    const detail = "Syncing changed session paths while the search index updates";
+    await page.route("**/api/v1/sync/status", (route) =>
+      route.fulfill({
+        json: {
+          last_sync: "",
+          progress: {
+            phase: "syncing",
+            detail,
+            projects_total: 0,
+            projects_done: 0,
+            sessions_total: 12,
+            sessions_done: 0,
+            messages_indexed: 0,
+          },
+          sync_pending: false,
+          archive_stale: false,
+          upgrade_pending: false,
+          writes_paused: false,
+          startup_pending: false,
+        },
+      }),
+    );
+    await page.route("**/api/v1/version", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: {
+          ...((await response.json()) as Record<string, unknown>),
+          version: "v0.49.1-64-g3a7ba8d04d",
+        },
+      });
+    });
+    await page.goto("/");
+
+    const progress = page.getByText(`${detail}: 0% (0/12)`);
+    await expect(progress).toBeVisible();
+    await expect(page.getByText("v0.49.1-64-g3a7ba8d04d")).toBeVisible();
+    // The text stays inside its group and the bar stays on screen.
+    const outside = () =>
+      progress.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const section = el.closest(".kit-status-bar__section")!.getBoundingClientRect();
+        const bar = el.closest(".kit-status-bar")!.getBoundingClientRect();
+        return Math.max(
+          section.left - box.left,
+          box.right - section.right,
+          bar.top - box.top,
+          box.bottom - bar.bottom,
+          bar.bottom - window.innerHeight,
+          el.scrollWidth - el.clientWidth,
+        );
+      });
+    await expect.poll(outside).toBeLessThanOrEqual(0.5);
+  });
+});
