@@ -181,9 +181,16 @@ func backdateCacheRow(t *testing.T, db *sql.DB, key string, age time.Duration) {
 	require.NoError(t, err, "backdating row")
 }
 
+func newTestCache(db *sql.DB) *Cache {
+	return NewCache(db, func(ctx context.Context) (*sql.Tx, func(), error) {
+		tx, err := db.BeginTx(ctx, nil)
+		return tx, func() {}, err
+	})
+}
+
 func TestCache_GetOrCompute_FirstCallInvokesCompute(t *testing.T) {
 	db := newCacheDB(t)
-	cache := NewCache(db)
+	cache := newTestCache(db)
 
 	compute := newComputeSpy(`{"commits":3}`)
 	got, err := callTestCache(t, cache, compute.Compute)
@@ -199,7 +206,7 @@ func TestCache_GetOrCompute_FirstCallInvokesCompute(t *testing.T) {
 
 func TestCache_GetOrCompute_WithinTTLReturnsCached(t *testing.T) {
 	db := newCacheDB(t)
-	cache := NewCache(db)
+	cache := newTestCache(db)
 
 	compute := newComputeSpy(`{"n":1}`)
 	_, err := callTestCache(t, cache, compute.Compute)
@@ -214,7 +221,7 @@ func TestCache_GetOrCompute_WithinTTLReturnsCached(t *testing.T) {
 
 func TestCache_GetOrCompute_PastTTLRecomputes(t *testing.T) {
 	db := newCacheDB(t)
-	cache := NewCache(db)
+	cache := newTestCache(db)
 
 	compute := newDynamicComputeSpy(func(call int) string {
 		return `{"call":` + strconv.Itoa(call) + `}`
@@ -234,7 +241,7 @@ func TestCache_GetOrCompute_PastTTLRecomputes(t *testing.T) {
 
 func TestCache_GetOrCompute_ErrorDoesNotWriteRow(t *testing.T) {
 	db := newCacheDB(t)
-	cache := NewCache(db)
+	cache := newTestCache(db)
 
 	boom := errors.New("compute blew up")
 	compute := newErrorComputeSpy(boom)

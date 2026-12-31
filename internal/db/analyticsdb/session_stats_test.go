@@ -3020,7 +3020,95 @@ func statsOutcomeRepo(t *testing.T) string {
 	return statsOutcomeRepoPath
 }
 
+func TestOutcomeStatsWithBusyWriter(t *testing.T) {
+	skipIfNoGit(t)
+	statsIsolateGit(t)
+	oldWait := db.CacheWriteWait
+	db.CacheWriteWait = 50 * time.Millisecond
+	t.Cleanup(func() { db.CacheWriteWait = oldWait })
+
+	now := time.Now().UTC()
+	filter := StatsFilter{
+		Since:        now.AddDate(0, 0, -1).Format(time.DateOnly),
+		Until:        now.AddDate(0, 0, 1).Format(time.DateOnly),
+		OutcomesOnly: true, IncludeGitOutcomes: true,
+	}
+	for _, tc := range []struct {
+		name             string
+		saved, holdMutex bool
+	}{
+		{"saved", true, false},
+		{"connection", false, false},
+		{"mutex", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			insertSessionFixture(t, d, sessionFixture{
+				id: "busy-writer", agent: "claude", userMsgs: 5,
+				startedAt: hoursAgo(5), cwd: statsOutcomeRepo(t),
+			})
+			check := func(stats *SessionStats, err error) {
+				t.Helper()
+				require.NoError(t, err)
+				require.NotNil(t, stats.OutcomeStats)
+				assert.Equal(t, 3, stats.OutcomeStats.Commits)
+				assert.Empty(t, stats.OutcomeStats.Skipped)
+			}
+			rows := func() int {
+				t.Helper()
+				var n int
+				require.NoError(t, d.RawReader().QueryRowContext(ctx, "SELECT count(*) FROM git_cache").Scan(&n))
+				return n
+			}
+			if tc.saved {
+				check(d.GetSessionStats(ctx, filter))
+				require.Equal(t, 1, rows())
+			}
+			writer := d.RawWriter()
+			var release func()
+			if tc.holdMutex {
+				d.Mu.Lock()
+				release = d.Mu.Unlock
+			} else {
+				conn, err := writer.Conn(ctx)
+				require.NoError(t, err)
+				release = func() { _ = conn.Close() }
+			}
+			release = sync.OnceFunc(release)
+			defer release()
+			waits := writer.Stats().WaitCount
+			var stats *SessionStats
+			var err error
+			done := make(chan struct{})
+			go func() {
+				stats, err = d.GetSessionStats(ctx, filter)
+				close(done)
+			}()
+			select {
+			case <-done:
+				check(stats, err)
+			case <-time.After(5 * time.Second):
+				release()
+				<-done
+				require.FailNow(t, "Git totals waited for the writer")
+			}
+			if tc.saved {
+				assert.Equal(t, waits, writer.Stats().WaitCount)
+				return
+			}
+			assert.Zero(t, rows())
+			release()
+			check(d.GetSessionStats(ctx, filter))
+			assert.Equal(t, 1, rows())
+		})
+	}
+}
+
 func TestGetSessionStatsReleasesBulkLaneBeforeOutcomeLookups(t *testing.T) {
+	oldWait := db.CacheWriteWait
+	db.CacheWriteWait = 10 * time.Second
+	t.Cleanup(func() { db.CacheWriteWait = oldWait })
 	for _, outcomesOnly := range []bool{false, true} {
 		t.Run(fmt.Sprintf("outcomesOnly=%t", outcomesOnly), func(t *testing.T) {
 			skipIfNoGit(t)
@@ -3050,7 +3138,7 @@ func TestGetSessionStatsReleasesBulkLaneBeforeOutcomeLookups(t *testing.T) {
 				}
 				result <- err
 			}()
-			// WaitCount signals outcome lookup only while the git cache uses the writer.
+			// The Git cache waits for the writer only when saving the result.
 			require.Eventually(t, func() bool {
 				return writer.Stats().WaitCount > waits
 			}, 10*time.Second, 10*time.Millisecond)
@@ -3195,11 +3283,8 @@ func TestGetSessionStats_OutcomeStats_Happy(t *testing.T) {
 	assert.Nil(t, out.PRsMerged, "PRsMerged want nil (no GHToken)")
 }
 
-// TestOutcomeStatsClosedWriterUsesReadOnlyCache guards the writer snapshot in
-// computeOutcomeStats: when a maintenance pass has closed the writer, the git
-// outcome-stats path must use the read-only cache and return the same result.
-// The concurrent close/reopen stress case lives in session_stats_race_test.go.
-func TestOutcomeStatsClosedWriterUsesReadOnlyCache(t *testing.T) {
+// A maintenance pass can close the writer while Git totals are requested.
+func TestOutcomeStatsClosedWriterReturnsTotals(t *testing.T) {
 	skipIfNoGit(t)
 	d := testDB(t)
 	ctx := t.Context()
