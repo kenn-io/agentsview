@@ -578,7 +578,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			})
 		}
 		go idleTracker.Do(func() {
-			err := identityBackfillEngine.RunStartupProjectIdentityBackfill(ctx)
+			err := identityBackfillEngine.RunStartupMaintenance(ctx, func() error {
+				return identityBackfillEngine.BackfillProjectIdentitySnapshots(ctx)
+			})
 			if err != nil && ctx.Err() == nil {
 				message := err.Error()
 				identityBackfillFailure.Store(&message)

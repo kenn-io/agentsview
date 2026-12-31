@@ -93,6 +93,9 @@ func (m *writerMutex) Unlock() {
 				longest = name
 			}
 		}
+		if longest != "" {
+			longest += " step_time=" + h.totals[longest].Round(time.Millisecond).String()
+		}
 		h.log("held for", held, longest)
 	}
 }

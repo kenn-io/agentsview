@@ -18,7 +18,7 @@ import (
 // creates WAL events of its own. It holds the archive lock so a read cannot
 // overlap a rebuild or a source reconfiguration.
 func (e *Engine) SyncCodexRetryLogs(ctx context.Context) error {
-	return e.runExclusiveCtx(ctx, "codex_retry_logs", func() error {
+	return e.RunExclusiveCtx(ctx, "codex_retry_logs", func() error {
 		return e.syncCodexRetryStores(ctx, e.codexRetryStores(nil))
 	})
 }

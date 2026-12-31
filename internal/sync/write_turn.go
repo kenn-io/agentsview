@@ -26,19 +26,20 @@ func (t *writeTurn) hold(ctx context.Context) error {
 	if t == nil {
 		return nil
 	}
-	if t.err != nil || t.release != nil {
+	if t.err != nil {
 		return t.err
+	}
+	if t.release != nil {
+		return nil
 	}
 	lockCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(t.pass, func() { time.AfterFunc(t.grace, cancel) })
 	release, err := t.acquire(lockCtx)
 	stop()
-	if err == nil {
-		t.release = func() { release(); cancel() }
-		return nil
-	}
 	cancel()
-	if ctx.Err() == nil || !errors.Is(err, ctx.Err()) {
+	if err == nil {
+		t.release = release
+	} else if ctx.Err() == nil || !errors.Is(err, ctx.Err()) {
 		t.err = err
 	}
 	return err

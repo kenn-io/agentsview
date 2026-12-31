@@ -256,7 +256,11 @@ func TestStartupBackfillLockOwner(t *testing.T) {
 	engine.ReleaseStartupMaintenance()
 	database.Mu.Lock()
 	done := make(chan error, 1)
-	go func() { done <- engine.RunStartupProjectIdentityBackfill(t.Context()) }()
+	go func() {
+		done <- engine.RunStartupMaintenance(t.Context(), func() error {
+			return engine.BackfillProjectIdentitySnapshots(t.Context())
+		})
+	}()
 	defer func() {
 		database.Mu.Unlock()
 		require.NoError(t, <-done)
@@ -277,43 +281,29 @@ func TestStartupBackfillLogsWithoutWaiter(t *testing.T) {
 	t.Cleanup(engine.Close)
 	engine.operationDiagnostics.reportAfter = reportEveryOperation
 	engine.ReleaseStartupMaintenance()
-	require.NoError(t, engine.RunStartupProjectIdentityBackfill(t.Context()))
+	require.NoError(t, engine.RunStartupMaintenance(t.Context(), func() error { return nil }))
 	records := operationLogRecords(t, logs.Take())
 	require.Len(t, records, 1)
 	assert.Equal(t, "project_identity_backfill", records[0]["kind"])
 	assert.Equal(t, "finished", records[0]["state"])
 }
 
-func TestWriteTurnLogsSuccessfulRemoteImport(t *testing.T) {
+func TestRemoteImportLockOwner(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := testutil.CaptureLog(t)
 		engine := bareEngine(&Engine{})
-		engine.syncMu.Lock()
+		release, err := HoldWriteTurn(WithWriteTurn(t.Context(), engine.HoldExclusiveCtx))
+		require.NoError(t, err)
 		done := make(chan error, 1)
 		go func() {
-			release, err := HoldWriteTurn(WithWriteTurn(t.Context(), engine.HoldExclusiveCtx))
-			if err == nil {
-				time.Sleep(syncOperationHeartbeatInterval + time.Second)
-				release()
-			}
-			done <- err
+			done <- engine.RunExclusiveCtx(t.Context(), "pricing", func() error { return nil })
 		}()
 		synctest.Wait()
 		time.Sleep(syncOperationHeartbeatInterval)
 		synctest.Wait()
-		engine.syncMu.Unlock()
+		assert.Contains(t, logs.Take(), "active_kind=remote_import")
+		release()
 		require.NoError(t, <-done)
-
-		records := operationLogRecords(t, logs.Take())
-		require.Len(t, records, 3)
-		assert.Equal(t, "waiting", records[0]["phase"])
-		assert.Contains(t, records[0]["active_kind"], "sync.TestWriteTurnLogsSuccessfulRemoteImport.")
-		assert.Equal(t, "processing", records[1]["phase"])
-		for i, state := range []string{"heartbeat", "heartbeat", "finished"} {
-			assert.Equal(t, "remote_import", records[i]["kind"])
-			assert.Equal(t, state, records[i]["state"])
-			assert.Equal(t, "false", records[i]["canceled"])
-		}
 	})
 }
 
@@ -581,7 +571,7 @@ func TestSyncOperationCancellationKeepsExclusiveWorkUnchanged(t *testing.T) {
 				cancel()
 			}
 			called := false
-			err := engine.RunExclusiveCtx(ctx, func() error {
+			err := engine.RunExclusiveCtx(ctx, "pricing", func() error {
 				called = true
 				return tc.workError
 			})
@@ -591,7 +581,7 @@ func TestSyncOperationCancellationKeepsExclusiveWorkUnchanged(t *testing.T) {
 			require.NotEmpty(t, records)
 			id := records[0]["operation"]
 			finished := map[string]string{
-				"operation": id, "kind": "sync.TestSyncOperationCancellationKeepsExclusiveWorkUnchanged.func1", "agent": "all",
+				"operation": id, "kind": "pricing", "agent": "all",
 				"roots": "0", "paths": "0", "lost_events": "false", "full": "false",
 				"state": "finished", "phase": tc.wantPhase, "elapsed": "duration",
 				"lock_wait": "duration", "running": "duration", "canceled": strconv.FormatBool(tc.canceled),
@@ -656,7 +646,7 @@ func TestSyncOperationQuickOperationsWriteNothing(t *testing.T) {
 		Paths: []string{filepath.Join(root, "project", ids[0]+".jsonl")},
 	}, nil, nil)
 	require.NoError(t, err)
-	require.NoError(t, engine.RunExclusiveCtx(t.Context(), func() error { return nil }))
+	require.NoError(t, engine.RunExclusiveCtx(t.Context(), "pricing", func() error { return nil }))
 	session, err := database.GetSession(t.Context(), ids[0])
 	require.NoError(t, err)
 	require.NotNil(t, session)

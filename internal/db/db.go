@@ -3180,6 +3180,7 @@ func ApplySchemaColumnMigrations(ctx context.Context, w *WriteHandle, progress O
 	); err != nil {
 		return err
 	}
+	progress.report("Updating database indexes and triggers")
 	if err := InstallSessionPRLinksTriggersTx(ctx, tx); err != nil {
 		return err
 	}

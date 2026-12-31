@@ -78,7 +78,7 @@ func TestWriterHoldDiagnostics(t *testing.T) {
 		assert.Contains(t, output.String(), "still held after 35s: step=optimize")
 		assert.NotContains(t, output.String(), "held for")
 		d.Mu.Unlock()
-		assert.Contains(t, output.String(), "held for 36s: step=build")
+		assert.Contains(t, output.String(), "held for 36s: step=build step_time=20s")
 
 		output.Reset()
 		d.Mu.Lock()

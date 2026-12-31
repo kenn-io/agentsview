@@ -1569,7 +1569,7 @@ func TestArchiveWriteLockOwner(t *testing.T) {
 			done := make(chan error, 1)
 			err := run(t.Context(), func() error {
 				go func() {
-					done <- engine.RunExclusiveCtx(t.Context(), func() error { return nil })
+					done <- engine.RunExclusiveCtx(t.Context(), "pricing", func() error { return nil })
 				}()
 				synctest.Wait()
 				time.Sleep(30 * time.Second)
