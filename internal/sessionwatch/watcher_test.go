@@ -428,7 +428,7 @@ func TestStatMtime_ExistingFile(t *testing.T) {
 	assert.NotZero(t, got)
 }
 
-func runImmediately(refresh func() error) (bool, error) {
+func runImmediately(_ bool, refresh func() error) (bool, error) {
 	return false, refresh()
 }
 
@@ -884,14 +884,22 @@ func TestCheckDBForChangesOpenCode(t *testing.T) {
 	require.False(t, poll())
 }
 
-type countingVersionStore struct {
+type pausedTreeStore struct {
 	archivedb.Store
-	reads atomic.Int32
+	reads  atomic.Int32
+	poll   chan struct{}
+	resume chan struct{}
 }
 
-func (s *countingVersionStore) GetSessionVersion(ctx context.Context, id string) (int, int64, bool) {
-	s.reads.Add(1)
-	return s.Store.GetSessionVersion(ctx, id)
+func (s *pausedTreeStore) GetSessionTreeMarker(ctx context.Context, id string) (db.SessionTreeSnapshot, error) {
+	if s.reads.Add(1) == 2 {
+		close(s.poll)
+		select {
+		case <-s.resume:
+		case <-ctx.Done():
+		}
+	}
+	return s.Store.GetSessionTreeMarker(ctx, id)
 }
 
 type queuedWatch struct {
@@ -948,8 +956,13 @@ func watchQueuedReply(t *testing.T, agent parser.AgentType) queuedWatch {
 	if agent == parser.AgentClaude {
 		appendReply()
 	}
-	store := &countingVersionStore{Store: archive}
-	events := New(store, engine).Events(ctx, id)
+	store := &pausedTreeStore{Store: archive, poll: make(chan struct{}), resume: make(chan struct{})}
+	var events <-chan struct{}
+	if agent == parser.AgentOpenCode {
+		events = New(store, engine).TreeEvents(ctx, id)
+	} else {
+		events = New(archive, engine).Events(ctx, id)
+	}
 	t.Cleanup(func() {
 		cancel()
 		release()
@@ -957,9 +970,17 @@ func watchQueuedReply(t *testing.T, agent parser.AgentType) queuedWatch {
 		}
 	})
 	if agent == parser.AgentOpenCode {
-		// The first periodic poll follows the source timestamp baseline.
-		require.Eventually(t, func() bool { return store.reads.Load() >= 2 }, 5*time.Second, time.Millisecond)
+		// Make the first poll see both a saved child and a source change.
+		select {
+		case <-store.poll:
+		case <-time.After(5 * time.Second):
+			t.Fatal("watch did not poll the tree")
+		}
 		appendReply()
+		dbtest.SeedSession(t, archive, "child", "proj", func(s *db.Session) {
+			s.ParentSessionID = new(id)
+		})
+		close(store.resume)
 	}
 	require.Eventually(t, engine.LiveSyncWaiting, 5*time.Second, time.Millisecond)
 	return queuedWatch{archive, id, engine, events, cancel, release}
@@ -969,6 +990,14 @@ func TestEventsReportSavesWhileSyncWaits(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentOpenCode} {
 		t.Run(string(agent), func(t *testing.T) {
 			watch := watchQueuedReply(t, agent)
+			if agent == parser.AgentOpenCode {
+				select {
+				case _, ok := <-watch.events:
+					require.True(t, ok)
+				case <-time.After(5 * time.Second):
+					t.Fatal("no update for child saved before fallback")
+				}
+			}
 			_, err := watch.archive.UpdateSessionLabels(t.Context(), watch.id, []string{"updated"}, nil)
 			require.NoError(t, err)
 			select {
@@ -1007,4 +1036,69 @@ func TestEventsCancelLeavesSyncQueue(t *testing.T) {
 		t.Fatal("watch did not close while sync waited")
 	}
 	assert.False(t, watch.engine.LiveSyncWaiting())
+}
+
+func TestTreeEventsSavedParentClearsPendingFallback(t *testing.T) {
+	t.Cleanup(SetTimingsForTest(25*time.Millisecond, time.Hour))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	root := t.TempDir()
+	archive := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		Machine:   "test",
+	})
+	t.Cleanup(engine.Close)
+	const id = "watched"
+	path := filepath.Join(root, "project", id+".jsonl")
+	b := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "initial")
+	write := func() {
+		dbtest.WriteTestFile(t, path, []byte(b.String()))
+		require.NoError(t, engine.SyncPathsContext(ctx, []string{path}))
+	}
+	write()
+	store := &pausedTreeStore{Store: archive, poll: make(chan struct{}), resume: make(chan struct{})}
+	events := New(store, engine).TreeEvents(ctx, id)
+	t.Cleanup(func() {
+		cancel()
+		for range events {
+		}
+	})
+	select {
+	case <-store.poll:
+	case <-time.After(5 * time.Second):
+		t.Fatal("watch did not poll the tree")
+	}
+	// The background sync saves the file before the direct check runs.
+	b.AddClaudeAssistant("2026-01-01T00:00:01Z", "reply")
+	write()
+	unlock, err := engine.HoldExclusiveCtx(ctx)
+	require.NoError(t, err)
+	release := gosync.OnceFunc(unlock)
+	defer release()
+	close(store.resume)
+	waitUpdate := func() {
+		t.Helper()
+		select {
+		case _, ok := <-events:
+			require.True(t, ok)
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing parent update")
+		}
+	}
+	waitUpdate()
+	require.Eventually(t, engine.LiveSyncWaiting, 5*time.Second, time.Millisecond)
+	_, err = archive.UpdateSessionLabels(ctx, id, []string{"updated"}, nil)
+	require.NoError(t, err)
+	waitUpdate()
+	// The queued direct sync has nothing left to save. A pending fallback
+	// would queue a second refresh as soon as its delay expires.
+	release()
+	unlock, err = engine.HoldExclusiveCtx(ctx)
+	require.NoError(t, err)
+	defer unlock()
+	t.Cleanup(SetTimingsForTest(25*time.Millisecond, 0))
+	before := store.reads.Load()
+	require.Eventually(t, func() bool { return store.reads.Load() >= before+4 }, 5*time.Second, time.Millisecond)
+	assert.False(t, engine.LiveSyncWaiting())
 }

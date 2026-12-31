@@ -231,25 +231,26 @@ func (w *Watcher) events(ctx context.Context, sessionID string, tree bool) <-cha
 		defer ticker.Stop()
 		// Keep polling the archive while our one refresh waits for its turn.
 		// Only this loop advances the watch markers or sends events.
-		runSync := func(refresh func() error) (parentSaved bool, err error) {
+		runSync := func(pending bool, refresh func() error) (parentSaved bool, err error) {
 			done := make(chan error, 1)
 			go func() { done <- refresh() }()
 			for {
+				if pending {
+					select {
+					case ch <- struct{}{}:
+					case <-ctx.Done():
+						return parentSaved, <-done
+					}
+				}
 				select {
 				case err := <-done:
 					return parentSaved, err
 				case <-ctx.Done():
 					return parentSaved, <-done
 				case <-ticker.C:
-					changed, parentChanged := w.checkVersion(ctx, sessionID, &lastCount, &lastDBVersion, tree, checkTree)
+					var parentChanged bool
+					pending, parentChanged = w.checkVersion(ctx, sessionID, &lastCount, &lastDBVersion, tree, checkTree)
 					parentSaved = parentSaved || parentChanged
-					if changed {
-						select {
-						case ch <- struct{}{}:
-						case <-ctx.Done():
-							return parentSaved, <-done
-						}
-					}
 				}
 			}
 		}
@@ -273,7 +274,7 @@ func (w *Watcher) events(ctx context.Context, sessionID string, tree bool) <-cha
 				}
 				checked = info
 				syncMtime = w.engine.SourceMtime(ctx, sessionID)
-				parentSaved, err := runSync(func() error {
+				parentSaved, err := runSync(false, func() error {
 					return w.engine.SyncPathsContext(sync.WithoutChangedPathSummary(ctx), []string{sourcePath})
 				})
 				if ctx.Err() != nil {
@@ -380,7 +381,7 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 	lastFileMtime *int64,
 	fileMtimeChangedAt *time.Time,
 	tree bool, checkTree func() (bool, bool),
-	runSync func(func() error) (bool, error),
+	runSync func(bool, func() error) (bool, error),
 ) bool {
 	changed, parentChanged := w.checkVersion(ctx, sessionID, lastCount, lastDBVersion, tree, checkTree)
 	if parentChanged {
@@ -436,16 +437,16 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 		return changed
 	}
 	*fileMtimeChangedAt = next
-	_, err := runSync(func() error { return refresh(ctx, sessionID) })
+	_, err := runSync(changed, func() error { return refresh(ctx, sessionID) })
 	if ctx.Err() != nil {
 		return false
 	}
 	if err != nil {
 		log.Printf("watch sync error: %v", err)
-		return changed
+		return false
 	}
 	after, _ := w.checkVersion(ctx, sessionID, lastCount, lastDBVersion, tree, checkTree)
-	return changed || after
+	return after
 }
 
 // StatMtime returns the file's modification time in
