@@ -445,10 +445,23 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 
 	// First for all sessions, because a write also saves images to disk, which a
 	// rollback does not remove.
+	cutoff := db.ToolPayloadWriteCutoff(ctx)
+	var replacing []string
 	for _, write := range writes {
 		if err := checkReplaceOnlyUnder(ctx, tx, write); err != nil {
 			result.FailedSessions++
 			result.Errors = append(result.Errors, err)
+			return result, err
+		}
+		if !cutoff.IsZero() && (write.ReplaceMessages || write.ReplaceIfStale) {
+			replacing = append(replacing, write.Session.ID)
+		}
+	}
+	// Capture the old references once, before any member replaces its rows.
+	var images map[string]bool
+	if len(replacing) > 0 {
+		images, err = db.ExpiredToolImageFiles(ctx, cutoff, replacing...)
+		if err != nil {
 			return result, err
 		}
 	}
@@ -457,7 +470,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		var messagesWritten int
 		var copyID string
 		if err == nil {
-			write = db.storageSessionBatchWrite(sanitized, db.ToolPayloadWriteCutoff(ctx))
+			write = db.storageSessionBatchWrite(sanitized, cutoff)
 			messagesWritten, copyID, err = db.WriteSessionBatchPreservingPinsTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations)
 		}
 		if err != nil {
@@ -505,6 +518,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	if err := tx.Commit(); err != nil {
 		return result, fmt.Errorf("committing batch tx: %w", err)
 	}
+	db.RemoveExpiredToolImagesAfterCommit(ctx, images)
 	db.NotifyUsageSessions(writtenUsageIDs)
 	pendingRecallRevocations.Flush()
 	return result, nil
