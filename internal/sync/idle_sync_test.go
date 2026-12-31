@@ -613,13 +613,10 @@ func TestCanceledChangedPathBatchRetriesLinksOnUnchangedPoll(t *testing.T) {
 				cancel()
 				require.ErrorIs(t, <-done, context.Canceled)
 				require.True(t, engine.LastSyncStats().Aborted)
-				require.Equal(t, 1, engine.LastSyncStats().Synced)
-				var edgeCount int
-				require.NoError(t, database.Reader().QueryRow(t.Context(), `
-					SELECT count(*) FROM tool_calls
-					WHERE session_id='parent' AND subagent_session_id='agent-child'
-				`).Scan(&edgeCount))
-				require.Equal(t, 1, edgeCount, "cancellation must preserve the committed spawn edge")
+				require.Zero(t, engine.LastSyncStats().Synced)
+				parent, err := database.GetSession(t.Context(), "parent")
+				require.NoError(t, err)
+				require.Nil(t, parent)
 				require.NoError(t, engine.ReconcileProviderRootsGrouped(t.Context(), []ProviderRootsGroup{
 					{Agent: parser.AgentClaude, Roots: []string{root}},
 				}))

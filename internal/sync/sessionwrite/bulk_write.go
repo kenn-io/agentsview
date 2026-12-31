@@ -538,6 +538,9 @@ func (w *Writer) WriteBatchBulkWithOutcomeContext(
 				err := w.writeAttachedStaged(ctx, item.prepared, pw, item.provenance)
 				if err != nil {
 					if IsIntentionalSessionSkip(err) {
+						if file := pw.Sess.File; file.Path != "" {
+							w.CacheSkip(file.Path, file.Mtime, file.Hash)
+						}
 						outcome.Resolved[pendingIndex] = true
 						continue
 					}

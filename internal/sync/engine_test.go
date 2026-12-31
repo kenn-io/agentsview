@@ -4393,7 +4393,7 @@ func TestCollectAndBatchCompletesPostWriteLinksAfterCancellation(t *testing.T) {
 
 	stats := engine.collectAndBatchWithOptions(
 		ctx, results, 1, 1, nil, sessionwrite.ModeDefault,
-		collectAndBatchOptions{observeResult: func(FileResult) { cancel() }},
+		collectAndBatchOptions{afterWrite: cancel},
 	)
 
 	assert.Equal(t, 1, stats.Synced)

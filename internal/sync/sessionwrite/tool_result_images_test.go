@@ -292,7 +292,7 @@ func TestEngineImagePolicyOverridesDatabaseForBulkAppendAndLink(t *testing.T) {
 	})
 
 	bulkID := "engine-policy-bulk"
-	bulk := writer.WriteBatchBulkWithOutcome([]PendingWrite{{
+	batch := []PendingWrite{{
 		Sess: parser.ParsedSession{
 			ID: bulkID, Project: "project", Machine: "local",
 			Agent: parser.AgentClaude, StartedAt: time.Unix(1, 0),
@@ -307,7 +307,8 @@ func TestEngineImagePolicyOverridesDatabaseForBulkAppendAndLink(t *testing.T) {
 				}},
 			}},
 		}},
-	}}, true)
+	}}
+	bulk := writer.WriteBatchBulkWithOutcome(batch, true)
 	require.Equal(t, 1, bulk.WrittenSessions)
 	require.Equal(t, 0, bulk.FailedSessions)
 
@@ -318,18 +319,19 @@ func TestEngineImagePolicyOverridesDatabaseForBulkAppendAndLink(t *testing.T) {
 	assert.Equal(t, want, messages[0].ToolCalls[0].ResultContent)
 	assert.Equal(t, len(want), messages[0].ToolCalls[0].ResultContentLength)
 
-	appendMessages := append([]db.Message(nil), messages...)
-	appendMessages = append(appendMessages, db.Message{
-		SessionID: bulkID, Ordinal: 1, Role: "assistant",
-		ToolCalls: []db.ToolCall{{
-			ToolUseID: "append-call", ResultContent: raw,
-			ResultEvents: []db.ToolResultEvent{{
+	batch[0].Msgs = append(batch[0].Msgs, parser.ParsedMessage{
+		Ordinal: 1, Role: parser.RoleAssistant, Content: "next",
+		ToolCalls: []parser.ParsedToolCall{{
+			ToolUseID: "append-call", ToolName: "Bash", Category: "Bash",
+			ResultEvents: []parser.ParsedToolResultEvent{{
 				ToolUseID: "append-call", Source: "tool", Status: "completed",
 				Content: raw,
 			}},
 		}},
 	})
-	require.NoError(t, writer.writeMessages(t.Context(), bulkID, appendMessages))
+	appended := writer.WriteBatchContext(t.Context(), batch, ModeDefault, false)
+	require.NoError(t, appended.Err)
+	require.Equal(t, 1, appended.WrittenSessions)
 
 	messages, err = database.GetAllMessages(t.Context(), bulkID)
 	require.NoError(t, err)

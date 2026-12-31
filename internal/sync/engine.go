@@ -8463,8 +8463,12 @@ func (e *Engine) collectAndBatchWithOptions(
 				}
 			} else {
 				outcome = e.writer.WriteBatchContext(
-					completionCtx, pending, writeMode, false,
+					ctx, pending, writeMode, false,
 				)
+			}
+			stopped := ctx.Err() != nil && slices.Contains(outcome.Resolved, false)
+			if stopped {
+				stats.Aborted = true
 			}
 			if ctx.Err() != nil && e.writer.DiscardWritesOnCancel {
 				return
@@ -8522,7 +8526,9 @@ func (e *Engine) collectAndBatchWithOptions(
 					}
 				}
 				if !sourceComplete {
-					e.clearProviderSourceFreshness(ctx, pw.ProviderStatHash)
+					if ctx.Err() == nil {
+						e.clearProviderSourceFreshness(ctx, pw.ProviderStatHash)
+					}
 					continue
 				}
 				if pw.ProviderStatHash != nil {
@@ -8537,7 +8543,7 @@ func (e *Engine) collectAndBatchWithOptions(
 				log.Printf("baseline parsed session sources: %v", baselineErr)
 				outcome.FailedSessions++
 			}
-			if outcome.FailedSessions == 0 && outcome.CwdFiltered == 0 {
+			if !stopped && outcome.FailedSessions == 0 && outcome.CwdFiltered == 0 {
 				if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
 					tracker.stageCacheWrites(pendingCacheWrites)
 				} else {
