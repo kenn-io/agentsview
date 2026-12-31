@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
@@ -193,6 +194,48 @@ func TestReplaceSessionContentStagedIdenticalPublishKeepsRevision(t *testing.T) 
 	require.Equal(t, firstRevision, *second.TranscriptRevision,
 		"an identical staged verification must not bump transcript revision")
 	require.Equal(t, map[int]string{0: "app"}, coretest.SavedTouchLabels(t, database, sessionID))
+}
+
+type fullAfterComparison struct {
+	*coretest.ScratchStagedResults
+	synchronous int
+	inserts     int
+}
+
+func (s *fullAfterComparison) InsertEventsTx(ctx context.Context, tx db.StagedWriteTx, id string, positions map[string]db.StagedToolCallPosition) error {
+	s.inserts++
+	if s.inserts == 1 {
+		if err := tx.QueryRowContext(ctx, "PRAGMA codex_staging.synchronous").Scan(&s.synchronous); err != nil {
+			return err
+		}
+	}
+	if s.inserts == 2 {
+		// Force a real allocation failure after the comparison succeeded.
+		_, err := tx.ExecContext(ctx, `PRAGMA codex_staging.max_page_count=1;
+			CREATE TABLE codex_staging.overflow AS SELECT zeroblob(131072)`)
+		return err
+	}
+	return s.ScratchStagedResults.InsertEventsTx(ctx, tx, id, positions)
+}
+
+func TestStagedFullAfterComparison(t *testing.T) {
+	t.Parallel()
+	d := coretest.Open(t)
+	const id = "codex:late-full"
+	coretest.InsertSession(t, d, id, "project")
+	coretest.InsertMessages(t, d, db.Message{SessionID: id, Role: "assistant", Content: "old"})
+	staged := &fullAfterComparison{ScratchStagedResults: coretest.NewScratchStagedResults(t)}
+	staged.AddEvent(t, "call", "new output")
+	msgs := []db.Message{{SessionID: id, Role: "assistant", HasToolUse: true,
+		ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Read", Category: "Read"}},
+	}}
+	err := d.ReplaceSessionContentStaged(t.Context(), id, msgs, staged, nil, nil)
+	assert.Zero(t, staged.synchronous)
+	require.NoError(t, err)
+	require.Equal(t, 3, staged.inserts)
+	saved, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, "new output", saved[0].ToolCalls[0].ResultEvents[0].Content)
 }
 
 type limitedStagedResults struct {

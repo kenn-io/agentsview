@@ -444,16 +444,31 @@ func (db *DB) replaceSessionContentStaged(
 		return fmt.Errorf("pinning writer connection: %w", err)
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(
-		ctx,
-		"ATTACH DATABASE ? AS "+stagedAttachName,
-		staged.Path(),
-	); err != nil {
-		return fmt.Errorf("attaching codex staging db: %w", err)
+	if err := attachStagedConn(ctx, conn, staged.Path()); err != nil {
+		return err
 	}
 	defer detachStagedConn(ctx, conn)
 
-	return db.publishStagedContent(ctx, conn, sessionID, msgs, staged, blocked, signalsFn, cp, blobs, write, cutoff, false)
+	err = db.publishStagedContent(ctx, conn, sessionID, msgs, staged, blocked, signalsFn, cp, blobs, write, cutoff, false)
+	// SQLite may defer writing comparison pages until commit. Retry the
+	// whole transaction once without allocating any comparison pages.
+	if sqliteErr, ok := errors.AsType[sqlite3.Error](err); ok && sqliteErr.Code == sqlite3.ErrFull {
+		return db.publishStagedContent(ctx, conn, sessionID, msgs, staged, blocked, signalsFn, cp, blobs, write, cutoff, true)
+	}
+	return err
+}
+
+func attachStagedConn(ctx context.Context, conn *sql.Conn, path string) error {
+	if _, err := conn.ExecContext(ctx, "ATTACH DATABASE ? AS "+stagedAttachName, path); err != nil {
+		return fmt.Errorf("attaching codex staging db: %w", err)
+	}
+	// The parser's synchronous setting belongs to its own connection.
+	// Only the disposable comparison rows are written to this schema.
+	if _, err := conn.ExecContext(ctx, "PRAGMA codex_staging.synchronous=OFF"); err != nil {
+		detachStagedConn(ctx, conn)
+		return fmt.Errorf("configuring codex staging db: %w", err)
+	}
+	return nil
 }
 
 func (db *DB) publishStagedContent(
@@ -504,12 +519,6 @@ func (db *DB) publishStagedContent(
 			proposed, err = archiveSchema.stagedSessionContentDigestTx(ctx, tx, sessionID)
 		} else {
 			proposed, err = proposedStagedContentDigestTx(ctx, tx, sessionID, msgs, staged, blocked, write)
-			if sqliteErr, ok := errors.AsType[sqlite3.Error](err); ok && sqliteErr.Code == sqlite3.ErrFull {
-				// SQLITE_FULL can roll back the transaction. Retry once on the
-				// pinned writer, comparing the archive rows after replacement.
-				_ = tx.Rollback()
-				return db.publishStagedContent(ctx, conn, sessionID, msgs, staged, blocked, signalsFn, cp, blobs, write, cutoff, true)
-			}
 		}
 		if err != nil {
 			return fmt.Errorf("fingerprinting proposed staged content: %w", err)
