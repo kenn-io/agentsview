@@ -460,7 +460,8 @@ candidate limits prevent an exact count. Failed probes add no hint, and the
 default scope already includes child sessions.
 
 `search_content`, `get_messages`, and `get_tool_calls` use a 12,000-byte response
-budget. Searches keep the first match even if it exceeds the budget.
+budget. Searches keep the first match even if it exceeds the budget. Searches
+with `concepts` ignore the budget and return every match up to `limit`.
 `omitted` tells you how many items were held back to fit the response.
 Pageable searches report `total` up to 500, along with `total_capped` when
 more matches exist, while message pages report `message_count`. Ranked searches
@@ -628,8 +629,8 @@ account-level billing rows, appears in the totals but under no branch.
 
 Every `get_usage_summary` page repeats the numeric totals for the whole date
 range, so don't add them up across pages. Pages list `modelTotals`,
-`agentTotals`, `projectTotals`, `branchTotals`, `machineTotals`,
-`unpricedModels`, then `daily`. The counts in `sessionCounts.byProject` cover
+`agentTotals`, `daily`, `projectTotals`, `branchTotals`, `machineTotals`, then
+`unpricedModels`. The counts in `sessionCounts.byProject` cover
 only the projects on that page.
 
 Each `daily` row shows the date, token counts, and cost. If any model lacks a
