@@ -196,7 +196,7 @@ non-loopback address or `require_auth` is set, does not offer the tool, since
 its callers may be on another machine. The tool is not part of the `memory`
 profile.
 
-With Docbank and all optional tools, the full tool list is about 111.8 KB.
+With Docbank and all optional tools, the full tool list is about 111.9 KB.
 `TestNewServer_CatalogFitsBudget` fails if it grows past 113 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
@@ -637,7 +637,10 @@ usage. To see one day's models, agents, projects, machines, and unpriced models,
 set `from` and `to` to that date and page through the lists above. Add
 `by_branch: true` for branches.
 To compare days for one model, project, agent, or machine, filter the range with
-`model`, `project`, `agent`, or `machine`.
+`model`, `project`, `agent`, or `machine`. A
+[model alias](/docs/token-usage/#model-aliases) group name in `model` includes all
+its members, even when it is also a recorded model name. `modelTotals` lists the
+members separately.
 
 In place of the `pricing` block, `cost_source` says whether costs were
 `computed` from token counts, `reported` by the source, or `mixed`. The
