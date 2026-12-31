@@ -724,28 +724,6 @@ func (ix *Index) generationRowsQuery() string {
 		ix.spec.generationsTable() + ` g`
 }
 
-// ActiveGeneration returns the active generation, if any. Request counts
-// to include coverage and the display model name.
-func (ix *Index) ActiveGeneration(ctx context.Context, counts bool) (GenerationInfo, bool, error) {
-	if ix.versionMismatch {
-		return GenerationInfo{}, false, ErrMirrorVersionMismatch
-	}
-	row := ix.db.QueryRowContext(ctx, ix.generationRowsQuery()+` WHERE g.state = ?`, sqlitevec.StateActive)
-	info, err := scanGenerationRow(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return GenerationInfo{}, false, nil
-	}
-	if err != nil {
-		return GenerationInfo{}, false, err
-	}
-	if counts {
-		if err := ix.fillGenerationInfo(ctx, &info); err != nil {
-			return GenerationInfo{}, false, err
-		}
-	}
-	return info, true, nil
-}
-
 // Generations returns every generation with its coverage counts against the
 // current mirror, ordered by ordinal. Like Search and StaleActive it fails
 // closed with ErrMirrorVersionMismatch on a read-only Index over a

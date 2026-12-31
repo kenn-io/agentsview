@@ -204,7 +204,7 @@ func (db *DB) HasSemantic() bool {
 	return db.GetVectorSearcher() != nil
 }
 
-// SemanticReadiness reports the wired searcher's metadata-only readiness.
+// SemanticReadiness reports the wired searcher's readiness and, when requested, coverage counts.
 // Searchers predating this capability remain usable but have unknown detail.
 func (db *DB) SemanticReadiness(ctx context.Context, counts bool) (SemanticReadiness, error) {
 	searcher := db.GetVectorSearcher()

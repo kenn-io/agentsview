@@ -233,13 +233,11 @@ availability, semantic generation coverage, and whether per-source freshness
 telemetry is available. Its `ready`, `partial`, `unavailable`, or `unknown`
 states come from the same provider that populates the compact `coverage` object
 on every successful `search_content` response, while older remote servers report
-`unknown` with an `unsupported` reason. Search replies omit semantic counts.
-When the local index matches the configured model, `coverage.semantic` reports
-`unknown` with reason `counts_unavailable`, and `coverage.status` is `partial`.
-Use `get_memory_status` to count passages and check whether the index is complete.
-
-These tools use the same schemas and backend selection as the full profile over
-both stdio and StreamableHTTP. If you omit `--profile` or pass `--profile full`, you get the complete tool list above.
+`unknown` with an `unsupported` reason. Local search replies skip passage counts
+and report a matching semantic index as `unknown` with `counts_unavailable`; use
+`get_memory_status` to check whether it is complete. These tools use the same schemas and
+backend selection as the full profile over both stdio and StreamableHTTP. If you
+omit `--profile` or pass `--profile full`, you get the complete tool list above.
 The `memory` profile leaves out `resolve_project`, so the recall agent searches
 every project instead of scoping to the current one.
 

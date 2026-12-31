@@ -1060,12 +1060,6 @@ ID      MATCH  AGE  SCORE  PROJECT  LOCATION  SNIPPET
 abc123  #42    2h   0.87   myapp    message   ...ideas for pooling database connections across worker threads...
 ```
 
-Local searches check whether the active index matches the configured model
-without counting passages. When it matches, `coverage.semantic` reports
-`unknown` with reason `counts_unavailable`, and `coverage.status` is `partial`.
-Use `get_memory_status` for counts and a `partial` semantic status if passages
-are missing.
-
 ### Hit shape: ranges and anchors
 
 In every mode, each content-search match cites a *conversation unit*, which is

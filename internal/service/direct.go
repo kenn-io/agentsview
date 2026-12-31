@@ -117,36 +117,23 @@ func (b *directBackend) SupportsRecallQueries() bool { return b.local != nil }
 func (b *directBackend) LocalContentScan() bool { return b.local != nil }
 
 func (b *directBackend) MemoryStatus(ctx context.Context) (MemoryStatus, error) {
+	return b.computeMemoryStatus(ctx, true)
+}
+
+func (b *directBackend) computeMemoryStatus(ctx context.Context, counts bool) (MemoryStatus, error) {
 	now := time.Now().UTC()
 	backend := "unknown"
 	if named, ok := b.db.(db.MemoryBackendNamer); ok {
 		backend = named.MemoryBackendName()
 	}
 	archive := MemoryArchiveStatus{Backend: backend, ReadOnly: b.db.ReadOnly()}
-	if b.local != nil {
+	if counts && b.local != nil {
 		identity, err := b.local.GetSyncState(ctx, "artifact_local_installation_id")
 		if err != nil {
 			return MemoryStatus{}, fmt.Errorf("read memory archive identity: %w", err)
 		}
 		archive.Identity = identity
 	}
-	coverage, err := b.memoryCoverage(ctx, true)
-	if err != nil {
-		return MemoryStatus{}, err
-	}
-	return MemoryStatus{
-		Status:     coverage.Status,
-		ObservedAt: now,
-		Archive:    archive,
-		Lexical:    coverage.Lexical,
-		Semantic:   coverage.Semantic,
-		Sources: MemorySourceStatus{
-			Status: MemoryUnknown, Reason: "source_telemetry_unavailable",
-		},
-	}, nil
-}
-
-func (b *directBackend) memoryCoverage(ctx context.Context, counts bool) (MemoryCoverage, error) {
 	// Every production Store supports bounded substring and terms content
 	// search even when its optional FTS index is absent.
 	lexical := MemoryCapabilityStatus{Status: MemoryReady}
@@ -154,16 +141,21 @@ func (b *directBackend) memoryCoverage(ctx context.Context, counts bool) (Memory
 	if provider, ok := b.db.(db.SemanticReadinessProvider); ok {
 		status, err := provider.SemanticReadiness(ctx, counts)
 		if err != nil {
-			return MemoryCoverage{}, fmt.Errorf("read semantic readiness: %w", err)
+			return MemoryStatus{}, fmt.Errorf("read semantic readiness: %w", err)
 		}
 		semantic = vectorStatusFromDB(status)
 	} else if !b.db.HasSemantic() {
 		semantic = MemoryVectorStatus{Status: MemoryUnavailable, Reason: "not_configured"}
 	}
-	return MemoryCoverage{
-		Status:   aggregateMemoryStatus(lexical, semantic),
-		Lexical:  lexical,
-		Semantic: semantic,
+	return MemoryStatus{
+		Status:     aggregateMemoryStatus(lexical, semantic),
+		ObservedAt: now,
+		Archive:    archive,
+		Lexical:    lexical,
+		Semantic:   semantic,
+		Sources: MemorySourceStatus{
+			Status: MemoryUnknown, Reason: "source_telemetry_unavailable",
+		},
 	}, nil
 }
 
@@ -1574,10 +1566,11 @@ func (b *directBackend) SearchContent(
 		}
 		revisionBound = revisionBound && contextBound
 	}
-	coverage, statusErr := b.memoryCoverage(ctx, false)
+	status, statusErr := b.computeMemoryStatus(ctx, false)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	coverage := status.Coverage()
 	if statusErr != nil {
 		unknown := MemoryCapabilityStatus{Status: MemoryUnknown, Reason: "status_probe_failed"}
 		coverage = MemoryCoverage{

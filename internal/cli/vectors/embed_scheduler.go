@@ -506,35 +506,55 @@ func NewSearcherAdapter(ix *vector.Index, enc kitvec.EncodeFunc, space embedmode
 func (a searcherAdapter) SemanticReadiness(
 	ctx context.Context, counts bool,
 ) (db.SemanticReadiness, error) {
-	generation, ok, err := a.ix.ActiveGeneration(ctx, counts)
+	if !counts {
+		fingerprint, ok, err := a.ix.ActiveFingerprint(ctx)
+		if err != nil {
+			return db.SemanticReadiness{}, err
+		}
+		if !ok {
+			return db.SemanticReadiness{State: "unavailable", Reason: "no_active_generation"}, nil
+		}
+		matches, err := a.space.Matches(fingerprint)
+		if err != nil {
+			return db.SemanticReadiness{}, err
+		}
+		if !matches {
+			return db.SemanticReadiness{State: "unavailable", Reason: "configuration_mismatch"}, nil
+		}
+		return db.SemanticReadiness{State: "unknown", Reason: "counts_unavailable"}, nil
+	}
+	generations, err := a.ix.Generations(ctx)
 	if err != nil {
 		return db.SemanticReadiness{}, err
 	}
-	if !ok {
-		return db.SemanticReadiness{State: "unavailable", Reason: "no_active_generation"}, nil
+	for _, generation := range generations {
+		if generation.State != "active" {
+			continue
+		}
+		out := db.SemanticReadiness{
+			State:      "ready",
+			Generation: generation.Fingerprint,
+			Embedded:   generation.Embedded,
+			Missing:    generation.Missing,
+		}
+		matches, err := a.space.Matches(generation.Fingerprint)
+		if err != nil {
+			return db.SemanticReadiness{}, err
+		}
+		if !matches {
+			out.State = "unavailable"
+			out.Reason = "configuration_mismatch"
+			return out, nil
+		}
+		if generation.Missing > 0 {
+			out.State = "partial"
+			out.Reason = "index_incomplete"
+		}
+		return out, nil
 	}
-	matches, err := a.space.Matches(generation.Fingerprint)
-	if err != nil {
-		return db.SemanticReadiness{}, err
-	}
-	out := db.SemanticReadiness{State: "ready"}
-	if counts {
-		out.Generation = generation.Fingerprint
-		out.Embedded = generation.Embedded
-		out.Missing = generation.Missing
-	}
-	switch {
-	case !matches:
-		out.State = "unavailable"
-		out.Reason = "configuration_mismatch"
-	case !counts:
-		out.State = "unknown"
-		out.Reason = "counts_unavailable"
-	case generation.Missing > 0:
-		out.State = "partial"
-		out.Reason = "index_incomplete"
-	}
-	return out, nil
+	return db.SemanticReadiness{
+		State: "unavailable", Reason: "no_active_generation",
+	}, nil
 }
 
 // PrepareSemanticSearch implements db.VectorSearcher and embeds query once

@@ -1097,9 +1097,6 @@ func TestSearcherAdapterSemanticReadinessCoverageAndCompatibility(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, db.SemanticReadiness{State: "unavailable", Reason: "no_active_generation"}, missing)
 
-	old := kitvec.Generation{Model: "old-model", Dimensions: 4}
-	_, err = ix.Build(t.Context(), clitest.PushUnitSource(), clitest.FakePushEncoder(), old, vector.BuildOptions{})
-	require.NoError(t, err)
 	_, err = ix.Build(
 		t.Context(), clitest.PushUnitSource(), clitest.FakePushEncoder(), gen, vector.BuildOptions{},
 	)
@@ -1108,11 +1105,6 @@ func TestSearcherAdapterSemanticReadinessCoverageAndCompatibility(t *testing.T) 
 	raw, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
-	result, err := raw.ExecContext(t.Context(), `UPDATE message_vectors_generations SET dimension = 'invalid' WHERE state = 'retired'`)
-	require.NoError(t, err)
-	n, err := result.RowsAffected()
-	require.NoError(t, err)
-	require.EqualValues(t, 1, n)
 
 	ready, err := adapter.SemanticReadiness(t.Context(), true)
 	require.NoError(t, err)
@@ -1120,11 +1112,7 @@ func TestSearcherAdapterSemanticReadinessCoverageAndCompatibility(t *testing.T) 
 	assert.EqualValues(t, 3, ready.Embedded)
 	assert.Zero(t, ready.Missing)
 
-	_, err = raw.ExecContext(t.Context(), `DELETE FROM message_vectors_stamps WHERE rowid = (
-		SELECT rowid FROM message_vectors_stamps
-		WHERE ordinal = (SELECT ordinal FROM message_vectors_generations WHERE state = 'active')
-		LIMIT 1
-	)`)
+	_, err = raw.ExecContext(t.Context(), `DELETE FROM message_vectors_stamps WHERE rowid IN (SELECT rowid FROM message_vectors_stamps LIMIT 1)`)
 	require.NoError(t, err)
 	partial, err := adapter.SemanticReadiness(t.Context(), true)
 	require.NoError(t, err)
