@@ -197,6 +197,9 @@ func RunServeBackground(ctx context.Context,
 	if err != nil {
 		cli.Fatal("%v", err)
 	}
+	if result.Runtime != nil {
+		defer cli.ShowDesktopBetaNotice(cfg.DataDir, cfg.DisablePromo, os.Stdout, os.Stderr)
+	}
 	if result.Runtime != nil && !result.Started {
 		fmt.Printf(
 			"agentsview already running at %s (pid %d)\n",

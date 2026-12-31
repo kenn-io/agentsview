@@ -995,6 +995,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		)
 	}
 	fmt.Printf("Database: %s\n", cfg.DBPath)
+	cli.ShowDesktopBetaNotice(cfg.DataDir, cfg.DisablePromo, os.Stdout, os.Stderr)
 
 	startTelemetryPings(ctx, telemetryReporter, cfg)
 	defer startSetupTelemetry(ctx, telemetryReporter, cfg, database, broadcaster)()

@@ -364,6 +364,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `disabled_agents`                   | Session providers to exclude from local filesystem scanning — see [Disabling Session Providers](#disabling-session-providers)                                                                                                                                                                                                                                                                                                                                                    |
 | `[proxy]`                           | Managed proxy configuration table — see [Remote Access](/docs/remote-access/)                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `disable_update_check`              | Disable the automatic update check (see [Privacy](#privacy-and-telemetry))                                                                                                                                                                                                                                                                                                                                                                                         |
+| `disable_promo`                     | Never show the one-time Kenn app notice (see [Disabling the Kenn App Notice](#disabling-the-kenn-app-notice)) |
 | `scan_protected_paths`              | Allow Git discovery inside macOS privacy-protected folders and volumes under `/Volumes`, accepting one consent prompt per location — see [macOS Protected Folders](#macos-protected-folders)                                                                                                                                                                                                                                                                                     |
 | `[pg]`                              | PostgreSQL sync configuration — see [PostgreSQL Sync](/docs/pg-sync/)                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `[clickhouse]`                      | ClickHouse sync configuration — see [ClickHouse Sync](/docs/clickhouse-sync/)                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -3364,6 +3365,23 @@ The environment variable and the flag affect only the web UI check. For
 AgentsView Desktop, `AGENTSVIEW_DESKTOP_AUTOUPDATE` overrides `config.toml`: `0`
 turns automatic checks off, and any other value turns them on. An empty value
 counts as unset.
+
+### Disabling the Kenn App Notice
+
+AgentsView mentions the Kenn app private beta once per data directory. The
+notice appears as a line on stderr after `agentsview serve` or
+`agentsview daemon start` succeeds in a terminal, or as a banner in the web UI,
+whichever comes first. People who already have the Kenn app never see it:
+AgentsView checks for the `Kenn` folder that the app creates in your user config
+directory. The file `desktop-beta-notice-seen` in the data directory records that
+it was shown.
+
+If you turned on [usage reporting](#usage-reporting), AgentsView reports that the
+banner was shown and that its link was clicked, with no other details about the
+notice. Otherwise it reports nothing. The terminal line never reports anything.
+
+To never show it, set `disable_promo = true` in `~/.agentsview/config.toml` or
+`KENN_NO_PROMO=1` in the environment, then restart the server.
 
 ## Find transcript images in Docbank
 

@@ -5,6 +5,7 @@
   import ThreeColumnLayout from "./lib/components/layout/ThreeColumnLayout.svelte";
   import SessionBreadcrumb from "./lib/components/layout/SessionBreadcrumb.svelte";
   import StatusBar from "./lib/components/layout/StatusBar.svelte";
+  import DesktopBetaNotice from "./lib/components/layout/DesktopBetaNotice.svelte";
   import SessionList from "./lib/components/sidebar/SessionList.svelte";
   import MessageList from "./lib/components/content/MessageList.svelte";
   import StateNotice from "./lib/components/shared/StateNotice.svelte";
@@ -912,6 +913,7 @@
     </ThreeColumnLayout>
   {/if}
 
+  <DesktopBetaNotice />
   <StatusBar />
   <PerfDebugPanel />
 

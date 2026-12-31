@@ -100,6 +100,7 @@ server_env=(
   "HOME=$SERVER_HOME"
   "USERPROFILE=$SERVER_HOME"
   "TMPDIR=$TMPDIR"
+  "KENN_NO_PROMO=1"
 )
 
 # Optional second server that requires a bearer token, so specs can drive
