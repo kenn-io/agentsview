@@ -2027,6 +2027,13 @@ func providerChangedPathForceParse(
 	if agent == parser.AgentGrok {
 		return false
 	}
+	// One prompt rewrites files every Antigravity CLI conversation shares. Each
+	// conversation's hash covers what it reads from them, including after a
+	// removal, so only the conversations they affect need a parse.
+	if agent == parser.AgentAntigravityCLI &&
+		antigravity.IsAntigravityCLISharedPath(sourcePath, eventPath) {
+		return false
+	}
 	// Codebuff changed-path events must always force a fingerprint
 	// comparison. The composite stat-only freshness gate may skip
 	// same-size, same-mtime rewrites, so a concrete changed-path
@@ -10477,11 +10484,13 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		}
 	}
 	if def.Type == parser.AgentAntigravityCLI {
-		info, err := antigravity.AntigravityCLIFileInfo(path)
+		// The session watcher force-syncs an open session when this value
+		// moves, so it must not follow files shared with other sessions.
+		mtime, err := antigravity.AntigravityCLISourceMtime(path)
 		if err != nil {
 			return 0
 		}
-		return info.ModTime().UnixNano()
+		return mtime
 	}
 	if def.Type == parser.AgentAntigravity {
 		info, err := antigravity.AntigravityFileInfo(path)
