@@ -605,13 +605,12 @@ func TestChangedPathSavePrecedesSearchRepair(t *testing.T) {
 
 		d.MessageFTSRepairPending.Store(true)
 		batches := 0
+		var got string
+		var readErr error
 		d.SetRepairBatchHookForTest(func() {
 			batches++
 			if batches == 1 {
-				var got string
-				err := d.Reader().QueryRowContext(t.Context(), "SELECT content FROM messages WHERE session_id='changed'").Scan(&got)
-				assert.NoError(t, err)
-				assert.Equal(t, content, got)
+				readErr = d.Reader().QueryRowContext(t.Context(), "SELECT content FROM messages WHERE session_id='changed'").Scan(&got)
 			}
 		})
 		repaired := make(chan error, 1)
@@ -621,7 +620,9 @@ func TestChangedPathSavePrecedesSearchRepair(t *testing.T) {
 		close(release)
 		require.NoError(t, <-saved)
 		require.NoError(t, <-repaired)
-		assert.Positive(t, batches)
+		require.Positive(t, batches)
+		require.NoError(t, readErr)
+		assert.Equal(t, content, got)
 		progress, ok := engine.CurrentProgress()
 		require.True(t, ok)
 		require.Equal(t, 1, progress.SessionsDone)
