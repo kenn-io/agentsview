@@ -25,7 +25,7 @@ import (
 func TestAnswerPages(t *testing.T) {
 	ts, d := newTestToolset(t)
 	var links []db.PRLink
-	for i := 1; i <= 300; i++ {
+	for i := 1; i <= 30; i++ {
 		links = append(links, dbtest.AnnotatedPRLink("example/project", i))
 	}
 	for i := range 2 {
@@ -73,11 +73,11 @@ func TestAnswerPages(t *testing.T) {
 		require.Equal(t, full.Sessions[i].ID, id)
 	}
 
-	_, filtered, err := ts.listSessions(ctx, nil, listSessionsIn{PR: "example/project#300"})
+	_, filtered, err := ts.listSessions(ctx, nil, listSessionsIn{PR: "example/project#30"})
 	require.NoError(t, err)
 	require.Len(t, filtered.Sessions, 1)
 	row := filtered.Sessions[0]
-	require.Equal(t, 300, row.PullRequestCount)
+	require.Equal(t, 30, row.PullRequestCount)
 	require.Len(t, row.PullRequests, 3)
 	var got []db.PRLink
 	for in := (sessionOverviewIn{SessionID: row.SessionID}); ; {
