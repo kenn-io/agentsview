@@ -7,6 +7,7 @@ import { computeMainModelInfo, type ModelEffort } from "../utils/model.js";
 import { modelAliases } from "./modelAliases.svelte.js";
 import { buildReadProgressToken, readProgress } from "./read-progress.svelte.js";
 import { sessions } from "./sessions.svelte.js";
+import { sync } from "./sync.svelte.js";
 
 const MESSAGE_PAGE_SIZE = 1000;
 const FULL_SESSION_MESSAGE_THRESHOLD = 3_000;
@@ -426,7 +427,7 @@ export class MessagesStore {
     return this.loadedRevision === held && (held === null || page.revision === held);
   }
 
-  /** Overlap consecutive pages so appends do not invalidate the refresh. */
+  /** Without live updates, an edit to an earlier page won't trigger another refresh. */
   private async fetchPages(id: string, opts: FetchPageOptions): Promise<MessagePage> {
     const loaded: Message[] = [];
     let from = opts.from;
@@ -437,7 +438,7 @@ export class MessagesStore {
         id,
         { from, limit: opts.limit, direction: opts.direction },
         opts.signal,
-        null,
+        sync.remoteLiveAllowed ? null : revision,
       );
       revision ??= res.revision;
       const last = loaded.at(-1);

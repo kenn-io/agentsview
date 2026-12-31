@@ -6,7 +6,7 @@ import { parseContent } from "../utils/content-parser.js";
 import type { Session } from "../api/types.js";
 import type { DbMessage as Message } from "../api/generated/index.js";
 import type { ServiceMessageList as MessagesResponse } from "../api/generated/index.js";
-import { ApiError, TransportError } from "../api/runtime.js";
+import { ApiError, setServerUrl, TransportError } from "../api/runtime.js";
 import { SessionsService } from "../api/generated/index";
 
 const api = vi.hoisted(() => ({
@@ -1648,6 +1648,28 @@ describe("MessagesStore", () => {
       await messages.ensureHistoryLoaded();
       expect(api.getSession).toHaveBeenCalledTimes(1);
       expect(messages.messages[4000]!.id).toBe(4001);
+    });
+
+    it("find picks up an edit to an earlier refresh page without remote live updates", async ({
+      onTestFinished,
+    }) => {
+      setServerUrl("https://example.test");
+      onTestFinished(() => setServerUrl(""));
+      const server = transcript(5000);
+      await messages.loadSession("s1", Promise.resolve(false));
+      server.revision++;
+      api.changes.mockImplementation(async (_, body, query) => {
+        const page = server.read(query, body.known);
+        if (query.direction === "asc" && query.from === 0 && server.revision === 10) {
+          server.rows[10]!.content = "new match";
+          server.revision++;
+        }
+        return page;
+      });
+      await messages.ensureHistoryLoaded();
+      expect(messages.messages[10]!.content).toBe("new match");
+      expect(messages.historyComplete).toBe(true);
+      expect(messages.loadedRevision).toBe("11");
     });
 
     it("finishes one multi-page refresh during continuous appends", async () => {
