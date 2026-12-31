@@ -43,7 +43,7 @@ func TestListUnknownIdentityWithoutLocalPID(t *testing.T) {
 			rows, err := List(dir)
 			require.NoError(t, err)
 			if tc.listed {
-				assert.Equal(t, []Endpoint{{PID: pid, Transport: "http", URL: "http://127.0.0.1:4321/mcp"}}, rows)
+				assert.Equal(t, []Endpoint{{PID: pid, PIDUnchecked: true, Transport: "http", URL: "http://127.0.0.1:4321/mcp"}}, rows)
 			} else {
 				assert.Empty(t, rows)
 			}

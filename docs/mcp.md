@@ -66,9 +66,10 @@ configured.
 
 After startup, a listener publishes its actual bound port (including when you
 start it on port zero) and removes its record during orderly shutdown. Status
-omits records for listeners it can confirm have exited, while records from
-another PID namespace remain listed when AgentsView cannot verify their process
-identity. Stdio sessions are not listening endpoints and never appear in this
+omits listeners it can confirm have exited, even if another process has taken
+the same PID. When AgentsView can't check a PID, such as from a container,
+it keeps the listener in the list and marks the PID as `unchecked` in text
+output. Stdio sessions are not listening endpoints and never appear in this
 list. An empty JSON list means AgentsView found no HTTP listeners in its
 configured data directory.
 
