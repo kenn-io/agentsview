@@ -115,6 +115,9 @@ powershell -ExecutionPolicy ByPass -c "irm https://agentsview.io/install.ps1 | i
 The installer detects your OS and architecture, downloads the latest release
 from GitHub Releases, verifies the SHA-256 checksum, and installs the binary.
 
+Upgrade with `agentsview update`. It runs the downloaded program with `--help`
+before replacing your copy. If that fails, you keep your current version.
+
 On macOS and Linux, it installs to `/usr/local/bin` when that directory is
 writable, or `~/.local/bin` otherwise. If the install directory isn't in `PATH`, the installer adds it
 to your bash, zsh, or fish startup files. To leave those files alone, set
