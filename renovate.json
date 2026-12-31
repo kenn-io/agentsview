@@ -91,12 +91,6 @@
       "allowedVersions": "<2"
     },
     {
-      "description": ["Keep the SQLite backport pinned because the fork's default branch lacks it."],
-      "matchManagers": ["gomod"],
-      "matchPackageNames": ["github.com/rodboev/go-sqlite3"],
-      "enabled": false
-    },
-    {
       "description": [
         "tools/go.mod pins the kit checkers by hand. kennlint config -check must match the kit plugin version in .custom-gcl.yml, so bump them together."
       ],
