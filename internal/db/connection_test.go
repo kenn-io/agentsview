@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -128,6 +129,33 @@ func TestShortReadPrefersBulkSlot(t *testing.T) {
 	defer cancel()
 	_, err = database.AcquireBulkRead(ctx)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestWaitingShortReadTakesNextBulkSlot(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		database := &DB{}
+		for range BulkReadSlots - 1 {
+			release, ok := database.TryAcquireBulkRead()
+			require.True(t, ok)
+			defer release()
+		}
+		last, ok := database.TryAcquireBulkRead()
+		require.True(t, ok)
+		short, ok := database.ShortReads.TryAcquire(ShortReadSlots)
+		require.True(t, ok)
+		defer short()
+
+		ctx, cancel := context.WithTimeout(WithShortRead(t.Context()), 2*time.Second)
+		defer cancel()
+		time.AfterFunc(time.Second, last)
+		release, err := database.AcquireBulkRead(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, time.Second, database.ShortReads.WaitDuration)
+		assert.Len(t, database.BulkReads.Slots, BulkReadSlots)
+		release()
+		assert.Len(t, database.BulkReads.Slots, BulkReadSlots-1)
+	})
 }
 
 func TestAcquireBulkReadHonorsContext(t *testing.T) {

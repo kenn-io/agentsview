@@ -894,7 +894,7 @@ func (lane *ReaderLane) TryAcquire(size int) (func(), bool) {
 	}
 }
 
-func (lane *ReaderLane) acquire(ctx context.Context, size int, recordWait bool) (func(), error) {
+func (lane *ReaderLane) acquire(ctx context.Context, size int, recordWait bool, alternate chan struct{}) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -919,6 +919,8 @@ func (lane *ReaderLane) acquire(ctx context.Context, size int, recordWait bool) 
 	select {
 	case lane.Slots <- struct{}{}:
 		return func() { <-lane.Slots }, nil
+	case alternate <- struct{}{}:
+		return func() { <-alternate }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -962,17 +964,17 @@ func (db *DB) AcquireBulkRead(ctx context.Context) (func(), error) {
 		if release, ok := db.TryAcquireBulkRead(); ok {
 			return release, nil
 		}
-		return db.ShortReads.acquire(ctx, ShortReadSlots, true)
+		return db.ShortReads.acquire(ctx, ShortReadSlots, true, db.BulkReads.Slots)
 	}
-	return db.BulkReads.acquire(ctx, BulkReadSlots, true)
+	return db.BulkReads.acquire(ctx, BulkReadSlots, true, nil)
 }
 
 func (db *DB) AcquireFTSLane(ctx context.Context) (func(), error) {
-	return db.FTSSearches.acquire(ctx, FTSSearchSlots, false)
+	return db.FTSSearches.acquire(ctx, FTSSearchSlots, false, nil)
 }
 
 func (db *DB) AcquireContentScanLane(ctx context.Context) (func(), error) {
-	return db.ContentScans.acquire(ctx, ContentScanSlots, true)
+	return db.ContentScans.acquire(ctx, ContentScanSlots, true, nil)
 }
 
 // TryHoldContentScanSlotForTest holds a content scan slot until released.
