@@ -2955,14 +2955,18 @@ func TestSearchContent_LexicalChildScope(t *testing.T) {
 
 func TestSearchContent_RequireBothNeedsHybrid(t *testing.T) {
 	t.Parallel()
-	ts := &toolset{}
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "s1", "project")
 	for _, in := range []searchContentIn{
 		{Pattern: new("needle"), RequireBoth: true},
 		{Pattern: new("needle"), Mode: "semantic", RequireBoth: true},
+		{SessionID: "s1", Mode: "hybrid", RequireBoth: true},
 		{Concepts: []string{"uploads", "retries"}, Mode: "hybrid", RequireBoth: true},
 	} {
 		_, _, err := ts.searchContent(t.Context(), nil, in)
-		require.ErrorContains(t, err, "require_both requires hybrid mode")
+		require.ErrorContains(t, err, "hybrid mode")
+		assert.ErrorContains(t, err, "pattern or query")
+		assert.ErrorContains(t, err, "omit require_both for concepts or session listings")
 	}
 }
 

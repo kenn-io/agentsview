@@ -1464,7 +1464,7 @@ func (t *toolset) searchContent(
 	}
 	mode := normalized.Mode
 	if in.RequireBoth && mode != "hybrid" {
-		return nil, searchContentOut{}, errors.New("require_both requires hybrid mode")
+		return nil, searchContentOut{}, errors.New("require_both requires hybrid mode with a pattern or query; omit require_both for concepts or session listings")
 	}
 	scope := in.Scope
 	if scope == "" && db.ContentSearchModeSupportsScope(mode) {
