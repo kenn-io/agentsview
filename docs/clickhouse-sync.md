@@ -358,8 +358,8 @@ interrupted first push finishes on the next push. To skip the phase for one run,
 pass `--no-vectors`. To disable it persistently, set `push_vectors = false`
 under `[clickhouse]`. The push summary reports the phase as
 `Vectors: N session(s) pushed, ...` or `Vectors: skipped (<reason>)`. The `docs`
-and `chunks` counts cover only what the push sent, so both are 0 when a session
-only lost documents. See
+and `chunks` counts cover only what the push sent. An incremental push whose
+only vector change is removed documents reports 0 docs and 0 chunks. See
 [semantic search: ClickHouse](/docs/semantic-search/#clickhouse) for how `serve`
 matches a pushed generation.
 
