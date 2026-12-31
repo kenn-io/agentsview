@@ -73,11 +73,10 @@ const (
 	// installs and Cursor usage facts so daily-total and hourly reads avoid
 	// full-table scans.
 	// Version 26 rechecks coverage that may still include trashed sessions.
-	// Version 27 prices archived Claude fast requests before maintenance finishes.
-	UsageCacheFormatVersion = 27
-	// Formats 21 through 26 are audited sources for format 27.
+	UsageCacheFormatVersion = 26
+	// Formats 21 through 25 are audited sources for format 26.
 	usageCacheUpgradeFrom               = 21
-	usageCacheUpgradeTo                 = 27
+	usageCacheUpgradeTo                 = 26
 	usageCacheApplicationID             = 0x41565543
 	usageCacheKind                      = "agentsview-usage-facts"
 	usageCacheRetirementProtocolVersion = 1

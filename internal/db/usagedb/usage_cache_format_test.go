@@ -111,7 +111,7 @@ func TestUsageCacheFormat(t *testing.T) {
 		return result
 	}
 	before := read()
-	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "computed", Ordinal: 4, Role: "assistant", Timestamp: "2026-08-10T12:00:00Z", Model: "format-model", TokenUsage: []byte(`{"input_tokens":75,"output_tokens":5,"speed":"fast"}`), ClaudeMessageID: "append", ClaudeRequestID: "request"}}))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "computed", Ordinal: 4, Role: "assistant", Timestamp: "2026-08-10T12:00:00Z", Model: "format-model", TokenUsage: []byte(`{"input_tokens":75,"output_tokens":5}`), ClaudeMessageID: "append", ClaudeRequestID: "request"}}))
 	prepared, err := database.prepareUsageWindow(t.Context(), filter, UsageQueryKindToken, false, true, nil)
 	require.NoError(t, err)
 	require.True(t, prepared.journaled)

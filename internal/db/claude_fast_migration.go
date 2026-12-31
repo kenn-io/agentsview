@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"go.kenn.io/agentsview/internal/pricing"
 )
@@ -47,21 +46,21 @@ func (db *DB) restoreClaudeFastPricing(ctx context.Context, locked *WriteHandle)
 		}
 		return db.runDeferredWriterStep(ctx, fn)
 	}
-	ids, err := readClaudeFastColumn[string](ctx, db, locked, claudeFastSessions+` ORDER BY id`)
+	ids, err := readClaudeFastColumn(ctx, db, locked, claudeFastSessions)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
-		matches, err := readClaudeFastColumn[any](ctx, db, locked, `SELECT ordinal FROM messages WHERE session_id = ? AND `+claudeFastFilter, id)
+		matches, err := readClaudeFastColumn(ctx, db, locked, `SELECT ordinal FROM messages WHERE session_id = ? AND `+claudeFastFilter, id)
 		if err != nil {
 			return err
 		}
-		for ordinals := range slices.Chunk(matches, MaxSQLVars-2) {
-			if err := write(func(w *WriteHandle) error {
+		if err := QueryChunkedSize(matches, MaxSQLVars-2, func(ordinals []string) error {
+			return write(func(w *WriteHandle) error {
 				return db.restoreClaudeFastBatch(ctx, w, id, ordinals)
-			}); err != nil {
-				return err
-			}
+			})
+		}); err != nil {
+			return err
 		}
 	}
 	return write(func(w *WriteHandle) error {
@@ -70,15 +69,16 @@ func (db *DB) restoreClaudeFastPricing(ctx context.Context, locked *WriteHandle)
 	})
 }
 
-func (db *DB) restoreClaudeFastBatch(ctx context.Context, w *WriteHandle, id string, ordinals []any) error {
+func (db *DB) restoreClaudeFastBatch(ctx context.Context, w *WriteHandle, id string, ordinals []string) error {
 	tx, err := w.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	args := append([]any{pricing.AnthropicFastProviderID, id}, ordinals...)
+	in, args := InPlaceholders(ordinals)
+	args = append([]any{pricing.AnthropicFastProviderID, id}, args...)
 	result, err := tx.ExecContext(ctx, `UPDATE messages SET provider_id = ?
-		WHERE session_id IN (`+claudeFastSessions+` AND id = ?) AND ordinal IN (`+MultiRowPlaceholders(len(ordinals), 1)+`) AND `+claudeFastFilter, args...)
+		WHERE session_id IN (`+claudeFastSessions+` AND id = ?) AND ordinal IN `+in+` AND `+claudeFastFilter, args...)
 	if err != nil {
 		return fmt.Errorf("restoring Claude fast pricing: %w", err)
 	}
@@ -97,7 +97,7 @@ func (db *DB) restoreClaudeFastBatch(ctx context.Context, w *WriteHandle, id str
 }
 
 // Release the bulk read slot before waiting for the writer or an archive swap.
-func readClaudeFastColumn[T any](ctx context.Context, db *DB, locked *WriteHandle, query string, args ...any) ([]T, error) {
+func readClaudeFastColumn(ctx context.Context, db *DB, locked *WriteHandle, query string, args ...any) ([]string, error) {
 	var q MessageRowsQuerier = locked
 	if locked == nil {
 		release, err := db.AcquireBulkRead(ctx)
@@ -111,14 +111,5 @@ func readClaudeFastColumn[T any](ctx context.Context, db *DB, locked *WriteHandl
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var values []T
-	for rows.Next() {
-		var value T
-		if err := rows.Scan(&value); err != nil {
-			return nil, err
-		}
-		values = append(values, value)
-	}
-	return values, rows.Err()
+	return ScanStrings(rows)
 }
