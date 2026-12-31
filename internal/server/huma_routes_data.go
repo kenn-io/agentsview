@@ -33,6 +33,7 @@ func (s *Server) registerDataRoutes() {
 		s.humaDataCandidates)
 	s.api.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[rebuilddb.CompactResult](), true, "")
 	s.stream(group, http.MethodPost, "/compact", "Compact local archive", s.humaDataCompact, streamJSONResponseSchema("DbCompactResult"))
+	s.stream(group, http.MethodPost, "/backup-freeze", "Hold archive writes while a backup starts", s.humaDataBackupFreeze)
 	s.postLong(group, "/migrate-images/preview",
 		"Preview inline tool-result image migration", s.humaDataMigrateImagesPreview)
 	s.postLong(group, "/migrate-images",
@@ -343,6 +344,44 @@ func (s *Server) humaDataCompact(
 		}
 		if stream != nil {
 			stream.SendJSON("done", result)
+		}
+	}}, nil
+}
+
+// backupFreezeLimit bounds a freeze whose client stalls. The client only opens
+// a read transaction during the freeze.
+var backupFreezeLimit = 30 * time.Second
+
+// humaDataBackupFreeze holds back archive writes and new reads until the client
+// disconnects, so a backup process that crashes cannot leave saving paused. The
+// client checks for itself that nothing was written, so an early end is safe.
+func (s *Server) humaDataBackupFreeze(ctx context.Context, _ *emptyInput) (*huma.StreamResponse, error) {
+	if !isLocalhostContext(ctx) {
+		return nil, apiError(http.StatusForbidden, "archive backup is only permitted from localhost")
+	}
+	local, ok := s.db.(*archivedb.DB)
+	if !ok {
+		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
+	}
+	return &huma.StreamResponse{Body: func(hctx huma.Context) {
+		stream, ok := newHumaSSEStream(hctx)
+		if !ok {
+			writeHumaJSON(hctx, http.StatusInternalServerError, apiResponseError{Message: "streaming not supported"})
+			return
+		}
+		release, err := local.FreezeForBackup(ctx)
+		if err != nil {
+			stream.SendJSON("error", apiResponseError{Message: err.Error()})
+			return
+		}
+		defer release()
+		if !stream.SendJSON("frozen", true) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(backupFreezeLimit):
+			log.Printf("backup freeze ended after %s without its client disconnecting", backupFreezeLimit)
 		}
 	}}, nil
 }

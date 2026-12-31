@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-30
+last_edited: 2026-12-31
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
 ---
@@ -509,6 +509,59 @@ Startup resync keeps archive-only sessions and their acceptance records without
 opening the raw vault, and reparsing them always requires an explicit command.
 Continuous capture, cross-device merging, team permissions, cloud storage, and
 online backup are outside this first implementation.
+
+______________________________________________________________________
+
+### `agentsview backup`
+
+Back up your session archive while AgentsView runs, and restore it on this or
+another machine. The first backup copies the whole database. Each later one
+reads the database but stores only the parts that changed.
+
+```bash
+agentsview backup create /media/backup/agentsview
+agentsview backup list /media/backup/agentsview
+agentsview backup verify /media/backup/agentsview
+agentsview backup restore /media/backup/agentsview ~/agentsview-restored
+agentsview backup forget /media/backup/agentsview SNAPSHOT_ID
+```
+
+`create` makes the repository on first use. It must be outside the AgentsView
+data directory. At the start, `create` waits for running reads to finish and
+holds back saving and new reads. If a read runs for longer than 10 seconds, it
+lets AgentsView continue and tries again, up to six times. AgentsView then
+works normally for the rest of the backup. If AgentsView is not running, the
+command does not start it.
+
+!!! warning
+
+    The repository is not encrypted. It contains your full transcripts, including
+    any secrets in them. Keep it on storage that you encrypt and control.
+
+A snapshot holds `sessions.db`, saved images, and the installation identity. It
+leaves out:
+
+- `config.toml`, which holds credentials. Keep a copy of it yourself.
+- `vectors.db`. Build the semantic search index again after you restore.
+- The original files that your agents wrote. See
+  [Hosted Raw Sync](/docs/hosted-raw-sync/) or
+  [`agentsview archive`](#agentsview-archive) to keep those.
+- The local artifact repository of
+  [Artifact Folder Sync](/docs/artifact-sync/).
+
+`restore` needs a new or empty directory. It checks each part of the database
+against the snapshot. Add `--integrity-check` to also run SQLite's own check,
+which can take an hour or more on a large archive. Set `AGENTSVIEW_DATA_DIR` to the restored
+directory to use it. It has the identity of the original installation, so do not
+run both.
+
+`verify` reads back every stored part of the latest snapshot. `verify` and
+`restore` take `--snapshot ID` to select an older one. `forget` deletes snapshots
+and frees storage. A snapshot stays until no later snapshot builds on it, and
+`forget` names the ones that do. `create` and `list` accept `--json`.
+
+For an archive that [`agentsview archive`](#agentsview-archive) created, use
+`agentsview archive backup`, which also keeps the original files.
 
 ______________________________________________________________________
 

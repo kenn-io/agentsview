@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-29
+last_edited: 2026-12-31
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -71,6 +71,9 @@ The latest release is
 
 **New features**
 
+- `agentsview backup` backs up the session archive while AgentsView runs, stores
+  only what changed since the last backup, and restores it. See
+  [CLI Reference](/docs/commands/#agentsview-backup).
 - Browse and search Pi Roam sessions, including thinking and tool calls, with
   subagent runs as child sessions and token use and cost for the agents' replies.
   Session names and folders are not shown yet: each session appears under its

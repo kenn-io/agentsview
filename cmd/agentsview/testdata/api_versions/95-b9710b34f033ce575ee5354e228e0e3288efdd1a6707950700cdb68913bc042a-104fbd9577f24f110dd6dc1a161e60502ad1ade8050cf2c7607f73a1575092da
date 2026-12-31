@@ -1,0 +1,1 @@
+Hold archive writes while a backup starts, so agentsview backup can copy a running archive
