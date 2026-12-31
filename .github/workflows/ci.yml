@@ -132,6 +132,15 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      - name: Check go-sqlite3 fork pin
+        run: |
+          go mod edit -json | jq -e '
+            "github.com/mattn/go-sqlite3" as $driver |
+            [.Require[] | select(.Path == $driver) | .Version] as $required |
+            all(.Replace[]? | select(.Old.Path == $driver); [.Old.Version] == $required)
+              or error("Match the go-sqlite3 replace version to require, or drop the fork once a release includes mattn/go-sqlite3#1520")
+          '
+
       - name: Resolve linter version
         id: linter
         run: |
