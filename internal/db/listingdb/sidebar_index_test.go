@@ -342,7 +342,8 @@ func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
 		f := db.SessionFilter{Project: project, Limit: 20, IncludeOrphans: true, SidebarTree: true, ExcludeAutomated: true}
 		predicates := buildSidebarPredicates(f)
 		plan := coretest.QueryPlanOf(t, d.DB, sidebarRecentRootsQuery(f, predicates, 84), predicates.rootArgs...)
-		assert.Contains(t, plan, "RECURSIVE STEP\nSCAN up\nSEARCH s USING INDEX sqlite_autoindex_sessions_1 (id=?)")
+		// Both the ancestor climb and the edges lookup must seek by ID.
+		assert.Equal(t, 2, strings.Count(plan, "SCAN up\nSEARCH s USING INDEX sqlite_autoindex_sessions_1 (id=?)"), "%s", plan)
 	}
 }
 

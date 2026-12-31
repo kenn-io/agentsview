@@ -486,7 +486,7 @@ func sidebarRecentRootsQuery(f db.SessionFilter, predicates sidebarPredicates, w
 	if f.Cursor == "" {
 		edges = `edges(id, parent_session_id) AS MATERIALIZED (
 			SELECT s.id, s.parent_session_id
-			FROM up CROSS JOIN sessions s ON s.id = up.node_id
+			FROM up CROSS JOIN sessions s INDEXED BY sqlite_autoindex_sessions_1 ON s.id = up.node_id
 			WHERE s.parent_session_id IS NOT NULL AND ` + predicates.treeMemberWhere + `
 		),`
 		children = "edges s ON s.parent_session_id = t.id"
