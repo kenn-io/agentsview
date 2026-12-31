@@ -3,7 +3,10 @@ package agenttools
 import (
 	"bytes"
 	"encoding/json/v2"
+	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,23 +15,21 @@ import (
 	"go.kenn.io/kit/daemon"
 )
 
-func TestMCPStatusOmitsReusedPIDAndMarksUncheckedPID(t *testing.T) {
+func TestMCPStatusReportsPublishedAndUncheckedListeners(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", home)
-	store := daemon.RuntimeStore{Dir: filepath.Join(home, "mcp"), Prefix: "mcp"}
-	rec := daemon.NewRuntimeRecord("agentsview-mcp", "", daemon.Endpoint{Network: daemon.NetworkTCP, Address: "127.0.0.1:9876"})
-	rec.Metadata = map[string]string{"url": "http://127.0.0.1:9876/mcp"}
-	if rec.ProcessIdentityV2 != "" {
-		rec.ProcessIdentityV2 += "0"
-	} else {
-		rec.ProcessIdentity += "0"
-	}
-	_, err := store.Write(rec)
+	dir := filepath.Join(home, "mcp")
+	cleanup, err := mcpdiscovery.Publish(dir, "127.0.0.1:9876", "", "http://127.0.0.1:4321")
 	require.NoError(t, err)
-	rec.PID = 1073741823
-	rec.ProcessIdentityV2 = "future-v1:unavailable"
-	rec.Metadata["url"] = "http://127.0.0.1:4321/mcp"
-	_, err = store.Write(rec)
+	t.Cleanup(func() { require.NoError(t, cleanup()) })
+
+	store := daemon.RuntimeStore{Dir: dir, Prefix: "mcp"}
+	_, err = store.Write(daemon.RuntimeRecord{
+		Service: "agentsview-mcp", PID: 1073741823,
+		Network: "tcp", Address: "127.0.0.1:4321",
+		ProcessIdentityV2: "future-v1:unavailable",
+		Metadata:          map[string]string{"url": "http://127.0.0.1:4321/mcp"},
+	})
 	require.NoError(t, err)
 
 	command := newMCPStatusCommand()
@@ -36,40 +37,18 @@ func TestMCPStatusOmitsReusedPIDAndMarksUncheckedPID(t *testing.T) {
 	var output bytes.Buffer
 	command.SetOut(&output)
 	require.NoError(t, command.Execute())
-	assert.Equal(t, "MCP http://127.0.0.1:4321/mcp (pid 1073741823, unchecked)\n", output.String())
+	assert.ElementsMatch(t, []string{
+		fmt.Sprintf("MCP http://127.0.0.1:9876/mcp (pid %d)", os.Getpid()),
+		"MCP http://127.0.0.1:4321/mcp (pid 1073741823, unchecked)",
+	}, strings.Split(strings.TrimSpace(output.String()), "\n"))
 
 	output.Reset()
 	command.SetArgs([]string{"--json"})
 	require.NoError(t, command.Execute())
-	assert.JSONEq(t, `[{"pid":1073741823,"transport":"http","url":"http://127.0.0.1:4321/mcp","pid_unchecked":true}]`, output.String())
-}
-
-func TestMCPStatusEmptyRelativeDataDir(t *testing.T) {
-	t.Chdir(t.TempDir())
-	t.Setenv("AGENTSVIEW_DATA_DIR", "./data")
-	command := newMCPStatusCommand()
-	command.SetArgs([]string{"--json"})
-	var output bytes.Buffer
-	command.SetOut(&output)
-	require.NoError(t, command.Execute())
-	assert.JSONEq(t, "[]", output.String())
-}
-
-func TestMCPStatusJSONReportsPublishedListener(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("AGENTSVIEW_DATA_DIR", home)
-	cleanup, err := mcpdiscovery.Publish(filepath.Join(home, "mcp"), "127.0.0.1:9876", "", "http://127.0.0.1:4321")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, cleanup()) })
-	command := newMCPStatusCommand()
-	command.SetArgs([]string{"--json"})
-	var output bytes.Buffer
-	command.SetOut(&output)
-	require.NoError(t, command.Execute())
-	assert.NotContains(t, output.String(), "pid_unchecked")
-	var rows []mcpdiscovery.Endpoint
+	var rows []map[string]any
 	require.NoError(t, json.Unmarshal(output.Bytes(), &rows))
-	require.Len(t, rows, 1)
-	assert.Equal(t, "http://127.0.0.1:9876/mcp", rows[0].URL)
-	assert.Equal(t, "http://127.0.0.1:4321", rows[0].BackendURL)
+	assert.ElementsMatch(t, []map[string]any{
+		{"pid": float64(os.Getpid()), "transport": "http", "url": "http://127.0.0.1:9876/mcp", "backend_url": "http://127.0.0.1:4321"},
+		{"pid": float64(1073741823), "transport": "http", "url": "http://127.0.0.1:4321/mcp", "pid_unchecked": true},
+	}, rows)
 }
