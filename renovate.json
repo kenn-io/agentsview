@@ -29,7 +29,7 @@
       "groupSlug": "dockerfile-dependencies"
     },
     {
-      "matchManagers": ["github-actions", "custom.regex"],
+      "matchManagers": ["github-actions"],
       "groupName": "GitHub Actions dependencies",
       "groupSlug": "github-actions-dependencies",
       "separateMajorMinor": false,
@@ -89,14 +89,6 @@
       "matchManagers": ["gomod"],
       "matchPackageNames": ["modernc.org/libc"],
       "allowedVersions": "<2"
-    },
-    {
-      "description": [
-        "tools/go.mod pins the kit checkers by hand. kennlint config -check must match the kit plugin version in .custom-gcl.yml, so bump them together."
-      ],
-      "matchManagers": ["gomod"],
-      "matchFileNames": ["tools/go.mod"],
-      "enabled": false
     },
     {
       "description": ["Group kenn-io releases. The shared release-age preset lets them skip the wait and the weekly window."],
