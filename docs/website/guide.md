@@ -4,13 +4,11 @@ Your agents already write the raw session data. AgentsView turns it into a
 searchable archive, and turns that archive into answers your agents can use on
 their next run. Nine stops, five minutes.
 
-Updated for
-[v0.53.0](https://github.com/kenn-io/agentsview/releases/tag/v0.53.0) with
-inline prompt screenshots and screenshot text search, `file history` and
-`session prune --id`, `project resolve` and `--project-key` filtering,
-per-prompt skill tracking, Copilot CLI subagent sessions, the hourly usage API,
-expanded MCP read/commit/skill tools, and major search and ClickHouse mirror
-speedups.
+Updated for [v0.52.0](/docs/changelog/#0520) with Git branch filtering and
+grouping across sessions, Activity, and Usage, Granite 30M built-in semantic
+search, daemon-managed hosted raw sync, saved remote hub routing, Codex
+`session materialize`, in-app Recall and Chrome Sync setup, and major search
+and sidebar speedups.
 
 ## 01. Capture every session
 

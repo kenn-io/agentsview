@@ -447,10 +447,10 @@ it. If you keep hitting this error, raise `timeout` or lower `batch_size`.
 Some embedding models expect different instruction prefixes for search queries
 and indexed documents. AgentsView prepends `query_prefix` only when embedding a
 search query, and prepends `document_prefix` to every document chunk during
-manual, scheduled, and repair builds. Both prefixes default to empty in both the
-default Granite 30M recipe (`[vector] enabled = true`) and explicit model
-recipes, which preserves the input bytes and generation fingerprints of older
-configurations.
+manual, scheduled, and repair builds. Both prefixes default to empty in an
+explicit model recipe, which preserves the input bytes and generation
+fingerprints of older configurations. The default Granite 30M recipe (only
+`[vector] enabled = true`) also uses no prefixes.
 
 Here is EmbeddingGemma's standard retrieval recipe without document titles:
 
