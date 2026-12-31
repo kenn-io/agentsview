@@ -25,6 +25,10 @@ the count table.
 - Bound watcher, polling, and sync work by the changed batch, not the full
   archive. Do not scan or load every stored session for each filesystem event.
 
+- Pause search repair between batches while saving changed paths. A batch
+  that already passed the wait can run during a save so that continuous
+  changes still let search repair make progress.
+
 - A rejected parser checkpoint forbids resuming from its cursor. It must not
   force a transcript rewrite when the full source hash and stored metadata
   still match. Filesystem device numbers can change across boots.

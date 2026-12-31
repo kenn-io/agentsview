@@ -126,11 +126,23 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 				return err
 			}
 		}
+		// Wait only once so a stream of saves still lets one batch through.
+		if idle := db.searchRepair.idle(); idle != nil {
+			select {
+			case <-idle:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
 		done, err := RetryAcrossHandoff(ctx, db, func() (bool, error) {
 			if err := db.LockWriterCtx(ctx); err != nil {
 				return false, err
 			}
 			defer db.Mu.Unlock()
+			if searchPending {
+				db.searchRepairWriting.Store(true)
+				defer db.searchRepairWriting.Store(false)
+			}
 			if db.WriterClosed() {
 				return false, ErrWriterClosed
 			}

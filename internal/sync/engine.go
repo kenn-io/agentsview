@@ -978,6 +978,11 @@ func (e *Engine) LastSyncStats() SyncStats {
 	return e.lastSyncStats
 }
 
+const (
+	preparingChangedPaths = "Preparing changed session paths"
+	syncingChangedPaths   = "Syncing changed session paths"
+)
+
 // CurrentProgress returns the most recent in-flight sync progress.
 func (e *Engine) CurrentProgress() (Progress, bool) {
 	e.mu.RLock()
@@ -986,6 +991,9 @@ func (e *Engine) CurrentProgress() (Progress, bool) {
 		return Progress{}, false
 	}
 	p := *e.currentProgress
+	if (p.Detail == preparingChangedPaths || p.Detail == syncingChangedPaths) && e.writer.DB.SearchRepairWriting() {
+		p.Detail += " while the search index updates"
+	}
 	if !p.UpdatedAt.IsZero() && e.progressStallAfter > 0 &&
 		time.Since(p.UpdatedAt) >= e.progressStallAfter {
 		p.Stalled = true
@@ -1210,16 +1218,17 @@ func (e *Engine) prepareChangedPathSync(
 func (e *Engine) syncChangedPathsLocked(
 	ctx context.Context, paths []string,
 ) (stats SyncStats, tombstoned int, retErr error) {
+	defer e.writer.DB.HoldSearchRepair()()
 	ctx, closeProviderCache, err := e.withProviderFingerprintCache(ctx, paths)
 	if err != nil {
 		return SyncStats{Aborted: true}, 0, err
 	}
 	defer func() { retErr = errors.Join(retErr, closeProviderCache()) }()
-	e.refreshSourceIdentities(ctx)
 	e.reportProgress(nil, Progress{
 		Phase:  PhaseDiscovering,
-		Detail: "Preparing changed session paths",
+		Detail: preparingChangedPaths,
 	})
+	e.refreshSourceIdentities(ctx)
 	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = codex.WithCodexParentInventoryBatch(ctx)
@@ -1306,7 +1315,7 @@ func (e *Engine) applyChangedPathSyncLocked(
 	e.files.BeginSQLiteContainerPass(prepared.files, prepared.preContainerStates)
 	e.reportProgress(nil, Progress{
 		Phase:         PhaseSyncing,
-		Detail:        "Syncing changed session paths",
+		Detail:        syncingChangedPaths,
 		SessionsTotal: len(prepared.files),
 	})
 	processingCtx := context.WithValue(ctx, deferGlobalLinkContextKey{}, true)

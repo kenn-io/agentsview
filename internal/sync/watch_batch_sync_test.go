@@ -572,3 +572,94 @@ func TestValidateWatchBatchAcceptsBoundedAndAuthoritativeScopes(t *testing.T) {
 		})
 	}
 }
+
+func TestChangedPathSavePrecedesSearchRepair(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const agent parser.AgentType = "watch-search-repair"
+		const content = "saved before search repair"
+		d, engine, provider, _, path := newChangedPathOutcomeEngine(t, agent, func(path string) parser.ParseOutcome {
+			return parser.ParseOutcome{
+				Results: []parser.ParseResultOutcome{{Result: parser.ParseResult{
+					Session: parser.ParsedSession{
+						ID: "changed", Agent: agent, Project: "project", Machine: "local",
+						File: parser.FileInfo{Path: path},
+					},
+					Messages: []parser.ParsedMessage{{Role: parser.RoleUser, Content: content}},
+				}, DataVersion: parser.DataVersionCurrent}},
+				ResultSetComplete: true,
+			}
+		})
+		started, release := make(chan struct{}, 1), make(chan struct{})
+		provider.ParseStarted, provider.ParseRelease = started, release
+		saved := make(chan error, 1)
+		go func() {
+			_, err := engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil, nil)
+			saved <- err
+		}()
+		synctest.Wait()
+		assert.Len(t, started, 1)
+		progress, ok := engine.CurrentProgress()
+		assert.True(t, ok)
+		assert.Equal(t, "Syncing changed session paths", progress.Detail)
+
+		d.MessageFTSRepairPending.Store(true)
+		batches := 0
+		d.SetRepairBatchHookForTest(func() {
+			batches++
+			if batches == 1 {
+				var got string
+				err := d.Reader().QueryRowContext(t.Context(), "SELECT content FROM messages WHERE session_id='changed'").Scan(&got)
+				assert.NoError(t, err)
+				assert.Equal(t, content, got)
+			}
+		})
+		repaired := make(chan error, 1)
+		go func() { repaired <- d.RepairMessageFTS(t.Context()) }()
+		synctest.Wait()
+		assert.Zero(t, batches)
+		close(release)
+		require.NoError(t, <-saved)
+		require.NoError(t, <-repaired)
+		assert.Positive(t, batches)
+	})
+}
+
+func TestChangedPathProgressDuringRepair(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := openTestDB(t)
+		engine := NewEngine(t.Context(), d, EngineConfig{})
+		t.Cleanup(engine.Close)
+		for _, search := range []bool{true, false} {
+			if search {
+				d.MessageFTSRepairPending.Store(true)
+			} else {
+				_, err := d.Writer().Exec(t.Context(), "INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)")
+				require.NoError(t, err)
+			}
+			// Keep the batch inside the writer lock while we read progress.
+			conn, err := d.RawWriter().Conn(t.Context())
+			require.NoError(t, err)
+			waits := d.RawWriter().Stats().WaitCount
+			done := make(chan error, 1)
+			go func() { done <- d.RepairMessageFTS(t.Context()) }()
+			synctest.Wait()
+			assert.Greater(t, d.RawWriter().Stats().WaitCount, waits)
+			for _, detail := range []string{"Preparing changed session paths", "Syncing changed session paths", "Other work"} {
+				engine.UpdateProgress(Progress{Detail: detail, SessionsTotal: 12})
+				p, ok := engine.CurrentProgress()
+				assert.True(t, ok)
+				want := detail
+				if search && detail != "Other work" {
+					want += " while the search index updates"
+				}
+				assert.Equal(t, want, p.Detail)
+				assert.Equal(t, 12, p.SessionsTotal)
+			}
+			require.NoError(t, conn.Close())
+			require.NoError(t, <-done)
+			assert.False(t, d.SearchRepairWriting())
+		}
+	})
+}
