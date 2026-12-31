@@ -6684,6 +6684,11 @@ agentsview running at http://127.0.0.1:18082
         let probe = backend_liveness_ready_at(ipv4_endpoint(port));
         request.join().expect("response server should finish");
         assert_eq!(probe, Down, "empty response");
+
+        let listener = TcpListener::bind((HOST, 0)).expect("bind silent server");
+        let port = listener.local_addr().unwrap().port();
+        let probe = backend_liveness_ready_at(ipv4_endpoint(port));
+        assert_eq!(probe, BackendProbe::Slow, "silent server");
     }
 
     fn spawn_response_server(response: &[u8]) -> (u16, std::thread::JoinHandle<String>) {
@@ -7523,19 +7528,6 @@ agentsview running at http://127.0.0.1:18082
     // keeps running.
 
     #[test]
-    fn backend_probe_keeps_the_page_when_a_ping_times_out() {
-        let listener = TcpListener::bind((HOST, 0)).expect("bind silent server");
-        let port = listener.local_addr().unwrap().port();
-        let mut state = BackendProbeState::default();
-        let answer = || BackendProbe::Answered(Some("a".into()));
-        assert!(!state.observe(port, answer()));
-        let probe = backend_liveness_ready_at(ipv4_endpoint(port));
-        assert_eq!(probe, BackendProbe::Slow);
-        assert!(!state.observe(port, probe));
-        assert!(!state.observe(port, answer()));
-    }
-
-    #[test]
     fn backend_probe_reloads_once_when_the_server_changes() {
         use BackendProbe::{Answered, Down, Slow};
         let a = || Answered(Some("a".into()));
@@ -7544,6 +7536,7 @@ agentsview running at http://127.0.0.1:18082
             (None, Some(Slow), 8080, a(), false),
             (Some(a()), Some(Down), 8080, a(), false),
             (Some(a()), Some(Down), 8080, b(), true),
+            (Some(a()), Some(Slow), 8080, a(), false),
             (Some(a()), Some(Slow), 8080, b(), true),
             (Some(a()), None, 8080, b(), false),
             (Some(Answered(None)), Some(Slow), 8080, Answered(None), false),
@@ -7580,33 +7573,13 @@ agentsview running at http://127.0.0.1:18082
     }
 
     #[test]
-    fn backend_recovery_checks_a_server_that_returned_on_the_same_port() {
-        let closed = TcpListener::bind((HOST, 0)).expect("bind server");
-        let port = closed.local_addr().unwrap().port();
-        drop(closed);
-        let endpoint = ipv4_endpoint(port);
-        let mut state = BackendProbeState::default();
-        assert!(!state.observe(port, BackendProbe::Answered(Some("a".into()))));
-        assert!(!state.observe(port, backend_liveness_ready_at(endpoint)));
-
-        let status = classify_backend_status_output(
-            &format!("agentsview running at http://{HOST}:{port}\n"),
-            "",
-        );
-        assert_eq!(status, BackendStatusProbe::Ready(endpoint));
-        assert_eq!(
-            backend_recovery_action(endpoint, &status, |_| true),
-            BackendRecoveryAction::Reload
-        );
-
-        // A replaced server reloads at once, and the next check does not repeat it.
-        let (port_b, request) = spawn_response_server(
-            b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"service\":\"agentsview\",\"instance_id\":\"b\"}",
-        );
-        let answer = backend_liveness_ready_at(ipv4_endpoint(port_b));
-        request.join().expect("response server should finish");
-        assert!(state.observe(port, answer.clone()));
-        assert!(!state.observe(port, answer));
+    fn backend_recovery_reloads_the_same_address_without_a_readiness_check() {
+        let endpoint = ipv4_endpoint(35035);
+        let status = BackendStatusProbe::Ready(endpoint);
+        let action = backend_recovery_action(endpoint, &status, |_| {
+            panic!("same-address recovery should skip the readiness check")
+        });
+        assert_eq!(action, BackendRecoveryAction::Reload);
     }
 
     #[test]
