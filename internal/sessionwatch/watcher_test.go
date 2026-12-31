@@ -977,7 +977,8 @@ func watchQueuedReply(t *testing.T, agent parser.AgentType) queuedWatch {
 			t.Fatal("watch did not poll the tree")
 		}
 		appendReply()
-		dbtest.SeedSession(t, archive, "child", "proj", func(s *db.Session) {
+		dbtest.SeedSession(t, archive, "opencode:ses_child", "proj", func(s *db.Session) {
+			s.Agent = string(parser.AgentOpenCode)
 			s.ParentSessionID = new(id)
 		})
 		close(store.resume)
@@ -1006,6 +1007,25 @@ func TestEventsReportSavesWhileSyncWaits(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("no update for saved metadata while sync waited")
 			}
+			if agent == parser.AgentClaude {
+				// Closing the page must drop its pending sync before the lock frees.
+				watch.cancel()
+				select {
+				case _, ok := <-watch.events:
+					require.False(t, ok)
+				case <-time.After(5 * time.Second):
+					t.Fatal("watch did not close while sync waited")
+				}
+				require.False(t, watch.engine.LiveSyncWaiting())
+
+				// Reopen the same conversation with the reply still on disk.
+				watch.events = New(watch.archive, watch.engine).Events(t.Context(), watch.id)
+				t.Cleanup(func() {
+					for range watch.events {
+					}
+				})
+				require.Eventually(t, watch.engine.LiveSyncWaiting, 5*time.Second, time.Millisecond)
+			}
 			watch.release()
 			timeout := time.After(5 * time.Second)
 			for {
@@ -1024,18 +1044,6 @@ func TestEventsReportSavesWhileSyncWaits(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestEventsCancelLeavesSyncQueue(t *testing.T) {
-	watch := watchQueuedReply(t, parser.AgentClaude)
-	watch.cancel()
-	select {
-	case _, ok := <-watch.events:
-		require.False(t, ok)
-	case <-time.After(5 * time.Second):
-		t.Fatal("watch did not close while sync waited")
-	}
-	assert.False(t, watch.engine.LiveSyncWaiting())
 }
 
 func TestTreeEventsSavedParentClearsPendingFallback(t *testing.T) {
