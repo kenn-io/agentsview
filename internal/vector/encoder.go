@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
+	"go.kenn.io/kit/httptransport"
 	kitvec "go.kenn.io/kit/vector"
 )
 
@@ -50,6 +51,11 @@ const (
 // kit's embedclient, applying the role's configured prefix and suffix. Callers
 // batch through kitvec, so the client never splits a call further.
 func NewEncoder(cfg EncoderConfig, role embedconfig.Role) (kitvec.EncodeFunc, error) {
+	if base, ok := http.DefaultTransport.(*http.Transport); cfg.HTTP == nil && ok {
+		tr := base.Clone()
+		httptransport.ConfigureHTTP2HealthCheck(tr)
+		cfg.HTTP = &http.Client{Transport: tr, Timeout: cfg.Transport.ApplyDefaults().Timeout}
+	}
 	retry := embedclient.Retry{
 		MaxAttempts:     cfg.MaxRetries,
 		InitialBackoff:  backoffBase,

@@ -2,17 +2,20 @@ package vector
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -386,4 +389,57 @@ func TestEncoderNamesRequestTimeout(t *testing.T) {
 			assert.Equal(t, []int{1}, *sizes, "a single input cannot be split further")
 		})
 	}
+}
+
+type silentEmbeddingConn struct {
+	*tls.Conn
+	silent atomic.Bool
+}
+
+func (c *silentEmbeddingConn) Write(p []byte) (int, error) {
+	if c.silent.Load() {
+		return len(p), nil
+	}
+	return c.Conn.Write(p)
+}
+
+func TestEncoderReplacesSilentHTTP2Connection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, 2, r.ProtoMajor)
+			writeJSON(t, w, http.StatusOK, vectorsResponse(1, []float32{1, 0, 0}))
+		}))
+		srv.EnableHTTP2 = true
+		tr := srv.Client().Transport.(*http.Transport)
+		old := http.DefaultTransport
+		http.DefaultTransport = tr
+		defer func() { http.DefaultTransport = old }()
+
+		var first atomic.Pointer[silentEmbeddingConn]
+		dial := tr.DialTLSContext
+		tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := dial(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			c := &silentEmbeddingConn{Conn: conn.(*tls.Conn)}
+			if err := c.HandshakeContext(ctx); err != nil {
+				c.Close()
+				return nil, err
+			}
+			first.CompareAndSwap(nil, c)
+			return c, nil
+		}
+
+		cfg := testEncoderConfig("https://example.com/v1")
+		cfg.MaxRetries = 1
+		enc, err := NewEncoder(cfg, embedconfig.RoleQuery)
+		require.NoError(t, err)
+		_, err = enc(t.Context(), []string{"before"})
+		require.NoError(t, err)
+		first.Load().silent.Store(true)
+		time.Sleep(30 * time.Second)
+		_, err = enc(t.Context(), []string{"after"})
+		require.NoError(t, err)
+	})
 }
