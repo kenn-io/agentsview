@@ -3977,7 +3977,7 @@ func TestMarkdownSessionExport_DepthAllRecurses(t *testing.T) {
 }
 
 func TestGetSettings_DoesNotUseGitHubCLIAuthTokenFallback(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
+	invocationsPath := useGitHubCLIAuthTokenStub(t)
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/settings")
@@ -3985,6 +3985,11 @@ func TestGetSettings_DoesNotUseGitHubCLIAuthTokenFallback(t *testing.T) {
 	assertStatus(t, w, http.StatusOK)
 	resp := decode[settingsConfigResponse](t, w)
 	assert.False(t, resp.GithubConfigured)
+	logged, err := os.ReadFile(invocationsPath)
+	if !errors.Is(err, os.ErrNotExist) {
+		require.NoError(t, err)
+	}
+	assert.Empty(t, string(logged), "loading settings must not invoke gh")
 }
 
 var proxyHeaders = []struct{ name, value string }{
@@ -4719,31 +4724,23 @@ func TestSettingsRejectDisablingAuthForSessionPushReceiver(t *testing.T) {
 	assert.True(t, reloaded.AcceptSessionPush)
 }
 
-func useGitHubCLIAuthTokenStub(t *testing.T) {
+func useGitHubCLIAuthTokenStub(t *testing.T) string {
 	t.Helper()
 	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "")
 	binDir := t.TempDir()
+	logPath := filepath.Join(binDir, "gh-invocations.log")
 	if runtime.GOOS == "windows" {
 		ghPath := filepath.Join(binDir, "gh.cmd")
-		require.NoError(t, os.WriteFile(ghPath, []byte(`@echo off
-if "%1"=="auth" if "%2"=="token" if "%4"=="github.com" (
-  echo gh-token-from-cli
-  exit /b 0
-)
-exit /b 1
-`), 0o644))
+		script := fmt.Sprintf("@echo off\r\necho %%* >> %q\r\necho gh-token-from-cli\r\nexit /b 0\r\n", logPath)
+		require.NoError(t, os.WriteFile(ghPath, []byte(script), 0o644))
 		t.Setenv("PATH", binDir)
-		return
+		return logPath
 	}
 	ghPath := filepath.Join(binDir, "gh")
-	require.NoError(t, os.WriteFile(ghPath, []byte(`#!/bin/sh
-if [ "$*" = "auth token --hostname github.com" ]; then
-  printf 'gh-token-from-cli\n'
-  exit 0
-fi
-exit 1
-`), 0o755))
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %q\nprintf 'gh-token-from-cli\\n'\nexit 0\n", logPath)
+	require.NoError(t, os.WriteFile(ghPath, []byte(script), 0o755))
 	t.Setenv("PATH", binDir)
+	return logPath
 }
 
 func TestSetGithubConfig_InvalidInput(t *testing.T) {

@@ -112,7 +112,7 @@ func TestHostedResumeClaudeAliases(t *testing.T) {
 	require.NotEmpty(t, legacyID, "retained subagent: %+v", page.Sessions)
 
 	resume := func(id string) *httptest.ResponseRecorder {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/sessions/"+id+"/resume", strings.NewReader(`{"command_only":true}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/sessions/"+id+"/resume", strings.NewReader(`{}`))
 		req.Host = "localhost:8080"
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", "http://localhost:8080")
