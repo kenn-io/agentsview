@@ -43,6 +43,7 @@ import (
 	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
+	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/kit/consolewindow"
 	"go.kenn.io/kit/textcut"
 )
@@ -1406,7 +1407,15 @@ func (s *Server) humaRestoreSession(ctx context.Context,
 func (s *Server) humaPermanentDeleteSession(ctx context.Context,
 	in *idPathInput,
 ) (*noContentOutput, error) {
-	n, err := s.db.DeleteSessionIfTrashed(ctx, in.ID)
+	var n int64
+	err := s.tryArchiveWrite(ctx, func() error {
+		var err error
+		n, err = s.db.DeleteSessionIfTrashed(ctx, in.ID)
+		return err
+	})
+	if errors.Is(err, syncpkg.ErrSyncInProgress) {
+		return nil, apiError(http.StatusConflict, "another archive maintenance operation is already running")
+	}
 	if err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
@@ -1434,7 +1443,15 @@ func (s *Server) humaListTrash(
 func (s *Server) humaEmptyTrash(ctx context.Context,
 	_ *emptyInput,
 ) (*jsonOutput[emptyTrashResponse], error) {
-	count, err := s.db.EmptyTrash(ctx)
+	var count int
+	err := s.tryArchiveWrite(ctx, func() error {
+		var err error
+		count, err = s.db.EmptyTrash(ctx)
+		return err
+	})
+	if errors.Is(err, syncpkg.ErrSyncInProgress) {
+		return nil, apiError(http.StatusConflict, "another archive maintenance operation is already running")
+	}
 	if err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled

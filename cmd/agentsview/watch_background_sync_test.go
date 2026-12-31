@@ -76,8 +76,7 @@ func TestBackgroundIntervalHoldsChangesUntilNeeded(t *testing.T) {
 			require.Eventually(t, func() bool { return ingestion.SyncIntervalOverride().Value() == 0 },
 				20*time.Second, 50*time.Millisecond, "the read's live hold lapses")
 			writeReloadGeminiSession(t, root, "held")
-			require.Never(t, func() bool { return sessionImported(t, database, "gemini:held") },
-				2*time.Second, 50*time.Millisecond, "nobody needs the change yet")
+			requireSessionStaysAbsent(t, database, "gemini:held", 2*time.Second, 50*time.Millisecond, "nobody needs the change yet")
 
 			require.Eventually(t, func() bool {
 				tt.need(t, ingestion)
@@ -116,8 +115,7 @@ func TestIdleWakeSyncsCollectedChangesWithoutDiscovery(t *testing.T) {
 	lists.Store(0)
 
 	writeReloadGeminiSession(t, root, "overnight")
-	require.Never(t, func() bool { return sessionImported(t, database, "gemini:overnight") },
-		2*time.Second, 50*time.Millisecond, "a paused daemon syncs nothing")
+	requireSessionStaysAbsent(t, database, "gemini:overnight", 2*time.Second, 50*time.Millisecond, "a paused daemon syncs nothing")
 
 	require.Eventually(t, func() bool {
 		ingestion.EnsureFresh(t.Context())

@@ -3806,10 +3806,27 @@ func (db *DB) DeleteSession(ctx context.Context, id string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := deleteSessionsTx(ctx, tx, "id = ?", id); err != nil {
+	n, err := deleteSessionsTx(ctx, tx, "id = ?", id)
+	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.removeDeletedSessionAssets(ctx, n)
+	return nil
+}
+
+func (db *DB) removeDeletedSessionAssets(ctx context.Context, deleted int64) {
+	if deleted == 0 {
+		return
+	}
+	// A disconnected client cannot undo the committed deletion.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	defer cancel()
+	if err := db.removeUnreferencedAssetsLocked(ctx); err != nil {
+		log.Printf("sessions deleted but removing unused images failed: %v", err)
+	}
 }
 
 // deleteSessionsTx preserves the scope of legacy trash before removing its
@@ -4008,6 +4025,7 @@ func (db *DB) DeleteSessionIfTrashed(ctx context.Context, id string) (int64, err
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit delete-if-trashed: %w", err)
 	}
+	db.removeDeletedSessionAssets(ctx, n)
 	return n, nil
 }
 
@@ -4510,6 +4528,7 @@ func (db *DB) EmptyTrash(ctx context.Context) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit empty-trash: %w", err)
 	}
+	db.removeDeletedSessionAssets(ctx, n)
 	return int(n), nil
 }
 
@@ -4557,6 +4576,7 @@ func (db *DB) DeleteSessions(ctx context.Context, ids []string) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("committing transaction: %w", err)
 	}
+	db.removeDeletedSessionAssets(ctx, int64(total))
 	return total, nil
 }
 

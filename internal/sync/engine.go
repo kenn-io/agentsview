@@ -2664,7 +2664,16 @@ func (e *Engine) swapResyncDatabaseLocked(
 		}
 	}
 	stats.ArchiveRebuilt = true
-	if cleanup != nil {
+	// Both archives share the asset directory. Only the installed replacement
+	// can tell us which prompt and tool images the narrower policy retained.
+	if origDB.ArchiveContent().OmitsToolContent() {
+		// Cancellation can no longer restore the previous archive.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		defer cancel()
+		if err := origDB.RemoveUnreferencedAssets(ctx); err != nil {
+			return true, fmt.Errorf("removing unused images after swap: %w", err)
+		}
+	} else if cleanup != nil {
 		if err := cleanup(ctx); err != nil {
 			return true, fmt.Errorf("removing expired tool images after swap: %w", err)
 		}
