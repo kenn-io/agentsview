@@ -808,6 +808,7 @@ func (p *PreparedRemote) RebuildContributor(
 	contributor := syncpkg.RebuildContributor{
 		Name:                     p.sync.Host,
 		Config:                   config,
+		MayBeEmpty:               true, // The host answered. A failed listing never gets here.
 		ForceParse:               forceParse,
 		ForceFullParseAfterCache: forceFullParseAfterCache,
 		Progress: func(progress syncpkg.Progress) syncpkg.Progress {

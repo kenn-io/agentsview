@@ -30,6 +30,11 @@ type RebuildContributor struct {
 	// A non-nil empty slice represents an archive with no supported sources.
 	ArchiveSources []db.ArchiveSourceProvenance
 
+	// MayBeEmpty accepts a pass that discovers no files. Set it when the source
+	// itself confirmed that it holds none, as a remote host does after its agent
+	// deleted old transcripts. Its archived sessions are carried over.
+	MayBeEmpty bool
+
 	// ForceParse bypasses freshness gates for every contributor source. Remote
 	// explicit-full imports use this to preserve their parsing contract while
 	// participating in a unified replacement-database rebuild.
