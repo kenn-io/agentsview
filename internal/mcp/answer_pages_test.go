@@ -211,18 +211,21 @@ func TestChildSessionPages(t *testing.T) {
 	ts, d := newTestToolset(t)
 	dbtest.SeedSession(t, d, "parent", "project")
 	var want, got []string
-	for i := range 100 {
+	project := strings.Repeat("project-", 100)
+	for i := range 20 {
 		id := fmt.Sprintf("child-%02d", i)
 		want = append(want, id)
-		dbtest.SeedSession(t, d, id, "project", func(s *db.Session) {
+		dbtest.SeedSession(t, d, id, project, func(s *db.Session) {
 			s.StartedAt = new(fixedNow.Format(time.RFC3339))
 			s.ParentSessionID = new("parent")
 			s.RelationshipType = "subagent"
 		})
 	}
+	pages := 0
 	for in := (childSessionsIn{SessionID: "parent"}); ; {
 		_, page, err := ts.childSessions(t.Context(), nil, in)
 		require.NoError(t, err)
+		pages++
 		require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
 		require.NotEmpty(t, page.Sessions)
 		for _, child := range page.Sessions {
@@ -234,6 +237,7 @@ func TestChildSessionPages(t *testing.T) {
 		require.Greater(t, *page.NextCursor, in.Cursor)
 		in.Cursor = *page.NextCursor
 	}
+	require.Greater(t, pages, 1)
 	require.ElementsMatch(t, want, got)
 }
 
