@@ -3613,7 +3613,7 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.UsageOnlyStorage()); err != nil {
 		return err
 	}
-	if err := restoreClaudeFastPricingLocked(ctx, w); err != nil {
+	if err := db.prepareClaudeFastPricingLocked(ctx, w, deferWork); err != nil {
 		return err
 	}
 	if err := scopeLegacyPiSourceUUIDsLocked(ctx, w); err != nil {
@@ -4915,6 +4915,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 		NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
 		OR NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
 		OR NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
+		OR EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 0)
 		OR EXISTS (SELECT 1 FROM stats WHERE key = ?)
 		OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?))
 		OR EXISTS (SELECT 1 FROM conversation_messages) AND NOT EXISTS (SELECT 1 FROM archive_metadata WHERE key = ?)
@@ -4929,7 +4930,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 		OR NOT `+ToolCallFilesReady+`
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_claude_output') OR NOT `+ReportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
-		dialogueDedupeCursorKey, ConversationVisibleBackfillPendingKey, ConversationUsageKeyBackfillPendingKey,
+		ClaudeFastStatsKey, dialogueDedupeCursorKey, ConversationVisibleBackfillPendingKey, ConversationUsageKeyBackfillPendingKey,
 		conversationWithdrawnRepairedKey).Scan(&needed); err != nil {
 		return false, fmt.Errorf("probing deferred maintenance: %w", err)
 	}
