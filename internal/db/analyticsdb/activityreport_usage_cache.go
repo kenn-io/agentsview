@@ -291,6 +291,10 @@ func (store *Analytics) loadActivityUsageFacts(
 	if len(candidates) == 0 {
 		return nil, nil
 	}
+	encoded, err := json.Marshal(candidates)
+	if err != nil {
+		return nil, fmt.Errorf("encoding activity usage session IDs: %w", err)
+	}
 	cache, release, err := store.UsageCache.AcquireGeneration(ctx, window.databaseID)
 	if err != nil {
 		return nil, err
@@ -327,11 +331,7 @@ func (store *Analytics) loadActivityUsageFacts(
 	parts := make([][]*activityUsageFact, readers+1)
 	group, groupCtx := errgroup.WithContext(ctx)
 	if upperBound != "" {
-		group.Go(func() error {
-			encoded, err := json.Marshal(candidates)
-			if err != nil {
-				return fmt.Errorf("encoding activity usage session IDs: %w", err)
-			}
+		group.Go(func() (err error) {
 			parts[readers], err = read(groupCtx, activityUsagePeerFactsSQL, encoded)
 			return err
 		})

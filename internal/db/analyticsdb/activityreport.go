@@ -358,9 +358,6 @@ func (store *Analytics) GetSessionUsageRows(
 		}
 		sessionOrder[id] = i
 	}
-	if len(sessionOrder) != len(ids) {
-		ids = UniqueAnalyticsIDs(ids)
-	}
 	snapshot, facts, missing, err := store.cachedSessionUsage(ctx, ids)
 	if err != nil {
 		return nil, err
