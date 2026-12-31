@@ -433,15 +433,10 @@ export class MessagesStore {
   }
 
   /** Overlap consecutive pages so appends do not invalidate the refresh. */
-  private async fetchPages(
-    id: string,
-    opts: FetchPageOptions,
-    staged?: Message[],
-  ): Promise<MessagePage> {
+  private async fetchPages(id: string, opts: FetchPageOptions): Promise<MessagePage> {
     const loaded: Message[] = [];
     let from = opts.from;
     let revision: string | null = null;
-    let changed = false;
 
     for (;;) {
       const res = await this.fetchMessagePage(
@@ -449,10 +444,8 @@ export class MessagesStore {
         { from, limit: opts.limit, direction: opts.direction },
         opts.signal,
         null,
-        staged,
       );
       revision ??= res.revision;
-      changed ||= revision !== res.revision;
       const last = loaded.at(-1);
       if (last && !sameRow(last, res.messages[0])) {
         throw new ApiError(409, "transcript revision does not match");
@@ -462,9 +455,6 @@ export class MessagesStore {
       from = loaded.at(-1)!.ordinal;
     }
 
-    // An edit to an earlier page can leave every join intact. If no live
-    // update queued another read, check the digests once, even during writes.
-    if (changed && !staged && !this.pendingReload) return this.fetchPages(id, opts, loaded);
     return { messages: loaded, revision };
   }
 
@@ -811,7 +801,6 @@ export class MessagesStore {
       }
     } catch (err) {
       if (signal.aborted || isAbortError(err) || this.sessionId !== id) return "done";
-      if (isRevisionChange(err)) return "reload";
       failure = { error: err };
     } finally {
       if (this.abortController?.signal === signal) this.loadingOlder = false;

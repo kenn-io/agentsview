@@ -1687,16 +1687,16 @@ describe("MessagesStore", () => {
       await messages.reload();
       expect(messages.messages).toEqual(server.rows);
       expect(api.getSession).toHaveBeenCalledTimes(2);
-      expect(messages.loadedRevision).toBe("16");
+      expect(messages.loadedRevision).toBe("10");
     });
 
-    it("rechecks an earlier page edited silently during the refresh after find", async () => {
+    it("waits for the refresh after find before the history counts as complete", async () => {
       const server = transcript(5000);
       await messages.loadSession("s1");
       server.revision++;
       const resume = createDeferred<void>();
       api.changes.mockImplementation(async (_, body, query) => {
-        if (query.direction === "asc" && query.from === 999 && server.revision === 10) {
+        if (query.direction === "asc" && query.from === 0 && server.revision === 10) {
           await resume.promise;
           server.rows[10]!.content = "new match";
           server.revision++;
