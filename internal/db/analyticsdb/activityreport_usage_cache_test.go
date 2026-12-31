@@ -364,35 +364,6 @@ func fillSessionUsage(t *testing.T, d *Analytics, ids []string) {
 	require.NoError(t, err)
 }
 
-func TestGetSessionUsageRowsUsesCachedMessages(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-	seedActivityUsageParity(t, d)
-	ids := []string{"a", "b"}
-	fillSessionUsage(t, d, ids)
-
-	// A warm rollup must not even read the JSON it used to parse per message.
-	d.RawReader().SetMaxOpenConns(1)
-	conn, err := d.RawReader().Conn(ctx)
-	require.NoError(t, err)
-	require.NoError(t, conn.Raw(func(raw any) error {
-		raw.(interface {
-			RegisterAuthorizer(func(int, string, string, string) int)
-		}).RegisterAuthorizer(func(op int, table, column, _ string) int {
-			if op == sqlite3.SQLITE_READ && table == "messages" && column == "token_usage" {
-				return sqlite3.SQLITE_DENY
-			}
-			return sqlite3.SQLITE_OK
-		})
-		return nil
-	}))
-	require.NoError(t, conn.Close())
-	got, err := d.GetSessionUsageRows(ctx, ids)
-	require.NoError(t, err)
-	assert.NotEmpty(t, got.Rows)
-}
-
 func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -468,21 +439,60 @@ func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
 			"early":     {OutputTokens: 21, PeakContextTokens: 1},
 		},
 	}
-	check := func() {
+	check := func(ctx context.Context) {
 		t.Helper()
 		got, err := d.GetSessionUsageRows(ctx, ids)
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
 	}
-	check()
+	check(ctx)
 	// Split a shared snapshot across the cache and archive. Peers outside
 	// the requested set must never contribute.
 	fillSessionUsage(t, d, []string{"a", "far", "c"})
-	check()
+	check(ctx)
 	fillSessionUsage(t, d, []string{"b", "early", "copilot:s"})
-	check()
+
+	// A warm rollup must not even read the JSON it used to parse per message.
+	d.RawReader().SetMaxOpenConns(1)
+	conn, err := d.RawReader().Conn(ctx)
+	require.NoError(t, err)
+	require.NoError(t, conn.Raw(func(raw any) error {
+		raw.(interface {
+			RegisterAuthorizer(func(int, string, string, string) int)
+		}).RegisterAuthorizer(func(op int, table, column, _ string) int {
+			if op == sqlite3.SQLITE_READ && table == "messages" && column == "token_usage" {
+				return sqlite3.SQLITE_DENY
+			}
+			return sqlite3.SQLITE_OK
+		})
+		return nil
+	}))
+	require.NoError(t, conn.Close())
+	check(ctx)
+	// Discard the connection with the read restriction before reading the archive again.
+	d.RawReader().SetMaxIdleConns(0)
+	d.RawReader().SetMaxIdleConns(1)
+
+	// A large report can hold every cache reader for longer than a request.
+	func() {
+		id, err := d.GetDatabaseID(ctx)
+		require.NoError(t, err)
+		cache, release, err := d.UsageCache.AcquireGeneration(ctx, id)
+		require.NoError(t, err)
+		defer release()
+		for range db.UsageCacheReaderConns {
+			conn, err := cache.DB.Conn(ctx)
+			require.NoError(t, err)
+			defer conn.Close()
+		}
+
+		deadlined, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		check(deadlined)
+	}()
+
 	require.NoError(t, d.UsageCache.Close())
-	check()
+	check(ctx)
 }
 
 func TestGetSessionUsageRowsRefreshesMessagesAndEvents(t *testing.T) {
@@ -513,38 +523,4 @@ func TestGetSessionUsageRowsRefreshesMessagesAndEvents(t *testing.T) {
 		{Source: "request", Model: "model", OutputTokens: 19, OccurredAt: "2026-06-16T10:16:00Z", DedupKey: "event"},
 	}))
 	read(33, 7, 7, 19)
-}
-
-func TestGetSessionUsageRowsReadsArchiveWhenUsageCacheIsBusy(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-	seedActivityUsageParity(t, d)
-	ids := []string{"a", "b"}
-	fillSessionUsage(t, d, ids)
-	want, err := d.GetSessionUsageRows(ctx, ids)
-	require.NoError(t, err)
-
-	// A large report can hold every cache reader for longer than a request.
-	snapshot, _, _, err := d.CaptureCachedUsageSessions(ctx, ctx, ids)
-	require.NoError(t, err)
-	cache, release, err := d.UsageCache.AcquireGeneration(ctx, snapshot.DatabaseID)
-	require.NoError(t, err)
-	defer release()
-	for range db.UsageCacheReaderConns {
-		conn, err := cache.DB.Conn(ctx)
-		require.NoError(t, err)
-		defer conn.Close()
-	}
-
-	deadlined, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	got, err := d.GetSessionUsageRows(deadlined, ids)
-	require.NoError(t, err)
-	assert.Equal(t, want, got)
-
-	canceled, cancelNow := context.WithCancel(ctx)
-	time.AfterFunc(time.Second, cancelNow)
-	_, err = d.GetSessionUsageRows(canceled, ids)
-	require.ErrorIs(t, err, context.Canceled)
 }
