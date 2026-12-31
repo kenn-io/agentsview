@@ -361,19 +361,9 @@ func (store *Analytics) GetSessionUsageRows(
 	if len(sessionOrder) != len(ids) {
 		ids = UniqueAnalyticsIDs(ids)
 	}
-	snapshot, revisions, missing, err := store.CaptureCachedUsageSessions(ctx, ids)
+	snapshot, facts, missing, err := store.cachedSessionUsage(ctx, ids)
 	if err != nil {
 		return nil, err
-	}
-	var facts []*activityUsageFact
-	if len(revisions) > 0 {
-		facts, missing, err = store.cachedSessionUsageFacts(ctx, snapshot, revisions, missing)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			facts, missing = nil, ids
-		}
 	}
 	err = db.QueryChunked(missing, func(chunk []string) error {
 		if err := ctx.Err(); err != nil {
@@ -468,6 +458,26 @@ func (store *Analytics) GetSessionUsageRows(
 			RecordedCost: recorded, Priced: priced, Contributes: contributes,
 		}, nil
 	})
+}
+
+// cachedSessionUsage reads the current cached facts and names the sessions the
+// caller must read from the archive. A report can hold every cache reader, so
+// cache waits end halfway to ctx's deadline to leave time for the archive.
+func (store *Analytics) cachedSessionUsage(ctx context.Context, ids []string) (usagedb.UsageSourceSnapshot, []*activityUsageFact, []string, error) {
+	cacheCtx, cancel := context.WithCancel(ctx)
+	if deadline, ok := ctx.Deadline(); ok {
+		cacheCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
+	}
+	defer cancel()
+	snapshot, revisions, missing, err := store.CaptureCachedUsageSessions(ctx, cacheCtx, ids)
+	if err != nil || len(revisions) == 0 {
+		return snapshot, nil, missing, err
+	}
+	facts, missing, err := store.cachedSessionUsageFacts(cacheCtx, snapshot, revisions, missing)
+	if err != nil {
+		return snapshot, nil, ids, ctx.Err()
+	}
+	return snapshot, facts, missing, nil
 }
 
 func (store *Analytics) cachedSessionUsageFacts(ctx context.Context, snapshot usagedb.UsageSourceSnapshot, revisions map[string]int64, missing []string) ([]*activityUsageFact, []string, error) {

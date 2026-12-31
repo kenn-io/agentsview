@@ -290,12 +290,13 @@ func TestSessionUsageWithSubagentsPreservesOutputOnlyTokensAcrossSnapshots(
 		"the breakdown identifies the transcript that supplied the snapshot")
 }
 
+//nolint:tparallel // The cases share one cache and run in order.
 func TestSessionUsageRollupBypassesBulkReads(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	seedSubagentUsageFixture(t, d)
 	ids := []string{subagentParentID, subagentChildAID, subagentChildBID}
-	snapshot, _, missing, err := d.CaptureCachedUsageSessions(t.Context(), ids)
+	snapshot, _, missing, err := d.CaptureCachedUsageSessions(t.Context(), t.Context(), ids)
 	require.NoError(t, err)
 	require.ElementsMatch(t, ids, missing)
 	cache, release, err := d.UsageCache.AcquireGeneration(t.Context(), snapshot.DatabaseID)

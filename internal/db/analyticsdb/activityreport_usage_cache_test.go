@@ -355,7 +355,7 @@ func TestActivityReportWithoutCandidatesLeavesUsageCacheEmpty(t *testing.T) {
 func fillSessionUsage(t *testing.T, d *Analytics, ids []string) {
 	t.Helper()
 	ctx := t.Context()
-	snapshot, _, _, err := d.CaptureCachedUsageSessions(ctx, ids)
+	snapshot, _, _, err := d.CaptureCachedUsageSessions(ctx, ctx, ids)
 	require.NoError(t, err)
 	cache, release, err := d.UsageCache.AcquireGeneration(ctx, snapshot.DatabaseID)
 	require.NoError(t, err)
@@ -513,4 +513,38 @@ func TestGetSessionUsageRowsRefreshesMessagesAndEvents(t *testing.T) {
 		{Source: "request", Model: "model", OutputTokens: 19, OccurredAt: "2026-06-16T10:16:00Z", DedupKey: "event"},
 	}))
 	read(33, 7, 7, 19)
+}
+
+func TestGetSessionUsageRowsReadsArchiveWhenUsageCacheIsBusy(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedActivityUsageParity(t, d)
+	ids := []string{"a", "b"}
+	fillSessionUsage(t, d, ids)
+	want, err := d.GetSessionUsageRows(ctx, ids)
+	require.NoError(t, err)
+
+	// A large report can hold every cache reader for longer than a request.
+	snapshot, _, _, err := d.CaptureCachedUsageSessions(ctx, ctx, ids)
+	require.NoError(t, err)
+	cache, release, err := d.UsageCache.AcquireGeneration(ctx, snapshot.DatabaseID)
+	require.NoError(t, err)
+	defer release()
+	for range db.UsageCacheReaderConns {
+		conn, err := cache.DB.Conn(ctx)
+		require.NoError(t, err)
+		defer conn.Close()
+	}
+
+	deadlined, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	got, err := d.GetSessionUsageRows(deadlined, ids)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+
+	canceled, cancelNow := context.WithCancel(ctx)
+	time.AfterFunc(time.Second, cancelNow)
+	_, err = d.GetSessionUsageRows(canceled, ids)
+	require.ErrorIs(t, err, context.Canceled)
 }

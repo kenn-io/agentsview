@@ -1162,8 +1162,8 @@ later push refreshes changed sessions and their snapshot peers on the next read.
 Pricing changes rebuild affected prices during reads. Pushes do no cache work.
 Per-session detail continues to read archive rows. On SQLite, combined usage
 for a session and its subagents reads `usage_facts` for sessions whose facts
-are current and archive rows for the rest, or for all if the cache fails. It
-never fills the cache. PostgreSQL and ClickHouse read their own stores.
+are current and archive rows for the rest, or for all if the cache fails or is
+still busy halfway to the request deadline. It never fills the cache. PostgreSQL and ClickHouse read their own stores.
 
 PostgreSQL stores its disposable cache under the configured data directory,
 partitioned by a credential-free target fingerprint and the change journal's
