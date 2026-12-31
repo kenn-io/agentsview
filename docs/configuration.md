@@ -20,7 +20,7 @@ environment variable.
 ├── sessions.db      # SQLite database (WAL mode)
 ├── assets/          # Images stored outside SQLite
 ├── vectors.db       # Semantic-search vector index (when [vector] is enabled)
-├── usage-cache-v24-<id>.db # Disposable usage-aggregate cache
+├── usage-cache-v26-<id>.db # Disposable usage-aggregate cache
 ├── usage-postgres/  # Disposable PostgreSQL usage caches
 ├── telemetry-install-id # Application installation ID
 ├── config.toml      # Configuration file
@@ -43,7 +43,7 @@ before it rotates the log. Log writers share `debug.log.rotate.lock` and wait
 while rotation holds it exclusively. If the lock is busy or the backup fails,
 AgentsView leaves the active log as it is.
 
-`usage-cache-v24-<id>.db` and `usage-postgres/` hold derived usage aggregates.
+`usage-cache-v26-<id>.db` and `usage-postgres/` hold derived usage aggregates.
 You can safely delete them when no AgentsView process is running, and the next
 usage query rebuilds them automatically. When you back up your data, include
 `sessions.db` for session history, `assets/` for images stored outside SQLite,
@@ -2200,9 +2200,9 @@ root. Each home's metadata paths stay separate from the shared transcript root.
 
 The **Session Providers** section of the **Settings** page edits the same lists.
 Adding or removing a home there updates `homes` in that provider's
-`[agents.<id>]` table in `config.toml`. Provider-home changes take effect after
-the AgentsView daemon restarts, and a push watcher that owns the archive without
-a daemon must also restart.
+`[agents.<id>]` table in `config.toml`. Provider-home changes apply to the running
+AgentsView daemon right away; a push watcher that owns the archive without a
+daemon must still restart to read the updated `config.toml`.
 
 ![Codex alternate homes in Session Providers settings](/docs/assets/generated/screenshots/settings-agent-homes.png)
 
@@ -2671,6 +2671,9 @@ once per database handle. Reopening the archive with the sidecar restores the
 index and its triggers.
 
 ### Schema tables
+
+This table lists the main tables in `sessions.db` (the full schema defines
+additional supporting tables and indexes).
 
 | Table                | Purpose                                                                      |
 | -------------------- | ---------------------------------------------------------------------------- |

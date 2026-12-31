@@ -1799,12 +1799,14 @@ Response excerpt:
     }
   },
   "projects": {
-    "agentsview": {
+    "pl1:sha256:333e5f19bc8ed34f56fa89e51a9307bbc972d173498993ed02e564d32162196f": {
+      "display_label": "agentsview",
       "resolution": "resolved",
       "identity": {
-        "key": "sha256:97879729c8ab311e9d4b28941e3a04830b28c527f00af53f2270212eccdbbd39",
-        "key_source": "git_remote",
-        "normalized_remote": "github.com/acme/agentsview"
+        "key": "p1:sha256:eb8c8bb90c27de41cdfb780f4c756cc4c3b9faf4f7c785c9f6afa7e160c2112c",
+        "kind": "git_remote",
+        "normalized_remote": "github.com/acme/agentsview",
+        "repository_key": "repo1:sha256:8a7da005b67fa8300b6072fd3a38629dc4505097258f7fb4398bf4cfd670df10"
       }
     }
   },
@@ -1826,7 +1828,8 @@ Response excerpt:
     "output_tokens": 84231,
     "cost": {"microdollars": 12340000},
     "automated_sessions": 3,
-    "interactive_sessions": 15
+    "interactive_sessions": 15,
+    "subagent_sessions": 0
   },
   "buckets": [
     {
@@ -1836,17 +1839,19 @@ Response excerpt:
       "agent_minutes": 52.0,
       "output_tokens": 12000,
       "cost": {"microdollars": 1870000},
+      "subagent_at_peak": 0,
       "automated_at_peak": 1,
       "interactive_at_peak": 3
     }
   ],
-  "by_project": [{"key": "agentsview", "agent_minutes": 96.4, "cost": {"microdollars": 4200000}}],
+  "by_project": [{"project_key": "pl1:sha256:333e5f19bc8ed34f56fa89e51a9307bbc972d173498993ed02e564d32162196f", "key": "agentsview", "agent_minutes": 96.4, "cost": {"microdollars": 4200000}}],
   "by_model": [{"key": "claude-sonnet-4-6", "agent_minutes": 80.0, "cost": {"microdollars": 3100000}}],
   "by_agent": [{"key": "codex", "agent_minutes": 64.0, "cost": {"microdollars": 2850000}}],
-  "by_branch": [{"project": "agentsview", "branch": "main", "agent_minutes": 96.4, "cost": {"microdollars": 4200000}}],
+  "by_branch": [{"project_key": "pl1:sha256:333e5f19bc8ed34f56fa89e51a9307bbc972d173498993ed02e564d32162196f", "project": "agentsview", "branch": "main", "agent_minutes": 96.4, "cost": {"microdollars": 4200000}}],
   "by_session": [
     {
       "session_id": "codex:abc",
+      "project_key": "pl1:sha256:333e5f19bc8ed34f56fa89e51a9307bbc972d173498993ed02e564d32162196f",
       "title": "Update docs",
       "project": "agentsview",
       "agent": "codex",
@@ -1858,7 +1863,8 @@ Response excerpt:
       "first_active": "2026-06-20T15:04:00Z",
       "last_active": "2026-06-20T15:38:00Z",
       "timing_quality": "timed",
-      "is_automated": false
+      "is_automated": false,
+      "is_subagent": false
     }
   ]
 }
