@@ -1613,6 +1613,11 @@ func (c *UsageFillCoordinator) copyCursorThrough(ctx context.Context, target int
 func (c *UsageFillCoordinator) ReadCursorBatch(
 	ctx context.Context, from, target int64,
 ) ([]usageCursorInstall, bool, error) {
+	release, err := c.Archive.AcquireBulkRead(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	defer release()
 	archiveTx, err := c.Archive.Reader().BeginTx(
 		ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {

@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
@@ -254,22 +254,22 @@ func BenchmarkUsageHourly(b *testing.B) {
 }
 
 func TestUsagePageWhileBulkBusy(t *testing.T) {
-	d, err := archivedb.Wrap(usagefixture.Open(t), nil)
-	require.NoError(t, err)
-	usagefixture.SeedPage(t, d.Usage, 10)
-	s := &Server{db: d, sessions: service.NewReadOnlyBackend(d)}
-	_, err = d.WriteSessionBatch([]db.SessionBatchWrite{{
-		Session:   db.Session{ID: "plan", Project: "project", Agent: "codex-cloud", StartedAt: new("2026-08-10T09:00:00Z"), UserMessageCount: 2},
-		PlanUsage: coretest.RootPlanUsage(), ReplaceMessages: true, DataVersion: 1,
-	}})
-	require.NoError(t, err)
-	for range db.BulkReadSlots {
-		release, err := d.AcquireBulkRead(t.Context())
+	synctest.Test(t, func(t *testing.T) {
+		d, err := archivedb.Wrap(usagefixture.Open(t), nil)
 		require.NoError(t, err)
-		defer release()
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	_, err = readUsageDayTotalsPage(ctx, s, "2026-08-04")
-	require.NoError(t, err)
+		usagefixture.SeedPage(t, d.Usage, 10)
+		s := &Server{db: d, sessions: service.NewReadOnlyBackend(d)}
+		_, err = d.WriteSessionBatch([]db.SessionBatchWrite{{
+			Session:   db.Session{ID: "plan", Project: "project", Agent: "codex-cloud", StartedAt: new("2026-08-10T09:00:00Z"), UserMessageCount: 2},
+			PlanUsage: coretest.RootPlanUsage(), ReplaceMessages: true, DataVersion: 1,
+		}})
+		require.NoError(t, err)
+		for range db.BulkReadSlots {
+			release, err := d.AcquireBulkRead(t.Context())
+			require.NoError(t, err)
+			defer release()
+		}
+		_, err = readUsageDayTotalsPage(t.Context(), s, "2026-08-04")
+		require.NoError(t, err)
+	})
 }
