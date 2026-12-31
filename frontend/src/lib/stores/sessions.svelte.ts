@@ -1319,29 +1319,47 @@ class SessionsStore {
     }
   }
 
+  /** Step to the previous or next listed session, loading a trimmed
+   *  conversation that the step enters or leaves before choosing. */
   navigateSession(delta: number, filter?: (s: Session) => boolean) {
-    this.navigationEpoch++;
-    const list = filter ? this.sessions.filter(filter) : this.sessions;
-    if (list.length === 0) return;
-    const idx = list.findIndex((s) => s.id === this.activeSessionId);
-    if (idx === -1) {
-      // No active session at all — do nothing (preserve no-op behavior).
-      if (this.activeSessionId === null) return;
-      // Active session exists but isn't in the filtered list (e.g. viewing
-      // an unstarred session while starred-only filter is on) — jump to
-      // an edge so the keyboard shortcut doesn't silently fail.
-      const edge = delta > 0 ? 0 : list.length - 1;
-      const id = list[edge]!.id;
-      this.setActiveSession(id);
-      void this.hydrateSelectedIndexOnlySession(id);
+    const epoch = ++this.navigationEpoch;
+    const from = this.activeSessionId;
+    const to = this.stepTarget(delta, filter);
+    const trees = this.trimmedTreesBetween(from, to);
+    if (!trees.length) {
+      if (to !== undefined) this.selectSession(to);
       return;
     }
-    const next = idx + delta;
-    if (next >= 0 && next < list.length) {
-      const id = list[next]!.id;
-      this.setActiveSession(id);
-      void this.hydrateSelectedIndexOnlySession(id);
-    }
+    void Promise.all(trees.map((id) => this.loadTree(id))).then(() => {
+      if (this.navigationEpoch !== epoch || this.activeSessionId !== from) return;
+      // A tree that failed to load, or lost to a newer list load, stays trimmed.
+      if (trees.some((id) => this.byId.get(id)?.omitted_descendants)) return;
+      const next = this.stepTarget(delta, filter);
+      if (next !== undefined) this.selectSession(next);
+    });
+  }
+
+  // The listed session one step from the open one, if any.
+  private stepTarget(delta: number, filter?: (s: Session) => boolean): string | undefined {
+    const list = filter ? this.sessions.filter(filter) : this.sessions;
+    const idx = list.findIndex((s) => s.id === this.activeSessionId);
+    if (idx !== -1) return list[idx + delta]?.id;
+    // No active session at all — do nothing (preserve no-op behavior).
+    if (this.activeSessionId === null) return undefined;
+    // Active session exists but isn't in the filtered list (e.g. viewing
+    // an unstarred session while starred-only filter is on) — jump to
+    // an edge so the keyboard shortcut doesn't silently fail.
+    return list[delta > 0 ? 0 : list.length - 1]?.id;
+  }
+
+  // Trimmed conversations that a step between two sessions enters or leaves.
+  private trimmedTreesBetween(from: string | null, to: string | undefined): string[] {
+    const left = from ? findPublicRoots(from, this.byId) : [];
+    const entered = to ? findPublicRoots(to, this.byId) : [];
+    return [...left, ...entered].filter(
+      (id) =>
+        !(left.includes(id) && entered.includes(id)) && this.byId.get(id)?.omitted_descendants,
+    );
   }
 
   setProjectFilter(project: string) {

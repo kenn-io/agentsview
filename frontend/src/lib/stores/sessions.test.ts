@@ -939,6 +939,44 @@ describe("SessionsStore", () => {
       },
     );
 
+    const children = Array.from({ length: 51 }, (_, i) => row(`c${i}`, "root"));
+    const capped = [
+      row("root", undefined, { omitted_descendants: 1 }),
+      ...children.slice(0, 50),
+      row("next"),
+    ];
+
+    it.each([
+      { key: "[", from: "next", delta: -1 },
+      { key: "]", from: "c49", delta: 1 },
+    ])(
+      "loads the conversation before $key steps from $from, with no sidebar",
+      async ({ from, delta }) => {
+        serve(capped, [row("root"), ...children]);
+        await sessions.load();
+        sessions.selectSession(from);
+
+        sessions.navigateSession(delta);
+
+        await vi.waitFor(() => expect(sessions.activeSessionId).toBe("c50"));
+      },
+    );
+
+    it("drops a step the user has moved on from while the conversation loaded", async () => {
+      serve(capped);
+      await sessions.load();
+      sessions.selectSession("next");
+      const late = Promise.withResolvers<{ sessions: object[]; total: number }>();
+      api.getSidebarSessionIndex.mockReturnValueOnce(late.promise);
+
+      sessions.navigateSession(-1);
+      sessions.selectSession("c3");
+      late.resolve({ sessions: [row("root"), ...children], total: 1 });
+      await settled();
+
+      expect(sessions.activeSessionId).toBe("c3");
+    });
+
     it.each(["list", "session"])(
       "puts an omitted session under its conversation when the %s arrives first",
       async (first) => {
