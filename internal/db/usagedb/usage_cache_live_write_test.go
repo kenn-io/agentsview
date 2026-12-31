@@ -129,6 +129,9 @@ func TestUsageSummarySurvivesArchiveWriteDuringRollupBuild(t *testing.T) {
 func TestUsageCacheBackfillCompletesUnderConcurrentArchiveWrites(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
+	// Only the backfill should trigger the writes below. A notification
+	// can run the same callbacks after WaitUsageCacheBackfill returns.
+	database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
 	for index := range 4 {
 		id := "churn-" + strconv.Itoa(index)
 		seedLiveWriteSession(t, database, id, "project",
