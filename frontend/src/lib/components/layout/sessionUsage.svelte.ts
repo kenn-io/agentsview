@@ -246,7 +246,7 @@ export class SessionUsage {
       return;
     }
     // Track retry ticks so a scheduled 503 data_preparing retry reruns this effect.
-    this.costRetryNonce;
+    void this.costRetryNonce;
     const id = session.id;
     const key = usageFetchKey(session);
     if (id !== this.costSessionId) {

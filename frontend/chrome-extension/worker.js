@@ -78,7 +78,7 @@ function connect() {
     void request(message, port);
   });
   port.onDisconnect.addListener(() => {
-    chrome.runtime.lastError;
+    void chrome.runtime.lastError;
     connection = undefined;
     setTimeout(connect, 5000);
   });

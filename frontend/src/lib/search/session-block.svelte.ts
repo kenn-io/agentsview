@@ -10,7 +10,7 @@ export function searchBlock(key: string | undefined) {
   return attachSearchBlock(key, () => {
     // Re-selecting the only match is a new reveal too. It releases a manual
     // native-disclosure override without repainting every other mounted block.
-    if (current) inSessionSearch.navigationRevision;
+    if (current) void inSessionSearch.navigationRevision;
     return {
       query: inSessionSearch.isActive ? inSessionSearch.debouncedQuery : "",
       wholeWord: inSessionSearch.wholeWord,
