@@ -163,6 +163,12 @@ func preferNewestCodexDiscoveredFile(
 				return preferred
 			}
 		}
+		// A backup can be touched after the live copy has grown.
+		if candidate.Agent == parser.AgentCodex {
+			if later, compared := codex.LaterRolloutCopy(candidate.Path, current.Path); compared {
+				return later
+			}
+		}
 		candMTime, candOK := discoveredFileMTime(candidate.Path)
 		currMTime, currOK := discoveredFileMTime(current.Path)
 		if candOK && currOK && candMTime != currMTime {

@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 )
 
 // ProviderAgentSkipCacheKey prevents providers with overlapping roots or a
@@ -33,7 +34,7 @@ const longerCopySkipMarker = "?longer_copy"
 // VS Code Copilot when a prompt is edited, Oh My Pi when it discards a failed
 // reply (discardEntryDurably in can1357/oh-my-pi at 197d70f47b60), and Codex
 // when a rollout is migrated (rollout_migration.rs in openai/codex at
-// f8cc658d4616).
+// f8cc658d4616). For Codex, KeepBetterCopy compares the ends instead.
 //
 // Checked in the producers' sources on 2026-12-25:
 //   - Pi rewrites a file only to upgrade its version, which keeps all messages:
@@ -50,7 +51,24 @@ func AppendOnlyTranscripts(agent parser.AgentType) bool {
 	return agent == parser.AgentPi || agent == parser.AgentQwen || agent == parser.AgentRovo
 }
 
-// keepLongerCopy marks a write of s to yield to a longer copy, and reports
+// ComparesCopies reports whether copies of an agent's session file in several
+// folders are compared, so that an older one does not replace the archive.
+func ComparesCopies(agent parser.AgentType) bool {
+	return AppendOnlyTranscripts(agent) || agent == parser.AgentCodex
+}
+
+// KeepBetterCopy marks a write of s to yield to a better copy. A migrated Codex
+// rollout is shorter than a backup from before and still the newer one, so there
+// the later end decides.
+func KeepBetterCopy(s *db.Session) {
+	if s.Agent == string(parser.AgentCodex) {
+		s.KeepLaterCopy()
+	} else {
+		s.KeepLongerCopy()
+	}
+}
+
+// keepLongerCopy marks a write of s to yield to a better copy, and reports
 // whether the archive already holds one. A rebuild first compares the copies it
 // reads with each other, so there it only notes the session.
 func (w *Writer) keepLongerCopy(ctx context.Context, s *db.Session) (bool, error) {
@@ -58,9 +76,13 @@ func (w *Writer) keepLongerCopy(ctx context.Context, s *db.Session) (bool, error
 	if err == nil && stored != nil && w.fromEarlierRovoRoot(s, stored) {
 		return false, nil
 	}
-	s.KeepLongerCopy()
-	if err != nil || stored == nil || stored.FilePath == nil ||
-		!s.YieldsTo(*stored.FilePath, stored.MessageCount, stored.DataVersion) {
+	// Discovery ranks a labeled Codex run home before the other copies.
+	if s.Agent == string(parser.AgentCodex) && s.FilePath != nil &&
+		codex.CodexLabeledSource(w.Sources().AgentDirs[parser.AgentCodex], *s.FilePath) {
+		return false, nil
+	}
+	KeepBetterCopy(s)
+	if err != nil || stored == nil || !s.YieldsTo(*stored) {
 		return false, err
 	}
 	if w.LongerArchived != nil {

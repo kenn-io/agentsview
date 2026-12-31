@@ -366,11 +366,11 @@ func (fp *Processor) RestoreLongerCopies(ctx context.Context, rebuilt, archive *
 		if stored, err = archive.GetSessionFull(ctx, id.(string)); err != nil {
 			return false
 		}
-		if kept == nil || kept.DeletedAt != nil || stored == nil || stored.DeletedAt != nil || stored.FilePath == nil {
+		if kept == nil || kept.DeletedAt != nil || stored == nil || stored.DeletedAt != nil {
 			return true
 		}
-		kept.KeepLongerCopy()
-		if kept.YieldsTo(*stored.FilePath, stored.MessageCount, stored.DataVersion) {
+		sessionwrite.KeepBetterCopy(kept)
+		if kept.YieldsTo(*stored) {
 			shorter = append(shorter, id.(string))
 		}
 		return true
@@ -385,7 +385,7 @@ func (fp *Processor) RestoreLongerCopies(ctx context.Context, rebuilt, archive *
 // longerCopyKept reports whether file lost to a longer copy before and has not
 // changed since. A rebuild has to compare its copies again.
 func (fp *Processor) longerCopyKept(file parser.DiscoveredFile) bool {
-	if !sessionwrite.AppendOnlyTranscripts(file.Agent) || fp.Writer.ArchiveStore != nil || fp.ForceParseBypassesCache(file) {
+	if !sessionwrite.ComparesCopies(file.Agent) || fp.Writer.ArchiveStore != nil || fp.ForceParseBypassesCache(file) {
 		return false
 	}
 	info, err := os.Stat(file.Path)

@@ -1723,6 +1723,11 @@ func preferCodexSource(candidate, current parser.SourceRef) bool {
 	if preferred, compared := PreferLabeledCodexSource(candidate, current); compared {
 		return preferred
 	}
+	if candidate.Provider == parser.AgentCodex {
+		if later, compared := LaterRolloutCopy(candidate.DisplayPath, current.DisplayPath); compared {
+			return later
+		}
+	}
 	cand := candidate.Opaque.(codexSource)
 	curr := current.Opaque.(codexSource)
 	if cand.Layout != curr.Layout {

@@ -95,7 +95,7 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if err := w.ApplyRemoteRewritesContext(ctx, &s, msgs); err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	if AppendOnlyTranscripts(pw.Sess.Agent) {
+	if ComparesCopies(pw.Sess.Agent) {
 		kept, err := w.keepLongerCopy(ctx, &s)
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err

@@ -29,21 +29,51 @@ var ErrSessionExcluded = errors.New("session excluded")
 // Upload/import callers should surface a conflict instead of overwriting it.
 var ErrSessionTrashed = errors.New("session trashed")
 
-// ErrLongerCopyStored reports that the archive holds more messages of the same
-// session from another copy of its file. The caller skips the shorter copy.
+// ErrLongerCopyStored reports that the archive prefers what it has of the same
+// session from another copy of its file. The caller skips this copy.
 var ErrLongerCopyStored = errors.New("session has a longer copy in the archive")
 
 // KeepLongerCopy makes a write of s fail with ErrLongerCopyStored when the
 // archive holds a copy that YieldsTo prefers.
-func (s *Session) KeepLongerCopy() { s.keepLongerCopy = true }
+func (s *Session) KeepLongerCopy() { s.keepCopy = keepLongerCopy }
 
-// YieldsTo reports whether a write that keeps the longer copy leaves the stored
-// one in place: it has more messages and comes from a file with the same name
-// in another folder. Counts from another parser version are not comparable.
-func (s Session) YieldsTo(storedPath string, storedMessages, storedDataVersion int) bool {
-	return s.keepLongerCopy && s.FilePath != nil && storedDataVersion == DataVersion &&
-		storedMessages > s.MessageCount && storedPath != *s.FilePath &&
-		sourceFileName(storedPath) == sourceFileName(*s.FilePath)
+// KeepLaterCopy is KeepLongerCopy for an agent that can remove messages from a
+// file. There the copy that goes on later is the newer one, whatever its length.
+func (s *Session) KeepLaterCopy() { s.keepCopy = keepLaterCopy }
+
+type copyRule int
+
+const (
+	keepLongerCopy copyRule = iota + 1
+	keepLaterCopy
+)
+
+// YieldsTo reports whether a write that keeps the better copy leaves the stored
+// one in place: it has more messages, or ends later, and comes from a file with
+// the same name in another folder. Rows from another parser version are not
+// comparable.
+func (s Session) YieldsTo(stored Session) bool {
+	if s.FilePath == nil || stored.FilePath == nil || stored.DataVersion != DataVersion ||
+		*stored.FilePath == *s.FilePath || sourceFileName(*stored.FilePath) != sourceFileName(*s.FilePath) {
+		return false
+	}
+	switch s.keepCopy {
+	case keepLongerCopy:
+		return stored.MessageCount > s.MessageCount
+	case keepLaterCopy:
+		return endsLater(stored.EndedAt, s.EndedAt)
+	}
+	return false
+}
+
+// endsLater compares times, because stored ones differ in their precision.
+func endsLater(a, b *string) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	first, errA := ParseTimestamp(*a)
+	second, errB := ParseTimestamp(*b)
+	return errA == nil && errB == nil && first.After(second)
 }
 
 // sourceFileName returns the last element of a path from any operating system.
@@ -499,9 +529,9 @@ type Session struct {
 	TranscriptRevision   *string `json:"transcript_revision,omitempty"`
 	CreatedAt            string  `json:"created_at"`
 
-	// keepLongerCopy is transient write intent; see KeepLongerCopy. Hosted
+	// keepCopy is transient write intent; see KeepLongerCopy. Hosted
 	// content revisions hash the exported fields of a session.
-	keepLongerCopy bool
+	keepCopy copyRule
 	// PreserveSessionName is transient write intent. Parser write paths set it
 	// when a provider supplied no authoritative title signal, so an upsert
 	// retains an existing session_name while a new row can still use the
@@ -1498,17 +1528,18 @@ func UpsertSessionExec(
 	var previousParent sql.NullString
 	var previousRelationship, previousStructuredPRLinks string
 	var previousSpawnLinked bool
-	var previousDataVersion, previousMessageCount int
-	var previousFilePath string
+	var previousDataVersion int
+	var previousCopy Session
 	var deletedAt, sourceMissingAt sql.NullString
 	err = tx.QueryRowContext(ctx,
-		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version, message_count, COALESCE(file_path, '') "+
+		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version, message_count, file_path, ended_at "+
 			"FROM sessions WHERE id = ?", s.ID,
 	).Scan(
 		&previousProject, &previousSessionName, &deletedAt, &sourceMissingAt, &previousAutomated,
 		&previousParent, &previousRelationship, &previousStructuredPRLinks, &previousSpawnLinked, &previousDataVersion,
-		&previousMessageCount, &previousFilePath,
+		&previousCopy.MessageCount, &previousCopy.FilePath, &previousCopy.EndedAt,
 	)
+	previousCopy.DataVersion = previousDataVersion
 	result := SessionUpsertResult{
 		Inserted:                 errors.Is(err, sql.ErrNoRows),
 		StructuredPRLinksChanged: err == nil && previousStructuredPRLinks != EncodePRLinks(s.PRLinks),
@@ -1537,7 +1568,7 @@ func UpsertSessionExec(
 	if deletedAt.Valid {
 		return SessionUpsertResult{}, ErrSessionTrashed
 	}
-	if s.YieldsTo(previousFilePath, previousMessageCount, previousDataVersion) {
+	if s.YieldsTo(previousCopy) {
 		return SessionUpsertResult{}, ErrLongerCopyStored
 	}
 	// Only page-shaped IDs can inherit a thread's trash. Ordinary writes

@@ -5560,8 +5560,15 @@ func (e *Engine) reconciliationCandidate(ctx context.Context,
 		if codexLayoutForPath(path) == parser.CodexLayoutDated {
 			preference1 = 1
 		}
-		// Match discovery: dated layout, then plain rollout, then path.
+		// Match discovery: dated layout, then plain rollout, then path. Discovery
+		// puts the copy that ends later first. A scan has no time to read every
+		// file, so the larger one stands in for it here.
 		preference2 = boolPreference(!strings.HasSuffix(path, ".jsonl.zst"))
+		if agent == parser.AgentCodex {
+			if info, err := os.Stat(statPath); err == nil {
+				preference3 = info.Size()
+			}
+		}
 	}
 	if sourcefile.IsOpenCodeFormatAgent(agent) && !claudeFormat {
 		if statPath == path {

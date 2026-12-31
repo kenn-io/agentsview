@@ -202,7 +202,9 @@ the routine audit waits for AC power, while required archive rebuilds still run.
   additional historical keys you own.
 - Filesystem machine keys do **not** namespace session IDs. If you copy the same
   native session into two configured roots, AgentsView still deduplicates it
-  by the agent's native session ID.
+  by the agent's native session ID. For Codex, the copy that goes on later is
+  the one you see, so an older backup does not replace a session that is still
+  growing.
 - The filesystem watcher normally detects a newly transported or changed file.
   Agents with partial watch coverage are also reconciled every 15 minutes, and
   a daily archive audit covers the rest; see
