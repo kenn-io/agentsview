@@ -577,7 +577,6 @@ type childSession struct {
 }
 
 type childSessionsOut struct {
-	Total      int            `json:"total"`
 	NextCursor *int           `json:"next_cursor,omitempty"`
 	Sessions   []childSession `json:"sessions"`
 }
@@ -593,7 +592,7 @@ func (t *toolset) childSessions(
 	if err != nil {
 		return nil, childSessionsOut{}, err
 	}
-	out := childSessionsOut{Total: len(children)}
+	out := childSessionsOut{}
 	err = fitPage(ctx, in.Cursor, len(children), &out.NextCursor, func(w rowWindow) any {
 		rows := takeRows(&w, children)
 		out.Sessions = make([]childSession, 0, len(rows))

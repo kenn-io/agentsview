@@ -189,7 +189,6 @@ func TestChildSessionPages(t *testing.T) {
 	for in := (childSessionsIn{SessionID: "parent"}); ; {
 		_, page, err := ts.childSessions(t.Context(), nil, in)
 		require.NoError(t, err)
-		require.Equal(t, 100, page.Total)
 		require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
 		require.NotEmpty(t, page.Sessions)
 		for _, child := range page.Sessions {

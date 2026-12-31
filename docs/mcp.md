@@ -590,8 +590,7 @@ version 35 or later). Both tools report an error when the backend lacks
 [commit links](/docs/session-api/#commit-lookups).
 
 `get_child_sessions` returns the sub-agent and fork sessions started from
-`session_id`, along with each child's `relationship` and the `total` child
-count.
+`session_id`, along with each child's `relationship`.
 
 `get_child_sessions`, `list_sessions`, `search_sessions`, `get_usage_summary`,
 `get_skill_usage`, `get_tool_usage`, `get_commit_sessions`, `get_recent_edits`,
