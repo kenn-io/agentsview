@@ -335,20 +335,22 @@ func TestGenerateClaude_FileMentions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script test not supported on windows")
 	}
-	t.Chdir(t.TempDir())
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("TMPDIR", dir)
 	require.NoError(t, os.WriteFile("notes.txt", []byte("notes"), 0o600))
 	const script = `#!/bin/sh
-test ! -e notes.txt || exit 1
+test ! -e notes.txt && test ! -e ../notes.txt || exit 1
 read -r prompt
-test "$prompt" = '\@/report.txt @notes.txt' || exit 2
+test "${prompt% *}" = '\@/report.txt @notes.txt' || exit 2
 printf '{"type":"result","result":"%s"}' "$(pwd -P)"
 `
 	require.NoError(t, os.WriteFile("claude", []byte(script), 0o755))
 
-	result, err := generateClaude(t.Context(), "./claude", "@/report.txt @notes.txt", nil)
+	result, err := generateClaude(t.Context(), "./claude", "@/report.txt @notes.txt @..#L1", nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, result.Content)
-	assert.NoDirExists(t, result.Content)
+	assert.NoDirExists(t, filepath.Dir(result.Content))
 }
 
 func TestGenerateClaude_CLIFlags(t *testing.T) {

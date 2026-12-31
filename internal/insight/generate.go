@@ -269,6 +269,11 @@ func generateClaude(
 		return Result{}, fmt.Errorf("create Claude working directory: %w", err)
 	}
 	defer os.RemoveAll(dir)
+	// Claude treats @..#L1 as a request to list the parent directory.
+	cwd := filepath.Join(dir, "cwd")
+	if err := os.Mkdir(cwd, 0o700); err != nil {
+		return Result{}, fmt.Errorf("create Claude working subdirectory: %w", err)
+	}
 
 	cmd := consolewindow.CommandContext(
 		ctx, path,
@@ -276,7 +281,7 @@ func generateClaude(
 		"--no-session-persistence",
 		"--tools", "",
 	)
-	cmd.Dir = dir
+	cmd.Dir = cwd
 	cmd.Env = agentEnv()
 	cmd.Stdin = strings.NewReader(agentcli.EscapeClaudeMentions(prompt))
 
