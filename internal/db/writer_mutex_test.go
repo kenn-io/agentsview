@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
@@ -53,9 +54,13 @@ func TestOpenWriterStep(t *testing.T) {
 	t.Cleanup(func() { *after = previous })
 	output := coretest.CaptureLog(t)
 	*after = 0
-	d, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
+	var steps []string
+	d, err := db.OpenWithProgress(t.Context(), filepath.Join(t.TempDir(), "sessions.db"), config.ArchiveContentFull, func(p db.OpenProgress) {
+		steps = append(steps, p.Detail)
+	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	assert.Subset(t, steps, []string{"Installing the secret scan index and database triggers", "Updating database indexes and triggers"})
 	assert.Regexp(t, `archive writer held for .*: step=.+ callers=db\.\(\*DB\)\.init:`, output.String())
 }
 
