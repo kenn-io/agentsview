@@ -332,7 +332,6 @@ type DB struct {
 	CacheGeneration      atomic.Uint64
 	ConversationTestHook func()
 	repairBatchHook      func()
-	optimizeStatistics   func(context.Context, *WriteHandle) error
 	TrendsDisk           kept.Disk
 	trendsDiskOnce       sync.Once
 	heldFills            ReaderLane // analytics fills running past their requests
@@ -5462,7 +5461,6 @@ func openAndInitDSN(
 	db := &DB{
 		path:               path,
 		deferToolIndex:     options.deferToolIndex,
-		optimizeStatistics: optimizeStatisticsLocked,
 		searchRepairQueued: make(chan struct{}, 1),
 	}
 	var reader *sql.DB

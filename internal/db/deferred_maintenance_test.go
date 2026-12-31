@@ -111,7 +111,7 @@ func TestDeferredMaintenanceWriterTurns(t *testing.T) {
 
 	var done chan struct{}
 	var writeErr error
-	d.optimizeStatistics = func(turnCtx context.Context, w *WriteHandle) error {
+	err = d.runDeferredWriterTurns(ctx, func(turnCtx context.Context, w *WriteHandle) error {
 		if done == nil {
 			_, ok := turnCtx.Deadline()
 			require.True(t, ok)
@@ -138,9 +138,8 @@ func TestDeferredMaintenanceWriterTurns(t *testing.T) {
 			) SELECT count(*) FROM n`)
 			return err
 		}
-	}
-	d.deferredMaintenancePending.Store(true)
-	require.NoError(t, d.RunDeferredMaintenance(ctx))
+	})
+	require.NoError(t, err)
 	require.NotNil(t, done)
 	var saved bool
 	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = 'saved')`).Scan(&saved))
