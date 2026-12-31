@@ -1354,9 +1354,9 @@ func (e *Engine) applyChangedPathSyncLocked(
 	}
 	e.files.FinishSQLiteContainerPass(ctx, true, false)
 	if tombstoneErr != nil {
-		return stats, tombstoned, fmt.Errorf(
-			"watcher source reconciliation: %w", tombstoneErr,
-		)
+		return stats, tombstoned, &missingSourceCheckError{
+			cause: tombstoneErr, paths: prepared.missingPaths,
+		}
 	}
 	e.mu.Lock()
 	e.lastSync = time.Now()

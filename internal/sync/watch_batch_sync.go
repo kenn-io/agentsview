@@ -94,6 +94,29 @@ type watchBatchPlan struct {
 	reasons        filewatch.WatchSyncReasons
 }
 
+// missingSourceCheckError reports that a batch saved every file it could read
+// but could not decide whether its missing files were deleted or moved.
+type missingSourceCheckError struct {
+	cause error
+	paths []string
+}
+
+func (e *missingSourceCheckError) Error() string {
+	return "watcher source reconciliation: " + e.cause.Error()
+}
+
+func (e *missingSourceCheckError) Unwrap() error { return e.cause }
+
+// failedBatchRetryPaths returns the paths a failed batch still has to sync.
+// After a missingSourceCheckError only the missing files are left. Retrying the
+// saved ones would parse and rewrite them again for as long as the check fails.
+func failedBatchRetryPaths(err error, paths []string) []string {
+	if check, ok := errors.AsType[*missingSourceCheckError](err); ok {
+		paths = check.paths
+	}
+	return append([]string(nil), paths...)
+}
+
 func watchBatchReconciliationError(
 	cause error, paths, roots []string, full, lostEvents bool, reasons filewatch.WatchSyncReasons,
 ) error {
@@ -321,7 +344,7 @@ func ApplyWatchBatch(
 			if !filewatch.IsDeferOnly(err) {
 				retry := filewatch.WatchBatch{FullSync: plan.full, LostEvents: plan.lostEvents, Reasons: plan.reasons}
 				if !plan.full {
-					retry.Paths = append([]string(nil), plan.paths...)
+					retry.Paths = failedBatchRetryPaths(err, plan.paths)
 					retry.ReconcileRoots = append(
 						[]string(nil), plan.reconcileRoots...,
 					)
@@ -472,7 +495,7 @@ func (e *Engine) applyWatchBatchLocked(
 			if !filewatch.IsDeferOnly(pathErr) {
 				retry := filewatch.WatchBatch{FullSync: plan.full, LostEvents: plan.lostEvents, Reasons: plan.reasons}
 				if !plan.full {
-					retry.Paths = append([]string(nil), plan.paths...)
+					retry.Paths = failedBatchRetryPaths(pathErr, plan.paths)
 					retry.ReconcileRoots = append(
 						[]string(nil), plan.reconcileRoots...,
 					)
