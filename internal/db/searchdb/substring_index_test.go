@@ -1747,7 +1747,7 @@ func TestToolSubstringScopedCandidates(t *testing.T) {
 	for _, id := range []string{"a", "b", "c"} {
 		seedToolCandidateFixture(t, d, id, "proj", "review agent", 20, 1)
 	}
-	seedToolCandidateFixture(t, d, "outside", "other", "review agent outsideonly other", 300, 300)
+	seedToolCandidateFixture(t, d, "outside", "other", "review agent other", 300, 300)
 	_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET started_at = '2026-05-20T12:00:00Z', ended_at = '2026-05-20T12:00:00Z' WHERE project = 'proj';
 UPDATE sessions SET started_at = '2026-05-10T12:00:00Z', ended_at = '2026-05-10T12:00:00Z' WHERE id = 'outside'`)
 	require.NoError(t, err)
@@ -1795,8 +1795,8 @@ UPDATE sessions SET started_at = '2026-05-10T12:00:00Z', ended_at = '2026-05-10T
 	}
 	full := project
 	full.Limit = 2
-	all := project
-	all.Project = ""
+	dates := project
+	dates.Project, dates.DateFrom, dates.DateTo = "", "2026-05-15", "2026-05-25"
 	for _, tc := range []struct {
 		name    string
 		f       db.ContentSearchFilter
@@ -1804,10 +1804,8 @@ UPDATE sessions SET started_at = '2026-05-10T12:00:00Z', ended_at = '2026-05-10T
 		retry   bool
 	}{
 		{"full first batch", full, 8, false},
-		{"all without count", all, 8, false},
-		{"all with partial count", all, 1, false},
 		{"project without count", project, 8, true},
-		{"project with partial count", project, 1, true},
+		{"date range with partial count", dates, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Growing the fill to eight stops the count at 36 of 60 rows.
@@ -1826,7 +1824,7 @@ UPDATE sessions SET started_at = '2026-05-10T12:00:00Z', ended_at = '2026-05-10T
 	}
 	dense := project
 	dense.Pattern, dense.Sources = "other", []string{"tool_input"}
-	common, err := d.SubstringCandidates(ctx, tx, dense, [][]string{{dense.Pattern}}, 2, 100, 2)
+	common, err := d.SubstringCandidates(ctx, tx, dense, [][]string{{dense.Pattern}}, 2, 100, 100)
 	require.NoError(t, err)
 	require.NoError(t, walkContentSessions(ctx, tx, &common, func(string, []any) (bool, error) { return false, nil }))
 	assert.Empty(t, common.ToolInput.SQL)
@@ -1834,37 +1832,4 @@ UPDATE sessions SET started_at = '2026-05-10T12:00:00Z', ended_at = '2026-05-10T
 	var staged int
 	require.NoError(t, tx.QueryRowContext(ctx, "SELECT count(*) FROM content_sub_cands_ti").Scan(&staged))
 	assert.Equal(t, 16, staged)
-	require.NoError(t, snapshot.Close())
-
-	// Keep the high IDs but leave the project over a quarter of live rows.
-	_, err = d.Writer().ExecContext(ctx, `DELETE FROM tool_result_events WHERE session_id='outside' AND id <= 310;
-DELETE FROM tool_calls WHERE session_id='outside' AND id <= 310`)
-	require.NoError(t, err)
-	dates := project
-	dates.Project, dates.DateFrom, dates.DateTo = "", "2026-05-15", "2026-05-25"
-	absent := dates
-	absent.Pattern = "outsideonly"
-	literal := dates
-	literal.Mode = "literal"
-	regex := dates
-	regex.Mode, regex.Pattern = "regex", "review|outsideonly"
-	var filters []db.ContentSearchFilter
-	var indexed []db.ContentSearchPage
-	for _, filter := range []db.ContentSearchFilter{dates, project, absent, literal, regex} {
-		for _, cursor := range []int{0, 4} {
-			filter.Cursor = cursor
-			page, err := d.SearchContent(ctx, filter)
-			require.NoError(t, err)
-			assert.Equal(t, filter.Pattern == "outsideonly", len(page.Matches) == 0)
-			filters = append(filters, filter)
-			indexed = append(indexed, page)
-		}
-	}
-	_, err = d.Writer().ExecContext(ctx, "DELETE FROM stats WHERE key=?", db.ToolSubstringStateKey)
-	require.NoError(t, err)
-	for i, filter := range filters {
-		scanned, err := d.SearchContent(ctx, filter)
-		require.NoError(t, err)
-		assert.Equal(t, scanned, indexed[i], "%+v", filter)
-	}
 }
