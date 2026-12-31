@@ -72,7 +72,7 @@ func TestReportingSessionCandidates(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 
-	for _, id := range []string{"old", "spanning", "late", "offset", "ongoing", "later"} {
+	for _, id := range []string{"old", "spanning", "late", "offset", "ongoing", "later", "later-null", "later-empty"} {
 		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) {
 			s.StartedAt, s.EndedAt = new("2026-06-15T23:59:00Z"), new("2026-06-15T23:59:30Z")
 			switch id {
@@ -80,11 +80,16 @@ func TestReportingSessionCandidates(t *testing.T) {
 				s.EndedAt = new("2026-06-17T01:00:00Z")
 			case "ongoing":
 				s.EndedAt = nil
+			case "later-null":
+				s.StartedAt, s.EndedAt = new("2026-06-17T00:00:00Z"), nil
+			case "later-empty":
+				s.StartedAt, s.EndedAt = new("2026-06-17T00:00:00Z"), new("")
 			case "later":
 				s.StartedAt, s.EndedAt = new("2026-06-17T00:00:00Z"), new("2026-06-17T00:01:00Z")
 			}
 		})
 	}
+	coretest.TimingInsertToolResultEvent(t, d.DB, "later", 0, 0, "call", "completed", "2026-06-17T00:01:00Z", 0)
 	coretest.TimingInsertToolResultEvent(t, d.DB, "late", 0, 0, "call", "completed", "2026-06-16T00:01:00Z", 0)
 	coretest.TimingInsertToolResultEvent(t, d.DB, "offset", 0, 0, "call", "completed", "2026-06-16T00:01:00-04:00", 0)
 	coretest.SeedMessage(t, d.DB, "ongoing", 1, "user", "2026-06-16T00:02:00Z", "")
@@ -96,6 +101,7 @@ func TestReportingSessionCandidates(t *testing.T) {
 
 	ids, err := d.ReportingSessionCandidates(t.Context(), start, end)
 	require.NoError(t, err)
+	assert.Equal(t, want, db.SortedKeys(ids))
 	_, got, err := d.ActivityReportSessionsFrom(t.Context(), d.Reader(), db.AnalyticsFilter{}, start, end, db.SortedKeys(ids))
 	require.NoError(t, err)
 	assert.Equal(t, want, got)

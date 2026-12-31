@@ -548,14 +548,16 @@ type reportingCandidateQuery struct {
 }
 
 func reportingSessionCandidates(start, end string) []reportingCandidateQuery {
+	const laterStart = `COALESCE(NULLIF(started_at, ''), created_at) >= ?`
+	const excludeLater = ` AND rowid NOT IN (SELECT rowid FROM sessions WHERE ` + laterStart + `)`
 	return []reportingCandidateQuery{
-		{`SELECT id FROM sessions WHERE ended_at >= ?
-			AND rowid NOT IN (SELECT rowid FROM sessions WHERE COALESCE(NULLIF(started_at, ''), created_at) >= ?)`, []any{start, end}},
-		{`SELECT id FROM sessions WHERE ended_at IS NULL`, nil},
-		{`SELECT id FROM sessions WHERE ended_at = ''`, nil},
+		{`SELECT id FROM sessions WHERE ended_at >= ?` + excludeLater, []any{start, end}},
+		{`SELECT id FROM sessions WHERE ended_at IS NULL` + excludeLater, []any{end}},
+		{`SELECT id FROM sessions WHERE ended_at = ''` + excludeLater, []any{end}},
 		{`SELECT session_id FROM tool_result_events
 			WHERE source = 'tool_execution' AND status IN ('completed', 'errored')
-				AND timestamp IS NOT NULL AND timestamp >= ?`, []any{start}},
+				AND timestamp IS NOT NULL AND timestamp >= ?
+				AND session_id NOT IN (SELECT id FROM sessions WHERE ` + laterStart + `)`, []any{start, end}},
 	}
 }
 
