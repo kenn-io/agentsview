@@ -166,11 +166,12 @@ func (t *toolset) qualitySignals(
 		out.Examples = &copyExamples
 		examples = copyExamples.Sessions
 	}
-	err = fitPage(ctx, in.Cursor, len(examples)+len(signals.Trend)+len(signals.ByProject), &out.NextCursor, func(w rowWindow) any {
+	err = fitPage(ctx, in.Cursor, len(examples)+len(signals.Trend)+len(signals.ByAgent)+len(signals.ByProject), &out.NextCursor, func(w rowWindow) any {
 		if out.Examples != nil {
 			out.Examples.Sessions = takeRows(&w, examples)
 		}
 		page.Trend = takeRows(&w, signals.Trend)
+		page.ByAgent = takeRows(&w, signals.ByAgent)
 		page.ByProject = takeRows(&w, signals.ByProject)
 		return out
 	})

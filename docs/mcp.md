@@ -607,7 +607,7 @@ first page. A row larger than the limit comes back alone, over the limit.
 - In `get_tool_usage`, `cursor` pages through `by_tool`, `by_agent`, then
   `trend`.
 - `get_skill_usage` returns skills, then the trend.
-- `get_quality_signals` returns example sessions, then the trend, then projects.
+- `get_quality_signals` returns example sessions, the trend, agents, and projects, in that order.
 - `get_term_trends` returns the same dates for every term on each page.
 - `get_activity_report` has the same size limit. Pass `sessions_next_cursor`
   back as `sessions_cursor`.

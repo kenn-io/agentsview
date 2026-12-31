@@ -390,6 +390,7 @@ func TestReportAnswerPages(t *testing.T) {
 		svc.skills.BySkill = append(svc.skills.BySkill, analyticsdb.SkillUsage{SkillName: key})
 		svc.skills.Trend = append(svc.skills.Trend, analyticsdb.SkillTrendEntry{Date: date, BySkill: map[string]int{key: i}})
 		svc.signals.Trend = append(svc.signals.Trend, analyticsdb.SignalsTrendBucket{Date: date})
+		svc.signals.ByAgent = append(svc.signals.ByAgent, analyticsdb.SignalsAgentRow{Agent: key})
 		svc.signals.ByProject = append(svc.signals.ByProject, analyticsdb.SignalsProjectRow{Project: key})
 		svc.trends.Buckets = append(svc.trends.Buckets, analyticsdb.TrendBucket{Date: date})
 		for j := range svc.trends.Series {
@@ -451,6 +452,7 @@ func TestReportAnswerPages(t *testing.T) {
 					page := decodeStructured[qualitySignalsOut](t, r)
 					examples = append(examples, page.Examples.Sessions...)
 					signals.Trend = append(signals.Trend, page.Signals.Trend...)
+					signals.ByAgent = append(signals.ByAgent, page.Signals.ByAgent...)
 					signals.ByProject = append(signals.ByProject, page.Signals.ByProject...)
 					next = page.NextCursor
 				case ToolGetToolUsage:
@@ -489,6 +491,7 @@ func TestReportAnswerPages(t *testing.T) {
 				require.Equal(t, report.ByProject, projects)
 			case ToolGetQualitySignals:
 				require.Equal(t, svc.examples.Sessions, examples)
+				require.Equal(t, svc.signals.ByAgent, signals.ByAgent)
 				require.Equal(t, svc.signals.ByProject, signals.ByProject)
 				require.Equal(t, svc.signals.Trend, signals.Trend)
 			case ToolGetToolUsage:
