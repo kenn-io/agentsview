@@ -20,6 +20,7 @@ import (
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -385,6 +386,30 @@ func TestToolPayloadRetentionFriction(t *testing.T) {
 			assert.Equal(t, digest.Markdown, saved.Markdown)
 		})
 	}
+}
+
+func TestToolPayloadRetentionKeepsStatusOnlyErrors(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	d.SetArchiveContent(config.ArchiveContentTranscripts)
+	coretest.InsertSession(t, d.DB, "s", "project")
+	coretest.InsertMessages(t, d.DB, db.Message{
+		SessionID: "s", Role: "assistant", Timestamp: time.Now().UTC().Format(time.RFC3339),
+		ToolCalls: []db.ToolCall{{ToolName: "Read", ResultEvents: []db.ToolResultEvent{{Status: "errored", Content: "failed"}}}},
+	})
+	msgs, err := d.GetAllMessages(ctx, "s")
+	require.NoError(t, err)
+	u, err := ingest.ComputeSessionFriction(db.Session{ID: "s"}, msgs, nil, ingest.FrictionOptions{RedactedToolRenderings: true})
+	require.NoError(t, err)
+	require.Len(t, u.Findings, 1)
+	require.Empty(t, u.Findings[0].Text)
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "s", u.Findings, u.RulesVersion, u.Hash))
+
+	coretest.InsertMessages(t, d.DB, db.Message{SessionID: "s", Ordinal: 1, Role: "user", Content: "next"})
+	got, err := frictiondb.New(d.DB).SessionFrictionFindings(ctx, "s")
+	require.NoError(t, err)
+	assert.Equal(t, u.Findings, got)
 }
 
 func TestToolPayloadRetentionPages(t *testing.T) {
