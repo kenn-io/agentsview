@@ -181,7 +181,7 @@ func (w *Writer) WriteBatchContext(
 	}
 	if cleanup != nil {
 		defer func() {
-			// Content can commit before a later usage write fails.
+			// Earlier sessions can commit before a later session fails.
 			if err := finishToolImageCleanup(ctx, cleanup); err != nil {
 				log.Printf("removing expired tool images: %v", err)
 				outcome.ImageCleanupFailed = true
