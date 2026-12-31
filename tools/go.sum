@@ -24,6 +24,7 @@ github.com/yuin/goldmark/v2 v2.2.1 h1:eMEwoRzgYbBlKWfk+lC0qdM60u/Vj8urUlXM0enygk
 github.com/yuin/goldmark/v2 v2.2.1/go.mod h1:G6M4/qOFtfn01/o14BU1UR2Lo5N3S9Qo7xCuz/sHjGQ=
 go.kenn.io/kit v0.82.0 h1:x+gZm2osT/t/ZcIPX1LOlYHnja45Zb7aUSzCWuKVufQ=
 go.kenn.io/kit v0.82.0/go.mod h1:MVFLR5YWX3cwJXITay94pfXHEHDM76fmpwhhTQmGziU=
+go.kenn.io/kit v0.84.0/go.mod h1:MVFLR5YWX3cwJXITay94pfXHEHDM76fmpwhhTQmGziU=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
 go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
 golang.org/x/mod v0.44.0 h1:hg0fDBZ88WVX4qybWUskhnZCKlW/QT+FsC6RL0a8DhQ=
