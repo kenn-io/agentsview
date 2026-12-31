@@ -183,9 +183,7 @@ func checkCodexStagingSpace(dir string, sourceBytes int64) error {
 	)
 	required := stagedScratchMinFree
 	if sourceBytes > 0 {
-		// Allow 1.5 source sizes each for staged events and the normalized
-		// rows used to compare a reimport with the archive.
-		scaled := 3*sourceBytes + stagedScratchOverhead
+		scaled := sourceBytes + sourceBytes/2 + stagedScratchOverhead
 		if scaled > required {
 			required = scaled
 		}

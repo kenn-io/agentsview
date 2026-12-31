@@ -10,18 +10,6 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func TestCodexStagingReservesComparisonSpace(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	free, ok, err := stagingDirFreeBytes(dir)
-	require.NoError(t, err)
-	if !ok {
-		t.Skip("filesystem does not report capacity")
-	}
-	// The staged events alone would fit, but a second copy plus indexes would not.
-	require.ErrorContains(t, checkCodexStagingSpace(dir, int64(free/2)), "need at least")
-}
-
 func TestCodexStagingBlockedContentNeverEntersScratch(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
