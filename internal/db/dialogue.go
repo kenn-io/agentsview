@@ -120,18 +120,18 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 	}
 	var toolBuilder *toolSubstringBuilder
 	for {
-		searchPending := db.SearchRepairPending()
-		if !searchPending {
-			if err := db.waitForUsageRollups(ctx); err != nil {
-				return err
-			}
-		}
 		// Wait only once so a stream of saves still lets one batch through.
 		if idle := db.searchRepair.idle(); idle != nil {
 			select {
 			case <-idle:
 			case <-ctx.Done():
 				return ctx.Err()
+			}
+		}
+		searchPending := db.SearchRepairPending()
+		if !searchPending {
+			if err := db.waitForUsageRollups(ctx); err != nil {
+				return err
 			}
 		}
 		done, err := RetryAcrossHandoff(ctx, db, func() (bool, error) {
