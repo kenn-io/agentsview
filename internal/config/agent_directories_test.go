@@ -88,8 +88,6 @@ pi_dirs = ["~/pi-sessions"]
 gemini_dirs = ["~/gemini-a", "~/gemini-b"]
 [agents.pi]
 homes = ["~/pi-work/agent"]
-[terminal]
-mode = "auto"
 `
 			require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 			if !readOnly && runtime.GOOS != "windows" {
@@ -117,9 +115,8 @@ mode = "auto"
 				assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
 			}
 			var saved struct {
-				Port     int                             `toml:"port"`
-				Agents   map[string]AgentDirectoryConfig `toml:"agents"`
-				Terminal TerminalConfig                  `toml:"terminal"`
+				Port   int                             `toml:"port"`
+				Agents map[string]AgentDirectoryConfig `toml:"agents"`
 			}
 			_, err = toml.Decode(string(after), &saved)
 			require.NoError(t, err)
@@ -128,7 +125,6 @@ mode = "auto"
 			assert.Equal(t, []string{"~/codex-work"}, saved.Agents["codex"].Homes)
 			assert.Equal(t, []string{"~/pi-sessions"}, saved.Agents["pi"].Dirs)
 			assert.Equal(t, 9191, saved.Port)
-			assert.Equal(t, "auto", saved.Terminal.Mode)
 			_, err = load()
 			require.NoError(t, err)
 			again, err := os.ReadFile(path)

@@ -708,7 +708,7 @@ func TestTypedRoutesRejectDuplicateJSONMembers(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 
-	w := te.post(t, "/api/v1/config/terminal", `{"mode":"auto","mode":"clipboard"}`)
+	w := te.post(t, "/api/v1/config/github", `{"token":"a","token":"b"}`)
 
 	assertStatus(t, w, http.StatusBadRequest)
 }
@@ -936,21 +936,6 @@ func TestOpenAPIEndpointDocumentsEnumsAndRequestBodies(t *testing.T) {
 		schema := resolveSchema(jsonContent.Schema)
 		require.Contains(t, schema.Properties, tt.property)
 	}
-
-	pathItem, ok := spec.Paths["/api/v1/config/terminal"]
-	require.True(t, ok, "spec missing path /api/v1/config/terminal")
-	op, ok := pathItem["post"]
-	require.True(t, ok, "spec missing operation post /api/v1/config/terminal")
-	require.NotNil(t, op.RequestBody,
-		"post /api/v1/config/terminal missing requestBody")
-	jsonContent, ok := op.RequestBody.Content["application/json"]
-	require.True(t, ok,
-		"post /api/v1/config/terminal missing application/json body")
-	schema := resolveSchema(jsonContent.Schema)
-	mode, ok := schema.Properties["mode"]
-	require.True(t, ok, "post /api/v1/config/terminal missing mode property")
-	mode = resolveSchema(mode)
-	assert.Equal(t, []any{"auto", "custom", "clipboard"}, mode.Enum)
 }
 
 func TestSearchContentSemanticGETRequiresIntentHeader(t *testing.T) {
@@ -1581,10 +1566,6 @@ type syncStatusResponse struct {
 	StartupPending bool           `json:"startup_pending"`
 	LastSync       string         `json:"last_sync"`
 	Progress       *sync.Progress `json:"progress"`
-}
-
-type githubConfigResponse struct {
-	Configured bool `json:"configured"`
 }
 
 type settingsConfigResponse struct {
@@ -3805,20 +3786,6 @@ func TestPingReportsStalledSyncWithoutLosingDaemonIdentity(t *testing.T) {
 	assert.Nil(t, finished.Sync)
 }
 
-func TestGetGithubConfig(t *testing.T) {
-	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "")
-	t.Setenv("PATH", t.TempDir())
-	te := setup(t)
-
-	w := te.get(t, "/api/v1/config/github")
-	assertStatus(t, w, http.StatusOK)
-
-	resp := decode[githubConfigResponse](t, w)
-	if resp.Configured {
-		require.FailNow(t, "expected configured=false")
-	}
-}
-
 func TestExportSession(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
@@ -4009,50 +3976,7 @@ func TestMarkdownSessionExport_DepthAllRecurses(t *testing.T) {
 	assertBodyContains(t, w, `<subagent_session id="child-b" parent_session_id="child-a" relationship="subagent"`)
 }
 
-func TestPublishSession_NoToken(t *testing.T) {
-	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "")
-	t.Setenv("PATH", t.TempDir())
-	te := setup(t)
-	te.seedSession(t, "s1", "my-app", 3)
-
-	w := te.post(t, "/api/v1/sessions/s1/publish", "{}")
-	assertStatus(t, w, http.StatusUnauthorized)
-}
-
-func TestGetGithubConfig_UsesGitHubCLIAuthTokenFallback(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
-	te := setup(t)
-
-	w := te.get(t, "/api/v1/config/github")
-
-	assertStatus(t, w, http.StatusOK)
-	assert.JSONEq(t, `{"configured":true}`, w.Body.String())
-}
-
-func TestGetGithubConfig_DoesNotUseGitHubCLIAuthTokenFallbackForForwardedRequest(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
-	te := setup(t)
-
-	w := te.wrappedRequest(http.MethodGet, "/api/v1/config/github",
-		withHeader("X-Forwarded-For", "203.0.113.10"))
-
-	assertStatus(t, w, http.StatusOK)
-	assert.JSONEq(t, `{"configured":false}`, w.Body.String())
-}
-
-func TestGetGithubConfig_UsesSavedGitHubTokenForForwardedRequest(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
-	te := setup(t)
-	te.srv.SetGithubToken("saved-token")
-
-	w := te.wrappedRequest(http.MethodGet, "/api/v1/config/github",
-		withHeader("X-Forwarded-For", "203.0.113.10"))
-
-	assertStatus(t, w, http.StatusOK)
-	assert.JSONEq(t, `{"configured":true}`, w.Body.String())
-}
-
-func TestGetSettings_UsesGitHubCLIAuthTokenFallback(t *testing.T) {
+func TestGetSettings_DoesNotUseGitHubCLIAuthTokenFallback(t *testing.T) {
 	useGitHubCLIAuthTokenStub(t)
 	te := setup(t)
 
@@ -4060,27 +3984,7 @@ func TestGetSettings_UsesGitHubCLIAuthTokenFallback(t *testing.T) {
 
 	assertStatus(t, w, http.StatusOK)
 	resp := decode[settingsConfigResponse](t, w)
-	assert.True(t, resp.GithubConfigured)
-}
-
-func TestGetSettings_KeepsGitHubCLIAnswerBetweenRequests(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
-	te := setup(t)
-	configured := func() bool {
-		w := te.get(t, "/api/v1/settings")
-		assertStatus(t, w, http.StatusOK)
-		return decode[settingsConfigResponse](t, w).GithubConfigured
-	}
-	require.True(t, configured())
-
-	// Without gh on the PATH, only a kept answer can still be true.
-	t.Setenv("PATH", t.TempDir())
-	assert.True(t, configured())
-
-	// The publish dialog asks this route, which must see the change at once.
-	w := te.get(t, "/api/v1/config/github")
-	assertStatus(t, w, http.StatusOK)
-	assert.JSONEq(t, `{"configured":false}`, w.Body.String())
+	assert.False(t, resp.GithubConfigured)
 }
 
 var proxyHeaders = []struct{ name, value string }{
@@ -4815,22 +4719,6 @@ func TestSettingsRejectDisablingAuthForSessionPushReceiver(t *testing.T) {
 	assert.True(t, reloaded.AcceptSessionPush)
 }
 
-func TestPublishSession_DoesNotUseGitHubCLIAuthTokenFallbackForForwardedRequest(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
-	te := setup(t)
-	te.seedSession(t, "s1", "my-app", 3)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/sessions/s1/publish",
-		strings.NewReader("{}"))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", "http://127.0.0.1:0")
-	req.Header.Set("X-Forwarded-For", "203.0.113.10")
-	w := httptest.NewRecorder()
-	te.handler.ServeHTTP(w, req)
-
-	assertStatus(t, w, http.StatusUnauthorized)
-}
-
 func useGitHubCLIAuthTokenStub(t *testing.T) {
 	t.Helper()
 	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "")
@@ -4875,16 +4763,6 @@ func TestSetGithubConfig_InvalidInput(t *testing.T) {
 			assertStatus(t, w, http.StatusBadRequest)
 		})
 	}
-}
-
-func TestPublishSession_NotFound(t *testing.T) {
-	t.Parallel()
-	te := setup(t)
-	te.srv.SetGithubToken("fake-token")
-
-	w := te.post(t,
-		"/api/v1/sessions/nonexistent/publish", "{}")
-	assertStatus(t, w, http.StatusNotFound)
 }
 
 func TestExportSession_HTMLContent(t *testing.T) {

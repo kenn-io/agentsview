@@ -245,7 +245,6 @@ func TestConfigSaveReportsParseError(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(srv.cfg.DataDir, "config.toml"), []byte("port = ]"), 0o600))
 	for _, tt := range []struct{ method, path, body string }{
 		{http.MethodPut, "/api/v1/settings", `{"chart_palette":"matplotlib"}`},
-		{http.MethodPost, "/api/v1/config/terminal", `{"mode":"auto"}`},
 		{http.MethodPost, "/api/v1/import/chatgpt/projects", `{"url":"https://chatgpt.com/g/g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/project"}`},
 	} {
 		res := chatGPTProjectRequest(t, srv, tt.method, tt.path, tt.body, "")

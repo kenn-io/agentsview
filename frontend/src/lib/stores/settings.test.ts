@@ -67,7 +67,6 @@ describe("SettingsStore.load mode handling", () => {
       port: 8080,
       read_only: true,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
 
     await settings.load();
@@ -90,7 +89,6 @@ describe("SettingsStore.load mode handling", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
       insight_default_agent: "codex",
     });
 
@@ -104,7 +102,6 @@ describe("SettingsStore.load mode handling", () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
-      terminal: { mode: "auto" },
       insight_default_agent: "codex",
     });
     setServerUrl("https://example.com");
@@ -126,7 +123,6 @@ describe("SettingsStore.load mode handling", () => {
     finishLoad({
       agent_dirs: {},
       chart_palette: "agentsview",
-      terminal: { mode: "auto" },
       insight_default_agent: "gemini",
     });
     await load;
@@ -161,7 +157,6 @@ describe("SettingsStore.load mode handling", () => {
       auth_token: "current-token",
       read_only: false,
       require_auth: true,
-      terminal: { mode: "current" },
       tool_result_images: "drop",
       zoom_level: 150,
     });
@@ -177,7 +172,6 @@ describe("SettingsStore.load mode handling", () => {
       auth_token: "stale-token",
       read_only: true,
       require_auth: false,
-      terminal: { mode: "stale" },
       tool_result_images: "keep",
       zoom_level: 120,
     });
@@ -192,7 +186,6 @@ describe("SettingsStore.load mode handling", () => {
     expect(settings.authToken).toBe("current-token");
     expect(settings.requireAuth).toBe(true);
     expect(settings.readOnly).toBe(false);
-    expect(settings.terminal).toEqual({ mode: "current" });
     expect(settings.toolResultImages).toBe("drop");
     expect(settings.error).toBeNull();
     expect(settings.needsAuth).toBe(false);
@@ -227,7 +220,6 @@ describe("SettingsStore.load mode handling", () => {
       port: 9090,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     await second;
     finishFirst({
@@ -238,7 +230,6 @@ describe("SettingsStore.load mode handling", () => {
       port: 7070,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     await first;
 
@@ -261,7 +252,6 @@ describe("SettingsStore.load mode handling", () => {
       port: 9090,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "current" },
       zoom_level: 100,
     };
     settingsService.getApiV1Settings
@@ -322,7 +312,6 @@ describe("SettingsStore.load mode handling", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     await second;
 
@@ -350,7 +339,6 @@ describe("SettingsStore.load mode handling", () => {
       port: 8080,
       read_only: true,
       require_auth: false,
-      terminal: { mode: "auto" },
       zoom_level: 120,
     });
     await loading;
@@ -369,7 +357,6 @@ describe("SettingsStore zoom default", () => {
     port: 8080,
     read_only: false,
     require_auth: false,
-    terminal: { mode: "auto" },
     zoom_level: 120,
   };
 
@@ -402,7 +389,6 @@ describe("SettingsStore chart palette", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
 
     await settings.load();
@@ -443,7 +429,6 @@ describe("SettingsStore session providers", () => {
     port: 8080,
     read_only: false,
     require_auth: false,
-    terminal: { mode: "auto" },
   };
 
   it("loads ordered provider metadata and disabled state", async () => {
@@ -647,7 +632,6 @@ describe("SettingsStore.save", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     expect(await settings.save({ tool_result_images: "drop" })).toBe(false);
     expect(settings.toolResultImages).toBe("drop");
@@ -787,7 +771,6 @@ describe("SettingsStore.restartDaemon", () => {
       settingsService.getApiV1Settings.mockResolvedValue({
         agent_dirs: {},
         chart_palette: "agentsview",
-        terminal: { mode: "auto" },
         restart_required: true,
         restart_supported: true,
       });

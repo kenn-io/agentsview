@@ -644,7 +644,7 @@ The latest release is
   of opening a duplicate; otherwise it starts the session in a new tab. Enable
   **Remote Control** in Rex under **Settings > General > Client Info** so Rex
   switches to that tab automatically. See
-  [Resuming in Rex](/docs/usage/#resuming-in-rex).
+  [Session resume menu](/docs/usage/#session-resume-menu).
 - Stop local parsing, embedding, Recall extraction, Friction review, image OCR,
   archive maintenance, and replica pushes on workstations using hosted raw sync
   by setting `[raw_sync] hosted = true` (or `AGENTSVIEW_RAW_SYNC_HOSTED=true`)
@@ -4725,7 +4725,7 @@ ______________________________________________________________________
     **Publish secret Gist** entries, backed by an optional `secret` parameter on
     the publish endpoint. Note that secret gists are unlisted, not
     access-controlled — anyone with the URL can read them. The `p` shortcut
-    still publishes publicly. See [Publish to Gist](/docs/usage/#publish-to-gist).
+    still publishes publicly.
 - Ship **native Windows ARM64 builds**: release archives now include a native
     `windows_arm64` binary (built with the aarch64 llvm-mingw toolchain, with
     full CGO/FTS5 support) and PyPI gains a `win_arm64` wheel. The PowerShell

@@ -1,11 +1,5 @@
 <script lang="ts">
-  import {
-    CopyValue,
-    escapeLayer,
-    InlineRename,
-    isComposingKey,
-    overlayScrollbars,
-  } from "@kenn-io/kit-ui";
+  import { CopyValue, escapeLayer, InlineRename, overlayScrollbars } from "@kenn-io/kit-ui";
   import DocbankStatus from "../content/DocbankStatus.svelte";
   import {
     ChartColumnIcon,
@@ -180,21 +174,6 @@
     }
   }
 
-  function handleKeydown(e: KeyboardEvent) {
-    if (e.defaultPrevented || isComposingKey(e)) return;
-    if (openers.menuOpen && openers.canLaunch) {
-      // Number key shortcuts (1-9) for quick selection.
-      const num = parseInt(e.key);
-      if (num >= 1 && num <= 9) {
-        const idx = num - 1;
-        if (idx < openers.terminalOpeners.length) {
-          e.preventDefault();
-          openers.resumeIn(openers.terminalOpeners[idx]!);
-        }
-      }
-    }
-  }
-
   // The header is two rows, three on phones. Above phone width: the title
   // with its actions, then the session metadata; from 1100px, and on a
   // mobile viewport, the transcript controls join the title row, otherwise
@@ -225,7 +204,7 @@
   }
 </script>
 
-<svelte:document onkeydown={handleKeydown} onclick={handleClickOutside} />
+<svelte:document onclick={handleClickOutside} />
 
 <!-- The session's action groups render in one of two places so the
      document (and Tab) order always follows the visual rows; see

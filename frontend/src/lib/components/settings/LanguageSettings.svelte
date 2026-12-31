@@ -3,13 +3,10 @@
   import {
     SUPPORTED_LOCALES,
     chooseInitialLocale,
-    getLocale,
     setLocale,
     type SupportedLocale,
   } from "../../i18n/index.js";
   import { Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
-
-  let { beforeChange }: { beforeChange?: () => void } = $props();
 
   function currentLocale(): SupportedLocale {
     return chooseInitialLocale();
@@ -55,7 +52,6 @@
   function handleLocaleSelect(value: string) {
     if (!SUPPORTED_LOCALES.includes(value as SupportedLocale)) return;
     const locale = value as SupportedLocale;
-    if (locale !== getLocale()) beforeChange?.();
     selectedLocale = locale;
     setLocale(locale);
   }
