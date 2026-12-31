@@ -331,6 +331,25 @@ func TestGenerateStreamWithOptions_UsesConfiguredBinary(t *testing.T) {
 	assert.Equal(t, "OK", result.Content)
 }
 
+func TestGenerateStreamWithOptions_ClaudeSymlinkParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix path resolution")
+	}
+	configured := fakeClaudeBin(t, `{"type":"result","result":"configured"}`, 0)
+	other := fakeClaudeBin(t, `{"type":"result","result":"other"}`, 0)
+	t.Chdir(filepath.Dir(other))
+	target := filepath.Join(filepath.Dir(configured), "v1")
+	require.NoError(t, os.Mkdir(target, 0o700))
+	require.NoError(t, os.Symlink(target, "current"))
+
+	opts := GenerateOptions{Agents: map[string]AgentConfig{
+		"claude": {Binary: "current/../claude"},
+	}}
+	result, err := GenerateStreamWithOptions(t.Context(), "claude", "test prompt", nil, opts)
+	require.NoError(t, err)
+	assert.Equal(t, "configured", result.Content)
+}
+
 func TestGenerateClaude_FileMentions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script test not supported on windows")

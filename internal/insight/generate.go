@@ -20,6 +20,7 @@ import (
 	"unicode/utf16"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/kit/agentcli"
 	"go.kenn.io/kit/consolewindow"
 	"go.kenn.io/kit/pathenv"
@@ -259,7 +260,7 @@ func runAgentCLI(
 func generateClaude(
 	ctx context.Context, path, prompt string, onLog LogFunc,
 ) (Result, error) {
-	path, err := filepath.Abs(path)
+	path, err := pathutil.AbsoluteInputPath(path)
 	if err != nil {
 		return Result{}, fmt.Errorf("resolve Claude binary: %w", err)
 	}
