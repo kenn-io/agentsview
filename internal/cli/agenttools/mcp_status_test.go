@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -31,12 +32,15 @@ func TestMCPStatusReportsPublishedAndUncheckedListeners(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.1:9876/mcp", rows[0].URL)
 	assert.Equal(t, "http://127.0.0.1:4321", rows[0].BackendURL)
 
+	hostOS := "darwin"
+	if runtime.GOOS == "darwin" {
+		hostOS = "linux"
+	}
 	store := daemon.RuntimeStore{Dir: dir, Prefix: "mcp"}
 	_, err = store.Write(daemon.RuntimeRecord{
 		Service: "agentsview-mcp", PID: 1073741823,
 		Network: "tcp", Address: "127.0.0.1:4321",
-		ProcessIdentityV2: "future-v1:unavailable",
-		Metadata:          map[string]string{"url": "http://127.0.0.1:4321/mcp"},
+		Metadata: map[string]string{"url": "http://127.0.0.1:4321/mcp", "goos": hostOS},
 	})
 	require.NoError(t, err)
 
