@@ -258,8 +258,19 @@ func TestRestoreRefusesADirectoryInsideTheRepository(t *testing.T) {
 	startBackupTestDaemon(t)
 	repository := filepath.Join(t.TempDir(), "repository")
 	createBackup(t, repository)
-	_, err := clitest.ExecuteCommand(newRootCommand(), "backup", "restore", repository, filepath.Join(repository, "staging", "restored"))
-	require.ErrorContains(t, err, "outside the backup repository")
+	staging := filepath.Join(repository, "staging")
+	targets := map[string]string{"direct": filepath.Join(staging, "restored"), "relative": "restored"}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(staging, link); err != nil {
+		t.Logf("not testing a symlink: %v", err)
+	} else {
+		targets["symlink"] = filepath.Join(link, "restored")
+	}
+	t.Chdir(staging)
+	for name, target := range targets {
+		_, err := clitest.ExecuteCommand(newRootCommand(), "backup", "restore", repository, target)
+		require.ErrorContains(t, err, "outside the backup repository", name)
+	}
 }
 
 func TestBackupRefusesToReuseStorageThatOnlyAnOlderSnapshotLost(t *testing.T) {
@@ -275,12 +286,14 @@ func TestBackupRefusesToReuseStorageThatOnlyAnOlderSnapshotLost(t *testing.T) {
 	withImage := backupPacks(t, repository)
 	require.NoError(t, os.Remove(image))
 	createBackup(t, repository)
-	for _, pack := range withImage {
-		if !slices.Contains(packs, pack) {
-			require.NoError(t, os.Remove(pack))
-		}
-	}
 	clitest.WriteTestFile(t, image, []byte("image"))
-	_, err := clitest.ExecuteCommand(newRootCommand(), "backup", "create", repository)
-	require.ErrorContains(t, err, "the repository is damaged")
+	for _, damage := range []func(string) error{func(pack string) error { return os.Truncate(pack, 0) }, os.Remove} {
+		for _, pack := range withImage {
+			if !slices.Contains(packs, pack) {
+				require.NoError(t, damage(pack))
+			}
+		}
+		_, err := clitest.ExecuteCommand(newRootCommand(), "backup", "create", repository)
+		require.ErrorContains(t, err, "the repository is damaged")
+	}
 }

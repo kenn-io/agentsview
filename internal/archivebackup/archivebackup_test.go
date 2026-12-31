@@ -106,8 +106,28 @@ func TestOpenOrInitFinishesAnInterruptedCreation(t *testing.T) {
 	path := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(path, markerName), []byte(markerContent), 0o600))
 	require.NoError(t, os.Mkdir(filepath.Join(path, "snapshots"), 0o700))
+	require.NoError(t, os.Mkdir(filepath.Join(path, "staging"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(path, "staging", "config.toml.tmp-1"), []byte("repo"), 0o600))
 	_, err := openOrInit(path)
 	require.NoError(t, err)
 	_, err = open(path)
 	require.NoError(t, err)
+}
+
+func TestLinkImagesFindsTheMarkerOfAnImageRemovedMeanwhile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	image := filepath.Join(dir, "image.png")
+	require.NoError(t, os.WriteFile(image, []byte("image"), 0o600))
+	var linked []string
+	require.NoError(t, linkImages(dir, func(name string) error {
+		if len(linked) == 0 && filepath.Base(name) == "image.png" {
+			require.NoError(t, os.WriteFile(image+".evicted", nil, 0o600))
+			require.NoError(t, os.Remove(image))
+			return os.ErrNotExist
+		}
+		linked = append(linked, filepath.Base(name))
+		return nil
+	}))
+	require.Equal(t, []string{"image.png.evicted"}, linked)
 }

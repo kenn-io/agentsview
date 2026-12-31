@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/backup"
+	"go.kenn.io/kit/pack"
 
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/buildinfo"
@@ -189,32 +190,64 @@ func collectFiles(dataDir, files string) (later func() error, err error) {
 	if err := os.MkdirAll(filepath.Join(files, "assets"), 0o700); err != nil {
 		return nil, err
 	}
-	names := []string{identityName, "telemetry-install-created", "telemetry-setup-finished"}
-	entries, err := os.ReadDir(filepath.Join(dataDir, "assets"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	var unlinked []string
+	link := func(name string) error {
+		err := os.Link(filepath.Join(dataDir, name), filepath.Join(files, name))
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrExist) {
+			unlinked = append(unlinked, name)
+			return nil
+		}
+		return err
+	}
+	for _, name := range []string{identityName, "telemetry-install-created", "telemetry-setup-finished"} {
+		if err := link(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	if err := linkImages(filepath.Join(dataDir, "assets"), link); err != nil {
 		return nil, err
 	}
-	for _, entry := range entries {
-		// An image has a .tmp- name until all of it is written.
-		if entry.Type().IsRegular() && !strings.Contains(entry.Name(), ".tmp-") {
-			names = append(names, filepath.Join("assets", entry.Name()))
-		}
-	}
-	var unlinked []string
-	for _, name := range names {
-		err := os.Link(filepath.Join(dataDir, name), filepath.Join(files, name))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			unlinked = append(unlinked, name)
-		}
-	}
+	slices.Sort(unlinked)
 	return func() error {
-		for _, name := range unlinked {
+		for _, name := range slices.Compact(unlinked) {
 			if err := copyNew(filepath.Join(dataDir, name), filepath.Join(files, name)); err != nil {
 				return err
 			}
 		}
 		return nil
 	}, nil
+}
+
+// linkImages lists the directory again when an image disappears from under it.
+// AgentsView leaves a marker for an image that it removed to save space, and
+// the restored archive needs that marker.
+func linkImages(dir string, link func(name string) error) error {
+	for range 5 {
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		disappeared := false
+		for _, entry := range entries {
+			// An image has a .tmp- name until all of it is written.
+			if !entry.Type().IsRegular() || strings.Contains(entry.Name(), ".tmp-") {
+				continue
+			}
+			err := link(filepath.Join("assets", entry.Name()))
+			if errors.Is(err, os.ErrNotExist) {
+				disappeared = true
+			} else if err != nil && !errors.Is(err, os.ErrExist) {
+				return err
+			}
+		}
+		if !disappeared {
+			return nil
+		}
+	}
+	return errors.New("AgentsView is removing images; run the backup again")
 }
 
 // copyNew never writes to an existing target, which could be a link to the
@@ -255,6 +288,9 @@ const (
 )
 
 func openOrInit(path string) (*backup.Repo, error) {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
 	entries, err := os.ReadDir(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -289,6 +325,10 @@ func holdsOnlyMarker(path string) (bool, error) {
 	err := filepath.WalkDir(path, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		// The engine clears unfinished files from staging itself.
+		if name == filepath.Join(path, "staging") {
+			return fs.SkipDir
 		}
 		if !entry.IsDir() && name != filepath.Join(path, markerName) {
 			only = false
@@ -337,7 +377,13 @@ func checkStorage(repo *backup.Repo) error {
 			continue
 		}
 		seen[blob.PackID] = true
-		if _, err := os.Stat(repo.Path("packs", blob.PackID[:2], blob.PackID+app{}.PackFileExtension())); err != nil {
+		// Opening a pack also checks that its end is there, which an incomplete
+		// copy of the repository lacks.
+		reader, err := pack.OpenReader(repo.Path("packs", blob.PackID[:2], blob.PackID+app{}.PackFileExtension()), nil)
+		if err == nil {
+			err = reader.Close()
+		}
+		if err != nil {
 			return fmt.Errorf("the repository is damaged; back up to a new one and keep this one for recovery: %w", err)
 		}
 	}
@@ -445,7 +491,18 @@ func Restore(ctx context.Context, path, snapshot, target string, integrityCheck 
 		return nil, err
 	}
 	// A later backup clears the repository's working directories.
-	if overlap, err := artifact.PathsOverlap(repo.Root(), target); err != nil {
+	target, err = resolveNew(target)
+	if err != nil {
+		return nil, err
+	}
+	root, err := filepath.Abs(repo.Root())
+	if err != nil {
+		return nil, err
+	}
+	if root, err = filepath.EvalSymlinks(root); err != nil {
+		return nil, err
+	}
+	if overlap, err := artifact.PathsOverlap(root, target); err != nil {
 		return nil, err
 	} else if overlap {
 		return nil, errors.New("the restored archive must be outside the backup repository")
@@ -474,6 +531,19 @@ func Restore(ctx context.Context, path, snapshot, target string, integrityCheck 
 	}
 	result.DBPath = filepath.Join(target, app{}.DBFileName())
 	return result, nil
+}
+
+// resolveNew returns the real location of a path that does not exist yet.
+func resolveNew(path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(path)), nil
 }
 
 func checkDataVersion(ctx context.Context, path string) error {

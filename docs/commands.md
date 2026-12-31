@@ -565,7 +565,7 @@ run both.
 
 `verify` reads back every stored part of the latest snapshot. `verify` and
 `restore` take `--snapshot ID` to select an older one. `create` checks that no
-stored files are missing, but only `verify` reads it all, so
+stored files are missing or cut short, but only `verify` reads it all, so
 run `verify` regularly. `verify` and `restore` write a lock file, so mount the
 repository writable for them too.
 
