@@ -974,7 +974,7 @@ func watchQueuedReply(t *testing.T, agent parser.AgentType) queuedWatch {
 		select {
 		case <-store.poll:
 		case <-time.After(5 * time.Second):
-			t.Fatal("watch did not poll the tree")
+			require.FailNow(t, "watch did not poll the tree")
 		}
 		appendReply()
 		dbtest.SeedSession(t, archive, "opencode:ses_child", "proj", func(s *db.Session) {
@@ -996,7 +996,7 @@ func TestEventsReportSavesWhileSyncWaits(t *testing.T) {
 				case _, ok := <-watch.events:
 					require.True(t, ok)
 				case <-time.After(5 * time.Second):
-					t.Fatal("no update for child saved before fallback")
+					require.FailNow(t, "no update for child saved before fallback")
 				}
 			}
 			_, err := watch.archive.UpdateSessionLabels(t.Context(), watch.id, []string{"updated"}, nil)
@@ -1005,7 +1005,7 @@ func TestEventsReportSavesWhileSyncWaits(t *testing.T) {
 			case _, ok := <-watch.events:
 				require.True(t, ok)
 			case <-time.After(5 * time.Second):
-				t.Fatal("no update for saved metadata while sync waited")
+				require.FailNow(t, "no update for saved metadata while sync waited")
 			}
 			if agent == parser.AgentClaude {
 				// Closing the page must drop its pending sync before the lock frees.
@@ -1014,7 +1014,7 @@ func TestEventsReportSavesWhileSyncWaits(t *testing.T) {
 				case _, ok := <-watch.events:
 					require.False(t, ok)
 				case <-time.After(5 * time.Second):
-					t.Fatal("watch did not close while sync waited")
+					require.FailNow(t, "watch did not close while sync waited")
 				}
 				require.False(t, watch.engine.LiveSyncWaiting())
 
@@ -1039,7 +1039,7 @@ func TestEventsReportSavesWhileSyncWaits(t *testing.T) {
 						return
 					}
 				case <-timeout:
-					t.Fatal("no update for queued reply after release")
+					require.FailNow(t, "no update for queued reply after release")
 				}
 			}
 		})
@@ -1075,7 +1075,7 @@ func TestTreeEventsSavedParentClearsPendingFallback(t *testing.T) {
 	select {
 	case <-store.poll:
 	case <-time.After(5 * time.Second):
-		t.Fatal("watch did not poll the tree")
+		require.FailNow(t, "watch did not poll the tree")
 	}
 	// The background sync saves the file before the direct check runs.
 	b.AddClaudeAssistant("2026-01-01T00:00:01Z", "reply")
@@ -1091,7 +1091,7 @@ func TestTreeEventsSavedParentClearsPendingFallback(t *testing.T) {
 		case _, ok := <-events:
 			require.True(t, ok)
 		case <-time.After(5 * time.Second):
-			t.Fatal("missing parent update")
+			require.FailNow(t, "missing parent update")
 		}
 	}
 	waitUpdate()
