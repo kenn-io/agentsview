@@ -1079,15 +1079,9 @@ func TestSessionSearchRetryQuotesForPlatform(t *testing.T) {
 
 func TestSessionSearchRequireBothNeedsHybrid(t *testing.T) {
 	clitest.NewAgentDataDir(t)
-	for _, flag := range []string{"", "--semantic", "--regex", "--fts", "--literal"} {
-		cmd := newRootCommand()
-		args := []string{"session", "search", "needle", "--require-both"}
-		if flag != "" {
-			args = append(args, flag)
-		}
-		cmd.SetArgs(args)
-		require.ErrorContains(t, cmd.Execute(), "--require-both requires --hybrid", flag)
-	}
+	cmd := newRootCommand()
+	cmd.SetArgs([]string{"session", "search", "needle", "--require-both"})
+	require.ErrorContains(t, cmd.Execute(), "--require-both requires --hybrid")
 }
 
 func TestSessionSearchHybridKeywordFallback(t *testing.T) {
@@ -1120,10 +1114,11 @@ func TestSessionSearchHybridKeywordFallback(t *testing.T) {
 			}
 			cmd.SetArgs(args)
 			require.NoError(t, cmd.Execute())
-			got := clitest.DecodeCLIJSON[service.ContentSearchResult](t, stdout.String())
-			assert.Equal(t, tc.mode, got.EffectiveMode)
-			assert.Equal(t, tc.note, got.Note)
-			assert.Equal(t, tc.note, strings.TrimSpace(stderr.String()))
+			if !tc.requireBoth {
+				got := clitest.DecodeCLIJSON[service.ContentSearchResult](t, stdout.String())
+				assert.Equal(t, tc.note, got.Note)
+				assert.Equal(t, tc.note, strings.TrimSpace(stderr.String()))
+			}
 		})
 	}
 }

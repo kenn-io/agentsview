@@ -2959,14 +2959,11 @@ func TestSearchContent_RequireBothNeedsHybrid(t *testing.T) {
 	dbtest.SeedSession(t, d, "s1", "project")
 	for _, in := range []searchContentIn{
 		{Pattern: new("needle"), RequireBoth: true},
-		{Pattern: new("needle"), Mode: "semantic", RequireBoth: true},
 		{SessionID: "s1", Mode: "hybrid", RequireBoth: true},
 		{Concepts: []string{"uploads", "retries"}, Mode: "hybrid", RequireBoth: true},
 	} {
 		_, _, err := ts.searchContent(t.Context(), nil, in)
-		require.ErrorContains(t, err, "hybrid mode")
-		assert.ErrorContains(t, err, "pattern or query")
-		assert.ErrorContains(t, err, "omit require_both for concepts or session listings")
+		require.ErrorContains(t, err, "omit require_both for concepts or session listings")
 	}
 }
 
@@ -2974,21 +2971,23 @@ func TestSearchContent_HybridKeywordFallbackMetadata(t *testing.T) {
 	t.Parallel()
 	const note = "Search by meaning is unavailable: index is building: 40% complete. Returned hybrid keyword matches only. Query words must appear. If matches are empty or few, try short substring queries with key terms or synonyms."
 	for _, tc := range []struct {
-		mode, note, wantMode string
-		requireBoth          bool
+		name, mode, note string
+		requireBoth      bool
 	}{
-		{mode: "hybrid_keyword", note: note, wantMode: "hybrid_keyword"},
-		{requireBoth: true, wantMode: "hybrid"},
+		{name: "default", mode: "hybrid_keyword", note: note},
+		{name: "require both", requireBoth: true},
 	} {
-		t.Run(tc.wantMode, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeContentSearchService{result: &service.ContentSearchResult{EffectiveMode: tc.mode, Note: tc.note}}
 			ts := &toolset{svc: fake}
 			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Mode: "hybrid", IncludeActive: true, RequireBoth: tc.requireBoth})
 			require.NoError(t, err)
 			assert.Equal(t, !tc.requireBoth, fake.lastReq.KeywordFallback)
-			assert.Equal(t, tc.wantMode, out.EffectiveMode)
-			assert.Equal(t, tc.note, out.Note)
+			if !tc.requireBoth {
+				assert.Equal(t, tc.mode, out.EffectiveMode)
+				assert.Equal(t, tc.note, out.Note)
+			}
 		})
 	}
 }

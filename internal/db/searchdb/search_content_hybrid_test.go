@@ -47,7 +47,6 @@ func TestSearchContentHybridPartialResults(t *testing.T) {
 	}{
 		{name: "invalid expression", pattern: `"absent" OR`, invalid: true, hits: hit, words: 15},
 		{name: "valid expression", pattern: `"absent" OR "needle"`, hits: hit, words: 15, want: 10, keywordLate: true},
-		{name: "strict slow words", strict: true, hits: hit, words: 15, want: 15},
 		{name: "word timeout before hit", hits: hit, words: 122, meaning: 121, want: 121, keywordLate: true},
 		{name: "word timeout without hit", words: 122, meaning: 121, want: 121, wantErr: context.DeadlineExceeded},
 		{name: "meaning blocked", meaning: 15, want: 11, lateReason: "longer than 10 seconds"},

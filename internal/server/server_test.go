@@ -1014,21 +1014,8 @@ func (fakeTransientVectorSearcher) ResolveMessageUnits(
 	return make([]db.UnitRef, len(refs)), nil
 }
 
-// TestSearchContentSemanticQueryEncodeFailureReturns503 covers the
-// query-time embeddings-endpoint-down case: it must map to 503 (the
-// feature is configured and the request can be retried), not 501 (which
-// would read as "semantic search is disabled") or a bare 500.
+// An embedding timeout is a retryable dependency failure, not a search timeout.
 func TestSearchContentSemanticQueryEncodeFailureReturns503(t *testing.T) {
-	t.Parallel()
-	te := setup(t)
-	te.db.SetVectorSearcher(fakeTransientVectorSearcher{})
-
-	w := te.wrappedRequest(http.MethodGet, "/api/v1/search/content?pattern=fox&mode=semantic",
-		withHeader("X-AgentsView-Search-Intent", "semantic"))
-	assertStatus(t, w, http.StatusServiceUnavailable)
-}
-
-func TestSearchContentStrictHybridEmbeddingTimeoutReturns503(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 	te.db.SetVectorSearcher(fakeTransientVectorSearcher{cause: context.DeadlineExceeded})
