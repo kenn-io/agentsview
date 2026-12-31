@@ -91,7 +91,7 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 				continue
 			}
 			_, _, err := stagedSink.ResolveSummary(
-				t.Context(), tc.ToolUseID,
+				t.Context(), stagedSink.Scratch, tc.ToolUseID,
 			)
 			require.NoError(t, err)
 		}

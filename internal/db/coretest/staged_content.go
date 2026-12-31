@@ -68,12 +68,12 @@ func (s *ScratchStagedResults) Close() error {
 }
 
 func (s *ScratchStagedResults) InsertEventsTx(
-	ctx context.Context, tx *sql.Tx, sessionID string,
+	ctx context.Context, tx db.StagedWriteTx, sessionID string,
 	positions map[string]db.StagedToolCallPosition,
 ) error {
 	for _, pos := range positions {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO tool_result_events (
+			INSERT INTO `+tx.ToolResultEventsTable()+` (
 				session_id, tool_call_message_ordinal, call_index,
 				tool_use_id, agent_id, subagent_session_id,
 				source, status, content, content_length,
@@ -100,7 +100,7 @@ func (s *ScratchStagedResults) InsertEventsTx(
 func (s *ScratchStagedResults) Path() string { return s.File }
 
 func (s *ScratchStagedResults) ResolveSummary(
-	context.Context, string,
+	context.Context, db.SessionExportQuerier, string,
 ) (string, int, error) {
 	return "", 0, nil
 }

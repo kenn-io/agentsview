@@ -27,7 +27,7 @@ type StagedToolResults interface {
 	// one tool call. A summary identical to its sole event is omitted,
 	// while its length and the content-failure verdict retain the full text.
 	ResolveSummary(
-		ctx context.Context, toolUseID string,
+		ctx context.Context, q SessionExportQuerier, toolUseID string,
 	) (string, int, error)
 	// InsertEventsTx inserts the staged rows for the whole session into
 	// tool_result_events within tx, keyed by tool_use_id through the
@@ -35,7 +35,7 @@ type StagedToolResults interface {
 	// already attached to the tx's connection by the caller.
 	InsertEventsTx(
 		ctx context.Context,
-		tx *sql.Tx,
+		tx StagedWriteTx,
 		sessionID string,
 		positions map[string]StagedToolCallPosition,
 	) error
@@ -86,6 +86,23 @@ func StagedToolCallKey(toolUseID string, occurrence int) string {
 // stagedAttachName is the schema name the scratch database is attached
 // under for the publish transaction.
 const stagedAttachName = "codex_staging"
+
+type transcriptSchema string
+
+const (
+	archiveSchema    transcriptSchema = ""
+	comparisonSchema transcriptSchema = stagedAttachName + "."
+)
+
+// StagedWriteTx directs event inserts to the same database as the messages.
+type StagedWriteTx struct {
+	*sql.Tx
+	schema transcriptSchema
+}
+
+func (tx StagedWriteTx) ToolResultEventsTable() string {
+	return string(tx.schema) + "tool_result_events"
+}
 
 // ReplaceSessionContentStaged replaces a session's content from a
 // streaming parse: messages and tool-call metadata arrive as the (small)
@@ -145,7 +162,7 @@ func writeStagedDigestInt(h interface{ Write([]byte) (int, error) }, value int64
 // stagedSessionContentDigestTx hashes every parser-owned transcript field while
 // ignoring SQLite row IDs. It lets a forced staged verification prove that the
 // normalized content is unchanged and avoid delete/reinsert revision churn.
-func stagedSessionContentDigestTx(ctx context.Context,
+func (schema transcriptSchema) stagedSessionContentDigestTx(ctx context.Context,
 	tx *sql.Tx, sessionID string,
 ) ([sha256.Size]byte, error) {
 	h := sha256.New()
@@ -158,7 +175,7 @@ func stagedSessionContentDigestTx(ctx context.Context,
 		       claude_message_id, claude_request_id, source_type,
 		       source_subtype, prompt_source, direct_skills, source_uuid,
 		       source_parent_uuid, is_sidechain, is_compact_boundary
-		FROM messages WHERE session_id = ? ORDER BY ordinal`, sessionID)
+		FROM `+string(schema)+`messages WHERE session_id = ? ORDER BY ordinal`, sessionID)
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}
@@ -212,7 +229,7 @@ func stagedSessionContentDigestTx(ctx context.Context,
 		       COALESCE(tc.result_content_length, 0),
 		       COALESCE(tc.result_content, ''),
 		       COALESCE(tc.subagent_session_id, ''), COALESCE(tc.file_path, '')
-		FROM tool_calls tc JOIN messages m ON m.id = tc.message_id
+		FROM `+string(schema)+`tool_calls tc JOIN `+string(schema)+`messages m ON m.id = tc.message_id
 		WHERE tc.session_id = ?
 		ORDER BY m.ordinal, COALESCE(tc.call_index, 0), tc.rowid`, sessionID)
 	if err != nil {
@@ -257,7 +274,7 @@ func stagedSessionContentDigestTx(ctx context.Context,
 		       content_length, COALESCE(timestamp, ''), event_index,
 		       COALESCE(raw_content_digest, X''),
 		       COALESCE(summary_participates, -1)
-		FROM tool_result_events WHERE session_id = ?
+		FROM `+string(schema)+`tool_result_events WHERE session_id = ?
 		ORDER BY tool_call_message_ordinal, call_index, event_index, rowid`, sessionID)
 	if err != nil {
 		return [sha256.Size]byte{}, err
@@ -460,7 +477,7 @@ func (db *DB) replaceSessionContentStaged(
 	// reading either copy of its tool output.
 	contentUnchanged := false
 	if storedCount > 0 && storedCount == len(msgs) {
-		before, err := stagedSessionContentDigestTx(ctx, tx, sessionID)
+		before, err := archiveSchema.stagedSessionContentDigestTx(ctx, tx, sessionID)
 		if err != nil {
 			return fmt.Errorf("fingerprinting stored staged content: %w", err)
 		}
@@ -627,32 +644,33 @@ func detachStagedConn(ctx context.Context, conn *sql.Conn) {
 	}
 }
 
-// Shadow the archive tables on the pinned writer. A failed comparison
-// rolls back the temp schema with the rest of the transaction. CREATE AS
-// drops primary keys, so the digest breaks ties by rowid in both schemas.
+// Keep the proposed rows on the staging drive, where the parser checked
+// capacity. CREATE AS drops primary keys, so rowid breaks ties in both schemas.
 func proposedStagedContentDigestTx(
 	ctx context.Context, tx *sql.Tx, sessionID string, msgs []Message,
 	staged StagedToolResults, blocked map[string]bool, write *SessionBatchWrite,
 ) ([sha256.Size]byte, error) {
 	if _, err := tx.ExecContext(ctx, `
-		CREATE TEMP TABLE messages AS SELECT * FROM main.messages LIMIT 0;
-		CREATE TEMP TABLE tool_calls AS SELECT * FROM main.tool_calls LIMIT 0;
-		CREATE TEMP TABLE tool_result_events AS SELECT * FROM main.tool_result_events LIMIT 0;
-		CREATE INDEX temp.staged_event_order ON tool_result_events(tool_call_message_ordinal, call_index, event_index);
+		CREATE TABLE codex_staging.messages AS SELECT * FROM main.messages LIMIT 0;
+		CREATE TABLE codex_staging.tool_calls AS SELECT * FROM main.tool_calls LIMIT 0;
+		CREATE TABLE codex_staging.tool_result_events AS SELECT * FROM main.tool_result_events LIMIT 0;
+		CREATE INDEX codex_staging.staged_message_order ON messages(session_id, ordinal);
+		CREATE UNIQUE INDEX codex_staging.staged_message_id ON messages(id);
+		CREATE INDEX codex_staging.staged_event_order ON tool_result_events(tool_call_message_ordinal, call_index, event_index);
 	`); err != nil {
 		return [sha256.Size]byte{}, err
 	}
-	if err := insertStagedSessionRowsTx(ctx, tx, sessionID, msgs, staged, blocked, write); err != nil {
+	if err := comparisonSchema.insertStagedSessionRowsTx(ctx, tx, sessionID, msgs, staged, blocked, write); err != nil {
 		return [sha256.Size]byte{}, err
 	}
-	digest, err := stagedSessionContentDigestTx(ctx, tx, sessionID)
+	digest, err := comparisonSchema.stagedSessionContentDigestTx(ctx, tx, sessionID)
 	if err != nil {
 		return digest, err
 	}
 	_, err = tx.ExecContext(ctx, `
-		DROP TABLE temp.tool_result_events;
-		DROP TABLE temp.tool_calls;
-		DROP TABLE temp.messages;
+		DROP TABLE codex_staging.tool_result_events;
+		DROP TABLE codex_staging.tool_calls;
+		DROP TABLE codex_staging.messages;
 	`)
 	return digest, err
 }
@@ -672,13 +690,13 @@ func replaceSessionMessagesTxStaged(
 	if err := deleteSessionMessagesTx(tx, sessionID); err != nil {
 		return err
 	}
-	if err := insertStagedSessionRowsTx(ctx, tx, sessionID, msgs, staged, blocked, write); err != nil {
+	if err := archiveSchema.insertStagedSessionRowsTx(ctx, tx, sessionID, msgs, staged, blocked, write); err != nil {
 		return err
 	}
 	return RestorePinsTx(tx, sessionID, pins)
 }
 
-func insertStagedSessionRowsTx(
+func (schema transcriptSchema) insertStagedSessionRowsTx(
 	ctx context.Context, tx *sql.Tx, sessionID string, msgs []Message,
 	staged StagedToolResults, blocked map[string]bool, write *SessionBatchWrite,
 ) error {
@@ -686,7 +704,7 @@ func insertStagedSessionRowsTx(
 		return nil
 	}
 
-	ids, err := insertMessagesTx(tx, msgs)
+	ids, err := schema.insertMessagesTx(tx, msgs)
 	if err != nil {
 		return err
 	}
@@ -699,7 +717,7 @@ func insertStagedSessionRowsTx(
 		if len(chunk) == 0 {
 			return nil
 		}
-		if err := insertToolCallsChunkTx(tx, chunk); err != nil {
+		if err := schema.insertToolCallsChunkTx(tx, chunk); err != nil {
 			return err
 		}
 		chunk = chunk[:0]
@@ -751,7 +769,7 @@ func insertStagedSessionRowsTx(
 						CallIndex: tc.CallIndex,
 					}
 					summary, length, err := staged.ResolveSummary(
-						ctx, stageKey,
+						ctx, tx, stageKey,
 					)
 					if err != nil {
 						return fmt.Errorf(
@@ -791,13 +809,13 @@ func insertStagedSessionRowsTx(
 	}
 
 	if err := staged.InsertEventsTx(
-		ctx, tx, sessionID, positions,
+		ctx, StagedWriteTx{tx, schema}, sessionID, positions,
 	); err != nil {
 		return err
 	}
 	// Retained archive rows carry their complete result events in memory.
 	// Parsed rows carry placeholders and get their events from scratch above.
-	return insertToolResultEventsTx(tx, resolveToolResultEvents(retainedMessages))
+	return schema.insertToolResultEventsTx(tx, resolveToolResultEvents(retainedMessages))
 }
 
 // toolCallStagedChunkBytes bounds resolved summary content in addition to

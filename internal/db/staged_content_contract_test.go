@@ -2,7 +2,6 @@ package db_test
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"testing"
 
@@ -50,18 +49,18 @@ type cancellingStagedResults struct {
 }
 
 func (s *cancellingStagedResults) ResolveSummary(
-	ctx context.Context, key string,
+	ctx context.Context, q db.SessionExportQuerier, key string,
 ) (string, int, error) {
 	if s.phase == "summary" {
 		s.cancel()
 		s.receivedErr = ctx.Err()
 		return "", 0, ctx.Err()
 	}
-	return s.ScratchStagedResults.ResolveSummary(ctx, key)
+	return s.ScratchStagedResults.ResolveSummary(ctx, q, key)
 }
 
 func (s *cancellingStagedResults) InsertEventsTx(
-	ctx context.Context, tx *sql.Tx, id string,
+	ctx context.Context, tx db.StagedWriteTx, id string,
 	positions map[string]db.StagedToolCallPosition,
 ) error {
 	if s.phase == "events" {

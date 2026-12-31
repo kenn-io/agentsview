@@ -1364,8 +1364,14 @@ func parseEndedAt(s string) (time.Time, error) {
 func insertMessagesTx(
 	tx transactionQueries, msgs []Message,
 ) ([]int64, error) {
+	return archiveSchema.insertMessagesTx(tx, msgs)
+}
+
+func (schema transcriptSchema) insertMessagesTx(
+	tx transactionQueries, msgs []Message,
+) ([]int64, error) {
 	ids := make([]int64, len(msgs))
-	nextID, err := nextMessageIDTx(tx)
+	nextID, err := schema.nextMessageIDTx(tx)
 	if err != nil {
 		return nil, err
 	}
@@ -1381,7 +1387,7 @@ func insertMessagesTx(
 			args = append(args, messageInsertArgs(m)...)
 		}
 		query := fmt.Sprintf(
-			"INSERT INTO messages (id, %s) VALUES %s",
+			"INSERT INTO %smessages (id, %s) VALUES %s", schema,
 			insertMessageCols,
 			MultiRowPlaceholders(len(batch), 33),
 		)
@@ -1397,9 +1403,9 @@ func insertMessagesTx(
 	return ids, nil
 }
 
-func nextMessageIDTx(tx transactionQueries) (int64, error) {
+func (schema transcriptSchema) nextMessageIDTx(tx transactionQueries) (int64, error) {
 	var n sql.NullInt64
-	if err := tx.QueryRow("SELECT MAX(id) FROM messages").Scan(&n); err != nil {
+	if err := tx.QueryRow("SELECT MAX(id) FROM " + string(schema) + "messages").Scan(&n); err != nil {
 		return 0, fmt.Errorf("reading next message id: %w", err)
 	}
 	if !n.Valid {
@@ -1426,7 +1432,7 @@ func MultiRowPlaceholders(rows, cols int) string {
 	return b.String()
 }
 
-func insertToolCallsChunkTx(
+func (schema transcriptSchema) insertToolCallsChunkTx(
 	tx transactionQueries, calls []ToolCall,
 ) error {
 	calls = retainedUsageToolCalls(calls)
@@ -1454,7 +1460,7 @@ func insertToolCallsChunkTx(
 		)
 	}
 	query := `
-		INSERT INTO tool_calls
+		INSERT INTO ` + string(schema) + `tool_calls
 			(message_id, session_id, tool_name, category,
 			 tool_use_id, input_json, skill_name,
 			 result_content_length, result_content, subagent_session_id,
@@ -1508,7 +1514,7 @@ func FindToolCallByIndex(calls []ToolCall, callIndex int) *ToolCall {
 	return nil
 }
 
-func insertToolResultEventsChunkTx(
+func (schema transcriptSchema) insertToolResultEventsChunkTx(
 	tx transactionQueries, rows []toolResultEventRow,
 ) error {
 	args := make([]any, 0, len(rows)*14)
@@ -1527,7 +1533,7 @@ func insertToolResultEventsChunkTx(
 		)
 	}
 	query := `
-		INSERT INTO tool_result_events
+		INSERT INTO ` + string(schema) + `tool_result_events
 			(session_id, tool_call_message_ordinal, call_index,
 			 tool_use_id, agent_id, subagent_session_id,
 			 source, status, content, content_length,
@@ -1614,7 +1620,7 @@ func insertToolCallsTx(
 ) error {
 	for start := 0; start < len(calls); start += toolCallInsertRowsPerStmt {
 		end := min(start+toolCallInsertRowsPerStmt, len(calls))
-		if err := insertToolCallsChunkTx(tx, calls[start:end]); err != nil {
+		if err := archiveSchema.insertToolCallsChunkTx(tx, calls[start:end]); err != nil {
 			return err
 		}
 	}
@@ -1624,9 +1630,15 @@ func insertToolCallsTx(
 func insertToolResultEventsTx(
 	tx transactionQueries, rows []toolResultEventRow,
 ) error {
+	return archiveSchema.insertToolResultEventsTx(tx, rows)
+}
+
+func (schema transcriptSchema) insertToolResultEventsTx(
+	tx transactionQueries, rows []toolResultEventRow,
+) error {
 	for start := 0; start < len(rows); start += toolResultEventInsertRowsPerStmt {
 		end := min(start+toolResultEventInsertRowsPerStmt, len(rows))
-		if err := insertToolResultEventsChunkTx(tx, rows[start:end]); err != nil {
+		if err := schema.insertToolResultEventsChunkTx(tx, rows[start:end]); err != nil {
 			return err
 		}
 	}

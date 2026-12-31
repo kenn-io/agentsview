@@ -2,7 +2,6 @@ package db_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -239,14 +238,17 @@ func TestStagedForkComparison(t *testing.T) {
 		require.NoError(t, database.WriteSessionBatchStaged(ctx, write, sink, blocked, nil))
 		require.Equal(t, 1, sink.ValidationStats().ControlCharsStripped)
 		var leftovers int
-		require.NoError(t, database.Writer().QueryRow(ctx, `SELECT count(*) FROM sqlite_temp_master
+		require.NoError(t, sink.Scratch.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master
 			WHERE name IN ('messages', 'tool_calls', 'tool_result_events')`).Scan(&leftovers))
 		require.Zero(t, leftovers)
 	}
 	publish("first")
+	// Leave SQLite's temporary database no room for comparison tables.
+	_, err := database.Writer().Exec(ctx, "PRAGMA temp.max_page_count=1")
+	require.NoError(t, err)
 	rejectMessageDeletes(t, database)
 	publish("first")
-	_, err := database.Writer().Exec(ctx, "DROP TRIGGER reject_message_delete")
+	_, err = database.Writer().Exec(ctx, "DROP TRIGGER reject_message_delete")
 	require.NoError(t, err)
 	publish("firsT")
 
@@ -535,7 +537,7 @@ type failInsertStagedResults struct {
 }
 
 func (f *failInsertStagedResults) InsertEventsTx(
-	context.Context, *sql.Tx, string, map[string]db.StagedToolCallPosition,
+	context.Context, db.StagedWriteTx, string, map[string]db.StagedToolCallPosition,
 ) error {
 	return errors.New("injected staged failure")
 }

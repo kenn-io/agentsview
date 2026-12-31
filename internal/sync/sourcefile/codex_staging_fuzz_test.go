@@ -2,7 +2,6 @@ package sourcefile
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -91,17 +90,17 @@ type failingStagedResults struct {
 }
 
 func (f *failingStagedResults) ResolveSummary(
-	ctx context.Context, toolUseID string,
+	ctx context.Context, q db.SessionExportQuerier, toolUseID string,
 ) (string, int, error) {
 	f.resolveCalls++
 	if f.failResolve {
 		return "", 0, errors.New("injected summary resolution failure")
 	}
-	return f.CodexStagingSink.ResolveSummary(ctx, toolUseID)
+	return f.CodexStagingSink.ResolveSummary(ctx, q, toolUseID)
 }
 
 func (f *failingStagedResults) InsertEventsTx(
-	ctx context.Context, tx *sql.Tx, sessionID string,
+	ctx context.Context, tx db.StagedWriteTx, sessionID string,
 	positions map[string]db.StagedToolCallPosition,
 ) error {
 	f.eventsCalls++

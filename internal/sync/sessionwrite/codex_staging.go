@@ -183,7 +183,9 @@ func checkCodexStagingSpace(dir string, sourceBytes int64) error {
 	)
 	required := stagedScratchMinFree
 	if sourceBytes > 0 {
-		scaled := sourceBytes + sourceBytes/2 + stagedScratchOverhead
+		// Allow 1.5 source sizes each for staged events and the normalized
+		// rows used to compare a reimport with the archive.
+		scaled := 3*sourceBytes + stagedScratchOverhead
 		if scaled > required {
 			required = scaled
 		}
@@ -944,11 +946,9 @@ func (s *CodexStagingSink) stageForkCall(ctx context.Context, key, timestamp str
 // within the caller's publish transaction, ordered by emission so
 // event_index matches the legacy slice order. The caller attached the
 // scratch database as codex_staging on the transaction's connection and
-// detaches it after the transaction settles; the transaction itself only
-// ever modifies main, so the cross-database crash-atomicity limit for
-// WAL-mode attached databases is respected.
+// detaches it after the transaction settles. Only main holds durable data.
 func (s *CodexStagingSink) InsertEventsTx(
-	ctx context.Context, tx *sql.Tx, sessionID string,
+	ctx context.Context, tx db.StagedWriteTx, sessionID string,
 	messageOrdinals map[string]db.StagedToolCallPosition,
 ) error {
 	if s.stageErr != nil {
@@ -956,7 +956,7 @@ func (s *CodexStagingSink) InsertEventsTx(
 	}
 	for stageKey, pos := range messageOrdinals {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO tool_result_events (
+			INSERT INTO `+tx.ToolResultEventsTable()+` (
 				session_id, tool_call_message_ordinal, call_index,
 				tool_use_id, agent_id, subagent_session_id,
 				source, status, content, content_length,
@@ -1003,8 +1003,11 @@ func (s *CodexStagingSink) InsertEventsTx(
 // post-publish signal fold never resolves summaries a second time. Once that
 // verdict is recorded, a summary identical to its sole event is omitted
 // from storage while contentLength retains the displayed length.
+//
+// Read through the publish transaction when attached: writing comparison
+// rows can take an exclusive lock that blocks a separate scratch reader.
 func (s *CodexStagingSink) ResolveSummary(
-	ctx context.Context, stageKey string,
+	ctx context.Context, q db.SessionExportQuerier, stageKey string,
 ) (summary string, contentLength int, err error) {
 	if s.stageErr != nil {
 		return "", 0, s.stageErr
@@ -1013,13 +1016,17 @@ func (s *CodexStagingSink) ResolveSummary(
 		return "", 0, err
 	}
 	if s.forkSummaries[stageKey] {
-		err := s.Scratch.QueryRowContext(ctx, `SELECT content,length FROM stage_fork_summaries WHERE call_key=?`, stageKey).Scan(&summary, &contentLength)
+		err := q.QueryRowContext(ctx, `SELECT content,length FROM stage_fork_summaries WHERE call_key=?`, stageKey).Scan(&summary, &contentLength)
 		if err != nil {
 			return "", 0, err
 		}
 		if _, retained := s.RetainedCalls[stageKey]; retained && s.ToolResultImages == config.ToolResultImagesOffload && s.Database != nil {
 			summary = db.ProjectToolResultImageContent(summary, s.ToolResultImages, s.Database.AssetsDir())
 			contentLength = db.ResolveResultContentLength(summary, contentLength)
+		}
+		// A changed transcript resolves the same fork summary again on publication.
+		if _, resolved := s.contentFailures[stageKey]; resolved {
+			return summary, contentLength, nil
 		}
 		s.recordContentOutcome(stageKey, summary, "", signals.IsUnknownResultContent(summary))
 		if !s.DisableSignals {
@@ -1045,7 +1052,7 @@ func (s *CodexStagingSink) ResolveSummary(
 	}
 	blocked := s.blocked[s.categoryByCallKey[stageKey]]
 	if blocked {
-		contentLength, err = s.resolveBlockedSummaryLength(ctx, stageKey)
+		contentLength, err = s.resolveBlockedSummaryLength(ctx, q, stageKey)
 		if err != nil {
 			return "", 0, err
 		}
@@ -1062,7 +1069,7 @@ func (s *CodexStagingSink) ResolveSummary(
 		}
 		return "", contentLength, nil
 	}
-	rows, err := s.Scratch.QueryContext(ctx, `
+	rows, err := q.QueryContext(ctx, `
 		SELECT agent_id, content, COALESCE(summary_participates, summary_effective)
 		FROM stage_events
 		WHERE call_key = ?
@@ -1182,9 +1189,9 @@ func (s *CodexStagingSink) ResolveSummary(
 }
 
 func (s *CodexStagingSink) resolveBlockedSummaryLength(
-	ctx context.Context, stageKey string,
+	ctx context.Context, q db.MessageRowsQuerier, stageKey string,
 ) (int, error) {
-	rows, err := s.Scratch.QueryContext(ctx, `
+	rows, err := q.QueryContext(ctx, `
 		SELECT agent_id, content_length, COALESCE(summary_participates, summary_effective)
 		FROM stage_events
 		WHERE call_key = ?

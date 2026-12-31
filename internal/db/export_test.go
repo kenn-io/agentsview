@@ -57,7 +57,7 @@ var (
 	EnsureUsageIndexesLockedForTest                     = ensureUsageIndexesLocked
 	ExcludeSessionIDTxForTest                           = excludeSessionIDTx
 	FillMessageUsageCounterBatchForTest                 = fillMessageUsageCounterBatch
-	InsertToolCallsChunkTxForTest                       = insertToolCallsChunkTx
+	InsertToolCallsChunkTxForTest                       = archiveSchema.insertToolCallsChunkTx
 	IsUsageCounterFillVersionForTest                    = isUsageCounterFillVersion
 	LinkSubagentSessionsForSessionsQueryForTest         = linkSubagentSessionsForSessionsQuery
 	LinkSubagentSessionsQueryForTest                    = linkSubagentSessionsQuery
@@ -73,7 +73,7 @@ var (
 	ShouldRunToolCallFieldBackfillLockedForTest         = (*DB).shouldRunToolCallFieldBackfillLocked
 	SourcePathPrefixBoundsForTest                       = sourcePathPrefixBounds
 	SqliteMemoryUsedForTest                             = sqliteMemoryUsed
-	StagedSessionContentDigestTxForTest                 = stagedSessionContentDigestTx
+	StagedSessionContentDigestTxForTest                 = archiveSchema.stagedSessionContentDigestTx
 	SubstringBuildSchemaForTest                         = substringBuildSchema
 	TermsTrigramSafeForTest                             = termsTrigramSafe
 	TranscriptMessagesGainSourceIDsForTest              = transcriptMessagesGainSourceIDs

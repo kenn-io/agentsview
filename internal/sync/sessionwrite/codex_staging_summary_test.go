@@ -45,7 +45,7 @@ func TestStagedMultiAgentToolObservationParity(t *testing.T) {
 				}
 				for range 16 {
 					for _, call := range []string{"grep", "read"} {
-						_, _, err := staged.ResolveSummary(t.Context(), db.StagedToolCallKey(call, 0))
+						_, _, err := staged.ResolveSummary(t.Context(), staged.Scratch, db.StagedToolCallKey(call, 0))
 						require.NoError(t, err)
 					}
 					session := db.Session{ID: "fixture", TerminationStatus: new("clean")}
@@ -88,7 +88,7 @@ func TestStagedSingleEventSummaryThenAdditionalEvent(t *testing.T) {
 			})
 			require.NoError(t, sink.Err())
 			key := db.StagedToolCallKey("call", 0)
-			summary, length, err := sink.ResolveSummary(t.Context(), key)
+			summary, length, err := sink.ResolveSummary(t.Context(), sink.Scratch, key)
 			require.NoError(t, err)
 			require.Empty(t, summary)
 			require.Equal(t, tc.length, length)
@@ -97,7 +97,7 @@ func TestStagedSingleEventSummaryThenAdditionalEvent(t *testing.T) {
 				Source: "function_call_output", Content: "done",
 			})
 			require.NoError(t, sink.Err())
-			summary, length, err = sink.ResolveSummary(t.Context(), key)
+			summary, length, err = sink.ResolveSummary(t.Context(), sink.Scratch, key)
 			require.NoError(t, err)
 			require.Equal(t, "done", summary)
 			require.Equal(t, 4, length)
@@ -123,7 +123,7 @@ func BenchmarkStagedSingleEventSummary(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
-				summary, length, err := sink.ResolveSummary(b.Context(), key)
+				summary, length, err := sink.ResolveSummary(b.Context(), sink.Scratch, key)
 				require.NoError(b, err)
 				require.Empty(b, summary)
 				require.Equal(b, size, length)

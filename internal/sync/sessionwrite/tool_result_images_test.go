@@ -514,7 +514,7 @@ func TestCodexDropImagesNeverEnterScratch(t *testing.T) {
 		})
 	}
 	require.NoError(t, sink.Err())
-	summary, length, err := sink.ResolveSummary(t.Context(), db.StagedToolCallKey("call", 0))
+	summary, length, err := sink.ResolveSummary(t.Context(), sink.Scratch, db.StagedToolCallKey("call", 0))
 	require.NoError(t, err)
 	assert.Equal(t, "agent-a:\n"+want+"\n\nagent-b:\n"+want, summary)
 	assert.Equal(t, len(summary), length)
