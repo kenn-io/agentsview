@@ -232,7 +232,45 @@ func (store *Usage) CachedUsageRevisions(ctx context.Context, snapshot UsageSour
 		return nil, nil
 	}
 	defer release()
-	cached, err := readUsageCachedSessions(ctx, cache.DB, ids)
+	conns, closeConns, err := ConversationCacheConns(ctx, cache.DB, 1)
+	if err != nil {
+		return nil, err
+	}
+	defer closeConns()
+	return MatchingUsageRevisions(ctx, conns[0], snapshot, ids)
+}
+
+// ConversationCacheConns takes up to n cache reader connections for one
+// conversation read. Reports can hold every reader far longer than a request,
+// so it waits about a second in all and fails only if none came free. The wait
+// does not limit queries on the connections; their own contexts do.
+func ConversationCacheConns(ctx context.Context, cache *sql.DB, n int) ([]*sql.Conn, func(), error) {
+	waitCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	first, err := cache.Conn(waitCtx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("acquiring usage cache reader: %w", err)
+	}
+	conns := []*sql.Conn{first}
+	closeConns := func() {
+		for _, conn := range conns {
+			_ = conn.Close()
+		}
+	}
+	for len(conns) < n {
+		conn, err := cache.Conn(waitCtx)
+		if err != nil {
+			break // Fewer readers still answer.
+		}
+		conns = append(conns, conn)
+	}
+	return conns, closeConns, nil
+}
+
+// MatchingUsageRevisions is CachedUsageRevisions on a connection the caller
+// already holds.
+func MatchingUsageRevisions(ctx context.Context, conn *sql.Conn, snapshot UsageSourceSnapshot, ids []string) (map[string]int64, error) {
+	cached, err := readUsageCachedSessions(ctx, conn, ids)
 	if err != nil {
 		return nil, err
 	}

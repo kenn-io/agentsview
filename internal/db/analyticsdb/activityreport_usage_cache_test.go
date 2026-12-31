@@ -487,9 +487,27 @@ func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
 			defer conn.Close()
 		}
 
-		deadlined, cancel := context.WithTimeout(ctx, 4*time.Second)
+		// The archive answers long before the deadline is near.
+		deadlined, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
-		check(deadlined)
+		type result struct {
+			rows *activity.SessionUsageRows
+			err  error
+		}
+		read := make(chan result, 1)
+		go func() {
+			rows, err := d.GetSessionUsageRows(deadlined, ids)
+			read <- result{rows, err}
+		}()
+		select {
+		case got := <-read:
+			require.NoError(t, got.err)
+			assert.Equal(t, want, got.rows)
+		case <-time.After(30 * time.Second):
+			cancel()
+			<-read
+			require.Fail(t, "conversation cost waited for a cache reader")
+		}
 	}()
 
 	require.NoError(t, d.UsageCache.Close())

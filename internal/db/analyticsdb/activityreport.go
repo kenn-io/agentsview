@@ -458,8 +458,8 @@ func (store *Analytics) GetSessionUsageRows(
 }
 
 // cachedSessionUsage reads the current cached facts and names the sessions the
-// caller must read from the archive. A report can hold every cache reader, so
-// cache waits end halfway to ctx's deadline to leave time for the archive.
+// caller must read from the archive. A lookup still running halfway to ctx's
+// deadline ends there to leave time for the archive.
 func (store *Analytics) cachedSessionUsage(ctx context.Context, ids []string) (usagedb.UsageSourceSnapshot, []*activityUsageFact, []string, error) {
 	cacheCtx, cancel := context.WithCancel(ctx)
 	if deadline, ok := ctx.Deadline(); ok {
@@ -486,11 +486,7 @@ func (store *Analytics) cachedSessionUsageFacts(ctx context.Context, snapshot us
 			ids = append(ids, session.ID)
 		}
 	}
-	facts, err := store.loadActivityUsageFacts(ctx, window, ids, "", "")
-	if err != nil {
-		return nil, nil, err
-	}
-	current, err := store.CachedUsageRevisions(ctx, snapshot, ids)
+	facts, current, err := store.readConversationUsageFacts(ctx, snapshot, window, ids)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -503,6 +499,28 @@ func (store *Analytics) cachedSessionUsageFacts(ctx context.Context, snapshot us
 	return slices.DeleteFunc(facts, func(f *activityUsageFact) bool {
 		return current[f.row.SessionID] != revisions[f.row.SessionID]
 	}), missing, nil
+}
+
+// readConversationUsageFacts reads the facts, then the installs they should
+// still match, on connections held throughout so a waiting report cannot take
+// them between the two reads.
+func (store *Analytics) readConversationUsageFacts(ctx context.Context, snapshot usagedb.UsageSourceSnapshot, window activityUsageWindow, ids []string) ([]*activityUsageFact, map[string]int64, error) {
+	cache, release, err := store.UsageCache.AcquireGeneration(ctx, window.databaseID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+	conns, closeConns, err := usagedb.ConversationCacheConns(ctx, cache.DB, activityUsageFactReaders)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer closeConns()
+	facts, err := store.loadActivityUsageFacts(ctx, window, ids, "", "", conns...)
+	if err != nil {
+		return nil, nil, err
+	}
+	current, err := usagedb.MatchingUsageRevisions(ctx, conns[0], snapshot, ids)
+	return facts, current, err
 }
 
 func sqliteSessionUsageRowLess(a, b *activityUsageFact, sessionOrder map[string]int) bool {
