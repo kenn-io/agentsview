@@ -428,6 +428,10 @@ func TestStatMtime_ExistingFile(t *testing.T) {
 	assert.NotZero(t, got)
 }
 
+func runImmediately(refresh func() error) (bool, error) {
+	return false, refresh()
+}
+
 func TestCheckDBForChanges_FileDisappears(t *testing.T) {
 	t.Parallel()
 	w := testWatcher(t)
@@ -445,7 +449,7 @@ func TestCheckDBForChanges_FileDisappears(t *testing.T) {
 		&path,
 		&lastMtime,
 		&mchanged,
-		false, nil,
+		false, nil, runImmediately,
 	)
 	assert.False(t, changed, "expected no change signal")
 	assert.Empty(t, path)
@@ -487,7 +491,7 @@ func TestCheckDBForChanges_FileHashChange(t *testing.T) {
 		&sourcePath,
 		&lastFileMtime,
 		&mchanged,
-		false, nil,
+		false, nil, runImmediately,
 	)
 
 	assert.True(t, changed,
@@ -554,7 +558,7 @@ func TestCheckDBForChangesPositAssistantSidecarAppendFallsBackToSync(
 		&sourcePath,
 		&lastFileMtime,
 		&fileMtimeChangedAt,
-		false, nil,
+		false, nil, runImmediately,
 	)
 	assert.False(t, changed, "the fallback delay must elapse before direct sync")
 	require.False(t, fileMtimeChangedAt.IsZero(),
@@ -573,7 +577,7 @@ func TestCheckDBForChangesPositAssistantSidecarAppendFallsBackToSync(
 	dbtest.SeedSession(t, database, "child", "proj", func(s *db.Session) {
 		s.ParentSessionID = new(sessionID)
 	})
-	changed = watcher.checkDBForChanges(t.Context(), sessionID, &lastCount, &lastDBVersion, &sourcePath, &lastFileMtime, &fileMtimeChangedAt, true, checkTree)
+	changed = watcher.checkDBForChanges(t.Context(), sessionID, &lastCount, &lastDBVersion, &sourcePath, &lastFileMtime, &fileMtimeChangedAt, true, checkTree, runImmediately)
 	assert.True(t, changed)
 	assert.Equal(t, started, fileMtimeChangedAt, "child changes must not delay source fallback")
 
@@ -581,7 +585,7 @@ func TestCheckDBForChangesPositAssistantSidecarAppendFallsBackToSync(
 	require.NoError(t, err)
 	parent.MessageCount++
 	require.NoError(t, database.UpsertSession(t.Context(), *parent))
-	changed = watcher.checkDBForChanges(t.Context(), sessionID, &lastCount, &lastDBVersion, &sourcePath, &lastFileMtime, &fileMtimeChangedAt, true, checkTree)
+	changed = watcher.checkDBForChanges(t.Context(), sessionID, &lastCount, &lastDBVersion, &sourcePath, &lastFileMtime, &fileMtimeChangedAt, true, checkTree, runImmediately)
 	assert.True(t, changed)
 	assert.True(t, fileMtimeChangedAt.IsZero(), "parent changes must clear source fallback")
 	lastCount, lastDBVersion, ok = database.GetSessionVersion(t.Context(), sessionID)
@@ -595,7 +599,7 @@ func TestCheckDBForChangesPositAssistantSidecarAppendFallsBackToSync(
 		&sourcePath,
 		&lastFileMtime,
 		&fileMtimeChangedAt,
-		false, nil,
+		false, nil, runImmediately,
 	)
 	require.True(t, changed, "the elapsed fallback must sync the sidecar")
 
@@ -639,7 +643,7 @@ func TestCheckDBForChangesKiroSubagentAppendFallsBackToSync(t *testing.T) {
 	check := func(fileMtimeChangedAt *time.Time) bool {
 		t.Helper()
 		return watcher.checkDBForChanges(t.Context(), childID,
-			&lastCount, &lastDBVersion, &sourcePath, &lastFileMtime, fileMtimeChangedAt, false, nil)
+			&lastCount, &lastDBVersion, &sourcePath, &lastFileMtime, fileMtimeChangedAt, false, nil, runImmediately)
 	}
 
 	dbtest.WriteTestFile(t, childPath, []byte(testjsonl.JoinJSONL(
@@ -728,7 +732,7 @@ func TestWatchSourceMoved(t *testing.T) {
 	old := filepath.Join(t.TempDir(), "moved.jsonl")
 	mtime := int64(1)
 	var pending time.Time
-	w.checkDBForChanges(t.Context(), "moved", &count, &version, &old, &mtime, &pending, false, nil)
+	w.checkDBForChanges(t.Context(), "moved", &count, &version, &old, &mtime, &pending, false, nil, runImmediately)
 	assert.Equal(t, path, old)
 }
 
@@ -787,7 +791,7 @@ func TestCheckDBForChangesOpenCode(t *testing.T) {
 	require.NotZero(t, mtime)
 	var pending time.Time
 	poll := func() bool {
-		return w.checkDBForChanges(ctx, id, &count, &version, &source, &mtime, &pending, false, nil)
+		return w.checkDBForChanges(ctx, id, &count, &version, &source, &mtime, &pending, false, nil, runImmediately)
 	}
 	require.False(t, poll())
 	old := time.Unix(start/1000, 0)
@@ -878,4 +882,129 @@ func TestCheckDBForChangesOpenCode(t *testing.T) {
 	writeChunk(resumed+1500, `{"type":"text","text":"First chunk and more"}`)
 	pending = pending.Add(-PollInterval)
 	require.False(t, poll())
+}
+
+type countingVersionStore struct {
+	archivedb.Store
+	reads atomic.Int32
+}
+
+func (s *countingVersionStore) GetSessionVersion(ctx context.Context, id string) (int, int64, bool) {
+	s.reads.Add(1)
+	return s.Store.GetSessionVersion(ctx, id)
+}
+
+type queuedWatch struct {
+	archive *archivedb.DB
+	id      string
+	engine  *sync.Engine
+	events  <-chan struct{}
+	cancel  context.CancelFunc
+	release func()
+}
+
+func watchQueuedReply(t *testing.T, agent parser.AgentType) queuedWatch {
+	t.Helper()
+	t.Cleanup(SetTimingsForTest(25*time.Millisecond, time.Second))
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	var root, id string
+	var appendReply func()
+	if agent == parser.AgentOpenCode {
+		const start = 1700000000000
+		path, seed, writer := opencodefixture.NewDB(t)
+		root, id = filepath.Dir(path), "opencode:ses_watch"
+		_, err := writer.ExecContext(ctx, "PRAGMA journal_mode=WAL")
+		require.NoError(t, err)
+		seed.AddProject("proj", "/work/project")
+		seed.AddSession("ses_watch", "proj", "", "Watch", start, start)
+		seed.AddMessage("m1", "ses_watch", start, start, `{"role":"user"}`)
+		seed.AddPart("p1", "m1", "ses_watch", start, start, `{"type":"text","text":"Hello"}`)
+		appendReply = func() {
+			const at = start + 2000
+			seed.AddMessage("m2", "ses_watch", at, at, `{"role":"assistant"}`)
+			seed.AddPart("p2", "m2", "ses_watch", at, at, `{"type":"text","text":"reply"}`)
+		}
+	} else {
+		root, id = t.TempDir(), "watched"
+		path := filepath.Join(root, "project", id+".jsonl")
+		b := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "initial")
+		dbtest.WriteTestFile(t, path, []byte(b.String()))
+		appendReply = func() {
+			b.AddClaudeAssistant("2026-01-01T00:00:01Z", "reply")
+			dbtest.WriteTestFile(t, path, []byte(b.String()))
+		}
+	}
+	archive := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{agent: {root}},
+		Machine:   "local", Ephemeral: true, DisableFilesystemProjectDiscovery: true,
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	unlock, err := engine.HoldExclusiveCtx(ctx)
+	require.NoError(t, err)
+	release := gosync.OnceFunc(unlock)
+	if agent == parser.AgentClaude {
+		appendReply()
+	}
+	store := &countingVersionStore{Store: archive}
+	events := New(store, engine).Events(ctx, id)
+	t.Cleanup(func() {
+		cancel()
+		release()
+		for range events {
+		}
+	})
+	if agent == parser.AgentOpenCode {
+		// The first periodic poll follows the source timestamp baseline.
+		require.Eventually(t, func() bool { return store.reads.Load() >= 2 }, 5*time.Second, time.Millisecond)
+		appendReply()
+	}
+	require.Eventually(t, engine.LiveSyncWaiting, 5*time.Second, time.Millisecond)
+	return queuedWatch{archive, id, engine, events, cancel, release}
+}
+
+func TestEventsReportSavesWhileSyncWaits(t *testing.T) {
+	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentOpenCode} {
+		t.Run(string(agent), func(t *testing.T) {
+			watch := watchQueuedReply(t, agent)
+			_, err := watch.archive.UpdateSessionLabels(t.Context(), watch.id, []string{"updated"}, nil)
+			require.NoError(t, err)
+			select {
+			case _, ok := <-watch.events:
+				require.True(t, ok)
+			case <-time.After(5 * time.Second):
+				t.Fatal("no update for saved metadata while sync waited")
+			}
+			watch.release()
+			timeout := time.After(5 * time.Second)
+			for {
+				select {
+				case _, ok := <-watch.events:
+					require.True(t, ok)
+					msgs, err := watch.archive.GetMessages(t.Context(), watch.id, 0, 10, true)
+					require.NoError(t, err)
+					if len(msgs) == 2 {
+						assert.Equal(t, "reply", msgs[1].Content)
+						return
+					}
+				case <-timeout:
+					t.Fatal("no update for queued reply after release")
+				}
+			}
+		})
+	}
+}
+
+func TestEventsCancelLeavesSyncQueue(t *testing.T) {
+	watch := watchQueuedReply(t, parser.AgentClaude)
+	watch.cancel()
+	select {
+	case _, ok := <-watch.events:
+		require.False(t, ok)
+	case <-time.After(5 * time.Second):
+		t.Fatal("watch did not close while sync waited")
+	}
+	assert.False(t, watch.engine.LiveSyncWaiting())
 }

@@ -1428,7 +1428,7 @@ func (e *Engine) syncPathsContext(ctx context.Context, paths []string, force boo
 }
 
 func (e *Engine) syncPathsWithLockContext(
-	ctx context.Context, paths []string, force, try bool, lock func(bool) error,
+	ctx context.Context, paths []string, force, try bool, lock func(context.Context, bool) error,
 ) error {
 	if e.files.SourceSyncErr != nil {
 		return e.files.SourceSyncErr
@@ -1439,7 +1439,7 @@ func (e *Engine) syncPathsWithLockContext(
 	ctx = e.parsePolicyContext(ctx)
 	stats, tombstoned, err := func() (stats SyncStats, tombstoned int, err error) {
 		op := e.beginSyncOperation(ctx, syncOperationScope{kind: "changed_paths", paths: len(paths)})
-		if err := lock(try); err != nil {
+		if err := lock(ctx, try); err != nil {
 			op.finish(ctx, err)
 			return SyncStats{}, 0, err
 		}
@@ -3509,13 +3509,12 @@ func (e *Engine) HoldExclusiveCtx(ctx context.Context) (func(), error) {
 // found another sync or maintenance pass holding the exclusive engine lock.
 var ErrSyncInProgress = errors.New("sync already in progress")
 
-func (e *Engine) lockSync(try bool) error {
-	if try {
-		if !e.syncMu.TryLock() {
-			return ErrSyncInProgress
-		}
-	} else {
-		e.syncMu.Lock()
+func (e *Engine) lockSync(ctx context.Context, try bool) error {
+	if !try {
+		return e.syncMu.lock(ctx, false)
+	}
+	if !e.syncMu.TryLock() {
+		return ErrSyncInProgress
 	}
 	return nil
 }
@@ -3525,12 +3524,11 @@ func (e *Engine) LiveSyncWaiting() bool {
 	return e.syncMu.liveWaiting()
 }
 
-func (e *Engine) lockLiveSync(try bool) error {
+func (e *Engine) lockLiveSync(ctx context.Context, try bool) error {
 	if try {
-		return e.lockSync(true)
+		return e.lockSync(ctx, true)
 	}
-	e.syncMu.LockLive()
-	return nil
+	return e.syncMu.lock(ctx, true)
 }
 
 // TryRunExclusive is the non-blocking foreground counterpart to RunExclusive.
@@ -3543,7 +3541,7 @@ func (e *Engine) TryRunExclusive(work func() error) error {
 			"TryRunExclusive refused on report-only parse-diff engine",
 		)
 	}
-	if err := e.lockSync(true); err != nil {
+	if err := e.lockSync(context.Background(), true); err != nil {
 		return err
 	}
 	defer e.syncMu.Unlock()
@@ -10588,7 +10586,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	}
 	ctx = e.parsePolicyContext(ctx)
 	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
-	if err := e.lockLiveSync(try); err != nil {
+	if err := e.lockLiveSync(ctx, try); err != nil {
 		return fmt.Errorf("%w: %w", ErrSessionRefreshNotStarted, err)
 	}
 	preserved := false
