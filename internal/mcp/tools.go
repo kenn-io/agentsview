@@ -307,7 +307,7 @@ func (t *toolset) searchSessions(
 		nc := res.NextCursor
 		out.NextCursor = &nc
 	}
-	if !fitsResponse(ctx, out) {
+	if len(out.Results) > 1 && !fitsResponse(ctx, out) {
 		hits := out.Results
 		fitRows(len(hits), func(n int) bool {
 			if n == 0 {
@@ -662,19 +662,13 @@ func (t *toolset) sessionOverview(
 		sessionActivity(detail.Session),
 		exited, replyState(detail.Session), t.clock(),
 	)
-	if in.PullRequestsCursor < 0 {
+	err = fitPage(ctx, in.PullRequestsCursor, len(detail.PRLinks), &out.PullRequestsNextCursor, func(w rowWindow) any {
+		out.Session.PullRequests = takeRows(&w, detail.PRLinks)
+		return out
+	})
+	if err != nil {
 		return nil, sessionOverviewOut{}, errors.New("pull_requests_cursor must not be negative")
 	}
-	links := detail.PRLinks[min(in.PullRequestsCursor, len(detail.PRLinks)):]
-	fitLinks := func(n int) bool {
-		out.Session.PullRequests = links[:n]
-		out.PullRequestsNextCursor = nil
-		if n < len(links) {
-			out.PullRequestsNextCursor = new(in.PullRequestsCursor + n)
-		}
-		return fitsResponse(ctx, out)
-	}
-	fitRows(len(links), fitLinks)
 	return nil, out, nil
 }
 

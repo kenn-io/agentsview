@@ -289,6 +289,15 @@ func (s *pageService) Search(_ context.Context, req service.SearchRequest) (*ser
 	return &service.SessionSearchResult{Results: s.hits[max(0, req.Cursor):]}, nil
 }
 
+func TestSearchSessionsOversizedLastHit(t *testing.T) {
+	t.Parallel()
+	svc := &pageService{hits: []searchdb.SearchResult{{SessionID: "last", Project: strings.Repeat("<", 2100)}}}
+	page := mustSearch(t, &toolset{svc: svc}, searchSessionsIn{Query: "example", IncludeActive: true})
+	require.Len(t, page.Results, 1)
+	require.Greater(t, responseSize(page), responseBudgetBytes)
+	require.Nil(t, page.NextCursor)
+}
+
 func TestSearchSessionBytePages(t *testing.T) {
 	svc := &pageService{}
 	var want, got []string
