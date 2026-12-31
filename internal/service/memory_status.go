@@ -56,10 +56,6 @@ type MemoryStatus struct {
 	Sources       MemorySourceStatus     `json:"sources"`
 }
 
-func (s MemoryStatus) Coverage() MemoryCoverage {
-	return MemoryCoverage{Status: s.Status, Lexical: s.Lexical, Semantic: s.Semantic}
-}
-
 // NormalizeMemoryCoverage gives older remote responses and legacy service
 // fakes an explicit state instead of serializing empty readiness strings.
 func NormalizeMemoryCoverage(in MemoryCoverage) MemoryCoverage {

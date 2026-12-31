@@ -1092,24 +1092,41 @@ func TestSearcherAdapterSemanticReadinessCoverageAndCompatibility(t *testing.T) 
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, ix.Close()) })
 	gen := kitvec.Generation{Model: "fake-model", Dimensions: 4}
+	adapter := NewSearcherAdapter(ix, clitest.FakePushEncoder(), generationSpace(gen))
+	missing, err := adapter.SemanticReadiness(t.Context(), false)
+	require.NoError(t, err)
+	assert.Equal(t, db.SemanticReadiness{State: "unavailable", Reason: "no_active_generation"}, missing)
+
+	old := kitvec.Generation{Model: "old-model", Dimensions: 4}
+	_, err = ix.Build(t.Context(), clitest.PushUnitSource(), clitest.FakePushEncoder(), old, vector.BuildOptions{})
+	require.NoError(t, err)
 	_, err = ix.Build(
 		t.Context(), clitest.PushUnitSource(), clitest.FakePushEncoder(), gen, vector.BuildOptions{},
 	)
 	require.NoError(t, err)
-	adapter := NewSearcherAdapter(ix, clitest.FakePushEncoder(), generationSpace(gen))
 
-	ready, err := adapter.SemanticReadiness(t.Context())
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	result, err := raw.ExecContext(t.Context(), `UPDATE message_vectors_generations SET dimension = 'invalid' WHERE state = 'retired'`)
+	require.NoError(t, err)
+	n, err := result.RowsAffected()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+
+	ready, err := adapter.SemanticReadiness(t.Context(), true)
 	require.NoError(t, err)
 	assert.Equal(t, "ready", ready.State)
 	assert.EqualValues(t, 3, ready.Embedded)
 	assert.Zero(t, ready.Missing)
 
-	raw, err := sql.Open("sqlite3", path)
+	_, err = raw.ExecContext(t.Context(), `DELETE FROM message_vectors_stamps WHERE rowid = (
+		SELECT rowid FROM message_vectors_stamps
+		WHERE ordinal = (SELECT ordinal FROM message_vectors_generations WHERE state = 'active')
+		LIMIT 1
+	)`)
 	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), `DELETE FROM message_vectors_stamps WHERE rowid IN (SELECT rowid FROM message_vectors_stamps LIMIT 1)`)
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-	partial, err := adapter.SemanticReadiness(t.Context())
+	partial, err := adapter.SemanticReadiness(t.Context(), true)
 	require.NoError(t, err)
 	assert.Equal(t, "partial", partial.State)
 	assert.Equal(t, "index_incomplete", partial.Reason)
@@ -1119,10 +1136,27 @@ func TestSearcherAdapterSemanticReadinessCoverageAndCompatibility(t *testing.T) 
 	mismatched := NewSearcherAdapter(ix, clitest.FakePushEncoder(), generationSpace(kitvec.Generation{
 		Model: "different-model", Dimensions: 4,
 	}))
-	status, err := mismatched.SemanticReadiness(t.Context())
+	status, err := mismatched.SemanticReadiness(t.Context(), true)
 	require.NoError(t, err)
 	assert.Equal(t, "unavailable", status.State)
 	assert.Equal(t, "configuration_mismatch", status.Reason)
+
+	status, err = mismatched.SemanticReadiness(t.Context(), false)
+	require.NoError(t, err)
+	assert.Equal(t, db.SemanticReadiness{State: "unavailable", Reason: "configuration_mismatch"}, status)
+
+	checkReady := func() {
+		t.Helper()
+		status, err := adapter.SemanticReadiness(t.Context(), false)
+		require.NoError(t, err)
+		assert.Equal(t, db.SemanticReadiness{State: "ready", Reason: "counts_unavailable"}, status)
+	}
+	checkReady()
+	_, err = raw.ExecContext(t.Context(), `DROP TABLE message_vectors_stamps`)
+	require.NoError(t, err)
+	checkReady()
+	_, err = adapter.SemanticReadiness(t.Context(), true)
+	require.ErrorContains(t, err, "message_vectors_stamps")
 }
 
 func TestSearcherAdapterServesBuiltGenerationBesideOlderModel(t *testing.T) {

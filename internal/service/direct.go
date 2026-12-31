@@ -16,7 +16,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	stdsync "sync"
 	"time"
 
 	"go.kenn.io/agentsview/internal/archivedb"
@@ -67,10 +66,7 @@ type directBackend struct {
 	skipUnindexed    bool
 	// localMachine names the machine whose project mapping rules resolve a
 	// directory when there is no sync engine to ask.
-	localMachine   string
-	memoryStatusMu stdsync.Mutex
-	memoryStatus   MemoryStatus
-	memoryStatusAt time.Time
+	localMachine string
 }
 
 // NewDirectBackend returns a full read/write SessionService
@@ -121,18 +117,6 @@ func (b *directBackend) SupportsRecallQueries() bool { return b.local != nil }
 func (b *directBackend) LocalContentScan() bool { return b.local != nil }
 
 func (b *directBackend) MemoryStatus(ctx context.Context) (MemoryStatus, error) {
-	status, err := b.computeMemoryStatus(ctx)
-	if err != nil {
-		return MemoryStatus{}, err
-	}
-	b.memoryStatusMu.Lock()
-	b.memoryStatus = status
-	b.memoryStatusAt = time.Now()
-	b.memoryStatusMu.Unlock()
-	return status, nil
-}
-
-func (b *directBackend) computeMemoryStatus(ctx context.Context) (MemoryStatus, error) {
 	now := time.Now().UTC()
 	backend := "unknown"
 	if named, ok := b.db.(db.MemoryBackendNamer); ok {
@@ -146,52 +130,41 @@ func (b *directBackend) computeMemoryStatus(ctx context.Context) (MemoryStatus, 
 		}
 		archive.Identity = identity
 	}
-	// Every production Store supports bounded substring and terms content
-	// search even when its optional FTS index is absent.
-	lexical := MemoryCapabilityStatus{Status: MemoryReady}
-	semantic := MemoryVectorStatus{Status: MemoryUnknown, Reason: "status_unsupported"}
-	if provider, ok := b.db.(db.SemanticReadinessProvider); ok {
-		status, err := provider.SemanticReadiness(ctx)
-		if err != nil {
-			return MemoryStatus{}, fmt.Errorf("read semantic readiness: %w", err)
-		}
-		semantic = vectorStatusFromDB(status)
-	} else if !b.db.HasSemantic() {
-		semantic = MemoryVectorStatus{Status: MemoryUnavailable, Reason: "not_configured"}
+	coverage, err := b.memoryCoverage(ctx, true)
+	if err != nil {
+		return MemoryStatus{}, err
 	}
 	return MemoryStatus{
-		Status:     aggregateMemoryStatus(lexical, semantic),
+		Status:     coverage.Status,
 		ObservedAt: now,
 		Archive:    archive,
-		Lexical:    lexical,
-		Semantic:   semantic,
+		Lexical:    coverage.Lexical,
+		Semantic:   coverage.Semantic,
 		Sources: MemorySourceStatus{
 			Status: MemoryUnknown, Reason: "source_telemetry_unavailable",
 		},
 	}, nil
 }
 
-const memorySearchStatusTTL = 30 * time.Second
-
-func (b *directBackend) memoryStatusForSearch(
-	ctx context.Context,
-) (MemoryStatus, error) {
-	b.memoryStatusMu.Lock()
-	if !b.memoryStatusAt.IsZero() && time.Since(b.memoryStatusAt) < memorySearchStatusTTL {
-		status := b.memoryStatus
-		b.memoryStatusMu.Unlock()
-		return status, nil
+func (b *directBackend) memoryCoverage(ctx context.Context, counts bool) (MemoryCoverage, error) {
+	// Every production Store supports bounded substring and terms content
+	// search even when its optional FTS index is absent.
+	lexical := MemoryCapabilityStatus{Status: MemoryReady}
+	semantic := MemoryVectorStatus{Status: MemoryUnknown, Reason: "status_unsupported"}
+	if provider, ok := b.db.(db.SemanticReadinessProvider); ok {
+		status, err := provider.SemanticReadiness(ctx, counts)
+		if err != nil {
+			return MemoryCoverage{}, fmt.Errorf("read semantic readiness: %w", err)
+		}
+		semantic = vectorStatusFromDB(status)
+	} else if !b.db.HasSemantic() {
+		semantic = MemoryVectorStatus{Status: MemoryUnavailable, Reason: "not_configured"}
 	}
-	b.memoryStatusMu.Unlock()
-	status, err := b.computeMemoryStatus(ctx)
-	if err != nil {
-		return MemoryStatus{}, err
-	}
-	b.memoryStatusMu.Lock()
-	b.memoryStatus = status
-	b.memoryStatusAt = time.Now()
-	b.memoryStatusMu.Unlock()
-	return status, nil
+	return MemoryCoverage{
+		Status:   aggregateMemoryStatus(lexical, semantic),
+		Lexical:  lexical,
+		Semantic: semantic,
+	}, nil
 }
 
 func (b *directBackend) MachineLabels(
@@ -1601,11 +1574,10 @@ func (b *directBackend) SearchContent(
 		}
 		revisionBound = revisionBound && contextBound
 	}
-	status, statusErr := b.memoryStatusForSearch(ctx)
+	coverage, statusErr := b.memoryCoverage(ctx, false)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	coverage := status.Coverage()
 	if statusErr != nil {
 		unknown := MemoryCapabilityStatus{Status: MemoryUnknown, Reason: "status_probe_failed"}
 		coverage = MemoryCoverage{
