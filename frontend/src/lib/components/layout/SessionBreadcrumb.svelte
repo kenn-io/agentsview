@@ -233,9 +233,7 @@
 <svelte:document onkeydown={handleKeydown} onclick={handleClickOutside} />
 
 {#snippet modelName()}
-  <span class="model-badge__model">{mainModelInfo.model}</span>{#if
-    mainModelInfo.reasoningEffort
-  }
+  <span class="model-badge__model">{mainModelInfo.model}</span>{#if mainModelInfo.reasoningEffort}
     {" "}<span class="model-badge__effort">{mainModelInfo.reasoningEffort}</span>
   {/if}
 {/snippet}
@@ -490,10 +488,7 @@
         {/if}
         {#if usageStats.hasStats}
           <span class="meta-group meta-stats">
-            <SessionUsageStats
-              usage={usageStats}
-              cost={twoRowHeader ? costBadge : undefined}
-            />
+            <SessionUsageStats usage={usageStats} cost={twoRowHeader ? costBadge : undefined} />
           </span>
         {/if}
       </span>
