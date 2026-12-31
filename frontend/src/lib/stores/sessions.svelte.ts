@@ -510,6 +510,8 @@ class SessionsStore {
         if (this.loadVersion !== version) return;
         for (const row of index.sessions) listed.set(row.id, row);
       }
+      const reread = await this.rereadLeftOut(listed, params, signal);
+      if (this.loadVersion !== version) return;
 
       this.sidebarIndexVersion = indexVersion;
       this.hydratedSessionsByVersion.set(indexVersion, new Map());
@@ -520,7 +522,11 @@ class SessionsStore {
       );
       const order = new Set(orderedIds(Array.from(listed.values())));
       // Rows added for opened conversations stay while the list still names them.
-      rows.push(...this.sessions.filter((s) => order.has(s.id) && !listed.has(s.id)));
+      for (const s of this.sessions) {
+        if (!order.has(s.id) || listed.has(s.id)) continue;
+        const fresh = reread.rows.get(s.id);
+        rows.push(fresh ? this.sidebarRowWithRenames(fresh, renamedDuringLoad) : s);
+      }
       this.sidebarIndexIds = order;
       this.sidebarIndexIdsVersion = indexVersion;
       const activeId = this.activeSessionId;
@@ -536,7 +542,7 @@ class SessionsStore {
       this.listedPages = pages;
       this.requestedPages = 0;
       void this.refreshArchiveEmpty(version);
-      this.sidebarLoadError = null;
+      this.sidebarLoadError = reread.error;
       this.sidebarPageFailed = false;
     } catch (error) {
       if (this.loadVersion !== version) return;
@@ -558,6 +564,34 @@ class SessionsStore {
         this.loading = false;
       }
     }
+  }
+
+  // A list read sends no left-out rows, so reread each conversation that has
+  // some loaded to pick up their changes.
+  private async rereadLeftOut(
+    listed: Map<string, SessionGroupInput>,
+    params: SidebarIndexParams,
+    signal: AbortSignal,
+  ) {
+    const { limit: _limit, max_descendants: _max, ...treeParams } = params;
+    const rows = new Map<string, SessionGroupInput>();
+    let error: string | null = null;
+    const loaded = (id: string) => this.byId.has(id) && !listed.has(id);
+    for (const { id, omitted_runs: runs } of listed.values()) {
+      if (!runs?.some(([, ...omitted]) => omitted.some(loaded))) continue;
+      try {
+        const tree = await SessionsService.getApiV1SessionsSidebarIndex(
+          { ...treeParams, session_id: id },
+          { signal },
+        );
+        for (const row of tree.sessions) rows.set(row.id, row);
+      } catch (cause) {
+        if (signal.aborted || isAbortError(cause)) throw cause;
+        // The list still publishes, keeping these rows as they were.
+        error = failureMessage(cause);
+      }
+    }
+    return { rows, error };
   }
 
   private async refreshArchiveEmpty(version: number) {

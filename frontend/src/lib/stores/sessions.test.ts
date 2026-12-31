@@ -892,19 +892,46 @@ describe("SessionsStore", () => {
       expect(treeRequests()[0]).not.toHaveProperty("max_descendants");
     });
 
-    it("keeps opened rows through refreshes without reading the conversation again", async () => {
+    it("updates opened rows on each refresh", async () => {
       serve(listed);
       await sessions.load();
       await sessions.loadTree("root");
+      const renamed = row("c50", "root", { display_name: "renamed", message_count: 9 });
+      serve(listed, [...children.slice(0, 50), renamed, row("root")]);
+
       await sessions.load({ force: true });
+      expect(sessions.byId.get("c50")).toMatchObject({ display_name: "renamed", message_count: 9 });
+
       const rows = sessions.sessions;
       await sessions.load({ force: true });
-      await sessions.loadTree("root");
-
       expect(sessions.sessions).toBe(rows);
       expect(listedIds().sort()).toEqual([...order].sort());
-      expect(sessions.total).toBe(3);
-      expect(treeRequests()).toHaveLength(1);
+      expect(treeRequests()).toHaveLength(3);
+      expect(treeRequests()[2]).not.toHaveProperty("max_descendants");
+    });
+
+    it("reads no conversation on refresh until one of its left-out rows is loaded", async () => {
+      serve(listed);
+      await sessions.load();
+      await sessions.load({ force: true });
+
+      expect(treeRequests()).toHaveLength(0);
+    });
+
+    it("publishes the new list and keeps opened rows when rereading them fails", async () => {
+      serve(listed);
+      await sessions.load();
+      await sessions.loadTree("root");
+      api.getSidebarSessionIndex.mockImplementation(async (params: any) => {
+        if (params.session_id) throw new ApiError(503, "busy");
+        return { sessions: [...listed(), row("fresh")], total: 4 };
+      });
+
+      await sessions.load({ force: true });
+
+      expect(sessions.byId.has("fresh")).toBe(true);
+      expect(sessions.byId.has("c50")).toBe(true);
+      expect(sessions.sidebarLoadError).toContain("busy");
     });
 
     it("drops an opened session that the next list no longer names", async () => {
