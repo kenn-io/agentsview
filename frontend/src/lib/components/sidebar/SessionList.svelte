@@ -259,6 +259,17 @@
     return () => (sessions.expandedGroups = new Set());
   });
 
+  let prevRevealedId: string | null = null;
+
+  // The rows a read adds can push a selected left-out session out of view, so
+  // let the reveal effect scroll to it again.
+  function readTree(rootId: string, runs: string[][], activeId: string | null) {
+    void sessions.loadTree(rootId);
+    if (sessions.treeLoading && runs.some((run) => run.indexOf(activeId ?? "") > 0)) {
+      prevRevealedId = null;
+    }
+  }
+
   // Read a shortened conversation once it is open or holds the selected session.
   // Declared before the reveal effect, which waits for the read.
   $effect(() => {
@@ -271,7 +282,7 @@
         const runs = s.omitted_runs;
         if (!runs) continue;
         if (open || sessions.unlinked(runs, activeId)) {
-          untrack(() => void sessions.loadTree(s.id));
+          untrack(() => readTree(s.id, runs, activeId));
         }
       }
     }
@@ -285,7 +296,6 @@
   // not latch scrollTop = 0 before the full list arrives.
   // Ignores later displayItems rebuilds so collapsing a group
   // containing the active session stays collapsed.
-  let prevRevealedId: string | null = null;
   let prevRevealedIndexed = false;
   $effect(() => {
     const activeId = sessions.activeSessionId;
@@ -296,10 +306,11 @@
       return;
     }
     const indexed = sessions.sidebarIndexVersion > 0;
+    // Checked before the marker, so a finished read reruns this effect.
+    if (sessions.loading || sessions.treeLoading) return;
     if (activeId === prevRevealedId && (prevRevealedIndexed || !indexed)) {
       return;
     }
-    if (sessions.loading || sessions.treeLoading) return;
     if (!containerRef || !ui.sidebarOpen) return;
     // Track viewportHeight so reopening or resizing from 0px re-runs reveal,
     // while checking the live DOM height so a hidden display:none container

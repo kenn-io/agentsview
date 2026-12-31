@@ -489,6 +489,48 @@ describe("SessionList visible hydration", () => {
     expect(read.mock.calls.filter(([params]) => params?.session_id)).toHaveLength(1);
   });
 
+  it("scrolls to a linked left-out session again when its conversation arrives", async () => {
+    const sub = (i: number, parent = "root") =>
+      makeSession({
+        id: `c${i}`,
+        parent_session_id: parent,
+        relationship_type: "subagent",
+        ended_at: new Date(Date.UTC(2025, 0, 1, 0, 100 - i)).toISOString(),
+      });
+    // Newer than the conversation, so it sits at the bottom of the list.
+    const before = Array.from({ length: 30 }, (_, i) =>
+      makeSession({ id: `s${i}`, ended_at: "2026-01-01T00:00:00Z" }),
+    );
+    const root = makeSession({ id: "root" });
+    const kids = Array.from({ length: 40 }, (_, i) => sub(i, i === 30 ? "c29" : "root"));
+    const tree = [...kids, root];
+    const omitted = kids.slice(1).map((s) => s.id);
+    const listed = [...before, { ...root, omitted_runs: [["c0", ...omitted]] }, kids[0]!];
+    let treeFails = true;
+    vi.spyOn(SessionsService, "getApiV1SessionsSidebarIndex").mockImplementation((async (params: {
+      session_id?: string;
+    }) => {
+      if (!params.session_id) return { sessions: listed, total: 31 };
+      if (treeFails) throw new Error("busy");
+      return { sessions: tree, total: 1 };
+    }) as never);
+    vi.spyOn(SessionsService, "getApiV1SessionsById").mockImplementation((async ({ id }) =>
+      tree.find((s) => s.id === id)!) as typeof SessionsService.getApiV1SessionsById);
+    clientHeightSpy!.mockReturnValue(ITEM_HEIGHT * 5);
+    const active = () => document.querySelector('[data-session-id="c30"].active');
+
+    component = mount(SessionList, { target: document.body });
+    await sessions.load();
+    await sessions.navigateToSession("c30");
+    await vi.waitFor(() => expect(active()).not.toBeNull());
+
+    treeFails = false;
+    await sessions.retrySidebar();
+    await vi.waitFor(() => expect(sessions.sessions).toHaveLength(71));
+
+    await vi.waitFor(() => expect(active()).not.toBeNull());
+  });
+
   it("releases a closed conversation's rows, keeping the open session and its path", async () => {
     const sub = (id: string, parent: string) =>
       makeSession({ id, parent_session_id: parent, relationship_type: "subagent" });
