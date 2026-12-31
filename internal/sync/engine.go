@@ -8528,9 +8528,7 @@ func (e *Engine) collectAndBatchWithOptions(
 					}
 				}
 				if !sourceComplete {
-					if ctx.Err() == nil {
-						e.clearProviderSourceFreshness(ctx, pw.ProviderStatHash)
-					}
+					e.clearProviderSourceFreshness(ctx, pw.ProviderStatHash)
 					continue
 				}
 				if pw.ProviderStatHash != nil {
