@@ -37,6 +37,22 @@ func TestMCPStatusOmitsReusedPIDAndMarksUncheckedPID(t *testing.T) {
 	command.SetOut(&output)
 	require.NoError(t, command.Execute())
 	assert.Equal(t, "MCP http://127.0.0.1:4321/mcp (pid 1073741823, unchecked)\n", output.String())
+
+	output.Reset()
+	command.SetArgs([]string{"--json"})
+	require.NoError(t, command.Execute())
+	assert.JSONEq(t, `[{"pid":1073741823,"transport":"http","url":"http://127.0.0.1:4321/mcp","pid_unchecked":true}]`, output.String())
+}
+
+func TestMCPStatusEmptyRelativeDataDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("AGENTSVIEW_DATA_DIR", "./data")
+	command := newMCPStatusCommand()
+	command.SetArgs([]string{"--json"})
+	var output bytes.Buffer
+	command.SetOut(&output)
+	require.NoError(t, command.Execute())
+	assert.JSONEq(t, "[]", output.String())
 }
 
 func TestMCPStatusJSONReportsPublishedListener(t *testing.T) {
@@ -50,6 +66,7 @@ func TestMCPStatusJSONReportsPublishedListener(t *testing.T) {
 	var output bytes.Buffer
 	command.SetOut(&output)
 	require.NoError(t, command.Execute())
+	assert.NotContains(t, output.String(), "pid_unchecked")
 	var rows []mcpdiscovery.Endpoint
 	require.NoError(t, json.Unmarshal(output.Bytes(), &rows))
 	require.Len(t, rows, 1)
