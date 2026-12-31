@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -19,6 +20,23 @@ import (
 
 // These tests drive the daemon's collection with real file events, so they
 // run in the macOS watcher job as well as on Linux and Windows.
+
+// require.Never can return while its last read is still running. Finish each
+// read on the test goroutine before the watcher resumes or cleanup starts.
+func requireSessionStaysAbsent(t *testing.T, database *archivedb.DB, id, reason string) {
+	t.Helper()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	done := time.After(2 * time.Second)
+	for {
+		require.False(t, sessionImported(t, database, id), reason)
+		select {
+		case <-done:
+			return
+		case <-tick.C:
+		}
+	}
+}
 
 func TestBackgroundIntervalHoldsChangesUntilNeeded(t *testing.T) {
 	t.Parallel()
@@ -76,8 +94,7 @@ func TestBackgroundIntervalHoldsChangesUntilNeeded(t *testing.T) {
 			require.Eventually(t, func() bool { return ingestion.SyncIntervalOverride().Value() == 0 },
 				20*time.Second, 50*time.Millisecond, "the read's live hold lapses")
 			writeReloadGeminiSession(t, root, "held")
-			require.Never(t, func() bool { return sessionImported(t, database, "gemini:held") },
-				2*time.Second, 50*time.Millisecond, "nobody needs the change yet")
+			requireSessionStaysAbsent(t, database, "gemini:held", "nobody needs the change yet")
 
 			require.Eventually(t, func() bool {
 				tt.need(t, ingestion)
@@ -116,8 +133,7 @@ func TestIdleWakeSyncsCollectedChangesWithoutDiscovery(t *testing.T) {
 	lists.Store(0)
 
 	writeReloadGeminiSession(t, root, "overnight")
-	require.Never(t, func() bool { return sessionImported(t, database, "gemini:overnight") },
-		2*time.Second, 50*time.Millisecond, "a paused daemon syncs nothing")
+	requireSessionStaysAbsent(t, database, "gemini:overnight", "a paused daemon syncs nothing")
 
 	require.Eventually(t, func() bool {
 		ingestion.EnsureFresh(t.Context())
