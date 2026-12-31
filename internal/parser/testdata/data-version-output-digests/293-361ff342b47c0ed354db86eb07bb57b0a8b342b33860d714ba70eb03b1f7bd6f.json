@@ -1,0 +1,38 @@
+{
+  "version": 293,
+  "digest": "361ff342b47c0ed354db86eb07bb57b0a8b342b33860d714ba70eb03b1f7bd6f",
+  "providers": {
+    "crush": {
+      "crush.db#p1$$done": "ea13f0d7ee924c3aa06c996688848a43d685c9a5aa9bd6c9937984be6b605c61",
+      "crush.db#parent": "1e69bea4277743f026b2c3e94d9a73951d1c4d478cff83fe159d06f331536703"
+    },
+    "forge": {
+      ".forge.db#conv-compacted": "f4f0251d440838638f8311892108c3aa22eb1849fa63daacc0195fa19b373365"
+    },
+    "gemini": {
+      "tmp/project/chats/session-2026-12-01T10-00-requests.json": "f43da73287725a3f7ba205945e61c4c1c1c4f55147a02477dd92e916a716a0d6"
+    },
+    "grok": {
+      "%2Fworkspace%2Fproject/019f6000-0000-7000-8000-000000000021/summary.json": "f629dc56d2ce248b794c0568627426c5ef7f834fa804b90306009fa95fc5062d",
+      "%2Fworkspace%2Fproject/019f6000-0000-7000-8000-000000000022/summary.json": "53ede48e39fff137c9a5fc403ce128b6fb730212075a15071ed4482c90cab334"
+    },
+    "kimi": {
+      "abc123/requests/wire.jsonl": "b7c80fd67f8938b41734849e65a27e72339cca3478ce01bc4008ebd540a03aea"
+    },
+    "kimi-work": {
+      "wd_agentsview_e901f41e2366/conv-3fac68340656963a67a35bb0/agents/main/wire.jsonl": "497babeafebd99b63492242de98943da973caff14e6bec561ce37bdfd9b77b23"
+    },
+    "pi": {
+      "encoded-cwd/session-summaries.jsonl": "e689a14920e268dfe8c822eeb065448942a8cf98e111150dbad08f31a3a3f0ba"
+    },
+    "qoder": {
+      "project/22222222-2222-4222-8222-222222222222.jsonl": "78f280f4520d5f5a1aaac5b9c6082c22c54d4a635d6953ccb621196827da1fc1"
+    },
+    "qwen": {
+      "project/chats/session-requests.jsonl": "e1534f3e045fc656548758026c30bcd2ceb232bd615157a25b989439945e106f"
+    },
+    "tau": {
+      "project/summaries.jsonl": "46185bd9eb863907ac90caa2283899d2f886ad4638eee17d6b03ee4e1bc8163f"
+    }
+  }
+}

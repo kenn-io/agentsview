@@ -101,6 +101,7 @@ func reconcileCompactedArchive(
 		merged = append(merged, m)
 	}
 
+	history.nameSummaryModels(merged, fresh)
 	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
 	for i := range merged {
 		merged[i].Ordinal = i
@@ -231,6 +232,26 @@ func (h *compactionHistory) restoreText(frozen, fresh []db.Message, start int) (
 		restored = append(restored, fresh[from:start]...)
 	}
 	return append(restored, frozen[segment:]...), start
+}
+
+// nameSummaryModels gives the archived summaries the model that the parser found
+// for them. Archives from before it did hold none, and usage without a model is
+// not counted.
+func (h *compactionHistory) nameSummaryModels(merged, fresh []db.Message) {
+	next := 0
+	for i := range merged {
+		m := &merged[i]
+		if !m.IsCompactBoundary {
+			continue
+		}
+		if next == len(h.summaries) {
+			return
+		}
+		if source := fresh[h.summaries[next]]; m.Model == "" && (m.Content == "" || m.Content == h.texts[next]) {
+			m.Model = source.Model
+		}
+		next++
+	}
 }
 
 // latest returns which source summary is the last one in the archive, or -1. A

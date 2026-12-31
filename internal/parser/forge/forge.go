@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -335,6 +336,7 @@ func buildForgeSession(
 	if len(messages) == 0 {
 		return nil, nil, nil
 	}
+	nameForgeSummaryModels(messages)
 
 	project := parser.ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
 	startedAt := parseForgeTimestamp(c.createdAt)
@@ -379,6 +381,30 @@ func buildForgeSession(
 		parser.AccumulateMessageTokenUsage(sess, messages)
 	}
 	return sess, messages, nil
+}
+
+// nameForgeSummaryModels gives a summary that carries usage the model of the
+// nearest reply, preferring a later one, because Forge stores none on it and
+// usage without a model is not counted. If the replaced messages used several
+// models, their tokens all go to this one.
+func nameForgeSummaryModels(messages []parser.ParsedMessage) {
+	isReply := func(m parser.ParsedMessage) bool { return m.Role == parser.RoleAssistant && m.Model != "" }
+	for i := range messages {
+		m := &messages[i]
+		if !m.IsCompactBoundary || m.Model != "" || len(m.TokenUsage) == 0 {
+			continue
+		}
+		if at := slices.IndexFunc(messages[i:], isReply); at >= 0 {
+			m.Model = messages[i+at].Model
+			continue
+		}
+		for _, earlier := range slices.Backward(messages[:i]) {
+			if isReply(earlier) {
+				m.Model = earlier.Model
+				break
+			}
+		}
+	}
 }
 
 // isForgeSummary reports whether a user message is the summary that Forge

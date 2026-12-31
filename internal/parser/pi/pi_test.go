@@ -2111,3 +2111,45 @@ func TestPiProviderError(t *testing.T) {
 		})
 	}
 }
+
+func TestParsePiSession_CountsCompactionSummaryAndToolUsage(t *testing.T) {
+	t.Parallel()
+	usage := func(input int) string {
+		return fmt.Sprintf(`"usage":{"input":%d,"output":10,"cacheRead":0,"cacheWrite":0,"cost":{"total":0.25}}`, input)
+	}
+	content := strings.Join([]string{
+		`{"type":"session","version":3,"id":"extra-sess","timestamp":"2026-12-14T10:00:00.000Z","cwd":"/tmp/project"}`,
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-14T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`,
+		`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-12-14T10:00:02.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"t1","name":"subagent","arguments":{}}],"provider":"p","model":"m",` + usage(2000) + `}}`,
+		`{"type":"message","id":"r1","parentId":"a1","timestamp":"2026-12-14T10:00:03.000Z","message":{"role":"toolResult","toolCallId":"t1","content":[{"type":"text","text":"ok"}],"isError":false,` + usage(30000) + `}}`,
+		`{"type":"compaction","id":"c1","parentId":"r1","timestamp":"2026-12-14T10:00:04.000Z","summary":"so far","firstKeptEntryId":"u1","tokensBefore":50000,` + usage(50000) + `}`,
+		`{"type":"branch_summary","id":"b1","parentId":"c1","timestamp":"2026-12-14T10:00:05.000Z","fromId":"a1","summary":"other branch",` + usage(10000) + `}`,
+		`{"type":"message","id":"u2","parentId":"b1","timestamp":"2026-12-14T10:00:06.000Z","message":{"role":"user","content":[{"type":"text","text":"again"}]}}`,
+		"",
+	}, "\n")
+
+	sess, msgs := runPiParserTest(t, content)
+
+	var input, cost int64
+	for i, msg := range msgs {
+		assert.Equal(t, i, msg.Ordinal)
+		input += gjson.GetBytes(msg.TokenUsage, "input_tokens").Int()
+		if recorded, ok := msg.RecordedCost(); ok {
+			cost += recorded.Microdollars
+			assert.Equal(t, "m", msg.Model)
+		}
+	}
+	assert.Equal(t, int64(92000), input)
+	assert.Equal(t, int64(1_000_000), cost)
+	assert.Equal(t, 40, sess.TotalOutputTokens)
+	assert.Equal(t, 2, sess.UserMessageCount)
+
+	require.Len(t, msgs, 7)
+	assert.True(t, msgs[3].IsSystem, "the usage of a tool result is a hidden row")
+	require.Len(t, msgs[2].ToolResults, 1)
+	assert.True(t, msgs[4].IsCompactBoundary)
+	assert.Equal(t, "so far", msgs[4].Content)
+	assert.False(t, msgs[4].HasContextTokens)
+	assert.True(t, msgs[5].IsSystem)
+	assert.Equal(t, msgs[4].SourceUUID, msgs[6].SourceParentUUID)
+}

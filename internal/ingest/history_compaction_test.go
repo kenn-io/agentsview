@@ -115,6 +115,37 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 	}
 }
 
+func TestCompactedArchiveNamesSummaryModels(t *testing.T) {
+	t.Parallel()
+	named := func(m db.Message, model string) db.Message {
+		m.Model = model
+		return m
+	}
+	// The archive froze its first summary before the parser named models.
+	archive := []db.Message{
+		named(compactionRow("assistant", "one", 10), "m1"), compactionSummary("first", 5),
+		named(compactionRow("assistant", "two", 20), "m2"), compactionSummary("second", 0),
+	}
+	source := []db.Message{
+		named(compactionSummary("first", 15), "m1"), named(compactionSummary("second", 20), "m2"),
+		named(compactionRow("assistant", "three", 30), "m3"),
+	}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), ingest.Candidate{
+		Session:  db.Session{ID: "one", Agent: string(parser.AgentForge)},
+		Messages: source,
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentForge}},
+	}, &ingest.PriorSession{Messages: archive}, ingest.ContentOptions{ArchiveContent: config.ArchiveContentFull})
+	require.NoError(t, err)
+	var models []string
+	output := 0
+	for _, m := range result.Candidate.Messages {
+		models = append(models, m.Model)
+		output += m.OutputTokens
+	}
+	require.Equal(t, []string{"m1", "m1", "m2", "m2", "m3"}, models)
+	require.Equal(t, 65, output)
+}
+
 func compactionRow(role, text string, output int) db.Message {
 	m := db.Message{Role: role, Content: text}
 	if output > 0 {

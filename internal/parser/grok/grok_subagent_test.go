@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -296,4 +297,51 @@ func TestGrokChangedPathFindsWorktreeChildFromParentMeta(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, changed, 1)
 	assert.Equal(t, filepath.Clean(childSummary), filepath.Clean(changed[0].FingerprintKey))
+}
+
+func TestGrokCountsSubagentTokensOnce(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	turn := func(prompt string, calls, own, input, output int) string {
+		usage := fmt.Sprintf(`"inputTokens":%d,"outputTokens":%d,"cachedReadTokens":0,"modelCalls":%d,"costUsdTicks":%d`, input, output, calls, input*10000)
+		return fmt.Sprintf(`{"timestamp":1784575476,"params":{"update":{"sessionUpdate":"turn_completed","prompt_id":%q,"usage":{%s,"numTurns":%d,"modelUsage":{"grok":{%s}}}}}}`, prompt, usage, own, usage)
+	}
+	spawned := func(child, prompt string) string {
+		return fmt.Sprintf(`{"params":{"update":{"sessionUpdate":"subagent_spawned","subagent_id":%q,"child_session_id":%q,"parent_session_id":"parent","parent_prompt_id":%q}}}`, child, child, prompt)
+	}
+	finished := func(child string) string {
+		return fmt.Sprintf(`{"params":{"update":{"sessionUpdate":"subagent_finished","subagent_id":%q,"child_session_id":%q,"status":"completed"}}}`, child, child)
+	}
+	write := func(cwd, id string, lines ...string) string {
+		dir := filepath.Join(root, cwd, id)
+		writeGrokFixtureFile(t, filepath.Join(dir, "summary.json"), `{"info":{"id":"`+id+`"}}`)
+		writeGrokFixtureFile(t, filepath.Join(dir, "updates.jsonl"), strings.Join(lines, "\n"))
+		return filepath.Join(dir, "summary.json")
+	}
+	write("cwd", "nested", turn("n", 1, 1, 5000, 500))
+	child := write("cwd", "child", spawned("nested", "c"), finished("nested"), turn("c", 3, 2, 30000, 3000))
+	write("worktree", "elsewhere", turn("e", 1, 1, 10000, 1000))
+	write("cwd", "late", turn("l", 2, 2, 7000, 700))
+	parent := write("cwd", "parent",
+		spawned("child", "p1"), spawned("elsewhere", "p1"), spawned("late", "p1"),
+		finished("child"), finished("elsewhere"),
+		// 6 calls of its own, 4 of the two subagents that ended before it did.
+		turn("p1", 10, 6, 100000, 10000),
+		finished("late"),
+		turn("p2", 1, 1, 1000, 100),
+	)
+
+	result, err := ParseGrokSummary(t.Context(), parent, "cwd", "local")
+	require.NoError(t, err)
+	require.Len(t, result.UsageEvents, 2)
+	assert.Equal(t, 60000, result.UsageEvents[0].InputTokens)
+	assert.Equal(t, 6000, result.UsageEvents[0].OutputTokens)
+	assert.Equal(t, int64(60000), result.UsageEvents[0].Cost.Microdollars)
+	assert.Equal(t, 1000, result.UsageEvents[1].InputTokens)
+	assert.Equal(t, 6100, result.Session.TotalOutputTokens)
+
+	result, err = ParseGrokSummary(t.Context(), child, "cwd", "local")
+	require.NoError(t, err)
+	require.Len(t, result.UsageEvents, 1)
+	assert.Equal(t, 25000, result.UsageEvents[0].InputTokens)
 }

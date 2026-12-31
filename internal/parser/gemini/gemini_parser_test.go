@@ -380,13 +380,13 @@ func TestParseGeminiSession_TokenUsage(t *testing.T) {
 		assert.Empty(t, msgs[0].TokenUsage)
 
 		// First assistant message (a1): input=1500, cached=100,
-		// output=200, thoughts=50; deltas equal cumulative (first turn).
-		assert.Equal(t, 1600, msgs[1].ContextTokens)
+		// output=200, thoughts=50; the input includes the cached part.
+		assert.Equal(t, 1500, msgs[1].ContextTokens)
 		assert.Equal(t, 250, msgs[1].OutputTokens)
 		assert.True(t, msgs[1].HasContextTokens)
 		assert.True(t, msgs[1].HasOutputTokens)
 		assert.NotEmpty(t, msgs[1].TokenUsage)
-		assert.Equal(t, int64(1500),
+		assert.Equal(t, int64(1400),
 			gjson.GetBytes(msgs[1].TokenUsage, "input_tokens").Int())
 		assert.Equal(t, int64(250),
 			gjson.GetBytes(msgs[1].TokenUsage, "output_tokens").Int())
@@ -399,15 +399,13 @@ func TestParseGeminiSession_TokenUsage(t *testing.T) {
 		assert.False(t, msgs[2].HasContextTokens)
 		assert.False(t, msgs[2].HasOutputTokens)
 
-		// Second assistant message (a2): input=2000, cached=50;
-		// cached went down from 100 so it resets, inputDelta=500,
-		// cachedDelta=50, ContextTokens=550.
-		assert.Equal(t, 550, msgs[3].ContextTokens)
+		// Second assistant message (a2): input=2000, cached=50.
+		assert.Equal(t, 2000, msgs[3].ContextTokens)
 		assert.Equal(t, 400, msgs[3].OutputTokens)
 		assert.True(t, msgs[3].HasContextTokens)
 		assert.True(t, msgs[3].HasOutputTokens)
 		assert.NotEmpty(t, msgs[3].TokenUsage)
-		assert.Equal(t, int64(500),
+		assert.Equal(t, int64(1950),
 			gjson.GetBytes(msgs[3].TokenUsage, "input_tokens").Int())
 		assert.Equal(t, int64(400),
 			gjson.GetBytes(msgs[3].TokenUsage, "output_tokens").Int())
@@ -416,7 +414,7 @@ func TestParseGeminiSession_TokenUsage(t *testing.T) {
 
 		// Session totals
 		assert.Equal(t, 650, sess.TotalOutputTokens)
-		assert.Equal(t, 1600, sess.PeakContextTokens)
+		assert.Equal(t, 2000, sess.PeakContextTokens)
 		assert.True(t, sess.HasTotalOutputTokens)
 		assert.True(t, sess.HasPeakContextTokens)
 	})
@@ -469,12 +467,12 @@ func TestParseGeminiSession_TokenUsage(t *testing.T) {
 		sess, msgs := runGeminiParserTest(t, content)
 
 		require.Len(t, msgs, 2)
-		assert.Equal(t, 5200, msgs[1].ContextTokens)
+		assert.Equal(t, 5000, msgs[1].ContextTokens)
 		assert.Equal(t, 900, msgs[1].OutputTokens)
 		assert.True(t, msgs[1].HasContextTokens)
 		assert.True(t, msgs[1].HasOutputTokens)
 		assert.NotEmpty(t, msgs[1].TokenUsage)
-		assert.Equal(t, int64(5000),
+		assert.Equal(t, int64(4800),
 			gjson.GetBytes(msgs[1].TokenUsage, "input_tokens").Int())
 		assert.Equal(t, int64(900),
 			gjson.GetBytes(msgs[1].TokenUsage, "output_tokens").Int())
@@ -482,7 +480,7 @@ func TestParseGeminiSession_TokenUsage(t *testing.T) {
 			gjson.GetBytes(msgs[1].TokenUsage,
 				"cache_read_input_tokens").Int())
 		assert.Equal(t, 900, sess.TotalOutputTokens)
-		assert.Equal(t, 5200, sess.PeakContextTokens)
+		assert.Equal(t, 5000, sess.PeakContextTokens)
 		assert.True(t, sess.HasTotalOutputTokens)
 		assert.True(t, sess.HasPeakContextTokens)
 	})
@@ -604,8 +602,8 @@ func TestParseGeminiSession_EdgeCases(t *testing.T) {
 	})
 }
 
-func TestParseGeminiSession_ContextTokensDelta(t *testing.T) {
-	t.Run("multi-turn increasing cumulative", func(t *testing.T) {
+func TestParseGeminiSession_CountsEachRequest(t *testing.T) {
+	t.Run("each reply counts its whole prompt", func(t *testing.T) {
 		content := `{"sessionId":"sess-ctx-delta","startTime":"2026-04-23T16:12:42.783Z","lastUpdated":"2026-04-23T16:13:42.783Z","messages":[
   {"type":"user","timestamp":"2026-04-23T16:12:43Z","content":[{"text":"first question"}]},
   {"type":"gemini","timestamp":"2026-04-23T16:12:45Z","content":"answer one","tokens":{"input":10000,"output":50,"cached":0}},
@@ -620,20 +618,22 @@ func TestParseGeminiSession_ContextTokensDelta(t *testing.T) {
 		assert.False(t, msgs[0].HasContextTokens)
 		assert.False(t, msgs[2].HasContextTokens)
 
-		// gemini msg 0 (answer one): input=10000, cached=0, deltas=10000+0
-		assert.Equal(t, 10000, msgs[1].ContextTokens)
-		// gemini msg 1 (answer two): input=22000, cached=3000,
-		// inputDelta=12000, cachedDelta=3000, total=15000
-		assert.Equal(t, 15000, msgs[3].ContextTokens)
-		// gemini msg 2 (answer three): input=60000, cached=0;
-		// cached reset (3000->0), inputDelta=38000, cachedDelta=0, total=38000
-		assert.Equal(t, 38000, msgs[4].ContextTokens)
+		var input, cached int64
+		for _, msg := range msgs {
+			input += gjson.GetBytes(msg.TokenUsage, "input_tokens").Int()
+			cached += gjson.GetBytes(msg.TokenUsage, "cache_read_input_tokens").Int()
+		}
+		assert.Equal(t, int64(10000+19000+60000), input)
+		assert.Equal(t, int64(3000), cached)
 
-		// PeakContextTokens is the largest delta, not the final cumulative
-		assert.Equal(t, 38000, sess.PeakContextTokens)
+		// The context is the size of one prompt, cached part included.
+		assert.Equal(t, 10000, msgs[1].ContextTokens)
+		assert.Equal(t, 22000, msgs[3].ContextTokens)
+		assert.Equal(t, 60000, msgs[4].ContextTokens)
+		assert.Equal(t, 60000, sess.PeakContextTokens)
 	})
 
-	t.Run("counter reset clamps to cumulative", func(t *testing.T) {
+	t.Run("a smaller prompt after a compression", func(t *testing.T) {
 		content := `{"sessionId":"sess-ctx-reset","startTime":"2026-04-23T16:12:42.783Z","lastUpdated":"2026-04-23T16:13:42.783Z","messages":[
   {"type":"user","timestamp":"2026-04-23T16:12:43Z","content":[{"text":"first"}]},
   {"type":"gemini","timestamp":"2026-04-23T16:12:45Z","content":"reply one","tokens":{"input":10000,"output":50,"cached":0}},
@@ -645,9 +645,8 @@ func TestParseGeminiSession_ContextTokensDelta(t *testing.T) {
 		_, msgs := runGeminiParserTest(t, content)
 
 		require.Len(t, msgs, 6)
-		// deltas: 10000, 15000, 5000 (reset clamps to cumulative)
 		assert.Equal(t, 10000, msgs[1].ContextTokens)
-		assert.Equal(t, 15000, msgs[3].ContextTokens)
+		assert.Equal(t, 25000, msgs[3].ContextTokens)
 		assert.Equal(t, 5000, msgs[5].ContextTokens)
 	})
 

@@ -1118,6 +1118,35 @@ func omnigentCost(value *float64) *money.Money {
 	return &cost
 }
 
+// omnigentTokenUsage holds the counts Omnigent keeps for a session and for each
+// of its models. The input leaves out both cache counts.
+//
+// The cost is a *float64 to track presence: omnigent only records
+// total_cost_usd when the child harness prices its own usage, and an absent
+// cost must stay NULL so catalog-based token pricing applies instead of an
+// authoritative $0.
+type omnigentTokenUsage struct {
+	InputTokens              int      `json:"input_tokens"`
+	OutputTokens             int      `json:"output_tokens"`
+	CacheReadInputTokens     int      `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int      `json:"cache_creation_input_tokens"`
+	TotalCostUSD             *float64 `json:"total_cost_usd"`
+}
+
+func (u omnigentTokenUsage) event(sessionID, model string) parser.ParsedUsageEvent {
+	return parser.ParsedUsageEvent{
+		SessionID:                sessionID,
+		Source:                   "session",
+		Model:                    model,
+		InputTokens:              u.InputTokens,
+		OutputTokens:             u.OutputTokens,
+		CacheReadInputTokens:     u.CacheReadInputTokens,
+		CacheCreationInputTokens: u.CacheCreationInputTokens,
+		Cost:                     omnigentCost(u.TotalCostUSD),
+		DedupKey:                 sessionID + "|usage|" + model,
+	}
+}
+
 // omnigentUsageEvents decodes the session_usage blob (zstd-framed on newer
 // builds, plaintext JSON on older ones) into a single session-level usage
 // event, plus per-model breakdown when present.
@@ -1128,25 +1157,14 @@ func omnigentUsageEvents(
 	if err != nil || strings.TrimSpace(text) == "" {
 		return nil
 	}
-	// Cost fields are *float64 to track presence: omnigent only records
-	// total_cost_usd when the child harness prices its own usage, and an
-	// absent cost must stay NULL so catalog-based token pricing applies
-	// instead of an authoritative $0.
 	var usage struct {
-		InputTokens  int      `json:"input_tokens"`
-		OutputTokens int      `json:"output_tokens"`
-		TotalCostUSD *float64 `json:"total_cost_usd"`
-		ByModel      map[string]struct {
-			InputTokens  int      `json:"input_tokens"`
-			OutputTokens int      `json:"output_tokens"`
-			TotalCostUSD *float64 `json:"total_cost_usd"`
-		} `json:"by_model"`
+		omnigentTokenUsage
+		ByModel map[string]omnigentTokenUsage `json:"by_model"`
 	}
 	if json.Unmarshal([]byte(text), &usage) != nil {
 		return nil
 	}
-	if usage.InputTokens == 0 && usage.OutputTokens == 0 &&
-		usage.TotalCostUSD == nil && len(usage.ByModel) == 0 {
+	if usage.omnigentTokenUsage == (omnigentTokenUsage{}) && len(usage.ByModel) == 0 {
 		return nil
 	}
 
@@ -1163,15 +1181,7 @@ func omnigentUsageEvents(
 		var missingCostWeight int
 		for _, model := range models {
 			m := usage.ByModel[model]
-			events = append(events, parser.ParsedUsageEvent{
-				SessionID:    sessionID,
-				Source:       "session",
-				Model:        model,
-				InputTokens:  m.InputTokens,
-				OutputTokens: m.OutputTokens,
-				Cost:         omnigentCost(m.TotalCostUSD),
-				DedupKey:     sessionID + "|usage|" + model,
-			})
+			events = append(events, m.event(sessionID, model))
 			if m.TotalCostUSD != nil {
 				explicitCost += *m.TotalCostUSD
 				continue
@@ -1214,15 +1224,7 @@ func omnigentUsageEvents(
 	if fallbackModel == "" {
 		fallbackModel = "unknown"
 	}
-	return []parser.ParsedUsageEvent{{
-		SessionID:    sessionID,
-		Source:       "session",
-		Model:        fallbackModel,
-		InputTokens:  usage.InputTokens,
-		OutputTokens: usage.OutputTokens,
-		Cost:         omnigentCost(usage.TotalCostUSD),
-		DedupKey:     sessionID + "|usage|" + fallbackModel,
-	}}
+	return []parser.ParsedUsageEvent{usage.event(sessionID, fallbackModel)}
 }
 
 // omnigent compression framing (db/compression.py): a value starting with a

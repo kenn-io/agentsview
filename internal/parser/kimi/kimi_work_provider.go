@@ -80,7 +80,7 @@ func kimiWorkParseFile(
 	sess.Agent = parser.AgentKimiWork
 	for i := range sess.UsageEvents {
 		sess.UsageEvents[i].SessionID = sess.ID
-		sess.UsageEvents[i].DedupKey = string(parser.AgentKimiWork) + ":session:" + rawID
+		sess.UsageEvents[i].DedupKey = string(parser.AgentKimiWork) + strings.TrimPrefix(sess.UsageEvents[i].DedupKey, "kimi")
 	}
 	if req.Fingerprint.Hash != "" {
 		sess.File.Hash = req.Fingerprint.Hash

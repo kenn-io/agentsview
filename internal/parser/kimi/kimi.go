@@ -1,6 +1,7 @@
 package kimi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -202,6 +203,9 @@ func parseKimiSessionWithFallbackModel(
 		pendingTS time.Time
 
 		currentModel = fallbackModel
+
+		// Requests outside any turn.
+		requestEvents []parser.ParsedUsageEvent
 	)
 
 	resetAssistantTurn := func() {
@@ -482,6 +486,19 @@ func parseKimiSessionWithFallbackModel(
 				}
 
 			case "usage.record":
+				// Kimi Code repeats a turn's usage here. A compaction and a
+				// prompt prediction are recorded nowhere else.
+				if scope := root.Get("usageScope").Str; scope == "session" || scope == "prediction" {
+					if event, ok := kimiRequestEvent(root, currentModel, currentTS); ok {
+						event.DedupKey = fmt.Sprintf("kimi:request:%s:%d", sessionID, len(requestEvents))
+						requestEvents = append(requestEvents, event)
+						if event.OutputTokens > 0 {
+							hasTotalOutputTokens = true
+							totalOutputTokens += event.OutputTokens
+						}
+					}
+					continue
+				}
 				if model := root.Get("model").Str; model != "" {
 					currentModel = model
 				}
@@ -716,7 +733,16 @@ func parseKimiSessionWithFallbackModel(
 		},
 	}
 
+	for i := range requestEvents {
+		requestEvents[i].SessionID = sess.ID
+	}
+	sess.UsageEvents = requestEvents
+
 	// Price StatusUpdate totals once, unless messages carry their own usage.
+	// Only Kimi CLI writes them, and only Kimi Code writes request events.
+	if len(requestEvents) > 0 {
+		return sess, messages, nil
+	}
 	if totalOutputTokens > 0 || inputTokens > 0 || cacheReadTokens > 0 || cacheCreationTokens > 0 {
 		hasPerMessageTokens := false
 		for _, m := range messages {
@@ -790,6 +816,24 @@ func kimiJSONResult(value gjson.Result) gjson.Result {
 		return gjson.Parse(raw)
 	}
 	return value
+}
+
+// kimiRequestEvent returns the usage of a request that belongs to no turn.
+func kimiRequestEvent(
+	record gjson.Result, fallbackModel string, ts time.Time,
+) (parser.ParsedUsageEvent, bool) {
+	usage := record.Get("usage")
+	event := parser.ParsedUsageEvent{
+		Source:                   string(parser.AgentKimi),
+		Model:                    cmp.Or(record.Get("model").Str, fallbackModel),
+		InputTokens:              int(usage.Get("inputOther").Int()),
+		OutputTokens:             int(usage.Get("output").Int()),
+		CacheReadInputTokens:     int(usage.Get("inputCacheRead").Int()),
+		CacheCreationInputTokens: int(usage.Get("inputCacheCreation").Int()),
+		OccurredAt:               parser.TimeString(ts.UTC(), time.Time{}),
+	}
+	return event, event.InputTokens > 0 || event.OutputTokens > 0 ||
+		event.CacheReadInputTokens > 0 || event.CacheCreationInputTokens > 0
 }
 
 func kimiNativeTokenUsage(

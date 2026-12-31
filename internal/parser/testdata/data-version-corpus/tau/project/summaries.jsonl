@@ -1,0 +1,7 @@
+{"id": "i", "timestamp": 1788585460, "type": "session_info", "created_at": 1788585460, "cwd": "/workspace/project"}
+{"id": "m", "parent_id": "i", "timestamp": 1788585461, "type": "model_change", "model": "gpt-5.4", "provider": "openai"}
+{"id": "u", "parent_id": "m", "timestamp": 1788585462, "type": "message", "message": {"role": "user", "content": "hi", "timestamp": 1788585462000}}
+{"id": "a", "parent_id": "u", "timestamp": 1788585463, "type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "ok"}], "model": "gpt-5.4", "usage": {"input": 1000, "output": 5, "cacheRead": 0, "cacheWrite": 0}, "timestamp": 1788585463000}}
+{"id": "c", "parent_id": "a", "timestamp": 1788585464, "type": "compaction", "summary": "s", "usage": {"input": 80000, "output": 20, "cacheRead": 0, "cacheWrite": 0}, "model": "gpt-5.4", "provider": "openai"}
+{"id": "b", "parent_id": "c", "timestamp": 1788585465, "type": "branch_summary", "summary": "t", "usage": {"input": 10000, "output": 7, "cacheRead": 0, "cacheWrite": 0}}
+{"id": "l", "timestamp": 1788585466, "type": "leaf", "entry_id": "b"}

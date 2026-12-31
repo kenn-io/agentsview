@@ -1,6 +1,7 @@
 package qwen
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -526,4 +527,37 @@ func TestQwenSkillName(t *testing.T) {
 	calls := qwenExtractToolCalls(gjson.Parse(`[{"functionCall":{"name":"skill","args":{"skill":"review"}}}]`))
 	require.Len(t, calls, 1)
 	assert.Equal(t, "review", calls[0].SkillName)
+}
+
+func TestParseQwenSessionCountsRequestsWithoutReply(t *testing.T) {
+	t.Parallel()
+	telemetry := func(uuid, promptID, extra string, input, output int) string {
+		return fmt.Sprintf(`{"uuid":%q,"sessionId":"s","type":"system","subtype":"ui_telemetry","timestamp":"2026-12-01T10:00:05Z","systemPayload":{"uiEvent":{"event.name":"qwen-code.api_response","model":"qwen3-coder","prompt_id":%q,"input_token_count":%d,"output_token_count":%d,"cached_content_token_count":1000,"thoughts_token_count":0,"total_token_count":%d%s}}}`,
+			uuid, promptID, input, output, input+output, extra)
+	}
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(strings.Join([]string{
+		`{"uuid":"u1","sessionId":"s","type":"user","timestamp":"2026-12-01T10:00:00Z","message":{"role":"user","parts":[{"text":"hi"}]}}`,
+		`{"uuid":"a1","sessionId":"s","type":"assistant","timestamp":"2026-12-01T10:00:01Z","model":"qwen3-coder","message":{"role":"model","parts":[{"text":"hello"}]},"usageMetadata":{"promptTokenCount":105000,"candidatesTokenCount":1100,"cachedContentTokenCount":1000,"totalTokenCount":106100}}`,
+		telemetry("reply", "s########1", "", 105000, 1100),
+		telemetry("subagent", "s########1#agent", `,"subagent_name":"explore"`, 700, 7),
+		telemetry("manual", "compress-1", "", 100000, 8000),
+		telemetry("automatic", "s########1", `,"timing_excluded":true`, 50000, 400),
+		telemetry("permission", "side-query:permission_classifier_main", `,"permission_classifier":true`, 2000, 30),
+	}, "\n")), 0o644))
+
+	sess, msgs, err := parseQwenTestSession(t, path, "p", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, 1100+8000+400+30, sess.TotalOutputTokens)
+	assert.Equal(t, 105000, sess.PeakContextTokens)
+
+	input := map[string]int{}
+	for _, event := range sess.UsageEvents {
+		input[event.DedupKey] = event.InputTokens + event.CacheReadInputTokens
+		assert.Equal(t, 1000, event.CacheReadInputTokens)
+		assert.Equal(t, "qwen3-coder", event.Model)
+		assert.NotEmpty(t, event.OccurredAt)
+	}
+	assert.Equal(t, map[string]int{"a1": 105000, "manual": 100000, "automatic": 50000, "permission": 2000}, input)
 }

@@ -59,6 +59,8 @@ func parseQwenSession(
 		pending      qwenAssistantBuffer
 		cuts         = qwenCuts{after: make(map[string]qwenCut)}
 		lastID       string
+
+		auxiliaryOutput int
 	)
 
 	flushPending := func() {
@@ -124,6 +126,17 @@ func parseQwenSession(
 				boundary.Ordinal = ordinal
 				messages = append(messages, boundary)
 				ordinal++
+				continue
+			}
+			if root.Get("subtype").Str == "ui_telemetry" {
+				if event, ok := qwenAuxiliaryRequest(root.Get("systemPayload.uiEvent")); ok {
+					event.DedupKey = lastID
+					if !ts.IsZero() {
+						event.OccurredAt = ts.Format(time.RFC3339Nano)
+					}
+					events = append(events, event)
+					auxiliaryOutput += event.OutputTokens
+				}
 				continue
 			}
 			// /rename and the title generator append custom_title
@@ -275,7 +288,50 @@ func parseQwenSession(
 		},
 	}
 	parser.AccumulateMessageTokenUsage(sess, messages)
+	if auxiliaryOutput > 0 {
+		sess.TotalOutputTokens += auxiliaryOutput
+		sess.HasTotalOutputTokens = true
+	}
 	return sess, messages, nil
+}
+
+// qwenAuxiliaryRequest returns the usage of a request that no assistant record
+// holds: a compression or a permission check. Qwen Code saves every request as
+// telemetry, so a reply is there too and must not count twice. A compression
+// that starts by itself runs under the prompt ID of the turn, and only
+// timing_excluded tells it apart.
+func qwenAuxiliaryRequest(event gjson.Result) (parser.ParsedUsageEvent, bool) {
+	auxiliary := event.Get("timing_excluded").Bool() ||
+		event.Get("permission_classifier").Bool() ||
+		strings.HasPrefix(event.Get("prompt_id").Str, "compress-")
+	if !auxiliary || event.Get(`event\.name`).Str != "qwen-code.api_response" {
+		return parser.ParsedUsageEvent{}, false
+	}
+	usage := qwenRequestUsage(
+		event.Get("input_token_count").Int(),
+		event.Get("output_token_count").Int(),
+		event.Get("cached_content_token_count").Int(),
+		event.Get("thoughts_token_count").Int(),
+		event.Get("total_token_count").Int(),
+	)
+	usage.Model = event.Get("model").Str
+	return usage, usage.InputTokens > 0 || usage.CacheReadInputTokens > 0 || usage.OutputTokens > 0
+}
+
+// qwenRequestUsage maps the counts of one request. The prompt includes cached
+// tokens. Qwen's OpenAI converter already includes thoughts in candidates, so
+// they are added only when the total counts them separately.
+func qwenRequestUsage(prompt, candidates, cached, thoughts, total int64) parser.ParsedUsageEvent {
+	output := candidates
+	if thoughts > 0 && total == prompt+candidates+thoughts {
+		output += thoughts
+	}
+	return parser.ParsedUsageEvent{
+		Source:               string(parser.AgentQwen),
+		InputTokens:          int(max(prompt-cached, 0)),
+		CacheReadInputTokens: int(cached),
+		OutputTokens:         int(output),
+	}
 }
 
 func qwenJoinedParts(parts gjson.Result, thoughtsOnly, showImages bool) string {
@@ -518,23 +574,16 @@ func (b *qwenAssistantBuffer) absorb(e qwenAssistantEntry) {
 		return
 	}
 
-	// The prompt includes cached tokens. Keep billing per request even
-	// when the transcript shows one reply with the peak prompt size.
+	// Keep billing per request even when the transcript shows one reply
+	// with the peak prompt size.
 	prompt := int(inputField.Int())
-	output := int(outputField.Int())
-	// Qwen's OpenAI converter already includes thoughts in candidates.
-	// Add them only when the request total counts them separately.
-	thoughts := int(e.usage.Get("thoughtsTokenCount").Int())
-	if thoughts > 0 &&
-		int(e.usage.Get("totalTokenCount").Int()) == prompt+output+thoughts {
-		output += thoughts
-	}
-	cacheRead := int(cacheReadField.Int())
-
-	event := parser.ParsedUsageEvent{
-		Source: string(parser.AgentQwen), Model: e.model, DedupKey: e.requestID,
-		InputTokens: max(prompt-cacheRead, 0), CacheReadInputTokens: cacheRead, OutputTokens: output,
-	}
+	event := qwenRequestUsage(
+		inputField.Int(), outputField.Int(), cacheReadField.Int(),
+		e.usage.Get("thoughtsTokenCount").Int(),
+		e.usage.Get("totalTokenCount").Int(),
+	)
+	event.Model, event.DedupKey = e.model, e.requestID
+	output := event.OutputTokens
 	if !e.timestamp.IsZero() {
 		event.OccurredAt = e.timestamp.Format(time.RFC3339Nano)
 	}
