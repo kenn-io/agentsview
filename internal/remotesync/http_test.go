@@ -302,7 +302,9 @@ func TestRemoteSyncTimeLimit(t *testing.T) {
 		want    string
 		offline bool
 	}{
-		{"rejected token", expired, &StatusError{Code: http.StatusUnauthorized}, "rejected the sync token", false},
+		{"SSH process killed", expired, errors.New("ssh: signal: killed"), before, false},
+		{"rejected token at deadline", expired, &StatusError{Code: http.StatusUnauthorized}, before, false},
+		{"rejected token", t.Context(), &StatusError{Code: http.StatusUnauthorized}, "rejected the sync token", false},
 		{"network timeout", t.Context(), context.DeadlineExceeded, "connection timed out", true},
 		{"cleanup", expired, &PreparedCleanupError{cause: context.Canceled}, "cleanup failed", false},
 	} {

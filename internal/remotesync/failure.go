@@ -39,9 +39,7 @@ func (timeLimitError) HostUnavailable() bool    { return false }
 func (timeLimitError) Unwrap() error { return context.DeadlineExceeded }
 
 func syncLimitError(ctx context.Context, err error, summary timeLimitError) error {
-	if ctx.Err() == context.DeadlineExceeded &&
-		(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) &&
-		len(cleanupRetriers(err)) == 0 {
+	if err != nil && ctx.Err() == context.DeadlineExceeded && len(cleanupRetriers(err)) == 0 {
 		log.Printf("remote sync time limit: %v", err)
 		return summary
 	}
