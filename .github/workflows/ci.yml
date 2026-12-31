@@ -951,7 +951,7 @@ jobs:
             --health-cmd 'pg_isready -h 127.0.0.1 -U agentsview_test -d agentsview_test' \
             --health-interval 2s --health-timeout 5s --health-retries 10 "$image"
           # renovate: datasource=docker
-          image="clickhouse/clickhouse-server:26.8"
+          image="clickhouse/clickhouse-server:26.8@sha256:3ddc359dd4c29921f1b926559344c14c7d98f024e1db9d9d02926e182426fba2"
           kit-retry 3 5 docker pull "$image"
           docker run -d --name integration-clickhouse --user clickhouse \
             -p 18123:8123 -p 19000:9000 --tmpfs /var/lib/clickhouse:uid=101,gid=101,mode=0700 \
