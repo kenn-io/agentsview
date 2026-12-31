@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -364,6 +365,21 @@ func fillSessionUsage(t *testing.T, d *Analytics, ids []string) {
 	require.NoError(t, err)
 }
 
+type pausedCacheOpen struct {
+	context.Context
+	once    sync.Once
+	started chan struct{}
+	resume  <-chan struct{}
+}
+
+func (c *pausedCacheOpen) Done() <-chan struct{} {
+	c.once.Do(func() {
+		close(c.started)
+		<-c.resume
+	})
+	return c.Context.Done()
+}
+
 func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -449,6 +465,27 @@ func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
 	databaseID, err := d.GetDatabaseID(ctx)
 	require.NoError(t, err)
 	assert.NoFileExists(t, usagedb.UsageCacheGenerationPath(d.Path(), usagedb.UsageCacheFormatVersion, databaseID))
+	// Pause the first report inside cache initialization while it owns the manager lock.
+	func() {
+		pause, resume := context.WithTimeout(ctx, 5*time.Second)
+		open := &pausedCacheOpen{Context: ctx, started: make(chan struct{}), resume: pause.Done()}
+		done := make(chan error, 1)
+		go func() {
+			_, err := d.UsageCache.Generation(open, databaseID)
+			done <- err
+		}()
+		defer func() {
+			resume()
+			require.NoError(t, <-done)
+		}()
+		select {
+		case <-open.started:
+			check(ctx)
+			require.NoError(t, pause.Err(), "conversation cost waited for cache initialization")
+		case <-pause.Done():
+			t.Fatal("cache initialization did not start")
+		}
+	}()
 	// Split a shared snapshot across the cache and archive. Peers outside
 	// the requested set must never contribute.
 	fillSessionUsage(t, d, []string{"a", "far", "c"})
