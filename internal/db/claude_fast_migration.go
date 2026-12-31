@@ -27,8 +27,10 @@ func (db *DB) prepareClaudeFastPricingLocked(ctx context.Context, w *WriteHandle
 	return db.restoreClaudeFastPricing(ctx, w)
 }
 
-const ClaudeFastAgentsSQL = `('claude','cowork','qoder','icodemate','openclaude')`
-const claudeFastSessions = `SELECT id FROM sessions WHERE agent IN ` + ClaudeFastAgentsSQL
+const (
+	ClaudeFastAgentsSQL = `('claude','cowork','qoder','icodemate','openclaude')`
+	claudeFastSessions  = `SELECT id FROM sessions WHERE agent IN ` + ClaudeFastAgentsSQL
+)
 
 // Source files may have expired, so recover speed directly from archived usage.
 const claudeFastFilter = `provider_id = '' AND token_usage != ''
@@ -98,8 +100,10 @@ func (db *DB) restoreClaudeFastBatch(ctx context.Context, w *WriteHandle, id str
 
 // Release the bulk read slot before waiting for the writer or an archive swap.
 func readClaudeFastColumn(ctx context.Context, db *DB, locked *WriteHandle, query string, args ...any) ([]string, error) {
-	var q MessageRowsQuerier = locked
-	if locked == nil {
+	var q MessageRowsQuerier
+	if locked != nil {
+		q = locked
+	} else {
 		release, err := db.AcquireBulkRead(ctx)
 		if err != nil {
 			return nil, err
