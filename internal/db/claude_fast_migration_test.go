@@ -3,9 +3,11 @@
 package db_test
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -99,7 +101,24 @@ func (tc fastPricingCase) run(t *testing.T) {
 		require.NotEmpty(t, rows)
 		require.Empty(t, rows[0].ProviderID)
 		require.True(t, d.DeferredMaintenancePending())
+		conn, err := d.Writer().Conn(ctx)
+		require.NoError(t, err)
+		require.NoError(t, conn.Raw(func(raw any) error {
+			raw.(*sqlite3.SQLiteConn).SetLimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, db.MaxSQLVars)
+			return nil
+		}))
+		require.NoError(t, conn.Close())
+		var notified bool
+		d.Follow(db.Follower{
+			Stop:       func(context.Context) error { return nil },
+			SwapReader: func(swap func()) { swap() },
+			SessionsChanged: func(ids []string) {
+				notified = true
+				assert.Empty(t, d.BulkReads.Slots, "pricing held a bulk read slot while writing %v", ids)
+			},
+		})
 		require.NoError(t, d.RunDeferredMaintenance(ctx))
+		assert.True(t, notified)
 	}
 	if tc.interrupt {
 		assert.Equal(t, committed, revision("claude"))

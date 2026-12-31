@@ -46,30 +46,16 @@ func (db *DB) restoreClaudeFastPricing(ctx context.Context, locked *WriteHandle)
 		}
 		return db.runDeferredWriterStep(ctx, fn)
 	}
-	var q MessageRowsQuerier = locked
-	if locked == nil {
-		release, err := db.AcquireBulkRead(ctx)
-		if err != nil {
-			return err
-		}
-		defer release()
-		q = db.Reader()
-	}
-	rows, err := q.QueryContext(ctx, claudeFastSessions+` ORDER BY id`)
+	ids, err := readClaudeFastColumn[string](ctx, db, locked, claudeFastSessions+` ORDER BY id`)
 	if err != nil {
 		return err
 	}
-	ids, err := ScanStrings(rows)
-	if err != nil {
-		return err
-	}
-	// Close each read before writing so an archive swap can drain the reader pool.
 	for _, id := range ids {
-		matches, err := claudeFastOrdinals(ctx, q, id)
+		matches, err := readClaudeFastColumn[any](ctx, db, locked, `SELECT ordinal FROM messages WHERE session_id = ? AND `+claudeFastFilter, id)
 		if err != nil {
 			return err
 		}
-		for ordinals := range slices.Chunk(matches, 1000) {
+		for ordinals := range slices.Chunk(matches, MaxSQLVars-2) {
 			if err := write(func(w *WriteHandle) error {
 				return db.restoreClaudeFastBatch(ctx, w, id, ordinals)
 			}); err != nil {
@@ -109,19 +95,29 @@ func (db *DB) restoreClaudeFastBatch(ctx context.Context, w *WriteHandle, id str
 	return nil
 }
 
-func claudeFastOrdinals(ctx context.Context, q MessageRowsQuerier, id string) ([]any, error) {
-	rows, err := q.QueryContext(ctx, `SELECT ordinal FROM messages WHERE session_id = ? AND `+claudeFastFilter, id)
+// Release the bulk read slot before waiting for the writer or an archive swap.
+func readClaudeFastColumn[T any](ctx context.Context, db *DB, locked *WriteHandle, query string, args ...any) ([]T, error) {
+	var q MessageRowsQuerier = locked
+	if locked == nil {
+		release, err := db.AcquireBulkRead(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		q = db.Reader()
+	}
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var ordinals []any
+	var values []T
 	for rows.Next() {
-		var ordinal int
-		if err := rows.Scan(&ordinal); err != nil {
+		var value T
+		if err := rows.Scan(&value); err != nil {
 			return nil, err
 		}
-		ordinals = append(ordinals, ordinal)
+		values = append(values, value)
 	}
-	return ordinals, rows.Err()
+	return values, rows.Err()
 }
