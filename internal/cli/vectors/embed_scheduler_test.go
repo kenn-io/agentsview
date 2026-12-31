@@ -920,6 +920,11 @@ func TestSearcherAdapterVersionMismatchedIndexReturnsSemanticUnavailable(t *test
 		cfg.Vector.Embeddings, VectorGeneration(cfg.Vector.Embeddings),
 	))
 
+	t.Run("search coverage", func(t *testing.T) {
+		_, err := adapter.SemanticReadiness(t.Context(), false)
+		require.ErrorIs(t, err, vector.ErrMirrorVersionMismatch)
+	})
+
 	_, err = dbtest.SemanticSearch(t.Context(), adapter, "any query", 5)
 	require.Error(t, err)
 	require.ErrorIs(t, err, db.ErrSemanticUnavailable,
