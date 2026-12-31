@@ -282,9 +282,9 @@ impl DeepLinkDispatch {
 
     // Startup owns navigation until its redirect finishes. Completing that
     // redirect starts fresh probe history so a later probe cannot repeat it.
-    fn observe_backend(&mut self, port: u16, reachable: bool) -> bool {
+    fn observe_backend(&mut self, port: u16, result: BackendProbe) -> bool {
         match self {
-            DeepLinkDispatch::Live(probe) => probe.observe(port, reachable),
+            DeepLinkDispatch::Live(probe) => probe.observe(port, result),
             DeepLinkDispatch::Deferred(_) | DeepLinkDispatch::Redirecting(_) => false,
         }
     }
@@ -356,7 +356,6 @@ enum BackendStatusProbe {
 #[derive(Debug, PartialEq, Eq)]
 enum BackendRecoveryAction {
     None,
-    Reload,
     Redirect(BackendEndpoint),
     Relaunch,
 }
@@ -2316,8 +2315,8 @@ fn desktop_route_url(host: BackendHost, port: u16, route: &str) -> String {
 /// navigate to the backend URL which spawns a fresh content process.
 ///
 /// Layer 2: if eval succeeds (content process alive), the injected
-/// JS pings the backend and reloads on failure — covers
-/// alive-but-disconnected WebViews.
+/// JS redirects on a connection failure or server error. A timeout
+/// alone leaves the page intact while the backend catches up.
 fn recover_webview(window: &WebviewWindow, host: BackendHost, port: u16) {
     let health_js = webview_health_script(host, port);
     match window.eval(health_js) {
@@ -2349,7 +2348,7 @@ fn webview_health_script(host: BackendHost, port: u16) -> String {
         setTimeout(function(){{c.abort()}},3000);\
         fetch('{probe}',{{signal:c.signal}})\
         .then(function(r){{if(r.status>=500)throw r}})\
-        .catch(function(){{if(!window.__AGENTSVIEW_LEAVING__)location.href='{target}'}})\
+        .catch(function(){{if(!c.signal.aborted&&!window.__AGENTSVIEW_LEAVING__)location.href='{target}'}})\
         }})()"
     )
 }
@@ -4321,38 +4320,43 @@ fn restart_backend_after_update(handle: AppHandle) {
 /// suspended web view could not notice can be recovered from.
 #[derive(Debug, Default)]
 struct BackendProbeState {
-    last: Option<(u16, bool)>,
+    last: Option<(u16, Option<String>)>,
+    was_down: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BackendProbe {
+    Down,
+    Slow,
+    Answered(Option<String>),
 }
 
 #[derive(serde::Deserialize)]
 struct BackendPingResponse {
     ok: bool,
     service: String,
+    instance_id: Option<String>,
 }
 
 impl BackendProbeState {
-    /// Records one probe result and reports whether the current page needs
-    /// to be reloaded.
-    ///
-    /// The window is reloaded when a reachable backend is not the one the
-    /// window was last known to be on: it answers on a different port, or it
-    /// answers again after having been unreachable. A backend that comes back
-    /// on the same port may be a different process, so the down-then-up
-    /// transition is the signal. Recovery fires once per transition, never on
-    /// every probe, and never while the backend is down, because there would
-    /// be nothing to reload.
-    ///
-    /// The first observation never reloads: start-up has already pointed the
-    /// window at the backend.
-    fn observe(&mut self, port: u16, reachable: bool) -> bool {
-        let previous = self.last.replace((port, reachable));
-        if !reachable {
+    /// Reload once when the port or server instance changes. Without two
+    /// IDs to compare, fall back to an outage followed by an answer.
+    /// A slow read only counts before we have a baseline for this page.
+    fn observe(&mut self, port: u16, result: BackendProbe) -> bool {
+        let BackendProbe::Answered(id) = result else {
+            if result == BackendProbe::Down || self.last.is_none() {
+                self.was_down = true;
+            }
             return false;
-        }
-        match previous {
-            None => false,
-            Some((last_port, last_reachable)) => !last_reachable || last_port != port,
-        }
+        };
+        let reload = match (&self.last, &id) {
+            (Some((previous_port, _)), _) if *previous_port != port => true,
+            (Some((_, Some(previous_id))), Some(id)) => previous_id != id,
+            _ => self.was_down,
+        };
+        self.last = Some((port, id));
+        self.was_down = false;
+        reload
     }
 }
 
@@ -4362,15 +4366,10 @@ fn backend_recovery_action(
     endpoint_ready: impl FnOnce(BackendEndpoint) -> bool,
 ) -> BackendRecoveryAction {
     match status {
-        BackendStatusProbe::Ready(endpoint) => {
-            if !endpoint_ready(*endpoint) {
-                return BackendRecoveryAction::None;
-            }
-            if *endpoint == stale_endpoint {
-                BackendRecoveryAction::Reload
-            } else {
-                BackendRecoveryAction::Redirect(*endpoint)
-            }
+        BackendStatusProbe::Ready(endpoint)
+            if *endpoint != stale_endpoint && endpoint_ready(*endpoint) =>
+        {
+            BackendRecoveryAction::Redirect(*endpoint)
         }
         BackendStatusProbe::NotRunning(_) => BackendRecoveryAction::Relaunch,
         _ => BackendRecoveryAction::None,
@@ -4392,24 +4391,14 @@ fn recover_backend_after_failed_probe(
     let log_sender = spawn_sidecar_log_writer(handle.clone());
     let status =
         tauri::async_runtime::block_on(probe_backend_status(handle, &log_sender, generation));
-    let action = backend_recovery_action(stale_endpoint, &status, backend_liveness_ready_at);
+    let action = backend_recovery_action(stale_endpoint, &status, |endpoint| {
+        matches!(
+            backend_liveness_ready_at(endpoint),
+            BackendProbe::Answered(_)
+        )
+    });
     match action {
         BackendRecoveryAction::None => {}
-        BackendRecoveryAction::Reload => {
-            let _ = act_if_current_backend(&state, generation, stale_endpoint, || {
-                let deep_link_state = handle.state::<DeepLinkState>();
-                if let Ok(mut dispatch) = deep_link_state.dispatch.lock() {
-                    if dispatch.observe_backend(stale_port, true) {
-                        eprintln!(
-                            "[agentsview] backend returned on port {stale_port}, reloading window"
-                        );
-                        if let Err(err) = window.reload() {
-                            eprintln!("[agentsview] backend recovery reload failed: {err}");
-                        }
-                    }
-                };
-            });
-        }
         BackendRecoveryAction::Redirect(endpoint) => {
             let _ = act_if_current_backend(&state, generation, stale_endpoint, || {
                 let port = endpoint.port;
@@ -4453,7 +4442,7 @@ fn spawn_backend_probe(window: WebviewWindow, handle: AppHandle) {
         loop {
             if let Some(endpoint) = current_backend_endpoint(&handle) {
                 let port = endpoint.port;
-                let reachable = backend_liveness_ready_at(endpoint);
+                let probe = backend_liveness_ready_at(endpoint);
                 let deep_link_state = handle.state::<DeepLinkState>();
                 let mut should_recover = false;
                 if let Ok(mut dispatch) = deep_link_state.dispatch.lock() {
@@ -4461,7 +4450,8 @@ fn spawn_backend_probe(window: WebviewWindow, handle: AppHandle) {
                     // Hold dispatch through the asynchronous reload request so
                     // a new deep link or startup redirect always follows it.
                     if current_backend_endpoint(&handle) == Some(endpoint) {
-                        if dispatch.observe_backend(port, reachable) {
+                        should_recover = !matches!(probe, BackendProbe::Answered(_));
+                        if dispatch.observe_backend(port, probe) {
                             eprintln!(
                                 "[agentsview] backend returned on port {port}, reloading window"
                             );
@@ -4469,7 +4459,6 @@ fn spawn_backend_probe(window: WebviewWindow, handle: AppHandle) {
                                 eprintln!("[agentsview] backend recovery reload failed: {err}");
                             }
                         }
-                        should_recover = !reachable;
                     }
                 };
                 if should_recover {
@@ -4519,7 +4508,7 @@ fn backend_ready_on(host: BackendHost, port: u16) -> bool {
         port,
     );
     host.socket_addrs(port).into_iter().any(|addr| {
-        read_http_response(addr, request.as_str(), BACKEND_READY_PROBE_TIMEOUT).is_some_and(
+        read_http_response(addr, request.as_str(), BACKEND_READY_PROBE_TIMEOUT).is_ok_and(
             |response| {
                 response_is_auth_challenge(response.as_slice())
                     || version_response_looks_valid(response.as_slice())
@@ -4540,24 +4529,32 @@ fn backend_liveness_ready(port: u16) -> bool {
     backend_liveness_host(port).is_some()
 }
 
-fn backend_liveness_ready_at(endpoint: BackendEndpoint) -> bool {
+fn backend_liveness_ready_at(endpoint: BackendEndpoint) -> BackendProbe {
     backend_liveness_on(endpoint.host, endpoint.port)
 }
 
-fn backend_liveness_on(host: BackendHost, port: u16) -> bool {
+fn backend_liveness_on(host: BackendHost, port: u16) -> BackendProbe {
     let request = format!(
         "GET /api/ping HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\n\r\n",
         host.web_host(),
         port,
     );
-    host.socket_addrs(port).into_iter().any(|addr| {
-        read_http_response(addr, request.as_str(), BACKEND_LIVENESS_PROBE_TIMEOUT).is_some_and(
-            |response| {
-                response_is_auth_challenge(response.as_slice())
-                    || ping_response_looks_valid(response.as_slice())
-            },
-        )
-    })
+    let mut result = BackendProbe::Down;
+    for addr in host.socket_addrs(port) {
+        match read_http_response(addr, &request, BACKEND_LIVENESS_PROBE_TIMEOUT) {
+            Ok(response) => {
+                if response_is_auth_challenge(&response) {
+                    return BackendProbe::Answered(None);
+                }
+                if let Some(ping) = ping_response_looks_valid(&response) {
+                    return BackendProbe::Answered(ping.instance_id);
+                }
+            }
+            Err(BackendProbe::Slow) => result = BackendProbe::Slow,
+            Err(_) => {}
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -4566,27 +4563,31 @@ fn backend_liveness_host(port: u16) -> Option<BackendHost> {
     // endpoint, this probe does not wait for archive-backed state.
     [BackendHost::Ipv4, BackendHost::Ipv6]
         .into_iter()
-        .find(|host| backend_liveness_on(*host, port))
+        .find(|host| matches!(backend_liveness_on(*host, port), BackendProbe::Answered(_)))
 }
 
-fn read_http_response(addr: SocketAddr, request: &str, timeout: Duration) -> Option<Vec<u8>> {
-    let mut stream = TcpStream::connect_timeout(&addr, timeout).ok()?;
+fn read_http_response(
+    addr: SocketAddr,
+    request: &str,
+    timeout: Duration,
+) -> Result<Vec<u8>, BackendProbe> {
+    let mut stream = TcpStream::connect_timeout(&addr, timeout).map_err(|_| BackendProbe::Down)?;
 
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
 
-    if stream.write_all(request.as_bytes()).is_err() {
-        return None;
-    }
-
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|_| BackendProbe::Down)?;
     let mut buf = Vec::with_capacity(4096);
-    if stream.read_to_end(&mut buf).is_err() {
-        return None;
+    match stream.read_to_end(&mut buf) {
+        Ok(0) => Err(BackendProbe::Down),
+        Ok(_) => Ok(buf),
+        Err(err) => match err.kind() {
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => Err(BackendProbe::Slow),
+            _ => Err(BackendProbe::Down),
+        },
     }
-    if buf.is_empty() {
-        return None;
-    }
-    Some(buf)
 }
 
 fn response_is_auth_challenge(response: &[u8]) -> bool {
@@ -4618,12 +4619,10 @@ fn version_response_looks_valid(response: &[u8]) -> bool {
         && body.contains("\"data_version\"")
 }
 
-fn ping_response_looks_valid(response: &[u8]) -> bool {
-    let Some(body) = success_response_body(response) else {
-        return false;
-    };
-    serde_json::from_slice::<BackendPingResponse>(body)
-        .is_ok_and(|ping| ping.ok && ping.service == "agentsview")
+fn ping_response_looks_valid(response: &[u8]) -> Option<BackendPingResponse> {
+    serde_json::from_slice::<BackendPingResponse>(success_response_body(response)?)
+        .ok()
+        .filter(|ping| ping.ok && ping.service == "agentsview")
 }
 
 #[tauri::command]
@@ -6614,58 +6613,59 @@ agentsview running at http://127.0.0.1:18082
 
     #[test]
     fn backend_liveness_probe_preserves_status_boundaries() {
-        let cases: &[(&str, &[u8], bool)] = &[
+        use BackendProbe::{Answered, Down};
+        let cases: &[(&str, &[u8], BackendProbe)] = &[
             (
                 "HTTP/1.0 401",
                 b"HTTP/1.0 401 Unauthorized\r\nConnection: close\r\n\r\nUnauthorized\n",
-                true,
+                Answered(None),
             ),
             (
                 "HTTP/1.1 401",
                 b"HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\nUnauthorized\n",
-                true,
+                Answered(None),
             ),
             (
                 "healthy agentsview",
-                b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"ok\":true,\"healthy\":true,\"service\":\"agentsview\",\"pid\":42}",
-                true,
+                b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"ok\":true,\"healthy\":true,\"service\":\"agentsview\",\"instance_id\":\"a\"}",
+                Answered(Some("a".into())),
             ),
             (
                 "stalled agentsview",
                 b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"ok\":true,\"healthy\":false,\"service\":\"agentsview\",\"pid\":42}",
-                true,
+                Answered(None),
             ),
             (
                 "not ok",
                 b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"ok\":false,\"service\":\"agentsview\"}",
-                false,
+                Down,
             ),
             (
                 "wrong service",
                 b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"ok\":true,\"service\":\"other\"}",
-                false,
+                Down,
             ),
             (
                 "unrelated HTML 200",
                 b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<html></html>",
-                false,
+                Down,
             ),
-            ("403", b"HTTP/1.1 403 Forbidden\r\n\r\n", false),
-            ("503", b"HTTP/1.1 503 Service Unavailable\r\n\r\n", false),
-            ("HTTP/1.1 4010", b"HTTP/1.1 4010 Invalid\r\n\r\n", false),
+            ("403", b"HTTP/1.1 403 Forbidden\r\n\r\n", Down),
+            ("503", b"HTTP/1.1 503 Service Unavailable\r\n\r\n", Down),
+            ("HTTP/1.1 4010", b"HTTP/1.1 4010 Invalid\r\n\r\n", Down),
         ];
 
-        for &(name, response, expected) in cases {
+        for (name, response, expected) in cases {
             let (port, request) = spawn_response_server(response);
-            let ready = backend_liveness_ready(port);
+            let probe = backend_liveness_ready_at(ipv4_endpoint(port));
             request.join().expect("response server should finish");
-            assert_eq!(ready, expected, "{name}");
+            assert_eq!(&probe, expected, "{name}");
         }
 
         let (port, request) = spawn_response_server(b"");
-        let ready = backend_liveness_ready(port);
+        let probe = backend_liveness_ready_at(ipv4_endpoint(port));
         request.join().expect("response server should finish");
-        assert!(!ready, "empty response");
+        assert_eq!(probe, Down, "empty response");
     }
 
     fn spawn_response_server(response: &[u8]) -> (u16, std::thread::JoinHandle<String>) {
@@ -7202,14 +7202,22 @@ agentsview running at http://127.0.0.1:18082
             const assert = require('node:assert/strict');
             const window = new EventTarget();
             const location = {{ href: 'session' }};
-            const fetch = () => Promise.reject(new TypeError('Load failed'));
-            const setTimeout = () => {{}};
+            let slow = true;
+            let timeout;
+            const setTimeout = fn => {{ timeout = fn; }};
+            const fetch = (_, {{signal}}) => slow
+                ? new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+                : Promise.reject(new TypeError('Load failed'));
             {WEBVIEW_LIFECYCLE}
             async function check() {{
                 {probe};
+                if (slow) timeout();
                 await new Promise(setImmediate);
             }}
             (async () => {{
+                await check();
+                assert.equal(location.href, 'session');
+                slow = false;
                 window.dispatchEvent(new Event('beforeunload'));
                 await check();
                 assert.equal(location.href, 'session');
@@ -7497,56 +7505,45 @@ agentsview running at http://127.0.0.1:18082
     // keeps running.
 
     #[test]
-    fn backend_probe_does_not_navigate_on_the_first_observation() {
+    fn backend_probe_keeps_the_page_when_a_ping_times_out() {
+        let listener = TcpListener::bind((HOST, 0)).expect("bind silent server");
+        let port = listener.local_addr().unwrap().port();
         let mut state = BackendProbeState::default();
-        assert!(
-            !state.observe(8080, true),
-            "start-up has already navigated; the first probe must not repeat it"
-        );
-        assert!(
-            !state.observe(8080, true),
-            "a backend that stays up must not be navigated again"
-        );
+        let answer = || BackendProbe::Answered(Some("a".into()));
+        assert!(!state.observe(port, answer()));
+        let probe = backend_liveness_ready_at(ipv4_endpoint(port));
+        assert_eq!(probe, BackendProbe::Slow);
+        assert!(!state.observe(port, probe));
+        assert!(!state.observe(port, answer()));
     }
 
     #[test]
-    fn backend_probe_navigates_when_the_backend_comes_back() {
-        let mut state = BackendProbeState::default();
-        assert!(!state.observe(8080, true));
-        assert!(
-            !state.observe(8080, false),
-            "there is nothing to navigate to while the backend is down"
-        );
-        assert!(
-            state.observe(8080, true),
-            "a backend that came back may be a new process, and a suspended \
-             web view cannot have noticed"
-        );
-        assert!(
-            !state.observe(8080, true),
-            "recovery happens once per outage, not on every later probe"
-        );
-    }
-
-    #[test]
-    fn backend_probe_navigates_when_the_port_changes() {
-        let mut state = BackendProbeState::default();
-        assert!(!state.observe(8080, true));
-        assert!(
-            state.observe(9090, true),
-            "a backend on a new port is a different backend"
-        );
-    }
-
-    #[test]
-    fn backend_probe_does_not_navigate_to_an_unreachable_backend() {
-        let mut state = BackendProbeState::default();
-        assert!(!state.observe(8080, true));
-        assert!(!state.observe(9090, false));
-        assert!(
-            state.observe(9090, true),
-            "the new port is navigated to once it answers"
-        );
+    fn backend_probe_reloads_once_when_the_server_changes() {
+        use BackendProbe::{Answered, Down, Slow};
+        let a = || Answered(Some("a".into()));
+        let b = || Answered(Some("b".into()));
+        for (first, gap, port, answer, reload) in [
+            (None, Some(Slow), 8080, a(), true),
+            (Some(a()), Some(Down), 8080, a(), false),
+            (Some(a()), Some(Down), 8080, b(), true),
+            (Some(a()), Some(Slow), 8080, b(), true),
+            (Some(a()), None, 8080, b(), true),
+            (Some(Answered(None)), Some(Slow), 8080, Answered(None), false),
+            (Some(Answered(None)), Some(Down), 8080, Answered(None), true),
+            (Some(a()), None, 9090, b(), true),
+            (Some(a()), Some(Down), 9090, a(), true),
+        ] {
+            let mut state = BackendProbeState::default();
+            if let Some(first) = first {
+                assert!(!state.observe(8080, first));
+            }
+            if let Some(gap) = gap {
+                assert!(!state.observe(port, gap));
+            }
+            let previous = format!("{state:?} -> {port} {answer:?}");
+            assert_eq!(state.observe(port, answer.clone()), reload, "{previous}");
+            assert!(!state.observe(port, answer), "{previous}");
+        }
     }
 
     #[test]
@@ -7565,11 +7562,11 @@ agentsview running at http://127.0.0.1:18082
     }
 
     #[test]
-    fn backend_recovery_reloads_when_the_same_port_returns() {
+    fn backend_recovery_leaves_the_same_endpoint_to_the_next_probe() {
         let endpoint = ipv4_endpoint(35035);
         assert_eq!(
             backend_recovery_action(endpoint, &BackendStatusProbe::Ready(endpoint), |_| true),
-            BackendRecoveryAction::Reload
+            BackendRecoveryAction::None
         );
     }
 
@@ -7634,20 +7631,20 @@ agentsview running at http://127.0.0.1:18082
     #[test]
     fn backend_probe_preserves_startup_deep_link() {
         let mut dispatch = DeepLinkDispatch::Deferred(Some("/sessions/a".to_string()));
-        assert!(!dispatch.observe_backend(8080, false));
-        assert!(!dispatch.observe_backend(8080, true));
+        assert!(!dispatch.observe_backend(8080, BackendProbe::Down));
+        assert!(!dispatch.observe_backend(8080, BackendProbe::Answered(None)));
         assert_eq!(dispatch.take_pending().as_deref(), Some("/sessions/a"));
-        assert!(!dispatch.observe_backend(8080, true));
+        assert!(!dispatch.observe_backend(8080, BackendProbe::Answered(None)));
         assert_eq!(dispatch.finish_redirect(), None);
-        assert!(!dispatch.observe_backend(8080, true));
+        assert!(!dispatch.observe_backend(8080, BackendProbe::Answered(None)));
     }
 
     #[test]
     fn backend_probe_does_not_repeat_completed_restart_redirect() {
         for port in [8080, 9090] {
             let mut dispatch = DeepLinkDispatch::Live(BackendProbeState::default());
-            assert!(!dispatch.observe_backend(8080, true));
-            assert!(!dispatch.observe_backend(8080, false));
+            assert!(!dispatch.observe_backend(8080, BackendProbe::Answered(None)));
+            assert!(!dispatch.observe_backend(8080, BackendProbe::Down));
             dispatch.defer();
             assert_eq!(
                 dispatch.route_for_navigation("/sessions/a".to_string(), Some(port)),
@@ -7656,27 +7653,27 @@ agentsview running at http://127.0.0.1:18082
             assert_eq!(dispatch.take_pending().as_deref(), Some("/sessions/a"));
             assert_eq!(dispatch.finish_redirect(), None);
             // The whole redirect can complete between scheduled probes.
-            assert!(!dispatch.observe_backend(port, true));
+            assert!(!dispatch.observe_backend(port, BackendProbe::Answered(None)));
 
             // A later outage still reloads the current page exactly once.
-            assert!(!dispatch.observe_backend(port, false));
-            assert!(dispatch.observe_backend(port, true));
-            assert!(!dispatch.observe_backend(port, true));
+            assert!(!dispatch.observe_backend(port, BackendProbe::Down));
+            assert!(dispatch.observe_backend(port, BackendProbe::Answered(None)));
+            assert!(!dispatch.observe_backend(port, BackendProbe::Answered(None)));
         }
     }
 
     #[test]
     fn backend_probe_recovers_live_deep_link_after_outage() {
         let mut dispatch = DeepLinkDispatch::Live(BackendProbeState::default());
-        assert!(!dispatch.observe_backend(8080, true));
-        assert!(!dispatch.observe_backend(8080, false));
+        assert!(!dispatch.observe_backend(8080, BackendProbe::Answered(None)));
+        assert!(!dispatch.observe_backend(8080, BackendProbe::Down));
         assert_eq!(
             dispatch.route_for_navigation("/sessions/a".to_string(), Some(8080)),
             Some((8080, "/sessions/a".to_string()))
         );
         // Opening a link does not establish readiness; the navigation can
         // fail while the backend is down and still needs recovery afterward.
-        assert!(dispatch.observe_backend(8080, true));
+        assert!(dispatch.observe_backend(8080, BackendProbe::Answered(None)));
     }
 
     #[test]
