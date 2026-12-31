@@ -124,7 +124,7 @@ class SyncStore {
 
   private watchEventSource: LiveSource | null = null;
   private stopWatching?: () => void;
-  private recoverSession?: (event?: Event) => void;
+  private recoverSession?: () => void;
   private pollVisibilityHandler: (() => void) | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private lastStatsParams: {
@@ -472,20 +472,14 @@ class SyncStore {
     if (!this.watchEventSource) settle(false);
 
     // A stream can fail without the tab ever becoming hidden.
-    this.recoverSession = (event) => {
-      if (this.watchEventSource?.readyState !== 2) return;
-      open();
-      if (event) void onUpdate();
+    this.recoverSession = () => {
+      if (this.watchEventSource?.readyState === 2) open();
     };
-    document.addEventListener("visibilitychange", this.recoverSession);
     return ready;
   }
 
   unwatchSession() {
-    if (this.recoverSession) {
-      document.removeEventListener("visibilitychange", this.recoverSession);
-      this.recoverSession = undefined;
-    }
+    this.recoverSession = undefined;
     this.stopWatching?.();
     this.stopWatching = undefined;
   }

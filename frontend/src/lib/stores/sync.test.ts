@@ -245,21 +245,14 @@ describe("session watch visibility", () => {
     },
   );
 
-  it.each(["hidden", "closed"])("closes a %s stream and refreshes on return", (reason) => {
-    api.watchSession.mockImplementation(() =>
-      Object.assign(new EventTarget(), { readyState: 1, close: vi.fn() }),
-    );
+  it("closes the stream when hidden and refreshes on return", () => {
     const onUpdate = vi.fn().mockResolvedValue(true);
     void sync.watchSession("session-a", onUpdate);
     const first = api.watchSession.mock.results[0]!.value;
     first.dispatchEvent(new Event("session_ready"));
-    if (reason === "hidden") {
-      vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-      document.dispatchEvent(new Event("visibilitychange"));
-      vi.spyOn(document, "hidden", "get").mockReturnValue(false);
-    } else {
-      first.readyState = 2;
-    }
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    hidden.mockReturnValue(false);
     document.dispatchEvent(new Event("visibilitychange"));
     expect(first.close).toHaveBeenCalledOnce();
     expect(api.watchSession).toHaveBeenCalledTimes(2);
