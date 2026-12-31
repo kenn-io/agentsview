@@ -1665,7 +1665,7 @@ func contentSearchError(err error) error {
 
 func isContentSearchTimeout(err error) bool {
 	status, _, ok := servicehttp.HTTPErrorDetails(err)
-	return errors.Is(err, context.DeadlineExceeded) || (ok && status == http.StatusGatewayTimeout)
+	return !errors.Is(err, db.ErrSemanticTransient) && (errors.Is(err, context.DeadlineExceeded) || (ok && status == http.StatusGatewayTimeout))
 }
 
 // --- get_usage_summary ---

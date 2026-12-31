@@ -3583,6 +3583,26 @@ func TestHybridFollowupsShareDeadline(t *testing.T) {
 	assert.True(t, fake.bounded[1], "follow-up searches share a keyword deadline")
 }
 
+type embeddingTimeoutSearcher struct{}
+
+func (embeddingTimeoutSearcher) PrepareSemanticSearch(context.Context, string) (db.VectorSearchPage, int, error) {
+	return nil, 0, fmt.Errorf("%w: %w", db.ErrSemanticTransient, context.DeadlineExceeded)
+}
+
+func (embeddingTimeoutSearcher) ResolveMessageUnits(_ context.Context, refs []db.MessageRef) ([]db.UnitRef, error) {
+	return make([]db.UnitRef, len(refs)), nil
+}
+
+func TestSearchContentEmbeddingTimeoutAdvice(t *testing.T) {
+	t.Parallel()
+	ts, d := newTestToolset(t)
+	require.True(t, d.HasFTS(t.Context()), "run with -tags fts5")
+	d.SetVectorSearcher(embeddingTimeoutSearcher{})
+	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Mode: "hybrid", RequireBoth: true})
+	require.ErrorIs(t, err, db.ErrSemanticTransient)
+	assert.NotContains(t, err.Error(), "retry with date_from")
+}
+
 type timeoutContentService struct{ service.SessionService }
 
 func (s timeoutContentService) SearchContent(context.Context, service.ContentSearchRequest) (*service.ContentSearchResult, error) {
