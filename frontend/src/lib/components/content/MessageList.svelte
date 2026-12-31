@@ -399,8 +399,7 @@
         setToolGroupShownCalls(rendered, TOOL_GROUP_PAGE_CALLS);
       }
     }
-    // Find returns to its current match itself, so there is no other place to keep.
-    if (ui.sortNewestFirst || ui.followLatest || ordinalJump !== null || searchRevealKey) return;
+    if (ui.sortNewestFirst || ui.followLatest || ordinalJump !== null) return;
     const scrollOffset = v.scrollOffset ?? 0;
     const visible = rows.find((row) => row.end > scrollOffset);
     const item = visible && itemAt(visible.index, false);
@@ -974,19 +973,6 @@
     return match ? `${match.ordinal}:${match.blockKey}:${match.occurrence}` : "";
   });
 
-  // Row of the current match in ascending display order, and that row's first
-  // message. The reveal effect re-runs when the match moves within the rendered
-  // rows (filters, mode, history loading in front of it or into its group), not
-  // when a live refresh adds rows: that must leave the user's scroll position
-  // alone. A $derived is needed so the effect sees the string, not the rebuilt
-  // items array.
-  let searchMatchPlace = $derived.by(() => {
-    const ordinal = inSessionSearch.resolvedCurrent?.ordinal;
-    if (ordinal === undefined) return "";
-    const row = displayItemsAsc.findIndex((item) => item.ordinals.includes(ordinal));
-    return `${row}:${displayItemsAsc[row]?.ordinals[0]}`;
-  });
-
   async function revealSearchMatch(
     match: Match,
     sessionId: string,
@@ -1010,12 +996,13 @@
     const request = inSessionSearch.navigationRevision;
     const key = searchRevealKey;
     const sessionId = messages.sessionId;
-    const matchPlace = searchMatchPlace;
     const newestFirst = ui.sortNewestFirst;
     if (!inSessionSearch.isActive || !key || !sessionId || !containerRef) return;
     void request;
-    void matchPlace;
     void newestFirst;
+    // A view or filter change moves the match; added rows do not, as the reader's place is kept.
+    void ui.transcriptMode;
+    void ui.visibleBlocks;
     return untrack(() => {
       const match = inSessionSearch.resolvedCurrent;
       if (!match) return;
