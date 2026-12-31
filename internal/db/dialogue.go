@@ -202,6 +202,15 @@ func buildMessageFTSBatch(ctx context.Context, w *WriteHandle) (bool, error) {
 	return false, tx.Commit()
 }
 
+var retiredFTSBatchRows = 2000
+
+// SetRetiredFTSBatchRowsForTest shrinks cleanup batches for serial tests.
+func SetRetiredFTSBatchRowsForTest(rows int) func() {
+	previous := retiredFTSBatchRows
+	retiredFTSBatchRows = rows
+	return func() { retiredFTSBatchRows = previous }
+}
+
 // Delete one batch from the first retired index left, yielding the writer
 // before the next batch or the final drop.
 func deleteRetiredFTSBatchTx(ctx context.Context, tx *sql.Tx, indexes ...string) (bool, error) {
@@ -212,7 +221,7 @@ func deleteRetiredFTSBatchTx(ctx context.Context, tx *sql.Tx, indexes ...string)
 		} else if !exists {
 			continue
 		}
-		result, err := tx.ExecContext(ctx, "DELETE FROM "+data+" WHERE id IN (SELECT id FROM "+data+" ORDER BY id LIMIT 2000)")
+		result, err := tx.ExecContext(ctx, "DELETE FROM "+data+" WHERE id IN (SELECT id FROM "+data+" ORDER BY id LIMIT ?)", retiredFTSBatchRows)
 		if err != nil {
 			return false, err
 		}

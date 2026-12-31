@@ -252,26 +252,23 @@ func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
 }
 
 func TestRepairMessageFTSResumesRetiredIndexCleanup(t *testing.T) {
-	t.Parallel()
+	t.Cleanup(db.SetRetiredFTSBatchRowsForTest(1))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := New(coretest.OpenAt(t, path))
 	coretest.SeedSearchSession(t, d.DB, "session", "project", nil)
 	coretest.InsertMessages(t, d.DB, db.Message{SessionID: "session", Role: "user", Content: "needle"})
 	require.NoError(t, db.PrepareMessageFTSRepair(t.Context(), d.Writer()))
 	d.MessageFTSRepairPending.Store(true)
-	// Pad the retired index past one batch without building a large archive.
-	_, err := d.Writer().Exec(t.Context(), `WITH RECURSIVE pages(id) AS (
- SELECT 1000000000000 UNION ALL SELECT id+1 FROM pages WHERE id < 1000000002000
-) INSERT INTO messages_fts_retired_data(id, block) SELECT id, zeroblob(1) FROM pages`)
-	require.NoError(t, err)
+	const countPages = "SELECT count(*) FROM messages_fts_retired_data"
+	var before, remaining int
+	require.NoError(t, d.Reader().QueryRow(t.Context(), countPages).Scan(&before))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	d.SetRepairBatchHookForTest(cancel)
 	require.ErrorIs(t, d.RepairMessageFTS(ctx), context.Canceled)
-	var remaining int
-	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT count(*) FROM messages_fts_retired_data").Scan(&remaining))
+	require.NoError(t, d.Reader().QueryRow(t.Context(), countPages).Scan(&remaining))
 	require.Positive(t, remaining)
-	require.Less(t, remaining, 2001)
+	require.Equal(t, before-1, remaining)
 	require.NoError(t, d.Close())
 
 	reopened, err := db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
