@@ -1727,17 +1727,18 @@ func (c *UsageFillCoordinator) installCursorBatch(
 	return nil
 }
 
+// Saves hold the archive writer. Queries and periodic coverage catch changes
+// missed while a cache generation is opening.
 func (m *UsageCacheManager) NotifySessions(sessionIDs []string) {
-	m.mu.Lock()
-	coordinators := make([]*UsageFillCoordinator, 0, len(m.Generations))
-	for _, cache := range m.Generations {
-		if cache.Fill != nil {
-			coordinators = append(coordinators, cache.Fill)
-		}
+	if !m.mu.TryLock() {
+		return
 	}
+	caches := slices.Collect(maps.Values(m.Generations))
 	m.mu.Unlock()
-	for _, coordinator := range coordinators {
-		coordinator.enqueueSessions(sessionIDs)
+	for _, cache := range caches {
+		if cache.Fill != nil {
+			cache.Fill.enqueueSessions(sessionIDs)
+		}
 	}
 }
 

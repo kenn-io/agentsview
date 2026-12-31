@@ -1434,6 +1434,28 @@ func TestUsageCursorFactsPreserveBillingCounters(t *testing.T) {
 	assert.Equal(t, 300_000_001, daily.Totals.OutputTokens)
 }
 
+func TestSaveDoesNotWaitForUsageCacheUpgrade(t *testing.T) {
+	t.Parallel()
+	database := testDB(t)
+	coretest.InsertSession(t, database.DB, "live", "project")
+	ctx := t.Context()
+	done := make(chan error, 1)
+	// Generation holds this lock while it converts the previous cache.
+	database.UsageCache.mu.Lock()
+	go func() {
+		done <- database.InsertMessages(ctx, []db.Message{{SessionID: "live", Role: "user", Content: "hello"}})
+	}()
+	select {
+	case err := <-done:
+		database.UsageCache.mu.Unlock()
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		database.UsageCache.mu.Unlock()
+		require.NoError(t, <-done)
+		require.Fail(t, "saving a message waited for the usage cache upgrade")
+	}
+}
+
 func TestUsageCacheNotificationIsNonblocking(t *testing.T) {
 	t.Parallel()
 	database := usageCandidateFixture(t)
