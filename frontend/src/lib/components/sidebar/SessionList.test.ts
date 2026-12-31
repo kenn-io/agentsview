@@ -916,7 +916,7 @@ describe("SessionList visible hydration", () => {
     },
   );
 
-  it.each(["root", "codex:root"])(
+  it.each(["root", "codex:root", "team:root"])(
     "shows subagents and teammates as soon as %s is expanded",
     async (rootId) => {
       sessions.sessions = [
