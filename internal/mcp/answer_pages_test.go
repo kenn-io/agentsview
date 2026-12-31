@@ -28,54 +28,47 @@ func TestAnswerPages(t *testing.T) {
 	for i := 1; i <= 300; i++ {
 		links = append(links, dbtest.AnnotatedPRLink("example/project", i))
 	}
-	for s := range 100 {
-		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", s)
-		start := fixedNow.AddDate(0, 0, -(s % 30)).UTC().Format(time.RFC3339)
-		dbtest.SeedSession(t, d, id, fmt.Sprintf("project-%d", s%20), dbtest.WithMessageCounts(4, 2), func(x *db.Session) {
+	for i := range 2 {
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		start := fixedNow.AddDate(0, 0, -i).UTC().Format(time.RFC3339)
+		content := strings.Repeat("<>&", 200)
+		dbtest.SeedSessionWithMessages(t, d, id, fmt.Sprintf("project-%01000d", i), []db.Message{
+			{SessionID: id, Role: "user", Content: content, Timestamp: start},
+			{SessionID: id, Ordinal: 1, Role: "assistant", Content: content, Timestamp: start, Model: "gpt-5", TokenUsage: []byte(`{"input_tokens":1000,"output_tokens":500}`)},
+			{SessionID: id, Ordinal: 2, Role: "user", Content: content, Timestamp: start},
+		}, dbtest.WithMessageCounts(3, 2), func(x *db.Session) {
 			x.StartedAt, x.EndedAt = &start, &start
-			x.FirstMessage = new("make the example widget faster and add a test for it please")
-			if s == 0 {
+			x.FirstMessage = &content
+			if i == 0 {
 				x.PRLinks = links
-				x.FirstMessage = new(strings.Repeat("<>&", 200))
+			} else {
+				// Push both the session list and machine totals onto a second page.
+				x.Machine = strings.Repeat("machine-", 1100)
 			}
 		})
-		var msgs []db.Message
-		for m := range 4 {
-			role := []string{"user", "assistant"}[m%2]
-			msg := db.Message{SessionID: id, Ordinal: m, Role: role, Content: "hello", Timestamp: start}
-			if s == 0 {
-				msg.Content = strings.Repeat("<>&", 200)
-			}
-			if role == "assistant" {
-				msg.Model = []string{"claude-sonnet-4-5", "claude-opus-4-1", "gpt-5", "claude-haiku-4-5", "gpt-5-mini"}[(s+m)%5]
-				msg.TokenUsage = []byte(`{"input_tokens":1000,"output_tokens":500}`)
-			}
-			msgs = append(msgs, msg)
-		}
-		dbtest.SeedMessages(t, d, msgs...)
 	}
 
 	ctx := t.Context()
 
 	full, err := ts.svc.List(ctx, service.ListFilter{Limit: 100})
 	require.NoError(t, err)
-	require.Len(t, full.Sessions, 100)
+	require.Len(t, full.Sessions, 2)
 	var ids []string
 	for in := (listSessionsIn{Limit: 100}); ; {
 		_, page, err := ts.listSessions(ctx, nil, in)
 		require.NoError(t, err)
 		require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
-		require.NotEmpty(t, page.Sessions)
+		require.Len(t, page.Sessions, 1)
 		for _, row := range page.Sessions {
 			ids = append(ids, row.SessionID)
 		}
-		require.LessOrEqual(t, len(ids), 100)
+		require.LessOrEqual(t, len(ids), len(full.Sessions))
 		if page.NextCursor == "" {
 			break
 		}
 		in.Cursor = page.NextCursor
 	}
-	require.Len(t, ids, 100)
+	require.Len(t, ids, len(full.Sessions))
 	for i, id := range ids {
 		require.Equal(t, full.Sessions[i].ID, id)
 	}
@@ -98,6 +91,9 @@ func TestAnswerPages(t *testing.T) {
 			require.Less(t, len(m.Content), 500)
 		}
 		require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
+		if in.PullRequestsCursor == 0 {
+			require.NotNil(t, page.PullRequestsNextCursor)
+		}
 		got = append(got, page.Session.PullRequests...)
 		if page.PullRequestsNextCursor == nil {
 			break
@@ -160,9 +156,9 @@ func TestAnswerPages(t *testing.T) {
 	}
 
 	svc := &pageService{}
-	day := usagedb.DailyUsageEntry{Date: "2024-06-01", InputTokens: 900}
-	for i := range 900 {
-		name := fmt.Sprintf("unknown-model-%04d", i)
+	day := usagedb.DailyUsageEntry{Date: "2024-06-01", InputTokens: 2}
+	for i := range 2 {
+		name := fmt.Sprintf("unknown-model-%06000d", i)
 		day.ModelsUsed = append(day.ModelsUsed, name)
 		svc.usage.ModelTotals = append(svc.usage.ModelTotals, service.ModelTotal{Model: name, InputTokens: 1})
 	}
@@ -175,7 +171,7 @@ func TestAnswerPages(t *testing.T) {
 
 	joined, daily = readUsage(&toolset{svc: svc}, &svc.usage)
 	require.Equal(t, day.ModelsUsed, joined.UnpricedModels)
-	require.Equal(t, []usageDay{{Date: day.Date, InputTokens: 900}}, daily)
+	require.Equal(t, []usageDay{{Date: day.Date, InputTokens: 2}}, daily)
 	require.NotEmpty(t, svc.usage.Daily[0].UnpricedModels)
 }
 
@@ -382,13 +378,11 @@ func TestReportAnswerPages(t *testing.T) {
 	svc.signals.Calibration = map[string]analyticsdb.SignalCalibration{}
 	svc.examples.Sessions = []analyticsdb.SignalSessionExample{{SessionID: "example"}}
 	svc.trends.Series = []analyticsdb.TrendSeries{{Term: "one"}, {Term: "two"}}
-	for i := range 200 {
-		key := fmt.Sprintf("project-%03d", i)
+	for i := range 2 {
+		key := fmt.Sprintf("project-%06000d", i)
 		date := fixedNow.AddDate(0, 0, i).Format(time.DateOnly)
 		report.ByProject = append(report.ByProject, activity.KeyMinutes{Key: key})
-		if i < 25 {
-			report.BySession = append(report.BySession, activity.SessionRow{SessionID: key})
-		}
+		report.BySession = append(report.BySession, activity.SessionRow{SessionID: strconv.Itoa(i)})
 		svc.tools.ByTool = append(svc.tools.ByTool, analyticsdb.ToolUsageAnalysis{ToolName: key})
 		svc.tools.ByAgent = append(svc.tools.ByAgent, analyticsdb.ToolAgentBreakdown{Agent: key})
 		svc.tools.Trend = append(svc.tools.Trend, analyticsdb.ToolTrendEntry{Date: date, ByCat: map[string]int{"read": i}})
@@ -397,6 +391,7 @@ func TestReportAnswerPages(t *testing.T) {
 		svc.signals.Trend = append(svc.signals.Trend, analyticsdb.SignalsTrendBucket{Date: date})
 		svc.signals.ByAgent = append(svc.signals.ByAgent, analyticsdb.SignalsAgentRow{Agent: key})
 		svc.signals.ByProject = append(svc.signals.ByProject, analyticsdb.SignalsProjectRow{Project: key})
+		date += strings.Repeat("x", 2000)
 		svc.trends.Buckets = append(svc.trends.Buckets, analyticsdb.TrendBucket{Date: date})
 		for j := range svc.trends.Series {
 			series := &svc.trends.Series[j]
@@ -405,7 +400,7 @@ func TestReportAnswerPages(t *testing.T) {
 	}
 	ts := toolset{svc: svc}
 	projects := report.ByProject
-	report.ByProject = projects[:30]
+	report.ByProject = projects[:1]
 	_, first, err := ts.activityReport(t.Context(), nil, activityReportIn{SessionsLimit: 1})
 	require.NoError(t, err)
 	require.Equal(t, report.ByModel, first.ByModel)
@@ -445,6 +440,9 @@ func TestReportAnswerPages(t *testing.T) {
 				switch tool {
 				case ToolGetActivityReport:
 					page := decodeStructured[activityReportOut](t, r)
+					if i == 0 {
+						require.Less(t, len(page.ByProject), len(report.ByProject))
+					}
 					sessions = append(sessions, page.Sessions...)
 					models = append(models, page.ByModel...)
 					agents = append(agents, page.ByAgent...)
@@ -490,7 +488,7 @@ func TestReportAnswerPages(t *testing.T) {
 			}
 			switch tool {
 			case ToolGetActivityReport:
-				require.ElementsMatch(t, report.BySession, sessions)
+				require.Equal(t, report.BySession, sessions)
 				require.Equal(t, report.ByModel, models)
 				require.Equal(t, report.ByAgent, agents)
 				require.Equal(t, report.ByProject, projects)
@@ -515,20 +513,26 @@ func TestReportAnswerPages(t *testing.T) {
 
 func TestSkillOversizeProjects(t *testing.T) {
 	svc := &pageService{}
-	svc.skills.BySkill = []analyticsdb.SkillUsage{{SkillName: "one"}, {SkillName: "two", CallCount: 600, ProjectBreakdown: make([]analyticsdb.SkillProjectBreakdown, 600)}}
+	svc.skills.BySkill = []analyticsdb.SkillUsage{
+		{SkillName: "one"},
+		{SkillName: "two", CallCount: 1, ProjectBreakdown: []analyticsdb.SkillProjectBreakdown{{Project: strings.Repeat("x", responseBudgetBytes), Count: 1}}},
+	}
 	ts := toolset{svc: svc}
-	_, page, err := ts.skillUsage(t.Context(), nil, skillUsageIn{Cursor: 1})
+	_, first, err := ts.skillUsage(t.Context(), nil, skillUsageIn{})
 	require.NoError(t, err)
-	require.Len(t, page.BySkill, 1)
-	require.Len(t, page.BySkill[0].ProjectBreakdown, 600)
-	require.Equal(t, 600, page.BySkill[0].CallCount)
+	require.Equal(t, new(1), first.NextCursor)
+	_, last, err := ts.skillUsage(t.Context(), nil, skillUsageIn{Cursor: *first.NextCursor})
+	require.NoError(t, err)
+	require.Greater(t, responseSize(last), responseBudgetBytes)
+	require.Nil(t, last.NextCursor)
+	require.Equal(t, svc.skills.BySkill, append(first.BySkill, last.BySkill...))
 }
 
 func TestCommitSessionPages(t *testing.T) {
 	svc := &pageService{}
 	match := annotationdb.CommitSessionMatch{SHA: "abcdef1"}
-	for i := range 150 {
-		match.Links = append(match.Links, db.CommitLink{SHA: match.SHA, SessionID: strconv.Itoa(i)})
+	for i := range 2 {
+		match.Links = append(match.Links, db.CommitLink{SHA: match.SHA, SessionID: fmt.Sprintf("%06000d", i)})
 	}
 	svc.commits.Commits = []annotationdb.CommitSessionMatch{{SHA: "abcdef0"}, match, {SHA: "abcdef2"}}
 	ts := toolset{svc: svc}
@@ -538,6 +542,9 @@ func TestCommitSessionPages(t *testing.T) {
 		_, page, err := ts.commitSessions(t.Context(), nil, in)
 		require.NoError(t, err)
 		require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
+		if in.Cursor == 0 {
+			require.NotNil(t, page.NextCursor)
+		}
 		for _, c := range page.Commits {
 			if len(c.Links) == 0 {
 				empty = append(empty, c.SHA)
