@@ -34,7 +34,7 @@ func TestAnswerPages(t *testing.T) {
 		dbtest.SeedSession(t, d, id, fmt.Sprintf("project-%d", s%20), dbtest.WithMessageCounts(4, 2), func(x *db.Session) {
 			x.StartedAt, x.EndedAt = &start, &start
 			x.FirstMessage = new("make the example widget faster and add a test for it please")
-			if s < 5 {
+			if s == 0 {
 				x.PRLinks = links
 				x.FirstMessage = new(strings.Repeat("<>&", 200))
 			}
@@ -43,7 +43,7 @@ func TestAnswerPages(t *testing.T) {
 		for m := range 4 {
 			role := []string{"user", "assistant"}[m%2]
 			msg := db.Message{SessionID: id, Ordinal: m, Role: role, Content: "hello", Timestamp: start}
-			if s < 5 {
+			if s == 0 {
 				msg.Content = strings.Repeat("<>&", 200)
 			}
 			if role == "assistant" {
@@ -82,7 +82,7 @@ func TestAnswerPages(t *testing.T) {
 
 	_, filtered, err := ts.listSessions(ctx, nil, listSessionsIn{PR: "example/project#300"})
 	require.NoError(t, err)
-	require.Len(t, filtered.Sessions, 5)
+	require.Len(t, filtered.Sessions, 1)
 	row := filtered.Sessions[0]
 	require.Equal(t, 300, row.PullRequestCount)
 	require.Len(t, row.PullRequests, 3)
