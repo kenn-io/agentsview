@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { overlayScrollbars } from "@kenn-io/kit-ui";
   import { oneOf } from "../../utils/settings.js";
   import { desktopSetting } from "../../api/desktopPreferences.js";
@@ -377,11 +377,21 @@
     }
     const maxTop = Math.max(0, totalSize - clientHeight);
     const nextTop = Math.min(maxTop, Math.max(0, item.top - clientHeight / 2 + item.height / 2));
-    containerRef.scrollTop = nextTop;
-    const landedTop = containerRef.scrollTop;
-    revealScrollTop = holdRevealScroll ? landedTop : null;
-    scrollTop = landedTop;
+    scrollToReveal(nextTop, holdRevealScroll);
   });
+
+  // A group opened in the same update can leave the list shorter than the
+  // target for a moment, so scroll again once it has grown.
+  function scrollToReveal(top: number, hold: boolean) {
+    const scroll = () => {
+      if (!containerRef) return;
+      containerRef.scrollTop = top;
+      revealScrollTop = hold ? containerRef.scrollTop : null;
+      scrollTop = containerRef.scrollTop;
+    };
+    scroll();
+    if (containerRef!.scrollTop < top) void tick().then(scroll);
+  }
 
   // Explicit keyboard navigation (ArrowDown/ArrowUp or ]/[) releases any
   // appended-session reveal hold, including when already at the loaded tail.

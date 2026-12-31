@@ -398,3 +398,41 @@ test("a conversation over the descendant limit opens whole when asked", async ({
   await expect.poll(() => listReads).toBeGreaterThan(reads);
   await expect(sp.sessionItems).toHaveCount(4);
 });
+
+test("a linked session in a long conversation stays in view", async ({ page }) => {
+  const all = createMockSessions(71, "tree", () => "project-tree");
+  const before = all.slice(0, 30);
+  const root = { ...all[30]!, id: "tree-root", parent_session_id: null };
+  const kids = all.slice(31).map((s, i) => ({
+    ...s,
+    id: `kid-${i}`,
+    display_name: `Kid ${i}`,
+    parent_session_id: "tree-root",
+    relationship_type: "subagent",
+    ended_at: new Date(Date.UTC(2025, 0, 1, 0, 100 - i)).toISOString(),
+  }));
+  const tree = [...kids, root];
+  const omitted = kids.slice(1).map((s) => s.id);
+  const listed = [...before, { ...root, omitted_runs: [["kid-0", ...omitted]] }, kids[0]!];
+  await page.route(sessionsRoutePattern, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/sidebar-index")) {
+      const whole = url.searchParams.has("session_id");
+      await route.fulfill({ json: { sessions: whole ? tree : listed, total: 31 } });
+      return;
+    }
+    const one = tree.find((s) => url.pathname.endsWith(`/sessions/${s.id}`));
+    if (!one) {
+      await handleSessionsRoute([{ sessions: [...before, ...tree], project: null }])(route);
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.fulfill({ json: one });
+  });
+
+  await page.goto("/sessions/kid-30");
+
+  // Let the late details land before judging where the list settled.
+  await page.waitForTimeout(6000);
+  await expect(page.locator('.session-item[data-session-id="kid-30"]')).toBeInViewport();
+});
