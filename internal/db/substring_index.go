@@ -1149,11 +1149,7 @@ func (c *SubstringCandidateFilters) RetryInScope(ctx context.Context, tx *sql.Tx
 			}
 			c.counts[field.source] = count
 		}
-		if count.rows >= cutoff {
-			continue
-		}
-		if count.rows == 0 {
-			filter.Empty = true
+		if count.rows == 0 || count.rows >= cutoff {
 			continue
 		}
 		limit := min(count.rows/substringIndexMaxShare, retry.toolLimit)
@@ -1186,8 +1182,7 @@ func materializeSubstringCandidates(ctx context.Context, tx *sql.Tx, table, temp
 		prefix = "WITH scoped AS MATERIALIZED (" + ids + ") "
 		where = " AND rowid BETWEEN (SELECT min(id) FROM scoped) AND (SELECT max(id) FROM scoped) AND +rowid IN (SELECT id FROM scoped)"
 	}
-	params := append([]any(nil), args...)
-	res, err := tx.ExecContext(ctx, prefix+`INSERT INTO `+temp+`(id) SELECT rowid FROM `+table+` WHERE `+table+` MATCH ?`+where+` LIMIT ?`, append(params, query, limit+1)...)
+	res, err := tx.ExecContext(ctx, prefix+`INSERT INTO `+temp+`(id) SELECT rowid FROM `+table+` WHERE `+table+` MATCH ?`+where+` LIMIT ?`, append(slices.Clip(args), query, limit+1)...)
 	if err != nil {
 		return 0, fmt.Errorf("content search: %w", err)
 	}
