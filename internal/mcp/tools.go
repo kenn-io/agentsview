@@ -309,7 +309,7 @@ func (t *toolset) searchSessions(
 	}
 	if !fitsResponse(ctx, out) {
 		hits := out.Results
-		n := fitPrefix(len(hits), func(n int) bool {
+		fitRows(len(hits), func(n int) bool {
 			if n == 0 {
 				return true
 			}
@@ -319,9 +319,6 @@ func (t *toolset) searchSessions(
 			out.ExcludedActive = consumed - n
 			return fitsResponse(ctx, out)
 		})
-		if n == 0 {
-			return nil, searchSessionsOut{}, errRowTooLarge
-		}
 	}
 	if len(out.Results) == 0 && out.ExcludedActive > 0 {
 		message := fmt.Sprintf("Sessions active in the last %g minutes hidden from this page: %d. "+
@@ -535,18 +532,15 @@ func (t *toolset) listSessions(
 		for _, s := range res.Sessions {
 			out.Sessions = append(out.Sessions, toSessionRow(s))
 		}
-		if fitsResponse(ctx, out) {
+		if len(out.Sessions) <= 1 || fitsResponse(ctx, out) {
 			return nil, out, nil
 		}
 		// Only the store can issue a continuation for the shorter page.
 		rows := out.Sessions
-		filter.Limit = fitPrefix(len(rows)-1, func(n int) bool {
+		filter.Limit = max(1, fitPrefix(len(rows)-1, func(n int) bool {
 			out.Sessions = rows[:n]
 			return fitsResponse(ctx, out)
-		})
-		if filter.Limit == 0 {
-			return nil, listSessionsOut{}, errRowTooLarge
-		}
+		}))
 	}
 }
 
@@ -672,9 +666,7 @@ func (t *toolset) sessionOverview(
 		return nil, sessionOverviewOut{}, errors.New("pull_requests_cursor must not be negative")
 	}
 	links := detail.PRLinks[min(in.PullRequestsCursor, len(detail.PRLinks)):]
-	// Even a heavily escaped preview must leave a way to read every link.
 	fitLinks := func(n int) bool {
-		n = max(n, min(1, len(links)))
 		out.Session.PullRequests = links[:n]
 		out.PullRequestsNextCursor = nil
 		if n < len(links) {
@@ -682,21 +674,7 @@ func (t *toolset) sessionOverview(
 		}
 		return fitsResponse(ctx, out)
 	}
-	fitPrefix(len(links), fitLinks)
-	if !fitsResponse(ctx, out) {
-		shorten := func(text *string, truncated *bool) {
-			preview := fitText(*text, 1500, func(s string) any { return s })
-			if len(preview) < len(*text) {
-				*text, *truncated = preview, true
-			}
-		}
-		shorten(&out.FirstMessage, &out.FirstMessageTruncated)
-		for i := range out.LastMessages {
-			msg := &out.LastMessages[i]
-			shorten(&msg.Content, &msg.Truncated)
-		}
-		fitPrefix(len(links), fitLinks)
-	}
+	fitRows(len(links), fitLinks)
 	return nil, out, nil
 }
 
@@ -1760,6 +1738,7 @@ type usageDay struct {
 }
 
 type usageSummaryOut struct {
+	CostSource                  export.CostSource          `json:"cost_source,omitempty"`
 	Timezone                    string                     `json:"timezone"`
 	NextCursor                  *int                       `json:"next_cursor,omitempty"`
 	Daily                       []usageDay                 `json:"daily"`
@@ -1805,12 +1784,12 @@ func (t *toolset) usageSummary(
 	}
 	page := *res
 	page.Projects = map[string]export.ProjectMapEntry{}
-	if res.Pricing != nil {
-		pricing := *res.Pricing
-		pricing.Models = map[string]export.ModelPricingProvenance{}
-		page.Pricing = &pricing
-	}
+	page.Pricing = nil
+	page.Totals.CopilotUnpricedModels = nil
 	out := &usageSummaryOut{Timezone: zone, UsageSummaryResult: &page}
+	if res.Pricing != nil {
+		out.CostSource = res.Pricing.CostSource
+	}
 	days := make([]usageDay, len(res.Daily))
 	machines := []usagedb.MachineBreakdown{}
 	indices := make(map[string]int)
@@ -1835,7 +1814,7 @@ func (t *toolset) usageSummary(
 		}
 	}
 	total := len(res.ModelTotals) + len(res.AgentTotals) + len(res.ProjectTotals) + len(res.BranchTotals) + len(machines) +
-		len(res.UnpricedModels) + len(res.Totals.CopilotUnpricedModels) + len(days)
+		len(res.UnpricedModels) + len(days)
 	err = fitPage(ctx, in.Cursor, total, &out.NextCursor, func(w rowWindow) any {
 		out.ModelTotals = takeRows(&w, res.ModelTotals)
 		out.AgentTotals = takeRows(&w, res.AgentTotals)
@@ -1849,7 +1828,6 @@ func (t *toolset) usageSummary(
 		out.BranchTotals = takeRows(&w, res.BranchTotals)
 		out.MachineTotals = takeRows(&w, machines)
 		out.UnpricedModels = takeRows(&w, res.UnpricedModels)
-		out.Totals.CopilotUnpricedModels = takeRows(&w, res.Totals.CopilotUnpricedModels)
 		out.Daily = takeRows(&w, days)
 		return out
 	})

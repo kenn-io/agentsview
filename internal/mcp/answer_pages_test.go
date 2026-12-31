@@ -111,6 +111,8 @@ func TestAnswerPages(t *testing.T) {
 
 	readUsage := func(tools *toolset, want *service.UsageSummaryResult) (service.UsageSummaryResult, []usageDay) {
 		t.Helper()
+		wantTotals := want.Totals
+		wantTotals.CopilotUnpricedModels = nil
 		var joined service.UsageSummaryResult
 		var daily []usageDay
 		joined.SessionCounts.ByProject = map[string]int{}
@@ -119,22 +121,18 @@ func TestAnswerPages(t *testing.T) {
 			require.NoError(t, err)
 			require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
 			require.Equal(t, map[string]export.ProjectMapEntry{}, page.Projects)
-			require.NotNil(t, page.Pricing)
-			require.Equal(t, map[string]export.ModelPricingProvenance{}, page.Pricing.Models)
-			require.Equal(t, want.Pricing.CostSource, page.Pricing.CostSource)
+			require.Nil(t, page.Pricing)
+			require.Equal(t, want.Pricing.CostSource, page.CostSource)
 			if in.Cursor == 0 {
 				require.NotNil(t, page.NextCursor)
 			}
-			if len(want.Totals.CopilotUnpricedModels) == 0 {
-				require.Equal(t, want.Totals, page.Totals)
-			}
+			require.Equal(t, wantTotals, page.Totals)
 			require.Equal(t, want.SessionCounts.Total, page.SessionCounts.Total)
 			maps.Copy(joined.SessionCounts.ByProject, page.SessionCounts.ByProject)
 			joined.ModelTotals = append(joined.ModelTotals, page.ModelTotals...)
 			joined.AgentTotals = append(joined.AgentTotals, page.AgentTotals...)
 			joined.ProjectTotals = append(joined.ProjectTotals, page.ProjectTotals...)
 			joined.UnpricedModels = append(joined.UnpricedModels, page.UnpricedModels...)
-			joined.Totals.CopilotUnpricedModels = append(joined.Totals.CopilotUnpricedModels, page.Totals.CopilotUnpricedModels...)
 			daily = append(daily, page.Daily...)
 			if page.NextCursor == nil {
 				break
@@ -171,15 +169,44 @@ func TestAnswerPages(t *testing.T) {
 	svc.usage.Daily = []usagedb.DailyUsageEntry{day}
 	svc.usage.UnpricedModels = day.ModelsUsed
 	svc.usage.Totals.CopilotUnpricedModels = day.ModelsUsed
-	svc.usage.Pricing = &export.PricingBlock{CostSource: "reported", Models: map[string]export.ModelPricingProvenance{"example": {}}}
+	svc.usage.Pricing = &export.PricingBlock{CostSource: export.CostSourceReported, Fallback: export.PricingFallback{Used: true, Models: day.ModelsUsed}}
 	svc.usage.Projects = map[string]export.ProjectMapEntry{"project": {}}
 
 	joined, daily = readUsage(&toolset{svc: svc}, &svc.usage)
 	require.Equal(t, day.ModelsUsed, joined.UnpricedModels)
-	require.Equal(t, day.ModelsUsed, joined.Totals.CopilotUnpricedModels)
 	require.Equal(t, []usageDay{{Date: day.Date, InputTokens: 900}}, daily)
 	require.NotEmpty(t, svc.usage.Daily[0].UnpricedModels)
-	require.NotEmpty(t, svc.usage.Pricing.Models)
+}
+
+func TestListSessionsOversizedLabels(t *testing.T) {
+	t.Parallel()
+	ts, d := newTestToolset(t)
+	want := []string{"first", "middle", "last"}
+	for i, id := range want {
+		stamp := fixedNow.Add(-time.Duration(i) * time.Hour).Format(time.RFC3339)
+		dbtest.SeedSession(t, d, id, "project", dbtest.WithMessageCounts(4, 2), func(s *db.Session) {
+			s.StartedAt, s.EndedAt = &stamp, &stamp
+		})
+	}
+	labels := make([]string, 64)
+	for i := range labels {
+		labels[i] = fmt.Sprintf("%0200d", i)
+	}
+	_, err := d.SetSessionLabels(t.Context(), "middle", labels)
+	require.NoError(t, err)
+	var got []string
+	for in := (listSessionsIn{}); ; {
+		_, page, err := ts.listSessions(t.Context(), nil, in)
+		require.NoError(t, err)
+		require.Len(t, page.Sessions, 1)
+		got = append(got, page.Sessions[0].SessionID)
+		if page.NextCursor == "" {
+			break
+		}
+		require.Less(t, len(got), len(want))
+		in.Cursor = page.NextCursor
+	}
+	require.Equal(t, want, got)
 }
 
 func TestChildSessionPages(t *testing.T) {
@@ -475,11 +502,9 @@ func TestSkillOversizeProjects(t *testing.T) {
 	ts := toolset{svc: svc}
 	_, page, err := ts.skillUsage(t.Context(), nil, skillUsageIn{Cursor: 1})
 	require.NoError(t, err)
-	require.LessOrEqual(t, responseSize(page), responseBudgetBytes)
 	require.Len(t, page.BySkill, 1)
-	require.Nil(t, page.BySkill[0].ProjectBreakdown)
+	require.Len(t, page.BySkill[0].ProjectBreakdown, 600)
 	require.Equal(t, 600, page.BySkill[0].CallCount)
-	require.Len(t, svc.skills.BySkill[1].ProjectBreakdown, 600)
 }
 
 func TestCommitSessionPages(t *testing.T) {
@@ -534,6 +559,8 @@ func TestRecentFileBytePages(t *testing.T) {
 	}
 	require.Equal(t, svc.files, files)
 	svc.files[0].FilePath = strings.Repeat("x", responseBudgetBytes)
-	_, _, err := ts.recentFilePage(t.Context(), recentFilesIn{}, "Read")
-	require.ErrorIs(t, err, errRowTooLarge)
+	_, page, err := ts.recentFilePage(t.Context(), recentFilesIn{}, "Read")
+	require.NoError(t, err)
+	require.Equal(t, svc.files[:1], page.Files)
+	require.Equal(t, new(1), page.NextCursor)
 }

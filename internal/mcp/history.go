@@ -499,9 +499,7 @@ func (t *toolset) recentFilePage(
 		}
 		return fitsResponse(ctx, out)
 	}
-	if !fits(len(files)) && fitPrefix(len(files), fits) == 0 {
-		return nil, recentFilesOut{}, errRowTooLarge
-	}
+	fitRows(len(files), fits)
 	return nil, out, nil
 }
 

@@ -654,7 +654,7 @@ func TestGetSessionOverview_StatusWorkerOfDeletedParent(t *testing.T) {
 func TestGetSessionOverview(t *testing.T) {
 	ts, d := newTestToolset(t)
 	cwd := "/home/u/proj"
-	first := strings.Repeat("<", 500)
+	first := "open the door"
 	dbtest.SeedSession(t, d, "s1", "proj", func(s *db.Session) {
 		s.MessageCount = 4
 		s.UserMessageCount = 2
@@ -662,10 +662,10 @@ func TestGetSessionOverview(t *testing.T) {
 		s.FirstMessage = &first
 		s.ForkedFromSessionID = "original"
 	})
-	closed := dbtest.AsstMsg("s1", 3, strings.Repeat(">", 500))
+	closed := dbtest.AsstMsg("s1", 3, "closed")
 	closed.Timestamp = "2024-06-15T10:00:00Z"
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
-		dbtest.UserMsg("s1", 0, first),
+		dbtest.UserMsg("s1", 0, "open the door"),
 		dbtest.AsstMsg("s1", 1, "opening"),
 		dbtest.UserMsg("s1", 2, "now close it"),
 		closed,
@@ -678,17 +678,14 @@ func TestGetSessionOverview(t *testing.T) {
 	assert.Equal(t, "s1", out.Session.SessionID)
 	assert.Equal(t, "original", out.Session.ForkedFromID)
 	assert.Equal(t, cwd, out.CWD)
-	assert.Equal(t, first, out.FirstMessage)
+	assert.Equal(t, "open the door", out.FirstMessage)
 	require.NotEmpty(t, out.LastMessages)
 	// Tail is restored to chronological (ascending) ordinal order.
 	for i := 1; i < len(out.LastMessages); i++ {
 		assert.Less(t, out.LastMessages[i-1].Ordinal, out.LastMessages[i].Ordinal)
 	}
 	// The very last message is surfaced.
-	last := out.LastMessages[len(out.LastMessages)-1]
-	assert.Equal(t, closed.Content, last.Content)
-	assert.False(t, last.Truncated)
-	assert.False(t, out.FirstMessageTruncated)
+	assert.Equal(t, "closed", out.LastMessages[len(out.LastMessages)-1].Content)
 	assert.Equal(t, closed.Timestamp, out.LastMessageAt)
 }
 

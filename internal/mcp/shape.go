@@ -47,7 +47,7 @@ const (
 	// returns.
 	overviewLastMessages = 3
 	// overviewMaxChars caps each surfaced overview message.
-	overviewMaxChars = 500
+	overviewMaxChars = 350
 	// nameMaxChars caps session display names in list/search results.
 	nameMaxChars = 200
 	// contextMessageMaxChars caps each search_content context_before/
@@ -154,7 +154,12 @@ func wholePrefix(s string, n int) string {
 	return string(runes[:min(n, len(runes))])
 }
 
-var errRowTooLarge = errors.New("response too large; narrow the request, such as by date range or project")
+// fitRows builds the largest fitting page, or one row when none fits, so paging always advances.
+func fitRows(n int, build func(int) bool) {
+	if !build(n) && fitPrefix(n, build) == 0 {
+		build(min(n, 1))
+	}
+}
 
 // rowWindow spans consecutive lists in the order takeRows visits them.
 type rowWindow struct{ skip, left int }
@@ -179,8 +184,6 @@ func fitPage(ctx context.Context, cursor, total int, next **int, build func(rowW
 		}
 		return fitsResponse(ctx, build(rowWindow{cursor, n}))
 	}
-	if !fits(remaining) && fitPrefix(remaining, fits) == 0 {
-		return errRowTooLarge
-	}
+	fitRows(remaining, fits)
 	return nil
 }

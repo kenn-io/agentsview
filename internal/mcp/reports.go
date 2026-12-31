@@ -109,19 +109,12 @@ func (t *toolset) skillUsage(
 	}
 	page := *res
 	out := &skillUsageOut{Timezone: filter.Timezone, SkillsAnalyticsResponse: &page}
-	skills := res.BySkill
-	total := len(skills) + len(res.Trend)
-	build := func(w rowWindow) any {
-		page.BySkill = takeRows(&w, skills)
+	total := len(res.BySkill) + len(res.Trend)
+	err = fitPage(ctx, in.Cursor, total, &out.NextCursor, func(w rowWindow) any {
+		page.BySkill = takeRows(&w, res.BySkill)
 		page.Trend = takeRows(&w, res.Trend)
 		return out
-	}
-	err = fitPage(ctx, in.Cursor, total, &out.NextCursor, build)
-	if errors.Is(err, errRowTooLarge) && in.Cursor < len(skills) {
-		skills = slices.Clone(skills)
-		skills[in.Cursor].ProjectBreakdown = nil
-		err = fitPage(ctx, in.Cursor, total, &out.NextCursor, build)
-	}
+	})
 	return nil, out, err
 }
 
@@ -310,9 +303,7 @@ func (t *toolset) activityReport(
 		return fitsResponse(ctx, out)
 	}
 	size := max(breakdowns-in.SessionsCursor, 0) + len(page.Sessions)
-	if !fits(size) && fitPrefix(size, fits) == 0 {
-		return nil, activityReportOut{}, errRowTooLarge
-	}
+	fitRows(size, fits)
 	return nil, out, nil
 }
 
