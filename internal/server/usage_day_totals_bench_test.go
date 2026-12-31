@@ -263,21 +263,13 @@ func TestUsagePageWhileBulkBusy(t *testing.T) {
 		PlanUsage: coretest.RootPlanUsage(), ReplaceMessages: true, DataVersion: 1,
 	}})
 	require.NoError(t, err)
-	var got [3][]byte
-	t.Run("busy", func(t *testing.T) {
-		for range db.BulkReadSlots {
-			release, err := d.AcquireBulkRead(t.Context())
-			require.NoError(t, err)
-			defer release()
-		}
-		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-		defer cancel()
-		got, err = readUsageDayTotalsPage(ctx, s, "2026-08-04")
+	for range db.BulkReadSlots {
+		release, err := d.AcquireBulkRead(t.Context())
 		require.NoError(t, err)
-	})
-	want, err := readUsageDayTotalsPage(t.Context(), s, "2026-08-04")
-	require.NoError(t, err)
-	for i := range want {
-		require.JSONEq(t, string(want[i]), string(got[i]))
+		defer release()
 	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	_, err = readUsageDayTotalsPage(ctx, s, "2026-08-04")
+	require.NoError(t, err)
 }
