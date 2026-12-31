@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -79,10 +80,10 @@ func (store *Artifact) applyArtifactImportedSession(
 		return result, err
 	}
 	write.ArtifactImport = true
-	write = store.StorageImportedSessionBatchWrite(write)
-
+	ctx = store.WithToolPayloadCutoff(ctx, time.Now())
 	store.Mu.Lock()
 	defer store.Mu.Unlock()
+	write = store.StorageImportedSessionBatchWrite(ctx, write)
 	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return result, fmt.Errorf("beginning artifact imported session: %w", err)
@@ -113,6 +114,13 @@ func (store *Artifact) applyArtifactImportedSession(
 		return result, fmt.Errorf("checking artifact imported session ownership: %w", err)
 	}
 
+	var images map[string]bool
+	if machine == imported.Origin && write.ReplaceMessages {
+		images, err = store.ExpiredToolImageFiles(ctx, store.ToolPayloadWriteCutoff(ctx), write.Session.ID)
+		if err != nil {
+			return result, err
+		}
+	}
 	var pendingRecallRevocations db.RecallEvidenceRevocationEvents
 	write.KeepTrashedCopyOnlyOnPinLoss = true
 	messagesWritten, copyID, err := store.WriteSessionBatchPreservingPinsTx(ctx, tx, db.ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations)
@@ -155,6 +163,9 @@ func (store *Artifact) applyArtifactImportedSession(
 	if err := tx.Commit(); err != nil {
 		return ArtifactImportedSessionResult{},
 			fmt.Errorf("committing artifact imported session: %w", err)
+	}
+	if result.Written {
+		store.RemoveExpiredToolImagesAfterCommit(ctx, images)
 	}
 	if copyID != "" {
 		store.NotifyUsageSessions([]string{copyID})

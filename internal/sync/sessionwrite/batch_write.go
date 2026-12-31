@@ -7,6 +7,7 @@ import (
 	"log"
 	"runtime"
 	"slices"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -67,6 +68,8 @@ type BatchOutcome struct {
 	// resolved includes actual writes plus user-excluded or trashed sessions.
 	// It stays separate from written so stats and baselines count real writes.
 	Resolved []bool
+
+	ImageCleanupFailed bool
 }
 
 // MarkStaleFailedMemberWrite demotes the stored data version of an omnigent
@@ -132,6 +135,27 @@ func (w *Writer) WriteBatchWithOutcome(
 	)
 }
 
+// A live reparse can erase the only asset reference before maintenance
+// sees it. Rebuilds share the live directory and clean up only at swap.
+func (w *Writer) expiredToolImages(ctx context.Context, batch []PendingWrite) (func(context.Context) error, error) {
+	if w.DB.ToolPayloadRetentionDays == 0 || w.ArchiveStore != nil || w.DB.AssetsDir() == "" || len(batch) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, len(batch))
+	for i := range batch {
+		ids[i] = ApplyIDPrefixToID(w.IDPrefix, batch[i].Sess.ID)
+	}
+	return w.DB.ExpiredToolImageCleanup(ctx, w.DB.ToolPayloadWriteCutoff(ctx), ids...)
+}
+
+// A cancelled parse may already have committed the replacement and erased
+// the last image reference. Finish the reference check while we have it.
+func finishToolImageCleanup(ctx context.Context, cleanup func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	defer cancel()
+	return cleanup(ctx)
+}
+
 // WriteBatchContext writes parsed sessions in the given mode and reports the
 // outcome per session.
 func (w *Writer) WriteBatchContext(
@@ -139,15 +163,30 @@ func (w *Writer) WriteBatchContext(
 	batch []PendingWrite,
 	writeMode Mode,
 	forceReplace bool,
-) BatchOutcome {
-	outcome := BatchOutcome{
+) (outcome BatchOutcome) {
+	ctx = w.DB.WithToolPayloadCutoff(ctx, time.Now())
+	outcome = BatchOutcome{
 		Written:  make([]bool, len(batch)),
 		Resolved: make([]bool, len(batch)),
 	}
 	if ctx.Err() != nil {
 		return outcome
 	}
-	var err error
+	cleanup, err := w.expiredToolImages(ctx, batch)
+	if err != nil {
+		outcome.Err, outcome.FailedSessions = err, len(batch)
+		return outcome
+	}
+	if cleanup != nil {
+		defer func() {
+			// Content can commit before a later usage write fails.
+			if err := finishToolImageCleanup(ctx, cleanup); err != nil {
+				log.Printf("removing expired tool images: %v", err)
+				outcome.ImageCleanupFailed = true
+				outcome.Err = errors.Join(outcome.Err, err)
+			}
+		}()
+	}
 	batch, err = w.normalizePendingWriteMachines(
 		ctx, batch,
 	)
@@ -573,7 +612,19 @@ func (w *Writer) writeSessionFull(pw PendingWrite) error {
 func (w *Writer) WriteSessionFullWithResolver(
 	ctx context.Context, pw PendingWrite,
 	resolveWorktreeProject WorktreeProjectResolver,
-) error {
+) (err error) {
+	ctx = w.DB.WithToolPayloadCutoff(ctx, time.Now())
+	cleanup, err := w.expiredToolImages(ctx, []PendingWrite{pw})
+	if err != nil {
+		return err
+	}
+	if cleanup != nil {
+		defer func() {
+			if cleanupErr := finishToolImageCleanup(ctx, cleanup); cleanupErr != nil {
+				err = errors.Join(err, cleanupErr)
+			}
+		}()
+	}
 	normalized, err := w.normalizePendingWriteMachines(
 		ctx, []PendingWrite{pw},
 	)

@@ -192,6 +192,7 @@ func (store *Analytics) BuildActivityReportArtifacts(
 	q activity.Query,
 	onProgress activity.ProgressFunc,
 ) (activity.CandidateArtifacts, error) {
+	ctx = db.WithShortRead(ctx)
 	f.IncludeSubagents = true
 	f.IncludeForks = true
 	held, err := store.AcquireBulkRead(ctx)

@@ -170,6 +170,36 @@ Keep these limits in mind when you use the narrower policies:
     pushes also clear session titles, including names changed in PostgreSQL.
     Other sessions in a shared PostgreSQL store stay unaffected.
 
+### Tool payload retention
+
+To clear old tool inputs and results, set this top-level option in `config.toml` and restart the daemon.
+
+```toml
+tool_payload_retention_days = 30
+```
+
+The default is `0` (disabled). In a full archive, each call keeps its inputs
+and results for the configured number of 24-hour days from the message that
+made the call. Newer calls in the same session keep their payloads. Calls
+without a usable message timestamp stay unchanged. The `"transcripts"` and
+`"usage"` policies still discard tool payloads immediately.
+
+The writable daemon checks existing history at startup and daily. Imports and
+full resyncs apply the cutoff too. Expired calls keep their names, paths,
+statuses, result lengths and links. The next push carries the changes to
+PostgreSQL, CockroachDB and ClickHouse mirrors. SQLite reuses freed space.
+To shrink the file, see [storage maintenance](/docs/data/#storage-maintenance).
+
+Expiry clears structured inputs, results, result events and standalone messages
+marked as tool output. Prompts, replies and thinking stay intact, including any
+inline commands or output. This also preserves older messages whose role does
+not distinguish tool output from conversation. Offloaded tool images are
+removed only when no remaining message or tool result references them.
+
+Back up the archive before enabling expiry. Increasing the window or disabling
+it cannot restore removed content on its own. Original agent files, raw
+archives, backups and saved insights are unchanged.
+
 ### Ingest-time image offload
 
 Set `tool_result_images = "offload"` to store supported PNG, JPEG, WebP, and GIF
@@ -341,6 +371,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `cursor_admin_api_key_file`         | File holding the Cursor Admin API key, as an alternative to `cursor_admin_api_key`; see [Read secrets from files](#read-secrets-from-files) |
 | `cursor_admin_email`                | Optional default Cursor Admin usage filter by member email                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `cursor_admin_user_id`              | Optional default Cursor Admin usage filter by member user ID                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `tool_payload_retention_days` | Days to keep tool inputs and results in a full archive (default `0`, disabled). Restart after changing. See [tool payload retention](#tool-payload-retention). |
 | `assets_max_mb` | Maximum size in MiB of the image files in `assets/` (default `0`, disabled). When exceeded, AgentsView deletes images whose newest referencing message is oldest until usage reaches 90% of the limit. Tool-result images stored in the database under the default `tool_result_images = "keep"` aren't counted or deleted. Restart after changing. See [image storage](/docs/data/#ingest-time-image-offload). |
 | `cursor_max_transcript_mb` | Largest Cursor agent transcript, in MiB, that sync imports (default `10`, at most `4096`). Sync skips a larger transcript with a warning instead of failing the pass, and keeps any session it already archived from that file. Sync reads a whole transcript into memory, so a higher cap also raises memory use. After raising it, restart the daemon; the next full sync imports transcripts that now fit. |
 | `resolve_push_links` | Look up GitHub pull requests for pushed branches in full-content archives (default `false`); sends repository and branch names to GitHub using GitHub CLI 2.48 or later. See [pull request links](/docs/session-api/#pull-request-links). |
@@ -364,6 +395,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `disabled_agents`                   | Session providers to exclude from local filesystem scanning — see [Disabling Session Providers](#disabling-session-providers)                                                                                                                                                                                                                                                                                                                                                    |
 | `[proxy]`                           | Managed proxy configuration table — see [Remote Access](/docs/remote-access/)                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `disable_update_check`              | Disable the automatic update check (see [Privacy](#privacy-and-telemetry))                                                                                                                                                                                                                                                                                                                                                                                         |
+| `disable_promo`                     | Never show the one-time Kenn app notice (see [Disabling the Kenn App Notice](#disabling-the-kenn-app-notice)) |
 | `scan_protected_paths`              | Allow Git discovery inside macOS privacy-protected folders and volumes under `/Volumes`, accepting one consent prompt per location — see [macOS Protected Folders](#macos-protected-folders)                                                                                                                                                                                                                                                                                     |
 | `[pg]`                              | PostgreSQL sync configuration — see [PostgreSQL Sync](/docs/pg-sync/)                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `[clickhouse]`                      | ClickHouse sync configuration — see [ClickHouse Sync](/docs/clickhouse-sync/)                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -1583,8 +1615,9 @@ richest, in this order:
    itself, mirroring the upstream Python tool
    [`antigravity_decryptor`](https://github.com/arashz/antigravity_decryptor).
    When you first set `ANTIGRAVITY_KEY`, restart AgentsView so it retries the
-   `.pb` files it skipped. If you later change the key, restart AgentsView with
-   the new key, then run `agentsview sync --full`.
+   `.pb` files it skipped. Sessions it already saved in summary mode stay that
+   way until you run `agentsview sync --full`. If you later change the key,
+   restart AgentsView with the new key, then run `agentsview sync --full`.
 1. **Plaintext summary mode.** Otherwise AgentsView reads only `history.jsonl`
    and the `brain/` summaries, which is enough for session metadata and a
    high-level transcript.
@@ -3364,6 +3397,23 @@ The environment variable and the flag affect only the web UI check. For
 AgentsView Desktop, `AGENTSVIEW_DESKTOP_AUTOUPDATE` overrides `config.toml`: `0`
 turns automatic checks off, and any other value turns them on. An empty value
 counts as unset.
+
+### Disabling the Kenn App Notice
+
+AgentsView mentions the Kenn app private beta once per data directory. The
+notice appears as a line on stderr after `agentsview serve` or
+`agentsview daemon start` succeeds in a terminal, or as a banner in the web UI,
+whichever comes first. People who already have the Kenn app never see it:
+AgentsView checks for the `Kenn` folder that the app creates in your user config
+directory. The file `desktop-beta-notice-seen` in the data directory records that
+it was shown.
+
+If you turned on [usage reporting](#usage-reporting), AgentsView reports that the
+banner was shown and that its link was clicked, with no other details about the
+notice. Otherwise it reports nothing. The terminal line never reports anything.
+
+To never show it, set `disable_promo = true` in `~/.agentsview/config.toml` or
+`KENN_NO_PROMO=1` in the environment, then restart the server.
 
 ## Find transcript images in Docbank
 

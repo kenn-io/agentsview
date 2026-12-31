@@ -55,15 +55,17 @@ Release it before waiting for another bulk reader or doing host git/GitHub
 lookups.
 
 `DB.Search`, archive-wide FTS content searches, and the word lookup in
-archive-wide hybrid searches share three FTS slots. Archive-wide substring, terms, and
-regex content scans share a separate lane capped at three concurrent scans. The
-three FTS slots, three content-scan slots, and three bulk-read slots leave two
-of the eleven reader connections available for quick reads.
+archive-wide hybrid searches share three FTS slots. Archive-wide substring,
+terms, and regex content scans share a separate lane capped at three concurrent
+scans. When all three bulk slots are busy, Recent Edits, Recent Reads, and
+Activity share one extra slot. Filling missing usage still requires a bulk slot.
+The pool allows 28 connections, including 16 for read-ahead and two for quick
+reads.
 
 The archive writer and its serving reader pool cache up to 64 prepared SQL
 statements per connection. This avoids compiling repeated import, project
 attribution, session, and transcript queries. The cache stays in memory and
-closes with its connection. The serving pool retains at most eleven connections.
+closes with its connection. The serving pool keeps at most 12 idle connections.
 Cold read-only opens and standalone schema probes use their existing uncached
 connections.
 
@@ -126,8 +128,8 @@ Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
   current.
 - To reparse only some sessions, add a SQL condition over stored rows to
   `DataVersionSessionScopes`. Add a regression test proving sessions outside
-  the condition cannot change. Reserve an empty data version before each
-  new transcript check so sync can distinguish unchecked sessions from retries.
+  the condition cannot change. Reserve an empty data version before each new
+  transcript check so sync can distinguish unchecked sessions from retries.
 - A version that lists Claude or Codex needs such a condition. These two usually
   hold most of an archive, so without one, installing the update rereads
   nearly every transcript. If any of their sessions can change, leave the
@@ -147,25 +149,24 @@ Declare it in `DataVersionScopes` in `internal/db/data_version_scope.go`:
 
 A writable open stamps sessions from unaffected agents and checks members of
 shared databases. Sync checks individual transcripts as it reaches them and
-stamps unaffected sessions without reparsing them. The version immediately
-below the current one marks failed writes for retry.
+stamps unaffected sessions without reparsing them. The version immediately below
+the current one marks failed writes for retry.
 
 Keep `scoped_upgrade_from` in `stats` after a full sync and across restarts.
 When a disabled provider returns, sync can still check its sessions without
-reparsing unaffected ones. A later data version replaces the starting point,
-so sync rereads sessions the earlier pass hadn't reached.
+reparsing unaffected ones. A later data version replaces the starting point, so
+sync rereads sessions the earlier pass hadn't reached.
 
-Provider-wide scopes delete their providers' skip and failure cache entries.
-A session condition deletes skip
-entries for sources holding stale sessions and retries failed sources. Skipped
-files with no stored session remain skipped; use a provider-wide scope when a
-parser change can create a session from one. Rows already below the archive
-version are retry markers and also stay stale. Unchecked sessions whose sources
-are gone keep their old parser version, except that full sync corrects Claude
-output totals below version 290 from saved messages and marks sessions that
-still need other parser changes for retry. Session conditions apply to local
-sources; attached archive targets and remote mirror imports continue to reparse
-affected providers in full.
+Provider-wide scopes delete their providers' skip and failure cache entries. A
+session condition deletes skip entries for sources holding stale sessions and
+retries failed sources. Skipped files with no stored session remain skipped; use
+a provider-wide scope when a parser change can create a session from one. Rows
+already below the archive version are retry markers and also stay stale.
+Unchecked sessions whose sources are gone keep their old parser version, except
+that full sync corrects Claude output totals below version 290 from saved
+messages and marks sessions that still need other parser changes for retry.
+Session conditions apply to local sources; attached archive targets and remote
+mirror imports continue to reparse affected providers in full.
 
 During a scoped upgrade, a full sync refreshes recent affected sources first and
 notifies open views after each committed batch.
@@ -182,10 +183,10 @@ while affected sources reparse and mark archive-data API responses with
 `X-Agentsview-Archive-Stale: true`. This header warns that some rows may be old;
 it does not set `archive_stale` or request a full rebuild. `/sync/status`
 reports the durable marker as `upgrade_pending` and the live writer barrier
-separately as `writes_paused`. During a scoped startup upgrade, the daemon
-keeps the writer open for live changes. Manual sync and the daily audit can
-retry once the first attempt finishes. Writes that reach a closed
-writer receive HTTP 503 with `Retry-After: 5`.
+separately as `writes_paused`. During a scoped startup upgrade, the daemon keeps
+the writer open for live changes. Manual sync and the daily audit can retry once
+the first attempt finishes. Writes that reach a closed writer receive HTTP 503
+with `Retry-After: 5`.
 
 The replacement archive's writer raises `wal_autocheckpoint` to 128 MiB of pages
 for the bulk load. The daemon's first import raises the live writer to the same
@@ -849,6 +850,10 @@ written.
 - Resync copies archived rows with `ATTACH`, which bypasses the write path.
   `ApplyArchiveContentToCopiedSessionsTx` mirrors the Go projection in SQL for
   the orphan and trash copies. Keep the two in step when either changes.
+- Age-based expiry clears tool inputs, result bodies and event content. Only an
+  explicit tool role or tool-result subtype identifies standalone output.
+  Leave conversation text alone. The `tool_calls.payload_stripped` flag lets
+  later syncs distinguish discarded inputs from missing source data.
 - Copied tool renderings use exact reconstructed text where possible. When
   stored inputs cannot reconstruct a recognizable tool rendering, transcript
   projection keeps the preceding prose and tool label but discards the
@@ -1189,15 +1194,15 @@ to 64 changed or missing sessions. For ranges without a start date or spanning
 at least one year, it can refresh up to 2,048 sessions if they represent at most
 a quarter of live sessions and contain at most 200,000 messages and usage events
 combined. A [background worker](background-work.md#usage-cache-backfill) handles
-larger updates and claims coverage for the timezone. Cache format 24
-converts SQLite caches from cache formats 21 through 23 and keeps their facts.
-Formats 21 and 22 rebuild daily rollups once; format 23 keeps them. Older
-formats and corrupt or incompatible caches rebuild. A copy failure leaves the
-old cache for a retry on the next launch. Both implementations are co-maintained
-under the same behavior contract: daily usage, top sessions, billed session
-counts, relaxed matching counts, and per-session usage must remain observably
-equal. The `pgtest` complete-result parity fixture is the acceptance boundary.
-Track the PostgreSQL-native optimization in
+larger updates and claims coverage for the timezone. Cache format 24 converts
+SQLite caches from cache formats 21 through 23 and keeps their facts. Formats 21
+and 22 rebuild daily rollups once; format 23 keeps them. Older formats and
+corrupt or incompatible caches rebuild. A copy failure leaves the old cache for
+a retry on the next launch. Both implementations are co-maintained under the
+same behavior contract: daily usage, top sessions, billed session counts,
+relaxed matching counts, and per-session usage must remain observably equal. The
+`pgtest` complete-result parity fixture is the acceptance boundary. Track the
+PostgreSQL-native optimization in
 [issue #1451](https://github.com/kenn-io/agentsview/issues/1451).
 
 The usage cache filename is derived from its format version and the archive
@@ -1692,7 +1697,11 @@ narrow sessions first and join `tool_call_files` through
 `idx_tool_calls_session_category` when that index also exists.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
-This considers all archive tables and limits the statistics samples. Statistics
+The daemon gives the first statistics refresh attempt ten seconds and each
+retry 10% more time to reread cached pages. It releases the writer between
+attempts, but a save can wait through several attempts.
+
+The pragma considers all archive tables and limits the samples. Statistics
 must cover competing indexes too: analyzing only the metadata index can leave
 SQLite choosing an older index that still reads message bodies. After optimize,
 the writer raises small `*_fts_data` row estimates and reloads statistics so
@@ -1813,8 +1822,8 @@ Substring, terms, and regex searches scan until then. Word search uses
 Daemon startup defers the tool index build and scans tool text until its
 separate ready marker is written. A pending scoped reparse keeps an existing
 index and its triggers, and defers building a missing index until the reparse
-finishes. The daemon then builds the index between syncs.
-Workers leave an incomplete tool index for the daemon to build.
+finishes. The daemon then builds the index between syncs. Workers leave an
+incomplete tool index for the daemon to build.
 
 The build yields the writer between batches. A batch holds at most 1,024 rows, 1
 MiB of rows under 8 KiB, and 64 MiB of rows of 8 KiB and larger. SQLite indexes

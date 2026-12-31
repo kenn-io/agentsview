@@ -21,6 +21,9 @@ func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
 		acquire func(context.Context) (func(), error)
 	}{
 		{db.BulkReadSlots, database.AcquireBulkRead},
+		{db.ShortReadSlots, func(ctx context.Context) (func(), error) {
+			return database.AcquireBulkRead(db.WithShortRead(ctx))
+		}},
 		{db.FTSSearchSlots, database.AcquireFTSLane},
 		{db.ContentScanSlots, database.AcquireContentScanLane},
 	} {
@@ -32,6 +35,12 @@ func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
 			require.NoError(t, err)
 			defer conn.Close()
 		}
+	}
+	// Pin every read-ahead connection and one of the two quick readers.
+	for range db.ReadAheadSlots + 1 {
+		conn, err := reader.Conn(t.Context())
+		require.NoError(t, err)
+		defer conn.Close()
 	}
 	quickCtx, quickCancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer quickCancel()

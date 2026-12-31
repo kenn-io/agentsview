@@ -423,6 +423,9 @@ func TestActivityReportKeptValidationWaitsForBulkReadPermit(t *testing.T) {
 	q, f := coretest.DayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC"}
 	keptActivityBuild(t, d, f, q, true)
 
+	short, ok := d.ShortReads.TryAcquire(db.ShortReadSlots)
+	require.True(t, ok)
+	defer short()
 	releases := make([]func(), 0, db.BulkReadSlots)
 	for range db.BulkReadSlots {
 		release, err := d.AcquireBulkRead(t.Context())

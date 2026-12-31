@@ -3630,7 +3630,47 @@ func TestImportChatGPTRestoresRequestInputs(t *testing.T) {
 	assert.Equal(t, restored, inputs())
 	assert.Equal(t, 1, f.importWith(t, f.d).Skipped)
 
+	details := 0
+	_, err = syncChatGPT(t.Context(), full, chatGPTSyncFetch(t, "1706745720", strings.Trim(conv, "[]"), &details), BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, details)
+	assert.Empty(t, replacedCopies(t, full, "chatgpt:"+chatGPTSyncID))
+	assert.Equal(t, restored, inputs())
+
 	f.write(t, strings.Replace(conv, `"text":"lunch"`, `"text":"dinner"`, 1))
 	assert.Equal(t, 1, f.importWith(t, f.d).Skipped)
 	assert.Equal(t, restored, inputs())
+}
+
+func TestImportClaudeAIAppendExpiresToolImage(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	d.SetAssetsDir(t.TempDir())
+	d.SetToolResultImages(config.ToolResultImagesOffload)
+	const prefix = `[{"uuid":"image","created_at":"2024-01-01T09:00:00Z","updated_at":"2024-01-01T09:01:00Z","chat_messages":[
+		{"uuid":"q1","sender":"human","created_at":"2024-01-01T09:00:00Z","text":"Show image"},
+		{"uuid":"a1","sender":"assistant","created_at":"2024-01-01T09:00:30Z","content":[
+			{"type":"tool_use","id":"shot","name":"Read","input":{}},
+			{"type":"tool_result","tool_use_id":"shot","content":[
+				{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]}]}`
+	export := prefix + `]}]`
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(export), nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.Imported)
+	files, err := os.ReadDir(d.AssetsDir())
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	d.ToolPayloadRetentionDays = 30
+	grown := prefix + `,
+		{"uuid":"q2","sender":"human","created_at":"2024-01-01T09:01:00Z","text":"Continue"}]}]`
+	stats, err = ImportClaudeAI(ctx, d, strings.NewReader(grown), nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.Updated)
+	msgs, err := d.GetAllMessages(ctx, "claude-ai:image")
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	require.Empty(t, msgs[1].ToolCalls[0].ResultContent)
+	require.NoFileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
 }

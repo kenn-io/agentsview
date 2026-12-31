@@ -12,6 +12,8 @@ import (
 type Rebuild struct {
 	*db.DB
 	conversations *conversationdb.Conversation
+	// A scratch copy shares files still owned by the installed archive.
+	DeferToolImageCleanup bool
 }
 
 // New returns the maintenance operations of core.

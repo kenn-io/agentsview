@@ -52,19 +52,30 @@ func (w *Writer) writeStagedFullParse(
 	ctx context.Context, s db.Session, msgs []db.Message, pw PendingWrite,
 	write *db.SessionBatchWrite,
 ) error {
-	if pw.Staged != nil {
-		if err := pw.Staged.PublishToolResultImages(ctx); err != nil {
-			return err
+	positions := StagedToolCallPositions(msgs)
+	if cutoff := w.DB.ToolPayloadWriteCutoff(ctx); !cutoff.IsZero() {
+		expired := make(map[int]bool)
+		for _, m := range msgs {
+			if db.ToolPayloadExpired(m.Timestamp, cutoff) {
+				expired[m.Ordinal] = true
+			}
+		}
+		for key, pos := range positions {
+			if expired[pos.Ordinal] {
+				delete(positions, key)
+			}
 		}
 	}
-	positions := StagedToolCallPositions(msgs)
 	if write != nil && write.CodexForkState != nil {
 		sourcePositions := make(map[string]db.StagedToolCallPosition, len(write.StagedToolKeys))
 		for final, source := range write.StagedToolKeys {
-			sourcePositions[source] = positions[final]
+			if pos, ok := positions[final]; ok {
+				sourcePositions[source] = pos
+			}
 		}
 		positions = sourcePositions
 	}
+	pw.Staged.RetainedCalls = positions
 	imagePolicy := w.ToolResultImages
 	if write != nil {
 		imagePolicy = *write.ToolResultImages
@@ -74,6 +85,13 @@ func (w *Writer) writeStagedFullParse(
 		closure = func(verdicts map[string]db.StagedToolVerdict) (
 			db.SessionSignalUpdate, []db.SecretFinding, error,
 		) {
+			if w.DB.ToolPayloadRetentionDays > 0 {
+				for key := range verdicts {
+					if _, ok := positions[key]; !ok {
+						delete(verdicts, key)
+					}
+				}
+			}
 			if write != nil && write.CodexForkState != nil {
 				finalVerdicts := make(map[string]db.StagedToolVerdict, len(verdicts))
 				for final, source := range write.StagedToolKeys {
@@ -83,7 +101,7 @@ func (w *Writer) writeStagedFullParse(
 				}
 				verdicts = finalVerdicts
 			}
-			update, findings, err := w.computeFullSignalsAndSecretsForStorage(s, msgs, verdicts, imagePolicy)
+			update, findings, err := w.computeFullSignalsAndSecretsForStorage(ctx, s, msgs, verdicts, imagePolicy)
 			if err != nil {
 				return db.SessionSignalUpdate{}, nil, err
 			}
@@ -134,6 +152,7 @@ func (w *Writer) WriteBatchBulkWithOutcome(
 func (w *Writer) WriteBatchBulkWithOutcomeContext(
 	ctx context.Context, batch []PendingWrite, forceReplace bool,
 ) BatchOutcome {
+	ctx = w.DB.WithToolPayloadCutoff(ctx, time.Now())
 	outcome := BatchOutcome{
 		Written:   make([]bool, len(batch)),
 		Resolved:  make([]bool, len(batch)),

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -108,6 +110,41 @@ func TestReaderPoolDoesNotRetainReadAheadConnections(t *testing.T) {
 	stats := reader.Stats()
 	assert.Equal(t, readerMaxOpenConns-ReadAheadSlots, stats.Idle)
 	assert.EqualValues(t, ReadAheadSlots, stats.MaxIdleClosed)
+}
+
+func TestShortReadBulkSlots(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		database := &DB{}
+		first, err := database.AcquireBulkRead(WithShortRead(t.Context()))
+		require.NoError(t, err)
+		require.Len(t, database.BulkReads.Slots, 1)
+		assert.Empty(t, database.ShortReads.Slots)
+		for range BulkReadSlots - 1 {
+			release, ok := database.TryAcquireBulkRead()
+			require.True(t, ok)
+			defer release()
+		}
+
+		ordinary, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		_, err = database.AcquireBulkRead(ordinary)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+
+		short, ok := database.ShortReads.TryAcquire(ShortReadSlots)
+		require.True(t, ok)
+		defer short()
+
+		ctx, cancel := context.WithTimeout(WithShortRead(t.Context()), 2*time.Second)
+		defer cancel()
+		time.AfterFunc(time.Second, first)
+		release, err := database.AcquireBulkRead(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, time.Second, database.ShortReads.WaitDuration)
+		assert.Len(t, database.BulkReads.Slots, BulkReadSlots)
+		release()
+		assert.Len(t, database.BulkReads.Slots, BulkReadSlots-1)
+	})
 }
 
 func TestAcquireBulkReadHonorsContext(t *testing.T) {

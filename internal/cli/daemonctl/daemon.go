@@ -294,6 +294,7 @@ func runDaemonStart(ctx context.Context, w io.Writer, deps DaemonCommandDeps) er
 			}
 		}
 		writeDaemonStartResult(w, BackgroundLaunchResult{Runtime: incumbent}, false)
+		cli.ShowDesktopBetaNotice(cfg.DataDir, cfg.DisablePromo, w, os.Stderr)
 		return nil
 	}
 	if deps.IsStarting(ctx, cfg.DataDir) {
@@ -329,6 +330,7 @@ func runDaemonStart(ctx context.Context, w io.Writer, deps DaemonCommandDeps) er
 	// the child identity; keep the completion output to the result line.
 	result.LogPath = ""
 	writeDaemonStartResult(w, result, false)
+	cli.ShowDesktopBetaNotice(cfg.DataDir, cfg.DisablePromo, w, os.Stderr)
 	return nil
 }
 

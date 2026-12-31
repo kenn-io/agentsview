@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/rawsync"
+	"go.kenn.io/kit/localrequest"
 )
 
 // contextKey is an unexported type for context keys in this package.
@@ -40,7 +41,7 @@ func isLocalhostRequest(r *http.Request) bool {
 }
 
 func isLocalConnection(r *http.Request, allowSameAddress bool) bool {
-	if restrictedIngress(r.Context()) || hasForwardingHeader(r) {
+	if restrictedIngress(r.Context()) || localrequest.HasForwardingHeader(r.Header) {
 		return false
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -53,22 +54,6 @@ func isLocalConnection(r *http.Request, allowSameAddress bool) bool {
 	}
 	local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
 	return ip.IsLoopback() || (allowSameAddress && ok && ip.Equal(local.IP))
-}
-
-// A proxy header can only deny local access. Its presence is enough, even
-// when the value is empty or claims a loopback client.
-func hasForwardingHeader(r *http.Request) bool {
-	for name := range r.Header {
-		key := http.CanonicalHeaderKey(name)
-		switch key {
-		case "Via", "Forwarded", "X-Real-Ip", "Cf-Connecting-Ip", "Cf-Connecting-Ipv6", "True-Client-Ip":
-			return true
-		}
-		if strings.HasPrefix(key, "X-Forwarded-") || strings.HasPrefix(key, "Tailscale-User-") {
-			return true
-		}
-	}
-	return false
 }
 
 // protectedPath reports whether a path is subject to bearer auth and

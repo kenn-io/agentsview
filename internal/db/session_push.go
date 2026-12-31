@@ -122,7 +122,7 @@ func (db *DB) ApplySessionPush(
 		}
 	}
 	// Image offload publishes files. Decide conflicts/no-ops before any policy I/O.
-	write = db.StorageImportedSessionBatchWrite(write)
+	write = db.StorageImportedSessionBatchWrite(ctx, write)
 
 	var pending RecallEvidenceRevocationEvents
 	queries := ContextTransaction{Ctx: ctx, Tx: tx}

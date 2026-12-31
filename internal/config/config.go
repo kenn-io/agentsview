@@ -1343,6 +1343,7 @@ type Config struct {
 	AcceptSessionPush    bool                        `json:"-" toml:"accept_session_push"`
 	NoBrowser            bool                        `json:"no_browser" toml:"no_browser"`
 	DisableUpdateCheck   bool                        `json:"disable_update_check" toml:"disable_update_check"`
+	DisablePromo         bool                        `json:"-" toml:"disable_promo"`
 	PersistentDaemon     bool                        `json:"-" toml:"-"`
 	NoSync               bool                        `json:"-" toml:"-"`
 	SkipInitialSync      bool                        `json:"-" toml:"-"`
@@ -1384,7 +1385,8 @@ type Config struct {
 	CursorMaxTranscriptMB int `json:"-" toml:"cursor_max_transcript_mb"`
 
 	// AssetsMaxMB caps stored image bytes in MiB; zero disables eviction.
-	AssetsMaxMB int `json:"-" toml:"assets_max_mb"`
+	AssetsMaxMB              int `json:"-" toml:"assets_max_mb"`
+	ToolPayloadRetentionDays int `json:"tool_payload_retention_days,omitempty" toml:"tool_payload_retention_days"`
 
 	// AgentDirs maps each AgentType to its configured
 	// directories. Single-dir agents store a one-element
@@ -2205,6 +2207,10 @@ func (c *Config) loadFileWithMigration(migrate bool) error {
 	if v := c.env.Get("AGENTSVIEW_DISABLE_UPDATE_CHECK"); v == "1" || v == "true" {
 		c.DisableUpdateCheck = true
 	}
+	// KENN_NO_PROMO is shared by Kenn tools and also only opts out.
+	if v := c.env.Get("KENN_NO_PROMO"); v == "1" || v == "true" {
+		c.DisablePromo = true
+	}
 	return nil
 }
 
@@ -2319,6 +2325,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		CursorAdminEmail               string                 `toml:"cursor_admin_email"`
 		CursorAdminUserID              string                 `toml:"cursor_admin_user_id"`
 		CursorMaxTranscriptMB          int                    `toml:"cursor_max_transcript_mb"`
+		ToolPayloadRetentionDays       int                    `toml:"tool_payload_retention_days"`
 		AssetsMaxMB                    int                    `toml:"assets_max_mb"`
 		Host                           string                 `toml:"host"`
 		Port                           int                    `toml:"port"`
@@ -2340,6 +2347,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		AcceptSessionPush              bool                   `toml:"accept_session_push"`
 		RemoteAccess                   bool                   `toml:"remote_access"`
 		DisableUpdateCheck             bool                   `toml:"disable_update_check"`
+		DisablePromo                   bool                   `toml:"disable_promo"`
 		ArchiveContent                 string                 `toml:"archive_content"`
 		DefaultPG                      string                 `toml:"default_pg"`
 		PG                             PGConfig               `toml:"pg"`
@@ -2459,6 +2467,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		c.CursorAdminUserID = file.CursorAdminUserID
 	}
 	c.AssetsMaxMB = file.AssetsMaxMB
+	c.ToolPayloadRetentionDays = file.ToolPayloadRetentionDays
 	if file.CursorMaxTranscriptMB != 0 {
 		c.CursorMaxTranscriptMB = file.CursorMaxTranscriptMB
 	}
@@ -2530,6 +2539,7 @@ func (c *Config) applyConfigTOML(data string) error {
 	c.RequireAuth = file.RequireAuth || file.RemoteAccess
 	c.AcceptSessionPush = file.AcceptSessionPush
 	c.DisableUpdateCheck = file.DisableUpdateCheck
+	c.DisablePromo = file.DisablePromo
 	c.ResolvePushLinks = file.ResolvePushLinks
 	if meta.IsDefined("archive_content") {
 		policy, err := ParseArchiveContent(file.ArchiveContent)

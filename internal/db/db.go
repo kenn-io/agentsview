@@ -81,11 +81,12 @@ const (
 	WalCheckpointRetryDelay = 250 * time.Millisecond
 	SQLiteCacheSizeKiB      = -8 * 1024
 	BulkReadSlots           = 3
+	ShortReadSlots          = 1
 	quickReadReserve        = 2
 	FTSSearchSlots          = 3
 	ContentScanSlots        = 3
 	ReadAheadSlots          = 16
-	readerMaxOpenConns      = BulkReadSlots + FTSSearchSlots + ContentScanSlots + quickReadReserve + ReadAheadSlots
+	readerMaxOpenConns      = BulkReadSlots + ShortReadSlots + FTSSearchSlots + ContentScanSlots + quickReadReserve + ReadAheadSlots
 	UsageCacheReaderConns   = 4
 	readerConnMaxIdleTime   = 5 * time.Minute
 )
@@ -356,6 +357,8 @@ type DB struct {
 	blockedResultFilter   func([]Message) []Message
 	importedSignals       func(Session, []Message) (SessionSignalUpdate, []SecretFinding)
 	assetsDir             string
+	// ToolPayloadRetentionDays is fixed at open. Zero disables automatic expiry.
+	ToolPayloadRetentionDays int
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
 	// The immutable configuration snapshot is separate from archive rules.
@@ -418,6 +421,7 @@ type DB struct {
 	cjkFTSUnavailableLog sync.Once
 
 	BulkReads    ReaderLane
+	ShortReads   ReaderLane
 	FTSSearches  ReaderLane
 	ContentScans ReaderLane
 	ReadAheads   ReaderLane
@@ -892,7 +896,7 @@ func (lane *ReaderLane) TryAcquire(size int) (func(), bool) {
 	}
 }
 
-func (lane *ReaderLane) acquire(ctx context.Context, size int, recordWait bool) (func(), error) {
+func (lane *ReaderLane) acquire(ctx context.Context, size int, recordWait bool, alternate chan struct{}) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -917,6 +921,8 @@ func (lane *ReaderLane) acquire(ctx context.Context, size int, recordWait bool) 
 	select {
 	case lane.Slots <- struct{}{}:
 		return func() { <-lane.Slots }, nil
+	case alternate <- struct{}{}:
+		return func() { <-alternate }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -945,16 +951,32 @@ func (db *DB) TryAcquireBulkRead() (func(), bool) {
 	return db.BulkReads.TryAcquire(BulkReadSlots)
 }
 
+type shortReadKey struct{}
+
+// WithShortRead lets a request use the short read lane when all bulk slots are busy.
+func WithShortRead(ctx context.Context) context.Context {
+	return context.WithValue(ctx, shortReadKey{}, true)
+}
+
 func (db *DB) AcquireBulkRead(ctx context.Context) (func(), error) {
-	return db.BulkReads.acquire(ctx, BulkReadSlots, true)
+	if ctx.Value(shortReadKey{}) == true {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if release, ok := db.TryAcquireBulkRead(); ok {
+			return release, nil
+		}
+		return db.ShortReads.acquire(ctx, ShortReadSlots, true, db.BulkReads.Slots)
+	}
+	return db.BulkReads.acquire(ctx, BulkReadSlots, true, nil)
 }
 
 func (db *DB) AcquireFTSLane(ctx context.Context) (func(), error) {
-	return db.FTSSearches.acquire(ctx, FTSSearchSlots, false)
+	return db.FTSSearches.acquire(ctx, FTSSearchSlots, false, nil)
 }
 
 func (db *DB) AcquireContentScanLane(ctx context.Context) (func(), error) {
-	return db.ContentScans.acquire(ctx, ContentScanSlots, true)
+	return db.ContentScans.acquire(ctx, ContentScanSlots, true, nil)
 }
 
 // TryHoldContentScanSlotForTest holds a content scan slot until released.
@@ -2863,6 +2885,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"tool_calls", "repository_touches",
 			"ALTER TABLE tool_calls ADD COLUMN repository_touches TEXT",
+		},
+		{
+			"tool_calls", "payload_stripped",
+			"ALTER TABLE tool_calls ADD COLUMN payload_stripped INTEGER",
 		},
 		{
 			"worktree_project_mappings", "layout",

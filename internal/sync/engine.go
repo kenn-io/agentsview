@@ -2027,6 +2027,13 @@ func providerChangedPathForceParse(
 	if agent == parser.AgentGrok {
 		return false
 	}
+	// One prompt rewrites files every Antigravity CLI conversation shares. Each
+	// conversation's hash covers what it reads from them, including after a
+	// removal, so only the conversations they affect need a parse.
+	if agent == parser.AgentAntigravityCLI &&
+		antigravity.IsAntigravityCLISharedPath(sourcePath, eventPath) {
+		return false
+	}
 	// Codebuff changed-path events must always force a fingerprint
 	// comparison. The composite stat-only freshness gate may skip
 	// same-size, same-mtime rewrites, so a concrete changed-path
@@ -2562,6 +2569,10 @@ func (e *Engine) swapResyncDatabaseLocked(
 	ops = ops.withDefaults()
 	origDB := e.writer.DB
 	origPath := origDB.Path()
+	cleanup, err := origDB.ExpiredToolImageCleanup(ctx, origDB.ToolPayloadCutoff(time.Now()))
+	if err != nil {
+		return false, fmt.Errorf("collecting expired tool images before swap: %w", err)
+	}
 	reportResyncPhase := func(phase Phase, detail string) {
 		e.reportProgress(onProgress, Progress{
 			Phase: phase, Detail: detail, Resync: true,
@@ -2653,6 +2664,11 @@ func (e *Engine) swapResyncDatabaseLocked(
 		}
 	}
 	stats.ArchiveRebuilt = true
+	if cleanup != nil {
+		if err := cleanup(ctx); err != nil {
+			return true, fmt.Errorf("removing expired tool images after swap: %w", err)
+		}
+	}
 	return true, nil
 }
 
@@ -7932,6 +7948,9 @@ func (e *Engine) syncProviderDBBackedAgent(
 					}
 				}
 			}
+			if outcome.ImageCleanupFailed {
+				stats.addUniqueWarning("could not remove expired tool images")
+			}
 			written += outcome.WrittenSessions
 			for range outcome.FailedSessions {
 				stats.RecordFailed()
@@ -8524,6 +8543,9 @@ func (e *Engine) collectAndBatchWithOptions(
 				} else {
 					e.promoteSkipCacheWrites(pendingCacheWrites)
 				}
+			}
+			if outcome.ImageCleanupFailed {
+				stats.Warnings = append(stats.Warnings, "could not remove expired tool images")
 			}
 			stats.RecordSynced(outcome.WrittenSessions)
 			if outcome.WrittenSessions > 0 && options.afterWrite != nil {
@@ -10477,11 +10499,13 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		}
 	}
 	if def.Type == parser.AgentAntigravityCLI {
-		info, err := antigravity.AntigravityCLIFileInfo(path)
+		// The session watcher force-syncs an open session when this value
+		// moves, so it must not follow files shared with other sessions.
+		mtime, err := antigravity.AntigravityCLISourceMtime(path)
 		if err != nil {
 			return 0
 		}
-		return info.ModTime().UnixNano()
+		return mtime
 	}
 	if def.Type == parser.AgentAntigravity {
 		info, err := antigravity.AntigravityFileInfo(path)

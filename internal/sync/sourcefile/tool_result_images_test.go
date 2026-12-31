@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -106,6 +107,7 @@ func TestToolResultImagesStagedRoute(t *testing.T) {
 				entries, err := os.ReadDir(database.AssetsDir())
 				require.NoError(t, err)
 				assert.Empty(t, entries)
+				sink.RetainedCalls = map[string]db.StagedToolCallPosition{db.StagedToolCallKey("call", 0): {}}
 				require.NoError(t, sink.PublishToolResultImages(t.Context()))
 				var content string
 				var length int
