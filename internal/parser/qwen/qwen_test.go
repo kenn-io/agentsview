@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/usagefacts"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
@@ -558,6 +559,7 @@ func TestParseQwenSessionCountsRequestsWithoutReply(t *testing.T) {
 		assert.Equal(t, 1000, event.CacheReadInputTokens)
 		assert.Equal(t, "qwen3-coder", event.Model)
 		assert.NotEmpty(t, event.OccurredAt)
+		assert.True(t, event.MessageOrdinal != nil || usagefacts.SourceIsRequestScoped(event.Source), "prices for long prompts apply")
 	}
 	assert.Equal(t, map[string]int{"a1": 105000, "manual": 100000, "automatic": 50000, "permission": 2000}, input)
 }

@@ -314,7 +314,8 @@ func qwenAuxiliaryRequest(event gjson.Result) (parser.ParsedUsageEvent, bool) {
 		event.Get("thoughts_token_count").Int(),
 		event.Get("total_token_count").Int(),
 	)
-	usage.Model = event.Get("model").Str
+	// One request without a message, so prices for long prompts apply.
+	usage.Source, usage.Model = "usage-record", event.Get("model").Str
 	return usage, usage.InputTokens > 0 || usage.CacheReadInputTokens > 0 || usage.OutputTokens > 0
 }
 

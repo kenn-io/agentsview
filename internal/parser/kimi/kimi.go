@@ -824,7 +824,7 @@ func kimiRequestEvent(
 ) (parser.ParsedUsageEvent, bool) {
 	usage := record.Get("usage")
 	event := parser.ParsedUsageEvent{
-		Source:                   string(parser.AgentKimi),
+		Source:                   "usage-record", // One request, so prices for long prompts apply.
 		Model:                    cmp.Or(record.Get("model").Str, fallbackModel),
 		InputTokens:              int(usage.Get("inputOther").Int()),
 		OutputTokens:             int(usage.Get("output").Int()),

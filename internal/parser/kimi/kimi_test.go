@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/usagefacts"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
@@ -1145,5 +1146,6 @@ func TestParseKimiSession_CountsRequestsOutsideTurns(t *testing.T) {
 	assert.Equal(t, 4000, compaction.OutputTokens)
 	assert.Equal(t, "2024-01-01T00:00:03Z", compaction.OccurredAt)
 	assert.Equal(t, "guess", prediction.Model)
+	assert.True(t, usagefacts.SourceIsRequestScoped(compaction.Source), "prices for long prompts apply")
 	assert.NotEqual(t, compaction.DedupKey, prediction.DedupKey)
 }
