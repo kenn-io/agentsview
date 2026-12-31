@@ -649,7 +649,7 @@ const reportingMessageTimeSQL = `SELECT m.session_id
 			WHERE` + usagedb.UsageMessageSourceEligibility + `
 				AND m.timestamp >= ?1 AND m.timestamp <= ?2`
 
-func (store *Export) addReportingUsageSessions(ctx context.Context, ids map[string]bool, lowerBound, upperBound string) error {
+func (store *Export) addReportingUsageSessions(ctx context.Context, q db.SessionExportQuerier, ids map[string]bool, lowerBound, upperBound string) error {
 	// A usage row is in range when its own timestamp is, or, when it has
 	// none, its session's start is. One branch per case lets the timestamp
 	// indexes seek the range instead of reading every usage row.
@@ -693,7 +693,7 @@ func (store *Export) addReportingUsageSessions(ctx context.Context, ids map[stri
 				AND ue.occurred_at IS NULL
 				AND s.started_at >= ?1 AND s.started_at <= ?2`, bounds},
 	} {
-		rows, err := store.Reader().QueryContext(ctx, branch.query, branch.args...)
+		rows, err := q.QueryContext(ctx, branch.query, branch.args...)
 		if err != nil {
 			return fmt.Errorf("listing reporting usage sessions: %w", err)
 		}

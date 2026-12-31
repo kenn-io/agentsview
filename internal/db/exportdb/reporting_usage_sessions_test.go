@@ -120,9 +120,12 @@ func reportingUsageFixture(t *testing.T, d *Export) ([]activity.SessionMeta, []s
 	t.Helper()
 	const lower, upper = "2026-06-10T00:00:00Z", "2026-06-10T23:59:59Z"
 	candidates := map[string]bool{}
-	require.NoError(t, d.addReportingUsageSessions(t.Context(), candidates, lower, upper))
+	require.NoError(t, d.addReportingUsageSessions(t.Context(), d.Reader(), candidates, lower, upper))
 	start := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
-	source, err := d.loadReportingSessionGroup(t.Context(), db.SortedKeys(candidates), reportingWindow{start: start, end: start.Add(24 * time.Hour), rangeStartUTC: lower, rangeEndUTC: upper, lowerBound: lower, upperBound: upper, schemaVersion: 3}, export.IdentityScope{})
+	tx, err := d.BeginReadTx(t.Context())
+	require.NoError(t, err)
+	defer tx.Rollback()
+	source, err := d.loadReportingSessionGroup(t.Context(), tx, db.SortedKeys(candidates), reportingWindow{start: start, end: start.Add(24 * time.Hour), rangeStartUTC: lower, rangeEndUTC: upper, lowerBound: lower, upperBound: upper, schemaVersion: 3}, export.IdentityScope{})
 	require.NoError(t, err)
 	var ids []string
 	for _, session := range source.usageSessions {

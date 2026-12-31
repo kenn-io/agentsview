@@ -641,20 +641,13 @@ document's identity.
 ## Snapshot and digest guarantees
 
 The exporter reads sessions in groups so SQLite can empty its write log
-during a long report. Each group sees one moment in the archive. Every date,
-hour, and machine in the report uses the same version of each session.
-The exporter reads prices before the groups and reads project names, machine
-identity, and standalone usage afterward.
+during a long report. In a final read, it reloads sessions that changed and
+reads shared data such as pricing and project names. All dates and machines
+in one export reflect that same moment, even during a sync.
 
-Groups can see different moments. A session saved during the export may be
-missing or out of date. If a sync moves a message between sessions, the
-report may miss it or count it twice. Run the export again after the sync
-to pick up the changes.
-
-For a Codex cloud chat stored more than once, the exporter compares the
-copies it loaded with any remaining copies at the end. If a remaining copy
-gains the most tokens during the export, the report can omit both copies'
-usage until the next export.
+Until this version of AgentsView opens an archive for writing, the exporter
+reads it in one transaction. The report still reflects one moment, but
+SQLite can't empty the write log until that read ends.
 
 Before rows split into hours, the exporter runs
 usage deduplication and authoritative session-cost allocation. For a Copilot

@@ -99,7 +99,7 @@ func TestReportingSessionCandidates(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"late", "offset", "ongoing", "spanning"}, want)
 
-	ids, err := d.ReportingSessionCandidates(t.Context(), start, end)
+	ids, err := d.ReportingSessionCandidates(t.Context(), d.Reader(), start, end)
 	require.NoError(t, err)
 	assert.Equal(t, want, db.SortedKeys(ids))
 	_, got, err := d.ActivityReportSessionsFrom(t.Context(), d.Reader(), db.AnalyticsFilter{}, start, end, db.SortedKeys(ids))

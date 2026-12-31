@@ -561,10 +561,10 @@ func reportingSessionCandidates(start, end string) []reportingCandidateQuery {
 	}
 }
 
-func (store *Analytics) ReportingSessionCandidates(ctx context.Context, start, end string) (map[string]bool, error) {
+func (store *Analytics) ReportingSessionCandidates(ctx context.Context, q db.SessionExportQuerier, start, end string) (map[string]bool, error) {
 	ids := make(map[string]bool)
 	for _, branch := range reportingSessionCandidates(start, end) {
-		rows, err := store.Reader().QueryContext(ctx, branch.query, branch.args...)
+		rows, err := q.QueryContext(ctx, branch.query, branch.args...)
 		if err != nil {
 			return nil, fmt.Errorf("listing reporting sessions: %w", err)
 		}

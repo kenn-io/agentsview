@@ -1,8 +1,10 @@
 package exportdb
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"runtime"
 	"testing"
 	"time"
 
@@ -76,28 +78,57 @@ func TestReportingCheckpointBetweenGroups(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	for _, id := range []string{"a", "b", "c"} {
-		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) {
-			s.StartedAt, s.EndedAt = new("2026-07-28T10:00:00Z"), new("2026-07-28T10:02:00Z")
-		})
+	for _, id := range []string{"a", "b", "c", "d"} {
+		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) { s.StartedAt, s.EndedAt = new("2026-07-28T10:00:00Z"), new("2026-07-28T10:02:00Z") })
 	}
-	var groups int
-	var saveErr, checkpointErr error
-	_, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour),
-		groups: reportingGroupOptions{size: 1, afterGroup: func(ids []string) {
-			groups++
-			if groups == 1 {
-				saveErr = d.UpsertSession(ctx, db.Session{ID: "new", Project: "project", Agent: "claude", Machine: "local"})
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	between, firstDone := make(chan struct{}), make(chan struct{})
+	reading, started := make(chan struct{}), make(chan struct{})
+	wait := func(ch chan struct{}) {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			t.Error(ctx.Err())
+		}
+	}
+	save := func() {
+		_, err := d.Writer().Exec(ctx, "UPDATE sessions SET project=project||'x' WHERE id='a'")
+		assert.NoError(t, err)
+	}
+	var first, second bool
+	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour)}
+	opts.groups = reportingGroupOptions{size: 1, chunkSize: 2, beforeCommit: func(ids []string) {
+		if ids[0] == "b" {
+			close(reading)
+			wait(started)
+			// The checkpoint holds the writer lock until this read commits.
+			for ctx.Err() == nil && d.Mu.TryLock() {
+				d.Mu.Unlock()
+				runtime.Gosched()
 			}
-			if groups == 2 {
-				checkpointErr = d.CheckpointWALTruncate(ctx)
-			}
-		}},
-	})
+		}
+	}, afterGroup: func(ids []string) {
+		switch ids[0] {
+		case "a":
+			close(between)
+			wait(firstDone)
+		case "c":
+			wait(between)
+			save()
+			assert.NoError(t, d.CheckpointWALTruncate(ctx))
+			first = true
+			close(firstDone)
+			wait(reading)
+			save()
+			close(started)
+			assert.NoError(t, d.CheckpointWALTruncate(ctx))
+			second = true
+		}
+	}}
+	_, err := d.ExportReportingDay(ctx, opts)
 	require.NoError(t, err)
-	require.Equal(t, 3, groups)
-	require.NoError(t, saveErr)
-	require.NoError(t, checkpointErr)
+	assert.True(t, first && second)
 }
 
 func TestReportingDigestKeepsSessionAcrossDates(t *testing.T) {
@@ -124,10 +155,11 @@ func TestReportingDigestKeepsSessionAcrossDates(t *testing.T) {
 	during, err := d.ExportReportingDigest(ctx, opts)
 	require.NoError(t, err)
 	require.NoError(t, rewriteErr)
-	assert.Equal(t, before, during)
+	assert.NotEqual(t, before, during)
 	opts.groups.afterGroup = nil
 	after, err := d.ExportReportingDigest(ctx, opts)
 	require.NoError(t, err)
+	assert.Equal(t, after, during)
 	for i, day := range after {
 		assert.NotEqual(t, before[i].DayDigest, day.DayDigest)
 		current, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date.AddDate(0, 0, i), Now: opts.Now, SchemaVersion: 8, ByMachine: true})
@@ -136,7 +168,7 @@ func TestReportingDigestKeepsSessionAcrossDates(t *testing.T) {
 	}
 }
 
-func TestReportingDigestOmitsSessionsAddedAfterLoading(t *testing.T) {
+func TestReportingDigestUsesOneReadSnapshot(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	from := time.Date(2026, 7, 27, 0, 0, 0, 0, time.UTC)

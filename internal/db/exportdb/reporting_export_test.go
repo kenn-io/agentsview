@@ -560,7 +560,7 @@ func TestReportingExportPreservesStandaloneUsageTokens(t *testing.T) {
 	}
 }
 
-func TestReportingExportOmitsSessionsAddedAfterLoading(t *testing.T) {
+func TestReportingExportUsesOneCoherentReadSnapshot(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	opts := ReportingExportOptions{
