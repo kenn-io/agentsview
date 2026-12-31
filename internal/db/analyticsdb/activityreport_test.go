@@ -1010,20 +1010,20 @@ func TestSortActivityReportUsageCandidatesMatchesStableSort(t *testing.T) {
 func TestSQLiteSessionUsageRowLessEquivalentInstantUsesSessionOrder(t *testing.T) {
 	t.Parallel()
 	instant := time.Date(2026, 6, 16, 10, 0, 0, 0, time.UTC)
-	parent := sqliteSessionUsageOrderedRow{
-		scan: usagedb.UsageScanRow{
+	parent := &activityUsageFact{
+		row: activityUsageFactRow{
 			SessionID: "a-parent",
-			Ts:        "2026-06-16T10:00:00Z",
+			Timestamp: "2026-06-16T10:00:00Z",
 		},
-		ts:      instant,
+		millis:  instant.UnixMilli(),
 		validTS: true,
 	}
-	child := sqliteSessionUsageOrderedRow{
-		scan: usagedb.UsageScanRow{
+	child := &activityUsageFact{
+		row: activityUsageFactRow{
 			SessionID: "z-child",
-			Ts:        "2026-06-16T05:00:00-05:00",
+			Timestamp: "2026-06-16T05:00:00-05:00",
 		},
-		ts:      instant,
+		millis:  instant.UnixMilli(),
 		validTS: true,
 	}
 	sessionOrder := map[string]int{"z-child": 0, "a-parent": 1}

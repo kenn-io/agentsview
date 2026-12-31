@@ -194,6 +194,56 @@ func (store *Usage) captureUsageSnapshot(ctx context.Context, filter UsageFilter
 		return usageQuerySnapshot{}, err
 	}
 	defer release()
+	return store.readUsageSnapshot(ctx, filter, capture)
+}
+
+// CaptureCachedUsageSessions checks a conversation without joining a report's
+// fill or waiting for a bulk read. Only archive errors prevent a direct read.
+func (store *Usage) CaptureCachedUsageSessions(ctx context.Context, ids []string) (UsageSourceSnapshot, map[string]int64, []string, error) {
+	snapshot, err := store.readUsageSnapshot(ctx, UsageFilter{}, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
+		if err := loadUsageSnapshotSessions(ctx, tx, ids, UsageFilter{}, false, snapshot); err != nil {
+			return err
+		}
+		return snapshot.loadUsageEventFingerprints(ctx, tx, ids)
+	})
+	if err != nil {
+		return snapshot, nil, nil, err
+	}
+	revisions, err := store.CachedUsageRevisions(ctx, snapshot, ids)
+	if err != nil {
+		return snapshot, nil, usageSourceVersionIDs(snapshot.Versions), ctx.Err()
+	}
+	var missing []string
+	for _, session := range snapshot.Sessions {
+		if _, ok := revisions[session.ID]; !ok {
+			missing = append(missing, session.ID)
+		}
+	}
+	return snapshot, revisions, missing, nil
+}
+
+// CachedUsageRevisions identifies installs that match the archive snapshot.
+// Compare revisions across a fact read to detect concurrent replacements.
+func (store *Usage) CachedUsageRevisions(ctx context.Context, snapshot UsageSourceSnapshot, ids []string) (map[string]int64, error) {
+	cache, release, err := store.UsageCache.AcquireGeneration(ctx, snapshot.DatabaseID)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	cached, err := readUsageCachedSessions(ctx, cache.DB, ids)
+	if err != nil {
+		return nil, err
+	}
+	revisions := make(map[string]int64, len(cached))
+	for _, version := range snapshot.Versions {
+		if current, ok := cached[version.SessionID]; ok && current.source.Equal(version) {
+			revisions[version.SessionID] = current.InstallRevision
+		}
+	}
+	return revisions, nil
+}
+
+func (store *Usage) readUsageSnapshot(ctx context.Context, filter UsageFilter, capture func(context.Context, *sql.Tx, *usageQuerySnapshot) error) (usageQuerySnapshot, error) {
 	conn, err := store.Reader().Conn(ctx)
 	if err != nil {
 		return usageQuerySnapshot{}, fmt.Errorf("pinning usage archive connection: %w", err)

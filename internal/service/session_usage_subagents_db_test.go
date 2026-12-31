@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -287,6 +288,54 @@ func TestSessionUsageWithSubagentsPreservesOutputOnlyTokensAcrossSnapshots(
 	assert.Equal(t, 631, got.Breakdown[0].OutputTokens)
 	assert.Equal(t, childID, got.Breakdown[0].SubagentSessionID,
 		"the breakdown identifies the transcript that supplied the snapshot")
+}
+
+func TestSessionUsageRollupBypassesBulkReads(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	seedSubagentUsageFixture(t, d)
+	ids := []string{subagentParentID, subagentChildAID, subagentChildBID}
+	snapshot, _, missing, err := d.CaptureCachedUsageSessions(t.Context(), ids)
+	require.NoError(t, err)
+	require.ElementsMatch(t, ids, missing)
+	cache, release, err := d.UsageCache.AcquireGeneration(t.Context(), snapshot.DatabaseID)
+	require.NoError(t, err)
+	defer release()
+
+	check := func(t *testing.T, queueFill bool) {
+		t.Helper()
+		for range db.BulkReadSlots {
+			release, err := d.AcquireBulkRead(t.Context())
+			require.NoError(t, err)
+			defer release()
+		}
+		if queueFill {
+			// Detaching the report leaves its shared fill waiting for a slot.
+			wait, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			_, err := cache.Fill.Ensure(wait, snapshot.Versions, 0)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		solo, err := service.GetSessionUsageRollup(ctx, d, subagentChildBID, false)
+		require.NoError(t, err)
+		require.NotNil(t, solo)
+		require.NotNil(t, solo.Usage)
+		assert.Equal(t, money.MustParseDollars(subagentChildBCost), solo.Usage.Cost)
+		assert.Zero(t, solo.SubagentCount)
+		assert.Zero(t, solo.Cost)
+		combined, err := service.GetSessionUsageRollup(ctx, d, subagentParentID, false)
+		require.NoError(t, err)
+		require.NotNil(t, combined)
+		assert.Equal(t, 2, combined.SubagentCount)
+		assert.Equal(t, money.MustParseDollars(subagentTotalCost), combined.Cost)
+	}
+	t.Run("empty", func(t *testing.T) { check(t, false) })
+	t.Run("queued fill", func(t *testing.T) { check(t, true) })
+	_, err = cache.Fill.Ensure(t.Context(), snapshot.Versions, 0)
+	require.NoError(t, err)
+	t.Run("filled", func(t *testing.T) { check(t, false) })
 }
 
 func TestSessionUsageRollupRecognizesChildSourcedAttributedSnapshot(

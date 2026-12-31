@@ -48,10 +48,11 @@ Use non-destructive schema migrations such as `ALTER TABLE` and `UPDATE`.
 Dashboard analytics and report scans, change stream reads, and other
 multi-second scans over message or usage rows use the bulk lane. Page-level
 reads such as session lists, stats, project lists, and sidebar reads stay
-outside it, as do reads scoped to one session. The lane uses `AcquireBulkRead`
-and allows at most three reader connections. Each holder uses one reader
-connection at a time. Validate input before acquiring a permit. Release it
-before waiting for another bulk reader or doing host git/GitHub lookups.
+outside it, as do reads scoped to one session and its subagents. The lane uses
+`AcquireBulkRead` and allows at most three reader connections. Each holder uses
+one reader connection at a time. Validate input before acquiring a permit.
+Release it before waiting for another bulk reader or doing host git/GitHub
+lookups.
 
 `DB.Search`, archive-wide FTS content searches, and the word lookup in
 archive-wide hybrid searches share three FTS slots. Archive-wide substring, terms, and
@@ -1159,7 +1160,10 @@ SQLite and native PostgreSQL aggregate usage APIs read persisted,
 timezone-specific daily rollups. After a restart, Usage reuses priced rows; a
 later push refreshes changed sessions and their snapshot peers on the next read.
 Pricing changes rebuild affected prices during reads. Pushes do no cache work.
-Per-session detail continues to read archive rows.
+Per-session detail continues to read archive rows. On SQLite, combined usage
+for a session and its subagents reads `usage_facts` for sessions whose facts
+are current and archive rows for the rest, or for all if the cache fails. It
+never fills the cache. PostgreSQL and ClickHouse read their own stores.
 
 PostgreSQL stores its disposable cache under the configured data directory,
 partitioned by a credential-free target fingerprint and the change journal's

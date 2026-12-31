@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
@@ -349,4 +350,167 @@ func TestActivityReportWithoutCandidatesLeavesUsageCacheEmpty(t *testing.T) {
 	_, err = d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"}, q)
 	require.NoError(t, err)
 	assert.NotZero(t, cachedSessions())
+}
+
+func fillSessionUsage(t *testing.T, d *Analytics, ids []string) {
+	t.Helper()
+	ctx := t.Context()
+	snapshot, _, _, err := d.CaptureCachedUsageSessions(ctx, ids)
+	require.NoError(t, err)
+	cache, release, err := d.UsageCache.AcquireGeneration(ctx, snapshot.DatabaseID)
+	require.NoError(t, err)
+	defer release()
+	_, err = cache.FillUsageWindow(ctx, &snapshot, usagedb.UsageFillShardMinSessions)
+	require.NoError(t, err)
+}
+
+func TestGetSessionUsageRowsUsesCachedMessages(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedActivityUsageParity(t, d)
+	ids := []string{"a", "b"}
+	fillSessionUsage(t, d, ids)
+
+	// A warm rollup must not even read the JSON it used to parse per message.
+	d.RawReader().SetMaxOpenConns(1)
+	conn, err := d.RawReader().Conn(ctx)
+	require.NoError(t, err)
+	require.NoError(t, conn.Raw(func(raw any) error {
+		raw.(interface {
+			RegisterAuthorizer(func(int, string, string, string) int)
+		}).RegisterAuthorizer(func(op int, table, column, _ string) int {
+			if op == sqlite3.SQLITE_READ && table == "messages" && column == "token_usage" {
+				return sqlite3.SQLITE_DENY
+			}
+			return sqlite3.SQLITE_OK
+		})
+		return nil
+	}))
+	require.NoError(t, conn.Close())
+	got, err := d.GetSessionUsageRows(ctx, ids)
+	require.NoError(t, err)
+	assert.NotEmpty(t, got.Rows)
+}
+
+func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedActivityUsageParity(t, d)
+	// The last occurrence of a in the request puts b first on ties.
+	coretest.InsertMessages(t, d.DB,
+		db.Message{SessionID: "a", Ordinal: 9, Role: "assistant", Model: "claude-x", Timestamp: "2026-06-16T10:15:00Z", TokenUsage: jsontext.Value(`{"output_tokens":13}`)},
+		db.Message{SessionID: "b", Ordinal: 3, Role: "assistant", Model: "claude-x", Timestamp: "2026-06-16T05:15:00-05:00", TokenUsage: jsontext.Value(`{"output_tokens":17}`)},
+		db.Message{SessionID: "b", Ordinal: 4, Role: "assistant", Model: "unknown", Timestamp: "invalid", TokenUsage: jsontext.Value(`{"output_tokens":11,"recorded_cost_microdollars":123}`)},
+	)
+	ids := []string{"a", "b", "a", "early", "copilot:s", "gone"}
+	message := func(id string, ordinal int64, ts string, input, output int, cost int64) activity.UsageRow {
+		return activity.UsageRow{
+			SessionID: id, SourceSessionID: id, Agent: "claude", Model: "claude-x",
+			UsageSource: "message", MessageOrdinal: ordinal, Timestamp: ts,
+			InputTokens: input, OutputTokens: output, Cost: money.Money{Microdollars: cost},
+			CostSource: export.CostSourceComputed, Priced: true, Contributes: true,
+		}
+	}
+	first := message("b", 2, "2026-06-14T00:00:00Z", 1, 40, 603)
+	first.ClaudeMessageID, first.ClaudeRequestID = "m2", "r2"
+	second := message("a", 8, "2026-06-14T00:00:00Z", 1, 2, 33)
+	second.ClaudeMessageID, second.ClaudeRequestID = "m4", "r4"
+	shared := message("a", 2, "2026-06-16T09:00:00Z", 11, 7, 138)
+	shared.SourceUUID = "shared-source"
+	search := message("a", 3, "2026-06-16T15:30:00+05:30", 5, 9, 20_150)
+	search.CacheCreationTokens, search.WebSearchRequests = 20, 2
+	completed := message("a", 0, "2026-06-16T10:02:00Z", 100, 60, 1200)
+	completed.SourceSessionID, completed.ClaudeMessageID, completed.ClaudeRequestID = "b", "m1", "r1"
+	unpaired := message("a", 7, "2026-06-16T10:20:00Z", 1, 6, 93)
+	unpaired.ClaudeMessageID, unpaired.ClaudeRequestID = "m3", "r3"
+	recorded := message("b", 4, "invalid", 0, 11, 123)
+	recorded.Model, recorded.CostSource, recorded.RecordedCost = "unknown", export.CostSourceReported, &recorded.Cost
+
+	want := &activity.SessionUsageRows{
+		Rows: []activity.UsageRow{
+			first, second, message("early", 0, "2026-06-15T05:00:00Z", 1, 21, 318), shared, search,
+			{
+				SessionID: "copilot:s", SourceSessionID: "copilot:s", Agent: "copilot", Model: "copilot-model",
+				Timestamp: "2026-06-16T10:00:00Z", MessageOrdinal: -1, UsageSource: "session", UsageDedupKey: "copilot:s:session:id:3",
+				OutputTokens: 3_500_000, CostSource: export.CostSourceComputed, Priced: true, Contributes: true,
+			},
+			completed, message("a", 4, "2026-06-16T10:05:00Z", 1, 2_000_000, 30_000_003),
+			{
+				SessionID: "copilot:s", SourceSessionID: "copilot:s", Agent: "copilot", Model: "copilot-model",
+				Timestamp: "2026-06-16T10:05:00Z", MessageOrdinal: -1, UsageSource: "shutdown", UsageDedupKey: "copilot:s:shutdown:first",
+				InputTokens: 1_000_000, Cost: money.Money{Microdollars: 10_000_000}, CostSource: export.CostSourceComputed, Priced: true, Contributes: true,
+			},
+			{
+				SessionID: "copilot:s", SourceSessionID: "copilot:s", Agent: "copilot", Model: "claude-x",
+				Timestamp: "2026-06-16T10:07:00Z", UsageSource: "request", UsageDedupKey: "copilot:s:request:id:4",
+				OutputTokens: 9, Cost: money.Money{Microdollars: 2000}, CostSource: export.CostSourceReported, Priced: true, Contributes: true,
+			},
+			{
+				SessionID: "copilot:s", SourceSessionID: "copilot:s", Agent: "copilot", Model: "copilot-model",
+				Timestamp: "2026-06-16T10:10:00Z", MessageOrdinal: -1, UsageSource: "shutdown", UsageDedupKey: "copilot:s:shutdown:final",
+				InputTokens: 2_000_000, Cost: money.Money{Microdollars: 20_000_000}, SessionCost: &money.Money{Microdollars: 30_000},
+				CostSource: export.CostSourceComputed, Priced: true, Contributes: true,
+			},
+			message("b", 3, "2026-06-16T05:15:00-05:00", 0, 17, 255),
+			message("a", 9, "2026-06-16T10:15:00Z", 0, 13, 195),
+			unpaired, recorded,
+		},
+		RawOutputTokensBySession:      map[string]int{"a": 2_000_096, "b": 136, "copilot:s": 3_500_009, "early": 21},
+		DeduplicatedOutputTokens:      map[string]int{"a": 59, "b": 68},
+		CountedOutputTokensBySession:  map[string]int{"a": 2_000_091, "b": 136, "copilot:s": 3_500_009, "early": 21},
+		DiscardedContributingSessions: map[string]struct{}{"a": {}, "b": {}},
+		CanonicalTokenCoverageBySession: map[string]activity.SessionTokenCoverage{
+			"a":         {OutputTokens: 2_000_137, PeakContextTokens: 100},
+			"b":         {OutputTokens: 135, PeakContextTokens: 100},
+			"copilot:s": {OutputTokens: 3_500_009, PeakContextTokens: 2_000_000},
+			"early":     {OutputTokens: 21, PeakContextTokens: 1},
+		},
+	}
+	check := func() {
+		t.Helper()
+		got, err := d.GetSessionUsageRows(ctx, ids)
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
+	check()
+	// Split a shared snapshot across the cache and archive. Peers outside
+	// the requested set must never contribute.
+	fillSessionUsage(t, d, []string{"a", "far", "c"})
+	check()
+	fillSessionUsage(t, d, []string{"b", "early", "copilot:s"})
+	check()
+	require.NoError(t, d.UsageCache.Close())
+	check()
+}
+
+func TestGetSessionUsageRowsRefreshesMessagesAndEvents(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	coretest.InsertSession(t, d.DB, "root", "project")
+	ids := []string{"root"}
+	read := func(total int, outputs ...int) {
+		t.Helper()
+		got, err := d.GetSessionUsageRows(ctx, ids)
+		require.NoError(t, err)
+		require.Len(t, got.Rows, len(outputs))
+		for i, output := range outputs {
+			assert.Equal(t, output, got.Rows[i].OutputTokens)
+		}
+		assert.Equal(t, total, got.CountedOutputTokensBySession["root"])
+	}
+	message := db.Message{SessionID: "root", Role: "assistant", Model: "model", Timestamp: "2026-06-16T10:15:00Z", TokenUsage: jsontext.Value(`{"output_tokens":7}`)}
+	coretest.InsertMessages(t, d.DB, message)
+	fillSessionUsage(t, d, ids)
+	read(7, 7)
+	message.Ordinal++
+	coretest.InsertMessages(t, d.DB, message)
+	read(14, 7, 7)
+	fillSessionUsage(t, d, ids)
+	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "root", []db.UsageEvent{
+		{Source: "request", Model: "model", OutputTokens: 19, OccurredAt: "2026-06-16T10:16:00Z", DedupKey: "event"},
+	}))
+	read(33, 7, 7, 19)
 }

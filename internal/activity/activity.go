@@ -833,6 +833,10 @@ func CanonicalSessionTokenCoverageContext(
 	if err != nil {
 		return nil, err
 	}
+	return sessionTokenCoverage(ctx, usage, snapshotCanonical)
+}
+
+func sessionTokenCoverage(ctx context.Context, usage []UsageRow, snapshotCanonical []int) (map[string]SessionTokenCoverage, error) {
 	genericCanonical := make(map[int]int, len(usage))
 	seen := make(map[UsageDedupToken]int)
 	for i, row := range usage {

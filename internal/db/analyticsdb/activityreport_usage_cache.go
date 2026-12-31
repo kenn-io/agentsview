@@ -98,7 +98,7 @@ const activityUsageCandidateFactsSQL = `SELECT ` + activityUsageFactColumns + `
 	FROM json_each(?1) ids
 	CROSS JOIN usage_cached_sessions cs ON cs.session_id = ids.value
 	CROSS JOIN usage_facts f ON f.cached_session_id = cs.id
-	WHERE f.token_eligible AND (f.uses_session_start OR f.raw_timestamp BETWEEN ?2 AND ?3)`
+	WHERE f.token_eligible AND (?3 = '' OR f.uses_session_start OR f.raw_timestamp BETWEEN ?2 AND ?3)`
 
 // activityUsagePeerFactsSQL reads other sessions' token facts that share a
 // Claude message and request pair with a candidate fact. Go keeps only pairs
@@ -276,7 +276,8 @@ const activityUsageFactReaders = db.UsageCacheReaderConns
 
 // loadActivityUsageFacts reads the candidate sessions' facts inside the
 // bounds, plus the Claude snapshot peers that sessions outside the candidate
-// set hold for those facts. Large candidate sets are read in parallel.
+// set hold for those facts. Without bounds, read only the requested sessions,
+// including untimed rows. Large candidate sets are read in parallel.
 func (store *Analytics) loadActivityUsageFacts(
 	ctx context.Context, window activityUsageWindow, ids []string,
 	lowerBound, upperBound string,
@@ -289,10 +290,6 @@ func (store *Analytics) loadActivityUsageFacts(
 	}
 	if len(candidates) == 0 {
 		return nil, nil
-	}
-	encoded, err := json.Marshal(candidates)
-	if err != nil {
-		return nil, fmt.Errorf("encoding activity usage session IDs: %w", err)
 	}
 	cache, release, err := store.UsageCache.AcquireGeneration(ctx, window.databaseID)
 	if err != nil {
@@ -329,10 +326,16 @@ func (store *Analytics) loadActivityUsageFacts(
 	readers := min(activityUsageFactReaders, max(1, len(candidates)/usagedb.UsageFillShardMinSessions))
 	parts := make([][]*activityUsageFact, readers+1)
 	group, groupCtx := errgroup.WithContext(ctx)
-	group.Go(func() (err error) {
-		parts[readers], err = read(groupCtx, activityUsagePeerFactsSQL, encoded)
-		return err
-	})
+	if upperBound != "" {
+		group.Go(func() error {
+			encoded, err := json.Marshal(candidates)
+			if err != nil {
+				return fmt.Errorf("encoding activity usage session IDs: %w", err)
+			}
+			parts[readers], err = read(groupCtx, activityUsagePeerFactsSQL, encoded)
+			return err
+		})
+	}
 	for i, chunk := range slices.Collect(slices.Chunk(candidates, (len(candidates)+readers-1)/readers)) {
 		group.Go(func() error {
 			ids, err := json.Marshal(chunk)
@@ -415,7 +418,7 @@ func (scan *activityUsageScan) fact(
 			scan.nanos = sql.NullInt64{Int64: *session.StartedAtNanos, Valid: true}
 		}
 	}
-	if row.Timestamp < lowerBound || row.Timestamp > upperBound {
+	if upperBound != "" && (row.Timestamp < lowerBound || row.Timestamp > upperBound) {
 		return false, nil
 	}
 	fact.validTS, fact.millis, fact.nanos = scan.millis.Valid, scan.millis.Int64, scan.nanos.Int64
