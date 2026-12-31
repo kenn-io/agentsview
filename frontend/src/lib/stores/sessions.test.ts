@@ -904,6 +904,23 @@ describe("SessionsStore", () => {
       expect(listedIds()).toEqual(["mid", "new", "old", "root"]);
     });
 
+    it("publishes the new list, trimmed, when rereading a tree fails", async () => {
+      serve(trimmed);
+      await sessions.load();
+      await sessions.loadTree("root");
+      api.getSidebarSessionIndex.mockImplementation(async (params: any) => {
+        if (params.session_id) throw new ApiError(503, "busy");
+        return { sessions: [...trimmed, row("fresh")], total: 2 };
+      });
+
+      sessions.filters.agent = "codex";
+      await sessions.load();
+
+      expect(listedIds()).toEqual(["fresh", "new", "root"]);
+      expect(sessions.byId.get("root")?.omitted_descendants).toBe(2);
+      expect(sessions.sidebarLoadError).toContain("busy");
+    });
+
     it.each(["list", "session"])(
       "puts an omitted session under its conversation when the %s arrives first",
       async (first) => {

@@ -6,7 +6,6 @@
     CopyValue,
     EmptyState,
     escapeLayer,
-    foldText,
     IconButton,
     KbdBadge,
     overlayScrollbars,
@@ -109,37 +108,12 @@
     searchStore.resetRange();
   });
 
-  // Two characters can form a whole word in unspaced text, such as 消融 or ดี.
-  const UNSPACED_TEXT =
-    /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+  // Recent sessions, listed until something is typed. The sidebar holds only
+  // some of the archive, so every query is searched on the server.
+  let recentSessions = $derived(inputValue.trim() ? [] : sessions.sessions.slice(0, 10));
 
-  function isServerSearchQuery(query: string): boolean {
-    if (UNSPACED_TEXT.test(query)) return Array.from(query).length >= 2;
-    return query.length >= 3;
-  }
-
-  // Filtered recent sessions (client-side filter)
-  let recentSessions = $derived.by(() => {
-    if (inputValue.length > 0 && !isServerSearchQuery(inputValue)) {
-      const q = foldText(inputValue);
-      return sessions.sessions
-        .filter(
-          (s) =>
-            foldText(s.project).includes(q) ||
-            foldText(s.display_name ?? "").includes(q) ||
-            foldText(sessions.view(s).first_message ?? "").includes(q),
-        )
-        .slice(0, 10);
-    }
-    if (!inputValue) {
-      return sessions.sessions.slice(0, 10);
-    }
-    return [];
-  });
-
-  // Combined results: server search results once the query is long enough,
-  // else recent sessions
-  let showSearchResults = $derived(isServerSearchQuery(inputValue));
+  // Combined results: server search results for a query, else recent sessions
+  let showSearchResults = $derived(inputValue.trim() !== "");
 
   // A bounded Full text search sends the browser timezone. A server known to
   // predate local-day filtering ignores it and filters by UTC; the search still
@@ -206,7 +180,7 @@
     selectedIndex = 0;
     selectedColumn = 0;
 
-    if (isServerSearchQuery(inputValue)) {
+    if (inputValue.trim()) {
       searchStore.search(inputValue, project);
     } else {
       searchStore.clear();

@@ -286,21 +286,6 @@ describe("CommandPalette", () => {
     },
   );
 
-  it("filters recent sessions ignoring accents", async () => {
-    mockSessions.sessions = [
-      { ...makeSession("s1", "cursor"), project: "Müller" },
-      makeSession("s2", "unknown"),
-    ];
-    const component = mount(CommandPalette, { target: document.body });
-    await tick();
-    await enterSearchQuery("mu");
-
-    const names = Array.from(document.querySelectorAll(".item-agent"), (el) => el.textContent);
-    expect(names).toEqual(["Cursor"]);
-
-    unmount(component);
-  });
-
   it.each(["plain-text", "highlighted-html"])(
     "starts a %s snippet near a match deep in the message",
     async (snippetFormat) => {
@@ -1117,18 +1102,11 @@ describe("CommandPalette", () => {
   });
 
   it.each([
-    { query: "消融", searches: true },
-    { query: "検索", searches: true },
-    { query: "검색", searches: true },
-    { query: "ดี", searches: true },
-    { query: "ດີ", searches: true },
-    { query: "ជា", searches: true },
-    { query: "မိ", searches: true },
-    { query: "a消", searches: true },
-    { query: "abc", searches: true },
-    { query: "消", searches: false },
-    { query: "ab", searches: false },
-  ])("sends $query to the server: $searches", async ({ query, searches }) => {
+    { query: "a", searches: true },
+    { query: "ab", searches: true },
+    { query: "消", searches: true },
+    { query: "  ", searches: false },
+  ])("sends '$query' to the server: $searches", async ({ query, searches }) => {
     mockSearchStore.results = [makeSearchResult({ snippet: "server hit" })];
     const component = mount(CommandPalette, { target: document.body });
     await tick();
@@ -1137,32 +1115,14 @@ describe("CommandPalette", () => {
 
     if (searches) {
       expect(mockSearchStore.search).toHaveBeenCalledWith(query, "");
-      expect(mockSearchStore.clear).not.toHaveBeenCalled();
     } else {
       expect(mockSearchStore.search).not.toHaveBeenCalled();
-      expect(mockSearchStore.clear).toHaveBeenCalled();
     }
     const snippets = Array.from(document.querySelectorAll(".item-snippet")).map((el) =>
       el.textContent?.trim(),
     );
     expect(snippets.includes("server hit")).toBe(searches);
-
-    unmount(component);
-  });
-
-  it("filters CJK queries", async () => {
-    mockSessions.sessions = [
-      { ...makeSession("s1", "codex"), first_message: "消融实验的结果" },
-      { ...makeSession("s2", "codex"), first_message: "unrelated" },
-    ];
-    const component = mount(CommandPalette, { target: document.body });
-    await tick();
-
-    await enterSearchQuery("消");
-
-    const items = document.querySelectorAll(".palette-item");
-    expect(items).toHaveLength(1);
-    expect(items[0]?.textContent).toContain("消融实验的结果");
+    expect(document.querySelectorAll(".palette-item")).toHaveLength(searches ? 1 : 2);
 
     unmount(component);
   });

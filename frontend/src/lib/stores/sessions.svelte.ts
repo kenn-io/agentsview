@@ -511,14 +511,22 @@ class SessionsStore {
       // Reread opened trees too, so a refresh never shrinks one. The set can
       // grow while this loop runs.
       const { limit: _limit, max_descendants: _max, ...treeParams } = params;
+      let treeError: string | null = null;
       for (const id of this.openedTrees) {
         if (!listed.get(id)?.omitted_descendants) continue;
-        const tree = await SessionsService.getApiV1SessionsSidebarIndex(
-          { ...treeParams, session_id: id },
-          { signal },
-        );
-        if (this.loadVersion !== version) return;
-        for (const row of tree.sessions) listed.set(row.id, row);
+        try {
+          const tree = await SessionsService.getApiV1SessionsSidebarIndex(
+            { ...treeParams, session_id: id },
+            { signal },
+          );
+          if (this.loadVersion !== version) return;
+          for (const row of tree.sessions) listed.set(row.id, row);
+        } catch (error) {
+          if (signal.aborted || isAbortError(error)) throw error;
+          if (this.loadVersion !== version) return;
+          // The list still publishes, with this conversation trimmed.
+          treeError = failureMessage(error);
+        }
       }
 
       this.sidebarIndexVersion = indexVersion;
@@ -543,7 +551,7 @@ class SessionsStore {
       this.listedPages = pages;
       this.requestedPages = 0;
       void this.refreshArchiveEmpty(version);
-      this.sidebarLoadError = null;
+      this.sidebarLoadError = treeError;
       this.sidebarPageFailed = false;
       void this.revealActiveTree();
     } catch (error) {

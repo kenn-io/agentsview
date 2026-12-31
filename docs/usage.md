@@ -1139,9 +1139,7 @@ overlay.
 ### Recent sessions
 
 When the query is empty, the palette lists up to 10 recent sessions from the
-sidebar's current list. Typing a short query filters that list by project,
-session name, or first message. Search starts at 3 characters, or 2 characters
-for Chinese, Japanese, and Korean text.
+sidebar's current list. Typing anything searches the whole archive.
 
 ### Search modes
 
