@@ -3020,9 +3020,34 @@ func statsOutcomeRepo(t *testing.T) string {
 	return statsOutcomeRepoPath
 }
 
+func TestOutcomeCacheSurvivesArchiveSwap(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	cache := d.outcomeCache()
+	calls := 0
+	load := func() {
+		t.Helper()
+		got, err := cache.GetOrCompute(ctx, "key", "git", time.Hour, func() ([]byte, error) {
+			calls++
+			return []byte("{}"), nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "{}", string(got))
+	}
+	load()
+	require.NoError(t, d.WithArchiveSwap(ctx, func(swap *db.ArchiveSwap) error {
+		if err := swap.Close(ctx); err != nil {
+			return err
+		}
+		return swap.Reopen()
+	}))
+	load()
+	assert.Equal(t, 1, calls)
+}
+
 func TestOutcomeStatsWithBusyWriter(t *testing.T) {
 	skipIfNoGit(t)
-	statsIsolateGit(t)
 	oldWait := db.CacheWriteWait
 	db.CacheWriteWait = 50 * time.Millisecond
 	t.Cleanup(func() { db.CacheWriteWait = oldWait })

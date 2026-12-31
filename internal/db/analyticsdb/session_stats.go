@@ -1448,6 +1448,13 @@ func accumulateAdoption(ctx context.Context, reader db.MessageRowsQuerier, sessi
 	return rows.Err()
 }
 
+func (store *Analytics) outcomeCache() *git.Cache {
+	if store.ReadOnly() {
+		return git.NewReadOnlyCache(store.Reader())
+	}
+	return git.NewCache(store.Reader(), store.BeginCacheWrite)
+}
+
 // computeOutcomeStats populates stats.OutcomeStats by discovering the git
 // repositories enclosing session cwds in the window and aggregating
 // author-filtered commit activity across them. Output stays nil when no
@@ -1495,12 +1502,7 @@ func (store *Analytics) computeOutcomeStats(
 	// Git and GitHub include the upper bound at second precision; stats
 	// windows exclude it. Keep the last whole second strictly before to.
 	until := to.Add(-time.Nanosecond).UTC().Format(time.RFC3339)
-	var cache *git.Cache
-	if store.ReadOnly() {
-		cache = git.NewReadOnlyCache(store.RawReader())
-	} else {
-		cache = git.NewCache(store.RawReader(), store.BeginCacheWrite)
-	}
+	cache := store.outcomeCache()
 	out := &StatsOutcomeStats{}
 	contributed := false
 	seen := make(map[string]struct{})

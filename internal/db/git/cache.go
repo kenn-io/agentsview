@@ -14,22 +14,26 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
+type cacheReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 // Cache reads Git results from the archive reader so a save can't block a hit.
 type Cache struct {
-	db    *sql.DB
+	db    cacheReader
 	begin func(context.Context) (*sql.Tx, func(), error)
 }
 
 // NewCache reads from the existing git_cache table. On a miss, begin
 // supplies a write transaction and a function to release the writer.
-func NewCache(db *sql.DB, begin func(context.Context) (*sql.Tx, func(), error)) *Cache {
+func NewCache(db cacheReader, begin func(context.Context) (*sql.Tx, func(), error)) *Cache {
 	return &Cache{db: db, begin: begin}
 }
 
 // NewReadOnlyCache wraps db as a TTL cache that reads existing rows but does
 // not attempt to persist freshly computed values. It is used by commands that
 // intentionally open SQLite read-only.
-func NewReadOnlyCache(db *sql.DB) *Cache {
+func NewReadOnlyCache(db cacheReader) *Cache {
 	return &Cache{db: db}
 }
 
