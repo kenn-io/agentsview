@@ -3,6 +3,7 @@ package analyticsdb
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json/jsontext"
 	"math"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mattn/go-sqlite3"
@@ -22,6 +24,44 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
+
+type busyUsageConnector struct{}
+
+func (busyUsageConnector) Driver() driver.Driver { return &sqlite3.SQLiteDriver{} }
+
+func (busyUsageConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestConversationFactsBusyExtraReader(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	coretest.KeptActivitySession(t, d.DB, "root", "project", "2026-06-14")
+	window, err := d.prepareActivityUsageWindow(t.Context(), "2026-06-14T00:00:00Z", "2026-06-15T00:00:00Z")
+	require.NoError(t, err)
+	cache, release, err := d.UsageCache.AcquireGeneration(t.Context(), window.databaseID)
+	require.NoError(t, err)
+	defer release()
+	first, err := cache.DB.Conn(t.Context())
+	require.NoError(t, err)
+	defer first.Close()
+	ids := make([]string, 2*usagedb.UsageFillShardMinSessions)
+	ids[0] = "root"
+
+	synctest.Test(t, func(t *testing.T) {
+		// The pool reports space, but the extra reader never becomes available.
+		pool := sql.OpenDB(busyUsageConnector{})
+		defer pool.Close()
+		pool.SetMaxOpenConns(1)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		facts, err := d.loadConversationFacts(ctx, pool, first, window, ids)
+		require.NoError(t, err)
+		require.Len(t, facts, 1)
+		assert.Equal(t, "root", facts[0].row.SessionID)
+	})
+}
 
 // rawUsageActivityBackend builds reports from raw archive usage rows, the
 // path that predates reading Activity usage from the usage cache.

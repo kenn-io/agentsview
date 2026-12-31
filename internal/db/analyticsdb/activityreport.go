@@ -561,7 +561,7 @@ func (store *Analytics) loadConversationFacts(ctx context.Context, cache *sql.DB
 		if stats.InUse >= stats.MaxOpenConnections {
 			break
 		}
-		conn, err := cache.Conn(ctx)
+		conn, err := usagedb.ConversationCacheConn(ctx, cache)
 		if err != nil {
 			break
 		}
