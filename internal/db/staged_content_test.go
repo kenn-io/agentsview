@@ -195,6 +195,45 @@ func TestReplaceSessionContentStagedIdenticalPublishKeepsRevision(t *testing.T) 
 	require.Equal(t, map[int]string{0: "app"}, coretest.SavedTouchLabels(t, database, sessionID))
 }
 
+type limitedStagedResults struct {
+	*coretest.ScratchStagedResults
+}
+
+func (s limitedStagedResults) InsertEventsTx(ctx context.Context, tx db.StagedWriteTx, id string, positions map[string]db.StagedToolCallPosition) error {
+	// Limit the attached database to the pages it already uses.
+	if _, err := tx.ExecContext(ctx, "PRAGMA codex_staging.max_page_count=1"); err != nil {
+		return err
+	}
+	return s.ScratchStagedResults.InsertEventsTx(ctx, tx, id, positions)
+}
+
+func TestStagedComparisonFullKeepsUnchangedRevisionAndSavesChanges(t *testing.T) {
+	t.Parallel()
+	d := coretest.Open(t)
+	const id = "codex:limited"
+	coretest.InsertSession(t, d, id, "project")
+	msgs := []db.Message{{SessionID: id, Role: "assistant", HasToolUse: true,
+		ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Read", Category: "Read"}},
+	}}
+	publish := func(output string) string {
+		t.Helper()
+		staged := limitedStagedResults{coretest.NewScratchStagedResults(t)}
+		staged.AddEvent(t, "call", output)
+		require.NoError(t, d.ReplaceSessionContentStaged(t.Context(), id, msgs, staged, nil, nil))
+		session, err := d.GetSession(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, session.TranscriptRevision)
+		return *session.TranscriptRevision
+	}
+	output := strings.Repeat("a", 128<<10)
+	first := publish(output)
+	require.Equal(t, first, publish(output))
+	require.NotEqual(t, first, publish(output+"b"))
+	saved, err := d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, output+"b", saved[0].ToolCalls[0].ResultEvents[0].Content)
+}
+
 func rejectMessageDeletes(t *testing.T, database *db.DB) {
 	t.Helper()
 	_, err := database.Writer().Exec(t.Context(), `CREATE TRIGGER reject_message_delete BEFORE DELETE ON messages

@@ -6,12 +6,14 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
 	"strconv"
 	"time"
 
+	"github.com/mattn/go-sqlite3"
 	"go.kenn.io/agentsview/internal/config"
 )
 
@@ -451,6 +453,15 @@ func (db *DB) replaceSessionContentStaged(
 	}
 	defer detachStagedConn(ctx, conn)
 
+	return db.publishStagedContent(ctx, conn, sessionID, msgs, staged, blocked, signalsFn, cp, blobs, write, cutoff, false)
+}
+
+func (db *DB) publishStagedContent(
+	ctx context.Context, conn *sql.Conn, sessionID string, msgs []Message,
+	staged StagedToolResults, blocked map[string]bool, signalsFn StagedSignalsFunc,
+	cp *ParserCheckpoint, blobs *ParserCheckpointBlobs, write *SessionBatchWrite,
+	cutoff time.Time, compareInArchive bool,
+) error {
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning tx: %w", err)
@@ -475,13 +486,31 @@ func (db *DB) replaceSessionContentStaged(
 	}
 	// A different message count proves the transcript changed without
 	// reading either copy of its tool output.
-	contentUnchanged := false
+	contentUnchanged, rewritten := false, false
 	if storedCount > 0 && storedCount == len(msgs) {
 		before, err := archiveSchema.stagedSessionContentDigestTx(ctx, tx, sessionID)
 		if err != nil {
 			return fmt.Errorf("fingerprinting stored staged content: %w", err)
 		}
-		proposed, err := proposedStagedContentDigestTx(ctx, tx, sessionID, msgs, staged, blocked, write)
+		var proposed [sha256.Size]byte
+		// Expiry runs on archive rows, so compare after stripping old outputs.
+		if compareInArchive || (!cutoff.IsZero() && slices.ContainsFunc(msgs, func(m Message) bool {
+			return len(m.ToolCalls) > 0 && ToolPayloadExpired(m.Timestamp, cutoff)
+		})) {
+			if err := rewriteStagedContentTx(ctx, tx, sessionID, msgs, staged, blocked, write, storedCount, cutoff); err != nil {
+				return err
+			}
+			rewritten = true
+			proposed, err = archiveSchema.stagedSessionContentDigestTx(ctx, tx, sessionID)
+		} else {
+			proposed, err = proposedStagedContentDigestTx(ctx, tx, sessionID, msgs, staged, blocked, write)
+			if sqliteErr, ok := errors.AsType[sqlite3.Error](err); ok && sqliteErr.Code == sqlite3.ErrFull {
+				// SQLITE_FULL can roll back the transaction. Retry once on the
+				// pinned writer, comparing the archive rows after replacement.
+				_ = tx.Rollback()
+				return db.publishStagedContent(ctx, conn, sessionID, msgs, staged, blocked, signalsFn, cp, blobs, write, cutoff, true)
+			}
+		}
 		if err != nil {
 			return fmt.Errorf("fingerprinting proposed staged content: %w", err)
 		}
@@ -508,30 +537,8 @@ func (db *DB) replaceSessionContentStaged(
 			ctx, conn, sessionID, signals, findings, cp, blobs, msgs, write,
 		)
 	}
-	// The floor compares message rows only; loading tool content would undo
-	// the bounded memory staging exists for.
-	var stored []Message
-	active, err := ConversationExportActiveTx(tx)
-	if err != nil {
-		return err
-	}
-	if storedCount > 0 && active {
-		if stored, err = sessionMessageRowsTx(ctx, tx, sessionID); err != nil {
-			return err
-		}
-	}
-	if err := reconcileRewrittenConversationTx(tx, sessionID, stored, msgs, false); err != nil {
-		return err
-	}
-	if err := replaceSessionMessagesTxStaged(
-		ctx, tx, sessionID, msgs, staged, blocked, write,
-	); err != nil {
-		return err
-	}
-	// Staging streams results straight from scratch, bypassing the ordinary
-	// message projection. Apply retention before fingerprinting or publishing.
-	if !cutoff.IsZero() {
-		if _, err := ExpireToolPayloadsTx(ctx, tx, sessionID, cutoff); err != nil {
+	if !rewritten {
+		if err := rewriteStagedContentTx(ctx, tx, sessionID, msgs, staged, blocked, write, storedCount, cutoff); err != nil {
 			return err
 		}
 	}
@@ -666,14 +673,25 @@ func proposedStagedContentDigestTx(
 	return comparisonSchema.stagedSessionContentDigestTx(ctx, tx, sessionID)
 }
 
-// replaceSessionMessagesTxStaged mirrors replaceSessionMessagesTx with the
-// tool-result event insert and summary pairing replaced by staged sources:
-// tool_calls insert in bounded chunks with per-call summaries resolved on
-// the fly, and the event rows come from the staged handle.
-func replaceSessionMessagesTxStaged(
+func rewriteStagedContentTx(
 	ctx context.Context, tx *sql.Tx, sessionID string, msgs []Message,
-	staged StagedToolResults, blocked map[string]bool, write *SessionBatchWrite,
+	staged StagedToolResults, blocked map[string]bool, write *SessionBatchWrite, storedCount int, cutoff time.Time,
 ) error {
+	// The floor compares message rows only; loading tool content would undo
+	// the bounded memory staging exists for.
+	var stored []Message
+	active, err := ConversationExportActiveTx(tx)
+	if err != nil {
+		return err
+	}
+	if storedCount > 0 && active {
+		if stored, err = sessionMessageRowsTx(ctx, tx, sessionID); err != nil {
+			return err
+		}
+	}
+	if err := reconcileRewrittenConversationTx(tx, sessionID, stored, msgs, false); err != nil {
+		return err
+	}
 	pins, err := savePinsTx(tx, sessionID, msgs)
 	if err != nil {
 		return err
@@ -684,7 +702,17 @@ func replaceSessionMessagesTxStaged(
 	if err := archiveSchema.insertStagedSessionRowsTx(ctx, tx, sessionID, msgs, staged, blocked, write); err != nil {
 		return err
 	}
-	return RestorePinsTx(tx, sessionID, pins)
+	if err := RestorePinsTx(tx, sessionID, pins); err != nil {
+		return err
+	}
+	// Staging streams results straight from scratch, bypassing the ordinary
+	// message projection. Apply retention before fingerprinting or publishing.
+	if !cutoff.IsZero() {
+		if _, err := ExpireToolPayloadsTx(ctx, tx, sessionID, cutoff); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (schema transcriptSchema) insertStagedSessionRowsTx(
