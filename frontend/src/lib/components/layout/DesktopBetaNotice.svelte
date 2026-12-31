@@ -51,7 +51,7 @@
         if (event.button === 1) reportTelemetry("beta_notice_clicked");
       }}
     >
-      {notice.url}
+      {notice.url.replace(/\?[^#]*/, "")}
     </a>
   </Notice>
 {/if}

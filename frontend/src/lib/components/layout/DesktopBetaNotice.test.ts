@@ -27,10 +27,18 @@ afterEach(async () => {
 
 it("shows the claimed notice until it is dismissed", async () => {
   await render(async () =>
-    Response.json({ text: "Join the beta:", url: "https://example.com/beta" }),
+    Response.json({
+      text: "Join the beta:",
+      url: "https://example.com/?utm_source=app#beta",
+    }),
   );
   expect(document.body.textContent).toContain("Join the beta:");
-  expect(document.querySelector("a")?.href).toBe("https://example.com/beta");
+  expect(document.querySelector("a")?.href).toBe(
+    "https://example.com/?utm_source=app#beta",
+  );
+  expect(document.querySelector("a")?.textContent?.trim()).toBe(
+    "https://example.com/#beta",
+  );
 
   expect(reportTelemetry.mock.calls).toEqual([["beta_notice_shown"]]);
 
