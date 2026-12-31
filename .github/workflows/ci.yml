@@ -138,7 +138,7 @@ jobs:
             "github.com/mattn/go-sqlite3" as $driver |
             [.Require[] | select(.Path == $driver) | .Version] as $required |
             all(.Replace[]? | select(.Old.Path == $driver); [.Old.Version] == $required)
-              or error("Match the go-sqlite3 replace version to require, or drop the fork once a release includes mattn/go-sqlite3#1520")
+              or error("Rebase the fork onto the required go-sqlite3 version and update both sides of the replace directive, or remove it once the required release includes mattn/go-sqlite3#1520")
           '
 
       - name: Resolve linter version
