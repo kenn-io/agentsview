@@ -64,6 +64,7 @@ func (store *Analytics) RecentFileActivity(ctx context.Context, p RecentFileActi
 }
 
 func (store *Analytics) recentFileActivity(ctx context.Context, p RecentFileActivityParams, afterDiscover func()) (RecentFileActivityResult, error) {
+	ctx = db.WithShortRead(ctx)
 	p = NormalizeRecentFileActivityParams(p)
 	release, err := store.AcquireBulkRead(ctx)
 	if err != nil {

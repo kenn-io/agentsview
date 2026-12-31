@@ -55,14 +55,15 @@ before waiting for another bulk reader or doing host git/GitHub lookups.
 
 `DB.Search`, archive-wide FTS content searches, and the word lookup in
 archive-wide hybrid searches share three FTS slots. Archive-wide substring, terms, and
-regex content scans share a separate lane capped at three concurrent scans. The
-three FTS slots, three content-scan slots, and three bulk-read slots leave two
-of the eleven reader connections available for quick reads.
+regex content scans share a separate lane capped at three concurrent scans.
+When all three bulk slots are busy, Recent Edits, Recent Reads, and Activity
+share one extra slot. Filling missing usage still requires a bulk slot.
+The pool allows 28 connections, including 16 for read-ahead and two for quick reads.
 
 The archive writer and its serving reader pool cache up to 64 prepared SQL
 statements per connection. This avoids compiling repeated import, project
 attribution, session, and transcript queries. The cache stays in memory and
-closes with its connection. The serving pool retains at most eleven connections.
+closes with its connection. The serving pool keeps at most 12 idle connections.
 Cold read-only opens and standalone schema probes use their existing uncached
 connections.
 
