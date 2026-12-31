@@ -160,10 +160,13 @@ the two inserts, or another archive pushing the session under another
 generation, leaves the new document next to chunks of its old text. The check
 reads stored values because no version or state row can rule that out. A session
 without a state row in the generation sends every row, and so do full and repair
-pushes. Both reads filter in `PREWHERE`. Under `final=1` ClickHouse otherwise
-reads each embedding in the key range before it filters: for one session with
-570 chunks in a 1.85-million-row table, `PREWHERE` cut the bytes read from 412
-MiB to 76 MiB.
+pushes. The check misses only a push of the same session from another archive
+that runs at the same time: that push can replace or delete a row this one just
+kept, and the session stays that way until it next changes or a full or repair
+push sends it. Both reads filter in `PREWHERE`. Under `final=1` ClickHouse
+otherwise reads each embedding in the key range before it filters: for one
+session with 570 chunks in a 1.85-million-row table, `PREWHERE` cut the bytes
+read from 412 MiB to 76 MiB.
 
 The vector tables are not sorted by session, but every `doc_key` starts with one
 of four prefixes that name its session (`vector.DocKeySessionPrefixes`). In a

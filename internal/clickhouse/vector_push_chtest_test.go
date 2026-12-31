@@ -427,20 +427,26 @@ func TestVectorPushNewGenerationSendsEveryChunk(t *testing.T) {
 	require.NoError(t, err)
 
 	source.gen.Fingerprint = "fp-next-gen"
+	source.docs[fixtureBetaID][0].Chunks[0].Embedding = vecChild0
 	res, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 2, res.Vectors.SessionsPushed)
 	assert.Equal(t, 4, res.Vectors.ChunksPushed)
 
 	// A later change under the new generation compares against its own
-	// chunks and leaves the old generation's alone.
+	// chunks and leaves the old generation's alone: beta's first document
+	// takes the embedding the old generation holds, which is still a change.
 	source.hashes[fixtureBetaID] = "beta-v2"
+	source.docs[fixtureBetaID][0].Chunks[0].Embedding = vecBeta0
 	source.docs[fixtureBetaID] = append(source.docs[fixtureBetaID],
 		vdoc(fixtureBetaID, fixtureDocKey(fixtureBetaID, "d1"), 1, "beta second", "h-b1", vecAlpha1))
 	res, err = s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, res.Vectors.DocsPushed)
-	assert.Equal(t, 1, res.Vectors.ChunksPushed)
+	assert.Equal(t, 2, res.Vectors.ChunksPushed)
+	assert.Equal(t, 1, chtest.Count(t, conn, "vector_chunks",
+		"generation_fingerprint = ? AND doc_key = ? AND embedding = [0, 0, 1, 0]",
+		"fp-next-gen", fixtureDocKey(fixtureBetaID, "d0")))
 	assert.Equal(t, 5, chtest.Count(t, conn, "vector_chunks", "generation_fingerprint = ?", "fp-next-gen"))
 	assert.Equal(t, 4, chtest.Count(t, conn, "vector_chunks", "generation_fingerprint = ?", vectorFixtureFP))
 }

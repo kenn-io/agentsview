@@ -11,7 +11,6 @@ import (
 	"hash/fnv"
 	"log"
 	"maps"
-	"math"
 	"net/url"
 	"slices"
 	"strconv"
@@ -567,10 +566,8 @@ func (r vectorChunkRow) identity() vectorChunkIdentity {
 const vectorEmbeddingHashSQL = "hex(SHA256(arrayStringConcat(arrayMap(x -> hex(x), embedding))))"
 
 func vectorEmbeddingHash(embedding []float32) string {
-	raw := make([]byte, 0, 4*len(embedding))
-	for _, v := range embedding {
-		raw = binary.LittleEndian.AppendUint32(raw, math.Float32bits(v))
-	}
+	// Append fails only for types without a fixed size.
+	raw, _ := binary.Append(nil, binary.LittleEndian, embedding)
 	return fmt.Sprintf("%X", sha256.Sum256(fmt.Appendf(nil, "%X", raw)))
 }
 

@@ -1497,11 +1497,12 @@ enabled locally and the target has not set `push_vectors = false`; pass
 embedding generation into four ClickHouse tables (`vector_generations`,
 `vector_documents`, `vector_chunks`, and `vector_push_state`), keyed by the
 generation's config fingerprint and by the pushing archive, so several machines
-can share one generation while each keeps its own delta state. Only changed
-sessions are re-sent, and a session's vectors are evicted when its session row
-leaves the mirror and no other archive still records them. A change-scoped watch
-push widens to the whole generation until the pushing archive has recorded one
-clean generation-wide pass.
+can share one generation while each keeps its own delta state. Later pushes send
+only the new and changed documents and chunks of changed sessions, and a
+session's vectors are evicted when its session row leaves the mirror and no
+other archive still records them. A change-scoped watch push widens to the whole
+generation until the pushing archive has recorded one clean generation-wide
+pass.
 
 On startup, `clickhouse serve` looks for a pushed generation whose fingerprint
 matches the local `[vector.embeddings]` config. A match installs the searcher,
