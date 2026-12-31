@@ -446,6 +446,9 @@ func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
 		assert.Equal(t, want, got)
 	}
 	check(ctx)
+	databaseID, err := d.GetDatabaseID(ctx)
+	require.NoError(t, err)
+	assert.NoFileExists(t, usagedb.UsageCacheGenerationPath(d.Path(), usagedb.UsageCacheFormatVersion, databaseID))
 	// Split a shared snapshot across the cache and archive. Peers outside
 	// the requested set must never contribute.
 	fillSessionUsage(t, d, []string{"a", "far", "c"})
@@ -475,9 +478,7 @@ func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
 
 	// A large report can hold every cache reader for longer than a request.
 	func() {
-		id, err := d.GetDatabaseID(ctx)
-		require.NoError(t, err)
-		cache, release, err := d.UsageCache.AcquireGeneration(ctx, id)
+		cache, release, err := d.UsageCache.AcquireGeneration(ctx, databaseID)
 		require.NoError(t, err)
 		defer release()
 		for range db.UsageCacheReaderConns {

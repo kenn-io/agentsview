@@ -226,9 +226,10 @@ func (store *Usage) CaptureCachedUsageSessions(ctx, cacheCtx context.Context, id
 // CachedUsageRevisions identifies installs that match the archive snapshot.
 // Compare revisions across a fact read to detect concurrent replacements.
 func (store *Usage) CachedUsageRevisions(ctx context.Context, snapshot UsageSourceSnapshot, ids []string) (map[string]int64, error) {
-	cache, release, err := store.UsageCache.AcquireGeneration(ctx, snapshot.DatabaseID)
-	if err != nil {
-		return nil, err
+	// A conversation read must not create cache files beside a capture archive.
+	cache, release, ok := store.UsageCache.AcquireExistingGeneration(snapshot.DatabaseID)
+	if !ok {
+		return nil, nil
 	}
 	defer release()
 	cached, err := readUsageCachedSessions(ctx, cache.DB, ids)
