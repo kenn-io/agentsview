@@ -47,6 +47,7 @@ func TestSearchContentHybridPartialResults(t *testing.T) {
 		words, meaning, want         int
 	}{
 		{name: "invalid expression", pattern: `"absent" OR`, invalid: true, hits: hit, words: 15},
+		{name: "invalid expression during rebuild", pattern: `"absent" OR`, invalid: true, hits: hit, rebuilding: true},
 		{name: "valid expression", pattern: `"absent" OR "needle"`, hits: hit, words: 15, want: 10, keywordLate: true},
 		{name: "words rebuilding", rebuilding: true, hits: hit, meaning: 2, want: 2, keywordLate: true},
 		{name: "words rebuilding without hit", rebuilding: true, meaning: 2, want: 2, wantErr: ErrSearchRebuilding},
