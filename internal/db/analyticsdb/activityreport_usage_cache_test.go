@@ -483,7 +483,7 @@ func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
 			check(ctx)
 			require.NoError(t, pause.Err(), "conversation cost waited for cache initialization")
 		case <-pause.Done():
-			t.Fatal("cache initialization did not start")
+			require.Fail(t, "cache initialization did not start")
 		}
 	}()
 	// Split a shared snapshot across the cache and archive. Peers outside
