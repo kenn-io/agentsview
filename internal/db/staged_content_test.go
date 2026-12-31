@@ -226,7 +226,8 @@ func TestStagedFullAfterComparison(t *testing.T) {
 	coretest.InsertMessages(t, d, db.Message{SessionID: id, Role: "assistant", Content: "old"})
 	staged := &fullAfterComparison{ScratchStagedResults: coretest.NewScratchStagedResults(t)}
 	staged.AddEvent(t, "call", "new output")
-	msgs := []db.Message{{SessionID: id, Role: "assistant", HasToolUse: true,
+	msgs := []db.Message{{
+		SessionID: id, Role: "assistant", HasToolUse: true,
 		ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Read", Category: "Read"}},
 	}}
 	err := d.ReplaceSessionContentStaged(t.Context(), id, msgs, staged, nil, nil)
@@ -255,7 +256,8 @@ func TestStagedComparisonFullKeepsUnchangedRevisionAndSavesChanges(t *testing.T)
 	d := coretest.Open(t)
 	const id = "codex:limited"
 	coretest.InsertSession(t, d, id, "project")
-	msgs := []db.Message{{SessionID: id, Role: "assistant", HasToolUse: true,
+	msgs := []db.Message{{
+		SessionID: id, Role: "assistant", HasToolUse: true,
 		ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Read", Category: "Read"}},
 	}}
 	publish := func(output string) string {
