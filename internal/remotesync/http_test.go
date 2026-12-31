@@ -330,7 +330,7 @@ func TestRemoteSyncRecordsOutcomeAfterBusySave(t *testing.T) {
 			select {
 			case <-lockCtx.Done():
 				return nil, lockCtx.Err()
-			case <-time.After(6 * time.Second):
+			case <-time.After(2 * time.Minute):
 				return func() {}, nil
 			}
 		})
@@ -339,7 +339,7 @@ func TestRemoteSyncRecordsOutcomeAfterBusySave(t *testing.T) {
 	})
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
-	assert.NotContains(t, statuses, hs.Host)
+	assert.Equal(t, "remote sync ran out of time before importing sessions", statuses[hs.Host].LastError)
 }
 
 func TestRequestArchivePreservesEmptyDeltaSelection(t *testing.T) {
