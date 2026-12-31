@@ -157,7 +157,7 @@ func TestPushAppendKeepsToolRowsOfEarlierMessages(t *testing.T) {
 	}
 }
 
-// A change to an earlier message rewrites the whole session even when the
+// A change to the first message rewrites the whole session even when the
 // session also grew.
 func TestPushRewritesSessionWhenEarlierMessageChanged(t *testing.T) {
 	t.Parallel()

@@ -1,6 +1,7 @@
 package clickhouse
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -96,4 +97,53 @@ func TestMessageRowsFingerprintsRejectUnorderedOrdinals(t *testing.T) {
 	got, err := messageRowsFingerprints(ms, nil, 1, 2, 3)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"", "", ""}, got)
+}
+
+func numberedTestMessages(n int) []db.Message {
+	msgs := make([]db.Message, n)
+	for i := range msgs {
+		msgs[i] = db.Message{
+			ID: int64(i + 1), SessionID: "s", Ordinal: i, Role: "assistant",
+			Content: fmt.Sprintf("message %d", i), Timestamp: "2026-01-10T00:00:00Z",
+		}
+	}
+	return msgs
+}
+
+// A push keeps exactly the messages before a change near the end of the stored
+// session, and at least enough before an earlier one that it writes no more
+// than twice the stored messages from the change on.
+func TestHashMessageRowsFindsFirstChangedMessage(t *testing.T) {
+	const n = 1000
+	msgs := numberedTestMessages(n)
+	stored, keep, err := hashMessageRows(msgs, nil, messageRowHashes{}, 0)
+	require.NoError(t, err)
+	require.Zero(t, keep, "nothing is stored yet")
+
+	for _, back := range []int{1, 2, 3, exactCheckpoints, exactCheckpoints + 1, 100, 500, 900} {
+		changed := numberedTestMessages(n)
+		changed[n-back].Content = "edited"
+		_, keep, err := hashMessageRows(changed, nil, stored, n)
+		require.NoError(t, err)
+		if back <= exactCheckpoints {
+			assert.Equal(t, n-back, keep, "change %d from the end", back)
+			continue
+		}
+		assert.GreaterOrEqual(t, keep, n-2*back, "change %d from the end", back)
+		assert.LessOrEqual(t, keep, n-back, "change %d from the end", back)
+	}
+
+	_, keep, err = hashMessageRows(msgs[:n-3], nil, stored, n)
+	require.NoError(t, err)
+	assert.Equal(t, n-3, keep, "a session that lost its last messages keeps the others")
+
+	// Session rows written before checkpoints existed record only two hashes.
+	stored.checkpoints = nil
+	_, keep, err = hashMessageRows(msgs, nil, stored, n)
+	require.NoError(t, err)
+	assert.Equal(t, n, keep)
+	msgs[n-2].Content = "edited"
+	_, keep, err = hashMessageRows(msgs, nil, stored, n)
+	require.NoError(t, err)
+	assert.Zero(t, keep)
 }
