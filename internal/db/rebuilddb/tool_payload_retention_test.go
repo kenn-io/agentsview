@@ -161,6 +161,13 @@ func TestToolPayloadRetentionOffloadedImages(t *testing.T) {
 			} else {
 				assert.FileExists(t, path)
 			}
+			if share == "input" {
+				n, err = d.ExpireToolPayloads(ctx, now.Add(31*24*time.Hour))
+				require.NoError(t, err)
+				require.Equal(t, 1, n)
+				assert.NoFileExists(t, path)
+				assert.FileExists(t, unrelated)
+			}
 		})
 	}
 }

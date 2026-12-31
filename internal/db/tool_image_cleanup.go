@@ -55,11 +55,12 @@ func (store *DB) ExpiredToolImageFiles(ctx context.Context, cutoff time.Time, se
 		args = append(args, string(ids))
 	}
 	rows, err := store.Reader().QueryContext(ctx, `
-		SELECT r.result_content FROM tool_calls r JOIN messages m ON m.id = r.message_id
-		WHERE `+scope+`instr(r.result_content, 'asset://') > 0 AND m.timestamp IS NOT NULL
-		  AND agentsview_tool_payload_expired(m.timestamp, ?1)
+		SELECT coalesce(r.input_json, ''), coalesce(r.result_content, '')
+		FROM tool_calls r JOIN messages m ON m.id = r.message_id
+		WHERE `+scope+`(instr(r.input_json, 'asset://') > 0 OR instr(r.result_content, 'asset://') > 0)
+		  AND m.timestamp IS NOT NULL AND agentsview_tool_payload_expired(m.timestamp, ?1)
 		UNION ALL
-		SELECT r.content FROM tool_result_events r JOIN messages m
+		SELECT '', r.content FROM tool_result_events r JOIN messages m
 		  ON m.session_id = r.session_id AND m.ordinal = r.tool_call_message_ordinal
 		WHERE `+scope+`instr(r.content, 'asset://') > 0 AND m.timestamp IS NOT NULL
 		  AND agentsview_tool_payload_expired(m.timestamp, ?1)`, args...)
@@ -69,9 +70,12 @@ func (store *DB) ExpiredToolImageFiles(ctx context.Context, cutoff time.Time, se
 	defer rows.Close()
 	candidates := make(map[string]bool)
 	for rows.Next() {
-		var content string
-		if err := rows.Scan(&content); err != nil {
+		var input, content string
+		if err := rows.Scan(&input, &content); err != nil {
 			return nil, err
+		}
+		for _, ref := range assetMention.FindAllString(input, -1) {
+			candidates[strings.TrimPrefix(ref, "asset://")] = true
 		}
 		if err := WalkAssetReferences(nil, content, true, func(ref string) error {
 			if _, _, valid := AssetImageDigest(ref); valid {
