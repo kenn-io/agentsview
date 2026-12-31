@@ -236,7 +236,11 @@ func (store *Usage) GetPlanUsageSessionCounts(
 	ctx context.Context, f UsageFilter,
 ) (PlanUsageSessionCounts, error) {
 	query, args := planUsageCountSQL(f)
-	release, err := store.AcquireBulkRead(ctx)
+	var count int64
+	if err := store.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM session_plan_usage LIMIT ?)`, usageDeferredRefreshLimit+1).Scan(&count); err != nil {
+		return PlanUsageSessionCounts{}, fmt.Errorf("counting plan usage rows: %w", err)
+	}
+	release, err := store.acquireUsageRead(ctx, count)
 	if err != nil {
 		return PlanUsageSessionCounts{}, err
 	}

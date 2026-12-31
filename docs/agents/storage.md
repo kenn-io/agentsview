@@ -48,7 +48,9 @@ Use non-destructive schema migrations such as `ALTER TABLE` and `UPDATE`.
 Dashboard analytics and report scans, change stream reads, and other
 multi-second scans over message or usage rows use the bulk lane. Page-level
 reads such as session lists, stats, project lists, and sidebar reads stay
-outside it, as do reads scoped to one session. The lane uses `AcquireBulkRead`
+outside it, as do reads scoped to one session. Usage updates of at most 64
+sessions or 64 Cursor records and plan counts over at most 64 plan rows also
+stay outside the lane. The lane uses `AcquireBulkRead`
 and allows at most three reader connections. Each holder uses one reader
 connection at a time. Validate input before acquiring a permit. Release it
 before waiting for another bulk reader or doing host git/GitHub lookups.

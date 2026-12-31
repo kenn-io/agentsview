@@ -163,6 +163,18 @@ func TestPlanUsageCountsWaitForBulkReadSlot(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		d := testDB(t)
+		addPlans := func(first, count int) {
+			var writes []db.SessionBatchWrite
+			for i := range count {
+				writes = append(writes, db.SessionBatchWrite{
+					Session:   db.Session{ID: fmt.Sprintf("plan-%d", first+i), Agent: "codex-cloud", Project: "project", StartedAt: new("2026-09-11T00:00:00Z"), UserMessageCount: 2},
+					PlanUsage: coretest.RootPlanUsage(), ReplaceMessages: true, DataVersion: 1,
+				})
+			}
+			_, err := d.WriteSessionBatch(writes)
+			require.NoError(t, err)
+		}
+		addPlans(0, 1)
 		var releases []func()
 		for range db.BulkReadSlots {
 			release, err := d.AcquireBulkRead(t.Context())
@@ -174,9 +186,14 @@ func TestPlanUsageCountsWaitForBulkReadSlot(t *testing.T) {
 				release()
 			}
 		}()
+		filter := UsageFilter{From: "2026-09-10", To: "2026-09-12", Timezone: "UTC"}
+		counts, err := d.GetPlanUsageSessionCounts(t.Context(), filter)
+		require.NoError(t, err)
+		require.Equal(t, 1, counts.PlanOnly)
+		addPlans(1, usageDeferredRefreshLimit)
 		done := make(chan error, 1)
 		go func() {
-			_, err := d.GetPlanUsageSessionCounts(t.Context(), UsageFilter{From: "2026-09-10", To: "2026-09-12"})
+			_, err := d.GetPlanUsageSessionCounts(t.Context(), filter)
 			done <- err
 		}()
 		synctest.Wait()

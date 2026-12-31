@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -46,16 +47,24 @@ func (store *Usage) GetDailyUsageUncached(
 	if err != nil {
 		return DailyUsageResult{}, err
 	}
-	// Day totals omit reasoning tokens. Only an otherwise empty group
-	// needs the full rollups to distinguish reasoning-only usage from zero.
+	// Day totals omit reasoning tokens. They only affect unpriced-model
+	// evidence when no other tokens or billed price establish the answer.
 	for _, group := range facts.Groups {
-		if group.SessionID == usageDayTotalsSessionID && !group.hasTokens() {
-			snapshot, facts, resolver, err = store.queryUsageRollups(ctx, filter, UsageQueryKindToken, true, 0)
-			if err != nil {
-				return DailyUsageResult{}, err
-			}
-			break
+		if group.SessionID != usageDayTotalsSessionID || group.hasTokens() || !group.needsComputedPricing() {
+			continue
 		}
+		lookup, err := group.billedPricing(resolver, usagePricingTimestamp(group.PricingTimestamp))
+		if err != nil {
+			return DailyUsageResult{}, err
+		}
+		if lookup.OK {
+			continue
+		}
+		snapshot, facts, resolver, err = store.queryUsageRollups(ctx, filter, UsageQueryKindToken, true, 0)
+		if err != nil {
+			return DailyUsageResult{}, err
+		}
+		break
 	}
 	result, err := store.AssembleDailyUsageFacts(ctx, filter, facts, resolver)
 	result.CatchingUp = snapshot.catchingUp
@@ -245,6 +254,25 @@ func (store *Usage) AssembleDailyUsageFacts(
 	return result, nil
 }
 
+func (group usageFactsGroup) computedRequests() int {
+	if group.BandThreshold == nil {
+		return group.BaseRequestCount
+	}
+	return group.ComputedRequestCount
+}
+
+func (group usageFactsGroup) needsComputedPricing() bool {
+	return group.ComputedAggregateCount != 0 || group.computedRequests() != 0
+}
+
+func (group usageFactsGroup) billedPricing(resolver *export.PricingResolver, timestamp time.Time) (export.PricingLookup, error) {
+	_, lookup, err := resolver.ResolveBilledAt(group.ProviderID, group.Model, group.PricedModel, timestamp)
+	if err != nil {
+		return lookup, fmt.Errorf("resolving billed pricing for model %q: %w", group.Model, err)
+	}
+	return lookup, nil
+}
+
 func recordUsageFactsPricing(
 	resolver *export.PricingResolver, group usageFactsGroup,
 ) (bool, error) {
@@ -254,19 +282,14 @@ func recordUsageFactsPricing(
 		timestamp,
 	)
 	resolver.RecordResolvedCounts(group.Model, group.PricedModel, baseLookup, group.ReportedCount, 0, 0, nil)
-	requestCount := group.ComputedRequestCount
-	if group.BandThreshold == nil {
-		requestCount = group.BaseRequestCount
-	}
-	if group.ComputedAggregateCount == 0 && requestCount == 0 {
+	if !group.needsComputedPricing() {
 		return false, nil
 	}
-	_, computedLookup, err := resolver.ResolveBilledAt(
-		group.ProviderID, group.Model, group.PricedModel, timestamp)
+	computedLookup, err := group.billedPricing(resolver, timestamp)
 	if err != nil {
-		return false, fmt.Errorf("resolving billed pricing for model %q: %w", group.Model, err)
+		return false, err
 	}
-	resolver.RecordResolvedCounts(group.Model, group.PricedModel, computedLookup, 0, requestCount, group.ComputedAggregateCount, group.BandThreshold)
+	resolver.RecordResolvedCounts(group.Model, group.PricedModel, computedLookup, 0, group.computedRequests(), group.ComputedAggregateCount, group.BandThreshold)
 	return !computedLookup.OK, nil
 }
 

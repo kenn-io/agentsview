@@ -3,6 +3,7 @@ package analyticsdb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -29,6 +30,14 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 	t.Helper()
 	database := testDB(t)
 	coretest.SeedUsageCandidates(t, database.DB, database)
+	// Small usage updates bypass the bulk lane.
+	for i := range 65 {
+		id := fmt.Sprintf("bulk-%d", i)
+		coretest.InsertSession(t, database.DB, id, "project")
+		msg := coretest.AsstMsgAt(id, 0, "reply", "2026-08-10T10:01:00Z")
+		msg.TokenUsage = []byte(`{"input_tokens":1}`)
+		coretest.InsertMessages(t, database.DB, msg)
+	}
 	message := coretest.AsstMsgAt("inside-message", 1, "skill call", "2026-08-10T10:01:00Z")
 	message.HasToolUse = true
 	message.ToolCalls = []db.ToolCall{
@@ -182,7 +191,7 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 			return err
 		}, nil, false},
 		{"Cursor batch", func(ctx context.Context) error {
-			_, _, err := cache.Fill.ReadCursorBatch(ctx, 0, snapshot.CursorHighWater)
+			_, _, err := cache.Fill.ReadCursorBatch(ctx, 0, 65)
 			return err
 		}, nil, false},
 		{"conversation tombstone scan", func(ctx context.Context) error {

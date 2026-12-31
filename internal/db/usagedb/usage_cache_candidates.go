@@ -112,7 +112,7 @@ func (store *Usage) CaptureUsageQuery(
 	if store.usageSource != nil {
 		return store.captureExternalUsage(ctx, filter, nil, nil)
 	}
-	return store.captureUsageSnapshot(ctx, filter, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
+	return store.captureBulkUsageSnapshot(ctx, filter, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
 		return captureUsageQueryFrom(ctx, tx, filter, kind, snapshot)
 	})
 }
@@ -165,6 +165,11 @@ func (store *Usage) captureUsageSessions(ctx context.Context, ids []string) (usa
 	if store.usageSource != nil {
 		return store.captureExternalUsage(ctx, UsageFilter{}, &ids, nil)
 	}
+	release, err := store.acquireUsageRead(ctx, int64(len(ids)))
+	if err != nil {
+		return usageQuerySnapshot{}, err
+	}
+	defer release()
 	// Rollups use committed fills' source versions, so metadata capture skips usage-event fingerprints.
 	return store.captureUsageSnapshot(ctx, UsageFilter{}, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
 		return loadUsageSnapshotSessions(ctx, tx, ids, UsageFilter{}, false, snapshot)
@@ -185,7 +190,14 @@ func loadUsageSnapshotSessions(ctx context.Context, tx *sql.Tx, ids []string, fi
 	return nil
 }
 
-func (store *Usage) captureUsageSnapshot(ctx context.Context, filter UsageFilter, capture func(context.Context, *sql.Tx, *usageQuerySnapshot) error) (usageQuerySnapshot, error) {
+func (store *Usage) acquireUsageRead(ctx context.Context, count int64) (func(), error) {
+	if count <= usageDeferredRefreshLimit {
+		return func() {}, nil
+	}
+	return store.AcquireBulkRead(ctx)
+}
+
+func (store *Usage) captureBulkUsageSnapshot(ctx context.Context, filter UsageFilter, capture func(context.Context, *sql.Tx, *usageQuerySnapshot) error) (usageQuerySnapshot, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -194,6 +206,13 @@ func (store *Usage) captureUsageSnapshot(ctx context.Context, filter UsageFilter
 		return usageQuerySnapshot{}, err
 	}
 	defer release()
+	return store.captureUsageSnapshot(ctx, filter, capture)
+}
+
+func (store *Usage) captureUsageSnapshot(ctx context.Context, filter UsageFilter, capture func(context.Context, *sql.Tx, *usageQuerySnapshot) error) (usageQuerySnapshot, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	conn, err := store.Reader().Conn(ctx)
 	if err != nil {
 		return usageQuerySnapshot{}, fmt.Errorf("pinning usage archive connection: %w", err)
