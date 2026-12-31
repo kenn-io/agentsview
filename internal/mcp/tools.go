@@ -1812,7 +1812,7 @@ func (t *toolset) usageSummary(
 	}
 	out := &usageSummaryOut{Timezone: zone, UsageSummaryResult: &page}
 	days := make([]usageDay, len(res.Daily))
-	var machines []usagedb.MachineBreakdown
+	machines := []usagedb.MachineBreakdown{}
 	indices := make(map[string]int)
 	for i, d := range res.Daily {
 		days[i] = usageDay{d.Date, d.InputTokens, d.OutputTokens, d.CacheCreationTokens, d.CacheReadTokens, d.TotalCost, slices.ContainsFunc(d.ModelBreakdowns, func(m usagedb.ModelBreakdown) bool { return m.Unpriced })}

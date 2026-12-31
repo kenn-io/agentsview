@@ -365,7 +365,7 @@ func TestReportDefaultLocalEnd(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, tc.tokens, comparison.Left.InputTokens)
 
-		_, usage, err := ts.toolUsage(t.Context(), nil, toolUsageIn{analyticsIn: analyticsIn{From: "2024-06-01", Timezone: zone}})
+		_, usage, err := ts.toolUsage(t.Context(), nil, toolUsageIn{From: "2024-06-01", Timezone: zone})
 		require.NoError(t, err)
 		assert.Equal(t, tc.calls, usage.TotalCalls)
 	}

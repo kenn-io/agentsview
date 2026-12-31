@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -227,28 +228,36 @@ type pageService struct {
 func (s *pageService) ToolAnalytics(context.Context, service.AnalyticsRequest) (*analyticsdb.ToolsAnalyticsResponse, error) {
 	return &s.tools, nil
 }
+
 func (s *pageService) CommitSessions(context.Context, []string, string) (*annotationdb.CommitSessionList, error) {
 	return &s.commits, nil
 }
+
 func (s *pageService) RecentFileActivity(_ context.Context, f service.RecentFileActivityFilter) (*analyticsdb.RecentFileActivityResult, error) {
 	end := min(len(s.files), f.Offset+f.Limit)
 	return &analyticsdb.RecentFileActivityResult{Files: s.files[f.Offset:end], HasMore: end < len(s.files)}, nil
 }
+
 func (s *pageService) SkillAnalytics(context.Context, service.SkillAnalyticsRequest) (*analyticsdb.SkillsAnalyticsResponse, error) {
 	return &s.skills, nil
 }
+
 func (s *pageService) SignalAnalytics(context.Context, service.AnalyticsRequest) (*analyticsdb.SignalsAnalyticsResponse, error) {
 	return &s.signals, nil
 }
+
 func (s *pageService) SignalSessions(context.Context, service.SignalSessionsRequest) (*analyticsdb.SignalSessionsResponse, error) {
 	return &s.examples, nil
 }
+
 func (s *pageService) TermTrends(context.Context, service.TermTrendsRequest) (*analyticsdb.TrendsTermsResponse, error) {
 	return &s.trends, nil
 }
+
 func (s *pageService) UsageSummary(context.Context, service.UsageRequest) (*service.UsageSummaryResult, error) {
 	return &s.usage, nil
 }
+
 func (s *pageService) Search(_ context.Context, req service.SearchRequest) (*service.SessionSearchResult, error) {
 	return &service.SessionSearchResult{Results: s.hits[max(0, req.Cursor):]}, nil
 }
@@ -257,7 +266,7 @@ func TestSearchSessionBytePages(t *testing.T) {
 	svc := &pageService{}
 	var want, got []string
 	for i := range 30 {
-		id := fmt.Sprint(i)
+		id := strconv.Itoa(i)
 		ended := fixedNow
 		if i%3 != 0 {
 			ended = ended.Add(-time.Hour)
@@ -477,7 +486,7 @@ func TestCommitSessionPages(t *testing.T) {
 	svc := &pageService{}
 	match := annotationdb.CommitSessionMatch{SHA: "abcdef1"}
 	for i := range 150 {
-		match.Links = append(match.Links, db.CommitLink{SHA: match.SHA, SessionID: fmt.Sprint(i)})
+		match.Links = append(match.Links, db.CommitLink{SHA: match.SHA, SessionID: strconv.Itoa(i)})
 	}
 	svc.commits.Commits = []annotationdb.CommitSessionMatch{{SHA: "abcdef0"}, match, {SHA: "abcdef2"}}
 	ts := toolset{svc: svc}
@@ -508,7 +517,7 @@ func TestCommitSessionPages(t *testing.T) {
 func TestRecentFileBytePages(t *testing.T) {
 	svc := &pageService{}
 	for i := range 30 {
-		svc.files = append(svc.files, analyticsdb.FileActivity{FilePath: fmt.Sprint(i) + strings.Repeat("dir/", 300)})
+		svc.files = append(svc.files, analyticsdb.FileActivity{FilePath: strconv.Itoa(i) + strings.Repeat("dir/", 300)})
 	}
 	ts := toolset{svc: svc}
 	var files []analyticsdb.FileActivity
