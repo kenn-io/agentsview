@@ -1409,29 +1409,6 @@ func SessionRelationship(s Session) string {
 // Sessions that were permanently deleted (in excluded_sessions)
 // or currently in the trash are rejected.
 func (db *DB) UpsertSession(ctx context.Context, s Session) error {
-	_, err := db.upsertSession(ctx, s, true)
-	return err
-}
-
-// UpsertSessionPendingContent inserts or updates the session row without
-// clearing source-missing state. Full content writers call
-// ClearSessionSourceMissing only after every required dependent write lands.
-// The returned bool reports whether the row was source-missing before the
-// upsert, so callers can replace rather than append its retained content.
-func (db *DB) UpsertSessionPendingContent(ctx context.Context, s Session) (bool, error) {
-	result, err := db.upsertSessionWithOptions(ctx, s, false, true)
-	return result.SourceMissing, err
-}
-
-func (db *DB) upsertSession(ctx context.Context,
-	s Session, reviveSourceMissing bool,
-) (SessionUpsertResult, error) {
-	return db.upsertSessionWithOptions(ctx, s, reviveSourceMissing, false)
-}
-
-func (db *DB) upsertSessionWithOptions(ctx context.Context,
-	s Session, reviveSourceMissing, preserveSnapshotBranch bool,
-) (SessionUpsertResult, error) {
 	s = db.SessionForStorage(s)
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
@@ -1441,47 +1418,41 @@ func (db *DB) upsertSessionWithOptions(ctx context.Context,
 	// the policy, so the row is settled in the same transaction.
 	tx, err := writer.Begin(ctx)
 	if err != nil {
-		return SessionUpsertResult{}, fmt.Errorf("beginning session upsert: %w", err)
+		return fmt.Errorf("beginning session upsert: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if preserveSnapshotBranch && strings.TrimSpace(s.GitBranch) == "" {
-		if s.GitBranch, err = ResolveSessionGitBranchTx(ctx, tx, s.ID, s.Agent, ""); err != nil {
-			return SessionUpsertResult{}, err
-		}
-	}
-	result, err := db.upsertSessionTx(ctx, tx, s, reviveSourceMissing)
-	if err != nil {
-		return result, err
+	if err := db.upsertSessionTx(ctx, tx, s); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return result, fmt.Errorf("committing session upsert: %w", err)
+		return fmt.Errorf("committing session upsert: %w", err)
 	}
-	return result, nil
+	return nil
 }
 
-func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session, reviveSourceMissing bool) (SessionUpsertResult, error) {
+func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session) error {
 	if err := db.CheckArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: s}); err != nil {
-		return SessionUpsertResult{}, err
+		return err
 	}
 
-	result, err := UpsertSessionExec(ctx, tx, s, reviveSourceMissing)
+	result, err := UpsertSessionExec(ctx, tx, s, true)
 	if err == nil && s.BumpLocalModifiedAt {
 		_, err = tx.ExecContext(ctx, bumpLocalModifiedAtSQL, s.ID)
 	}
 	if err != nil {
-		return result, err
+		return err
 	}
 	if result.StructuredPRLinksChanged && !db.UsageOnlyStorage() {
 		if err := RefreshSessionPromptPRLinksTx(ctx, tx, s.ID); err != nil {
-			return result, err
+			return err
 		}
 	}
 	if db.UsageOnlyStorage() {
 		if err := SettleUsageOnlySessionTx(tx, s.ID); err != nil {
-			return result, err
+			return err
 		}
 	}
-	return result, nil
+	return nil
 }
 
 type SessionUpsertResult struct {

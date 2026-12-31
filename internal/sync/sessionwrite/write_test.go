@@ -1424,7 +1424,7 @@ func TestWriteBatchAntigravityReplacesMessages(t *testing.T) {
 // save, and the parser assigns Ordinal by position in
 // agent.memory.content. If that array is ever compacted, summarized,
 // or reordered — common in agent-memory frameworks — ordinals shift,
-// and the append-only writeMessages path would silently keep stale
+// and an append-only write would silently keep stale
 // rows. The session must go through the replace path so a rewrite is
 // applied as a delete+insert, not an ordinal-greater-than append.
 func TestWriteBatchQwenPawReplacesMessages(t *testing.T) {
@@ -2115,13 +2115,26 @@ func TestToolPayloadCleanupAfterUsageFailure(t *testing.T) {
 			_, err = d.Writer().Exec(ctx, "CREATE TRIGGER fail_usage BEFORE INSERT ON usage_events BEGIN SELECT RAISE(ABORT,'usage failed'); END")
 			require.NoError(t, err)
 			pw.UsageEvents = []parser.ParsedUsageEvent{{SessionID: id, Source: "generation", Model: "test", InputTokens: 2, OccurredAt: at.Format(time.RFC3339)}}
-			if mode == "single" {
-				require.ErrorContains(t, w.writeSessionFull(pw), "usage failed")
-			} else {
-				result := w.WriteBatchContext(ctx, []PendingWrite{pw}, ModeDefault, true)
-				require.Equal(t, 1, result.FailedSessions)
+			save := func() error {
+				if mode == "single" {
+					return w.writeSessionFull(pw)
+				}
+				return w.WriteBatchContext(ctx, []PendingWrite{pw}, ModeDefault, true).Err
 			}
+			require.ErrorContains(t, save(), "usage failed")
+
+			// The failed transaction leaves the old message referencing its image.
 			msgs, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			require.Len(t, msgs[0].ToolCalls, 1)
+			require.Contains(t, msgs[0].ToolCalls[0].ResultContent, files[0].Name())
+			require.FileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
+
+			_, err = d.Writer().Exec(ctx, "DROP TRIGGER fail_usage")
+			require.NoError(t, err)
+			require.NoError(t, save())
+			msgs, err = d.GetAllMessages(ctx, id)
 			require.NoError(t, err)
 			require.Len(t, msgs, 1)
 			require.Len(t, msgs[0].ToolCalls, 1)

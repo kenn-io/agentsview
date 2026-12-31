@@ -7980,6 +7980,8 @@ func (e *Engine) syncProviderDBBackedAgent(
 				switch {
 				case err == nil:
 					written++
+				case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+					complete = false
 				case sessionwrite.IsIntentionalSessionSkip(err), errors.Is(err, sessionwrite.ErrSessionPreserved):
 					// Intentional skip, not a failure.
 					complete = false
@@ -8472,8 +8474,12 @@ func (e *Engine) collectAndBatchWithOptions(
 				}
 			} else {
 				outcome = e.writer.WriteBatchContext(
-					completionCtx, pending, writeMode, false,
+					ctx, pending, writeMode, false,
 				)
+			}
+			stopped := ctx.Err() != nil && slices.Contains(outcome.Resolved, false)
+			if stopped {
+				stats.Aborted = true
 			}
 			if ctx.Err() != nil && e.writer.DiscardWritesOnCancel {
 				return
@@ -8546,7 +8552,7 @@ func (e *Engine) collectAndBatchWithOptions(
 				log.Printf("baseline parsed session sources: %v", baselineErr)
 				outcome.FailedSessions++
 			}
-			if outcome.FailedSessions == 0 && outcome.CwdFiltered == 0 {
+			if !stopped && outcome.FailedSessions == 0 && outcome.CwdFiltered == 0 {
 				if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
 					tracker.stageCacheWrites(pendingCacheWrites)
 				} else {
@@ -11179,10 +11185,8 @@ func (e *Engine) processAndWriteSessionFile(
 		repairQueued = true
 		writeErr := e.writer.WriteSessionFullWithResolver(ctx, write, e.writer.LoadWorktreeProjectResolverContext(ctx))
 		memberPolicySkipped := sourceCompletionSkipped[resultIDs[i]]
-		// Full-write stages commit independently. Message content (and a new
-		// spawn edge) can persist even when a later usage, data-version, or
-		// sibling write fails, so discover and queue children after every
-		// attempt rather than waiting for the entire result set to finish.
+		// Each sibling commits independently. Queue its children before
+		// attempting a later sibling that might fail.
 		queueErr := queueWrittenChildren([]string{resultIDs[i]})
 		if writeErr == nil {
 			resolved++
@@ -11194,11 +11198,6 @@ func (e *Engine) processAndWriteSessionFile(
 			!sessionwrite.IsIntentionalSessionSkip(writeErr) &&
 			!memberPolicySkipped &&
 			!errors.Is(writeErr, sessionwrite.ErrSessionPreserved) {
-			// Mirror the batch write paths: a partial write (session
-			// row updated, messages or usage not) must demote the
-			// stored data version, or the next container parse would
-			// compare the member as unchanged and never repair it.
-			e.writer.MarkStaleFailedMemberWrite(ctx, write)
 			if queueErr != nil {
 				writeErr = errors.Join(writeErr, queueErr)
 			}

@@ -115,21 +115,6 @@ func (db *DB) ReplaceSessionContentStaged(
 	)
 }
 
-// ReplaceSessionContentStagedWithCheckpoint is the staged publish plus an
-// in-transaction parser checkpoint upsert, so content and resume state
-// commit atomically.
-func (db *DB) ReplaceSessionContentStagedWithCheckpoint(
-	ctx context.Context,
-	sessionID string, msgs []Message,
-	staged StagedToolResults, blocked map[string]bool,
-	signalsFn StagedSignalsFunc,
-	cp *ParserCheckpoint, blobs *ParserCheckpointBlobs,
-) error {
-	return db.replaceSessionContentStaged(
-		ctx, sessionID, msgs, staged, blocked, signalsFn, cp, blobs, nil,
-	)
-}
-
 func writeStagedDigestString(h interface{ Write([]byte) (int, error) }, value string) {
 	var size [8]byte
 	binary.LittleEndian.PutUint64(size[:], uint64(len(value)))
