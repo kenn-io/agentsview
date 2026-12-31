@@ -282,7 +282,7 @@ func newServer(opts ServeOptions) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: ToolSearchContent,
 		Description: "Search raw session text, including thinking, tool inputs, and results. " +
-			"Prefer mode hybrid (meaning and keywords) for prior work, especially if wording is unknown. " +
+			"Prefer hybrid for prior work when wording is unknown. " +
 			"If a lookup is late or unavailable, hybrid may return hybrid_keyword (words only) or hybrid_semantic (meaning only, may miss exact words). Set require_both to wait for both or fail. " +
 			"Use terms when every literal term must occur within one " +
 			"user/assistant exchange, or fully quoted substring text or regex for exact error messages, identifiers, and code fragments. " +

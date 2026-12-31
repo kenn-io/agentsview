@@ -87,14 +87,16 @@ is true.
 ## Failures and fallbacks
 
 Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
-results once and use the matches without retry.{{if or .ServerArgs .DirectMCP}} For thin or
+results once. Retry once with `require_both: true` only if the note says
+the meaning lookup took longer than 10 seconds and the answer depends
+on matching by meaning.{{if or .ServerArgs .DirectMCP}} For thin or
 empty results, try short `mode: substring` queries{{if .DirectMCP}} with the `pattern` argument set to key terms or synonyms{{else}} with key terms or
 synonyms{{end}}.{{end}} Preserve `scope`, inclusion, and current-session flags.
 
 For `effective_mode: hybrid_semantic`, disclose meaning-only results once.
 If the answer depends on exact words, retry once with `require_both: true`.
-Stop and report authentication or wrong-target errors. For other retry
-failures, use the first results and say the exact words are unverified.
+If the retry fails, use the first results and say the exact words are
+unverified.
 
 Disclose explicit semantic errors. Use a lexical fallback only for an
 unavailable index or transient embedding error; retry transient errors once
@@ -122,7 +124,7 @@ agentsview session search "<exact string>" --in tool_input,tool_result --include
 agentsview session messages <session-id> --around <ordinal> --before 8 --after 8 --role user,assistant --json{{.ServerArgs}}
 ```
 
-Use `--hybrid --require-both` for the retry after meaning-only results.
+Use `--hybrid --require-both` to retry a partial hybrid search.
 Add `--include-automated` to searches only when the user asks for automated runs.
 {{if .ServerArgs}}
 This install targets a remote daemon. Keep the `--server` flags on every CLI

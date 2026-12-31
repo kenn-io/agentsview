@@ -2864,7 +2864,7 @@ text only. Pass repeatable `--exclude-session <id>` to drop matches from those s
 By default, `--hybrid` returns keyword matches if the embedding index is
 unavailable. After 10 seconds, a local search can return word or meaning
 matches alone, with a note on stderr. Use `--hybrid --require-both` to wait
-for both lookups or get an error.
+for both lookups or get an error. `--require-both` requires `--hybrid`.
 
 You can scope semantic and hybrid results with
 `--scope top|all|subordinate`, defaulting to `all`, to include or exclude

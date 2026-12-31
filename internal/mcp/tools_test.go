@@ -2953,24 +2953,37 @@ func TestSearchContent_LexicalChildScope(t *testing.T) {
 	}
 }
 
+func TestSearchContent_RequireBothNeedsHybrid(t *testing.T) {
+	t.Parallel()
+	ts := &toolset{}
+	for _, in := range []searchContentIn{
+		{Pattern: new("needle"), RequireBoth: true},
+		{Pattern: new("needle"), Mode: "semantic", RequireBoth: true},
+		{Concepts: []string{"uploads", "retries"}, Mode: "hybrid", RequireBoth: true},
+	} {
+		_, _, err := ts.searchContent(t.Context(), nil, in)
+		require.ErrorContains(t, err, "require_both requires hybrid mode")
+	}
+}
+
 func TestSearchContent_HybridKeywordFallbackMetadata(t *testing.T) {
 	t.Parallel()
 	const note = "Search by meaning is unavailable: index is building: 40% complete. Returned hybrid keyword matches only. Query words must appear. If matches are empty or few, try short substring queries with key terms or synonyms."
 	for _, tc := range []struct {
-		mode, note  string
-		requireBoth bool
+		mode, note, wantMode string
+		requireBoth          bool
 	}{
-		{mode: "hybrid_keyword", note: note},
-		{mode: "hybrid", requireBoth: true},
+		{mode: "hybrid_keyword", note: note, wantMode: "hybrid_keyword"},
+		{requireBoth: true, wantMode: "hybrid"},
 	} {
-		t.Run(tc.mode, func(t *testing.T) {
+		t.Run(tc.wantMode, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeContentSearchService{result: &service.ContentSearchResult{EffectiveMode: tc.mode, Note: tc.note}}
 			ts := &toolset{svc: fake}
 			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Mode: "hybrid", IncludeActive: true, RequireBoth: tc.requireBoth})
 			require.NoError(t, err)
 			assert.Equal(t, !tc.requireBoth, fake.lastReq.KeywordFallback)
-			assert.Equal(t, tc.mode, out.EffectiveMode)
+			assert.Equal(t, tc.wantMode, out.EffectiveMode)
 			assert.Equal(t, tc.note, out.Note)
 		})
 	}

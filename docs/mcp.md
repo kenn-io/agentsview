@@ -371,7 +371,7 @@ its keyword matches and returns `effective_mode: "hybrid_keyword"` alongside a
 `note` next to `coverage` explaining why. After 10 seconds, local hybrid
 search returns the first usable matches and says whether they came from
 words alone (`hybrid_keyword`) or meaning alone (`hybrid_semantic`).
-Meaning-only results can miss exact words. Set `require_both: true` to wait
+Meaning-only results can miss exact words. Set `require_both: true` with `mode: "hybrid"` to wait
 for both lookups or get an error. Either lookup can find nothing, and the
 result limit can leave out matches from one lookup.
 

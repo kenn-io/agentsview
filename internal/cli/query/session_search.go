@@ -72,6 +72,9 @@ func newSessionSearchCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if requireBoth && !useHybrid {
+				return cli.UsageError(errors.New("--require-both requires --hybrid"), "add --hybrid or omit --require-both")
+			}
 			if err := validateScopeFlag(scope, useSemantic, useHybrid); err != nil {
 				return err
 			}

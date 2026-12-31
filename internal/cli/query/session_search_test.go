@@ -1077,13 +1077,26 @@ func TestSessionSearchRetryQuotesForPlatform(t *testing.T) {
 	}
 }
 
+func TestSessionSearchRequireBothNeedsHybrid(t *testing.T) {
+	clitest.NewAgentDataDir(t)
+	for _, flag := range []string{"", "--semantic", "--regex", "--fts", "--literal"} {
+		cmd := newRootCommand()
+		args := []string{"session", "search", "needle", "--require-both"}
+		if flag != "" {
+			args = append(args, flag)
+		}
+		cmd.SetArgs(args)
+		require.ErrorContains(t, cmd.Execute(), "--require-both requires --hybrid", flag)
+	}
+}
+
 func TestSessionSearchHybridKeywordFallback(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode, note string
 		requireBoth      bool
 	}{
 		{name: "default", mode: "hybrid_keyword", note: "Search by meaning is unavailable: not set up. Returned hybrid keyword matches only."},
-		{name: "require both", mode: "hybrid", requireBoth: true},
+		{name: "require both", requireBoth: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clitest.NewAgentDataDir(t)
