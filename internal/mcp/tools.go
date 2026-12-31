@@ -1646,7 +1646,7 @@ func (t *toolset) searchContent(
 	}
 	out.Hints = service.SearchContentHints(ctx, t.svc, req, res, false, keepMatch)
 	// Hints come only with an empty page.
-	if !fitsResponse(ctx, out) {
+	if len(in.Concepts) == 0 && !fitsResponse(ctx, out) {
 		items := out.Matches
 		ranked := mode == "semantic" || mode == "hybrid"
 		if ranked {
@@ -1809,6 +1809,7 @@ func (t *toolset) usageSummary(
 	err = fitPage(ctx, in.Cursor, total, &out.NextCursor, func(w rowWindow) any {
 		out.ModelTotals = takeRows(&w, res.ModelTotals)
 		out.AgentTotals = takeRows(&w, res.AgentTotals)
+		out.Daily = takeRows(&w, days)
 		out.ProjectTotals = takeRows(&w, res.ProjectTotals)
 		out.SessionCounts.ByProject = make(map[string]int, len(out.ProjectTotals))
 		for _, p := range out.ProjectTotals {
@@ -1819,7 +1820,6 @@ func (t *toolset) usageSummary(
 		out.BranchTotals = takeRows(&w, res.BranchTotals)
 		out.MachineTotals = takeRows(&w, machines)
 		out.UnpricedModels = takeRows(&w, res.UnpricedModels)
-		out.Daily = takeRows(&w, days)
 		return out
 	})
 	return nil, out, err

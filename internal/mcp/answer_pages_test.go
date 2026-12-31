@@ -132,6 +132,9 @@ func TestAnswerPages(t *testing.T) {
 			joined.ProjectTotals = append(joined.ProjectTotals, page.ProjectTotals...)
 			joined.UnpricedModels = append(joined.UnpricedModels, page.UnpricedModels...)
 			daily = append(daily, page.Daily...)
+			if len(page.ProjectTotals) > 0 || len(page.UnpricedModels) > 0 {
+				require.Len(t, daily, len(want.Daily))
+			}
 			if page.NextCursor == nil {
 				break
 			}

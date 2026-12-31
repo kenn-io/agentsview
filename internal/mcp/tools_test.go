@@ -3220,7 +3220,7 @@ func TestSearchContent_BudgetTotal(t *testing.T) {
 	}
 }
 
-func TestSearchContent_BudgetConcepts(t *testing.T) {
+func TestSearchContent_ConceptsReturnAllMatches(t *testing.T) {
 	t.Parallel()
 	evidence := []db.ConceptEvidence{
 		{Concept: "pool", Snippet: strings.Repeat("x", 3200)},
@@ -3233,12 +3233,11 @@ func TestSearchContent_BudgetConcepts(t *testing.T) {
 	ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
 	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Concepts: []string{"pool", "timeout"}, IncludeActive: true})
 	require.NoError(t, err)
-	assert.True(t, fitsResponse(t.Context(), out))
-	assert.Equal(t, 1, out.Omitted)
-	assert.Nil(t, out.NextCursor)
-	assert.Contains(t, out.Note, "Reduce limit")
-	require.NotEmpty(t, out.Matches)
+	require.Len(t, out.Matches, 2)
 	assert.Equal(t, "first", out.Matches[0].SessionID)
+	assert.Equal(t, "second", out.Matches[1].SessionID)
+	assert.Zero(t, out.Omitted)
+	assert.Nil(t, out.NextCursor)
 }
 
 func TestSearchContent_BudgetOversized(t *testing.T) {
