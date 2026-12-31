@@ -253,7 +253,7 @@ func ConversationCacheConn(ctx context.Context, cache *sql.DB) (*sql.Conn, error
 
 // MatchingUsageRevisions is CachedUsageRevisions on a connection the caller
 // already holds.
-func MatchingUsageRevisions(ctx context.Context, conn usageCacheStatementRunner, snapshot UsageSourceSnapshot, ids []string) (map[string]int64, error) {
+func MatchingUsageRevisions(ctx context.Context, conn *sql.Conn, snapshot UsageSourceSnapshot, ids []string) (map[string]int64, error) {
 	cached, err := readUsageCachedSessions(ctx, conn, ids)
 	if err != nil {
 		return nil, err

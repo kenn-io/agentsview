@@ -374,7 +374,7 @@ func (store *Analytics) sessionUsageRows(ctx context.Context, ids []string, tota
 	if err != nil {
 		return nil, err
 	}
-	if len(totals) > 0 && (len(missing) > 0 || !store.SessionTotalsCurrent(ctx, snapshot, totals)) {
+	if len(totals) > 0 && len(missing) > 0 {
 		return store.GetSessionUsageRows(ctx, ids)
 	}
 	err = db.QueryChunked(missing, func(chunk []string) error {
@@ -544,9 +544,6 @@ func (store *Analytics) readConversationUsageFacts(ctx context.Context, snapshot
 		if err == nil {
 			maps.Copy(totals, saved)
 			ids = slices.DeleteFunc(ids, func(id string) bool { _, ok := totals[id]; return ok })
-			if len(ids) == 0 {
-				return nil, nil, nil
-			}
 		}
 	}
 	facts, err := store.loadConversationFacts(ctx, cache.DB, conn, window, ids)

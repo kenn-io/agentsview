@@ -1268,7 +1268,6 @@ func usageRollupDateBounds(snapshot usageQuerySnapshot) (string, string) {
 
 // SessionTotal keeps zero cost distinct from a missing cost for each source.
 type SessionTotal struct {
-	Revision           int64
 	Computed, Reported sql.NullInt64
 }
 
@@ -1301,16 +1300,13 @@ func CurrentSessionTotals(ctx context.Context, conn *sql.Conn, snapshot UsageSou
 			}
 		}
 	}
-	if len(installs) == 0 {
-		return nil, nil
-	}
 	encoded, err := json.Marshal(installs)
 	if err != nil {
 		return nil, err
 	}
 	// A mixed daily row has a single cost, so it can't tell us how much
 	// belongs to each source. Keep those sessions on the request path.
-	rows, err := tx.QueryContext(ctx, `SELECT i.session_id, i.fact_install_revision,
+	rows, err := tx.QueryContext(ctx, `SELECT i.session_id,
 		sum(CASE WHEN d.reported_count = 0 AND (d.input_tokens OR d.output_tokens OR d.reasoning_tokens
 			OR d.cache_creation_tokens OR d.cache_read_tokens OR d.web_search_requests)
 			THEN d.estimated_cost_microdollars END),
@@ -1331,43 +1327,10 @@ func CurrentSessionTotals(ctx context.Context, conn *sql.Conn, snapshot UsageSou
 	for rows.Next() {
 		var id string
 		var total SessionTotal
-		if err := rows.Scan(&id, &total.Revision, &total.Computed, &total.Reported); err != nil {
+		if err := rows.Scan(&id, &total.Computed, &total.Reported); err != nil {
 			return nil, err
 		}
 		totals[id] = total
 	}
 	return totals, rows.Err()
-}
-
-// SessionTotalsCurrent checks that no summed session was replaced during the read.
-func (store *Usage) SessionTotalsCurrent(ctx context.Context, snapshot UsageSourceSnapshot, totals map[string]SessionTotal) bool {
-	cache, release, ok := store.UsageCache.AcquireExistingGeneration(snapshot.DatabaseID)
-	if !ok {
-		return false
-	}
-	defer release()
-	conn, err := ConversationCacheConn(ctx, cache.DB)
-	if err != nil {
-		return false
-	}
-	defer conn.Close()
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return false
-	}
-	defer tx.Rollback()
-	ids := make([]string, 0, len(totals))
-	for id := range totals {
-		ids = append(ids, id)
-	}
-	current, err := MatchingUsageRevisions(ctx, tx, snapshot, ids)
-	if err != nil {
-		return false
-	}
-	for id, total := range totals {
-		if current[id] != total.Revision {
-			return false
-		}
-	}
-	return true
 }
