@@ -241,7 +241,7 @@ func newServer(opts ServeOptions) *mcp.Server {
 		mcp.AddTool(s, &mcp.Tool{
 			Name: ToolListSessions,
 			Description: "List recorded agent sessions with filters (project, agent, machine, date range, labels, pull request). " +
-				"Returns compact rows, newest first. pr checks every link. For prior-work questions, prefer search_content " +
+				"Returns compact rows, newest first. pr checks links not shown too. For prior-work questions, prefer search_content " +
 				"with mode hybrid or semantic when a vector search index is configured; use search_sessions " +
 				"for keyword search. One-shot and automated sessions are excluded by default; " +
 				"set include_one_shot or include_automated to include them.",
@@ -305,7 +305,7 @@ func newServer(opts ServeOptions) *mcp.Server {
 	if !memoryOnly {
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        ToolGetUsageSummary,
-			Description: "Get total and daily tokens and costs, paged with cursor. Set from and to to the same date for that day's lists (by_branch for branches). Set model for one model's days. Use get_session_usage for one session.",
+			Description: "Get total and daily tokens and costs, paged with cursor. For one day's models, projects, agents, and machines, use its date as from and to. Filter by model to see its days. Use get_session_usage for one session.",
 			Annotations: readOnly,
 		}, t.usageSummary)
 

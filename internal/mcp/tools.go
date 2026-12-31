@@ -1737,7 +1737,7 @@ func isContentSearchTimeout(err error) bool {
 
 type usageSummaryIn struct {
 	Cursor    int    `json:"cursor,omitempty" jsonschema:"Resume from next_cursor."`
-	Model     string `json:"model,omitempty" jsonschema:"Filter daily totals by model."`
+	Model     string `json:"model,omitempty" jsonschema:"Filter by model."`
 	Timezone  string `json:"timezone,omitempty" jsonschema:"IANA time zone for dates, e.g. America/New_York. Default: the MCP server's local zone."`
 	From      string `json:"from,omitempty" jsonschema:"Range start date (YYYY-MM-DD)."`
 	To        string `json:"to,omitempty" jsonschema:"Range end date (YYYY-MM-DD)."`

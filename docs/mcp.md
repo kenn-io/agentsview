@@ -601,7 +601,7 @@ Pass `next_cursor` back as `cursor` with the same filters until the response has
 no next cursor. Pages read live data, so a row can repeat or be skipped if the
 data changes between calls. A past end date, where the tool accepts one, makes
 that less likely. If you need every row and the data changed, restart from the
-first page.
+first page. If a single row is too large to return, the tool reports an error.
 
 - `get_commit_sessions` can split one commit's links across pages. Combine them
   by SHA.
@@ -674,8 +674,9 @@ and `to`. `date` picks the day, week, or month and defaults to today in
 [`timezone`](#time-zones). Each page has up to 20 sessions by default (maximum
 100), ordered longest first or most expensive first when you set
 `sessions_sort: "cost"`. Pages show models, agents, and projects before
-sessions. The `sessions_limit` applies only to sessions. Pass
-`sessions_next_cursor` back as `sessions_cursor` even if a page has no sessions.
+sessions. `sessions_limit` applies only to sessions. Pass
+`sessions_next_cursor` back as `sessions_cursor` until the response has no next
+cursor, even if a page has no sessions.
 
 `get_tool_usage`, `get_skill_usage`, and `get_quality_signals` share the same
 filters. Narrow results by `project`, `agent`, or `machine`. `to` defaults to

@@ -11,9 +11,9 @@ The latest release is
 
 **Upgrade notes**
 
-- **Breaking change:** [MCP session and report tools](/docs/mcp/) now split
-  large answers into pages an agent can read directly. Follow the returned
-  cursors to get every row.
+- **Breaking change:** Most [MCP session and report tools](/docs/mcp/) now keep
+  each response within 12,000 bytes and split longer answers into pages. Follow
+  the returned cursors to get every row.
   - Session lists show up to three pull request links per session and a
     `pull_request_count`. Page through `get_session_overview` for every link.
   - `get_session_overview` shortens long opening messages. Use `get_messages` to
@@ -26,11 +26,11 @@ The latest release is
   - `get_usage_summary` removes `modelsUsed`, `unpricedModels`, and model,
     project, agent, machine, and branch breakdowns from `daily`. Set `from` and
     `to` to one date for that day's totals and unpriced models. Read
-    `machineTotals` for machines and set `by_branch: true` for branches. Filter
-    by `model`, `project`, `agent`, or `machine` to compare days. The counts in
-    `sessionCounts.byProject` cover only projects on the page. The `projects`
-    and `pricing.models` maps are now empty. Use `GET /api/v1/usage/summary` to
-    get them.
+    `machineTotals` for machines and set `by_branch: true` for branches. To
+    compare days, filter by `project`, `agent`, `machine`, or the new `model`
+    option. The counts in `sessionCounts.byProject` cover only projects on the
+    page. The `projects` and `pricing.models` maps are now empty. Use
+    `GET /api/v1/usage/summary` to get them.
 - **Breaking change:** `GET /api/v1/recent-edits` and MCP `get_recent_edits`
   replace `edit_count`, `edits`, `edits_truncated`, and `last_edited_at` with
   `call_count`, `calls`, `calls_truncated`, and `last_activity_at`, and add
