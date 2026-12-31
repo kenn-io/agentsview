@@ -376,7 +376,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `cursor_max_transcript_mb` | Largest Cursor agent transcript, in MiB, that sync imports (default `10`, at most `4096`). Sync skips a larger transcript with a warning instead of failing the pass, and keeps any session it already archived from that file. Sync reads a whole transcript into memory, so a higher cap also raises memory use. After raising it, restart the daemon; the next full sync imports transcripts that now fit. |
 | `resolve_push_links` | Look up GitHub pull requests for pushed branches in full-content archives (default `false`); sends repository and branch names to GitHub using GitHub CLI 2.48 or later. See [pull request links](/docs/session-api/#pull-request-links). |
 | `disable_commit_trailer_scan` | Skip periodic `git log` commit-trailer scans across local repositories (default `false`). Previously recorded commit links remain available in `agentsview why`, `agentsview session commits`, and the commit-link API. Takes effect after a daemon restart. See [Git trailer links](/docs/session-api/#git-trailer-links). |
-| `github_token`                      | Optional saved GitHub token for Gist publishing                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `github_token`                      | Optional saved GitHub token for Analytics Outcomes pull-request totals                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `result_content_blocked_categories` | Tool categories whose result content is not stored (default: `["Read", "Glob"]`). Changes apply to new ingestion and full rebuilds; see [storage maintenance](/docs/data/#storage-maintenance) for existing source-backed sessions.                                                                                                                                                                                                                                              |
 | `tool_result_images`                | Retain supported inline tool-result image blocks with `"keep"` (default), or store readable `agentsview_image` placeholders and drop pasted prompt images with `"drop"`, or move supported images to the local asset store with `"offload"`. The setting affects future ingestion and sessions that a full resync reads again from source files; under `"drop"`, content taken from the archive keeps its images; move existing images, remove them, or compact the archive in **Settings > Privacy & storage** (or use `db migrate --images`, `db strip --images`, and `db compact`). Image removal also deletes unused asset files. Policy changes require a daemon restart. |
 | `archive_content`                   | How much of each session the archive stores: `"full"` (default), `"transcripts"`, or `"usage"`; changes require a daemon restart — see [Archive content](#archive-content)                                                                                                                                                                                                                                                                                                       |
@@ -416,15 +416,13 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `[model_aliases]`                   | Model names mapped to display groups. See [Model aliases](/docs/token-usage/#model-aliases).                                                                                                                                                                                                                                                                                                                                                                                     |
 | `[raw_sync]`                        | Hosted raw capture mode; set `hosted = true` to stop local derivation while `source raw` uploads continue — see [Hosted raw capture mode](#hosted-raw-capture-mode)                                                                                                                                                                                                                                                                                                              |
 
-AgentsView generates `cursor_secret` automatically on first run. For Gist
-publishing, it checks a saved `github_token` first. For local browser requests
-with no saved token, it then tries `AGENTSVIEW_GITHUB_TOKEN` and finally
-`gh auth token` from the GitHub CLI. Local users usually only need to run
-`gh auth login`. For remote or proxied access, save a `github_token` on the web
-UI **Settings** page or send it to `POST /api/v1/config/github` when you want
-AgentsView to publish gists. You can also set remote access fields on the
-**Settings** page or with CLI flags. See [Remote Access](/docs/remote-access/)
-for details.
+AgentsView generates `cursor_secret` automatically on first run. For GitHub
+pull-request totals in Analytics, it checks a saved `github_token` first. For
+local browser requests with no saved token, it then checks
+`AGENTSVIEW_GITHUB_TOKEN`. For remote or proxied access, save a `github_token`
+on the web UI **Settings** page or send it to `POST /api/v1/config/github`. You
+can also set remote access fields on the **Settings** page or with CLI flags.
+See [Remote Access](/docs/remote-access/) for details.
 
 `agentsview daemon start` and `agentsview daemon restart` load the normal
 effective configuration from `config.toml` and supported environment variables,
@@ -3355,7 +3353,6 @@ Optional features that send data externally when you enable them:
 - [Generated insights](/docs/recall/#current-surface) sends scoped session
     content to the configured endpoint when `[insights]` sets `endpoint` and
     `model`, or to the selected agent CLI when neither is set.
-- [Publish to Gist](/docs/usage/#publish-to-gist) uploads a session to GitHub.
 
 Automatic outbound requests include update checks and pricing refreshes:
 

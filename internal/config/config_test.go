@@ -2966,10 +2966,6 @@ db_path = "~/vectors.db"
 [recall.extract.prompts]
 dir = "~/recall-prompts"
 
-[terminal]
-mode = "custom"
-custom_bin = "~/bin/terminal"
-
 [agent.codex]
 binary = "~/bin/codex"
 sandbox = "~/bin/sandbox"
@@ -2984,8 +2980,6 @@ sandbox = "~/bin/sandbox"
 	assert.Equal(t, filepath.Join(home, "vectors.db"), cfg.Vector.DBPath)
 	assert.Equal(t, filepath.Join(home, "recall-prompts"),
 		cfg.Recall.Extract.Prompts.Dir)
-	assert.Equal(t, filepath.Join(home, "bin", "terminal"),
-		cfg.Terminal.CustomBin)
 	assert.Equal(t, filepath.Join(home, "bin", "codex"),
 		cfg.Agent["codex"].Binary)
 	assert.Equal(t, filepath.Join(home, "bin", "sandbox"),

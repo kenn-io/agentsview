@@ -9,10 +9,8 @@ import (
 	"fmt"
 	"html"
 	"html/template"
-	"io"
 	"math"
 	"net/http"
-	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -30,28 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/stringutil"
-	"go.kenn.io/kit/consolewindow"
 )
-
-// gistResponse represents the relevant fields from GitHub's
-// Create Gist API response.
-type gistResponse struct {
-	ID      string `json:"id"`
-	HTMLURL string `json:"html_url"`
-	Owner   struct {
-		Login string `json:"login"`
-	} `json:"owner"`
-}
-
-var ghAuthTokenOutput = func(ctx context.Context, host string) ([]byte, error) {
-	args := []string{"auth", "token"}
-	if host != "" {
-		args = append(args, "--hostname", host)
-	}
-	cmd := consolewindow.CommandContext(ctx, "gh", args...)
-	cmd.Stderr = io.Discard
-	return cmd.Output()
-}
 
 func githubHTTPClient(timeout time.Duration) *http.Client {
 	transport := http.DefaultTransport
@@ -64,90 +41,16 @@ func githubHTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
-func createGist(
-	ctx context.Context,
-	token, filename, description, content string,
-	public bool,
-) (*gistResponse, error) {
-	return createGistWithURL(
-		ctx,
-		"https://api.github.com/gists",
-		token, filename, description, content, public,
-	)
-}
-
-func createGistWithURL(
-	ctx context.Context,
-	apiURL, token, filename, description, content string,
-	public bool,
-) (*gistResponse, error) {
-	payload, err := json.Marshal(map[string]any{
-		"description": description,
-		"public":      public,
-		"files": map[string]any{
-			filename: map[string]string{"content": content},
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("marshaling gist payload: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		apiURL,
-		strings.NewReader(string(payload)))
-	if err != nil {
-		return nil, fmt.Errorf("creating gist request: %w", err)
-	}
-	req.Header.Set("Authorization", "token "+token)
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "agentsview")
-
-	client := githubHTTPClient(30 * time.Second)
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("github request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 512))
-		if err != nil {
-			return nil, fmt.Errorf("github API error: %d: reading body: %w", resp.StatusCode, err)
-		}
-		return nil, fmt.Errorf("github API error: %d: %s",
-			resp.StatusCode, string(body))
-	}
-
-	var result gistResponse
-	if err := json.UnmarshalRead(resp.Body, &result); err != nil {
-		return nil, fmt.Errorf("parsing github response: %w", err)
-	}
-	return &result, nil
-}
-
-// ResolveGitHubToken returns the saved token, or one from the environment or the
-// GitHub CLI, which only a local caller may use. Name the host for a token that
-// goes to its API. Without a host, the CLI picks one, which can be a GitHub
-// Enterprise server.
-func ResolveGitHubToken(ctx context.Context, configured, host string, local bool) string {
+// ResolveGitHubToken returns the saved token, or the environment token for
+// local callers.
+func ResolveGitHubToken(configured string, local bool) string {
 	if token := strings.TrimSpace(configured); token != "" {
 		return token
 	}
 	if !local {
 		return ""
 	}
-	if token := strings.TrimSpace(os.Getenv("AGENTSVIEW_GITHUB_TOKEN")); token != "" {
-		return token
-	}
-
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := ghAuthTokenOutput(cctx, host)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(os.Getenv("AGENTSVIEW_GITHUB_TOKEN"))
 }
 
 func ValidateGitHubToken(ctx context.Context, token string) (string, error) {
@@ -1292,15 +1195,6 @@ func insightExportTitle(insight *annotationdb.Insight) string {
 	return insightTypeLabel(insight.Type) + " Insight"
 }
 
-func InsightDescription(insight *annotationdb.Insight) string {
-	return fmt.Sprintf(
-		"Insight: %s - %s - %s",
-		insightTypeLabel(insight.Type),
-		insightProjectLabel(insight.Project),
-		insightDateRangeLabel(insight.DateFrom, insight.DateTo),
-	)
-}
-
 func insightTypeLabel(insightType string) string {
 	switch insightType {
 	case "daily_activity":
@@ -1329,43 +1223,11 @@ func insightDateRangeLabel(dateFrom, dateTo string) string {
 	return dateFrom + " to " + dateTo
 }
 
-func HTMLGist(
-	ctx context.Context,
-	token, filename, description, htmlContent string,
-	public bool,
-) (*PublishResponse, error) {
-	gist, err := createGist(ctx, token, filename, description, htmlContent, public)
-	if err != nil {
-		return nil, err
-	}
-	if gist.ID == "" || gist.HTMLURL == "" {
-		return nil, errors.New("GitHub API returned incomplete gist data")
-	}
-	encoded := url.PathEscape(filename)
-	rawURL := fmt.Sprintf(
-		"https://gist.githubusercontent.com/%s/%s/raw/%s",
-		gist.Owner.Login, gist.ID, encoded,
-	)
-	return &PublishResponse{
-		GistID:  gist.ID,
-		GistURL: gist.HTMLURL,
-		ViewURL: "https://htmlpreview.github.io/?" + rawURL,
-		RawURL:  rawURL,
-	}, nil
-}
-
 func derefString(value *string) string {
 	if value == nil {
 		return ""
 	}
 	return *value
-}
-
-type PublishResponse struct {
-	GistID  string `json:"gist_id"`
-	GistURL string `json:"gist_url"`
-	ViewURL string `json:"view_url"`
-	RawURL  string `json:"raw_url"`
 }
 
 // Messages masks detected secrets in messages that leave the archive

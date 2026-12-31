@@ -629,8 +629,9 @@ ______________________________________________________________________
 
 ### `POST /api/v1/sessions/{id}/resume`
 
-Resume a local session in its native agent, or return the command that
-AgentsView would run. This HTTP-only endpoint backs the web UI's resume menu.
+Build the command string to resume a session in its native agent. This HTTP-only
+endpoint backs the web UI's resume menu and never spawns a local terminal or
+process on the server.
 
 ```http
 POST /api/v1/sessions/{id}/resume
@@ -642,9 +643,7 @@ Request body:
 {
   "skip_permissions": false,
   "fork_session": false,
-  "from_ordinal": 17,
-  "command_only": false,
-  "opener_id": ""
+  "from_ordinal": 17
 }
 ```
 
@@ -652,8 +651,6 @@ Response:
 
 ```json
 {
-  "launched": true,
-  "terminal": "Terminal",
   "command": "cd /repo && claude --resume abc-123",
   "cwd": "/repo"
 }
@@ -663,31 +660,13 @@ For a session recorded in a Windows folder, `command` uses PowerShell syntax,
 such as
 `Set-Location -LiteralPath 'C:\repo' -ErrorAction Stop; claude --resume abc-123`.
 
-Setting `command_only: true` returns the command without launching a terminal.
-If a launch attempt fails, the response still includes the command along with
-`launched: false` and an `error` code such as `no_terminal_found`,
-`terminal_launch_failed`, `desktop_launch_failed`, `unsupported_opener`, or
-`launch_failed`. Read-only local mode can still return commands, while remote
-sessions and read-only remote serving cannot launch local programs.
-
-Pass `opener_id` with an ID from `GET /api/v1/openers` to launch a specific
-installed terminal or opener, such as `claude-desktop`. Omit `opener_id` to
-use the default terminal configured in [Settings](/docs/usage/#settings); on
-Windows, Auto opens a PowerShell window in the session folder, including for
-message-point forks. On
-macOS, `opener_id: "rex"` focuses an existing
-[Rex](https://www.superlogical.com/rex) pane running the session when Rex has a
-resume record for it, or starts the resume command in a new Rex tab;
-`fork_session: true` always opens a new tab. See
-[Resuming in Rex](/docs/usage/#resuming-in-rex) for Rex setup and limits.
-
 For Claude Code sessions, passing `fork_session: true` without `from_ordinal`
 appends Claude's native `--fork-session` flag to the normal resume command.
 Passing both `fork_session: true` and `from_ordinal` creates a message-point
 fork: AgentsView renders the transcript through that message ordinal into a
-temporary prompt and runs `claude < prompt` from the resolved session working
-directory. Message-point forks work only for Claude, require `fork_session`,
-reject `opener_id`, and return `404` if the ordinal is not present.
+temporary prompt file and returns `claude < prompt` from the resolved session
+working directory. Message-point forks work only for Claude, require
+`fork_session`, and return `404` if the ordinal is not present.
 
 ______________________________________________________________________
 

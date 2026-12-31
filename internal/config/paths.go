@@ -40,7 +40,6 @@ func expandLocalPaths(cfg *Config) error {
 		name  string
 		value *string
 	}{
-		{"terminal custom binary", &cfg.Terminal.CustomBin},
 		{"proxy binary", &cfg.Proxy.Bin},
 		{"proxy TLS certificate", &cfg.Proxy.TLSCert},
 		{"proxy TLS key", &cfg.Proxy.TLSKey},
