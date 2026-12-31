@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { SessionsPage } from "./pages/sessions-page";
 
 const activeRoutes = new WeakMap<Page, Set<Promise<void>>>();
@@ -516,9 +516,13 @@ test("usage figures stay clear of the health grade on a phone", async ({ page })
   }
 });
 
-// Opens a resumable session at 320px with a long model name, a terminal
+// Opens a resumable session with a long model name, a terminal
 // opener, and the given interface language.
-async function openPhoneHeader(page: Page, locale: string) {
+async function openPhoneHeader(
+  page: Page,
+  locale: string,
+  { width = 320, model = "claude-opus-4-6-20260101-extended-context", effort = "high" } = {},
+) {
   await page.addInitScript((value) => {
     localStorage.setItem("agentsview-locale", value);
   }, locale);
@@ -527,8 +531,8 @@ async function openPhoneHeader(page: Page, locale: string) {
     const body = await response.json();
     for (const message of body.messages ?? []) {
       if (message.role !== "assistant") continue;
-      message.model = "claude-opus-4-6-20260101-extended-context";
-      message.reasoning_effort = "high";
+      message.model = model;
+      message.reasoning_effort = effort;
     }
     await route.fulfill({ response, json: body });
   });
@@ -539,10 +543,12 @@ async function openPhoneHeader(page: Page, locale: string) {
       },
     }),
   );
-  await page.setViewportSize({ width: 320, height: 800 });
+  await page.setViewportSize({ width, height: 800 });
   await page.goto(`/sessions/${PHONE_SESSION}`);
   await expect(page.locator(".model-badge")).toBeVisible();
-  await expect(page.locator(".session-breadcrumb .open-group")).toBeVisible();
+  const header = page.locator(".session-breadcrumb");
+  await expect(header.locator(".open-group")).toBeVisible();
+  return header;
 }
 
 // Reads the phone header in one layout pass: the metadata viewport and
@@ -585,6 +591,109 @@ async function expectPhoneHeaderFits(page: Page, state: string) {
 
 // Show classic scrollbars using Playwright's configured browser, including CI's remote browser.
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
+test.describe("phone session details", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  const longModel = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
+
+  async function expectDetails(header: Locator) {
+    for (const selector of [
+      ".cost-badge",
+      ".grade-badge",
+      ".malformed-badge",
+      ".token-badge--mobile",
+    ]) {
+      await expect(header.locator(selector)).toBeVisible();
+    }
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await trackRoute(page, `**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          parser_malformed_lines: 12,
+          health_grade: "B",
+          total_output_tokens: 1234567,
+          has_total_output_tokens: true,
+        },
+      });
+    });
+  });
+
+  async function boxOf(control: Locator) {
+    return (await control.boundingBox())!;
+  }
+
+  const middle = (box: { y: number; height: number }) => box.y + box.height / 2;
+
+  test("tapping the model reveals its full name and effort before and after rotating the phone", async ({
+    page,
+  }) => {
+    const header = await openPhoneHeader(page, "en", { model: longModel, effort: "medium" });
+    await expectDetails(header);
+    const model = header.locator("button.model-badge");
+    const name = model.locator(".model-badge__model");
+    await expect(name).toHaveText(longModel);
+    // Measure five characters of width, including the ellipsis.
+    const visible = await name.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const button = el.closest("button")!.getBoundingClientRect();
+      const context = document.createElement("canvas").getContext("2d")!;
+      context.font = getComputedStyle(el).font;
+      return (
+        (Math.min(box.right, button.right) - Math.max(box.left, button.left)) /
+        context.measureText("0").width
+      );
+    });
+    expect(visible).toBeGreaterThanOrEqual(4.99);
+    const panel = page.getByRole("dialog", { name: "Model" });
+    for (const width of [320, 844]) {
+      if (width === 844) await page.setViewportSize({ width, height: 390 });
+      await model.tap();
+      await expect(panel).toContainText(longModel);
+      await expect(panel).toContainText("medium");
+      await expect(panel).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(header).toBeVisible();
+    }
+  });
+
+  for (const width of [320, 390]) {
+    test(`cost and grade stay in view as details scroll at ${width}px`, async ({ page }) => {
+      const header = await openPhoneHeader(page, "en", {
+        width,
+        model: longModel,
+        effort: "medium",
+      });
+      await expectDetails(header);
+      expect((await boxOf(header)).height).toBe(77);
+      const find = await boxOf(header.locator(".find-btn"));
+      expect(middle(await boxOf(header.locator(".model-badge")))).toBeCloseTo(middle(find), 0);
+      const strip = header.locator(".meta-groups");
+      const view = await boxOf(strip);
+      const cost = header.locator(".cost-badge");
+      const grade = header.locator(".grade-badge");
+      const price = await boxOf(cost);
+      const chip = await boxOf(grade);
+      expect(price.x).toBeGreaterThanOrEqual(view.x + view.width);
+      expect(chip.x).toBeGreaterThanOrEqual(price.x + price.width);
+      expect(chip.x + chip.width).toBeLessThanOrEqual(
+        (await boxOf(header.locator(".phone-actions"))).x,
+      );
+      await expect(cost).toBeInViewport({ ratio: 1 });
+      await expect(grade).toBeInViewport({ ratio: 1 });
+      await strip.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+      expect(await strip.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+      expect(await boxOf(cost)).toEqual(price);
+      expect(await boxOf(grade)).toEqual(chip);
+    });
+  }
+});
+
 for (const locale of PHONE_LOCALES) {
   test(`the 320px header keeps its metadata scrollable and its controls on screen in ${locale}`, async ({
     page,

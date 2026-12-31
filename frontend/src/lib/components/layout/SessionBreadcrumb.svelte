@@ -207,6 +207,10 @@
   const twoRowQuery = new MediaQuery("min-width: 641px");
   const wideQuery = new MediaQuery("min-width: 1100px");
   const twoRowHeader = $derived(twoRowQuery.current);
+  // Touch can't hover for the full model name, so it taps: on phones, and on
+  // wider touch screens such as a phone held sideways.
+  const touchQuery = new MediaQuery("pointer: coarse");
+  const tapModel = $derived(!twoRowHeader || touchQuery.current);
   const controlsOnTitleRow = $derived(
     !twoRowQuery.current || wideQuery.current || ui.isMobileViewport,
   );
@@ -405,7 +409,7 @@
             {agentLabel(session.agent, session.agent_label)}
           </span>
           {#if mainModelInfo.model}
-            {#if twoRowHeader}
+            {#if !tapModel}
               <span
                 class="model-badge"
                 class:model-badge--with-effort={mainModelInfo.reasoningEffort}
@@ -849,6 +853,33 @@
     margin-left: 4px;
   }
 
+  /* Where the model is tapped for its full name. The padding makes a 24px
+     target. */
+  button.model-badge {
+    padding-block: 4px;
+    border: 0;
+    font-family: inherit;
+    line-height: 16px;
+    cursor: pointer;
+    text-decoration: underline dotted;
+    text-decoration-thickness: 1px;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    text-underline-offset: 3px;
+  }
+
+  button.model-badge:hover,
+  button.model-badge:global([aria-expanded="true"]) {
+    color: var(--text-secondary);
+    text-decoration-color: currentColor;
+  }
+
+  /* The padding keeps the underline inside each span's clip. */
+  .model-badge__model,
+  .model-badge__effort {
+    padding-bottom: 3px;
+    margin-bottom: -3px;
+  }
+
   .actions-wrapper {
     position: relative;
     display: flex;
@@ -973,6 +1004,13 @@
     .session-time,
     .cost-badge {
       line-height: 16px;
+    }
+
+    /* The target grows downward, as the grade's does, so the row keeps its
+       height. */
+    button.model-badge {
+      margin-block: -1px -7px;
+      padding-block: 1px 7px;
     }
 
     /* In a very narrow pane the buttons wrap below the View trigger rather
@@ -1169,51 +1207,17 @@
       display: contents;
     }
 
-    /* The model fills the strip and the other details scroll in after it.
-       Tapping it shows the full name. The padding makes a 24px target. */
+    /* The model fills the strip and the other details scroll in after it. */
     .model-badge {
       max-width: 100%;
       flex-shrink: 0;
     }
 
-    button.model-badge {
-      padding-block: 4px;
-      border: 0;
-      font-family: inherit;
-      line-height: 16px;
-      cursor: pointer;
-      text-decoration: underline dotted;
-      text-decoration-thickness: 1px;
-      text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
-      text-underline-offset: 3px;
-    }
-
-    button.model-badge:hover,
-    button.model-badge:global([aria-expanded="true"]) {
-      color: var(--text-secondary);
-      text-decoration-color: currentColor;
-    }
-
-    /* Short of room, the name is cut to five characters before the effort.
-       The padding keeps the underline inside each span's clip. */
-    .model-badge__model,
-    .model-badge__effort {
-      padding-bottom: 3px;
-      margin-bottom: -3px;
-    }
-
-    /* The name may run into the button's 4px right padding, so a narrow
-       strip still shows five characters. */
+    /* Short of room, the name gives way before the effort, keeping at least
+       five characters' width, ellipsis included. It may run into the button's
+       4px right padding to keep that width. */
     .model-badge__model {
       min-width: min(100% + 4px, 5ch);
-      flex-shrink: 1000;
-    }
-
-    .model-badge__effort {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      flex-shrink: 1;
     }
 
     /* A very large cost wraps inside the row. */
