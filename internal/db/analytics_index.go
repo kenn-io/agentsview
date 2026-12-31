@@ -25,8 +25,8 @@ func (db *DB) refreshStatistics(ctx context.Context) error {
 		return err
 	}
 	var tables []string
-	if err := db.runDeferredWriterStep(ctx, "refresh_statistics", func(w *WriteHandle) (err error) {
-		tables, err = staleTablesLocked(ctx, w)
+	if err := db.runDeferredWriterTurns(ctx, func(turnCtx context.Context, w *WriteHandle) (err error) {
+		tables, err = staleTablesLocked(turnCtx, w)
 		return err
 	}); err != nil {
 		return err
@@ -51,9 +51,7 @@ func (db *DB) refreshStatistics(ctx context.Context) error {
 			}
 		}
 	}
-	return db.runDeferredWriterStep(ctx, "refresh_statistics", func(w *WriteHandle) error {
-		return finishStatisticsLocked(ctx, w)
-	})
+	return db.runDeferredWriterTurns(ctx, finishStatisticsLocked)
 }
 
 func buildAnalyticsIndexLocked(ctx context.Context, w *WriteHandle) error {
@@ -140,6 +138,10 @@ func staleTablesLocked(ctx context.Context, w *WriteHandle) ([]string, error) {
 	return tables, nil
 }
 
+func statisticsName(name string) string {
+	return `main."` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
 func statisticsTargets(ctx context.Context, q MessageRowsQuerier, table string) ([]string, error) {
 	// SQLite records WITHOUT ROWID primary keys under the table name.
 	rows, err := q.QueryContext(ctx, `SELECT name FROM pragma_table_list WHERE schema = 'main' AND name = ? AND wr`, table)
@@ -147,26 +149,38 @@ func statisticsTargets(ctx context.Context, q MessageRowsQuerier, table string) 
 		return nil, err
 	}
 	whole, err := ScanStrings(rows)
-	if err != nil || len(whole) > 0 {
-		return whole, err
+	if err != nil {
+		return nil, err
 	}
 
-	// SQLite can overestimate density from a packed first page. Rowids
-	// bound the count cheaply, but may have gaps after session rewrites.
+	// Rewrites can drive rowids far above the row count. Use maintained
+	// totals where available, otherwise rule out growth by the rowid span
+	// before counting. Separate min and max let SQLite seek both ends.
+	from := " FROM " + statisticsName(table)
+	actual := "(SELECT count(*)" + from + ")"
+	withoutRowID := len(whole) != 0
+	switch {
+	case table == "messages":
+		actual = `(SELECT value FROM stats WHERE key = 'message_count')`
+	case table == "sessions":
+		actual = `(SELECT value FROM stats WHERE key = 'session_count')`
+	case !withoutRowID:
+		actual = `CASE WHEN (SELECT max(rowid)` + from + `) - (SELECT min(rowid)` + from + `) + 1 > 10 * smallest THEN ` + actual + ` ELSE 0 END`
+	}
+
 	// Refresh partial indexes first so a stale full index still signals
 	// growth if we stop before finishing them.
-	from := ` FROM main."` + strings.ReplaceAll(table, `"`, `""`) + `"`
 	rows, err = q.QueryContext(ctx, `WITH indexes AS (
 		SELECT i.name, i.partial, CAST(s.stat AS INTEGER) AS saved
-		FROM pragma_index_list(?1) i LEFT JOIN sqlite_stat1 s ON s.tbl = ?1 AND s.idx = i.name
+		FROM pragma_index_list(?1) i LEFT JOIN sqlite_stat1 s
+			ON s.tbl = ?1 AND s.idx = CASE WHEN ?2 AND i.origin = 'pk' THEN ?1 ELSE i.name END
 	), baseline AS (
-		SELECT count(*) FILTER (WHERE NOT partial) AS full_indexes,
+		SELECT count(*) FILTER (WHERE NOT partial AND NOT ?2) AS full_indexes,
 			coalesce(min(saved) FILTER (WHERE NOT partial),
 				(SELECT CAST(stat AS INTEGER) FROM sqlite_stat1 WHERE tbl = ?1 AND idx IS NULL)) AS smallest
 		FROM indexes
 	), growth AS MATERIALIZED (
-		SELECT *, CASE WHEN smallest IS NOT NULL AND (SELECT max(rowid)`+from+`) > 10 * smallest
-			THEN (SELECT count(*)`+from+`) ELSE 0 END AS actual FROM baseline
+		SELECT *, CASE WHEN smallest IS NOT NULL THEN `+actual+` ELSE 0 END AS actual FROM baseline
 	)
 	SELECT name FROM (
 		SELECT name, partial FROM indexes, growth
@@ -175,7 +189,7 @@ func statisticsTargets(ctx context.Context, q MessageRowsQuerier, table string) 
 		UNION ALL
 		SELECT ?1, 0 FROM growth WHERE full_indexes = 0 AND
 			(smallest IS NULL OR actual > 10 * smallest OR EXISTS (SELECT 1 FROM indexes WHERE saved IS NULL))
-	) ORDER BY partial DESC`, table)
+	) ORDER BY partial DESC`, table, withoutRowID)
 	if err != nil {
 		return nil, fmt.Errorf("selecting statistics for %s: %w", table, err)
 	}
@@ -184,7 +198,7 @@ func statisticsTargets(ctx context.Context, q MessageRowsQuerier, table string) 
 
 func analyzeLocked(ctx context.Context, w *WriteHandle, name string) error {
 	w.owner.Mu.setStep("analyze")
-	if _, err := w.Exec(ctx, `PRAGMA analysis_limit = 500; ANALYZE main."`+strings.ReplaceAll(name, `"`, `""`)+`"`); err != nil {
+	if _, err := w.Exec(ctx, `PRAGMA analysis_limit = 500; ANALYZE `+statisticsName(name)); err != nil {
 		return fmt.Errorf("analyzing %s: %w", name, err)
 	}
 	return nil

@@ -1699,14 +1699,16 @@ narrow sessions first and join `tool_call_files` through
 Writable opens and completed bulk index builds ask SQLite which tables need
 statistics with `PRAGMA optimize = 0x10013`. They also check for full indexes
 whose saved counts differ by more than 10× after an interrupted refresh.
-They analyze missing indexes and confirm growth above 10× with `max(rowid)`,
-then `count(*)` only if needed. Shrinkage alone waits for a full resync.
+They analyze missing indexes and confirm growth above 10× using the session
+and message totals. For other tables, count rows only if the range of row IDs
+allows that much growth or the table has no row IDs. Shrinkage alone waits for
+a full resync.
 
 On growth, refresh partial indexes first, then full indexes more than 10×
 behind. Analyze tables without a rowid or a full index as a unit. Limit
 samples to 500. The daemon checks growth on a reader and releases the writer
-between scans. Each scan gets ten seconds and each retry gets 10% more time.
-A timeout repeats only that scan.
+between scans. Discovery, each scan, and the final reload each get ten
+seconds. A timeout retries only that step with 10% more time.
 
 Skip `*_fts_data` tables during analysis. Afterward,
 the writer raises small `*_fts_data` row estimates and reloads statistics so

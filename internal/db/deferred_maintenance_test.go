@@ -939,3 +939,34 @@ func TestSettledDaemonStatistics(t *testing.T) {
 	require.NotContains(t, candidates, `ANALYZE "main"."tool_result_events"`)
 	check("idx_tool_result_events_call", "idx_tool_result_events_identity", "idx_tool_result_events_terminal", "idx_tool_result_events_reporting_hour")
 }
+
+func TestWholeTableStatisticsTargets(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, d.Close()) })
+
+	_, err = d.Writer().Exec(ctx, `
+		CREATE TABLE keyed(id INTEGER PRIMARY KEY) WITHOUT ROWID;
+		CREATE TABLE "partial""only"(id INTEGER PRIMARY KEY);
+		CREATE INDEX even_ids ON "partial""only"(id) WHERE id%2=0;
+		WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+		INSERT INTO keyed SELECT i FROM n;
+		INSERT INTO "partial""only" SELECT id FROM keyed`)
+	require.NoError(t, err)
+	for _, table := range []string{"keyed", `partial"only`} {
+		check := func(want ...string) {
+			t.Helper()
+			got, err := statisticsTargets(ctx, d.Reader(), table)
+			require.NoError(t, err)
+			assert.Equal(t, want, got, table)
+		}
+		check(table)
+		require.NoError(t, analyzeLocked(ctx, d.Writer(), table))
+		check()
+		_, err := d.Writer().Exec(ctx, `UPDATE sqlite_stat1 SET stat='1' WHERE tbl=? AND (idx IS NULL OR idx=tbl)`, table)
+		require.NoError(t, err)
+		check(table)
+	}
+}
