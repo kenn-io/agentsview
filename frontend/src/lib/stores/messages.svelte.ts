@@ -276,16 +276,10 @@ export class MessagesStore {
     this.loadError = failureMessage(err);
   }
 
-  /** A history read landed, which settles an earlier history failure. A
-   * failed transcript load stays until a load or reload lands, because that
-   * read is the one that publishes the session's read-progress token. */
+  /** One successful page clears a history error. Only a transcript load or
+   * reload can clear a load error and publish the read-progress token. */
   private historyRecovered() {
-    if (
-      this.loadErrorKind === "older" ||
-      (this.loadErrorKind === "history" && this.historyComplete)
-    ) {
-      this.loadError = null;
-    }
+    if (this.loadErrorKind !== "load") this.loadError = null;
   }
 
   /** Repeat the read behind loadError. */

@@ -1686,6 +1686,19 @@ describe("MessagesStore", () => {
       expect(api.getSession).toHaveBeenCalledTimes(2);
     });
 
+    it("clears a jump timeout when the target loads with older pages still unread", async () => {
+      transcript(5000);
+      await messages.loadSession("s1");
+      api.changes.mockRejectedValueOnce(new Error("request timed out"));
+      await messages.ensureOrdinalLoaded(3500);
+      expect(messages.loadError).toBe("request timed out");
+
+      await messages.ensureOrdinalLoaded(3500);
+      expect(messages.messages.some((row) => row.ordinal === 3500)).toBe(true);
+      expect(messages.hasOlder).toBe(true);
+      expect(messages.loadError).toBeNull();
+    });
+
     it("keeps a failed find through live updates until list Retry finishes", async () => {
       const server = transcript(5000);
       await messages.loadSession("s1");
@@ -1695,7 +1708,6 @@ describe("MessagesStore", () => {
         .mockRejectedValueOnce(new Error("lost page"));
       await messages.ensureHistoryLoaded();
       await messages.reload();
-      await messages.loadOlder();
       expect(messages.loadError).toBe("lost page");
       const retry = messages.retryLoad();
       expect(messages.loadError).toBe("lost page");
