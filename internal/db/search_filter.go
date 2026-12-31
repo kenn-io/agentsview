@@ -419,7 +419,7 @@ var FTSSyntaxDB = sync.OnceValue(func() *sql.DB {
 		return nil
 	}
 	conn.SetMaxOpenConns(1)
-	if _, err := conn.Exec("CREATE VIRTUAL TABLE f USING fts5(content, rendered)"); err != nil {
+	if _, err := conn.ExecContext(context.Background(), "CREATE VIRTUAL TABLE f USING fts5(content, rendered)"); err != nil {
 		conn.Close()
 		return nil
 	}

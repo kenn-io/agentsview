@@ -432,8 +432,8 @@ github.com/yuin/goldmark/v2 v2.2.1 h1:eMEwoRzgYbBlKWfk+lC0qdM60u/Vj8urUlXM0enygk
 github.com/yuin/goldmark/v2 v2.2.1/go.mod h1:G6M4/qOFtfn01/o14BU1UR2Lo5N3S9Qo7xCuz/sHjGQ=
 github.com/yusufpapurcu/wmi v1.2.4 h1:zFUKzehAFReQwLys1b/iSMl+JQGSCSjtVqQn9bBrPo0=
 github.com/yusufpapurcu/wmi v1.2.4/go.mod h1:SBZ9tNy3G9/m5Oi98Zks0QjeHVDvuK0qfxQmPyzfmi0=
-go.kenn.io/docbank v0.22.1-0.20261231084112-9fc3e81afd5c h1:u6xMXQa3Ijb1sUUuxYRXQ7DAhAchE8QLfVeD4PJFuuU=
-go.kenn.io/docbank v0.22.1-0.20261231084112-9fc3e81afd5c/go.mod h1:MvZH83K7z9QLSZ1YoIu1c+CxfyXMYdWyaYeSZ155pf0=
+go.kenn.io/docbank v0.22.1-0.20261231152744-a59fdfbedffe h1:f5NJV36WQ2fNdtjcnOtliNHTQMZPgyNpjUddKJG9o24=
+go.kenn.io/docbank v0.22.1-0.20261231152744-a59fdfbedffe/go.mod h1:QtWJOJiYrAXhdgsgpayaedbKKPKyfiLNN9gP/qzjfAI=
 go.kenn.io/kata v0.28.0 h1:NlxV0zGX3XlWHrELEKelA/PLLRzPfOYVFGXnWDKbOt0=
 go.kenn.io/kata v0.28.0/go.mod h1:Ir7u2yEj3waNBu40dbbcnxHw/BsnTLWh7m6Vfp6TPZo=
 go.kenn.io/kennembed v0.6.0 h1:3Qp7/XmnmKq1FNE1DoCPGnvfeRtQVThvBfA2FX39fmg=
