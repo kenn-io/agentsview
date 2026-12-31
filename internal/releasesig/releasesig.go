@@ -8,9 +8,8 @@
 // compiled into the binary, so a check does not trust anything served next
 // to the release.
 //
-// Rotating the key requires shipping the new public key in a release
-// before any release is signed with it. Binaries that do not know the new
-// key refuse every release signed only by it.
+// Before you change a key, read the release signing key section in
+// docs/agents/build.md. A binary refuses releases signed by a key it lacks.
 package releasesig
 
 import (
