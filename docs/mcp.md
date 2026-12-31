@@ -234,11 +234,9 @@ telemetry is available. Its `ready`, `partial`, `unavailable`, or `unknown`
 states come from the same provider that populates the compact `coverage` object
 on every successful `search_content` response, while older remote servers report
 `unknown` with an `unsupported` reason. Search replies omit semantic counts.
-If the active index matches the configured model, `coverage.semantic` reports
-`ready` with reason `counts_unavailable` even while indexing continues. Use
-`get_memory_status` for local counts and a `partial` state when passages are
-missing. Overall `coverage.status` can still be `partial`, for example when
-semantic search is off.
+When the local index matches the configured model, `coverage.semantic` reports
+`unknown` with reason `counts_unavailable`, and `coverage.status` is `partial`.
+Use `get_memory_status` to count passages and check whether the index is complete.
 
 These tools use the same schemas and backend selection as the full profile over
 both stdio and StreamableHTTP. If you omit `--profile` or pass `--profile full`, you get the complete tool list above.

@@ -528,6 +528,7 @@ func (a searcherAdapter) SemanticReadiness(
 		out.State = "unavailable"
 		out.Reason = "configuration_mismatch"
 	case !counts:
+		out.State = "unknown"
 		out.Reason = "counts_unavailable"
 	case generation.Missing > 0:
 		out.State = "partial"

@@ -1145,16 +1145,16 @@ func TestSearcherAdapterSemanticReadinessCoverageAndCompatibility(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, db.SemanticReadiness{State: "unavailable", Reason: "configuration_mismatch"}, status)
 
-	checkReady := func() {
+	checkUnmeasured := func() {
 		t.Helper()
 		status, err := adapter.SemanticReadiness(t.Context(), false)
 		require.NoError(t, err)
-		assert.Equal(t, db.SemanticReadiness{State: "ready", Reason: "counts_unavailable"}, status)
+		assert.Equal(t, db.SemanticReadiness{State: "unknown", Reason: "counts_unavailable"}, status)
 	}
-	checkReady()
+	checkUnmeasured()
 	_, err = raw.ExecContext(t.Context(), `DROP TABLE message_vectors_stamps`)
 	require.NoError(t, err)
-	checkReady()
+	checkUnmeasured()
 	_, err = adapter.SemanticReadiness(t.Context(), true)
 	require.ErrorContains(t, err, "message_vectors_stamps")
 }

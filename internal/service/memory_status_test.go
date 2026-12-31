@@ -26,7 +26,7 @@ func (s *readinessVectorSearcher) SemanticReadiness(
 ) (db.SemanticReadiness, error) {
 	s.countsRequested = append(s.countsRequested, counts)
 	if !counts {
-		return db.SemanticReadiness{State: "ready", Reason: "counts_unavailable"}, nil
+		return db.SemanticReadiness{State: "unknown", Reason: "counts_unavailable"}, nil
 	}
 	if s.blockCounts {
 		<-ctx.Done()
@@ -83,7 +83,8 @@ func TestDirectMemoryStatusOnlyCountsOnExplicitRequest(t *testing.T) {
 	assert.EqualValues(t, 9, *status.Semantic.Embedded)
 	assert.EqualValues(t, 2, *status.Semantic.Missing)
 	assert.Equal(t, status.Lexical, search.Coverage.Lexical)
-	assert.Equal(t, service.MemoryVectorStatus{Status: service.MemoryReady, Reason: "counts_unavailable"}, search.Coverage.Semantic)
+	assert.Equal(t, service.MemoryPartial, search.Coverage.Status)
+	assert.Equal(t, service.MemoryVectorStatus{Status: service.MemoryUnknown, Reason: "counts_unavailable"}, search.Coverage.Semantic)
 	_, err = backend.SearchContent(t.Context(), service.ContentSearchRequest{
 		Pattern: "still absent", Mode: "substring",
 	})
