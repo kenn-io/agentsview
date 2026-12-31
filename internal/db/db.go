@@ -143,7 +143,7 @@ END;
 const messagesAUTriggerDDL = `
 CREATE TRIGGER IF NOT EXISTS messages_au
 AFTER UPDATE OF role, content, dialogue_text ON messages
-WHEN (old.role IS NOT new.role OR old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text) BEGIN
+WHEN (old.role IS NOT new.role OR old.content IS NOT new.content OR COALESCE(old.dialogue_text, old.content) IS NOT COALESCE(new.dialogue_text, new.content)) BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
         VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(agentsview_search_text(COALESCE(old.dialogue_text, old.content))));
     INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(agentsview_search_text(COALESCE(new.dialogue_text, new.content))));

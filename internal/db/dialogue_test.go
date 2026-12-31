@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"context"
 	"testing"
 	"testing/synctest"
 
@@ -169,6 +170,36 @@ func TestRepairMessageFTSWaitsForWriter(t *testing.T) {
 		require.NoError(t, <-result)
 		assert.True(t, d.HasFTS(t.Context()))
 	})
+}
+
+func TestDialogueDedupeLeavesMessageFTSBuildUntouched(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := coretest.Open(t)
+	coretest.SeedSearchSession(t, d, "s", "project", [][2]string{{"user", "needle"}})
+	require.NoError(t, d.DropFTS(ctx))
+	_, err := d.Writer().Exec(ctx, `UPDATE messages SET dialogue_text=content, dialogue_is_content=0;
+ INSERT INTO stats(key,value) VALUES('dialogue_dedupe_cursor',0)`)
+	require.NoError(t, err)
+	d.MessageFTSRepairPending.Store(true)
+	run, cancel := context.WithCancel(ctx)
+	defer cancel()
+	d.SetRepairBatchHookForTest(cancel)
+	require.ErrorIs(t, d.RepairMessageFTS(run), context.Canceled)
+
+	// Rewriting an indexed row adds a new FTS5 segment even for identical text.
+	const segments = "SELECT count(DISTINCT segid) FROM messages_fts_build_idx"
+	var before, after int
+	require.NoError(t, d.Reader().QueryRow(ctx, segments).Scan(&before))
+	require.Positive(t, before)
+	done, err := db.DedupeDialogueBatchLockedForTest(ctx, d.Writer())
+	require.NoError(t, err)
+	require.True(t, done)
+	var deduped bool
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT dialogue_text IS NULL AND dialogue_is_content FROM messages WHERE session_id='s'").Scan(&deduped))
+	require.True(t, deduped)
+	require.NoError(t, d.Reader().QueryRow(ctx, segments).Scan(&after))
+	require.Equal(t, before, after)
 }
 
 func TestDialogueDedupePreservesOlderFTSTrigger(t *testing.T) {
