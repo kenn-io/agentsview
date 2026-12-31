@@ -357,7 +357,7 @@ func (store *Usage) captureJournaledUsageWindow(ctx context.Context, filter Usag
 	var refresh usageQuerySnapshot
 	var refreshIDs []string
 	var trusted bool
-	bulk := !kind.readsJournaledTotals() || len(lost) > usageDeferredRefreshLimit
+	bulk := !kind.readsJournaledTotals()
 	needsBulk := errors.New("usage window requires a bulk read")
 	read := func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
 		if snapshot.DatabaseID != databaseID {
@@ -369,17 +369,6 @@ func (store *Usage) captureJournaledUsageWindow(ctx context.Context, filter Usag
 				return needsBulk
 			}
 			return captureUsageQueryFrom(ctx, tx, filter, kind, snapshot)
-		}
-		if !bulk && zone.revision.Int64 < snapshot.ChangeRevision {
-			var count int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM (
-				SELECT 1 FROM usage_session_changes WHERE revision > ? AND revision <= ? LIMIT ?
-			)`, zone.revision.Int64, snapshot.ChangeRevision, usageDeferredRefreshLimit+1).Scan(&count); err != nil {
-				return err
-			}
-			if count > usageDeferredRefreshLimit {
-				return needsBulk
-			}
 		}
 		changes, err := db.LoadSessionJournalChanges(ctx, tx, "usage_session_changes", "usage", zone.revision.Int64, snapshot.ChangeRevision)
 		if err != nil {
