@@ -261,11 +261,11 @@ func TestRemoteSyncTimeLimit(t *testing.T) {
 					defer cancel()
 					ctx := syncpkg.WithWriteTurn(pass, func(lockCtx context.Context) (func(), error) {
 						// Block the first detached import wait until its grace period ends.
-						if _, timed := lockCtx.Deadline(); timed || pass.Err() != nil {
-							return func() {}, nil
+						if _, timed := lockCtx.Deadline(); !timed && pass.Err() == nil {
+							<-lockCtx.Done()
+							return nil, lockCtx.Err()
 						}
-						<-lockCtx.Done()
-						return nil, lockCtx.Err()
+						return func() {}, nil
 					})
 					_, err = hs.Run(ctx)
 				})
@@ -285,7 +285,7 @@ func TestRemoteSyncTimeLimit(t *testing.T) {
 				_, err = hs.Run(syncDeadlineContext{pass})
 			}
 			require.ErrorIs(t, err, context.DeadlineExceeded)
-			assert.NotErrorIs(t, err, context.Canceled)
+			require.NotErrorIs(t, err, context.Canceled)
 			assert.False(t, IsHostUnavailable(err))
 			assert.Equal(t, want, FailureSummary(err))
 			statuses, err := database.RemoteSyncStatuses(t.Context())
@@ -294,7 +294,7 @@ func TestRemoteSyncTimeLimit(t *testing.T) {
 		})
 	}
 	expired, cancel := context.WithDeadline(t.Context(), time.Time{})
-	defer cancel()
+	t.Cleanup(cancel)
 	for _, tc := range []struct {
 		name    string
 		ctx     context.Context
@@ -307,6 +307,7 @@ func TestRemoteSyncTimeLimit(t *testing.T) {
 		{"cleanup", expired, &PreparedCleanupError{cause: context.Canceled}, "cleanup failed", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			hs := RemoteSync{runPrepare: func(context.Context) (*PreparedRemote, error) { return nil, tc.err }}
 			_, err := hs.Run(tc.ctx)
 			assert.Contains(t, FailureSummary(err), tc.want)
