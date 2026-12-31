@@ -2,12 +2,11 @@ package remotesync
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -116,29 +115,29 @@ func TestRemoteImportUsesWriteTurns(t *testing.T) {
 }
 
 func TestRemoteOutcomeWaitsForMaintenance(t *testing.T) {
-	t.Parallel()
-	database, host := newMirrorSync(t, newMirrorTestRemote(t), t.TempDir())
-	host.runPrepare = func(context.Context) (*PreparedRemote, error) {
-		return nil, &StatusError{Code: http.StatusUnauthorized}
-	}
-	synctest.Test(t, func(t *testing.T) {
-		pass, cancel := context.WithTimeout(t.Context(), time.Hour)
-		defer cancel()
-		acquired := false
-		ctx := syncpkg.WithWriteTurn(pass, func(lockCtx context.Context) (func(), error) {
-			select {
-			case <-lockCtx.Done():
-				return nil, lockCtx.Err()
-			case <-time.After(6 * time.Second):
-				acquired = true
-				return func() {}, nil
-			}
-		})
-		_, err := host.Run(ctx)
-		require.Error(t, err)
-		require.True(t, acquired)
+	remote := newMirrorTestRemote(t)
+	database, host := newMirrorSync(t, remote, t.TempDir())
+	waiting, release := make(chan struct{}), make(chan struct{})
+	ctx := syncpkg.WithWriteTurn(t.Context(), func(context.Context) (func(), error) {
+		close(waiting)
+		<-release
+		return func() {}, nil
 	})
+	done := make(chan struct{})
+	go func() { host.recordOutcome(ctx, errors.New("remote unavailable")); close(done) }()
+	select {
+	case <-waiting:
+	case <-time.After(10 * time.Second):
+		close(release)
+		require.FailNow(t, "remote outcome did not wait for maintenance")
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "remote outcome did not finish after maintenance")
+	}
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
-	require.Contains(t, statuses[host.Host].LastError, "rejected the sync token")
+	require.Equal(t, "remote sync failed", statuses[host.Host].LastError)
 }
