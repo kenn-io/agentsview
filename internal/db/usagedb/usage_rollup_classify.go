@@ -450,20 +450,13 @@ func invalidateUsageDedupSharers(
 	if changed.isEmpty() {
 		return nil, nil
 	}
-	if err := prepareUsageDedupIdentities(ctx, runner, changed); err != nil {
-		return nil, err
-	}
-	return invalidatePreparedUsageDedupSharers(ctx, runner, excluded)
-}
-
-func prepareUsageDedupIdentities(ctx context.Context, runner usageCacheStatementRunner, changed usageDedupIdentitySet) error {
 	if _, err := runner.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS
 		usage_changed_identities(
 			kind INTEGER NOT NULL, first TEXT NOT NULL, second TEXT NOT NULL,
 			PRIMARY KEY (kind, first, second)
 		) WITHOUT ROWID;
 		DELETE FROM usage_changed_identities`); err != nil {
-		return fmt.Errorf("preparing changed usage identities: %w", err)
+		return nil, fmt.Errorf("preparing changed usage identities: %w", err)
 	}
 	rows := make([][3]any, 0,
 		len(changed.snapshot)+len(changed.sourceUUID)+len(changed.usageKey))
@@ -486,13 +479,13 @@ func prepareUsageDedupIdentities(ctx context.Context, runner usageCacheStatement
 			args = append(args, row[0], row[1], row[2])
 		}
 		if _, err := runner.ExecContext(ctx, query, args...); err != nil {
-			return fmt.Errorf("recording changed usage identities: %w", err)
+			return nil, fmt.Errorf("recording changed usage identities: %w", err)
 		}
 	}
-	return nil
+	return invalidatePreparedUsageDedupSharers(ctx, runner, excluded)
 }
 
-func findUsageDedupSharers(ctx context.Context, runner usageCacheStatementRunner, excluded map[string]bool) ([]string, error) {
+func invalidatePreparedUsageDedupSharers(ctx context.Context, runner usageCacheStatementRunner, excluded map[string]bool) ([]string, error) {
 	sharerRows, err := runner.QueryContext(ctx, `
 		SELECT DISTINCT cs.session_id
 		FROM usage_changed_identities c
@@ -531,14 +524,6 @@ func findUsageDedupSharers(ctx context.Context, runner usageCacheStatementRunner
 		return nil, err
 	}
 	if err := sharerRows.Err(); err != nil {
-		return nil, err
-	}
-	return sharers, nil
-}
-
-func invalidatePreparedUsageDedupSharers(ctx context.Context, runner usageCacheStatementRunner, excluded map[string]bool) ([]string, error) {
-	sharers, err := findUsageDedupSharers(ctx, runner, excluded)
-	if err != nil {
 		return nil, err
 	}
 	// Account totals price only keys no session reports. A session key that

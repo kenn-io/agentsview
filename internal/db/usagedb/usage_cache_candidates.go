@@ -232,39 +232,23 @@ func (store *Usage) CachedUsageRevisions(ctx context.Context, snapshot UsageSour
 		return nil, nil
 	}
 	defer release()
-	conns, closeConns, err := ConversationCacheConns(ctx, cache.DB, 1)
+	conn, err := ConversationCacheConn(ctx, cache.DB)
 	if err != nil {
 		return nil, err
 	}
-	defer closeConns()
-	return MatchingUsageRevisions(ctx, conns[0], snapshot, ids)
+	defer conn.Close()
+	return MatchingUsageRevisions(ctx, conn, snapshot, ids)
 }
 
-// ConversationCacheConns takes up to n cache reader connections for one
-// conversation read. Reports can hold every reader far longer than a request,
-// so it waits about a second in all and fails only if none came free. The wait
-// does not limit queries on the connections; their own contexts do.
-func ConversationCacheConns(ctx context.Context, cache *sql.DB, n int) ([]*sql.Conn, func(), error) {
+// ConversationCacheConn bounds the wait for a reader, not the queries on it.
+func ConversationCacheConn(ctx context.Context, cache *sql.DB) (*sql.Conn, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	first, err := cache.Conn(waitCtx)
+	conn, err := cache.Conn(waitCtx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("acquiring usage cache reader: %w", err)
+		return nil, fmt.Errorf("acquiring usage cache reader: %w", err)
 	}
-	conns := []*sql.Conn{first}
-	closeConns := func() {
-		for _, conn := range conns {
-			_ = conn.Close()
-		}
-	}
-	for len(conns) < n {
-		conn, err := cache.Conn(waitCtx)
-		if err != nil {
-			break // Fewer readers still answer.
-		}
-		conns = append(conns, conn)
-	}
-	return conns, closeConns, nil
+	return conn, nil
 }
 
 // MatchingUsageRevisions is CachedUsageRevisions on a connection the caller

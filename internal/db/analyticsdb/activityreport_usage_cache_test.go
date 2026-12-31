@@ -699,12 +699,12 @@ func TestGetSessionUsageCostRowsMatchesRequests(t *testing.T) {
 	check()
 	warm()
 	seedPlainCostSession(t, d, "child", "claude-x")
-	check("root")
+	check()
 	warm()
 	check("root", "child")
 	message := db.Message{SessionID: "root", Ordinal: 3, Role: "assistant", Model: "claude-x", Timestamp: "2026-06-16T11:00:00Z", TokenUsage: jsontext.Value(`{"output_tokens":9}`)}
 	coretest.InsertMessages(t, d.DB, message)
-	check("child")
+	check()
 	message.Ordinal++
 	message.SourceUUID = "child0"
 	coretest.InsertMessages(t, d.DB, message)
@@ -714,4 +714,46 @@ func TestGetSessionUsageCostRowsMatchesRequests(t *testing.T) {
 	check("child")
 	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "claude-x", OutputPerMTok: money.MustParseDollars("9")}}))
 	check()
+}
+
+func TestGetSessionUsageCostRowsPartialCache(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "plain", OutputPerMTok: money.MustParseDollars("3")}}))
+	seedPlainCostSession(t, d, "root", "plain")
+	_, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{})
+	require.NoError(t, err)
+	seedPlainCostSession(t, d, "child", "plain")
+	ids := []string{"root", "child"}
+	got, err := d.GetSessionUsageCostRows(ctx, ids)
+	require.NoError(t, err)
+	want, err := d.GetSessionUsageRows(ctx, ids)
+	require.NoError(t, err)
+	assert.Equal(t, want.Rows, got.Rows)
+}
+
+func TestGetSessionUsageCostRowsOneFreeReader(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "plain", OutputPerMTok: money.MustParseDollars("3")}}))
+	seedPlainCostSession(t, d, "root", "plain")
+	_, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{})
+	require.NoError(t, err)
+	databaseID, err := d.GetDatabaseID(ctx)
+	require.NoError(t, err)
+	cache, release, err := d.UsageCache.AcquireGeneration(ctx, databaseID)
+	require.NoError(t, err)
+	defer release()
+	for range db.UsageCacheReaderConns - 1 {
+		conn, err := cache.DB.Conn(ctx)
+		require.NoError(t, err)
+		defer conn.Close()
+	}
+	before := cache.DB.Stats().WaitCount
+	got, err := d.GetSessionUsageCostRows(ctx, []string{"root"})
+	require.NoError(t, err)
+	require.Len(t, got.Rows, 1)
+	assert.Equal(t, before, cache.DB.Stats().WaitCount)
 }

@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/usagefacts"
@@ -1340,20 +1339,19 @@ func CurrentSessionTotals(ctx context.Context, conn *sql.Conn, snapshot UsageSou
 	return totals, rows.Err()
 }
 
-// SessionTotalsCurrent checks for replacements and for archive requests that
-// weren't present when the cache classified shared requests.
-func (store *Usage) SessionTotalsCurrent(ctx context.Context, snapshot UsageSourceSnapshot, totals map[string]SessionTotal, archive []activity.UsageIdentity) bool {
+// SessionTotalsCurrent checks that no summed session was replaced during the read.
+func (store *Usage) SessionTotalsCurrent(ctx context.Context, snapshot UsageSourceSnapshot, totals map[string]SessionTotal) bool {
 	cache, release, ok := store.UsageCache.AcquireExistingGeneration(snapshot.DatabaseID)
 	if !ok {
 		return false
 	}
 	defer release()
-	conns, closeConns, err := ConversationCacheConns(ctx, cache.DB, 1)
+	conn, err := ConversationCacheConn(ctx, cache.DB)
 	if err != nil {
 		return false
 	}
-	defer closeConns()
-	tx, err := conns[0].BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	defer conn.Close()
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return false
 	}
@@ -1368,25 +1366,6 @@ func (store *Usage) SessionTotalsCurrent(ctx context.Context, snapshot UsageSour
 	}
 	for id, total := range totals {
 		if current[id] != total.Revision {
-			return false
-		}
-	}
-	keys := newUsageDedupIdentitySet()
-	for _, r := range archive {
-		keys.add(r.ClaudeMessageID, r.ClaudeRequestID, r.SourceUUID, r.UsageDedupKey)
-	}
-	if keys.isEmpty() {
-		return true
-	}
-	if err := prepareUsageDedupIdentities(ctx, tx, keys); err != nil {
-		return false
-	}
-	sharers, err := findUsageDedupSharers(ctx, tx, nil)
-	if err != nil {
-		return false
-	}
-	for _, id := range sharers {
-		if _, ok := totals[id]; ok {
 			return false
 		}
 	}

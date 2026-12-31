@@ -378,10 +378,14 @@ type usageFactSource interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
+func usageFactReaderCount(candidates int) int {
+	return min(activityUsageFactReaders, max(1, candidates/usagedb.UsageFillShardMinSessions))
+}
+
 // usageFactSources gives each parallel reader of a candidate set its source:
 // one held connection each, or else the cache's pool.
 func usageFactSources(cache *sql.DB, held []*sql.Conn, candidates int) []usageFactSource {
-	readers := min(activityUsageFactReaders, max(1, candidates/usagedb.UsageFillShardMinSessions))
+	readers := usageFactReaderCount(candidates)
 	if len(held) > 0 {
 		readers = min(readers, len(held))
 	}

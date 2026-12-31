@@ -374,7 +374,9 @@ func (store *Analytics) sessionUsageRows(ctx context.Context, ids []string, tota
 	if err != nil {
 		return nil, err
 	}
-	var archive []activity.UsageIdentity
+	if len(totals) > 0 && (len(missing) > 0 || !store.SessionTotalsCurrent(ctx, snapshot, totals)) {
+		return store.GetSessionUsageRows(ctx, ids)
+	}
 	err = db.QueryChunked(missing, func(chunk []string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -393,9 +395,6 @@ func (store *Analytics) sessionUsageRows(ctx context.Context, ids []string, tota
 			r, scanErr := usagedb.ScanUsageRow(rows)
 			if scanErr != nil {
 				return fmt.Errorf("scanning session usage rows: %w", scanErr)
-			}
-			if len(totals) > 0 {
-				archive = append(archive, activity.UsageIdentity{ClaudeMessageID: r.ClaudeMessageID, ClaudeRequestID: r.ClaudeRequestID, SourceUUID: r.SourceUUID, UsageDedupKey: r.UsageDedupKey})
 			}
 			ordinal := int64(-1)
 			if r.MessageOrdinal.Valid {
@@ -422,9 +421,6 @@ func (store *Analytics) sessionUsageRows(ctx context.Context, ids []string, tota
 	})
 	if err != nil {
 		return nil, err
-	}
-	if len(totals) > 0 && !store.SessionTotalsCurrent(ctx, snapshot, totals, archive) {
-		return store.GetSessionUsageRows(ctx, ids)
 	}
 	err = db.StableSortContext(ctx, facts, func(a, b *activityUsageFact) bool {
 		return sqliteSessionUsageRowLess(a, b, sessionOrder)
@@ -529,21 +525,22 @@ func (store *Analytics) cachedSessionUsageFacts(ctx context.Context, snapshot us
 }
 
 // readConversationUsageFacts reads the facts, then the installs they should
-// still match, on connections held throughout so a waiting report cannot take
-// them between the two reads.
+// still match, keeping one connection for both reads so a waiting report
+// cannot take it between them. Use totals only when no archive request
+// could duplicate one already included in a total.
 func (store *Analytics) readConversationUsageFacts(ctx context.Context, snapshot usagedb.UsageSourceSnapshot, window activityUsageWindow, ids []string, totals map[string]usagedb.SessionTotal) ([]*activityUsageFact, map[string]int64, error) {
 	cache, release, err := store.UsageCache.AcquireGeneration(ctx, window.databaseID)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer release()
-	conns, closeConns, err := usagedb.ConversationCacheConns(ctx, cache.DB, activityUsageFactReaders)
+	conn, err := usagedb.ConversationCacheConn(ctx, cache.DB)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer closeConns()
-	if totals != nil {
-		saved, err := usagedb.CurrentSessionTotals(ctx, conns[0], snapshot, ids)
+	defer conn.Close()
+	if totals != nil && len(ids) == len(snapshot.Sessions) {
+		saved, err := usagedb.CurrentSessionTotals(ctx, conn, snapshot, ids)
 		if err == nil {
 			maps.Copy(totals, saved)
 			ids = slices.DeleteFunc(ids, func(id string) bool { _, ok := totals[id]; return ok })
@@ -552,12 +549,29 @@ func (store *Analytics) readConversationUsageFacts(ctx context.Context, snapshot
 			}
 		}
 	}
-	facts, err := store.loadActivityUsageFacts(ctx, window, ids, "", "", conns...)
+	facts, err := store.loadConversationFacts(ctx, cache.DB, conn, window, ids)
 	if err != nil {
 		return nil, nil, err
 	}
-	current, err := usagedb.MatchingUsageRevisions(ctx, conns[0], snapshot, ids)
+	current, err := usagedb.MatchingUsageRevisions(ctx, conn, snapshot, ids)
 	return facts, current, err
+}
+
+func (store *Analytics) loadConversationFacts(ctx context.Context, cache *sql.DB, first *sql.Conn, window activityUsageWindow, ids []string) ([]*activityUsageFact, error) {
+	conns := []*sql.Conn{first}
+	for len(conns) < usageFactReaderCount(len(ids)) {
+		stats := cache.Stats()
+		if stats.InUse >= stats.MaxOpenConnections {
+			break
+		}
+		conn, err := cache.Conn(ctx)
+		if err != nil {
+			break
+		}
+		defer conn.Close()
+		conns = append(conns, conn)
+	}
+	return store.loadActivityUsageFacts(ctx, window, ids, "", "", conns...)
 }
 
 func sqliteSessionUsageRowLess(a, b *activityUsageFact, sessionOrder map[string]int) bool {
