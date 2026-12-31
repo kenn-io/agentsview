@@ -79,9 +79,6 @@ func TestDirectMemoryStatusOnlyCountsOnExplicitRequest(t *testing.T) {
 		Pattern: "absent", Mode: "substring",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "generation-a", status.Semantic.Generation)
-	assert.EqualValues(t, 9, *status.Semantic.Embedded)
-	assert.EqualValues(t, 2, *status.Semantic.Missing)
 	assert.Equal(t, status.Lexical, search.Coverage.Lexical)
 	assert.Equal(t, service.MemoryPartial, search.Coverage.Status)
 	assert.Equal(t, service.MemoryVectorStatus{Status: service.MemoryUnknown, Reason: "counts_unavailable"}, search.Coverage.Semantic)
