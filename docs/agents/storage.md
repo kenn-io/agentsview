@@ -1686,7 +1686,11 @@ narrow sessions first and join `tool_call_files` through
 `idx_tool_calls_session_category` when that index also exists.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
-This considers all archive tables and limits the statistics samples. Statistics
+The daemon gives the first statistics refresh attempt ten seconds and each
+retry 10% more time to reread cached pages. It releases the writer between
+attempts, but a save can wait through several attempts.
+
+The pragma considers all archive tables and limits the samples. Statistics
 must cover competing indexes too: analyzing only the metadata index can leave
 SQLite choosing an older index that still reads message bodies. After optimize,
 the writer raises small `*_fts_data` row estimates and reloads statistics so

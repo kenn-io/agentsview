@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 )
 
 const sourceFreshnessIndexSQL = `CREATE INDEX IF NOT EXISTS idx_sessions_source_freshness
@@ -337,6 +338,25 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *WriteHandle)
 	return err
 }
 
+// runDeferredWriterTurns releases the writer between attempts so saves can
+// proceed. Allow ten seconds before restarting a scan, then grow the
+// deadline to cover rereading pages cached by earlier attempts.
+func (db *DB) runDeferredWriterTurns(ctx context.Context, fn func(context.Context, *WriteHandle) error) error {
+	for turn := 10 * time.Second; ; turn += turn / 10 {
+		err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+			turnCtx, cancel := context.WithTimeout(ctx, turn)
+			defer cancel()
+			return fn(turnCtx, w)
+		})
+		if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		log.Printf("SQLite statistics refresh timed out after %s; released writer before retrying", turn)
+		// Give waiting writers a chance to acquire the lock before retrying.
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // runDeferredBatches takes the writer once per batch.
 func (db *DB) runDeferredBatches(ctx context.Context, batch func(context.Context, *WriteHandle) (bool, error)) error {
 	for done := false; !done; {
@@ -363,9 +383,7 @@ func (db *DB) RunDeferredStartupRepairs(ctx context.Context) error {
 	if err := db.runDeferredRepositoryProjectRepair(ctx); err != nil {
 		return err
 	}
-	return db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
-		return ensureAnalyticsIndexLocked(ctx, w)
-	})
+	return db.refreshStatistics(ctx)
 }
 
 func (db *DB) runDeferredRepositoryProjectRepair(ctx context.Context) error {
@@ -522,9 +540,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 
 	// 6. Analytics metadata index and query planner statistics after all
 	// deferred indexes exist so competing indexes are analyzed together.
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
-		return ensureAnalyticsIndexLocked(ctx, w)
-	}); err != nil {
+	if err := db.refreshStatistics(ctx); err != nil {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
