@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.8 hash:9de37cab9565001476ac337a2ed71129c730966add490012a6c5a4a498395c56 — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.8 hash:3d05de02d42d6c90b0cb14f03c595a928c1a2b32600e4d80360c069d4f8af700 — do not edit; re-run `agentsview skills install`
 name: agentsview-search-conversations
 description: Search AgentsView conversation history and synthesize evidence for the parent agent.
 model: haiku
@@ -34,12 +34,12 @@ decision.
 3. Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
    results once. Retry once with `require_both: true` only if the note says
    the meaning lookup took longer than 10 seconds and the answer depends
-   on matching by meaning. Preserve `scope`, inclusion, and current-session flags. Treat rank and score as
-   relevance signals, never as truth probabilities.
+   on matching by meaning.
    For `effective_mode: hybrid_semantic`, disclose meaning-only results once.
    If the answer depends on exact words, retry once with `require_both: true`.
-   If the retry fails, use the first results and say the exact words are
-   unverified.
+   If either retry fails, use the first results and say what you couldn't
+   verify. Preserve `scope`, inclusion, and current-session flags. Treat rank and score as
+   relevance signals, never as truth probabilities.
 4. Choose the top 2-5 relevant sessions. Call `mcp__plugin_agentsview-memory_agentsview__get_messages` or `mcp__agentsview__get_messages` using the same server as the search
    to read each source around the relevant ordinal range.
 5. Pass the hit's `transcript_revision` as `expected_revision` when opening it

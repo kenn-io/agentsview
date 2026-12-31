@@ -68,10 +68,10 @@ After startup, a listener publishes its actual bound port (including when you
 start it on port zero) and removes its record during orderly shutdown. Status
 omits records for listeners it can confirm have exited. A listener whose PID
 AgentsView can't check, such as one on the host seen from a container, stays
-listed, marked `unchecked` in text and `"pid_unchecked": true` in JSON.
-Stdio sessions are not listening endpoints and never appear in this list.
-An empty JSON list means AgentsView found no HTTP listeners in its configured
-data directory.
+listed, marked `unchecked` in text and `"pid_unchecked": true` in JSON. Stdio
+sessions are not listening endpoints and never appear in this list. An empty
+JSON list means AgentsView found no HTTP listeners in its configured data
+directory.
 
 ## Quick Start
 
@@ -366,22 +366,21 @@ start, are left out by default, as `get_messages` leaves them out:
 For questions about past work, prefer `search_content` with `mode: "hybrid"`,
 especially when you do not know the exact wording. Hybrid combines semantic
 similarity with keyword matching, and you can pass `context` to include
-surrounding messages. By default, if search by meaning is unavailable, hybrid falls back to
-its keyword matches and returns `effective_mode: "hybrid_keyword"` alongside a
-`note` next to `coverage` explaining why. After 10 seconds, local hybrid
-search returns the first usable matches and says whether they came from
+surrounding messages. By default, if search by meaning is unavailable, hybrid
+falls back to its keyword matches and returns `effective_mode: "hybrid_keyword"`
+alongside a `note` next to `coverage` explaining why. After 10 seconds, local
+hybrid search returns the first usable matches and says whether they came from
 words alone (`hybrid_keyword`) or meaning alone (`hybrid_semantic`).
-Meaning-only results can miss exact words. Set `require_both: true` with `mode: "hybrid"` to wait
-for both lookups or get an error. Either lookup can find nothing, and the
-result limit can leave out matches from one lookup.
+Meaning-only results can miss exact words. Set `require_both: true` with
+`mode: "hybrid"` to wait for both lookups or get an error. Either lookup can
+find nothing, and the result limit can leave out matches from one lookup.
 
-On SQLite, PostgreSQL, and ClickHouse,
-keyword matches for queries without Chinese, Japanese, or Korean text rank
-messages containing every query word first, followed by messages with fewer
-matches. Preserve `scope`, inclusion, and current-session filters. Disclose
-partial results once. For exact errors, identifiers, or code fragments, use
-fully quoted substring text or a regex instead. The default mode remains
-substring.
+On SQLite, PostgreSQL, and ClickHouse, keyword matches for queries without
+Chinese, Japanese, or Korean text rank messages containing every query word
+first, followed by messages with fewer matches. Preserve `scope`, inclusion, and
+current-session filters. Disclose partial results once. For exact errors,
+identifiers, or code fragments, use fully quoted substring text or a regex
+instead. The default mode remains substring.
 
 On SQLite, PostgreSQL, and ClickHouse, a multi-word substring search without
 Chinese, Japanese, or Korean text lists exact-text matches from every selected

@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.8 hash:f2fc0cafa1232234e7a3be7a01a9974f48a89b458a10b6051a29d36e07ff5e7b — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.8 hash:b02ebc87f63f7fc180b73fa39a8d42f33b8fda568699da7dcf8504d4e66f676c — do not edit; re-run `agentsview skills install`
 name: agentsview-finding-history
 description: Use proactively when prior decisions, rationale, solutions, pitfalls, project context, or repeated workflows may help, when stuck, or before guessing about something learned previously — searches AgentsView conversation history for evidence.
 ---
@@ -91,12 +91,11 @@ problem description. A bare `#N` or a repository name alone does not qualify.
 Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
 results once. Retry once with `require_both: true` only if the note says
 the meaning lookup took longer than 10 seconds and the answer depends
-on matching by meaning. Preserve `scope`, inclusion, and current-session flags.
-
+on matching by meaning.
 For `effective_mode: hybrid_semantic`, disclose meaning-only results once.
 If the answer depends on exact words, retry once with `require_both: true`.
-If the retry fails, use the first results and say the exact words are
-unverified.
+If either retry fails, use the first results and say what you couldn't
+verify. Preserve `scope`, inclusion, and current-session flags.
 
 Disclose explicit semantic errors. Use a lexical fallback only for an
 unavailable index or transient embedding error; retry transient errors once

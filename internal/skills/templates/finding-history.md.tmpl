@@ -86,17 +86,9 @@ is true.
 
 ## Failures and fallbacks
 
-Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
-results once. Retry once with `require_both: true` only if the note says
-the meaning lookup took longer than 10 seconds and the answer depends
-on matching by meaning.{{if or .ServerArgs .DirectMCP}} For thin or
+{{template "hybrid-retry" ""}}{{if or .ServerArgs .DirectMCP}} For thin keyword-only or
 empty results, try short `mode: substring` queries{{if .DirectMCP}} with the `pattern` argument set to key terms or synonyms{{else}} with key terms or
 synonyms{{end}}.{{end}} Preserve `scope`, inclusion, and current-session flags.
-
-For `effective_mode: hybrid_semantic`, disclose meaning-only results once.
-If the answer depends on exact words, retry once with `require_both: true`.
-If the retry fails, use the first results and say the exact words are
-unverified.
 
 Disclose explicit semantic errors. Use a lexical fallback only for an
 unavailable index or transient embedding error; retry transient errors once

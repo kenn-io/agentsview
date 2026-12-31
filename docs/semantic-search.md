@@ -1028,11 +1028,11 @@ agentsview session search "flaky test" --hybrid --project myapp
   `require_both: true` to wait for both lookups or get an error. Either lookup
   can find nothing or have no matches in the top results. By default, when
   search by meaning is unavailable, the CLI and MCP return keyword matches
-  with `effective_mode: hybrid_keyword` and a note beside `coverage`. That note states the readiness reason (`not set up` or
-  indexing progress) and explains that only keyword matches were returned. On
-  CockroachDB, every keyword term must appear; if you get few results, try
-  short substring queries with key terms or synonyms while keeping your
-  filters.
+  with `effective_mode: hybrid_keyword` and a note beside `coverage`. That
+  note states the readiness reason (`not set up` or indexing progress) and
+  explains that only keyword matches were returned. On CockroachDB, every
+  keyword term must appear; if you get few results, try short substring
+  queries with key terms or synonyms while keeping your filters.
 - Both modes search only the `messages` source, the same restriction `--fts`
   has, because AgentsView embeds only user and assistant message content
   (never raw `tool_input` or `tool_result` rows or system messages). Passing
@@ -1263,8 +1263,8 @@ MB.
 ## Error taxonomy
 
 Semantic searches and hybrid searches that require both lookups return the
-errors below. By default, the palette, CLI, and MCP return keyword matches
-with a note when the index is unavailable.
+errors below. By default, the palette, CLI, and MCP return keyword matches with
+a note when the index is unavailable.
 
 | Situation                                                                                                       | Message                                                                                                                                                                                       |
 | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1274,7 +1274,7 @@ with a note when the index is unavailable.
 | Active generation's fingerprint no longer matches config (model, dimension, or chunking changed)                | same message, plus `: index is stale (embedding config changed): if it isn't rebuilding automatically, run 'agentsview index embeddings build'`                                               |
 | Index was built by an incompatible agentsview version (mirror schema mismatch)                                  | same message, plus `` : vector index was built by an incompatible version: run `agentsview index embeddings build` ``                                                                         |
 | `--scope` with a lexical mode (or without `--semantic`/`--hybrid`)                                              | CLI: `--scope requires --semantic or --hybrid`; HTTP and MCP accept scope with substring, regex, terms, semantic, and hybrid                                                                  |
-| Local embedding model is missing                                                                                | The next build downloads it. By default, hybrid search returns keyword matches with the reason.                                                                                                           |
+| Local embedding model is missing                                                                                | The next build downloads it. By default, hybrid search returns keyword matches with the reason.                                                                                               |
 | Embeddings endpoint unreachable                                                                                 | `embed request failed`                                                                                                                                                                        |
 | Embeddings request timed out                                                                                    | `embed request timed out`; see [Transport trade-offs](#transport-trade-offs)                                                                                                                  |
 | Embeddings endpoint returned non-200                                                                            | `embed endpoint returned <code> (<reason>)`                                                                                                                                                   |
@@ -1284,16 +1284,17 @@ with a note when the index is unavailable.
 | `--in` names a source other than `messages` with `--semantic`/`--hybrid`                                        | CLI: `--semantic searches messages only; drop --in` (or `--hybrid ...`); HTTP/MCP: `search: semantic search only supports the messages source (got "...")`                                    |
 | `--cursor` with `--semantic`/`--hybrid`                                                                         | `semantic search returns a single ranked page; cursor pagination is not supported`                                                                                                            |
 
-By default, hybrid searches in the palette, CLI, and MCP return keyword matches when
-search by meaning is unavailable, including when the embeddings server fails or
-times out. The response includes `effective_mode: hybrid_keyword` and a `note`
-explaining why. After 10 seconds, these local searches return whichever lookup
-has matches first, with a note and `effective_mode` set to `hybrid_keyword` for
-words or `hybrid_semantic` for meaning. With `--require-both` or
-`require_both: true`, the search waits beyond 10 seconds for both lookups.
-If search by meaning fails, these searches, semantic-only searches, and HTTP requests
-without `allow_keyword_fallback=true` still return an error: HTTP 501 if search
-by meaning isn't available or 503 if the embeddings request failed.
+By default, hybrid searches in the palette, CLI, and MCP return keyword matches
+when search by meaning is unavailable, including when the embeddings server
+fails or times out. The response includes `effective_mode: hybrid_keyword` and a
+`note` explaining why. After 10 seconds, these local searches return whichever
+lookup has matches first, with a note and `effective_mode` set to
+`hybrid_keyword` for words or `hybrid_semantic` for meaning. With
+`--require-both` or `require_both: true`, the search waits beyond 10 seconds for
+both lookups. If search by meaning fails, these searches, semantic-only
+searches, and HTTP requests without `allow_keyword_fallback=true` still return
+an error: HTTP 501 if search by meaning isn't available or 503 if the embeddings
+request failed.
 
 ## PostgreSQL
 

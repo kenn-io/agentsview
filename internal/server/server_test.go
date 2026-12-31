@@ -997,12 +997,15 @@ func TestSearchContentSemanticModeUnavailable(t *testing.T) {
 // cmd/agentsview's searcherAdapter returns when the embeddings endpoint
 // itself is unreachable at query time (translateSearchError wraps a
 // vector.QueryEncodeError this way).
-type fakeTransientVectorSearcher struct{}
+type fakeTransientVectorSearcher struct{ cause error }
 
-func (fakeTransientVectorSearcher) PrepareSemanticSearch(
+func (f fakeTransientVectorSearcher) PrepareSemanticSearch(
 	context.Context, string,
 ) (db.VectorSearchPage, int, error) {
-	return nil, 0, fmt.Errorf("%w: dial tcp: connection refused", db.ErrSemanticTransient)
+	if f.cause == nil {
+		f.cause = errors.New("dial tcp: connection refused")
+	}
+	return nil, 0, fmt.Errorf("%w: %w", db.ErrSemanticTransient, f.cause)
 }
 
 func (fakeTransientVectorSearcher) ResolveMessageUnits(
@@ -1023,6 +1026,17 @@ func TestSearchContentSemanticQueryEncodeFailureReturns503(t *testing.T) {
 	w := te.wrappedRequest(http.MethodGet, "/api/v1/search/content?pattern=fox&mode=semantic",
 		withHeader("X-AgentsView-Search-Intent", "semantic"))
 	assertStatus(t, w, http.StatusServiceUnavailable)
+}
+
+func TestSearchContentStrictHybridEmbeddingTimeoutReturns503(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	te.db.SetVectorSearcher(fakeTransientVectorSearcher{cause: context.DeadlineExceeded})
+
+	w := te.wrappedRequest(http.MethodGet, "/api/v1/search/content?pattern=fox&mode=hybrid",
+		withHeader("X-AgentsView-Search-Intent", "semantic"))
+	assertStatus(t, w, http.StatusServiceUnavailable)
+	assert.Contains(t, w.Body.String(), db.SemanticTransientReason)
 }
 
 // TestOpenAPIEndpointDocumentsBatchDeleteSessionIDsAsNonNullableArray guards
