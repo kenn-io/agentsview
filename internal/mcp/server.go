@@ -283,7 +283,7 @@ func newServer(opts ServeOptions) *mcp.Server {
 		Name: ToolSearchContent,
 		Description: "Search raw session text, including thinking, tool inputs, and results. " +
 			"Prefer hybrid for prior work when wording is unknown. " +
-			"Hybrid results can be partial: hybrid_keyword (words only) or hybrid_semantic (meaning only). If its note says a lookup was slow and the results may miss the answer, repeat the query once with require_both to wait for both or fail. " +
+			"Hybrid results can be partial: hybrid_keyword (words only) or hybrid_semantic (meaning only). If a slow lookup may have cost the answer: for exact words use quoted substring; for meaning repeat once with require_both. " +
 			"Use terms when every literal term must occur within one " +
 			"user/assistant exchange, or fully quoted substring text or regex for exact error messages, identifiers, and code fragments. " +
 			"Use concepts with two to five semantic ideas to keep only sessions with evidence for every idea; concepts always use semantic mode. " +

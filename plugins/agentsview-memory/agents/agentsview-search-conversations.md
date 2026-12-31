@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.8 hash:3d05de02d42d6c90b0cb14f03c595a928c1a2b32600e4d80360c069d4f8af700 — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.8 hash:b184ca7def28c855f8c341d0d6ed0a34a8436a057abcd805d826e3a8b9c70ba4 — do not edit; re-run `agentsview skills install`
 name: agentsview-search-conversations
 description: Search AgentsView conversation history and synthesize evidence for the parent agent.
 model: haiku
@@ -36,9 +36,9 @@ decision.
    the meaning lookup took longer than 10 seconds and the answer depends
    on matching by meaning.
    For `effective_mode: hybrid_semantic`, disclose meaning-only results once.
-   If the answer depends on exact words, retry once with `require_both: true`.
-   If either retry fails, use the first results and say what you couldn't
-   verify. Preserve `scope`, inclusion, and current-session flags. Treat rank and score as
+   If the answer depends on exact words, search them once in quotes with
+   `mode: substring`. If either search fails, use the first results and say
+   what you couldn't verify. Preserve `scope`, inclusion, and current-session flags. Treat rank and score as
    relevance signals, never as truth probabilities.
 4. Choose the top 2-5 relevant sessions. Call `mcp__plugin_agentsview-memory_agentsview__get_messages` or `mcp__agentsview__get_messages` using the same server as the search
    to read each source around the relevant ordinal range.

@@ -3,6 +3,6 @@
 {{.}}the meaning lookup took longer than 10 seconds and the answer depends
 {{.}}on matching by meaning.
 {{.}}For `effective_mode: hybrid_semantic`, disclose meaning-only results once.
-{{.}}If the answer depends on exact words, retry once with `require_both: true`.
-{{.}}If either retry fails, use the first results and say what you couldn't
-{{.}}verify.{{end}}
+{{.}}If the answer depends on exact words, search them once in quotes with
+{{.}}`mode: substring`. If either search fails, use the first results and say
+{{.}}what you couldn't verify.{{end}}

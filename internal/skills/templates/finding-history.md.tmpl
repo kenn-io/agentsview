@@ -116,7 +116,7 @@ agentsview session search "<exact string>" --in tool_input,tool_result --include
 agentsview session messages <session-id> --around <ordinal> --before 8 --after 8 --role user,assistant --json{{.ServerArgs}}
 ```
 
-Use `--hybrid --require-both` to retry a partial hybrid search.
+In the CLI, `require_both: true` is `--hybrid --require-both`.
 Add `--include-automated` to searches only when the user asks for automated runs.
 {{if .ServerArgs}}
 This install targets a remote daemon. Keep the `--server` flags on every CLI

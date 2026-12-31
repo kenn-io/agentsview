@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.8 hash:b02ebc87f63f7fc180b73fa39a8d42f33b8fda568699da7dcf8504d4e66f676c — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.8 hash:71f979388aacda89ac442f6344bf7023c12ba8f182782b4b27b0b2a386330970 — do not edit; re-run `agentsview skills install`
 name: agentsview-finding-history
 description: Use proactively when prior decisions, rationale, solutions, pitfalls, project context, or repeated workflows may help, when stuck, or before guessing about something learned previously — searches AgentsView conversation history for evidence.
 ---
@@ -93,9 +93,9 @@ results once. Retry once with `require_both: true` only if the note says
 the meaning lookup took longer than 10 seconds and the answer depends
 on matching by meaning.
 For `effective_mode: hybrid_semantic`, disclose meaning-only results once.
-If the answer depends on exact words, retry once with `require_both: true`.
-If either retry fails, use the first results and say what you couldn't
-verify. Preserve `scope`, inclusion, and current-session flags.
+If the answer depends on exact words, search them once in quotes with
+`mode: substring`. If either search fails, use the first results and say
+what you couldn't verify. Preserve `scope`, inclusion, and current-session flags.
 
 Disclose explicit semantic errors. Use a lexical fallback only for an
 unavailable index or transient embedding error; retry transient errors once
@@ -123,7 +123,7 @@ agentsview session search "<exact string>" --in tool_input,tool_result --include
 agentsview session messages <session-id> --around <ordinal> --before 8 --after 8 --role user,assistant --json
 ```
 
-Use `--hybrid --require-both` to retry a partial hybrid search.
+In the CLI, `require_both: true` is `--hybrid --require-both`.
 Add `--include-automated` to searches only when the user asks for automated runs.
 
 If the intended archive is remote, pass `--server <url>` and, when required,
