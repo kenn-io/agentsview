@@ -347,6 +347,26 @@ func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
 	}
 }
 
+func TestSidebarHiddenChildDoesNotPromoteRoot(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	for i, id := range []string{"older", "newer", "hidden"} {
+		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) {
+			s.EndedAt = new(fmt.Sprintf("2024-01-0%dT00:00:00Z", i+1))
+			if id == "hidden" {
+				s.ParentSessionID = new("older")
+				s.RelationshipType = "subagent"
+				s.IsAutomated = true
+			}
+		})
+	}
+	f := db.SessionFilter{Limit: 1, IncludeOrphans: true, SidebarTree: true, ExcludeAutomated: true}
+	page, err := d.GetSidebarSessionIndex(t.Context(), f)
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, "newer", page.Sessions[0].ID)
+}
+
 func TestSidebarRecentRootsAcrossCursor(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -355,7 +375,7 @@ func TestSidebarRecentRootsAcrossCursor(t *testing.T) {
 			s.EndedAt = new(fmt.Sprintf("2024-01-0%dT00:00:00Z", i+1))
 		})
 	}
-	// One conversation fills both initial windows and has activity
+	// One conversation fills the first window and has activity
 	// on either side of the first page's cursor.
 	for i := range 50 {
 		coretest.InsertSession(t, d.DB, fmt.Sprintf("child-%02d", i), "project", func(s *db.Session) {
@@ -368,8 +388,13 @@ func TestSidebarRecentRootsAcrossCursor(t *testing.T) {
 		})
 	}
 	f := db.SessionFilter{Limit: 2, IncludeOrphans: true, SidebarTree: true}
+	// Close the connection after each query so we can count probes.
+	reader := d.RawReader()
+	reader.SetMaxIdleConns(0)
+	before := reader.Stats().MaxIdleClosed
 	roots, err := d.sidebarFirstRootPage(t.Context(), f, db.SessionCursor{}, buildSidebarPredicates(f), 4*(f.Limit+1))
 	require.NoError(t, err)
+	assert.Equal(t, int64(2), reader.Stats().MaxIdleClosed-before)
 	require.Len(t, roots, 3)
 	assert.Equal(t, "busy", roots[0].id)
 	assert.Equal(t, "first", roots[1].id)
@@ -395,7 +420,7 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 		cursorFallback bool
 	}{
 		{"widened", 10, false, false},
-		{"third probe only on first page", 40, false, true},
+		{"wider first page search", 40, false, true},
 		{"fallback", 129, true, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
