@@ -25,12 +25,12 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	if err != nil {
 		return "", err
 	}
-	write = db.storageSessionBatchWrite(sanitized)
-	id := write.Session.ID
-
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
 	// Writers hold db.Mu, so the row read here matches the messages the transaction reads.
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
+	write = db.storageSessionBatchWrite(sanitized, db.ToolPayloadWriteCutoff(ctx))
+	id := write.Session.ID
 	src, err := db.GetArtifactExportSession(ctx, id)
 	if err != nil {
 		return "", err
@@ -40,6 +40,10 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	}
 	if src.DeletedAt != nil {
 		return "", ErrSessionTrashed
+	}
+	images, err := db.ExpiredToolImageFiles(ctx, db.ToolPayloadWriteCutoff(ctx), id)
+	if err != nil {
+		return "", err
 	}
 	tx, err := db.Writer().BeginTx(ctx, nil)
 	if err != nil {
@@ -104,6 +108,7 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	if err := tx.Commit(); err != nil {
 		return "", fmt.Errorf("committing session replace: %w", err)
 	}
+	db.RemoveExpiredToolImagesAfterCommit(ctx, images)
 	changed := []string{id}
 	if copyID != "" {
 		changed = append(changed, copyID)
@@ -149,7 +154,7 @@ func (prior *sessionCopyData) read(ctx context.Context, tx *sql.Tx, id string) (
 
 func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries ContextTransaction, src Session, prior sessionCopyData, pending *RecallEvidenceRevocationEvents) (string, error) {
 	copyID := replacedSessionCopyID(src.ID, time.Now())
-	copyWrite := db.storageSessionBatchWrite(sessionCopyWrite(src, copyID, prior.messages))
+	copyWrite := db.storageSessionBatchWrite(sessionCopyWrite(src, copyID, prior.messages), db.ToolPayloadWriteCutoff(ctx))
 	copyWrite.UsageEvents = make([]UsageEvent, len(prior.events))
 	for i, ev := range prior.events {
 		ev.ID, ev.SessionID = 0, copyID

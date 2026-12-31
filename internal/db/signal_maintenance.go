@@ -125,9 +125,7 @@ func SignalInputSnapshot(s Session) (SessionSignalInputSnapshot, error) {
 // applied but before the transaction commits. It may return a nil delta to
 // decline maintenance: the write then invalidates the signal version as
 // before and the caller debounces a full recompute.
-type SignalMaintainer interface {
-	MaintainTx(ctx context.Context, q SignalQuery) (*SignalDelta, error)
-}
+type SignalMaintainer func(ctx context.Context, q SignalQuery, appended []Message) (*SignalDelta, error)
 
 // SignalQuery is the read-only in-transaction view the maintainer uses.
 // Every read reflects the transaction's uncommitted writes.

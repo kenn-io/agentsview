@@ -427,7 +427,8 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     observed_outcome TEXT,
     observed_repeat TEXT,
     sequence_ending TEXT,
-    repository_touches TEXT
+    repository_touches TEXT,
+    payload_stripped INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_tool_calls_session

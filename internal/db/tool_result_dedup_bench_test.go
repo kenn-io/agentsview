@@ -111,7 +111,7 @@ func BenchmarkToolCallResultStateFixedAgent(b *testing.B) {
 					for b.Loop() {
 						tx, err := d.Writer().Begin(b.Context())
 						require.NoError(b, err)
-						changed, _, err := db.ApplyToolCallResultUpdateTxForTest(b.Context(), tx, "state", db.ToolCallResultUpdate{ToolUseID: "call", Events: []db.ToolResultEvent{{AgentID: "agent-a", Content: content}}}, nil, "", "")
+						changed, _, err := db.ApplyToolCallResultUpdateTxForTest(d, b.Context(), tx, "state", db.ToolCallResultUpdate{ToolUseID: "call", Events: []db.ToolResultEvent{{AgentID: "agent-a", Content: content}}}, nil, "", "")
 						require.NoError(b, err)
 						require.True(b, changed)
 						facts, err := db.NewSignalTxQueryForTest(tx, "state").ToolCallsByPosition(b.Context(), []db.ToolCallPosition{{}})

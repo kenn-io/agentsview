@@ -452,13 +452,29 @@ func TestClaudeTruncatedRewriteDoesNotTombstoneDAGForks(t *testing.T) {
 
 func TestClaudeTruncatedRewritePreservesTranscriptsArchiveWithToolCalls(t *testing.T) {
 	t.Parallel()
+	checkTruncatedClaudeToolHistory(t, config.ArchiveContentTranscripts, 0, 0)
+}
+
+func TestClaudeTruncatedRewritePreservesExpiredArchiveWithToolCalls(t *testing.T) {
+	t.Parallel()
+	checkTruncatedClaudeToolHistory(t, config.ArchiveContentFull, 30, 30)
+}
+
+func TestClaudeTruncatedRewriteAfterDisablingRetention(t *testing.T) {
+	t.Parallel()
+	checkTruncatedClaudeToolHistory(t, config.ArchiveContentFull, 30, 0)
+}
+
+func checkTruncatedClaudeToolHistory(t *testing.T, policy config.ArchiveContent, days, rewriteDays int) {
+	t.Helper()
 	env := syncenv.SetupAgent(t, parser.AgentClaude)
-	env.DB.SetArchiveContent(config.ArchiveContentTranscripts)
+	env.DB.SetArchiveContent(policy)
+	env.DB.ToolPayloadRetentionDays = days
 	t.Cleanup(env.Engine.Close)
 
 	lines := []string{
 		testjsonl.ClaudeEntryJSON("user", "run command", "2026-01-01T00:00:00Z", "u1", ""),
-		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"m1","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Running check."},{"type":"tool_use","id":"tu1","name":"Bash","input":{"command":"echo secretarg"}}],"usage":{"input_tokens":100,"output_tokens":10}}}`,
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"m1","model":"claude-sonnet-4-20250514","content":[{"type":"tool_use","id":"read","name":"Read","input":{"file_path":"/example/file"}},{"type":"text","text":"Running check."},{"type":"tool_use","id":"tu1","name":"Bash","input":{"command":"echo secretarg"}}],"usage":{"input_tokens":100,"output_tokens":10}}}`,
 		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"ok"}]}}`,
 		testjsonl.ClaudeEntryJSON("user", "follow up", "2026-01-01T00:00:03Z", "u3", "u2"),
 		claudeUsageAssistantJSON("a2", "u3", "m2", "2026-01-01T00:00:04Z", "later reply kept", 15),
@@ -469,12 +485,23 @@ func TestClaudeTruncatedRewritePreservesTranscriptsArchiveWithToolCalls(t *testi
 	msgs, err := env.DB.GetAllMessages(t.Context(), "transcripts-tools")
 	require.NoError(t, err)
 	require.Len(t, msgs, 4)
-	assert.NotContains(t, msgs[1].Content, "secretarg")
+	if days > 0 {
+		assert.Contains(t, msgs[1].Content, "secretarg")
+		assert.Contains(t, msgs[1].Content, "[Read: /example/file]")
+	} else {
+		assert.NotContains(t, msgs[1].Content, "secretarg")
+	}
 	assert.Equal(t, "later reply kept", msgs[3].Content)
 
+	env.DB.ToolPayloadRetentionDays = rewriteDays
 	// Truncated rewrite cuts off after the tool turn; redacted stored prefix
 	// must still match the freshly parsed unredacted prefix.
-	torn := testjsonl.JoinJSONL(lines[0], lines[1], lines[2]) + lines[3][:24]
+	cut := 3
+	if days > 0 {
+		// The expired tool turn precedes the last complete message.
+		cut = 4
+	}
+	torn := testjsonl.JoinJSONL(lines[:cut]...) + lines[cut][:24]
 	require.NoError(t, os.WriteFile(path, []byte(torn), 0o644))
 	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
 
@@ -590,4 +617,41 @@ func TestClaudeTruncatedRewriteStartingWithUsagePreservesArchive(t *testing.T) {
 	sess, err := env.DB.GetSessionFull(t.Context(), "usage-prefix")
 	require.NoError(t, err)
 	assert.Nil(t, sess)
+}
+
+func TestClaudeTruncatedReturnAfterExpiredOrphanCopy(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	t.Cleanup(env.Engine.Close)
+	env.DB.ToolPayloadRetentionDays = 30
+	lines := []string{
+		testjsonl.ClaudeEntryJSON("user", "start", "2026-01-01T00:00:00Z", "u1", ""),
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"m1","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Before call."},{"type":"tool_use","id":"tool1","name":"Glob","input":{"path":"/example","pattern":"private-*.go"}},{"type":"text","text":"Following explanation."}],"usage":{"input_tokens":100,"output_tokens":10}}}`,
+		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"tool1","content":"private-output"}]}}`,
+		testjsonl.ClaudeEntryJSON("user", "more", "2026-01-01T00:00:03Z", "u3", "u2"),
+		claudeUsageAssistantJSON("a2", "u3", "m2", "2026-01-01T00:00:04Z", "tail reply", 10),
+	}
+	path := env.WriteClaudeSession(t, "project", "orphan.jsonl", testjsonl.JoinJSONL(lines...))
+	env.WriteClaudeSession(t, "project", "other.jsonl", testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("different", "2026-01-01T00:00:00Z")))
+	require.Equal(t, 2, env.Engine.SyncAll(ctx, nil).Synced)
+	inspect := func(label string) {
+		ms, err := env.DB.GetAllMessages(ctx, "orphan")
+		require.NoError(t, err)
+		require.Len(t, ms, 4, label)
+		require.Len(t, ms[1].ToolCalls, 1)
+		assert.Empty(t, ms[1].ToolCalls[0].InputJSON)
+		assert.Empty(t, ms[1].ToolCalls[0].ResultContent)
+		assert.Contains(t, ms[1].Content, "Following explanation.")
+		assert.Contains(t, ms[1].Content, "private-*.go")
+		assert.Equal(t, "tail reply", ms[3].Content)
+	}
+	inspect("initial")
+	require.NoError(t, os.Rename(path, filepath.Join(t.TempDir(), "saved.jsonl")))
+	stats := env.Engine.ResyncAll(ctx, nil)
+	require.True(t, stats.ArchiveRebuilt, "%v", stats.Warnings)
+	inspect("copy")
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(lines[:4]...)+lines[4][:24]), 0o600))
+	require.NoError(t, env.Engine.SyncPathsContext(ctx, []string{path}))
+	inspect("partial return")
 }

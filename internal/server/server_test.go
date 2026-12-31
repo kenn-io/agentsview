@@ -7160,6 +7160,45 @@ const toolResultTranscript = `{"type":"assistant","timestamp":"2026-01-01T00:00:
 {"type":"user","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call1","content":"example.txt"}]}}
 `
 
+func TestUploadSession_ReuploadExpiresToolImage(t *testing.T) {
+	t.Parallel()
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sharedWithTrash=%t", shared), func(t *testing.T) {
+			t.Parallel()
+			te := setup(t)
+			te.db.SetAssetsDir(t.TempDir())
+			te.db.SetToolResultImages(config.ToolResultImagesOffload)
+			body := strings.Replace(toolResultTranscript, `"example.txt"`,
+				`[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]`, 1)
+			upload := func(name string) {
+				t.Helper()
+				assertStatus(t, te.upload(t, name+".jsonl", body, "project=myproj"), http.StatusOK)
+			}
+			upload("image")
+			files, err := os.ReadDir(te.db.AssetsDir())
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			path := filepath.Join(te.db.AssetsDir(), files[0].Name())
+			if shared {
+				upload("other")
+				require.NoError(t, te.db.SoftDeleteSession(t.Context(), "other"))
+			}
+			te.db.ToolPayloadRetentionDays = 30
+			upload("image")
+			msgs, err := te.db.GetAllMessages(t.Context(), "image")
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			require.Len(t, msgs[0].ToolCalls, 1)
+			require.Empty(t, msgs[0].ToolCalls[0].ResultContent)
+			if shared {
+				require.FileExists(t, path)
+			} else {
+				require.NoFileExists(t, path)
+			}
+		})
+	}
+}
+
 func TestUploadSession_BlockedToolResult(t *testing.T) {
 	te := setup(t)
 	te.db.SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"Bash"}), ingest.ComputeSignalsAndSecrets)

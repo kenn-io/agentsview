@@ -311,6 +311,14 @@ func TestSyncWorkerRejectsUnknownPrivacyPolicy(t *testing.T) {
 }
 
 func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
+	t.Run("disabled", func(t *testing.T) { checkWorkerPrivacyPolicy(t, 0, 30) })
+	t.Run("enabled", func(t *testing.T) { checkWorkerPrivacyPolicy(t, 30, 0) })
+}
+
+func checkWorkerPrivacyPolicy(t *testing.T, running, saved int) {
+	t.Helper()
+	t.Setenv("T3CODE_HOME", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
@@ -327,7 +335,13 @@ func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 	}
 	// The worker receives the running policy even after different settings are saved.
-	require.NoError(t, cfg.SaveSettings(map[string]any{"archive_content": config.ArchiveContentUsage, "sync_include_cwd_prefixes": []string{"/no-match"}, "result_content_blocked_categories": []string{}}))
+	require.NoError(t, cfg.SaveSettings(map[string]any{
+		"tool_payload_retention_days":       saved,
+		"archive_content":                   config.ArchiveContentUsage,
+		"sync_include_cwd_prefixes":         []string{"/no-match"},
+		"result_content_blocked_categories": []string{},
+	}))
+	cfg.ToolPayloadRetentionDays = running
 	cfg.ArchiveContent = config.ArchiveContentFull
 	cfg.SyncIncludeCwdPrefixes = []string{"/work/proj0"}
 	cfg.ResultContentBlockedCategories = []string{"Bash"}
@@ -359,6 +373,11 @@ func TestSyncWorkerResyncUsesRunningPrivacyPolicy(t *testing.T) {
 			for _, call := range message.ToolCalls {
 				if call.ToolUseID == "call-bash" {
 					foundBash = true
+					if running == 0 {
+						assert.Contains(t, call.InputJSON, "echo example")
+					} else {
+						assert.Empty(t, call.InputJSON)
+					}
 					assert.Empty(t, call.ResultContent)
 					assert.Positive(t, call.ResultContentLength)
 				}

@@ -170,6 +170,36 @@ Keep these limits in mind when you use the narrower policies:
     pushes also clear session titles, including names changed in PostgreSQL.
     Other sessions in a shared PostgreSQL store stay unaffected.
 
+### Tool payload retention
+
+To clear old tool inputs and results, set this top-level option in `config.toml` and restart the daemon.
+
+```toml
+tool_payload_retention_days = 30
+```
+
+The default is `0` (disabled). In a full archive, each call keeps its inputs
+and results for the configured number of 24-hour days from the message that
+made the call. Newer calls in the same session keep their payloads. Calls
+without a usable message timestamp stay unchanged. The `"transcripts"` and
+`"usage"` policies still discard tool payloads immediately.
+
+The writable daemon checks existing history at startup and daily. Imports and
+full resyncs apply the cutoff too. Expired calls keep their names, paths,
+statuses, result lengths and links. The next push carries the changes to
+PostgreSQL, CockroachDB and ClickHouse mirrors. SQLite reuses freed space.
+To shrink the file, see [storage maintenance](/docs/data/#storage-maintenance).
+
+Expiry clears structured inputs, results, result events and standalone messages
+marked as tool output. Prompts, replies and thinking stay intact, including any
+inline commands or output. This also preserves older messages whose role does
+not distinguish tool output from conversation. Offloaded tool images are
+removed only when no remaining message or tool result references them.
+
+Back up the archive before enabling expiry. Increasing the window or disabling
+it cannot restore removed content on its own. Original agent files, raw
+archives, backups and saved insights are unchanged.
+
 ### Ingest-time image offload
 
 Set `tool_result_images = "offload"` to store supported PNG, JPEG, WebP, and GIF
@@ -341,6 +371,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `cursor_admin_api_key_file`         | File holding the Cursor Admin API key, as an alternative to `cursor_admin_api_key`; see [Read secrets from files](#read-secrets-from-files) |
 | `cursor_admin_email`                | Optional default Cursor Admin usage filter by member email                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `cursor_admin_user_id`              | Optional default Cursor Admin usage filter by member user ID                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `tool_payload_retention_days` | Days to keep tool inputs and results in a full archive (default `0`, disabled). Restart after changing. See [tool payload retention](#tool-payload-retention). |
 | `assets_max_mb` | Maximum size in MiB of the image files in `assets/` (default `0`, disabled). When exceeded, AgentsView deletes images whose newest referencing message is oldest until usage reaches 90% of the limit. Tool-result images stored in the database under the default `tool_result_images = "keep"` aren't counted or deleted. Restart after changing. See [image storage](/docs/data/#ingest-time-image-offload). |
 | `cursor_max_transcript_mb` | Largest Cursor agent transcript, in MiB, that sync imports (default `10`, at most `4096`). Sync skips a larger transcript with a warning instead of failing the pass, and keeps any session it already archived from that file. Sync reads a whole transcript into memory, so a higher cap also raises memory use. After raising it, restart the daemon; the next full sync imports transcripts that now fit. |
 | `resolve_push_links` | Look up GitHub pull requests for pushed branches in full-content archives (default `false`); sends repository and branch names to GitHub using GitHub CLI 2.48 or later. See [pull request links](/docs/session-api/#pull-request-links). |

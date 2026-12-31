@@ -78,7 +78,7 @@ const (
 	// 999-variable limit so binaries built against older SQLite
 	// versions still work.
 	messageInsertRowsPerStmt         = 30  // 33 params per row
-	toolCallInsertRowsPerStmt        = 62  // 16 params per row
+	toolCallInsertRowsPerStmt        = 58  // 17 params per row
 	toolResultEventInsertRowsPerStmt = 70  // 14 params per row
 	toolCallAgentStateRowsPerStmt    = 142 // 7 params per row
 )
@@ -111,7 +111,8 @@ type ToolCall struct {
 	// Rendering is the exact text the parser inlined into the message
 	// content for this call. It is consumed by the storage projection and
 	// never persisted.
-	Rendering string `json:"-"`
+	Rendering       string `json:"-"`
+	payloadStripped bool
 	// Commands lists the shell commands a Codex code-mode script runs. It is
 	// read from InputJSON when the call is encoded and never persisted.
 	Commands []string `json:"commands,omitempty"`
@@ -1432,7 +1433,7 @@ func insertToolCallsChunkTx(
 	if len(calls) == 0 {
 		return nil
 	}
-	args := make([]any, 0, len(calls)*16)
+	args := make([]any, 0, len(calls)*17)
 	for _, tc := range calls {
 		touches, err := EncodeRepositoryTouches(tc)
 		if err != nil {
@@ -1449,7 +1450,7 @@ func insertToolCallsChunkTx(
 			nilIfEmpty(tc.SubagentSessionID),
 			nilIfEmpty(tc.FilePath),
 			tc.CallIndex, tc.ObservedOutcome, tc.ObservedRepeat, tc.SequenceEnding,
-			touches,
+			touches, tc.payloadStripped,
 		)
 	}
 	query := `
@@ -1458,8 +1459,8 @@ func insertToolCallsChunkTx(
 			 tool_use_id, input_json, skill_name,
 			 result_content_length, result_content, subagent_session_id,
 			 file_path, call_index, observed_outcome, observed_repeat, sequence_ending,
-			 repository_touches)
-		VALUES ` + MultiRowPlaceholders(len(calls), 16)
+			 repository_touches, payload_stripped)
+		VALUES ` + MultiRowPlaceholders(len(calls), 17)
 	if _, err := tx.Exec(query, args...); err != nil {
 		return fmt.Errorf(
 			"inserting tool_calls batch (%d rows): %w",
@@ -1683,7 +1684,8 @@ func (db *DB) insertMessages(ctx context.Context,
 			return err
 		}
 	}
-	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
+	msgs, _ = db.ProjectToolResultImagesForWrite(msgs, policy, db.ToolPayloadWriteCutoff(ctx))
 	rawMessages := msgs
 	msgs = db.messagesForStorage(ctx, msgs)
 
@@ -1927,15 +1929,9 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	if err := db.RequireWritable(); err != nil {
 		return false, err
 	}
-	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
-
-	rawMessages := msgs
-	msgs = db.messagesForStorage(ctx, msgs)
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
 	update.SubagentLinks = db.subagentLinksForStorage(update.SubagentLinks)
 	update.ToolCallResultUpdates = db.toolCallResultUpdatesForStorage(update.ToolCallResultUpdates)
-	if db.ArchiveContent().OmitsToolContent() {
-		policy = config.ToolResultImagesKeep
-	}
 
 	t := time.Now()
 	var lockWait time.Duration
@@ -1952,6 +1948,13 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	db.Mu.Lock()
 	lockWait = time.Since(t)
 	defer db.Mu.Unlock()
+
+	// Keep image publication and the commit under the same lock as expiry.
+	rawMessages, _ := db.ProjectToolResultImagesForWrite(msgs, policy, db.ToolPayloadWriteCutoff(ctx))
+	msgs = db.messagesForStorage(ctx, rawMessages)
+	if db.ArchiveContent().OmitsToolContent() {
+		policy = config.ToolResultImagesKeep
+	}
 
 	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
@@ -2005,7 +2008,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		transcriptChanged = transcriptChanged || changed
 	}
 	for _, link := range update.SubagentLinks {
-		changed, err := applyToolCallSubagentLinkTx(ctx,
+		changed, err := db.applyToolCallSubagentLinkTx(ctx,
 			tx, sessionID, link, update.BlockedResultCategories, policy, db.AssetsDir(),
 		)
 		if err != nil {
@@ -2015,7 +2018,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	}
 	var insertedResultEvents map[ToolCallPosition][]ToolResultEvent
 	for _, resultUpdate := range update.ToolCallResultUpdates {
-		changed, inserted, err := applyToolCallResultUpdateTx(ctx,
+		changed, inserted, err := db.applyToolCallResultUpdateTx(ctx,
 			tx, sessionID, resultUpdate,
 			update.BlockedResultCategories, policy, db.AssetsDir(),
 		)
@@ -2089,13 +2092,13 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	}
 	signalsMaintained := false
 	if !db.ArchiveContent().OmitsToolContent() && update.SignalMaintainer != nil {
-		delta, err := update.SignalMaintainer.MaintainTx(
+		delta, err := update.SignalMaintainer(
 			ctx, signalTxQuery{
 				tx:                          tx,
 				sessionID:                   sessionID,
 				insertedResultEvents:        insertedResultEvents,
 				updatedMessageUsageOrdinals: updatedMessageUsageOrdinals,
-			},
+			}, msgs,
 		)
 		if err != nil {
 			return false, err
@@ -2283,7 +2286,8 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	if err := CheckSessionPushReservationTx(ctx, tx, sessionID); err != nil {
 		return err
 	}
-	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
+	msgs, _ = db.ProjectToolResultImagesForWrite(msgs, policy, db.ToolPayloadWriteCutoff(ctx))
 	msgs = append([]Message(nil), msgs...)
 	if _, err := ValidateAndSanitizeContext(ctx, nil, msgs, nil); err != nil {
 		return err
@@ -2509,6 +2513,15 @@ func BumpTranscriptRevisionTx(tx transactionQueries, sessionID string) error {
 	if err := bumpTranscriptRevision(tx, sessionID, true); err != nil {
 		return err
 	}
+	// The previous revision's signal state can contain expired tool inputs.
+	// Full writes install any new state after this bump. Incremental writes
+	// advance the revision separately so they can still use the prior state.
+	if _, err := tx.Exec("DELETE FROM session_signal_state WHERE session_id = ?", sessionID); err != nil {
+		return err
+	}
+	if err := removeStrippedToolErrorsTx(tx, sessionID); err != nil {
+		return err
+	}
 	return RefreshSessionCommitLinksTx(tx, sessionID)
 }
 
@@ -2671,7 +2684,11 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	cp *ParserCheckpoint, blobs *ParserCheckpointBlobs,
 	policy config.ToolResultImages,
 ) error {
-	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
+	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+
+	msgs, _ = db.ProjectToolResultImagesForWrite(msgs, policy, db.ToolPayloadWriteCutoff(ctx))
 	if len(msgs) > 0 {
 		msgs = append([]Message(nil), msgs...)
 		if _, err := ValidateAndSanitizeContext(ctx, nil, msgs, nil); err != nil {
@@ -2687,9 +2704,6 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	if db.ArchiveContent().OmitsToolContent() {
 		signals.ToolObservations = []ToolObservation{}
 	}
-
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
 
 	// Apply tool observations before planning so rebuilt or newly inserted
 	// tool rows carry their classifications in one pass while retained rows
@@ -3517,7 +3531,8 @@ func attachToolCallsBatch(
 		SELECT message_id, session_id, tool_name, category,
 			tool_use_id, input_json, skill_name,
 			result_content_length, %s, subagent_session_id,
-			file_path, call_index, observed_outcome, observed_repeat, sequence_ending
+			file_path, call_index, observed_outcome, observed_repeat, sequence_ending,
+			COALESCE(payload_stripped, 0)
 		FROM tool_calls
 		WHERE message_id IN (%s)
 		ORDER BY message_id, call_index`,
@@ -3542,6 +3557,7 @@ func attachToolCallsBatch(
 			&toolUseID, &inputJSON, &skillName,
 			&resultLen, &resultContent, &subagentSessionID,
 			&filePath, &callIndex, &tc.ObservedOutcome, &tc.ObservedRepeat, &tc.SequenceEnding,
+			&tc.payloadStripped,
 		); err != nil {
 			return fmt.Errorf("scanning tool_call: %w", err)
 		}
@@ -4049,7 +4065,7 @@ func (db *DB) SetToolCallSubagentSession(ctx context.Context,
 		return fmt.Errorf("beginning subagent linkage tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	changed, err := applyToolCallSubagentLinkTx(ctx,
+	changed, err := db.applyToolCallSubagentLinkTx(ctx,
 		tx, sessionID, ToolCallSubagentLink{
 			ToolUseID:         toolUseID,
 			SubagentSessionID: subagentSessionID,
@@ -4122,19 +4138,19 @@ func soleToolResultEventTx(ctx context.Context,
 	return []ToolResultEvent{{Content: stored}}, nil
 }
 
-func applyToolCallSubagentLinkTx(ctx context.Context,
+func (db *DB) applyToolCallSubagentLinkTx(ctx context.Context,
 	tx *sql.Tx, sessionID string, link ToolCallSubagentLink,
 	blockedResultCategories map[string]bool,
 	imagePolicy config.ToolResultImages, assetsDir string,
 ) (bool, error) {
-	var toolName, category, currentSubagent, currentResultContent string
+	var toolName, category, currentSubagent, currentResultContent, timestamp string
 	var currentResultContentLen, messageOrdinal, callIndex int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT tc.tool_name, tc.category,
 		        COALESCE(tc.subagent_session_id, ''),
 		        COALESCE(tc.result_content_length, 0),
 		        COALESCE(tc.result_content, ''),
-		        m.ordinal, COALESCE(tc.call_index, 0)
+		        m.ordinal, COALESCE(tc.call_index, 0), COALESCE(m.timestamp, '')
 		 FROM tool_calls tc
 		 JOIN messages m ON m.id = tc.message_id
 		 WHERE tc.session_id = ? AND tc.tool_use_id = ?`,
@@ -4142,7 +4158,7 @@ func applyToolCallSubagentLinkTx(ctx context.Context,
 	).Scan(
 		&toolName, &category, &currentSubagent,
 		&currentResultContentLen, &currentResultContent,
-		&messageOrdinal, &callIndex,
+		&messageOrdinal, &callIndex, &timestamp,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
@@ -4176,7 +4192,7 @@ func applyToolCallSubagentLinkTx(ctx context.Context,
 				events[i].SubagentSessionID = currentSubagent
 			}
 		}
-		changed, _, err := applyToolCallResultUpdateTx(ctx, tx, sessionID, ToolCallResultUpdate{
+		changed, _, err := db.applyToolCallResultUpdateTx(ctx, tx, sessionID, ToolCallResultUpdate{
 			ToolUseID: link.ToolUseID,
 			Position:  ToolCallPosition{MessageOrdinal: messageOrdinal, CallIndex: callIndex},
 			Events:    events,
@@ -4195,7 +4211,7 @@ func applyToolCallSubagentLinkTx(ctx context.Context,
 	resultContentLen := ResolveResultContentLength(
 		resultContent, link.ResultContentLen,
 	)
-	if blockedResultCategories[category] {
+	if blockedResultCategories[category] || ToolPayloadExpired(timestamp, db.ToolPayloadWriteCutoff(ctx)) {
 		resultContent = ""
 	} else {
 		resultContent = ProjectToolResultImageContent(resultContent, imagePolicy, assetsDir)
@@ -4229,7 +4245,7 @@ func applyToolCallSubagentLinkTx(ctx context.Context,
 	return err == nil, err
 }
 
-func applyToolCallResultUpdateTx(ctx context.Context,
+func (db *DB) applyToolCallResultUpdateTx(ctx context.Context,
 	tx *sql.Tx, sessionID string, update ToolCallResultUpdate,
 	blockedResultCategories map[string]bool,
 	imagePolicy config.ToolResultImages, assetsDir string,
@@ -4240,9 +4256,9 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 
 	position := update.Position
 	var toolCallID int64
-	var category string
+	var category, timestamp string
 	if err := tx.QueryRowContext(ctx,
-		`SELECT tc.id, tc.category
+		`SELECT tc.id, tc.category, COALESCE(m.timestamp, '')
 		 FROM tool_calls tc
 		 JOIN messages m ON m.id = tc.message_id
 		 WHERE tc.session_id = ? AND m.session_id = tc.session_id AND m.ordinal = ?
@@ -4250,7 +4266,7 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 		   AND COALESCE(tc.tool_use_id, '') = ?`,
 		sessionID, position.MessageOrdinal, position.CallIndex,
 		update.ToolUseID,
-	).Scan(&toolCallID, &category); err != nil {
+	).Scan(&toolCallID, &category, &timestamp); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil, nil
 		}
@@ -4301,7 +4317,7 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 		}
 	}
 
-	blocked := blockedResultCategories[category]
+	blocked := blockedResultCategories[category] || ToolPayloadExpired(timestamp, db.ToolPayloadWriteCutoff(ctx))
 	// Blocked-category content is blanked below and never stored, so it
 	// must skip sanitization: sanitizing first (like the full-parse
 	// pairToolResultEventSummaries path avoids by blanking before its
@@ -4620,13 +4636,14 @@ func resolveToolCalls(
 	for i, m := range msgs {
 		for callIdx, tc := range m.ToolCalls {
 			calls = append(calls, ToolCall{
-				MessageID: ids[i],
-				SessionID: m.SessionID,
-				ToolName:  tc.ToolName,
-				Category:  tc.Category,
-				ToolUseID: tc.ToolUseID,
-				InputJSON: tc.InputJSON,
-				SkillName: tc.SkillName,
+				payloadStripped: tc.payloadStripped,
+				MessageID:       ids[i],
+				SessionID:       m.SessionID,
+				ToolName:        tc.ToolName,
+				Category:        tc.Category,
+				ToolUseID:       tc.ToolUseID,
+				InputJSON:       tc.InputJSON,
+				SkillName:       tc.SkillName,
 				ResultContentLength: ResolveResultContentLength(
 					tc.ResultContent, tc.ResultContentLength,
 				),

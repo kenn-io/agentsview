@@ -27,6 +27,36 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+func TestToolPayloadMigrationPreservesLegacyCalls(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d, err := db.Open(ctx, path)
+	require.NoError(t, err)
+	coretest.InsertSession(t, d, "existing", "project")
+	coretest.InsertMessages(t, d, db.Message{
+		SessionID: "existing", Role: "assistant", HasToolUse: true, Content: "[Bash]\n$ echo old",
+		ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"echo old"}`}},
+	})
+	require.NoError(t, d.Close())
+	legacy, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = legacy.ExecContext(ctx, `ALTER TABLE tool_calls DROP COLUMN payload_stripped`)
+	require.NoError(t, err)
+	require.NoError(t, legacy.Close())
+
+	migrated, err := db.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, migrated.Close()) })
+	messages, err := migrated.GetAllMessages(ctx, "existing")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.Len(t, messages[0].ToolCalls, 1)
+	call := messages[0].ToolCalls[0]
+	assert.Equal(t, `{"command":"echo old"}`, call.InputJSON)
+	assert.False(t, messages[0].ToolPayloadStripped())
+}
+
 func TestStartCwdMigrationLeavesExistingRowsUnknown(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

@@ -3613,3 +3613,19 @@ func TestResolveDirs_QwenPawDefaults(t *testing.T) {
 		assert.Equal(t, []string{filepath.Join(home, folder, "workspaces")}, cfg.ResolveDirs(def.Type))
 	}
 }
+
+func TestToolPayloadRetentionDays(t *testing.T) {
+	dir := setupTestEnv(t)
+	cfg, err := loadConfigFromFlags(t)
+	require.NoError(t, err)
+	assert.Zero(t, cfg.ToolPayloadRetentionDays)
+	writeConfig(t, dir, map[string]any{"tool_payload_retention_days": 30})
+	cfg, err = loadConfigFromFlags(t)
+	require.NoError(t, err)
+	assert.Equal(t, 30, cfg.ToolPayloadRetentionDays)
+	for _, days := range []int{-1, 1000000} {
+		writeConfig(t, dir, map[string]any{"tool_payload_retention_days": days})
+		_, err = loadConfigFromFlags(t)
+		require.ErrorContains(t, err, "tool_payload_retention_days")
+	}
+}

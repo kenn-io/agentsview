@@ -669,6 +669,53 @@ func joinedContent(messages []db.Message) string {
 	return text.String()
 }
 
+func TestToolPayloadRetentionResync(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	source := writeTranscriptsFixture(t, root, "live")
+	writeTranscriptsFixture(t, root, "copied")
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	original, err := os.ReadFile(source)
+	require.NoError(t, err)
+	require.NoError(t, database.SoftDeleteSession(ctx, "copied"))
+	// Trash bypasses parsing. Leave its payload intact for the rebuild to expire.
+	before, err := database.GetAllMessages(ctx, "copied")
+	require.NoError(t, err)
+	require.Contains(t, joinedContent(before), "make test")
+	calls := toolCallsOf(before)
+	require.Len(t, calls, 1)
+	require.Contains(t, calls[0].InputJSON, "make test")
+	require.Equal(t, "make: command not found", calls[0].ResultContent)
+	database.ToolPayloadRetentionDays = 30
+	stats := engine.ResyncAll(ctx, nil)
+	require.True(t, stats.ArchiveRebuilt, "warnings: %v", stats.Warnings)
+	check := func(id string) {
+		t.Helper()
+		messages, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		assert.Contains(t, joinedContent(messages), "the build tool is missing")
+		assert.Equal(t, joinedContent(before), joinedContent(messages))
+		calls := toolCallsOf(messages)
+		require.Len(t, calls, 1)
+		assert.Empty(t, calls[0].InputJSON)
+		assert.Empty(t, calls[0].ResultContent)
+		assert.Equal(t, len("make: command not found"), calls[0].ResultContentLength)
+	}
+	check("live")
+	_, err = database.RestoreSession(ctx, "copied")
+	require.NoError(t, err)
+	check("copied")
+	after, err := os.ReadFile(source)
+	require.NoError(t, err)
+	assert.Equal(t, original, after)
+}
+
 func TestTranscriptsArchiveContentSyncKeepsTranscriptWithoutToolPayloads(
 	t *testing.T,
 ) {

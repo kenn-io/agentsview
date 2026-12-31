@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
@@ -148,6 +149,82 @@ func TestReadOnlyResyncReplacementCarriesImagePolicy(t *testing.T) {
 					assert.Contains(t, storedEvent, `"image_ref":"asset://`)
 				}
 			}
+		})
+	}
+}
+
+func TestToolPayloadExpiryOffloadResync(t *testing.T) {
+	t.Parallel()
+	for _, threshold := range []int64{1, 1 << 30} {
+		t.Run(strconv.FormatInt(threshold, 10), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			const id = "019eb791-cf7d-75c1-8439-9ed74c122b06"
+			const stamp = "2024-01-01T10:00:00Z"
+			root := t.TempDir()
+			day := filepath.Join(root, "2024", "01", "01")
+			require.NoError(t, os.MkdirAll(day, 0o755))
+			path := filepath.Join(day, "rollout-2024-01-01T10-00-00-"+id+".jsonl")
+			source := testjsonl.JoinJSONL(
+				testjsonl.CodexSessionMetaJSON(id, root, "user", stamp),
+				testjsonl.CodexMsgJSON("user", "show image", stamp),
+				testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call", `{}`, stamp),
+				testjsonl.CodexFunctionCallOutputJSON("call", json.RawMessage(`[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`), stamp),
+			)
+			require.NoError(t, os.WriteFile(path, []byte(source), 0o600))
+			d := openTestDB(t)
+			dir := t.TempDir()
+			engine := NewEngine(ctx, d, EngineConfig{
+				Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
+				ToolResultImages: config.ToolResultImagesOffload, AssetsDir: dir, StagedCodexParseMinBytes: threshold,
+				DisableFilesystemProjectDiscovery: true,
+			})
+			t.Cleanup(engine.Close)
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			assets := func(want int) {
+				t.Helper()
+				files, err := os.ReadDir(dir)
+				require.NoError(t, err)
+				require.Len(t, files, want)
+			}
+			assets(1)
+			d.ToolPayloadRetentionDays = 30
+			temp, stats, err := engine.ResyncBuild(ctx, nil)
+			require.NoError(t, err)
+			require.False(t, stats.Aborted)
+			assets(1) // The live archive still needs the image.
+			installed, err := engine.SwapResyncDatabase(ctx, temp)
+			require.NoError(t, err)
+			require.True(t, installed)
+			assets(0)
+			// A new parse under the same policy must not recreate it.
+			require.True(t, engine.ResyncAll(ctx, nil).ArchiveRebuilt)
+			assets(0)
+
+			// A normal reparse can replace the stored result before the
+			// next maintenance sweep sees its asset reference.
+			d.ToolPayloadRetentionDays = 0
+			require.Equal(t, 1, engine.SyncAllForceParse(ctx, nil).Synced)
+			assets(1)
+			d.ToolPayloadRetentionDays = 30
+			require.Equal(t, 1, engine.SyncAllForceParse(ctx, nil).Synced)
+			assets(0)
+
+			// A filesystem error must reach the sync caller even though
+			// the database replacement succeeded.
+			d.ToolPayloadRetentionDays = 0
+			require.Equal(t, 1, engine.SyncAllForceParse(ctx, nil).Synced)
+			files, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			imagePath := filepath.Join(dir, files[0].Name())
+			require.NoError(t, os.Rename(imagePath, imagePath+".saved"))
+			require.NoError(t, os.Mkdir(imagePath, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(imagePath, "occupied"), nil, 0o600))
+			d.ToolPayloadRetentionDays = 30
+			stats = engine.SyncAllForceParse(ctx, nil)
+			require.Equal(t, 1, stats.Synced)
+			require.Contains(t, stats.Warnings, "could not remove expired tool images")
 		})
 	}
 }
@@ -318,4 +395,32 @@ func TestClaudeToolResultImagesRetainedOffloadedAndIndexed(t *testing.T) {
 			assert.Equal(t, rawPNG, gotPNG)
 		})
 	}
+}
+
+func TestToolPayloadCleanupWarningForDBProvider(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	writeProcessProviderZCodeDB(t, root)
+	d := openTestDB(t)
+	d.SetAssetsDir(t.TempDir())
+	d.SetToolResultImages(config.ToolResultImagesOffload)
+	engine := NewEngine(ctx, d, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentZCode: {root}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	const id = "zcode:session-001"
+	coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) { s.Agent = "zcode" })
+	image := coretest.TestImageMessage(id)
+	image.Timestamp = coretest.TsZero
+	coretest.InsertMessages(t, d.DB, image)
+	files, err := os.ReadDir(d.AssetsDir())
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	// Opening the file as an asset directory must fail, even as root.
+	d.SetAssetsDir(filepath.Join(d.AssetsDir(), files[0].Name()))
+	d.ToolPayloadRetentionDays = 30
+	stats := engine.SyncAllForceParse(ctx, nil)
+	require.Equal(t, 1, stats.Synced)
+	require.Contains(t, stats.Warnings, "could not remove expired tool images")
 }

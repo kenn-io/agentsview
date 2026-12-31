@@ -1244,3 +1244,37 @@ func TestSyncClaudeAIKeepsPinWhenAttachmentGainsText(t *testing.T) {
 	assert.Equal(t, new("prompt"), pins[0].Note)
 	assert.Equal(t, 0, pins[0].Ordinal)
 }
+
+func TestSyncClaudeAIExpiresToolImageOnAppend(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	d.SetAssetsDir(t.TempDir())
+	d.SetToolResultImages(config.ToolResultImagesOffload)
+	detail := strings.Replace(syncDetail, `{"type":"text","text":"Chosen reply"}`,
+		`{"type":"tool_use","id":"shot","name":"Read","input":{}},
+		{"type":"tool_result","tool_use_id":"shot","content":[
+			{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]}`, 1)
+	syncChat := func(leaf string) ImportStats {
+		t.Helper()
+		summary := strings.Replace(syncSummary, "reply", leaf, 1)
+		stats, err := syncClaudeAI(ctx, d, syncOneFetch(t, summary, func() (BrowserResponse, error) {
+			return BrowserResponse{Status: 200, Body: []byte(detail)}, nil
+		}), BrowserSyncOptions{}, nil)
+		require.NoError(t, err)
+		return stats
+	}
+	require.Equal(t, 1, syncChat("reply").Imported)
+	files, err := os.ReadDir(d.AssetsDir())
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	d.ToolPayloadRetentionDays = 30
+	detail = strings.Replace(strings.TrimSuffix(detail, "]}")+`,
+		{"uuid":"next","parent_message_uuid":"reply","sender":"human","text":"Continue","created_at":"2026-03-01T10:04:00Z"}]}`,
+		`"current_leaf_message_uuid":"reply"`, `"current_leaf_message_uuid":"next"`, 1)
+	require.Equal(t, 1, syncChat("next").Updated)
+	require.NoFileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
+	_, err = d.ExpireToolPayloads(ctx, time.Now())
+	require.NoError(t, err)
+	require.NoFileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
+}

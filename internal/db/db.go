@@ -357,6 +357,8 @@ type DB struct {
 	blockedResultFilter   func([]Message) []Message
 	importedSignals       func(Session, []Message) (SessionSignalUpdate, []SecretFinding)
 	assetsDir             string
+	// ToolPayloadRetentionDays is fixed at open. Zero disables automatic expiry.
+	ToolPayloadRetentionDays int
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
 	// The immutable configuration snapshot is separate from archive rules.
@@ -2883,6 +2885,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"tool_calls", "repository_touches",
 			"ALTER TABLE tool_calls ADD COLUMN repository_touches TEXT",
+		},
+		{
+			"tool_calls", "payload_stripped",
+			"ALTER TABLE tool_calls ADD COLUMN payload_stripped INTEGER",
 		},
 		{
 			"worktree_project_mappings", "layout",

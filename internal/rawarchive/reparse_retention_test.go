@@ -1,12 +1,14 @@
 package rawarchive
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -64,4 +66,52 @@ func TestReparseAppliesReceivingResultRetention(t *testing.T) {
 			assert.Equal(t, tt.want, results[0])
 		})
 	}
+}
+
+func TestReparseToolPayloadImagesWaitForInstall(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	data, root := t.TempDir(), t.TempDir()
+	dbtest.WriteTestFile(t, filepath.Join(data, "telemetry-install-id"), []byte("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+	d := dbtest.OpenTestDB(t)
+	require.NoError(t, d.EnableArchiveOnly(ctx))
+	d.SetAssetsDir(t.TempDir())
+	d.SetToolResultImages(config.ToolResultImagesOffload)
+	const id = "019eb791-cf7d-75c1-8439-9ed74c122e02"
+	dbtest.WriteTestFile(t, filepath.Join(root, "project", id+".jsonl"), []byte(testjsonl.NewSessionBuilder().
+		AddClaudeUserWithSessionID("2024-01-01T00:00:00Z", "show the image", id).
+		AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
+			"type": "tool_use", "id": "shot", "name": "Read", "input": map[string]any{"file_path": "/example.png"},
+		}}, "2024-01-01T00:00:01Z")).
+		AddRaw(`{"type":"user","timestamp":"2024-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"shot","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]}]}}`).
+		String()))
+	archive, err := Open(ctx, d, data, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, archive.Close()) })
+	capture := newImportCapture(t, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "foreign", RootSpec{Provider: "claude", Path: root})
+	_, err = archive.Import(ctx, loadTestCapture(t, &capture))
+	require.NoError(t, err)
+	opts := ReparseOptions{All: true, ScratchBytes: 1 << 20}
+	_, err = archive.Reparse(ctx, opts)
+	require.NoError(t, err)
+	files, err := os.ReadDir(d.AssetsDir())
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	path := filepath.Join(d.AssetsDir(), files[0].Name())
+	d.ToolPayloadRetentionDays = 30
+	interrupted, cancel := context.WithCancel(ctx)
+	defer cancel()
+	archive.progress = func(message string) {
+		if message == "Installing reparsed archive" {
+			cancel()
+		}
+	}
+	_, err = archive.Reparse(interrupted, opts)
+	require.ErrorIs(t, err, context.Canceled)
+	require.FileExists(t, path)
+	require.NoError(t, d.VerifyAssets(ctx, d.AssetsDir()))
+	archive.progress = nil
+	_, err = archive.Reparse(ctx, opts)
+	require.NoError(t, err)
+	require.NoFileExists(t, path)
 }
