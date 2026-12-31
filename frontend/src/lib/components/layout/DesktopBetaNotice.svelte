@@ -6,13 +6,19 @@
   import { InfoIcon } from "../../icons.js";
   import { reportTelemetry } from "../../utils/telemetry.js";
 
-  let notice = $state<{ text: string; url: string }>();
+  let notice = $state<{ text: string; url: string; address: string }>();
 
   async function claim() {
     try {
       // The server answers with the notice once per install, then with nothing.
-      notice = await orvalFetch("/api/v1/desktop-beta-notice/claim", { method: "POST" });
-      if (notice) reportTelemetry("beta_notice_shown");
+      const claimed = await orvalFetch<{ text: string; url: string } | undefined>(
+        "/api/v1/desktop-beta-notice/claim",
+        { method: "POST" },
+      );
+      if (!claimed) return;
+      // The visible address leaves out the source tag.
+      notice = { ...claimed, address: claimed.url.replace(/\?[^#]*/, "") };
+      reportTelemetry("beta_notice_shown");
     } catch {
       // The notice is optional.
     }
@@ -51,7 +57,7 @@
         if (event.button === 1) reportTelemetry("beta_notice_clicked");
       }}
     >
-      {notice.url.replace(/\?[^#]*/, "")}
+      {notice.address}
     </a>
   </Notice>
 {/if}
