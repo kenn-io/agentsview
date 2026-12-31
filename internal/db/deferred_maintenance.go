@@ -410,7 +410,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 		return nil
 	}
 
-	if err := db.restoreClaudeFastPricing(ctx, nil); err != nil {
+	if err := db.RestoreClaudeFastPricing(ctx); err != nil {
 		return err
 	}
 

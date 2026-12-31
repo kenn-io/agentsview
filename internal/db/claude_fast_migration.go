@@ -44,6 +44,11 @@ var (
 const ClaudeFastFilter = `provider_id = '' AND token_usage != ''
  AND CASE WHEN json_valid(token_usage) THEN json_extract(token_usage, '$.speed') END = 'fast'`
 
+// RestoreClaudeFastPricing finishes pending repairs before a replica copies raw provider IDs.
+func (db *DB) RestoreClaudeFastPricing(ctx context.Context) error {
+	return db.restoreClaudeFastPricing(ctx, nil)
+}
+
 // Ordinary opens hold the writer throughout. The daemon yields it between batches.
 func (db *DB) restoreClaudeFastPricing(ctx context.Context, locked *WriteHandle) error {
 	var pending bool
