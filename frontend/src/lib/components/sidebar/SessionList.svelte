@@ -185,17 +185,19 @@
 
   function toggleChainExpand(groupKey: string) {
     const next = new Set(expandedGroups);
+    // Parent keys are session IDs, which can contain colons ("codex:...").
+    const isSubGroup = groupKey.startsWith("subagent:") || groupKey.startsWith("team:");
     if (next.has(groupKey)) {
       next.delete(groupKey);
       // When collapsing a parent, also remove sub-group keys.
-      if (!groupKey.includes(":")) {
+      if (!isSubGroup) {
         next.delete(`subagent:${groupKey}`);
         next.delete(`team:${groupKey}`);
       }
     } else {
       next.add(groupKey);
       // When expanding a parent, auto-expand sub-groups.
-      if (!groupKey.includes(":")) {
+      if (!isSubGroup) {
         next.add(`subagent:${groupKey}`);
         next.add(`team:${groupKey}`);
       }
