@@ -546,6 +546,26 @@ describe("MessageList follow cancellation", () => {
     expect(topMessage(element)).toEqual(before);
   });
 
+  // Records every position the list is scrolled to.
+  function scrollPositions(element: HTMLElement) {
+    const tops: number[] = [];
+    element.addEventListener("scroll", () => tops.push(element.scrollTop));
+    return tops;
+  }
+
+  it("stays on a jump's target once older rows have loaded for it", async () => {
+    const { element, position, release } = await openFailingHistory(40, "msg 3998", 500);
+    const tops = scrollPositions(element);
+    component!.scrollToOrdinal(3200);
+    release();
+    await vi.waitFor(() => expect(messages.messages[0]!.ordinal).toBeLessThan(3200));
+    await settle();
+    expect(position(3200)).toBe(0);
+    // The target is near 24,000 and the reader's old place near 60,000.
+    const moved = tops.findIndex((top) => top < 30_000);
+    expect(tops.slice(moved).filter((top) => top > 30_000)).toEqual([]);
+  });
+
   it("returns to the find match when the view mode or block filters change", async () => {
     const { element, onScreen, release } = await openFailingHistory();
     await find("msg 3998");

@@ -126,6 +126,8 @@
   let pending: { sessionId: string | null; ordinal: number; offset: number } | null = null;
   // The latest older rows own the held rows until their place settles.
   let restoreRun = 0;
+  // The scroll request of the latest jump, which may load older rows itself.
+  let jumpRequest = -1;
 
   const virtualizer = createVirtualizer(() => {
     const count = displayItemsAsc.length;
@@ -401,7 +403,9 @@
         setToolGroupShownCalls(rendered, TOOL_GROUP_PAGE_CALLS);
       }
     }
-    if (ui.sortNewestFirst || ui.followLatest || ordinalJump !== null) return;
+    // A jump picks the next place, so there is none to keep while it is on its way.
+    const jumping = ordinalJump !== null || jumpRequest === lastScrollRequest;
+    if (ui.sortNewestFirst || ui.followLatest || jumping) return;
     const scrollOffset = v.scrollOffset ?? 0;
     const visible = rows.find((row) => row.end > scrollOffset);
     const item = visible && itemAt(visible.index, false);
@@ -802,7 +806,7 @@
   }
 
   async function scrollToOrdinalInternal(ordinal: number, call?: ScrollCall) {
-    const reqId = endScrollOwnership();
+    const reqId = (jumpRequest = endScrollOwnership());
     const sessionId = messages.sessionId;
     const isCurrent = () => requestIsCurrent(reqId, sessionId);
     activeFollowScrollRequest = null;
