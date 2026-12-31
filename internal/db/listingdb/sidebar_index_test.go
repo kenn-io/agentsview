@@ -348,6 +348,39 @@ func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
 	}
 }
 
+func TestSidebarFirstPageStopsAtIntermediateWindow(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	// At limit 2, the first 12 sessions all belong to one conversation.
+	// The next 36 contain enough roots without reaching the oldest one.
+	_, err := d.Writer().ExecContext(t.Context(), `
+		WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < 60)
+		INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, started_at, parent_session_id, relationship_type)
+		SELECT printf('session-%02d', n), 'project', 'local', 'claude', 4, 2,
+			datetime('2026-01-01', '+' || n || ' minutes'),
+			CASE WHEN n > 30 THEN 'session-30' END, CASE WHEN n > 30 THEN 'subagent' ELSE '' END
+		FROM seq`)
+	require.NoError(t, err)
+	d.RawReader().SetMaxOpenConns(1)
+	conn, err := d.Reader().Conn(t.Context())
+	require.NoError(t, err)
+	var sawOldest bool
+	require.NoError(t, conn.Raw(func(raw any) error {
+		return raw.(interface{ RegisterFunc(string, any, bool) error }).RegisterFunc("record_root", func(id string) bool {
+			sawOldest = sawOldest || id == "session-00"
+			return true
+		}, false)
+	}))
+	require.NoError(t, conn.Close())
+	f := db.SessionFilter{Limit: 2, IncludeOrphans: true, SidebarTree: true}
+	predicates := buildSidebarPredicates(f)
+	predicates.rootWhere += " AND record_root(sessions.id)"
+	roots, err := d.sidebarFirstRootPage(t.Context(), f, db.SessionCursor{}, predicates, 4*(f.Limit+1))
+	require.NoError(t, err)
+	require.Len(t, roots, 3)
+	assert.False(t, sawOldest)
+}
+
 func TestSidebarRecentRootsAcrossCursor(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -356,7 +389,7 @@ func TestSidebarRecentRootsAcrossCursor(t *testing.T) {
 			s.EndedAt = new(fmt.Sprintf("2024-01-0%dT00:00:00Z", i+1))
 		})
 	}
-	// One conversation fills the first window and has activity
+	// One conversation fills the first two windows and has activity
 	// on either side of the first page's cursor.
 	for i := range 50 {
 		coretest.InsertSession(t, d.DB, fmt.Sprintf("child-%02d", i), "project", func(s *db.Session) {
@@ -375,7 +408,7 @@ func TestSidebarRecentRootsAcrossCursor(t *testing.T) {
 	before := reader.Stats().MaxIdleClosed
 	roots, err := d.sidebarFirstRootPage(t.Context(), f, db.SessionCursor{}, buildSidebarPredicates(f), 4*(f.Limit+1))
 	require.NoError(t, err)
-	assert.Equal(t, int64(2), reader.Stats().MaxIdleClosed-before)
+	assert.Equal(t, int64(3), reader.Stats().MaxIdleClosed-before)
 	require.Len(t, roots, 3)
 	assert.Equal(t, "busy", roots[0].id)
 	assert.Equal(t, "first", roots[1].id)

@@ -535,14 +535,14 @@ func sidebarRecentRootsQuery(f db.SessionFilter, predicates sidebarPredicates, w
 // A nil result asks the caller to use the full root query.
 func (store *Listing) sidebarFirstRootPage(ctx context.Context, f db.SessionFilter, cur db.SessionCursor, predicates sidebarPredicates, window int) ([]sidebarRootRow, error) {
 	args := []any{}
-	growth := 16
+	probes := 3
 	if f.Cursor != "" {
-		// Later pages walk whole trees, so widen the search less.
-		growth = 4
+		// Later pages walk whole trees, making a third probe expensive.
+		probes = 2
 		args = append(args, cur.EndedAt, cur.ID)
 	}
 	args = append(args, predicates.rootArgs...)
-	for range 2 {
+	for range probes {
 		roots, short, err := func() ([]sidebarRootRow, bool, error) {
 			rows, err := store.Reader().QueryContext(ctx, sidebarRecentRootsQuery(f, predicates, window), args...)
 			if err != nil {
@@ -574,7 +574,7 @@ func (store *Listing) sidebarFirstRootPage(ctx context.Context, f db.SessionFilt
 		if short || len(roots) >= f.Limit+1 {
 			return roots, nil
 		}
-		window *= growth
+		window *= 4
 	}
 	return nil, nil
 }
