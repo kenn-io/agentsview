@@ -58,8 +58,10 @@ func TestWriteSessionFullRefusedRewrite(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
 			writer := newTestWriter(t, database, &Writer{Machine: "local"})
 			pw := PendingWrite{
-				Sess: parser.ParsedSession{ID: string(agent) + ":copy", Agent: agent, Project: "project", Machine: "local", MessageCount: 2,
-					File: parser.FileInfo{Path: filepath.Join(t.TempDir(), "chat.jsonl")}},
+				Sess: parser.ParsedSession{
+					ID: string(agent) + ":copy", Agent: agent, Project: "project", Machine: "local", MessageCount: 2,
+					File: parser.FileInfo{Path: filepath.Join(t.TempDir(), "chat.jsonl")},
+				},
 				Msgs: []parser.ParsedMessage{{Role: parser.RoleUser, Content: "question"}, {Ordinal: 1, Role: parser.RoleAssistant, Content: "answer"}},
 			}
 			require.NoError(t, writer.writeSessionFull(pw))

@@ -13,7 +13,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
-	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -68,13 +67,14 @@ func TestCancelPendingBatch(t *testing.T) {
 					path := filepath.Join(root, id+".jsonl")
 					results <- FileResult{
 						agent: parser.AgentZencoder, Path: path, machine: "local",
-						Result: sourcefile.Result{CacheAfterWrite: true, Mtime: 1, Results: []parser.ParseResult{{
+						CacheAfterWrite: true, Mtime: 1,
+						Results: []parser.ParseResult{{
 							Session: parser.ParsedSession{
 								ID: id, Project: "project", Machine: "local", Agent: parser.AgentZencoder,
 								File: parser.FileInfo{Path: path, Size: 1, Mtime: 1},
 							},
 							Messages: []parser.ParsedMessage{{Role: "user", Content: id}},
-						}}},
+						}},
 					}
 				}
 				close(results)
