@@ -1426,15 +1426,22 @@ func TestUsageCursorFactsRetainBoundedBatchProgress(t *testing.T) {
 	snapshot, cache := usageCursorBatchFailureFixture(t, database)
 	const batchSize = usageCursorCopyBatchSize
 
-	_, err := cache.Fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
-	require.Error(t, err)
+	for range db.BulkReadSlots {
+		release, err := database.AcquireBulkRead(t.Context())
+		require.NoError(t, err)
+		defer release()
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	_, err := cache.Fill.Ensure(ctx, nil, snapshot.CursorHighWater)
+	require.ErrorContains(t, err, "stop after one bounded batch")
 	assert.Equal(t, batchSize, usageCacheCount(t, cache, "cursor_usage_facts"))
 	assert.Equal(t, strconv.Itoa(batchSize), readUsageCacheMetadata(
 		t, cache.DB)[usageCacheMetadataCursorHighWaterMark])
 
 	_, err = cache.DB.ExecContext(t.Context(), `DROP TRIGGER reject_late_cursor_fact`)
 	require.NoError(t, err)
-	_, err = cache.Fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
+	_, err = cache.Fill.Ensure(ctx, nil, snapshot.CursorHighWater)
 	require.NoError(t, err)
 	assert.Equal(t, batchSize+1, usageCacheCount(t, cache, "cursor_usage_facts"))
 }

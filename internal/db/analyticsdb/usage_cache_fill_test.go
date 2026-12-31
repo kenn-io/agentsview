@@ -190,10 +190,6 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 			}
 			return err
 		}, nil, false},
-		{"Cursor batch", func(ctx context.Context) error {
-			_, _, err := cache.Fill.ReadCursorBatch(ctx, 0, 65)
-			return err
-		}, nil, false},
 		{"conversation tombstone scan", func(ctx context.Context) error {
 			_, _, _, err := conversationdb.New(database.DB).ScanConversationTombstones(ctx, math.MaxInt64, "")
 			return err
