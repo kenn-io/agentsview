@@ -1,6 +1,7 @@
 package sessionwrite
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -70,4 +71,17 @@ func TestSourcePathEvidenceThroughSymlink(t *testing.T) {
 			require.True(t, obs.PathExact, "%s nested=%v", agent, nested)
 		}
 	}
+}
+
+func (w *Writer) upsertSessionPendingContentForWrite(ctx context.Context,
+	pw PendingWrite,
+	s db.Session,
+) (bool, error) {
+	obs, ok := w.projectIdentityObservationForFullParse(ctx, pw, s)
+	if !ok {
+		return w.DB.UpsertSessionPendingContent(ctx, s)
+	}
+	return w.DB.UpsertSessionPendingContentWithProjectIdentity(ctx,
+		s, obs, w.snapshotProjectForWrite(ctx, pw, s),
+	)
 }

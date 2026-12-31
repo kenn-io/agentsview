@@ -1424,7 +1424,7 @@ func TestWriteBatchAntigravityReplacesMessages(t *testing.T) {
 // save, and the parser assigns Ordinal by position in
 // agent.memory.content. If that array is ever compacted, summarized,
 // or reordered — common in agent-memory frameworks — ordinals shift,
-// and the append-only writeMessages path would silently keep stale
+// and an append-only write would silently keep stale
 // rows. The session must go through the replace path so a rewrite is
 // applied as a delete+insert, not an ordinal-greater-than append.
 func TestWriteBatchQwenPawReplacesMessages(t *testing.T) {

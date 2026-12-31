@@ -49,3 +49,13 @@ func TestWriteBatchBulkSkipCachesEachExcludedSource(t *testing.T) {
 	assert.Contains(t, e.SkipCache, firstPath)
 	assert.Contains(t, e.SkipCache, secondPath)
 }
+
+func TestWriteSessionFullReportsTrashedSessionAsSkipped(t *testing.T) {
+	t.Parallel()
+	database := dbtest.OpenTestDB(t)
+	writer := newTestWriter(t, database, &Writer{Machine: "local"})
+	pw := PendingWrite{Sess: parser.ParsedSession{ID: "warp:deleted", Project: "project", Machine: "local", Agent: parser.AgentWarp}}
+	require.NoError(t, writer.writeSessionFull(pw))
+	require.NoError(t, database.SoftDeleteSession(t.Context(), pw.Sess.ID))
+	require.True(t, IsIntentionalSessionSkip(writer.writeSessionFull(pw)))
+}

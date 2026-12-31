@@ -83,6 +83,7 @@ func TestCancelPendingBatch(t *testing.T) {
 				stats := engine.collectAndBatchWithOptions(ctx, results, len(ids), len(ids), nil, mode, collectAndBatchOptions{})
 				if ctx.Err() != nil {
 					assert.True(t, stats.Aborted)
+					assert.Zero(t, stats.Failed)
 					assert.NotContains(t, tracker.cacheWrites, filepath.Join(root, "third.jsonl"))
 				} else {
 					assert.Contains(t, tracker.cacheWrites, filepath.Join(root, "third.jsonl"))
@@ -111,7 +112,7 @@ func TestCancelPendingBatch(t *testing.T) {
 func TestCancelChangedCodexSave(t *testing.T) {
 	t.Parallel()
 	for name, threshold := range map[string]int64{"collecting": 0, "staged": 1} {
-		for point, n := range map[string]int{"early": 1, "late": 3} {
+		for point, n := range map[string]int{"early": 1, "late": 3, "single": 2} {
 			t.Run(name+"/"+point, func(t *testing.T) {
 				t.Parallel()
 				const id = "019eb791-cf7d-75c1-8439-9ed74c122b13"
@@ -119,15 +120,20 @@ func TestCancelChangedCodexSave(t *testing.T) {
 				meta := testjsonl.CodexSessionMetaJSON(id, "/project", "codex_cli_rs", ts)
 				root := syncfixture.WriteCodexTranscriptRoot(t, id, testjsonl.JoinJSONL(meta, testjsonl.CodexMsgJSON("user", "old", ts)))
 				database := openTestDB(t)
-				run := func(ctx context.Context) {
+				run := func(ctx context.Context, single bool) {
 					engine := NewEngine(t.Context(), database, EngineConfig{
 						AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
 						Machine:   "local", StagedCodexParseMinBytes: threshold,
 					})
 					defer engine.Close()
-					engine.SyncAll(ctx, nil)
+					if single {
+						require.ErrorIs(t, engine.SyncSingleSessionContext(ctx, "codex:"+id), context.Canceled)
+						return
+					}
+					stats := engine.SyncAll(ctx, nil)
+					assert.Zero(t, stats.Failed)
 				}
-				run(t.Context())
+				run(t.Context(), false)
 				messages := func() []string {
 					rows, err := database.GetAllMessages(t.Context(), "codex:"+id)
 					require.NoError(t, err)
@@ -149,10 +155,10 @@ func TestCancelChangedCodexSave(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				cancelOnMessage(t, database, n, cancel)
-				run(ctx)
+				run(ctx, point == "single")
 				require.ErrorIs(t, ctx.Err(), context.Canceled)
 				assert.Equal(t, []string{"old"}, messages())
-				run(t.Context())
+				run(t.Context(), false)
 				assert.Equal(t, []string{"changed", "answer", "follow-up", "done"}, messages())
 			})
 		}
