@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -344,4 +345,29 @@ func TestGrokCountsSubagentTokensOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result.UsageEvents, 1)
 	assert.Equal(t, 25000, result.UsageEvents[0].InputTokens)
+
+	// Without the log of an included subagent, the late one must not take its
+	// place. When the log comes back, the parent is read again.
+	provider := newGrokTestProvider(t, root)
+	fingerprint := func() string {
+		t.Helper()
+		sources, err := provider.Discover(t.Context())
+		require.NoError(t, err)
+		at := slices.IndexFunc(sources, func(source parser.SourceRef) bool { return source.DisplayPath == parent })
+		require.GreaterOrEqual(t, at, 0)
+		got, err := provider.Fingerprint(t.Context(), sources[at])
+		require.NoError(t, err)
+		return got.Hash
+	}
+	writeGrokFixtureFile(t, filepath.Join(filepath.Dir(parent), "subagents", "child", "meta.json"),
+		`{"parent_session_id":"parent","child_session_id":"child"}`)
+	complete := fingerprint()
+	childLog := filepath.Join(filepath.Dir(child), "updates.jsonl")
+	require.NoError(t, os.Rename(childLog, childLog+".away"))
+	result, err = ParseGrokSummary(t.Context(), parent, "cwd", "local")
+	require.NoError(t, err)
+	assert.Equal(t, 90000, result.UsageEvents[0].InputTokens)
+	assert.NotEqual(t, complete, fingerprint())
+	require.NoError(t, os.Rename(childLog+".away", childLog))
+	assert.Equal(t, complete, fingerprint())
 }

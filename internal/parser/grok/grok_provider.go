@@ -361,7 +361,15 @@ func grokFingerprintSource(ctx context.Context, src sourceset.SingleFileSource, 
 			label: "subagent_parent_meta", path: metaPath,
 		})
 	}
-	return grokFingerprintWithCompanions(ctx, src.Path, "summary", companions)
+	fingerprint, err := grokFingerprintWithCompanions(ctx, src.Path, "summary", companions)
+	if err != nil {
+		return parser.SourceFingerprint{}, err
+	}
+	if children := grokSubagentsWithUsage(dir); len(children) > 0 {
+		sum := sha256.Sum256([]byte(fingerprint.Hash + "\nsubagent_usage:" + strings.Join(children, ",")))
+		fingerprint.Hash = hex.EncodeToString(sum[:])
+	}
+	return fingerprint, nil
 }
 
 func grokFingerprintWithCompanions(

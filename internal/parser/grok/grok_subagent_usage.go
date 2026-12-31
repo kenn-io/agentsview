@@ -20,7 +20,7 @@ type grokUsage struct {
 	turns  map[string]grokTurnCalls // by prompt
 	// promptOf maps each subagent to the prompt that started it.
 	promptOf map[string]string
-	// finished lists the subagents in the order they ended.
+	// finished lists the subagents that ended while their prompt was open.
 	finished []string
 }
 
@@ -50,15 +50,16 @@ func (u *grokUsage) noteSubagent(line string) {
 	case "subagent_spawned":
 		u.promptOf[child] = update.Get("parent_prompt_id").Str
 	case "subagent_finished":
-		if parser.IsValidSessionID(child) {
+		_, closed := u.turns[u.promptOf[child]]
+		if parser.IsValidSessionID(child) && !closed {
 			u.finished = append(u.finished, child)
 		}
 	}
 }
 
 // removeSubagents takes the usage of the included subagents out of each prompt.
-// A subagent that ended after its prompt is not in the prompt's usage, so one is
-// taken out only while the prompt has that many subagent calls left.
+// Older builds may not have added them, so one is taken out only while the
+// prompt has that many subagent calls left.
 func (u *grokUsage) removeSubagents(ctx context.Context, sessionDir, summaryModel string) error {
 	for _, child := range u.finished {
 		prompt := u.promptOf[child]
@@ -115,6 +116,23 @@ func (u *grokUsage) subtract(prompt string, included parser.ParsedUsageEvent) {
 
 func grokUsageKey(sessionID, turnKey, model string) string {
 	return "session:" + sessionID + ":" + turnKey + ":" + model
+}
+
+// grokSubagentsWithUsage lists the subagents of a session whose updates.jsonl
+// is there. The parent's usage depends on them, so it is read again when one
+// goes missing or comes back.
+func grokSubagentsWithUsage(sessionDir string) []string {
+	entries, err := os.ReadDir(filepath.Join(sessionDir, "subagents"))
+	if err != nil {
+		return nil
+	}
+	var children []string
+	for _, entry := range entries {
+		if parser.IsValidSessionID(entry.Name()) && grokSubagentUpdatesPath(sessionDir, entry.Name()) != "" {
+			children = append(children, entry.Name())
+		}
+	}
+	return children
 }
 
 // grokSubagentUpdatesPath finds a subagent's updates.jsonl. Subagents are
