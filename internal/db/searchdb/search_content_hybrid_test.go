@@ -33,8 +33,8 @@ func (s *timedHybridSearcher) PrepareSemanticSearch(ctx context.Context, query s
 }
 
 func TestSearchContentHybridPartialResults(t *testing.T) {
-	t.Parallel()
-	// Start the shared SQLite syntax checker outside the virtual clock.
+	// Run this test and its subtests serially. The shared syntax checker
+	// has one connection, and database/sql can't hand it across synctest bubbles.
 	db.FTSSyntaxDB()
 	hit := []db.VectorHit{{SessionID: "found"}}
 	gone := []db.VectorHit{{SessionID: "found", Ordinal: 5, OrdinalStart: 5, OrdinalEnd: 5}}
@@ -62,7 +62,6 @@ func TestSearchContentHybridPartialResults(t *testing.T) {
 		{name: "strict slow meaning", hits: hit, strict: true, meaning: 121, want: 121},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			d := testDB(t)
 			coretest.RequireFTS(t, d.DB)
 			coretest.SeedSearchSession(t, d.DB, "found", "project", [][2]string{{"user", "needle"}})
