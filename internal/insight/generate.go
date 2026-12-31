@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -19,6 +20,7 @@ import (
 	"unicode/utf16"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/kit/agentcli"
 	"go.kenn.io/kit/consolewindow"
 	"go.kenn.io/kit/pathenv"
 	"go.kenn.io/kit/processtree"
@@ -257,14 +259,26 @@ func runAgentCLI(
 func generateClaude(
 	ctx context.Context, path, prompt string, onLog LogFunc,
 ) (Result, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return Result{}, fmt.Errorf("resolve Claude binary: %w", err)
+	}
+	// Kit leaves relative mentions intact. Give them an empty directory.
+	dir, err := os.MkdirTemp("", "agentsview-claude-*")
+	if err != nil {
+		return Result{}, fmt.Errorf("create Claude working directory: %w", err)
+	}
+	defer os.RemoveAll(dir)
+
 	cmd := consolewindow.CommandContext(
 		ctx, path,
 		"-p", "--output-format", "json",
 		"--no-session-persistence",
 		"--tools", "",
 	)
+	cmd.Dir = dir
 	cmd.Env = agentEnv()
-	cmd.Stdin = strings.NewReader(prompt)
+	cmd.Stdin = strings.NewReader(agentcli.EscapeClaudeMentions(prompt))
 
 	var stdout bytes.Buffer
 	stderrText, runErr := runAgentCLI(ctx, cmd, onLog, func(r io.Reader) {
