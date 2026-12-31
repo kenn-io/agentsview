@@ -3,6 +3,7 @@ import { rangeIsDisclosed } from "./details-reveal.js";
 import { currentRangeForBlock } from "./search-block.svelte.js";
 import {
   isRectVisibleIn,
+  isShownInContainer,
   revealInContainer,
   scrollNestedContainers,
   type SearchRect,
@@ -27,13 +28,18 @@ export function findSearchBlock(root: HTMLElement, key: string): HTMLElement | u
   );
 }
 
-export function targetRect(block: HTMLElement): SearchRect {
+function targetRect(block: HTMLElement): SearchRect {
   const range = currentRangeForBlock(block);
   if (range && typeof range.getBoundingClientRect === "function") {
     const rect = range.getBoundingClientRect();
     if (rect.width || rect.height) return rect;
   }
   return block.getBoundingClientRect();
+}
+
+export function isMatchShown(root: HTMLElement, block: HTMLElement): boolean {
+  const node = currentRangeForBlock(block)?.startContainer;
+  return isShownInContainer(block, root, targetRect(block), node);
 }
 
 export async function revealMatch(options: RevealOptions): Promise<boolean> {

@@ -316,7 +316,7 @@ describe("MessageList follow cancellation", () => {
   });
 
   // Opens a long transcript whose second older read fails. The first waits for release().
-  async function openFailingHistory(matchHeight = 40) {
+  async function openFailingHistory(matchHeight = 40, matchContent = "msg 3998") {
     ui.followLatest = false;
     vi.spyOn(SessionsService, "getApiV1SessionsById").mockResolvedValue({
       id: "s1",
@@ -329,7 +329,12 @@ describe("MessageList follow cancellation", () => {
       params: { from?: number },
     ) => {
       const newest = params.from ?? 3999;
-      const page = { messages: [newest, newest - 1, newest - 2].map(makeMessage), count: 3 };
+      const rows = [newest, newest - 1, newest - 2].map((ordinal) =>
+        ordinal === 3998
+          ? { ...makeMessage(ordinal), content: matchContent }
+          : makeMessage(ordinal),
+      );
+      const page = { messages: rows, count: 3 };
       if (params.from === undefined) return Promise.resolve(page);
       const read = olderPages++;
       if (read === 1) return Promise.reject(new Error("request timed out"));
@@ -442,6 +447,45 @@ describe("MessageList follow cancellation", () => {
     await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
     await settle();
     expect(position(3998)).toBe(-200);
+  });
+
+  it("keeps the reader's place when they have scrolled a code block away from the match", async () => {
+    // jsdom has no text geometry: put the matched word left of the code block's visible part.
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value(this: Range) {
+        const block = this.startContainer.parentElement!;
+        return new DOMRect(10, block.getBoundingClientRect().top, 10, 10);
+      },
+    });
+    onTestFinished(() => {
+      delete (Range.prototype as Partial<Range>).getBoundingClientRect;
+    });
+    const { element, position, release } = await openFailingHistory(40, "```\nmsg 3998\n```");
+    await find("msg 3998");
+    await settle();
+    element.scrollTop = 50;
+    await flushScrollUpdates();
+    const code = document.querySelector<HTMLElement>("pre[data-search-current]")!;
+    code.style.overflowX = "auto";
+    Object.defineProperties(code, {
+      clientWidth: { value: 60 },
+      clientHeight: { value: 40 },
+      scrollWidth: { value: 500 },
+      scrollLeft: { value: 200, writable: true },
+      getBoundingClientRect: {
+        value: () => {
+          const row = code.closest<HTMLElement>(".virtual-row")!;
+          const start = Number(row.style.transform.match(/translateY\((\d+)px\)/)?.[1]);
+          return new DOMRect(30, start - element.scrollTop, 60, 40);
+        },
+      },
+    });
+    release();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    await settle();
+    expect(code.scrollLeft).toBe(200);
+    expect(position(3998)).toBe(50);
   });
 
   it("returns to the find match when the view mode or block filters change", async () => {
