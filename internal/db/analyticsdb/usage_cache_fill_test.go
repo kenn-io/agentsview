@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
@@ -42,17 +43,19 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 	defer snapshot.Close()
 	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
+	q, err := activity.ResolveQuery(activity.QueryInput{
+		Preset: "day", Date: "2026-08-10", Timezone: "UTC",
+	}, time.Now())
+	require.NoError(t, err)
 	if blocked {
+		short, ok := database.ShortReads.TryAcquire(db.ShortReadSlots)
+		require.True(t, ok)
+		defer short()
 		for range db.BulkReadSlots {
 			release, err := database.AcquireBulkRead(t.Context())
 			require.NoError(t, err)
 			defer release()
 		}
-	} else {
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-		defer cancel()
-		_, err := database.RecentFileActivity(ctx, RecentFileActivityParams{})
-		require.NoError(t, err)
 	}
 	for _, tc := range []struct {
 		name        string
@@ -142,10 +145,18 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 			}
 			return err
 		}, nil, false},
+		{"recent file activity", func(ctx context.Context) error {
+			_, err := database.RecentFileActivity(ctx, RecentFileActivityParams{})
+			return err
+		}, nil, false},
 		{"trends", func(ctx context.Context) error {
 			_, err := database.GetTrendsTerms(ctx, filter, []TrendTermInput{{Term: "test"}}, "week")
 			return err
 		}, nil, false},
+		{"activity artifacts", func(ctx context.Context) error {
+			_, err := database.BuildActivityReportArtifacts(ctx, filter, q, nil)
+			return err
+		}, nil, true},
 		{"usage capture", func(ctx context.Context) error {
 			captured, err := database.CaptureUsageQuery(ctx, usagedb.UsageFilter{}, usagedb.UsageQueryKindToken)
 			if err != nil {
@@ -297,18 +308,6 @@ func TestShortReadsWhileBulkLaneBusy(t *testing.T) {
 	}
 
 	filter := db.AnalyticsFilter{Timezone: "UTC"}
-	short, ok := d.ShortReads.TryAcquire(db.ShortReadSlots)
-	require.True(t, ok)
-	blocked, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	_, err = d.RecentFileActivity(blocked, RecentFileActivityParams{})
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	blockedReport, cancelReport := context.WithTimeout(t.Context(), time.Second)
-	defer cancelReport()
-	_, err = d.BuildActivityReportArtifacts(blockedReport, filter, q, nil)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	short()
-
 	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
 	defer stop()
 	edits, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})

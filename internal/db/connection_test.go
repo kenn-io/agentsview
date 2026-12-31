@@ -112,43 +112,32 @@ func TestReaderPoolDoesNotRetainReadAheadConnections(t *testing.T) {
 	assert.EqualValues(t, ReadAheadSlots, stats.MaxIdleClosed)
 }
 
-func TestShortReadPrefersBulkSlot(t *testing.T) {
-	t.Parallel()
-	database := &DB{}
-	release, err := database.AcquireBulkRead(WithShortRead(t.Context()))
-	require.NoError(t, err)
-	defer release()
-	assert.Len(t, database.BulkReads.Slots, 1)
-	assert.Empty(t, database.ShortReads.Slots)
-	for range BulkReadSlots - 1 {
-		release, ok := database.TryAcquireBulkRead()
-		require.True(t, ok)
-		defer release()
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	_, err = database.AcquireBulkRead(ctx)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-}
-
-func TestWaitingShortReadTakesNextBulkSlot(t *testing.T) {
+func TestShortReadBulkSlots(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		database := &DB{}
+		first, err := database.AcquireBulkRead(WithShortRead(t.Context()))
+		require.NoError(t, err)
+		require.Len(t, database.BulkReads.Slots, 1)
+		assert.Empty(t, database.ShortReads.Slots)
 		for range BulkReadSlots - 1 {
 			release, ok := database.TryAcquireBulkRead()
 			require.True(t, ok)
 			defer release()
 		}
-		last, ok := database.TryAcquireBulkRead()
-		require.True(t, ok)
+
+		ordinary, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		_, err = database.AcquireBulkRead(ordinary)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+
 		short, ok := database.ShortReads.TryAcquire(ShortReadSlots)
 		require.True(t, ok)
 		defer short()
 
 		ctx, cancel := context.WithTimeout(WithShortRead(t.Context()), 2*time.Second)
 		defer cancel()
-		time.AfterFunc(time.Second, last)
+		time.AfterFunc(time.Second, first)
 		release, err := database.AcquireBulkRead(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, time.Second, database.ShortReads.WaitDuration)
