@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -1755,6 +1756,7 @@ type usageDay struct {
 	CacheCreationTokens int         `json:"cacheCreationTokens"`
 	CacheReadTokens     int         `json:"cacheReadTokens"`
 	TotalCost           money.Money `json:"totalCost"`
+	Unpriced            bool        `json:"unpriced,omitempty"`
 }
 
 type usageSummaryOut struct {
@@ -1813,7 +1815,7 @@ func (t *toolset) usageSummary(
 	var machines []usagedb.MachineBreakdown
 	indices := make(map[string]int)
 	for i, d := range res.Daily {
-		days[i] = usageDay{d.Date, d.InputTokens, d.OutputTokens, d.CacheCreationTokens, d.CacheReadTokens, d.TotalCost}
+		days[i] = usageDay{d.Date, d.InputTokens, d.OutputTokens, d.CacheCreationTokens, d.CacheReadTokens, d.TotalCost, slices.ContainsFunc(d.ModelBreakdowns, func(m usagedb.ModelBreakdown) bool { return m.Unpriced })}
 		for _, m := range d.MachineBreakdowns {
 			j, ok := indices[m.MachineName]
 			if !ok {

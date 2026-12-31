@@ -24,8 +24,9 @@ The latest release is
     Read each ID in `omitted_sessions` with `session_id`, or set `max_bytes: 0`
     for no limit. The first session with summaries always comes back whole.
   - `get_usage_summary` removes `modelsUsed`, `unpricedModels`, and model,
-    project, agent, machine, and branch breakdowns from `daily`. Set `from` and
-    `to` to one date for that day's totals and unpriced models. Read
+    project, agent, machine, and branch breakdowns from `daily`. Days with missing
+    prices show `unpriced: true`. Set `from` and `to` to one date for that day's
+    totals and unpriced models. Read
     `machineTotals` for machines and set `by_branch: true` for branches. To
     compare days, filter by `project`, `agent`, `machine`, or the new `model`
     option. The counts in `sessionCounts.byProject` cover only projects on the

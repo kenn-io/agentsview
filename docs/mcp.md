@@ -634,9 +634,11 @@ range, so don't add them up across pages. Pages list `modelTotals`,
 `unpricedModels`, `totals.copilotUnpricedModels`, then `daily`. The counts in
 `sessionCounts.byProject` cover only the projects on that page.
 
-Each `daily` row shows the date, token counts, and cost. To see one day's
-models, agents, projects, machines, and unpriced models, set `from` and `to` to
-that date and page through the lists above. Add `by_branch: true` for branches.
+Each `daily` row shows the date, token counts, and cost. If any model lacks a
+price, the row includes `unpriced: true` and `totalCost` covers only priced
+usage. To see one day's models, agents, projects, machines, and unpriced models,
+set `from` and `to` to that date and page through the lists above. Add
+`by_branch: true` for branches.
 To compare days for one model, project, agent, or machine, filter the range with
 `model`, `project`, `agent`, or `machine`. The `projects` and `pricing.models`
 maps are empty. Use `GET /api/v1/usage/summary` for those maps.

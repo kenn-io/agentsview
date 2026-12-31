@@ -305,6 +305,29 @@ func TestUsageModelPages(t *testing.T) {
 	require.Equal(t, []usageDay{{Date: day.Date, InputTokens: 606}}, days)
 }
 
+func TestUsageDailyUnpriced(t *testing.T) {
+	_, d := newTestToolset(t)
+	for i, model := range []string{"claude-sonnet-4-5", "local-llama-99", "claude-sonnet-4-5"} {
+		id := fmt.Sprintf("session-%d", i)
+		stamp := fmt.Sprintf("2024-06-%02dT12:00:00Z", 1+i/2)
+		dbtest.SeedSessionWithMessages(t, d, id, "project", []db.Message{
+			{SessionID: id, Role: "assistant", Timestamp: stamp, Model: model, TokenUsage: []byte(`{"input_tokens":1000,"output_tokens":500}`)},
+		}, func(s *db.Session) {
+			s.StartedAt, s.EndedAt = &stamp, &stamp
+		})
+	}
+	client := newReportClientForDB(t, d)
+	result, err := client.CallTool(t.Context(), callParams(ToolGetUsageSummary, map[string]any{"from": "2024-06-01", "to": "2024-06-02", "timezone": "UTC"}))
+	require.NoError(t, err)
+	summary := decodeStructured[struct {
+		Daily []map[string]any `json:"daily"`
+	}](t, result)
+	require.Len(t, summary.Daily, 2)
+	require.Equal(t, "2024-06-01", summary.Daily[0]["date"])
+	require.Equal(t, true, summary.Daily[0]["unpriced"])
+	require.NotContains(t, summary.Daily[1], "unpriced")
+}
+
 func TestUsageMachineAndModelFilters(t *testing.T) {
 	_, d := newTestToolset(t)
 	for i, model := range []string{"claude-sonnet-4-5", "claude-opus-4-1", "claude-sonnet-4-5"} {
