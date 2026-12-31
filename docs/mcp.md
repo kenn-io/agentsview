@@ -175,7 +175,7 @@ the session's labels, parent session, up to three pull request links, and
 `pull_request_count`. The `pr` filter checks all links. To read every link, call
 `get_session_overview` and pass `pull_requests_next_cursor` back as
 `pull_requests_cursor` until the response has no next cursor. The overview
-previews up to 500 characters per message. If it cuts the opening message, it
+previews up to 350 characters per message. If it cuts the opening message, it
 sets `first_message_truncated`. It sets `truncated` on each shortened recent
 message. Use `get_messages` to read the rest. For details, see
 [labels](/docs/session-api/#agentsview-session-label) and
@@ -600,15 +600,13 @@ Pass `next_cursor` back as `cursor` with the same filters until the response has
 no next cursor. Pages read live data, so a row can repeat or be skipped if the
 data changes between calls. A past end date, where the tool accepts one, makes
 that less likely. If you need every row and the data changed, restart from the
-first page. If a single row is too large to return, the tool reports an error.
+first page. A row larger than the limit comes back alone, over the limit.
 
 - `get_commit_sessions` can split one commit's links across pages. Combine them
   by SHA.
 - In `get_tool_usage`, `cursor` pages through `by_tool`, `by_agent`, then
   `trend`.
-- `get_skill_usage` returns skills, then the trend. A null `project_breakdown`
-  means that skill's project list was too large to return. Set `project` to get
-  the counts for one project.
+- `get_skill_usage` returns skills, then the trend.
 - `get_quality_signals` returns example sessions, then the trend, then projects.
 - `get_term_trends` returns the same dates for every term on each page.
 - `get_activity_report` has the same size limit. Pass `sessions_next_cursor`
@@ -630,8 +628,8 @@ account-level billing rows, appears in the totals but under no branch.
 Every `get_usage_summary` page repeats the numeric totals for the whole date
 range, so don't add them up across pages. Pages list `modelTotals`,
 `agentTotals`, `projectTotals`, `branchTotals`, `machineTotals`,
-`unpricedModels`, `totals.copilotUnpricedModels`, then `daily`. The counts in
-`sessionCounts.byProject` cover only the projects on that page.
+`unpricedModels`, then `daily`. The counts in `sessionCounts.byProject` cover
+only the projects on that page.
 
 Each `daily` row shows the date, token counts, and cost. If any model lacks a
 price, the row includes `unpriced: true` and `totalCost` covers only priced
@@ -639,8 +637,12 @@ usage. To see one day's models, agents, projects, machines, and unpriced models,
 set `from` and `to` to that date and page through the lists above. Add
 `by_branch: true` for branches.
 To compare days for one model, project, agent, or machine, filter the range with
-`model`, `project`, `agent`, or `machine`. The `projects` and `pricing.models`
-maps are empty. Use `GET /api/v1/usage/summary` for those maps.
+`model`, `project`, `agent`, or `machine`.
+
+In place of the `pricing` block, `cost_source` says whether costs were
+`computed` from token counts, `reported` by the source, or `mixed`. The
+`projects` map is empty. Use `GET /api/v1/usage/summary` for the full `pricing`
+block and `projects`.
 
 `get_session_usage` reports tokens and cost for one session, matching the
 figures from

@@ -13,11 +13,12 @@ The latest release is
 
 - **Breaking change:** Most [MCP session and report tools](/docs/mcp/) now keep
   each response within 12,000 bytes and split longer answers into pages. Follow
-  the returned cursors to get every row.
+  the returned cursors to get every row. A row larger than the limit comes back
+  alone, over the limit.
   - Session lists show up to three pull request links per session and a
     `pull_request_count`. Page through `get_session_overview` for every link.
-  - `get_session_overview` shortens long opening messages. Use `get_messages` to
-    read them in full.
+  - `get_session_overview` previews up to 350 characters of the opening message
+    and each recent message. Use `get_messages` to read them in full.
   - `get_activity_report` pages through models, agents, and projects before
     sessions. Follow `sessions_next_cursor` even on pages without sessions.
   - `get_compaction_summaries` with `active_since` defaults to 12,000 bytes.
@@ -30,8 +31,10 @@ The latest release is
     `machineTotals` for machines and set `by_branch: true` for branches. To
     compare days, filter by `project`, `agent`, `machine`, or the new `model`
     option. The counts in `sessionCounts.byProject` cover only projects on the
-    page. The `projects` and `pricing.models` maps are now empty. Use
-    `GET /api/v1/usage/summary` to get them.
+    page. It also removes `totals.copilotUnpricedModels`, whose models are in
+    `unpricedModels`, and `pricing`. The new `cost_source` says whether costs
+    were computed, reported, or mixed. The `projects` map is now empty. Use
+    `GET /api/v1/usage/summary` for the full `pricing` block and `projects`.
 - **Breaking change:** `GET /api/v1/recent-edits` and MCP `get_recent_edits`
   replace `edit_count`, `edits`, `edits_truncated`, and `last_edited_at` with
   `call_count`, `calls`, `calls_truncated`, and `last_activity_at`, and add
