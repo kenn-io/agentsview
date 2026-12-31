@@ -17,7 +17,61 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/money"
 )
+
+func TestDailyUsageBeforeClaudeFastRepair(t *testing.T) {
+	for _, warm := range []bool{false, true} {
+		t.Run(fmt.Sprintf("warm=%t", warm), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			core, err := db.Open(ctx, path)
+			require.NoError(t, err)
+			store := New(core)
+			rates := map[string]export.ModelRates{
+				"opus":          {InputPerMTok: money.MustParseDollars("4"), Source: export.PricingRowSourceFetched},
+				"opus@priority": {InputPerMTok: money.MustParseDollars("8"), Source: export.PricingRowSourceFetched},
+			}
+			store.SetEffectivePricing(rates)
+			filter := UsageFilter{Timezone: "UTC"}
+			started := "2026-08-10T08:00:00Z"
+			for _, agent := range []string{"claude", "pi"} {
+				coretest.InsertSession(t, core, agent, "project", func(s *db.Session) { s.Agent = agent; s.StartedAt = &started })
+				coretest.InsertMessages(t, core, db.Message{SessionID: agent, Role: "assistant", Timestamp: started, Model: "opus", TokenUsage: []byte(`{"input_tokens":100}`)})
+			}
+			var cache *UsageCache
+			if warm {
+				cache = warmJournaledUsage(t, store, filter)
+			}
+			// The old cache priced both messages at the standard rate.
+			_, err = core.Writer().Exec(ctx, `UPDATE messages SET token_usage='{"input_tokens":100,"speed":"fast"}'`)
+			require.NoError(t, err)
+			require.NoError(t, core.Update(ctx, func(tx *sql.Tx) error { return db.WriteUserVersion(ctx, tx, 273) }))
+			id, err := store.GetDatabaseID(ctx)
+			require.NoError(t, err)
+			require.NoError(t, store.Close())
+			if warm {
+				old := UsageCacheGenerationPath(path, 25, id)
+				require.NoError(t, os.Rename(cache.path, old))
+				raw := openRawUsageCacheTestDB(t, old)
+				_, err = raw.ExecContext(ctx, `UPDATE usage_cache_metadata SET value='25' WHERE key='format_version'`)
+				require.NoError(t, err)
+				require.NoError(t, raw.Close())
+			}
+			core, err = db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+			require.NoError(t, err)
+			reopened := New(core)
+			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+			reopened.SetEffectivePricing(rates)
+			got, err := reopened.GetDailyUsage(ctx, filter)
+			require.NoError(t, err)
+			assert.EqualValues(t, 1200, got.Totals.TotalCost.Microdollars)
+		})
+	}
+}
 
 func TestUsageCacheUpgradeRechecksTrashedSessions(t *testing.T) {
 	t.Parallel()

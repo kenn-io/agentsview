@@ -91,24 +91,16 @@ func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID,
 		return false, err
 	}
 	defer conn.Close()
-	if from <= 22 {
-		if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS usage_archive`, db.MakeDSN(archivePath, true)); err != nil {
-			return false, fmt.Errorf("opening archive for cache upgrade: %w", err)
-		}
+	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS usage_archive`, db.MakeDSN(archivePath, true)); err != nil {
+		return false, fmt.Errorf("opening archive for cache upgrade: %w", err)
 	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if from <= 22 {
-		// Earlier formats did not store event cost statuses. Refill those owners
-		// from the archive using the normal extraction path.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM usage_cached_sessions WHERE session_id IN (
-			SELECT session_id FROM usage_archive.usage_events WHERE cost_status != ''
-		)`); err != nil {
-			return false, fmt.Errorf("refreshing recorded cost owners: %w", err)
-		}
+	if err := invalidateUpgradedUsageFacts(ctx, tx, from); err != nil {
+		return false, err
 	}
 	var queries []string
 	if from <= 22 {
@@ -167,4 +159,21 @@ func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID,
 		return false, nil
 	}
 	return true, nil
+}
+
+func invalidateUpgradedUsageFacts(ctx context.Context, tx *sql.Tx, from int) error {
+	if from <= 22 {
+		// Earlier formats did not store event cost statuses. Refill those owners
+		// from the archive using the normal extraction path.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM usage_cached_sessions WHERE session_id IN (
+			SELECT session_id FROM usage_archive.usage_events WHERE cost_status != ''
+		)`); err != nil {
+			return fmt.Errorf("refreshing recorded cost owners: %w", err)
+		}
+	}
+	// Old facts lack speed. Force a full fill instead of reusing a standard-rate prefix.
+	_, err := tx.ExecContext(ctx, `UPDATE usage_cached_sessions SET source_transcript_rev = '', source_usage_generation = ''
+		WHERE EXISTS (SELECT 1 FROM usage_archive.stats WHERE key = ? AND value = 0)
+		AND session_id IN (SELECT id FROM usage_archive.sessions WHERE agent IN `+db.ClaudeFastAgentsSQL+`)`, db.ClaudeFastStatsKey)
+	return err
 }

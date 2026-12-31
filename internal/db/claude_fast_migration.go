@@ -28,7 +28,8 @@ func (db *DB) prepareClaudeFastPricingLocked(ctx context.Context, w *WriteHandle
 	return db.restoreClaudeFastPricing(ctx, w)
 }
 
-const claudeFastSessions = `SELECT id FROM sessions WHERE agent IN ('claude','cowork','qoder','icodemate','openclaude')`
+const ClaudeFastAgentsSQL = `('claude','cowork','qoder','icodemate','openclaude')`
+const claudeFastSessions = `SELECT id FROM sessions WHERE agent IN ` + ClaudeFastAgentsSQL
 
 // Source files may have expired, so recover speed directly from archived usage.
 const claudeFastFilter = `provider_id = '' AND token_usage != ''

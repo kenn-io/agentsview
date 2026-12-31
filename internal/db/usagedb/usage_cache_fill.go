@@ -14,7 +14,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -711,6 +714,19 @@ func (c *UsageFillCoordinator) extractUsageAppends(
 	return nil
 }
 
+type usageMessageRow struct {
+	usagefacts.MessageInput
+	claude bool
+}
+
+func (row usageMessageRow) fact() (usagefacts.Fact, bool) {
+	// The daemon may serve a report before the archive repair reaches this session.
+	if row.claude && row.ProviderID == "" && parser.IsClaudeFastUsage(gjson.Parse(row.TokenUsage)) {
+		row.ProviderID = pricing.AnthropicFastProviderID
+	}
+	return usagefacts.FromMessage(row.MessageInput)
+}
+
 type usageMessageExtraction struct {
 	query      string
 	args       []any
@@ -729,18 +745,18 @@ func (c *UsageFillCoordinator) extractUsageMessageFacts(
 	defer rows.Close()
 	for rows.Next() {
 		var sessionID string
-		var input usagefacts.MessageInput
+		var input usageMessageRow
 		if err := rows.Scan(
 			&sessionID, &input.Ordinal, &input.Role, &input.Timestamp,
 			&input.Model, &input.ProviderID, &input.TokenUsage, &input.ClaudeMessageID,
-			&input.ClaudeRequestID, &input.SourceUUID,
+			&input.ClaudeRequestID, &input.SourceUUID, &input.claude,
 		); err != nil {
 			return false, err
 		}
 		if c.observer.messageNormalized != nil {
 			c.observer.messageNormalized()
 		}
-		fact, ok := usagefacts.FromMessage(input)
+		fact, ok := input.fact()
 		if !ok {
 			continue
 		}
@@ -978,15 +994,16 @@ func BoolInt(value bool) int {
 const usageFillMessageColumnsSQL = `
 	SELECT m.session_id, m.ordinal, m.role, COALESCE(m.timestamp, ''),
 	       m.model, m.provider_id, m.token_usage, m.claude_message_id,
-	       m.claude_request_id, m.source_uuid`
+	       m.claude_request_id, m.source_uuid, s.agent IN ` + db.ClaudeFastAgentsSQL
 
 const usageFillAppendFactsSQL = usageFillMessageColumnsSQL + `
-	FROM messages m INDEXED BY idx_messages_session_ordinal
-	WHERE m.session_id=? AND m.ordinal>COALESCE(?, -1)
+	FROM sessions s CROSS JOIN messages m INDEXED BY idx_messages_session_ordinal ON m.session_id=s.id
+	WHERE s.id=? AND m.ordinal>COALESCE(?, -1)
 	ORDER BY m.timestamp, m.ordinal`
 
 const usageFillMessageFactsSQL = usageFillMessageColumnsSQL + `
 	FROM usage_fill_sessions f
+	CROSS JOIN sessions s ON s.id = f.session_id
 	CROSS JOIN messages m INDEXED BY idx_messages_usage_session_covering
 	  ON m.session_id = f.session_id
 	WHERE m.token_usage != '' AND m.model != '' AND m.model != '<synthetic>'
