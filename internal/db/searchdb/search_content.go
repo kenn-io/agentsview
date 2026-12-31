@@ -2101,7 +2101,7 @@ func (store *Searcher) searchContentHybrid(
 			}
 		case words = <-keyword:
 			keyword = nil
-			if err := words.err; err != nil && (!f.AllowPartial || !errors.Is(err, context.DeadlineExceeded)) {
+			if err := words.err; err != nil && (!f.AllowPartial || !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, ErrSearchRebuilding)) {
 				return db.ContentSearchPage{}, err
 			}
 		}

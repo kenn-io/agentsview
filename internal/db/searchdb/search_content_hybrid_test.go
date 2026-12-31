@@ -43,10 +43,14 @@ func TestSearchContentHybridPartialResults(t *testing.T) {
 		hits                         []db.VectorHit
 		failure, unitErr, wantErr    error
 		strict, invalid, keywordLate bool
+		rebuilding                   bool
 		words, meaning, want         int
 	}{
 		{name: "invalid expression", pattern: `"absent" OR`, invalid: true, hits: hit, words: 15},
 		{name: "valid expression", pattern: `"absent" OR "needle"`, hits: hit, words: 15, want: 10, keywordLate: true},
+		{name: "words rebuilding", rebuilding: true, hits: hit, meaning: 2, want: 2, keywordLate: true},
+		{name: "words rebuilding without hit", rebuilding: true, meaning: 2, want: 2, wantErr: ErrSearchRebuilding},
+		{name: "strict words rebuilding", rebuilding: true, strict: true, hits: hit, meaning: 2, want: 1, wantErr: ErrSearchRebuilding},
 		{name: "word timeout before hit", hits: hit, words: 122, meaning: 121, want: 121, keywordLate: true},
 		{name: "word timeout without hit", words: 122, meaning: 121, want: 121, wantErr: context.DeadlineExceeded},
 		{name: "meaning blocked", meaning: 15, want: 11, lateReason: "longer than 10 seconds"},
@@ -62,6 +66,7 @@ func TestSearchContentHybridPartialResults(t *testing.T) {
 			d := testDB(t)
 			coretest.RequireFTS(t, d.DB)
 			coretest.SeedSearchSession(t, d.DB, "found", "project", [][2]string{{"user", "needle"}})
+			d.MessageFTSRepairPending.Store(tc.rebuilding)
 			if tc.pattern == "" {
 				tc.pattern = "needle"
 			}
