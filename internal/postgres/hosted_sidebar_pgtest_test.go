@@ -112,3 +112,49 @@ func TestHostedSidebarTrashedParent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.SessionCount)
 }
+
+func TestHostedSidebarTreeByPublicID(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	for _, device := range []string{"device-a", "device-b"} {
+		m, _ := f.accept(t, device, "capture-"+device, "")
+		parsed := projectionOutcome(device)
+		parsed.Outcome.Results = append(parsed.Outcome.Results, linkChildOutcome().Outcome.Results...)
+		for _, suffix := range []string{"1", "2"} {
+			child := linkChildOutcome().Outcome.Results[0]
+			child.Result.Session.SourceSessionID = device + suffix
+			child.Result.Session.ID = "codex:" + device + suffix
+			parsed.Outcome.Results = append(parsed.Outcome.Results, child)
+		}
+		require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, parsed))
+	}
+	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
+	require.NoError(t, err)
+	child, err := h.GetSession(t.Context(), "codex:child")
+	require.NoError(t, err)
+	require.NotNil(t, child)
+	require.Len(t, child.ParentSessionIDs, 2)
+	page, err := h.GetSidebarSessionIndex(t.Context(), db.SessionFilter{Limit: 2})
+	require.NoError(t, err)
+	listingdb.TrimDescendants(&page, 1)
+	require.Len(t, page.Sessions, 5)
+	for _, id := range child.ParentSessionIDs {
+		tree, err := h.GetSidebarSessionIndex(t.Context(), db.SessionFilter{SessionID: id})
+		require.NoError(t, err)
+		require.Equal(t, 1, tree.Total)
+		require.Len(t, tree.Sessions, 4)
+		ids := make(map[string]bool)
+		for _, row := range tree.Sessions {
+			ids[row.ID] = true
+		}
+		assert.Contains(t, ids, id)
+		assert.Contains(t, ids, child.ID)
+		for _, row := range page.Sessions {
+			if row.ID == id {
+				assert.Equal(t, 1, row.OmittedDescendants)
+			}
+			delete(ids, row.ID)
+		}
+		assert.Len(t, ids, 1, "only one private child should be added by opening either tree")
+	}
+}

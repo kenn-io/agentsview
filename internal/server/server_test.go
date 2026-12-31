@@ -7247,3 +7247,51 @@ func TestSettingsAcceptPathsCopiedFromWindows(t *testing.T) {
 		assert.Equal(t, filepath.ToSlash(want), decode[db.WorktreeProjectMapping](t, w).PathPrefix)
 	})
 }
+
+func TestSidebarIndexTrimAndLoadTree(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	for i, root := range []string{"a", "b"} {
+		te.seedSession(t, root, "app", 5)
+		for j, suffix := range []string{"parent", "old", "new"} {
+			te.seedSession(t, root+suffix, "app", 3, func(s *db.Session) {
+				s.ParentSessionID = &root
+				if suffix == "new" {
+					s.ParentSessionID = new(root + "parent")
+				}
+				s.RelationshipType = "subagent"
+				s.EndedAt = new(fmt.Sprintf("2025-02-%02dT00:00:00Z", 10-4*i+j))
+			})
+		}
+	}
+	const path = "/api/v1/sessions/sidebar-index?limit=1"
+	get := func(query string) listingdb.SidebarSessionIndex {
+		t.Helper()
+		w := te.get(t, path+query)
+		assertStatus(t, w, http.StatusOK)
+		return decode[listingdb.SidebarSessionIndex](t, w)
+	}
+	query := ""
+	for _, root := range []string{"a", "b"} {
+		full := get(query)
+		assert.Equal(t, 2, full.Total)
+		assert.ElementsMatch(t, []string{root, root + "parent", root + "old", root + "new"}, sidebarIndexRowIDs(full.Sessions))
+		trimmed := get(query + "&max_descendants=1")
+		assert.Equal(t, full.Total, trimmed.Total)
+		assert.Equal(t, full.NextCursor, trimmed.NextCursor)
+		assert.ElementsMatch(t, []string{root, root + "parent", root + "new"}, sidebarIndexRowIDs(trimmed.Sessions))
+		assert.Equal(t, 1, sidebarIndexRowsByID(trimmed.Sessions)[root].OmittedDescendants)
+		tree := get("&session_id=" + root)
+		assert.Equal(t, 1, tree.Total)
+		assert.Empty(t, tree.NextCursor)
+		assert.ElementsMatch(t, full.Sessions, tree.Sessions)
+		if root == "a" {
+			require.NotEmpty(t, full.NextCursor)
+			query = "&cursor=" + url.QueryEscape(full.NextCursor)
+			assertStatus(t, te.get(t, path+query+"&session_id=a"), http.StatusBadRequest)
+		} else {
+			assert.Empty(t, full.NextCursor)
+		}
+	}
+	assert.Empty(t, get("&session_id=a&project=other").Sessions)
+}

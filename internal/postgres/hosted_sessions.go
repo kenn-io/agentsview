@@ -86,6 +86,13 @@ func (h *HostedStore) GetSidebarSessionIndex(ctx context.Context, f db.SessionFi
 		if err != nil {
 			return listingdb.SidebarSessionIndex{}, err
 		}
+		if f.SessionID != "" {
+			target, err := h.resolve(ctx, f.SessionID)
+			if err != nil || target.SessionID == "" {
+				return listingdb.SidebarSessionIndex{Sessions: []listingdb.SidebarSessionIndexRow{}}, err
+			}
+			q.SessionID = target.SessionID
+		}
 		p, err := h.physical.GetSidebarSessionIndex(ctx, q)
 		if err != nil {
 			return p, err

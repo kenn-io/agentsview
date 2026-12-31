@@ -118,6 +118,7 @@ type SessionPage struct {
 }
 
 type SidebarSessionIndexRow struct {
+	OmittedDescendants int      `json:"omitted_descendants,omitempty" doc:"Number of descendants left out of this root's tree."`
 	ParentSessionIDs   []string `json:"parent_session_ids,omitempty"`
 	ID                 string   `json:"id"`
 	ParentSessionID    *string  `json:"parent_session_id,omitempty"`
@@ -148,6 +149,89 @@ type SidebarSessionIndex struct {
 	// Total counts canonical root groups matching the filter. Sessions may
 	// contain additional descendant rows needed to render those groups.
 	Total int `json:"total"`
+}
+
+func (row *SidebarSessionIndexRow) parentIDs() []string {
+	if len(row.ParentSessionIDs) == 0 && row.ParentSessionID != nil {
+		return []string{*row.ParentSessionID}
+	}
+	return row.ParentSessionIDs
+}
+
+// TrimDescendants shortens a sidebar page in place without changing its root order or cursor.
+func TrimDescendants(index *SidebarSessionIndex, limit int) {
+	if limit <= 0 || len(index.Sessions) <= limit {
+		return
+	}
+	type node struct {
+		row                        *SidebarSessionIndexRow
+		root                       *node
+		visited, keep, hasSubagent bool
+		selected                   int
+	}
+	nodes := make([]node, len(index.Sessions))
+	byID := make(map[string]*node, len(nodes))
+	for i := range nodes {
+		nodes[i].row = &index.Sessions[i]
+		byID[nodes[i].row.ID] = &nodes[i]
+	}
+
+	// A shared branch can appear in multiple tree reads. Keep it whole so
+	// loading one tree never changes another's omitted count. A nil root
+	// marks these branches, including cycles encountered during the walk.
+	var rootOf func(*node) *node
+	rootOf = func(n *node) *node {
+		if !n.visited {
+			n.visited = true
+			parents := n.row.parentIDs()
+			if len(parents) > 1 {
+				return nil
+			}
+			if len(parents) == 1 && byID[parents[0]] != nil {
+				n.root = rootOf(byID[parents[0]])
+			} else {
+				n.root = n
+			}
+		}
+		return n.root
+	}
+	var keep func(*node)
+	keep = func(n *node) {
+		if n == nil || n.keep {
+			return
+		}
+		n.keep = true
+		for _, id := range n.row.parentIDs() {
+			keep(byID[id])
+		}
+	}
+	// Rows within each tree arrive newest first, even before their parents.
+	for i := range nodes {
+		n := &nodes[i]
+		root := rootOf(n)
+		if root == nil || root == n {
+			keep(n)
+			continue
+		}
+		subagent := n.row.RelationshipType == "subagent"
+		if root.selected < limit || subagent && !root.hasSubagent {
+			keep(n)
+		}
+		root.selected++
+		root.hasSubagent = root.hasSubagent || subagent
+	}
+	for i := range nodes {
+		if !nodes[i].keep {
+			nodes[i].root.row.OmittedDescendants++
+		}
+	}
+	rows := index.Sessions[:0]
+	for i := range nodes {
+		if nodes[i].keep {
+			rows = append(rows, *nodes[i].row)
+		}
+	}
+	index.Sessions = rows
 }
 
 // buildSessionFilter returns a WHERE clause and args for the

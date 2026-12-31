@@ -124,4 +124,13 @@ export type GetApiV1SessionsSidebarIndexParams = {
    * Default sort direction for keys in order_by that carry no explicit :asc/:desc suffix
    */
   descending?: boolean;
+  /**
+   * Keep this many newest descendants per root, plus their ancestors, the newest subagent, and shared branches. Zero keeps all descendants.
+   * @minimum 0
+   */
+  max_descendants?: number;
+  /**
+   * Return one root's tree under the current filters. Ignores limit and cannot be combined with cursor.
+   */
+  session_id?: string;
 };

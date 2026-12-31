@@ -463,3 +463,49 @@ func TestSidebarActivityInstants(t *testing.T) {
 		assert.Equal(t, []string{"late", "early", "also"}, ids)
 	}
 }
+
+func TestTrimDescendantsSharedBranches(t *testing.T) {
+	t.Parallel()
+	index := SidebarSessionIndex{Sessions: []SidebarSessionIndexRow{
+		{ID: "below", ParentSessionID: new("shared")},
+		{ID: "shared", ParentSessionIDs: []string{"left-parent", "right-parent"}},
+		{ID: "left-new", ParentSessionID: new("left")},
+		{ID: "left-old", ParentSessionID: new("left")},
+		{ID: "left-parent", ParentSessionID: new("left")},
+		{ID: "left"},
+		{ID: "right-new", ParentSessionIDs: []string{"right"}},
+		{ID: "right-old", ParentSessionID: new("right")},
+		{ID: "right-parent", ParentSessionID: new("right")},
+		{ID: "right"},
+	}}
+	TrimDescendants(&index, 1)
+	var ids []string
+	for _, row := range index.Sessions {
+		ids = append(ids, row.ID)
+		if row.ID == "left" || row.ID == "right" {
+			assert.Equal(t, 1, row.OmittedDescendants)
+		}
+	}
+	assert.Equal(t, []string{"below", "shared", "left-new", "left-parent", "left", "right-new", "right-parent", "right"}, ids)
+}
+
+func TestTrimDescendantsKeepsNewestSubagent(t *testing.T) {
+	t.Parallel()
+	var index SidebarSessionIndex
+	for i := range 51 {
+		index.Sessions = append(index.Sessions, SidebarSessionIndexRow{
+			ID: fmt.Sprint(i), ParentSessionID: new("root"), RelationshipType: "continuation",
+		})
+	}
+	index.Sessions = append(index.Sessions,
+		SidebarSessionIndexRow{ID: "sub", ParentSessionID: new("parent"), RelationshipType: "subagent"},
+		SidebarSessionIndexRow{ID: "older", ParentSessionID: new("parent"), RelationshipType: "subagent"},
+		SidebarSessionIndexRow{ID: "parent", ParentSessionID: new("root"), RelationshipType: "continuation"},
+		SidebarSessionIndexRow{ID: "root"},
+	)
+	TrimDescendants(&index, 50)
+	require.Len(t, index.Sessions, 53)
+	assert.Equal(t, "sub", index.Sessions[50].ID)
+	assert.Equal(t, "parent", index.Sessions[51].ID)
+	assert.Equal(t, 2, index.Sessions[52].OmittedDescendants)
+}
