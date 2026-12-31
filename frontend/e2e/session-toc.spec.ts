@@ -12,9 +12,8 @@ test("jumps from a prompt search to a prompt that is not loaded yet", async ({ p
   await expect(
     page.locator(`.message-list-scroll[data-session-id="${SESSION_ID}"][data-loaded="true"]`),
   ).toBeVisible();
-  const target = page.locator(".message-list-scroll .message", {
-    hasText: "User message 1000 of 5500.",
-  });
+  const targetText = "User message 1000 of 5500.";
+  const target = page.locator(".message-list-scroll .message", { hasText: targetText });
   await expect(target).toHaveCount(0);
 
   await page.keyboard.press("t");
@@ -28,11 +27,21 @@ test("jumps from a prompt search to a prompt that is not loaded yet", async ({ p
   await page.keyboard.press("Enter");
 
   await expect(target).toBeInViewport();
-  // The jump lands the prompt at the top of the transcript.
-  const offset = await target.evaluate((el) => {
-    const list = el.closest(".message-list-scroll")!.getBoundingClientRect();
-    return el.getBoundingClientRect().top - list.top;
-  });
-  expect(offset).toBeGreaterThanOrEqual(0);
-  expect(offset).toBeLessThan(40);
+  // Query and measure in one browser callback so virtual scrolling cannot
+  // detach the message between resolving it and reading its container.
+  await expect
+    .poll(
+      () =>
+        page.evaluate((text) => {
+          const list = document.querySelector(".message-list-scroll");
+          const el = Array.from(list?.querySelectorAll(".message") ?? []).find((message) =>
+            message.textContent?.includes(text),
+          );
+          if (!list || !el) return false;
+          const offset = el.getBoundingClientRect().top - list.getBoundingClientRect().top;
+          return offset >= 0 && offset < 40;
+        }, targetText),
+      { message: "The prompt lands less than 40 pixels below the top of the transcript" },
+    )
+    .toBe(true);
 });
