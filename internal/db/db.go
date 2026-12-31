@@ -4947,7 +4947,6 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_activity')
-		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_recent_utc')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_without_end')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
@@ -4962,20 +4961,13 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 	if needed {
 		return true, nil
 	}
-	wide, err := IndexHasColumns(ctx, w, "idx_messages_velocity", MessageVelocityIndexColumns)
-	if err != nil || !wide {
-		return !wide, err
+	for _, spec := range widenedArchiveIndexSpecs {
+		wide, err := IndexHasColumns(ctx, w, spec.name, spec.columns)
+		if err != nil || !wide {
+			return !wide, err
+		}
 	}
-	wide, err = IndexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
-	if err != nil || !wide {
-		return !wide, err
-	}
-	wide, err = IndexHasColumns(ctx, w, "idx_tool_calls_session_category", toolCategoryIndexColumns)
-	if err != nil || !wide {
-		return !wide, err
-	}
-	wide, err = IndexHasColumns(ctx, w, "idx_sessions_message_count", sessionMessageCountIndexColumns)
-	return !wide, err
+	return false, nil
 }
 
 func (db *DB) backfillSessionGitBranchFromSnapshotsLocked(ctx context.Context,

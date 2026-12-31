@@ -70,6 +70,7 @@ var (
 	RefreshDialogueFTSForTest                           = refreshDialogueFTS
 	SearchRecencyIndexColumnsForTest                    = searchRecencyIndexColumns
 	SessionMessageCountIndexColumnsForTest              = sessionMessageCountIndexColumns
+	SessionParentIndexColumnsForTest                    = sessionParentIndexColumns
 	ShouldRunToolCallFieldBackfillLockedForTest         = (*DB).shouldRunToolCallFieldBackfillLocked
 	SourcePathPrefixBoundsForTest                       = sourcePathPrefixBounds
 	SqliteMemoryUsedForTest                             = sqliteMemoryUsed

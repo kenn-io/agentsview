@@ -1599,18 +1599,28 @@ func TestSidebarShowsLaunchedAutomatedRun(t *testing.T) {
 		s.MessageCount = 2
 		s.UserMessageCount = 1
 	})
+	coretest.InsertSession(t, d.DB, "icodemate", "proj", func(s *db.Session) {
+		s.Agent = "icodemate"
+		s.FilePath = new("/archive/session.json")
+		s.IsAutomated = true
+	})
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
 		SessionID: "launcher", Ordinal: 0, Role: "assistant", Content: "spawn", HasToolUse: true,
-		ToolCalls: []db.ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "spawned"}},
+		ToolCalls: []db.ToolCall{
+			{ToolName: "Agent", Category: "Task", SubagentSessionID: "spawned"},
+			{ToolName: "Agent", Category: "Task", SubagentSessionID: "icodemate"},
+		},
 	}}))
 	_, err := d.LinkSubagentSessionsForSessions(t.Context(), []string{"launcher"})
+	require.NoError(t, err)
+	_, err = d.SetSessionExternalParent(t.Context(), "icodemate", "launcher")
 	require.NoError(t, err)
 	_, err = d.SetSessionExternalParent(t.Context(), "run", "launcher")
 	require.NoError(t, err)
 	for _, limit := range []int{0, 1} {
 		index, err := d.GetSidebarSessionIndex(t.Context(), db.SessionFilter{ExcludeAutomated: true, Limit: limit})
 		require.NoError(t, err)
-		requireSidebarIndexIDs(t, index.Sessions, []string{"launcher", "run"})
+		requireSidebarIndexIDs(t, index.Sessions, []string{"launcher", "run", "icodemate"})
 		index, err = d.GetSidebarSessionIndex(t.Context(), db.SessionFilter{ExcludeAutomated: true, AutomatedFilterSet: true, Limit: limit})
 		require.NoError(t, err)
 		requireSidebarIndexIDs(t, index.Sessions, []string{"launcher"})

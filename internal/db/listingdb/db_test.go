@@ -969,11 +969,16 @@ func TestMigration_TerminationStatusColumn(t *testing.T) {
 	coretest.RequireNoError(t, err, "raw open")
 
 	// SQLite supports DROP COLUMN as of 3.35; the in-tree driver is
-	// recent enough. Drop the index and the triggers that reference the
+	// recent enough. Drop the indexes and the triggers that reference the
 	// column first since SQLite blocks dropping a column referenced by an
 	// index or a trigger.
-	_, err = conn.ExecContext(t.Context(), `DROP INDEX IF EXISTS idx_sessions_termination_status`)
-	coretest.RequireNoError(t, err, "drop termination_status index")
+	_, err = conn.ExecContext(t.Context(), `DROP INDEX IF EXISTS idx_sessions_termination_status;
+		DROP INDEX idx_sessions_message_count;
+		DROP INDEX idx_sessions_parent;
+		DROP INDEX idx_sessions_agent;
+		DROP INDEX idx_sessions_machine;
+		DROP INDEX idx_sessions_project_git_branch`)
+	coretest.RequireNoError(t, err, "drop termination_status indexes")
 	_, err = conn.ExecContext(t.Context(), `DROP TRIGGER IF EXISTS artifact_sessions_update_queue`)
 	coretest.RequireNoError(t, err, "drop artifact_sessions_update_queue trigger")
 	_, err = conn.ExecContext(t.Context(), db.UsageChangeJournalTriggerDropsSQL)

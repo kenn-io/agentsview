@@ -1635,8 +1635,21 @@ PostgreSQL stores the same counters at push.
 ### Sidebar tree index
 
 The sidebar's recursive child lookup and parent-only lookups share
-`idx_sessions_parent` on `(parent_session_id, is_automated)`, excluding null
-parents. Writable opens widen the parent-only form that `schema.sql` creates,
+`idx_sessions_parent`, which starts with `(parent_session_id, is_automated)`
+and excludes null parents. Add new sidebar row fields to this index so the
+tree walk can return them without fetching each descendant by ID. Keep the
+teammate expression identical in the query and index to avoid reading first
+messages. The default automation filter can still read an icodemate file path.
+
+`idx_sessions_recent_utc` skips deleted and empty sessions in activity order.
+If neither recent window fills the page, SQLite ranks trees by activity using
+`idx_sessions_message_count` for roots and `idx_sessions_parent` for children.
+Add new root filter fields to `sessionMessageCountIndexColumns`. The project
+and branch, agent, and machine indexes share those fields. Let SQLite choose
+among them without forcing an index. Keep `idx_sessions_project` narrow so
+title search can skip opening messages outside the result page.
+
+Writable opens widen the parent-only form that `schema.sql` creates,
 after column migrations, and startup `PRAGMA optimize` gathers its statistics.
 Bulk imports retain the index, and widening it needs no parser resync. Read-only
 opens use whichever form the archive has until a writable open widens it.

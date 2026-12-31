@@ -100,7 +100,7 @@ func TestSidebarTreeSeeksChildrenAfterOptimize(t *testing.T) {
 			plan := tt.plan()
 			_, step, ok := strings.Cut(plan, "RECURSIVE STEP\n")
 			require.True(t, ok, "expected recursive child lookup\n%s", plan)
-			assert.True(t, strings.HasPrefix(step, "SCAN t\nSEARCH s USING INDEX idx_sessions_parent (parent_session_id=? AND is_automated=?)"),
+			assert.True(t, strings.HasPrefix(step, "SCAN t\nSEARCH s USING COVERING INDEX idx_sessions_parent (parent_session_id=? AND is_automated=?)"),
 				"each queued tree row must seek its children\n%s", plan)
 		})
 	}
@@ -149,7 +149,7 @@ func TestSidebarParentAutomationIndexUpgrade(t *testing.T) {
 
 	plan := sidebarChildLookupPlan(t, d)
 	assert.Contains(t, plan,
-		"USING INDEX idx_sessions_parent (parent_session_id=? AND is_automated=?)")
+		"USING COVERING INDEX idx_sessions_parent (parent_session_id=? AND is_automated=?)")
 }
 
 func TestSidebarRootCountUsesCoveringMessageCountIndex(t *testing.T) {
@@ -204,6 +204,10 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 		{"tie-b", "", "", "beta", "09", false, false, false},
 		{"tie-c", "", "", "alpha", "09", false, false, true},
 		{"empty-root", "", "", "alpha", "08", true, false, false},
+		{"nested-continuation", "recent-child", "continuation", "alpha", "16", false, false, false},
+		{"promoted", "empty-child", "continuation", "alpha", "07", false, false, false},
+		{"loop-a", "loop-b", "other", "alpha", "06", false, false, false},
+		{"loop-b", "loop-a", "other", "alpha", "04", false, false, false},
 		{"empty-child", "old-root", "subagent", "alpha", "21", true, false, false},
 	} {
 		coretest.InsertSession(t, d.DB, item.id, item.project, func(s *db.Session) {
@@ -311,16 +315,34 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 func TestSidebarFirstPageSeeksActivityIndex(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
+	for i, id := range []string{"trashed", "empty", "first", "second", "third"} {
+		coretest.InsertSession(t, d.DB, id, "p", func(s *db.Session) {
+			s.EndedAt = new(fmt.Sprintf("2024-01-0%dT00:00:00Z", 5-i))
+			if id == "empty" {
+				s.MessageCount = 0
+			}
+		})
+	}
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "trashed"))
 	f := db.SessionFilter{Limit: 1, IncludeOrphans: true}
 	plan := coretest.QueryPlanOf(t, d.DB, sidebarRecentRootsQuery(f, buildSidebarPredicates(f), 4))
-	assert.Contains(t, plan, "USING INDEX idx_sessions_recent_utc")
+	assert.Contains(t, plan, "USING COVERING INDEX idx_sessions_recent_utc")
 	_, recent, ok := strings.Cut(plan, "MATERIALIZE recent\n")
 	require.True(t, ok, "%s", plan)
 	first, _, _ := strings.Cut(recent, "SCAN recent")
 	assert.NotContains(t, first, "USE TEMP B-TREE FOR ORDER BY")
-	f.Cursor = "next"
+	page, err := d.GetSidebarSessionIndex(t.Context(), f)
+	require.NoError(t, err)
+	requireSidebarIndexIDs(t, page.Sessions, []string{"first"})
+	require.Equal(t, 3, page.Total)
+	require.NotEmpty(t, page.NextCursor)
+	f.Cursor = page.NextCursor
+	page, err = d.GetSidebarSessionIndex(t.Context(), f)
+	require.NoError(t, err)
+	requireSidebarIndexIDs(t, page.Sessions, []string{"second"})
+	assert.Equal(t, 3, page.Total)
 	plan = coretest.QueryPlanOf(t, d.DB, sidebarRecentRootsQuery(f, buildSidebarPredicates(f), 4), "2024-01-01", "id")
-	assert.Contains(t, plan, "SEARCH sessions USING INDEX idx_sessions_recent_utc")
+	assert.Contains(t, plan, "SEARCH sessions USING COVERING INDEX idx_sessions_recent_utc")
 }
 
 func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
@@ -349,13 +371,14 @@ func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
 	}
 }
 
-func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
+func TestSidebarFirstPageFallbackAndCursor(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
 		otherCount int
 		fallback   bool
 	}{
-		{"widened", 10, false},
+		{"one window", 3, false},
+		{"widened window", 10, false},
 		{"fallback", 40, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -385,6 +408,11 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 			got, err := d.GetSidebarSessionIndex(t.Context(), filter)
 			require.NoError(t, err)
 			require.NotEmpty(t, got.NextCursor)
+			full := filter
+			full.ExcludeProject = "not-in-fixture"
+			want, err := d.GetSidebarSessionIndex(t.Context(), full)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
 			filter.Cursor = got.NextCursor
 			cur, err := d.DecodeCursor(filter.Cursor)
 			require.NoError(t, err)
@@ -397,6 +425,10 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 			}
 			second, err := d.GetSidebarSessionIndex(t.Context(), filter)
 			require.NoError(t, err)
+			full.Cursor = filter.Cursor
+			want, err = d.GetSidebarSessionIndex(t.Context(), full)
+			require.NoError(t, err)
+			assert.Equal(t, want, second)
 			require.Len(t, second.Sessions, 1)
 			assert.Equal(t, "selected-1", second.Sessions[0].ID)
 		})
@@ -461,5 +493,129 @@ func TestSidebarActivityInstants(t *testing.T) {
 			f.Cursor = page.NextCursor
 		}
 		assert.Equal(t, []string{"late", "early", "also"}, ids)
+	}
+}
+
+func TestSidebarRootIndexLookups(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	_, err := d.Writer().Exec(t.Context(), `
+		WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 256),
+		values_to_find AS (
+			SELECT n, CASE WHEN n <= 128 THEN 'common' ELSE printf('rare%d', n) END AS value FROM seq
+		)
+		INSERT INTO sessions(id, project, git_branch, agent, machine, message_count, user_message_count, termination_status)
+		SELECT printf('s%d', n), value, value, value, value, n, n % 12,
+			CASE n % 5 WHEN 0 THEN 'truncated' WHEN 1 THEN 'clean' WHEN 2 THEN 'tool_call_pending' WHEN 3 THEN 'awaiting_user' END
+		FROM values_to_find;
+		ANALYZE`)
+	require.NoError(t, err)
+	require.NoError(t, d.Reopen()) // Load the writer's ANALYZE statistics on the readers.
+	for _, value := range []string{"common", "rare256"} {
+		for _, tt := range []struct {
+			filter db.SessionFilter
+			seek   string
+		}{
+			{db.SessionFilter{Project: value}, "idx_sessions_project_git_branch (project=?"},
+			{db.SessionFilter{GitBranch: db.EncodeBranchFilterToken(value, value)}, "idx_sessions_project_git_branch (project=? AND git_branch=?"},
+			{db.SessionFilter{Agent: value}, "idx_sessions_agent (agent=?"},
+			{db.SessionFilter{Machine: value}, "idx_sessions_machine (machine=?"},
+		} {
+			checkSidebarPlans(t, d, tt.filter, "SEARCH sessions USING COVERING INDEX "+tt.seek)
+		}
+	}
+	for _, status := range []string{"", "active", "stale", "unclean", "clean"} {
+		checkSidebarPlans(t, d, db.SessionFilter{Termination: status, ExcludeOneShot: true}, "sessions USING COVERING INDEX")
+	}
+	checkSidebarPlans(t, d, db.SessionFilter{}, "sessions USING COVERING INDEX")
+	checkSidebarPlans(t, d, db.SessionFilter{Starred: true}, "sessions USING COVERING INDEX")
+}
+
+func checkSidebarPlans(t *testing.T, d *Listing, f db.SessionFilter, lookup string) {
+	t.Helper()
+	f.SidebarTree, f.IncludeOrphans, f.Limit = true, true, 1
+	p := buildSidebarPredicates(f)
+	query, args := sidebarRootPageQuery(f, db.SessionCursor{}, p)
+	rank := coretest.QueryPlanOf(t, d.DB, query, args...)
+	assert.Contains(t, rank, lookup, "%+v", f)
+	count := "SELECT COUNT(*) FROM sessions WHERE " + p.rootWhere
+	if f.Starred {
+		count = sidebarStarredRootCountQuery(p)
+	}
+	assert.Contains(t, coretest.QueryPlanOf(t, d.DB, count, p.rootArgs...), lookup, "%+v", f)
+	const child = "COVERING INDEX idx_sessions_parent (parent_session_id=?)"
+	assert.Contains(t, rank, child)
+	assert.Contains(t, coretest.QueryPlanOf(t, d.DB, sidebarTreePageQuery(p, []string{"SELECT 'root', 0"})), child)
+	if sidebarUseRecentRoots(f) {
+		assert.Contains(t, coretest.QueryPlanOf(t, d.DB, sidebarRecentRootsQuery(f, p, 8), p.rootArgs...), child)
+	}
+}
+
+func TestSidebarFilteredPagesAcrossIndexUpgrade(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	now := time.Now().UTC()
+	for i, age := range []time.Duration{time.Minute, 30 * time.Minute, 2 * time.Hour} {
+		parent := ""
+		for _, prefix := range []string{"root", "child", "leaf"} {
+			id := fmt.Sprintf("%s%d", prefix, i)
+			coretest.InsertSession(t, d.DB, id, "p", func(s *db.Session) {
+				s.EndedAt = new(now.Add(-24 * time.Hour).Format(time.RFC3339))
+				if parent != "" {
+					s.ParentSessionID, s.RelationshipType = new(parent), "subagent"
+				}
+				if prefix == "leaf" {
+					s.EndedAt = new(now.Add(-age).Format(time.RFC3339))
+				}
+			})
+			parent = id
+		}
+	}
+	_, err := d.Writer().Exec(t.Context(), `
+		UPDATE sessions SET termination_status = 'truncated', git_branch = 'main';
+		UPDATE sessions SET outcome = 'completed', health_grade = 'A', tool_failure_signal_count = 2,
+			secret_leak_count = 1, start_cwd = '/project' WHERE id IN ('root0', 'leaf1')`)
+	require.NoError(t, err)
+	for _, columns := range []string{"", "message_count", "message_count, is_automated, deleted_at, relationship_type, parent_session_id, user_message_count, project, agent, machine, started_at, created_at"} {
+		if columns != "" {
+			_, err := d.Writer().Exec(t.Context(), `DROP INDEX idx_sessions_project_git_branch;
+				CREATE INDEX idx_sessions_project_git_branch ON sessions(project, git_branch) WHERE git_branch != '';
+				DROP INDEX idx_sessions_agent;
+				CREATE INDEX idx_sessions_agent ON sessions(agent);
+				DROP INDEX idx_sessions_machine;
+				CREATE INDEX idx_sessions_machine ON sessions(machine);
+				DROP INDEX idx_sessions_message_count;
+				CREATE INDEX idx_sessions_message_count ON sessions(`+columns+")")
+			require.NoError(t, err)
+		}
+		for _, tt := range []struct {
+			filter db.SessionFilter
+			roots  []int
+		}{
+			{db.SessionFilter{Project: "p"}, []int{0, 1, 2}},
+			{db.SessionFilter{GitBranchExact: "main"}, []int{0, 1, 2}},
+			{db.SessionFilter{GitBranch: db.EncodeBranchFilterToken("p", "main")}, []int{0, 1, 2}},
+			{db.SessionFilter{Agent: coretest.DefaultAgent}, []int{0, 1, 2}},
+			{db.SessionFilter{Machine: coretest.DefaultMachine}, []int{0, 1, 2}},
+			{db.SessionFilter{Termination: "active"}, []int{0}},
+			{db.SessionFilter{Termination: "stale"}, []int{1}},
+			{db.SessionFilter{Termination: "unclean"}, []int{2}},
+			{db.SessionFilter{Project: "p", Outcome: []string{"completed"}}, []int{0}},
+			{db.SessionFilter{Project: "p", HealthGrade: []string{"A"}}, []int{0}},
+			{db.SessionFilter{Project: "p", MinToolFailures: new(1)}, []int{0}},
+			{db.SessionFilter{Project: "p", HasSecret: true}, []int{0}},
+			{db.SessionFilter{Project: "p", StartFolders: []string{"/project"}, StartFolderMachines: []string{"local"}}, []int{0}},
+		} {
+			f := tt.filter
+			f.Limit, f.ExcludeAutomated = 1, true
+			for n, root := range tt.roots {
+				page, err := d.GetSidebarSessionIndex(t.Context(), f)
+				require.NoError(t, err)
+				assert.Equal(t, len(tt.roots), page.Total, "%+v", f)
+				requireSidebarIndexIDs(t, page.Sessions, []string{fmt.Sprintf("root%d", root), fmt.Sprintf("child%d", root), fmt.Sprintf("leaf%d", root)})
+				assert.Equal(t, n+1 < len(tt.roots), page.NextCursor != "")
+				f.Cursor = page.NextCursor
+			}
+		}
 	}
 }
