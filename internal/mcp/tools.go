@@ -1872,7 +1872,7 @@ type compactionSummariesIn struct {
 	IncludeChildren  *bool    `json:"include_children,omitempty" jsonschema:"Include child sessions (default true)."`
 	ExcludeLabels    []string `json:"exclude_labels,omitempty" jsonschema:"Skip sessions with any of these exact labels."`
 	LatestOnly       *bool    `json:"latest_only,omitempty" jsonschema:"Return just the newest valid summary per session."`
-	MaxBytes         *int     `json:"max_bytes,omitempty" jsonschema:"JSON byte budget (default 12000, 0: unlimited). Always returns the first session with summaries."`
+	MaxBytes         *int     `json:"max_bytes,omitempty" jsonschema:"JSON byte budget (with active_since, default 12000; 0: unlimited). Always returns the first session with summaries."`
 }
 
 func (t *toolset) compactionSummaries(ctx context.Context, call *mcp.CallToolRequest, in compactionSummariesIn) (*mcp.CallToolResult, service.CompactionSummariesResult, error) {
