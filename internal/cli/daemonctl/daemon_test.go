@@ -657,6 +657,24 @@ func TestDaemonStopStartingConfigFailureAndContentionSignalNobody(t *testing.T) 
 	}
 }
 
+func TestDaemonStopWaitsForDaemonOwnerLock(t *testing.T) {
+	t.Parallel()
+	deps, out := daemontest.DaemonCommandTestDeps(t)
+	dir, err := deps.ResolveDataDir()
+	require.NoError(t, err)
+	deps.WritableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
+		return []daemon.RuntimeRecord{runtimetest.WritableRecord(81, "/runtime/81.json")}, nil
+	}
+	// Simulate Windows retaining the lock after StopProcess reports exit.
+	clitest.StartExternalLockHolderForHardKill(t, runtimestate.DaemonOwnerLockPath(dir))
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond) //nolint:kennlint // deadlinetest: the held owner lock must force a timeout
+	defer cancel()
+
+	err = daemonctl.RunDaemonStop(ctx, out, *deps)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.ErrorContains(t, err, "daemon owner lock")
+}
+
 func TestDaemonStopMultipleWritersAndRepeatIsIdempotent(t *testing.T) {
 	t.Parallel()
 	deps, out := daemontest.DaemonCommandTestDeps(t)
