@@ -241,8 +241,8 @@ func (c syncDeadlineContext) Err() error {
 func TestRemoteSyncTimeLimit(t *testing.T) {
 	t.Parallel()
 	const (
-		before = "remote sync ran out of time before importing sessions; the next sync will try again"
-		during = "remote sync ran out of time while importing sessions or waiting for another save to finish; the next sync will try again"
+		before = "remote sync ran out of time before importing sessions"
+		during = "remote sync ran out of time while importing sessions or waiting for another save to finish"
 	)
 	for _, stage := range []string{"download", "import", "write turn"} {
 		t.Run(stage, func(t *testing.T) {
