@@ -64,7 +64,7 @@ func TestFullParseKeepsFoundCheckout(t *testing.T) {
 			started := time.Now().UTC().Format(time.RFC3339)
 			s := db.Session{ID: "historical", Project: "project", Machine: "machine", Agent: tc.agent, Cwd: cwd, StartedAt: &started, MessageCount: 1}
 			pw := PendingWrite{Sess: parser.ParsedSession{Project: "project", Cwd: cwd, StartCwd: cwd, GitRemote: tc.recordedRemote}}
-			_, err = e.upsertSessionPendingContentForWrite(t.Context(), pw, s)
+			err = e.upsertSessionForPathEvidence(t.Context(), pw, s)
 			require.NoError(t, err)
 			var exact bool
 			var remote string

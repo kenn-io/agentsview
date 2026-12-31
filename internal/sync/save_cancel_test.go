@@ -184,3 +184,33 @@ func TestStagedCodexSkipCachesTrashedSession(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, info.ModTime().UnixNano(), engine.SnapshotSkipCache()[path])
 }
+
+func TestCancelDBBackedSave(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	syncfixture.WriteForgeDB(t, root)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentForge: {root}},
+		Machine:   "local",
+	})
+	defer engine.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cancelOnMessage(t, database, 1, cancel)
+	var stats SyncStats
+	aborted := engine.syncProviderDBBackedAgent(ctx, parser.AgentForge, "forge", sessionwrite.ModeDefault, false, nil, &stats, func(int, int) {}, nil)
+	require.True(t, aborted)
+	// Discovery also receives the stop from its visit callback. The interrupted
+	// write must not add a session failure to any provider failures.
+	assert.Equal(t, stats.providerFailures, stats.Failed)
+	assert.Zero(t, stats.Synced)
+	stored, err := database.GetSession(t.Context(), "forge:conv-001")
+	require.NoError(t, err)
+	assert.Nil(t, stored)
+
+	engine.SyncAll(t.Context(), nil)
+	stored, err = database.GetSession(t.Context(), "forge:conv-001")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+}

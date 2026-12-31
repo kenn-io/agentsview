@@ -384,7 +384,7 @@ func (w *Writer) WriteSessionFullWithResolver(
 		return fmt.Errorf("write session %s", pw.Sess.ID)
 	}
 	if !outcome.Written[0] {
-		if outcome.Resolved[0] {
+		if outcome.Resolved[0] && !outcome.Preserved[0] {
 			return errSessionSkipped
 		}
 		if err := ctx.Err(); err != nil {

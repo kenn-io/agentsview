@@ -37,7 +37,7 @@ func TestPendingContentPathEvidence(t *testing.T) {
 			Sess:                parser.ParsedSession{Project: "project", Cwd: tc.parsedCwd, StartCwd: tc.parsedCwd},
 			SourceCwdResolution: tc.resolved,
 		}
-		_, err := e.upsertSessionPendingContentForWrite(t.Context(), pw, s)
+		err := e.upsertSessionForPathEvidence(t.Context(), pw, s)
 		require.NoError(t, err)
 		var exact bool
 		require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, tc.id).Scan(&exact))
@@ -73,15 +73,15 @@ func TestSourcePathEvidenceThroughSymlink(t *testing.T) {
 	}
 }
 
-func (w *Writer) upsertSessionPendingContentForWrite(ctx context.Context,
+func (w *Writer) upsertSessionForPathEvidence(ctx context.Context,
 	pw PendingWrite,
 	s db.Session,
-) (bool, error) {
+) error {
 	obs, ok := w.projectIdentityObservationForFullParse(ctx, pw, s)
 	if !ok {
-		return w.DB.UpsertSessionPendingContent(ctx, s)
+		return w.DB.UpsertSession(ctx, s)
 	}
-	return w.DB.UpsertSessionPendingContentWithProjectIdentity(ctx,
+	return w.DB.UpsertSessionWithProjectIdentity(ctx,
 		s, obs, w.snapshotProjectForWrite(ctx, pw, s),
 	)
 }

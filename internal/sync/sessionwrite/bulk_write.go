@@ -510,6 +510,7 @@ func (w *Writer) writeBatchWithResolver(
 				case SessionWriteCwdFiltered:
 					outcome.CwdFiltered++
 				case sessionWriteLongerCopyKept:
+					outcome.Preserved[pendingIndex] = true
 					outcome.Resolved[pendingIndex] = true
 					w.CacheLongerCopyKept(pw)
 				case sessionWritePreservedNeedsFullReparse:

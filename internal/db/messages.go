@@ -1637,20 +1637,7 @@ const slowOpThreshold = 100 * time.Millisecond
 
 // InsertMessages batch-inserts messages for a session.
 func (db *DB) InsertMessages(ctx context.Context, msgs []Message) error {
-	return db.insertMessages(ctx, msgs, db.ToolResultImages())
-}
-
-// InsertMessagesWithToolResultImages inserts messages with the policy selected
-// by the sync engine.
-func (db *DB) InsertMessagesWithToolResultImages(ctx context.Context,
-	msgs []Message, policy config.ToolResultImages,
-) error {
-	return db.insertMessages(ctx, msgs, policy)
-}
-
-func (db *DB) insertMessages(ctx context.Context,
-	msgs []Message, policy config.ToolResultImages,
-) error {
+	policy := db.ToolResultImages()
 	if err := db.RequireWritable(); err != nil {
 		return err
 	}
@@ -2239,25 +2226,18 @@ type savedPin struct {
 func (db *DB) ReplaceSessionMessages(ctx context.Context,
 	sessionID string, msgs []Message,
 ) error {
-	return db.replaceSessionMessages(ctx, sessionID, msgs, db.ToolResultImages(), nil)
-}
-
-// ReplaceSessionMessagesWithToolResultImages replaces messages with the
-// policy selected by the sync engine.
-func (db *DB) ReplaceSessionMessagesWithToolResultImages(ctx context.Context,
-	sessionID string, msgs []Message, policy config.ToolResultImages,
-) error {
-	return db.replaceSessionMessages(ctx, sessionID, msgs, policy, nil)
+	return db.replaceSessionMessages(ctx, sessionID, msgs, nil)
 }
 
 // UpsertSessionWithMessages writes the session and its messages atomically.
 func (db *DB) UpsertSessionWithMessages(ctx context.Context, s Session, msgs []Message) error {
-	return db.replaceSessionMessages(ctx, s.ID, msgs, db.ToolResultImages(), &s)
+	return db.replaceSessionMessages(ctx, s.ID, msgs, &s)
 }
 
 func (db *DB) replaceSessionMessages(ctx context.Context,
-	sessionID string, msgs []Message, policy config.ToolResultImages, sess *Session,
+	sessionID string, msgs []Message, sess *Session,
 ) error {
+	policy := db.ToolResultImages()
 	if sess != nil {
 		stored := db.SessionForStorage(*sess)
 		sess = &stored
@@ -2310,7 +2290,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		!transcriptMessagesEqual(stored, msgs)
 
 	if sess != nil {
-		if _, err := db.upsertSessionTx(ctx, tx, *sess, true); err != nil {
+		if err := db.upsertSessionTx(ctx, tx, *sess); err != nil {
 			return err
 		}
 	}
@@ -2635,7 +2615,7 @@ func (db *DB) ReplaceSessionContent(ctx context.Context,
 	signals SessionSignalUpdate, findings []SecretFinding,
 ) error {
 	return db.replaceSessionContent(ctx,
-		sessionID, msgs, signals, findings, nil, nil, db.ToolResultImages(),
+		sessionID, msgs, signals, findings, nil, nil,
 	)
 }
 
@@ -2649,32 +2629,7 @@ func (db *DB) ReplaceSessionContentWithCheckpoint(ctx context.Context,
 	cp *ParserCheckpoint, blobs *ParserCheckpointBlobs,
 ) error {
 	return db.replaceSessionContent(ctx,
-		sessionID, msgs, signals, findings, cp, blobs, db.ToolResultImages(),
-	)
-}
-
-// ReplaceSessionContentWithCheckpointAndToolResultImages replaces session
-// content with the policy selected by the sync engine.
-func (db *DB) ReplaceSessionContentWithCheckpointAndToolResultImages(ctx context.Context,
-	sessionID string, msgs []Message,
-	signals SessionSignalUpdate, findings []SecretFinding,
-	cp *ParserCheckpoint, blobs *ParserCheckpointBlobs,
-	policy config.ToolResultImages,
-) error {
-	return db.replaceSessionContent(ctx,
-		sessionID, msgs, signals, findings, cp, blobs, policy,
-	)
-}
-
-// ReplaceSessionContentWithToolResultImages replaces session content with the
-// policy selected by the sync engine.
-func (db *DB) ReplaceSessionContentWithToolResultImages(ctx context.Context,
-	sessionID string, msgs []Message,
-	signals SessionSignalUpdate, findings []SecretFinding,
-	policy config.ToolResultImages,
-) error {
-	return db.replaceSessionContent(ctx,
-		sessionID, msgs, signals, findings, nil, nil, policy,
+		sessionID, msgs, signals, findings, cp, blobs,
 	)
 }
 
@@ -2682,8 +2637,8 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	sessionID string, msgs []Message,
 	signals SessionSignalUpdate, findings []SecretFinding,
 	cp *ParserCheckpoint, blobs *ParserCheckpointBlobs,
-	policy config.ToolResultImages,
 ) error {
+	policy := db.ToolResultImages()
 	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
 	db.Mu.Lock()
 	defer db.Mu.Unlock()

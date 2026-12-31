@@ -59,3 +59,19 @@ func TestWriteSessionFullReportsTrashedSessionAsSkipped(t *testing.T) {
 	require.NoError(t, database.SoftDeleteSession(t.Context(), pw.Sess.ID))
 	require.True(t, IsIntentionalSessionSkip(writer.writeSessionFull(pw)))
 }
+
+func TestWriteSessionFullPreservesLongerCopy(t *testing.T) {
+	t.Parallel()
+	database := dbtest.OpenTestDB(t)
+	writer := newTestWriter(t, database, &Writer{Machine: "local"})
+	pw := PendingWrite{
+		Sess: parser.ParsedSession{ID: "pi:copy", Agent: parser.AgentPi, Project: "project", Machine: "local", MessageCount: 2,
+			File: parser.FileInfo{Path: filepath.Join(t.TempDir(), "chat.jsonl")}},
+		Msgs: []parser.ParsedMessage{{Role: parser.RoleUser, Content: "question"}, {Ordinal: 1, Role: parser.RoleAssistant, Content: "answer"}},
+	}
+	require.NoError(t, writer.writeSessionFull(pw))
+	pw.Sess.File.Path = filepath.Join(t.TempDir(), "chat.jsonl")
+	pw.Sess.MessageCount = 1
+	pw.Msgs = pw.Msgs[:1]
+	require.ErrorIs(t, writer.writeSessionFull(pw), ErrSessionPreserved)
+}
