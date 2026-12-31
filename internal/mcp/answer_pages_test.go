@@ -24,15 +24,13 @@ import (
 
 func TestAnswerPages(t *testing.T) {
 	ts, d := newTestToolset(t)
-	now := fixedNow
-	ts.now = func() time.Time { return now }
 	var links []db.PRLink
 	for i := 1; i <= 300; i++ {
-		links = append(links, db.PRLink{Host: "github.com", Repository: "example/project", Number: i, URL: fmt.Sprintf("https://github.com/example/project/pull/%d", i)})
+		links = append(links, dbtest.AnnotatedPRLink("example/project", i))
 	}
 	for s := range 100 {
 		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", s)
-		start := now.AddDate(0, 0, -(s % 30)).UTC().Format(time.RFC3339)
+		start := fixedNow.AddDate(0, 0, -(s % 30)).UTC().Format(time.RFC3339)
 		dbtest.SeedSession(t, d, id, fmt.Sprintf("project-%d", s%20), dbtest.WithMessageCounts(4, 2), func(x *db.Session) {
 			x.StartedAt, x.EndedAt = &start, &start
 			x.FirstMessage = new("make the example widget faster and add a test for it please")
@@ -144,7 +142,7 @@ func TestAnswerPages(t *testing.T) {
 		return joined, daily
 	}
 
-	archive, err := ts.svc.UsageSummary(ctx, service.UsageRequest{To: now.Format(time.DateOnly), Timezone: "UTC", IncludeOneShot: true, BranchBreakdowns: new(false)})
+	archive, err := ts.svc.UsageSummary(ctx, service.UsageRequest{To: fixedNow.Format(time.DateOnly), Timezone: "UTC", IncludeOneShot: true, BranchBreakdowns: new(false)})
 	require.NoError(t, err)
 	require.NotEmpty(t, archive.Daily)
 

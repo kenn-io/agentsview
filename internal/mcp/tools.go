@@ -309,7 +309,7 @@ func (t *toolset) searchSessions(
 	}
 	if len(out.Results) > 1 && !fitsResponse(ctx, out) {
 		hits := out.Results
-		fitRows(len(hits), func(n int) bool {
+		fitRows(len(hits)-1, func(n int) bool {
 			if n == 0 {
 				return true
 			}
@@ -1891,7 +1891,8 @@ func (t *toolset) compactionSummaries(ctx context.Context, call *mcp.CallToolReq
 	if in.MaxBytes != nil {
 		req.MaxBytes = *in.MaxBytes
 	} else if in.ActiveSince != "" {
-		req.MaxBytes = responseBudget(ctx)
+		req.MaxBytes = responseBudgetBytes
+		req.FinalByteLimit = responseBudget
 	}
 	if err := req.Validate(); err != nil {
 		return nil, service.CompactionSummariesResult{}, err

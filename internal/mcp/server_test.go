@@ -775,6 +775,30 @@ func (b warningBackend) Messages(ctx context.Context, id string, filter service.
 	return b.SessionService.Messages(ctx, id, filter)
 }
 
+func TestCompactionSummaryToolWarningBudget(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	for _, id := range []string{"first", "second"} {
+		dbtest.SeedSessionWithMessages(t, d, id, "project", []db.Message{
+			{SessionID: id, Role: "assistant", IsCompactBoundary: true, Content: strings.Repeat("x", 5890)},
+		}, func(s *db.Session) { s.EndedAt = new("2024-06-20T00:00:00Z") })
+	}
+	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: warningBackend{service.NewDirectBackend(d, nil)}}))
+	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+	args := map[string]any{"active_since": "2024-06-01T00:00:00Z"}
+	result, err := ct.CallTool(t.Context(), callParams(ToolGetCompactionSummaries, args))
+	require.NoError(t, err)
+	require.Len(t, result.Content, 3)
+	total := 0
+	for _, content := range result.Content {
+		total += len(content.(*mcp.TextContent).Text)
+	}
+	assert.LessOrEqual(t, total, responseBudgetBytes)
+	page := decodeStructured[service.CompactionSummariesResult](t, result)
+	assert.Len(t, page.Summaries, 1)
+	assert.Len(t, page.OmittedSessions, 1)
+}
+
 func TestServerCollectionOffBudget(t *testing.T) {
 	t.Run("with warnings", func(t *testing.T) {
 		d := dbtest.OpenTestDB(t)
