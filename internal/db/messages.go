@@ -2513,6 +2513,9 @@ func BumpTranscriptRevisionTx(tx transactionQueries, sessionID string) error {
 	if err := bumpTranscriptRevision(tx, sessionID, true); err != nil {
 		return err
 	}
+	if err := removeStrippedToolErrorsTx(tx, sessionID); err != nil {
+		return err
+	}
 	return RefreshSessionCommitLinksTx(tx, sessionID)
 }
 

@@ -214,6 +214,28 @@ func SettledFriction() SessionFrictionUpdate {
 	}
 }
 
+// Both retention sweeps and replacement imports can strip a tool result.
+// Stale findings remain readable, so remove cached errors for those calls
+// when the transcript changes, even if friction processing is disabled.
+func removeStrippedToolErrorsTx(tx transactionQueries, sessionID string) error {
+	res, err := tx.Exec(`DELETE FROM friction_findings AS f
+		WHERE f.session_id = ? AND f.kind = ? AND EXISTS (
+			SELECT 1 FROM messages m JOIN tool_calls tc ON tc.message_id = m.id
+			WHERE m.session_id = f.session_id AND m.ordinal = f.message_ordinal
+			  AND tc.payload_stripped = 1
+		)`, sessionID, friction.KindError)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE sessions SET friction_hash = '',
+		friction_count = (SELECT count(*) FROM friction_findings WHERE session_id = ?1)
+		WHERE id = ?1`, sessionID)
+	return err
+}
+
 // clearSessionFrictionTx drops a session's friction and marks it for
 // recompute with an empty rules version after copied content is projected.
 func clearSessionFrictionTx(tx transactionQueries, sessionID string) error {

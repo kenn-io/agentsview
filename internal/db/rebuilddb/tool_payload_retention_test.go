@@ -16,8 +16,10 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -323,6 +325,66 @@ func TestToolPayloadRetentionSuccessiveCutoffs(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	assert.Equal(t, prose+"\n$ echo test", messages[0].Content)
+}
+
+func TestToolPayloadRetentionFriction(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"sweep", "replace"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			d := testDB(t)
+			log := frictiondb.New(d.DB)
+			now := time.Now().UTC()
+			coretest.InsertSession(t, d.DB, "s", "project")
+			findings := coretest.FrictionFixture("s")[:2]
+			findings[0].MessageOrdinal = new(0)
+			findings = append(findings, db.FrictionFinding{
+				SessionID: "s", Kind: "error", Detector: "error", MessageOrdinal: new(4), CallIndex: new(0),
+				Title: "recent failure", Text: "recent failure", Seq: 2,
+			})
+			msgs := []db.Message{
+				{SessionID: "s", Role: "user", Timestamp: coretest.TsZero, Content: findings[0].Text},
+				{
+					SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: coretest.TsZero,
+					ToolCalls: []db.ToolCall{{ToolName: "Bash", ResultContent: findings[1].Text}},
+				},
+				{
+					SessionID: "s", Ordinal: 4, Role: "assistant", Timestamp: now.Format(time.RFC3339),
+					ToolCalls: []db.ToolCall{{ToolName: "Bash", ResultContent: findings[2].Text}},
+				},
+			}
+			coretest.InsertMessages(t, d.DB, msgs...)
+			hash := db.FrictionHash(findings, friction.RulesVersion)
+			require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, "s", findings, friction.RulesVersion, hash))
+			digest := frictiondb.FrictionDigest{Date: "2026-01-01", BuiltAt: now, Markdown: []byte("saved review")}
+			require.NoError(t, log.SaveFrictionDigest(ctx, digest, nil, nil))
+
+			d.ToolPayloadRetentionDays = 30
+			if mode == "sweep" {
+				n, err := d.ExpireToolPayloads(ctx, now)
+				require.NoError(t, err)
+				require.Equal(t, 1, n)
+			} else {
+				require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+			}
+			got, err := log.SessionFrictionFindings(ctx, "s")
+			require.NoError(t, err)
+			require.Len(t, got, 2)
+			assert.Equal(t, findings[0].Text, got[0].Text)
+			assert.Equal(t, findings[2].Title, got[1].Title)
+			session, err := d.GetSessionFull(ctx, "s")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Equal(t, len(got), session.FrictionCount)
+			assert.NotEqual(t, hash, session.FrictionHash)
+			assert.Empty(t, session.FrictionRulesVersion)
+			saved, err := log.GetFrictionDigest(ctx, digest.Date)
+			require.NoError(t, err)
+			require.NotNil(t, saved)
+			assert.Equal(t, digest.Markdown, saved.Markdown)
+		})
+	}
 }
 
 func TestToolPayloadRetentionPages(t *testing.T) {
