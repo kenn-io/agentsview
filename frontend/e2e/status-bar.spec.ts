@@ -116,16 +116,31 @@ test("sync progress reads from its start on one line on a phone", async ({ page 
       },
     }),
   );
+  await page.route("**/api/v1/version", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: {
+        ...((await response.json()) as Record<string, unknown>),
+        version: "v0.49.1-64-g3a7ba8d04d",
+      },
+    });
+  });
   await page.goto("/");
 
   const progress = page.locator(".sync-progress");
   await expect(progress).toBeVisible();
   await expect(page.locator(".kit-status-bar")).toHaveCSS("height", "24px");
-  // How far the text's start sticks out past the start of its section.
-  const clippedStart = () =>
-    progress.evaluate((el) => {
+  // The progress text and the version are whole inside their section.
+  const clipped = (item: typeof progress) =>
+    item.evaluate((el) => {
+      const box = el.getBoundingClientRect();
       const bounds = el.closest(".kit-status-bar__section")!.getBoundingClientRect();
-      return Math.max(0, Math.round(bounds.left - el.getBoundingClientRect().left));
+      return {
+        start: Math.max(0, Math.round(bounds.left - box.left)),
+        end: Math.max(0, Math.round(box.right - bounds.right)),
+      };
     });
-  await expect.poll(clippedStart).toBe(0);
+  await expect.poll(() => clipped(progress)).toEqual({ start: 0, end: 0 });
+  await expect.poll(() => clipped(page.locator(".version"))).toEqual({ start: 0, end: 0 });
 });
