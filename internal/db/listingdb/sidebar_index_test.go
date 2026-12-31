@@ -200,6 +200,7 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 		{"automated-root", "", "", "alpha", "10", false, true, false},
 		{"automated-child", "automated-root", "subagent", "alpha", "11", false, false, false},
 		{"newest-automated", "old-root", "subagent", "alpha", "22", false, true, false},
+		{"below-automated", "newest-automated", "subagent", "alpha", "23", false, false, false},
 		{"tie-a", "", "", "alpha", "09", false, false, false},
 		{"tie-b", "", "", "beta", "09", false, false, false},
 		{"tie-c", "", "", "alpha", "09", false, false, true},
@@ -341,12 +342,48 @@ func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
 		f := db.SessionFilter{Project: project, Limit: 20, IncludeOrphans: true, SidebarTree: true, ExcludeAutomated: true}
 		predicates := buildSidebarPredicates(f)
 		plan := coretest.QueryPlanOf(t, d.DB, sidebarRecentRootsQuery(f, predicates, 84), predicates.rootArgs...)
-		_, ancestor, ok := strings.Cut(plan, "CO-ROUTINE up\n")
-		require.True(t, ok, "%s", plan)
-		_, ancestor, ok = strings.Cut(ancestor, "RECURSIVE STEP\n")
-		require.True(t, ok, "%s", plan)
-		assert.True(t, strings.HasPrefix(ancestor, "SCAN up\nSEARCH s USING INDEX sqlite_autoindex_sessions_1 (id=?)"), "%s", plan)
+		assert.Contains(t, plan, "RECURSIVE STEP\nSCAN up\nSEARCH s USING INDEX sqlite_autoindex_sessions_1 (id=?)")
 	}
+}
+
+func TestSidebarRecentRootsAcrossCursor(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	for i, id := range []string{"busy", "third", "second", "first"} {
+		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) {
+			s.EndedAt = new(fmt.Sprintf("2024-01-0%dT00:00:00Z", i+1))
+		})
+	}
+	// One conversation fills both initial windows and has activity
+	// on either side of the first page's cursor.
+	for i := range 50 {
+		coretest.InsertSession(t, d.DB, fmt.Sprintf("child-%02d", i), "project", func(s *db.Session) {
+			s.ParentSessionID = new("busy")
+			s.RelationshipType = "subagent"
+			s.EndedAt = new(fmt.Sprintf("2024-01-05T00:00:%02dZ", i))
+			if i == 0 {
+				s.EndedAt = new("2024-01-03T12:00:00Z")
+			}
+		})
+	}
+	f := db.SessionFilter{Limit: 2, IncludeOrphans: true, SidebarTree: true}
+	roots, err := d.sidebarFirstRootPage(t.Context(), f, db.SessionCursor{}, buildSidebarPredicates(f), 4*(f.Limit+1))
+	require.NoError(t, err)
+	require.Len(t, roots, 3)
+	assert.Equal(t, "busy", roots[0].id)
+	assert.Equal(t, "first", roots[1].id)
+	assert.Equal(t, "second", roots[2].id)
+
+	page, err := d.GetSidebarSessionIndex(t.Context(), f)
+	require.NoError(t, err)
+	require.NotEmpty(t, page.NextCursor)
+	f.Cursor = page.NextCursor
+	page, err = d.GetSidebarSessionIndex(t.Context(), f)
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 2)
+	assert.Equal(t, "second", page.Sessions[0].ID)
+	assert.Equal(t, "third", page.Sessions[1].ID)
+	assert.Empty(t, page.NextCursor)
 }
 
 func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
@@ -356,13 +393,13 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 		fallback   bool
 	}{
 		{"widened", 10, false},
-		{"fallback", 40, true},
+		{"fallback", 129, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
 			for i := range tt.otherCount {
 				coretest.InsertSession(t, d.DB, fmt.Sprintf("other-%02d", i), "other", func(s *db.Session) {
-					s.EndedAt = new(fmt.Sprintf("2025-01-01T00:00:%02dZ", i))
+					s.EndedAt = new(fmt.Sprintf("2025-01-01T00:%02d:%02dZ", i/60, i%60))
 					s.IsAutomated = true
 				})
 			}

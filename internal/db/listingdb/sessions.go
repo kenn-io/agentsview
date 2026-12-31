@@ -477,6 +477,21 @@ func sidebarRecentRootsQuery(f db.SessionFilter, predicates sidebarPredicates, w
 		recentBound = " AND " + activity + " <= (SELECT activity FROM bound)"
 		rootBound = " AND (root_activity.activity, root_activity.id) < (SELECT activity, id FROM bound)"
 	}
+	// Every root above the first page's boundary has its newest member
+	// in recent. Walk only the paths to those members. After a cursor,
+	// a newer member outside recent could put the root on an earlier page.
+	edges := ""
+	children := "sessions s ON s.parent_session_id = t.id WHERE " + predicates.treeMemberWhere
+	activityRows, memberActivity := "sessions s ON s.id = t.id", sidebarActivityExprSQLiteS
+	if f.Cursor == "" {
+		edges = `edges(id, parent_session_id) AS MATERIALIZED (
+			SELECT s.id, s.parent_session_id
+			FROM up CROSS JOIN sessions s ON s.id = up.node_id
+			WHERE s.parent_session_id IS NOT NULL AND ` + predicates.treeMemberWhere + `
+		),`
+		children = "edges s ON s.parent_session_id = t.id"
+		activityRows, memberActivity = "recent ON recent.src_id = t.id", "recent.src_activity"
+	}
 	return fmt.Sprintf(`
 		WITH RECURSIVE %s recent(src_id, src_activity) AS MATERIALIZED (
 			SELECT id, %s FROM sessions WHERE %s%s
@@ -497,34 +512,34 @@ func sidebarRecentRootsQuery(f db.SessionFilter, predicates sidebarPredicates, w
 			FROM up CROSS JOIN sessions ON sessions.id = up.node_id
 			WHERE %s
 		),
+		%s
 		tree(root_id, id) AS (
 			SELECT id, id FROM root_candidates
 			UNION
 			SELECT t.root_id, s.id
 			FROM tree t
-			CROSS JOIN sessions s ON s.parent_session_id = t.id
-			WHERE %s
+			CROSS JOIN %s
 		),
 		root_activity(id, activity) AS (
 			SELECT t.root_id, MAX(%s)
-			FROM tree t JOIN sessions s ON s.id = t.id
+			FROM tree t JOIN %s
 			GROUP BY t.root_id
 		)
 		SELECT root_activity.id, root_activity.activity, boundary.activity IS NULL
 		FROM boundary LEFT JOIN root_activity ON (boundary.activity IS NULL OR root_activity.activity > boundary.activity)%s
 		ORDER BY root_activity.activity DESC, root_activity.id DESC`, bound, activity, sidebarRecentWhere(f), recentBound, activity, window, window,
 		predicates.treeMemberWhere, predicates.rootWhere,
-		predicates.treeMemberWhere, sidebarActivityExprSQLiteS, rootBound)
+		edges, children, memberActivity, activityRows, rootBound)
 }
 
-// A nil result asks the caller to use the full root query after two probes.
+// A nil result asks the caller to use the full root query after three probes.
 func (store *Listing) sidebarFirstRootPage(ctx context.Context, f db.SessionFilter, cur db.SessionCursor, predicates sidebarPredicates, window int) ([]sidebarRootRow, error) {
 	args := []any{}
 	if f.Cursor != "" {
 		args = append(args, cur.EndedAt, cur.ID)
 	}
 	args = append(args, predicates.rootArgs...)
-	for range 2 {
+	for range 3 {
 		roots, short, err := func() ([]sidebarRootRow, bool, error) {
 			rows, err := store.Reader().QueryContext(ctx, sidebarRecentRootsQuery(f, predicates, window), args...)
 			if err != nil {
