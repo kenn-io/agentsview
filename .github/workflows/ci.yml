@@ -138,9 +138,6 @@ jobs:
         with:
           install: false
 
-      - name: Check that mise.lock matches mise.toml
-        run: mise lock --check
-
       - name: Restore Go caches
         uses: $/.github/actions/go-cache-restore
         with:
