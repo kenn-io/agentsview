@@ -198,9 +198,9 @@ func (store *Usage) captureUsageSnapshot(ctx context.Context, filter UsageFilter
 }
 
 // CaptureCachedUsageSessions checks a conversation without joining a report's
-// fill or waiting for a bulk read. cacheCtx bounds only the cache lookup. Only
-// archive errors and ctx ending prevent a direct read.
-func (store *Usage) CaptureCachedUsageSessions(ctx, cacheCtx context.Context, ids []string) (UsageSourceSnapshot, map[string]int64, []string, error) {
+// fill or waiting for a bulk read. Only archive errors and ctx ending
+// prevent a direct read.
+func (store *Usage) CaptureCachedUsageSessions(ctx context.Context, ids []string) (UsageSourceSnapshot, map[string]int64, []string, error) {
 	snapshot, err := store.readUsageSnapshot(ctx, UsageFilter{}, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
 		if err := loadUsageSnapshotSessions(ctx, tx, ids, UsageFilter{}, false, snapshot); err != nil {
 			return err
@@ -210,7 +210,7 @@ func (store *Usage) CaptureCachedUsageSessions(ctx, cacheCtx context.Context, id
 	if err != nil {
 		return snapshot, nil, nil, err
 	}
-	revisions, err := store.CachedUsageRevisions(cacheCtx, snapshot, ids)
+	revisions, err := store.CachedUsageRevisions(ctx, snapshot, ids)
 	if err != nil {
 		return snapshot, nil, usageSourceVersionIDs(snapshot.Versions), ctx.Err()
 	}

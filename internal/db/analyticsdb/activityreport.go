@@ -490,19 +490,13 @@ func (store *Analytics) sessionUsageRows(ctx context.Context, ids []string, tota
 }
 
 // cachedSessionUsage reads the current cached facts and names the sessions the
-// caller must read from the archive. A lookup still running halfway to ctx's
-// deadline ends there to leave time for the archive.
+// caller must read from the archive.
 func (store *Analytics) cachedSessionUsage(ctx context.Context, ids []string, totals map[string]usagedb.SessionTotal) (usagedb.UsageSourceSnapshot, []*activityUsageFact, []string, error) {
-	cacheCtx, cancel := context.WithCancel(ctx)
-	if deadline, ok := ctx.Deadline(); ok {
-		cacheCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
-	}
-	defer cancel()
-	snapshot, revisions, missing, err := store.CaptureCachedUsageSessions(ctx, cacheCtx, ids)
+	snapshot, revisions, missing, err := store.CaptureCachedUsageSessions(ctx, ids)
 	if err != nil || len(revisions) == 0 {
 		return snapshot, nil, missing, err
 	}
-	facts, missing, err := store.cachedSessionUsageFacts(cacheCtx, snapshot, revisions, missing, totals)
+	facts, missing, err := store.cachedSessionUsageFacts(ctx, snapshot, revisions, missing, totals)
 	if err != nil {
 		clear(totals)
 		return snapshot, nil, ids, ctx.Err()

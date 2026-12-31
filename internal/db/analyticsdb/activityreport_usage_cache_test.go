@@ -358,7 +358,7 @@ func TestActivityReportWithoutCandidatesLeavesUsageCacheEmpty(t *testing.T) {
 func fillSessionUsage(t *testing.T, d *Analytics, ids []string) {
 	t.Helper()
 	ctx := t.Context()
-	snapshot, _, _, err := d.CaptureCachedUsageSessions(ctx, ctx, ids)
+	snapshot, _, _, err := d.CaptureCachedUsageSessions(ctx, ids)
 	require.NoError(t, err)
 	cache, release, err := d.UsageCache.AcquireGeneration(ctx, snapshot.DatabaseID)
 	require.NoError(t, err)
@@ -526,8 +526,7 @@ func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
 			defer conn.Close()
 		}
 
-		// The archive answers long before the deadline is near.
-		deadlined, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		readCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		type result struct {
 			rows *activity.SessionUsageRows
@@ -535,7 +534,7 @@ func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
 		}
 		read := make(chan result, 1)
 		go func() {
-			rows, err := d.GetSessionUsageRows(deadlined, ids)
+			rows, err := d.GetSessionUsageRows(readCtx, ids)
 			read <- result{rows, err}
 		}()
 		select {
