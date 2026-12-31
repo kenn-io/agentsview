@@ -1243,7 +1243,7 @@ type searchContentIn struct {
 	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Search text. Required without query, concepts, or session_id. Quote substring text for an exact match."`
 	Query            *string  `json:"query,omitempty" jsonschema:"Same as pattern."`
 	Concepts         []string `json:"concepts,omitempty" jsonschema:"Two to five concepts with evidence in one session, possibly across messages. Always semantic and unpaged; excludes pattern and query."`
-	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, literal, terms, semantic (needs a ready index), or hybrid (best for contextual questions)."`
+	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, literal, terms, semantic (needs a ready index), or hybrid."`
 	RequireBoth      bool     `json:"require_both,omitempty" jsonschema:"Hybrid: fail unless both lookups finish."`
 	Sources          []string `json:"sources,omitempty" jsonschema:"Search sources: messages, thinking, tool_input, or tool_result; requires a pattern or concepts."`
 	Scope            string   `json:"scope,omitempty" jsonschema:"Result scope: top, all (default), or subordinate."`
