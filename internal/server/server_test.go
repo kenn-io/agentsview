@@ -7160,6 +7160,50 @@ const toolResultTranscript = `{"type":"assistant","timestamp":"2026-01-01T00:00:
 {"type":"user","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call1","content":"example.txt"}]}}
 `
 
+func TestPermanentDeleteRemovesUnreferencedImages(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		route  string
+		status int
+	}{
+		{"/api/v1/sessions/image/permanent", http.StatusNoContent},
+		{"/api/v1/trash", http.StatusOK},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			t.Parallel()
+			te := setup(t)
+			te.db.SetAssetsDir(filepath.Join(te.dataDir, "assets"))
+			te.db.SetToolResultImages(config.ToolResultImagesOffload)
+			body := strings.Replace(toolResultTranscript, `"example.txt"`,
+				`[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]`, 1)
+			for _, id := range []string{"image", "shared"} {
+				assertStatus(t, te.upload(t, id+".jsonl", body, "project=myproj"), http.StatusOK)
+			}
+			files, err := os.ReadDir(te.db.AssetsDir())
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			path := filepath.Join(te.db.AssetsDir(), files[0].Name())
+			url := "/api/v1/assets/" + files[0].Name()
+			assertStatus(t, te.del(t, "/api/v1/sessions/shared"), http.StatusNoContent)
+			assertStatus(t, te.del(t, "/api/v1/sessions/shared/permanent"), http.StatusNoContent)
+			assertStatus(t, te.del(t, "/api/v1/sessions/image"), http.StatusNoContent)
+			assertStatus(t, te.get(t, url), http.StatusOK)
+
+			// An import can publish an image before writing its first reference.
+			incoming := filepath.Join(te.db.AssetsDir(), strings.Repeat("b", 64)+".png")
+			require.NoError(t, te.srv.SerializeArchiveWrite(t.Context(), func() error {
+				require.NoError(t, os.WriteFile(incoming, []byte("incoming"), 0o600))
+				assertStatus(t, te.del(t, tc.route), http.StatusConflict)
+				require.FileExists(t, incoming)
+				return nil
+			}))
+			assertStatus(t, te.del(t, tc.route), tc.status)
+			assert.NoFileExists(t, path)
+			assertStatus(t, te.get(t, url), http.StatusNotFound)
+		})
+	}
+}
+
 func TestUploadSession_ReuploadExpiresToolImage(t *testing.T) {
 	t.Parallel()
 	for _, shared := range []bool{false, true} {

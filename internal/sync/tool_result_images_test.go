@@ -153,6 +153,53 @@ func TestReadOnlyResyncReplacementCarriesImagePolicy(t *testing.T) {
 	}
 }
 
+func TestNarrowArchiveRemovesImagesAfterSwap(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const id = "019eb791-cf7d-75c1-8439-9ed74c122b06"
+	const stamp = "2024-01-01T10:00:00Z"
+	root := t.TempDir()
+	path := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+id+".jsonl")
+	source := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(id, root, "user", stamp),
+		`{"type":"response_item","timestamp":"`+stamp+`","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"show image"},{"type":"input_image","image_url":"data:image/png;base64,`+dropResyncPNG+`"}]}}`,
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call", `{}`, stamp),
+		testjsonl.CodexFunctionCallOutputJSON("call", json.RawMessage(`[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`), stamp),
+	)
+	require.NoError(t, os.WriteFile(path, []byte(source), 0o600))
+	d := openTestDB(t)
+	dir := t.TempDir()
+	engine := NewEngine(ctx, d, EngineConfig{
+		Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		ToolResultImages: config.ToolResultImagesOffload, AssetsDir: dir,
+		DisableFilesystemProjectDiscovery: true,
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+
+	d.SetArchiveContent(config.ArchiveContentTranscripts)
+	temp, stats, err := engine.ResyncBuild(ctx, nil)
+	require.NoError(t, err)
+	require.False(t, stats.Aborted)
+	for _, file := range files {
+		require.FileExists(t, filepath.Join(dir, file.Name()))
+	}
+	installed, err := engine.SwapResyncDatabase(ctx, temp)
+	require.NoError(t, err)
+	require.True(t, installed)
+	require.NoError(t, d.VerifyAssets(ctx, dir))
+	files, err = os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, files, 1, "only the prompt image remains")
+
+	d.SetArchiveContent(config.ArchiveContentUsage)
+	require.True(t, engine.ResyncAll(ctx, nil).ArchiveRebuilt)
+	assert.NoFileExists(t, filepath.Join(dir, files[0].Name()))
+}
+
 func TestToolPayloadExpiryOffloadResync(t *testing.T) {
 	t.Parallel()
 	for _, threshold := range []int64{1, 1 << 30} {

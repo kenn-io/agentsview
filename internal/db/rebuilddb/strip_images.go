@@ -74,9 +74,7 @@ func (store *Rebuild) StripToolImages(
 	if err != nil {
 		return report, err
 	}
-	store.Mu.Lock()
-	defer store.Mu.Unlock()
-	return report, store.removeUnreferencedAssets(ctx)
+	return report, store.RemoveUnreferencedAssets(ctx)
 }
 
 // storedToolResultProjection transforms one stored result-content string.

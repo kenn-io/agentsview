@@ -1507,9 +1507,9 @@ payloads. For export and remote-backend limits, see
 
 If a session transaction fails after writing assets, its rows stay unchanged
 while complete, unreferenced asset files remain on disk. Retrying migration
-reuses matching files, and there is no automatic cleanup of unreferenced
-assets. Both `db migrate --images` and `db strip --images` report the sessions
-that committed before a later failure.
+reuses matching files until [image cleanup](/docs/data/#ingest-time-image-offload)
+removes them. Both `db migrate --images` and `db strip --images` report the
+sessions that committed before a later failure.
 
 JPEG assets now use `.jpg` filenames, including `.jpeg` files copied from chat
 imports. Existing `asset://<hash>.jpeg` references still resolve, though

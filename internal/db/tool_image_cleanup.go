@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/yuin/goldmark/v2/parser"
+	"go.kenn.io/agentsview/internal/assets"
 )
 
 // WalkAssetReferences visits Markdown images or structured tool result images.
@@ -100,6 +101,44 @@ func (store *DB) RemoveExpiredToolImagesAfterCommit(ctx context.Context, candida
 	if err := store.RemoveUnreferencedAssetFiles(ctx, candidates); err != nil {
 		log.Printf("import: removing expired tool images: %v", err)
 	}
+}
+
+// RemoveUnreferencedAssets sweeps the installed archive after a strip or
+// rebuild. The caller owns the archive write lock.
+func (store *DB) RemoveUnreferencedAssets(ctx context.Context) error {
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	return store.removeUnreferencedAssetsLocked(ctx)
+}
+
+// The caller holds Mu through the reference check and file removal.
+func (store *DB) removeUnreferencedAssetsLocked(ctx context.Context) error {
+	directory := store.AssetsDir()
+	if directory == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	candidates := make(map[string]bool)
+	for _, entry := range entries {
+		if !entry.IsDir() && assets.ImageName(entry.Name()) {
+			candidates[entry.Name()] = true
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	release, err := store.AcquireBulkRead(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return store.RemoveUnreferencedAssetFiles(ctx, candidates)
 }
 
 // RemoveUnreferencedAssetFiles removes only candidates with no remaining archive

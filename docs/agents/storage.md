@@ -876,12 +876,16 @@ written.
 asset store. It writes each decoded payload to
 `{dataDir}/assets/<sha256hex><ext>` before any UPDATE commits in the session
 transaction. If that transaction fails, complete objects remain unreferenced on
-disk and are reused by a matching retry; there is no automatic cleanup of
-unreferenced assets. An existing object is reused only when its byte count and
-SHA-256 digest match. A missing or corrupt object is replaced while the source
-bytes remain available. The inline block is replaced with an `agentsview_image`
-placeholder whose `image_ref` field holds `asset://<sha256hex><ext>` and whose
-`text` field carries a markdown image
+disk and can be reused by a matching retry. After stripping images or
+permanently deleting sessions, remove unused assets only after the transaction
+commits. Rebuilds under `transcripts` or `usage` must defer cleanup until the
+replacement is installed because both archives share the asset directory.
+
+An existing object is reused only when its byte count and SHA-256 digest match.
+A missing or corrupt object is replaced while the source bytes remain available.
+The inline block is replaced with an `agentsview_image` placeholder whose
+`image_ref` field holds `asset://<sha256hex><ext>` and whose `text` field
+carries a markdown image
 `![Image: <type>, <n> bytes](asset://<sha256hex><ext>)`. The discriminator for
 migrated blocks is `image_ref`. A later keep-mode reparse or full resync can
 restore inline bytes from provider source files. Only the four passive media
@@ -1691,18 +1695,17 @@ narrow sessions first and join `tool_call_files` through
 `idx_tool_calls_session_category` when that index also exists.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
-The daemon gives the first statistics refresh attempt ten seconds and each
-retry 10% more time to reread cached pages. It releases the writer between
-attempts, but a save can wait through several attempts.
+The daemon gives the first statistics refresh attempt ten seconds and each retry
+10% more time to reread cached pages. It releases the writer between attempts,
+but a save can wait through several attempts.
 
-The pragma considers all archive tables and limits the samples. Statistics
-must cover competing indexes too: analyzing only the metadata index can leave
-SQLite choosing an older index that still reads message bodies. After optimize,
-the writer raises small `*_fts_data` row estimates and reloads statistics so
-FTS5 segment deletes keep using rowid searches as an empty archive grows. Full
-resync defers this index during import and rebuilds it before the replacement
-archive is installed. Read-only opens do not create indexes or collect
-statistics.
+The pragma considers all archive tables and limits the samples. Statistics must
+cover competing indexes too: analyzing only the metadata index can leave SQLite
+choosing an older index that still reads message bodies. After optimize, the
+writer raises small `*_fts_data` row estimates and reloads statistics so FTS5
+segment deletes keep using rowid searches as an empty archive grows. Full resync
+defers this index during import and rebuilds it before the replacement archive
+is installed. Read-only opens do not create indexes or collect statistics.
 
 ### Text matching rule
 

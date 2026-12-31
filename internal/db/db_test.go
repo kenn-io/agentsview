@@ -1472,6 +1472,32 @@ func TestDeleteSession(t *testing.T) {
 	assert.Empty(t, msgs, "expected 0 messages after cascade, got")
 }
 
+func TestDeleteSessionImagesSharedWithTrash(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := coretest.Open(t)
+	d.SetAssetsDir(t.TempDir())
+	name := strings.Repeat("a", 64) + ".png"
+	path := filepath.Join(d.AssetsDir(), name)
+	require.NoError(t, os.WriteFile(path, []byte("image"), 0o600))
+	for _, id := range []string{"active", "trashed"} {
+		coretest.InsertSession(t, d, id, "p")
+		coretest.InsertMessages(t, d, coretest.UserMsg(id, 0, "![image](asset://"+name+")"))
+	}
+	unique := strings.Repeat("b", 64) + ".png"
+	uniquePath := filepath.Join(d.AssetsDir(), unique)
+	require.NoError(t, os.WriteFile(uniquePath, []byte("other"), 0o600))
+	coretest.InsertMessages(t, d, coretest.UserMsg("active", 1, "![image](asset://"+unique+")"))
+	require.NoError(t, d.SoftDeleteSession(ctx, "trashed"))
+	n, err := d.DeleteSessions(ctx, []string{"active"})
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	assert.NoFileExists(t, uniquePath)
+	require.FileExists(t, path)
+	require.NoError(t, d.DeleteSession(ctx, "trashed"))
+	assert.NoFileExists(t, path)
+}
+
 func TestMigrationRace(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
