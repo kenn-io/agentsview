@@ -1667,7 +1667,7 @@ describe("MessagesStore", () => {
         return page;
       });
       await messages.ensureHistoryLoaded();
-      expect(messages.messages[10]!.content).toBe("new match");
+      await vi.waitFor(() => expect(messages.messages[10]!.content).toBe("new match"));
       expect(messages.historyComplete).toBe(true);
       expect(messages.loadedRevision).toBe("11");
     });
@@ -1683,7 +1683,7 @@ describe("MessagesStore", () => {
       expect(messages.loadedRevision).toBe("10");
     });
 
-    it("waits for the refresh after find before the history counts as complete", async () => {
+    it("finishes find when all older pages arrive while the refresh is still pending", async () => {
       const server = transcript(5000, "hash-");
       await messages.loadSession("s1");
       server.revision++;
@@ -1698,12 +1698,11 @@ describe("MessagesStore", () => {
       });
       const find = messages.ensureHistoryLoaded();
       await vi.waitFor(() => expect(messages.messages).toHaveLength(5000));
-      expect(messages.historyComplete).toBe(false);
-      expect(messages.loadingOlder).toBe(true);
-      resume.resolve();
-      await find;
-      expect(messages.messages[10]!.content).toBe("new match");
       expect(messages.historyComplete).toBe(true);
+      expect(messages.loadingOlder).toBe(false);
+      await find;
+      resume.resolve();
+      await vi.waitFor(() => expect(messages.messages[10]!.content).toBe("new match"));
       expect(messages.loadedRevision).toBe("hash-11");
       expect(api.getSession).toHaveBeenCalledTimes(2);
     });

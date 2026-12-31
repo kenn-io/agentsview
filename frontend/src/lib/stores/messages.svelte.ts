@@ -91,7 +91,6 @@ export class MessagesStore {
   private loadGeneration: number = 0;
   private watchGate: number | null = null;
   private loadSessionPromise: Promise<boolean> | null = null;
-  private reloadPass: Promise<boolean> | null = null;
   private reloadPromise: Promise<boolean> | null = null;
   private reloadSessionId: string | null = null;
   private pendingReload: boolean = false;
@@ -248,11 +247,9 @@ export class MessagesStore {
     this.reloading = true;
 
     const generation = this.loadGeneration;
-    this.reloadPass = this.reloadNow(id);
-    const promise = this.reloadPass.then(async (success) => {
+    const promise = this.reloadNow(id).then(async (success) => {
       if (this.reloadPromise === promise) {
         this.reloadPromise = null;
-        this.reloadPass = null;
         this.reloadSessionId = null;
       }
       const shouldReload = this.pendingReload && this.sessionId === id;
@@ -316,7 +313,6 @@ export class MessagesStore {
     this.loadedRevision = null;
     this.reloading = false;
     this.reloadPromise = null;
-    this.reloadPass = null;
     this.reloadSessionId = null;
     this.pendingReload = false;
     this.reloadFailures = 0;
@@ -345,7 +341,6 @@ export class MessagesStore {
     this.loadingOlder = false;
     this.loadSessionPromise = null;
     this.reloadPromise = null;
-    this.reloadPass = null;
     this.reloadSessionId = null;
     this.pendingReload = false;
     this.loadOlderPromise = null;
@@ -807,23 +802,13 @@ export class MessagesStore {
       this.messages = [...older.reverse(), ...this.messages];
     }
     this.hasOlder = !exhausted && boundary.ordinal > 0;
-    this.historyComplete = !this.hasOlder && !refresh;
+    this.historyComplete = !this.hasOlder;
     if (failure) this.failLoad(failure.error, kind);
     else {
       this.historyRecovered();
       this.publishPendingSessionToken(id);
     }
-    if (refresh) {
-      const running = this.reloadPass;
-      void this.queueReload();
-      if (!this.hasOlder) {
-        // Wait for the refresh that includes these pages, not all future live updates.
-        this.loadingOlder = true;
-        if (running) await running;
-        if (!signal.aborted) await this.reloadPass;
-        if (!signal.aborted) this.loadingOlder = false;
-      }
-    }
+    if (refresh) void this.queueReload();
     return "done";
   }
 
