@@ -25,8 +25,12 @@ func TestSourceParseFailureCacheableClassifiesTransientErrors(t *testing.T) {
 		{name: "rollback required", err: fmt.Errorf("query steps: %w", sqlite3.Error{
 			Code: sqlite3.ErrReadonly, ExtendedCode: sqlite3.ErrReadonlyRollback,
 		}), want: true},
-		{name: "readonly", err: fmt.Errorf("query steps: %w", sqlite3.Error{Code: sqlite3.ErrReadonly}), want: true},
-		{name: "busy", err: fmt.Errorf("query steps: %w", sqlite3.Error{Code: sqlite3.ErrBusy}), want: false},
+		{name: "readonly", err: fmt.Errorf("query steps: %w", sqlite3.Error{
+			Code: sqlite3.ErrReadonly, ExtendedCode: sqlite3.ErrNoExtended(sqlite3.ErrReadonly),
+		}), want: true},
+		{name: "busy", err: fmt.Errorf("query steps: %w", sqlite3.Error{
+			Code: sqlite3.ErrBusy, ExtendedCode: sqlite3.ErrNoExtended(sqlite3.ErrBusy),
+		}), want: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

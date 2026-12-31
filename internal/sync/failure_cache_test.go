@@ -257,6 +257,10 @@ func TestPersistedSourceFailureSuppressesParseAfterRestart(t *testing.T) {
 	database, engine, provider, root, path := newChangedPathOutcomeEngine(
 		t, agent, func(string) parser.ParseOutcome { return parser.ParseOutcome{} },
 	)
+	syncfixture.SeedActiveBaselineSource(t, database, agent, "persisted-failure", path)
+	require.NoError(t, database.SetSessionDataVersion(
+		t.Context(), "persisted-failure", db.CurrentDataVersion()-1,
+	))
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	provider.SourceFingerprint = parser.SourceFingerprint{
@@ -270,6 +274,7 @@ func TestPersistedSourceFailureSuppressesParseAfterRestart(t *testing.T) {
 
 	first := engine.files.Process(t.Context(), file)
 	require.Error(t, first.Err)
+	require.True(t, first.CacheFailure)
 	engine.files.Failures.Record(first.FailureCacheKey, first.FailureIdentity)
 	engine.files.FlushFailureCache(t.Context())
 
@@ -345,39 +350,6 @@ func TestCompositeProviderFailureBypassesFailureCache(t *testing.T) {
 	require.Error(t, second.Err)
 	assert.False(t, second.CachedFailure)
 	assert.Equal(t, int32(2), provider.ParseCalls.Load())
-}
-
-func TestFailureCacheSkipsStaleDataVersion(t *testing.T) {
-	t.Parallel()
-	const agent parser.AgentType = "stale-failure"
-
-	database, engine, provider, _, path := newChangedPathOutcomeEngine(
-		t, agent, func(string) parser.ParseOutcome { return parser.ParseOutcome{} },
-	)
-	syncfixture.SeedActiveBaselineSource(t, database, agent, "stale-failure", path)
-	require.NoError(t, database.SetSessionDataVersion(
-		t.Context(), "stale-failure", db.CurrentDataVersion()-1,
-	))
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	provider.SourceFingerprint = parser.SourceFingerprint{
-		Key: path, MTimeNS: info.ModTime().UnixNano(),
-	}
-	provider.ParseErr = errors.New("malformed source")
-	file := parser.DiscoveredFile{
-		Path: path, Agent: agent,
-		ProviderSource: provider.Source, ProviderProcess: true,
-	}
-
-	first := engine.files.Process(t.Context(), file)
-	require.Error(t, first.Err)
-	require.True(t, first.CacheFailure)
-	engine.files.Failures.Record(first.FailureCacheKey, first.FailureIdentity)
-
-	second := engine.files.Process(t.Context(), file)
-	require.NoError(t, second.Err)
-	assert.True(t, second.CachedFailure)
-	assert.Equal(t, int32(1), provider.ParseCalls.Load())
 }
 
 // A resync is how a parser upgrade reaches sources that never produced a
