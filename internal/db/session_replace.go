@@ -26,12 +26,11 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 		return "", err
 	}
 	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
-	write = db.storageSessionBatchWrite(sanitized, db.ToolPayloadWriteCutoff(ctx))
-	id := write.Session.ID
-
 	// Writers hold db.Mu, so the row read here matches the messages the transaction reads.
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
+	write = db.storageSessionBatchWrite(sanitized, db.ToolPayloadWriteCutoff(ctx))
+	id := write.Session.ID
 	src, err := db.GetArtifactExportSession(ctx, id)
 	if err != nil {
 		return "", err

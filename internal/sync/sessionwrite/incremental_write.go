@@ -60,7 +60,6 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 	if err := w.ObserveRepositoryTouches(ctx, session, dbMsgs); err != nil {
 		return err
 	}
-	dbMsgs, _ = w.DB.ProjectToolResultImagesForWrite(dbMsgs, w.ToolResultImages, w.DB.ToolPayloadWriteCutoff(ctx))
 	// The incremental append path bypasses PrepareSessionWrite, so run
 	// the central validation/sanitization pass on the new message rows
 	// here to keep coverage uniform across write paths. The fix counts
@@ -86,7 +85,6 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 		return err
 	}
 	w.Anomalies.RecordSanitize(sanitizeStats)
-	dbMsgs = w.DB.ProjectToolPayloads(dbMsgs, w.DB.ToolPayloadWriteCutoff(ctx))
 
 	// Adjust counts for blocked-category filtering.
 	newTotal, newUser, err := postFilterCountsContext(ctx, dbMsgs)
@@ -208,7 +206,7 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 				inc.SessionID,
 			); err == nil {
 				maintainer = w.newIncrementalSignalMaintainer(
-					inc, dbMsgs, toolCallResultUpdates,
+					inc, toolCallResultUpdates,
 					messageUsageUpdates, preRev, preSecrets,
 				)
 			}

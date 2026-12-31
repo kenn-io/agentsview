@@ -2,6 +2,7 @@ package sessionwrite
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,6 +13,61 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
+
+func TestIncrementalImageDuringReupload(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := dbtest.OpenTestDB(t)
+	d.SetAssetsDir(t.TempDir())
+	d.SetToolResultImages(config.ToolResultImagesOffload)
+	w := newTestWriter(t, d, &Writer{Machine: "local"})
+	const image = `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
+	old := []db.SessionBatchWrite{{
+		Session:         db.Session{ID: "old", Agent: "claude", Machine: "local", Project: "example"},
+		ReplaceMessages: true, Messages: []db.Message{{
+			SessionID: "old", Role: "assistant", Timestamp: "2024-01-01T00:00:00Z",
+			ToolCalls: []db.ToolCall{{ToolUseID: "old-call", ToolName: "Read", ResultContent: image}},
+		}},
+	}}
+	_, err := d.WriteSessionBatchAtomic(ctx, old)
+	require.NoError(t, err)
+	files, err := os.ReadDir(d.AssetsDir())
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "new", Agent: "claude", Machine: "local", Project: "example"}))
+	d.ToolPayloadRetentionDays = 30
+	done := make(chan error, 1)
+	_, err = d.WriteSessionBatchAtomic(ctx, old, func() error {
+		// The NUL lets us observe preparation while the upload still owns the writer lock.
+		go func() {
+			done <- w.WriteIncremental(ctx, &IncrementalUpdate{
+				SessionID: "new", Agent: parser.AgentClaude, Machine: "local", Project: "example", MsgCount: 1,
+				Msgs: []parser.ParsedMessage{{
+					Role: parser.RoleAssistant, Content: "reply\x00", Timestamp: time.Now(),
+					ToolCalls: []parser.ParsedToolCall{{
+						ToolUseID: "new-call", ToolName: "Read", ResultEvents: []parser.ParsedToolResultEvent{{
+							ToolUseID: "new-call", Source: "tool", Status: "completed", Content: image,
+						}},
+					}},
+				}},
+			})
+		}()
+		assert.Eventually(t, func() bool {
+			var stats AnomalyStats
+			w.Anomalies.MergeInto(&stats)
+			return stats.Sanitize.ControlCharsStripped > 0
+		}, 5*time.Second, time.Millisecond)
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, <-done)
+	msgs, err := d.GetAllMessages(ctx, "new")
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	require.Contains(t, msgs[0].ToolCalls[0].ResultContent, "asset://"+files[0].Name())
+	require.FileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
+}
 
 func TestDropPolicyNoResyncChurn(t *testing.T) {
 	t.Parallel()

@@ -1930,14 +1930,8 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		return false, err
 	}
 	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
-	msgs, _ = db.ProjectToolResultImagesForWrite(msgs, policy, db.ToolPayloadWriteCutoff(ctx))
-	rawMessages := msgs
-	msgs = db.messagesForStorage(ctx, msgs)
 	update.SubagentLinks = db.subagentLinksForStorage(update.SubagentLinks)
 	update.ToolCallResultUpdates = db.toolCallResultUpdatesForStorage(update.ToolCallResultUpdates)
-	if db.ArchiveContent().OmitsToolContent() {
-		policy = config.ToolResultImagesKeep
-	}
 
 	t := time.Now()
 	var lockWait time.Duration
@@ -1954,6 +1948,13 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	db.Mu.Lock()
 	lockWait = time.Since(t)
 	defer db.Mu.Unlock()
+
+	// Keep image publication and the commit under the same lock as expiry.
+	rawMessages, _ := db.ProjectToolResultImagesForWrite(msgs, policy, db.ToolPayloadWriteCutoff(ctx))
+	msgs = db.messagesForStorage(ctx, rawMessages)
+	if db.ArchiveContent().OmitsToolContent() {
+		policy = config.ToolResultImagesKeep
+	}
 
 	tx, err := db.Writer().Begin(ctx)
 	if err != nil {
@@ -2091,13 +2092,13 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	}
 	signalsMaintained := false
 	if !db.ArchiveContent().OmitsToolContent() && update.SignalMaintainer != nil {
-		delta, err := update.SignalMaintainer.MaintainTx(
+		delta, err := update.SignalMaintainer(
 			ctx, signalTxQuery{
 				tx:                          tx,
 				sessionID:                   sessionID,
 				insertedResultEvents:        insertedResultEvents,
 				updatedMessageUsageOrdinals: updatedMessageUsageOrdinals,
-			},
+			}, msgs,
 		)
 		if err != nil {
 			return false, err
@@ -2675,6 +2676,9 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	policy config.ToolResultImages,
 ) error {
 	ctx = db.WithToolPayloadCutoff(ctx, time.Now())
+	db.Mu.Lock()
+	defer db.Mu.Unlock()
+
 	msgs, _ = db.ProjectToolResultImagesForWrite(msgs, policy, db.ToolPayloadWriteCutoff(ctx))
 	if len(msgs) > 0 {
 		msgs = append([]Message(nil), msgs...)
@@ -2691,9 +2695,6 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	if db.ArchiveContent().OmitsToolContent() {
 		signals.ToolObservations = []ToolObservation{}
 	}
-
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
 
 	// Apply tool observations before planning so rebuilt or newly inserted
 	// tool rows carry their classifications in one pass while retained rows

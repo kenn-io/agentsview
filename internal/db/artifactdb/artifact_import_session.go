@@ -81,10 +81,9 @@ func (store *Artifact) applyArtifactImportedSession(
 	}
 	write.ArtifactImport = true
 	ctx = store.WithToolPayloadCutoff(ctx, time.Now())
-	write = store.StorageImportedSessionBatchWrite(ctx, write)
-
 	store.Mu.Lock()
 	defer store.Mu.Unlock()
+	write = store.StorageImportedSessionBatchWrite(ctx, write)
 	tx, err := store.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return result, fmt.Errorf("beginning artifact imported session: %w", err)
