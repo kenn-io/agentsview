@@ -2,6 +2,7 @@ package listingdb
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -494,7 +495,7 @@ func TestTrimDescendantsKeepsNewestSubagent(t *testing.T) {
 	var index SidebarSessionIndex
 	for i := range 51 {
 		index.Sessions = append(index.Sessions, SidebarSessionIndexRow{
-			ID: fmt.Sprint(i), ParentSessionID: new("root"), RelationshipType: "continuation",
+			ID: strconv.Itoa(i), ParentSessionID: new("root"), RelationshipType: "continuation",
 		})
 	}
 	index.Sessions = append(index.Sessions,
