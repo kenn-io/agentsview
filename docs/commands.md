@@ -2861,11 +2861,8 @@ search containing Chinese, Japanese, or Korean text lists exact text first, then
 only messages containing every word and, exactly as written, every quoted phrase;
 `matched_words` counts every word, stop words included. On PostgreSQL and ClickHouse, such a search matches exact
 text only. Pass repeatable `--exclude-session <id>` to drop matches from those sessions before `--limit`.
-By default, `--hybrid` returns keyword matches if the embedding index is
-unavailable. After 10 seconds, a local search can return word or meaning
-matches alone, with a note on stderr. Use `--hybrid --require-both` to wait
-for both lookups or get an error. `--require-both` requires `--hybrid`.
-
+While the embedding index is unavailable, hybrid returns keyword matches with
+a note. Use `--hybrid --require-both` to wait for both lookups or get an error.
 You can scope semantic and hybrid results with
 `--scope top|all|subordinate`, defaulting to `all`, to include or exclude
 sidechain and subagent content; see

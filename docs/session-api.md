@@ -1197,9 +1197,8 @@ find them; `--semantic` and `--hybrid` do not.
 `--failed` (`failed_only`) and `--tool` (`tool`) work on SQLite, PostgreSQL, and
 ClickHouse in substring, literal, and regex modes only; passing them with other modes or
 incompatible `--in` sources returns HTTP 400, and remote `--server` queries
-require API version 55 or later. `--semantic` and `--hybrid --require-both`
-require an embedding index.
-Semantic and hybrid searches return a single ranked page (passing
+require API version 55 or later. `--semantic` and
+`--hybrid` require an embedding index and return a single ranked page (passing
 `--cursor` is rejected); see [Semantic Search](/docs/semantic-search/) for
 setup, scoring, and limitations.
 
