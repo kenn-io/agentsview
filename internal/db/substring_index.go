@@ -110,9 +110,14 @@ var dropLiveSubstringIndexSQL = append(slices.Clone(dropSubstringBuildSQL),
 	"DROP VIEW IF EXISTS message_trigram_source",
 )
 
+// Interrupted builds use the same source view as the completed indexes.
+var substringTables = []string{"message_trigram_fts", "thinking_trigram_fts", "message_trigram_build", "thinking_trigram_build"}
+
 var DropSubstringIndexSQL = append(slices.Clone(dropLiveSubstringIndexSQL),
 	"DROP TABLE IF EXISTS message_trigram_fts_retired_data",
 	"DROP TABLE IF EXISTS thinking_trigram_fts_retired_data",
+	"DROP TABLE IF EXISTS message_trigram_build_retired_data",
+	"DROP TABLE IF EXISTS thinking_trigram_build_retired_data",
 )
 
 const (
@@ -721,7 +726,7 @@ func buildSubstringIndexBatch(ctx context.Context, w *WriteHandle) (done bool, e
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if cleaned, err := deleteRetiredFTSBatchTx(ctx, tx, "message_trigram_fts", "thinking_trigram_fts"); err != nil {
+	if cleaned, err := deleteRetiredFTSBatchTx(ctx, tx, substringTables...); err != nil {
 		return false, err
 	} else if cleaned {
 		return false, tx.Commit()
@@ -731,12 +736,11 @@ func buildSubstringIndexBatch(ctx context.Context, w *WriteHandle) (done bool, e
 		return false, err
 	}
 	if legacy {
-		for _, table := range []string{"message_trigram_fts", "thinking_trigram_fts"} {
+		for _, table := range substringTables {
 			if err := detachFTSData(ctx, tx, table, table); err != nil {
 				return false, err
 			}
 		}
-		// An unfinished build also uses the old source view and triggers.
 		for _, stmt := range dropLiveSubstringIndexSQL {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return false, fmt.Errorf("retiring raw message trigram index: %w", err)

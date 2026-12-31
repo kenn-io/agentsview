@@ -84,6 +84,38 @@ func TestSubstringIndexBuildSurvivesChangesBetweenBatches(t *testing.T) {
 	}
 }
 
+func TestRetireUnfinishedLegacySubstringBuild(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := coretest.OpenDaemonArchive(t, path)
+	require.NoError(t, d.SuspendImportIndexes(ctx))
+	coretest.SeedSearchSession(t, d, "s", "project", [][2]string{{"assistant", "needle"}})
+	require.NoError(t, d.ResumeImportIndexes(ctx))
+	done, err := db.BuildSubstringIndexBatchForTest(ctx, d.Writer())
+	require.NoError(t, err)
+	require.False(t, done)
+	// An interrupted build from before inline images were filtered used this view.
+	_, err = d.Writer().Exec(ctx, `DROP VIEW message_trigram_source;
+ CREATE VIEW message_trigram_source AS SELECT id, session_id,
+ COALESCE(dialogue_text, content) AS content, thinking_text AS thinking FROM messages`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	d = coretest.OpenDaemonArchive(t, path)
+	done, err = db.BuildSubstringIndexBatchForTest(ctx, d.Writer())
+	require.NoError(t, err)
+	require.False(t, done)
+	schema := coretest.ArchiveSchema(t, d)
+	require.NotEmpty(t, schema["table message_trigram_build_retired_data"])
+	require.NotEmpty(t, schema["table thinking_trigram_build_retired_data"])
+	require.NoError(t, d.RepairMessageFTS(ctx))
+	coretest.RequireSubstringIndexMatchesMessages(t, d)
+	for name := range coretest.ArchiveSchema(t, d) {
+		require.NotContains(t, name, "_retired_data")
+	}
+}
+
 func TestOpenRemovesBuildBesideCompleteIndex(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
