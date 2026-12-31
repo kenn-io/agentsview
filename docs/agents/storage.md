@@ -56,13 +56,15 @@ before waiting for another bulk reader or doing host git/GitHub lookups.
 `DB.Search`, archive-wide FTS content searches, and the word lookup in
 archive-wide hybrid searches share three FTS slots. Archive-wide substring,
 terms, and regex content scans share a separate lane capped at three concurrent
-scans. The three FTS slots, three content-scan slots, and three bulk-read slots
-leave two of the eleven reader connections available for quick reads.
+scans. When all three bulk slots are busy, Recent Edits, Recent Reads, and
+Activity share one extra slot. Filling missing usage still requires a bulk slot.
+The pool allows 28 connections, including 16 for read-ahead and two for quick
+reads.
 
 The archive writer and its serving reader pool cache up to 64 prepared SQL
 statements per connection. This avoids compiling repeated import, project
 attribution, session, and transcript queries. The cache stays in memory and
-closes with its connection. The serving pool retains at most eleven connections.
+closes with its connection. The serving pool keeps at most 12 idle connections.
 Cold read-only opens and standalone schema probes use their existing uncached
 connections.
 
@@ -1689,7 +1691,11 @@ narrow sessions first and join `tool_call_files` through
 `idx_tool_calls_session_category` when that index also exists.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
-This considers all archive tables and limits the statistics samples. Statistics
+The daemon gives the first statistics refresh attempt ten seconds and each
+retry 10% more time to reread cached pages. It releases the writer between
+attempts, but a save can wait through several attempts.
+
+The pragma considers all archive tables and limits the samples. Statistics
 must cover competing indexes too: analyzing only the metadata index can leave
 SQLite choosing an older index that still reads message bodies. After optimize,
 the writer raises small `*_fts_data` row estimates and reloads statistics so

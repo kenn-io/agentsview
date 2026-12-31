@@ -105,7 +105,7 @@ func (s *Server) humaSearch(
 	})
 	if err != nil {
 		if errors.Is(err, searchdb.ErrSearchRebuilding) {
-			return nil, apiError(http.StatusServiceUnavailable, err.Error())
+			return nil, apiErrorWithCode(http.StatusServiceUnavailable, "search_rebuilding", searchdb.SearchRebuildReason+". Search will work again when it finishes")
 		}
 		if errors.Is(err, service.ErrSearchUnavailable) {
 			return nil, apiError(http.StatusNotImplemented, "search not available")

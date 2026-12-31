@@ -147,6 +147,7 @@ type WalDiagnostics struct {
 	stall        walStallTracker
 	readerStats  sql.DBStats
 	BulkStats    sql.DBStats
+	ShortStats   sql.DBStats
 	ContentStats sql.DBStats
 }
 
@@ -198,6 +199,7 @@ func (db *DB) WalMaintenanceTick(ctx context.Context, diag *WalDiagnostics) {
 		name     string
 	}{
 		{&db.BulkReads, &diag.BulkStats, BulkReadSlots, "bulk read"},
+		{&db.ShortReads, &diag.ShortStats, ShortReadSlots, "short read"},
 		{&db.ContentScans, &diag.ContentStats, ContentScanSlots, "content scan"},
 	} {
 		lane.lane.WaitMu.Lock()

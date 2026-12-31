@@ -2962,7 +2962,7 @@ current phase, progress detail, and log path.
 
 ### Sync diagnostics
 
-On `main` (not yet released), `debug.log` includes `sync operation:` records
+`debug.log` includes `sync operation:` records
 for watcher batches, provider reconciliation, full syncs, rebuilds, startup
 fallbacks, sync-and-push coordination, and context-aware exclusive work. Only
 slow operations are logged: an operation writes a heartbeat every 30 seconds
@@ -2994,7 +2994,7 @@ operation types can report `total_known=false` throughout.
 
 ### OpenTelemetry traces
 
-On `main` (not yet released), any `agentsview` command can export
+Any `agentsview` command can export
 OpenTelemetry traces to a collector you run, for diagnosing AgentsView's own
 performance. Set `AGENTSVIEW_OTEL=1` to turn it on; the standard `OTEL_*`
 variables then choose the exporter and endpoint. Without `AGENTSVIEW_OTEL=1`,

@@ -55,7 +55,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.77.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.82.0
         if: github.event_name == 'push' && !github.event.forced
 
       # The last green commit must be an ancestor of this one, so fetch the
@@ -150,7 +150,7 @@ jobs:
             ${{ env.GOLANGCI_LINT_CACHE }}
             ${{ github.workspace }}/custom-gcl
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.77.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.82.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -234,7 +234,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.77.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.82.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -314,7 +314,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.3
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.77.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.82.0
 
       - name: Install documentation dependencies
         run: kit-retry 3 5 uv sync --project docs --frozen
@@ -393,7 +393,7 @@ jobs:
           group: test-${{ runner.os }}-${{ runner.arch }}
           owner: &test-cache-owner ${{ matrix.testSet == 'windows-other' || (runner.os == 'Linux' && matrix.testSet == 'linux') || runner.os == 'macOS' }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.77.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.82.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -796,7 +796,7 @@ jobs:
           group: race-linux
           owner: &race-cache-owner ${{ matrix.testSet == 'other' }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.77.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.82.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -887,7 +887,7 @@ jobs:
           New-Item -ItemType Directory -Force desktop/src-tauri/binaries | Out-Null
           New-Item -ItemType File -Force "desktop/src-tauri/binaries/agentsview-$hostTriple.exe" | Out-Null
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.77.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.82.0
 
       - name: Fetch Windows desktop Rust dependencies
         shell: bash
@@ -932,7 +932,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.77.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.82.0
 
       - name: Configure Docker Hub mirror
         run: *docker-mirror-config
@@ -951,7 +951,7 @@ jobs:
             --health-cmd 'pg_isready -h 127.0.0.1 -U agentsview_test -d agentsview_test' \
             --health-interval 2s --health-timeout 5s --health-retries 10 "$image"
           # renovate: datasource=docker
-          image="clickhouse/clickhouse-server:26.8"
+          image="clickhouse/clickhouse-server:26.8@sha256:3ddc359dd4c29921f1b926559344c14c7d98f024e1db9d9d02926e182426fba2"
           kit-retry 3 5 docker pull "$image"
           docker run -d --name integration-clickhouse --user clickhouse \
             -p 18123:8123 -p 19000:9000 --tmpfs /var/lib/clickhouse:uid=101,gid=101,mode=0700 \
@@ -1167,7 +1167,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.77.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.82.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
