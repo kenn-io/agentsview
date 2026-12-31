@@ -1,8 +1,0 @@
-{{define "hybrid-retry"}}Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
-{{.}}results once. Retry once with `require_both: true` only if the note says
-{{.}}the meaning lookup took longer than 10 seconds and the answer depends
-{{.}}on matching by meaning.
-{{.}}For `effective_mode: hybrid_semantic`, disclose meaning-only results once.
-{{.}}If the answer depends on exact words, search them once in quotes with
-{{.}}`mode: substring`. If either search fails, use the first results and say
-{{.}}what you couldn't verify.{{end}}

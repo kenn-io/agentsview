@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.8 hash:b184ca7def28c855f8c341d0d6ed0a34a8436a057abcd805d826e3a8b9c70ba4 — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.8 hash:cdfeb092ef0e3fb6dfea4930d005cd7e6b84ee8c07698bc9d51843d1d5caf302 — do not edit; re-run `agentsview skills install`
 name: agentsview-search-conversations
 description: Search AgentsView conversation history and synthesize evidence for the parent agent.
 model: haiku
@@ -32,13 +32,9 @@ decision.
    `github.com/owner/repo/issues/N` or `/pull/N` URL), start with the literal
    GitHub lookup below. Otherwise, use `mode: hybrid`.
 3. Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
-   results once. Retry once with `require_both: true` only if the note says
-   the meaning lookup took longer than 10 seconds and the answer depends
-   on matching by meaning.
-   For `effective_mode: hybrid_semantic`, disclose meaning-only results once.
-   If the answer depends on exact words, search them once in quotes with
-   `mode: substring`. If either search fails, use the first results and say
-   what you couldn't verify. Preserve `scope`, inclusion, and current-session flags. Treat rank and score as
+   results once and use the matches without retry.
+   For `effective_mode: hybrid_semantic`, disclose meaning-only results once;
+   exact words may be missing. Preserve `scope`, inclusion, and current-session flags. Treat rank and score as
    relevance signals, never as truth probabilities.
 4. Choose the top 2-5 relevant sessions. Call `mcp__plugin_agentsview-memory_agentsview__get_messages` or `mcp__agentsview__get_messages` using the same server as the search
    to read each source around the relevant ordinal range.

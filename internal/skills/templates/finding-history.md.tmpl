@@ -86,7 +86,10 @@ is true.
 
 ## Failures and fallbacks
 
-{{template "hybrid-retry" ""}}{{if or .ServerArgs .DirectMCP}} For thin keyword-only or
+Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
+results once and use the matches without retry.
+For `effective_mode: hybrid_semantic`, disclose meaning-only results once;
+exact words may be missing.{{if or .ServerArgs .DirectMCP}} For thin or
 empty results, try short `mode: substring` queries{{if .DirectMCP}} with the `pattern` argument set to key terms or synonyms{{else}} with key terms or
 synonyms{{end}}.{{end}} Preserve `scope`, inclusion, and current-session flags.
 
