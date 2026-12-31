@@ -98,10 +98,25 @@ function isInvalidCursor(error: unknown): boolean {
 // A page's session IDs in list order, with the left-out ones in their places.
 function orderedIds(rows: Pick<SessionGroupInput, "id" | "omitted_runs">[]): string[] {
   const after = new Map<string, string[]>();
-  for (const [anchor, ...ids] of rows.flatMap((row) => row.omitted_runs ?? [])) {
-    after.set(anchor!, [...(after.get(anchor!) ?? []), ...ids]);
+  for (const row of rows) {
+    for (const [anchor, ...ids] of row.omitted_runs ?? []) after.set(anchor!, ids);
   }
   return rows.flatMap((row) => [row.id, ...(after.get(row.id) ?? [])]);
+}
+
+// Add a page's IDs to the list order. A repeated ID moves to the later page.
+function appendOrder(order: Set<string>, page: SessionGroupInput[]) {
+  for (const id of orderedIds(page)) {
+    order.delete(id);
+    order.add(id);
+  }
+}
+
+// Join list pages, each ordered on its own. A later page's row wins.
+function mergePages(pages: SessionGroupInput[][]) {
+  const order = new Set<string>();
+  for (const page of pages) appendOrder(order, page);
+  return { listed: new Map(pages.flat().map((row) => [row.id, row])), order };
 }
 
 class SessionsStore {
@@ -502,7 +517,7 @@ class SessionsStore {
       if (this.loadVersion !== version) return;
       // Reread every listed page before publishing, so the list never
       // shrinks midway. A session can move between pages while they're read.
-      const listed = new Map(index.sessions.map((row) => [row.id, row]));
+      const read = [index.sessions];
       let pages = 1;
       for (; pages < depth && index.next_cursor; pages++) {
         index = await SessionsService.getApiV1SessionsSidebarIndex(
@@ -510,8 +525,9 @@ class SessionsStore {
           { signal },
         );
         if (this.loadVersion !== version) return;
-        for (const row of index.sessions) listed.set(row.id, row);
+        read.push(index.sessions);
       }
+      const { listed, order } = mergePages(read);
       const reread = await this.rereadLeftOut(listed, params, signal);
       if (this.loadVersion !== version) return;
 
@@ -522,7 +538,6 @@ class SessionsStore {
       const rows = Array.from(listed.values(), (row) =>
         this.sidebarRowWithRenames(row, renamedDuringLoad),
       );
-      const order = new Set(orderedIds(Array.from(listed.values())));
       // Rows added for opened conversations stay while the list still names them.
       for (const s of this.keptRows()) {
         if (!order.has(s.id) || listed.has(s.id)) continue;
@@ -777,11 +792,7 @@ class SessionsStore {
       // they stay at the tail until pagination reaches their real
       // position, then move to the position supplied by the index.
       const pageIds = new Set(index.sessions.map((row) => row.id));
-      // A repeated ID moves to the later page, as its row does.
-      for (const id of orderedIds(index.sessions)) {
-        this.sidebarIndexIds.delete(id);
-        this.sidebarIndexIds.add(id);
-      }
+      appendOrder(this.sidebarIndexIds, index.sessions);
       const paged = this.sessions.filter(
         (s) => this.sidebarIndexIds.has(s.id) && !pageIds.has(s.id),
       );

@@ -878,22 +878,28 @@ describe("SessionsStore", () => {
       expect(walk(1, "prev")).toEqual(order);
     });
 
-    it("keeps both pages' left-out sessions after a shared one through a refresh", async () => {
-      const shared = row("shared", "a", { parent_session_ids: ["a", "b"] });
-      const a = row("a", undefined, { omitted_runs: [["shared", "a1", "a2"]] });
-      const b = row("b", undefined, { omitted_runs: [["shared", "b1"]] });
-      api.getSidebarSessionIndex.mockImplementation(async (params: any) =>
-        params.cursor
-          ? { sessions: [shared, b, row("next")], total: 2 }
-          : { sessions: [a, shared], total: 2, next_cursor: "page-2" },
-      );
-      api.getSession.mockImplementation(async (id: string) => makeSession({ id }));
-      await sessions.load();
-      await sessions.loadMore();
-      await sessions.load({ force: true });
+    it.each(["scrolling", "a refresh"])(
+      "steps through each page's left-out sessions in its own place after %s",
+      async (state) => {
+        const shared = row("shared", "a", { parent_session_ids: ["a", "b"] });
+        const a = row("a", undefined, { omitted_runs: [["shared", "a1", "a2"]] });
+        const b = row("b", undefined, { omitted_runs: [["shared", "b1"]] });
+        api.getSidebarSessionIndex.mockImplementation(async (params: any) =>
+          params.cursor
+            ? { sessions: [shared, b, row("next")], total: 2 }
+            : { sessions: [a, shared, row("a3", "a")], total: 2, next_cursor: "page-2" },
+        );
+        api.getSession.mockImplementation(async (id: string) => makeSession({ id }));
+        await sessions.load();
+        await sessions.loadMore();
+        if (state === "a refresh") await sessions.load({ force: true });
 
-      expect(walk(1, "a")).toEqual(["a", "shared", "a1", "a2", "b1", "b", "next"]);
-    });
+        // A session on both pages takes the later page's place.
+        const order = ["a", "a1", "a2", "a3", "shared", "b1", "b", "next"];
+        expect(walk(1, "a")).toEqual(order);
+        expect(walk(-1, "next")).toEqual(order.toReversed());
+      },
+    );
 
     it("adds only the missing rows when opened, leaving listed rows in place", async () => {
       const shared = row("shared", "a", { parent_session_ids: ["a", "b"] });
