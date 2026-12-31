@@ -1243,7 +1243,8 @@ type searchContentIn struct {
 	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Search text. Required without query, concepts, or session_id. Quote substring text for an exact match."`
 	Query            *string  `json:"query,omitempty" jsonschema:"Same as pattern."`
 	Concepts         []string `json:"concepts,omitempty" jsonschema:"Two to five concepts with evidence in one session, possibly across messages. Always semantic and unpaged; excludes pattern and query."`
-	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, literal, terms, semantic, or hybrid (best for contextual questions). Without a ready index, hybrid returns keyword matches with a note and semantic fails."`
+	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, literal, terms, semantic (needs a ready index), or hybrid (best for contextual questions)."`
+	RequireBoth      bool     `json:"require_both,omitempty" jsonschema:"Hybrid: fail unless both lookups finish."`
 	Sources          []string `json:"sources,omitempty" jsonschema:"Search sources: messages, thinking, tool_input, or tool_result; requires a pattern or concepts."`
 	Scope            string   `json:"scope,omitempty" jsonschema:"Result scope: top, all (default), or subordinate."`
 	Project          string   `json:"project,omitempty" jsonschema:"Restrict to one project."`
@@ -1502,7 +1503,7 @@ func (t *toolset) searchContent(
 		Concepts:           in.Concepts,
 		Mode:               mode,
 		Sources:            in.Sources,
-		KeywordFallback:    mode == "hybrid",
+		KeywordFallback:    mode == "hybrid" && !in.RequireBoth,
 		Scope:              scope,
 		Project:            in.Project,
 		ProjectKey:         in.ProjectKey,

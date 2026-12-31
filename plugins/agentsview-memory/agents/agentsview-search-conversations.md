@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.7 hash:6e408b4b8689fdd9a1fc2f3e25b31ea87a50841dac56ccdae4a7ad7d295a23e6 — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.8 hash:82f78f1ad6b6d6ee6209317366ab6899f982a48d0d1662933bc96b76ab2f8a16 — do not edit; re-run `agentsview skills install`
 name: agentsview-search-conversations
 description: Search AgentsView conversation history and synthesize evidence for the parent agent.
 model: haiku
@@ -34,6 +34,10 @@ decision.
 3. Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
    results once and use the matches without retry. Preserve `scope`, inclusion, and current-session flags. Treat rank and score as
    relevance signals, never as truth probabilities.
+   For `effective_mode: hybrid_semantic`, disclose meaning-only results once.
+   If the answer depends on exact words, retry once with `require_both: true`.
+   Stop and report authentication or wrong-target errors. For other retry
+   failures, use the first results and say the exact words are unverified.
 4. Choose the top 2-5 relevant sessions. Call `mcp__plugin_agentsview-memory_agentsview__get_messages` or `mcp__agentsview__get_messages` using the same server as the search
    to read each source around the relevant ordinal range.
 5. Pass the hit's `transcript_revision` as `expected_revision` when opening it

@@ -2954,14 +2954,26 @@ func TestSearchContent_LexicalChildScope(t *testing.T) {
 }
 
 func TestSearchContent_HybridKeywordFallbackMetadata(t *testing.T) {
+	t.Parallel()
 	const note = "Search by meaning is unavailable: index is building: 40% complete. Returned hybrid keyword matches only. Query words must appear. If matches are empty or few, try short substring queries with key terms or synonyms."
-	fake := &fakeContentSearchService{result: &service.ContentSearchResult{EffectiveMode: "hybrid_keyword", Note: note}}
-	ts := &toolset{svc: fake}
-	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Mode: "hybrid", IncludeActive: true})
-	require.NoError(t, err)
-	assert.True(t, fake.lastReq.KeywordFallback)
-	assert.Equal(t, "hybrid_keyword", out.EffectiveMode)
-	assert.Equal(t, note, out.Note)
+	for _, tc := range []struct {
+		mode, note  string
+		requireBoth bool
+	}{
+		{mode: "hybrid_keyword", note: note},
+		{mode: "hybrid", requireBoth: true},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeContentSearchService{result: &service.ContentSearchResult{EffectiveMode: tc.mode, Note: tc.note}}
+			ts := &toolset{svc: fake}
+			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Mode: "hybrid", IncludeActive: true, RequireBoth: tc.requireBoth})
+			require.NoError(t, err)
+			assert.Equal(t, !tc.requireBoth, fake.lastReq.KeywordFallback)
+			assert.Equal(t, tc.mode, out.EffectiveMode)
+			assert.Equal(t, tc.note, out.Note)
+		})
+	}
 }
 
 func TestListRecallPagesWithEvidenceAndSourceSessionFilter(t *testing.T) {

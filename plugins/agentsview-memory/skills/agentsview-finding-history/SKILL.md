@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.7 hash:893d66f19e733691c8131bbefa5e3f4e0a842bcc1cb6ca46ca1dac3ae0917e46 — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.8 hash:928cf372defff262339da4a5434bee00a32b9cc5be9770460537487a883db690 — do not edit; re-run `agentsview skills install`
 name: agentsview-finding-history
 description: Use proactively when prior decisions, rationale, solutions, pitfalls, project context, or repeated workflows may help, when stuck, or before guessing about something learned previously — searches AgentsView conversation history for evidence.
 ---
@@ -91,6 +91,11 @@ problem description. A bare `#N` or a repository name alone does not qualify.
 Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
 results once and use the matches without retry. Preserve `scope`, inclusion, and current-session flags.
 
+For `effective_mode: hybrid_semantic`, disclose meaning-only results once.
+If the answer depends on exact words, retry once with `require_both: true`.
+Stop and report authentication or wrong-target errors. For other retry
+failures, use the first results and say the exact words are unverified.
+
 Disclose explicit semantic errors. Use a lexical fallback only for an
 unavailable index or transient embedding error; retry transient errors once
 when appropriate.
@@ -117,6 +122,7 @@ agentsview session search "<exact string>" --in tool_input,tool_result --include
 agentsview session messages <session-id> --around <ordinal> --before 8 --after 8 --role user,assistant --json
 ```
 
+Use `--hybrid --require-both` for the retry after meaning-only results.
 Add `--include-automated` to searches only when the user asks for automated runs.
 
 If the intended archive is remote, pass `--server <url>` and, when required,

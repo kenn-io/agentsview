@@ -1150,6 +1150,7 @@ filters and exempts child sessions from the one-shot exclusion.
 | `--fts`               | `mode=fts`             | Tokenized FTS5 search; messages-only                                                                                                                                              |
 | `--semantic`          | `mode=semantic`        | Vector search over user/assistant messages; messages-only — see [Semantic Search](/docs/semantic-search/)                                                                         |
 | `--hybrid`            | `mode=hybrid`          | Semantic + FTS reciprocal rank fusion; messages-only — see [Semantic Search](/docs/semantic-search/)                                                                              |
+| `--require-both`      | —                      | With `--hybrid`, omit `allow_keyword_fallback` to wait for both lookups or return an error.                                                                                       |
 | `--scope`             | `scope`                | `top`, `all`, or `subordinate`; CLI: semantic/hybrid only, default `all`. HTTP: substring/regex/terms/semantic/hybrid; explicit scope supersedes `include_children`                                                                     |
 | `--context`           | `context`              | int — N messages of context before/after each match (max 10)                                                                                                                      |
 | `--in`                | `in`                   | Comma-separated: `messages,thinking,tool_input,tool_result` (default all); `thinking` requires SQLite, PostgreSQL, or ClickHouse substring/regex                                                                                                                          |
@@ -1196,8 +1197,9 @@ find them; `--semantic` and `--hybrid` do not.
 `--failed` (`failed_only`) and `--tool` (`tool`) work on SQLite, PostgreSQL, and
 ClickHouse in substring, literal, and regex modes only; passing them with other modes or
 incompatible `--in` sources returns HTTP 400, and remote `--server` queries
-require API version 55 or later. `--semantic` and
-`--hybrid` require an embedding index and return a single ranked page (passing
+require API version 55 or later. `--semantic` and `--hybrid --require-both`
+require an embedding index.
+Semantic and hybrid searches return a single ranked page (passing
 `--cursor` is rejected); see [Semantic Search](/docs/semantic-search/) for
 setup, scoring, and limitations.
 

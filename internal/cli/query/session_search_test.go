@@ -3,6 +3,7 @@ package query
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -1077,20 +1078,39 @@ func TestSessionSearchRetryQuotesForPlatform(t *testing.T) {
 }
 
 func TestSessionSearchHybridKeywordFallback(t *testing.T) {
-	clitest.NewAgentDataDir(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "true", r.URL.Query().Get("allow_keyword_fallback"))
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"matches":[],"effective_mode":"hybrid_keyword","note":"Search by meaning is unavailable: not set up. Returned hybrid keyword matches only."}`))
-	}))
-	defer ts.Close()
-	cmd := newRootCommand()
-	var stdout, stderr bytes.Buffer
-	cmd.SetOut(&stdout)
-	cmd.SetErr(&stderr)
-	cmd.SetArgs([]string{"session", "--server", ts.URL, "search", "UnicodeDecodeError", "--hybrid", "--json"})
-	require.NoError(t, cmd.Execute())
-	got := clitest.DecodeCLIJSON[service.ContentSearchResult](t, stdout.String())
-	require.NotEmpty(t, got.Note)
-	assert.Equal(t, got.Note+"\n", stderr.String())
+	for _, tc := range []struct {
+		name, mode, note string
+		requireBoth      bool
+	}{
+		{name: "default", mode: "hybrid_keyword", note: "Search by meaning is unavailable: not set up. Returned hybrid keyword matches only."},
+		{name: "require both", mode: "hybrid", requireBoth: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clitest.NewAgentDataDir(t)
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.requireBoth {
+					assert.False(t, r.URL.Query().Has("allow_keyword_fallback"))
+				} else {
+					assert.Equal(t, "true", r.URL.Query().Get("allow_keyword_fallback"))
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(service.ContentSearchResult{EffectiveMode: tc.mode, Note: tc.note})
+			}))
+			defer ts.Close()
+			cmd := newRootCommand()
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			args := []string{"session", "--server", ts.URL, "search", "UnicodeDecodeError", "--hybrid", "--json"}
+			if tc.requireBoth {
+				args = append(args, "--require-both")
+			}
+			cmd.SetArgs(args)
+			require.NoError(t, cmd.Execute())
+			got := clitest.DecodeCLIJSON[service.ContentSearchResult](t, stdout.String())
+			assert.Equal(t, tc.mode, got.EffectiveMode)
+			assert.Equal(t, tc.note, got.Note)
+			assert.Equal(t, tc.note, strings.TrimSpace(stderr.String()))
+		})
+	}
 }
