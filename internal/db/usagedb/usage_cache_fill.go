@@ -68,11 +68,6 @@ type usageFillInstallExpectation struct {
 	Exists          bool
 }
 
-type usageFillKey struct {
-	version string
-	bulk    bool
-}
-
 type usageFillCall struct {
 	done   chan struct{}
 	result usageFillResult
@@ -104,7 +99,7 @@ type UsageFillCoordinator struct {
 	cancel  context.CancelFunc
 
 	mu           sync.Mutex
-	calls        map[usageFillKey]*usageFillCall
+	calls        map[string]*usageFillCall
 	cursorCall   *usageCursorFillCall
 	cursorTarget int64
 	observer     usageFillObserver
@@ -127,7 +122,7 @@ func newUsageFillCoordinator(
 	ctx, cancel := context.WithCancel(parent)
 	c := &UsageFillCoordinator{
 		Archive: archive, cache: cache, Ctx: ctx, cancel: cancel,
-		calls:        make(map[usageFillKey]*usageFillCall),
+		calls:        make(map[string]*usageFillCall),
 		notify:       make(chan usageFillNotification, usageFillNotificationCapacity),
 		done:         make(chan struct{}),
 		coverageDone: make(chan struct{}),
@@ -153,8 +148,6 @@ func (c *UsageFillCoordinator) Ensure(
 		ctx = context.Background()
 	}
 	results := make(map[string]usageFillResult, len(versions))
-	// A small update must not join a fill waiting for a bulk slot.
-	bulk := len(versions) > usageDeferredRefreshLimit
 	waiting := make(map[string]*usageFillCall)
 	owned := make([]usageSourceVersion, 0, len(versions))
 	cachedSessions, err := readUsageCachedSessions(ctx, c.cache.DB, usageSourceVersionIDs(versions))
@@ -169,7 +162,7 @@ func (c *UsageFillCoordinator) Ensure(
 		}
 
 		c.mu.Lock()
-		key := usageFillKey{version: usageFillCallKey(version), bulk: bulk}
+		key := usageFillCallKey(version)
 		call := c.calls[key]
 		if call == nil {
 			call = &usageFillCall{done: make(chan struct{})}
@@ -180,11 +173,8 @@ func (c *UsageFillCoordinator) Ensure(
 		c.mu.Unlock()
 	}
 	if len(owned) > 0 {
-		if !c.cache.startDetachedWork(func() {
-			results, err := c.fillSessionsDetached(c.Ctx, owned)
-			c.completeSessionCalls(owned, bulk, results, err)
-		}) {
-			c.completeSessionCalls(owned, bulk, nil, fmt.Errorf(
+		if !c.cache.startDetachedWork(func() { c.fillSessions(owned) }) {
+			c.completeSessionCalls(owned, nil, fmt.Errorf(
 				"%w before starting detached fill", errUsageCacheSourceChanged,
 			))
 		}
@@ -263,13 +253,18 @@ func readUsageCachedSessions(
 	return results, nil
 }
 
+func (c *UsageFillCoordinator) fillSessions(versions []usageSourceVersion) {
+	results, err := c.fillSessionsDetached(c.Ctx, versions)
+	c.completeSessionCalls(versions, results, err)
+}
+
 func (c *UsageFillCoordinator) completeSessionCalls(
-	versions []usageSourceVersion, bulk bool, results map[string]usageFillResult, err error,
+	versions []usageSourceVersion, results map[string]usageFillResult, err error,
 ) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, version := range versions {
-		key := usageFillKey{version: usageFillCallKey(version), bulk: bulk}
+		key := usageFillCallKey(version)
 		call := c.calls[key]
 		if call == nil {
 			continue
