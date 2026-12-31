@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 const (
@@ -370,4 +371,30 @@ func TestGrokCountsSubagentTokensOnce(t *testing.T) {
 	assert.NotEqual(t, complete, fingerprint())
 	require.NoError(t, os.Rename(childLog+".away", childLog))
 	assert.Equal(t, complete, fingerprint())
+	body, err := os.ReadFile(childLog)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(childLog, append(body, "\n{}"...), 0o644))
+	assert.NotEqual(t, complete, fingerprint(), "a log that was completed later")
+}
+
+// Sync must correct the main session when a subagent's log arrives late, also
+// for a session that Grok migrated to its new layout.
+func TestGrokFingerprintCoversSubagentLogsOfMigratedSession(t *testing.T) {
+	t.Parallel()
+	const parent, child = "00000000-0000-4000-8000-000000000041", "00000000-0000-4000-8000-000000000042"
+	root := t.TempDir()
+	meta := filepath.Join(root, parent, "meta.json")
+	writeGrokFixtureFile(t, meta, `{"origin":"migrated-from-renderer-cas"}`)
+	old := filepath.Join(root, "workspace", parent)
+	writeGrokFixtureFile(t, filepath.Join(old, "summary.json"), `{}`)
+	writeGrokFixtureFile(t, filepath.Join(old, "subagents", child, "meta.json"), `{}`)
+	fingerprint := func() string {
+		t.Helper()
+		got, err := grokFingerprintSource(t.Context(), sourceset.SingleFileSource{Path: meta}, []string{root})
+		require.NoError(t, err)
+		return got.Hash
+	}
+	before := fingerprint()
+	writeGrokFixtureFile(t, filepath.Join(root, "workspace", child, "updates.jsonl"), `{}`)
+	assert.NotEqual(t, before, fingerprint())
 }

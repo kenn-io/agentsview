@@ -2,6 +2,9 @@ package grok
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -118,21 +121,29 @@ func grokUsageKey(sessionID, turnKey, model string) string {
 	return "session:" + sessionID + ":" + turnKey + ":" + model
 }
 
-// grokSubagentsWithUsage lists the subagents of a session whose updates.jsonl
-// is there. The parent's usage depends on them, so it is read again when one
-// goes missing or comes back.
-func grokSubagentsWithUsage(sessionDir string) []string {
+// grokAddSubagentLogs adds the updates.jsonl of each subagent to a session's
+// fingerprint, because the session's usage depends on them. Grok only appends to
+// that file, so its size shows whether it changed.
+func grokAddSubagentLogs(fingerprint parser.SourceFingerprint, sessionDir string) parser.SourceFingerprint {
 	entries, err := os.ReadDir(filepath.Join(sessionDir, "subagents"))
 	if err != nil {
-		return nil
+		return fingerprint
 	}
-	var children []string
+	var logs strings.Builder
 	for _, entry := range entries {
-		if parser.IsValidSessionID(entry.Name()) && grokSubagentUpdatesPath(sessionDir, entry.Name()) != "" {
-			children = append(children, entry.Name())
+		if !parser.IsValidSessionID(entry.Name()) {
+			continue
+		}
+		path := grokSubagentUpdatesPath(sessionDir, entry.Name())
+		if info, err := os.Stat(path); path != "" && err == nil {
+			fmt.Fprintf(&logs, "subagent_updates:%s:%d\n", entry.Name(), info.Size())
 		}
 	}
-	return children
+	if logs.Len() > 0 {
+		sum := sha256.Sum256([]byte(fingerprint.Hash + "\n" + logs.String()))
+		fingerprint.Hash = hex.EncodeToString(sum[:])
+	}
+	return fingerprint
 }
 
 // grokSubagentUpdatesPath finds a subagent's updates.jsonl. Subagents are
