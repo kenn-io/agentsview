@@ -16,3 +16,9 @@ lockfile_platforms = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "w
 description = "Build golangci-lint with the plugins in .custom-gcl.yml"
 tools = { "go:go.kenn.io/fastgcl" = "v0.0.6" }
 run = "fastgcl -destination . -name custom-gcl"
+
+# mise.lock and .mise/locks hold the versions of the plugins.
+[tasks.mdformat]
+description = "Format Markdown files"
+tools = { "pypi:mdformat" = { version = "0.7.22", with = ["mdformat-frontmatter", "mdformat-mkdocs", "mdformat-tables"] } }
+run = "mdformat --wrap 80 --align-semantic-breaks-in-lists"

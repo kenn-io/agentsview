@@ -90,8 +90,7 @@
     },
     {
       "description": ["Each fastgcl release supports one golangci-lint version, so it joins the shared golangci-lint group."],
-      "matchManagers": ["mise"],
-      "matchPackageNames": ["go.kenn.io/fastgcl"],
+      "matchDepNames": ["go:go.kenn.io/fastgcl"],
       "groupName": "golangci-lint",
       "groupSlug": "golangci-lint"
     },

@@ -6,3 +6,12 @@ lockfile_version = 5
 version = "0.0.6"
 backend = "go:go.kenn.io/fastgcl"
 specifiers = ["v0.0.6"]
+
+[[tools."pypi:mdformat"]]
+version = "0.7.22"
+backend = "pypi:mdformat"
+specifiers = ["0.7.22"]
+uv = { path = ".mise/locks/pypi-mdformat/0.7.22~ff32e85a", digest = "sha256:88353c937944c0a379c6d668085ea8dbdfda7c523ce1e8b8761c699215fd42d1" }
+
+[tools."pypi:mdformat".options]
+with = '["mdformat-frontmatter","mdformat-mkdocs","mdformat-tables"]'
