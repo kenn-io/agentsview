@@ -12,7 +12,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -271,7 +270,7 @@ func generateClaude(
 	}
 	defer os.RemoveAll(dir)
 	// Claude treats @..#L1 as a request to list the parent directory.
-	cwd := filepath.Join(dir, "cwd")
+	cwd := dir + string(os.PathSeparator) + "cwd"
 	if err := os.Mkdir(cwd, 0o700); err != nil {
 		return Result{}, fmt.Errorf("create Claude working subdirectory: %w", err)
 	}

@@ -341,6 +341,7 @@ func TestGenerateStreamWithOptions_ClaudeSymlinkParent(t *testing.T) {
 	target := filepath.Join(filepath.Dir(configured), "v1")
 	require.NoError(t, os.Mkdir(target, 0o700))
 	require.NoError(t, os.Symlink(target, "current"))
+	t.Setenv("TMPDIR", filepath.Dir(other)+"/current/..")
 
 	opts := GenerateOptions{Agents: map[string]AgentConfig{
 		"claude": {Binary: "current/../claude"},
