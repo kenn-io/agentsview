@@ -173,6 +173,14 @@ The latest release is
   Kenn app private beta once per data directory. Set `KENN_NO_PROMO=1` or
   `disable_promo = true` to never see it.
 
+**Improvements**
+
+- `agentsview update` now checks that a release was signed with the AgentsView
+  release key, and refuses to install one whose signature is missing or wrong.
+  Before, it caught a damaged download but not a tampered release. To check
+  release files yourself, see
+  [Verify a download](/docs/quickstart/#verify-a-download).
+
 **Bug fixes**
 
 - The Friction Log now reviews your longest sessions. It skips a session only

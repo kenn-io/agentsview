@@ -251,6 +251,23 @@ requests only restore it.
   grows with every dependency update. A tool that the job runs from another
   `go.mod` is downloaded again on each run.
 
+## Release signing key
+
+`agentsview update` installs only a release whose `SHA256SUMS.sig` was made by a
+key in `internal/releasesig/keys/`. It always installs the latest release, so an
+installed copy that does not know the current key can no longer update itself.
+Its user has to run the installer again. To replace the key without that:
+
+1. Add the new public key as a new file in `internal/releasesig/keys/`, and
+   update the key and fingerprint in [Quickstart](../quickstart.md). Keep the
+   old file. Ship this in a release that is still signed with the old key.
+1. Keep signing with the old key for at least 90 days after that release, so
+   most installed copies learn the new key.
+1. Sign releases with the new key. Remove the old file in a later release.
+
+If the old key is stolen or lost, skip the wait: remove its file, sign with the
+new key at once, and tell users to run the installer again.
+
 ## Frontend
 
 - Bun installs dependencies and builds the embedded Svelte frontend. Run

@@ -66,6 +66,7 @@ risk via documented flags and config.
 | agentsview → PostgreSQL (push) | TLS required for non-loopback hosts                                 | Plaintext rejected unless `allow_insecure = true` is set explicitly. |
 | agentsview → ClickHouse (push) | TLS required for non-loopback hosts                                 | Plaintext or unverified TLS rejected unless `allow_insecure = true`. |
 | agentsview → update endpoint   | One-way outbound, opt-out                                           | Disable with `--no-update-check`.                                    |
+| Self-update download           | `SHA256SUMS.sig` checked against a release key in the binary        | The archive must match the signed `SHA256SUMS`.                      |
 | agentsview → pricing catalogs  | One-way outbound, automatic                                         | Public JSON from GitHub and OpenRouter; no session data sent.        |
 | agentsview → model endpoints   | Opt-in; sends transcript content                                    | Generated insights, recall extraction, and embeddings.               |
 | agentsview → hosted services   | Opt-in; user-supplied credentials                                   | Codex Cloud, Cursor Admin API, Kata, Docbank, GitHub, raw sync.      |
@@ -117,9 +118,13 @@ address to the host it contacts.
   `github.com/kenn-io/agentsview/releases/latest` and reads the release tag
   from the redirect. It caches the answer for one hour, or 15 minutes for
   development builds. When a newer release exists, it also requests the size
-  of that release's archive for your platform and the release's `SHA256SUMS`.
-  `agentsview update` makes the same requests and then downloads the release.
-  To turn the check off, use `--no-update-check`,
+  of that release's archive for your platform, the release's `SHA256SUMS`, and
+  `SHA256SUMS.sig`. `agentsview update` makes the same requests and then
+  downloads the release. It installs the archive only when `SHA256SUMS.sig` is
+  a valid signature by a release key built into the running binary and the
+  archive matches `SHA256SUMS`. See
+  [Verify a download](docs/quickstart.md#verify-a-download) to check release
+  files by hand. To turn the check off, use `--no-update-check`,
   `AGENTSVIEW_DISABLE_UPDATE_CHECK=1`, or `disable_update_check = true`. See
   [Disabling Update Checks](docs/configuration.md#disabling-update-checks).
 - **Desktop updater.** The Tauri desktop build skips the server's update check.
