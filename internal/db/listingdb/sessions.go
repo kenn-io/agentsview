@@ -118,7 +118,7 @@ type SessionPage struct {
 }
 
 type SidebarSessionIndexRow struct {
-	OmittedDescendants int      `json:"omitted_descendants,omitempty" doc:"Number of descendants left out of this root's tree."`
+	OmittedDescendants int      `json:"omitted_descendants,omitzero" doc:"Number of descendants left out of this root's tree."`
 	ParentSessionIDs   []string `json:"parent_session_ids,omitempty"`
 	ID                 string   `json:"id"`
 	ParentSessionID    *string  `json:"parent_session_id,omitempty"`

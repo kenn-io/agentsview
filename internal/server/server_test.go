@@ -1788,6 +1788,7 @@ func TestSidebarIndexReturnsSkinnyRows(t *testing.T) {
 
 	w := te.get(t, "/api/v1/sessions/sidebar-index")
 	assertStatus(t, w, http.StatusOK)
+	assert.NotContains(t, w.Body.String(), `"omitted_descendants"`)
 	resp := decode[listingdb.SidebarSessionIndex](t, w)
 	rows := sidebarIndexRowsByID(resp.Sessions)
 
