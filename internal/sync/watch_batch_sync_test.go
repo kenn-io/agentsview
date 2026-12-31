@@ -657,13 +657,17 @@ func TestChangedPathProgressDuringRepair(t *testing.T) {
 			endRead()
 			synctest.Wait()
 			assert.Greater(t, d.RawWriter().Stats().WaitCount, waits)
-			for _, detail := range []string{"Preparing changed session paths", "Syncing changed session paths", "Other work"} {
+			updating := map[string]string{
+				"Preparing changed session paths": "Updating search index; preparing to sync changes",
+				"Syncing changed session paths":   "Updating search index; syncing changes",
+				"Other work":                      "Other work",
+			}
+			for detail, want := range updating {
 				engine.UpdateProgress(Progress{Detail: detail})
 				p, ok := engine.CurrentProgress()
 				assert.True(t, ok)
-				want := detail
-				if search && detail != "Other work" {
-					want += " while the search index updates"
+				if !search {
+					want = detail
 				}
 				assert.Equal(t, want, p.Detail)
 			}

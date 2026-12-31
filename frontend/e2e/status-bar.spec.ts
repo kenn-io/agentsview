@@ -93,7 +93,7 @@ test("the rebuilding warning reads from its start", async ({ page }) => {
   await expect.poll(() => clipped(progress)).toEqual({ start: 0, end: 0 });
 });
 
-test("sync progress keeps the status bar one line on a phone", async ({ page }) => {
+test("sync progress reads from its start on one line on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route("**/api/v1/sync/status", (route) =>
     route.fulfill({
@@ -101,7 +101,7 @@ test("sync progress keeps the status bar one line on a phone", async ({ page }) 
         last_sync: "",
         progress: {
           phase: "syncing",
-          detail: "Syncing changed session paths while the search index updates",
+          detail: "Updating search index; syncing changes",
           projects_total: 0,
           projects_done: 0,
           sessions_total: 12,
@@ -118,6 +118,14 @@ test("sync progress keeps the status bar one line on a phone", async ({ page }) 
   );
   await page.goto("/");
 
-  await expect(page.locator(".sync-progress")).toBeVisible();
+  const progress = page.locator(".sync-progress");
+  await expect(progress).toBeVisible();
   await expect(page.locator(".kit-status-bar")).toHaveCSS("height", "24px");
+  // How far the text's start sticks out past the start of its section.
+  const clippedStart = () =>
+    progress.evaluate((el) => {
+      const bounds = el.closest(".kit-status-bar__section")!.getBoundingClientRect();
+      return Math.max(0, Math.round(bounds.left - el.getBoundingClientRect().left));
+    });
+  await expect.poll(clippedStart).toBe(0);
 });

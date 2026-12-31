@@ -991,8 +991,12 @@ func (e *Engine) CurrentProgress() (Progress, bool) {
 		return Progress{}, false
 	}
 	p := *e.currentProgress
-	if (p.Detail == preparingChangedPaths || p.Detail == syncingChangedPaths) && e.writer.DB.SearchRepairWriting() {
-		p.Detail += " while the search index updates"
+	// The reason leads: a phone shows only the start of the text.
+	switch {
+	case p.Detail == preparingChangedPaths && e.writer.DB.SearchRepairWriting():
+		p.Detail = "Updating search index; preparing to sync changes"
+	case p.Detail == syncingChangedPaths && e.writer.DB.SearchRepairWriting():
+		p.Detail = "Updating search index; syncing changes"
 	}
 	if !p.UpdatedAt.IsZero() && e.progressStallAfter > 0 &&
 		time.Since(p.UpdatedAt) >= e.progressStallAfter {
