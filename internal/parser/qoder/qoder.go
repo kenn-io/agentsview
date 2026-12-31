@@ -245,7 +245,7 @@ func countQoderCacheOnce(result *parser.ParseResult) error {
 		if !usage.Get("context_usage_ratio").Exists() || reads+writes == 0 || prompt < reads+writes {
 			continue
 		}
-		var fields map[string]jsontext.Value
+		fields := make(map[string]jsontext.Value)
 		if err := json.Unmarshal(m.TokenUsage, &fields); err != nil {
 			return err
 		}
