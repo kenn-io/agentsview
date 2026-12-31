@@ -14,10 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -714,19 +711,6 @@ func (c *UsageFillCoordinator) extractUsageAppends(
 	return nil
 }
 
-type usageMessageRow struct {
-	usagefacts.MessageInput
-	claude bool
-}
-
-func (row usageMessageRow) fact() (usagefacts.Fact, bool) {
-	// The daemon may serve a report before the archive repair reaches this session.
-	if row.claude && row.ProviderID == "" && parser.IsClaudeFastUsage(gjson.Parse(row.TokenUsage)) {
-		row.ProviderID = pricing.AnthropicFastProviderID
-	}
-	return usagefacts.FromMessage(row.MessageInput)
-}
-
 type usageMessageExtraction struct {
 	query      string
 	args       []any
@@ -744,19 +728,20 @@ func (c *UsageFillCoordinator) extractUsageMessageFacts(
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var sessionID string
-		var input usageMessageRow
+		var sessionID, agent string
+		var input usagefacts.MessageInput
 		if err := rows.Scan(
 			&sessionID, &input.Ordinal, &input.Role, &input.Timestamp,
 			&input.Model, &input.ProviderID, &input.TokenUsage, &input.ClaudeMessageID,
-			&input.ClaudeRequestID, &input.SourceUUID, &input.claude,
+			&input.ClaudeRequestID, &input.SourceUUID, &agent,
 		); err != nil {
 			return false, err
 		}
 		if c.observer.messageNormalized != nil {
 			c.observer.messageNormalized()
 		}
-		fact, ok := input.fact()
+		input.ProviderID = messageUsageProvider(agent, input.ProviderID, input.TokenUsage)
+		fact, ok := usagefacts.FromMessage(input)
 		if !ok {
 			continue
 		}
@@ -994,7 +979,7 @@ func BoolInt(value bool) int {
 const usageFillMessageColumnsSQL = `
 	SELECT m.session_id, m.ordinal, m.role, COALESCE(m.timestamp, ''),
 	       m.model, m.provider_id, m.token_usage, m.claude_message_id,
-	       m.claude_request_id, m.source_uuid, s.agent IN ` + db.ClaudeFastAgentsSQL
+	       m.claude_request_id, m.source_uuid, s.agent`
 
 const usageFillAppendFactsSQL = usageFillMessageColumnsSQL + `
 	FROM sessions s CROSS JOIN messages m INDEXED BY idx_messages_session_ordinal ON m.session_id=s.id

@@ -23,7 +23,10 @@ func seedUpgradedUsageCache(ctx context.Context, archivePath, candidate, databas
 		return false, err
 	}
 	for version := usageCacheUpgradeTo - 1; version >= usageCacheUpgradeFrom; version-- {
-		path := UsageCacheGenerationPath(archivePath, version, databaseID)
+		if archivePath == "" && version <= 22 {
+			break // Restoring recorded costs requires the original SQLite archive.
+		}
+		path := UsageCacheGenerationPath(candidate, version, databaseID)
 		if _, err := os.Stat(path); os.IsNotExist(err) {
 			continue
 		} else if err != nil {
@@ -91,16 +94,20 @@ func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID,
 		return false, err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS usage_archive`, db.MakeDSN(archivePath, true)); err != nil {
-		return false, fmt.Errorf("opening archive for cache upgrade: %w", err)
+	if archivePath != "" {
+		if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS usage_archive`, db.MakeDSN(archivePath, true)); err != nil {
+			return false, fmt.Errorf("opening archive for cache upgrade: %w", err)
+		}
 	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := invalidateUpgradedUsageFacts(ctx, tx, from); err != nil {
-		return false, err
+	if archivePath != "" {
+		if err := invalidateUpgradedUsageFacts(ctx, tx, from); err != nil {
+			return false, err
+		}
 	}
 	var queries []string
 	if from <= 22 {

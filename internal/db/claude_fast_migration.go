@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/pricing"
 )
@@ -27,8 +29,14 @@ func (db *DB) prepareClaudeFastPricingLocked(ctx context.Context, w *WriteHandle
 	return db.restoreClaudeFastPricing(ctx, w)
 }
 
-const (
-	ClaudeFastAgentsSQL = `('claude','cowork','qoder','icodemate','openclaude')`
+var claudeFastAgents = []string{"claude", "cowork", "qoder", "icodemate", "openclaude"}
+
+func IsClaudeFastAgent(agent string) bool {
+	return slices.Contains(claudeFastAgents, agent)
+}
+
+var (
+	ClaudeFastAgentsSQL = "('" + strings.Join(claudeFastAgents, "','") + "')"
 	claudeFastSessions  = `SELECT id FROM sessions WHERE agent IN ` + ClaudeFastAgentsSQL
 )
 

@@ -776,7 +776,12 @@ func (m *UsageCacheManager) openPersistentGeneration(
 		return nil, probe.Err
 	}
 	if !probe.Exists {
-		cache, published, err := publishUsageCache(ctx, m.archivePath, path, databaseID)
+		// External sources have a cache directory but no SQLite archive to attach.
+		archivePath := m.archivePath
+		if m.archive != nil {
+			archivePath = m.archive.Path()
+		}
+		cache, published, err := publishUsageCache(ctx, archivePath, path, databaseID)
 		if err != nil {
 			return nil, err
 		}

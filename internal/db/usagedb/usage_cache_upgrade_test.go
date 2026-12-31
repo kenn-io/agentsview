@@ -22,6 +22,46 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 )
 
+func TestSessionUsageBeforeClaudeFastRepair(t *testing.T) {
+	t.Parallel()
+	store := testDB(t)
+	store.SetEffectivePricing(map[string]export.ModelRates{
+		"opus":          {InputPerMTok: money.MustParseDollars("4"), Source: export.PricingRowSourceFetched},
+		"opus@priority": {InputPerMTok: money.MustParseDollars("8"), Source: export.PricingRowSourceFetched},
+	})
+	for _, tc := range []struct {
+		id, agent, provider string
+		want                int64
+	}{
+		{"fast", "claude", "", 800},
+		{"explicit", "cowork", "anthropic", 400},
+		{"other", "codex", "", 400},
+	} {
+		coretest.InsertSession(t, store.DB, tc.id, "project", func(s *db.Session) { s.Agent = tc.agent })
+		coretest.InsertMessages(t, store.DB, db.Message{SessionID: tc.id, Role: "assistant", Timestamp: "2026-08-10T08:00:00Z", Model: "opus", ProviderID: tc.provider, TokenUsage: []byte(`{"input_tokens":100,"speed":"fast"}`)})
+		got, err := store.GetSessionUsage(t.Context(), tc.id, true)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, tc.want, got.Cost.Microdollars, tc.id)
+	}
+}
+
+func TestExternalUsageCacheUpgrade(t *testing.T) {
+	t.Parallel()
+	path, _, id := copyUsageFixture(t, 23)
+	for range 2 {
+		reader, err := NewUsageCacheReader(filepath.Dir(path), &rollupAccountSource{databaseID: id})
+		require.NoError(t, err)
+		cache, err := reader.engine.UsageCache.Generation(t.Context(), id)
+		require.NoError(t, err)
+		assert.False(t, cache.temporary)
+		var count int
+		require.NoError(t, cache.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM usage_facts").Scan(&count))
+		assert.Positive(t, count)
+		require.NoError(t, reader.Close())
+	}
+}
+
 func TestDailyUsageBeforeClaudeFastRepair(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -45,10 +85,15 @@ func TestDailyUsageBeforeClaudeFastRepair(t *testing.T) {
 	require.NoError(t, core.Update(ctx, func(tx *sql.Tx) error { return db.WriteUserVersion(ctx, tx, 273) }))
 	id, err := store.GetDatabaseID(ctx)
 	require.NoError(t, err)
+	var marker, revision, generation string
+	require.NoError(t, core.Reader().QueryRow(ctx, `SELECT sync_marker, transcript_revision, usage_generation FROM sessions WHERE id='claude'`).Scan(&marker, &revision, &generation))
 	require.NoError(t, store.Close())
 	old := UsageCacheGenerationPath(path, 25, id)
 	require.NoError(t, os.Rename(cache.path, old))
 	raw := openRawUsageCacheTestDB(t, old)
+	// Match the archive so only the pricing upgrade can invalidate these facts.
+	_, err = raw.ExecContext(ctx, `UPDATE usage_cached_sessions SET source_sync_marker=?, source_transcript_rev=?, source_usage_generation=? WHERE session_id='claude'`, marker, revision, generation)
+	require.NoError(t, err)
 	_, err = raw.ExecContext(ctx, `UPDATE usage_cache_metadata SET value='25' WHERE key='format_version'`)
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
