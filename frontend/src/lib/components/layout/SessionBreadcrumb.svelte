@@ -5,6 +5,7 @@
     InlineRename,
     isComposingKey,
     overlayScrollbars,
+    Popover,
   } from "@kenn-io/kit-ui";
   import DocbankStatus from "../content/DocbankStatus.svelte";
   import {
@@ -195,14 +196,14 @@
     }
   }
 
-  // The header is two rows, three on phones. Above phone width: the title
-  // with its actions, then the session metadata; from 1100px, and on a
-  // mobile viewport, the transcript controls join the title row, otherwise
-  // they start the metadata row. On phones: the title with the transcript
-  // controls, then the metadata, then the actions. The markup follows these
-  // rows directly (instead of CSS order) so keyboard focus moves through the
-  // header in the order it reads. Keep the widths in step with the media
-  // queries in the style block.
+  // The header is two rows. Above phone width: the title with its actions,
+  // then the session metadata; from 1100px, and on a mobile viewport, the
+  // transcript controls join the title row, otherwise they start the
+  // metadata row. On phones: the title with the transcript controls, then
+  // the metadata with the actions. The markup follows these rows directly
+  // (instead of CSS order) so keyboard focus moves through the header in the
+  // order it reads. Keep the widths in step with the media queries in the
+  // style block.
   const twoRowQuery = new MediaQuery("min-width: 641px");
   const wideQuery = new MediaQuery("min-width: 1100px");
   const twoRowHeader = $derived(twoRowQuery.current);
@@ -226,6 +227,28 @@
 </script>
 
 <svelte:document onkeydown={handleKeydown} onclick={handleClickOutside} />
+
+{#snippet modelName()}
+  <span class="model-badge__model">{mainModelInfo.model}</span>{#if
+    mainModelInfo.reasoningEffort
+  }
+    {" "}<span class="model-badge__effort">{mainModelInfo.reasoningEffort}</span>
+  {/if}
+{/snippet}
+
+<!-- Phones hold the cost beside the grade, outside the strip that scrolls;
+     wider headers keep it among the usage figures. -->
+{#snippet costBadge()}
+  {#if usageStats.costLabel}
+    <span class="cost-badge" title={usageStats.costTitle}>
+      {#if usageStats.costIsRollup}
+        {m.session_breadcrumb_total_cost()}: {usageStats.costLabel}
+      {:else}
+        {usageStats.costLabel}
+      {/if}
+    </span>
+  {/if}
+{/snippet}
 
 <!-- The session's action groups render in one of two places so the
      document (and Tab) order always follows the visual rows; see
@@ -374,25 +397,40 @@
          separates groups; items inside a group are spaced only. Groups with
          nothing to show are left out, so no placeholder renders. -->
     <span class="breadcrumb-meta">
-      <!-- The groups share one wrapper so the phone header can scroll them
-           sideways. -->
+      <!-- The groups before the grade share one wrapper so the phone header
+           can scroll them sideways. -->
       <span class="meta-groups" {@attach overlayScrollbars({ axis: "x" })}>
         <span class="meta-group meta-identity">
           <span class="agent-badge" style:--agent-ink={agentInk(session.agent)} title={agentTitle}>
             {agentLabel(session.agent, session.agent_label)}
           </span>
           {#if mainModelInfo.model}
-            <span
-              class="model-badge"
-              class:model-badge--with-effort={mainModelInfo.reasoningEffort}
-              title={mainModel}
-            >
-              <span class="model-badge__model">{mainModelInfo.model}</span>{#if
-                mainModelInfo.reasoningEffort
-              }
-                {" "}<span class="model-badge__effort">{mainModelInfo.reasoningEffort}</span>
-              {/if}
-            </span>
+            {#if twoRowHeader}
+              <span
+                class="model-badge"
+                class:model-badge--with-effort={mainModelInfo.reasoningEffort}
+                title={mainModel}
+              >
+                {@render modelName()}
+              </span>
+            {:else}
+              <!-- Opens on tap; a hover tooltip closes right after one. The
+                   tooltip class opts the panel into the overlay zoom
+                   compensation in app.css. -->
+              <Popover ariaLabel={m.usage_model()} class="tooltip">
+                {#snippet trigger({ toggle })}
+                  <button
+                    class="model-badge"
+                    class:model-badge--with-effort={mainModelInfo.reasoningEffort}
+                    title={mainModel}
+                    onclick={toggle}
+                  >
+                    {@render modelName()}
+                  </button>
+                {/snippet}
+                <span>{mainModel}</span>
+              </Popover>
+            {/if}
           {/if}
           {#if session.agent === "antigravity-cli" && session.transcript_fidelity === "summary"}
             <a
@@ -448,39 +486,45 @@
         {/if}
         {#if usageStats.hasStats}
           <span class="meta-group meta-stats">
-            <SessionUsageStats usage={usageStats} />
-          </span>
-        {/if}
-        {#if session.health_grade || session.id}
-          <span class="meta-group meta-ref">
-            {#if session.health_grade}
-              <button
-                class="grade-badge"
-                bind:this={gradeBtnEl}
-                style:--grade-ink={gradeStyle.text}
-                onclick={() => ui.toggleSignalPanel()}
-                title={m.session_breadcrumb_session_health_and_tool_sequences()}
-                aria-expanded={ui.signalPanelOpen}
-              >
-                {getGradeLabel(session.health_grade)}
-              </button>
-            {/if}
-            {#if session.id}
-              {@const rawId = sessionDisplayId(session.id)}
-              {@const copyLabel = m.session_breadcrumb_copy_session_id_value({ id: rawId })}
-              <span class="session-id">
-                <CopyValue
-                  value={rawId}
-                  label={copyLabel}
-                  ariaLabel={copyLabel}
-                  copiedLabel={m.session_breadcrumb_copied()}
-                  failedLabel={m.common_copy_failed()}
-                />
-              </span>
-            {/if}
+            <SessionUsageStats
+              usage={usageStats}
+              cost={twoRowHeader ? costBadge : undefined}
+            />
           </span>
         {/if}
       </span>
+      {#if !twoRowHeader}
+        {@render costBadge()}
+      {/if}
+      {#if session.health_grade || session.id}
+        <span class="meta-group meta-ref">
+          {#if session.health_grade}
+            <button
+              class="grade-badge"
+              bind:this={gradeBtnEl}
+              style:--grade-ink={gradeStyle.text}
+              onclick={() => ui.toggleSignalPanel()}
+              title={m.session_breadcrumb_session_health_and_tool_sequences()}
+              aria-expanded={ui.signalPanelOpen}
+            >
+              {getGradeLabel(session.health_grade)}
+            </button>
+          {/if}
+          {#if session.id}
+            {@const rawId = sessionDisplayId(session.id)}
+            {@const copyLabel = m.session_breadcrumb_copy_session_id_value({ id: rawId })}
+            <span class="session-id">
+              <CopyValue
+                value={rawId}
+                label={copyLabel}
+                ariaLabel={copyLabel}
+                copiedLabel={m.session_breadcrumb_copied()}
+                failedLabel={m.common_copy_failed()}
+              />
+            </span>
+          {/if}
+        </span>
+      {/if}
     </span>
   {/if}
   {#if session && !twoRowHeader}
@@ -618,7 +662,8 @@
     gap: 6px;
   }
 
-  .meta-group + .meta-group::before {
+  .meta-group + .meta-group::before,
+  .meta-groups + .meta-group::before {
     content: "\00b7";
     width: 6px;
     text-align: center;
@@ -637,7 +682,8 @@
     visibility: hidden;
   }
 
-  .meta-group + .meta-group:global([data-wraps]) {
+  .meta-group + .meta-group:global([data-wraps]),
+  .meta-groups + .meta-group:global([data-wraps]) {
     position: relative;
     left: -10px;
   }
@@ -730,7 +776,8 @@
      side padding only keeps their spacing. SessionUsageStats gives the
      usage figures the same look. */
   .session-time,
-  .model-badge {
+  .model-badge,
+  .cost-badge {
     font-size: 12px;
     font-weight: 400;
     color: var(--text-muted);
@@ -745,7 +792,8 @@
     font-variant-numeric: normal;
   }
 
-  .session-time {
+  .session-time,
+  .cost-badge {
     flex-shrink: 0;
   }
 
@@ -922,7 +970,8 @@
     /* The metadata row's figures share the chips' 16px line, so the
        second row costs 18px instead of 20px. */
     .model-badge,
-    .session-time {
+    .session-time,
+    .cost-badge {
       line-height: 16px;
     }
 
@@ -1091,31 +1140,88 @@
       pointer-events: none;
     }
 
-    /* The model name is never cut; the strip scrolls to what doesn't fit. */
-    .model-badge {
-      max-width: none;
-    }
-
-    /* The details fill their own row, so the actions below do not move
-       when the model name and cost load. */
     .breadcrumb-meta {
-      flex: 1 1 100%;
+      gap: 1px;
+      flex: 1 1 0;
+      /* At 320px, Resume and the session actions leave 148px. */
+      min-width: min(100%, 144px);
+      margin-right: 6px;
     }
 
-    /* Reserve the track height below the badges so it cannot intercept
-       their clicks. The badges' 24px targets grow downward, so starting them
-       at the top keeps them up under the title they describe. */
+    /* The strip keeps 40 screen pixels at any interface zoom and takes what
+       the cost and grade leave. Reserve the track height below the badges so
+       it cannot intercept their clicks. */
     .meta-groups {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       gap: 1px;
-      padding-top: 1px;
-      min-height: calc(26px + var(--scrollbar-track-size));
-      flex: 1 1 0;
-      margin-right: 6px;
+      min-height: calc(30px + var(--scrollbar-track-size));
+      flex: 1 0 calc(40px * var(--agentsview-zoom-compensation, 1));
       padding-bottom: var(--scrollbar-track-size);
       margin-bottom: calc(-1 * var(--scrollbar-track-size));
       overflow-x: auto;
+    }
+
+    /* Their items sit directly in the strip, so the model's widest is the
+       strip's width. */
+    .meta-identity,
+    .meta-stats {
+      display: contents;
+    }
+
+    /* The model fills the strip and the other details scroll in after it.
+       Tapping it shows the full name. The padding makes a 24px target. */
+    .model-badge {
+      max-width: 100%;
+      flex-shrink: 0;
+    }
+
+    button.model-badge {
+      padding-block: 4px;
+      border: 0;
+      font-family: inherit;
+      line-height: 16px;
+      cursor: pointer;
+      text-decoration: underline dotted;
+      text-decoration-thickness: 1px;
+      text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+      text-underline-offset: 3px;
+    }
+
+    button.model-badge:hover,
+    button.model-badge:global([aria-expanded="true"]) {
+      color: var(--text-secondary);
+      text-decoration-color: currentColor;
+    }
+
+    /* Short of room, the name is cut to five characters before the effort.
+       The padding keeps the underline inside each span's clip. */
+    .model-badge__model,
+    .model-badge__effort {
+      padding-bottom: 3px;
+      margin-bottom: -3px;
+    }
+
+    /* The name may run into the button's 4px right padding, so a narrow
+       strip still shows five characters. */
+    .model-badge__model {
+      min-width: min(100% + 4px, 5ch);
+      flex-shrink: 1000;
+    }
+
+    .model-badge__effort {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex-shrink: 1;
+    }
+
+    /* A very large cost wraps inside the row. */
+    .cost-badge {
+      flex-shrink: 1;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 12px;
     }
 
     .meta-identity > .agent-badge {
@@ -1133,14 +1239,9 @@
 
     /* The phone strip scrolls sideways and may start with an empty
        identity group, so it drops the separators. */
-    .meta-group + .meta-group::before {
+    .meta-group + .meta-group::before,
+    .meta-groups + .meta-group::before {
       display: none;
-    }
-
-    /* A wider gap than the one above the details keeps them with the
-       title, and clears the strip's scrollbar track. */
-    .phone-actions {
-      margin-top: 10px;
     }
 
     .actions-wrapper {

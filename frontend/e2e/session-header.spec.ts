@@ -434,12 +434,12 @@ for (const width of [320, 390]) {
       await expect(badge).toBeVisible();
       await expect(async () => {
         const reachable = await badge.evaluate((el) => {
-          el.scrollIntoView({ inline: "nearest", block: "nearest" });
-          const box = el.getBoundingClientRect();
-          const y = box.top + box.height / 2;
-          return [box.left + 2, box.right - 2].every((x) =>
-            el.contains(document.elementFromPoint(x, y)),
-          );
+          return (["start", "end"] as const).every((inline) => {
+            el.scrollIntoView({ inline, block: "nearest" });
+            const box = el.getBoundingClientRect();
+            const x = inline === "start" ? box.left + 2 : box.right - 2;
+            return el.contains(document.elementFromPoint(x, box.top + box.height / 2));
+          });
         });
         expect(reachable, selector).toBe(true);
       }).toPass({ timeout: 5_000 });
@@ -472,7 +472,7 @@ test("usage figures stay clear of the health grade on a phone", async ({ page })
     });
   });
   await openPhoneHeader(page, "en");
-  const meta = page.locator(".meta-groups");
+  const meta = page.locator(".breadcrumb-meta");
   for (const selector of [
     ".token-badge--mobile",
     ".cost-badge",
@@ -483,15 +483,16 @@ test("usage figures stay clear of the health grade on a phone", async ({ page })
   }
   for (const fraction of [0, 0.5, 1]) {
     const layout = await meta.evaluate((el, fraction) => {
-      el.scrollLeft = (el.scrollWidth - el.clientWidth) * fraction;
-      const viewport = el.getBoundingClientRect();
+      const strip = el.querySelector(".meta-groups")!;
+      strip.scrollLeft = (strip.scrollWidth - strip.clientWidth) * fraction;
+      const viewport = strip.getBoundingClientRect();
       const items = [
         ...el.querySelectorAll(".token-badge--mobile, .cost-badge, .plan-usage, .grade-badge"),
       ].map((item) => {
         const rect = item.getBoundingClientRect();
         return {
-          left: Math.max(rect.left, viewport.left),
-          right: Math.min(rect.right, viewport.right),
+          left: strip.contains(item) ? Math.max(rect.left, viewport.left) : rect.left,
+          right: strip.contains(item) ? Math.min(rect.right, viewport.right) : rect.right,
           top: rect.top,
           bottom: rect.bottom,
         };
@@ -499,7 +500,7 @@ test("usage figures stay clear of the health grade on a phone", async ({ page })
       return {
         items,
         costWidth: el.querySelector(".cost-badge")!.getBoundingClientRect().width,
-        viewportWidth: viewport.width,
+        viewportWidth: el.getBoundingClientRect().width,
       };
     }, fraction);
     expect(layout.costWidth).toBeLessThanOrEqual(layout.viewportWidth + 0.5);
@@ -575,7 +576,7 @@ async function expectPhoneHeaderFits(page: Page, state: string) {
   // layout settles.
   await expect(async () => {
     const layout = await phoneHeaderLayout(page);
-    expect(layout.metaWidth, `${state}: metadata viewport`).toBeGreaterThanOrEqual(48);
+    expect(layout.metaWidth, `${state}: metadata viewport`).toBeGreaterThanOrEqual(40);
     expect(layout.nativeScrollbar, `${state}: classic scrollbar`).toBe(0);
     expect(layout.offscreen, `${state}: controls off screen`).toEqual([]);
     expect(layout.pageOverflow, `${state}: page overflow`).toBeLessThanOrEqual(0);
@@ -597,6 +598,8 @@ for (const locale of PHONE_LOCALES) {
     await trackRoute(page, `**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
       const response = await route.fetch();
       const detail = await response.json();
+      detail.total_output_tokens = 1234567;
+      detail.has_total_output_tokens = true;
       await route.fulfill({
         response,
         json: savedName ? { ...detail, display_name: savedName } : detail,
@@ -636,7 +639,7 @@ for (const locale of PHONE_LOCALES) {
         const view = el.getBoundingClientRect();
         return {
           scrollLeft: el.scrollLeft,
-          lastInView: last.left >= view.left - 1 && last.right <= view.right + 1,
+          lastInView: Math.abs(last.right - view.right) <= 1,
         };
       });
       expect(scrolled.scrollLeft).toBeGreaterThan(0);
@@ -685,17 +688,12 @@ for (const locale of PHONE_LOCALES) {
 
 test("the translated cost badge fits in the phone metadata viewport", async ({ page }) => {
   await openPhoneHeader(page, "zh-CN");
-  const meta = page.locator(".session-breadcrumb .meta-groups");
-  const cost = meta.locator(".cost-badge");
+  const cost = page.locator(".session-breadcrumb .breadcrumb-meta .cost-badge");
   await expect(cost).toBeVisible();
   await expect(async () => {
-    await meta.evaluate((el) => {
-      const badge = el.querySelector(".cost-badge")!.getBoundingClientRect();
-      el.scrollLeft += badge.left - el.getBoundingClientRect().left;
-    });
     const bounds = await cost.evaluate((el) => {
       const badge = el.getBoundingClientRect();
-      const view = el.closest(".meta-groups")!.getBoundingClientRect();
+      const view = el.closest(".breadcrumb-meta")!.getBoundingClientRect();
       return {
         left: badge.left - view.left,
         right: badge.right - view.right,
@@ -714,6 +712,17 @@ test("the translated cost badge fits in the phone metadata viewport", async ({ p
 
 test("the phone header stays reachable at 125% zoom", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("agentsview-zoom-level", "125"));
+  await trackRoute(page, `**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        total_output_tokens: 1234567,
+        has_total_output_tokens: true,
+      },
+    });
+  });
   await trackRoute(page, "**/api/v1/sessions/*/usage**", async (route) => {
     const response = await route.fetch();
     const body = await response.json();
@@ -726,9 +735,9 @@ test("the phone header stays reachable at 125% zoom", async ({ page }) => {
   await expectPhoneHeaderFits(page, "125% zoom");
   expect((await page.locator(".breadcrumb-current").boundingBox())!.width).toBeGreaterThan(16);
   const meta = page.locator(".session-breadcrumb .meta-groups");
-  expect((await phoneHeaderLayout(page)).metaOverflow).toBeGreaterThan(0);
   const trigger = page.locator(".session-breadcrumb .plan-usage-trigger");
   await expect(trigger).toBeAttached();
+  expect((await phoneHeaderLayout(page)).metaOverflow).toBeGreaterThan(0);
   await meta.evaluate((el) => {
     const trigger = el.querySelector(".plan-usage-trigger")!.getBoundingClientRect();
     el.scrollLeft += (trigger.left - el.getBoundingClientRect().left) / 1.25;

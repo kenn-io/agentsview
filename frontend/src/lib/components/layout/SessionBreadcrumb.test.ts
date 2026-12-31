@@ -2559,6 +2559,11 @@ describe("SessionBreadcrumb", () => {
     });
 
     it("groups the metadata as identity, time, usage, then the chips", async () => {
+      const original = window.matchMedia;
+      onTestFinished(() => {
+        window.matchMedia = original;
+      });
+      stubMatchMediaWidth(1280);
       sessionsService.getApiV1SessionsByIdUsage.mockResolvedValue(
         makeUsage({ has_cost: true, cost: testMoney(4.12) }),
       );

@@ -327,7 +327,9 @@ test.describe("phone top bar", () => {
 
   // The two ends of the phone layout.
   for (const width of [360, 640]) {
-    test(`a session stacks its title, details, and actions at ${width}px`, async ({ page }) => {
+    test(`a session fits its title, details, and actions in two rows at ${width}px`, async ({
+      page,
+    }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto(SESSION);
       await takesOwnTaps([...barButtons(page), ...sessionControls(page)]);
@@ -361,9 +363,9 @@ test.describe("phone top bar", () => {
       // The second row starts under the back link.
       const details = await boxOf(header.locator(".meta-groups"));
       expect(details.x).toBeCloseTo(back.x, 0);
-      // The strip's scroll track overlaps what follows, so measure its wrapper.
       const meta = await boxOf(header.locator(".breadcrumb-meta"));
-      expect((await boxOf(actions)).y).toBeGreaterThanOrEqual(meta.y + meta.height);
+      expect(middle(await boxOf(actions))).toBeCloseTo(middle(meta), 0);
+      expect((await boxOf(header)).height).toBe(77);
     });
   }
 
@@ -419,28 +421,99 @@ test.describe("phone top bar", () => {
     await expectNothingPastScreenEdges(page);
   });
 
-  test("the session details fit under the title at 320px", async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 844 });
-    await page.goto(SESSION);
-    const details = page.locator(".session-breadcrumb .meta-groups");
-    const model = details.locator(".model-badge__model");
-    await expect(model).toHaveText("claude-opus-4-20250514");
-    const grade = details.locator(".grade-badge");
-    await expect(grade).toBeVisible();
-    await expect(details.locator(".meta-stats")).toBeVisible();
-    expect(await model.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-    // The grade chip's clear side border reaches 1px past its group.
-    expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-    const box = await boxOf(grade);
-    expect(box.x + box.width).toBeLessThanOrEqual(320 - 11);
-    // The details sit closer to the title above than to the actions below.
-    const title = await boxOf(page.locator(".session-breadcrumb .breadcrumb-current"));
-    const name = await boxOf(model);
-    const icon = await boxOf(page.locator(".session-breadcrumb .find-btn svg"));
-    expect(icon.y - (name.y + name.height)).toBeGreaterThan(name.y - (title.y + title.height));
+  const longModel = "us.anthropic.claude-sonnet-4-5-20250929-v1:0";
+
+  async function openBusySession(page: Page, width: number) {
+    const id = "test-session-duration-showcase";
+    await page.route(`**/api/v1/sessions/${id}`, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          parser_malformed_lines: 12,
+          health_grade: "B",
+          total_output_tokens: 1234567,
+          has_total_output_tokens: true,
+        },
+      });
+    });
+    await page.route("**/api/v1/sessions/*/messages*", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const message of body.messages) {
+        if (message.role !== "assistant") continue;
+        message.model = longModel;
+        message.reasoning_effort = "medium";
+      }
+      await route.fulfill({ response, json: body });
+    });
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`/sessions/${id}`);
+    const header = page.locator(".session-breadcrumb");
+    for (const selector of [
+      ".cost-badge",
+      ".grade-badge",
+      ".malformed-badge",
+      ".token-badge--mobile",
+      ".open-group",
+    ]) {
+      await expect(header.locator(selector)).toBeVisible();
+    }
+    return header;
+  }
+
+  test("tapping the model reveals its full name and effort at 320px", async ({ page }) => {
+    const header = await openBusySession(page, 320);
+    const model = header.locator("button.model-badge");
+    const name = model.locator(".model-badge__model");
+    await expect(name).toHaveText(longModel);
+    const visible = await name.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const button = el.closest("button")!.getBoundingClientRect();
+      const context = document.createElement("canvas").getContext("2d")!;
+      context.font = getComputedStyle(el).font;
+      return (
+        (Math.min(box.right, button.right) - Math.max(box.left, button.left)) /
+        context.measureText("0").width
+      );
+    });
+    expect(visible).toBeGreaterThanOrEqual(4.99);
+    await model.tap();
+    const panel = page.getByRole("dialog", { name: "Model" });
+    await expect(panel).toContainText(longModel);
+    await expect(panel).toContainText("medium");
+    await expect(panel).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await expect(header).toBeVisible();
   });
 
   for (const width of [320, 390]) {
+    test(`cost and grade stay in view as details scroll at ${width}px`, async ({ page }) => {
+      const header = await openBusySession(page, width);
+      expect((await boxOf(header)).height).toBe(77);
+      const find = await boxOf(header.locator(".find-btn"));
+      expect(middle(await boxOf(header.locator(".model-badge")))).toBeCloseTo(middle(find), 0);
+      const strip = header.locator(".meta-groups");
+      const view = await boxOf(strip);
+      const cost = header.locator(".cost-badge");
+      const grade = header.locator(".grade-badge");
+      const price = await boxOf(cost);
+      const chip = await boxOf(grade);
+      expect(price.x).toBeGreaterThanOrEqual(view.x + view.width);
+      expect(chip.x).toBeGreaterThanOrEqual(price.x + price.width);
+      expect(chip.x + chip.width).toBeLessThanOrEqual(
+        (await boxOf(header.locator(".phone-actions"))).x,
+      );
+      await expect(cost).toBeInViewport({ ratio: 1 });
+      await expect(grade).toBeInViewport({ ratio: 1 });
+      await strip.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+      expect(await strip.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+      expect(await boxOf(cost)).toEqual(price);
+      expect(await boxOf(grade)).toEqual(chip);
+    });
+
     test(`the header actions stay put while the session loads at ${width}px`, async ({ page }) => {
       const gate = Promise.withResolvers<void>();
       for (const url of ["**/api/v1/sessions/*/messages*", "**/api/v1/sessions/*/usage**"]) {
