@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
@@ -632,18 +633,24 @@ func TestChangedPathProgressDuringRepair(t *testing.T) {
 		engine := NewEngine(t.Context(), d, EngineConfig{})
 		t.Cleanup(engine.Close)
 		for _, search := range []bool{true, false} {
+			_, err := d.Writer().Exec(t.Context(), "INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)")
+			require.NoError(t, err)
+			endRead := d.HoldUsageRollup()
+			done := make(chan error, 1)
+			go func() { done <- d.RepairMessageFTS(t.Context()) }()
+			synctest.Wait()
 			if search {
-				d.MessageFTSRepairPending.Store(true)
-			} else {
-				_, err := d.Writer().Exec(t.Context(), "INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)")
-				require.NoError(t, err)
+				// A worker leaves a missing index while the counter fill waits.
+				require.NoError(t, d.SuspendImportIndexes(t.Context()))
+				coretest.SeedSearchSession(t, d.DB, "changed", "project", [][2]string{{"user", "new message"}})
+				require.NoError(t, d.QueueToolIndexRepair(t.Context()))
+				require.True(t, d.SearchRepairPending())
 			}
 			// Keep the batch inside the writer lock while we read progress.
 			conn, err := d.RawWriter().Conn(t.Context())
 			require.NoError(t, err)
 			waits := d.RawWriter().Stats().WaitCount
-			done := make(chan error, 1)
-			go func() { done <- d.RepairMessageFTS(t.Context()) }()
+			endRead()
 			synctest.Wait()
 			assert.Greater(t, d.RawWriter().Stats().WaitCount, waits)
 			for _, detail := range []string{"Preparing changed session paths", "Syncing changed session paths", "Other work"} {

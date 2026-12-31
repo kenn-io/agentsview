@@ -139,7 +139,7 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 				return false, err
 			}
 			defer db.Mu.Unlock()
-			if searchPending {
+			if db.SearchRepairPending() {
 				db.searchRepairWriting.Store(true)
 				defer db.searchRepairWriting.Store(false)
 			}
