@@ -234,6 +234,7 @@ func TestRunServeStatus_StartupStateFallbackStaleStateDoesNotClaimRunning(t *tes
 }
 
 func TestRunServeStopWaitsOnlyForWriter(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("AGENTSVIEW_TEST_SERVE_STOP_TARGET") == "1" {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		return
@@ -241,11 +242,10 @@ func TestRunServeStopWaitsOnlyForWriter(t *testing.T) {
 	if dir := os.Getenv("AGENTSVIEW_TEST_SERVE_STOP_DIR"); dir != "" {
 		cli.NewRoot = cli.NewRootCommand
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		defer cancel()
+		t.Cleanup(cancel)
 		RunServeStop(ctx, config.Config{DataDir: dir})
 		return
 	}
-	t.Parallel()
 	for _, readOnly := range []bool{false, true} {
 		t.Run("readOnly="+strconv.FormatBool(readOnly), func(t *testing.T) {
 			t.Parallel()
