@@ -2,11 +2,13 @@ package analyticsdb
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"math"
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -579,4 +581,138 @@ func TestGetSessionUsageRowsRefreshesMessagesAndEvents(t *testing.T) {
 		{Source: "request", Model: "model", OutputTokens: 19, OccurredAt: "2026-06-16T10:16:00Z", DedupKey: "event"},
 	}))
 	read(33, 7, 7, 19)
+}
+
+func seedPlainCostSession(t *testing.T, d *Analytics, id, model string) {
+	t.Helper()
+	coretest.InsertSession(t, d.DB, id, "plain", func(s *db.Session) {
+		s.Agent = "claude"
+		s.StartedAt = coretest.Ptr("2026-06-16T10:00:00Z")
+		if id != "root" {
+			s.ParentSessionID = coretest.Ptr("root")
+			s.RelationshipType = "subagent"
+		}
+	})
+	for ordinal := range 2 {
+		coretest.InsertMessages(t, d.DB, db.Message{SessionID: id, Ordinal: ordinal, Role: "assistant", Model: model, Timestamp: "2026-06-16T10:00:00Z",
+			SourceUUID: id + strconv.Itoa(ordinal), TokenUsage: jsontext.Value(`{"output_tokens":7}`)})
+	}
+}
+
+func TestGetSessionUsageCostRowsSkipsRequests(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "plain", OutputPerMTok: money.MustParseDollars("3")}}))
+	ids := []string{"root", "child", "other"}
+	for _, id := range ids {
+		seedPlainCostSession(t, d, id, "plain")
+	}
+	_, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{})
+	require.NoError(t, err)
+	databaseID, err := d.GetDatabaseID(ctx)
+	require.NoError(t, err)
+	cache, release, err := d.UsageCache.AcquireGeneration(ctx, databaseID)
+	require.NoError(t, err)
+	defer release()
+	block := func(pool *sql.DB, n int, table, column string) *atomic.Bool {
+		t.Helper()
+		attempted := new(atomic.Bool)
+		for range n {
+			conn, err := pool.Conn(ctx)
+			require.NoError(t, err)
+			defer conn.Close()
+			require.NoError(t, conn.Raw(func(raw any) error {
+				raw.(interface {
+					RegisterAuthorizer(func(int, string, string, string) int)
+				}).RegisterAuthorizer(func(op int, tbl, col, _ string) int {
+					if op == sqlite3.SQLITE_READ && tbl == table && col == column {
+						attempted.Store(true)
+						return sqlite3.SQLITE_DENY
+					}
+					return sqlite3.SQLITE_OK
+				})
+				return nil
+			}))
+		}
+		return attempted
+	}
+	d.RawReader().SetMaxOpenConns(1)
+	readCache := block(cache.DB, db.UsageCacheReaderConns, "usage_facts", "input_tokens")
+	readArchive := block(d.RawReader(), 1, "messages", "token_usage")
+	got, err := d.GetSessionUsageCostRows(ctx, ids)
+	assert.False(t, readCache.Load())
+	assert.False(t, readArchive.Load())
+	require.NoError(t, err)
+	require.Len(t, got.Rows, len(ids))
+	for _, row := range got.Rows {
+		assert.Equal(t, int64(42), row.Cost.Microdollars)
+		assert.True(t, row.Priced && row.Contributes)
+		assert.Equal(t, export.CostSourceComputed, row.CostSource)
+	}
+}
+
+func TestGetSessionUsageCostRowsMatchesRequests(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedActivityUsageParity(t, d)
+	ids := []string{"root", "child", "a", "b", "early", "copilot:s", "unknown"}
+	// Keep zero-dollar contributions and unpriced requests distinct, even
+	// when another session already makes the whole conversation unpriced.
+	type contribution struct {
+		session string
+		source  export.CostSource
+		priced  bool
+	}
+	sum := func(rows []activity.UsageRow) map[contribution]int64 {
+		out := make(map[contribution]int64)
+		for i, c := range activity.AllocateUsageCosts(rows) {
+			if c.Contributes {
+				out[contribution{rows[i].SourceSessionID, c.CostSource, c.Priced}] += c.Cost.Microdollars
+			}
+		}
+		return out
+	}
+	check := func(summed ...string) {
+		t.Helper()
+		want, err := d.GetSessionUsageRows(ctx, ids)
+		require.NoError(t, err)
+		got, err := d.GetSessionUsageCostRows(ctx, ids)
+		require.NoError(t, err)
+		assert.Equal(t, sum(want.Rows), sum(got.Rows))
+		for _, id := range summed {
+			assert.True(t, slices.ContainsFunc(got.Rows, func(row activity.UsageRow) bool {
+				return row.SessionID == id && row.OutputTokens == 0 && row.Cost.Microdollars == 210
+			}), id)
+		}
+	}
+	warm := func() {
+		t.Helper()
+		_, err := d.GetDailyUsageUncached(ctx, usagedb.UsageFilter{})
+		require.NoError(t, err)
+	}
+	seedPlainCostSession(t, d, "root", "claude-x")
+	seedPlainCostSession(t, d, "unknown", "unpriced")
+	coretest.InsertMessages(t, d.DB, db.Message{SessionID: "root", Ordinal: 2, Role: "assistant", Model: "recorded", Timestamp: "2026-06-16T10:01:00Z", TokenUsage: jsontext.Value(`{"output_tokens":4,"recorded_cost_microdollars":123}`)})
+	check()
+	fillSessionUsage(t, d, ids)
+	check()
+	warm()
+	seedPlainCostSession(t, d, "child", "claude-x")
+	check("root")
+	warm()
+	check("root", "child")
+	message := db.Message{SessionID: "root", Ordinal: 3, Role: "assistant", Model: "claude-x", Timestamp: "2026-06-16T11:00:00Z", TokenUsage: jsontext.Value(`{"output_tokens":9}`)}
+	coretest.InsertMessages(t, d.DB, message)
+	check("child")
+	message.Ordinal++
+	message.SourceUUID = "child0"
+	coretest.InsertMessages(t, d.DB, message)
+	check()
+	// Exclude the shared request so only repricing can invalidate the child total.
+	ids = []string{"child"}
+	check("child")
+	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "claude-x", OutputPerMTok: money.MustParseDollars("9")}}))
+	check()
 }

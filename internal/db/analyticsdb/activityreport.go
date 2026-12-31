@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -346,6 +347,16 @@ func newActivityMessageCounter(
 func (store *Analytics) GetSessionUsageRows(
 	ctx context.Context, ids []string,
 ) (*activity.SessionUsageRows, error) {
+	return store.sessionUsageRows(ctx, ids, nil)
+}
+
+// GetSessionUsageCostRows may combine requests by session and cost source.
+// Call GetSessionUsageRows instead when token counts or attribution matter.
+func (store *Analytics) GetSessionUsageCostRows(ctx context.Context, ids []string) (*activity.SessionUsageRows, error) {
+	return store.sessionUsageRows(ctx, ids, make(map[string]usagedb.SessionTotal))
+}
+
+func (store *Analytics) sessionUsageRows(ctx context.Context, ids []string, totals map[string]usagedb.SessionTotal) (*activity.SessionUsageRows, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -359,10 +370,11 @@ func (store *Analytics) GetSessionUsageRows(
 		}
 		sessionOrder[id] = i
 	}
-	snapshot, facts, missing, err := store.cachedSessionUsage(ctx, ids)
+	snapshot, facts, missing, err := store.cachedSessionUsage(ctx, ids, totals)
 	if err != nil {
 		return nil, err
 	}
+	var archive []activity.UsageIdentity
 	err = db.QueryChunked(missing, func(chunk []string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -381,6 +393,9 @@ func (store *Analytics) GetSessionUsageRows(
 			r, scanErr := usagedb.ScanUsageRow(rows)
 			if scanErr != nil {
 				return fmt.Errorf("scanning session usage rows: %w", scanErr)
+			}
+			if len(totals) > 0 {
+				archive = append(archive, activity.UsageIdentity{ClaudeMessageID: r.ClaudeMessageID, ClaudeRequestID: r.ClaudeRequestID, SourceUUID: r.SourceUUID, UsageDedupKey: r.UsageDedupKey})
 			}
 			ordinal := int64(-1)
 			if r.MessageOrdinal.Valid {
@@ -408,6 +423,9 @@ func (store *Analytics) GetSessionUsageRows(
 	if err != nil {
 		return nil, err
 	}
+	if len(totals) > 0 && !store.SessionTotalsCurrent(ctx, snapshot, totals, archive) {
+		return store.GetSessionUsageRows(ctx, ids)
+	}
 	err = db.StableSortContext(ctx, facts, func(a, b *activityUsageFact) bool {
 		return sqliteSessionUsageRowLess(a, b, sessionOrder)
 	})
@@ -433,7 +451,7 @@ func (store *Analytics) GetSessionUsageRows(
 	}
 	rateResolver := export.NewPricingResolverWithDigest(snapshot.PricingRows, snapshot.PricingDigest)
 	rateMemo := usagedb.NewUsageRateMemo(rateResolver)
-	return activity.SelectSessionUsageRows(ctx, rows, func(i int, webSearches int) (activity.UsagePrice, error) {
+	result, err := activity.SelectSessionUsageRows(ctx, rows, func(i int, webSearches int) (activity.UsagePrice, error) {
 		fact := facts[i]
 		sessionCost, cost := usagedb.ExtractAuthoritativeSessionCost(fact.costSource, fact.reported, rateResolver)
 		rowCost, priced, contributes, reported, priceErr := usagedb.PriceUsageRowTokens(
@@ -456,12 +474,25 @@ func (store *Analytics) GetSessionUsageRows(
 			RecordedCost: recorded, Priced: priced, Contributes: contributes,
 		}, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	for id, total := range totals {
+		add := func(cost sql.NullInt64, source export.CostSource) {
+			if cost.Valid {
+				result.Rows = append(result.Rows, activity.UsageRow{SessionID: id, SourceSessionID: id, Cost: money.Money{Microdollars: cost.Int64}, CostSource: source, Priced: true, Contributes: true})
+			}
+		}
+		add(total.Computed, export.CostSourceComputed)
+		add(total.Reported, export.CostSourceReported)
+	}
+	return result, nil
 }
 
 // cachedSessionUsage reads the current cached facts and names the sessions the
 // caller must read from the archive. A lookup still running halfway to ctx's
 // deadline ends there to leave time for the archive.
-func (store *Analytics) cachedSessionUsage(ctx context.Context, ids []string) (usagedb.UsageSourceSnapshot, []*activityUsageFact, []string, error) {
+func (store *Analytics) cachedSessionUsage(ctx context.Context, ids []string, totals map[string]usagedb.SessionTotal) (usagedb.UsageSourceSnapshot, []*activityUsageFact, []string, error) {
 	cacheCtx, cancel := context.WithCancel(ctx)
 	if deadline, ok := ctx.Deadline(); ok {
 		cacheCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
@@ -471,14 +502,15 @@ func (store *Analytics) cachedSessionUsage(ctx context.Context, ids []string) (u
 	if err != nil || len(revisions) == 0 {
 		return snapshot, nil, missing, err
 	}
-	facts, missing, err := store.cachedSessionUsageFacts(cacheCtx, snapshot, revisions, missing)
+	facts, missing, err := store.cachedSessionUsageFacts(cacheCtx, snapshot, revisions, missing, totals)
 	if err != nil {
+		clear(totals)
 		return snapshot, nil, ids, ctx.Err()
 	}
 	return snapshot, facts, missing, nil
 }
 
-func (store *Analytics) cachedSessionUsageFacts(ctx context.Context, snapshot usagedb.UsageSourceSnapshot, revisions map[string]int64, missing []string) ([]*activityUsageFact, []string, error) {
+func (store *Analytics) cachedSessionUsageFacts(ctx context.Context, snapshot usagedb.UsageSourceSnapshot, revisions map[string]int64, missing []string, totals map[string]usagedb.SessionTotal) ([]*activityUsageFact, []string, error) {
 	window := activityUsageWindow{databaseID: snapshot.DatabaseID, sessions: make(map[string]usagedb.UsageQuerySession, len(revisions))}
 	ids := make([]string, 0, len(revisions))
 	for _, session := range snapshot.Sessions {
@@ -487,13 +519,13 @@ func (store *Analytics) cachedSessionUsageFacts(ctx context.Context, snapshot us
 			ids = append(ids, session.ID)
 		}
 	}
-	facts, current, err := store.readConversationUsageFacts(ctx, snapshot, window, ids)
+	facts, current, err := store.readConversationUsageFacts(ctx, snapshot, window, ids, totals)
 	if err != nil {
 		return nil, nil, err
 	}
 	// A background fill may have replaced a session during the read.
 	for id, revision := range revisions {
-		if current[id] != revision {
+		if _, summed := totals[id]; !summed && current[id] != revision {
 			missing = append(missing, id)
 		}
 	}
@@ -505,7 +537,7 @@ func (store *Analytics) cachedSessionUsageFacts(ctx context.Context, snapshot us
 // readConversationUsageFacts reads the facts, then the installs they should
 // still match, on connections held throughout so a waiting report cannot take
 // them between the two reads.
-func (store *Analytics) readConversationUsageFacts(ctx context.Context, snapshot usagedb.UsageSourceSnapshot, window activityUsageWindow, ids []string) ([]*activityUsageFact, map[string]int64, error) {
+func (store *Analytics) readConversationUsageFacts(ctx context.Context, snapshot usagedb.UsageSourceSnapshot, window activityUsageWindow, ids []string, totals map[string]usagedb.SessionTotal) ([]*activityUsageFact, map[string]int64, error) {
 	cache, release, err := store.UsageCache.AcquireGeneration(ctx, window.databaseID)
 	if err != nil {
 		return nil, nil, err
@@ -516,6 +548,16 @@ func (store *Analytics) readConversationUsageFacts(ctx context.Context, snapshot
 		return nil, nil, err
 	}
 	defer closeConns()
+	if totals != nil {
+		saved, err := usagedb.CurrentSessionTotals(ctx, conns[0], snapshot, ids)
+		if err == nil {
+			maps.Copy(totals, saved)
+			ids = slices.DeleteFunc(ids, func(id string) bool { _, ok := totals[id]; return ok })
+			if len(ids) == 0 {
+				return nil, nil, nil
+			}
+		}
+	}
 	facts, err := store.loadActivityUsageFacts(ctx, window, ids, "", "", conns...)
 	if err != nil {
 		return nil, nil, err

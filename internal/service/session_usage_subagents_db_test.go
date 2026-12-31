@@ -294,6 +294,8 @@ func TestSessionUsageRollupBypassesBulkReads(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	seedSubagentUsageFixture(t, d)
+	_, err := d.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+	require.NoError(t, err)
 	for range db.BulkReadSlots {
 		release, err := d.AcquireBulkRead(t.Context())
 		require.NoError(t, err)
