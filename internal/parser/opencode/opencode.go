@@ -1436,10 +1436,12 @@ func buildOpenCodeSessionContext(
 	sess.File.Hash = metadata
 	switch table {
 	case "session_v2":
-		if rawLegacyCount > 0 {
+		if rawLegacyCount > 0 && malformed == 0 {
 			// Keep SourceVersionV2V1 even when a full revert trimmed all v1 rows
-			// so ingest recognizes the legacy tables are still present on disk
-			// and does not freeze the archive on the reverted messages.
+			// so ingest recognizes the legacy tables are still present and
+			// readable on disk and does not freeze the archive on the reverted
+			// messages. If any retained legacy row was unreadable, report
+			// SourceVersionV2 so archive protection retains prior messages/usage.
 			sess.SourceVersion = SourceVersionV2V1
 		} else {
 			sess.SourceVersion = SourceVersionV2
@@ -1550,7 +1552,7 @@ func decodeOpenCodeMessageRowsContext(
 	ordinal := 0
 	for _, m := range msgs {
 		var md openCodeMessageData
-		if json.Unmarshal([]byte(m.data), &md) != nil {
+		if !gjson.Valid(m.data) || !gjson.Parse(m.data).IsObject() || json.Unmarshal([]byte(m.data), &md) != nil {
 			malformed++
 			continue
 		}

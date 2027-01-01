@@ -698,8 +698,13 @@ func TestOpenCodeFullArchivePreservesUnansweredReviewAcrossLaterAppend(t *testin
 
 	msgs, err := archive.GetAllMessages(t.Context(), "opencode:ses_rev_keep")
 	require.NoError(t, err)
-	require.Len(t, msgs, 3)
+	require.Len(t, msgs, 5)
 	assert.Equal(t, "/review\nReview the diff", msgs[2].Content)
+	assert.Equal(t, "Later reply", msgs[4].Content)
+	kept, err := archive.GetSessionFull(t.Context(), "opencode:ses_rev_keep")
+	require.NoError(t, err)
+	require.NotNil(t, kept)
+	assert.Equal(t, 420, kept.TotalOutputTokens)
 }
 
 func TestOpenCodeMixedCLIAndAPIMigrationPreservesAPIExchange(t *testing.T) {
@@ -789,6 +794,163 @@ func TestOpenCodeMixedCLIAndAPIMigrationPreservesAPIExchange(t *testing.T) {
 			require.NotNil(t, after)
 			assert.Equal(t, 450, after.TotalOutputTokens)
 			assert.Equal(t, 4, after.MessageCount)
+
+			// Appending a 50-token exchange after migration must merge into the
+			// archive rather than freezing at 4 messages / 450 tokens.
+			_, err = conn.ExecContext(t.Context(), `
+				INSERT INTO session_message VALUES
+					('msg_05_user','ses_mix','user',3,1779012006000,1779012006000,'{"text":"Post-migration prompt"}'),
+					('msg_06_asst','ses_mix','assistant',4,1779012007000,1779012007000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Post-migration reply"}],"tokens":{"input":20,"output":50,"cache":{"read":0,"write":0}},"cost":0.003,"time":{"streamed":1779012007000}}');
+				UPDATE session_v2 SET time_updated = 1779012007000, time_idle = 1779012007000 WHERE id = 'ses_mix';
+			`)
+			require.NoError(t, err)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			afterAppend1, err := archive.GetSessionFull(t.Context(), "opencode:ses_mix")
+			require.NoError(t, err)
+			require.NotNil(t, afterAppend1)
+			assert.Equal(t, 500, afterAppend1.TotalOutputTokens)
+			assert.Equal(t, 6, afterAppend1.MessageCount)
+			assert.Equal(t, 3, afterAppend1.UserMessageCount)
+
+			// A second successive append must keep the rescued API exchange and
+			// include the new turn too.
+			_, err = conn.ExecContext(t.Context(), `
+				INSERT INTO session_message VALUES
+					('msg_07_user','ses_mix','user',5,1779012008000,1779012008000,'{"text":"Second prompt"}'),
+					('msg_08_asst','ses_mix','assistant',6,1779012009000,1779012009000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Second reply"}],"tokens":{"input":10,"output":25,"cache":{"read":0,"write":0}},"cost":0.001,"time":{"streamed":1779012009000}}');
+				UPDATE session_v2 SET time_updated = 1779012009000, time_idle = 1779012009000 WHERE id = 'ses_mix';
+			`)
+			require.NoError(t, err)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			afterAppend2, err := archive.GetSessionFull(t.Context(), "opencode:ses_mix")
+			require.NoError(t, err)
+			require.NotNil(t, afterAppend2)
+			assert.Equal(t, 525, afterAppend2.TotalOutputTokens)
+			assert.Equal(t, 8, afterAppend2.MessageCount)
+			assert.Equal(t, 4, afterAppend2.UserMessageCount)
+			if policy == config.ArchiveContentFull {
+				msgs, err := archive.GetAllMessages(t.Context(), "opencode:ses_mix")
+				require.NoError(t, err)
+				require.Len(t, msgs, 8)
+				assert.Equal(t, "API reply", msgs[3].Content)
+				assert.Equal(t, "Post-migration reply", msgs[5].Content)
+				assert.Equal(t, "Second reply", msgs[7].Content)
+			}
+		})
+	}
+}
+
+func TestOpenCodeMixedMigrationBeforeSessionV2CopyPreservesPre295Archive(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			dbPath := filepath.Join(dir, "opencode.db")
+			conn, err := sql.Open("sqlite3", dbPath)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
+			_, err = conn.ExecContext(t.Context(), syncenv.OpenCodeLikeSchema)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(t.Context(), `
+				INSERT INTO project (id, worktree) VALUES ('project-a', '/workspace/project-a');
+				INSERT INTO session (id, project_id, title, time_created, time_updated)
+					VALUES ('ses_mid_mig', 'project-a', 'Mid migration', 1779012001000, 1779012004000);
+				INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+					('msg_01_cli_u', 'ses_mid_mig', '{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":1779012001000}}', 1779012001000, 1779012001000),
+					('msg_02_cli_a', 'ses_mid_mig', '{"role":"assistant","parentID":"msg_01_cli_u","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.01,"tokens":{"input":100,"output":300,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1779012002000}}', 1779012002000, 1779012002000);
+				INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+					('prt_01a', 'ses_mid_mig', 'msg_01_cli_u', '{"type":"text","text":"CLI prompt"}', 1779012001000, 1779012001000),
+					('prt_02a', 'ses_mid_mig', 'msg_02_cli_a', '{"type":"text","text":"CLI reply"}', 1779012002000, 1779012002000);
+				CREATE TABLE session_message (
+					id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+					type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+					time_updated INTEGER NOT NULL, data TEXT NOT NULL
+				);
+				CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+				CREATE INDEX session_message_session_type_seq_idx ON session_message(session_id, type, seq);
+				CREATE INDEX session_message_session_time_created_id_idx ON session_message(session_id, time_created, id);
+				CREATE INDEX session_message_time_created_idx ON session_message(time_created);
+				INSERT INTO session_message VALUES
+					('msg_03_api_u','ses_mid_mig','user',1,1779012003000,1779012003000,'{"text":"API prompt"}'),
+					('msg_04_api_a','ses_mid_mig','assistant',2,1779012004000,1779012004000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"API reply"}],"tokens":{"input":50,"output":150,"cache":{"read":0,"write":0}},"cost":0.01,"time":{"streamed":1779012004000}}');
+			`)
+			require.NoError(t, err)
+
+			archive := dbtest.OpenTestDB(t)
+			engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+				AgentDirs:      map[parser.AgentType][]string{parser.AgentOpenCode: {dir}},
+				Machine:        "local",
+				ArchiveContent: policy,
+			})
+			t.Cleanup(engine.Close)
+
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			// Simulate a pre-295 archive (empty source_version, opencode-v2: file_hash).
+			require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(),
+					`UPDATE sessions SET source_version = '', data_version = 294 WHERE id = 'opencode:ses_mid_mig'`,
+				)
+				return err
+			}))
+
+			// Mid loose_psylocke: /api/session rows deleted from session_message
+			// BEFORE the session row is copied from session into session_v2.
+			_, err = conn.ExecContext(t.Context(), `
+				DELETE FROM session_message WHERE session_id = 'ses_mid_mig';
+				UPDATE session SET time_updated = 1779012005000 WHERE id = 'ses_mid_mig';
+			`)
+			require.NoError(t, err)
+			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+
+			after, err := archive.GetSessionFull(t.Context(), "opencode:ses_mid_mig")
+			require.NoError(t, err)
+			require.NotNil(t, after)
+			assert.Equal(t, 450, after.TotalOutputTokens)
+			assert.Equal(t, 4, after.MessageCount)
+		})
+	}
+}
+
+func TestOpenCodeSyncPreservesArchiveWhenLegacyMessageJSONCorrupted(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			dbPath := filepath.Join(dir, "opencode.db")
+			srcDB := seedOpenCodeV1ForUpgradeSync(t, dbPath)
+
+			archive := dbtest.OpenTestDB(t)
+			if policy != config.ArchiveContentFull {
+				archive.SetArchiveContent(policy)
+			}
+			engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {dir}},
+				Machine:   "local",
+			})
+			t.Cleanup(engine.Close)
+
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			upgradeOpenCodeDBToV2(t, srcDB, false)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			// Corrupt retained legacy message JSON so legacy decoding drops the
+			// review and compaction rows; archive protection must retain 7,300 tokens.
+			_, err := srcDB.ExecContext(t.Context(), `
+				UPDATE message SET data = '{corrupt' WHERE id IN ('msg_04_review', 'msg_06_summary');
+				UPDATE session_v2 SET time_updated = 1779012015000, time_idle = 1779012015000 WHERE id = 'ses_up';
+			`)
+			require.NoError(t, err)
+			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+
+			kept, err := archive.GetSessionFull(t.Context(), "opencode:ses_up")
+			require.NoError(t, err)
+			require.NotNil(t, kept)
+			assert.Equal(t, 7300, kept.TotalOutputTokens)
+			assert.Equal(t, 6, kept.MessageCount)
 		})
 	}
 }

@@ -1680,4 +1680,136 @@ func TestOpenCodeV2UpgradeFallsBackToV2CopyAndPreservesInterleavedTurns(t *testi
 		assert.Equal(t, 300, msgs[1].OutputTokens)
 		assert.Equal(t, 300, sess.TotalOutputTokens)
 	})
+
+	t.Run("removed_review_task_part_before_later_v2_message_is_not_treated_as_revert", func(t *testing.T) {
+		t.Parallel()
+		path, seed, writer := opencodefixture.NewDB(t)
+		seed.AddProject("project-a", "/workspace/project-a")
+		seed.AddSession("ses_rev_mid", "project-a", "", "Mid review task stripped", 1000, 6000)
+
+		seed.AddMessage("msg_01_user", "ses_rev_mid", 1000, 1000, `{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":1000}}`)
+		seed.AddPart("prt_01a", "msg_01_user", "ses_rev_mid", 1000, 1000, `{"type":"text","text":"Initial prompt"}`)
+		seed.AddMessage("msg_02_asst", "ses_rev_mid", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.01,"tokens":{"input":100,"output":300,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":2000}}`)
+		seed.AddPart("prt_02a", "msg_02_asst", "ses_rev_mid", 2000, 2000, `{"type":"text","text":"Initial reply"}`)
+
+		// /review subtask turn whose legacy assistant task part was removed, while a
+		// later original v1 turn still survives in v2 session_message.
+		seed.AddMessage("msg_03_subtask", "ses_rev_mid", 3000, 3000, `{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":3000}}`)
+		seed.AddPart("prt_03a", "msg_03_subtask", "ses_rev_mid", 3000, 3000, `{"type":"subtask","prompt":"Review diff","command":"review","agent":"review"}`)
+		seed.AddMessage("msg_04_review", "ses_rev_mid", 4000, 4000, `{"role":"assistant","parentID":"msg_03_subtask","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.002,"tokens":{"input":50,"output":20,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":4000}}`)
+
+		seed.AddMessage("msg_05_user", "ses_rev_mid", 5000, 5000, `{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":5000}}`)
+		seed.AddPart("prt_05a", "msg_05_user", "ses_rev_mid", 5000, 5000, `{"type":"text","text":"Later prompt"}`)
+		seed.AddMessage("msg_06_asst", "ses_rev_mid", 6000, 6000, `{"role":"assistant","parentID":"msg_05_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.01,"tokens":{"input":80,"output":100,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":6000}}`)
+		seed.AddPart("prt_06a", "msg_06_asst", "ses_rev_mid", 6000, 6000, `{"type":"text","text":"Later reply"}`)
+
+		_, err := writer.ExecContext(t.Context(), `
+			CREATE TABLE session_v2 (
+				id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+				directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+				time_idle INTEGER
+			);
+			INSERT INTO session_v2 VALUES ('ses_rev_mid','project-a',NULL,'Mid review task stripped','/workspace/project-a',1000,6000,6000);
+		`)
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), `
+			INSERT INTO session_message VALUES
+				('msg_01_user','ses_rev_mid','user',1,1000,1000,'{"text":"Initial prompt"}'),
+				('msg_02_asst','ses_rev_mid','assistant',2,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Initial reply"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.01}'),
+				('msg_05_user','ses_rev_mid','user',3,5000,5000,'{"text":"Later prompt"}'),
+				('msg_06_asst','ses_rev_mid','assistant',4,6000,6000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Later reply"}],"tokens":{"input":80,"output":100,"cache":{"read":0,"write":0}},"cost":0.01}')
+		`)
+		require.NoError(t, err)
+
+		sess, msgs, err := parseOpenCodeDBSession(path, "ses_rev_mid", "host-a")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		require.Len(t, msgs, 6)
+		assert.Equal(t, 20, msgs[3].OutputTokens)
+		assert.Equal(t, 420, sess.TotalOutputTokens)
+	})
+
+	t.Run("removed_legacy_markdown_attachment_and_prefix_line_recover_from_v2", func(t *testing.T) {
+		t.Parallel()
+		path, seed, writer := opencodefixture.NewDB(t)
+		seed.AddProject("project-a", "/workspace/project-a")
+		seed.AddSession("ses_att_prefix", "project-a", "", "Attachment and prefix line", 1000, 2000)
+
+		// User 1 lost its Markdown attachment part in legacy table.
+		seed.AddMessage("msg_01_user", "ses_att_prefix", 1000, 1000, `{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":1000}}`)
+		seed.AddPart("prt_01a", "msg_01_user", "ses_att_prefix", 1000, 1000, `{"type":"text","text":"Read spec"}`)
+
+		// User 2 lost middle prompt line "First" while another line contains "First line".
+		seed.AddMessage("msg_02_user", "ses_att_prefix", 2000, 2000, `{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":2000}}`)
+		seed.AddPart("prt_02a", "msg_02_user", "ses_att_prefix", 2000, 2000, `{"type":"text","text":"First line"}`)
+		seed.AddPart("prt_02c", "msg_02_user", "ses_att_prefix", 2002, 2002, `{"type":"text","text":"Third line"}`)
+
+		_, err := writer.ExecContext(t.Context(), `
+			CREATE TABLE session_v2 (
+				id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+				directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+				time_idle INTEGER
+			);
+			INSERT INTO session_v2 VALUES ('ses_att_prefix','project-a',NULL,'Attachment and prefix line','/workspace/project-a',1000,2000,2000);
+		`)
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+		require.NoError(t, err)
+		// Base64 of "# Spec\nImportant details" is "IyBTcGVjCkltcG9ydGFudCBkZXRhaWxz"
+		_, err = writer.ExecContext(t.Context(), `
+			INSERT INTO session_message VALUES
+				('msg_01_user','ses_att_prefix','user',1,1000,1000,'{"text":"Read spec","files":[{"name":"spec.md","mime":"text/markdown","data":"IyBTcGVjCkltcG9ydGFudCBkZXRhaWxz"}]}'),
+				('msg_02_user','ses_att_prefix','user',2,2000,2000,'{"text":"First line\nFirst\nThird line"}')
+		`)
+		require.NoError(t, err)
+
+		sess, msgs, err := parseOpenCodeDBSession(path, "ses_att_prefix", "host-a")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		require.Len(t, msgs, 3)
+		assert.Equal(t, "Read spec", msgs[0].Content)
+		assert.Contains(t, msgs[1].Content, "# Spec\nImportant details")
+		assert.Equal(t, "First line\nFirst\nThird line", msgs[2].Content)
+	})
+
+	t.Run("older_v1_reasoning_text_recovery_does_not_double_count_reasoning", func(t *testing.T) {
+		t.Parallel()
+		path, seed, writer := opencodefixture.NewDB(t)
+		seed.AddProject("project-a", "/workspace/project-a")
+		seed.AddSession("ses_reason_rec", "project-a", "", "Reasoning text recovery", 1000, 2000)
+
+		seed.AddMessage("msg_01_user", "ses_reason_rec", 1000, 1000, `{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":1000}}`)
+		seed.AddPart("prt_01a", "msg_01_user", "ses_reason_rec", 1000, 1000, `{"type":"text","text":"Think through this"}`)
+		// Legacy assistant lost its text part while retaining older v1 tokens
+		// where output=300 already included reasoning=120 (total=400).
+		seed.AddMessage("msg_02_asst", "ses_reason_rec", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.01,"tokens":{"total":400,"input":100,"output":300,"reasoning":120,"cache":{"read":0,"write":0}},"time":{"created":2000}}`)
+
+		_, err := writer.ExecContext(t.Context(), `
+			CREATE TABLE session_v2 (
+				id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+				directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+				time_idle INTEGER
+			);
+			INSERT INTO session_v2 VALUES ('ses_reason_rec','project-a',NULL,'Reasoning text recovery','/workspace/project-a',1000,2000,2000);
+		`)
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), `
+			INSERT INTO session_message VALUES
+				('msg_01_user','ses_reason_rec','user',1,1000,1000,'{"text":"Think through this"}'),
+				('msg_02_asst','ses_reason_rec','assistant',2,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Recovered reasoned answer"}],"tokens":{"input":100,"output":300,"reasoning":120,"cache":{"read":0,"write":0}},"cost":0.01}')
+		`)
+		require.NoError(t, err)
+
+		sess, msgs, err := parseOpenCodeDBSession(path, "ses_reason_rec", "host-a")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, "Recovered reasoned answer", msgs[1].Content)
+		assert.Equal(t, 300, msgs[1].OutputTokens)
+		assert.Equal(t, 300, sess.TotalOutputTokens)
+	})
 }

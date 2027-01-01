@@ -158,19 +158,9 @@ func ReconcileProviderHistory(
 		)
 	}
 	if IsOpenCodeFormatStorageAgent(agent) {
-		preserve, err := shouldPreserveOpenCodeFormatArchive(
-			ctx, agent, candidate, prior, options,
+		return reconcileOpenCodeFormatArchive(
+			ctx, agent, candidate, prior, options, result,
 		)
-		if err != nil {
-			return HistoryResult{}, err
-		}
-		if preserve {
-			result.Candidate.Session = prior.Session
-			result.Candidate.Messages = prior.Messages
-			result.Action = HistoryPreserve
-			result.PriorContributed = true
-		}
-		return result, ctx.Err()
 	}
 
 	switch agent {

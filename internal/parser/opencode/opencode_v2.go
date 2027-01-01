@@ -568,12 +568,18 @@ func trimOpenCodeV1RevertedRows(
 		completedCompactionTriggers[pid] = true
 	}
 
+	// A genuine revert truncates a trailing suffix of v1 rows, so no message
+	// before the last surviving v2 row can be a revert boundary even if one of
+	// its legacy parts (such as a /review task part) was later stripped.
+	lastInV2 := -1
 	for i, m := range msgs {
 		if _, inV2 := projectedIDs[m.id]; inV2 {
-			continue
+			lastInV2 = i
 		}
+	}
+	for i := lastInV2 + 1; i < len(msgs); i++ {
 		if openCodeV1RowShouldMigrateToV2(
-			m, hasSubtask, hasCompaction, hasVisibleUserPart, hasTaskTool, completedCompactionTriggers,
+			msgs[i], hasSubtask, hasCompaction, hasVisibleUserPart, hasTaskTool, completedCompactionTriggers,
 		) {
 			return msgs[:i]
 		}
@@ -867,6 +873,7 @@ func openCodeV1AssistantErrorValid(errVal gjson.Result) bool {
 
 type openCodeMessageGroupStats struct {
 	mainText              string
+	attachedText          string
 	allText               string
 	toolCalls             int
 	outputTokens          int
@@ -879,12 +886,14 @@ type openCodeMessageGroupStats struct {
 
 func summarizeOpenCodeMessageGroup(group []parser.ParsedMessage) openCodeMessageGroupStats {
 	var st openCodeMessageGroupStats
-	var mainParts, allParts []string
+	var mainParts, attachedParts, allParts []string
 	for _, m := range group {
 		trimmed := strings.TrimSpace(m.Content)
 		if trimmed != "" {
 			allParts = append(allParts, trimmed)
-			if !m.IsSystem && !strings.HasSuffix(m.SourceUUID, ":attached") {
+			if strings.HasSuffix(m.SourceUUID, ":attached") {
+				attachedParts = append(attachedParts, trimmed)
+			} else if !m.IsSystem {
 				mainParts = append(mainParts, trimmed)
 			}
 		}
@@ -906,27 +915,49 @@ func summarizeOpenCodeMessageGroup(group []parser.ParsedMessage) openCodeMessage
 		}
 	}
 	st.mainText = strings.Join(mainParts, "\n")
+	st.attachedText = strings.Join(attachedParts, "\n")
 	st.allText = strings.Join(allParts, "\n")
 	return st
 }
 
-func openCodeAllNonEmptyLinesContained(needle, haystack string) bool {
+func openCodeLinesSubset(needle, haystack string) bool {
+	var needed map[string]int
 	for line := range strings.SplitSeq(needle, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue
 		}
-		if !strings.Contains(haystack, trimmed) {
-			return false
+		if needed == nil {
+			needed = make(map[string]int)
+		}
+		needed[trimmed]++
+	}
+	if len(needed) == 0 {
+		return true
+	}
+	for line := range strings.SplitSeq(haystack, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if count := needed[trimmed]; count > 0 {
+			if count == 1 {
+				delete(needed, trimmed)
+				if len(needed) == 0 {
+					return true
+				}
+			} else {
+				needed[trimmed] = count - 1
+			}
 		}
 	}
-	return true
+	return false
 }
 
 // openCodeProjectedRicherThanLegacy reports whether the v2 projected rows for
-// a shared base message ID carry content, tool calls, tokens, or recorded cost
-// missing from a damaged or part-stripped legacy v1 decode.
-func openCodeProjectedRicherThanLegacy(projGroup, legacyGroup []parser.ParsedMessage) bool {
+// a shared base message ID carry content, attachments, tool calls, tokens, or
+// recorded cost missing from a damaged or part-stripped legacy v1 decode.
+func openCodeProjectedRicherThanLegacy(projGroup, legacyGroup []parser.ParsedMessage, projectedSystemAtTS string) bool {
 	p := summarizeOpenCodeMessageGroup(projGroup)
 	l := summarizeOpenCodeMessageGroup(legacyGroup)
 	if l.hasCompactionBoundary {
@@ -942,8 +973,14 @@ func openCodeProjectedRicherThanLegacy(projGroup, legacyGroup []parser.ParsedMes
 		return true
 	}
 	if l.mainText != "" && p.mainText != "" &&
-		openCodeAllNonEmptyLinesContained(l.mainText, p.mainText) &&
-		!openCodeAllNonEmptyLinesContained(p.mainText, l.allText) {
+		openCodeLinesSubset(l.mainText, p.allText) &&
+		!openCodeLinesSubset(p.mainText, l.allText) {
+		return true
+	}
+	if p.attachedText != "" &&
+		openCodeLinesSubset(l.mainText, p.allText) &&
+		openCodeLinesSubset(l.attachedText, p.allText+"\n"+projectedSystemAtTS) &&
+		!openCodeLinesSubset(p.attachedText, l.allText) {
 		return true
 	}
 	if p.hasThinking && !l.hasThinking {
@@ -980,15 +1017,52 @@ func mergeOpenCodeV2WithLegacy(
 		}
 	}
 	projectedByBase := make(map[string][]parser.ParsedMessage, len(projected))
+	projectedSystemByTS := make(map[int64][]string)
 	for _, pm := range projected {
 		if base := openCodeV2MessageBaseID(pm.SourceUUID); base != "" {
 			projectedByBase[base] = append(projectedByBase[base], pm)
 		}
+		if pm.Role == parser.RoleUser && pm.IsSystem && !pm.IsCompactBoundary && !pm.Timestamp.IsZero() {
+			if txt := strings.TrimSpace(pm.Content); txt != "" {
+				ts := pm.Timestamp.UnixMilli()
+				projectedSystemByTS[ts] = append(projectedSystemByTS[ts], txt)
+			}
+		}
 	}
 	preferProjected := make(map[string]struct{})
+	legacyUsageOverride := make(map[string]parser.ParsedMessage)
 	for base, projGroup := range projectedByBase {
-		if legacyGroup, ok := legacyByBase[base]; ok && openCodeProjectedRicherThanLegacy(projGroup, legacyGroup) {
+		legacyGroup, ok := legacyByBase[base]
+		if !ok {
+			continue
+		}
+		var projSysAtTS string
+		for _, pm := range projGroup {
+			if !pm.Timestamp.IsZero() {
+				if lines := projectedSystemByTS[pm.Timestamp.UnixMilli()]; len(lines) > 0 {
+					projSysAtTS = strings.Join(lines, "\n")
+					break
+				}
+			}
+		}
+		if openCodeProjectedRicherThanLegacy(projGroup, legacyGroup, projSysAtTS) {
 			preferProjected[base] = struct{}{}
+			p := summarizeOpenCodeMessageGroup(projGroup)
+			l := summarizeOpenCodeMessageGroup(legacyGroup)
+			// Older OpenCode v1 records store tokens.output inclusive of
+			// reasoning, whereas v2 decoding adds output+reasoning. Keep v1's
+			// token counters when recovering missing text from v2 so reasoning
+			// is not double-counted.
+			if l.outputTokens > 0 && l.reasoningTokens > 0 &&
+				p.outputTokens > l.outputTokens &&
+				p.outputTokens-p.reasoningTokens == l.outputTokens {
+				for _, lm := range legacyGroup {
+					if lm.OutputTokens > 0 || len(lm.TokenUsage) > 0 {
+						legacyUsageOverride[base] = lm
+						break
+					}
+				}
+			}
 		}
 	}
 
@@ -1033,6 +1107,19 @@ func mergeOpenCodeV2WithLegacy(
 			if _, migrated := representedV1IDs[baseID]; migrated {
 				continue
 			}
+			if leg, ok := legacyUsageOverride[baseID]; ok && (message.OutputTokens > 0 || len(message.TokenUsage) > 0) {
+				projCost, hasProjCost := message.RecordedCost()
+				legCost, hasLegCost := leg.RecordedCost()
+				message.OutputTokens = leg.OutputTokens
+				message.HasOutputTokens = leg.HasOutputTokens
+				message.ContextTokens = leg.ContextTokens
+				message.HasContextTokens = leg.HasContextTokens
+				message.TokenUsage = leg.TokenUsage
+				message.TokenPresenceKnown = leg.TokenPresenceKnown
+				if hasProjCost && (!hasLegCost || projCost.Microdollars > legCost.Microdollars) {
+					message.SetRecordedCost(projCost)
+				}
+			}
 		}
 		// OpenCode's v1-to-v2 migration splits synthetic parts out of v1 user
 		// messages into standalone synthetic rows with new IDs at the parent
@@ -1049,7 +1136,7 @@ func mergeOpenCodeV2WithLegacy(
 			if trimmed := strings.TrimSpace(message.Content); trimmed != "" {
 				dup := false
 				for _, legacyText := range attachedTextsByTS[message.Timestamp.UnixMilli()] {
-					if openCodeAllNonEmptyLinesContained(trimmed, legacyText) {
+					if openCodeLinesSubset(trimmed, legacyText) {
 						dup = true
 						break
 					}
