@@ -2653,33 +2653,37 @@ func TestSessionUsageWaitMissingAfterStatusChanges(t *testing.T) {
 }
 
 func TestSessionUsageWaitMissingLookupTimesOut(t *testing.T) {
-	clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
-	previous := sessionUsageWaitTimeout
-	sessionUsageWaitTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { sessionUsageWaitTimeout = previous })
-	ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "unused"})
-	original := ts.Config.Handler
-	lookups := 0
-	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/sync/status":
-			clitest.WriteJSONResponse(w, `{}`)
-			return
-		case "/api/v1/sessions/codex:absent":
-			lookups++
-			if lookups > 2 {
-				<-r.Context().Done()
+	synctest.Test(t, func(t *testing.T) {
+		clitest.Swap(t, &SessionUsagePollInterval, 10*time.Millisecond)
+		previous := sessionUsageWaitTimeout
+		sessionUsageWaitTimeout = 100 * time.Millisecond
+		t.Cleanup(func() { sessionUsageWaitTimeout = previous })
+		original, _ := clitest.NewRemoteUsageHandler(t, clitest.RemoteUsageSpec{CanonicalID: "unused"})
+		lookups := 0
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/sync/status":
+				clitest.WriteJSONResponse(w, `{}`)
+				return
+			case "/api/v1/sessions/codex:absent":
+				lookups++
+				if lookups > 2 {
+					<-r.Context().Done()
+					return
+				}
+				http.NotFound(w, r)
 				return
 			}
-			http.NotFound(w, r)
-			return
-		}
-		original.ServeHTTP(w, r)
+			original.ServeHTTP(w, r)
+		})
+		// Keep the deadline from expiring while the OS schedules an earlier lookup.
+		clitest.Swap(t, &http.DefaultTransport, http.RoundTripper(sessionUsageHandlerTransport{handler}))
+		out, code, err := HTTPSessionUsageData(t.Context(), "http://usage.test", "", SessionUsageQuery{SessionID: "codex:absent", Wait: true, NoSync: true})
+		require.ErrorContains(t, err, "waiting for session usage")
+		assert.Equal(t, cli.TokenUseExitErr, code)
+		assert.Nil(t, out)
+		assert.Equal(t, 3, lookups)
 	})
-	out, code, err := HTTPSessionUsageData(t.Context(), ts.URL, "", SessionUsageQuery{SessionID: "codex:absent", Wait: true, NoSync: true})
-	require.ErrorContains(t, err, "waiting for session usage")
-	assert.Equal(t, cli.TokenUseExitErr, code)
-	assert.Nil(t, out)
 }
 
 func TestSessionUsageWaitRetriesTransientErrors(t *testing.T) {
