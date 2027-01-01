@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/kept"
@@ -12,6 +13,7 @@ import (
 // analyticsState holds analytics results in memory between requests.
 type analyticsState struct {
 	toolsSaveMu       sync.Mutex
+	toolsSaveRevision atomic.Uint64
 	activityMemo      activityCandidateMemo
 	activityKept      kept.Memo[activityKept]
 	analyticsKept     kept.Reads[any]

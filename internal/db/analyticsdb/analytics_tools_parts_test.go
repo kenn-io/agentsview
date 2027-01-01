@@ -805,3 +805,25 @@ func TestToolsPatchAttempts(t *testing.T) {
 		assert.InDelta(t, 6.0, velocity.Overall.ToolCallsPerActiveMin, 1e-9)
 	}
 }
+
+func TestToolsPartsPruneDeletedOnOverflow(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	d.TrendsPartsDisk()
+	require.NoError(t, d.TrendsDisk.Open("test-tools", "prune", 4096, 0))
+	add := func(id string) {
+		coretest.InsertSession(t, d.DB, id, id)
+		msg := coretest.AsstMsgAt(id, 0, "call", "2025-03-10T12:00:00Z")
+		msg.ToolCalls = []db.ToolCall{{SessionID: id, ToolName: fmt.Sprintf("%02000s", id), Category: "Read"}}
+		coretest.InsertMessages(t, d.DB, msg)
+	}
+	add("old")
+	coretest.InsertSession(t, d.DB, "other", "other")
+	f := db.AnalyticsFilter{Timezone: "UTC"}
+	checkToolsRead(t, d, f, "old", "other")
+	checkToolsRead(t, d, f)
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "old"))
+	add("new")
+	checkToolsRead(t, d, db.AnalyticsFilter{Timezone: "UTC", Project: "new"}, "new")
+	checkToolsRead(t, d, f)
+}

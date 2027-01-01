@@ -50,6 +50,7 @@ func (store *Analytics) toolsFromParts(ctx context.Context, identity string, f d
 		return ToolsAnalyticsResponse{}, true, err
 	}
 	version := fmt.Sprintf("%s|%d|%d", identity, toolsPartsVersion, db.CurrentQualitySignalVersion)
+	revision := store.toolsSaveRevision.Load()
 	parts := kept.LoadParts[[]ToolAnalyticsRow](&store.TrendsDisk, slot, version, kept.AcrossBuilds)
 	// An empty file needs the date check for every session. Do it in the first scan.
 	cold := len(parts) == 0
@@ -101,17 +102,19 @@ func (store *Analytics) toolsFromParts(ctx context.Context, identity string, f d
 		if err != nil {
 			return ToolsAnalyticsResponse{}, true, err
 		}
+		updates := make(map[string]toolsPart, len(missing))
 		for _, id := range missing {
-			parts[id] = toolsPart{ID: id, Fingerprint: sessions[id].fingerprint, Group: f.From}
+			updates[id] = toolsPart{ID: id, Fingerprint: sessions[id].fingerprint, Group: f.From}
 		}
 		for _, row := range rows {
 			id := row.SessionID
 			row.SessionID, row.Agent, row.Project, row.Ordinal = "", "", "", nil
-			part := parts[id]
+			part := updates[id]
 			part.Value = append(part.Value, row)
-			parts[id] = part
+			updates[id] = part
 		}
-		store.saveToolsParts(slot, version, missing, parts)
+		store.saveToolsParts(ctx, slot, version, revision, parts, updates)
+		maps.Copy(parts, updates)
 	}
 	var rows []ToolAnalyticsRow
 	for _, id := range slices.Sorted(maps.Keys(sessions)) {
@@ -125,13 +128,16 @@ func (store *Analytics) toolsFromParts(ctx context.Context, identity string, f d
 	return BuildToolsAnalytics(rows), true, nil
 }
 
-func (store *Analytics) saveToolsParts(slot, version string, ids []string, parts map[string]toolsPart) {
+func (store *Analytics) saveToolsParts(ctx context.Context, slot, version string, revision uint64, latest, updates map[string]toolsPart) {
 	store.toolsSaveMu.Lock()
 	defer store.toolsSaveMu.Unlock()
-	latest := kept.LoadParts[[]ToolAnalyticsRow](&store.TrendsDisk, slot, version, kept.AcrossBuilds)
+	// Only a competing save can add counts since this request read the file.
+	if revision != store.toolsSaveRevision.Load() {
+		latest = kept.LoadParts[[]ToolAnalyticsRow](&store.TrendsDisk, slot, version, kept.AcrossBuilds)
+	}
 	changed := false
-	for _, id := range ids {
-		part, old := parts[id], latest[id]
+	for id, part := range updates {
+		old := latest[id]
 		if part.Fingerprint == "" || (old.Fingerprint == part.Fingerprint && old.Group <= part.Group) {
 			continue
 		}
@@ -141,13 +147,33 @@ func (store *Analytics) saveToolsParts(slot, version string, ids []string, parts
 	if !changed {
 		return
 	}
-	kept.SaveParts(&store.TrendsDisk, slot, version, slices.Collect(maps.Values(latest)), func(rows []ToolAnalyticsRow) int64 {
-		var size int64
-		for _, row := range rows {
-			size += int64(32 + len(row.ToolName) + len(row.Category) + len(row.Date))
-		}
-		return size
-	}, kept.AcrossBuilds)
+	// Publish the revision after the write so a reader of the old file
+	// cannot mistake it for the new one.
+	defer store.toolsSaveRevision.Add(1)
+	save := func(parts []toolsPart) bool {
+		return kept.SaveParts(&store.TrendsDisk, slot, version, parts, toolsRowsSize, kept.AcrossBuilds)
+	}
+	if tooLarge := save(slices.AppendSeq(make([]toolsPart, 0, len(latest)), maps.Values(latest))); !tooLarge {
+		return
+	}
+	// Project and date filters can hide live sessions. Only prune deleted IDs.
+	ids, err := store.windowSessionIDs(ctx, slices.Collect(maps.Keys(latest)), "deleted_at IS NULL", nil)
+	if err != nil || len(ids) == len(latest) {
+		return
+	}
+	live := make([]toolsPart, 0, len(ids))
+	for _, id := range ids {
+		live = append(live, latest[id])
+	}
+	save(live)
+}
+
+func toolsRowsSize(rows []ToolAnalyticsRow) int64 {
+	var size int64
+	for _, row := range rows {
+		size += int64(32 + len(row.ToolName) + len(row.Category) + len(row.Date))
+	}
+	return size
 }
 
 // stampToolsSessions assigns a fresh token only to selected dirty sessions.

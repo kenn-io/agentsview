@@ -7,6 +7,8 @@ import (
 	"io"
 )
 
+var errSelectionTooLarge = errors.New("usage selection exceeds limit")
+
 func EncodeRows[T any](rows []T, limit int64, size func(T) int64) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := gob.NewEncoder(&buf)
@@ -17,7 +19,7 @@ func EncodeRows[T any](rows []T, limit int64, size func(T) int64) ([]byte, error
 	for _, row := range rows {
 		total += size(row)
 		if total > limit {
-			return nil, errors.New("usage selection exceeds limit")
+			return nil, errSelectionTooLarge
 		}
 		if err := enc.Encode(row); err != nil {
 			return nil, err
