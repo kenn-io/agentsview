@@ -699,9 +699,9 @@ func realPath(path string) (string, error) {
 	}
 	missing := ""
 	for existing := path; ; existing = filepath.Dir(existing) {
-		real, err := filepath.EvalSymlinks(existing)
+		resolved, err := filepath.EvalSymlinks(existing)
 		if err == nil {
-			return filepath.Join(real, missing), nil
+			return filepath.Join(resolved, missing), nil
 		}
 		if !errors.Is(err, os.ErrNotExist) || existing == filepath.Dir(existing) {
 			return "", err
