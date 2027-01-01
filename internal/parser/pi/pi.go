@@ -1200,6 +1200,9 @@ func piNormalizeHeaderLine(line string) (header string, extra []string, slotTitl
 		return trimmed, nil, "", false, false
 	}
 	if recovered := parser.RecoverTrailingJSONObjects(trimmed); len(recovered) > 0 {
+		if gjson.Get(trimmed, "type").Str == "title" {
+			slotTitle = gjson.Get(trimmed, "title").Str
+		}
 		for i, rec := range recovered {
 			if gjson.Get(rec, "type").Str == "title" {
 				slotTitle = gjson.Get(rec, "title").Str

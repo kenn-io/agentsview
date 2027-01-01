@@ -697,10 +697,11 @@ func TestSyncRecoversCompleteEntryAfterCutOffLineAcrossJSONLParsers(t *testing.T
 				`{"type":"message","id":"m1","timestamp":"2026-10-01T10:00:01Z","message":{"role":"user","content":"OMP prompt 1"}}`+"\n",
 		), 0o644))
 
-		// Case 2: torn OMP title slot concatenated with valid header on line 1.
+		// Case 2: torn OMP title slot with intact title concatenated with
+		// valid header on line 1 preserves both the title and messages.
 		p2 := filepath.Join(projDir, "2026-10-01T10-01-00_omp-concat-title.jsonl")
 		require.NoError(t, os.WriteFile(p2, []byte(
-			`{"type":"title","title":"broken{"type":"session","id":"omp-concat-title","timestamp":"2026-10-01T10:01:00Z","cwd":"/workspace/project-a"}`+"\n"+
+			`{"type":"title","title":"Recovered OMP Title","pad":"cut{"type":"session","id":"omp-concat-title","timestamp":"2026-10-01T10:01:00Z","cwd":"/workspace/project-a"}`+"\n"+
 				`{"type":"message","id":"m1","timestamp":"2026-10-01T10:01:01Z","message":{"role":"user","content":"OMP prompt 2"}}`+"\n",
 		), 0o644))
 
@@ -720,6 +721,11 @@ func TestSyncRecoversCompleteEntryAfterCutOffLineAcrossJSONLParsers(t *testing.T
 		require.Len(t, m1, 1)
 		assert.Equal(t, "OMP prompt 1", m1[0].Content)
 
+		s2, err := archive.GetSessionFull(t.Context(), "omp:omp-concat-title")
+		require.NoError(t, err)
+		require.NotNil(t, s2)
+		require.NotNil(t, s2.DisplayName)
+		assert.Equal(t, "Recovered OMP Title", *s2.DisplayName)
 		m2, err := archive.GetAllMessages(t.Context(), "omp:omp-concat-title")
 		require.NoError(t, err)
 		require.Len(t, m2, 1)

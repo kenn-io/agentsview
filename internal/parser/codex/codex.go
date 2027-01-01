@@ -2230,16 +2230,17 @@ func codexScanForkLineage(ctx context.Context, childPath string) codexForkLineag
 		}
 		line := strings.TrimSpace(scanner.Text())
 		var lineBatch []string
+		fromRecovered := false
 		if parser.ValidJSONText(line) {
 			lineBatch = []string{line}
 		} else {
-			for _, rec := range parser.RecoverTrailingJSONObjects(line) {
-				if codexAllowRecoveredLine(rec, sessionID, fileSessionID) {
-					lineBatch = append(lineBatch, rec)
-				}
-			}
+			fromRecovered = true
+			lineBatch = parser.RecoverTrailingJSONObjects(line)
 		}
 		for _, line := range lineBatch {
+			if fromRecovered && !codexAllowRecoveredLine(line, sessionID, fileSessionID) {
+				continue
+			}
 			if resolutionNeeded || gjson.Get(line, "type").Str != codexTypeSessionMeta {
 				continue
 			}
@@ -3112,15 +3113,17 @@ func codexAllowRecoveredLine(rec, currentSessionID, fileSessionID string) bool {
 	if currentSessionID != "" {
 		return true
 	}
-	id := strings.TrimSpace(gjson.Get(rec, "payload.id").Str)
+	payload := gjson.Get(rec, "payload")
+	id := strings.TrimSpace(payload.Get("id").Str)
 	if id == "" || fileSessionID == "" {
 		return false
 	}
 	if id == fileSessionID {
 		return true
 	}
-	threadID, _, hasSuffix := strings.Cut(fileSessionID, "_")
-	return hasSuffix && id == threadID
+	metaSessionID := strings.TrimSpace(payload.Get("session_id").Str)
+	threadID := codexRevertPageThreadID(fileSessionID, id, metaSessionID)
+	return threadID != "" && parser.CodexThreadIDFromSessionKey(fileSessionID) == threadID
 }
 
 // codexSafeResumeOffset checks in O(1) that offset starts at a physical line
