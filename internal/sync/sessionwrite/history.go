@@ -318,6 +318,7 @@ func (w *Writer) reconcileProviderHistoryContext(
 	agent := candidate.Parsed.Session.Agent
 	if agent == parser.AgentCopilot && candidate.Parsed.Session.IsTruncated {
 		switch truncatedCopilot {
+		case TruncatedCopilotUnset:
 		case TruncatedCopilotPreserve:
 			return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 		case TruncatedCopilotAllow:
