@@ -1339,15 +1339,20 @@ func (r *mirrorTestRemote) addFileScopedAgent(t *testing.T) string {
 
 func (r *mirrorTestRemote) addWindsurfFileScopedAgent(t *testing.T) string {
 	t.Helper()
+	return r.addWindsurfWorkspace(t, "replay")
+}
+
+func (r *mirrorTestRemote) addWindsurfWorkspace(t *testing.T, name string) string {
+	t.Helper()
 
 	userRoot := filepath.Join(filepath.Dir(r.dir), "Windsurf", "User")
 	workspaceDir := filepath.Join(
-		userRoot, "workspaceStorage", "workspace-replay",
+		userRoot, "workspaceStorage", "workspace-"+name,
 	)
 	require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
 	require.NoError(t, os.WriteFile(
 		filepath.Join(workspaceDir, "workspace.json"),
-		[]byte(`{"folder":"file:///work/replay"}`), 0o600,
+		[]byte(`{"folder":"file:///work/`+name+`"}`), 0o600,
 	))
 	stateDB := filepath.Join(workspaceDir, windsurf.WindsurfStateDBName)
 	conn, err := sql.Open("sqlite3", stateDB)
@@ -1358,7 +1363,7 @@ func (r *mirrorTestRemote) addWindsurfFileScopedAgent(t *testing.T) string {
 		t.Context(),
 		`INSERT INTO ItemTable (key, value) VALUES (?, ?)`,
 		"workbench.panel.aichat.view.aichat.chatdata",
-		`{"version":1,"sessionId":"replay-session","requests":[{"requestId":"request-1","message":{"text":"Question"},"response":[{"value":"Imported reply"}],"timestamp":1710000000000}]}`,
+		`{"version":1,"sessionId":"`+name+`-session","requests":[{"requestId":"request-1","message":{"text":"Question"},"response":[{"value":"Imported reply"}],"timestamp":1710000000000}]}`,
 	)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
@@ -2093,6 +2098,46 @@ func TestHTTPMirrorResumesCommittedSources(t *testing.T) {
 			assert.Equal(t, "new message", messages[1].Content)
 		})
 	}
+}
+
+func TestHTTPMirrorResumeAfterBusySave(t *testing.T) {
+	t.Parallel()
+	remote := newMirrorTestRemote(t)
+	remote.writeSession(t, "one.jsonl", time.Unix(1700000000, 0), "original")
+	_, hs := newMirrorSync(t, remote, t.TempDir())
+	prepared, err := hs.Prepare(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
+	m := prepared.mirrorImport
+	pass, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	m.pending.save = func(*archivedb.DB, *syncpkg.Engine, remotePathMap) error {
+		cancel()
+		return nil
+	}
+	stats, err := m.pending.Execute(pass)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, stats.SessionsSynced)
+	m.outcome = stats.JournalOutcome
+	synctest.Test(t, func(t *testing.T) {
+		free := time.After(2 * time.Minute)
+		ctx := syncpkg.WithWriteTurn(pass, func(lockCtx context.Context) (func(), error) {
+			select {
+			case <-lockCtx.Done():
+				return nil, lockCtx.Err()
+			case <-free:
+				return func() {}, nil
+			}
+		})
+		// The import exhausted its grace period waiting for another save.
+		_, err := syncpkg.HoldWriteTurn(context.WithoutCancel(ctx))
+		require.ErrorIs(t, err, context.Canceled)
+		prepared.finishCheckpoint(ctx)
+	})
+	require.NoError(t, prepared.Close())
+	stats, err = hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, stats.SessionsSynced)
 }
 
 func TestHTTPMirrorResumeRetriesFailedWriteWithExistingRow(t *testing.T) {
@@ -3642,6 +3687,72 @@ func TestHTTPSyncDisarmedFullReplayKeepsALargeFileScopedSnapshot(t *testing.T) {
 	assert.FileExists(t, mirroredStateDB)
 }
 
+func TestHTTPSyncReplayAfterExportCleanupFailure(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"removed all", "removed one"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			remote := newMirrorTestRemote(t)
+			if mode == "removed one" {
+				remote.addWindsurfWorkspace(t, "remaining")
+			}
+			removed := remote.addWindsurfFileScopedAgent(t)
+			database, hs := newMirrorSync(t, remote, t.TempDir())
+			hs.Full = true
+			removeErr := errors.New("spool removal failed")
+			hs.removeArchiveSpool = func(string) error { return removeErr }
+			_, err := hs.Run(t.Context())
+			require.ErrorIs(t, err, removeErr)
+
+			hs.Full = false
+			hs.removeArchiveSpool = nil
+			require.NoError(t, os.Remove(removed))
+			remote.targets = resolveTargetsForTest(t, config.Config{AgentDirs: remote.targets.Dirs})
+			stats, err := hs.Run(t.Context())
+			require.NoError(t, err)
+			if mode == "removed one" {
+				assert.Equal(t, 2, stats.SessionsSynced)
+			}
+			session, err := database.GetSession(t.Context(), "devbox~windsurf:replay-session")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+		})
+	}
+}
+
+func TestHTTPSyncReplayAfterCancelledPlanning(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"incremental", "full"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			remote := newMirrorTestRemote(t)
+			remote.addWindsurfFileScopedAgent(t)
+			database, hs := newMirrorSync(t, remote, t.TempDir())
+			hs.Full = mode == "full"
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			hs.Progress = func(p syncpkg.Progress) {
+				if strings.HasPrefix(p.Detail, "Planning import from") {
+					cancel()
+				}
+			}
+			_, err := hs.Run(ctx)
+			require.ErrorIs(t, err, context.Canceled)
+			require.Len(t, remote.archiveRequests, 1)
+
+			hs.Full = false
+			hs.Progress = nil
+			delete(remote.targets.Dirs, parser.AgentWindsurf)
+			delete(remote.targets.Files, parser.AgentWindsurf)
+			_, err = hs.Run(t.Context())
+			require.NoError(t, err)
+			session, err := database.GetSession(t.Context(), "devbox~windsurf:replay-session")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+		})
+	}
+}
+
 func TestHTTPSyncDisarmedFullReplayKeepsRemovedFileScopedTarget(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	stateDB := remote.addWindsurfFileScopedAgent(t)
@@ -3662,13 +3773,18 @@ func TestHTTPSyncDisarmedFullReplayKeepsRemovedFileScopedTarget(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, remote.archiveRequests, 1)
 	require.NoError(t, first.Close())
+	remote.writeSession(t, "one.jsonl", time.Unix(1700000000, 0), "unrelated")
+	remote.archiveBody = []byte("truncated archive")
+	_, err = hs.Run(t.Context())
+	require.Error(t, err)
+	remote.archiveBody = nil
 	delete(remote.targets.Dirs, parser.AgentWindsurf)
 	delete(remote.targets.Files, parser.AgentWindsurf)
 
 	second, err := hs.Prepare(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, second.Close()) })
-	assert.Len(t, remote.archiveRequests, 1,
+	assert.Len(t, remote.archiveRequests, 3,
 		"replay must not request a sanitized target that is no longer advertised")
 	mirroredStateDB, err := safeRemappedRemotePath(
 		MirrorDir(dataDir, hs.Host), stateDB,
@@ -3680,7 +3796,7 @@ func TestHTTPSyncDisarmedFullReplayKeepsRemovedFileScopedTarget(t *testing.T) {
 	stats, err := second.ImportActive(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, FullImportJournalRecovery, stats.FullReason)
-	assert.Equal(t, 1, stats.SessionsSynced)
+	assert.Equal(t, 2, stats.SessionsSynced)
 	session, err := database.GetSession(
 		t.Context(), "devbox~windsurf:replay-session",
 	)
