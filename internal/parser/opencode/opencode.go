@@ -1370,7 +1370,8 @@ func buildOpenCodeSessionContext(
 	parsed := projected
 	malformed := 0
 	usedLegacyForV2 := false
-	if table == "session" {
+	switch table {
+	case "session":
 		msgs, err = loadOpenCodeMessages(ctx, db, s.id, v2 != openCodeProjectionAbsent)
 		if err != nil {
 			return nil, nil, fmt.Errorf("loading messages for %s: %w", s.id, err)
@@ -1392,7 +1393,7 @@ func buildOpenCodeSessionContext(
 			parsed = append(parsed, message)
 		}
 		parsed = append(parsed, legacy...)
-	} else if table == "session_v2" {
+	case "session_v2":
 		// OpenCode 2's v1-to-v2 migration retains the v1 message and part
 		// tables as backups while dropping subtask turns, failed compactions,
 		// unreadable rows, and compaction tokens/cost from session_message.
