@@ -87,6 +87,7 @@ func TestClaudeIncrementalLookupQueryPlansUseIndexes(t *testing.T) {
 
 	for _, tc := range queries {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			rows, err := d.Reader().QueryContext(ctx, "EXPLAIN QUERY PLAN "+tc.sql, tc.args...)
 			require.NoError(t, err)
 			defer rows.Close()

@@ -436,9 +436,7 @@ func attachStoredRepositoryTouchesTx(
 		ids[i] = msgs[i].ID
 		byID[msgs[i].ID] = i
 	}
-	for start := 0; start < len(ids); start += attachToolCallBatchSize {
-		end := min(start+attachToolCallBatchSize, len(ids))
-		batch := ids[start:end]
+	loadBatch := func(batch []int64) error {
 		placeholders, args := int64Placeholders(batch)
 		rows, err := tx.QueryContext(ctx, `
 			SELECT message_id, COALESCE(call_index, 0), COALESCE(repository_touches, '')
@@ -450,17 +448,16 @@ func attachStoredRepositoryTouchesTx(
 		if err != nil {
 			return fmt.Errorf("querying tail repository touches: %w", err)
 		}
+		defer rows.Close()
 		for rows.Next() {
 			var msgID int64
 			var callIdx int
 			var raw string
 			if err := rows.Scan(&msgID, &callIdx, &raw); err != nil {
-				rows.Close()
 				return fmt.Errorf("scanning tail repository touches: %w", err)
 			}
 			refs, err := DecodeRepositoryTouches(raw)
 			if err != nil {
-				rows.Close()
 				return err
 			}
 			if len(refs) == 0 {
@@ -474,11 +471,11 @@ func attachStoredRepositoryTouchesTx(
 				tc.RepositoryTouches = refs
 			}
 		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		if err := rows.Close(); err != nil {
+		return rows.Err()
+	}
+	for start := 0; start < len(ids); start += attachToolCallBatchSize {
+		end := min(start+attachToolCallBatchSize, len(ids))
+		if err := loadBatch(ids[start:end]); err != nil {
 			return err
 		}
 	}
@@ -625,9 +622,8 @@ func (db *DB) LookupClaudeResponseWebSearchState(
 	})
 
 	seenCallIDs := make(map[string]struct{})
-	for start := 0; start < len(msgIDs); start += attachToolCallBatchSize {
-		end := min(start+attachToolCallBatchSize, len(msgIDs))
-		placeholders, args := int64Placeholders(msgIDs[start:end])
+	loadCalls := func(batch []int64) error {
+		placeholders, args := int64Placeholders(batch)
 		callRows, err := db.Reader().QueryContext(ctx, `
 			SELECT DISTINCT COALESCE(tool_use_id, '')
 			FROM tool_calls
@@ -636,13 +632,13 @@ func (db *DB) LookupClaudeResponseWebSearchState(
 			args...,
 		)
 		if err != nil {
-			return state, fmt.Errorf("querying response web searches for %s: %w", sessionID, err)
+			return fmt.Errorf("querying response web searches for %s: %w", sessionID, err)
 		}
+		defer callRows.Close()
 		for callRows.Next() {
 			var id string
 			if err := callRows.Scan(&id); err != nil {
-				callRows.Close()
-				return state, fmt.Errorf("scanning response web search id for %s: %w", sessionID, err)
+				return fmt.Errorf("scanning response web search id for %s: %w", sessionID, err)
 			}
 			if _, ok := seenCallIDs[id]; !ok {
 				seenCallIDs[id] = struct{}{}
@@ -650,11 +646,14 @@ func (db *DB) LookupClaudeResponseWebSearchState(
 			}
 		}
 		if err := callRows.Err(); err != nil {
-			callRows.Close()
-			return state, fmt.Errorf("reading response web searches for %s: %w", sessionID, err)
+			return fmt.Errorf("reading response web searches for %s: %w", sessionID, err)
 		}
-		if err := callRows.Close(); err != nil {
-			return state, fmt.Errorf("closing response web searches for %s: %w", sessionID, err)
+		return nil
+	}
+	for start := 0; start < len(msgIDs); start += attachToolCallBatchSize {
+		end := min(start+attachToolCallBatchSize, len(msgIDs))
+		if err := loadCalls(msgIDs[start:end]); err != nil {
+			return state, err
 		}
 	}
 	return state, nil
