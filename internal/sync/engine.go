@@ -7883,7 +7883,7 @@ func (e *Engine) syncProviderDBBacked(
 		}
 		if complete {
 			if e.remoteProgress != nil && len(pending) > 0 {
-				e.remoteProgress.record(agent, sourcefile.ProviderDiscoveredPath(source))
+				e.recordRemoteWrites(agent, sourcefile.ProviderDiscoveredPath(source), pending)
 			}
 			if err := queueBaseline(source); err != nil {
 				return err
@@ -8596,7 +8596,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			} else {
 				for _, src := range remoteSources {
 					if src.end <= len(outcome.Written) && !slices.Contains(outcome.Written[src.first:src.end], false) {
-						e.remoteProgress.record(src.agent, src.path)
+						e.recordRemoteWrites(src.agent, src.path, pending[src.first:src.end])
 					}
 				}
 			}
@@ -9251,7 +9251,10 @@ func (e *Engine) collectAndBatchWithOptions(
 				// An incomplete trailing record still needs another read.
 				if e.remoteProgress != nil {
 					if info, err := os.Stat(r.Path); err == nil && info.Size() == r.Incremental.FileSize {
-						e.remoteProgress.record(r.agent, r.Path)
+						e.remoteProgress.record(r.agent, r.Path, []db.SessionSourceCursor{{
+							ID: r.Incremental.SessionID, Agent: string(r.Incremental.Agent),
+							FilePath: e.writer.EffectiveSourcePath(r.Path),
+						}})
 					}
 				}
 				baselineJob := r
