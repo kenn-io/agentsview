@@ -554,32 +554,6 @@ func refreshSessionPromptPRLinksFromMessagesTx(ctx context.Context, tx transacti
 	return writeSessionPromptPRLinksTx(tx, id, stored, links)
 }
 
-func appendSessionStructuredPRLinksTx(tx transactionQueries, id string, added []PRLink, usageOnly bool) error {
-	if len(added) == 0 {
-		return nil
-	}
-	var stored, structured string
-	if err := tx.QueryRow(`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, id).Scan(&stored, &structured); err != nil {
-		return err
-	}
-	mergedStructured := parser.MergePRLinks(DecodePRLinks(structured), added)
-	encodedStructured := EncodePRLinks(mergedStructured)
-	var encodedPR string
-	if usageOnly {
-		encodedPR = encodedStructured
-	} else {
-		// Structured links always precede prompt/tool/branch links in full parses.
-		// Combining mergedStructured before the existing pr_links preserves that
-		// exact order without scanning every message in the session.
-		encodedPR = EncodePRLinks(parser.CombinePRLinks(mergedStructured, DecodePRLinks(stored)))
-	}
-	if encodedStructured == structured && encodedPR == stored {
-		return nil
-	}
-	_, err := tx.Exec(`UPDATE sessions SET structured_pr_links=?, pr_links=?, local_modified_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`, encodedStructured, encodedPR, id)
-	return err
-}
-
 func appendSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id string, messages []Message) error {
 	return appendSessionPromptPRLinksWithPrecomputedTx(ctx, tx, id, messages, nil)
 }
@@ -639,11 +613,19 @@ func appendSessionPromptPRLinksWithPrecomputedTx(
 	if allPRLinkURLsPresent(DecodePRLinks(structured), derived) {
 		return nil
 	}
-	// Full parses order PR links by source group: structured, prompts, tools,
-	// then branch pushes. When an append adds prompt or tool links and the
-	// session already holds derived links, refresh so group order matches.
+	// A prompt precedes tool links, and tool links precede branch pushes.
+	// The combined list no longer says which source supplied each URL.
 	if stored != structured {
-		return RefreshSessionPromptPRLinksTx(ctx, tx, id)
+		if len(prompts) != 0 {
+			return RefreshSessionPromptPRLinksTx(ctx, tx, id)
+		}
+		pushes, err := branchPushPRLinksTx(tx, id)
+		if err != nil {
+			return err
+		}
+		if len(pushes) != 0 {
+			return RefreshSessionPromptPRLinksTx(ctx, tx, id)
+		}
 	}
 	return writeSessionPromptPRLinksTx(tx, id, stored, parser.CombinePRLinks(DecodePRLinks(stored), derived))
 }

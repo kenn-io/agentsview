@@ -2088,11 +2088,6 @@ func (db *DB) writeSessionIncrementalAttempt(ctx context.Context,
 			return false, err
 		}
 	}
-	if len(update.PRLinks) > 0 {
-		if err := appendSessionStructuredPRLinksTx(tx, sessionID, update.PRLinks, db.UsageOnlyStorage()); err != nil {
-			return false, err
-		}
-	}
 	transcriptChanged := len(msgs) > 0 || replaced != nil && replaced.count > 0
 	var updatedMessageUsageOrdinals map[int]struct{}
 	for _, usageUpdate := range update.MessageTokenUsageUpdates {

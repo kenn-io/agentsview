@@ -126,7 +126,6 @@ func (fp *Processor) TryProviderIncrementalAppend(
 		return Result{ForceReplace: true, FullParseReason: "source shrank after fingerprint"}, false
 	}
 	var prefixReserved, prefixNeeded bool
-	var prLinks []parser.PRLink
 	var sidecarSizes map[string]int64
 	parseFn := func(
 		_ string, inc *db.IncrementalInfo,
@@ -136,7 +135,7 @@ func (fp *Processor) TryProviderIncrementalAppend(
 		var stored claudeAppendState
 		if provider.Definition().Type == parser.AgentClaude {
 			var serr error
-			if stored, serr = fp.claudeStoredAppendState(ctx, inc); serr != nil {
+			if stored, serr = fp.claudeStoredAppendState(ctx, path, inc); serr != nil {
 				return incrementalParseResult{}, serr
 			}
 		}
@@ -203,12 +202,6 @@ func (fp *Processor) TryProviderIncrementalAppend(
 		case parser.IncrementalNoNewData:
 			return incrementalParseResult{}, nil
 		default:
-			if providerAgent == parser.AgentClaude {
-				prLinks = outcome.PRLinks
-				// Progress records can already have advanced the session end
-				// beyond both the last message and this entire append.
-				outcome.EndedAt = parser.LaterTime(outcome.EndedAt, stored.endedAt)
-			}
 			var terminationStatus *string
 			if outcome.TerminationStatus != nil {
 				status := string(*outcome.TerminationStatus)
@@ -240,14 +233,10 @@ func (fp *Processor) TryProviderIncrementalAppend(
 		currentHash = fingerprint.Hash
 	}
 	run := func() (Result, bool) {
-		result, ok := fp.tryIncrementalJSONL(
+		return fp.tryIncrementalJSONL(
 			ctx, file, info, fingerprint.Size, file.Agent, parseFn,
 			checkpoint, fullHash, hashState, currentHash, metaTitleChanged, prefixReserved, &sidecarSizes,
 		)
-		if ok && result.Incremental != nil {
-			result.Incremental.PRLinks = prLinks
-		}
-		return result, ok
 	}
 	// A cursor-cache miss is reported before any prefix read, so the small
 	// tail lease is released and the retry reserves for the rescan.
@@ -309,17 +298,16 @@ func (fp *Processor) claudeStoredAppendState(
 	}
 	id := fp.Writer.DB.LastClaudeMessageID(ctx, inc.ID)
 	state := claudeAppendState{lastMessageID: &id}
-	var tailTimestamp, sessionEndedAt string
+	var tailTimestamp, endedAt string
 	terr := fp.Writer.DB.Reader().QueryRow(ctx, `
-		SELECT COALESCE((SELECT NULLIF(ended_at, '') FROM sessions WHERE id = ? AND ?),
-		 (SELECT timestamp FROM messages WHERE session_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 1), ''),
-		 COALESCE((SELECT ended_at FROM sessions WHERE id = ?), '')`,
-		inc.ID, fp.Writer.DB.ArchiveContent().UsageOnly(), inc.ID, inc.NextOrdinal, inc.ID).Scan(&tailTimestamp, &sessionEndedAt)
+		SELECT COALESCE(ended_at, ''), COALESCE((SELECT timestamp FROM messages
+		 WHERE session_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 1), '')
+		FROM sessions WHERE id = ?`, inc.ID, inc.NextOrdinal, inc.ID).Scan(&endedAt, &tailTimestamp)
 	if terr != nil && !errors.Is(terr, sql.ErrNoRows) {
 		return state, parser.IncrementalFullParse("cannot read stored tail timestamp")
 	}
 	state.tailTimestamp, _ = db.ParseStoredTimestamp(tailTimestamp)
-	state.endedAt, _ = db.ParseStoredTimestamp(sessionEndedAt)
+	state.endedAt, _ = db.ParseStoredTimestamp(endedAt)
 	// Omitted trailing tool_result rows advance sessions.ended_at without
 	// leaving a row in messages, so tailTimestamp must be at least endedAt.
 	if state.endedAt.After(state.tailTimestamp) {

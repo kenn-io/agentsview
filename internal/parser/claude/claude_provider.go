@@ -372,7 +372,6 @@ func claudeIncrementalScanFor(req parser.IncrementalRequest) claudeIncrementalSc
 		storedTailTimestamp:       req.StoredTailTimestamp,
 		storedSessionName:         req.StoredSessionName,
 		storedPRLinks:             req.StoredPRLinks,
-		newPRLinks:                &parser.PRLinkCollector{},
 		persistedSizes:            req.PersistedToolResultSizes,
 	}
 }
@@ -414,7 +413,7 @@ func (p *claudeProvider) ParseIncremental(
 		ctx,
 		path,
 		req.Offset,
-		scan,
+		claudeIncrementalScanFor(req),
 	)
 	if err != nil {
 		if parser.IsIncrementalFullParseFallback(err) || errorsIsClaudeDAG(err) {

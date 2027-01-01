@@ -22,7 +22,6 @@ type IncrementalUpdate struct {
 	Msgs                []parser.ParsedMessage
 	LateHookMsgs        []parser.ParsedMessage
 	LateHookSpliceFrom  *int
-	PRLinks             []parser.PRLink
 	Links               []parser.ClaudeSubagentLink
 	PRLinks             []parser.PRLink
 	ToolCallUpdates     []parser.ParsedToolCallUpdate

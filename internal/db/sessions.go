@@ -2863,7 +2863,6 @@ type IncrementalSessionUpdate struct {
 	PeakContextTokens        int
 	HasTotalOutputTokens     bool
 	HasPeakContextTokens     bool
-	PRLinks                  []PRLink
 	SubagentLinks            []ToolCallSubagentLink
 	ToolCallResultUpdates    []ToolCallResultUpdate
 	MessageTokenUsageUpdates []MessageTokenUsageUpdate

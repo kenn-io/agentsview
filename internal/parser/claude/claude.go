@@ -1096,7 +1096,6 @@ type claudeIncrementalScan struct {
 	storedSessionName *string
 	// storedPRLinks contains the normalized pull request URLs already persisted.
 	storedPRLinks map[string]struct{}
-	newPRLinks    *parser.PRLinkCollector
 	// persistedSizes bounds each saved tool output to the size captured for
 	// it before the parse; nil leaves reads at the 16 MiB cap.
 	persistedSizes map[string]int64
@@ -1213,7 +1212,7 @@ func claudeParseIncrementalFrom(
 				return
 			}
 			if entryType == "pr-link" {
-				if link, ok := claudePRLink([]byte(line)); ok && scan.newPRLinks != nil {
+				if link, ok := claudePRLink([]byte(line)); ok {
 					if _, stored := scan.storedPRLinks[link.URL]; !stored {
 						newPRLinks.Add(link)
 					}
