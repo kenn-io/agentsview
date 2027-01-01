@@ -93,6 +93,9 @@ func finalize(
 ) (PreparedSession, error) {
 	session := candidate.Session
 	messages := candidate.Messages
+	if session.Agent == string(parser.AgentForge) {
+		candidate.Parsed.UsageEvents = forgeSummaryUsage(messages)
+	}
 	if err := ApplySessionMessageDerivedFieldsContext(
 		ctx, &session, messages,
 		candidate.Parsed.Session.CountsAuthoritative,

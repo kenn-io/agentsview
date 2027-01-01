@@ -1829,3 +1829,19 @@ func TestParseOmnigentDB_SourceGenerated(t *testing.T) {
 	assert.Len(t, seenIDs, 3, "seeded sessions must have unique UUID4 identities")
 	assert.Equal(t, 12, totalUserMessages)
 }
+
+func TestOmnigentUsageEventsKeepCacheTokens(t *testing.T) {
+	t.Parallel()
+	const counts = `"input_tokens":3000,"output_tokens":2000,"cache_read_input_tokens":400000,"cache_creation_input_tokens":50000`
+	for name, payload := range map[string]string{
+		"session": `{` + counts + `}`,
+		"model":   `{` + counts + `,"by_model":{"fallback":{` + counts + `}}}`,
+	} {
+		events := omnigentUsageEvents("omnigent:s1", "fallback", []byte(payload))
+		require.Len(t, events, 1, name)
+		assert.Equal(t, 3000, events[0].InputTokens, name)
+		assert.Equal(t, 2000, events[0].OutputTokens, name)
+		assert.Equal(t, 400000, events[0].CacheReadInputTokens, name)
+		assert.Equal(t, 50000, events[0].CacheCreationInputTokens, name)
+	}
+}

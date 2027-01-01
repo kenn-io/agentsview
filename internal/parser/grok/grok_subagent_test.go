@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 const (
@@ -296,4 +299,102 @@ func TestGrokChangedPathFindsWorktreeChildFromParentMeta(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, changed, 1)
 	assert.Equal(t, filepath.Clean(childSummary), filepath.Clean(changed[0].FingerprintKey))
+}
+
+func TestGrokCountsSubagentTokensOnce(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	turn := func(prompt string, calls, own, input, output int) string {
+		usage := fmt.Sprintf(`"inputTokens":%d,"outputTokens":%d,"cachedReadTokens":0,"modelCalls":%d,"costUsdTicks":%d`, input, output, calls, input*10000)
+		return fmt.Sprintf(`{"timestamp":1784575476,"params":{"update":{"sessionUpdate":"turn_completed","prompt_id":%q,"usage":{%s,"numTurns":%d,"modelUsage":{"grok":{%s}}}}}}`, prompt, usage, own, usage)
+	}
+	spawned := func(child, prompt string) string {
+		return fmt.Sprintf(`{"params":{"update":{"sessionUpdate":"subagent_spawned","subagent_id":%q,"child_session_id":%q,"parent_session_id":"parent","parent_prompt_id":%q}}}`, child, child, prompt)
+	}
+	finished := func(child string) string {
+		return fmt.Sprintf(`{"params":{"update":{"sessionUpdate":"subagent_finished","subagent_id":%q,"child_session_id":%q,"status":"completed"}}}`, child, child)
+	}
+	write := func(cwd, id string, lines ...string) string {
+		dir := filepath.Join(root, cwd, id)
+		writeGrokFixtureFile(t, filepath.Join(dir, "summary.json"), `{"info":{"id":"`+id+`"}}`)
+		writeGrokFixtureFile(t, filepath.Join(dir, "updates.jsonl"), strings.Join(lines, "\n"))
+		return filepath.Join(dir, "summary.json")
+	}
+	write("cwd", "nested", turn("n", 1, 1, 5000, 500))
+	child := write("cwd", "child", spawned("nested", "c"), finished("nested"), turn("c", 3, 2, 30000, 3000))
+	write("worktree", "elsewhere", turn("e", 1, 1, 10000, 1000))
+	write("cwd", "late", turn("l", 2, 2, 7000, 700))
+	parent := write("cwd", "parent",
+		spawned("child", "p1"), spawned("elsewhere", "p1"), spawned("late", "p1"),
+		finished("child"), finished("elsewhere"),
+		// 6 calls of its own, 4 of the two subagents that ended before it did.
+		turn("p1", 10, 6, 100000, 10000),
+		finished("late"),
+		turn("p2", 1, 1, 1000, 100),
+	)
+
+	result, err := ParseGrokSummary(t.Context(), parent, "cwd", "local")
+	require.NoError(t, err)
+	require.Len(t, result.UsageEvents, 2)
+	assert.Equal(t, 60000, result.UsageEvents[0].InputTokens)
+	assert.Equal(t, 6000, result.UsageEvents[0].OutputTokens)
+	assert.Equal(t, int64(60000), result.UsageEvents[0].Cost.Microdollars)
+	assert.Equal(t, 1000, result.UsageEvents[1].InputTokens)
+	assert.Equal(t, 6100, result.Session.TotalOutputTokens)
+
+	result, err = ParseGrokSummary(t.Context(), child, "cwd", "local")
+	require.NoError(t, err)
+	require.Len(t, result.UsageEvents, 1)
+	assert.Equal(t, 25000, result.UsageEvents[0].InputTokens)
+
+	// Without the log of an included subagent, the late one must not take its
+	// place. When the log comes back, the parent is read again.
+	provider := newGrokTestProvider(t, root)
+	fingerprint := func() string {
+		t.Helper()
+		sources, err := provider.Discover(t.Context())
+		require.NoError(t, err)
+		at := slices.IndexFunc(sources, func(source parser.SourceRef) bool { return source.DisplayPath == parent })
+		require.GreaterOrEqual(t, at, 0)
+		got, err := provider.Fingerprint(t.Context(), sources[at])
+		require.NoError(t, err)
+		return got.Hash
+	}
+	writeGrokFixtureFile(t, filepath.Join(filepath.Dir(parent), "subagents", "child", "meta.json"),
+		`{"parent_session_id":"parent","child_session_id":"child"}`)
+	complete := fingerprint()
+	childLog := filepath.Join(filepath.Dir(child), "updates.jsonl")
+	require.NoError(t, os.Rename(childLog, childLog+".away"))
+	result, err = ParseGrokSummary(t.Context(), parent, "cwd", "local")
+	require.NoError(t, err)
+	assert.Equal(t, 90000, result.UsageEvents[0].InputTokens)
+	assert.NotEqual(t, complete, fingerprint())
+	require.NoError(t, os.Rename(childLog+".away", childLog))
+	assert.Equal(t, complete, fingerprint())
+	body, err := os.ReadFile(childLog)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(childLog, append(body, "\n{}"...), 0o644))
+	assert.NotEqual(t, complete, fingerprint(), "a log that was completed later")
+}
+
+// Sync must correct the main session when a subagent's log arrives late, also
+// for a session that Grok migrated to its new layout.
+func TestGrokFingerprintCoversSubagentLogsOfMigratedSession(t *testing.T) {
+	t.Parallel()
+	const parent, child = "00000000-0000-4000-8000-000000000041", "00000000-0000-4000-8000-000000000042"
+	root := t.TempDir()
+	meta := filepath.Join(root, parent, "meta.json")
+	writeGrokFixtureFile(t, meta, `{"origin":"migrated-from-renderer-cas"}`)
+	old := filepath.Join(root, "workspace", parent)
+	writeGrokFixtureFile(t, filepath.Join(old, "summary.json"), `{}`)
+	writeGrokFixtureFile(t, filepath.Join(old, "subagents", child, "meta.json"), `{}`)
+	fingerprint := func() string {
+		t.Helper()
+		got, err := grokFingerprintSource(t.Context(), sourceset.SingleFileSource{Path: meta}, []string{root})
+		require.NoError(t, err)
+		return got.Hash
+	}
+	before := fingerprint()
+	writeGrokFixtureFile(t, filepath.Join(root, "workspace", child, "updates.jsonl"), `{}`)
+	assert.NotEqual(t, before, fingerprint())
 }

@@ -322,14 +322,14 @@ func parseCrushSession(
 	if err != nil {
 		return nil, nil, err
 	}
-	links, err := crushSubagentLinks(ctx, db, sessionID)
+	children, err := crushSubagents(ctx, db, sessionID)
 	if err != nil {
 		return nil, nil, err
 	}
 	for i := range messages {
 		for j := range messages[i].ToolCalls {
-			if child, ok := links[messages[i].ToolCalls[j].ToolUseID]; ok {
-				messages[i].ToolCalls[j].SubagentSessionID = child
+			if child, ok := children[messages[i].ToolCalls[j].ToolUseID]; ok {
+				messages[i].ToolCalls[j].SubagentSessionID = child.sessionID
 			}
 		}
 	}
@@ -400,39 +400,70 @@ func parseCrushSession(
 		session.ParentSessionID = "crush:" + parentID
 		session.RelationshipType = parser.RelSubagent
 	}
+	row.cost = max(0, row.cost-crushIncludedSubagentCost(children, messages))
 	usageEvents := crushUsageEvents(session, row, messages)
 	parser.ApplyUsageEventTokenTotals(session, usageEvents)
 	session.UsageEvents = usageEvents
 	return session, messages, nil
 }
 
-// crushSubagentLinks maps a session's prefixed tool-call IDs to the
+type crushSubagent struct {
+	sessionID string
+	cost      float64
+}
+
+// crushSubagents maps a session's prefixed tool-call IDs to the
 // crush-prefixed child session they spawned. Crush names subagent sessions
 // "<own-uuid>$$<spawning-tool-call-id>" under the delegating session.
-func crushSubagentLinks(
+func crushSubagents(
 	ctx context.Context, db *sql.DB, sessionID string,
-) (map[string]string, error) {
+) (map[string]crushSubagent, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT id FROM sessions WHERE parent_session_id = ?
+		SELECT id, COALESCE(cost, 0) FROM sessions WHERE parent_session_id = ?
 	`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("listing crush child sessions for %s: %w", sessionID, err)
 	}
 	defer rows.Close()
-	links := make(map[string]string)
+	children := make(map[string]crushSubagent)
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
+		var cost float64
+		if err := rows.Scan(&id, &cost); err != nil {
 			return nil, fmt.Errorf("scanning crush child session: %w", err)
 		}
 		if idx := strings.LastIndex(id, "$$"); idx >= 0 && idx+2 < len(id) {
-			links["crush:"+id[idx+2:]] = "crush:" + id
+			children["crush:"+id[idx+2:]] = crushSubagent{sessionID: "crush:" + id, cost: cost}
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return links, nil
+	return children, nil
+}
+
+// crushFailedSubagentResult starts the tool result of a subagent whose run
+// failed.
+const crushFailedSubagentResult = "Failed to generate response: "
+
+// crushIncludedSubagentCost returns the part of a session's saved cost that
+// belongs to its subagents. Crush adds a subagent's cost to the parent once,
+// after a successful run and before it saves the tool result. A failed run
+// returns before that, and a running one has no result yet.
+func crushIncludedSubagentCost(
+	children map[string]crushSubagent, messages []parser.ParsedMessage,
+) float64 {
+	included := 0.0
+	for _, message := range messages {
+		for _, result := range message.ToolResults {
+			child, ok := children[result.ToolUseID]
+			if ok && !strings.HasPrefix(gjson.Parse(result.ContentRaw).Str, crushFailedSubagentResult) {
+				included += child.cost
+			}
+			delete(children, result.ToolUseID)
+		}
+	}
+	return included
 }
 
 func loadCrushMessages(

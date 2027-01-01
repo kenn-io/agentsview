@@ -233,6 +233,11 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 	}
+	if prompts := candidate.Parsed.Session.GrokUndeductedPrompts; len(prompts) > 0 {
+		if err := w.keepGrokDeductions(ctx, &prepared.PreparedSession, prompts); err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+	}
 	if missing := candidate.Parsed.Session.GrokMissingUsage; missing != nil {
 		if err := w.keepGrokUsage(ctx, &prepared.PreparedSession, *missing); err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err

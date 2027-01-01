@@ -340,7 +340,8 @@ func grokFingerprintSource(ctx context.Context, src sourceset.SingleFileSource, 
 		if err != nil {
 			return parser.SourceFingerprint{}, err
 		}
-		if legacy := grokMigratedDir(ctx, roots, filepath.Base(dir), meta); legacy != "" {
+		legacy := grokMigratedDir(ctx, roots, filepath.Base(dir), meta)
+		if legacy != "" {
 			companions = append(companions,
 				grokCompanionSpec{label: "legacy_summary", path: filepath.Join(legacy, "summary.json")},
 				grokCompanionSpec{label: "legacy_signals", path: filepath.Join(legacy, "signals.json")},
@@ -348,7 +349,11 @@ func grokFingerprintSource(ctx context.Context, src sourceset.SingleFileSource, 
 				grokCompanionSpec{label: "legacy_updates", path: filepath.Join(legacy, "updates.jsonl")},
 			)
 		}
-		return grokFingerprintWithCompanions(ctx, src.Path, "meta", companions)
+		fingerprint, err := grokFingerprintWithCompanions(ctx, src.Path, "meta", companions)
+		if err != nil || legacy == "" {
+			return fingerprint, err
+		}
+		return grokAddSubagentLogs(fingerprint, legacy), nil
 	}
 	companions := []grokCompanionSpec{
 		{label: "chat_history", path: filepath.Join(dir, "chat_history.jsonl")},
@@ -361,7 +366,11 @@ func grokFingerprintSource(ctx context.Context, src sourceset.SingleFileSource, 
 			label: "subagent_parent_meta", path: metaPath,
 		})
 	}
-	return grokFingerprintWithCompanions(ctx, src.Path, "summary", companions)
+	fingerprint, err := grokFingerprintWithCompanions(ctx, src.Path, "summary", companions)
+	if err != nil {
+		return parser.SourceFingerprint{}, err
+	}
+	return grokAddSubagentLogs(fingerprint, dir), nil
 }
 
 func grokFingerprintWithCompanions(
