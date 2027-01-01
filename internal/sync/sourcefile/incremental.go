@@ -18,6 +18,19 @@ import (
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
+// A fetched replacement may grow while keeping the old tail intact.
+// Only the no-checkpoint path below compares the whole stored prefix.
+func (fp *Processor) canTryIncremental(file parser.DiscoveredFile, checkpoint *db.ParserCheckpoint) bool {
+	if fp.Writer.ForceParse || fp.ForceFullParse {
+		return false
+	}
+	if !file.ForceFullParse {
+		return true
+	}
+	return file.VerifyAppend && checkpoint == nil && strings.HasSuffix(file.Path, ".jsonl") &&
+		(file.Agent == parser.AgentClaude || sessionwrite.IsCodexFormatAgent(file.Agent))
+}
+
 // TryProviderIncrementalAppend reproduces the legacy incremental-append
 // sync path for a provider-authoritative agent that supports append-only
 // incremental parsing (Claude or Codex). The provider owns the byte-offset parse
@@ -44,7 +57,7 @@ func (fp *Processor) TryProviderIncrementalAppend(
 	// A per-file ForceParse keeps Claude on its incremental path; Codex is the
 	// explicit exception below because a single-session refresh must rebuild
 	// head-derived metadata.
-	if fp.Writer.ForceParse || fp.ForceFullParse || file.ForceFullParse {
+	if !fp.canTryIncremental(file, checkpoint) {
 		return Result{}, false
 	}
 	if provider.Capabilities().Source.IncrementalAppend !=
@@ -75,7 +88,7 @@ func (fp *Processor) TryProviderIncrementalAppend(
 			return Result{FullParseReason: "Codex fork source"}, false
 		}
 	}
-	if path == "" {
+	if path == "" || file.VerifyAppend && path != file.Path {
 		return Result{}, false
 	}
 	// Codex-format incremental parsing intentionally preserves head-derived
@@ -359,7 +372,7 @@ func (fp *Processor) tryIncrementalJSONL(
 	rebuildsPrefix bool,
 	sidecarSizes *map[string]int64,
 ) (Result, bool) {
-	if fp.Writer.ForceParse || fp.ForceFullParse || file.ForceFullParse {
+	if !fp.canTryIncremental(file, checkpoint) {
 		// Parse-diff and explicit full imports never produce append deltas.
 		return Result{}, false
 	}
@@ -468,7 +481,7 @@ func (fp *Processor) tryIncrementalJSONL(
 		}
 		// Equal times mean an earlier gate declined this row on purpose: an
 		// explicit refresh, or stored metadata that needs repair.
-		if !file.ForceParse && inc.FileMtime != info.ModTime().UnixNano() &&
+		if !file.ForceParse && !file.ForceFullParse && inc.FileMtime != info.ModTime().UnixNano() &&
 			inc.Project != "" && !parser.NeedsProjectReparse(inc.Project) &&
 			fp.sourceOnlyTouched(ctx, file.Path, info, inc.ID, currentHash) {
 			return Result{Skip: true, contentVerified: true}, true

@@ -5140,6 +5140,124 @@ func TestPrepareHTTPSyncSameMtimeSizeChangeRecoversAfterAbortedRebuild(t *testin
 	assert.Equal(t, "new", messages[0].Content)
 }
 
+func TestHTTPMirrorAppendRequiresTheWholeStoredPrefix(t *testing.T) {
+	t.Parallel()
+	remote := newMirrorTestRemote(t)
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	const thread = "019f0000-0000-7000-8000-000000000003"
+	root := filepath.Join(t.TempDir(), "sessions")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	remote.targets.Dirs[parser.AgentCodex] = []string{root}
+	stamp := time.Unix(1700000000, 0)
+	claude := remote.writeSession(t, "growing.jsonl", stamp, "original")
+	codex := filepath.Join(root, "rollout-2026-09-03T10-00-00-"+thread+".jsonl")
+	// The rewrite below leaves the entire checkpoint anchor untouched.
+	padding := strings.Repeat("x", sourcefile.CodexCheckpointAnchorSize+1)
+	sources := []struct {
+		id, path, body string
+		line           func(string) string
+	}{
+		{hs.Host + "~growing", claude, "", func(text string) string {
+			return testjsonl.ClaudeUserJSON(text, "2026-09-03T10:01:00Z") + "\n"
+		}},
+		{hs.Host + "~codex:" + thread, codex, testjsonl.CodexSessionMetaJSON(thread, "/work", "", "2026-09-03T10:00:00Z") + "\n", func(text string) string {
+			return testjsonl.CodexMsgJSON("user", text, "2026-09-03T10:01:00Z") + "\n"
+		}},
+	}
+	write := func() {
+		t.Helper()
+		for _, source := range sources {
+			require.NoError(t, os.WriteFile(source.path, []byte(source.body), 0o600))
+			require.NoError(t, os.Chtimes(source.path, stamp, stamp))
+		}
+	}
+	for i, source := range sources {
+		sources[i].body += source.line("original") + source.line(padding)
+	}
+	write()
+	stats, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 2, stats.SessionsSynced)
+	// A later row stops SQLite from reusing deleted row IDs.
+	remote.writeSession(t, "sentinel.jsonl", stamp, "unrelated")
+	_, err = hs.Run(t.Context())
+	require.NoError(t, err)
+	original := make(map[string]int64)
+	for i, source := range sources {
+		messages, err := database.GetAllMessages(t.Context(), source.id)
+		require.NoError(t, err)
+		require.Len(t, messages, 2)
+		original[source.id] = messages[0].ID
+		sources[i].body += source.line("appended")
+	}
+	// A full write can keep unchanged message IDs by diffing every row.
+	// Reject a session upsert as well: a real append updates it in place.
+	raw, err := sql.Open("sqlite3", database.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	_, err = raw.ExecContext(t.Context(), `
+		CREATE TRIGGER reject_full_write BEFORE INSERT ON sessions
+		BEGIN SELECT RAISE(FAIL, 'unexpected session replacement'); END;`)
+	require.NoError(t, err)
+	write()
+	require.Equal(t, 2, cancelAfterMirrorWrites(t, hs).SessionsSynced)
+	replay, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, JournalRetired, replay.JournalOutcome)
+	assert.Zero(t, replay.FilesProcessed, "both appends already committed")
+	_, err = raw.ExecContext(t.Context(), "DROP TRIGGER reject_full_write")
+	require.NoError(t, err)
+	for i, source := range sources {
+		messages, err := database.GetAllMessages(t.Context(), source.id)
+		require.NoError(t, err)
+		require.Len(t, messages, 3)
+		assert.Equal(t, original[source.id], messages[0].ID, source.id)
+		assert.Equal(t, "appended", messages[2].Content)
+		sources[i].body = strings.Replace(source.body, "original", "modified", 1) + source.line("more")
+	}
+	write()
+	stats, err = hs.Run(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 2, stats.SessionsSynced)
+	for _, source := range sources {
+		messages, err := database.GetAllMessages(t.Context(), source.id)
+		require.NoError(t, err)
+		require.Len(t, messages, 4)
+		assert.NotEqual(t, original[source.id], messages[0].ID, source.id)
+		assert.Equal(t, "modified", messages[0].Content)
+		assert.Equal(t, "more", messages[3].Content)
+	}
+}
+
+func TestHTTPMirrorGrowthWithLateClaudeToolResult(t *testing.T) {
+	t.Parallel()
+	remote := newMirrorTestRemote(t)
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	path := remote.writeSession(t, "owner.jsonl", time.Unix(1700000000, 0), "run it")
+	output := filepath.Join(filepath.Dir(path), "owner", "tool-results", "result.txt")
+	placeholder := "<persisted-output>\nOutput too large. Full output saved to: " + output + "\n</persisted-output>"
+	body := testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("run it", "2026-09-03T10:00:00Z"),
+		`{"type":"assistant","timestamp":"2026-09-03T10:00:01Z","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"make logs"}}]}}`,
+		fmt.Sprintf(`{"type":"user","timestamp":"2026-09-03T10:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":%q}]},"toolUseResult":{"persistedOutputPath":%q}}`, placeholder, output))
+	readOutput := func() string {
+		t.Helper()
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		_, err := hs.Run(t.Context())
+		require.NoError(t, err)
+		messages, err := database.GetMessages(t.Context(), hs.Host+"~owner", 0, 10, true)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(messages), 2)
+		require.Len(t, messages[1].ToolCalls, 1)
+		return messages[1].ToolCalls[0].ResultContent
+	}
+	assert.NotEqual(t, "full output", readOutput())
+	require.NoError(t, os.MkdirAll(filepath.Dir(output), 0o755))
+	require.NoError(t, os.WriteFile(output, []byte("full output"), 0o600))
+	body += testjsonl.ClaudeUserJSON("next", "2026-09-03T10:00:03Z") + "\n"
+	assert.Equal(t, "full output", readOutput())
+}
+
 func TestHTTPMirrorSameMtimeGrowingRewriteFullParses(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	mtime := time.Date(2026, 7, 11, 14, 0, 0, 0, time.UTC)

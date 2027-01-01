@@ -9248,6 +9248,12 @@ func (e *Engine) collectAndBatchWithOptions(
 			}
 			stats.RecordSynced(1)
 			if !sourceProofWithheld {
+				// An incomplete trailing record still needs another read.
+				if e.remoteProgress != nil {
+					if info, err := os.Stat(r.Path); err == nil && info.Size() == r.Incremental.FileSize {
+						e.remoteProgress.record(r.agent, r.Path)
+					}
+				}
 				baselineJob := r
 				baselineJob.machine = r.Incremental.Machine
 				baselineProcessedSource(baselineJob, true)
