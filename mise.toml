@@ -1,0 +1,32 @@
+# The oldest release tested that reads this lockfile format.
+min_version = "2026.11.16"
+
+[settings]
+locked = true
+lockfile = true
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64", "windows-arm64"]
+
+# mise needs Python and uv before it can install a locked Python tool, and does
+# not see them in a task's own tools.
+[tools]
+python = "3.15.3"
+uv = "0.14.0"
+
+# fastgcl builds ./custom-gcl: golangci-lint with the kit and NilAway plugins
+# and a faster engine. .custom-gcl.yml pins the golangci-lint version, and each
+# fastgcl release supports exactly one, so update both together.
+[tasks.custom-gcl]
+description = "Build golangci-lint with the plugins in .custom-gcl.yml"
+tools = { "go:go.kenn.io/fastgcl" = "v0.0.6" }
+run = "fastgcl -destination . -name custom-gcl"
+
+[tasks.air]
+description = "Run the Go server and rebuild it when a .go file changes"
+tools = { air = "1.68.0" }
+run = "air -c .air.toml --"
+
+# mise.lock and .mise/locks hold the versions of the plugins.
+[tasks.mdformat]
+description = "Format Markdown files"
+tools = { "pypi:mdformat" = { version = "0.7.22", with = ["mdformat-frontmatter", "mdformat-mkdocs", "mdformat-tables"] } }
+run = "mdformat --wrap 80 --align-semantic-breaks-in-lists"

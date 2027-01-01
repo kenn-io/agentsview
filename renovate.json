@@ -3,15 +3,7 @@
   "addLabels": ["dependencies"],
   "extends": ["config:recommended", "schedule:weekly", "github>kenn-io/actions//renovate/release-age"],
   "timezone": "America/New_York",
-  "enabledManagers": ["docker-compose", "dockerfile", "github-actions", "gomod", "bun", "cargo", "pep621", "custom.regex"],
-  "customManagers": [
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/\\.github/workflows/ci\\.yml$/"],
-      "matchStrings": ["# renovate: datasource=docker\\s+image=\"(?<depName>[^:\"\\s]+):(?<currentValue>[^@\"\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?\""],
-      "datasourceTemplate": "docker"
-    }
-  ],
+  "enabledManagers": ["docker-compose", "dockerfile", "github-actions", "gomod", "bun", "mise", "cargo", "pep621", "custom.regex"],
   "bun": {
     "lockFileMaintenance": {
       "enabled": true
@@ -114,7 +106,13 @@
       "groupSlug": "kenn-io-dependencies"
     },
     {
-      "description": ["CI, Compose, and the Go integration tests run the same ClickHouse, so their pins move together."],
+      "description": ["Each fastgcl release supports one golangci-lint version, so it joins the shared golangci-lint group."],
+      "matchDepNames": ["go:go.kenn.io/fastgcl"],
+      "groupName": "golangci-lint",
+      "groupSlug": "golangci-lint"
+    },
+    {
+      "description": ["Compose, where CI reads its image, and the Go integration tests run the same ClickHouse, so their pins move together."],
       "matchPackageNames": ["clickhouse/clickhouse-server"],
       "groupName": "ClickHouse",
       "groupSlug": "clickhouse"

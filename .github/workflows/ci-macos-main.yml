@@ -23,6 +23,8 @@ on:
       - '.golangci.yml'
       - '.golangci.overlay.yml'
       - 'Makefile'
+      - 'mise.toml'
+      - 'mise.lock'
       - 'scripts/macos-watcher-tests.sh'
       - '.github/workflows/ci-macos-main.yml'
   push:
@@ -37,6 +39,8 @@ on:
       - '.golangci.yml'
       - '.golangci.overlay.yml'
       - 'Makefile'
+      - 'mise.toml'
+      - 'mise.lock'
       - 'scripts/macos-watcher-tests.sh'
       - '.github/workflows/ci-macos-main.yml'
 
@@ -75,26 +79,20 @@ jobs:
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
 
-      - name: Resolve linter version
-        id: linter_version
-        shell: bash
-        run: |
-          version="$(sed -nE "/^[[:space:]]*FASTGCL_VERSION[[:space:]]*[?:]?[[:space:]]*=/ { s/^[^=]*=//; s/#.*//; s/^[[:space:]\"']+//; s/[[:space:]\"']+$//; p; q; }" Makefile)"
-          if [ -z "$version" ]; then
-            echo "Makefile FASTGCL_VERSION must be nonempty" >&2
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
       # This job does not save the test cache group, so replacing GO_CACHE_*
       # for the linter cache does not affect the restored Go caches.
       - name: Restore macOS linter cache
         uses: $/.github/actions/go-cache-restore
         with:
-          group: lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.linter_version.outputs.version }}-${{ hashFiles('.custom-gcl.yml') }}
+          group: lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml', 'mise.lock') }}
           include-go-cache: "false"
           owner: "true"
           extra-path: ${{ runner.temp }}/golangci-lint
+
+      - name: Set up mise
+        uses: jdx/mise-action@v5.6.2
+        with:
+          install: false
 
       - name: Prepare Go linters (macOS)
         id: prepare_macos_linter

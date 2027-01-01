@@ -213,10 +213,11 @@ built into `./custom-gcl`, the same binary that carries the kit analyzers.
 - `.custom-gcl.yml` pins the NilAway and kit plugin versions.
   `make nilaway-golangci-build` builds `./custom-gcl` with
   [fastgcl](https://github.com/kenn-io/fastgcl), and rebuilds it when that
-  file or the `Makefile` is newer than the binary.
-- `FASTGCL_VERSION` in the `Makefile` pins fastgcl. Each release supports one
+  file or `mise.lock` is newer than the binary.
+- The `custom-gcl` task in `mise.toml` pins fastgcl, and
+  [mise](https://mise.jdx.dev) installs it. Each release supports one
   golangci-lint version, so change it together with `version` in
-  `.custom-gcl.yml`.
+  `.custom-gcl.yml`, then run `mise lock`.
 - The kit plugin also requires a NilAway version, and Go builds the newer of the
   two. Check the version in use with
   `go version -m custom-gcl | grep nilaway`.
@@ -240,9 +241,9 @@ requests only restore it.
 - The job sets `GOLANGCI_LINT_CACHE` to `.golangci-cache` and lists the same
   directory in the `extra-path` of `go-cache-restore`. If they differ, every
   run starts cold.
-- The key names the fastgcl version and the hash of `.custom-gcl.yml`, so a
-  restored binary always fits. The job runs `touch` on it, or `make` would
-  build it again.
+- The key names the hash of `.custom-gcl.yml` and `mise.lock`, so a restored
+  binary always fits. The job runs `touch` on it, or `make` would build it
+  again.
 - The cache actions do not delete linter results. golangci-lint drops what no
   run has used for five days. Deleting what one run did not read made the next
   edit in `internal/db` take 17 instead of 5 seconds to lint.
