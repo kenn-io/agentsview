@@ -405,6 +405,18 @@ describe("SyncStore.loadStats", () => {
     },
   );
 
+  it("refreshes read-only totals when the last sync time stays unchanged", async () => {
+    sync.serverVersion = { read_only: true } as typeof sync.serverVersion;
+    api.getSyncStatus.mockResolvedValue({ last_sync: "" });
+    api.getStats.mockResolvedValue({ session_count: 200 });
+    await sync.loadStatus();
+    expect(sync.stats?.session_count).toBe(200);
+
+    api.getStats.mockResolvedValue({ session_count: 1200 });
+    await sync.loadStatus();
+    expect(sync.stats?.session_count).toBe(1200);
+  });
+
   it("discards stale response when a newer request exists", async () => {
     const older = {
       session_count: 10,

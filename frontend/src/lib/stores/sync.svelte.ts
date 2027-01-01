@@ -237,7 +237,8 @@ class SyncStore {
       } else if (changed && !isInitial) {
         await this.loadStats();
         this.notifySyncComplete();
-      } else if (shouldRetryStats) {
+      } else if (shouldRetryStats || this.readOnly) {
+        // Read-only servers don't send change events.
         await this.loadStats();
       }
     } catch (error) {
