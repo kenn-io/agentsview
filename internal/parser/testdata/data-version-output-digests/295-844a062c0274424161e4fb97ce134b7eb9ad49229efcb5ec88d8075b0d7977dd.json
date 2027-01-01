@@ -1,7 +1,7 @@
 {
   "version": 295,
+  "digest": "844a062c0274424161e4fb97ce134b7eb9ad49229efcb5ec88d8075b0d7977dd",
   "bump": true,
-  "digest": "af4afbc57a5571e7dd75a02b955e1b67d818242ded233a8b2417a0de55d9fe14",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -155,7 +155,7 @@
       "session_123.json": "a972a20399c701f91a592dc8e652db0cafbb268e90d7ab78e8c6bf735c6cfe30"
     },
     "devin": {
-      "cli/sessions.db#session-123": "42cba8e76e95c46df9949a280401a77352fdd7ee1ed96c13156cb7ab40c97654"
+      "cli/sessions.db#session-123": "ab9f1150c33b5f8fab28e444c07539dbd704ada5856bf2e24eb1d7cb975e0b6b"
     },
     "direct-api": {
       "0e4ba1a2-6f43-4c47-9c35-4d1f2c3b8a10.jsonl": "46c1dc56538609e65bc0ca8dfdc0049cd9df7b555ed15df86faa3c47afd949a9"
@@ -343,7 +343,7 @@
     },
     "prime-agent": {
       "019c1111-file.jsonl": "833c6a84df7c9c79601614207ffff918c9f25f20d74f45660b3cc5c60cbf09f2",
-      "session-artifacts/019c1234-session/child-old/child.jsonl": "d795b221eeaecb4ab7ba2685197170a07f90c852723e557f8eaad80414e0f9f4",
+      "session-artifacts/019c1234-session/child-old/child.jsonl": "63453797d1ef8383adf256a26183be2ca026fa7e4f100adc990696b6ef4d5e21",
       "session-artifacts/pi-test-session-uuid/child-new/child.jsonl": "bd353b03c5b06b429cd8b8d36c3163daec76a01a4e5c0018f2e41de3b9dec338",
       "session.jsonl": "101093a9c3e25c8e85367550ca9a4a847c72bb147f7427c3639959c0cebff034"
     },

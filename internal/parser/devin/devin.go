@@ -322,14 +322,17 @@ func parseDevinSessionResults(ctx context.Context, dbPath, rawSessionID, machine
 	if err != nil {
 		return nil, err
 	}
-	if mainSess == nil {
+	if mainSess == nil && len(heads) == 0 {
 		return nil, nil
 	}
-	results := []parser.ParseResult{{
-		Session:     *mainSess,
-		Messages:    mainMsgs,
-		UsageEvents: mainSess.UsageEvents,
-	}}
+	results := make([]parser.ParseResult, 0, 1+len(heads))
+	if mainSess != nil {
+		results = append(results, parser.ParseResult{
+			Session:     *mainSess,
+			Messages:    mainMsgs,
+			UsageEvents: mainSess.UsageEvents,
+		})
+	}
 
 	if len(heads) == 0 {
 		return results, nil
@@ -342,11 +345,25 @@ func parseDevinSessionResults(ctx context.Context, dbPath, rawSessionID, machine
 		}
 	}
 	if len(rows) == 0 {
+		if len(results) == 0 {
+			return nil, nil
+		}
 		return results, nil
 	}
 
 	model := metaValue(meta, func(m *DevinSessionMeta) string { return m.Model })
-	cwd := mainSess.Cwd
+	cwd := metaValue(meta, func(m *DevinSessionMeta) string { return m.CWD })
+	project := ""
+	parentID := "devin:" + rawSessionID
+	fallbackStartedAt := metaTime(meta, func(m *DevinSessionMeta) time.Time { return m.CreatedAt })
+	if mainSess != nil {
+		cwd = mainSess.Cwd
+		project = mainSess.Project
+		parentID = mainSess.ID
+		fallbackStartedAt = mainSess.StartedAt
+	} else {
+		project = parser.ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
+	}
 	emittedNodeIDs := make(map[int64]struct{}, len(mainNodeIDs))
 	for id := range mainNodeIDs {
 		emittedNodeIDs[id] = struct{}{}
@@ -382,7 +399,10 @@ func parseDevinSessionResults(ctx context.Context, dbPath, rawSessionID, machine
 			if _, seen := emittedNodeIDs[row.NodeID]; seen {
 				continue
 			}
-			msg, ok, err := parseDevinDBMessageNode(ctx, subRawID, row, len(subMsgs), model)
+			// Keep the original database session ID for node identities across
+			// every chain so removing a subagent head and folding its nodes
+			// into main deduplicates against the archived copy.
+			msg, ok, err := parseDevinDBMessageNode(ctx, rawSessionID, row, len(subMsgs), model)
 			if err != nil {
 				return nil, err
 			}
@@ -410,17 +430,23 @@ func parseDevinSessionResults(ctx context.Context, dbPath, rawSessionID, machine
 		for _, id := range subNodeIDs {
 			emittedNodeIDs[id] = struct{}{}
 		}
-		startedAt := firstNonZeroTime(firstStepAt, mainSess.StartedAt)
+		startedAt := firstNonZeroTime(firstStepAt, fallbackStartedAt)
 		endedAt := firstNonZeroTime(lastStepAt, startedAt)
 		// Share the parent's virtual file path so multi-session sync
 		// reconciles added or removed subagent chains atomically.
-		fileInfo := mainSess.File
+		var fileInfo parser.FileInfo
+		if mainSess != nil {
+			fileInfo = mainSess.File
+		} else {
+			fileInfo = devinBaseFileInfo(dbPath, rawSessionID)
+			devinApplyFileInfoTimes(&fileInfo, meta, endedAt)
+		}
 		subSess := &parser.ParsedSession{
 			ID:               "devin:" + subRawID,
-			Project:          mainSess.Project,
+			Project:          project,
 			Machine:          machine,
 			Agent:            parser.AgentDevin,
-			ParentSessionID:  mainSess.ID,
+			ParentSessionID:  parentID,
 			RelationshipType: parser.RelSubagent,
 			Cwd:              cwd,
 			FirstMessage:     firstMessage,
@@ -437,6 +463,9 @@ func parseDevinSessionResults(ctx context.Context, dbPath, rawSessionID, machine
 			Messages:    subMsgs,
 			UsageEvents: subSess.UsageEvents,
 		})
+	}
+	if len(results) == 0 {
+		return nil, nil
 	}
 	return results, nil
 }

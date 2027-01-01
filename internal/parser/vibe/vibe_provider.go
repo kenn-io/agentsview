@@ -86,20 +86,41 @@ func (s vibeSourceSet) SourcesForChangedPath(
 	req parser.ChangedPathRequest,
 ) ([]parser.SourceRef, error) {
 	sources, err := s.SingleFileSourceSet.SourcesForChangedPath(ctx, req)
-	if err != nil || len(sources) == 0 {
-		return sources, err
+	if err != nil {
+		return nil, err
 	}
 	if filepath.Base(filepath.Clean(req.Path)) != "meta.json" {
 		return sources, nil
 	}
-	// When a parent session's meta.json updates, also emit its nested subagents
-	// under <parent>/agents/<subagent>/messages.jsonl so inherited parent ID
-	// and cwd stay fresh.
+	// When a parent session's meta.json updates — including before the parent's
+	// own messages.jsonl exists — also emit its nested subagents under
+	// <parent>/agents/<subagent>/messages.jsonl so inherited parent ID and cwd
+	// stay fresh.
 	seen := make(map[string]struct{}, len(sources))
 	for _, src := range sources {
 		seen[src.Key] = struct{}{}
 	}
 	var extra []parser.SourceRef
+	appendSubagents := func(root, parentDir string) {
+		agentsDir := filepath.Join(parentDir, "agents")
+		entries, readErr := os.ReadDir(agentsDir)
+		if readErr != nil {
+			return
+		}
+		for _, entry := range entries {
+			if !parser.IsDirOrSymlink(entry, agentsDir) || !isVibeSubagentDirName(entry.Name()) {
+				continue
+			}
+			subPath := filepath.Join(agentsDir, entry.Name(), "messages.jsonl")
+			if match, ok := vibeStrictMatch(root, subPath); ok {
+				ref := s.SourceRef(root, match)
+				if _, dup := seen[ref.Key]; !dup {
+					seen[ref.Key] = struct{}{}
+					extra = append(extra, ref)
+				}
+			}
+		}
+	}
 	for _, src := range sources {
 		fileSrc, ok := s.SourceFromRef(src)
 		if !ok || filepath.Base(fileSrc.Path) != "messages.jsonl" {
@@ -109,23 +130,16 @@ func (s vibeSourceSet) SourcesForChangedPath(
 		if filepath.Base(filepath.Dir(parentDir)) == "agents" {
 			continue
 		}
-		agentsDir := filepath.Join(parentDir, "agents")
-		entries, readErr := os.ReadDir(agentsDir)
-		if readErr != nil {
+		appendSubagents(fileSrc.Root, parentDir)
+	}
+	for _, root := range s.Roots {
+		rel, ok := vibeRelPath(root, req.Path)
+		if !ok {
 			continue
 		}
-		for _, entry := range entries {
-			if !parser.IsDirOrSymlink(entry, agentsDir) || !isVibeSubagentDirName(entry.Name()) {
-				continue
-			}
-			subPath := filepath.Join(agentsDir, entry.Name(), "messages.jsonl")
-			if match, ok := vibeStrictMatch(fileSrc.Root, subPath); ok {
-				ref := s.SourceRef(fileSrc.Root, match)
-				if _, dup := seen[ref.Key]; !dup {
-					seen[ref.Key] = struct{}{}
-					extra = append(extra, ref)
-				}
-			}
+		parts := strings.Split(rel, string(filepath.Separator))
+		if len(parts) == 2 && isVibeSessionDirName(parts[0]) && parts[1] == "meta.json" {
+			appendSubagents(root, filepath.Join(filepath.Clean(root), parts[0]))
 		}
 	}
 	return append(sources, extra...), nil

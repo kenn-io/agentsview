@@ -362,6 +362,51 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source parser.SourceRef
 	if valid && gjson.Valid(header) {
 		resolvePiLineage(src.Path, header, p.Def.Type, p.Def.IDPrefix, read, p.Config.StoredPathResolver)
 	}
+	// Capture a Prime Agent artifact child's parent transcript as a sidecar
+	// dependency so hosted replay evaluates child_usage_attributed identically
+	// to local sync even when the parent lives in a sibling sessions directory.
+	if p.Def.Type == parser.AgentPrimeAgent && readErr == nil {
+		if artifactsDir, parentRawID, ok := primeAgentArtifactParentForRoots(src.Path, p.sources.Roots); ok {
+			if parentPath, found := findPrimeParentFile(
+				ctx, artifactsDir, parentRawID, p.sources.Roots,
+				p.Config.StoredPathResolver, p.Config.PathRewriter != nil,
+			); found {
+				if resolved, evalErr := filepath.EvalSymlinks(parentPath); evalErr == nil {
+					if info, statErr := os.Stat(resolved); statErr == nil && info.Mode().IsRegular() {
+						parentDir := filepath.Dir(resolved)
+						if parentRootFS, openErr := os.OpenRoot(parentDir); openErr == nil {
+							if f, fErr := parentRootFS.Open(filepath.Base(resolved)); fErr == nil {
+								hdr, hdrOK, _ := scanPiSessionHeaderStrict(ctxio.Reader{Context: ctx, Reader: f})
+								_ = f.Close()
+								if hdrOK && gjson.Valid(hdr) {
+									logical := primeCapturedParentDirName + "/" + parentRawID + ".jsonl"
+									if relArt, under := parser.RelUnder(cleanRoot, filepath.Clean(artifactsDir)); under && relArt != "." {
+										logical = filepath.ToSlash(filepath.Join(relArt, primeCapturedParentDirName, parentRawID+".jsonl"))
+									}
+									if !seen[logical] &&
+										rawpath.Validate(logical, rawpath.DefaultMaxBytes) == nil &&
+										rawpath.ClaimEntry(logical, filePaths, directoryPaths) == nil {
+										seen[logical] = true
+										if !parser.RawCapturePathWithin(cleanRoot, resolved) &&
+											!parser.RawCapturePathWithin(canonicalRoot, resolved) &&
+											!slices.Contains(plan.SidecarRoots, parentDir) {
+											plan.SidecarRoots = append(plan.SidecarRoots, parentDir)
+										}
+										plan.Entries = append(plan.Entries, parser.RawCaptureEntry{
+											Path:       logical,
+											LocalPath:  resolved,
+											Appendable: false,
+										})
+									}
+								}
+							}
+							_ = parentRootFS.Close()
+						}
+					}
+				}
+			}
+		}
+	}
 	// Capture OMO senpi-task sidecar metadata (<stateDir>/tasks/<taskId>.json)
 	// alongside delegated child transcripts so hosted replay preserves parent
 	// linkage and task title.

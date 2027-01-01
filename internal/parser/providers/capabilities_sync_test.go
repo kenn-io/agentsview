@@ -212,6 +212,12 @@ func TestProviderSyncSemanticsDeclarations(t *testing.T) {
 		parser.AgentOMO: {
 			FingerprintHashRequiredForFreshness: true,
 		},
+		// OpenHands nested subagents fold ancestor base_state.json content into
+		// their fingerprint hash without inflating size, so freshness must
+		// compare the composite hash even when size and max mtime match.
+		parser.AgentOpenHands: {
+			FingerprintHashRequiredForFreshness: true,
+		},
 	}
 
 	for _, factory := range Factories() {

@@ -119,6 +119,19 @@ func ReconcileProviderHistory(
 		}
 		return mergeQwenPawHistory(ctx, candidate, prior, options)
 	}
+	// Preserve established Prime Agent parent attribution when the parent
+	// transcript is pruned from disk while the archived parent still owns
+	// the rolled-up usage.
+	if agent == parser.AgentPrimeAgent &&
+		candidate.Session.RelationshipType == string(parser.RelSubagent) &&
+		candidate.Session.SourceVersion == "prime-parent-missing" &&
+		prior.Session.SourceVersion == "prime-parent-attributed" {
+		suppressPrimeCandidateUsage(&candidate)
+		result.Candidate = candidate
+		result.Action = HistoryMerge
+		result.PriorContributed = true
+		return result, nil
+	}
 	if IsEmptiedTranscript(candidate) {
 		emptied := prior.Session.NextOrdinal > 0 || (candidate.Session.MessageCount == 0 && prior.Session.MessageCount > 0 &&
 			agent != parser.AgentCodebuff && agent != parser.AgentFreebuff)
@@ -963,4 +976,34 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 		return HistoryResult{}, err
 	}
 	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+}
+
+func suppressPrimeCandidateUsage(candidate *Candidate) {
+	for i := range candidate.Messages {
+		candidate.Messages[i].TokenUsage = nil
+		candidate.Messages[i].OutputTokens = 0
+		candidate.Messages[i].HasOutputTokens = false
+		candidate.Messages[i].ContextTokens = 0
+		candidate.Messages[i].HasContextTokens = false
+	}
+	for i := range candidate.Parsed.Messages {
+		candidate.Parsed.Messages[i].TokenUsage = nil
+		candidate.Parsed.Messages[i].OutputTokens = 0
+		candidate.Parsed.Messages[i].HasOutputTokens = false
+		candidate.Parsed.Messages[i].ContextTokens = 0
+		candidate.Parsed.Messages[i].HasContextTokens = false
+	}
+	candidate.Session.TotalOutputTokens = 0
+	candidate.Session.HasTotalOutputTokens = false
+	candidate.Session.PeakContextTokens = 0
+	candidate.Session.HasPeakContextTokens = false
+	candidate.Session.HasContextData = false
+	candidate.Session.SourceVersion = "prime-parent-attributed"
+	candidate.Parsed.Session.TotalOutputTokens = 0
+	candidate.Parsed.Session.HasTotalOutputTokens = false
+	candidate.Parsed.Session.PeakContextTokens = 0
+	candidate.Parsed.Session.HasPeakContextTokens = false
+	candidate.Parsed.Session.UsageEvents = nil
+	candidate.Parsed.Session.SourceVersion = "prime-parent-attributed"
+	candidate.Parsed.UsageEvents = nil
 }

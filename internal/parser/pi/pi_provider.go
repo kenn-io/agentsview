@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -109,6 +110,9 @@ func (p *piProvider) ChangedPathRelevance(
 		}
 		if !p.sources.PathAllowedByRoot(root, req.Path) {
 			continue
+		}
+		if p.Def.Type == parser.AgentOMO && isOMOTaskMetadataPath(root, req.Path) {
+			return parser.ChangedPathDataBearing, nil
 		}
 		if p.sources.SourcePathAllowedByDescendPath(root, req.Path) {
 			return parser.ChangedPathUnclassified, nil
@@ -412,11 +416,11 @@ func (p *piProvider) Fingerprint(
 	switch p.Def.Type {
 	case parser.AgentPrimeAgent:
 		if artifactsDir, parentRawID, isChild := primeAgentArtifactParentForRoots(path, p.Config.Roots); isChild {
-			attributed := primeParentHasAttributedChildUsage(
-				ctx, artifactsDir, parentRawID, nil, p.sidecarLookup(ctx, nil),
+			state := primeParentAttributionState(
+				ctx, artifactsDir, parentRawID, p.Config.Roots, nil, p.sidecarLookup(ctx, nil),
 			)
 			h := sha256.New()
-			_, _ = fmt.Fprintf(h, "%s\x00prime_parent_attributed=%t", fp.Hash, attributed)
+			_, _ = fmt.Fprintf(h, "%s\x00prime_parent_attribution=%d", fp.Hash, state)
 			fp.Hash = hex.EncodeToString(h.Sum(nil))
 		}
 	case parser.AgentOMO:
@@ -426,12 +430,11 @@ func (p *piProvider) Fingerprint(
 			if sidecar := p.sidecarLookup(ctx, nil); sidecar != nil {
 				data, _ = sidecar(recordPath)
 			} else if info, statErr := os.Stat(recordPath); statErr == nil && !info.IsDir() {
-				if mtime := info.ModTime().UnixNano(); mtime > fp.MTimeNS {
-					fp.MTimeNS = mtime
-				}
-				fp.Size += info.Size()
 				data, _ = os.ReadFile(recordPath)
 			}
+			// Fold task metadata into the hash only so fp.Size and fp.MTimeNS
+			// stay aligned with the persisted transcript stat metadata while
+			// FingerprintHashRequiredForFreshness catches any metadata update.
 			h := sha256.New()
 			_, _ = fmt.Fprintf(h, "%s\x00omo_task=", fp.Hash)
 			_, _ = h.Write(data)
@@ -611,6 +614,9 @@ func primeAgentDescendPath(root, path string) bool {
 		return false
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
+	if slices.Contains(parts, primeCapturedParentDirName) {
+		return false
+	}
 	if isPrimeAgentArtifactsRoot(root) {
 		return len(parts) <= 2
 	}
@@ -633,6 +639,9 @@ func isPrimeAgentSourcePath(root, path string) bool {
 		return false
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
+	if slices.Contains(parts, primeCapturedParentDirName) {
+		return false
+	}
 	if isPrimeAgentArtifactsRoot(root) {
 		return len(parts) == 3 && parts[0] != "" && parts[1] != ""
 	}
@@ -647,6 +656,24 @@ func isPrimeAgentSourcePath(root, path string) bool {
 
 func isOMOProjectsRoot(root string) bool {
 	return filepath.Base(filepath.Clean(root)) == "projects"
+}
+
+func isOMOTaskMetadataPath(root, path string) bool {
+	rel, ok := parser.RelUnder(root, path)
+	if !ok {
+		return false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if isOMOProjectsRoot(root) {
+		return len(parts) == 4 &&
+			parts[0] != "" &&
+			parts[1] == "senpi-task" &&
+			parts[2] == "tasks" &&
+			strings.HasSuffix(parts[3], ".json")
+	}
+	return len(parts) >= 2 &&
+		parts[len(parts)-2] == "tasks" &&
+		strings.HasSuffix(parts[len(parts)-1], ".json")
 }
 
 func omoDescendPath(root, path string) bool {

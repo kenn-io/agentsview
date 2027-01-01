@@ -366,6 +366,18 @@ func (w *Writer) reconcileProviderHistoryContext(
 					candidate.Session.ID, reason)
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
+		case parser.AgentPrimeAgent:
+			if candidate.Session.RelationshipType != string(parser.RelSubagent) ||
+				candidate.Session.SourceVersion != "prime-parent-missing" {
+				break
+			}
+			stored, err := w.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored != nil && stored.SourceVersion == "prime-parent-attributed" {
+				prior = &ingest.PriorSession{Session: *stored}
+			}
 		case parser.AgentVSCopilot:
 			store := w.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)

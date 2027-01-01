@@ -522,5 +522,8 @@ func openHandsProviderCapabilities() parser.Capabilities {
 			ToolResults:  parser.CapabilitySupported,
 			Model:        parser.CapabilitySupported,
 		},
+		Sync: parser.ProviderSyncSemantics{
+			FingerprintHashRequiredForFreshness: true,
+		},
 	}
 }

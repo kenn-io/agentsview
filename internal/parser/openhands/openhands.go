@@ -98,8 +98,9 @@ func OpenHandsSnapshot(path string) (parser.FileInfo, error) {
 	}
 
 	// Nested subagents inherit parent ID and fallback cwd from enclosing
-	// parent base_state.json files; fold ancestor base_state.json metadata
-	// into the fingerprint so later parent writes refresh the child.
+	// parent base_state.json files; fold ancestor base_state.json content
+	// into the fingerprint so backfilling, editing, or removing older
+	// ancestor metadata always refreshes descendants.
 	for depth, cur := 1, sessionDir; filepath.Base(filepath.Dir(cur)) == "subagents"; depth++ {
 		parentDir := filepath.Dir(filepath.Dir(cur))
 		parentBase := filepath.Join(parentDir, "base_state.json")
@@ -108,8 +109,10 @@ func OpenHandsSnapshot(path string) (parser.FileInfo, error) {
 			if mtime > maxMtime {
 				maxMtime = mtime
 			}
+			data, _ := os.ReadFile(parentBase)
+			sum := sha256.Sum256(data)
 			manifest = append(manifest, fmt.Sprintf(
-				"ancestor%d/base_state.json:%d:%d", depth, info.Size(), mtime,
+				"ancestor%d/base_state.json:%d:%d:%x", depth, info.Size(), mtime, sum,
 			))
 		} else {
 			manifest = append(manifest, fmt.Sprintf("ancestor%d/base_state.json:absent", depth))
