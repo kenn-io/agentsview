@@ -50,10 +50,9 @@ func TestClaudeIncrementalLookupQueryPlansUseIndexes(t *testing.T) {
 			name: "web search response messages",
 			sql: `SELECT id, ordinal, COALESCE(token_usage, '')
 				FROM messages
-				WHERE session_id = ? AND claude_message_id = ?
-				  AND claude_message_id != '' AND has_output_tokens != 0`,
+				WHERE session_id = ? AND claude_message_id = ? AND claude_message_id != ''`,
 			args:      []any{"s1", "msg_1"},
-			wantIndex: "idx_messages_claude_output",
+			wantIndex: "idx_messages_session_claude_msg",
 		},
 		{
 			name: "web search tool calls by message id",

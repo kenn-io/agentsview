@@ -319,6 +319,11 @@ func (fp *Processor) claudeStoredAppendState(
 	}
 	state.tailTimestamp, _ = db.ParseStoredTimestamp(tailTimestamp)
 	state.endedAt, _ = db.ParseStoredTimestamp(sessionEndedAt)
+	// Omitted trailing tool_result rows advance sessions.ended_at without
+	// leaving a row in messages, so tailTimestamp must be at least endedAt.
+	if state.endedAt.After(state.tailTimestamp) {
+		state.tailTimestamp = state.endedAt
+	}
 	links, lerr := fp.Writer.DB.GetSessionPRLinkURLs(ctx, inc.ID)
 	if lerr != nil {
 		return state, fmt.Errorf("read stored Claude pr links: %w", lerr)
@@ -643,7 +648,7 @@ func (fp *Processor) tryIncrementalJSONL(
 	terminationStatus := parsed.terminationStatus
 	cursor := parsed.cursor
 
-	if agent == parser.AgentClaude && len(webSearchCounts) > 0 {
+	if agent == parser.AgentClaude && (len(webSearchCounts) > 0 || hasUnbilledClaudeResponseIDs(newMsgs)) {
 		wsUpdates, wsOK, wsErr := fp.resolveClaudeWebSearchUpdates(ctx, inc.ID, newMsgs, webSearchCounts)
 		if wsErr != nil {
 			lease.Release()
@@ -1083,6 +1088,21 @@ func (fp *Processor) tryIncrementalJSONL(
 	}, true
 }
 
+// hasUnbilledClaudeResponseIDs reports whether newMsgs includes any assistant
+// row carrying a claude_message_id whose token usage does not yet have a
+// nonzero web_search_requests count. Such a row could continue an earlier
+// stored response that already billed WebSearch calls.
+func hasUnbilledClaudeResponseIDs(newMsgs []parser.ParsedMessage) bool {
+	for i := range newMsgs {
+		if newMsgs[i].ClaudeMessageID != "" &&
+			len(newMsgs[i].TokenUsage) > 0 &&
+			claude.UsageWebSearchRequests(string(newMsgs[i].TokenUsage)) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // resolveClaudeWebSearchUpdates applies billed WebSearch searchCount values
 // from an incremental append to the affected Claude response rows without a
 // full parse whenever every WebSearch tool call in each affected response is
@@ -1150,6 +1170,35 @@ func (fp *Processor) resolveClaudeWebSearchUpdates(
 			}
 		} else {
 			targets[responseTarget{storedOrdinal: ord, newMsgIdx: -1}] = struct{}{}
+		}
+	}
+
+	for i := range newMsgs {
+		if newMsgs[i].ClaudeMessageID == "" || len(newMsgs[i].TokenUsage) == 0 {
+			continue
+		}
+		if claude.UsageWebSearchRequests(string(newMsgs[i].TokenUsage)) > 0 {
+			continue
+		}
+		t := responseTarget{
+			claudeMessageID: newMsgs[i].ClaudeMessageID,
+			storedOrdinal:   -1,
+			newMsgIdx:       -1,
+		}
+		if _, already := targets[t]; already {
+			continue
+		}
+		stored, err := fp.Writer.DB.LookupClaudeResponseWebSearchState(ctx, sessionID, t.claudeMessageID, -1)
+		if err != nil {
+			return nil, false, err
+		}
+		if len(stored.WebSearchIDs) > 0 {
+			return nil, false, nil
+		}
+		for _, row := range stored.Messages {
+			if claude.UsageWebSearchRequests(row.TokenUsage) > 0 {
+				return nil, false, nil
+			}
 		}
 	}
 

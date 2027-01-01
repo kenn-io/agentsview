@@ -280,11 +280,47 @@ func (db *DB) PlanClaudeLateHookSplice(
 			i++
 		}
 	}
-	for ; j < len(hookTimes); j++ {
-		if spliceFrom == nextOrdinal {
-			hookOrdinals[j] = nextOrdinal + j
-		} else {
-			// A hook that sorted after every tail row cannot land before the tail.
+	if j < len(hookTimes) {
+		trailingGap := nextOrdinal
+		if len(tail) > 0 {
+			trailingGap = nextOrdinal - (tail[len(tail)-1].ordinal + 1)
+		}
+		switch {
+		case trailingGap == 0:
+			for ; j < len(hookTimes); j++ {
+				if spliceFrom == nextOrdinal {
+					hookOrdinals[j] = nextOrdinal + j
+				} else {
+					// A hook that sorted after every tail row cannot land before the tail.
+					return ClaudeLateHookPlan{}, false, nil
+				}
+			}
+		case trailingGap == 1 && len(tail) > 0:
+			resTS, ok, err := resolveGapResultTS(tail[len(tail)-1], tailRow{})
+			if err != nil {
+				return ClaudeLateHookPlan{}, false, err
+			}
+			if !ok {
+				return ClaudeLateHookPlan{}, false, nil
+			}
+			for ; j < len(hookTimes); j++ {
+				if hookTimes[j].Before(resTS) {
+					if spliceFrom == nextOrdinal {
+						spliceFrom = nextOrdinal - 1
+					} else if spliceFrom < nextOrdinal-1 {
+						return ClaudeLateHookPlan{}, false, nil
+					}
+					hookOrdinals[j] = (nextOrdinal - 1) + j
+				} else {
+					if spliceFrom < nextOrdinal-1 {
+						return ClaudeLateHookPlan{}, false, nil
+					}
+					hookOrdinals[j] = nextOrdinal + j
+				}
+			}
+		default:
+			// Multi-row or unresolved trailing gap cannot be ordered without
+			// reading the transcript.
 			return ClaudeLateHookPlan{}, false, nil
 		}
 	}
@@ -494,8 +530,9 @@ func (db *DB) LookupClaudeToolCallByUseID(
 
 // LookupClaudeResponseWebSearchState loads the stored assistant rows and
 // WebSearch tool_use IDs belonging to one Claude response using indexed seeks
-// (idx_messages_claude_output and idx_tool_calls_message) so lookup work stays
-// O(response) regardless of session length.
+// (idx_messages_session_claude_msg and idx_tool_calls_message) so lookup work
+// stays O(response) regardless of session length and includes response rows
+// even when output_tokens is zero or usage is absent.
 func (db *DB) LookupClaudeResponseWebSearchState(
 	ctx context.Context, sessionID, claudeMessageID string, singleOrdinal int,
 ) (ClaudeWebSearchResponseState, error) {
@@ -505,14 +542,13 @@ func (db *DB) LookupClaudeResponseWebSearchState(
 		err     error
 	)
 	if claudeMessageID != "" {
-		// Omit ORDER BY ordinal ASC so SQLite picks idx_messages_claude_output
+		// Omit ORDER BY ordinal ASC so SQLite picks idx_messages_session_claude_msg
 		// on (session_id, claude_message_id) instead of scanning the session
 		// through idx_messages_session_ordinal; sort the small result in Go.
 		msgRows, err = db.Reader().QueryContext(ctx, `
 			SELECT id, ordinal, COALESCE(token_usage, '')
 			FROM messages
-			WHERE session_id = ? AND claude_message_id = ?
-			  AND claude_message_id != '' AND has_output_tokens != 0`,
+			WHERE session_id = ? AND claude_message_id = ? AND claude_message_id != ''`,
 			sessionID, claudeMessageID,
 		)
 	} else {
@@ -527,7 +563,6 @@ func (db *DB) LookupClaudeResponseWebSearchState(
 		return state, fmt.Errorf("querying response usage for %s: %w", sessionID, err)
 	}
 	defer msgRows.Close()
-	seenMsgIDs := make(map[int64]struct{})
 	var msgIDs []int64
 	for msgRows.Next() {
 		var row ClaudeStoredMessageUsage
@@ -535,31 +570,10 @@ func (db *DB) LookupClaudeResponseWebSearchState(
 			return state, fmt.Errorf("scanning response usage for %s: %w", sessionID, err)
 		}
 		state.Messages = append(state.Messages, row)
-		seenMsgIDs[row.ID] = struct{}{}
 		msgIDs = append(msgIDs, row.ID)
 	}
 	if err := msgRows.Err(); err != nil {
 		return state, fmt.Errorf("reading response usage for %s: %w", sessionID, err)
-	}
-	// If singleOrdinal was provided for a claudeMessageID response whose tool_use
-	// row had has_output_tokens = 0, include it via idx_messages_session_ordinal.
-	if claudeMessageID != "" && singleOrdinal >= 0 {
-		var extra ClaudeStoredMessageUsage
-		var msgCID string
-		err := db.Reader().QueryRowContext(ctx, `
-			SELECT id, ordinal, COALESCE(token_usage, ''), COALESCE(claude_message_id, '')
-			FROM messages
-			WHERE session_id = ? AND ordinal = ?`,
-			sessionID, singleOrdinal,
-		).Scan(&extra.ID, &extra.Ordinal, &extra.TokenUsage, &msgCID)
-		if err == nil && msgCID == claudeMessageID {
-			if _, ok := seenMsgIDs[extra.ID]; !ok {
-				state.Messages = append(state.Messages, extra)
-				msgIDs = append(msgIDs, extra.ID)
-			}
-		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return state, fmt.Errorf("querying response hint row %s/%d: %w", sessionID, singleOrdinal, err)
-		}
 	}
 	if len(msgIDs) == 0 {
 		return state, nil

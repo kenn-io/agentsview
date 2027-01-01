@@ -1,6 +1,7 @@
 package sync_test
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
@@ -365,4 +367,250 @@ func TestIncrementalSync_ClaudeLateHookStopsAtTailCap(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, msgs, 261)
 	assert.Equal(t, "hook_success", msgs[1].SourceSubtype)
+}
+
+func TestIncrementalSync_ClaudeWebSearchEarlierZeroOutputRowMatchesFullParse(t *testing.T) {
+	env := syncenv.Setup(t)
+	// Sync 1 stores a1 (msg_1, toolu_s1) with output_tokens: 0 and its result (2).
+	initial := testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"u1","timestamp":"2026-07-30T10:00:00Z","message":{"content":"search twice"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-07-30T10:00:01Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_s1","name":"WebSearch","input":{"query":"first"}}],"usage":{"input_tokens":10,"output_tokens":0}}}`,
+		`{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2026-07-30T10:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s1","content":"hits"}]},"toolUseResult":{"query":"first","searchCount":2}}`,
+	)
+	path := env.WriteClaudeSession(t, "proj", "ws-zero-out.jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	// Sync 2 appends a2 (same msg_1, toolu_s2) with output_tokens: 5 and result (3).
+	// Total billed searches for msg_1 must be 5 (not 3), matching full import.
+	appendClaudeSplitLines(t, path, testjsonl.JoinJSONL(
+		`{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-07-30T10:00:03Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_s2","name":"WebSearch","input":{"query":"second"}}],"usage":{"input_tokens":10,"output_tokens":5,"server_tool_use":{"web_search_requests":0}}}}`,
+		`{"type":"user","uuid":"u3","parentUuid":"a2","timestamp":"2026-07-30T10:00:04Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s2","content":"more hits"}]},"toolUseResult":{"query":"second","searchCount":3}}`,
+	))
+	env.Engine.SyncPaths([]string{path})
+
+	finalBytes, err := os.ReadFile(path)
+	require.NoError(t, err)
+	freshEnv := syncenv.Setup(t)
+	freshEnv.WriteClaudeSession(t, "proj", "ws-zero-out.jsonl", string(finalBytes))
+	require.Equal(t, 1, freshEnv.Engine.SyncAll(t.Context(), nil).Synced)
+
+	incMsgs, err := env.DB.GetAllMessages(t.Context(), "ws-zero-out")
+	require.NoError(t, err)
+	fullMsgs, err := freshEnv.DB.GetAllMessages(t.Context(), "ws-zero-out")
+	require.NoError(t, err)
+	require.Len(t, incMsgs, len(fullMsgs))
+	for i := range fullMsgs {
+		assert.Equal(t,
+			gjson.GetBytes(fullMsgs[i].TokenUsage, "server_tool_use.web_search_requests").Int(),
+			gjson.GetBytes(incMsgs[i].TokenUsage, "server_tool_use.web_search_requests").Int(),
+			"ordinal %d web_search_requests mismatch", fullMsgs[i].Ordinal,
+		)
+	}
+	assert.Equal(t, int64(5), gjson.GetBytes(incMsgs[len(incMsgs)-1].TokenUsage, "server_tool_use.web_search_requests").Int())
+}
+
+func TestIncrementalSync_ClaudeWebSearchResponseContinuationWithDifferentToolMatchesFullParse(t *testing.T) {
+	env := syncenv.Setup(t)
+	initial := testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"u1","timestamp":"2026-07-30T10:00:00Z","message":{"content":"search then run"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-07-30T10:00:01Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_s1","name":"WebSearch","input":{"query":"first"}}],"usage":{"input_tokens":10,"output_tokens":5,"server_tool_use":{"web_search_requests":0}}}}`,
+		`{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2026-07-30T10:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s1","content":"hits"}]},"toolUseResult":{"query":"first","searchCount":2}}`,
+	)
+	path := env.WriteClaudeSession(t, "proj", "ws-continue-other.jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	// Sync 2 continues msg_1 with a Bash tool call and no new WebSearch result.
+	appendClaudeSplitLines(t, path, testjsonl.JoinJSONL(
+		`{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-07-30T10:00:03Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_b1","name":"Bash","input":{"command":"echo ok"}}],"usage":{"input_tokens":10,"output_tokens":5,"server_tool_use":{"web_search_requests":0}}}}`,
+	))
+	env.Engine.SyncPaths([]string{path})
+
+	finalBytes, err := os.ReadFile(path)
+	require.NoError(t, err)
+	freshEnv := syncenv.Setup(t)
+	freshEnv.WriteClaudeSession(t, "proj", "ws-continue-other.jsonl", string(finalBytes))
+	require.Equal(t, 1, freshEnv.Engine.SyncAll(t.Context(), nil).Synced)
+
+	incMsgs, err := env.DB.GetAllMessages(t.Context(), "ws-continue-other")
+	require.NoError(t, err)
+	fullMsgs, err := freshEnv.DB.GetAllMessages(t.Context(), "ws-continue-other")
+	require.NoError(t, err)
+	require.Len(t, incMsgs, 3)
+	require.Len(t, fullMsgs, 3)
+	assert.Equal(t, int64(2), gjson.GetBytes(incMsgs[1].TokenUsage, "server_tool_use.web_search_requests").Int())
+	assert.Equal(t, int64(2), gjson.GetBytes(incMsgs[2].TokenUsage, "server_tool_use.web_search_requests").Int())
+	assert.Equal(t, gjson.GetBytes(fullMsgs[2].TokenUsage, "server_tool_use.web_search_requests").Int(), gjson.GetBytes(incMsgs[2].TokenUsage, "server_tool_use.web_search_requests").Int())
+}
+
+func TestIncrementalSync_ClaudeLateHookBeforeFilteredTrailingToolResultMatchesFullParse(t *testing.T) {
+	logs := testutil.CaptureLog(t)
+	env := syncenv.Setup(t)
+	// Sync 1 ends with a paired tool_result at 10:00:05Z (omitted from messages).
+	initial := testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"u1","timestamp":"2026-07-30T10:00:00Z","message":{"content":"run tool"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-07-30T10:00:01Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls"}}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2026-07-30T10:00:05Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}}`,
+	)
+	path := env.WriteClaudeSession(t, "proj", "trailing-tool-gap.jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	// Sync 2 appends a hook timestamped at 10:00:03Z (before omitted u2 at 10:00:05Z).
+	logs.Take()
+	appendClaudeSplitLines(t, path, testjsonl.JoinJSONL(
+		`{"type":"attachment","uuid":"h1","parentUuid":"a1","timestamp":"2026-07-30T10:00:03Z","attachment":{"type":"hook_success","hookName":"pre-result","hookEvent":"PreToolUse","stdout":"ok"}}`,
+	))
+	env.Engine.SyncPaths([]string{path})
+	assert.NotContains(t, logs.String(), "full parse claude")
+
+	finalBytes, err := os.ReadFile(path)
+	require.NoError(t, err)
+	freshEnv := syncenv.Setup(t)
+	freshEnv.WriteClaudeSession(t, "proj", "trailing-tool-gap.jsonl", string(finalBytes))
+	require.Equal(t, 1, freshEnv.Engine.SyncAll(t.Context(), nil).Synced)
+
+	incMsgs, err := env.DB.GetAllMessages(t.Context(), "trailing-tool-gap")
+	require.NoError(t, err)
+	fullMsgs, err := freshEnv.DB.GetAllMessages(t.Context(), "trailing-tool-gap")
+	require.NoError(t, err)
+	require.Len(t, incMsgs, len(fullMsgs))
+	for i := range fullMsgs {
+		assert.Equal(t, fullMsgs[i].Ordinal, incMsgs[i].Ordinal)
+		assert.Equal(t, fullMsgs[i].SourceSubtype, incMsgs[i].SourceSubtype)
+	}
+	assert.Equal(t, 2, incMsgs[2].Ordinal)
+
+	incSess, err := env.DB.GetSession(t.Context(), "trailing-tool-gap")
+	require.NoError(t, err)
+	fullSess, err := freshEnv.DB.GetSession(t.Context(), "trailing-tool-gap")
+	require.NoError(t, err)
+	assert.Equal(t, fullSess.EndedAt, incSess.EndedAt)
+}
+
+func TestIncrementalSync_ClaudeDelayedPromptBeforeExistingHookMatchesFullParse(t *testing.T) {
+	env := syncenv.Setup(t)
+	initial := testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"u1","timestamp":"2026-07-30T10:00:00Z","message":{"content":"start"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-07-30T10:00:01Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"attachment","uuid":"h1","parentUuid":"a1","timestamp":"2026-07-30T10:00:05Z","attachment":{"type":"hook_success","hookName":"stop","hookEvent":"Stop","stdout":"late"}}`,
+	)
+	path := env.WriteClaudeSession(t, "proj", "delayed-prompt.jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	// Append a delayed user prompt timestamped before the stored hook h1.
+	appendClaudeSplitLines(t, path, testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2026-07-30T10:00:03Z","message":{"content":"delayed prompt"}}`,
+	))
+	env.Engine.SyncPaths([]string{path})
+
+	finalBytes, err := os.ReadFile(path)
+	require.NoError(t, err)
+	freshEnv := syncenv.Setup(t)
+	freshEnv.WriteClaudeSession(t, "proj", "delayed-prompt.jsonl", string(finalBytes))
+	require.Equal(t, 1, freshEnv.Engine.SyncAll(t.Context(), nil).Synced)
+
+	incMsgs, err := env.DB.GetAllMessages(t.Context(), "delayed-prompt")
+	require.NoError(t, err)
+	fullMsgs, err := freshEnv.DB.GetAllMessages(t.Context(), "delayed-prompt")
+	require.NoError(t, err)
+	require.Len(t, incMsgs, len(fullMsgs))
+	for i := range fullMsgs {
+		assert.Equal(t, fullMsgs[i].Ordinal, incMsgs[i].Ordinal)
+		assert.Equal(t, fullMsgs[i].Role, incMsgs[i].Role)
+		assert.Equal(t, fullMsgs[i].SourceSubtype, incMsgs[i].SourceSubtype)
+	}
+}
+
+func TestIncrementalSync_ClaudeTrashedMainWithSurvivingForkSkipsParentlessHookAndPREndedAt(t *testing.T) {
+	env := syncenv.Setup(t)
+	// Four user turns on the main branch after a1 produce a real DAG fork session.
+	initial := testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"u1","timestamp":"2026-07-30T10:00:00Z","message":{"content":"root"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-07-30T10:00:01Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","content":[{"type":"text","text":"shared reply"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2026-07-30T10:00:02Z","message":{"content":"main 1"}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-07-30T10:00:03Z","message":{"id":"msg_2","model":"claude-sonnet-4-5","content":[{"type":"text","text":"r1"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"user","uuid":"u3","parentUuid":"a2","timestamp":"2026-07-30T10:00:04Z","message":{"content":"main 2"}}`,
+		`{"type":"assistant","uuid":"a3","parentUuid":"u3","timestamp":"2026-07-30T10:00:05Z","message":{"id":"msg_3","model":"claude-sonnet-4-5","content":[{"type":"text","text":"r2"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"user","uuid":"u4","parentUuid":"a3","timestamp":"2026-07-30T10:00:06Z","message":{"content":"main 3"}}`,
+		`{"type":"assistant","uuid":"a4","parentUuid":"u4","timestamp":"2026-07-30T10:00:07Z","message":{"id":"msg_4","model":"claude-sonnet-4-5","content":[{"type":"text","text":"r3"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"user","uuid":"u5","parentUuid":"a4","timestamp":"2026-07-30T10:00:08Z","message":{"content":"main 4"}}`,
+		`{"type":"assistant","uuid":"a5","parentUuid":"u5","timestamp":"2026-07-30T10:00:09Z","message":{"id":"msg_5","model":"claude-sonnet-4-5","content":[{"type":"text","text":"r4"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"user","uuid":"uf1","parentUuid":"a1","timestamp":"2026-07-30T10:00:10Z","message":{"content":"fork prompt"}}`,
+		`{"type":"assistant","uuid":"af1","parentUuid":"uf1","timestamp":"2026-07-30T10:00:11Z","message":{"id":"msg_f1","model":"claude-sonnet-4-5","content":[{"type":"text","text":"fork end"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	path := env.WriteClaudeSession(t, "proj", "fork-trashed-main.jsonl", initial)
+	require.Equal(t, 2, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	// Find the surviving fork session ID and soft-delete the main session.
+	page, err := env.DB.ListSessions(t.Context(), db.SessionFilter{IncludeChildren: true, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 2)
+	var forkID string
+	for _, s := range page.Sessions {
+		if s.ID != "fork-trashed-main" {
+			forkID = s.ID
+		}
+	}
+	require.NotEmpty(t, forkID)
+	require.NoError(t, env.DB.SoftDeleteSession(t.Context(), "fork-trashed-main"))
+
+	forkBefore, err := env.DB.GetSession(t.Context(), forkID)
+	require.NoError(t, err)
+	msgsBefore, err := env.DB.GetAllMessages(t.Context(), forkID)
+	require.NoError(t, err)
+
+	// Append a parentless hook and a pr-link with later timestamps.
+	appendClaudeSplitLines(t, path, testjsonl.JoinJSONL(
+		`{"type":"attachment","uuid":"h-orphan","timestamp":"2026-07-30T10:00:20Z","attachment":{"type":"hook_success","hookName":"main-only","hookEvent":"Stop","stdout":"main"}}`,
+		`{"type":"pr-link","prNumber":77,"prUrl":"https://github.com/owner/repo/pull/77","prRepository":"owner/repo","timestamp":"2026-07-30T10:00:22Z"}`,
+	))
+	env.Engine.SyncPaths([]string{path})
+
+	forkAfter, err := env.DB.GetSession(t.Context(), forkID)
+	require.NoError(t, err)
+	msgsAfter, err := env.DB.GetAllMessages(t.Context(), forkID)
+	require.NoError(t, err)
+	assert.Len(t, msgsAfter, len(msgsBefore), "parentless hook must not leak into surviving fork")
+	assert.Equal(t, forkBefore.EndedAt, forkAfter.EndedAt, "PR-link append must not advance surviving fork ended_at")
+}
+
+func TestIncrementalSync_ClaudeToolPRLinkAfterBranchPushMatchesFullParseOrder(t *testing.T) {
+	env := syncenv.Setup(t)
+	// Sync 1 has structured PR #1 and a branch_push PR #42.
+	initial := testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"u1","timestamp":"2026-07-30T10:00:00Z","message":{"content":"push branch"}}`,
+		`{"type":"pr-link","prNumber":1,"prUrl":"https://github.com/owner/repo/pull/1","prRepository":"owner/repo","timestamp":"2026-07-30T10:00:01Z"}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-07-30T10:00:02Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"git push -u origin feat/demo"}}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2026-07-30T10:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"To https://github.com/owner/repo.git\n * [new branch] feat/demo -> feat/demo\nremote: https://github.com/owner/repo/pull/42"}]}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-07-30T10:00:04Z","message":{"id":"msg_2","model":"claude-sonnet-4-5","stop_reason":"end_turn","content":[{"type":"text","text":"pushed"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	path := env.WriteClaudeSession(t, "proj", "tool-after-push-pr.jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	// Attach branch-push PR #42 directly (simulating branch push enrichment).
+	_, err := env.DB.Writer().Exec(t.Context(),
+		`INSERT INTO branch_pushes (session_id, repo, branch, call_at, pr_links) VALUES (?, ?, ?, ?, ?)`,
+		"tool-after-push-pr", "owner/repo", "feat/demo", "2026-07-30T10:00:02Z",
+		`[{"host":"github.com","repository":"owner/repo","number":42,"url":"https://github.com/owner/repo/pull/42"}]`,
+	)
+	require.NoError(t, err)
+	require.NoError(t, env.DB.Update(t.Context(), func(tx *sql.Tx) error {
+		return db.RefreshSessionPromptPRLinksTx(t.Context(), tx, "tool-after-push-pr")
+	}))
+	assert.Equal(t, []string{
+		"https://github.com/owner/repo/pull/1",
+		"https://github.com/owner/repo/pull/42",
+	}, storedPRURLs(t, env.DB, "tool-after-push-pr"))
+
+	// Sync 2 appends a tool-derived PR #83. Group order must be structured (#1),
+	// tools (#83), then branch pushes (#42).
+	appendClaudeSplitLines(t, path, testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"u3","parentUuid":"a2","timestamp":"2026-07-30T10:00:05Z","message":{"content":"inspect 83"}}`,
+		`{"type":"assistant","uuid":"a3","parentUuid":"u3","timestamp":"2026-07-30T10:00:06Z","message":{"id":"msg_3","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_2","name":"Bash","input":{"command":"gh pr view 83 -R owner/repo"}}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	))
+	env.Engine.SyncPaths([]string{path})
+
+	assert.Equal(t, []string{
+		"https://github.com/owner/repo/pull/1",
+		"https://github.com/owner/repo/pull/83",
+		"https://github.com/owner/repo/pull/42",
+	}, storedPRURLs(t, env.DB, "tool-after-push-pr"))
 }

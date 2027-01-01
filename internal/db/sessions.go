@@ -2988,18 +2988,21 @@ func (db *DB) StoredCommandExit(ctx context.Context, id, callID string) (*parser
 func (db *DB) GetSessionForIncremental(ctx context.Context,
 	path, agent string,
 ) (*IncrementalInfo, bool) {
-	// Bail out if the file maps to more than one session
-	// (Claude fork/subagent splits).
-	var count int
+	// Bail out if the file maps to more than one session (Claude
+	// fork/subagent splits), including when one branch was trashed:
+	// the file on disk still contains multiple branches whose file-level
+	// records (parentless hooks, PR links) cannot be assigned to a
+	// surviving fork without a full parse.
+	var totalCount, activeCount int
 	err := db.Reader().QueryRow(ctx,
-		`SELECT COUNT(*) FROM sessions
+		`SELECT COUNT(*), COALESCE(SUM(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END), 0)
+		 FROM sessions
 		 WHERE file_path = ?
 		   AND agent = ?
-		   AND deleted_at IS NULL
 		   AND source_missing_at IS NULL`, path,
 		agent,
-	).Scan(&count)
-	if err != nil || count != 1 {
+	).Scan(&totalCount, &activeCount)
+	if err != nil || totalCount != 1 || activeCount != 1 {
 		return nil, false
 	}
 
