@@ -3510,5 +3510,26 @@
   "settings_recall_test_needed": "Bu modeli yoxlamaq üçün Yoxla düyməsinə basın.",
   "settings_recall_save_failed": "Yada salma ayarlarını saxlamaq alınmadı.",
   "settings_recall_restart_notice": "Yada salmanı dəyişmək AgentsView-u yenidən başladır və bu səhifəni yenidən yükləyir. Əvvəlcə digər ayarları saxlayın.",
-  "recall_page_set_up": "Yada salmanı qur"
+  "recall_page_set_up": "Yada salmanı qur",
+  "settings_screenshots_title": "Ekran şəkli axtarışı",
+  "settings_screenshots_description": "Sessiyaları ekran şəkillərindəki mətnə görə tapın.",
+  "settings_screenshots_paused": "Fasilədədir",
+  "settings_screenshots_resume": "Davam et",
+  "settings_screenshots_pause": "Fasilə ver",
+  "settings_screenshots_download": "Ən çox {size} yükləyir",
+  "settings_screenshots_download_tiny": "Ən çox {size} yükləyir. NVIDIA kartı və ya Apple silicon olmadıqda daha sürətli oxuyucu istifadə olunur. O, kiçik mətni və ID-ləri qaçıra bilər.",
+  "settings_screenshots_downloaded_tiny": "Artıq bu kompüterdədir. NVIDIA kartı və ya Apple silicon olmadıqda daha sürətli oxuyucu istifadə olunur. O, kiçik mətni və ID-ləri qaçıra bilər.",
+  "settings_screenshots_downloading": "Yüklənir, təxminən {size}",
+  "settings_screenshots_scanning": "Ekran şəkilləri axtarılır",
+  "settings_screenshots_left": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} ekran şəkli qalıb",
+        "countPlural=other": "{countLabel} ekran şəkli qalıb"
+      }
+    }
+  ],
+  "settings_search_keywords_screenshots": "ekran şəkli təsvir mətn OCR"
 }

@@ -23,6 +23,7 @@
   import DateRangeSettings from "./DateRangeSettings.svelte";
   import EmbeddingsSettings from "./EmbeddingsSettings.svelte";
   import RecallSettings from "./RecallSettings.svelte";
+  import ScreenshotSearchSettings from "./ScreenshotSearchSettings.svelte";
   import PrivacyStorageSettings from "./PrivacyStorageSettings.svelte";
   import GithubSettings from "./GithubSettings.svelte";
   import LanguageSettings from "./LanguageSettings.svelte";
@@ -160,6 +161,8 @@
                 <PrivacyStorageSettings />
               {:else if meta.id === "embeddings"}
                 <EmbeddingsSettings />
+              {:else if meta.id === "screenshot-search"}
+                <ScreenshotSearchSettings />
               {:else if meta.id === "recall"}
                 <RecallSettings />
               {:else if meta.id === "github"}

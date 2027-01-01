@@ -3523,5 +3523,26 @@
   "settings_recall_test_needed": "Click Test to check this model.",
   "settings_recall_save_failed": "Couldn't save Recall settings.",
   "settings_recall_restart_notice": "Changing Recall restarts AgentsView and reloads this page. Save other settings first.",
-  "recall_page_set_up": "Set up Recall"
+  "recall_page_set_up": "Set up Recall",
+  "settings_screenshots_title": "Screenshot search",
+  "settings_screenshots_description": "Find sessions by the text in screenshots.",
+  "settings_screenshots_paused": "Paused",
+  "settings_screenshots_resume": "Resume",
+  "settings_screenshots_pause": "Pause",
+  "settings_screenshots_download": "Downloads up to {size}",
+  "settings_screenshots_download_tiny": "Downloads up to {size}. Without an NVIDIA card or Apple silicon, a faster reader is used. It can miss small text and IDs.",
+  "settings_screenshots_downloaded_tiny": "Already on this computer. Without an NVIDIA card or Apple silicon, a faster reader is used. It can miss small text and IDs.",
+  "settings_screenshots_downloading": "Downloading, about {size}",
+  "settings_screenshots_scanning": "Looking for screenshots",
+  "settings_screenshots_left": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} screenshot left",
+        "countPlural=other": "{countLabel} screenshots left"
+      }
+    }
+  ],
+  "settings_search_keywords_screenshots": "screenshot image picture text OCR"
 }

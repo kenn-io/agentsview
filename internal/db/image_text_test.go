@@ -420,3 +420,38 @@ func TestPendingImageTextRecentFirst(t *testing.T) {
 		hashes["old event"], hashes["old call"], hashes["old prompt"],
 	}, pending)
 }
+
+func TestCountPendingImageText(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := coretest.Open(t)
+	identity, err := ocr.NewIdentity("test", "reader", "1")
+	require.NoError(t, err)
+	_, scanning, err := d.CountPendingImageText(ctx, identity.Fingerprint, false)
+	require.NoError(t, err)
+	require.True(t, scanning)
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	for _, id := range []string{"one", "two"} {
+		coretest.InsertSession(t, d, id, "demo")
+		require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: id, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: coretest.TestInlineImageContent()}}}}))
+	}
+	other, err := ocr.NewIdentity("test", "other", "1")
+	require.NoError(t, err)
+	hashes, _, err := d.PendingImageText(ctx, identity.Fingerprint, time.Now(), 10, false)
+	require.NoError(t, err)
+	hashes = append(hashes, insertDistinctImage(t, d, "one", 1), insertDistinctImage(t, d, "one", 2))
+	for _, hash := range hashes {
+		require.NoError(t, d.SaveImageText(ctx, hash, identity, "", true))
+	}
+	left, _, err := d.CountPendingImageText(ctx, identity.Fingerprint, false)
+	require.NoError(t, err)
+	require.Equal(t, 3, left)
+	require.NoError(t, d.SaveImageText(ctx, hashes[0], other, "done", false))
+	require.NoError(t, d.SaveImageText(ctx, hashes[1], other, "", false))
+	for skip, want := range map[bool]int{true: 2, false: 3} {
+		left, scanning, err := d.CountPendingImageText(ctx, identity.Fingerprint, skip)
+		require.NoError(t, err)
+		require.False(t, scanning)
+		require.Equal(t, want, left)
+	}
+}
