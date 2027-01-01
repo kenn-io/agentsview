@@ -290,8 +290,7 @@ func TranscriptMayContainDamagedJSONL() string {
 
 func transcriptMayContainDamagedJSONL(agent, path string) bool {
 	agentType := parser.AgentType(agent)
-	if !isPlainTranscript(agentType, path) &&
-		(agentType != parser.AgentCopilot || filepath.Ext(path) != ".jsonl") {
+	if !isPlainTranscript(agentType, path) {
 		return true
 	}
 	if transcriptHasExternalInputs(agentType, path) {
@@ -336,8 +335,14 @@ func transcriptHasExternalInputs(agentType parser.AgentType, path string) bool {
 	switch agentType {
 	case parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter:
 		return !codexSupplementaryInputsAbsent(path)
-	case parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentPrimeAgent, parser.AgentStepCode, parser.AgentDirectAPI:
+	case parser.AgentPi, parser.AgentOMO, parser.AgentPrimeAgent, parser.AgentStepCode, parser.AgentDirectAPI:
 		return filepath.Base(path) == "session.jsonl"
+	case parser.AgentOMP:
+		if filepath.Base(path) == "session.jsonl" {
+			return true
+		}
+		info, err := os.Stat(filepath.Dir(path) + ".jsonl")
+		return err == nil && info.Mode().IsRegular()
 	case parser.AgentClaude, parser.AgentOpenClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate:
 		return strings.HasPrefix(filepath.Base(path), "agent-")
 	default:

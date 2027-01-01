@@ -761,6 +761,16 @@ func TestTranscriptMayContainDamagedJSONL(t *testing.T) {
 	require.NoError(t, os.WriteFile(forkedPath, []byte(
 		"{\"type\":\"session_meta\",\"payload\":{\"forked_from_id\":\"parent-1\"}}\n",
 	), 0o644))
+	ompParentPath := filepath.Join(dir, "omp-parent.jsonl")
+	require.NoError(t, os.WriteFile(ompParentPath, []byte(
+		"{\"type\":\"session\",\"id\":\"parent-1\"}\n",
+	), 0o644))
+	ompChildDir := filepath.Join(dir, "omp-parent")
+	require.NoError(t, os.MkdirAll(ompChildDir, 0o755))
+	ompChildPath := filepath.Join(ompChildDir, "Scout.jsonl")
+	require.NoError(t, os.WriteFile(ompChildPath, []byte(
+		"{\"type\":\"session\",\"id\":\"child-1\"}\n{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n",
+	), 0o644))
 
 	ctx := t.Context()
 	d := coretest.Open(t)
@@ -774,6 +784,8 @@ func TestTranscriptMayContainDamagedJSONL(t *testing.T) {
 		{"damaged_claude", "claude", damagedPath, true},
 		{"unterminated_claude", "claude", unterminatedPath, true},
 		{"forked_codex_dependency_marker", "codex", forkedPath, true},
+		{"omp_standalone_clean", "omp", cleanPath, false},
+		{"omp_subagent_with_sibling_parent", "omp", ompChildPath, true},
 		{"missing_file", "claude", filepath.Join(dir, "missing.jsonl"), true},
 		{"non_plain_provider", "copilot", cleanPath, true},
 	}
