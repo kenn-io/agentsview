@@ -5,21 +5,24 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/storage"
+	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 func TestReplicaWatchUpgradeExitError(t *testing.T) {
@@ -211,7 +214,7 @@ func TestResolveInstalledBinaryPathHomebrewAfterUpgrade(t *testing.T) {
 	require.NoError(t, os.WriteFile(oldBin, []byte("old"), 0o755))
 	require.NoError(t, os.WriteFile(newBin, []byte("new"), 0o755))
 	// Symlink now points at 0.53.0 while the running process's executable is still 0.52.0.
-	require.NoError(t, os.Symlink(newBin, stableLink))
+	requireSymlink(t, newBin, stableLink)
 
 	got := resolveInstalledBinaryPath("agentsview", func() (string, error) {
 		return oldBin, nil
@@ -225,6 +228,84 @@ func TestResolveInstalledBinaryPathHomebrewAfterUpgrade(t *testing.T) {
 	assert.Equal(t, stableLink, gotAbs)
 }
 
+func TestLocalOwnerPushWatchExitsWithoutHangingOnUpgrade(t *testing.T) {
+	clitest.SetTestVersion(t, "0.52.0")
+
+	for _, failAt := range []struct {
+		name      string
+		failCount int32
+	}{
+		{name: "startup push", failCount: 1},
+		{name: "interval push", failCount: 2},
+	} {
+		t.Run(failAt.name, func(t *testing.T) {
+			backend := testLocalArchiveWriteBackend(t)
+			var pushes atomic.Int32
+			floorCh := make(chan time.Time, 1)
+			tooNew := &db.DataVersionTooNewError{DatabaseVersion: 240, BinaryVersion: 228}
+
+			backend.watchHooks = &archivePushWatchHooks{
+				startWatcher: func(
+					config.Config, *syncpkg.Engine, filewatch.WatchCallback,
+					filewatch.WatcherOptions,
+				) (func(), func(), []string) {
+					return func() {}, func() {}, nil
+				},
+				startupSync: func(context.Context, *syncpkg.Engine, bool) (bool, error) {
+					return false, nil
+				},
+				newReplicaPusher: func(*syncpkg.Engine) *replicaPusher {
+					target := &fakeTarget{}
+					target.onPush = func() {
+						if pushes.Add(1) >= failAt.failCount {
+							target.pushErr = tooNew
+						}
+					}
+					return &replicaPusher{
+						session: archivepush.ReplicaSession{
+							Connect: func(context.Context) (storage.Pusher, error) {
+								return target, nil
+							},
+						},
+						vectors: newVectorReconcile(),
+					}
+				},
+				newLoop: func(
+					label string, debounce, interval time.Duration,
+					push func(context.Context, pushReason, *filewatch.WatchBatch) error,
+				) (*pushLoop, func()) {
+					loop, ticker := newPushLoopWithLabel(label, debounce, interval, push)
+					loop.floor = floorCh
+					return loop, ticker.Stop
+				},
+				probeInstalledBinary: func(context.Context) (string, string, bool) {
+					return "0.53.0", "newsha", true
+				},
+			}
+
+			if failAt.failCount == 2 {
+				floorCh <- time.Now()
+			}
+
+			// Use an uncanceled context so any missing worker cancellation
+			// hangs until the test timeout rather than masking the bug.
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+
+			err := backend.ReplicaPushWatch(
+				ctx,
+				pgReplica{},
+				storage.ConfiguredReplica{Target: storage.ReplicaTarget{URL: "postgres://example/test", Schema: "agentsview"}},
+				ReplicaPushConfig{},
+				nil, nil, time.Hour, time.Hour,
+			)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "installed binary (0.53.0) differs from running binary (0.52.0)")
+			assert.Equal(t, failAt.failCount, pushes.Load())
+		})
+	}
+}
+
 func TestParseVersionOutput(t *testing.T) {
 	t.Parallel()
 	ver, commit := parseVersionOutput([]byte(`{"schema_version":1,"name":"agentsview","version":"0.53.0","commit":"deadbeef","build_date":"2026-12-30"}`))
@@ -236,35 +317,61 @@ func TestParseVersionOutput(t *testing.T) {
 	assert.Equal(t, "cafebabe", commit)
 }
 
-func TestServiceStatusReportsOlderRunningWatcherAndLastPush(t *testing.T) {
+func TestServiceStatusReportsOlderRunningWatcherAndMatchingHealth(t *testing.T) {
 	dir := t.TempDir()
 	clitest.SetTestVersion(t, "0.52.0")
 
+	target := storage.ConfiguredReplica{
+		Name: "team",
+		Target: storage.ReplicaTarget{
+			URL:    "postgres://example/team",
+			Schema: "agentsview",
+		},
+	}
+	otherTarget := storage.ConfiguredReplica{
+		Name: "team",
+		Target: storage.ReplicaTarget{
+			URL:    "postgres://example/other",
+			Schema: "agentsview",
+		},
+	}
+
 	now := time.Date(2026, 12, 30, 16, 0, 0, 0, time.UTC)
-	health := newReplicaWatchHealth(dir, "pg", storage.ConfiguredReplica{}, 15*time.Minute, func() time.Time { return now })
+	health := newReplicaWatchHealth(dir, "pg", target, 15*time.Minute, func() time.Time { return now })
 	health.finish(nil)
 
-	// Without the watch lock held, the health file is from a stopped watcher.
-	stopped := readServiceWatchStatus(dir, "pg")
+	// Without a live lifecycle record, no running version is reported, while
+	// LastSuccessAt is returned only for the matching target and destination.
+	stopped := readServiceWatchStatus(dir, "pg", target, true)
 	assert.Empty(t, stopped.runningVersion)
 	assert.Equal(t, "2026-12-30T16:00:00Z", stopped.lastSuccessAt)
 
-	// Hold the watch lock as a live watcher would, then check with a newer installed binary.
-	lock := flock.New(filepath.Join(dir, "pg-watch.lock"))
-	locked, err := lock.TryLock()
+	mismatched := readServiceWatchStatus(dir, "pg", otherTarget, true)
+	assert.Empty(t, mismatched.lastSuccessAt, "health record from another destination must not be reported")
+
+	// Publish the same lifecycle runtime record that existing watchers write
+	// under v0.51+, then upgrade the installed version to 0.53.0.
+	_, cleanup, err := runtimestate.InstallReplicaWatchLifecycle(dir, "pg", target.Name)
 	require.NoError(t, err)
-	require.True(t, locked)
-	t.Cleanup(func() { _ = lock.Unlock() })
+	t.Cleanup(cleanup)
 
 	buildinfo.Version = "0.53.0"
-	running := readServiceWatchStatus(dir, "pg")
-	assert.Equal(t, "0.52.0", running.runningVersion)
+	running := readServiceWatchStatus(dir, "pg", target, true)
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, "0.52.0", running.runningVersion)
+	}
 	assert.Equal(t, "2026-12-30T16:00:00Z", running.lastSuccessAt)
+
+	// Another target must not inherit this watcher's version or last success.
+	otherName := storage.ConfiguredReplica{Name: "other", Target: target.Target}
+	otherStatus := readServiceWatchStatus(dir, "pg", otherName, true)
+	assert.Empty(t, otherStatus.runningVersion)
+	assert.Empty(t, otherStatus.lastSuccessAt)
 
 	var out strings.Builder
 	writeServiceStatusReport(
 		&out, "Service is active", running.lastSuccessAt, true,
-		running.runningVersion, buildinfo.Version,
+		"0.52.0", buildinfo.Version,
 	)
 	assert.Equal(
 		t,

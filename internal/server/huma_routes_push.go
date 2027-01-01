@@ -109,12 +109,27 @@ type pushErrorResponse struct {
 	// the request did not rebuild the archive, which makes every replica push
 	// in full on its own.
 	PushStarted bool `json:"push_started"`
+	// DataVersionTooNew is populated when the archive or target database
+	// requires a newer agentsview binary than the running daemon.
+	DataVersionTooNew *pushDataVersionTooNew `json:"data_version_too_new,omitempty"`
+}
+
+type pushDataVersionTooNew struct {
+	DatabaseVersion int `json:"database_version"`
+	BinaryVersion   int `json:"binary_version"`
 }
 
 func pushErrorBody(message string, err error) pushErrorResponse {
 	_, notStarted := errors.AsType[storage.PushNotStartedError](err)
 	_, rebuilt := errors.AsType[archiveRebuiltError](err)
-	return pushErrorResponse{Error: message, PushStarted: !notStarted || rebuilt}
+	resp := pushErrorResponse{Error: message, PushStarted: !notStarted || rebuilt}
+	if tooNew, ok := errors.AsType[*db.DataVersionTooNewError](err); ok {
+		resp.DataVersionTooNew = &pushDataVersionTooNew{
+			DatabaseVersion: tooNew.DatabaseVersion,
+			BinaryVersion:   tooNew.BinaryVersion,
+		}
+	}
+	return resp
 }
 
 // logPushPhase logs a daemon push that has to wait for another push.

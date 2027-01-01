@@ -48,7 +48,7 @@ func TestReplicaWatchHealthRecordsPushOutcomes(t *testing.T) {
 	h := newReplicaWatchHealth(dir, "clickhouse", target, 15*time.Minute, now)
 	assert.Equal(t, replicaWatchRecord{
 		Target: "archive", Destination: dest,
-		WatcherStartedAt: at("15:59"), WatcherVersion: buildinfo.Version, IntervalSeconds: 900,
+		WatcherStartedAt: at("15:59"), IntervalSeconds: 900,
 	}, load(), "a starting watcher records itself before its first push")
 	clock = at("16:00")
 	h.start()
@@ -64,7 +64,7 @@ func TestReplicaWatchHealthRecordsPushOutcomes(t *testing.T) {
 	h.finish(errors.New("schema: still not enough privileges"))
 	assert.Equal(t, replicaWatchRecord{
 		Target: "archive", Destination: dest,
-		WatcherStartedAt: at("15:59"), WatcherVersion: buildinfo.Version, IntervalSeconds: 900,
+		WatcherStartedAt: at("15:59"), IntervalSeconds: 900,
 		LastSuccessAt: at("16:01"),
 		FailingSince:  at("16:16"),
 		LastFailureAt: at("16:17"),
@@ -82,7 +82,7 @@ func TestReplicaWatchHealthRecordsPushOutcomes(t *testing.T) {
 	restarted := newReplicaWatchHealth(dir, "clickhouse", target, 15*time.Minute, now)
 	assert.Equal(t, replicaWatchRecord{
 		Target: "archive", Destination: dest,
-		WatcherStartedAt: at("16:46"), WatcherVersion: buildinfo.Version, IntervalSeconds: 900,
+		WatcherStartedAt: at("16:46"), IntervalSeconds: 900,
 		LastSuccessAt: at("16:30"),
 		FailingSince:  at("16:45"),
 		LastFailureAt: at("16:45"),
@@ -101,7 +101,7 @@ func TestReplicaWatchHealthRecordsPushOutcomes(t *testing.T) {
 	newReplicaWatchHealth(dir, "clickhouse", other, time.Hour, now)
 	assert.Equal(t, replicaWatchRecord{
 		Target: "other", Destination: dest,
-		WatcherStartedAt: at("21:30"), WatcherVersion: buildinfo.Version, IntervalSeconds: 3600,
+		WatcherStartedAt: at("21:30"), IntervalSeconds: 3600,
 	}, load(), "another target starts its own history")
 
 	newReplicaWatchHealth(dir, "clickhouse", target, 15*time.Minute, now).finish(nil)
@@ -112,7 +112,7 @@ func TestReplicaWatchHealthRecordsPushOutcomes(t *testing.T) {
 	newReplicaWatchHealth(dir, "clickhouse", moved, 15*time.Minute, now)
 	assert.Equal(t, replicaWatchRecord{
 		Target: "archive", Destination: replicaWatchDestination(moved.Target),
-		WatcherStartedAt: at("21:31"), WatcherVersion: buildinfo.Version, IntervalSeconds: 900,
+		WatcherStartedAt: at("21:31"), IntervalSeconds: 900,
 	}, load(), "a new schema for the same target starts its own history")
 }
 

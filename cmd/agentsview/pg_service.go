@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofrs/flock"
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -207,23 +207,29 @@ func runServiceStatus(ctx context.Context, kind serviceKind) {
 		cli.Fatal("%s service status: %v", kind.Name, err)
 	}
 	out, _ := mgr.status(ctx)
-	// Show the last successful push time from local sync state, falling back to
-	// the watch health record when the database cannot be read, and surface any
-	// version skew between a running watcher and this installed binary.
+	// Prefer the matching watch health record's LastSuccessAt over the local
+	// database watermark (which backends like PostgreSQL advance before later
+	// work in the same push can fail), and read any running watcher version
+	// from its identity-checked lifecycle runtime record.
 	appCfg := loadServiceConfig(kind)
-	watchStatus := readServiceWatchStatus(appCfg.DataDir, kind.Name)
+	backend, target, hasTarget := resolveServiceTarget(kind, appCfg)
+	watchStatus := readServiceWatchStatus(appCfg.DataDir, kind.Name, target, hasTarget)
 	var lastPush string
 	var lastPushAvailable bool
-	if database, derr := daemonctl.OpenReadOnlyDB(ctx, appCfg); derr == nil {
-		defer database.Close()
-		if lp, gerr := readServiceLastPush(ctx, kind, appCfg, database); gerr == nil {
-			lastPush = lp
-			lastPushAvailable = true
-		}
-	}
-	if lastPush == "" && watchStatus.lastSuccessAt != "" {
+	if watchStatus.lastSuccessAt != "" {
 		lastPush = watchStatus.lastSuccessAt
 		lastPushAvailable = true
+	} else if hasTarget {
+		if database, derr := daemonctl.OpenReadOnlyDB(ctx, appCfg); derr == nil {
+			defer database.Close()
+			if lp, gerr := backend.LastPushAt(
+				ctx, database, target,
+				target.Projects, target.ExcludeProjects,
+			); gerr == nil {
+				lastPush = lp
+				lastPushAvailable = true
+			}
+		}
 	}
 	writeServiceStatusReport(
 		os.Stdout, out, lastPush, lastPushAvailable,
@@ -231,43 +237,43 @@ func runServiceStatus(ctx context.Context, kind serviceKind) {
 	)
 }
 
+func resolveServiceTarget(
+	kind serviceKind, appCfg config.Config,
+) (storage.Replica, storage.ConfiguredReplica, bool) {
+	backend, err := replicaBackendNamed(kind.Name)
+	if err != nil {
+		return nil, storage.ConfiguredReplica{}, false
+	}
+	target, err := storage.DefaultTarget(backend, appCfg)
+	if err != nil {
+		return nil, storage.ConfiguredReplica{}, false
+	}
+	return backend, target, true
+}
+
 type serviceWatchStatus struct {
 	runningVersion string
 	lastSuccessAt  string
 }
 
-func readServiceWatchStatus(dataDir, backend string) serviceWatchStatus {
+func readServiceWatchStatus(
+	dataDir, backend string, target storage.ConfiguredReplica, hasTarget bool,
+) serviceWatchStatus {
 	var st serviceWatchStatus
+	if ver, ok := runtimestate.ReplicaWatchRunningVersion(dataDir, backend, target.Name, hasTarget); ok {
+		st.runningVersion = ver
+	}
+	if !hasTarget {
+		return st
+	}
 	rec, err := loadReplicaWatchRecord(replicaWatchHealthPath(dataDir, backend))
-	if err != nil {
+	if err != nil || !rec.matches(target) {
 		return st
 	}
 	if !rec.LastSuccessAt.IsZero() {
 		st.lastSuccessAt = rec.LastSuccessAt.UTC().Format(time.RFC3339)
 	}
-	if rec.WatcherVersion != "" && replicaWatchLockHeld(dataDir, backend) {
-		st.runningVersion = rec.WatcherVersion
-	}
 	return st
-}
-
-// replicaWatchLockHeld reports whether a push-watch process currently holds
-// the single-instance lock for backend in dataDir.
-func replicaWatchLockHeld(dataDir, backend string) bool {
-	lockPath := filepath.Join(dataDir, backend+"-watch.lock")
-	if _, err := os.Stat(lockPath); err != nil {
-		return false
-	}
-	lock := flock.New(lockPath)
-	locked, err := lock.TryLock()
-	if err != nil {
-		return false
-	}
-	if locked {
-		_ = lock.Unlock()
-		return false
-	}
-	return true
 }
 
 func writeServiceStatus(

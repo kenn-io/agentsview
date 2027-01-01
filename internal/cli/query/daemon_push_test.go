@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -301,6 +302,50 @@ func TestPostDaemonPushReportsWhetherThePushStarted(t *testing.T) {
 			require.Error(t, err)
 			_, notStarted := errors.AsType[storage.PushNotStartedError](err)
 			assert.Equal(t, !tt.started, notStarted)
+		})
+	}
+}
+
+func TestPostDaemonPushPreservesDataVersionTooNewError(t *testing.T) {
+	t.Parallel()
+	const msg = "database data version 240 is newer than this agentsview binary's data version 228"
+	const payload = `{"error":"` + msg + `","push_started":false,"data_version_too_new":{"database_version":240,"binary_version":228}}`
+
+	for _, tt := range []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{
+			name: "SSE error event",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("event: error\ndata: " + payload + "\n\n"))
+			},
+		},
+		{
+			name: "HTTP JSON error response",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(payload))
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(tt.handler)
+			t.Cleanup(ts.Close)
+
+			_, err := PostDaemonPush[storage.PushResult, storage.PushProgress](
+				t.Context(), daemonctl.Transport{URL: ts.URL}, "", replicaPushOperations["pg"],
+				apiclient.DaemonPushRequest{}, nil,
+			)
+			require.Error(t, err)
+			assert.True(t, db.IsDataVersionTooNew(err), "expected DataVersionTooNewError, got %T: %v", err, err)
+			tooNew, ok := errors.AsType[*db.DataVersionTooNewError](err)
+			require.True(t, ok)
+			assert.Equal(t, 240, tooNew.DatabaseVersion)
+			assert.Equal(t, 228, tooNew.BinaryVersion)
+			assert.Equal(t, msg, err.Error())
 		})
 	}
 }

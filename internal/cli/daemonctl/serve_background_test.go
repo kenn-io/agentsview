@@ -2062,6 +2062,36 @@ func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent bo
 	}
 }
 
+func TestDaemonctlStubServeHelperProcess(t *testing.T) {
+	if os.Getenv("AGENTSVIEW_TEST_DAEMONCTL_STUB_SERVE") != "1" {
+		return
+	}
+	_, _ = os.Stderr.WriteString("ready\n")
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	os.Exit(0)
+}
+
+func startDaemonctlStubServeProcess(t *testing.T) *exec.Cmd {
+	t.Helper()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestDaemonctlStubServeHelperProcess$")
+	cmd.Env = append(os.Environ(), "AGENTSVIEW_TEST_DAEMONCTL_STUB_SERVE=1")
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stderr, err := cmd.StderrPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	var ready [len("ready\n")]byte
+	_, err = io.ReadFull(stderr, ready[:])
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		_, _ = io.Copy(io.Discard, stderr)
+	})
+	return cmd
+}
+
 func TestEnsureBackgroundServePreservesExplicitPortAndHostAndReportsMove(t *testing.T) {
 	t.Run("explicit port preserved", func(t *testing.T) {
 		dir := runtimetest.RuntimeTestDir(t)
@@ -2073,7 +2103,9 @@ func TestEnsureBackgroundServePreservesExplicitPortAndHostAndReportsMove(t *test
 		)
 		require.NoError(t, err)
 		clitest.SetTestVersion(t, "1.1.0")
-		clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(context.Context, config.Config, *runtimestate.DaemonRuntime) error {
+		var gotStopCfg config.Config
+		clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(_ context.Context, stopCfg config.Config, _ *runtimestate.DaemonRuntime) error {
+			gotStopCfg = stopCfg
 			runtimestate.RemoveDaemonRuntime(dir)
 			return nil
 		})
@@ -2086,12 +2118,7 @@ func TestEnsureBackgroundServePreservesExplicitPortAndHostAndReportsMove(t *test
 			if _, err := runtimestate.WriteDaemonRuntime(dir, newHost, newPort, "1.1.0", false); err != nil {
 				return nil, "", err
 			}
-			cmd := exec.CommandContext(t.Context(), "sleep", "2")
-			if err := cmd.Start(); err != nil {
-				return nil, "", err
-			}
-			t.Cleanup(func() { _ = cmd.Process.Kill() })
-			return cmd, "test.log", nil
+			return startDaemonctlStubServeProcess(t), "test.log", nil
 		}
 		t.Cleanup(func() {
 			StartServeBackgroundProcessForEnsure = oldStart
@@ -2105,9 +2132,42 @@ func TestEnsureBackgroundServePreservesExplicitPortAndHostAndReportsMove(t *test
 		require.NoError(t, err)
 		require.NotNil(t, rt)
 		assert.Equal(t, []string{"serve", "--port", strconv.Itoa(port)}, gotArgs)
+		assert.Equal(t, host, gotStopCfg.Host)
+		assert.Equal(t, port, gotStopCfg.Port)
+		assert.True(t, gotStopCfg.PortExplicit)
 		// Because the stub bound a different port, the user must be informed.
 		assert.Contains(t, progress.String(), fmt.Sprintf("http://%s:%d", newHost, newPort))
 		assert.Contains(t, progress.String(), fmt.Sprintf("http://%s:%d", host, port))
+	})
+
+	t.Run("host change passes replacement host and explicit port to preflight", func(t *testing.T) {
+		dir := runtimetest.RuntimeTestDir(t)
+		// Incumbent ran on a non-loopback host without auth while config.toml
+		// now pins loopback 127.0.0.1; the replacement cannot preserve the
+		// non-loopback host and will bind 127.0.0.1 on the incumbent's explicit
+		// port, so preflight must check (127.0.0.1, explicitPort, true).
+		endpoint := runtimetest.NewPingDaemon(t)
+		port := endpoint.Port
+		runtimetest.WriteRuntimeRecordFixture(t, dir, runtimetest.RuntimeRecordForEndpoint(endpoint, func(rec *daemon.RuntimeRecord) {
+			rec.Version = "1.0.0"
+			rec.Metadata[runtimestate.RuntimeHost] = "192.0.2.10"
+			rec.Metadata["explicit_port"] = strconv.Itoa(port)
+		}))
+
+		clitest.SetTestVersion(t, "1.1.0")
+		errCollision := errors.New("port already in use")
+		var gotStopCfg config.Config
+		clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(_ context.Context, stopCfg config.Config, _ *runtimestate.DaemonRuntime) error {
+			gotStopCfg = stopCfg
+			return errCollision
+		})
+
+		cfg := config.Config{DataDir: dir}
+		_, err := EnsureBackgroundServe(t.Context(), &cfg, time.Second, true)
+		require.ErrorIs(t, err, errCollision)
+		assert.Equal(t, "127.0.0.1", gotStopCfg.Host)
+		assert.Equal(t, port, gotStopCfg.Port)
+		assert.True(t, gotStopCfg.PortExplicit)
 	})
 
 	t.Run("custom authenticated host preserved", func(t *testing.T) {

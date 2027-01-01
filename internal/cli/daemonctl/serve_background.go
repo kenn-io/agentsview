@@ -447,10 +447,10 @@ func PrepareBackgroundReplacement(ctx context.Context,
 // the incumbent's --require-auth flag turned it on, childArgs carries that flag.
 func prepareAutoStartReplacement(
 	ctx context.Context, cfg *config.Config, rt *runtimestate.DaemonRuntime,
-) (childArgs []string, err error) {
+) (childArgs []string, stopCfg config.Config, err error) {
 	effective, err := config.LoadReadOnlyAt(cfg.DataDir)
 	if err != nil {
-		return nil, fmt.Errorf("loading replacement config: %w", err)
+		return nil, config.Config{}, fmt.Errorf("loading replacement config: %w", err)
 	}
 	configHost := strings.TrimSpace(effective.Host)
 	if configHost == "" {
@@ -470,8 +470,15 @@ func prepareAutoStartReplacement(
 	// non-loopback host without require_auth) cannot be masked by adopting a
 	// loopback incumbent host.
 	if err := PrepareBackgroundReplacement(ctx, &effective, rt, true); err != nil {
-		return nil, err
+		return nil, config.Config{}, err
 	}
+	stopCfg = *cfg
+	stopCfg.Host = configHost
+	stopCfg.Port = effective.Port
+	stopCfg.PortExplicit = effective.PortExplicit
+	stopCfg.RequireAuth = effective.RequireAuth
+	stopCfg.NoSync = effective.NoSync
+	stopCfg.PersistentDaemon = effective.PersistentDaemon
 	if rt != nil {
 		incumbentHost := strings.TrimSpace(rt.Host)
 		if incumbentHost != "" && incumbentHost != configHost &&
@@ -480,13 +487,18 @@ func prepareAutoStartReplacement(
 			candidate.Host = incumbentHost
 			if err := managedcaddy.ValidateServeConfig(candidate); err == nil {
 				childArgs = append(childArgs, "--host", incumbentHost)
+				stopCfg.Host = incumbentHost
 			}
 		}
 		childArgs = append(childArgs, ServeHandoffPortArgs(rt.Port, rt.ExplicitPort)...)
+		if rt.ExplicitPort != nil {
+			stopCfg.Port = *rt.ExplicitPort
+			stopCfg.PortExplicit = true
+		}
 	}
 	cfg.NoSync = effective.NoSync
 	cfg.PersistentDaemon = effective.PersistentDaemon
-	return childArgs, nil
+	return childArgs, stopCfg, nil
 }
 
 // incumbentRequiresAuth reports whether the running daemon asks for a token now.
@@ -591,13 +603,13 @@ probeDaemon:
 			if serveReplacementTargetChanged(ctx, *cfg, rt) {
 				goto probeDaemon
 			}
-			childArgs, err := prepareAutoStartReplacement(ctx, cfg, rt)
+			childArgs, stopCfg, err := prepareAutoStartReplacement(ctx, cfg, rt)
 			if err != nil {
 				return nil, err
 			}
 			replacementArgs = childArgs
 			replacedURL = URLFromDaemonRuntime(rt)
-			if err := StopDaemonRuntimeForUpgrade(ctx, *cfg, rt); err != nil {
+			if err := StopDaemonRuntimeForUpgrade(ctx, stopCfg, rt); err != nil {
 				return nil, fmt.Errorf(
 					"stopping daemon with different version before restart: %w",
 					err,
@@ -629,13 +641,13 @@ probeDaemon:
 			if serveReplacementTargetChanged(ctx, *cfg, rt) {
 				goto probeDaemon
 			}
-			childArgs, err := prepareAutoStartReplacement(ctx, cfg, rt)
+			childArgs, stopCfg, err := prepareAutoStartReplacement(ctx, cfg, rt)
 			if err != nil {
 				return nil, err
 			}
 			replacementArgs = childArgs
 			replacedURL = URLFromDaemonRuntime(rt)
-			if stopErr := StopDaemonRuntimeForUpgrade(ctx, *cfg, rt); stopErr != nil {
+			if stopErr := StopDaemonRuntimeForUpgrade(ctx, stopCfg, rt); stopErr != nil {
 				return nil, fmt.Errorf(
 					"stopping daemon with different version before restart: %w",
 					stopErr,
@@ -679,13 +691,13 @@ probeDaemon:
 				if serveReplacementTargetChanged(ctx, *cfg, rt) {
 					goto probeDaemon
 				}
-				childArgs, err := prepareAutoStartReplacement(ctx, cfg, rt)
+				childArgs, stopCfg, err := prepareAutoStartReplacement(ctx, cfg, rt)
 				if err != nil {
 					return nil, err
 				}
 				replacementArgs = childArgs
 				replacedURL = URLFromDaemonRuntime(rt)
-				if stopErr := StopDaemonRuntimeForUpgrade(ctx, *cfg, rt); stopErr != nil {
+				if stopErr := StopDaemonRuntimeForUpgrade(ctx, stopCfg, rt); stopErr != nil {
 					return nil, fmt.Errorf(
 						"stopping daemon with different version before restart: %w",
 						stopErr,

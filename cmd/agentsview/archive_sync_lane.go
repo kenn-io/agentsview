@@ -134,8 +134,9 @@ func (w archivePushWatch) run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		workerCtx, cancelWorkers := context.WithCancel(ctx)
 		// Codex retry logs rotate faster than a typical push interval.
-		retryLogs := poller.Start(ctx, codexRetryLogJob(w.engine, nil, nil))
+		retryLogs := poller.Start(workerCtx, codexRetryLogJob(w.engine, nil, nil))
 		defer retryLogs.Wait()
 
 		ticker := time.NewTicker(w.interval)
@@ -143,9 +144,13 @@ func (w archivePushWatch) run(ctx context.Context) error {
 		laneDone := make(chan struct{})
 		go func() {
 			defer close(laneDone)
-			lane.run(ctx, ticker.C, w.wake)
+			lane.run(workerCtx, ticker.C, w.wake)
 		}()
 		defer func() { <-laneDone }()
+		// Cancel background workers before waiting for laneDone and retryLogs
+		// so fatal returns (for example, an upgraded-binary exit) do not hang
+		// waiting on an uncanceled parent context.
+		defer cancelWorkers()
 		// The lane turns lifecycle wakes into syncs, and a sync that writes
 		// the archive queues a push.
 		wake = nil
