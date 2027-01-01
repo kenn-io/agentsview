@@ -267,7 +267,7 @@ func revisesEarlierMessages(agent parser.AgentType) bool {
 		parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO,
 		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen,
 		parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp,
-		parser.AgentQClaw, parser.AgentHermes, parser.AgentDeepSeekTUI,
+		parser.AgentQClaw, parser.AgentHermes,
 		parser.AgentPositAssistant, parser.AgentOpenHands, parser.AgentPiRoam,
 	}, agent)
 }
@@ -324,9 +324,13 @@ func shouldReplaceFullParseMessages(
 		// Resuming Command Code v2 rewrites it as v3 and merges tool/user
 		// turns. Ordinals shrink, so appending would lose new turns.
 		pw.Sess.Agent == parser.AgentCommandCode ||
-		// A CodeWhale compaction shortens the source. Its archived messages
-		// are merged back first, so appending by ordinal would lose new ones.
-		(pw.Sess.Agent == parser.AgentDeepSeekTUI && hasCompactBoundary(pw.Msgs)) ||
+		// gptme rewrites conversation.jsonl in place on undo and edit, so
+		// appending by ordinal would retain taken-back turns and miss new ones.
+		pw.Sess.Agent == parser.AgentGptme ||
+		// CodeWhale (DeepSeek TUI) writes only the current branch to messages;
+		// compacted history is merged back first by ReconcileProviderHistory,
+		// so full replacement handles both compactions and undos/rewinds.
+		pw.Sess.Agent == parser.AgentDeepSeekTUI ||
 		// Grok CLI 2.x (agent-host) sessions emit a complete reconciled
 		// projection from ReconcileProviderHistory: summary-only refreshes and
 		// compacted snapshots merge retained archive rows, while complete

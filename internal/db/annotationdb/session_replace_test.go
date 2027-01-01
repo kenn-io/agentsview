@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
+	"go.kenn.io/agentsview/internal/money"
 )
 
 // seedReplaceSession stores a renamed three-message session with a tool call, two pins, and a usage event.
@@ -98,16 +99,359 @@ func TestReplaceSessionKeepingTrashedCopy(t *testing.T) {
 	assert.ElementsMatch(t, []int{0, 1}, []int{pins[0].Ordinal, pins[1].Ordinal})
 	assert.Equal(t, "note", *pins[0].Note)
 
-	for _, id := range []string{"replace", copyID} {
-		events, err := usagedb.New(d.DB).GetUsageEvents(ctx, id)
-		require.NoError(t, err)
-		require.Len(t, events, 1, id)
-		assert.Equal(t, "usage-1", events[0].DedupKey, id)
-	}
+	liveEvents, err := usagedb.New(d.DB).GetUsageEvents(ctx, "replace")
+	require.NoError(t, err)
+	require.Len(t, liveEvents, 1)
+	assert.Equal(t, "usage-1", liveEvents[0].DedupKey)
+
+	copyEvents, err := usagedb.New(d.DB).GetUsageEvents(ctx, copyID)
+	require.NoError(t, err)
+	assert.Empty(t, copyEvents, "shared usage event stays on the live session so restoring the copy cannot double-count it")
 
 	restored, err := d.RestoreSession(ctx, copyID)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), restored)
+}
+
+func TestReplaceSessionKeepingTrashedCopyDeduplicatesSharedUsageOnRestore(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+
+	// Seed a two-turn session with keyless usage events (like VS Code Copilot)
+	// and keyless per-message token usage, then pin the second reply.
+	write := coretest.MessageCountWrite("rewind-usage", 4)
+	write.Session.Agent = "vscode-copilot"
+	write.Session.TotalOutputTokens = 3000
+	write.Session.HasTotalOutputTokens = true
+	write.Messages[0].Role, write.Messages[0].Content = "user", "first prompt"
+	write.Messages[1].Role, write.Messages[1].Content = "assistant", "first reply"
+	write.Messages[1].Model = "claude-sonnet-4-6"
+	write.Messages[1].Timestamp = "2026-10-01T10:00:00Z"
+	write.Messages[2].Role, write.Messages[2].Content = "user", "second prompt"
+	write.Messages[3].Role, write.Messages[3].Content = "assistant", "pinned reply"
+	write.Messages[3].Model = "claude-sonnet-4-6"
+	write.Messages[3].Timestamp = "2026-10-01T10:01:00Z"
+	write.UsageEvents = []db.UsageEvent{
+		{
+			Source: "vscode-copilot", Model: "claude-sonnet-4-6",
+			InputTokens: 1000, OutputTokens: 1000, OccurredAt: "2026-10-01T10:00:00Z",
+		},
+		{
+			Source: "vscode-copilot", Model: "claude-sonnet-4-6",
+			InputTokens: 2000, OutputTokens: 2000, OccurredAt: "2026-10-01T10:01:00Z",
+		},
+	}
+	_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{write})
+	require.NoError(t, err)
+	stored, err := d.GetAllMessages(ctx, "rewind-usage")
+	require.NoError(t, err)
+	_, err = d.PinMessage(ctx, "rewind-usage", stored[3].ID, coretest.Ptr("keep this reply"))
+	require.NoError(t, err)
+
+	// Rewind turn 2 and replace it with a new 1000-output turn.
+	rewound := coretest.MessageCountWrite("rewind-usage", 4)
+	rewound.Session.Agent = "vscode-copilot"
+	rewound.Session.TotalOutputTokens = 2000
+	rewound.Session.HasTotalOutputTokens = true
+	rewound.Messages[0].Role, rewound.Messages[0].Content = "user", "first prompt"
+	rewound.Messages[1].Role, rewound.Messages[1].Content = "assistant", "first reply"
+	rewound.Messages[1].Model = "claude-sonnet-4-6"
+	rewound.Messages[1].Timestamp = "2026-10-01T10:00:00Z"
+	rewound.Messages[2].Role, rewound.Messages[2].Content = "user", "replacement prompt"
+	rewound.Messages[3].Role, rewound.Messages[3].Content = "assistant", "replacement reply"
+	rewound.Messages[3].Model = "claude-sonnet-4-6"
+	rewound.Messages[3].Timestamp = "2026-10-01T10:02:00Z"
+	rewound.UsageEvents = []db.UsageEvent{
+		{
+			Source: "vscode-copilot", Model: "claude-sonnet-4-6",
+			InputTokens: 1000, OutputTokens: 1000, OccurredAt: "2026-10-01T10:00:00Z",
+		},
+		{
+			Source: "vscode-copilot", Model: "claude-sonnet-4-6",
+			InputTokens: 1000, OutputTokens: 1000, OccurredAt: "2026-10-01T10:02:00Z",
+		},
+	}
+	rewound.KeepTrashedCopyOnlyOnPinLoss = true
+
+	copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, rewound)
+	require.NoError(t, err)
+	require.NotEmpty(t, copyID)
+
+	usage := usagedb.New(d.DB)
+	copyEvents, err := usage.GetUsageEvents(ctx, copyID)
+	require.NoError(t, err)
+	require.Len(t, copyEvents, 1, "only the rewound turn's usage event stays on the trashed copy")
+	assert.Equal(t, 2000, copyEvents[0].OutputTokens)
+
+	filter := usagedb.UsageFilter{From: "2026-10-01", To: "2026-10-01", Timezone: "UTC"}
+	beforeRestore, err := usage.GetDailyUsage(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, 2000, beforeRestore.Totals.OutputTokens)
+
+	_, err = d.RestoreSession(ctx, copyID)
+	require.NoError(t, err)
+	afterRestore, err := usage.GetDailyUsage(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, 4000, afterRestore.Totals.OutputTokens,
+		"shared turn must be counted once (1000 shared + 1000 replacement + 2000 rewound)")
+	assert.Equal(t, 4000, afterRestore.Totals.InputTokens)
+}
+
+func TestReplaceSessionKeepingTrashedCopyStripsSharedKeylessMessageUsage(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+
+	seed := coretest.MessageCountWrite("keyless-msg", 4)
+	seed.Session.Agent = "forge"
+	seed.Session.TotalOutputTokens = 300
+	seed.Session.HasTotalOutputTokens = true
+	seed.Messages[0].Role, seed.Messages[0].Content = "user", "q1"
+	seed.Messages[1].Role, seed.Messages[1].Content = "assistant", "a1"
+	seed.Messages[1].Model = "claude-sonnet-4-6"
+	seed.Messages[1].Timestamp = "2026-10-02T10:00:00Z"
+	seed.Messages[1].TokenUsage = []byte(`{"input_tokens":500,"output_tokens":100}`)
+	seed.Messages[1].OutputTokens, seed.Messages[1].HasOutputTokens = 100, true
+	seed.Messages[2].Role, seed.Messages[2].Content = "user", "q2"
+	seed.Messages[3].Role, seed.Messages[3].Content = "assistant", "a2 pinned"
+	seed.Messages[3].Model = "claude-sonnet-4-6"
+	seed.Messages[3].Timestamp = "2026-10-02T10:01:00Z"
+	seed.Messages[3].TokenUsage = []byte(`{"input_tokens":600,"output_tokens":200}`)
+	seed.Messages[3].OutputTokens, seed.Messages[3].HasOutputTokens = 200, true
+	_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+	require.NoError(t, err)
+
+	stored, err := d.GetAllMessages(ctx, "keyless-msg")
+	require.NoError(t, err)
+	_, err = d.PinMessage(ctx, "keyless-msg", stored[3].ID, coretest.Ptr("pin note"))
+	require.NoError(t, err)
+
+	rewound := coretest.MessageCountWrite("keyless-msg", 4)
+	rewound.Session.Agent = "forge"
+	rewound.Session.TotalOutputTokens = 250
+	rewound.Session.HasTotalOutputTokens = true
+	rewound.Messages[0].Role, rewound.Messages[0].Content = "user", "q1"
+	rewound.Messages[1].Role, rewound.Messages[1].Content = "assistant", "a1"
+	rewound.Messages[1].Model = "claude-sonnet-4-6"
+	rewound.Messages[1].Timestamp = "2026-10-02T10:00:00Z"
+	rewound.Messages[1].TokenUsage = []byte(`{"input_tokens":500,"output_tokens":100}`)
+	rewound.Messages[1].OutputTokens, rewound.Messages[1].HasOutputTokens = 100, true
+	rewound.Messages[2].Role, rewound.Messages[2].Content = "user", "q2 new"
+	rewound.Messages[3].Role, rewound.Messages[3].Content = "assistant", "a2 new"
+	rewound.Messages[3].Model = "claude-sonnet-4-6"
+	rewound.Messages[3].Timestamp = "2026-10-02T10:02:00Z"
+	rewound.Messages[3].TokenUsage = []byte(`{"input_tokens":700,"output_tokens":150}`)
+	rewound.Messages[3].OutputTokens, rewound.Messages[3].HasOutputTokens = 150, true
+	rewound.KeepTrashedCopyOnlyOnPinLoss = true
+
+	copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, rewound)
+	require.NoError(t, err)
+	require.NotEmpty(t, copyID)
+
+	_, err = d.RestoreSession(ctx, copyID)
+	require.NoError(t, err)
+
+	usage := usagedb.New(d.DB)
+	daily, err := usage.GetDailyUsage(ctx, usagedb.UsageFilter{
+		From: "2026-10-02", To: "2026-10-02", Timezone: "UTC",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 450, daily.Totals.OutputTokens,
+		"100 shared + 150 replacement + 200 rewound = 450")
+	assert.Equal(t, 1800, daily.Totals.InputTokens)
+}
+
+func TestReplaceSessionKeepingTrashedCopyPreservesPositionalAndDistinctKeys(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+
+	// Seed a session where:
+	// - event 0 is shared across prior and live (same key + values, 0 output tokens, high context 9000)
+	// - event 1 uses a positional dedup key ("gptme:keys-test:message:3") that the live
+	//   replacement reuses for a DIFFERENT reply (different tokens/cost/timestamp)
+	// - event 2 uses a positional dedup key ("gptme:keys-test:message:5") that SHIFTS
+	//   to ordinal 4 ("gptme:keys-test:message:4") after an earlier turn is edited/removed
+	// - event 3 has a distinct non-empty dedup key ("ev-prior") whose counters
+	//   happen to match a different live event ("ev-live")
+	seed := coretest.MessageCountWrite("keys-test", 4)
+	seed.Session.Agent = "gptme"
+	seed.Session.TotalOutputTokens = 700
+	seed.Session.HasTotalOutputTokens = true
+	seed.Session.PeakContextTokens = 9000
+	seed.Session.HasPeakContextTokens = true
+	seed.Messages[1].ContextTokens, seed.Messages[1].HasContextTokens = 9000, true // display-only (no TokenUsage)
+	seed.Messages[3].Content = "pinned reply"
+	seed.UsageEvents = []db.UsageEvent{
+		{
+			// Zero-output event with 9000 input tokens still triggers peak-context recomputation when stripped.
+			Source: "llm-response", Model: "claude-sonnet-4-6", DedupKey: "gptme:keys-test:message:1",
+			InputTokens: 9000, OutputTokens: 0,
+			Cost:       &money.Money{Microdollars: 900},
+			OccurredAt: "2026-10-03T10:00:00Z",
+		},
+		{
+			Source: "llm-response", Model: "claude-sonnet-4-6", DedupKey: "gptme:keys-test:message:3",
+			InputTokens: 2500, OutputTokens: 400,
+			Cost:       &money.Money{Microdollars: 400},
+			OccurredAt: "2026-10-03T10:01:00Z",
+		},
+		{
+			Source: "llm-response", Model: "claude-sonnet-4-6", DedupKey: "gptme:keys-test:message:5",
+			InputTokens: 1200, OutputTokens: 100,
+			Cost:       &money.Money{Microdollars: 100},
+			OccurredAt: "2026-10-03T10:01:30Z",
+		},
+		{
+			Source: "llm-response", Model: "claude-sonnet-4-6", DedupKey: "ev-prior",
+			InputTokens: 1500, OutputTokens: 200,
+			Cost:       &money.Money{Microdollars: 200},
+			OccurredAt: "2026-10-03T10:02:00Z",
+		},
+	}
+	_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+	require.NoError(t, err)
+	stored, err := d.GetAllMessages(ctx, "keys-test")
+	require.NoError(t, err)
+	_, err = d.PinMessage(ctx, "keys-test", stored[3].ID, coretest.Ptr("important"))
+	require.NoError(t, err)
+
+	rewound := coretest.MessageCountWrite("keys-test", 4)
+	rewound.Session.Agent = "gptme"
+	rewound.Session.TotalOutputTokens = 600
+	rewound.Session.HasTotalOutputTokens = true
+	rewound.Session.PeakContextTokens = 9000
+	rewound.Session.HasPeakContextTokens = true
+	rewound.Messages[3].Content = "replacement reply"
+	rewound.UsageEvents = []db.UsageEvent{
+		{
+			Source: "llm-response", Model: "claude-sonnet-4-6", DedupKey: "gptme:keys-test:message:1",
+			InputTokens: 9000, OutputTokens: 0,
+			Cost:       &money.Money{Microdollars: 900},
+			OccurredAt: "2026-10-03T10:00:00Z",
+		},
+		{
+			// Same positional dedup key "gptme:keys-test:message:3", different reply values.
+			Source: "llm-response", Model: "claude-sonnet-4-6", DedupKey: "gptme:keys-test:message:3",
+			InputTokens: 3000, OutputTokens: 300,
+			Cost:       &money.Money{Microdollars: 300},
+			OccurredAt: "2026-10-03T10:03:00Z",
+		},
+		{
+			// Surviving gptme turn shifted from ordinal 5 to ordinal 4.
+			Source: "llm-response", Model: "claude-sonnet-4-6", DedupKey: "gptme:keys-test:message:4",
+			InputTokens: 1200, OutputTokens: 100,
+			Cost:       &money.Money{Microdollars: 100},
+			OccurredAt: "2026-10-03T10:01:30Z",
+		},
+		{
+			// Distinct non-empty dedup key "ev-live" with identical counters/timestamp.
+			Source: "llm-response", Model: "claude-sonnet-4-6", DedupKey: "ev-live",
+			InputTokens: 1500, OutputTokens: 200,
+			Cost:       &money.Money{Microdollars: 200},
+			OccurredAt: "2026-10-03T10:02:00Z",
+		},
+	}
+	rewound.KeepTrashedCopyOnlyOnPinLoss = true
+
+	copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, rewound)
+	require.NoError(t, err)
+	require.NotEmpty(t, copyID)
+
+	usage := usagedb.New(d.DB)
+	copyEvents, err := usage.GetUsageEvents(ctx, copyID)
+	require.NoError(t, err)
+	require.Len(t, copyEvents, 2, "exact shared event and shifted gptme positional event are omitted; reused positional key and distinct key are kept")
+	assert.Equal(t, []string{"gptme:keys-test:message:3", "ev-prior"}, []string{copyEvents[0].DedupKey, copyEvents[1].DedupKey})
+
+	copySess, err := d.GetSessionFull(ctx, copyID)
+	require.NoError(t, err)
+	require.NotNil(t, copySess)
+	assert.Equal(t, 600, copySess.TotalOutputTokens)
+	assert.Equal(t, 2500, copySess.PeakContextTokens, "peak context must recompute from remaining copy usage events rather than display-only message counters or stripped events")
+
+	_, err = d.RestoreSession(ctx, copyID)
+	require.NoError(t, err)
+	daily, err := usage.GetDailyUsage(ctx, usagedb.UsageFilter{
+		From: "2026-10-03", To: "2026-10-03", Timezone: "UTC",
+	})
+	require.NoError(t, err)
+	// Shared (0 + 100 shifted) + replacement (300 + 200) + rewound (400 + 200) = 1200.
+	assert.Equal(t, 1200, daily.Totals.OutputTokens)
+}
+
+func TestReplaceSessionKeepingTrashedCopyRepeatedRewinds(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+
+	makeTurn := func(content string, out int, ts string) (db.Message, db.UsageEvent) {
+		return db.Message{
+			SessionID: "rep-rewind", Role: "assistant", Content: content,
+			ContentLength: len(content), Model: "claude-sonnet-4-6", Timestamp: ts,
+		}, db.UsageEvent{
+			Source: "vscode-copilot", Model: "claude-sonnet-4-6",
+			InputTokens: out * 2, OutputTokens: out, OccurredAt: ts,
+		}
+	}
+	t1Msg, t1Ev := makeTurn("turn 1", 100, "2026-10-04T10:00:00Z")
+	t2Msg, t2Ev := makeTurn("turn 2", 200, "2026-10-04T10:01:00Z")
+	t2bMsg, t2bEv := makeTurn("turn 2b", 300, "2026-10-04T10:02:00Z")
+	t1bMsg, t1bEv := makeTurn("turn 1b", 400, "2026-10-04T10:03:00Z")
+
+	buildWrite := func(msgs []db.Message, evs []db.UsageEvent) db.SessionBatchWrite {
+		w := coretest.MessageCountWrite("rep-rewind", len(msgs))
+		w.Session.Agent = "vscode-copilot"
+		totalOut := 0
+		for i, m := range msgs {
+			m.Ordinal = i
+			w.Messages[i] = m
+		}
+		for _, ev := range evs {
+			totalOut += ev.OutputTokens
+		}
+		w.Session.TotalOutputTokens = totalOut
+		w.Session.HasTotalOutputTokens = true
+		w.UsageEvents = evs
+		w.KeepTrashedCopyOnlyOnPinLoss = true
+		return w
+	}
+
+	_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{
+		buildWrite([]db.Message{t1Msg, t2Msg}, []db.UsageEvent{t1Ev, t2Ev}),
+	})
+	require.NoError(t, err)
+	stored, err := d.GetAllMessages(ctx, "rep-rewind")
+	require.NoError(t, err)
+	_, err = d.PinMessage(ctx, "rep-rewind", stored[0].ID, coretest.Ptr("pin 1"))
+	require.NoError(t, err)
+	_, err = d.PinMessage(ctx, "rep-rewind", stored[1].ID, coretest.Ptr("pin 2"))
+	require.NoError(t, err)
+
+	// Rewind 1: replace turn 2 with turn 2b. Copy 1 keeps turn 2's usage (200).
+	copy1, err := d.ReplaceSessionKeepingTrashedCopy(ctx,
+		buildWrite([]db.Message{t1Msg, t2bMsg}, []db.UsageEvent{t1Ev, t2bEv}))
+	require.NoError(t, err)
+	require.NotEmpty(t, copy1)
+
+	// Rewind 2: replace turn 1 and turn 2b with turn 1b. Copy 2 keeps turn 1 + turn 2b (100 + 300).
+	copy2, err := d.ReplaceSessionKeepingTrashedCopy(ctx,
+		buildWrite([]db.Message{t1bMsg}, []db.UsageEvent{t1bEv}))
+	require.NoError(t, err)
+	require.NotEmpty(t, copy2)
+
+	_, err = d.RestoreSession(ctx, copy1)
+	require.NoError(t, err)
+	_, err = d.RestoreSession(ctx, copy2)
+	require.NoError(t, err)
+
+	daily, err := usagedb.New(d.DB).GetDailyUsage(ctx, usagedb.UsageFilter{
+		From: "2026-10-04", To: "2026-10-04", Timezone: "UTC",
+	})
+	require.NoError(t, err)
+	// Every turn across both rewinds is counted exactly once: 100 + 200 + 300 + 400 = 1000.
+	assert.Equal(t, 1000, daily.Totals.OutputTokens)
 }
 
 func TestReplaceSessionKeepingTrashedCopyPreservesLauncherParent(t *testing.T) {

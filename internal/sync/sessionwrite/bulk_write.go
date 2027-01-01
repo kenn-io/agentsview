@@ -124,6 +124,7 @@ func (w *Writer) writeStagedFullParse(
 		cp, blobs = nil, nil
 	}
 	write.Checkpoint, write.CheckpointBlobs = cp, blobs
+	write.KeepTrashedCopyOnlyOnPinLoss = true
 	if err := w.DB.WriteSessionBatchStaged(ctx, *write, pw.Staged, w.BlockedResultCategories, closure); err != nil {
 		return err
 	}
@@ -356,7 +357,7 @@ func (w *Writer) writeBatchWithResolver(
 				ReplaceMessages:              replaceMessages,
 				ReplaceIfStale:               true,
 				CompleteStoredRows:           revisesEarlierMessages(pw.Sess.Agent),
-				KeepTrashedCopyOnlyOnPinLoss: pw.OrdinalDrift || pw.Sess.Agent == parser.AgentClaude,
+				KeepTrashedCopyOnlyOnPinLoss: true,
 				Checkpoint:                   checkpoint,
 				CheckpointBlobs:              checkpointBlobs,
 				ClaudeSubagentSources:        claudeSources,

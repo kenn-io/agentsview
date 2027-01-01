@@ -449,6 +449,34 @@ func (db *DB) replaceSessionContentStaged(
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Capture prior messages, usage events, and plan usage before
+	// publishStagedSessionMetadataTx overwrites session metadata or usage rows,
+	// but only when an existing pin will not unambiguously survive in msgs —
+	// keeping the normal pinned-session append path within staging's bounded
+	// memory budget.
+	var prior sessionCopyData
+	var preservePins bool
+	if write != nil && write.KeepTrashedCopyOnlyOnPinLoss {
+		var pinCount int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM pinned_messages p JOIN sessions s ON s.id = p.session_id WHERE p.session_id = ? AND s.deleted_at IS NULL`,
+			sessionID,
+		).Scan(&pinCount); err != nil {
+			return fmt.Errorf("counting pins before staged replace: %w", err)
+		}
+		if pinCount > 0 {
+			savedPins, err := savePinsTx(tx, sessionID, msgs)
+			if err != nil {
+				return fmt.Errorf("checking pins before staged replace: %w", err)
+			}
+			if !allPinsWillSurvive(savedPins, msgs) {
+				if _, err := prior.read(ctx, tx, sessionID); err != nil {
+					return fmt.Errorf("reading session copy data before staged replace: %w", err)
+				}
+				preservePins = true
+			}
+		}
+	}
 	if err := db.publishStagedSessionMetadataTx(ctx, tx, sessionID, write); err != nil {
 		return err
 	}
@@ -495,10 +523,14 @@ func (db *DB) replaceSessionContentStaged(
 	if err := reconcileRewrittenConversationTx(tx, sessionID, stored, msgs, false); err != nil {
 		return err
 	}
-	if err := replaceSessionMessagesTxStaged(
+	pins, err := replaceSessionMessagesTxStaged(
 		ctx, tx, sessionID, msgs, staged, blocked, write,
-	); err != nil {
+	)
+	if err != nil {
 		return err
+	}
+	if preservePins {
+		prior.pins = slices.DeleteFunc(pins, func(pin savedPin) bool { return pin.messageFound == 0 })
 	}
 	// Staging streams results straight from scratch, bypassing the ordinary
 	// message projection. Apply retention before fingerprinting or publishing.
@@ -608,14 +640,89 @@ func (db *DB) replaceSessionContentStaged(
 			return err
 		}
 	}
+	var copyID string
+	if preservePins && len(prior.pins) > 0 {
+		var restored int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM pinned_messages p JOIN messages m ON m.id = p.message_id WHERE p.session_id = ?`,
+			sessionID,
+		).Scan(&restored); err != nil {
+			return fmt.Errorf("counting restored staged pins: %w", err)
+		}
+		if restored < len(prior.pins) {
+			src, err := db.GetArtifactExportSession(ctx, sessionID)
+			if err != nil {
+				return fmt.Errorf("reading session for staged pin preservation: %w", err)
+			}
+			if src == nil {
+				return fmt.Errorf("session %s missing during staged pin preservation", sessionID)
+			}
+			copyID, err = db.writeTrashedSessionCopyTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, *src, prior, &pendingRecallRevocations)
+			if err != nil {
+				return err
+			}
+			if _, err := LinkSubagentSessionsForSessionsTx(ctx, tx, []string{sessionID, copyID}); err != nil {
+				return err
+			}
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	if copyID != "" {
+		db.NotifyUsageSessions([]string{copyID})
+	}
 	pendingRecallRevocations.Flush()
 	return nil
+}
+
+// allPinsWillSurvive conservatively checks whether every saved pin has an
+// unambiguous target in incoming, matching RestorePinsTx. Returning false
+// triggers loading the prior session snapshot before replacing rows.
+func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
+	if len(pins) == 0 {
+		return true
+	}
+	uuidCounts := make(map[string]int, len(incoming))
+	type uuidIdentity struct{ uuid, role, content string }
+	uuidIdentCounts := make(map[uuidIdentity]int)
+	type legacyIdentity struct{ role, content string }
+	legacyCounts := make(map[legacyIdentity]int)
+	for _, m := range incoming {
+		if m.SourceUUID != "" {
+			uuidCounts[m.SourceUUID]++
+			uuidIdentCounts[uuidIdentity{m.SourceUUID, m.Role, m.Content}]++
+		}
+		if !m.IsSystem || m.SourceSubtype == "withdrawn" {
+			legacyCounts[legacyIdentity{m.Role, m.Content}]++
+		}
+	}
+	for _, sp := range pins {
+		if sp.messageFound == 0 {
+			continue
+		}
+		if sp.SourceUUID != "" {
+			if sp.sourceUUIDCount == 1 && uuidCounts[sp.SourceUUID] == 1 {
+				continue
+			}
+			if sp.sourceIdentityCount > 0 &&
+				sp.sourceIdentityRank >= 1 && sp.sourceIdentityRank <= sp.sourceIdentityCount &&
+				uuidIdentCounts[uuidIdentity{sp.SourceUUID, sp.Role, sp.content}] == sp.sourceIdentityCount {
+				continue
+			}
+			return false
+		}
+		if !sp.ordinary || sp.legacyIdentityCount <= 0 || sp.LegacyIdentityRank < 1 || sp.LegacyIdentityRank > sp.legacyIdentityCount {
+			return false
+		}
+		if legacyCounts[legacyIdentity{sp.Role, sp.content}] != sp.legacyIdentityCount {
+			return false
+		}
+	}
+	return true
 }
 
 // contentFailureVerdicts reads the per-call verdicts a staging handle
@@ -651,21 +758,21 @@ func detachStagedConn(ctx context.Context, conn *sql.Conn) {
 func replaceSessionMessagesTxStaged(
 	ctx context.Context, tx *sql.Tx, sessionID string, msgs []Message,
 	staged StagedToolResults, blocked map[string]bool, write *SessionBatchWrite,
-) error {
+) ([]savedPin, error) {
 	pins, err := savePinsTx(tx, sessionID, msgs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := deleteSessionMessagesTx(tx, sessionID); err != nil {
-		return err
+		return nil, err
 	}
 	if len(msgs) == 0 {
-		return RestorePinsTx(tx, sessionID, pins)
+		return pins, RestorePinsTx(tx, sessionID, pins)
 	}
 
 	ids, err := insertMessagesTx(tx, msgs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	positions := make(map[string]StagedToolCallPosition)
@@ -731,7 +838,7 @@ func replaceSessionMessagesTxStaged(
 						ctx, stageKey,
 					)
 					if err != nil {
-						return fmt.Errorf(
+						return nil, fmt.Errorf(
 							"resolving staged summary for %s/%s: %w",
 							sessionID, tc.ToolUseID, err,
 						)
@@ -755,7 +862,7 @@ func replaceSessionMessagesTxStaged(
 			if len(chunk) >= toolCallInsertRowsPerStmt ||
 				chunkBytes >= toolCallStagedChunkBytes {
 				if err := flush(); err != nil {
-					return err
+					return nil, err
 				}
 			}
 		}
@@ -764,20 +871,20 @@ func replaceSessionMessagesTxStaged(
 		}
 	}
 	if err := flush(); err != nil {
-		return err
+		return nil, err
 	}
 
 	if err := staged.InsertEventsTx(
 		ctx, tx, sessionID, positions,
 	); err != nil {
-		return err
+		return nil, err
 	}
 	// Retained archive rows carry their complete result events in memory.
 	// Parsed rows carry placeholders and get their events from scratch above.
 	if err := insertToolResultEventsTx(tx, resolveToolResultEvents(retainedMessages)); err != nil {
-		return err
+		return nil, err
 	}
-	return RestorePinsTx(tx, sessionID, pins)
+	return pins, RestorePinsTx(tx, sessionID, pins)
 }
 
 // toolCallStagedChunkBytes bounds resolved summary content in addition to

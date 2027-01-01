@@ -8,9 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestStagedToolCallKeyIsSQLiteTextSafeAndUnambiguous(t *testing.T) {
@@ -487,4 +491,111 @@ func (f *failInsertStagedResults) InsertEventsTx(
 	context.Context, *sql.Tx, string, map[string]db.StagedToolCallPosition,
 ) error {
 	return errors.New("injected staged failure")
+}
+
+func TestWriteSessionBatchStagedPreservesLostPinsInTrash(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, err := db.Open(ctx, filepath.Join(t.TempDir(), "staged-pins.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+
+	const sessionID = "codex:staged-rewind"
+	seedStaged := coretest.NewScratchStagedResults(t)
+	seedStaged.AddEvent(t, "call_1", "output 1")
+	seedWrite := db.SessionBatchWrite{
+		Session: db.Session{
+			ID:                   sessionID,
+			Agent:                "codex",
+			Project:              "project",
+			Machine:              "local",
+			MessageCount:         2,
+			UserMessageCount:     1,
+			TotalOutputTokens:    300,
+			HasTotalOutputTokens: true,
+		},
+		Messages: []db.Message{
+			{
+				SessionID: sessionID, Ordinal: 0, Role: "user", Content: "first prompt",
+				ContentLength: len("first prompt"), Timestamp: "2026-10-05T10:00:00Z",
+			},
+			{
+				SessionID: sessionID, Ordinal: 1, Role: "assistant", Content: "pinned staged reply",
+				ContentLength: len("pinned staged reply"), Timestamp: "2026-10-05T10:01:00Z",
+				HasToolUse: true,
+				ToolCalls: []db.ToolCall{{
+					ToolUseID: "call_1", ToolName: "exec_command", Category: "Bash", CallIndex: 0,
+				}},
+			},
+		},
+		UsageEvents: []db.UsageEvent{
+			{
+				Source: "codex", Model: "gpt-5", DedupKey: "turn-1",
+				InputTokens: 1000, OutputTokens: 100, OccurredAt: "2026-10-05T10:00:00Z",
+			},
+			{
+				Source: "codex", Model: "gpt-5", DedupKey: "turn-2",
+				InputTokens: 2000, OutputTokens: 200, OccurredAt: "2026-10-05T10:01:00Z",
+			},
+		},
+		ReplaceMessages:              true,
+		KeepTrashedCopyOnlyOnPinLoss: true,
+	}
+	require.NoError(t, database.WriteSessionBatchStaged(ctx, seedWrite, seedStaged, map[string]bool{}, nil))
+
+	stored, err := database.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, stored, 2)
+	ann := annotationdb.New(database)
+	note := "keep staged note"
+	_, err = ann.PinMessage(ctx, sessionID, stored[1].ID, &note)
+	require.NoError(t, err)
+
+	// Rewind drops the pinned reply via staged publish.
+	rewoundStaged := coretest.NewScratchStagedResults(t)
+	rewoundWrite := db.SessionBatchWrite{
+		Session: db.Session{
+			ID:                   sessionID,
+			Agent:                "codex",
+			Project:              "project",
+			Machine:              "local",
+			MessageCount:         1,
+			UserMessageCount:     1,
+			TotalOutputTokens:    100,
+			HasTotalOutputTokens: true,
+		},
+		Messages: []db.Message{
+			{
+				SessionID: sessionID, Ordinal: 0, Role: "user", Content: "first prompt",
+				ContentLength: len("first prompt"), Timestamp: "2026-10-05T10:00:00Z",
+			},
+		},
+		UsageEvents: []db.UsageEvent{
+			{
+				Source: "codex", Model: "gpt-5", DedupKey: "turn-1",
+				InputTokens: 1000, OutputTokens: 100, OccurredAt: "2026-10-05T10:00:00Z",
+			},
+		},
+		ReplaceMessages:              true,
+		KeepTrashedCopyOnlyOnPinLoss: true,
+	}
+	require.NoError(t, database.WriteSessionBatchStaged(ctx, rewoundWrite, rewoundStaged, map[string]bool{}, nil))
+
+	trashed := coretest.TrashedSessionIDs(t, listingdb.New(database))
+	require.Len(t, trashed, 1, "losing a pin during staged replace must preserve the prior session in Trash")
+	copyID := trashed[0]
+	assert.True(t, strings.HasPrefix(copyID, sessionID+":replaced:"), copyID)
+
+	copyPins, err := ann.ListPinnedMessages(ctx, copyID, "")
+	require.NoError(t, err)
+	require.Len(t, copyPins, 1)
+	assert.Equal(t, 1, copyPins[0].Ordinal)
+	require.NotNil(t, copyPins[0].Note)
+	assert.Equal(t, note, *copyPins[0].Note)
+
+	// Shared usage event (turn-1) stays on the live session; only turn-2 stays on the copy.
+	copyEvents, err := usagedb.New(database).GetUsageEvents(ctx, copyID)
+	require.NoError(t, err)
+	require.Len(t, copyEvents, 1)
+	assert.Equal(t, "turn-2", copyEvents[0].DedupKey)
 }

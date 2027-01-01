@@ -75,6 +75,12 @@ func TestSyncLateMessageUpdates(t *testing.T) {
 				case 1:
 					archived = msgs
 				case 2:
+					if tc.agent == parser.AgentDeepSeekTUI {
+						// CodeWhale's messages array is authoritative for the
+						// current branch, so reverting replaces the transcript.
+						require.Empty(t, msgs[1].ToolCalls[0].ResultContent)
+						continue
+					}
 					require.Equal(t, archived, msgs)
 				}
 				if tc.agent == parser.AgentGemini {

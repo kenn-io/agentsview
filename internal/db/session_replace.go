@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -153,13 +154,35 @@ func (prior *sessionCopyData) read(ctx context.Context, tx *sql.Tx, id string) (
 }
 
 func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries ContextTransaction, src Session, prior sessionCopyData, pending *RecallEvidenceRevocationEvents) (string, error) {
-	copyID := replacedSessionCopyID(src.ID, time.Now())
-	copyWrite := db.storageSessionBatchWrite(sessionCopyWrite(src, copyID, prior.messages), db.ToolPayloadWriteCutoff(ctx))
-	copyWrite.UsageEvents = make([]UsageEvent, len(prior.events))
-	for i, ev := range prior.events {
-		ev.ID, ev.SessionID = 0, copyID
-		copyWrite.UsageEvents[i] = ev
+	return db.writeTrashedSessionCopyForLiveTx(ctx, tx, queries, src, src.ID, prior, pending)
+}
+
+func (db *DB) writeTrashedSessionCopyForLiveTx(ctx context.Context, tx *sql.Tx, queries ContextTransaction, src Session, liveID string, prior sessionCopyData, pending *RecallEvidenceRevocationEvents) (string, error) {
+	liveMessages, err := sessionMessageRowsTx(ctx, tx, liveID)
+	if err != nil {
+		return "", fmt.Errorf("reading live session messages for replaced copy: %w", err)
 	}
+	liveEvents, err := UsageEventsWithQuerier(ctx, tx, liveID, 0)
+	if err != nil {
+		return "", fmt.Errorf("reading live session usage events for replaced copy: %w", err)
+	}
+
+	copyID := replacedSessionCopyID(src.ID, time.Now())
+	copyMsgs, strippedMsgs := stripSharedKeylessMessageUsage(prior.messages, liveMessages)
+	copyEvents := filterSharedCopyUsageEvents(prior.events, liveEvents, copyID)
+
+	copySrc := src
+	if strippedMsgs > 0 || len(copyEvents) < len(prior.events) {
+		copySrc.TotalOutputTokens, copySrc.HasTotalOutputTokens = remainingOutputTokens(
+			src, prior.messages, prior.events, copyMsgs, copyEvents,
+		)
+		copySrc.PeakContextTokens, copySrc.HasPeakContextTokens = remainingPeakContext(
+			copyMsgs, copyEvents,
+		)
+	}
+
+	copyWrite := db.storageSessionBatchWrite(sessionCopyWrite(copySrc, copyID, copyMsgs), db.ToolPayloadWriteCutoff(ctx))
+	copyWrite.UsageEvents = copyEvents
 	copyWrite.PlanUsage = prior.plan
 	if _, err := db.writeOneSessionBatchTx(ctx, tx, queries, copyWrite, pending, db.UsageOnlyStorage(), nil); err != nil {
 		return "", fmt.Errorf("writing replaced session copy: %w", err)
@@ -178,32 +201,310 @@ func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries
 	return copyID, nil
 }
 
+func billedMessageTotals(msgs []Message) (out int, hasOut bool, peak int, hasPeak bool) {
+	for _, m := range msgs {
+		if len(m.TokenUsage) == 0 {
+			continue
+		}
+		if m.HasOutputTokens {
+			hasOut = true
+			out += m.OutputTokens
+		}
+		if m.HasContextTokens {
+			hasPeak = true
+			if m.ContextTokens > peak {
+				peak = m.ContextTokens
+			}
+		}
+	}
+	return out, hasOut, peak, hasPeak
+}
+
+func usageEventTotals(events []UsageEvent) (out int, hasOut bool, peak int, hasPeak bool) {
+	for _, ev := range events {
+		hasOut = true
+		out += ev.OutputTokens
+		ctxTokens := ev.InputTokens + ev.CacheCreationInputTokens + ev.CacheReadInputTokens
+		if ctxTokens > 0 {
+			hasPeak = true
+			if ctxTokens > peak {
+				peak = ctxTokens
+			}
+		}
+	}
+	return out, hasOut, peak, hasPeak
+}
+
+func remainingOutputTokens(src Session, priorMsgs []Message, priorEvents []UsageEvent, copyMsgs []Message, copyEvents []UsageEvent) (int, bool) {
+	msgOut, msgHas, _, _ := billedMessageTotals(copyMsgs)
+	evOut, evHas, _, _ := usageEventTotals(copyEvents)
+	switch {
+	case !msgHas && !evHas:
+		return 0, false
+	case !msgHas:
+		return evOut, true
+	case !evHas:
+		return msgOut, true
+	default:
+		// If the original session summed both message and event outputs, sum the
+		// remaining rows; if they overlapped (for example a summary event
+		// mirroring message totals), keep the larger remaining source.
+		priorMsgOut, _, _, _ := billedMessageTotals(priorMsgs)
+		priorEvOut, _, _, _ := usageEventTotals(priorEvents)
+		if src.HasTotalOutputTokens && src.TotalOutputTokens < priorMsgOut+priorEvOut {
+			return max(msgOut, evOut), true
+		}
+		return msgOut + evOut, true
+	}
+}
+
+func remainingPeakContext(msgs []Message, events []UsageEvent) (int, bool) {
+	_, _, msgPeak, msgHas := billedMessageTotals(msgs)
+	_, _, evPeak, evHas := usageEventTotals(events)
+	if !msgHas && !evHas {
+		return 0, false
+	}
+	return max(msgPeak, evPeak), true
+}
+
+func isPositionalDedupKey(key string) bool {
+	return strings.HasPrefix(key, "gptme:") && strings.Contains(key, ":message:")
+}
+
+type usageEventValueKey struct {
+	source, model, providerID string
+	input, output             int
+	cacheCreation, cacheRead  int
+	reasoning                 int
+	hasCost                   bool
+	costMicrodollars          int64
+	costStatus, costSource    string
+	occurredAt                string
+}
+
+func makeUsageEventValueKey(ev UsageEvent) usageEventValueKey {
+	k := usageEventValueKey{
+		source:        ev.Source,
+		model:         ev.Model,
+		providerID:    ev.ProviderID,
+		input:         ev.InputTokens,
+		output:        ev.OutputTokens,
+		cacheCreation: ev.CacheCreationInputTokens,
+		cacheRead:     ev.CacheReadInputTokens,
+		reasoning:     ev.ReasoningTokens,
+		costStatus:    ev.CostStatus,
+		costSource:    ev.CostSource,
+		occurredAt:    ev.OccurredAt,
+	}
+	if ev.Cost != nil {
+		k.hasCost = true
+		k.costMicrodollars = ev.Cost.Microdollars
+	}
+	return k
+}
+
+// filterSharedCopyUsageEvents returns the prior usage events that are no longer
+// present on the live session, rekeyed for copyID. Usage events are scoped by
+// session_id during usage aggregation, so keeping events shared with the live
+// session would double-count them if the trashed copy is later restored.
+//
+// Two events are treated as shared only when their full usage values match AND
+// their dedup keys are compatible (equal, or at least one side is keyless):
+//   - Positional dedup keys (such as gptme's per-ordinal key) can repeat across
+//     different replies after an undo, so equal keys with differing tokens, cost,
+//     or timestamps are kept rather than dropped.
+//   - Distinct non-empty dedup keys name distinct provider events and are never
+//     merged even when their counters and timestamps happen to match.
+func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) []UsageEvent {
+	if len(prior) == 0 {
+		return nil
+	}
+	type keyedValue struct {
+		value    usageEventValueKey
+		dedupKey string
+	}
+	liveUsed := make([]bool, len(live))
+	liveExact := make(map[keyedValue][]int)
+	liveByVal := make(map[usageEventValueKey][]int)
+	for i, ev := range live {
+		vk := makeUsageEventValueKey(ev)
+		liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}] = append(
+			liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}], i,
+		)
+		liveByVal[vk] = append(liveByVal[vk], i)
+	}
+
+	omitted := make([]bool, len(prior))
+	// Pass 1: exact (value + dedupKey) match so keyed events consume their own
+	// exact live counterpart first.
+	for i, ev := range prior {
+		kv := keyedValue{value: makeUsageEventValueKey(ev), dedupKey: ev.DedupKey}
+		for len(liveExact[kv]) > 0 {
+			idx := liveExact[kv][0]
+			liveExact[kv] = liveExact[kv][1:]
+			if liveUsed[idx] {
+				continue
+			}
+			liveUsed[idx] = true
+			omitted[i] = true
+			break
+		}
+	}
+
+	// Pass 2: allow keyless events or shifted positional keys (such as gptme's
+	// ordinal-based keys when an earlier turn is removed) to match an unconsumed
+	// counterpart with identical values, without merging distinct provider IDs.
+	var kept []UsageEvent
+	for i, ev := range prior {
+		if omitted[i] {
+			continue
+		}
+		matched := false
+		vk := makeUsageEventValueKey(ev)
+		for _, idx := range liveByVal[vk] {
+			if liveUsed[idx] {
+				continue
+			}
+			liveKey := live[idx].DedupKey
+			if ev.DedupKey != "" && liveKey != "" && ev.DedupKey != liveKey &&
+				!(isPositionalDedupKey(ev.DedupKey) && isPositionalDedupKey(liveKey)) {
+				continue
+			}
+			liveUsed[idx] = true
+			matched = true
+			break
+		}
+		if matched {
+			continue
+		}
+		ev.ID, ev.SessionID = 0, copyID
+		kept = append(kept, ev)
+	}
+	return kept
+}
+
+type keylessMessageUsageKey struct {
+	role, model, providerID, timestamp, tokenUsage, content string
+}
+
+// stripSharedKeylessMessageUsage clears token usage on prior messages that have
+// no cross-session deduplication identity (SourceUUID or ClaudeMessageID) and
+// match a billed message still present on the live session, so restoring the
+// trashed copy never double-counts shared turns.
+func stripSharedKeylessMessageUsage(prior, live []Message) ([]Message, int) {
+	if len(prior) == 0 {
+		return nil, 0
+	}
+	liveCounts := make(map[keylessMessageUsageKey]int)
+	for _, m := range live {
+		if len(m.TokenUsage) == 0 {
+			continue
+		}
+		liveCounts[keylessMessageUsageKey{
+			role:       m.Role,
+			model:      m.Model,
+			providerID: m.ProviderID,
+			timestamp:  m.Timestamp,
+			tokenUsage: string(m.TokenUsage),
+			content:    m.Content,
+		}]++
+	}
+	if len(liveCounts) == 0 {
+		return prior, 0
+	}
+	out := slices.Clone(prior)
+	strippedCount := 0
+	for i := range out {
+		m := &out[i]
+		if len(m.TokenUsage) == 0 || m.SourceUUID != "" || m.ClaudeMessageID != "" {
+			continue
+		}
+		key := keylessMessageUsageKey{
+			role:       m.Role,
+			model:      m.Model,
+			providerID: m.ProviderID,
+			timestamp:  m.Timestamp,
+			tokenUsage: string(m.TokenUsage),
+			content:    m.Content,
+		}
+		if liveCounts[key] > 0 {
+			liveCounts[key]--
+			strippedCount++
+			m.TokenUsage = nil
+			m.OutputTokens = 0
+			m.HasOutputTokens = false
+			m.ContextTokens = 0
+			m.HasContextTokens = false
+		}
+	}
+	return out, strippedCount
+}
+
 // TrashLostPinsOnResyncTx keeps the original session in Trash when a rewind or parser upgrade drops a pinned message.
 func (db *DB) TrashLostPinsOnResyncTx(ctx context.Context, tx *sql.Tx, sourcePath string) error {
-	// A copy absent from old_db was already made while reparsing into this database.
-	rows, err := tx.QueryContext(ctx, `
-		SELECT n.id FROM main.sessions n
-		JOIN old_db.sessions o ON o.id = n.id
-		WHERE ((n.agent = 'aider' AND o.data_version < 246)
-			OR n.agent IN ('vscode-copilot', 'positron'))
-		AND (SELECT COUNT(*) FROM old_db.pinned_messages p JOIN old_db.messages m ON m.id = p.message_id WHERE p.session_id = n.id)
-			> (SELECT COUNT(*) FROM main.pinned_messages p WHERE p.session_id = n.id)
-		AND NOT EXISTS (SELECT 1 FROM main.sessions c
-			WHERE c.id > n.id || ':replaced:' AND c.id < n.id || ':replaced;'
-			AND c.id NOT IN (SELECT id FROM old_db.sessions))`)
+	// Start from sessions that actually hold pins in old_db, and honor Codex
+	// page remapping when _codex_page_metadata is present so a successfully
+	// remapped pin does not create a spurious Trash copy.
+	var hasCodexMap int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name='_codex_page_metadata')`,
+	).Scan(&hasCodexMap); err != nil {
+		return fmt.Errorf("checking codex page remap table: %w", err)
+	}
+	oldActive := "1=1"
+	if OldDBHasColumn(ctx, tx, "sessions", "deleted_at") {
+		oldActive = "o.deleted_at IS NULL"
+	}
+	mapJoin := ""
+	targetExpr := "o.id"
+	if hasCodexMap != 0 {
+		mapJoin = "LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = o.id"
+		targetExpr = "COALESCE(mapped.target_id, o.id)"
+	}
+	query := `
+		WITH prior AS (
+			SELECT o.id AS old_id, n.id AS target_id, p.note, p.created_at,
+				COUNT(*) OVER (PARTITION BY o.id, p.note, p.created_at) AS expected
+			FROM old_db.pinned_messages p
+			JOIN old_db.messages m ON m.id = p.message_id AND m.session_id = p.session_id
+			JOIN old_db.sessions o ON o.id = p.session_id
+			` + mapJoin + `
+			JOIN main.sessions n ON n.id = ` + targetExpr + `
+			WHERE ` + oldActive + ` AND n.deleted_at IS NULL
+		)
+		SELECT DISTINCT old_id, target_id FROM prior
+		WHERE NOT EXISTS (
+			SELECT 1 FROM main.pinned_messages np
+			JOIN main.messages nm ON nm.id = np.message_id
+			WHERE np.note IS prior.note AND np.created_at = prior.created_at
+			AND (
+				np.session_id = prior.target_id
+				OR (
+					(
+						(np.session_id > prior.target_id || ':replaced:' AND np.session_id < prior.target_id || ':replaced;')
+						OR (np.session_id > prior.old_id || ':replaced:' AND np.session_id < prior.old_id || ':replaced;')
+					)
+					AND np.session_id NOT IN (SELECT id FROM old_db.sessions)
+				)
+			)
+			GROUP BY np.session_id
+			HAVING COUNT(*) >= prior.expected
+		)`
+	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
 		return fmt.Errorf("finding lost pins: %w", err)
 	}
 	defer rows.Close()
-	var ids []string
+	type lostPinSession struct{ oldID, targetID string }
+	var pairs []lostPinSession
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var pair lostPinSession
+		if err := rows.Scan(&pair.oldID, &pair.targetID); err != nil {
 			return fmt.Errorf("scanning lost pins: %w", err)
 		}
-		ids = append(ids, id)
+		pairs = append(pairs, pair)
 	}
-	if err := rows.Err(); err != nil || len(ids) == 0 {
+	if err := rows.Err(); err != nil || len(pairs) == 0 {
 		return err
 	}
 	old, err := OpenReadOnly(ctx, sourcePath)
@@ -211,18 +512,12 @@ func (db *DB) TrashLostPinsOnResyncTx(ctx context.Context, tx *sql.Tx, sourcePat
 		return err
 	}
 	defer old.Close()
-	for _, id := range ids {
-		if err := db.copyStoredSessionToTrashTx(ctx, tx, old, id); err != nil {
-			return fmt.Errorf("keeping pinned session %s: %w", id, err)
+	for _, pair := range pairs {
+		if _, err := db.copyPriorSessionForLiveTx(ctx, tx, old, pair.oldID, pair.targetID, &RecallEvidenceRevocationEvents{}); err != nil {
+			return fmt.Errorf("keeping pinned session %s: %w", pair.oldID, err)
 		}
 	}
 	return nil
-}
-
-// copyStoredSessionToTrashTx writes the session as stored in old to Trash in tx.
-func (db *DB) copyStoredSessionToTrashTx(ctx context.Context, tx *sql.Tx, old *DB, id string) error {
-	_, err := db.CopyPriorSessionTx(ctx, tx, old, id, &RecallEvidenceRevocationEvents{})
-	return err
 }
 
 // replacedSessionCopyID names the trashed copy after its source and the replacement time.
@@ -280,7 +575,7 @@ func copySessionPinsTx(ctx context.Context, tx *sql.Tx, pins []savedPin, toID st
 	return nil
 }
 
-func (db *DB) CopyPriorSessionTx(ctx context.Context, tx *sql.Tx, source *DB, id string, pending *RecallEvidenceRevocationEvents) (string, error) {
+func (db *DB) copyPriorSessionForLiveTx(ctx context.Context, tx *sql.Tx, source *DB, id, liveID string, pending *RecallEvidenceRevocationEvents) (string, error) {
 	src, err := source.GetArtifactExportSession(ctx, id)
 	if err != nil {
 		return "", err
@@ -302,5 +597,5 @@ func (db *DB) CopyPriorSessionTx(ctx context.Context, tx *sql.Tx, source *DB, id
 		return "", err
 	}
 	prior.pins = slices.DeleteFunc(prior.pins, func(pin savedPin) bool { return pin.messageFound == 0 })
-	return db.writeTrashedSessionCopyTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, *src, prior, pending)
+	return db.writeTrashedSessionCopyForLiveTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, *src, liveID, prior, pending)
 }
