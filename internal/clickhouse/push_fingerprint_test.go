@@ -133,14 +133,15 @@ func TestSnapshotFingerprintSplit(t *testing.T) {
 }
 
 func TestPlanSessionWrite(t *testing.T) {
-	local := sessionFingerprint{full: "full-new", content: "content-a", messages: 3}
+	local := sessionFingerprint{full: "full-new", content: "content-a"}
 	stored := mirrorSession{
 		fingerprint: "full-new", contentFingerprint: "content-a",
 		archiveID: "archive", contentVersion: 7, rowCurrent: true,
 	}
 	rowOnly := sessionWrite{row: true, keptContent: "content-a", keptVersion: 7}
-	grown := sessionFingerprint{full: "full-other", content: "content-b", messages: 3}
-	withRows := func(m *mirrorSession) { m.messageRows, m.leadingRows, m.storedMessages = "rows", "leading", 2 }
+	grown := sessionFingerprint{full: "full-other", content: "content-b"}
+	hashes := messageRowHashes{all: "rows", leading: "leading", checkpoints: []string{"earlier"}}
+	withRows := func(m *mirrorSession) { m.hashes, m.storedMessages = hashes, 3 }
 	for _, tc := range []struct {
 		name   string
 		local  sessionFingerprint
@@ -158,18 +159,11 @@ func TestPlanSessionWrite(t *testing.T) {
 			want:  rewriteSession,
 		},
 		{
-			name: "content changed after the stored messages", found: true,
+			name: "content changed, stored message rows recorded", found: true,
 			local: grown, stored: withRows,
 			want: sessionWrite{
-				row: true, content: true, keptVersion: 7,
-				keptMessageRows: "rows", keptLeadingRows: "leading", keepMessages: 2,
+				row: true, content: true, keptVersion: 7, keptHashes: hashes, keepMessages: 3,
 			},
-		},
-		{
-			name: "fewer messages than stored", found: true,
-			local:  sessionFingerprint{full: "full-other", content: "content-b", messages: 1},
-			stored: withRows,
-			want:   rewriteSession,
 		},
 		{
 			name: "row written before message rows fingerprints", found: true,
@@ -181,7 +175,7 @@ func TestPlanSessionWrite(t *testing.T) {
 			name: "row-only write records the stored message rows", found: true,
 			local:  sessionFingerprint{full: "full-other", content: "content-a"},
 			stored: withRows,
-			want:   sessionWrite{row: true, keptContent: "content-a", keptVersion: 7, keptMessageRows: "rows", keptLeadingRows: "leading"},
+			want:   sessionWrite{row: true, keptContent: "content-a", keptVersion: 7, keptHashes: hashes},
 		},
 		{
 			name: "session fields changed", found: true,

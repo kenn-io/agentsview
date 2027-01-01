@@ -693,8 +693,14 @@ describe("RecallCorpusPanel", () => {
 
     showProgress!.click();
     await vi.waitFor(() => {
-      expect(refresh!.disabled).toBe(true);
+      expect(refresh!.getAttribute("aria-disabled")).toBe("true");
     });
+    refresh!.focus();
+    expect(document.activeElement).toBe(refresh);
+    const requestsBeforeClick = fetchMock.mock.calls.length;
+    refresh!.click();
+    await tick();
+    expect(fetchMock).toHaveBeenCalledTimes(requestsBeforeClick);
 
     const hideProgress = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
       (button) => button.textContent?.trim() === "Hide progress",
@@ -703,7 +709,7 @@ describe("RecallCorpusPanel", () => {
     hideProgress!.click();
     await tick();
 
-    expect(refresh!.disabled).toBe(false);
+    expect(refresh!.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("hides extraction progress when the backend does not support it", async () => {

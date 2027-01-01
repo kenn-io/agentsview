@@ -16,7 +16,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	stdsync "sync"
 	"time"
 
 	"go.kenn.io/agentsview/internal/archivedb"
@@ -67,10 +66,7 @@ type directBackend struct {
 	skipUnindexed    bool
 	// localMachine names the machine whose project mapping rules resolve a
 	// directory when there is no sync engine to ask.
-	localMachine   string
-	memoryStatusMu stdsync.Mutex
-	memoryStatus   MemoryStatus
-	memoryStatusAt time.Time
+	localMachine string
 }
 
 // NewDirectBackend returns a full read/write SessionService
@@ -121,25 +117,17 @@ func (b *directBackend) SupportsRecallQueries() bool { return b.local != nil }
 func (b *directBackend) LocalContentScan() bool { return b.local != nil }
 
 func (b *directBackend) MemoryStatus(ctx context.Context) (MemoryStatus, error) {
-	status, err := b.computeMemoryStatus(ctx)
-	if err != nil {
-		return MemoryStatus{}, err
-	}
-	b.memoryStatusMu.Lock()
-	b.memoryStatus = status
-	b.memoryStatusAt = time.Now()
-	b.memoryStatusMu.Unlock()
-	return status, nil
+	return b.computeMemoryStatus(ctx, true)
 }
 
-func (b *directBackend) computeMemoryStatus(ctx context.Context) (MemoryStatus, error) {
+func (b *directBackend) computeMemoryStatus(ctx context.Context, counts bool) (MemoryStatus, error) {
 	now := time.Now().UTC()
 	backend := "unknown"
 	if named, ok := b.db.(db.MemoryBackendNamer); ok {
 		backend = named.MemoryBackendName()
 	}
 	archive := MemoryArchiveStatus{Backend: backend, ReadOnly: b.db.ReadOnly()}
-	if b.local != nil {
+	if counts && b.local != nil {
 		identity, err := b.local.GetSyncState(ctx, "artifact_local_installation_id")
 		if err != nil {
 			return MemoryStatus{}, fmt.Errorf("read memory archive identity: %w", err)
@@ -151,7 +139,7 @@ func (b *directBackend) computeMemoryStatus(ctx context.Context) (MemoryStatus, 
 	lexical := MemoryCapabilityStatus{Status: MemoryReady}
 	semantic := MemoryVectorStatus{Status: MemoryUnknown, Reason: "status_unsupported"}
 	if provider, ok := b.db.(db.SemanticReadinessProvider); ok {
-		status, err := provider.SemanticReadiness(ctx)
+		status, err := provider.SemanticReadiness(ctx, counts)
 		if err != nil {
 			return MemoryStatus{}, fmt.Errorf("read semantic readiness: %w", err)
 		}
@@ -169,29 +157,6 @@ func (b *directBackend) computeMemoryStatus(ctx context.Context) (MemoryStatus, 
 			Status: MemoryUnknown, Reason: "source_telemetry_unavailable",
 		},
 	}, nil
-}
-
-const memorySearchStatusTTL = 30 * time.Second
-
-func (b *directBackend) memoryStatusForSearch(
-	ctx context.Context,
-) (MemoryStatus, error) {
-	b.memoryStatusMu.Lock()
-	if !b.memoryStatusAt.IsZero() && time.Since(b.memoryStatusAt) < memorySearchStatusTTL {
-		status := b.memoryStatus
-		b.memoryStatusMu.Unlock()
-		return status, nil
-	}
-	b.memoryStatusMu.Unlock()
-	status, err := b.computeMemoryStatus(ctx)
-	if err != nil {
-		return MemoryStatus{}, err
-	}
-	b.memoryStatusMu.Lock()
-	b.memoryStatus = status
-	b.memoryStatusAt = time.Now()
-	b.memoryStatusMu.Unlock()
-	return status, nil
 }
 
 func (b *directBackend) MachineLabels(
@@ -1576,7 +1541,7 @@ func (b *directBackend) SearchContent(
 		return nil, err
 	}
 	if page.KeywordLate {
-		effectiveMode, note = "hybrid_semantic", "The word lookup took too long. Showing matches by meaning only, so messages with your exact words may be missing."
+		effectiveMode, note = "hybrid_semantic", "Search by words is unavailable: it took too long or its index is rebuilding. Showing matches by meaning only, so messages with your exact words may be missing. Try again in a few minutes."
 	}
 	for i := range page.Matches {
 		if name := page.Matches[i].DisplayName; name != nil && !req.Reveal {
@@ -1601,7 +1566,7 @@ func (b *directBackend) SearchContent(
 		}
 		revisionBound = revisionBound && contextBound
 	}
-	status, statusErr := b.memoryStatusForSearch(ctx)
+	status, statusErr := b.computeMemoryStatus(ctx, false)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

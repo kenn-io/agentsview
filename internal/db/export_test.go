@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"database/sql"
+	"testing"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 )
@@ -215,4 +217,11 @@ func (t *WALStallTrackerForTest) Observe(p WALProgressForTest) (WALStallForTest,
 
 func (db *DB) StampUnaffectedSessionsForTest(ctx context.Context, ids []string, from int) (bool, error) {
 	return db.stampUnaffectedSessions(ctx, ids, from)
+}
+
+func ShortenBackupDrainForTest(t *testing.T) {
+	t.Helper()
+	drain, retry := backupDrainTimeout, backupDrainRetryDelay
+	backupDrainTimeout, backupDrainRetryDelay = 10*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { backupDrainTimeout, backupDrainRetryDelay = drain, retry })
 }

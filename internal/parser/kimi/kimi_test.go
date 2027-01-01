@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 func writeKimiWireJSONL(
@@ -1114,4 +1115,37 @@ func TestKimiDeepJSONInsideStrings(t *testing.T) {
 	require.Len(t, msgs, 2)
 	require.Len(t, msgs[1].ToolCalls, 1)
 	assert.Equal(t, quoted, msgs[1].ToolCalls[0].InputJSON)
+}
+
+func TestParseKimiSession_CountsRequestsOutsideTurns(t *testing.T) {
+	t.Parallel()
+	path := writeKimiWireJSONL(t, "proj-compact", "sess-compact", []string{
+		`{"type": "metadata", "protocol_version": "1.3"}`,
+		`{"type": "turn.prompt", "timestamp": 1704067200.0, "input": [{"type": "text", "text": "Hello"}]}`,
+		`{"type": "context.append_loop_event", "timestamp": 1704067201.0, "event": {"type": "content.part", "part": {"type": "text", "text": "Hi"}}}`,
+		`{"type": "context.append_loop_event", "timestamp": 1704067202.0, "event": {"type": "step.end", "model": "chat", "finishReason": "stop", "usage": {"output": 500, "inputOther": 3000}}}`,
+		`{"type": "usage.record", "timestamp": 1704067202.0, "model": "chat", "usageScope": "turn", "usage": {"output": 500, "inputOther": 3000}}`,
+		`{"type": "usage.record", "timestamp": 1704067203.0, "model": "summary", "usageScope": "session", "usage": {"output": 4000, "inputOther": 10000, "inputCacheRead": 80000}}`,
+		`{"type": "usage.record", "timestamp": 1704067204.0, "model": "guess", "usageScope": "prediction", "usage": {"output": 1, "inputOther": 2}}`,
+	})
+
+	sess, msgs, err := parseKimiSession(t.Context(), path, "testproj", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, 500, msgs[1].OutputTokens)
+	assert.Equal(t, "chat", msgs[1].Model)
+	assert.Equal(t, 4501, sess.TotalOutputTokens)
+	assert.Equal(t, 3000, sess.PeakContextTokens)
+
+	require.Len(t, sess.UsageEvents, 2)
+	compaction, prediction := sess.UsageEvents[0], sess.UsageEvents[1]
+	assert.Equal(t, sess.ID, compaction.SessionID)
+	assert.Equal(t, "summary", compaction.Model)
+	assert.Equal(t, 10000, compaction.InputTokens)
+	assert.Equal(t, 80000, compaction.CacheReadInputTokens)
+	assert.Equal(t, 4000, compaction.OutputTokens)
+	assert.Equal(t, "2024-01-01T00:00:03Z", compaction.OccurredAt)
+	assert.Equal(t, "guess", prediction.Model)
+	assert.True(t, usagefacts.SourceIsRequestScoped(compaction.Source), "prices for long prompts apply")
+	assert.NotEqual(t, compaction.DedupKey, prediction.DedupKey)
 }

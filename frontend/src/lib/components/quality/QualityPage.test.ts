@@ -544,7 +544,12 @@ describe("QualityPage", () => {
 
     expect(content?.getAttribute("aria-busy")).toBe("true");
     expect(content?.querySelector(".query-progress")).not.toBeNull();
-    expect(refreshButton?.disabled).toBe(true);
+    expect(refreshButton?.getAttribute("aria-disabled")).toBe("true");
+    refreshButton!.focus();
+    expect(document.activeElement).toBe(refreshButton);
+    vi.mocked(analytics.fetchSignalsForQuality).mockClear();
+    await fireEvent.click(refreshButton!);
+    expect(analytics.fetchSignalsForQuality).not.toHaveBeenCalled();
   });
 
   it("shows Quality freshness instead of dashboard freshness", async () => {

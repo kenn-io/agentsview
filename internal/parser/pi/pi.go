@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/timeutil"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 var errNotPiSession = errors.New("not a pi session")
@@ -119,6 +120,7 @@ func parsePiLikeSessionContext(
 		currentModel  string
 		currentEffort string
 		assistantByID map[string]int
+		toolUsage     []parser.ParsedUsageEvent
 	)
 	assistantByID = make(map[string]int)
 	// Pi emits metadata rows that stay in the tree, so bridge them to the
@@ -221,6 +223,17 @@ func parsePiLikeSessionContext(
 					visibleAncestorByID[entryID] = sourceParentUUID
 				}
 				ordinal++
+				// A tool that calls a model itself, such as a subagent
+				// extension, reports that usage on its result. A subagent
+				// with a session file of its own counts there.
+				if agent == parser.AgentPi && !gjson.Get(line, "message.details.results.#.sessionFile|0").Exists() {
+					if usage, ok := parsePiUsage(
+						line, gjson.Get(line, "message.usage"), currentModel,
+						ordinal, entryID, sourceParentUUID,
+					); ok && !inherited(usage.Timestamp) {
+						toolUsage = append(toolUsage, piToolUsageTotal(usage))
+					}
+				}
 
 			default:
 				if entryID != "" {
@@ -259,11 +272,31 @@ func parsePiLikeSessionContext(
 			if msg == nil {
 				continue
 			}
+			if usage := gjson.Get(line, "usage"); usage.IsObject() {
+				msg.Model = currentModel
+				applyPiUsage(msg, usage)
+				// A split compaction sums two requests, so its input is not
+				// the size of any context.
+				msg.ContextTokens, msg.HasContextTokens = 0, false
+			}
 			messages = append(messages, *msg)
 			if entryID != "" {
 				visibleAncestorByID[entryID] = entryID
 			}
 			ordinal++
+
+		case "branch_summary":
+			sourceParentUUID := resolveVisibleAncestor(parentID)
+			if entryID != "" {
+				visibleAncestorByID[entryID] = sourceParentUUID
+			}
+			if msg, ok := parsePiUsage(
+				line, gjson.Get(line, "usage"), currentModel,
+				ordinal, entryID, sourceParentUUID,
+			); ok {
+				messages = append(messages, msg)
+				ordinal++
+			}
 
 		case "usage":
 			// Model requests outside the conversation, such as cache
@@ -272,8 +305,9 @@ func parsePiLikeSessionContext(
 			if entryID != "" {
 				visibleAncestorByID[entryID] = sourceParentUUID
 			}
-			msg, ok := parsePiUsageEntry(
-				line, ordinal, entryID, sourceParentUUID,
+			msg, ok := parsePiUsage(
+				line, gjson.Get(line, "usage"), gjson.Get(line, "model").Str,
+				ordinal, entryID, sourceParentUUID,
 			)
 			if !ok {
 				continue
@@ -415,8 +449,35 @@ func parsePiLikeSessionContext(
 	}
 
 	parser.AccumulateMessageTokenUsage(sess, messages)
+	for i := range toolUsage {
+		toolUsage[i].SessionID = sess.ID
+		sess.TotalOutputTokens += toolUsage[i].OutputTokens
+		sess.HasTotalOutputTokens = true
+	}
+	sess.UsageEvents = toolUsage
 
 	return sess, messages, nil
+}
+
+// piToolUsageTotal turns the usage of a tool result into a session total. A tool
+// returns the combined usage of all its model calls, so the price for one long
+// prompt and the token limit of one request do not apply.
+func piToolUsageTotal(usage parser.ParsedMessage) parser.ParsedUsageEvent {
+	tokens := usagefacts.ParseUncappedTokenUsage(string(usage.TokenUsage))
+	event := parser.ParsedUsageEvent{
+		Source:                   "session",
+		Model:                    usage.Model,
+		InputTokens:              int(tokens.InputTokens),
+		OutputTokens:             int(tokens.OutputTokens),
+		CacheReadInputTokens:     int(tokens.CacheReadTokens),
+		CacheCreationInputTokens: int(tokens.CacheCreationTokens),
+		OccurredAt:               parser.TimeString(usage.Timestamp, time.Time{}),
+		DedupKey:                 fmt.Sprintf("pi:tool:%s:%d", usage.SourceUUID, usage.Ordinal),
+	}
+	if cost, ok := usage.RecordedCost(); ok {
+		event.Cost, event.CostStatus, event.CostSource = &cost, usagefacts.CostStatusRecorded, "pi-tool"
+	}
+	return event
 }
 
 // isStepCodeChildSessionID reports whether a StepCode header ID belongs to a
@@ -888,20 +949,21 @@ func parsePiToolResultMessage(
 	}
 }
 
-// parsePiUsageEntry returns the hidden usage row for a Pi usage entry, which
-// records a model request that is not an assistant message, such as a cache
-// warm. Pi writes the entry's model and usage on every entry.
-func parsePiUsageEntry(
-	line string, ordinal int, sourceUUID, sourceParentUUID string,
+// parsePiUsage returns the hidden usage row for a model request that is not an
+// assistant message, such as a cache warm, a branch summary, or a request made
+// by a tool. Only usage entries name their model.
+func parsePiUsage(
+	line string, usage gjson.Result, model string,
+	ordinal int, sourceUUID, sourceParentUUID string,
 ) (parser.ParsedMessage, bool) {
 	pm := parser.ParsedMessage{
 		Ordinal:          ordinal,
 		SourceUUID:       sourceUUID,
 		SourceParentUUID: sourceParentUUID,
 		Timestamp:        piTimestamp(line),
-		Model:            gjson.Get(line, "model").Str,
+		Model:            model,
 	}
-	applyPiUsage(&pm, gjson.Get(line, "usage"))
+	applyPiUsage(&pm, usage)
 	return parser.UsageOnlyMessage(pm)
 }
 

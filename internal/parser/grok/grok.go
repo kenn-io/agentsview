@@ -242,7 +242,7 @@ func ParseGrokSummary(
 		result.Session.PeakContextTokens = signals.PeakContextTokens
 		result.Session.HasPeakContextTokens = true
 	}
-	result.UsageEvents, err = parseGrokUsageEvents(
+	result.UsageEvents, result.Session.GrokUndeductedPrompts, err = parseGrokUsageEvents(
 		ctx, filepath.Join(sessionDir, "updates.jsonl"),
 		result.Session.ID, summary.ModelID, startedAt, endedAt,
 	)
@@ -281,10 +281,30 @@ func parseGrokPromptContext(path string) (grokPromptContext, error) {
 // session totals and daily bucketing sum correctly; keeping only the
 // final payload undercounts multi-turn sessions by orders of magnitude
 // and attributes everything to the session's end date (#1227).
+//
+// A payload also holds the usage of the subagents that ended before the
+// prompt did. They are sessions of their own, so their part is taken out. The
+// second result names the prompts where a missing log prevented that.
 func parseGrokUsageEvents(
 	ctx context.Context, path, sessionID, summaryModel string,
 	startedAt, endedAt time.Time,
-) ([]parser.ParsedUsageEvent, error) {
+) ([]parser.ParsedUsageEvent, []string, error) {
+	usage, err := scanGrokUsage(ctx, path, sessionID, summaryModel, startedAt, endedAt)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := usage.removeSubagents(ctx, filepath.Dir(path), sessionID, summaryModel); err != nil {
+		return nil, nil, err
+	}
+	return usage.events, usage.undeducted, nil
+}
+
+// scanGrokUsage reads the usage payloads of one session as Grok wrote them.
+func scanGrokUsage(
+	ctx context.Context, path, sessionID, summaryModel string,
+	startedAt, endedAt time.Time,
+) (grokUsage, error) {
+	result := grokUsage{turns: map[string]grokTurnCalls{}, promptOf: map[string]string{}}
 	sessionFallback := parser.TimeString(endedAt, startedAt)
 	var events []parser.ParsedUsageEvent
 	// Last-wins in-memory dedupe: a re-emitted payload for the same turn
@@ -306,6 +326,7 @@ func parseGrokUsageEvents(
 		if costErr != nil {
 			return
 		}
+		result.noteSubagent(line)
 		usage := gjson.Get(line, "params.update.usage")
 		if !usage.Exists() || !usage.IsObject() {
 			return
@@ -317,6 +338,7 @@ func parseGrokUsageEvents(
 		if turnKey == "" {
 			turnKey = fmt.Sprintf("turn-%d", turn)
 		}
+		result.turns[turnKey] = readGrokTurnCalls(usage)
 		occurredAt := parser.TimeString(
 			parser.HermesUnixTime(gjson.Get(line, "timestamp").Float()), time.Time{},
 		)
@@ -358,15 +380,16 @@ func parseGrokUsageEvents(
 		}
 	})
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return grokUsage{}, nil
 	}
 	if err != nil {
-		return nil, err
+		return grokUsage{}, err
 	}
 	if costErr != nil {
-		return nil, costErr
+		return grokUsage{}, costErr
 	}
-	return events, nil
+	result.events = events
+	return result, nil
 }
 
 func grokUsageEvent(
@@ -388,7 +411,7 @@ func grokUsageEvent(
 		ReasoningTokens:      int(usage.Get("reasoningTokens").Int()),
 		Cost:                 cost,
 		OccurredAt:           occurredAt,
-		DedupKey:             "session:" + sessionID + ":" + turnKey + ":" + model,
+		DedupKey:             grokUsageKey(sessionID, turnKey, model),
 	}, nil
 }
 

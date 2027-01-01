@@ -38,7 +38,7 @@
   import LoadingState from "../shared/LoadingState.svelte";
   import { getLatestDisplayIndex, type ScrollAlign } from "./message-scroll.js";
   import { m } from "../../i18n/index.js";
-  import { settleVirtualScroll } from "./staged-scroll.js";
+  import { holdScrollTarget, settleVirtualScroll } from "./staged-scroll.js";
   import { toolCallFingerprint } from "../../utils/tool-call-fingerprint.js";
   import { revealMatch } from "../../search/reveal.js";
   import type { Match } from "../../search/session-index.js";
@@ -124,21 +124,27 @@
 
   const pinned = new Set<number>();
   let pending: { sessionId: string | null; ordinal: number; offset: number } | null = null;
+  // The latest older rows own the held rows until their place settles.
+  let restoreRun = 0;
+  // The scroll request of the latest jump, which may load older rows itself.
+  let jumpRequest = -1;
+  // The scroll request of the latest find, which needs its rows kept while it scrolls.
+  let revealRequest = -1;
 
   const virtualizer = createVirtualizer(() => {
-    const count = displayItemsAsc.length;
+    const items = displayItemsAsc; // rows and count must come from one list
     const el = containerRef ?? null;
     const sid = sessions.activeSessionId ?? "";
     const newestFirst = ui.sortNewestFirst;
     return {
-      count,
+      count: items.length,
       getScrollElement: () => el,
       estimateSize: () => 120,
       overscan: 5,
       rangeExtractor: (range) => {
         const indexes = defaultRangeExtractor(range);
         if (pinned.size === 0) return indexes;
-        displayItemsAsc.forEach((item, index) => {
+        items.forEach((item, index) => {
           if (item.ordinals.some((ordinal) => pinned.has(ordinal))) indexes.push(index);
         });
         return [...new Set(indexes)].sort((a, b) => a - b);
@@ -399,7 +405,9 @@
         setToolGroupShownCalls(rendered, TOOL_GROUP_PAGE_CALLS);
       }
     }
-    if (ui.sortNewestFirst || ui.followLatest || ordinalJump !== null) return;
+    // A jump picks the next place, so there is none to keep while it is on its way.
+    const jumping = ordinalJump !== null || jumpRequest === lastScrollRequest;
+    if (ui.sortNewestFirst || ui.followLatest || jumping) return;
     const scrollOffset = v.scrollOffset ?? 0;
     const visible = rows.find((row) => row.end > scrollOffset);
     const item = visible && itemAt(visible.index, false);
@@ -420,7 +428,11 @@
   }
 
   $effect(() => {
-    messages.beforePrepend = capture;
+    messages.beforePrepend = () => {
+      capture();
+      // The store adds the rows right after this call, so the next tick has them.
+      void tick().then(restore);
+    };
     return () => {
       messages.beforePrepend = null;
     };
@@ -434,45 +446,53 @@
     };
   });
 
-  function restore() {
+  async function restore() {
     const anchor = pending;
     pending = null;
-    if (
-      !anchor ||
-      messages.sessionId !== anchor.sessionId ||
-      ui.sortNewestFirst ||
-      ui.followLatest ||
-      ordinalJump !== null
-    )
-      return;
-    const v = virtualizer.instance;
-    const index = displayItemsAsc.findIndex((item) => item.ordinals.includes(anchor.ordinal));
-    const start = index >= 0 ? v?.getOffsetForIndex(index, "start")?.[0] : undefined;
-    if (start !== undefined)
-      v?.scrollToOffset(start + getMemberOffset(index, anchor.ordinal) - anchor.offset);
-  }
-
-  async function keepPlace(load: () => Promise<void | boolean>) {
-    try {
-      await load();
-      await tick();
-      restore();
-    } finally {
-      pinned.clear();
+    const run = ++restoreRun;
+    // The reader's own scrolling, a jump, or find takes over from here.
+    const request = lastScrollRequest;
+    // While find is still scrolling, put the place back once so it isn't pulled off its match.
+    let scrolls = request === revealRequest ? 1 : Infinity;
+    if (anchor) {
+      await holdScrollTarget({
+        getTarget: () => anchorTarget(anchor),
+        getOffset: () => virtualizer.instance?.scrollOffset ?? 0,
+        scrollTo: (offset) => (scrolls--, virtualizer.instance?.scrollToOffset(offset)),
+        isCurrent: () =>
+          scrolls > 0 && run === restoreRun && requestIsCurrent(request, anchor.sessionId),
+        nextFrame: raf,
+      });
     }
+    if (run === restoreRun) pinned.clear();
   }
 
-  async function maybeLoadOlder() {
+  function anchorTarget(anchor: NonNullable<typeof pending>): number | undefined {
+    if (ui.sortNewestFirst || ui.followLatest || ordinalJump !== null) return;
+    const index = displayItemsAsc.findIndex((item) => item.ordinals.includes(anchor.ordinal));
+    const v = virtualizer.instance;
+    const start = index >= 0 ? v?.getOffsetForIndex(index, "start")?.[0] : undefined;
+    if (start === undefined) return;
+    return start + getMemberOffset(index, anchor.ordinal) - anchor.offset;
+  }
+
+  // A failed older page is asked for again only once the reader scrolls after it. A wheel
+  // or drag arrives before the movement it causes, so remember it until then.
+  let readerScrolled = false;
+
+  function maybeLoadOlder() {
     const v = virtualizer.instance;
     const items = v?.getVirtualItems() ?? [];
-    if (!v || messages.loadError !== null || !messages.hasOlder || messages.loadingOlder) return;
+    if (!v || !messages.hasOlder || messages.loadingOlder) return;
+    if (messages.loadError !== null && !readerScrolled) return;
     const firstVisible = items[0]?.index;
     const lastVisible = items[items.length - 1]?.index;
     if (
       items.length === 0 ||
       (ui.sortNewestFirst ? lastVisible! >= displayItemsAsc.length - 30 : firstVisible! <= 30)
     ) {
-      await keepPlace(() => messages.loadOlder());
+      readerScrolled = false;
+      void messages.loadOlder();
     }
   }
 
@@ -503,6 +523,7 @@
 
   function handleManualScrollIntent() {
     endManualScrollOwnership();
+    readerScrolled = !messages.loadingOlder;
     maybeLoadOlder();
   }
 
@@ -790,7 +811,7 @@
   }
 
   async function scrollToOrdinalInternal(ordinal: number, call?: ScrollCall) {
-    const reqId = endScrollOwnership();
+    const reqId = (jumpRequest = endScrollOwnership());
     const sessionId = messages.sessionId;
     const isCurrent = () => requestIsCurrent(reqId, sessionId);
     activeFollowScrollRequest = null;
@@ -971,17 +992,6 @@
     return match ? `${match.ordinal}:${match.blockKey}:${match.occurrence}` : "";
   });
 
-  // Row of the current match in ascending display order. The reveal effect
-  // re-runs when the match moves within the rendered rows (filters, mode,
-  // history loading in front of it), not when a live refresh adds rows: that
-  // must leave the user's scroll position alone. A $derived is needed so the
-  // effect sees the number, not the rebuilt items array.
-  let searchMatchRow = $derived.by(() => {
-    const ordinal = inSessionSearch.resolvedCurrent?.ordinal;
-    if (ordinal === undefined) return -1;
-    return displayItemsAsc.findIndex((item) => item.ordinals.includes(ordinal));
-  });
-
   async function revealSearchMatch(
     match: Match,
     sessionId: string,
@@ -1005,28 +1015,26 @@
     const request = inSessionSearch.navigationRevision;
     const key = searchRevealKey;
     const sessionId = messages.sessionId;
-    const matchRow = searchMatchRow;
     const newestFirst = ui.sortNewestFirst;
     if (!inSessionSearch.isActive || !key || !sessionId || !containerRef) return;
     void request;
-    void matchRow;
     void newestFirst;
+    // A view or filter change moves the match. Added rows alone do not re-run this.
+    void ui.transcriptMode;
+    void ui.visibleBlocks;
     return untrack(() => {
       const match = inSessionSearch.resolvedCurrent;
       if (!match) return;
-      const reqId = endScrollOwnership();
+      const reqId = (revealRequest = endScrollOwnership());
       activeFollowScrollRequest = null;
       ui.selectOrdinal(match.ordinal);
       ui.setFollowLatest(false);
       void revealSearchMatch(match, sessionId, reqId)
-        .then((revealed) => {
-          if (!revealed) endScrollOwnership(reqId);
-        })
         .catch((error: unknown) => {
           if (reqId === lastScrollRequest)
             console.warn("Could not reveal search occurrence", error);
-          endScrollOwnership(reqId);
-        });
+        })
+        .finally(() => endScrollOwnership(reqId));
       return () => {
         endScrollOwnership(reqId);
       };
@@ -1115,7 +1123,7 @@
   <LoadError
     class="message-list-error"
     message={messages.loadError}
-    onRetry={() => void keepPlace(() => messages.retryLoad())}
+    onRetry={() => void messages.retryLoad()}
     telemetry="session"
   />
 {:else}
@@ -1123,7 +1131,7 @@
     <LoadError
       class="message-list-error"
       message={messages.loadError}
-      onRetry={() => void keepPlace(() => messages.retryLoad())}
+      onRetry={() => void messages.retryLoad()}
       telemetry="session"
     />
   {/if}

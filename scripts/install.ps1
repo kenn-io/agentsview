@@ -258,7 +258,7 @@ function Install-agentsview {
         }
         $first = Get-Command 'agentsview' -CommandType Application, ExternalScript -ErrorAction Ignore | Select-Object -First 1
         if ($first -and [IO.Path]::GetFullPath($first.Path) -ine [IO.Path]::GetFullPath($destination)) {
-            Write-WarningMessage "Warning: $($first.Path) is earlier in PATH and will run instead of $destination."
+            Write-WarningMessage "Warning: PATH finds agentsview at $($first.Path). The install path is $destination."
         }
         Write-Info 'Get started:'
         Write-Info '  agentsview serve    # Start the server; open the URL it prints'

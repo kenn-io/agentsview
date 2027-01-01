@@ -49,9 +49,9 @@ require (
 	github.com/thlib/go-timezone-local v0.1.0
 	github.com/tidwall/gjson v1.21.3
 	github.com/yuin/goldmark/v2 v2.2.1
-	go.kenn.io/docbank v0.22.1-0.20261231195104-903cc43efa6d
+	go.kenn.io/docbank v0.22.1-0.20270101140816-8b7bbebf62d9
 	go.kenn.io/kata v0.28.0
-	go.kenn.io/kit v0.85.0
+	go.kenn.io/kit v0.86.1-0.20270101171103-10d8d45cb8a2
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
@@ -188,6 +188,7 @@ require (
 	github.com/spf13/pathologize v1.2.0 // indirect
 	github.com/sqlc-dev/meyer v0.1.2 // indirect
 	github.com/tailscale/hujson v0.0.0-20261214173757-8cf2fc3ee7af // indirect
+	github.com/teambition/rrule-go v1.8.2 // indirect
 	github.com/tetratelabs/wazero v1.12.0 // indirect
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.3.1 // indirect

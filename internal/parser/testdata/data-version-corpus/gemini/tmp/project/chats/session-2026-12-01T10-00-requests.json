@@ -1,0 +1,83 @@
+{
+  "sessionId": "requests",
+  "projectHash": "hash",
+  "startTime": "2026-12-01T10:00:00Z",
+  "lastUpdated": "2026-12-01T10:00:05Z",
+  "messages": [
+    {
+      "id": "u0",
+      "timestamp": "2026-12-01T10:00:00Z",
+      "type": "user",
+      "content": [
+        {
+          "text": "question 0"
+        }
+      ]
+    },
+    {
+      "id": "a0",
+      "timestamp": "2026-12-01T10:00:01Z",
+      "type": "gemini",
+      "model": "gemini-2.5-pro",
+      "content": "answer 0",
+      "tokens": {
+        "input": 10000,
+        "output": 50,
+        "cached": 0,
+        "thoughts": 5,
+        "tool": 0,
+        "total": 10055
+      }
+    },
+    {
+      "id": "u1",
+      "timestamp": "2026-12-01T10:00:02Z",
+      "type": "user",
+      "content": [
+        {
+          "text": "question 1"
+        }
+      ]
+    },
+    {
+      "id": "a1",
+      "timestamp": "2026-12-01T10:00:03Z",
+      "type": "gemini",
+      "model": "gemini-2.5-pro",
+      "content": "answer 1",
+      "tokens": {
+        "input": 22000,
+        "output": 50,
+        "cached": 3000,
+        "thoughts": 5,
+        "tool": 0,
+        "total": 22055
+      }
+    },
+    {
+      "id": "u2",
+      "timestamp": "2026-12-01T10:00:04Z",
+      "type": "user",
+      "content": [
+        {
+          "text": "question 2"
+        }
+      ]
+    },
+    {
+      "id": "a2",
+      "timestamp": "2026-12-01T10:00:05Z",
+      "type": "gemini",
+      "model": "gemini-2.5-pro",
+      "content": "answer 2",
+      "tokens": {
+        "input": 60000,
+        "output": 50,
+        "cached": 20000,
+        "thoughts": 5,
+        "tool": 0,
+        "total": 60055
+      }
+    }
+  ]
+}

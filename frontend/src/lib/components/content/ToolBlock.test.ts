@@ -7,6 +7,7 @@ import retainedFixtureSource from "../../utils/__fixtures__/retained-tool-image-
 const SMALL_PNG_DATA_URI =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 import ToolBlock from "./ToolBlock.svelte";
+import { imageOccurrence, trackDocbank } from "./docbankTestHelpers.js";
 import { ui } from "../../stores/ui.svelte.js";
 
 const copyToClipboardMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
@@ -1016,7 +1017,6 @@ vi.mock("../../api/generated/sessions/sessions.js", () => ({
 }));
 
 it("mounts tracked Docbank rows for tool output and history events", async () => {
-  const { imageOccurrence, trackDocbank } = await import("./docbankTestHelpers.js");
   await trackDocbank({
     integration: "enabled",
     occurrences: [

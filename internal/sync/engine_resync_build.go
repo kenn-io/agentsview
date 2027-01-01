@@ -500,6 +500,10 @@ func (e *Engine) resyncBuildLocked(
 		e.files.Failures.Merge(&contributorEngine.files.Failures)
 		contributorEngine.writer.PhaseStats.Log("resync contributor " + contributor.Name)
 		phase := phaseSnapshot(contributor.Name, &contributorEngine.writer.PhaseStats)
+		if contributor.MayBeEmpty && contributorErr == nil && contributorStats.nonContainerDiscovered == 0 {
+			rebuildOldFileSessions -= contributorOldFileSessions[contributorIndex]
+			contributorOldFileSessions[contributorIndex] = 0
+		}
 		contributorSafetyReason := resyncSwapAbortReason(
 			contributorStats,
 			contributorOldFileSessions[contributorIndex],

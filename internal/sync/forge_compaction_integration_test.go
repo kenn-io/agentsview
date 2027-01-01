@@ -50,7 +50,7 @@ func forgeReply(text string, input, output int, calls ...map[string]any) map[str
 
 func forgeSummary(text string, input, output int) map[string]any {
 	return map[string]any{
-		"message": map[string]any{"text": map[string]any{"role": "User", "content": text, "model": usageOnlyModel}},
+		"message": map[string]any{"text": map[string]any{"role": "User", "content": text}},
 		"usage":   forgeUsage(input, output),
 	}
 }

@@ -82,7 +82,7 @@ type VersionInfo struct {
 // APIVersion is shared by HTTP version reporting and local daemon discovery.
 // See docs/internal/huma-api-routes.md for when to bump it.
 const (
-	APIVersion = 94
+	APIVersion = 95
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.

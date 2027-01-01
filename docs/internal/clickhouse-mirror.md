@@ -247,7 +247,7 @@ Pushes send sessions newest activity first (`ended_at`, then `started_at`, then
 mirrors read to decide whether the page is trashed. PostgreSQL pushes use the
 same order.
 
-**Pushes rewrite only what differs.** Each session row stores four fingerprints.
+**Pushes rewrite only what differs.** Each session row stores five fingerprints.
 `agentsview_push_fingerprint` hashes the session fields and all of its content.
 `agentsview_content_fingerprint` hashes only the content: messages, dialogue,
 usage and tool call digests, secret findings, pins, commit links, image text,
@@ -256,23 +256,25 @@ the rows stored in the tables keyed by message ordinal (`messages`,
 `tool_calls`, `tool_result_events`, and `image_text`) for the session's
 `stored_message_count` messages, exactly as the push rendered them, and
 `agentsview_leading_message_rows_fingerprint` hashes the same rows without the
-last stored message's. `content_version` records the push version of the oldest
-dependent rows the session row describes. Readers pair a session with its
-messages, image text, usage rows, and tool result events by accepting rows at or
-above it. `push_version` stays the version of the session row itself, which
-caches keyed on it rely on.
+last stored message's. `agentsview_message_rows_checkpoints` holds the hashes of
+shorter runs of leading messages. `content_version` records the push version of
+the oldest dependent rows the session row describes. Readers pair a session with
+its messages, image text, usage rows, and tool result events by accepting rows
+at or above it. `push_version` stays the version of the session row itself,
+which caches keyed on it rely on.
 
 A push plans each session against its mirror row:
 
-| Mirror row                                            | Push writes                                  |
-| ----------------------------------------------------- | -------------------------------------------- |
-| Missing, or content fingerprint differs               | Every table, at the new version              |
-| Content differs, stored message rows still match      | New messages and small tables                |
-| Content differs, only the last stored message changed | That message, new messages, and small tables |
-| Content matches, session fields differ                | Session row and usage snapshot               |
-| Fingerprint matches, row is in an older format        | Session row and usage snapshot               |
-| Fingerprint matches, another archive owns it (full)   | Session row and usage snapshot               |
-| Fingerprint matches                                   | Nothing                                      |
+| Mirror row                                          | Push writes                         |
+| --------------------------------------------------- | ----------------------------------- |
+| Missing                                             | Every table, at the new version     |
+| Content differs, no recorded row hash matches       | Every table, at the new version     |
+| Content differs, stored message rows still match    | New messages and small tables       |
+| Content differs, some leading message rows match    | The later messages and small tables |
+| Content matches, session fields differ              | Session row and usage snapshot      |
+| Fingerprint matches, row is in an older format      | Session row and usage snapshot      |
+| Fingerprint matches, another archive owns it (full) | Session row and usage snapshot      |
+| Fingerprint matches                                 | Nothing                             |
 
 A session row that rewrites only itself keeps the `content_version` of the rows
 it kept. If the archive changes between planning and writing, the batch compares
@@ -285,24 +287,50 @@ with its content fingerprint, and keeps the messages. The same row-only refresh
 records launcher-link provenance for Activity reports. Upgrade serve and every
 pushing client together so later pushes retain that provenance.
 
-**A session that only grew gets its new messages appended.** Most changed
-sessions are agent sessions that gained messages since the last push. On one
-production mirror, two pushing machines wrote 4.28 million `messages` rows in a
-day for 44,500 new messages, 96 times what changed, because each push rewrote
-every row of each changed session. The upload took most of the insert time and
-left superseded copies for merges to collapse.
+**A changed session keeps the rows before its first changed message.** Most
+changed sessions are agent sessions that gained messages since the last push. On
+one production mirror, two pushing machines wrote 4.28 million `messages` rows
+in a day for 44,500 new messages, 96 times what changed, because each push
+rewrote every row of each changed session. The upload took most of the insert
+time and left superseded copies for merges to collapse.
 
-When the content fingerprint differs, the local session has at least
-`stored_message_count` messages, and the mirror row has a message rows
+When the content fingerprint differs and the mirror row has a message rows
 fingerprint, the plan asks to keep the stored rows. The batch then hashes the
-rows it would write, one message at a time, and records the hash after that many
-leading local messages, and after one fewer, on its way to the new fingerprints.
-A match proves the mirror already holds those rows. When only the shorter hash
-matches, the push keeps one message fewer and writes the last stored message
-again. That is the usual case for an active session: a push often runs while the
-last message waits on a tool result, and the result fills in that message's tool
-call row when it arrives. In a test on a real archive, three of five sessions
-that grew between two pushes had changed only that row.
+rows it would write, one message at a time, and records the hash after each
+count of leading local messages the mirror row has a hash for, on its way to the
+new fingerprints. A match proves the mirror already holds those rows, so the
+push keeps the longest match and writes the messages after it.
+
+The recorded counts are all stored messages, all but the last, and the
+checkpoints (`hashedCounts`): all but the last 2 through 16, then all but the
+last 32, 64, 128, and so on. Most changes are near the end of a session:
+
+- A push often runs while the last message, or several parallel tool calls, wait
+  on results. Each result fills in its message's tool call row when it arrives.
+- Claude Code can write a hook record after messages with later timestamps. The
+  parser sorts it by timestamp, which renumbers those messages. In 800
+  transcripts, 1,256 of the 1,258 records that sorted before an earlier line
+  moved past 16 lines or fewer.
+
+A push writes no unchanged message when the first change is among the last 16
+stored messages. For an earlier change it writes at most twice the stored
+messages from the change on. A 10,000-message session records 24 checkpoints,
+which add about 1.5 KB before compression to each of its session and usage
+snapshot rows. Comparing against the stored rows instead would find the change
+exactly, but the server would have to hash or return every row of the session,
+rendered as the push renders it. A hash on every message row would have to be
+backfilled.
+
+Replaying 150 Claude Code transcripts, each growing from half its lines to all
+of them over ten pushes, wrote these rows and uncompressed bytes. Both mirrors
+ended with the same messages, tool calls, result events, and usage messages:
+
+| Rows written                           | Without checkpoints | With checkpoints | Change in bytes |
+| -------------------------------------- | ------------------- | ---------------- | --------------- |
+| `messages` and `usage_messages`        | 12,594, 16.3 MB     | 5,176, 6.6 MB    | 2.5x fewer      |
+| `tool_calls`                           | 4,851, 3.3 MB       | 2,127, 1.5 MB    | 2.2x fewer      |
+| `tool_result_events`                   | 4,552, 14.6 MB      | 1,828, 5.5 MB    | 2.7x fewer      |
+| `sessions`, `terminal_event_snapshots` | 1,500, 2.5 MB       | 1,500, 3.6 MB    | 1.4x more       |
 
 The hash covers the rows the session row published, which can differ from the
 rows a read sees. Another archive's push of the same session can stop after
@@ -336,16 +364,18 @@ same time. Then the push:
    rows fingerprints, and the push's version as both `rows_version` and
    `push_version`.
 
-Anything else that changes a kept row changes the hash, and the push rewrites
-the whole session at the new version: an edited or renumbered earlier message, a
-tool result filled in for a call before the last stored message, image text
-added for an earlier image, a resync, or a parser change. The archive renumbers
-every message when a sync replaces a session's transcript, so a session
-re-parsed in full gets a full rewrite even when it only grew. On the production
-mirror, about one in ten re-pushed sessions changed a tool call in an earlier
-message, and most Codex cloud sessions were re-parsed in full on every sync.
+Any change to a stored row changes the hashes that cover it, including a new
+archive message ID. A sync that replaces a session's transcript keeps the IDs of
+the messages before the first one that differs, so a session re-parsed in full
+still keeps those rows. When no hash matches, such as after a parser change that
+touches the first messages, the push rewrites the whole session at the new
+version.
+
 Rows written before the message rows fingerprints existed record none, so the
 first push that changes such a session rewrites it in full and records them.
+Rows written before the checkpoints existed record only the first two hashes.
+Upgrading sends none of those sessions again. Until a push next writes such a
+session's messages, a change before its last stored message rewrites it in full.
 
 Because an append keeps `content_version`, a session's dependent rows can carry
 several versions from `content_version` through `rows_version`. Reads accept

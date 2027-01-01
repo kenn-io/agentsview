@@ -95,7 +95,7 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if err := w.ApplyRemoteRewritesContext(ctx, &s, msgs); err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	if AppendOnlyTranscripts(pw.Sess.Agent) {
+	if ComparesCopies(pw.Sess.Agent) {
 		kept, err := w.keepLongerCopy(ctx, &s)
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
@@ -230,6 +230,11 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	}
 	if keepsArchivedUsage(candidate.Parsed.Session) {
 		if err := w.keepArchivedUsage(ctx, &prepared.PreparedSession); err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+	}
+	if prompts := candidate.Parsed.Session.GrokUndeductedPrompts; len(prompts) > 0 {
+		if err := w.keepGrokDeductions(ctx, &prepared.PreparedSession, prompts); err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 	}

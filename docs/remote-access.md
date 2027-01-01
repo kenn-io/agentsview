@@ -475,7 +475,8 @@ specific fix:
 - A missing endpoint means the remote host needs a newer AgentsView.
 - Connection refusal usually means the daemon is not running, is still bound to
   loopback, or uses a different port than the URL.
-- DNS and timeout messages point back to the configured `url`.
+- DNS and connection timeout messages point back to the configured `url`.
+- A sync that ran out of time reached the one-hour limit on scheduled syncs.
 
 An HTTP remote that sends nothing for three minutes times out; transfers that
 keep making progress can take longer.
@@ -758,7 +759,10 @@ across collectors to avoid deadlocks. The collector then ingests local sources
 and every prepared remote mirror through the same batched temporary-database
 path, suspending FTS maintenance during ingest and rebuilding it once before an
 atomic swap. A preparation, parser, batch-write, or FTS failure leaves the
-active archive unchanged.
+active archive unchanged. A host that answers without any session files, for
+example because its agent deleted old transcripts, does not stop the rebuild,
+and its archived sessions stay. Without session files in the collector's own
+folders the rebuild still stops, because a drive may not be mounted.
 
 Remote-only syncs, including
 `agentsview source sync --host <configured-http-host> --full`, continue to

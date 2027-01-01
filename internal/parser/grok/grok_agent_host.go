@@ -84,6 +84,7 @@ func ParseGrokAgentHostSession(
 	}
 
 	legacyTurns := 0
+	var undeducted []string
 	keepLegacyUsage := meta.Origin == "migrated-from-renderer-cas"
 	keepLegacyTurns := keepLegacyUsage
 	legacy := grokMigratedDir(ctx, roots, rawID, data)
@@ -100,7 +101,7 @@ func ParseGrokAgentHostSession(
 			if err != nil {
 				return parser.ParseResult{}, err
 			}
-			previous, err = parseGrokUsageEvents(
+			previous, undeducted, err = parseGrokUsageEvents(
 				ctx, filepath.Join(legacy, "updates.jsonl"), sessionID,
 				decodeGrokSummary(summary).ModelID, startedAt, endedAt,
 			)
@@ -235,6 +236,7 @@ func ParseGrokAgentHostSession(
 	if countsAuthoritative {
 		result.Session.GrokLegacyTurns = legacyTurns
 	}
+	result.Session.GrokUndeductedPrompts = undeducted
 	if keepLegacyUsage || !usageMeta.Available || (countsAuthoritative && keepLegacyTurns) {
 		result.Session.GrokMissingUsage = &parser.GrokMissingUsage{
 			Legacy: keepLegacyUsage, LegacyTurns: keepLegacyTurns, SignalOutput: signalOutput,

@@ -333,8 +333,9 @@ func (p *piProvider) Parse(
 	return parser.ParseOutcome{
 		Results: []parser.ParseResultOutcome{{
 			Result: parser.ParseResult{
-				Session:  *sess,
-				Messages: msgs,
+				Session:     *sess,
+				Messages:    msgs,
+				UsageEvents: sess.UsageEvents,
 			},
 			DataVersion: parser.DataVersionCurrent,
 		}},

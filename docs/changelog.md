@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-30
+last_edited: 2026-12-31
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -95,6 +95,9 @@ The latest release is
 
 **New features**
 
+- `agentsview backup` backs up the session archive while AgentsView runs, stores
+  only what changed since the last backup, and restores it. See
+  [CLI Reference](/docs/commands/#agentsview-backup).
 - Turn on screenshot search in **Settings > Screenshot search**, see the download size and how many screenshots are left, and pause or resume reading without editing `config.toml` or restarting.
 - Local screenshot search uses the faster PP-OCRv6 tiny reader on Windows and Linux computers without a visible NVIDIA card.
 - Screenshot search reads images from the last 24 hours first and waits for AC power to read older ones.

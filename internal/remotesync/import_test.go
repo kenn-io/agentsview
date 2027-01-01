@@ -1019,3 +1019,63 @@ func TestRemoteHermesMemberPathsRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+// A host that deleted its old transcripts answers with an empty list. The full
+// rebuild goes on and keeps what the archive has of that host.
+func TestRebuildKeepsSessionsOfHostWithoutTranscripts(t *testing.T) {
+	const path = "/remote/path/session.jsonl"
+	body := testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID(
+		"2024-01-01T00:00:00Z", "kept text", "session",
+	).String()
+	mtime := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
+	manifest := Manifest{Files: []ManifestEntry{{Path: path, Size: int64(len(body)), MtimeNS: mtime.UnixNano()}}}
+	server := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/remote-sync/targets":
+			assert.NoError(t, json.MarshalWrite(w, TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentClaude: {"/remote"}}}))
+		case "/api/v1/remote-sync/manifest":
+			assert.NoError(t, json.MarshalWrite(w, manifest))
+		case "/api/v1/remote-sync/archive":
+			tw := tar.NewWriter(w)
+			if len(manifest.Files) > 0 {
+				name, err := safeRemotePathArchiveName(path)
+				assert.NoError(t, err)
+				assert.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), ModTime: mtime}))
+				_, err = tw.Write([]byte(body))
+				assert.NoError(t, err)
+			}
+			assert.NoError(t, tw.Close())
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "active.db")))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	local := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{})
+	t.Cleanup(local.Close)
+	hs := RemoteSync{Host: "devbox", Source: HTTPSource{URL: server.URL}, DataDir: t.TempDir(), DB: database}
+
+	rebuild := func() {
+		t.Helper()
+		prepared, err := hs.Prepare(t.Context())
+		require.NoError(t, err)
+		defer func() { require.NoError(t, prepared.Close()) }()
+		contributor, err := prepared.RebuildContributor(t.Context())
+		require.NoError(t, err)
+		stats, err := local.ResyncAllWithOptions(t.Context(), nil,
+			syncpkg.RebuildOptions{Contributors: []syncpkg.RebuildContributor{contributor}})
+		require.NoError(t, err)
+		require.False(t, stats.Aborted, "%v", stats.Warnings)
+		require.NoError(t, prepared.Commit())
+		messages, err := database.GetMessages(t.Context(), "devbox~session", 0, 10, true)
+		require.NoError(t, err)
+		require.Len(t, messages, 1)
+		assert.Equal(t, "kept text", messages[0].Content)
+	}
+	rebuild()
+	manifest.Files = nil
+	rebuild()
+	rebuild()
+}
