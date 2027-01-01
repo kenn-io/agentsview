@@ -1392,4 +1392,170 @@ func TestOpenCodeV2UpgradeFallsBackToV2CopyAndPreservesInterleavedTurns(t *testi
 		assert.Equal(t, []string{"msg_01_user", "msg_02_tool", "msg_03_v2_user", "msg_04_v2_tool", "msg_05_user"}, uuids)
 		assert.Equal(t, 120+200, sess.TotalOutputTokens)
 	})
+
+	t.Run("part_stripped_v1_reply_keeps_intact_v2_answer_and_cost", func(t *testing.T) {
+		t.Parallel()
+		path, seed, writer := opencodefixture.NewDB(t)
+		seed.AddProject("project-a", "/workspace/project-a")
+		seed.AddSession("ses_stripped", "project-a", "", "Stripped reply", 1000, 4000)
+
+		seed.AddMessage("msg_01_user", "ses_stripped", 1000, 1000, `{"role":"user"}`)
+		seed.AddPart("prt_01a", "msg_01_user", "ses_stripped", 1000, 1000, `{"type":"text","text":"Check repo"}`)
+		// Legacy assistant row has tokens in message.data, but its text and step-finish parts were removed.
+		seed.AddMessage("msg_02_asst", "ses_stripped", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}}}`)
+
+		_, err := writer.ExecContext(t.Context(), `
+			CREATE TABLE session_v2 (
+				id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+				directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+				time_idle INTEGER
+			);
+			INSERT INTO session_v2 VALUES ('ses_stripped','project-a',NULL,'Stripped reply','/workspace/project-a',1000,4000,4000);
+		`)
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), `
+			INSERT INTO session_message VALUES
+				('msg_01_user','ses_stripped','user',1,1000,1000,'{"text":"Check repo"}'),
+				('msg_02_asst','ses_stripped','assistant',2,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Intact v2 answer"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.0135}')
+		`)
+		require.NoError(t, err)
+
+		sess, msgs, err := parseOpenCodeDBSession(path, "ses_stripped", "host-a")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, "Intact v2 answer", msgs[1].Content)
+		assert.Equal(t, int64(13500), gjson.GetBytes(msgs[1].TokenUsage, "recorded_cost_microdollars").Int())
+		assert.Equal(t, 300, sess.TotalOutputTokens)
+	})
+
+	t.Run("partially_missing_v1_prompt_keeps_intact_v2_prompt_without_duplicating_reminder", func(t *testing.T) {
+		t.Parallel()
+		path, seed, writer := opencodefixture.NewDB(t)
+		seed.AddProject("project-a", "/workspace/project-a")
+		seed.AddSession("ses_partial_prompt", "project-a", "", "Partial prompt", 1000, 4000)
+
+		// Legacy user prompt lost its main text part and only kept its synthetic reminder.
+		seed.AddMessage("msg_01_user", "ses_partial_prompt", 1000, 1000, `{"role":"user"}`)
+		seed.AddPart("prt_01b", "msg_01_user", "ses_partial_prompt", 1001, 1001, `{"type":"text","text":"System reminder","synthetic":true}`)
+		seed.AddMessage("msg_02_asst", "ses_partial_prompt", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","tokens":{"input":100,"output":200,"cache":{"read":0,"write":0}},"cost":0.01}`)
+		seed.AddPart("prt_02a", "msg_02_asst", "ses_partial_prompt", 2000, 2000, `{"type":"text","text":"Answer"}`)
+
+		_, err := writer.ExecContext(t.Context(), `
+			CREATE TABLE session_v2 (
+				id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+				directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+				time_idle INTEGER
+			);
+			INSERT INTO session_v2 VALUES ('ses_partial_prompt','project-a',NULL,'Partial prompt','/workspace/project-a',1000,4000,4000);
+		`)
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), `
+			INSERT INTO session_message VALUES
+				('msg_01_user','ses_partial_prompt','user',1,1000,1000,'{"text":"Check this repo"}'),
+				('msg_01_synth','ses_partial_prompt','synthetic',2,1000,1000,'{"text":"System reminder"}'),
+				('msg_02_asst','ses_partial_prompt','assistant',3,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Answer"}],"tokens":{"input":100,"output":200,"cache":{"read":0,"write":0}},"cost":0.01}')
+		`)
+		require.NoError(t, err)
+
+		sess, msgs, err := parseOpenCodeDBSession(path, "ses_partial_prompt", "host-a")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		require.Len(t, msgs, 3)
+		assert.Equal(t, "Check this repo", msgs[0].Content)
+		assert.Equal(t, "System reminder", msgs[1].Content)
+		assert.True(t, msgs[1].IsSystem)
+		assert.Equal(t, "Answer", msgs[2].Content)
+	})
+
+	t.Run("committed_revert_deletes_reverted_v1_turns", func(t *testing.T) {
+		t.Parallel()
+		path, seed, writer := opencodefixture.NewDB(t)
+		seed.AddProject("project-a", "/workspace/project-a")
+		seed.AddSession("ses_revert", "project-a", "", "Reverted chat", 1000, 6000)
+
+		// Valid migratable Turn 1 + Turn 2 in legacy tables.
+		seed.AddMessage("msg_01_user", "ses_revert", 1000, 1000, `{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":1000}}`)
+		seed.AddPart("prt_01a", "msg_01_user", "ses_revert", 1000, 1000, `{"type":"text","text":"Turn 1"}`)
+		seed.AddMessage("msg_02_asst", "ses_revert", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.01,"tokens":{"input":100,"output":300,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":2000}}`)
+		seed.AddPart("prt_02a", "msg_02_asst", "ses_revert", 2000, 2000, `{"type":"text","text":"Reply 1"}`)
+		seed.AddMessage("msg_03_user", "ses_revert", 3000, 3000, `{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":3000}}`)
+		seed.AddPart("prt_03a", "msg_03_user", "ses_revert", 3000, 3000, `{"type":"text","text":"Reverted turn"}`)
+		seed.AddMessage("msg_04_asst", "ses_revert", 4000, 4000, `{"role":"assistant","parentID":"msg_03_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.02,"tokens":{"input":100,"output":400,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":4000}}`)
+		seed.AddPart("prt_04a", "msg_04_asst", "ses_revert", 4000, 4000, `{"type":"text","text":"Reverted reply"}`)
+
+		_, err := writer.ExecContext(t.Context(), `
+			CREATE TABLE session_v2 (
+				id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+				directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+				time_idle INTEGER
+			);
+			INSERT INTO session_v2 VALUES ('ses_revert','project-a',NULL,'Reverted chat','/workspace/project-a',1000,6000,6000);
+		`)
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+		require.NoError(t, err)
+		// Committed revert deleted msg_03_user and msg_04_asst from session_message, then Turn 3 was appended.
+		_, err = writer.ExecContext(t.Context(), `
+			INSERT INTO session_message VALUES
+				('msg_01_user','ses_revert','user',1,1000,1000,'{"text":"Turn 1"}'),
+				('msg_02_asst','ses_revert','assistant',2,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Reply 1"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.01}'),
+				('msg_05_user','ses_revert','user',3,5000,5000,'{"text":"Replacement turn"}'),
+				('msg_06_asst','ses_revert','assistant',4,6000,6000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Replacement reply"}],"tokens":{"input":50,"output":150,"cache":{"read":0,"write":0}},"cost":0.01,"time":{"streamed":6000}}')
+		`)
+		require.NoError(t, err)
+
+		sess, msgs, err := parseOpenCodeDBSession(path, "ses_revert", "host-a")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		var uuids []string
+		for _, m := range msgs {
+			uuids = append(uuids, m.SourceUUID)
+		}
+		assert.Equal(t, []string{"msg_01_user", "msg_02_asst", "msg_05_user", "msg_06_asst"}, uuids)
+		assert.Equal(t, 450, sess.TotalOutputTokens)
+	})
+
+	t.Run("distinct_tool_migration_system_notice_sharing_timestamp_is_preserved", func(t *testing.T) {
+		t.Parallel()
+		path, seed, writer := opencodefixture.NewDB(t)
+		seed.AddProject("project-a", "/workspace/project-a")
+		seed.AddSession("ses_sysnotice", "project-a", "", "System notice", 1000, 2000)
+
+		seed.AddMessage("msg_01_user", "ses_sysnotice", 1000, 1000, `{"role":"user"}`)
+		seed.AddPart("prt_01a", "msg_01_user", "ses_sysnotice", 1000, 1000, `{"type":"text","text":"Check repo"}`)
+		seed.AddPart("prt_01b", "msg_01_user", "ses_sysnotice", 1000, 1000, `{"type":"text","text":"System reminder","synthetic":true}`)
+
+		_, err := writer.ExecContext(t.Context(), `
+			CREATE TABLE session_v2 (
+				id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+				directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+				time_idle INTEGER
+			);
+			INSERT INTO session_v2 VALUES ('ses_sysnotice','project-a',NULL,'System notice','/workspace/project-a',1000,2000,2000);
+		`)
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), `
+			INSERT INTO session_message VALUES
+				('msg_01_user','ses_sysnotice','user',1,1000,1000,'{"text":"Check repo"}'),
+				('msg_01_synth','ses_sysnotice','synthetic',2,1000,1000,'{"text":"System reminder"}'),
+				('msg_01_tool_notice','ses_sysnotice','system',3,1000,1000,'{"text":"This session was migrated from an older version of OpenCode. Tool names have changed."}')
+		`)
+		require.NoError(t, err)
+
+		sess, msgs, err := parseOpenCodeDBSession(path, "ses_sysnotice", "host-a")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		require.Len(t, msgs, 3)
+		assert.Equal(t, "Check repo", msgs[0].Content)
+		assert.Equal(t, "System reminder", msgs[1].Content)
+		assert.Equal(t, "This session was migrated from an older version of OpenCode. Tool names have changed.", msgs[2].Content)
+		assert.True(t, msgs[2].IsSystem)
+	})
 }

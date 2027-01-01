@@ -105,22 +105,17 @@ func shouldPreserveOpenCodeFormatArchive(
 			return true, nil
 		}
 		return openCodeProjectedUsageLooksIncomplete(
-			candidate.Messages, prior.Messages, options.ArchiveContent,
+			candidate.Messages, prior.Messages, options.ArchiveContent, sqliteLegacyToV2,
 		), nil
-	}
-	if OpenCodeLegacyArchiveLooksIncomplete(candidate.Messages, prior.Messages) {
-		return true, nil
 	}
 	if sqliteLegacyToV2 {
-		return openCodeProjectedUsageLooksIncomplete(
-			candidate.Messages, prior.Messages, config.ArchiveContentUsage,
-		), nil
+		return openCodeSQLiteV2MigrationLooksIncomplete(candidate.Messages, prior.Messages), nil
 	}
-	return false, nil
+	return OpenCodeLegacyArchiveLooksIncomplete(candidate.Messages, prior.Messages), nil
 }
 
 func openCodeProjectedUsageLooksIncomplete(
-	parsed, stored []db.Message, policy config.ArchiveContent,
+	parsed, stored []db.Message, policy config.ArchiveContent, allowDroppedZeroCost bool,
 ) bool {
 	_, currentMessages := db.ProjectSessionForStoragePolicy(
 		db.Session{}, parsed, policy,
@@ -128,8 +123,8 @@ func openCodeProjectedUsageLooksIncomplete(
 	_, storedMessages := db.ProjectSessionForStoragePolicy(
 		db.Session{}, stored, policy,
 	)
-	return OpenCodeUsageOnlyArchiveLooksIncomplete(
-		currentMessages, storedMessages,
+	return openCodeUsageOnlyArchiveLooksIncomplete(
+		currentMessages, storedMessages, allowDroppedZeroCost,
 	)
 }
 
@@ -235,29 +230,214 @@ func OpenCodeLegacyArchiveLooksIncomplete(parsed, stored []db.Message) bool {
 // OpenCodeUsageOnlyArchiveLooksIncomplete compares the fields retained by the
 // usage-only storage policy, including stable message and delegation identity.
 func OpenCodeUsageOnlyArchiveLooksIncomplete(parsed, stored []db.Message) bool {
+	return openCodeUsageOnlyArchiveLooksIncomplete(parsed, stored, false)
+}
+
+func openCodeUsageOnlyArchiveLooksIncomplete(parsed, stored []db.Message, allowDroppedZeroCost bool) bool {
 	if parsed == nil {
 		return len(stored) > 0
 	}
 	if len(parsed) < len(stored) {
 		return true
 	}
-	parsedByIdentity := make(map[openCodeMessageIdentity]db.Message, len(parsed)*2)
+	parsedByIdentity := make(map[openCodeMessageIdentity][]db.Message, len(parsed)*2)
 	for _, message := range parsed {
-		parsedByIdentity[openCodeMessageStorageIdentity(message)] = message
-		parsedByIdentity[openCodeMessageIdentity{
-			ordinal: message.Ordinal, role: message.Role,
-		}] = message
+		id := openCodeMessageStorageIdentity(message)
+		parsedByIdentity[id] = append(parsedByIdentity[id], message)
+		ordID := openCodeMessageIdentity{ordinal: message.Ordinal, role: message.Role}
+		if ordID != id {
+			parsedByIdentity[ordID] = append(parsedByIdentity[ordID], message)
+		}
 	}
 	for _, storedMessage := range stored {
 		identity := openCodeMessageStorageIdentity(storedMessage)
-		parsedMessage, ok := parsedByIdentity[identity]
-		if !ok || openCodeUsageOnlyMessageLooksIncomplete(
-			parsedMessage, storedMessage,
-		) {
+		candidates := parsedByIdentity[identity]
+		if len(candidates) == 0 {
+			return true
+		}
+		matched := false
+		for _, parsedMessage := range candidates {
+			if !openCodeUsageOnlyMessageLooksIncomplete(parsedMessage, storedMessage, allowDroppedZeroCost) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
 			return true
 		}
 	}
 	return false
+}
+
+func openCodeMessageBaseID(sourceUUID string) string {
+	if base, ok := strings.CutSuffix(sourceUUID, ":attached"); ok {
+		return base
+	}
+	if base, ok := strings.CutSuffix(sourceUUID, ":reasoning"); ok {
+		return base
+	}
+	return sourceUUID
+}
+
+// openCodeSQLiteV2MigrationLooksIncomplete compares a pure-v2 full-content
+// parse against an archived v1/v2+v1 session using stable message identities so
+// dropped turns (such as an unanswered /review) cannot be masked by later
+// appends, while allowing lossless v2 format normalization (relocated
+// attachment labels, split synthetic reminders, and unstreamed $0 replies).
+func openCodeSQLiteV2MigrationLooksIncomplete(parsed, stored []db.Message) bool {
+	if parsed == nil {
+		return len(stored) > 0
+	}
+	if len(stored) == 0 {
+		return false
+	}
+	parsedByUUID := make(map[string][]db.Message, len(parsed))
+	parsedByBase := make(map[string][]db.Message, len(parsed))
+	parsedByOrdRole := make(map[openCodeMessageIdentity]db.Message, len(parsed))
+	parsedSystemByTS := make(map[string][]db.Message)
+	var parsedBoundaries []db.Message
+	for _, m := range parsed {
+		if m.SourceUUID != "" {
+			parsedByUUID[m.SourceUUID] = append(parsedByUUID[m.SourceUUID], m)
+			base := openCodeMessageBaseID(m.SourceUUID)
+			parsedByBase[base] = append(parsedByBase[base], m)
+		}
+		parsedByOrdRole[openCodeMessageIdentity{ordinal: m.Ordinal, role: m.Role}] = m
+		if m.IsSystem && m.Role == string(parser.RoleUser) && !m.IsCompactBoundary && m.Timestamp != "" {
+			parsedSystemByTS[m.Timestamp] = append(parsedSystemByTS[m.Timestamp], m)
+		}
+		if m.IsCompactBoundary {
+			parsedBoundaries = append(parsedBoundaries, m)
+		}
+	}
+
+	groupText := func(baseID, timestamp string) string {
+		var sb strings.Builder
+		for _, m := range parsedByBase[baseID] {
+			sb.WriteString(m.Content)
+			sb.WriteByte('\n')
+		}
+		if timestamp != "" {
+			for _, m := range parsedSystemByTS[timestamp] {
+				sb.WriteString(m.Content)
+				sb.WriteByte('\n')
+			}
+		}
+		return sb.String()
+	}
+
+	for _, storedMsg := range stored {
+		if storedMsg.IsCompactBoundary {
+			if openCodeStoredBoundaryLost(storedMsg, parsedBoundaries, parsedByUUID) {
+				return true
+			}
+			continue
+		}
+		if storedMsg.SourceUUID == "" {
+			parsedMsg, ok := parsedByOrdRole[openCodeMessageIdentity{ordinal: storedMsg.Ordinal, role: storedMsg.Role}]
+			if !ok || openCodeSQLiteV2MessageIncomplete(parsedMsg, storedMsg, parsedMsg.Content) {
+				return true
+			}
+			continue
+		}
+		baseID := openCodeMessageBaseID(storedMsg.SourceUUID)
+		if strings.HasSuffix(storedMsg.SourceUUID, ":attached") {
+			combined := groupText(baseID, storedMsg.Timestamp)
+			if !allNonEmptyLinesContained(storedMsg.Content, combined) {
+				return true
+			}
+			continue
+		}
+		candidates := parsedByUUID[storedMsg.SourceUUID]
+		if len(candidates) == 0 {
+			return true
+		}
+		combined := groupText(baseID, storedMsg.Timestamp)
+		matched := false
+		for _, parsedMsg := range candidates {
+			if !openCodeSQLiteV2MessageIncomplete(parsedMsg, storedMsg, combined) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return true
+		}
+	}
+	return false
+}
+
+func openCodeStoredBoundaryLost(
+	stored db.Message,
+	parsedBoundaries []db.Message,
+	parsedByUUID map[string][]db.Message,
+) bool {
+	storedHasUsage := stored.HasOutputTokens && stored.OutputTokens > 0
+	if len(stored.TokenUsage) > 0 {
+		u := usagefacts.ParseTokenUsage(string(stored.TokenUsage))
+		if u.InputTokens > 0 || u.OutputTokens > 0 || u.ReasoningTokens > 0 ||
+			u.CacheReadTokens > 0 || u.CacheCreationTokens > 0 ||
+			(u.RecordedCostMicrodollars != nil && *u.RecordedCostMicrodollars > 0) {
+			storedHasUsage = true
+		}
+	}
+	storedText := strings.TrimSpace(stored.Content)
+	for _, b := range parsedBoundaries {
+		if storedText != "" && !strings.Contains(b.Content, storedText) {
+			continue
+		}
+		if !storedHasUsage {
+			return false
+		}
+		for _, row := range parsedByUUID[b.SourceUUID] {
+			if !openCodeUsageLooksIncomplete(row, stored, true) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func allNonEmptyLinesContained(needle, haystack string) bool {
+	for line := range strings.SplitSeq(needle, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if !strings.Contains(haystack, trimmed) {
+			return false
+		}
+	}
+	return true
+}
+
+func openCodeSQLiteV2MessageIncomplete(parsed, stored db.Message, groupContent string) bool {
+	if parsed.Role != stored.Role {
+		return true
+	}
+	if sanitizedMessageContentLength(parsed) < sanitizedMessageContentLength(stored) {
+		if !allNonEmptyLinesContained(stored.Content, groupContent) {
+			return true
+		}
+	}
+	if stored.HasThinking && !parsed.HasThinking {
+		return true
+	}
+	if stored.HasOutputTokens &&
+		(!parsed.HasOutputTokens || parsed.OutputTokens < stored.OutputTokens) {
+		return true
+	}
+	if stored.HasContextTokens &&
+		(!parsed.HasContextTokens || parsed.ContextTokens < stored.ContextTokens) {
+		return true
+	}
+	if len(parsed.ToolCalls) < len(stored.ToolCalls) {
+		return true
+	}
+	if countToolResultEvents(parsed.ToolCalls) < countToolResultEvents(stored.ToolCalls) {
+		return true
+	}
+	return openCodeUsageOnlyMessageLooksIncomplete(parsed, stored, true)
 }
 
 type openCodeMessageIdentity struct {
@@ -298,8 +478,8 @@ func openCodeMessageLooksIncomplete(parsed, stored db.Message) bool {
 		countToolResultEvents(stored.ToolCalls)
 }
 
-func openCodeUsageOnlyMessageLooksIncomplete(parsed, stored db.Message) bool {
-	if openCodeUsageLooksIncomplete(parsed, stored) {
+func openCodeUsageOnlyMessageLooksIncomplete(parsed, stored db.Message, allowDroppedZeroCost bool) bool {
+	if openCodeUsageLooksIncomplete(parsed, stored, allowDroppedZeroCost) {
 		return true
 	}
 	if parsed.Role != stored.Role {
@@ -318,8 +498,9 @@ func openCodeUsageOnlyMessageLooksIncomplete(parsed, stored db.Message) bool {
 	return false
 }
 
-func openCodeUsageLooksIncomplete(parsed, stored db.Message) bool {
-	if stored.Model != "" && parsed.Model == "" {
+func openCodeUsageLooksIncomplete(parsed, stored db.Message, allowDroppedZeroCost bool) bool {
+	if stored.Model != "" && parsed.Model == "" &&
+		(stored.Role != string(parser.RoleUser) || len(stored.TokenUsage) > 0 || stored.HasOutputTokens) {
 		return true
 	}
 	if len(stored.TokenUsage) == 0 {
@@ -330,10 +511,14 @@ func openCodeUsageLooksIncomplete(parsed, stored db.Message) bool {
 	}
 	parsedUsage := usagefacts.ParseTokenUsage(string(parsed.TokenUsage))
 	storedUsage := usagefacts.ParseTokenUsage(string(stored.TokenUsage))
-	if storedUsage.RecordedCostMicrodollars != nil &&
-		(parsedUsage.RecordedCostMicrodollars == nil ||
-			*parsedUsage.RecordedCostMicrodollars < *storedUsage.RecordedCostMicrodollars) {
-		return true
+	if storedUsage.RecordedCostMicrodollars != nil {
+		if parsedUsage.RecordedCostMicrodollars == nil {
+			if !allowDroppedZeroCost || *storedUsage.RecordedCostMicrodollars > 0 {
+				return true
+			}
+		} else if *parsedUsage.RecordedCostMicrodollars < *storedUsage.RecordedCostMicrodollars {
+			return true
+		}
 	}
 	return parsedUsage.InputTokens < storedUsage.InputTokens ||
 		parsedUsage.OutputTokens < storedUsage.OutputTokens ||
