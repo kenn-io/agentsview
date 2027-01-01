@@ -18,11 +18,13 @@ import (
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/kit/daemon"
 )
 
 func TestReplicaWatchUpgradeExitError(t *testing.T) {
@@ -383,4 +385,102 @@ func TestServiceStatusReportsOlderRunningWatcherAndMatchingHealth(t *testing.T) 
 	var sameOut strings.Builder
 	writeServiceStatusReport(&sameOut, "Service is active", running.lastSuccessAt, true, "0.53.0", "0.53.0")
 	assert.Equal(t, "Service is active\nLast push: 2026-12-30T16:00:00Z\n", sameOut.String())
+
+	// Newer running watcher does not print reversed upgrade advice.
+	var newerOut strings.Builder
+	writeServiceStatusReport(&newerOut, "Service is active", running.lastSuccessAt, true, "0.54.0", "0.53.0")
+	assert.Equal(
+		t,
+		"Service is active\nRunning version: 0.54.0 (installed: 0.53.0; running watcher is newer than this binary)\nLast push: 2026-12-30T16:00:00Z\n",
+		newerOut.String(),
+	)
+
+	// Non-semver version skew uses neutral wording.
+	var devOut strings.Builder
+	writeServiceStatusReport(&devOut, "Service is active", running.lastSuccessAt, true, "dev", "0.53.0")
+	assert.Equal(
+		t,
+		"Service is active\nRunning version: dev (installed: 0.53.0; restart the service to match the installed binary)\nLast push: 2026-12-30T16:00:00Z\n",
+		devOut.String(),
+	)
+}
+
+func TestServiceStatusFailedFirstPushReportsNeverInsteadOfWatermark(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "sessions.db")
+	appCfg := config.Config{
+		DataDir: dir,
+		DBPath:  dbPath,
+		PG: config.PGConfig{
+			URL:    "postgres://example/team",
+			Schema: "agentsview",
+		},
+	}
+	target := storage.ConfiguredReplica{
+		Target: storage.ReplicaTarget{
+			URL:    appCfg.PG.URL,
+			Schema: appCfg.PG.Schema,
+		},
+	}
+	// Seed a database watermark that moved before a push failed.
+	backend := testLocalArchiveWriteBackend(t)
+	appCfg.DBPath = backend.appCfg.DBPath
+	_, err := backend.database.Writer().ExecContext(
+		t.Context(),
+		`INSERT INTO pg_sync_state (key, value) VALUES (?, ?)`,
+		"last_push_at", "2026-12-30T15:00:00Z",
+	)
+	require.NoError(t, err)
+
+	// Write a matching health record whose first push failed (LastSuccessAt is zero).
+	now := time.Date(2026, 12, 30, 15, 0, 5, 0, time.UTC)
+	health := newReplicaWatchHealth(dir, "pg", target, 15*time.Minute, func() time.Time { return now })
+	health.start()
+	health.finish(errors.New("push finalization failed"))
+
+	watchStatus := readServiceWatchStatus(dir, "pg", target, true)
+	assert.True(t, watchStatus.hasMatchingHealth)
+	assert.Empty(t, watchStatus.lastSuccessAt)
+
+	lastPush, available := resolveServiceStatusLastPush(
+		t.Context(), appCfg, pgReplica{}, target, true, watchStatus,
+	)
+	assert.True(t, available)
+	assert.Empty(t, lastPush, "failed first push must report never instead of falling back to DB watermark")
+	assert.Equal(t, "never", db.ValueOrNever(lastPush))
+}
+
+func TestPrepareReplicaPushWatchWaitsInsteadOfRestartLoopWithOlderDaemon(t *testing.T) {
+	dir := runtimetest.RuntimeTestDir(t)
+	// Publish an older incompatible persistent daemon runtime.
+	endpoint := runtimetest.NewPingDaemon(t)
+	runtimetest.WriteRuntimeRecordFixture(t, dir, runtimetest.RuntimeRecordForEndpoint(endpoint, func(rec *daemon.RuntimeRecord) {
+		rec.Version = "0.50.0"
+		rec.Metadata["api_version"] = "1"
+		rec.Metadata["data_version"] = "1"
+		rec.Metadata["persistent"] = "true"
+	}))
+	clitest.SetTestVersion(t, "0.53.0")
+
+	appCfg := config.Config{
+		DataDir: dir,
+		DBPath:  filepath.Join(dir, "sessions.db"),
+		PG: config.PGConfig{
+			URL:    "postgres://example/team",
+			Schema: "agentsview",
+		},
+	}
+
+	run, cleanup, err := prepareReplicaPushWatch(
+		t.Context(), pgReplica{}, appCfg, ReplicaPushConfig{}, "", false,
+	)
+	require.NoError(t, err, "newly upgraded watcher must not exit into a restart loop while an older persistent daemon is running")
+	require.NotNil(t, run)
+	t.Cleanup(cleanup)
+
+	// The older persistent daemon must still be untouched (not killed/replaced).
+	rt, compatErr := runtimestate.FindIncompatibleWritableDaemonRuntime(t.Context(), dir, "")
+	require.Error(t, compatErr)
+	require.NotNil(t, rt)
+	assert.Equal(t, "0.50.0", rt.Record.Version)
 }

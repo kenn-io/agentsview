@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -534,6 +535,7 @@ func EnsureBackgroundServe(
 	var launchLock *flock.Flock
 	var replacementArgs []string
 	var replacedURL string
+	var replacedBind string
 	for {
 		var ok bool
 		launchLock, ok = AcquireBackgroundLaunchLock(cfg.DataDir)
@@ -609,6 +611,7 @@ probeDaemon:
 			}
 			replacementArgs = childArgs
 			replacedURL = URLFromDaemonRuntime(rt)
+			replacedBind = daemonBindAddress(rt)
 			if err := StopDaemonRuntimeForUpgrade(ctx, stopCfg, rt); err != nil {
 				return nil, fmt.Errorf(
 					"stopping daemon with different version before restart: %w",
@@ -647,6 +650,7 @@ probeDaemon:
 			}
 			replacementArgs = childArgs
 			replacedURL = URLFromDaemonRuntime(rt)
+			replacedBind = daemonBindAddress(rt)
 			if stopErr := StopDaemonRuntimeForUpgrade(ctx, stopCfg, rt); stopErr != nil {
 				return nil, fmt.Errorf(
 					"stopping daemon with different version before restart: %w",
@@ -697,6 +701,7 @@ probeDaemon:
 				}
 				replacementArgs = childArgs
 				replacedURL = URLFromDaemonRuntime(rt)
+				replacedBind = daemonBindAddress(rt)
 				if stopErr := StopDaemonRuntimeForUpgrade(ctx, stopCfg, rt); stopErr != nil {
 					return nil, fmt.Errorf(
 						"stopping daemon with different version before restart: %w",
@@ -761,16 +766,35 @@ probeDaemon:
 			waitTimeout, logPath,
 		)
 	}
-	if replacedURL != "" {
-		if newURL := URLFromDaemonRuntime(rt); newURL != "" && newURL != replacedURL {
+	if replacedURL != "" || replacedBind != "" {
+		newURL := URLFromDaemonRuntime(rt)
+		newBind := daemonBindAddress(rt)
+		if replacedURL != "" && newURL != "" && newURL != replacedURL {
 			fmt.Fprintf(
 				runtimestate.DaemonProgressWriter(ctx),
 				"agentsview: background server restarted at %s (previously %s)\n",
 				newURL, replacedURL,
 			)
+		} else if replacedBind != "" && newBind != "" && newBind != replacedBind {
+			fmt.Fprintf(
+				runtimestate.DaemonProgressWriter(ctx),
+				"agentsview: background server restarted on %s (previously bound %s)\n",
+				newBind, replacedBind,
+			)
 		}
 	}
 	return rt, nil
+}
+
+func daemonBindAddress(rt *runtimestate.DaemonRuntime) string {
+	if rt == nil || rt.Port <= 0 {
+		return ""
+	}
+	host := strings.TrimSpace(rt.Host)
+	if host == "" {
+		return ""
+	}
+	return net.JoinHostPort(host, strconv.Itoa(rt.Port))
 }
 
 func waitForExternalServeStartup(

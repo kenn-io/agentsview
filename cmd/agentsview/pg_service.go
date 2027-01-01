@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
+	"golang.org/x/mod/semver"
 )
 
 func newPGServiceCommand() *cobra.Command {
@@ -214,27 +215,44 @@ func runServiceStatus(ctx context.Context, kind serviceKind) {
 	appCfg := loadServiceConfig(kind)
 	backend, target, hasTarget := resolveServiceTarget(kind, appCfg)
 	watchStatus := readServiceWatchStatus(appCfg.DataDir, kind.Name, target, hasTarget)
-	var lastPush string
-	var lastPushAvailable bool
-	if watchStatus.lastSuccessAt != "" {
-		lastPush = watchStatus.lastSuccessAt
-		lastPushAvailable = true
-	} else if hasTarget {
-		if database, derr := daemonctl.OpenReadOnlyDB(ctx, appCfg); derr == nil {
-			defer database.Close()
-			if lp, gerr := backend.LastPushAt(
-				ctx, database, target,
-				target.Projects, target.ExcludeProjects,
-			); gerr == nil {
-				lastPush = lp
-				lastPushAvailable = true
-			}
-		}
-	}
+	lastPush, lastPushAvailable := resolveServiceStatusLastPush(ctx, appCfg, backend, target, hasTarget, watchStatus)
 	writeServiceStatusReport(
 		os.Stdout, out, lastPush, lastPushAvailable,
 		watchStatus.runningVersion, buildinfo.Version,
 	)
+}
+
+func resolveServiceStatusLastPush(
+	ctx context.Context,
+	appCfg config.Config,
+	backend storage.Replica,
+	target storage.ConfiguredReplica,
+	hasTarget bool,
+	watchStatus serviceWatchStatus,
+) (lastPush string, available bool) {
+	// A matching watch health record is authoritative for the watcher's last
+	// completed push: if no push has succeeded yet (even if the database
+	// watermark moved before a partial push failed), report "never" instead of
+	// falling back to the watermark.
+	if watchStatus.hasMatchingHealth {
+		return watchStatus.lastSuccessAt, true
+	}
+	if !hasTarget {
+		return "", false
+	}
+	database, derr := daemonctl.OpenReadOnlyDB(ctx, appCfg)
+	if derr != nil {
+		return "", false
+	}
+	defer database.Close()
+	lp, gerr := backend.LastPushAt(
+		ctx, database, target,
+		target.Projects, target.ExcludeProjects,
+	)
+	if gerr != nil {
+		return "", false
+	}
+	return lp, true
 }
 
 func resolveServiceTarget(
@@ -252,8 +270,9 @@ func resolveServiceTarget(
 }
 
 type serviceWatchStatus struct {
-	runningVersion string
-	lastSuccessAt  string
+	runningVersion    string
+	lastSuccessAt     string
+	hasMatchingHealth bool
 }
 
 func readServiceWatchStatus(
@@ -270,6 +289,7 @@ func readServiceWatchStatus(
 	if err != nil || !rec.matches(target) {
 		return st
 	}
+	st.hasMatchingHealth = true
 	if !rec.LastSuccessAt.IsZero() {
 		st.lastSuccessAt = rec.LastSuccessAt.UTC().Format(time.RFC3339)
 	}
@@ -297,14 +317,29 @@ func writeServiceStatusReport(
 	if runningVersion != "" && installedVersion != "" && runningVersion != installedVersion {
 		fmt.Fprintf(
 			out,
-			"Running version: %s (installed: %s; restart the service to upgrade)\n",
+			"Running version: %s (installed: %s; %s)\n",
 			runningVersion, installedVersion,
+			serviceVersionSkewAdvice(runningVersion, installedVersion),
 		)
 	}
 	if !lastPushAvailable {
 		return
 	}
 	fmt.Fprintf(out, "Last push: %s\n", db.ValueOrNever(lastPush))
+}
+
+func serviceVersionSkewAdvice(runningVersion, installedVersion string) string {
+	r := "v" + strings.TrimPrefix(runningVersion, "v")
+	i := "v" + strings.TrimPrefix(installedVersion, "v")
+	if semver.IsValid(r) && semver.IsValid(i) {
+		if semver.Compare(r, i) < 0 {
+			return "restart the service to upgrade"
+		}
+		if semver.Compare(r, i) > 0 {
+			return "running watcher is newer than this binary"
+		}
+	}
+	return "restart the service to match the installed binary"
 }
 
 func readServiceLastPush(ctx context.Context,

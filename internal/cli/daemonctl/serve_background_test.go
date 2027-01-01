@@ -2170,6 +2170,47 @@ func TestEnsureBackgroundServePreservesExplicitPortAndHostAndReportsMove(t *test
 		assert.True(t, gotStopCfg.PortExplicit)
 	})
 
+	t.Run("wildcard bind change reported even when port stays the same", func(t *testing.T) {
+		dir := runtimetest.RuntimeTestDir(t)
+		endpoint := runtimetest.NewPingDaemon(t)
+		port := endpoint.Port
+		runtimetest.WriteRuntimeRecordFixture(t, dir, runtimetest.RuntimeRecordForEndpoint(endpoint, func(rec *daemon.RuntimeRecord) {
+			rec.Version = "1.0.0"
+			rec.Metadata[runtimestate.RuntimeHost] = "0.0.0.0"
+			rec.Metadata["explicit_port"] = strconv.Itoa(port)
+		}))
+		clitest.SetTestVersion(t, "1.1.0")
+		clitest.Swap(t, &StopDaemonRuntimeForUpgrade, func(context.Context, config.Config, *runtimestate.DaemonRuntime) error {
+			runtimestate.RemoveDaemonRuntime(dir)
+			return nil
+		})
+
+		newEndpoint := runtimetest.NewPingDaemon(t)
+		oldStart := StartServeBackgroundProcessForEnsure
+		StartServeBackgroundProcessForEnsure = func(_ context.Context, _ config.Config, _ []string) (*exec.Cmd, string, error) {
+			// Simulate replacement binding 127.0.0.1 on the same port as the old 0.0.0.0 bind.
+			runtimetest.WriteRuntimeRecordFixture(t, dir, runtimetest.RuntimeRecordForEndpoint(newEndpoint, func(rec *daemon.RuntimeRecord) {
+				rec.Version = "1.1.0"
+				rec.Metadata[runtimestate.RuntimeHost] = "127.0.0.1"
+				rec.Metadata["port"] = strconv.Itoa(port)
+			}))
+			return startDaemonctlStubServeProcess(t), "test.log", nil
+		}
+		t.Cleanup(func() {
+			StartServeBackgroundProcessForEnsure = oldStart
+			runtimestate.RemoveDaemonRuntime(dir)
+		})
+
+		var progress strings.Builder
+		ctx := context.WithValue(t.Context(), runtimestate.DaemonProgressContextKey{}, &progress)
+		cfg := config.Config{DataDir: dir}
+		rt, err := EnsureBackgroundServe(ctx, &cfg, time.Second, true)
+		require.NoError(t, err)
+		require.NotNil(t, rt)
+		assert.Contains(t, progress.String(), fmt.Sprintf("127.0.0.1:%d", port))
+		assert.Contains(t, progress.String(), fmt.Sprintf("0.0.0.0:%d", port))
+	})
+
 	t.Run("custom authenticated host preserved", func(t *testing.T) {
 		const token = "test-token"
 		dir := runtimetest.RuntimeTestDir(t)
