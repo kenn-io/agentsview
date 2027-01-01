@@ -161,6 +161,7 @@ func TestIncrementalSync_PRLinksRespectStorageProjection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			env := syncenv.Setup(t)
+			t.Cleanup(env.Engine.Close)
 			env.DB.SetArchiveContent(tc.policy)
 			env.DB.ToolPayloadRetentionDays = tc.retentionDays
 
@@ -187,6 +188,7 @@ func TestIncrementalSync_PRLinksRespectStorageProjection(t *testing.T) {
 
 			// Compare against a fresh full import of the identical transcript.
 			fresh := syncenv.Setup(t)
+			t.Cleanup(fresh.Engine.Close)
 			fresh.DB.SetArchiveContent(tc.policy)
 			fresh.DB.ToolPayloadRetentionDays = tc.retentionDays
 			fresh.WriteClaudeSession(t, "proj", "proj-pr.jsonl", initial+"\n"+appended)
@@ -199,6 +201,7 @@ func TestIncrementalSync_PRLinksRespectStorageProjection(t *testing.T) {
 func TestIncrementalSync_PromptPromotesToolDerivedPRLink(t *testing.T) {
 	t.Parallel()
 	env := syncenv.Setup(t)
+	t.Cleanup(env.Engine.Close)
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","uuid":"u1","timestamp":"2024-01-01T00:00:00Z","message":{"role":"user","content":"Start"}}`,
 		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T00:00:01Z","message":{"id":"msg_a1","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"gh pr view https://github.com/owner/repo/pull/41"}},{"type":"tool_use","id":"toolu_2","name":"Bash","input":{"command":"gh pr view https://github.com/owner/repo/pull/42"}}]}}`,
@@ -221,6 +224,7 @@ func TestIncrementalSync_PromptPromotesToolDerivedPRLink(t *testing.T) {
 	assert.Equal(t, want, storedPRURLs(t, env.DB, "promote-pr"))
 
 	fresh := syncenv.Setup(t)
+	t.Cleanup(fresh.Engine.Close)
 	fresh.WriteClaudeSession(t, "proj", "promote-pr.jsonl", initial+"\n"+appended)
 	require.Equal(t, 1, fresh.Engine.SyncAll(t.Context(), nil).Synced)
 	assert.Equal(t, storedPRURLs(t, fresh.DB, "promote-pr"), storedPRURLs(t, env.DB, "promote-pr"))

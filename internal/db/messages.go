@@ -1985,12 +1985,11 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	if !db.UsageOnlyStorage() && len(msgs) > 0 && update.ReplaceFromOrdinal == nil {
 		precomputeMsgs = db.messagesForStorage(ctx, msgs)
 	}
-	for attempt := range maxPRLinkPrecomputeAttempts {
+	for range maxPRLinkPrecomputeAttempts {
 		attemptUpdate := update
 		if len(precomputeMsgs) > 0 {
 			pre, err := db.precomputeIncrementalPRLinks(
-				ctx, sessionID, precomputeMsgs, update.PRLinks,
-				attempt < maxPRLinkPrecomputeAttempts-1,
+				ctx, sessionID, precomputeMsgs, update.PRLinks, true,
 			)
 			if err != nil {
 				return false, err
