@@ -222,6 +222,17 @@ func (m *incrementalSignalMaintainer) MaintainTx(
 		}
 		observations = append(observations, fact)
 	}
+	// A nested command has an individual outcome but is outside the
+	// sequence of calls issued by the model.
+	for _, row := range appendedRows {
+		if row.SourceSubtype == parser.SourceSubtypeCodexCommandFailure {
+			observations = append(observations, db.ToolObservationDelta{
+				MessageOrdinal: row.MessageOrdinal, CallIndex: row.CallIndex,
+				Outcome: new(string(signals.ClassifyToolOutcome(row))),
+				Repeat:  new(string(signals.ToolRepeatNone)),
+			})
+		}
+	}
 
 	// Message-derived aggregates.
 	lastRole, lastContent := nextState.LastRole, nextState.LastContent

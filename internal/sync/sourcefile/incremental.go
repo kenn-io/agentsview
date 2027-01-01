@@ -140,34 +140,44 @@ func (fp *Processor) TryProviderIncrementalAppend(
 				return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, serr
 			}
 		}
-		outcome, status, perr := provider.ParseIncremental(
-			ctx,
-			parser.IncrementalRequest{
-				Source:                    source,
-				Fingerprint:               fingerprint,
-				SessionID:                 inc.ID,
-				Offset:                    inc.FileSize,
-				StartOrdinal:              inc.NextOrdinal,
-				Machine:                   inc.Machine,
-				Seed:                      seed,
-				ForbidPrefixRescan:        !prefixReserved,
-				LastEntryUUID:             inc.LastEntryUUID,
-				StoredAgentLabel:          inc.AgentLabel,
-				StoredEntrypoint:          inc.Entrypoint,
-				StoredSessionKind:         inc.SessionKind,
-				StoredUserMessageCount:    inc.UserMsgCount,
-				StoredClaudeLinearParse:   inc.ClaudeLinearParse,
-				StoredLastClaudeMessageID: stored.lastMessageID,
-				StoredTailTimestamp:       stored.tailTimestamp,
-				StoredSessionName:         stored.sessionName,
-				StoredPRLinks:             stored.prLinks,
-				StoredPendingUsageOrdinal: inc.PendingUsageOrdinal,
-				StoredReasoningOrdinal:    inc.NewestReasoningUsageOrdinal,
-				StoredUsageTargetsExact:   inc.UsageTargetsExact,
+		req := parser.IncrementalRequest{
+			Source:                    source,
+			Fingerprint:               fingerprint,
+			SessionID:                 inc.ID,
+			Offset:                    inc.FileSize,
+			StartOrdinal:              inc.NextOrdinal,
+			Machine:                   inc.Machine,
+			Seed:                      seed,
+			ForbidPrefixRescan:        !prefixReserved,
+			LastEntryUUID:             inc.LastEntryUUID,
+			StoredAgentLabel:          inc.AgentLabel,
+			StoredEntrypoint:          inc.Entrypoint,
+			StoredSessionKind:         inc.SessionKind,
+			StoredUserMessageCount:    inc.UserMsgCount,
+			StoredClaudeLinearParse:   inc.ClaudeLinearParse,
+			StoredLastClaudeMessageID: stored.lastMessageID,
+			StoredTailTimestamp:       stored.tailTimestamp,
+			StoredSessionName:         stored.sessionName,
+			StoredPRLinks:             stored.prLinks,
+			StoredPendingUsageOrdinal: inc.PendingUsageOrdinal,
+			StoredReasoningOrdinal:    inc.NewestReasoningUsageOrdinal,
+			StoredUsageTargetsExact:   inc.UsageTargetsExact,
 
-				PersistedToolResultSizes: sidecarSizes,
-			},
-		)
+			PersistedToolResultSizes: sidecarSizes,
+		}
+		if sessionwrite.IsCodexFormatAgent(providerAgent) {
+			if !fp.Writer.DB.ArchiveContent().OmitsToolContent() {
+				req.StoredCommand = func(id string) (*parser.ParsedToolCallPosition, bool, error) {
+					return fp.Writer.DB.StoredCommandExit(ctx, inc.ID, id)
+				}
+			}
+			if inc.UsageTargetsExact {
+				req.EarlierUsageTarget = func(before int) (*int, error) {
+					return fp.Writer.DB.EarlierPendingUsageOrdinal(ctx, inc.ID, before)
+				}
+			}
+		}
+		outcome, status, perr := provider.ParseIncremental(ctx, req)
 		if perr != nil {
 			prefixNeeded = errors.Is(perr, parser.ErrIncrementalPrefixNotReserved)
 			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, perr

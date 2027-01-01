@@ -450,6 +450,7 @@ func TestCodexCommandFailures(t *testing.T) {
 		e := NewEngine(t.Context(), d, cfg)
 		defer e.Close()
 		require.Equal(t, 1, e.SyncAll(t.Context(), nil).Synced)
+		e.FlushSignals()
 		s, err := d.GetSessionFull(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, s)
@@ -461,7 +462,7 @@ func TestCodexCommandFailures(t *testing.T) {
 	check(1)
 	// Replay the first exit and fail the same command under a new ID.
 	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(lines[4:6]...)))
-	check(2)
+	require.True(t, check(2).LastWriteIncremental)
 	// Resume the successful command and script output from the on-disk checkpoint.
 	archive := d.Path()
 	require.NoError(t, d.Close())
@@ -490,8 +491,39 @@ func TestCodexCommandFailures(t *testing.T) {
 	late := strings.Replace(lines[5], `"second"`, `"third"`, 1)
 	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(late)))
 	s := check(3)
+	require.True(t, s.LastWriteIncremental)
 	require.Zero(t, s.ToolRetryCount)
 	require.Zero(t, s.ConsecutiveFailureMax)
+	requireFreshImportParity(t, d, cfg, id, "check")
+}
+
+func TestCodexExitAfterStoredCommandOutput(t *testing.T) {
+	t.Parallel()
+	const uuid = "11111111-2222-4333-8444-555555555501"
+	const id = "codex:" + uuid
+	const ts = "2026-12-28T10:00:00Z"
+	root := t.TempDir()
+	path := filepath.Join(root, "rollout-2026-12-28T10-00-00-"+uuid+".jsonl")
+	dbtest.WriteTestFile(t, path, []byte(testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex_cli_rs", ts),
+		testjsonl.CodexMsgJSON("user", "startcheck", ts),
+		testjsonl.CodexFunctionCallJSON("exec_command", "make test", ts),
+		testjsonl.CodexFunctionCallOutputJSON("call_test", "failed", ts),
+	)))
+	d := openTestDB(t)
+	cfg := EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}}
+	e := NewEngine(t.Context(), d, cfg)
+	t.Cleanup(e.Close)
+	require.Equal(t, 1, e.SyncAll(t.Context(), nil).Synced)
+	const exit = `{"timestamp":"2026-12-28T10:00:03Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"call_test","command":["make","test"],"status":"completed","exit_code":1}}}`
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(exit)))
+	require.NoError(t, e.SyncPathsContext(t.Context(), []string{path}))
+	e.FlushSignals()
+	s, err := d.GetSessionFull(t.Context(), id)
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.True(t, s.LastWriteIncremental)
+	requireFreshImportParity(t, d, cfg, id, "startcheck")
 }
 
 func TestCodexCheckpointColdRestartResumeParity(t *testing.T) {

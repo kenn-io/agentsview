@@ -854,6 +854,8 @@ func (p *codexProvider) ParseIncremental(
 		pending:   req.StoredPendingUsageOrdinal,
 		reasoning: req.StoredReasoningOrdinal,
 		exact:     req.StoredUsageTargetsExact,
+		command:   req.StoredCommand,
+		earlier:   req.EarlierUsageTarget,
 	}
 	var result codexIncrementalParseResult
 	if len(req.Seed) > 0 {

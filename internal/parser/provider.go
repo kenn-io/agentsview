@@ -1213,6 +1213,12 @@ type IncrementalRequest struct {
 	StoredReasoningOrdinal *int
 	// StoredUsageTargetsExact permits a usage-only row when neither stored target exists.
 	StoredUsageTargetsExact bool
+	// StoredCommand resolves a command exit which may replay an earlier
+	// failure or refer to an already completed tool call.
+	StoredCommand func(id string) (position *ParsedToolCallPosition, failed bool, err error)
+	// EarlierUsageTarget finds another unfilled assistant in the current
+	// turn when multiple delayed counts arrive in a single append.
+	EarlierUsageTarget func(before int) (*int, error)
 }
 
 // IncrementalOutcome is the append-only parse output.

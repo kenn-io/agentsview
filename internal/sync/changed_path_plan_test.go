@@ -419,11 +419,12 @@ func TestCodexUnchangedGeneratedProject(t *testing.T) {
 		testjsonl.CodexMsgJSON("user", "first prompt", "2026-08-15T10:00:01Z"),
 	)))
 	d := dbtest.OpenTestDB(t)
-	e := NewEngine(t.Context(), d, EngineConfig{
+	cfg := EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
 		Machine:   "remote", IDPrefix: "remote~",
 		PathRewriter: func(path string) string { return "remote:" + path },
-	})
+	}
+	e := NewEngine(t.Context(), d, cfg)
 	t.Cleanup(e.Close)
 	require.Equal(t, 1, e.SyncAll(t.Context(), nil).Synced)
 	s, err := d.GetSessionFull(t.Context(), "remote~codex:"+id)
@@ -433,6 +434,7 @@ func TestCodexUnchangedGeneratedProject(t *testing.T) {
 	assert.Zero(t, e.SyncAll(t.Context(), nil).Synced)
 	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(
 		testjsonl.CodexMsgJSON("assistant", "second answer", "2026-08-15T10:00:02Z"),
+		testjsonl.CodexMsgJSON("assistant", "third answer", "2026-08-15T10:00:03Z"),
 	)))
 	require.Equal(t, 1, e.SyncAll(t.Context(), nil).Synced)
 	after, err := d.GetSessionFull(t.Context(), s.ID)
@@ -440,7 +442,20 @@ func TestCodexUnchangedGeneratedProject(t *testing.T) {
 	require.NotNil(t, after)
 	assert.True(t, after.LastWriteIncremental)
 	assert.Equal(t, s.Project, after.Project)
-	assert.Equal(t, 2, after.MessageCount)
+	assert.Equal(t, 3, after.MessageCount)
+
+	// Both usage records arrive after their replies have been committed.
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(
+		testjsonl.CodexTokenCountJSON("2026-08-15T10:00:04Z", 150, 15, 1000),
+		testjsonl.CodexTokenCountJSON("2026-08-15T10:00:05Z", 240, 35, 1000),
+	)))
+	require.Equal(t, 1, e.SyncAll(t.Context(), nil).Synced)
+	e.FlushSignals()
+	after, err = d.GetSessionFull(t.Context(), s.ID)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.True(t, after.LastWriteIncremental)
+	requireFreshImportParity(t, d, cfg, s.ID, "second", "third")
 }
 
 func TestPlanChangedPathsClaudeProcessesOnlyChangedSession(t *testing.T) {
