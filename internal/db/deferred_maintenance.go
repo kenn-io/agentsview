@@ -349,12 +349,12 @@ func (db *DB) runDeferredWriterTurns(ctx context.Context, fn func(context.Contex
 			defer cancel()
 			return fn(turnCtx, w)
 		})
+		// Let waiting saves acquire the writer before the next scan or retry.
+		time.Sleep(10 * time.Millisecond)
 		if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
 		log.Printf("SQLite statistics refresh timed out after %s; released writer before retrying", turn)
-		// Give waiting writers a chance to acquire the lock before retrying.
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 

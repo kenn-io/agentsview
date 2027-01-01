@@ -896,6 +896,7 @@ func TestSettledDaemonStatistics(t *testing.T) {
 	conn, err := d.Writer().Conn(ctx)
 	require.NoError(t, err)
 	attempts := 0
+	scansBeforeSave := make(chan int, 1)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		raw.(*sqlite3.SQLiteConn).RegisterAuthorizer(func(op int, name, _, _ string) int {
 			if op == sqlite3.SQLITE_ANALYZE && name == "tool_result_events" {
@@ -903,6 +904,16 @@ func TestSettledDaemonStatistics(t *testing.T) {
 				if attempts == 2 {
 					return sqlite3.SQLITE_DENY
 				}
+				// Queue a save while the first analysis holds the writer.
+				waiting := make(chan struct{})
+				go func() {
+					close(waiting)
+					d.Mu.Lock()
+					scans := attempts
+					d.Mu.Unlock()
+					scansBeforeSave <- scans
+				}()
+				<-waiting
 			}
 			return sqlite3.SQLITE_OK
 		})
@@ -911,6 +922,7 @@ func TestSettledDaemonStatistics(t *testing.T) {
 	require.NoError(t, conn.Close())
 	require.Error(t, d.RunDeferredStartupRepairs(ctx))
 	require.Equal(t, 2, attempts)
+	assert.Equal(t, 1, <-scansBeforeSave)
 	reopen()
 	rows, err = d.Reader().Query(ctx, `SELECT name FROM pragma_index_list('tool_result_events')
 		EXCEPT SELECT idx FROM sqlite_stat1 WHERE tbl='tool_result_events'`)
