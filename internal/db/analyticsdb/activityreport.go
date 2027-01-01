@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -343,27 +344,25 @@ func newActivityMessageCounter(
 
 // GetSessionUsageRows returns the backend-priced usage rows for the supplied
 // sessions, with the same cross-session deduplication as activity reports.
-type sqliteSessionUsageOrderedRow struct {
-	scan    usagedb.UsageScanRow
-	ts      time.Time
-	validTS bool
-	ordinal int64
-}
-
 func (store *Analytics) GetSessionUsageRows(
 	ctx context.Context, ids []string,
 ) (*activity.SessionUsageRows, error) {
+	return store.sessionUsageRows(ctx, ids, nil)
+}
+
+// GetSessionUsageCostRows may combine requests by session and cost source.
+// Call GetSessionUsageRows instead when token counts or attribution matter.
+func (store *Analytics) GetSessionUsageCostRows(ctx context.Context, ids []string) (*activity.SessionUsageRows, error) {
+	return store.sessionUsageRows(ctx, ids, make(map[string]usagedb.SessionTotal))
+}
+
+func (store *Analytics) sessionUsageRows(ctx context.Context, ids []string, totals map[string]usagedb.SessionTotal) (*activity.SessionUsageRows, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	pricing, err := store.LoadPricingMap(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("loading pricing: %w", err)
-	}
-	rateResolver := export.NewPricingResolver(pricing)
 	sessionOrder := make(map[string]int, len(ids))
 	for i, id := range ids {
 		if err := ctx.Err(); err != nil {
@@ -371,8 +370,14 @@ func (store *Analytics) GetSessionUsageRows(
 		}
 		sessionOrder[id] = i
 	}
-	var rowsAcc []sqliteSessionUsageOrderedRow
-	err = db.QueryChunked(ids, func(chunk []string) error {
+	snapshot, facts, missing, err := store.cachedSessionUsage(ctx, ids, totals)
+	if err != nil {
+		return nil, err
+	}
+	if len(totals) > 0 && len(missing) > 0 {
+		return store.GetSessionUsageRows(ctx, ids)
+	}
+	err = db.QueryChunked(missing, func(chunk []string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -395,68 +400,60 @@ func (store *Analytics) GetSessionUsageRows(
 			if r.MessageOrdinal.Valid {
 				ordinal = r.MessageOrdinal.Int64
 			}
-			parsedTS, tsErr := db.ParseTimestamp(r.Ts)
-			rowsAcc = append(rowsAcc, sqliteSessionUsageOrderedRow{
-				scan:    r,
-				ts:      parsedTS,
-				validTS: tsErr == nil,
-				ordinal: ordinal,
-			})
+			fact := &activityUsageFact{
+				row: activityUsageFactRow{
+					SessionID: r.SessionID, UsageSource: r.UsageSource, Model: r.Model, ProviderID: r.ProviderID,
+					ClaudeMessageID: r.ClaudeMessageID, ClaudeRequestID: r.ClaudeRequestID,
+					SourceUUID: r.SourceUUID, UsageDedupKey: r.UsageDedupKey, Timestamp: r.Ts,
+					Agent: r.Agent, MessageOrdinal: ordinal, WebSearchRequests: usagedb.ScanRowWebSearchRequests(r),
+				},
+				tokens: usagedb.ExtractUsageRowTokens(r.UsageSource, r.TokenUsage(), r.InputTokens, r.OutputTokens,
+					r.CacheCreationInputTokens, r.CacheReadInputTokens, r.ReasoningTokens),
+				reported: r.Cost, costStatus: r.CostStatus, costSource: r.CostSource, pricingTS: r.PricingTS,
+				requestScoped: usagedb.UsageRowIsRequestScoped(r.UsageSource, r.MessageOrdinal),
+			}
+			if millis, _, _ := usagefacts.ParseTimestamp(r.Ts); millis != nil {
+				fact.validTS, fact.millis, fact.nanos = true, *millis, *usagefacts.ParseTimestampNanos(r.Ts)
+			}
+			facts = append(facts, fact)
 		}
 		return rows.Err()
 	})
 	if err != nil {
 		return nil, err
 	}
-	err = db.StableSortContext(ctx, rowsAcc, func(a, b sqliteSessionUsageOrderedRow) bool {
+	err = db.StableSortContext(ctx, facts, func(a, b *activityUsageFact) bool {
 		return sqliteSessionUsageRowLess(a, b, sessionOrder)
 	})
 	if err != nil {
 		return nil, err
 	}
-	snapshotRows := make([]activity.UsageRow, len(rowsAcc))
-	for i, o := range rowsAcc {
+	rows := make([]activity.UsageRow, len(facts))
+	for i, fact := range facts {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		inputTok, outputTok, cacheCrTok, cacheRdTok, reasoningTok := sqliteSessionUsageRowTokens(o.scan)
-		snapshotRows[i] = activity.UsageRow{
-			Model:               o.scan.Model,
-			SessionID:           o.scan.SessionID,
-			Timestamp:           o.scan.Ts,
-			MessageOrdinal:      o.ordinal,
-			UsageSource:         o.scan.UsageSource,
-			InputTokens:         inputTok,
-			OutputTokens:        outputTok,
-			CacheCreationTokens: cacheCrTok,
-			CacheReadTokens:     cacheRdTok,
-			WebSearchRequests:   usagedb.ScanRowWebSearchRequests(o.scan),
-			Agent:               o.scan.Agent,
-			ProviderID:          o.scan.ProviderID,
-			ClaudeMessageID:     o.scan.ClaudeMessageID,
-			ClaudeRequestID:     o.scan.ClaudeRequestID,
-			SourceUUID:          o.scan.SourceUUID,
-			UsageDedupKey:       o.scan.UsageDedupKey,
+		r, tokens := fact.row, fact.tokens
+		rows[i] = activity.UsageRow{
+			Model: r.Model, SessionID: r.SessionID, Timestamp: r.Timestamp,
+			MessageOrdinal: r.MessageOrdinal, UsageSource: r.UsageSource,
+			InputTokens: tokens.Input, OutputTokens: tokens.Output,
+			CacheCreationTokens: tokens.CacheCreation, CacheReadTokens: tokens.CacheRead,
+			WebSearchRequests: r.WebSearchRequests, Agent: r.Agent, ProviderID: r.ProviderID,
+			ClaudeMessageID: r.ClaudeMessageID, ClaudeRequestID: r.ClaudeRequestID,
+			SourceUUID: r.SourceUUID, UsageDedupKey: r.UsageDedupKey,
+			Contributes: activity.UsageDataContributes(fact.reported.Valid, tokens.Input, tokens.Output, tokens.Reasoning, tokens.CacheCreation, tokens.CacheRead, r.WebSearchRequests),
 		}
-		snapshotRows[i].Contributes = activity.UsageDataContributes(
-			o.scan.Cost.Valid, inputTok, outputTok, reasoningTok,
-			cacheCrTok, cacheRdTok,
-			usagedb.ScanRowWebSearchRequests(o.scan))
 	}
+	rateResolver := export.NewPricingResolverWithDigest(snapshot.PricingRows, snapshot.PricingDigest)
 	rateMemo := usagedb.NewUsageRateMemo(rateResolver)
-	return activity.SelectSessionUsageRows(ctx, snapshotRows, func(i int, webSearches int) (activity.UsagePrice, error) {
-		r := rowsAcc[i].scan
-		sessionCost, cost := usagedb.ExtractAuthoritativeSessionCost(r.CostSource, r.Cost, rateResolver)
-		tokens := usagedb.ExtractUsageRowTokens(
-			r.UsageSource, r.TokenUsage(),
-			r.InputTokens, r.OutputTokens,
-			r.CacheCreationInputTokens, r.CacheReadInputTokens, r.ReasoningTokens,
-		)
+	result, err := activity.SelectSessionUsageRows(ctx, rows, func(i int, webSearches int) (activity.UsagePrice, error) {
+		fact := facts[i]
+		sessionCost, cost := usagedb.ExtractAuthoritativeSessionCost(fact.costSource, fact.reported, rateResolver)
 		rowCost, priced, contributes, reported, priceErr := usagedb.PriceUsageRowTokens(
-			r.ProviderID, r.Model, r.PricingTS,
-			tokens, webSearches,
-			usagedb.UsageRowIsRequestScoped(r.UsageSource, r.MessageOrdinal),
-			cost, r.CostStatus, rateResolver, rateMemo,
+			fact.row.ProviderID, fact.row.Model, fact.pricingTS,
+			fact.tokens, webSearches, fact.requestScoped,
+			cost, fact.costStatus, rateResolver, rateMemo,
 		)
 		if priceErr != nil {
 			return activity.UsagePrice{}, priceErr
@@ -467,57 +464,135 @@ func (store *Analytics) GetSessionUsageRows(
 			costSource = export.CostSourceReported
 			usedReported = sql.NullInt64{Int64: rowCost.Microdollars, Valid: true}
 		}
-		recorded, _ := usagedb.RecordedRowCost(r.Cost, r.CostStatus, usedReported)
+		recorded, _ := usagedb.RecordedRowCost(fact.reported, fact.costStatus, usedReported)
 		return activity.UsagePrice{
 			Cost: rowCost, CostSource: costSource, SessionCost: sessionCost,
 			RecordedCost: recorded, Priced: priced, Contributes: contributes,
 		}, nil
 	})
-}
-
-func sqliteSessionUsageRowTokens(
-	r usagedb.UsageScanRow,
-) (inputTok, outputTok, cacheCrTok, cacheRdTok, reasoningTok int) {
-	if r.UsageSource == "message" {
-		return usagedb.ClampedUsageTokenCountersWithReasoning(r.TokenUsage())
+	if err != nil {
+		return nil, err
 	}
-	inputTok, outputTok, cacheCrTok, cacheRdTok = usagedb.UsageEventRowTokens(
-		r.UsageSource,
-		r.InputTokens, r.OutputTokens,
-		r.CacheCreationInputTokens, r.CacheReadInputTokens,
-	)
-	return inputTok, outputTok, cacheCrTok, cacheRdTok, r.ReasoningTokens
+	for id, total := range totals {
+		add := func(cost sql.NullInt64, source export.CostSource) {
+			if cost.Valid {
+				result.Rows = append(result.Rows, activity.UsageRow{SessionID: id, SourceSessionID: id, Cost: money.Money{Microdollars: cost.Int64}, CostSource: source, Priced: true, Contributes: true})
+			}
+		}
+		add(total.Computed, export.CostSourceComputed)
+		add(total.Reported, export.CostSourceReported)
+	}
+	return result, nil
 }
 
-func sqliteSessionUsageRowLess(
-	a, b sqliteSessionUsageOrderedRow,
-	sessionOrder map[string]int,
-) bool {
+// cachedSessionUsage reads the current cached facts and names the sessions the
+// caller must read from the archive.
+func (store *Analytics) cachedSessionUsage(ctx context.Context, ids []string, totals map[string]usagedb.SessionTotal) (usagedb.UsageSourceSnapshot, []*activityUsageFact, []string, error) {
+	snapshot, revisions, missing, err := store.CaptureCachedUsageSessions(ctx, ids)
+	if err != nil || len(revisions) == 0 {
+		return snapshot, nil, missing, err
+	}
+	facts, missing, err := store.cachedSessionUsageFacts(ctx, snapshot, revisions, missing, totals)
+	if err != nil {
+		clear(totals)
+		return snapshot, nil, ids, ctx.Err()
+	}
+	return snapshot, facts, missing, nil
+}
+
+func (store *Analytics) cachedSessionUsageFacts(ctx context.Context, snapshot usagedb.UsageSourceSnapshot, revisions map[string]int64, missing []string, totals map[string]usagedb.SessionTotal) ([]*activityUsageFact, []string, error) {
+	window := activityUsageWindow{databaseID: snapshot.DatabaseID, sessions: make(map[string]usagedb.UsageQuerySession, len(revisions))}
+	ids := make([]string, 0, len(revisions))
+	for _, session := range snapshot.Sessions {
+		if _, ok := revisions[session.ID]; ok {
+			window.sessions[session.ID] = session
+			ids = append(ids, session.ID)
+		}
+	}
+	facts, current, err := store.readConversationUsageFacts(ctx, snapshot, window, ids, totals)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A background fill may have replaced a session during the read.
+	for id, revision := range revisions {
+		if _, summed := totals[id]; !summed && current[id] != revision {
+			missing = append(missing, id)
+		}
+	}
+	return slices.DeleteFunc(facts, func(f *activityUsageFact) bool {
+		return current[f.row.SessionID] != revisions[f.row.SessionID]
+	}), missing, nil
+}
+
+// readConversationUsageFacts reads the facts, then the installs they should
+// still match, keeping one connection for both reads so a waiting report
+// cannot take it between them. Use totals only when no archive request
+// could duplicate one already included in a total.
+func (store *Analytics) readConversationUsageFacts(ctx context.Context, snapshot usagedb.UsageSourceSnapshot, window activityUsageWindow, ids []string, totals map[string]usagedb.SessionTotal) ([]*activityUsageFact, map[string]int64, error) {
+	cache, release, err := store.UsageCache.AcquireGeneration(ctx, window.databaseID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+	conn, err := usagedb.ConversationCacheConn(ctx, cache.DB)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer conn.Close()
+	if totals != nil && len(ids) == len(snapshot.Sessions) {
+		saved, err := usagedb.CurrentSessionTotals(ctx, conn, snapshot, ids)
+		if err == nil {
+			maps.Copy(totals, saved)
+			ids = slices.DeleteFunc(ids, func(id string) bool { _, ok := totals[id]; return ok })
+		}
+	}
+	facts, err := store.loadConversationFacts(ctx, cache.DB, conn, window, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	current, err := usagedb.MatchingUsageRevisions(ctx, conn, snapshot, ids)
+	return facts, current, err
+}
+
+func (store *Analytics) loadConversationFacts(ctx context.Context, cache *sql.DB, first *sql.Conn, window activityUsageWindow, ids []string) ([]*activityUsageFact, error) {
+	conns := []*sql.Conn{first}
+	for len(conns) < usageFactReaderCount(len(ids)) {
+		stats := cache.Stats()
+		if stats.InUse >= stats.MaxOpenConnections {
+			break
+		}
+		conn, err := usagedb.ConversationCacheConn(ctx, cache)
+		if err != nil {
+			break
+		}
+		defer conn.Close()
+		conns = append(conns, conn)
+	}
+	return store.loadActivityUsageFacts(ctx, window, ids, "", "", conns...)
+}
+
+func sqliteSessionUsageRowLess(a, b *activityUsageFact, sessionOrder map[string]int) bool {
 	if a.validTS && b.validTS {
-		if !a.ts.Equal(b.ts) {
-			return a.ts.Before(b.ts)
+		if c := cmp.Or(cmp.Compare(a.millis, b.millis), cmp.Compare(a.nanos, b.nanos)); c != 0 {
+			return c < 0
 		}
 	} else if a.validTS != b.validTS {
 		return a.validTS
 	}
-	if ai, ok := sessionOrder[a.scan.SessionID]; ok {
-		if bi, ok := sessionOrder[b.scan.SessionID]; ok && ai != bi {
-			return ai < bi
-		}
+	// A tie can decide which copy survives. Follow the requested order.
+	if a.row.SessionID != b.row.SessionID {
+		return sessionOrder[a.row.SessionID] < sessionOrder[b.row.SessionID]
 	}
-	if a.scan.SessionID != b.scan.SessionID {
-		return a.scan.SessionID < b.scan.SessionID
+	if a.row.MessageOrdinal != b.row.MessageOrdinal {
+		return a.row.MessageOrdinal < b.row.MessageOrdinal
 	}
-	if a.ordinal != b.ordinal {
-		return a.ordinal < b.ordinal
+	if a.row.UsageSource != b.row.UsageSource {
+		return a.row.UsageSource < b.row.UsageSource
 	}
-	if a.scan.UsageSource != b.scan.UsageSource {
-		return a.scan.UsageSource < b.scan.UsageSource
+	if a.row.UsageDedupKey != b.row.UsageDedupKey {
+		return a.row.UsageDedupKey < b.row.UsageDedupKey
 	}
-	if a.scan.UsageDedupKey != b.scan.UsageDedupKey {
-		return a.scan.UsageDedupKey < b.scan.UsageDedupKey
-	}
-	return !a.validTS && a.scan.Ts < b.scan.Ts
+	return !a.validTS && a.row.Timestamp < b.row.Timestamp
 }
 
 // activityReportSessions returns the candidate sessions whose window

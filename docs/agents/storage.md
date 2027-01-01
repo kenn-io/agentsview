@@ -1170,7 +1170,18 @@ SQLite and native PostgreSQL aggregate usage APIs read persisted,
 timezone-specific daily rollups. After a restart, Usage reuses priced rows; a
 later push refreshes changed sessions and their snapshot peers on the next read.
 Pricing changes rebuild affected prices during reads. Pushes do no cache work.
-Per-session detail continues to read archive rows.
+Per-session detail continues to read archive rows. On SQLite, combined usage
+for a session and its subagents reads `usage_facts` for sessions whose facts
+are current and archive rows for the rest. It reads all rows from the archive
+if the cache isn't open yet, its manager is busy, the cache fails, or no reader
+connection comes free within about a second. It never fills the cache.
+PostgreSQL and ClickHouse read their own stores.
+
+On SQLite, the conversation header's cost sums saved daily rollups when every
+session's facts are current. A session whose rollups are missing, stale, or
+can't give its exact cost by source is read from its facts instead (see
+`CurrentSessionTotals`). This read never builds rollups. Combined usage with
+token counts doesn't use them.
 
 PostgreSQL stores its disposable cache under the configured data directory,
 partitioned by a credential-free target fingerprint and the change journal's

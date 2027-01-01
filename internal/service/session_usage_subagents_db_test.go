@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/usagedb"
@@ -287,6 +288,26 @@ func TestSessionUsageWithSubagentsPreservesOutputOnlyTokensAcrossSnapshots(
 	assert.Equal(t, 631, got.Breakdown[0].OutputTokens)
 	assert.Equal(t, childID, got.Breakdown[0].SubagentSessionID,
 		"the breakdown identifies the transcript that supplied the snapshot")
+}
+
+type rollupCostReads struct {
+	*archivedb.DB
+	ids []string
+}
+
+func (s *rollupCostReads) GetSessionUsageCostRows(ctx context.Context, ids []string) (*activity.SessionUsageRows, error) {
+	s.ids = append(s.ids, ids...)
+	return s.DB.GetSessionUsageCostRows(ctx, ids)
+}
+
+func TestSessionUsageRollupRequestsConversationCost(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	seedSubagentUsageFixture(t, d)
+	store := &rollupCostReads{DB: d}
+	_, err := service.GetSessionUsageRollup(t.Context(), store, subagentParentID, false)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{subagentParentID, subagentChildAID, subagentChildBID}, store.ids)
 }
 
 func TestSessionUsageRollupRecognizesChildSourcedAttributedSnapshot(

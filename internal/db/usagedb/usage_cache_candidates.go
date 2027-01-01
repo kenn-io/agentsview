@@ -210,6 +210,76 @@ func (store *Usage) captureBulkUsageSnapshot(ctx context.Context, filter UsageFi
 	return store.captureUsageSnapshot(ctx, filter, capture)
 }
 
+// CaptureCachedUsageSessions checks a conversation without joining a report's
+// fill or waiting for a bulk read. Only archive errors and ctx ending
+// prevent a direct read.
+func (store *Usage) CaptureCachedUsageSessions(ctx context.Context, ids []string) (UsageSourceSnapshot, map[string]int64, []string, error) {
+	snapshot, err := store.captureUsageSnapshot(ctx, UsageFilter{}, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
+		if err := loadUsageSnapshotSessions(ctx, tx, ids, UsageFilter{}, false, snapshot); err != nil {
+			return err
+		}
+		return snapshot.loadUsageEventFingerprints(ctx, tx, ids)
+	})
+	if err != nil {
+		return snapshot, nil, nil, err
+	}
+	revisions, err := store.CachedUsageRevisions(ctx, snapshot, ids)
+	if err != nil {
+		return snapshot, nil, usageSourceVersionIDs(snapshot.Versions), ctx.Err()
+	}
+	var missing []string
+	for _, session := range snapshot.Sessions {
+		if _, ok := revisions[session.ID]; !ok {
+			missing = append(missing, session.ID)
+		}
+	}
+	return snapshot, revisions, missing, nil
+}
+
+// CachedUsageRevisions identifies installs that match the archive snapshot.
+// Compare revisions across a fact read to detect concurrent replacements.
+func (store *Usage) CachedUsageRevisions(ctx context.Context, snapshot UsageSourceSnapshot, ids []string) (map[string]int64, error) {
+	// A conversation read must not create cache files beside a capture archive.
+	cache, release, ok := store.UsageCache.AcquireExistingGeneration(snapshot.DatabaseID)
+	if !ok {
+		return nil, nil
+	}
+	defer release()
+	conn, err := ConversationCacheConn(ctx, cache.DB)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	return MatchingUsageRevisions(ctx, conn, snapshot, ids)
+}
+
+// ConversationCacheConn bounds the wait for a reader, not the queries on it.
+func ConversationCacheConn(ctx context.Context, cache *sql.DB) (*sql.Conn, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	conn, err := cache.Conn(waitCtx)
+	if err != nil {
+		return nil, fmt.Errorf("acquiring usage cache reader: %w", err)
+	}
+	return conn, nil
+}
+
+// MatchingUsageRevisions is CachedUsageRevisions on a connection the caller
+// already holds.
+func MatchingUsageRevisions(ctx context.Context, conn *sql.Conn, snapshot UsageSourceSnapshot, ids []string) (map[string]int64, error) {
+	cached, err := readUsageCachedSessions(ctx, conn, ids)
+	if err != nil {
+		return nil, err
+	}
+	revisions := make(map[string]int64, len(cached))
+	for _, version := range snapshot.Versions {
+		if current, ok := cached[version.SessionID]; ok && current.source.Equal(version) {
+			revisions[version.SessionID] = current.InstallRevision
+		}
+	}
+	return revisions, nil
+}
+
 func (store *Usage) captureUsageSnapshot(ctx context.Context, filter UsageFilter, capture func(context.Context, *sql.Tx, *usageQuerySnapshot) error) (usageQuerySnapshot, error) {
 	if ctx == nil {
 		ctx = context.Background()

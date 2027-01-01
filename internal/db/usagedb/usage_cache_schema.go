@@ -679,7 +679,7 @@ func (m *UsageCacheManager) AcquireGeneration(
 }
 
 // AcquireExistingGeneration returns an already-open generation for databaseID
-// without creating or opening any cache files on disk.
+// without waiting for another caller to open or seed a cache.
 func (m *UsageCacheManager) AcquireExistingGeneration(
 	databaseID string,
 ) (*UsageCache, func(), bool) {
@@ -687,10 +687,9 @@ func (m *UsageCacheManager) AcquireExistingGeneration(
 		return nil, nil, false
 	}
 	databaseID = strings.TrimSpace(databaseID)
-	if databaseID == "" {
+	if databaseID == "" || !m.mu.TryLock() {
 		return nil, nil, false
 	}
-	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
 		return nil, nil, false
