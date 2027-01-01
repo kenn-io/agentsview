@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"slices"
 	"strconv"
@@ -269,6 +270,29 @@ func ParseSourceVersionV2WithV1(sourceVersion string) (v1MaxMs int64, v1Messages
 	return ms, msgs, users, true, true
 }
 
+func openCodeV1IsNonNegativeInt(r gjson.Result) bool {
+	if r.Type != gjson.Number {
+		return false
+	}
+	f := r.Float()
+	return !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && math.Trunc(f) == f
+}
+
+func openCodeV1IsStringRecord(r gjson.Result) bool {
+	if !r.IsObject() {
+		return false
+	}
+	valid := true
+	r.ForEach(func(_, v gjson.Result) bool {
+		if v.Type != gjson.String {
+			valid = false
+			return false
+		}
+		return true
+	})
+	return valid
+}
+
 func openCodeV1AssistantErrorValid(errField gjson.Result) bool {
 	if !errField.IsObject() {
 		return false
@@ -284,15 +308,45 @@ func openCodeV1AssistantErrorValid(errField gjson.Result) bool {
 	case "ProviderAuthError":
 		return data.Get("providerID").Type == gjson.String &&
 			data.Get("message").Type == gjson.String
-	case "UnknownError", "MessageAbortedError", "ContextOverflowError", "ContentFilterError":
+	case "UnknownError":
+		if data.Get("message").Type != gjson.String {
+			return false
+		}
+		if ref := data.Get("ref"); ref.Exists() && ref.Type != gjson.String {
+			return false
+		}
+		return true
+	case "MessageAbortedError", "ContentFilterError":
 		return data.Get("message").Type == gjson.String
+	case "ContextOverflowError":
+		if data.Get("message").Type != gjson.String {
+			return false
+		}
+		if body := data.Get("responseBody"); body.Exists() && body.Type != gjson.String {
+			return false
+		}
+		return true
 	case "StructuredOutputError":
-		retries := data.Get("retries")
 		return data.Get("message").Type == gjson.String &&
-			retries.Type == gjson.Number && retries.Float() >= 0
+			openCodeV1IsNonNegativeInt(data.Get("retries"))
 	case "APIError":
-		return data.Get("message").Type == gjson.String &&
-			(data.Get("isRetryable").Type == gjson.True || data.Get("isRetryable").Type == gjson.False)
+		if data.Get("message").Type != gjson.String ||
+			(data.Get("isRetryable").Type != gjson.True && data.Get("isRetryable").Type != gjson.False) {
+			return false
+		}
+		if code := data.Get("statusCode"); code.Exists() && !openCodeV1IsNonNegativeInt(code) {
+			return false
+		}
+		if headers := data.Get("responseHeaders"); headers.Exists() && !openCodeV1IsStringRecord(headers) {
+			return false
+		}
+		if body := data.Get("responseBody"); body.Exists() && body.Type != gjson.String {
+			return false
+		}
+		if meta := data.Get("metadata"); meta.Exists() && !openCodeV1IsStringRecord(meta) {
+			return false
+		}
+		return true
 	default:
 		return false
 	}
@@ -344,8 +398,11 @@ func openCodeV1MatchesStrictSchema(m openCodeMessageRow) bool {
 		}
 		return true
 	case "assistant":
+		if !openCodeV1IsNonNegativeInt(created) {
+			return false
+		}
 		if completed := root.Get("time.completed"); completed.Exists() &&
-			(completed.Type != gjson.Number || completed.Float() < 0) {
+			!openCodeV1IsNonNegativeInt(completed) {
 			return false
 		}
 		parentID := root.Get("parentID")

@@ -890,11 +890,15 @@ func TestOpenCodeV2UpgradePreservesV1060SessionAndMalformedAPIError(t *testing.T
 		`{"role":"assistant","time":{"created":2000,"completed":2000},"parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"build","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.01,"tokens":{"input":100,"output":300,"reasoning":0,"cache":{"read":0,"write":0}}}`)
 	seed.AddPart("prt_02a", "msg_02_asst", "ses_1060", 2000, 2000, `{"type":"text","text":"Early 1.0.60 reply"}`)
 
-	// Trailing assistant with a malformed APIError (missing required
-	// isRetryable boolean) is also rejected by SessionV1 decoding.
+	// Trailing assistant with a malformed APIError (string statusCode "429")
+	// and another with fractional StructuredOutputError retries (1.5) are both
+	// rejected by SessionV1 decoding and must not be mistaken for reverts.
 	seed.AddMessage("msg_03_bad_err", "ses_1060", 3000, 3000,
-		`{"role":"assistant","time":{"created":3000,"completed":3000},"parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"build","agent":"build","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.005,"tokens":{"input":40,"output":50,"reasoning":0,"cache":{"read":0,"write":0}},"error":{"name":"APIError","data":{"message":"rate limited"}}}`)
+		`{"role":"assistant","time":{"created":3000,"completed":3000},"parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"build","agent":"build","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.005,"tokens":{"input":40,"output":50,"reasoning":0,"cache":{"read":0,"write":0}},"error":{"name":"APIError","data":{"message":"rate limited","isRetryable":true,"statusCode":"429"}}}`)
 	seed.AddPart("prt_03a", "msg_03_bad_err", "ses_1060", 3000, 3000, `{"type":"text","text":"Partial before error"}`)
+	seed.AddMessage("msg_03b_bad_retries", "ses_1060", 3500, 3500,
+		`{"role":"assistant","time":{"created":3500,"completed":3500},"parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"build","agent":"build","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.002,"tokens":{"input":10,"output":25,"reasoning":0,"cache":{"read":0,"write":0}},"error":{"name":"StructuredOutputError","data":{"message":"bad json","retries":1.5}}}`)
+	seed.AddPart("prt_03b", "msg_03b_bad_retries", "ses_1060", 3500, 3500, `{"type":"text","text":"Partial before structured error"}`)
 
 	_, err := writer.ExecContext(t.Context(), `
 		CREATE TABLE session_v2 (
@@ -921,8 +925,8 @@ func TestOpenCodeV2UpgradePreservesV1060SessionAndMalformedAPIError(t *testing.T
 	for _, m := range msgs {
 		uuids = append(uuids, m.SourceUUID)
 	}
-	assert.Equal(t, []string{"msg_01_user", "msg_01_user:attached", "msg_02_asst", "msg_03_bad_err", "msg_04_v2_user"}, uuids)
-	assert.Equal(t, 300+50, sess.TotalOutputTokens)
+	assert.Equal(t, []string{"msg_01_user", "msg_01_user:attached", "msg_02_asst", "msg_03_bad_err", "msg_03b_bad_retries", "msg_04_v2_user"}, uuids)
+	assert.Equal(t, 300+50+25, sess.TotalOutputTokens)
 	assert.Equal(t, 1, strings.Count(msgs[1].Content, "plain file body"), "plain-text attachment body must not be duplicated when synthetic text already contains it")
 }
 

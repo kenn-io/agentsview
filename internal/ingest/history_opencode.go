@@ -352,6 +352,14 @@ func mergeOpenCodeV1AttachedUnit(cand, prior openCodeMessageUnit) ([]db.Message,
 	if strings.Contains(priorAttached, candAttached) {
 		return nil, false
 	}
+	// OpenCode v1 emits both a synthetic Read-tool output carrying the plain
+	// text body and the inline file part. Strip the "[Attachment: ...]" header
+	// from each candidate attachment block and skip blocks whose body is
+	// already present in prior's synthetic :attached text.
+	missingBlocks := openCodeMissingAttachmentBlocks(cand.messages[ci].Content, priorAttached)
+	if len(missingBlocks) == 0 {
+		return nil, false
+	}
 	// Candidate carries decoded attachment text that prior's synthetic-only
 	// :attached row lacked. Combine both into :attached while taking
 	// candidate's prompt row when it only moved the attachment placeholder out.
@@ -364,13 +372,44 @@ func mergeOpenCodeV1AttachedUnit(cand, prior openCodeMessageUnit) ([]db.Message,
 		strings.Contains(candAttached, "[Attachment:") {
 		merged[0] = cand.messages[0]
 	}
-	combined := cand.messages[ci].Content
-	if priorAttached != "" && !strings.Contains(candAttached, priorAttached) {
-		combined = strings.TrimRight(cand.messages[ci].Content, "\n") + "\n" + prior.messages[pi].Content
+	added := strings.Join(missingBlocks, "\n")
+	combined := added
+	if priorAttached != "" && !strings.Contains(strings.TrimSpace(added), priorAttached) {
+		combined = strings.TrimRight(added, "\n") + "\n" + prior.messages[pi].Content
 	}
 	merged[pi].Content = combined
 	merged[pi].ContentLength = len(combined)
 	return merged, true
+}
+
+func openCodeMissingAttachmentBlocks(candContent, priorAttached string) []string {
+	var blocks []string
+	rest := candContent
+	for {
+		idx := strings.Index(rest, "\n[Attachment:")
+		if idx < 0 {
+			blocks = append(blocks, rest)
+			break
+		}
+		blocks = append(blocks, rest[:idx])
+		rest = rest[idx+1:]
+	}
+	var missing []string
+	for _, block := range blocks {
+		trimmed := strings.TrimSpace(block)
+		if trimmed == "" || strings.Contains(priorAttached, trimmed) {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "[Attachment:") {
+			if _, body, ok := strings.Cut(trimmed, "\n"); ok {
+				if body = strings.TrimSpace(body); body != "" && strings.Contains(priorAttached, body) {
+					continue
+				}
+			}
+		}
+		missing = append(missing, block)
+	}
+	return missing
 }
 
 func openCodeUnitLostData(cand, prior openCodeMessageUnit) bool {

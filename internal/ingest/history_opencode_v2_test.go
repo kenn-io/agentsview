@@ -1,6 +1,7 @@
 package ingest_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -343,4 +344,28 @@ func TestReconcileProviderHistoryPreservesOpenCodeV1ArchiveAcrossV2OnlyUpgrade(t
 	assert.Contains(t, resSynthAttach.Candidate.Messages[1].Content, "Searchable body")
 	assert.Contains(t, resSynthAttach.Candidate.Messages[1].Content, "Called the Read tool")
 	assert.Equal(t, "m2_subtask", resSynthAttach.Candidate.Messages[2].SourceUUID)
+
+	// When prior's synthetic :attached row ALREADY carries the plain-text file
+	// body (OpenCode v1 Read-tool output), reconciling against v2's decoded
+	// "[Attachment: plain.txt]\n<body>" must not duplicate the body.
+	oldPlainPriorMsgs := []db.Message{
+		{Ordinal: 0, Role: "user", Content: "Read plain\n[Attachment: plain.txt]", ContentLength: 34, SourceUUID: "m1", Timestamp: "2026-10-01T10:00:00Z"},
+		{Ordinal: 1, Role: "tool", Content: "Called the Read tool with the following input: {\"filePath\":\"/workspace/plain.txt\"}\nplain file body", ContentLength: 97, SourceUUID: "m1:attached", SourceSubtype: parser.SourceSubtypeToolResult, Timestamp: "2026-10-01T10:00:00Z"},
+		{Ordinal: 2, Role: "assistant", Content: "Review task", ContentLength: 11, SourceUUID: "m2_subtask", Timestamp: "2026-10-01T10:00:01Z", Model: "claude-sonnet-4-5", OutputTokens: 200, HasOutputTokens: true, TokenUsage: []byte(`{"input_tokens":10,"output_tokens":200}`)},
+	}
+	newPlainCand := newAttachCand
+	newPlainCand.Messages = []db.Message{
+		{Ordinal: 0, Role: "user", Content: "Read plain", ContentLength: 10, SourceUUID: "m1", Timestamp: "2026-10-01T10:00:00Z"},
+		{Ordinal: 1, Role: "tool", Content: "[Attachment: plain.txt]\nplain file body\n", ContentLength: 40, SourceUUID: "m1:attached", SourceSubtype: parser.SourceSubtypeToolResult, Timestamp: "2026-10-01T10:00:00Z"},
+		{Ordinal: 2, Role: "user", IsSystem: true, Content: "Called the Read tool with the following input: {\"filePath\":\"/workspace/plain.txt\"}\n\nplain file body", ContentLength: 98, SourceUUID: splitSynthMD, Timestamp: "2026-10-01T10:00:00Z"},
+	}
+	resPlain, err := ingest.ReconcileProviderHistory(
+		t.Context(), newPlainCand,
+		&ingest.PriorSession{Session: oldAttachPrior, Messages: oldPlainPriorMsgs},
+		ingest.ContentOptions{},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryMerge, resPlain.Action)
+	require.Len(t, resPlain.Candidate.Messages, 3)
+	assert.Equal(t, 1, strings.Count(resPlain.Candidate.Messages[1].Content, "plain file body"))
 }
