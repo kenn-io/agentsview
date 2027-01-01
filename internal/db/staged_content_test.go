@@ -667,7 +667,7 @@ func TestWriteSessionBatchStagedPreservesPinDroppedByImagePromptDuplicate(t *tes
 			seedWrite.Messages[1],
 			{
 				SessionID: sessionID, Ordinal: 2, Role: "user", Content: imagePrompt,
-				ContentLength: len(imagePrompt), Timestamp: "2026-10-05T10:02:00Z",
+				ContentLength: len(imagePrompt), Timestamp: "2026-10-05T10:00:00Z",
 			},
 		},
 		ReplaceMessages:              true,

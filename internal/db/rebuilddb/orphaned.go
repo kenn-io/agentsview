@@ -3477,6 +3477,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
 			AND new_m.role = old_m.role
 			AND new_m.content = old_m.content
+			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(new_m.timestamp, '') = old_m.timestamp)
 			AND (new_m.is_system = 0 OR new_m.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
 		WHERE 1=1`+legacyOnly+`
 		AND (
@@ -3484,12 +3485,14 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			WHERE y.session_id = old_m.session_id
 			AND y.role = old_m.role
 			AND y.content = old_m.content
+			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(y.timestamp, '') = old_m.timestamp)
 			AND `+oldOrdinary("y")+` = `+pinnedOrdinary+`
 		) = (
 			SELECT COUNT(*) FROM main.messages x
 			WHERE x.session_id = new_m.session_id
 			AND x.role = old_m.role
 			AND x.content = old_m.content
+			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(x.timestamp, '') = old_m.timestamp)
 			AND (x.is_system = 0 OR x.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
 		)
 		AND (
@@ -3497,6 +3500,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			WHERE y2.session_id = old_m.session_id
 			AND y2.role = old_m.role
 			AND y2.content = old_m.content
+			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(y2.timestamp, '') = old_m.timestamp)
 			AND y2.ordinal <= old_m.ordinal
 			AND `+oldOrdinary("y2")+` = `+pinnedOrdinary+`
 		) = (
@@ -3504,6 +3508,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			WHERE x2.session_id = new_m.session_id
 			AND x2.role = old_m.role
 			AND x2.content = old_m.content
+			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(x2.timestamp, '') = old_m.timestamp)
 			AND (x2.is_system = 0 OR x2.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
 			AND x2.ordinal <= new_m.ordinal
 		)`); err != nil {

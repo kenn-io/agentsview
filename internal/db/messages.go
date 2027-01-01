@@ -2966,6 +2966,9 @@ func renderedPinContent(pin *savedPin, incoming []Message) string {
 		if m.IsSystem || m.Role != pin.Role {
 			continue
 		}
+		if pin.timestamp != "" && m.Timestamp != pin.timestamp {
+			continue
+		}
 		if m.Content == pin.content {
 			return pin.content
 		}
@@ -3148,6 +3151,7 @@ func SavePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 				WHERE legacy_identity.session_id = m.session_id
 					AND legacy_identity.role = m.role
 					AND legacy_identity.content = m.content
+					AND (COALESCE(m.timestamp, '') = '' OR COALESCE(legacy_identity.timestamp, '') = m.timestamp)
 					AND (legacy_identity.is_system = 0 OR legacy_identity.source_subtype = 'withdrawn') = (m.is_system = 0 OR m.source_subtype = 'withdrawn')
 			),
 			(
@@ -3156,6 +3160,7 @@ func SavePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 				WHERE legacy_rank.session_id = m.session_id
 					AND legacy_rank.role = m.role
 					AND legacy_rank.content = m.content
+					AND (COALESCE(m.timestamp, '') = '' OR COALESCE(legacy_rank.timestamp, '') = m.timestamp)
 					AND (legacy_rank.is_system = 0 OR legacy_rank.source_subtype = 'withdrawn') = (m.is_system = 0 OR m.source_subtype = 'withdrawn')
 					AND legacy_rank.ordinal <= m.ordinal
 			),
@@ -3166,6 +3171,7 @@ func SavePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 					AND prompt.session_id = m.session_id
 					AND prompt.role = 'user' AND (prompt.is_system = 0 OR prompt.source_subtype = 'withdrawn')
 					AND agentsview_prompt_pin_text(prompt.content) = agentsview_prompt_pin_text(m.content)
+					AND (COALESCE(m.timestamp, '') = '' OR COALESCE(prompt.timestamp, '') = m.timestamp)
 			),
 			(
 				SELECT COUNT(*)
@@ -3174,6 +3180,7 @@ func SavePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 					AND prompt.session_id = m.session_id
 					AND prompt.role = 'user' AND (prompt.is_system = 0 OR prompt.source_subtype = 'withdrawn')
 					AND agentsview_prompt_pin_text(prompt.content) = agentsview_prompt_pin_text(m.content)
+					AND (COALESCE(m.timestamp, '') = '' OR COALESCE(prompt.timestamp, '') = m.timestamp)
 					AND prompt.ordinal <= m.ordinal
 			),
 			p.note, p.created_at
@@ -3317,16 +3324,21 @@ func restorePinBySourceUUIDTx(
 }
 
 // RestoreLegacyPinByRankTx re-attaches a UUID-less pin to the
-// row holding the pin's role, content, and occurrence rank within the
-// (role, content) group, provided the group kept its size.
+// row holding the pin's role, content, timestamp (when present on the
+// pinned row), and occurrence rank within that group, provided the group
+// kept its size.
 // Rank follows the pinned occurrence across ordinal shifts; matching
 // the saved ordinal instead could attach the pin to an earlier equal
-// message that shifted into its place. A changed group size — or an
-// edit to the pinned message itself — means the pinned message can no
-// longer be identified and the pin is dropped. For a prompt without an
-// attachment, match by text and rank if the prompt group retains its size.
-// Splitting out an attachment can change both the path and the text.
-// Qwen stored typed and attached text joined; else use the timestamp.
+// message that shifted into its place. Requiring a matching timestamp
+// when the pinned row carried one stops an undone or replaced message
+// from migrating its pin onto an unrelated later message with identical
+// content (or empty content in usage-only archives). A changed group
+// size — or an edit to the pinned message itself — means the pinned
+// message can no longer be identified and the pin is dropped. For a
+// prompt without an attachment, match by text, timestamp (when present),
+// and rank if the prompt group retains its size. Splitting out an
+// attachment can change both the path and the text. Qwen stored typed
+// and attached text joined; else use the timestamp.
 func RestoreLegacyPinByRankTx(
 	tx transactionQueries, sessionID string, sp savedPin,
 ) error {
@@ -3337,7 +3349,7 @@ func RestoreLegacyPinByRankTx(
 				FROM messages WHERE session_id = ? AND role = 'user' AND (is_system = 0 OR source_subtype = 'withdrawn')
 			), matching AS (
 				SELECT id, ordinal, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
-				FROM prompts WHERE text = ?
+				FROM prompts WHERE text = ? AND (? = '' OR COALESCE(timestamp, '') = ?)
 			), attached AS (
 				SELECT p.id, p.ordinal, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY p.ordinal) AS rank, s.agent = 'qwen' AND a.content != '' AS exact
 				FROM prompts p JOIN messages a ON a.session_id = ? AND a.ordinal = p.ordinal + 1
@@ -3345,13 +3357,13 @@ func RestoreLegacyPinByRankTx(
 				WHERE NOT EXISTS (SELECT 1 FROM matching)
 					AND s.agent IN ('gemini', 'qwen', 'codex')
 					AND a.role = 'tool' AND a.source_subtype = 'tool_result'
-					AND CASE WHEN exact THEN p.content || char(10) || a.content = ? ELSE p.timestamp != '' AND p.timestamp = ? END
+					AND CASE WHEN exact THEN p.content || char(10) || a.content = ? AND (? = '' OR COALESCE(p.timestamp, '') = ?) ELSE p.timestamp != '' AND p.timestamp = ? END
 			)
 			INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
 			SELECT ?, id, ordinal, ?, ? FROM matching WHERE size = ? AND rank = ?
 			UNION ALL
 			SELECT ?, id, ordinal, ?, ? FROM attached WHERE size = IIF(exact, ?, 1) AND rank = IIF(exact, ?, 1)`,
-			sessionID, promptPinText(sp.content), sessionID, sp.content, sp.timestamp,
+			sessionID, promptPinText(sp.content), sp.timestamp, sp.timestamp, sessionID, sp.content, sp.timestamp, sp.timestamp, sp.timestamp,
 			sessionID, sp.note, sp.createdAt, sp.promptIdentityCount, sp.promptIdentityRank,
 			sessionID, sp.note, sp.createdAt, sp.legacyIdentityCount, sp.LegacyIdentityRank,
 		)
@@ -3368,12 +3380,14 @@ func RestoreLegacyPinByRankTx(
 		WHERE m.session_id = ?
 			AND (m.is_system = 0 OR m.source_subtype = 'withdrawn') = ?
 			AND m.role = ? AND m.content = ?
+			AND (? = '' OR COALESCE(m.timestamp, '') = ?)
 			AND (
 				SELECT COUNT(*)
 				FROM messages legacy_identity
 				WHERE legacy_identity.session_id = m.session_id
 					AND legacy_identity.role = m.role
 					AND legacy_identity.content = m.content
+					AND (? = '' OR COALESCE(legacy_identity.timestamp, '') = ?)
 					AND (legacy_identity.is_system = 0 OR legacy_identity.source_subtype = 'withdrawn') = ?
 			) = ?
 			AND (
@@ -3382,12 +3396,14 @@ func RestoreLegacyPinByRankTx(
 				WHERE legacy_rank.session_id = m.session_id
 					AND legacy_rank.role = m.role
 					AND legacy_rank.content = m.content
+					AND (? = '' OR COALESCE(legacy_rank.timestamp, '') = ?)
 					AND (legacy_rank.is_system = 0 OR legacy_rank.source_subtype = 'withdrawn') = ?
 					AND legacy_rank.ordinal <= m.ordinal
 			) = ?`,
 		sessionID, sp.note, sp.createdAt, sessionID,
-		sp.ordinary, sp.Role, sp.content,
-		sp.ordinary, sp.legacyIdentityCount, sp.ordinary, sp.LegacyIdentityRank,
+		sp.ordinary, sp.Role, sp.content, sp.timestamp, sp.timestamp,
+		sp.timestamp, sp.timestamp, sp.ordinary, sp.legacyIdentityCount,
+		sp.timestamp, sp.timestamp, sp.ordinary, sp.LegacyIdentityRank,
 	)
 	if err != nil {
 		return fmt.Errorf(

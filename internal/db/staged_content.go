@@ -689,9 +689,12 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 	uuidIndices := make(map[string][]int, len(incoming))
 	type uuidIdentity struct{ uuid, role, content string }
 	uuidIdentIndices := make(map[uuidIdentity][]int)
-	type legacyIdentity struct{ role, content string }
+	type legacyIdentity struct{ role, content, timestamp string }
 	legacyIndices := make(map[legacyIdentity][]int)
-	promptIndices := make(map[string][]int)
+	legacyTimelessIndices := make(map[legacyIdentity][]int)
+	type promptIdentity struct{ text, timestamp string }
+	promptIndices := make(map[promptIdentity][]int)
+	promptTimelessIndices := make(map[string][]int)
 	for i, m := range incoming {
 		if i > 0 && m.Ordinal <= incoming[i-1].Ordinal {
 			return false
@@ -702,11 +705,16 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 			uuidIdentIndices[k] = append(uuidIdentIndices[k], i)
 		}
 		if !m.IsSystem || m.SourceSubtype == "withdrawn" {
-			k := legacyIdentity{m.Role, m.Content}
+			k := legacyIdentity{m.Role, m.Content, m.Timestamp}
 			legacyIndices[k] = append(legacyIndices[k], i)
+			tk := legacyIdentity{m.Role, m.Content, ""}
+			legacyTimelessIndices[tk] = append(legacyTimelessIndices[tk], i)
 			if m.Role == "user" {
 				pt := promptPinText(m.Content)
-				promptIndices[pt] = append(promptIndices[pt], i)
+				promptIndices[promptIdentity{pt, m.Timestamp}] = append(
+					promptIndices[promptIdentity{pt, m.Timestamp}], i,
+				)
+				promptTimelessIndices[pt] = append(promptTimelessIndices[pt], i)
 			}
 		}
 	}
@@ -731,9 +739,14 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 		case sp.promptIdentityCount > 0 && !hasPromptImages(sp.content):
 			// RestoreLegacyPinByRankTx matches image-free user prompts by
 			// promptPinText (which strips leading user image lines and legacy
-			// Codex wrappers), so an image-bearing prompt with the same text
-			// changes the group size and drops the pin.
-			idxs := promptIndices[promptPinText(sp.content)]
+			// Codex wrappers) and timestamp when present, so an image-bearing
+			// prompt with the same text or a timestamp mismatch drops the pin.
+			var idxs []int
+			if sp.timestamp != "" {
+				idxs = promptIndices[promptIdentity{promptPinText(sp.content), sp.timestamp}]
+			} else {
+				idxs = promptTimelessIndices[promptPinText(sp.content)]
+			}
 			if sp.promptIdentityRank >= 1 && sp.promptIdentityRank <= sp.promptIdentityCount &&
 				len(idxs) == sp.promptIdentityCount {
 				target = idxs[sp.promptIdentityRank-1]
@@ -741,7 +754,12 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 		default:
 			if sp.ordinary && sp.legacyIdentityCount > 0 &&
 				sp.LegacyIdentityRank >= 1 && sp.LegacyIdentityRank <= sp.legacyIdentityCount {
-				idxs := legacyIndices[legacyIdentity{sp.Role, sp.content}]
+				var idxs []int
+				if sp.timestamp != "" {
+					idxs = legacyIndices[legacyIdentity{sp.Role, sp.content, sp.timestamp}]
+				} else {
+					idxs = legacyTimelessIndices[legacyIdentity{sp.Role, sp.content, ""}]
+				}
 				if len(idxs) == sp.legacyIdentityCount {
 					target = idxs[sp.LegacyIdentityRank-1]
 				}

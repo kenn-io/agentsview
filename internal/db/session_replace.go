@@ -410,17 +410,21 @@ type keylessMessageUsageKey struct {
 // stripSharedKeylessMessageUsage clears token usage on prior messages that have
 // no cross-session deduplication identity (SourceUUID or ClaudeMessageID) and
 // match a billed message still present on the live session, so restoring the
-// trashed copy never double-counts shared turns. When omitContent is true
-// (usage-only storage), content is ignored so full-text prior messages still
-// match content-stripped live messages.
+// trashed copy never double-counts shared turns.
+//
+// Pass 1 matches unchanged messages (including content unless omitContent is
+// true). Pass 2 matches remaining timestamped messages ignoring mutable content
+// (for example, editing a pinned gptme reply preserves its timestamp and usage
+// metadata while changing its text), so restoring the trashed copy does not
+// double-count the edited turn's tokens.
 func stripSharedKeylessMessageUsage(prior, live []Message, omitContent bool) ([]Message, int) {
 	if len(prior) == 0 {
 		return nil, 0
 	}
-	makeKey := func(m Message) keylessMessageUsageKey {
-		content := m.Content
-		if omitContent {
-			content = ""
+	makeKey := func(m Message, includeContent bool) keylessMessageUsageKey {
+		content := ""
+		if includeContent {
+			content = m.Content
 		}
 		return keylessMessageUsageKey{
 			role:       m.Role,
@@ -431,32 +435,80 @@ func stripSharedKeylessMessageUsage(prior, live []Message, omitContent bool) ([]
 			content:    content,
 		}
 	}
-	liveCounts := make(map[keylessMessageUsageKey]int)
-	for _, m := range live {
+	liveUsed := make([]bool, len(live))
+	liveExact := make(map[keylessMessageUsageKey][]int)
+	liveMeta := make(map[keylessMessageUsageKey][]int)
+	hasLive := false
+	for i, m := range live {
 		if len(m.TokenUsage) == 0 {
 			continue
 		}
-		liveCounts[makeKey(m)]++
+		hasLive = true
+		ek := makeKey(m, !omitContent)
+		liveExact[ek] = append(liveExact[ek], i)
+		if !omitContent && m.Timestamp != "" {
+			mk := makeKey(m, false)
+			liveMeta[mk] = append(liveMeta[mk], i)
+		}
 	}
-	if len(liveCounts) == 0 {
+	if !hasLive {
 		return prior, 0
 	}
+
 	out := slices.Clone(prior)
+	stripped := make([]bool, len(out))
 	strippedCount := 0
+	strip := func(i int) {
+		m := &out[i]
+		stripped[i] = true
+		strippedCount++
+		m.TokenUsage = nil
+		m.OutputTokens = 0
+		m.HasOutputTokens = false
+		m.ContextTokens = 0
+		m.HasContextTokens = false
+	}
+
+	// Pass 1: exact match (including content in full-text archives).
 	for i := range out {
 		m := &out[i]
 		if len(m.TokenUsage) == 0 || m.SourceUUID != "" || m.ClaudeMessageID != "" {
 			continue
 		}
-		key := makeKey(*m)
-		if liveCounts[key] > 0 {
-			liveCounts[key]--
-			strippedCount++
-			m.TokenUsage = nil
-			m.OutputTokens = 0
-			m.HasOutputTokens = false
-			m.ContextTokens = 0
-			m.HasContextTokens = false
+		ek := makeKey(*m, !omitContent)
+		for len(liveExact[ek]) > 0 {
+			idx := liveExact[ek][0]
+			liveExact[ek] = liveExact[ek][1:]
+			if liveUsed[idx] {
+				continue
+			}
+			liveUsed[idx] = true
+			strip(i)
+			break
+		}
+	}
+
+	// Pass 2: timestamped match ignoring mutable content (e.g., edited reply).
+	if !omitContent {
+		for i := range out {
+			if stripped[i] {
+				continue
+			}
+			m := &out[i]
+			if len(m.TokenUsage) == 0 || m.SourceUUID != "" || m.ClaudeMessageID != "" || m.Timestamp == "" {
+				continue
+			}
+			mk := makeKey(*m, false)
+			for len(liveMeta[mk]) > 0 {
+				idx := liveMeta[mk][0]
+				liveMeta[mk] = liveMeta[mk][1:]
+				if liveUsed[idx] {
+					continue
+				}
+				liveUsed[idx] = true
+				strip(i)
+				break
+			}
 		}
 	}
 	return out, strippedCount
