@@ -22,6 +22,7 @@ const (
 	usageQueryKindActivity
 	usageQueryKindDayTotals
 	usageQueryKindTopSessions
+	usageQueryKindReporting
 )
 
 func (kind usageQueryKind) readsJournaledTotals() bool {
@@ -328,6 +329,11 @@ func usageCandidateBoundsForFilter(filter UsageFilter) usageBounds {
 	return bounds
 }
 
+// ReportingUsageCandidateSQL takes the export's already padded UTC bounds.
+func ReportingUsageCandidateSQL(lower, upper string) (string, []any) {
+	return usageCandidateDiscoverySQL(usageBounds{from: lower, to: upper}, usageQueryKindReporting)
+}
+
 func usageCandidateDiscoverySQL(
 	bounds usageBounds, kind usageQueryKind,
 ) (string, []any) {
@@ -348,6 +354,11 @@ func usageCandidateDiscoverySQL(
 			FROM (SELECT DISTINCT session_id FROM ` + source + ` WHERE ` + filter + `) ranged
 			JOIN sessions s ON s.id = ranged.session_id
 			WHERE s.deleted_at IS NULL`
+		// Reporting checks deletion when it loads each group. Keep the
+		// timestamp scan independent of the session table.
+		if kind == usageQueryKindReporting {
+			branch = "SELECT session_id FROM " + source + " WHERE " + filter
+		}
 		branches = append(branches, branch)
 		args = append(args, filterArgs...)
 	}
@@ -380,12 +391,17 @@ func usageCandidateDiscoverySQL(
 	} else {
 		appendRangeBranch("usage_events AS ue", usageEventSourceEligibility, "ue.occurred_at")
 	}
+	// Reporting falls back to session start only for NULL event times.
+	missingEventTime := "(ue.occurred_at IS NULL OR ue.occurred_at = '')"
+	if kind == usageQueryKindReporting {
+		missingEventTime = "ue.occurred_at IS NULL"
+	}
 	appendBranch(`SELECT ue.session_id
 		FROM usage_events ue
 		JOIN sessions s ON s.id = ue.session_id
 		WHERE `+usageEventSourceEligibility+`
 		  AND s.deleted_at IS NULL
-		  AND (ue.occurred_at IS NULL OR ue.occurred_at = '')`, "s.started_at")
+		  AND `+missingEventTime, "s.started_at")
 
 	if kind == usageQueryKindActivity {
 		appendRangeBranch("messages AS m INDEXED BY idx_messages_activity_timestamp",

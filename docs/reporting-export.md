@@ -112,7 +112,7 @@ under the original installation's key in `machines`, so a downstream report does
 not credit it to two computers. The value must be a 32-character hexadecimal
 machine identity.
 
-Every machine snapshot uses the same read transaction, bucket resolution,
+Every machine snapshot uses the same session versions, bucket resolution,
 project selection, pricing, and usage-survivor selection as the combined hour.
 The local machine stays present even during quiet hours, so a downstream report
 can replace an earlier nonempty copy. Both machine membership and each machine's
@@ -339,7 +339,7 @@ abs(original - derived) <= 1e-9 * max(1, abs(original), abs(derived))
 This boundary is inclusive, and any larger difference is rejected.
 
 Usage totals include input, output, cache-creation, and cache-read tokens along
-with cost. In one read transaction, reporting gathers activity-eligible
+with cost. Reporting gathers activity-eligible
 sessions, usage-eligible sessions, and standalone observations independently,
 then merges session-linked and standalone rows before ordering, deduplication,
 cost allocation, and aggregation. That complete usage stream drives usage totals
@@ -473,10 +473,11 @@ Repaired sessions clear obsolete ambiguity from the project catalog while
 leaving ambiguity backed by another session in place.
 
 `joint.projects` maps each nonempty cell project key to a safe `display_label`,
-a `resolution`, and an `identity` when resolved. The exporter reads it in the
-same SQLite transaction as activity and usage, and includes it in the hour
-digest. It never contains session IDs or raw filesystem paths. Empty hours carry
-an empty catalog, and standalone usage has no project identity.
+a `resolution`, and an `identity` when resolved. The exporter reads each
+session's identity with its activity and usage and includes the catalog in
+the hour digest. The catalog never contains session IDs or raw filesystem
+paths. Empty hours carry an empty catalog, and standalone usage has no
+project identity.
 
 When you run a schema 9 or 10 export with `--by-machine`, you can repeat
 `--mark-start-folder PATH` to mark projects whose contributors all started in
@@ -639,10 +640,19 @@ document's identity.
 
 ## Snapshot and digest guarantees
 
-The exporter builds each day inside one SQLite read transaction, so sessions,
-messages, usage rows, pricing, and project identity reflect a single coherent
-snapshot even while a sync writes concurrently. All dates in one `digest` call
-share that same transaction. Before rows split into hours, the exporter runs
+The exporter reads sessions in groups so SQLite can empty its write log
+during a long report. It reloads changed sessions in groups once. If more
+changes arrive during that pass, the exporter reads them together with
+pricing and project names in a final transaction. This lets the report
+finish even while sessions keep changing. A second large sync can delay
+emptying the log until that transaction ends. All dates and machines in
+one export reflect the same moment.
+
+Until this version of AgentsView opens an archive for writing, the exporter
+reads it in one transaction. The report still reflects one moment, but
+SQLite can't empty the write log until that read ends.
+
+Before rows split into hours, the exporter runs
 usage deduplication and authoritative session-cost allocation. For a Copilot
 session with a reported total, cost allocation covers the whole session,
 including usage on other days, so a newly reported total changes the digests of

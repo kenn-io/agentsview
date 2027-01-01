@@ -1442,6 +1442,13 @@ func TestReportingExportReportedCostByMachine(t *testing.T) {
 		{Source: "usage-record", DedupKey: "second", Model: "model-a", InputTokens: 1_000_000, OccurredAt: start.AddDate(0, 0, 1).Add(time.Hour).Format(time.RFC3339)},
 		{Source: "shutdown", DedupKey: "total", Model: "copilot", Cost: &cost, CostSource: usagedb.CopilotReportedCostSource, CostStatus: "exact", OccurredAt: start.AddDate(0, 0, 1).Add(2 * time.Hour).Format(time.RFC3339)},
 	}))
+	coretest.InsertSession(t, d.DB, "other", "other", func(s *db.Session) {
+		s.StartedAt, s.EndedAt = new("2026-09-01T05:00:00Z"), new("2026-09-01T05:02:00Z")
+	})
+	for _, schema := range []int{3, 8} {
+		opts := ReportingDigestExportOptions{From: start, To: start.AddDate(0, 0, 1), Now: start.AddDate(0, 0, 3), SchemaVersion: schema, ByMachine: schema == 8}
+		assertReportingGroupDigest(t, d, opts)
+	}
 	for i := range 2 {
 		day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start.AddDate(0, 0, i), Now: start.AddDate(0, 0, 3), SchemaVersion: 5, ByMachine: true})
 		require.NoError(t, err)
@@ -1449,4 +1456,14 @@ func TestReportingExportReportedCostByMachine(t *testing.T) {
 		assert.Equal(t, money.MustParseDollars("20"), day.Hours[1].Machines["remote"].Usage.Totals.Cost)
 		assert.Zero(t, day.Hours[1].Machines[coretest.TestLocalInstallation].Usage.Totals.Cost.Microdollars)
 	}
+}
+
+func assertReportingGroupDigest(t *testing.T, d *Export, opts ReportingDigestExportOptions) {
+	t.Helper()
+	want, err := d.ExportReportingDigest(t.Context(), opts)
+	require.NoError(t, err)
+	opts.groups.size = 1
+	got, err := d.ExportReportingDigest(t.Context(), opts)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
 }
