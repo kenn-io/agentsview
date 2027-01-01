@@ -7,10 +7,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/ctxio"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
 	"io"
 	"math"
 	"os"
@@ -18,6 +14,11 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 type tauEntry struct {

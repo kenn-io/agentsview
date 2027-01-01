@@ -6,11 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
-
 	"fmt"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
 	"hash"
 	"io"
 	"os"
@@ -19,6 +15,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 var copilotTranscriptBytesRead atomic.Int64

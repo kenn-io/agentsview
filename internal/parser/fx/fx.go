@@ -3,15 +3,8 @@ package fx
 import (
 	"context"
 	"encoding/json/jsontext"
-
 	"errors"
 	"fmt"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
-	"go.kenn.io/agentsview/internal/usagefacts"
 	"io"
 	"io/fs"
 	"log"
@@ -22,6 +15,13 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 type fxMetadata struct {

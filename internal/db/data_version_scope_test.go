@@ -812,6 +812,7 @@ func TestTranscriptMayContainInvalidUTF8(t *testing.T) {
 		{name: "non_plain_sqlite_source", agent: "opencode", path: filepath.Join(dir, "opencode.db#ses_1"), want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var got bool
 			require.NoError(t, d.Reader().QueryRowContext(ctx, query, tc.agent, tc.path).Scan(&got))
 			assert.Equal(t, tc.want, got)

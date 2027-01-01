@@ -3,14 +3,15 @@ package signals
 import (
 	"bytes"
 	"fmt"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // HeuristicMessage is the message subset needed by deterministic

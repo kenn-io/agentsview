@@ -7,16 +7,17 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Posit Assistant (posit-dev/assistant) persists one directory per

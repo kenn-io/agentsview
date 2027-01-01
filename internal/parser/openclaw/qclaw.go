@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // parseSession parses a QClaw JSONL session file.

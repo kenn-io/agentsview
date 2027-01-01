@@ -3,17 +3,17 @@ package importer
 import (
 	"context"
 	"encoding/json/jsontext"
-
 	"errors"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/webchat"
-	"net/url"
-	"strconv"
-	"strings"
-	"time"
 )
 
 // The Grok allowlist names the read-only grok.com requests: the first list

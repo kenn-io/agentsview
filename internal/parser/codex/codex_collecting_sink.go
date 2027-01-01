@@ -3,10 +3,11 @@ package codex
 import (
 	"context"
 	"encoding/json/v2"
+	"sort"
+
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
-	"sort"
 )
 
 // CodexCollectingSink is the in-memory CodexSessionSink implementation

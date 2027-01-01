@@ -3,18 +3,18 @@ package importer
 import (
 	"context"
 	"encoding/json/jsontext"
-
 	"errors"
 	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/webchat"
-	"net/url"
-	"strconv"
-	"strings"
-	"time"
 )
 
 // The Gemini allowlist names the two read-only batchexecute RPCs. The

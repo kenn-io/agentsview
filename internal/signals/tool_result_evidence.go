@@ -3,10 +3,11 @@ package signals
 import (
 	"encoding/json/jsontext"
 	"errors"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"io"
 	"slices"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 type ResultContentEvidence struct {

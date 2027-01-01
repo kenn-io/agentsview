@@ -7,12 +7,13 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/kit/textcut"
 	"io"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/kit/textcut"
 )
 
 // Wire structs for chat-messages.json. Only fields the parser consumes are

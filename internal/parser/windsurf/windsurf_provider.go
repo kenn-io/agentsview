@@ -6,20 +6,20 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json/jsontext"
-
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
 	_ "github.com/mattn/go-sqlite3"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parser/vscode"
 	"go.kenn.io/agentsview/internal/stringutil"
-	"io"
-	"os"
-	"path/filepath"
-	"sort"
-	"strings"
 )
 
 const (

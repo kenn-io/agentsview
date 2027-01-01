@@ -4,12 +4,13 @@ import (
 	"cmp"
 	"encoding/json/jsontext"
 	"fmt"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 func AgyToolDetail(call ParsedToolCall) string {

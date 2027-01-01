@@ -7,10 +7,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"github.com/charmbracelet/x/ansi"
-	"github.com/yuin/goldmark/v2/text"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
 	"io"
 	"net/url"
 	"os"
@@ -21,6 +17,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/yuin/goldmark/v2/text"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // VSCodeCopilotSession is the top-level JSON structure of a

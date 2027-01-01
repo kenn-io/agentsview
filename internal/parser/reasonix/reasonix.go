@@ -2,17 +2,17 @@ package reasonix
 
 import (
 	"context"
-
 	"errors"
 	"fmt"
-	"go.kenn.io/agentsview/internal/ctxio"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // reasonixMessage represents a single line in a Reasonix JSONL

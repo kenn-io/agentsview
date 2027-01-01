@@ -2,6 +2,7 @@ package codex
 
 import (
 	"encoding/json/jsontext"
+
 	"go.kenn.io/agentsview/internal/jsonutil"
 )
 

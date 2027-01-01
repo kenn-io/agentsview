@@ -3,15 +3,15 @@ package cortex
 import (
 	"context"
 	"encoding/json/jsontext"
-
 	"errors"
 	"fmt"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
 	"os"
 	"regexp"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // cortexBackupRe matches backup filenames like

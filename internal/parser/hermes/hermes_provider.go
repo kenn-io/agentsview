@@ -6,12 +6,8 @@ import (
 	"database/sql"
 	"encoding"
 	"encoding/hex"
-
 	"errors"
 	"fmt"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"hash"
 	"io"
 	"log"
@@ -22,6 +18,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var _ parser.Provider = (*hermesProvider)(nil)

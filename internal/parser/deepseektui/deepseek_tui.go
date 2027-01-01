@@ -3,13 +3,14 @@ package deepseektui
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
-	"os"
-	"path/filepath"
-	"strings"
 )
 
 const deepSeekTUIPrefix = "deepseek-tui:"

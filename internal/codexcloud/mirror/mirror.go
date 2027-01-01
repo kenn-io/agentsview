@@ -11,16 +11,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
-
 	"errors"
 	"fmt"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/zstdframe"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/zstdframe"
 )
 
 // Kind names what a record holds.

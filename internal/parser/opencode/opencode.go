@@ -9,10 +9,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/parser"
 	"maps"
 	"os"
 	"path/filepath"
@@ -22,6 +18,11 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // OpenCodeSessionMeta is lightweight metadata for a session,

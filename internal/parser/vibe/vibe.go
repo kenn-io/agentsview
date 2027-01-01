@@ -3,15 +3,15 @@ package vibe
 import (
 	"context"
 	"encoding/json/jsontext"
-
 	"errors"
 	"fmt"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // VibeMessage represents a single message in a Mistral Vibe session

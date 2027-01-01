@@ -6,11 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"hash/crc32"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // StatOpenCodeStorageSessionState captures a change-detection state for a

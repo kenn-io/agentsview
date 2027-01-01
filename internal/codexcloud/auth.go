@@ -9,12 +9,13 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
-	"github.com/BurntSushi/toml"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/BurntSushi/toml"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // AccountKey identifies one ChatGPT login: a workspace and a user. It

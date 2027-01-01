@@ -4,14 +4,15 @@ package parser
 
 import (
 	"encoding/json/jsontext"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/shellquote"
-	"mvdan.cc/sh/v3/syntax"
 	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/shellquote"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // OneShotRunArgs reports whether argv starts a one-shot agent run

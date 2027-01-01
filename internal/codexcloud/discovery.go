@@ -5,8 +5,9 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"math"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // discoveryRow is the part of a listing row discovery reads.

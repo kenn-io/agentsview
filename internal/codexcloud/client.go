@@ -2,17 +2,17 @@ package codexcloud
 
 import (
 	"context"
-
 	"errors"
 	"fmt"
-	"github.com/coder/websocket"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"net/http"
 	"net/url"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/coder/websocket"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // DialOptions configures one connection to the thread host.

@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"math"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // listPageSize is the thread/list page size the probes used.

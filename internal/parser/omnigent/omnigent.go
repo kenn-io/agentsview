@@ -7,14 +7,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-
 	"errors"
 	"fmt"
-	"github.com/klauspost/compress/zstd"
-	_ "github.com/mattn/go-sqlite3"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/parser"
 	"hash"
 	"hash/fnv"
 	"os"
@@ -23,6 +17,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
+	_ "github.com/mattn/go-sqlite3"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // omnigent orchestrates other coding agents (Claude Code, Codex, OpenCode, ...)

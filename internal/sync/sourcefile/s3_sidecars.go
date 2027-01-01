@@ -5,15 +5,16 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"github.com/aws/aws-sdk-go-v2/service/s3/types"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser/claude"
-	"go.kenn.io/kit/atomicfile"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/kit/atomicfile"
 )
 
 func downloadOptionalS3Object(uri, localPath string) (bool, error) {

@@ -5,11 +5,12 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"go.kenn.io/agentsview/internal/assets"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"io"
 	"net/http"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/assets"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // GeneratedImageCallName is the tool name for an image a Codex model

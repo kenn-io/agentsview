@@ -6,14 +6,8 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json/jsontext"
-
 	"errors"
 	"fmt"
-	"github.com/klauspost/compress/zstd"
-	"go.kenn.io/agentsview/internal/ctxio"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/zstdframe"
 	"io"
 	"math"
 	"os"
@@ -22,6 +16,12 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/klauspost/compress/zstd"
+	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/zstdframe"
 )
 
 const (

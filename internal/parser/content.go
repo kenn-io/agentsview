@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"mime"
 	"strings"
+
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // ExtractTextContent extracts readable text from message content.

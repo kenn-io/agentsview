@@ -3,17 +3,17 @@ package db
 import (
 	"context"
 	"encoding/json/jsontext"
-
 	"errors"
 	"fmt"
-	"github.com/yuin/goldmark/v2/parser"
-	"go.kenn.io/agentsview/internal/assets"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"log"
 	"os"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/yuin/goldmark/v2/parser"
+	"go.kenn.io/agentsview/internal/assets"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // WalkAssetReferences visits Markdown images or structured tool result images.

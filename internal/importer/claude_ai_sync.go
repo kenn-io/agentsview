@@ -5,15 +5,16 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/webchat"
-	"net/url"
-	"slices"
-	"strconv"
-	"strings"
 )
 
 var claudeAIRequests = browserRequests(parser.AgentClaudeAI)

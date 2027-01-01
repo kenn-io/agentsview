@@ -4,18 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
-
 	"errors"
 	"fmt"
-	_ "github.com/mattn/go-sqlite3"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
 	"hash/fnv"
 	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	_ "github.com/mattn/go-sqlite3"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Cursor IDE (the GUI editor) is a completely different session store from

@@ -2,15 +2,16 @@ package parser
 
 import (
 	"context"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"io"
-	"mvdan.cc/sh/v3/syntax"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // maxSkillFrontmatterSize bounds how much of a SKILL.md file is

@@ -2,9 +2,10 @@ package codexcloud
 
 import (
 	"errors"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"net/http"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // Category says what a JSON-RPC error reply means for a pass or a join.

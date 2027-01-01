@@ -3,13 +3,14 @@ package codex
 import (
 	"context"
 	"errors"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
 	"maps"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // CodexMetadata is an immutable snapshot of the metadata directories for each

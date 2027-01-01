@@ -6,9 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"github.com/mattn/go-sqlite3"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +13,10 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/mattn/go-sqlite3"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Antigravity IDE sessions live under ~/.gemini/antigravity/:

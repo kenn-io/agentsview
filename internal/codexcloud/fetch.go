@@ -5,17 +5,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
-
 	"errors"
 	"fmt"
-	"go.kenn.io/agentsview/internal/codexcloud/mirror"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"io/fs"
 	"math"
 	"os"
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/codexcloud/mirror"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // TurnView is the itemsView sent with every thread/turns/list call. The

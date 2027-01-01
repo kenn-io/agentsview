@@ -4,18 +4,19 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/export"
-	"go.kenn.io/agentsview/internal/ingest"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/codemode"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	gosync "sync"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codemode"
 )
 
 // repositoryTouchObserver resolves touched checkouts for one batch with a

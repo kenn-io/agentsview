@@ -7,11 +7,12 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // DiscoveryDiskMap is a short-lived, disk-backed lookup used when discovery

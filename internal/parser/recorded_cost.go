@@ -3,11 +3,12 @@ package parser
 import (
 	"bytes"
 	"encoding/json/jsontext"
+	"strconv"
+
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/usagefacts"
-	"strconv"
 )
 
 // SetRecordedCost keeps a cost the harness computed and wrote for this

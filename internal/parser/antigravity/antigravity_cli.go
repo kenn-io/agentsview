@@ -8,10 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"fmt"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
 	"io"
 	"maps"
 	"os"
@@ -23,6 +19,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // maxTrajectorySidecarBytes caps how much of a <uuid>.trajectory.json

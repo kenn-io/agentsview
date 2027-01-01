@@ -4,11 +4,12 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"math"
 	"net/http"
 	"strconv"
 	"time"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // Mode selects the methods a connection may call.

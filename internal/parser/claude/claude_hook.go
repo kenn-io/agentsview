@@ -2,10 +2,11 @@ package claude
 
 import (
 	"fmt"
+	"strings"
+
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
-	"strings"
 )
 
 // claudeHookSuccess holds imported Claude Code hook output and metadata.

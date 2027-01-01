@@ -10,9 +10,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
 	"log"
 	"os"
 	"path/filepath"
@@ -22,6 +19,10 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // XmlCmdArgsRe and the args branch of xmlCmdStripRe accept any text,

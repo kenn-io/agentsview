@@ -4,14 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"github.com/pmezard/go-difflib/difflib"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/pmezard/go-difflib/difflib"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // kiroIDEChat is the top-level structure of a .chat file.

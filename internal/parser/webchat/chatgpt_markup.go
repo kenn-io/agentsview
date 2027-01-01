@@ -3,14 +3,15 @@ package webchat
 import (
 	"cmp"
 	"encoding/json/jsontext"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
 	"html"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // ChatGPT answers carry two generations of rich-content markup in their text

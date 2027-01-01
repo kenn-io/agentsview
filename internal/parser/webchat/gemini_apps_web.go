@@ -7,12 +7,13 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
-	"go.kenn.io/agentsview/internal/jsonutil"
-	"go.kenn.io/agentsview/internal/parser"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // GeminiAppsWebConversation is the conversation browser sync assembles from
