@@ -758,7 +758,7 @@ func pgWatchStartupSync(cfg config.Config, database *archivedb.DB, hosts []confi
 			},
 			nil,
 			func(host config.RemoteHost, _ bool) error {
-				attemptCtx, cancel := context.WithTimeout(ctx, scheduledRemoteSyncTimeout)
+				attemptCtx, cancel := context.WithTimeout(engine.WithRemoteSignals(ctx), scheduledRemoteSyncTimeout)
 				defer cancel()
 				_, hostErr := fullPulls.run(runBackgroundRemoteSync)(attemptCtx, cfg, database, host, false)
 				if _, ok := errors.AsType[interface {

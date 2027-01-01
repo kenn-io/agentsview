@@ -19,13 +19,11 @@ type harnessTimer struct {
 }
 
 type schedulerHarness struct {
-	mu          sync.Mutex
-	sched       *SignalScheduler
-	clock       time.Time
-	runs        []string
-	deferred    []string // runs that happened inside exclusive
-	inExclusive bool
-	armed       []*harnessTimer
+	mu    sync.Mutex
+	sched *SignalScheduler
+	clock time.Time
+	runs  []string
+	armed []*harnessTimer
 }
 
 func newSchedulerHarness(interval time.Duration) *schedulerHarness {
@@ -33,21 +31,9 @@ func newSchedulerHarness(interval time.Duration) *schedulerHarness {
 	record := func(_ context.Context, id string) {
 		h.mu.Lock()
 		h.runs = append(h.runs, id)
-		if h.inExclusive {
-			h.deferred = append(h.deferred, id)
-		}
 		h.mu.Unlock()
 	}
-	h.sched = NewSignalScheduler(interval, record,
-		func(flush func()) {
-			h.mu.Lock()
-			h.inExclusive = true
-			h.mu.Unlock()
-			flush()
-			h.mu.Lock()
-			h.inExclusive = false
-			h.mu.Unlock()
-		})
+	h.sched = NewSignalScheduler(interval, record)
 	h.sched.Now = func() time.Time {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -81,12 +67,6 @@ func (h *schedulerHarness) runsSnapshot() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]string(nil), h.runs...)
-}
-
-func (h *schedulerHarness) deferredSnapshot() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return append([]string(nil), h.deferred...)
 }
 
 // armedCount returns the number of pending (not fired, not
@@ -409,17 +389,12 @@ func TestSignalSchedulerStopWaitsForInflightTimerRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		started := make(chan struct{})
 		release := make(chan struct{})
-		var startedOnce sync.Once
 		var mu sync.Mutex
 		clock := time.Unix(1_700_000_000, 0)
-		sched := NewSignalScheduler(10*time.Second,
-			func(context.Context, string) {},
-			func(flush func()) {
-				startedOnce.Do(func() { close(started) })
-				<-release
-				flush()
-			},
-		)
+		sched := NewSignalScheduler(10*time.Second, func(context.Context, string) {
+			close(started)
+			<-release
+		})
 		sched.Now = func() time.Time {
 			mu.Lock()
 			defer mu.Unlock()
@@ -431,8 +406,7 @@ func TestSignalSchedulerStopWaitsForInflightTimerRun(t *testing.T) {
 			return func() bool { return false }
 		}
 
-		sched.MarkDirty(t.Context(), "s1") // leading edge, inline
-		sched.MarkDirty(t.Context(), "s1") // defers and arms the timer
+		sched.Schedule(t.Context(), "s1")
 		require.NotNil(t, timerCB, "deferral should arm the flush timer")
 
 		// The timer fires after the interval and the deferred run
@@ -464,11 +438,7 @@ func TestSignalSchedulerStopWaitsForInflightTimerRun(t *testing.T) {
 	})
 }
 
-// TestSignalSchedulerFlushAllInlineUsesInlinePath covers the flush
-// variant for callers already holding the engine's sync lock: it
-// must recompute pending sessions via the inline callback, never
-// the deferred (lock-taking) one, and leave the scheduler running.
-func TestSignalSchedulerFlushAllInlineUsesInlinePath(t *testing.T) {
+func TestSignalSchedulerFlushAllInline(t *testing.T) {
 	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 
@@ -480,8 +450,6 @@ func TestSignalSchedulerFlushAllInlineUsesInlinePath(t *testing.T) {
 	h.sched.FlushAllInline(t.Context())
 	assert.Equal(t, []string{"s1", "s1"}, h.runsSnapshot(),
 		"inline flush should recompute every pending session")
-	assert.Empty(t, h.deferredSnapshot(),
-		"inline flush must not use the deferred path")
 
 	h.advance(1 * time.Second)
 	h.sched.MarkDirty(t.Context(), "s1")
@@ -489,38 +457,18 @@ func TestSignalSchedulerFlushAllInlineUsesInlinePath(t *testing.T) {
 		"scheduler must keep debouncing after an inline flush")
 }
 
-// TestSignalSchedulerRoutesDeferredRunsSeparately pins which runs
-// happen inside the exclusive section (timer ticks, flushes) versus
-// directly (leading edge, stopped pass-through). The engine takes
-// the sync lock only in exclusive, so misrouting either way would
-// mean recomputes racing sync writes or a self-deadlock.
-func TestSignalSchedulerRoutesDeferredRunsSeparately(t *testing.T) {
+func TestSignalSchedulerSchedulePreservesFirstDeadline(t *testing.T) {
 	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
-
-	h.sched.MarkDirty(t.Context(), "s1")
-	assert.Empty(t, h.deferredSnapshot(),
-		"leading-edge run must use the inline path")
-
-	h.advance(1 * time.Second)
-	h.sched.MarkDirty(t.Context(), "s1")
+	t.Cleanup(h.sched.Stop)
+	h.sched.Schedule(t.Context(), "s1")
 	h.advance(9 * time.Second)
-	h.sched.tick()
-	assert.Equal(t, []string{"s1"}, h.deferredSnapshot(),
-		"tick flushes must use the deferred path")
-
-	h.advance(1 * time.Second)
-	h.sched.MarkDirty(t.Context(), "s1")
-	h.sched.FlushAll()
-	assert.Equal(t, []string{"s1", "s1"}, h.deferredSnapshot(),
-		"flushAll must use the deferred path")
-
-	h.sched.Stop()
-	h.sched.MarkDirty(t.Context(), "s1")
-	assert.Equal(t, []string{"s1", "s1"}, h.deferredSnapshot(),
-		"stopped pass-through marks must stay inline")
-	assert.Len(t, h.runsSnapshot(), 4,
-		"every mark and flush must still recompute exactly once")
+	h.sched.Schedule(t.Context(), "s1")
+	require.Empty(t, h.runsSnapshot())
+	h.advance(time.Second)
+	h.fireTimer(t)
+	require.Equal(t, []string{"s1"}, h.runsSnapshot())
+	require.Zero(t, h.armedCount())
 }
 
 func TestSignalSchedulerRealTimerFlushes(t *testing.T) {
@@ -535,7 +483,6 @@ func TestSignalSchedulerRealTimerFlushes(t *testing.T) {
 		}
 		sched := NewSignalScheduler(
 			50*time.Millisecond, run,
-			func(flush func()) { flush() },
 		)
 
 		sched.MarkDirty(t.Context(), "s1")
