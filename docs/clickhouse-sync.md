@@ -590,11 +590,13 @@ If `clickhouse serve` runs with a read-only role, upgrade the machine that
 pushes first, run `agentsview replica clickhouse push` once, and then upgrade
 the machines that serve. This release adds the `session_plan_usage` table for
 Codex Cloud plan usage and the `usage_price_models` table, which lists the
-models stored usage prices cover. A read-only role cannot create them. Until a
-push creates them, an upgraded `clickhouse serve` with that role fails to start
-with "clickhouse mirror schema is missing session_plan_usage". A serve role that
-can create tables adds the tables itself at startup, so the upgrade order does
-not matter for it.
+models stored usage prices cover. It also adds the
+`agentsview_message_rows_checkpoints` column to `sessions` and
+`usage_session_snapshots`. A read-only role cannot create these tables or
+columns. Until a push creates them, an upgraded `clickhouse serve` with that
+role fails to start. The error says "clickhouse mirror schema is missing" and
+lists each missing table and column. A serve role that can create tables adds
+them itself at startup, so the upgrade order does not matter for it.
 
 #### Required system-table permissions
 

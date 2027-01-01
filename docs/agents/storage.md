@@ -2040,10 +2040,10 @@ own metadata, which is why the docs below call the database a mirror.
   `DELETE ... WHERE session_id IN (...) AND push_version < v` limited to keys
   with no row at `v` or later (`vanishedRowsDeleteSQL`), then session rows. Do
   not delete older rows whose key the push rewrote; `final=1` reads already
-  collapse them, and deleting them writes patch rows. A push that appends to a
-  session that only grew keeps the rows of its stored messages, or of all but
-  the last when only the last changed, and limits that delete, in the tables
-  listed in `messageOrdinalColumn`, to ordinals after the last kept one. A
+  collapse them, and deleting them writes patch rows. A push of a changed
+  session keeps the rows of its leading messages that the hashes on its session
+  row show are unchanged, and limits that delete, in the tables listed in
+  `messageOrdinalColumn`, to ordinals after the last kept one. A
   change to how a push renders a row in those tables must change
   `messageRowsFingerprints` with it, or appends will keep stale rows. A push
   also takes a kept message's usage from the mirror's snapshot

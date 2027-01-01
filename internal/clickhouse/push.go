@@ -353,7 +353,7 @@ func (s *Sync) pushWithOptions(
 			result.SessionRowsOnly, result.CommitLinksOnly)
 	}
 	if result.SessionsAppended > 0 {
-		log.Printf("clickhouse push: appended to %d session(s) whose earlier message rows already matched", result.SessionsAppended)
+		log.Printf("clickhouse push: kept the earlier message rows of %d session(s) and wrote the rest", result.SessionsAppended)
 	}
 
 	if err := s.adoptPendingUsageModels(ctx); err != nil {
@@ -627,15 +627,14 @@ type sessionWrite struct {
 	keptContent     string
 	keptVersion     uint64
 	keptRowsVersion uint64
-	// keptMessageRows and keptLeadingRows are the mirror's message rows
-	// fingerprints. A row-only write records them again. With content,
-	// keepMessages > 0 asks the push to keep the rows of that many leading
-	// messages, which the batch first checks against keptMessageRows, or of
-	// all but the last of them, checked against keptLeadingRows, and to
-	// append the rest.
-	keptMessageRows string
-	keptLeadingRows string
-	keepMessages    int
+	// keptHashes are the message row hashes the mirror's session row
+	// records. A row-only write records them again. With content,
+	// keepMessages > 0 is the number of messages the mirror stores, and asks
+	// the push to keep the rows before the first one that changed. The batch
+	// lowers it to the most leading messages whose rows keptHashes shows are
+	// the local ones, and rewrites the session if there are none.
+	keptHashes   messageRowHashes
+	keepMessages int
 }
 
 func (w sessionWrite) any() bool { return w.row || w.commitLinks }
@@ -655,11 +654,9 @@ const currentSessionRowSQL = `stored_message_count IS NOT NULL AND dashboard_fac
 type mirrorSession struct {
 	fingerprint, contentFingerprint, archiveID string
 	contentVersion, rowsVersion                uint64
-	// messageRows is the message rows fingerprint of the storedMessages
-	// message rows the mirror holds, and leadingRows the fingerprint of all
-	// but the last of them.
-	messageRows    string
-	leadingRows    string
+	// hashes are the message row hashes of the storedMessages messages the
+	// mirror holds.
+	hashes         messageRowHashes
 	storedMessages int
 	// rowCurrent reports a row in the current format: a stored message
 	// count, dashboard facts at dashboardFactsVersion, and a content
@@ -674,9 +671,9 @@ type mirrorSession struct {
 // whole fingerprint matches, or the content fingerprint does. The session row
 // stays only when, in addition, its fingerprint and facts are current and,
 // for a full push, it names this archive, which a full push takes over. When
-// the content differs but the session has at least as many messages as the
-// mirror stores, the plan asks to keep the stored message rows and append
-// the rest; the batch rewrites the whole session if they turn out to differ.
+// the content differs and the mirror's row records hashes of its message rows,
+// the plan asks to keep the rows before the first changed message; the batch
+// rewrites the whole session if none match.
 func planSessionWrite(
 	local sessionFingerprint, stored mirrorSession, found bool, archiveID string, full bool,
 ) sessionWrite {
@@ -686,13 +683,12 @@ func planSessionWrite(
 	sameContent := local.full == stored.fingerprint ||
 		(stored.contentFingerprint != "" && local.content == stored.contentFingerprint)
 	if !sameContent {
-		if stored.messageRows == "" || stored.storedMessages == 0 || local.messages < stored.storedMessages {
+		if stored.hashes.all == "" || stored.storedMessages == 0 {
 			return rewriteSession
 		}
 		return sessionWrite{
 			row: true, content: true, keptVersion: stored.contentVersion, keptRowsVersion: stored.rowsVersion,
-			keptMessageRows: stored.messageRows, keptLeadingRows: stored.leadingRows,
-			keepMessages: stored.storedMessages,
+			keptHashes: stored.hashes, keepMessages: stored.storedMessages,
 		}
 	}
 	if local.full == stored.fingerprint && stored.rowCurrent && (!full || stored.archiveID == archiveID) {
@@ -701,7 +697,7 @@ func planSessionWrite(
 	return sessionWrite{
 		row: true, keptContent: local.content, keptVersion: stored.contentVersion,
 		keptRowsVersion: stored.rowsVersion,
-		keptMessageRows: stored.messageRows, keptLeadingRows: stored.leadingRows,
+		keptHashes:      stored.hashes,
 	}
 }
 
@@ -776,7 +772,7 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 			rows, err := s.conn.QueryContext(ctx, `SELECT id, agentsview_push_fingerprint,
 					agentsview_content_fingerprint, source_archive_id, content_version, rows_version,
 					agentsview_message_rows_fingerprint, agentsview_leading_message_rows_fingerprint,
-					ifNull(stored_message_count, 0),
+					agentsview_message_rows_checkpoints, ifNull(stored_message_count, 0),
 					`+currentSessionRowSQL+`
 				FROM sessions WHERE id IN (`+placeholders+")",
 				slices.Concat([]any{dashboardFactsVersion}, args)...)
@@ -790,7 +786,8 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 				var rowCurrent uint8
 				var storedMessages int64
 				if err := rows.Scan(&id, &m.fingerprint, &m.contentFingerprint, &m.archiveID,
-					&m.contentVersion, &m.rowsVersion, &m.messageRows, &m.leadingRows, &storedMessages, &rowCurrent); err != nil {
+					&m.contentVersion, &m.rowsVersion, &m.hashes.all, &m.hashes.leading,
+					&m.hashes.checkpoints, &storedMessages, &rowCurrent); err != nil {
 					return fmt.Errorf("scanning clickhouse session fingerprint: %w", err)
 				}
 				m.rowCurrent = rowCurrent != 0
@@ -1176,13 +1173,11 @@ func (s *Sync) loadPayload(ctx context.Context, sess db.Session) (sessionPayload
 }
 
 // sessionPublication is what a session row records about the dependent rows
-// it describes: their oldest and newest versions and message rows
-// fingerprints.
+// it describes: their oldest and newest versions and message row hashes.
 type sessionPublication struct {
 	contentVersion uint64
 	rowsVersion    uint64
-	messageRows    string
-	leadingRows    string
+	hashes         messageRowHashes
 }
 
 // contentWrite is a session whose dependent rows a batch writes. keep is how
@@ -1197,8 +1192,8 @@ type contentWrite struct {
 // session rows carrying the fingerprints. A session whose dependent rows the
 // plan keeps gets only its session row and usage snapshot, which record the
 // kept rows' version as content_version, or only its commit links. A session
-// that only grew keeps its stored message rows and gets the rest appended;
-// see push_append.go. Search hides image text older than the winning session
+// whose content changed keeps the stored rows of its leading messages that did
+// not; see push_append.go. Search hides image text older than the winning session
 // row's content_version, including when an older writer publishes a newer
 // row after an interrupted push.
 func (s *Sync) pushSessionBatch(
@@ -1206,9 +1201,9 @@ func (s *Sync) pushSessionBatch(
 	fingerprints map[string]sessionFingerprint, version uint64, loaded map[string]sessionPayload,
 ) ([]sessionWritten, error) {
 	type plannedWrite struct {
-		p             sessionPayload
-		w             sessionWrite
-		rows, leading string
+		p      sessionPayload
+		w      sessionWrite
+		hashes messageRowHashes
 	}
 	planned := make([]plannedWrite, 0, len(batch))
 	kept := map[string]keptRows{}
@@ -1230,34 +1225,24 @@ func (s *Sync) pushSessionBatch(
 			// next push sees the change and rewrites the session.
 			w = rewriteSession
 		}
-		var rows, leading string
+		var hashes messageRowHashes
 		if w.content {
-			keep := min(w.keepMessages, len(p.messages))
-			hashes, err := messageRowsFingerprints(p.messages, p.imageText,
-				keep, keep-1, len(p.messages), len(p.messages)-1)
+			// The plan only knew the count of stored messages; keep only the
+			// rows that are the ones this push would write.
+			var keep int
+			var err error
+			hashes, keep, err = hashMessageRows(p.messages, p.imageText, w.keptHashes, w.keepMessages)
 			if err != nil {
 				return nil, err
 			}
-			rows, leading = hashes[2], hashes[3]
-			// The plan only knew the counts; keep the stored rows only if
-			// they are the rows this push would write for those messages.
-			switch {
-			case w.keepMessages == 0:
-			case w.keepMessages > len(p.messages):
+			if keep > 0 {
+				w.keepMessages = keep
+				kept[sess.ID] = newKeptRows(p, keep, w.keptVersion, w.keptRowsVersion)
+			} else {
 				w = rewriteSession
-			case hashes[0] == w.keptMessageRows:
-			case hashes[1] != "" && hashes[1] == w.keptLeadingRows:
-				// Only the last stored message's rows changed, typically
-				// when its tool call got its result; write it again.
-				w.keepMessages--
-			default:
-				w = rewriteSession
-			}
-			if w.keepMessages > 0 {
-				kept[sess.ID] = newKeptRows(p, w.keepMessages, w.keptVersion, w.keptRowsVersion)
 			}
 		}
-		planned = append(planned, plannedWrite{p: p, w: w, rows: rows, leading: leading})
+		planned = append(planned, plannedWrite{p: p, w: w, hashes: hashes})
 	}
 	keptPublished, err := s.keptRowsPublished(ctx, kept)
 	if err != nil {
@@ -1275,23 +1260,21 @@ func (s *Sync) pushSessionBatch(
 		if w.keepMessages > 0 {
 			if keptPublished[id] {
 				keptThrough[id] = kept[id].through
-				carries[id] = snapshotCarry{rows: w.keptMessageRows, through: keptThrough[id]}
+				carries[id] = snapshotCarry{rows: w.keptHashes.all, through: keptThrough[id]}
 			} else {
 				// Another push wrote or removed rows among the ones this push
 				// would keep, so they no longer hold this archive's content.
 				w = rewriteSession
 			}
-		} else if w.row && !w.content && w.keptMessageRows != "" && len(p.messages) > 0 {
+		} else if w.row && !w.content && w.keptHashes.all != "" && len(p.messages) > 0 {
 			// The kept content includes every message.
-			carries[id] = snapshotCarry{rows: w.keptMessageRows, through: p.messages[len(p.messages)-1].Ordinal}
+			carries[id] = snapshotCarry{rows: w.keptHashes.all, through: p.messages[len(p.messages)-1].Ordinal}
 		}
 		n := 0
 		switch {
 		case w.content:
 			content = append(content, contentWrite{payload: p, keep: w.keepMessages})
-			publication := sessionPublication{
-				contentVersion: version, rowsVersion: version, messageRows: pw.rows, leadingRows: pw.leading,
-			}
+			publication := sessionPublication{contentVersion: version, rowsVersion: version, hashes: pw.hashes}
 			if w.keepMessages > 0 {
 				publication.contentVersion = w.keptVersion
 			}
@@ -1299,8 +1282,7 @@ func (s *Sync) pushSessionBatch(
 			n = len(p.messages) - w.keepMessages
 		case w.row:
 			publications[id] = sessionPublication{
-				contentVersion: w.keptVersion, rowsVersion: w.keptRowsVersion,
-				messageRows: w.keptMessageRows, leadingRows: w.keptLeadingRows,
+				contentVersion: w.keptVersion, rowsVersion: w.keptRowsVersion, hashes: w.keptHashes,
 			}
 		}
 		if w.row {
@@ -1368,8 +1350,8 @@ func sessionsOf(payloads []sessionPayload) []db.Session {
 
 // deleteVanishedRows removes, from each table, the rows older pushes wrote for
 // the sessions under keys this push did not write. In an ordinal-keyed table
-// it leaves alone the rows at or below each appended session's last kept
-// ordinal in keptThrough.
+// it leaves alone the rows at or below each session's last kept ordinal in
+// keptThrough.
 //
 // Each DELETE runs as a mutation that writes a new version of every part of
 // its table, even when no row matches. A push that only appends to its
@@ -1625,8 +1607,8 @@ func (s *Sync) sessionRow(p sessionPayload, publication sessionPublication, vers
 		int64(len(p.messages)),
 	}
 	row = append(row, computeDashboardFacts(p.messages).row()...)
-	return append(row, p.fingerprint.content, publication.contentVersion, publication.messageRows,
-		publication.leadingRows, publication.rowsVersion, version)
+	return append(row, p.fingerprint.content, publication.contentVersion, publication.hashes.all,
+		publication.hashes.leading, publication.hashes.checkpoints, publication.rowsVersion, version)
 }
 
 func lastMessageAt(msgs []db.Message) *time.Time {

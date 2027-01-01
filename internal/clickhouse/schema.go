@@ -25,8 +25,9 @@ import (
 // movePricingMeta) and stores pricing times as timestamps (see
 // typePricingTimes). Version 13 records launcher-link provenance. Version 14
 // adds the fork source of a session. Version 15 records direct skill uses.
-// Version 16 defaults large transcript columns to ZSTD(3).
-const SchemaVersion = 16
+// Version 16 defaults large transcript columns to ZSTD(3). Version 17 records
+// message rows checkpoints on session rows.
+const SchemaVersion = 17
 
 // Metadata keys shared by every archive that pushes into the mirror.
 const (
@@ -348,6 +349,11 @@ var mirrorTables = []tableSpec{
 			// rest when only that message changed, as when its tool call got
 			// its result. Rows written before the column existed hold ''.
 			col("agentsview_leading_message_rows_fingerprint", tString),
+			// agentsview_message_rows_checkpoints hashes the same rows for
+			// each shorter run of leading messages in hashedCounts, so a push
+			// can keep the rows before a message that changed earlier in
+			// the session. Rows written before the column existed hold [].
+			{name: "agentsview_message_rows_checkpoints", typ: tStringArray, codec: "CODEC(ZSTD(3))"},
 			// rows_version is the newest push version among the session's
 			// current dependent rows. A push that rewrites only the session
 			// row keeps it, so rows another push wrote after it stay
