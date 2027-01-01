@@ -219,6 +219,9 @@ func (s *Store) attachPatternSources(ctx context.Context, patterns []frictiondb.
 	if len(patterns) == 0 {
 		return nil
 	}
+	if !s.frictionTablePresent(ctx, &s.runtimeState().frictionFindingsPresent, "friction_findings") {
+		return nil
+	}
 	sessionIDs, byFP, bySession := frictiondb.PatternSourceLookup(patterns)
 	if len(sessionIDs) == 0 {
 		return nil

@@ -228,7 +228,17 @@ func appendCLIFlagCredentials(out []span, text string) []span {
 			continue
 		}
 		flagQuoted := false
-		if text[i] == '"' || text[i] == '\'' {
+		switch text[i] {
+		case '\\':
+			k := i
+			for k < len(text) && text[k] == '\\' {
+				k++
+			}
+			if k < len(text) && (text[k] == '"' || text[k] == '\'') {
+				flagQuoted = true
+				i = k + 1
+			}
+		case '"', '\'':
 			flagQuoted = true
 			i++
 		}

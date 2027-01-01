@@ -57,9 +57,11 @@ type FrictionPattern struct {
 func (p FrictionPattern) Masked() FrictionPattern {
 	if p.SourceFinding != nil {
 		f := *p.SourceFinding
-		f.Title = p.Title
-		p.Title = f.Masked().Title
-		return p
+		canonical := f.MaskedCanonicalTitle()
+		if p.Title == f.CanonicalTitle() || titleMatchesMaskedPrefix(p.Title, canonical) {
+			p.Title = canonical
+			return p
+		}
 	}
 	p.Title = secrets.Redact(p.Title)
 	return p
@@ -412,7 +414,7 @@ func AttachPatternSource(patterns []FrictionPattern, f db.FrictionFinding, byFP,
 			continue
 		}
 		if !maskedComputed {
-			maskedTitle = f.Masked().Title
+			maskedTitle = f.MaskedCanonicalTitle()
 			maskedComputed = true
 		}
 		if titleMatchesMaskedPrefix(p.Title, maskedTitle) {
@@ -431,7 +433,7 @@ func sameOptionalInt(a, b *int) bool {
 
 func titleMatchesMaskedPrefix(storedTitle, maskedTitle string) bool {
 	cut := -1
-	for _, marker := range []string{"…", "[redacted", "••"} {
+	for _, marker := range []string{"…", "[redacted", "•"} {
 		if i := strings.Index(maskedTitle, marker); i >= 0 && (cut < 0 || i < cut) {
 			cut = i
 		}

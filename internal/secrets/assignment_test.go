@@ -346,6 +346,7 @@ func TestRedactMasksCLIFlagsUnderscoreNamesAndStructuredTokens(t *testing.T) {
 		{"cli --password leading slash base64", "Command failed: deploy push --password ", "/" + fakeSecret(407, 32, testBase64), " --env prod"},
 		{"cli --password word passphrase", "Command failed: deploy push --password ", "harbor-orchid-velvet-otter", " --env prod"},
 		{"cli --token double-quoted", `deploy push --token "`, secret40, `"`},
+		{"cli --token json-escaped double-quoted", `{"command":"deploy push --token \"`, secret40, `\""}`},
 		{"cli --password single-quoted", `deploy push --password '`, secret40, `'`},
 		{"cli --api-key", "deploy push --api-key ", secret40, ""},
 		{"cli --token with vault value", "deploy push --token ", vaultToken, ""},

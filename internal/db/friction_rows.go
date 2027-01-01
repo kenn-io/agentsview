@@ -35,27 +35,43 @@ type FrictionFinding struct {
 	Retry *FrictionRetry
 }
 
-// Masked returns the finding with detected secrets in its text masked, for
-// display. The stored text stays as it is, because fingerprints come from it.
-// Masking runs before reconstructing a canonical title so a secret cut short
-// at the 80-rune title limit or a multiline private key is masked first.
-func (f FrictionFinding) Masked() FrictionFinding {
-	rawSig := friction.Signal{
+// CanonicalTitle returns the canonical Signal.Title() built from f's current
+// fields without masking.
+func (f FrictionFinding) CanonicalTitle() string {
+	return (friction.Signal{
 		Kind:      friction.Kind(f.Kind),
 		SubjectID: f.SessionID,
 		ToolName:  f.ToolName,
 		Label:     f.Label,
 		Text:      f.Text,
+	}).Title()
+}
+
+// MaskedCanonicalTitle builds the canonical Signal.Title() after masking the
+// finding's full text and label, so a secret straddling the 80-rune title cut
+// or a multiline private key is masked before truncation.
+func (f FrictionFinding) MaskedCanonicalTitle() string {
+	sig := friction.Signal{
+		Kind:      friction.Kind(f.Kind),
+		SubjectID: f.SessionID,
+		ToolName:  f.ToolName,
+		Label:     secrets.Redact(f.Label),
+		Text:      secrets.Redact(f.Text),
 	}
-	canonicalTitle := f.Title == rawSig.Title()
+	return secrets.Redact(sig.Title())
+}
+
+// Masked returns the finding with detected secrets in its text masked, for
+// display. The stored text stays as it is, because fingerprints come from it.
+// Masking runs before reconstructing a canonical title so a secret cut short
+// at the 80-rune title limit or a multiline private key is masked first.
+func (f FrictionFinding) Masked() FrictionFinding {
+	canonicalTitle := f.Title == f.CanonicalTitle()
 	f.Text = secrets.Redact(f.Text)
 	f.Evidence = secrets.Redact(f.Evidence)
 	f.Label = secrets.Redact(f.Label)
 	if canonicalTitle {
-		maskedSig := rawSig
-		maskedSig.Text = f.Text
-		maskedSig.Label = f.Label
-		f.Title = secrets.Redact(maskedSig.Title())
+		f.Title = f.MaskedCanonicalTitle()
 	} else {
 		f.Title = secrets.Redact(f.Title)
 	}

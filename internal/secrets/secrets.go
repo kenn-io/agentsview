@@ -140,43 +140,54 @@ func scanRulesPlain(text string, rs []rule) []Match {
 // appendMappedMatches maps matches found in an ANSI-stripped string back to
 // original byte offsets via origPos and merges them into base. When a mapped
 // match covers a shorter same-rule match clipped by an interior ANSI escape
-// (e.g. a mid-token color change), the full span replaces the clipped one.
+// (e.g. a mid-token color change), the full span replaces the clipped one in
+// O((N+M) log(N+M)) time via a per-rule sorted sweep.
 func appendMappedMatches(base, strippedMatches []Match, origPos []int) []Match {
 	if len(strippedMatches) == 0 {
 		return base
 	}
-	changed := false
+	merged := make([]Match, 0, len(base)+len(strippedMatches))
+	merged = append(merged, base...)
+	mappedAny := false
 	for _, m := range strippedMatches {
 		if m.Start >= m.End || m.End > len(origPos) {
 			continue
 		}
 		m.Start = origPos[m.Start]
 		m.End = origPos[m.End-1] + 1
-		covered := false
-		for _, b := range base {
-			if b.Rule == m.Rule && b.Start <= m.Start && b.End >= m.End {
-				covered = true
-				break
-			}
+		merged = append(merged, m)
+		mappedAny = true
+	}
+	if !mappedAny {
+		return base
+	}
+	sort.SliceStable(merged, func(i, j int) bool {
+		if merged[i].Rule != merged[j].Rule {
+			return merged[i].Rule < merged[j].Rule
 		}
-		if covered {
+		if merged[i].Start != merged[j].Start {
+			return merged[i].Start < merged[j].Start
+		}
+		return merged[i].End > merged[j].End
+	})
+	kept := merged[:0]
+	var curRule string
+	maxEnd := -1
+	for _, m := range merged {
+		if m.Rule != curRule {
+			curRule = m.Rule
+			maxEnd = m.End
+			kept = append(kept, m)
 			continue
 		}
-		kept := base[:0]
-		for _, b := range base {
-			if b.Rule == m.Rule && m.Start <= b.Start && m.End >= b.End {
-				continue
-			}
-			kept = append(kept, b)
+		if m.End <= maxEnd {
+			continue
 		}
+		maxEnd = m.End
 		kept = append(kept, m)
-		base = kept
-		changed = true
 	}
-	if changed {
-		sortMatches(base)
-	}
-	return base
+	sortMatches(kept)
+	return kept
 }
 
 // firstANSIOffset returns the first byte offset of a raw ("\x1b[") or

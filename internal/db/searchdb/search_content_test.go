@@ -1887,11 +1887,11 @@ func TestSearchContentMasksANSIColoredJSONCredentials(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	const (
-		marker = "ansi_json_search_marker_4857"
 		ghPat  = "ghp_" + "8Hk3Wn7Dz4Rp2Vx9Mb6Tj0Qc5Lm1Yp8Bv4Hg"
 		apiVal = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+		cliTok = "tK9mN4pQ7xR2vL8sB5cW3yZ6aD1eF0gH"
 	)
-	inputJSON := `{"cmd":"echo ` + marker + `","output":"\u001b[31m` + ghPat + `\u001b[0m","api_key":"\u001b[32m` + apiVal + `\u001b[0m"}`
+	inputJSON := `{"output":"\u001b[31m` + ghPat + `\u001b[0m","api_key":"\u001b[32m` + apiVal + `\u001b[0m","cmd":"deploy push --token \"` + cliTok + `\""}`
 	seedUnitSession(t, d, "ansi-json", nil, []db.Message{{
 		Ordinal: 0, Role: "assistant", Content: "[Bash]", HasToolUse: true,
 		ToolCalls: []db.ToolCall{{
@@ -1900,17 +1900,45 @@ func TestSearchContentMasksANSIColoredJSONCredentials(t *testing.T) {
 		}},
 	}})
 
-	for _, mode := range []string{"substring", "literal", "regex"} {
-		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
-			page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
-				Pattern: marker, Mode: mode, Sources: []string{"tool_input"}, IncludeOneShot: true,
+	cases := []struct {
+		name      string
+		query     string
+		wantMask  string
+		forbidRaw string
+	}{
+		{
+			name:      "ansi_github_pat",
+			query:     ghPat[6:16],
+			wantMask:  "ghp_…v4Hg",
+			forbidRaw: ghPat[4:14],
+		},
+		{
+			name:      "ansi_json_api_key",
+			query:     apiVal[4:14],
+			wantMask:  "…" + apiVal[len(apiVal)-4:],
+			forbidRaw: apiVal[:10],
+		},
+		{
+			name:      "escaped_quoted_cli_token",
+			query:     cliTok[4:14],
+			wantMask:  "…" + cliTok[len(cliTok)-4:],
+			forbidRaw: cliTok[:10],
+		},
+	}
+
+	for _, tc := range cases {
+		for _, mode := range []string{"substring", "literal", "regex"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+				page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+					Pattern: tc.query, Mode: mode, Sources: []string{"tool_input"}, IncludeOneShot: true,
+				})
+				require.NoError(t, err)
+				require.Len(t, page.Matches, 1)
+				snip := page.Matches[0].Snippet
+				assert.Contains(t, snip, tc.wantMask, "%s/%s snippet did not contain expected mask", tc.name, mode)
+				assert.NotContains(t, snip, tc.forbidRaw, "%s/%s snippet leaked raw credential fragment", tc.name, mode)
 			})
-			require.NoError(t, err)
-			require.Len(t, page.Matches, 1)
-			snip := page.Matches[0].Snippet
-			assert.NotContains(t, snip, ghPat, "%s snippet leaked ANSI-colored JSON GitHub token", mode)
-			assert.NotContains(t, snip, apiVal, "%s snippet leaked ANSI-colored JSON api_key", mode)
-		})
+		}
 	}
 }
