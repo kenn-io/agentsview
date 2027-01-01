@@ -57,8 +57,8 @@ type listPage struct {
 }
 
 type listRow struct {
-	ID        string   `json:"id"`
-	UpdatedAt *float64 `json:"updatedAt"`
+	ID        jsonutil.StrictString `json:"id"`
+	UpdatedAt *float64              `json:"updatedAt"`
 	Status    struct {
 		Type string `json:"type"`
 	} `json:"status"`
@@ -96,13 +96,14 @@ func listChanged(
 			if err := jsonutil.Unmarshal(raw, &row); err != nil {
 				return ListingResult{}, fmt.Errorf("%w: unreadable thread/list row: %w", ErrProtocolChange, err)
 			}
-			if row.ID == "" || row.UpdatedAt == nil {
+			rowID := string(row.ID)
+			if rowID == "" || row.UpdatedAt == nil {
 				return ListingResult{}, fmt.Errorf("%w: thread/list row without id or updatedAt", ErrProtocolChange)
 			}
-			if !plainName(row.ID) {
+			if !plainName(rowID) {
 				// The ID names state files; one that cannot is the server's
 				// change, not a local file problem.
-				return ListingResult{}, fmt.Errorf("%w: thread/list row with id %q", ErrProtocolChange, row.ID)
+				return ListingResult{}, fmt.Errorf("%w: thread/list row with id %q", ErrProtocolChange, rowID)
 			}
 			updated := int64(math.Floor(*row.UpdatedAt))
 			if updated > previous {
@@ -114,15 +115,15 @@ func listChanged(
 				older = true
 			}
 			if row.Status.Type == "active" {
-				result.Active = append(result.Active, row.ID)
+				result.Active = append(result.Active, rowID)
 			}
-			have, ok, err := stored(row.ID)
+			have, ok, err := stored(rowID)
 			if err != nil {
 				return ListingResult{}, err
 			}
 			if !ok || have != updated {
 				result.Changed = append(result.Changed, ListedThread{
-					ID: row.ID, UpdatedAt: updated, Status: row.Status.Type, Raw: raw,
+					ID: rowID, UpdatedAt: updated, Status: row.Status.Type, Raw: raw,
 				})
 			}
 		}

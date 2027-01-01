@@ -79,3 +79,17 @@ func TestClaudeAIToolInputSanitizesDamagedBytesAndSurrogates(t *testing.T) {
 	assert.Equal(t, `{"q":"x`+"\ufffd"+`y","e":"`+"\ufffd"+`"}`, res.Messages[1].ToolCalls[0].InputJSON)
 	assert.Equal(t, `{"q": "ok"}`, res.Messages[1].ToolCalls[1].InputJSON)
 }
+
+func TestWebchatRejectsDamagedMessageAndNodeIDs(t *testing.T) {
+	t.Parallel()
+
+	// Claude.ai: leaf ending in \ud83d must not match message uuid ending in \ud83e.
+	claudeRaw := `{"uuid":"conv-branch","name":"branch","created_at":"2026-10-01T10:00:00Z","updated_at":"2026-10-01T10:00:01Z","current_leaf_message_uuid":"m-\ud83d","chat_messages":[{"uuid":"m-\ud83e","sender":"human","text":"unrelated","created_at":"2026-10-01T10:00:00Z"}]}`
+	_, err := ParseClaudeAIDetail([]byte(claudeRaw))
+	require.Error(t, err)
+
+	// ChatGPT: current_node ending in \ud83d must not match mapping key ending in \ud83e.
+	chatgptRaw := `{"conversation_id":"conv-cgpt","title":"t","current_node":"n-\ud83d","mapping":{"n-\ud83e":{"id":"n-\ud83e","message":{"id":"m1","author":{"role":"user"},"content":{"content_type":"text","parts":["unrelated"]}}}}}`
+	_, err = ParseChatGPTConversation([]byte(chatgptRaw))
+	require.Error(t, err)
+}

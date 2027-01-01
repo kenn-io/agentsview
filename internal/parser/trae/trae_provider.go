@@ -434,7 +434,7 @@ func decodeTraeSessionSnapshot(value string) (traeSessionSnapshot, error) {
 			snapshot.malformed = true
 			continue
 		}
-		id := strings.TrimSpace(session.SessionID)
+		id := strings.TrimSpace(string(session.SessionID))
 		if id == "" {
 			snapshot.complete = false
 			snapshot.malformed = true
@@ -473,12 +473,12 @@ func traeExplicitList(raw jsontext.Value) bool {
 
 func traeSessionIDHint(raw jsontext.Value) string {
 	var hint struct {
-		SessionID string `json:"sessionId"`
+		SessionID jsonutil.StrictString `json:"sessionId"`
 	}
 	if err := jsonutil.Unmarshal(raw, &hint); err != nil {
 		return ""
 	}
-	return strings.TrimSpace(hint.SessionID)
+	return strings.TrimSpace(string(hint.SessionID))
 }
 
 func traeSessionProducesMessages(session traeSession) bool {
@@ -541,11 +541,11 @@ func readTraeValue(ctx context.Context, path string) (string, error) {
 }
 
 type traeSession struct {
-	SessionID string        `json:"sessionId"`
-	CreatedAt traeTime      `json:"createdAt"`
-	UpdatedAt traeTime      `json:"updatedAt"`
-	Model     string        `json:"model,omitempty"`
-	Messages  []traeMessage `json:"messages"`
+	SessionID jsonutil.StrictString `json:"sessionId"`
+	CreatedAt traeTime              `json:"createdAt"`
+	UpdatedAt traeTime              `json:"updatedAt"`
+	Model     string                `json:"model,omitempty"`
+	Messages  []traeMessage         `json:"messages"`
 }
 type traeMessage struct {
 	Role             string         `json:"role"`
@@ -616,7 +616,7 @@ func parseTraeSessionRecord(selected traeSession, project, machine, virtualPath 
 	if ended.IsZero() {
 		ended = messages[len(messages)-1].Timestamp
 	}
-	sess := &parser.ParsedSession{ID: "trae:" + strings.TrimPrefix(selected.SessionID, "trae:"), Project: project, Machine: machine, Agent: parser.AgentTrae, SourceSessionID: selected.SessionID, FirstMessage: first, StartedAt: started, EndedAt: ended, MessageCount: len(messages), File: parser.FileInfo{Path: virtualPath}}
+	sess := &parser.ParsedSession{ID: "trae:" + strings.TrimPrefix(string(selected.SessionID), "trae:"), Project: project, Machine: machine, Agent: parser.AgentTrae, SourceSessionID: string(selected.SessionID), FirstMessage: first, StartedAt: started, EndedAt: ended, MessageCount: len(messages), File: parser.FileInfo{Path: virtualPath}}
 	if started.IsZero() {
 		sess.StartedAt = messages[0].Timestamp
 	}

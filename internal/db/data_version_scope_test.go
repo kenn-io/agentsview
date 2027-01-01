@@ -794,6 +794,24 @@ func TestTranscriptMayContainInvalidUTF8(t *testing.T) {
 		`{"text":"\ud83d\\ude00"}`+"\n",
 	), 0o644))
 
+	// Nested lone surrogate inside JSON-encoded tool arguments (e.g. Codex launch args).
+	nestedLoneSurrogatePath := filepath.Join(dir, "nested-lone-surrogate.jsonl")
+	require.NoError(t, os.WriteFile(nestedLoneSurrogatePath, []byte(
+		`{"type":"function_call","arguments":"{\"cmd\":\"echo \\ud83d\"}"}`+"\n",
+	), 0o644))
+
+	// Nested lone surrogate straddling the 32 KiB read chunk boundary.
+	nestedBoundaryPath := filepath.Join(dir, "nested-boundary.jsonl")
+	require.NoError(t, os.WriteFile(nestedBoundaryPath, []byte(
+		strings.Repeat("a", 32*1024-1)+`\\ud83d`+"tail\n",
+	), 0o644))
+
+	// Doubly-nested paired surrogate must not trigger a false positive.
+	doublyNestedPairPath := filepath.Join(dir, "doubly-nested-pair.jsonl")
+	require.NoError(t, os.WriteFile(doublyNestedPairPath, []byte(
+		`{"text":"\\\\ud83d\\\\ude00"}`+"\n",
+	), 0o644))
+
 	query := "SELECT " + db.TranscriptMayContainInvalidUTF8() + " FROM (SELECT ? AS agent, ? AS file_path)"
 	for _, tc := range []struct {
 		name  string
@@ -809,6 +827,9 @@ func TestTranscriptMayContainInvalidUTF8(t *testing.T) {
 		{name: "escaped_literal_surrogate_text_chunk_boundary", agent: "pi", path: escapedLiteralPath, want: false},
 		{name: "escaped_backslash_before_valid_pair_chunk_boundary", agent: "pi", path: escapedBeforeValidPairPath, want: false},
 		{name: "lone_high_before_escaped_literal", agent: "pi", path: loneHighBeforeEscapedPath, want: true},
+		{name: "nested_lone_surrogate_in_codex_arguments", agent: "codex", path: nestedLoneSurrogatePath, want: true},
+		{name: "nested_lone_surrogate_chunk_boundary", agent: "codex", path: nestedBoundaryPath, want: true},
+		{name: "doubly_nested_valid_surrogate_pair", agent: "codex", path: doublyNestedPairPath, want: false},
 		{name: "non_plain_sqlite_source", agent: "opencode", path: filepath.Join(dir, "opencode.db#ses_1"), want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

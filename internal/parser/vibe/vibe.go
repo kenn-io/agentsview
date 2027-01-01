@@ -42,16 +42,16 @@ type VibeToolCallFunction struct {
 
 // VibeSessionMetadata represents session-level metadata from meta.json
 type VibeSessionMetadata struct {
-	SessionID       string    `json:"session_id"`
-	ParentSessionID *string   `json:"parent_session_id"`
-	StartTime       time.Time `json:"start_time"`
-	EndTime         time.Time `json:"end_time"`
-	GitCommit       string    `json:"git_commit,omitempty"`
-	GitBranch       string    `json:"git_branch,omitempty"`
-	Model           string    `json:"model,omitempty"`
-	WorkingDir      string    `json:"working_dir,omitempty"`
-	Title           string    `json:"title,omitempty"`
-	Stats           VibeStats `json:"stats,omitempty"`
+	SessionID       jsonutil.StrictString  `json:"session_id"`
+	ParentSessionID *jsonutil.StrictString `json:"parent_session_id"`
+	StartTime       time.Time              `json:"start_time"`
+	EndTime         time.Time              `json:"end_time"`
+	GitCommit       string                 `json:"git_commit,omitempty"`
+	GitBranch       string                 `json:"git_branch,omitempty"`
+	Model           string                 `json:"model,omitempty"`
+	WorkingDir      string                 `json:"working_dir,omitempty"`
+	Title           string                 `json:"title,omitempty"`
+	Stats           VibeStats              `json:"stats,omitempty"`
 	Environment     struct {
 		WorkingDirectory string `json:"working_directory,omitempty"`
 	} `json:"environment,omitempty"`
@@ -215,8 +215,8 @@ func applyVibeMetadata(ctx context.Context, result *parser.ParseResult, dir stri
 			)
 		}
 		if identity.SessionID != "" {
-			result.Session.ID = "vibe:" + identity.SessionID
-			result.Session.SourceSessionID = identity.SessionID
+			result.Session.ID = "vibe:" + string(identity.SessionID)
+			result.Session.SourceSessionID = string(identity.SessionID)
 		}
 		if identity.WorkingDir != "" {
 			result.Session.Cwd = identity.WorkingDir
@@ -234,8 +234,8 @@ func applyVibeMetadata(ctx context.Context, result *parser.ParseResult, dir stri
 		sessionStats = metaData.Stats
 		// Use the actual session_id from meta.json as the canonical ID
 		if metaData.SessionID != "" {
-			result.Session.ID = "vibe:" + metaData.SessionID
-			result.Session.SourceSessionID = metaData.SessionID
+			result.Session.ID = "vibe:" + string(metaData.SessionID)
+			result.Session.SourceSessionID = string(metaData.SessionID)
 		}
 		if metaData.Title != "" {
 			result.Session.SessionName = metaData.Title
@@ -276,7 +276,7 @@ func applyVibeMetadata(ctx context.Context, result *parser.ParseResult, dir stri
 		// Handle parent session relationship. The parent reference is a
 		// bare session_id, so prefix it to match the canonical ID scheme.
 		if metaData.ParentSessionID != nil && *metaData.ParentSessionID != "" {
-			result.Session.ParentSessionID = "vibe:" + *metaData.ParentSessionID
+			result.Session.ParentSessionID = "vibe:" + string(*metaData.ParentSessionID)
 			result.Session.RelationshipType = parser.RelContinuation
 		}
 	}
@@ -323,9 +323,9 @@ func parseVibeMetadata(path string) (VibeSessionMetadata, error) {
 }
 
 type vibeIdentityMetadata struct {
-	SessionID   string `json:"session_id"`
-	WorkingDir  string `json:"working_dir,omitempty"`
-	GitBranch   string `json:"git_branch,omitempty"`
+	SessionID   jsonutil.StrictString `json:"session_id"`
+	WorkingDir  string                `json:"working_dir,omitempty"`
+	GitBranch   string                `json:"git_branch,omitempty"`
 	Environment struct {
 		WorkingDirectory string `json:"working_directory,omitempty"`
 	} `json:"environment,omitempty"`
@@ -417,10 +417,13 @@ func vibeToolArguments(args jsontext.Value) string {
 	if len(args) > 0 && args[0] == '"' {
 		var s string
 		if err := jsonutil.Unmarshal(args, &s); err == nil {
+			if raw := jsontext.Value(s); jsonutil.IsValid(raw) {
+				return jsonutil.SanitizeRawJSON(raw)
+			}
 			return s
 		}
 	}
-	return string(args)
+	return jsonutil.SanitizeRawJSON(args)
 }
 
 // parseVibeSession parses a Vibe session at path and returns the session, messages,

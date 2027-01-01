@@ -3,6 +3,7 @@ package kiro
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,10 +18,10 @@ import (
 
 // kiroIDEChat is the top-level structure of a .chat file.
 type kiroIDEChat struct {
-	ExecutionID string           `json:"executionId"`
-	ActionID    string           `json:"actionId"`
-	Chat        []kiroIDEMessage `json:"chat"`
-	Metadata    kiroIDEMeta      `json:"metadata"`
+	ExecutionID jsonutil.StrictString `json:"executionId"`
+	ActionID    string                `json:"actionId"`
+	Chat        []kiroIDEMessage      `json:"chat"`
+	Metadata    kiroIDEMeta           `json:"metadata"`
 }
 
 type kiroIDEMessage struct {
@@ -38,16 +39,16 @@ type kiroIDEMeta struct {
 
 // kiroIDESessionEntry is one entry in a workspace-sessions/*/sessions.json.
 type kiroIDESessionEntry struct {
-	SessionID          string `json:"sessionId"`
-	Title              string `json:"title"`
-	DateCreated        string `json:"dateCreated"`
-	WorkspaceDirectory string `json:"workspaceDirectory"`
+	SessionID          jsonutil.StrictString `json:"sessionId"`
+	Title              string                `json:"title"`
+	DateCreated        string                `json:"dateCreated"`
+	WorkspaceDirectory string                `json:"workspaceDirectory"`
 }
 
 // kiroIDENewSession is the new-format session JSON stored in
 // workspace-sessions/<b64-path>/<uuid>.json.
 type kiroIDENewSession struct {
-	SessionID          string                `json:"sessionId"`
+	SessionID          jsonutil.StrictString `json:"sessionId"`
 	Title              string                `json:"title"`
 	WorkspaceDirectory string                `json:"workspaceDirectory"`
 	History            []kiroIDEHistoryEntry `json:"history"`
@@ -130,6 +131,9 @@ func parseKiroIDENewFormat(
 
 	var sess kiroIDENewSession
 	if err := jsonutil.Unmarshal(data, &sess); err != nil {
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return nil, nil, fmt.Errorf("parse %s: %w", path, err)
+		}
 		return nil, nil, nil //nolint:nilerr // Malformed provider records are skipped without discarding other sessions.
 	}
 
@@ -220,7 +224,7 @@ func parseKiroIDENewFormat(
 		return nil, nil, nil
 	}
 
-	sessionID := "kiro-ide:" + sess.SessionID
+	sessionID := "kiro-ide:" + string(sess.SessionID)
 	if sessionID == "kiro-ide:" {
 		sessionID = "kiro-ide:" + strings.TrimSuffix(
 			filepath.Base(path), ".json",
@@ -314,6 +318,9 @@ func parseKiroIDEChatFormat(
 
 	var chat kiroIDEChat
 	if err := jsonutil.Unmarshal(data, &chat); err != nil {
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return nil, nil, fmt.Errorf("parse %s: %w", path, err)
+		}
 		return nil, nil, nil //nolint:nilerr // Malformed provider records are skipped without discarding other sessions.
 	}
 

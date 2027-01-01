@@ -9,6 +9,10 @@ import (
 	"strings"
 )
 
+// ErrInvalidStrictString is returned when a StrictString encounters raw
+// invalid UTF-8 bytes or a lone UTF-16 surrogate escape.
+var ErrInvalidStrictString = errors.New("invalid UTF-8 or lone UTF-16 surrogate in identifier")
+
 // StrictString decodes a JSON string (or null as "") while rejecting raw
 // invalid UTF-8 bytes and lone UTF-16 surrogates even inside a tolerant
 // jsonutil.Unmarshal call. Use it for identifiers where replacing distinct
@@ -30,7 +34,7 @@ func (s *StrictString) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		return fmt.Errorf("expected string, got %v", raw.Kind())
 	}
 	if !raw.IsValid() {
-		return errors.New("invalid UTF-8 or lone UTF-16 surrogate in identifier")
+		return ErrInvalidStrictString
 	}
 	var out string
 	if err := Unmarshal(raw, &out); err != nil {

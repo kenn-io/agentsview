@@ -102,8 +102,8 @@ type vibeUnifiedProjectionState struct {
 // only these fields are decoded.
 type vibeUnifiedRuntimeMetadata struct {
 	Identity struct {
-		Kind            string `json:"kind"`
-		ParentSessionID string `json:"parent_session_id"`
+		Kind            string                `json:"kind"`
+		ParentSessionID jsonutil.StrictString `json:"parent_session_id"`
 	} `json:"identity"`
 	SessionMetadata struct {
 		ActiveModel string `json:"active_model"`
@@ -111,7 +111,7 @@ type vibeUnifiedRuntimeMetadata struct {
 	} `json:"session_metadata"`
 	ImportProvenance *struct {
 		Source struct {
-			SessionID string `json:"session_id"`
+			SessionID jsonutil.StrictString `json:"session_id"`
 		} `json:"source"`
 	} `json:"import_provenance"`
 }
@@ -493,11 +493,11 @@ func parseVibeUnifiedResultFile(ctx context.Context, anchorPath string, fileInfo
 	}
 	runtimeKind := runtimeMeta.Identity.Kind
 	if runtimeKind == "subagent" || runtimeKind == "fork" {
-		parentID = runtimeMeta.Identity.ParentSessionID
+		parentID = string(runtimeMeta.Identity.ParentSessionID)
 	}
 
 	if runtimeMeta.ImportProvenance != nil {
-		parentID = runtimeMeta.ImportProvenance.Source.SessionID
+		parentID = string(runtimeMeta.ImportProvenance.Source.SessionID)
 	}
 
 	if result.Session.SessionName == "" {
@@ -535,7 +535,7 @@ func parseVibeUnifiedResultFile(ctx context.Context, anchorPath string, fileInfo
 	}
 	sessionModel := runtimeMeta.SessionMetadata.ActiveModel
 	if sessionModel == "" {
-		sessionModel, err = vibeUnifiedParentModel(sessionDir, runtimeMeta.Identity.ParentSessionID)
+		sessionModel, err = vibeUnifiedParentModel(sessionDir, string(runtimeMeta.Identity.ParentSessionID))
 		if err != nil {
 			return result, err
 		}
@@ -680,7 +680,7 @@ func vibeUnifiedEffectMessages(entry vibeUnifiedEntry, ordinal int) *parser.Pars
 	if toolName == "" {
 		return nil
 	}
-	inputJSON := string(entry.Detail.Input)
+	inputJSON := jsonutil.SanitizeRawJSON(entry.Detail.Input)
 	if inputJSON == "" || strings.TrimSpace(inputJSON) == "null" {
 		inputJSON = "{}"
 	}
@@ -876,7 +876,7 @@ func vibeUnifiedParseInputs(sessionDir string) ([]string, error) {
 	if err := readVibeUnifiedDoc(gen.dir, "runtime-state.json", &runtimeMeta); err != nil {
 		return nil, err
 	}
-	if parentID := runtimeMeta.Identity.ParentSessionID; runtimeMeta.SessionMetadata.ActiveModel == "" && parser.IsSafeSinglePathComponent(parentID) {
+	if parentID := string(runtimeMeta.Identity.ParentSessionID); runtimeMeta.SessionMetadata.ActiveModel == "" && parser.IsSafeSinglePathComponent(parentID) {
 		parentDir := filepath.Join(filepath.Dir(sessionDir), parentID)
 		parent, err := loadVibeUnifiedGeneration(parentDir)
 		if errors.Is(err, errVibeUnsupportedVersion) {

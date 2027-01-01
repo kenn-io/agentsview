@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -18,7 +19,7 @@ type openCodeReviewRecord struct {
 	Type          string                     `json:"type"`
 	UUID          string                     `json:"uuid"`
 	ParentUUID    string                     `json:"parentUuid"`
-	SessionID     string                     `json:"sessionId"`
+	SessionID     jsonutil.StrictString      `json:"sessionId"`
 	Timestamp     string                     `json:"timestamp"`
 	Cwd           string                     `json:"cwd"`
 	GitBranch     string                     `json:"gitBranch"`
@@ -27,7 +28,7 @@ type openCodeReviewRecord struct {
 	DiffFrom      string                     `json:"diffFrom"`
 	DiffTo        string                     `json:"diffTo"`
 	DiffCommit    string                     `json:"diffCommit"`
-	ResumedFrom   string                     `json:"resumedFrom"`
+	ResumedFrom   jsonutil.StrictString      `json:"resumedFrom"`
 	FilePath      string                     `json:"filePath"`
 	TaskType      string                     `json:"taskType"`
 	Messages      []jsontext.Value           `json:"messages"`
@@ -41,8 +42,8 @@ type openCodeReviewRecord struct {
 	OK            *bool                      `json:"ok"`
 	Error         string                     `json:"error"`
 	Comments      []jsontext.Value           `json:"comments"`
-	SourceSession string                     `json:"sourceSessionId"`
-	ParentRunID   string                     `json:"parent_run_id"`
+	SourceSession jsonutil.StrictString      `json:"sourceSessionId"`
+	ParentRunID   jsonutil.StrictString      `json:"parent_run_id"`
 	RunManifest   *openCodeReviewRunManifest `json:"run_manifest"`
 }
 
@@ -129,7 +130,11 @@ func parseOpenCodeReviewFile(
 			break
 		}
 		var record openCodeReviewRecord
-		lastMalformed = jsonutil.Unmarshal(line, &record) != nil
+		err := jsonutil.Unmarshal(line, &record)
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return nil, fmt.Errorf("parse Open Code Review session %s: %w", path, err)
+		}
+		lastMalformed = err != nil
 		if lastMalformed {
 			state.malformed++
 			continue
@@ -225,7 +230,7 @@ func openCodeReviewConsumeRecord(state *openCodeReviewParserState, record openCo
 			return
 		}
 		state.started = true
-		state.sessionID = record.SessionID
+		state.sessionID = string(record.SessionID)
 		state.cwd = record.Cwd
 		state.gitBranch = record.GitBranch
 		state.model = record.Model
@@ -233,7 +238,7 @@ func openCodeReviewConsumeRecord(state *openCodeReviewParserState, record openCo
 		state.diffFrom = record.DiffFrom
 		state.diffTo = record.DiffTo
 		state.diffCommit = record.DiffCommit
-		state.resumedFrom = record.ResumedFrom
+		state.resumedFrom = string(record.ResumedFrom)
 		state.startedAt = parser.ParseTimestamp(record.Timestamp)
 		return
 	}
@@ -257,7 +262,7 @@ func openCodeReviewConsumeRecord(state *openCodeReviewParserState, record openCo
 			content, err := jsonutil.Marshal(struct {
 				SourceSession string           `json:"sourceSessionId,omitempty"`
 				Comments      []jsontext.Value `json:"comments"`
-			}{record.SourceSession, record.Comments}, jsontext.WithIndent("  "))
+			}{string(record.SourceSession), record.Comments}, jsontext.WithIndent("  "))
 			if err == nil {
 				openCodeReviewDiagnostic(state, record.UUID, record.ParentUUID, parser.ParseTimestamp(record.Timestamp), string(content), record.Type)
 			}
@@ -267,7 +272,7 @@ func openCodeReviewConsumeRecord(state *openCodeReviewParserState, record openCo
 			openCodeReviewDiagnostic(state, record.UUID, record.ParentUUID, parser.ParseTimestamp(record.Timestamp), record.Error, record.Type)
 		}
 	case "resume_lineage":
-		state.lineageParent = record.ParentRunID
+		state.lineageParent = string(record.ParentRunID)
 	case "session_end":
 		state.ended = true
 		state.endedAt = parser.ParseTimestamp(record.Timestamp)

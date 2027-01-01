@@ -321,7 +321,7 @@ func parsePoolsideSession(
 				toolCallOrdinals[name]++
 				toolUseID := fmt.Sprintf("%s%s:%d", poolsideIDPrefix, name, toolCallOrdinals[name])
 
-				inputJSON := string(tc.Args)
+				inputJSON := jsonutil.SanitizeRawJSON(tc.Args)
 				if inputJSON == "" || inputJSON == "null" {
 					inputJSON = "{}"
 				}

@@ -26,13 +26,72 @@ type AssetResolver interface {
 }
 
 type chatGPTConversation struct {
-	ID          exportedChatID         `json:"conversation_id"`
-	RawID       exportedChatID         `json:"id"`
-	Title       string                 `json:"title"`
-	CreateTime  *float64               `json:"create_time"`
-	UpdateTime  *float64               `json:"update_time"`
-	CurrentNode string                 `json:"current_node"`
-	Mapping     map[string]chatGPTNode `json:"mapping"`
+	ID          exportedChatID        `json:"conversation_id"`
+	RawID       exportedChatID        `json:"id"`
+	Title       string                `json:"title"`
+	CreateTime  *float64              `json:"create_time"`
+	UpdateTime  *float64              `json:"update_time"`
+	CurrentNode jsonutil.StrictString `json:"current_node"`
+	Mapping     chatGPTMapping        `json:"mapping"`
+}
+
+// chatGPTMapping decodes a ChatGPT mapping object while rejecting raw invalid
+// UTF-8 or lone UTF-16 surrogates in mapping keys and node references so a
+// damaged current_node or parent pointer cannot alias an unrelated node.
+type chatGPTMapping map[string]chatGPTNode
+
+func (m *chatGPTMapping) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if dec.PeekKind() == 'n' {
+		_, err := dec.ReadToken()
+		*m = nil
+		return err
+	}
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return err
+	}
+	if tok.Kind() != '{' {
+		return fmt.Errorf("expected mapping object, got %v", tok.Kind())
+	}
+	out := make(map[string]chatGPTNode)
+	for dec.PeekKind() != '}' {
+		var key jsonutil.StrictString
+		if err := key.UnmarshalJSONFrom(dec); err != nil {
+			return err
+		}
+		var wire struct {
+			ID       jsonutil.StrictString   `json:"id"`
+			Parent   *jsonutil.StrictString  `json:"parent"`
+			Children []jsonutil.StrictString `json:"children"`
+			Message  *chatGPTMessage         `json:"message"`
+		}
+		if err := jsonutil.UnmarshalDecode(dec, &wire); err != nil {
+			return err
+		}
+		var parent *string
+		if wire.Parent != nil {
+			p := string(*wire.Parent)
+			parent = &p
+		}
+		var children []string
+		if len(wire.Children) > 0 {
+			children = make([]string, len(wire.Children))
+			for i, c := range wire.Children {
+				children[i] = string(c)
+			}
+		}
+		out[string(key)] = chatGPTNode{
+			ID:       string(wire.ID),
+			Parent:   parent,
+			Children: children,
+			Message:  wire.Message,
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	*m = out
+	return nil
 }
 
 type chatGPTNode struct {
@@ -204,7 +263,7 @@ func convertChatGPTConversation(
 		return parser.ParseResult{}, false
 	}
 
-	nodes := linearizeDAG(conv.Mapping, conv.CurrentNode)
+	nodes := linearizeDAG(conv.Mapping, string(conv.CurrentNode))
 
 	msgs := buildChatGPTMessages(nodes, assets)
 	msgs, omitted := dropEmptyChatGPTReplies(msgs)

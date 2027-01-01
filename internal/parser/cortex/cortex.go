@@ -26,18 +26,18 @@ var cortexBackupRe = regexp.MustCompile(
 // a companion <uuid>.history.jsonl file and this JSON stores only
 // metadata (no "history" key).
 type cortexSessionJSON struct {
-	SessionID        string            `json:"session_id"`
-	Title            string            `json:"title"`
-	History          []cortexMessage   `json:"history"`
-	ConnectionName   string            `json:"connection_name"`
-	WorkingDirectory string            `json:"working_directory"`
-	GitRoot          string            `json:"git_root"`
-	GitBranch        string            `json:"git_branch"`
-	CreatedAt        string            `json:"created_at"`
-	LastUpdated      string            `json:"last_updated"`
-	HistoryLength    int               `json:"history_length"`
-	SessionType      string            `json:"session_type"`
-	PermissionCache  map[string]string `json:"permission_cache"`
+	SessionID        jsonutil.StrictString `json:"session_id"`
+	Title            string                `json:"title"`
+	History          []cortexMessage       `json:"history"`
+	ConnectionName   string                `json:"connection_name"`
+	WorkingDirectory string                `json:"working_directory"`
+	GitRoot          string                `json:"git_root"`
+	GitBranch        string                `json:"git_branch"`
+	CreatedAt        string                `json:"created_at"`
+	LastUpdated      string                `json:"last_updated"`
+	HistoryLength    int                   `json:"history_length"`
+	SessionType      string                `json:"session_type"`
+	PermissionCache  map[string]string     `json:"permission_cache"`
 }
 
 // cortexMessage represents a single turn in the conversation history.
@@ -176,7 +176,7 @@ func parseCortexMessages(
 				cat := parser.NormalizeToolCategory(tu.Name)
 				inputJSON := ""
 				if len(tu.Input) > 0 && string(tu.Input) != "null" {
-					inputJSON = string(tu.Input)
+					inputJSON = jsonutil.SanitizeRawJSON(tu.Input)
 				}
 				toolCalls = append(toolCalls, parser.ParsedToolCall{
 					ToolUseID: tu.ToolUseID,
@@ -369,7 +369,7 @@ func (p *cortexProvider) parseSession(
 	// when we read from .history.jsonl. The sync engine tracks the
 	// .json file for skip/hash logic, so this must match.
 	sess := &parser.ParsedSession{
-		ID:               "cortex:" + meta.SessionID,
+		ID:               "cortex:" + string(meta.SessionID),
 		Project:          project,
 		Machine:          machine,
 		Agent:            parser.AgentCortex,

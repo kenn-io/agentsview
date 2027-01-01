@@ -557,7 +557,7 @@ func parseToolCall(part messagePart, fallback time.Time) parser.ParsedToolCall {
 		ToolUseID: part.ToolCallID,
 		ToolName:  name,
 		Category:  category,
-		InputJSON: string(part.Input),
+		InputJSON: jsonutil.SanitizeRawJSON(part.Input),
 	}
 	event := parser.ParsedToolResultEvent{
 		ToolUseID: part.ToolCallID,

@@ -490,7 +490,7 @@ func openCodeV2CompactionUsage(boundary parser.ParsedMessage, data openCodeV2Mes
 func openCodeV2ToolCall(ctx context.Context, item openCodeV2Content, cwd string) (parser.ParsedToolCall, error) {
 	call := parser.ParsedToolCall{
 		ToolUseID: item.ID, ToolName: item.Name, Category: parser.NormalizeToolCategory(item.Name),
-		InputJSON: string(item.State.Input),
+		InputJSON: jsonutil.SanitizeRawJSON(item.State.Input),
 	}
 	if item.State.Status == "pending" || item.State.Status == "streaming" {
 		call.InputJSON = ""

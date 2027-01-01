@@ -286,12 +286,15 @@ func pageItems(ctx context.Context, c *Conn, params itemsParams) ([]jsontext.Val
 }
 
 func rowItemID(raw jsontext.Value) string {
-	var row mirror.ItemRecord
-	var header mirror.ItemHeader
-	if jsonutil.Unmarshal(raw, &row) != nil || jsonutil.Unmarshal(row.Item, &header) != nil {
+	var row struct {
+		Item struct {
+			ID jsonutil.StrictString `json:"id"`
+		} `json:"item"`
+	}
+	if jsonutil.Unmarshal(raw, &row) != nil {
 		return ""
 	}
-	return header.ID
+	return string(row.Item.ID)
 }
 
 func withoutItem(rows []jsontext.Value, id string) []jsontext.Value {

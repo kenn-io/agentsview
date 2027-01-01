@@ -441,7 +441,7 @@ func evenerMessage(entry evenerEntry, ordinal int) parser.ParsedMessage {
 				if len(args) == 0 {
 					args = call.ParsedArguments
 				}
-				msg.ToolCalls = append(msg.ToolCalls, parser.ParsedToolCall{ToolUseID: call.ID, ToolName: call.Name, Category: parser.NormalizeToolCategory(call.Name), InputJSON: string(args)})
+				msg.ToolCalls = append(msg.ToolCalls, parser.ParsedToolCall{ToolUseID: call.ID, ToolName: call.Name, Category: parser.NormalizeToolCategory(call.Name), InputJSON: jsonutil.SanitizeRawJSON(args)})
 				content = append(content, "[Tool: "+call.Name+"]\n")
 			}
 		case "tool_result":

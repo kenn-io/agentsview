@@ -145,6 +145,13 @@ func collectCodexCloudRecords(records []mirror.Record) (*codexCloudThread, error
 	for index, record := range records {
 		switch record.Kind {
 		case mirror.KindThread, mirror.KindThreadResume:
+			var metaID struct {
+				ID           jsonutil.StrictString `json:"id"`
+				ForkedFromID jsonutil.StrictString `json:"forkedFromId"`
+			}
+			if err := jsonutil.Unmarshal(record.Data, &metaID); err != nil {
+				return nil, fmt.Errorf("codex-cloud record %d: invalid thread identifier: %w", index, err)
+			}
 			var meta mirror.Thread
 			if err := jsonutil.Unmarshal(record.Data, &meta); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode thread: %w", index, err)
@@ -158,6 +165,12 @@ func collectCodexCloudRecords(records []mirror.Record) (*codexCloudThread, error
 				thread.resume = &meta
 			}
 		case mirror.KindTurn:
+			var turnID struct {
+				ID jsonutil.StrictString `json:"id"`
+			}
+			if err := jsonutil.Unmarshal(record.Data, &turnID); err != nil {
+				return nil, fmt.Errorf("codex-cloud record %d: invalid turn identifier: %w", index, err)
+			}
 			var turn mirror.Turn
 			if err := jsonutil.Unmarshal(record.Data, &turn); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode turn: %w", index, err)
@@ -167,6 +180,15 @@ func collectCodexCloudRecords(records []mirror.Record) (*codexCloudThread, error
 			}
 			thread.turns[turn.ID] = turn
 		case mirror.KindItem:
+			var itemIDs struct {
+				TurnID jsonutil.StrictString `json:"turnId"`
+				Item   struct {
+					ID jsonutil.StrictString `json:"id"`
+				} `json:"item"`
+			}
+			if err := jsonutil.Unmarshal(record.Data, &itemIDs); err != nil {
+				return nil, fmt.Errorf("codex-cloud record %d: invalid item identifier: %w", index, err)
+			}
 			var item mirror.ItemRecord
 			if err := jsonutil.Unmarshal(record.Data, &item); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode item: %w", index, err)

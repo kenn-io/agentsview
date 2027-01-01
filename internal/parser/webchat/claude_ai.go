@@ -24,13 +24,13 @@ type claudeAIConversation struct {
 }
 
 type claudeAIMessage struct {
-	UUID        string               `json:"uuid"`
-	Parent      jsontext.Value       `json:"parent_message_uuid"`
-	Text        string               `json:"text"`
-	Content     []claudeAIBlock      `json:"content"`
-	Sender      string               `json:"sender"`
-	CreatedAt   string               `json:"created_at"`
-	Attachments []claudeAIAttachment `json:"attachments"`
+	UUID        jsonutil.StrictString `json:"uuid"`
+	Parent      jsontext.Value        `json:"parent_message_uuid"`
+	Text        string                `json:"text"`
+	Content     []claudeAIBlock       `json:"content"`
+	Sender      string                `json:"sender"`
+	CreatedAt   string                `json:"created_at"`
+	Attachments []claudeAIAttachment  `json:"attachments"`
 }
 
 // claudeAIBlock represents a content block within a message.
@@ -311,20 +311,21 @@ func buildClaudeAttachmentText(
 // selectedClaudeAIPath walks the server leaf's ancestors back to the root.
 func selectedClaudeAIPath(conv claudeAIConversation) ([]claudeAIMessage, error) {
 	const root = "00000000-0000-4000-8000-000000000000"
-	var leaf string
+	var leaf jsonutil.StrictString
 	if jsonutil.Unmarshal(conv.CurrentLeaf, &leaf) != nil || leaf == "" || leaf == root {
 		return nil, errors.New("expected current_leaf_message_uuid string naming a message")
 	}
 	byID := make(map[string]claudeAIMessage, len(conv.Messages))
 	for _, m := range conv.Messages {
-		if _, exists := byID[m.UUID]; exists {
-			return nil, fmt.Errorf("duplicate message uuid %s", m.UUID)
+		id := string(m.UUID)
+		if _, exists := byID[id]; exists {
+			return nil, fmt.Errorf("duplicate message uuid %s", id)
 		}
-		byID[m.UUID] = m
+		byID[id] = m
 	}
 	path := []claudeAIMessage{}
 	seen := make(map[string]bool)
-	for id := leaf; id != root; {
+	for id := string(leaf); id != root; {
 		m, exists := byID[id]
 		if !exists {
 			return nil, fmt.Errorf("message %s is missing", id)
@@ -337,11 +338,11 @@ func selectedClaudeAIPath(conv claudeAIConversation) ([]claudeAIMessage, error) 
 		if len(m.Parent) == 0 || m.Parent.Kind() == jsontext.KindNull {
 			break
 		}
-		var parent string
+		var parent jsonutil.StrictString
 		if m.Parent.Kind() != jsontext.KindString || jsonutil.Unmarshal(m.Parent, &parent) != nil {
 			return nil, fmt.Errorf("message %s's parent must be a string", m.UUID)
 		}
-		id = parent
+		id = string(parent)
 	}
 	slices.Reverse(path)
 	return path, nil
@@ -386,7 +387,7 @@ func convertClaudeAIConversation(
 
 		msgs = append(msgs, parser.ParsedMessage{
 			Ordinal:       i,
-			SourceUUID:    m.UUID,
+			SourceUUID:    string(m.UUID),
 			Role:          role,
 			Content:       content,
 			Timestamp:     ts,

@@ -2,6 +2,8 @@ package sync_test
 
 import (
 	"database/sql"
+	"encoding/json/jsontext"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -491,4 +493,196 @@ func TestScopedUpgrade296RecoversLoneSurrogatesAndSkipsCleanClaude(t *testing.T)
 	require.NoError(t, err)
 	require.Len(t, skippedMsgs, 1)
 	assert.Equal(t, "Only \ufffd prompt", skippedMsgs[0].Content)
+}
+
+func TestDamagedSessionIDsDoNotCollapseAcrossFiles(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("cortex", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		for i, bad := range []byte{0xff, 0xfe} {
+			fname := filepath.Join(root, fmt.Sprintf("11111111-1111-4111-8111-11111111111%d.json", i+1))
+			body := append([]byte(`{"session_id":"m-`), bad)
+			body = append(body, []byte(`","working_directory":"/workspace/project-a","history":[{"role":"user","id":"u1","user_sent_time":"2026-10-01T10:00:00Z","content":[{"type":"text","text":"hi"}]}]}`)...)
+			require.NoError(t, os.WriteFile(fname, body, 0o644))
+		}
+		archive := dbtest.OpenTestDB(t)
+		eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+			Machine:   "local",
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCortex: {root}},
+		})
+		t.Cleanup(eng.Close)
+		stats := eng.SyncAll(ctx, nil)
+		assert.Equal(t, 0, stats.Synced)
+		assert.Equal(t, 2, stats.Failed)
+	})
+
+	t.Run("kiro_ide", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		wsDir := filepath.Join(root, "workspace-sessions", "d29ya3NwYWNl")
+		require.NoError(t, os.MkdirAll(wsDir, 0o755))
+		for i, bad := range []byte{0xff, 0xfe} {
+			fname := filepath.Join(wsDir, fmt.Sprintf("22222222-2222-4222-8222-22222222222%d.json", i+1))
+			body := append([]byte(`{"sessionId":"m-`), bad)
+			body = append(body, []byte(`","workspaceDirectory":"/workspace/project-a","history":[{"message":{"role":"user","content":"hi"}}]}`)...)
+			require.NoError(t, os.WriteFile(fname, body, 0o644))
+		}
+		archive := dbtest.OpenTestDB(t)
+		eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+			Machine:   "local",
+			AgentDirs: map[parser.AgentType][]string{parser.AgentKiroIDE: {root}},
+		})
+		t.Cleanup(eng.Close)
+		stats := eng.SyncAll(ctx, nil)
+		assert.Equal(t, 0, stats.Synced)
+		assert.Equal(t, 2, stats.Failed)
+	})
+
+	t.Run("vibe", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		for i, bad := range []byte{0xff, 0xfe} {
+			sdir := filepath.Join(root, fmt.Sprintf("session_20261001_10000%d_aaaa000%d", i+1, i+1))
+			require.NoError(t, os.MkdirAll(sdir, 0o755))
+			meta := append([]byte(`{"session_id":"m-`), bad)
+			meta = append(meta, []byte(`","start_time":"2026-10-01T10:00:00Z","end_time":"2026-10-01T10:00:01Z","working_dir":"/workspace/project-a"}`)...)
+			require.NoError(t, os.WriteFile(filepath.Join(sdir, "meta.json"), meta, 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(sdir, "messages.jsonl"), []byte(`{"role":"user","content":"hi"}`+"\n"), 0o644))
+		}
+		archive := dbtest.OpenTestDB(t)
+		eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+			Machine:   "local",
+			AgentDirs: map[parser.AgentType][]string{parser.AgentVibe: {root}},
+		})
+		t.Cleanup(eng.Close)
+		stats := eng.SyncAll(ctx, nil)
+		assert.Equal(t, 0, stats.Synced)
+		assert.Equal(t, 2, stats.Failed)
+	})
+
+	t.Run("opencodereview", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		for i, bad := range []byte{0xff, 0xfe} {
+			sdir := filepath.Join(root, fmt.Sprintf("2026-10-01-rev-%d", i+1))
+			require.NoError(t, os.MkdirAll(sdir, 0o755))
+			line := append([]byte(`{"type":"session_start","sessionId":"m-`), bad)
+			line = append(line, []byte(`","timestamp":"2026-10-01T10:00:00Z","cwd":"/workspace/project-a"}`+"\n")...)
+			require.NoError(t, os.WriteFile(filepath.Join(sdir, "session.jsonl"), line, 0o644))
+		}
+		archive := dbtest.OpenTestDB(t)
+		eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+			Machine:   "local",
+			AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCodeReview: {root}},
+		})
+		t.Cleanup(eng.Close)
+		stats := eng.SyncAll(ctx, nil)
+		assert.Equal(t, 0, stats.Synced)
+		assert.Equal(t, 2, stats.Failed)
+	})
+}
+
+func TestRawToolArgumentsSanitizedToStrictJSON(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("cortex", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		fname := filepath.Join(root, "33333333-3333-4333-8333-333333333333.json")
+		body := []byte(`{"session_id":"33333333-3333-4333-8333-333333333333","working_directory":"/workspace/project-a","history":[` +
+			`{"role":"user","id":"u1","user_sent_time":"2026-10-01T10:00:00Z","content":[{"type":"text","text":"read"}]},` +
+			`{"role":"assistant","id":"a1","content":[{"type":"tool_use","tool_use":{"tool_use_id":"tu1","name":"read","input":{"path":"a` + "\xff" + `b\ud83d"}}}]}]}`)
+		require.NoError(t, os.WriteFile(fname, body, 0o644))
+
+		archive := dbtest.OpenTestDB(t)
+		eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+			Machine:   "local",
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCortex: {root}},
+		})
+		t.Cleanup(eng.Close)
+		require.Zero(t, eng.SyncAll(ctx, nil).Failed)
+		msgs, err := archive.GetAllMessages(ctx, "cortex:33333333-3333-4333-8333-333333333333")
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.True(t, jsontext.Value(msgs[1].ToolCalls[0].InputJSON).IsValid(), "got %q", msgs[1].ToolCalls[0].InputJSON)
+	})
+
+	t.Run("vibe", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		sdir := filepath.Join(root, "session_20261001_100000_bbbb0001")
+		require.NoError(t, os.MkdirAll(sdir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(sdir, "meta.json"), []byte(`{"session_id":"vibe-tool-1","start_time":"2026-10-01T10:00:00Z","end_time":"2026-10-01T10:00:01Z","working_dir":"/workspace/project-a"}`), 0o644))
+		lines := `{"role":"user","content":"read"}` + "\n" +
+			`{"role":"assistant","content":"","tool_calls":[{"id":"tc1","function":{"name":"read","arguments":{"path":"a` + "\xff" + `b\ud83d"}}}]}` + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(sdir, "messages.jsonl"), []byte(lines), 0o644))
+
+		archive := dbtest.OpenTestDB(t)
+		eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+			Machine:   "local",
+			AgentDirs: map[parser.AgentType][]string{parser.AgentVibe: {root}},
+		})
+		t.Cleanup(eng.Close)
+		require.Zero(t, eng.SyncAll(ctx, nil).Failed)
+		msgs, err := archive.GetAllMessages(ctx, "vibe:vibe-tool-1")
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.True(t, jsontext.Value(msgs[1].ToolCalls[0].InputJSON).IsValid(), "got %q", msgs[1].ToolCalls[0].InputJSON)
+	})
+
+	t.Run("evener", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		sdir := filepath.Join(root, "sessions")
+		require.NoError(t, os.MkdirAll(sdir, 0o755))
+		lines := `{"kind":"header","format_version":2,"session_id":"ev-tool-1","created_at":"2026-10-01T10:00:00Z","working_dir":"/workspace/project-a"}` + "\n" +
+			`{"kind":"entry","seq":0,"turn":{"kind":"USER_INPUT","timestamp":"2026-10-01T10:00:01Z","message":{"content":[{"kind":"text","text":"read"}]}}}` + "\n" +
+			`{"kind":"entry","seq":1,"turn":{"kind":"ASSISTANT","timestamp":"2026-10-01T10:00:02Z","message":{"content":[{"kind":"tool_call","tool_call":{"id":"tc1","name":"read","arguments":{"path":"a` + "\xff" + `b\ud83d"}}}]}}}` + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(sdir, "ev-tool-1.transcript.jsonl"), []byte(lines), 0o644))
+
+		archive := dbtest.OpenTestDB(t)
+		eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+			Machine:   "local",
+			AgentDirs: map[parser.AgentType][]string{parser.AgentEvener: {root}},
+		})
+		t.Cleanup(eng.Close)
+		require.Zero(t, eng.SyncAll(ctx, nil).Failed)
+		msgs, err := archive.GetAllMessages(ctx, "evener:ev-tool-1")
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.True(t, jsontext.Value(msgs[1].ToolCalls[0].InputJSON).IsValid(), "got %q", msgs[1].ToolCalls[0].InputJSON)
+	})
+
+	t.Run("poolside", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		tdir := filepath.Join(root, "trajectories")
+		require.NoError(t, os.MkdirAll(tdir, 0o755))
+		lines := `{"id":"e1","timestamp":"2026-10-01T10:00:00Z","type":"session.start","session_start":{"workspace":"","working_directories":["/workspace/project-a"],"prompt":""}}` + "\n" +
+			`{"id":"e2","timestamp":"2026-10-01T10:00:01Z","type":"session.input","session_input":{"id":"","prompt":"read","mode":"build"}}` + "\n" +
+			`{"id":"e3","timestamp":"2026-10-01T10:00:02Z","type":"assistant_message.start","assistant_message_start":{}}` + "\n" +
+			`{"id":"e4","step_id":"step-1","timestamp":"2026-10-01T10:00:03Z","type":"tool_call.parsed","tool_call_parsed":{"id":"tc1","name":"read","args":{"path":"a` + "\xff" + `b\ud83d"}}}` + "\n" +
+			`{"id":"e5","timestamp":"2026-10-01T10:00:04Z","type":"assistant_message.end","assistant_message_end":{"assistant_message":"done"}}` + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(tdir, "trajectory-standalone_ps-tool-1.ndjson"), []byte(lines), 0o644))
+
+		archive := dbtest.OpenTestDB(t)
+		eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+			Machine:   "local",
+			AgentDirs: map[parser.AgentType][]string{parser.AgentPoolside: {root}},
+		})
+		t.Cleanup(eng.Close)
+		require.Zero(t, eng.SyncAll(ctx, nil).Failed)
+		msgs, err := archive.GetAllMessages(ctx, "poolside:standalone_ps-tool-1")
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.True(t, jsontext.Value(msgs[1].ToolCalls[0].InputJSON).IsValid(), "got %q", msgs[1].ToolCalls[0].InputJSON)
+	})
 }

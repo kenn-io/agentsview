@@ -403,48 +403,71 @@ func utf8BoundaryEnd(b []byte) int {
 	return len(b)
 }
 
-// containsLoneUTF16SurrogateEscape reports whether b contains an unescaped lone
-// UTF-16 surrogate escape (\uD800-\uDFFF not forming a valid high+low pair).
-// Escaped backslashes (\\) are skipped in pairs so literal text like \\ud83d
-// does not mask a following \ude00 or trigger a false positive. When eof is
-// false, it also returns the start offset of any trailing bytes that could form
-// an incomplete escape or surrogate pair across the next chunk boundary.
+// containsLoneUTF16SurrogateEscape reports whether b contains a lone UTF-16
+// surrogate escape (\uD800-\uDFFF not forming a valid high+low pair), either
+// at the top JSON level (\uD83D) or nested inside JSON-encoded string values
+// (such as \\uD83D or \\\\uD83D in stringified tool arguments).
+//
+// For a run of k backslashes preceding uXXXX, the lowest set bit (k & -k) is
+// the backslash width of one escape at that JSON nesting depth (1 for top
+// level, 2 for 1-level nested JSON strings, 4 for 2-level, etc.), so a high
+// surrogate is paired only when immediately followed by the same escape width
+// and a low surrogate. When eof is false, it returns the start offset of any
+// trailing bytes that could complete an escape or pair across the next chunk.
 func containsLoneUTF16SurrogateEscape(b []byte, eof bool) (bool, int) {
+	const maxNestedBackslashes = 16
 	for i := 0; i < len(b); {
 		if b[i] != '\\' {
 			i++
 			continue
 		}
-		if i+1 >= len(b) {
-			if eof {
+		start := i
+		for i < len(b) && b[i] == '\\' {
+			i++
+		}
+		k := i - start
+		if i >= len(b) {
+			if eof || k > maxNestedBackslashes {
 				return false, len(b)
 			}
-			return false, i
+			return false, start
 		}
-		if b[i+1] != 'u' {
-			i += 2
+		if b[i] != 'u' {
+			i++
 			continue
 		}
-		if i+6 > len(b) {
-			if eof {
+		if i+5 > len(b) {
+			if eof || k > maxNestedBackslashes {
 				return false, len(b)
 			}
-			return false, i
+			return false, start
 		}
-		kind := surrogateEscapeKind(b[i:])
+		kind := surrogateEscapeKind(b[i-1:])
 		if kind == 0 {
-			i += 2
+			i++
 			continue
 		}
 		if kind == 1 {
-			if i+12 > len(b) {
+			need := k & -k
+			next := i + 5
+			if next+need+5 > len(b) {
 				if eof {
 					return true, 0
 				}
-				return false, i
+				if k > maxNestedBackslashes {
+					return true, 0
+				}
+				return false, start
 			}
-			if surrogateEscapeKind(b[i+6:]) == 2 {
-				i += 12
+			paired := true
+			for j := range need {
+				if b[next+j] != '\\' {
+					paired = false
+					break
+				}
+			}
+			if paired && surrogateEscapeKind(b[next+need-1:]) == 2 {
+				i = next + need + 5
 				continue
 			}
 		}

@@ -3,7 +3,10 @@ package codexcloud
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -109,5 +112,43 @@ func TestFetchThreadRejectsDamagedIdentifiers(t *testing.T) {
 		conn := listConn(t, host)
 		_, err := fetchThread(t.Context(), conn, "thread-bad-turn", ThreadState{}, listingRecord("thread-bad-turn", ago(10)), fetchNow)
 		require.ErrorIs(t, err, ErrProtocolChange)
+	})
+
+	t.Run("damaged_list_thread_id", func(t *testing.T) {
+		t.Parallel()
+		host := codexcloudtest.NewHost(t)
+		host.Handle("thread/list", func(jsontext.Value) (any, *codexcloudtest.Error) {
+			return jsontext.Value(`{"data":[{"id":"m-\ud83d","updatedAt":1700000000,"status":{"type":"idle"}}],"nextCursor":null}`), nil
+		})
+		conn := listConn(t, host)
+		_, err := listChanged(t.Context(), conn, ListDefaultActive, 0, func(string) (int64, bool, error) { return 0, false, nil })
+		require.ErrorIs(t, err, ErrProtocolChange)
+	})
+
+	t.Run("damaged_warm_resume_thread_id", func(t *testing.T) {
+		t.Parallel()
+		store := NewStore(t.TempDir())
+		m := &Monitor{Store: store, Now: func() time.Time { return fetchNow }}
+		for i, badID := range []string{`m-\ud83d`, `m-\ud83e`} {
+			threadKeyID := fmt.Sprintf("thread-file-%d", i)
+			raw := jsontext.Value(`{"id":"` + badID + `","preview":"hi","updatedAt":1700000000}`)
+			err := m.writeResumeMetadata(fetchKey, threadKeyID, raw)
+			require.ErrorIs(t, err, ErrProtocolChange)
+			path, pathErr := store.MirrorPath(fetchKey, threadKeyID)
+			require.NoError(t, pathErr)
+			_, statErr := os.Stat(path)
+			require.ErrorIs(t, statErr, os.ErrNotExist)
+		}
+	})
+
+	t.Run("anchor_filtering_does_not_alias_damaged_item_ids", func(t *testing.T) {
+		t.Parallel()
+		rows := []jsontext.Value{
+			jsontext.Value(`{"id":"r1","turnId":"t1","item":{"id":"m-\ud83d"}}`),
+			jsontext.Value(`{"id":"r2","turnId":"t1","item":{"id":"m-clean"}}`),
+		}
+		assert.Len(t, withoutItem(rows, "m-\ufffd"), 2)
+		assert.Len(t, afterItem(rows, "m-\ufffd"), 2)
+		assert.Len(t, withoutItem(rows, "m-clean"), 1)
 	})
 }
