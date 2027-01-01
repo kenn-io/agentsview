@@ -5917,27 +5917,35 @@ func TestSyncPathsCodex(t *testing.T) {
 	)
 }
 
-func TestSyncPathsIgnoresAgentFiles(t *testing.T) {
+func TestSyncPathsClaudeLegacyFlatAgentFiles(t *testing.T) {
 	t.Parallel()
 	env := syncenv.Setup(t)
 
-	content := testjsonl.NewSessionBuilder().
-		AddClaudeUser(syncenv.TsZero, "Hello").
-		String()
-
-	// Create an agent-* file (should be ignored)
-	path := env.WriteClaudeSession(
-		t, "proj", "agent-abc.jsonl", content,
+	// Claude Code 2.0 warmup-only flat agent file is skipped.
+	warmupPath := env.WriteClaudeSession(
+		t, "proj", "agent-warmup.jsonl",
+		`{"parentUuid":null,"isSidechain":true,"sessionId":"parent-1","agentId":"warmup","type":"user","message":{"role":"user","content":"Warmup"},"uuid":"u1","timestamp":"2026-01-01T00:00:00Z"}`+"\n"+
+			`{"parentUuid":"u1","isSidechain":true,"sessionId":"parent-1","agentId":"warmup","type":"assistant","message":{"role":"assistant","model":"claude-sonnet-4-5-20250929","content":[{"type":"text","text":"I'm ready to help you explore this codebase."}],"usage":{"input_tokens":3,"output_tokens":12}},"uuid":"a1","timestamp":"2026-01-01T00:00:01Z"}`+"\n",
+	)
+	// Real Claude Code 2.0 flat subagent file is archived and linked to its parent.
+	subagentPath := env.WriteClaudeSession(
+		t, "proj", "agent-abc.jsonl",
+		`{"parentUuid":null,"isSidechain":true,"sessionId":"parent-1","agentId":"abc","type":"user","message":{"role":"user","content":"Inspect auth middleware"},"uuid":"u2","timestamp":"2026-01-01T00:01:00Z"}`+"\n"+
+			`{"parentUuid":"u2","isSidechain":true,"sessionId":"parent-1","agentId":"abc","type":"assistant","message":{"role":"assistant","model":"claude-sonnet-4-5-20250929","content":[{"type":"text","text":"Checked middleware."}],"usage":{"input_tokens":120,"output_tokens":45}},"uuid":"a2","timestamp":"2026-01-01T00:01:05Z"}`+"\n",
 	)
 
-	// SyncPaths should ignore agent-* files
-	env.Engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{warmupPath, subagentPath})
 
-	// No session should exist for agent-abc
-	sess, _ := env.DB.GetSession(
-		t.Context(), "agent-abc",
-	)
-	assert.Nil(t, sess, "agent-* file should be ignored")
+	warmupSess, _ := env.DB.GetSession(t.Context(), "agent-warmup")
+	assert.Nil(t, warmupSess, "warmup-only agent-* file should be excluded")
+
+	sess, err := env.DB.GetSession(t.Context(), "agent-abc")
+	require.NoError(t, err)
+	require.NotNil(t, sess, "real Claude Code 2.0 agent-* subagent should be archived")
+	require.NotNil(t, sess.ParentSessionID)
+	assert.Equal(t, "parent-1", *sess.ParentSessionID)
+	assert.Equal(t, "subagent", sess.RelationshipType)
+	assert.Equal(t, 45, sess.TotalOutputTokens)
 }
 
 func TestSyncEngineCodexNoTrailingNewline(t *testing.T) {

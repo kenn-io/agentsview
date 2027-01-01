@@ -21,12 +21,13 @@ func TestDiscoverClaudeProjects(t *testing.T) {
 			files: map[string]string{
 				filepath.Join("project-a", "abc.jsonl"):       "{}",
 				filepath.Join("project-a", "def.jsonl"):       "{}",
-				filepath.Join("project-a", "agent-123.jsonl"): "{}", // Should be ignored
+				filepath.Join("project-a", "agent-123.jsonl"): "{}", // Claude Code 2.0 flat subagent
 				filepath.Join("project-b", "xyz.jsonl"):       "{}",
 			},
 			wantFiles: []string{
 				"abc.jsonl",
 				"def.jsonl",
+				"agent-123.jsonl",
 				"xyz.jsonl",
 			},
 		},

@@ -547,40 +547,51 @@ func parseOpenCodeDBSession(
 func parseOpenCodeDBSessionContext(
 	ctx context.Context, dbPath, sessionID, machine string,
 ) (*parser.ParsedSession, []parser.ParsedMessage, error) {
+	results, err := parseOpenCodeDBSessionResultsContext(ctx, dbPath, sessionID, machine)
+	if err != nil || len(results) == 0 {
+		return nil, nil, err
+	}
+	sess := results[0].Session
+	return &sess, results[0].Messages, nil
+}
+
+func parseOpenCodeDBSessionResultsContext(
+	ctx context.Context, dbPath, sessionID, machine string,
+) ([]parser.ParseResult, error) {
 	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-		return nil, nil, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"opencode db not found: %s", dbPath,
 		)
 	}
 
 	db, err := openOpenCodeDB(dbPath)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer db.Close()
 
 	projects, err := loadOpenCodeProjectsCached(ctx, db, dbPath)
 	if err != nil {
-		return nil, nil, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"loading opencode projects: %w", err,
 		)
 	}
 
 	table, err := openCodeSessionTableCached(ctx, db, dbPath, sessionID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	hasDirectory, err := openCodeSessionHasDirectoryCached(ctx, db, dbPath, table)
 	if err != nil {
-		return nil, nil, fmt.Errorf("probing opencode session schema: %w", err)
+		return nil, fmt.Errorf("probing opencode session schema: %w", err)
 	}
 	from, err := openCodeSessionFromCached(ctx, db, dbPath, table)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	s, err := loadOneOpenCodeSession(ctx, db, from, sessionID, hasDirectory)
 	if err != nil {
-		return nil, nil, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"loading opencode session %s: %w",
 			sessionID, err,
 		)
@@ -601,7 +612,7 @@ func parseOpenCodeDBSessionContext(
 	if !openCodeUsableWorktree(projectWorktree) {
 		projectWorktree = cwd
 	}
-	return buildOpenCodeSessionContext(
+	return buildOpenCodeSessionResultsContext(
 		ctx, db, s, cwd, projectWorktree, dbPath, machine,
 	)
 }
@@ -837,17 +848,49 @@ type openCodeSessionRow struct {
 // container. Each probe has its own "resolved" flag so populating one never
 // makes the other report a false negative from its zero value.
 type openCodeSessionSchemaCacheEntry struct {
-	state             parser.SQLiteContainerState
-	directoryColumns  map[string]bool
-	hasComposite      bool
-	compositeOnce     bool
-	projectionFormat  openCodeProjectionFormat
-	v2Once            bool
-	hasPartRows       bool
-	partRowsOnce      bool
-	sessionTables     []string
-	hasTimeIdle       bool
-	hasMigrationState bool
+	state              parser.SQLiteContainerState
+	directoryColumns   map[string]bool
+	hasMessageAgentID  bool
+	messageAgentIDOnce bool
+	hasComposite       bool
+	compositeOnce      bool
+	projectionFormat   openCodeProjectionFormat
+	v2Once             bool
+	hasPartRows        bool
+	partRowsOnce       bool
+	sessionTables      []string
+	hasTimeIdle        bool
+	hasMigrationState  bool
+}
+
+func openCodeMessageHasAgentIDCached(
+	ctx context.Context, db *sql.DB, dbPath string,
+) (bool, error) {
+	state, ok := parser.StatSQLiteContainerState(dbPath)
+	if !ok {
+		return openCodeTableHasColumn(ctx, db, "message", "agent_id")
+	}
+	openCodeSessionSchemaCacheMu.Lock()
+	entry, hit := openCodeSessionSchemaCache[dbPath]
+	openCodeSessionSchemaCacheMu.Unlock()
+	if hit && entry.state == state && entry.messageAgentIDOnce {
+		return entry.hasMessageAgentID, nil
+	}
+	hasAgentID, err := openCodeTableHasColumn(ctx, db, "message", "agent_id")
+	if err != nil {
+		return false, err
+	}
+	openCodeSessionSchemaCacheMu.Lock()
+	prev := openCodeSessionSchemaCache[dbPath]
+	if prev.state != state {
+		prev = openCodeSessionSchemaCacheEntry{}
+	}
+	prev.state = state
+	prev.hasMessageAgentID = hasAgentID
+	prev.messageAgentIDOnce = true
+	openCodeSessionSchemaCache[dbPath] = prev
+	openCodeSessionSchemaCacheMu.Unlock()
+	return hasAgentID, nil
 }
 
 // openCodeSessionSchemaCache memoizes whether session.directory exists for
@@ -1139,6 +1182,7 @@ func loadOneOpenCodeSession(ctx context.Context,
 // The role is extracted from the JSON data column.
 type openCodeMessageRow struct {
 	id          string
+	agentID     string
 	data        string
 	timeCreated int64
 	fileMtime   int64
@@ -1198,9 +1242,13 @@ type openCodeStorageFingerprintPart struct {
 }
 
 func loadOpenCodeMessages(ctx context.Context,
-	db *sql.DB, sessionID string, projections bool,
+	db *sql.DB, sessionID string, projections, hasAgentID bool,
 ) ([]openCodeMessageRow, error) {
-	query := "SELECT id, data, time_created FROM message WHERE session_id = ?"
+	cols := "id, data, time_created"
+	if hasAgentID {
+		cols = "id, COALESCE(agent_id, 'main'), data, time_created"
+	}
+	query := "SELECT " + cols + " FROM message WHERE session_id = ?"
 	if projections {
 		query += " AND NOT EXISTS (SELECT 1 FROM session_message WHERE session_message.id = message.id AND session_message.session_id = message.session_id)"
 	}
@@ -1213,9 +1261,13 @@ func loadOpenCodeMessages(ctx context.Context,
 	var msgs []openCodeMessageRow
 	for rows.Next() {
 		var m openCodeMessageRow
-		if err := rows.Scan(
-			&m.id, &m.data, &m.timeCreated,
-		); err != nil {
+		var err error
+		if hasAgentID {
+			err = rows.Scan(&m.id, &m.agentID, &m.data, &m.timeCreated)
+		} else {
+			err = rows.Scan(&m.id, &m.data, &m.timeCreated)
+		}
+		if err != nil {
 			return nil, err
 		}
 		msgs = append(msgs, m)
@@ -1264,6 +1316,22 @@ func buildOpenCodeSessionContext(
 	s openCodeSessionRow,
 	cwd, projectWorktree, dbPath, machine string,
 ) (*parser.ParsedSession, []parser.ParsedMessage, error) {
+	results, err := buildOpenCodeSessionResultsContext(
+		ctx, db, s, cwd, projectWorktree, dbPath, machine,
+	)
+	if err != nil || len(results) == 0 {
+		return nil, nil, err
+	}
+	sess := results[0].Session
+	return &sess, results[0].Messages, nil
+}
+
+func buildOpenCodeSessionResultsContext(
+	ctx context.Context,
+	db *sql.DB,
+	s openCodeSessionRow,
+	cwd, projectWorktree, dbPath, machine string,
+) ([]parser.ParseResult, error) {
 	// Capture the watermark BEFORE reading children. Messages and parts are
 	// read through separate autocommit queries, so a concurrent write landing
 	// between them would otherwise be stamped with a watermark newer than the
@@ -1280,46 +1348,70 @@ func buildOpenCodeSessionContext(
 	if composite, _, err := openCodeSessionWatermark(ctx,
 		db, dbPath, s.id,
 	); err != nil {
-		return nil, nil, err
+		return nil, err
 	} else if composite != 0 {
 		fileMtime = composite
 	}
 
 	v2, err := openCodeProjectionFormatCached(ctx, db, dbPath)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	table, err := openCodeSessionTableCached(ctx, db, dbPath, s.id)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var projected []parser.ParsedMessage
 	var projectionHash string
 	if v2 != openCodeProjectionAbsent {
 		partRows, err := openCodePartRowsCached(ctx, db, dbPath)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		projected, _, projectionHash, err = loadOpenCodeV2Messages(ctx, db, s.id, cwd, v2, partRows)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	var msgs []openCodeMessageRow
 	var parts map[string][]openCodePartRow
+	var subagentOrder []string
+	var subagentRows map[string][]openCodeMessageRow
 	parsed := projected
 	malformed := 0
 	if table == "session" {
-		msgs, err = loadOpenCodeMessages(ctx, db, s.id, v2 != openCodeProjectionAbsent)
+		hasAgentID, err := openCodeMessageHasAgentIDCached(ctx, db, dbPath)
 		if err != nil {
-			return nil, nil, fmt.Errorf("loading messages for %s: %w", s.id, err)
+			return nil, fmt.Errorf("probing opencode message schema: %w", err)
+		}
+		msgs, err = loadOpenCodeMessages(ctx, db, s.id, v2 != openCodeProjectionAbsent, hasAgentID)
+		if err != nil {
+			return nil, fmt.Errorf("loading messages for %s: %w", s.id, err)
 		}
 		parts, err = loadOpenCodeParts(ctx, db, s.id)
 		if err != nil {
-			return nil, nil, fmt.Errorf("loading parts for %s: %w", s.id, err)
+			return nil, fmt.Errorf("loading parts for %s: %w", s.id, err)
+		}
+		mainMsgs := msgs
+		if hasAgentID {
+			mainMsgs = make([]openCodeMessageRow, 0, len(msgs))
+			for _, m := range msgs {
+				aid := strings.TrimSpace(m.agentID)
+				if aid == "" || aid == "main" {
+					mainMsgs = append(mainMsgs, m)
+					continue
+				}
+				if subagentRows == nil {
+					subagentRows = make(map[string][]openCodeMessageRow)
+				}
+				if _, seen := subagentRows[aid]; !seen {
+					subagentOrder = append(subagentOrder, aid)
+				}
+				subagentRows[aid] = append(subagentRows[aid], m)
+			}
 		}
 		var legacy []parser.ParsedMessage
-		legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+		legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, cwd, mainMsgs, parts)
 		// Cross-path reuse in 1.18.25 appends projections without converting old
 		// messages. Keep v2 seq order and insert unmatched v1 rows by creation time.
 		parsed = make([]parser.ParsedMessage, 0, len(legacy)+len(projected))
@@ -1335,17 +1427,93 @@ func buildOpenCodeSessionContext(
 	for i := range parsed {
 		parsed[i].Ordinal = i
 	}
-	sess, parsed, err := finishOpenCodeSessionContext(ctx, s, cwd, projectWorktree, dbPath+"#"+s.id, fileMtime*1_000_000, machine, parsed)
-	if err != nil || sess == nil {
-		return sess, parsed, err
-	}
-	sess.MalformedLines = malformed
 	metadata := buildOpenCodeSessionFingerprint(s, cwd, projectWorktree, msgs, parts)
-	sess.File.Hash = metadata
+	fileHash := metadata
 	if v2 != openCodeProjectionAbsent {
-		sess.File.Hash = fmt.Sprintf("opencode-v2:%x", sha256.Sum256([]byte(metadata+projectionHash)))
+		fileHash = fmt.Sprintf("opencode-v2:%x", sha256.Sum256([]byte(metadata+projectionHash)))
 	}
-	return sess, parsed, nil
+
+	var results []parser.ParseResult
+	mainSess, mainParsed, err := finishOpenCodeSessionContext(
+		ctx, s, cwd, projectWorktree, dbPath+"#"+s.id, fileMtime*1_000_000, machine, parsed,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if mainSess != nil {
+		mainSess.MalformedLines = malformed
+		mainSess.File.Hash = fileHash
+		results = append(results, parser.ParseResult{
+			Session:  *mainSess,
+			Messages: mainParsed,
+		})
+	}
+
+	for _, agentID := range subagentOrder {
+		subParsed, _, subMalformed := decodeOpenCodeMessageRowsContext(
+			ctx, cwd, subagentRows[agentID], parts,
+		)
+		if len(subParsed) == 0 {
+			continue
+		}
+		// Helper prompts are written by the parent agent rather than the user.
+		// Mark them as system agent messages so they remain searchable and
+		// visible in the helper transcript without counting as user prompts.
+		subFirstMsg := ""
+		var firstTS, lastTS int64
+		for i := range subParsed {
+			subParsed[i].Ordinal = i
+			if !subParsed[i].Timestamp.IsZero() {
+				ms := subParsed[i].Timestamp.UnixMilli()
+				if firstTS == 0 || ms < firstTS {
+					firstTS = ms
+				}
+				if ms > lastTS {
+					lastTS = ms
+				}
+			}
+			if subParsed[i].Role == parser.RoleUser && !subParsed[i].IsSystem {
+				if subFirstMsg == "" && strings.TrimSpace(subParsed[i].Content) != "" {
+					subFirstMsg = parser.Truncate(
+						strings.ReplaceAll(subParsed[i].Content, "\n", " "), 300,
+					)
+				}
+				subParsed[i].IsSystem = true
+				subParsed[i].SourceSubtype = "agent_message"
+			}
+		}
+		subRow := s
+		subRow.id = s.id + ":agent:" + agentID
+		subRow.parentID = s.id
+		subRow.title = ""
+		if firstTS > 0 {
+			subRow.timeCreated = firstTS
+		}
+		if lastTS > 0 {
+			subRow.timeUpdated = lastTS
+		}
+		subSess, subMsgs, err := finishOpenCodeSessionContext(
+			ctx, subRow, cwd, projectWorktree, dbPath+"#"+s.id, fileMtime*1_000_000, machine, subParsed,
+		)
+		if err != nil {
+			return nil, err
+		}
+		if subSess == nil {
+			continue
+		}
+		if subFirstMsg != "" {
+			subSess.FirstMessage = subFirstMsg
+		} else {
+			subSess.FirstMessage = "Subagent: " + agentID
+		}
+		subSess.MalformedLines = subMalformed
+		subSess.File.Hash = fileHash
+		results = append(results, parser.ParseResult{
+			Session:  *subSess,
+			Messages: subMsgs,
+		})
+	}
+	return results, nil
 }
 
 func buildOpenCodeParsedSessionContext(

@@ -1,0 +1,4 @@
+{"type":"user","content":[{"type":"text","text":"Check agent message handling"}],"prompt_index":0}
+{"type":"assistant","content":"Waiting on worker update.","model_id":"grok-4.5"}
+{"type":"user","content":[{"type":"text","text":"Worker completed audit of auth.go"}],"synthetic_reason":"agent_message"}
+{"type":"assistant","content":"Reported worker audit findings.","model_id":"grok-4.5"}

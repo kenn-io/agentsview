@@ -36,7 +36,11 @@ func NewMiMoCodeProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 func newOpenCodeFormatProviderFactory(def parser.AgentDef, agent parser.AgentType) parser.ProviderFactory {
 	spec := OpenCodeProviderSpecForAgent(agent)
 	index := newOpenCodeFormatSourceIndex()
-	return sourceset.NewSourceSetFactory(def, OpenCodeFormatProviderCapabilities(),
+	caps := OpenCodeFormatProviderCapabilities()
+	if agent == parser.AgentMiMoCode {
+		caps.Source.MultiSessionSource = parser.CapabilitySupported
+	}
+	return sourceset.NewSourceSetFactory(def, caps,
 		func(cfg parser.ProviderConfig) sourceset.SourceSet {
 			return NewOpenCodeFormatSourceSet(
 				cfg.Roots, spec, cfg.SQLiteContainerListsWatermarkOnly, index,
@@ -59,36 +63,41 @@ func (s OpenCodeFormatSourceSet) Parse(
 
 	machine := req.Machine
 	var (
-		sess *parser.ParsedSession
-		msgs []parser.ParsedMessage
-		err  error
+		results []parser.ParseResult
+		err     error
 	)
 	dbPath, sessionID, sqliteSource := s.spec.parseVirtual(path)
 	if sqliteSource {
-		sess, msgs, err = s.spec.parseSQLite(ctx, dbPath, sessionID, machine)
+		results, err = s.spec.parseSQLiteResults(ctx, dbPath, sessionID, machine)
 	} else {
+		var sess *parser.ParsedSession
+		var msgs []parser.ParsedMessage
 		sess, msgs, err = s.spec.parseFile(ctx, path, machine)
+		if err == nil && sess != nil {
+			results = []parser.ParseResult{{Session: *sess, Messages: msgs}}
+		}
 	}
 	if err != nil {
 		return parser.ParseOutcome{}, err
 	}
-	if sess == nil {
+	if len(results) == 0 {
 		return parser.ParseOutcome{
 			ResultSetComplete: true,
 			SkipReason:        parser.SkipNoSession,
 		}, nil
 	}
-	if sqliteSource && req.Fingerprint.Hash != "" {
-		sess.File.Hash = req.Fingerprint.Hash
+	outcomes := make([]parser.ParseResultOutcome, len(results))
+	for i := range results {
+		if sqliteSource && req.Fingerprint.Hash != "" {
+			results[i].Session.File.Hash = req.Fingerprint.Hash
+		}
+		outcomes[i] = parser.ParseResultOutcome{
+			Result:      results[i],
+			DataVersion: parser.DataVersionCurrent,
+		}
 	}
 	return parser.ParseOutcome{
-		Results: []parser.ParseResultOutcome{{
-			Result: parser.ParseResult{
-				Session:  *sess,
-				Messages: msgs,
-			},
-			DataVersion: parser.DataVersionCurrent,
-		}},
+		Results:           outcomes,
 		ResultSetComplete: true,
 	}, nil
 }
@@ -286,12 +295,28 @@ func (spec openCodeProviderSpec) parseFile(
 func (spec openCodeProviderSpec) parseSQLite(
 	ctx context.Context, dbPath, sessionID, machine string,
 ) (*parser.ParsedSession, []parser.ParsedMessage, error) {
-	sess, msgs, err := parseOpenCodeDBSessionContext(ctx, dbPath, sessionID, machine)
-	if err != nil || sess == nil {
-		return sess, msgs, err
+	results, err := spec.parseSQLiteResults(ctx, dbPath, sessionID, machine)
+	if err != nil || len(results) == 0 {
+		return nil, nil, err
 	}
-	spec.relabelSession(sess, msgs)
-	return sess, msgs, nil
+	sess := results[0].Session
+	return &sess, results[0].Messages, nil
+}
+
+// parseSQLiteResults parses a SQLite-backed session (plus any embedded
+// MiMo Code helper sessions distinguished by message.agent_id) and relabels
+// each result onto this agent's ID prefix when the agent is a fork of OpenCode.
+func (spec openCodeProviderSpec) parseSQLiteResults(
+	ctx context.Context, dbPath, sessionID, machine string,
+) ([]parser.ParseResult, error) {
+	results, err := parseOpenCodeDBSessionResultsContext(ctx, dbPath, sessionID, machine)
+	if err != nil || len(results) == 0 {
+		return results, err
+	}
+	for i := range results {
+		spec.relabelSession(&results[i].Session, results[i].Messages)
+	}
+	return results, nil
 }
 
 type OpenCodeFormatSource struct {
@@ -1053,8 +1078,14 @@ func (s OpenCodeFormatSourceSet) FindSource(
 	if req.RawSessionID == "" {
 		return parser.SourceRef{}, false, nil
 	}
+	rawID := req.RawSessionID
+	if s.spec.agent == parser.AgentMiMoCode {
+		if base, _, ok := strings.Cut(rawID, ":agent:"); ok && base != "" {
+			rawID = base
+		}
+	}
 	for _, root := range s.roots {
-		path := s.spec.find(ctx, root, req.RawSessionID)
+		path := s.spec.find(ctx, root, rawID)
 		if path == "" {
 			continue
 		}

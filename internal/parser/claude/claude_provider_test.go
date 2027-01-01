@@ -151,7 +151,8 @@ func TestClaudeProviderSourceMethods(t *testing.T) {
 		filepath.Join(root, projectDir, sessionID, "subagents", "not-agent.jsonl"),
 		testkit.ClaudeTranscript("ignored"),
 	)
-	testkit.WriteSourceFile(t, filepath.Join(root, projectDir, "agent-root.jsonl"), testkit.ClaudeTranscript("ignored"))
+	flatSubagentPath := filepath.Join(root, projectDir, "agent-root.jsonl")
+	testkit.WriteSourceFile(t, flatSubagentPath, testkit.ClaudeTranscript("flat subagent question"))
 
 	provider, ok := newTestProvider(parser.AgentClaude, parser.ProviderConfig{
 		Roots:   []string{root},
@@ -168,10 +169,11 @@ func TestClaudeProviderSourceMethods(t *testing.T) {
 
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
-	require.Len(t, discovered, 2)
-	assert.ElementsMatch(t, []string{sourcePath, subagentPath}, []string{
+	require.Len(t, discovered, 3)
+	assert.ElementsMatch(t, []string{sourcePath, subagentPath, flatSubagentPath}, []string{
 		discovered[0].DisplayPath,
 		discovered[1].DisplayPath,
+		discovered[2].DisplayPath,
 	})
 	for _, source := range discovered {
 		assert.Equal(t, parser.AgentClaude, source.Provider)
@@ -225,10 +227,22 @@ func TestClaudeProviderSourceMethods(t *testing.T) {
 	require.Len(t, changed, 1)
 	assert.Equal(t, subagentPath, changed[0].DisplayPath)
 
+	flatChanged, err := provider.SourcesForChangedPath(
+		t.Context(),
+		parser.ChangedPathRequest{
+			Path:      flatSubagentPath,
+			EventKind: "write",
+			WatchRoot: root,
+		},
+	)
+	require.NoError(t, err)
+	require.Len(t, flatChanged, 1)
+	assert.Equal(t, flatSubagentPath, flatChanged[0].DisplayPath)
+
 	ignored, err := provider.SourcesForChangedPath(
 		t.Context(),
 		parser.ChangedPathRequest{
-			Path:      filepath.Join(root, projectDir, "agent-root.jsonl"),
+			Path:      filepath.Join(root, projectDir, sessionID, "subagents", "not-agent.jsonl"),
 			EventKind: "write",
 			WatchRoot: root,
 		},

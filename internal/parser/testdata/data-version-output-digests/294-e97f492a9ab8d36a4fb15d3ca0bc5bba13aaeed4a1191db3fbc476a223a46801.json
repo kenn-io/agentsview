@@ -1,0 +1,15 @@
+{
+  "version": 294,
+  "digest": "e97f492a9ab8d36a4fb15d3ca0bc5bba13aaeed4a1191db3fbc476a223a46801",
+  "providers": {
+    "grok": {
+      "%2Fworkspace%2Fgrok-worktrees%2Fparser-audit/019f6000-0000-7000-8000-000000000002/summary.json": "a8107919b3e017611563c67a1755d775507a1b57be04bf2556879207e3dfff0b"
+    },
+    "mimocode": {
+      "mimocode.db#ses_helper_demo": "9c6d44febc43dfe1e6cdf0f9db36d4804bb246bdded3bd737bc048ae599da8e3"
+    },
+    "omo": {
+      "projects/demo-proj/senpi-task/children/task-1/sessions/task-1/child.jsonl": "275ad8dcdf73bf30e18ca59715b51d56c7165bba630e5c1403d063afe7a8ce92"
+    }
+  }
+}

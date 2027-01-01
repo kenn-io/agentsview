@@ -153,8 +153,9 @@ func claudeS3SubagentTranscriptPaths(sessionPath string) []string {
 }
 
 // keepClaudeS3Session selects Claude transcript objects: a top-level
-// <project>/<uuid>.jsonl (excluding agent-* names and any subagents path), or a
-// subagent under .../subagents/.../agent-*.jsonl.
+// <project>/<session>.jsonl (including Claude Code 2.0's <project>/agent-*.jsonl
+// sidechain subagents, excluding any subagents path), or a subagent under
+// .../subagents/.../agent-*.jsonl.
 func keepClaudeS3Session(rel string, segs []string) bool {
 	if !strings.HasSuffix(rel, ".jsonl") || len(segs) < 2 {
 		return false
@@ -163,8 +164,7 @@ func keepClaudeS3Session(rel string, segs []string) bool {
 	if len(segs) >= 4 && segs[2] == "subagents" {
 		return strings.HasPrefix(base, "agent-")
 	}
-	return len(segs) == 2 && !strings.HasPrefix(base, "agent-") &&
-		!slices.Contains(segs, "subagents")
+	return len(segs) == 2 && !slices.Contains(segs, "subagents")
 }
 
 // claudeS3SidecarMatcher indexes the listing once for all transcripts.

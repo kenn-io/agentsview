@@ -45,6 +45,20 @@ type reasonixMetadata struct {
 	Model         string `json:"model"`
 }
 
+// reasonixSubagentMetadata represents the <ref>.meta.json sidecar file that
+// Reasonix writes next to persisted sub-agent transcripts in sessions/subagents/.
+type reasonixSubagentMetadata struct {
+	Ref              string `json:"ref"`
+	CreatedAt        string `json:"createdAt"`
+	UpdatedAt        string `json:"updatedAt"`
+	Kind             string `json:"kind"`
+	Name             string `json:"name"`
+	WorkspaceRoot    string `json:"workspaceRoot"`
+	ParentSession    string `json:"parentSession"`
+	ParentToolCallID string `json:"parentToolCallId"`
+	Model            string `json:"model"`
+}
+
 // reasonixSessionBuilder accumulates state while scanning a
 // Reasonix JSONL session file line by line.
 type reasonixSessionBuilder struct {
@@ -267,9 +281,15 @@ func parseReasonixSession(
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	subMeta, err := loadReasonixSubagentMetadata(path)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	sessionName := ""
 	cwd := ""
 	project := ""
+	parentSessionID := ""
+	var relationshipType parser.RelationshipType
 	if meta != nil {
 		if meta.Model != "" {
 			b.model = meta.Model
@@ -296,6 +316,44 @@ func parseReasonixSession(
 		if gotStart && gotEnd {
 			b.startedAt = metaStart
 			b.endedAt = metaEnd
+		}
+	}
+	if subMeta != nil {
+		if b.model == "" && subMeta.Model != "" {
+			b.model = subMeta.Model
+		}
+		if sessionName == "" {
+			sessionName = strings.TrimSpace(subMeta.Name)
+		}
+		if cwd == "" {
+			cwd = strings.TrimSpace(subMeta.WorkspaceRoot)
+			if cwd != "" {
+				project = parser.ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
+			}
+		}
+		if parent := strings.TrimSpace(subMeta.ParentSession); parent != "" && parent != b.sessionID {
+			parentSessionID = "reasonix:" + parent
+			relationshipType = parser.RelSubagent
+		}
+		if b.startedAt.IsZero() && b.endedAt.IsZero() {
+			var gotStart, gotEnd bool
+			var metaStart, metaEnd time.Time
+			if subMeta.CreatedAt != "" {
+				if t, err := time.Parse(time.RFC3339Nano, subMeta.CreatedAt); err == nil {
+					metaStart = t
+					gotStart = true
+				}
+			}
+			if subMeta.UpdatedAt != "" {
+				if t, err := time.Parse(time.RFC3339Nano, subMeta.UpdatedAt); err == nil {
+					metaEnd = t
+					gotEnd = true
+				}
+			}
+			if gotStart && gotEnd {
+				b.startedAt = metaStart
+				b.endedAt = metaEnd
+			}
 		}
 	}
 
@@ -356,6 +414,8 @@ func parseReasonixSession(
 		Project:          project,
 		Machine:          machine,
 		Agent:            parser.AgentReasonix,
+		ParentSessionID:  parentSessionID,
+		RelationshipType: relationshipType,
 		Cwd:              cwd,
 		FirstMessage:     b.firstMessage,
 		SessionName:      sessionName,
@@ -415,6 +475,26 @@ func loadReasonixMetadata(transcriptPath string) (*reasonixMetadata, error) {
 	return &meta, nil
 }
 
+func reasonixSubagentMetaPath(transcriptPath string) string {
+	return strings.TrimSuffix(transcriptPath, ".jsonl") + ".meta.json"
+}
+
+func loadReasonixSubagentMetadata(transcriptPath string) (*reasonixSubagentMetadata, error) {
+	metaPath := reasonixSubagentMetaPath(transcriptPath)
+	data, err := os.ReadFile(metaPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read reasonix subagent metadata %s: %w", metaPath, err)
+	}
+	var meta reasonixSubagentMetadata
+	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
+		return nil, fmt.Errorf("parse reasonix subagent metadata %s: %w", metaPath, err)
+	}
+	return &meta, nil
+}
+
 // discoverReasonixSessions discovers Reasonix sessions across
 // four layouts: project sessions, global sessions, global subagents,
 // and archive sessions.
@@ -439,6 +519,24 @@ func discoverReasonixSessions(reasonixDir string) []parser.DiscoveredFile {
 			if sessEntries, err := os.ReadDir(sessionsDir); err == nil {
 				for _, sessEntry := range sessEntries {
 					if sessEntry.IsDir() {
+						if sessEntry.Name() == "subagents" {
+							projSubDir := filepath.Join(sessionsDir, "subagents")
+							if subEntries, err := os.ReadDir(projSubDir); err == nil {
+								for _, sub := range subEntries {
+									if !sub.IsDir() &&
+										strings.HasSuffix(sub.Name(), ".jsonl") &&
+										!strings.HasSuffix(sub.Name(), ".events.jsonl") &&
+										!strings.HasSuffix(sub.Name(), ".meta") {
+										files = append(files, parser.DiscoveredFile{
+											Path:    filepath.Join(projSubDir, sub.Name()),
+											Project: projectName,
+											Agent:   parser.AgentReasonix,
+										})
+									}
+								}
+							}
+							continue
+						}
 						// Check for {id}/{id}.jsonl inside
 						sessionID := sessEntry.Name()
 						candidate := filepath.Join(
@@ -561,6 +659,13 @@ func findReasonixSourceFile(reasonixDir, rawID string) string {
 			candidate = filepath.Join(
 				projectsDir, projectEntry.Name(), "sessions",
 				rawID+".jsonl",
+			)
+			if _, err := os.Stat(candidate); err == nil {
+				return candidate
+			}
+			candidate = filepath.Join(
+				projectsDir, projectEntry.Name(), "sessions",
+				"subagents", rawID+".jsonl",
 			)
 			if _, err := os.Stat(candidate); err == nil {
 				return candidate

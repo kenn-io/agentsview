@@ -308,7 +308,7 @@ func (p *piProvider) Parse(
 	}
 	sess, msgs, err := parsePiLikeSessionContext(
 		ctx, path, req.Source.ProjectHint, machine, p.Def.Type, p.Def.IDPrefix,
-		p.parentHeaderLookup(ctx, resolver), resolver,
+		p.parentHeaderLookup(ctx, resolver), resolver, p.sidecarLookup(ctx, resolver),
 	)
 	if err != nil {
 		// Hosted raw capture uploads physical .jsonl files without header filtering,
@@ -357,13 +357,32 @@ func (p *piProvider) filterDiscoveredSources(sources []parser.SourceRef) []parse
 }
 
 func newPiSourceSet(agent parser.AgentType, roots []string) sourceset.JSONLSourceSet {
-	// Prime Agent writes current sessions directly under its flat sessions
-	// root. Its producer migrates the older per-project layout before normal
-	// session listing, so discovery mirrors the current persisted boundary.
+	// Prime Agent writes main sessions directly under its flat sessions root
+	// and delegated RLM child sessions under sibling
+	// session-artifacts/<parent>/<child>/*.jsonl. Keep flat sessions roots
+	// non-descending so legacy per-project layouts stay excluded while
+	// session-artifacts roots discover child transcripts.
 	if agent == parser.AgentPrimeAgent {
 		return sourceset.NewJSONLSourceSet(agent, roots,
+			sourceset.WithRecursive(),
 			sourceset.WithFollowSymlinkFiles(),
-			sourceset.WithIncludePath(isPiSourcePath),
+			sourceset.WithDescendPath(primeAgentDescendPath),
+			sourceset.WithIncludePath(isPrimeAgentSourcePath),
+			sourceset.WithProjectHint(func(root, path string) string { return "" }),
+			sourceset.WithSessionIDFromPath(piSessionIDFromPath),
+			sourceset.WithContentHashing(),
+		)
+	}
+
+	// OMO writes main sessions under ~/.omo/agent/sessions and delegated
+	// senpi-task child sessions under
+	// ~/.omo/agent/projects/<project>/senpi-task/children/<task>/sessions/<task>/*.jsonl.
+	if agent == parser.AgentOMO {
+		return sourceset.NewJSONLSourceSet(agent, roots,
+			sourceset.WithRecursive(),
+			sourceset.WithSymlinkFollowing(),
+			sourceset.WithDescendPath(omoDescendPath),
+			sourceset.WithIncludePath(isOMOSourcePath),
 			sourceset.WithProjectHint(func(root, path string) string { return "" }),
 			sourceset.WithSessionIDFromPath(piSessionIDFromPath),
 			sourceset.WithContentHashing(),
@@ -373,9 +392,9 @@ func newPiSourceSet(agent parser.AgentType, roots []string) sourceset.JSONLSourc
 	// Pi's native session-dir override writes transcripts directly into the
 	// chosen directory, and default homes group them by project. The
 	// pi-subagents extension nests subagent runs several levels below the
-	// project directory, so transcript depth is not capped. OMO, StepCode,
-	// and Direct API reuse Pi's JSONL format and layout, so they share the set.
-	if agent == parser.AgentPi || agent == parser.AgentOMO || agent == parser.AgentStepCode ||
+	// project directory, so transcript depth is not capped. StepCode and
+	// Direct API reuse Pi's JSONL format and layout, so they share the set.
+	if agent == parser.AgentPi || agent == parser.AgentStepCode ||
 		agent == parser.AgentDirectAPI {
 		return sourceset.NewJSONLSourceSet(agent, roots,
 			sourceset.WithRecursive(),
@@ -418,6 +437,92 @@ func newPiSourceSet(agent parser.AgentType, roots []string) sourceset.JSONLSourc
 
 func isPiSourcePath(root, path string) bool {
 	return strings.HasSuffix(filepath.Base(path), ".jsonl")
+}
+
+func isPrimeAgentArtifactsRoot(root string) bool {
+	return filepath.Base(filepath.Clean(root)) == "session-artifacts"
+}
+
+func primeAgentDescendPath(root, path string) bool {
+	rel, ok := parser.RelUnder(root, path)
+	if !ok || rel == "." {
+		return false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if isPrimeAgentArtifactsRoot(root) {
+		return len(parts) <= 2
+	}
+	return len(parts) <= 3 && parts[0] == "session-artifacts"
+}
+
+func isPrimeAgentSourcePath(root, path string) bool {
+	if !isPiSourcePath(root, path) {
+		return false
+	}
+	rel, ok := parser.RelUnder(root, path)
+	if !ok {
+		return false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if isPrimeAgentArtifactsRoot(root) {
+		return len(parts) == 3 && parts[0] != "" && parts[1] != ""
+	}
+	if len(parts) == 4 && parts[0] == "session-artifacts" && parts[1] != "" && parts[2] != "" {
+		return true
+	}
+	return len(parts) == 1
+}
+
+func isOMOProjectsRoot(root string) bool {
+	return filepath.Base(filepath.Clean(root)) == "projects"
+}
+
+func omoDescendPath(root, path string) bool {
+	if !isOMOProjectsRoot(root) {
+		return filepath.Base(path) != "subagent-artifacts"
+	}
+	rel, ok := parser.RelUnder(root, path)
+	if !ok || rel == "." {
+		return false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	switch len(parts) {
+	case 1:
+		return parts[0] != ""
+	case 2:
+		return parts[1] == "senpi-task"
+	case 3:
+		return parts[1] == "senpi-task" && parts[2] == "children"
+	case 4:
+		return parts[1] == "senpi-task" && parts[2] == "children" && parts[3] != ""
+	case 5:
+		return parts[1] == "senpi-task" && parts[2] == "children" && parts[3] != "" && parts[4] == "sessions"
+	case 6:
+		return parts[1] == "senpi-task" && parts[2] == "children" && parts[3] != "" && parts[4] == "sessions" && parts[5] == parts[3]
+	default:
+		return false
+	}
+}
+
+func isOMOSourcePath(root, path string) bool {
+	if !isPiSourcePath(root, path) {
+		return false
+	}
+	if !isOMOProjectsRoot(root) {
+		return isPiSourcePathAtAnyDepth(root, path)
+	}
+	rel, ok := parser.RelUnder(root, path)
+	if !ok {
+		return false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	return len(parts) == 7 &&
+		parts[0] != "" &&
+		parts[1] == "senpi-task" &&
+		parts[2] == "children" &&
+		parts[3] != "" &&
+		parts[4] == "sessions" &&
+		parts[5] == parts[3]
 }
 
 // isPiSourcePathAtAnyDepth accepts a Pi transcript anywhere under a configured

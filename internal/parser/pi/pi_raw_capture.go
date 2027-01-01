@@ -409,3 +409,45 @@ func (p *piProvider) parentHeaderLookup(ctx context.Context, resolve func(string
 		return "", false
 	}
 }
+
+func (p *piProvider) sidecarLookup(ctx context.Context, resolve func(string) (string, bool)) piSidecarReader {
+	if p.Config.PathRewriter == nil {
+		return nil
+	}
+	return func(target string) ([]byte, bool) {
+		if ctx.Err() != nil {
+			return nil, false
+		}
+		if resolve != nil {
+			if local, ok := resolve(target); ok {
+				target = local
+			}
+		}
+		for _, root := range p.Config.Roots {
+			rel, ok := parser.RelUnder(root, target)
+			if !ok {
+				continue
+			}
+			directory, err := os.OpenRoot(root)
+			if err != nil {
+				return nil, false
+			}
+			defer directory.Close()
+			file, err := directory.Open(rel)
+			if err != nil {
+				return nil, false
+			}
+			defer file.Close()
+			info, err := file.Stat()
+			if err != nil || !info.Mode().IsRegular() {
+				return nil, false
+			}
+			data, err := io.ReadAll(ctxio.Reader{Context: ctx, Reader: file})
+			if err != nil {
+				return nil, false
+			}
+			return data, true
+		}
+		return nil, false
+	}
+}

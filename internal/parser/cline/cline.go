@@ -746,13 +746,20 @@ func isValidClineTeammateSubagentName(name string) bool {
 func clineTeammateSessionID(
 	parentSessionID, filename string, rawFile clineMessagesFile,
 ) string {
-	fallback := parentSessionID + "__teamtask__" +
-		strings.TrimSuffix(filename, ".messages.json")
+	base := strings.TrimSuffix(filename, ".messages.json")
+	infix := "__teamtask__"
+	if strings.HasPrefix(base, "agent_") && !strings.Contains(base, "__") {
+		infix = "__subagent__"
+	}
+	fallback := parentSessionID + infix + base
 	candidate := rawFile.SessionID
 	if candidate == "" && rawFile.Origin != nil {
 		candidate = rawFile.Origin.SessionID
 	}
-	rest, ok := strings.CutPrefix(candidate, parentSessionID+"__teamtask__")
+	rest, ok := strings.CutPrefix(candidate, parentSessionID+infix)
+	if !ok && infix == "__subagent__" {
+		rest, ok = strings.CutPrefix(candidate, parentSessionID+"__teamtask__")
+	}
 	if !ok || rest == "" {
 		return fallback
 	}
@@ -817,14 +824,21 @@ func parseClineTeammates(
 		if err := json.Unmarshal(data, &rawFile); err != nil {
 			return nil, nil, fmt.Errorf("parsing cline teammate %s: %w", teammatePath, err)
 		}
+		base := strings.TrimSuffix(filename, ".messages.json")
+		isSubagentFile := strings.HasPrefix(base, "agent_") && !strings.Contains(base, "__")
 		var subagent string
 		if rawFile.Origin != nil && rawFile.Origin.Subagent != "" {
 			if !isValidClineTeammateSubagentName(rawFile.Origin.Subagent) {
 				continue
 			}
 			subagent = rawFile.Origin.Subagent
+		} else if isSubagentFile {
+			if !isValidClineTeammateSubagentName(base) {
+				continue
+			}
+			subagent = base
 		} else {
-			parts := strings.Split(strings.TrimSuffix(filename, ".messages.json"), "__")
+			parts := strings.Split(base, "__")
 			if len(parts) == 0 || !isValidClineTeammateSubagentName(parts[0]) {
 				continue
 			}
@@ -879,6 +893,10 @@ func parseClineTeammates(
 		if sourceSessionID == "" {
 			sourceSessionID = rawSessionID
 		}
+		sessionTitle := "Teammate: " + subagent
+		if isSubagentFile {
+			sessionTitle = "Subagent: " + subagent
+		}
 		subSess := &parser.ParsedSession{
 			ID:               fullSessionID,
 			Project:          parentSess.Project,
@@ -889,7 +907,7 @@ func parseClineTeammates(
 			ParentSessionID:  parentLink,
 			RelationshipType: parser.RelSubagent,
 			FirstMessage:     firstMsg,
-			SessionName:      "Teammate: " + subagent,
+			SessionName:      sessionTitle,
 			StartedAt:        startedAt,
 			EndedAt:          endedAt,
 			MessageCount:     len(parsedMessages),

@@ -281,6 +281,38 @@ func applyVibeMetadata(ctx context.Context, result *parser.ParseResult, dir stri
 		}
 	}
 
+	// Vibe 2 stores subagents under <parent_session>/agents/<subagent>/.
+	// Mark them as subagents and resolve the parent ID (plus fallback cwd/project)
+	// from the enclosing session directory when meta.json omits them.
+	if filepath.Base(filepath.Dir(dir)) == "agents" {
+		parentDir := filepath.Dir(filepath.Dir(dir))
+		parentMeta, parentErr := parseVibeMetadata(filepath.Join(parentDir, "meta.json"))
+		if result.Session.ParentSessionID == "" {
+			parentID := ""
+			if parentErr == nil && parentMeta.SessionID != "" {
+				parentID = parentMeta.SessionID
+			} else if idMeta, err := parseVibeIdentityMetadata(filepath.Join(parentDir, "meta.json")); err == nil && idMeta.SessionID != "" {
+				parentID = idMeta.SessionID
+			} else {
+				parentID = filepath.Base(parentDir)
+			}
+			if parentID != "" && "vibe:"+parentID != result.Session.ID {
+				result.Session.ParentSessionID = "vibe:" + parentID
+			}
+		}
+		if result.Session.ParentSessionID != "" {
+			result.Session.RelationshipType = parser.RelSubagent
+		}
+		if result.Session.Cwd == "" && parentErr == nil && parentMeta.WorkingDir != "" {
+			result.Session.Cwd = parentMeta.WorkingDir
+			if p := parser.ExtractProjectFromCwdWithBranchContext(
+				ctx, parentMeta.WorkingDir, parentMeta.GitBranch,
+			); p != "" {
+				result.Session.Project = p
+			}
+		}
+	}
+
 	return sessionModel, sessionStats, hasMetaData, nil
 }
 

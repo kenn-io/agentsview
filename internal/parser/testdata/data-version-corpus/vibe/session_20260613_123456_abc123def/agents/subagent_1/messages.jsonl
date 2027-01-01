@@ -1,0 +1,2 @@
+{"role": "user", "content": "Inspect README formatting", "message_id": "sub_001"}
+{"role": "assistant", "content": "Formatting looks valid.", "message_id": "sub_002"}

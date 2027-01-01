@@ -65,8 +65,8 @@ func ValidClineSessionID(sessionID string) bool {
 }
 
 // IsClineTeammateMessagesFile reports whether filename represents a Cline
-// teammate subagent transcript (e.g. "<agentId>__<suffix>.messages.json")
-// belonging to the session directory.
+// teammate or subagent transcript (e.g. "<agentId>__<suffix>.messages.json" or
+// "agent_<uuid>.messages.json") belonging to the session directory.
 func IsClineTeammateMessagesFile(sessionID, filename string) bool {
 	if !strings.HasSuffix(filename, ".messages.json") {
 		return false
@@ -78,6 +78,9 @@ func IsClineTeammateMessagesFile(sessionID, filename string) bool {
 	if base == "" || strings.HasPrefix(base, ".") || strings.HasPrefix(base, "_") ||
 		strings.ContainsAny(base, "\\/:\x00") || !parser.IsSafeSinglePathComponent(base) {
 		return false
+	}
+	if rest, ok := strings.CutPrefix(base, "agent_"); ok && rest != "" && !strings.Contains(rest, "__") {
+		return true
 	}
 	idx := strings.Index(base, "__")
 	if idx <= 0 || idx+2 >= len(base) || strings.HasSuffix(base, "__") {
@@ -286,6 +289,11 @@ func clineFindFile(root, rawID string) (sourceset.SingleFileMatch, bool) {
 	}
 	sessionID := rawID
 	if before, suffix, found := strings.Cut(rawID, "__teamtask__"); found {
+		if suffix == "" {
+			return sourceset.SingleFileMatch{}, false
+		}
+		sessionID = before
+	} else if before, suffix, found := strings.Cut(rawID, "__subagent__"); found {
 		if suffix == "" {
 			return sourceset.SingleFileMatch{}, false
 		}

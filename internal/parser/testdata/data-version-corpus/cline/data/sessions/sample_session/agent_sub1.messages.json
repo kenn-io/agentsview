@@ -1,0 +1,33 @@
+{
+  "messages": [
+    {
+      "id": "sub_user_001",
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Verify calibration constants in optics.py"
+        }
+      ],
+      "ts": 1789034410000
+    },
+    {
+      "id": "sub_asst_001",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Calibration constants verified."
+        }
+      ],
+      "ts": 1789034420000,
+      "model": "claude-sonnet-4-5",
+      "metrics": {
+        "inputTokens": 120,
+        "outputTokens": 40,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0
+      }
+    }
+  ]
+}

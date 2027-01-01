@@ -242,6 +242,24 @@ func (p *openHandsProvider) parseSession(
 		return nil, nil, nil
 	}
 
+	var parentSessionID string
+	var relationshipType parser.RelationshipType
+	if filepath.Base(filepath.Dir(sessionDir)) == "subagents" {
+		parentDir := filepath.Dir(filepath.Dir(sessionDir))
+		parentBase := readOpenHandsJSON(filepath.Join(parentDir, "base_state.json"))
+		parentID := parentBase.Get("id").Str
+		if parentID == "" {
+			parentID = normalizeOpenHandsSessionID(filepath.Base(parentDir))
+		}
+		if parentID != "" && parentID != sessionID {
+			parentSessionID = "openhands:" + parentID
+			relationshipType = parser.RelSubagent
+		}
+		if cwd == "" {
+			cwd = openHandsBaseStateCwd(parentBase)
+		}
+	}
+
 	project := ""
 	if cwd != "" {
 		project = parser.ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
@@ -255,6 +273,8 @@ func (p *openHandsProvider) parseSession(
 		Project:          project,
 		Machine:          machine,
 		Agent:            parser.AgentOpenHands,
+		ParentSessionID:  parentSessionID,
+		RelationshipType: relationshipType,
 		Cwd:              cwd,
 		FirstMessage:     firstMessage,
 		StartedAt:        startedAt,

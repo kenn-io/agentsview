@@ -34,7 +34,7 @@ func TestOpenHandsProviderSourceMethods(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, plan.Roots, 1)
 	assert.Equal(t, root, plan.Roots[0].Path)
-	assert.False(t, plan.Roots[0].Recursive)
+	assert.True(t, plan.Roots[0].Recursive)
 	assert.NotEmpty(t, plan.Roots[0].DebounceKey)
 
 	discovered, err := provider.Discover(t.Context())

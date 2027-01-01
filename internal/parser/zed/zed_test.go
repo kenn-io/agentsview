@@ -243,12 +243,14 @@ func TestParseZedSessions_ZstdAndFiltersChildren(t *testing.T) {
 	if err != nil {
 		require.FailNowf(t, "test failed", "ParseZedSessions: %v", err)
 	}
-	if len(results) != 1 || results[0].Session.ID != "zed:parent" {
-		require.FailNowf(t, "test failed", "results = %+v", results)
-	}
-	if results[0].Messages[0].Content != "Hello" {
-		require.FailNowf(t, "test failed", "message = %+v", results[0].Messages[0])
-	}
+	require.Len(t, results, 2)
+	assert.Equal(t, "zed:parent", results[0].Session.ID)
+	assert.Empty(t, results[0].Session.ParentSessionID)
+	assert.Equal(t, "Hello", results[0].Messages[0].Content)
+	assert.Equal(t, "zed:child", results[1].Session.ID)
+	assert.Equal(t, "zed:parent", results[1].Session.ParentSessionID)
+	assert.Equal(t, parser.RelSubagent, results[1].Session.RelationshipType)
+	assert.Equal(t, "skip", results[1].Messages[0].Content)
 }
 
 func TestParseZedSessions_LegacyFiveColumnSchema(t *testing.T) {

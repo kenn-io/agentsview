@@ -1,0 +1,12 @@
+{
+  "session_id": "subagent-vibe-001",
+  "start_time": "2026-06-13T11:00:10Z",
+  "end_time": "2026-06-13T11:00:20Z",
+  "model": "mistral-medium-3.5",
+  "stats": {
+    "steps": 2,
+    "session_prompt_tokens": 80,
+    "session_completion_tokens": 25
+  },
+  "total_messages": 2
+}

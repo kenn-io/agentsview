@@ -1,0 +1,3 @@
+{"type":"session","version":3,"id":"omo-child-1","timestamp":"2025-01-01T10:00:05Z","cwd":"/workspace/code/my-project"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:06Z","message":{"role":"user","content":"Audit login flow"}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2025-01-01T10:00:07Z","message":{"role":"assistant","content":[{"type":"text","text":"Login flow checked."}],"model":"claude-sonnet-4-5","usage":{"input":150,"output":60}}}

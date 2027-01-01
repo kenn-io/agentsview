@@ -71,7 +71,7 @@ func reasonixWatchRoots(roots, watchSubdirs []string) []parser.WatchRoot {
 			out = append(out, parser.WatchRoot{
 				Path:         watchPath,
 				Recursive:    true,
-				IncludeGlobs: []string{"*.jsonl", "*.jsonl.meta"},
+				IncludeGlobs: []string{"*.jsonl", "*.jsonl.meta", "*.meta.json"},
 				DebounceKey:  string(parser.AgentReasonix) + ":" + sub + ":" + watchPath,
 			})
 		}
@@ -85,6 +85,8 @@ func ReasonixCheckpoint(path string) (string, bool) {
 		path = stem + ".jsonl"
 	} else if strings.HasSuffix(path, ".jsonl.meta") {
 		path = strings.TrimSuffix(path, ".meta")
+	} else if stem, ok := strings.CutSuffix(path, ".meta.json"); ok {
+		path = stem + ".jsonl"
 	} else {
 		return path, strings.HasSuffix(path, ".jsonl")
 	}
@@ -126,7 +128,7 @@ func reasonixFindFile(root, rawID string) (sourceset.SingleFileMatch, bool) {
 // ReasonixSourceStat includes sidecar writes in both sync and provider freshness checks.
 func ReasonixSourceStat(path string, info os.FileInfo) (int64, int64) {
 	size, mtime := info.Size(), info.ModTime().UnixNano()
-	for _, sidecar := range []string{path + ".meta", reasonixEventPath(path)} {
+	for _, sidecar := range []string{path + ".meta", reasonixSubagentMetaPath(path), reasonixEventPath(path)} {
 		if stat, err := os.Stat(sidecar); err == nil && !stat.IsDir() {
 			size += stat.Size()
 			mtime = max(mtime, stat.ModTime().UnixNano())
@@ -205,6 +207,7 @@ func hashReasonixSourceFile(ctx context.Context, path string) (string, error) {
 
 	for _, sidecar := range []struct{ path, marker string }{
 		{path + ".meta", "\x00reasonix-meta\x00"},
+		{reasonixSubagentMetaPath(path), "\x00reasonix-subagent-meta\x00"},
 		{reasonixEventPath(path), "\x00reasonix-events\x00"},
 	} {
 		file, err := os.Open(sidecar.path)
@@ -233,9 +236,11 @@ func reasonixLayoutProject(parts []string) (string, bool) {
 		return parts[1], true
 	}
 	// Project sessions: projects/{project}/sessions/{id}/{id}.jsonl
-	if len(parts) == 5 && parts[0] == "projects" && parts[2] == "sessions" {
+	// or project subagents: projects/{project}/sessions/subagents/{id}.jsonl
+	if len(parts) == 5 && parts[0] == "projects" && parts[2] == "sessions" &&
+		strings.HasSuffix(parts[4], ".jsonl") {
 		base := strings.TrimSuffix(parts[4], ".jsonl")
-		if base != "" && parts[3] == base {
+		if base != "" && (parts[3] == "subagents" || parts[3] == base) {
 			return parts[1], true
 		}
 	}
@@ -277,6 +282,7 @@ func reasonixProviderCapabilities() parser.Capabilities {
 			FirstMessage:         parser.CapabilitySupported,
 			SessionName:          parser.CapabilitySupported,
 			Cwd:                  parser.CapabilitySupported,
+			Relationships:        parser.CapabilitySupported,
 			Thinking:             parser.CapabilitySupported,
 			ToolCalls:            parser.CapabilitySupported,
 			ToolResults:          parser.CapabilitySupported,

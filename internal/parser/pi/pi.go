@@ -32,8 +32,10 @@ func parsePiLikeSession(
 	idPrefix string,
 ) (*parser.ParsedSession, []parser.ParsedMessage, error) {
 	read := PiHeaderLookup(func(p string) (string, bool) { return PiSessionHeader(ctx, p) })
-	return parsePiLikeSessionContext(ctx, path, project, machine, agent, idPrefix, read, nil)
+	return parsePiLikeSessionContext(ctx, path, project, machine, agent, idPrefix, read, nil, nil)
 }
+
+type piSidecarReader func(path string) ([]byte, bool)
 
 func parsePiLikeSessionContext(
 	ctx context.Context,
@@ -42,6 +44,7 @@ func parsePiLikeSessionContext(
 	idPrefix string,
 	read PiHeaderLookup,
 	resolve func(string) (string, bool),
+	readSidecar piSidecarReader,
 ) (*parser.ParsedSession, []parser.ParsedMessage, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -95,9 +98,15 @@ func parsePiLikeSessionContext(
 		project = parser.ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
 	}
 
-	parentSessionID, isOMPSubagent, isPiSubagent, parentFound := resolvePiLineage(
-		path, headerLine, agent, idPrefix, read, resolve,
+	parentSessionID, isOMPSubagent, isPiSubagent, parentFound := resolvePiLineageWithSidecar(
+		path, headerLine, agent, idPrefix, read, resolve, readSidecar,
 	)
+	var omoTaskName string
+	if agent == parser.AgentOMO {
+		if stateDir, taskID, ok := omoDelegatedTaskInfo(path); ok {
+			_, omoTaskName = readOMOTaskRecord(stateDir, taskID, readSidecar)
+		}
+	}
 	// Parent header reads stop at cancellation and report no header, so a
 	// lineage built after it is not trusted.
 	if err := ctx.Err(); err != nil {
@@ -390,6 +399,9 @@ func parsePiLikeSessionContext(
 	if isOMPSubagent && sessionName == "" {
 		sessionName = strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	}
+	if agent == parser.AgentOMO && sessionName == "" && omoTaskName != "" {
+		sessionName = omoTaskName
+	}
 
 	// V1 fallback: derive session ID from filename.
 	if isV1 || sessionID == "" {
@@ -446,6 +458,24 @@ func parsePiLikeSessionContext(
 	}
 	if isOMPSubagent || isPiSubagent || (agent == parser.AgentStepCode && isStepCodeChildSessionID(sessionID)) {
 		sess.RelationshipType = parser.RelSubagent
+	}
+
+	// Older Prime Agent builds already rolled child token usage into the
+	// parent transcript via child_usage_attributed entries. When the parent
+	// transcript carries that entry, keep the child transcript archived and
+	// linked to its parent while suppressing child token totals so usage is
+	// not counted twice.
+	if agent == parser.AgentPrimeAgent {
+		if artifactsDir, parentRawID, ok := primeAgentArtifactParent(path); ok &&
+			primeParentHasAttributedChildUsage(ctx, artifactsDir, parentRawID, resolve, readSidecar) {
+			for i := range messages {
+				messages[i].TokenUsage = nil
+				messages[i].OutputTokens = 0
+				messages[i].HasOutputTokens = false
+				messages[i].ContextTokens = 0
+				messages[i].HasContextTokens = false
+			}
+		}
 	}
 
 	parser.AccumulateMessageTokenUsage(sess, messages)
@@ -1205,6 +1235,17 @@ func resolvePiLineage(
 	read PiHeaderLookup,
 	resolve func(string) (string, bool),
 ) (string, bool, bool, bool) {
+	return resolvePiLineageWithSidecar(path, headerLine, agent, idPrefix, read, resolve, nil)
+}
+
+func resolvePiLineageWithSidecar(
+	path, headerLine string,
+	agent parser.AgentType,
+	idPrefix string,
+	read PiHeaderLookup,
+	resolve func(string) (string, bool),
+	readSidecar piSidecarReader,
+) (string, bool, bool, bool) {
 	sessionID := gjson.Get(headerLine, "id").Str
 	// OMP's directory layout identifies subagents independently of whether
 	// their headers also carry lineage.
@@ -1267,7 +1308,192 @@ func resolvePiLineage(
 		}
 	}
 
+	// Prime Agent saves RLM child sessions under
+	// <agent_dir>/session-artifacts/<parent_session_id>/<child_id>/*.jsonl.
+	if agent == parser.AgentPrimeAgent {
+		if artifactsDir, parentRawID, ok := primeAgentArtifactParent(path); ok {
+			isPiSubagent = true
+			if parentSessionID == "" {
+				parentPath := filepath.Join(filepath.Dir(artifactsDir), "sessions", parentRawID+".jsonl")
+				if resolvedID := read.TranscriptID(parentPath, false); resolvedID != "" {
+					parentSessionID = idPrefix + resolvedID
+				} else {
+					parentSessionID = idPrefix + parentRawID
+				}
+			}
+		}
+	}
+
+	// OMO saves senpi-task child sessions under
+	// <state_dir>/children/<task_id>/sessions/<task_id>/*.jsonl with task
+	// metadata in <state_dir>/tasks/<task_id>.json.
+	if agent == parser.AgentOMO {
+		if stateDir, taskID, ok := omoDelegatedTaskInfo(path); ok {
+			isPiSubagent = true
+			if parentSessionID == "" {
+				if taskParent, _ := readOMOTaskRecord(stateDir, taskID, readSidecar); taskParent != "" {
+					parentSessionID = idPrefix + taskParent
+				}
+			}
+		}
+	}
+
 	return parentSessionID, isOMPSubagent, isPiSubagent, parentFound
+}
+
+// primeAgentArtifactParent parses a Prime Agent RLM child transcript path of
+// the form .../<agent_dir>/session-artifacts/<parent_id>/<child_id>/<file>.jsonl.
+func primeAgentArtifactParent(path string) (artifactsDir, parentRawID string, ok bool) {
+	childDir := filepath.Dir(filepath.Clean(path))
+	parentDir := filepath.Dir(childDir)
+	artifactsDir = filepath.Dir(parentDir)
+	if filepath.Base(artifactsDir) != "session-artifacts" {
+		return "", "", false
+	}
+	parentRawID = filepath.Base(parentDir)
+	childID := filepath.Base(childDir)
+	if parentRawID == "" || parentRawID == "." || childID == "" || childID == "." {
+		return "", "", false
+	}
+	return artifactsDir, parentRawID, true
+}
+
+func primeParentHasAttributedChildUsage(
+	ctx context.Context,
+	artifactsDir, parentRawID string,
+	resolve func(string) (string, bool),
+	readSidecar piSidecarReader,
+) bool {
+	baseDir := filepath.Dir(artifactsDir)
+	candidateDirs := []string{
+		filepath.Join(baseDir, "sessions"),
+		baseDir,
+	}
+	for _, dir := range candidateDirs {
+		directPath := filepath.Join(dir, parentRawID+".jsonl")
+		if resolve != nil {
+			if local, ok := resolve(directPath); ok {
+				directPath = local
+			}
+		}
+		if piFileHasChildUsageAttributed(ctx, directPath, readSidecar) {
+			return true
+		}
+		if readSidecar != nil {
+			continue
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return false
+			}
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+				continue
+			}
+			candidate := filepath.Join(dir, entry.Name())
+			if candidate == directPath {
+				continue
+			}
+			headerID, ok := piSessionHeaderID(ctx, candidate)
+			if !ok || headerID != parentRawID {
+				continue
+			}
+			if piFileHasChildUsageAttributed(ctx, candidate, nil) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func piFileHasChildUsageAttributed(
+	ctx context.Context,
+	path string,
+	readSidecar piSidecarReader,
+) bool {
+	var r io.Reader
+	if readSidecar != nil {
+		data, ok := readSidecar(path)
+		if !ok {
+			return false
+		}
+		r = strings.NewReader(string(data))
+	} else {
+		f, err := os.Open(path)
+		if err != nil {
+			return false
+		}
+		defer f.Close()
+		r = f
+	}
+	lr := parser.NewLineReaderContext(ctx, r, parser.MaxLineSize)
+	defer parser.ReleaseLineReader(lr)
+	for {
+		line, ok := lr.Next()
+		if !ok {
+			return false
+		}
+		if !strings.Contains(line, "child_usage_attributed") {
+			continue
+		}
+		if gjson.Valid(line) && gjson.Get(line, "type").Str == "child_usage_attributed" {
+			return true
+		}
+	}
+}
+
+// omoDelegatedTaskInfo parses an OMO senpi-task child transcript path of the
+// form .../<state_dir>/children/<task_id>/sessions/<task_id>/<file>.jsonl.
+func omoDelegatedTaskInfo(path string) (stateDir, taskID string, ok bool) {
+	sessionTaskDir := filepath.Dir(filepath.Clean(path))
+	sessionsDir := filepath.Dir(sessionTaskDir)
+	childTaskDir := filepath.Dir(sessionsDir)
+	childrenDir := filepath.Dir(childTaskDir)
+	stateDir = filepath.Dir(childrenDir)
+	if filepath.Base(sessionsDir) != "sessions" || filepath.Base(childrenDir) != "children" {
+		return "", "", false
+	}
+	taskID = filepath.Base(childTaskDir)
+	if taskID == "" || taskID == "." || filepath.Base(sessionTaskDir) != taskID {
+		return "", "", false
+	}
+	return stateDir, taskID, true
+}
+
+func readOMOTaskRecord(
+	stateDir, taskID string,
+	readSidecar piSidecarReader,
+) (parentSessionID, name string) {
+	recordPath := filepath.Join(stateDir, "tasks", taskID+".json")
+	var data []byte
+	if readSidecar != nil {
+		var ok bool
+		data, ok = readSidecar(recordPath)
+		if !ok {
+			return "", ""
+		}
+	} else {
+		var err error
+		data, err = os.ReadFile(recordPath)
+		if err != nil {
+			return "", ""
+		}
+	}
+	if !gjson.ValidBytes(data) {
+		return "", ""
+	}
+	parentSessionID = strings.TrimSpace(gjson.GetBytes(data, "parent_session_id").Str)
+	if parentSessionID == "" {
+		parentSessionID = strings.TrimSpace(gjson.GetBytes(data, "root_session_id").Str)
+	}
+	name = strings.TrimSpace(gjson.GetBytes(data, "name").Str)
+	if name == "" {
+		name = strings.TrimSpace(gjson.GetBytes(data, "agent_type").Str)
+	}
+	return parentSessionID, name
 }
 
 // PiHeaderLookup confines reads during hosted replay or records physical
