@@ -1,0 +1,15 @@
+{
+  "version": 294,
+  "digest": "98de1ce05c285b2d8321a072a78915d8e34f0d12a3d9beeff04f082d866558f6",
+  "providers": {
+    "claude": {
+      "project-damaged/damaged-trailing.jsonl": "de0371cef9d8565e4a0ee5a2bf315be2beddef35588c879423b8b1361918aa08"
+    },
+    "codex": {
+      "2026/10/01/rollout-2026-10-01T10-00-00-70707070-7070-4707-8707-707070707070.jsonl": "c2b115e1200c52588be9eac5ee83862e9d0dcd4c2e0aa78904b073d27929c53a"
+    },
+    "pi": {
+      "encoded-cwd/session-damaged-trailing.jsonl": "70d9abaaa54fb24cefed08913d2049f63c215a67f13310362eced3701edb9e2d"
+    }
+  }
+}

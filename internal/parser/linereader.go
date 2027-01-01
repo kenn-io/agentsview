@@ -2,11 +2,14 @@ package parser
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sync"
 
 	"github.com/tidwall/gjson"
@@ -284,6 +287,117 @@ func NestsTooDeep[T string | []byte](line T) bool {
 	return false
 }
 
+// RecoverTrailingJSONObjectsBytes extracts one or more complete JSON objects
+// from the end of a malformed JSONL line, such as a complete message appended
+// directly after a cut-off entry when a write stopped mid-line without a
+// newline. Returns nil when no complete trailing JSON object can be recovered.
+//
+// Lines whose trailing value is a syntactically valid prefix of an unclosed
+// JSON container (including a genuine cut immediately after ':' or '[') are
+// intentionally left unsplit so nested subagent or tool payloads inside
+// truncated outer envelopes are never promoted to top-level transcript records.
+//
+// Call this only after the full line has already failed JSON validation so
+// valid lines pay zero scanning cost.
+func RecoverTrailingJSONObjectsBytes(line []byte) [][]byte {
+	rest := bytes.TrimSpace(line)
+	if len(rest) < 2 || rest[len(rest)-1] != '}' {
+		return nil
+	}
+	var recovered [][]byte
+	for len(rest) >= 2 && rest[len(rest)-1] == '}' {
+		if isTruncatedJSONPrefix(rest) {
+			break
+		}
+		start := findTrailingJSONObjectStart(rest)
+		if start <= 0 {
+			if start == 0 && len(recovered) > 0 && bytes.IndexByte(rest, ':') > 0 && ValidJSONBytes(rest) {
+				recovered = append(recovered, rest)
+			}
+			break
+		}
+		cand := rest[start:]
+		if bytes.IndexByte(cand, ':') <= 0 || !ValidJSONBytes(cand) {
+			break
+		}
+		recovered = append(recovered, cand)
+		rest = bytes.TrimSpace(rest[:start])
+	}
+	if len(recovered) == 0 {
+		return nil
+	}
+	slices.Reverse(recovered)
+	return recovered
+}
+
+// isTruncatedJSONPrefix reports whether data consists of zero or more complete
+// JSON values followed by a syntactically valid prefix of a JSON value that
+// stopped with unclosed containers (for example a single JSON object missing
+// its final closing '}', or a complete record concatenated with a truncated
+// progress envelope ending at a nested object). Splitting such a line would
+// falsely extract a nested sub-object as a top-level transcript record.
+func isTruncatedJSONPrefix(data []byte) bool {
+	dec := jsontext.NewDecoder(
+		bytes.NewReader(data),
+		jsontext.AllowDuplicateNames(true),
+		jsontext.AllowInvalidUTF8(true),
+	)
+	for {
+		_, err := dec.ReadToken()
+		if err != nil {
+			return dec.StackDepth() > 0 && errors.Is(err, io.ErrUnexpectedEOF)
+		}
+	}
+}
+
+// RecoverTrailingJSONObjects is the string counterpart of
+// RecoverTrailingJSONObjectsBytes.
+func RecoverTrailingJSONObjects(line string) []string {
+	raw := RecoverTrailingJSONObjectsBytes([]byte(line))
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, len(raw))
+	for i, b := range raw {
+		out[i] = string(b)
+	}
+	return out
+}
+
+// findTrailingJSONObjectStart scans backward from the closing '}' at the end
+// of s to locate its matching opening '{' outside JSON string literals.
+// Returns -1 when braces do not balance.
+func findTrailingJSONObjectStart(s []byte) int {
+	depth := 0
+	inString := false
+	for i, c := range slices.Backward(s) {
+		if inString {
+			if c == '"' {
+				bs := 0
+				for j := i - 1; j >= 0 && s[j] == '\\'; j-- {
+					bs++
+				}
+				if bs%2 == 0 {
+					inString = false
+				}
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '}':
+			depth++
+		case '{':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 // ReadJSONLFrom opens a JSONL file, seeks to offset, and
 // calls fn for each valid JSON line. Returns the number of
 // bytes consumed (relative to offset) and any I/O error. The
@@ -329,6 +443,13 @@ func ReadJSONLFromCounting(
 			// Track offset through last valid JSON line
 			// so partial lines at EOF are not skipped.
 			consumed = lr.BytesRead
+		} else if lr.Terminated {
+			if recovered := RecoverTrailingJSONObjects(line); len(recovered) > 0 {
+				for _, rec := range recovered {
+					fn(rec)
+				}
+				consumed = lr.BytesRead
+			}
 		}
 	}
 	return consumed, lr.SkippedLines(), lr.Err()
