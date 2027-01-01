@@ -235,6 +235,7 @@ func (s *Store) attachPatternSources(ctx context.Context, patterns []frictiondb.
 		return fmt.Errorf("loading friction pattern sources: %w", err)
 	}
 	defer rows.Close()
+	var findings []db.FrictionFinding
 	for rows.Next() {
 		var f db.FrictionFinding
 		var ord sql.NullInt64
@@ -245,9 +246,13 @@ func (s *Store) attachPatternSources(ctx context.Context, patterns []frictiondb.
 			v := int(ord.Int64)
 			f.MessageOrdinal = &v
 		}
-		frictiondb.AttachPatternSource(patterns, f, byFP, bySession)
+		findings = append(findings, f)
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	frictiondb.AttachPatternSources(patterns, findings, byFP, bySession)
+	return nil
 }
 
 var _ frictiondb.FrictionReader = (*Store)(nil)

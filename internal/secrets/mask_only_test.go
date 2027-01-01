@@ -543,4 +543,15 @@ func TestANSIColoredSecretsDetectedAndMasked(t *testing.T) {
 		assert.NotContains(t, winMid, ghPat[4:])
 		assert.Contains(t, winMid, "ghp_…v4Hg")
 	})
+
+	t.Run("unrelated ANSI code preserves rule precedence on identical spans", func(t *testing.T) {
+		t.Parallel()
+		// jwt precedes high-entropy-assignment in rules; an unrelated ANSI
+		// reset elsewhere in the text must not flip the mask from "eyJ…" to "…xxxx".
+		jwt := "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkFsaWNlIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+		plain := "TOKEN=" + jwt
+		withANSI := "\x1b[0m" + plain
+		assert.Equal(t, "\x1b[0m"+Redact(plain), Redact(withANSI))
+		assert.Contains(t, Redact(withANSI), "eyJ…")
+	})
 }

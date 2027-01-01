@@ -1285,20 +1285,24 @@ func TestGetMessages_MasksDetectedSecrets(t *testing.T) {
 	dbtest.SeedMessages(t, d,
 		db.Message{
 			SessionID: "msg-secret", Ordinal: 0, Role: "assistant",
-			Content:      strings.Repeat("a", 40) + " curl -H 'Authorization: token " + pat + "' " + strings.Repeat("b", 40),
+			// Place pat at rune 50 (19 + 31) so MaxCharsPerMessage=55 cuts right
+			// inside both the raw token and the masked "ghp_…v4Hg" span.
+			Content:      strings.Repeat("a", 19) + " curl -H 'Authorization: token " + pat + "' " + strings.Repeat("b", 40),
 			DialogueText: &dialogue,
 			HasToolUse:   true,
 		},
 	)
 
-	// Default stored mode masks the token even when truncated across pages.
+	// Default stored mode masks before paging, even when the page boundary splits
+	// right through the token ("ghp_…" on page 1, "v4Hg" on page 2).
 	_, page1, err := ts.getMessages(t.Context(), nil, getMessagesIn{
-		SessionID: "msg-secret", MaxCharsPerMessage: 65,
+		SessionID: "msg-secret", MaxCharsPerMessage: 55,
 	})
 	require.NoError(t, err)
 	require.Len(t, page1.Messages, 1)
-	assert.NotContains(t, page1.Messages[0].Content, pat)
-	assert.NotContains(t, page1.Messages[0].Content, pat[:16])
+	assert.True(t, strings.HasSuffix(page1.Messages[0].Content, "ghp_…"),
+		"page 1 should end mid-mask, got %q", page1.Messages[0].Content)
+	assert.NotContains(t, page1.Messages[0].Content, pat[4:12])
 	assert.True(t, page1.Messages[0].Truncated)
 	require.NotEmpty(t, page1.Messages[0].BodyCursor)
 
@@ -1307,6 +1311,9 @@ func TestGetMessages_MasksDetectedSecrets(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, page2.Messages, 1)
+	assert.True(t, strings.HasPrefix(page2.Messages[0].Content, "v4Hg' "),
+		"page 2 should continue the split masked token, got %q", page2.Messages[0].Content)
+	assert.NotContains(t, page2.Messages[0].Content, pat[4:12])
 	full := page1.Messages[0].Content + page2.Messages[0].Content
 	assert.NotContains(t, full, pat)
 	assert.Contains(t, full, "ghp_…v4Hg")

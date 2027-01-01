@@ -395,31 +395,108 @@ func PatternSourceLookup(patterns []FrictionPattern) (sessionIDs []string, byFP,
 	return sessionIDs, byFP, bySession
 }
 
-// AttachPatternSource matches a candidate finding row against patterns. Exact
-// (session_id, fingerprint) matches win; if a pre-v12 pattern's source finding
-// was recomputed with a masked fingerprint, it still matches by (session_id,
-// kind, message_ordinal) when the stored title shares the masked prefix.
-func AttachPatternSource(patterns []FrictionPattern, f db.FrictionFinding, byFP, bySession map[string][]int) {
-	for _, idx := range byFP[f.Fingerprint] {
-		if patterns[idx].SourceFinding == nil && patterns[idx].LastSubjectID == f.SessionID {
-			copied := f
-			patterns[idx].SourceFinding = &copied
+// AttachPatternSources matches candidate finding rows against patterns in three
+// passes:
+//  1. Exact (session_id, fingerprint) match.
+//  2. Exact redacted-title match at the same (session_id, kind, message_ordinal),
+//     handling pre-v12 patterns whose source finding changed fingerprint on v12
+//     backfill without truncating the secret.
+//  3. Unambiguous masked-prefix match at the same (session_id, kind,
+//     message_ordinal) for pre-v12 patterns whose secret straddled the 80-rune
+//     title cut. Ambiguous prefixes (matching distinct finding titles) are left
+//     unmatched rather than substituting another failure's title.
+func AttachPatternSources(patterns []FrictionPattern, findings []db.FrictionFinding, byFP, bySession map[string][]int) {
+	if len(patterns) == 0 || len(findings) == 0 {
+		return
+	}
+	for i := range findings {
+		f := &findings[i]
+		for _, idx := range byFP[f.Fingerprint] {
+			if patterns[idx].SourceFinding == nil && patterns[idx].LastSubjectID == f.SessionID {
+				copied := *f
+				patterns[idx].SourceFinding = &copied
+			}
 		}
 	}
-	var maskedTitle string
-	var maskedComputed bool
-	for _, idx := range bySession[f.SessionID] {
-		p := &patterns[idx]
-		if p.SourceFinding != nil || p.Kind != f.Kind || !sameOptionalInt(p.LastOrdinal, f.MessageOrdinal) {
+
+	// Lazily compute each finding's canonical masked title only if needed for
+	// still-unmatched patterns.
+	maskedTitles := make([]string, len(findings))
+	maskedReady := make([]bool, len(findings))
+	maskedTitle := func(i int) string {
+		if !maskedReady[i] {
+			maskedTitles[i] = findings[i].MaskedCanonicalTitle()
+			maskedReady[i] = true
+		}
+		return maskedTitles[i]
+	}
+
+	// Pass 2: complete redacted-title match at the same (session, kind, ordinal).
+	redactedPatternTitles := make([]string, len(patterns))
+	redactedReady := make([]bool, len(patterns))
+	redactedPatternTitle := func(idx int) string {
+		if !redactedReady[idx] {
+			redactedPatternTitles[idx] = secrets.Redact(patterns[idx].Title)
+			redactedReady[idx] = true
+		}
+		return redactedPatternTitles[idx]
+	}
+	for i := range findings {
+		f := &findings[i]
+		for _, idx := range bySession[f.SessionID] {
+			p := &patterns[idx]
+			if p.SourceFinding != nil || p.Kind != f.Kind || !sameOptionalInt(p.LastOrdinal, f.MessageOrdinal) {
+				continue
+			}
+			if redactedPatternTitle(idx) == maskedTitle(i) {
+				copied := *f
+				p.SourceFinding = &copied
+			}
+		}
+	}
+
+	// Pass 3: unambiguous prefix match for truncated pre-v12 titles.
+	findingsBySession := make(map[string][]int)
+	for i := range findings {
+		sid := findings[i].SessionID
+		if len(bySession[sid]) > 0 {
+			findingsBySession[sid] = append(findingsBySession[sid], i)
+		}
+	}
+	for sid, patternIdxs := range bySession {
+		candIdxs := findingsBySession[sid]
+		if len(candIdxs) == 0 {
 			continue
 		}
-		if !maskedComputed {
-			maskedTitle = f.MaskedCanonicalTitle()
-			maskedComputed = true
-		}
-		if titleMatchesMaskedPrefix(p.Title, maskedTitle) {
-			copied := f
-			p.SourceFinding = &copied
+		for _, idx := range patternIdxs {
+			p := &patterns[idx]
+			if p.SourceFinding != nil {
+				continue
+			}
+			var matched *db.FrictionFinding
+			var matchTitle string
+			ambiguous := false
+			for _, fi := range candIdxs {
+				f := &findings[fi]
+				if p.Kind != f.Kind || !sameOptionalInt(p.LastOrdinal, f.MessageOrdinal) {
+					continue
+				}
+				mt := maskedTitle(fi)
+				if !titleMatchesMaskedPrefix(p.Title, mt) {
+					continue
+				}
+				if matched == nil {
+					matched = f
+					matchTitle = mt
+				} else if mt != matchTitle {
+					ambiguous = true
+					break
+				}
+			}
+			if matched != nil && !ambiguous {
+				copied := *matched
+				p.SourceFinding = &copied
+			}
 		}
 	}
 }
@@ -460,6 +537,7 @@ func (store *Friction) attachPatternSourceChunk(
 		return fmt.Errorf("loading friction pattern sources: %w", err)
 	}
 	defer rows.Close()
+	var findings []db.FrictionFinding
 	for rows.Next() {
 		var f db.FrictionFinding
 		var ord sql.NullInt64
@@ -470,9 +548,13 @@ func (store *Friction) attachPatternSourceChunk(
 			v := int(ord.Int64)
 			f.MessageOrdinal = &v
 		}
-		AttachPatternSource(patterns, f, byFP, bySession)
+		findings = append(findings, f)
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	AttachPatternSources(patterns, findings, byFP, bySession)
+	return nil
 }
 
 var _ FrictionReader = (*Friction)(nil)

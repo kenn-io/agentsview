@@ -1,6 +1,7 @@
 package frictiondb
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -225,4 +226,89 @@ func TestFrictionListHelpers(t *testing.T) {
 	}
 	assert.Empty(t, EncodeFrictionCursor(0))
 	assert.Equal(t, "40", EncodeFrictionCursor(40))
+}
+
+func TestListFrictionPatternsPrefersExactMatchOverEarlierPrefixMatch(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	const (
+		sessionID = "claude:s-exact-first"
+		keyA      = "AKIA" + "7QHWN2DKR4FYPLJM"
+		keyB      = "AKIA" + "9XKV3N8Q2M5RZZZZ"
+	)
+	prefix := strings.Repeat("x", 60) + " token="
+	findingA := db.FrictionFinding{
+		SessionID: sessionID, Kind: "error", Detector: "error", ToolName: "Bash",
+		MessageOrdinal: new(0), CallIndex: new(0), Seq: 0,
+		Text: prefix + keyA + " alpha", RulesVersion: "friction-v11",
+	}
+	findingA.Title = findingA.CanonicalTitle()
+	findingA.Fingerprint = "fl1:exact-a"
+
+	// Inserted after findingA so ORDER BY id DESC returns findingB first.
+	// It shares the same (session_id, kind, message_ordinal) and masked title
+	// prefix ("... token=AKIA") as findingA, so single-pass matching would
+	// attach findingB before findingA arrives.
+	findingB := db.FrictionFinding{
+		SessionID: sessionID, Kind: "error", Detector: "error", ToolName: "Bash",
+		MessageOrdinal: new(0), CallIndex: new(1), Seq: 1,
+		Text: prefix + keyB + " beta", RulesVersion: "friction-v11",
+	}
+	findingB.Title = findingB.CanonicalTitle()
+	findingB.Fingerprint = "fl1:other-b"
+
+	coretest.InsertSession(t, d.DB, sessionID, "project-a")
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, d.DB, sessionID,
+		[]db.FrictionFinding{findingA, findingB}, "friction-v11", "hash-order"))
+	require.NoError(t, d.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: "friction-v11",
+		Revision: 1, SnapshotJSON: []byte(`{}`), SummaryJSON: []byte(`{}`),
+		Markdown: []byte("# md\n"), MarkdownSHA256: "sha", RunID: "run",
+	}, nil, []FrictionPatternUpdate{{
+		Fingerprint: findingA.Fingerprint, Kind: findingA.Kind, Title: findingA.Title,
+		Date: "2026-09-15", SubjectID: sessionID, Ordinal: new(0), Occurrences: 1,
+	}}))
+
+	patterns, _, err := d.ListFrictionPatterns(ctx, FrictionPatternFilter{
+		Fingerprints: []string{findingA.Fingerprint},
+	})
+	require.NoError(t, err)
+	require.Len(t, patterns, 1)
+	masked := patterns[0].Masked()
+	assert.Contains(t, masked.Title, "AKIA…PLJM", "exact fingerprint match must win over earlier prefix match")
+	assert.NotContains(t, masked.Title, "ZZZZ", "must not substitute another finding's title")
+	assert.NotContains(t, masked.Title, keyA[:8], "must mask secret straddling title cut")
+
+	// When both findings at the same ordinal change fingerprints on v12 backfill,
+	// complete masked-title matching keeps each pattern paired with its own error.
+	const (
+		sessionID2 = "claude:s-both-backfilled"
+		shortPre   = "auth error token="
+	)
+	oldA := db.FrictionFinding{
+		SessionID: sessionID2, Kind: "error", Detector: "error", ToolName: "Bash",
+		MessageOrdinal: new(0), Text: shortPre + keyA + " alpha",
+	}
+	oldB := db.FrictionFinding{
+		SessionID: sessionID2, Kind: "error", Detector: "error", ToolName: "Bash",
+		MessageOrdinal: new(0), Text: shortPre + keyB + " beta",
+	}
+	backfilledA := oldA
+	backfilledA.Text = shortPre + "AKIA…PLJM alpha"
+	backfilledA.Title = backfilledA.CanonicalTitle()
+	backfilledA.Fingerprint = "fl1:v12-a"
+	backfilledB := oldB
+	backfilledB.Text = shortPre + "AKIA…ZZZZ beta"
+	backfilledB.Title = backfilledB.CanonicalTitle()
+	backfilledB.Fingerprint = "fl1:v12-b"
+
+	pats := []FrictionPattern{
+		{Fingerprint: "fl1:v11-a", Kind: "error", Title: oldA.CanonicalTitle(), LastSubjectID: sessionID2, LastOrdinal: new(0)},
+		{Fingerprint: "fl1:v11-b", Kind: "error", Title: oldB.CanonicalTitle(), LastSubjectID: sessionID2, LastOrdinal: new(0)},
+	}
+	_, byFP, bySession := PatternSourceLookup(pats)
+	AttachPatternSources(pats, []db.FrictionFinding{backfilledB, backfilledA}, byFP, bySession)
+	assert.Contains(t, pats[0].Masked().Title, "AKIA…PLJM alpha")
+	assert.Contains(t, pats[1].Masked().Title, "AKIA…ZZZZ beta")
 }

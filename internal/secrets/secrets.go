@@ -141,53 +141,77 @@ func scanRulesPlain(text string, rs []rule) []Match {
 // original byte offsets via origPos and merges them into base. When a mapped
 // match covers a shorter same-rule match clipped by an interior ANSI escape
 // (e.g. a mid-token color change), the full span replaces the clipped one in
-// O((N+M) log(N+M)) time via a per-rule sorted sweep.
+// O((N+M) log(N+M)) time via a per-rule sorted sweep, while preserving the
+// original rule-definition precedence for distinct rules sharing a span.
 func appendMappedMatches(base, strippedMatches []Match, origPos []int) []Match {
 	if len(strippedMatches) == 0 {
 		return base
 	}
-	merged := make([]Match, 0, len(base)+len(strippedMatches))
-	merged = append(merged, base...)
+	type orderedMatch struct {
+		m     Match
+		order int
+	}
+	merged := make([]orderedMatch, 0, len(base)+len(strippedMatches))
+	for i, m := range base {
+		merged = append(merged, orderedMatch{m: m, order: i})
+	}
 	mappedAny := false
-	for _, m := range strippedMatches {
+	for i, m := range strippedMatches {
 		if m.Start >= m.End || m.End > len(origPos) {
 			continue
 		}
 		m.Start = origPos[m.Start]
 		m.End = origPos[m.End-1] + 1
-		merged = append(merged, m)
+		merged = append(merged, orderedMatch{m: m, order: len(base) + i})
 		mappedAny = true
 	}
 	if !mappedAny {
 		return base
 	}
-	sort.SliceStable(merged, func(i, j int) bool {
-		if merged[i].Rule != merged[j].Rule {
-			return merged[i].Rule < merged[j].Rule
+	sort.Slice(merged, func(i, j int) bool {
+		a, b := merged[i], merged[j]
+		if a.m.Rule != b.m.Rule {
+			return a.m.Rule < b.m.Rule
 		}
-		if merged[i].Start != merged[j].Start {
-			return merged[i].Start < merged[j].Start
+		if a.m.Start != b.m.Start {
+			return a.m.Start < b.m.Start
 		}
-		return merged[i].End > merged[j].End
+		if a.m.End != b.m.End {
+			return a.m.End > b.m.End
+		}
+		return a.order < b.order
 	})
 	kept := merged[:0]
 	var curRule string
 	maxEnd := -1
-	for _, m := range merged {
-		if m.Rule != curRule {
-			curRule = m.Rule
-			maxEnd = m.End
-			kept = append(kept, m)
+	for _, om := range merged {
+		if om.m.Rule != curRule {
+			curRule = om.m.Rule
+			maxEnd = om.m.End
+			kept = append(kept, om)
 			continue
 		}
-		if m.End <= maxEnd {
+		if om.m.End <= maxEnd {
 			continue
 		}
-		maxEnd = m.End
-		kept = append(kept, m)
+		maxEnd = om.m.End
+		kept = append(kept, om)
 	}
-	sortMatches(kept)
-	return kept
+	sort.Slice(kept, func(i, j int) bool {
+		a, b := kept[i], kept[j]
+		if a.m.Start != b.m.Start {
+			return a.m.Start < b.m.Start
+		}
+		if a.m.End != b.m.End {
+			return a.m.End > b.m.End
+		}
+		return a.order < b.order
+	})
+	out := make([]Match, len(kept))
+	for i, om := range kept {
+		out[i] = om.m
+	}
+	return out
 }
 
 // firstANSIOffset returns the first byte offset of a raw ("\x1b[") or
