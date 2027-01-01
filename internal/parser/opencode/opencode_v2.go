@@ -269,11 +269,58 @@ func ParseSourceVersionV2WithV1(sourceVersion string) (v1MaxMs int64, v1Messages
 	return ms, msgs, users, true, true
 }
 
+func openCodeV1AssistantErrorValid(errField gjson.Result) bool {
+	if !errField.IsObject() {
+		return false
+	}
+	name := errField.Get("name")
+	data := errField.Get("data")
+	if name.Type != gjson.String || !data.IsObject() {
+		return false
+	}
+	switch name.Str {
+	case "MessageOutputLengthError":
+		return true
+	case "ProviderAuthError":
+		return data.Get("providerID").Type == gjson.String &&
+			data.Get("message").Type == gjson.String
+	case "UnknownError", "MessageAbortedError", "ContextOverflowError", "ContentFilterError":
+		return data.Get("message").Type == gjson.String
+	case "StructuredOutputError":
+		retries := data.Get("retries")
+		return data.Get("message").Type == gjson.String &&
+			retries.Type == gjson.Number && retries.Float() >= 0
+	case "APIError":
+		return data.Get("message").Type == gjson.String &&
+			(data.Get("isRetryable").Type == gjson.True || data.Get("isRetryable").Type == gjson.False)
+	default:
+		return false
+	}
+}
+
+// openCodeV1IsBareStub reports whether a v1 message JSON carries only a role
+// stub (no timestamp, model, tokens, path, cost, agent, or error fields). Real
+// OpenCode v1 releases from v1.0.0 onward always write time.created and schema
+// metadata; bare stubs exist only in minimal synthetic fixtures.
+func openCodeV1IsBareStub(root gjson.Result) bool {
+	for _, field := range []string{
+		"time", "agent", "model", "modelID", "providerID",
+		"mode", "path", "cost", "tokens", "error", "parentID",
+	} {
+		if root.Get(field).Exists() {
+			return false
+		}
+	}
+	return true
+}
+
 // openCodeV1MatchesStrictSchema reports whether row m satisfies the required
 // fields of OpenCode's SessionV1.User / SessionV1.Assistant decoder in
 // packages/schema/src/v1/session.ts. OpenCode's v1-to-v2 migration drops any
-// message that fails this schema check ("invalid-message"), so a trailing row
-// failing it is a migration omission rather than a committed v2 revert.
+// message that fails this schema check ("invalid-message"), including older
+// OpenCode 1.0.x sessions that omitted User.agent/User.model/Assistant.agent
+// and rows with malformed error objects, so a row failing it is a migration
+// omission rather than a committed v2 revert.
 func openCodeV1MatchesStrictSchema(m openCodeMessageRow) bool {
 	if !strings.HasPrefix(m.id, "msg") || !gjson.Valid(m.data) {
 		return false
@@ -320,8 +367,7 @@ func openCodeV1MatchesStrictSchema(m openCodeMessageRow) bool {
 			}
 		}
 		if errField := root.Get("error"); errField.Exists() {
-			if !errField.IsObject() || errField.Get("name").Type != gjson.String ||
-				!errField.Get("data").IsObject() {
+			if !openCodeV1AssistantErrorValid(errField) {
 				return false
 			}
 		}
@@ -336,8 +382,8 @@ func openCodeV1MatchesStrictSchema(m openCodeMessageRow) bool {
 // revert (DELETE FROM session_message WHERE seq >= boundary.seq) subsequently
 // removed. Rows that v1-migration always omits (subtask prompts and their
 // paired task answers, paired compaction summaries, compactions without
-// time.completed, and schema-invalid rows) as well as any row before the last
-// surviving migrated v1 row are preserved.
+// time.completed, and schema-invalid rows including OpenCode 1.0.x messages)
+// as well as any row before the last surviving migrated v1 row are preserved.
 func openCodeV1KeepUnrevertedMessages(
 	msgs []openCodeMessageRow,
 	parts map[string][]openCodePartRow,
@@ -352,13 +398,6 @@ func openCodeV1KeepUnrevertedMessages(
 			projectedIDs[base] = struct{}{}
 		}
 	}
-
-	// Detect whether this database uses full SessionV1 schema fields. Real
-	// OpenCode v1 databases populate all required SessionV1 fields on valid
-	// messages, so any row failing that check was skipped by v1-migration as
-	// invalid-message rather than migrated and later reverted. Minimal
-	// synthetic fixtures omit optional schema scaffolding across all rows.
-	strictSchema := slices.ContainsFunc(msgs, openCodeV1MatchesStrictSchema)
 
 	// Identify v1 compaction pairs and subtask parents using the same pairing
 	// rules as OpenCode's v1-migration.bun.ts.
@@ -393,11 +432,11 @@ func openCodeV1KeepUnrevertedMessages(
 				gjson.Get(cand.data, "summary").Type == gjson.True {
 				compactionPaired[cand.id] = struct{}{}
 				// OpenCode's v1-migration.bun.ts drops any compaction whose
-				// paired summary has error set or lacks time.completed (even if
-				// finish is present) or fails schema decoding.
+				// paired summary has error set, lacks time.completed (even if
+				// finish is present), or fails SessionV1 schema decoding.
 				completed := gjson.Get(cand.data, "time.completed").Type == gjson.Number &&
 					!gjson.Get(cand.data, "error").Exists() &&
-					(!strictSchema || openCodeV1MatchesStrictSchema(cand))
+					openCodeV1MatchesStrictSchema(cand)
 				compactionCompleted[m.id] = completed
 				break
 			}
@@ -410,13 +449,17 @@ func openCodeV1KeepUnrevertedMessages(
 		if _, ok := projectedIDs[m.id]; ok {
 			lastPresentIdx = i
 		}
-		if !gjson.Valid(m.data) || !gjson.Parse(m.data).IsObject() {
+		if !gjson.Valid(m.data) {
 			continue
 		}
-		if strictSchema && !openCodeV1MatchesStrictSchema(m) {
+		root := gjson.Parse(m.data)
+		if !root.IsObject() {
 			continue
 		}
-		switch gjson.Get(m.data, "role").Str {
+		if !openCodeV1IsBareStub(root) && !openCodeV1MatchesStrictSchema(m) {
+			continue
+		}
+		switch root.Get("role").Str {
 		case "user":
 			var hasCompaction, hasSubtask, hasVisible bool
 			for _, p := range parts[m.id] {

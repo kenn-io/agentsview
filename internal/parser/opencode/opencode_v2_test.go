@@ -873,6 +873,59 @@ func TestOpenCodeV2UpgradePreservesUnmigratedCompactionWithoutCompletedTimeAndSc
 	assert.Equal(t, 300+6000+150, sess.TotalOutputTokens)
 }
 
+func TestOpenCodeV2UpgradePreservesV1060SessionAndMalformedAPIError(t *testing.T) {
+	t.Parallel()
+	path, seed, writer := opencodefixture.NewDB(t)
+	seed.AddProject("project-a", "/workspace/project-a")
+	seed.AddSession("ses_1060", "project-a", "", "OpenCode 1.0.60 chat", 1000, 9000)
+
+	// OpenCode 1.0.60 omitted User.agent/User.model and Assistant.agent, so
+	// OpenCode 2's v1-migration skips EVERY legacy message in this session.
+	seed.AddMessage("msg_01_user", "ses_1060", 1000, 1000,
+		`{"role":"user","time":{"created":1000}}`)
+	seed.AddPart("prt_01a", "msg_01_user", "ses_1060", 1000, 1000, `{"type":"text","text":"Early 1.0.60 prompt"}`)
+	seed.AddPart("prt_01b", "msg_01_user", "ses_1060", 1001, 1001, `{"type":"text","text":"plain file body","synthetic":true}`)
+	seed.AddPart("prt_01c", "msg_01_user", "ses_1060", 1002, 1002, `{"type":"file","filename":"plain.txt","mime":"text/plain","url":"data:text/plain;base64,cGxhaW4gZmlsZSBib2R5"}`)
+	seed.AddMessage("msg_02_asst", "ses_1060", 2000, 2000,
+		`{"role":"assistant","time":{"created":2000,"completed":2000},"parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"build","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.01,"tokens":{"input":100,"output":300,"reasoning":0,"cache":{"read":0,"write":0}}}`)
+	seed.AddPart("prt_02a", "msg_02_asst", "ses_1060", 2000, 2000, `{"type":"text","text":"Early 1.0.60 reply"}`)
+
+	// Trailing assistant with a malformed APIError (missing required
+	// isRetryable boolean) is also rejected by SessionV1 decoding.
+	seed.AddMessage("msg_03_bad_err", "ses_1060", 3000, 3000,
+		`{"role":"assistant","time":{"created":3000,"completed":3000},"parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"build","agent":"build","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.005,"tokens":{"input":40,"output":50,"reasoning":0,"cache":{"read":0,"write":0}},"error":{"name":"APIError","data":{"message":"rate limited"}}}`)
+	seed.AddPart("prt_03a", "msg_03_bad_err", "ses_1060", 3000, 3000, `{"type":"text","text":"Partial before error"}`)
+
+	_, err := writer.ExecContext(t.Context(), `
+		CREATE TABLE session_v2 (
+			id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+			directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+			time_idle INTEGER
+		);
+		INSERT INTO session_v2 VALUES ('ses_1060','project-a',NULL,'OpenCode 1.0.60 chat','/workspace/project-a',1000,9000,9000);
+	`)
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+	require.NoError(t, err)
+	// Migration produced zero migrated v1 rows; user then sent one v2 prompt.
+	_, err = writer.ExecContext(t.Context(), `
+		INSERT INTO session_message VALUES
+		('msg_04_v2_user','ses_1060','user',1,8000,8000,'{"text":"New v2 prompt"}')
+	`)
+	require.NoError(t, err)
+
+	sess, msgs, err := parseOpenCodeDBSession(path, "ses_1060", "host-a")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	var uuids []string
+	for _, m := range msgs {
+		uuids = append(uuids, m.SourceUUID)
+	}
+	assert.Equal(t, []string{"msg_01_user", "msg_01_user:attached", "msg_02_asst", "msg_03_bad_err", "msg_04_v2_user"}, uuids)
+	assert.Equal(t, 300+50, sess.TotalOutputTokens)
+	assert.Equal(t, 1, strings.Count(msgs[1].Content, "plain file body"), "plain-text attachment body must not be duplicated when synthetic text already contains it")
+}
+
 func TestOpenCodeV2CapturedAttachmentCompaction(t *testing.T) {
 	t.Parallel()
 	// Captured from beta 19381's prompt and compact APIs. The request had no

@@ -322,6 +322,57 @@ func openCodeUnitTotalContentLen(u openCodeMessageUnit) int {
 	return total
 }
 
+func openCodeUnitAttachedMessage(u openCodeMessageUnit) (int, bool) {
+	for i, m := range u.messages {
+		if strings.HasSuffix(m.SourceUUID, ":attached") {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+// mergeOpenCodeV1AttachedUnit combines a candidate v2 unit's decoded inline
+// file attachment body (from session_message.data.files) with an older v1
+// archive unit that previously stored only synthetic text in :attached and a
+// filename placeholder in the prompt body.
+func mergeOpenCodeV1AttachedUnit(cand, prior openCodeMessageUnit) ([]db.Message, bool) {
+	ci, cHas := openCodeUnitAttachedMessage(cand)
+	if !cHas {
+		return nil, false
+	}
+	candAttached := strings.TrimSpace(cand.messages[ci].Content)
+	if candAttached == "" {
+		return nil, false
+	}
+	pi, pHas := openCodeUnitAttachedMessage(prior)
+	if !pHas {
+		return nil, false
+	}
+	priorAttached := strings.TrimSpace(prior.messages[pi].Content)
+	if strings.Contains(priorAttached, candAttached) {
+		return nil, false
+	}
+	// Candidate carries decoded attachment text that prior's synthetic-only
+	// :attached row lacked. Combine both into :attached while taking
+	// candidate's prompt row when it only moved the attachment placeholder out.
+	merged := make([]db.Message, len(prior.messages))
+	copy(merged, prior.messages)
+	if len(cand.messages) > 0 && len(merged) > 0 &&
+		merged[0].SourceUUID == cand.messages[0].SourceUUID &&
+		len(cand.messages[0].ToolCalls) >= len(merged[0].ToolCalls) &&
+		!openCodeUsageLooksIncomplete(cand.messages[0], merged[0]) &&
+		strings.Contains(candAttached, "[Attachment:") {
+		merged[0] = cand.messages[0]
+	}
+	combined := cand.messages[ci].Content
+	if priorAttached != "" && !strings.Contains(candAttached, priorAttached) {
+		combined = strings.TrimRight(cand.messages[ci].Content, "\n") + "\n" + prior.messages[pi].Content
+	}
+	merged[pi].Content = combined
+	merged[pi].ContentLength = len(combined)
+	return merged, true
+}
+
 func openCodeUnitLostData(cand, prior openCodeMessageUnit) bool {
 	// If candidate gained usage/tokens that prior lacked (for example a
 	// streaming draft completing with a shorter final answer and final token
@@ -519,8 +570,16 @@ func mergeOpenCodeV2UpgradeMessages(
 		if ci >= 0 {
 			cu := candUnits[ci]
 			inV1 := openCodeUnitInV1Scope(pu, firstTransition, v1MaxMs)
-			if inV1 && (openCodeUnitIsLossyV2Compaction(cu) || openCodeUnitLostData(cu, pu)) {
-				merged = append(merged, pu.messages...)
+			if inV1 {
+				if openCodeUnitIsLossyV2Compaction(cu) {
+					merged = append(merged, pu.messages...)
+				} else if combined, ok := mergeOpenCodeV1AttachedUnit(cu, pu); ok {
+					merged = append(merged, combined...)
+				} else if openCodeUnitLostData(cu, pu) {
+					merged = append(merged, pu.messages...)
+				} else {
+					merged = append(merged, cu.messages...)
+				}
 			} else {
 				merged = append(merged, cu.messages...)
 			}

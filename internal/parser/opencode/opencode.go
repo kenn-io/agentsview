@@ -1922,14 +1922,18 @@ func buildOpenCodeMessage(
 	parts []openCodePartRow,
 	cwd string,
 ) (parser.ParsedMessage, string) {
+	type inlineTextFile struct {
+		label string
+		body  string
+	}
 	var (
-		attachedFiles []string
-		synthetic     []string
-		texts         []string
-		thinking      []string
-		toolCalls     []parser.ParsedToolCall
-		hasThinking   bool
-		hasToolUse    bool
+		inlineFiles []inlineTextFile
+		synthetic   []string
+		texts       []string
+		thinking    []string
+		toolCalls   []parser.ParsedToolCall
+		hasThinking bool
+		hasToolUse  bool
 	)
 
 	for _, p := range parts {
@@ -1943,7 +1947,7 @@ func buildOpenCodeMessage(
 			mime := gjson.Get(p.data, "mime").Str
 			attachment := openCodeAttachment(filename, mime)
 			if body, ok := decodeOpenCodeV1TextFile(mime, gjson.Get(p.data, "url").Str); ok {
-				attachedFiles = append(attachedFiles, attachment+"\n"+body)
+				inlineFiles = append(inlineFiles, inlineTextFile{label: attachment, body: body})
 				continue
 			}
 			texts = append(texts, attachment)
@@ -1980,6 +1984,29 @@ func buildOpenCodeMessage(
 			}
 		}
 		// skip step-start, step-finish, patch, etc.
+	}
+
+	// OpenCode v1 emits both a synthetic text part with the file's contents
+	// and the inline file part for plain-text attachments. Skip expanding the
+	// file body into :attached when a synthetic part already carries it so the
+	// searchable row does not duplicate the file contents.
+	var attachedFiles []string
+	for _, f := range inlineFiles {
+		trimmed := strings.TrimSpace(f.body)
+		dupInSynthetic := false
+		if trimmed != "" {
+			for _, s := range synthetic {
+				if strings.Contains(s, trimmed) {
+					dupInSynthetic = true
+					break
+				}
+			}
+		}
+		if dupInSynthetic {
+			texts = append(texts, f.label)
+			continue
+		}
+		attachedFiles = append(attachedFiles, f.label+"\n"+f.body)
 	}
 
 	content := strings.Join(texts, "\n")

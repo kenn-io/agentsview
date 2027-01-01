@@ -312,4 +312,35 @@ func TestReconcileProviderHistoryPreservesOpenCodeV1ArchiveAcrossV2OnlyUpgrade(t
 	assert.Equal(t, "m1:attached", resAttach.Candidate.Messages[1].SourceUUID)
 	assert.Contains(t, resAttach.Candidate.Messages[1].Content, "Searchable body")
 	assert.Equal(t, "m2_subtask", resAttach.Candidate.Messages[2].SourceUUID)
+
+	// When the older v1 archive ALREADY has a synthetic :attached row (such as
+	// OpenCode v1.18.25's "Called the Read tool..." synthetic text) alongside
+	// the filename placeholder, upgrading to v2 must preserve BOTH the decoded
+	// Markdown body from v2 and the prior synthetic note without duplicating
+	// the split synthetic row.
+	usedMD := map[string]struct{}{"m1": {}, "m2_subtask": {}}
+	splitSynthMD := opencode.V1SyntheticID("m1", usedMD)
+	oldSynthAttachPriorMsgs := []db.Message{
+		{Ordinal: 0, Role: "user", Content: "Read notes\n[Attachment: notes.md]", ContentLength: 33, SourceUUID: "m1", Timestamp: "2026-10-01T10:00:00Z"},
+		{Ordinal: 1, Role: "tool", Content: `Called the Read tool with the following input: {"filePath":"/workspace/notes.md"}`, ContentLength: 79, SourceUUID: "m1:attached", SourceSubtype: parser.SourceSubtypeToolResult, Timestamp: "2026-10-01T10:00:00Z"},
+		{Ordinal: 2, Role: "assistant", Content: "Review task", ContentLength: 11, SourceUUID: "m2_subtask", Timestamp: "2026-10-01T10:00:01Z", Model: "claude-sonnet-4-5", OutputTokens: 200, HasOutputTokens: true, TokenUsage: []byte(`{"input_tokens":10,"output_tokens":200}`)},
+	}
+	newSynthAttachCand := newAttachCand
+	newSynthAttachCand.Messages = append(append([]db.Message(nil), newAttachCand.Messages...), db.Message{
+		Ordinal: 2, Role: "user", IsSystem: true,
+		Content: `Called the Read tool with the following input: {"filePath":"/workspace/notes.md"}`, ContentLength: 79,
+		SourceUUID: splitSynthMD, Timestamp: "2026-10-01T10:00:00Z",
+	})
+	resSynthAttach, err := ingest.ReconcileProviderHistory(
+		t.Context(), newSynthAttachCand,
+		&ingest.PriorSession{Session: oldAttachPrior, Messages: oldSynthAttachPriorMsgs},
+		ingest.ContentOptions{},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryMerge, resSynthAttach.Action)
+	require.Len(t, resSynthAttach.Candidate.Messages, 3)
+	assert.Equal(t, "m1:attached", resSynthAttach.Candidate.Messages[1].SourceUUID)
+	assert.Contains(t, resSynthAttach.Candidate.Messages[1].Content, "Searchable body")
+	assert.Contains(t, resSynthAttach.Candidate.Messages[1].Content, "Called the Read tool")
+	assert.Equal(t, "m2_subtask", resSynthAttach.Candidate.Messages[2].SourceUUID)
 }
