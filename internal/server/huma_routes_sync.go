@@ -892,6 +892,7 @@ func (s *Server) runRemoteSyncRequest(
 		}
 		var httpContributorsStarted time.Time
 		coordinatedRun := func() (remotesync.SyncStats, error) {
+			var pullRemotes bool
 			stats, err := engine.SyncThenRunWithRebuild(
 				ctx, req.Full, progress,
 				func() (
@@ -931,16 +932,18 @@ func (s *Server) runRemoteSyncRequest(
 						)
 					}
 				},
-				func(forceFull, rebuilt bool) error {
-					if rebuilt {
-						return nil
-					}
-					failures, remoteStats, blocked = s.runRemoteSyncHosts(
-						ctx, local, req.Hosts, forceFull, progress, true,
-					)
-					return blocked
+				func(_, rebuilt bool) error {
+					// The callback runs under the local sync lock. A rebuild
+					// already imported its contributors under that lock.
+					pullRemotes = !rebuilt
+					return nil
 				},
 			)
+			if err == nil && pullRemotes {
+				failures, remoteStats, err = s.runRemoteSyncHosts(
+					ctx, local, engine, req.Hosts, false, progress, true,
+				)
+			}
 			localStats = &stats
 			// A scheduled retry doesn't make the rebuild complete.
 			rebuildFailure = stats.RebuildFileError()
@@ -975,16 +978,12 @@ func (s *Server) runRemoteSyncRequest(
 			}
 		}
 	} else {
-		exclusiveRun := func() (remotesync.SyncStats, error) {
-			err := engine.RunExclusive(func() error {
-				failures, remoteStats, blocked = s.runRemoteSyncHosts(
-					ctx, local, req.Hosts, req.Full, progress, skipUnavailable,
-				)
-				return blocked
-			})
-			return remotesync.SyncStats{}, err
-		}
-		_, coordinatorErr := s.httpRemoteCleanupRegistry.Run(exclusiveRun)
+		_, coordinatorErr := s.httpRemoteCleanupRegistry.Run(func() (remotesync.SyncStats, error) {
+			failures, remoteStats, blocked = s.runRemoteSyncHosts(
+				ctx, local, engine, req.Hosts, req.Full, progress, skipUnavailable,
+			)
+			return remotesync.SyncStats{}, blocked
+		})
 		if coordinatorErr != nil {
 			if failure, ok := httpCoordinatorFailure(req.Hosts, coordinatorErr); ok {
 				log.Printf(
@@ -1293,6 +1292,7 @@ type httpCleanupRetrier interface {
 func (s *Server) runRemoteSyncHosts(
 	ctx context.Context,
 	local *archivedb.DB,
+	engine *syncpkg.Engine,
 	hosts []config.RemoteHost,
 	full bool,
 	progress func(syncpkg.Progress),
@@ -1307,8 +1307,11 @@ func (s *Server) runRemoteSyncHosts(
 			"remote sync host started: host=%s transport=%s full=%t",
 			rh.Host, remoteTransportLabel(rh), full,
 		)
+		// Share the scheduled pull's write discipline. Each host owns
+		// its own turn so an acquisition failure stays local to that host.
 		stats, err := runRemoteHostSync(
-			ctx, ingestionCfg, s.version.Version, local, rh, full, progress,
+			syncpkg.WithWriteTurn(ctx, engine.HoldExclusiveCtx),
+			ingestionCfg, s.version.Version, local, rh, full, progress,
 		)
 		totals.SessionsSynced += stats.SessionsSynced
 		totals.SessionsTotal += stats.SessionsTotal

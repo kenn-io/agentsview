@@ -115,6 +115,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		planFiles, fallbackFiles...,
 	))
 	result.FilesDiscovered = len(files)
+	files = e.remainingRemoteSources(ctx, files)
 	changedPaths := make([]string, 0, len(plan.attribution))
 	for path := range plan.attribution {
 		changedPaths = append(changedPaths, path)

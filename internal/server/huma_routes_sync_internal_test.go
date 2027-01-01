@@ -2540,70 +2540,31 @@ func TestHumaSyncRemotesFinishesAfterClientDisconnects(t *testing.T) {
 		"no events are written to a client that has gone")
 }
 
-func TestRunRemoteSyncRequestSerializesNoSyncRemoteWrites(t *testing.T) {
-	f := newSyncRouteFixture(t)
-	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
+func TestRunRemoteSyncRequestLocksOnlyDuringRemoteWrites(t *testing.T) {
+	for _, includeLocal := range []bool{false, true} {
+		t.Run(fmt.Sprintf("include_local=%t", includeLocal), func(t *testing.T) {
+			f := newSyncRouteFixture(t)
+			engine := f.srv.syncEngineForLocal(t.Context(), f.db)
+			calls := 0
+			stubRunRemoteHostSync(t, func(ctx context.Context, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
+				calls++
+				localWrite := func() error { return engine.TryRunExclusive(func() error { return nil }) }
+				require.NoError(t, localWrite(), "local work can run during transfer")
+				release, err := syncpkg.HoldWriteTurn(ctx)
+				require.NoError(t, err)
+				assert.ErrorIs(t, localWrite(), syncpkg.ErrSyncInProgress)
+				release()
+				assert.NoError(t, localWrite(), "local work can run between batches")
+				return remotesync.SyncStats{}, nil
+			})
 
-	remoteEntered := make(chan struct{})
-	releaseRemote := make(chan struct{})
-	var remoteOnce stdlibsync.Once
-	stubRunRemoteHostSync(t, func(
-		context.Context,
-		config.RemoteHost,
-		bool,
-	) (remotesync.SyncStats, error) {
-		remoteOnce.Do(func() { close(remoteEntered) })
-		<-releaseRemote
-		return remotesync.SyncStats{}, nil
-	})
-
-	responseCh := make(chan remoteSyncResponse, 1)
-	go func() {
-		responseCh <- f.srv.runRemoteSyncRequest(
-			t.Context(),
-			f.db,
-			engine,
-			remoteSyncRequest{
-				Hosts: []config.RemoteHost{{Host: "alpha"}},
-			},
-			nil,
-		)
-	}()
-
-	select {
-	case <-remoteEntered:
-	case <-time.After(time.Second):
-		require.FailNow(t, "remote sync did not enter")
-	}
-
-	exclusiveEntered := make(chan struct{})
-	exclusiveErr := make(chan error, 1)
-	go func() {
-		exclusiveErr <- engine.RunExclusive(func() error {
-			close(exclusiveEntered)
-			return nil
+			response := f.srv.runRemoteSyncRequest(t.Context(), f.db, engine, remoteSyncRequest{
+				IncludeLocal: includeLocal, Hosts: []config.RemoteHost{{Host: "alpha"}},
+			}, nil)
+			require.Empty(t, response.Error)
+			assert.Empty(t, response.Failures)
+			assert.Equal(t, 1, calls)
 		})
-	}()
-
-	select {
-	case <-exclusiveEntered:
-		assert.Fail(t, "exclusive operation overlapped remote sync")
-	case <-time.After(50 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the held remote sync keeps the exclusive operation out
-	}
-
-	close(releaseRemote)
-
-	select {
-	case response := <-responseCh:
-		assert.Empty(t, response.Failures)
-	case <-time.After(time.Second):
-		require.FailNow(t, "remote sync did not finish")
-	}
-	select {
-	case err := <-exclusiveErr:
-		require.NoError(t, err)
-	case <-time.After(time.Second):
-		require.FailNow(t, "exclusive operation did not finish")
 	}
 }
 

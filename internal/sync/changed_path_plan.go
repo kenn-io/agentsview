@@ -660,10 +660,14 @@ func (e *Engine) discoverChangedPathFallbackProviders(
 		if err != nil {
 			wrapped := fmt.Errorf("discover fallback provider %s: %w", agent, err)
 			_, incomplete := errors.AsType[parser.DiscoveryIncompleteError](err)
-			if !incomplete || ctx.Err() != nil || !provider.Capabilities().Sync.PartialDiscovery {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return changedPathFallbackDiscovery{}, wrapped
 			}
 			discovery.incomplete = append(discovery.incomplete, wrapped)
+			if !incomplete || !provider.Capabilities().Sync.PartialDiscovery {
+				// Keep the journal pending, but let independent providers run.
+				continue
+			}
 		}
 		var providerFiles []parser.DiscoveredFile
 		for _, source := range sources {

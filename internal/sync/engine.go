@@ -205,6 +205,9 @@ type EngineConfig struct {
 	// complete export. A missing resolved file can prove a source is gone.
 	// Leave false for partial extracts; a full parse alone proves no coverage.
 	CompleteSourceMirror bool
+	// RemoteProgress is set only on an active mirror import, never on
+	// a contributor writing into a temporary replacement archive.
+	RemoteProgress RemoteImportProgress
 	// InitialSkipCache seeds an ephemeral engine with caller-owned translated
 	// skip state. Rebuild contributors use it because their engine is created
 	// inside the atomic replacement workflow.
@@ -273,7 +276,8 @@ type EngineConfig struct {
 
 // Engine orchestrates session file discovery and sync.
 type Engine struct {
-	files sourcefile.Processor
+	remoteProgress RemoteImportProgress
+	files          sourcefile.Processor
 
 	writer *sessionwrite.Writer
 
@@ -583,6 +587,7 @@ func NewEngine(ctx context.Context,
 		toolResultImages = cfg.ToolResultImages
 	}
 	e := &Engine{
+		remoteProgress: cfg.RemoteProgress,
 		writer: &sessionwrite.Writer{
 			DB:                      database,
 			Stat:                    os.Stat,
@@ -6527,7 +6532,8 @@ func (e *Engine) syncAllLocked(
 		time.Since(t0).Round(time.Millisecond),
 	)
 
-	progressTotal := len(all)
+	work := e.remainingRemoteSources(ctx, all)
+	progressTotal := len(work)
 	e.reportProgress(onProgress, Progress{
 		Phase:         PhaseSyncing,
 		SessionsTotal: progressTotal,
@@ -6556,7 +6562,7 @@ func (e *Engine) syncAllLocked(
 		ctx = context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
 	}
 	if wave != nil || pendingUpgrade {
-		SortDiscoveredFilesByMtime(ctx, all)
+		SortDiscoveredFilesByMtime(ctx, work)
 	}
 	if wave != nil {
 		options.afterWrite = wave.onWrite
@@ -6565,7 +6571,7 @@ func (e *Engine) syncAllLocked(
 		options.flushOnNoWrite = true
 	}
 	ctx = e.withPassGate(ctx, writeMode)
-	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, all), len(all), progressTotal, onProgress, writeMode, options)
+	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, work), len(work), progressTotal, onProgress, writeMode, options)
 	stats.RecordSynced(corrected)
 	if correctErr != nil {
 		stats.RecordFailed()
@@ -7735,6 +7741,11 @@ func (e *Engine) syncProviderDBBacked(
 				},
 			})
 		}
+		release, err := HoldWriteTurn(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
 		if err := e.replaceActiveSessionSourceBaselinesByMachine(
 			ctx, baselines, admitted,
 		); err != nil {
@@ -7793,6 +7804,9 @@ func (e *Engine) syncProviderDBBacked(
 				return queueBaseline(source)
 			}
 			return nil
+		}
+		if e.remoteSourceCommitted(ctx, agent, sourcefile.ProviderDiscoveredPath(source)) {
+			return queueBaseline(source)
 		}
 		var piebaldFailure sourcefile.PiebaldFailureLookup
 		piebaldRetry := false
@@ -7868,6 +7882,9 @@ func (e *Engine) syncProviderDBBacked(
 			complete = false
 		}
 		if complete {
+			if e.remoteProgress != nil && len(pending) > 0 {
+				e.remoteProgress.record(agent, sourcefile.ProviderDiscoveredPath(source))
+			}
 			if err := queueBaseline(source); err != nil {
 				return err
 			}
@@ -7921,6 +7938,12 @@ func (e *Engine) syncProviderDBBackedAgent(
 	var pendingCount, indexedMessages, written int
 	var writeDuration time.Duration
 	flush := func(pending []sessionwrite.PendingWrite) bool {
+		release, err := HoldWriteTurn(ctx)
+		if err != nil {
+			stats.Aborted = true
+			return false
+		}
+		defer release()
 		complete := true
 		ids := make([]string, 0, len(pending))
 		for _, pw := range pending {
@@ -7964,6 +7987,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 					batchWritten == len(pending)
 			} else {
 				outcome = e.writer.WriteBatchContext(ctx, pending, writeMode, true)
+				complete = complete && len(outcome.Written) == len(pending)
 				for _, wasWritten := range outcome.Written {
 					if !wasWritten {
 						complete = false
@@ -8225,6 +8249,7 @@ func (e *Engine) collectAndBatchWithOptions(
 	var pendingStaged []*sessionwrite.CodexStagingSink
 	var pendingStagedGC []func()
 	var pendingCacheWrites []skipCacheWrite
+	var remoteSources []remoteSourceWrites
 	var pendingRetentionBytes int64
 	baselineCacheWrites := make(
 		map[machineSessionSource]map[string]skipCacheWrite,
@@ -8555,13 +8580,25 @@ func (e *Engine) collectAndBatchWithOptions(
 					e.writer.RecordProviderStatHash(ctx, *pw.ProviderStatHash)
 				}
 			}
+			baselineCtx := ctx
+			if len(remoteSources) > 0 {
+				// Finish the baseline alongside remote writes that committed
+				// as the pass was cancelled.
+				baselineCtx = completionCtx
+			}
 			baselineErr := e.baselinePendingWriteSources(
-				ctx, pending, outcome.Written,
+				baselineCtx, pending, outcome.Written,
 				exactBaselineOwnerships, rejectedBaselineOwnerships,
 			)
 			if baselineErr != nil {
 				log.Printf("baseline parsed session sources: %v", baselineErr)
 				outcome.FailedSessions++
+			} else {
+				for _, src := range remoteSources {
+					if src.end <= len(outcome.Written) && !slices.Contains(outcome.Written[src.first:src.end], false) {
+						e.remoteProgress.record(src.agent, src.path)
+					}
+				}
 			}
 			if !stopped && outcome.FailedSessions == 0 && outcome.CwdFiltered == 0 {
 				if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
@@ -8600,6 +8637,8 @@ func (e *Engine) collectAndBatchWithOptions(
 		pendingBytes = 0
 		pendingLeases = pendingLeases[:0]
 		clear(pendingCacheWrites)
+		clear(remoteSources)
+		remoteSources = remoteSources[:0]
 		clear(pendingStaged)
 		pendingStaged = pendingStaged[:0]
 		clear(pendingStagedGC)
@@ -9298,6 +9337,11 @@ func (e *Engine) collectAndBatchWithOptions(
 			}
 			if archiveRetention {
 				r.releaseRetention()
+			}
+			if e.remoteProgress != nil && !sourceNeedsRetry && !r.NoCacheSkip && !r.SuppressPresenceSweep && len(allowed) > 0 {
+				remoteSources = append(remoteSources, remoteSourceWrites{
+					agent: r.agent, path: r.Path, first: len(pending), end: len(pending) + len(allowed),
+				})
 			}
 			for i, pr := range allowed {
 				sessionNeedsRetry := r.ProviderWideFailureCount > 0 ||

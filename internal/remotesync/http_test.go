@@ -1914,6 +1914,186 @@ func TestHTTPMirrorJournalCancellationAfterExecuteIsObservable(t *testing.T) {
 	assert.FileExists(t, mirrorJournalPath(MirrorDir(dataDir, hs.Host)))
 }
 
+func cancelAfterMirrorWrites(t *testing.T, hs RemoteSync) SyncStats {
+	t.Helper()
+	prepared, err := hs.Prepare(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	prepared.mirrorImport.pending.save = func(*archivedb.DB, *syncpkg.Engine, remotePathMap) error {
+		cancel() // The writes committed, but the journal has not retired.
+		return nil
+	}
+	stats, err := prepared.ImportActive(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, JournalCancelled, stats.JournalOutcome)
+	require.NoError(t, prepared.Close())
+	return stats
+}
+
+func TestHTTPMirrorResumesCommittedSources(t *testing.T) {
+	for _, mode := range []string{"exact", "provider", "full", "overflow"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			remote := newMirrorTestRemote(t)
+			stamp := time.Unix(1700000000, 0)
+			remote.writeSession(t, "one.jsonl", stamp, "original")
+			remote.writeSession(t, "two.jsonl", stamp, "unchanged")
+			database, hs := newMirrorSync(t, remote, t.TempDir())
+			_, err := hs.Run(t.Context())
+			require.NoError(t, err)
+
+			switch mode {
+			case "exact":
+				remote.writeSession(t, "one.jsonl", stamp, "edited once")
+				remote.writeSession(t, "two.jsonl", stamp, "also edited")
+			case "provider":
+				// Version 291 changed the Claude parser.
+				require.NoError(t, database.SetRemoteImportDataVersion(t.Context(), hs.Host, 290))
+			case "full":
+				hs.Full = true
+			case "overflow":
+				require.NoError(t, replaceMirrorChangeJournal(
+					mirrorJournalPath(MirrorDir(hs.DataDir, hs.Host)), overflowMirrorChangeJournal(),
+				))
+			}
+			require.Equal(t, 2, cancelAfterMirrorWrites(t, hs).SessionsSynced)
+
+			// Rewrite an earlier message while growing the file at the same mtime.
+			remote.writeSession(t, "one.jsonl", stamp, "edited twice", "new message")
+			remote.writeSession(t, "three.jsonl", stamp, "new session")
+			hs.Full = false
+			stats, err := hs.Run(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, JournalRetired, stats.JournalOutcome)
+			assert.Equal(t, 2, stats.SessionsSynced, "only the rewrite and new session need importing")
+			messages, err := database.GetMessages(t.Context(), hs.Host+"~one", 0, 10, true)
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			assert.Equal(t, "edited twice", messages[0].Content)
+			assert.Equal(t, "new message", messages[1].Content)
+		})
+	}
+}
+
+func TestHTTPMirrorResumeRetriesFailedWriteWithExistingRow(t *testing.T) {
+	t.Parallel()
+	remote := newMirrorTestRemote(t)
+	stamp := time.Unix(1700000000, 0)
+	for _, name := range []string{"healthy.jsonl", "retry.jsonl"} {
+		remote.writeSession(t, name, stamp, "original")
+	}
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	_, err := hs.Run(t.Context())
+	require.NoError(t, err)
+
+	raw, err := sql.Open("sqlite3", database.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	_, err = raw.ExecContext(t.Context(), `
+		CREATE TRIGGER fail_one_write BEFORE INSERT ON sessions
+		WHEN NEW.id LIKE '%~retry'
+		BEGIN SELECT RAISE(FAIL, 'injected failure'); END;`)
+	require.NoError(t, err)
+	for _, name := range []string{"healthy.jsonl", "retry.jsonl"} {
+		remote.writeSession(t, name, stamp, "edited", "new message")
+	}
+	partial, err := hs.Run(t.Context())
+	require.Error(t, err)
+	require.Equal(t, JournalProcessingFailures, partial.JournalOutcome)
+	require.Equal(t, 1, partial.SessionsSynced)
+	_, err = raw.ExecContext(t.Context(), "DROP TRIGGER fail_one_write")
+	require.NoError(t, err)
+	stats, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, JournalRetired, stats.JournalOutcome)
+	assert.Equal(t, 1, stats.FilesProcessed)
+	messages, err := database.GetAllMessages(t.Context(), hs.Host+"~retry")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "edited", messages[0].Content)
+}
+
+func TestHTTPMirrorResumeRechecksArchiveAndExplicitRequests(t *testing.T) {
+	t.Parallel()
+	remote := newMirrorTestRemote(t)
+	stamp := time.Unix(1700000000, 0)
+	remote.writeSession(t, "one.jsonl", stamp, "first")
+	remote.writeSession(t, "two.jsonl", stamp, "second")
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	require.Equal(t, 2, cancelAfterMirrorWrites(t, hs).SessionsSynced)
+	require.NoError(t, database.SetSessionDataVersion(t.Context(), hs.Host+"~one", db.CurrentDataVersion()-1))
+	require.Equal(t, 1, cancelAfterMirrorWrites(t, hs).SessionsSynced, "a demoted session still needs repair")
+	hs.Full = true
+	stats, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 2, stats.SessionsSynced, "a new explicit full request supersedes any checkpoint")
+}
+
+func TestHTTPMirrorInterruptedTransferDiscardsPreviousCheckpoint(t *testing.T) {
+	t.Parallel()
+	remote := newMirrorTestRemote(t)
+	stamp := time.Unix(1700000000, 0)
+	remote.writeSession(t, "one.jsonl", stamp, "original")
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	require.Equal(t, 1, cancelAfterMirrorWrites(t, hs).SessionsSynced)
+	remote.writeSession(t, "one.jsonl", stamp, "replacement")
+	prepared, err := hs.Prepare(t.Context())
+	require.NoError(t, err)
+	// Leave the replacement on disk with no new import.
+	require.NoError(t, prepared.Close())
+	stats, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, JournalRetired, stats.JournalOutcome)
+	messages, err := database.GetAllMessages(t.Context(), hs.Host+"~one")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "replacement", messages[0].Content)
+}
+
+func TestHTTPMirrorResumeRechecksCodexTitles(t *testing.T) {
+	t.Parallel()
+	remote := newMirrorTestRemote(t)
+	home := t.TempDir()
+	root := filepath.Join(home, "sessions")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	const first = "019f0000-0000-7000-8000-000000000001"
+	const second = "019f0000-0000-7000-8000-000000000002"
+	for _, id := range []string{first, second} {
+		path := filepath.Join(root, "rollout-2026-09-03T10-00-00-"+id+".jsonl")
+		body := testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(id, "/work", "", "2026-09-03T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", "prompt", "2026-09-03T10:00:01Z"))
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	}
+	writeIndex := func(title string) {
+		t.Helper()
+		body := fmt.Sprintf("{\"id\":%q,\"thread_name\":%q}\n{\"id\":%q,\"thread_name\":\"unchanged\"}\n", first, title, second)
+		require.NoError(t, os.WriteFile(filepath.Join(home, parser.CodexSessionIndexFilename), []byte(body), 0o600))
+	}
+	writeIndex("original")
+	var err error
+	remote.targets, err = ResolveTargets(t.Context(), config.Config{
+		AgentDirs:        map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		ProviderMetadata: map[parser.AgentType]map[string][]string{parser.AgentCodex: {root: {home}}},
+	})
+	require.NoError(t, err)
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	hs.Full = true
+	require.Equal(t, 2, cancelAfterMirrorWrites(t, hs).SessionsSynced)
+	hs.Full = false
+	writeIndex("renamed thread")
+	stats, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.SessionsSynced)
+	session, err := database.GetSessionFull(t.Context(), hs.Host+"~codex:"+first)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.NotNil(t, session.SessionName)
+	assert.Equal(t, "renamed thread", *session.SessionName)
+}
+
 func TestHTTPMirrorJournalAbsentNoWorkSkipsImport(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	remote.writeSession(t, "session.jsonl", time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC), "no work")
@@ -2122,6 +2302,13 @@ func TestHTTPExplicitFullReparsesUnchangedStreamingProvider(t *testing.T) {
 	assert.Equal(t, FullImportExplicit, full.FullReason)
 	assert.Equal(t, 1, full.SessionsSynced)
 	assert.Zero(t, full.Failed)
+
+	require.Equal(t, 1, cancelAfterMirrorWrites(t, hs).SessionsSynced)
+	hs.Full = false
+	replay, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, JournalRetired, replay.JournalOutcome)
+	assert.Zero(t, replay.SessionsSynced, "the streaming provider already committed")
 }
 
 func TestHTTPPartialImportRecordsSuccess(t *testing.T) {
