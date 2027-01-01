@@ -132,6 +132,8 @@ class SyncStore {
     include_one_shot?: boolean;
     include_automated?: boolean;
   } = { include_one_shot: true };
+  private statsRequest = 0;
+  private appliedStatsRequest = 0;
   private syncCompleteListeners: SyncCompleteListener[] = [];
   private statusHydrated = false;
   private pendingHydration = false;
@@ -273,22 +275,20 @@ class SyncStore {
     }
   }
 
-  async loadStats(params?: { include_one_shot?: boolean; include_automated?: boolean }) {
-    if (params !== undefined) {
-      this.lastStatsParams = params;
-    }
-    const filters = this.lastStatsParams;
+  async loadStats(params = this.lastStatsParams) {
+    this.lastStatsParams = params;
+    const request = ++this.statsRequest;
     try {
-      const result = await MetadataService.getApiV1Stats(filters);
-      if (this.lastStatsParams === filters) {
-        this.stats = result;
-        this.clearBackendDegraded();
-        this.failedReads.stats = null;
-      }
+      const result = await MetadataService.getApiV1Stats(params);
+      if (params !== this.lastStatsParams || request < this.appliedStatsRequest) return;
+      this.appliedStatsRequest = request;
+      this.stats = result;
+      this.clearBackendDegraded();
+      this.failedReads.stats = null;
     } catch (error) {
-      if (this.lastStatsParams === filters) {
-        this.markBackendFailure(error, "stats");
-      }
+      if (params !== this.lastStatsParams || request < this.appliedStatsRequest) return;
+      this.appliedStatsRequest = request;
+      this.markBackendFailure(error, "stats");
     }
   }
 

@@ -438,6 +438,26 @@ describe("SyncStore.loadStats", () => {
     }
   });
 
+  it("keeps the newer totals when an earlier read-only poll finishes last", async () => {
+    sync.serverVersion = { read_only: true } as typeof sync.serverVersion;
+    api.getSyncStatus.mockResolvedValue({ last_sync: "" });
+    let finishOlder!: (stats: { session_count: number }) => void;
+    api.getStats
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishOlder = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ session_count: 1200 });
+
+    const older = sync.loadStatus();
+    await sync.loadStatus();
+    expect(sync.stats?.session_count).toBe(1200);
+    finishOlder({ session_count: 200 });
+    await older;
+    expect(sync.stats?.session_count).toBe(1200);
+  });
+
   it("discards stale response when a newer request exists", async () => {
     const older = {
       session_count: 10,
