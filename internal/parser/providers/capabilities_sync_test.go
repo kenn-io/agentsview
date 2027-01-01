@@ -218,6 +218,11 @@ func TestProviderSyncSemanticsDeclarations(t *testing.T) {
 		parser.AgentOpenHands: {
 			FingerprintHashRequiredForFreshness: true,
 		},
+		// Vibe subagents fold parent meta.json content into their fingerprint
+		// hash, so same-size older metadata edits require hash freshness.
+		parser.AgentVibe: {
+			FingerprintHashRequiredForFreshness: true,
+		},
 	}
 
 	for _, factory := range Factories() {

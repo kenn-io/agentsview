@@ -367,7 +367,8 @@ func (w *Writer) reconcileProviderHistoryContext(
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
 		case parser.AgentPrimeAgent:
-			if candidate.Session.RelationshipType != string(parser.RelSubagent) ||
+			if prior != nil ||
+				candidate.Session.RelationshipType != string(parser.RelSubagent) ||
 				candidate.Session.SourceVersion != "prime-parent-missing" {
 				break
 			}

@@ -221,20 +221,23 @@ func (s openHandsSourceSet) SourcesForChangedPath(
 		return nil, err
 	}
 	collect := func(root string) ([]parser.SourceRef, bool) {
-		source, ok := s.sourceForPathInRoot(root, req.Path)
-		if !ok {
-			return nil, false
+		var out []parser.SourceRef
+		if source, ok := s.sourceForPathInRoot(root, req.Path); ok {
+			out = append(out, source)
 		}
-		out := []parser.SourceRef{source}
 		// A parent base_state.json update can populate inherited cwd or parent
-		// ID for nested subagent conversations beneath it.
+		// ID for nested subagent conversations beneath it even when the parent
+		// directory itself has no events directory.
 		if filepath.Base(filepath.Clean(req.Path)) == "base_state.json" {
-			if src, ok := source.Opaque.(openHandsSource); ok {
-				_ = s.discoverSessionDirTree(ctx, root, filepath.Join(src.Path, "subagents"), func(child parser.SourceRef) error {
+			if sessionDir, ok := openHandsSessionDirForPath(root, req.Path); ok {
+				_ = s.discoverSessionDirTree(ctx, root, filepath.Join(sessionDir, "subagents"), func(child parser.SourceRef) error {
 					out = append(out, child)
 					return nil
 				})
 			}
+		}
+		if len(out) == 0 {
+			return nil, false
 		}
 		return out, true
 	}

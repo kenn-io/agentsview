@@ -166,9 +166,22 @@ func (p *piProvider) RawCaptureSourcesForChangedPath(
 		return p.SourcesForChangedPath(ctx, req)
 	}
 	// Raw custody includes invalid physical bytes; normalized discovery still filters headers.
-	sources, err := p.sources.SourcesForChangedPath(ctx, req)
-	if err != nil || len(sources) == 0 {
-		return sources, err
+	var sources []parser.SourceRef
+	if p.Def.Type == parser.AgentOMO {
+		sources = p.omoSourcesForTaskMetadataPath(ctx, req)
+	}
+	if len(sources) == 0 {
+		var err error
+		sources, err = p.sources.SourcesForChangedPath(ctx, req)
+		if err != nil || len(sources) == 0 {
+			return sources, err
+		}
+	}
+	// When a Prime Agent parent session updates (e.g. appending
+	// child_usage_attributed), also recapture its artifact children so their
+	// _prime_parent sidecar stays current in hosted replay.
+	if p.Def.Type == parser.AgentPrimeAgent && len(sources) > 0 {
+		sources = p.appendPrimeArtifactChildren(ctx, sources)
 	}
 	filtered := sources[:0]
 	for _, source := range sources {

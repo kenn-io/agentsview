@@ -1581,3 +1581,211 @@ func TestSyncSubagentArchiving_VibeMetaBeforeParentTranscriptAndOpenHandsOlderAn
 		assert.Equal(t, "/workspace/oh-new", grand.Cwd, "backfilling older ancestor base_state.json must refresh grandchild cwd")
 	})
 }
+
+func TestSyncSubagentArchiving_Round3EdgeCases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Prime parent removed and child truncated to header preserves archived child messages", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		sessionsDir := filepath.Join(root, "sessions")
+		artifactsDir := filepath.Join(root, "session-artifacts")
+		parentPath := filepath.Join(sessionsDir, "prime-trunc-child.jsonl")
+		childPath := filepath.Join(artifactsDir, "prime-trunc-child", "c1", "child.jsonl")
+
+		writeSubagentFixtureFile(t, parentPath,
+			`{"type":"session","version":3,"id":"prime-trunc-child","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}`+"\n"+
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"Run"}}`+"\n"+
+				`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Done"}],"model":"intellect-3","usage":{"input":100,"output":100}}}`+"\n"+
+				`{"type":"child_usage_attributed","id":"att-1","parentId":"a1","timestamp":"2026-08-06T12:00:05Z","targetId":"a1","aggregateUsage":{"input":800,"output":800}}`+"\n",
+		)
+		writeSubagentFixtureFile(t, childPath,
+			`{"type":"session","version":3,"id":"prime-child-trunc","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}`+"\n"+
+				`{"type":"message","id":"cu1","parentId":null,"timestamp":"2026-08-06T12:00:03Z","message":{"role":"user","content":"Keep this child turn"}}`+"\n"+
+				`{"type":"message","id":"ca1","parentId":"cu1","timestamp":"2026-08-06T12:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"Child answer"}],"model":"intellect-3","usage":{"input":700,"output":700}}}`+"\n",
+		)
+
+		testDB := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentPrimeAgent: {sessionsDir, artifactsDir}},
+			Machine:   "local",
+		})
+		engine.SyncAll(t.Context(), nil)
+
+		require.NoError(t, os.Remove(parentPath))
+		writeSubagentFixtureFile(t, childPath,
+			`{"type":"session","version":3,"id":"prime-child-trunc","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}`+"\n",
+		)
+		engine.SyncAll(t.Context(), nil)
+
+		msgs, err := testDB.GetMessages(t.Context(), "prime-agent:prime-child-trunc", 0, 10, true)
+		require.NoError(t, err)
+		require.Len(t, msgs, 2, "truncating child to header after parent removal must preserve archived child messages")
+		assert.Equal(t, "Keep this child turn", msgs[0].Content)
+	})
+
+	t.Run("Prime parent truncated to header preserves child attribution suppression", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		sessionsDir := filepath.Join(root, "sessions")
+		artifactsDir := filepath.Join(root, "session-artifacts")
+		parentPath := filepath.Join(sessionsDir, "prime-trunc-parent.jsonl")
+		childPath := filepath.Join(artifactsDir, "prime-trunc-parent", "c1", "child.jsonl")
+
+		writeSubagentFixtureFile(t, parentPath,
+			`{"type":"session","version":3,"id":"prime-trunc-parent","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}`+"\n"+
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"Run"}}`+"\n"+
+				`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Done"}],"model":"intellect-3","usage":{"input":100,"output":100}}}`+"\n"+
+				`{"type":"child_usage_attributed","id":"att-1","parentId":"a1","timestamp":"2026-08-06T12:00:05Z","targetId":"a1","aggregateUsage":{"input":800,"output":800}}`+"\n",
+		)
+		writeSubagentFixtureFile(t, childPath,
+			`{"type":"session","version":3,"id":"prime-child-tp","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}`+"\n"+
+				`{"type":"message","id":"cu1","parentId":null,"timestamp":"2026-08-06T12:00:03Z","message":{"role":"user","content":"Subtask"}}`+"\n"+
+				`{"type":"message","id":"ca1","parentId":"cu1","timestamp":"2026-08-06T12:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"Done"}],"model":"intellect-3","usage":{"input":700,"output":700}}}`+"\n",
+		)
+
+		testDB := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentPrimeAgent: {sessionsDir, artifactsDir}},
+			Machine:   "local",
+		})
+		engine.SyncAll(t.Context(), nil)
+
+		// Truncate parent to header only: archived parent retains 800 tokens,
+		// so child must stay suppressed and daily total must remain 800.
+		writeSubagentFixtureFile(t, parentPath,
+			`{"type":"session","version":3,"id":"prime-trunc-parent","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}`+"\n",
+		)
+		engine.SyncAll(t.Context(), nil)
+
+		usage, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+		require.NoError(t, err)
+		assert.Equal(t, 800, usage.Totals.OutputTokens, "truncating parent to header must not restore child tokens")
+	})
+
+	t.Run("Prime raw capture changed-path fans out parent updates to artifact children", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		sessionsDir := filepath.Join(root, "sessions")
+		artifactsDir := filepath.Join(root, "session-artifacts")
+		parentPath := filepath.Join(sessionsDir, "prime-rc-fan.jsonl")
+		childPath := filepath.Join(artifactsDir, "prime-rc-fan", "c1", "child.jsonl")
+
+		writeSubagentFixtureFile(t, parentPath,
+			`{"type":"session","version":3,"id":"prime-rc-fan","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}`+"\n"+
+				`{"type":"message","id":"a1","parentId":null,"timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Done"}],"model":"intellect-3","usage":{"input":100,"output":100}}}`+"\n",
+		)
+		writeSubagentFixtureFile(t, childPath,
+			`{"type":"session","version":3,"id":"prime-child-rc","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}`+"\n"+
+				`{"type":"message","id":"ca1","parentId":null,"timestamp":"2026-08-06T12:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"Done"}],"model":"intellect-3","usage":{"input":700,"output":700}}}`+"\n",
+		)
+
+		prov, ok := providers.New(parser.AgentPrimeAgent, parser.ProviderConfig{
+			Roots: []string{sessionsDir, artifactsDir},
+		})
+		require.True(t, ok)
+		rcSrc, ok := prov.(parser.RawCaptureSourceProvider)
+		require.True(t, ok)
+		got, err := rcSrc.RawCaptureSourcesForChangedPath(t.Context(), parser.ChangedPathRequest{Path: parentPath})
+		require.NoError(t, err)
+		require.Len(t, got, 2, "parent raw-capture change must recapture both parent and artifact child")
+	})
+
+	t.Run("Prime configuring only session-artifacts ignores unconfigured sibling sessions dir", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		sessionsDir := filepath.Join(root, "sessions")
+		artifactsDir := filepath.Join(root, "session-artifacts")
+		writeSubagentFixtureFile(t, filepath.Join(sessionsDir, "prime-unconf.jsonl"),
+			`{"type":"session","version":3,"id":"prime-unconf","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}`+"\n"+
+				`{"type":"message","id":"a1","parentId":null,"timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Done"}],"model":"intellect-3","usage":{"input":100,"output":100}}}`+"\n"+
+				`{"type":"child_usage_attributed","id":"att-1","parentId":"a1","timestamp":"2026-08-06T12:00:05Z","targetId":"a1","aggregateUsage":{"input":800,"output":800}}`+"\n",
+		)
+		childPath := filepath.Join(artifactsDir, "prime-unconf", "c1", "child.jsonl")
+		writeSubagentFixtureFile(t, childPath,
+			`{"type":"session","version":3,"id":"prime-child-unconf","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}`+"\n"+
+				`{"type":"message","id":"ca1","parentId":null,"timestamp":"2026-08-06T12:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"Done"}],"model":"intellect-3","usage":{"input":700,"output":700}}}`+"\n",
+		)
+
+		testDB := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentPrimeAgent: {artifactsDir}},
+			Machine:   "local",
+		})
+		engine.SyncAll(t.Context(), nil)
+
+		usage, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+		require.NoError(t, err)
+		assert.Equal(t, 700, usage.Totals.OutputTokens, "unconfigured sibling sessions dir must not suppress child usage")
+
+		prov, ok := providers.New(parser.AgentPrimeAgent, parser.ProviderConfig{Roots: []string{artifactsDir}})
+		require.True(t, ok)
+		sources, err := prov.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+		plan, supported, err := parser.ResolveRawCapturePlan(t.Context(), prov, sources[0])
+		require.NoError(t, err)
+		require.True(t, supported)
+		assert.Len(t, plan.Entries, 1, "raw capture must not pull unconfigured sibling parent transcript")
+	})
+
+	t.Run("Vibe same-size older parent meta.json edit refreshes subagent", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		parentDir := filepath.Join(root, "session_20260613_150000_samesize")
+		subDir := filepath.Join(parentDir, "agents", "sub_ss")
+		parentMeta := filepath.Join(parentDir, "meta.json")
+		writeSubagentFixtureFile(t, parentMeta, `{"session_id":"vibe-ss-p1","environment":{"working_directory":"/workspace/dir-aaa"}}`)
+		writeSubagentFixtureFile(t, filepath.Join(subDir, "messages.jsonl"),
+			`{"role":"user","content":"Check","message_id":"m1"}`+"\n"+
+				`{"role":"assistant","content":"Done.","message_id":"m2"}`+"\n",
+		)
+		writeSubagentFixtureFile(t, filepath.Join(subDir, "meta.json"), `{"session_id":"vibe-ss-c1"}`)
+		older := time.Now().Add(-2 * time.Hour)
+		require.NoError(t, os.Chtimes(parentMeta, older, older))
+
+		testDB := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentVibe: {root}},
+			Machine:   "local",
+		})
+		engine.SyncAll(t.Context(), nil)
+
+		// Rewrite parent meta.json with the EXACT same byte length and same older mtime.
+		writeSubagentFixtureFile(t, parentMeta, `{"session_id":"vibe-ss-p1","environment":{"working_directory":"/workspace/dir-bbb"}}`)
+		require.NoError(t, os.Chtimes(parentMeta, older, older))
+		engine.SyncAll(t.Context(), nil)
+
+		child, err := testDB.GetSession(t.Context(), "vibe:vibe-ss-c1")
+		require.NoError(t, err)
+		require.NotNil(t, child)
+		assert.Equal(t, "/workspace/dir-bbb", child.Cwd, "same-size older parent meta.json edit must refresh Vibe subagent")
+	})
+
+	t.Run("OpenHands parent base_state.json without parent events refreshes nested child", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		parentDir := filepath.Join(root, "ohnoevents")
+		childDir := filepath.Join(parentDir, "subagents", "ohonlychild")
+		writeSubagentFixtureFile(t, filepath.Join(childDir, "base_state.json"), `{"id":"ohonlychild"}`)
+		writeSubagentFixtureFile(t, filepath.Join(childDir, "events", "event-00000.json"),
+			`{"id":"e1","timestamp":"2026-06-14T10:00:01Z","source":"user","kind":"MessageEvent","llm_message":{"role":"user","content":[{"type":"text","text":"Child"}]}}`)
+
+		testDB := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentOpenHands: {root}},
+			Machine:   "local",
+		})
+		engine.SyncAll(t.Context(), nil)
+
+		// Deliver ONLY parent base_state.json (no parent events/ directory) via SyncPathsContext.
+		parentBase := filepath.Join(parentDir, "base_state.json")
+		writeSubagentFixtureFile(t, parentBase, `{"id":"ohnoevents","workspace":{"working_dir":"/workspace/oh-noevents"}}`)
+		require.NoError(t, engine.SyncPathsContext(t.Context(), []string{parentBase}))
+
+		child, err := testDB.GetSession(t.Context(), "openhands:ohonlychild")
+		require.NoError(t, err)
+		require.NotNil(t, child)
+		assert.Equal(t, "/workspace/oh-noevents", child.Cwd, "parent base_state.json without parent events/ must still refresh nested child")
+	})
+}

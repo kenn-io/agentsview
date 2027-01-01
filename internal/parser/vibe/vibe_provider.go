@@ -563,5 +563,8 @@ func vibeProviderCapabilities() parser.Capabilities {
 			AggregateUsageEvents: parser.CapabilitySupported,
 			Model:                parser.CapabilitySupported,
 		},
+		Sync: parser.ProviderSyncSemantics{
+			FingerprintHashRequiredForFreshness: true,
+		},
 	}
 }

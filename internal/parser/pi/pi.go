@@ -1411,17 +1411,25 @@ func primeParentCandidateDirs(artifactsDir string, roots []string) []string {
 		seen[clean] = struct{}{}
 		dirs = append(dirs, clean)
 	}
-	baseDir := filepath.Dir(filepath.Clean(artifactsDir))
-	add(filepath.Join(baseDir, "sessions"))
-	add(baseDir)
 	cleanArtifacts := filepath.Clean(artifactsDir)
+	if len(roots) == 0 {
+		// Direct parser calls without configured provider roots fall back to
+		// the conventional sibling sessions directory layout.
+		baseDir := filepath.Dir(cleanArtifacts)
+		add(filepath.Join(baseDir, "sessions"))
+		add(baseDir)
+		return dirs
+	}
+	// Only inspect configured roots that can actually discover parent
+	// transcripts. When only session-artifacts is configured, an unconfigured
+	// sibling sessions/ directory is not synced, so probing it would suppress
+	// child usage without syncing the parent.
 	for _, root := range roots {
 		cleanRoot := filepath.Clean(root)
-		if cleanRoot == cleanArtifacts {
+		if cleanRoot == cleanArtifacts || isPrimeAgentArtifactsRoot(cleanRoot) {
 			continue
 		}
 		add(cleanRoot)
-		add(filepath.Join(cleanRoot, "sessions"))
 	}
 	return dirs
 }
@@ -1448,11 +1456,14 @@ func primeParentAttributionState(
 	readSidecar piSidecarReader,
 ) primeParentAttribution {
 	// Check the hosted-replay captured parent dependency inside artifactsDir
-	// before probing sibling directories.
+	// before probing configured parent directories.
 	capturedParent := filepath.Join(artifactsDir, primeCapturedParentDirName, parentRawID+".jsonl")
-	if matched, attributed := piInspectPrimeParentFile(ctx, capturedParent, parentRawID, readSidecar); matched {
+	if matched, hasMessages, attributed := piInspectPrimeParentFile(ctx, capturedParent, parentRawID, readSidecar); matched {
 		if attributed {
 			return primeAttributionConfirmed
+		}
+		if !hasMessages {
+			return primeAttributionMissing
 		}
 		return primeAttributionUnattributed
 	}
@@ -1464,9 +1475,12 @@ func primeParentAttributionState(
 				directPath = local
 			}
 		}
-		if matched, attributed := piInspectPrimeParentFile(ctx, directPath, parentRawID, readSidecar); matched {
+		if matched, hasMessages, attributed := piInspectPrimeParentFile(ctx, directPath, parentRawID, readSidecar); matched {
 			if attributed {
 				return primeAttributionConfirmed
+			}
+			if !hasMessages {
+				return primeAttributionMissing
 			}
 			return primeAttributionUnattributed
 		}
@@ -1503,9 +1517,12 @@ func primeParentAttributionState(
 			if candidate == directPath {
 				continue
 			}
-			if matched, attributed := piInspectPrimeParentFile(ctx, candidate, parentRawID, readSidecar); matched {
+			if matched, hasMessages, attributed := piInspectPrimeParentFile(ctx, candidate, parentRawID, readSidecar); matched {
 				if attributed {
 					return primeAttributionConfirmed
+				}
+				if !hasMessages {
+					return primeAttributionMissing
 				}
 				return primeAttributionUnattributed
 			}
@@ -1522,7 +1539,7 @@ func findPrimeParentFile(
 	confineToRoots bool,
 ) (string, bool) {
 	capturedParent := filepath.Join(artifactsDir, primeCapturedParentDirName, parentRawID+".jsonl")
-	if matched, _ := piInspectPrimeParentFile(ctx, capturedParent, parentRawID, nil); matched {
+	if matched, _, _ := piInspectPrimeParentFile(ctx, capturedParent, parentRawID, nil); matched {
 		return capturedParent, true
 	}
 	for _, dir := range primeParentCandidateDirs(artifactsDir, roots) {
@@ -1537,7 +1554,7 @@ func findPrimeParentFile(
 				directPath = local
 			}
 		}
-		if matched, _ := piInspectPrimeParentFile(ctx, directPath, parentRawID, nil); matched {
+		if matched, _, _ := piInspectPrimeParentFile(ctx, directPath, parentRawID, nil); matched {
 			return directPath, true
 		}
 		entries, err := os.ReadDir(dir)
@@ -1555,7 +1572,7 @@ func findPrimeParentFile(
 			if candidate == directPath {
 				continue
 			}
-			if matched, _ := piInspectPrimeParentFile(ctx, candidate, parentRawID, nil); matched {
+			if matched, _, _ := piInspectPrimeParentFile(ctx, candidate, parentRawID, nil); matched {
 				return candidate, true
 			}
 		}
@@ -1577,25 +1594,26 @@ func piUsageHasFields(usage gjson.Result) bool {
 }
 
 // piInspectPrimeParentFile verifies that path belongs to wantSessionID and
-// reports whether the file contains a child_usage_attributed entry whose
-// targetId matches an earlier emitted assistant message and carries usage
-// fields (matching the parent parser's exact application criteria).
+// reports whether the file contains any messages and whether it contains a
+// child_usage_attributed entry whose targetId matches an earlier emitted
+// assistant message and carries usage fields (matching the parent parser's
+// exact application criteria).
 func piInspectPrimeParentFile(
 	ctx context.Context,
 	path, wantSessionID string,
 	readSidecar piSidecarReader,
-) (matched, attributed bool) {
+) (matched, hasMessages, attributed bool) {
 	var r io.Reader
 	if readSidecar != nil {
 		data, ok := readSidecar(path)
 		if !ok {
-			return false, false
+			return false, false, false
 		}
 		r = strings.NewReader(string(data))
 	} else {
 		f, err := os.Open(path)
 		if err != nil {
-			return false, false
+			return false, false, false
 		}
 		defer f.Close()
 		r = f
@@ -1604,29 +1622,30 @@ func piInspectPrimeParentFile(
 	defer parser.ReleaseLineReader(lr)
 	headerLine, _, ok := piHeaderCandidate(lr.Next)
 	if !ok || !gjson.Valid(headerLine) || gjson.Get(headerLine, "type").Str != "session" {
-		return false, false
+		return false, false, false
 	}
 	headerID := gjson.Get(headerLine, "id").Str
 	if wantSessionID != "" {
 		if headerID != "" {
 			if headerID != wantSessionID {
-				return false, false
+				return false, false, false
 			}
 		} else if strings.TrimSuffix(filepath.Base(path), ".jsonl") != wantSessionID {
-			return false, false
+			return false, false, false
 		}
 	}
 	assistantIDs := make(map[string]struct{})
 	for {
 		line, ok := lr.Next()
 		if !ok {
-			return true, false
+			return true, hasMessages, false
 		}
 		if !gjson.Valid(line) {
 			continue
 		}
 		switch gjson.Get(line, "type").Str {
 		case "message":
+			hasMessages = true
 			if gjson.Get(line, "message.role").Str != "assistant" {
 				continue
 			}
@@ -1641,7 +1660,7 @@ func piInspectPrimeParentFile(
 			targetID := gjson.Get(line, "targetId").Str
 			if _, ok := assistantIDs[targetID]; ok &&
 				piUsageHasFields(gjson.Get(line, "aggregateUsage")) {
-				return true, true
+				return true, hasMessages, true
 			}
 		}
 	}

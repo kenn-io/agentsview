@@ -119,19 +119,6 @@ func ReconcileProviderHistory(
 		}
 		return mergeQwenPawHistory(ctx, candidate, prior, options)
 	}
-	// Preserve established Prime Agent parent attribution when the parent
-	// transcript is pruned from disk while the archived parent still owns
-	// the rolled-up usage.
-	if agent == parser.AgentPrimeAgent &&
-		candidate.Session.RelationshipType == string(parser.RelSubagent) &&
-		candidate.Session.SourceVersion == "prime-parent-missing" &&
-		prior.Session.SourceVersion == "prime-parent-attributed" {
-		suppressPrimeCandidateUsage(&candidate)
-		result.Candidate = candidate
-		result.Action = HistoryMerge
-		result.PriorContributed = true
-		return result, nil
-	}
 	if IsEmptiedTranscript(candidate) {
 		emptied := prior.Session.NextOrdinal > 0 || (candidate.Session.MessageCount == 0 && prior.Session.MessageCount > 0 &&
 			agent != parser.AgentCodebuff && agent != parser.AgentFreebuff)
@@ -144,6 +131,20 @@ func ReconcileProviderHistory(
 			result.Action, result.PriorContributed = HistoryPreserve, true
 			return result, cmp.Or(err, ctx.Err())
 		}
+	}
+	// Preserve established Prime Agent parent attribution when the parent
+	// transcript is pruned or truncated on disk while the archived parent still
+	// owns the rolled-up usage. Runs after IsEmptiedTranscript so a truncated
+	// child transcript still preserves its archived messages.
+	if agent == parser.AgentPrimeAgent &&
+		candidate.Session.RelationshipType == string(parser.RelSubagent) &&
+		candidate.Session.SourceVersion == "prime-parent-missing" &&
+		prior.Session.SourceVersion == "prime-parent-attributed" {
+		suppressPrimeCandidateUsage(&candidate)
+		result.Candidate = candidate
+		result.Action = HistoryMerge
+		result.PriorContributed = true
+		return result, nil
 	}
 	// Icodemate uses OpenCode storage for its VSCode-extension path and the
 	// shared Claude transcript layout for its CLI path, so an icodemate
