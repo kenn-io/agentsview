@@ -110,7 +110,7 @@ func TestImageTextPassDeadline(t *testing.T) {
 		start := time.Now()
 		require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
 		require.Equal(t, 140*time.Second, time.Since(start))
-		pending, _, err := d.PendingImageText(ctx, client.Identity().Fingerprint, time.Now(), 30)
+		pending, _, err := d.PendingImageText(ctx, client.Identity().Fingerprint, time.Now(), 30, false)
 		require.NoError(t, err)
 		require.Len(t, pending, 20)
 		var failures int
@@ -186,7 +186,7 @@ func TestImageTextPassKeepsRetryCutoff(t *testing.T) {
 		}))
 		require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
 		require.Equal(t, 1, requests)
-		pending, _, err := d.PendingImageText(ctx, client.Identity().Fingerprint, time.Now(), 20)
+		pending, _, err := d.PendingImageText(ctx, client.Identity().Fingerprint, time.Now(), 20, false)
 		require.NoError(t, err)
 		require.Equal(t, []string{hashes[0]}, pending)
 	})
