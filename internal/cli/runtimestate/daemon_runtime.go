@@ -416,11 +416,14 @@ func FindDaemonRuntime(ctx context.Context, dataDir string, authToken ...string)
 		}
 	}
 	if !writableRecordSeen {
-		if rt := FindStartupStateFallback(ctx, dataDir, token); rt != nil {
-			if DaemonRuntimeCompatibilityError(rt) != nil {
+		if st := ValidatedStartupFallback(ctx, dataDir); st != nil {
+			preview := DaemonRuntimeFromRecord(startupFallbackRuntimeRecord(st))
+			if DaemonRuntimeCompatibilityError(preview) != nil {
 				return nil
 			}
-			return rt
+			if rt := probeStartupFallback(ctx, st, token); rt != nil {
+				return rt
+			}
 		}
 	}
 	return readOnly
@@ -493,11 +496,7 @@ func ValidatedStartupFallback(ctx context.Context, dataDir string) *StartupState
 	return st
 }
 
-func FindStartupStateFallback(ctx context.Context, dataDir, authToken string) *DaemonRuntime {
-	st := ValidatedStartupFallback(ctx, dataDir)
-	if st == nil {
-		return nil
-	}
+func startupFallbackRuntimeRecord(st *StartupState) daemon.RuntimeRecord {
 	rec := daemon.NewRuntimeRecord(DaemonService, "", daemon.Endpoint{
 		Network: daemon.NetworkTCP,
 		Address: net.JoinHostPort(ProbeHostForDial(st.Host), strconv.Itoa(st.Port)),
@@ -534,6 +533,35 @@ func FindStartupStateFallback(ctx context.Context, dataDir, authToken string) *D
 	if st.CaddyCreateTime != "" {
 		rec.Metadata[RuntimeCaddyCreateTime] = st.CaddyCreateTime
 	}
+	return rec
+}
+
+func FindStartupStateFallback(ctx context.Context, dataDir, authToken string) *DaemonRuntime {
+	st := ValidatedStartupFallback(ctx, dataDir)
+	if st == nil {
+		return nil
+	}
+	return probeStartupFallback(ctx, st, authToken)
+}
+
+func findStartupStateFallback(ctx context.Context, dataDir, authToken string, wantIncompatible bool) *DaemonRuntime {
+	st := ValidatedStartupFallback(ctx, dataDir)
+	if st == nil {
+		return nil
+	}
+	// Check version compatibility from the validated startup state before
+	// sending an HTTP probe so discovery does not reset an incompatible
+	// temporary daemon's idle shutdown timer.
+	preview := DaemonRuntimeFromRecord(startupFallbackRuntimeRecord(st))
+	incompatible := DaemonRuntimeCompatibilityError(preview) != nil
+	if incompatible != wantIncompatible {
+		return nil
+	}
+	return probeStartupFallback(ctx, st, authToken)
+}
+
+func probeStartupFallback(ctx context.Context, st *StartupState, authToken string) *DaemonRuntime {
+	rec := startupFallbackRuntimeRecord(st)
 	info, err := ProbeRuntime(ctx, rec, authToken,
 		daemon.ProbeOptions{ExpectedService: DaemonService, Timeout: RuntimeProbeTimeout()})
 	if err != nil || info.PID != st.PID {
@@ -576,11 +604,7 @@ func findIncompatibleDaemonRuntime(
 	_, _ = store.CleanupDead()
 	records, err := ListDaemonRuntimeRecords(store)
 	if err != nil {
-		rt := FindStartupStateFallback(ctx, dataDir, token)
-		if rt != nil && DaemonRuntimeCompatibilityError(rt) != nil {
-			return rt
-		}
-		return nil
+		return findStartupStateFallback(ctx, dataDir, token, true)
 	}
 
 	var readOnly *DaemonRuntime
@@ -617,54 +641,65 @@ func findIncompatibleDaemonRuntime(
 		}
 	}
 	if !writableRecordSeen {
-		if rt := FindStartupStateFallback(ctx, dataDir, token); rt != nil &&
-			DaemonRuntimeCompatibilityError(rt) != nil {
+		if rt := findStartupStateFallback(ctx, dataDir, token, true); rt != nil {
 			return rt
 		}
 	}
 	return readOnly
 }
 
-// LiveIncompatibleTemporaryDaemon checks runtime records on disk using OS
-// process identity only (without sending HTTP probes) and returns a live
-// incompatible temporary writable daemon when no compatible writable daemon
-// record is present. Long-lived background watchers call this before retrying
-// daemon discovery so repeated probes do not reset an incompatible temporary
-// daemon's idle shutdown timer.
-func LiveIncompatibleTemporaryDaemon(dataDir string) (*DaemonRuntime, error) {
+// LiveIncompatibleTemporaryDaemon checks runtime records and any validated
+// startup fallback on disk using OS process identity only (without sending
+// HTTP probes) and returns a live incompatible temporary writable daemon when
+// no compatible writable daemon record is present. Long-lived background
+// watchers call this before retrying daemon discovery so repeated probes do
+// not reset an incompatible temporary daemon's idle shutdown timer.
+func LiveIncompatibleTemporaryDaemon(ctx context.Context, dataDir string) (*DaemonRuntime, error) {
 	store := RuntimeStore(dataDir)
 	records, err := ListDaemonRuntimeRecords(store)
-	if err != nil {
-		return nil, nil
-	}
 	var temp *DaemonRuntime
 	var tempErr error
-	for _, rec := range records {
-		if rec.Service != "" && rec.Service != DaemonService {
-			continue
-		}
-		if !daemon.RuntimeProcessAlive(rec) {
-			continue
-		}
-		if runtimeRecordIsStale(store, rec) {
-			continue
-		}
-		rt := DaemonRuntimeFromRecord(rec)
-		if rt.ReadOnly {
-			continue
-		}
-		compatErr := DaemonRuntimeCompatibilityError(rt)
-		if compatErr == nil {
-			// A compatible writable daemon is present; let normal discovery
-			// probe and connect to it.
-			return nil, nil
-		}
-		if rt.Temporary() && temp == nil {
-			temp = rt
-			tempErr = compatErr
+	writableRecordSeen := false
+	if err == nil {
+		for _, rec := range records {
+			if rec.Service != "" && rec.Service != DaemonService {
+				continue
+			}
+			if !daemon.RuntimeProcessAlive(rec) {
+				continue
+			}
+			if runtimeRecordIsStale(store, rec) {
+				continue
+			}
+			rt := DaemonRuntimeFromRecord(rec)
+			if rt.ReadOnly {
+				continue
+			}
+			writableRecordSeen = true
+			compatErr := DaemonRuntimeCompatibilityError(rt)
+			if compatErr == nil {
+				// A compatible writable daemon is present; let normal discovery
+				// probe and connect to it.
+				return nil, nil
+			}
+			if rt.Temporary() && temp == nil {
+				temp = rt
+				tempErr = compatErr
+			}
 		}
 	}
-	return temp, tempErr
+	if temp != nil {
+		return temp, tempErr
+	}
+	if !writableRecordSeen {
+		if st := ValidatedStartupFallback(ctx, dataDir); st != nil {
+			rt := DaemonRuntimeFromRecord(startupFallbackRuntimeRecord(st))
+			if compatErr := DaemonRuntimeCompatibilityError(rt); compatErr != nil && rt.Temporary() {
+				return rt, compatErr
+			}
+		}
+	}
+	return nil, nil
 }
 
 func firstAuthToken(tokens []string) string {

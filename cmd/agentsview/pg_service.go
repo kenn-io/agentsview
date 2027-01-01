@@ -237,7 +237,7 @@ func resolveServiceStatusLastPush(
 	if watchStatus.hasMatchingHealth {
 		return watchStatus.lastSuccessAt, true
 	}
-	if !hasTarget {
+	if !hasTarget || backend == nil {
 		return "", false
 	}
 	database, derr := daemonctl.OpenReadOnlyDB(ctx, appCfg)

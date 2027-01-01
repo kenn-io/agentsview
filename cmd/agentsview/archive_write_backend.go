@@ -611,7 +611,7 @@ func (b daemonArchiveWriteBackend) watchPushWriter() func(
 		}
 		// Avoid sending HTTP probes to a live incompatible temporary daemon so
 		// repeated watch retries do not reset its idle shutdown timer.
-		if rt, compatErr := runtimestate.LiveIncompatibleTemporaryDaemon(b.appCfg.DataDir); compatErr != nil {
+		if rt, compatErr := runtimestate.LiveIncompatibleTemporaryDaemon(ctx, b.appCfg.DataDir); compatErr != nil {
 			return nil, nil, &daemonctl.LongLivedCompatibilityError{
 				Cause:       compatErr,
 				DaemonAhead: daemonctl.DaemonRuntimeAhead(rt),

@@ -332,6 +332,7 @@ func TestPostDaemonPushPreservesDataVersionTooNewError(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			ts := httptest.NewServer(tt.handler)
 			t.Cleanup(ts.Close)
 

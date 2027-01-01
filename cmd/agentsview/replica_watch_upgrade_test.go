@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"net"
 	"net/http"
@@ -547,4 +548,54 @@ func TestWatchPushWriterDoesNotPingIncompatibleTemporaryDaemon(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, writer)
 	t.Cleanup(cleanup)
+}
+
+func TestWatchPushWriterDoesNotPingIncompatibleTemporaryStartupFallback(t *testing.T) {
+	dir := runtimetest.RuntimeTestDir(t)
+	var pings atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pings.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"service":"agentsview-daemon","pid":` + strconv.Itoa(os.Getpid()) + `,"version":"0.50.0"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	host, portStr, err := net.SplitHostPort(srv.Listener.Addr().String())
+	require.NoError(t, err)
+	port, err := strconv.Atoi(portStr)
+	require.NoError(t, err)
+
+	createTime, ok := runtimestate.ProcessCreateTimeMillis(os.Getpid())
+	if !ok {
+		t.Skip("process create time unavailable")
+	}
+	runtimetest.WriteStartupFallbackFixture(
+		t, dir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10),
+	)
+	state := runtimestate.ReadStartupState(dir)
+	require.NotNil(t, state)
+	state.APIVersion = 1
+	state.DataVersion = 1
+	state.Persistent = false
+	state.IdleTimeout = "4s"
+	data, err := json.Marshal(state)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(runtimestate.StartupStatePath(dir), data, 0o600))
+
+	appCfg := config.Config{
+		DataDir:           dir,
+		DBPath:            filepath.Join(dir, "sessions.db"),
+		NoDaemonAutostart: true,
+	}
+	backend := daemonArchiveWriteBackend{appCfg: appCfg}
+	nextWriter := backend.watchPushWriter()
+
+	for range 3 {
+		_, _, werr := nextWriter(t.Context())
+		require.Error(t, werr)
+		var compat *daemonctl.LongLivedCompatibilityError
+		require.ErrorAs(t, werr, &compat)
+		assert.False(t, compat.DaemonAhead)
+	}
+	assert.Zero(t, pings.Load(), "retries must not ping an incompatible temporary startup fallback")
 }
