@@ -434,6 +434,13 @@ func (s *Store) ListInsights(
 		if err != nil {
 			return nil, fmt.Errorf("scanning insight: %w", err)
 		}
+		stale, err := s.isFrictionReviewInsightStaleReadOnly(ctx, row)
+		if err != nil {
+			return nil, err
+		}
+		if stale {
+			continue
+		}
 		insights = append(insights, row)
 	}
 	return insights, rows.Err()
@@ -460,6 +467,13 @@ func (s *Store) GetInsight(
 	}
 	if err != nil {
 		return nil, fmt.Errorf("getting insight %d: %w", id, err)
+	}
+	stale, err := s.isFrictionReviewInsightStaleReadOnly(ctx, insight)
+	if err != nil {
+		return nil, err
+	}
+	if stale {
+		return nil, nil
 	}
 	return &insight, nil
 }
@@ -490,6 +504,13 @@ func (s *Store) GetCachedInsight(
 	}
 	if err != nil {
 		return nil, fmt.Errorf("getting cached insight: %w", err)
+	}
+	stale, err := s.isFrictionReviewInsightStaleReadOnly(ctx, insight)
+	if err != nil {
+		return nil, err
+	}
+	if stale {
+		return nil, nil
 	}
 	return &insight, nil
 }
@@ -592,7 +613,7 @@ func (s *Store) restoreSession(ctx context.Context, id string) (int64, error) {
 		n += count
 	}
 	if len(restored) > 0 {
-		if err := reconcilePGFrictionForSessionsTx(ctx, tx, restored, false); err != nil {
+		if err := reconcilePGFrictionForSessionsWithSeatsTx(ctx, tx, restored, false, s.frictionSeatPatternsSlice()); err != nil {
 			return 0, mapPGWriteError("reconciling friction for restored sessions", err)
 		}
 	}

@@ -74,7 +74,7 @@ func (f *Filer) Reopen(ctx context.Context, since, latest string, loc *time.Loca
 			if err := ctx.Err(); err != nil {
 				return count, err
 			}
-			changed, err := f.reopenIfRecurred(ctx, p, occ.date, occ.occurredAt, loc)
+			changed, err := f.reopenIfRecurred(ctx, p, occ.date, occ.occurredAt, since, latest, loc)
 			if errors.Is(err, kata.ErrNotReady) || errors.Is(err, kata.ErrUnavailable) || kata.StatusOf(err) >= http.StatusInternalServerError {
 				return count, nil
 			}
@@ -91,24 +91,44 @@ func (f *Filer) Reopen(ctx context.Context, since, latest string, loc *time.Loca
 	return count, nil
 }
 
-func (f *Filer) digestHasPostCloseOccurrence(ctx context.Context, date, fingerprint string, closedAt time.Time) (bool, error) {
-	digest, err := f.Store.GetFrictionDigest(ctx, date)
-	if err != nil || digest == nil {
-		return false, err
+func (f *Filer) latestPostCloseOccurrence(ctx context.Context, date, fallbackDate, since, latestDate, fingerprint string, closedAt time.Time) (time.Time, string, bool, error) {
+	check := func(d string) (time.Time, bool, error) {
+		digest, err := f.Store.GetFrictionDigest(ctx, d)
+		if err != nil || digest == nil {
+			return time.Time{}, false, err
+		}
+		snapshot, err := review.DecodeSnapshot(digest.SnapshotJSON)
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		var (
+			latest time.Time
+			found  bool
+		)
+		for _, sig := range snapshot.Signals {
+			if sig.Fingerprint() == fingerprint && sig.OccurredAt.After(closedAt) {
+				if !found || sig.OccurredAt.After(latest) {
+					latest = sig.OccurredAt
+					found = true
+				}
+			}
+		}
+		return latest, found, nil
 	}
-	snapshot, err := review.DecodeSnapshot(digest.SnapshotJSON)
-	if err != nil {
-		return false, err
+	if ts, ok, err := check(date); err != nil || ok {
+		return ts, date, ok, err
 	}
-	for _, sig := range snapshot.Signals {
-		if sig.Fingerprint() == fingerprint && sig.OccurredAt.After(closedAt) {
-			return true, nil
+	if fallbackDate != "" && fallbackDate != date &&
+		(since == "" || fallbackDate >= since) &&
+		(latestDate == "" || fallbackDate <= latestDate) {
+		if ts, ok, err := check(fallbackDate); err != nil || ok {
+			return ts, fallbackDate, ok, err
 		}
 	}
-	return false, nil
+	return time.Time{}, "", false, nil
 }
 
-func (f *Filer) reopenIfRecurred(ctx context.Context, p frictiondb.FrictionPattern, date string, occurred time.Time, loc *time.Location) (bool, error) {
+func (f *Filer) reopenIfRecurred(ctx context.Context, p frictiondb.FrictionPattern, date string, occurred time.Time, since, latest string, loc *time.Location) (bool, error) {
 	is, err := f.Kata.GetIssue(ctx, p.Issue.IssueUID)
 	if err != nil {
 		return false, err
@@ -129,11 +149,11 @@ func (f *Filer) reopenIfRecurred(ctx context.Context, p frictiondb.FrictionPatte
 	if current.Issue == nil || current.Issue.IssueUID != p.Issue.IssueUID {
 		return false, nil
 	}
-	stillLive, err := f.digestHasPostCloseOccurrence(ctx, date, p.Fingerprint, *is.ClosedAt)
+	liveOccurred, liveDate, stillLive, err := f.latestPostCloseOccurrence(ctx, date, current.LastSeenDate, since, latest, p.Fingerprint, *is.ClosedAt)
 	if err != nil || !stillLive {
 		return false, err
 	}
-	body := fmt.Sprintf("This pattern recurred on %s.", occurred.In(loc).Format(time.DateOnly))
+	body := fmt.Sprintf("This pattern recurred on %s.", liveOccurred.In(loc).Format(time.DateOnly))
 	key := "friction-recur-" + p.Issue.IssueUID + "-" + is.ClosedAt.UTC().Format(time.RFC3339Nano)
 	if err := f.Kata.Comment(ctx, p.Issue.IssueUID, key, body); err != nil {
 		apiErr, ok := errors.AsType[*kata.APIError](err)
@@ -141,13 +161,13 @@ func (f *Filer) reopenIfRecurred(ctx context.Context, p frictiondb.FrictionPatte
 			return false, err
 		}
 	}
-	stillLive, err = f.digestHasPostCloseOccurrence(ctx, date, p.Fingerprint, *is.ClosedAt)
+	liveOccurred, _, stillLive, err = f.latestPostCloseOccurrence(ctx, liveDate, current.LastSeenDate, since, latest, p.Fingerprint, *is.ClosedAt)
 	if err != nil || !stillLive {
 		return false, err
 	}
 	changed, err := f.Kata.Reopen(ctx, p.Issue.IssueUID)
 	if err == nil && changed && f.EvaluatedOccurrences != nil {
-		f.EvaluatedOccurrences[p.Issue.IssueUID] = occurred
+		f.EvaluatedOccurrences[p.Issue.IssueUID] = liveOccurred
 	}
 	return changed, err
 }

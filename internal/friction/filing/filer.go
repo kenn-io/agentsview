@@ -149,26 +149,60 @@ var errPatternGone = fmt.Errorf("%w: no live sessions remain", ErrPatternNotFoun
 // pattern below the automatic filing policy before Kata issue creation.
 var errPolicyNotMet = fmt.Errorf("%w: automatic filing policy no longer met", ErrPatternNotFound)
 
+// loadLivePatternSignal loads the pattern and its latest live signal. If a
+// concurrent trash or deletion moved the pattern to an earlier digest date or
+// removed it between the pattern and digest reads, it reloads once before
+// failing so a still-eligible pattern is never marked needs_person.
+func (f *Filer) loadLivePatternSignal(
+	ctx context.Context, fingerprint string, auto bool, policy *Policy, days dailySignals,
+) (frictiondb.FrictionPattern, friction.Signal, string, error) {
+	for attempt := range 2 {
+		p, err := f.pattern(ctx, fingerprint)
+		if err != nil {
+			if auto && errors.Is(err, ErrPatternNotFound) {
+				return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternGone
+			}
+			return frictiondb.FrictionPattern{}, friction.Signal{}, "", err
+		}
+		if p.Issue != nil {
+			return p, friction.Signal{}, "", nil
+		}
+		if auto && p.Filing != nil && p.Filing.State == frictiondb.FrictionFilingPaused {
+			return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPausedBeforeCreate
+		}
+		if policy != nil {
+			if policy.MinSessions > 0 && p.SessionCount < policy.MinSessions {
+				return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPolicyNotMet
+			}
+			if policy.Since != "" && p.LastSeenDate < policy.Since {
+				return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPolicyNotMet
+			}
+		}
+		sig, date, err := f.lastSignal(ctx, p, days)
+		if err == nil {
+			return p, sig, date, nil
+		}
+		if auto && errors.Is(err, ErrPatternNotFound) {
+			if attempt == 0 {
+				continue
+			}
+			return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternGone
+		}
+		return frictiondb.FrictionPattern{}, friction.Signal{}, "", err
+	}
+	return frictiondb.FrictionPattern{}, friction.Signal{}, "", errPatternGone
+}
+
 // file is File; automatic filing sets auto, so its link never undoes a
 // pause a person set meanwhile. When policy is non-nil, automatic filing
 // revalidates MinSessions and Since right before creating a Kata issue.
 func (f *Filer) file(ctx context.Context, fingerprint string, auto bool, policy *Policy, days dailySignals) (Result, error) {
-	p, err := f.pattern(ctx, fingerprint)
+	p, _, _, err := f.loadLivePatternSignal(ctx, fingerprint, auto, policy, days)
 	if err != nil {
-		if auto && errors.Is(err, ErrPatternNotFound) {
-			return Result{}, errPatternGone
-		}
 		return Result{}, err
 	}
 	if p.Issue != nil {
 		return Result{Link: *p.Issue}, nil
-	}
-	if auto && p.Filing != nil && p.Filing.State == frictiondb.FrictionFilingPaused {
-		// A person paused it after the pass chose it; Kata is not contacted.
-		return Result{}, errPausedBeforeCreate
-	}
-	if _, _, err := f.lastSignal(ctx, p, days); err != nil {
-		return Result{}, err
 	}
 	if err := f.ready(ctx); err != nil {
 		return Result{}, err
@@ -188,33 +222,12 @@ func (f *Filer) file(ctx context.Context, fingerprint string, auto bool, policy 
 	// Re-check pattern eligibility and reload the latest live signal right
 	// before creating the Kata issue so a session trashed or deleted while
 	// Kata metadata lookup ran cannot be quoted or slip past policy limits.
-	current, err := f.pattern(ctx, fingerprint)
+	current, sig, date, err := f.loadLivePatternSignal(ctx, fingerprint, auto, policy, days)
 	if err != nil {
-		if errors.Is(err, ErrPatternNotFound) {
-			return Result{}, errPatternGone
-		}
 		return Result{}, err
 	}
 	if current.Issue != nil {
 		return Result{Link: *current.Issue}, nil
-	}
-	if auto && current.Filing != nil && current.Filing.State == frictiondb.FrictionFilingPaused {
-		return Result{}, errPausedBeforeCreate
-	}
-	if policy != nil {
-		if policy.MinSessions > 0 && current.SessionCount < policy.MinSessions {
-			return Result{}, errPolicyNotMet
-		}
-		if policy.Since != "" && current.LastSeenDate < policy.Since {
-			return Result{}, errPolicyNotMet
-		}
-	}
-	sig, date, err := f.lastSignal(ctx, current, days)
-	if err != nil {
-		if errors.Is(err, ErrPatternNotFound) {
-			return Result{}, errPatternGone
-		}
-		return Result{}, err
 	}
 	req := buildIssue(sig, issueContext{Date: date, PublicURL: f.PublicURL, Pattern: current})
 	// The fingerprint names the pattern, so a retried create reuses the

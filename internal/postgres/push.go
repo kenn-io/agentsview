@@ -1839,38 +1839,12 @@ func (s *Sync) pushBatchAttempt(
 	}
 
 	// Reconcile friction digests if any pushed session transitioned between
-	// live and trashed in PG.
-	var checkToggleIDs []string
-	for _, sess := range (*pushed)[pushedStart:] {
-		if priorTrashed[sess.ID] || sess.DeletedAt != nil {
-			checkToggleIDs = append(checkToggleIDs, sess.ID)
-		}
-	}
-	if len(checkToggleIDs) > 0 {
-		nowTrashedList, err := queryStrings(ctx, tx,
-			`SELECT id FROM sessions WHERE id = ANY($1) AND deleted_at IS NOT NULL`, checkToggleIDs)
-		if err != nil {
-			_ = tx.Rollback()
-			*pushed = (*pushed)[:pushedStart]
-			return batchResult{}, err
-		}
-		nowTrashed := make(map[string]bool, len(nowTrashedList))
-		for _, id := range nowTrashedList {
-			nowTrashed[id] = true
-		}
-		var toggledIDs []string
-		for _, id := range checkToggleIDs {
-			if priorTrashed[id] != nowTrashed[id] {
-				toggledIDs = append(toggledIDs, id)
-			}
-		}
-		if len(toggledIDs) > 0 {
-			if err := reconcilePGFrictionForSessionsTx(ctx, tx, toggledIDs, false); err != nil {
-				_ = tx.Rollback()
-				*pushed = (*pushed)[:pushedStart]
-				return batchResult{}, err
-			}
-		}
+	// live and trashed in PG (including locally live sessions that inherited
+	// a parent's remote trash scope during write).
+	if err := reconcilePushedSessionTrashTogglesTx(ctx, tx, priorTrashed, (*pushed)[pushedStart:]); err != nil {
+		_ = tx.Rollback()
+		*pushed = (*pushed)[:pushedStart]
+		return batchResult{}, err
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -3113,16 +3087,54 @@ type pgSessionExecer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
+type pgSessionQueryExecer interface {
+	pgSessionQueryer
+	pgSessionExecer
+}
+
+// reconcilePushedSessionTrashTogglesTx reconciles Friction Log state for every
+// pushed session whose live/trashed state in PostgreSQL changed during the
+// batch write, including locally live Codex pages that inherited their parent's
+// remote trash scope.
+func reconcilePushedSessionTrashTogglesTx(
+	ctx context.Context, tx *sql.Tx, priorTrashed map[string]bool, pushed []db.Session,
+) error {
+	if len(pushed) == 0 {
+		return nil
+	}
+	checkToggleIDs := make([]string, 0, len(pushed))
+	for _, sess := range pushed {
+		checkToggleIDs = append(checkToggleIDs, sess.ID)
+	}
+	nowTrashedList, err := queryStrings(ctx, tx,
+		`SELECT id FROM sessions WHERE id = ANY($1) AND deleted_at IS NOT NULL`, checkToggleIDs)
+	if err != nil {
+		return err
+	}
+	nowTrashed := make(map[string]bool, len(nowTrashedList))
+	for _, id := range nowTrashedList {
+		nowTrashed[id] = true
+	}
+	var toggledIDs []string
+	for _, id := range checkToggleIDs {
+		if priorTrashed[id] != nowTrashed[id] {
+			toggledIDs = append(toggledIDs, id)
+		}
+	}
+	if len(toggledIDs) == 0 {
+		return nil
+	}
+	return reconcilePGFrictionForSessionsTx(ctx, tx, toggledIDs, false)
+}
+
 func deletePGExcludedSessionRows(
-	ctx context.Context, pg pgSessionQueryer, ids []string,
+	ctx context.Context, pg pgSessionQueryExecer, ids []string,
 ) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	rows, err := pg.QueryContext(ctx,
-		`WITH deleted AS (DELETE FROM sessions WHERE id = ANY($1) RETURNING id),
-		cleared AS (DELETE FROM commit_links WHERE NOT retained AND session_id IN (SELECT id FROM deleted))
-		SELECT id FROM deleted`,
+		`DELETE FROM sessions WHERE id = ANY($1) RETURNING id`,
 		ids,
 	)
 	if err != nil {
@@ -3139,6 +3151,14 @@ func deletePGExcludedSessionRows(
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("reading pg excluded session rows: %w", err)
+	}
+	if len(deleted) > 0 {
+		if _, err := pg.ExecContext(ctx,
+			`DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)`,
+			deleted,
+		); err != nil {
+			return nil, fmt.Errorf("clearing commit links for deleted sessions: %w", err)
+		}
 	}
 	return deleted, nil
 }

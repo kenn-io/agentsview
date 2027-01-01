@@ -707,3 +707,86 @@ func TestReconcileReloadsSnapshotWhenRevisionBumpsWithSameRunID(t *testing.T) {
 	assert.NotContains(t, reqAfter.Body, "SECRET-S1-EVIDENCE")
 	assert.Contains(t, reqAfter.Body, "claude:s2")
 }
+
+type hookGetDigestStore struct {
+	*archivedb.DB
+	onGet func(date string)
+}
+
+func (s *hookGetDigestStore) GetFrictionDigest(ctx context.Context, date string) (*frictiondb.FrictionDigest, error) {
+	if s.onGet != nil {
+		s.onGet(date)
+	}
+	return s.DB.GetFrictionDigest(ctx, date)
+}
+
+func TestReconcileReloadsOlderOccurrenceWhenNewestTrashedBeforeLastSignal(t *testing.T) {
+	s := katatest.New(t)
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "claude:s-old", "proj")
+	dbtest.SeedSession(t, d, "claude:s-new", "proj")
+
+	sigOld := friction.Signal{
+		Kind: friction.KindError, SubjectID: "claude:s-old", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "shared failure", Ordinal: new(1),
+		Evidence: "OLD-LIVE-EVIDENCE",
+	}
+	sigNew := friction.Signal{
+		Kind: friction.KindError, SubjectID: "claude:s-new", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "shared failure", Ordinal: new(2),
+		Evidence: "NEW-TRASHED-EVIDENCE",
+	}
+	saveOne := func(date string, sig friction.Signal) {
+		snap, err := review.EncodeSnapshot(review.Snapshot{
+			Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			Signals: []friction.Signal{sig}, SessionsScanned: 1,
+		})
+		require.NoError(t, err)
+		require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
+			Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+			SnapshotJSON: snap, SummaryJSON: []byte("{}"), Markdown: []byte("# d"),
+			MarkdownSHA256: "sha", RunID: "run-" + date,
+		}, []frictiondb.FrictionDigestSubject{
+			{SubjectID: sig.SubjectID, Date: date, SubjectKind: friction.SubjectSession},
+		}, []frictiondb.FrictionPatternUpdate{{
+			Fingerprint: sig.Fingerprint(), Kind: "error", Title: sig.Title(),
+			Date: date, SubjectID: sig.SubjectID, Ordinal: sig.Ordinal, Occurrences: 1,
+		}}))
+	}
+	saveOne("2026-09-14", sigOld)
+	saveOne("2026-09-15", sigNew)
+
+	// Trash s-new right as Reconcile loads the 2026-09-15 digest: pattern shifts
+	// back to 2026-09-14 (still eligible under MinSessions=1) and must file using
+	// s-old rather than marking needs_person.
+	trashed := false
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: s.Endpoint(), Project: katatest.DefaultProjectName})
+	f := &filing.Filer{
+		Kata: conn,
+		Store: &hookGetDigestStore{
+			DB: d,
+			onGet: func(date string) {
+				if date == "2026-09-15" && !trashed {
+					trashed = true
+					_, err := d.SoftDeleteSessions(t.Context(), []string{"claude:s-new"})
+					require.NoError(t, err)
+				}
+			},
+		},
+		Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+	}
+
+	rep, err := f.Reconcile(t.Context(), filing.Policy{
+		Kinds: []friction.Kind{friction.KindError}, MinSessions: 1, MaxNew: 1, Since: "2026-09-14",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, filing.ReconcileReport{Created: 1}, rep)
+	row := patternRow(t, d, sigOld.Fingerprint())
+	require.NotNil(t, row.Issue, "still-eligible pattern must be filed using the remaining live occurrence")
+	assert.Nil(t, row.Filing, "pattern must not be marked needs_person")
+	got := mustIssue(t, s, row.Issue.IssueUID)
+	assert.Contains(t, got.Body, "claude:s-old")
+	assert.NotContains(t, got.Body, "claude:s-new")
+	assert.NotContains(t, got.Body, "NEW-TRASHED-EVIDENCE")
+}

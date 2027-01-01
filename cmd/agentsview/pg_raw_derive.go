@@ -111,6 +111,9 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 	if err != nil {
 		return replicaServeStartup{}, err
 	}
+	if err := configureFrictionSeatPatterns(app, store); err != nil {
+		log.Printf("friction seat patterns disabled: %v", err)
+	}
 	database := store.DB()
 	if database == nil {
 		_ = store.Close()

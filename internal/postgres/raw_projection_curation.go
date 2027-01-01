@@ -6,6 +6,8 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+
+	"go.kenn.io/agentsview/internal/friction"
 )
 
 // rawBranchExclusionSQL reads the branch override before the group-wide value.
@@ -199,7 +201,11 @@ func (s *RawProjectionStore) materializeCuration(ctx context.Context, tx *sql.Tx
 		return err
 	}
 	if wasTrashed != trashed {
-		if err := reconcilePGFrictionForSessionsTx(ctx, tx, []string{id}, false); err != nil {
+		var seatPatterns []friction.SeatPattern
+		if !trashed && s.seatPatterns != nil {
+			seatPatterns = s.seatPatterns()
+		}
+		if err := reconcilePGFrictionForSessionsWithSeatsTx(ctx, tx, []string{id}, false, seatPatterns); err != nil {
 			return err
 		}
 	}

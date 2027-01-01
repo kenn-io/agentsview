@@ -465,3 +465,153 @@ func TestSaveFrictionDigestRejectsConcurrentlyTrashedSession(t *testing.T) {
 	}}, nil)
 	require.ErrorIs(t, err, ErrFrictionSubjectsChanged)
 }
+
+func TestReconcileRemovesSkippedSessionsOnTrashDeleteAndStartup(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+	path := fdb.Path()
+
+	liveF := makeFinding("live-1", friction.KindError, "Bash", "live failure", 0)
+	seedFrictionFindingSession(t, fdb.DB, "live-1", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", []db.FrictionFinding{liveF})
+	seedFrictionFindingSession(t, fdb.DB, "skip-trash", "2026-09-15T11:00:00Z", "2026-09-15T12:00:00Z", nil)
+	seedFrictionFindingSession(t, fdb.DB, "skip-keep", "2026-09-15T12:00:00Z", "2026-09-15T13:00:00Z", nil)
+
+	snap := friction.StoredSnapshot{
+		Timezone:        "UTC",
+		RulesVersion:    friction.RulesVersion,
+		Date:            "2026-09-15",
+		Signals:         []friction.Signal{signalFromTestFinding(liveF)},
+		SessionsScanned: 1,
+		SessionsSkipped: []string{"skip-trash", "skip-keep", "skip-pre-orphan"},
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(snap)
+	require.NoError(t, err)
+	md := friction.RenderMarkdown(snap.DigestSnapshot)
+	sum := sha256.Sum256(md)
+	require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date:            "2026-09-15",
+		Timezone:        "UTC",
+		RulesVersion:    friction.RulesVersion,
+		BuiltAt:         time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC),
+		Revision:        1,
+		SessionsScanned: 1,
+		SnapshotJSON:    snapJSON,
+		SummaryJSON:     friction.RenderSummaryJSON(snap.DigestSnapshot),
+		Markdown:        md,
+		MarkdownSHA256:  hex.EncodeToString(sum[:]),
+		RunID:           "run-skip",
+	}, []FrictionDigestSubject{
+		{SubjectID: "live-1", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, nil))
+
+	// Permanently delete skip-trash (via SoftDelete + DeleteSession): must remove
+	// skip-trash from sessions_skipped and rendered markdown even though it was
+	// never inserted into friction_digest_sessions.
+	_, err = fdb.SoftDeleteSessions(ctx, []string{"skip-trash"})
+	require.NoError(t, err)
+	dAfterTrash, err := fdb.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	assert.NotContains(t, string(dAfterTrash.SnapshotJSON), "skip-trash")
+	assert.NotContains(t, string(dAfterTrash.Markdown), "skip-trash")
+	assert.Contains(t, string(dAfterTrash.SnapshotJSON), "skip-keep")
+
+	require.NoError(t, fdb.DeleteSession(ctx, "skip-trash"))
+	require.NoError(t, fdb.Close())
+
+	// Reopening scrubs pre-upgrade orphaned skip-pre-orphan too.
+	core, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, core.Close()) })
+	f2 := New(core)
+	dAfterReopen, err := f2.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	assert.NotContains(t, string(dAfterReopen.SnapshotJSON), "skip-pre-orphan")
+	assert.NotContains(t, string(dAfterReopen.Markdown), "skip-pre-orphan")
+	assert.Contains(t, string(dAfterReopen.SnapshotJSON), "skip-keep")
+	assert.Contains(t, string(dAfterReopen.Markdown), "skip-keep")
+}
+
+func TestReconcilePreservesHistoricalCountedPairsForLiveSessions(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+
+	liveF := makeFinding("live-1", friction.KindError, "Bash", "live failure", 0)
+	otherF := makeFinding("trash-1", friction.KindError, "Bash", "other failure", 0)
+	seedFrictionFindingSession(t, fdb.DB, "live-1", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", []db.FrictionFinding{liveF})
+	seedFrictionFindingSession(t, fdb.DB, "trash-1", "2026-09-15T11:00:00Z", "2026-09-15T12:00:00Z", []db.FrictionFinding{otherF})
+
+	histPair := friction.PatternSubject{Fingerprint: "fl1:historical-returning-correction", SubjectID: "live-1"}
+	snap := friction.StoredSnapshot{
+		Timezone:     "UTC",
+		RulesVersion: friction.RulesVersion,
+		Counted: []friction.PatternSubject{
+			{Fingerprint: liveF.Fingerprint, SubjectID: "live-1"},
+			histPair,
+			{Fingerprint: otherF.Fingerprint, SubjectID: "trash-1"},
+		},
+		Date:            "2026-09-15",
+		Signals:         []friction.Signal{signalFromTestFinding(liveF), signalFromTestFinding(otherF)},
+		SessionsScanned: 2,
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(snap)
+	require.NoError(t, err)
+	md := friction.RenderMarkdown(snap.DigestSnapshot)
+	sum := sha256.Sum256(md)
+	require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 2,
+		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+		Markdown: md, MarkdownSHA256: hex.EncodeToString(sum[:]), RunID: "run-counted",
+	}, []FrictionDigestSubject{
+		{SubjectID: "live-1", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+		{SubjectID: "trash-1", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, nil))
+
+	_, err = fdb.SoftDeleteSessions(ctx, []string{"trash-1"})
+	require.NoError(t, err)
+
+	d, err := fdb.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	rebuilt, err := friction.DecodeStoredSnapshot(d.SnapshotJSON)
+	require.NoError(t, err)
+	assert.Contains(t, rebuilt.Counted, histPair, "trashing an unrelated session must preserve historical Counted pairs for live sessions")
+	assert.NotContains(t, rebuilt.Counted, friction.PatternSubject{Fingerprint: otherF.Fingerprint, SubjectID: "trash-1"})
+}
+
+func TestReconcileRestorePreservesConfiguredSeatPatterns(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+	patterns, err := friction.CompileSeatPatterns([]string{"/work/{seat}/"})
+	require.NoError(t, err)
+	fdb.SetFrictionSeatPatterns(patterns)
+
+	fp := "/work/alpha/session-1.jsonl"
+	started := "2026-09-15T10:00:00Z"
+	ended := "2026-09-15T11:00:00Z"
+	finding := makeFinding("s-seat", friction.KindCorrection, "", "fix the seat label", 0)
+	require.NoError(t, fdb.UpsertSession(ctx, db.Session{
+		ID: "s-seat", Project: "proj", Machine: "machine-a", Agent: "claude",
+		MessageCount: 2, StartedAt: &started, EndedAt: &ended, FilePath: &fp,
+	}))
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, fdb.DB, "s-seat", []db.FrictionFinding{finding}, friction.RulesVersion, "h-seat"))
+
+	sig := signalFromTestFinding(finding)
+	sig.Dims.Seat = "alpha"
+	saveTestDigest(t, fdb, "2026-09-15", []friction.Signal{sig}, []string{"s-seat"}, []FrictionPatternUpdate{{
+		Fingerprint: finding.Fingerprint, Kind: "correction", Title: finding.Title,
+		Date: "2026-09-15", SubjectID: "s-seat", Ordinal: finding.MessageOrdinal, Occurrences: 1,
+	}})
+
+	_, err = fdb.SoftDeleteSessions(ctx, []string{"s-seat"})
+	require.NoError(t, err)
+	_, err = fdb.RestoreSessionIDs(ctx, "s-seat")
+	require.NoError(t, err)
+
+	d, err := fdb.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	snap, err := friction.DecodeStoredSnapshot(d.SnapshotJSON)
+	require.NoError(t, err)
+	require.Len(t, snap.Signals, 1)
+	assert.Equal(t, "alpha", snap.Signals[0].Dims.Seat, "restoring a session must preserve configured [friction] seat_patterns")
+	assert.Contains(t, string(d.Markdown), "alpha")
+}

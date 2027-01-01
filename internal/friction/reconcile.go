@@ -489,6 +489,11 @@ func rebuildSnapshot(
 	}
 
 	countedSet := map[PatternSubject]bool{}
+	for _, ps := range prior.Counted {
+		if ps.SubjectID != "" && isLive(ps.SubjectID) {
+			countedSet[ps] = true
+		}
+	}
 	for _, sig := range sessionSignals {
 		countedSet[PatternSubject{Fingerprint: sig.Fingerprint(), SubjectID: sig.SubjectID}] = true
 	}

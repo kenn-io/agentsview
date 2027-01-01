@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/friction"
 )
 
 // HostedStore is the explicit public identity boundary around physical queries.
@@ -33,6 +34,12 @@ type HostedStore struct {
 type hostedCursorState struct {
 	mu  sync.RWMutex
 	key [32]byte
+}
+
+// SetFrictionSeatPatterns configures the compiled [friction] seat_patterns
+// applied when restoring trashed sessions into saved friction digests.
+func (h *HostedStore) SetFrictionSeatPatterns(patterns []friction.SeatPattern) {
+	h.physical.SetFrictionSeatPatterns(patterns)
 }
 
 var _ archivedb.Store = (*HostedStore)(nil)
@@ -84,6 +91,7 @@ func newHostedAdapter(ctx context.Context, pg *sql.DB, tenant string) (*HostedSt
 	}
 	h := &HostedStore{physical: &Store{pg: pg, ownedDB: pg, hostedRelations: true, cockroach: cockroach, serverEncoding: encoding}, core: core, tenant: tenant, cursor: &hostedCursorState{}}
 	core.curationGuard = h.guardCurationIdentity
+	core.seatPatterns = h.physical.frictionSeatPatternsSlice
 	if _, err = rand.Read(h.cursor.key[:]); err != nil {
 		return nil, err
 	}

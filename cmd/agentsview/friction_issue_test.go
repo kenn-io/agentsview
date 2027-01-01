@@ -30,6 +30,7 @@ var fileableCorrection = friction.Signal{
 func seedFileableDigest(t *testing.T, d *archivedb.DB) string {
 	t.Helper()
 	const date = "2026-09-14"
+	dbtest.SeedSession(t, d, fileableCorrection.SubjectID, "proj")
 	snap := review.Snapshot{
 		Date: date, Signals: []friction.Signal{fileableCorrection}, SessionsScanned: 1,
 		Timezone: "UTC", RulesVersion: friction.RulesVersion,

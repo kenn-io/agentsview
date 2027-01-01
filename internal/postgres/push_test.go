@@ -649,26 +649,114 @@ func TestPGExcludedSessionIDsQueryUsesBoundedArrayParameters(t *testing.T) {
 }
 
 func TestDeletePGExcludedSessionRowsUsesSingleArrayParameter(t *testing.T) {
-	var gotQuery string
-	var gotArgs []any
-	queryer := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
-		gotQuery = query
-		for _, a := range args {
-			gotArgs = append(gotArgs, a.Value)
-		}
-		return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{"sess-001"}}}, nil
+	t.Run("deletes sessions then clears commit_links in separate statements", func(t *testing.T) {
+		var gotQueries []string
+		var gotArgs [][]any
+		queryer := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+			gotQueries = append(gotQueries, query)
+			var rowArgs []any
+			for _, a := range args {
+				rowArgs = append(rowArgs, a.Value)
+			}
+			gotArgs = append(gotArgs, rowArgs)
+			if strings.Contains(query, "DELETE FROM sessions") {
+				return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{"sess-001"}}}, nil
+			}
+			return &staticDriverRows{}, nil
+		})
+
+		deleted, err := deletePGExcludedSessionRows(
+			t.Context(), queryer,
+			[]string{"sess-001", "sess-002", "sess-003"},
+		)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"sess-001"}, deleted)
+		require.Len(t, gotQueries, 2)
+		assert.NotContains(t, gotQueries[0], "WITH", "CockroachDB rejects columnless data-modifying CTEs")
+		assert.Contains(t, gotQueries[0], "DELETE FROM sessions WHERE id = ANY($1) RETURNING id")
+		assert.Equal(t, []any{[]string{"sess-001", "sess-002", "sess-003"}}, gotArgs[0])
+		assert.Contains(t, gotQueries[1], "DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)")
+		assert.Equal(t, []any{[]string{"sess-001"}}, gotArgs[1])
 	})
 
-	deleted, err := deletePGExcludedSessionRows(
-		t.Context(), queryer,
-		[]string{"sess-001", "sess-002", "sess-003"},
-	)
+	t.Run("skips commit_links delete when no sessions deleted", func(t *testing.T) {
+		var gotQueries []string
+		queryer := openScriptedPGDB(t, func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+			gotQueries = append(gotQueries, query)
+			return &staticDriverRows{cols: []string{"id"}}, nil
+		})
+
+		deleted, err := deletePGExcludedSessionRows(t.Context(), queryer, []string{"sess-001"})
+		require.NoError(t, err)
+		assert.Empty(t, deleted)
+		require.Len(t, gotQueries, 1)
+		assert.Contains(t, gotQueries[0], "DELETE FROM sessions")
+	})
+
+	t.Run("scoped excluded delete also uses two statements for CockroachDB compatibility", func(t *testing.T) {
+		var gotQueries []string
+		var gotArgs [][]any
+		queryer := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+			gotQueries = append(gotQueries, query)
+			var rowArgs []any
+			for _, a := range args {
+				rowArgs = append(rowArgs, a.Value)
+			}
+			gotArgs = append(gotArgs, rowArgs)
+			if strings.Contains(query, "DELETE FROM sessions") {
+				return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{"codex:page-1"}}}, nil
+			}
+			return &staticDriverRows{}, nil
+		})
+
+		deleted, err := deletePGScopedExcludedSessionRows(t.Context(), queryer, []string{"codex:page-1"})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"codex:page-1"}, deleted)
+		require.Len(t, gotQueries, 2)
+		assert.NotContains(t, gotQueries[0], "WITH")
+		assert.Contains(t, gotQueries[0], "DELETE FROM sessions")
+		assert.Contains(t, gotQueries[1], "DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)")
+		assert.Equal(t, []any{[]string{"codex:page-1"}}, gotArgs[1])
+	})
+}
+
+func TestReconcilePushedSessionTrashToggles_IncludesLocallyLiveInheritingRemoteTrash(t *testing.T) {
+	var reconciledIDs []string
+	pg := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		switch {
+		case strings.Contains(query, "SELECT id FROM sessions WHERE id = ANY($1) AND deleted_at IS NOT NULL"):
+			// Locally live page inherited remote parent trash during writePGSession.
+			return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{"codex:page-1"}}}, nil
+		case strings.Contains(query, "to_regclass('friction_digests') IS NOT NULL") && strings.Contains(query, "version()"):
+			return &staticDriverRows{cols: []string{"h", "s", "c"}, rows: [][]driver.Value{{true, true, false}}}, nil
+		case strings.Contains(query, "pg_advisory_xact_lock"):
+			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
+		case strings.Contains(query, "SELECT DISTINCT date"):
+			if len(args) > 0 {
+				if ids, ok := args[0].Value.([]string); ok {
+					reconciledIDs = append(reconciledIDs, ids...)
+				}
+			}
+			return &staticDriverRows{cols: []string{"date"}}, nil
+		case strings.Contains(query, "SELECT date, snapshot_json") && strings.Contains(query, "sessions_skipped"):
+			return &staticDriverRows{cols: []string{"d", "s"}}, nil
+		case strings.Contains(query, "SELECT fingerprint, last_seen_date"):
+			return &staticDriverRows{cols: []string{"fp", "d"}}, nil
+		default:
+			return nil, errors.New("unexpected query: " + query)
+		}
+	})
+	tx, err := pg.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"sess-001"}, deleted)
-	assert.Contains(t, gotQuery, "DELETE FROM sessions")
-	assert.Contains(t, gotQuery, "id = ANY($1)")
-	require.Len(t, gotArgs, 1)
-	assert.Equal(t, []string{"sess-001", "sess-002", "sess-003"}, gotArgs[0])
+	defer func() { _ = tx.Rollback() }()
+
+	// Session was locally live (DeletedAt == nil) and previously live in PG (priorTrashed empty),
+	// yet became trashed in PG after inheriting its parent's remote trash scope.
+	err = reconcilePushedSessionTrashTogglesTx(t.Context(), tx, map[string]bool{}, []db.Session{
+		{ID: "codex:page-1", DeletedAt: nil},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"codex:page-1"}, reconciledIDs)
 }
 
 func TestPushSessionRechecksExclusionAfterSuccessfulUpsert(t *testing.T) {
@@ -1050,6 +1138,9 @@ func (c *pushSessionProbeConn) ExecContext(
 	case strings.Contains(normalized, "delete from sessions") &&
 		strings.Contains(normalized, "id = any($1)"):
 		c.state.deletedExcluded = true
+		return driver.RowsAffected(1), nil
+	case strings.Contains(normalized, "delete from commit_links") &&
+		strings.Contains(normalized, "session_id = any($1)"):
 		return driver.RowsAffected(1), nil
 	case strings.Contains(normalized, "delete from session_aliases"):
 		if c.state.aliases != nil && len(args) > 0 {

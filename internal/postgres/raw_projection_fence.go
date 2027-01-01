@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -22,6 +23,7 @@ type RawProjectionOptions struct {
 }
 type RawProjectionStore struct {
 	curationGuard func(context.Context, *sql.Tx, string, RawIdentity) error
+	seatPatterns  func() []friction.SeatPattern
 	db            *sql.DB
 	readTx        *sql.Tx
 	options       RawProjectionOptions

@@ -4495,7 +4495,7 @@ func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error
 		}
 	}
 	if len(ids) > 0 {
-		if err := reconcileFrictionForSessionsTx(ctx, tx, ids, false); err != nil {
+		if err := reconcileFrictionForSessionsWithSeatsTx(ctx, tx, ids, false, db.frictionSeatPatternsSlice()); err != nil {
 			return nil, err
 		}
 	}

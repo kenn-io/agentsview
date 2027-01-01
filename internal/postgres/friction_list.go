@@ -128,6 +128,41 @@ func (s *Store) ListFrictionDigests(
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("listing friction digests: %w", err)
 	}
+	if !s.FrictionAvailable() && len(out) > 0 {
+		dates := make([]string, len(out))
+		for i, d := range out {
+			dates[i] = d.Date
+		}
+		liveRows, err := s.pg.QueryContext(ctx, `
+			SELECT ds.date,
+			       COUNT(*) FILTER (WHERE s.id IS NOT NULL AND s.deleted_at IS NULL) AS live_count,
+			       BOOL_OR(s.id IS NULL OR s.deleted_at IS NOT NULL) AS dirty
+			FROM friction_digest_sessions ds
+			LEFT JOIN sessions s ON s.id = ds.subject_id
+			WHERE ds.date = ANY($1) AND ds.subject_kind = 'session'
+			GROUP BY ds.date`, dates)
+		if err == nil {
+			defer liveRows.Close()
+			liveByDate := map[string]int{}
+			for liveRows.Next() {
+				var (
+					date      string
+					liveCount int
+					dirty     bool
+				)
+				if err := liveRows.Scan(&date, &liveCount, &dirty); err == nil && dirty {
+					liveByDate[date] = liveCount
+				}
+			}
+			if liveRows.Err() == nil {
+				for i := range out {
+					if liveCount, ok := liveByDate[out[i].Date]; ok {
+						out[i].SessionsScanned = liveCount
+					}
+				}
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -164,6 +199,9 @@ func (s *Store) ListFrictionPatterns(
 			return []frictiondb.FrictionPattern{}, "", nil
 		}
 		preds = append(preds, "p.fingerprint = ANY("+pb.add(f.Fingerprints)+")")
+	}
+	if !s.FrictionAvailable() {
+		preds = append(preds, `(p.last_subject_id = '' OR p.kind = 'diagnostic' OR EXISTS (SELECT 1 FROM sessions s WHERE s.id = p.last_subject_id AND s.deleted_at IS NULL))`)
 	}
 	where := ""
 	if len(preds) > 0 {

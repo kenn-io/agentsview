@@ -26,6 +26,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/worktree"
@@ -362,7 +363,8 @@ type DB struct {
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
 	// The immutable configuration snapshot is separate from archive rules.
-	configuredWorktrees atomic.Pointer[configuredWorktreeMappings]
+	configuredWorktrees  atomic.Pointer[configuredWorktreeMappings]
+	frictionSeatPatterns atomic.Pointer[[]friction.SeatPattern]
 	// Rebuilds reserve attached IDs before their session rows are restored.
 	ArchiveRebuildProvenance   atomic.Pointer[map[string]ArchiveSessionProvenance]
 	MessageFTSRepairPending    atomic.Bool

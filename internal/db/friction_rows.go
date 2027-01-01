@@ -259,6 +259,16 @@ func FrictionDayBounds(date string, loc *time.Location) (time.Time, time.Time, e
 
 func (db *DB) orphanAndTrashedFrictionSessionIDs(ctx context.Context) (orphans, trashed []string, err error) {
 	rows, err := db.Reader().QueryContext(ctx, `
+		WITH valid_skipped AS MATERIALIZED (
+			SELECT snapshot_json
+			FROM friction_digests
+			WHERE instr(snapshot_json, '"sessions_skipped"') > 0
+			  AND CASE
+			      WHEN json_valid(snapshot_json)
+			      THEN json_type(snapshot_json, '$.sessions_skipped') = 'array'
+			      ELSE 0
+			  END
+		)
 		SELECT subject_id, MAX(is_orphan) AS is_orphan FROM (
 			SELECT ds.subject_id AS subject_id,
 			       CASE WHEN s.id IS NULL THEN 1 ELSE 0 END AS is_orphan
@@ -277,6 +287,13 @@ func (db *DB) orphanAndTrashedFrictionSessionIDs(ctx context.Context) (orphans, 
 				WHERE ds.subject_id = p.last_subject_id
 				  AND ds.subject_kind = 'diagnostic'
 			  )
+			UNION ALL
+			SELECT j.value AS subject_id,
+			       CASE WHEN s.id IS NULL THEN 1 ELSE 0 END AS is_orphan
+			FROM valid_skipped d
+			JOIN json_each(d.snapshot_json, '$.sessions_skipped') j
+			LEFT JOIN sessions s ON s.id = j.value
+			WHERE s.id IS NULL OR s.deleted_at IS NOT NULL
 		)
 		GROUP BY subject_id
 		ORDER BY subject_id`)
@@ -331,12 +348,33 @@ func (db *DB) reconcileOrphanAndTrashedFrictionSessions(ctx context.Context) err
 	})
 }
 
+// SetFrictionSeatPatterns configures the compiled [friction] seat_patterns
+// applied when restoring trashed sessions into saved friction digests.
+func (db *DB) SetFrictionSeatPatterns(patterns []friction.SeatPattern) {
+	cp := slices.Clone(patterns)
+	db.frictionSeatPatterns.Store(&cp)
+}
+
+func (db *DB) frictionSeatPatternsSlice() []friction.SeatPattern {
+	if p := db.frictionSeatPatterns.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
 func reconcileFrictionForSessionsTx(ctx context.Context, tx *sql.Tx, ids []string, permanent bool) error {
-	return friction.ReconcileSessions(ctx, &sqliteFrictionReconcileStore{tx: tx}, ids, permanent)
+	return reconcileFrictionForSessionsWithSeatsTx(ctx, tx, ids, permanent, nil)
+}
+
+func reconcileFrictionForSessionsWithSeatsTx(
+	ctx context.Context, tx *sql.Tx, ids []string, permanent bool, seatPatterns []friction.SeatPattern,
+) error {
+	return friction.ReconcileSessions(ctx, &sqliteFrictionReconcileStore{tx: tx, seatPatterns: seatPatterns}, ids, permanent)
 }
 
 type sqliteFrictionReconcileStore struct {
-	tx *sql.Tx
+	tx           *sql.Tx
+	seatPatterns []friction.SeatPattern
 }
 
 func (s *sqliteFrictionReconcileStore) CheckWriteAccess(context.Context, bool) error { return nil }
@@ -344,12 +382,24 @@ func (s *sqliteFrictionReconcileStore) CheckWriteAccess(context.Context, bool) e
 func (s *sqliteFrictionReconcileStore) DigestDatesForSessions(ctx context.Context, ids []string) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
-	err := QueryChunked(ids, func(chunk []string) error {
+	err := QueryChunkedSize(ids, MaxSQLVars/2, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		rows, err := s.tx.QueryContext(ctx, `
 			SELECT DISTINCT date
 			FROM friction_digest_sessions
-			WHERE subject_kind = 'session' AND subject_id IN `+ph, args...)
+			WHERE subject_kind = 'session' AND subject_id IN `+ph+`
+			UNION
+			SELECT DISTINCT d.date
+			FROM friction_digests d
+			WHERE instr(d.snapshot_json, '"sessions_skipped"') > 0
+			  AND CASE
+			      WHEN json_valid(d.snapshot_json) AND json_type(d.snapshot_json, '$.sessions_skipped') = 'array'
+			      THEN EXISTS (
+			          SELECT 1 FROM json_each(d.snapshot_json, '$.sessions_skipped') j
+			          WHERE j.value IN `+ph+`
+			      )
+			      ELSE 0
+			  END`, append(slices.Clone(args), args...)...)
 		if err != nil {
 			return fmt.Errorf("finding friction digest dates for sessions: %w", err)
 		}
@@ -533,13 +583,17 @@ func (s *sqliteFrictionReconcileStore) LoadRestoredSignals(
 				Kind:        friction.Kind(kind),
 				SubjectID:   sessionID,
 				SubjectKind: friction.SubjectSession,
-				Dims:        friction.Dims{Agent: m.Agent, Machine: m.Machine},
-				Detector:    detector,
-				Text:        text,
-				ToolName:    toolName,
-				Label:       label,
-				Evidence:    evidence,
-				Seq:         seq,
+				Dims: friction.Dims{
+					Seat:    friction.SeatFromPath(m.FilePath, s.seatPatterns),
+					Agent:   m.Agent,
+					Machine: m.Machine,
+				},
+				Detector: detector,
+				Text:     text,
+				ToolName: toolName,
+				Label:    label,
+				Evidence: evidence,
+				Seq:      seq,
 			}
 			if ord.Valid {
 				sig.Ordinal = new(int(ord.Int64))

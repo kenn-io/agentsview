@@ -22,7 +22,9 @@ func (h *HostedStore) curate(ctx context.Context, alias, field string, value any
 		return err
 	}
 	if target.Legacy {
-		_, err = h.legacyWrite(ctx, alias, target.SessionID, func(tx *sql.Tx, id string) (int64, error) { return legacyCurationTx(ctx, tx, id, field, value) })
+		_, err = h.legacyWrite(ctx, alias, target.SessionID, func(tx *sql.Tx, id string) (int64, error) {
+			return legacyCurationTx(ctx, tx, id, field, value, h.physical.frictionSeatPatternsSlice())
+		})
 		return err
 	}
 	return hostedCurationError(h.core.SetCuration(ctx, alias, field, value))
@@ -47,7 +49,7 @@ func (h *HostedStore) RestoreSession(ctx context.Context, id string) (int64, err
 	}
 	if target.Legacy {
 		return h.legacyWrite(ctx, id, target.SessionID, func(tx *sql.Tx, p string) (int64, error) {
-			return legacyCurationTx(ctx, tx, p, "trashed", false)
+			return legacyCurationTx(ctx, tx, p, "trashed", false, h.physical.frictionSeatPatternsSlice())
 		})
 	}
 	err = hostedCurationError(h.core.SetCuration(ctx, id, "trashed", false))

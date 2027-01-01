@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/friction"
 )
 
 func legacyPublicVariant(id string) string {
@@ -108,7 +109,7 @@ func (h *HostedStore) legacyWriteOnce(ctx context.Context, alias, id string, wri
 	return n, nil
 }
 
-func legacyCurationTx(ctx context.Context, tx *sql.Tx, id, field string, value any) (int64, error) {
+func legacyCurationTx(ctx context.Context, tx *sql.Tx, id, field string, value any, seatPatterns []friction.SeatPattern) (int64, error) {
 	var result sql.Result
 	var err error
 	switch field {
@@ -139,7 +140,7 @@ func legacyCurationTx(ctx context.Context, tx *sql.Tx, id, field string, value a
 		if err != nil || n == 0 {
 			return n, err
 		}
-		if err := reconcilePGFrictionForSessionsTx(ctx, tx, []string{id}, false); err != nil {
+		if err := reconcilePGFrictionForSessionsWithSeatsTx(ctx, tx, []string{id}, false, seatPatterns); err != nil {
 			return 0, err
 		}
 		return n, nil
