@@ -858,7 +858,7 @@ func resolveCopilotJournalLink(eventsPath, prevName string) (string, bool) {
 
 func isRegularCopilotFile(path string) bool {
 	info, err := os.Lstat(path)
-	return err == nil && info.Mode().IsRegular()
+	return err == nil && info != nil && info.Mode().IsRegular()
 }
 
 type copilotJournalSegmentHeader struct {

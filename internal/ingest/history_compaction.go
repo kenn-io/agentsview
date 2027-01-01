@@ -618,7 +618,7 @@ func reconcileCopilotIncompleteJournal(
 		}
 	}
 	if !matched {
-		for i := len(archived) - 1; i >= 0; i-- {
+		for i := range slices.Backward(archived) {
 			if msgMatch(archived[i], fresh[0]) {
 				cut = i
 				break

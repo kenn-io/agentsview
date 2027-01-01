@@ -144,6 +144,7 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 	writeCopilotFile(t, otherFile, `{"type":"user.message","timestamp":"2026-09-01T09:00:00Z","data":{"content":"DO NOT READ"}}`+"\n")
 
 	t.Run("path traversal ignored", func(t *testing.T) {
+		t.Parallel()
 		sessDir := filepath.Join(root, copilotStateDir, "sess-trav")
 		eventsPath := filepath.Join(sessDir, "events.jsonl")
 		writeCopilotFile(t, eventsPath, ""+
@@ -156,6 +157,7 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 	})
 
 	t.Run("symlinked predecessor ignored", func(t *testing.T) {
+		t.Parallel()
 		sessDir := filepath.Join(root, copilotStateDir, "sess-sym")
 		eventsPath := filepath.Join(sessDir, "events.jsonl")
 		writeCopilotFile(t, eventsPath, ""+
@@ -169,6 +171,7 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 	})
 
 	t.Run("cycle stops cleanly", func(t *testing.T) {
+		t.Parallel()
 		sessDir := filepath.Join(root, copilotStateDir, "sess-cycle")
 		eventsPath := filepath.Join(sessDir, "events.jsonl")
 		seg1 := filepath.Join(sessDir, "events.1.jsonl")
@@ -185,6 +188,7 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 	})
 
 	t.Run("conflicting session ID predecessor rejected", func(t *testing.T) {
+		t.Parallel()
 		sessDir := filepath.Join(root, copilotStateDir, "sess-owner")
 		eventsPath := filepath.Join(sessDir, "events.jsonl")
 		writeCopilotFile(t, filepath.Join(sessDir, "events.1.jsonl"), ""+
@@ -205,6 +209,7 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 	})
 
 	t.Run("empty predecessor keeps checkpoints", func(t *testing.T) {
+		t.Parallel()
 		sessDir := filepath.Join(root, copilotStateDir, "sess-empty-pred")
 		eventsPath := filepath.Join(sessDir, "events.jsonl")
 		writeCopilotFile(t, filepath.Join(sessDir, "events.1.jsonl"), "")
@@ -224,6 +229,7 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 	})
 
 	t.Run("partial predecessor keeps uncovered checkpoints", func(t *testing.T) {
+		t.Parallel()
 		sessDir := filepath.Join(root, copilotStateDir, "sess-partial-pred")
 		eventsPath := filepath.Join(sessDir, "events.jsonl")
 		// Predecessor has Prompt 1 only (Reply 1 was truncated from it).
@@ -253,6 +259,7 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 	})
 
 	t.Run("missing predecessor does not shift session start across pricing cutoff", func(t *testing.T) {
+		t.Parallel()
 		sessDir := filepath.Join(root, copilotStateDir, "sess-cutoff")
 		eventsPath := filepath.Join(sessDir, "events.jsonl")
 		writeCopilotFile(t, eventsPath, ""+
