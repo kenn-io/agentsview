@@ -175,8 +175,12 @@ func (s *Server) humaDeleteInsight(
 	ctx context.Context,
 	in *intIDPathInput,
 ) (*noContentOutput, error) {
-	if _, err := s.insightByID(ctx, in.ID); err != nil {
-		return nil, err
+	existing, err := s.db.GetInsight(ctx, in.ID)
+	if err != nil {
+		return nil, serverError(err)
+	}
+	if existing == nil {
+		return nil, apiError(http.StatusNotFound, "insight not found")
 	}
 	if err := s.db.DeleteInsight(ctx, in.ID); err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {

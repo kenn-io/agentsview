@@ -467,6 +467,29 @@ func TestGenerateFrictionReviewInsight_ExcludesTrashedSessions(t *testing.T) {
 	assert.Empty(t, remaining, "permanent deletion must purge saved friction_review summaries for affected dates")
 }
 
+func TestDeleteHiddenFrictionReviewInsightPreventsResurrection(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	te := newFrictionReviewEnv(t, &calls, nil)
+
+	w := te.post(t, "/api/v1/insights/generate", frictionReviewRequest)
+	assertStatus(t, w, http.StatusOK)
+	saved, _ := doneInsight(t, w.Body.String())
+	idPath := fmt.Sprintf("/api/v1/insights/%d", saved.ID)
+
+	// Hide the saved summary by trashing one of its source sessions.
+	require.NoError(t, te.db.SoftDeleteSession(t.Context(), "fr-1"))
+	assertStatus(t, te.get(t, idPath), http.StatusNotFound)
+
+	// Deleting the hidden summary removes the stored row rather than 404ing.
+	assertStatus(t, te.del(t, idPath), http.StatusNoContent)
+
+	// Restoring the source session must not resurrect the deleted summary.
+	_, err := te.db.RestoreSession(t.Context(), "fr-1")
+	require.NoError(t, err)
+	assertStatus(t, te.get(t, idPath), http.StatusNotFound)
+}
+
 func TestGenerateFrictionReviewInsight_AbortsIfSessionRemovedDuringGeneration(t *testing.T) {
 	t.Parallel()
 	const envelope = `{
