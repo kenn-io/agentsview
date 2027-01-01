@@ -259,12 +259,19 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
 		candidate.Parsed.Session.IsTruncated &&
 		history.Action == ingest.HistoryMerge {
-		if err := w.keepTruncatedCopilotUsage(
+		usageChanged, err := w.keepTruncatedCopilotUsage(
 			ctx, &prepared.PreparedSession,
 			history.TruncatedCopilotPriorEnd,
-			history.TruncatedCopilotAddedOutput,
-		); err != nil {
+			candidate.Parsed.Session.UsageCoveredAt,
+		)
+		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		if !history.TruncatedCopilotContentChanged && !usageChanged {
+			if w.ArchiveStore != nil {
+				return preparedSessionWrite{}, sessionWritePreservedFromArchive, nil
+			}
+			return preparedSessionWrite{}, sessionWritePreserved, nil
 		}
 	}
 	if derive && pw.Staged == nil && !w.DisableSignalRecompute {

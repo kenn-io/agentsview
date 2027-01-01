@@ -203,6 +203,85 @@ func TestKiroSummaryMatchingArchivedPromptKeepsInterveningReplies(t *testing.T) 
 	require.True(t, result.Candidate.Messages[4].IsCompactBoundary)
 }
 
+func TestKiroCompactionUsageOnlyPreservesReplyTimestampsAndUserCount(t *testing.T) {
+	t.Parallel()
+	reply1 := compactionRow("assistant", "", 0)
+	reply1.Timestamp = "2026-06-01T10:00:02Z"
+	reply2 := compactionRow("assistant", "", 0)
+	reply2.Timestamp = "2026-06-01T10:01:02Z"
+	priorStart := "2026-06-01T10:00:01Z"
+	priorEnd := "2026-06-01T10:01:02Z"
+	prior := &ingest.PriorSession{
+		Session: db.Session{
+			ID:               "kiro:usage-compact",
+			Agent:            string(parser.AgentKiro),
+			MessageCount:     4,
+			UserMessageCount: 2,
+			StartedAt:        &priorStart,
+			EndedAt:          &priorEnd,
+		},
+		Messages: []db.Message{reply1, reply2},
+	}
+
+	summary := compactionSummary("Compacted summary", 0)
+	summary.Timestamp = "2026-06-01T10:05:00Z"
+	opts := ingest.ContentOptions{ArchiveContent: config.ArchiveContentUsage}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), ingest.Candidate{
+		Session:  db.Session{ID: "kiro:usage-compact", Agent: string(parser.AgentKiro), MessageCount: 1, UserMessageCount: 0},
+		Messages: []db.Message{summary},
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentKiro}},
+	}, prior, opts)
+	require.NoError(t, err)
+	require.Equal(t, ingest.HistoryMerge, result.Action)
+	require.Equal(t, 2, result.Candidate.Session.UserMessageCount)
+	require.GreaterOrEqual(t, result.Candidate.Session.MessageCount, 4)
+	require.Len(t, result.Candidate.Messages, 3)
+	require.Equal(t, "2026-06-01T10:00:02Z", result.Candidate.Messages[0].Timestamp)
+	require.Equal(t, "2026-06-01T10:01:02Z", result.Candidate.Messages[1].Timestamp)
+	require.True(t, result.Candidate.Messages[2].IsCompactBoundary)
+
+	// Second sync with same source must be idempotent.
+	_, stored := db.ProjectSessionForStoragePolicy(result.Candidate.Session, result.Candidate.Messages, config.ArchiveContentUsage)
+	result2, err := ingest.ReconcileProviderHistory(t.Context(), ingest.Candidate{
+		Session:  db.Session{ID: "kiro:usage-compact", Agent: string(parser.AgentKiro), MessageCount: 1, UserMessageCount: 0},
+		Messages: []db.Message{summary},
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentKiro}},
+	}, &ingest.PriorSession{Session: result.Candidate.Session, Messages: stored}, opts)
+	require.NoError(t, err)
+	require.Equal(t, 2, result2.Candidate.Session.UserMessageCount)
+	require.Len(t, result2.Candidate.Messages, 3)
+	require.Equal(t, "2026-06-01T10:00:02Z", result2.Candidate.Messages[0].Timestamp)
+	require.Equal(t, "2026-06-01T10:01:02Z", result2.Candidate.Messages[1].Timestamp)
+}
+
+func TestKiroCompactionDoesNotConflateIdenticalTurnsAtDifferentTimestamps(t *testing.T) {
+	t.Parallel()
+	u1 := compactionRow("user", "Status?", 0)
+	u1.Timestamp = "2026-06-01T10:00:01Z"
+	a1 := compactionRow("assistant", "OK", 0)
+	a1.Timestamp = "2026-06-01T10:00:02Z"
+
+	summary := compactionSummary("Earlier status check", 0)
+	summary.Timestamp = "2026-06-01T10:05:00Z"
+	u2 := compactionRow("user", "Status?", 0)
+	u2.Timestamp = "2026-06-01T10:06:01Z"
+	a2 := compactionRow("assistant", "OK", 0)
+	a2.Timestamp = "2026-06-01T10:06:02Z"
+
+	result, err := ingest.ReconcileProviderHistory(t.Context(), ingest.Candidate{
+		Session:  db.Session{ID: "kiro:repeat-turn", Agent: string(parser.AgentKiro)},
+		Messages: []db.Message{summary, u2, a2},
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentKiro}},
+	}, &ingest.PriorSession{Messages: []db.Message{u1, a1}}, ingest.ContentOptions{ArchiveContent: config.ArchiveContentFull})
+	require.NoError(t, err)
+	require.Len(t, result.Candidate.Messages, 5, "earlier turn at different timestamp must not be erased")
+	require.Equal(t, "2026-06-01T10:00:01Z", result.Candidate.Messages[0].Timestamp)
+	require.Equal(t, "2026-06-01T10:00:02Z", result.Candidate.Messages[1].Timestamp)
+	require.True(t, result.Candidate.Messages[2].IsCompactBoundary)
+	require.Equal(t, "2026-06-01T10:06:01Z", result.Candidate.Messages[3].Timestamp)
+	require.Equal(t, "2026-06-01T10:06:02Z", result.Candidate.Messages[4].Timestamp)
+}
+
 func compactionRow(role, text string, output int) db.Message {
 	m := db.Message{Role: role, Content: text}
 	if output > 0 {

@@ -622,3 +622,336 @@ func TestCopilotTornPredecessorAndMetadataOnlyRebuild(t *testing.T) {
 		})
 	}
 }
+
+func TestCopilotJournalEmptyJSONObjectPredecessorPreservesHistoryAndPin(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []config.ArchiveContent{
+		config.ArchiveContentFull,
+		config.ArchiveContentUsage,
+	} {
+		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			database := dbtest.OpenTestDB(t)
+			database.SetArchiveContent(policy)
+			copilotDir := t.TempDir()
+			engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{
+					parser.AgentCopilot: {copilotDir},
+				},
+				Machine: "local",
+			})
+
+			sessDir := filepath.Join(copilotDir, "session-state", "empty-obj-1")
+			require.NoError(t, os.MkdirAll(sessDir, 0o755))
+			seg1 := filepath.Join(sessDir, "events.1.jsonl")
+			head := filepath.Join(sessDir, "events.jsonl")
+			require.NoError(t, os.WriteFile(seg1, []byte(""+
+				`{"type":"session.start","timestamp":"2026-09-08T10:00:00Z","data":{"sessionId":"empty-obj-1"}}`+"\n"+
+				`{"type":"user.message","timestamp":"2026-09-08T10:00:01Z","data":{"content":"First"}}`+"\n"+
+				`{"type":"assistant.message","timestamp":"2026-09-08T10:00:02Z","data":{"content":"Pinned reply","model":"gpt-5","outputTokens":100}}`+"\n"), 0o644))
+			require.NoError(t, os.WriteFile(head, []byte(""+
+				`{"type":"session.journal_link","timestamp":"2026-09-08T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"empty-obj-1","version":1}}`+"\n"+
+				`{"type":"user.message","timestamp":"2026-09-08T10:05:01Z","data":{"content":"Second"}}`+"\n"+
+				`{"type":"assistant.message","timestamp":"2026-09-08T10:05:02Z","data":{"content":"Second reply","model":"gpt-5","outputTokens":200}}`+"\n"), 0o644))
+
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			const sid = "copilot:empty-obj-1"
+			var pinnedMsgID int64
+			if policy == config.ArchiveContentFull {
+				msgs := syncenv.FetchMessages(t, database, sid)
+				require.Len(t, msgs, 4)
+				pinnedMsgID = msgs[1].ID
+				_, err := database.PinMessage(ctx, sid, pinnedMsgID, nil)
+				require.NoError(t, err)
+			}
+
+			// Replace predecessor with a type-less JSON object "{}" and touch head.
+			require.NoError(t, os.WriteFile(seg1, []byte("{}\n"), 0o644))
+			later := time.Now().Add(2 * time.Second)
+			require.NoError(t, os.Chtimes(head, later, later))
+			engine.SyncAll(ctx, nil)
+
+			sess, err := database.GetSessionFull(ctx, sid)
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			assert.Equal(t, 300, sess.TotalOutputTokens)
+			if policy == config.ArchiveContentFull {
+				pins, err := database.ListPinnedMessages(ctx, sid, "")
+				require.NoError(t, err)
+				require.Len(t, pins, 1)
+				assert.Equal(t, pinnedMsgID, pins[0].MessageID)
+			}
+		})
+	}
+}
+
+func TestCopilotJournalReceiptThenMessageSyncDoesNotDoubleCount(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []config.ArchiveContent{
+		config.ArchiveContentFull,
+		config.ArchiveContentUsage,
+	} {
+		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			database := dbtest.OpenTestDB(t)
+			database.SetArchiveContent(policy)
+			copilotDir := t.TempDir()
+			engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{
+					parser.AgentCopilot: {copilotDir},
+				},
+				Machine: "local",
+			})
+
+			sessDir := filepath.Join(copilotDir, "session-state", "receipt-split-1")
+			require.NoError(t, os.MkdirAll(sessDir, 0o755))
+			seg1 := filepath.Join(sessDir, "events.1.jsonl")
+			head := filepath.Join(sessDir, "events.jsonl")
+			require.NoError(t, os.WriteFile(seg1, []byte(""+
+				`{"type":"session.start","timestamp":"2026-09-08T10:00:00Z","data":{"sessionId":"receipt-split-1"}}`+"\n"+
+				`{"type":"user.message","timestamp":"2026-09-08T10:00:01Z","data":{"content":"Turn 1"}}`+"\n"+
+				`{"type":"session.usage_record","timestamp":"2026-09-08T10:00:02Z","data":{"usage":{"model":"gpt-5","inputTokens":10,"outputTokens":100}}}`+"\n"+
+				`{"type":"assistant.message","timestamp":"2026-09-08T10:00:03Z","data":{"content":"Reply 1","model":"gpt-5","outputTokens":100}}`+"\n"), 0o644))
+			headBase := `{"type":"session.journal_link","timestamp":"2026-09-08T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"receipt-split-1","version":1}}` + "\n"
+			require.NoError(t, os.WriteFile(head, []byte(headBase), 0o644))
+
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			const sid = "copilot:receipt-split-1"
+
+			// Delete predecessor, write Turn 2 prompt + receipt before its assistant.message.
+			require.NoError(t, os.Remove(seg1))
+			headReceipt := headBase +
+				`{"type":"user.message","timestamp":"2026-09-08T10:05:01Z","data":{"content":"Turn 2"}}` + "\n" +
+				`{"type":"session.usage_record","timestamp":"2026-09-08T10:05:02Z","data":{"usage":{"model":"gpt-5","inputTokens":20,"outputTokens":200}}}` + "\n"
+			require.NoError(t, os.WriteFile(head, []byte(headReceipt), 0o644))
+			engine.SyncAll(ctx, nil)
+
+			sess, err := database.GetSessionFull(ctx, sid)
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			assert.Equal(t, 300, sess.TotalOutputTokens)
+
+			// Now append the matching assistant.message for Turn 2 and sync + rebuild.
+			headWithReply := headReceipt +
+				`{"type":"assistant.message","timestamp":"2026-09-08T10:05:03Z","data":{"content":"Reply 2","model":"gpt-5","outputTokens":200}}` + "\n"
+			require.NoError(t, os.WriteFile(head, []byte(headWithReply), 0o644))
+			engine.SyncAll(ctx, nil)
+
+			sess, err = database.GetSessionFull(ctx, sid)
+			require.NoError(t, err)
+			assert.Equal(t, 300, sess.TotalOutputTokens, "reply arriving after its receipt must not double-count")
+
+			rebuild := engine.ResyncAll(ctx, nil)
+			assert.False(t, rebuild.Aborted)
+			sess, err = database.GetSessionFull(ctx, sid)
+			require.NoError(t, err)
+			assert.Equal(t, 300, sess.TotalOutputTokens, "rebuild must keep 300 tokens")
+		})
+	}
+}
+
+func TestCopilotJournalChildOnlyContinuationAndDelayedSubagentFirstMessage(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []config.ArchiveContent{
+		config.ArchiveContentFull,
+		config.ArchiveContentUsage,
+	} {
+		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			database := dbtest.OpenTestDB(t)
+			database.SetArchiveContent(policy)
+			copilotDir := t.TempDir()
+			engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{
+					parser.AgentCopilot: {copilotDir},
+				},
+				Machine: "local",
+			})
+
+			// 1) Child-only continuation after parent segment deleted.
+			childOnlyDir := filepath.Join(copilotDir, "session-state", "child-cont-1")
+			require.NoError(t, os.MkdirAll(childOnlyDir, 0o755))
+			coSeg1 := filepath.Join(childOnlyDir, "events.1.jsonl")
+			coHead := filepath.Join(childOnlyDir, "events.jsonl")
+			require.NoError(t, os.WriteFile(coSeg1, []byte(""+
+				`{"type":"session.start","timestamp":"2026-09-08T10:00:00Z","data":{"sessionId":"child-cont-1"}}`+"\n"+
+				`{"type":"user.message","timestamp":"2026-09-08T10:00:01Z","data":{"content":"Parent"}}`+"\n"+
+				`{"type":"assistant.message","timestamp":"2026-09-08T10:00:02Z","data":{"content":"Parent reply","model":"gpt-5","outputTokens":20}}`+"\n"+
+				`{"type":"subagent.started","agentId":"sub-a","timestamp":"2026-09-08T10:00:10Z","data":{"toolCallId":"c1","agentDisplayName":"worker"}}`+"\n"+
+				`{"type":"user.message","agentId":"sub-a","timestamp":"2026-09-08T10:00:11Z","data":{"content":"Child 1"}}`+"\n"+
+				`{"type":"assistant.message","agentId":"sub-a","timestamp":"2026-09-08T10:00:12Z","data":{"content":"Child reply 1","model":"gpt-5","outputTokens":50}}`+"\n"), 0o644))
+			coLink := `{"type":"session.journal_link","timestamp":"2026-09-08T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"child-cont-1","version":1}}` + "\n"
+			require.NoError(t, os.WriteFile(coHead, []byte(coLink), 0o644))
+
+			// 2) Delayed subagent first message: subagent.started arrives before a parent sync,
+			// then child's first reply arrives later.
+			delayDir := filepath.Join(copilotDir, "session-state", "delay-sub-1")
+			require.NoError(t, os.MkdirAll(delayDir, 0o755))
+			dlSeg1 := filepath.Join(delayDir, "events.1.jsonl")
+			dlHead := filepath.Join(delayDir, "events.jsonl")
+			require.NoError(t, os.WriteFile(dlSeg1, []byte(""+
+				`{"type":"session.start","timestamp":"2026-09-08T11:00:00Z","data":{"sessionId":"delay-sub-1"}}`+"\n"+
+				`{"type":"user.message","timestamp":"2026-09-08T11:00:01Z","data":{"content":"Start"}}`+"\n"+
+				`{"type":"assistant.message","timestamp":"2026-09-08T11:00:02Z","data":{"content":"Ready","model":"gpt-5","outputTokens":10}}`+"\n"), 0o644))
+			dlLink := `{"type":"session.journal_link","timestamp":"2026-09-08T11:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"delay-sub-1","version":1}}` + "\n"
+			require.NoError(t, os.WriteFile(dlHead, []byte(dlLink), 0o644))
+
+			require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+
+			// Delete both predecessors.
+			require.NoError(t, os.Remove(coSeg1))
+			require.NoError(t, os.Remove(dlSeg1))
+
+			// Write child-only continuation (no parent messages in head).
+			require.NoError(t, os.WriteFile(coHead, []byte(coLink+
+				`{"type":"user.message","agentId":"sub-a","timestamp":"2026-09-08T10:06:01Z","data":{"content":"Child 2"}}`+"\n"+
+				`{"type":"assistant.message","agentId":"sub-a","timestamp":"2026-09-08T10:06:02Z","data":{"content":"Child reply 2","model":"gpt-5","outputTokens":75}}`+"\n"), 0o644))
+
+			// Write subagent.started at 11:06:00 and a parent message at 11:06:05 (no child messages yet).
+			dlStarted := dlLink +
+				`{"type":"subagent.started","agentId":"sub-late","timestamp":"2026-09-08T11:06:00Z","data":{"toolCallId":"c2","agentDisplayName":"late-worker"}}` + "\n" +
+				`{"type":"user.message","timestamp":"2026-09-08T11:06:04Z","data":{"content":"Parent waiting"}}` + "\n" +
+				`{"type":"assistant.message","timestamp":"2026-09-08T11:06:05Z","data":{"content":"Still waiting","model":"gpt-5","outputTokens":15}}` + "\n"
+			require.NoError(t, os.WriteFile(dlHead, []byte(dlStarted), 0o644))
+			engine.SyncAll(ctx, nil)
+
+			// Child-only continuation must advance archived 50-token child to 125 tokens.
+			childSess, err := database.GetSessionFull(ctx, "copilot:child-cont-1:subagent:sub-a")
+			require.NoError(t, err)
+			require.NotNil(t, childSess)
+			assert.Equal(t, 125, childSess.TotalOutputTokens)
+
+			// Now delayed child emits its first reply at 11:06:10 (after parent's 11:06:05 watermark).
+			require.NoError(t, os.WriteFile(dlHead, []byte(dlStarted+
+				`{"type":"user.message","agentId":"sub-late","timestamp":"2026-09-08T11:06:09Z","data":{"content":"Late work"}}`+"\n"+
+				`{"type":"assistant.message","agentId":"sub-late","timestamp":"2026-09-08T11:06:10Z","data":{"content":"Done late","model":"gpt-5","outputTokens":40}}`+"\n"), 0o644))
+			engine.SyncAll(ctx, nil)
+
+			lateChild, err := database.GetSessionFull(ctx, "copilot:delay-sub-1:subagent:sub-late")
+			require.NoError(t, err)
+			require.NotNil(t, lateChild, "newly launched subagent must archive once its first message arrives")
+			assert.Equal(t, 40, lateChild.TotalOutputTokens)
+
+			// Verify rebuild retains both children.
+			rebuild := engine.ResyncAll(ctx, nil)
+			assert.False(t, rebuild.Aborted)
+			lateChild, err = database.GetSessionFull(ctx, "copilot:delay-sub-1:subagent:sub-late")
+			require.NoError(t, err)
+			require.NotNil(t, lateChild)
+			assert.Equal(t, 40, lateChild.TotalOutputTokens)
+		})
+	}
+}
+
+func TestCopilotJournalTruncatedLateShutdownCostAndToolCompletion(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	copilotDir := t.TempDir()
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentCopilot: {copilotDir},
+		},
+		Machine: "local",
+	})
+
+	sessDir := filepath.Join(copilotDir, "session-state", "late-updates-1")
+	require.NoError(t, os.MkdirAll(sessDir, 0o755))
+	seg1 := filepath.Join(sessDir, "events.1.jsonl")
+	head := filepath.Join(sessDir, "events.jsonl")
+	require.NoError(t, os.WriteFile(seg1, []byte(""+
+		`{"type":"session.start","timestamp":"2026-09-08T12:00:00Z","data":{"sessionId":"late-updates-1"}}`+"\n"+
+		`{"type":"user.message","timestamp":"2026-09-08T12:00:01Z","data":{"content":"Run build"}}`+"\n"+
+		`{"type":"assistant.message","timestamp":"2026-09-08T12:00:02Z","data":{"content":"Running","model":"gpt-5","outputTokens":50,"toolRequests":[{"toolCallId":"call-build","name":"bash","arguments":"{\"cmd\":\"make\"}"}]}}`+"\n"+
+		`{"type":"tool.execution_start","timestamp":"2026-09-08T12:00:03Z","data":{"toolCallId":"call-build"}}`+"\n"+
+		`{"type":"session.shutdown","timestamp":"2026-09-08T12:00:04Z","data":{"totalNanoAiu":700000000,"modelMetrics":{"gpt-5":{"usage":{"inputTokens":10,"outputTokens":50}}}}}`+"\n"), 0o644))
+	link := `{"type":"session.journal_link","timestamp":"2026-09-08T12:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"late-updates-1","version":1}}` + "\n"
+	require.NoError(t, os.WriteFile(head, []byte(link), 0o644))
+
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	const sid = "copilot:late-updates-1"
+
+	// Delete predecessor, then receive late tool completion + higher shutdown cost (30,000 microdollars).
+	require.NoError(t, os.Remove(seg1))
+	require.NoError(t, os.WriteFile(head, []byte(link+
+		`{"type":"tool.execution_complete","id":"ev-done","timestamp":"2026-09-08T12:05:05Z","data":{"toolCallId":"call-build","success":true,"result":"build ok"}}`+"\n"+
+		`{"type":"session.shutdown","timestamp":"2026-09-08T12:05:06Z","data":{"totalNanoAiu":3000000000,"modelMetrics":{}}}`+"\n"), 0o644))
+	engine.SyncAll(ctx, nil)
+
+	checkUpdated := func(label string) {
+		t.Helper()
+		msgs := syncenv.FetchMessages(t, database, sid)
+		require.Len(t, msgs, 2, label)
+		require.Len(t, msgs[1].ToolCalls, 1, label)
+		tc := msgs[1].ToolCalls[0]
+		assert.Equal(t, "build ok", tc.ResultContent, label)
+		require.NotEmpty(t, tc.ResultEvents, label)
+		assert.Equal(t, "completed", tc.ResultEvents[len(tc.ResultEvents)-1].Status, label)
+
+		events, err := database.GetUsageEvents(ctx, sid)
+		require.NoError(t, err)
+		var reported int64
+		reportedRows := 0
+		for _, ev := range events {
+			if ev.CostSource == parser.CopilotReportedCostSource && ev.Cost != nil {
+				reported += ev.Cost.Microdollars
+				reportedRows++
+			}
+		}
+		assert.Equal(t, 1, reportedRows, label)
+		assert.Equal(t, int64(30_000), reported, label)
+	}
+
+	checkUpdated("after incremental sync")
+	rebuild := engine.ResyncAll(ctx, nil)
+	assert.False(t, rebuild.Aborted)
+	checkUpdated("after rebuild")
+}
+
+func TestCopilotJournalUsageOnlyPendingPromptNotRecounted(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	database.SetArchiveContent(config.ArchiveContentUsage)
+	copilotDir := t.TempDir()
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentCopilot: {copilotDir},
+		},
+		Machine: "local",
+	})
+
+	sessDir := filepath.Join(copilotDir, "session-state", "pending-prompt-1")
+	require.NoError(t, os.MkdirAll(sessDir, 0o755))
+	seg1 := filepath.Join(sessDir, "events.1.jsonl")
+	head := filepath.Join(sessDir, "events.jsonl")
+	require.NoError(t, os.WriteFile(seg1, []byte(""+
+		`{"type":"session.start","timestamp":"2026-09-08T13:00:00Z","data":{"sessionId":"pending-prompt-1"}}`+"\n"+
+		`{"type":"user.message","timestamp":"2026-09-08T13:00:01Z","data":{"content":"P1"}}`+"\n"+
+		`{"type":"assistant.message","timestamp":"2026-09-08T13:00:02Z","data":{"content":"A1","model":"gpt-5","outputTokens":10}}`+"\n"), 0o644))
+	require.NoError(t, os.WriteFile(head, []byte(""+
+		`{"type":"session.journal_link","timestamp":"2026-09-08T13:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"pending-prompt-1","version":1}}`+"\n"+
+		`{"type":"user.message","timestamp":"2026-09-08T13:05:01Z","data":{"content":"P2"}}`+"\n"+
+		`{"type":"assistant.message","timestamp":"2026-09-08T13:05:02Z","data":{"content":"A2","model":"gpt-5","outputTokens":20}}`+"\n"+
+		`{"type":"user.message","timestamp":"2026-09-08T13:05:03Z","data":{"content":"P3 pending"}}`+"\n"), 0o644))
+
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	const sid = "copilot:pending-prompt-1"
+	sess, err := database.GetSessionFull(ctx, sid)
+	require.NoError(t, err)
+	require.Equal(t, 3, sess.UserMessageCount)
+
+	// Delete predecessor, then run two single-session syncs and a rebuild without new events.
+	require.NoError(t, os.Remove(seg1))
+	require.NoError(t, engine.SyncSingleSessionContext(ctx, sid))
+	require.NoError(t, engine.SyncSingleSessionContext(ctx, sid))
+	rebuild := engine.ResyncAll(ctx, nil)
+	assert.False(t, rebuild.Aborted)
+
+	sess, err = database.GetSessionFull(ctx, sid)
+	require.NoError(t, err)
+	assert.Equal(t, 3, sess.UserMessageCount, "pending prompt must not be recounted on repeated syncs or rebuild")
+}

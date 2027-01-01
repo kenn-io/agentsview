@@ -204,9 +204,13 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string, in
 			event.Source = "usage-record"
 			event.Model = parser.NormalizeCopilotModel(data.Get("usage.model").Str)
 			event.OccurredAt = parser.TimeString(ts, b.startedAt)
+			msgsBefore := len(b.messages)
+			if child := b.children[agentID]; child != nil {
+				msgsBefore = len(child.messages)
+			}
 			b.usageRecords = append(b.usageRecords, copilotRequest{
 				ParsedUsageEvent: event, agentID: agentID,
-				messagesBefore: len(b.messages),
+				messagesBefore: msgsBefore,
 				nanoAIU:        data.Get("usage.copilotUsage.totalNanoAiu").Int(),
 			})
 			b.receiptAfterReportedCost = true
@@ -398,17 +402,25 @@ func (b *copilotSessionBuilder) handleToolComplete(
 	}
 	contentLen := len(content)
 
-	// Emit a tool-result-only user message for pairing.
+	// Emit a tool-result-only user message for pairing. When the matching
+	// assistant tool call lived in a missing predecessor segment, preserve
+	// execution metadata so truncated-history reconciliation can update the
+	// archived tool call from started to completed/errored.
+	toolRes := parser.ParsedToolResult{
+		ToolUseID:     toolCallID,
+		ContentLength: contentLen,
+		ContentText:   content,
+	}
+	if call == nil {
+		toolRes.Source = "tool_execution"
+		toolRes.Status = status
+	}
 	b.messages = append(b.messages, parser.ParsedMessage{
 		Ordinal:       b.ordinal,
 		Role:          parser.RoleUser,
 		Timestamp:     ts,
 		ContentLength: contentLen,
-		ToolResults: []parser.ParsedToolResult{{
-			ToolUseID:     toolCallID,
-			ContentLength: contentLen,
-			ContentText:   content,
-		}},
+		ToolResults:   []parser.ParsedToolResult{toolRes},
 	})
 	b.ordinal++
 }
@@ -933,20 +945,26 @@ func readCopilotJournalSegmentFromReader(
 			seg.malformedLines++
 			continue
 		}
-		kind := gjson.Get(line, "type").Str
+		parsed := gjson.Parse(line)
+		typeRes := parsed.Get("type")
+		if !parsed.IsObject() || typeRes.Type != gjson.String || typeRes.Str == "" {
+			seg.malformedLines++
+			continue
+		}
+		kind := typeRes.Str
 		switch kind {
 		case copilotEventJournalLink:
 			if seg.header.prevFile == "" && !seg.header.invalidLink {
-				if prev := gjson.Get(line, "data.previousFile").Str; validCopilotJournalFilename(prev) {
+				if prev := parsed.Get("data.previousFile").Str; validCopilotJournalFilename(prev) {
 					seg.header.prevFile = prev
-					seg.header.linkSessionID = gjson.Get(line, "data.sessionId").Str
+					seg.header.linkSessionID = parsed.Get("data.sessionId").Str
 				} else {
 					seg.header.invalidLink = true
 				}
 			}
 		case copilotEventSessionStart:
 			if seg.header.sessionID == "" {
-				seg.header.sessionID = gjson.Get(line, "data.sessionId").Str
+				seg.header.sessionID = parsed.Get("data.sessionId").Str
 			}
 		}
 		if kind != copilotEventJournalLink {
@@ -1139,11 +1157,15 @@ func (p *copilotProvider) parseJournalSegments(
 ) ([]parser.ParseResult, error) {
 	b := newCopilotSessionBuilder()
 	skippedLines := 0
-	seenIDs := make(map[string]bool)
-	seenKeys := make(map[string]bool)
-	for _, seg := range chain {
-		skippedLines += seg.skippedLines
-		replayJournalSegment(ctx, seg, b, seenIDs, seenKeys, incomplete)
+	var seenIDs, seenKeys map[string]bool
+	if len(chain) > 1 {
+		seenIDs = make(map[string]bool)
+		seenKeys = make(map[string]bool)
+	}
+	for i := range chain {
+		skippedLines += chain[i].skippedLines
+		replayJournalSegment(ctx, chain[i], b, seenIDs, seenKeys, incomplete, i > 0, i < len(chain)-1)
+		chain[i].lines = nil
 	}
 
 	rawSessionID := b.sessionID
@@ -1155,10 +1177,10 @@ func (p *copilotProvider) parseJournalSegments(
 	file := parser.FileInfo{Path: path, Size: compSize, Mtime: compMtime}
 	b.name = readCopilotWorkspaceName(path)
 
-	// Filter: require at least one user or assistant message. When an
-	// incomplete journal chain leaves only header/link metadata, still return
-	// a truncated placeholder so archive preservation keeps existing history
-	// (including during Copilot-only rebuilds).
+	// Filter: complete journals require at least one user or assistant message.
+	// Incomplete journal chains still flow through child/usage/shutdown
+	// processing so archive preservation keeps existing history and applies
+	// child-only continuations, late tool completions, or late shutdown costs.
 	hasContent := false
 	for _, m := range b.messages {
 		if m.Content != "" {
@@ -1166,13 +1188,7 @@ func (p *copilotProvider) parseJournalSegments(
 			break
 		}
 	}
-	if !hasContent {
-		if incomplete {
-			placeholder := b.result(sessionID, machine, file, false)
-			placeholder.Session.MalformedLines = skippedLines
-			placeholder.Session.IsTruncated = true
-			return []parser.ParseResult{placeholder}, nil
-		}
+	if !hasContent && !incomplete {
 		return nil, nil
 	}
 	maps.DeleteFunc(b.children, func(_ string, child *copilotSessionBuilder) bool {
@@ -1254,40 +1270,55 @@ func (p *copilotProvider) parseJournalSegments(
 
 func replayJournalSegment(
 	ctx context.Context, seg copilotJournalSegment, b *copilotSessionBuilder,
-	seenIDs, seenKeys map[string]bool, incomplete bool,
+	seenIDs, seenKeys map[string]bool, incomplete, checkPrev, recordForNext bool,
 ) {
 	var segIDs []string
 	var segKeys []string
 	for _, line := range seg.lines {
-		eventID := gjson.Get(line, "id").Str
-		eventKey := copilotCheckpointKey(line)
+		var eventID, eventKey string
 		// Suppress checkpoint replay copies only when an earlier segment
 		// already covered that event; keep uncovered checkpoints if the
 		// predecessor was missing or only partially intact. When the event
 		// carries a non-empty ID, treat ID as authoritative so two distinct
 		// events sharing a timestamp never collide on fallback fields.
-		if gjson.Get(line, "checkpoint").Bool() {
+		if checkPrev && gjson.Get(line, "checkpoint").Bool() {
+			eventID = gjson.Get(line, "id").Str
 			if eventID != "" {
 				if seenIDs[eventID] {
 					continue
 				}
-			} else if eventKey != "" && seenKeys[eventKey] {
-				continue
+			} else {
+				eventKey = copilotCheckpointKey(line)
+				if eventKey != "" && seenKeys[eventKey] {
+					continue
+				}
 			}
 		}
 		b.processLine(ctx, line, incomplete)
-		if eventID != "" {
-			segIDs = append(segIDs, eventID)
-		}
-		if eventKey != "" {
-			segKeys = append(segKeys, eventKey)
+		if recordForNext {
+			if eventID == "" {
+				eventID = gjson.Get(line, "id").Str
+			}
+			if eventID != "" {
+				segIDs = append(segIDs, eventID)
+			}
+			if eventKey == "" {
+				eventKey = copilotCheckpointKey(line)
+			}
+			if eventKey != "" {
+				segKeys = append(segKeys, eventKey)
+			}
 		}
 	}
-	for _, id := range segIDs {
-		seenIDs[id] = true
+	if seenIDs != nil {
+		for _, id := range segIDs {
+			seenIDs[id] = true
+		}
 	}
-	for _, k := range segKeys {
-		seenKeys[k] = true
+	if seenKeys != nil {
+		for _, k := range segKeys {
+			seenKeys[k] = true
+		}
 	}
 }
 
@@ -1311,10 +1342,21 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest, incompl
 		}
 		owner.usageEvents = append(owner.usageEvents, request.ParsedUsageEvent)
 		owner.nanoAIU += request.nanoAIU
-		b.markUsageCoveredAt(parser.ParseTimestamp(request.OccurredAt))
+		reqAt := parser.ParseTimestamp(request.OccurredAt)
+		b.markUsageCoveredAt(reqAt)
+		if owner != b {
+			owner.markUsageCoveredAt(reqAt)
+		}
 	}
-	if len(b.children) == 0 && requests[0].Source == "usage-record" {
-		b.coverReplyAfterReceipt(requests)
+	if requests[0].Source == "usage-record" {
+		if len(b.children) == 0 {
+			b.coverReplyAfterReceipt(requests)
+		} else {
+			b.coverReplyAfterReceiptForAgent(requests, "")
+			for agentID, child := range b.children {
+				child.coverReplyAfterReceiptForAgent(requests, agentID)
+			}
+		}
 	}
 	for _, event := range b.uncoveredShutdownUsage {
 		b.markUsageCoveredAt(parser.ParseTimestamp(event.OccurredAt))
@@ -1384,6 +1426,22 @@ func (b *copilotSessionBuilder) coverReplyAfterReceipt(requests []copilotRequest
 	}
 }
 
+func (b *copilotSessionBuilder) coverReplyAfterReceiptForAgent(requests []copilotRequest, agentID string) {
+	if b.usageCoveredAt.IsZero() {
+		return
+	}
+	for _, request := range slices.Backward(requests) {
+		if request.agentID != agentID || !parser.ParseTimestamp(request.OccurredAt).Equal(b.usageCoveredAt) {
+			continue
+		}
+		replies := b.messages[min(request.messagesBefore, len(b.messages)):]
+		if i := slices.IndexFunc(replies, func(m parser.ParsedMessage) bool { return m.Role == parser.RoleUser || m.HasOutputTokens }); i >= 0 && replies[i].Role == parser.RoleAssistant {
+			b.markUsageCoveredAt(replies[i].Timestamp)
+		}
+		return
+	}
+}
+
 func (b *copilotSessionBuilder) result(sessionID, machine string, file parser.FileInfo, useUsageTotals bool) parser.ParseResult {
 	// A log can end between the invocation and the next message. Keep
 	// its event time and reattach it on the next parse as the log grows.
@@ -1404,12 +1462,22 @@ func (b *copilotSessionBuilder) result(sessionID, machine string, file parser.Fi
 		}
 	}
 
+	usageCoveredAt := b.usageCoveredAt
+	if b.shutdownCoveredMessages > 0 {
+		for _, m := range b.messages[:min(b.shutdownCoveredMessages, len(b.messages))] {
+			if m.Timestamp.After(usageCoveredAt) {
+				usageCoveredAt = m.Timestamp
+			}
+		}
+	}
+
 	sess := &parser.ParsedSession{
 		ID:               sessionID,
 		Project:          b.project,
 		Cwd:              b.cwd,
 		Machine:          machine,
 		Agent:            parser.AgentCopilot,
+		UsageCoveredAt:   usageCoveredAt,
 		FirstMessage:     parser.FirstNonEmptyJSONLString(b.firstMessage, b.name),
 		SessionName:      b.name,
 		StartedAt:        b.startedAt,

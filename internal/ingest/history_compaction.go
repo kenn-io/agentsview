@@ -31,7 +31,7 @@ const maxCodeWhaleMovedFront = 3
 // one. CodeWhale has one summary, and the copies it kept stand in front of it.
 func reconcileCompactedArchive(
 	ctx context.Context, candidate Candidate, prior PriorSession,
-	options ContentOptions, result HistoryResult, copiesInFront, legacyPromptSummaries bool,
+	options ContentOptions, result HistoryResult, copiesInFront, legacyPromptSummaries, hasMessageUsage bool,
 ) (HistoryResult, error) {
 	fresh := candidate.Messages
 	last := lastCompactBoundary(fresh)
@@ -77,7 +77,7 @@ func reconcileCompactedArchive(
 		if copiesInFront {
 			start = unsyncedCopies(stored, segment, source[:last])
 		} else {
-			start = min(last, history.firstNew(stored, source))
+			start = min(last, history.firstNew(archived, fresh, stored, source))
 			frozen = archived[:len(archived)-repeatedRun(archived[segment:], kept, stored[segment:], keptKeys)]
 		}
 		live = fresh[start:]
@@ -119,7 +119,11 @@ func reconcileCompactedArchive(
 	if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, usageOnly); err != nil {
 		return HistoryResult{}, err
 	}
-	if !copiesInFront { // CodeWhale records no usage per message.
+	if usageOnly {
+		candidate.Session.StartedAt = earlierSessionTime(prior.Session.StartedAt, candidate.Session.StartedAt)
+		candidate.Session.EndedAt = laterSessionTime(prior.Session.EndedAt, candidate.Session.EndedAt)
+	}
+	if hasMessageUsage { // CodeWhale and Kiro record no usage per message.
 		reported := candidate.Session
 		if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &candidate.Session, merged); err != nil {
 			return HistoryResult{}, err
@@ -274,13 +278,19 @@ func (h *compactionHistory) knows(summary int) bool {
 // firstNew returns where the source goes on behind the archive's last summary, or
 // from the start when the source does not have that summary. It skips the messages
 // that both begin with there.
-func (h *compactionHistory) firstNew(stored, source []string) int {
+func (h *compactionHistory) firstNew(archived, fresh []db.Message, stored, source []string) int {
 	start := 0
+	archOffset := 0
 	if latest := h.latest(); latest >= 0 {
-		start, stored = h.summaries[latest]+1, stored[h.lastMark+1:]
+		start = h.summaries[latest] + 1
+		archOffset = h.lastMark + 1
+		stored = stored[archOffset:]
 	}
-	for _, key := range stored {
+	for i, key := range stored {
 		if start == len(source) || source[start] != key {
+			break
+		}
+		if aTS, fTS := archived[archOffset+i].Timestamp, fresh[start].Timestamp; aTS != "" && fTS != "" && aTS != fTS {
 			break
 		}
 		start++
@@ -352,10 +362,13 @@ func repeatedRun(archived, kept []db.Message, archivedKeys, keptKeys []string) i
 	return 0
 }
 
-// holdsArchived reports whether the source has the reasoning and usage of an
-// archived message with the same text. Forge adds the last removed reasoning to
-// the first reply it keeps.
+// holdsArchived reports whether the source has the timestamp, reasoning, and
+// usage of an archived message with the same text. Forge adds the last removed
+// reasoning to the first reply it keeps.
 func holdsArchived(archived, fresh db.Message) bool {
+	if archived.Timestamp != "" && fresh.Timestamp != "" && archived.Timestamp != fresh.Timestamp {
+		return false
+	}
 	return strings.Contains(db.SanitizeUTF8(fresh.ThinkingText), db.SanitizeUTF8(archived.ThinkingText)) &&
 		usagefacts.ParseTokenUsage(string(archived.TokenUsage)) == usagefacts.ParseTokenUsage(string(fresh.TokenUsage))
 }
@@ -569,10 +582,15 @@ func reconcileCompactionHistory(
 	// Forge and CodeWhale historically stored compaction summaries as user
 	// prompts before compact boundaries were recognized; Kiro never did.
 	legacyPromptSummaries := agent == parser.AgentForge || agent == parser.AgentDeepSeekTUI
-	// CodeWhale and Kiro record no usage per message, so a usage archive holds
-	// nothing that a compaction could remove.
-	if (copiesInFront || agent == parser.AgentKiro) && options.ArchiveContent.UsageOnly() {
+	// CodeWhale records no per-message usage or reply timestamps, so a usage
+	// archive holds nothing that a compaction could remove. Kiro keeps reply
+	// timestamps and user message counts in usage-only archives.
+	if copiesInFront && options.ArchiveContent.UsageOnly() {
 		return result, ctx.Err()
 	}
-	return reconcileCompactedArchive(ctx, candidate, prior, options, result, copiesInFront, legacyPromptSummaries)
+	hasMessageUsage := !copiesInFront && agent != parser.AgentKiro
+	return reconcileCompactedArchive(
+		ctx, candidate, prior, options, result,
+		copiesInFront, legacyPromptSummaries, hasMessageUsage,
+	)
 }

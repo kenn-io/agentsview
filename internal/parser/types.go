@@ -1849,8 +1849,13 @@ type ParsedSession struct {
 	GenMetadataWithoutUsage bool
 	MalformedLines          int
 	IsTruncated             bool
-	FirstMessage            string
-	SessionName             string
+	// UsageCoveredAt records the latest timestamp already covered by per-turn
+	// usage receipts or shutdown totals in this parse (including a reply that
+	// immediately followed its receipt), so truncated-history merges do not
+	// double-count already-billed replies.
+	UsageCoveredAt time.Time
+	FirstMessage   string
+	SessionName    string
 	// SessionNamePresent distinguishes an explicitly present provider title
 	// (including a blank title) from no title signal. Codex, Antigravity,
 	// and Qoder keep titles outside the transcript, so a missing or

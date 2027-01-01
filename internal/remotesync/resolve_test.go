@@ -1867,7 +1867,8 @@ func TestRemoteSyncIncludesCopilotRotatedJournals(t *testing.T) {
 	seg1 := filepath.Join(sessDir, "events.1.jsonl")
 	seg2 := filepath.Join(sessDir, "events.2.jsonl")
 	secret := filepath.Join(sessDir, "events.token.jsonl")
-	for _, p := range []string{head, seg1, seg2, secret} {
+	unrelated := filepath.Join(sessDir, "events.debug.jsonl")
+	for _, p := range []string{head, seg1, seg2, secret, unrelated} {
 		require.NoError(t, os.WriteFile(p, []byte("{}\n"), 0o600))
 	}
 
@@ -1882,17 +1883,20 @@ func TestRemoteSyncIncludesCopilotRotatedJournals(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{head, seg1, seg2}, paths)
 	assert.NotContains(t, paths, secret)
+	assert.NotContains(t, paths, unrelated)
 
 	_, err = remotesync.PlanArchive(t.Context(), cfg, remotesync.ArchiveRequest{
 		TargetSet:  targets,
 		DeltaFiles: []string{seg1, seg2, head},
 	})
 	require.NoError(t, err)
-	_, err = remotesync.PlanArchive(t.Context(), cfg, remotesync.ArchiveRequest{
-		TargetSet:  targets,
-		DeltaFiles: []string{secret},
-	})
-	require.ErrorIs(t, err, remotesync.ErrFileNotAllowed)
+	for _, disallowed := range []string{secret, unrelated} {
+		_, err = remotesync.PlanArchive(t.Context(), cfg, remotesync.ArchiveRequest{
+			TargetSet:  targets,
+			DeltaFiles: []string{disallowed},
+		})
+		require.ErrorIs(t, err, remotesync.ErrFileNotAllowed)
+	}
 
 	var buf bytes.Buffer
 	require.NoError(t, remotesync.WriteArchive(t.Context(), &buf, targets))

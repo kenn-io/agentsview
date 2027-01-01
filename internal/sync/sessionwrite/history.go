@@ -234,6 +234,13 @@ func (w *Writer) historyStore() archivedb.Store {
 	return w.DB
 }
 
+func truncatedCopilotActivityTime(sess parser.ParsedSession) time.Time {
+	if !sess.EndedAt.IsZero() {
+		return sess.EndedAt
+	}
+	return sess.StartedAt
+}
+
 // ShouldPreserveTruncatedCopilotResults decides once before any writes how
 // each parsed session from one incomplete rotated Copilot transcript interacts
 // with archived history:
@@ -242,7 +249,7 @@ func (w *Writer) historyStore() archivedb.Store {
 //   - If any member is already archived, archived members get
 //     TruncatedCopilotUnset so reconcileTruncatedCopilotHistory preserves their
 //     history and appends any genuinely new live turns; unarchived subagents
-//     are allowed only when their StartedAt is strictly after the archived
+//     are allowed when their latest activity is strictly after the archived
 //     group watermark, and preserved (skipped) otherwise.
 func (w *Writer) ShouldPreserveTruncatedCopilotResults(
 	ctx context.Context, results []parser.ParseResult,
@@ -291,9 +298,9 @@ func (w *Writer) ShouldPreserveTruncatedCopilotResults(
 			policies[i] = TruncatedCopilotUnset
 			continue
 		}
-		if !pr.Session.StartedAt.IsZero() && watermark != nil {
-			started := pr.Session.StartedAt.UTC().Format(time.RFC3339Nano)
-			if ingest.SessionTimeAfter(&started, watermark) {
+		if activityAt := truncatedCopilotActivityTime(pr.Session); !activityAt.IsZero() && watermark != nil {
+			activity := activityAt.UTC().Format(time.RFC3339Nano)
+			if ingest.SessionTimeAfter(&activity, watermark) {
 				policies[i] = TruncatedCopilotAllow
 				continue
 			}
@@ -351,9 +358,9 @@ func (w *Writer) ResolveTruncatedCopilotBatch(ctx context.Context, batch []Pendi
 				batch[idx].TruncatedCopilot = TruncatedCopilotUnset
 				continue
 			}
-			if startedAt := batch[idx].Sess.StartedAt; !startedAt.IsZero() && watermark != nil {
-				started := startedAt.UTC().Format(time.RFC3339Nano)
-				if ingest.SessionTimeAfter(&started, watermark) {
+			if activityAt := truncatedCopilotActivityTime(batch[idx].Sess); !activityAt.IsZero() && watermark != nil {
+				activity := activityAt.UTC().Format(time.RFC3339Nano)
+				if ingest.SessionTimeAfter(&activity, watermark) {
 					batch[idx].TruncatedCopilot = TruncatedCopilotAllow
 					continue
 				}
@@ -391,23 +398,24 @@ func makeCopilotUsageValKey(ev db.UsageEvent) copilotUsageValKey {
 }
 
 // keepTruncatedCopilotUsage preserves every archived Copilot usage event when
-// appending newly arrived live turns to an incomplete rotated journal, and
-// appends only genuinely new post-watermark usage events with non-colliding
-// dedup keys.
+// reconciling an incomplete rotated journal, appends genuinely new usage
+// events (and replaces cumulative copilot-reported shutdown costs when a newer
+// shutdown arrives), and derives TotalOutputTokens from the merged events plus
+// genuinely uncovered replies so receipt/message splits never double-count.
 func (w *Writer) keepTruncatedCopilotUsage(
 	ctx context.Context,
 	prepared *ingest.PreparedSession,
 	priorEnd *string,
-	addedMsgOutput int,
-) error {
+	parsedUsageCoveredAt time.Time,
+) (bool, error) {
 	s := &prepared.Session
 	prior, err := w.historyStore().GetSessionFull(ctx, s.ID)
 	if err != nil || prior == nil {
-		return err
+		return false, err
 	}
 	archivedEvents, err := w.archivedUsageEvents(ctx, s.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if priorEnd == nil {
 		priorEnd = prior.EndedAt
@@ -417,6 +425,8 @@ func (w *Writer) keepTruncatedCopilotUsage(
 	archivedStoreKeys := make(map[string]bool, len(archivedEvents))
 	usedKeys := make(map[string]bool, len(archivedEvents))
 	archivedVals := make(map[copilotUsageValKey]int, len(archivedEvents))
+	hasArchivedReceipts := false
+	var latestArchivedReportedAt string
 	for _, ev := range archivedEvents {
 		if ev.DedupKey != "" {
 			usedKeys[ev.DedupKey] = true
@@ -424,19 +434,61 @@ func (w *Writer) keepTruncatedCopilotUsage(
 				archivedStoreKeys[ev.DedupKey] = true
 			}
 		}
+		if ev.Source == "session-store" || ev.Source == "usage-record" {
+			hasArchivedReceipts = true
+		}
+		if ev.CostSource == parser.CopilotReportedCostSource && ev.OccurredAt != "" {
+			if latestArchivedReportedAt == "" || ingest.SessionTimeAfter(&ev.OccurredAt, &latestArchivedReportedAt) {
+				latestArchivedReportedAt = ev.OccurredAt
+			}
+		}
 		archivedVals[makeCopilotUsageValKey(ev)]++
 	}
 
-	addedEventOutput := 0
-	addedBilledEvents := 0
-	maxPeakContext := prior.PeakContextTokens
-	hasPeakContext := prior.HasPeakContextTokens
+	usageChanged := false
 	nextPos := len(kept)
+	clearReportedCost := func() bool {
+		cleared := false
+		filtered := kept[:0]
+		for _, existing := range kept {
+			if existing.CostSource == parser.CopilotReportedCostSource {
+				cleared = true
+				existing.Cost = nil
+				existing.CostStatus = ""
+				existing.CostSource = ""
+				if existing.Source == "shutdown" &&
+					existing.InputTokens == 0 && existing.OutputTokens == 0 &&
+					existing.CacheCreationInputTokens == 0 && existing.CacheReadInputTokens == 0 &&
+					existing.ReasoningTokens == 0 {
+					continue
+				}
+			}
+			filtered = append(filtered, existing)
+		}
+		kept = filtered
+		return cleared
+	}
+	var latestNewReceiptAt string
+	var latestNewReportedAt string
 
 	for _, ev := range prepared.UsageEvents {
 		if ev.Source == "transcript-output-remainder" {
 			continue
 		}
+		if ev.Source == "shutdown" && hasArchivedReceipts {
+			// Once per-request receipts exist, shutdown modelMetrics are
+			// cumulative snapshots of tokens receipts already record; retain
+			// only an authoritative copilot-reported session cost.
+			if ev.CostSource != parser.CopilotReportedCostSource || ev.Cost == nil {
+				continue
+			}
+			ev.InputTokens = 0
+			ev.OutputTokens = 0
+			ev.CacheCreationInputTokens = 0
+			ev.CacheReadInputTokens = 0
+			ev.ReasoningTokens = 0
+		}
+		isReportedCost := ev.CostSource == parser.CopilotReportedCostSource && ev.Cost != nil
 		if ev.Source == "session-store" && ev.DedupKey != "" {
 			if archivedStoreKeys[ev.DedupKey] {
 				continue
@@ -451,7 +503,15 @@ func (w *Writer) keepTruncatedCopilotUsage(
 				archivedVals[vk]--
 				continue
 			}
-			if priorEnd == nil || ev.OccurredAt == "" || !ingest.SessionTimeAfter(&ev.OccurredAt, priorEnd) {
+			if isReportedCost {
+				if latestArchivedReportedAt != "" && ev.OccurredAt != "" &&
+					ingest.SessionTimeAfter(&latestArchivedReportedAt, &ev.OccurredAt) {
+					continue
+				}
+				if priorEnd != nil && ev.OccurredAt != "" && ingest.SessionTimeAfter(priorEnd, &ev.OccurredAt) {
+					continue
+				}
+			} else if priorEnd == nil || ev.OccurredAt == "" || !ingest.SessionTimeAfter(&ev.OccurredAt, priorEnd) {
 				continue
 			}
 			if ev.DedupKey == "" || usedKeys[ev.DedupKey] {
@@ -465,13 +525,75 @@ func (w *Writer) keepTruncatedCopilotUsage(
 				}
 			}
 		}
+		if isReportedCost {
+			// Replace earlier cumulative copilot-reported totals rather than
+			// stacking a second authoritative cost row.
+			clearReportedCost()
+			if ev.OccurredAt != "" && (latestArchivedReportedAt == "" || ingest.SessionTimeAfter(&ev.OccurredAt, &latestArchivedReportedAt)) {
+				latestArchivedReportedAt = ev.OccurredAt
+			}
+			if ev.OccurredAt != "" && (latestNewReportedAt == "" || ingest.SessionTimeAfter(&ev.OccurredAt, &latestNewReportedAt)) {
+				latestNewReportedAt = ev.OccurredAt
+			}
+		} else if (ev.Source == "session-store" || ev.Source == "usage-record") && ev.OccurredAt != "" {
+			if latestNewReceiptAt == "" || ingest.SessionTimeAfter(&ev.OccurredAt, &latestNewReceiptAt) {
+				latestNewReceiptAt = ev.OccurredAt
+			}
+		}
 		ev.SessionID = s.ID
 		usedKeys[ev.DedupKey] = true
 		kept = append(kept, ev)
-		if ev.Source != "shutdown" || ev.OutputTokens > 0 || ev.InputTokens > 0 {
-			addedBilledEvents++
+		usageChanged = true
+	}
+
+	// If the session resumed with a new per-request receipt or assistant reply
+	// strictly after the latest cumulative copilot-reported shutdown charge
+	// without a newer shutdown replacing it, clear the stale charge so catalog
+	// pricing can cover the resumed turns until the next shutdown arrives.
+	if latestArchivedReportedAt != "" {
+		resumedAfterReported := latestNewReceiptAt != "" &&
+			ingest.SessionTimeAfter(&latestNewReceiptAt, &latestArchivedReportedAt)
+		if !resumedAfterReported {
+			for _, m := range prepared.Messages {
+				if m.Role == "assistant" && m.OutputTokens > 0 && m.Timestamp != "" &&
+					ingest.SessionTimeAfter(&m.Timestamp, &latestArchivedReportedAt) {
+					resumedAfterReported = true
+					break
+				}
+			}
 		}
-		addedEventOutput += ev.OutputTokens
+		if resumedAfterReported && (latestNewReportedAt == "" ||
+			!ingest.SessionTimeAfter(&latestNewReportedAt, &latestArchivedReportedAt)) {
+			if clearReportedCost() {
+				usageChanged = true
+			}
+		}
+	}
+
+	// Recompute totals from the full merged event ledger plus any assistant
+	// replies not covered by billed events, so syncing between a receipt and
+	// its message (in either order) never double-counts tokens.
+	keptOutput := 0
+	hasBilledKept := false
+	var maxKeptBilledTime *string
+	var lastKeptReceiptTime *string
+	maxPeakContext := prior.PeakContextTokens
+	hasPeakContext := prior.HasPeakContextTokens
+	for _, ev := range kept {
+		keptOutput += ev.OutputTokens
+		if ev.Source != "shutdown" || ev.OutputTokens > 0 || ev.InputTokens > 0 {
+			hasBilledKept = true
+			if ev.OccurredAt != "" {
+				ts := ev.OccurredAt
+				if maxKeptBilledTime == nil || ingest.SessionTimeAfter(&ts, maxKeptBilledTime) {
+					maxKeptBilledTime = &ts
+				}
+				if (ev.Source == "session-store" || ev.Source == "usage-record") &&
+					(lastKeptReceiptTime == nil || ingest.SessionTimeAfter(&ts, lastKeptReceiptTime)) {
+					lastKeptReceiptTime = &ts
+				}
+			}
+		}
 		if ev.Source != "shutdown" {
 			ctxTokens := ev.InputTokens + ev.CacheCreationInputTokens + ev.CacheReadInputTokens
 			if ctxTokens > 0 {
@@ -481,21 +603,94 @@ func (w *Writer) keepTruncatedCopilotUsage(
 		}
 	}
 
-	prepared.UsageEvents = kept
-	if addedBilledEvents > 0 {
-		s.TotalOutputTokens = prior.TotalOutputTokens + addedEventOutput
-		s.HasTotalOutputTokens = prior.HasTotalOutputTokens || addedEventOutput > 0
-	} else {
-		s.TotalOutputTokens = prior.TotalOutputTokens + addedMsgOutput
-		s.HasTotalOutputTokens = prior.HasTotalOutputTokens || addedMsgOutput > 0
+	coveredAt := maxKeptBilledTime
+	if !parsedUsageCoveredAt.IsZero() {
+		ts := parsedUsageCoveredAt.UTC().Format(time.RFC3339Nano)
+		if coveredAt == nil || ingest.SessionTimeAfter(&ts, coveredAt) {
+			coveredAt = &ts
+		}
 	}
-	if s.TotalOutputTokens < prior.TotalOutputTokens {
+	// If the latest per-request receipt arrived before its reply and a later
+	// rotation dropped that receipt from the head file, still treat the single
+	// first assistant reply after that receipt (with no intervening user
+	// prompt) as covered by it.
+	if lastKeptReceiptTime != nil && coveredAt != nil && *coveredAt == *lastKeptReceiptTime {
+		var prevBilled *string
+		for _, ev := range kept {
+			if ev.OccurredAt == "" || ev.OccurredAt == *lastKeptReceiptTime {
+				continue
+			}
+			if ev.Source == "shutdown" && ev.OutputTokens == 0 && ev.InputTokens == 0 {
+				continue
+			}
+			ts := ev.OccurredAt
+			if ingest.SessionTimeAfter(lastKeptReceiptTime, &ts) &&
+				(prevBilled == nil || ingest.SessionTimeAfter(&ts, prevBilled)) {
+				prevBilled = &ts
+			}
+		}
+		replyBeforeReceipt := false
+		for _, m := range prepared.Messages {
+			if m.Role != "assistant" || m.OutputTokens <= 0 || m.Timestamp == "" {
+				continue
+			}
+			if !ingest.SessionTimeAfter(&m.Timestamp, lastKeptReceiptTime) &&
+				(prevBilled == nil || ingest.SessionTimeAfter(&m.Timestamp, prevBilled)) {
+				replyBeforeReceipt = true
+				break
+			}
+		}
+		if !replyBeforeReceipt {
+			for _, m := range prepared.Messages {
+				if m.Timestamp == "" || !ingest.SessionTimeAfter(&m.Timestamp, lastKeptReceiptTime) {
+					continue
+				}
+				if m.Role == "user" {
+					break
+				}
+				if m.Role == "assistant" && m.OutputTokens > 0 {
+					ts := m.Timestamp
+					coveredAt = &ts
+					break
+				}
+			}
+		}
+	}
+
+	uncoveredMsgOutput := 0
+	for _, m := range prepared.Messages {
+		if m.Role != "assistant" || m.OutputTokens <= 0 {
+			continue
+		}
+		if hasBilledKept {
+			if coveredAt == nil || (m.Timestamp != "" && ingest.SessionTimeAfter(&m.Timestamp, coveredAt)) {
+				uncoveredMsgOutput += m.OutputTokens
+			}
+		} else {
+			uncoveredMsgOutput += m.OutputTokens
+		}
+	}
+
+	prepared.UsageEvents = kept
+	totalOut := keptOutput + uncoveredMsgOutput
+	switch {
+	case hasBilledKept:
+		s.TotalOutputTokens = totalOut
+		s.HasTotalOutputTokens = totalOut > 0 || prior.HasTotalOutputTokens
+	case uncoveredMsgOutput > 0:
+		s.TotalOutputTokens = max(totalOut, prior.TotalOutputTokens)
+		s.HasTotalOutputTokens = true
+	default:
 		s.TotalOutputTokens = prior.TotalOutputTokens
 		s.HasTotalOutputTokens = prior.HasTotalOutputTokens
 	}
 	s.PeakContextTokens = max(maxPeakContext, s.PeakContextTokens)
 	s.HasPeakContextTokens = hasPeakContext || s.HasPeakContextTokens
-	return nil
+	if s.TotalOutputTokens != prior.TotalOutputTokens ||
+		s.PeakContextTokens != prior.PeakContextTokens {
+		usageChanged = true
+	}
+	return usageChanged, nil
 }
 
 func (w *Writer) reconcileProviderHistoryContext(

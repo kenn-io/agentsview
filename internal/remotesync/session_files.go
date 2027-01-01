@@ -26,7 +26,6 @@ import (
 var sessionPatterns = map[parser.AgentType][]string{
 	parser.AgentCopilot: {
 		"session-state/*.jsonl", "session-state/*/events.jsonl",
-		"session-state/*/events.*.jsonl",
 		"session-state/*/workspace.yaml", "session-store.db",
 	},
 	parser.AgentOpenCodeReview: {"*/*.jsonl"},
@@ -133,6 +132,16 @@ func sessionEntry(agent parser.AgentType, root, rel string, dir bool) bool {
 		}
 	}
 	switch agent {
+	case parser.AgentCopilot:
+		if dir || n != 3 || parts[0] != "session-state" {
+			return false
+		}
+		if seq, ok := strings.CutPrefix(name, "events."); ok {
+			if seq, ok := strings.CutSuffix(seq, ".jsonl"); ok {
+				return parser.IsDigits(seq)
+			}
+		}
+		return false
 	case parser.AgentGemini:
 		return gemini.GeminiSessionEntry(parts, dir)
 	case parser.AgentAntigravity, parser.AgentAntigravityCLI:
