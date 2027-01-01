@@ -2875,6 +2875,9 @@ type IncrementalSessionUpdate struct {
 	// aggregates are adjusted by the replaced and inserted rows' own
 	// totals, so the count and token fields above are ignored.
 	ReplaceFromOrdinal *int
+	// LateHookOrdinals gives the stored ordinal each leading hook precedes.
+	// Other appended messages already have their final ordinals.
+	LateHookOrdinals []int
 	// SignalMaintainer, when set, computes the incremental signal/secret
 	// delta inside the write transaction (after messages and result
 	// updates are applied). nil keeps the legacy behavior: signals are

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -125,6 +126,7 @@ func (fp *Processor) TryProviderIncrementalAppend(
 		return Result{ForceReplace: true, FullParseReason: "source shrank after fingerprint"}, false
 	}
 	var prefixReserved, prefixNeeded bool
+	var lateHooks []int
 	var sidecarSizes map[string]int64
 	parseFn := func(
 		_ string, inc *db.IncrementalInfo,
@@ -187,6 +189,30 @@ func (fp *Processor) TryProviderIncrementalAppend(
 		case parser.IncrementalNoNewData:
 			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, nil
 		default:
+			if providerAgent == parser.AgentClaude {
+				var err error
+				lateHooks, err = fp.claudeHookPositions(ctx, inc, outcome.Messages, stored.tailTimestamp)
+				if err != nil {
+					return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, err
+				}
+				if len(lateHooks) > 0 {
+					if outcome.EndedAt.Before(stored.endedAt) {
+						outcome.EndedAt = stored.endedAt
+					}
+					// Replacing a range needs an explicit status. A result after
+					// a completed turn ends the wait for a user, and cannot
+					// introduce a pending call without a new assistant message.
+					if outcome.TerminationStatus == nil && stored.status != nil {
+						outcome.TerminationStatus = new(parser.TerminationStatus(*stored.status))
+					} else if outcome.TerminationStatus != nil && *outcome.TerminationStatus == "" &&
+						parser.TerminationComplete(stored.status) && len(outcome.SubagentLinks) != 0 &&
+						!slices.ContainsFunc(outcome.Messages, func(m parser.ParsedMessage) bool {
+							return m.Role == parser.RoleAssistant
+						}) {
+						outcome.TerminationStatus = new(parser.TerminationClean)
+					}
+				}
+			}
 			var terminationStatus *string
 			if outcome.TerminationStatus != nil {
 				status := string(*outcome.TerminationStatus)
@@ -208,10 +234,14 @@ func (fp *Processor) TryProviderIncrementalAppend(
 		currentHash = fingerprint.Hash
 	}
 	run := func() (Result, bool) {
-		return fp.tryIncrementalJSONL(
+		result, ok := fp.tryIncrementalJSONL(
 			ctx, file, info, fingerprint.Size, file.Agent, parseFn,
 			checkpoint, fullHash, hashState, currentHash, metaTitleChanged, prefixReserved, &sidecarSizes,
 		)
+		if ok && result.Incremental != nil {
+			result.Incremental.LateHookOrdinals = lateHooks
+		}
+		return result, ok
 	}
 	// A cursor-cache miss is reported before any prefix read, so the small
 	// tail lease is released and the retry reserves for the rescan.
@@ -254,6 +284,8 @@ func (fp *Processor) sourceOnlyTouched(
 type claudeAppendState struct {
 	lastMessageID *string
 	tailTimestamp time.Time
+	endedAt       time.Time
+	status        *string
 	sessionName   *string
 	prLinks       map[string]struct{}
 }
@@ -266,15 +298,19 @@ func (fp *Processor) claudeStoredAppendState(
 ) (claudeAppendState, error) {
 	id := fp.Writer.DB.LastClaudeMessageID(ctx, inc.ID)
 	state := claudeAppendState{lastMessageID: &id}
-	var tailTimestamp string
+	var tailTimestamp, endedAt string
 	terr := fp.Writer.DB.Reader().QueryRow(ctx, `
-		SELECT COALESCE((SELECT NULLIF(ended_at, '') FROM sessions WHERE id = ? AND ?),
-		 (SELECT timestamp FROM messages WHERE session_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 1), '')`,
-		inc.ID, fp.Writer.DB.ArchiveContent().UsageOnly(), inc.ID, inc.NextOrdinal).Scan(&tailTimestamp)
+		SELECT termination_status, COALESCE(ended_at, ''), COALESCE(
+		 (SELECT timestamp FROM messages WHERE session_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 1), '')
+		FROM sessions WHERE id = ?`, inc.ID, inc.NextOrdinal, inc.ID).Scan(&state.status, &endedAt, &tailTimestamp)
 	if terr != nil && !errors.Is(terr, sql.ErrNoRows) {
 		return state, parser.IncrementalFullParse("cannot read stored tail timestamp")
 	}
 	state.tailTimestamp, _ = db.ParseStoredTimestamp(tailTimestamp)
+	state.endedAt, _ = db.ParseStoredTimestamp(endedAt)
+	if fp.Writer.DB.ArchiveContent().UsageOnly() && !state.endedAt.IsZero() {
+		state.tailTimestamp = state.endedAt
+	}
 	links, lerr := fp.Writer.DB.GetSessionPRLinkURLs(ctx, inc.ID)
 	if lerr != nil {
 		return state, fmt.Errorf("read stored Claude pr links: %w", lerr)
@@ -290,6 +326,62 @@ func (fp *Processor) claudeStoredAppendState(
 		}
 	}
 	return state, nil
+}
+
+// claudeHookPositions locates the stored row each delayed hook precedes.
+// Match the parser's stable merge, walking only the affected tail. A gap
+// at the insertion point may hide a filtered tool result with its own time.
+func (fp *Processor) claudeHookPositions(ctx context.Context, inc *db.IncrementalInfo, msgs []parser.ParsedMessage, tail time.Time) ([]int, error) {
+	var positions []int
+	for i, m := range msgs {
+		if !parser.IsClaudeHookSubtype(m.SourceSubtype) || m.Timestamp.IsZero() || !m.Timestamp.Before(tail) {
+			continue
+		}
+		if i != len(positions) || fp.Writer.DB.ArchiveContent().UsageOnly() {
+			return nil, parser.IncrementalFullParse("late hook record")
+		}
+		positions = append(positions, 0)
+	}
+	if len(positions) == 0 {
+		return nil, nil
+	}
+	rows, err := fp.Writer.DB.Reader().Query(ctx, `
+		SELECT ordinal, timestamp FROM messages
+		WHERE session_id = ? ORDER BY ordinal DESC`, inc.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	next, i := inc.NextOrdinal, len(positions)-1
+	for rows.Next() {
+		var ordinal int
+		var stamp string
+		if err := rows.Scan(&ordinal, &stamp); err != nil {
+			return nil, err
+		}
+		ts, valid := db.ParseStoredTimestamp(stamp)
+		if !valid {
+			return nil, parser.IncrementalFullParse("late hook record")
+		}
+		for i >= 0 && !msgs[i].Timestamp.Before(ts) {
+			if ordinal+1 != next || next == inc.NextOrdinal {
+				return nil, parser.IncrementalFullParse("late hook record")
+			}
+			positions[i] = next
+			i--
+		}
+		if i < 0 {
+			return positions, nil
+		}
+		next = ordinal
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if next != 0 {
+		return nil, parser.IncrementalFullParse("late hook record")
+	}
+	return positions, nil
 }
 
 // reserveClaudeSidecars replaces lease with one that also covers the saved

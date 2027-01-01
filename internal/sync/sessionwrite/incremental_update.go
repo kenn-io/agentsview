@@ -21,6 +21,7 @@ type IncrementalUpdate struct {
 	RecordedGitRemote   string // appended lines never carry the source's URL
 	Msgs                []parser.ParsedMessage
 	Links               []parser.ClaudeSubagentLink
+	LateHookOrdinals    []int
 	ToolCallUpdates     []parser.ParsedToolCallUpdate
 	MessageUsageUpdates []parser.ParsedMessageTokenUsageUpdate
 	// SessionTotal is the last total the appended lines record for the whole

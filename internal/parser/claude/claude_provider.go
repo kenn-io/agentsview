@@ -281,6 +281,7 @@ func (p *claudeProvider) Parse(
 	}
 	_, materialized := req.Source.Opaque.(sourceset.MaterializedFileSource)
 	opts := ClaudeParseOptions{
+		snapshot:                    req.Fingerprint,
 		siblingLineage:              claudeSourceIsProjectLevel(req.Source, path),
 		recordedLineage:             materialized,
 		PersistedOutputPathResolver: persistedOutputPathResolver,
@@ -944,7 +945,7 @@ func (s ClaudeSourceSet) Fingerprint(
 	if s.spec.SidecarSources {
 		hash, size, mtime, err = claudeLayoutCompositeFingerprint(ctx, path, info)
 	} else {
-		hash, err = sourceset.HashJSONLSourceFileContext(ctx, path)
+		hash, err = sourceset.HashJSONLSourcePrefix(ctx, path, size)
 	}
 	if err != nil {
 		return parser.SourceFingerprint{}, err

@@ -862,11 +862,15 @@ func (db *DB) GetAllMessages(
 }
 
 func AllMessagesWithQuerier(ctx context.Context, q MessageRowsQuerier, sessionID, columns string) ([]Message, error) {
+	return messagesFromWithQuerier(ctx, q, sessionID, columns, 0)
+}
+
+func messagesFromWithQuerier(ctx context.Context, q MessageRowsQuerier, sessionID, columns string, from int) ([]Message, error) {
 	rows, err := q.QueryContext(ctx, fmt.Sprintf(`
 		SELECT %s
 		FROM messages
-		WHERE session_id = ?
-		ORDER BY ordinal ASC`, columns), sessionID)
+		WHERE session_id = ? AND ordinal >= ?
+		ORDER BY ordinal ASC`, columns), sessionID, from)
 	if err != nil {
 		return nil, fmt.Errorf("querying all messages: %w", err)
 	}
@@ -1954,6 +1958,16 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 
 	var replaced *messageRangeTotals
 	var pendingRecallRevocations RecallEvidenceRevocationEvents
+	if positions := update.LateHookOrdinals; len(positions) > 0 {
+		if update.ReplaceFromOrdinal != nil || len(positions) > len(msgs) {
+			return false, errors.New("invalid late hook positions")
+		}
+		msgs, err = insertLateHooksTx(ctx, tx, sessionID, msgs, positions)
+		if err != nil {
+			return false, err
+		}
+		update.ReplaceFromOrdinal = &positions[0]
+	}
 	if from := update.ReplaceFromOrdinal; from != nil {
 		if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 			return false, err
@@ -2110,6 +2124,32 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	pendingRecallRevocations.Flush()
 	db.NotifyUsageSessions([]string{sessionID})
 	return signalsMaintained, nil
+}
+
+// insertLateHooksTx rebuilds only the suffix whose ordinals change. Use the
+// same transaction as the range write so a late result on a moved tool call
+// is applied to its new position.
+func insertLateHooksTx(ctx context.Context, tx *sql.Tx, id string, msgs []Message, positions []int) ([]Message, error) {
+	stored, err := messagesFromWithQuerier(ctx, tx, id, selectMessageCols, positions[0])
+	if err != nil {
+		return nil, err
+	}
+	merged := make([]Message, 0, len(stored)+len(msgs))
+	i := 0
+	for _, old := range stored {
+		for i < len(positions) && positions[i] == old.Ordinal {
+			hook := msgs[i]
+			hook.Ordinal = old.Ordinal + i
+			merged = append(merged, hook)
+			i++
+		}
+		old.Ordinal += i
+		merged = append(merged, old)
+	}
+	if i != len(positions) {
+		return nil, errors.New("late hook target changed")
+	}
+	return append(merged, msgs[i:]...), nil
 }
 
 func messageSessionIDs(msgs []Message) []string {

@@ -44,7 +44,7 @@ func appendCodexTestLines(path, lines string) error {
 	return errors.Join(err, f.Close())
 }
 
-func requireCodexFreshImportParity(t *testing.T, database *archivedb.DB, cfg EngineConfig, id string) {
+func requireFreshImportParity(t *testing.T, database *archivedb.DB, cfg EngineConfig, id string, terms ...string) {
 	t.Helper()
 	freshDB := openTestDB(t)
 	fresh := NewEngine(t.Context(), freshDB, cfg)
@@ -69,6 +69,36 @@ func requireCodexFreshImportParity(t *testing.T, database *archivedb.DB, cfg Eng
 	wantTotals, err := freshDB.GetSessionUsage(t.Context(), id, true)
 	require.NoError(t, err)
 	require.Equal(t, wantTotals, gotTotals)
+	if len(terms) == 0 {
+		return
+	}
+	check := func(d *archivedb.DB) signalSnapshot {
+		s, err := d.GetSessionFull(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		return snapshotSessionSignals(s)
+	}
+	require.Equal(t, check(freshDB), check(database))
+	for _, term := range terms {
+		hits := func(d *archivedb.DB) []int {
+			rows, err := d.Reader().Query(t.Context(), `SELECT m.ordinal FROM messages_fts f
+				JOIN messages m ON m.id = f.rowid WHERE messages_fts MATCH ? AND m.session_id = ?
+				ORDER BY m.ordinal`, term, id)
+			require.NoError(t, err)
+			defer rows.Close()
+			var found []int
+			for rows.Next() {
+				var ordinal int
+				require.NoError(t, rows.Scan(&ordinal))
+				found = append(found, ordinal)
+			}
+			require.NoError(t, rows.Err())
+			return found
+		}
+		wantHits := hits(freshDB)
+		require.NotEmpty(t, wantHits, term)
+		require.Equal(t, wantHits, hits(database), term)
+	}
 }
 
 type appendAtCodexCallContext struct {
@@ -191,7 +221,7 @@ func TestCodexSyncResumesAppendDuringFullRead(t *testing.T) {
 
 			parityCfg := cfg
 			parityCfg.StagedCodexParseMinBytes = 0
-			requireCodexFreshImportParity(t, database, parityCfg, id)
+			requireFreshImportParity(t, database, parityCfg, id)
 		})
 	}
 }
@@ -454,7 +484,7 @@ func TestCodexCommandFailures(t *testing.T) {
 		require.Equal(t, "gpt-5.5", msgs[i+2].Model)
 		require.Equal(t, "[Bash]\n$ sh -c 'make check'", msgs[i+2].Content)
 	}
-	requireCodexFreshImportParity(t, d, cfg, id)
+	requireFreshImportParity(t, d, cfg, id)
 	// A background command finishes after the successful command and script.
 	// The three identical failures are not consecutive model calls.
 	late := strings.Replace(lines[5], `"second"`, `"third"`, 1)
@@ -656,4 +686,72 @@ func TestCodexIncrementalDuplicateCallIDTargetsExactOccurrence(t *testing.T) {
 	require.Equal(t, "first result", msgs[1].ToolCalls[0].ResultContent)
 	require.Equal(t, "second result", msgs[2].ToolCalls[0].ResultContent)
 	require.NotEmpty(t, msgs[2].TokenUsage)
+}
+
+func TestClaudeLateHooksMatchFreshImport(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	const id = "late-hooks"
+	path := filepath.Join(root, "project", id+".jsonl")
+	dbtest.WriteTestFile(t, path, []byte(testjsonl.JoinJSONL(
+		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"u","message":{"role":"user","content":"initial question"}}`,
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:02Z","uuid":"a","parentUuid":"u","message":{"id":"first","role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"beforetarget"},{"type":"tool_use","id":"tool","name":"Bash","input":{"command":"echo test"}}],"usage":{"input_tokens":100,"output_tokens":14},"stop_reason":"tool_use"}}`,
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:04Z","uuid":"b","parentUuid":"a","message":{"id":"second","role":"assistant","content":[{"type":"text","text":"aftertarget"}],"stop_reason":"end_turn"}}`,
+	)))
+	d := openTestDB(t)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"}
+	e := NewEngine(ctx, d, cfg)
+	t.Cleanup(e.Close)
+	require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+	rows, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	_, err = d.PinMessage(ctx, id, rows[1].ID, nil)
+	require.NoError(t, err)
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(
+		`{"type":"attachment","uuid":"hook-two","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"hook_success","toolUseID":"tool","stdout":"laterhook"}}`,
+		`{"type":"attachment","uuid":"hook-one","timestamp":"2026-01-01T00:00:01Z","attachment":{"type":"hook_success","stdout":"earlierhook"}}`,
+		`{"type":"user","uuid":"r","parentUuid":"b","timestamp":"2026-01-01T00:00:05Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool","content":"result","is_error":true}]}}`,
+	)))
+	require.NoError(t, e.SyncPathsContext(ctx, []string{path}))
+	e.FlushSignals()
+	s, err := d.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.True(t, s.LastWriteIncremental)
+	require.Equal(t, new("clean"), s.TerminationStatus)
+	requireFreshImportParity(t, d, cfg, id, "earlierhook", "laterhook", "beforetarget", "aftertarget")
+	after, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, rows[0].ID, after[0].ID)
+	pins, err := d.ListPinnedMessages(ctx, id, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	require.Equal(t, after[2].ID, pins[0].MessageID)
+}
+
+func TestClaudeSyncAppendedBetweenFingerprintAndParse(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const id = "growing"
+	path := filepath.Join(root, "project", id+".jsonl")
+	dbtest.WriteTestFile(t, path, []byte(testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("first", "2026-01-01T00:00:00Z"))))
+	d := openTestDB(t)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"}
+	e := NewEngine(t.Context(), d, cfg)
+	t.Cleanup(e.Close)
+	ctx := &appendAtCodexCallContext{Context: t.Context(), functionSuffix: ".ClaudeParseFile", append: func() error {
+		return appendCodexTestLines(path, testjsonl.JoinJSONL(testjsonl.ClaudeAssistantJSON("middle", "2026-01-01T00:00:01Z")))
+	}}
+	require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+	require.True(t, ctx.fired.Load())
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(testjsonl.ClaudeAssistantJSON("latest", "2026-01-01T00:00:02Z"))))
+	require.NoError(t, e.SyncPathsContext(t.Context(), []string{path}))
+	e.FlushSignals()
+	s, err := d.GetSessionFull(t.Context(), id)
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.True(t, s.LastWriteIncremental)
+	requireFreshImportParity(t, d, cfg, id, "middle", "latest")
 }
