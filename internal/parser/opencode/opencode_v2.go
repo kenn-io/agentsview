@@ -11,6 +11,7 @@ import (
 	"io"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -213,6 +214,191 @@ func openCodeHasLegacyTablesCached(ctx context.Context, db *sql.DB, dbPath strin
 	return has, nil
 }
 
+const (
+	// SourceVersionV2 marks a session parsed solely from OpenCode v2
+	// session_message tables (no legacy v1 rows contributed).
+	SourceVersionV2 = "opencode-v2"
+	// SourceVersionV2V1Prefix marks a session whose v1 rows were preserved
+	// alongside OpenCode v2 tables. An optional ":<unix_ms>" suffix records
+	// the timestamp of the last preserved v1 message so subsequent v2 syncs
+	// can distinguish post-upgrade v2 reverts from migration-dropped v1 rows.
+	SourceVersionV2V1Prefix = "opencode-v2+v1"
+)
+
+// SourceVersionV2WithV1 formats the provenance tag for an upgraded OpenCode
+// session that retains v1 history up through v1MaxMs, along with the v1
+// message and user-message counts so usage-only archives keep exact counts
+// across repeated syncs and post-upgrade reverts.
+func SourceVersionV2WithV1(v1MaxMs int64, v1Messages, v1Users int) string {
+	if v1MaxMs > 0 {
+		return fmt.Sprintf("%s:%d:%d:%d", SourceVersionV2V1Prefix, v1MaxMs, v1Messages, v1Users)
+	}
+	return SourceVersionV2V1Prefix
+}
+
+// ParseSourceVersionV2WithV1 parses a v2+v1 provenance tag and returns its
+// recorded v1 timestamp watermark in Unix milliseconds and optional v1 message
+// and user-message counts.
+func ParseSourceVersionV2WithV1(sourceVersion string) (v1MaxMs int64, v1Messages, v1Users int, hasCounts, ok bool) {
+	if sourceVersion == SourceVersionV2V1Prefix {
+		return 0, 0, 0, false, true
+	}
+	rest, matched := strings.CutPrefix(sourceVersion, SourceVersionV2V1Prefix+":")
+	if !matched {
+		return 0, 0, 0, false, false
+	}
+	parts := strings.Split(rest, ":")
+	if len(parts) != 1 && len(parts) != 3 {
+		return 0, 0, 0, false, false
+	}
+	ms, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || ms < 0 {
+		return 0, 0, 0, false, false
+	}
+	if len(parts) == 1 {
+		return ms, 0, 0, false, true
+	}
+	msgs, err := strconv.Atoi(parts[1])
+	if err != nil || msgs < 0 {
+		return 0, 0, 0, false, false
+	}
+	users, err := strconv.Atoi(parts[2])
+	if err != nil || users < 0 {
+		return 0, 0, 0, false, false
+	}
+	return ms, msgs, users, true, true
+}
+
+// openCodeV1KeepUnrevertedMessages trims v1 rows that OpenCode's v1-to-v2
+// migration would have copied into session_message and that a committed v2
+// revert (DELETE FROM session_message WHERE seq >= boundary.seq) subsequently
+// removed. Rows that v1-migration always omits (subtask prompts and their
+// paired task answers, paired compaction summaries, failed compactions, and
+// invalid rows) as well as any row before the last surviving migrated v1 row
+// are preserved.
+func openCodeV1KeepUnrevertedMessages(
+	msgs []openCodeMessageRow,
+	parts map[string][]openCodePartRow,
+	projected []parser.ParsedMessage,
+) []openCodeMessageRow {
+	if len(msgs) == 0 {
+		return nil
+	}
+	projectedIDs := make(map[string]struct{}, len(projected))
+	for _, pm := range projected {
+		if base := openCodeV2MessageBaseID(pm.SourceUUID); base != "" {
+			projectedIDs[base] = struct{}{}
+		}
+	}
+
+	// Identify v1 compaction pairs and subtask parents using the same pairing
+	// rules as OpenCode's v1-migration.bun.ts.
+	compactionCompleted := make(map[string]bool)
+	compactionPaired := make(map[string]struct{})
+	subtaskUserIDs := make(map[string]struct{})
+	for _, m := range msgs {
+		if !gjson.Valid(m.data) || gjson.Get(m.data, "role").Str != "user" {
+			continue
+		}
+		var hasCompaction, hasSubtask bool
+		for _, p := range parts[m.id] {
+			switch extractOpenCodePartType(p.data) {
+			case "compaction":
+				hasCompaction = true
+			case "subtask":
+				hasSubtask = true
+			}
+		}
+		if hasSubtask {
+			subtaskUserIDs[m.id] = struct{}{}
+		}
+		if !hasCompaction {
+			continue
+		}
+		for _, cand := range msgs {
+			if !gjson.Valid(cand.data) {
+				continue
+			}
+			if gjson.Get(cand.data, "role").Str == "assistant" &&
+				gjson.Get(cand.data, "parentID").Str == m.id &&
+				gjson.Get(cand.data, "summary").Type == gjson.True {
+				compactionPaired[cand.id] = struct{}{}
+				completed := (gjson.Get(cand.data, "finish").Str != "" ||
+					gjson.Get(cand.data, "time.completed").Exists()) &&
+					!gjson.Get(cand.data, "error").Exists()
+				compactionCompleted[m.id] = completed
+				break
+			}
+		}
+	}
+
+	expectedInV2 := make([]bool, len(msgs))
+	lastPresentIdx := -1
+	for i, m := range msgs {
+		if _, ok := projectedIDs[m.id]; ok {
+			lastPresentIdx = i
+		}
+		if !gjson.Valid(m.data) || !gjson.Parse(m.data).IsObject() {
+			continue
+		}
+		switch gjson.Get(m.data, "role").Str {
+		case "user":
+			var hasCompaction, hasSubtask, hasVisible bool
+			for _, p := range parts[m.id] {
+				switch extractOpenCodePartType(p.data) {
+				case "compaction":
+					hasCompaction = true
+				case "subtask":
+					hasSubtask = true
+				case "text":
+					if !gjson.Get(p.data, "ignored").Bool() {
+						hasVisible = true
+					}
+				case "file", "agent":
+					hasVisible = true
+				}
+			}
+			if hasCompaction {
+				expectedInV2[i] = compactionCompleted[m.id]
+			} else if hasSubtask && !hasVisible {
+				expectedInV2[i] = false
+			} else {
+				expectedInV2[i] = hasVisible
+			}
+		case "assistant":
+			if _, paired := compactionPaired[m.id]; paired {
+				expectedInV2[i] = false
+				continue
+			}
+			parentID := gjson.Get(m.data, "parentID").Str
+			if _, fromSubtask := subtaskUserIDs[parentID]; fromSubtask {
+				hasTaskTool := false
+				for _, p := range parts[m.id] {
+					if extractOpenCodePartType(p.data) == "tool" &&
+						gjson.Get(p.data, "tool").Str == "task" {
+						hasTaskTool = true
+						break
+					}
+				}
+				if hasTaskTool {
+					expectedInV2[i] = false
+					continue
+				}
+			}
+			expectedInV2[i] = true
+		}
+	}
+
+	cutoff := len(msgs)
+	for i := lastPresentIdx + 1; i < len(msgs); i++ {
+		if expectedInV2[i] {
+			cutoff = i
+			break
+		}
+	}
+	return msgs[:cutoff]
+}
+
 // openCodeV1MigratedIDs returns every session_message.id that OpenCode's
 // v1-to-v2 migration can produce from msgs and parts: each original v1
 // message.id (including user compaction triggers reused as v2 compaction IDs)
@@ -227,9 +413,13 @@ func openCodeV1MigratedIDs(msgs []openCodeMessageRow, parts map[string][]openCod
 		if gjson.Get(m.data, "role").Str != "user" {
 			continue
 		}
-		var hasOrdinary, hasSynthetic bool
+		var hasCompaction, hasSubtask, hasOrdinary, hasSynthetic bool
 		for _, p := range parts[m.id] {
 			switch extractOpenCodePartType(p.data) {
+			case "compaction":
+				hasCompaction = true
+			case "subtask":
+				hasSubtask = true
 			case "text":
 				if gjson.Get(p.data, "ignored").Bool() {
 					continue
@@ -243,17 +433,20 @@ func openCodeV1MigratedIDs(msgs []openCodeMessageRow, parts map[string][]openCod
 				hasOrdinary = true
 			}
 		}
+		if hasCompaction || (hasSubtask && !hasOrdinary && !hasSynthetic) {
+			continue
+		}
 		if hasOrdinary && hasSynthetic {
-			openCodeV1SyntheticID(m.id, used)
+			V1SyntheticID(m.id, used)
 		}
 	}
 	return used
 }
 
-// openCodeV1SyntheticID matches OpenCode's v1-migration.bun.ts syntheticID
-// generator so a split v2 synthetic row for an already-read v1 user message is
-// not duplicated.
-func openCodeV1SyntheticID(source string, used map[string]struct{}) string {
+// V1SyntheticID matches OpenCode's v1-migration.bun.ts syntheticID generator
+// so a split v2 synthetic row for an already-read or archived v1 user message
+// is recognized deterministically by ID rather than fragile text equality.
+func V1SyntheticID(source string, used map[string]struct{}) string {
 	const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 	prefix := source
 	if len(prefix) > 16 {

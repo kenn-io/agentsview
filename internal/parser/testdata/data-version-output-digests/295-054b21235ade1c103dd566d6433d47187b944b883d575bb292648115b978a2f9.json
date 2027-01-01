@@ -1,7 +1,7 @@
 {
   "version": 295,
+  "digest": "054b21235ade1c103dd566d6433d47187b944b883d575bb292648115b978a2f9",
   "bump": true,
-  "digest": "f55bea858cf27ec7aa365d5a9f645c1620c8a28832fb15938ce0c8b205650f8f",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -205,9 +205,9 @@
       "skills.jsonl": "ae6c7f788539dfbc9df595f34fb4e512ef1f39b8769919878d5c24ad6594f79e"
     },
     "icodemate": {
-      "icodemate.db#ses_f78ee770effebwbWXea2fzwUIu": "c2266ec3634f6983055ddfeba65f1b81104bd0d8804f0a3569730c6dbddc8ab1",
-      "icodemate.db#ses_f78f34fafffeIugr4PB2oXkVD0": "34eda396f65b25b01017fd82fbfeeac9705fb9ae2a6ac8a2b0dff51164218d9b",
-      "icodemate.db#ses_f78f36bd6ffeTXo4UWv9dIETyI": "fda3883d40db372bf669c216635a1789dfd16c0e39d7c417f2924f91876dcf14"
+      "icodemate.db#ses_f78ee770effebwbWXea2fzwUIu": "58943583570be3435342f6fc44c0b2d69cda2ba030b3db7496836edb08a59cd2",
+      "icodemate.db#ses_f78f34fafffeIugr4PB2oXkVD0": "ca619f2479c4304208af4bb68791bb57130c5736ee2d7320abc357303c194227",
+      "icodemate.db#ses_f78f36bd6ffeTXo4UWv9dIETyI": "9d06685fb0dc4c14fb588c64307ea7107b6b46d5aa3aa268c245a1c94d7dc02d"
     },
     "iflow": {
       "project/session-5de701fc-7454-4858-a249-95cac4fd3b51.jsonl": "bbc88476ca04e8116eed014df023921cc413b7c18baee5c8ed6760e8669a4586"
@@ -216,9 +216,9 @@
       "session-260101-120000-abcd/events.jsonl": "d0badb759b99dc53707772b3b21f44fcdb4447e4c21e8840130353431d86d21d"
     },
     "kilo": {
-      "kilo.db#ses_f78ee770effebwbWXea2fzwUIu": "a1ff69ff16db9d20c4e3ad22bcfa21bd6bb9126debf5c152957f23e8aca232db",
-      "kilo.db#ses_f78f34fafffeIugr4PB2oXkVD0": "1ca4fb8f127b7f06a8a9f8fcf5cd2e31c961810c474d71f13905fa571720fa26",
-      "kilo.db#ses_f78f36bd6ffeTXo4UWv9dIETyI": "07b1134a84c682acc4ded26f9e081c4e0a46973af514b887326432f22fd2aa94"
+      "kilo.db#ses_f78ee770effebwbWXea2fzwUIu": "73c800a46925d04c23271e77b7dadd949379461402c322e90fc17de7c483a180",
+      "kilo.db#ses_f78f34fafffeIugr4PB2oXkVD0": "ce067761cba72c5caf359ebbbdcdadeade1b5f587672313cb1ed0442e02c6fc5",
+      "kilo.db#ses_f78f36bd6ffeTXo4UWv9dIETyI": "0e084f4b03334050e249e16fe6582b2820233c5091ebc48ddd73c6ce885525c3"
     },
     "kilo-legacy": {
       "tasks/session/task_metadata.json": "d3b69fe76080e29dd4185b87d32d74dc7a78fc3678abe3a1a24b95de11d59f02"
@@ -243,9 +243,9 @@
       "workspace-sessions/encoded-workspace/session.json": "127702b0c1a0fd82b02e404f1e051d5fd7b17378e5be02e1f8e93b803c72e129"
     },
     "mimocode": {
-      "mimocode.db#ses_f78ee770effebwbWXea2fzwUIu": "da044f384a76628d00862bb66b8b00ce34685122ea3074129a66f485a5aae6da",
-      "mimocode.db#ses_f78f34fafffeIugr4PB2oXkVD0": "ae2e4339e1199deb439a7448677b105a013b58503afdab7923097a3d69437894",
-      "mimocode.db#ses_f78f36bd6ffeTXo4UWv9dIETyI": "2f8ac4380d3b116c5004c5efbc0628b9608a51403413e6cb69847663e87271f8"
+      "mimocode.db#ses_f78ee770effebwbWXea2fzwUIu": "ea9a62e1f75488bb785acd2c0b6ec8eca64d89964313453a6c414b9063a6bdbf",
+      "mimocode.db#ses_f78f34fafffeIugr4PB2oXkVD0": "b629a6f4f59d7cc635ff8b5dabb6c25499206f41d1ec82a7465aeb09752c8d92",
+      "mimocode.db#ses_f78f36bd6ffeTXo4UWv9dIETyI": "4ce0864865830784dccccd4d8ccb1ccac310860ab90d555c0cd32bd81643840e"
     },
     "muse": {
       "2026/09/10/0199a1b2-6c3d-7e4f-8a5b-000000000001/session.jsonl": "1f62d2a62b0eb2cab91b6bbec029d34e78cca036799598a2e8695311a3e8c6fa",
@@ -292,13 +292,13 @@
       "opencode-task.db#ses_child": "d5ec853676af762a9d942bf986597ef13397cb610ec7eaa47e4f4e0af31c1db2",
       "opencode-task.db#ses_parent": "625dae7bd7e7d434e00eedf434013530c73ea9348f784c2696d264a5726b7e17",
       "opencode-tools.db#ses_1": "a2dcc85811c1836964052a29d2b43b7debb7465d8d1e0b0ecaec8b2d1c20ed36",
-      "opencode-typed.db#ses_files": "8c02e39017dcc187030a93aca347f0abbf640f37454ba0fb271ec791796911df",
+      "opencode-typed.db#ses_files": "15c3e929ad38cecaff6396c12faca1357d5d0bf3743d097c3dfeac6d76dd53cb",
       "opencode-typed.db#ses_typed": "b1005827d620d49c10414b0def9e3b571bb1cf6486d03a4f3ab38c434bbae56a",
-      "opencode-v2-cost.db#ses_cost": "5b3167e50f990ea035c5d99f37b4001cfca7f390891c4df7d7a62642da41ede8",
-      "opencode-v2-upgrade.db#ses_up": "7369712306a1ef27e9288025661b62dd62ff69e6ef9fce415aeb3960b60085dc",
-      "opencode.db#ses_f78ee770effebwbWXea2fzwUIu": "2ff95ab2cff1d299f7f66b5326dc3b2254798bd5192013167f98b9dc852041be",
-      "opencode.db#ses_f78f34fafffeIugr4PB2oXkVD0": "2cd2687baafc0d6cbb81ce1cdc819957d5fb4a7c7599ab95a96e6157983ec3ff",
-      "opencode.db#ses_f78f36bd6ffeTXo4UWv9dIETyI": "f9404429abee3ca58a2196feec719564cef984d5bdf7a529419be85a90ef4377"
+      "opencode-v2-cost.db#ses_cost": "7b5e980a094ce876f77c9a3e86363d49127ff7fca9eb547847dbd4f695669ef3",
+      "opencode-v2-upgrade.db#ses_up": "1183b779bee52f55cd7b35a0e13395b107b9223703858681691ec293d9227a47",
+      "opencode.db#ses_f78ee770effebwbWXea2fzwUIu": "0f8350d0a5163f43227aed259218f36c8b1d6a26f31719a92c4006e9d376415d",
+      "opencode.db#ses_f78f34fafffeIugr4PB2oXkVD0": "06ed7eedcf73cec9dda6994b88d5eabc10b92a48db2b2e56de40b7b0aef49c88",
+      "opencode.db#ses_f78f36bd6ffeTXo4UWv9dIETyI": "14bff1987436bc80b8742fbee903b4cb89850e4d6e0e0a55c40bfcc47261e1a6"
     },
     "opencodereview": {
       "project/11111111-1111-4111-8111-111111111111.jsonl": "292f5eac8bd2018162668147be924c14bce41bd5ed437f8bc0c93bad14716bcf"

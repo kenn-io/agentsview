@@ -3,12 +3,13 @@ package ingest
 import (
 	"context"
 	"path/filepath"
-	"slices"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -40,7 +41,8 @@ func reconcileOpenCodeFormatArchive(
 
 // reconcileOpenCodeV2UpgradeArchive preserves archived v1 turns, tokens, and
 // cost when an OpenCode-family SQLite database upgrades to v2 and v1 tables
-// are no longer present, while still appending genuinely new v2 messages.
+// are no longer present, while still updating streaming v2 replies, appending
+// genuinely new v2 messages, and respecting post-upgrade v2 reverts.
 func reconcileOpenCodeV2UpgradeArchive(
 	ctx context.Context,
 	agent parser.AgentType,
@@ -58,17 +60,17 @@ func reconcileOpenCodeV2UpgradeArchive(
 		!IsOpenCodeFormatSQLiteVirtualPath(agent, storedPath) {
 		return result, ctx.Err()
 	}
-	currentHash := candidate.Parsed.Session.File.Hash
-	if currentHash == "" {
-		currentHash = derefString(candidate.Session.FileHash)
+	// Only trigger when the incoming sync read pure v2 tables (no legacy v1
+	// rows contributed) and the archived session came from v1 ("") or an
+	// earlier v1-preserving parse/merge ("opencode-v2+v1:..."). Pure v2
+	// sessions already have SourceVersion == "opencode-v2", so native v2
+	// reverts bypass this guard completely.
+	currentSV := candidate.Parsed.Session.SourceVersion
+	if currentSV == "" {
+		currentSV = candidate.Session.SourceVersion
 	}
-	storedHash := derefString(prior.Session.FileHash)
-	// Only trigger when the incoming sync read pure v2 tables ("opencode-v2:")
-	// and the archived session came from v1 or an earlier v1-preserving merge
-	// ("opencode-v2+v1:"). Pure v2 sessions have both hashes starting with
-	// "opencode-v2:" so native v2 reverts still work.
-	if !strings.HasPrefix(currentHash, "opencode-v2:") ||
-		strings.HasPrefix(storedHash, "opencode-v2:") {
+	if currentSV != opencode.SourceVersionV2 ||
+		prior.Session.SourceVersion == opencode.SourceVersionV2 {
 		return result, ctx.Err()
 	}
 	if err := prior.loadMessages(ctx); err != nil {
@@ -80,26 +82,61 @@ func reconcileOpenCodeV2UpgradeArchive(
 	filteredPrior, _ := ApplyBlockedResultCategories(
 		prior.Messages, options.BlockedResultCategories,
 	)
-	if !openCodeV2UpgradeLostHistory(candidate.Messages, filteredPrior, options) {
+	priorV1MaxMs, priorV1Msgs, priorV1Users, hasV1Counts, hasV2V1Tag := opencode.ParseSourceVersionV2WithV1(prior.Session.SourceVersion)
+	firstTransition := !hasV2V1Tag
+	if firstTransition {
+		priorV1MaxMs = openCodeMaxMessageTimestampMs(filteredPrior, prior.Session.EndedAt)
+		priorV1Msgs = prior.Session.MessageCount
+		if priorV1Msgs == 0 {
+			priorV1Msgs = len(filteredPrior)
+		}
+		priorV1Users = prior.Session.UserMessageCount
+		if priorV1Users == 0 && !options.ArchiveContent.UsageOnly() {
+			for _, m := range filteredPrior {
+				if m.Role == "user" && !m.IsSystem && m.Content != "" {
+					priorV1Users++
+				}
+			}
+		}
+		hasV1Counts = true
+	}
+
+	usageOnly := options.ArchiveContent.UsageOnly()
+	if !openCodeV2UpgradeLostHistory(candidate, filteredPrior, firstTransition, priorV1MaxMs, options) {
 		return result, ctx.Err()
 	}
 
-	merged := mergeOpenCodeV2UpgradeMessages(filteredPrior, candidate.Messages)
-	candidate.Messages = merged
-	if prior.Session.FirstMessage != nil {
-		candidate.Session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
+	var merged []db.Message
+	if usageOnly {
+		var totalCount, userCount int
+		merged, totalCount, userCount = mergeOpenCodeV2UpgradeUsageOnly(
+			filteredPrior, candidate, prior.Session,
+			firstTransition, priorV1MaxMs, priorV1Msgs, priorV1Users, hasV1Counts, options,
+		)
+		candidate.Session.MessageCount = totalCount
+		candidate.Session.UserMessageCount = userCount
+		candidate.Parsed.Session.CountsAuthoritative = true
+	} else {
+		merged = mergeOpenCodeV2UpgradeMessages(
+			filteredPrior, candidate.Messages, firstTransition, priorV1MaxMs,
+		)
 	}
-	if candidate.Session.SessionName == nil && prior.Session.SessionName != nil {
-		candidate.Session.SessionName = cloneStringPtr(prior.Session.SessionName)
+
+	candidate.Messages = merged
+	if !usageOnly {
+		candidate.Session.FirstMessage = openCodeFirstUserMessage(merged, prior.Session.FirstMessage)
+		if candidate.Session.SessionName == nil && prior.Session.SessionName != nil {
+			candidate.Session.SessionName = cloneStringPtr(prior.Session.SessionName)
+		}
 	}
 	candidate.Session.StartedAt = earlierSessionTime(prior.Session.StartedAt, candidate.Session.StartedAt)
-	candidate.Session.EndedAt = laterSessionTime(prior.Session.EndedAt, candidate.Session.EndedAt)
-	preservedHash := "opencode-v2+v1:" + strings.TrimPrefix(currentHash, "opencode-v2:")
-	candidate.Session.FileHash = new(preservedHash)
-	candidate.Parsed.Session.File.Hash = preservedHash
+	candidate.Session.EndedAt = laterSessionTime(openCodeMaxMessageTimestampPtr(merged), candidate.Session.EndedAt)
+	preservedSV := opencode.SourceVersionV2WithV1(priorV1MaxMs, priorV1Msgs, priorV1Users)
+	candidate.Session.SourceVersion = preservedSV
+	candidate.Parsed.Session.SourceVersion = preservedSV
 	if err := ApplySessionMessageDerivedFieldsContext(
 		ctx, &candidate.Session, merged,
-		candidate.Parsed.Session.CountsAuthoritative,
+		usageOnly || candidate.Parsed.Session.CountsAuthoritative,
 	); err != nil {
 		return HistoryResult{}, err
 	}
@@ -114,108 +151,342 @@ func reconcileOpenCodeV2UpgradeArchive(
 	return result, ctx.Err()
 }
 
+type openCodeMessageUnit struct {
+	baseID   string
+	messages []db.Message
+	maxTSMs  int64
+}
+
+func groupOpenCodeMessages(messages []db.Message) []openCodeMessageUnit {
+	units := make([]openCodeMessageUnit, 0, len(messages))
+	for _, m := range messages {
+		base := openCodeBaseSourceUUID(m.SourceUUID)
+		ts := openCodeMessageTimestampMs(m.Timestamp)
+		if base != "" && len(units) > 0 && units[len(units)-1].baseID == base {
+			last := &units[len(units)-1]
+			last.messages = append(last.messages, m)
+			last.maxTSMs = max(last.maxTSMs, ts)
+			continue
+		}
+		units = append(units, openCodeMessageUnit{
+			baseID:   base,
+			messages: []db.Message{m},
+			maxTSMs:  ts,
+		})
+	}
+	return units
+}
+
+func openCodeMessageTimestampMs(ts string) int64 {
+	if ts == "" {
+		return 0
+	}
+	t, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+func openCodeMaxMessageTimestampMs(messages []db.Message, fallback *string) int64 {
+	var maxMs int64
+	for _, m := range messages {
+		maxMs = max(maxMs, openCodeMessageTimestampMs(m.Timestamp))
+	}
+	if maxMs == 0 && fallback != nil {
+		maxMs = openCodeMessageTimestampMs(*fallback)
+	}
+	return maxMs
+}
+
+func openCodeMaxMessageTimestampPtr(messages []db.Message) *string {
+	var latest string
+	for _, m := range messages {
+		if m.Timestamp != "" && (latest == "" || sessionTimeAfter(&m.Timestamp, &latest)) {
+			latest = m.Timestamp
+		}
+	}
+	if latest == "" {
+		return nil
+	}
+	return new(latest)
+}
+
+func openCodeFirstUserMessage(messages []db.Message, fallback *string) *string {
+	for _, m := range messages {
+		if m.Role == "user" && !m.IsSystem && strings.TrimSpace(m.Content) != "" {
+			return new(stringutil.TruncateRunes(strings.ReplaceAll(m.Content, "\n", " "), 300, ""))
+		}
+	}
+	return cloneStringPtr(fallback)
+}
+
+func normalizeOpenCodeLineBreaks(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func openCodeUnitInV1Scope(u openCodeMessageUnit, firstTransition bool, v1MaxMs int64) bool {
+	if firstTransition || v1MaxMs == 0 {
+		return true
+	}
+	return u.maxTSMs == 0 || u.maxTSMs <= v1MaxMs
+}
+
+func openCodeUnitHasAttached(u openCodeMessageUnit) bool {
+	for _, m := range u.messages {
+		if strings.HasSuffix(m.SourceUUID, ":attached") {
+			return true
+		}
+	}
+	return false
+}
+
+func openCodeUnitCompactionSummary(u openCodeMessageUnit) (string, bool) {
+	for _, m := range u.messages {
+		if m.IsCompactBoundary {
+			return strings.TrimSpace(m.Content), true
+		}
+	}
+	return "", false
+}
+
+func openCodeUnitIsLossyV2Compaction(u openCodeMessageUnit) bool {
+	if len(u.messages) != 1 {
+		return false
+	}
+	m := u.messages[0]
+	return m.IsCompactBoundary && m.Model == "" && len(m.TokenUsage) == 0
+}
+
+func openCodeV1SplitSyntheticIDs(priorUnits []openCodeMessageUnit) map[string]struct{} {
+	used := make(map[string]struct{}, len(priorUnits))
+	for _, u := range priorUnits {
+		if u.baseID != "" {
+			used[u.baseID] = struct{}{}
+		}
+	}
+	split := make(map[string]struct{})
+	for _, u := range priorUnits {
+		if u.baseID != "" && openCodeUnitHasAttached(u) {
+			split[opencode.V1SyntheticID(u.baseID, used)] = struct{}{}
+		}
+	}
+	return split
+}
+
+func openCodeUnitLostData(cand, prior openCodeMessageUnit) bool {
+	if len(cand.messages) < len(prior.messages) {
+		return true
+	}
+	byUUID := make(map[string]db.Message, len(cand.messages))
+	for _, cm := range cand.messages {
+		byUUID[cm.SourceUUID] = cm
+	}
+	for _, pm := range prior.messages {
+		cm, ok := byUUID[pm.SourceUUID]
+		if !ok {
+			return true
+		}
+		if openCodeUsageLooksIncomplete(cm, pm) {
+			return true
+		}
+		cmCopy := cm
+		cmCopy.Ordinal = pm.Ordinal
+		if openCodeMessageLooksIncomplete(cmCopy, pm) {
+			return true
+		}
+	}
+	return false
+}
+
 func openCodeV2UpgradeLostHistory(
-	parsed, stored []db.Message, options ContentOptions,
+	candidate Candidate,
+	stored []db.Message,
+	firstTransition bool,
+	v1MaxMs int64,
+	options ContentOptions,
 ) bool {
 	if len(stored) == 0 {
 		return false
 	}
-	if len(parsed) == 0 {
+	if len(candidate.Messages) == 0 {
 		return true
 	}
-	usageOnly := options.ArchiveContent.UsageOnly()
-	cur := parsed
-	prev := stored
-	if usageOnly {
-		_, cur = db.ProjectSessionForStoragePolicy(db.Session{}, parsed, options.ArchiveContent)
-		_, prev = db.ProjectSessionForStoragePolicy(db.Session{}, stored, options.ArchiveContent)
+	if options.ArchiveContent.UsageOnly() {
+		_, cur := db.ProjectSessionForStoragePolicy(
+			candidate.Session, candidate.Messages, options.ArchiveContent,
+		)
+		return openCodeV2UpgradeUsageOnlyLostHistory(cur, stored, firstTransition, v1MaxMs)
 	}
-	byUUID := make(map[string]db.Message, len(cur))
-	for _, m := range cur {
-		if m.SourceUUID != "" {
-			byUUID[m.SourceUUID] = m
+	candUnits := groupOpenCodeMessages(candidate.Messages)
+	priorUnits := groupOpenCodeMessages(stored)
+	candByBase := make(map[string]openCodeMessageUnit, len(candUnits))
+	for _, cu := range candUnits {
+		if cu.baseID != "" {
+			candByBase[cu.baseID] = cu
 		}
 	}
-	for _, sm := range prev {
-		if sm.SourceUUID == "" {
-			if usageOnly {
-				return OpenCodeUsageOnlyArchiveLooksIncomplete(cur, prev)
+	for _, pu := range priorUnits {
+		if !openCodeUnitInV1Scope(pu, firstTransition, v1MaxMs) {
+			continue
+		}
+		if pu.baseID == "" {
+			return OpenCodeLegacyArchiveLooksIncomplete(candidate.Messages, stored)
+		}
+		cu, ok := candByBase[pu.baseID]
+		if !ok {
+			return true
+		}
+		if openCodeUnitLostData(cu, pu) {
+			return true
+		}
+	}
+	return false
+}
+
+func openCodeV2UpgradeUsageOnlyLostHistory(
+	projCand, stored []db.Message,
+	firstTransition bool,
+	v1MaxMs int64,
+) bool {
+	candByUUID := make(map[string]db.Message, len(projCand))
+	candBoundaries := make(map[string]int)
+	for _, cm := range projCand {
+		if db.IsUsageReplyBoundary(cm) {
+			candBoundaries[cm.Timestamp]++
+			continue
+		}
+		if cm.SourceUUID != "" {
+			candByUUID[cm.SourceUUID] = cm
+		}
+	}
+	for _, sm := range stored {
+		if !firstTransition && v1MaxMs > 0 {
+			if ts := openCodeMessageTimestampMs(sm.Timestamp); ts > v1MaxMs {
+				continue
 			}
-			return OpenCodeLegacyArchiveLooksIncomplete(cur, prev)
 		}
-		cm, ok := byUUID[sm.SourceUUID]
+		if db.IsUsageReplyBoundary(sm) {
+			if candBoundaries[sm.Timestamp] > 0 {
+				candBoundaries[sm.Timestamp]--
+				continue
+			}
+			return true
+		}
+		if sm.SourceUUID == "" {
+			return OpenCodeUsageOnlyArchiveLooksIncomplete(projCand, stored)
+		}
+		cm, ok := candByUUID[sm.SourceUUID]
 		if !ok {
 			return true
 		}
 		if openCodeUsageLooksIncomplete(cm, sm) {
 			return true
 		}
-		if !usageOnly {
-			cmCopy := cm
-			cmCopy.Ordinal = sm.Ordinal
-			if openCodeMessageLooksIncomplete(cmCopy, sm) {
-				return true
-			}
-		}
 	}
 	return false
 }
 
-func mergeOpenCodeV2UpgradeMessages(prior, candidate []db.Message) []db.Message {
-	merged := slices.Clone(prior)
-	priorBaseIDs := make(map[string]struct{}, len(prior))
-	priorCompactSummaries := make(map[string]struct{})
-	priorAttachedContents := make(map[string]struct{})
-	hasPriorCompaction := false
-	var lastPriorTS string
-	for _, m := range prior {
-		if base := openCodeBaseSourceUUID(m.SourceUUID); base != "" {
-			priorBaseIDs[base] = struct{}{}
-		}
-		if m.IsCompactBoundary {
-			hasPriorCompaction = true
-			if s := strings.TrimSpace(m.Content); s != "" {
-				priorCompactSummaries[s] = struct{}{}
-			}
-		}
-		if strings.HasSuffix(m.SourceUUID, ":attached") {
-			if s := strings.TrimSpace(m.Content); s != "" {
-				priorAttachedContents[s] = struct{}{}
-			}
-		}
-		if m.Timestamp > lastPriorTS {
-			lastPriorTS = m.Timestamp
+func mergeOpenCodeV2UpgradeMessages(
+	prior, candidate []db.Message,
+	firstTransition bool,
+	v1MaxMs int64,
+) []db.Message {
+	priorUnits := groupOpenCodeMessages(prior)
+	candUnits := groupOpenCodeMessages(candidate)
+	splitSynthIDs := openCodeV1SplitSyntheticIDs(priorUnits)
+
+	candByBase := make(map[string]int, len(candUnits))
+	for i, cu := range candUnits {
+		if cu.baseID != "" {
+			candByBase[cu.baseID] = i
 		}
 	}
-	for _, cm := range candidate {
-		if base := openCodeBaseSourceUUID(cm.SourceUUID); base != "" {
-			if _, exists := priorBaseIDs[base]; exists {
-				continue
-			}
-		}
-		// OpenCode's v1 migration turns a v1 compaction pair (user trigger +
-		// assistant summary with tokens/cost) into a single v2 compaction row
-		// carrying the user trigger's ID and no model/usage. Skip that lossy
-		// duplicate when prior already holds the v1 compaction summary.
-		if cm.IsCompactBoundary && cm.Model == "" && len(cm.TokenUsage) == 0 && hasPriorCompaction {
-			summary := strings.TrimSpace(cm.Content)
-			if _, dup := priorCompactSummaries[summary]; dup {
-				continue
-			}
-			if summary == "" && (lastPriorTS == "" || cm.Timestamp <= lastPriorTS) {
-				continue
-			}
-		}
-		// Skip migrated synthetic split rows whose text is already retained in
-		// prior's :attached message for a v1 user turn.
-		if cm.IsSystem && !cm.IsCompactBoundary && len(cm.TokenUsage) == 0 {
-			if _, dup := priorAttachedContents[strings.TrimSpace(cm.Content)]; dup &&
-				(lastPriorTS == "" || cm.Timestamp <= lastPriorTS) {
-				continue
-			}
-		}
-		merged = append(merged, cm)
+
+	// Match each prior unit to its corresponding candidate unit by base ID,
+	// or match a prior v1 compaction summary to a lossy v2 compaction row.
+	matchedCandForPrior := make([]int, len(priorUnits))
+	for i := range matchedCandForPrior {
+		matchedCandForPrior[i] = -1
 	}
+	candMatched := make([]bool, len(candUnits))
+	lastMatchedPrior := -1
+
+	for i, pu := range priorUnits {
+		if pu.baseID == "" {
+			continue
+		}
+		if ci, ok := candByBase[pu.baseID]; ok && !candMatched[ci] {
+			matchedCandForPrior[i] = ci
+			candMatched[ci] = true
+			lastMatchedPrior = i
+		}
+	}
+
+	// Match lossy v2 compaction rows (which reuse the v1 user trigger's ID and
+	// drop model/tokens/cost) against prior v1 compaction summaries.
+	for ci, cu := range candUnits {
+		if candMatched[ci] || !openCodeUnitIsLossyV2Compaction(cu) {
+			continue
+		}
+		candSummary := normalizeOpenCodeLineBreaks(cu.messages[0].Content)
+		for pi, pu := range priorUnits {
+			if matchedCandForPrior[pi] >= 0 {
+				continue
+			}
+			priorSummary, isCompact := openCodeUnitCompactionSummary(pu)
+			if !isCompact {
+				continue
+			}
+			if (candSummary != "" && normalizeOpenCodeLineBreaks(priorSummary) == candSummary) ||
+				(candSummary == "" && (v1MaxMs == 0 || cu.maxTSMs <= v1MaxMs)) {
+				matchedCandForPrior[pi] = ci
+				candMatched[ci] = true
+				if pi > lastMatchedPrior {
+					lastMatchedPrior = pi
+				}
+				break
+			}
+		}
+	}
+
+	merged := make([]db.Message, 0, len(prior)+len(candidate))
+	for pi, pu := range priorUnits {
+		ci := matchedCandForPrior[pi]
+		if ci >= 0 {
+			cu := candUnits[ci]
+			if openCodeUnitIsLossyV2Compaction(cu) || openCodeUnitLostData(cu, pu) {
+				merged = append(merged, pu.messages...)
+			} else {
+				merged = append(merged, cu.messages...)
+			}
+			continue
+		}
+		// Keep unmatched prior units that belong to the v1 prefix (either
+		// interior before a surviving v2 message, or within the recorded v1
+		// timestamp boundary). Unmatched post-upgrade v2 tail units were
+		// removed by a v2 revert and must not be resurrected.
+		if pi < lastMatchedPrior || openCodeUnitInV1Scope(pu, firstTransition, v1MaxMs) {
+			merged = append(merged, pu.messages...)
+		}
+	}
+
+	// Append genuinely new candidate units, skipping split v1 synthetic rows.
+	for ci, cu := range candUnits {
+		if candMatched[ci] {
+			continue
+		}
+		if len(cu.messages) == 1 {
+			cm := cu.messages[0]
+			if cm.IsSystem && !cm.IsCompactBoundary && len(cm.TokenUsage) == 0 {
+				if _, dup := splitSynthIDs[cm.SourceUUID]; dup {
+					continue
+				}
+			}
+		}
+		merged = append(merged, cu.messages...)
+	}
+
 	for i := range merged {
 		merged[i].ID = 0
 		merged[i].Ordinal = i
@@ -224,6 +495,118 @@ func mergeOpenCodeV2UpgradeMessages(prior, candidate []db.Message) []db.Message 
 		}
 	}
 	return merged
+}
+
+func mergeOpenCodeV2UpgradeUsageOnly(
+	prior []db.Message,
+	candidate Candidate,
+	priorSession db.Session,
+	firstTransition bool,
+	v1MaxMs int64,
+	v1Msgs, v1Users int,
+	hasV1Counts bool,
+	options ContentOptions,
+) (merged []db.Message, totalCount int, userCount int) {
+	_, projCand := db.ProjectSessionForStoragePolicy(
+		candidate.Session, candidate.Messages, options.ArchiveContent,
+	)
+	candByUUID := make(map[string]int, len(projCand))
+	for i, cm := range projCand {
+		if cm.SourceUUID != "" && !db.IsUsageReplyBoundary(cm) {
+			candByUUID[cm.SourceUUID] = i
+		}
+	}
+
+	matchedCandForPrior := make([]int, len(prior))
+	for i := range matchedCandForPrior {
+		matchedCandForPrior[i] = -1
+	}
+	candMatched := make([]bool, len(projCand))
+	lastMatchedPrior := -1
+
+	for pi, pm := range prior {
+		if db.IsUsageReplyBoundary(pm) {
+			for ci, cm := range projCand {
+				if !candMatched[ci] && db.IsUsageReplyBoundary(cm) && cm.Timestamp == pm.Timestamp {
+					matchedCandForPrior[pi] = ci
+					candMatched[ci] = true
+					lastMatchedPrior = pi
+					break
+				}
+			}
+			continue
+		}
+		if pm.SourceUUID != "" {
+			if ci, ok := candByUUID[pm.SourceUUID]; ok && !candMatched[ci] {
+				matchedCandForPrior[pi] = ci
+				candMatched[ci] = true
+				lastMatchedPrior = pi
+			}
+		}
+	}
+
+	merged = make([]db.Message, 0, len(prior)+len(projCand))
+	for pi, pm := range prior {
+		ci := matchedCandForPrior[pi]
+		if ci >= 0 && ci < len(projCand) {
+			cm := projCand[ci]
+			if !db.IsUsageReplyBoundary(pm) && openCodeUsageLooksIncomplete(cm, pm) {
+				merged = append(merged, pm)
+			} else {
+				merged = append(merged, cm)
+			}
+			continue
+		}
+		ts := openCodeMessageTimestampMs(pm.Timestamp)
+		inV1 := firstTransition || v1MaxMs == 0 || ts == 0 || ts <= v1MaxMs
+		if pi < lastMatchedPrior || inV1 {
+			merged = append(merged, pm)
+		}
+	}
+
+	for ci, cm := range projCand {
+		if candMatched[ci] {
+			continue
+		}
+		merged = append(merged, cm)
+	}
+
+	// Derive exact MessageCount and UserMessageCount from the preserved v1
+	// baseline plus live post-upgrade v2 messages (ts > v1MaxMs) so repeated
+	// syncs, draft completions, and post-upgrade reverts stay idempotent and
+	// agree with full storage even though usage-only archives omit user rows.
+	baseTotal := priorSession.MessageCount
+	baseUsers := priorSession.UserMessageCount
+	if hasV1Counts {
+		baseTotal = v1Msgs
+		baseUsers = v1Users
+	}
+	postTotal := 0
+	postUsers := 0
+	for _, cm := range candidate.Messages {
+		if v1MaxMs > 0 {
+			ts := openCodeMessageTimestampMs(cm.Timestamp)
+			if ts == 0 || ts <= v1MaxMs {
+				continue
+			}
+		}
+		postTotal++
+		if cm.Role == "user" && !cm.IsSystem && cm.Content != "" {
+			postUsers++
+		}
+	}
+
+	for i := range merged {
+		merged[i].ID = 0
+		merged[i].Ordinal = i
+		for j := range merged[i].ToolCalls {
+			merged[i].ToolCalls[j].MessageID = 0
+		}
+	}
+
+	totalCount = max(baseTotal+postTotal, len(merged))
+	userCount = max(baseUsers+postUsers, 0)
+	return merged, totalCount, userCount
 }
 
 func openCodeBaseSourceUUID(sourceUUID string) string {

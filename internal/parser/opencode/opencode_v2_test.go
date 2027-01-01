@@ -624,7 +624,7 @@ func TestOpenCodeV2UpgradePreservesV1TurnsTokensAndCost(t *testing.T) {
 		"msg_01_user": {}, "msg_02_asst": {}, "msg_03_subtask": {}, "msg_04_review": {},
 		"msg_05_compact": {}, "msg_06_summary": {}, "msg_07_fail_req": {}, "msg_08_fail_sum": {},
 	}
-	splitSynthID := openCodeV1SyntheticID("msg_01_user", used)
+	splitSynthID := V1SyntheticID("msg_01_user", used)
 
 	// Simulate OpenCode 2's v1-to-v2 migration output + a brand new v2 turn.
 	_, err := writer.ExecContext(t.Context(), `
@@ -661,17 +661,18 @@ func TestOpenCodeV2UpgradePreservesV1TurnsTokensAndCost(t *testing.T) {
 	sess, msgs, err := parseOpenCodeDBSession(path, "ses_up", "host-a")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
-	assert.True(t, strings.HasPrefix(sess.File.Hash, "opencode-v2+v1:"))
+	assert.Equal(t, "opencode-v2+v1:8000:7:2", sess.SourceVersion)
 
 	// Expected messages:
 	// 0: msg_01_user ("Check this repo")
 	// 1: msg_01_user:attached ("System reminder") — splitSynthID NOT duplicated!
 	// 2: msg_02_asst ("Initial answer", 300 out)
-	// 3: msg_04_review (task tool call, 1000 out)
-	// 4: msg_06_summary (compaction boundary, 6000 out, $0.40) — msg_05_compact NOT duplicated!
-	// 5: msg_08_fail_sum ("Partial failed summary", 25 out)
-	// 6: msg_09_v2_user ("Follow up after v2 upgrade")
-	// 7: msg_10_v2_asst ("Post-upgrade answer", 150 out)
+	// 3: msg_03_subtask ("/review\nReview the diff") — /review prompt preserved!
+	// 4: msg_04_review (task tool call, 1000 out)
+	// 5: msg_06_summary (compaction boundary, 6000 out, $0.40) — msg_05_compact NOT duplicated!
+	// 6: msg_08_fail_sum ("Partial failed summary", 25 out)
+	// 7: msg_09_v2_user ("Follow up after v2 upgrade")
+	// 8: msg_10_v2_asst ("Post-upgrade answer", 150 out)
 	var uuids []string
 	var totalOut int
 	var compactCount int
@@ -686,16 +687,130 @@ func TestOpenCodeV2UpgradePreservesV1TurnsTokensAndCost(t *testing.T) {
 		"msg_01_user",
 		"msg_01_user:attached",
 		"msg_02_asst",
+		"msg_03_subtask",
 		"msg_04_review",
 		"msg_06_summary",
 		"msg_08_fail_sum",
 		"msg_09_v2_user",
 		"msg_10_v2_asst",
 	}, uuids)
+	assert.Equal(t, "/review\nReview the diff", msgs[3].Content)
+	assert.Equal(t, parser.RoleUser, msgs[3].Role)
 	assert.Equal(t, 1, compactCount, "v2 compaction copy must not duplicate v1 compaction summary")
 	assert.Equal(t, 300+1000+6000+25+150, totalOut, "must retain v1 review, compaction, and failed-compaction tokens alongside v2 turns")
 	assert.Equal(t, 300+1000+6000+25+150, sess.TotalOutputTokens)
-	assert.Equal(t, int64(400000), gjson.GetBytes(msgs[4].TokenUsage, "recorded_cost_microdollars").Int())
+	assert.Equal(t, int64(400000), gjson.GetBytes(msgs[5].TokenUsage, "recorded_cost_microdollars").Int())
+}
+
+func TestOpenCodeV2UpgradeRespectsCommittedRevertAndPreservesMarkdownAttachments(t *testing.T) {
+	t.Parallel()
+	path, seed, writer := opencodefixture.NewDB(t)
+	seed.AddProject("project-a", "/workspace/project-a")
+	seed.AddSession("ses_rev", "project-a", "", "Reverted chat", 1000, 6000)
+
+	// Turn 1: user message with an inline data:text/markdown attachment.
+	seed.AddMessage("msg_01_user", "ses_rev", 1000, 1000, `{"role":"user"}`)
+	seed.AddPart("prt_01a", "msg_01_user", "ses_rev", 1000, 1000, `{"type":"text","text":"Read attached notes"}`)
+	seed.AddPart("prt_01b", "msg_01_user", "ses_rev", 1001, 1001, `{"type":"file","filename":"notes.md","mime":"text/markdown","url":"data:text/markdown;base64,IyBOb3RlcwpTZWFyY2hhYmxlIGJvZHkK"}`)
+	seed.AddMessage("msg_02_asst", "ses_rev", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","tokens":{"input":10,"output":20,"cache":{"read":0,"write":0}}}`)
+	seed.AddPart("prt_02a", "msg_02_asst", "ses_rev", 2000, 2000, `{"type":"text","text":"Read it"}`)
+
+	// Turn 2: migrated prompt that the user later reverted in OpenCode v2.
+	seed.AddMessage("msg_03_reverted_user", "ses_rev", 3000, 3000, `{"role":"user"}`)
+	seed.AddPart("prt_03a", "msg_03_reverted_user", "ses_rev", 3000, 3000, `{"type":"text","text":"Wrong turn to revert"}`)
+	seed.AddMessage("msg_04_reverted_asst", "ses_rev", 4000, 4000, `{"role":"assistant","parentID":"msg_03_reverted_user","modelID":"claude-sonnet-4-5","tokens":{"input":10,"output":30,"cache":{"read":0,"write":0}}}`)
+	seed.AddPart("prt_04a", "msg_04_reverted_asst", "ses_rev", 4000, 4000, `{"type":"text","text":"Wrong answer"}`)
+
+	_, err := writer.ExecContext(t.Context(), `
+		CREATE TABLE session_v2 (
+			id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+			directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+			time_idle INTEGER
+		);
+		INSERT INTO session_v2 VALUES ('ses_rev','project-a',NULL,'Reverted chat','/workspace/project-a',1000,6000,6000);
+		CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+		INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}');
+	`)
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+	require.NoError(t, err)
+	// After a committed v2 revert at msg_03_reverted_user, session_message holds
+	// only msg_01_user, msg_02_asst, and a replacement turn msg_05_new_user.
+	_, err = writer.ExecContext(t.Context(), `
+		INSERT INTO session_message VALUES
+		('msg_01_user','ses_rev','user',1,1000,1000,'{"text":"Read attached notes","files":[{"name":"notes.md","mime":"text/markdown","data":"IyBOb3RlcwpTZWFyY2hhYmxlIGJvZHkK"}]}'),
+		('msg_02_asst','ses_rev','assistant',2,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Read it"}],"tokens":{"input":10,"output":20,"cache":{"read":0,"write":0}}}'),
+		('msg_05_new_user','ses_rev','user',3,5000,5000,'{"text":"Replacement turn"}')
+	`)
+	require.NoError(t, err)
+
+	sess, msgs, err := parseOpenCodeDBSession(path, "ses_rev", "host-a")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+
+	var uuids []string
+	for _, m := range msgs {
+		uuids = append(uuids, m.SourceUUID)
+	}
+	assert.Equal(t, []string{"msg_01_user", "msg_01_user:attached", "msg_02_asst", "msg_05_new_user"}, uuids)
+	assert.Contains(t, msgs[1].Content, "Searchable body", "inline markdown attachment must remain searchable")
+	assert.Equal(t, 20, sess.TotalOutputTokens)
+}
+
+func TestOpenCodeV2FreshnessTracksAuthoritativeV1Rows(t *testing.T) {
+	t.Parallel()
+	path, seed, writer := opencodefixture.NewDB(t)
+	seed.AddProject("project-a", "/workspace/project-a")
+	seed.AddSession("ses_fresh", "project-a", "", "Freshness", 1000, 3000)
+	seed.AddMessage("msg_01", "ses_fresh", 1000, 1000, `{"role":"user"}`)
+	seed.AddPart("prt_01", "msg_01", "ses_fresh", 1000, 1000, `{"type":"text","text":"hi"}`)
+	seed.AddMessage("msg_02", "ses_fresh", 2000, 2000, `{"role":"assistant","parentID":"msg_01","summary":true,"finish":"stop","modelID":"claude-sonnet-4-5"}`)
+	seed.AddPart("prt_02", "msg_02", "ses_fresh", 2000, 2000, `{"type":"text","text":"old summary"}`)
+
+	_, err := writer.ExecContext(t.Context(), `
+		CREATE TABLE session_v2 (
+			id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+			directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+			time_idle INTEGER
+		);
+		INSERT INTO session_v2 VALUES ('ses_fresh','project-a',NULL,'Freshness','/workspace/project-a',1000,3000,3000);
+	`)
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), `
+		INSERT INTO session_message VALUES ('msg_01','ses_fresh','user',1,1000,1000,'{"text":"hi"}')
+	`)
+	require.NoError(t, err)
+
+	metaBefore, err := ListOpenCodeSessionMeta(t.Context(), path)
+	require.NoError(t, err)
+	require.Len(t, metaBefore, 1)
+	require.True(t, metaBefore[0].CompositeMtime)
+
+	dbConn, err := openOpenCodeDB(path)
+	require.NoError(t, err)
+	defer dbConn.Close()
+	mtimeBefore, digestBefore, compBefore, err := openCodeSessionCompositeMtime(t.Context(), dbConn, path, "ses_fresh")
+	require.NoError(t, err)
+	require.True(t, compBefore)
+	assert.Equal(t, metaBefore[0].ChildDigest, digestBefore)
+
+	// Update only a legacy v1 part row without touching session_v2 or session_message.
+	_, err = writer.ExecContext(t.Context(), `UPDATE part SET time_updated = 9000, data = '{"type":"text","text":"updated summary"}' WHERE id = 'prt_02'`)
+	require.NoError(t, err)
+
+	metaAfter, err := ListOpenCodeSessionMeta(t.Context(), path)
+	require.NoError(t, err)
+	require.Len(t, metaAfter, 1)
+	assert.Equal(t, int64(9000_000_000), metaAfter[0].FileMtime)
+	assert.NotEqual(t, metaBefore[0].ChildDigest, metaAfter[0].ChildDigest)
+
+	mtimeAfter, digestAfter, _, err := openCodeSessionCompositeMtime(t.Context(), dbConn, path, "ses_fresh")
+	require.NoError(t, err)
+	assert.Greater(t, mtimeAfter, mtimeBefore)
+	assert.Equal(t, metaAfter[0].ChildDigest, digestAfter)
+	assert.NotEqual(t, digestBefore, digestAfter)
 }
 
 func TestOpenCodeV2CapturedAttachmentCompaction(t *testing.T) {

@@ -1,0 +1,184 @@
+package sync_test
+
+import (
+	"database/sql"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	syncengine "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
+)
+
+func seedOpenCodeV1ForUpgradeSync(t *testing.T, dbPath string) *sql.DB {
+	t.Helper()
+	conn, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	_, err = conn.ExecContext(t.Context(), syncenv.OpenCodeLikeSchema)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `
+		INSERT INTO project (id, worktree) VALUES ('project-a', '/workspace/project-a');
+		INSERT INTO session (id, project_id, title, time_created, time_updated)
+			VALUES ('ses_up', 'project-a', 'Upgrade E2E', 1779012001000, 1779012006000);
+		INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+			('msg_01_user', 'ses_up', '{"role":"user"}', 1779012001000, 1779012001000),
+			('msg_02_asst', 'ses_up', '{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.0135}', 1779012002000, 1779012002000),
+			('msg_03_subtask', 'ses_up', '{"role":"user"}', 1779012003000, 1779012003000),
+			('msg_04_review', 'ses_up', '{"role":"assistant","parentID":"msg_03_subtask","modelID":"claude-sonnet-4-5","tokens":{"input":200,"output":1000,"cache":{"read":0,"write":0}},"cost":0.065}', 1779012004000, 1779012004000),
+			('msg_05_compact', 'ses_up', '{"role":"user"}', 1779012005000, 1779012005000),
+			('msg_06_summary', 'ses_up', '{"role":"assistant","parentID":"msg_05_compact","summary":true,"finish":"stop","modelID":"claude-sonnet-4-5","tokens":{"input":500,"output":6000,"cache":{"read":0,"write":0}},"cost":0.40}', 1779012006000, 1779012006000);
+		INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+			('prt_01a', 'ses_up', 'msg_01_user', '{"type":"text","text":"Check repo"}', 1779012001000, 1779012001000),
+			('prt_01b', 'ses_up', 'msg_01_user', '{"type":"text","text":"Reminder A","synthetic":true}', 1779012001001, 1779012001001),
+			('prt_01c', 'ses_up', 'msg_01_user', '{"type":"text","text":"Reminder B","synthetic":true}', 1779012001002, 1779012001002),
+			('prt_02a', 'ses_up', 'msg_02_asst', '{"type":"text","text":"Initial answer"}', 1779012002000, 1779012002000),
+			('prt_02b', 'ses_up', 'msg_02_asst', '{"type":"step-finish","cost":0.0135}', 1779012002001, 1779012002001),
+			('prt_03a', 'ses_up', 'msg_03_subtask', '{"type":"subtask","prompt":"Review the diff","command":"review","agent":"review"}', 1779012003000, 1779012003000),
+			('prt_04a', 'ses_up', 'msg_04_review', '{"type":"tool","callID":"call_rev","tool":"task","state":{"status":"completed","input":{"description":"review"},"output":"Looks good"}}', 1779012004000, 1779012004000),
+			('prt_04b', 'ses_up', 'msg_04_review', '{"type":"step-finish","cost":0.065}', 1779012004001, 1779012004001),
+			('prt_05a', 'ses_up', 'msg_05_compact', '{"type":"compaction","auto":true}', 1779012005000, 1779012005000),
+			('prt_06a', 'ses_up', 'msg_06_summary', '{"type":"text","text":"Compacted summary"}', 1779012006000, 1779012006000),
+			('prt_06b', 'ses_up', 'msg_06_summary', '{"type":"step-finish","cost":0.40}', 1779012006001, 1779012006001);
+	`)
+	require.NoError(t, err)
+	return conn
+}
+
+func upgradeOpenCodeDBToV2AndDropV1(t *testing.T, conn *sql.DB) {
+	t.Helper()
+	used := map[string]struct{}{
+		"msg_01_user": {}, "msg_02_asst": {}, "msg_03_subtask": {},
+		"msg_04_review": {}, "msg_05_compact": {}, "msg_06_summary": {},
+	}
+	splitSynthID := opencode.V1SyntheticID("msg_01_user", used)
+	_, err := conn.ExecContext(t.Context(), `
+		CREATE TABLE session_v2 (
+			id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+			directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+			time_idle INTEGER
+		);
+		INSERT INTO session_v2 VALUES ('ses_up','project-a',NULL,'Upgrade E2E','/workspace/project-a',1779012001000,1779012010000,1779012010000);
+		CREATE TABLE session_message (
+			id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session_v2(id) ON DELETE CASCADE,
+			type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+			time_updated INTEGER NOT NULL, data TEXT NOT NULL
+		);
+		CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+		CREATE INDEX session_message_session_type_seq_idx ON session_message(session_id, type, seq);
+		CREATE INDEX session_message_session_time_created_id_idx ON session_message(session_id, time_created, id);
+		CREATE INDEX session_message_time_created_idx ON session_message(time_created);
+		INSERT INTO session_message VALUES
+			('msg_01_user','ses_up','user',1,1779012001000,1779012001000,'{"text":"Check repo"}'),
+			(?,'ses_up','synthetic',2,1779012001000,1779012001000,'{"text":"Reminder A\n\nReminder B"}'),
+			('msg_02_asst','ses_up','assistant',3,1779012002000,1779012002000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Initial answer"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.0135}'),
+			('msg_05_compact','ses_up','compaction',4,1779012005000,1779012006000,'{"status":"completed","summary":"Compacted summary"}');
+		DROP TABLE part;
+		DROP TABLE message;
+		DROP TABLE session;
+	`, splitSynthID)
+	require.NoError(t, err)
+}
+
+func TestOpenCodeSyncPreservesV1HistoryWhenLegacyTablesRemoved(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		agent    parser.AgentType
+		dbName   string
+		idPrefix string
+		policy   config.ArchiveContent
+	}{
+		{name: "opencode_full", agent: parser.AgentOpenCode, dbName: "opencode.db", idPrefix: "opencode:", policy: config.ArchiveContentFull},
+		{name: "opencode_usage_only", agent: parser.AgentOpenCode, dbName: "opencode.db", idPrefix: "opencode:", policy: config.ArchiveContentUsage},
+		{name: "kilo_full", agent: parser.AgentKilo, dbName: "kilo.db", idPrefix: "kilo:", policy: config.ArchiveContentFull},
+		{name: "mimocode_full", agent: parser.AgentMiMoCode, dbName: "mimocode.db", idPrefix: "mimocode:", policy: config.ArchiveContentFull},
+		{name: "icodemate_full", agent: parser.AgentIcodemate, dbName: "icodemate.db", idPrefix: "icodemate:", policy: config.ArchiveContentFull},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			dbPath := filepath.Join(dir, tc.dbName)
+			srcDB := seedOpenCodeV1ForUpgradeSync(t, dbPath)
+
+			archive := dbtest.OpenTestDB(t)
+			if tc.policy != config.ArchiveContentFull {
+				archive.SetArchiveContent(tc.policy)
+			}
+			engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{tc.agent: {dir}},
+				Machine:   "local",
+			})
+			t.Cleanup(engine.Close)
+
+			// Step 1: Sync v1 archive.
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			sessionID := tc.idPrefix + "ses_up"
+			before, err := archive.GetSessionFull(t.Context(), sessionID)
+			require.NoError(t, err)
+			require.NotNil(t, before)
+			assert.Equal(t, 7300, before.TotalOutputTokens)
+			assert.Equal(t, 6, before.MessageCount)
+
+			// Step 2: Upgrade DB to v2 and drop v1 tables.
+			upgradeOpenCodeDBToV2AndDropV1(t, srcDB)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			afterUpgrade, err := archive.GetSessionFull(t.Context(), sessionID)
+			require.NoError(t, err)
+			require.NotNil(t, afterUpgrade)
+			assert.Equal(t, 7300, afterUpgrade.TotalOutputTokens, "v1 tokens must survive removing v1 tables")
+			assert.Equal(t, 6, afterUpgrade.MessageCount, "full and usage-only message counts must agree")
+
+			// Step 3: Append a streaming draft in v2, then complete it, then revert it.
+			_, err = srcDB.ExecContext(t.Context(), `
+				INSERT INTO session_message VALUES
+					('msg_07_user','ses_up','user',5,1779012011000,1779012011000,'{"text":"Post-upgrade prompt"}'),
+					('msg_08_asst','ses_up','assistant',6,1779012012000,1779012012000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Draft..."}]}');
+				UPDATE session_v2 SET time_updated = 1779012012000, time_idle = 1779012012000 WHERE id = 'ses_up';
+			`)
+			require.NoError(t, err)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			// Complete the streaming reply with 150 output tokens.
+			_, err = srcDB.ExecContext(t.Context(), `
+				UPDATE session_message
+				SET time_updated = 1779012013000,
+				    data = '{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Completed answer"}],"tokens":{"input":50,"output":150,"cache":{"read":0,"write":0}},"cost":0.01,"time":{"streamed":1779012013000}}'
+				WHERE id = 'msg_08_asst';
+				UPDATE session_v2 SET time_updated = 1779012013000, time_idle = 1779012013000 WHERE id = 'ses_up';
+			`)
+			require.NoError(t, err)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			afterComplete, err := archive.GetSessionFull(t.Context(), sessionID)
+			require.NoError(t, err)
+			assert.Equal(t, 7450, afterComplete.TotalOutputTokens, "completed v2 reply must update instead of staying frozen as draft")
+			assert.Equal(t, 8, afterComplete.MessageCount)
+			if tc.policy == config.ArchiveContentFull {
+				msgs, err := archive.GetAllMessages(t.Context(), sessionID)
+				require.NoError(t, err)
+				require.Len(t, msgs, 8)
+				assert.Equal(t, "Completed answer", msgs[7].Content)
+			}
+
+			// Revert the post-upgrade v2 turn.
+			_, err = srcDB.ExecContext(t.Context(), `
+				DELETE FROM session_message WHERE id IN ('msg_07_user', 'msg_08_asst');
+				UPDATE session_v2 SET time_updated = 1779012014000, time_idle = 1779012014000 WHERE id = 'ses_up';
+			`)
+			require.NoError(t, err)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			afterRevert, err := archive.GetSessionFull(t.Context(), sessionID)
+			require.NoError(t, err)
+			assert.Equal(t, 7300, afterRevert.TotalOutputTokens, "reverted v2 turn must be dropped while v1 tokens remain")
+			assert.Equal(t, 6, afterRevert.MessageCount)
+		})
+	}
+}
