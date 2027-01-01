@@ -2,6 +2,7 @@ package cline
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,44 +12,120 @@ import (
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
+type clineSourceSet struct {
+	sourceset.SingleFileSourceSet
+}
+
+func (s clineSourceSet) FindSource(
+	ctx context.Context,
+	req parser.FindSourceRequest,
+) (parser.SourceRef, bool, error) {
+	source, ok, err := s.SingleFileSourceSet.FindSource(ctx, req)
+	if err != nil || !ok {
+		return source, ok, err
+	}
+	if !req.RequireFreshSource || req.RawSessionID == "" {
+		return source, true, nil
+	}
+	if !strings.Contains(req.RawSessionID, "__subagent__") &&
+		!strings.Contains(req.RawSessionID, "__teamtask__") {
+		return source, true, nil
+	}
+	src, ok := source.Opaque.(sourceset.SingleFileSource)
+	if !ok || src.Path == "" {
+		return parser.SourceRef{}, false, nil
+	}
+	if !clineChildMemberExists(filepath.Dir(src.Path), req.RawSessionID) {
+		return parser.SourceRef{}, false, nil
+	}
+	return source, true, nil
+}
+
+func clineChildMemberExists(sessionDir, rawID string) bool {
+	parentID := filepath.Base(sessionDir)
+	if before, suffix, found := strings.Cut(rawID, "__subagent__"); found {
+		if before != parentID || suffix == "" {
+			return false
+		}
+		return clineTeammateIDPresentInDir(sessionDir, parentID, rawID)
+	}
+	if before, suffix, found := strings.Cut(rawID, "__teamtask__"); found {
+		if before != parentID || suffix == "" {
+			return false
+		}
+		return clineTeammateIDPresentInDir(sessionDir, parentID, rawID)
+	}
+	return true
+}
+
+func clineTeammateIDPresentInDir(sessionDir, parentID, wantRawID string) bool {
+	entries, err := os.ReadDir(sessionDir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !IsClineTeammateMessagesFile(parentID, entry.Name()) {
+			continue
+		}
+		p := filepath.Join(sessionDir, entry.Name())
+		if _, err := clineRegularFileInfo(p, false); err != nil {
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var rawFile clineMessagesFile
+		if err := json.Unmarshal(data, &rawFile); err != nil {
+			continue
+		}
+		if clineTeammateSessionID(parentID, entry.Name(), rawFile) == wantRawID {
+			return true
+		}
+	}
+	return false
+}
+
 // NewProviderFactory creates a provider factory for Cline CLI.
 // Cline stores sessions as directories under <root>/data/sessions/<sessionId>/
 // with <sessionId>.json (metadata) and <sessionId>.messages.json (transcript).
 // Roots may point directly to ~/.cline or to ~/.cline/data/sessions.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return sourceset.NewSingleFileProviderFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		clineProviderCapabilities(),
-		func(cfg parser.ProviderConfig) sourceset.SingleFileSourceSet {
-			return sourceset.NewSingleFileSourceSet(
-				def.Type,
-				cfg.Roots,
-				sourceset.WithStreamingFileDiscovery(clineDiscoverEach),
-				sourceset.WithFileWatchRoots(func(roots []string) []parser.WatchRoot {
-					return clineWatchRoots(roots)
-				}),
-				sourceset.WithFileChangedPathClassifier(
-					func(root, path string, allowMissing bool) (sourceset.SingleFileMatch, bool) {
-						return clineClassifyPath(root, path, allowMissing)
-					},
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
+			return clineSourceSet{
+				SingleFileSourceSet: sourceset.NewSingleFileSourceSet(
+					def.Type,
+					cfg.Roots,
+					sourceset.WithStreamingFileDiscovery(clineDiscoverEach),
+					sourceset.WithFileWatchRoots(func(roots []string) []parser.WatchRoot {
+						return clineWatchRoots(roots)
+					}),
+					sourceset.WithFileChangedPathClassifier(
+						func(root, path string, allowMissing bool) (sourceset.SingleFileMatch, bool) {
+							return clineClassifyPath(root, path, allowMissing)
+						},
+					),
+					sourceset.WithFileLookup(func(_ context.Context, root, rawID string) (sourceset.SingleFileMatch, bool) {
+						return clineFindFile(root, rawID)
+					}),
+					sourceset.WithFileFingerprint(func(ctx context.Context, src sourceset.SingleFileSource) (parser.SourceFingerprint, error) {
+						if _, ok := clineClassifyPath(src.Root, src.Path, false); !ok {
+							return parser.SourceFingerprint{}, fmt.Errorf(
+								"cline source is outside the configured session root: %s",
+								src.Path,
+							)
+						}
+						return clineFingerprintSource(ctx, src.Path)
+					}),
+					sourceset.WithFileStoredSourceHintScope(clineStoredSourceHintScope),
+					sourceset.WithFileParse(func(ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
+						return clineParseFile(ctx, src, req)
+					}),
 				),
-				sourceset.WithFileLookup(func(_ context.Context, root, rawID string) (sourceset.SingleFileMatch, bool) {
-					return clineFindFile(root, rawID)
-				}),
-				sourceset.WithFileFingerprint(func(ctx context.Context, src sourceset.SingleFileSource) (parser.SourceFingerprint, error) {
-					if _, ok := clineClassifyPath(src.Root, src.Path, false); !ok {
-						return parser.SourceFingerprint{}, fmt.Errorf(
-							"cline source is outside the configured session root: %s",
-							src.Path,
-						)
-					}
-					return clineFingerprintSource(ctx, src.Path)
-				}),
-				sourceset.WithFileStoredSourceHintScope(clineStoredSourceHintScope),
-				sourceset.WithFileParse(func(ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
-					return clineParseFile(ctx, src, req)
-				}),
-			)
+			}
 		},
 	)
 }

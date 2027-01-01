@@ -1065,31 +1065,47 @@ func (s OpenCodeFormatSourceSet) FindSource(
 	if err := ctx.Err(); err != nil {
 		return parser.SourceRef{}, false, err
 	}
+	var subagentID string
+	rawID := req.RawSessionID
+	if s.spec.agent == parser.AgentMiMoCode {
+		if base, agent, ok := strings.Cut(rawID, ":agent:"); ok && base != "" && agent != "" {
+			rawID = base
+			subagentID = agent
+		}
+	}
+	subagentPresent := func(source parser.SourceRef) bool {
+		if subagentID == "" || !req.RequireFreshSource {
+			return true
+		}
+		path, ok := s.pathFromSource(ctx, source)
+		if !ok {
+			return false
+		}
+		dbPath, sessionID, isSQLite := s.spec.parseVirtual(path)
+		if !isSQLite {
+			return false
+		}
+		return OpenCodeSQLiteMessageAgentExists(ctx, dbPath, sessionID, subagentID)
+	}
 	for _, path := range []string{req.StoredFilePath, req.FingerprintKey} {
 		if path == "" {
 			continue
 		}
 		for _, root := range s.roots {
-			if source, ok := s.sourceRef(ctx, root, path, true); ok {
+			if source, ok := s.sourceRef(ctx, root, path, true); ok && subagentPresent(source) {
 				return source, true, nil
 			}
 		}
 	}
-	if req.RawSessionID == "" {
+	if rawID == "" {
 		return parser.SourceRef{}, false, nil
-	}
-	rawID := req.RawSessionID
-	if s.spec.agent == parser.AgentMiMoCode {
-		if base, _, ok := strings.Cut(rawID, ":agent:"); ok && base != "" {
-			rawID = base
-		}
 	}
 	for _, root := range s.roots {
 		path := s.spec.find(ctx, root, rawID)
 		if path == "" {
 			continue
 		}
-		if source, ok := s.sourceRef(ctx, root, path, false); ok {
+		if source, ok := s.sourceRef(ctx, root, path, false); ok && subagentPresent(source) {
 			return source, true, nil
 		}
 	}

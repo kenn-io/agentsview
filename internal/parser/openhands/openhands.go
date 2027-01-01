@@ -97,6 +97,26 @@ func OpenHandsSnapshot(path string) (parser.FileInfo, error) {
 		}
 	}
 
+	// Nested subagents inherit parent ID and fallback cwd from enclosing
+	// parent base_state.json files; fold ancestor base_state.json metadata
+	// into the fingerprint so later parent writes refresh the child.
+	for depth, cur := 1, sessionDir; filepath.Base(filepath.Dir(cur)) == "subagents"; depth++ {
+		parentDir := filepath.Dir(filepath.Dir(cur))
+		parentBase := filepath.Join(parentDir, "base_state.json")
+		if info, err := os.Stat(parentBase); err == nil && !info.IsDir() {
+			mtime := info.ModTime().UnixNano()
+			if mtime > maxMtime {
+				maxMtime = mtime
+			}
+			manifest = append(manifest, fmt.Sprintf(
+				"ancestor%d/base_state.json:%d:%d", depth, info.Size(), mtime,
+			))
+		} else {
+			manifest = append(manifest, fmt.Sprintf("ancestor%d/base_state.json:absent", depth))
+		}
+		cur = parentDir
+	}
+
 	h := sha256.New()
 	for _, line := range manifest {
 		_, _ = h.Write([]byte(line))
@@ -244,20 +264,26 @@ func (p *openHandsProvider) parseSession(
 
 	var parentSessionID string
 	var relationshipType parser.RelationshipType
-	if filepath.Base(filepath.Dir(sessionDir)) == "subagents" {
-		parentDir := filepath.Dir(filepath.Dir(sessionDir))
+	for cur := sessionDir; filepath.Base(filepath.Dir(cur)) == "subagents"; {
+		parentDir := filepath.Dir(filepath.Dir(cur))
 		parentBase := readOpenHandsJSON(filepath.Join(parentDir, "base_state.json"))
-		parentID := parentBase.Get("id").Str
-		if parentID == "" {
-			parentID = normalizeOpenHandsSessionID(filepath.Base(parentDir))
-		}
-		if parentID != "" && parentID != sessionID {
-			parentSessionID = "openhands:" + parentID
-			relationshipType = parser.RelSubagent
+		if parentSessionID == "" {
+			parentID := parentBase.Get("id").Str
+			if parentID == "" {
+				parentID = normalizeOpenHandsSessionID(filepath.Base(parentDir))
+			}
+			if parentID != "" && parentID != sessionID {
+				parentSessionID = "openhands:" + parentID
+				relationshipType = parser.RelSubagent
+			}
 		}
 		if cwd == "" {
 			cwd = openHandsBaseStateCwd(parentBase)
 		}
+		if parentSessionID != "" && cwd != "" {
+			break
+		}
+		cur = parentDir
 	}
 
 	project := ""

@@ -317,6 +317,10 @@ func (s devinSourceSet) FindSource(
 	if err := ctx.Err(); err != nil {
 		return parser.SourceRef{}, false, err
 	}
+	parentLookupID, subagentID, isSubagent := strings.Cut(req.RawSessionID, ":")
+	if !isSubagent || parentLookupID == "" || subagentID == "" {
+		parentLookupID, subagentID, isSubagent = req.RawSessionID, "", false
+	}
 	for _, path := range []string{req.StoredFilePath, req.FingerprintKey} {
 		if path == "" {
 			continue
@@ -327,7 +331,7 @@ func (s devinSourceSet) FindSource(
 				continue
 			}
 			src := ref.Opaque.(devinSource)
-			if req.RawSessionID != "" && src.SessionID != req.RawSessionID {
+			if req.RawSessionID != "" && src.SessionID != parentLookupID {
 				continue
 			}
 			if req.RequireFreshSource {
@@ -338,6 +342,15 @@ func (s devinSourceSet) FindSource(
 				if !fresh {
 					continue
 				}
+				if isSubagent {
+					exists, err := devinSubagentHeadExists(ctx, src.DBPath, src.SessionID, subagentID)
+					if err != nil {
+						return parser.SourceRef{}, false, err
+					}
+					if !exists {
+						continue
+					}
+				}
 			}
 			return ref, true, nil
 		}
@@ -345,16 +358,22 @@ func (s devinSourceSet) FindSource(
 	if req.RawSessionID == "" {
 		return parser.SourceRef{}, false, nil
 	}
-	lookupID := req.RawSessionID
-	if parentID, _, found := strings.Cut(lookupID, ":"); found && parentID != "" {
-		lookupID = parentID
-	}
 	for _, root := range s.roots {
-		ref, ok, err := s.findByRawSessionID(ctx, root, lookupID, req.RequireFreshSource)
+		ref, ok, err := s.findByRawSessionID(ctx, root, parentLookupID, req.RequireFreshSource)
 		if err != nil {
 			return parser.SourceRef{}, false, err
 		}
 		if ok {
+			if req.RequireFreshSource && isSubagent {
+				src := ref.Opaque.(devinSource)
+				exists, err := devinSubagentHeadExists(ctx, src.DBPath, src.SessionID, subagentID)
+				if err != nil {
+					return parser.SourceRef{}, false, err
+				}
+				if !exists {
+					continue
+				}
+			}
 			return ref, true, nil
 		}
 	}

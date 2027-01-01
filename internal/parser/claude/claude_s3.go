@@ -124,28 +124,68 @@ func claudeS3SubagentTranscriptPaths(sessionPath string) []string {
 	if stem == "" {
 		return nil
 	}
-	prefix := strings.TrimSuffix(sessionPath, ".jsonl") + "/subagents"
 	if strings.HasPrefix(stem, "agent-") {
 		const marker = "/subagents/"
 		before, _, ok := strings.CutLast(sessionPath, marker)
 		if !ok {
 			return nil
 		}
-		prefix = before + "/subagents"
+		prefix := before + "/subagents"
+		objects, err := parser.ListS3Objects(prefix)
+		if err != nil {
+			return nil
+		}
+		var paths []string
+		for _, obj := range objects {
+			if obj.URI == sessionPath {
+				continue
+			}
+			name := obj.URI[strings.LastIndex(obj.URI, "/")+1:]
+			if strings.HasPrefix(name, "agent-") &&
+				strings.HasSuffix(name, ".jsonl") {
+				paths = append(paths, obj.URI)
+			}
+		}
+		sort.Strings(paths)
+		return paths
 	}
-	objects, err := parser.ListS3Objects(prefix)
+	// List the project prefix once so both <session>/subagents/**/agent-*.jsonl
+	// and Claude Code 2.0's flat <project>/agent-*.jsonl siblings are found
+	// without passing a non-directory prefix to ListS3Objects (which appends '/').
+	projPrefix := sessionPath[:strings.LastIndex(sessionPath, "/")+1]
+	projDir := strings.TrimSuffix(projPrefix, "/")
+	subagentsPrefix := strings.TrimSuffix(sessionPath, ".jsonl") + "/subagents/"
+	objects, err := parser.ListS3Objects(projDir)
 	if err != nil {
 		return nil
 	}
 	var paths []string
+	seen := make(map[string]struct{})
+	addPath := func(uri string) {
+		if uri == sessionPath {
+			return
+		}
+		if _, dup := seen[uri]; dup {
+			return
+		}
+		seen[uri] = struct{}{}
+		paths = append(paths, uri)
+	}
 	for _, obj := range objects {
-		if obj.URI == sessionPath {
+		if strings.HasPrefix(obj.URI, subagentsPrefix) {
+			name := obj.URI[strings.LastIndex(obj.URI, "/")+1:]
+			if strings.HasPrefix(name, "agent-") &&
+				strings.HasSuffix(name, ".jsonl") {
+				addPath(obj.URI)
+			}
 			continue
 		}
-		name := obj.URI[strings.LastIndex(obj.URI, "/")+1:]
-		if strings.HasPrefix(name, "agent-") &&
-			strings.HasSuffix(name, ".jsonl") {
-			paths = append(paths, obj.URI)
+		rel, ok := strings.CutPrefix(obj.URI, projPrefix)
+		if !ok || strings.Contains(rel, "/") {
+			continue
+		}
+		if strings.HasPrefix(rel, "agent-") && strings.HasSuffix(rel, ".jsonl") {
+			addPath(obj.URI)
 		}
 	}
 	sort.Strings(paths)

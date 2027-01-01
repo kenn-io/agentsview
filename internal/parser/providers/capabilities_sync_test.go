@@ -203,6 +203,15 @@ func TestProviderSyncSemanticsDeclarations(t *testing.T) {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},
+		// Prime Agent artifact children fold parent attribution status into
+		// their fingerprint hash; OMO delegated children fold task metadata
+		// JSON into their fingerprint hash.
+		parser.AgentPrimeAgent: {
+			FingerprintHashRequiredForFreshness: true,
+		},
+		parser.AgentOMO: {
+			FingerprintHashRequiredForFreshness: true,
+		},
 	}
 
 	for _, factory := range Factories() {

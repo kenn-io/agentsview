@@ -362,6 +362,44 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source parser.SourceRef
 	if valid && gjson.Valid(header) {
 		resolvePiLineage(src.Path, header, p.Def.Type, p.Def.IDPrefix, read, p.Config.StoredPathResolver)
 	}
+	// Capture OMO senpi-task sidecar metadata (<stateDir>/tasks/<taskId>.json)
+	// alongside delegated child transcripts so hosted replay preserves parent
+	// linkage and task title.
+	if p.Def.Type == parser.AgentOMO && readErr == nil {
+		if stateDir, taskID, ok := omoDelegatedTaskInfo(src.Path); ok {
+			recordPath := filepath.Join(stateDir, "tasks", taskID+".json")
+			if resolver := p.Config.StoredPathResolver; resolver != nil {
+				if local, found := resolver(recordPath); found {
+					recordPath = local
+				}
+			}
+			cleanRecord := filepath.Clean(recordPath)
+			if rel, inRoot := parser.RelUnder(cleanRoot, cleanRecord); inRoot {
+				if info, statErr := os.Stat(cleanRecord); statErr == nil && info.Mode().IsRegular() {
+					if resolved, evalErr := filepath.EvalSymlinks(cleanRecord); evalErr == nil {
+						if resolvedRel, resolvedUnder := parser.RelUnder(canonicalRoot, resolved); resolvedUnder {
+							logical := filepath.ToSlash(rel)
+							if !seen[logical] && rawpath.Validate(logical, rawpath.DefaultMaxBytes) == nil {
+								if file, openErr := directory.Open(resolvedRel); openErr == nil {
+									data, readDataErr := io.ReadAll(ctxio.Reader{Context: ctx, Reader: file})
+									_ = file.Close()
+									if readDataErr == nil && gjson.ValidBytes(data) &&
+										rawpath.ClaimEntry(logical, filePaths, directoryPaths) == nil {
+										seen[logical] = true
+										plan.Entries = append(plan.Entries, parser.RawCaptureEntry{
+											Path:       logical,
+											LocalPath:  resolved,
+											Appendable: false,
+										})
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
 	if readErr != nil {
 		return parser.RawCapturePlan{}, readErr
 	}

@@ -2,7 +2,10 @@ package pi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,6 +85,13 @@ func (p *piProvider) WatchPlan(ctx context.Context) (parser.WatchPlan, error) {
 			plan.Roots[i].FollowSymlinkFiles = p.sources.Options.FollowSymlinkFiles
 		}
 	}
+	if p.Def.Type == parser.AgentOMO {
+		for i := range plan.Roots {
+			if isOMOProjectsRoot(plan.Roots[i].Path) {
+				plan.Roots[i].IncludeGlobs = []string{"*.jsonl", "*.json"}
+			}
+		}
+	}
 	return plan, nil
 }
 
@@ -115,14 +125,128 @@ func (p *piProvider) SourcesForChangedPath(
 	ctx context.Context,
 	req parser.ChangedPathRequest,
 ) ([]parser.SourceRef, error) {
+	// When an OMO task metadata file changes under <stateDir>/tasks/<taskId>.json,
+	// map the event to the delegated child transcript(s) whose parent link and
+	// title depend on it.
+	if p.Def.Type == parser.AgentOMO {
+		if taskSources := p.omoSourcesForTaskMetadataPath(ctx, req); len(taskSources) > 0 {
+			return taskSources, nil
+		}
+	}
 	sources, err := p.sources.SourcesForChangedPath(ctx, req)
-	if err != nil || len(sources) == 0 {
-		return sources, err
+	if err != nil {
+		return nil, err
 	}
-	if sourceset.JSONLMissingPathFallbackAllowed(req) {
-		return sources, nil
+	if len(sources) > 0 && !sourceset.JSONLMissingPathFallbackAllowed(req) {
+		sources = p.filterDiscoveredSources(sources)
 	}
-	return p.filterDiscoveredSources(sources), nil
+	// When a Prime Agent parent session updates (e.g. appending
+	// child_usage_attributed), also return any discovered child sessions under
+	// session-artifacts/<parent_id>/ so their fingerprints re-evaluate.
+	if p.Def.Type == parser.AgentPrimeAgent && len(sources) > 0 {
+		sources = p.appendPrimeArtifactChildren(ctx, sources)
+	}
+	return sources, nil
+}
+
+func (p *piProvider) omoSourcesForTaskMetadataPath(
+	ctx context.Context, req parser.ChangedPathRequest,
+) []parser.SourceRef {
+	cleanPath := filepath.Clean(req.Path)
+	if filepath.Ext(cleanPath) != ".json" || filepath.Base(filepath.Dir(cleanPath)) != "tasks" {
+		return nil
+	}
+	taskID := strings.TrimSuffix(filepath.Base(cleanPath), ".json")
+	if taskID == "" {
+		return nil
+	}
+	stateDir := filepath.Dir(filepath.Dir(cleanPath))
+	childSessionsDir := filepath.Join(stateDir, "children", taskID, "sessions", taskID)
+	entries, err := os.ReadDir(childSessionsDir)
+	if err != nil {
+		return nil
+	}
+	var out []parser.SourceRef
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+			continue
+		}
+		candidate := filepath.Join(childSessionsDir, entry.Name())
+		if !IsPiSessionFile(candidate) {
+			continue
+		}
+		if src, ok, err := p.sources.SourceForPath(ctx, candidate); err == nil && ok {
+			out = append(out, src)
+		}
+	}
+	return out
+}
+
+func (p *piProvider) appendPrimeArtifactChildren(
+	ctx context.Context, sources []parser.SourceRef,
+) []parser.SourceRef {
+	seen := make(map[string]struct{}, len(sources))
+	for _, s := range sources {
+		seen[s.Key] = struct{}{}
+	}
+	var extra []parser.SourceRef
+	for _, s := range sources {
+		src, ok := s.Opaque.(sourceset.JSONLSource)
+		if !ok {
+			continue
+		}
+		if _, _, isChild := primeAgentArtifactParentForRoots(src.Path, p.Config.Roots); isChild {
+			continue
+		}
+		parentID, valid := piSessionHeaderID(ctx, src.Path)
+		if !valid {
+			continue
+		}
+		if parentID == "" {
+			parentID = piSessionIDFromPath("", src.Path)
+		}
+		if parentID == "" {
+			continue
+		}
+		for _, root := range p.Config.Roots {
+			var parentArtifactsDir string
+			if isPrimeAgentArtifactsRoot(root) {
+				parentArtifactsDir = filepath.Join(root, parentID)
+			} else {
+				parentArtifactsDir = filepath.Join(root, "session-artifacts", parentID)
+			}
+			childDirs, err := os.ReadDir(parentArtifactsDir)
+			if err != nil {
+				continue
+			}
+			for _, childDir := range childDirs {
+				if !childDir.IsDir() {
+					continue
+				}
+				subDir := filepath.Join(parentArtifactsDir, childDir.Name())
+				files, err := os.ReadDir(subDir)
+				if err != nil {
+					continue
+				}
+				for _, f := range files {
+					if f.IsDir() || !strings.HasSuffix(f.Name(), ".jsonl") {
+						continue
+					}
+					candidate := filepath.Join(subDir, f.Name())
+					if !IsPiSessionFile(candidate) {
+						continue
+					}
+					if childRef, ok, err := p.sources.SourceForPath(ctx, candidate); err == nil && ok {
+						if _, dup := seen[childRef.Key]; !dup {
+							seen[childRef.Key] = struct{}{}
+							extra = append(extra, childRef)
+						}
+					}
+				}
+			}
+		}
+	}
+	return append(sources, extra...)
 }
 
 func (p *piProvider) FindSource(
@@ -277,7 +401,44 @@ func (p *piProvider) Fingerprint(
 	ctx context.Context,
 	source parser.SourceRef,
 ) (parser.SourceFingerprint, error) {
-	return p.sources.Fingerprint(ctx, source)
+	fp, err := p.sources.Fingerprint(ctx, source)
+	if err != nil {
+		return parser.SourceFingerprint{}, err
+	}
+	path, ok, err := p.sources.PathFromSource(ctx, source)
+	if err != nil || !ok {
+		return fp, nil
+	}
+	switch p.Def.Type {
+	case parser.AgentPrimeAgent:
+		if artifactsDir, parentRawID, isChild := primeAgentArtifactParentForRoots(path, p.Config.Roots); isChild {
+			attributed := primeParentHasAttributedChildUsage(
+				ctx, artifactsDir, parentRawID, nil, p.sidecarLookup(ctx, nil),
+			)
+			h := sha256.New()
+			_, _ = fmt.Fprintf(h, "%s\x00prime_parent_attributed=%t", fp.Hash, attributed)
+			fp.Hash = hex.EncodeToString(h.Sum(nil))
+		}
+	case parser.AgentOMO:
+		if stateDir, taskID, isChild := omoDelegatedTaskInfo(path); isChild {
+			recordPath := filepath.Join(stateDir, "tasks", taskID+".json")
+			var data []byte
+			if sidecar := p.sidecarLookup(ctx, nil); sidecar != nil {
+				data, _ = sidecar(recordPath)
+			} else if info, statErr := os.Stat(recordPath); statErr == nil && !info.IsDir() {
+				if mtime := info.ModTime().UnixNano(); mtime > fp.MTimeNS {
+					fp.MTimeNS = mtime
+				}
+				fp.Size += info.Size()
+				data, _ = os.ReadFile(recordPath)
+			}
+			h := sha256.New()
+			_, _ = fmt.Fprintf(h, "%s\x00omo_task=", fp.Hash)
+			_, _ = h.Write(data)
+			fp.Hash = hex.EncodeToString(h.Sum(nil))
+		}
+	}
+	return fp, nil
 }
 
 func (p *piProvider) Parse(
@@ -309,6 +470,7 @@ func (p *piProvider) Parse(
 	sess, msgs, err := parsePiLikeSessionContext(
 		ctx, path, req.Source.ProjectHint, machine, p.Def.Type, p.Def.IDPrefix,
 		p.parentHeaderLookup(ctx, resolver), resolver, p.sidecarLookup(ctx, resolver),
+		p.Config.Roots,
 	)
 	if err != nil {
 		// Hosted raw capture uploads physical .jsonl files without header filtering,
@@ -452,7 +614,14 @@ func primeAgentDescendPath(root, path string) bool {
 	if isPrimeAgentArtifactsRoot(root) {
 		return len(parts) <= 2
 	}
-	return len(parts) <= 3 && parts[0] == "session-artifacts"
+	if parts[0] == "session-artifacts" {
+		return len(parts) <= 3
+	}
+	// Hosted replay materializes a captured session-artifacts root under a
+	// generic directory name (<root>/<parent>/<child>/<file>.jsonl). Allow
+	// descending up to depth 2 while isPrimeAgentSourcePath still rejects
+	// legacy depth-2 per-project paths (<root>/<project>/<session>.jsonl).
+	return len(parts) <= 2
 }
 
 func isPrimeAgentSourcePath(root, path string) bool {
@@ -468,6 +637,9 @@ func isPrimeAgentSourcePath(root, path string) bool {
 		return len(parts) == 3 && parts[0] != "" && parts[1] != ""
 	}
 	if len(parts) == 4 && parts[0] == "session-artifacts" && parts[1] != "" && parts[2] != "" {
+		return true
+	}
+	if len(parts) == 3 && parts[0] != "" && parts[1] != "" {
 		return true
 	}
 	return len(parts) == 1
@@ -608,6 +780,15 @@ func piProviderCapabilities(agent parser.AgentType) parser.Capabilities {
 	}
 	if agent == parser.AgentPrimeAgent {
 		caps.Source.ForceReplaceOnParse = parser.CapabilitySupported
+	}
+	if agent == parser.AgentPrimeAgent || agent == parser.AgentOMO {
+		// Prime Agent children fold parent child_usage_attributed state into
+		// their fingerprint, and OMO children fold senpi-task/tasks/<id>.json,
+		// so freshness must compare the composite hash rather than relying on
+		// single-file stat metadata alone.
+		caps.Source.CompositeFingerprint = parser.CapabilitySupported
+		caps.Sync.FingerprintHashRequiredForFreshness = true
+		return caps
 	}
 	return sourceset.WithPollMetadataScan(caps)
 }

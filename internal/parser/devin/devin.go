@@ -314,7 +314,11 @@ func parseDevinSessionResults(ctx context.Context, dbPath, rawSessionID, machine
 	if meta == nil {
 		return nil, sql.ErrNoRows
 	}
-	mainSess, mainMsgs, sharedRows, err := parseDevinMainSession(ctx, dbPath, rawSessionID, machine, meta)
+	heads, err := listDevinSubagentHeads(ctx, dbPath, rawSessionID)
+	if err != nil {
+		return nil, err
+	}
+	mainSess, mainMsgs, sharedRows, mainNodeIDs, err := parseDevinMainSession(ctx, dbPath, rawSessionID, machine, meta, heads)
 	if err != nil {
 		return nil, err
 	}
@@ -327,10 +331,6 @@ func parseDevinSessionResults(ctx context.Context, dbPath, rawSessionID, machine
 		UsageEvents: mainSess.UsageEvents,
 	}}
 
-	heads, err := listDevinSubagentHeads(ctx, dbPath, rawSessionID)
-	if err != nil {
-		return nil, err
-	}
 	if len(heads) == 0 {
 		return results, nil
 	}
@@ -347,11 +347,14 @@ func parseDevinSessionResults(ctx context.Context, dbPath, rawSessionID, machine
 
 	model := metaValue(meta, func(m *DevinSessionMeta) string { return m.Model })
 	cwd := mainSess.Cwd
-	mainNodeIDs := make(map[int64]struct{})
-	if meta.MainChainID.Valid {
+	emittedNodeIDs := make(map[int64]struct{}, len(mainNodeIDs))
+	for id := range mainNodeIDs {
+		emittedNodeIDs[id] = struct{}{}
+	}
+	if len(emittedNodeIDs) == 0 && meta.MainChainID.Valid {
 		if mainChain, ok := devinChainRowsFromLeaf(rows, meta.MainChainID.Int64); ok {
 			for _, r := range mainChain {
-				mainNodeIDs[r.NodeID] = struct{}{}
+				emittedNodeIDs[r.NodeID] = struct{}{}
 			}
 		}
 	}
@@ -369,19 +372,21 @@ func parseDevinSessionResults(ctx context.Context, dbPath, rawSessionID, machine
 		subRawID := rawSessionID + ":" + head.AgentID
 		var (
 			subMsgs      []parser.ParsedMessage
+			subNodeIDs   []int64
 			firstMessage string
 			firstStepAt  time.Time
 			lastStepAt   time.Time
 			userMsgCount int
 		)
 		for _, row := range chain {
-			if _, inMain := mainNodeIDs[row.NodeID]; inMain {
+			if _, seen := emittedNodeIDs[row.NodeID]; seen {
 				continue
 			}
 			msg, ok, err := parseDevinDBMessageNode(ctx, subRawID, row, len(subMsgs), model)
 			if err != nil {
 				return nil, err
 			}
+			subNodeIDs = append(subNodeIDs, row.NodeID)
 			if !ok {
 				continue
 			}
@@ -401,6 +406,9 @@ func parseDevinSessionResults(ctx context.Context, dbPath, rawSessionID, machine
 		}
 		if len(subMsgs) == 0 {
 			continue
+		}
+		for _, id := range subNodeIDs {
+			emittedNodeIDs[id] = struct{}{}
 		}
 		startedAt := firstNonZeroTime(firstStepAt, mainSess.StartedAt)
 		endedAt := firstNonZeroTime(lastStepAt, startedAt)
@@ -441,32 +449,36 @@ func parseDevinSession(ctx context.Context, dbPath, rawSessionID, machine string
 	if meta == nil {
 		return nil, nil, sql.ErrNoRows
 	}
-	sess, msgs, _, err := parseDevinMainSession(ctx, dbPath, rawSessionID, machine, meta)
+	heads, err := listDevinSubagentHeads(ctx, dbPath, rawSessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	sess, msgs, _, _, err := parseDevinMainSession(ctx, dbPath, rawSessionID, machine, meta, heads)
 	return sess, msgs, err
 }
 
-func parseDevinMainSession(ctx context.Context, dbPath, rawSessionID, machine string, meta *DevinSessionMeta) (*parser.ParsedSession, []parser.ParsedMessage, []devinMessageNodeRow, error) {
+func parseDevinMainSession(ctx context.Context, dbPath, rawSessionID, machine string, meta *DevinSessionMeta, heads []devinSubagentHead) (*parser.ParsedSession, []parser.ParsedMessage, []devinMessageNodeRow, map[int64]struct{}, error) {
 	transcriptPath := filepath.Join(filepath.Dir(dbPath), "transcripts", rawSessionID+".json")
 	info, err := os.Stat(transcriptPath)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			return nil, nil, nil, newDevinTranscriptError("stat", err)
+			return nil, nil, nil, nil, newDevinTranscriptError("stat", err)
 		}
-		return parseDevinSessionFromMessageNodes(ctx, dbPath, rawSessionID, machine, meta)
+		return parseDevinSessionFromMessageNodes(ctx, dbPath, rawSessionID, machine, meta, heads)
 	}
 
 	data, err := os.ReadFile(transcriptPath)
 	if err != nil {
-		return nil, nil, nil, newDevinTranscriptError("read", err)
+		return nil, nil, nil, nil, newDevinTranscriptError("read", err)
 	}
 	if !gjson.ValidBytes(data) {
-		return nil, nil, nil, newDevinTranscriptError("invalid", nil)
+		return nil, nil, nil, nil, newDevinTranscriptError("invalid", nil)
 	}
 
 	root := gjson.ParseBytes(data)
 	steps := root.Get("steps")
 	if !steps.IsArray() {
-		return nil, nil, nil, newDevinTranscriptError("missing steps array in", nil)
+		return nil, nil, nil, nil, newDevinTranscriptError("missing steps array in", nil)
 	}
 
 	model := parser.FirstNonEmpty(root.Get("agent.model_name").Str, metaValue(meta, func(m *DevinSessionMeta) string { return m.Model }))
@@ -528,25 +540,30 @@ func parseDevinMainSession(ctx context.Context, dbPath, rawSessionID, machine st
 	sess := buildDevinParsedSession(ctx, meta, rawSessionID, machine, cwd, firstMessage, startedAt, endedAt, userMsgCount, messages, fileInfo)
 	parser.AccumulateMessageTokenUsage(sess, messages)
 	applyDevinFinalMetrics(sess, root.Get("final_metrics"))
-	return sess, messages, nil, nil
+	return sess, messages, nil, nil, nil
 }
 
 func parseDevinSessionFromMessageNodes(ctx context.Context,
 	dbPath, rawSessionID, machine string,
 	meta *DevinSessionMeta,
-) (*parser.ParsedSession, []parser.ParsedMessage, []devinMessageNodeRow, error) {
+	heads []devinSubagentHead,
+) (*parser.ParsedSession, []parser.ParsedMessage, []devinMessageNodeRow, map[int64]struct{}, error) {
 	rows, err := listDevinMessageNodes(ctx, dbPath, rawSessionID)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	if len(rows) == 0 {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 
 	model := metaValue(meta, func(m *DevinSessionMeta) string { return m.Model })
 	cwd := metaValue(meta, func(m *DevinSessionMeta) string { return m.CWD })
 
-	chain := devinMainChainRows(rows, meta)
+	chain := devinMainChainRows(rows, meta, heads)
+	mainNodeIDs := make(map[int64]struct{}, len(chain))
+	for _, r := range chain {
+		mainNodeIDs[r.NodeID] = struct{}{}
+	}
 
 	var (
 		messages     []parser.ParsedMessage
@@ -558,7 +575,7 @@ func parseDevinSessionFromMessageNodes(ctx context.Context,
 	for _, row := range chain {
 		msg, ok, err := parseDevinDBMessageNode(ctx, rawSessionID, row, len(messages), model)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		if !ok {
 			continue
@@ -578,7 +595,7 @@ func parseDevinSessionFromMessageNodes(ctx context.Context,
 		}
 	}
 	if len(messages) == 0 {
-		return nil, nil, rows, nil
+		return nil, nil, rows, mainNodeIDs, nil
 	}
 
 	startedAt := firstNonZeroTime(
@@ -595,7 +612,7 @@ func parseDevinSessionFromMessageNodes(ctx context.Context,
 	devinApplyFileInfoTimes(&fileInfo, meta, endedAt)
 	sess := buildDevinParsedSession(ctx, meta, rawSessionID, machine, cwd, firstMessage, startedAt, endedAt, userMsgCount, messages, fileInfo)
 	parser.AccumulateMessageTokenUsage(sess, messages)
-	return sess, messages, rows, nil
+	return sess, messages, rows, mainNodeIDs, nil
 }
 
 // devinMainChainRows returns the message-node rows along the session's main
@@ -604,19 +621,41 @@ func parseDevinSessionFromMessageNodes(ctx context.Context,
 // double-count token metrics. Starting at sessions.main_chain_id (the leaf)
 // and walking parent_node_id links isolates the single chain that matches the
 // exported transcript. When main_chain_id is missing or dangling, or the walk
-// cannot reach a root (a cycle), it falls back to every row in the original
-// created_at order so short/legacy sessions still parse.
+// cannot reach a root (a cycle), it falls back to non-subagent rows in
+// created_at order so short/legacy sessions still parse without double-counting
+// declared subagent_heads chains.
 func devinMainChainRows(
-	rows []devinMessageNodeRow, meta *DevinSessionMeta,
+	rows []devinMessageNodeRow, meta *DevinSessionMeta, heads []devinSubagentHead,
 ) []devinMessageNodeRow {
-	if meta == nil || !meta.MainChainID.Valid {
+	if meta != nil && meta.MainChainID.Valid {
+		if chain, ok := devinChainRowsFromLeaf(rows, meta.MainChainID.Int64); ok {
+			return chain
+		}
+	}
+	if len(heads) == 0 {
 		return rows
 	}
-	chain, ok := devinChainRowsFromLeaf(rows, meta.MainChainID.Int64)
-	if !ok {
+	subNodeIDs := make(map[int64]struct{})
+	for _, head := range heads {
+		if head.AgentID == "" {
+			continue
+		}
+		if chain, ok := devinChainRowsFromLeaf(rows, head.ChainNodeID); ok {
+			for _, r := range chain {
+				subNodeIDs[r.NodeID] = struct{}{}
+			}
+		}
+	}
+	if len(subNodeIDs) == 0 {
 		return rows
 	}
-	return chain
+	mainRows := make([]devinMessageNodeRow, 0, len(rows))
+	for _, r := range rows {
+		if _, isSub := subNodeIDs[r.NodeID]; !isSub {
+			mainRows = append(mainRows, r)
+		}
+	}
+	return mainRows
 }
 
 func devinChainRowsFromLeaf(
@@ -698,6 +737,19 @@ func listDevinSubagentHeads(ctx context.Context, dbPath, rawSessionID string) ([
 		heads = append(heads, h)
 	}
 	return heads, rows.Err()
+}
+
+func devinSubagentHeadExists(ctx context.Context, dbPath, rawSessionID, agentID string) (bool, error) {
+	heads, err := listDevinSubagentHeads(ctx, dbPath, rawSessionID)
+	if err != nil {
+		return false, err
+	}
+	for _, h := range heads {
+		if h.AgentID == agentID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 type devinMessageNodeRow struct {

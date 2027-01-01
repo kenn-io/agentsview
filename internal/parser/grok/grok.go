@@ -151,7 +151,7 @@ func ParseGrokSummary(
 	}
 	if firstPrompt == "" {
 		for _, msg := range messages {
-			if msg.Role == parser.RoleUser && strings.TrimSpace(msg.Content) != "" {
+			if msg.Role == parser.RoleUser && msg.SourceSubtype != "agent_message" && strings.TrimSpace(msg.Content) != "" {
 				firstPrompt = strings.TrimSpace(msg.Content)
 				break
 			}

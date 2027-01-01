@@ -2,6 +2,8 @@ package vibe
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -78,6 +80,56 @@ func (p *vibeProvider) ParseSourceSize(ctx context.Context, source parser.Source
 }
 
 type vibeSourceSet struct{ sourceset.SingleFileSourceSet }
+
+func (s vibeSourceSet) SourcesForChangedPath(
+	ctx context.Context,
+	req parser.ChangedPathRequest,
+) ([]parser.SourceRef, error) {
+	sources, err := s.SingleFileSourceSet.SourcesForChangedPath(ctx, req)
+	if err != nil || len(sources) == 0 {
+		return sources, err
+	}
+	if filepath.Base(filepath.Clean(req.Path)) != "meta.json" {
+		return sources, nil
+	}
+	// When a parent session's meta.json updates, also emit its nested subagents
+	// under <parent>/agents/<subagent>/messages.jsonl so inherited parent ID
+	// and cwd stay fresh.
+	seen := make(map[string]struct{}, len(sources))
+	for _, src := range sources {
+		seen[src.Key] = struct{}{}
+	}
+	var extra []parser.SourceRef
+	for _, src := range sources {
+		fileSrc, ok := s.SourceFromRef(src)
+		if !ok || filepath.Base(fileSrc.Path) != "messages.jsonl" {
+			continue
+		}
+		parentDir := filepath.Dir(fileSrc.Path)
+		if filepath.Base(filepath.Dir(parentDir)) == "agents" {
+			continue
+		}
+		agentsDir := filepath.Join(parentDir, "agents")
+		entries, readErr := os.ReadDir(agentsDir)
+		if readErr != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !parser.IsDirOrSymlink(entry, agentsDir) || !isVibeSubagentDirName(entry.Name()) {
+				continue
+			}
+			subPath := filepath.Join(agentsDir, entry.Name(), "messages.jsonl")
+			if match, ok := vibeStrictMatch(fileSrc.Root, subPath); ok {
+				ref := s.SourceRef(fileSrc.Root, match)
+				if _, dup := seen[ref.Key]; !dup {
+					seen[ref.Key] = struct{}{}
+					extra = append(extra, ref)
+				}
+			}
+		}
+	}
+	return append(sources, extra...), nil
+}
 
 // Within a unified session directory only CURRENT, meta.json, and journal
 // segments change a parse; generation documents and chunks are immutable
@@ -376,6 +428,31 @@ func vibeFingerprintSource(ctx context.Context, src sourceset.SingleFileSource) 
 	hash, err := sourceset.HashJSONLSourceFileContext(ctx, src.Path)
 	if err != nil {
 		return parser.SourceFingerprint{}, err
+	}
+	// Subagent transcripts under <parent>/agents/<subagent>/messages.jsonl
+	// inherit parent session ID and cwd from <parent>/meta.json. Fold both
+	// own meta.json and parent meta.json into the fingerprint so later parent
+	// metadata writes refresh the subagent on sync.
+	subDir := filepath.Dir(src.Path)
+	if filepath.Base(filepath.Dir(subDir)) == "agents" {
+		parentMetaPath := filepath.Join(filepath.Dir(filepath.Dir(subDir)), "meta.json")
+		h := sha256.New()
+		_, _ = fmt.Fprintf(h, "%s", hash)
+		for _, extraPath := range []string{metaPath, parentMetaPath} {
+			var data []byte
+			if extraInfo, statErr := os.Stat(extraPath); statErr == nil && !extraInfo.IsDir() {
+				if extraPath == parentMetaPath {
+					size += extraInfo.Size()
+					if extraMTime := extraInfo.ModTime().UnixNano(); extraMTime > mtime {
+						mtime = extraMTime
+					}
+				}
+				data, _ = os.ReadFile(extraPath)
+			}
+			_, _ = fmt.Fprintf(h, "\x00%s=", filepath.Base(filepath.Dir(extraPath)))
+			_, _ = h.Write(data)
+		}
+		hash = hex.EncodeToString(h.Sum(nil))
 	}
 	return parser.SourceFingerprint{
 		Size:    size,

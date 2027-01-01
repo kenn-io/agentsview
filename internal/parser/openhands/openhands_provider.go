@@ -135,35 +135,41 @@ func (s openHandsSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, e
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		entries, err := os.ReadDir(root)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() || !parser.IsValidSessionID(entry.Name()) {
-				continue
-			}
-			sessionDir := filepath.Join(root, entry.Name())
-			if source, ok := s.sourceRef(root, sessionDir); ok {
-				parser.AddJSONLSource(source, &sources, seen)
-			}
-			subagentsDir := filepath.Join(sessionDir, "subagents")
-			subEntries, err := os.ReadDir(subagentsDir)
-			if err != nil {
-				continue
-			}
-			for _, sub := range subEntries {
-				if !sub.IsDir() || !parser.IsValidSessionID(sub.Name()) {
-					continue
-				}
-				if source, ok := s.sourceRef(root, filepath.Join(subagentsDir, sub.Name())); ok {
-					parser.AddJSONLSource(source, &sources, seen)
-				}
-			}
-		}
+		s.discoverSessionDirTree(ctx, root, root, func(source parser.SourceRef) error {
+			parser.AddJSONLSource(source, &sources, seen)
+			return nil
+		})
 	}
 	parser.SortJSONLSources(sources)
 	return sources, nil
+}
+
+func (s openHandsSourceSet) discoverSessionDirTree(
+	ctx context.Context, root, parentDir string, yield func(parser.SourceRef) error,
+) error {
+	entries, err := os.ReadDir(parentDir)
+	if err != nil {
+		return nil
+	}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !entry.IsDir() || !parser.IsValidSessionID(entry.Name()) {
+			continue
+		}
+		sessionDir := filepath.Join(parentDir, entry.Name())
+		if source, ok := s.sourceRef(root, sessionDir); ok {
+			if err := yield(source); err != nil {
+				return err
+			}
+		}
+		subagentsDir := filepath.Join(sessionDir, "subagents")
+		if err := s.discoverSessionDirTree(ctx, root, subagentsDir, yield); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s openHandsSourceSet) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
@@ -171,32 +177,28 @@ func (s openHandsSourceSet) DiscoverEach(ctx context.Context, yield func(parser.
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := parser.StreamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
-			if !entry.IsDir() || !parser.IsValidSessionID(entry.Name()) {
-				return nil
-			}
-			sessionDir := filepath.Join(root, entry.Name())
-			if source, ok := s.sourceRef(root, sessionDir); ok {
-				if err := yield(source); err != nil {
-					return err
-				}
-			}
-			subagentsDir := filepath.Join(sessionDir, "subagents")
-			return parser.StreamDirectoryEntries(ctx, subagentsDir, func(sub os.DirEntry) error {
-				if !sub.IsDir() || !parser.IsValidSessionID(sub.Name()) {
-					return nil
-				}
-				if source, ok := s.sourceRef(root, filepath.Join(subagentsDir, sub.Name())); ok {
-					return yield(source)
-				}
-				return nil
-			})
-		})
-		if err != nil {
+		if err := s.streamSessionDirTree(ctx, root, root, yield); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (s openHandsSourceSet) streamSessionDirTree(
+	ctx context.Context, root, parentDir string, yield func(parser.SourceRef) error,
+) error {
+	return parser.StreamDirectoryEntries(ctx, parentDir, func(entry os.DirEntry) error {
+		if !entry.IsDir() || !parser.IsValidSessionID(entry.Name()) {
+			return nil
+		}
+		sessionDir := filepath.Join(parentDir, entry.Name())
+		if source, ok := s.sourceRef(root, sessionDir); ok {
+			if err := yield(source); err != nil {
+				return err
+			}
+		}
+		return s.streamSessionDirTree(ctx, root, filepath.Join(sessionDir, "subagents"), yield)
+	})
 }
 
 func (s openHandsSourceSet) WatchPlan(context.Context) (parser.WatchPlan, error) {
@@ -218,21 +220,35 @@ func (s openHandsSourceSet) SourcesForChangedPath(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	collect := func(root string) ([]parser.SourceRef, bool) {
+		source, ok := s.sourceForPathInRoot(root, req.Path)
+		if !ok {
+			return nil, false
+		}
+		out := []parser.SourceRef{source}
+		// A parent base_state.json update can populate inherited cwd or parent
+		// ID for nested subagent conversations beneath it.
+		if filepath.Base(filepath.Clean(req.Path)) == "base_state.json" {
+			if src, ok := source.Opaque.(openHandsSource); ok {
+				_ = s.discoverSessionDirTree(ctx, root, filepath.Join(src.Path, "subagents"), func(child parser.SourceRef) error {
+					out = append(out, child)
+					return nil
+				})
+			}
+		}
+		return out, true
+	}
 	if req.WatchRoot != "" {
 		root := filepath.Clean(req.WatchRoot)
 		if !s.hasRoot(root) {
 			return nil, nil
 		}
-		source, ok := s.sourceForPathInRoot(root, req.Path)
-		if !ok {
-			return nil, nil
-		}
-		return []parser.SourceRef{source}, nil
+		sources, _ := collect(root)
+		return sources, nil
 	}
 	for _, root := range s.roots {
-		source, ok := s.sourceForPathInRoot(root, req.Path)
-		if ok {
-			return []parser.SourceRef{source}, nil
+		if sources, ok := collect(root); ok {
+			return sources, nil
 		}
 	}
 	return nil, nil
@@ -290,41 +306,31 @@ func (s openHandsSourceSet) sessionDirForID(root, rawID string) string {
 		}
 	}
 
-	entries, err := os.ReadDir(root)
+	wantNorm := normalizeOpenHandsSessionID(rawID)
+	return findOpenHandsSessionDirRecursive(root, wantNorm)
+}
+
+func findOpenHandsSessionDirRecursive(parentDir, wantNorm string) string {
+	entries, err := os.ReadDir(parentDir)
 	if err != nil {
 		return ""
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() || !parser.IsValidSessionID(entry.Name()) {
 			continue
 		}
-		sessionDir := filepath.Join(root, entry.Name())
-		if isOpenHandsSessionDir(sessionDir) &&
-			normalizeOpenHandsSessionID(entry.Name()) ==
-				normalizeOpenHandsSessionID(rawID) {
-			return sessionDir
-		}
-		subagentsDir := filepath.Join(sessionDir, "subagents")
-		for _, cand := range candidates {
-			subDir := filepath.Join(subagentsDir, cand)
-			if isOpenHandsSessionDir(subDir) {
-				return subDir
+		sessionDir := filepath.Join(parentDir, entry.Name())
+		if isOpenHandsSessionDir(sessionDir) {
+			if normalizeOpenHandsSessionID(entry.Name()) == wantNorm {
+				return sessionDir
+			}
+			if baseID := readOpenHandsJSON(filepath.Join(sessionDir, "base_state.json")).Get("id").Str; baseID != "" &&
+				normalizeOpenHandsSessionID(baseID) == wantNorm {
+				return sessionDir
 			}
 		}
-		subEntries, err := os.ReadDir(subagentsDir)
-		if err != nil {
-			continue
-		}
-		for _, sub := range subEntries {
-			if !sub.IsDir() {
-				continue
-			}
-			subDir := filepath.Join(subagentsDir, sub.Name())
-			if isOpenHandsSessionDir(subDir) &&
-				normalizeOpenHandsSessionID(sub.Name()) ==
-					normalizeOpenHandsSessionID(rawID) {
-				return subDir
-			}
+		if found := findOpenHandsSessionDirRecursive(filepath.Join(sessionDir, "subagents"), wantNorm); found != "" {
+			return found
 		}
 	}
 	return ""
@@ -406,16 +412,7 @@ func (s openHandsSourceSet) sourceRef(root, path string) (parser.SourceRef, bool
 		return parser.SourceRef{}, false
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
-	switch len(parts) {
-	case 1:
-		if !parser.IsValidSessionID(parts[0]) {
-			return parser.SourceRef{}, false
-		}
-	case 3:
-		if parts[1] != "subagents" || !parser.IsValidSessionID(parts[0]) || !parser.IsValidSessionID(parts[2]) {
-			return parser.SourceRef{}, false
-		}
-	default:
+	if !isOpenHandsRelativeSessionParts(parts) {
 		return parser.SourceRef{}, false
 	}
 	return parser.SourceRef{
@@ -428,6 +425,21 @@ func (s openHandsSourceSet) sourceRef(root, path string) (parser.SourceRef, bool
 			Path: path,
 		},
 	}, true
+}
+
+func isOpenHandsRelativeSessionParts(parts []string) bool {
+	if len(parts) == 0 || len(parts)%2 == 0 {
+		return false
+	}
+	for i := 0; i < len(parts); i += 2 {
+		if !parser.IsValidSessionID(parts[i]) {
+			return false
+		}
+		if i+1 < len(parts) && parts[i+1] != "subagents" {
+			return false
+		}
+	}
+	return true
 }
 
 func (s openHandsSourceSet) hasRoot(root string) bool {
@@ -448,42 +460,44 @@ func openHandsSessionDirForPath(root, path string) (string, bool) {
 		return "", false
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
-	if len(parts) == 0 || !parser.IsValidSessionID(parts[0]) {
+	if len(parts) == 0 {
 		return "", false
 	}
-	if len(parts) >= 3 && parts[1] == "subagents" {
-		if !parser.IsValidSessionID(parts[2]) {
+	// Walk any number of <conv>/subagents/<child> hops, then validate the
+	// optional trailing file (<conv>/base_state.json, TASKS.json, or events/*.json).
+	i := 0
+	for i < len(parts) {
+		if !parser.IsValidSessionID(parts[i]) {
 			return "", false
 		}
-		switch len(parts) {
-		case 3:
-		case 4:
-			if parts[3] != "base_state.json" && parts[3] != "TASKS.json" {
-				return "", false
+		sessionParts := parts[:i+1]
+		rem := len(parts) - (i + 1)
+		switch rem {
+		case 0:
+			return filepath.Join(append([]string{root}, sessionParts...)...), true
+		case 1:
+			if parts[i+1] == "base_state.json" || parts[i+1] == "TASKS.json" {
+				return filepath.Join(append([]string{root}, sessionParts...)...), true
 			}
-		case 5:
-			if parts[3] != "events" || filepath.Ext(parts[4]) != ".json" {
-				return "", false
+			return "", false
+		case 2:
+			if parts[i+1] == "events" && filepath.Ext(parts[i+2]) == ".json" {
+				return filepath.Join(append([]string{root}, sessionParts...)...), true
 			}
+			if parts[i+1] == "subagents" {
+				i += 2
+				continue
+			}
+			return "", false
 		default:
+			if parts[i+1] == "subagents" {
+				i += 2
+				continue
+			}
 			return "", false
 		}
-		return filepath.Join(root, parts[0], "subagents", parts[2]), true
 	}
-	switch len(parts) {
-	case 1:
-	case 2:
-		if parts[1] != "base_state.json" && parts[1] != "TASKS.json" {
-			return "", false
-		}
-	case 3:
-		if parts[1] != "events" || filepath.Ext(parts[2]) != ".json" {
-			return "", false
-		}
-	default:
-		return "", false
-	}
-	return filepath.Join(root, parts[0]), true
+	return "", false
 }
 
 func openHandsProviderCapabilities() parser.Capabilities {

@@ -104,21 +104,25 @@ func TestClaudeSubagentTranscriptPathsS3(t *testing.T) {
 		wantListed bool
 	}{
 		{
-			name: "lists the session's subagents prefix",
+			name: "lists the session's subagents prefix and flat 2.0 siblings",
 			path: sessionPath,
 			list: func(t *testing.T, prefix string) ([]parser.S3Object, error) {
 				t.Helper()
 
-				assert.Equal(t,
-					root+"/-home-proj/sess-1/subagents", prefix)
+				assert.Equal(t, root+"/-home-proj", prefix)
 				return []parser.S3Object{
+					{URI: root + "/-home-proj/sess-1.jsonl"},
+					{URI: root + "/-home-proj/agent-flat.jsonl"},
+					{URI: root + "/-home-proj/agent-flat.meta.json"},
 					{URI: root + "/-home-proj/sess-1/subagents/agent-b.jsonl"},
 					{URI: root + "/-home-proj/sess-1/subagents/agent-b.meta.json"},
 					{URI: root + "/-home-proj/sess-1/subagents/notes.jsonl"},
 					{URI: root + "/-home-proj/sess-1/subagents/workflows/wf-1/agent-a.jsonl"},
+					{URI: root + "/-home-proj/sess-2/subagents/agent-other.jsonl"},
 				}, nil
 			},
 			want: []string{
+				root + "/-home-proj/agent-flat.jsonl",
 				root + "/-home-proj/sess-1/subagents/agent-b.jsonl",
 				root + "/-home-proj/sess-1/subagents/workflows/wf-1/agent-a.jsonl",
 			},

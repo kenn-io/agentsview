@@ -84,6 +84,34 @@ func OpenCodeSQLiteSessionExists(ctx context.Context, dbPath, sessionID string) 
 	return err == nil
 }
 
+// OpenCodeSQLiteMessageAgentExists reports whether sessionID has at least one
+// row in the message table tagged with agentID (used by MiMo Code when checking
+// fresh lookup of embedded helper sessions).
+func OpenCodeSQLiteMessageAgentExists(ctx context.Context, dbPath, sessionID, agentID string) bool {
+	if dbPath == "" || sessionID == "" || agentID == "" {
+		return false
+	}
+	info, err := os.Stat(dbPath)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	db, err := openOpenCodeDB(dbPath)
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	hasAgentID, err := openCodeMessageHasAgentIDCached(ctx, db, dbPath)
+	if err != nil || !hasAgentID {
+		return false
+	}
+	var found int
+	err = db.QueryRowContext(ctx,
+		"SELECT 1 FROM message WHERE session_id = ? AND COALESCE(agent_id, 'main') = ? LIMIT 1",
+		sessionID, agentID,
+	).Scan(&found)
+	return err == nil
+}
+
 // ListOpenCodeSessionMeta returns lightweight metadata for
 // all sessions without parsing messages or parts. Used by
 // the sync engine to detect which sessions have changed.
@@ -278,8 +306,12 @@ func ForEachOpenCodeSessionMeta(
 			if err != nil {
 				return err
 			}
+			hasAgentID, err := openCodeMessageHasAgentIDCached(ctx, db, dbPath)
+			if err != nil {
+				return err
+			}
 			columns, joins := openCodeV2AggregateSQL(v2, partRows, false)
-			watermark, counts, baseJoins := openCodeCompositeMtimeExpr, openCodeCompositeCountsExpr, openCodeCompositeMtimeJoins
+			watermark, counts, baseJoins := openCodeCompositeMtimeExpr, openCodeCompositeCountsExpr, openCodeCompositeMtimeJoinsSQL(hasAgentID)
 			if table == "session_v2" {
 				watermark, counts, baseJoins = openCodeSessionRowWatermarkExpr, openCodeV2BaseCountsExpr, openCodeSessionCompositeMtimeJoins
 			}
@@ -363,8 +395,12 @@ func openCodeSessionCompositeMtime(ctx context.Context,
 		if err != nil {
 			return 0, "", false, err
 		}
+		hasAgentID, err := openCodeMessageHasAgentIDCached(ctx, db, dbPath)
+		if err != nil {
+			return 0, "", false, err
+		}
 		columns, _ := openCodeV2AggregateSQL(v2, partRows, true)
-		watermark, counts := openCodeSessionCompositeMtimeExpr, openCodeSessionCompositeCountsExpr
+		watermark, counts := openCodeSessionCompositeMtimeExpr, openCodeSessionCompositeCountsSQL(hasAgentID)
 		if table == "session_v2" {
 			watermark, counts = openCodeSessionRowWatermarkExpr, openCodeV2BaseCountsExpr
 		}
@@ -970,6 +1006,30 @@ const openCodeCompositeMtimeJoins = `
 		GROUP BY session_id
 	) p ON p.session_id = s.id`
 
+const openCodeCompositeMtimeJoinsWithAgentID = `
+	LEFT JOIN project pr ON pr.id = s.project_id
+	LEFT JOIN (
+		SELECT session_id, MAX(time_updated) mx, COUNT(*) n,
+		       group_concat(id || ':' || time_updated || ':' || COALESCE(agent_id, 'main')) ident
+		FROM (SELECT session_id, id, time_updated, agent_id FROM message
+		      ORDER BY session_id, id)
+		GROUP BY session_id
+	) m ON m.session_id = s.id
+	LEFT JOIN (
+		SELECT session_id, MAX(time_updated) mx, COUNT(*) n,
+		       group_concat(id || ':' || time_updated) ident
+		FROM (SELECT session_id, id, time_updated FROM part
+		      ORDER BY session_id, id)
+		GROUP BY session_id
+	) p ON p.session_id = s.id`
+
+func openCodeCompositeMtimeJoinsSQL(hasAgentID bool) string {
+	if hasAgentID {
+		return openCodeCompositeMtimeJoinsWithAgentID
+	}
+	return openCodeCompositeMtimeJoins
+}
+
 // OpenCode updates project.time_updated on launch. Keep its digest slot
 // zero for compatibility and hash the worktree with the message identity
 // so a complete pass still detects project moves.
@@ -995,6 +1055,25 @@ const openCodeSessionCompositeCountsExpr = `
 	(SELECT COALESCE(group_concat(id || ':' || time_updated), '')
 	 FROM (SELECT id, time_updated FROM part
 	       WHERE session_id = s.id ORDER BY id))`
+
+const openCodeSessionCompositeCountsExprWithAgentID = `
+	s.time_updated,
+	0,
+	(SELECT COUNT(*) FROM message WHERE session_id = s.id),
+	(SELECT COUNT(*) FROM part WHERE session_id = s.id),
+	(SELECT COALESCE(group_concat(id || ':' || time_updated || ':' || COALESCE(agent_id, 'main')), '')
+	 FROM (SELECT id, time_updated, agent_id FROM message
+	       WHERE session_id = s.id ORDER BY id)) || '|' || COALESCE(pr.worktree, ''),
+	(SELECT COALESCE(group_concat(id || ':' || time_updated), '')
+	 FROM (SELECT id, time_updated FROM part
+	       WHERE session_id = s.id ORDER BY id))`
+
+func openCodeSessionCompositeCountsSQL(hasAgentID bool) string {
+	if hasAgentID {
+		return openCodeSessionCompositeCountsExprWithAgentID
+	}
+	return openCodeSessionCompositeCountsExpr
+}
 
 // The single-session form must NOT reuse the grouped subqueries above: a
 // GROUP BY subquery is materialized over the whole container before the outer
@@ -2610,10 +2689,14 @@ func buildOpenCodeStorageFingerprintWithSession(
 			}
 			return partRows[i].timeCreated < partRows[j].timeCreated
 		})
+		msgData := msg.data
+		if msg.agentID != "" && msg.agentID != "main" {
+			msgData = msg.agentID + "\x00" + msgData
+		}
 		fpMsg := openCodeStorageFingerprintMessage{
 			ID:   msg.id,
 			Time: msg.timeCreated,
-			Hash: openCodeStorageFingerprintHash(msg.data),
+			Hash: openCodeStorageFingerprintHash(msgData),
 		}
 		for _, part := range partRows {
 			fpMsg.Parts = append(fpMsg.Parts,
