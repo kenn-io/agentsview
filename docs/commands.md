@@ -550,6 +550,10 @@ A snapshot holds `sessions.db`, saved images, and the installation identity. It
 leaves out:
 
 - `config.toml`, which holds credentials. Keep a copy of it yourself.
+  If the archive holds text read from screenshots, `restore` writes a new
+  `config.toml` that keeps this text and pauses further reading. If you copy your
+  own file over it, check that `[image_text]` is on there: AgentsView deletes the
+  text when it starts with that setting off.
 - The search indexes. AgentsView rebuilds them when you first open the restored
   archive. Until that finishes, some searches are slower or find less. On a large
   archive, AgentsView cannot save new sessions for the first several minutes, and

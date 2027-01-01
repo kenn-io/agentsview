@@ -302,6 +302,7 @@ func openOrInit(path string) (*backup.Repo, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	entries = slices.DeleteFunc(entries, isUnfinishedMarker)
 	if len(entries) == 0 {
 		if err := os.MkdirAll(path, 0o700); err != nil {
 			return nil, err
@@ -325,6 +326,11 @@ func openOrInit(path string) (*backup.Repo, error) {
 	return backup.Open(path)
 }
 
+// isUnfinishedMarker recognizes what a stop while writing the marker leaves.
+func isUnfinishedMarker(entry fs.DirEntry) bool {
+	return entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), "."+markerName+".tmp-")
+}
+
 // holdsOnlyMarker reports a repository whose creation stopped before the engine
 // wrote its configuration. It can hold empty directories.
 func holdsOnlyMarker(path string) (bool, error) {
@@ -337,7 +343,7 @@ func holdsOnlyMarker(path string) (bool, error) {
 		if name == filepath.Join(path, "staging") {
 			return fs.SkipDir
 		}
-		if !entry.IsDir() && name != filepath.Join(path, markerName) {
+		if !entry.IsDir() && name != filepath.Join(path, markerName) && !isUnfinishedMarker(entry) {
 			only = false
 			return fs.SkipAll
 		}
@@ -530,7 +536,14 @@ func Restore(ctx context.Context, path, snapshot, target string, integrityCheck 
 	if err := checkDataVersion(ctx, result.DBPath); err != nil {
 		return nil, err
 	}
-	if err := finishDatabase(ctx, result, integrityCheck, progress); err != nil {
+	manifest, err := repo.LoadManifest(result.SnapshotID)
+	if err != nil {
+		return nil, err
+	}
+	if err := finishDatabase(ctx, result, manifest.OmittedTables, integrityCheck, progress); err != nil {
+		return nil, err
+	}
+	if err := keepImageText(ctx, staged, result.DBPath); err != nil {
 		return nil, err
 	}
 	if err := atomicfile.RenameNoReplace(staged, target); err != nil {
@@ -545,7 +558,7 @@ func Restore(ctx context.Context, path, snapshot, target string, integrityCheck 
 
 // finishDatabase replaces the restored database, which has blank pages in place
 // of the search indexes, with a copy that has neither.
-func finishDatabase(ctx context.Context, restored *backup.RestoreResult, integrityCheck bool, progress func(backup.ProgressEvent)) error {
+func finishDatabase(ctx context.Context, restored *backup.RestoreResult, omitted []string, integrityCheck bool, progress func(backup.ProgressEvent)) error {
 	report := func(stage backup.ProgressStage, final bool) {
 		if progress != nil {
 			progress(backup.ProgressEvent{Stage: stage, Final: final})
@@ -562,7 +575,7 @@ func finishDatabase(ctx context.Context, restored *backup.RestoreResult, integri
 	}
 	source.SetMaxOpenConns(1)
 	report(StageCompact, false)
-	err = db.CopyWithoutSearchIndexes(ctx, source, compact)
+	err = db.CopyWithoutSearchIndexes(ctx, source, omitted, compact)
 	if err = errors.Join(err, source.Close()); err != nil {
 		return err
 	}
@@ -573,6 +586,9 @@ func finishDatabase(ctx context.Context, restored *backup.RestoreResult, integri
 	}
 	if !bytes.Equal(want, got) {
 		return fmt.Errorf("the restored archive holds %s, but the snapshot holds %s", got, want)
+	}
+	if err := finishCopy(ctx, compact); err != nil {
+		return err
 	}
 	if integrityCheck {
 		report(backup.ProgressStageIntegrityCheck, false)
@@ -604,6 +620,40 @@ func finishDatabase(ctx context.Context, restored *backup.RestoreResult, integri
 		return err
 	}
 	return atomicfile.SyncDir(filepath.Dir(restored.DBPath))
+}
+
+// finishCopy refuses a database with missing rows, then gives it the journal
+// mode of a live archive, which a copy lacks and a backup needs.
+func finishCopy(ctx context.Context, path string) error {
+	conn, err := openSQLite(path, backup.SQLiteOpenOptions{Access: backup.SQLiteReadWriteExisting})
+	if err != nil {
+		return err
+	}
+	conn.SetMaxOpenConns(1)
+	if err = db.CheckRowCounts(ctx, conn); err != nil {
+		err = fmt.Errorf("the snapshot is missing rows; restore an older one with --snapshot: %w", err)
+	} else {
+		_, err = conn.ExecContext(ctx, "PRAGMA journal_mode = WAL")
+	}
+	return errors.Join(err, conn.Close())
+}
+
+// keepImageText saves a paused image-text setting for an archive that holds text
+// read from screenshots. A snapshot has no config.toml, and AgentsView deletes
+// that text when it starts with the setting off. Removed images cannot be read
+// again.
+func keepImageText(ctx context.Context, dataDir, dbPath string) error {
+	conn, err := openSQLite(dbPath, backup.SQLiteOpenOptions{Access: backup.SQLiteReadOnlyImmutable})
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	var has bool
+	if err := conn.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM image_text_cache)").Scan(&has); err != nil || !has {
+		return err
+	}
+	_, err = (&config.Config{DataDir: dataDir}).SaveImageText(true, true)
+	return err
 }
 
 // StageCompact is the restore stage that removes the space of the search indexes.

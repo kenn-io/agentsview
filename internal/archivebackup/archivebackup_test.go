@@ -2,6 +2,7 @@ package archivebackup
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
@@ -104,6 +106,7 @@ func TestOpenOrInitNeverTouchesFilesItDidNotCreate(t *testing.T) {
 func TestOpenOrInitFinishesAnInterruptedCreation(t *testing.T) {
 	t.Parallel()
 	path := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(path, "."+markerName+".tmp-1"), nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(path, markerName), []byte(markerContent), 0o600))
 	require.NoError(t, os.Mkdir(filepath.Join(path, "snapshots"), 0o700))
 	require.NoError(t, os.Mkdir(filepath.Join(path, "staging"), 0o700))
@@ -112,6 +115,32 @@ func TestOpenOrInitFinishesAnInterruptedCreation(t *testing.T) {
 	require.NoError(t, err)
 	_, err = open(path)
 	require.NoError(t, err)
+}
+
+func TestRestoreRefusesATableWithMissingRows(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	conn, err := sql.Open(db.SQLiteArchiveDriverName, path)
+	require.NoError(t, err)
+	conn.SetMaxOpenConns(1)
+	_, err = conn.ExecContext(t.Context(), `
+		CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, content TEXT);
+		CREATE INDEX messages_session ON messages (session_id);
+		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10)
+		INSERT INTO messages SELECT i, 's', 'text' FROM n;`)
+	require.NoError(t, err)
+	var root, pageSize int64
+	require.NoError(t, conn.QueryRowContext(t.Context(),
+		"SELECT rootpage, (SELECT page_size FROM pragma_page_size) FROM sqlite_master WHERE name = 'messages'").Scan(&root, &pageSize))
+	require.NoError(t, conn.Close())
+	require.NoError(t, finishCopy(t.Context(), path))
+
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	require.NoError(t, err)
+	_, err = f.WriteAt([]byte{0, 7}, (root-1)*pageSize+3) // the number of rows in the page
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	require.ErrorContains(t, finishCopy(t.Context(), path), "table messages holds 7 rows, but its index messages_session lists 10")
 }
 
 func TestLinkImagesFindsTheMarkerOfAnImageRemovedMeanwhile(t *testing.T) {

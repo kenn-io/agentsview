@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/server"
 )
 
 func backupTestDataDir(t *testing.T) string {
@@ -157,6 +159,52 @@ func TestBackupLeavesOutSearchIndexesThatTheRestoredArchiveRebuilds(t *testing.T
 	require.NoError(t, err)
 	defer restored.Close()
 	assert.Equal(t, want, schemaAndSearchHits(t, restored))
+}
+
+func TestRestoreKeepsWhatAgentsViewCannotRebuild(t *testing.T) {
+	dataDir, database := startBackupTestDaemon(t)
+	saveBackupTestSession(t, database, "one", "a pelican")
+	for _, statement := range []string{
+		// SQLite stores no sizes for message_trigram_fts, so this name is free.
+		"CREATE TABLE message_trigram_fts_docsize (note TEXT)",
+		"INSERT INTO message_trigram_fts_docsize VALUES ('mine')",
+		"CREATE VIRTUAL TABLE my_fts USING fts5(note, content='')",
+		"INSERT INTO my_fts(rowid, note) VALUES (1, 'heron')",
+		"CREATE TRIGGER my_trigger AFTER INSERT ON message_trigram_fts_docsize BEGIN SELECT 'messages_fts'; END",
+		`INSERT INTO image_text_cache(image_hash, processor, provider, model, revision, text, succeeded)
+			VALUES ('image', 'test', 'test', 'model', '1', 'text in a screenshot', 1)`,
+	} {
+		_, err := database.Writer().ExecContext(t.Context(), statement)
+		require.NoError(t, err)
+	}
+	clitest.WriteTestFile(t, filepath.Join(dataDir, "config.toml"), []byte("[image_text]\nenabled = true\nlocal = true\n"))
+	repository := filepath.Join(t.TempDir(), "repository")
+	createBackup(t, repository)
+	target := filepath.Join(t.TempDir(), "restored")
+	runBackup(t, "restore", repository, target, "--integrity-check")
+
+	t.Setenv("AGENTSVIEW_DATA_DIR", target)
+	createBackup(t, filepath.Join(t.TempDir(), "backup of the restored archive"))
+	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
+	require.NoError(t, err)
+	require.Equal(t, target, cfg.DataDir)
+	restored, err := archivedb.Wrap(db.Open(t.Context(), clitest.SessionsDBPath(target)))
+	require.NoError(t, err)
+	defer restored.Close()
+	runtime, err := newImageTextRuntime(cfg, restored)
+	require.NoError(t, err)
+	idle := server.NewIdleTracker(time.Hour, func() {})
+	require.NoError(t, runtime.job(idle).Run(t.Context()))
+	var note, text string
+	var hits, triggers int
+	require.NoError(t, restored.Reader().QueryRowContext(t.Context(), `SELECT
+		(SELECT note FROM message_trigram_fts_docsize), (SELECT text FROM image_text_cache),
+		(SELECT count(*) FROM my_fts WHERE my_fts MATCH 'heron'),
+		(SELECT count(*) FROM sqlite_master WHERE name = 'my_trigger')`).Scan(&note, &text, &hits, &triggers))
+	assert.Equal(t, "mine", note)
+	assert.Equal(t, "text in a screenshot", text)
+	assert.Equal(t, 1, hits)
+	assert.Equal(t, 1, triggers)
 }
 
 func TestBackupWithoutADaemonReleasesTheWriteLock(t *testing.T) {
