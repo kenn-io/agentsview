@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"maps"
@@ -68,7 +69,7 @@ func CodexRecordedLabel(ctx context.Context, path string) (string, error) {
 	var meta struct {
 		Label string `json:"label"`
 	}
-	if json.Unmarshal(data, &meta) != nil {
+	if json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)) != nil {
 		return "", nil //nolint:nilerr // Invalid optional metadata uses the path-derived label.
 	}
 	return meta.Label, nil

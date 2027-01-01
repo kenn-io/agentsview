@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -2309,7 +2310,7 @@ func cacheHermesMemberCore(
 	}
 	payload, err := json.Marshal(hermesMemberFingerprintCore{
 		HashState: state, CandidatePaths: candidatePaths, Token: token,
-	})
+	}, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil //nolint:nilerr // Failure to build the optional checkpoint forces full parsing next time.
 	}
@@ -2331,7 +2332,7 @@ func cachedHermesMemberCore(
 		return nil, nil, "", false
 	}
 	var core hermesMemberFingerprintCore
-	if err := json.Unmarshal([]byte(value), &core); err != nil {
+	if err := json.Unmarshal([]byte(value), &core, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, nil, "", false
 	}
 	h := sha256.New()

@@ -3,6 +3,7 @@ package sessionwrite
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"os"
@@ -182,7 +183,7 @@ func repositoryTouchLocations(sessionCwd string, call db.ToolCall) []string {
 
 func repositoryTouchTargets(sessionCwd string, call db.ToolCall, shell func(string, string)) []repositoryTouchLocation {
 	var fields map[string]any
-	_ = json.Unmarshal([]byte(call.InputJSON), &fields)
+	_ = json.Unmarshal([]byte(call.InputJSON), &fields, jsontext.AllowInvalidUTF8(true))
 	if len(fields) == 0 && call.FilePath == "" {
 		if call.ToolName == "apply_patch" && call.InputJSON != "" {
 			return patchedFileTouchTargets(sessionCwd, call.InputJSON)

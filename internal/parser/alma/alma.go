@@ -227,12 +227,12 @@ func (d *threadData) dropUnfinishedReply() {
 
 func (m *message) decode() {
 	m.Timestamp = parser.ParseTimestamp(m.TimestampRaw)
-	_ = json.Unmarshal([]byte(m.Metadata), &m.Meta)
+	_ = json.Unmarshal([]byte(m.Metadata), &m.Meta, jsontext.AllowInvalidUTF8(true))
 	var stored struct {
 		Role  string        `json:"role"`
 		Parts []messagePart `json:"parts"`
 	}
-	if json.Unmarshal([]byte(m.Body), &stored) == nil {
+	if json.Unmarshal([]byte(m.Body), &stored, jsontext.AllowInvalidUTF8(true)) == nil {
 		m.Role, m.Parts = stored.Role, stored.Parts
 	}
 }
@@ -256,7 +256,7 @@ func (d *threadData) splitMessages() (active []message, tasks map[string][]messa
 	var meta struct {
 		ActivePath []string `json:"activePath"`
 	}
-	_ = json.Unmarshal([]byte(d.Metadata), &meta)
+	_ = json.Unmarshal([]byte(d.Metadata), &meta, jsontext.AllowInvalidUTF8(true))
 	for _, id := range meta.ActivePath {
 		if m, ok := byID[id]; ok {
 			active = append(active, m)
@@ -604,7 +604,7 @@ func toolIdentity(part messagePart) (name, category string) {
 
 func outputText(raw jsontext.Value) string {
 	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if json.Unmarshal(raw, &text, jsontext.AllowInvalidUTF8(true)) == nil {
 		return text
 	}
 	return string(raw)

@@ -221,7 +221,7 @@ func forEachVisualStudioCopilotTraceSpan(
 	}
 	defer f.Close()
 	hasher := sha256.New()
-	dec := jsontext.NewDecoder(io.LimitReader(io.TeeReader(f, hasher), 1<<62))
+	dec := jsontext.NewDecoder(io.LimitReader(io.TeeReader(f, hasher), 1<<62), jsontext.AllowInvalidUTF8(true))
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -235,7 +235,7 @@ func forEachVisualStudioCopilotTraceSpan(
 			encoded, marshalErr := json.Marshal(parser.SourceFingerprint{
 				Size: info.Size(), MTimeNS: info.ModTime().UnixNano(),
 				Hash: hex.EncodeToString(hasher.Sum(nil)),
-			})
+			}, jsontext.AllowInvalidUTF8(true))
 			if marshalErr != nil {
 				return marshalErr
 			}
@@ -303,7 +303,7 @@ func decodeVisualStudioCopilotSpanArray(
 		}
 		start := dec.InputOffset()
 		var span vsCopilotSpan
-		if err := json.UnmarshalDecode(dec, &span); err != nil {
+		if err := json.UnmarshalDecode(dec, &span, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return err
 		}
 		encodedBytes := dec.InputOffset() - start
@@ -465,7 +465,7 @@ func visualStudioCopilotConversationLine(
 ) ([]byte, bool) {
 	conversationID = parser.CanonicalVisualStudioCopilotConversationID(conversationID)
 	var top map[string]jsontext.Value
-	if err := json.Unmarshal(line, &top); err != nil {
+	if err := json.Unmarshal(line, &top, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, false
 	}
 	rsRaw, ok := top["resourceSpans"]
@@ -473,7 +473,7 @@ func visualStudioCopilotConversationLine(
 		return nil, false
 	}
 	var resourceSpans []jsontext.Value
-	if err := json.Unmarshal(rsRaw, &resourceSpans); err != nil {
+	if err := json.Unmarshal(rsRaw, &resourceSpans, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, false
 	}
 	kept, matched, modified := visualStudioCopilotFilterArray(
@@ -485,12 +485,12 @@ func visualStudioCopilotConversationLine(
 	if !modified {
 		return line, true
 	}
-	rsBytes, err := json.Marshal(kept)
+	rsBytes, err := json.Marshal(kept, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, false
 	}
 	top["resourceSpans"] = rsBytes
-	out, err := json.Marshal(top)
+	out, err := json.Marshal(top, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, false
 	}
@@ -524,7 +524,7 @@ func visualStudioCopilotFilterResourceSpan(
 	rs jsontext.Value, conversationID string,
 ) (jsontext.Value, bool, bool) {
 	var m map[string]jsontext.Value
-	if err := json.Unmarshal(rs, &m); err != nil {
+	if err := json.Unmarshal(rs, &m, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, false, true
 	}
 	ssRaw, ok := m["scopeSpans"]
@@ -532,7 +532,7 @@ func visualStudioCopilotFilterResourceSpan(
 		return nil, false, true
 	}
 	var scopeSpans []jsontext.Value
-	if err := json.Unmarshal(ssRaw, &scopeSpans); err != nil {
+	if err := json.Unmarshal(ssRaw, &scopeSpans, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, false, true
 	}
 	kept, matched, modified := visualStudioCopilotFilterArray(
@@ -544,12 +544,12 @@ func visualStudioCopilotFilterResourceSpan(
 	if !modified {
 		return rs, matched, false
 	}
-	ssBytes, err := json.Marshal(kept)
+	ssBytes, err := json.Marshal(kept, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, false, true
 	}
 	m["scopeSpans"] = ssBytes
-	out, err := json.Marshal(m)
+	out, err := json.Marshal(m, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, false, true
 	}
@@ -560,7 +560,7 @@ func visualStudioCopilotFilterScopeSpan(
 	ss jsontext.Value, conversationID string,
 ) (jsontext.Value, bool, bool) {
 	var m map[string]jsontext.Value
-	if err := json.Unmarshal(ss, &m); err != nil {
+	if err := json.Unmarshal(ss, &m, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, false, true
 	}
 	spansRaw, ok := m["spans"]
@@ -568,7 +568,7 @@ func visualStudioCopilotFilterScopeSpan(
 		return nil, false, true
 	}
 	var spans []jsontext.Value
-	if err := json.Unmarshal(spansRaw, &spans); err != nil {
+	if err := json.Unmarshal(spansRaw, &spans, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, false, true
 	}
 	kept := make([]jsontext.Value, 0, len(spans))
@@ -588,12 +588,12 @@ func visualStudioCopilotFilterScopeSpan(
 	if !modified {
 		return ss, true, false
 	}
-	spansBytes, err := json.Marshal(kept)
+	spansBytes, err := json.Marshal(kept, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, false, true
 	}
 	m["spans"] = spansBytes
-	out, err := json.Marshal(m)
+	out, err := json.Marshal(m, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, false, true
 	}
@@ -607,7 +607,7 @@ func visualStudioCopilotSpanConversationID(span jsontext.Value) string {
 	var s struct {
 		Attributes []vsCopilotTraceAttr `json:"attributes"`
 	}
-	if err := json.Unmarshal(span, &s); err != nil {
+	if err := json.Unmarshal(span, &s, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return ""
 	}
 	for _, attr := range s.Attributes {
@@ -1220,7 +1220,7 @@ func visualStudioCopilotTraceUsage(
 	if hasOutput {
 		normalized["output_tokens"] = output
 	}
-	data, err := json.Marshal(normalized, json.Deterministic(true))
+	data, err := json.Marshal(normalized, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, 0, 0, false, false
 	}
@@ -1307,7 +1307,7 @@ func visualStudioCopilotToolInputJSON(toolName, rawArgs string) string {
 	if m, ok := asStringAnyMap(args); ok {
 		args = normalizeVisualStudioCopilotToolArgs(toolName, m)
 	}
-	data, err := json.Marshal(args, json.Deterministic(true))
+	data, err := json.Marshal(args, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return ""
 	}
@@ -1431,7 +1431,7 @@ func visualStudioCopilotToolResultText(raw string) string {
 		return ""
 	}
 	var decoded any
-	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+	if err := json.Unmarshal([]byte(raw), &decoded, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return strings.TrimSpace(raw)
 	}
 	return strings.TrimSpace(visualStudioCopilotResultText(decoded, 0))
@@ -1467,7 +1467,7 @@ func visualStudioCopilotResultText(value any, depth int) string {
 
 func compactJSONOrString(value string) any {
 	var decoded any
-	if err := json.Unmarshal([]byte(value), &decoded); err == nil {
+	if err := json.Unmarshal([]byte(value), &decoded, jsontext.AllowInvalidUTF8(true)); err == nil {
 		return decoded
 	}
 	return strings.TrimSpace(value)
@@ -1475,7 +1475,7 @@ func compactJSONOrString(value string) any {
 
 func parseJSONObject(value string) map[string]any {
 	var decoded map[string]any
-	if err := json.Unmarshal([]byte(value), &decoded); err != nil {
+	if err := json.Unmarshal([]byte(value), &decoded, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil
 	}
 	return decoded
@@ -1627,7 +1627,7 @@ func visualStudioCopilotChatPrompt(span vsCopilotSpan) string {
 		return ""
 	}
 	var messages []vsCopilotChatMessage
-	if err := json.Unmarshal([]byte(raw), &messages); err != nil {
+	if err := json.Unmarshal([]byte(raw), &messages, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return ""
 	}
 	for _, v := range slices.Backward(messages) {
@@ -1664,7 +1664,7 @@ func visualStudioCopilotChatOutput(
 		return "", nil
 	}
 	var messages []vsCopilotChatMessage
-	if err := json.Unmarshal([]byte(raw), &messages); err != nil {
+	if err := json.Unmarshal([]byte(raw), &messages, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return "", nil
 	}
 
@@ -1719,17 +1719,17 @@ func visualStudioCopilotChatToolInput(
 		return ""
 	}
 	var asString string
-	if err := json.Unmarshal(raw, &asString); err == nil {
+	if err := json.Unmarshal(raw, &asString, jsontext.AllowInvalidUTF8(true)); err == nil {
 		return visualStudioCopilotToolInputJSON(toolName, asString)
 	}
 	var decoded any
-	if err := json.Unmarshal(raw, &decoded); err != nil {
+	if err := json.Unmarshal(raw, &decoded, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return ""
 	}
 	if m, ok := asStringAnyMap(decoded); ok {
 		decoded = normalizeVisualStudioCopilotToolArgs(toolName, m)
 	}
-	data, err := json.Marshal(decoded, json.Deterministic(true))
+	data, err := json.Marshal(decoded, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return ""
 	}

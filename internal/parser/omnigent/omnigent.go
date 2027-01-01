@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -598,7 +599,7 @@ func loadOmnigentConversation(
 		var overrides struct {
 			ModelOverride *string `json:"model_override"`
 		}
-		if json.Unmarshal([]byte(row.sessionOverrides), &overrides) == nil &&
+		if json.Unmarshal([]byte(row.sessionOverrides), &overrides, jsontext.AllowInvalidUTF8(true)) == nil &&
 			overrides.ModelOverride != nil {
 			row.modelOverride = *overrides.ModelOverride
 		}
@@ -949,7 +950,7 @@ func decodeOmnigentItem(
 	switch typeName {
 	case omnigentTypeMessage:
 		var md omnigentMessageData
-		if json.Unmarshal([]byte(data), &md) != nil {
+		if json.Unmarshal([]byte(data), &md, jsontext.AllowInvalidUTF8(true)) != nil {
 			return
 		}
 		if md.IsMeta {
@@ -969,7 +970,7 @@ func decodeOmnigentItem(
 
 	case omnigentTypeFuncCall:
 		var fc omnigentFuncCallData
-		if json.Unmarshal([]byte(data), &fc) != nil {
+		if json.Unmarshal([]byte(data), &fc, jsontext.AllowInvalidUTF8(true)) != nil {
 			return
 		}
 		*messages = append(*messages, parser.ParsedMessage{
@@ -989,10 +990,10 @@ func decodeOmnigentItem(
 
 	case omnigentTypeFuncOutput:
 		var fo omnigentFuncOutputData
-		if json.Unmarshal([]byte(data), &fo) != nil {
+		if json.Unmarshal([]byte(data), &fo, jsontext.AllowInvalidUTF8(true)) != nil {
 			return
 		}
-		quoted, err := json.Marshal(fo.Output)
+		quoted, err := json.Marshal(fo.Output, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return
 		}
@@ -1018,7 +1019,7 @@ func decodeOmnigentItem(
 
 	case omnigentTypeReasoning:
 		var rd omnigentReasoningData
-		if json.Unmarshal([]byte(data), &rd) != nil {
+		if json.Unmarshal([]byte(data), &rd, jsontext.AllowInvalidUTF8(true)) != nil {
 			return
 		}
 		var b strings.Builder
@@ -1084,12 +1085,12 @@ func omnigentSystemLine(typeName, data, searchText string) string {
 	switch typeName {
 	case omnigentTypeError:
 		var ed omnigentErrorData
-		if json.Unmarshal([]byte(data), &ed) == nil && ed.Message != "" {
+		if json.Unmarshal([]byte(data), &ed, jsontext.AllowInvalidUTF8(true)) == nil && ed.Message != "" {
 			return "[error] " + ed.Message
 		}
 	case omnigentTypeSlashCommand:
 		var sc omnigentSlashCommandData
-		if json.Unmarshal([]byte(data), &sc) == nil && sc.Name != "" {
+		if json.Unmarshal([]byte(data), &sc, jsontext.AllowInvalidUTF8(true)) == nil && sc.Name != "" {
 			kind := sc.Kind
 			if kind == "" {
 				kind = "command"
@@ -1161,7 +1162,7 @@ func omnigentUsageEvents(
 		omnigentTokenUsage
 		ByModel map[string]omnigentTokenUsage `json:"by_model"`
 	}
-	if json.Unmarshal([]byte(text), &usage) != nil {
+	if json.Unmarshal([]byte(text), &usage, jsontext.AllowInvalidUTF8(true)) != nil {
 		return nil
 	}
 	if usage.omnigentTokenUsage == (omnigentTokenUsage{}) && len(usage.ByModel) == 0 {

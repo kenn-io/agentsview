@@ -63,25 +63,25 @@ func geminiRPCPayload(platform BrowserPlatform, body []byte, rpc string) (jsonte
 			continue
 		}
 		var entries []jsontext.Value
-		if json.Unmarshal([]byte(line), &entries) != nil {
+		if json.Unmarshal([]byte(line), &entries, jsontext.AllowInvalidUTF8(true)) != nil {
 			continue
 		}
 		for _, entry := range entries {
 			var fields []jsontext.Value
-			if json.Unmarshal(entry, &fields) != nil || len(fields) < 3 {
+			if json.Unmarshal(entry, &fields, jsontext.AllowInvalidUTF8(true)) != nil || len(fields) < 3 {
 				continue
 			}
 			var kind, id, payload string
-			if json.Unmarshal(fields[0], &kind) != nil || kind != "wrb.fr" ||
-				json.Unmarshal(fields[1], &id) != nil || id != rpc {
+			if json.Unmarshal(fields[0], &kind, jsontext.AllowInvalidUTF8(true)) != nil || kind != "wrb.fr" ||
+				json.Unmarshal(fields[1], &id, jsontext.AllowInvalidUTF8(true)) != nil || id != rpc {
 				continue
 			}
-			if json.Unmarshal(fields[2], &payload) != nil || payload == "" {
+			if json.Unmarshal(fields[2], &payload, jsontext.AllowInvalidUTF8(true)) != nil || payload == "" {
 				// A null payload is Gemini refusing the call.
 				return nil, errGeminiRejected
 			}
 			value := jsontext.Value(payload)
-			if !value.IsValid() {
+			if !value.IsValid(jsontext.AllowInvalidUTF8(true)) {
 				return nil, platform.wrap(ErrBrowserFormat)
 			}
 			return value, nil
@@ -93,12 +93,12 @@ func geminiRPCPayload(platform BrowserPlatform, body []byte, rpc string) (jsonte
 // geminiPage reads the cursor at index 1 and the array at index items.
 func geminiPage(platform BrowserPlatform, payload jsontext.Value, items int) (jsontext.Value, string, error) {
 	var page []jsontext.Value
-	if json.Unmarshal(payload, &page) != nil {
+	if json.Unmarshal(payload, &page, jsontext.AllowInvalidUTF8(true)) != nil {
 		return nil, "", platform.wrap(ErrBrowserFormat)
 	}
 	var cursor string
 	if len(page) > 1 {
-		_ = json.Unmarshal(page[1], &cursor)
+		_ = json.Unmarshal(page[1], &cursor, jsontext.AllowInvalidUTF8(true))
 	}
 	if len(page) <= items || string(page[items]) == "null" {
 		return jsontext.Value("[]"), cursor, nil
@@ -124,17 +124,19 @@ const (
 
 func geminiListEntry(raw jsontext.Value) (geminiChat, bool) {
 	var fields []jsontext.Value
-	if json.Unmarshal(raw, &fields) != nil || len(fields) <= geminiChatUpdated {
+	if json.Unmarshal(raw, &fields, jsontext.AllowInvalidUTF8(true)) != nil || len(fields) <= geminiChatUpdated {
 		return geminiChat{}, false
 	}
 	var chat geminiChat
-	if json.Unmarshal(fields[geminiChatID], &chat.id) != nil || !webchat.ValidGeminiAppsChatID(chat.id) {
+	if json.Unmarshal(fields[geminiChatID], &chat.id, jsontext.AllowInvalidUTF8(true)) != nil || !webchat.ValidGeminiAppsChatID(chat.id) {
 		return geminiChat{}, false
 	}
-	_ = json.Unmarshal(fields[geminiChatTitle], &chat.title)
-	// An unreadable update time leaves updatedAt zero instead of dropping the
-	// chat: freshness then cannot see list changes, and the pending rule
-	// treats the chat as recently updated.
+	_ = json.Unmarshal(fields[geminiChatTitle], &chat.title, jsontext.
+		// An unreadable update time leaves updatedAt zero instead of dropping the
+		// chat: freshness then cannot see list changes, and the pending rule
+		// treats the chat as recently updated.
+		AllowInvalidUTF8(true))
+
 	if updatedAt, ok := webchat.GeminiAppsTime(fields[geminiChatUpdated]); ok {
 		chat.updated, chat.updatedAt = fields[geminiChatUpdated], updatedAt
 	}
@@ -164,7 +166,7 @@ func syncGeminiApps(ctx context.Context, store BrowserSyncStore, fetch BrowserFe
 			return stats, err
 		}
 		var entries []jsontext.Value
-		if err := json.Unmarshal(items, &entries); err != nil {
+		if err := json.Unmarshal(items, &entries, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return stats, platform.wrap(ErrBrowserFormat)
 		}
 		for _, item := range entries {
@@ -259,11 +261,13 @@ func fetchGeminiConversation(ctx context.Context, platform BrowserPlatform, fetc
 		}
 		cursor, cursors[next] = next, struct{}{}
 	}
-	return json.Marshal(conv)
+	return json.Marshal(conv, jsontext.
+
+		// emptyJSONArray reports whether value is an array with no elements.
+		AllowInvalidUTF8(true))
 }
 
-// emptyJSONArray reports whether value is an array with no elements.
 func emptyJSONArray(value jsontext.Value) bool {
 	var items []jsontext.Value
-	return json.Unmarshal(value, &items) == nil && len(items) == 0
+	return json.Unmarshal(value, &items, jsontext.AllowInvalidUTF8(true)) == nil && len(items) == 0
 }

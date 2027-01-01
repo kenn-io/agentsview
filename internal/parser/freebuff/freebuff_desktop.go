@@ -312,7 +312,7 @@ func decodeFreebuffDesktopHarnessState(raw string) *freebuffDesktopHarnessState 
 		return nil
 	}
 	var state freebuffDesktopHarnessState
-	if json.Unmarshal([]byte(raw), &state) != nil {
+	if json.Unmarshal([]byte(raw), &state, jsontext.AllowInvalidUTF8(true)) != nil {
 		return nil
 	}
 	return &state
@@ -415,7 +415,7 @@ func buildFreebuffDesktopMessage(threadID string, row freebuffDesktopMessageRow,
 
 	var text, thinking strings.Builder
 	var parts []freebuffDesktopPart
-	_ = json.Unmarshal([]byte(row.partsJSON), &parts)
+	_ = json.Unmarshal([]byte(row.partsJSON), &parts, jsontext.AllowInvalidUTF8(true))
 	for _, part := range parts {
 		switch part.Kind {
 		case "tool":
@@ -465,7 +465,7 @@ func buildFreebuffDesktopMessage(threadID string, row freebuffDesktopMessageRow,
 func applyFreebuffDesktopUsage(msg *parser.ParsedMessage, metricsJSON string) {
 	msg.TokenPresenceKnown = true
 	var metrics freebuffDesktopMetrics
-	if json.Unmarshal([]byte(metricsJSON), &metrics) != nil || metrics.Usage == nil {
+	if json.Unmarshal([]byte(metricsJSON), &metrics, jsontext.AllowInvalidUTF8(true)) != nil || metrics.Usage == nil {
 		return
 	}
 	if incomplete := strings.TrimSpace(string(metrics.UsageIncomplete)); incomplete == "1" || incomplete == "true" {
@@ -494,7 +494,7 @@ func applyFreebuffDesktopUsage(msg *parser.ParsedMessage, metricsJSON string) {
 	if reasoning > 0 {
 		normalized["reasoning_tokens"] = reasoning
 	}
-	if encoded, err := json.Marshal(normalized, json.Deterministic(true)); err == nil {
+	if encoded, err := json.Marshal(normalized, json.Deterministic(true), jsontext.AllowInvalidUTF8(true)); err == nil {
 		msg.TokenUsage = encoded
 	}
 	if cost, ok := parseFreebuffDesktopCost(metrics.CostUSD); ok {
@@ -543,7 +543,7 @@ func freebuffDesktopChangeSummary(files jsontext.Value) string {
 		Path      string `json:"path"`
 		Operation string `json:"operation"`
 	}
-	if json.Unmarshal([]byte(raw), &entries) != nil {
+	if json.Unmarshal([]byte(raw), &entries, jsontext.AllowInvalidUTF8(true)) != nil {
 		return ""
 	}
 	names := make([]string, 0, len(entries))
@@ -576,7 +576,7 @@ func freebuffDesktopCompactionSummary(r freebuffDesktopCompactionReceipt) string
 // kind image, directory, or file, with name set to the path's base name.
 func freebuffDesktopAttachmentLines(attachmentsJSON string) []string {
 	var attachments []freebuffDesktopAttachment
-	if json.Unmarshal([]byte(attachmentsJSON), &attachments) != nil {
+	if json.Unmarshal([]byte(attachmentsJSON), &attachments, jsontext.AllowInvalidUTF8(true)) != nil {
 		return nil
 	}
 	lines := make([]string, 0, len(attachments))

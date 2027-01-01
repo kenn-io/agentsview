@@ -133,106 +133,222 @@ func parsePiLikeSessionContext(
 		return visibleAncestorByID[id]
 	}
 
+	malformedLines := 0
 	for {
 		line, ok := lr.Next()
 		if !ok {
 			break
 		}
 
-		if !gjson.Valid(line) {
-			continue
+		var lineBatch []string
+		if gjson.Valid(line) {
+			lineBatch = []string{line}
+		} else {
+			malformedLines++
+			lineBatch = parser.RecoverTrailingJSONObjects(line)
+			if len(lineBatch) == 0 {
+				continue
+			}
 		}
 
-		entryType := gjson.Get(line, "type").Str
-		if entryType == "" {
-			continue
-		}
-		entryID := gjson.Get(line, "id").Str
-		parentID := gjson.Get(line, "parentId").Str
+		for _, line := range lineBatch {
+			entryType := gjson.Get(line, "type").Str
+			if entryType == "" {
+				continue
+			}
+			entryID := gjson.Get(line, "id").Str
+			parentID := gjson.Get(line, "parentId").Str
 
-		// If any message entry has an id field, this is a V2 session.
-		if isV1 && entryID != "" {
-			isV1 = false
-		}
+			// If any message entry has an id field, this is a V2 session.
+			if isV1 && entryID != "" {
+				isV1 = false
+			}
 
-		switch entryType {
-		case "message":
-			role := gjson.Get(line, "message.role").Str
-			switch role {
-			case "user", "bashExecution":
-				parent := resolveVisibleAncestor(parentID)
-				var rows []parser.ParsedMessage
-				if role == "bashExecution" {
-					if gjson.Get(line, "message.excludeFromContext").Bool() {
-						if entryID != "" {
-							visibleAncestorByID[entryID] = parent
+			switch entryType {
+			case "message":
+				role := gjson.Get(line, "message.role").Str
+				switch role {
+				case "user", "bashExecution":
+					parent := resolveVisibleAncestor(parentID)
+					var rows []parser.ParsedMessage
+					if role == "bashExecution" {
+						if gjson.Get(line, "message.excludeFromContext").Bool() {
+							if entryID != "" {
+								visibleAncestorByID[entryID] = parent
+							}
+							continue
 						}
+						rows = parsePiBashExecution(line, ordinal, entryID, parent)
+					} else {
+						rows = parsePiUserMessages(line, ordinal, entryID, parent)
+					}
+					for _, row := range rows {
+						if !row.IsSystem && row.SourceSubtype != parser.SourceSubtypeToolResult {
+							if firstMessage == "" && row.Content != "" {
+								firstMessage = parser.Truncate(
+									strings.ReplaceAll(row.Content, "\n", " "),
+									300,
+								)
+							}
+							userCount++
+						}
+						messages = append(messages, row)
+						ordinal++
+					}
+					if entryID != "" {
+						// Later entries parent onto the last emitted row.
+						visibleAncestorByID[entryID] = rows[len(rows)-1].SourceUUID
+					}
+
+				case "assistant":
+					sourceParentUUID := resolveVisibleAncestor(parentID)
+					msg := parsePiAssistantMessage(
+						ctx, line, ordinal, currentModel, currentEffort,
+						entryID, sourceParentUUID, cwd,
+					)
+					if msg == nil {
 						continue
 					}
-					rows = parsePiBashExecution(line, ordinal, entryID, parent)
-				} else {
-					rows = parsePiUserMessages(line, ordinal, entryID, parent)
-				}
-				for _, row := range rows {
-					if !row.IsSystem && row.SourceSubtype != parser.SourceSubtypeToolResult {
-						if firstMessage == "" && row.Content != "" {
-							firstMessage = parser.Truncate(
-								strings.ReplaceAll(row.Content, "\n", " "),
-								300,
-							)
-						}
-						userCount++
+					if msg.Model != "" {
+						currentModel = msg.Model
 					}
-					messages = append(messages, row)
+					messages = append(messages, *msg)
+					if entryID != "" {
+						assistantByID[entryID] = len(messages) - 1
+						visibleAncestorByID[entryID] = entryID
+					}
 					ordinal++
-				}
-				if entryID != "" {
-					// Later entries parent onto the last emitted row.
-					visibleAncestorByID[entryID] = rows[len(rows)-1].SourceUUID
+
+				case "toolResult":
+					sourceParentUUID := resolveVisibleAncestor(parentID)
+					msg := parsePiToolResultMessage(
+						line, ordinal, entryID, sourceParentUUID,
+					)
+					if msg == nil {
+						continue
+					}
+					messages = append(messages, *msg)
+					if entryID != "" {
+						visibleAncestorByID[entryID] = sourceParentUUID
+					}
+					ordinal++
+					// A tool that calls a model itself, such as a subagent
+					// extension, reports that usage on its result. A subagent
+					// with a session file of its own counts there.
+					if agent == parser.AgentPi && !gjson.Get(line, "message.details.results.#.sessionFile|0").Exists() {
+						if usage, ok := parsePiUsage(
+							line, gjson.Get(line, "message.usage"), currentModel,
+							ordinal, entryID, sourceParentUUID,
+						); ok && !inherited(usage.Timestamp) {
+							toolUsage = append(toolUsage, piToolUsageTotal(usage))
+						}
+					}
+
+				default:
+					if entryID != "" {
+						visibleAncestorByID[entryID] = resolveVisibleAncestor(
+							parentID,
+						)
+					}
+					// skip silently
 				}
 
-			case "assistant":
-				sourceParentUUID := resolveVisibleAncestor(parentID)
-				msg := parsePiAssistantMessage(
-					ctx, line, ordinal, currentModel, currentEffort,
-					entryID, sourceParentUUID, cwd,
-				)
-				if msg == nil {
-					continue
-				}
-				if msg.Model != "" {
-					currentModel = msg.Model
-				}
-				messages = append(messages, *msg)
+			case "model_change":
 				if entryID != "" {
-					assistantByID[entryID] = len(messages) - 1
-					visibleAncestorByID[entryID] = entryID
+					visibleAncestorByID[entryID] = resolveVisibleAncestor(
+						parentID,
+					)
 				}
-				ordinal++
+				if id := gjson.Get(line, "modelId").Str; id != "" {
+					currentModel = id
+				}
 
-			case "toolResult":
+			case "thinking_level_change":
+				if entryID != "" {
+					visibleAncestorByID[entryID] = resolveVisibleAncestor(
+						parentID,
+					)
+				}
+				if level := gjson.Get(line, "thinkingLevel").Str; level != "" {
+					currentEffort = level
+				}
+
+			case "compaction":
 				sourceParentUUID := resolveVisibleAncestor(parentID)
-				msg := parsePiToolResultMessage(
+				msg := parser.ParsePiCompactionMessage(
 					line, ordinal, entryID, sourceParentUUID,
 				)
 				if msg == nil {
 					continue
 				}
+				if usage := gjson.Get(line, "usage"); usage.IsObject() {
+					msg.Model = currentModel
+					applyPiUsage(msg, usage)
+					// A split compaction sums two requests, so its input is not
+					// the size of any context.
+					msg.ContextTokens, msg.HasContextTokens = 0, false
+				}
 				messages = append(messages, *msg)
+				if entryID != "" {
+					visibleAncestorByID[entryID] = entryID
+				}
+				ordinal++
+
+			case "branch_summary":
+				sourceParentUUID := resolveVisibleAncestor(parentID)
 				if entryID != "" {
 					visibleAncestorByID[entryID] = sourceParentUUID
 				}
+				if msg, ok := parsePiUsage(
+					line, gjson.Get(line, "usage"), currentModel,
+					ordinal, entryID, sourceParentUUID,
+				); ok {
+					messages = append(messages, msg)
+					ordinal++
+				}
+
+			case "usage":
+				// Model requests outside the conversation, such as cache
+				// warming. Pi hides them from the tree but counts their usage.
+				sourceParentUUID := resolveVisibleAncestor(parentID)
+				if entryID != "" {
+					visibleAncestorByID[entryID] = sourceParentUUID
+				}
+				msg, ok := parsePiUsage(
+					line, gjson.Get(line, "usage"), gjson.Get(line, "model").Str,
+					ordinal, entryID, sourceParentUUID,
+				)
+				if !ok {
+					continue
+				}
+				messages = append(messages, msg)
 				ordinal++
-				// A tool that calls a model itself, such as a subagent
-				// extension, reports that usage on its result. A subagent
-				// with a session file of its own counts there.
-				if agent == parser.AgentPi && !gjson.Get(line, "message.details.results.#.sessionFile|0").Exists() {
-					if usage, ok := parsePiUsage(
-						line, gjson.Get(line, "message.usage"), currentModel,
-						ordinal, entryID, sourceParentUUID,
-					); ok && !inherited(usage.Timestamp) {
-						toolUsage = append(toolUsage, piToolUsageTotal(usage))
-					}
+
+			case "session_info":
+				if entryID != "" {
+					visibleAncestorByID[entryID] = resolveVisibleAncestor(
+						parentID,
+					)
+				}
+				if name := gjson.Get(line, "name"); name.Exists() {
+					sessionName = name.Str
+				}
+
+			case "child_usage_attributed":
+				if entryID != "" {
+					visibleAncestorByID[entryID] = resolveVisibleAncestor(
+						parentID,
+					)
+				}
+				if agent != parser.AgentPrimeAgent {
+					continue
+				}
+				targetID := gjson.Get(line, "targetId").Str
+				if index, ok := assistantByID[targetID]; ok &&
+					index >= 0 && index < len(messages) {
+					applyPiUsage(
+						&messages[index], gjson.Get(line, "aggregateUsage"),
+					)
 				}
 
 			default:
@@ -241,114 +357,8 @@ func parsePiLikeSessionContext(
 						parentID,
 					)
 				}
-				// skip silently
+				// skip silently (entry types with no visible content)
 			}
-
-		case "model_change":
-			if entryID != "" {
-				visibleAncestorByID[entryID] = resolveVisibleAncestor(
-					parentID,
-				)
-			}
-			if id := gjson.Get(line, "modelId").Str; id != "" {
-				currentModel = id
-			}
-
-		case "thinking_level_change":
-			if entryID != "" {
-				visibleAncestorByID[entryID] = resolveVisibleAncestor(
-					parentID,
-				)
-			}
-			if level := gjson.Get(line, "thinkingLevel").Str; level != "" {
-				currentEffort = level
-			}
-
-		case "compaction":
-			sourceParentUUID := resolveVisibleAncestor(parentID)
-			msg := parser.ParsePiCompactionMessage(
-				line, ordinal, entryID, sourceParentUUID,
-			)
-			if msg == nil {
-				continue
-			}
-			if usage := gjson.Get(line, "usage"); usage.IsObject() {
-				msg.Model = currentModel
-				applyPiUsage(msg, usage)
-				// A split compaction sums two requests, so its input is not
-				// the size of any context.
-				msg.ContextTokens, msg.HasContextTokens = 0, false
-			}
-			messages = append(messages, *msg)
-			if entryID != "" {
-				visibleAncestorByID[entryID] = entryID
-			}
-			ordinal++
-
-		case "branch_summary":
-			sourceParentUUID := resolveVisibleAncestor(parentID)
-			if entryID != "" {
-				visibleAncestorByID[entryID] = sourceParentUUID
-			}
-			if msg, ok := parsePiUsage(
-				line, gjson.Get(line, "usage"), currentModel,
-				ordinal, entryID, sourceParentUUID,
-			); ok {
-				messages = append(messages, msg)
-				ordinal++
-			}
-
-		case "usage":
-			// Model requests outside the conversation, such as cache
-			// warming. Pi hides them from the tree but counts their usage.
-			sourceParentUUID := resolveVisibleAncestor(parentID)
-			if entryID != "" {
-				visibleAncestorByID[entryID] = sourceParentUUID
-			}
-			msg, ok := parsePiUsage(
-				line, gjson.Get(line, "usage"), gjson.Get(line, "model").Str,
-				ordinal, entryID, sourceParentUUID,
-			)
-			if !ok {
-				continue
-			}
-			messages = append(messages, msg)
-			ordinal++
-
-		case "session_info":
-			if entryID != "" {
-				visibleAncestorByID[entryID] = resolveVisibleAncestor(
-					parentID,
-				)
-			}
-			if name := gjson.Get(line, "name"); name.Exists() {
-				sessionName = name.Str
-			}
-
-		case "child_usage_attributed":
-			if entryID != "" {
-				visibleAncestorByID[entryID] = resolveVisibleAncestor(
-					parentID,
-				)
-			}
-			if agent != parser.AgentPrimeAgent {
-				continue
-			}
-			targetID := gjson.Get(line, "targetId").Str
-			if index, ok := assistantByID[targetID]; ok &&
-				index >= 0 && index < len(messages) {
-				applyPiUsage(
-					&messages[index], gjson.Get(line, "aggregateUsage"),
-				)
-			}
-
-		default:
-			if entryID != "" {
-				visibleAncestorByID[entryID] = resolveVisibleAncestor(
-					parentID,
-				)
-			}
-			// skip silently (entry types with no visible content)
 		}
 	}
 
@@ -418,7 +428,7 @@ func parsePiLikeSessionContext(
 		startedAt, endedAt = headerTimestamp, headerTimestamp
 	}
 	sess := &parser.ParsedSession{
-		MalformedLines:   lr.SkippedLines(),
+		MalformedLines:   malformedLines + lr.SkippedLines(),
 		ID:               idPrefix + sessionID,
 		Project:          project,
 		Machine:          machine,
@@ -892,7 +902,7 @@ func applyPiUsage(pm *parser.ParsedMessage, usage gjson.Result) {
 		"cache_read_input_tokens":     cacheRead,
 		"cache_creation_input_tokens": cacheCreate,
 	}
-	j, err := json.Marshal(normalized, json.Deterministic(true))
+	j, err := json.Marshal(normalized, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return
 	}
@@ -1008,7 +1018,7 @@ func normalizePiIntent(argsRaw string) string {
 	// Unmarshal into a map, rename the intent key to "description",
 	// and re-marshal to produce valid JSON with proper escaping.
 	var m map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(argsRaw), &m); err != nil {
+	if err := json.Unmarshal([]byte(argsRaw), &m, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return argsRaw
 	}
 	if v, ok := m["agent__intent"]; ok {
@@ -1020,7 +1030,7 @@ func normalizePiIntent(argsRaw string) string {
 	}
 	delete(m, "agent__intent")
 	delete(m, "_i")
-	out, err := json.Marshal(m, json.Deterministic(true))
+	out, err := json.Marshal(m, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return argsRaw
 	}

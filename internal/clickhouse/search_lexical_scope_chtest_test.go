@@ -3,8 +3,9 @@
 package clickhouse
 
 import (
-	"go.kenn.io/agentsview/internal/storage"
 	"testing"
+
+	"go.kenn.io/agentsview/internal/storage"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/dbtest"

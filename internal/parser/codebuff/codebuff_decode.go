@@ -297,7 +297,7 @@ func (s *codebuffSubagentSink) collect(
 func decodeCodebuffMessages(
 	r io.Reader, sessionDate time.Time, sessionID string,
 ) (codebuffTranscript, error) {
-	dec := jsontext.NewDecoder(r)
+	dec := jsontext.NewDecoder(r, jsontext.AllowInvalidUTF8(true))
 	subs := newCodebuffSubagentSink(sessionID)
 
 	tok, err := dec.ReadToken()
@@ -324,12 +324,13 @@ func decodeCodebuffMessages(
 
 	for dec.PeekKind() != jsontext.KindEndArray {
 		var raw jsontext.Value
-		if err := json.UnmarshalDecode(dec, &raw); err != nil {
+		if err := json.UnmarshalDecode(dec, &raw, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return codebuffTranscript{}, fmt.Errorf("decode chat-messages: %w", err)
 		}
 		var m codebuffWireMessage
-		if err := json.Unmarshal(raw, &m); err != nil {
+		if err := json.Unmarshal(raw, &m, jsontext.AllowInvalidUTF8(
 			// A valid element that is not a message object is skipped.
+			true)); err != nil {
 			continue
 		}
 
@@ -821,7 +822,7 @@ func codebuffBlockMessages(
 			}
 			if len(block.Params) > 0 && string(block.Params) != "null" {
 				var v any
-				if err := json.Unmarshal(block.Params, &v); err == nil {
+				if err := json.Unmarshal(block.Params, &v, jsontext.AllowInvalidUTF8(true)); err == nil {
 					inputParts["params"] = v
 				}
 			}
@@ -839,7 +840,7 @@ func codebuffBlockMessages(
 			}
 			inputParts["status"] = status
 
-			inputJSON, err := json.Marshal(inputParts, json.Deterministic(true))
+			inputJSON, err := json.Marshal(inputParts, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 			if err != nil {
 				return nil, fmt.Errorf("encode agent block input: %w", err)
 			}
@@ -860,7 +861,7 @@ func codebuffBlockMessages(
 			// The subagent's final answer is the Task call's single result,
 			// so result-content blocking for Task applies to it.
 			if block.Content != "" {
-				quoted, err := json.Marshal(block.Content)
+				quoted, err := json.Marshal(block.Content, jsontext.AllowInvalidUTF8(true))
 				if err == nil {
 					toolResults = append(toolResults, parser.ParsedToolResult{
 						ToolUseID:     block.AgentID,

@@ -25,8 +25,10 @@ func TestPGImageTextPushAndSearch(t *testing.T) {
 	messages := func(result string) []db.Message {
 		return []db.Message{
 			{SessionID: "shot", Ordinal: 0, Role: "user", Content: "look at this", ContentLength: 12},
-			{SessionID: "shot", Ordinal: 1, Role: "assistant", Content: "reading it", ContentLength: 10,
-				ToolCalls: []db.ToolCall{{ToolName: "Read", ToolUseID: "tu-shot", ResultContent: result}}},
+			{
+				SessionID: "shot", Ordinal: 1, Role: "assistant", Content: "reading it", ContentLength: 10,
+				ToolCalls: []db.ToolCall{{ToolName: "Read", ToolUseID: "tu-shot", ResultContent: result}},
+			},
 		}
 	}
 	require.NoError(t, local.UpsertSession(ctx, db.Session{

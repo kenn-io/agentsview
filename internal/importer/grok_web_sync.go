@@ -67,16 +67,18 @@ type grokChat struct {
 // a JSON object or has no valid chat ID.
 func grokListChat(item jsontext.Value) (grokChat, bool) {
 	var entry grokListEntry
-	if json.Unmarshal(item, &entry) != nil || !webchat.ValidGrokWebID(entry.ConversationID) {
+	if json.Unmarshal(item, &entry, jsontext.AllowInvalidUTF8(true)) != nil || !webchat.ValidGrokWebID(entry.ConversationID) {
 		return grokChat{}, false
 	}
 	chat := grokChat{ConversationID: entry.ConversationID}
-	_ = json.Unmarshal(entry.Title, &chat.Title)
-	_ = json.Unmarshal(entry.ModifyTime, &chat.ModifyTime)
+	_ = json.Unmarshal(entry.Title, &chat.Title, jsontext.AllowInvalidUTF8(true))
+	_ = json.Unmarshal(entry.ModifyTime, &chat.ModifyTime, jsontext.AllowInvalidUTF8(
+
+		// syncGrokWeb imports new and changed Grok web conversations.
+		true))
 	return chat, true
 }
 
-// syncGrokWeb imports new and changed Grok web conversations.
 func syncGrokWeb(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch, opts BrowserSyncOptions, cb *ImportCallbacks) (stats ImportStats, retErr error) {
 	platform := grokWebPlatform()
 	seen := make(map[string]struct{})
@@ -94,7 +96,7 @@ func syncGrokWeb(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 			return stats, err
 		}
 		var list grokListPage
-		if json.Unmarshal(raw, &list) != nil || list.Conversations == nil {
+		if json.Unmarshal(raw, &list, jsontext.AllowInvalidUTF8(true)) != nil || list.Conversations == nil {
 			return stats, platform.wrap(ErrBrowserFormat)
 		}
 		for _, item := range *list.Conversations {
@@ -172,10 +174,10 @@ func fetchGrokConversation(ctx context.Context, platform BrowserPlatform, fetch 
 	if err != nil {
 		return nil, err
 	}
-	if !jsontext.Value(raw).IsValid() {
+	if !jsontext.Value(raw).IsValid(jsontext.AllowInvalidUTF8(true)) {
 		return nil, platform.wrap(ErrBrowserFormat)
 	}
 	return json.Marshal(webchat.GrokWebConversation{
 		ID: chat.ConversationID, Title: chat.Title, ModifyTime: chat.ModifyTime, Responses: raw,
-	})
+	}, jsontext.AllowInvalidUTF8(true))
 }

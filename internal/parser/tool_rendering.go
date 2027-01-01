@@ -22,7 +22,7 @@ func AgyToolDetail(call ParsedToolCall) string {
 		return name
 	}
 	var input map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(inputJSON), &input); err != nil {
+	if err := json.Unmarshal([]byte(inputJSON), &input, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return name
 	}
 	getString := func(keys ...string) string {
@@ -32,7 +32,7 @@ func AgyToolDetail(call ParsedToolCall) string {
 				continue
 			}
 			var s string
-			if err := json.Unmarshal(v, &s); err == nil {
+			if err := json.Unmarshal(v, &s, jsontext.AllowInvalidUTF8(true)); err == nil {
 				if t := strings.TrimSpace(s); t != "" {
 					return t
 				}
@@ -437,7 +437,7 @@ func CortexToolDetail(name, inputJSON string) string {
 		return name
 	}
 	input := make(map[string]jsontext.Value)
-	if err := json.Unmarshal([]byte(inputJSON), &input); err != nil {
+	if err := json.Unmarshal([]byte(inputJSON), &input, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return name
 	}
 	getString := func(keys ...string) string {
@@ -447,7 +447,7 @@ func CortexToolDetail(name, inputJSON string) string {
 				continue
 			}
 			var s string
-			if err := json.Unmarshal(v, &s); err == nil {
+			if err := json.Unmarshal(v, &s, jsontext.AllowInvalidUTF8(true)); err == nil {
 				if t := strings.TrimSpace(s); t != "" {
 					return t
 				}
@@ -741,7 +741,7 @@ func extractVSCopilotToolBody(tc ParsedToolCall) string {
 	}
 	var m map[string]any
 	if err := json.Unmarshal(
-		[]byte(tc.InputJSON), &m,
+		[]byte(tc.InputJSON), &m, jsontext.AllowInvalidUTF8(true),
 	); err != nil {
 		return ""
 	}

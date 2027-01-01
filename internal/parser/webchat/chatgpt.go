@@ -156,7 +156,7 @@ func parseChatGPTFile(
 	}
 
 	var convs []chatGPTConversation
-	if err := json.Unmarshal(data, &convs); err != nil {
+	if err := json.Unmarshal(data, &convs, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return fmt.Errorf("decoding JSON: %w", err)
 	}
 
@@ -184,7 +184,7 @@ func parseChatGPTFile(
 // browser sync skips the way an export import does.
 func ParseChatGPTConversation(data []byte) (parser.ParseResult, error) {
 	var conv chatGPTConversation
-	if err := json.Unmarshal(data, &conv); err != nil {
+	if err := json.Unmarshal(data, &conv, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return parser.ParseResult{}, fmt.Errorf("decoding ChatGPT conversation: %w", err)
 	}
 	result, _ := convertChatGPTConversation(conv, nil)
@@ -280,7 +280,7 @@ func isChatGPTTranscript(part jsontext.Value) bool {
 	var obj struct {
 		ContentType string `json:"content_type"`
 	}
-	return json.Unmarshal(part, &obj) == nil && obj.ContentType == "audio_transcription"
+	return json.Unmarshal(part, &obj, jsontext.AllowInvalidUTF8(true)) == nil && obj.ContentType == "audio_transcription"
 }
 
 // linearizeDAG walks parent pointers from currentNode to root,
@@ -434,7 +434,7 @@ func chatGPTRequest(msg *chatGPTMessage, content string) parser.ParsedToolCall {
 		}
 		content = msg.Content.Text
 	}
-	if !jsontext.Value(content).IsValid() {
+	if !jsontext.Value(content).IsValid(jsontext.AllowInvalidUTF8(true)) {
 		content = stringutil.JSONObject([2]string{"text", content})
 	}
 	return parser.ParsedToolCall{ToolName: msg.Recipient, Category: parser.NormalizeToolCategory(msg.Recipient), InputJSON: content}
@@ -593,7 +593,7 @@ func assembleTextParts(
 	}
 	for _, raw := range parts {
 		var s string
-		if err := json.Unmarshal(raw, &s); err == nil {
+		if err := json.Unmarshal(raw, &s, jsontext.AllowInvalidUTF8(true)); err == nil {
 			addText(s)
 			continue
 		}
@@ -604,7 +604,7 @@ func assembleTextParts(
 			AssetPointer string `json:"asset_pointer"`
 			Text         string `json:"text"`
 		}
-		if err := json.Unmarshal(raw, &obj); err != nil {
+		if err := json.Unmarshal(raw, &obj, jsontext.AllowInvalidUTF8(true)); err != nil {
 			continue
 		}
 
@@ -638,7 +638,7 @@ func assembleFallbackParts(parts []jsontext.Value) string {
 	var out []string
 	for _, raw := range parts {
 		var s string
-		if err := json.Unmarshal(raw, &s); err == nil {
+		if err := json.Unmarshal(raw, &s, jsontext.AllowInvalidUTF8(true)); err == nil {
 			if s != "" {
 				out = append(out, s)
 			}

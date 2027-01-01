@@ -434,153 +434,161 @@ func parseOpenClaudeSession(
 			break
 		}
 		lastLine = line
-		if !gjson.Valid(line) {
+		var lineBatch []string
+		if gjson.Valid(line) {
+			lineBatch = []string{line}
+		} else {
 			malformedLines++
-			continue
-		}
-
-		switch strings.TrimSpace(gjson.Get(line, "type").Str) {
-		case "attachment":
-			if qc, ok := extractOpenClaudeQueuedCommand(ctx, line); ok {
-				queuedCommands = append(queuedCommands, qc)
-			}
-			continue
-		case "custom-title":
-			if v := strings.TrimSpace(gjson.Get(line, "customTitle").Str); v != "" {
-				customTitle = v
-			}
-			continue
-		case "ai-title":
-			if v := strings.TrimSpace(gjson.Get(line, "aiTitle").Str); v != "" {
-				aiTitle = v
-			}
-			continue
-		}
-
-		if ts := claude.ExtractTimestamp(line); !ts.IsZero() {
-			if startedAt.IsZero() || ts.Before(startedAt) {
-				startedAt = ts
-			}
-			if ts.After(endedAt) {
-				endedAt = ts
+			lineBatch = parser.RecoverTrailingJSONObjects(line)
+			if len(lineBatch) == 0 {
+				continue
 			}
 		}
 
-		if sessionName == "" {
-			if v := strings.TrimSpace(gjson.Get(line, "sessionName").Str); v != "" {
-				sessionName = v
+		for _, line := range lineBatch {
+			switch strings.TrimSpace(gjson.Get(line, "type").Str) {
+			case "attachment":
+				if qc, ok := extractOpenClaudeQueuedCommand(ctx, line); ok {
+					queuedCommands = append(queuedCommands, qc)
+				}
+				continue
+			case "custom-title":
+				if v := strings.TrimSpace(gjson.Get(line, "customTitle").Str); v != "" {
+					customTitle = v
+				}
+				continue
+			case "ai-title":
+				if v := strings.TrimSpace(gjson.Get(line, "aiTitle").Str); v != "" {
+					aiTitle = v
+				}
+				continue
 			}
-		}
-		if cwd == "" {
-			if v := strings.TrimSpace(gjson.Get(line, "cwd").Str); v != "" {
-				cwd = v
-			}
-		}
-		if gitBranch == "" {
-			if v := strings.TrimSpace(gjson.Get(line, "gitBranch").Str); v != "" {
-				gitBranch = v
-			}
-		}
 
-		if isOpenClaudeCompactBoundary(line) {
-			content, _, _, _, _, _, _ := parser.ExtractTextContent(ctx,
-				gjson.Get(line, "message.content"),
-			)
-			messages = append(messages, parser.ParsedMessage{
-				Ordinal:           ordinal,
-				Role:              parser.RoleAssistant,
-				Content:           content,
-				Timestamp:         claude.ExtractTimestamp(line),
-				IsSystem:          true,
-				ContentLength:     len(content),
-				SourceType:        "system",
-				SourceSubtype:     "compact_boundary",
-				SourceUUID:        gjson.Get(line, "uuid").Str,
-				SourceParentUUID:  gjson.Get(line, "parentUuid").Str,
-				IsCompactBoundary: true,
-				IsSidechain:       gjson.Get(line, "isSidechain").Bool(),
-			})
+			if ts := claude.ExtractTimestamp(line); !ts.IsZero() {
+				if startedAt.IsZero() || ts.Before(startedAt) {
+					startedAt = ts
+				}
+				if ts.After(endedAt) {
+					endedAt = ts
+				}
+			}
+
+			if sessionName == "" {
+				if v := strings.TrimSpace(gjson.Get(line, "sessionName").Str); v != "" {
+					sessionName = v
+				}
+			}
+			if cwd == "" {
+				if v := strings.TrimSpace(gjson.Get(line, "cwd").Str); v != "" {
+					cwd = v
+				}
+			}
+			if gitBranch == "" {
+				if v := strings.TrimSpace(gjson.Get(line, "gitBranch").Str); v != "" {
+					gitBranch = v
+				}
+			}
+
+			if isOpenClaudeCompactBoundary(line) {
+				content, _, _, _, _, _, _ := parser.ExtractTextContent(ctx,
+					gjson.Get(line, "message.content"),
+				)
+				messages = append(messages, parser.ParsedMessage{
+					Ordinal:           ordinal,
+					Role:              parser.RoleAssistant,
+					Content:           content,
+					Timestamp:         claude.ExtractTimestamp(line),
+					IsSystem:          true,
+					ContentLength:     len(content),
+					SourceType:        "system",
+					SourceSubtype:     "compact_boundary",
+					SourceUUID:        gjson.Get(line, "uuid").Str,
+					SourceParentUUID:  gjson.Get(line, "parentUuid").Str,
+					IsCompactBoundary: true,
+					IsSidechain:       gjson.Get(line, "isSidechain").Bool(),
+				})
+				ordinal++
+				continue
+			}
+
+			role := strings.TrimSpace(gjson.Get(line, "message.role").Str)
+			if role == "" {
+				role = strings.TrimSpace(gjson.Get(line, "type").Str)
+			}
+			switch role {
+			case "user", "assistant", "system":
+			default:
+				continue
+			}
+			if role == "user" && gjson.Get(line, "isMeta").Bool() {
+				continue
+			}
+
+			content := gjson.Get(line, "message.content")
+			text, thinkingText, dialogueText, hasThinking, hasToolUse, toolCalls, toolResults := parser.ExtractTextContent(ctx, content)
+			if strings.TrimSpace(text) == "" && len(toolResults) == 0 &&
+				len(toolCalls) == 0 && role != "system" {
+				continue
+			}
+
+			if role == "system" {
+				messages = append(messages, parser.ParsedMessage{
+					Ordinal:          ordinal,
+					Role:             parser.RoleSystem,
+					Content:          text,
+					DialogueText:     new(dialogueText),
+					ThinkingText:     thinkingText,
+					Timestamp:        claude.ExtractTimestamp(line),
+					HasThinking:      hasThinking,
+					HasToolUse:       hasToolUse,
+					IsSystem:         true,
+					ContentLength:    len(text),
+					ToolCalls:        toolCalls,
+					ToolResults:      toolResults,
+					SourceType:       "system",
+					SourceSubtype:    strings.TrimSpace(gjson.Get(line, "subtype").Str),
+					SourceUUID:       gjson.Get(line, "uuid").Str,
+					SourceParentUUID: gjson.Get(line, "parentUuid").Str,
+					IsSidechain:      gjson.Get(line, "isSidechain").Bool(),
+				})
+				ordinal++
+				continue
+			}
+
+			if role == "user" && strings.TrimSpace(text) == "" &&
+				len(toolResults) == 0 {
+				continue
+			}
+
+			msg := parser.ParsedMessage{
+				Ordinal:            ordinal,
+				Role:               parser.RoleType(role),
+				Content:            text,
+				DialogueText:       new(dialogueText),
+				ThinkingText:       thinkingText,
+				Timestamp:          claude.ExtractTimestamp(line),
+				HasThinking:        hasThinking,
+				HasToolUse:         hasToolUse,
+				ContentLength:      len(text),
+				ToolCalls:          toolCalls,
+				ToolResults:        toolResults,
+				SourceType:         role,
+				SourceUUID:         gjson.Get(line, "uuid").Str,
+				SourceParentUUID:   gjson.Get(line, "parentUuid").Str,
+				IsSidechain:        gjson.Get(line, "isSidechain").Bool(),
+				TokenPresenceKnown: role == "assistant",
+			}
+			if role == "assistant" {
+				extractOpenClaudeTokenFields(&msg, line)
+				msg.StopReason = gjson.Get(line, "message.stop_reason").Str
+			}
+			messages = append(messages, msg)
 			ordinal++
-			continue
-		}
-
-		role := strings.TrimSpace(gjson.Get(line, "message.role").Str)
-		if role == "" {
-			role = strings.TrimSpace(gjson.Get(line, "type").Str)
-		}
-		switch role {
-		case "user", "assistant", "system":
-		default:
-			continue
-		}
-		if role == "user" && gjson.Get(line, "isMeta").Bool() {
-			continue
-		}
-
-		content := gjson.Get(line, "message.content")
-		text, thinkingText, dialogueText, hasThinking, hasToolUse, toolCalls, toolResults := parser.ExtractTextContent(ctx, content)
-		if strings.TrimSpace(text) == "" && len(toolResults) == 0 &&
-			len(toolCalls) == 0 && role != "system" {
-			continue
-		}
-
-		if role == "system" {
-			messages = append(messages, parser.ParsedMessage{
-				Ordinal:          ordinal,
-				Role:             parser.RoleSystem,
-				Content:          text,
-				DialogueText:     new(dialogueText),
-				ThinkingText:     thinkingText,
-				Timestamp:        claude.ExtractTimestamp(line),
-				HasThinking:      hasThinking,
-				HasToolUse:       hasToolUse,
-				IsSystem:         true,
-				ContentLength:    len(text),
-				ToolCalls:        toolCalls,
-				ToolResults:      toolResults,
-				SourceType:       "system",
-				SourceSubtype:    strings.TrimSpace(gjson.Get(line, "subtype").Str),
-				SourceUUID:       gjson.Get(line, "uuid").Str,
-				SourceParentUUID: gjson.Get(line, "parentUuid").Str,
-				IsSidechain:      gjson.Get(line, "isSidechain").Bool(),
-			})
-			ordinal++
-			continue
-		}
-
-		if role == "user" && strings.TrimSpace(text) == "" &&
-			len(toolResults) == 0 {
-			continue
-		}
-
-		msg := parser.ParsedMessage{
-			Ordinal:            ordinal,
-			Role:               parser.RoleType(role),
-			Content:            text,
-			DialogueText:       new(dialogueText),
-			ThinkingText:       thinkingText,
-			Timestamp:          claude.ExtractTimestamp(line),
-			HasThinking:        hasThinking,
-			HasToolUse:         hasToolUse,
-			ContentLength:      len(text),
-			ToolCalls:          toolCalls,
-			ToolResults:        toolResults,
-			SourceType:         role,
-			SourceUUID:         gjson.Get(line, "uuid").Str,
-			SourceParentUUID:   gjson.Get(line, "parentUuid").Str,
-			IsSidechain:        gjson.Get(line, "isSidechain").Bool(),
-			TokenPresenceKnown: role == "assistant",
-		}
-		if role == "assistant" {
-			extractOpenClaudeTokenFields(&msg, line)
-			msg.StopReason = gjson.Get(line, "message.stop_reason").Str
-		}
-		messages = append(messages, msg)
-		ordinal++
-		if role == "user" && strings.TrimSpace(text) != "" {
-			userCount++
-			if firstUser == "" {
-				firstUser = parser.Truncate(strings.ReplaceAll(text, "\n", " "), 300)
+			if role == "user" && strings.TrimSpace(text) != "" {
+				userCount++
+				if firstUser == "" {
+					firstUser = parser.Truncate(strings.ReplaceAll(text, "\n", " "), 300)
+				}
 			}
 		}
 	}

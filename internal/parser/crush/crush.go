@@ -3,6 +3,7 @@ package crush
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -57,7 +58,7 @@ func readCrushProjects(registryPath string) ([]string, map[string]string, error)
 		return nil, nil, err
 	}
 	var pf crushProjectsFile
-	if err := json.Unmarshal(data, &pf); err != nil {
+	if err := json.Unmarshal(data, &pf, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, nil, err
 	}
 	dirs := make([]string, 0, len(pf.Projects))

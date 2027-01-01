@@ -660,7 +660,7 @@ func resolveOpenCodeStorageWorktree(
 		}
 	} else {
 		var project openCodeProjectFile
-		if err := json.Unmarshal(raw, &project); err != nil {
+		if err := json.Unmarshal(raw, &project, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return "", fmt.Errorf(
 				"decoding opencode project file %s: %w", projectPath, err,
 			)
@@ -1433,7 +1433,7 @@ func decodeOpenCodeMessageRowsContext(
 	ordinal := 0
 	for _, m := range msgs {
 		var md openCodeMessageData
-		if json.Unmarshal([]byte(m.data), &md) != nil {
+		if json.Unmarshal([]byte(m.data), &md, jsontext.AllowInvalidUTF8(true)) != nil {
 			malformed++
 			continue
 		}
@@ -1608,7 +1608,7 @@ func applyOpenCodeTokenUsage(
 	if fields.reasoning > 0 {
 		normalized["reasoning_tokens"] = fields.reasoning
 	}
-	j, err := json.Marshal(normalized, json.Deterministic(true))
+	j, err := json.Marshal(normalized, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return
 	}
@@ -1855,7 +1855,7 @@ type openCodePartTypeData struct {
 
 func extractOpenCodePartType(data string) string {
 	var d openCodePartTypeData
-	if json.Unmarshal([]byte(data), &d) != nil {
+	if json.Unmarshal([]byte(data), &d, jsontext.AllowInvalidUTF8(true)) != nil {
 		return ""
 	}
 	return d.Type
@@ -1871,7 +1871,7 @@ type openCodeTextData struct {
 func extractOpenCodeText(data string) string { return decodeOpenCodeText(data).Text }
 func decodeOpenCodeText(data string) openCodeTextData {
 	var d openCodeTextData
-	if err := json.Unmarshal([]byte(data), &d); err != nil {
+	if err := json.Unmarshal([]byte(data), &d, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return openCodeTextData{}
 	}
 	if d.Content != "" {
@@ -1916,7 +1916,7 @@ func openCodeSubagentID(metadata []byte, key string) string {
 
 func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.ParsedToolCall {
 	var d openCodeToolData
-	if err := json.Unmarshal([]byte(data), &d); err != nil {
+	if err := json.Unmarshal([]byte(data), &d, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return parser.ParsedToolCall{}
 	}
 
@@ -1929,7 +1929,7 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.Parse
 		metadataValid bool
 	)
 	if len(d.State) > 0 {
-		if err := json.Unmarshal(d.State, &state); err == nil {
+		if err := json.Unmarshal(d.State, &state, jsontext.AllowInvalidUTF8(true)); err == nil {
 			stateValid = true
 			if len(state.Input) > 0 {
 				inputJSON = string(state.Input)
@@ -1939,7 +1939,7 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.Parse
 			// no "exit status N" marker, so metadata.exit is the
 			// only reliable failure signal.
 			if len(state.Metadata) > 0 {
-				if err := json.Unmarshal(state.Metadata, &metadata); err == nil {
+				if err := json.Unmarshal(state.Metadata, &metadata, jsontext.AllowInvalidUTF8(true)); err == nil {
 					metadataValid = true
 					if d.ToolName == "bash" && metadata.Exit > 0 {
 						isFailure = true
@@ -2112,7 +2112,7 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 	}
 
 	var sf openCodeStorageSessionFile
-	if err := json.Unmarshal(raw, &sf); err != nil {
+	if err := json.Unmarshal(raw, &sf, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return openCodeStorageSnapshot{}, fmt.Errorf(
 			"decoding opencode session file %s: %w",
 			sessionPath, err,
@@ -2179,7 +2179,7 @@ func (s openCodeStorageSnapshot) fingerprint() string {
 func (s openCodeStorageSnapshot) hasMaterializedMessages() bool {
 	for _, msg := range s.messages {
 		var md openCodeMessageData
-		if json.Unmarshal([]byte(msg.data), &md) != nil ||
+		if json.Unmarshal([]byte(msg.data), &md, jsontext.AllowInvalidUTF8(true)) != nil ||
 			normalizeOpenCodeRole(md.Role) == "" {
 			continue
 		}
@@ -2250,7 +2250,7 @@ func loadOpenCodeStorageMessages(
 			)
 		}
 		var mf openCodeStorageMessageFile
-		if err := json.Unmarshal(raw, &mf); err != nil {
+		if err := json.Unmarshal(raw, &mf, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return nil, fmt.Errorf(
 				"decoding opencode message file %s: %w",
 				path, err,
@@ -2308,7 +2308,7 @@ func loadOpenCodeStorageParts(
 				)
 			}
 			var pf openCodeStoragePartFile
-			if err := json.Unmarshal(raw, &pf); err != nil {
+			if err := json.Unmarshal(raw, &pf, jsontext.AllowInvalidUTF8(true)); err != nil {
 				return nil, fmt.Errorf(
 					"decoding opencode part file %s: %w",
 					path, err,
@@ -2458,7 +2458,7 @@ func buildOpenCodeStorageFingerprintWithSession(
 		}
 		fp.Messages = append(fp.Messages, fpMsg)
 	}
-	raw, err := json.Marshal(fp)
+	raw, err := json.Marshal(fp, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return ""
 	}
@@ -2473,7 +2473,7 @@ func decodeOpenCodeStorageFingerprint(
 	}
 	raw := strings.TrimPrefix(hash, parser.OpenCodeStorageFingerprintPrefix)
 	var fp openCodeStorageFingerprint
-	if err := json.Unmarshal([]byte(raw), &fp); err != nil {
+	if err := json.Unmarshal([]byte(raw), &fp, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return openCodeStorageFingerprint{}, false
 	}
 	return fp, true
@@ -2575,7 +2575,7 @@ func openCodeStorageSessionMtime(
 		Directory string `json:"directory"`
 	}
 	if raw, readErr := os.ReadFile(sessionPath); readErr == nil {
-		if json.Unmarshal(raw, &session) == nil &&
+		if json.Unmarshal(raw, &session, jsontext.AllowInvalidUTF8(true)) == nil &&
 			!openCodeUsableWorktree(strings.TrimSpace(session.Directory)) {
 			fileMtime = max(fileMtime, statMtime(openCodeProjectPath(sessionPath)))
 		}

@@ -43,7 +43,7 @@ func withRecordedCost(usage jsontext.Value, microdollars int64) jsontext.Value {
 	}
 	var out bytes.Buffer
 	out.WriteByte('{')
-	dec := jsontext.NewDecoder(bytes.NewReader(object))
+	dec := jsontext.NewDecoder(bytes.NewReader(object), jsontext.AllowInvalidUTF8(true))
 	if _, err := dec.ReadToken(); err != nil {
 		return jsontext.Value("{" + member + "}")
 	}

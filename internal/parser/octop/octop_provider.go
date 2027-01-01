@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -169,7 +170,7 @@ func fingerprintContainer(
 		fingerprint.Hash, err = sourceset.HashJSONLSourceFileContext(ctx, dbPath)
 		return fingerprint, err
 	}
-	encoded, err := json.Marshal(state)
+	encoded, err := json.Marshal(state, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return parser.SourceFingerprint{}, fmt.Errorf("encoding Octop database state: %w", err)
 	}

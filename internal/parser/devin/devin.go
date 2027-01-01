@@ -715,7 +715,7 @@ func devinTokenUsageFromNodeMetrics(metrics gjson.Result) (
 	if hasCacheCreation {
 		payload["cache_creation_input_tokens"] = cacheCreation
 	}
-	raw, err := json.Marshal(payload, json.Deterministic(true))
+	raw, err := json.Marshal(payload, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, 0, 0, false, false
 	}
@@ -788,11 +788,11 @@ func formatDevinDBToolCall(tc parser.ParsedToolCall) string {
 	block := map[string]any{"name": tc.ToolName}
 	if strings.TrimSpace(tc.InputJSON) != "" {
 		var input any
-		if json.Unmarshal([]byte(tc.InputJSON), &input) == nil {
+		if json.Unmarshal([]byte(tc.InputJSON), &input, jsontext.AllowInvalidUTF8(true)) == nil {
 			block["input"] = input
 		}
 	}
-	if raw, err := json.Marshal(block); err == nil {
+	if raw, err := json.Marshal(block, jsontext.AllowInvalidUTF8(true)); err == nil {
 		return strings.TrimSpace(parser.FormatToolUse(gjson.ParseBytes(raw)))
 	}
 	return ""
@@ -1069,7 +1069,7 @@ func devinTokenUsageFromMetrics(metrics gjson.Result) (
 	if hasCached {
 		payload["cache_read_input_tokens"] = cached
 	}
-	raw, err := json.Marshal(payload, json.Deterministic(true))
+	raw, err := json.Marshal(payload, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, 0, 0, false, false
 	}

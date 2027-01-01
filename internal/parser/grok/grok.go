@@ -2,6 +2,7 @@ package grok
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -268,7 +269,7 @@ func parseGrokPromptContext(path string) (grokPromptContext, error) {
 		return grokPromptContext{}, fmt.Errorf("read %s: %w", path, err)
 	}
 	var context grokPromptContext
-	if err := json.Unmarshal(data, &context); err != nil {
+	if err := json.Unmarshal(data, &context, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return grokPromptContext{}, fmt.Errorf("decode %s: %w", path, err)
 	}
 	return context, nil

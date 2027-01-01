@@ -154,15 +154,15 @@ func rewriteS3ClaudeToolResultLine(
 	}
 
 	var top map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(line), &top); err != nil || top == nil {
+	if err := json.Unmarshal([]byte(line), &top, jsontext.AllowInvalidUTF8(true)); err != nil || top == nil {
 		return line, false, false, nil //nolint:nilerr // Non-JSON tool output is retained without optional sidecar enrichment.
 	}
 	var msg map[string]jsontext.Value
-	if err := json.Unmarshal(top["message"], &msg); err != nil || msg == nil {
+	if err := json.Unmarshal(top["message"], &msg, jsontext.AllowInvalidUTF8(true)); err != nil || msg == nil {
 		return line, false, false, nil //nolint:nilerr // Non-JSON tool output is retained without optional sidecar enrichment.
 	}
 	var blocks []jsontext.Value
-	if err := json.Unmarshal(msg["content"], &blocks); err != nil {
+	if err := json.Unmarshal(msg["content"], &blocks, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return line, false, false, nil //nolint:nilerr // Non-JSON tool output is retained without optional sidecar enrichment.
 	}
 
@@ -175,10 +175,10 @@ func rewriteS3ClaudeToolResultLine(
 	changed := false
 	sawPersisted := false
 	var toolUseResult map[string]jsontext.Value
-	if err := json.Unmarshal(top["toolUseResult"], &toolUseResult); err == nil &&
+	if err := json.Unmarshal(top["toolUseResult"], &toolUseResult, jsontext.AllowInvalidUTF8(true)); err == nil &&
 		toolUseResult != nil {
 		var p string
-		if json.Unmarshal(toolUseResult["persistedOutputPath"], &p) == nil {
+		if json.Unmarshal(toolUseResult["persistedOutputPath"], &p, jsontext.AllowInvalidUTF8(true)) == nil {
 			if _, ok := s3ClaudeToolResultRef(p, sessionURI); ok {
 				sawPersisted = true
 			}
@@ -187,12 +187,12 @@ func rewriteS3ClaudeToolResultLine(
 				return "", false, sawPersisted, err
 			}
 			if ok {
-				toolUseResult["persistedOutputPath"], err = json.Marshal(local)
+				toolUseResult["persistedOutputPath"], err = json.Marshal(local, jsontext.AllowInvalidUTF8(true))
 				if err != nil {
 					return "", false, sawPersisted, err
 				}
 				top["toolUseResult"], err = json.Marshal(
-					toolUseResult, json.Deterministic(true),
+					toolUseResult, json.Deterministic(true), jsontext.AllowInvalidUTF8(true),
 				)
 				if err != nil {
 					return "", false, sawPersisted, err
@@ -203,16 +203,16 @@ func rewriteS3ClaudeToolResultLine(
 	}
 	for i, rawBlock := range blocks {
 		var block map[string]jsontext.Value
-		if err := json.Unmarshal(rawBlock, &block); err != nil || block == nil {
+		if err := json.Unmarshal(rawBlock, &block, jsontext.AllowInvalidUTF8(true)); err != nil || block == nil {
 			continue
 		}
 		var blockType string
-		if err := json.Unmarshal(block["type"], &blockType); err != nil ||
+		if err := json.Unmarshal(block["type"], &blockType, jsontext.AllowInvalidUTF8(true)); err != nil ||
 			blockType != "tool_result" {
 			continue
 		}
 		var content string
-		if err := json.Unmarshal(block["content"], &content); err != nil {
+		if err := json.Unmarshal(block["content"], &content, jsontext.AllowInvalidUTF8(true)); err != nil {
 			continue
 		}
 		original := persistedOutputPathFromContent(content)
@@ -229,11 +229,11 @@ func rewriteS3ClaudeToolResultLine(
 		if !ok {
 			continue
 		}
-		block["content"], err = json.Marshal(strings.ReplaceAll(content, original, local))
+		block["content"], err = json.Marshal(strings.ReplaceAll(content, original, local), jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return "", false, sawPersisted, err
 		}
-		blocks[i], err = json.Marshal(block, json.Deterministic(true))
+		blocks[i], err = json.Marshal(block, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return "", false, sawPersisted, err
 		}
@@ -242,17 +242,17 @@ func rewriteS3ClaudeToolResultLine(
 	if !changed {
 		return line, false, sawPersisted, nil
 	}
-	contentData, err := json.Marshal(blocks)
+	contentData, err := json.Marshal(blocks, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return "", false, sawPersisted, err
 	}
 	msg["content"] = contentData
-	messageData, err := json.Marshal(msg, json.Deterministic(true))
+	messageData, err := json.Marshal(msg, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return "", false, sawPersisted, err
 	}
 	top["message"] = messageData
-	encoded, err := json.Marshal(top, json.Deterministic(true))
+	encoded, err := json.Marshal(top, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return "", false, sawPersisted, err
 	}

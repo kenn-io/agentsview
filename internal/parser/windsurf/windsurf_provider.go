@@ -281,7 +281,7 @@ func (s windsurfSourceSet) DiscoverEach(ctx context.Context, yield func(parser.S
 				encoded, err := json.Marshal(parser.SourceFingerprint{
 					Size: int64(len(record.Data) + len(manifest)), MTimeNS: mtime,
 					Hash: hex.EncodeToString(h.Sum(nil)),
-				})
+				}, jsontext.AllowInvalidUTF8(true))
 				if err != nil {
 					return err
 				}
@@ -488,7 +488,7 @@ func (s windsurfSourceSet) Fingerprint(
 		return parser.SourceFingerprint{}, err
 	} else if found {
 		var fingerprint parser.SourceFingerprint
-		if err := json.Unmarshal([]byte(encoded), &fingerprint); err != nil {
+		if err := json.Unmarshal([]byte(encoded), &fingerprint, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return parser.SourceFingerprint{}, fmt.Errorf("decode cached windsurf fingerprint: %w", err)
 		}
 		fingerprint.Key = parser.FirstNonEmptyJSONLString(
@@ -861,18 +861,18 @@ func forEachWindsurfRecordFromReader(
 		name := nameToken.String()
 		switch name {
 		case "version":
-			err = json.UnmarshalDecode(dec, &session.Version)
+			err = json.UnmarshalDecode(dec, &session.Version, jsontext.AllowInvalidUTF8(true))
 		case "sessionId":
-			err = json.UnmarshalDecode(dec, &session.SessionID)
+			err = json.UnmarshalDecode(dec, &session.SessionID, jsontext.AllowInvalidUTF8(true))
 		case "creationDate":
-			err = json.UnmarshalDecode(dec, &session.CreationDate)
+			err = json.UnmarshalDecode(dec, &session.CreationDate, jsontext.AllowInvalidUTF8(true))
 		case "lastMessageDate":
-			err = json.UnmarshalDecode(dec, &session.LastMessageDate)
+			err = json.UnmarshalDecode(dec, &session.LastMessageDate, jsontext.AllowInvalidUTF8(true))
 		case "customTitle":
-			err = json.UnmarshalDecode(dec, &session.CustomTitle)
+			err = json.UnmarshalDecode(dec, &session.CustomTitle, jsontext.AllowInvalidUTF8(true))
 		case "requests":
 			hasRequests = true
-			err = json.UnmarshalDecode(dec, &session.Requests)
+			err = json.UnmarshalDecode(dec, &session.Requests, jsontext.AllowInvalidUTF8(true))
 		case "tabs":
 			err = decodeWindsurfTabs(ctx, dec, yield)
 		default:
@@ -919,7 +919,7 @@ func decodeWindsurfTabs(
 		}
 		start := dec.InputOffset()
 		var tab windsurfChatTab
-		if err := json.UnmarshalDecode(dec, &tab); err != nil {
+		if err := json.UnmarshalDecode(dec, &tab, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return fmt.Errorf("parse windsurf chat tab: %w", err)
 		}
 		encodedBytes := dec.InputOffset() - start

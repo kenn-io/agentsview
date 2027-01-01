@@ -5,6 +5,7 @@ package cowork
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -63,7 +64,7 @@ func readCoworkMeta(path string) coworkMeta {
 	if err != nil {
 		return meta
 	}
-	_ = json.Unmarshal(data, &meta)
+	_ = json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true))
 	return meta
 }
 
@@ -73,7 +74,7 @@ func readCoworkMetaStrict(path string) (coworkMeta, error) {
 	if err != nil {
 		return meta, fmt.Errorf("read cowork metadata %s: %w", path, err)
 	}
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return meta, fmt.Errorf("decode cowork metadata %s: %w", path, err)
 	}
 	return meta, nil

@@ -2,6 +2,7 @@ package deepseektui
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -353,7 +354,7 @@ func deepSeekTUIContentLength(content gjson.Result) int {
 		return 0
 	}
 	var decoded any
-	if err := json.Unmarshal([]byte(content.Raw), &decoded); err == nil {
+	if err := json.Unmarshal([]byte(content.Raw), &decoded, jsontext.AllowInvalidUTF8(true)); err == nil {
 		if text, ok := decoded.(string); ok {
 			return len(text)
 		}

@@ -59,7 +59,7 @@ func musePersonalReadHeader(r io.Reader, path string) (musePersonalHeader, error
 	if err != nil {
 		return h, err
 	}
-	if err := json.Unmarshal(line, &h); err != nil {
+	if err := json.Unmarshal(line, &h, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return h, fmt.Errorf("%w: %w", errMusePersonalInvalidHeader, err)
 	}
 	if h.Type != "session_header" || h.Version < 1 || !musePersonalUUID(h.SessionID) || !musePersonalUUID(h.AgentID) || h.CreatedAt.IsZero() || strings.TrimSuffix(filepath.Base(path), ".jsonl") != h.SessionID {
@@ -98,7 +98,7 @@ func (item *musePersonalItem) UnmarshalJSON(data []byte) error {
 	var kind struct {
 		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(data, &kind); err != nil {
+	if err := json.Unmarshal(data, &kind, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return err
 	}
 	*item = musePersonalItem{Type: kind.Type}
@@ -107,7 +107,7 @@ func (item *musePersonalItem) UnmarshalJSON(data []byte) error {
 		var role struct {
 			Role string `json:"role"`
 		}
-		if err := json.Unmarshal(data, &role); err != nil {
+		if err := json.Unmarshal(data, &role, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return err
 		}
 		item.Role = role.Role
@@ -121,14 +121,14 @@ func (item *musePersonalItem) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	type known musePersonalItem
-	return json.Unmarshal(data, (*known)(item))
+	return json.Unmarshal(data, (*known)(item), jsontext.AllowInvalidUTF8(true))
 }
 
 func (part *musePersonalPart) UnmarshalJSON(data []byte) error {
 	var kind struct {
 		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(data, &kind); err != nil {
+	if err := json.Unmarshal(data, &kind, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return err
 	}
 	*part = musePersonalPart{Type: kind.Type}
@@ -136,7 +136,7 @@ func (part *musePersonalPart) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	type known musePersonalPart
-	return json.Unmarshal(data, (*known)(part))
+	return json.Unmarshal(data, (*known)(part), jsontext.AllowInvalidUTF8(true))
 }
 
 type musePersonalRecord struct {
@@ -155,7 +155,7 @@ func (record *musePersonalRecord) UnmarshalJSON(data []byte) error {
 		Source    string         `json:"source"`
 		CreatedAt jsontext.Value `json:"created_at"`
 	}
-	if err := json.Unmarshal(data, &envelope); err != nil {
+	if err := json.Unmarshal(data, &envelope, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return err
 	}
 	*record = musePersonalRecord{Type: envelope.Type, Source: envelope.Source, CreatedAt: envelope.CreatedAt}
@@ -163,12 +163,14 @@ func (record *musePersonalRecord) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	type known musePersonalRecord
-	return json.Unmarshal(data, (*known)(record))
+	return json.Unmarshal(data, (*known)(record), jsontext.
+
+		// musePersonalBackgroundSources are the item sources Muse stamps on the first
+		// user item of scheduled jobs and of its own upkeep. These runs are automated,
+		// like roborev.
+		AllowInvalidUTF8(true))
 }
 
-// musePersonalBackgroundSources are the item sources Muse stamps on the first
-// user item of scheduled jobs and of its own upkeep. These runs are automated,
-// like roborev.
 var musePersonalBackgroundSources = map[string]bool{
 	"scheduler.cron":           true,
 	"runtime.action":           true,
@@ -339,7 +341,7 @@ func parseMusePersonalSession(ctx context.Context, path, machine string) (*parse
 			break
 		}
 		var rec musePersonalRecord
-		if json.Unmarshal(line, &rec) != nil || bytes.Equal(bytes.TrimSpace(rec.CreatedAt), []byte("null")) {
+		if json.Unmarshal(line, &rec, jsontext.AllowInvalidUTF8(true)) != nil || bytes.Equal(bytes.TrimSpace(rec.CreatedAt), []byte("null")) {
 			sess.MalformedLines++
 			continue
 		}
@@ -347,16 +349,16 @@ func parseMusePersonalSession(ctx context.Context, path, machine string) (*parse
 		var ts time.Time
 		if rec.Type == "compaction_checkpoint" {
 			var epoch int64
-			if json.Unmarshal(rec.CreatedAt, &epoch) != nil {
+			if json.Unmarshal(rec.CreatedAt, &epoch, jsontext.AllowInvalidUTF8(true)) != nil {
 				sess.MalformedLines++
 				continue
 			}
 			ts = time.Unix(epoch, 0).UTC()
 			identity = "checkpoint:" + strconv.FormatInt(rec.CheckpointSeq, 10)
 		} else {
-			if json.Unmarshal(rec.CreatedAt, &ts) != nil {
+			if json.Unmarshal(rec.CreatedAt, &ts, jsontext.AllowInvalidUTF8(true)) != nil {
 				var epoch int64
-				if rec.Type == "item" || json.Unmarshal(rec.CreatedAt, &epoch) != nil {
+				if rec.Type == "item" || json.Unmarshal(rec.CreatedAt, &epoch, jsontext.AllowInvalidUTF8(true)) != nil {
 					sess.MalformedLines++
 					continue
 				}
@@ -558,7 +560,7 @@ func musePersonalIndexUpdates(ctx context.Context, path string, h musePersonalHe
 		}
 		if parser.ReconciliationCacheAvailable(ctx) && generation != 0 {
 			for key, updates := range entries {
-				value, err := json.Marshal(updates)
+				value, err := json.Marshal(updates, jsontext.AllowInvalidUTF8(true))
 				if err != nil {
 					return err
 				}
@@ -579,7 +581,7 @@ func musePersonalIndexUpdates(ctx context.Context, path string, h musePersonalHe
 		}
 		var updates []time.Time
 		if found {
-			if err := json.Unmarshal([]byte(value), &updates); err != nil {
+			if err := json.Unmarshal([]byte(value), &updates, jsontext.AllowInvalidUTF8(true)); err != nil {
 				return nil, err
 			}
 		}
@@ -647,7 +649,7 @@ func musePersonalLoadIndex(ctx context.Context, path string, info os.FileInfo, g
 	}
 	// Unmarshal validates the entire document, including EOF, before any cache
 	// writes. Malformed/unsupported advisory metadata keeps transcript semantics.
-	if len(raw) > musePersonalIndexLimit || json.Unmarshal(raw, &data) != nil || data.Version != 1 {
+	if len(raw) > musePersonalIndexLimit || json.Unmarshal(raw, &data, jsontext.AllowInvalidUTF8(true)) != nil || data.Version != 1 {
 		return nil, musePersonalVerifyIndex(ctx, path, info, generation)
 	}
 	entries := make(map[string][]time.Time)

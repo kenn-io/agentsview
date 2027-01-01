@@ -62,14 +62,14 @@ func GrokWebTime(value string) (time.Time, bool) {
 
 func decodeGrokWebConversation(data []byte) (GrokWebConversation, grokWebResponses, error) {
 	var conv GrokWebConversation
-	if err := json.Unmarshal(data, &conv); err != nil {
+	if err := json.Unmarshal(data, &conv, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return conv, grokWebResponses{}, fmt.Errorf("decoding Grok conversation: %w", err)
 	}
 	if !ValidGrokWebID(conv.ID) {
 		return conv, grokWebResponses{}, fmt.Errorf("%w: conversation ID %q", ErrGrokWebFormat, conv.ID)
 	}
 	var body grokWebResponses
-	if err := json.Unmarshal(conv.Responses, &body); err != nil || body.Responses == nil {
+	if err := json.Unmarshal(conv.Responses, &body, jsontext.AllowInvalidUTF8(true)); err != nil || body.Responses == nil {
 		return conv, body, ErrGrokWebFormat
 	}
 	for _, r := range *body.Responses {

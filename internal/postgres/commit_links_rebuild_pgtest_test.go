@@ -3,10 +3,11 @@
 package postgres
 
 import (
+	"testing"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
-	"testing"
 )
 
 func TestPGRetainedCommitLinksAfterNarrowRebuild(t *testing.T) {

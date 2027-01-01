@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -337,7 +338,7 @@ func loadCursorStoreMeta(
 		)
 	}
 	var meta cursorStoreMetaJSON
-	if err := json.Unmarshal(decoded, &meta); err != nil {
+	if err := json.Unmarshal(decoded, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return cursorStoreMetaJSON{}, fmt.Errorf(
 			"%w: metadata key 0 is not JSON for %s: %w", errCursorStoreFormat, agentID, err,
 		)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -1480,7 +1481,7 @@ func decodeAntigravityParsedStep(
 	}
 	if callID := antigravityStepRanCall(fields).ToolUseID; callID != "" {
 		output := antigravityStepToolOutput(fields)
-		raw, err := json.Marshal(output)
+		raw, err := json.Marshal(output, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return parser.ParsedMessage{}, false
 		}

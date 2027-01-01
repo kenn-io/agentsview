@@ -2,6 +2,7 @@ package visualstudio
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -97,13 +98,13 @@ func vsCopilotDiscoverEach(
 		}
 		if found {
 			var candidate vsCopilotDiskCandidate
-			if json.Unmarshal([]byte(current), &candidate) == nil &&
+			if json.Unmarshal([]byte(current), &candidate, jsontext.AllowInvalidUTF8(true)) == nil &&
 				(candidate.MTimeNS > mtimeNS ||
 					(candidate.MTimeNS == mtimeNS && candidate.Path >= path)) {
 				return nil
 			}
 		}
-		encoded, err := json.Marshal(vsCopilotDiskCandidate{Path: path, MTimeNS: mtimeNS})
+		encoded, err := json.Marshal(vsCopilotDiskCandidate{Path: path, MTimeNS: mtimeNS}, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return err
 		}
@@ -127,7 +128,7 @@ func vsCopilotDiscoverEach(
 			if id == "" {
 				return nil
 			}
-			encoded, err := json.Marshal(span)
+			encoded, err := json.Marshal(span, jsontext.AllowInvalidUTF8(true))
 			if err != nil {
 				return err
 			}
@@ -148,14 +149,14 @@ func vsCopilotDiscoverEach(
 			return err
 		}
 		var fingerprint parser.SourceFingerprint
-		if err := json.Unmarshal([]byte(encoded), &fingerprint); err != nil {
+		if err := json.Unmarshal([]byte(encoded), &fingerprint, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return err
 		}
 		fingerprint.Size, fingerprint.MTimeNS, err = composite.fingerprint(path)
 		if err != nil {
 			return err
 		}
-		encodedBytes, err := json.Marshal(fingerprint)
+		encodedBytes, err := json.Marshal(fingerprint, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return err
 		}
@@ -171,7 +172,7 @@ func vsCopilotDiscoverEach(
 	}
 	return index.ForEach(ctx, func(id, value string) error {
 		var candidate vsCopilotDiskCandidate
-		if err := json.Unmarshal([]byte(value), &candidate); err != nil {
+		if err := json.Unmarshal([]byte(value), &candidate, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return err
 		}
 		return yield(sourceset.MultiSessionMatch{
@@ -901,7 +902,7 @@ func vsCopilotFingerprintSourceContext(
 		return vsCopilotFingerprintSource(ctx, src)
 	}
 	var fingerprint parser.SourceFingerprint
-	if err := json.Unmarshal([]byte(encoded), &fingerprint); err != nil {
+	if err := json.Unmarshal([]byte(encoded), &fingerprint, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return parser.SourceFingerprint{}, fmt.Errorf("decode cached Visual Studio Copilot fingerprint: %w", err)
 	}
 	return fingerprint, nil
@@ -942,7 +943,7 @@ func vsCopilotParseMemberContext(
 	var spans []vsCopilotSpan
 	for line := range strings.SplitSeq(encoded, "\n") {
 		var span vsCopilotSpan
-		if err := json.Unmarshal([]byte(line), &span); err != nil {
+		if err := json.Unmarshal([]byte(line), &span, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return nil, fmt.Errorf("decode cached Visual Studio Copilot span: %w", err)
 		}
 		prepareVisualStudioCopilotSpan(&span)

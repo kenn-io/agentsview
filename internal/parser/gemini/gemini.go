@@ -53,7 +53,7 @@ func normalizedGeminiTokenUsage(tok geminiTokens) jsontext.Value {
 		"output_tokens":           tok.Output + tok.Thoughts,
 		"cache_read_input_tokens": tok.Cached,
 	}
-	raw, err := json.Marshal(payload, json.Deterministic(true))
+	raw, err := json.Marshal(payload, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil
 	}

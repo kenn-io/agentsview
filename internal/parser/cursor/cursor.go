@@ -3,6 +3,7 @@ package cursor
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -468,7 +469,7 @@ func cursorLineIndent(line string) int {
 }
 
 func marshalCursorToolParams(params map[string]string) string {
-	data, err := json.Marshal(params, json.Deterministic(true))
+	data, err := json.Marshal(params, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return ""
 	}

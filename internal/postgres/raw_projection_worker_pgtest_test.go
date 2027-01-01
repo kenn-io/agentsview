@@ -5,15 +5,16 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/rawderive"
-	"go.kenn.io/agentsview/internal/rawsync"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/rawderive"
+	"go.kenn.io/agentsview/internal/rawsync"
 )
 
 type projectionQueueObserver struct {
@@ -25,6 +26,7 @@ func (q *projectionQueueObserver) RetryRawParseJob(context.Context, rawderive.Jo
 	q.retries.Add(1)
 	return fmt.Errorf("unexpected second retry write")
 }
+
 func (q *projectionQueueObserver) FailRawParseJob(context.Context, rawderive.JobLease, string, string) error {
 	q.failures.Add(1)
 	return fmt.Errorf("unexpected second failure write")
@@ -48,6 +50,7 @@ func (p *projectionPartialParser) Parse(_ context.Context, m rawsync.CanonicalMa
 	out.Outcome.ResultSetComplete = false
 	return out, nil
 }
+
 func TestRawProjectionWorkerReportsCommittedPartialOutcomes(t *testing.T) {
 	t.Parallel()
 	for _, maximum := range []int{1, 3} {

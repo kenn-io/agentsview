@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"strings"
@@ -44,7 +45,7 @@ type claudeStopHookSummary struct {
 func extractClaudeHookSuccess(line string, stopSummary bool) (claudeHookSuccess, bool) {
 	if stopSummary {
 		var summary claudeStopHookSummary
-		if err := json.Unmarshal([]byte(line), &summary); err != nil {
+		if err := json.Unmarshal([]byte(line), &summary, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return claudeHookSuccess{}, false
 		}
 		for _, value := range gjson.Get(line, "hookErrors").Array() {
@@ -116,7 +117,7 @@ func extractClaudeHookSuccess(line string, stopSummary bool) (claudeHookSuccess,
 			TimedOut  bool     `json:"timedOut"`
 			TimeoutMs *float64 `json:"timeoutMs"`
 		}
-		if err := json.Unmarshal([]byte(attachment.Raw), &cancellation); err != nil {
+		if err := json.Unmarshal([]byte(attachment.Raw), &cancellation, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return claudeHookSuccess{}, false
 		}
 		payload.timedOut = cancellation.TimedOut

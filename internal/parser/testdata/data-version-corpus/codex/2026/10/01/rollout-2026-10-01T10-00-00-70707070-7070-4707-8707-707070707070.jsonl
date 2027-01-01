@@ -1,0 +1,4 @@
+{"timestamp":"2026-10-01T10:00:00Z","type":"session_meta","payload":{"id":"70707070-7070-4707-8707-707070707070","cwd":"/workspace/project-a"}}
+{"timestamp":"2026-10-01T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"First Codex prompt"}]}}
+{"timestamp":"2026-10-01T10:00:02Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"disk full{"timestamp":"2026-10-01T10:00:03Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Recovered Codex prompt"}]}}
+{"timestamp":"2026-10-01T10:00:04Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Reply after recovery"}]}}

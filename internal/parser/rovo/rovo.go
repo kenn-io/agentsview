@@ -2,6 +2,7 @@ package rovo
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -356,7 +357,7 @@ func applyRovoUsage(pm *parser.ParsedMessage, usage gjson.Result) {
 	default:
 		return
 	}
-	encoded, err := json.Marshal(normalized, json.Deterministic(true))
+	encoded, err := json.Marshal(normalized, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return
 	}

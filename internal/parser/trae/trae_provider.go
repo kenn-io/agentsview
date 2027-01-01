@@ -559,7 +559,7 @@ type traeTime struct{ time.Time }
 
 func (t *traeTime) UnmarshalJSON(data []byte) error {
 	var n float64
-	if json.Unmarshal(data, &n) == nil && n != 0 {
+	if json.Unmarshal(data, &n, jsontext.AllowInvalidUTF8(true)) == nil && n != 0 {
 		if n < 1e11 {
 			n *= 1000
 		}

@@ -306,7 +306,6 @@ func TestFxRejectedArtifacts(t *testing.T) {
 		{"null frame", "events.jsonl", "null\n", "", "invalid fx events.jsonl"},
 		{"missing event", "events.jsonl", "{}\n", "", "invalid fx events.jsonl"},
 		{"duplicate field without newline", "events.jsonl", `{"schema_version":3,"event":{"user":{"text":"Hello","text":"Other"}}}`, "", "invalid fx events.jsonl"},
-		{"invalid UTF-8 without newline", "events.jsonl", "{\"schema_version\":3,\"event\":{\"user\":{\"text\":\"\xff\"}}}", "", "invalid fx events.jsonl"},
 		{"array event", "events.jsonl", "{\"schema_version\":3,\"event\":[]}\n", "", "invalid fx events.jsonl"},
 		{"empty event", "events.jsonl", "{\"schema_version\":3,\"event\":{}}\n", "", "invalid fx events.jsonl"},
 		{"null user", "events.jsonl", "{\"schema_version\":3,\"event\":{\"user\":null}}\n", "", "invalid fx events.jsonl"},

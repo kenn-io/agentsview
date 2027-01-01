@@ -2,6 +2,7 @@ package parser
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
 	"os"
@@ -242,7 +243,7 @@ func InferSkillNameFromJSONPaths(ctx context.Context, inputJSON string) string {
 	}
 
 	var v any
-	if err := json.Unmarshal([]byte(trimmed), &v); err != nil {
+	if err := json.Unmarshal([]byte(trimmed), &v, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return ""
 	}
 	var found string

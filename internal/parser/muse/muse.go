@@ -3,6 +3,7 @@ package muse
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -250,7 +251,7 @@ func (u museUsage) applyTo(pm *parser.ParsedMessage) {
 	if u.reasoning > 0 {
 		normalized["reasoning_tokens"] = u.reasoning
 	}
-	encoded, err := json.Marshal(normalized, json.Deterministic(true))
+	encoded, err := json.Marshal(normalized, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return
 	}
@@ -450,7 +451,7 @@ func (f *museFold) appendToolResults(event gjson.Result, at time.Time) {
 			continue
 		}
 		text := result.Get("text").Str
-		raw, err := json.Marshal(text)
+		raw, err := json.Marshal(text, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			continue
 		}
@@ -539,7 +540,7 @@ func museToolCall(call gjson.Result) (parser.ParsedToolCall, string) {
 }
 
 func museJSONString(s string) string {
-	raw, err := json.Marshal(s)
+	raw, err := json.Marshal(s, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return `""`
 	}

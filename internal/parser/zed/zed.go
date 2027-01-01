@@ -3,6 +3,7 @@ package zed
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -297,7 +298,7 @@ func buildZedParseResult(
 	}
 
 	var doc map[string]any
-	if err := json.Unmarshal(payload, &doc); err != nil {
+	if err := json.Unmarshal(payload, &doc, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return parser.ParseResult{}, false
 	}
 

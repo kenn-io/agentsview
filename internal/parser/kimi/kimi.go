@@ -423,7 +423,7 @@ func parseKimiSessionWithFallbackModel(
 						output = "[error]"
 					}
 
-					quoted, err := json.Marshal(output)
+					quoted, err := json.Marshal(output, jsontext.AllowInvalidUTF8(true))
 					if err != nil {
 						continue
 					}
@@ -641,7 +641,7 @@ func parseKimiSessionWithFallbackModel(
 				output = "[error]"
 			}
 
-			quoted, err := json.Marshal(output)
+			quoted, err := json.Marshal(output, jsontext.AllowInvalidUTF8(true))
 			if err != nil {
 				continue
 			}
@@ -878,7 +878,7 @@ func kimiNativeTokenUsage(
 		"cache_read_input_tokens":     inputCacheRead,
 		"cache_creation_input_tokens": inputCacheCreate,
 	}
-	raw, err := json.Marshal(normalized, json.Deterministic(true))
+	raw, err := json.Marshal(normalized, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, 0, 0, false, false
 	}

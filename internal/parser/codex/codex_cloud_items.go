@@ -49,7 +49,7 @@ func (e *codexCloudEdit) UnmarshalJSON(data []byte) error {
 	var fields struct {
 		Path string `json:"path"`
 	}
-	if err := json.Unmarshal(data, &fields); err != nil {
+	if err := json.Unmarshal(data, &fields, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return err
 	}
 	e.Path, e.Raw = fields.Path, jsontext.Value(slices.Clone(data))
@@ -63,9 +63,9 @@ func codexCloudItemMessages(
 	record mirror.ItemRecord, ts time.Time, meta *mirror.Thread,
 ) []parser.ParsedMessage {
 	var item codexCloudItem
-	if err := json.Unmarshal(record.Item, &item); err != nil {
+	if err := json.Unmarshal(record.Item, &item, jsontext.AllowInvalidUTF8(true)); err != nil {
 		var header mirror.ItemHeader
-		_ = json.Unmarshal(record.Item, &header)
+		_ = json.Unmarshal(record.Item, &header, jsontext.AllowInvalidUTF8(true))
 		return []parser.ParsedMessage{codexCloudNote(fmt.Sprintf("[unreadable %s item] %s", header.Type, record.Item), ts)}
 	}
 	assistant := func(msg parser.ParsedMessage) parser.ParsedMessage {
@@ -141,7 +141,7 @@ func codexCloudItemMessages(
 	if result == "" && !codexCloudTerminal(item.Status) {
 		return messages
 	}
-	quoted, err := json.Marshal(result)
+	quoted, err := json.Marshal(result, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return messages
 	}
@@ -250,7 +250,7 @@ func codexCloudUserText(content jsontext.Value) string {
 		Path string `json:"path"`
 		URL  string `json:"url"`
 	}
-	if json.Unmarshal(content, &parts) != nil {
+	if json.Unmarshal(content, &parts, jsontext.AllowInvalidUTF8(true)) != nil {
 		return codexCloudString(content)
 	}
 	texts := make([]string, 0, len(parts))
@@ -267,7 +267,7 @@ func codexCloudUserText(content jsontext.Value) string {
 
 func codexCloudStrings(v jsontext.Value) []string {
 	var values []string
-	if json.Unmarshal(v, &values) == nil {
+	if json.Unmarshal(v, &values, jsontext.AllowInvalidUTF8(true)) == nil {
 		return values
 	}
 	return nil
@@ -331,7 +331,7 @@ func codexCloudPayload(result, errValue jsontext.Value) string {
 }
 
 func codexCloudJSON(fields map[string]string) string {
-	data, err := json.Marshal(fields, json.Deterministic(true))
+	data, err := json.Marshal(fields, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return "{}"
 	}

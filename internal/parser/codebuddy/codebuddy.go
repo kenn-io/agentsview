@@ -2,6 +2,7 @@ package codebuddy
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -388,7 +389,7 @@ func applyCodeBuddyUsage(msg *parser.ParsedMessage, extraRoot gjson.Result) {
 		normalized["reasoning_tokens"] = thinkingTokens
 	}
 
-	j, err := json.Marshal(normalized)
+	j, err := json.Marshal(normalized, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return
 	}

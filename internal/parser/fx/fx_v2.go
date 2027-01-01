@@ -52,7 +52,7 @@ func fxV2Scan(ctx context.Context, path string, visit func(*fxV2Frame)) error {
 			return err
 		}
 		var frame fxV2Frame
-		if err := json.Unmarshal(line, &frame); err != nil {
+		if err := json.Unmarshal(line, &frame, jsontext.AllowInvalidUTF8(true)); err != nil {
 			if !reader.Terminated && !jsontext.Value(line).IsValid(jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)) {
 				break
 			}
@@ -78,7 +78,7 @@ func fxV2Data(dir string, data jsontext.Value) jsontext.Value {
 		return nil
 	}
 	body, ok := fxReadRegularFile(filepath.Join(dir, "blobs"), hash, parser.MaxLineSize)
-	if !ok || len(body) > parser.MaxLineSize || !jsontext.Value(body).IsValid() {
+	if !ok || len(body) > parser.MaxLineSize || !jsontext.Value(body).IsValid(jsontext.AllowInvalidUTF8(true)) {
 		return nil
 	}
 	return body
@@ -100,7 +100,7 @@ func fxV2MovedFiles(ctx context.Context, path string) (map[string]string, error)
 	body, ok := fxReadRegularFile(filepath.Join(filepath.Dir(path), "blobs"), hash, parser.MaxPersistedToolResultSize)
 	var moved map[string]string
 	if ok && len(body) <= parser.MaxPersistedToolResultSize {
-		if json.Unmarshal(body, &moved) != nil {
+		if json.Unmarshal(body, &moved, jsontext.AllowInvalidUTF8(true)) != nil {
 			moved = nil
 		}
 	}
@@ -230,9 +230,9 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*parser.Parsed
 		case "set":
 			switch frame.Key {
 			case "title":
-				_ = json.Unmarshal(frame.Value, &session.SessionName)
+				_ = json.Unmarshal(frame.Value, &session.SessionName, jsontext.AllowInvalidUTF8(true))
 			case "workspace":
-				_ = json.Unmarshal(frame.Value, &session.Cwd)
+				_ = json.Unmarshal(frame.Value, &session.Cwd, jsontext.AllowInvalidUTF8(true))
 			case "usage":
 				usage = append(usage[:0], frame.Value...)
 			}
@@ -266,12 +266,12 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*parser.Parsed
 			default:
 				return
 			}
-			raw, err := json.Marshal(map[string]jsontext.Value{kind: data})
+			raw, err := json.Marshal(map[string]jsontext.Value{kind: data}, jsontext.AllowInvalidUTF8(true))
 			if err != nil {
 				return
 			}
 			var event fxEvent
-			if json.Unmarshal(raw, &event) != nil {
+			if json.Unmarshal(raw, &event, jsontext.AllowInvalidUTF8(true)) != nil {
 				return
 			}
 			fxAppendEvent(&messages, &event, timestamp, fullOutput)
@@ -288,7 +288,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*parser.Parsed
 	session.UsageEvents = fxUsageEvents(filepath.Join(filepath.Dir(filepath.Dir(dir)), filepath.Base(dir)), filepath.Base(dir), session.ID, session.EndedAt, session.StartedAt)
 	if usage != nil {
 		var totals fxUsageModel
-		if json.Unmarshal(usage, &totals) == nil && totals != (fxUsageModel{}) {
+		if json.Unmarshal(usage, &totals, jsontext.AllowInvalidUTF8(true)) == nil && totals != (fxUsageModel{}) {
 			event := fxUsageEvent(&totals, session.ID, parser.TimeString(session.EndedAt, session.StartedAt))
 			if event.Model == "" {
 				event.Model = "<unknown>"

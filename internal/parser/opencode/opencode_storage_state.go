@@ -5,6 +5,7 @@ package opencode
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"hash/crc32"
@@ -48,7 +49,7 @@ func StatOpenCodeStorageSessionState(sessionPath string) (string, bool) {
 		Directory string `json:"directory"`
 	}
 	raw, err := os.ReadFile(sessionPath)
-	if err != nil || json.Unmarshal(raw, &session) != nil {
+	if err != nil || json.Unmarshal(raw, &session, jsontext.AllowInvalidUTF8(true)) != nil {
 		return "", false
 	}
 	if !openCodeUsableWorktree(strings.TrimSpace(session.Directory)) {

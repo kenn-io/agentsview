@@ -3,6 +3,7 @@ package kiro
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -129,7 +130,7 @@ func parseKiroIDENewFormat(
 	}
 
 	var sess kiroIDENewSession
-	if err := json.Unmarshal(data, &sess); err != nil {
+	if err := json.Unmarshal(data, &sess, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, nil, nil //nolint:nilerr // Malformed provider records are skipped without discarding other sessions.
 	}
 
@@ -313,7 +314,7 @@ func parseKiroIDEChatFormat(
 	}
 
 	var chat kiroIDEChat
-	if err := json.Unmarshal(data, &chat); err != nil {
+	if err := json.Unmarshal(data, &chat, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, nil, nil //nolint:nilerr // Malformed provider records are skipped without discarding other sessions.
 	}
 
@@ -456,7 +457,7 @@ func kiroIDEExecLogDir(sessionPath string) string {
 		return ""
 	}
 	var entries []kiroIDESessionEntry
-	if err := json.Unmarshal(sjData, &entries); err != nil ||
+	if err := json.Unmarshal(sjData, &entries, jsontext.AllowInvalidUTF8(true)); err != nil ||
 		len(entries) == 0 {
 		return ""
 	}
@@ -536,7 +537,7 @@ func kiroIDEResolveAssistant(
 	var exec struct {
 		Actions []kiroIDEExecAction `json:"actions"`
 	}
-	if err := json.Unmarshal(data, &exec); err != nil {
+	if err := json.Unmarshal(data, &exec, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return "", nil
 	}
 
@@ -640,7 +641,7 @@ func kiroIDEProjectFromPath(chatPath string) string {
 			continue
 		}
 		var sessions []kiroIDESessionEntry
-		if err := json.Unmarshal(sjData, &sessions); err != nil ||
+		if err := json.Unmarshal(sjData, &sessions, jsontext.AllowInvalidUTF8(true)); err != nil ||
 			len(sessions) == 0 {
 			continue
 		}

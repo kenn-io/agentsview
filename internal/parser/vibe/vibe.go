@@ -125,7 +125,7 @@ func parseVibeResultFile(ctx context.Context, path string, fileInfo parser.FileI
 		}
 
 		var vibeMsg VibeMessage
-		if err := json.Unmarshal([]byte(line), &vibeMsg); err != nil {
+		if err := json.Unmarshal([]byte(line), &vibeMsg, jsontext.AllowInvalidUTF8(true)); err != nil {
 			result.Session.MalformedLines++
 			continue
 		}
@@ -145,7 +145,7 @@ func parseVibeResultFile(ctx context.Context, path string, fileInfo parser.FileI
 			if vibeMsg.ToolCallID == "" {
 				continue
 			}
-			quoted, err := json.Marshal(vibeMsg.Content)
+			quoted, err := json.Marshal(vibeMsg.Content, jsontext.AllowInvalidUTF8(true))
 			if err != nil {
 				continue
 			}
@@ -303,7 +303,7 @@ func parseVibeMetadata(path string) (VibeSessionMetadata, error) {
 	if err != nil {
 		return meta, err
 	}
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return meta, err
 	}
 
@@ -342,7 +342,7 @@ func parseVibeIdentityMetadata(path string) (vibeIdentityMetadata, error) {
 		return vibeIdentityMetadata{}, err
 	}
 	var meta vibeIdentityMetadata
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return vibeIdentityMetadata{}, err
 	}
 	if meta.WorkingDir == "" {
@@ -416,7 +416,7 @@ func vibeToolCategory(name string) string {
 func vibeToolArguments(args jsontext.Value) string {
 	if len(args) > 0 && args[0] == '"' {
 		var s string
-		if err := json.Unmarshal(args, &s); err == nil {
+		if err := json.Unmarshal(args, &s, jsontext.AllowInvalidUTF8(true)); err == nil {
 			return s
 		}
 	}

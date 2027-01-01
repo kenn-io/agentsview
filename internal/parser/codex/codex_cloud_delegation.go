@@ -12,7 +12,7 @@ import (
 // same rule the parser uses for the session's parent.
 func CodexCloudDelegatedParent(threadID string, item jsontext.Value) string {
 	var it codexCloudItem
-	if err := json.Unmarshal(item, &it); err != nil || it.Type != "userMessage" {
+	if err := json.Unmarshal(item, &it, jsontext.AllowInvalidUTF8(true)); err != nil || it.Type != "userMessage" {
 		return ""
 	}
 	match := codexCloudDelegationRe.FindStringSubmatch(codexCloudUserText(it.Content))

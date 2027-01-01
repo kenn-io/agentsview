@@ -118,7 +118,7 @@ func syncChatGPT(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 					ID        string         `json:"id"`
 					UpdatedAt jsontext.Value `json:"update_time"`
 				}
-				parseErr := json.Unmarshal(item, &marker)
+				parseErr := json.Unmarshal(item, &marker, jsontext.AllowInvalidUTF8(true))
 				_, uuidErr := uuid.Parse(marker.ID)
 				updatedAt, validTime := chatGPTUpdateTime(marker.UpdatedAt)
 				if parseErr != nil || uuidErr != nil || !validTime {
@@ -204,7 +204,7 @@ func syncChatGPTRegularPages(ctx context.Context, platform BrowserPlatform, fetc
 				Items []jsontext.Value `json:"items"`
 				Total *int             `json:"total"`
 			}
-			if err := json.Unmarshal(raw, &page); err != nil {
+			if err := json.Unmarshal(raw, &page, jsontext.AllowInvalidUTF8(true)); err != nil {
 				return err
 			}
 			if page.Items == nil {
@@ -248,7 +248,7 @@ func syncChatGPTProjectPages(ctx context.Context, platform BrowserPlatform, fetc
 			Items  []jsontext.Value `json:"items"`
 			Cursor jsontext.Value   `json:"cursor"`
 		}
-		if err := json.Unmarshal(raw, &page); err != nil {
+		if err := json.Unmarshal(raw, &page, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return wrapProjectErr(err)
 		}
 		if page.Items == nil {
@@ -280,11 +280,11 @@ func chatGPTProjectCursor(raw jsontext.Value) (string, error) {
 		return "", nil
 	}
 	var value string
-	if err := json.Unmarshal(raw, &value); err == nil && len(value) <= 512 {
+	if err := json.Unmarshal(raw, &value, jsontext.AllowInvalidUTF8(true)); err == nil && len(value) <= 512 {
 		return value, nil
 	}
 	var numeric uint64
-	if err := json.Unmarshal(raw, &numeric); err == nil {
+	if err := json.Unmarshal(raw, &numeric, jsontext.AllowInvalidUTF8(true)); err == nil {
 		return strconv.FormatUint(numeric, 10), nil
 	}
 	return "", errors.New("ChatGPT Project returned an invalid pagination cursor")
@@ -296,7 +296,7 @@ func parseChatGPTSyncConversation(platform BrowserPlatform, detail []byte, id st
 		ConversationID string         `json:"conversation_id"`
 		ID             string         `json:"id"`
 	}
-	if err := json.Unmarshal(detail, &shape); err == nil &&
+	if err := json.Unmarshal(detail, &shape, jsontext.AllowInvalidUTF8(true)); err == nil &&
 		(shape.Mapping.Kind() != '{' || shape.ConversationID == "" && shape.ID == "") {
 		return parser.ParseResult{}, platform.wrap(ErrBrowserFormat)
 	}
@@ -562,14 +562,14 @@ func fillChatGPTImages(message *parser.ParsedMessage, kept []string) {
 
 func chatGPTUpdateTime(raw jsontext.Value) (time.Time, bool) {
 	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if json.Unmarshal(raw, &text, jsontext.AllowInvalidUTF8(true)) == nil {
 		if instant, err := time.Parse(time.RFC3339Nano, text); err == nil {
 			return instant, true
 		}
 		raw = jsontext.Value(text)
 	}
 	var numeric float64
-	if len(raw) == 0 || string(raw) == "null" || json.Unmarshal(raw, &numeric) != nil {
+	if len(raw) == 0 || string(raw) == "null" || json.Unmarshal(raw, &numeric, jsontext.AllowInvalidUTF8(true)) != nil {
 		return time.Time{}, false
 	}
 	seconds := int64(numeric)

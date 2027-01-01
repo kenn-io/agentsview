@@ -63,8 +63,13 @@ func TestSessionUsageRawIDHTTPPostgres(t *testing.T) {
 		rows, count int
 		rollup      bool
 	}{
-		{"", 0, 1, false}, {"breakdown=true", 1, 1, false}, {"subagents=true", 0, 2, false}, {"subagents=true&breakdown=true", 2, 2, false},
-		{"rollup=true", 0, 1, true}, {"rollup=true&breakdown=true", 1, 1, true}, {"rollup=true&subagents=true&breakdown=true", 1, 1, true},
+		{"", 0, 1, false},
+		{"breakdown=true", 1, 1, false},
+		{"subagents=true", 0, 2, false},
+		{"subagents=true&breakdown=true", 2, 2, false},
+		{"rollup=true", 0, 1, true},
+		{"rollup=true&breakdown=true", 1, 1, true},
+		{"rollup=true&subagents=true&breakdown=true", 1, 1, true},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			got := usageHTTP(t, h, "native:thread", tc.query, 200)

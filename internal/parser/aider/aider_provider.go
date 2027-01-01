@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -270,7 +271,7 @@ func streamAndCacheAiderRuns(
 		}
 		encoded, err := json.Marshal(cachedAiderRun{
 			RawHeader: rawHeader, Body: body.String(), Ordinal: ordinal,
-		})
+		}, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return err
 		}
@@ -318,7 +319,7 @@ func streamAndCacheAiderRuns(
 	encoded, err := json.Marshal(parser.SourceFingerprint{
 		Size: info.Size(), MTimeNS: info.ModTime().UnixNano(),
 		Hash: hex.EncodeToString(hasher.Sum(nil)),
-	})
+	}, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return err
 	}
@@ -359,7 +360,7 @@ func replayCachedAiderRuns(
 		}
 		parser.ObserveStreamingRetainedBytes(ctx, int64(len(encoded)))
 		var cached cachedAiderRun
-		if err := json.Unmarshal([]byte(encoded), &cached); err != nil {
+		if err := json.Unmarshal([]byte(encoded), &cached, jsontext.AllowInvalidUTF8(true)); err != nil {
 			parser.ObserveStreamingRetainedBytes(ctx, -int64(len(encoded)))
 			return false, fmt.Errorf("decode cached aider run: %w", err)
 		}
@@ -391,7 +392,7 @@ func aiderReconciliationIdentity(
 	}
 	if found {
 		var cached cachedAiderRun
-		if err := json.Unmarshal([]byte(encoded), &cached); err != nil {
+		if err := json.Unmarshal([]byte(encoded), &cached, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return "", fmt.Errorf("decode cached aider run identity: %w", err)
 		}
 		return aiderRawID(
@@ -630,7 +631,7 @@ func aiderFingerprintSourceContext(
 		return aiderFingerprintSource(ctx, src)
 	}
 	var fingerprint parser.SourceFingerprint
-	if err := json.Unmarshal([]byte(encoded), &fingerprint); err != nil {
+	if err := json.Unmarshal([]byte(encoded), &fingerprint, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return parser.SourceFingerprint{}, fmt.Errorf("decode cached aider fingerprint: %w", err)
 	}
 	return fingerprint, nil
@@ -672,7 +673,7 @@ func aiderParseMemberContext(
 	parser.ObserveStreamingRetainedBytes(ctx, int64(len(encoded)))
 	defer parser.ObserveStreamingRetainedBytes(ctx, -int64(len(encoded)))
 	var cached cachedAiderRun
-	if err := json.Unmarshal([]byte(encoded), &cached); err != nil {
+	if err := json.Unmarshal([]byte(encoded), &cached, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, fmt.Errorf("decode cached aider run: %w", err)
 	}
 	info, err := os.Stat(src.Container)

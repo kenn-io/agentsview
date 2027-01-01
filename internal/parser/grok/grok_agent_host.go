@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -66,7 +67,7 @@ func ParseGrokAgentHostSession(
 	}
 
 	var meta grokAgentHostMeta
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return parser.ParseResult{}, fmt.Errorf("decode %s: %w", metaPath, err)
 	}
 

@@ -856,8 +856,10 @@ func TestAutomationAuditPGIgnoresPushedTranscriptReference(t *testing.T) {
 		db.SessionPushReceipt{SessionID: "pushed", SourceOrigin: "push-0123456789abcdef0123456789abcdef", PayloadHash: "fixture"},
 		db.SessionBatchWrite{
 			Session: db.Session{ID: "pushed", Project: "project", Agent: "claude", CreatedAt: "2026-06-14T10:00:00Z", MessageCount: 1, UserMessageCount: 1},
-			Messages: []db.Message{{SessionID: "pushed", Ordinal: 0, Role: "assistant", Content: "delegated", Timestamp: "2026-06-14T10:00:00Z",
-				ToolCalls: []db.ToolCall{{SessionID: "pushed", ToolName: "Task", Category: "Task", SubagentSessionID: "review"}}}},
+			Messages: []db.Message{{
+				SessionID: "pushed", Ordinal: 0, Role: "assistant", Content: "delegated", Timestamp: "2026-06-14T10:00:00Z",
+				ToolCalls: []db.ToolCall{{SessionID: "pushed", ToolName: "Task", Category: "Task", SubagentSessionID: "review"}},
+			}},
 			ReplaceMessages: true,
 		})
 	require.NoError(t, err)

@@ -62,7 +62,7 @@ func stripToolResultImageArrayWithInline(
 	content string, stripInline bool,
 ) (string, ToolImageStats) {
 	var blocks []jsontext.Value
-	if err := json.Unmarshal([]byte(content), &blocks); err != nil || blocks == nil {
+	if err := json.Unmarshal([]byte(content), &blocks, jsontext.AllowInvalidUTF8(true)); err != nil || blocks == nil {
 		return content, ToolImageStats{}
 	}
 
@@ -72,7 +72,7 @@ func stripToolResultImageArrayWithInline(
 	changed := false
 	for i, raw := range blocks {
 		var block ToolImageBlock
-		if err := json.Unmarshal(raw, &block, json.MatchCaseInsensitiveNames(true)); err != nil {
+		if err := json.Unmarshal(raw, &block, json.MatchCaseInsensitiveNames(true), jsontext.AllowInvalidUTF8(true)); err != nil {
 			continue
 		}
 		if block.Type == "agentsview_image" {
@@ -89,7 +89,7 @@ func stripToolResultImageArrayWithInline(
 			continue
 		}
 		var fields map[string]jsontext.Value
-		if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		if err := json.Unmarshal(raw, &fields, jsontext.AllowInvalidUTF8(true)); err != nil || fields == nil {
 			continue
 		}
 		mediaType, decodedBytes, storedBytes, ok := DecodeInlineImageURL(block.ImageURL)
@@ -113,12 +113,12 @@ func stripToolResultImageArrayWithInline(
 		sha256Value := jsontext.Value(`""`)
 		if rawSHA, ok := fields["sha256"]; ok {
 			var sha256 string
-			if err := json.Unmarshal(rawSHA, &sha256); err == nil && sha256 != "" {
+			if err := json.Unmarshal(rawSHA, &sha256, jsontext.AllowInvalidUTF8(true)); err == nil && sha256 != "" {
 				sha256Value = rawSHA
 			}
 		}
 		placeholderFields["sha256"] = sha256Value
-		placeholder, err := json.Marshal(placeholderFields, json.Deterministic(true))
+		placeholder, err := json.Marshal(placeholderFields, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			continue
 		}
@@ -153,7 +153,7 @@ type offloadedImagePlaceholder struct {
 
 func ParseOffloadedImagePlaceholder(raw jsontext.Value) (offloadedImagePlaceholder, bool) {
 	var placeholder offloadedImagePlaceholder
-	if err := json.Unmarshal(raw, &placeholder, json.MatchCaseInsensitiveNames(true)); err != nil ||
+	if err := json.Unmarshal(raw, &placeholder, json.MatchCaseInsensitiveNames(true), jsontext.AllowInvalidUTF8(true)); err != nil ||
 		placeholder.Type != "agentsview_image" ||
 		!strings.HasPrefix(placeholder.ImageRef, "asset://") ||
 		placeholder.MediaType == "" || placeholder.ByteSize < 0 {
@@ -172,7 +172,7 @@ func rewriteOffloadedImagePlaceholder(raw jsontext.Value, replacement string) (j
 		return nil, false
 	}
 	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+	if err := json.Unmarshal(raw, &fields, jsontext.AllowInvalidUTF8(true)); err != nil || fields == nil {
 		return nil, false
 	}
 	for key := range fields {
@@ -185,12 +185,12 @@ func rewriteOffloadedImagePlaceholder(raw jsontext.Value, replacement string) (j
 	if replacement == "" {
 		replacement = fmt.Sprintf("[Image: %s, %d bytes]", placeholder.MediaType, placeholder.ByteSize)
 	}
-	textValue, err := json.Marshal(replacement)
+	textValue, err := json.Marshal(replacement, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, false
 	}
 	fields["text"] = textValue
-	projected, err := json.Marshal(fields, json.Deterministic(true))
+	projected, err := json.Marshal(fields, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, false
 	}
@@ -217,7 +217,7 @@ func ScanSummarySections(
 		// Decode the complete value before looking for the next separator:
 		// provider JSON can itself contain blank lines. Anonymous sections have
 		// no agent label, including the trailing section of a mixed summary.
-		decoder := jsontext.NewDecoder(strings.NewReader(content[arrayStart:]))
+		decoder := jsontext.NewDecoder(strings.NewReader(content[arrayStart:]), jsontext.AllowInvalidUTF8(true))
 		scanEnd := start
 		if raw, err := decoder.ReadValue(); err == nil {
 			end := arrayStart + int(decoder.InputOffset())
@@ -302,7 +302,7 @@ func decodeInlineImage(raw jsontext.Value) (mediaType string, decoded []byte, ok
 
 func streamInlineData(raw jsontext.Value, dst io.Writer, imageOnly bool) (string, int64, int64, bool) {
 	var uri string
-	if json.Unmarshal(raw, &uri) != nil {
+	if json.Unmarshal(raw, &uri, jsontext.AllowInvalidUTF8(true)) != nil {
 		return "", 0, 0, false
 	}
 	mediaType, payload, ok := parseInlineDataHeader(uri, imageOnly)
@@ -321,11 +321,11 @@ type ImagePutFunc func(mediaType string, body []byte) (ref string, created bool,
 // with a base64 data URI whose media type is one the asset store accepts.
 func IsMigratableToolImageBlock(raw jsontext.Value) bool {
 	var block ToolImageBlock
-	if err := json.Unmarshal(raw, &block, json.MatchCaseInsensitiveNames(true)); err != nil || block.Type != "input_image" {
+	if err := json.Unmarshal(raw, &block, json.MatchCaseInsensitiveNames(true), jsontext.AllowInvalidUTF8(true)); err != nil || block.Type != "input_image" {
 		return false
 	}
 	var uri string
-	if err := json.Unmarshal(block.ImageURL, &uri); err != nil {
+	if err := json.Unmarshal(block.ImageURL, &uri, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return false
 	}
 	mediaType, _, ok := parseInlineImageHeader(uri)
@@ -353,7 +353,7 @@ func MigrateToolResultImages(content string, put ImagePutFunc) (string, error) {
 
 func migrateToolResultImageArray(content string, put ImagePutFunc) (string, error) {
 	var blocks []jsontext.Value
-	if err := json.Unmarshal([]byte(content), &blocks); err != nil || blocks == nil {
+	if err := json.Unmarshal([]byte(content), &blocks, jsontext.AllowInvalidUTF8(true)); err != nil || blocks == nil {
 		return content, nil //nolint:nilerr // Non-JSON tool output must retain its original content.
 	}
 
@@ -368,11 +368,11 @@ func migrateToolResultImageArray(content string, put ImagePutFunc) (string, erro
 			continue
 		}
 		var block ToolImageBlock
-		if err := json.Unmarshal(raw, &block, json.MatchCaseInsensitiveNames(true)); err != nil {
+		if err := json.Unmarshal(raw, &block, json.MatchCaseInsensitiveNames(true), jsontext.AllowInvalidUTF8(true)); err != nil {
 			continue
 		}
 		var fields map[string]jsontext.Value
-		if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		if err := json.Unmarshal(raw, &fields, jsontext.AllowInvalidUTF8(true)); err != nil || fields == nil {
 			continue
 		}
 		mediaType, decoded, ok := decodeInlineImage(block.ImageURL)
@@ -406,7 +406,7 @@ func migrateToolResultImageArray(content string, put ImagePutFunc) (string, erro
 		placeholderFields["sha256"] = jsontext.Value(stringutil.QuoteJSON(sha256hex))
 		placeholderFields["image_ref"] = jsontext.Value(stringutil.QuoteJSON(ref))
 
-		placeholder, err := json.Marshal(placeholderFields, json.Deterministic(true))
+		placeholder, err := json.Marshal(placeholderFields, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			continue
 		}
@@ -757,7 +757,7 @@ func RetainedToolResultImages(content string) []RetainedImage {
 	var images []RetainedImage
 	ScanSummarySections(content, func(_, _ int, raw jsontext.Value) {
 		var blocks []jsontext.Value
-		if json.Unmarshal(raw, &blocks) != nil {
+		if json.Unmarshal(raw, &blocks, jsontext.AllowInvalidUTF8(true)) != nil {
 			return
 		}
 		for _, raw := range blocks {
@@ -777,7 +777,7 @@ func retainedImageBlock(raw jsontext.Value, index int, body io.Writer) (Retained
 		return RetainedImage{Index: index, MediaType: p.MediaType, Size: new(p.ByteSize), SHA256: digest}, ok && (p.Version == nil || *p.Version == 1)
 	}
 	var p offloadedImagePlaceholder
-	if json.Unmarshal(raw, &p, json.MatchCaseInsensitiveNames(true)) == nil && p.Type == "agentsview_image" && p.ImageRef == "" {
+	if json.Unmarshal(raw, &p, json.MatchCaseInsensitiveNames(true), jsontext.AllowInvalidUTF8(true)) == nil && p.Type == "agentsview_image" && p.ImageRef == "" {
 		return RetainedImage{Index: index, MediaType: p.MediaType, Size: new(p.ByteSize)}, p.MediaType != "" && p.ByteSize >= 0 && (p.Version == nil || *p.Version == 1)
 	}
 	return retainedInlineFile(raw, index, body)
@@ -789,7 +789,7 @@ func retainedInlineFile(raw jsontext.Value, index int, body io.Writer) (Retained
 		ImageURL jsontext.Value `json:"image_url"`
 		URI      jsontext.Value `json:"uri"`
 	}
-	if json.Unmarshal(raw, &block, json.MatchCaseInsensitiveNames(true)) != nil {
+	if json.Unmarshal(raw, &block, json.MatchCaseInsensitiveNames(true), jsontext.AllowInvalidUTF8(true)) != nil {
 		return RetainedImage{}, false
 	}
 	uri := block.ImageURL
@@ -824,7 +824,7 @@ func ReadRetainedImage(ctx context.Context, content string, index int, assetsDir
 			return
 		}
 		var blocks []jsontext.Value
-		if json.Unmarshal(raw, &blocks) != nil {
+		if json.Unmarshal(raw, &blocks, jsontext.AllowInvalidUTF8(true)) != nil {
 			return
 		}
 		for _, block := range blocks {
@@ -955,7 +955,7 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 				return
 			}
 			var blocks []jsontext.Value
-			if json.Unmarshal(raw, &blocks) != nil {
+			if json.Unmarshal(raw, &blocks, jsontext.AllowInvalidUTF8(true)) != nil {
 				return
 			}
 			changed := false
@@ -990,7 +990,7 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 					return
 				}
 				var fields map[string]jsontext.Value
-				if err := json.Unmarshal(block, &fields); err != nil {
+				if err := json.Unmarshal(block, &fields, jsontext.AllowInvalidUTF8(true)); err != nil {
 					resultErr = err
 					return
 				}
@@ -1002,14 +1002,14 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 				}
 				fields["type"] = jsontext.Value(`"input_image"`)
 				fields["image_url"] = jsontext.Value(stringutil.QuoteJSON(uri))
-				blocks[i], resultErr = json.Marshal(fields, json.Deterministic(true))
+				blocks[i], resultErr = json.Marshal(fields, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 				if resultErr != nil {
 					return
 				}
 				changed = true
 			}
 			if changed {
-				projected, err := json.Marshal(blocks)
+				projected, err := json.Marshal(blocks, jsontext.AllowInvalidUTF8(true))
 				if err != nil {
 					resultErr = err
 					return
@@ -1089,7 +1089,7 @@ func HasSessionPushImageReferences(messages []Message) bool {
 		found := false
 		ScanSummarySections(content, func(_, _ int, raw jsontext.Value) {
 			var blocks []jsontext.Value
-			if json.Unmarshal(raw, &blocks) == nil {
+			if json.Unmarshal(raw, &blocks, jsontext.AllowInvalidUTF8(true)) == nil {
 				for _, block := range blocks {
 					found = found || containsToolImageReference(block)
 				}
@@ -1118,7 +1118,7 @@ func HasSessionPushImageReferences(messages []Message) bool {
 
 func containsToolImageReference(raw jsontext.Value) bool {
 	var image offloadedImagePlaceholder
-	return json.Unmarshal(raw, &image, json.MatchCaseInsensitiveNames(true)) == nil && image.Type == "agentsview_image" && strings.HasPrefix(image.ImageRef, "asset://")
+	return json.Unmarshal(raw, &image, json.MatchCaseInsensitiveNames(true), jsontext.AllowInvalidUTF8(true)) == nil && image.Type == "agentsview_image" && strings.HasPrefix(image.ImageRef, "asset://")
 }
 
 // ReadPromptImage reads one retained prompt attachment.
@@ -1153,7 +1153,7 @@ func readPromptImageRef(ctx context.Context, ref, assetsDir string, limit int64)
 		body, _, err := ReadImageAsset(ctx, ref, assetsDir, limit, nil, nil)
 		return body, err
 	}
-	raw, err := json.Marshal(ref)
+	raw, err := json.Marshal(ref, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil, err
 	}

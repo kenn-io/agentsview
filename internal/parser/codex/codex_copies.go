@@ -91,11 +91,16 @@ func lastRolloutTime(path string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	for _, line := range slices.Backward(bytes.Split(tail, []byte("\n"))) {
-		if !gjson.ValidBytes(line) {
+		if gjson.ValidBytes(line) {
+			if at := parser.ParseTimestamp(gjson.GetBytes(line, "timestamp").Str); !at.IsZero() {
+				return at, true
+			}
 			continue
 		}
-		if at := parser.ParseTimestamp(gjson.GetBytes(line, "timestamp").Str); !at.IsZero() {
-			return at, true
+		for _, rec := range slices.Backward(parser.RecoverTrailingJSONObjectsBytes(line)) {
+			if at := parser.ParseTimestamp(gjson.GetBytes(rec, "timestamp").Str); !at.IsZero() {
+				return at, true
+			}
 		}
 	}
 	return time.Time{}, false

@@ -44,7 +44,7 @@ func claudeAIAuthRequired(status int, body []byte) bool {
 			} `json:"details"`
 		} `json:"error"`
 	}
-	_ = json.Unmarshal(body, &apiError)
+	_ = json.Unmarshal(body, &apiError, jsontext.AllowInvalidUTF8(true))
 	return status == 401 || apiError.Error.Details.Code == "account_session_invalid"
 }
 
@@ -75,7 +75,7 @@ func syncClaudeAI(ctx context.Context, store BrowserSyncStore, fetch BrowserFetc
 		UUID         string   `json:"uuid"`
 		Capabilities []string `json:"capabilities"`
 	}
-	if err := json.Unmarshal(raw, &organizations); err != nil {
+	if err := json.Unmarshal(raw, &organizations, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return stats, err
 	}
 	if organizations == nil {
@@ -96,7 +96,7 @@ func syncClaudeAI(ctx context.Context, store BrowserSyncStore, fetch BrowserFetc
 				Data    []jsontext.Value `json:"data"`
 				HasMore *bool            `json:"has_more"`
 			}
-			if err := json.Unmarshal(raw, &page); err != nil {
+			if err := json.Unmarshal(raw, &page, jsontext.AllowInvalidUTF8(true)); err != nil {
 				return stats, err
 			}
 			items := page.Data
@@ -118,7 +118,7 @@ func syncClaudeAI(ctx context.Context, store BrowserSyncStore, fetch BrowserFetc
 					UpdatedAt   string         `json:"updated_at"`
 					CurrentLeaf jsontext.Value `json:"current_leaf_message_uuid"`
 				}
-				if err := json.Unmarshal(summary, &marker); err != nil || marker.UUID == "" || marker.UpdatedAt == "" {
+				if err := json.Unmarshal(summary, &marker, jsontext.AllowInvalidUTF8(true)); err != nil || marker.UUID == "" || marker.UpdatedAt == "" {
 					stats.Errors++
 					cb.progress(stats)
 					continue
@@ -129,7 +129,7 @@ func syncClaudeAI(ctx context.Context, store BrowserSyncStore, fetch BrowserFetc
 					marker.CurrentLeaf = jsontext.Value("null")
 				}
 				var leaf string
-				if err := json.Unmarshal(marker.CurrentLeaf, &leaf); err != nil || leaf == "" && string(marker.CurrentLeaf) != "null" {
+				if err := json.Unmarshal(marker.CurrentLeaf, &leaf, jsontext.AllowInvalidUTF8(true)); err != nil || leaf == "" && string(marker.CurrentLeaf) != "null" {
 					stats.Errors++
 					cb.progress(stats)
 					continue
@@ -159,7 +159,7 @@ func syncClaudeAI(ctx context.Context, store BrowserSyncStore, fetch BrowserFetc
 							UpdatedAt string `json:"updated_at"`
 							Leaf      string `json:"current_leaf_message_uuid"`
 						}
-						return json.Unmarshal(detail, &current) == nil && current.UpdatedAt == marker.UpdatedAt && current.Leaf == leaf
+						return json.Unmarshal(detail, &current, jsontext.AllowInvalidUTF8(true)) == nil && current.UpdatedAt == marker.UpdatedAt && current.Leaf == leaf
 					},
 				})
 				if err != nil {

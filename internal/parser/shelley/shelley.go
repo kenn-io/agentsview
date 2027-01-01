@@ -558,7 +558,7 @@ func decodeShelleyMessage(
 
 	if r.llmData != "" {
 		var llm shelleyLLMMessage
-		if err := json.Unmarshal([]byte(r.llmData), &llm); err != nil {
+		if err := json.Unmarshal([]byte(r.llmData), &llm, jsontext.AllowInvalidUTF8(true)); err != nil {
 			malformed = true
 		} else {
 			for _, c := range llm.Content {
@@ -604,7 +604,7 @@ func decodeShelleyMessage(
 	// User-typed text may live only in user_data for some message types.
 	if content == "" && len(toolCalls) == 0 && len(toolResults) == 0 {
 		content = shelleyUserDataText(r.userData)
-		if r.userData != "" && !jsontext.Value(r.userData).IsValid() {
+		if r.userData != "" && !jsontext.Value(r.userData).IsValid(jsontext.AllowInvalidUTF8(true)) {
 			malformed = true
 		}
 	}
@@ -689,7 +689,7 @@ func shelleyUserDataText(userData string) string {
 		return ""
 	}
 	var raw any
-	if err := json.Unmarshal([]byte(userData), &raw); err != nil {
+	if err := json.Unmarshal([]byte(userData), &raw, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return ""
 	}
 	switch v := raw.(type) {
@@ -709,7 +709,7 @@ func shelleyUserDataText(userData string) string {
 // usage shape, so the caller can count the row as malformed.
 func applyShelleyUsage(msg *parser.ParsedMessage, usageData, convModel string) error {
 	var u shelleyUsage
-	if err := json.Unmarshal([]byte(usageData), &u); err != nil {
+	if err := json.Unmarshal([]byte(usageData), &u, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return err
 	}
 	context := shelleyTokenCount(u.InputTokens) +
@@ -761,7 +761,7 @@ func shelleyTokenCount(n jsontext.Value) int {
 	}
 	raw := string(n)
 	if n.Kind() == jsontext.KindString {
-		if err := json.Unmarshal(n, &raw); err != nil {
+		if err := json.Unmarshal(n, &raw, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return 0
 		}
 	}

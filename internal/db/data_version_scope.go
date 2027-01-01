@@ -212,6 +212,16 @@ var DataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentTau, parser.AgentKimi, parser.AgentKimiWork, parser.AgentQwen, parser.AgentForge,
 	},
+	295: {}, // Reserved for the retry marker so sync can check version 296 sessions selectively.
+	296: {
+		parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentOpenClaude,
+		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentCodexCloud,
+		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentPrimeAgent, parser.AgentStepCode, parser.AgentDirectAPI,
+		parser.AgentCopilot, parser.AgentGrok, parser.AgentRooCode, parser.AgentCline, parser.AgentCodebuff, parser.AgentCortex,
+		parser.AgentDeepSeekHarness, parser.AgentEvener, parser.AgentFx, parser.AgentKiloLegacy, parser.AgentKiro,
+		parser.AgentKiroIDE, parser.AgentOpenCodeReview, parser.AgentPositAssistant, parser.AgentPositron,
+		parser.AgentReasonix, parser.AgentVibe, parser.AgentVSCodeCopilot, parser.AgentWindsurf,
+	},
 }
 
 // DataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -236,6 +246,11 @@ var DataVersionSessionScopes = map[int]string{
 	283: "agent <> 'claude' OR " + TranscriptContains("PowerShell"),
 	291: "0", // Only the session total changed. Correct it from saved messages when stamping the version.
 	292: TranscriptContains("CommandExecution"),
+	// Recovering trailing JSON objects on damaged lines or lone UTF-16
+	// surrogates only affects Claude and Codex sessions that previously
+	// recorded malformed/truncated lines or contain surrogate escapes.
+	296: "agent NOT IN ('claude', 'codex') OR parser_malformed_lines > 0 OR is_truncated != 0 OR " +
+		TranscriptContains(`\ud`) + " OR " + TranscriptContains(`\uD`),
 }
 
 // DataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

@@ -398,7 +398,7 @@ func parseWarpConversationMeta(data string) warpConversationMeta {
 		} `json:"conversation_usage_metadata"`
 	}
 
-	if err := json.Unmarshal([]byte(data), &raw); err != nil {
+	if err := json.Unmarshal([]byte(data), &raw, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return meta
 	}
 
@@ -490,7 +490,7 @@ func extractWarpQueryText(input string) string {
 	}
 
 	var items []jsontext.Value
-	if err := json.Unmarshal([]byte(input), &items); err != nil {
+	if err := json.Unmarshal([]byte(input), &items, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return ""
 	}
 	if len(items) == 0 {
@@ -502,7 +502,7 @@ func extractWarpQueryText(input string) string {
 			Text string `json:"text"`
 		} `json:"Query"`
 	}
-	if err := json.Unmarshal(items[0], &wrapper); err != nil {
+	if err := json.Unmarshal(items[0], &wrapper, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return ""
 	}
 	return strings.TrimSpace(wrapper.Query.Text)

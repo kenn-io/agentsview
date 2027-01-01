@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -1856,7 +1857,7 @@ func openCodeStorageSessionIndexState(path string) (usesProject, malformed bool)
 		ID        string `json:"id"`
 		Directory string `json:"directory"`
 	}
-	if json.Unmarshal(raw, &session) != nil {
+	if json.Unmarshal(raw, &session, jsontext.AllowInvalidUTF8(true)) != nil {
 		return true, true
 	}
 	if session.ID == "" {
@@ -2059,7 +2060,7 @@ func readOpenCodeProviderStorageSessionID(path string) string {
 	var data struct {
 		SessionID string `json:"sessionID"`
 	}
-	if err := json.Unmarshal(raw, &data); err != nil {
+	if err := json.Unmarshal(raw, &data, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return ""
 	}
 	return data.SessionID

@@ -64,7 +64,7 @@ func newReasonixSessionBuilder() *reasonixSessionBuilder {
 // processLine handles a single non-empty, valid JSON line.
 func (b *reasonixSessionBuilder) processLine(line string) error {
 	var msg reasonixMessage
-	if err := json.Unmarshal([]byte(line), &msg); err != nil {
+	if err := json.Unmarshal([]byte(line), &msg, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil //nolint:nilerr // Malformed provider records are skipped without discarding the transcript.
 	}
 
@@ -157,7 +157,7 @@ func (b *reasonixSessionBuilder) processToolResult(
 	}
 
 	content := msg.Content
-	quoted, err := json.Marshal(content)
+	quoted, err := json.Marshal(content, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil //nolint:nilerr // Malformed provider records are skipped without discarding the transcript.
 	}
@@ -194,7 +194,7 @@ func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) 
 		return false, err
 	}
 	defer f.Close()
-	dec := jsontext.NewDecoder(ctxio.Reader{Context: ctx, Reader: f})
+	dec := jsontext.NewDecoder(ctxio.Reader{Context: ctx, Reader: f}, jsontext.AllowInvalidUTF8(true))
 	count := 0
 	replayed := false
 	for {
@@ -205,7 +205,7 @@ func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) 
 			Index     int               `json:"message_index"`
 			Messages  []reasonixMessage `json:"messages"`
 		}
-		err := json.UnmarshalDecode(dec, &event)
+		err := json.UnmarshalDecode(dec, &event, jsontext.AllowInvalidUTF8(true))
 		if event.Schema > 5 {
 			return false, fmt.Errorf("%s: unsupported Reasonix event schema %d", path, event.Schema)
 		}
@@ -408,7 +408,7 @@ func loadReasonixMetadata(transcriptPath string) (*reasonixMetadata, error) {
 	}
 
 	var meta reasonixMetadata
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, fmt.Errorf("parse reasonix metadata %s: %w", metaPath, err)
 	}
 

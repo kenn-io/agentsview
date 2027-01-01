@@ -899,7 +899,7 @@ func (b *codexSessionBuilder) handleCompletedPatch(ctx context.Context, payload 
 			Path string    `json:"path"`
 			Kind patchKind `json:"kind"`
 			Diff string    `json:"diff"`
-		}{path, patchKind{change.Get("type").Str, change.Get("move_path").Value()}, parser.FirstNonEmpty(change.Get("unified_diff").Str, change.Get("content").Str)})
+		}{path, patchKind{change.Get("type").Str, change.Get("move_path").Value()}, parser.FirstNonEmpty(change.Get("unified_diff").Str, change.Get("content").Str)}, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			continue
 		}
@@ -2439,6 +2439,15 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 			if lr.Terminated || p.Config.StableSourceSnapshots {
 				malformedLines++
 			}
+			for _, rec := range parser.RecoverTrailingJSONObjects(line) {
+				skip, err := b.processLine(ctx, rec)
+				if err != nil {
+					return nil, nil, parser.CodexCursorState{}, false, nil, "", "", err
+				}
+				if skip {
+					return nil, nil, parser.CodexCursorState{}, false, nil, "", "", nil
+				}
+			}
 			continue
 		}
 		skip, err := b.processLine(ctx, line)
@@ -2856,6 +2865,11 @@ func seedCodexIncrementalStateFromReader(ctx context.Context, agent parser.Agent
 			break
 		}
 		if !gjson.Valid(line) {
+			for _, rec := range parser.RecoverTrailingJSONObjects(line) {
+				if _, err := b.processLine(ctx, rec); err != nil {
+					return codexIncrementalSeed{}, err
+				}
+			}
 			continue
 		}
 		if _, err := b.processLine(ctx, line); err != nil {
@@ -3012,7 +3026,7 @@ func readCodexJSONLReaderPositionContext(
 			break
 		}
 		if !lr.Terminated {
-			if gjson.Valid(line) {
+			if gjson.Valid(line) || len(parser.RecoverTrailingJSONObjects(line)) > 0 {
 				return consumed, parser.NeedsFullParse(parser.ErrCodexIncrementalNeedsFullParse, "unterminated JSON record")
 			}
 			break
@@ -3020,6 +3034,8 @@ func readCodexJSONLReaderPositionContext(
 		if gjson.Valid(line) {
 			fn(line, lr.BytesRead)
 			consumed = lr.BytesRead
+		} else if len(parser.RecoverTrailingJSONObjects(line)) > 0 {
+			return consumed, parser.NeedsFullParse(parser.ErrCodexIncrementalNeedsFullParse, "recoverable malformed JSON record")
 		}
 	}
 	return consumed, lr.Err()

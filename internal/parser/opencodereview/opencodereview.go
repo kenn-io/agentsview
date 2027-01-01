@@ -128,7 +128,7 @@ func parseOpenCodeReviewFile(
 			break
 		}
 		var record openCodeReviewRecord
-		lastMalformed = json.Unmarshal(line, &record) != nil
+		lastMalformed = json.Unmarshal(line, &record, jsontext.AllowInvalidUTF8(true)) != nil
 		if lastMalformed {
 			state.malformed++
 			continue
@@ -256,7 +256,7 @@ func openCodeReviewConsumeRecord(state *openCodeReviewParserState, record openCo
 			content, err := json.Marshal(struct {
 				SourceSession string           `json:"sourceSessionId,omitempty"`
 				Comments      []jsontext.Value `json:"comments"`
-			}{record.SourceSession, record.Comments}, jsontext.WithIndent("  "))
+			}{record.SourceSession, record.Comments}, jsontext.WithIndent("  "), jsontext.AllowInvalidUTF8(true))
 			if err == nil {
 				openCodeReviewDiagnostic(state, record.UUID, record.ParentUUID, parser.ParseTimestamp(record.Timestamp), string(content), record.Type)
 			}
@@ -297,7 +297,7 @@ func openCodeReviewRequest(state *openCodeReviewParserState, record openCodeRevi
 			Role    string `json:"role"`
 			Content string `json:"content"`
 		}
-		if json.Unmarshal(raw, &message) != nil || message.Role != "user" {
+		if json.Unmarshal(raw, &message, jsontext.AllowInvalidUTF8(true)) != nil || message.Role != "user" {
 			continue
 		}
 		content := message.Content
@@ -375,7 +375,7 @@ func openCodeReviewResponse(state *openCodeReviewParserState, record openCodeRev
 			// Successful completion allows another review round to reuse this
 			// stream with a fresh prompt. Invalid task_done calls keep retrying.
 			var args map[string]any
-			if json.Unmarshal([]byte(call.InputJSON), &args) == nil {
+			if json.Unmarshal([]byte(call.InputJSON), &args, jsontext.AllowInvalidUTF8(true)) == nil {
 				value, present := args["state"]
 				if !present || value == "DONE" {
 					delete(state.history, stream)
@@ -483,7 +483,7 @@ func openCodeReviewApplyUsage(message *parser.ParsedMessage, usage *openCodeRevi
 		return
 	}
 	message.ContextTokens = contextTokens
-	raw, err := json.Marshal(values, json.Deterministic(true))
+	raw, err := json.Marshal(values, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err == nil {
 		message.TokenUsage = jsontext.Value(raw)
 	}
@@ -520,7 +520,7 @@ func openCodeReviewArguments(raw jsontext.Value) string {
 		return ""
 	}
 	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if json.Unmarshal(raw, &text, jsontext.AllowInvalidUTF8(true)) == nil {
 		return text
 	}
 	return string(raw)

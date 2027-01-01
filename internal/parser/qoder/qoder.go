@@ -246,11 +246,11 @@ func countQoderCacheOnce(result *parser.ParseResult) error {
 			continue
 		}
 		fields := make(map[string]jsontext.Value)
-		if err := json.Unmarshal(m.TokenUsage, &fields); err != nil {
+		if err := json.Unmarshal(m.TokenUsage, &fields, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return err
 		}
 		fields["input_tokens"] = jsontext.Value(strconv.Itoa(prompt - reads - writes))
-		raw, err := json.Marshal(fields, json.Deterministic(true))
+		raw, err := json.Marshal(fields, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return err
 		}
@@ -362,7 +362,7 @@ func readQoderSessionMeta(path string) qoderSessionMeta {
 		return qoderSessionMeta{}
 	}
 	var meta qoderSessionMeta
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return qoderSessionMeta{}
 	}
 	return meta

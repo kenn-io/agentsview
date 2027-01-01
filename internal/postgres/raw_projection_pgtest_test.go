@@ -44,6 +44,7 @@ func newProjectionFixture(t *testing.T) projectionFixture {
 	require.NoError(t, err)
 	return projectionFixture{f, sink, custody, jobs, objects}
 }
+
 func (f projectionFixture) accept(t *testing.T, device, capture, parent string, providers ...parser.AgentType) (rawsync.CanonicalManifest, rawsync.CommitResult) {
 	t.Helper()
 	provider := parser.AgentCodex
@@ -378,6 +379,7 @@ func TestRawProjectionGenerationAndLeaseFences(t *testing.T) {
 	require.Len(t, messages, 2)
 	assert.Equal(t, "new", messages[0].Content)
 }
+
 func TestRawProjectionExpiredAndSupersededLeases(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"expired", "superseded"} {
@@ -398,6 +400,7 @@ func TestRawProjectionExpiredAndSupersededLeases(t *testing.T) {
 		})
 	}
 }
+
 func TestRawProjectionRollsBackPayloadAndProofWhenCompletionFails(t *testing.T) {
 	t.Parallel()
 	f := newProjectionFixture(t)
@@ -427,6 +430,7 @@ func (f projectionFixture) alias(t *testing.T, m rawsync.CanonicalManifest) stri
 	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT a.alias_id FROM raw_session_public_aliases a JOIN raw_session_branches b ON b.branch_id=a.anchor_branch WHERE b.source_id=$1`, rawSourceID(m)).Scan(&alias))
 	return alias
 }
+
 func TestRawProjectionCohortCurationFollowsAliases(t *testing.T) {
 	t.Parallel()
 	for _, reverse := range []bool{false, true} {

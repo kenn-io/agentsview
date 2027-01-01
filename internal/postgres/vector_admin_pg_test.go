@@ -5,8 +5,9 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"go.kenn.io/agentsview/internal/storage"
 	"testing"
+
+	"go.kenn.io/agentsview/internal/storage"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

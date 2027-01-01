@@ -205,7 +205,7 @@ func ParseVSCodeCopilotData(
 	data []byte, path, project, machine string, agent parser.AgentType,
 ) (*parser.ParsedSession, []parser.ParsedMessage, error) {
 	var session VSCodeCopilotSession
-	if err := json.Unmarshal(data, &session); err != nil {
+	if err := json.Unmarshal(data, &session, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, nil, fmt.Errorf(
 			"unmarshal %s: %w", path, err,
 		)
@@ -414,7 +414,7 @@ func vscodeCopilotMetadataOf(
 		return vscodeCopilotMetadata{}, false
 	}
 	var md vscodeCopilotMetadata
-	if err := json.Unmarshal(req.Result.Metadata, &md); err != nil {
+	if err := json.Unmarshal(req.Result.Metadata, &md, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return vscodeCopilotMetadata{}, false
 	}
 	return md, true
@@ -448,7 +448,7 @@ func parseVSCodeCopilotResponse(
 	items := make([]vscodeCopilotResponseItem, 0, len(raw))
 	for _, r := range raw {
 		var item vscodeCopilotResponseItem
-		if err := json.Unmarshal(r, &item); err != nil {
+		if err := json.Unmarshal(r, &item, jsontext.AllowInvalidUTF8(true)); err != nil {
 			continue
 		}
 		items = append(items, item)
@@ -487,7 +487,7 @@ func parseVSCodeCopilotResponse(
 				}
 				var td vscodeCopilotToolData
 				if len(item.ToolSpecificData) > 0 {
-					_ = json.Unmarshal(item.ToolSpecificData, &td)
+					_ = json.Unmarshal(item.ToolSpecificData, &td, jsontext.AllowInvalidUTF8(true))
 				}
 				tc.InputJSON = extractVSCopilotInputJSON(item.InvocationMessage, item.PastTenseMessage, td)
 				tc.ResultEvents = td.resultEvents(tc.ToolUseID)
@@ -507,11 +507,11 @@ func parseVSCodeCopilotResponse(
 			var thinking string
 			if item.Value.Kind() == '[' {
 				var chunks []string
-				if err := json.Unmarshal(item.Value, &chunks); err != nil {
+				if err := json.Unmarshal(item.Value, &chunks, jsontext.AllowInvalidUTF8(true)); err != nil {
 					continue
 				}
 				thinking = strings.Join(chunks, "")
-			} else if err := json.Unmarshal(item.Value, &thinking); err != nil {
+			} else if err := json.Unmarshal(item.Value, &thinking, jsontext.AllowInvalidUTF8(true)); err != nil {
 				continue
 			}
 			if strings.TrimSpace(thinking) != "" {
@@ -520,7 +520,7 @@ func parseVSCodeCopilotResponse(
 		default:
 			// Markdown has no kind. Keep string values from unknown kinds too.
 			var value string
-			if json.Unmarshal(item.Value, &value) == nil && value != "" {
+			if json.Unmarshal(item.Value, &value, jsontext.AllowInvalidUTF8(true)) == nil && value != "" {
 				response.WriteString(value)
 			}
 		}
@@ -558,14 +558,14 @@ func formatVSCodeReferences(s string, refs []text.Index) string {
 func vscodeReferenceName(raw jsontext.Value) string {
 	var name string
 	if raw.Kind() == '"' {
-		_ = json.Unmarshal(raw, &name)
+		_ = json.Unmarshal(raw, &name, jsontext.AllowInvalidUTF8(true))
 	}
 	return name
 }
 
 func extractVSCodeInlineReference(item vscodeCopilotResponseItem) string {
 	var ref vscodeCopilotInlineReference
-	if err := json.Unmarshal(item.InlineReference, &ref); err != nil {
+	if err := json.Unmarshal(item.InlineReference, &ref, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return ""
 	}
 	label := cmp.Or(vscodeReferenceName(item.Name), vscodeReferenceName(ref.Name))
@@ -723,7 +723,7 @@ func extractVSCopilotInputJSON(
 	if len(result) == 0 {
 		return ""
 	}
-	data, err := json.Marshal(result, json.Deterministic(true))
+	data, err := json.Marshal(result, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return ""
 	}
@@ -739,12 +739,12 @@ func extractInvocationText(raw jsontext.Value) string {
 	}
 	// Try string first
 	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
+	if err := json.Unmarshal(raw, &s, jsontext.AllowInvalidUTF8(true)); err == nil {
 		return s
 	}
 	// Try object with value field
 	var obj vscodeCopilotInvocationMsg
-	if err := json.Unmarshal(raw, &obj); err == nil {
+	if err := json.Unmarshal(raw, &obj, jsontext.AllowInvalidUTF8(true)); err == nil {
 		return obj.Value
 	}
 	return ""
@@ -766,7 +766,7 @@ func ReadVSCodeWorkspaceManifest(hashDir string) string {
 	}
 
 	var ws vscodeCopilotWorkspace
-	if err := json.Unmarshal(data, &ws); err != nil {
+	if err := json.Unmarshal(data, &ws, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return ""
 	}
 
@@ -849,13 +849,13 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 			return nil, fmt.Errorf("read %s: %w", path, err)
 		}
 		var op jsonlOp
-		if err := json.Unmarshal(record, &op); err != nil {
+		if err := json.Unmarshal(record, &op, jsontext.AllowInvalidUTF8(true)); err != nil {
 			continue
 		}
 
 		switch op.Kind {
 		case 0: // Initial
-			if err := json.Unmarshal(op.V, &state); err != nil {
+			if err := json.Unmarshal(op.V, &state, jsontext.AllowInvalidUTF8(true)); err != nil {
 				return nil, fmt.Errorf(
 					"jsonl initial: %w", err,
 				)
@@ -878,7 +878,7 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 				// Decode retained values before applying their projection.
 			}
 			var val any
-			if err := json.Unmarshal(op.V, &val); err != nil {
+			if err := json.Unmarshal(op.V, &val, jsontext.AllowInvalidUTF8(true)); err != nil {
 				continue
 			}
 			if destination == vscodeCopilotDestinationExactResultDetails {
@@ -897,7 +897,7 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 				continue
 			}
 			var items []any
-			if len(op.V) != 0 && json.Unmarshal(op.V, &items) != nil {
+			if len(op.V) != 0 && json.Unmarshal(op.V, &items, jsontext.AllowInvalidUTF8(true)) != nil {
 				continue
 			}
 			if classifyVSCodeCopilotDestination(keys) == vscodeCopilotDestinationExactResultDetails {
@@ -922,7 +922,7 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 		return nil, nil
 	}
 
-	return json.Marshal(state, json.Deterministic(true))
+	return json.Marshal(state, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 }
 
 func readVSCodeCopilotRecord(
@@ -1024,7 +1024,7 @@ func decodeJSONLKeys(raw []jsontext.Value) []string {
 	keys := make([]string, len(raw))
 	for i, r := range raw {
 		var s string
-		if err := json.Unmarshal(r, &s); err == nil {
+		if err := json.Unmarshal(r, &s, jsontext.AllowInvalidUTF8(true)); err == nil {
 			keys[i] = s
 			continue
 		}

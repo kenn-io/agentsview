@@ -2,6 +2,7 @@ package commandcode
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -271,7 +272,7 @@ func loadCommandCodeMeta(path string) commandCodeMeta {
 		return commandCodeMeta{}
 	}
 	var meta commandCodeMeta
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return commandCodeMeta{}
 	}
 	return meta

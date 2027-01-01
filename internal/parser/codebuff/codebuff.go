@@ -8,6 +8,7 @@ package codebuff
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -369,7 +370,7 @@ func readCodebuffRunState(path string) (codebuffRunState, error) {
 	}
 	rs.Skills = parseCodebuffSkills(data)
 	var wire codebuffWireRunState
-	if err := json.Unmarshal(data, &wire); err == nil {
+	if err := json.Unmarshal(data, &wire, jsontext.AllowInvalidUTF8(true)); err == nil {
 		rs.Wire = &wire
 	}
 	return rs, nil

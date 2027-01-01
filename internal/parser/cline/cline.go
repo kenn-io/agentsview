@@ -184,7 +184,7 @@ func parseClineSessionWithTeammates(
 	}
 
 	var meta clineSessionMetadata
-	if err := json.Unmarshal(metaData, &meta); err != nil {
+	if err := json.Unmarshal(metaData, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, fmt.Errorf("parsing cline metadata: %w", err)
 	}
 
@@ -448,10 +448,12 @@ func parseClineMessages(
 	}
 
 	var rawFile clineMessagesFile
-	if err := json.Unmarshal(data, &rawFile); err != nil {
+	if err := json.Unmarshal(data, &rawFile, jsontext.AllowInvalidUTF8(
 		// Fallback: try unmarshaling as raw slice of messages
+		true)); err != nil {
+
 		var slice []clineRawMessage
-		if err2 := json.Unmarshal(data, &slice); err2 != nil {
+		if err2 := json.Unmarshal(data, &slice, jsontext.AllowInvalidUTF8(true)); err2 != nil {
 			return nil, 0, time.Time{}, fmt.Errorf("parsing cline messages: %w", err)
 		}
 		rawFile.Messages = slice
@@ -530,7 +532,7 @@ func parseClineRawMessages(
 				}
 				if block.Name == "skills" || block.Name == "skill" || block.Name == "Skill" {
 					var inputMap map[string]any
-					if json.Unmarshal(block.Input, &inputMap) == nil {
+					if json.Unmarshal(block.Input, &inputMap, jsontext.AllowInvalidUTF8(true)) == nil {
 						if sk, ok := inputMap["skill"].(string); ok && sk != "" {
 							tc.SkillName = sk
 						} else if name, ok := inputMap["name"].(string); ok && name != "" {
@@ -684,7 +686,7 @@ func parseClineRawMessages(
 					"cache_read_input_tokens":     rawMsg.Metrics.CacheReadTokens,
 					"cache_creation_input_tokens": rawMsg.Metrics.CacheWriteTokens,
 				}
-				if j, err := json.Marshal(normalized, json.Deterministic(true)); err == nil {
+				if j, err := json.Marshal(normalized, json.Deterministic(true), jsontext.AllowInvalidUTF8(true)); err == nil {
 					msg.TokenUsage = j
 				}
 			}
@@ -814,7 +816,7 @@ func parseClineTeammates(
 			return nil, nil, fmt.Errorf("reading cline teammate %s: %w", teammatePath, err)
 		}
 		var rawFile clineMessagesFile
-		if err := json.Unmarshal(data, &rawFile); err != nil {
+		if err := json.Unmarshal(data, &rawFile, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return nil, nil, fmt.Errorf("parsing cline teammate %s: %w", teammatePath, err)
 		}
 		var subagent string
@@ -940,7 +942,7 @@ func extractClineAgentID(inputJSON string) string {
 	var input struct {
 		AgentID string `json:"agentId"`
 	}
-	if err := json.Unmarshal([]byte(inputJSON), &input); err == nil && input.AgentID != "" {
+	if err := json.Unmarshal([]byte(inputJSON), &input, jsontext.AllowInvalidUTF8(true)); err == nil && input.AgentID != "" {
 		return input.AgentID
 	}
 	return ""
@@ -982,12 +984,12 @@ func parseClineToolResultContent(raw jsontext.Value) (string, bool) {
 		return "", false
 	}
 	var str string
-	if err := json.Unmarshal(raw, &str); err == nil {
+	if err := json.Unmarshal(raw, &str, jsontext.AllowInvalidUTF8(true)); err == nil {
 		return strings.TrimSpace(str), false
 	}
 
 	var items []map[string]any
-	if err := json.Unmarshal(raw, &items); err == nil {
+	if err := json.Unmarshal(raw, &items, jsontext.AllowInvalidUTF8(true)); err == nil {
 		var parts []string
 		hasError := false
 		for _, item := range items {
@@ -1021,7 +1023,7 @@ func parseClineToolResultContent(raw jsontext.Value) (string, bool) {
 	}
 
 	var item map[string]any
-	if err := json.Unmarshal(raw, &item); err == nil {
+	if err := json.Unmarshal(raw, &item, jsontext.AllowInvalidUTF8(true)); err == nil {
 		var parts []string
 		hasError := false
 		if item["type"] == "image" {

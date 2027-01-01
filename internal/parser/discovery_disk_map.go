@@ -330,7 +330,7 @@ func (m *DiscoveryDiskMap) decodeGeminiProjects(ctx context.Context, path string
 			}
 			absolutePath := key.String()
 			var name string
-			if err := json.UnmarshalDecode(dec, &name); err != nil {
+			if err := json.UnmarshalDecode(dec, &name, jsontext.AllowInvalidUTF8(true)); err != nil {
 				return err
 			}
 			if err := m.addGeminiPath(ctx, absolutePath, name, true); err != nil {
@@ -346,7 +346,7 @@ func (m *DiscoveryDiskMap) decodeGeminiTrustedFolders(ctx context.Context, path 
 	return decodeJSONArrayField(path, "trustedFolders", func(dec *jsontext.Decoder) error {
 		for dec.PeekKind() != jsontext.KindEndArray {
 			var folder string
-			if err := json.UnmarshalDecode(dec, &folder); err != nil {
+			if err := json.UnmarshalDecode(dec, &folder, jsontext.AllowInvalidUTF8(true)); err != nil {
 				return err
 			}
 			if err := m.addGeminiPath(ctx, folder, "", false); err != nil {
@@ -381,7 +381,7 @@ func decodeJSONField(
 		return err
 	}
 	defer file.Close()
-	dec := jsontext.NewDecoder(file)
+	dec := jsontext.NewDecoder(file, jsontext.AllowInvalidUTF8(true))
 	if _, err := dec.ReadToken(); err != nil {
 		return err
 	}

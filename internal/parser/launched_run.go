@@ -169,7 +169,7 @@ func launchedOutputIDs(agent, output string) []string {
 			SessionID string `json:"session_id"`
 			ThreadID  string `json:"thread_id"`
 		}
-		if !strings.HasPrefix(line, "{") || jsonv2.Unmarshal([]byte(line), &event) != nil {
+		if !strings.HasPrefix(line, "{") || jsonv2.Unmarshal([]byte(line), &event, jsontext.AllowInvalidUTF8(true)) != nil {
 			continue
 		}
 		if agent == "codex" && event.Type == "thread.started" && LaunchedValidID.MatchString(event.ThreadID) {
@@ -257,7 +257,7 @@ func LiteralCommands(input string) []string {
 // ShellInputCommands decodes shell text, code-mode scripts, and argv-list
 // tool inputs.
 func ShellInputCommands(input string) ([]string, bool) {
-	if !jsontext.Value(input).IsValid() {
+	if !jsontext.Value(input).IsValid(jsontext.AllowInvalidUTF8(true)) {
 		if CodeModeToolCallRE.MatchString(input) {
 			return LiteralCommands(input), true
 		}
@@ -269,16 +269,16 @@ func ShellInputCommands(input string) ([]string, bool) {
 		Cmd         string         `json:"cmd"`
 		Commands    []string       `json:"commands"`
 	}
-	if jsonv2.Unmarshal([]byte(input), &payload) != nil {
+	if jsonv2.Unmarshal([]byte(input), &payload, jsontext.AllowInvalidUTF8(true)) != nil {
 		return nil, false
 	}
 	if len(payload.Command) > 0 && string(payload.Command) != "null" {
 		var command string
-		if jsonv2.Unmarshal(payload.Command, &command) == nil {
+		if jsonv2.Unmarshal(payload.Command, &command, jsontext.AllowInvalidUTF8(true)) == nil {
 			return []string{command}, true
 		}
 		var argv []string
-		if jsonv2.Unmarshal(payload.Command, &argv) != nil || len(argv) == 0 {
+		if jsonv2.Unmarshal(payload.Command, &argv, jsontext.AllowInvalidUTF8(true)) != nil || len(argv) == 0 {
 			return nil, false
 		}
 		for i, arg := range argv {

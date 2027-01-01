@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -315,7 +316,7 @@ func (p *codexProvider) DecodeActivityHint(line []byte) (parser.ActivityHint, bo
 		SessionID string `json:"session_id"`
 		Timestamp int64  `json:"ts"`
 	}
-	if json.Unmarshal(line, &row) != nil ||
+	if json.Unmarshal(line, &row, jsontext.AllowInvalidUTF8(true)) != nil ||
 		!isCodexHistorySessionID(row.SessionID) ||
 		row.Timestamp <= 0 {
 		return parser.ActivityHint{}, false

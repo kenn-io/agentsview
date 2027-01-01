@@ -62,11 +62,11 @@ const (
 func GeminiAppsTime(raw jsontext.Value) (time.Time, bool) {
 	// Both values fit a float64 exactly inside the accepted range.
 	var pair []jsontext.Value
-	if json.Unmarshal(raw, &pair) != nil || len(pair) < 2 {
+	if json.Unmarshal(raw, &pair, jsontext.AllowInvalidUTF8(true)) != nil || len(pair) < 2 {
 		return time.Time{}, false
 	}
 	var seconds, nanos float64
-	if json.Unmarshal(pair[0], &seconds) != nil || json.Unmarshal(pair[1], &nanos) != nil ||
+	if json.Unmarshal(pair[0], &seconds, jsontext.AllowInvalidUTF8(true)) != nil || json.Unmarshal(pair[1], &nanos, jsontext.AllowInvalidUTF8(true)) != nil ||
 		seconds != float64(int64(seconds)) || seconds < geminiMinEpoch || seconds > geminiMaxEpoch ||
 		nanos != float64(int64(nanos)) || nanos < 0 || nanos >= float64(time.Second) {
 		return time.Time{}, false
@@ -79,7 +79,7 @@ func GeminiAppsTime(raw jsontext.Value) (time.Time, bool) {
 // sync skips.
 func ParseGeminiAppsWebConversation(data []byte) (parser.ParseResult, error) {
 	var conv GeminiAppsWebConversation
-	if err := json.Unmarshal(data, &conv); err != nil {
+	if err := json.Unmarshal(data, &conv, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return parser.ParseResult{}, fmt.Errorf("decoding Gemini Apps conversation: %w", err)
 	}
 	if !ValidGeminiAppsChatID(conv.ID) {
@@ -88,7 +88,7 @@ func ParseGeminiAppsWebConversation(data []byte) (parser.ParseResult, error) {
 	var turns []jsontext.Value
 	for _, page := range conv.Turns {
 		var pageTurns []jsontext.Value
-		if err := json.Unmarshal(page, &pageTurns); err != nil {
+		if err := json.Unmarshal(page, &pageTurns, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return parser.ParseResult{}, ErrGeminiAppsWebFormat
 		}
 		turns = append(turns, pageTurns...)
@@ -98,7 +98,7 @@ func ParseGeminiAppsWebConversation(data []byte) (parser.ParseResult, error) {
 	// Pages arrive newest first, so walk the combined list backwards.
 	for _, raw := range slices.Backward(turns) {
 		var turn []jsontext.Value
-		if err := json.Unmarshal(raw, &turn); err != nil || len(turn) <= geminiTurnReply {
+		if err := json.Unmarshal(raw, &turn, jsontext.AllowInvalidUTF8(true)); err != nil || len(turn) <= geminiTurnReply {
 			return parser.ParseResult{}, ErrGeminiAppsWebFormat
 		}
 		timestamp := geminiTurnTime(turn)
@@ -158,12 +158,12 @@ func ParseGeminiAppsWebConversation(data []byte) (parser.ParseResult, error) {
 // attachment) still counts.
 func GeminiAppsWebPending(data []byte) bool {
 	var conv GeminiAppsWebConversation
-	if json.Unmarshal(data, &conv) != nil {
+	if json.Unmarshal(data, &conv, jsontext.AllowInvalidUTF8(true)) != nil {
 		return false
 	}
 	for _, page := range conv.Turns {
 		var turns [][]jsontext.Value
-		if json.Unmarshal(page, &turns) != nil {
+		if json.Unmarshal(page, &turns, jsontext.AllowInvalidUTF8(true)) != nil {
 			return false
 		}
 		if len(turns) > 0 {
@@ -192,8 +192,8 @@ func geminiTurnTime(turn []jsontext.Value) time.Time {
 func geminiSelectedReply(turn []jsontext.Value) (draft, text string) {
 	var reply []jsontext.Value
 	var candidates []jsontext.Value
-	if json.Unmarshal(turn[geminiTurnReply], &reply) != nil || len(reply) == 0 ||
-		json.Unmarshal(reply[0], &candidates) != nil || len(candidates) == 0 {
+	if json.Unmarshal(turn[geminiTurnReply], &reply, jsontext.AllowInvalidUTF8(true)) != nil || len(reply) == 0 ||
+		json.Unmarshal(reply[0], &candidates, jsontext.AllowInvalidUTF8(true)) != nil || len(candidates) == 0 {
 		return "", ""
 	}
 	selected := geminiString(turn[geminiTurnReply], geminiReplySelected)
@@ -212,13 +212,13 @@ func geminiSelectedReply(turn []jsontext.Value) (draft, text string) {
 func geminiString(raw jsontext.Value, path ...int) string {
 	for _, index := range path {
 		var items []jsontext.Value
-		if json.Unmarshal(raw, &items) != nil || index >= len(items) {
+		if json.Unmarshal(raw, &items, jsontext.AllowInvalidUTF8(true)) != nil || index >= len(items) {
 			return ""
 		}
 		raw = items[index]
 	}
 	var text string
-	if json.Unmarshal(raw, &text) != nil {
+	if json.Unmarshal(raw, &text, jsontext.AllowInvalidUTF8(true)) != nil {
 		return ""
 	}
 	return text

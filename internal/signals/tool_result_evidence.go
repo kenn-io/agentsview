@@ -106,7 +106,7 @@ func isImageOnlyJSON(content string) bool {
 		if content[len(content)-1] != ']' {
 			return false
 		}
-		dec := jsontext.NewDecoder(strings.NewReader(content))
+		dec := jsontext.NewDecoder(strings.NewReader(content), jsontext.AllowInvalidUTF8(true))
 		tok, err := dec.ReadToken()
 		if err != nil || tok.Kind() != '[' {
 			return false
@@ -137,7 +137,7 @@ func isImageOnlyJSON(content string) bool {
 		if content[len(content)-1] != '}' {
 			return false
 		}
-		dec := jsontext.NewDecoder(strings.NewReader(content))
+		dec := jsontext.NewDecoder(strings.NewReader(content), jsontext.AllowInvalidUTF8(true))
 		raw, err := dec.ReadValue()
 		if err != nil {
 			return false
@@ -155,12 +155,12 @@ func isImageOnlyJSON(content string) bool {
 
 func classifyResultBlock(raw jsontext.Value) (image, text, ok bool) {
 	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+	if err := json.Unmarshal(raw, &fields, jsontext.AllowInvalidUTF8(true)); err != nil || fields == nil {
 		return false, false, false
 	}
 	var kind string
 	if value, found := fields["type"]; found {
-		if err := json.Unmarshal(value, &kind); err != nil {
+		if err := json.Unmarshal(value, &kind, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return false, false, false
 		}
 	}
@@ -170,7 +170,7 @@ func classifyResultBlock(raw jsontext.Value) (image, text, ok bool) {
 	case "input_text", "output_text", "text":
 		var value string
 		if rawText, found := fields["text"]; found {
-			if err := json.Unmarshal(rawText, &value); err != nil {
+			if err := json.Unmarshal(rawText, &value, jsontext.AllowInvalidUTF8(true)); err != nil {
 				return false, false, false
 			}
 		}

@@ -86,7 +86,7 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 	r io.Reader,
 	onConversation func(parser.ParseResult, error) error,
 ) error {
-	dec := jsontext.NewDecoder(r)
+	dec := jsontext.NewDecoder(r, jsontext.AllowInvalidUTF8(true))
 
 	tok, err := dec.ReadToken()
 	if err != nil {
@@ -104,7 +104,7 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 
 		var conv claudeAIConversation
 		var result parser.ParseResult
-		err = json.Unmarshal(raw, &conv)
+		err = json.Unmarshal(raw, &conv, jsontext.AllowInvalidUTF8(true))
 		if err == nil {
 			if len(conv.Messages) == 0 || !validExportedChatID(conv.UUID) {
 				continue
@@ -114,9 +114,9 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 			// The invalid field may precede the UUID or name. A field
 			// that is itself invalid stays empty.
 			var fields map[string]jsontext.Value
-			if json.Unmarshal(raw, &fields) == nil {
-				_ = json.Unmarshal(fields["uuid"], &conv.UUID)
-				_ = json.Unmarshal(fields["name"], &conv.Name)
+			if json.Unmarshal(raw, &fields, jsontext.AllowInvalidUTF8(true)) == nil {
+				_ = json.Unmarshal(fields["uuid"], &conv.UUID, jsontext.AllowInvalidUTF8(true))
+				_ = json.Unmarshal(fields["name"], &conv.Name, jsontext.AllowInvalidUTF8(true))
 			}
 		}
 		if err != nil {
@@ -134,7 +134,7 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 // ParseClaudeAIDetail selects the visible branch of a browser-fetched chat.
 func ParseClaudeAIDetail(data []byte) (parser.ParseResult, error) {
 	var conv *claudeAIConversation
-	if err := json.Unmarshal(data, &conv); err != nil {
+	if err := json.Unmarshal(data, &conv, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return parser.ParseResult{}, err
 	}
 	if conv == nil || !validExportedChatID(conv.UUID) || len(conv.Messages) == 0 {
@@ -279,7 +279,7 @@ func buildClaudeAttachmentText(
 func selectedClaudeAIPath(conv claudeAIConversation) ([]claudeAIMessage, error) {
 	const root = "00000000-0000-4000-8000-000000000000"
 	var leaf string
-	if json.Unmarshal(conv.CurrentLeaf, &leaf) != nil || leaf == "" || leaf == root {
+	if json.Unmarshal(conv.CurrentLeaf, &leaf, jsontext.AllowInvalidUTF8(true)) != nil || leaf == "" || leaf == root {
 		return nil, errors.New("expected current_leaf_message_uuid string naming a message")
 	}
 	byID := make(map[string]claudeAIMessage, len(conv.Messages))
@@ -305,7 +305,7 @@ func selectedClaudeAIPath(conv claudeAIConversation) ([]claudeAIMessage, error) 
 			break
 		}
 		var parent string
-		if m.Parent.Kind() != jsontext.KindString || json.Unmarshal(m.Parent, &parent) != nil {
+		if m.Parent.Kind() != jsontext.KindString || json.Unmarshal(m.Parent, &parent, jsontext.AllowInvalidUTF8(true)) != nil {
 			return nil, fmt.Errorf("message %s's parent must be a string", m.UUID)
 		}
 		id = parent

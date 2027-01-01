@@ -862,6 +862,9 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 			break
 		}
 		if !gjson.Valid(line) {
+			for _, rec := range parser.RecoverTrailingJSONObjects(line) {
+				b.processLine(ctx, rec)
+			}
 			continue
 		}
 		b.processLine(ctx, line)

@@ -2399,7 +2399,7 @@ func InferTokenPresence(
 	}
 
 	var payload map[string]jsontext.Value
-	if err := json.Unmarshal(tokenUsage, &payload); err != nil {
+	if err := json.Unmarshal(tokenUsage, &payload, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return hasContext, hasOutput
 	}
 

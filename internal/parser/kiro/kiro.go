@@ -435,7 +435,7 @@ func (p *kiroProvider) parseCurrentSessionContext(
 			if !isKiroSubagentID(subID) {
 				continue
 			}
-			input, err := json.Marshal(kiroSubagentInput{SubagentType: payload.Get("subAgentName").Str, Description: payload.Get("explanation").Str, Prompt: payload.Get("prompt").Str})
+			input, err := json.Marshal(kiroSubagentInput{SubagentType: payload.Get("subAgentName").Str, Description: payload.Get("explanation").Str, Prompt: payload.Get("prompt").Str}, jsontext.AllowInvalidUTF8(true))
 			if err != nil {
 				return nil, nil, fmt.Errorf("encode Kiro subagent input in %s: %w", path, err)
 			}

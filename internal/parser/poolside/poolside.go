@@ -210,7 +210,7 @@ func parsePoolsideSession(
 		}
 
 		var event poolsideEvent
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
+		if err := json.Unmarshal([]byte(line), &event, jsontext.AllowInvalidUTF8(true)); err != nil {
 			malformedLines++
 			lastLineWasMalformed = true
 			continue
@@ -343,7 +343,7 @@ func parsePoolsideSession(
 					var args struct {
 						Cmd string `json:"cmd"`
 					}
-					if json.Unmarshal(tc.Args, &args) == nil && args.Cmd != "" {
+					if json.Unmarshal(tc.Args, &args, jsontext.AllowInvalidUTF8(true)) == nil && args.Cmd != "" {
 						pendingShellCmds[tc.ID] = args.Cmd
 					}
 				}
@@ -353,7 +353,7 @@ func parsePoolsideSession(
 					var args struct {
 						ShellID string `json:"shell_id"`
 					}
-					if json.Unmarshal(tc.Args, &args) == nil && args.ShellID != "" {
+					if json.Unmarshal(tc.Args, &args, jsontext.AllowInvalidUTF8(true)) == nil && args.ShellID != "" {
 						if cmd, ok := shellIDToCmd[args.ShellID]; ok {
 							// Create enriched input JSON with the original command.
 							enriched := map[string]any{
@@ -361,7 +361,7 @@ func parsePoolsideSession(
 								"cmd":      cmd,
 							}
 							if data, err := json.Marshal(
-								enriched, json.Deterministic(true),
+								enriched, json.Deterministic(true), jsontext.AllowInvalidUTF8(true),
 							); err == nil {
 								inputJSON = string(data)
 							}

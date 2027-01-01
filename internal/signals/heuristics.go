@@ -2,6 +2,7 @@ package signals
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"regexp"
@@ -928,7 +929,7 @@ func unretainedInputKey(c ToolCallRow) string {
 // CommandText extracts a shell script from stored tool input.
 func CommandText(inputJSON string) string {
 	var payload map[string]any
-	if err := json.Unmarshal([]byte(inputJSON), &payload); err != nil {
+	if err := json.Unmarshal([]byte(inputJSON), &payload, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return inputJSON
 	}
 	for _, key := range []string{"command", "cmd"} {
