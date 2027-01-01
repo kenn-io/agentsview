@@ -154,21 +154,18 @@ func TestStatusClientResponses(t *testing.T) {
 	}
 
 	t.Run("transport failure", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/api/v1/raw-sync/tokens" {
-				writeStatusToken(w, 1, "device-a")
-				return
-			}
-			writeStatusJSON(w, rawsync.Status{})
+		server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			// Abort the request while keeping the port bound so another test
+			// cannot replace the transport failure with an HTTP response.
+			panic(http.ErrAbortHandler)
 		}))
-		baseURL := server.URL
-		server.Close()
+		t.Cleanup(server.Close)
 		client, err := NewStatusClient(Config{
-			BaseURL: baseURL, DeviceID: "device-a", Credential: "credential-value",
+			BaseURL: server.URL, DeviceID: "device-a", Credential: "credential-value",
 		})
 		require.NoError(t, err)
 		_, err = client.Status(t.Context())
-		require.Error(t, err)
+		require.ErrorIs(t, err, io.EOF)
 		var apiErr APIError
 		assert.False(t, AsAPIError(err, &apiErr))
 	})
