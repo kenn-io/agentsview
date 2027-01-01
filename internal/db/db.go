@@ -6523,8 +6523,8 @@ func (db *DB) CloseWriter() error {
 		}
 		pending = append(pending, old)
 	}
-	// sql.DB.Close does not wait for checked-out connections: a stats or
-	// git-cache query that snapshotted the writer handle may still hold the
+	// sql.DB.Close does not wait for checked-out connections: a caller
+	// that kept a reference to the old pool may still hold the
 	// single writer connection. The caller releases write ownership (the
 	// flock) once this returns, so an undrained connection would overlap
 	// with the worker's writes. Per the failure posture above, a drain
