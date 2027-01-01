@@ -311,4 +311,44 @@ func TestListFrictionPatternsPrefersExactMatchOverEarlierPrefixMatch(t *testing.
 	AttachPatternSources(pats, []db.FrictionFinding{backfilledB, backfilledA}, byFP, bySession)
 	assert.Contains(t, pats[0].Masked().Title, "AKIA…PLJM alpha")
 	assert.Contains(t, pats[1].Masked().Title, "AKIA…ZZZZ beta")
+
+	// When two truncated pre-v12 patterns share an ordinal and masked prefix and
+	// both hashes change on v12 backfill, mask the truncated secret tail without
+	// borrowing the other error's suffix.
+	const sessionID3 = "claude:s-both-truncated"
+	truncPre := strings.Repeat("x", 60) + " token="
+	truncOldA := db.FrictionFinding{
+		SessionID: sessionID3, Kind: "error", Detector: "error", ToolName: "Bash",
+		MessageOrdinal: new(0), Text: truncPre + keyA + " alpha",
+	}
+	truncOldB := db.FrictionFinding{
+		SessionID: sessionID3, Kind: "error", Detector: "error", ToolName: "Bash",
+		MessageOrdinal: new(0), Text: truncPre + keyB + " beta",
+	}
+	truncNewA := truncOldA
+	truncNewA.Text = truncPre + "AKIA…PLJM alpha"
+	truncNewA.Title = truncNewA.CanonicalTitle()
+	truncNewA.Fingerprint = "fl1:v12-trunc-a"
+	truncNewB := truncOldB
+	truncNewB.Text = truncPre + "AKIA…ZZZZ beta"
+	truncNewB.Title = truncNewB.CanonicalTitle()
+	truncNewB.Fingerprint = "fl1:v12-trunc-b"
+
+	truncPats := []FrictionPattern{
+		{Fingerprint: "fl1:v11-trunc-a", Kind: "error", Title: truncOldA.CanonicalTitle(), LastSubjectID: sessionID3, LastOrdinal: new(0)},
+		{Fingerprint: "fl1:v11-trunc-b", Kind: "error", Title: truncOldB.CanonicalTitle(), LastSubjectID: sessionID3, LastOrdinal: new(0)},
+	}
+	require.Contains(t, truncPats[0].Title, keyA[:13], "precondition: raw 13-char prefix present before masking")
+	require.Contains(t, truncPats[1].Title, keyB[:13], "precondition: raw 13-char prefix present before masking")
+
+	_, byFP3, bySession3 := PatternSourceLookup(truncPats)
+	AttachPatternSources(truncPats, []db.FrictionFinding{truncNewB, truncNewA}, byFP3, bySession3)
+	for i, p := range truncPats {
+		got := p.Masked().Title
+		assert.Equal(t, "[friction/error] Bash: "+truncPre+"AKIA…", got, "pattern %d", i)
+		assert.NotContains(t, got, keyA[:8], "pattern %d leaked keyA prefix", i)
+		assert.NotContains(t, got, keyB[:8], "pattern %d leaked keyB prefix", i)
+		assert.NotContains(t, got, "PLJM", "pattern %d borrowed keyA suffix", i)
+		assert.NotContains(t, got, "ZZZZ", "pattern %d borrowed keyB suffix", i)
+	}
 }

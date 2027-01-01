@@ -49,6 +49,10 @@ type FrictionPattern struct {
 	// SourceFinding holds the unmasked text of the latest matching finding when
 	// available so Masked() can redact before the 80-rune title cut.
 	SourceFinding *db.FrictionFinding `json:"-"`
+	// ambiguousMaskedTitle holds a conservatively masked title when multiple
+	// distinct findings match a truncated pre-v12 pattern prefix, avoiding both
+	// leaking the truncated secret tail and substituting another error's title.
+	ambiguousMaskedTitle string
 }
 
 // Masked returns the pattern with detected secrets in its title masked. When
@@ -62,6 +66,10 @@ func (p FrictionPattern) Masked() FrictionPattern {
 			p.Title = canonical
 			return p
 		}
+	}
+	if p.ambiguousMaskedTitle != "" {
+		p.Title = secrets.Redact(p.ambiguousMaskedTitle)
+		return p
 	}
 	p.Title = secrets.Redact(p.Title)
 	return p
@@ -475,6 +483,7 @@ func AttachPatternSources(patterns []FrictionPattern, findings []db.FrictionFind
 			}
 			var matched *db.FrictionFinding
 			var matchTitle string
+			minCut := -1
 			ambiguous := false
 			for _, fi := range candIdxs {
 				f := &findings[fi]
@@ -482,20 +491,28 @@ func AttachPatternSources(patterns []FrictionPattern, findings []db.FrictionFind
 					continue
 				}
 				mt := maskedTitle(fi)
-				if !titleMatchesMaskedPrefix(p.Title, mt) {
+				cut := maskedTitlePrefixCut(p.Title, mt)
+				if cut < 0 {
 					continue
 				}
 				if matched == nil {
 					matched = f
 					matchTitle = mt
+					minCut = cut
 				} else if mt != matchTitle {
 					ambiguous = true
-					break
+					if cut < minCut {
+						minCut = cut
+					}
 				}
 			}
-			if matched != nil && !ambiguous {
-				copied := *matched
-				p.SourceFinding = &copied
+			if matched != nil {
+				if !ambiguous {
+					copied := *matched
+					p.SourceFinding = &copied
+				} else {
+					p.ambiguousMaskedTitle = p.Title[:minCut] + "…"
+				}
 			}
 		}
 	}
@@ -508,14 +525,21 @@ func sameOptionalInt(a, b *int) bool {
 	return a != nil && b != nil && *a == *b
 }
 
-func titleMatchesMaskedPrefix(storedTitle, maskedTitle string) bool {
+func maskedTitlePrefixCut(storedTitle, maskedTitle string) int {
 	cut := -1
 	for _, marker := range []string{"…", "[redacted", "•"} {
 		if i := strings.Index(maskedTitle, marker); i >= 0 && (cut < 0 || i < cut) {
 			cut = i
 		}
 	}
-	return cut > 0 && strings.HasPrefix(storedTitle, maskedTitle[:cut])
+	if cut > 0 && strings.HasPrefix(storedTitle, maskedTitle[:cut]) {
+		return cut
+	}
+	return -1
+}
+
+func titleMatchesMaskedPrefix(storedTitle, maskedTitle string) bool {
+	return maskedTitlePrefixCut(storedTitle, maskedTitle) > 0
 }
 
 func (store *Friction) attachPatternSourceChunk(
