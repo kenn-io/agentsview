@@ -2878,6 +2878,7 @@ type IncrementalSessionUpdate struct {
 	// LateHookOrdinals gives the stored ordinal each leading hook precedes.
 	// Other appended messages already have their final ordinals.
 	LateHookOrdinals []int
+	PRLinks          []PRLink
 	// SignalMaintainer, when set, computes the incremental signal/secret
 	// delta inside the write transaction (after messages and result
 	// updates are applied). nil keeps the legacy behavior: signals are

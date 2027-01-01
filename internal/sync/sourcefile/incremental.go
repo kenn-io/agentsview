@@ -127,6 +127,7 @@ func (fp *Processor) TryProviderIncrementalAppend(
 	}
 	var prefixReserved, prefixNeeded bool
 	var lateHooks []int
+	var prLinks []parser.PRLink
 	var sidecarSizes map[string]int64
 	parseFn := func(
 		_ string, inc *db.IncrementalInfo,
@@ -200,6 +201,7 @@ func (fp *Processor) TryProviderIncrementalAppend(
 			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, nil
 		default:
 			if providerAgent == parser.AgentClaude {
+				prLinks = outcome.PRLinks
 				var err error
 				lateHooks, err = fp.claudeHookPositions(ctx, inc, outcome.Messages, stored.tailTimestamp)
 				if err != nil {
@@ -250,6 +252,7 @@ func (fp *Processor) TryProviderIncrementalAppend(
 		)
 		if ok && result.Incremental != nil {
 			result.Incremental.LateHookOrdinals = lateHooks
+			result.Incremental.PRLinks = prLinks
 		}
 		return result, ok
 	}

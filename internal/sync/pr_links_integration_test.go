@@ -42,10 +42,13 @@ func TestIncrementalSync_ClaudePRLinkAppends(t *testing.T) {
 		[]string{"https://github.com/owner/repo/pull/1"},
 		storedPRURLs(t, env.DB, "pr-link-append"))
 
-	// A new link reaches the session through a full reparse.
+	// A structured link can arrive without any new message rows.
 	appendClaudeSplitLines(t, path, prLink("2"))
 	env.Engine.SyncPaths([]string{path})
-	assert.Contains(t, logs.String(), "full parse claude "+path+": new PR link")
+	sess, err := env.DB.GetSessionFull(t.Context(), "pr-link-append")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.True(t, sess.LastWriteIncremental)
 	assert.Equal(t, []string{
 		"https://github.com/owner/repo/pull/1",
 		"https://github.com/owner/repo/pull/2",

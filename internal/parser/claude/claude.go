@@ -1096,6 +1096,7 @@ type claudeIncrementalScan struct {
 	storedSessionName *string
 	// storedPRLinks contains the normalized pull request URLs already persisted.
 	storedPRLinks map[string]struct{}
+	newPRLinks    *parser.PRLinkCollector
 	// persistedSizes bounds each saved tool output to the size captured for
 	// it before the parse; nil leaves reads at the 16 MiB cap.
 	persistedSizes map[string]int64
@@ -1125,7 +1126,6 @@ func claudeParseSessionFrom(
 		appendedAITitle        string
 		sawSessionIdentityEdit bool
 		appendedCustomTitle    string
-		sawNewPRLink           bool
 		sessionTotal           *parser.ParsedSessionTotal
 	)
 
@@ -1188,9 +1188,9 @@ func claudeParseSessionFrom(
 				return
 			}
 			if entryType == "pr-link" {
-				if link, ok := claudePRLink([]byte(line)); ok {
+				if link, ok := claudePRLink([]byte(line)); ok && scan.newPRLinks != nil {
 					if _, stored := scan.storedPRLinks[link.URL]; !stored {
-						sawNewPRLink = true
+						scan.newPRLinks.Add(link)
 					}
 				}
 				return
@@ -1307,9 +1307,6 @@ func claudeParseSessionFrom(
 	}
 	if sawSessionIdentityEdit {
 		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "session identity changed")
-	}
-	if sawNewPRLink {
-		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new PR link")
 	}
 	// Queue/progress events can repair subagent linkage on an already-stored
 	// tool call. Carry those mappings through the existing atomic incremental

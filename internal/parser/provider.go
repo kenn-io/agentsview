@@ -1199,7 +1199,7 @@ type IncrementalRequest struct {
 	// still-empty stored name, and on an appended custom-title only when it
 	// differs from the stored name. nil keeps the append incremental.
 	StoredSessionName *string
-	// StoredPRLinks lets repeated PR URLs stay incremental; nil reparses any appended valid pr-link.
+	// StoredPRLinks contains structured PR URLs that are already archived.
 	StoredPRLinks map[string]struct{}
 	// PersistedToolResultSizes bounds each saved tool output a Claude parse
 	// resolves to the size the engine reserved memory for. A larger output is
@@ -1223,6 +1223,7 @@ type IncrementalRequest struct {
 
 // IncrementalOutcome is the append-only parse output.
 type IncrementalOutcome struct {
+	PRLinks                  []PRLink
 	SessionID                string
 	Messages                 []ParsedMessage
 	SubagentLinks            []ClaudeSubagentLink

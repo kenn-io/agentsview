@@ -1958,6 +1958,11 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 
 	var replaced *messageRangeTotals
 	var pendingRecallRevocations RecallEvidenceRevocationEvents
+	if len(update.PRLinks) != 0 {
+		if err := appendStructuredPRLinksTx(tx, sessionID, update.PRLinks); err != nil {
+			return false, err
+		}
+	}
 	if positions := update.LateHookOrdinals; len(positions) > 0 {
 		if update.ReplaceFromOrdinal != nil || len(positions) > len(msgs) {
 			return false, errors.New("invalid late hook positions")

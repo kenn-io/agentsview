@@ -372,6 +372,7 @@ func claudeIncrementalScanFor(req parser.IncrementalRequest) claudeIncrementalSc
 		storedTailTimestamp:       req.StoredTailTimestamp,
 		storedSessionName:         req.StoredSessionName,
 		storedPRLinks:             req.StoredPRLinks,
+		newPRLinks:                &parser.PRLinkCollector{},
 		persistedSizes:            req.PersistedToolResultSizes,
 	}
 }
@@ -409,11 +410,12 @@ func (p *claudeProvider) ParseIncremental(
 		return parser.IncrementalOutcome{ForceReplace: true, FullParseReason: "sibling subagent transcript"},
 			parser.IncrementalNeedsFullParse, nil
 	}
+	scan := claudeIncrementalScanFor(req)
 	newMsgs, links, endedAt, consumed, sessionTotal, err := claudeParseSessionFrom(
 		ctx,
 		path,
 		req.Offset,
-		claudeIncrementalScanFor(req),
+		scan,
 	)
 	if err != nil {
 		if parser.IsIncrementalFullParseFallback(err) || errorsIsClaudeDAG(err) {
@@ -435,6 +437,7 @@ func (p *claudeProvider) ParseIncremental(
 	if len(newMsgs) == 0 {
 		if consumed > 0 {
 			outcome := parser.IncrementalOutcome{
+				PRLinks:       scan.newPRLinks.Result(),
 				SessionID:     req.SessionID,
 				SubagentLinks: links,
 				EndedAt:       endedAt,
@@ -453,6 +456,7 @@ func (p *claudeProvider) ParseIncremental(
 		return parser.IncrementalOutcome{ForceReplace: true, FullParseReason: "first real prompt"}, parser.IncrementalNeedsFullParse, nil
 	}
 	outcome := claudeAppendOutcome(newMsgs)
+	outcome.PRLinks = scan.newPRLinks.Result()
 	outcome.SessionID, outcome.SubagentLinks = req.SessionID, links
 	outcome.EndedAt, outcome.ConsumedBytes = endedAt, consumed
 	outcome.SessionTotal = sessionTotal

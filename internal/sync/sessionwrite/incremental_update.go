@@ -22,6 +22,7 @@ type IncrementalUpdate struct {
 	Msgs                []parser.ParsedMessage
 	Links               []parser.ClaudeSubagentLink
 	LateHookOrdinals    []int
+	PRLinks             []parser.PRLink
 	ToolCallUpdates     []parser.ParsedToolCallUpdate
 	MessageUsageUpdates []parser.ParsedMessageTokenUsageUpdate
 	// SessionTotal is the last total the appended lines record for the whole
