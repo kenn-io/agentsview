@@ -450,89 +450,34 @@ describe("SyncStore.loadStats", () => {
     expect(sync.stats?.session_count).toBe(1200);
   });
 
-  it("discards stale response when a newer request exists", async () => {
-    const older = {
-      session_count: 10,
-      message_count: 50,
-      project_count: 2,
-      machine_count: 1,
-      earliest_session: null,
-    };
-    const newer = {
-      session_count: 5,
-      message_count: 30,
-      project_count: 1,
-      machine_count: 1,
-      earliest_session: null,
-    };
+  it("ignores totals for previous filters while the new totals are pending", async () => {
+    const pending = Promise.withResolvers<{ session_count: number }>();
+    api.getStats.mockResolvedValueOnce({ session_count: 10 }).mockReturnValueOnce(pending.promise);
 
-    let resolveOlder!: (v: typeof older) => void;
-    let resolveNewer!: (v: typeof newer) => void;
+    const older = sync.loadStats({ include_one_shot: true });
+    const newer = sync.loadStats({});
+    await older;
+    expect(sync.stats).toBeNull();
 
-    vi.mocked(api.getStats)
-      .mockReturnValueOnce(
-        new Promise((r) => {
-          resolveOlder = r;
-        }),
-      )
-      .mockReturnValueOnce(
-        new Promise((r) => {
-          resolveNewer = r;
-        }),
-      );
-
-    // Start first request (include one-shot).
-    const p1 = sync.loadStats({ include_one_shot: true });
-    // Start second request (exclude one-shot) before first resolves.
-    const p2 = sync.loadStats({});
-
-    // Resolve newer first, then older.
-    resolveNewer(newer);
-    await p2;
-    expect(sync.stats).toEqual(newer);
-
-    // Now resolve the older request — it should be discarded.
-    resolveOlder(older);
-    await p1;
-    expect(sync.stats).toEqual(newer);
+    pending.resolve({ session_count: 5 });
+    await newer;
+    expect(sync.stats?.session_count).toBe(5);
   });
 
-  it("ignores stale failure when a newer request succeeds", async () => {
-    const newer = {
-      session_count: 5,
-      message_count: 30,
-      project_count: 1,
-      machine_count: 1,
-      earliest_session: null,
-    };
+  it("ignores failures for previous filters while the new totals are pending", async () => {
+    const pending = Promise.withResolvers<{ session_count: number }>();
+    api.getStats
+      .mockRejectedValueOnce(new api.ApiError(503, "stale pg outage"))
+      .mockReturnValueOnce(pending.promise);
 
-    let rejectOlder!: (err: Error) => void;
-    let resolveNewer!: (v: typeof newer) => void;
-
-    vi.mocked(api.getStats)
-      .mockReturnValueOnce(
-        new Promise((_, reject) => {
-          rejectOlder = reject;
-        }),
-      )
-      .mockReturnValueOnce(
-        new Promise((r) => {
-          resolveNewer = r;
-        }),
-      );
-
-    const p1 = sync.loadStats({ include_one_shot: true });
-    const p2 = sync.loadStats({});
-
-    resolveNewer(newer);
-    await p2;
-    expect(sync.stats).toEqual(newer);
+    const older = sync.loadStats({ include_one_shot: true });
+    const newer = sync.loadStats({});
+    await older;
     expect(sync.backendDegraded).toBe(false);
 
-    rejectOlder(new api.ApiError(503, "stale pg outage"));
-    await p1;
-    expect(sync.stats).toEqual(newer);
-    expect(sync.backendDegraded).toBe(false);
+    pending.resolve({ session_count: 5 });
+    await newer;
+    expect(sync.stats?.session_count).toBe(5);
   });
 });
 
