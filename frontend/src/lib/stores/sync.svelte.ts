@@ -193,7 +193,7 @@ class SyncStore {
     await this.loadStats();
   }
 
-  async loadStatus() {
+  async loadStatus(refreshStats = false) {
     try {
       const status = await SyncService.getApiV1SyncStatus();
       this.markRemoteReachable(true);
@@ -238,8 +238,7 @@ class SyncStore {
       } else if (changed && !isInitial) {
         await this.loadStats();
         this.notifySyncComplete();
-      } else if (shouldRetryStats || this.readOnly) {
-        // Read-only servers don't send change events.
+      } else if (shouldRetryStats || refreshStats) {
         await this.loadStats();
       }
     } catch (error) {
@@ -253,7 +252,7 @@ class SyncStore {
     // Remote imports can change totals without advancing the local sync time.
     this.unsubscribeStats = events.subscribeDebounced(() => void this.loadStats());
     this.pollVisibilityHandler = () => {
-      if (!document.hidden) void this.loadStatus();
+      if (!document.hidden) void this.loadStatus(this.readOnly);
     };
     document.addEventListener("visibilitychange", this.pollVisibilityHandler);
     this.pollTimer = setInterval(() => {

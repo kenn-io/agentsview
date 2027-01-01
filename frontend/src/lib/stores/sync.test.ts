@@ -403,16 +403,26 @@ describe("SyncStore.loadStats", () => {
     },
   );
 
-  it("refreshes read-only totals when the last sync time stays unchanged", async () => {
+  it("reads totals once on retry and again on a read-only poll with no sync change", async () => {
     sync.serverVersion = { read_only: true } as typeof sync.serverVersion;
     api.getSyncStatus.mockResolvedValue({ last_sync: "" });
     api.getStats.mockResolvedValue({ session_count: 200 });
-    await sync.loadStatus();
+    await sync.retryStatus();
+    expect(api.getStats).toHaveBeenCalledOnce();
     expect(sync.stats?.session_count).toBe(200);
 
-    api.getStats.mockResolvedValue({ session_count: 1200 });
-    await sync.loadStatus();
-    expect(sync.stats?.session_count).toBe(1200);
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    try {
+      api.getStats.mockResolvedValue({ session_count: 1200 });
+      sync.startPolling();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sync.stats?.session_count).toBe(1200);
+    } finally {
+      sync.stopPolling();
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("shows totals while a newer request for the same filters is pending", async () => {
