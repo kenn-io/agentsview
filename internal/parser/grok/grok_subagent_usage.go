@@ -25,6 +25,8 @@ type grokUsage struct {
 	promptOf map[string]string
 	// finished lists the subagents that ended while their prompt was open.
 	finished []string
+	// undeducted lists the prompts with a subagent whose log is missing.
+	undeducted []string
 }
 
 // grokTurnCalls counts the model calls of one prompt: all of them, and those
@@ -63,7 +65,7 @@ func (u *grokUsage) noteSubagent(line string) {
 // removeSubagents takes the usage of the included subagents out of each prompt.
 // Older builds may not have added them, so one is taken out only while the
 // prompt has that many subagent calls left.
-func (u *grokUsage) removeSubagents(ctx context.Context, sessionDir, summaryModel string) error {
+func (u *grokUsage) removeSubagents(ctx context.Context, sessionDir, sessionID, summaryModel string) error {
 	for _, child := range u.finished {
 		prompt := u.promptOf[child]
 		delete(u.promptOf, child)
@@ -73,6 +75,7 @@ func (u *grokUsage) removeSubagents(ctx context.Context, sessionDir, summaryMode
 		}
 		path := grokSubagentUpdatesPath(sessionDir, child)
 		if path == "" {
+			u.undeducted = append(u.undeducted, grokUsageKey(sessionID, prompt, ""))
 			continue
 		}
 		usage, err := scanGrokUsage(ctx, path, child, summaryModel, time.Time{}, time.Time{})

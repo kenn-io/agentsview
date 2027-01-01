@@ -3038,7 +3038,8 @@ fixtures retain this field; missing identities remain source-local.
   is how many subagent calls a prompt includes. Agentsview matches it with the
   `subagent_spawned` and `subagent_finished` updates and takes the usage in
   the subagent's own `updates.jsonl` out of the prompt. If `numTurns` or the
-  subagent's file is missing, the prompt keeps its full usage.
+  subagent's file is missing, the prompt keeps its full usage. If the archive
+  took the subagent's part out before its file was deleted, that stays.
 
 - **Launch classification:** The first-party
   [headless guide](https://github.com/xai-org/grok-build/blob/d92c5b0b8582fda358de1f97446aa74af44a464f/crates/codegen/xai-grok-pager/docs/user-guide/14-headless-mode.md)
@@ -4747,7 +4748,8 @@ schemas keep their existing ordering behavior.
   file is gone, the totals of copied tool results count again. Tool results
   are read for Pi only, because Prime Agent already adds child usage to a
   reply. A result with a `details.results[].sessionFile`, as pi-subagents
-  writes, is left out: that child has its own session.
+  writes, is left out: that child has its own session, which counts when it is
+  in a configured folder.
 
 - **Reasoning effort:** Assistant messages store the Pi thinking level as
   `message.thinkingLevel`, written since Pi v0.99.0 (2026-09-29, upstream

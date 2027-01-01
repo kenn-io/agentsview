@@ -242,7 +242,7 @@ func ParseGrokSummary(
 		result.Session.PeakContextTokens = signals.PeakContextTokens
 		result.Session.HasPeakContextTokens = true
 	}
-	result.UsageEvents, err = parseGrokUsageEvents(
+	result.UsageEvents, result.Session.GrokUndeductedPrompts, err = parseGrokUsageEvents(
 		ctx, filepath.Join(sessionDir, "updates.jsonl"),
 		result.Session.ID, summary.ModelID, startedAt, endedAt,
 	)
@@ -283,19 +283,20 @@ func parseGrokPromptContext(path string) (grokPromptContext, error) {
 // and attributes everything to the session's end date (#1227).
 //
 // A payload also holds the usage of the subagents that ended before the
-// prompt did. They are sessions of their own, so their part is taken out.
+// prompt did. They are sessions of their own, so their part is taken out. The
+// second result names the prompts where a missing log prevented that.
 func parseGrokUsageEvents(
 	ctx context.Context, path, sessionID, summaryModel string,
 	startedAt, endedAt time.Time,
-) ([]parser.ParsedUsageEvent, error) {
+) ([]parser.ParsedUsageEvent, []string, error) {
 	usage, err := scanGrokUsage(ctx, path, sessionID, summaryModel, startedAt, endedAt)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := usage.removeSubagents(ctx, filepath.Dir(path), summaryModel); err != nil {
-		return nil, err
+	if err := usage.removeSubagents(ctx, filepath.Dir(path), sessionID, summaryModel); err != nil {
+		return nil, nil, err
 	}
-	return usage.events, nil
+	return usage.events, usage.undeducted, nil
 }
 
 // scanGrokUsage reads the usage payloads of one session as Grok wrote them.
