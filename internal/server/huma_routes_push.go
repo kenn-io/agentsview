@@ -232,14 +232,16 @@ func (s *Server) replicaPushVectorSource(
 }
 
 // replicaPushTarget resolves the target a replica push writes to: the one in
-// the request, else the daemon's own default configured target. Project filters
-// in the request replace the ones configured for that target, as the CLI's
-// flags do.
+// the request, else the daemon's own default configured target. Nonblank
+// project filters in the request replace the ones configured for that target,
+// as the CLI's flags do; blank-only filters leave configured filters intact.
 func (s *Server) replicaPushTarget(
 	replica storage.Replica, req daemonPushRequest,
 ) (storage.ConfiguredReplica, error) {
+	reqProjects := nonBlankFilterValues(req.Projects)
+	reqExclude := nonBlankFilterValues(req.ExcludeProjects)
 	requested := storage.ConfiguredReplica{
-		Projects: req.Projects, ExcludeProjects: req.ExcludeProjects,
+		Projects: reqProjects, ExcludeProjects: reqExclude,
 	}
 	if req.Replica != nil {
 		requested.Target = req.Replica.target()
@@ -249,10 +251,20 @@ func (s *Server) replicaPushTarget(
 	if err != nil {
 		return storage.ConfiguredReplica{}, err
 	}
-	if len(req.Projects) > 0 || len(req.ExcludeProjects) > 0 {
-		configured.Projects, configured.ExcludeProjects = req.Projects, req.ExcludeProjects
+	if len(reqProjects) > 0 || len(reqExclude) > 0 {
+		configured.Projects, configured.ExcludeProjects = reqProjects, reqExclude
 	}
 	return configured, nil
+}
+
+func nonBlankFilterValues(values []string) []string {
+	var out []string
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (req daemonPushRequest) validateArchiveCopyScope() error {

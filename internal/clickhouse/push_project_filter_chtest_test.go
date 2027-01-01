@@ -49,3 +49,52 @@ func TestPushProjectFilterMatchesFolderSpelling(t *testing.T) {
 		})
 	}
 }
+
+func TestPushRejectsProjectFilterMatchingNoLocalSessions(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+
+	initial := newTestSync(t, local, target, storage.PusherOptions{})
+	res, err := initial.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 3, res.SessionsPushed)
+
+	conn := chtest.Open(t, target.URL, target.Database)
+	require.Equal(t, 3, chtest.Count(t, conn, "sessions", ""))
+
+	// A mistyped --projects filter must error and leave mirrored sessions intact.
+	typo := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"NOPE"}})
+	_, err = typo.Push(ctx, false, nil)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "NOPE")
+	assert.Equal(t, 3, chtest.Count(t, conn, "sessions", ""),
+		"failed project filter must not remove mirrored sessions")
+
+	// Empty project names in config (such as projects = [""]) are ignored
+	// instead of narrowing scope to an empty name and wiping the mirror.
+	blank := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"", "  "}})
+	res, err = blank.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Zero(t, res.DeletedStale)
+	assert.Equal(t, 3, chtest.Count(t, conn, "sessions", ""))
+
+	// Blank entries alongside a real project name are ignored.
+	mixed := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"", "alpha"}})
+	res, err = mixed.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.DeletedStale, "only beta is outside alpha")
+	assert.Equal(t, 2, chtest.Count(t, conn, "sessions", ""))
+
+	// Once a project filter is established, deleting all remaining local
+	// sessions in that project still succeeds and removes them from the mirror.
+	require.NoError(t, local.SoftDeleteSession(ctx, fixtureAlphaID))
+	deleted, err := local.DeleteSessionIfTrashed(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, deleted)
+
+	res, err = mixed.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.DeletedStale)
+	assert.Zero(t, chtest.Count(t, conn, "sessions", ""))
+}

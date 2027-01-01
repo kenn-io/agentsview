@@ -1032,6 +1032,7 @@ func TestReplicaPushUsesConfiguredProjectFilters(t *testing.T) {
 		{"configured target", daemonPushRequest{}, nil, []string{"private"}},
 		{"request narrows the configured target", daemonPushRequest{Projects: []string{"a"}}, []string{"a"}, nil},
 		{"request excludes other projects", daemonPushRequest{ExcludeProjects: []string{"b"}}, nil, []string{"b"}},
+		{"blank request projects keep configured exclude", daemonPushRequest{Projects: []string{"", "  "}}, nil, []string{"private"}},
 		{"target in the request", daemonPushRequest{Replica: explicit}, nil, nil},
 		{"target and filter in the request", daemonPushRequest{Replica: explicit, ExcludeProjects: []string{"b"}}, nil, []string{"b"}},
 	} {

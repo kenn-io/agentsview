@@ -108,6 +108,24 @@ func (s *Sync) pushWithOptions(
 	storedIdentity, _ := strconv.ParseInt(meta[s.archiveKey(identityRevisionKeyBase)], 10, 64)
 	storedMapping, _ := strconv.ParseInt(meta[s.archiveKey(mappingRevisionKeyBase)], 10, 64)
 
+	// Guard against a mistyped include project filter wiping the mirror: reject
+	// any new or changed include filter that matches no local sessions. An
+	// unchanged filter that previously succeeded is still allowed so deleting
+	// or moving its last session locally can clear it from the mirror.
+	if len(s.projects) > 0 && (storedCutoff == "" || storedScope != s.scopeString()) {
+		matched, err := s.local.HasSessionMatchingProjects(ctx, s.projects)
+		if err != nil {
+			return result, err
+		}
+		if !matched {
+			names := s.rawProjects
+			if len(names) == 0 {
+				names = s.projects
+			}
+			return result, fmt.Errorf("project filter matches no local sessions: %s", strings.Join(names, ", "))
+		}
+	}
+
 	// A rebuilt archive gets a new database ID. Ids the rebuild retired or
 	// renamed are absent locally, and only a full push removes mirror rows
 	// missing locally, so a changed ID forces one.
@@ -652,8 +670,8 @@ const currentSessionRowSQL = `stored_message_count IS NOT NULL AND dashboard_fac
 // mirrorSession is what the mirror's session row records about the rows a
 // push wrote for the session.
 type mirrorSession struct {
-	fingerprint, contentFingerprint, archiveID string
-	contentVersion, rowsVersion                uint64
+	fingerprint, contentFingerprint, archiveID, machine string
+	contentVersion, rowsVersion                         uint64
 	// hashes are the message row hashes of the storedMessages messages the
 	// mirror holds.
 	hashes         messageRowHashes
@@ -664,41 +682,57 @@ type mirrorSession struct {
 	rowCurrent bool
 }
 
+// isForeignSessionOwner reports whether a mirror session row belongs to a
+// different archive (or, for legacy rows without source_archive_id, a
+// different machine).
+func isForeignSessionOwner(mirrorArchiveID, mirrorMachine, selfArchiveID, selfMachine string) bool {
+	if mirrorArchiveID != "" {
+		return mirrorArchiveID != selfArchiveID
+	}
+	return mirrorMachine != "" && mirrorMachine != selfMachine
+}
+
 // planSessionWrite decides what a push writes for a session from its local
-// fingerprints and the mirror's row. A session the mirror lacks is written in
-// full, which repairs rows lost to a failed earlier push. Dependent rows stay
-// when the stored fingerprint shows they hold the local content: either the
-// whole fingerprint matches, or the content fingerprint does. The session row
-// stays only when, in addition, its fingerprint and facts are current and,
-// for a full push, it names this archive, which a full push takes over. When
+// fingerprints and the mirror's row. When the mirror row belongs to another
+// archive (or another machine for legacy rows without an archive ID), it
+// reports conflict=true with an empty write so callers skip the session. A
+// session the mirror lacks is written in full, which repairs rows lost to a
+// failed earlier push. Dependent rows stay when the stored fingerprint shows
+// they hold the local content: either the whole fingerprint matches, or the
+// content fingerprint does. The session row stays only when, in addition, its
+// fingerprint and facts are current and, for a full push, it names this
+// archive (adopting legacy rows without an archive ID for this machine). When
 // the content differs and the mirror's row records hashes of its message rows,
 // the plan asks to keep the rows before the first changed message; the batch
 // rewrites the whole session if none match.
 func planSessionWrite(
-	local sessionFingerprint, stored mirrorSession, found bool, archiveID string, full bool,
-) sessionWrite {
+	local sessionFingerprint, stored mirrorSession, found bool, archiveID, machine string, full bool,
+) (sessionWrite, bool) {
 	if !found {
-		return rewriteSession
+		return rewriteSession, false
+	}
+	if isForeignSessionOwner(stored.archiveID, stored.machine, archiveID, machine) {
+		return sessionWrite{}, true
 	}
 	sameContent := local.full == stored.fingerprint ||
 		(stored.contentFingerprint != "" && local.content == stored.contentFingerprint)
 	if !sameContent {
 		if stored.hashes.all == "" || stored.storedMessages == 0 {
-			return rewriteSession
+			return rewriteSession, false
 		}
 		return sessionWrite{
 			row: true, content: true, keptVersion: stored.contentVersion, keptRowsVersion: stored.rowsVersion,
 			keptHashes: stored.hashes, keepMessages: stored.storedMessages,
-		}
+		}, false
 	}
 	if local.full == stored.fingerprint && stored.rowCurrent && (!full || stored.archiveID == archiveID) {
-		return sessionWrite{}
+		return sessionWrite{}, false
 	}
 	return sessionWrite{
 		row: true, keptContent: local.content, keptVersion: stored.contentVersion,
 		keptRowsVersion: stored.rowsVersion,
 		keptHashes:      stored.hashes,
-	}
+	}, false
 }
 
 // writePlan carries the push-wide inputs of planSessionWrites.
@@ -711,26 +745,37 @@ type writePlan struct {
 }
 
 // planSessionWrites decides what the push writes for each candidate and
-// counts the sessions it skips. When the push resumes a full push run, it
-// also returns the message rows the run's earlier attempts wrote for the
-// sessions this push keeps, so a resumed run compacts like one that ran
-// straight through.
+// counts the sessions it skips. Sessions already owned by another archive or
+// machine are skipped and counted in SkippedConflicts rather than overwritten.
+// When the push resumes a full push run, it also returns the message rows the
+// run's earlier attempts wrote for the sessions this push keeps, so a resumed
+// run compacts like one that ran straight through.
 func (s *Sync) planSessionWrites(
 	ctx context.Context, sessions []db.Session, fingerprints map[string]sessionFingerprint,
 	messageRows map[string]int, plan writePlan, result *storage.PushResult,
 ) (writes map[string]sessionWrite, resumedMessages int, err error) {
 	writes = make(map[string]sessionWrite, len(sessions))
+	stored, err := s.readMirrorSessions(ctx, sessionIDs(sessions))
+	if err != nil {
+		return nil, 0, err
+	}
 	if plan.rewriteAll {
-		var stored map[string]string
+		var runStored map[string]string
 		if plan.resumed {
-			if stored, err = s.readRunFingerprints(ctx, plan.runVersion); err != nil {
+			if runStored, err = s.readRunFingerprints(ctx, plan.runVersion); err != nil {
 				return nil, 0, err
 			}
 		}
 		for _, sess := range sessions {
+			if mirror, found := stored[sess.ID]; found && isForeignSessionOwner(mirror.archiveID, mirror.machine, s.archiveID, s.machine) {
+				log.Printf("clickhouse push: session %s: skipping — already owned by machine %q, this pusher is %q",
+					sess.ID, mirror.machine, s.machine)
+				result.SkippedConflicts++
+				continue
+			}
 			// A resumed run counts a session as done when it wrote the session
-			// as it is now. A session missing from stored reads back as "".
-			if plan.resumed && fingerprints[sess.ID].full == stored[sess.ID] {
+			// as it is now. A session missing from runStored reads back as "".
+			if plan.resumed && fingerprints[sess.ID].full == runStored[sess.ID] {
 				result.SkippedResumed++
 				resumedMessages += messageRows[sess.ID]
 				continue
@@ -739,13 +784,15 @@ func (s *Sync) planSessionWrites(
 		}
 		return writes, resumedMessages, nil
 	}
-	stored, err := s.readMirrorSessions(ctx, sessionIDs(sessions))
-	if err != nil {
-		return nil, 0, err
-	}
 	for _, sess := range sessions {
 		mirror, found := stored[sess.ID]
-		w := planSessionWrite(fingerprints[sess.ID], mirror, found, s.archiveID, plan.full)
+		w, conflict := planSessionWrite(fingerprints[sess.ID], mirror, found, s.archiveID, s.machine, plan.full)
+		if conflict {
+			log.Printf("clickhouse push: session %s: skipping — already owned by machine %q, this pusher is %q",
+				sess.ID, mirror.machine, s.machine)
+			result.SkippedConflicts++
+			continue
+		}
 		if plan.commitLinks && !w.content {
 			w.commitLinks = true
 		}
@@ -770,7 +817,7 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 		placeholders, args := inArgs(batch)
 		if err := func() error {
 			rows, err := s.conn.QueryContext(ctx, `SELECT id, agentsview_push_fingerprint,
-					agentsview_content_fingerprint, source_archive_id, content_version, rows_version,
+					agentsview_content_fingerprint, source_archive_id, machine, content_version, rows_version,
 					agentsview_message_rows_fingerprint, agentsview_leading_message_rows_fingerprint,
 					agentsview_message_rows_checkpoints, ifNull(stored_message_count, 0),
 					`+currentSessionRowSQL+`
@@ -786,7 +833,7 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 				var rowCurrent uint8
 				var storedMessages int64
 				if err := rows.Scan(&id, &m.fingerprint, &m.contentFingerprint, &m.archiveID,
-					&m.contentVersion, &m.rowsVersion, &m.hashes.all, &m.hashes.leading,
+					&m.machine, &m.contentVersion, &m.rowsVersion, &m.hashes.all, &m.hashes.leading,
 					&m.hashes.checkpoints, &storedMessages, &rowCurrent); err != nil {
 					return fmt.Errorf("scanning clickhouse session fingerprint: %w", err)
 				}
@@ -794,7 +841,42 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 				m.storedMessages = int(storedMessages)
 				out[id] = m
 			}
-			return rows.Err()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			rows.Close()
+
+			// An interrupted push from another archive can publish its usage
+			// snapshot before its session row lands. Check snapshot ownership
+			// for IDs absent from sessions so we do not overwrite that archive's
+			// in-flight session.
+			var missing []string
+			for _, id := range batch {
+				if _, seen := out[id]; !seen {
+					missing = append(missing, id)
+				}
+			}
+			if len(missing) == 0 {
+				return nil
+			}
+			snapPlaceholders, snapArgs := inArgs(missing)
+			snapRows, err := s.conn.QueryContext(ctx,
+				"SELECT id, source_archive_id FROM "+usageSessionSnapshotTable+
+					" WHERE id IN ("+snapPlaceholders+")", snapArgs...)
+			if err != nil {
+				return fmt.Errorf("reading clickhouse snapshot ownership: %w", err)
+			}
+			defer snapRows.Close()
+			for snapRows.Next() {
+				var id, archiveID string
+				if err := snapRows.Scan(&id, &archiveID); err != nil {
+					return fmt.Errorf("scanning clickhouse snapshot ownership: %w", err)
+				}
+				if archiveID != "" && archiveID != s.archiveID {
+					out[id] = mirrorSession{archiveID: archiveID}
+				}
+			}
+			return snapRows.Err()
 		}(); err != nil {
 			return nil, err
 		}
@@ -802,36 +884,76 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 	return out, nil
 }
 
-// residentSessionIDs includes complete snapshots whose final fingerprint
-// insert failed, so scope changes can remove them too.
-func (s *Sync) residentSessionIDs(ctx context.Context, ids []string) (map[string]bool, error) {
-	resident := make(map[string]bool, len(ids))
+// classifyResidentSessions partitions mirror-resident IDs into those owned by
+// this archive (or legacy unowned rows for this machine) and those owned by
+// another archive or machine. IDs absent from both sessions and
+// usage_session_snapshots appear in neither map.
+func (s *Sync) classifyResidentSessions(ctx context.Context, ids []string) (owned, foreign map[string]bool, err error) {
+	owned = make(map[string]bool, len(ids))
+	foreign = make(map[string]bool)
 	for batch := range idBatches(uniqueIDs(ids)) {
 		placeholders, args := inArgs(batch)
 		if err := func() error {
+			inSessions := make(map[string]bool, len(batch))
 			rows, err := s.conn.QueryContext(ctx,
-				"SELECT id FROM (SELECT id FROM sessions UNION ALL SELECT id FROM "+
-					usageSessionSnapshotTable+") WHERE id IN ("+placeholders+")", args...)
+				"SELECT id, source_archive_id, machine FROM sessions WHERE id IN ("+placeholders+")",
+				args...)
 			if err != nil {
 				return fmt.Errorf("reading clickhouse resident sessions: %w", err)
 			}
 			defer rows.Close()
 			for rows.Next() {
-				var id string
-				if err := rows.Scan(&id); err != nil {
+				var id, archiveID, machine string
+				if err := rows.Scan(&id, &archiveID, &machine); err != nil {
 					return fmt.Errorf("scanning clickhouse resident session: %w", err)
 				}
-				resident[id] = true
+				inSessions[id] = true
+				if isForeignSessionOwner(archiveID, machine, s.archiveID, s.machine) {
+					foreign[id] = true
+				} else {
+					owned[id] = true
+				}
 			}
 			if err := rows.Err(); err != nil {
 				return err
 			}
-			return nil
+			rows.Close()
+
+			snapRows, err := s.conn.QueryContext(ctx,
+				"SELECT id, source_archive_id FROM "+usageSessionSnapshotTable+
+					" WHERE id IN ("+placeholders+")", args...)
+			if err != nil {
+				return fmt.Errorf("reading clickhouse resident usage snapshots: %w", err)
+			}
+			defer snapRows.Close()
+			for snapRows.Next() {
+				var id, archiveID string
+				if err := snapRows.Scan(&id, &archiveID); err != nil {
+					return fmt.Errorf("scanning clickhouse resident usage snapshot: %w", err)
+				}
+				if inSessions[id] {
+					continue
+				}
+				switch {
+				case archiveID == s.archiveID:
+					owned[id] = true
+				case archiveID != "":
+					foreign[id] = true
+				}
+			}
+			return snapRows.Err()
 		}(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return resident, nil
+	return owned, foreign, nil
+}
+
+// ownedResidentSessionIDs returns the subset of ids currently present in the
+// mirror and owned by this archive (or legacy unowned rows for this machine).
+func (s *Sync) ownedResidentSessionIDs(ctx context.Context, ids []string) (map[string]bool, error) {
+	owned, _, err := s.classifyResidentSessions(ctx, ids)
+	return owned, err
 }
 
 func uniqueIDs(ids []string) []string {
@@ -867,12 +989,13 @@ func inArgs(values []string) (string, []any) {
 }
 
 // deleteResidentSessions removes the given sessions from every table when
-// they are currently mirrored, and counts them as stale deletions.
+// they are currently mirrored and owned by this archive, and counts them as
+// stale deletions.
 func (s *Sync) deleteResidentSessions(ctx context.Context, ids []string, result *storage.PushResult) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	resident, err := s.residentSessionIDs(ctx, ids)
+	resident, err := s.ownedResidentSessionIDs(ctx, ids)
 	if err != nil {
 		return err
 	}
@@ -915,10 +1038,11 @@ func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) error {
 }
 
 // applyDeletionDelta removes sessions the local archive hard-deleted in
-// (after, through]. Tombstones are loaded without project filters because
-// a tombstone records the session's last project, which may already be
-// out of scope; out-of-scope tombstones are applied only when the session
-// is still mirrored.
+// (after, through] when they are mirrored and owned by this archive.
+// Tombstones are loaded without project filters because a tombstone records
+// the session's last project, which may already be out of scope. Checking
+// mirror ownership ensures one archive's local deletion never removes a
+// session owned by another archive.
 func (s *Sync) applyDeletionDelta(ctx context.Context, after, through int64, result *storage.PushResult) error {
 	if after >= through {
 		return nil
@@ -927,23 +1051,13 @@ func (s *Sync) applyDeletionDelta(ctx context.Context, after, through int64, res
 	if err != nil {
 		return fmt.Errorf("loading session deletion delta: %w", err)
 	}
-	var inScope, outOfScope []string
+	ids := make([]string, 0, len(tombstones))
 	for _, t := range tombstones {
-		if t.SessionID == "" {
-			continue
-		}
-		if db.ProjectMatchesPushScope(t.Project, s.projects, s.excludeProjects) {
-			inScope = append(inScope, t.SessionID)
-		} else {
-			outOfScope = append(outOfScope, t.SessionID)
+		if t.SessionID != "" {
+			ids = append(ids, t.SessionID)
 		}
 	}
-	inScope = uniqueIDs(inScope)
-	if err := s.deleteMirrorSessions(ctx, inScope); err != nil {
-		return err
-	}
-	result.DeletedStale += len(inScope)
-	return s.deleteResidentSessions(ctx, outOfScope, result)
+	return s.deleteResidentSessions(ctx, ids, result)
 }
 
 // deleteSessionsMissingLocally removes this archive's mirror sessions that
@@ -974,12 +1088,7 @@ func (s *Sync) deleteSessionsMissingLocally(ctx context.Context, keep []string, 
 		return err
 	}
 	rows.Close()
-	remove = uniqueIDs(remove)
-	if err := s.deleteMirrorSessions(ctx, remove); err != nil {
-		return err
-	}
-	result.DeletedStale += len(remove)
-	return nil
+	return s.deleteResidentSessions(ctx, remove, result)
 }
 
 // pruneUnownedSessionsMissingLocally removes this machine's mirror sessions
@@ -1123,6 +1232,7 @@ func reportProgress(done, total int, result *storage.PushResult, onProgress func
 	onProgress(storage.PushProgress{
 		SessionsDone: done, SessionsTotal: total,
 		MessagesDone: result.MessagesPushed, Errors: result.Errors,
+		SkippedConflicts: result.SkippedConflicts,
 	})
 }
 

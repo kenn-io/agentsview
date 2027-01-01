@@ -4831,6 +4831,27 @@ func (db *DB) ListScopedRelationshipProvenance(
 	return out, rows.Err()
 }
 
+// HasSessionMatchingProjects reports whether the archive holds at least one
+// session whose project is in projects.
+func (db *DB) HasSessionMatchingProjects(ctx context.Context, projects []string) (bool, error) {
+	if len(projects) == 0 {
+		return false, nil
+	}
+	encoded, err := json.Marshal(projects)
+	if err != nil {
+		return false, fmt.Errorf("encoding project filter: %w", err)
+	}
+	var exists int
+	err = db.Reader().QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sessions WHERE project IN (SELECT value FROM json_each(?)))`,
+		string(encoded),
+	).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("checking local sessions for project filter: %w", err)
+	}
+	return exists != 0, nil
+}
+
 func (db *DB) ListSessionsForMirrorWindow(
 	ctx context.Context, since string,
 	projects, excludeProjects []string,

@@ -22,6 +22,7 @@ type Sync struct {
 	target          Target
 	local           *archivedb.DB
 	machine         string
+	rawProjects     []string
 	projects        []string
 	excludeProjects []string
 	// vectorSource, when non-nil, enables the vector push phase.
@@ -146,12 +147,14 @@ func New(
 		ensuredSchemas.Delete(schemaKey)
 		conn = nil
 	}
+	rawProjects := nonBlankProjectNames(opts.Projects)
 	return &Sync{
 		target:          target,
 		local:           local,
 		machine:         machine,
-		projects:        projectdb.ProjectFilterNames(opts.Projects),
-		excludeProjects: projectdb.ProjectFilterNames(opts.ExcludeProjects),
+		rawProjects:     rawProjects,
+		projects:        clickhouseProjectFilterNames(opts.Projects),
+		excludeProjects: clickhouseProjectFilterNames(opts.ExcludeProjects),
 		vectorSource:    opts.VectorSource,
 		conn:            conn,
 		archiveID:       archiveID,
@@ -159,6 +162,22 @@ func New(
 
 		preparedUsageSpacing: chPreparedUsageRefreshSpacing,
 	}, nil
+}
+
+// nonBlankProjectNames drops empty or whitespace-only entries while preserving
+// exact nonblank project labels verbatim.
+func nonBlankProjectNames(names []string) []string {
+	var out []string
+	for _, name := range names {
+		if strings.TrimSpace(name) != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func clickhouseProjectFilterNames(names []string) []string {
+	return projectdb.ProjectFilterNames(nonBlankProjectNames(names))
 }
 
 // EnsureSchema creates the mirror database and tables and opens the
@@ -297,7 +316,7 @@ func ReadStatus(
 	messageSQL := `SELECT COUNT(*) FROM messages`
 	var sessionArgs, messageArgs []any
 	if pred, args := statusProjectPredicate(
-		projectdb.ProjectFilterNames(projects), projectdb.ProjectFilterNames(exclude),
+		clickhouseProjectFilterNames(projects), clickhouseProjectFilterNames(exclude),
 	); pred != "" {
 		sessionSQL += " WHERE " + pred
 		messageSQL += " WHERE session_id IN (SELECT id FROM sessions WHERE " + pred + ")"

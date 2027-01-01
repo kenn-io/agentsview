@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -617,4 +618,237 @@ func TestPushHonorsTargetPushBatchSize(t *testing.T) {
 			assert.Equal(t, tt.want, sizes)
 		})
 	}
+}
+
+// Two machines share a copied session ID: the newer machine owns the mirror row
+// and continues the session, while the older machine hard-deletes it locally or
+// runs push --full with its older copy. Neither push may remove or overwrite
+// the newer machine's mirror session, nor overwrite its stars.
+func TestPushPreservesSessionOwnedByAnotherArchive(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	localOld, target := seedFixture(t)
+	localNew := dbtest.OpenTestDB(t)
+	_, err := localNew.Writer().ExecContext(ctx,
+		`UPDATE archive_metadata SET value = ? WHERE key = ?`,
+		"archive-new-laptop", db.ArchiveMetadataArchiveIDKey)
+	require.NoError(t, err)
+	// Seed the shared session on the new machine with additional messages so it
+	// has 4 messages versus the old machine's 2.
+	newStarted := "2026-01-10T00:00:00.000Z"
+	newEnded := "2026-01-10T00:40:00.000Z"
+	_, err = localNew.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+		Session: db.Session{
+			ID: fixtureAlphaID, Project: "alpha", Machine: "new-laptop", Agent: "claude",
+			StartedAt: &newStarted, EndedAt: &newEnded, MessageCount: 4, UserMessageCount: 2,
+		},
+		Messages: []db.Message{
+			fixtureMessage(fixtureAlphaID, 0, "user", "alpha first", "2026-01-10T00:00:00.000Z"),
+			fixtureMessage(fixtureAlphaID, 1, "assistant", "alpha second", "2026-01-10T00:10:00.000Z"),
+			fixtureMessage(fixtureAlphaID, 2, "user", "alpha third", "2026-01-10T00:20:00.000Z"),
+			fixtureMessage(fixtureAlphaID, 3, "assistant", "alpha fourth", "2026-01-10T00:40:00.000Z"),
+		},
+		DataVersion:     1,
+		ReplaceMessages: true,
+	}})
+	require.NoError(t, err)
+
+	// New laptop pushes first and owns fixtureAlphaID in the mirror.
+	syncNew, err := New(ctx, target, localNew, "new-laptop", storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { syncNew.Close() })
+	resNew, err := syncNew.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, resNew.SessionsPushed)
+
+	// Old laptop runs an initial push and then push --full; both must skip
+	// fixtureAlphaID and preserve the new laptop's 4-message copy.
+	syncOld := newTestSync(t, localOld, target, storage.PusherOptions{})
+	require.NotEqual(t, syncOld.archiveID, syncNew.archiveID)
+	resOld, err := syncOld.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, resOld.SkippedConflicts)
+	assert.Equal(t, 2, resOld.SessionsPushed, "old machine pushes only its unconflicted sessions")
+
+	conn := chtest.Open(t, target.URL, target.Database)
+	var owner string
+	var msgCount int
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT source_archive_id, message_count FROM sessions WHERE id = ?", fixtureAlphaID).Scan(&owner, &msgCount))
+	assert.Equal(t, syncNew.archiveID, owner)
+	assert.Equal(t, 4, msgCount)
+	assert.Equal(t, 4, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID))
+	assert.Zero(t, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureAlphaID),
+		"old machine's local star must not be written onto another archive's session")
+
+	// An idle change-triggered push must converge instead of rewriting curation
+	// forever when a local star points at a foreign-owned session.
+	idle, err := syncOld.PushWithOptions(ctx, storage.PushOptions{SkipIfUnchanged: true}, nil)
+	require.NoError(t, err)
+	assert.Zero(t, idle.SessionsPushed)
+	assert.Zero(t, idle.SkippedConflicts, "idle push converges and skips mirror work")
+
+	resOldFull, err := syncOld.Push(ctx, true, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, resOldFull.SkippedConflicts)
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT source_archive_id, message_count FROM sessions WHERE id = ?", fixtureAlphaID).Scan(&owner, &msgCount))
+	assert.Equal(t, syncNew.archiveID, owner)
+	assert.Equal(t, 4, msgCount)
+	assert.Equal(t, 4, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID))
+
+	// Permanently deleting the shared session on the old machine and running a
+	// normal push must not delete the new laptop's copy from the mirror, while
+	// still deleting the old machine's own child session.
+	require.NoError(t, localOld.SoftDeleteSession(ctx, fixtureAlphaID))
+	deleted, err := localOld.DeleteSessionIfTrashed(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, deleted)
+
+	resDelete, err := syncOld.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, resDelete.DeletedStale, "only the old machine's own child session is removed")
+	assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureChildID))
+	assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID))
+	assert.Equal(t, 4, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID))
+}
+
+// Moving a session out of a filtered push's scope on one archive must not
+// delete that session when another archive owns it in the mirror.
+func TestPushOutOfScopeMoveDoesNotDeleteForeignSession(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	localA, target := seedFixture(t)
+	localB := dbtest.OpenTestDB(t)
+	_, err := localB.Writer().ExecContext(ctx,
+		`UPDATE archive_metadata SET value = ? WHERE key = ?`,
+		"archive-other-host", db.ArchiveMetadataArchiveIDKey)
+	require.NoError(t, err)
+	started := "2026-01-10T00:00:00.000Z"
+	_, err = localB.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+		Session: db.Session{
+			ID: fixtureChildID, Project: "alpha", Machine: "other-host", Agent: "claude",
+			StartedAt: &started, MessageCount: 1, UserMessageCount: 1,
+		},
+		Messages:        []db.Message{fixtureMessage(fixtureChildID, 0, "user", "owned by B", started)},
+		DataVersion:     1,
+		ReplaceMessages: true,
+	}})
+	require.NoError(t, err)
+
+	syncB, err := New(ctx, target, localB, "other-host", storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { syncB.Close() })
+	_, err = syncB.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	syncA := newTestSync(t, localA, target, storage.PusherOptions{Projects: []string{"alpha"}})
+	_, err = syncA.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	child, err := localA.GetSessionFull(ctx, fixtureChildID)
+	require.NoError(t, err)
+	child.Project = "elsewhere"
+	moved := "2026-01-12T00:00:00.000Z"
+	child.LocalModifiedAt = &moved
+	msgs, err := localA.GetAllMessages(ctx, fixtureChildID)
+	require.NoError(t, err)
+	_, err = localA.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+		Session: *child, Messages: msgs, DataVersion: 1, ReplaceMessages: true,
+	}})
+	require.NoError(t, err)
+
+	res, err := syncA.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Zero(t, res.DeletedStale)
+	conn := chtest.Open(t, target.URL, target.Database)
+	assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ? AND source_archive_id = ?", fixtureChildID, syncB.archiveID))
+}
+
+// With ReplacingMergeTree merges stopped, an older unmerged row in sessions
+// naming archive A must not let archive A's curation cleanup delete archive B's
+// star on a session that archive B now owns.
+func TestCurationCleanupRespectsFinalSessionOwner(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	localA, target := seedFixture(t)
+	syncA := newTestSync(t, localA, target, storage.PusherOptions{})
+	_, err := syncA.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	conn := chtest.Open(t, target.URL, target.Database)
+	_, err = conn.ExecContext(ctx, "SYSTEM STOP MERGES sessions")
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = conn.ExecContext(context.Background(), "SYSTEM START MERGES sessions") })
+
+	// Hand fixtureAlphaID to another archive at a higher push_version without
+	// merging away archive A's superseded row, and star it for the new owner.
+	_, err = conn.ExecContext(ctx, `INSERT INTO sessions SELECT * REPLACE (
+			'archive-new-owner' AS source_archive_id, 'new-host' AS machine, push_version + 10 AS push_version)
+		FROM (SELECT * FROM sessions WHERE id = ?)`, fixtureAlphaID)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, `INSERT INTO starred_sessions (session_id, created_at, push_version)
+		VALUES (?, now64(3), 1)`, fixtureAlphaID)
+	require.NoError(t, err)
+
+	// Trigger a curation refresh on archive A by starring its own beta session.
+	_, err = localA.StarSession(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	_, err = syncA.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	assert.Equal(t, 1, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureAlphaID),
+		"superseded session ownership row must not let old owner delete new owner's star")
+	assert.Equal(t, 1, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureBetaID))
+}
+
+// If archive B is interrupted after writing its usage snapshot and before its
+// session row lands, archive A must recognize archive B's ownership and skip
+// the session instead of overwriting it.
+func TestPushSkipsForeignInterruptedPublicationSnapshot(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	localA, target := seedFixture(t)
+	localB := dbtest.OpenTestDB(t)
+	_, err := localB.Writer().ExecContext(ctx,
+		`UPDATE archive_metadata SET value = ? WHERE key = ?`,
+		"archive-interrupted-owner", db.ArchiveMetadataArchiveIDKey)
+	require.NoError(t, err)
+	started := "2026-01-10T00:00:00.000Z"
+	_, err = localB.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+		Session: db.Session{
+			ID: fixtureAlphaID, Project: "alpha", Machine: "host-b", Agent: "claude",
+			StartedAt: &started, MessageCount: 3, UserMessageCount: 2,
+		},
+		Messages: []db.Message{
+			fixtureMessage(fixtureAlphaID, 0, "user", "b1", "2026-01-10T00:00:00.000Z"),
+			fixtureMessage(fixtureAlphaID, 1, "assistant", "b2", "2026-01-10T00:10:00.000Z"),
+			fixtureMessage(fixtureAlphaID, 2, "user", "b3", "2026-01-10T00:20:00.000Z"),
+		},
+		DataVersion:     1,
+		ReplaceMessages: true,
+	}})
+	require.NoError(t, err)
+
+	syncB, err := New(ctx, target, localB, "host-b", storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { syncB.Close() })
+	// Let archive B publish its usage snapshot, then simulate a crash before the
+	// session row lands by removing only the sessions row after a clean push.
+	_, err = syncB.Push(ctx, false, nil)
+	require.NoError(t, err)
+	conn := chtest.Open(t, target.URL, target.Database)
+	_, err = conn.ExecContext(ctx, "DELETE FROM sessions WHERE id = ? SETTINGS lightweight_deletes_sync = 2", fixtureAlphaID)
+	require.NoError(t, err)
+	require.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID))
+	require.Equal(t, 1, chtest.Count(t, conn, usageSessionSnapshotTable, "id = ? AND source_archive_id = ?", fixtureAlphaID, syncB.archiveID))
+
+	syncA := newTestSync(t, localA, target, storage.PusherOptions{})
+	res, err := syncA.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.SkippedConflicts)
+	assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID),
+		"archive A must not overwrite archive B's interrupted publication")
+	assert.Equal(t, 3, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID))
 }

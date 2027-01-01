@@ -265,32 +265,58 @@ func TestStoredCountRepairRewritesOnlyStaleSessionRows(t *testing.T) {
 	assert.Equal(t, before.messages, after.messages)
 }
 
-// A full push takes over sessions whose rows name another archive by
-// republishing their session rows, not their content.
-func TestFullPushTakesOverSessionRowsOfAnotherArchive(t *testing.T) {
+// Both incremental and full pushes skip sessions whose mirror rows name another
+// archive, leaving their owner, content, and messages untouched and counting an
+// ownership conflict. A full push still adopts legacy rows without an archive
+// ID that belong to this machine.
+func TestFullPushSkipsForeignArchiveAndAdoptsLegacyMachineRow(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	_, s, conn := changedOnlyFixture(t)
-	before := readPushVersions(t, conn, fixtureAlphaID)
+	local, s, conn := changedOnlyFixture(t)
+	alphaBefore := readPushVersions(t, conn, fixtureAlphaID)
+	betaBefore := readPushVersions(t, conn, fixtureBetaID)
 	_, err := conn.ExecContext(ctx, `INSERT INTO sessions SELECT * REPLACE (
-			'other-archive' AS source_archive_id, push_version + 1 AS push_version)
+			'other-archive' AS source_archive_id, 'other-machine' AS machine, push_version + 1 AS push_version)
 		FROM (SELECT * FROM sessions WHERE id = ?)`, fixtureAlphaID)
 	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, `INSERT INTO sessions SELECT * REPLACE (
+			'' AS source_archive_id, push_version + 1 AS push_version)
+		FROM (SELECT * FROM sessions WHERE id = ?)`, fixtureBetaID)
+	require.NoError(t, err)
 
+	// Modify fixtureAlphaID locally so the incremental push actually attempts
+	// to write it and must skip it as an ownership conflict.
+	editAndAppendMessage(t, local, fixtureAlphaID, "local edit on foreign session", "2026-01-11T00:10:00.000Z")
 	incremental, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
-	assert.Zero(t, incremental.SessionsPushed, "an incremental push leaves other archives' rows alone")
+	assert.Zero(t, incremental.SessionsPushed, "an incremental push skips foreign-owned sessions")
+	assert.Equal(t, 1, incremental.SkippedConflicts)
 
 	res, err := s.PushWithOptions(ctx, storage.PushOptions{Full: true}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 1, res.SessionRowsOnly)
-	var archive string
+	assert.Equal(t, 1, res.SkippedConflicts, "foreign-owned session must be skipped")
+	assert.Equal(t, 1, res.SessionRowsOnly, "legacy row for this machine is adopted without rewriting messages")
+	var alphaArchive, betaArchive string
 	require.NoError(t, conn.QueryRowContext(ctx,
-		"SELECT source_archive_id FROM sessions WHERE id = ?", fixtureAlphaID).Scan(&archive))
-	assert.Equal(t, s.archiveID, archive)
-	after := readPushVersions(t, conn, fixtureAlphaID)
-	assert.Equal(t, before.content, after.content)
-	assert.Equal(t, before.messages, after.messages)
+		"SELECT source_archive_id FROM sessions WHERE id = ?", fixtureAlphaID).Scan(&alphaArchive))
+	assert.Equal(t, "other-archive", alphaArchive, "foreign session keeps its owner")
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT source_archive_id FROM sessions WHERE id = ?", fixtureBetaID).Scan(&betaArchive))
+	assert.Equal(t, s.archiveID, betaArchive, "legacy row for this machine is adopted")
+	alphaAfter := readPushVersions(t, conn, fixtureAlphaID)
+	assert.Equal(t, alphaBefore.content, alphaAfter.content)
+	assert.Equal(t, alphaBefore.messages, alphaAfter.messages)
+	betaAfter := readPushVersions(t, conn, fixtureBetaID)
+	assert.Equal(t, betaBefore.content, betaAfter.content)
+	assert.Equal(t, betaBefore.messages, betaAfter.messages)
+
+	// --full (RewriteUnchanged) must also leave foreign-owned sessions untouched.
+	rewrite, err := s.Push(ctx, true, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, rewrite.SkippedConflicts)
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT source_archive_id FROM sessions WHERE id = ?", fixtureAlphaID).Scan(&alphaArchive))
+	assert.Equal(t, "other-archive", alphaArchive)
 }
 
 // --full, and markers whose rows the fingerprints cannot see, rewrite

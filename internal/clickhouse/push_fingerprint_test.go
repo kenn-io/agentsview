@@ -136,19 +136,20 @@ func TestPlanSessionWrite(t *testing.T) {
 	local := sessionFingerprint{full: "full-new", content: "content-a"}
 	stored := mirrorSession{
 		fingerprint: "full-new", contentFingerprint: "content-a",
-		archiveID: "archive", contentVersion: 7, rowCurrent: true,
+		archiveID: "archive", machine: "host-a", contentVersion: 7, rowCurrent: true,
 	}
 	rowOnly := sessionWrite{row: true, keptContent: "content-a", keptVersion: 7}
 	grown := sessionFingerprint{full: "full-other", content: "content-b"}
 	hashes := messageRowHashes{all: "rows", leading: "leading", checkpoints: []string{"earlier"}}
 	withRows := func(m *mirrorSession) { m.hashes, m.storedMessages = hashes, 3 }
 	for _, tc := range []struct {
-		name   string
-		local  sessionFingerprint
-		stored func(*mirrorSession)
-		found  bool
-		full   bool
-		want   sessionWrite
+		name         string
+		local        sessionFingerprint
+		stored       func(*mirrorSession)
+		found        bool
+		full         bool
+		want         sessionWrite
+		wantConflict bool
 	}{
 		{name: "unchanged", found: true, want: sessionWrite{}},
 		{name: "unchanged on a full push", found: true, full: true, want: sessionWrite{}},
@@ -195,12 +196,27 @@ func TestPlanSessionWrite(t *testing.T) {
 		},
 		{
 			name: "another archive on an incremental push", found: true,
-			stored: func(m *mirrorSession) { m.archiveID = "other" },
-			want:   sessionWrite{},
+			local:        grown,
+			stored:       func(m *mirrorSession) { m.archiveID = "other" },
+			want:         sessionWrite{},
+			wantConflict: true,
 		},
 		{
 			name: "another archive on a full push", found: true, full: true,
-			stored: func(m *mirrorSession) { m.archiveID = "other" },
+			local:        grown,
+			stored:       func(m *mirrorSession) { m.archiveID = "other" },
+			want:         sessionWrite{},
+			wantConflict: true,
+		},
+		{
+			name: "legacy unowned row from another machine", found: true, full: true,
+			stored:       func(m *mirrorSession) { m.archiveID, m.machine = "", "other-host" },
+			want:         sessionWrite{},
+			wantConflict: true,
+		},
+		{
+			name: "legacy unowned row from this machine adopted on full push", found: true, full: true,
+			stored: func(m *mirrorSession) { m.archiveID = "" },
 			want:   rowOnly,
 		},
 		{
@@ -220,7 +236,19 @@ func TestPlanSessionWrite(t *testing.T) {
 			if tc.local != (sessionFingerprint{}) {
 				fp = tc.local
 			}
-			assert.Equal(t, tc.want, planSessionWrite(fp, m, tc.found, "archive", tc.full))
+			got, conflict := planSessionWrite(fp, m, tc.found, "archive", "host-a", tc.full)
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.wantConflict, conflict)
 		})
 	}
+}
+
+func TestClickHouseProjectFilterNamesIgnoresBlankAndPreservesExactLabels(t *testing.T) {
+	t.Parallel()
+	assert.Nil(t, clickhouseProjectFilterNames(nil))
+	assert.Nil(t, clickhouseProjectFilterNames([]string{}))
+	assert.Nil(t, clickhouseProjectFilterNames([]string{""}))
+	assert.Nil(t, clickhouseProjectFilterNames([]string{"", "   ", "\t"}))
+	assert.Equal(t, []string{"my-app", "my_app"}, clickhouseProjectFilterNames([]string{"", "my-app", " "}))
+	assert.Equal(t, []string{" alpha "}, clickhouseProjectFilterNames([]string{"", " alpha "}))
 }

@@ -359,9 +359,9 @@ func (s *Sync) clearUsageOnlyVectors(ctx context.Context) error {
 	// lead back to them, so sweep them by the session's archive directly.
 	if _, err := s.conn.ExecContext(ctx, `
 		DELETE FROM vector_documents
-		WHERE session_id IN (SELECT id FROM sessions WHERE source_archive_id = ?)
+		WHERE session_id IN (SELECT id FROM sessions FINAL WHERE source_archive_id = ?)
 		  AND session_id NOT IN (SELECT session_id FROM vector_chunks)
-		  AND session_id NOT IN (SELECT session_id FROM vector_push_state WHERE source_archive_id <> ?)`,
+		  AND session_id NOT IN (SELECT session_id FROM vector_push_state FINAL WHERE source_archive_id <> ?)`,
 		s.archiveID, s.archiveID); err != nil {
 		return fmt.Errorf("clearing clickhouse orphaned vector documents: %w", err)
 	}

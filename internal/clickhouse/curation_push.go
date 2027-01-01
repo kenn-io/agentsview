@@ -105,27 +105,34 @@ func (s *Sync) replaceCuration(
 	for id := range snap.pinsBySession {
 		pinnedSessions = append(pinnedSessions, id)
 	}
-	resident, err := s.residentSessionIDs(ctx, append(append([]string(nil), snap.starred...), pinnedSessions...))
+	owned, foreign, err := s.classifyResidentSessions(ctx, append(append([]string(nil), snap.starred...), pinnedSessions...))
 	if err != nil {
 		return "", err
 	}
+	// Record both owned rows (which this push writes) and foreign-owned rows
+	// (which this archive cannot write) in the converged fingerprint, while
+	// leaving unlanded sessions out so the next push retries once they land.
 	written := curationSnapshot{pinsBySession: map[string][]db.PinnedMessage{}}
 	var starRows, pinRows [][]any
 	now := time.Now().UTC()
 	for _, id := range db.SortedCopy(snap.starred) {
-		if !resident[id] {
+		if !owned[id] && !foreign[id] {
 			continue
 		}
 		written.starred = append(written.starred, id)
-		starRows = append(starRows, []any{id, &now, version})
+		if owned[id] {
+			starRows = append(starRows, []any{id, &now, version})
+		}
 	}
 	for _, id := range db.SortedCopy(pinnedSessions) {
-		if !resident[id] {
+		if !owned[id] && !foreign[id] {
 			continue
 		}
 		written.pinsBySession[id] = snap.pinsBySession[id]
-		for _, pin := range snap.pinsBySession[id] {
-			pinRows = append(pinRows, pinnedMessageRow(pin, version))
+		if owned[id] {
+			for _, pin := range snap.pinsBySession[id] {
+				pinRows = append(pinRows, pinnedMessageRow(pin, version))
+			}
 		}
 	}
 	fingerprint, err := written.fingerprint()
@@ -141,7 +148,7 @@ func (s *Sync) replaceCuration(
 	for _, table := range []string{"starred_sessions", "pinned_messages"} {
 		if _, err := s.conn.ExecContext(ctx,
 			"DELETE FROM "+table+" WHERE push_version < ? AND session_id IN "+
-				"(SELECT id FROM sessions WHERE source_archive_id = ?)",
+				"(SELECT id FROM sessions FINAL WHERE source_archive_id = ?)",
 			version, s.archiveID); err != nil {
 			return "", fmt.Errorf("deleting older clickhouse %s rows: %w", table, err)
 		}
