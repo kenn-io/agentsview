@@ -716,6 +716,9 @@
 
   <ActiveFilters />
 
+  <!-- Outside the busy area, where screen readers hold announcements back. -->
+  <div class="kit-sr-only" role="status">{analytics.isRetrying ? m.analytics_loading() : ""}</div>
+
   <div
     class="analytics-content"
     aria-busy={analytics.isQuerying}

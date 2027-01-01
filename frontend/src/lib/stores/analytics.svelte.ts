@@ -199,6 +199,11 @@ class AnalyticsStore {
     );
   }
 
+  /** A panel that failed is being read again. */
+  get isRetrying(): boolean {
+    return PANEL_ORDER.some((panel) => this.querying[panel] && this.errors[panel] !== null);
+  }
+
   private versions: Record<Panel, number> = {
     summary: 0,
     activity: 0,

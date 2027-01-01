@@ -1472,6 +1472,35 @@ describe("AnalyticsPage failed load", () => {
     );
   });
 
+  it("announces one chart's retry outside the busy area while it runs", async () => {
+    await start();
+    analytics.summary = makeSummary();
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsTools")
+      .mockRejectedValueOnce(new ApiError(500, "boom"))
+      .mockReturnValueOnce(new Promise(() => {}));
+    await analytics.fetchTools();
+    await flushEffects();
+    const region = [...document.querySelectorAll('[role="status"]')].find(
+      (status) => status.closest("[aria-busy]") === null && status.matches(".kit-sr-only"),
+    )!;
+    expect(region.textContent).toBe("");
+
+    const failed = () =>
+      [...document.querySelectorAll(".load-error")].find((card) =>
+        card.textContent!.includes("boom"),
+      );
+    failed()!.querySelector("button")!.click();
+    await flushEffects();
+    expect(document.querySelector(".analytics-content")!.getAttribute("aria-busy")).toBe("true");
+    expect(region.isConnected).toBe(true);
+    expect(region.textContent).toBe("Loading analytics...");
+    expect(failed()).toBeDefined();
+
+    analytics.cancelInFlightReads();
+    await flushEffects();
+    expect(region.textContent).toBe("");
+  });
+
   it("keeps the charts when a refresh fails over loaded data", async () => {
     await start();
     vi.spyOn(AnalyticsService, "getApiV1AnalyticsHeatmap").mockResolvedValue({
