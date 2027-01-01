@@ -4230,12 +4230,12 @@ schemas keep their existing ordering behavior.
 ## Alma (`alma`)
 
 - **Format:** One SQLite database, `chat_threads.db`, directly in Alma's data
-  folder. `chat_threads` has one row per thread, and `chat_messages` holds each
-  message as an AI SDK `UIMessage` in JSON. `metadata.activePath` on the thread
-  names the selected branch. A subagent run is one assistant row whose metadata
-  has `subagentTaskId` and whose `parent_tool_call_id` names the `Task` call. A
-  compaction is an assistant row with `isCompactionIndicator` and, when the
-  summary succeeded, `compactionSummary`.
+  folder. `chat_threads` has one row per thread, and `chat_messages` holds
+  each message as an AI SDK `UIMessage` in JSON. `metadata.activePath` on the
+  thread names the selected branch. A subagent run is one assistant row whose
+  metadata has `subagentTaskId` and whose `parent_tool_call_id` names the
+  `Task` call. A compaction is an assistant row with `isCompactionIndicator`
+  and, when the summary succeeded, `compactionSummary`.
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/yetone/alma.git` at revision
   `007150e3e8e2582ac43768856fd96dfdd469d896`, checked 2026-12-29.
@@ -4248,9 +4248,9 @@ schemas keep their existing ordering behavior.
   [`recoveryMessage.ts`](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/shared/lib/recoveryMessage.ts)
   defines the prompts Alma injects after a restart, and
   [`electron-shim.ts`](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/electron/headless/electron-shim.ts)
-  reads `ALMA_DATA_DIR` and otherwise puts the server's data in `alma/` inside
-  `XDG_DATA_HOME` or `~/.local/share`. Turns run on the published server image,
-  version 0.4.3196, matched this source on 2026-12-29.
+  reads `ALMA_DATA_DIR` and otherwise puts the server's data in `alma/`
+  inside `XDG_DATA_HOME` or `~/.local/share`. Turns run on the published
+  server image, version 0.4.3196, matched this source on 2026-12-29.
 - **Usage and cost:** `usage_records` has one row per message, summed over the
   model calls of that turn. `aux_usage_records` holds spend without a message
   row of its own, such as subagents, titles, and stopped turns; see
@@ -6992,6 +6992,20 @@ schemas keep their existing ordering behavior.
   `metadata.tool_call`. None of the 35 error-message steps in these
   conversations carries a tool call. Agentsview reads the fields by number.
 
+- **Mentions in prompts (checked 2026-12-23):** a passage the user quotes in the
+  desktop app is an `items` entry of its own (`item` 2 → `text_block` 11), and
+  the typed text continues in the next text item. `user_response` holds the
+  whole prompt and shows the quote as `@[Quote]`. In 400 prompts from 363
+  local desktop and CLI conversations, `user_response` matched the text items
+  in all 370 text-only prompts, in 11 with a slash command written as `/name`,
+  and in 18 with quotes written as `@[Quote]`. In the remaining prompt it also
+  held a mentioned conversation (`conversation` 23) as
+  `@[conversation:"title"]`. The instructions of a slash command stay in its
+  item. Prompts sent to `agy acp` 1.6.4 in the shape T3 Code uses (checked
+  2026-12-24) were saved the same way, with a linked file as `@[path]` and T3
+  Code's block last. Data version 294 reparses `antigravity` and
+  `antigravity-cli` sources in place.
+
 - **Cleared steps (rechecked 2026-12-02):** Antigravity clears old steps'
   content from the database (status `CLEARED`) while the brain transcript
   keeps it. In one local conversation it cleared the output of 531 tool steps,
@@ -7017,19 +7031,26 @@ schemas keep their existing ordering behavior.
   it needs that fallback.
   [agentsview#3135](https://github.com/kenn-io/agentsview/issues/3135) reports
   `USER_INPUT` field 19 → 3 → 1 as typed text and 19 → 3 → 2 → 27 → 1 → 2 as
-  the skill expansion; the schema names these `items[].text` and a scope item,
-  and the parser takes the first text item with any slash commands before it.
-  In the 133 local prompts with two text items, the second was always T3
-  Code's `<runtime_info>` wrapper. The brain transcript needs no protobuf
-  decoding: it is line-delimited JSON with named fields, verified 2026-09-26
-  against transcripts two Antigravity builds wrote, and it is read as
-  untrusted structured input. Rechecked 2026-09-29 with synthetic transcripts
-  through the parser and SQLite sync: read failures preserve archived
-  messages, and database creation/removal keeps one conversation ID and
-  selects the surviving source. Copies with the same conversation UUID across
-  configured roots share that ID. An unreadable database still reports an
-  error instead of replacing archived content with a potentially incomplete
-  transcript.
+  the skill expansion; the schema names these `items[].text` and a scope item.
+  The parser stores `user_response`, or without one the first text item with
+  any slash commands before it. In the 133 local prompts with two text items,
+  the second was always T3 Code's `<runtime_info>` wrapper, which T3 Code
+  [appends as a block of its own](https://github.com/pingdotgg/t3code/blob/ba148309d809c967c8050bbec9b152bcfac0a32c/packages/provider-acp/src/server/adapter.ts#L11411-L11413);
+  up to 2026-12-29,
+  [every version starts it with the same sentence](https://github.com/pingdotgg/t3code/blob/ba148309d809c967c8050bbec9b152bcfac0a32c/packages/provider-core/src/server/runtimeInstructions.ts#L38),
+  so the parser cuts only a last item that starts that way. When T3 Code
+  wraps a request in its envelope and nothing is typed after it, the parser
+  keeps only that text item, because the request already lists the attachments
+  that follow as `@[path]` (checked 2026-12-29 with `agy acp` 1.6.5). The
+  brain transcript needs no protobuf decoding: it is line-delimited JSON with
+  named fields, verified 2026-09-26 against transcripts two Antigravity builds
+  wrote, and it is read as untrusted structured input. Rechecked 2026-09-29
+  with synthetic transcripts through the parser and SQLite sync: read failures
+  preserve archived messages, and database creation/removal keeps one
+  conversation ID and selects the surviving source. Copies with the same
+  conversation UUID across configured roots share that ID. An unreadable
+  database still reports an error instead of replacing archived content with a
+  potentially incomplete transcript.
 
 - **Title evidence:**
   [antigravity-cli#1042](https://github.com/google-antigravity/antigravity-cli/issues/1042)
@@ -8860,13 +8881,13 @@ schemas keep their existing ordering behavior.
 
 - **Format:** Rovo CLI keeps one folder per session under
   `~/.rovo/sessions/<session-id>/`; the Rovo Dev CLI it replaces used
-  `~/.rovodev/sessions/`. `session_context.json` is rewritten whole every turn.
-  It holds a Unix-seconds `timestamp`, `workspace_path`, `prompts` (the text the
-  user typed), the title in `deps.artifacts["metadata.json"]`, and
+  `~/.rovodev/sessions/`. `session_context.json` is rewritten whole every
+  turn. It holds a Unix-seconds `timestamp`, `workspace_path`, `prompts` (the
+  text the user typed), the title in `deps.artifacts["metadata.json"]`, and
   `message_history`, which is pydantic-ai's message serialization.
 - **Evidence:** `source`.
 - **Upstream:** Rovo's own code is not public. Release 202612.18.1 bundles
-  `pydantic_ai_slim` 1.96.1, so the source cited is that library.
+  `pydantic_ai_slim` 1.96.1, so the source cited here is that public library.
   Clone `https://github.com/pydantic/pydantic-ai.git` at
   `c5a0bbaa7e1d2ed19bbf580e0bee0e8720c58ea6` (tag `v1.96.1`) and read
   [`messages.py`](https://github.com/pydantic/pydantic-ai/blob/c5a0bbaa7e1d2ed19bbf580e0bee0e8720c58ea6/pydantic_ai_slim/pydantic_ai/messages.py)
@@ -8881,15 +8902,15 @@ schemas keep their existing ordering behavior.
   tool-returned images as `user-prompt` parts, so only a part whose text is in
   `prompts` is a user message; the rest are system messages. `outcome` sets a
   tool result's status and is absent before about October 2026. A
-  `retry-prompt` with a `tool_name` is that call's errored result. Results that
-  are objects or lists are kept as JSON text. `compaction` parts become compact
-  boundaries; the document keeps the earlier messages.
+  `retry-prompt` with a `tool_name` is that call's errored result. Results
+  that are objects or lists are kept as JSON text. `compaction` parts become
+  compact boundaries; the document keeps the earlier messages.
 - **Usage and cost:** `input_tokens` includes cache reads and writes (true of
   all 55,491 Anthropic responses with a provider breakdown), so both are
   subtracted to get uncached input. Releases before pydantic-ai 1.0 wrote
-  `request_tokens` and `response_tokens` with no cache split. The session total
-  `usage` is not read: it includes subagent and compaction requests that no
-  stored response records.
+  `request_tokens` and `response_tokens` with no cache split. The session
+  total `usage` is not read: it includes subagent and compaction requests that
+  no stored response records.
 - **Agentsview:** `internal/parser/rovo/` imports each session as
   `rovo:<session-id>` and replaces its messages on every parse. Subagent
   histories are not imported. Rovo CLI copies Rovo Dev sessions under the same
