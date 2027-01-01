@@ -40,10 +40,9 @@ func (m *Manager) Run(ctx context.Context) error {
 	if m.Processor != "" {
 		identity.Fingerprint = m.Processor
 	}
-	// Refresh ages each page, but defer newly due retries to the next pass.
-	retryCutoff := time.Now()
+	cutoff := time.Now()
 	for {
-		pending, recent, err := m.DB.PendingImageText(ctx, identity.Fingerprint, time.Now(), retryCutoff, pageSize)
+		pending, recent, err := m.DB.PendingImageText(ctx, identity.Fingerprint, cutoff, pageSize)
 		if err != nil || len(pending) == 0 {
 			return err
 		}

@@ -60,7 +60,7 @@ type ImageTextRow struct {
 // PendingImageText returns pending hashes and the number at the front seen in
 // the last 24 hours. Within each group, untried images precede due retries,
 // oldest retry first, with the most recent session breaking ties.
-func (db *DB) PendingImageText(ctx context.Context, processor string, now, retryCutoff time.Time, limit int) (hashes []string, recent int, err error) {
+func (db *DB) PendingImageText(ctx context.Context, processor string, cutoff time.Time, limit int) (hashes []string, recent int, err error) {
 	// Read timestamp from idx_messages_velocity. It follows content in the
 	// message row, so reading it by message ID would load every inline image.
 	// Date result events by the calling message for the same reason: the
@@ -75,7 +75,7 @@ func (db *DB) PendingImageText(ctx context.Context, processor string, now, retry
  LEFT JOIN messages src ON src.id=COALESCE(o.message_id,tc.message_id)
  LEFT JOIN messages m INDEXED BY idx_messages_velocity ON m.session_id=o.session_id AND m.ordinal=COALESCE(e.tool_call_message_ordinal,src.ordinal)
  WHERE c.image_hash IS NULL OR (c.succeeded=0 AND c.retry_at<=?)
- GROUP BY o.image_hash ORDER BY recent DESC, MAX(c.image_hash IS NOT NULL), MAX(c.retry_at), MAX(julianday(COALESCE(NULLIF(s.ended_at,''), NULLIF(s.started_at,''), s.created_at))) DESC, MAX(o.rowid) DESC, o.image_hash LIMIT ?`, now.UTC().Format(time.RFC3339Nano), processor, retryCutoff.UTC().Format(time.RFC3339), limit)
+ GROUP BY o.image_hash ORDER BY recent DESC, MAX(c.image_hash IS NOT NULL), MAX(c.retry_at), MAX(julianday(COALESCE(NULLIF(s.ended_at,''), NULLIF(s.started_at,''), s.created_at))) DESC, MAX(o.rowid) DESC, o.image_hash LIMIT ?`, cutoff.UTC().Format(time.RFC3339Nano), processor, cutoff.UTC().Format(time.RFC3339), limit)
 	if err != nil {
 		return nil, 0, err
 	}
