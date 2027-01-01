@@ -127,6 +127,7 @@ class SyncStore {
   private recoverSession?: () => void;
   private pollVisibilityHandler: (() => void) | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private unsubscribeStats: (() => void) | null = null;
   private lastStatsParams: {
     include_one_shot?: boolean;
     include_automated?: boolean;
@@ -247,6 +248,8 @@ class SyncStore {
 
   startPolling() {
     this.stopPolling();
+    // Remote imports can change totals without advancing the local sync time.
+    this.unsubscribeStats = events.subscribeDebounced(() => void this.loadStats());
     this.pollVisibilityHandler = () => {
       if (!document.hidden) void this.loadStatus();
     };
@@ -258,6 +261,8 @@ class SyncStore {
   }
 
   stopPolling() {
+    this.unsubscribeStats?.();
+    this.unsubscribeStats = null;
     if (this.pollVisibilityHandler) {
       document.removeEventListener("visibilitychange", this.pollVisibilityHandler);
       this.pollVisibilityHandler = null;

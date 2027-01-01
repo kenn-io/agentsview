@@ -1,6 +1,7 @@
 import { reportSyncFailed } from "../utils/telemetry.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { commitsDisagree, sync } from "./sync.svelte.js";
+import type { DataChangedEvent } from "../api/client.js";
 import type {
   SyncSyncStats as SyncStats,
   UpdateCheckResponse as UpdateCheck,
@@ -55,8 +56,17 @@ vi.mock("../api/generated/index", () => ({
   },
 }));
 
+let listener: ((event: DataChangedEvent) => void) | undefined;
+const unsubscribe = vi.fn(() => {
+  listener = undefined;
+});
+
 vi.mock("./events.svelte.js", () => ({
   events: {
+    subscribeDebounced(fn: (event: DataChangedEvent) => void) {
+      listener = fn;
+      return unsubscribe;
+    },
     setAvailable: api.setEventsAvailable,
     settleStartup: api.settleStartup,
   },
@@ -376,6 +386,24 @@ describe("SyncStore.loadStats", () => {
     s.stats = null;
     s.serverVersion = null;
   });
+
+  it.each(["sessions", "messages"] as const)(
+    "refreshes totals on a %s event without a status poll",
+    async (scope) => {
+      api.getStats.mockResolvedValueOnce({ session_count: 200 });
+      await sync.loadStats();
+      sync.startPolling();
+      try {
+        api.getStats.mockResolvedValueOnce({ session_count: 1200 });
+        listener?.({ scope });
+        await vi.waitFor(() => expect(sync.stats?.session_count).toBe(1200));
+      } finally {
+        sync.stopPolling();
+        api.getStats.mockReset();
+      }
+      expect(unsubscribe).toHaveBeenCalledOnce();
+    },
+  );
 
   it("discards stale response when a newer request exists", async () => {
     const older = {
