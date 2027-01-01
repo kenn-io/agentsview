@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -47,8 +48,8 @@ import (
 // transcript is a session source of its own whenever there is no
 // conversations/<uuid>.db for the same conversation. When there is one, the
 // database is the record, and its session takes from this transcript only the
-// content of steps the database left empty, such as the output of a cleared
-// tool step (see fillAntigravityDBStepsFromBrain).
+// content of steps the database left empty, such as the input and output of a
+// cleared tool call (see fillAntigravityDBStepsFromBrain).
 //
 // Trust posture (SECURITY.md, "Imports and new readers"): the transcript is
 // untrusted structured input. The read is size-capped, unknown sources and
@@ -494,6 +495,7 @@ func fillAntigravityDBStepsFromBrain(
 			continue
 		}
 		msg := &step.msg
+		fillAntigravityClearedInputs(msg, entry.toolCalls)
 		switch {
 		case len(msg.ToolResults) == 1 && msg.ToolResults[0].ContentLength == 0 && isAntigravityBrainToolOutput(entry):
 			output := antigravityToolOutputText(entry.content)
@@ -519,4 +521,61 @@ func fillAntigravityDBStepsFromBrain(
 	}
 	result.messages = decodedAntigravityMessages(result.steps)
 	return result
+}
+
+// fillAntigravityClearedInputs gives the calls of a planner step the inputs
+// that Antigravity cleared from the database. In a long conversation it drops
+// them from every step but the recent ones. The transcript names no call IDs,
+// so both sides must list the same tools in the same order.
+func fillAntigravityClearedInputs(msg *parser.ParsedMessage, logged []parser.ParsedToolCall) {
+	if len(msg.ToolCalls) != len(logged) {
+		return
+	}
+	for i := range logged {
+		if msg.ToolCalls[i].ToolName != logged[i].ToolName {
+			return
+		}
+	}
+	headersOnly := msg.Content == antigravityToolHeaders(msg.ToolCalls)
+	for i := range msg.ToolCalls {
+		call := &msg.ToolCalls[i]
+		if call.InputJSON != "" {
+			continue
+		}
+		input := antigravityLoggedInput(logged[i].InputJSON)
+		if input == "" {
+			continue
+		}
+		rendering := call.Rendering
+		*call = parser.AntigravityToolCall(call.ToolUseID, call.ToolName, input)
+		if rendering != "" {
+			call.Rendering = parser.FormatToolHeader(call.Category, parser.AgyToolDetail(*call))
+		}
+	}
+	if headersOnly {
+		msg.Content = antigravityToolHeaders(msg.ToolCalls)
+		msg.ContentLength = len(msg.Content)
+	}
+}
+
+// antigravityLoggedInput converts logged arguments to the form the database
+// stores, or returns "" when there are none. The transcript writes each
+// argument as JSON text inside a string, and cuts a long one short. A value
+// that was cut is no longer JSON, so it stays as text.
+func antigravityLoggedInput(logged string) string {
+	var args map[string]jsontext.Value
+	if err := json.Unmarshal([]byte(logged), &args); err != nil || len(args) == 0 {
+		return ""
+	}
+	for name, value := range args {
+		var text string
+		if json.Unmarshal(value, &text) == nil && jsontext.Value(text).IsValid() {
+			args[name] = jsontext.Value(text)
+		}
+	}
+	input, err := json.Marshal(args, json.Deterministic(true))
+	if err != nil {
+		return ""
+	}
+	return string(input)
 }

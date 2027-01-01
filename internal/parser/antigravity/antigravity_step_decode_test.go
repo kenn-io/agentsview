@@ -305,6 +305,54 @@ func TestAntigravityDBFillsClearedStepsFromBrainTranscript(t *testing.T) {
 	assert.Equal(t, "Make succeeded.", msgs[4].ThinkingText)
 }
 
+// TestAntigravityDBKeepsToolInputsAfterClearing pins that a conversation reads
+// the same after Antigravity clears the inputs of its older calls. A change in
+// the text would make sync replace every later message.
+func TestAntigravityDBKeepsToolInputsAfterClearing(t *testing.T) {
+	t.Parallel()
+	const id = "eeee7777-ffff-0000-1111-222222222222"
+	read := agTestToolCall{id: "call_read", name: "read_file", args: `{"EndLine":20,"Path":"/w/a.go"}`}
+	run := agTestToolCall{id: "call_run", name: "run_command", args: `{"CommandLine":"make \"all\""}`}
+	transcript := agTestBrainLine(t, map[string]any{
+		"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "tool_calls": []any{
+			map[string]any{"name": "read_file", "args": map[string]any{"EndLine": "20", "Path": `"/w/a.go"`}},
+			map[string]any{"name": "run_command", "args": map[string]any{"CommandLine": `"make \"all\""`}},
+		},
+	}) + agTestBrainLine(t, map[string]any{
+		"step_index": 4, "source": "MODEL", "type": "PLANNER_RESPONSE", "tool_calls": []any{
+			map[string]any{"name": "write_to_file", "args": map[string]any{"TargetFile": `"/w/b.go"`, "CodeContent": `"package b <truncated`}},
+		},
+	})
+	parse := func(read, run, write agTestToolCall) []parser.ParsedMessage {
+		path := antigravityCLIBrainFixture{
+			setupDB: agTestInsertSteps(
+				agTestUserStep(1779000000, "build it"),
+				agTestPlannerStep(1779000010, "", ""),
+				agTestToolStep(1779000020, read, "package a"),
+				agTestToolStep(1779000021, run, "ok"),
+				agTestPlannerStep(1779000030, "", "", write),
+			),
+			transcript: transcript,
+		}.write(t, id)
+		_, msgs, err := parseAntigravityCLITestSession(t, path, "", "m")
+		require.NoError(t, err)
+		return msgs
+	}
+	write := agTestToolCall{id: "call_write", name: "write_to_file", args: `{"CodeContent":"package b","TargetFile":"/w/b.go"}`}
+	before := parse(read, run, write)
+	require.Len(t, before, 5)
+	require.Len(t, before[1].ToolCalls, 2)
+	assert.Contains(t, before[1].Content, "a.go")
+
+	read.args, run.args, write.args = "", "", ""
+	after := parse(read, run, write)
+	require.Len(t, after, 5)
+	assert.Equal(t, before[1], after[1])
+	assert.Equal(t, before[4].Content, after[4].Content)
+	// The log cut this argument short, so the text is all that is left.
+	assert.JSONEq(t, `{"CodeContent":"\"package b <truncated","TargetFile":"/w/b.go"}`, after[4].ToolCalls[0].InputJSON)
+}
+
 func TestAntigravityDBFillsTypedToolOutput(t *testing.T) {
 	t.Parallel()
 	const id = "eeee8888-ffff-0000-1111-222222222222"
