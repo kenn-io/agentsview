@@ -1558,4 +1558,126 @@ func TestOpenCodeV2UpgradeFallsBackToV2CopyAndPreservesInterleavedTurns(t *testi
 		assert.Equal(t, "This session was migrated from an older version of OpenCode. Tool names have changed.", msgs[2].Content)
 		assert.True(t, msgs[2].IsSystem)
 	})
+
+	t.Run("zero_cost_answer_missing_legacy_text_and_missing_middle_prompt_part_fall_back_to_v2", func(t *testing.T) {
+		t.Parallel()
+		path, seed, writer := opencodefixture.NewDB(t)
+		seed.AddProject("project-a", "/workspace/project-a")
+		seed.AddSession("ses_zero_mid", "project-a", "", "Zero cost and middle part", 1000, 2000)
+
+		// User prompt had three parts; the middle part is missing from legacy part table.
+		seed.AddMessage("msg_01_user", "ses_zero_mid", 1000, 1000, `{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":1000}}`)
+		seed.AddPart("prt_01a", "msg_01_user", "ses_zero_mid", 1000, 1000, `{"type":"text","text":"First line"}`)
+		seed.AddPart("prt_01c", "msg_01_user", "ses_zero_mid", 1002, 1002, `{"type":"text","text":"Third line"}`)
+
+		// Assistant reply recorded $0 cost, and its legacy text part disappeared.
+		seed.AddMessage("msg_02_asst", "ses_zero_mid", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0,"tokens":{"input":100,"output":250,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":2000}}`)
+		seed.AddPart("prt_02_step", "msg_02_asst", "ses_zero_mid", 2001, 2001, `{"type":"step-finish","cost":0}`)
+
+		_, err := writer.ExecContext(t.Context(), `
+			CREATE TABLE session_v2 (
+				id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+				directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+				time_idle INTEGER
+			);
+			INSERT INTO session_v2 VALUES ('ses_zero_mid','project-a',NULL,'Zero cost and middle part','/workspace/project-a',1000,2000,2000);
+		`)
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+		require.NoError(t, err)
+		// Migrated v2 rows omit time.streamed (so $0 recorded cost is not emitted)
+		// while preserving the intact middle prompt line and assistant answer text.
+		_, err = writer.ExecContext(t.Context(), `
+			INSERT INTO session_message VALUES
+				('msg_01_user','ses_zero_mid','user',1,1000,1000,'{"text":"First line\nMiddle line\nThird line"}'),
+				('msg_02_asst','ses_zero_mid','assistant',2,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Intact zero-cost answer"}],"tokens":{"input":100,"output":250,"cache":{"read":0,"write":0}},"cost":0}')
+		`)
+		require.NoError(t, err)
+
+		sess, msgs, err := parseOpenCodeDBSession(path, "ses_zero_mid", "host-a")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, "First line\nMiddle line\nThird line", msgs[0].Content)
+		assert.Equal(t, "Intact zero-cost answer", msgs[1].Content)
+		assert.Equal(t, 250, msgs[1].OutputTokens)
+	})
+
+	t.Run("older_v1_reasoning_tokens_not_double_counted_by_v2_projection", func(t *testing.T) {
+		t.Parallel()
+		path, seed, writer := opencodefixture.NewDB(t)
+		seed.AddProject("project-a", "/workspace/project-a")
+		seed.AddSession("ses_reason", "project-a", "", "Older reasoning", 1000, 2000)
+
+		seed.AddMessage("msg_01_user", "ses_reason", 1000, 1000, `{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":1000}}`)
+		seed.AddPart("prt_01a", "msg_01_user", "ses_reason", 1000, 1000, `{"type":"text","text":"Think through this"}`)
+		// Older OpenCode v1 stored output=300 ALREADY including reasoning=120 (total=100+300=400).
+		seed.AddMessage("msg_02_asst", "ses_reason", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.01,"tokens":{"total":400,"input":100,"output":300,"reasoning":120,"cache":{"read":0,"write":0}},"time":{"created":2000}}`)
+		seed.AddPart("prt_02a", "msg_02_asst", "ses_reason", 2000, 2000, `{"type":"text","text":"Reasoned answer"}`)
+
+		_, err := writer.ExecContext(t.Context(), `
+			CREATE TABLE session_v2 (
+				id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+				directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+				time_idle INTEGER
+			);
+			INSERT INTO session_v2 VALUES ('ses_reason','project-a',NULL,'Older reasoning','/workspace/project-a',1000,2000,2000);
+		`)
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+		require.NoError(t, err)
+		// Migration copies output=300, reasoning=120 without tokens.total, so v2 decoding sees 420.
+		_, err = writer.ExecContext(t.Context(), `
+			INSERT INTO session_message VALUES
+				('msg_01_user','ses_reason','user',1,1000,1000,'{"text":"Think through this"}'),
+				('msg_02_asst','ses_reason','assistant',2,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Reasoned answer"}],"tokens":{"input":100,"output":300,"reasoning":120,"cache":{"read":0,"write":0}},"cost":0.01}')
+		`)
+		require.NoError(t, err)
+
+		sess, msgs, err := parseOpenCodeDBSession(path, "ses_reason", "host-a")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, 300, msgs[1].OutputTokens)
+		assert.Equal(t, 300, sess.TotalOutputTokens)
+	})
+
+	t.Run("malformed_optional_v1_fields_are_not_treated_as_reverted", func(t *testing.T) {
+		t.Parallel()
+		path, seed, writer := opencodefixture.NewDB(t)
+		seed.AddProject("project-a", "/workspace/project-a")
+		seed.AddSession("ses_opt", "project-a", "", "Malformed optional field", 1000, 3000)
+
+		seed.AddMessage("msg_01_user", "ses_opt", 1000, 1000, `{"role":"user","agent":"code","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"},"time":{"created":1000}}`)
+		seed.AddPart("prt_01a", "msg_01_user", "ses_opt", 1000, 1000, `{"type":"text","text":"Prompt"}`)
+		// Malformed optional tokens.total causes OpenCode's v1 schema check to skip migration.
+		seed.AddMessage("msg_02_asst", "ses_opt", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"code","agent":"code","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.01,"tokens":{"total":"bad","input":100,"output":300,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":2000}}`)
+		seed.AddPart("prt_02a", "msg_02_asst", "ses_opt", 2000, 2000, `{"type":"text","text":"Schema-skipped answer"}`)
+
+		_, err := writer.ExecContext(t.Context(), `
+			CREATE TABLE session_v2 (
+				id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+				directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+				time_idle INTEGER
+			);
+			INSERT INTO session_v2 VALUES ('ses_opt','project-a',NULL,'Malformed optional field','/workspace/project-a',1000,3000,3000);
+		`)
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), `
+			INSERT INTO session_message VALUES
+				('msg_01_user','ses_opt','user',1,1000,1000,'{"text":"Prompt"}'),
+				('msg_03_v2','ses_opt','user',2,3000,3000,'{"text":"Follow up"}')
+		`)
+		require.NoError(t, err)
+
+		sess, msgs, err := parseOpenCodeDBSession(path, "ses_opt", "host-a")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		require.Len(t, msgs, 3)
+		assert.Equal(t, "Schema-skipped answer", msgs[1].Content)
+		assert.Equal(t, 300, msgs[1].OutputTokens)
+		assert.Equal(t, 300, sess.TotalOutputTokens)
+	})
 }

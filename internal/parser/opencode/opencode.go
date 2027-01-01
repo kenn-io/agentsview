@@ -1370,6 +1370,7 @@ func buildOpenCodeSessionContext(
 	parsed := projected
 	malformed := 0
 	usedLegacyForV2 := false
+	rawLegacyCount := 0
 	switch table {
 	case "session":
 		msgs, err = loadOpenCodeMessages(ctx, db, s.id, v2 != openCodeProjectionAbsent)
@@ -1407,6 +1408,7 @@ func buildOpenCodeSessionContext(
 			if err != nil {
 				return nil, nil, fmt.Errorf("loading legacy messages for %s: %w", s.id, err)
 			}
+			rawLegacyCount = len(msgs)
 			if len(msgs) > 0 {
 				parts, err = loadOpenCodeParts(ctx, db, s.id)
 				if err != nil {
@@ -1432,14 +1434,26 @@ func buildOpenCodeSessionContext(
 	sess.MalformedLines = malformed
 	metadata := buildOpenCodeSessionFingerprint(s, cwd, projectWorktree, msgs, parts)
 	sess.File.Hash = metadata
-	if len(msgs) > 0 && len(projected) > 0 {
-		sess.SourceVersion = SourceVersionV2V1
-	} else if len(msgs) > 0 {
-		sess.SourceVersion = SourceVersionV1
-	} else if len(projected) > 0 || table == "session_v2" {
-		sess.SourceVersion = SourceVersionV2
-	} else {
-		sess.SourceVersion = SourceVersionV1
+	switch table {
+	case "session_v2":
+		if rawLegacyCount > 0 {
+			// Keep SourceVersionV2V1 even when a full revert trimmed all v1 rows
+			// so ingest recognizes the legacy tables are still present on disk
+			// and does not freeze the archive on the reverted messages.
+			sess.SourceVersion = SourceVersionV2V1
+		} else {
+			sess.SourceVersion = SourceVersionV2
+		}
+	default:
+		if (len(msgs) > 0 || len(parts) > 0) && len(projected) > 0 {
+			sess.SourceVersion = SourceVersionV1Mixed
+		} else if len(msgs) > 0 {
+			sess.SourceVersion = SourceVersionV1
+		} else if len(projected) > 0 {
+			sess.SourceVersion = SourceVersionV2
+		} else {
+			sess.SourceVersion = SourceVersionV1
+		}
 	}
 	if v2 != openCodeProjectionAbsent {
 		prefix := "opencode-v2:"

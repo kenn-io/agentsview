@@ -54,30 +54,49 @@ func shouldPreserveOpenCodeFormatArchive(
 	}
 	sqliteLegacyToV2 := IsOpenCodeFormatSQLiteVirtualPath(agent, path) && !storedIsStorageArchive
 	if sqliteLegacyToV2 {
-		// When an OpenCode-family SQLite database upgrades to pure v2 (without
-		// retained v1 message/part tables), keep an archived v1/v2+v1 session
-		// whenever the pure-v2 parse loses messages, content, tokens, or cost.
+		// Protect archived v1/v1+api/v2+v1 transcripts across lossy OpenCode v2
+		// migrations:
+		//   1. Dropping legacy v1 message/part tables (any legacy provenance -> V2).
+		//   2. OpenCode's loose_psylocke migration moving a 1.18.25 mixed CLI/API
+		//      session into session_v2 (V1Mixed or pre-295 legacy -> V2V1), which
+		//      drops /api/session rows from session_message whenever message rows
+		//      also exist for that session.
 		// Pre-295 archives left SourceVersion empty: protect legacy pre-digest
 		// archives and opencode-child:v1 digests with legacy part rows (parts > 0),
 		// while letting native v2 archives (SourceVersion == "opencode-v2", or
-		// pre-295 opencode-child:v1 digests with parts == 0) accept reverts.
+		// pre-295 opencode-child:v1 digests with parts == 0) and already-upgraded
+		// session_v2 archives (V2V1 -> V2V1) accept reverts.
 		currentSV := candidate.Parsed.Session.SourceVersion
 		if currentSV == "" {
 			currentSV = candidate.Session.SourceVersion
 		}
-		if currentSV != opencode.SourceVersionV2 {
-			return false, nil
-		}
-		switch prior.Session.SourceVersion {
-		case opencode.SourceVersionV1, opencode.SourceVersionV2V1:
-			// Explicit legacy provenance.
+		switch currentSV {
 		case opencode.SourceVersionV2:
-			return false, nil
-		default:
-			hasLegacyParts, isChildDigest := opencode.OpenCodeChildDigestHasLegacyParts(storedHash)
-			if isChildDigest && !hasLegacyParts {
+			switch prior.Session.SourceVersion {
+			case opencode.SourceVersionV1, opencode.SourceVersionV1Mixed, opencode.SourceVersionV2V1:
+				// Explicit legacy provenance.
+			case opencode.SourceVersionV2:
 				return false, nil
+			default:
+				hasLegacyParts, isChildDigest := opencode.OpenCodeChildDigestHasLegacyParts(storedHash)
+				if isChildDigest && !hasLegacyParts {
+					return false, nil
+				}
 			}
+		case opencode.SourceVersionV2V1:
+			switch prior.Session.SourceVersion {
+			case opencode.SourceVersionV1Mixed:
+				// Explicit 1.18.25 mixed CLI/API provenance.
+			case opencode.SourceVersionV1, opencode.SourceVersionV2V1, opencode.SourceVersionV2:
+				return false, nil
+			default:
+				hasLegacyParts, isChildDigest := opencode.OpenCodeChildDigestHasLegacyParts(storedHash)
+				if isChildDigest && !hasLegacyParts {
+					return false, nil
+				}
+			}
+		default:
+			return false, nil
 		}
 	}
 	if storedHasStorageFingerprint &&

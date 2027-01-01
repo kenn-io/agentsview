@@ -217,11 +217,15 @@ func openCodeHasLegacyTablesCached(ctx context.Context, db *sql.DB, dbPath strin
 const (
 	// SourceVersionV1 marks a session parsed from OpenCode v1 SQLite tables.
 	SourceVersionV1 = "opencode-v1"
+	// SourceVersionV1Mixed marks a pre-session_v2 OpenCode 1.18.25 session
+	// combining legacy message/part rows with direct /api/session projections
+	// in session_message (which OpenCode's loose_psylocke migration drops).
+	SourceVersionV1Mixed = "opencode-v1+api"
 	// SourceVersionV2 marks a session parsed solely from OpenCode v2
 	// session_message tables (no legacy v1 rows contributed).
 	SourceVersionV2 = "opencode-v2"
-	// SourceVersionV2V1 marks an upgraded session whose retained v1 rows were
-	// read alongside OpenCode v2 tables.
+	// SourceVersionV2V1 marks an upgraded session_v2 session whose SQLite
+	// database still contains retained legacy v1 rows for this session.
 	SourceVersionV2V1 = "opencode-v2+v1"
 )
 
@@ -627,35 +631,153 @@ func openCodeV1FiniteNum(r gjson.Result) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
-func openCodeV1UserValid(id, data string) bool {
-	if !strings.HasPrefix(id, "msg") || gjson.Get(data, "role").Str != "user" {
+func openCodeV1Bool(r gjson.Result) bool {
+	return r.Type == gjson.True || r.Type == gjson.False
+}
+
+func openCodeV1StringRecord(r gjson.Result) bool {
+	if !r.IsObject() {
 		return false
 	}
-	created := gjson.Get(data, "time.created")
+	valid := true
+	r.ForEach(func(_, v gjson.Result) bool {
+		if v.Type != gjson.String {
+			valid = false
+			return false
+		}
+		return true
+	})
+	return valid
+}
+
+func openCodeV1BoolRecord(r gjson.Result) bool {
+	if !r.IsObject() {
+		return false
+	}
+	valid := true
+	r.ForEach(func(_, v gjson.Result) bool {
+		if !openCodeV1Bool(v) {
+			valid = false
+			return false
+		}
+		return true
+	})
+	return valid
+}
+
+func openCodeV1OutputFormatValid(r gjson.Result) bool {
+	if !r.IsObject() {
+		return false
+	}
+	switch r.Get("type").Str {
+	case "text":
+		return true
+	case "json_schema":
+		if !r.Get("schema").IsObject() {
+			return false
+		}
+		if rc := r.Get("retryCount"); rc.Exists() && !openCodeV1NonNegInt(rc) {
+			return false
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func openCodeV1UserSummaryValid(r gjson.Result) bool {
+	if !r.IsObject() {
+		return false
+	}
+	if title := r.Get("title"); title.Exists() && title.Type != gjson.String {
+		return false
+	}
+	if body := r.Get("body"); body.Exists() && body.Type != gjson.String {
+		return false
+	}
+	diffs := r.Get("diffs")
+	if !diffs.IsArray() {
+		return false
+	}
+	valid := true
+	diffs.ForEach(func(_, d gjson.Result) bool {
+		if !d.IsObject() {
+			valid = false
+			return false
+		}
+		if file := d.Get("file"); file.Exists() && file.Type != gjson.String {
+			valid = false
+			return false
+		}
+		if patch := d.Get("patch"); patch.Exists() && patch.Type != gjson.String {
+			valid = false
+			return false
+		}
+		if !openCodeV1FiniteNum(d.Get("additions")) || !openCodeV1FiniteNum(d.Get("deletions")) {
+			valid = false
+			return false
+		}
+		if status := d.Get("status"); status.Exists() {
+			if status.Type != gjson.String ||
+				(status.Str != "added" && status.Str != "deleted" && status.Str != "modified") {
+				valid = false
+				return false
+			}
+		}
+		return true
+	})
+	return valid
+}
+
+func openCodeV1UserValid(id, data string) bool {
+	root := gjson.Parse(data)
+	if !root.IsObject() || !strings.HasPrefix(id, "msg") || root.Get("role").Str != "user" {
+		return false
+	}
+	created := root.Get("time.created")
 	if !openCodeV1FiniteNum(created) || created.Float() < 0 {
 		return false
 	}
-	return gjson.Get(data, "agent").Type == gjson.String &&
-		gjson.Get(data, "model.providerID").Type == gjson.String &&
-		gjson.Get(data, "model.modelID").Type == gjson.String
+	if root.Get("agent").Type != gjson.String ||
+		root.Get("model.providerID").Type != gjson.String ||
+		root.Get("model.modelID").Type != gjson.String {
+		return false
+	}
+	if variant := root.Get("model.variant"); variant.Exists() && variant.Type != gjson.String {
+		return false
+	}
+	if sys := root.Get("system"); sys.Exists() && sys.Type != gjson.String {
+		return false
+	}
+	if tools := root.Get("tools"); tools.Exists() && !openCodeV1BoolRecord(tools) {
+		return false
+	}
+	if format := root.Get("format"); format.Exists() && !openCodeV1OutputFormatValid(format) {
+		return false
+	}
+	if summary := root.Get("summary"); summary.Exists() && !openCodeV1UserSummaryValid(summary) {
+		return false
+	}
+	return true
 }
 
 func openCodeV1AssistantValid(id, data string) bool {
-	if !strings.HasPrefix(id, "msg") || gjson.Get(data, "role").Str != "assistant" {
+	root := gjson.Parse(data)
+	if !root.IsObject() || !strings.HasPrefix(id, "msg") || root.Get("role").Str != "assistant" {
 		return false
 	}
-	if !openCodeV1NonNegInt(gjson.Get(data, "time.created")) {
+	if !openCodeV1NonNegInt(root.Get("time.created")) {
 		return false
 	}
-	if comp := gjson.Get(data, "time.completed"); comp.Exists() && !openCodeV1NonNegInt(comp) {
+	if comp := root.Get("time.completed"); comp.Exists() && !openCodeV1NonNegInt(comp) {
 		return false
 	}
-	pid := gjson.Get(data, "parentID")
+	pid := root.Get("parentID")
 	if pid.Type != gjson.String || !strings.HasPrefix(pid.Str, "msg") {
 		return false
 	}
 	for _, field := range []string{"modelID", "providerID", "mode", "agent", "path.cwd", "path.root"} {
-		if gjson.Get(data, field).Type != gjson.String {
+		if root.Get(field).Type != gjson.String {
 			return false
 		}
 	}
@@ -663,11 +785,23 @@ func openCodeV1AssistantValid(id, data string) bool {
 		"cost", "tokens.input", "tokens.output", "tokens.reasoning",
 		"tokens.cache.read", "tokens.cache.write",
 	} {
-		if !openCodeV1FiniteNum(gjson.Get(data, field)) {
+		if !openCodeV1FiniteNum(root.Get(field)) {
 			return false
 		}
 	}
-	if errVal := gjson.Get(data, "error"); errVal.Exists() && !openCodeV1AssistantErrorValid(errVal) {
+	if total := root.Get("tokens.total"); total.Exists() && !openCodeV1FiniteNum(total) {
+		return false
+	}
+	if summary := root.Get("summary"); summary.Exists() && !openCodeV1Bool(summary) {
+		return false
+	}
+	if variant := root.Get("variant"); variant.Exists() && variant.Type != gjson.String {
+		return false
+	}
+	if finish := root.Get("finish"); finish.Exists() && finish.Type != gjson.String {
+		return false
+	}
+	if errVal := root.Get("error"); errVal.Exists() && !openCodeV1AssistantErrorValid(errVal) {
 		return false
 	}
 	return true
@@ -710,14 +844,19 @@ func openCodeV1AssistantErrorValid(errVal gjson.Result) bool {
 		if data.Get("message").Type != gjson.String {
 			return false
 		}
-		retryable := data.Get("isRetryable")
-		if retryable.Type != gjson.True && retryable.Type != gjson.False {
+		if !openCodeV1Bool(data.Get("isRetryable")) {
 			return false
 		}
 		if sc := data.Get("statusCode"); sc.Exists() && !openCodeV1NonNegInt(sc) {
 			return false
 		}
+		if hdrs := data.Get("responseHeaders"); hdrs.Exists() && !openCodeV1StringRecord(hdrs) {
+			return false
+		}
 		if body := data.Get("responseBody"); body.Exists() && body.Type != gjson.String {
+			return false
+		}
+		if meta := data.Get("metadata"); meta.Exists() && !openCodeV1StringRecord(meta) {
 			return false
 		}
 		return true
@@ -731,6 +870,7 @@ type openCodeMessageGroupStats struct {
 	allText               string
 	toolCalls             int
 	outputTokens          int
+	reasoningTokens       int
 	costMicros            int64
 	hasCost               bool
 	hasThinking           bool
@@ -758,6 +898,7 @@ func summarizeOpenCodeMessageGroup(group []parser.ParsedMessage) openCodeMessage
 		}
 		if len(m.TokenUsage) > 0 {
 			u := usagefacts.ParseTokenUsage(string(m.TokenUsage))
+			st.reasoningTokens += int(u.ReasoningTokens)
 			if u.RecordedCostMicrodollars != nil {
 				st.hasCost = true
 				st.costMicros += *u.RecordedCostMicrodollars
@@ -794,24 +935,31 @@ func openCodeProjectedRicherThanLegacy(projGroup, legacyGroup []parser.ParsedMes
 	if l.outputTokens > p.outputTokens || l.toolCalls > p.toolCalls {
 		return false
 	}
-	if l.hasCost && (!p.hasCost || l.costMicros > p.costMicros) {
+	if l.costMicros > 0 && (!p.hasCost || l.costMicros > p.costMicros) {
 		return false
 	}
 	if l.mainText == "" && p.mainText != "" {
 		return true
 	}
 	if l.mainText != "" && p.mainText != "" &&
-		strings.Contains(p.mainText, l.mainText) &&
+		openCodeAllNonEmptyLinesContained(l.mainText, p.mainText) &&
 		!openCodeAllNonEmptyLinesContained(p.mainText, l.allText) {
 		return true
 	}
 	if p.hasThinking && !l.hasThinking {
 		return true
 	}
-	if p.toolCalls > l.toolCalls || p.outputTokens > l.outputTokens {
+	if p.toolCalls > l.toolCalls {
 		return true
 	}
-	if p.hasCost && (!l.hasCost || p.costMicros > l.costMicros) {
+	// Do not prefer v2 solely because projection decoding adds reasoning onto
+	// older v1 records whose tokens.output already included reasoning.
+	if (l.outputTokens == 0 && p.outputTokens > 0) ||
+		p.outputTokens-p.reasoningTokens > l.outputTokens {
+		return true
+	}
+	if l.hasCost && p.costMicros > l.costMicros &&
+		(p.reasoningTokens == 0 || p.outputTokens <= l.outputTokens) {
 		return true
 	}
 	return false
