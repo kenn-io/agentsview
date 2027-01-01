@@ -5477,3 +5477,47 @@ func TestHTTPDeltaTitleUpdateAndCorruptFileReturnsError(t *testing.T) {
 	assert.Equal(t, oldSync.Format(time.RFC3339), statuses[hs.Host].LastSync)
 	assert.NotEmpty(t, statuses[hs.Host].LastError)
 }
+
+func TestHTTPMirrorDefersPromptHistoryToArchiveOwner(t *testing.T) {
+	t.Parallel()
+	remote := newMirrorTestRemote(t)
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	owner := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{Machine: "local"})
+	t.Cleanup(owner.Close)
+	ctx := syncpkg.WithWriteTurn(owner.WithRemoteSignals(t.Context()), owner.HoldExclusiveCtx)
+	const stamp = "2026-01-01T00:00:00Z"
+	path := remote.writeSession(t, "live.jsonl", time.Unix(1700000000, 0), "hello")
+	_, err := hs.Run(ctx)
+	require.NoError(t, err)
+	appendLine := func(line string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		require.NoError(t, err)
+		_, err = f.WriteString(line + "\n")
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		stats, err := hs.Run(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 1, stats.SessionsSynced)
+	}
+	loads := database.MessagesLoads.Load()
+	appendLine(testjsonl.ClaudeAssistantJSON("key AKIA7QHWN2DKR4FYPLJM leaked", stamp))
+	owner.FlushSignals()
+	require.Equal(t, loads, database.MessagesLoads.Load())
+	id := hs.Host + "~live"
+	sess, err := database.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	require.Equal(t, 1, sess.SecretLeakCount)
+
+	for range 2 {
+		appendLine(testjsonl.ClaudeUserJSON("Please fix the failing test in example.go", stamp))
+	}
+	require.Equal(t, loads, database.MessagesLoads.Load(), "closing each importer must leave prompt history queued")
+	owner.FlushSignals()
+	require.Equal(t, loads+1, database.MessagesLoads.Load())
+	sess, err = database.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	require.Equal(t, 1, sess.DuplicatePromptCount)
+}

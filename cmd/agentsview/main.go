@@ -3272,7 +3272,7 @@ func startRemoteHostSync(
 	idleTracker *server.IdleTracker,
 ) {
 	syncFn := remoteHostSyncFunc(
-		ctx, cfg, database, engine, rh,
+		engine.WithRemoteSignals(ctx), cfg, database, engine, rh,
 		func(
 			ctx context.Context,
 			cfg config.Config,

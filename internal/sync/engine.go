@@ -678,8 +678,11 @@ func NewEngine(ctx context.Context,
 	}
 	// A competing archive writer can invalidate a snapshot after it was
 	// loaded. Keep failed work queued even if no later source change arrives.
+	// A rebuild temporarily points e.writer at a staging database. Keep
+	// timer reads on the active archive and publish only if its inputs match.
+	signalWriter := &sessionwrite.Writer{DB: database}
 	recompute := func(ctx context.Context, sessionID string) {
-		if _, err := e.writer.RecomputeSignalsFromDB(ctx, sessionID); err != nil {
+		if _, err := signalWriter.RecomputeSignalsFromDB(ctx, sessionID); err != nil {
 			log.Printf("signals: recompute %s: %v", sessionID, err)
 			e.writer.SignalSched.DeferRetry(sessionID)
 		}
@@ -687,23 +690,7 @@ func NewEngine(ctx context.Context,
 	if e.writer.DisableSignalRecompute {
 		recompute = func(context.Context, string) {}
 	}
-	e.writer.SignalSched = sessionwrite.NewSignalScheduler(
-		sessionwrite.SignalRecomputeInterval,
-		// Inline runs happen from MarkDirty inside WriteIncremental,
-		// whose callers already hold syncMu.
-		recompute,
-		// Timer and flush passes happen outside any sync operation,
-		// so they take syncMu around the whole claim-and-recompute
-		// pass: otherwise a delayed recompute could read an older
-		// message snapshot and overwrite signals just written by a
-		// concurrent sync, or claim a session and block while a
-		// locked pre-push flush finds nothing left to recompute.
-		func(flush func()) {
-			e.syncMu.Lock()
-			defer e.syncMu.Unlock()
-			flush()
-		},
-	)
+	e.writer.SignalSched = sessionwrite.NewSignalScheduler(sessionwrite.SignalRecomputeInterval, recompute)
 	// A deferred recompute lands after the sync that wrote the session
 	// reported its change, so report the new signals for live readers.
 	e.writer.SignalSched.Flushed = func() { e.emit("sessions") }
@@ -773,6 +760,11 @@ func (e *Engine) reconciliationOwnershipMachines(
 func (e *Engine) Close() {
 	e.writer.SignalSched.Stop()
 	e.discovery.close()
+}
+
+// WithRemoteSignals keeps deferred work on the long-lived archive engine.
+func (e *Engine) WithRemoteSignals(ctx context.Context) context.Context {
+	return sessionwrite.WithSignalScheduler(ctx, e.writer.SignalSched)
 }
 
 // FlushSignals immediately recomputes signals for sessions with a

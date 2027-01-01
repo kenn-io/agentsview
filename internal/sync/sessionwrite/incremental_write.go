@@ -192,13 +192,10 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 	}
 	var signalsMaintained bool
 	var maintainer db.SignalMaintainer
-	// Fold checkpoint-backed Codex deltas transactionally. Other append paths
-	// retain their debounced recompute instead of paying for state reads and
-	// signal writes on every streamed assistant message.
-	if IsCodexFormatAgent(inc.Agent) && inc.Checkpoint != nil && !w.DisableSignalRecompute &&
-		!inc.hasSubstantiveUserMessage() &&
-		!inc.hasCompactBoundary() &&
-		!inc.hasResultSubagentLink() {
+	// The parser already verified the prefix. A remote append has no local
+	// parser checkpoint, but its stored signal revision is just as useful.
+	if maintainsSignals(inc.Agent) && !w.DisableSignalRecompute &&
+		!inc.SuffixReplace && !inc.hasSubstantiveUserMessage() {
 		preRev, err := w.DB.TranscriptRevision(ctx, inc.SessionID)
 		if err == nil {
 			var preSecrets string
@@ -206,8 +203,7 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 				inc.SessionID,
 			); err == nil {
 				maintainer = w.newIncrementalSignalMaintainer(
-					inc, toolCallResultUpdates,
-					messageUsageUpdates, preRev, preSecrets,
+					inc, messageUsageUpdates, preRev, preSecrets,
 				)
 			}
 		}
@@ -284,16 +280,15 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 		}
 	}
 
-	// Signal/secret maintenance normally ran inside the incremental write
-	// transaction. When the maintainer declined (user prompts, compact
-	// boundaries, stale state, out-of-window updates), fall back to the
-	// debounced full recompute: the first write after a quiet period
-	// recomputes inline, writes during a streaming burst coalesce into one
-	// recompute per interval plus a trailing flush. Recompute errors are
-	// logged inside RecomputeSignalsFromDB and are non-fatal; a later
-	// write or flush retries.
-	if !signalsMaintained {
-		w.SignalSched.MarkDirty(ctx, inc.SessionID)
+	// Duplicate-prompt detection needs prior prompts. Rewrites, old tool
+	// results and stale state also need a fresh snapshot. Keep those reads
+	// outside both the sync lock and the archive write transaction.
+	if !signalsMaintained && !w.DisableSignalRecompute {
+		if maintainsSignals(inc.Agent) {
+			w.SignalSched.Schedule(ctx, inc.SessionID)
+		} else {
+			w.SignalSched.MarkDirty(ctx, inc.SessionID)
+		}
 	}
 	if inc.ProviderStatHash != nil {
 		w.RecordProviderStatHash(
