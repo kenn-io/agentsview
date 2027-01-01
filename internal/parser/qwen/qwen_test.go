@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/usagefacts"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 func parseQwenTestSession(
