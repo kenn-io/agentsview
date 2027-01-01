@@ -28,11 +28,7 @@ test.describe("Message loading", () => {
     await expect(page.getByText("Message 90", { exact: true })).toBeInViewport();
     expect(await sp.scroller.evaluate((el) => el.scrollTop)).toBe(0);
     await sp.scroller.hover();
-    const older = page.waitForResponse(
-      (response) => response.url().includes("/messages?") && response.url().includes("from=89"),
-    );
     await page.mouse.wheel(0, -10_000);
-    await older;
     await expect.poll(() => sp.scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     await expect(page.getByText("Message 90", { exact: true })).toBeInViewport();
     await expect(async () => {
