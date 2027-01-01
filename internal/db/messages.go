@@ -2225,34 +2225,20 @@ func ordinaryMessageSQL(alias string) string {
 	return "(" + alias + ".is_system = 0 OR " + alias + ".source_subtype = 'withdrawn')"
 }
 
-// LegacyPrevContextSQL returns a SQL scalar expression describing the turn
-// anchor immediately preceding an undated, UUID-less message in table:
-//   - For non-user rows, the content of the nearest earlier ordinary user prompt.
-//   - For user rows, the role and content of the nearest earlier ordinary user
-//     or assistant message.
-//
-// Matching this anchor keeps an undated reply such as "Done." from migrating
-// its pin onto an unrelated replacement turn.
+// LegacyPrevContextSQL returns a SQL scalar expression describing the full
+// ordinary conversation prefix preceding an undated, UUID-less message in
+// table. Comparing the entire preceding user/assistant prefix keeps an undated
+// reply such as "Done." from migrating its pin onto an unrelated conversation
+// or shifted turn that happens to share the nearest follow-up prompt.
 func LegacyPrevContextSQL(table, alias string, ordinaryExpr func(string) string) string {
-	return `CASE WHEN ` + alias + `.role = 'user' THEN COALESCE((
-		SELECT prev.role || ':' || prev.content
+	return `COALESCE((
+		SELECT group_concat(prev.role || ':' || length(prev.content) || ':' || prev.content, char(30) ORDER BY prev.ordinal ASC)
 		FROM ` + table + ` prev
 		WHERE prev.session_id = ` + alias + `.session_id
 			AND prev.role IN ('user', 'assistant')
 			AND ` + ordinaryExpr("prev") + `
 			AND prev.ordinal < ` + alias + `.ordinal
-		ORDER BY prev.ordinal DESC
-		LIMIT 1
-	), '') ELSE COALESCE((
-		SELECT 'u:' || prev.content
-		FROM ` + table + ` prev
-		WHERE prev.session_id = ` + alias + `.session_id
-			AND prev.role = 'user'
-			AND ` + ordinaryExpr("prev") + `
-			AND prev.ordinal < ` + alias + `.ordinal
-		ORDER BY prev.ordinal DESC
-		LIMIT 1
-	), '') END`
+	), '')`
 }
 
 // ReplaceSessionMessages deletes existing and inserts new messages
@@ -3397,10 +3383,13 @@ func RestoreLegacyPinByRankTx(
 	mPrev := LegacyPrevContextSQL("messages", "m", ordinaryMessageSQL)
 	liPrev := LegacyPrevContextSQL("messages", "legacy_identity", ordinaryMessageSQL)
 	lrPrev := LegacyPrevContextSQL("messages", "legacy_rank", ordinaryMessageSQL)
+	gainedNativeIdentity := func(alias string) string {
+		return `(COALESCE(` + alias + `.timestamp, '') != '' OR (COALESCE(` + alias + `.source_uuid, '') != '' AND ` + alias + `.source_uuid NOT LIKE '` + UsageTurnIdentityPrefix + `%'))`
+	}
 	if _, images := parser.SplitUserImageLines(sp.content); sp.promptIdentityCount > 0 && images == "" {
 		_, err := tx.Exec(`
 			WITH prompts AS (
-				SELECT m.id, m.ordinal, m.timestamp, m.content, agentsview_prompt_pin_text(m.content) AS text,
+				SELECT m.id, m.ordinal, m.timestamp, m.source_uuid, m.content, agentsview_prompt_pin_text(m.content) AS text,
 					CASE WHEN ? = '' THEN `+mPrev+` ELSE '' END AS prev_ctx
 				FROM messages m WHERE m.session_id = ? AND m.role = 'user' AND (m.is_system = 0 OR m.source_subtype = 'withdrawn')
 			), matching AS (
@@ -3408,7 +3397,7 @@ func RestoreLegacyPinByRankTx(
 				FROM prompts
 				WHERE text = ?
 					AND (? = '' OR COALESCE(timestamp, '') = ?)
-					AND (? != '' OR prev_ctx = ?)
+					AND (? != '' OR `+gainedNativeIdentity("prompts")+` OR prev_ctx = ?)
 			), attached AS (
 				SELECT p.id, p.ordinal, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY p.ordinal) AS rank, s.agent = 'qwen' AND a.content != '' AS exact
 				FROM prompts p JOIN messages a ON a.session_id = ? AND a.ordinal = p.ordinal + 1
@@ -3416,7 +3405,7 @@ func RestoreLegacyPinByRankTx(
 				WHERE NOT EXISTS (SELECT 1 FROM matching)
 					AND s.agent IN ('gemini', 'qwen', 'codex')
 					AND a.role = 'tool' AND a.source_subtype = 'tool_result'
-					AND CASE WHEN exact THEN p.content || char(10) || a.content = ? AND (? = '' OR COALESCE(p.timestamp, '') = ?) AND (? != '' OR p.prev_ctx = ?) ELSE p.timestamp != '' AND p.timestamp = ? END
+					AND CASE WHEN exact THEN p.content || char(10) || a.content = ? AND (? = '' OR COALESCE(p.timestamp, '') = ?) AND (? != '' OR `+gainedNativeIdentity("p")+` OR p.prev_ctx = ?) ELSE p.timestamp != '' AND p.timestamp = ? END
 			)
 			INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
 			SELECT ?, id, ordinal, ?, ? FROM matching WHERE size = ? AND rank = ?
@@ -3442,7 +3431,7 @@ func RestoreLegacyPinByRankTx(
 			AND (m.is_system = 0 OR m.source_subtype = 'withdrawn') = ?
 			AND m.role = ? AND m.content = ?
 			AND (? = '' OR COALESCE(m.timestamp, '') = ?)
-			AND (? != '' OR `+mPrev+` = ?)
+			AND (? != '' OR `+gainedNativeIdentity("m")+` OR `+mPrev+` = ?)
 			AND (
 				SELECT COUNT(*)
 				FROM messages legacy_identity
@@ -3450,7 +3439,7 @@ func RestoreLegacyPinByRankTx(
 					AND legacy_identity.role = m.role
 					AND legacy_identity.content = m.content
 					AND (? = '' OR COALESCE(legacy_identity.timestamp, '') = ?)
-					AND (? != '' OR `+liPrev+` = ?)
+					AND (? != '' OR `+gainedNativeIdentity("m")+` OR `+liPrev+` = ?)
 					AND (legacy_identity.is_system = 0 OR legacy_identity.source_subtype = 'withdrawn') = ?
 			) = ?
 			AND (
@@ -3460,7 +3449,7 @@ func RestoreLegacyPinByRankTx(
 					AND legacy_rank.role = m.role
 					AND legacy_rank.content = m.content
 					AND (? = '' OR COALESCE(legacy_rank.timestamp, '') = ?)
-					AND (? != '' OR `+lrPrev+` = ?)
+					AND (? != '' OR `+gainedNativeIdentity("m")+` OR `+lrPrev+` = ?)
 					AND (legacy_rank.is_system = 0 OR legacy_rank.source_subtype = 'withdrawn') = ?
 					AND legacy_rank.ordinal <= m.ordinal
 			) = ?`,

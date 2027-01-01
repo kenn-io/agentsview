@@ -674,6 +674,12 @@ func (db *DB) writeOneSessionBatchTx(
 	prior *sessionCopyData,
 ) (int, error) {
 	start := time.Now()
+	var priorFileHash string
+	if usageOnly && write.KeepTrashedCopyOnlyOnPinLoss {
+		var fh sql.NullString
+		_ = tx.QueryRowContext(ctx, `SELECT file_hash FROM sessions WHERE id = ?`, write.Session.ID).Scan(&fh)
+		priorFileHash = fh.String
+	}
 	upsertResult, err := db.upsertSessionBatchTx(ctx, tx, write)
 	if err != nil {
 		return 0, err
@@ -735,12 +741,13 @@ func (db *DB) writeOneSessionBatchTx(
 			if err != nil {
 				return 0, err
 			}
-			if !needsPinRemap && usageOnly && write.KeepTrashedCopyOnlyOnPinLoss {
+			if !needsPinRemap && usageOnly && write.KeepTrashedCopyOnlyOnPinLoss &&
+				(priorFileHash == "" || write.Session.FileHash == nil || *write.Session.FileHash != priorFileHash) {
 				// Usage-only storage clears message text, so a rewritten source
 				// without message IDs or timestamps can project to identical
 				// rows for an unrelated reply. Route through full pin identity
 				// restoration whenever a pinned row has no UUID, timestamp, or
-				// content.
+				// content and the source file hash changed (or is absent).
 				var hasIdentitilessPin int
 				if err := tx.QueryRowContext(ctx, `
 					SELECT EXISTS (

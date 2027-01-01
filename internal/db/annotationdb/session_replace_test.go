@@ -299,7 +299,8 @@ func TestReplaceSessionKeepingTrashedCopyPreservesPositionalAndDistinctKeys(t *t
 		},
 		{
 			Source: "llm-response", Model: "claude-sonnet-4-6", DedupKey: "gptme:keys-test:message:5",
-			InputTokens: 1200, OutputTokens: 100,
+			MessageOrdinal: coretest.Ptr(5),
+			InputTokens:    1200, OutputTokens: 100,
 			Cost:       &money.Money{Microdollars: 100},
 			OccurredAt: "2026-10-03T10:01:30Z",
 		},
@@ -341,7 +342,8 @@ func TestReplaceSessionKeepingTrashedCopyPreservesPositionalAndDistinctKeys(t *t
 		{
 			// Surviving gptme turn shifted from ordinal 5 to ordinal 4.
 			Source: "llm-response", Model: "claude-sonnet-4-6", DedupKey: "gptme:keys-test:message:4",
-			InputTokens: 1200, OutputTokens: 100,
+			MessageOrdinal: coretest.Ptr(4),
+			InputTokens:    1200, OutputTokens: 100,
 			Cost:       &money.Money{Microdollars: 100},
 			OccurredAt: "2026-10-03T10:01:30Z",
 		},
@@ -594,6 +596,131 @@ func TestReplaceSessionKeepingTrashedCopySessionUsageIsolation(t *testing.T) {
 				assert.Equal(t, int64(450_000), daily.Totals.TotalCost.Microdollars)
 			})
 		}
+	})
+
+	t.Run("grok legacy migration deduplicates prefixed retained usage events", func(t *testing.T) {
+		t.Parallel()
+		d := testDB(t)
+		ctx := t.Context()
+		const id = "grok:migrated-1"
+		seed := coretest.MessageCountWrite(id, 4)
+		seed.Session.Agent = "grok"
+		seed.Messages[3].Content = "pinned legacy reply"
+		seed.UsageEvents = []db.UsageEvent{
+			{
+				Source: "session", Model: "grok-code", DedupKey: "grok:migrated-1:turn-1:grok-code",
+				InputTokens: 100, OutputTokens: 12, Cost: &money.Money{Microdollars: 12_000},
+				CostStatus: "exact", CostSource: "provider-reported", OccurredAt: "2026-10-14T10:00:00Z",
+			},
+		}
+		seed.Session.TotalOutputTokens, seed.Session.HasTotalOutputTokens = 12, true
+		_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+		require.NoError(t, err)
+		stored, err := d.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		_, err = d.PinMessage(ctx, id, stored[3].ID, coretest.Ptr("pin"))
+		require.NoError(t, err)
+
+		migrated := coretest.MessageCountWrite(id, 4)
+		migrated.Session.Agent = "grok"
+		migrated.Messages[3].Content = "unified reply"
+		migrated.UsageEvents = []db.UsageEvent{
+			{
+				Source: "session", Model: "grok-code", DedupKey: "legacy:grok:migrated-1:turn-1:grok-code",
+				InputTokens: 100, OutputTokens: 12, Cost: &money.Money{Microdollars: 12_000},
+				CostStatus: "exact", CostSource: "provider-reported", OccurredAt: "2026-10-14T10:00:00Z",
+			},
+			{
+				Source: "session", Model: "grok-code", DedupKey: "grok:migrated-1:turn-1:grok-code",
+				InputTokens: 300, OutputTokens: 45, Cost: &money.Money{Microdollars: 45_000},
+				CostStatus: "exact", CostSource: "provider-reported", OccurredAt: "2026-10-14T10:05:00Z",
+			},
+		}
+		migrated.Session.TotalOutputTokens, migrated.Session.HasTotalOutputTokens = 57, true
+		migrated.KeepTrashedCopyOnlyOnPinLoss = true
+
+		copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, migrated)
+		require.NoError(t, err)
+		require.NotEmpty(t, copyID)
+
+		usage := usagedb.New(d.DB)
+		copyEvents, err := usage.GetUsageEvents(ctx, copyID)
+		require.NoError(t, err)
+		assert.Empty(t, copyEvents, "retained legacy event prefixed with legacy: must not remain on the trashed copy")
+
+		_, err = d.RestoreSession(ctx, copyID)
+		require.NoError(t, err)
+		daily, err := usage.GetDailyUsage(ctx, usagedb.UsageFilter{
+			From: "2026-10-14", To: "2026-10-14", Timezone: "UTC",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 57, daily.Totals.OutputTokens, "12 retained + 45 new = 57")
+		assert.Equal(t, int64(57_000), daily.Totals.TotalCost.Microdollars)
+	})
+
+	t.Run("pi shifted tool usage deduplicates by tool source UUID without merging distinct calls", func(t *testing.T) {
+		t.Parallel()
+		d := testDB(t)
+		ctx := t.Context()
+		const id = "pi:shifted-tool"
+		seed := coretest.MessageCountWrite(id, 4)
+		seed.Session.Agent = "pi"
+		seed.Messages[1].Content = "pinned earlier message"
+		seed.UsageEvents = []db.UsageEvent{
+			{
+				Source: "tool", Model: "claude-sonnet-4-6", DedupKey: "pi:tool:tool-uuid-1:3",
+				MessageOrdinal: coretest.Ptr(3), InputTokens: 500, OutputTokens: 80,
+				Cost: &money.Money{Microdollars: 80_000}, OccurredAt: "2026-10-15T10:00:00Z",
+			},
+			{
+				Source: "tool", Model: "claude-sonnet-4-6", DedupKey: "pi:tool:tool-uuid-old:2",
+				MessageOrdinal: coretest.Ptr(2), InputTokens: 500, OutputTokens: 80,
+				Cost: &money.Money{Microdollars: 80_000}, OccurredAt: "2026-10-15T10:00:00Z",
+			},
+		}
+		seed.Session.TotalOutputTokens, seed.Session.HasTotalOutputTokens = 160, true
+		_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+		require.NoError(t, err)
+		stored, err := d.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		_, err = d.PinMessage(ctx, id, stored[1].ID, coretest.Ptr("pin"))
+		require.NoError(t, err)
+
+		rewound := coretest.MessageCountWrite(id, 2)
+		rewound.Session.Agent = "pi"
+		rewound.Messages[1].Content = "surviving message"
+		rewound.UsageEvents = []db.UsageEvent{
+			{
+				Source: "tool", Model: "claude-sonnet-4-6", DedupKey: "pi:tool:tool-uuid-1:1",
+				MessageOrdinal: coretest.Ptr(1), InputTokens: 500, OutputTokens: 80,
+				Cost: &money.Money{Microdollars: 80_000}, OccurredAt: "2026-10-15T10:00:00Z",
+			},
+			{
+				Source: "tool", Model: "claude-sonnet-4-6", DedupKey: "pi:tool:tool-uuid-new:2",
+				MessageOrdinal: coretest.Ptr(2), InputTokens: 500, OutputTokens: 80,
+				Cost: &money.Money{Microdollars: 80_000}, OccurredAt: "2026-10-15T10:00:00Z",
+			},
+		}
+		rewound.Session.TotalOutputTokens, rewound.Session.HasTotalOutputTokens = 160, true
+		rewound.KeepTrashedCopyOnlyOnPinLoss = true
+
+		copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, rewound)
+		require.NoError(t, err)
+		require.NotEmpty(t, copyID)
+
+		usage := usagedb.New(d.DB)
+		copyEvents, err := usage.GetUsageEvents(ctx, copyID)
+		require.NoError(t, err)
+		require.Len(t, copyEvents, 1, "shifted tool-uuid-1 must be omitted while distinct tool-uuid-old is preserved")
+		assert.Equal(t, "pi:tool:tool-uuid-old:2", copyEvents[0].DedupKey)
+
+		_, err = d.RestoreSession(ctx, copyID)
+		require.NoError(t, err)
+		daily, err := usage.GetDailyUsage(ctx, usagedb.UsageFilter{
+			From: "2026-10-15", To: "2026-10-15", Timezone: "UTC",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 240, daily.Totals.OutputTokens, "80 shifted + 80 new + 80 old = 240")
 	})
 
 	t.Run("codebuff and freebuff last-prompt fallback spend survives when last prompt changes", func(t *testing.T) {

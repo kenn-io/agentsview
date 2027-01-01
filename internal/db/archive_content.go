@@ -19,6 +19,7 @@ import (
 
 const (
 	RepositoryTouchKeyPrefix     = "touch:"
+	UsageTurnIdentityPrefix      = "usage-turn:"
 	UsageRebuildReadOnlyCategory = "read_only_rebuild_touch"
 )
 
@@ -51,6 +52,68 @@ func UsageRepositoryTouchKey(id, sessionID, salt string) string {
 	hash := hmac.New(sha256.New, []byte(salt))
 	hash.Write([]byte("repository-touch\x00" + sessionID + "\x00" + id))
 	return fmt.Sprintf("%s%x", RepositoryTouchKeyPrefix, hash.Sum(nil))
+}
+
+// UsageTurnIdentityKey derives an opaque, archive-scoped HMAC key from an
+// undated, UUID-less message's full preceding conversation prefix, role, and
+// content so usage-only archives can preserve pins across unchanged rebuilds
+// and appended turns without storing text or migrating pins onto replaced turns.
+func UsageTurnIdentityKey(sessionID, prevContext, role, content, salt string) string {
+	if salt == "" || content == "" {
+		return ""
+	}
+	hash := hmac.New(sha256.New, []byte(salt))
+	hash.Write([]byte("usage-turn\x00"))
+	hash.Write([]byte(sessionID))
+	hash.Write([]byte{0})
+	hash.Write([]byte(prevContext))
+	hash.Write([]byte{0})
+	hash.Write([]byte(role))
+	hash.Write([]byte{0})
+	hash.Write([]byte(content))
+	return fmt.Sprintf("%s%x", UsageTurnIdentityPrefix, hash.Sum(nil))
+}
+
+// PrepareUsageTurnIdentities returns messages with opaque archive-scoped turn
+// identities assigned to undated, UUID-less ordinary assistant messages before
+// usage-only projection clears text.
+func PrepareUsageTurnIdentities(messages []Message, sessionID, salt string) []Message {
+	if salt == "" || len(messages) == 0 {
+		return messages
+	}
+	needsAny := false
+	for _, m := range messages {
+		ordinary := !m.IsSystem || m.SourceSubtype == parser.SourceSubtypeWithdrawn
+		if ordinary && m.Role == "assistant" && m.SourceUUID == "" && m.Timestamp == "" && m.Content != "" {
+			needsAny = true
+			break
+		}
+	}
+	if !needsAny {
+		return messages
+	}
+	out := slices.Clone(messages)
+	var prefix strings.Builder
+	for i := range out {
+		m := &out[i]
+		ordinary := !m.IsSystem || m.SourceSubtype == parser.SourceSubtypeWithdrawn
+		if !ordinary || (m.Role != "user" && m.Role != "assistant") {
+			continue
+		}
+		if m.Role == "assistant" && m.SourceUUID == "" && m.Timestamp == "" && m.Content != "" {
+			sid := cmp.Or(sessionID, m.SessionID)
+			m.SourceUUID = UsageTurnIdentityKey(sid, prefix.String(), m.Role, m.Content, salt)
+		}
+		if prefix.Len() > 0 {
+			prefix.WriteByte('\x1e')
+		}
+		prefix.WriteString(m.Role)
+		prefix.WriteByte(':')
+		prefix.WriteString(strconv.Itoa(len(m.Content)))
+		prefix.WriteByte(':')
+		prefix.WriteString(m.Content)
+	}
+	return out
 }
 
 // archiveContentRanks orders policies from least to most restrictive. The
@@ -124,8 +187,14 @@ func (db *DB) SessionForStorage(session Session) Session {
 func (db *DB) sessionAndMessagesForStorage(
 	session Session, messages []Message, cutoff time.Time,
 ) (Session, []Message) {
+	projected := db.ProjectToolPayloads(messages, cutoff)
+	if db.UsageOnlyStorage() {
+		if salt := db.CachedArchiveSalt(); salt != "" {
+			projected = PrepareUsageTurnIdentities(projected, session.ID, salt)
+		}
+	}
 	return ProjectSessionForStoragePolicy(
-		session, db.ProjectToolPayloads(messages, cutoff), db.ArchiveContent(),
+		session, projected, db.ArchiveContent(),
 	)
 }
 
@@ -221,6 +290,11 @@ func (db *DB) usageMessagesForStorage(ctx context.Context, messages []Message) [
 	}
 	var agent string
 	err := db.Reader().QueryRowContext(ctx, `SELECT agent FROM sessions WHERE id=?`, messages[0].SessionID).Scan(&agent)
+	if salt := db.CachedArchiveSalt(); salt != "" {
+		messages = PrepareUsageTurnIdentities(messages, messages[0].SessionID, salt)
+	} else if salt, saltErr := db.GetArchiveSalt(ctx); saltErr == nil && salt != "" {
+		messages = PrepareUsageTurnIdentities(messages, messages[0].SessionID, salt)
+	}
 	// Preserve attribution if the session cannot yet be read; the write still
 	// validates its context and session in its own transaction.
 	return UsageOnlyMessages(messages, agent, err != nil)
@@ -942,6 +1016,98 @@ func prepareCopiedUsageTouches(ctx context.Context, tx *sql.Tx, inCopied string)
 	return nil
 }
 
+func prepareCopiedUsageTurnIdentities(
+	ctx context.Context, tx *sql.Tx, inCopied string,
+) error {
+	var hasCandidates int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM messages
+			WHERE session_id`+inCopied+`
+				AND role = 'assistant'
+				AND (is_system = 0 OR source_subtype = 'withdrawn')
+				AND COALESCE(source_uuid, '') = ''
+				AND COALESCE(timestamp, '') = ''
+				AND content != ''
+		)`).Scan(&hasCandidates); err != nil {
+		return err
+	}
+	if hasCandidates == 0 {
+		return nil
+	}
+	scope, err := LoadExportArchiveScope(ctx, tx)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, session_id, role, content, is_system, COALESCE(source_subtype, ''),
+		       COALESCE(source_uuid, ''), COALESCE(timestamp, '')
+		FROM messages
+		WHERE session_id`+inCopied+`
+			AND session_id IN (
+				SELECT DISTINCT session_id FROM messages
+				WHERE session_id`+inCopied+`
+					AND role = 'assistant'
+					AND (is_system = 0 OR source_subtype = 'withdrawn')
+					AND COALESCE(source_uuid, '') = ''
+					AND COALESCE(timestamp, '') = ''
+					AND content != ''
+			)
+		ORDER BY session_id, ordinal`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type rowData struct {
+		id         int64
+		sessionID  string
+		role       string
+		content    string
+		isSystem   int
+		subtype    string
+		sourceUUID string
+		timestamp  string
+	}
+	var all []rowData
+	for rows.Next() {
+		var r rowData
+		if err := rows.Scan(&r.id, &r.sessionID, &r.role, &r.content, &r.isSystem, &r.subtype, &r.sourceUUID, &r.timestamp); err != nil {
+			return err
+		}
+		all = append(all, r)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(all) == 0 {
+		return err
+	}
+	var curSession string
+	var prefix strings.Builder
+	for _, r := range all {
+		if r.sessionID != curSession {
+			curSession = r.sessionID
+			prefix.Reset()
+		}
+		ordinary := r.isSystem == 0 || r.subtype == parser.SourceSubtypeWithdrawn
+		if !ordinary || (r.role != "user" && r.role != "assistant") {
+			continue
+		}
+		if r.role == "assistant" && r.sourceUUID == "" && r.timestamp == "" && r.content != "" {
+			key := UsageTurnIdentityKey(r.sessionID, prefix.String(), r.role, r.content, scope.ArchiveSalt)
+			if _, err := tx.ExecContext(ctx, `UPDATE messages SET source_uuid=? WHERE id=?`, key, r.id); err != nil {
+				return err
+			}
+		}
+		if prefix.Len() > 0 {
+			prefix.WriteByte('\x1e')
+		}
+		prefix.WriteString(r.role)
+		prefix.WriteByte(':')
+		prefix.WriteString(strconv.Itoa(len(r.content)))
+		prefix.WriteByte(':')
+		prefix.WriteString(r.content)
+	}
+	return nil
+}
+
 func compactCopiedSessionsForUsageTx(
 	ctx context.Context, tx *sql.Tx, tempIDsTable string,
 ) error {
@@ -955,6 +1121,9 @@ func compactCopiedSessionsForUsageTx(
 	forgeBoundary := `(is_compact_boundary = 1 AND session_id IN (SELECT id FROM sessions WHERE agent = 'forge'))`
 	boundarySessions := `SELECT id FROM sessions WHERE agent IN ('` + string(parser.AgentClaude) + `','` + string(parser.AgentAntigravityCLI) + `') OR agent IN (` + strings.Join(agents, ",") + `)`
 	if err := prepareCopiedUsageTouches(ctx, tx, inCopied); err != nil {
+		return err
+	}
+	if err := prepareCopiedUsageTurnIdentities(ctx, tx, inCopied); err != nil {
 		return err
 	}
 	statements := []struct {

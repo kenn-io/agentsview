@@ -340,11 +340,12 @@ type DB struct {
 	searchRepair         holdGate
 	searchRepairWriting  atomic.Bool
 	// Mu serializes writes. Hold it while you use Writer.
-	Mu        writerMutex
-	CompactMu sync.Mutex // serializes staged archive compactions
-	ConnMu    sync.RWMutex
-	readPause atomic.Pointer[chan struct{}] // non-nil while a live file swap pauses new readers
-	retired   []*sql.DB                     // old pools kept open for in-flight reads
+	Mu                writerMutex
+	CompactMu         sync.Mutex // serializes staged archive compactions
+	ConnMu            sync.RWMutex
+	cachedArchiveSalt atomic.Pointer[string]
+	readPause         atomic.Pointer[chan struct{}] // non-nil while a live file swap pauses new readers
+	retired           []*sql.DB                     // old pools kept open for in-flight reads
 	// undrainedPools holds closed pools whose connections had not drained
 	// when CloseWriter or CloseConnections gave up. They must drain before
 	// a later close reports success, or write ownership could be released

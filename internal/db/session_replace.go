@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -319,6 +320,42 @@ func isPositionalDedupKey(key string) bool {
 	return strings.HasPrefix(key, "gptme:") && strings.Contains(key, ":message:")
 }
 
+// piToolUsageKeyID extracts the durable tool-result SourceUUID from Pi's
+// "pi:tool:<sourceUUID>:<ordinal>" dedup key so removing an earlier turn
+// keeps shifted tool usage matched with its live counterpart.
+func piToolUsageKeyID(key string) (string, bool) {
+	rest, ok := strings.CutPrefix(key, "pi:tool:")
+	if !ok {
+		return "", false
+	}
+	idx := strings.LastIndexByte(rest, ':')
+	if idx <= 0 || idx == len(rest)-1 {
+		return "", false
+	}
+	if _, err := strconv.Atoi(rest[idx+1:]); err != nil {
+		return "", false
+	}
+	return rest[:idx], true
+}
+
+func usageDedupKeysCompatible(priorKey, liveKey string) bool {
+	if priorKey == "" || liveKey == "" || priorKey == liveKey {
+		return true
+	}
+	if isPositionalDedupKey(priorKey) && isPositionalDedupKey(liveKey) {
+		return true
+	}
+	if "legacy:"+priorKey == liveKey || "legacy:"+liveKey == priorKey {
+		return true
+	}
+	if priorID, ok := piToolUsageKeyID(priorKey); ok {
+		if liveID, ok := piToolUsageKeyID(liveKey); ok && priorID == liveID {
+			return true
+		}
+	}
+	return false
+}
+
 type usageEventValueKey struct {
 	source, model, providerID string
 	input, output             int
@@ -428,9 +465,7 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) ([]Usa
 			if liveUsed[idx] {
 				continue
 			}
-			liveKey := live[idx].DedupKey
-			if ev.DedupKey != "" && liveKey != "" && ev.DedupKey != liveKey &&
-				(!isPositionalDedupKey(ev.DedupKey) || !isPositionalDedupKey(liveKey)) {
+			if !usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) {
 				continue
 			}
 			liveUsed[idx] = true
@@ -519,7 +554,6 @@ func stripSharedMessageUsage(prior, live []Message, omitContent bool) ([]Message
 			liveUUIDExact[uk] = append(liveUUIDExact[uk], i)
 			rk := uuidRoleKey{uuid: m.SourceUUID, role: m.Role}
 			liveUUIDRole[rk] = append(liveUUIDRole[rk], i)
-			continue
 		}
 		ek := makeKey(m, !omitContent)
 		liveExact[ek] = append(liveExact[ek], i)

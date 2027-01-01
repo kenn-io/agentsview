@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -283,10 +284,12 @@ func TestGptmeUndoDoesNotMigratePinToUnrelatedReply(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		archiveContent config.ArchiveContent
+		sameCount      bool
 		newReply       string
 	}{
 		{name: "full", archiveContent: config.ArchiveContentFull, newReply: "Done."},
-		{name: "usage-only", archiveContent: config.ArchiveContentUsage, newReply: "Completely different reply."},
+		{name: "usage-only/longer", archiveContent: config.ArchiveContentUsage, newReply: "Completely different reply."},
+		{name: "usage-only/same-count", archiveContent: config.ArchiveContentUsage, sameCount: true, newReply: "Done."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -327,6 +330,13 @@ func TestGptmeUndoDoesNotMigratePinToUnrelatedReply(t *testing.T) {
 {"role":"user","content":"Final check","timestamp":"2026-10-20T10:03:00.000000"}
 {"role":"assistant","content":%q,"timestamp":"2026-10-20T10:03:01.000000"}
 `, tc.newReply)
+			if tc.sameCount {
+				rewritten = fmt.Sprintf(`{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000"}
+{"role":"user","content":"Different task","timestamp":"2026-10-20T10:02:00.000000"}
+{"role":"assistant","content":%q,"timestamp":"2026-10-20T10:02:01.000000"}
+`, tc.newReply)
+			}
 			require.NoError(t, os.WriteFile(path, []byte(rewritten), 0o600))
 
 			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
@@ -407,32 +417,123 @@ func TestCodeWhaleUndoDoesNotMigratePinToUnrelatedReply(t *testing.T) {
 		name           string
 		archiveContent config.ArchiveContent
 		resync         bool
-		shifted        bool
-		newReply       string
+		initial        []map[string]any
+		replacement    []map[string]any
 	}{
-		{name: "full/sync/same-ordinal", archiveContent: config.ArchiveContentFull, newReply: "Done."},
-		{name: "full/sync/shifted-ordinal", archiveContent: config.ArchiveContentFull, shifted: true, newReply: "Done."},
-		{name: "full/resync/same-ordinal", archiveContent: config.ArchiveContentFull, resync: true, newReply: "Done."},
-		{name: "full/resync/shifted-ordinal", archiveContent: config.ArchiveContentFull, resync: true, shifted: true, newReply: "Done."},
-		{name: "usage-only/sync/same-ordinal", archiveContent: config.ArchiveContentUsage, newReply: "Updated the notes."},
-		{name: "usage-only/resync/same-ordinal", archiveContent: config.ArchiveContentUsage, resync: true, newReply: "Updated the notes."},
+		{
+			name:           "full/sync/same-ordinal",
+			archiveContent: config.ArchiveContentFull,
+			initial:        []map[string]any{codeWhaleText("user", "Run tests"), codeWhaleText("assistant", "Done.")},
+			replacement:    []map[string]any{codeWhaleText("user", "Update the release notes"), codeWhaleText("assistant", "Done.")},
+		},
+		{
+			name:           "full/sync/extended-prompt",
+			archiveContent: config.ArchiveContentFull,
+			initial:        []map[string]any{codeWhaleText("user", "Run tests"), codeWhaleText("assistant", "Done.")},
+			replacement:    []map[string]any{codeWhaleText("user", "Run tests on a different project"), codeWhaleText("assistant", "Done.")},
+		},
+		{
+			name:           "full/sync/shared-followup",
+			archiveContent: config.ArchiveContentFull,
+			initial: []map[string]any{
+				codeWhaleText("user", "Prepare tests"), codeWhaleText("assistant", "Confirm tests?"),
+				codeWhaleText("user", "continue"), codeWhaleText("assistant", "Done."),
+			},
+			replacement: []map[string]any{
+				codeWhaleText("user", "Prepare docs"), codeWhaleText("assistant", "Publish docs now?"),
+				codeWhaleText("user", "continue"), codeWhaleText("assistant", "Done."),
+			},
+		},
+		{
+			name:           "full/resync/shared-followup",
+			archiveContent: config.ArchiveContentFull,
+			resync:         true,
+			initial: []map[string]any{
+				codeWhaleText("user", "Prepare tests"), codeWhaleText("assistant", "Confirm tests?"),
+				codeWhaleText("user", "continue"), codeWhaleText("assistant", "Done."),
+			},
+			replacement: []map[string]any{
+				codeWhaleText("user", "Prepare docs"), codeWhaleText("assistant", "Publish docs now?"),
+				codeWhaleText("user", "continue"), codeWhaleText("assistant", "Done."),
+			},
+		},
+		{
+			name:           "full/sync/inserted-earlier-turn",
+			archiveContent: config.ArchiveContentFull,
+			initial: []map[string]any{
+				codeWhaleText("user", "Prepare tests"), codeWhaleText("assistant", "Confirm tests?"),
+				codeWhaleText("user", "continue"), codeWhaleText("assistant", "Done."),
+			},
+			replacement: []map[string]any{
+				codeWhaleText("user", "New first turn"), codeWhaleText("assistant", "Acknowledged."),
+				codeWhaleText("user", "Prepare tests"), codeWhaleText("assistant", "Confirm tests?"),
+				codeWhaleText("user", "continue"), codeWhaleText("assistant", "Done."),
+			},
+		},
+		{
+			name:           "full/sync/shifted-ordinal",
+			archiveContent: config.ArchiveContentFull,
+			initial: []map[string]any{
+				codeWhaleText("user", "Initial setup"), codeWhaleText("assistant", "Ready."),
+				codeWhaleText("user", "Run tests"), codeWhaleText("assistant", "Done."),
+			},
+			replacement: []map[string]any{codeWhaleText("user", "Update the release notes"), codeWhaleText("assistant", "Done.")},
+		},
+		{
+			name:           "full/resync/same-ordinal",
+			archiveContent: config.ArchiveContentFull,
+			resync:         true,
+			initial:        []map[string]any{codeWhaleText("user", "Run tests"), codeWhaleText("assistant", "Done.")},
+			replacement:    []map[string]any{codeWhaleText("user", "Update the release notes"), codeWhaleText("assistant", "Done.")},
+		},
+		{
+			name:           "full/resync/shifted-ordinal",
+			archiveContent: config.ArchiveContentFull,
+			resync:         true,
+			initial: []map[string]any{
+				codeWhaleText("user", "Initial setup"), codeWhaleText("assistant", "Ready."),
+				codeWhaleText("user", "Run tests"), codeWhaleText("assistant", "Done."),
+			},
+			replacement: []map[string]any{codeWhaleText("user", "Update the release notes"), codeWhaleText("assistant", "Done.")},
+		},
+		{
+			name:           "usage-only/sync/same-ordinal",
+			archiveContent: config.ArchiveContentUsage,
+			initial:        []map[string]any{codeWhaleText("user", "Run tests"), codeWhaleText("assistant", "Done.")},
+			replacement:    []map[string]any{codeWhaleText("user", "Update the release notes"), codeWhaleText("assistant", "Updated the notes.")},
+		},
+		{
+			name:           "usage-only/sync/extended-prompt",
+			archiveContent: config.ArchiveContentUsage,
+			initial:        []map[string]any{codeWhaleText("user", "Run tests"), codeWhaleText("assistant", "Done.")},
+			replacement:    []map[string]any{codeWhaleText("user", "Run tests on a different project"), codeWhaleText("assistant", "Done.")},
+		},
+		{
+			name:           "usage-only/sync/shared-followup",
+			archiveContent: config.ArchiveContentUsage,
+			initial: []map[string]any{
+				codeWhaleText("user", "Prepare tests"), codeWhaleText("assistant", "Confirm tests?"),
+				codeWhaleText("user", "continue"), codeWhaleText("assistant", "Done."),
+			},
+			replacement: []map[string]any{
+				codeWhaleText("user", "Prepare docs"), codeWhaleText("assistant", "Publish docs now?"),
+				codeWhaleText("user", "continue"), codeWhaleText("assistant", "Done."),
+			},
+		},
+		{
+			name:           "usage-only/resync/same-ordinal",
+			archiveContent: config.ArchiveContentUsage,
+			resync:         true,
+			initial:        []map[string]any{codeWhaleText("user", "Run tests"), codeWhaleText("assistant", "Done.")},
+			replacement:    []map[string]any{codeWhaleText("user", "Update the release notes"), codeWhaleText("assistant", "Updated the notes.")},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			const sessionID = "deepseek-tui:garden"
 			dir := t.TempDir()
-			initial := []map[string]any{
-				codeWhaleText("user", "Run tests"),
-				codeWhaleText("assistant", "Done."),
-			}
-			if tc.shifted {
-				initial = append([]map[string]any{
-					codeWhaleText("user", "Initial setup"),
-					codeWhaleText("assistant", "Ready."),
-				}, initial...)
-			}
-			writeCodeWhaleSession(t, dir, initial...)
+			writeCodeWhaleSession(t, dir, tc.initial...)
 
 			database := dbtest.OpenTestDB(t)
 			database.SetArchiveContent(tc.archiveContent)
@@ -450,10 +551,7 @@ func TestCodeWhaleUndoDoesNotMigratePinToUnrelatedReply(t *testing.T) {
 			_, err := database.PinMessage(ctx, sessionID, pinnedMsg.ID, &note)
 			require.NoError(t, err)
 
-			writeCodeWhaleSession(t, dir,
-				codeWhaleText("user", "Update the release notes"),
-				codeWhaleText("assistant", tc.newReply),
-			)
+			writeCodeWhaleSession(t, dir, tc.replacement...)
 
 			if tc.resync {
 				stats := engine.ResyncAll(ctx, nil)
@@ -482,15 +580,88 @@ func TestCodeWhaleUndoDoesNotMigratePinToUnrelatedReply(t *testing.T) {
 	}
 }
 
+func TestCodeWhaleUsageOnlyPreservesLivePinAcrossUnchangedRebuildAndAppend(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const sessionID = "deepseek-tui:garden"
+	dir := t.TempDir()
+	writeCodeWhaleSession(t, dir,
+		codeWhaleText("user", "Run tests"),
+		codeWhaleText("assistant", "Done."),
+	)
+
+	database := dbtest.OpenTestDB(t)
+	database.SetArchiveContent(config.ArchiveContentUsage)
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentDeepSeekTUI: {dir}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	before := syncenv.FetchMessages(t, database, sessionID)
+	require.Len(t, before, 1)
+	assert.True(t, strings.HasPrefix(before[0].SourceUUID, db.UsageTurnIdentityPrefix))
+	_, err := database.PinMessage(ctx, sessionID, before[0].ID, nil)
+	require.NoError(t, err)
+
+	// Unchanged ResyncAll must keep the live pin and create no Trash copy.
+	require.Equal(t, 1, engine.ResyncAll(ctx, nil).Synced)
+	livePins, err := database.ListPinnedMessages(ctx, sessionID, "")
+	require.NoError(t, err)
+	require.Len(t, livePins, 1)
+	assert.Equal(t, before[0].Ordinal, livePins[0].Ordinal)
+	trashed, err := database.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, trashed)
+
+	// Appending a second turn on ordinary sync must keep the live pin and create no Trash copy.
+	writeCodeWhaleSession(t, dir,
+		codeWhaleText("user", "Run tests"),
+		codeWhaleText("assistant", "Done."),
+		codeWhaleText("user", "Ship release"),
+		codeWhaleText("assistant", "Shipped."),
+	)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	livePins, err = database.ListPinnedMessages(ctx, sessionID, "")
+	require.NoError(t, err)
+	require.Len(t, livePins, 1)
+	assert.Equal(t, before[0].Ordinal, livePins[0].Ordinal)
+	trashed, err = database.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, trashed)
+
+	// Simulate a pre-PR legacy usage-only archive row (empty source_uuid) and verify
+	// unchanged ResyncAll preserves the live pin and upgrades its identity.
+	_, err = database.Writer().Exec(ctx, `UPDATE messages SET source_uuid = '' WHERE session_id = ?`, sessionID)
+	require.NoError(t, err)
+	require.Equal(t, 1, engine.ResyncAll(ctx, nil).Synced)
+	livePins, err = database.ListPinnedMessages(ctx, sessionID, "")
+	require.NoError(t, err)
+	require.Len(t, livePins, 1)
+	assert.Equal(t, before[0].Ordinal, livePins[0].Ordinal)
+	trashed, err = database.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, trashed)
+	afterLegacy := syncenv.FetchMessages(t, database, sessionID)
+	require.Len(t, afterLegacy, 2)
+	assert.True(t, strings.HasPrefix(afterLegacy[0].SourceUUID, db.UsageTurnIdentityPrefix))
+}
+
 func TestOpenCodeRewindRestoreDoesNotInflateAnalyticsTokens(t *testing.T) {
 	t.Parallel()
 	const model = "gpt-5.4"
 	for _, tc := range []struct {
 		name           string
 		archiveContent config.ArchiveContent
+		preV100        bool
+		resync         bool
 	}{
 		{name: "full", archiveContent: config.ArchiveContentFull},
 		{name: "usage-only", archiveContent: config.ArchiveContentUsage},
+		{name: "pre-v100/full/sync", archiveContent: config.ArchiveContentFull, preV100: true},
+		{name: "pre-v100/usage-only/sync", archiveContent: config.ArchiveContentUsage, preV100: true},
+		{name: "pre-v100/full/resync", archiveContent: config.ArchiveContentFull, preV100: true, resync: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -542,6 +713,12 @@ func TestOpenCodeRewindRestoreDoesNotInflateAnalyticsTokens(t *testing.T) {
 			note := "keep me"
 			_, err := database.PinMessage(ctx, sessionID, before[len(before)-1].ID, &note)
 			require.NoError(t, err)
+			if tc.preV100 {
+				_, err = database.Writer().Exec(ctx, `UPDATE messages SET source_uuid = '' WHERE session_id = ?`, sessionID)
+				require.NoError(t, err)
+				_, err = database.Writer().Exec(ctx, `UPDATE sessions SET data_version = 99 WHERE id = ?`, sessionID)
+				require.NoError(t, err)
+			}
 
 			// Replace turn 2 (200 output tokens) with a 400-token reply.
 			oc.MustExec(t, "delete undone parts", `DELETE FROM part WHERE message_id IN ('msg_u2', 'msg_a2')`)
@@ -550,7 +727,11 @@ func TestOpenCodeRewindRestoreDoesNotInflateAnalyticsTokens(t *testing.T) {
 			insertAssistant("msg_a3", "Replacement reply", 400, t0+50000)
 			oc.MustExec(t, "bump session updated", `UPDATE session SET time_updated = ? WHERE id = ?`, t0+90000, rawID)
 
-			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			if tc.resync {
+				require.Equal(t, 1, engine.ResyncAll(ctx, nil).Synced)
+			} else {
+				require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			}
 			trashed, err := database.ListTrashedSessions(ctx)
 			require.NoError(t, err)
 			require.Len(t, trashed, 1)

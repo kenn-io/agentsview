@@ -3471,6 +3471,14 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 	xPrev := db.LegacyPrevContextSQL("main.messages", "x", newOrdinary)
 	y2Prev := db.LegacyPrevContextSQL("old_db.messages", "y2", oldOrdinary)
 	x2Prev := db.LegacyPrevContextSQL("main.messages", "x2", newOrdinary)
+	unchangedUsageFallback := "0"
+	fileHashJoins := ""
+	if db.OldDBHasColumn(ctx, tx, "sessions", "file_hash") {
+		fileHashJoins = `
+		JOIN old_db.sessions old_s ON old_s.id = old_m.session_id
+		JOIN main.sessions new_s ON new_s.id = new_m.session_id`
+		unchangedUsageFallback = `(COALESCE(old_s.file_hash, '') != '' AND old_s.file_hash = new_s.file_hash AND new_m.ordinal = old_m.ordinal)`
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO main.pinned_messages
 			(session_id, message_id, ordinal, note, created_at)
@@ -3486,11 +3494,10 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
 			AND new_m.role = old_m.role
 			AND new_m.content = old_m.content
-			AND (COALESCE(old_m.timestamp, '') != '' OR old_m.content != '')
 			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(new_m.timestamp, '') = old_m.timestamp)
 			AND (COALESCE(old_m.timestamp, '') != '' OR COALESCE(new_m.source_uuid, '') != '' OR `+newPrev+` = `+oldPrev+`)
-			AND (new_m.is_system = 0 OR new_m.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
-		WHERE 1=1`+legacyOnly+`
+			AND (new_m.is_system = 0 OR new_m.source_subtype = 'withdrawn') = `+pinnedOrdinary+fileHashJoins+`
+		WHERE (COALESCE(old_m.timestamp, '') != '' OR old_m.content != '' OR `+unchangedUsageFallback+`)`+legacyOnly+`
 		AND (
 			SELECT COUNT(*) FROM old_db.messages y
 			WHERE y.session_id = old_m.session_id

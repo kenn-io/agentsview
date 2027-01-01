@@ -15,6 +15,7 @@ type ContentOptions struct {
 	BlockedResultCategories map[string]bool
 	ToolResultImages        config.ToolResultImages
 	ArchiveContent          config.ArchiveContent
+	ArchiveSalt             string
 }
 
 // Candidate is normalized parser output before caller-owned identity,
@@ -160,6 +161,9 @@ func finalize(
 	validation = addValidationStats(validation, usageValidation)
 	session.RecordParserRelationship()
 	session.RelationshipType = db.SessionRelationship(session)
+	if options.ArchiveContent.UsageOnly() && options.ArchiveSalt != "" {
+		messages = db.PrepareUsageTurnIdentities(messages, session.ID, options.ArchiveSalt)
+	}
 	session, messages = db.ProjectSessionForStoragePolicy(
 		session, messages, options.ArchiveContent,
 	)

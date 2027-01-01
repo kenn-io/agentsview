@@ -11,7 +11,9 @@ import (
 	"log"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/config"
 )
@@ -697,8 +699,7 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 	type promptTimelessIdentity struct{ text, prevContext string }
 	promptIndices := make(map[promptIdentity][]int)
 	promptTimelessIndices := make(map[promptTimelessIdentity][]int)
-	lastUser := ""
-	lastTurn := ""
+	var prefix strings.Builder
 	for i, m := range incoming {
 		if i > 0 && m.Ordinal <= incoming[i-1].Ordinal {
 			return false
@@ -709,18 +710,14 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 			uuidIdentIndices[k] = append(uuidIdentIndices[k], i)
 		}
 		if !m.IsSystem || m.SourceSubtype == "withdrawn" {
-			prevCtx := lastUser
-			if m.Role == "user" {
-				prevCtx = lastTurn
-			}
+			prevCtx := prefix.String()
 			k := legacyIdentity{m.Role, m.Content, m.Timestamp}
 			legacyIndices[k] = append(legacyIndices[k], i)
 			if m.Content != "" {
 				tk := legacyTimelessIdentity{m.Role, m.Content, prevCtx}
 				legacyTimelessIndices[tk] = append(legacyTimelessIndices[tk], i)
 			}
-			switch m.Role {
-			case "user":
+			if m.Role == "user" {
 				pt := promptPinText(m.Content)
 				promptIndices[promptIdentity{pt, m.Timestamp}] = append(
 					promptIndices[promptIdentity{pt, m.Timestamp}], i,
@@ -730,10 +727,12 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 						promptTimelessIndices[promptTimelessIdentity{pt, prevCtx}], i,
 					)
 				}
-				lastUser = "u:" + m.Content
-				lastTurn = "user:" + m.Content
-			case "assistant":
-				lastTurn = "assistant:" + m.Content
+			}
+			if m.Role == "user" || m.Role == "assistant" {
+				if prefix.Len() > 0 {
+					prefix.WriteByte('\x1e')
+				}
+				fmt.Fprintf(&prefix, "%s:%d:%s", m.Role, utf8.RuneCountInString(m.Content), m.Content)
 			}
 		}
 	}

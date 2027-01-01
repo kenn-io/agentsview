@@ -4,12 +4,15 @@ package db
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -583,12 +586,72 @@ func planSessionMessageRewrite(
 	stored, incoming []Message,
 ) (messageDiffPlan, bool) {
 	plan, ok := planLeadingMessagesInPlace(stored, incoming)
+	if !ok {
+		return plan, false
+	}
 	for _, u := range plan.Updates {
 		if u.mayMovePin {
 			plan.UnsafePinUpdateIDs = append(plan.UnsafePinUpdateIDs, u.id)
 		}
 	}
-	return plan, ok
+	markPrecedingContextChangesForUndatedPins(stored, incoming, &plan)
+	return plan, true
+}
+
+func appendConversationTurnForDiff(b *strings.Builder, m Message) {
+	if m.Role != "user" && m.Role != "assistant" {
+		return
+	}
+	if b.Len() > 0 {
+		b.WriteByte('\x1e')
+	}
+	fmt.Fprintf(b, "%s:%d:%s", m.Role, utf8.RuneCountInString(m.Content), m.Content)
+}
+
+// markPrecedingContextChangesForUndatedPins marks any retained undated,
+// UUID-less stored row whose preceding user/assistant turn text changed in
+// incoming (for example, when a replacement prompt extends an earlier prompt
+// text). Reclassifying an unchanged row as system metadata does not change its
+// text and keeps the in-place diff. Routing pinned rows whose preceding text
+// changed through full pin restoration lets RestoreLegacyPinByRankTx decide
+// whether the pin still identifies the same turn.
+func markPrecedingContextChangesForUndatedPins(
+	stored, incoming []Message, plan *messageDiffPlan,
+) {
+	hasUndated := false
+	for _, old := range stored {
+		if !plan.deletes(old.Ordinal) && old.SourceUUID == "" && old.Timestamp == "" {
+			hasUndated = true
+			break
+		}
+	}
+	if !hasUndated {
+		return
+	}
+	storedOrd := slices.Clone(stored)
+	slices.SortFunc(storedOrd, func(a, b Message) int {
+		return cmp.Compare(a.Ordinal, b.Ordinal)
+	})
+	incomingOrd := slices.Clone(incoming)
+	slices.SortFunc(incomingOrd, func(a, b Message) int {
+		return cmp.Compare(a.Ordinal, b.Ordinal)
+	})
+	var storedPrefix, incomingPrefix strings.Builder
+	inIdx := 0
+	for _, old := range storedOrd {
+		if plan.deletes(old.Ordinal) {
+			break
+		}
+		for inIdx < len(incomingOrd) && incomingOrd[inIdx].Ordinal < old.Ordinal {
+			appendConversationTurnForDiff(&incomingPrefix, incomingOrd[inIdx])
+			inIdx++
+		}
+		if old.SourceUUID == "" && old.Timestamp == "" &&
+			storedPrefix.String() != incomingPrefix.String() {
+			plan.UnsafePinUpdateIDs = append(plan.UnsafePinUpdateIDs, old.ID)
+		}
+		appendConversationTurnForDiff(&storedPrefix, old)
+	}
 }
 
 func planLeadingMessagesInPlace(
