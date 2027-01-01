@@ -291,7 +291,7 @@ func TranscriptMayContainDamagedJSONL() string {
 func transcriptMayContainDamagedJSONL(agent, path string) bool {
 	agentType := parser.AgentType(agent)
 	if !isPlainTranscript(agentType, path) &&
-		!(agentType == parser.AgentCopilot && filepath.Ext(path) == ".jsonl") {
+		(agentType != parser.AgentCopilot || filepath.Ext(path) != ".jsonl") {
 		return true
 	}
 	if transcriptHasExternalInputs(agentType, path) {

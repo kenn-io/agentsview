@@ -396,7 +396,6 @@ func endsInsideInterruptedJSONString(prefix []byte) bool {
 			jsontext.AllowDuplicateNames(true),
 			jsontext.AllowInvalidUTF8(true),
 		)
-		resynced := false
 		for {
 			kind := dec.PeekKind()
 			_, err := dec.ReadToken()
@@ -425,11 +424,7 @@ func endsInsideInterruptedJSONString(prefix []byte) bool {
 				return false
 			}
 			sub = sub[next:]
-			resynced = true
 			break
-		}
-		if !resynced {
-			return false
 		}
 	}
 	return false
