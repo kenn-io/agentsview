@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // ErrReplaceUnchanged reports a replacement whose messages already match the stored transcript.
@@ -168,8 +170,8 @@ func (db *DB) writeTrashedSessionCopyForLiveTx(ctx context.Context, tx *sql.Tx, 
 	}
 
 	copyID := replacedSessionCopyID(src.ID, time.Now())
-	copyMsgs, strippedMsgs := stripSharedKeylessMessageUsage(prior.messages, liveMessages)
-	copyEvents, changedEvents := filterSharedCopyUsageEvents(prior.events, liveEvents, copyID)
+	copyMsgs, strippedMsgs := stripSharedKeylessMessageUsage(prior.messages, liveMessages, db.UsageOnlyStorage())
+	copyEvents, changedEvents := filterSharedCopyUsageEvents(prior.events, liveEvents, src.ID, liveID, copyID)
 
 	copySrc := src
 	if strippedMsgs > 0 || changedEvents {
@@ -276,14 +278,41 @@ func isPositionalDedupKey(key string) bool {
 }
 
 // isCumulativeSessionUsageEvent identifies whole-session aggregate events
-// (such as Roo Code, Vibe, Cline, and Zed) whose Source="session" row tracks
-// cumulative totals for the entire session rather than an individual turn.
-// Remote sessions prefix session_id with "<host>~" while keeping the native
-// session ID in DedupKey, so match any "session:" prefix.
-func isCumulativeSessionUsageEvent(ev UsageEvent) bool {
-	return ev.Source == "session" &&
-		ev.MessageOrdinal == nil &&
-		strings.HasPrefix(ev.DedupKey, "session:")
+// whose Source="session" row tracks cumulative totals for the entire session
+// rather than an individual turn or prompt:
+//   - "session:<nativeID>" (Roo Code, Vibe, Cline, Zed, Hermes, Kilo Legacy),
+//     excluding Codebuff's last-prompt spend fallback (CostSource="session")
+//   - "session:<nativeID>|..." (Crush, Goose, Fx per-model/aggregate totals)
+//   - "kimi:session:<raw>" / "kimi-work:session:<raw>" (Kimi CLI & Kimi Work)
+//   - "<nativeID>|usage|..." (Omnigent per-model session totals)
+//
+// Per-turn Source="session" rows (such as Grok's
+// "session:<nativeID>:<turnKey>:<model>" and Kimi's "kimi:request:...") do not
+// match so removed turns retain their tokens and costs on restore.
+func isCumulativeSessionUsageEvent(ev UsageEvent, sessionID string) bool {
+	if ev.Source != "session" || ev.MessageOrdinal != nil || ev.DedupKey == "" {
+		return false
+	}
+	_, nativeID := parser.StripHostPrefix(sessionID)
+	if nativeID == "" {
+		return false
+	}
+	// Codebuff's legacy session-level fallback records the last prompt's spend
+	// rather than a cumulative session total.
+	if ev.CostSource == "session" && strings.HasPrefix(nativeID, "codebuff:") {
+		return false
+	}
+	if ev.DedupKey == "session:"+nativeID ||
+		strings.HasPrefix(ev.DedupKey, "session:"+nativeID+"|") ||
+		strings.HasPrefix(ev.DedupKey, nativeID+"|usage|") {
+		return true
+	}
+	for _, prefix := range []string{"kimi:", "kimi-work:"} {
+		if raw, ok := strings.CutPrefix(nativeID, prefix); ok && raw != "" {
+			return ev.DedupKey == prefix+"session:"+raw
+		}
+	}
+	return false
 }
 
 type usageEventValueKey struct {
@@ -335,7 +364,7 @@ func makeUsageEventValueKey(ev UsageEvent) usageEventValueKey {
 //     omitted from the trashed copy whenever the live session still carries a
 //     cumulative total, preventing double-counting on restore without fabricating
 //     residual deltas.
-func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) ([]UsageEvent, bool) {
+func filterSharedCopyUsageEvents(prior, live []UsageEvent, srcID, liveID, copyID string) ([]UsageEvent, bool) {
 	if len(prior) == 0 {
 		return nil, false
 	}
@@ -360,7 +389,7 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) ([]Usa
 			liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}], i,
 		)
 		liveByVal[vk] = append(liveByVal[vk], i)
-		if isCumulativeSessionUsageEvent(ev) {
+		if isCumulativeSessionUsageEvent(ev, liveID) {
 			hasLiveCumulative = true
 		}
 	}
@@ -394,7 +423,7 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) ([]Usa
 		if omitted[i] {
 			continue
 		}
-		if hasLiveCumulative && isCumulativeSessionUsageEvent(ev) {
+		if hasLiveCumulative && isCumulativeSessionUsageEvent(ev, srcID) {
 			changed = true
 			continue
 		}
@@ -430,24 +459,33 @@ type keylessMessageUsageKey struct {
 // stripSharedKeylessMessageUsage clears token usage on prior messages that have
 // no cross-session deduplication identity (SourceUUID or ClaudeMessageID) and
 // match a billed message still present on the live session, so restoring the
-// trashed copy never double-counts shared turns.
-func stripSharedKeylessMessageUsage(prior, live []Message) ([]Message, int) {
+// trashed copy never double-counts shared turns. When omitContent is true
+// (usage-only storage), content is ignored so full-text prior messages still
+// match content-stripped live messages.
+func stripSharedKeylessMessageUsage(prior, live []Message, omitContent bool) ([]Message, int) {
 	if len(prior) == 0 {
 		return nil, 0
+	}
+	makeKey := func(m Message) keylessMessageUsageKey {
+		content := m.Content
+		if omitContent {
+			content = ""
+		}
+		return keylessMessageUsageKey{
+			role:       m.Role,
+			model:      m.Model,
+			providerID: m.ProviderID,
+			timestamp:  m.Timestamp,
+			tokenUsage: string(m.TokenUsage),
+			content:    content,
+		}
 	}
 	liveCounts := make(map[keylessMessageUsageKey]int)
 	for _, m := range live {
 		if len(m.TokenUsage) == 0 {
 			continue
 		}
-		liveCounts[keylessMessageUsageKey{
-			role:       m.Role,
-			model:      m.Model,
-			providerID: m.ProviderID,
-			timestamp:  m.Timestamp,
-			tokenUsage: string(m.TokenUsage),
-			content:    m.Content,
-		}]++
+		liveCounts[makeKey(m)]++
 	}
 	if len(liveCounts) == 0 {
 		return prior, 0
@@ -459,14 +497,7 @@ func stripSharedKeylessMessageUsage(prior, live []Message) ([]Message, int) {
 		if len(m.TokenUsage) == 0 || m.SourceUUID != "" || m.ClaudeMessageID != "" {
 			continue
 		}
-		key := keylessMessageUsageKey{
-			role:       m.Role,
-			model:      m.Model,
-			providerID: m.ProviderID,
-			timestamp:  m.Timestamp,
-			tokenUsage: string(m.TokenUsage),
-			content:    m.Content,
-		}
+		key := makeKey(*m)
 		if liveCounts[key] > 0 {
 			liveCounts[key]--
 			strippedCount++
