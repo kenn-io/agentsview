@@ -75,6 +75,56 @@ func (w *Writer) keepArchivedUsage(ctx context.Context, prepared *ingest.Prepare
 	return nil
 }
 
+// keepGrokDeductions keeps the archived usage of prompts that include a subagent
+// whose log is gone. The archive took the subagent's part out while the log was
+// there, and the subagent's own session still counts it. The parse can do better
+// for a prompt with several subagents, when the log of another one came back. So
+// the smaller usage wins: full usage minus what could be taken out.
+func (w *Writer) keepGrokDeductions(
+	ctx context.Context, prepared *ingest.PreparedSession, prompts []string,
+) error {
+	s := &prepared.Session
+	events, err := w.archivedUsageEvents(ctx, s.ID)
+	if err != nil {
+		return err
+	}
+	// A migrated session marks its old keys.
+	key := func(event db.UsageEvent) string { return strings.TrimPrefix(event.DedupKey, "legacy:") }
+	tokens := func(events []db.UsageEvent, include func(db.UsageEvent) bool) int {
+		total := 0
+		for _, event := range events {
+			if include(event) {
+				total += event.InputTokens + event.OutputTokens + event.CacheReadInputTokens
+			}
+		}
+		return total
+	}
+	for _, prompt := range slices.Compact(slices.Sorted(slices.Values(prompts))) {
+		ofPrompt := func(event db.UsageEvent) bool { return strings.HasPrefix(key(event), prompt) }
+		archived := slices.DeleteFunc(slices.Clone(events), func(event db.UsageEvent) bool { return !ofPrompt(event) })
+		if len(archived) == 0 || tokens(archived, ofPrompt) >= tokens(prepared.UsageEvents, ofPrompt) {
+			continue
+		}
+		prepared.UsageEvents = slices.DeleteFunc(prepared.UsageEvents, func(parsed db.UsageEvent) bool {
+			if !ofPrompt(parsed) {
+				return false
+			}
+			s.TotalOutputTokens -= parsed.OutputTokens
+			for i := range archived {
+				if key(archived[i]) == key(parsed) {
+					archived[i].DedupKey = parsed.DedupKey
+				}
+			}
+			return true
+		})
+		for _, event := range archived {
+			s.TotalOutputTokens += event.OutputTokens
+		}
+		prepared.UsageEvents = append(prepared.UsageEvents, archived...)
+	}
+	return nil
+}
+
 func (w *Writer) keepGrokUsage(
 	ctx context.Context, prepared *ingest.PreparedSession, missing parser.GrokMissingUsage,
 ) error {

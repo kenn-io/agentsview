@@ -85,6 +85,11 @@ func preferDiscoveredFile(
 				return preferred
 			}
 		}
+		if candidate.Agent == parser.AgentCodex {
+			if later, compared := codex.LaterRolloutCopy(candidate.Path, current.Path); compared {
+				return later
+			}
+		}
 		// Keep import ranking consistent with parser.preferCodexSource.
 		// Across roots this is a selection policy, not evidence of freshness.
 		candLayout := codexLayoutForPath(candidate.Path)

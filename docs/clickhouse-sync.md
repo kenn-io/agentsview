@@ -349,14 +349,17 @@ value to the daemon, so the setting applies there too.
 When you enable `[vector]` locally, `clickhouse push` runs a vector phase after
 the session phase. It copies the machine's active embedding generation from
 `vectors.db` into ClickHouse so `clickhouse serve` can answer `--semantic` and
-`--hybrid` searches. Only changed sessions are re-sent. A session's vectors
+`--hybrid` searches. Later pushes send only the new and changed documents and
+chunks of changed sessions, and `--full` sends all of them. A session's vectors
 follow its session row, so a session that leaves the push scope loses its
 vectors with it. A watch push scoped to changed sessions widens to the whole
 generation until this machine completes one clean generation-wide pass, so an
 interrupted first push finishes on the next push. To skip the phase for one run,
 pass `--no-vectors`. To disable it persistently, set `push_vectors = false`
 under `[clickhouse]`. The push summary reports the phase as
-`Vectors: N session(s) pushed, ...` or `Vectors: skipped (<reason>)`. See
+`Vectors: N session(s) pushed, ...` or `Vectors: skipped (<reason>)`. The `docs`
+and `chunks` counts cover only what the push sent. An incremental push whose
+only vector change is removed documents reports 0 docs and 0 chunks. See
 [semantic search: ClickHouse](/docs/semantic-search/#clickhouse) for how `serve`
 matches a pushed generation.
 
@@ -587,11 +590,13 @@ If `clickhouse serve` runs with a read-only role, upgrade the machine that
 pushes first, run `agentsview replica clickhouse push` once, and then upgrade
 the machines that serve. This release adds the `session_plan_usage` table for
 Codex Cloud plan usage and the `usage_price_models` table, which lists the
-models stored usage prices cover. A read-only role cannot create them. Until a
-push creates them, an upgraded `clickhouse serve` with that role fails to start
-with "clickhouse mirror schema is missing session_plan_usage". A serve role that
-can create tables adds the tables itself at startup, so the upgrade order does
-not matter for it.
+models stored usage prices cover. It also adds the
+`agentsview_message_rows_checkpoints` column to `sessions` and
+`usage_session_snapshots`. A read-only role cannot create these tables or
+columns. Until a push creates them, an upgraded `clickhouse serve` with that
+role fails to start. The error says "clickhouse mirror schema is missing" and
+lists each missing table and column. A serve role that can create tables adds
+them itself at startup, so the upgrade order does not matter for it.
 
 #### Required system-table permissions
 

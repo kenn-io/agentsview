@@ -386,3 +386,22 @@ func TestTauRejectsDeepAncestor(t *testing.T) {
 	_, _, err := parseTauSession(t.Context(), path, "local", nil)
 	require.Error(t, err)
 }
+
+func TestTauCountsCompactionAndBranchSummaryUsage(t *testing.T) {
+	t.Parallel()
+	result := parseTauTestSource(t, "summaries.jsonl", tauLines(
+		`{"id":"info","type":"session_info","cwd":"/tmp/p"}`,
+		`{"id":"m","type":"model_change","model":"chat-model"}`,
+		`{"id":"u","parent_id":"m","type":"message","message":{"role":"user","content":"request"}}`,
+		`{"id":"a","parent_id":"u","type":"message","message":{"role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input":1000,"output":5}}}`,
+		`{"id":"c","parent_id":"a","type":"compaction","summary":"s","usage":{"input":80000,"output":20},"model":"summary-model"}`,
+		`{"id":"b","parent_id":"c","type":"branch_summary","summary":"t","usage":{"input":10000,"output":7}}`,
+		`{"id":"leaf","type":"leaf","entry_id":"b"}`,
+	))
+	require.Len(t, result.Messages, 4)
+	assert.Equal(t, 91000, sumTauUsage(result.Messages, "input_tokens"))
+	assert.Equal(t, 32, result.Session.TotalOutputTokens)
+	assert.Equal(t, 1000, result.Session.PeakContextTokens)
+	assert.Equal(t, "summary-model", result.Messages[2].Model)
+	assert.Equal(t, "chat-model", result.Messages[3].Model)
+}

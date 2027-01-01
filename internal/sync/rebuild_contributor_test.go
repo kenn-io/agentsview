@@ -191,8 +191,18 @@ func TestResyncContributorsRunInOrderWithCumulativeProgress(t *testing.T) {
 	}
 }
 
-func TestResyncAbortsWhenContributorLosesHistoricalSource(t *testing.T) {
+func TestResyncWhenContributorLosesItsLastFile(t *testing.T) {
 	t.Parallel()
+	for _, mayBeEmpty := range []bool{false, true} {
+		t.Run(fmt.Sprintf("may be empty %v", mayBeEmpty), func(t *testing.T) {
+			t.Parallel()
+			testResyncWhenContributorLosesItsLastFile(t, mayBeEmpty)
+		})
+	}
+}
+
+func testResyncWhenContributorLosesItsLastFile(t *testing.T, mayBeEmpty bool) {
+	t.Helper()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
 	writeSession := func(root, project, name, content string) string {
@@ -202,7 +212,7 @@ func TestResyncAbortsWhenContributorLosesHistoricalSource(t *testing.T) {
 			AddClaudeUser("2026-01-01T00:00:00Z", content).String()), 0o644))
 		return path
 	}
-	writeSession(localRoot, "local", "local", "local source")
+	localPath := writeSession(localRoot, "local", "local", "local source")
 	remotePath := writeSession(remoteRoot, "remote", "remote", "remote source")
 	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db")))
 	require.NoError(t, err)
@@ -213,7 +223,7 @@ func TestResyncAbortsWhenContributorLosesHistoricalSource(t *testing.T) {
 	})
 	t.Cleanup(engine.Close)
 	options := RebuildOptions{Contributors: []RebuildContributor{{
-		Name: "remote",
+		Name: "remote", MayBeEmpty: mayBeEmpty,
 		Config: EngineConfig{
 			AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {remoteRoot}},
 			Machine:   "remote", IDPrefix: "remote~", Ephemeral: true,
@@ -228,11 +238,18 @@ func TestResyncAbortsWhenContributorLosesHistoricalSource(t *testing.T) {
 	stats, err := engine.ResyncAllWithOptions(t.Context(), nil, options)
 
 	require.NoError(t, err)
-	assert.True(t, stats.Aborted,
+	assert.Equal(t, !mayBeEmpty, stats.Aborted,
 		"a healthy local pass must not mask an empty historical contributor")
-	remote, err := database.GetSession(t.Context(), "remote~remote")
+	remote, err := database.GetMessages(t.Context(), "remote~remote", 0, 10, true)
 	require.NoError(t, err)
-	assert.NotNil(t, remote, "aborted rebuild must preserve the active archive")
+	require.Len(t, remote, 1, "the archived session stays")
+	assert.Equal(t, "remote source", remote[0].Content)
+
+	// The local folders keep their own protection.
+	require.NoError(t, os.Remove(localPath))
+	stats, err = engine.ResyncAllWithOptions(t.Context(), nil, options)
+	require.NoError(t, err)
+	assert.True(t, stats.Aborted)
 }
 
 func TestResyncPreservesAllOfflineRemoteHistoryAsOrphans(t *testing.T) {

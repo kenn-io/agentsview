@@ -2,6 +2,7 @@ package tau
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -304,6 +305,9 @@ func decodeTauMessages(
 			}
 		}
 		if message != nil {
+			if entry.Type != "message" {
+				applyTauSummaryUsage(message, entry.Value, model)
+			}
 			messages = append(messages, *message)
 			if entry.ID != "" {
 				visibleAncestorByID[entry.ID] = entry.ID
@@ -313,6 +317,19 @@ func decodeTauMessages(
 		}
 	}
 	return messages, label
+}
+
+// applyTauSummaryUsage records the request that wrote a compaction or branch
+// summary. Its input is what was summarized, not the size of the context.
+func applyTauSummaryUsage(
+	pm *parser.ParsedMessage, entry gjson.Result, fallbackModel string,
+) {
+	applyTauUsage(pm, entry.Get("usage"))
+	if len(pm.TokenUsage) == 0 {
+		return
+	}
+	pm.Model = cmp.Or(entry.Get("model").Str, fallbackModel)
+	pm.ContextTokens, pm.HasContextTokens = 0, false
 }
 
 func decodeTauMessage(
