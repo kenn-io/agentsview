@@ -517,6 +517,27 @@ describe("MessageList follow cancellation", () => {
     expect(onScreen(3998)).toBe(true);
   });
 
+  it("shows the find match when older messages land as find scrolls to it", async () => {
+    const { element, position, release } = await openFailingHistory(1000, "msg 3998", 500);
+    await find("msg 3998");
+    await settle();
+    const found = position(3998);
+    element.scrollTop -= 4000;
+    await settle();
+    // Hold find's next frame so the older messages land before it gets to the match.
+    const frames: FrameRequestCallback[] = [];
+    const runFrame = rafSpy.getMockImplementation()!;
+    rafSpy.mockImplementation((frame: FrameRequestCallback) => frames.push(frame));
+    inSessionSearch.next();
+    await tick();
+    release();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    rafSpy.mockImplementation(runFrame);
+    frames.forEach((frame) => runFrame(frame));
+    await settle();
+    expect(position(3998)).toBe(found);
+  });
+
   it("keeps a reader far from the match in place when a long stretch of older messages lands", async () => {
     const { element, instance, measureRow, release } = await openFailingHistory(
       40,

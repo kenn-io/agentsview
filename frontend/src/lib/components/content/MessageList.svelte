@@ -126,7 +126,7 @@
   let pending: { sessionId: string | null; ordinal: number; offset: number } | null = null;
   // The latest older rows own the held rows until their place settles.
   let restoreRun = 0;
-  // The scroll request of the latest jump, which may load older rows itself.
+  // The scroll request of the latest jump or find reveal on its way to its target.
   let jumpRequest = -1;
 
   const virtualizer = createVirtualizer(() => {
@@ -403,7 +403,7 @@
         setToolGroupShownCalls(rendered, TOOL_GROUP_PAGE_CALLS);
       }
     }
-    // A jump picks the next place, so there is none to keep while it is on its way.
+    // A jump or find picks the next place, so there is none to keep while it is on its way.
     const jumping = ordinalJump !== null || jumpRequest === lastScrollRequest;
     if (ui.sortNewestFirst || ui.followLatest || jumping) return;
     const scrollOffset = v.scrollOffset ?? 0;
@@ -1020,19 +1020,16 @@
     return untrack(() => {
       const match = inSessionSearch.resolvedCurrent;
       if (!match) return;
-      const reqId = endScrollOwnership();
+      const reqId = (jumpRequest = endScrollOwnership());
       activeFollowScrollRequest = null;
       ui.selectOrdinal(match.ordinal);
       ui.setFollowLatest(false);
       void revealSearchMatch(match, sessionId, reqId)
-        .then((revealed) => {
-          if (!revealed) endScrollOwnership(reqId);
-        })
         .catch((error: unknown) => {
           if (reqId === lastScrollRequest)
             console.warn("Could not reveal search occurrence", error);
-          endScrollOwnership(reqId);
-        });
+        })
+        .finally(() => endScrollOwnership(reqId));
       return () => {
         endScrollOwnership(reqId);
       };
