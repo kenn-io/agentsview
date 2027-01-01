@@ -222,7 +222,7 @@ func TestServer_GetMemoryStatus(t *testing.T) {
 	assert.Equal(t, service.MemoryPartial, status.Status)
 }
 
-// Measured catalogs: full 112,827 bytes, memory 25,943 bytes.
+// Measured catalogs: full 111,796 bytes, memory 25,977 bytes.
 // Increases need review and matching docs/mcp.md updates.
 const (
 	fullCatalogBudget   = 113_000
@@ -614,10 +614,11 @@ func TestCompactionSummaryTool(t *testing.T) {
 
 func TestCompactionSummaryToolActiveSince(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
-	for i, id := range []string{"bot", "single", "child", "labelled", "first", "second"} {
+	latest := strings.Repeat("latest <&>", 180)
+	for i, id := range []string{"bot", "single", "child", "labelled", "first", "second", "third", "fourth"} {
 		dbtest.SeedSessionWithMessages(t, d, id, "project", []db.Message{
 			{SessionID: id, Role: "assistant", IsCompactBoundary: true, Content: "old"},
-			{SessionID: id, Ordinal: 1, Role: "assistant", IsCompactBoundary: true, Content: "latest <&>"},
+			{SessionID: id, Ordinal: 1, Role: "assistant", IsCompactBoundary: true, Content: latest},
 		}, dbtest.WithMessageCounts(4, 2), func(s *db.Session) {
 			s.EndedAt = new(fmt.Sprintf("2024-06-%02dT00:00:00Z", 20-i))
 			switch id {
@@ -641,10 +642,21 @@ func TestCompactionSummaryToolActiveSince(t *testing.T) {
 	result, err := ct.CallTool(t.Context(), callParams(ToolGetCompactionSummaries, args))
 	require.NoError(t, err)
 	require.False(t, result.IsError)
+	page := decodeStructured[service.CompactionSummariesResult](t, result)
+	require.LessOrEqual(t, len(result.Content[0].(*mcp.TextContent).Text), responseBudgetBytes)
+	require.NotEmpty(t, page.Summaries)
+	require.NotEmpty(t, page.OmittedSessions)
+
+	args["max_bytes"] = 0
+	result, err = ct.CallTool(t.Context(), callParams(ToolGetCompactionSummaries, args))
+	require.NoError(t, err)
+	require.False(t, result.IsError)
 	full := decodeStructured[service.CompactionSummariesResult](t, result)
-	require.Len(t, full.Summaries, 2)
+	require.Len(t, full.Summaries, 4)
 	assert.Equal(t, "first", full.Summaries[0].SessionID)
-	assert.Equal(t, "latest <&>", full.Summaries[0].Content)
+	assert.Equal(t, latest, full.Summaries[0].Content)
+	assert.Equal(t, full.Summaries[:len(page.Summaries)], page.Summaries)
+	assert.Equal(t, []string{"first", "second", "third", "fourth"}[len(page.Summaries):], page.OmittedSessions)
 	// The SDK escapes HTML in text content. One byte less must drop the last session.
 	budget := len(result.Content[0].(*mcp.TextContent).Text) - 1
 	args["max_bytes"] = budget
@@ -653,8 +665,8 @@ func TestCompactionSummaryToolActiveSince(t *testing.T) {
 	require.False(t, result.IsError)
 	out := decodeStructured[service.CompactionSummariesResult](t, result)
 	assert.True(t, out.Truncated)
-	assert.Equal(t, full.Summaries[:1], out.Summaries)
-	assert.Equal(t, []string{"second"}, out.OmittedSessions)
+	assert.Equal(t, full.Summaries[:3], out.Summaries)
+	assert.Equal(t, []string{"fourth"}, out.OmittedSessions)
 	assert.LessOrEqual(t, len(result.Content[0].(*mcp.TextContent).Text), budget)
 }
 
@@ -761,6 +773,30 @@ func (b warningBackend) Get(ctx context.Context, id string) (*service.SessionDet
 func (b warningBackend) Messages(ctx context.Context, id string, filter service.MessageFilter) (*service.MessageList, error) {
 	observeTestWarnings(ctx)
 	return b.SessionService.Messages(ctx, id, filter)
+}
+
+func TestCompactionSummaryToolWarningBudget(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	for _, id := range []string{"first", "second"} {
+		dbtest.SeedSessionWithMessages(t, d, id, "project", []db.Message{
+			{SessionID: id, Role: "assistant", IsCompactBoundary: true, Content: strings.Repeat("x", 5890)},
+		}, func(s *db.Session) { s.EndedAt = new("2024-06-20T00:00:00Z") })
+	}
+	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: warningBackend{service.NewDirectBackend(d, nil)}}))
+	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+	args := map[string]any{"active_since": "2024-06-01T00:00:00Z"}
+	result, err := ct.CallTool(t.Context(), callParams(ToolGetCompactionSummaries, args))
+	require.NoError(t, err)
+	require.Len(t, result.Content, 3)
+	total := 0
+	for _, content := range result.Content {
+		total += len(content.(*mcp.TextContent).Text)
+	}
+	assert.LessOrEqual(t, total, responseBudgetBytes)
+	page := decodeStructured[service.CompactionSummariesResult](t, result)
+	assert.Len(t, page.Summaries, 1)
+	assert.Len(t, page.OmittedSessions, 1)
 }
 
 func TestServerCollectionOffBudget(t *testing.T) {
