@@ -100,6 +100,8 @@ type pushHooks struct {
 	// beforeDeleteMirrorSessions runs right before deleteMirrorSessions issues
 	// its conditional DELETE mutations.
 	beforeDeleteMirrorSessions func(ids []string) error
+	// beforeCuration runs after session publication and before curation refresh.
+	beforeCuration func() error
 	// beforeVectorState runs after a vector batch's documents and chunks are
 	// written and its stale rows deleted, before its push state rows land.
 	beforeVectorState func(sessionIDs []string) error

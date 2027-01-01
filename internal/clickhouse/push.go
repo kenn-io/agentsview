@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -34,10 +35,30 @@ var dependentTables = []string{
 	"pinned_messages",
 }
 
-// newPushVersion returns the version stamped on every row a push writes.
-// ReplacingMergeTree keeps the highest version per ordering key.
+// topLevelDependentTables lists the dependent tables that a push can write
+// independently of messages. Child tables of messages (tool_calls,
+// tool_result_events, image_text) are only written alongside messages at the
+// same push_version, so checking these tables suffices to detect concurrent
+// dependent writes right before session publication without probing unused
+// child tables after beforeSessionRows.
+var topLevelDependentTables = []string{
+	"messages", "usage_events", "session_plan_usage", "session_usage_totals",
+	"secret_findings", "commit_links", "pinned_messages",
+}
+
+var lastPushVersion atomic.Uint64
+
+// newPushVersion returns a strictly monotonic version stamped on every row a
+// push writes. ReplacingMergeTree keeps the highest version per ordering key,
+// and monotonicity ensures concurrent in-process pushes never share a version.
 func newPushVersion() uint64 {
-	return uint64(time.Now().UnixNano())
+	for {
+		prev := lastPushVersion.Load()
+		next := max(uint64(time.Now().UnixNano()), prev+1)
+		if lastPushVersion.CompareAndSwap(prev, next) {
+			return next
+		}
+	}
 }
 
 // PushWithOptions runs one push: it fingerprints the changed window,
@@ -402,6 +423,11 @@ func (s *Sync) pushWithOptions(
 		}
 		pushedIDs[sess.ID] = struct{}{}
 	}
+	if s.hooks != nil && s.hooks.beforeCuration != nil {
+		if err := s.hooks.beforeCuration(); err != nil {
+			return result, err
+		}
+	}
 	if err := s.refreshCurationIfChanged(ctx, version, pushedIDs, full); err != nil {
 		return result, err
 	}
@@ -597,7 +623,7 @@ func (s *Sync) unchangedSinceLastPush(
 	if err != nil {
 		return false, err
 	}
-	curation, err := snap.fingerprint()
+	curation, err := s.desiredCurationFingerprint(ctx, snap)
 	if err != nil {
 		return false, err
 	}
@@ -1119,11 +1145,12 @@ func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) error {
 }
 
 // applyDeletionDelta removes sessions the local archive hard-deleted in
-// (after, through] when they are mirrored and owned by this archive.
-// Tombstones are loaded without project filters because a tombstone records
-// the session's last project, which may already be out of scope. Checking
-// mirror ownership ensures one archive's local deletion never removes a
-// session owned by another archive.
+// (after, through] when they are mirrored and owned by this archive, or when
+// an interrupted first push left orphaned dependent rows without a session or
+// snapshot owner. Tombstones are loaded without project filters because a
+// tombstone records the session's last project, which may already be out of
+// scope. Checking mirror ownership ensures one archive's local deletion never
+// removes a session owned by another archive.
 func (s *Sync) applyDeletionDelta(ctx context.Context, after, through int64, result *storage.PushResult) error {
 	if after >= through {
 		return nil
@@ -1138,7 +1165,78 @@ func (s *Sync) applyDeletionDelta(ctx context.Context, after, through int64, res
 			ids = append(ids, t.SessionID)
 		}
 	}
-	return s.deleteResidentSessions(ctx, ids, result)
+	if len(ids) == 0 {
+		return nil
+	}
+	owned, foreign, err := s.classifyResidentSessions(ctx, ids)
+	if err != nil {
+		return err
+	}
+	var removeOwned, unlanded []string
+	for _, id := range uniqueIDs(ids) {
+		switch {
+		case owned[id]:
+			removeOwned = append(removeOwned, id)
+		case !foreign[id]:
+			unlanded = append(unlanded, id)
+		}
+	}
+	orphaned, err := s.sessionsWithDependentRows(ctx, unlanded)
+	if err != nil {
+		return err
+	}
+	if err := s.deleteMirrorSessions(ctx, slices.Concat(removeOwned, orphaned)); err != nil {
+		return err
+	}
+	result.DeletedStale += len(removeOwned)
+	return nil
+}
+
+// sessionsWithDependentRows returns the subset of ids that currently have at
+// least one row in any dependent or derived session table (for example from an
+// incremental push interrupted before sessions/usage_session_snapshots landed).
+func (s *Sync) sessionsWithDependentRows(ctx context.Context, ids []string) ([]string, error) {
+	ids = uniqueIDs(ids)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	found := make(map[string]bool)
+	tables := slices.Concat(dependentTables, derivedSessionTables, []string{"starred_sessions"})
+	for batch := range idBatches(ids) {
+		placeholders, args := inArgs(batch)
+		for _, table := range tables {
+			if err := func() error {
+				rows, err := s.conn.QueryContext(ctx,
+					"SELECT DISTINCT session_id FROM "+table+
+						" WHERE session_id IN ("+placeholders+") SETTINGS final = 0",
+					args...)
+				if err != nil {
+					return fmt.Errorf("checking orphaned clickhouse %s rows: %w", table, err)
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var id string
+					if err := rows.Scan(&id); err != nil {
+						return fmt.Errorf("scanning orphaned clickhouse %s row: %w", table, err)
+					}
+					found[id] = true
+				}
+				return rows.Err()
+			}(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if len(found) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(found))
+	for _, id := range ids {
+		if found[id] {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 // deleteSessionsMissingLocally removes this archive's mirror sessions that
@@ -1544,7 +1642,12 @@ func (s *Sync) pushSessionBatch(
 	}
 	// Re-check ownership before deleting older dependent rows so a concurrent
 	// archive that published while this batch inserted dependents does not lose
-	// its older rows to deleteVanishedRows.
+	// its older rows to deleteVanishedRows, and remove our own uncommitted rows
+	// for any conflicted session so they do not shadow or pollute the winner.
+	contentIDSet := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		contentIDSet[id] = true
+	}
 	if len(ids) > 0 || len(links) > 0 {
 		checkIDs := append(slices.Clone(ids), sessionIDs(sessionsOf(links))...)
 		vanishMirror, err := s.readMirrorSessions(ctx, uniqueIDs(checkIDs))
@@ -1552,15 +1655,20 @@ func (s *Sync) pushSessionBatch(
 			return nil, err
 		}
 		foreignNow := make(map[string]bool)
+		var conflictedIDs []string
 		for _, sess := range batch {
 			pushedMachine := db.MirroredSessionMachine(sess, s.machine)
 			if mirror, found := vanishMirror[sess.ID]; found &&
 				isForeignSessionOwner(mirror.effectiveArchiveID(), mirror.machine, s.archiveID, pushedMachine) {
 				foreignNow[sess.ID] = true
+				conflictedIDs = append(conflictedIDs, sess.ID)
 				written[batchIndex[sess.ID]] = sessionWritten{conflict: true}
 			}
 		}
 		if len(foreignNow) > 0 {
+			if err := s.deleteSessionRowsAtVersion(ctx, conflictedIDs, version); err != nil {
+				return nil, err
+			}
 			ids = slices.DeleteFunc(ids, func(id string) bool { return foreignNow[id] })
 			links = slices.DeleteFunc(links, func(p sessionPayload) bool { return foreignNow[p.session.ID] })
 			published = slices.DeleteFunc(published, func(p sessionPayload) bool { return foreignNow[p.session.ID] })
@@ -1580,15 +1688,22 @@ func (s *Sync) pushSessionBatch(
 			return nil, err
 		}
 	}
-	// Re-check ownership right before publishing snapshots and session rows so
-	// a concurrent archive that claimed a session while this batch wrote
-	// dependents keeps ownership instead of being overwritten.
+	// Re-check ownership and dependent-row freshness right before publishing
+	// snapshots and session rows: a concurrent archive that either published
+	// first or overwrote dependent rows at a higher push_version must not be
+	// overwritten by our stale metadata.
 	if len(published) > 0 {
-		pubMirror, err := s.readMirrorSessions(ctx, sessionIDs(sessionsOf(published)))
+		pubIDs := sessionIDs(sessionsOf(published))
+		pubMirror, err := s.readMirrorSessions(ctx, pubIDs)
+		if err != nil {
+			return nil, err
+		}
+		newerDeps, err := s.sessionsWithNewerDependents(ctx, pubIDs, version)
 		if err != nil {
 			return nil, err
 		}
 		stillOwned := published[:0]
+		var conflictedIDs, recheckVanishedIDs []string
 		for _, pub := range published {
 			pushedMachine := db.MirroredSessionMachine(pub.session, s.machine)
 			if mirror, found := pubMirror[pub.session.ID]; found &&
@@ -1596,9 +1711,37 @@ func (s *Sync) pushSessionBatch(
 				log.Printf("clickhouse push: session %s: skipping publication — already owned by machine %q, this pusher is %q",
 					pub.session.ID, mirror.machine, pushedMachine)
 				written[batchIndex[pub.session.ID]] = sessionWritten{conflict: true}
+				conflictedIDs = append(conflictedIDs, pub.session.ID)
+				continue
+			}
+			if newerDeps[pub.session.ID] {
+				log.Printf("clickhouse push: session %s: skipping publication — concurrent pusher wrote newer dependent rows",
+					pub.session.ID)
+				written[batchIndex[pub.session.ID]] = sessionWritten{conflict: true}
+				conflictedIDs = append(conflictedIDs, pub.session.ID)
 				continue
 			}
 			stillOwned = append(stillOwned, pub)
+			if contentIDSet[pub.session.ID] {
+				recheckVanishedIDs = append(recheckVanishedIDs, pub.session.ID)
+			}
+		}
+		if len(conflictedIDs) > 0 {
+			if err := s.deleteSessionRowsAtVersion(ctx, conflictedIDs, version); err != nil {
+				return nil, err
+			}
+		}
+		if len(recheckVanishedIDs) > 0 {
+			vanished, err := s.sessionsWithVanishedRows(ctx, recheckVanishedIDs, topLevelDependentTables, keptThrough, version)
+			if err != nil {
+				return nil, err
+			}
+			if len(vanished) > 0 {
+				if err := s.deleteVanishedRows(ctx, vanished, slices.Concat(dependentTables, []string{"usage_messages"}),
+					keptThrough, version); err != nil {
+					return nil, err
+				}
+			}
 		}
 		published = stillOwned
 	}
@@ -1609,6 +1752,128 @@ func (s *Sync) pushSessionBatch(
 		return nil, err
 	}
 	return written, nil
+}
+
+// sessionsWithNewerDependents returns the subset of ids that have any row in a
+// top-level dependent table written at a push_version strictly greater than
+// version.
+func (s *Sync) sessionsWithNewerDependents(ctx context.Context, ids []string, version uint64) (map[string]bool, error) {
+	ids = uniqueIDs(ids)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	newer := make(map[string]bool)
+	for batch := range idBatches(ids) {
+		placeholders, idArgs := inArgs(batch)
+		args := slices.Concat(idArgs, []any{version})
+		for _, table := range topLevelDependentTables {
+			if err := func() error {
+				rows, err := s.conn.QueryContext(ctx,
+					"SELECT DISTINCT session_id FROM "+table+
+						" WHERE session_id IN ("+placeholders+") AND push_version > ? SETTINGS final = 0",
+					args...)
+				if err != nil {
+					return fmt.Errorf("checking newer clickhouse %s rows: %w", table, err)
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var id string
+					if err := rows.Scan(&id); err != nil {
+						return fmt.Errorf("scanning newer clickhouse %s row: %w", table, err)
+					}
+					newer[id] = true
+				}
+				return rows.Err()
+			}(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return newer, nil
+}
+
+// sessionsWithVanishedRows returns the subset of ids that still have rows in
+// tables at push_version < version for keys this push did not write.
+func (s *Sync) sessionsWithVanishedRows(
+	ctx context.Context, ids, tables []string, keptThrough map[string]int, version uint64,
+) ([]string, error) {
+	ids = uniqueIDs(ids)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool)
+	for batchIDs := range idBatches(ids) {
+		placeholders, idArgs := inArgs(batchIDs)
+		for _, table := range tables {
+			var bound string
+			var boundArgs []any
+			if column, ok := messageOrdinalColumn[table]; ok {
+				bound, boundArgs = keptOrdinalBound(column, ">", batchIDs, keptThrough)
+			}
+			condition, err := vanishedRowsCondition(table, placeholders, bound)
+			if err != nil {
+				return nil, err
+			}
+			args := slices.Concat(idArgs, []any{version}, boundArgs, idArgs, []any{version})
+			if err := func() error {
+				rows, err := s.conn.QueryContext(ctx,
+					"SELECT DISTINCT session_id FROM "+table+" WHERE "+condition+" SETTINGS final = 0",
+					args...)
+				if err != nil {
+					return fmt.Errorf("checking vanished clickhouse %s rows: %w", table, err)
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var id string
+					if err := rows.Scan(&id); err != nil {
+						return fmt.Errorf("scanning vanished clickhouse %s row: %w", table, err)
+					}
+					seen[id] = true
+				}
+				return rows.Err()
+			}(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// deleteSessionRowsAtVersion removes only the uncommitted dependent rows
+// written by this exact push version for conflicted sessions.
+func (s *Sync) deleteSessionRowsAtVersion(ctx context.Context, ids []string, version uint64) error {
+	ids = uniqueIDs(ids)
+	if len(ids) == 0 {
+		return nil
+	}
+	tables := slices.Concat(dependentTables, []string{"usage_messages"})
+	for batch := range idBatches(ids) {
+		placeholders, idArgs := inArgs(batch)
+		args := slices.Concat(idArgs, []any{version})
+		for _, table := range tables {
+			var present uint8
+			if err := s.conn.QueryRowContext(ctx,
+				"SELECT count() > 0 FROM (SELECT 1 FROM "+table+
+					" WHERE session_id IN ("+placeholders+") AND push_version = ? LIMIT 1) SETTINGS final = 0",
+				args...).Scan(&present); err != nil {
+				return fmt.Errorf("checking conflicted clickhouse %s rows: %w", table, err)
+			}
+			if present == 0 {
+				continue
+			}
+			if _, err := s.conn.ExecContext(ctx,
+				"DELETE FROM "+table+" WHERE session_id IN ("+placeholders+") AND push_version = ?",
+				args...); err != nil {
+				return fmt.Errorf("deleting conflicted clickhouse %s rows: %w", table, err)
+			}
+		}
+	}
+	return nil
 }
 
 func sessionsOf(payloads []sessionPayload) []db.Session {

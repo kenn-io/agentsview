@@ -36,11 +36,9 @@ func (s *Sync) loadCurationSnapshot(ctx context.Context) (curationSnapshot, erro
 	return curationSnapshot{starred: starred, pinsBySession: pinsBySession}, nil
 }
 
-// fingerprint hashes starred ids and pin id/note state so a note-only edit
-// still refreshes.
-func (snap curationSnapshot) fingerprint() (string, error) {
-	pinned := make([]annotationdb.PinCurationEntry, 0, len(snap.pinsBySession))
-	for _, pins := range snap.pinsBySession {
+func sortedPinCurationEntries(pinsBySession map[string][]db.PinnedMessage) []annotationdb.PinCurationEntry {
+	pinned := make([]annotationdb.PinCurationEntry, 0, len(pinsBySession))
+	for _, pins := range pinsBySession {
 		for _, p := range pins {
 			entry := annotationdb.PinCurationEntry{ID: p.ID, MessageID: p.MessageID, CreatedAt: p.CreatedAt}
 			if p.Note != nil {
@@ -56,16 +54,75 @@ func (snap curationSnapshot) fingerprint() (string, error) {
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
+	return pinned
+}
+
+// curationOwnershipFingerprint hashes owned and foreign-owned curation state
+// separately so an ownership transfer (foreign -> owned) invalidates the stored
+// fingerprint even if an earlier push was interrupted between session
+// publication and curation refresh.
+func curationOwnershipFingerprint(owned, foreign curationSnapshot) (string, error) {
 	payload := struct {
-		Starred []string
-		Pinned  []annotationdb.PinCurationEntry
-	}{Starred: db.SortedCopy(snap.starred), Pinned: pinned}
+		OwnedStarred   []string
+		OwnedPinned    []annotationdb.PinCurationEntry
+		ForeignStarred []string
+		ForeignPinned  []annotationdb.PinCurationEntry
+	}{
+		OwnedStarred:   db.SortedCopy(owned.starred),
+		OwnedPinned:    sortedPinCurationEntries(owned.pinsBySession),
+		ForeignStarred: db.SortedCopy(foreign.starred),
+		ForeignPinned:  sortedPinCurationEntries(foreign.pinsBySession),
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("encoding curation fingerprint: %w", err)
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+func (snap curationSnapshot) sessionIDs() []string {
+	ids := make([]string, 0, len(snap.starred)+len(snap.pinsBySession))
+	ids = append(ids, snap.starred...)
+	for id := range snap.pinsBySession {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// desiredCurationFingerprint computes the ownership-aware fingerprint this
+// archive expects to converge to for snap: resident owned and unlanded sessions
+// belong in the owned bucket (leaving unlanded sessions mismatched against the
+// written fingerprint until they land), while foreign-owned resident sessions
+// stay in the foreign bucket so watch pushes remain idle until ownership moves.
+func (s *Sync) desiredCurationFingerprint(ctx context.Context, snap curationSnapshot) (string, error) {
+	owned, foreign, err := s.classifyResidentSessions(ctx, snap.sessionIDs())
+	if err != nil {
+		return "", err
+	}
+	return desiredCurationFingerprintFromClassification(snap, owned, foreign)
+}
+
+func desiredCurationFingerprintFromClassification(
+	snap curationSnapshot, owned, foreign map[string]bool,
+) (string, error) {
+	desiredOwned := curationSnapshot{pinsBySession: map[string][]db.PinnedMessage{}}
+	desiredForeign := curationSnapshot{pinsBySession: map[string][]db.PinnedMessage{}}
+	for _, id := range db.SortedCopy(snap.starred) {
+		if foreign[id] && !owned[id] {
+			desiredForeign.starred = append(desiredForeign.starred, id)
+		} else {
+			desiredOwned.starred = append(desiredOwned.starred, id)
+		}
+	}
+	for id, pins := range snap.pinsBySession {
+		if foreign[id] && !owned[id] {
+			desiredForeign.pinsBySession[id] = pins
+		} else {
+			desiredOwned.pinsBySession[id] = pins
+		}
+	}
+	return curationOwnershipFingerprint(desiredOwned, desiredForeign)
 }
 
 func (c curationSnapshot) overlaps(ids map[string]struct{}) bool {
@@ -86,18 +143,19 @@ func (c curationSnapshot) overlaps(ids map[string]struct{}) bool {
 }
 
 // refreshCurationIfChanged rewrites starred_sessions and pinned_messages
-// for this archive when the local in-scope curation state differs from
-// what the last refresh wrote, or when a full push or newly pushed curated
-// session may have transferred ownership to this archive. The stored
-// fingerprint covers owned and foreign-owned resident sessions so unchanged
-// foreign sessions stay idle on watch pushes, while unlanded sessions stay
-// mismatched so the next push retries once they land.
+// for this archive when the local in-scope curation state or session ownership
+// differs from what the last refresh wrote, or on a full push or newly pushed
+// curated session.
 func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pushedIDs map[string]struct{}, full bool) error {
 	snap, err := s.loadCurationSnapshot(ctx)
 	if err != nil {
 		return err
 	}
-	fingerprint, err := snap.fingerprint()
+	owned, foreign, err := s.classifyResidentSessions(ctx, snap.sessionIDs())
+	if err != nil {
+		return err
+	}
+	fingerprint, err := desiredCurationFingerprintFromClassification(snap, owned, foreign)
 	if err != nil {
 		return err
 	}
@@ -109,7 +167,7 @@ func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pus
 	if stored[key] == fingerprint && !full && !snap.overlaps(pushedIDs) {
 		return nil
 	}
-	written, err := s.replaceCuration(ctx, snap, version)
+	written, err := s.replaceCuration(ctx, snap, owned, foreign, version)
 	if err != nil {
 		return err
 	}
@@ -117,43 +175,41 @@ func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pus
 }
 
 func (s *Sync) replaceCuration(
-	ctx context.Context, snap curationSnapshot, version uint64,
+	ctx context.Context, snap curationSnapshot, owned, foreign map[string]bool, version uint64,
 ) (string, error) {
 	pinnedSessions := make([]string, 0, len(snap.pinsBySession))
 	for id := range snap.pinsBySession {
 		pinnedSessions = append(pinnedSessions, id)
 	}
-	owned, foreign, err := s.classifyResidentSessions(ctx, append(append([]string(nil), snap.starred...), pinnedSessions...))
-	if err != nil {
-		return "", err
-	}
-	// Record both owned rows (which this push writes) and foreign-owned rows
-	// (which this archive cannot write) in the converged fingerprint, while
-	// leaving unlanded sessions out so the next push retries once they land.
-	written := curationSnapshot{pinsBySession: map[string][]db.PinnedMessage{}}
+	// Record owned rows (written by this push) and foreign-owned rows (skipped
+	// because another archive owns them) in distinct buckets so an ownership
+	// transfer always invalidates the stored fingerprint, while leaving
+	// unlanded sessions out so the next push retries once they land.
+	writtenOwned := curationSnapshot{pinsBySession: map[string][]db.PinnedMessage{}}
+	writtenForeign := curationSnapshot{pinsBySession: map[string][]db.PinnedMessage{}}
 	var starRows, pinRows [][]any
 	now := time.Now().UTC()
 	for _, id := range db.SortedCopy(snap.starred) {
-		if !owned[id] && !foreign[id] {
-			continue
-		}
-		written.starred = append(written.starred, id)
-		if owned[id] {
+		switch {
+		case owned[id]:
+			writtenOwned.starred = append(writtenOwned.starred, id)
 			starRows = append(starRows, []any{id, &now, version})
+		case foreign[id]:
+			writtenForeign.starred = append(writtenForeign.starred, id)
 		}
 	}
 	for _, id := range db.SortedCopy(pinnedSessions) {
-		if !owned[id] && !foreign[id] {
-			continue
-		}
-		written.pinsBySession[id] = snap.pinsBySession[id]
-		if owned[id] {
+		switch {
+		case owned[id]:
+			writtenOwned.pinsBySession[id] = snap.pinsBySession[id]
 			for _, pin := range snap.pinsBySession[id] {
 				pinRows = append(pinRows, pinnedMessageRow(pin, version))
 			}
+		case foreign[id]:
+			writtenForeign.pinsBySession[id] = snap.pinsBySession[id]
 		}
 	}
-	fingerprint, err := written.fingerprint()
+	fingerprint, err := curationOwnershipFingerprint(writtenOwned, writtenForeign)
 	if err != nil {
 		return "", err
 	}
