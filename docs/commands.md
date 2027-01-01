@@ -551,7 +551,9 @@ leaves out:
 
 - `config.toml`, which holds credentials. Keep a copy of it yourself.
 - The search indexes. AgentsView rebuilds them when you first open the restored
-  archive. Until that finishes, some searches are slower or find less.
+  archive. Until that finishes, some searches are slower or find less. On a large
+  archive, AgentsView cannot save new sessions for the first several minutes, and
+  the whole rebuild can take more than an hour.
 - `vectors.db`. Build the semantic search index again after you restore.
 - The original files that your agents wrote. See
   [Hosted Raw Sync](/docs/hosted-raw-sync/) or
