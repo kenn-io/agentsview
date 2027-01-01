@@ -347,6 +347,8 @@ func TestAntigravityDBKeepsToolInputsAfterClearing(t *testing.T) {
 	read.args, run.args, write.args = "", "", ""
 	after := parse(read, run, write)
 	require.Len(t, after, 5)
+	assert.Equal(t, "[Read: read_file]\n[Bash: run_command]", after[1].PriorContent, "the text that earlier versions saved")
+	after[1].PriorContent = ""
 	assert.Equal(t, before[1], after[1])
 	assert.Equal(t, before[4].Content, after[4].Content)
 	// The log cut this argument short, so the text is all that is left.

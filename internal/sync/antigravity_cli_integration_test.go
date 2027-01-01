@@ -692,12 +692,18 @@ func TestAntigravityUpgradeRestoresClearedInputs(t *testing.T) {
 			}
 			whole := read()
 			require.JSONEq(t, `{"EndLine":20,"Path":"/workspace/project/a.go"}`, whole.ToolCalls[0].InputJSON)
-			_, err := database.PinMessage(ctx, id, whole.ID, nil)
+			note := "keep this"
+			_, err := database.PinMessage(ctx, id, whole.ID, &note)
 			require.NoError(t, err)
 
-			// Earlier versions saved the call without its input.
+			// Earlier versions saved the call without its input, and showed
+			// the tool's name in place of the file.
+			const legacy = "[Read: read_file]"
 			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-				if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET input_json = NULL WHERE message_id = ?`, whole.ID); err != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET input_json = NULL, file_path = NULL WHERE message_id = ?`, whole.ID); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE messages SET content = ?, content_length = ? WHERE id = ?`, legacy, len(legacy), whole.ID); err != nil {
 					return err
 				}
 				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 294`); err != nil {
@@ -706,17 +712,21 @@ func TestAntigravityUpgradeRestoresClearedInputs(t *testing.T) {
 				return db.WriteUserVersion(ctx, tx, 294)
 			}))
 			require.Empty(t, read().ToolCalls[0].InputJSON)
+			require.Equal(t, legacy, read().Content)
+			require.NotEqual(t, legacy, whole.Content)
 			require.NoError(t, database.SetDataVersion(ctx))
 
 			require.Zero(t, engine.SyncAll(ctx, nil).Failed)
 			restored := read()
 			assert.Equal(t, whole.ToolCalls[0].InputJSON, restored.ToolCalls[0].InputJSON)
 			assert.Equal(t, whole.Content, restored.Content)
+			assert.Equal(t, whole.ID, restored.ID, "the message is updated in place")
 			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
 			pins, err := database.ListPinnedMessages(ctx, id, "")
 			require.NoError(t, err)
 			require.Len(t, pins, 1)
 			assert.Equal(t, restored.ID, pins[0].MessageID)
+			assert.Equal(t, &note, pins[0].Note)
 		})
 	}
 }

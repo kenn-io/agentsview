@@ -552,9 +552,11 @@ func fillAntigravityClearedInputs(msg *parser.ParsedMessage, logged []parser.Par
 			call.Rendering = parser.FormatToolHeader(call.Category, parser.AgyToolDetail(*call))
 		}
 	}
-	if headersOnly {
-		msg.Content = antigravityToolHeaders(msg.ToolCalls)
-		msg.ContentLength = len(msg.Content)
+	if content := antigravityToolHeaders(msg.ToolCalls); headersOnly && content != msg.Content {
+		// Earlier versions saved the headers without the inputs.
+		msg.PriorContent = msg.Content
+		msg.Content = content
+		msg.ContentLength = len(content)
 	}
 }
 

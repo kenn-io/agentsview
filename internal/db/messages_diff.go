@@ -515,8 +515,9 @@ func PlanSessionMessageDiff(
 			// represent an ordinal-shifting rewrite. In-place metadata,
 			// dialogue classification, or tool-metadata updates at the same
 			// ordinal/role/content keep every row identity stable.
+			rendersAgain := rendersStoredMessageAgain(old, m)
 			sameMessageBody := old.Role == m.Role &&
-				(old.Content == m.Content || IsTextExtension(old.Content, m.Content))
+				(old.Content == m.Content || IsTextExtension(old.Content, m.Content) || rendersAgain)
 			// A gained ID proves nothing about which message moved where,
 			// so the row must keep its body or complete the same reply.
 			if gainsSourceUUID && !sameMessageBody {
@@ -544,7 +545,7 @@ func PlanSessionMessageDiff(
 				msg:          m,
 				rowChanged:   rowChanged,
 				toolsChanged: toolsChanged,
-				mayMovePin: old.Content != m.Content || old.Timestamp != m.Timestamp &&
+				mayMovePin: old.Content != m.Content && !rendersAgain || old.Timestamp != m.Timestamp &&
 					(old.SourceUUID != m.SourceUUID || storedUUIDCounts[old.SourceUUID] != 1 ||
 						incomingUUIDCounts[m.SourceUUID] != 1),
 				updateKind: updateKind,
@@ -638,7 +639,17 @@ func ordinalsAscend(msgs []Message) bool {
 func holdsSameMessage(old, incoming Message) bool {
 	return old.Ordinal == incoming.Ordinal &&
 		old.SourceUUID == incoming.SourceUUID && old.Role == incoming.Role &&
-		(old.Content == incoming.Content || IsTextExtension(old.Content, incoming.Content))
+		(old.Content == incoming.Content || IsTextExtension(old.Content, incoming.Content) ||
+			rendersStoredMessageAgain(old, incoming))
+}
+
+// rendersStoredMessageAgain reports whether incoming is a stored message that
+// the parser now shows with other text. The place, kind, and time must match,
+// because several messages can share the earlier text.
+func rendersStoredMessageAgain(old, incoming Message) bool {
+	return incoming.PriorContent != "" && old.Content == incoming.PriorContent &&
+		old.Ordinal == incoming.Ordinal && old.Role == incoming.Role && old.IsSystem == incoming.IsSystem &&
+		old.Timestamp != "" && old.Timestamp == incoming.Timestamp
 }
 
 func messageSourceUUIDCounts(msgs []Message) map[string]int {
@@ -737,7 +748,7 @@ func messagePinIdentityStable(
 	// parse (e.g. a streamed partial response): the row keeps its
 	// ordinal, role, and source uuid (the caller refuses uuid
 	// changes), so the in-place update may retain the pin.
-	return IsTextExtension(old.Content, incoming.Content)
+	return IsTextExtension(old.Content, incoming.Content) || rendersStoredMessageAgain(old, incoming)
 }
 
 // messageDiffNeedsPinRemapTx reports whether an in-place update would
