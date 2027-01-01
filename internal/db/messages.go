@@ -1977,17 +1977,43 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 
 	// Precompute any derived PR-link group refresh on the read pool before
 	// taking db.Mu so appending a PR link to a long session never rescans
-	// messages or tool_calls under the write lock.
+	// messages or tool_calls under the write lock. Project messages for storage
+	// first so transcript-only archives and payload expiry strip tool inputs
+	// before deriving PR links.
+	const maxPRLinkPrecomputeAttempts = 4
+	var precomputeMsgs []Message
 	if !db.UsageOnlyStorage() && len(msgs) > 0 && update.ReplaceFromOrdinal == nil {
-		pre, err := db.precomputeIncrementalPRLinks(ctx, sessionID, msgs, update.PRLinks)
-		if err != nil {
-			return false, err
-		}
-		update.precomputedPRLinks = pre
+		precomputeMsgs = db.messagesForStorage(ctx, msgs)
 	}
+	for attempt := range maxPRLinkPrecomputeAttempts {
+		attemptUpdate := update
+		if len(precomputeMsgs) > 0 {
+			pre, err := db.precomputeIncrementalPRLinks(
+				ctx, sessionID, precomputeMsgs, update.PRLinks,
+				attempt < maxPRLinkPrecomputeAttempts-1,
+			)
+			if err != nil {
+				return false, err
+			}
+			attemptUpdate.precomputedPRLinks = pre
+		}
+		signalsMaintained, err := db.writeSessionIncrementalAttempt(
+			ctx, sessionID, msgs, attemptUpdate, policy, t, &lockWait,
+		)
+		if errors.Is(err, errStalePrecomputedPRLinks) {
+			continue
+		}
+		return signalsMaintained, err
+	}
+	return false, errStalePrecomputedPRLinks
+}
 
+func (db *DB) writeSessionIncrementalAttempt(ctx context.Context,
+	sessionID string, msgs []Message, update IncrementalSessionUpdate,
+	policy config.ToolResultImages, started time.Time, lockWait *time.Duration,
+) (bool, error) {
 	db.Mu.Lock()
-	lockWait = time.Since(t)
+	*lockWait = time.Since(started)
 	defer db.Mu.Unlock()
 
 	// Keep image publication and the commit under the same lock as expiry.
@@ -2009,6 +2035,14 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	defer func() { _ = tx.Rollback() }()
 	if err := db.CheckArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: sessionID}}); err != nil {
 		return false, err
+	}
+	if pre := update.precomputedPRLinks; pre != nil && pre.retryOnStale {
+		var stored, structured string
+		if err := tx.QueryRow(`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, sessionID).Scan(&stored, &structured); err == nil {
+			if stored != pre.baseStored || structured != pre.baseStructured {
+				return false, errStalePrecomputedPRLinks
+			}
+		}
 	}
 
 	if len(lateHooks) > 0 && update.LateHookSpliceFrom != nil {
