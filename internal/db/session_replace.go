@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // ErrReplaceUnchanged reports a replacement whose messages already match the stored transcript.
@@ -171,7 +169,7 @@ func (db *DB) writeTrashedSessionCopyForLiveTx(ctx context.Context, tx *sql.Tx, 
 
 	copyID := replacedSessionCopyID(src.ID, time.Now())
 	copyMsgs, strippedMsgs := stripSharedKeylessMessageUsage(prior.messages, liveMessages, db.UsageOnlyStorage())
-	copyEvents, changedEvents := filterSharedCopyUsageEvents(prior.events, liveEvents, src.ID, liveID, copyID)
+	copyEvents, changedEvents := filterSharedCopyUsageEvents(prior.events, liveEvents, copyID)
 
 	copySrc := src
 	if strippedMsgs > 0 || changedEvents {
@@ -277,44 +275,6 @@ func isPositionalDedupKey(key string) bool {
 	return strings.HasPrefix(key, "gptme:") && strings.Contains(key, ":message:")
 }
 
-// isCumulativeSessionUsageEvent identifies whole-session aggregate events
-// whose Source="session" row tracks cumulative totals for the entire session
-// rather than an individual turn or prompt:
-//   - "session:<nativeID>" (Roo Code, Vibe, Cline, Zed, Hermes, Kilo Legacy),
-//     excluding Codebuff's last-prompt spend fallback (CostSource="session")
-//   - "session:<nativeID>|..." (Crush, Goose, Fx per-model/aggregate totals)
-//   - "kimi:session:<raw>" / "kimi-work:session:<raw>" (Kimi CLI & Kimi Work)
-//   - "<nativeID>|usage|..." (Omnigent per-model session totals)
-//
-// Per-turn Source="session" rows (such as Grok's
-// "session:<nativeID>:<turnKey>:<model>" and Kimi's "kimi:request:...") do not
-// match so removed turns retain their tokens and costs on restore.
-func isCumulativeSessionUsageEvent(ev UsageEvent, sessionID string) bool {
-	if ev.Source != "session" || ev.MessageOrdinal != nil || ev.DedupKey == "" {
-		return false
-	}
-	_, nativeID := parser.StripHostPrefix(sessionID)
-	if nativeID == "" {
-		return false
-	}
-	// Codebuff's legacy session-level fallback records the last prompt's spend
-	// rather than a cumulative session total.
-	if ev.CostSource == "session" && strings.HasPrefix(nativeID, "codebuff:") {
-		return false
-	}
-	if ev.DedupKey == "session:"+nativeID ||
-		strings.HasPrefix(ev.DedupKey, "session:"+nativeID+"|") ||
-		strings.HasPrefix(ev.DedupKey, nativeID+"|usage|") {
-		return true
-	}
-	for _, prefix := range []string{"kimi:", "kimi-work:"} {
-		if raw, ok := strings.CutPrefix(nativeID, prefix); ok && raw != "" {
-			return ev.DedupKey == prefix+"session:"+raw
-		}
-	}
-	return false
-}
-
 type usageEventValueKey struct {
 	source, model, providerID string
 	input, output             int
@@ -359,12 +319,12 @@ func makeUsageEventValueKey(ev UsageEvent) usageEventValueKey {
 //     or timestamps are kept rather than dropped.
 //   - Distinct non-empty dedup keys name distinct provider events and are never
 //     merged even when their counters and timestamps happen to match.
-//   - Whole-session cumulative events (Source="session", DedupKey="session:<id>",
-//     used by Roo Code, Vibe, Cline, and Zed) remain on the live session and are
-//     omitted from the trashed copy whenever the live session still carries a
-//     cumulative total, preventing double-counting on restore without fabricating
-//     residual deltas.
-func filterSharedCopyUsageEvents(prior, live []UsageEvent, srcID, liveID, copyID string) ([]UsageEvent, bool) {
+//
+// Providers store both per-turn events and whole-session totals with
+// Source="session" under overlapping DedupKey formats, so changed session-level
+// totals are not guessed or suppressed here; suppressing them safely requires
+// an explicit parser-declared event scope.
+func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) ([]UsageEvent, bool) {
 	if len(prior) == 0 {
 		return nil, false
 	}
@@ -382,16 +342,12 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, srcID, liveID, copyID
 	liveUsed := make([]bool, len(live))
 	liveExact := make(map[keyedValue][]int)
 	liveByVal := make(map[usageEventValueKey][]int)
-	hasLiveCumulative := false
 	for i, ev := range live {
 		vk := makeUsageEventValueKey(ev)
 		liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}] = append(
 			liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}], i,
 		)
 		liveByVal[vk] = append(liveByVal[vk], i)
-		if isCumulativeSessionUsageEvent(ev, liveID) {
-			hasLiveCumulative = true
-		}
 	}
 
 	omitted := make([]bool, len(prior))
@@ -413,18 +369,13 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, srcID, liveID, copyID
 		}
 	}
 
-	// Pass 2: omit whole-session cumulative totals when the live session still
-	// carries one, and allow keyless or shifted positional keys (such as
-	// gptme's ordinal-based keys when an earlier turn is removed) to match an
+	// Pass 2: allow keyless or shifted positional keys (such as gptme's
+	// ordinal-based keys when an earlier turn is removed) to match an
 	// unconsumed counterpart with identical values without merging distinct
 	// provider IDs.
 	var kept []UsageEvent
 	for i, ev := range prior {
 		if omitted[i] {
-			continue
-		}
-		if hasLiveCumulative && isCumulativeSessionUsageEvent(ev, srcID) {
-			changed = true
 			continue
 		}
 		matched := false
