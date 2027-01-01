@@ -3,9 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -483,4 +487,64 @@ func TestPrepareReplicaPushWatchWaitsInsteadOfRestartLoopWithOlderDaemon(t *test
 	require.Error(t, compatErr)
 	require.NotNil(t, rt)
 	assert.Equal(t, "0.50.0", rt.Record.Version)
+}
+
+func TestWatchPushWriterDoesNotPingIncompatibleTemporaryDaemon(t *testing.T) {
+	dir := runtimetest.RuntimeTestDir(t)
+	var pings atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pings.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"service":"agentsview-daemon","pid":` + strconv.Itoa(os.Getpid()) + `,"version":"0.50.0"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	host, portStr, err := net.SplitHostPort(srv.Listener.Addr().String())
+	require.NoError(t, err)
+	port, err := strconv.Atoi(portStr)
+	require.NoError(t, err)
+
+	rec := daemon.NewRuntimeRecord(
+		runtimestate.DaemonService,
+		"0.50.0",
+		daemon.Endpoint{Network: "tcp", Address: net.JoinHostPort(host, portStr)},
+	)
+	rec.Metadata = map[string]string{
+		runtimestate.RuntimeHost:        host,
+		"port":                          strconv.Itoa(port),
+		"api_version":                   "1",
+		"data_version":                  "1",
+		"persistent":                    "false",
+		runtimestate.RuntimeIdleTimeout: "4s",
+	}
+	runtimetest.WriteRuntimeRecordFixture(t, dir, rec)
+	clitest.SetTestVersion(t, "0.53.0")
+
+	appCfg := config.Config{
+		DataDir:           dir,
+		DBPath:            filepath.Join(dir, "sessions.db"),
+		NoDaemonAutostart: true,
+	}
+	backend := daemonArchiveWriteBackend{appCfg: appCfg}
+	nextWriter := backend.watchPushWriter()
+
+	// Repeated watch retries (both push retries and notification retries) must
+	// not send HTTP pings to the incompatible temporary daemon, allowing its
+	// idle shutdown timer to expire naturally.
+	for range 3 {
+		_, _, werr := nextWriter(t.Context())
+		require.Error(t, werr)
+		var compat *daemonctl.LongLivedCompatibilityError
+		require.ErrorAs(t, werr, &compat)
+		assert.False(t, compat.DaemonAhead)
+	}
+	assert.Zero(t, pings.Load(), "retries must not ping an incompatible temporary daemon")
+
+	// Once the temporary daemon exits and removes its runtime record, the next
+	// retry resolves a writer cleanly.
+	runtimestate.RemoveDaemonRuntime(dir)
+	writer, cleanup, err := nextWriter(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, writer)
+	t.Cleanup(cleanup)
 }

@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
@@ -607,6 +608,14 @@ func (b daemonArchiveWriteBackend) watchPushWriter() func(
 	return func(ctx context.Context) (archiveWriteBackend, func(), error) {
 		if used.CompareAndSwap(false, true) {
 			return b, func() {}, nil
+		}
+		// Avoid sending HTTP probes to a live incompatible temporary daemon so
+		// repeated watch retries do not reset its idle shutdown timer.
+		if rt, compatErr := runtimestate.LiveIncompatibleTemporaryDaemon(b.appCfg.DataDir); compatErr != nil {
+			return nil, nil, &daemonctl.LongLivedCompatibilityError{
+				Cause:       compatErr,
+				DaemonAhead: daemonctl.DaemonRuntimeAhead(rt),
+			}
 		}
 		return resolveArchiveWriteBackend(ctx, b.appCfg, daemonctl.IntentLongLived)
 	}

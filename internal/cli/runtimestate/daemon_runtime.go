@@ -393,8 +393,12 @@ func FindDaemonRuntime(ctx context.Context, dataDir string, authToken ...string)
 		if runtimeRecordIsStale(store, rec) {
 			continue
 		}
-		if !DaemonRuntimeFromRecord(rec).ReadOnly {
+		rt := DaemonRuntimeFromRecord(rec)
+		if !rt.ReadOnly {
 			writableRecordSeen = true
+		}
+		if DaemonRuntimeCompatibilityError(rt) != nil {
+			continue
 		}
 		info, err := ProbeRuntime(ctx, rec, token, daemon.ProbeOptions{
 			ExpectedService: DaemonService,
@@ -403,11 +407,7 @@ func FindDaemonRuntime(ctx context.Context, dataDir string, authToken ...string)
 		if err != nil || info.PID != rec.PID {
 			continue
 		}
-		rt := DaemonRuntimeFromRecord(rec)
 		rt.BackfillError = info.BackfillError
-		if DaemonRuntimeCompatibilityError(rt) != nil {
-			continue
-		}
 		if !rt.ReadOnly {
 			return rt
 		}
@@ -595,18 +595,18 @@ func findIncompatibleDaemonRuntime(
 		if runtimeRecordIsStale(store, rec) {
 			continue
 		}
-		if !DaemonRuntimeFromRecord(rec).ReadOnly {
+		rt := DaemonRuntimeFromRecord(rec)
+		if !rt.ReadOnly {
 			writableRecordSeen = true
+		}
+		if DaemonRuntimeCompatibilityError(rt) == nil {
+			continue
 		}
 		info, err := ProbeRuntime(ctx, rec, token, daemon.ProbeOptions{
 			ExpectedService: DaemonService,
 			Timeout:         RuntimeProbeTimeout(),
 		})
 		if err != nil || info.PID != rec.PID {
-			continue
-		}
-		rt := DaemonRuntimeFromRecord(rec)
-		if DaemonRuntimeCompatibilityError(rt) == nil {
 			continue
 		}
 		if !rt.ReadOnly {
@@ -623,6 +623,48 @@ func findIncompatibleDaemonRuntime(
 		}
 	}
 	return readOnly
+}
+
+// LiveIncompatibleTemporaryDaemon checks runtime records on disk using OS
+// process identity only (without sending HTTP probes) and returns a live
+// incompatible temporary writable daemon when no compatible writable daemon
+// record is present. Long-lived background watchers call this before retrying
+// daemon discovery so repeated probes do not reset an incompatible temporary
+// daemon's idle shutdown timer.
+func LiveIncompatibleTemporaryDaemon(dataDir string) (*DaemonRuntime, error) {
+	store := RuntimeStore(dataDir)
+	records, err := ListDaemonRuntimeRecords(store)
+	if err != nil {
+		return nil, nil
+	}
+	var temp *DaemonRuntime
+	var tempErr error
+	for _, rec := range records {
+		if rec.Service != "" && rec.Service != DaemonService {
+			continue
+		}
+		if !daemon.RuntimeProcessAlive(rec) {
+			continue
+		}
+		if runtimeRecordIsStale(store, rec) {
+			continue
+		}
+		rt := DaemonRuntimeFromRecord(rec)
+		if rt.ReadOnly {
+			continue
+		}
+		compatErr := DaemonRuntimeCompatibilityError(rt)
+		if compatErr == nil {
+			// A compatible writable daemon is present; let normal discovery
+			// probe and connect to it.
+			return nil, nil
+		}
+		if rt.Temporary() && temp == nil {
+			temp = rt
+			tempErr = compatErr
+		}
+	}
+	return temp, tempErr
 }
 
 func firstAuthToken(tokens []string) string {
