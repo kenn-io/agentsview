@@ -1788,4 +1788,63 @@ func TestSyncSubagentArchiving_Round3EdgeCases(t *testing.T) {
 		require.NotNil(t, child)
 		assert.Equal(t, "/workspace/oh-noevents", child.Cwd, "parent base_state.json without parent events/ must still refresh nested child")
 	})
+
+	t.Run("Prime late attribution after child truncation preserves archived child messages without double-counting", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		sessionsDir := filepath.Join(root, "sessions")
+		artifactsDir := filepath.Join(root, "session-artifacts")
+		parentPath := filepath.Join(sessionsDir, "prime-late-trunc.jsonl")
+		childPath := filepath.Join(artifactsDir, "prime-late-trunc", "c1", "child.jsonl")
+
+		parentBase := `{"type":"session","version":3,"id":"prime-late-trunc","timestamp":"2026-08-06T12:00:00Z","cwd":"/workspace/prime"}` + "\n" +
+			`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"Run"}}` + "\n" +
+			`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-06T12:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Working"}],"model":"intellect-3","usage":{"input":100,"output":100}}}` + "\n"
+		writeSubagentFixtureFile(t, parentPath, parentBase)
+		writeSubagentFixtureFile(t, childPath,
+			`{"type":"session","version":3,"id":"prime-child-lt","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}`+"\n"+
+				`{"type":"message","id":"cu1","parentId":null,"timestamp":"2026-08-06T12:00:03Z","message":{"role":"user","content":"Keep child prompt"}}`+"\n"+
+				`{"type":"message","id":"ca1","parentId":"cu1","timestamp":"2026-08-06T12:00:04Z","message":{"role":"assistant","content":[{"type":"text","text":"Keep child reply"}],"model":"intellect-3","usage":{"input":700,"output":700}}}`+"\n",
+		)
+
+		testDB := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentPrimeAgent: {sessionsDir, artifactsDir}},
+			Machine:   "local",
+		})
+		engine.SyncAll(t.Context(), nil)
+		u1, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+		require.NoError(t, err)
+		assert.Equal(t, 800, u1.Totals.OutputTokens)
+
+		// Stage 2: truncate child to header only.
+		writeSubagentFixtureFile(t, childPath,
+			`{"type":"session","version":3,"id":"prime-child-lt","timestamp":"2026-08-06T12:00:03Z","cwd":"/workspace/prime"}`+"\n",
+		)
+		engine.SyncAll(t.Context(), nil)
+		u2, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+		require.NoError(t, err)
+		assert.Equal(t, 800, u2.Totals.OutputTokens)
+
+		// Stage 3: parent gains child_usage_attributed (via incremental parent update).
+		writeSubagentFixtureFile(t, parentPath, parentBase+
+			`{"type":"child_usage_attributed","id":"att-1","parentId":"a1","timestamp":"2026-08-06T12:00:05Z","targetId":"a1","aggregateUsage":{"input":800,"output":800}}`+"\n",
+		)
+		require.NoError(t, engine.SyncPathsContext(t.Context(), []string{parentPath}))
+
+		u3, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+		require.NoError(t, err)
+		assert.Equal(t, 800, u3.Totals.OutputTokens, "late parent attribution on truncated child must not double-count usage")
+
+		msgs, err := testDB.GetMessages(t.Context(), "prime-agent:prime-child-lt", 0, 10, true)
+		require.NoError(t, err)
+		require.Len(t, msgs, 2, "archived child messages must survive late attribution")
+		assert.Equal(t, "Keep child prompt", msgs[0].Content)
+
+		// Stage 4: subsequent full sync stays at 800 and preserves messages.
+		engine.SyncAll(t.Context(), nil)
+		u4, err := testDB.GetDailyUsage(t.Context(), usagedb.UsageFilter{})
+		require.NoError(t, err)
+		assert.Equal(t, 800, u4.Totals.OutputTokens)
+	})
 }

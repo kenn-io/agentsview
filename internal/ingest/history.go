@@ -127,6 +127,28 @@ func ReconcileProviderHistory(
 			err = prior.loadMessages(ctx)
 		}
 		if emptied || err != nil || len(prior.Messages) > 0 {
+			if err == nil &&
+				agent == parser.AgentPrimeAgent &&
+				candidate.Session.RelationshipType == string(parser.RelSubagent) &&
+				candidate.Session.SourceVersion == "prime-parent-attributed" &&
+				prior.Session.SourceVersion != "prime-parent-attributed" {
+				if loadErr := prior.loadMessages(ctx); loadErr != nil {
+					return HistoryResult{}, loadErr
+				}
+				merged := candidate
+				merged.Session = prior.Session
+				merged.Session.FileSize = candidate.Session.FileSize
+				merged.Session.FileMtime = candidate.Session.FileMtime
+				merged.Session.FileHash = candidate.Session.FileHash
+				merged.Messages = append([]db.Message(nil), prior.Messages...)
+				if options.ArchiveContent == config.ArchiveContentUsage {
+					merged.Parsed.Session.CountsAuthoritative = true
+				}
+				suppressPrimeCandidateUsage(&merged)
+				result.Candidate = merged
+				result.Action, result.PriorContributed = HistoryMerge, true
+				return result, ctx.Err()
+			}
 			result.Candidate.Session, result.Candidate.Messages = prior.Session, prior.Messages
 			result.Action, result.PriorContributed = HistoryPreserve, true
 			return result, cmp.Or(err, ctx.Err())
