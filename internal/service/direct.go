@@ -590,6 +590,31 @@ func clampAroundSpan(before, after int) (int, int) {
 	return before, after
 }
 
+// ProviderToolCalls lists a message's calls as its agent made them. A patch over
+// several files is stored as one row per file with the same ID and input, and
+// its result can be on any of them.
+func ProviderToolCalls(rows []db.ToolCall) []db.ToolCall {
+	calls := make([]db.ToolCall, 0, len(rows))
+	for _, row := range rows {
+		if len(calls) == 0 || signals.PatchID(row.ToolName, row.ToolUseID) == "" {
+			calls = append(calls, row)
+			continue
+		}
+		last := &calls[len(calls)-1]
+		if last.ToolName != row.ToolName || last.ToolUseID != row.ToolUseID || last.InputJSON != row.InputJSON {
+			calls = append(calls, row)
+			continue
+		}
+		if last.ResultContentLength == 0 {
+			last.ResultContent, last.ResultContentLength = row.ResultContent, row.ResultContentLength
+		}
+		if len(last.ResultEvents) == 0 {
+			last.ResultEvents = row.ResultEvents
+		}
+	}
+	return calls
+}
+
 func (b *directBackend) ToolCalls(
 	ctx context.Context, id string,
 ) (*ToolCallList, error) {
@@ -602,7 +627,7 @@ func (b *directBackend) ToolCalls(
 		if m.SourceSubtype == parser.SourceSubtypeWithdrawn {
 			continue
 		}
-		for _, tc := range m.ToolCalls {
+		for _, tc := range ProviderToolCalls(m.ToolCalls) {
 			out = append(out, ToolCall{
 				Ordinal:           m.Ordinal,
 				Timestamp:         m.Timestamp,

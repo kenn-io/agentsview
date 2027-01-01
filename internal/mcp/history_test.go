@@ -1161,7 +1161,11 @@ func TestGetToolCalls_CursorsAreDistinct(t *testing.T) {
 func TestGetToolCalls_HTTPContinuesStoredResult(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, d, "remote", "proj")
-	dbtest.SeedMessages(t, d, toolCallMsg("remote", 0, db.ToolCall{ToolUseID: "call", ToolName: "Bash", ResultContent: "stored result"}))
+	patch := db.ToolCall{ToolUseID: "patch", ToolName: "apply_patch", InputJSON: "both files"}
+	patchResult := patch
+	patchResult.ResultContent, patchResult.ResultContentLength = "done", 4
+	dbtest.SeedMessages(t, d, toolCallMsg("remote", 0, patch, patchResult,
+		db.ToolCall{ToolUseID: "call", ToolName: "Bash", ResultContent: "stored result"}))
 	httpServer := httptest.NewUnstartedServer(nil)
 	srv := server.New(config.Config{Host: "127.0.0.1", Port: httpServer.Listener.Addr().(*net.TCPAddr).Port, DataDir: t.TempDir(), WriteTimeout: 30 * time.Second}, d, nil)
 	httpServer.Config.Handler = srv.Handler()
@@ -1169,12 +1173,13 @@ func TestGetToolCalls_HTTPContinuesStoredResult(t *testing.T) {
 	t.Cleanup(httpServer.Close)
 	ss, client := newInMemoryPair(t, newServer(ServeOptions{Service: servicehttp.NewHTTPBackend(httpServer.URL, "", false, "")}))
 	defer func() { require.NoError(t, client.Close()); require.NoError(t, ss.Wait()) }()
-	res, err := client.CallTool(t.Context(), callParams(ToolGetToolCalls, map[string]any{"session_id": "remote", "include_results": true, "max_result_chars": 4}))
+	res, err := client.CallTool(t.Context(), callParams(ToolGetToolCalls, map[string]any{"session_id": "remote", "include_results": true, "limit": 5, "max_result_chars": 4}))
 	require.NoError(t, err)
 	calls := decodeStructured[toolCallsOut](t, res)
-	require.Len(t, calls.ToolCalls, 1)
-	assert.Equal(t, "stor", calls.ToolCalls[0].Result)
-	cursor := calls.ToolCalls[0].ResultCursor
+	require.Len(t, calls.ToolCalls, 2)
+	assert.Equal(t, "done", calls.ToolCalls[0].Result)
+	assert.Equal(t, "stor", calls.ToolCalls[1].Result)
+	cursor := calls.ToolCalls[1].ResultCursor
 	require.NotEmpty(t, cursor)
 	res, err = client.CallTool(t.Context(), callParams(ToolGetToolCalls, map[string]any{"session_id": "remote", "result_cursor": cursor, "max_result_chars": 4}))
 	require.NoError(t, err)

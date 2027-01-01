@@ -139,6 +139,7 @@ func (t *toolset) toolCalls(
 			if len(page.Messages) != 1 || page.Messages[0].Ordinal != tc.Ordinal {
 				return nil, toolCallsOut{}, fmt.Errorf("%w: cited message no longer exists", service.ErrSourceChanged)
 			}
+			page.Messages[0].ToolCalls = service.ProviderToolCalls(page.Messages[0].ToolCalls)
 			results[tc.Ordinal] = page.Messages[0]
 		}
 	}
@@ -241,10 +242,14 @@ func (t *toolset) toolResultContinuation(ctx context.Context, in toolCallsIn) (*
 	if err != nil {
 		return nil, toolCallsOut{}, err
 	}
-	if len(page.Messages) != 1 || page.Messages[0].Ordinal != cursor.Ordinal || cursor.Position >= len(page.Messages[0].ToolCalls) {
+	if len(page.Messages) != 1 || page.Messages[0].Ordinal != cursor.Ordinal {
+		return nil, toolCallsOut{}, fmt.Errorf("%w: cited message no longer exists", service.ErrSourceChanged)
+	}
+	calls := service.ProviderToolCalls(page.Messages[0].ToolCalls)
+	if cursor.Position >= len(calls) {
 		return nil, toolCallsOut{}, fmt.Errorf("%w: cited tool call no longer exists", service.ErrSourceChanged)
 	}
-	call, err := continueToolResult(ctx, cursor, page.Messages[0].ToolCalls[cursor.Position], clampLimit(in.MaxResultChars, 1000, 10000))
+	call, err := continueToolResult(ctx, cursor, calls[cursor.Position], clampLimit(in.MaxResultChars, 1000, 10000))
 	if err != nil {
 		return nil, toolCallsOut{}, err
 	}
