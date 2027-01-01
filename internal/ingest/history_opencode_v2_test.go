@@ -213,6 +213,7 @@ func TestReconcileProviderHistoryPreservesCompactionUsageAcrossRoleChange(t *tes
 
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
 			pSess, pMsgs := priorSession, priorMsgs
 			if policy == config.ArchiveContentUsage {
 				pSess, pMsgs = db.ProjectSessionForStoragePolicy(priorSession, priorMsgs, policy)
@@ -269,6 +270,7 @@ func TestReconcileProviderHistoryAllowsRevertOnPre296NativeV2Archive(t *testing.
 
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
 			pSess, pMsgs := priorSession, priorMsgs
 			if policy == config.ArchiveContentUsage {
 				pSess, pMsgs = db.ProjectSessionForStoragePolicy(priorSession, priorMsgs, policy)
