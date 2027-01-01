@@ -288,7 +288,7 @@ func afterItem(rows []jsontext.Value, id string) []jsontext.Value {
 // digest identifies a record's content regardless of key order.
 func digest(data jsontext.Value) string {
 	canonical := slices.Clone(data)
-	if err := canonical.Canonicalize(); err != nil {
+	if err := jsonutil.Canonicalize(&canonical); err != nil {
 		canonical = data
 	}
 	sum := sha256.Sum256(canonical)

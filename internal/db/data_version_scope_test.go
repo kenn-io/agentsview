@@ -769,6 +769,31 @@ func TestTranscriptMayContainInvalidUTF8(t *testing.T) {
 	rawInvalidPath := filepath.Join(dir, "raw-invalid.jsonl")
 	require.NoError(t, os.WriteFile(rawInvalidPath, []byte("{\"text\":\"bad \xff byte\"}\n"), 0o644))
 
+	// Escaped backslash before \ud83d leaves \ude00 as a real lone low surrogate,
+	// including when the \\ pair straddles the 32 KiB read chunk boundary.
+	escapedThenLonePath := filepath.Join(dir, "escaped-then-lone.jsonl")
+	require.NoError(t, os.WriteFile(escapedThenLonePath, []byte(
+		strings.Repeat("a", 32*1024-1)+`\\ud83d\ude00`+"\n",
+	), 0o644))
+
+	// Escaped backslash before both halves is literal text, not a surrogate.
+	escapedLiteralPath := filepath.Join(dir, "escaped-literal.jsonl")
+	require.NoError(t, os.WriteFile(escapedLiteralPath, []byte(
+		strings.Repeat("a", 32*1024-1)+`\\ud83d\\ude00`+"\n",
+	), 0o644))
+
+	// Escaped backslash immediately before a real valid surrogate pair.
+	escapedBeforeValidPairPath := filepath.Join(dir, "escaped-before-valid-pair.jsonl")
+	require.NoError(t, os.WriteFile(escapedBeforeValidPairPath, []byte(
+		strings.Repeat("a", 32*1024-1)+`\\\ud83d\ude00`+"\n",
+	), 0o644))
+
+	// Real high surrogate followed by escaped literal \ude00 is a lone high surrogate.
+	loneHighBeforeEscapedPath := filepath.Join(dir, "lone-high-before-escaped.jsonl")
+	require.NoError(t, os.WriteFile(loneHighBeforeEscapedPath, []byte(
+		`{"text":"\ud83d\\ude00"}`+"\n",
+	), 0o644))
+
 	query := "SELECT " + db.TranscriptMayContainInvalidUTF8() + " FROM (SELECT ? AS agent, ? AS file_path)"
 	for _, tc := range []struct {
 		name  string
@@ -780,6 +805,10 @@ func TestTranscriptMayContainInvalidUTF8(t *testing.T) {
 		{name: "valid_surrogate_pair_chunk_boundary", agent: "claude", path: validPairPath, want: false},
 		{name: "surrogate_chunk_boundary", agent: "claude", path: surrogateBoundaryPath, want: true},
 		{name: "raw_invalid_utf8", agent: "codex", path: rawInvalidPath, want: true},
+		{name: "escaped_backslash_before_lone_low_surrogate_chunk_boundary", agent: "pi", path: escapedThenLonePath, want: true},
+		{name: "escaped_literal_surrogate_text_chunk_boundary", agent: "pi", path: escapedLiteralPath, want: false},
+		{name: "escaped_backslash_before_valid_pair_chunk_boundary", agent: "pi", path: escapedBeforeValidPairPath, want: false},
+		{name: "lone_high_before_escaped_literal", agent: "pi", path: loneHighBeforeEscapedPath, want: true},
 		{name: "non_plain_sqlite_source", agent: "opencode", path: filepath.Join(dir, "opencode.db#ses_1"), want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

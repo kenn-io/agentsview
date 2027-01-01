@@ -131,6 +131,9 @@ linters:
         - pattern: '^jsontext\.NewDecoder$'
           pkg: '^encoding/json/jsontext$'
           msg: Use jsonutil.NewDecoder so lone UTF-16 surrogates and invalid UTF-8 in transcripts decode cleanly.
+        - pattern: '\.Canonicalize$'
+          pkg: '^encoding/json/jsontext$'
+          msg: Use jsonutil.Canonicalize so lone UTF-16 surrogates and invalid UTF-8 in transcripts canonicalize cleanly.
     custom:
       kennnolint:
         type: module
@@ -191,15 +194,15 @@ linters:
       - linters:
           - forbidigo
         path-except: '^(internal/(parser|importer|codexcloud|signals)/|internal/db/(tool_result_images|tool_image_cleanup|rebuilddb/migrate_images)\.go|internal/sync/(sourcefile/s3_sidecars|sessionwrite/repository_touches)\.go)'
-        text: 'jsonutil\.(Marshal|Unmarshal|NewDecoder)'
+        text: 'jsonutil\.(Marshal|Unmarshal|NewDecoder|Canonicalize)'
       - linters:
           - forbidigo
         path: _test\.go
-        text: 'jsonutil\.(Marshal|Unmarshal|NewDecoder)'
+        text: 'jsonutil\.(Marshal|Unmarshal|NewDecoder|Canonicalize)'
       - linters:
           - forbidigo
         path: '^internal/codexcloud/codexcloudtest/'
-        text: 'jsonutil\.(Marshal|Unmarshal|NewDecoder)'
+        text: 'jsonutil\.(Marshal|Unmarshal|NewDecoder|Canonicalize)'
       # `<-done` waits for a goroutine to finish. Its error is dropped on purpose.
       - linters:
           - errcheck

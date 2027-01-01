@@ -312,6 +312,13 @@ func TestSyncHandlesLoneUTF16SurrogatesAcrossProviders(t *testing.T) {
 			filepath.Join("sessions", "session.transcript.jsonl"),
 			"/workspace/project", `/workspace/\ud83d/project`,
 		)
+		evenerPath := filepath.Join(evenerRoot, "sessions", "session.transcript.jsonl")
+		evenerData, err := os.ReadFile(evenerPath)
+		require.NoError(t, err)
+		evenerText := strings.Replace(string(evenerData), `"Question"`, `"Question \ud83d msg"`, 1)
+		evenerText = strings.Replace(evenerText, `"Hello"`, "\"Hello \xff reply\"", 1)
+		require.NoError(t, os.WriteFile(evenerPath, []byte(evenerText), 0o644))
+
 		fxRoot := copyCorpusWithSurrogate(t, "fx",
 			filepath.Join("parent-session", "session.json"),
 			`"parent-session"`, `"parent-session"`,
@@ -339,6 +346,12 @@ func TestSyncHandlesLoneUTF16SurrogatesAcrossProviders(t *testing.T) {
 		stats := engine.SyncAll(t.Context(), nil)
 		assert.Equal(t, 0, stats.Failed)
 		assert.GreaterOrEqual(t, stats.Synced, 2)
+
+		evenerMsgs, err := archive.GetAllMessages(t.Context(), "evener:session")
+		require.NoError(t, err)
+		require.Len(t, evenerMsgs, 2)
+		assert.Equal(t, "Question \ufffd msg", evenerMsgs[0].Content)
+		assert.Equal(t, "Hello \ufffd reply", evenerMsgs[1].Content)
 	})
 }
 

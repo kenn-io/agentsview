@@ -89,3 +89,15 @@ func IsValid(in []byte, opts ...jsontext.Options) bool {
 	all = append(all, opts...)
 	return jsontext.Value(in).IsValid(json.JoinOptions(all...))
 }
+
+// Canonicalize canonicalizes *v in place while tolerating invalid UTF-8 and
+// lone UTF-16 surrogates.
+func Canonicalize(v *jsontext.Value, opts ...jsontext.Options) error {
+	if len(opts) == 0 {
+		return v.Canonicalize(jsontext.AllowInvalidUTF8(true))
+	}
+	all := make([]jsontext.Options, 0, len(opts)+1)
+	all = append(all, jsontext.AllowInvalidUTF8(true))
+	all = append(all, opts...)
+	return v.Canonicalize(json.JoinOptions(all...))
+}

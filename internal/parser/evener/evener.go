@@ -340,7 +340,7 @@ func readEvenerTranscript(ctx context.Context, path string) (evenerTranscript, e
 		if turn.Kind == "" {
 			return out, fmt.Errorf("evener line %d has no semantic turn kind", lineNo)
 		}
-		if err := envelope.Turn.Canonicalize(); err != nil {
+		if err := jsonutil.Canonicalize(&envelope.Turn); err != nil {
 			return out, err
 		}
 		out.entries = append(out.entries, evenerEntry{turn: turn, raw: envelope.Turn})

@@ -405,18 +405,37 @@ func utf8BoundaryEnd(b []byte) int {
 	return len(b)
 }
 
-// containsLoneUTF16SurrogateEscape reports whether b contains a lone UTF-16
-// surrogate escape (\uD800-\uDFFF not forming a valid high+low pair). When eof
-// is false, it also returns the start offset of any trailing bytes that could
-// form an incomplete escape or surrogate pair across the next chunk boundary.
+// containsLoneUTF16SurrogateEscape reports whether b contains an unescaped lone
+// UTF-16 surrogate escape (\uD800-\uDFFF not forming a valid high+low pair).
+// Escaped backslashes (\\) are skipped in pairs so literal text like \\ud83d
+// does not mask a following \ude00 or trigger a false positive. When eof is
+// false, it also returns the start offset of any trailing bytes that could form
+// an incomplete escape or surrogate pair across the next chunk boundary.
 func containsLoneUTF16SurrogateEscape(b []byte, eof bool) (bool, int) {
 	for i := 0; i < len(b); {
+		if b[i] != '\\' {
+			i++
+			continue
+		}
+		if i+1 >= len(b) {
+			if eof {
+				return false, len(b)
+			}
+			return false, i
+		}
+		if b[i+1] != 'u' {
+			i += 2
+			continue
+		}
 		if i+6 > len(b) {
+			if eof {
+				return false, len(b)
+			}
 			return false, i
 		}
 		kind := surrogateEscapeKind(b[i:])
 		if kind == 0 {
-			i++
+			i += 2
 			continue
 		}
 		if kind == 1 {
