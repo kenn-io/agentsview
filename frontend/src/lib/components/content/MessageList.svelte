@@ -126,8 +126,10 @@
   let pending: { sessionId: string | null; ordinal: number; offset: number } | null = null;
   // The latest older rows own the held rows until their place settles.
   let restoreRun = 0;
-  // The scroll request of the latest jump or find reveal on its way to its target.
+  // The scroll request of the latest jump, which may load older rows itself.
   let jumpRequest = -1;
+  // The scroll request of the latest find, which needs its rows kept while it scrolls.
+  let revealRequest = -1;
 
   const virtualizer = createVirtualizer(() => {
     const items = displayItemsAsc; // rows and count must come from one list
@@ -403,7 +405,7 @@
         setToolGroupShownCalls(rendered, TOOL_GROUP_PAGE_CALLS);
       }
     }
-    // A jump or find picks the next place, so there is none to keep while it is on its way.
+    // A jump picks the next place, so there is none to keep while it is on its way.
     const jumping = ordinalJump !== null || jumpRequest === lastScrollRequest;
     if (ui.sortNewestFirst || ui.followLatest || jumping) return;
     const scrollOffset = v.scrollOffset ?? 0;
@@ -450,12 +452,15 @@
     const run = ++restoreRun;
     // The reader's own scrolling, a jump, or find takes over from here.
     const request = lastScrollRequest;
+    // While find is still scrolling, put the place back once so it isn't pulled off its match.
+    let scrolls = request === revealRequest ? 1 : Infinity;
     if (anchor) {
       await holdScrollTarget({
         getTarget: () => anchorTarget(anchor),
         getOffset: () => virtualizer.instance?.scrollOffset ?? 0,
-        scrollTo: (offset) => virtualizer.instance?.scrollToOffset(offset),
-        isCurrent: () => run === restoreRun && requestIsCurrent(request, anchor.sessionId),
+        scrollTo: (offset) => (scrolls--, virtualizer.instance?.scrollToOffset(offset)),
+        isCurrent: () =>
+          scrolls > 0 && run === restoreRun && requestIsCurrent(request, anchor.sessionId),
         nextFrame: raf,
       });
     }
@@ -1020,7 +1025,7 @@
     return untrack(() => {
       const match = inSessionSearch.resolvedCurrent;
       if (!match) return;
-      const reqId = (jumpRequest = endScrollOwnership());
+      const reqId = (revealRequest = endScrollOwnership());
       activeFollowScrollRequest = null;
       ui.selectOrdinal(match.ordinal);
       ui.setFollowLatest(false);
