@@ -23,7 +23,10 @@ func seedUpgradedUsageCache(ctx context.Context, archivePath, candidate, databas
 		return false, err
 	}
 	for version := usageCacheUpgradeTo - 1; version >= usageCacheUpgradeFrom; version-- {
-		path := UsageCacheGenerationPath(archivePath, version, databaseID)
+		if archivePath == "" && version <= 22 {
+			break // Restoring recorded costs requires the original SQLite archive.
+		}
+		path := UsageCacheGenerationPath(candidate, version, databaseID)
 		if _, err := os.Stat(path); os.IsNotExist(err) {
 			continue
 		} else if err != nil {
@@ -91,7 +94,7 @@ func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID,
 		return false, err
 	}
 	defer conn.Close()
-	if from <= 22 {
+	if archivePath != "" {
 		if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS usage_archive`, db.MakeDSN(archivePath, true)); err != nil {
 			return false, fmt.Errorf("opening archive for cache upgrade: %w", err)
 		}
@@ -101,13 +104,9 @@ func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID,
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if from <= 22 {
-		// Earlier formats did not store event cost statuses. Refill those owners
-		// from the archive using the normal extraction path.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM usage_cached_sessions WHERE session_id IN (
-			SELECT session_id FROM usage_archive.usage_events WHERE cost_status != ''
-		)`); err != nil {
-			return false, fmt.Errorf("refreshing recorded cost owners: %w", err)
+	if archivePath != "" {
+		if err := invalidateUpgradedUsageFacts(ctx, tx, from); err != nil {
+			return false, err
 		}
 	}
 	var queries []string
@@ -167,4 +166,28 @@ func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID,
 		return false, nil
 	}
 	return true, nil
+}
+
+// Only billable messages can have stale cached costs. The archive repair also
+// handles messages omitted from this partial index.
+var invalidateClaudeFastFactsSQL = `UPDATE usage_cached_sessions SET source_transcript_rev = '', source_usage_generation = ''
+	WHERE EXISTS (SELECT 1 FROM usage_archive.stats WHERE key = ? AND value = 0)
+	AND session_id IN (SELECT id FROM usage_archive.sessions WHERE agent IN ` + db.ClaudeFastAgentsSQL + `)
+	AND EXISTS (SELECT 1 FROM usage_archive.messages m INDEXED BY idx_messages_usage_session_covering
+		WHERE m.session_id = usage_cached_sessions.session_id AND m.model != '' AND m.model != '<synthetic>'
+		AND ` + db.ClaudeFastFilter + `)`
+
+func invalidateUpgradedUsageFacts(ctx context.Context, tx *sql.Tx, from int) error {
+	if from <= 22 {
+		// Earlier formats did not store event cost statuses. Refill those owners
+		// from the archive using the normal extraction path.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM usage_cached_sessions WHERE session_id IN (
+			SELECT session_id FROM usage_archive.usage_events WHERE cost_status != ''
+		)`); err != nil {
+			return fmt.Errorf("refreshing recorded cost owners: %w", err)
+		}
+	}
+	// Old facts lack speed. Force a full fill instead of reusing a standard-rate prefix.
+	_, err := tx.ExecContext(ctx, invalidateClaudeFastFactsSQL, db.ClaudeFastStatsKey)
+	return err
 }

@@ -105,6 +105,7 @@ var (
 // ClaudeParseOptions gates opt-in parse behaviors for providers that reuse the
 // Claude transcript pipeline.
 type ClaudeParseOptions struct {
+	snapshot                    parser.SourceFingerprint
 	PersistedOutputPathResolver func(string) (string, bool)
 	// siblingLineage enables background-fork lineage resolution
 	// against sibling transcripts in the same directory.

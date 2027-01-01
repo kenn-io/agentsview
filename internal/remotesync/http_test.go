@@ -2928,7 +2928,7 @@ func TestHTTPDeltaProgressSeparatesTransferPendingAndImportScope(t *testing.T) {
 	assert.Contains(t, joined, "Synced 1 sessions from devbox")
 	assert.NotContains(t, joined, changed)
 	assert.NotContains(t, logs.String(), changed)
-	assert.Contains(t, logs.String(), "full parse claude remote source: source refresh")
+	assert.Contains(t, logs.String(), "full parse claude remote source: file truncated")
 	for _, field := range []string{
 		"phase=targets", "phase=manifest",
 		"download_duration=", "extract_duration=", "wire_bytes=",
@@ -2936,10 +2936,10 @@ func TestHTTPDeltaProgressSeparatesTransferPendingAndImportScope(t *testing.T) {
 		assert.Contains(t, logs.String(), field)
 	}
 	assert.Equal(t, 2, stats.PendingPaths)
-	assert.Equal(t, 2, stats.FilesProcessed,
-		"deletion uncertainty may expand only the owning provider")
-	assert.Equal(t, 1, stats.FallbackProviders)
-	assert.Equal(t, 2, stats.FallbackSources)
+	assert.Equal(t, 1, stats.FilesProcessed,
+		"a known deletion must leave the unchanged transcript alone")
+	assert.Zero(t, stats.FallbackProviders)
+	assert.Zero(t, stats.FallbackSources)
 	assert.Empty(t, stats.FullReason)
 	require.Len(t, remote.archiveRequests, 2)
 	assert.Equal(t, []string{changed}, remote.archiveRequests[1].DeltaFiles,

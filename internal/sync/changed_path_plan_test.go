@@ -168,6 +168,8 @@ func TestPlanChangedPathsExactIrrelevantAndOutsideRoot(t *testing.T) {
 
 	plan, err := engine.PlanChangedPathsContext(t.Context(), []string{exactPath, exactPath})
 	require.NoError(t, err)
+	assert.True(t, plan.RecognizesPath(exactPath))
+	assert.False(t, plan.RecognizesPath(sourcePath))
 	require.Len(t, plan.Files, 1)
 	assert.Equal(t, sourcePath, plan.Files[0].Path)
 	assert.Empty(t, plan.FallbackProviders)
@@ -178,10 +180,11 @@ func TestPlanChangedPathsExactIrrelevantAndOutsideRoot(t *testing.T) {
 	engine = newChangedPathPlanEngine(t, map[parser.AgentType][]string{
 		factory.agent: {root},
 	}, factory)
-	plan, err = engine.PlanChangedPathsContext(t.Context(), []string{
-		nonDataPath, filepath.Join(t.TempDir(), "outside.jsonl"),
-	})
+	outside := filepath.Join(t.TempDir(), "outside.jsonl")
+	plan, err = engine.PlanChangedPathsContext(t.Context(), []string{nonDataPath, outside})
 	require.NoError(t, err)
+	assert.False(t, plan.RecognizesPath(nonDataPath))
+	assert.False(t, plan.RecognizesPath(outside))
 	assert.Empty(t, plan.Files)
 	assert.Empty(t, plan.FallbackProviders)
 }
@@ -351,6 +354,112 @@ func TestPlanChangedPathsPiArtifactBoundary(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestPlanChangedPathsRemovedTranscript(t *testing.T) {
+	t.Parallel()
+	const id = "019eb791-cf7d-75c1-8439-9ed74c122abc"
+	const rollout = "rollout-2026-08-15T10-00-00-" + id + ".jsonl"
+	for _, tc := range []struct {
+		agent      parser.AgentType
+		old, moved string
+	}{
+		{parser.AgentCodex, "2026/08/15/" + rollout, rollout},
+		{parser.AgentClaude, "project-a/" + id + ".jsonl", "project-b/" + id + ".jsonl"},
+		{parser.AgentAntigravityCLI, "conversations/" + id + ".db", "conversations/" + id + ".db"},
+		{parser.AgentAntigravity, "conversations/" + id + ".db", "conversations/" + id + ".db"},
+	} {
+		t.Run(string(tc.agent), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			root, other := t.TempDir(), t.TempDir()
+			path, moved := filepath.Join(root, tc.old), filepath.Join(other, tc.moved)
+			d := dbtest.OpenTestDB(t)
+			def, ok := parser.AgentByType(tc.agent)
+			require.True(t, ok)
+			fullID := "remote~" + def.IDPrefix + id
+			stored := func(path string) string { return "remote:" + path }
+			require.NoError(t, d.UpsertSession(ctx, db.Session{
+				ID: fullID, Machine: "remote", Agent: string(tc.agent), FilePath: new(stored(path)),
+			}))
+			e := NewEngine(ctx, d, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{tc.agent: {root, other}},
+				Machine:   "remote", IDPrefix: "remote~", PathRewriter: stored,
+			})
+			t.Cleanup(e.Close)
+			dbtest.WriteTestFile(t, moved, nil)
+			// Only the removal was reported. Find the copy that still exists.
+			plan, err := e.PlanChangedPathsContext(ctx, []string{path})
+			require.NoError(t, err)
+			assert.Empty(t, plan.FallbackProviders)
+			require.Len(t, plan.Files, 1)
+			assert.Equal(t, moved, plan.Files[0].Path)
+
+			require.NoError(t, os.Remove(moved))
+			plan, err = e.PlanChangedPathsContext(ctx, []string{path})
+			require.NoError(t, err)
+			assert.True(t, plan.RecognizesPath(path))
+			assert.Empty(t, plan.FallbackProviders)
+			assert.Empty(t, plan.Files)
+			result, err := e.SyncChangedPathPlanContext(ctx, plan, nil)
+			require.NoError(t, err)
+			assert.Zero(t, result.FilesDiscovered)
+			assert.Equal(t, stored(path), d.GetSessionFilePath(ctx, fullID))
+
+			plan, err = e.PlanChangedPathsContext(ctx, []string{filepath.Join(root, "unknown.bin")})
+			require.NoError(t, err)
+			assert.Equal(t, []parser.AgentType{tc.agent}, plan.FallbackProviders)
+		})
+	}
+}
+
+func TestCodexUnchangedGeneratedProject(t *testing.T) {
+	t.Parallel()
+	const id = "019eb791-cf7d-75c1-8439-9ed74c122abc"
+	root := t.TempDir()
+	path := filepath.Join(root, "rollout-2026-08-15T10-00-00-"+id+".jsonl")
+	dbtest.WriteTestFile(t, path, []byte(testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(id, "/workspace/roborev-ci-12-345", "codex_cli_rs", "2026-08-15T10:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "first prompt", "2026-08-15T10:00:01Z"),
+	)))
+	d := dbtest.OpenTestDB(t)
+	cfg := EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		Machine:   "remote", IDPrefix: "remote~",
+		PathRewriter: func(path string) string { return "remote:" + path },
+	}
+	e := NewEngine(t.Context(), d, cfg)
+	t.Cleanup(e.Close)
+	require.Equal(t, 1, e.SyncAll(t.Context(), nil).Synced)
+	s, err := d.GetSessionFull(t.Context(), "remote~codex:"+id)
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.True(t, parser.NeedsProjectReparse(s.Project))
+	assert.Zero(t, e.SyncAll(t.Context(), nil).Synced)
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(
+		testjsonl.CodexMsgJSON("assistant", "second answer", "2026-08-15T10:00:02Z"),
+		testjsonl.CodexMsgJSON("assistant", "third answer", "2026-08-15T10:00:03Z"),
+	)))
+	require.Equal(t, 1, e.SyncAll(t.Context(), nil).Synced)
+	after, err := d.GetSessionFull(t.Context(), s.ID)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.True(t, after.LastWriteIncremental)
+	assert.Equal(t, s.Project, after.Project)
+	assert.Equal(t, 3, after.MessageCount)
+
+	// Both usage records arrive after their replies have been committed.
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(
+		testjsonl.CodexTokenCountJSON("2026-08-15T10:00:04Z", 150, 15, 1000),
+		testjsonl.CodexTokenCountJSON("2026-08-15T10:00:05Z", 240, 35, 1000),
+	)))
+	require.Equal(t, 1, e.SyncAll(t.Context(), nil).Synced)
+	e.FlushSignals()
+	after, err = d.GetSessionFull(t.Context(), s.ID)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.True(t, after.LastWriteIncremental)
+	requireFreshImportParity(t, d, cfg, s.ID, "second", "third")
 }
 
 func TestPlanChangedPathsClaudeProcessesOnlyChangedSession(t *testing.T) {

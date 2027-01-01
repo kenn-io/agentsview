@@ -108,6 +108,9 @@ type codexSessionBuilder struct {
 	gitRemote                   string
 	callNames                   map[string]string
 	failedCommands              map[string]bool
+	storedCommand               func(string) (*parser.ParsedToolCallPosition, bool, error)
+	earlierUsageTarget          func(int) (*int, error)
+	consumedUsageOrdinal        *int
 	launchedCalls               map[string]*codexLaunchCall
 	launchedRuns                []string
 	agentSpawnCalls             map[string]string
@@ -836,9 +839,23 @@ func (b *codexSessionBuilder) recordCommandExit(ctx context.Context, item gjson.
 	if id == "" || code.Type != gjson.Number || code.Int() == 0 || b.failedCommands[id] {
 		return nil
 	}
-	// The cursor forgets completed calls and cannot rule out a replay.
+	// The cursor holds pending calls only. Look up just this ID before
+	// synthesizing a nested command or counting a replay as another error.
 	if b.incremental {
-		return parser.NeedsFullParse(parser.ErrCodexIncrementalNeedsFullParse, "command failure")
+		if b.storedCommand == nil {
+			return parser.NeedsFullParse(parser.ErrCodexIncrementalNeedsFullParse, "command failure")
+		}
+		pos, failed, err := b.storedCommand(id)
+		if err != nil {
+			return err
+		}
+		if failed {
+			b.failedCommands[strings.Clone(id)] = true
+			return nil
+		}
+		if pos != nil && b.toolCallNameForOutput(id) == "" {
+			b.rememberToolCall(strings.Clone(id), "exec_command", pos)
+		}
 	}
 	id = strings.Clone(id)
 	b.failedCommands[id] = true
@@ -1023,6 +1040,14 @@ func (b *codexSessionBuilder) attachTokenUsage(raw, info string) {
 	if applied {
 		return
 	}
+	if b.consumedUsageOrdinal != nil && !b.committedUsageBlockedByUser && b.earlierUsageTarget != nil {
+		prev, err := b.earlierUsageTarget(*b.consumedUsageOrdinal)
+		if err == nil {
+			b.committedUsageTarget = prev
+			b.committedUsageExact = true
+		}
+		b.consumedUsageOrdinal = nil
+	}
 	target := b.committedUsageTarget
 	if !sawResponse && b.committedReasoningTarget != nil {
 		target = b.committedReasoningTarget
@@ -1058,6 +1083,7 @@ func (b *codexSessionBuilder) attachTokenUsage(raw, info string) {
 		},
 	)
 	if target == b.committedUsageTarget {
+		b.consumedUsageOrdinal = target
 		b.committedUsageTarget = nil
 		b.committedUsageExact = false
 	}
@@ -3310,6 +3336,8 @@ func (p *codexProvider) parseSessionFromWithReaders(ctx context.Context,
 type codexStoredUsageTargets struct {
 	pending, reasoning *int
 	exact              bool
+	command            func(string) (*parser.ParsedToolCallPosition, bool, error)
+	earlier            func(int) (*int, error)
 }
 
 func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
@@ -3347,6 +3375,8 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 	b.committedUsageTarget = targets.pending
 	b.committedReasoningTarget = targets.reasoning
 	b.committedUsageExact = targets.exact
+	b.storedCommand = targets.command
+	b.earlierUsageTarget = targets.earlier
 	var fallbackErr error
 
 	consumed, err := readLines(
@@ -3401,6 +3431,11 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 			return codexIncrementalParseResult{}, parser.NeedsFullParse(parser.ErrCodexIncrementalNeedsFullParse, "tool output for unknown call")
 		}
 	}
+	// Counts fill the newest eligible reply first. The signal maintainer
+	// needs the resulting token measurements in transcript order.
+	slices.SortFunc(b.messageUsageUpdates, func(a, b parser.ParsedMessageTokenUsageUpdate) int {
+		return cmp.Compare(a.Ordinal, b.Ordinal)
+	})
 	result := codexIncrementalParseResult{
 		messages:        b.sink.Messages(),
 		toolCallUpdates: b.sink.ToolCallUpdates(),

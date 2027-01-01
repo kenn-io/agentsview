@@ -1471,6 +1471,14 @@ func (store *Rebuild) CopySessionMetadataFrom(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Orphans may still need their archived fast-mode prices corrected.
+	if db.OldDBHasTable(ctx, tx, "stats") {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO main.stats(key, value)
+			SELECT key, value FROM old_db.stats WHERE key = ?`, db.ClaudeFastStatsKey); err != nil {
+			return fmt.Errorf("copying Claude fast pricing state: %w", err)
+		}
+	}
+
 	// Copy user-managed metadata from the quiesced old DB. User-owned
 	// deleted_at is copied for all rows. Legacy source_missing deletion state
 	// must not re-hide a row that the fresh sync revived after its source
