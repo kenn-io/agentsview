@@ -552,6 +552,28 @@ func OpenCodeChildDigestMetadataWatermarkNS(hash string) (int64, bool) {
 	return sessionTime * 1_000_000, true
 }
 
+// OpenCodeChildDigestHasLegacyParts reports whether a stored opencode-child:v1
+// digest recorded legacy v1 part rows (parts > 0). Pre-296 archives left
+// SourceVersion empty: native v2 rows always recorded parts == 0, whereas
+// non-empty v1 SQLite sessions recorded parts > 0.
+func OpenCodeChildDigestHasLegacyParts(hash string) (hasParts, isChildDigest bool) {
+	rest, ok := strings.CutPrefix(hash, openCodeChildDigestPrefix)
+	if !ok {
+		return false, false
+	}
+	fields := strings.Split(rest, ":")
+	if len(fields) != 6 {
+		return false, false
+	}
+	for _, field := range fields[:5] {
+		if _, err := strconv.ParseInt(field, 10, 64); err != nil {
+			return false, false
+		}
+	}
+	parts, _ := strconv.ParseInt(fields[4], 10, 64)
+	return parts > 0, true
+}
+
 // parseOpenCodeDBSession parses a single session by ID from the
 // OpenCode SQLite database. The OpenCode-format provider owns this
 // path; Kilo and MiMoCode reuse it and relabel the result.

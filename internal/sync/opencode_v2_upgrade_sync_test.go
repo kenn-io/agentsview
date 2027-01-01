@@ -198,3 +198,121 @@ func TestOpenCodeSyncKeepsArchiveIfLegacyTablesAreDropped(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenCodeSyncPreservesPre296V1ArchiveWhenLegacyTablesDropped(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			dbPath := filepath.Join(dir, "opencode.db")
+			srcDB := seedOpenCodeV1ForUpgradeSync(t, dbPath)
+
+			archive := dbtest.OpenTestDB(t)
+			if policy != config.ArchiveContentFull {
+				archive.SetArchiveContent(policy)
+			}
+			engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {dir}},
+				Machine:   "local",
+			})
+			t.Cleanup(engine.Close)
+
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			// Simulate an archive created before DataVersion 296, where
+			// source_version was empty while the opencode-child:v1 digest
+			// recorded the legacy v1 part count.
+			require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(),
+					`UPDATE sessions SET source_version = '', data_version = 294 WHERE id = 'opencode:ses_up'`,
+				)
+				return err
+			}))
+
+			upgradeOpenCodeDBToV2(t, srcDB, true)
+			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+
+			kept, err := archive.GetSessionFull(t.Context(), "opencode:ses_up")
+			require.NoError(t, err)
+			require.NotNil(t, kept)
+			assert.Equal(t, 7300, kept.TotalOutputTokens)
+			assert.Equal(t, 6, kept.MessageCount)
+		})
+	}
+}
+
+func TestOpenCodeUsageOnlyPreservesUnansweredReviewPromptCounts(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "opencode.db")
+	conn, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	_, err = conn.ExecContext(t.Context(), syncenv.OpenCodeLikeSchema)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `
+		INSERT INTO project (id, worktree) VALUES ('project-a', '/workspace/project-a');
+		INSERT INTO session (id, project_id, title, time_created, time_updated)
+			VALUES ('ses_rev', 'project-a', 'Review count', 1779012001000, 1779012003000);
+		INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+			('msg_01_user', 'ses_rev', '{"role":"user"}', 1779012001000, 1779012001000),
+			('msg_02_asst', 'ses_rev', '{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.0135}', 1779012002000, 1779012002000),
+			('msg_03_subtask', 'ses_rev', '{"role":"user"}', 1779012003000, 1779012003000);
+		INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+			('prt_01a', 'ses_rev', 'msg_01_user', '{"type":"text","text":"Check repo"}', 1779012001000, 1779012001000),
+			('prt_02a', 'ses_rev', 'msg_02_asst', '{"type":"text","text":"Initial answer"}', 1779012002000, 1779012002000),
+			('prt_02b', 'ses_rev', 'msg_02_asst', '{"type":"step-finish","cost":0.0135}', 1779012002001, 1779012002001),
+			('prt_03a', 'ses_rev', 'msg_03_subtask', '{"type":"subtask","prompt":"Review the diff","command":"review","agent":"review"}', 1779012003000, 1779012003000);
+	`)
+	require.NoError(t, err)
+
+	archive := dbtest.OpenTestDB(t)
+	archive.SetArchiveContent(config.ArchiveContentUsage)
+	engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {dir}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	before, err := archive.GetSessionFull(t.Context(), "opencode:ses_rev")
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	assert.Equal(t, 3, before.MessageCount)
+	assert.Equal(t, 2, before.UserMessageCount)
+
+	// Upgrade to pure v2 (v1 tables dropped); OpenCode v1-migration omits the
+	// unanswered /review subtask turn while keeping msg_01_user and msg_02_asst.
+	_, err = conn.ExecContext(t.Context(), `
+		CREATE TABLE session_v2 (
+			id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+			directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+			time_idle INTEGER
+		);
+		INSERT INTO session_v2 VALUES ('ses_rev','project-a',NULL,'Review count','/workspace/project-a',1779012001000,1779012005000,1779012005000);
+		CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+		INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}');
+		CREATE TABLE session_message (
+			id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session_v2(id) ON DELETE CASCADE,
+			type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+			time_updated INTEGER NOT NULL, data TEXT NOT NULL
+		);
+		CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+		CREATE INDEX session_message_session_type_seq_idx ON session_message(session_id, type, seq);
+		CREATE INDEX session_message_session_time_created_id_idx ON session_message(session_id, time_created, id);
+		CREATE INDEX session_message_time_created_idx ON session_message(time_created);
+		INSERT INTO session_message VALUES
+			('msg_01_user','ses_rev','user',1,1779012001000,1779012001000,'{"text":"Check repo"}'),
+			('msg_02_asst','ses_rev','assistant',2,1779012002000,1779012002000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Initial answer"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.0135}');
+		DROP TABLE part; DROP TABLE message; DROP TABLE session;
+	`)
+	require.NoError(t, err)
+	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+
+	after, err := archive.GetSessionFull(t.Context(), "opencode:ses_rev")
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.Equal(t, 3, after.MessageCount, "usage-only archive must keep unanswered /review in message_count")
+	assert.Equal(t, 2, after.UserMessageCount, "usage-only archive must keep unanswered /review in user_message_count")
+	assert.Equal(t, 300, after.TotalOutputTokens)
+}

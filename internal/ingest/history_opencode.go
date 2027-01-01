@@ -56,16 +56,27 @@ func shouldPreserveOpenCodeFormatArchive(
 		// When an OpenCode-family SQLite database upgrades to pure v2 (without
 		// retained v1 message/part tables), keep an archived v1/v2+v1 session
 		// whenever the pure-v2 parse loses messages, content, tokens, or cost.
-		// Require explicit v1/v2+v1 provenance so pre-296 native v2 archives
-		// (whose SourceVersion was empty) still accept legitimate reverts.
+		// Pre-296 archives left SourceVersion empty: protect legacy pre-digest
+		// archives and opencode-child:v1 digests with legacy part rows (parts > 0),
+		// while letting native v2 archives (SourceVersion == "opencode-v2", or
+		// pre-296 opencode-child:v1 digests with parts == 0) accept reverts.
 		currentSV := candidate.Parsed.Session.SourceVersion
 		if currentSV == "" {
 			currentSV = candidate.Session.SourceVersion
 		}
-		priorHasLegacyOrigin := prior.Session.SourceVersion == opencode.SourceVersionV1 ||
-			prior.Session.SourceVersion == opencode.SourceVersionV2V1
-		if currentSV != opencode.SourceVersionV2 || !priorHasLegacyOrigin {
+		if currentSV != opencode.SourceVersionV2 {
 			return false, nil
+		}
+		switch prior.Session.SourceVersion {
+		case opencode.SourceVersionV1, opencode.SourceVersionV2V1:
+			// Explicit legacy provenance.
+		case opencode.SourceVersionV2:
+			return false, nil
+		default:
+			hasLegacyParts, isChildDigest := opencode.OpenCodeChildDigestHasLegacyParts(storedHash)
+			if isChildDigest && !hasLegacyParts {
+				return false, nil
+			}
 		}
 	}
 	if storedHasStorageFingerprint &&
@@ -76,7 +87,9 @@ func shouldPreserveOpenCodeFormatArchive(
 	if err := prior.loadMessages(ctx); err != nil {
 		return false, err
 	}
-	if len(prior.Messages) == 0 {
+	if len(prior.Messages) == 0 &&
+		!(sqliteLegacyToV2 && options.ArchiveContent.UsageOnly() &&
+			(prior.Session.MessageCount > 0 || prior.Session.UserMessageCount > 0)) {
 		return false, nil
 	}
 	if storedIsStorageArchive &&
@@ -85,6 +98,11 @@ func shouldPreserveOpenCodeFormatArchive(
 		return true, nil
 	}
 	if options.ArchiveContent.UsageOnly() {
+		if sqliteLegacyToV2 &&
+			(candidate.Session.MessageCount < prior.Session.MessageCount ||
+				candidate.Session.UserMessageCount < prior.Session.UserMessageCount) {
+			return true, nil
+		}
 		_, currentMessages := db.ProjectSessionForStoragePolicy(
 			db.Session{}, candidate.Messages, options.ArchiveContent,
 		)
