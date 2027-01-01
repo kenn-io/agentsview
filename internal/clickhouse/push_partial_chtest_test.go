@@ -4,7 +4,6 @@ package clickhouse
 
 import (
 	"database/sql"
-	"encoding/json/v2"
 	"fmt"
 	"slices"
 	"testing"
@@ -39,21 +38,14 @@ func longSessionMessage(i int) db.Message {
 	})
 }
 
-// saveLongSession saves msgs as the beta session's whole transcript, as a
-// reread of its file does.
+// saveLongSession saves msgs, renumbered in order, as the beta session's whole
+// transcript.
 func saveLongSession(t *testing.T, local *archivedb.DB, msgs []db.Message) {
 	t.Helper()
-	sess, err := local.GetSessionFull(t.Context(), fixtureBetaID)
-	require.NoError(t, err)
 	for i := range msgs {
 		msgs[i].Ordinal = i
 	}
-	modified := longSessionTime(len(msgs))
-	sess.MessageCount, sess.EndedAt, sess.LocalModifiedAt = len(msgs), &modified, &modified
-	_, err = local.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
-		Session: *sess, Messages: msgs, DataVersion: 1, ReplaceMessages: true,
-	}})
-	require.NoError(t, err)
+	replaceTranscript(t, local, fixtureBetaID, msgs, longSessionTime(len(msgs)))
 }
 
 // longSessionFixture pushes a session of longSessionMessages messages.
@@ -85,31 +77,16 @@ func insertLateHookRecord(t *testing.T, local *archivedb.DB, at int) {
 }
 
 // mirrorSessionRows returns every row the mirror returns for the beta session,
-// by table, without the push versions.
-func mirrorSessionRows(t *testing.T, conn *sql.DB) map[string][]map[string]any {
+// by table, without the columns a push stamps with its own time.
+func mirrorSessionRows(t *testing.T, conn *sql.DB) map[string][]string {
 	t.Helper()
-	out := map[string][]map[string]any{}
-	read := func(table, id, except string) {
-		rows, err := conn.QueryContext(t.Context(), "SELECT formatRow('JSONEachRow', * EXCEPT ("+except+
-			")) AS row FROM "+table+" WHERE "+id+" = ? ORDER BY row", fixtureBetaID)
-		require.NoError(t, err, table)
-		defer rows.Close()
-		for rows.Next() {
-			var row string
-			require.NoError(t, rows.Scan(&row))
-			var values map[string]any
-			require.NoError(t, json.Unmarshal([]byte(row), &values))
-			out[table] = append(out[table], values)
-		}
-		require.NoError(t, rows.Err())
+	out := map[string][]string{}
+	for _, table := range slices.Concat(dependentTables, []string{"usage_messages", "terminal_event_snapshots"}) {
+		out[table] = tableContent(t, conn, table, "session_id = ?", fixtureBetaID)
 	}
-	for _, table := range dependentTables {
-		read(table, "session_id", "push_version")
+	for _, table := range []string{"sessions", usageSessionSnapshotTable} {
+		out[table] = tableContent(t, conn, table, "id = ?", fixtureBetaID)
 	}
-	read("usage_messages", "session_id", "push_version, revision")
-	read("terminal_event_snapshots", "session_id", "push_version, revision")
-	read("sessions", "id", "push_version, content_version, rows_version")
-	read(usageSessionSnapshotTable, "id", "push_version, content_version, rows_version, revision, usage_events")
 	return out
 }
 

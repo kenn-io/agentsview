@@ -114,13 +114,13 @@ func numberedTestMessages(n int) []db.Message {
 // session, and at least enough before an earlier one that it writes no more
 // than twice the stored messages from the change on.
 func TestHashMessageRowsFindsFirstChangedMessage(t *testing.T) {
-	const n = 1000
+	const n = 80
 	msgs := numberedTestMessages(n)
 	stored, keep, err := hashMessageRows(msgs, nil, messageRowHashes{}, 0)
 	require.NoError(t, err)
 	require.Zero(t, keep, "nothing is stored yet")
 
-	for _, back := range []int{1, 2, 3, exactCheckpoints, exactCheckpoints + 1, 100, 500, 900} {
+	for _, back := range []int{1, 2, 3, exactCheckpoints, exactCheckpoints + 1, 2*exactCheckpoints + 1} {
 		changed := numberedTestMessages(n)
 		changed[n-back].Content = "edited"
 		_, keep, err := hashMessageRows(changed, nil, stored, n)

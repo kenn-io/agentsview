@@ -245,7 +245,8 @@ A push plans each session against its mirror row:
 
 | Mirror row                                          | Push writes                         |
 | --------------------------------------------------- | ----------------------------------- |
-| Missing, or no recorded hash of its rows matches    | Every table, at the new version     |
+| Missing                                             | Every table, at the new version     |
+| Content differs, no recorded row hash matches       | Every table, at the new version     |
 | Content differs, stored message rows still match    | New messages and small tables       |
 | Content differs, some leading message rows match    | The later messages and small tables |
 | Content matches, session fields differ              | Session row and usage snapshot      |
@@ -302,12 +303,12 @@ Replaying 150 Claude Code transcripts, each growing from half its lines to all
 of them over ten pushes, wrote these rows and uncompressed bytes. Both mirrors
 ended with the same messages, tool calls, result events, and usage messages:
 
-| Rows written                           | Without         | With          | Fewer bytes |
-| -------------------------------------- | --------------- | ------------- | ----------- |
-| `messages` and `usage_messages`        | 12,594, 16.3 MB | 5,176, 6.6 MB | 2.5x        |
-| `tool_calls`                           | 4,851, 3.3 MB   | 2,127, 1.5 MB | 2.2x        |
-| `tool_result_events`                   | 4,552, 14.6 MB  | 1,828, 5.5 MB | 2.7x        |
-| `sessions`, `terminal_event_snapshots` | 1,500, 2.5 MB   | 1,500, 3.6 MB | 0.7x        |
+| Rows written                           | Without checkpoints | With checkpoints | Change in bytes |
+| -------------------------------------- | ------------------- | ---------------- | --------------- |
+| `messages` and `usage_messages`        | 12,594, 16.3 MB     | 5,176, 6.6 MB    | 2.5x fewer      |
+| `tool_calls`                           | 4,851, 3.3 MB       | 2,127, 1.5 MB    | 2.2x fewer      |
+| `tool_result_events`                   | 4,552, 14.6 MB      | 1,828, 5.5 MB    | 2.7x fewer      |
+| `sessions`, `terminal_event_snapshots` | 1,500, 2.5 MB       | 1,500, 3.6 MB    | 1.4x more       |
 
 The hash covers the rows the session row published, which can differ from the
 rows a read sees. Another archive's push of the same session can stop after
