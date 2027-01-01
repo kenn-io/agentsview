@@ -478,53 +478,60 @@ func TestPromptImageTextSearch(t *testing.T) {
 }
 
 func TestImageTextOldImagesWaitOnBattery(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d := imageTextTestDB(t)
-	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "one", Project: "demo", Agent: "test"}))
-	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
-	add := func(i int, at time.Time) string {
-		t.Helper()
-		data := base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "\x89PNG\r\n\x1a\nimage%d", i))
-		require.NoError(t, d.InsertMessages(ctx, []db.Message{{
-			SessionID: "one", Ordinal: i, Role: "user", Timestamp: at.Format(time.RFC3339),
-			Content: "![image](data:image/png;base64," + data + ")",
-		}}))
-		return data
-	}
-	now := time.Now()
-	old := now.AddDate(0, -1, 0)
-	today := add(0, now)
-	last := add(1, old)
-	firstOld := add(2, old)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		d := imageTextTestDB(t)
+		require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "one", Project: "demo", Agent: "test"}))
+		require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+		add := func(i int, at time.Time) string {
+			t.Helper()
+			data := base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "\x89PNG\r\n\x1a\nimage%d", i))
+			require.NoError(t, d.InsertMessages(ctx, []db.Message{{
+				SessionID: "one", Ordinal: i, Role: "user", Timestamp: at.Format(time.RFC3339),
+				Content: "![image](data:image/png;base64," + data + ")",
+			}}))
+			return data
+		}
+		now := time.Now()
+		old := now.AddDate(0, -1, 0)
+		today := add(0, now)
+		last := add(1, old)
+		firstOld := add(2, old)
 
-	battery := false
-	var requests []string
-	client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		if !assert.NoError(t, err) {
-			return
-		}
-		requests = append(requests, string(body))
-		if strings.Contains(string(body), firstOld) {
-			battery = true
-		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"example"}]]}`, glmocr.DefaultDeploymentFingerprint)
+		battery := false
+		var requests []string
+		client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if !assert.NoError(t, err) {
+				return
+			}
+			requests = append(requests, string(body))
+			if battery {
+				time.Sleep(2 * time.Second)
+			}
+			if strings.Contains(string(body), firstOld) {
+				battery = true
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"example"}]]}`, glmocr.DefaultDeploymentFingerprint)
+		})
+		manager := Manager{DB: d, Client: client, OnBattery: func() bool { return battery }}
+		require.NoError(t, manager.Run(ctx))
+		require.Len(t, requests, 2)
+		require.Contains(t, requests[0], today)
+		require.Contains(t, requests[1], firstOld)
+
+		// The next read takes the preceding screenshot past the 24-hour mark.
+		aging := add(3, now.Add(-24*time.Hour+time.Second))
+		next := add(4, now)
+		require.NoError(t, manager.Run(ctx))
+		require.Len(t, requests, 3)
+		require.Contains(t, requests[2], next)
+
+		battery = false
+		require.NoError(t, manager.Run(ctx))
+		require.Len(t, requests, 5)
+		require.Contains(t, requests[3], aging)
+		require.Contains(t, requests[4], last)
 	})
-	manager := Manager{DB: d, Client: client, OnBattery: func() bool { return battery }}
-	require.NoError(t, manager.Run(ctx))
-	require.Len(t, requests, 2)
-	require.Contains(t, requests[0], today)
-	require.Contains(t, requests[1], firstOld)
-
-	next := add(3, now)
-	require.NoError(t, manager.Run(ctx))
-	require.Len(t, requests, 3)
-	require.Contains(t, requests[2], next)
-
-	battery = false
-	require.NoError(t, manager.Run(ctx))
-	require.Len(t, requests, 4)
-	require.Contains(t, requests[3], last)
 }

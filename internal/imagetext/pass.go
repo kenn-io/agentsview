@@ -42,12 +42,12 @@ func (m *Manager) Run(ctx context.Context) error {
 	}
 	cutoff := time.Now()
 	for {
-		pending, recent, err := m.DB.PendingImageText(ctx, identity.Fingerprint, cutoff, pageSize)
+		pending, newest, err := m.DB.PendingImageText(ctx, identity.Fingerprint, cutoff, pageSize)
 		if err != nil || len(pending) == 0 {
 			return err
 		}
 		for i, hash := range pending {
-			if i >= recent && m.OnBattery != nil && m.OnBattery() {
+			if time.Since(newest[i]) > 24*time.Hour && m.OnBattery != nil && m.OnBattery() {
 				return nil
 			}
 			if !time.Now().Before(deadline) {

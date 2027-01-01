@@ -408,9 +408,13 @@ func TestPendingImageTextRecentFirst(t *testing.T) {
 	_, err = d.Writer().ExecContext(ctx, "UPDATE image_text_cache SET retry_at=?", old)
 	require.NoError(t, err)
 
-	pending, recent, err := d.PendingImageText(ctx, identity.Fingerprint, now, 20)
+	pending, newest, err := d.PendingImageText(ctx, identity.Fingerprint, now, 20)
 	require.NoError(t, err)
-	require.Equal(t, 6, recent)
+	yesterday := now.Add(-25 * time.Hour)
+	require.Equal(t, []time.Time{
+		now, now, now, now, now.Add(-23*time.Hour - 30*time.Minute), now,
+		yesterday, yesterday, yesterday,
+	}, newest)
 	require.Equal(t, []string{
 		hashes["shared"], hashes["undated"], hashes["event"], hashes["call"], hashes["prompt"], hashes["retry"],
 		hashes["old event"], hashes["old call"], hashes["old prompt"],
