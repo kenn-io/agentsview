@@ -410,7 +410,8 @@ func parseOpenClaudeSession(
 
 	lr := parser.NewLineReaderContext(ctx, f, parser.MaxLineSize)
 	defer parser.ReleaseLineReader(lr)
-	lastLine := ""
+	lastLineHasData := false
+	lastLineFailed := false
 	malformedLines := 0
 	ordinal := 0
 	var (
@@ -433,16 +434,19 @@ func parseOpenClaudeSession(
 		if !ok {
 			break
 		}
-		lastLine = line
+		lastLineHasData = strings.TrimSpace(line) != ""
 		var lineBatch []string
 		if gjson.Valid(line) {
 			lineBatch = []string{line}
+			lastLineFailed = false
 		} else {
 			malformedLines++
 			lineBatch = parser.RecoverTrailingJSONObjects(line)
 			if len(lineBatch) == 0 {
+				lastLineFailed = true
 				continue
 			}
+			lastLineFailed = false
 		}
 
 		for _, line := range lineBatch {
@@ -597,9 +601,8 @@ func parseOpenClaudeSession(
 		return nil, nil, fmt.Errorf("reading %s: %w", path, err)
 	}
 
-	isTruncated := lastLine != "" &&
-		strings.TrimSpace(lastLine) != "" &&
-		!gjson.Valid(lastLine) &&
+	isTruncated := lastLineHasData &&
+		lastLineFailed &&
 		!parser.FileEndsWithNewline(f, info.Size())
 
 	if len(messages) == 0 && len(queuedCommands) == 0 {

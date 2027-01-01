@@ -212,15 +212,24 @@ var DataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentTau, parser.AgentKimi, parser.AgentKimiWork, parser.AgentQwen, parser.AgentForge,
 	},
-	295: {}, // Reserved for the retry marker so sync can check version 296 sessions selectively.
-	296: {
-		parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentOpenClaude,
+	295: {
+		parser.AgentClaude, parser.AgentOpenClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate,
 		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentCodexCloud,
-		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentPrimeAgent, parser.AgentStepCode, parser.AgentDirectAPI,
-		parser.AgentCopilot, parser.AgentGrok, parser.AgentRooCode, parser.AgentCline, parser.AgentCodebuff, parser.AgentCortex,
-		parser.AgentDeepSeekHarness, parser.AgentEvener, parser.AgentFx, parser.AgentKiloLegacy, parser.AgentKiro,
-		parser.AgentKiroIDE, parser.AgentOpenCodeReview, parser.AgentPositAssistant, parser.AgentPositron,
-		parser.AgentReasonix, parser.AgentVibe, parser.AgentVSCodeCopilot, parser.AgentWindsurf,
+		parser.AgentCopilot, parser.AgentGemini, parser.AgentMiMoCode, parser.AgentOpenCode, parser.AgentOpenCodeReview,
+		parser.AgentKilo, parser.AgentKiloLegacy, parser.AgentOpenHands, parser.AgentCursor, parser.AgentCursorIDE,
+		parser.AgentIflow, parser.AgentJunie, parser.AgentAmp, parser.AgentZencoder, parser.AgentVSCodeCopilot,
+		parser.AgentWindsurf, parser.AgentTrae, parser.AgentVSCopilot, parser.AgentPi, parser.AgentTau,
+		parser.AgentPiRoam, parser.AgentFx, parser.AgentPrimeAgent, parser.AgentOMP, parser.AgentOMO,
+		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen, parser.AgentCommandCode, parser.AgentDeepSeekTUI,
+		parser.AgentDeepSeekHarness, parser.AgentOpenClaw, parser.AgentQClaw, parser.AgentKimi, parser.AgentKimiWork,
+		parser.AgentKiro, parser.AgentKiroIDE, parser.AgentCortex, parser.AgentHermes, parser.AgentAugureDesktop,
+		parser.AgentGrok, parser.AgentFactory, parser.AgentGoose, parser.AgentWorkBuddy, parser.AgentCodeBuddy,
+		parser.AgentForge, parser.AgentDevin, parser.AgentPiebald, parser.AgentWarp, parser.AgentPositron,
+		parser.AgentPositAssistant, parser.AgentZCode, parser.AgentAntigravity, parser.AgentAntigravityCLI,
+		parser.AgentVibe, parser.AgentZed, parser.AgentQwenPaw, parser.AgentGptme, parser.AgentShelley,
+		parser.AgentAider, parser.AgentReasonix, parser.AgentEvener, parser.AgentMusePersonal, parser.AgentRooCode,
+		parser.AgentCline, parser.AgentPoolside, parser.AgentOmnigent, parser.AgentCodebuff, parser.AgentFreebuffDesktop,
+		parser.AgentCrush, parser.AgentMuse, parser.AgentAlma, parser.AgentOctop, parser.AgentRovo,
 	},
 }
 
@@ -246,11 +255,6 @@ var DataVersionSessionScopes = map[int]string{
 	283: "agent <> 'claude' OR " + TranscriptContains("PowerShell"),
 	291: "0", // Only the session total changed. Correct it from saved messages when stamping the version.
 	292: TranscriptContains("CommandExecution"),
-	// Recovering trailing JSON objects on damaged lines or lone UTF-16
-	// surrogates only affects Claude and Codex sessions that previously
-	// recorded malformed/truncated lines or contain surrogate escapes.
-	296: "agent NOT IN ('claude', 'codex') OR parser_malformed_lines > 0 OR is_truncated != 0 OR " +
-		TranscriptContains(`\ud`) + " OR " + TranscriptContains(`\uD`),
 }
 
 // DataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

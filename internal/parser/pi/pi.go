@@ -73,10 +73,18 @@ func parsePiLikeSessionContext(
 		)
 	}
 
+	var pendingLines []string
+	malformedLines := 0
 	if !gjson.Valid(headerLine) {
-		return nil, nil, fmt.Errorf(
-			"%w: invalid JSON header in %s", errNotPiSession, path,
-		)
+		recovered := parser.RecoverTrailingJSONObjects(headerLine)
+		if len(recovered) == 0 {
+			return nil, nil, fmt.Errorf(
+				"%w: invalid JSON header in %s", errNotPiSession, path,
+			)
+		}
+		malformedLines++
+		headerLine = recovered[0]
+		pendingLines = recovered[1:]
 	}
 
 	if gjson.Get(headerLine, "type").Str != "session" {
@@ -133,21 +141,24 @@ func parsePiLikeSessionContext(
 		return visibleAncestorByID[id]
 	}
 
-	malformedLines := 0
 	for {
-		line, ok := lr.Next()
-		if !ok {
-			break
-		}
-
 		var lineBatch []string
-		if gjson.Valid(line) {
-			lineBatch = []string{line}
+		if len(pendingLines) > 0 {
+			lineBatch = pendingLines
+			pendingLines = nil
 		} else {
-			malformedLines++
-			lineBatch = parser.RecoverTrailingJSONObjects(line)
-			if len(lineBatch) == 0 {
-				continue
+			line, ok := lr.Next()
+			if !ok {
+				break
+			}
+			if gjson.Valid(line) {
+				lineBatch = []string{line}
+			} else {
+				malformedLines++
+				lineBatch = parser.RecoverTrailingJSONObjects(line)
+				if len(lineBatch) == 0 {
+					continue
+				}
 			}
 		}
 
@@ -1200,10 +1211,19 @@ func piHeaderCandidate(next func() (string, bool)) (string, string, bool) {
 
 func selectPiSessionHeader(next func() (string, bool)) (string, bool) {
 	line, _, ok := piHeaderCandidate(next)
-	if !ok || gjson.Get(line, "type").Str != "session" {
+	if !ok {
 		return "", false
 	}
-	return strings.TrimSpace(line), true
+	trimmed := strings.TrimSpace(line)
+	if !gjson.Valid(trimmed) {
+		if recovered := parser.RecoverTrailingJSONObjects(trimmed); len(recovered) > 0 {
+			trimmed = recovered[0]
+		}
+	}
+	if gjson.Get(trimmed, "type").Str != "session" {
+		return "", false
+	}
+	return trimmed, true
 }
 
 // resolvePiLineage shares the exact parent lookup order between parsing and
@@ -1319,6 +1339,13 @@ func IsPiSessionFile(path string) bool {
 		line := strings.TrimSpace(s.Text())
 		if line == "" {
 			continue
+		}
+		if !gjson.Valid(line) {
+			recovered := parser.RecoverTrailingJSONObjects(line)
+			if len(recovered) == 0 {
+				return false
+			}
+			line = recovered[0]
 		}
 		typ := gjson.Get(line, "type").Str
 		if typ == "title" {

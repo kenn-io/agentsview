@@ -92,7 +92,7 @@ func listChanged(
 		older := false
 		for _, raw := range page.Data {
 			var row listRow
-			if err := json.Unmarshal(raw, &row); err != nil {
+			if err := json.Unmarshal(raw, &row, jsontext.AllowInvalidUTF8(true)); err != nil {
 				return ListingResult{}, fmt.Errorf("%w: unreadable thread/list row: %w", ErrProtocolChange, err)
 			}
 			if row.ID == "" || row.UpdatedAt == nil {

@@ -77,3 +77,36 @@ func TestCopilotStoreFingerprintWorkScalesWithChangedUsage(t *testing.T) {
 		})
 	}
 }
+
+func TestCopilotStoreFreshnessRecoversConcatenatedSessionStart(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	store := createCopilotUsageStore(t, root)
+	_, err := store.ExecContext(t.Context(), `INSERT INTO sessions VALUES ('real');
+		INSERT INTO assistant_usage_events(session_id,model,input_tokens,output_tokens,created_at)
+		VALUES ('real', 'gpt-5.4', 100, 3, '2026-09-04T17:00:02Z')`)
+	require.NoError(t, err)
+
+	path := filepath.Join(root, copilotStateDir, "renamed.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(
+		`{"type":"session.start","timestamp":"2026-09-04T17:00:00Z","data":{"sessionId":"real"}}{"type":"user.message","timestamp":"2026-09-04T17:00:01Z","data":{"content":"Hello"}}`+"\n",
+	), 0o644))
+
+	provider := newCopilotTestProvider(t, root)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+
+	fpBefore, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+	assert.Equal(t, "real", provider.sources.cache.transcripts[path].SessionID)
+	assert.True(t, provider.sources.cache.transcripts[path].UsesStore)
+
+	_, err = store.ExecContext(t.Context(), `INSERT INTO assistant_usage_events(session_id,model,input_tokens,output_tokens,created_at)
+		VALUES ('real', 'gpt-5.4', 100, 9, '2026-09-04T17:00:05Z')`)
+	require.NoError(t, err)
+	fpAfter, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+	assert.NotEqual(t, fpBefore.Hash, fpAfter.Hash, "usage-store change for recovered sessionId must refresh fingerprint")
+}

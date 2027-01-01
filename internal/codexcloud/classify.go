@@ -1,6 +1,7 @@
 package codexcloud
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"net/http"
@@ -35,7 +36,7 @@ func Classify(method string, anchored bool, e *RPCError) Category {
 	}
 	if len(e.Data) > 0 {
 		// Data shapes vary by error; an unreadable one just matches no rule.
-		_ = json.Unmarshal(e.Data, &data)
+		_ = json.Unmarshal(e.Data, &data, jsontext.AllowInvalidUTF8(true))
 	}
 	switch {
 	case e.Code == -32600 && data.ErrorType == "environment_terminated":

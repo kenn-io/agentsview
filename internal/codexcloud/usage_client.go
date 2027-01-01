@@ -3,6 +3,7 @@ package codexcloud
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -68,7 +69,7 @@ func QueryUsage(
 			ThreadID: g.ThreadID, CreatedAt: g.CreatedAt.UTC().Format(time.RFC3339), Descendants: g.Descendants,
 		})
 	}
-	data, err := json.Marshal(body)
+	data, err := json.Marshal(body, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return UsageResponse{}, fmt.Errorf("codex-cloud: encode plan usage request: %w", err)
 	}
@@ -117,7 +118,7 @@ var decimalCredits = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE]
 
 func decodeUsageReply(raw []byte) (UsageResponse, error) {
 	var reply usageReply
-	if err := json.Unmarshal(raw, &reply); err != nil {
+	if err := json.Unmarshal(raw, &reply, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return UsageResponse{}, fmt.Errorf("%w: unreadable plan usage reply: %w", ErrProtocolChange, err)
 	}
 	asOf, err := time.Parse(time.RFC3339, reply.DataAsOf)

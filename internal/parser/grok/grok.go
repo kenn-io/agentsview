@@ -460,115 +460,123 @@ func parseGrokChatHistory(ctx context.Context, path string) ([]parser.ParsedMess
 		if line == "" {
 			continue
 		}
-		if !gjson.Valid(line) {
+		var lineBatch []string
+		if gjson.Valid(line) {
+			lineBatch = []string{line}
+		} else {
 			malformed++
-			continue
+			lineBatch = parser.RecoverTrailingJSONObjects(line)
+			if len(lineBatch) == 0 {
+				continue
+			}
 		}
-		root := gjson.Parse(line)
-		switch grokChatRowKind(root) {
-		case "system":
-			// System prompts are vendor boilerplate; skip them.
-			continue
+		for _, line := range lineBatch {
+			root := gjson.Parse(line)
+			switch grokChatRowKind(root) {
+			case "system":
+				// System prompts are vendor boilerplate; skip them.
+				continue
 
-		case "user":
-			pendingThink = ""
-			hasPending = false
-			reason := strings.TrimSpace(root.Get("synthetic_reason").Str)
-			if reason == "compaction_meta" {
-				// Only the summary row marks the compaction; the injected
-				// user-info prefix and image notes are not transcript.
-				if summary, ok := grokCompactionSummary(root.Get("content")); ok {
-					boundary := parser.CompactBoundary(summary, time.Time{})
-					boundary.Ordinal = ordinal
-					messages = append(messages, boundary)
+			case "user":
+				pendingThink = ""
+				hasPending = false
+				reason := strings.TrimSpace(root.Get("synthetic_reason").Str)
+				if reason == "compaction_meta" {
+					// Only the summary row marks the compaction; the injected
+					// user-info prefix and image notes are not transcript.
+					if summary, ok := grokCompactionSummary(root.Get("content")); ok {
+						boundary := parser.CompactBoundary(summary, time.Time{})
+						boundary.Ordinal = ordinal
+						messages = append(messages, boundary)
+						ordinal++
+					}
+					continue
+				}
+				if reason != "" && reason != "interjection" {
+					continue
+				}
+				content := grokUserContent(root.Get("content"))
+				if content == "" {
+					// Meta-only injections (user_info / system-reminder /
+					// skills catalog) are not real user turns.
+					continue
+				}
+				messages = append(messages, parser.ParsedMessage{
+					Ordinal:       ordinal,
+					Role:          parser.RoleUser,
+					Content:       content,
+					ContentLength: len(content),
+				})
+				ordinal++
+
+			case "reasoning":
+				text := grokReasoningText(root)
+				if text == "" {
+					continue
+				}
+				if hasPending {
+					pendingThink += "\n\n" + text
+				} else {
+					pendingThink = text
+					hasPending = true
+				}
+
+			case "backend_tool_call":
+				msg, ok := grokBackendToolMessage(root, ordinal)
+				if !ok {
+					continue
+				}
+				messages = append(messages, msg)
+				ordinal++
+				if len(msg.ToolCalls) > 0 {
+					id := strings.TrimSpace(msg.ToolCalls[0].ToolUseID)
+					if id != "" {
+						seenBackendTools[id] = struct{}{}
+					}
+				}
+
+			case "assistant":
+				for _, backendMsg := range grokRawOutputBackendTools(
+					root, seenBackendTools,
+				) {
+					backendMsg.Ordinal = ordinal
+					messages = append(messages, backendMsg)
 					ordinal++
 				}
-				continue
-			}
-			if reason != "" && reason != "interjection" {
-				continue
-			}
-			content := grokUserContent(root.Get("content"))
-			if content == "" {
-				// Meta-only injections (user_info / system-reminder /
-				// skills catalog) are not real user turns.
-				continue
-			}
-			messages = append(messages, parser.ParsedMessage{
-				Ordinal:       ordinal,
-				Role:          parser.RoleUser,
-				Content:       content,
-				ContentLength: len(content),
-			})
-			ordinal++
-
-		case "reasoning":
-			text := grokReasoningText(root)
-			if text == "" {
-				continue
-			}
-			if hasPending {
-				pendingThink += "\n\n" + text
-			} else {
-				pendingThink = text
-				hasPending = true
-			}
-
-		case "backend_tool_call":
-			msg, ok := grokBackendToolMessage(root, ordinal)
-			if !ok {
-				continue
-			}
-			messages = append(messages, msg)
-			ordinal++
-			if len(msg.ToolCalls) > 0 {
-				id := strings.TrimSpace(msg.ToolCalls[0].ToolUseID)
-				if id != "" {
-					seenBackendTools[id] = struct{}{}
+				content := strings.TrimSpace(root.Get("content").Str)
+				toolCalls := grokToolCalls(ctx, root.Get("tool_calls"))
+				thinking := pendingThink
+				if inline := grokAssistantReasoning(root); inline != "" {
+					thinking = inline
 				}
-			}
-
-		case "assistant":
-			for _, backendMsg := range grokRawOutputBackendTools(
-				root, seenBackendTools,
-			) {
-				backendMsg.Ordinal = ordinal
-				messages = append(messages, backendMsg)
+				pendingThink = ""
+				hasPending = false
+				if content == "" && len(toolCalls) == 0 && thinking == "" {
+					continue
+				}
+				msg := grokAssistantMessage(
+					content, thinking,
+					strings.TrimSpace(root.Get("model_id").Str), toolCalls,
+				)
+				msg.Ordinal = ordinal
+				messages = append(messages, msg)
 				ordinal++
-			}
-			content := strings.TrimSpace(root.Get("content").Str)
-			toolCalls := grokToolCalls(ctx, root.Get("tool_calls"))
-			thinking := pendingThink
-			if inline := grokAssistantReasoning(root); inline != "" {
-				thinking = inline
-			}
-			pendingThink = ""
-			hasPending = false
-			if content == "" && len(toolCalls) == 0 && thinking == "" {
+
+			case "tool_result":
+				pendingThink = ""
+				hasPending = false
+				msg, ok := grokToolResultMessage(root)
+				if !ok {
+					continue
+				}
+				msg.Ordinal = ordinal
+				messages = append(messages, msg)
+				ordinal++
+
+			default:
+				// Unknown entry types are ignored but not treated as malformed.
 				continue
 			}
-			msg := grokAssistantMessage(
-				content, thinking,
-				strings.TrimSpace(root.Get("model_id").Str), toolCalls,
-			)
-			msg.Ordinal = ordinal
-			messages = append(messages, msg)
-			ordinal++
-
-		case "tool_result":
-			pendingThink = ""
-			hasPending = false
-			msg, ok := grokToolResultMessage(root)
-			if !ok {
-				continue
-			}
-			msg.Ordinal = ordinal
-			messages = append(messages, msg)
-			ordinal++
-
-		default:
-			// Unknown entry types are ignored but not treated as malformed.
-			continue
 		}
 	}
 	if err := lr.Err(); err != nil {

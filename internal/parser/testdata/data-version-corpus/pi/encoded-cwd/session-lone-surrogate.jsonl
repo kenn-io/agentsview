@@ -1,0 +1,3 @@
+{"type":"session","id":"pi-lone-surrogate","timestamp":"2026-10-01T10:00:00Z","cwd":"/workspace/project-a"}
+{"type":"message","id":"m1","timestamp":"2026-10-01T10:00:01Z","message":{"role":"user","content":"Check surrogate tool intent"}}
+{"type":"message","id":"m2","parentId":"m1","timestamp":"2026-10-01T10:00:02Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"tc1","name":"bash","arguments":{"command":"echo hi","agent__intent":"Inspect \ud83d emoji"}},{"type":"text","text":"Checked \ud83d"}]}}

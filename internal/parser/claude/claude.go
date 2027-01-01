@@ -533,12 +533,12 @@ func ClaudeParseFile(
 		parentSessionID = launcherSessionID
 	}
 
-	// Detect truncation: last line is non-empty, invalid JSON,
-	// AND the file did not end with a newline. A newline-
-	// terminated invalid line is just a complete malformed
-	// record, not a truncated write.
+	// Detect truncation: last line is non-empty, invalid JSON with no
+	// recovered complete trailing record, AND the file did not end with a
+	// newline. A newline-terminated invalid line is a complete malformed
+	// record, and a recovered complete trailing record ends cleanly.
 	isTruncated := lastLineHasData &&
-		!lastLineValid &&
+		lastLineFailed &&
 		!parser.FileEndsWithNewline(f, info.Size())
 
 	// Merge consecutive assistant entries that share the same

@@ -292,6 +292,11 @@ func NestsTooDeep[T string | []byte](line T) bool {
 // directly after a cut-off entry when a write stopped mid-line without a
 // newline. Returns nil when no complete trailing JSON object can be recovered.
 //
+// Lines whose trailing value is a syntactically valid prefix of an unclosed
+// JSON container (including a genuine cut immediately after ':' or '[') are
+// intentionally left unsplit so nested subagent or tool payloads inside
+// truncated outer envelopes are never promoted to top-level transcript records.
+//
 // Call this only after the full line has already failed JSON validation so
 // valid lines pay zero scanning cost.
 func RecoverTrailingJSONObjectsBytes(line []byte) [][]byte {
@@ -325,25 +330,18 @@ func RecoverTrailingJSONObjectsBytes(line []byte) [][]byte {
 	return recovered
 }
 
-// isTruncatedJSONPrefix reports whether data is a syntactically valid prefix of
-// a single JSON value that stopped with unclosed containers (for example a
-// single JSON object missing its final closing '}'). Splitting such a line
-// would falsely extract a nested sub-object (such as a progress event's
-// embedded subagent message) as a top-level transcript record.
+// isTruncatedJSONPrefix reports whether data consists of zero or more complete
+// JSON values followed by a syntactically valid prefix of a JSON value that
+// stopped with unclosed containers (for example a single JSON object missing
+// its final closing '}', or a complete record concatenated with a truncated
+// progress envelope ending at a nested object). Splitting such a line would
+// falsely extract a nested sub-object as a top-level transcript record.
 func isTruncatedJSONPrefix(data []byte) bool {
 	dec := jsontext.NewDecoder(bytes.NewReader(data), jsontext.AllowInvalidUTF8(true))
-	sawToken := false
 	for {
 		_, err := dec.ReadToken()
 		if err != nil {
-			return sawToken && dec.StackDepth() > 0 && errors.Is(err, io.ErrUnexpectedEOF)
-		}
-		sawToken = true
-		if dec.StackDepth() == 0 {
-			// A complete top-level value ended. Either EOF follows (valid
-			// standalone JSON) or another value follows (concatenated JSON);
-			// neither is a truncated prefix of a single JSON value.
-			return false
+			return dec.StackDepth() > 0 && errors.Is(err, io.ErrUnexpectedEOF)
 		}
 	}
 }

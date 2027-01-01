@@ -2,6 +2,7 @@ package codexcloud
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -188,14 +189,14 @@ func decodeReply(method string, msg wireMessage, result any) error {
 	if result == nil {
 		return nil
 	}
-	if err := json.Unmarshal(msg.Result, result); err != nil {
+	if err := json.Unmarshal(msg.Result, result, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return fmt.Errorf("%w: decode %s reply: %w", ErrProtocolChange, method, err)
 	}
 	return nil
 }
 
 func (c *Conn) send(ctx context.Context, req request) error {
-	data, err := json.Marshal(req)
+	data, err := json.Marshal(req, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return fmt.Errorf("codex-cloud: encode %s: %w", req.Method, err)
 	}
@@ -277,7 +278,7 @@ func (c *Conn) readLoop() {
 			return
 		}
 		var msg wireMessage
-		if err := json.Unmarshal(data, &msg); err != nil {
+		if err := json.Unmarshal(data, &msg, jsontext.AllowInvalidUTF8(true)); err != nil {
 			c.fail(fmt.Errorf("%w: unreadable message from OpenAI: %w", ErrProtocolChange, err))
 			return
 		}

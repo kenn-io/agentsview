@@ -24,7 +24,7 @@ func WalkAssetReferences(markdown parser.Parser, content string, toolResult bool
 	var visitErr error
 	ScanSummarySections(content, func(_, _ int, raw jsontext.Value) {
 		var blocks []jsontext.Value
-		if json.Unmarshal(raw, &blocks) != nil {
+		if json.Unmarshal(raw, &blocks, jsontext.AllowInvalidUTF8(true)) != nil {
 			return
 		}
 		for _, block := range blocks {

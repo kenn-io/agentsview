@@ -490,7 +490,7 @@ func (m *Monitor) handle(j *join, n Notification, buf *[]mirror.Record) (complet
 	switch n.Method {
 	case tokenUsageMethod:
 		var p tokenUsageParams
-		if err := json.Unmarshal(n.Params, &p); err != nil {
+		if err := json.Unmarshal(n.Params, &p, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return false, fmt.Errorf("%w: unreadable %s: %w", ErrProtocolChange, n.Method, err)
 		}
 		if p.ThreadID != j.threadID {
@@ -514,7 +514,7 @@ func (m *Monitor) handle(j *join, n Notification, buf *[]mirror.Record) (complet
 			ThreadID string `json:"threadId"`
 			ToModel  string `json:"toModel"`
 		}
-		if err := json.Unmarshal(n.Params, &p); err != nil {
+		if err := json.Unmarshal(n.Params, &p, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return false, fmt.Errorf("%w: unreadable %s: %w", ErrProtocolChange, n.Method, err)
 		}
 		if p.ThreadID == j.threadID && p.ToModel != "" {
@@ -528,7 +528,7 @@ func (m *Monitor) handle(j *join, n Notification, buf *[]mirror.Record) (complet
 				ID string `json:"id"`
 			} `json:"turn"`
 		}
-		if err := json.Unmarshal(n.Params, &p); err != nil {
+		if err := json.Unmarshal(n.Params, &p, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return false, fmt.Errorf("%w: unreadable %s: %w", ErrProtocolChange, n.Method, err)
 		}
 		if p.ThreadID != j.threadID {
@@ -545,7 +545,7 @@ func (m *Monitor) handle(j *join, n Notification, buf *[]mirror.Record) (complet
 }
 
 func appendRecord(buf *[]mirror.Record, kind mirror.Kind, data any, now time.Time) error {
-	raw, err := json.Marshal(data, json.Deterministic(true))
+	raw, err := json.Marshal(data, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return fmt.Errorf("codex-cloud: encode %s record: %w", kind, err)
 	}
@@ -636,7 +636,7 @@ func compactPending(records []mirror.Record) []mirror.Record {
 			continue
 		}
 		var data mirror.TokenUsageData
-		if json.Unmarshal(rec.Data, &data) == nil {
+		if json.Unmarshal(rec.Data, &data, jsontext.AllowInvalidUTF8(true)) == nil {
 			tokens[i] = &data
 		}
 	}
@@ -902,12 +902,12 @@ func (m *Monitor) writeResumeMetadata(key AccountKey, threadID string, thread js
 		return fmt.Errorf("codex-cloud: stat mirror: %w", err)
 	}
 	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(thread, &fields); err != nil {
+	if err := json.Unmarshal(thread, &fields, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return fmt.Errorf("%w: unreadable thread/resume thread: %w", ErrProtocolChange, err)
 	}
 	delete(fields, "updatedAt")
 	delete(fields, "recencyAt")
-	data, err := json.Marshal(fields, json.Deterministic(true))
+	data, err := json.Marshal(fields, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return fmt.Errorf("codex-cloud: encode resume metadata: %w", err)
 	}
@@ -932,7 +932,7 @@ func newestTurn(ctx context.Context, c *Conn, threadID string) (id string, runni
 		return "", false, nil
 	}
 	var turn mirror.Turn
-	if err := json.Unmarshal(page.Data[0], &turn); err != nil {
+	if err := json.Unmarshal(page.Data[0], &turn, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return "", false, fmt.Errorf("%w: unreadable turn: %w", ErrProtocolChange, err)
 	}
 	return turn.ID, turn.Status == "inProgress", nil

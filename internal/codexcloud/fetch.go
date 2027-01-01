@@ -96,7 +96,7 @@ func fetchThreadPaged(
 	if len(listing) > 0 {
 		records = append(records, mirror.Record{Kind: mirror.KindThread, FetchedAt: now, Data: listing})
 		var meta mirror.Thread
-		if err := json.Unmarshal(listing, &meta); err != nil {
+		if err := json.Unmarshal(listing, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return fetchResult{}, fmt.Errorf("%w: unreadable thread record: %w", ErrProtocolChange, err)
 		}
 		if meta.UpdatedAt != nil {
@@ -125,7 +125,7 @@ func fetchThreadPaged(
 	turns := make([]TurnState, 0, len(turnRecords))
 	for _, raw := range turnRecords {
 		var turn mirror.Turn
-		if err := json.Unmarshal(raw, &turn); err != nil || turn.ID == "" {
+		if err := json.Unmarshal(raw, &turn, jsontext.AllowInvalidUTF8(true)); err != nil || turn.ID == "" {
 			return fetchResult{}, fmt.Errorf("%w: unreadable turn record", ErrProtocolChange)
 		}
 		records = append(records, mirror.Record{Kind: mirror.KindTurn, FetchedAt: now, Data: raw})
@@ -144,12 +144,12 @@ func fetchThreadPaged(
 		}
 		for _, raw := range rows {
 			var row mirror.ItemRecord
-			if err := json.Unmarshal(raw, &row); err != nil {
+			if err := json.Unmarshal(raw, &row, jsontext.AllowInvalidUTF8(true)); err != nil {
 				return fetchResult{}, fmt.Errorf("%w: unreadable item record: %w", ErrProtocolChange, err)
 			}
 			if row.TurnID == "" {
 				row.TurnID = turn.ID
-				if raw, err = json.Marshal(row); err != nil {
+				if raw, err = json.Marshal(row, jsontext.AllowInvalidUTF8(true)); err != nil {
 					return fetchResult{}, fmt.Errorf("codex-cloud: encode item record: %w", err)
 				}
 			}
@@ -201,7 +201,7 @@ func listTurns(ctx context.Context, c *Conn, threadID, resumeTurnID string) ([]j
 			turns = append(turns, raw)
 			if resumeTurnID != "" {
 				var turn mirror.Turn
-				if json.Unmarshal(raw, &turn) == nil && turn.ID == resumeTurnID {
+				if json.Unmarshal(raw, &turn, jsontext.AllowInvalidUTF8(true)) == nil && turn.ID == resumeTurnID {
 					slices.Reverse(turns)
 					return turns, nil
 				}
@@ -264,7 +264,7 @@ func pageItems(ctx context.Context, c *Conn, params itemsParams) ([]jsontext.Val
 func rowItemID(raw jsontext.Value) string {
 	var row mirror.ItemRecord
 	var header mirror.ItemHeader
-	if json.Unmarshal(raw, &row) != nil || json.Unmarshal(row.Item, &header) != nil {
+	if json.Unmarshal(raw, &row, jsontext.AllowInvalidUTF8(true)) != nil || json.Unmarshal(row.Item, &header, jsontext.AllowInvalidUTF8(true)) != nil {
 		return ""
 	}
 	return header.ID
@@ -302,11 +302,11 @@ func recordKey(record mirror.Record) string {
 		return "thread"
 	case mirror.KindTurn:
 		var turn mirror.Turn
-		_ = json.Unmarshal(record.Data, &turn)
+		_ = json.Unmarshal(record.Data, &turn, jsontext.AllowInvalidUTF8(true))
 		return "turn/" + turn.ID
 	case mirror.KindItem:
 		var row mirror.ItemRecord
-		_ = json.Unmarshal(record.Data, &row)
+		_ = json.Unmarshal(record.Data, &row, jsontext.AllowInvalidUTF8(true))
 		return "item/" + row.TurnID + "/" + rowItemID(record.Data)
 	case mirror.KindTokenUsage, mirror.KindTurnCompleted:
 		// A live record never replaces another: its join ID and observation

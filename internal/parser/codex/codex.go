@@ -2422,6 +2422,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 	b := newCodexSessionBuilder(
 		p.spec.agent, includeExec, p.parentTurnResolver(ctx, path), sink,
 	)
+	fileSessionID := parser.CodexSessionUUIDFromFilename(filepath.Base(path))
 	malformedLines := 0
 
 	for {
@@ -2440,6 +2441,9 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 				malformedLines++
 			}
 			for _, rec := range parser.RecoverTrailingJSONObjects(line) {
+				if !codexAllowRecoveredLine(rec, b.sessionID, fileSessionID) {
+					continue
+				}
 				skip, err := b.processLine(ctx, rec)
 				if err != nil {
 					return nil, nil, parser.CodexCursorState{}, false, nil, "", "", err
@@ -2837,9 +2841,10 @@ func (p *codexProvider) seedCodexIncrementalState(ctx context.Context,
 		)
 	}
 	defer f.Close()
-	seed, err := seedCodexIncrementalStateFromReader(ctx, p.spec.agent,
+	seed, err := seedCodexIncrementalStateFromReaderForFile(ctx, p.spec.agent,
 		io.LimitReader(f, offset),
 		p.parentTurnResolver(ctx, path),
+		parser.CodexSessionUUIDFromFilename(filepath.Base(path)),
 	)
 	if err != nil {
 		return codexIncrementalSeed{}, fmt.Errorf(
@@ -2852,6 +2857,14 @@ func (p *codexProvider) seedCodexIncrementalState(ctx context.Context,
 func seedCodexIncrementalStateFromReader(ctx context.Context, agent parser.AgentType,
 	r io.Reader,
 	resolveParentTurns codexParentTurnResolver,
+) (codexIncrementalSeed, error) {
+	return seedCodexIncrementalStateFromReaderForFile(ctx, agent, r, resolveParentTurns, "")
+}
+
+func seedCodexIncrementalStateFromReaderForFile(ctx context.Context, agent parser.AgentType,
+	r io.Reader,
+	resolveParentTurns codexParentTurnResolver,
+	fileSessionID string,
 ) (codexIncrementalSeed, error) {
 	sink := newCodexSeedSink()
 	b := newCodexSessionBuilder(
@@ -2866,6 +2879,9 @@ func seedCodexIncrementalStateFromReader(ctx context.Context, agent parser.Agent
 		}
 		if !gjson.Valid(line) {
 			for _, rec := range parser.RecoverTrailingJSONObjects(line) {
+				if !codexAllowRecoveredLine(rec, b.sessionID, fileSessionID) {
+					continue
+				}
 				if _, err := b.processLine(ctx, rec); err != nil {
 					return codexIncrementalSeed{}, err
 				}
@@ -2957,7 +2973,7 @@ func readCodexJSONLFromPositionContext(
 		return 0, fmt.Errorf("read %s: a compressed rollout has no byte offset %d", path, offset)
 	}
 	if snapshot.Compressed {
-		consumed, err = readCodexJSONLReaderPositionContext(ctx, snapshot.Reader, fn)
+		consumed, err = readCodexJSONLReaderPositionContext(ctx, snapshot.Reader, false, fn)
 		if err != nil && !errors.Is(err, parser.ErrCodexIncrementalNeedsFullParse) {
 			return consumed, err
 		}
@@ -2971,7 +2987,7 @@ func readCodexJSONLFromPositionContext(
 	if offset < 0 || snapshot.Source.Size() < offset {
 		return 0, fmt.Errorf("invalid codex JSONL section [%d,%d)", offset, snapshot.Source.Size())
 	}
-	return readCodexJSONLReaderPositionContext(ctx, io.NewSectionReader(snapshot.File, offset, snapshot.Source.Size()-offset), fn)
+	return readCodexJSONLReaderPositionContext(ctx, io.NewSectionReader(snapshot.File, offset, snapshot.Source.Size()-offset), false, fn)
 }
 
 // readCodexJSONLSectionContext applies the conservative Codex JSONL rules to
@@ -2990,7 +3006,7 @@ func readCodexJSONLSectionContext(
 		)
 	}
 	section := io.NewSectionReader(f, offset, limit-offset)
-	return readCodexJSONLReaderContext(ctx, section, fn)
+	return readCodexJSONLReaderPositionContext(ctx, section, true, func(line string, _ int64) { fn(line) })
 }
 
 func readCodexJSONLReader(
@@ -3007,12 +3023,13 @@ func readCodexJSONLReaderContext(
 	r io.Reader,
 	fn func(line string),
 ) (consumed int64, err error) {
-	return readCodexJSONLReaderPositionContext(ctx, r, func(line string, _ int64) { fn(line) })
+	return readCodexJSONLReaderPositionContext(ctx, r, false, func(line string, _ int64) { fn(line) })
 }
 
 func readCodexJSONLReaderPositionContext(
 	ctx context.Context,
 	r io.Reader,
+	fallbackOnRecoverable bool,
 	fn func(line string, end int64),
 ) (consumed int64, err error) {
 	lr := parser.NewLineReaderContext(ctx, r, parser.MaxLineSize)
@@ -3034,11 +3051,32 @@ func readCodexJSONLReaderPositionContext(
 		if gjson.Valid(line) {
 			fn(line, lr.BytesRead)
 			consumed = lr.BytesRead
-		} else if len(parser.RecoverTrailingJSONObjects(line)) > 0 {
-			return consumed, parser.NeedsFullParse(parser.ErrCodexIncrementalNeedsFullParse, "recoverable malformed JSON record")
+		} else if recovered := parser.RecoverTrailingJSONObjects(line); len(recovered) > 0 {
+			if fallbackOnRecoverable {
+				return consumed, parser.NeedsFullParse(parser.ErrCodexIncrementalNeedsFullParse, "recoverable malformed JSON record")
+			}
+			for _, rec := range recovered {
+				fn(rec, lr.BytesRead)
+			}
+			consumed = lr.BytesRead
 		}
 	}
 	return consumed, lr.Err()
+}
+
+// codexAllowRecoveredLine rejects recovered session_meta records whose session
+// ID does not match the rollout's own owner (established session ID or
+// filename UUID) so a copied parent session_meta trailing a cut-off header can
+// never hijack another session's identity.
+func codexAllowRecoveredLine(rec, currentSessionID, fileSessionID string) bool {
+	if gjson.Get(rec, "type").Str != codexTypeSessionMeta {
+		return true
+	}
+	id := strings.TrimSpace(gjson.Get(rec, "payload.id").Str)
+	if currentSessionID != "" {
+		return id == currentSessionID
+	}
+	return fileSessionID != "" && id == fileSessionID
 }
 
 // codexSafeResumeOffset checks in O(1) that offset starts at a physical line
@@ -3135,9 +3173,10 @@ func (p *codexProvider) parseSessionFromSnapshot(ctx context.Context,
 			if !prefixReserved {
 				return codexIncrementalSeed{}, parser.ErrIncrementalPrefixNotReserved
 			}
-			return seedCodexIncrementalStateFromReader(ctx, p.spec.agent,
+			return seedCodexIncrementalStateFromReaderForFile(ctx, p.spec.agent,
 				io.NewSectionReader(f, 0, offset),
 				p.parentTurnResolver(ctx, path),
+				parser.CodexSessionUUIDFromFilename(filepath.Base(path)),
 			)
 		},
 		targets,

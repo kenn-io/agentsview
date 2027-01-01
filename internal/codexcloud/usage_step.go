@@ -3,6 +3,7 @@ package codexcloud
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -189,7 +190,7 @@ func (s *Syncer) groupRunning(key AccountKey, acct *AccountState, root string) (
 }
 
 func planRecord(kind mirror.Kind, data any, now time.Time) (mirror.Record, error) {
-	raw, err := json.Marshal(data, json.Deterministic(true))
+	raw, err := json.Marshal(data, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return mirror.Record{}, fmt.Errorf("codex-cloud: encode %s record: %w", kind, err)
 	}
@@ -606,7 +607,7 @@ func (s *Syncer) settleLeftOut(key AccountKey, acct *AccountState, root string, 
 			mirror.PlanUsageOutcomeData{Kind: mirror.OutcomeSettledNoRow, At: now})
 	}
 	var last mirror.PlanUsageRowData
-	if err := json.Unmarshal(st.LastPlanRow, &last); err != nil {
+	if err := json.Unmarshal(st.LastPlanRow, &last, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return fmt.Errorf("codex-cloud: chat %s: stored plan usage row: %w", root, err)
 	}
 	last.Final = true

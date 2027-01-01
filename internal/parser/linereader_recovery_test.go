@@ -67,6 +67,11 @@ func TestRecoverTrailingJSONObjects(t *testing.T) {
 			line: `{"type":"progress","data":{"message":{"type":"assistant","uuid":"sub1"}}{"type":"user","content":"real prompt"}`,
 			want: []string{`{"type":"user","content":"real prompt"}`},
 		},
+		{
+			name: "complete_record_followed_by_truncated_progress_envelope_not_split",
+			line: `{"type":"ai-title","aiTitle":"x"}{"type":"progress","data":{"message":{"type":"assistant","uuid":"sub1"}}`,
+			want: nil,
+		},
 	}
 
 	for _, tc := range cases {

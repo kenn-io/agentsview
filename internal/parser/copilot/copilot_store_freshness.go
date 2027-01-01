@@ -127,15 +127,23 @@ func (c *copilotSourceCache) transcript(ctx context.Context, path string, info o
 		if !ok {
 			break
 		}
-		if !gjson.Valid(line) {
-			continue
+		var lineBatch []string
+		if gjson.Valid(line) {
+			lineBatch = []string{line}
+		} else {
+			lineBatch = parser.RecoverTrailingJSONObjects(line)
+			if len(lineBatch) == 0 {
+				continue
+			}
 		}
-		if started.IsZero() {
-			started = parser.ParseTimestamp(gjson.Get(line, "timestamp").Str)
-		}
-		if gjson.Get(line, "type").Str == copilotEventSessionStart {
-			if id := gjson.Get(line, "data.sessionId").Str; id != "" {
-				sessionID = id
+		for _, line := range lineBatch {
+			if started.IsZero() {
+				started = parser.ParseTimestamp(gjson.Get(line, "timestamp").Str)
+			}
+			if gjson.Get(line, "type").Str == copilotEventSessionStart {
+				if id := gjson.Get(line, "data.sessionId").Str; id != "" {
+					sessionID = id
+				}
 			}
 		}
 	}

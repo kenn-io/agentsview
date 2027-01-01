@@ -337,7 +337,7 @@ func (h *Host) serve(w http.ResponseWriter, r *http.Request) {
 		} else {
 			reply["result"] = result
 		}
-		out, err := json.Marshal(reply)
+		out, err := json.Marshal(reply, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return
 		}

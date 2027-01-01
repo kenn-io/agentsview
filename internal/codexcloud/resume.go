@@ -1,6 +1,7 @@
 package codexcloud
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"slices"
 	"time"
@@ -62,9 +63,9 @@ func itemFinished(
 	record mirror.ItemRecord, turn TurnState, later *TurnState, archivedFirstSeen, now time.Time,
 ) bool {
 	var header mirror.ItemHeader
-	_ = json.Unmarshal(record.Item, &header) // an unreadable item stays unfinished
+	_ = json.Unmarshal(record.Item, &header, jsontext.AllowInvalidUTF8(true)) // an unreadable item stays unfinished
 	var status string
-	_ = json.Unmarshal(header.Status, &status)
+	_ = json.Unmarshal(header.Status, &status, jsontext.AllowInvalidUTF8(true))
 	if record.CompletedAtMs != nil && (len(header.Status) == 0 || itemStatusTerminal(status)) {
 		return true
 	}
@@ -96,7 +97,7 @@ func advanceResume(
 				return turnID, itemID
 			}
 			var header mirror.ItemHeader
-			if json.Unmarshal(record.Item, &header) != nil || header.ID == "" {
+			if json.Unmarshal(record.Item, &header, jsontext.AllowInvalidUTF8(true)) != nil || header.ID == "" {
 				return turnID, itemID
 			}
 			turnID, itemID = turn.ID, header.ID
@@ -136,7 +137,7 @@ func threadUnfinished(
 			continue
 		}
 		var header mirror.ItemHeader
-		_ = json.Unmarshal(turnItems[len(turnItems)-1].Item, &header)
+		_ = json.Unmarshal(turnItems[len(turnItems)-1].Item, &header, jsontext.AllowInvalidUTF8(true))
 		return turnID != turn.ID || itemID != header.ID, false
 	}
 	return false, false
