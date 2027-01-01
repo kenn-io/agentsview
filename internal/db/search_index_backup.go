@@ -36,20 +36,21 @@ var searchIndexTriggers = func() map[string][]string {
 	return indexes
 }()
 
+// indexesWithoutSizes have columnsize=0, so SQLite keeps no _docsize table for
+// them. A table with that name is somebody's data.
+var indexesWithoutSizes = []string{"message_trigram_fts", "thinking_trigram_fts", "message_trigram_build", "thinking_trigram_build"}
+
 // SearchIndexTables returns the tables in which SQLite stores the search indexes
 // that AgentsView can rebuild.
 func SearchIndexTables(ctx context.Context, tx *sql.Tx) ([]string, error) {
 	var tables []string
 	for _, index := range slices.Sorted(maps.Keys(searchIndexTriggers)) {
-		// SQLite keeps no sizes for columnsize=0, so a _docsize table beside such
-		// an index is not part of it. An index with a _content table has the only
-		// copy of its text.
-		stored, err := queryStrings(ctx, tx, `SELECT name FROM sqlite_master AS stored WHERE type = 'table'
-			AND name IN (?1 || '_data', ?1 || '_idx', ?1 || '_docsize', ?1 || '_config')
-			AND EXISTS (SELECT 1 FROM sqlite_master WHERE name = ?1 AND type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%USING fts5(%'
-				AND (stored.name <> ?1 || '_docsize' OR sql NOT LIKE '%columnsize=0%'))
+		// An index with a _content table has the only copy of its text.
+		stored, err := queryStrings(ctx, tx, `SELECT name FROM sqlite_master WHERE type = 'table'
+			AND (name IN (?1 || '_data', ?1 || '_idx', ?1 || '_config') OR (name = ?1 || '_docsize' AND NOT ?2))
+			AND EXISTS (SELECT 1 FROM sqlite_master WHERE name = ?1 AND type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%USING fts5(%')
 			AND NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1 || '_content')
-			ORDER BY name`, index)
+			ORDER BY name`, index, slices.Contains(indexesWithoutSizes, index))
 		if err != nil {
 			return nil, err
 		}
@@ -87,9 +88,6 @@ func CopyWithoutSearchIndexes(ctx context.Context, conn *sql.DB, omitted []strin
 // forgetSearchIndexesTx edits the schema directly. DROP TABLE would read the
 // indexes, and it needs the tokenizer of the CJK index, which can be missing.
 func forgetSearchIndexesTx(ctx context.Context, tx *sql.Tx, omitted []string) error {
-	if len(omitted) == 0 {
-		return nil
-	}
 	if _, err := tx.ExecContext(ctx, "PRAGMA writable_schema = ON"); err != nil {
 		return err
 	}

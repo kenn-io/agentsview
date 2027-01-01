@@ -540,8 +540,24 @@ func Restore(ctx context.Context, path, snapshot, target string, integrityCheck 
 	if err != nil {
 		return nil, err
 	}
-	if err := finishDatabase(ctx, result, manifest.OmittedTables, integrityCheck, progress); err != nil {
-		return nil, err
+	report := func(stage backup.ProgressStage, final bool) {
+		if progress != nil {
+			progress(backup.ProgressEvent{Stage: stage, Final: final})
+		}
+	}
+	// A snapshot without omitted tables is already an exact copy.
+	if len(manifest.OmittedTables) > 0 {
+		if err := finishDatabase(ctx, result, manifest.OmittedTables, report); err != nil {
+			return nil, err
+		}
+	}
+	if integrityCheck {
+		report(backup.ProgressStageIntegrityCheck, false)
+		if err := checkIntegrity(ctx, result.DBPath); err != nil {
+			return nil, err
+		}
+		result.DatabaseIntegrityChecked = true
+		report(backup.ProgressStageIntegrityCheck, true)
 	}
 	if err := keepImageText(ctx, staged, result.DBPath); err != nil {
 		return nil, err
@@ -558,12 +574,7 @@ func Restore(ctx context.Context, path, snapshot, target string, integrityCheck 
 
 // finishDatabase replaces the restored database, which has blank pages in place
 // of the search indexes, with a copy that has neither.
-func finishDatabase(ctx context.Context, restored *backup.RestoreResult, omitted []string, integrityCheck bool, progress func(backup.ProgressEvent)) error {
-	report := func(stage backup.ProgressStage, final bool) {
-		if progress != nil {
-			progress(backup.ProgressEvent{Stage: stage, Final: final})
-		}
-	}
+func finishDatabase(ctx context.Context, restored *backup.RestoreResult, omitted []string, report func(stage backup.ProgressStage, final bool)) error {
 	want, err := databaseStats(ctx, restored.DBPath)
 	if err != nil {
 		return err
@@ -589,14 +600,6 @@ func finishDatabase(ctx context.Context, restored *backup.RestoreResult, omitted
 	}
 	if err := useWAL(ctx, compact); err != nil {
 		return err
-	}
-	if integrityCheck {
-		report(backup.ProgressStageIntegrityCheck, false)
-		if err := checkIntegrity(ctx, compact); err != nil {
-			return err
-		}
-		restored.DatabaseIntegrityChecked = true
-		report(backup.ProgressStageIntegrityCheck, true)
 	}
 	// Opening the old file for writing can leave these beside it.
 	for _, suffix := range []string{"-wal", "-shm"} {

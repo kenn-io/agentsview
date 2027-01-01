@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -167,6 +168,9 @@ func TestRestoreKeepsWhatAgentsViewCannotRebuild(t *testing.T) {
 	for _, statement := range []string{
 		// SQLite stores no sizes for message_trigram_fts, so this name is free.
 		"CREATE TABLE message_trigram_fts_docsize (note TEXT)",
+		"PRAGMA writable_schema = ON",
+		"UPDATE sqlite_master SET sql = replace(sql, 'columnsize=0', 'columnsize = 0') WHERE name = 'message_trigram_fts'",
+		"PRAGMA writable_schema = RESET",
 		"INSERT INTO message_trigram_fts_docsize VALUES ('mine')",
 		"CREATE VIRTUAL TABLE my_fts USING fts5(note, content='')",
 		"INSERT INTO my_fts(rowid, note) VALUES (1, 'heron')",
@@ -184,7 +188,16 @@ func TestRestoreKeepsWhatAgentsViewCannotRebuild(t *testing.T) {
 	runBackup(t, "restore", repository, target, "--integrity-check")
 
 	t.Setenv("AGENTSVIEW_DATA_DIR", target)
-	createBackup(t, filepath.Join(t.TempDir(), "backup of the restored archive"))
+	// This archive has no search indexes yet, so there is nothing to leave out.
+	second := filepath.Join(t.TempDir(), "backup of the restored archive")
+	createBackup(t, second)
+	exact := filepath.Join(t.TempDir(), "exact")
+	runBackup(t, "restore", second, exact, "--integrity-check")
+	original, err := os.ReadFile(clitest.SessionsDBPath(target))
+	require.NoError(t, err)
+	copied, err := os.ReadFile(clitest.SessionsDBPath(exact))
+	require.NoError(t, err)
+	assert.True(t, bytes.Equal(original, copied), "an archive without search indexes must come back unchanged")
 	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	require.NoError(t, err)
 	require.Equal(t, target, cfg.DataDir)
