@@ -34,10 +34,6 @@ type PriorSession struct {
 	// needs them. It takes precedence over Messages; callers own read errors
 	// and any caching needed across reconciliation and later preservation.
 	LoadMessages func(context.Context) ([]db.Message, error)
-	UsageEvents  []db.UsageEvent
-	// LoadUsageEvents optionally supplies retained usage events when a history
-	// policy merges incomplete rotated sources.
-	LoadUsageEvents func(context.Context) ([]db.UsageEvent, error)
 }
 
 func (p *PriorSession) loadMessages(ctx context.Context) error {
@@ -53,22 +49,6 @@ func (p *PriorSession) loadMessages(ctx context.Context) error {
 	}
 	p.Messages = messages
 	p.LoadMessages = nil
-	return nil
-}
-
-func (p *PriorSession) loadUsageEvents(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if p.LoadUsageEvents == nil {
-		return nil
-	}
-	events, err := p.LoadUsageEvents(ctx)
-	if err != nil {
-		return err
-	}
-	p.UsageEvents = events
-	p.LoadUsageEvents = nil
 	return nil
 }
 
@@ -197,10 +177,17 @@ func ReconcileProviderHistory(
 	case parser.AgentForge, parser.AgentDeepSeekTUI, parser.AgentKiro:
 		return reconcileCompactionHistory(ctx, agent, candidate, *prior, options, result)
 	case parser.AgentCopilot:
-		if !candidate.Parsed.Session.IsTruncated {
-			return result, ctx.Err()
+		// When a rotated journal link points to a missing or unusable
+		// predecessor, keep the already-archived session as-is rather than
+		// overwriting complete history or attempting lossy usage merges.
+		if candidate.Parsed.Session.IsTruncated &&
+			(prior.Session.MessageCount > 0 || prior.Session.NextOrdinal > 0) {
+			result.Candidate.Session = prior.Session
+			result.Candidate.Messages = prior.Messages
+			result.Action = HistoryPreserve
+			result.PriorContributed = true
 		}
-		return reconcileCopilotIncompleteJournal(ctx, candidate, *prior, options, result)
+		return result, ctx.Err()
 	case parser.AgentOpenClaw:
 		return reconcileOpenClawSQLiteArchive(
 			ctx, candidate, *prior, options, result,

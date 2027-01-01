@@ -386,9 +386,6 @@ func (w *Writer) writeBatchWithResolver(
 		if agent == parser.AgentForge || agent == parser.AgentDeepSeekTUI || agent == parser.AgentKiro {
 			return hasCompactBoundary(pw.Msgs)
 		}
-		if agent == parser.AgentCopilot {
-			return pw.Sess.IsTruncated
-		}
 		return agent == parser.AgentGrok &&
 			parser.IsGrokAgentHostSourcePath(pw.Sess.File.Path) &&
 			(pw.Sess.TranscriptFidelity == parser.TranscriptFidelitySummary || hasCompactBoundary(pw.Msgs))

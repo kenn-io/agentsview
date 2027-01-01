@@ -259,9 +259,6 @@ func (w *Writer) reconcileProviderHistoryContext(
 				LoadMessages: func(ctx context.Context) ([]db.Message, error) {
 					return store.GetAllMessages(ctx, candidate.Session.ID)
 				},
-				LoadUsageEvents: func(ctx context.Context) ([]db.UsageEvent, error) {
-					return w.archivedUsageEvents(ctx, candidate.Session.ID)
-				},
 			}
 		}
 	}

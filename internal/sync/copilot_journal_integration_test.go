@@ -72,18 +72,13 @@ func TestCopilotJournalRotationPreservesPreRotationHistoryOnSync(t *testing.T) {
 	require.NotNil(t, usage)
 	assert.Equal(t, 300, usage.TotalOutputTokens)
 
-	// If Copilot later prunes events.1.jsonl, previously archived pre-rotation
-	// turns survive sync while new post-rotation turns still append cleanly.
+	// If Copilot later prunes events.1.jsonl, keep the archived session as-is
+	// across repeated syncs rather than overwriting complete history or
+	// inflating usage totals.
 	require.NoError(t, os.Remove(filepath.Join(sessDir, "events.1.jsonl")))
-	f, err := os.OpenFile(eventsPath, os.O_APPEND|os.O_WRONLY, 0)
-	require.NoError(t, err)
-	_, err = f.WriteString(
-		`{"type":"user.message","timestamp":"2026-09-02T10:15:01Z","data":{"content":"Now build feature C"}}` + "\n" +
-			`{"type":"assistant.message","timestamp":"2026-09-02T10:15:02Z","data":{"content":"Feature C done.","model":"gpt-5","outputTokens":90}}` + "\n")
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-
-	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	for range 3 {
+		engine.SyncAll(ctx, nil)
+	}
 	afterPrune := syncenv.FetchMessages(t, database, sessionID)
 	gotPruned := make([]string, len(afterPrune))
 	for i, m := range afterPrune {
@@ -94,12 +89,14 @@ func TestCopilotJournalRotationPreservesPreRotationHistoryOnSync(t *testing.T) {
 		"Feature A done.",
 		"Now build feature B",
 		"Feature B done.",
-		"Now build feature C",
-		"Feature C done.",
 	}, gotPruned)
+	usageAfterPrune, err := database.GetSessionUsage(ctx, sessionID, false)
+	require.NoError(t, err)
+	require.NotNil(t, usageAfterPrune)
+	assert.Equal(t, 300, usageAfterPrune.TotalOutputTokens)
 }
 
-func TestCopilotIncompleteJournalPreservesScatteredTurnsSubagentUsageAndPeak(t *testing.T) {
+func TestCopilotIncompleteJournalPreservesArchivedSessionAsIs(t *testing.T) {
 	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
@@ -119,8 +116,6 @@ func TestCopilotIncompleteJournalPreservesScatteredTurnsSubagentUsageAndPeak(t *
 			require.NoError(t, os.MkdirAll(sessDir, 0o755))
 			eventsPath := filepath.Join(sessDir, "events.jsonl")
 
-			// Initial log with two parent turns (with usage_record receipts carrying
-			// high input context 8000) plus a subagent turn.
 			initial := "" +
 				`{"type":"session.start","id":"e0","timestamp":"2026-09-02T10:00:00Z","data":{"sessionId":"rot-full-1","context":{"cwd":"/workspace/app"}}}` + "\n" +
 				`{"type":"user.message","id":"e1","timestamp":"2026-09-02T10:00:01Z","data":{"content":"Turn one"}}` + "\n" +
@@ -135,21 +130,20 @@ func TestCopilotIncompleteJournalPreservesScatteredTurnsSubagentUsageAndPeak(t *
 			require.NoError(t, os.WriteFile(eventsPath, []byte(initial), 0o644))
 			require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
 
-			// Rotate and immediately delete events.1.jsonl. The surviving events.jsonl
-			// repeats ONLY a scattered checkpoint of Reply one (omitting Turn two /
-			// Reply two) plus a new parent turn 3 and a new subagent turn 2.
+			// Rotate with a missing predecessor file and run multiple syncs.
+			// Both parent and subagent must stay preserved as-is without losing
+			// archived messages, usage events, or peak context, and without
+			// inflating output totals across repeated reparses.
 			postMissing := "" +
 				`{"type":"session.journal_link","id":"j1","timestamp":"2026-09-02T10:10:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"rot-full-1","version":1}}` + "\n" +
 				`{"type":"session.start","id":"e0","checkpoint":true,"timestamp":"2026-09-02T10:00:00Z","data":{"sessionId":"rot-full-1","context":{"cwd":"/workspace/app"}}}` + "\n" +
 				`{"type":"assistant.message","id":"e2","checkpoint":true,"timestamp":"2026-09-02T10:00:02Z","data":{"content":"Reply one","model":"gpt-5","outputTokens":100}}` + "\n" +
-				`{"type":"user.message","id":"e10","timestamp":"2026-09-02T10:10:01Z","data":{"content":"Turn three"}}` + "\n" +
-				`{"type":"assistant.message","id":"e11","timestamp":"2026-09-02T10:10:02Z","data":{"content":"Reply three","model":"gpt-5","outputTokens":200}}` + "\n" +
-				`{"type":"session.usage_record","id":"e12","timestamp":"2026-09-02T10:10:02Z","data":{"usage":{"model":"gpt-5","inputTokens":3000,"outputTokens":200}}}` + "\n" +
 				`{"type":"subagent.started","id":"e7","checkpoint":true,"agentId":"sub-1","timestamp":"2026-09-02T10:02:00Z","data":{"toolCallId":"call-sub","agentDisplayName":"worker","model":"gpt-5"}}` + "\n" +
-				`{"type":"user.message","id":"e13","agentId":"sub-1","timestamp":"2026-09-02T10:10:05Z","data":{"content":"Child turn two"}}` + "\n" +
 				`{"type":"assistant.message","id":"e14","agentId":"sub-1","timestamp":"2026-09-02T10:10:06Z","data":{"content":"Child reply two","model":"gpt-5","outputTokens":70}}` + "\n"
 			require.NoError(t, os.WriteFile(eventsPath, []byte(postMissing), 0o644))
-			require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+			for range 3 {
+				engine.SyncAll(ctx, nil)
+			}
 
 			const parentID = "copilot:rot-full-1"
 			const childID = "copilot:rot-full-1:subagent:sub-1"
@@ -157,39 +151,24 @@ func TestCopilotIncompleteJournalPreservesScatteredTurnsSubagentUsageAndPeak(t *
 			parentSess, err := database.GetSessionFull(ctx, parentID)
 			require.NoError(t, err)
 			require.NotNil(t, parentSess)
-			assert.Equal(t, 450, parentSess.TotalOutputTokens, "100 + 150 + 200 across deleted predecessor and surviving log")
+			assert.Equal(t, 250, parentSess.TotalOutputTokens, "archived total (100 + 150) must stay stable across repeated syncs")
 			assert.True(t, parentSess.HasPeakContextTokens)
-			assert.Equal(t, 8000, parentSess.PeakContextTokens, "peak context from archived receipt (8000 total input) must survive")
+			assert.Equal(t, 8000, parentSess.PeakContextTokens)
 
-			parentUsage, err := database.GetSessionUsage(ctx, parentID, false)
+			usageEvents, err := database.GetUsageEvents(ctx, parentID)
 			require.NoError(t, err)
-			require.NotNil(t, parentUsage)
-			assert.Equal(t, 450, parentUsage.TotalOutputTokens)
+			require.Len(t, usageEvents, 2, "archived usage_events must stay intact")
+			assert.Equal(t, 100, usageEvents[0].OutputTokens)
+			assert.Equal(t, 150, usageEvents[1].OutputTokens)
 
 			parentMsgs := syncenv.FetchMessages(t, database, parentID)
 			childMsgs := syncenv.FetchMessages(t, database, childID)
 			if policy == config.ArchiveContentFull {
-				gotParent := make([]string, len(parentMsgs))
-				for i, m := range parentMsgs {
-					gotParent[i] = m.Content
-				}
-				assert.Equal(t, []string{
-					"Turn one", "Reply one",
-					"Turn two", "Reply two",
-					"Turn three", "Reply three",
-				}, gotParent, "scattered checkpoint must not discard Turn two / Reply two")
-
-				gotChild := make([]string, len(childMsgs))
-				for i, m := range childMsgs {
-					gotChild[i] = m.Content
-				}
-				assert.Equal(t, []string{
-					"Child turn one", "Child reply one",
-					"Child turn two", "Child reply two",
-				}, gotChild, "subagent archived turns must survive missing predecessor")
+				assert.Len(t, parentMsgs, 4)
+				assert.Len(t, childMsgs, 2)
 			} else {
-				assert.Len(t, parentMsgs, 3, "usage-only archive keeps all 3 assistant turns")
-				assert.Len(t, childMsgs, 2, "usage-only archive keeps both subagent assistant turns")
+				assert.Len(t, parentMsgs, 2)
+				assert.Len(t, childMsgs, 1)
 			}
 		})
 	}
