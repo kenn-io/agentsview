@@ -361,7 +361,22 @@ func (fp *Processor) pathNeedsProjectReparse(ctx context.Context,
 		lookupPath = fp.Writer.PathRewriter(path)
 	}
 	project, ok := fp.Writer.DB.GetProjectByAgentPath(ctx, lookupPath, string(agent))
-	return ok && parser.NeedsProjectReparse(project)
+	return ok && fp.projectNeedsRepair(ctx, agent, lookupPath, project)
+}
+
+// An encoded-looking name can also be the actual directory name. Codex
+// derives the project from session_meta. If the current resolver returns
+// the same name, rereading that header cannot repair it. An appended
+// session_meta independently forces a full parse.
+func (fp *Processor) projectNeedsRepair(ctx context.Context, agent parser.AgentType, lookupPath, project string) bool {
+	if !parser.NeedsProjectReparse(project) {
+		return false
+	}
+	if agent != parser.AgentCodex {
+		return true
+	}
+	cwd, branch, ok := fp.Writer.DB.ProjectInputsByAgentPath(ctx, lookupPath, string(agent))
+	return !ok || cwd == "" || parser.ExtractProjectFromCwdWithBranchContext(ctx, cwd, branch) != project
 }
 
 func (fp *Processor) pathNeedsCachedSkipBypass(ctx context.Context,
@@ -1429,7 +1444,8 @@ func (fp *Processor) ProcessProviderFile(
 		policy:          providerSemantics.UnchangedResults,
 		codexIdentities: sessionwrite.IsCodexFormatAgent(file.Agent) && stagedSink == nil,
 	}
-	if !fp.Writer.ForceParse && (file.Agent == parser.AgentClaude || sessionwrite.IsCodexFormatAgent(file.Agent)) {
+	conversation := file.Agent == parser.AgentAntigravityCLI || file.Agent == parser.AgentAntigravity
+	if !fp.Writer.ForceParse && (file.Agent == parser.AgentClaude || sessionwrite.IsCodexFormatAgent(file.Agent) || conversation) {
 		reason := incRes.FullParseReason
 		if reason == "" {
 			switch {
@@ -1441,6 +1457,16 @@ func (fp *Processor) ProcessProviderFile(
 				reason = "cwd filter changed"
 			case sourceForceReplace:
 				reason = "subagent title changed"
+			case conversation:
+				stored, found := fp.Writer.DB.GetFileHashByAgentPath(ctx, fp.Writer.EffectiveSourcePath(file.Path), string(file.Agent))
+				switch {
+				case !found:
+					reason = "new conversation"
+				case stored != fingerprint.Hash:
+					reason = "conversation source changed"
+				default:
+					reason = "conversation metadata refresh"
+				}
 			}
 		}
 		if fp.Writer.ArchiveRebuildIndex != nil && reason == "no single stored session for source" {

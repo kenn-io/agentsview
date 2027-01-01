@@ -1049,6 +1049,12 @@ func callPathFunc(fn func(root, path string) string, root, path string) string {
 func HashJSONLSourceFileContext(
 	ctx context.Context, path string,
 ) (string, error) {
+	return HashJSONLSourcePrefix(ctx, path, -1)
+}
+
+// HashJSONLSourcePrefix hashes the captured bytes of a growing source.
+// A negative size reads through EOF.
+func HashJSONLSourcePrefix(ctx context.Context, path string, size int64) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -1059,8 +1065,15 @@ func HashJSONLSourceFileContext(
 	defer f.Close()
 
 	h := sha256.New()
-	n, err := io.Copy(h, ctxio.Reader{Context: ctx, Reader: f})
+	var r io.Reader = ctxio.Reader{Context: ctx, Reader: f}
+	if size >= 0 {
+		r = io.LimitReader(r, size)
+	}
+	n, err := io.Copy(h, r)
 	parser.RecordContentRead(ctx, n)
+	if err == nil && n < size {
+		err = io.ErrUnexpectedEOF
+	}
 	if err != nil {
 		return "", fmt.Errorf("hash %s: %w", path, err)
 	}
