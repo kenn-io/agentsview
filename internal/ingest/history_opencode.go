@@ -87,9 +87,9 @@ func shouldPreserveOpenCodeFormatArchive(
 	if err := prior.loadMessages(ctx); err != nil {
 		return false, err
 	}
-	if len(prior.Messages) == 0 &&
-		!(sqliteLegacyToV2 && options.ArchiveContent.UsageOnly() &&
-			(prior.Session.MessageCount > 0 || prior.Session.UserMessageCount > 0)) {
+	hasUsageOnlyCounts := sqliteLegacyToV2 && options.ArchiveContent.UsageOnly() &&
+		(prior.Session.MessageCount > 0 || prior.Session.UserMessageCount > 0)
+	if len(prior.Messages) == 0 && !hasUsageOnlyCounts {
 		return false, nil
 	}
 	if storedIsStorageArchive &&
