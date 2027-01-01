@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
@@ -103,25 +104,33 @@ func shouldPreserveOpenCodeFormatArchive(
 				candidate.Session.UserMessageCount < prior.Session.UserMessageCount) {
 			return true, nil
 		}
-		_, currentMessages := db.ProjectSessionForStoragePolicy(
-			db.Session{}, candidate.Messages, options.ArchiveContent,
-		)
-		_, storedMessages := db.ProjectSessionForStoragePolicy(
-			db.Session{}, prior.Messages, options.ArchiveContent,
-		)
-		return OpenCodeUsageOnlyArchiveLooksIncomplete(
-			currentMessages, storedMessages,
+		return openCodeProjectedUsageLooksIncomplete(
+			candidate.Messages, prior.Messages, options.ArchiveContent,
 		), nil
 	}
 	if OpenCodeLegacyArchiveLooksIncomplete(candidate.Messages, prior.Messages) {
 		return true, nil
 	}
 	if sqliteLegacyToV2 {
-		return OpenCodeUsageOnlyArchiveLooksIncomplete(
-			candidate.Messages, prior.Messages,
+		return openCodeProjectedUsageLooksIncomplete(
+			candidate.Messages, prior.Messages, config.ArchiveContentUsage,
 		), nil
 	}
 	return false, nil
+}
+
+func openCodeProjectedUsageLooksIncomplete(
+	parsed, stored []db.Message, policy config.ArchiveContent,
+) bool {
+	_, currentMessages := db.ProjectSessionForStoragePolicy(
+		db.Session{}, parsed, policy,
+	)
+	_, storedMessages := db.ProjectSessionForStoragePolicy(
+		db.Session{}, stored, policy,
+	)
+	return OpenCodeUsageOnlyArchiveLooksIncomplete(
+		currentMessages, storedMessages,
+	)
 }
 
 // IsClaudeFormatTranscript reports whether path is a session-bearing Claude

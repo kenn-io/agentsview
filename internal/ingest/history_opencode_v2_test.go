@@ -286,3 +286,79 @@ func TestReconcileProviderHistoryAllowsRevertOnPre295NativeV2Archive(t *testing.
 		})
 	}
 }
+
+func TestReconcileProviderHistoryAllowsAppendsWhenV1PromptModelOmittedInV2(t *testing.T) {
+	t.Parallel()
+	const virtualPath = "/workspace/.local/share/opencode/opencode.db#ses_prompt_model"
+
+	priorSession := db.Session{
+		ID:            "opencode:ses_prompt_model",
+		Agent:         string(parser.AgentOpenCode),
+		SourceVersion: opencode.SourceVersionV1,
+		FilePath:      new(virtualPath),
+		FileHash:      new("opencode-child:v1:500:500:0:2:2:1111"),
+	}
+	priorMsgs := []db.Message{
+		{
+			Ordinal: 0, Role: "user", Content: "Check repo", ContentLength: 10,
+			SourceUUID: "msg_1", Timestamp: "2026-10-01T10:00:00Z",
+			Model: "claude-sonnet-4-5",
+		},
+		{
+			Ordinal: 1, Role: "assistant", Content: "Initial answer", ContentLength: 14,
+			SourceUUID: "msg_2", Timestamp: "2026-10-01T10:00:01Z",
+			Model: "claude-sonnet-4-5", OutputTokens: 300, HasOutputTokens: true,
+			TokenUsage: []byte(`{"input_tokens":100,"output_tokens":300}`),
+		},
+	}
+
+	appendedV2 := ingest.Candidate{
+		Parsed: parser.ParseResult{
+			Session: parser.ParsedSession{
+				ID:            "opencode:ses_prompt_model",
+				Agent:         parser.AgentOpenCode,
+				SourceVersion: opencode.SourceVersionV2,
+				File:          parser.FileInfo{Path: virtualPath, Hash: "opencode-child:v1:1000:1000:0:4:0:2222"},
+			},
+		},
+		Session: db.Session{
+			ID:            "opencode:ses_prompt_model",
+			Agent:         string(parser.AgentOpenCode),
+			SourceVersion: opencode.SourceVersionV2,
+			FilePath:      new(virtualPath),
+			FileHash:      new("opencode-child:v1:1000:1000:0:4:0:2222"),
+		},
+		Messages: []db.Message{
+			{
+				Ordinal: 0, Role: "user", Content: "Check repo", ContentLength: 10,
+				SourceUUID: "msg_1", Timestamp: "2026-10-01T10:00:00Z",
+			},
+			{
+				Ordinal: 1, Role: "assistant", Content: "Initial answer", ContentLength: 14,
+				SourceUUID: "msg_2", Timestamp: "2026-10-01T10:00:01Z",
+				Model: "claude-sonnet-4-5", OutputTokens: 300, HasOutputTokens: true,
+				TokenUsage: []byte(`{"input_tokens":100,"output_tokens":300}`),
+			},
+			{
+				Ordinal: 2, Role: "user", Content: "Follow-up", ContentLength: 9,
+				SourceUUID: "msg_3", Timestamp: "2026-10-01T10:00:02Z",
+			},
+			{
+				Ordinal: 3, Role: "assistant", Content: "New reply", ContentLength: 9,
+				SourceUUID: "msg_4", Timestamp: "2026-10-01T10:00:03Z",
+				Model: "claude-sonnet-4-5", OutputTokens: 120, HasOutputTokens: true,
+				TokenUsage: []byte(`{"input_tokens":40,"output_tokens":120}`),
+			},
+		},
+	}
+
+	res, err := ingest.ReconcileProviderHistory(
+		t.Context(), appendedV2,
+		&ingest.PriorSession{Session: priorSession, Messages: priorMsgs},
+		ingest.ContentOptions{},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryReplace, res.Action)
+	assert.False(t, res.PriorContributed)
+	assert.Len(t, res.Candidate.Messages, 4)
+}

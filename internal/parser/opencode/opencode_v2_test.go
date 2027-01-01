@@ -1301,3 +1301,95 @@ func TestOpenCodeV2CompactionUsage(t *testing.T) {
 	assert.Equal(t, 9000+1000, sess.PeakContextTokens)
 	assert.Equal(t, 400, sess.TotalOutputTokens)
 }
+
+func TestOpenCodeV2UpgradeFallsBackToV2CopyAndPreservesInterleavedTurns(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unreadable_v1_prompt_keeps_intact_v2_copy", func(t *testing.T) {
+		t.Parallel()
+		path, seed, writer := opencodefixture.NewDB(t)
+		seed.AddProject("project-a", "/workspace/project-a")
+		seed.AddSession("ses_fallback", "project-a", "", "Fallback chat", 1000, 4000)
+
+		// v1 prompt row lost its part row, while v1 assistant reply is intact.
+		seed.AddMessage("msg_01_user", "ses_fallback", 1000, 1000, `{"role":"user"}`)
+		seed.AddMessage("msg_02_asst", "ses_fallback", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","tokens":{"input":100,"output":250,"cache":{"read":0,"write":0}},"cost":0.01}`)
+		seed.AddPart("prt_02a", "msg_02_asst", "ses_fallback", 2000, 2000, `{"type":"text","text":"Legacy answer"}`)
+
+		_, err := writer.ExecContext(t.Context(), `
+			CREATE TABLE session_v2 (
+				id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+				directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+				time_idle INTEGER
+			);
+			INSERT INTO session_v2 VALUES ('ses_fallback','project-a',NULL,'Fallback chat','/workspace/project-a',1000,4000,4000);
+		`)
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), `
+			INSERT INTO session_message VALUES
+				('msg_01_user','ses_fallback','user',1,1000,1000,'{"text":"Intact v2 prompt"}'),
+				('msg_02_asst','ses_fallback','assistant',2,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Legacy answer"}],"tokens":{"input":100,"output":250,"cache":{"read":0,"write":0}},"cost":0.01}')
+		`)
+		require.NoError(t, err)
+
+		sess, msgs, err := parseOpenCodeDBSession(path, "ses_fallback", "host-a")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, "msg_01_user", msgs[0].SourceUUID)
+		assert.Equal(t, "Intact v2 prompt", msgs[0].Content)
+		assert.Equal(t, "msg_02_asst", msgs[1].SourceUUID)
+		assert.Equal(t, 250, sess.TotalOutputTokens)
+	})
+
+	t.Run("interleaved_tool_only_replies_and_repeated_prompts_survive", func(t *testing.T) {
+		t.Parallel()
+		path, seed, writer := opencodefixture.NewDB(t)
+		seed.AddProject("project-a", "/workspace/project-a")
+		seed.AddSession("ses_interleave", "project-a", "", "Interleaved chat", 1000, 6000)
+
+		// v1 has prompt ("continue"), a tool-only assistant reply (empty text),
+		// and a later v1 prompt ("continue") at timestamp 5000.
+		seed.AddMessage("msg_01_user", "ses_interleave", 1000, 1000, `{"role":"user"}`)
+		seed.AddPart("prt_01a", "msg_01_user", "ses_interleave", 1000, 1000, `{"type":"text","text":"continue"}`)
+		seed.AddMessage("msg_02_tool", "ses_interleave", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","tokens":{"input":100,"output":120,"cache":{"read":0,"write":0}},"cost":0.01}`)
+		seed.AddPart("prt_02a", "msg_02_tool", "ses_interleave", 2000, 2000, `{"type":"tool","callID":"call_v1","tool":"read","state":{"status":"completed","input":{"filePath":"a.go"},"output":"ok"}}`)
+		seed.AddMessage("msg_05_user", "ses_interleave", 5000, 5000, `{"role":"user"}`)
+		seed.AddPart("prt_05a", "msg_05_user", "ses_interleave", 5000, 5000, `{"type":"text","text":"final"}`)
+
+		_, err := writer.ExecContext(t.Context(), `
+			CREATE TABLE session_v2 (
+				id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+				directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+				time_idle INTEGER
+			);
+			INSERT INTO session_v2 VALUES ('ses_interleave','project-a',NULL,'Interleaved chat','/workspace/project-a',1000,6000,6000);
+		`)
+		require.NoError(t, err)
+		_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+		require.NoError(t, err)
+		// v2 has distinct-ID messages interleaved BEFORE v1's max timestamp (5000):
+		// a repeated user prompt "continue" and a second tool-only assistant reply.
+		_, err = writer.ExecContext(t.Context(), `
+			INSERT INTO session_message VALUES
+				('msg_01_user','ses_interleave','user',1,1000,1000,'{"text":"continue"}'),
+				('msg_02_tool','ses_interleave','assistant',2,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"tool","id":"call_v1","name":"read","state":{"status":"completed","input":{"filePath":"a.go"},"output":"ok"}}],"tokens":{"input":100,"output":120,"cache":{"read":0,"write":0}},"cost":0.01,"time":{"streamed":2000}}'),
+				('msg_03_v2_user','ses_interleave','user',3,3000,3000,'{"text":"continue"}'),
+				('msg_04_v2_tool','ses_interleave','assistant',4,4000,4000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"tool","id":"call_v2","name":"read","state":{"status":"completed","input":{"filePath":"b.go"},"output":"ok"}}],"tokens":{"input":80,"output":200,"cache":{"read":0,"write":0}},"cost":0.02,"time":{"streamed":4000}}'),
+				('msg_05_user','ses_interleave','user',5,5000,5000,'{"text":"final"}')
+		`)
+		require.NoError(t, err)
+
+		sess, msgs, err := parseOpenCodeDBSession(path, "ses_interleave", "host-a")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		var uuids []string
+		for _, m := range msgs {
+			uuids = append(uuids, m.SourceUUID)
+		}
+		assert.Equal(t, []string{"msg_01_user", "msg_02_tool", "msg_03_v2_user", "msg_04_v2_tool", "msg_05_user"}, uuids)
+		assert.Equal(t, 120+200, sess.TotalOutputTokens)
+	})
+}

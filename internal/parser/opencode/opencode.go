@@ -1412,45 +1412,63 @@ func buildOpenCodeSessionContext(
 				}
 				var legacy []parser.ParsedMessage
 				legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
-				v1IDs := make(map[string]struct{}, len(msgs))
-				var v1MaxCreated int64
-				for _, m := range msgs {
-					v1IDs[m.id] = struct{}{}
-					v1MaxCreated = max(v1MaxCreated, m.timeCreated)
-				}
-				type legacySig struct {
-					role    parser.RoleType
-					content string
-				}
-				legacySigs := make(map[legacySig]struct{}, len(legacy))
+				// Track v1 message IDs represented by decoded legacy rows,
+				// plus compaction-trigger parent IDs whose summary decoded as a
+				// compact boundary. Unreadable v1 rows fall back to intact v2
+				// copies instead of being suppressed by raw table presence.
+				representedV1IDs := make(map[string]struct{}, len(legacy)+4)
 				attachedTimestamps := make(map[int64]struct{})
 				for _, pm := range legacy {
-					legacySigs[legacySig{role: pm.Role, content: pm.Content}] = struct{}{}
+					if base := openCodeV2MessageBaseID(pm.SourceUUID); base != "" {
+						representedV1IDs[base] = struct{}{}
+					}
 					if strings.HasSuffix(pm.SourceUUID, ":attached") && !pm.Timestamp.IsZero() {
 						attachedTimestamps[pm.Timestamp.UnixMilli()] = struct{}{}
 					}
 				}
+				parentByID := make(map[string]string, len(msgs))
+				for _, m := range msgs {
+					if pid := gjson.Get(m.data, "parentID").Str; pid != "" {
+						parentByID[m.id] = pid
+					}
+				}
+				for _, pm := range legacy {
+					if pm.IsCompactBoundary {
+						if pid := parentByID[openCodeV2MessageBaseID(pm.SourceUUID)]; pid != "" {
+							representedV1IDs[pid] = struct{}{}
+						}
+					}
+				}
 				parsed = make([]parser.ParsedMessage, 0, len(legacy)+len(projected))
-				parsed = append(parsed, legacy...)
 				for _, message := range projected {
 					baseID := openCodeV2MessageBaseID(message.SourceUUID)
 					if baseID != "" {
-						if _, migrated := v1IDs[baseID]; migrated {
+						if _, migrated := representedV1IDs[baseID]; migrated {
 							continue
 						}
 					}
-					if !message.Timestamp.IsZero() && message.Timestamp.UnixMilli() <= v1MaxCreated {
-						if _, dup := legacySigs[legacySig{role: message.Role, content: message.Content}]; dup {
+					// OpenCode's v1-to-v2 migration splits synthetic parts out
+					// of v1 user messages into standalone synthetic rows with
+					// new IDs at the parent user message's timestamp. Keep
+					// ordinary prompts, assistant replies, and messages with
+					// tool calls or token usage intact even when content repeats.
+					if message.Role == parser.RoleUser &&
+						message.IsSystem &&
+						!message.IsCompactBoundary &&
+						len(message.ToolCalls) == 0 &&
+						len(message.TokenUsage) == 0 &&
+						!message.Timestamp.IsZero() {
+						if _, sameTS := attachedTimestamps[message.Timestamp.UnixMilli()]; sameTS {
 							continue
 						}
-						if message.Role == parser.RoleUser && message.IsSystem {
-							if _, sameTS := attachedTimestamps[message.Timestamp.UnixMilli()]; sameTS {
-								continue
-							}
-						}
+					}
+					for len(legacy) > 0 && !legacy[0].Timestamp.After(message.Timestamp) {
+						parsed = append(parsed, legacy[0])
+						legacy = legacy[1:]
 					}
 					parsed = append(parsed, message)
 				}
+				parsed = append(parsed, legacy...)
 				usedLegacyForV2 = true
 			}
 		}
