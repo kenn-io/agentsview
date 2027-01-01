@@ -85,16 +85,8 @@ func (s *Server) registerImportRoutes() {
 			return &struct{}{}, nil
 		}, maxBodyBytes(2*importer.BrowserResponseLimit+64<<10))
 
-	localPath := func(ctx huma.Context, next func(huma.Context)) {
-		r, _ := humago.Unwrap(ctx)
-		if !isLocalConnection(r, true) {
-			_ = huma.WriteErr(s.api, ctx, http.StatusForbidden, "Importing by path only works from the computer running AgentsView")
-			return
-		}
-		next(ctx)
-	}
 	s.stream(group, http.MethodPost, "/path", "Import a chat export from a local path", s.humaImportPath,
-		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localPath) })
+		s.onlySameComputer("Importing by path only works from the computer running AgentsView"))
 	s.stream(group, http.MethodPost, "/claude-ai",
 		"Import Claude.ai archive", closeArchiveUpload(s.humaImportClaudeAI),
 		streamJSONResponseSchema("ImporterImportStats"), removeMultipartFiles,

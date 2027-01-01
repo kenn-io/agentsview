@@ -20,6 +20,22 @@ import type {
 import { orvalRequest } from "../../runtime.ts";
 import { orvalFetch } from "../../runtime.ts";
 
+export const getPostApiV1DataBackupFreezeUrl = () => {
+  return `/api/v1/data/backup-freeze`;
+};
+
+/**
+ * @summary Hold archive writes while a backup starts
+ */
+export const postApiV1DataBackupFreeze = async (
+  options?: Parameters<typeof orvalRequest>[1],
+): Promise<Response> => {
+  return orvalRequest<Response>(getPostApiV1DataBackupFreezeUrl(), {
+    ...options,
+    method: "POST",
+  });
+};
+
 export const getPostApiV1DataCompactUrl = () => {
   return `/api/v1/data/compact`;
 };
