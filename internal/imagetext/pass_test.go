@@ -519,17 +519,17 @@ func TestImageTextOldImagesWaitOnBattery(t *testing.T) {
 		require.Contains(t, requests[0], today)
 		require.Contains(t, requests[1], firstOld)
 
-		// The next read takes the preceding screenshot past the 24-hour mark.
+		// Both screenshots are recent when the page is selected.
 		aging := add(3, now.Add(-24*time.Hour+time.Second))
 		next := add(4, now)
 		require.NoError(t, manager.Run(ctx))
-		require.Len(t, requests, 3)
+		require.Len(t, requests, 4)
 		require.Contains(t, requests[2], next)
+		require.Contains(t, requests[3], aging)
 
 		battery = false
 		require.NoError(t, manager.Run(ctx))
 		require.Len(t, requests, 5)
-		require.Contains(t, requests[3], aging)
 		require.Contains(t, requests[4], last)
 	})
 }

@@ -29,6 +29,8 @@ type Manager struct {
 // passBudget bounds when a pass starts requests; the reader's timeout bounds the one in flight.
 var passBudget = 2 * time.Minute
 
+const pageSize = 20
+
 func (m *Manager) Run(ctx context.Context) error {
 	if err := m.DB.BackfillImageTextOccurrences(ctx); err != nil {
 		return err
@@ -38,24 +40,26 @@ func (m *Manager) Run(ctx context.Context) error {
 	if m.Processor != "" {
 		identity.Fingerprint = m.Processor
 	}
-	// Recheck age before each read, but defer newly due retries to the next pass.
+	// Refresh ages each page, but defer newly due retries to the next pass.
 	retryCutoff := time.Now()
 	for {
-		pending, recent, err := m.DB.PendingImageText(ctx, identity.Fingerprint, time.Now(), retryCutoff, 1)
+		pending, recent, err := m.DB.PendingImageText(ctx, identity.Fingerprint, time.Now(), retryCutoff, pageSize)
 		if err != nil || len(pending) == 0 {
 			return err
 		}
-		if recent == 0 && m.OnBattery != nil && m.OnBattery() {
-			return nil
-		}
-		if !time.Now().Before(deadline) {
-			return nil
-		}
-		if err := m.processImage(ctx, identity, pending[0]); err != nil {
-			if errors.Is(err, errReaderNotReady) || errors.Is(err, errReaderLost) {
+		for i, hash := range pending {
+			if i >= recent && m.OnBattery != nil && m.OnBattery() {
 				return nil
 			}
-			return err
+			if !time.Now().Before(deadline) {
+				return nil
+			}
+			if err := m.processImage(ctx, identity, hash); err != nil {
+				if errors.Is(err, errReaderNotReady) || errors.Is(err, errReaderLost) {
+					return nil
+				}
+				return err
+			}
 		}
 	}
 }
