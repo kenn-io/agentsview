@@ -7233,7 +7233,27 @@ func (e *Engine) discoveredFileEffectiveMtime(
 		}
 		root := filepath.Dir(filepath.Dir(file.Path))
 		if filepath.Base(file.Path) == "events.jsonl" {
-			root = filepath.Dir(root)
+			sessDir := filepath.Dir(file.Path)
+			root = filepath.Dir(filepath.Dir(sessDir))
+			if dirInfo, err := os.Stat(sessDir); err == nil {
+				changeTime, _ := filestat.ChangeTime(sessDir, dirInfo)
+				mtime = max(mtime, dirInfo.ModTime().UnixNano(), changeTime)
+			}
+			if entries, err := os.ReadDir(sessDir); err == nil {
+				for _, entry := range entries {
+					name := entry.Name()
+					if name == "events.jsonl" || (name != "workspace.yaml" && !strings.HasSuffix(name, ".jsonl")) {
+						continue
+					}
+					siblingPath := filepath.Join(sessDir, name)
+					info, err := os.Lstat(siblingPath)
+					if err != nil || !info.Mode().IsRegular() {
+						continue
+					}
+					changeTime, _ := filestat.ChangeTime(siblingPath, info)
+					mtime = max(mtime, info.ModTime().UnixNano(), changeTime)
+				}
+			}
 		}
 		storePath := filepath.Join(root, "session-store.db")
 		for _, path := range []string{storePath, storePath + "-wal", root} {

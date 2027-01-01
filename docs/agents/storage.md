@@ -49,11 +49,11 @@ Dashboard analytics and report scans, change stream reads, and other
 multi-second scans over message or usage rows use the bulk lane. Page-level
 reads such as session lists, stats, project lists, and sidebar reads stay
 outside it, as do reads scoped to one session. Usage updates of at most 64
-sessions and counts over at most 65 plan rows also stay outside the lane.
-The lane uses `AcquireBulkRead`
-and allows at most three reader connections. Each holder uses one reader
-connection at a time. Validate input before acquiring a permit. Release it
-before waiting for another bulk reader or doing host git/GitHub lookups.
+sessions and counts over at most 65 plan rows also stay outside the lane. The
+lane uses `AcquireBulkRead` and allows at most three reader connections. Each
+holder uses one reader connection at a time. Validate input before acquiring a
+permit. Release it before waiting for another bulk reader or doing host
+git/GitHub lookups.
 
 `DB.Search`, archive-wide FTS content searches, and the word lookup in
 archive-wide hybrid searches share three FTS slots. Archive-wide substring,
@@ -602,10 +602,10 @@ A re-read source replaces the archived messages it no longer has, unless the
 source itself holds the compaction that removed them. A shorter source alone
 proves nothing: an edit, a rewind, or an older copy looks the same.
 
-Grok CLI 2.x, Forge, and CodeWhale (DeepSeek TUI) follow this rule in
-`ingest.ReconcileProviderHistory`. Grok gives its prompts stable IDs. Forge and
-CodeWhale save no IDs, so `reconcileCompactedArchive` freezes the archive at
-each new summary instead of guessing which messages were removed:
+Grok CLI 2.x, Forge, CodeWhale (DeepSeek TUI), and Kiro CLI follow this rule in
+`ingest.ReconcileProviderHistory`. Grok gives its prompts stable IDs. Forge,
+CodeWhale, and Kiro save no IDs, so `reconcileCompactedArchive` freezes the
+archive at each new summary instead of guessing which messages were removed:
 
 - Everything archived so far stays. The summary and what follows it go behind
   it, and later syncs replace only that part.
@@ -2060,10 +2060,10 @@ own metadata, which is why the docs below call the database a mirror.
   with no row at `v` or later (`vanishedRowsDeleteSQL`), then session rows. Do
   not delete older rows whose key the push rewrote; `final=1` reads already
   collapse them, and deleting them writes patch rows. A push of a changed
-  session keeps the rows of its leading messages that the hashes on its session
-  row show are unchanged, and limits that delete, in the tables listed in
-  `messageOrdinalColumn`, to ordinals after the last kept one. A
-  change to how a push renders a row in those tables must change
+  session keeps the rows of its leading messages that the hashes on its
+  session row show are unchanged, and limits that delete, in the tables listed
+  in `messageOrdinalColumn`, to ordinals after the last kept one. A change to
+  how a push renders a row in those tables must change
   `messageRowsFingerprints` with it, or appends will keep stale rows. A push
   also takes a kept message's usage from the mirror's snapshot
   (`insertCarriedSnapshots`), so every field of the snapshot's usage message
@@ -2297,25 +2297,25 @@ TEST_PG_URL="postgres://user:pass@host:5432/dbname?sslmode=disable" \
 
 When `[image_text]` is enabled, the daemon extracts text from retained inline
 and offloaded tool-result images and prompt screenshots. With `local = true`,
-the first pass chooses GLM-OCR on Apple silicon or when `nvidia-smi` reports
-a visible NVIDIA card, and PP-OCRv6 tiny otherwise. Kennembed runs that model
-until the daemon restarts. Without `local`, the daemon calls the configured
-vLLM service. Tiny skips images with text from another reader. GLM-OCR rereads
-images tiny read.
+the first pass chooses GLM-OCR on Apple silicon or when `nvidia-smi` reports a
+visible NVIDIA card, and PP-OCRv6 tiny otherwise. Kennembed runs that model
+until the daemon restarts. Without `local`, the daemon calls the configured vLLM
+service. Tiny skips images with text from another reader. GLM-OCR rereads images
+tiny read.
 
-Data version 234 prevents older builds from modifying archives whose prompt-image
-text they cannot maintain. The daemon
-caches normalized text by decoded image hash and processor identity, and tracks
-current occurrences in the same transaction as messages and tool results. The
-first enabled pass scans one session per transaction so sync can write between
-sessions. A restart resumes the scan after the last saved session. A full rebuild
-starts an unfinished scan over. Image reading starts when the scan finishes.
+Data version 234 prevents older builds from modifying archives whose
+prompt-image text they cannot maintain. The daemon caches normalized text by
+decoded image hash and processor identity, and tracks current occurrences in the
+same transaction as messages and tool results. The first enabled pass scans one
+session per transaction so sync can write between sessions. A restart resumes
+the scan after the last saved session. A full rebuild starts an unfinished scan
+over. Image reading starts when the scan finishes.
 
 `paused = true` cancels the occurrence scan or current request and survives
-restarts. The interrupted screenshot stays eligible for a later pass.
-Pausing keeps cached text and mirror matches. `PUT /api/v1/image-text` saves
-`paused` and applies it without a restart. Turning on also saves `enabled`
-and, when no endpoint is set, `local`.
+restarts. The interrupted screenshot stays eligible for a later pass. Pausing
+keeps cached text and mirror matches. `PUT /api/v1/image-text` saves `paused`
+and applies it without a restart. Turning on also saves `enabled` and, when no
+endpoint is set, `local`.
 
 Extraction passes start requests for two minutes; each request stops after
 Docbank's timeout. Each image is read from a copy whose bytes match its hash,

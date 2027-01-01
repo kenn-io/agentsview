@@ -29,6 +29,7 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 		{"Forge usage", parser.AgentForge, config.ArchiveContentUsage, false},
 		{"Forge usage to full", parser.AgentForge, config.ArchiveContentUsage, true},
 		{"CodeWhale", parser.AgentDeepSeekTUI, config.ArchiveContentFull, false},
+		{"Kiro", parser.AgentKiro, config.ArchiveContentFull, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -51,7 +52,7 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 							answer = "Done."
 						}
 						output := 1 + random.IntN(50)
-						if tc.agent == parser.AgentDeepSeekTUI {
+						if tc.agent == parser.AgentDeepSeekTUI || tc.agent == parser.AgentKiro {
 							output = 0
 						}
 						spent += output
@@ -63,12 +64,18 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 					case n < 7: // A compaction.
 						summaries++
 						text := fmt.Sprintf("summary %d", summaries)
-						if tc.agent == parser.AgentForge {
+						switch tc.agent {
+						case parser.AgentForge:
 							if random.IntN(6) == 0 {
 								text = "summary 1"
 							}
 							source = compactForge(random, source, text)
-						} else {
+						case parser.AgentKiro:
+							if random.IntN(6) == 0 {
+								text = "summary 1"
+							}
+							source = compactKiro(random, source, text, summaries)
+						default:
 							source = compactCodeWhale(random, source, text)
 						}
 					default: // A sync, read twice.
@@ -157,6 +164,45 @@ func TestForgeSummaryUsageIsSessionTotal(t *testing.T) {
 	}
 }
 
+// Kiro never stored compaction summaries as user prompts. An archived prompt
+// whose text matches a later latest_summary must stay a normal prompt and must
+// not cause intervening replies to be discarded.
+func TestKiroSummaryMatchingArchivedPromptKeepsInterveningReplies(t *testing.T) {
+	t.Parallel()
+	archive := []db.Message{
+		compactionRow("user", "Recap the plan", 0),
+		compactionRow("assistant", "Step one is ready.", 0),
+		compactionRow("user", "Run the build", 0),
+		compactionRow("assistant", "Build succeeded.", 0),
+	}
+	summary := compactionSummary("Recap the plan", 0)
+	summary.Timestamp = "2026-06-01T10:05:00Z"
+	source := []db.Message{
+		summary,
+		compactionRow("user", "Ship it", 0),
+	}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), ingest.Candidate{
+		Session:  db.Session{ID: "kiro:match-prompt", Agent: string(parser.AgentKiro)},
+		Messages: source,
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentKiro}},
+	}, &ingest.PriorSession{Messages: archive}, ingest.ContentOptions{ArchiveContent: config.ArchiveContentFull})
+	require.NoError(t, err)
+	got := make([]string, len(result.Candidate.Messages))
+	for i, m := range result.Candidate.Messages {
+		got[i] = m.Content
+	}
+	require.Equal(t, []string{
+		"Recap the plan",
+		"Step one is ready.",
+		"Run the build",
+		"Build succeeded.",
+		"Recap the plan",
+		"Ship it",
+	}, got)
+	require.False(t, result.Candidate.Messages[0].IsCompactBoundary)
+	require.True(t, result.Candidate.Messages[4].IsCompactBoundary)
+}
+
 func compactionRow(role, text string, output int) db.Message {
 	m := db.Message{Role: role, Content: text}
 	if output > 0 {
@@ -211,6 +257,20 @@ func compactCodeWhale(random *rand.Rand, source []db.Message, text string) []db.
 		copies[0].Content = strings.TrimSuffix(copies[0].Content, ".")
 	}
 	return slices.Concat(copies, source[tail:], []db.Message{compactionSummary(text, 0)})
+}
+
+// compactKiro replaces the previous latest_summary with one new summary in
+// front of any kept recent tail of history (possibly empty), carrying its
+// RequestMetadata timestamp.
+func compactKiro(random *rand.Rand, source []db.Message, text string, seq int) []db.Message {
+	messages := slices.DeleteFunc(slices.Clone(source), func(m db.Message) bool { return m.IsCompactBoundary })
+	if len(messages) == 0 {
+		return source
+	}
+	tail := random.IntN(len(messages) + 1)
+	sum := compactionSummary(text, 0)
+	sum.Timestamp = fmt.Sprintf("2026-06-01T10:%02d:00Z", seq)
+	return slices.Concat([]db.Message{sum}, messages[tail:])
 }
 
 func sameContents(a, b []db.Message) bool {

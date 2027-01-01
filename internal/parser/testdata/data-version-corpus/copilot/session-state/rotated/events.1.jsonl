@@ -1,0 +1,3 @@
+{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"rotated","context":{"cwd":"/workspace/demo"}}}
+{"type":"user.message","timestamp":"2026-09-01T10:00:01Z","data":{"content":"Before rotation"}}
+{"type":"assistant.message","timestamp":"2026-09-01T10:00:02Z","data":{"content":"First reply","model":"gpt-5","outputTokens":40}}

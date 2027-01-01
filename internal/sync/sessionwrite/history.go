@@ -245,7 +245,9 @@ func (w *Writer) reconcileProviderHistoryContext(
 	var prior *ingest.PriorSession
 	if candidate.Parsed.Session.KeepStoredGroupKey || ingest.IsEmptiedTranscript(candidate) ||
 		agent == parser.AgentGrok || agent == parser.AgentQwenPaw ||
-		agent == parser.AgentForge || agent == parser.AgentDeepSeekTUI {
+		agent == parser.AgentForge || agent == parser.AgentDeepSeekTUI ||
+		agent == parser.AgentKiro ||
+		(agent == parser.AgentCopilot && candidate.Parsed.Session.IsTruncated) {
 		store := w.historyStore()
 		stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 		if err != nil {

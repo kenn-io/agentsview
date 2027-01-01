@@ -383,8 +383,11 @@ func (w *Writer) writeBatchWithResolver(
 		if len(pw.Msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
 			return true
 		}
-		if agent == parser.AgentForge || agent == parser.AgentDeepSeekTUI {
+		if agent == parser.AgentForge || agent == parser.AgentDeepSeekTUI || agent == parser.AgentKiro {
 			return hasCompactBoundary(pw.Msgs)
+		}
+		if agent == parser.AgentCopilot {
+			return pw.Sess.IsTruncated
 		}
 		return agent == parser.AgentGrok &&
 			parser.IsGrokAgentHostSourcePath(pw.Sess.File.Path) &&

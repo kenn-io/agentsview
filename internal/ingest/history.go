@@ -174,8 +174,13 @@ func ReconcileProviderHistory(
 	}
 
 	switch agent {
-	case parser.AgentForge, parser.AgentDeepSeekTUI:
+	case parser.AgentForge, parser.AgentDeepSeekTUI, parser.AgentKiro:
 		return reconcileCompactionHistory(ctx, agent, candidate, *prior, options, result)
+	case parser.AgentCopilot:
+		if !candidate.Parsed.Session.IsTruncated {
+			return result, ctx.Err()
+		}
+		return reconcileCopilotIncompleteJournal(ctx, candidate, *prior, options, result)
 	case parser.AgentOpenClaw:
 		return reconcileOpenClawSQLiteArchive(
 			ctx, candidate, *prior, options, result,

@@ -38,7 +38,9 @@ const (
 	copilotEventSubagentStarted = "subagent.started"
 	copilotEventSkillInvoked    = "skill.invoked"
 	copilotEventSkillInvokedRef = "skill.invoked_ref"
+	copilotEventJournalLink     = "session.journal_link"
 
+	maxCopilotJournalChain     = 64
 	copilotUnownedStoreColumns = "'', 0"
 )
 
@@ -95,6 +97,13 @@ func newCopilotSessionBuilder() *copilotSessionBuilder {
 
 // processLine handles a single non-empty, valid JSON line.
 func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
+	kind := gjson.Get(line, "type").Str
+	if kind == copilotEventJournalLink {
+		// Journal links are rotation framing metadata, not conversation events;
+		// their timestamp must not shift session startedAt/endedAt.
+		return
+	}
+
 	ts := parser.ParseTimestamp(gjson.Get(line, "timestamp").Str)
 	if !ts.IsZero() {
 		if b.startedAt.IsZero() {
@@ -104,7 +113,6 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 	}
 
 	data := gjson.Get(line, "data")
-	kind := gjson.Get(line, "type").Str
 	agentID := gjson.Get(line, "agentId").Str
 	// Receipts and shutdowns describe one ledger for the entire file. Choose
 	// its source once, before assigning requests to individual conversations.
@@ -835,6 +843,162 @@ func readCopilotWorkspaceName(eventsPath string) string {
 	return parser.Truncate(strings.ReplaceAll(name, "\n", " "), 300)
 }
 
+func validCopilotJournalFilename(name string) bool {
+	return name != "" && name != "." && name != ".." &&
+		filepath.Base(name) == name &&
+		!strings.ContainsAny(name, `/\`)
+}
+
+func resolveCopilotJournalLink(eventsPath, prevName string) (string, bool) {
+	if filepath.Base(eventsPath) != "events.jsonl" || !validCopilotJournalFilename(prevName) {
+		return "", false
+	}
+	return filepath.Join(filepath.Dir(eventsPath), prevName), true
+}
+
+func isRegularCopilotFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+type copilotJournalSegmentHeader struct {
+	prevFile      string
+	linkSessionID string
+	sessionID     string
+}
+
+func readCopilotJournalSegmentHeader(ctx context.Context, path string) (copilotJournalSegmentHeader, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return copilotJournalSegmentHeader{}, err
+	}
+	defer f.Close()
+	lr := parser.NewLineReaderContext(ctx, f, parser.MaxLineSize)
+	defer parser.ReleaseLineReader(lr)
+	var hdr copilotJournalSegmentHeader
+	for {
+		line, ok := lr.Next()
+		if !ok {
+			break
+		}
+		if !gjson.Valid(line) {
+			continue
+		}
+		switch gjson.Get(line, "type").Str {
+		case copilotEventJournalLink:
+			if hdr.prevFile == "" {
+				if prev := gjson.Get(line, "data.previousFile").Str; validCopilotJournalFilename(prev) {
+					hdr.prevFile = prev
+					hdr.linkSessionID = gjson.Get(line, "data.sessionId").Str
+				}
+			}
+		case copilotEventSessionStart:
+			if hdr.sessionID == "" {
+				hdr.sessionID = gjson.Get(line, "data.sessionId").Str
+			}
+		}
+		if hdr.prevFile != "" && hdr.sessionID != "" {
+			break
+		}
+	}
+	if err := lr.Err(); err != nil {
+		return copilotJournalSegmentHeader{}, err
+	}
+	return hdr, nil
+}
+
+func copilotJournalSessionIDMatches(expected, candidate string) bool {
+	return expected == "" || candidate == "" || expected == candidate
+}
+
+func copilotCheckpointKey(line string) string {
+	kind := gjson.Get(line, "type").Str
+	if kind == "" || kind == copilotEventJournalLink {
+		return ""
+	}
+	ts := gjson.Get(line, "timestamp").Str
+	data := gjson.Get(line, "data")
+	switch kind {
+	case copilotEventSessionStart:
+		return kind + "\x00" + ts + "\x00" + data.Get("sessionId").Str
+	case copilotEventUserMessage:
+		return kind + "\x00" + ts + "\x00" + strings.TrimSpace(data.Get("content").Str)
+	case copilotEventAssistantMsg:
+		return fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%d",
+			kind, ts, strings.TrimSpace(data.Get("content").Str),
+			strings.TrimSpace(data.Get("reasoningText").Str),
+			data.Get("outputTokens").Int())
+	case copilotEventToolStart, copilotEventToolComplete:
+		return kind + "\x00" + ts + "\x00" + data.Get("toolCallId").Str
+	case copilotEventUsageRecord:
+		return kind + "\x00" + ts + "\x00" + data.Get("usage").Raw
+	case copilotEventSessionShutdown:
+		return kind + "\x00" + ts + "\x00" + data.Raw
+	default:
+		return kind + "\x00" + ts + "\x00" + data.Raw
+	}
+}
+
+// resolveCopilotJournalChain follows session.journal_link backwards from a
+// directory-layout events.jsonl file and returns the readable chain ordered
+// oldest to newest (always ending with path), plus whether the chain stopped
+// early because a linked predecessor was missing or unusable. Links must name a
+// regular file in the same directory belonging to the same session; missing
+// predecessors, conflicting session IDs, symlinks, cycles, and chains beyond
+// maxCopilotJournalChain stop traversal safely.
+func resolveCopilotJournalChain(ctx context.Context, path string) ([]string, bool, error) {
+	if filepath.Base(path) != "events.jsonl" {
+		return []string{path}, false, nil
+	}
+	curHdr, err := readCopilotJournalSegmentHeader(ctx, path)
+	if err != nil {
+		return nil, false, fmt.Errorf("reading copilot journal link %s: %w", path, err)
+	}
+	expectedSessionID := parser.FirstNonEmptyJSONLString(curHdr.sessionID, curHdr.linkSessionID)
+	chain := []string{path}
+	visited := map[string]bool{filepath.Clean(path): true}
+	incomplete := false
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		if curHdr.prevFile == "" {
+			break
+		}
+		if len(chain) >= maxCopilotJournalChain {
+			incomplete = true
+			break
+		}
+		prevPath, ok := resolveCopilotJournalLink(path, curHdr.prevFile)
+		if !ok {
+			incomplete = true
+			break
+		}
+		cleanPrev := filepath.Clean(prevPath)
+		if visited[cleanPrev] || !isRegularCopilotFile(prevPath) {
+			incomplete = true
+			break
+		}
+		prevHdr, err := readCopilotJournalSegmentHeader(ctx, prevPath)
+		if err != nil {
+			return nil, false, fmt.Errorf("reading copilot journal link %s: %w", prevPath, err)
+		}
+		if !copilotJournalSessionIDMatches(expectedSessionID, prevHdr.sessionID) ||
+			!copilotJournalSessionIDMatches(expectedSessionID, prevHdr.linkSessionID) {
+			incomplete = true
+			break
+		}
+		if expectedSessionID == "" {
+			expectedSessionID = parser.FirstNonEmptyJSONLString(prevHdr.sessionID, prevHdr.linkSessionID)
+		}
+		visited[cleanPrev] = true
+		chain = append(chain, prevPath)
+		curHdr = prevHdr
+	}
+	slices.Reverse(chain)
+	return chain, incomplete, nil
+}
+
 func (p *copilotProvider) parseSessions(ctx context.Context,
 	path, machine, storePath string,
 ) ([]parser.ParseResult, error) {
@@ -846,29 +1010,21 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 		return nil, fmt.Errorf("stat %s: %w", path, err)
 	}
 
-	f, err := os.Open(path)
+	chain, incomplete, err := resolveCopilotJournalChain(ctx, path)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", path, err)
+		return nil, err
 	}
-	defer f.Close()
 
-	lr := parser.NewLineReaderContext(ctx, f, parser.MaxLineSize)
-	defer parser.ReleaseLineReader(lr)
 	b := newCopilotSessionBuilder()
-
-	for {
-		line, ok := lr.Next()
-		if !ok {
-			break
+	skippedLines := 0
+	seenIDs := make(map[string]bool)
+	seenKeys := make(map[string]bool)
+	for _, segPath := range chain {
+		segSkipped, err := p.parseJournalSegment(ctx, segPath, b, seenIDs, seenKeys)
+		if err != nil {
+			return nil, err
 		}
-		if !gjson.Valid(line) {
-			continue
-		}
-		b.processLine(ctx, line)
-	}
-
-	if err := lr.Err(); err != nil {
-		return nil, fmt.Errorf("reading copilot %s: %w", path, err)
+		skippedLines += segSkipped
 	}
 
 	// Filter: require at least one user or assistant message.
@@ -919,7 +1075,8 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 		}
 	}
 	sessionID := "copilot:" + rawSessionID
-	file := parser.FileInfo{Path: path, Size: info.Size(), Mtime: info.ModTime().UnixNano()}
+	compSize, compMtime := copilotCompositeFileStat(path, info, chain[:len(chain)-1])
+	file := parser.FileInfo{Path: path, Size: compSize, Mtime: compMtime}
 	b.name = readCopilotWorkspaceName(path)
 	// In split sessions the parent owns the inclusive shutdown totals.
 	// Each session adds only its own uncovered message output.
@@ -932,7 +1089,8 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 			results[0].Session.TotalOutputTokens, results[0].Session.HasTotalOutputTokens = total, true
 		}
 	}
-	results[0].Session.MalformedLines = lr.SkippedLines()
+	results[0].Session.MalformedLines = skippedLines
+	results[0].Session.IsTruncated = incomplete
 	if len(b.children) == 0 {
 		return results, nil
 	}
@@ -961,6 +1119,58 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 		return strings.Compare(a.Session.ID, b.Session.ID)
 	})
 	return results, nil
+}
+
+func (p *copilotProvider) parseJournalSegment(
+	ctx context.Context, path string, b *copilotSessionBuilder,
+	seenIDs, seenKeys map[string]bool,
+) (int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, fmt.Errorf("open %s: %w", path, err)
+	}
+	defer f.Close()
+
+	lr := parser.NewLineReaderContext(ctx, f, parser.MaxLineSize)
+	defer parser.ReleaseLineReader(lr)
+	var segIDs []string
+	var segKeys []string
+	for {
+		line, ok := lr.Next()
+		if !ok {
+			break
+		}
+		if !gjson.Valid(line) {
+			continue
+		}
+		eventID := gjson.Get(line, "id").Str
+		eventKey := copilotCheckpointKey(line)
+		// Suppress checkpoint replay copies only when an earlier segment
+		// already covered that event; keep uncovered checkpoints if the
+		// predecessor was missing or only partially intact.
+		if gjson.Get(line, "checkpoint").Bool() {
+			if (eventID != "" && seenIDs[eventID]) || (eventKey != "" && seenKeys[eventKey]) {
+				continue
+			}
+		}
+		b.processLine(ctx, line)
+		if eventID != "" {
+			segIDs = append(segIDs, eventID)
+		}
+		if eventKey != "" {
+			segKeys = append(segKeys, eventKey)
+		}
+	}
+	if err := lr.Err(); err != nil {
+		return 0, fmt.Errorf("reading copilot %s: %w", path, err)
+	}
+	for _, id := range segIDs {
+		seenIDs[id] = true
+	}
+	for _, k := range segKeys {
+		seenKeys[k] = true
+	}
+	return lr.SkippedLines(), nil
 }
 
 func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {

@@ -210,3 +210,67 @@ func TestParseKiroSQLiteToolResults(t *testing.T) {
 	assert.Equal(t, "errored", cancelled.Status)
 	assert.Equal(t, "Cancelled", cancelled.DecodedContent())
 }
+
+func TestParseKiroSQLiteSessionWithLatestSummary(t *testing.T) {
+	t.Parallel()
+	t.Run("summary before retained history", func(t *testing.T) {
+		t.Parallel()
+		path, db := newKiroSQLiteTestDB(t)
+		seedKiroSQLiteSession(t, db, "/workspace/app", "compacted-1", `{
+			"latest_summary": [
+				"Summary of earlier refactoring steps.",
+				{"request_id": "req-sum-1", "stream_end_timestamp_ms": 1779012050000}
+			],
+			"history": [
+				{
+					"user": {"content": {"Prompt": {"prompt": "Continue with tests"}}, "timestamp": "2026-05-17T10:01:00Z"},
+					"assistant": {"Response": {"content": "Running tests now."}},
+					"request_metadata": {"stream_end_timestamp_ms": 1779012070000}
+				}
+			]
+		}`, 1779012000000, 1779012070000)
+
+		sess, msgs, err := parseKiroSQLiteSession(t.Context(), path, "compacted-1", "test")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		assert.Equal(t, "Continue with tests", sess.FirstMessage)
+		assert.Equal(t, 1, sess.UserMessageCount)
+		assert.Equal(t, 3, sess.MessageCount)
+		require.Len(t, msgs, 3)
+
+		assert.True(t, msgs[0].IsCompactBoundary)
+		assert.True(t, msgs[0].IsSystem)
+		assert.Equal(t, "Summary of earlier refactoring steps.", msgs[0].Content)
+		assert.Equal(t, int64(1779012050000), msgs[0].Timestamp.UnixMilli())
+		assert.Equal(t, 0, msgs[0].Ordinal)
+
+		assert.Equal(t, parser.RoleUser, msgs[1].Role)
+		assert.Equal(t, "Continue with tests", msgs[1].Content)
+		assert.Equal(t, 1, msgs[1].Ordinal)
+
+		assert.Equal(t, parser.RoleAssistant, msgs[2].Role)
+		assert.Equal(t, "Running tests now.", msgs[2].Content)
+		assert.Equal(t, 2, msgs[2].Ordinal)
+	})
+
+	t.Run("summary with empty drained history", func(t *testing.T) {
+		t.Parallel()
+		path, db := newKiroSQLiteTestDB(t)
+		seedKiroSQLiteSession(t, db, "/workspace/app", "compacted-empty", `{
+			"latest_summary": [
+				"Summary after full drain.",
+				{"stream_end_timestamp_ms": 1779012090000}
+			],
+			"history": []
+		}`, 1779012000000, 1779012090000)
+
+		sess, msgs, err := parseKiroSQLiteSession(t.Context(), path, "compacted-empty", "test")
+		require.NoError(t, err)
+		require.NotNil(t, sess, "a compacted session with latest_summary and empty history must still parse")
+		assert.Equal(t, 0, sess.UserMessageCount)
+		assert.Equal(t, 1, sess.MessageCount)
+		require.Len(t, msgs, 1)
+		assert.True(t, msgs[0].IsCompactBoundary)
+		assert.Equal(t, "Summary after full drain.", msgs[0].Content)
+	})
+}

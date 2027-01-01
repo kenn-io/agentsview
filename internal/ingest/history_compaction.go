@@ -31,7 +31,7 @@ const maxCodeWhaleMovedFront = 3
 // one. CodeWhale has one summary, and the copies it kept stand in front of it.
 func reconcileCompactedArchive(
 	ctx context.Context, candidate Candidate, prior PriorSession,
-	options ContentOptions, result HistoryResult, copiesInFront bool,
+	options ContentOptions, result HistoryResult, copiesInFront, legacyPromptSummaries bool,
 ) (HistoryResult, error) {
 	fresh := candidate.Messages
 	last := lastCompactBoundary(fresh)
@@ -54,7 +54,7 @@ func reconcileCompactedArchive(
 		})
 	}
 
-	if !slices.ContainsFunc(archived, isCompactBoundary) {
+	if legacyPromptSummaries && !slices.ContainsFunc(archived, isCompactBoundary) {
 		archived = markPromptSummaries(archived, fresh)
 	}
 	history := newCompactionHistory(archived, fresh)
@@ -175,11 +175,12 @@ const codeWhaleMark = "\n" + deepseektui.CodeWhaleCheckpointMark
 
 // compactionHistory relates the summaries in the archive to those in the source.
 type compactionHistory struct {
-	archived  []db.Message
-	summaries []int // positions in the source
-	texts     []string
-	marks     int // summaries in the archive
-	lastMark  int // position of the last one, or -1
+	archived   []db.Message
+	summaries  []int // positions in the source
+	texts      []string
+	timestamps []string
+	marks      int // summaries in the archive
+	lastMark   int // position of the last one, or -1
 }
 
 func newCompactionHistory(archived, fresh []db.Message) *compactionHistory {
@@ -188,6 +189,7 @@ func newCompactionHistory(archived, fresh []db.Message) *compactionHistory {
 		if m.IsCompactBoundary {
 			h.summaries = append(h.summaries, i)
 			h.texts = append(h.texts, db.SanitizeUTF8(m.Content))
+			h.timestamps = append(h.timestamps, m.Timestamp)
 		}
 	}
 	for _, m := range archived {
@@ -241,18 +243,22 @@ func (h *compactionHistory) latest() int {
 		return -1
 	}
 	text := h.archived[h.lastMark].Content
+	ts := h.archived[h.lastMark].Timestamp
 	if text == "" {
 		return min(h.marks, len(h.summaries)) - 1
 	}
+	matchTS := func(a, b string) bool {
+		return a == "" || b == "" || a == b
+	}
 	same := 0
 	for _, m := range h.archived {
-		if m.IsCompactBoundary && m.Content == text {
+		if m.IsCompactBoundary && m.Content == text && matchTS(m.Timestamp, ts) {
 			same++
 		}
 	}
 	latest := -1
 	for i, summary := range h.texts {
-		if summary == text && same > 0 {
+		if summary == text && matchTS(h.timestamps[i], ts) && same > 0 {
 			latest = i
 			same--
 		}
@@ -560,10 +566,89 @@ func reconcileCompactionHistory(
 	options ContentOptions, result HistoryResult,
 ) (HistoryResult, error) {
 	copiesInFront := agent == parser.AgentDeepSeekTUI
-	// CodeWhale records no usage per message, so a usage archive holds nothing
-	// that a compaction could remove.
-	if copiesInFront && options.ArchiveContent.UsageOnly() {
+	// Forge and CodeWhale historically stored compaction summaries as user
+	// prompts before compact boundaries were recognized; Kiro never did.
+	legacyPromptSummaries := agent == parser.AgentForge || agent == parser.AgentDeepSeekTUI
+	// CodeWhale and Kiro record no usage per message, so a usage archive holds
+	// nothing that a compaction could remove.
+	if (copiesInFront || agent == parser.AgentKiro) && options.ArchiveContent.UsageOnly() {
 		return result, ctx.Err()
 	}
-	return reconcileCompactedArchive(ctx, candidate, prior, options, result, copiesInFront)
+	return reconcileCompactedArchive(ctx, candidate, prior, options, result, copiesInFront, legacyPromptSummaries)
+}
+
+// reconcileCopilotIncompleteJournal preserves previously archived messages
+// when a Copilot CLI session's session.journal_link points to a missing or
+// unusable predecessor file, splicing the live tail onto any overlapping
+// suffix of the archived transcript so pre-rotation history survives.
+func reconcileCopilotIncompleteJournal(
+	ctx context.Context, candidate Candidate, prior PriorSession,
+	options ContentOptions, result HistoryResult,
+) (HistoryResult, error) {
+	if options.ArchiveContent.UsageOnly() {
+		return result, ctx.Err()
+	}
+	if err := prior.loadMessages(ctx); err != nil {
+		return HistoryResult{}, err
+	}
+	archived := prior.Messages
+	fresh := candidate.Messages
+	if len(archived) == 0 || len(fresh) == 0 {
+		return result, ctx.Err()
+	}
+	msgMatch := func(a, b db.Message) bool {
+		return a.Role == b.Role &&
+			db.SanitizeUTF8(a.Content) == db.SanitizeUTF8(b.Content) &&
+			(a.Timestamp == "" || b.Timestamp == "" || a.Timestamp == b.Timestamp)
+	}
+	cut := len(archived)
+	matched := false
+	for k := min(len(archived), len(fresh)); k >= 1; k-- {
+		ok := true
+		for i := range k {
+			if !msgMatch(archived[len(archived)-k+i], fresh[i]) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			cut = len(archived) - k
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		for i := len(archived) - 1; i >= 0; i-- {
+			if msgMatch(archived[i], fresh[0]) {
+				cut = i
+				break
+			}
+		}
+	}
+	merged := make([]db.Message, 0, cut+len(fresh))
+	merged = append(merged, archived[:cut]...)
+	merged = append(merged, fresh...)
+	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
+	for i := range merged {
+		merged[i].Ordinal = i
+		merged[i].SessionID = candidate.Session.ID
+	}
+	candidate.Messages = merged
+	if prior.Session.FirstMessage != nil {
+		candidate.Session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
+	}
+	if prior.Session.StartedAt != nil && (candidate.Session.StartedAt == nil || *prior.Session.StartedAt < *candidate.Session.StartedAt) {
+		candidate.Session.StartedAt = cloneStringPtr(prior.Session.StartedAt)
+	}
+	if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, false); err != nil {
+		return HistoryResult{}, err
+	}
+	reportedOut := candidate.Session.TotalOutputTokens
+	reportedHasOut := candidate.Session.HasTotalOutputTokens
+	if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &candidate.Session, merged); err != nil {
+		return HistoryResult{}, err
+	}
+	candidate.Session.TotalOutputTokens = max(candidate.Session.TotalOutputTokens, reportedOut, prior.Session.TotalOutputTokens)
+	candidate.Session.HasTotalOutputTokens = candidate.Session.HasTotalOutputTokens || reportedHasOut || prior.Session.HasTotalOutputTokens
+	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
 }

@@ -321,6 +321,24 @@ func (s *KiroSQLiteStore) ParseSession(
 	var cwd string
 	ordinal := 0
 
+	if latestSummary := gjson.Get(row.value, "latest_summary"); latestSummary.IsArray() {
+		arr := latestSummary.Array()
+		if len(arr) >= 1 {
+			if summary := strings.TrimSpace(arr[0].Str); summary != "" {
+				var ts time.Time
+				if len(arr) >= 2 {
+					if ms := arr[1].Get("stream_end_timestamp_ms").Int(); ms > 0 {
+						ts = time.UnixMilli(ms).UTC()
+					}
+				}
+				boundary := parser.CompactBoundary(summary, ts)
+				boundary.Ordinal = ordinal
+				messages = append(messages, boundary)
+				ordinal++
+			}
+		}
+	}
+
 	gjson.Get(row.value, "history").ForEach(
 		func(_, turn gjson.Result) bool {
 			user := turn.Get("user")
@@ -390,7 +408,7 @@ func (s *KiroSQLiteStore) ParseSession(
 
 	userCount := 0
 	for _, msg := range messages {
-		if msg.Role == parser.RoleUser && msg.Content != "" {
+		if msg.Role == parser.RoleUser && !msg.IsSystem && msg.Content != "" {
 			userCount++
 		}
 	}
