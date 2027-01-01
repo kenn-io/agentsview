@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/money"
 )
 
 // ErrReplaceUnchanged reports a replacement whose messages already match the stored transcript.
@@ -284,44 +282,6 @@ func isCumulativeSessionUsageEvent(ev UsageEvent, sessionID string) bool {
 		ev.DedupKey == "session:"+sessionID
 }
 
-func subtractCumulativeSessionUsageEvent(prior, live UsageEvent, copyID string) (UsageEvent, bool) {
-	rem := prior
-	rem.InputTokens = max(prior.InputTokens-live.InputTokens, 0)
-	rem.OutputTokens = max(prior.OutputTokens-live.OutputTokens, 0)
-	rem.CacheCreationInputTokens = max(prior.CacheCreationInputTokens-live.CacheCreationInputTokens, 0)
-	rem.CacheReadInputTokens = max(prior.CacheReadInputTokens-live.CacheReadInputTokens, 0)
-	rem.ReasoningTokens = max(prior.ReasoningTokens-live.ReasoningTokens, 0)
-	if prior.Cost != nil {
-		if live.Cost != nil {
-			delta := max(prior.Cost.Microdollars-live.Cost.Microdollars, 0)
-			if delta > 0 {
-				c := money.Money{Microdollars: delta}
-				rem.Cost = &c
-			} else {
-				rem.Cost = nil
-				rem.CostStatus = ""
-				rem.CostSource = ""
-			}
-		} else if live.InputTokens > 0 || live.OutputTokens > 0 ||
-			live.CacheCreationInputTokens > 0 || live.CacheReadInputTokens > 0 ||
-			live.ReasoningTokens > 0 {
-			rem.Cost = nil
-			rem.CostStatus = ""
-			rem.CostSource = ""
-		}
-	}
-	hasTokens := rem.InputTokens > 0 || rem.OutputTokens > 0 ||
-		rem.CacheCreationInputTokens > 0 || rem.CacheReadInputTokens > 0 ||
-		rem.ReasoningTokens > 0
-	if !hasTokens && rem.Cost == nil {
-		return UsageEvent{}, false
-	}
-	rem.ID = 0
-	rem.SessionID = copyID
-	rem.DedupKey = "session:" + copyID
-	return rem, true
-}
-
 type usageEventValueKey struct {
 	source, model, providerID string
 	input, output             int
@@ -367,10 +327,10 @@ func makeUsageEventValueKey(ev UsageEvent) usageEventValueKey {
 //   - Distinct non-empty dedup keys name distinct provider events and are never
 //     merged even when their counters and timestamps happen to match.
 //   - Whole-session cumulative events (Source="session", DedupKey="session:<id>",
-//     used by Roo Code, Vibe, Cline, and Zed) retain only the positive residual
-//     excess over the live session's cumulative event so restoring the copy
-//     never double-counts the shared prefix when totals, costs, or timestamps
-//     changed across the rewind.
+//     used by Roo Code, Vibe, Cline, and Zed) remain on the live session and are
+//     omitted from the trashed copy whenever the live session still carries a
+//     cumulative total, preventing double-counting on restore without fabricating
+//     residual deltas.
 func filterSharedCopyUsageEvents(prior, live []UsageEvent, srcID, liveID, copyID string) ([]UsageEvent, bool) {
 	if len(prior) == 0 {
 		return nil, false
@@ -420,8 +380,8 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, srcID, liveID, copyID
 		}
 	}
 
-	// Pass 2: reduce cumulative whole-session totals against the live session's
-	// cumulative total, and allow keyless or shifted positional keys (such as
+	// Pass 2: omit whole-session cumulative totals when the live session still
+	// carries one, and allow keyless or shifted positional keys (such as
 	// gptme's ordinal-based keys when an earlier turn is removed) to match an
 	// unconsumed counterpart with identical values without merging distinct
 	// provider IDs.
@@ -433,9 +393,6 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, srcID, liveID, copyID
 		if liveCumulativeIdx >= 0 && !liveUsed[liveCumulativeIdx] && isCumulativeSessionUsageEvent(ev, srcID) {
 			liveUsed[liveCumulativeIdx] = true
 			changed = true
-			if rem, ok := subtractCumulativeSessionUsageEvent(ev, live[liveCumulativeIdx], copyID); ok {
-				kept = append(kept, rem)
-			}
 			continue
 		}
 		matched := false

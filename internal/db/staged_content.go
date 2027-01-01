@@ -679,48 +679,78 @@ func (db *DB) replaceSessionContentStaged(
 	return nil
 }
 
-// allPinsWillSurvive conservatively checks whether every saved pin has an
-// unambiguous target in incoming, matching RestorePinsTx. Returning false
-// triggers loading the prior session snapshot before replacing rows.
+// allPinsWillSurvive conservatively checks whether every saved pin has a
+// distinct, unambiguous target in incoming, matching RestorePinsTx. Returning
+// false triggers loading the prior session snapshot before replacing rows.
 func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 	if len(pins) == 0 {
 		return true
 	}
-	uuidCounts := make(map[string]int, len(incoming))
+	uuidIndices := make(map[string][]int, len(incoming))
 	type uuidIdentity struct{ uuid, role, content string }
-	uuidIdentCounts := make(map[uuidIdentity]int)
+	uuidIdentIndices := make(map[uuidIdentity][]int)
 	type legacyIdentity struct{ role, content string }
-	legacyCounts := make(map[legacyIdentity]int)
-	for _, m := range incoming {
+	legacyIndices := make(map[legacyIdentity][]int)
+	promptIndices := make(map[string][]int)
+	for i, m := range incoming {
+		if i > 0 && m.Ordinal <= incoming[i-1].Ordinal {
+			return false
+		}
 		if m.SourceUUID != "" {
-			uuidCounts[m.SourceUUID]++
-			uuidIdentCounts[uuidIdentity{m.SourceUUID, m.Role, m.Content}]++
+			uuidIndices[m.SourceUUID] = append(uuidIndices[m.SourceUUID], i)
+			k := uuidIdentity{m.SourceUUID, m.Role, m.Content}
+			uuidIdentIndices[k] = append(uuidIdentIndices[k], i)
 		}
 		if !m.IsSystem || m.SourceSubtype == "withdrawn" {
-			legacyCounts[legacyIdentity{m.Role, m.Content}]++
+			k := legacyIdentity{m.Role, m.Content}
+			legacyIndices[k] = append(legacyIndices[k], i)
+			if m.Role == "user" {
+				pt := promptPinText(m.Content)
+				promptIndices[pt] = append(promptIndices[pt], i)
+			}
 		}
 	}
+	claimed := make(map[int]bool, len(pins))
 	for _, sp := range pins {
 		if sp.messageFound == 0 {
 			continue
 		}
-		if sp.SourceUUID != "" {
-			if sp.sourceUUIDCount == 1 && uuidCounts[sp.SourceUUID] == 1 {
-				continue
+		target := -1
+		switch {
+		case sp.SourceUUID != "":
+			if sp.sourceUUIDCount == 1 && len(uuidIndices[sp.SourceUUID]) == 1 {
+				target = uuidIndices[sp.SourceUUID][0]
+			} else {
+				idxs := uuidIdentIndices[uuidIdentity{sp.SourceUUID, sp.Role, sp.content}]
+				if sp.sourceIdentityCount > 0 &&
+					sp.sourceIdentityRank >= 1 && sp.sourceIdentityRank <= sp.sourceIdentityCount &&
+					len(idxs) == sp.sourceIdentityCount {
+					target = idxs[sp.sourceIdentityRank-1]
+				}
 			}
-			if sp.sourceIdentityCount > 0 &&
-				sp.sourceIdentityRank >= 1 && sp.sourceIdentityRank <= sp.sourceIdentityCount &&
-				uuidIdentCounts[uuidIdentity{sp.SourceUUID, sp.Role, sp.content}] == sp.sourceIdentityCount {
-				continue
+		case sp.promptIdentityCount > 0 && !hasPromptImages(sp.content):
+			// RestoreLegacyPinByRankTx matches image-free user prompts by
+			// promptPinText (which strips leading user image lines and legacy
+			// Codex wrappers), so an image-bearing prompt with the same text
+			// changes the group size and drops the pin.
+			idxs := promptIndices[promptPinText(sp.content)]
+			if sp.promptIdentityRank >= 1 && sp.promptIdentityRank <= sp.promptIdentityCount &&
+				len(idxs) == sp.promptIdentityCount {
+				target = idxs[sp.promptIdentityRank-1]
 			}
+		default:
+			if sp.ordinary && sp.legacyIdentityCount > 0 &&
+				sp.LegacyIdentityRank >= 1 && sp.LegacyIdentityRank <= sp.legacyIdentityCount {
+				idxs := legacyIndices[legacyIdentity{sp.Role, sp.content}]
+				if len(idxs) == sp.legacyIdentityCount {
+					target = idxs[sp.LegacyIdentityRank-1]
+				}
+			}
+		}
+		if target < 0 || claimed[target] {
 			return false
 		}
-		if !sp.ordinary || sp.legacyIdentityCount <= 0 || sp.LegacyIdentityRank < 1 || sp.LegacyIdentityRank > sp.legacyIdentityCount {
-			return false
-		}
-		if legacyCounts[legacyIdentity{sp.Role, sp.content}] != sp.legacyIdentityCount {
-			return false
-		}
+		claimed[target] = true
 	}
 	return true
 }

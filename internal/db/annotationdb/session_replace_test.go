@@ -457,7 +457,7 @@ func TestReplaceSessionKeepingTrashedCopyRepeatedRewinds(t *testing.T) {
 func TestReplaceSessionKeepingTrashedCopyCumulativeSessionUsage(t *testing.T) {
 	t.Parallel()
 
-	t.Run("roocode shrinks on rewind keeping only unshared residual", func(t *testing.T) {
+	t.Run("roocode shrinks on rewind omits cumulative total from copy", func(t *testing.T) {
 		t.Parallel()
 		d := testDB(t)
 		ctx := t.Context()
@@ -502,12 +502,12 @@ func TestReplaceSessionKeepingTrashedCopyCumulativeSessionUsage(t *testing.T) {
 		usage := usagedb.New(d.DB)
 		copyEvents, err := usage.GetUsageEvents(ctx, copyID)
 		require.NoError(t, err)
-		require.Len(t, copyEvents, 1)
-		assert.Equal(t, 2000, copyEvents[0].InputTokens)
-		assert.Equal(t, 200, copyEvents[0].OutputTokens)
-		assert.Equal(t, 300, copyEvents[0].CacheReadInputTokens)
-		require.NotNil(t, copyEvents[0].Cost)
-		assert.Equal(t, int64(200_000), copyEvents[0].Cost.Microdollars)
+		assert.Empty(t, copyEvents, "whole-session cumulative total stays on the live session")
+
+		copySess, err := d.GetSessionFull(ctx, copyID)
+		require.NoError(t, err)
+		require.NotNil(t, copySess)
+		assert.False(t, copySess.HasTotalOutputTokens)
 
 		_, err = d.RestoreSession(ctx, copyID)
 		require.NoError(t, err)
@@ -515,10 +515,10 @@ func TestReplaceSessionKeepingTrashedCopyCumulativeSessionUsage(t *testing.T) {
 			From: "2026-10-06", To: "2026-10-06", Timezone: "UTC",
 		})
 		require.NoError(t, err)
-		assert.Equal(t, 3000, daily.Totals.InputTokens)
-		assert.Equal(t, 300, daily.Totals.OutputTokens)
-		assert.Equal(t, 500, daily.Totals.CacheReadTokens)
-		assert.Equal(t, int64(300_000), daily.Totals.TotalCost.Microdollars)
+		assert.Equal(t, 1000, daily.Totals.InputTokens)
+		assert.Equal(t, 100, daily.Totals.OutputTokens)
+		assert.Equal(t, 200, daily.Totals.CacheReadTokens)
+		assert.Equal(t, int64(100_000), daily.Totals.TotalCost.Microdollars)
 	})
 
 	t.Run("vibe grows after replacement omits shared cumulative total", func(t *testing.T) {
@@ -575,7 +575,7 @@ func TestReplaceSessionKeepingTrashedCopyCumulativeSessionUsage(t *testing.T) {
 		assert.Equal(t, 450, daily.Totals.OutputTokens)
 	})
 
-	t.Run("cline authoritative session cost keeps only unshared residual cost", func(t *testing.T) {
+	t.Run("cline omits whole-session cost from copy while keeping unshared message tokens", func(t *testing.T) {
 		t.Parallel()
 		d := testDB(t)
 		ctx := t.Context()
@@ -628,9 +628,7 @@ func TestReplaceSessionKeepingTrashedCopyCumulativeSessionUsage(t *testing.T) {
 		usage := usagedb.New(d.DB)
 		copyEvents, err := usage.GetUsageEvents(ctx, copyID)
 		require.NoError(t, err)
-		require.Len(t, copyEvents, 1)
-		require.NotNil(t, copyEvents[0].Cost)
-		assert.Equal(t, int64(200_000), copyEvents[0].Cost.Microdollars)
+		assert.Empty(t, copyEvents, "whole-session cost event stays on the live session")
 
 		_, err = d.RestoreSession(ctx, copyID)
 		require.NoError(t, err)
@@ -640,7 +638,6 @@ func TestReplaceSessionKeepingTrashedCopyCumulativeSessionUsage(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 3000, daily.Totals.InputTokens)
 		assert.Equal(t, 300, daily.Totals.OutputTokens)
-		assert.Equal(t, int64(300_000), daily.Totals.TotalCost.Microdollars)
 	})
 }
 

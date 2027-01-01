@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestStagedToolCallKeyIsSQLiteTextSafeAndUnambiguous(t *testing.T) {
@@ -598,4 +599,92 @@ func TestWriteSessionBatchStagedPreservesLostPinsInTrash(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, copyEvents, 1)
 	assert.Equal(t, "turn-2", copyEvents[0].DedupKey)
+}
+
+func TestWriteSessionBatchStagedPreservesPinDroppedByImagePromptDuplicate(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, err := db.Open(ctx, filepath.Join(t.TempDir(), "staged-image-pins.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+
+	const sessionID = "codex:staged-image-dup"
+	seedStaged := coretest.NewScratchStagedResults(t)
+	seedStaged.AddEvent(t, "call_1", "output 1")
+	seedWrite := db.SessionBatchWrite{
+		Session: db.Session{
+			ID:               sessionID,
+			Agent:            "codex",
+			Project:          "project",
+			Machine:          "local",
+			MessageCount:     2,
+			UserMessageCount: 1,
+		},
+		Messages: []db.Message{
+			{
+				SessionID: sessionID, Ordinal: 0, Role: "user", Content: "check this error",
+				ContentLength: len("check this error"), Timestamp: "2026-10-05T10:00:00Z",
+			},
+			{
+				SessionID: sessionID, Ordinal: 1, Role: "assistant", Content: "reply 1",
+				ContentLength: len("reply 1"), Timestamp: "2026-10-05T10:01:00Z",
+				HasToolUse: true,
+				ToolCalls: []db.ToolCall{{
+					ToolUseID: "call_1", ToolName: "exec_command", Category: "Bash", CallIndex: 0,
+				}},
+			},
+		},
+		ReplaceMessages:              true,
+		KeepTrashedCopyOnlyOnPinLoss: true,
+	}
+	require.NoError(t, database.WriteSessionBatchStaged(ctx, seedWrite, seedStaged, map[string]bool{}, nil))
+
+	stored, err := database.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, stored, 2)
+	ann := annotationdb.New(database)
+	note := "keep prompt pin"
+	_, err = ann.PinMessage(ctx, sessionID, stored[0].ID, &note)
+	require.NoError(t, err)
+
+	// Append an image-bearing prompt with the same stripped text. RestoreLegacyPinByRankTx
+	// compares prompts with leading image lines removed, so the group size grows from 1 to 2
+	// and the pin cannot be restored on the live session; staged replace must keep a Trash copy.
+	imagePrompt := parser.PrependUserImageLines("check this error", parser.ImageUnavailable)
+	nextStaged := coretest.NewScratchStagedResults(t)
+	nextStaged.AddEvent(t, "call_1", "output 1")
+	nextWrite := db.SessionBatchWrite{
+		Session: db.Session{
+			ID:               sessionID,
+			Agent:            "codex",
+			Project:          "project",
+			Machine:          "local",
+			MessageCount:     3,
+			UserMessageCount: 2,
+		},
+		Messages: []db.Message{
+			seedWrite.Messages[0],
+			seedWrite.Messages[1],
+			{
+				SessionID: sessionID, Ordinal: 2, Role: "user", Content: imagePrompt,
+				ContentLength: len(imagePrompt), Timestamp: "2026-10-05T10:02:00Z",
+			},
+		},
+		ReplaceMessages:              true,
+		KeepTrashedCopyOnlyOnPinLoss: true,
+	}
+	require.NoError(t, database.WriteSessionBatchStaged(ctx, nextWrite, nextStaged, map[string]bool{}, nil))
+
+	livePins, err := ann.ListPinnedMessages(ctx, sessionID, "")
+	require.NoError(t, err)
+	assert.Empty(t, livePins, "ambiguous prompt group drops the pin on the live session")
+
+	trashed := coretest.TrashedSessionIDs(t, listingdb.New(database))
+	require.Len(t, trashed, 1, "dropping a prompt pin due to an image-bearing duplicate must preserve the prior session in Trash")
+	copyPins, err := ann.ListPinnedMessages(ctx, trashed[0], "")
+	require.NoError(t, err)
+	require.Len(t, copyPins, 1)
+	assert.Equal(t, 0, copyPins[0].Ordinal)
+	require.NotNil(t, copyPins[0].Note)
+	assert.Equal(t, note, *copyPins[0].Note)
 }
