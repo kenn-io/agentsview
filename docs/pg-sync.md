@@ -659,6 +659,13 @@ of a versioned Cellar path so the service keeps running across `brew upgrade`
 and cleanup. Reinstall services created before this change to update their unit
 file.
 
+When the installed `agentsview` binary is upgraded on disk or the PostgreSQL
+hub moves to a newer schema version, the running push watcher detects the
+change and exits nonzero so `launchd` or `systemd` restarts it on the new
+binary. Run `agentsview replica pg service status` to inspect the running
+watcher version, last successful push time, and any version mismatch with the
+installed CLI.
+
 If you run your own collector service, install with
 `agentsview replica pg service install --no-start-daemon`. The push service
 exits if no writable daemon is running, and the service manager restarts it

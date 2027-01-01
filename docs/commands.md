@@ -724,7 +724,11 @@ poll for another 30 seconds. To find the server address, run
 `agentsview serve status` on the server machine and open the address it prints.
 If the server stopped or never came back up, start it the same way you started
 it originally. An automatically chosen port can change if the old port is busy,
-while an explicitly chosen port must be free.
+while an explicitly chosen port must be free. When an upgraded CLI
+automatically replaces an older background server, it preserves the running
+server's bind address and port (printing a notice if the restarted URL or bind
+address changes); run `agentsview daemon restart` to apply a newly changed
+`host` from `config.toml`.
 
 `daemon start` and `daemon restart` load the effective configuration from
 `config.toml` and supported environment variables. They take no serve-specific

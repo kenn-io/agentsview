@@ -258,6 +258,10 @@ func TestDaemonDiscoveryRespectsDeadline(t *testing.T) {
 				createTime, ok := runtimestate.ProcessCreateTimeMillis(os.Getpid())
 				require.True(t, ok)
 				runtimetest.WriteStartupFallbackFixture(t, dir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
+			case "incompatible":
+				rec := runtimetest.RuntimeRecordForEndpoint(clitest.ServerEndpoint(t, server))
+				rec.Metadata[runtimestate.RuntimeDataVersion] = "1"
+				runtimetest.WriteRuntimeRecordFixture(t, dir, rec)
 			default:
 				runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", false)
 				if mode == "startup wait" {

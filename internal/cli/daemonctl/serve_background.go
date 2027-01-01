@@ -481,6 +481,9 @@ func prepareAutoStartReplacement(
 	stopCfg.NoSync = effective.NoSync
 	stopCfg.PersistentDaemon = effective.PersistentDaemon
 	if rt != nil {
+		// Automatic CLI replacement keeps the running daemon's bind host and
+		// port so open browser tabs and proxies do not break silently; run
+		// `agentsview daemon restart` to switch to a changed host in config.
 		incumbentHost := strings.TrimSpace(rt.Host)
 		if incumbentHost != "" && incumbentHost != configHost &&
 			(managedcaddy.IsLoopbackHost(incumbentHost) || effective.RequireAuth) {
