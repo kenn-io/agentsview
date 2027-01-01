@@ -72,13 +72,19 @@ func requireFreshImportParity(t *testing.T, database *archivedb.DB, cfg EngineCo
 	if len(terms) == 0 {
 		return
 	}
-	check := func(d *archivedb.DB) signalSnapshot {
+	check := func(d *archivedb.DB) *db.Session {
 		s, err := d.GetSessionFull(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, s)
-		return snapshotSessionSignals(s)
+		return s
 	}
-	require.Equal(t, check(freshDB), check(database))
+	wantSession, gotSession := check(freshDB), check(database)
+	require.Equal(t, wantSession.MessageCount, gotSession.MessageCount)
+	require.Equal(t, wantSession.UserMessageCount, gotSession.UserMessageCount)
+	require.Equal(t, wantSession.StartedAt, gotSession.StartedAt)
+	require.Equal(t, wantSession.EndedAt, gotSession.EndedAt)
+	require.Equal(t, wantSession.PRLinks, gotSession.PRLinks)
+	require.Equal(t, snapshotSessionSignals(wantSession), snapshotSessionSignals(gotSession))
 	for _, term := range terms {
 		hits := func(d *archivedb.DB) []int {
 			rows, err := d.Reader().Query(t.Context(), `SELECT m.ordinal FROM messages_fts f
@@ -718,6 +724,150 @@ func TestCodexIncrementalDuplicateCallIDTargetsExactOccurrence(t *testing.T) {
 	require.Equal(t, "first result", msgs[1].ToolCalls[0].ResultContent)
 	require.Equal(t, "second result", msgs[2].ToolCalls[0].ResultContent)
 	require.NotEmpty(t, msgs[2].TokenUsage)
+}
+
+func TestClaudeHookAfterMainDeleted(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"trash", "permanent"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			root := t.TempDir()
+			path := filepath.Join(root, "project", "helper.jsonl")
+			// In a delegated transcript the main session and fork both
+			// carry the subagent relationship.
+			transcript := newClaudeDAGBuilder(true).String()
+			if mode == "permanent" {
+				transcript = `{"type":"derived-from","v":1,"sessions":[{"id":"launcher","via":"subprocess","started":"helper"}]}` + "\n" + transcript
+			}
+			dbtest.WriteTestFile(t, path, []byte(transcript))
+			d := openTestDB(t)
+			e := NewEngine(ctx, d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+			t.Cleanup(e.Close)
+			require.Equal(t, 2, e.SyncAll(ctx, nil).Synced)
+			if mode == "permanent" {
+				require.NoError(t, d.DeleteSession(ctx, "helper"))
+			} else {
+				require.NoError(t, d.SoftDeleteSession(ctx, "helper"))
+			}
+			before, err := d.GetSessionFull(ctx, "helper-i")
+			require.NoError(t, err)
+			require.NotNil(t, before)
+			require.Nil(t, before.DeletedAt)
+			if mode == "permanent" {
+				require.Equal(t, string(parser.RelSubagent), before.RelationshipType)
+			}
+			require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(
+				`{"type":"attachment","timestamp":"2024-01-01T10:02:00Z","attachment":{"type":"hook_success","stdout":"main only"}}`,
+				`{"type":"pr-link","timestamp":"2024-01-01T10:02:01Z","prRepository":"example/project","prNumber":1,"prUrl":"https://github.com/example/project/pull/1"}`,
+			)))
+			require.NoError(t, e.SyncPathsContext(ctx, []string{path}))
+			after, err := d.GetSessionFull(ctx, "helper-i")
+			require.NoError(t, err)
+			require.NotNil(t, after)
+			require.Equal(t, before.MessageCount, after.MessageCount)
+			require.Equal(t, before.EndedAt, after.EndedAt)
+		})
+	}
+}
+
+func TestClaudeHookTimelineMatchesFreshImport(t *testing.T) {
+	t.Parallel()
+	const (
+		start    = `{"type":"user","uuid":"u","timestamp":"2026-01-01T00:00:00Z","message":{"content":"begin"}}`
+		call     = `{"type":"assistant","uuid":"a","parentUuid":"u","timestamp":"2026-01-01T00:00:01Z","message":{"id":"call","content":[{"type":"tool_use","id":"run","name":"Bash","input":{"command":"pwd"}}]}}`
+		result   = `{"type":"user","uuid":"r","parentUuid":"a","timestamp":"2026-01-01T00:00:04Z","message":{"content":[{"type":"tool_result","tool_use_id":"run","content":"done"}]}}`
+		reply    = `{"type":"assistant","uuid":"b","parentUuid":"r","timestamp":"2026-01-01T00:00:06Z","message":{"id":"reply","content":"ready","stop_reason":"end_turn"}}`
+		prompt   = `{"type":"user","uuid":"p","parentUuid":"u","timestamp":"2026-01-01T00:00:02Z","message":{"content":"more"}}`
+		progress = `{"type":"progress","timestamp":"2026-01-01T00:00:09Z"}`
+		hook     = `{"type":"attachment","uuid":"h","parentUuid":"u","timestamp":"2026-01-01T00:00:03Z","attachment":{"type":"hook_success","stdout":"hookoutput"}}`
+	)
+	for _, tc := range []struct {
+		name           string
+		initial, added []string
+	}{
+		{"before omitted result", []string{start, call, result, reply}, []string{hook}},
+		{"clock skew after result", []string{start, call, result, strings.Replace(prompt, `"parentUuid":"u"`, `"parentUuid":"r"`, 1), strings.Replace(reply, `"parentUuid":"r"`, `"parentUuid":"p"`, 1)}, []string{hook}},
+		{"before first message", []string{strings.Replace(start, "00:00:00", "00:00:05", 1)}, []string{hook}},
+		{"prompt before stored hook", []string{start, hook}, []string{prompt}},
+		{"progress past append", []string{start, progress}, []string{prompt, hook}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			root := t.TempDir()
+			const id = "timeline"
+			path := filepath.Join(root, "project", id+".jsonl")
+			dbtest.WriteTestFile(t, path, []byte(testjsonl.JoinJSONL(tc.initial...)))
+			d := openTestDB(t)
+			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"}
+			e := NewEngine(ctx, d, cfg)
+			t.Cleanup(e.Close)
+			require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+			sync := func(lines ...string) {
+				t.Helper()
+				require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(lines...)))
+				require.NoError(t, e.SyncPathsContext(ctx, []string{path}))
+				e.FlushSignals()
+				requireFreshImportParity(t, d, cfg, id, "hookoutput")
+			}
+			sync(tc.added...)
+			if tc.name == "before omitted result" {
+				sync(`{"type":"user","uuid":"follow","parentUuid":"b","timestamp":"2026-01-01T00:00:07Z","message":{"content":"again"}}`)
+			}
+		})
+	}
+}
+
+func TestClaudeLateHookBranchOwnership(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		parent string
+		keep   bool
+	}{
+		{"discarded", false},
+		{"bridge", false},
+		{"retained", true},
+		{"hidden", true},
+		{"unresolved", true},
+	} {
+		t.Run(tc.parent, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			root := t.TempDir()
+			const id = "retry"
+			path := filepath.Join(root, "project", id+".jsonl")
+			dbtest.WriteTestFile(t, path, []byte(testjsonl.JoinJSONL(
+				`{"type":"user","uuid":"u","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"question"}}`,
+				`{"type":"assistant","uuid":"discarded","parentUuid":"u","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":"old reply"}}`,
+				`{"type":"attachment","uuid":"bridge","parentUuid":"discarded","attachment":{"type":"task_reminder"}}`,
+				`{"type":"assistant","uuid":"retained","parentUuid":"u","timestamp":"2026-01-01T00:00:02Z","message":{"role":"assistant","content":"keptreply","stop_reason":"end_turn"}}`,
+				`{"type":"user","uuid":"hidden","parentUuid":"retained","isMeta":true,"message":{"role":"user","content":"hidden context"}}`,
+				`{"type":"user","uuid":"tail","parentUuid":"hidden","timestamp":"2026-01-01T00:00:04Z","message":{"role":"user","content":"continue"}}`,
+			)))
+			d := openTestDB(t)
+			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"}
+			e := NewEngine(ctx, d, cfg)
+			t.Cleanup(e.Close)
+			require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+			require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(
+				`{"type":"attachment","uuid":"hook","parentUuid":"`+tc.parent+`","timestamp":"2026-01-01T00:00:03Z","attachment":{"type":"hook_success","stdout":"delayedoutput"}}`,
+			)))
+			require.NoError(t, e.SyncPathsContext(ctx, []string{path}))
+			e.FlushSignals()
+			requireFreshImportParity(t, d, cfg, id, "keptreply")
+			var hit bool
+			require.NoError(t, d.Reader().QueryRow(ctx, `SELECT EXISTS (
+				SELECT 1 FROM messages_fts WHERE messages_fts MATCH 'delayedoutput')`).Scan(&hit))
+			require.Equal(t, tc.keep, hit)
+			if tc.parent == "retained" {
+				s, err := d.GetSessionFull(ctx, id)
+				require.NoError(t, err)
+				require.NotNil(t, s)
+				require.True(t, s.LastWriteIncremental)
+			}
+		})
+	}
 }
 
 func TestClaudeLateHooksMatchFreshImport(t *testing.T) {

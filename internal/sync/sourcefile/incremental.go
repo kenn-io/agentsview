@@ -137,7 +137,7 @@ func (fp *Processor) TryProviderIncrementalAppend(
 		var stored claudeAppendState
 		if provider.Definition().Type == parser.AgentClaude {
 			var serr error
-			if stored, serr = fp.claudeStoredAppendState(ctx, inc); serr != nil {
+			if stored, serr = fp.claudeStoredAppendState(ctx, path, inc); serr != nil {
 				return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, serr
 			}
 		}
@@ -203,14 +203,14 @@ func (fp *Processor) TryProviderIncrementalAppend(
 			if providerAgent == parser.AgentClaude {
 				prLinks = outcome.PRLinks
 				var err error
-				lateHooks, err = fp.claudeHookPositions(ctx, inc, outcome.Messages, stored.tailTimestamp)
+				lateHooks, err = fp.claudeHookPositions(ctx, inc, outcome.Messages, stored)
 				if err != nil {
 					return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, err
 				}
+				// Progress records can already have advanced the session end
+				// beyond both the last message and this entire append.
+				outcome.EndedAt = parser.LaterTime(outcome.EndedAt, stored.endedAt)
 				if len(lateHooks) > 0 {
-					if outcome.EndedAt.Before(stored.endedAt) {
-						outcome.EndedAt = stored.endedAt
-					}
 					// Replacing a range needs an explicit status. A result after
 					// a completed turn ends the wait for a user, and cannot
 					// introduce a pending call without a new assistant message.
@@ -297,6 +297,7 @@ func (fp *Processor) sourceOnlyTouched(
 type claudeAppendState struct {
 	lastMessageID *string
 	tailTimestamp time.Time
+	tailSubtype   string
 	endedAt       time.Time
 	status        *string
 	sessionName   *string
@@ -307,15 +308,22 @@ type claudeAppendState struct {
 // detection, plus the tail time, PR links, and session name. Usage archives
 // need the session end time, since they drop trailing hook rows.
 func (fp *Processor) claudeStoredAppendState(
-	ctx context.Context, inc *db.IncrementalInfo,
+	ctx context.Context, path string, inc *db.IncrementalInfo,
 ) (claudeAppendState, error) {
+	// The sole active session can be a surviving in-file fork. It
+	// cannot consume the main session's updates, even if delegation
+	// gives both sessions the same relationship type.
+	if inc.ID != sessionwrite.ApplyIDPrefixToID(fp.Writer.IDPrefix, ClaudeSessionIDFromPath(path)) {
+		return claudeAppendState{}, parser.IncrementalFullParse("Claude fork source")
+	}
 	id := fp.Writer.DB.LastClaudeMessageID(ctx, inc.ID)
 	state := claudeAppendState{lastMessageID: &id}
 	var tailTimestamp, endedAt string
 	terr := fp.Writer.DB.Reader().QueryRow(ctx, `
-		SELECT termination_status, COALESCE(ended_at, ''), COALESCE(
-		 (SELECT timestamp FROM messages WHERE session_id = ? AND ordinal = ?), ended_at, '')
-		FROM sessions WHERE id = ?`, inc.ID, inc.NextOrdinal-1, inc.ID).Scan(&state.status, &endedAt, &tailTimestamp)
+		SELECT s.termination_status, COALESCE(s.ended_at, ''),
+		       COALESCE(m.timestamp, s.ended_at, ''), COALESCE(m.source_subtype, '')
+		FROM sessions s LEFT JOIN messages m ON m.session_id = s.id AND m.ordinal = ?
+		WHERE s.id = ?`, inc.NextOrdinal-1, inc.ID).Scan(&state.status, &endedAt, &tailTimestamp, &state.tailSubtype)
 	if terr != nil && !errors.Is(terr, sql.ErrNoRows) {
 		return state, parser.IncrementalFullParse("cannot read stored tail timestamp")
 	}
@@ -346,14 +354,41 @@ func (fp *Processor) claudeStoredAppendState(
 // claudeHookPositions locates the stored row each delayed hook precedes.
 // Match the parser's stable merge, walking only the affected tail. A gap
 // at the insertion point may hide a filtered tool result with its own time.
-func (fp *Processor) claudeHookPositions(ctx context.Context, inc *db.IncrementalInfo, msgs []parser.ParsedMessage, tail time.Time) ([]int, error) {
+func (fp *Processor) claudeHookPositions(ctx context.Context, inc *db.IncrementalInfo, msgs []parser.ParsedMessage, stored claudeAppendState) ([]int, error) {
 	var positions []int
+	earliestParent := inc.NextOrdinal
 	for i, m := range msgs {
-		if !parser.IsClaudeHookSubtype(m.SourceSubtype) || m.Timestamp.IsZero() || !m.Timestamp.Before(tail) {
+		if m.Timestamp.IsZero() || m.Timestamp.After(stored.tailTimestamp) {
+			continue
+		}
+		if !parser.IsClaudeHookSubtype(m.SourceSubtype) {
+			// The full merge places ordinary messages before hooks on ties.
+			if parser.IsClaudeHookSubtype(stored.tailSubtype) {
+				return nil, parser.IncrementalFullParse("message before stored hook")
+			}
+			continue
+		}
+		if m.Timestamp.Equal(stored.tailTimestamp) {
 			continue
 		}
 		if i != len(positions) || fp.Writer.DB.ArchiveContent().UsageOnly() {
 			return nil, parser.IncrementalFullParse("late hook record")
+		}
+		if m.SourceParentUUID != "" && (inc.ClaudeLinearParse == nil || !*inc.ClaudeLinearParse) {
+			// Only the full parser can follow hidden entries and attachment
+			// chains or distinguish discarded retries from unknown parents.
+			var parent int
+			err := fp.Writer.DB.Reader().QueryRow(ctx, `
+				SELECT ordinal FROM messages
+				WHERE session_id = ? AND source_uuid = ? AND source_uuid != ''
+				  AND source_type IN ('user', 'assistant')`, inc.ID, m.SourceParentUUID).Scan(&parent)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, parser.IncrementalFullParse("late hook record")
+			}
+			if err != nil {
+				return nil, err
+			}
+			earliestParent = min(earliestParent, parent)
 		}
 		positions = append(positions, 0)
 	}
@@ -375,7 +410,10 @@ func (fp *Processor) claudeHookPositions(ctx context.Context, inc *db.Incrementa
 			return nil, err
 		}
 		ts, valid := db.ParseStoredTimestamp(stamp)
-		if !valid {
+		// Check back to the parent. A skewed prompt just after an omitted
+		// tool result can look like the insertion point even though the
+		// hook belongs before that result.
+		if !valid || i < 0 && (ordinal+1 != next || ts.After(msgs[0].Timestamp)) {
 			return nil, parser.IncrementalFullParse("late hook record")
 		}
 		for i >= 0 && !msgs[i].Timestamp.Before(ts) {
@@ -385,7 +423,7 @@ func (fp *Processor) claudeHookPositions(ctx context.Context, inc *db.Incrementa
 			positions[i] = next
 			i--
 		}
-		if i < 0 {
+		if i < 0 && ordinal <= earliestParent {
 			return positions, nil
 		}
 		next = ordinal
@@ -393,10 +431,8 @@ func (fp *Processor) claudeHookPositions(ctx context.Context, inc *db.Incrementa
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if next != 0 {
-		return nil, parser.IncrementalFullParse("late hook record")
-	}
-	return positions, nil
+	// An insertion before the first message can change the session start.
+	return nil, parser.IncrementalFullParse("late hook record")
 }
 
 // reserveClaudeSidecars replaces lease with one that also covers the saved
