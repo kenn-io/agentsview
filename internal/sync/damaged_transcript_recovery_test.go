@@ -465,6 +465,36 @@ func TestSyncRecoversCompleteEntryAfterCutOffLineAcrossJSONLParsers(t *testing.T
 		require.NotNil(t, ocSess.TerminationStatus)
 		assert.Equal(t, "awaiting_user", *ocSess.TerminationStatus)
 	})
+
+	t.Run("claude_consecutive_interrupted_writes_do_not_promote_nested_subagent", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		projDir := filepath.Join(root, "-workspace-project-a")
+		require.NoError(t, os.MkdirAll(projDir, 0o755))
+		sessID := "abcd7777-7777-4777-8777-777777777777"
+		path := filepath.Join(projDir, sessID+".jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(
+			`{"type":"user","uuid":"u1","sessionId":"`+sessID+`","cwd":"/workspace/project-a","timestamp":"2026-10-01T10:00:00Z","message":{"role":"user","content":"First prompt"}}`+"\n"+
+				`{"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":"`+sessID+`","cwd":"/workspace/project-a","timestamp":"2026-10-01T10:00:01Z","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"cut1{"type":"progress","uuid":"p1","parentUuid":"u1","sessionId":"`+sessID+`","data":{"type":"agent_progress","message":{"type":"assistant","uuid":"sub1","parentUuid":"u1","sessionId":"`+sessID+`","timestamp":"2026-10-01T10:00:02Z","message":{"id":"msub","role":"assistant","content":[{"type":"text","text":"Nested subagent reply"}]}}}{"type":"user","uuid":"u2","parentUuid":"u1","sessionId":"`+sessID+`","cwd":"/workspace/project-a","timestamp":"2026-10-01T10:00:03Z","message":{"role":"user","content":"Recovered second prompt"}}`+"\n",
+		), 0o644))
+
+		archive := dbtest.OpenTestDB(t)
+		engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+			Machine:   "local",
+		})
+		t.Cleanup(engine.Close)
+
+		stats := engine.SyncAll(t.Context(), nil)
+		assert.Equal(t, 0, stats.Failed)
+		assert.Equal(t, 1, stats.Synced)
+
+		msgs, err := archive.GetAllMessages(t.Context(), sessID)
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, "First prompt", msgs[0].Content)
+		assert.Equal(t, "Recovered second prompt", msgs[1].Content)
+	})
 }
 
 func TestScopedUpgrade300RecoversIncrementalDamagedAndSkipsCleanClaude(t *testing.T) {

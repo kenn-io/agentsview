@@ -77,6 +77,16 @@ func TestRecoverTrailingJSONObjects(t *testing.T) {
 			line: `{"type":"progress","type":"progress","data":{"message":{"type":"assistant","uuid":"sub1"}}`,
 			want: nil,
 		},
+		{
+			name: "consecutive_interrupted_writes_before_complete_prompt_do_not_promote_nested_subagent",
+			line: `{"type":"assistant","text":"cut1{"type":"progress","data":{"message":{"type":"assistant","uuid":"sub1","message":{"role":"assistant","content":[{"type":"text","text":"subagent"}]}}}{"type":"user","uuid":"u2","message":{"role":"user","content":"real prompt"}}`,
+			want: []string{`{"type":"user","uuid":"u2","message":{"role":"user","content":"real prompt"}}`},
+		},
+		{
+			name: "consecutive_interrupted_writes_with_truncated_array_not_split",
+			line: `{"cut":"x{"type":"assistant","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}`,
+			want: nil,
+		},
 	}
 
 	for _, tc := range cases {

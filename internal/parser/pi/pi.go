@@ -1193,6 +1193,9 @@ func scanPiSessionHeaderStrict(reader io.Reader) (string, bool, error) {
 // damaged line).
 func piNormalizeHeaderLine(line string) (header string, extra []string, slotTitle string, isTitleOnly bool, malformed bool) {
 	trimmed := strings.TrimSpace(line)
+	if parser.NestsTooDeep(trimmed) {
+		return "", nil, "", false, true
+	}
 	if gjson.Valid(trimmed) {
 		if gjson.Get(trimmed, "type").Str == "title" {
 			return "", nil, gjson.Get(trimmed, "title").Str, true, false

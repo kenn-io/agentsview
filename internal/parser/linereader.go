@@ -293,7 +293,8 @@ func NestsTooDeep[T string | []byte](line T) bool {
 // newline. Returns nil when no complete trailing JSON object can be recovered.
 //
 // Lines whose trailing value is a syntactically valid prefix of an unclosed
-// JSON container (including a genuine cut immediately after ':' or '[') are
+// JSON container, or whose candidate object immediately follows ':', '[', or
+// ',' (value/element position inside an unclosed outer container), are
 // intentionally left unsplit so nested subagent or tool payloads inside
 // truncated outer envelopes are never promoted to top-level transcript records.
 //
@@ -316,12 +317,20 @@ func RecoverTrailingJSONObjectsBytes(line []byte) [][]byte {
 			}
 			break
 		}
+		prefix := bytes.TrimSpace(rest[:start])
+		if len(prefix) > 0 {
+			switch prefix[len(prefix)-1] {
+			case ':', '[', ',':
+				rest = nil
+				continue
+			}
+		}
 		cand := rest[start:]
 		if bytes.IndexByte(cand, ':') <= 0 || !ValidJSONBytes(cand) {
 			break
 		}
 		recovered = append(recovered, cand)
-		rest = bytes.TrimSpace(rest[:start])
+		rest = prefix
 	}
 	if len(recovered) == 0 {
 		return nil
