@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -369,44 +370,23 @@ func TestIncrementalSync_ClaudeLateHookStopsAtTailCap(t *testing.T) {
 	assert.Equal(t, "hook_success", msgs[1].SourceSubtype)
 }
 
-func TestIncrementalSync_ClaudeWebSearchEarlierZeroOutputRowMatchesFullParse(t *testing.T) {
-	env := syncenv.Setup(t)
-	// Sync 1 stores a1 (msg_1, toolu_s1) with output_tokens: 0 and its result (2).
-	initial := testjsonl.JoinJSONL(
+func TestIncrementalSync_ClaudeWebSearchEarlierAbsentUsageRowMatchesFullParse(t *testing.T) {
+	lines := []string{
 		`{"type":"user","uuid":"u1","timestamp":"2026-07-30T10:00:00Z","message":{"content":"search twice"}}`,
-		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-07-30T10:00:01Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_s1","name":"WebSearch","input":{"query":"first"}}],"usage":{"input_tokens":10,"output_tokens":0}}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-07-30T10:00:01Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_s1","name":"WebSearch","input":{"query":"first"}}]}}`,
 		`{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2026-07-30T10:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s1","content":"hits"}]},"toolUseResult":{"query":"first","searchCount":2}}`,
-	)
-	path := env.WriteClaudeSession(t, "proj", "ws-zero-out.jsonl", initial)
-	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
-
-	// Sync 2 appends a2 (same msg_1, toolu_s2) with output_tokens: 5 and result (3).
-	// Total billed searches for msg_1 must be 5 (not 3), matching full import.
-	appendClaudeSplitLines(t, path, testjsonl.JoinJSONL(
 		`{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-07-30T10:00:03Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_s2","name":"WebSearch","input":{"query":"second"}}],"usage":{"input_tokens":10,"output_tokens":5,"server_tool_use":{"web_search_requests":0}}}}`,
 		`{"type":"user","uuid":"u3","parentUuid":"a2","timestamp":"2026-07-30T10:00:04Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s2","content":"more hits"}]},"toolUseResult":{"query":"second","searchCount":3}}`,
-	))
-	env.Engine.SyncPaths([]string{path})
-
-	finalBytes, err := os.ReadFile(path)
-	require.NoError(t, err)
-	freshEnv := syncenv.Setup(t)
-	freshEnv.WriteClaudeSession(t, "proj", "ws-zero-out.jsonl", string(finalBytes))
-	require.Equal(t, 1, freshEnv.Engine.SyncAll(t.Context(), nil).Synced)
-
-	incMsgs, err := env.DB.GetAllMessages(t.Context(), "ws-zero-out")
-	require.NoError(t, err)
-	fullMsgs, err := freshEnv.DB.GetAllMessages(t.Context(), "ws-zero-out")
-	require.NoError(t, err)
-	require.Len(t, incMsgs, len(fullMsgs))
-	for i := range fullMsgs {
-		assert.Equal(t,
-			gjson.GetBytes(fullMsgs[i].TokenUsage, "server_tool_use.web_search_requests").Int(),
-			gjson.GetBytes(incMsgs[i].TokenUsage, "server_tool_use.web_search_requests").Int(),
-			"ordinal %d web_search_requests mismatch", fullMsgs[i].Ordinal,
-		)
 	}
-	assert.Equal(t, int64(5), gjson.GetBytes(incMsgs[len(incMsgs)-1].TokenUsage, "server_tool_use.web_search_requests").Int())
+	for _, archive := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run(string(archive), func(t *testing.T) {
+			env, _ := testClaudeSplitMatchesFullParse(t, archive, lines, 3)
+			msgs, err := env.DB.GetAllMessages(t.Context(), "split")
+			require.NoError(t, err)
+			require.NotEmpty(t, msgs)
+			assert.Equal(t, int64(5), gjson.GetBytes(msgs[len(msgs)-1].TokenUsage, "server_tool_use.web_search_requests").Int())
+		})
+	}
 }
 
 func TestIncrementalSync_ClaudeWebSearchResponseContinuationWithDifferentToolMatchesFullParse(t *testing.T) {
@@ -613,4 +593,94 @@ func TestIncrementalSync_ClaudeToolPRLinkAfterBranchPushMatchesFullParseOrder(t 
 		"https://github.com/owner/repo/pull/83",
 		"https://github.com/owner/repo/pull/42",
 	}, storedPRURLs(t, env.DB, "tool-after-push-pr"))
+}
+
+func TestIncrementalSync_ClaudeLateHookBeforeClockSkewedPromptAfterOmittedResult(t *testing.T) {
+	env := syncenv.Setup(t)
+	// u2 (omitted tool_result) is at 10:00:05Z while the following prompt u3 has
+	// a clock-skewed earlier timestamp 10:00:02Z. A hook at 10:00:03Z sorts
+	// before u2 (ordinal 2), not after u3 (ordinal 4).
+	initial := testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"u1","timestamp":"2026-07-30T10:00:00Z","message":{"content":"run tool"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-07-30T10:00:01Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls"}}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2026-07-30T10:00:05Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}}`,
+		`{"type":"user","uuid":"u3","parentUuid":"u2","timestamp":"2026-07-30T10:00:02Z","message":{"content":"skewed prompt"}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"u3","timestamp":"2026-07-30T10:00:06Z","message":{"id":"msg_2","model":"claude-sonnet-4-5","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	path := env.WriteClaudeSession(t, "proj", "skewed-gap.jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	appendClaudeSplitLines(t, path, testjsonl.JoinJSONL(
+		`{"type":"attachment","uuid":"h1","parentUuid":"a1","timestamp":"2026-07-30T10:00:03Z","attachment":{"type":"hook_success","hookName":"mid","hookEvent":"PreToolUse","stdout":"ok"}}`,
+	))
+	env.Engine.SyncPaths([]string{path})
+
+	finalBytes, err := os.ReadFile(path)
+	require.NoError(t, err)
+	freshEnv := syncenv.Setup(t)
+	freshEnv.WriteClaudeSession(t, "proj", "skewed-gap.jsonl", string(finalBytes))
+	require.Equal(t, 1, freshEnv.Engine.SyncAll(t.Context(), nil).Synced)
+
+	incMsgs, err := env.DB.GetAllMessages(t.Context(), "skewed-gap")
+	require.NoError(t, err)
+	fullMsgs, err := freshEnv.DB.GetAllMessages(t.Context(), "skewed-gap")
+	require.NoError(t, err)
+	require.Len(t, incMsgs, len(fullMsgs))
+	for i := range fullMsgs {
+		assert.Equal(t, fullMsgs[i].Ordinal, incMsgs[i].Ordinal)
+		assert.Equal(t, fullMsgs[i].SourceSubtype, incMsgs[i].SourceSubtype)
+	}
+	assert.Equal(t, 2, incMsgs[2].Ordinal)
+	assert.Equal(t, "hook_success", incMsgs[2].SourceSubtype)
+}
+
+func TestIncrementalSync_ClaudePermanentlyDeletedMainWithSurvivingForkSkipsParentlessHook(t *testing.T) {
+	env := syncenv.Setup(t)
+	initial := testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"u1","timestamp":"2026-07-30T10:00:00Z","message":{"content":"root"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-07-30T10:00:01Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","content":[{"type":"text","text":"shared reply"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2026-07-30T10:00:02Z","message":{"content":"main 1"}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-07-30T10:00:03Z","message":{"id":"msg_2","model":"claude-sonnet-4-5","content":[{"type":"text","text":"r1"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"user","uuid":"u3","parentUuid":"a2","timestamp":"2026-07-30T10:00:04Z","message":{"content":"main 2"}}`,
+		`{"type":"assistant","uuid":"a3","parentUuid":"u3","timestamp":"2026-07-30T10:00:05Z","message":{"id":"msg_3","model":"claude-sonnet-4-5","content":[{"type":"text","text":"r2"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"user","uuid":"u4","parentUuid":"a3","timestamp":"2026-07-30T10:00:06Z","message":{"content":"main 3"}}`,
+		`{"type":"assistant","uuid":"a4","parentUuid":"u4","timestamp":"2026-07-30T10:00:07Z","message":{"id":"msg_4","model":"claude-sonnet-4-5","content":[{"type":"text","text":"r3"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"user","uuid":"u5","parentUuid":"a4","timestamp":"2026-07-30T10:00:08Z","message":{"content":"main 4"}}`,
+		`{"type":"assistant","uuid":"a5","parentUuid":"u5","timestamp":"2026-07-30T10:00:09Z","message":{"id":"msg_5","model":"claude-sonnet-4-5","content":[{"type":"text","text":"r4"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"user","uuid":"uf1","parentUuid":"a1","timestamp":"2026-07-30T10:00:10Z","message":{"content":"fork prompt"}}`,
+		`{"type":"assistant","uuid":"af1","parentUuid":"uf1","timestamp":"2026-07-30T10:00:11Z","message":{"id":"msg_f1","model":"claude-sonnet-4-5","content":[{"type":"text","text":"fork end"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	path := env.WriteClaudeSession(t, "proj", "fork-purged-main.jsonl", initial)
+	require.Equal(t, 2, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	page, err := env.DB.ListSessions(t.Context(), db.SessionFilter{IncludeChildren: true, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 2)
+	var forkID string
+	for _, s := range page.Sessions {
+		if s.ID != "fork-purged-main" {
+			forkID = s.ID
+		}
+	}
+	require.NotEmpty(t, forkID)
+	// Permanently delete the main session (emptying Trash), leaving only the fork row.
+	require.NoError(t, env.DB.DeleteSession(t.Context(), "fork-purged-main"))
+
+	forkBefore, err := env.DB.GetSession(t.Context(), forkID)
+	require.NoError(t, err)
+	msgsBefore, err := env.DB.GetAllMessages(t.Context(), forkID)
+	require.NoError(t, err)
+
+	appendClaudeSplitLines(t, path, testjsonl.JoinJSONL(
+		`{"type":"attachment","uuid":"h-orphan","timestamp":"2026-07-30T10:00:20Z","attachment":{"type":"hook_success","hookName":"main-only","hookEvent":"Stop","stdout":"main"}}`,
+		`{"type":"pr-link","prNumber":77,"prUrl":"https://github.com/owner/repo/pull/77","prRepository":"owner/repo","timestamp":"2026-07-30T10:00:22Z"}`,
+	))
+	env.Engine.SyncPaths([]string{path})
+
+	forkAfter, err := env.DB.GetSession(t.Context(), forkID)
+	require.NoError(t, err)
+	msgsAfter, err := env.DB.GetAllMessages(t.Context(), forkID)
+	require.NoError(t, err)
+	assert.Len(t, msgsAfter, len(msgsBefore), "parentless hook must not leak into surviving fork after Trash empty")
+	assert.Equal(t, forkBefore.EndedAt, forkAfter.EndedAt, "PR-link append must not advance surviving fork ended_at after Trash empty")
 }

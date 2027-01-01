@@ -28,6 +28,41 @@ type ClaudeLateHookPlan struct {
 	HookOrdinals []int
 }
 
+// HasStoredClaudeAttachmentAfter reports whether sessionID has any stored
+// Claude attachment row (hook or queued command) timestamped strictly after ts,
+// using idx_messages_session_timestamp so work is bounded by rows at/after ts.
+func (db *DB) HasStoredClaudeAttachmentAfter(
+	ctx context.Context, sessionID string, ts time.Time,
+) (bool, error) {
+	if ts.IsZero() {
+		return false, nil
+	}
+	minSec := ts.UTC().Truncate(time.Second).Format("2006-01-02T15:04:05")
+	rows, err := db.Reader().QueryContext(ctx, `
+		SELECT timestamp
+		FROM messages
+		WHERE session_id = ? AND timestamp != '' AND timestamp >= ?
+		  AND (source_subtype IN ('hook_success', 'stop_hook_summary', 'queued_command')
+		       OR (role = 'user' AND is_system = 1))`,
+		sessionID, minSec,
+	)
+	if err != nil {
+		return false, fmt.Errorf("checking stored attachments after %s for %s: %w", minSec, sessionID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return false, fmt.Errorf("scanning stored attachment timestamp for %s: %w", sessionID, err)
+		}
+		parsed, ok := ParseStoredTimestamp(raw)
+		if !ok || parsed.After(ts) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
 // HasActiveSourceUUID reports whether sessionID has a stored message row with
 // source_uuid = uuid, using idx_messages_source_uuid.
 func (db *DB) HasActiveSourceUUID(ctx context.Context, sessionID, uuid string) (bool, error) {
@@ -237,26 +272,22 @@ func (db *DB) PlanClaudeLateHookSplice(
 	spliceFrom := nextOrdinal
 	i, j := 0, 0
 	for i < len(tail) && j < len(hookTimes) {
-		if tail[i].hasTS && hookTimes[j].Before(tail[i].ts) {
-			var prev tailRow
-			hasPrev := false
-			if i > 0 {
-				prev = tail[i-1]
-				hasPrev = true
-			} else if hasPrevBeforeWindow {
-				prev = prevBeforeWindow
-				hasPrev = true
-			}
-			if !hasPrev || tail[i].ordinal == 0 {
-				// Inserting before ordinal 0 could change started_at or first_message.
-				return ClaudeLateHookPlan{}, false, nil
-			}
+		var prev tailRow
+		hasPrev := false
+		if i > 0 {
+			prev = tail[i-1]
+			hasPrev = true
+		} else if hasPrevBeforeWindow {
+			prev = prevBeforeWindow
+			hasPrev = true
+		}
+		// Validate any omitted-row gap before tail[i] BEFORE comparing
+		// hookTimes[j] with tail[i].ts: an omitted tool_result in the gap
+		// could be timestamped later than a clock-skewed tail[i], in which
+		// case skipping past tail[i] would place the hook after that result.
+		if hasPrev {
 			gap := tail[i].ordinal - prev.ordinal - 1
-			baseOrd := tail[i].ordinal
-			switch {
-			case gap == 0:
-				// No omitted rows between prev and tail[i].
-			case gap == 1:
+			if gap == 1 {
 				resTS, ok, err := resolveGapResultTS(prev, tail[i])
 				if err != nil {
 					return ClaudeLateHookPlan{}, false, err
@@ -265,16 +296,27 @@ func (db *DB) PlanClaudeLateHookSplice(
 					return ClaudeLateHookPlan{}, false, nil
 				}
 				if hookTimes[j].Before(resTS) {
-					baseOrd = tail[i].ordinal - 1
+					if spliceFrom == nextOrdinal {
+						spliceFrom = tail[i].ordinal
+					}
+					hookOrdinals[j] = (tail[i].ordinal - 1) + j
+					j++
+					continue
 				}
-			default:
+			} else if gap > 1 {
 				// Multi-row gap cannot be ordered without reading the transcript.
+				return ClaudeLateHookPlan{}, false, nil
+			}
+		}
+		if tail[i].hasTS && hookTimes[j].Before(tail[i].ts) {
+			if !hasPrev || tail[i].ordinal == 0 {
+				// Inserting before ordinal 0 could change started_at or first_message.
 				return ClaudeLateHookPlan{}, false, nil
 			}
 			if spliceFrom == nextOrdinal {
 				spliceFrom = tail[i].ordinal
 			}
-			hookOrdinals[j] = baseOrd + j
+			hookOrdinals[j] = tail[i].ordinal + j
 			j++
 		} else {
 			i++

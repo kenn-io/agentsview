@@ -1407,16 +1407,6 @@ func claudeParseIncrementalFrom(
 	if claudeAppendShowsLaunch(msgs) {
 		return claudeIncrementalParseResult{}, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "launched run")
 	}
-	// If a newly appended ordinary message is timestamped earlier than the
-	// stored session tail (for example, earlier than a stored hook attachment),
-	// fall back to a full parse so attachment merging orders them consistently.
-	if !scan.storedTailTimestamp.IsZero() {
-		for _, m := range msgs {
-			if !m.Timestamp.IsZero() && m.Timestamp.Before(scan.storedTailTimestamp) {
-				return claudeIncrementalParseResult{}, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "out-of-order message")
-			}
-		}
-	}
 	var lateHookMsgs []parser.ParsedMessage
 	if len(attachments) > 0 {
 		// The engine's cross-sync split detection compares only the

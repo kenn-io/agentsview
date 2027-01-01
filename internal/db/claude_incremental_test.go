@@ -29,6 +29,15 @@ func TestClaudeIncrementalLookupQueryPlansUseIndexes(t *testing.T) {
 			wantIndex: "idx_messages_session_timestamp",
 		},
 		{
+			name: "stored claude attachment after timestamp check",
+			sql: `SELECT timestamp FROM messages
+				WHERE session_id = ? AND timestamp != '' AND timestamp >= ?
+				  AND (source_subtype IN ('hook_success', 'stop_hook_summary', 'queued_command')
+				       OR (role = 'user' AND is_system = 1))`,
+			args:      []any{"s1", "2026-07-30T10:00:03"},
+			wantIndex: "idx_messages_session_timestamp",
+		},
+		{
 			name: "active source uuid lookup",
 			sql: `SELECT EXISTS(
 				SELECT 1 FROM messages

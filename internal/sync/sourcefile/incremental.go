@@ -223,6 +223,7 @@ func (fp *Processor) TryProviderIncrementalAppend(
 				toolCallUpdates:     outcome.ToolCallUpdates,
 				messageUsageUpdates: outcome.MessageTokenUsageUpdates,
 				endedAt:             outcome.EndedAt,
+				storedTailTimestamp: stored.tailTimestamp,
 				consumed:            outcome.ConsumedBytes,
 				sessionTotal:        outcome.SessionTotal,
 				terminationStatus:   terminationStatus,
@@ -404,6 +405,7 @@ type incrementalParseResult struct {
 	toolCallUpdates     []parser.ParsedToolCallUpdate
 	messageUsageUpdates []parser.ParsedMessageTokenUsageUpdate
 	endedAt             time.Time
+	storedTailTimestamp time.Time
 	consumed            int64
 	sessionTotal        *parser.ParsedSessionTotal
 	terminationStatus   *string
@@ -659,6 +661,33 @@ func (fp *Processor) tryIncrementalJSONL(
 			return Result{ForceReplace: true, FullParseReason: "web search count"}, false
 		}
 		messageUsageUpdates = append(messageUsageUpdates, wsUpdates...)
+	}
+
+	// Only fall back for an out-of-order ordinary message when SQLite actually
+	// holds a stored attachment (hook or queued command) timestamped after it;
+	// ordinary messages without a later attachment keep file/DAG order without
+	// reordering.
+	if agent == parser.AgentClaude && !parsed.storedTailTimestamp.IsZero() && len(newMsgs) > 0 {
+		var minOrdTS time.Time
+		for _, m := range newMsgs {
+			if parser.IsClaudeHookSubtype(m.SourceSubtype) || m.Timestamp.IsZero() {
+				continue
+			}
+			if minOrdTS.IsZero() || m.Timestamp.Before(minOrdTS) {
+				minOrdTS = m.Timestamp
+			}
+		}
+		if !minOrdTS.IsZero() && minOrdTS.Before(parsed.storedTailTimestamp) {
+			hasLaterAttachment, aerr := fp.Writer.DB.HasStoredClaudeAttachmentAfter(ctx, inc.ID, minOrdTS)
+			if aerr != nil {
+				lease.Release()
+				return Result{Err: aerr}, true
+			}
+			if hasLaterAttachment {
+				lease.Release()
+				return Result{ForceReplace: true, FullParseReason: "out-of-order message"}, false
+			}
+		}
 	}
 
 	// In DAG-parsed Claude sessions, hook attachments follow their parentUuid
@@ -1191,6 +1220,9 @@ func (fp *Processor) resolveClaudeWebSearchUpdates(
 		stored, err := fp.Writer.DB.LookupClaudeResponseWebSearchState(ctx, sessionID, t.claudeMessageID, -1)
 		if err != nil {
 			return nil, false, err
+		}
+		if usageOnly && len(stored.Messages) > 0 {
+			return nil, false, nil
 		}
 		if len(stored.WebSearchIDs) > 0 {
 			return nil, false, nil
