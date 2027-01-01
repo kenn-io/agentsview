@@ -3,6 +3,7 @@ package jsonutil
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -29,7 +30,7 @@ func (s *StrictString) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		return fmt.Errorf("expected string, got %v", raw.Kind())
 	}
 	if !raw.IsValid() {
-		return fmt.Errorf("invalid UTF-8 or lone UTF-16 surrogate in identifier")
+		return errors.New("invalid UTF-8 or lone UTF-16 surrogate in identifier")
 	}
 	var out string
 	if err := Unmarshal(raw, &out); err != nil {
