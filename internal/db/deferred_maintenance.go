@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 )
@@ -63,11 +64,6 @@ var deferredPartialIndexSpecs = []struct {
 		 WHERE file_path IS NOT NULL AND file_path != ''
 		   AND file_path NOT LIKE 's3://%'
 		   AND deleted_at IS NULL AND source_missing_at IS NULL`,
-	},
-	{
-		"idx_sessions_project_git_branch",
-		`CREATE INDEX IF NOT EXISTS idx_sessions_project_git_branch
-		 ON sessions(project, git_branch) WHERE git_branch != ''`,
 	},
 	{
 		"idx_messages_tool_result",
@@ -149,11 +145,6 @@ var deferredPartialIndexSpecs = []struct {
 		 ON sessions(` + SQLiteQueryDialect().cursorActivityExpr + ` DESC, id DESC)`,
 	},
 	{
-		"idx_sessions_recent_utc",
-		`CREATE INDEX IF NOT EXISTS idx_sessions_recent_utc
-		 ON sessions(` + SQLiteInstant(ActivityCoalesceSQLite) + ` DESC, id DESC)`,
-	},
-	{
 		"idx_sessions_without_end",
 		`CREATE INDEX IF NOT EXISTS idx_sessions_without_end
 		 ON sessions(id) WHERE ended_at IS NULL OR ended_at = ''`,
@@ -219,13 +210,25 @@ var deferredMigrationIndexSpecs = []struct {
 
 var toolCategoryIndexColumns = []string{"session_id", "category", "tool_name", "message_id", "observed_outcome", "observed_repeat", "sequence_ending", "tool_use_id"}
 
-// widenedArchiveIndexSpecs holds indexes widened after column migrations. Both
-// createPartialIndexesLocked and RunDeferredMaintenance iterate this slice.
-var widenedArchiveIndexSpecs = []struct {
+type archiveIndexSpec struct {
 	name    string
 	columns []string
 	ddl     string
-}{
+}
+
+func sidebarRootIndex(name string, leading ...string) archiveIndexSpec {
+	columns := slices.Clone(leading)
+	for _, col := range sessionMessageCountIndexColumns {
+		if !slices.Contains(leading, col) {
+			columns = append(columns, col)
+		}
+	}
+	return archiveIndexSpec{name, columns, "CREATE INDEX IF NOT EXISTS " + name + " ON sessions(" + strings.Join(columns, ", ") + ")"}
+}
+
+// widenedArchiveIndexSpecs holds indexes widened after column migrations. Both
+// createPartialIndexesLocked and RunDeferredMaintenance iterate this slice.
+var widenedArchiveIndexSpecs = []archiveIndexSpec{
 	{
 		"idx_tool_calls_session_category",
 		toolCategoryIndexColumns,
@@ -255,25 +258,42 @@ var widenedArchiveIndexSpecs = []struct {
 		             parent_session_id, deleted_at, started_at, ended_at, created_at)`,
 	},
 	{
-		"idx_sessions_message_count",
-		sessionMessageCountIndexColumns,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_message_count
-		 ON sessions(message_count, is_automated, deleted_at, relationship_type, parent_session_id, user_message_count,
-		             project, agent, machine, started_at, created_at)`,
+		"idx_sessions_recent_utc",
+		sessionRecentIndexColumns,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_recent_utc
+		 ON sessions(` + SQLiteInstant(ActivityCoalesceSQLite) + ` DESC, id DESC, deleted_at, message_count)`,
 	},
+	sidebarRootIndex("idx_sessions_message_count"),
+	sidebarRootIndex("idx_sessions_project_git_branch", "project", "git_branch"),
+	sidebarRootIndex("idx_sessions_agent", "agent"),
+	sidebarRootIndex("idx_sessions_machine", "machine"),
 	{
 		"idx_sessions_parent",
-		[]string{"parent_session_id", "is_automated"},
+		sessionParentIndexColumns,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_parent
-		 ON sessions(parent_session_id, is_automated)
+		 ON sessions(parent_session_id, is_automated, id, relationship_type, project, machine, agent, agent_label,
+		             entrypoint, session_kind, display_name, session_name, started_at, ended_at, created_at,
+		             termination_status, message_count, user_message_count, transcript_revision, deleted_at,
+		             parser_parent_session_id, ` + SidebarTeammateSQL + `)
 		 WHERE parent_session_id IS NOT NULL`,
 	},
 }
 
-// sessionMessageCountIndexColumns covers root counts, stats, projects, and agents.
+// SidebarTeammateSQL must match the indexed expression in sidebar reads.
+const SidebarTeammateSQL = "INSTR(COALESCE(first_message, ''), '<teammate-message') > 0"
+
+var sessionRecentIndexColumns = []string{"id", "deleted_at", "message_count"}
+
+var sessionParentIndexColumns = []string{
+	"parent_session_id", "is_automated", "id", "relationship_type", "project", "machine", "agent", "agent_label",
+	"entrypoint", "session_kind", "display_name", "session_name", "started_at", "ended_at", "created_at",
+	"termination_status", "message_count", "user_message_count", "transcript_revision", "deleted_at", "parser_parent_session_id",
+}
+
+// sessionMessageCountIndexColumns covers sidebar ranking, root counts, stats, projects, and agents.
 var sessionMessageCountIndexColumns = []string{
 	"message_count", "is_automated", "deleted_at", "relationship_type", "parent_session_id", "user_message_count",
-	"project", "agent", "machine", "started_at", "created_at",
+	"project", "agent", "machine", "started_at", "created_at", "ended_at", "id", "termination_status", "git_branch",
 }
 
 // searchRecencyIndexColumns lists the named columns of the wide

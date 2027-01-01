@@ -73,6 +73,7 @@ var (
 	RefreshDialogueFTSForTest                           = refreshDialogueFTS
 	SearchRecencyIndexColumnsForTest                    = searchRecencyIndexColumns
 	SessionMessageCountIndexColumnsForTest              = sessionMessageCountIndexColumns
+	SessionParentIndexColumnsForTest                    = sessionParentIndexColumns
 	SetWriterStepForTest                                = (*writerMutex).setStep
 	ShouldRunToolCallFieldBackfillLockedForTest         = (*DB).shouldRunToolCallFieldBackfillLocked
 	SourcePathPrefixBoundsForTest                       = sourcePathPrefixBounds
