@@ -1159,11 +1159,11 @@ func TestSyncSubagentArchiving_InheritedMetadataGrandchildrenAndGrokCompaction(t
 	})
 }
 
-// TestSyncSubagentUpgrade294To295PreservesIdentities proves that upgrading an
-// existing archive from DataVersion 294 to 295 keeps every stored parent
+// TestSyncSubagentUpgrade294To301PreservesIdentities proves that upgrading an
+// existing archive from DataVersion 294 to 301 keeps every stored parent
 // session identity intact while reparsing affected providers to add subagent
 // sessions and agent messages.
-func TestSyncSubagentUpgrade294To295PreservesIdentities(t *testing.T) {
+func TestSyncSubagentUpgrade294To301PreservesIdentities(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	clineRoot := filepath.Join(root, "cline")
@@ -1207,7 +1207,7 @@ func TestSyncSubagentUpgrade294To295PreservesIdentities(t *testing.T) {
 		return db.AdvanceDataVersion(t.Context(), tx, db.DataVersion)
 	}))
 
-	// Cline is scoped in 295, so its v294 row stays at 294 until sync reparses it.
+	// Cline is scoped in 301, so its v294 row stays at 294 until sync reparses it.
 	assert.Equal(t, 294, testDB.GetSessionDataVersion(t.Context(), "cline:task-upg"))
 
 	engine := sync.NewEngine(t.Context(), testDB, sync.EngineConfig{
@@ -1218,12 +1218,12 @@ func TestSyncSubagentUpgrade294To295PreservesIdentities(t *testing.T) {
 
 	parent, err := testDB.GetSession(t.Context(), "cline:task-upg")
 	require.NoError(t, err)
-	require.NotNil(t, parent, "parent session identity must be preserved across 294 -> 295 upgrade")
+	require.NotNil(t, parent, "parent session identity must be preserved across 294 -> 301 upgrade")
 	assert.Equal(t, db.DataVersion, testDB.GetSessionDataVersion(t.Context(), "cline:task-upg"))
 
 	sub, err := testDB.GetSession(t.Context(), "cline:task-upg__subagent__agent_upg01")
 	require.NoError(t, err)
-	require.NotNil(t, sub, "subagent session must be archived during 294 -> 295 upgrade")
+	require.NotNil(t, sub, "subagent session must be archived during 294 -> 301 upgrade")
 	require.NotNil(t, sub.ParentSessionID)
 	assert.Equal(t, "cline:task-upg", *sub.ParentSessionID)
 	assert.Equal(t, "subagent", sub.RelationshipType)

@@ -58,7 +58,7 @@ const (
 	// Version 290 was the first retry marker for corrected sessions.
 	// Older totals still need their repeated snapshots removed on read.
 	ClaudeSplitResponseDataVersion = 290
-	DataVersion                    = 295
+	DataVersion                    = 301
 )
 
 const ArchiveOnlyVersionBase = 1 << 20

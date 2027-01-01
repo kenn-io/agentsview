@@ -212,7 +212,13 @@ var DataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentTau, parser.AgentKimi, parser.AgentKimiWork, parser.AgentQwen, parser.AgentForge,
 	},
-	295: {
+	295: {}, // Reserved for concurrent parser work.
+	296: {}, // Reserved for concurrent parser work.
+	297: {}, // Reserved for concurrent parser work.
+	298: {}, // Reserved for concurrent parser work.
+	299: {}, // Reserved for concurrent parser work.
+	300: {}, // Reserved for concurrent parser work.
+	301: {
 		parser.AgentCline, parser.AgentDevin, parser.AgentGrok, parser.AgentMiMoCode,
 		parser.AgentOMO, parser.AgentOpenHands, parser.AgentPrimeAgent,
 		parser.AgentReasonix, parser.AgentVibe, parser.AgentZed,

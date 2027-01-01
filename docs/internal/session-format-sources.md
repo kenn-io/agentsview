@@ -3077,7 +3077,7 @@ fixtures retain this field; missing identities remain source-local.
   `synthetic_reason: "agent_message"`. Agentsview preserves them as searchable
   system rows (`source_subtype = 'agent_message'`) so they stay visible
   without incrementing `user_message_count` or replacing `first_message`. Data
-  version 295 reparses stored Grok Build sessions.
+  version 301 reparses stored Grok Build sessions.
 
 - **Subagent attribution (reverified 2026-10-09):** Grok Build stores each
   `spawn_subagent` child as a sibling session directory in the normal sessions
@@ -3254,7 +3254,7 @@ fixtures retain this field; missing identities remain source-local.
   (`mimocode:<session>:agent:<id>`) whose helper prompts are marked `IsSystem`
   (`source_subtype = 'agent_message'`) so helper prompts do not inflate user
   prompt counts while assistant token usage and cost stay counted. Data
-  version 295 reparses stored MiMo Code sessions.
+  version 301 reparses stored MiMo Code sessions.
 - **Agentsview:** `internal/parser/opencode/mimocode.go` delegates to
   `internal/parser/opencode/opencode.go`; compare MiMo's pinned schema with
   OpenCode whenever their shared parser changes.
@@ -4072,7 +4072,7 @@ schemas keep their existing ordering behavior.
   archived alongside teammates as linked `subagent` sessions
   (`<parent>__subagent__agent_<uuid>`). Deleted teammate and subagent
   transcripts are tombstoned through complete-source ownership reconciliation.
-  Data version 295 reparses stored Cline sessions.
+  Data version 301 reparses stored Cline sessions.
 
 ## OpenHands (`openhands`)
 
@@ -4112,7 +4112,7 @@ schemas keep their existing ordering behavior.
   `base_state.json` and `events/` layout. Agentsview discovers them
   recursively, links each to its parent conversation as `subagent`, and
   inherits the parent's working directory when the child records none. Data
-  version 295 reparses stored OpenHands sources.
+  version 301 reparses stored OpenHands sources.
 - **Agentsview:** `internal/parser/openhands/openhands.go` and
   `internal/parser/openhands/openhands_provider.go`; `TASKS.json` is legacy
   supplemental state rather than a requirement of the pinned current producer.
@@ -5022,7 +5022,7 @@ schemas keep their existing ordering behavior.
   adds `.prime/agent/session-artifacts` to the default roots, archives each
   child linked to its parent as `subagent`, and suppresses child token totals
   when the parent transcript already carries `child_usage_attributed` so older
-  archives never double-count usage. Data version 295 covers Prime Agent.
+  archives never double-count usage. Data version 301 covers Prime Agent.
 
 - **Agentsview:** Prime Agent is registered through the Pi-family parser in
   `internal/parser/pi/pi.go` and `internal/parser/pi/pi_provider.go`, with its
@@ -5085,7 +5085,7 @@ schemas keep their existing ordering behavior.
   Task metadata lives in `senpi-task/tasks/<task_id>.json`
   (`parent_session_id`, `root_session_id`, `name`). Agentsview adds
   `.omo/agent/projects` to the default roots, discovers delegated child
-  transcripts, and links each to its parent as `subagent`. Data version 295
+  transcripts, and links each to its parent as `subagent`. Data version 301
   covers OMO.
 
 - **Agentsview:** OMO is registered through the Pi-family provider in
@@ -6764,7 +6764,7 @@ schemas keep their existing ordering behavior.
   Agentsview walks each declared subagent chain (skipping any node already
   on the main chain) and emits a linked `subagent` session
   `devin:<session_id>:<agent_id>` so subagent messages and tokens are archived
-  once. Data version 295 reparses stored Devin sessions.
+  once. Data version 301 reparses stored Devin sessions.
 - **Agentsview:** `internal/parser/devin/devin.go` and
   `internal/parser/devin/devin_provider.go`; metric aliases are implementation
   evidence because the upstream schema is unavailable.
@@ -7032,7 +7032,7 @@ schemas keep their existing ordering behavior.
   (`id`, `summary`, `updated_at`, `data_type`, and `data`). Modern lineage and
   metadata columns are optional; threads with a non-empty `parent_id` are
   archived and linked to `zed:<parent_id>` as `subagent` sessions (data
-  version 295).
+  version 301).
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/zed-industries/zed.git` at
   `f14fea9bf3c93797d5161f7440ed418655bc6c57`; see
@@ -8044,7 +8044,7 @@ schemas keep their existing ordering behavior.
   `<session_dir>/agents/<subagent_dir>/messages.jsonl` with a sibling
   `meta.json`. Agentsview discovers these directories, links each child to its
   parent session as `subagent`, and inherits the parent's working directory
-  and project when the child omits them. Data version 295 covers Vibe.
+  and project when the child omits them. Data version 301 covers Vibe.
 
 - **Agentsview:** `internal/parser/vibe/vibe.go`,
   `internal/parser/vibe/vibe_unified.go`, and
@@ -8156,7 +8156,7 @@ schemas keep their existing ordering behavior.
   ([`subagent_records.go`](https://github.com/esengine/DeepSeek-Reasonix/blob/cd20bb50be3b1eac5fad0648373a158c35767ae4/internal/state/sessionstore/subagent_records.go#L40-L137)).
   Agentsview discovers these files, includes `<ref>.meta.json` in source
   fingerprints and watch roots, and links each subagent to
-  `reasonix:<parentSession>` as `subagent`. Data version 295 covers Reasonix.
+  `reasonix:<parentSession>` as `subagent`. Data version 301 covers Reasonix.
 - **Agentsview:** `internal/parser/reasonix/reasonix.go` and
   `internal/parser/reasonix/reasonix_provider.go`; discovery spans multiple
   roots and uses metadata sidecars for identity. The parser replays schemas 1,
