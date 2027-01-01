@@ -425,7 +425,7 @@ func TestIncrementalSync_ClaudeWebSearchResponseContinuationWithDifferentToolMat
 	assert.Equal(t, gjson.GetBytes(fullMsgs[2].TokenUsage, "server_tool_use.web_search_requests").Int(), gjson.GetBytes(incMsgs[2].TokenUsage, "server_tool_use.web_search_requests").Int())
 }
 
-func TestIncrementalSync_ClaudeLateHookBeforeFilteredTrailingToolResultMatchesFullParse(t *testing.T) {
+func TestIncrementalSync_ClaudeHookBeforeFilteredTrailingToolResultAppends(t *testing.T) {
 	logs := testutil.CaptureLog(t)
 	env := syncenv.Setup(t)
 	// Sync 1 ends with a paired tool_result at 10:00:05Z (omitted from messages).
@@ -456,11 +456,13 @@ func TestIncrementalSync_ClaudeLateHookBeforeFilteredTrailingToolResultMatchesFu
 	fullMsgs, err := freshEnv.DB.GetAllMessages(t.Context(), "trailing-tool-gap")
 	require.NoError(t, err)
 	require.Len(t, incMsgs, len(fullMsgs))
+	// The omitted result keeps its position number, so the appended hook
+	// takes the next one. The visible rows still have the same order.
 	for i := range fullMsgs {
-		assert.Equal(t, fullMsgs[i].Ordinal, incMsgs[i].Ordinal)
+		assert.Equal(t, fullMsgs[i].Role, incMsgs[i].Role)
 		assert.Equal(t, fullMsgs[i].SourceSubtype, incMsgs[i].SourceSubtype)
+		assert.Equal(t, fullMsgs[i].Content, incMsgs[i].Content)
 	}
-	assert.Equal(t, 2, incMsgs[2].Ordinal)
 
 	incSess, err := env.DB.GetSession(t.Context(), "trailing-tool-gap")
 	require.NoError(t, err)

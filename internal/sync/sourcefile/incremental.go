@@ -308,9 +308,10 @@ func (fp *Processor) claudeStoredAppendState(
 	}
 	state.tailTimestamp, _ = db.ParseStoredTimestamp(tailTimestamp)
 	state.endedAt, _ = db.ParseStoredTimestamp(endedAt)
-	// Omitted trailing tool_result rows advance sessions.ended_at without
-	// leaving a row in messages, so tailTimestamp must be at least endedAt.
-	if state.endedAt.After(state.tailTimestamp) {
+	// An omitted trailing tool_result advances ended_at without leaving a
+	// row. Do not raise the tail to it: most late hooks fall just before
+	// such a result, and appending them keeps every visible row in order.
+	if fp.Writer.DB.ArchiveContent().UsageOnly() && !state.endedAt.IsZero() {
 		state.tailTimestamp = state.endedAt
 	}
 	links, lerr := fp.Writer.DB.GetSessionPRLinkURLs(ctx, inc.ID)
