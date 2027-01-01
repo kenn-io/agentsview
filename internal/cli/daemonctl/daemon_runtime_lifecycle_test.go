@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -432,4 +433,40 @@ func TestRuntimePublicationFailurePreservesLifetimeThroughUpdate(t *testing.T) {
 			assert.Equal(t, persistent, result.Persistent)
 		})
 	}
+}
+
+func TestEnsureTransportLongLivedSurfacesIncompatibleWritableAlongsideReadOnly(t *testing.T) {
+	dir := runtimetest.RuntimeTestDir(t)
+	// Current read-only replica server + older incompatible writable daemon.
+	roTS := httptest.NewServer(daemon.NewPingHandler(daemon.PingHandlerOptions{
+		Service: runtimestate.DaemonService, Version: "test", PID: os.Getpid(),
+	}))
+	t.Cleanup(roTS.Close)
+	roRec := runtimetest.RuntimeRecordForEndpoint(clitest.ServerEndpoint(t, roTS))
+	roRec.Metadata[runtimestate.RuntimeReadOnly] = "true"
+	roRec.Metadata[runtimestate.RuntimeDataVersion] = strconv.Itoa(db.CurrentDataVersion())
+	roRec.PID = os.Getpid()
+	roRec.ProcessIdentityV2 = "future-v1:unavailable"
+	// Store under a distinct record key by using a distinct reachable PID on the
+	// incompatible writable daemon, matching how a separate read-only server runs.
+	roRecPath := filepath.Join(dir, "runtime", "agentsview-ro.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(roRecPath), 0o700))
+	roData, err := json.Marshal(roRec)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(roRecPath, roData, 0o600))
+
+	rwTS := httptest.NewServer(daemon.NewPingHandler(daemon.PingHandlerOptions{
+		Service: runtimestate.DaemonService, Version: "0.0.1-old", PID: os.Getpid(),
+	}))
+	t.Cleanup(rwTS.Close)
+	rwRec := runtimetest.RuntimeRecordForEndpoint(clitest.ServerEndpoint(t, rwTS))
+	rwRec.Metadata[runtimestate.RuntimeDataVersion] = "1"
+	rwRec.Metadata[runtimestate.RuntimePersistent] = "true"
+	runtimetest.WriteRuntimeRecordFixture(t, dir, rwRec)
+
+	cfg := config.Config{DataDir: dir, NoDaemonAutostart: true}
+	_, err = EnsureTransport(t.Context(), &cfg, IntentLongLived, time.Second)
+	require.Error(t, err)
+	_, compat := errors.AsType[*LongLivedCompatibilityError](err)
+	assert.True(t, compat, "expected LongLivedCompatibilityError when incompatible writable daemon coexists with read-only server, got: %v", err)
 }

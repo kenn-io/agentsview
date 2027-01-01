@@ -238,6 +238,20 @@ func EnsureTransport(
 		return Transport{}, err
 	}
 	if tr.Mode == TransportHTTP {
+		// When a compatible read-only replica server coexists with an
+		// incompatible writable daemon, FindDaemonRuntime returns the
+		// read-only server. For long-lived archive writers, surface the
+		// incompatible writable daemon error so the watcher stays in its
+		// compatibility retry loop instead of falling through to a direct
+		// write refusal.
+		if !allowReplacement && tr.ReadOnly {
+			if temp, compatErr := runtimestate.LiveIncompatibleTemporaryDaemon(ctx, cfg.DataDir); temp != nil && compatErr != nil {
+				return Transport{}, longLivedDaemonCompatibilityError(compatErr, DaemonRuntimeAhead(temp))
+			}
+			if incompat, compatErr := runtimestate.FindIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); incompat != nil && compatErr != nil {
+				return Transport{}, longLivedDaemonCompatibilityError(compatErr, DaemonRuntimeAhead(incompat))
+			}
+		}
 		if allowReplacement && (intent == IntentRead ||
 			intent == IntentArchiveWrite) &&
 			((autostartDisabled && shouldReplaceDaemonRuntime(tr.Runtime, buildinfo.Version)) ||
