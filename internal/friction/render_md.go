@@ -77,14 +77,15 @@ func RenderMarkdown(s DigestSnapshot) []byte {
 	})
 	section(&b, "Workarounds", "_No workarounds detected._", workarounds, func(sig Signal) string {
 		return fmt.Sprintf("- %s%s pattern=%s: %s\n",
-			dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label), code(cmp.Or(sig.Evidence, RedactText(sig.Kind, sig.Text))))
+			dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label),
+			code(cmp.Or(RedactText(sig.Kind, sig.Evidence), RedactText(sig.Kind, sig.Text))))
 	})
 	section(&b, "Deferrals", "_No deferrals detected._", deferrals, func(sig Signal) string {
 		return fmt.Sprintf("- %s%s pattern=%s\n", dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label))
 	})
 	section(&b, "Patterns", "_No patterns detected._", patterns, func(sig Signal) string {
 		return fmt.Sprintf("- %s%s kind=%s: %s\n",
-			dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label), code(sig.Evidence))
+			dimsPrefix(sig.Dims), code(sig.SubjectID), code(sig.Label), code(RedactText(sig.Kind, sig.Evidence)))
 	})
 	section(&b, "Frustration", "_No frustration detected._", frustrations, func(sig Signal) string {
 		return fmt.Sprintf("- %s%s — %s\n",

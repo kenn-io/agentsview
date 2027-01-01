@@ -321,7 +321,7 @@ func frictionSignalItems(sigs []friction.Signal, base string) []frictionSignal {
 		shown := sig
 		shown.Text = friction.RedactText(sig.Kind, sig.Text)
 		shown.Label = secrets.Redact(sig.Label)
-		shown.Evidence = secrets.Redact(sig.Evidence)
+		shown.Evidence = friction.RedactText(sig.Kind, sig.Evidence)
 		item := frictionSignal{
 			Kind: string(sig.Kind), Detector: sig.Detector, SubjectID: sig.SubjectID,
 			SubjectKind: cmp.Or(sig.SubjectKind, friction.SubjectSession),

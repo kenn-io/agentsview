@@ -352,4 +352,15 @@ func TestListFrictionPatternsMatchesExactFingerprintWithoutSubstitution(t *testi
 	maskedColored := coloredOrphan.Masked()
 	assert.NotContains(t, maskedColored.Title, keyA[4:9], "colored orphan pattern must mask truncated key body")
 	assert.True(t, strings.HasSuffix(maskedColored.Title, "\x1b[31mAKIA…"), "got %q", maskedColored.Title)
+
+	sgrOrphan := FrictionPattern{
+		Fingerprint:   "fl1:v11-orphan-sgr",
+		Kind:          "error",
+		Title:         "[friction/error] Bash: " + strings.Repeat("x", 66) + " [31m" + keyA[:9],
+		LastSubjectID: "claude:s-resolved-v11",
+		LastOrdinal:   new(0),
+	}
+	maskedSGR := sgrOrphan.Masked()
+	assert.NotContains(t, maskedSGR.Title, keyA[4:9], "ESC-stripped SGR orphan pattern must mask truncated key body")
+	assert.True(t, strings.HasSuffix(maskedSGR.Title, "[31mAKIA…"), "got %q", maskedSGR.Title)
 }

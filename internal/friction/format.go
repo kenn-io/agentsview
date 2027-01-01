@@ -36,16 +36,22 @@ func CutByDetector(k Kind, text string) (string, bool) {
 	return head, head != text || k == KindWorkaround && utf8.RuneCountInString(text) >= workaroundContextRunes
 }
 
+func hasMaskedSecretSpan(s string) bool {
+	return strings.ContainsAny(s, "…•") || strings.Contains(s, "[redacted private key block]")
+}
+
 // RedactText redacts stored friction text, also masking any partial secret cut
 // off at a detector's truncation limit (such as legacy v11 findings cut at 500
-// or 200 runes before masking).
+// or 200 runes before masking). When an earlier secret was already masked, the
+// span can be shorter than the original truncation limit, so truncated-tail
+// redaction still runs.
 func RedactText(kind Kind, text string) string {
 	if head, ok := strings.CutSuffix(text, TruncatedMarker); ok {
 		return secrets.RedactTruncated(head) + TruncatedMarker
 	}
-	if (kind == KindError && utf8.RuneCountInString(text) >= MaxErrorMessageLength) ||
-		(kind == KindWorkaround && utf8.RuneCountInString(text) >= workaroundContextRunes) ||
-		(kind == KindFrustration && utf8.RuneCountInString(text) >= frustrationTextRunes) {
+	if (kind == KindError && (utf8.RuneCountInString(text) >= MaxErrorMessageLength || hasMaskedSecretSpan(text))) ||
+		(kind == KindWorkaround && (utf8.RuneCountInString(text) >= workaroundContextRunes || hasMaskedSecretSpan(text))) ||
+		(kind == KindFrustration && (utf8.RuneCountInString(text) >= frustrationTextRunes || hasMaskedSecretSpan(text))) {
 		return secrets.RedactTruncated(text)
 	}
 	return secrets.Redact(text)
@@ -58,7 +64,8 @@ func RedactTitle(title string) string {
 	if head, ok := strings.CutSuffix(title, TruncatedMarker); ok {
 		return secrets.RedactTruncated(head) + TruncatedMarker
 	}
-	if _, body, ok := strings.Cut(title, ": "); ok && utf8.RuneCountInString(body) >= titleContextRunes {
+	if _, body, ok := strings.Cut(title, ": "); ok &&
+		(utf8.RuneCountInString(body) >= titleContextRunes || hasMaskedSecretSpan(body)) {
 		return secrets.RedactTruncated(title)
 	}
 	return secrets.Redact(title)
@@ -96,7 +103,8 @@ func RedactMarkdown(md string) string {
 // redactTruncatedMarkdownCodeSpan masks a partial credential at the end of the
 // trailing backtick-fenced code span on a Friction Log bullet line when that
 // span reached the detector's truncation limit (e.g. v11 frustration entries
-// cut at 200 runes without TruncatedMarker).
+// cut at 200 runes without TruncatedMarker) or was shortened below that limit
+// by redacting an earlier secret.
 func redactTruncatedMarkdownCodeSpan(line, sep string, minRunes int) string {
 	if !strings.HasPrefix(line, "- ") || !strings.HasSuffix(line, "`") {
 		return line
@@ -120,7 +128,7 @@ func redactTruncatedMarkdownCodeSpan(line, sep string, minRunes int) string {
 	if padded {
 		body = inner[1 : len(inner)-1]
 	}
-	if utf8.RuneCountInString(body) < minRunes {
+	if utf8.RuneCountInString(body) < minRunes && !hasMaskedSecretSpan(body) {
 		return line
 	}
 	masked := secrets.RedactTruncated(body)

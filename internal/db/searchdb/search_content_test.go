@@ -1974,4 +1974,29 @@ func TestSearchContentMasksANSIColoredJSONCredentials(t *testing.T) {
 			})
 		}
 	}
+
+	// Storage sanitization strips raw ESC (\x1b), leaving "[31m" in stored text.
+	// Verify every SQLite search mode still masks raw ANSI-colored credentials.
+	const rawAWS = "AKIA9X8W7V6U5T4S3R2Q"
+	sanitizedMsg := db.Message{
+		Ordinal: 0, Role: "user",
+		Content: "deploy marker_esc_sgr \x1b[31m" + rawAWS + "\x1b[0m failed",
+	}
+	db.SanitizeMessage(&sanitizedMsg)
+	require.Contains(t, sanitizedMsg.Content, "[31m"+rawAWS+"[0m")
+	seedUnitSession(t, d, "ansi-esc-stripped", nil, []db.Message{sanitizedMsg})
+
+	for _, mode := range []string{"substring", "literal", "regex", "terms", "fts"} {
+		t.Run("esc_stripped_sgr/"+mode, func(t *testing.T) {
+			t.Parallel()
+			page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+				Pattern: "marker_esc_sgr", Mode: mode, IncludeOneShot: true,
+			})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1)
+			snip := page.Matches[0].Snippet
+			assert.Contains(t, snip, "AKIA…3R2Q", "mode %s must mask ESC-stripped SGR credential", mode)
+			assert.NotContains(t, snip, rawAWS[4:16], "mode %s leaked ESC-stripped SGR credential", mode)
+		})
+	}
 }

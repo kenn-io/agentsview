@@ -565,6 +565,7 @@ func frictionTitleDependsOnSessionID(kind string) bool {
 }
 
 type parityFrictionKey struct {
+	seq                   int
 	kind, detector, title string
 	hasOrd                bool
 	ord                   int
@@ -573,7 +574,7 @@ type parityFrictionKey struct {
 }
 
 func makeParityFrictionKey(f db.FrictionFinding) parityFrictionKey {
-	k := parityFrictionKey{kind: f.Kind, detector: f.Detector, title: f.Title}
+	k := parityFrictionKey{seq: f.Seq, kind: f.Kind, detector: f.Detector, title: f.Title}
 	if f.MessageOrdinal != nil {
 		k.hasOrd, k.ord = true, *f.MessageOrdinal
 	}
@@ -583,7 +584,7 @@ func makeParityFrictionKey(f db.FrictionFinding) parityFrictionKey {
 	return k
 }
 
-func deriveParityFrictionFingerprints(snap rawParitySnapshot) map[parityFrictionKey]map[string]bool {
+func deriveParityFrictionFingerprints(snap rawParitySnapshot) map[parityFrictionKey]map[string]int {
 	u, err := ingest.ComputeSessionFriction(
 		snap.Session, snap.Messages, snap.Session.ContextPressureMax,
 		ingest.FrictionOptions{},
@@ -591,20 +592,20 @@ func deriveParityFrictionFingerprints(snap rawParitySnapshot) map[parityFriction
 	if err != nil {
 		return nil
 	}
-	out := make(map[parityFrictionKey]map[string]bool, len(u.Findings))
+	out := make(map[parityFrictionKey]map[string]int, len(u.Findings))
 	for _, f := range u.Findings {
 		k := makeParityFrictionKey(f)
 		if out[k] == nil {
-			out[k] = make(map[string]bool, 1)
+			out[k] = make(map[string]int, 1)
 		}
-		out[k][f.Fingerprint] = true
+		out[k][f.Fingerprint]++
 	}
 	return out
 }
 
 func normalizeParityFriction(
-	sessionID string, f db.FrictionFinding,
-	expectedMaskedFPs func() map[parityFrictionKey]map[string]bool,
+	side, sessionID string, f db.FrictionFinding,
+	expectedFPs func() map[parityFrictionKey]map[string]int,
 ) db.FrictionFinding {
 	orig := f
 	f.SessionID = ""
@@ -629,22 +630,23 @@ func normalizeParityFriction(
 	}
 	if rawTitle != "" && f.Fingerprint == friction.FingerprintTitle(rawTitle) {
 		f.Fingerprint = friction.FingerprintTitle(f.Title)
-	} else if sessionMatched && isMaskedFrictionText(rawTitle) && expectedMaskedFPs != nil &&
-		expectedMaskedFPs()[makeParityFrictionKey(orig)][f.Fingerprint] {
-		// Redacted session-ID-dependent findings preserve the SHA-256 hash of
-		// their unmasked title, which embeds sessionID, so legacy and hosted
-		// rows with different physical IDs legitimately carry distinct hashes.
-		// Verify the exact hash against the session's own messages so forged
-		// or cross-session fingerprints still fail parity.
-		f.Fingerprint = "masked:\x00" + friction.FingerprintTitle(f.Title)
+	} else if sessionMatched && expectedFPs != nil {
+		if counts := expectedFPs()[makeParityFrictionKey(orig)]; counts[f.Fingerprint] > 0 {
+			// Redacted session-ID-dependent findings preserve the SHA-256 hash of
+			// their unmasked title, which embeds sessionID, so legacy and hosted
+			// rows with different physical IDs legitimately carry distinct hashes
+			// even when the masking ellipsis falls past the 80-rune title cut.
+			// Consume exact per-finding counts recomputed from each snapshot's
+			// messages so forged, duplicated, or cross-session hashes fail parity.
+			counts[f.Fingerprint]--
+			f.Fingerprint = "derived:\x00" + friction.FingerprintTitle(f.Title)
+		} else {
+			f.Fingerprint = "invalid:" + side + "\x00" + f.Fingerprint
+		}
 	} else {
-		f.Fingerprint = "invalid:\x00" + f.Fingerprint
+		f.Fingerprint = "invalid:" + side + "\x00" + f.Fingerprint
 	}
 	return f
-}
-
-func isMaskedFrictionText(s string) bool {
-	return strings.ContainsAny(s, "…•") || strings.Contains(s, "[redacted private key block]")
 }
 
 func compareParityMessages(
@@ -852,10 +854,10 @@ func compareParityFriction(
 	if len(legacy.Friction) != len(hosted.Friction) {
 		addDiff("friction_findings.count")
 	}
-	lazyDerive := func(snap rawParitySnapshot) func() map[parityFrictionKey]map[string]bool {
+	lazyDerive := func(snap rawParitySnapshot) func() map[parityFrictionKey]map[string]int {
 		var done bool
-		var derived map[parityFrictionKey]map[string]bool
-		return func() map[parityFrictionKey]map[string]bool {
+		var derived map[parityFrictionKey]map[string]int
+		return func() map[parityFrictionKey]map[string]int {
 			if !done {
 				done = true
 				derived = deriveParityFrictionFingerprints(snap)
@@ -867,11 +869,11 @@ func compareParityFriction(
 	hExpected := lazyDerive(hosted)
 	lNorm := make([]db.FrictionFinding, len(legacy.Friction))
 	for i, f := range legacy.Friction {
-		lNorm[i] = normalizeParityFriction(legacy.Session.ID, f, lExpected)
+		lNorm[i] = normalizeParityFriction("legacy", legacy.Session.ID, f, lExpected)
 	}
 	hNorm := make([]db.FrictionFinding, len(hosted.Friction))
 	for i, f := range hosted.Friction {
-		hNorm[i] = normalizeParityFriction(hosted.Session.ID, f, hExpected)
+		hNorm[i] = normalizeParityFriction("hosted", hosted.Session.ID, f, hExpected)
 	}
 	slices.SortFunc(lNorm, compareFrictionFindingOrder)
 	slices.SortFunc(hNorm, compareFrictionFindingOrder)

@@ -110,6 +110,16 @@ func TestRedactTruncated(t *testing.T) {
 				want: "export \x1b[36mtoken\x1b[0m=\x1b[32m…",
 			},
 			{
+				name: "esc-stripped sgr before truncated aws key",
+				in:   "auth failed [31mAKIA9X8W7",
+				want: "auth failed [31mAKIA…",
+			},
+			{
+				name: "esc-stripped sgr inside truncated github pat",
+				in:   "err [31mghp_[0mAbCdE",
+				want: "err [31mghp_…",
+			},
+			{
 				name: "truncated npm token with mixed body",
 				in:   "auth npm_Ab3Cd5Ef7",
 				want: "auth npm_…",
@@ -138,8 +148,17 @@ func TestRedactTruncated(t *testing.T) {
 			"[friction/error] Bash: failed while using a bearer token",
 			"[friction/error] Bash: failed to download the npm_package",
 			"[friction/error] Bash: could not read from hf_cache",
+			"regex [m] matches in [5m] duration",
 		} {
 			assert.Equal(t, in, RedactTruncated(in))
 		}
+	})
+
+	t.Run("masks esc-stripped sgr colored full credentials", func(t *testing.T) {
+		t.Parallel()
+		awsKey := "AKIA" + fakeSecret(51, 16, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+		ghPat := "ghp_" + fakeSecret(52, 36, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+		assert.Equal(t, "err [31mAKIA…"+awsKey[len(awsKey)-4:]+"[0m", Redact("err [31m"+awsKey+"[0m"))
+		assert.Equal(t, "tok [1;31mghp_…"+ghPat[len(ghPat)-4:], Redact("tok [1;31m"+ghPat[:8]+"[0m"+ghPat[8:]))
 	})
 }

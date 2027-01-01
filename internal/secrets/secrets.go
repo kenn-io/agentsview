@@ -214,32 +214,71 @@ func appendMappedMatches(base, strippedMatches []Match, origPos []int) []Match {
 	return out
 }
 
-// firstANSIOffset returns the first byte offset of a raw ("\x1b[") or
-// JSON-escaped ("\u001b[" / "\u001B[") CSI escape prefix, or -1 if none.
+// firstANSIOffset returns the first byte offset of a raw ("\x1b[…"),
+// JSON-escaped ("\u001b[…" / "\u001B[…"), or ESC-stripped SGR ("[31m") escape
+// sequence, or -1 if none.
 func firstANSIOffset(text string) int {
-	best := strings.Index(text, "\x1b[")
-	if idx := strings.Index(text, `\u001`); idx >= 0 && (best < 0 || idx < best) {
-		for pos := idx; pos < len(text); {
-			rel := strings.Index(text[pos:], `\u001`)
-			if rel < 0 {
-				break
-			}
-			at := pos + rel
-			if at+6 < len(text) && (text[at+5] == 'b' || text[at+5] == 'B') && text[at+6] == '[' {
-				if best < 0 || at < best {
-					best = at
-				}
-				break
-			}
-			pos = at + 5
+	for pos := 0; pos < len(text); {
+		rel := strings.IndexByte(text[pos:], '[')
+		if rel < 0 {
+			return -1
 		}
+		at := pos + rel
+		if at > 0 && text[at-1] == '\x1b' && csiEscapeEnd(text, at-1) > 0 {
+			return at - 1
+		}
+		if at >= 6 && text[at-6] == '\\' && text[at-5] == 'u' &&
+			text[at-4] == '0' && text[at-3] == '0' && text[at-2] == '1' &&
+			(text[at-1] == 'b' || text[at-1] == 'B') && csiEscapeEnd(text, at-6) > 0 {
+			return at - 6
+		}
+		if orphanedSGREnd(text, at) > 0 {
+			return at
+		}
+		pos = at + 1
 	}
-	return best
+	return -1
 }
 
-// csiEscapeEnd returns the end offset of a raw ("\x1b[…") or JSON-escaped
-// ("\u001b[…" / "\u001B[…") ECMA-48 CSI escape sequence starting at text[i],
-// or -1 if text[i:] does not start one.
+// orphanedSGREnd returns the end offset of an ECMA-48 SGR sequence whose
+// leading ESC byte was removed by storage sanitization (e.g. "[31m", "[0m",
+// "[1;32m", "[38;5;196m", "[m"), or -1 if text[i:] does not start one.
+func orphanedSGREnd(text string, i int) int {
+	if i+1 >= len(text) || text[i] != '[' {
+		return -1
+	}
+	j := i + 1
+	if text[j] == 'm' {
+		// Avoid matching regex character classes or index expressions like "[m]".
+		if j+1 < len(text) && text[j+1] == ']' {
+			return -1
+		}
+		return j + 1
+	}
+	hasDigit := false
+	limit := min(len(text), j+32)
+	for j < limit {
+		c := text[j]
+		if c >= '0' && c <= '9' {
+			hasDigit = true
+			j++
+			continue
+		}
+		if c == ';' || c == ':' {
+			j++
+			continue
+		}
+		if c == 'm' && hasDigit {
+			return j + 1
+		}
+		return -1
+	}
+	return -1
+}
+
+// csiEscapeEnd returns the end offset of a raw ("\x1b[…"), JSON-escaped
+// ("\u001b[…" / "\u001B[…"), or ESC-stripped SGR ("[31m") escape sequence
+// starting at text[i], or -1 if text[i:] does not start one.
 func csiEscapeEnd(text string, i int) int {
 	var j int
 	switch {
@@ -249,6 +288,8 @@ func csiEscapeEnd(text string, i int) int {
 		text[i+2] == '0' && text[i+3] == '0' && text[i+4] == '1' &&
 		(text[i+5] == 'b' || text[i+5] == 'B') && text[i+6] == '[':
 		j = i + 7
+	case i < len(text) && text[i] == '[':
+		return orphanedSGREnd(text, i)
 	default:
 		return -1
 	}
@@ -264,11 +305,11 @@ func csiEscapeEnd(text string, i int) int {
 	return -1
 }
 
-// blankANSI replaces raw and JSON-escaped ECMA-48 CSI escape sequences (such as
-// SGR color codes "\x1b[31m" or "\u001b[31m") with equal-length ASCII spaces,
-// keeping byte offsets identical to text. A color code ends in a letter ('m'),
-// which otherwise breaks leading \b word boundaries and assignment separators.
-// Returns text unchanged with no allocation when no CSI prefix is present.
+// blankANSI replaces raw, JSON-escaped, and ESC-stripped SGR escape sequences
+// (such as "\x1b[31m", "\u001b[31m", or "[31m") with equal-length ASCII
+// spaces, keeping byte offsets identical to text. A color code ends in a letter
+// ('m'), which otherwise breaks leading \b word boundaries and assignment
+// separators. Returns text unchanged with no allocation when none is present.
 func blankANSI(text string) string {
 	first := firstANSIOffset(text)
 	if first < 0 {
@@ -276,7 +317,7 @@ func blankANSI(text string) string {
 	}
 	var b []byte
 	for i := first; i < len(text); {
-		if text[i] == '\x1b' || text[i] == '\\' {
+		if text[i] == '\x1b' || text[i] == '\\' || text[i] == '[' {
 			if end := csiEscapeEnd(text, i); end > 0 {
 				if b == nil {
 					b = []byte(text)
@@ -296,10 +337,11 @@ func blankANSI(text string) string {
 	return string(b)
 }
 
-// stripANSI removes raw and JSON-escaped ECMA-48 CSI escape sequences from text
-// and returns the stripped string together with origPos[k] = byte offset in
-// text of stripped[k]. This detects secrets split internally by color changes
-// (e.g. "\x1b[31mghp_\x1b[0m<body...>" or JSON "\u001b[31m…\u001b[0m").
+// stripANSI removes raw, JSON-escaped, and ESC-stripped SGR escape sequences
+// from text and returns the stripped string together with origPos[k] = byte
+// offset in text of stripped[k]. This detects secrets split internally by color
+// changes (e.g. "\x1b[31mghp_\x1b[0m<body...>", JSON "\u001b[31m…\u001b[0m",
+// or sanitized "[31mghp_[0m<body...>").
 func stripANSI(text string) (string, []int) {
 	if firstANSIOffset(text) < 0 {
 		return text, nil
@@ -308,7 +350,7 @@ func stripANSI(text string) (string, []int) {
 	b.Grow(len(text))
 	origPos := make([]int, 0, len(text))
 	for i := 0; i < len(text); {
-		if text[i] == '\x1b' || text[i] == '\\' {
+		if text[i] == '\x1b' || text[i] == '\\' || text[i] == '[' {
 			if end := csiEscapeEnd(text, i); end > 0 {
 				i = end
 				continue
@@ -662,7 +704,7 @@ func redactSpans(text string, raw []Match) string {
 			if m.End > spans[n-1].end {
 				// Span grew: use a generic mask covering the merged region.
 				spans[n-1].end = m.End
-				spans[n-1].rep = maskKeepEnds(text[spans[n-1].start:spans[n-1].end], 0, 4)
+				spans[n-1].rep = maskKeepEnds(stripANSIText(text[spans[n-1].start:spans[n-1].end]), 0, 4)
 			}
 			// Span contained within existing: keep existing rep intact.
 			continue

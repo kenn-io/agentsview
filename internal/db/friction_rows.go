@@ -68,7 +68,7 @@ func (f FrictionFinding) MaskedCanonicalTitle() string {
 func (f FrictionFinding) Masked() FrictionFinding {
 	canonicalTitle := f.Title == f.CanonicalTitle()
 	f.Text = friction.RedactText(friction.Kind(f.Kind), f.Text)
-	f.Evidence = secrets.Redact(f.Evidence)
+	f.Evidence = friction.RedactText(friction.Kind(f.Kind), f.Evidence)
 	f.Label = secrets.Redact(f.Label)
 	if canonicalTitle {
 		f.Title = f.MaskedCanonicalTitle()
