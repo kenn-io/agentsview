@@ -261,7 +261,7 @@ func TestRawSyncServerStatusErrors(t *testing.T) {
 		require.Error(t, err)
 		cause, ok := errors.AsType[*url.Error](err)
 		require.True(t, ok, "expected a transport error, got %v", err)
-		assert.ErrorIs(t, err, io.EOF)
+		require.ErrorIs(t, err, io.EOF)
 		assert.Contains(t, err.Error(), cause.Err.Error())
 	})
 
