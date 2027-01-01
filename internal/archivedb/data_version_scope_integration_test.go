@@ -3570,6 +3570,72 @@ func TestGeminiToolErrorUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, other, unchanged)
 }
 
+func TestKiroPiebaldToolErrorUpgradeReparsesInPlace(t *testing.T) {
+	scope := db.ScopedDataVersionProviders(293, 294)
+	version := db.CurrentDataVersion()
+	t.Cleanup(coretest.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	for _, tt := range []struct {
+		agent     parser.AgentType
+		file, id  string
+		old       string // Result text and length before the upgrade.
+		oldLength int
+		want      string
+	}{
+		{parser.AgentKiro, "failed.jsonl", "kiro:failed", "", 94, "missing notes"},
+		{parser.AgentKiro, "workspace/sess_0123456789abcdef/messages.jsonl", "kiro:sess_0123456789abcdef", "No such file", 12, "No such file"},
+		{parser.AgentPiebald, "app.db", "piebald:8", "permission denied", 17, "permission denied"},
+	} {
+		t.Run(tt.id, func(t *testing.T) {
+			ctx := t.Context()
+			database := dbtest.OpenTestDB(t)
+			root := t.TempDir()
+			body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", string(tt.agent), tt.file))
+			require.NoError(t, err)
+			dbtest.WriteTestFile(t, filepath.Join(root, tt.file), body)
+			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{tt.agent: {root}}}
+			engine := sync.NewEngine(ctx, database, cfg)
+			require.Positive(t, engine.SyncAll(ctx, nil).Synced)
+			engine.Close()
+
+			// Version 293 kept the result text on the call and stored no status.
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, fmt.Sprintf(`
+					DELETE FROM tool_result_events;
+					UPDATE tool_calls SET result_content='%s', result_content_length=%d, observed_outcome=NULL;
+					UPDATE sessions SET tool_failure_signal_count=0, data_version=%d;
+					PRAGMA user_version=%d`, tt.old, tt.oldLength, version-1, version-1))
+				return err
+			}))
+			path := database.Path()
+			require.NoError(t, database.Close())
+			database, err = archivedb.Wrap(db.OpenIsolated(ctx, path))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			engine = sync.NewEngine(ctx, database, cfg)
+			t.Cleanup(engine.Close)
+			require.Positive(t, engine.SyncAll(ctx, nil).Synced)
+
+			messages, err := database.GetAllMessages(ctx, tt.id)
+			require.NoError(t, err)
+			var calls []db.ToolCall
+			for _, message := range messages {
+				calls = append(calls, message.ToolCalls...)
+			}
+			require.Len(t, calls, 1)
+			assert.Equal(t, tt.want, calls[0].ResultContent)
+			assert.Equal(t, len(tt.want), calls[0].ResultContentLength)
+			require.Len(t, calls[0].ResultEvents, 1)
+			assert.Equal(t, tt.want, calls[0].ResultEvents[0].Content)
+			assert.Equal(t, "errored", calls[0].ResultEvents[0].Status)
+			session, err := database.GetSessionFull(ctx, tt.id)
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Equal(t, 1, session.ToolFailureSignalCount)
+			assert.Equal(t, version, database.GetSessionDataVersion(ctx, tt.id))
+		})
+	}
+}
+
 func TestReadManyFilesUpgradeRemovesArchivedFileContents(t *testing.T) {
 	t.Cleanup(coretest.EmptyDataVersionScopesAfterForTest(245))
 	const secret = "synthetic-file-body-7f3a"

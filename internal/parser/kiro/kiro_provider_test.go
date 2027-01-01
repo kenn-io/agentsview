@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestKiroProviderSourceMethods(t *testing.T) {
@@ -607,6 +608,42 @@ func TestKiroProviderCurrentLayoutParsesMessages(t *testing.T) {
 	require.Len(t, outcome.Results, 1)
 	assert.Equal(t, "kiro:sess_0123456789abcdef", outcome.Results[0].Result.Session.ID)
 	assert.Len(t, outcome.Results[0].Result.Messages, 4)
+}
+
+func TestKiroProviderMarksFailedToolResults(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeKiroTestSession(t, root,
+		`{"payload":{"type":"user","content":"Read it"}}`,
+		`{"payload":{"type":"tool_result","toolCallId":"failed","success":false,"content":"No such file"}}`,
+		`{"payload":{"type":"tool_result","toolCallId":"ran","success":true,"content":"ok"}}`,
+		`{"payload":{"type":"tool_result","toolCallId":"unknown","success":null,"content":"ok"}}`,
+	)
+	testkit.WriteSourceFile(t, filepath.Join(root, "legacy.jsonl"), testjsonl.JoinJSONL(
+		`{"kind":"Prompt","data":{"content":[{"kind":"text","data":"Read it"}]}}`,
+		`{"kind":"ToolResults","data":{"content":[{"kind":"toolResult","data":{"toolUseId":"legacy failed","content":[{"kind":"text","data":"No such file"}],"status":"error"}}]}}`,
+		`{"kind":"ToolResults","data":{"content":[{"kind":"toolResult","data":{"toolUseId":"legacy exit 1","content":[{"kind":"json","data":{"exit_status":"exit status: 1","stdout":"checked","stderr":"No such file"}}],"status":"success"}}]}}`,
+		`{"kind":"ToolResults","data":{"content":[{"kind":"toolResult","data":{"toolUseId":"legacy exit 0","content":[{"kind":"json","data":{"exit_status":"exit status: 0","stdout":"ok","stderr":""}}],"status":"success"}}]}}`,
+	))
+
+	type result struct{ id, source, status, text string }
+	var got []result
+	for _, session := range parseKiroTestSessions(t, root) {
+		for _, message := range session.Messages {
+			for _, r := range message.ToolResults {
+				got = append(got, result{r.ToolUseID, r.Source, r.Status, r.DecodedContent()})
+			}
+		}
+	}
+	assert.ElementsMatch(t, []result{
+		{"failed", "tool_result", "errored", "No such file"},
+		{"ran", "", "", "ok"},
+		{"unknown", "", "", "ok"},
+		{"legacy failed", "tool_result", "errored", "No such file"},
+		{"legacy exit 1", "tool_result", "errored", "checked\nNo such file"},
+		// A known success keeps error text in the output from counting as a failure.
+		{"legacy exit 0", "tool_result", "completed", "ok"},
+	}, got)
 }
 
 func TestKiroProviderCurrentLayoutRejectsLookalikesAndEscapes(t *testing.T) {

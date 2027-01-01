@@ -532,6 +532,35 @@ func TestParsePiebaldSessionResultsHandlesNestedForks(t *testing.T) {
 	assert.Len(t, nested.Messages, 2)
 }
 
+func TestPiebaldToolErrorMarksErrored(t *testing.T) {
+	t.Parallel()
+	dbPath := newPiebaldTestDB(t)
+	execPiebaldTestSQL(t, dbPath,
+		`INSERT INTO chats (id, title, created_at, updated_at, is_deleted, message_count)
+		 VALUES (1, 'Errors', '2026-05-01T10:00:00Z', '2026-05-01T10:01:00Z', 0, 1)`)
+	execPiebaldTestSQL(t, dbPath,
+		`INSERT INTO messages (id, parent_chat_id, role, created_at, updated_at, status)
+		 VALUES (10, 1, 'assistant', '2026-05-01T10:00:00Z', '2026-05-01T10:00:00Z', 'completed')`)
+	execPiebaldTestSQL(t, dbPath,
+		`INSERT INTO message_parts (id, parent_chat_message_id, part_index, part_type)
+		 VALUES (100, 10, 0, 'tool_call'), (101, 10, 1, 'tool_call')`)
+	execPiebaldTestSQL(t, dbPath,
+		`INSERT INTO message_part_tool_call
+		 (message_part_id, provider_tool_use_id, tool_name, tool_input, tool_result, tool_error, tool_state)
+		 VALUES (100, 'failed', 'Bash', '{}', NULL, 'permission denied', 'completed'),
+		        (101, 'ran', 'Read', '{}', 'ok', NULL, 'completed')`)
+
+	_, messages := parsePiebaldOneSession(t, dbPath, "1", "machine")
+	var results []parser.ParsedToolResult
+	for _, message := range messages {
+		results = append(results, message.ToolResults...)
+	}
+	assert.Equal(t, []parser.ParsedToolResult{
+		{ToolUseID: "failed", Source: "tool_result", Status: "errored", ContentRaw: `"permission denied"`, ContentLength: 17},
+		{ToolUseID: "ran", ContentRaw: `"ok"`, ContentLength: 2},
+	}, results)
+}
+
 func TestListPiebaldSessionMetaSkipsDeletedAndEmpty(t *testing.T) {
 	t.Parallel()
 	dbPath := newPiebaldTestDB(t)

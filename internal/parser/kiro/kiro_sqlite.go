@@ -513,45 +513,59 @@ func parseKiroSQLiteAssistant(
 func kiroSQLiteToolResults(results gjson.Result) []parser.ParsedToolResult {
 	var parsed []parser.ParsedToolResult
 	results.ForEach(func(_, result gjson.Result) bool {
-		id := result.Get("tool_use_id").Str
-		var parts []string
-		var shellFailed bool
-		result.Get("content").ForEach(func(_, block gjson.Result) bool {
-			if text := block.Get("Text"); text.Exists() {
-				parts = append(parts, text.Str)
-			} else if value := block.Get("Json"); value.Exists() {
-				stdout, stderr := value.Get("stdout"), value.Get("stderr")
-				if exit := value.Get("exit_status"); exit.Exists() && stdout.Type == gjson.String && stderr.Type == gjson.String {
-					shellFailed = shellFailed || exit.Int() != 0
-					output := stdout.Str
-					if output != "" && stderr.Str != "" && !strings.HasSuffix(output, "\n") {
-						output += "\n"
-					}
-					parts = append(parts, output+stderr.Str)
-				} else {
-					parts = append(parts, value.Raw)
-				}
-			}
-			return true
-		})
-		output := strings.Join(parts, "\n")
-		tr := parser.ParsedToolResult{
-			ToolUseID: id, Source: "tool_result",
-			ContentText: output, ContentLength: len(output),
-		}
-		switch result.Get("status").Str {
-		case "Success":
-			tr.Status = "completed"
-		case "Error":
-			tr.Status = "errored"
-		}
-		if shellFailed {
-			tr.Status = "errored"
-		}
-		parsed = append(parsed, tr)
+		parsed = append(parsed, kiroToolResult(result.Get("tool_use_id").Str, result))
 		return true
 	})
 	return parsed
+}
+
+// kiroToolResult reads a result from a SQLite or legacy JSONL session. SQLite
+// writes the status as "Success" and a block as {"Text": ...}; JSONL writes
+// "success" and {"kind": "text", "data": ...}.
+func kiroToolResult(id string, result gjson.Result) parser.ParsedToolResult {
+	var parts []string
+	var shellFailed bool
+	result.Get("content").ForEach(func(_, block gjson.Result) bool {
+		text, value := block.Get("Text"), block.Get("Json")
+		switch block.Get("kind").Str {
+		case "text":
+			text = block.Get("data")
+		case "json":
+			value = block.Get("data")
+		}
+		if text.Exists() {
+			parts = append(parts, text.Str)
+		} else if value.Exists() {
+			stdout, stderr := value.Get("stdout"), value.Get("stderr")
+			if exit := value.Get("exit_status"); exit.Exists() && stdout.Type == gjson.String && stderr.Type == gjson.String {
+				// SQLite holds the code. JSONL holds Rust's text for it, such as
+				// "exit status: 1", or "exit code: 1" on Windows.
+				code := exit.String()
+				shellFailed = shellFailed || code[strings.LastIndexByte(code, ' ')+1:] != "0"
+				output := stdout.Str
+				if output != "" && stderr.Str != "" && !strings.HasSuffix(output, "\n") {
+					output += "\n"
+				}
+				parts = append(parts, output+stderr.Str)
+			} else {
+				parts = append(parts, value.Raw)
+			}
+		}
+		return true
+	})
+	output := strings.Join(parts, "\n")
+	tr := parser.ParsedToolResult{
+		ToolUseID: id, Source: "tool_result",
+		ContentText: output, ContentLength: len(output),
+	}
+	// Kiro calls a command that ran a success, whatever its exit status.
+	switch status := result.Get("status").Str; {
+	case shellFailed, status == "Error", status == "error":
+		tr.Status = "errored"
+	case status == "Success", status == "success":
+		tr.Status = "completed"
+	}
+	return tr
 }
 
 func kiroSQLiteToolCalls(
