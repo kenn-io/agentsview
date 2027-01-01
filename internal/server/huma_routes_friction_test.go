@@ -321,6 +321,93 @@ func TestFrictionRoutesMaskSecrets(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256(md)), digest.MarkdownSHA256)
 }
 
+func TestFrictionRoutesMaskSecretStraddlingTitleCut(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	const date = "2026-09-15"
+	// Place the secret right across the 80-rune title cut so redacting after
+	// Signal.Title() would leave the truncated prefix unmasked.
+	longText := strings.Repeat("x", 70) + " " + exportFakeAWSKey + " failed"
+	sig := friction.Signal{
+		Kind: friction.KindError, SubjectID: "claude:s-cut", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: longText, Label: "lbl " + exportFakeAWSKey, Ordinal: new(0),
+	}
+	snap := review.Snapshot{
+		Date: date, SessionsScanned: 1, Signals: []friction.Signal{sig},
+	}
+	raw, err := review.EncodeSnapshot(snap)
+	require.NoError(t, err)
+	require.NoError(t, te.db.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
+		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion, Revision: 1, SnapshotJSON: raw,
+		SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot), Markdown: friction.RenderMarkdown(snap.DigestSnapshot),
+		MarkdownSHA256: "stored", RunID: "run",
+	}, nil, frictionTestPatterns(snap.Signals, date)))
+	dbtest.SeedSession(t, te.db, "claude:s-cut", "project-a")
+	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "claude:s-cut", Ordinal: 0, Role: "assistant", HasToolUse: true,
+		ToolCalls: []db.ToolCall{{SessionID: "claude:s-cut", ToolName: "Bash", Category: "Bash", CallIndex: 0}},
+	}}))
+	require.NoError(t, te.db.UpdateSessionSignals(t.Context(), "claude:s-cut", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
+		RulesVersion: friction.RulesVersion, Hash: "h-cut", Findings: []db.FrictionFinding{{
+			SessionID: "claude:s-cut", Kind: "error", Detector: "error", ToolName: "Bash",
+			Fingerprint: sig.Fingerprint(), MessageOrdinal: new(0), CallIndex: new(0),
+			Text: longText, Label: sig.Label, Title: sig.Title(), RulesVersion: friction.RulesVersion,
+		}},
+	}}))
+
+	// Only 9 runes of the key fit before the 80-rune title cut (70 x's + 1 space + 9),
+	// so assert against the 8-rune prefix that actually fits before truncation.
+	for _, path := range []string{"digests/" + date, "findings", "patterns", "groups"} {
+		w := te.get(t, "/api/v1/friction/"+path)
+		assertStatus(t, w, http.StatusOK)
+		assert.NotContains(t, w.Body.String(), exportFakeAWSKey, path)
+		assert.NotContains(t, w.Body.String(), exportFakeAWSKey[:8], path+" leaked truncated key prefix")
+		assert.Contains(t, w.Body.String(), "AKIA…PLJM", path)
+	}
+
+	// Build a fresh digest via review.Runner for a second session and then replace
+	// its source findings: the stored pattern title must remain masked with no
+	// raw secret prefix even when the source finding is gone.
+	const date2 = "2026-09-16"
+	dbtest.SeedSession(t, te.db, "claude:s-cut-2", "project-a")
+	_, err = te.db.Writer().ExecContext(t.Context(), `UPDATE sessions SET started_at = ?, ended_at = ? WHERE id = ?`,
+		"2026-09-16T10:00:00Z", "2026-09-16T10:05:00Z", "claude:s-cut-2")
+	require.NoError(t, err)
+	require.NoError(t, te.db.UpdateSessionSignals(t.Context(), "claude:s-cut-2", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
+		RulesVersion: friction.RulesVersion, Hash: "h-cut-2", Findings: []db.FrictionFinding{{
+			SessionID: "claude:s-cut-2", Kind: "error", Detector: "error", ToolName: "Bash",
+			Fingerprint: "fp-cut-2", MessageOrdinal: new(0), CallIndex: new(0),
+			Text: longText, Label: sig.Label, Title: sig.Title(), RulesVersion: friction.RulesVersion,
+		}},
+	}}))
+	runner := &review.Runner{Store: te.db, Loc: time.UTC, Now: func() time.Time { return time.Date(2026, 9, 17, 1, 0, 0, 0, time.UTC) }}
+	_, err = runner.BuildDate(t.Context(), date2, review.BuildOptions{})
+	require.NoError(t, err)
+	require.NoError(t, te.db.UpdateSessionSignals(t.Context(), "claude:s-cut-2", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
+		RulesVersion: friction.RulesVersion, Hash: "h-cut-2-replaced",
+	}}))
+	w := te.get(t, "/api/v1/friction/patterns")
+	assertStatus(t, w, http.StatusOK)
+	assert.NotContains(t, w.Body.String(), exportFakeAWSKey[:8], "pattern leaked truncated prefix after source finding replacement")
+
+	// Simulate backfill recomputing claude:s-cut's finding under the new masked
+	// rules version (which changes the finding's fingerprint while the old
+	// friction_patterns row still holds the pre-v12 fingerprint and title).
+	maskedSig := sig
+	maskedSig.Text = strings.ReplaceAll(sig.Text, exportFakeAWSKey, "AKIA…PLJM")
+	maskedSig.Label = strings.ReplaceAll(sig.Label, exportFakeAWSKey, "AKIA…PLJM")
+	require.NoError(t, te.db.UpdateSessionSignals(t.Context(), "claude:s-cut", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
+		RulesVersion: friction.RulesVersion, Hash: "h-cut-backfilled", Findings: []db.FrictionFinding{{
+			SessionID: "claude:s-cut", Kind: "error", Detector: "error", ToolName: "Bash",
+			Fingerprint: maskedSig.Fingerprint(), MessageOrdinal: new(0), CallIndex: new(0),
+			Text: maskedSig.Text, Label: maskedSig.Label, Title: maskedSig.Title(), RulesVersion: friction.RulesVersion,
+		}},
+	}}))
+	w = te.get(t, "/api/v1/friction/patterns")
+	assertStatus(t, w, http.StatusOK)
+	assert.NotContains(t, w.Body.String(), exportFakeAWSKey[:8], "pre-v12 pattern leaked truncated prefix after source fingerprint changed")
+}
+
 func TestFrictionRunRoute(t *testing.T) {
 	fixed := time.Date(2026, 9, 16, 2, 30, 0, 0, time.UTC)
 	runner := &review.Runner{Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}

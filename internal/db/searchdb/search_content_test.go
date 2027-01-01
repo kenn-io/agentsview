@@ -1815,3 +1815,102 @@ func TestSubstringContainsPredicateSQLite(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, found)
 }
+
+func TestSearchContentDeduplicatesMultiFilePatchRows(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	const needle = "unique_patch_needle_987654"
+	const evNeedle = "unique_patch_event_needle_654321"
+	patchInput := `{"patchText":"*** Begin Patch\n*** Update File: file1.go\n+` + needle + `\n*** Update File: file2.go\n+plain\n*** Update File: file3.go\n+plain\n*** End Patch"}`
+	calls := []db.ToolCall{
+		{ToolUseID: "patch-call", ToolName: "patch", Category: "Edit", FilePath: "file1.go", InputJSON: patchInput, ResultContent: "ok " + needle, CallIndex: 0},
+		{ToolUseID: "patch-call", ToolName: "patch", Category: "Edit", FilePath: "file2.go", InputJSON: patchInput, ResultContent: "ok " + needle, CallIndex: 1},
+		{ToolUseID: "patch-call", ToolName: "patch", Category: "Edit", FilePath: "file3.go", InputJSON: patchInput, ResultContent: "ok " + needle, CallIndex: 2},
+	}
+	evCalls := []db.ToolCall{
+		{
+			ToolUseID: "patch-ev", ToolName: "patch", Category: "Edit", FilePath: "a.go", InputJSON: patchInput, CallIndex: 0,
+			ResultEvents: []db.ToolResultEvent{{ToolUseID: "patch-ev", Source: "tool_result", Status: "completed", Content: "ev " + evNeedle}},
+		},
+		{
+			ToolUseID: "patch-ev", ToolName: "patch", Category: "Edit", FilePath: "b.go", InputJSON: patchInput, CallIndex: 1,
+			ResultEvents: []db.ToolResultEvent{{ToolUseID: "patch-ev", Source: "tool_result", Status: "completed", Content: "ev " + evNeedle}},
+		},
+		{
+			ToolUseID: "patch-ev", ToolName: "patch", Category: "Edit", FilePath: "c.go", InputJSON: patchInput, CallIndex: 2,
+			ResultEvents: []db.ToolResultEvent{{ToolUseID: "patch-ev", Source: "tool_result", Status: "completed", Content: "ev " + evNeedle}},
+		},
+	}
+	seedUnitSession(t, d, "patch-search", nil, []db.Message{
+		{Ordinal: 0, Role: "assistant", Content: "[Patch]", HasToolUse: true, ToolCalls: calls},
+		{Ordinal: 1, Role: "assistant", Content: "[Patch]", HasToolUse: true, ToolCalls: evCalls},
+	})
+
+	for _, mode := range []string{"substring", "literal", "regex"} {
+		t.Run("tool_input/"+mode, func(t *testing.T) {
+			t.Parallel()
+			page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+				Pattern: needle, Mode: mode, Sources: []string{"tool_input"}, IncludeOneShot: true,
+			})
+			require.NoError(t, err)
+			// One match per distinct patch message (ordinal 0 and ordinal 1), not 3 per message.
+			require.Len(t, page.Matches, 2, "expanded patch rows should return one match per patch call in %s mode", mode)
+		})
+		t.Run("tool_result_legacy/"+mode, func(t *testing.T) {
+			t.Parallel()
+			page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+				Pattern: needle, Mode: mode, Sources: []string{"tool_result"}, IncludeOneShot: true,
+			})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1, "expanded patch legacy results should return one match in %s mode", mode)
+		})
+		t.Run("tool_result_events/"+mode, func(t *testing.T) {
+			t.Parallel()
+			page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+				Pattern: evNeedle, Mode: mode, Sources: []string{"tool_result"}, IncludeOneShot: true,
+			})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1, "expanded patch result events should return one match in %s mode", mode)
+		})
+	}
+
+	// File-operation search still attributes the match to the exact touched file.
+	page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+		Pattern: needle, Mode: "substring", Operation: "write", Sources: []string{"tool_input"}, IncludeOneShot: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Equal(t, "file1.go", page.Matches[0].FilePath)
+}
+
+func TestSearchContentMasksANSIColoredJSONCredentials(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	const (
+		marker = "ansi_json_search_marker_4857"
+		ghPat  = "ghp_" + "8Hk3Wn7Dz4Rp2Vx9Mb6Tj0Qc5Lm1Yp8Bv4Hg"
+		apiVal = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+	)
+	inputJSON := `{"cmd":"echo ` + marker + `","output":"\u001b[31m` + ghPat + `\u001b[0m","api_key":"\u001b[32m` + apiVal + `\u001b[0m"}`
+	seedUnitSession(t, d, "ansi-json", nil, []db.Message{{
+		Ordinal: 0, Role: "assistant", Content: "[Bash]", HasToolUse: true,
+		ToolCalls: []db.ToolCall{{
+			ToolUseID: "ansi-call", ToolName: "Bash", Category: "Bash",
+			InputJSON: inputJSON, CallIndex: 0,
+		}},
+	}})
+
+	for _, mode := range []string{"substring", "literal", "regex"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+				Pattern: marker, Mode: mode, Sources: []string{"tool_input"}, IncludeOneShot: true,
+			})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1)
+			snip := page.Matches[0].Snippet
+			assert.NotContains(t, snip, ghPat, "%s snippet leaked ANSI-colored JSON GitHub token", mode)
+			assert.NotContains(t, snip, apiVal, "%s snippet leaked ANSI-colored JSON api_key", mode)
+		})
+	}
+}

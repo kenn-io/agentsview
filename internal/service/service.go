@@ -86,7 +86,7 @@ type SessionService interface {
 	FindSessionIDsByRawSuffix(ctx context.Context, raw string, limit int) ([]string, error)
 	List(ctx context.Context, f ListFilter) (*SessionList, error)
 	Messages(ctx context.Context, id string, f MessageFilter) (*MessageList, error)
-	ToolCalls(ctx context.Context, id string) (*ToolCallList, error)
+	ToolCalls(ctx context.Context, id string, f ToolCallsFilter) (*ToolCallList, error)
 	SessionCommits(ctx context.Context, id string) (*annotationdb.SessionCommitList, error)
 	CommitSessions(ctx context.Context, shas []string, origin string) (*annotationdb.CommitSessionList, error)
 	// ChildSessions lists the sub-agent and fork sessions whose parent is id.
@@ -643,6 +643,11 @@ type RecentFileActivityFilter struct {
 
 // recentCallsPerFile matches the inline call cap of GET /api/v1/recent-edits.
 const recentCallsPerFile = 20
+
+// ToolCallsFilter selects optional read behavior for ToolCalls.
+type ToolCallsFilter struct {
+	Reveal bool // return unredacted tool input JSON (localhost/local CLI only)
+}
 
 // ToolCallList mirrors {tool_calls, count}.
 type ToolCallList struct {

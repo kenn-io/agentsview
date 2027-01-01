@@ -37,10 +37,28 @@ type FrictionFinding struct {
 
 // Masked returns the finding with detected secrets in its text masked, for
 // display. The stored text stays as it is, because fingerprints come from it.
+// Masking runs before reconstructing a canonical title so a secret cut short
+// at the 80-rune title limit or a multiline private key is masked first.
 func (f FrictionFinding) Masked() FrictionFinding {
+	rawSig := friction.Signal{
+		Kind:      friction.Kind(f.Kind),
+		SubjectID: f.SessionID,
+		ToolName:  f.ToolName,
+		Label:     f.Label,
+		Text:      f.Text,
+	}
+	canonicalTitle := f.Title == rawSig.Title()
 	f.Text = secrets.Redact(f.Text)
 	f.Evidence = secrets.Redact(f.Evidence)
-	f.Title = secrets.Redact(f.Title)
+	f.Label = secrets.Redact(f.Label)
+	if canonicalTitle {
+		maskedSig := rawSig
+		maskedSig.Text = f.Text
+		maskedSig.Label = f.Label
+		f.Title = secrets.Redact(maskedSig.Title())
+	} else {
+		f.Title = secrets.Redact(f.Title)
+	}
 	return f
 }
 

@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/secrets"
 )
 
 // FrictionOptions controls the rendering policy used when
@@ -66,8 +67,13 @@ func ComputeSessionFriction(
 			}
 			groupKey = frictionErrorGroupKey(s.Agent, sig, toolCalls)
 			sig.Text = friction.TruncateWithMarker(
-				sig.Text, friction.MaxErrorMessageLength,
+				secrets.Redact(sig.Text), friction.MaxErrorMessageLength,
 			)
+		} else if sig.Text != "" {
+			sig.Text = secrets.Redact(sig.Text)
+		}
+		if sig.Label != "" {
+			sig.Label = secrets.Redact(sig.Label)
 		}
 		title := sig.Title()
 		f := db.FrictionFinding{

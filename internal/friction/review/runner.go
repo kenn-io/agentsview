@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -147,8 +148,11 @@ func patternUpdates(date string, sigs []friction.Signal, counted map[patternSubj
 		if !ok {
 			i = len(out)
 			idx[k] = i
+			ms := s
+			ms.Label = secrets.Redact(ms.Label)
+			ms.Text = secrets.Redact(ms.Text)
 			out = append(out, frictiondb.FrictionPatternUpdate{
-				Fingerprint: k.Fingerprint, Kind: string(s.Kind), Title: s.Title(), Date: date,
+				Fingerprint: k.Fingerprint, Kind: string(s.Kind), Title: ms.Title(), Date: date,
 			})
 		}
 		if !counted[k] {

@@ -26569,6 +26569,13 @@ paths:
           schema:
             description: Session ID
             type: string
+        - description: Return unredacted tool input JSON for localhost callers
+          explode: false
+          in: query
+          name: reveal
+          schema:
+            description: Return unredacted tool input JSON for localhost callers
+            type: boolean
       responses:
         "200":
           content:

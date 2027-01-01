@@ -146,3 +146,39 @@ func TestFrictionSinglePatch(t *testing.T) {
 	in := friction.BuildSessionInput("s", friction.Dims{Agent: "codex"}, false, msgs, calls, friction.BuildOptions{})
 	assert.Empty(t, friction.DetectPatterns("s", false, in.Patterns))
 }
+
+func TestComputeSessionFrictionMasksSecretsBeforeTruncation(t *testing.T) {
+	t.Parallel()
+	const key = "AKIA" + "7QHWN2DKR4FYPLJM"
+	// Place the key across the 500-rune MaxErrorMessageLength boundary so
+	// truncating before masking would retain an 18-character prefix.
+	errAt500 := strings.Repeat("x", friction.MaxErrorMessageLength-19) + " " + key + " trailing"
+	// Place another key across the 80-rune Signal.Title() boundary.
+	errAt80 := strings.Repeat("y", 70) + " " + key + " failed"
+
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"straddles_500_rune_limit", errAt500},
+		{"straddles_80_rune_title", errAt80},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			u, err := ComputeSessionFriction(db.Session{ID: "s-" + tc.name, Agent: "claude"}, []db.Message{{
+				Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{
+					ToolName: "Bash", Category: "Bash",
+					ResultEvents: []db.ToolResultEvent{{Status: "errored", Content: tc.body}},
+				}},
+			}}, nil, FrictionOptions{})
+			require.NoError(t, err)
+			require.Len(t, u.Findings, 1)
+			f := u.Findings[0]
+			assert.NotContains(t, f.Text, key)
+			assert.NotContains(t, f.Text, key[:8], "finding text leaked truncated secret prefix")
+			assert.NotContains(t, f.Title, key[:8], "finding title leaked truncated secret prefix")
+			assert.Contains(t, f.Text, "AKIA…PLJM")
+			require.NotNil(t, f.ErrorGroupKey)
+			assert.Equal(t, friction.ErrorGroupKey("claude", "Bash", "", tc.body), *f.ErrorGroupKey)
+		})
+	}
+}

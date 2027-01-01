@@ -48,11 +48,12 @@ func Scan(text string) []Match {
 	denyFixtures := fixtureDenyEnabled.Load()
 	for _, m := range raw {
 		if m.Confidence == ConfidenceCandidate {
-			if definite.overlaps(m) || candidates.containsLonger(m) {
+			if definite.overlaps(m) || candidates.containsLonger(m) ||
+				(m.Rule == "high-entropy-assignment" && candidates.hasSpecificSameSpan(m)) {
 				continue
 			}
 		}
-		if denyFixtures && isAgentsviewTestFixture(text[m.Start:m.End]) {
+		if denyFixtures && isAgentsviewTestFixture(stripANSIText(text[m.Start:m.End])) {
 			continue
 		}
 		kept = append(kept, m)
@@ -75,7 +76,7 @@ func ScanDefinite(text string) []Match {
 	kept := raw[:0]
 	denyFixtures := fixtureDenyEnabled.Load()
 	for _, m := range raw {
-		if denyFixtures && isAgentsviewTestFixture(text[m.Start:m.End]) {
+		if denyFixtures && isAgentsviewTestFixture(stripANSIText(text[m.Start:m.End])) {
 			continue
 		}
 		kept = append(kept, m)
@@ -96,6 +97,19 @@ func scanRaw(text string) []Match {
 // scanRulesRaw is scanRaw restricted to the rules in rs, so callers can scan a
 // subset (e.g. definite-only) through the identical match/sort logic.
 func scanRulesRaw(text string, rs []rule) []Match {
+	if firstANSIOffset(text) < 0 {
+		return scanRulesPlain(text, rs)
+	}
+	blanked := blankANSI(text)
+	out := scanRulesPlain(blanked, rs)
+	stripped, origPos := stripANSI(text)
+	if len(stripped) < len(text) {
+		out = appendMappedMatches(out, scanRulesPlain(stripped, rs), origPos)
+	}
+	return out
+}
+
+func scanRulesPlain(text string, rs []rule) []Match {
 	var out []Match
 	if len(text) < parallelRuleBytes {
 		for i := range rs {
@@ -121,6 +135,165 @@ func scanRulesRaw(text string, rs []rule) []Match {
 		return out[i].End > out[j].End
 	})
 	return out
+}
+
+// appendMappedMatches maps matches found in an ANSI-stripped string back to
+// original byte offsets via origPos and merges them into base. When a mapped
+// match covers a shorter same-rule match clipped by an interior ANSI escape
+// (e.g. a mid-token color change), the full span replaces the clipped one.
+func appendMappedMatches(base, strippedMatches []Match, origPos []int) []Match {
+	if len(strippedMatches) == 0 {
+		return base
+	}
+	changed := false
+	for _, m := range strippedMatches {
+		if m.Start >= m.End || m.End > len(origPos) {
+			continue
+		}
+		m.Start = origPos[m.Start]
+		m.End = origPos[m.End-1] + 1
+		covered := false
+		for _, b := range base {
+			if b.Rule == m.Rule && b.Start <= m.Start && b.End >= m.End {
+				covered = true
+				break
+			}
+		}
+		if covered {
+			continue
+		}
+		kept := base[:0]
+		for _, b := range base {
+			if b.Rule == m.Rule && m.Start <= b.Start && m.End >= b.End {
+				continue
+			}
+			kept = append(kept, b)
+		}
+		kept = append(kept, m)
+		base = kept
+		changed = true
+	}
+	if changed {
+		sortMatches(base)
+	}
+	return base
+}
+
+// firstANSIOffset returns the first byte offset of a raw ("\x1b[") or
+// JSON-escaped ("\u001b[" / "\u001B[") CSI escape prefix, or -1 if none.
+func firstANSIOffset(text string) int {
+	best := strings.Index(text, "\x1b[")
+	if idx := strings.Index(text, `\u001`); idx >= 0 && (best < 0 || idx < best) {
+		for pos := idx; pos < len(text); {
+			rel := strings.Index(text[pos:], `\u001`)
+			if rel < 0 {
+				break
+			}
+			at := pos + rel
+			if at+6 < len(text) && (text[at+5] == 'b' || text[at+5] == 'B') && text[at+6] == '[' {
+				if best < 0 || at < best {
+					best = at
+				}
+				break
+			}
+			pos = at + 5
+		}
+	}
+	return best
+}
+
+// csiEscapeEnd returns the end offset of a raw ("\x1b[…") or JSON-escaped
+// ("\u001b[…" / "\u001B[…") ECMA-48 CSI escape sequence starting at text[i],
+// or -1 if text[i:] does not start one.
+func csiEscapeEnd(text string, i int) int {
+	var j int
+	switch {
+	case i+1 < len(text) && text[i] == '\x1b' && text[i+1] == '[':
+		j = i + 2
+	case i+6 < len(text) && text[i] == '\\' && text[i+1] == 'u' &&
+		text[i+2] == '0' && text[i+3] == '0' && text[i+4] == '1' &&
+		(text[i+5] == 'b' || text[i+5] == 'B') && text[i+6] == '[':
+		j = i + 7
+	default:
+		return -1
+	}
+	for j < len(text) && text[j] >= 0x30 && text[j] <= 0x3f {
+		j++
+	}
+	for j < len(text) && text[j] >= 0x20 && text[j] <= 0x2f {
+		j++
+	}
+	if j < len(text) && text[j] >= 0x40 && text[j] <= 0x7e {
+		return j + 1
+	}
+	return -1
+}
+
+// blankANSI replaces raw and JSON-escaped ECMA-48 CSI escape sequences (such as
+// SGR color codes "\x1b[31m" or "\u001b[31m") with equal-length ASCII spaces,
+// keeping byte offsets identical to text. A color code ends in a letter ('m'),
+// which otherwise breaks leading \b word boundaries and assignment separators.
+// Returns text unchanged with no allocation when no CSI prefix is present.
+func blankANSI(text string) string {
+	first := firstANSIOffset(text)
+	if first < 0 {
+		return text
+	}
+	var b []byte
+	for i := first; i < len(text); {
+		if text[i] == '\x1b' || text[i] == '\\' {
+			if end := csiEscapeEnd(text, i); end > 0 {
+				if b == nil {
+					b = []byte(text)
+				}
+				for k := i; k < end; k++ {
+					b[k] = ' '
+				}
+				i = end
+				continue
+			}
+		}
+		i++
+	}
+	if b == nil {
+		return text
+	}
+	return string(b)
+}
+
+// stripANSI removes raw and JSON-escaped ECMA-48 CSI escape sequences from text
+// and returns the stripped string together with origPos[k] = byte offset in
+// text of stripped[k]. This detects secrets split internally by color changes
+// (e.g. "\x1b[31mghp_\x1b[0m<body...>" or JSON "\u001b[31m…\u001b[0m").
+func stripANSI(text string) (string, []int) {
+	if firstANSIOffset(text) < 0 {
+		return text, nil
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	origPos := make([]int, 0, len(text))
+	for i := 0; i < len(text); {
+		if text[i] == '\x1b' || text[i] == '\\' {
+			if end := csiEscapeEnd(text, i); end > 0 {
+				i = end
+				continue
+			}
+		}
+		b.WriteByte(text[i])
+		origPos = append(origPos, i)
+		i++
+	}
+	return b.String(), origPos
+}
+
+// stripANSIText returns text with raw and JSON-escaped ECMA-48 CSI escape
+// sequences removed, without allocating when no CSI prefix is present.
+func stripANSIText(text string) string {
+	if firstANSIOffset(text) < 0 {
+		return text
+	}
+	stripped, _ := stripANSI(text)
+	return stripped
 }
 
 // parallelRuleBytes is the text size from which scanRulesRaw runs its rules
@@ -220,6 +393,19 @@ func (x spanIndex) containsLonger(m Match) bool {
 	return n < len(x.matches) && x.matches[n].Start == m.Start && x.matches[n].End > m.End
 }
 
+// hasSpecificSameSpan reports whether another candidate rule covers the exact
+// same span as m (e.g. "jwt" matching the same token as
+// "high-entropy-assignment"), so the generic assignment rule is suppressed.
+func (x spanIndex) hasSpecificSameSpan(m Match) bool {
+	n := x.startingBefore(m.Start)
+	for i := n; i < len(x.matches) && x.matches[i].Start == m.Start; i++ {
+		if x.matches[i].End == m.End && x.matches[i].Rule != m.Rule {
+			return true
+		}
+	}
+	return false
+}
+
 // Redact returns text with every secret-shaped span replaced by a masked
 // form. Overlapping spans (e.g. a high-entropy candidate covering a vendor
 // token) are merged so no full secret survives; a merged interval is
@@ -250,8 +436,13 @@ func redactWithContext(text string, secretKey bool) string {
 // report, and a candidate the context shows to be a public reference is dropped
 // (benignReference): an asset path, a repository, a hash named by its key.
 func maskableSpans(text string, secretKey bool) []Match {
+	hasANSI := strings.ContainsRune(text, '\x1b')
+	scanText := text
+	if hasANSI {
+		scanText = blankANSI(text)
+	}
 	raw := scanMaskable(text)
-	shadow, escaped := unescapeWhitespace(text)
+	shadow, escaped := unescapeWhitespace(scanText)
 	var shadowMatches []Match
 	if escaped {
 		shadowMatches = scanMaskable(shadow)
@@ -266,7 +457,7 @@ func maskableSpans(text string, secretKey bool) []Match {
 	}
 	kept := raw[:0]
 	for _, m := range raw {
-		benign := benignReference(text, m, secretKey)
+		benign := benignReference(scanText, m, secretKey)
 		if sm, ok := shadowSpans[span{m.Start, m.End}]; ok {
 			benign = benign && benignReference(shadow, sm, secretKey)
 		}
@@ -276,7 +467,7 @@ func maskableSpans(text string, secretKey bool) []Match {
 	}
 	for _, m := range shadowMatches {
 		if !rawSpans[span{m.Start, m.End}] && !benignReference(shadow, m, secretKey) {
-			m.Redacted = ruleMask(m.Rule, text[m.Start:m.End])
+			m.Redacted = ruleMask(m.Rule, stripANSIText(scanText[m.Start:m.End]))
 			kept = append(kept, m)
 		}
 	}

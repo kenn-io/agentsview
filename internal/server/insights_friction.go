@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/insight"
+	"go.kenn.io/agentsview/internal/secrets"
 )
 
 // errFrictionDigestNotFound reports a friction_review request for a date
@@ -113,9 +114,12 @@ func (s *Server) buildFrictionReviewPayload(
 		if sig.Kind == friction.KindDiagnostic {
 			continue
 		}
+		shown := sig
+		shown.Text = secrets.Redact(sig.Text)
+		shown.Label = secrets.Redact(sig.Label)
 		occurrences = append(occurrences, insight.CannedFrictionOccurrence{
 			SubjectID: sig.SubjectID, Kind: string(sig.Kind),
-			Title: sig.Title(), ToolName: sig.ToolName, Fingerprint: sig.Fingerprint(),
+			Title: secrets.Redact(shown.Title()), ToolName: sig.ToolName, Fingerprint: sig.Fingerprint(),
 		})
 	}
 	patterns, err := frictionDigestPatterns(ctx, fr, snap.Signals)
@@ -140,7 +144,12 @@ func (s *Server) buildFrictionReviewPayload(
 		P0Alerts: insight.CannedFrictionP0Alerts(p0.P0Alerts),
 	}
 	if diagnostics := friction.GroupDiagnostics(snap.Signals); len(diagnostics) > 0 {
-		input.Diagnostics = diagnostics[:min(len(diagnostics), insight.MaxCannedFrictionDiagnostics)]
+		diagnostics = diagnostics[:min(len(diagnostics), insight.MaxCannedFrictionDiagnostics)]
+		for i := range diagnostics {
+			diagnostics[i].Source = secrets.Redact(diagnostics[i].Source)
+			diagnostics[i].Message = secrets.Redact(diagnostics[i].Message)
+		}
+		input.Diagnostics = diagnostics
 	}
 	filters := insight.CannedSessionFilters{
 		Timezone:       digest.Timezone,

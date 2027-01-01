@@ -173,8 +173,9 @@ func (b *directBackend) FrictionPatterns(
 	}
 	page := &FrictionPatternPage{Patterns: make([]FrictionPatternView, 0, len(rows)), NextCursor: next}
 	for _, p := range rows {
+		p = p.Masked()
 		page.Patterns = append(page.Patterns, FrictionPatternView{
-			Fingerprint: p.Fingerprint, Kind: p.Kind, Title: secrets.Redact(p.Title),
+			Fingerprint: p.Fingerprint, Kind: p.Kind, Title: p.Title,
 			FirstSeenDate: p.FirstSeenDate, LastSeenDate: p.LastSeenDate,
 			OccurrenceCount: p.OccurrenceCount, SessionCount: p.SessionCount,
 			LastSubjectID: p.LastSubjectID, LastOrdinal: p.LastOrdinal,

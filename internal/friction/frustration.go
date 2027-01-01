@@ -1,6 +1,9 @@
 package friction
 
-import "go.kenn.io/agentsview/internal/signals"
+import (
+	"go.kenn.io/agentsview/internal/secrets"
+	"go.kenn.io/agentsview/internal/signals"
+)
 
 // frustrationTextRunes bounds the stored frustration text (spec §6.8).
 const frustrationTextRunes = 200
@@ -20,7 +23,7 @@ func DetectFrustration(msgs []Message, subjectID string) []Signal {
 			SubjectID:   subjectID,
 			SubjectKind: SubjectSession,
 			Detector:    DetectorFrustration,
-			Text:        TruncateRunes(m.Text, frustrationTextRunes),
+			Text:        TruncateRunes(secrets.Redact(m.Text), frustrationTextRunes),
 			Ordinal:     new(m.Ordinal),
 			OccurredAt:  m.Timestamp,
 		})

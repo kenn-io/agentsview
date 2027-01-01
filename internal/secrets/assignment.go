@@ -5,14 +5,16 @@ import (
 	"strings"
 )
 
-// assignmentRe reads a name and its value: NAME=value, name: "value", or the
-// quoted name of a JSON member, whose quotes are escaped when the JSON is
-// itself inside a string.
+// assignmentRe reads a name and its value: NAME=value, _authToken=value,
+// name: "value", or the quoted name of a JSON member, whose quotes are escaped
+// when the JSON is itself inside a string. Keeping this pattern free of wide
+// bounded repetitions keeps RE2's NFA small and fast on hot paths.
 var assignmentRe = regexp.MustCompile(
-	`(?i)(?:\b([a-z][a-z0-9_]{2,})\s*[=:]\s*['"]?|(\\*['"]\s*:\s*\\*['"]))` +
+	`(?i)(?:\b(_*[a-z][a-z0-9_]{2,})\s*[=:]\s*['"]?|(\\*['"]\s*:\s*\\*['"]))` +
 		`([A-Za-z0-9+/_\-]{20,}={0,2})`)
 
 const (
+	assignmentNameGroup   = 1 // unquoted assignment name
 	assignmentQuotedGroup = 2 // set only when the name is quoted
 	assignmentValueGroup  = 3
 )
@@ -145,25 +147,405 @@ func findAssignments(text string) []span {
 		if loc == nil {
 			break
 		}
+		matchStart := pos
 		start, end := pos+loc[2*assignmentValueGroup], pos+loc[2*assignmentValueGroup+1]
 		quoted := loc[2*assignmentQuotedGroup] >= 0
-		nameEnd := pos + loc[2*assignmentQuotedGroup]
 		// The byte before a value is never a word byte, so a name at the start
 		// of the next slice still begins at a word boundary.
 		pos = start
+
+		var name string
+		if quoted {
+			qStart := matchStart + loc[2*assignmentQuotedGroup]
+			name = quotedName(text, qStart, closingQuote(text[qStart:start]))
+		} else {
+			name = assignmentKey(text, start)
+			if name == "" {
+				name = text[matchStart+loc[2*assignmentNameGroup] : matchStart+loc[2*assignmentNameGroup+1]]
+			}
+		}
+
+		if namesCredentialValue(name, quoted) && end < len(text) && (text[end] == '.' || text[end] == ':') {
+			end = extendStructuredCredential(text, start, end)
+		}
 		value := text[start:end]
 		if !highEntropyValue(value) {
 			continue
 		}
+		if strings.ContainsAny(value, ".:") && isNonSecretPathOrURL(value) {
+			continue
+		}
 		if quoted {
-			name := quotedName(text, nameEnd, closingQuote(text[nameEnd:start]))
 			if !namesCredential(name) || !quotedCredentialValue(value) {
 				continue
 			}
 		}
 		out = append(out, span{start, end})
 	}
+
+	// Pass 2: space-separated double-dash CLI credential flags (--token <val>).
+	if strings.Contains(text, "--") {
+		out = appendCLIFlagCredentials(out, text)
+	}
+
+	// Pass 3: credential-named values whose first segment before "." or ":" is
+	// shorter than 20 bytes (e.g. Vault "hvs.…", Telegram "8123456789:AA…").
+	if strings.ContainsAny(text, "=:") && strings.ContainsAny(text, ".:") {
+		out = appendStructuredCredentials(out, text)
+	}
+
 	return out
+}
+
+func appendCLIFlagCredentials(out []span, text string) []span {
+	for pos := 0; pos < len(text); {
+		rel := strings.Index(text[pos:], "--")
+		if rel < 0 {
+			break
+		}
+		dash := pos + rel
+		pos = dash + 2
+		if dash > 0 && !isCLIFlagBoundary(text[dash-1]) {
+			continue
+		}
+		nameStart := dash + 2
+		nameEnd := nameStart
+		for nameEnd < len(text) && (isKeyByte(text[nameEnd]) || text[nameEnd] == '-') {
+			nameEnd++
+		}
+		if nameEnd-nameStart < 3 {
+			continue
+		}
+		flagName := text[nameStart:nameEnd]
+		if !isCredentialFlagName(flagName) {
+			continue
+		}
+		i := nameEnd
+		for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
+			i++
+		}
+		if i == nameEnd || i >= len(text) {
+			continue
+		}
+		flagQuoted := false
+		if text[i] == '"' || text[i] == '\'' {
+			flagQuoted = true
+			i++
+		}
+		if i >= len(text) || (!flagQuoted && text[i] == '-') {
+			continue
+		}
+		start := i
+		end := scanTokenSegment(text, start)
+		if end == start {
+			continue
+		}
+		if end < len(text) && (text[end] == '.' || text[end] == ':') {
+			end = extendStructuredCredential(text, start, end)
+		} else {
+			for eq := 0; eq < 2 && end < len(text) && text[end] == '='; eq++ {
+				end++
+			}
+		}
+		value := text[start:end]
+		if !highEntropyValue(value) || isNonSecretPathOrURL(value) {
+			continue
+		}
+		out = append(out, span{start, end})
+	}
+	return out
+}
+
+func isCLIFlagBoundary(c byte) bool {
+	return isAssignmentSpaceByte(c) || c == '"' || c == '\'' || c == '(' || c == '[' || c == ';' || c == ','
+}
+
+func appendStructuredCredentials(out []span, text string) []span {
+	for i := range len(text) {
+		if text[i] != '=' && text[i] != ':' {
+			continue
+		}
+		// Skip whitespace and optional opening quote (including JSON-escaped quotes).
+		j := i + 1
+		for j < len(text) && isAssignmentSpaceByte(text[j]) {
+			j++
+		}
+		valStart := j
+		quotedVal := false
+		if j < len(text) && text[j] == '\\' {
+			k := j
+			for k < len(text) && text[k] == '\\' {
+				k++
+			}
+			if k < len(text) && (text[k] == '"' || text[k] == '\'') {
+				quotedVal = true
+				valStart = k + 1
+			}
+		} else if j < len(text) && (text[j] == '"' || text[j] == '\'') {
+			quotedVal = true
+			valStart = j + 1
+		}
+		if valStart >= len(text) {
+			continue
+		}
+		seg1End := scanTokenSegment(text, valStart)
+		// Pass 1 already handles first segments >= 20 bytes (and extends them).
+		if seg1End == valStart || seg1End-valStart >= 20 || seg1End >= len(text) {
+			continue
+		}
+		if text[seg1End] != '.' && text[seg1End] != ':' {
+			continue
+		}
+		if text[seg1End] == ':' && strings.HasPrefix(text[seg1End:], "://") {
+			continue
+		}
+		end := extendStructuredCredential(text, valStart, seg1End)
+		if end <= seg1End || end-valStart < 20 {
+			continue
+		}
+		value := text[valStart:end]
+		if !highEntropyValue(value) || isNonSecretPathOrURL(value) {
+			continue
+		}
+
+		// Determine the key name before text[i] (quoted JSON member or unquoted key).
+		k := i
+		for k > 0 && isAssignmentSpaceByte(text[k-1]) {
+			k--
+		}
+		var name string
+		quotedKey := false
+		if k > 0 && (text[k-1] == '"' || text[k-1] == '\'') && text[i] == ':' && quotedVal {
+			quote := text[k-1]
+			qEnd := k - 1
+			for qEnd > 0 && text[qEnd-1] == '\\' {
+				qEnd--
+			}
+			name = quotedName(text, qEnd, quote)
+			quotedKey = true
+		} else {
+			if k > 0 && (text[k-1] == '"' || text[k-1] == '\'') {
+				k--
+			}
+			keyStart := k
+			for keyStart > 0 && isAssignmentKeyByte(text[keyStart-1]) {
+				keyStart--
+			}
+			name = text[keyStart:k]
+		}
+		if !namesCredentialValue(name, quotedKey) {
+			continue
+		}
+		if quotedKey && (!namesCredential(name) || !quotedCredentialValue(value)) {
+			continue
+		}
+		out = append(out, span{valStart, end})
+	}
+	return out
+}
+
+// extendStructuredCredential extends a credential-named value over additional
+// "." or ":" segments (for multi-part dotted tokens like PASETO/Vault or
+// colon-delimited tokens like Telegram), without swallowing a second
+// standalone high-entropy credential in a "user:secret" pair.
+func extendStructuredCredential(text string, start, end int) int {
+	const maxStructuredSegments = 16
+	origEnd := end
+	for segs := 0; segs < maxStructuredSegments && end < len(text); segs++ {
+		c := text[end]
+		if c == '.' {
+			next := scanTokenSegment(text, end+1)
+			if next == end+1 {
+				break
+			}
+			end = next
+			continue
+		}
+		if c == ':' {
+			// Stop before "://" URLs.
+			if strings.HasPrefix(text[end:], "://") {
+				break
+			}
+			next := scanTokenSegment(text, end+1)
+			if next == end+1 {
+				break
+			}
+			// Preserve split matching of credential pairs ("<secret1>:<secret2>")
+			// when both halves are already standalone high-entropy values and the
+			// first half can start the next assignment match.
+			left := text[start:end]
+			right := text[end+1 : next]
+			if !strings.ContainsAny(left, ".:") && highEntropyValue(left) && highEntropyValue(right) && endsWithUnquotedKey(left) {
+				break
+			}
+			end = next
+			continue
+		}
+		break
+	}
+	// Include optional trailing base64 "=" padding if extension moved end.
+	if end != origEnd {
+		for eq := 0; eq < 2 && end < len(text) && text[end] == '='; eq++ {
+			end++
+		}
+	}
+	// Strip trailing sentence/label punctuation.
+	for end > start && (text[end-1] == '.' || text[end-1] == ':') {
+		end--
+	}
+	return end
+}
+
+func scanTokenSegment(text string, i int) int {
+	for i < len(text) {
+		c := text[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+			c == '+' || c == '/' || c == '_' || c == '-' {
+			i++
+			continue
+		}
+		break
+	}
+	return i
+}
+
+// endsWithUnquotedKey reports whether the trailing word segment of s (at a
+// word boundary, e.g. after "-" or at start of s) can start the next unquoted
+// assignment match before ":".
+func endsWithUnquotedKey(s string) bool {
+	end := len(s)
+	start := end
+	for start > 0 && isKeyByte(s[start-1]) {
+		start--
+	}
+	seg := s[start:end]
+	i := 0
+	for i < len(seg) && seg[i] == '_' {
+		i++
+	}
+	if len(seg)-i < 3 {
+		return false
+	}
+	c := seg[i]
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
+// nonSecretLocationSuffixes are normalized suffixes that indicate a location,
+// identifier, or metadata setting rather than a secret value itself (e.g.
+// --token-file, TOKEN_URL, SECRET_HOST, PASSWORD_PATH).
+var nonSecretLocationSuffixes = []string{
+	"id", "url", "uri", "host", "hostname", "endpoint",
+	"file", "filepath", "path", "dir", "directory",
+	"env", "stdin", "prompt", "timeout", "ttl", "expiry", "length",
+}
+
+func hasNonSecretLocationSuffix(norm string) bool {
+	for _, suffix := range nonSecretLocationSuffixes {
+		if strings.HasSuffix(norm, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// nonSecretKeyNames are key names ending in "key" that refer to public or
+// structural keys rather than credentials.
+var nonSecretKeyNames = []string{
+	"publickey", "objectkey", "cachekey", "primarykey", "foreignkey",
+	"sortkey", "partitionkey", "sshkey", "hostkey", "pubkey", "routingkey",
+	"groupkey", "hashkey", "indexkey", "lookupkey", "metadatakey",
+}
+
+// namesCredentialValue reports whether name indicates a credential value that
+// may carry dots or colons (such as Vault "hvs.…" or Telegram "123456:AA…").
+func namesCredentialValue(name string, strict bool) bool {
+	norm := nameSeparators.Replace(strings.ToLower(name))
+	if norm == "" || hasNonSecretLocationSuffix(norm) || strings.Contains(norm, "tokeniz") {
+		return false
+	}
+	if namesCredential(name) {
+		return true
+	}
+	if strict {
+		return false
+	}
+	if norm == "key" || strings.HasSuffix(norm, "key") {
+		for _, benign := range nonSecretKeyNames {
+			if strings.HasSuffix(norm, benign) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func isCredentialFlagName(name string) bool {
+	norm := nameSeparators.Replace(strings.ToLower(name))
+	if norm == "" || hasNonSecretLocationSuffix(norm) || strings.HasSuffix(norm, "name") || strings.Contains(norm, "tokeniz") {
+		return false
+	}
+	return namesCredential(name)
+}
+
+// pathFileExtensions are lowercase filename extensions that distinguish a
+// relative file path containing "/" (e.g. "config/prod/login_token_v2.json")
+// from an opaque token or base64 secret.
+var pathFileExtensions = []string{
+	".json", ".yaml", ".yml", ".toml", ".env", ".pem", ".key", ".crt", ".cer",
+	".p12", ".pfx", ".txt", ".conf", ".cfg", ".ini", ".xml", ".csv", ".log",
+	".md", ".go", ".ts", ".js", ".py", ".sh", ".sql",
+}
+
+func isNonSecretPathOrURL(v string) bool {
+	if strings.Contains(v, "://") ||
+		strings.HasPrefix(v, "./") ||
+		strings.HasPrefix(v, "../") ||
+		strings.HasPrefix(v, "~/") {
+		return true
+	}
+	if strings.ContainsRune(v, '/') {
+		lower := strings.ToLower(v)
+		for _, ext := range pathFileExtensions {
+			if strings.HasSuffix(lower, ext) {
+				return true
+			}
+		}
+		if strings.HasPrefix(v, "/") && looksLikeUnixPath(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// unixPathRoots are standard top-level Unix/macOS directories used to
+// distinguish an absolute filesystem path from a base64 credential that
+// happens to start with "/".
+var unixPathRoots = []string{
+	"/etc/", "/var/", "/usr/", "/opt/", "/tmp/", "/home/", "/Users/",
+	"/root/", "/run/", "/srv/", "/mnt/", "/dev/", "/proc/", "/sys/", "/private/",
+}
+
+func looksLikeUnixPath(v string) bool {
+	if strings.ContainsAny(v, "+=") {
+		return false
+	}
+	for _, root := range unixPathRoots {
+		if strings.HasPrefix(v, root) {
+			return true
+		}
+	}
+	// Require at least two path segments and no uppercase letters so random
+	// mixed-case base64 tokens starting with "/" are not mistaken for paths.
+	if strings.IndexByte(v[1:], '/') < 0 {
+		return false
+	}
+	for i := 1; i < len(v); i++ {
+		if v[i] >= 'A' && v[i] <= 'Z' {
+			return false
+		}
+	}
+	return true
 }
 
 func closingQuote(sep string) byte {
@@ -244,7 +626,7 @@ var nameSeparators = strings.NewReplacer("-", "", "_", "", ".", "")
 // and "author", "public_key", "object_key", and "key_id" name ordinary ones.
 func namesCredential(name string) bool {
 	name = nameSeparators.Replace(strings.ToLower(name))
-	if strings.HasSuffix(name, "id") || strings.Contains(name, "tokeniz") {
+	if hasNonSecretLocationSuffix(name) || strings.Contains(name, "tokeniz") {
 		return false
 	}
 	if name == "auth" || name == "authorization" {

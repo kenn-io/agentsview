@@ -329,3 +329,93 @@ func TestScanFieldFindsSecretNamedInJSON(t *testing.T) {
 		assert.Empty(t, ScanField("tool_input", `{"session_id":"`+key, Scan))
 	})
 }
+
+func TestRedactMasksCLIFlagsUnderscoreNamesAndStructuredTokens(t *testing.T) {
+	t.Parallel()
+	secret40 := fakeSecret(401, 40, testAlnum)
+	secret44 := fakeSecret(402, 44, testAlnum)
+	vaultToken := "hvs." + fakeSecret(403, 90, testAlnum)
+	telegramToken := "8123456789:AA" + fakeSecret(404, 33, testAlnum)
+	pasetoToken := "v2.local." + fakeSecret(405, 40, testAlnum) + "." + fakeSecret(406, 20, testAlnum)
+
+	cases := []struct {
+		name, before, secret, after string
+	}{
+		{"cli --token", "Command failed: deploy push --token ", secret40, ""},
+		{"cli --password", "Command failed: deploy push --password ", secret40, " --env prod"},
+		{"cli --password leading slash base64", "Command failed: deploy push --password ", "/" + fakeSecret(407, 32, testBase64), " --env prod"},
+		{"cli --password word passphrase", "Command failed: deploy push --password ", "harbor-orchid-velvet-otter", " --env prod"},
+		{"cli --token double-quoted", `deploy push --token "`, secret40, `"`},
+		{"cli --password single-quoted", `deploy push --password '`, secret40, `'`},
+		{"cli --api-key", "deploy push --api-key ", secret40, ""},
+		{"cli --token with vault value", "deploy push --token ", vaultToken, ""},
+		{"cli --token with telegram value", "deploy push --token ", telegramToken, ""},
+		{"npm _authToken", "Command failed: npm publish --//npm.example.com/:_authToken=", secret44, ""},
+		{"npm _password", "Command failed: npm publish --//npm.example.com/:_password=", secret44, ""},
+		{"vault env", "VAULT_TOKEN=", vaultToken, ""},
+		{"vault header", "X-Vault-Token: ", vaultToken, ""},
+		{"vault sentence punctuation", "Error: VAULT_TOKEN=", vaultToken, "."},
+		{"telegram env", "TELEGRAM_BOT_TOKEN=", telegramToken, ""},
+		{"paseto multi-dot env", "SESSION_SECRET=", pasetoToken, ""},
+		{"json vault token", `{"vault_token": "`, vaultToken, `"}`},
+		{"json telegram token", `{"telegram_bot_token": "`, telegramToken, `"}`},
+		{"json _authToken", `{"_authToken": "`, secret44, `"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			text := tc.before + tc.secret + tc.after
+			want := tc.before + "…" + tc.secret[len(tc.secret)-4:] + tc.after
+			assert.Equal(t, want, Redact(text))
+			assert.NotContains(t, Redact(text), tc.secret)
+
+			got := Scan(text)
+			require.NotEmpty(t, got, "Scan must report %q", text)
+			last := got[len(got)-1]
+			assert.Equal(t, tc.secret, text[last.Start:last.End])
+			assert.Equal(t, "high-entropy-assignment", last.Rule)
+
+			if strings.HasPrefix(tc.before, "{") {
+				assert.Equal(t, want, RedactJSON(text))
+				fieldMatches := ScanField("tool_input", text, Scan)
+				require.Len(t, fieldMatches, 1)
+				assert.Equal(t, tc.secret, text[fieldMatches[0].Start:fieldMatches[0].End])
+			}
+		})
+	}
+}
+
+func TestRedactKeepsNonSecretFlagsPathsAndStructuredValues(t *testing.T) {
+	t.Parallel()
+	id := fakeSecret(410, 32, "0123456789abcdef")
+	longToken := fakeSecret(411, 32, testAlnum)
+	for _, text := range []string{
+		"deploy push --token-file /etc/secrets/production_deploy_token_file",
+		"deploy push --password-path /var/run/secrets/db_password_file",
+		"deploy push --token-id tok_" + id,
+		"deploy push --secret-name prod_service_credentials_v2",
+		"deploy push --auth-url https://auth.example.com/oauth2/token/callback",
+		"deploy push --password --verbose-output-flag-enabled",
+		"deploy push --password aaaaaaaaaaaaaaaaaaaaaaaa",
+		"deploy push --token /etc/secrets/production_deploy_token",
+		"deploy push --token /etc/ssl/private/service_token.pem",
+		"deploy push --token ./secrets/local_token_file.txt",
+		"deploy push --token config/production/login_token_v2.json",
+		"deploy push --commit " + id,
+		"TOKEN_URL=https://auth.example.com/oauth2/token/callback",
+		"SECRET_HOST=vault.internal.example.com:8200",
+		`{"SECRET_HOST": "vault.internal.example.com:8200"}`,
+		`{"TOKEN_URL": "https://auth.example.com/oauth2/token/callback"}`,
+		"PRIVATE_KEY_FILE=server_key.pem",
+		"deploy push --private-key-file /etc/ssl/private/server_signing_key.pem",
+		"PUBLIC_KEY=v1." + longToken,
+		"host=api.very-long-subdomain-name.example.com",
+		"image=registry.example.com:5000/service/worker",
+		"time=2026-12-28T08:00:00Z",
+		"deploy --token 0123456789012345678901234567",
+	} {
+		assert.Equal(t, text, Redact(text), "must not mask %q", text)
+		assert.Equal(t, text, RedactJSON(text), "RedactJSON must not mask %q", text)
+		assert.Empty(t, Scan(text), "must not report %q", text)
+	}
+}

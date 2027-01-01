@@ -33,6 +33,7 @@ import type {
   GetApiV1SessionsByIdSearchPathParameters,
   GetApiV1SessionsByIdSourceRevisionPathParameters,
   GetApiV1SessionsByIdTimingPathParameters,
+  GetApiV1SessionsByIdToolCallsParams,
   GetApiV1SessionsByIdToolCallsPathParameters,
   GetApiV1SessionsByIdToolSequencesPathParameters,
   GetApiV1SessionsByIdUsageParams,
@@ -891,10 +892,23 @@ export const getApiV1SessionsByIdTiming = async (
   });
 };
 
-export const getGetApiV1SessionsByIdToolCallsUrl = ({
-  id,
-}: GetApiV1SessionsByIdToolCallsPathParameters) => {
-  return `/api/v1/sessions/${encodeURIComponent(String(id))}/tool-calls`;
+export const getGetApiV1SessionsByIdToolCallsUrl = (
+  { id }: GetApiV1SessionsByIdToolCallsPathParameters,
+  params?: GetApiV1SessionsByIdToolCallsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/sessions/${encodeURIComponent(String(id))}/tool-calls?${stringifiedParams}`
+    : `/api/v1/sessions/${encodeURIComponent(String(id))}/tool-calls`;
 };
 
 /**
@@ -902,9 +916,10 @@ export const getGetApiV1SessionsByIdToolCallsUrl = ({
  */
 export const getApiV1SessionsByIdToolCalls = async (
   { id }: GetApiV1SessionsByIdToolCallsPathParameters,
+  params?: GetApiV1SessionsByIdToolCallsParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<ServiceToolCallList> => {
-  return orvalFetch<ServiceToolCallList>(getGetApiV1SessionsByIdToolCallsUrl({ id }), {
+  return orvalFetch<ServiceToolCallList>(getGetApiV1SessionsByIdToolCallsUrl({ id }, params), {
     ...options,
     method: "GET",
   });

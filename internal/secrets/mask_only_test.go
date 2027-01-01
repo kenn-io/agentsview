@@ -243,3 +243,304 @@ func TestRedactClosedPrivateKeyOnce(t *testing.T) {
 	block := pemLine("BEGIN", "RSA PRIVATE KEY") + "\n" + strings.Join(fakeKeyLines(2), "\n") + "\n" + pemLine("END", "RSA PRIVATE KEY")
 	assert.Equal(t, "[redacted private key block]", Redact(block))
 }
+
+func TestPrefixedPrivateKeyBlocks(t *testing.T) {
+	t.Parallel()
+	lines := fakeKeyLines(3)
+	ecLast := fakeSecret(250, 54, testBase64) + "=="
+	ed25519Line := fakeSecret(251, 64, testBase64)
+
+	prefixLines := func(prefix string, ls []string) string {
+		var b strings.Builder
+		for i, l := range ls {
+			if i > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(prefix)
+			b.WriteString(l)
+		}
+		return b.String()
+	}
+
+	t.Run("docker compose EC P-256", func(t *testing.T) {
+		t.Parallel()
+		block := prefixLines("web-1  | ", []string{
+			pemLine("BEGIN", "PRIVATE KEY"),
+			lines[0],
+			lines[1],
+			ecLast,
+			pemLine("END", "PRIVATE KEY"),
+		})
+		assert.Equal(t, "web-1  | [redacted private key block]", Redact(block))
+		got := Scan(block)
+		require.Len(t, got, 1)
+		assert.Equal(t, "private-key-block", got[0].Rule)
+		assert.Equal(t, ConfidenceDefinite, got[0].Confidence)
+		assert.Len(t, ScanDefinite(block), 1)
+	})
+
+	t.Run("docker compose Ed25519 single-line body", func(t *testing.T) {
+		t.Parallel()
+		block := prefixLines("web-1  | ", []string{
+			pemLine("BEGIN", "PRIVATE KEY"),
+			ed25519Line,
+			pemLine("END", "PRIVATE KEY"),
+		})
+		assert.Equal(t, "web-1  | [redacted private key block]", Redact(block))
+		require.Len(t, ScanDefinite(block), 1)
+	})
+
+	t.Run("fixed timestamp prefix", func(t *testing.T) {
+		t.Parallel()
+		block := prefixLines("2026-12-28T08:00:00Z ", []string{
+			pemLine("BEGIN", "EC PRIVATE KEY"),
+			lines[0],
+			lines[1],
+			ecLast,
+			pemLine("END", "EC PRIVATE KEY"),
+		})
+		assert.Equal(t, "2026-12-28T08:00:00Z [redacted private key block]", Redact(block))
+		require.Len(t, ScanDefinite(block), 1)
+	})
+
+	t.Run("advancing millisecond timestamps", func(t *testing.T) {
+		t.Parallel()
+		block := strings.Join([]string{
+			"2026-12-28T08:00:00.101Z " + pemLine("BEGIN", "PRIVATE KEY"),
+			"2026-12-28T08:00:00.102Z " + lines[0],
+			"2026-12-28T08:00:00.103Z " + lines[1],
+			"2026-12-28T08:00:00.104Z " + ecLast,
+			"2026-12-28T08:00:00.105Z " + pemLine("END", "PRIVATE KEY"),
+		}, "\n")
+		assert.Equal(t, "2026-12-28T08:00:00.101Z [redacted private key block]", Redact(block))
+		require.Len(t, ScanDefinite(block), 1)
+	})
+
+	t.Run("prefixed legacy encrypted PEM with headers", func(t *testing.T) {
+		t.Parallel()
+		for _, sep := range []string{"web-1  |", "web-1  | ", "web-1  |   "} {
+			block := strings.Join([]string{
+				"web-1  | " + pemLine("BEGIN", "RSA PRIVATE KEY"),
+				"web-1  | Proc-Type: 4,ENCRYPTED",
+				"web-1  | DEK-Info: AES-128-CBC,0123456789ABCDEF",
+				sep,
+				"web-1  | " + lines[0],
+				"web-1  | " + lines[1],
+				"web-1  | " + pemLine("END", "RSA PRIVATE KEY"),
+			}, "\n")
+			assert.Equal(t, "web-1  | [redacted private key block]", Redact(block), "sep=%q", sep)
+			require.Len(t, ScanDefinite(block), 1, "sep=%q", sep)
+		}
+	})
+
+	t.Run("blockquote and diff prefixes", func(t *testing.T) {
+		t.Parallel()
+		for _, pre := range []string{"> ", "-"} {
+			block := prefixLines(pre, []string{
+				pemLine("BEGIN", "PRIVATE KEY"),
+				lines[0],
+				lines[1],
+				pemLine("END", "PRIVATE KEY"),
+			})
+			assert.Equal(t, pre+"[redacted private key block]", Redact(block))
+			require.Len(t, ScanDefinite(block), 1)
+		}
+	})
+
+	t.Run("prefixed truncated key and PGP block", func(t *testing.T) {
+		t.Parallel()
+		truncated := prefixLines("web-1  | ", []string{
+			pemLine("BEGIN", "PRIVATE KEY"),
+			lines[0],
+			lines[1],
+		}) + "\nweb-1  | (output truncated)"
+		assert.Equal(t, "web-1  | [redacted private key block]\nweb-1  | (output truncated)", Redact(truncated))
+
+		// Ellipsis on a prefixed payload line masks the key material and keeps "...".
+		ellipsisSingle := "web-1  | " + pemLine("BEGIN", "PRIVATE KEY") + "\nweb-1  | " + lines[0][:60] + "..."
+		assert.Equal(t, "web-1  | [redacted private key block]...", Redact(ellipsisSingle))
+
+		ellipsisMulti := "web-1  | " + pemLine("BEGIN", "PRIVATE KEY") + "\nweb-1  | " + lines[0] + "\nweb-1  | " + lines[1][:12] + "…"
+		assert.Equal(t, "web-1  | [redacted private key block]…", Redact(ellipsisMulti))
+
+		pgp := strings.Join([]string{
+			"web-1  | " + pemLine("BEGIN", "PGP PRIVATE KEY BLOCK"),
+			"web-1  | Version: Example 1.0",
+			"web-1  | ",
+			"web-1  | " + lines[0],
+			"web-1  | " + lines[1],
+			"web-1  | abcd",
+			"web-1  | =AbC1",
+			"web-1  | " + pemLine("END", "PGP PRIVATE KEY BLOCK"),
+		}, "\n")
+		assert.Equal(t, "web-1  | [redacted private key block]", Redact(pgp))
+
+		// Trailing lowercase prose word after a truncated key must stay unmasked.
+		truncWithProse := strings.Join([]string{
+			"web-1  | " + pemLine("BEGIN", "PRIVATE KEY"),
+			"web-1  | " + lines[0],
+			"web-1  | " + lines[1],
+			"web-1  | done",
+			"web-1  | restarting service",
+		}, "\n")
+		assert.Equal(t, "web-1  | [redacted private key block]\nweb-1  | done\nweb-1  | restarting service", Redact(truncWithProse))
+
+		// Advancing millisecond timestamps with armor headers and timestamp-only blank separator.
+		tsEncrypted := strings.Join([]string{
+			"2026-12-28T08:00:00.101Z " + pemLine("BEGIN", "RSA PRIVATE KEY"),
+			"2026-12-28T08:00:00.102Z Proc-Type: 4,ENCRYPTED",
+			"2026-12-28T08:00:00.103Z DEK-Info: AES-128-CBC,0123456789ABCDEF",
+			"2026-12-28T08:00:00.104Z",
+			"2026-12-28T08:00:00.105Z " + lines[0],
+			"2026-12-28T08:00:00.106Z " + lines[1],
+			"2026-12-28T08:00:00.107Z " + pemLine("END", "RSA PRIVATE KEY"),
+		}, "\n")
+		assert.Equal(t, "2026-12-28T08:00:00.101Z [redacted private key block]", Redact(tsEncrypted))
+		require.Len(t, ScanDefinite(tsEncrypted), 1)
+
+		tsPGP := strings.Join([]string{
+			"2026-12-28T08:00:00.101Z " + pemLine("BEGIN", "PGP PRIVATE KEY BLOCK"),
+			"2026-12-28T08:00:00.102Z Version: Example 1.0",
+			"2026-12-28T08:00:00.103Z",
+			"2026-12-28T08:00:00.104Z " + lines[0],
+			"2026-12-28T08:00:00.105Z " + lines[1],
+			"2026-12-28T08:00:00.106Z abcd",
+			"2026-12-28T08:00:00.107Z =AbC1",
+			"2026-12-28T08:00:00.108Z " + pemLine("END", "PGP PRIVATE KEY BLOCK"),
+		}, "\n")
+		assert.Equal(t, "2026-12-28T08:00:00.101Z [redacted private key block]", Redact(tsPGP))
+	})
+
+	t.Run("prefixed placeholders and prose stay unmasked", func(t *testing.T) {
+		t.Parallel()
+		for _, text := range []string{
+			prefixLines("web-1  | ", []string{
+				pemLine("BEGIN", "PRIVATE KEY"),
+				"MIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg...",
+				"(2-3 lines of base64)",
+				pemLine("END", "PRIVATE KEY"),
+			}),
+			prefixLines("web-1  | ", []string{
+				pemLine("BEGIN", "PRIVATE KEY"),
+				"Put your private key here when deploying the service",
+				"Then restart the container so it picks up the new config",
+				pemLine("END", "PRIVATE KEY"),
+			}),
+			prefixLines("web-1  | ", []string{
+				pemLine("BEGIN", "PUBLIC KEY"),
+				lines[0],
+				lines[1],
+				pemLine("END", "PUBLIC KEY"),
+			}),
+			// Indented short unprefixed placeholder stays below the 48-byte floor.
+			"  " + pemLine("BEGIN", "PRIVATE KEY") + "\n  MIIEvQIBADANBgkqhkiG9w0B\n",
+		} {
+			assert.Equal(t, text, Redact(text))
+			assert.Empty(t, Scan(text))
+		}
+	})
+}
+
+func TestANSIColoredSecretsDetectedAndMasked(t *testing.T) {
+	t.Parallel()
+	const awsKey = "AKIA" + "7QHWN2DKR4FYPLJM"
+	const ghPat = "ghp_" + "8Hk3Wn7Dz4Rp2Vx9Mb6Tj0Qc5Lm1Yp8Bv4Hg"
+	secret40 := fakeSecret(420, 40, testAlnum)
+	vaultToken := "hvs." + fakeSecret(421, 90, testAlnum)
+	lines := fakeKeyLines(2)
+
+	t.Run("colored vendor tokens", func(t *testing.T) {
+		t.Parallel()
+		in := "key \x1b[31m" + awsKey + "\x1b[0m and \x1b[1;32m" + ghPat + "\x1b[0m"
+		got := Scan(in)
+		require.Len(t, got, 2)
+		assert.Equal(t, awsKey, in[got[0].Start:got[0].End])
+		assert.Equal(t, ghPat, in[got[1].Start:got[1].End])
+		assert.Len(t, ScanDefinite(in), 2)
+
+		val, ok := Verify(got[0].Rule, "message", in, got[0].Start, got[0].End)
+		assert.True(t, ok)
+		assert.Equal(t, awsKey, val)
+
+		want := "key \x1b[31mAKIA…PLJM\x1b[0m and \x1b[1;32mghp_…v4Hg\x1b[0m"
+		assert.Equal(t, want, Redact(in))
+
+		raw, err := json.Marshal(map[string]string{"out": in})
+		require.NoError(t, err)
+		maskedJSON := RedactJSON(string(raw))
+		assert.NotContains(t, maskedJSON, awsKey)
+		assert.NotContains(t, maskedJSON, ghPat)
+		assert.Contains(t, maskedJSON, "AKIA…PLJM")
+		assert.Contains(t, maskedJSON, "ghp_…v4Hg")
+	})
+
+	t.Run("colored assignment and CLI flag", func(t *testing.T) {
+		t.Parallel()
+		in := "export \x1b[36mVAULT_TOKEN\x1b[0m=\x1b[32m" + vaultToken + "\x1b[0m"
+		assert.Equal(t, "export \x1b[36mVAULT_TOKEN\x1b[0m=\x1b[32m…"+vaultToken[len(vaultToken)-4:]+"\x1b[0m", Redact(in))
+		require.Len(t, Scan(in), 1)
+
+		cli := "deploy --token \x1b[33m" + secret40 + "\x1b[0m"
+		assert.Equal(t, "deploy --token \x1b[33m…"+secret40[len(secret40)-4:]+"\x1b[0m", Redact(cli))
+		require.Len(t, Scan(cli), 1)
+	})
+
+	t.Run("colored docker compose private key", func(t *testing.T) {
+		t.Parallel()
+		in := strings.Join([]string{
+			"\x1b[36mweb-1  |\x1b[0m " + pemLine("BEGIN", "PRIVATE KEY"),
+			"\x1b[36mweb-1  |\x1b[0m " + lines[0],
+			"\x1b[36mweb-1  |\x1b[0m " + lines[1],
+			"\x1b[36mweb-1  |\x1b[0m " + pemLine("END", "PRIVATE KEY"),
+		}, "\n")
+		assert.Equal(t, "\x1b[36mweb-1  |\x1b[0m [redacted private key block]", Redact(in))
+		require.Len(t, ScanDefinite(in), 1)
+	})
+
+	t.Run("colored benign digest stays unmasked", func(t *testing.T) {
+		t.Parallel()
+		digest := fakeSecret(422, 64, "0123456789abcdef")
+		in := "sha256:\x1b[32m" + digest + "\x1b[0m"
+		assert.Equal(t, in, Redact(in))
+	})
+
+	t.Run("color change inside token detected and masked", func(t *testing.T) {
+		t.Parallel()
+		split := "tok \x1b[31m" + ghPat[:4] + "\x1b[0m" + ghPat[4:] + " end"
+		got := Scan(split)
+		require.Len(t, got, 1)
+		assert.Equal(t, "github-pat", got[0].Rule)
+		assert.Len(t, ScanDefinite(split), 1)
+		val, ok := Verify(got[0].Rule, "message", split, got[0].Start, got[0].End)
+		assert.True(t, ok)
+		assert.Equal(t, ghPat, val)
+		assert.Equal(t, "tok \x1b[31mghp_…v4Hg end", Redact(split))
+
+		// When the prefix before a mid-token color change already satisfies the
+		// rule's minimum length, ScanDefinite must still report only one finding.
+		glPat := "glpat-" + fakeSecret(423, 28, testAlnum)
+		glSplit := glPat[:26] + "\x1b[31m" + glPat[26:] + "\x1b[0m"
+		require.Len(t, ScanDefinite(glSplit), 1)
+		assert.Equal(t, "glpat-…"+glPat[len(glPat)-4:]+"\x1b[0m", Redact(glSplit))
+
+		oaiKey := "sk-proj-" + fakeSecret(424, 48, testAlnum)
+		oaiSplit := oaiKey[:32] + "\x1b[31m" + oaiKey[32:] + "\x1b[0m"
+		require.Len(t, ScanDefinite(oaiSplit), 1)
+		assert.Equal(t, "sk-proj-…"+oaiKey[len(oaiKey)-4:]+"\x1b[0m", Redact(oaiSplit))
+	})
+
+	t.Run("JSON-escaped ANSI colors masked in RedactWindow", func(t *testing.T) {
+		t.Parallel()
+		rawWrap := `{"output":"\u001b[31m` + ghPat + `\u001b[0m","api_key":"\u001b[32m` + secret40 + `\u001b[0m"}`
+		win := RedactWindow(rawWrap, 0, len(rawWrap))
+		assert.NotContains(t, win, ghPat)
+		assert.NotContains(t, win, secret40)
+		assert.Contains(t, win, "ghp_…v4Hg")
+		assert.Contains(t, win, "…"+secret40[len(secret40)-4:])
+
+		rawMid := `{"output":"prefix\n\u001b[31m` + ghPat[:4] + `\u001b[0m` + ghPat[4:] + `\u001b[0m"}`
+		winMid := RedactWindow(rawMid, 0, len(rawMid))
+		assert.NotContains(t, winMid, ghPat[4:])
+		assert.Contains(t, winMid, "ghp_…v4Hg")
+	})
+}

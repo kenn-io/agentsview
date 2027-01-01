@@ -780,8 +780,8 @@ type changingCallsService struct {
 	d *archivedb.DB
 }
 
-func (s changingCallsService) ToolCalls(ctx context.Context, id string) (*service.ToolCallList, error) {
-	calls, err := s.SessionService.ToolCalls(ctx, id)
+func (s changingCallsService) ToolCalls(ctx context.Context, id string, f service.ToolCallsFilter) (*service.ToolCallList, error) {
+	calls, err := s.SessionService.ToolCalls(ctx, id, f)
 	if err != nil {
 		return nil, err
 	}
@@ -797,8 +797,8 @@ type appendAfterToolCallsService struct {
 	d *archivedb.DB
 }
 
-func (s appendAfterToolCallsService) ToolCalls(ctx context.Context, id string) (*service.ToolCallList, error) {
-	calls, err := s.SessionService.ToolCalls(ctx, id)
+func (s appendAfterToolCallsService) ToolCalls(ctx context.Context, id string, f service.ToolCallsFilter) (*service.ToolCallList, error) {
+	calls, err := s.SessionService.ToolCalls(ctx, id, f)
 	if err == nil {
 		dbtest.SeedMessages(s.t, s.d, dbtest.AsstMsg(id, 1, "later message"))
 	}
@@ -908,8 +908,8 @@ func TestGetToolCalls_RejectsVanishedSelectedMessage(t *testing.T) {
 
 type mismatchedCallsService struct{ service.SessionService }
 
-func (s mismatchedCallsService) ToolCalls(ctx context.Context, id string) (*service.ToolCallList, error) {
-	calls, err := s.SessionService.ToolCalls(ctx, id)
+func (s mismatchedCallsService) ToolCalls(ctx context.Context, id string, f service.ToolCallsFilter) (*service.ToolCallList, error) {
+	calls, err := s.SessionService.ToolCalls(ctx, id, f)
 	if err == nil && len(calls.ToolCalls) > 0 {
 		calls.ToolCalls[0].ToolName = "different"
 	}
@@ -1252,4 +1252,85 @@ func TestGetToolCalls_MasksRepositoryInPassword(t *testing.T) {
 	require.Len(t, out.ToolCalls, 1)
 	require.NotNil(t, out.ToolCalls[0].Input)
 	assert.NotContains(t, *out.ToolCalls[0].Input, "octo-org-20261207/sample-service")
+}
+
+func TestGetToolCalls_IncludeResultsWithSecretInInput(t *testing.T) {
+	ts, d := newTestToolset(t)
+	const pat = "ghp_" + "8Hk3Wn7Dz4Rp2Vx9Mb6Tj0Qc5Lm1Yp8Bv4Hg"
+	dbtest.SeedSession(t, d, "tc-res-secret", "proj")
+	dbtest.SeedMessages(t, d, toolCallMsg("tc-res-secret", 0, db.ToolCall{
+		ToolUseID:     "tc-1",
+		ToolName:      "Bash",
+		Category:      "Bash",
+		InputJSON:     `{"command":"curl -H 'Authorization: token ` + pat + `' https://api.example.com"}`,
+		ResultContent: "HTTP 200 OK with " + pat,
+	}))
+	_, out, err := ts.toolCalls(t.Context(), nil, toolCallsIn{
+		SessionID: "tc-res-secret", IncludeResults: true, MaxInputChars: 1000, MaxResultChars: 1000,
+	})
+	require.NoError(t, err)
+	require.Len(t, out.ToolCalls, 1)
+	require.NotNil(t, out.ToolCalls[0].Input)
+	assert.NotContains(t, *out.ToolCalls[0].Input, pat)
+	assert.Contains(t, *out.ToolCalls[0].Input, "ghp_…v4Hg")
+	assert.NotContains(t, out.ToolCalls[0].Result, pat)
+	assert.Contains(t, out.ToolCalls[0].Result, "ghp_…v4Hg")
+}
+
+func TestGetMessages_MasksDetectedSecrets(t *testing.T) {
+	ts, d := newTestToolset(t)
+	const pat = "ghp_" + "8Hk3Wn7Dz4Rp2Vx9Mb6Tj0Qc5Lm1Yp8Bv4Hg"
+	dbtest.SeedSession(t, d, "msg-secret", "proj")
+	dialogue := "Using token " + pat + " in dialogue"
+	dbtest.SeedMessages(t, d,
+		db.Message{
+			SessionID: "msg-secret", Ordinal: 0, Role: "assistant",
+			Content:      strings.Repeat("a", 40) + " curl -H 'Authorization: token " + pat + "' " + strings.Repeat("b", 40),
+			DialogueText: &dialogue,
+			HasToolUse:   true,
+		},
+	)
+
+	// Default stored mode masks the token even when truncated across pages.
+	_, page1, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+		SessionID: "msg-secret", MaxCharsPerMessage: 65,
+	})
+	require.NoError(t, err)
+	require.Len(t, page1.Messages, 1)
+	assert.NotContains(t, page1.Messages[0].Content, pat)
+	assert.NotContains(t, page1.Messages[0].Content, pat[:16])
+	assert.True(t, page1.Messages[0].Truncated)
+	require.NotEmpty(t, page1.Messages[0].BodyCursor)
+
+	_, page2, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+		SessionID: "msg-secret", BodyCursor: page1.Messages[0].BodyCursor, MaxCharsPerMessage: 200,
+	})
+	require.NoError(t, err)
+	require.Len(t, page2.Messages, 1)
+	full := page1.Messages[0].Content + page2.Messages[0].Content
+	assert.NotContains(t, full, pat)
+	assert.Contains(t, full, "ghp_…v4Hg")
+
+	// Visible mode masks secrets in DialogueText too.
+	_, vis, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+		SessionID: "msg-secret", TextMode: "visible",
+	})
+	require.NoError(t, err)
+	require.Len(t, vis.Messages, 1)
+	assert.NotContains(t, vis.Messages[0].Content, pat)
+	assert.Contains(t, vis.Messages[0].Content, "ghp_…v4Hg")
+
+	// Mixed-format message starting with a JSON line followed by a multiline
+	// private key must still mask the multiline private key block.
+	pemBody := "MC4CAQAwBQYDK2VwBCIEIHNhJUCu8VvJCV4O++0jHhjsfn4SwMjf3+3zctpGdZMe"
+	mixed := `{"status":"ok"}` + "\n-----BEGIN PRIVATE KEY-----\n" + pemBody + "\n-----END PRIVATE KEY-----\n"
+	dbtest.SeedSession(t, d, "msg-mixed", "proj")
+	dbtest.SeedMessages(t, d, db.Message{
+		SessionID: "msg-mixed", Ordinal: 0, Role: "assistant", Content: mixed,
+	})
+	_, mixedOut, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: "msg-mixed"})
+	require.NoError(t, err)
+	require.Len(t, mixedOut.Messages, 1)
+	assert.NotContains(t, mixedOut.Messages[0].Content, pemBody)
+	assert.Contains(t, mixedOut.Messages[0].Content, "[redacted private key block]")
 }
