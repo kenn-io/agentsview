@@ -314,23 +314,20 @@ through T3 Code carry no header and count as typed.
   none require output text. The timestamp-free example in the original report
   is explicitly synthetic. Each owner's attachments sort stably by timestamp
   before merging, with undated attachments last. File order can differ from
-  timestamp order when a queued prompt is persisted after a later hook. For
-  delayed hooks, incremental sync merges the hooks with the stored messages
-  starting at the first affected ordinal. If a delayed hook names a parent in
-  a branching transcript, sync checks that the session still contains that
-  parent. Uncertain ownership, an ambiguous insertion point, or a delayed
-  queued prompt requires a full parse. Timestamp ordering can place a hook
-  after an assistant even when its source bytes precede the response. A
-  continuation of the same message ID uses a full parse when stored hooks
-  trail the last assistant, so suffix replacement cannot discard those earlier
-  attachments. Runs with only trailing queued prompts keep the bounded suffix
-  reparse. Hooks follow their native parent into the main conversation or a
-  fork, including parents hidden by `isMeta` and attachment chains through
-  skipped empty hooks, cancelled hooks, and other attachment types. Hooks
-  attached to discarded retry branches are dropped. Unresolved parents and
-  linear parsing use the original conversation timeline, alongside queued
-  prompts. Linear parsing skips parent lookup because all hooks use that
-  timeline. This parser stage uses existing message fields. Deferred hook
+  timestamp order when a queued prompt is persisted after a later hook.
+  Incremental parsing falls back to a full parse when any dated appended
+  attachment precedes the stored tail's timestamp. Timestamp ordering can
+  place a hook after an assistant even when its source bytes precede the
+  response. A continuation of the same message ID uses a full parse when
+  stored hooks trail the last assistant, so suffix replacement cannot discard
+  those earlier attachments. Runs with only trailing queued prompts keep the
+  bounded suffix reparse. Hooks follow their native parent into the main
+  conversation or a fork, including parents hidden by `isMeta` and attachment
+  chains through skipped empty hooks, cancelled hooks, and other attachment
+  types. Hooks attached to discarded retry branches are dropped. Unresolved
+  parents and linear parsing use the original conversation timeline, alongside
+  queued prompts. Linear parsing skips parent lookup because all hooks use
+  that timeline. This parser stage uses existing message fields. Deferred hook
   identities stay on stored rows but do not advance the ordinary entry-chain
   resume cursor for any imported hook subtype. In normal transcript mode, hook
   rows use a collapsed Hook output card and an independent Hooks filter.
@@ -341,8 +338,8 @@ through T3 Code carry no header and count as typed.
   identities, pins, notes, names, stars, and retained rows whose sources are
   gone; archive-only archives retain their pending state without source sync.
   The messages API preserves the existing system/source fields and body.
-  PostgreSQL preserves source identity, the system flag, and dialogue projection
-  fields. ClickHouse runtime behavior remains unverified.
+  PostgreSQL preserves source identity, the system flag, and dialogue
+  projection fields. ClickHouse runtime behavior remains unverified.
 
 - **Protected skill paths (2026-10-28):** Reverified against a local Claude
   transcript containing a `tool_use` block named `Read` with `input.file_path`
