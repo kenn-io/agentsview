@@ -3,6 +3,7 @@ package analyticsdb
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/kept"
@@ -10,6 +11,7 @@ import (
 
 // analyticsState holds analytics results in memory between requests.
 type analyticsState struct {
+	toolsSaveMu       sync.Mutex
 	activityMemo      activityCandidateMemo
 	activityKept      kept.Memo[activityKept]
 	analyticsKept     kept.Reads[any]

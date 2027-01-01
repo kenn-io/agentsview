@@ -1,5 +1,11 @@
 package kept
 
+// PartsOption controls how a parts file is reused.
+type PartsOption int
+
+// AcrossBuilds requires callers to version the row format and its meaning.
+const AcrossBuilds PartsOption = 1
+
 // Part retains one source's contribution and version.
 type Part[T any] struct {
 	ID, Fingerprint string
@@ -8,9 +14,9 @@ type Part[T any] struct {
 	Value           T
 }
 
-func LoadParts[T any](disk *Disk, slot, version string) map[string]Part[T] {
+func LoadParts[T any](disk *Disk, slot, version string, options ...PartsOption) map[string]Part[T] {
 	parts := map[string]Part[T]{}
-	if data, ok := disk.Get(slot, version); ok {
+	if data, ok := disk.get(slot, version, options); ok {
 		if rows, ok := DecodeRows[Part[T]](data); ok {
 			for _, row := range rows {
 				parts[row.ID] = row
@@ -36,10 +42,10 @@ func StaleParts[T any](parts map[string]Part[T], versions map[string]string) map
 	return changed
 }
 
-func SaveParts[T any](disk *Disk, slot, version string, rows []Part[T], size func(T) int64) {
+func SaveParts[T any](disk *Disk, slot, version string, rows []Part[T], size func(T) int64, options ...PartsOption) {
 	if data, err := EncodeRows(rows, 128<<20, func(part Part[T]) int64 {
 		return int64(len(part.ID)+len(part.Fingerprint)+len(part.Group)) + size(part.Value)
 	}); err == nil {
-		disk.Put(slot, version, data)
+		disk.put(slot, version, data, options)
 	}
 }

@@ -56,9 +56,16 @@ func (d *Disk) Sweep(now time.Time) {
 }
 
 func (d *Disk) Get(selection, version string) ([]byte, bool) {
+	return d.get(selection, version, nil)
+}
+
+func (d *Disk) get(selection, version string, options []PartsOption) ([]byte, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	disk := d.reports.disk
+	if slices.Contains(options, AcrossBuilds) {
+		disk.build = ""
+	}
 	if disk.dir == "" {
 		return nil, false
 	}
@@ -138,9 +145,16 @@ func (d *Disk) Keep(selection, version string, encode func() ([]byte, error)) {
 
 // Put reports whether the file was written within the per-file limit.
 func (d *Disk) Put(selection, version string, payload []byte) bool {
+	return d.put(selection, version, payload, nil)
+}
+
+func (d *Disk) put(selection, version string, payload []byte, options []PartsOption) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	disk := d.reports.disk
+	if slices.Contains(options, AcrossBuilds) {
+		disk.build = ""
+	}
 	if disk.dir == "" {
 		return false
 	}
