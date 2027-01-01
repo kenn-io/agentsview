@@ -485,7 +485,7 @@
   "sidebar_stale": "Inactiva",
   "sidebar_stale_title": "Sesión marcada, inactiva entre 10 minutos y 1 hora",
   "sidebar_unclean": "Interrumpida",
-  "sidebar_unclean_title": "Terminada en mitad de una llamada a herramienta (más de 1 hora inactiva)",
+  "sidebar_unclean_title": "Sesión marcada, inactiva entre 1 y 24 horas",
   "sidebar_expand_group": "Expandir el grupo {name}",
   "sidebar_collapse_group": "Contraer el grupo {name}",
   "sidebar_subagents": "Subagentes",

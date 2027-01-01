@@ -596,6 +596,27 @@ func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
 	}
 }
 
+func TestInterruptedTurnScope(t *testing.T) {
+	t.Parallel()
+	require.ElementsMatch(t, parser.CodexFormatAgents(), db.ScopedDataVersionProviders(293, 295))
+	d := coretest.Open(t)
+	query := "SELECT " + db.DataVersionSessionScopes[295] + " FROM (SELECT 'codex' AS agent, ? AS file_path, ? AS termination_status)"
+	for _, tc := range []struct {
+		event, status string
+		want          bool
+	}{
+		{"turn_aborted", "tool_call_pending", true},
+		{"task_started", "tool_call_pending", false},
+		{"turn_aborted", "awaiting_user", false},
+	} {
+		path := filepath.Join(t.TempDir(), "session.jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(`{"type":"event_msg","payload":{"type":"`+tc.event+`"}}`), 0o600))
+		var matched bool
+		require.NoError(t, d.Reader().QueryRow(t.Context(), query, path, tc.status).Scan(&matched))
+		assert.Equal(t, tc.want, matched, tc.event, tc.status)
+	}
+}
+
 func TestCommandExitScope(t *testing.T) {
 	t.Parallel()
 	require.ElementsMatch(t, parser.CodexFormatAgents(), db.ScopedDataVersionProviders(291, 292))

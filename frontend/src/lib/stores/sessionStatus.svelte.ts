@@ -16,6 +16,7 @@ export function recencyKey(s: SessionStatusInput): string {
 const FRESH_MS = 60 * 1000;
 const RECENTLY_ACTIVE_MS = 10 * 60 * 1000;
 const STALE_MS = 60 * 60 * 1000;
+const UNCLEAN_MS = 24 * STALE_MS;
 
 /** Ticking timestamp that updates every 30s so derived
  *  recency checks stay reactive without manual triggers. */
@@ -33,9 +34,9 @@ export type SessionStatus = "working" | "waiting" | "idle" | "stale" | "unclean"
  *   - waiting: < 10m idle AND termination_status == awaiting_user
  *   - working: < 1m idle AND not awaiting_user
  *   - idle:    1-10m idle AND not awaiting_user
- *   - quiet:   ≥ 10m idle AND clean/NULL
+ *   - quiet:   ≥ 24h idle, or ≥ 10m idle without a flag
  *   - stale:   10-60m idle AND tool_call_pending/truncated
- *   - unclean: ≥ 60m idle AND tool_call_pending/truncated
+ *   - unclean: 1h to < 24h idle AND tool_call_pending/truncated
  *
  * When a `groupSessions` array is provided, the freshness check
  * uses the freshest activity across the whole group. Two interactions
@@ -85,7 +86,7 @@ export function getSessionStatus(
 
   if (age < FRESH_MS) return "working";
   if (age < RECENTLY_ACTIVE_MS) return "idle";
-  if (!flagged) return "quiet";
+  if (!flagged || age >= UNCLEAN_MS) return "quiet";
   if (age < STALE_MS) return "stale";
   return "unclean";
 }

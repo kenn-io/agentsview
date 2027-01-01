@@ -807,7 +807,12 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 		b.ObserveTaskEvent(eventType)
 		// The paired <turn_aborted> message is synthetic. Only the event
 		// tells us whether the user interrupted the turn.
-		if eventType == "turn_aborted" && !b.IsSubagent && payload.Get("reason").Str == "interrupted" && !payload.Get("error").Exists() {
+		if eventType == "turn_aborted" && payload.Get("reason").Str == "interrupted" && !payload.Get("error").Exists() {
+			// Keep the distinction across incremental parses until the next task.
+			b.LastTaskEvent = interruptedTask
+			if b.IsSubagent {
+				return
+			}
 			const content = "[Request interrupted by user]"
 			b.sink.AppendMessage(parser.ParsedMessage{
 				CodexOrigin:   parser.CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
@@ -2778,6 +2783,8 @@ func ParseCodexSessionIndexTitles(r io.Reader) (map[string]string, error) {
 	return titles, nil
 }
 
+const interruptedTask = "turn_aborted:interrupted"
+
 // classifyCodexTermination maps the most recent task lifecycle
 // event seen on a Codex session file to a TerminationStatus.
 // Codex emits explicit task_started / task_complete / turn_aborted
@@ -2788,11 +2795,10 @@ func classifyCodexTermination(lastTaskEvent string) parser.TerminationStatus {
 	switch lastTaskEvent {
 	case "task_complete":
 		return parser.TerminationAwaitingUser
+	case interruptedTask:
+		return parser.TerminationClean
 	case "task_started", "turn_aborted":
-		// task_started without a matching task_complete after
-		// means the agent was mid-turn when the file last
-		// flushed — treat the same as an orphan tool call.
-		// turn_aborted means the user interrupted; same shape.
+		// An unfinished task or an unexplained abort can leave a call pending.
 		return parser.TerminationToolCallPending
 	}
 	return ""

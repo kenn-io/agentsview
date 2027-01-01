@@ -469,7 +469,7 @@
   "sidebar_stale": "閒置",
   "sidebar_stale_title": "已標記對話，閒置 10 分鐘到 1 小時",
   "sidebar_unclean": "異常終止",
-  "sidebar_unclean_title": "Tool call 中途終止（閒置超過 1 小時）",
+  "sidebar_unclean_title": "已標記對話，閒置 1 到 24 小時",
   "sidebar_expand_group": "展開 {name} 分組",
   "sidebar_collapse_group": "摺疊 {name} 分組",
   "sidebar_subagents": "Subagents",

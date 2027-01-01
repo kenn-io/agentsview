@@ -4096,14 +4096,17 @@ func TestAnalyticsTerminationFilter(t *testing.T) {
 		d := testDB(t)
 		ctx := t.Context()
 
+		start := time.Now().UTC().Add(-3 * time.Hour)
+		end := start.Add(time.Hour)
+		filter := db.AnalyticsFilter{From: start.Format(time.DateOnly), To: end.Format(time.DateOnly), Timezone: "UTC"}
 		clean := "clean"
 		pending := "tool_call_pending"
 		truncated := "truncated"
 
 		insert := func(id string, term *string) {
 			coretest.InsertSession(t, d.DB, id, "p", func(s *db.Session) {
-				s.StartedAt = new(string("2024-06-02T09:00:00Z"))
-				s.EndedAt = new(string("2024-06-02T10:00:00Z"))
+				s.StartedAt = new(start.Format(time.RFC3339))
+				s.EndedAt = new(end.Format(time.RFC3339))
 				s.MessageCount = 5
 				s.UserMessageCount = 2
 				s.TerminationStatus = term
@@ -4120,7 +4123,7 @@ func TestAnalyticsTerminationFilter(t *testing.T) {
 					Role:          role,
 					Content:       "msg",
 					ContentLength: 3,
-					Timestamp:     "2024-06-02T09:00:00Z",
+					Timestamp:     start.Format(time.RFC3339),
 				}
 			}
 			coretest.InsertMessages(t, d.DB, msgs...)
@@ -4133,7 +4136,7 @@ func TestAnalyticsTerminationFilter(t *testing.T) {
 		insert("n1", nil)
 
 		collect := func(termination string) []string {
-			f := baseFilter()
+			f := filter
 			f.Termination = termination
 			resp, err := d.GetAnalyticsTopSessions(
 				ctx, f, "messages",
@@ -4164,7 +4167,7 @@ func TestAnalyticsTerminationFilter(t *testing.T) {
 		}
 
 		t.Run("TopSessionsCarriesTerminationStatus", func(t *testing.T) {
-			f := baseFilter()
+			f := filter
 			f.Termination = "clean"
 			resp, err := d.GetAnalyticsTopSessions(
 				ctx, f, "messages",
@@ -4184,7 +4187,7 @@ func TestAnalyticsTerminationFilter(t *testing.T) {
 		})
 
 		t.Run("SummaryFilteredByTermination", func(t *testing.T) {
-			f := baseFilter()
+			f := filter
 			f.Termination = "unclean"
 			s := mustSummary(t, d, ctx, f)
 			assert.Equal(t, 2, s.TotalSessions, "TotalSessions")
@@ -4204,7 +4207,8 @@ func TestTerminationFilterEmptyEndedAt(t *testing.T) {
 	ctx := t.Context()
 
 	pending := "tool_call_pending"
-	const oldStart = "2024-06-02T09:00:00Z"
+	start := time.Now().UTC().Add(-3 * time.Hour)
+	oldStart := start.Format(time.RFC3339)
 
 	// Two flagged sessions old enough to be "unclean": one with a normal
 	// ended_at (control) and one whose ended_at is the empty string.
@@ -4221,11 +4225,11 @@ func TestTerminationFilterEmptyEndedAt(t *testing.T) {
 			Content: "m", ContentLength: 1, Timestamp: oldStart,
 		})
 	}
-	seed("ended", "2024-06-02T10:00:00Z")
+	seed("ended", start.Add(time.Hour).Format(time.RFC3339))
 	seed("untimed", "")
 
 	// Analytics termination filter.
-	f := baseFilter()
+	f := db.AnalyticsFilter{From: start.Format(time.DateOnly), To: start.Add(time.Hour).Format(time.DateOnly), Timezone: "UTC"}
 	f.Termination = "unclean"
 	resp, err := d.GetAnalyticsTopSessions(ctx, f, "messages")
 	require.NoError(t, err, "GetAnalyticsTopSessions unclean")

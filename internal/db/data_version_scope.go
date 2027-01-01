@@ -207,6 +207,8 @@ var DataVersionScopes = map[int][]parser.AgentType{
 	291: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate},
 	292: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	293: {}, // Move the retry marker to 292 so sync can check version 291 sessions selectively.
+	294: {}, // Reserve the retry marker before the interrupted turn check.
+	295: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 }
 
 // DataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -231,6 +233,7 @@ var DataVersionSessionScopes = map[int]string{
 	283: "agent <> 'claude' OR " + TranscriptContains("PowerShell"),
 	291: "0", // Only the session total changed. Correct it from saved messages when stamping the version.
 	292: TranscriptContains("CommandExecution"),
+	295: "CASE WHEN termination_status = 'tool_call_pending' THEN " + TranscriptContains("turn_aborted") + " ELSE 0 END",
 }
 
 // DataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

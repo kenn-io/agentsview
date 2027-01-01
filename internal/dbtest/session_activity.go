@@ -35,6 +35,9 @@ func SeedSessionActivity(t *testing.T, d *archivedb.DB) {
 	seed("grandchild", "middle", time.Minute)
 	seed("idle", "", 2*time.Hour)
 	seed("paused", "idle", 20*time.Minute)
+	seed("expired", "", 25*time.Hour)
+	seed("resumed", "", 25*time.Hour)
+	seed("recent-worker", "resumed", 2*time.Hour)
 	seed("old", "", 2*time.Hour)
 	seed("trashed", "old", time.Minute)
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "trashed"))
@@ -49,7 +52,7 @@ func AssertSessionActivity(t *testing.T, store archivedb.Store) {
 	}{
 		{"active", []string{"busy", "nested"}},
 		{"stale", []string{"idle"}},
-		{"unclean", []string{"old"}},
+		{"unclean", []string{"old", "resumed"}},
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			f := db.SessionFilter{Project: "activity", Termination: tc.status}

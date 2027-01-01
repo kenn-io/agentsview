@@ -680,6 +680,9 @@ const activeWindow = 10 * time.Minute
 // idle duration with an orphan tool call, the session is "unclean".
 const staleWindow = 60 * time.Minute
 
+// Older sessions keep their termination status but no longer surface as unclean.
+const uncleanWindow = 24 * time.Hour
+
 const ActivityCoalesceSQLite = "COALESCE(NULLIF(ended_at, ''), " +
 	"NULLIF(started_at, ''), created_at)"
 

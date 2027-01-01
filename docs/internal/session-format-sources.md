@@ -2153,6 +2153,13 @@ fixtures retain this field; missing identities remain source-local.
   as-is; direct Git arguments are quoted word by word. Other executables are
   not classified.
 
+- **Interrupted turns (2026-12-30):** Local Codex rollouts and the
+  [interruption fixture](../../internal/parser/testdata/data-version-corpus/codex/2026/12/21/rollout-2026-12-21T12-00-00-0198c0de-0000-7000-8000-000000004714.jsonl)
+  record an explicit cancellation as `turn_aborted` with `reason` set to
+  `interrupted` and no `error`. AgentsView classifies that ending as clean and
+  keeps pending call metadata for late results. Data version 295 reparses
+  Codex-format sessions marked `tool_call_pending` that may contain an abort.
+
 - **Pending calls reverified 2026-09-07:** the pinned upstream
   [task abort path](https://github.com/openai/codex/blob/406dc9239492aff6d295cca5eebe2a548548d42f/codex-rs/core/src/tasks/mod.rs#L846-L915)
   cancels work, allows a short grace period, and emits `turn_aborted`; it
@@ -4230,12 +4237,12 @@ schemas keep their existing ordering behavior.
 ## Alma (`alma`)
 
 - **Format:** One SQLite database, `chat_threads.db`, directly in Alma's data
-  folder. `chat_threads` has one row per thread, and `chat_messages` holds each
-  message as an AI SDK `UIMessage` in JSON. `metadata.activePath` on the thread
-  names the selected branch. A subagent run is one assistant row whose metadata
-  has `subagentTaskId` and whose `parent_tool_call_id` names the `Task` call. A
-  compaction is an assistant row with `isCompactionIndicator` and, when the
-  summary succeeded, `compactionSummary`.
+  folder. `chat_threads` has one row per thread, and `chat_messages` holds
+  each message as an AI SDK `UIMessage` in JSON. `metadata.activePath` on the
+  thread names the selected branch. A subagent run is one assistant row whose
+  metadata has `subagentTaskId` and whose `parent_tool_call_id` names the
+  `Task` call. A compaction is an assistant row with `isCompactionIndicator`
+  and, when the summary succeeded, `compactionSummary`.
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/yetone/alma.git` at revision
   `007150e3e8e2582ac43768856fd96dfdd469d896`, checked 2026-12-29.
@@ -4248,9 +4255,9 @@ schemas keep their existing ordering behavior.
   [`recoveryMessage.ts`](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/shared/lib/recoveryMessage.ts)
   defines the prompts Alma injects after a restart, and
   [`electron-shim.ts`](https://github.com/yetone/alma/blob/007150e3e8e2582ac43768856fd96dfdd469d896/electron/headless/electron-shim.ts)
-  reads `ALMA_DATA_DIR` and otherwise puts the server's data in `alma/` inside
-  `XDG_DATA_HOME` or `~/.local/share`. Turns run on the published server image,
-  version 0.4.3196, matched this source on 2026-12-29.
+  reads `ALMA_DATA_DIR` and otherwise puts the server's data in `alma/`
+  inside `XDG_DATA_HOME` or `~/.local/share`. Turns run on the published
+  server image, version 0.4.3196, matched this source on 2026-12-29.
 - **Usage and cost:** `usage_records` has one row per message, summed over the
   model calls of that turn. `aux_usage_records` holds spend without a message
   row of its own, such as subagents, titles, and stopped turns; see
@@ -8860,14 +8867,14 @@ schemas keep their existing ordering behavior.
 
 - **Format:** Rovo CLI keeps one folder per session under
   `~/.rovo/sessions/<session-id>/`; the Rovo Dev CLI it replaces used
-  `~/.rovodev/sessions/`. `session_context.json` is rewritten whole every turn.
-  It holds a Unix-seconds `timestamp`, `workspace_path`, `prompts` (the text the
-  user typed), the title in `deps.artifacts["metadata.json"]`, and
+  `~/.rovodev/sessions/`. `session_context.json` is rewritten whole every
+  turn. It holds a Unix-seconds `timestamp`, `workspace_path`, `prompts` (the
+  text the user typed), the title in `deps.artifacts["metadata.json"]`, and
   `message_history`, which is pydantic-ai's message serialization.
 - **Evidence:** `source`.
 - **Upstream:** Rovo's own code is not public. Release 202612.18.1 bundles
-  `pydantic_ai_slim` 1.96.1, so the source cited is that library.
-  Clone `https://github.com/pydantic/pydantic-ai.git` at
+  `pydantic_ai_slim` 1.96.1, so the source cited is that library. Clone
+  `https://github.com/pydantic/pydantic-ai.git` at
   `c5a0bbaa7e1d2ed19bbf580e0bee0e8720c58ea6` (tag `v1.96.1`) and read
   [`messages.py`](https://github.com/pydantic/pydantic-ai/blob/c5a0bbaa7e1d2ed19bbf580e0bee0e8720c58ea6/pydantic_ai_slim/pydantic_ai/messages.py)
   and
@@ -8881,15 +8888,15 @@ schemas keep their existing ordering behavior.
   tool-returned images as `user-prompt` parts, so only a part whose text is in
   `prompts` is a user message; the rest are system messages. `outcome` sets a
   tool result's status and is absent before about October 2026. A
-  `retry-prompt` with a `tool_name` is that call's errored result. Results that
-  are objects or lists are kept as JSON text. `compaction` parts become compact
-  boundaries; the document keeps the earlier messages.
+  `retry-prompt` with a `tool_name` is that call's errored result. Results
+  that are objects or lists are kept as JSON text. `compaction` parts become
+  compact boundaries; the document keeps the earlier messages.
 - **Usage and cost:** `input_tokens` includes cache reads and writes (true of
   all 55,491 Anthropic responses with a provider breakdown), so both are
   subtracted to get uncached input. Releases before pydantic-ai 1.0 wrote
-  `request_tokens` and `response_tokens` with no cache split. The session total
-  `usage` is not read: it includes subagent and compaction requests that no
-  stored response records.
+  `request_tokens` and `response_tokens` with no cache split. The session
+  total `usage` is not read: it includes subagent and compaction requests that
+  no stored response records.
 - **Agentsview:** `internal/parser/rovo/` imports each session as
   `rovo:<session-id>` and replaces its messages on every parse. Subagent
   histories are not imported. Rovo CLI copies Rovo Dev sessions under the same
