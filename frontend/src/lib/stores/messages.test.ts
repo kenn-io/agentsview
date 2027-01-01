@@ -1624,6 +1624,25 @@ describe("MessagesStore", () => {
       expect(messages.historyComplete).toBe(true);
     });
 
+    it.each([2002, 4])(
+      "rechecks an edit when a live refresh lands during find's read from %i",
+      async (from) => {
+        const server = transcript(4001, "hash-");
+        await messages.loadSession("s1");
+        api.changes.mockImplementation(async (_, body, query) => {
+          if (query.direction === "desc" && query.from === from) {
+            server.rows[3000]!.content = "corrected";
+            server.revision++;
+            await messages.reload();
+          }
+          return server.read(query, body.known);
+        });
+        await messages.ensureHistoryLoaded();
+        await vi.waitFor(() => expect(messages.messages[3000]?.content).toBe("corrected"));
+        expect(api.getSession).toHaveBeenCalledTimes(3);
+      },
+    );
+
     it.each(["refresh first", "rewritten join"])(
       "keeps older rows across a concurrent refresh: %s",
       async (order) => {
@@ -1645,7 +1664,7 @@ describe("MessagesStore", () => {
         waiting.resolve(server.read(query, body.known));
         await pending;
         expect(messages.messages).toEqual(server.rows.slice(3001));
-        expect(api.getSession).toHaveBeenCalledTimes(olderFirst ? 3 : 2);
+        expect(api.getSession).toHaveBeenCalledTimes(3);
       },
     );
 

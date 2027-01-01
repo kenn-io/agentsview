@@ -764,6 +764,7 @@ export class MessagesStore {
     if (!signal || signal.aborted) return "done";
 
     this.loadingOlder = true;
+    const held = this.loadedRevision;
     const start = this.messages[0]!;
     const older: Message[] = [];
     let boundary = start;
@@ -781,11 +782,9 @@ export class MessagesStore {
         );
         if (signal.aborted || this.sessionId !== id) return "done";
         if (!sameRow(boundary, res.messages[0])) return "reload";
-        refresh ||= res.revision !== this.loadedRevision;
-        if (res.messages.length === 1) {
-          exhausted = true;
-          break;
-        }
+        refresh ||= res.revision !== held;
+        exhausted = res.messages.length === 1;
+        if (exhausted) break;
         older.push(...res.messages.slice(1));
         boundary = older.at(-1)!;
       }
@@ -808,7 +807,7 @@ export class MessagesStore {
       this.historyRecovered();
       this.publishPendingSessionToken(id);
     }
-    if (refresh) void this.queueReload();
+    if (refresh || this.loadedRevision !== held) void this.queueReload();
     return "done";
   }
 
