@@ -1994,10 +1994,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 		transcriptChanged = transcriptChanged || changed
 	}
-	var insertedResultEvents map[ToolCallPosition][]ToolResultEvent
-	if len(update.SubagentLinks) > 0 || len(update.ToolCallResultUpdates) > 0 {
-		insertedResultEvents = make(map[ToolCallPosition][]ToolResultEvent)
-	}
+	insertedResultEvents := make(map[ToolCallPosition][]ToolResultEvent)
 	for _, link := range update.SubagentLinks {
 		changed, err := db.applyToolCallSubagentLinkTx(ctx,
 			tx, sessionID, link, update.BlockedResultCategories, policy, db.AssetsDir(), insertedResultEvents,
