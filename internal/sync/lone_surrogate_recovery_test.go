@@ -124,8 +124,8 @@ func TestSyncHandlesLoneUTF16SurrogatesAcrossProviders(t *testing.T) {
 			agent:     parser.AgentCodebuff,
 			corpusRel: "codebuff",
 			targetRel: filepath.Join("project", "chats", "2026-07-15T20-01-32.065Z", "chat-messages.json"),
-			oldSubstr: `"read_files"`,
-			newSubstr: `"read_files \ud83d"`,
+			oldSubstr: `"blocks": [`,
+			newSubstr: `"blocks": [{"type": "text", "content": "check \ud83d"},`,
 		},
 		{
 			name:      "cortex",
@@ -148,16 +148,8 @@ func TestSyncHandlesLoneUTF16SurrogatesAcrossProviders(t *testing.T) {
 			agent:     parser.AgentDeepSeekHarness,
 			corpusRel: "deepseek-harness",
 			targetRel: filepath.Join("--workspace-example--", "watch-id", "session.v4.jsonl"),
-			oldSubstr: `"minimal"`,
-			newSubstr: `"minimal \ud83d"`,
-		},
-		{
-			name:      "evener",
-			agent:     parser.AgentEvener,
-			corpusRel: "evener",
-			targetRel: filepath.Join("sessions", "session.meta.json"),
-			oldSubstr: `"session"`,
-			newSubstr: `"session"`, // replaced below only if present; see dedicated test if needed
+			oldSubstr: `"text":"hello"`,
+			newSubstr: `"text":"hello \ud83d"`,
 		},
 		{
 			name:      "kilo_legacy",
@@ -188,8 +180,8 @@ func TestSyncHandlesLoneUTF16SurrogatesAcrossProviders(t *testing.T) {
 			agent:     parser.AgentOpenCodeReview,
 			corpusRel: "opencodereview",
 			targetRel: filepath.Join("project", "11111111-1111-4111-8111-111111111111.jsonl"),
-			oldSubstr: "doc/form-submissions-listing-recipe",
-			newSubstr: `doc/form-\ud83d-listing-recipe`,
+			oldSubstr: "I'll review the changes",
+			newSubstr: `I'll review \ud83d the changes`,
 		},
 		{
 			name:      "posit_assistant",
@@ -204,8 +196,8 @@ func TestSyncHandlesLoneUTF16SurrogatesAcrossProviders(t *testing.T) {
 			agent:     parser.AgentPositron,
 			corpusRel: "positron",
 			targetRel: filepath.Join("workspaceStorage", "workspace-hash", "chatSessions", "session.json"),
-			oldSubstr: "Positron Assistant",
-			newSubstr: `Positron \ud83d Assistant`,
+			oldSubstr: "Hello, help me with R code",
+			newSubstr: `Hello, help \ud83d me with R code`,
 		},
 		{
 			name:      "reasonix",
@@ -226,9 +218,6 @@ func TestSyncHandlesLoneUTF16SurrogatesAcrossProviders(t *testing.T) {
 	}
 
 	for _, tc := range corpusCases {
-		if tc.oldSubstr == tc.newSubstr {
-			continue
-		}
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := copyCorpusWithSurrogate(t, tc.corpusRel, tc.targetRel, tc.oldSubstr, tc.newSubstr)
@@ -243,11 +232,7 @@ func TestSyncHandlesLoneUTF16SurrogatesAcrossProviders(t *testing.T) {
 			stats := engine.SyncAll(t.Context(), nil)
 			assert.Equal(t, 0, stats.Failed, "sync failed for %s", tc.name)
 			assert.GreaterOrEqual(t, stats.Synced, 1, "expected synced session for %s", tc.name)
-			if strings.Contains(tc.newSubstr, `\ud83d`) &&
-				tc.name != "codebuff" && tc.name != "deepseek_harness" &&
-				tc.name != "opencodereview" && tc.name != "positron" {
-				assertAnyMessageContains(t, archive, "\ufffd")
-			}
+			assertAnyMessageContains(t, archive, "\ufffd")
 		})
 	}
 
@@ -306,7 +291,7 @@ func TestSyncHandlesLoneUTF16SurrogatesAcrossProviders(t *testing.T) {
 		assert.Contains(t, msgs[1].Content, "Pi \ufffd answer")
 	})
 
-	t.Run("evener_and_fx_lone_surrogate", func(t *testing.T) {
+	t.Run("evener_lone_surrogate", func(t *testing.T) {
 		t.Parallel()
 		evenerRoot := copyCorpusWithSurrogate(t, "evener",
 			filepath.Join("sessions", "session.transcript.jsonl"),
@@ -319,25 +304,10 @@ func TestSyncHandlesLoneUTF16SurrogatesAcrossProviders(t *testing.T) {
 		evenerText = strings.Replace(evenerText, `"Hello"`, "\"Hello \xff reply\"", 1)
 		require.NoError(t, os.WriteFile(evenerPath, []byte(evenerText), 0o644))
 
-		fxRoot := copyCorpusWithSurrogate(t, "fx",
-			filepath.Join("parent-session", "session.json"),
-			`"parent-session"`, `"parent-session"`,
-		)
-		// Inject surrogate into fx events.jsonl text.
-		eventsPath := filepath.Join(fxRoot, "parent-session", "events.jsonl")
-		evData, err := os.ReadFile(eventsPath)
-		require.NoError(t, err)
-		evText := string(evData)
-		idx := strings.Index(evText, `"text":"`)
-		require.GreaterOrEqual(t, idx, 0, "fx events.jsonl missing text field")
-		evText = evText[:idx+8] + `hi \ud83d ` + evText[idx+8:]
-		require.NoError(t, os.WriteFile(eventsPath, []byte(evText), 0o644))
-
 		archive := dbtest.OpenTestDB(t)
 		engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
 			AgentDirs: map[parser.AgentType][]string{
 				parser.AgentEvener: {evenerRoot},
-				parser.AgentFx:     {fxRoot},
 			},
 			Machine: "local",
 		})
@@ -345,7 +315,7 @@ func TestSyncHandlesLoneUTF16SurrogatesAcrossProviders(t *testing.T) {
 
 		stats := engine.SyncAll(t.Context(), nil)
 		assert.Equal(t, 0, stats.Failed)
-		assert.GreaterOrEqual(t, stats.Synced, 2)
+		assert.Equal(t, 3, stats.Synced)
 
 		evenerMsgs, err := archive.GetAllMessages(t.Context(), "evener:session")
 		require.NoError(t, err)
@@ -404,7 +374,7 @@ func TestImportClaudeAILoneSurrogateImportsAllConversations(t *testing.T) {
 	assert.Equal(t, "Handled \ufffd ok", msgs[1].Content)
 }
 
-func TestScopedUpgrade298RecoversLoneSurrogatesAndSkipsCleanClaude(t *testing.T) {
+func TestScopedUpgrade296RecoversLoneSurrogatesAndSkipsCleanClaude(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 

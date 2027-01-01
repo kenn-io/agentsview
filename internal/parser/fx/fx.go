@@ -3,6 +3,7 @@ package fx
 import (
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +18,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -40,14 +40,14 @@ type fxProvider string
 func (p *fxProvider) UnmarshalJSON(data []byte) error {
 	var name string
 	if len(data) > 0 && data[0] == '"' {
-		if err := jsonutil.Unmarshal(data, &name); err != nil {
+		if err := json.Unmarshal(data, &name); err != nil {
 			return err
 		}
 	} else {
 		var provider *struct {
 			Name string `json:"name"`
 		}
-		if err := jsonutil.Unmarshal(data, &provider); err != nil {
+		if err := json.Unmarshal(data, &provider); err != nil {
 			return err
 		}
 		if provider == nil || provider.Name == "" {
@@ -120,7 +120,7 @@ type fxEvent struct {
 
 func (e *fxEvent) UnmarshalJSON(data []byte) error {
 	var keys map[string]jsontext.Value
-	if err := jsonutil.Unmarshal(data, &keys); err != nil {
+	if err := json.Unmarshal(data, &keys); err != nil {
 		return err
 	}
 	if len(keys) == 0 {
@@ -156,7 +156,7 @@ func (e *fxEvent) UnmarshalJSON(data []byte) error {
 			if string(value) == "null" {
 				return fmt.Errorf("fx %s event must be an object", key)
 			}
-			if err := jsonutil.Unmarshal(value, target); err != nil {
+			if err := json.Unmarshal(value, target); err != nil {
 				return err
 			}
 		}
@@ -169,7 +169,7 @@ type fxCount int
 
 func (c *fxCount) UnmarshalJSON(data []byte) error {
 	var count int
-	if err := jsonutil.Unmarshal(data, &count); err != nil {
+	if err := json.Unmarshal(data, &count); err != nil {
 		return err
 	}
 	if count < 0 {
@@ -209,7 +209,7 @@ func readFxMetadata[T any](path string) (*T, error) {
 		return nil, fmt.Errorf("read fx metadata: %w", err)
 	}
 	var value *T
-	if err := jsonutil.Unmarshal(data, &value); err != nil {
+	if err := json.Unmarshal(data, &value); err != nil {
 		return nil, fmt.Errorf("invalid fx metadata in %s: %w", path, err)
 	}
 	if value == nil {
@@ -304,7 +304,7 @@ func parseFxSession(ctx context.Context, filePath, machine string) (*parser.Pars
 			continue
 		}
 		var frame *fxFrame
-		if err := jsonutil.Unmarshal([]byte(line), &frame); err != nil {
+		if err := json.Unmarshal([]byte(line), &frame); err != nil {
 			// Complete frames with duplicate names or invalid UTF-8 must fail rather than look torn.
 			if !jsontext.Value(line).IsValid(jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)) {
 				var tail [1]byte
@@ -611,7 +611,7 @@ func fxAppendEvent(messages *[]parser.ParsedMessage, event *fxEvent, timestamp t
 			toolResult.ContentRaw = preview.Raw
 		}
 		if full, ok := fullOutput(result, len(preview.Str)); ok {
-			if raw, err := jsonutil.Marshal(full); err == nil {
+			if raw, err := json.Marshal(full); err == nil {
 				toolResult.ContentLength, toolResult.ContentRaw = len(full), string(raw)
 			}
 		}

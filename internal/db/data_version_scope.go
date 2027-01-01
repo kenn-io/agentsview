@@ -214,17 +214,15 @@ var DataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentTau, parser.AgentKimi, parser.AgentKimiWork, parser.AgentQwen, parser.AgentForge,
 	},
-	295: {}, // Reserved for concurrent parser work.
-	296: {}, // Reserved for concurrent parser work.
-	297: {}, // Empty retry marker for version 298 selective invalid-UTF-8 / surrogate checks.
-	298: {
+	295: {}, // Empty retry marker for version 296 selective invalid-UTF-8 / surrogate checks.
+	296: {
 		parser.AgentClaude, parser.AgentOpenClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate,
 		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentCodexCloud,
 		parser.AgentCopilot, parser.AgentGemini, parser.AgentMiMoCode, parser.AgentOpenCode, parser.AgentOpenCodeReview,
 		parser.AgentKilo, parser.AgentKiloLegacy, parser.AgentOpenHands, parser.AgentCursor, parser.AgentCursorIDE,
 		parser.AgentIflow, parser.AgentJunie, parser.AgentAmp, parser.AgentZencoder, parser.AgentVSCodeCopilot,
 		parser.AgentWindsurf, parser.AgentTrae, parser.AgentVSCopilot, parser.AgentPi, parser.AgentTau,
-		parser.AgentPiRoam, parser.AgentFx, parser.AgentPrimeAgent, parser.AgentOMP, parser.AgentOMO,
+		parser.AgentPiRoam, parser.AgentPrimeAgent, parser.AgentOMP, parser.AgentOMO,
 		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen, parser.AgentCommandCode, parser.AgentDeepSeekTUI,
 		parser.AgentDeepSeekHarness, parser.AgentOpenClaw, parser.AgentQClaw, parser.AgentKimi, parser.AgentKimiWork,
 		parser.AgentKiro, parser.AgentKiroIDE, parser.AgentCortex, parser.AgentHermes, parser.AgentAugureDesktop,
@@ -260,13 +258,13 @@ var DataVersionSessionScopes = map[int]string{
 	283: "agent <> 'claude' OR " + TranscriptContains("PowerShell"),
 	291: "0", // Only the session total changed. Correct it from saved messages when stamping the version.
 	292: TranscriptContains("CommandExecution"),
-	298: TranscriptMayContainInvalidUTF8(),
+	296: TranscriptMayContainInvalidUTF8(),
 }
 
 // DataVersionInvalidatesSkipCache marks conditioned versions that can also
 // recover sessions from files that were previously cached as skipped.
 var DataVersionInvalidatesSkipCache = map[int]bool{
-	298: true,
+	296: true,
 }
 
 // DataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

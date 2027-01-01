@@ -203,6 +203,11 @@ linters:
           - forbidigo
         path: '^internal/codexcloud/codexcloudtest/'
         text: 'jsonutil\.(Marshal|Unmarshal|NewDecoder|Canonicalize)'
+      # fx strictly rejects invalid UTF-8 frames by format contract (see TestFxRejectedArtifacts).
+      - linters:
+          - forbidigo
+        path: '^internal/parser/fx/'
+        text: 'jsonutil\.(Marshal|Unmarshal|NewDecoder|Canonicalize)'
       # `<-done` waits for a goroutine to finish. Its error is dropped on purpose.
       - linters:
           - errcheck

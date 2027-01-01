@@ -26,8 +26,8 @@ type AssetResolver interface {
 }
 
 type chatGPTConversation struct {
-	ID          string                 `json:"conversation_id"`
-	RawID       string                 `json:"id"`
+	ID          exportedChatID         `json:"conversation_id"`
+	RawID       exportedChatID         `json:"id"`
 	Title       string                 `json:"title"`
 	CreateTime  *float64               `json:"create_time"`
 	UpdateTime  *float64               `json:"update_time"`
@@ -196,9 +196,9 @@ func convertChatGPTConversation(
 	assets AssetResolver,
 ) (parser.ParseResult, bool) {
 	// Fall back to id when conversation_id is empty.
-	convID := conv.ID
+	convID := string(conv.ID)
 	if convID == "" {
-		convID = conv.RawID
+		convID = string(conv.RawID)
 	}
 	if !validExportedChatID(convID) {
 		return parser.ParseResult{}, false

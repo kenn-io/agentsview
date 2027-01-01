@@ -15,7 +15,7 @@ import (
 )
 
 type claudeAIConversation struct {
-	UUID        string            `json:"uuid"`
+	UUID        exportedChatID    `json:"uuid"`
 	Name        string            `json:"name"`
 	CreatedAt   string            `json:"created_at"`
 	UpdatedAt   string            `json:"updated_at"`
@@ -73,6 +73,37 @@ func validExportedChatID(id string) bool {
 	return id != "" && stringutil.SanitizeUTF8(id) == id
 }
 
+// exportedChatID decodes a JSON string identifier only when its raw JSON bytes
+// contain valid UTF-8 with no lone UTF-16 surrogates, so tolerant decoding
+// cannot fold two distinct damaged IDs into the same U+FFFD session ID.
+type exportedChatID string
+
+func (id *exportedChatID) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	raw, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	if raw.Kind() == 'n' {
+		*id = ""
+		return nil
+	}
+	if raw.Kind() != '"' {
+		return fmt.Errorf("expected string conversation id, got %v", raw.Kind())
+	}
+	if !raw.IsValid() {
+		// Mark damaged so validExportedChatID rejects it without collapsing
+		// distinct invalid byte or surrogate sequences to U+FFFD.
+		*id = "\x00"
+		return nil
+	}
+	var s string
+	if err := jsonutil.Unmarshal(raw, &s); err != nil {
+		return err
+	}
+	*id = exportedChatID(s)
+	return nil
+}
+
 // claudeAIAttachment holds content emitted by Claude attachments.
 type claudeAIAttachment struct {
 	FileName         string `json:"file_name"`
@@ -106,7 +137,7 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 		var result parser.ParseResult
 		err = jsonutil.Unmarshal(raw, &conv)
 		if err == nil {
-			if len(conv.Messages) == 0 || !validExportedChatID(conv.UUID) {
+			if len(conv.Messages) == 0 || !validExportedChatID(string(conv.UUID)) {
 				continue
 			}
 			result, err = convertClaudeAIConversation(conv)
@@ -120,7 +151,9 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 			}
 		}
 		if err != nil {
-			result.Session.ID = claudeAISessionID(conv.UUID)
+			if validExportedChatID(string(conv.UUID)) {
+				result.Session.ID = claudeAISessionID(string(conv.UUID))
+			}
 			result.Session.SessionName = conv.Name
 		}
 		if err := onConversation(result, err); err != nil {
@@ -137,7 +170,7 @@ func ParseClaudeAIDetail(data []byte) (parser.ParseResult, error) {
 	if err := jsonutil.Unmarshal(data, &conv); err != nil {
 		return parser.ParseResult{}, err
 	}
-	if conv == nil || !validExportedChatID(conv.UUID) || len(conv.Messages) == 0 {
+	if conv == nil || !validExportedChatID(string(conv.UUID)) || len(conv.Messages) == 0 {
 		return parser.ParseResult{}, errors.New("expected conversation with chat_messages")
 	}
 	messages, err := selectedClaudeAIPath(*conv)
@@ -366,7 +399,7 @@ func convertClaudeAIConversation(
 
 	return parser.ParseResult{
 		Session: parser.ParsedSession{
-			ID:               claudeAISessionID(conv.UUID),
+			ID:               claudeAISessionID(string(conv.UUID)),
 			Project:          "claude.ai",
 			Machine:          "local",
 			Agent:            parser.AgentClaudeAI,

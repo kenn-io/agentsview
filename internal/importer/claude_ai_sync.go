@@ -15,7 +15,19 @@ import (
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/webchat"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
+
+func parseStrictClaudeAIID(raw jsontext.Value) (string, bool) {
+	if raw.Kind() != '"' || !raw.IsValid() {
+		return "", false
+	}
+	var id string
+	if err := jsonutil.Unmarshal(raw, &id); err != nil {
+		return "", false
+	}
+	return id, id != "" && stringutil.SanitizeUTF8(id) == id
+}
 
 var claudeAIRequests = browserRequests(parser.AgentClaudeAI)
 
@@ -72,8 +84,8 @@ func syncClaudeAI(ctx context.Context, store BrowserSyncStore, fetch BrowserFetc
 		return stats, err
 	}
 	var organizations []struct {
-		UUID         string   `json:"uuid"`
-		Capabilities []string `json:"capabilities"`
+		UUID         jsontext.Value `json:"uuid"`
+		Capabilities []string       `json:"capabilities"`
 	}
 	if err := jsonutil.Unmarshal(raw, &organizations); err != nil {
 		return stats, err
@@ -84,11 +96,12 @@ func syncClaudeAI(ctx context.Context, store BrowserSyncStore, fetch BrowserFetc
 
 	runner := newBrowserSync(store, platform, &stats, opts, cb)
 	for _, org := range organizations {
-		if !slices.Contains(org.Capabilities, "chat") || (len(orgs) > 0 && !slices.Contains(orgs, strings.ToLower(org.UUID))) {
+		orgUUID, ok := parseStrictClaudeAIID(org.UUID)
+		if !ok || !slices.Contains(org.Capabilities, "chat") || (len(orgs) > 0 && !slices.Contains(orgs, strings.ToLower(orgUUID))) {
 			continue
 		}
 		for offset := 0; ; {
-			raw, err := fetchBrowser(ctx, platform, fetch, claudeAIRequest(claudeAIConversationsRequest, org.UUID, "", offset))
+			raw, err := fetchBrowser(ctx, platform, fetch, claudeAIRequest(claudeAIConversationsRequest, orgUUID, "", offset))
 			if err != nil {
 				return stats, err
 			}
@@ -114,11 +127,13 @@ func syncClaudeAI(ctx context.Context, store BrowserSyncStore, fetch BrowserFetc
 					return stats, err
 				}
 				var marker struct {
-					UUID        string         `json:"uuid"`
+					UUID        jsontext.Value `json:"uuid"`
 					UpdatedAt   string         `json:"updated_at"`
 					CurrentLeaf jsontext.Value `json:"current_leaf_message_uuid"`
 				}
-				if err := jsonutil.Unmarshal(summary, &marker); err != nil || marker.UUID == "" || marker.UpdatedAt == "" {
+				err := jsonutil.Unmarshal(summary, &marker)
+				markerUUID, ok := parseStrictClaudeAIID(marker.UUID)
+				if err != nil || !ok || marker.UpdatedAt == "" {
 					stats.Errors++
 					cb.progress(stats)
 					continue
@@ -140,16 +155,16 @@ func syncClaudeAI(ctx context.Context, store BrowserSyncStore, fetch BrowserFetc
 					cb.progress(stats)
 					continue
 				}
-				id := "claude-ai:" + marker.UUID
-				err := runner.conversation(ctx, id, browserConversation{
+				id := "claude-ai:" + markerUUID
+				err = runner.conversation(ctx, id, browserConversation{
 					freshness: func(session *db.Session) uint64 { return claudeAIFreshness(store, marker.UpdatedAt, leaf, session) },
 					fetch: func(ctx context.Context) ([]byte, error) {
-						return fetchBrowser(ctx, platform, fetch, claudeAIRequest(claudeAIConversationRequest, org.UUID, marker.UUID, 0))
+						return fetchBrowser(ctx, platform, fetch, claudeAIRequest(claudeAIConversationRequest, orgUUID, markerUUID, 0))
 					},
 					parse: func(detail []byte) (parser.ParseResult, error) {
 						result, err := webchat.ParseClaudeAIDetail(detail)
 						if err == nil && result.Session.ID != id {
-							err = fmt.Errorf("conversation uuid differs from requested %s", marker.UUID)
+							err = fmt.Errorf("conversation uuid differs from requested %s", markerUUID)
 						}
 						return result, err
 					},
