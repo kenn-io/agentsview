@@ -199,18 +199,20 @@ in place.
 #### Multi-machine ownership
 
 Each mirrored session records the `source_archive_id` of the archive that first
-published it. Normal pushes, hard deletions, curation updates (stars and pins),
-and `--full` pushes all skip sessions owned by another archive ID (reported as
-`SkippedConflicts`) instead of overwriting or deleting them. Legacy mirror rows
-pushed without a `source_archive_id` are still adopted when pushed with the same
-mirrored machine name.
+published it. Normal pushes and `--full` pushes skip session writes owned by
+another archive ID (reported as `SkippedConflicts`) instead of overwriting them,
+and hard deletions and curation updates (stars and pins) likewise leave
+foreign-owned sessions untouched. Legacy mirror rows pushed without a
+`source_archive_id` are still adopted when pushed with the same mirrored machine
+name.
 
-Because recreating a local SQLite archive generates a new `source_archive_id`,
-running `clickhouse push --full` from the rebuilt archive skips sessions still
-owned by the retired archive ID rather than taking them over. To replace a
-retired archive's mirrored rows after a clean rebuild, either preserve the
-original archive database when migrating or remove the retired archive's rows
-from ClickHouse (or recreate the mirror database) before running
+Normal local resyncs (`agentsview source sync --full`) preserve the archive ID.
+Starting from a brand-new SQLite archive database generates a new
+`source_archive_id`, so running `clickhouse push --full` from that fresh archive
+skips sessions still owned by the retired archive ID rather than taking them
+over. To replace a retired archive's mirrored rows from a fresh database, either
+keep the original archive database when migrating or remove the retired
+archive's rows from ClickHouse (or recreate the mirror database) before running
 `agentsview replica clickhouse push --full`.
 
 Every push sends the most recently active sessions first, so recent activity
@@ -338,10 +340,10 @@ project names, run
 The next push after a filter changes checks every session. It deletes this
 archive's sessions that the new filter leaves out from ClickHouse. Blank-only
 entries in `projects` or `--projects` are ignored, and a new or changed include
-filter that matches no local sessions fails before modifying the mirror so a
-mistyped project name cannot wipe mirrored sessions. An unchanged filter that
-was already pushed can still delete its last matching session after that session
-is moved or deleted locally.
+filter that matches no local sessions fails before pushing or deleting mirrored
+session data so a mistyped project name cannot wipe mirrored sessions. An
+unchanged filter that was already pushed can still delete its last matching
+session after that session is moved or deleted locally.
 
 #### Push batch size
 

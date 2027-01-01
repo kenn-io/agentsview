@@ -962,8 +962,12 @@ func TestPushAdoptsLegacyRowWithImportedMachineName(t *testing.T) {
 
 	conn := chtest.Open(t, target.URL, target.Database)
 	// Replace both rows with legacy mirror rows (push_version = 1, empty
-	// source_archive_id): importedID keeps its matching imported machine name;
-	// foreignLegacyID belongs to another host.
+	// source_archive_id, no usage snapshot): importedID keeps its matching
+	// imported machine name; foreignLegacyID belongs to another host.
+	_, err = conn.ExecContext(ctx,
+		"DELETE FROM "+usageSessionSnapshotTable+" WHERE id IN (?, ?) SETTINGS lightweight_deletes_sync = 2",
+		importedID, foreignLegacyID)
+	require.NoError(t, err)
 	_, err = conn.ExecContext(ctx,
 		"DELETE FROM sessions WHERE id IN (?, ?) SETTINGS lightweight_deletes_sync = 2",
 		importedID, foreignLegacyID)
@@ -1138,4 +1142,91 @@ func TestDeleteMirrorSessionsGuardsConcurrentOwnershipTransfer(t *testing.T) {
 		"id = ? AND source_archive_id = ?", fixtureAlphaID, otherArchive))
 	assert.Greater(t, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID), 0,
 		"conditional DELETE must not wipe messages for a session now owned by another archive")
+}
+
+// When an older physical version from archive A sits underneath current owner
+// archive B, deleting the session on archive B must remove every physical
+// version without resurrecting archive A's older snapshot or leaving archive
+// B's session row behind.
+func TestDeleteMirrorSessionsDoesNotResurrectSupersededOwner(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	localB, target := seedFixture(t)
+	syncB := newTestSync(t, localB, target, storage.PusherOptions{})
+	require.NoError(t, syncB.EnsureSchema(ctx))
+
+	conn := chtest.Open(t, target.URL, target.Database)
+	// Insert superseded version-1 rows owned by retired archive A and newer
+	// version-2 rows owned by archive B in separate parts.
+	_, err := conn.ExecContext(ctx,
+		"INSERT INTO "+usageSessionSnapshotTable+" (id, source_archive_id, push_version) VALUES (?, 'retired-archive-a', 1)",
+		fixtureAlphaID)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx,
+		"INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, source_archive_id, push_version) VALUES (?, 'alpha', 'old-host', 'claude', 1, 1, 'retired-archive-a', 1)",
+		fixtureAlphaID)
+	require.NoError(t, err)
+
+	// Archive B takes ownership with a higher push_version (simulating a prior
+	// ownership transfer before merges collapsed the physical parts).
+	vB := uint64(time.Now().UnixNano())
+	_, err = conn.ExecContext(ctx,
+		"INSERT INTO "+usageSessionSnapshotTable+" (id, source_archive_id, push_version) VALUES (?, ?, ?)",
+		fixtureAlphaID, syncB.archiveID, vB)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx,
+		"INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, source_archive_id, push_version) VALUES (?, 'alpha', 'test-machine', 'claude', 2, 1, ?, ?)",
+		fixtureAlphaID, syncB.archiveID, vB)
+	require.NoError(t, err)
+
+	// Now delete fixtureAlphaID on archive B; both physical versions must be
+	// removed so retired-archive-a cannot resurface.
+	var res storage.PushResult
+	require.NoError(t, syncB.deleteResidentSessions(ctx, []string{fixtureAlphaID}, &res))
+	assert.Equal(t, 1, res.DeletedStale)
+	assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID),
+		"deleting as current owner must remove all physical session versions")
+	assert.Zero(t, chtest.Count(t, conn, usageSessionSnapshotTable, "id = ?", fixtureAlphaID),
+		"deleting as current owner must remove superseded snapshot versions without resurrecting them")
+	var rawSessions, rawSnapshots int
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT count() FROM sessions WHERE id = ? SETTINGS final = 0", fixtureAlphaID).Scan(&rawSessions))
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT count() FROM "+usageSessionSnapshotTable+" WHERE id = ? SETTINGS final = 0", fixtureAlphaID).Scan(&rawSnapshots))
+	assert.Zero(t, rawSessions, "no superseded physical session rows may survive deletion")
+	assert.Zero(t, rawSnapshots, "no superseded physical snapshot rows may survive deletion")
+}
+
+// If archive A starts adopting a legacy empty-source_archive_id row and crashes
+// after publishing its usage_session_snapshots row (before its new sessions row
+// lands), archive B must recognize A's snapshot ownership instead of overwriting it.
+func TestPushRespectsSnapshotOwnershipDuringInterruptedLegacyAdoption(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	localB, target := seedFixture(t)
+	syncB := newTestSync(t, localB, target, storage.PusherOptions{})
+	require.NoError(t, syncB.EnsureSchema(ctx))
+
+	conn := chtest.Open(t, target.URL, target.Database)
+	// Legacy unowned row matching B's machine, plus archive A's in-flight
+	// snapshot row from an interrupted adoption.
+	_, err := conn.ExecContext(ctx,
+		"INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, source_archive_id, push_version) VALUES (?, 'alpha', 'test-machine', 'claude', 1, 1, '', 1)",
+		fixtureAlphaID)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx,
+		"INSERT INTO "+usageSessionSnapshotTable+" (id, source_archive_id, push_version) VALUES (?, 'archive-adopting-a', 2)",
+		fixtureAlphaID)
+	require.NoError(t, err)
+
+	owned, foreign, err := syncB.classifyResidentSessions(ctx, []string{fixtureAlphaID})
+	require.NoError(t, err)
+	assert.False(t, owned[fixtureAlphaID])
+	assert.True(t, foreign[fixtureAlphaID], "in-flight adoption snapshot must mark legacy row foreign")
+
+	res, err := syncB.Push(ctx, true, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.SkippedConflicts)
+	assert.Equal(t, 1, chtest.Count(t, conn, usageSessionSnapshotTable,
+		"id = ? AND source_archive_id = 'archive-adopting-a'", fixtureAlphaID))
 }

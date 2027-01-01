@@ -865,20 +865,20 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 			}
 			rows.Close()
 
-			// An interrupted push from another archive can publish its usage
-			// snapshot before its session row lands. Check snapshot ownership
-			// for IDs absent from sessions so we do not overwrite that archive's
-			// in-flight session.
-			var missing []string
+			// An interrupted push or legacy adoption from another archive can
+			// publish its usage snapshot before its session row lands. Check
+			// snapshot ownership for IDs absent from sessions or still carrying
+			// an empty legacy source_archive_id.
+			var needSnapshot []string
 			for _, id := range batch {
-				if _, seen := out[id]; !seen {
-					missing = append(missing, id)
+				if m, seen := out[id]; !seen || m.archiveID == "" {
+					needSnapshot = append(needSnapshot, id)
 				}
 			}
-			if len(missing) == 0 {
+			if len(needSnapshot) == 0 {
 				return nil
 			}
-			snapPlaceholders, snapArgs := inArgs(missing)
+			snapPlaceholders, snapArgs := inArgs(needSnapshot)
 			snapRows, err := s.conn.QueryContext(ctx,
 				"SELECT id, source_archive_id FROM "+usageSessionSnapshotTable+
 					" WHERE id IN ("+snapPlaceholders+")", snapArgs...)
@@ -892,7 +892,9 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 					return fmt.Errorf("scanning clickhouse snapshot ownership: %w", err)
 				}
 				if archiveID != "" && archiveID != s.archiveID {
-					out[id] = mirrorSession{archiveID: archiveID}
+					m := out[id]
+					m.archiveID = archiveID
+					out[id] = m
 				}
 			}
 			return snapRows.Err()
@@ -923,6 +925,7 @@ func (s *Sync) classifyResidentSessions(ctx context.Context, ids []string) (owne
 			defer rows.Close()
 			type legacyRow struct{ id, machine string }
 			var legacy []legacyRow
+			legacyInSessions := make(map[string]bool)
 			for rows.Next() {
 				var id, archiveID, machine string
 				if err := rows.Scan(&id, &archiveID, &machine); err != nil {
@@ -931,6 +934,7 @@ func (s *Sync) classifyResidentSessions(ctx context.Context, ids []string) (owne
 				inSessions[id] = true
 				if archiveID == "" {
 					legacy = append(legacy, legacyRow{id: id, machine: machine})
+					legacyInSessions[id] = true
 					continue
 				}
 				if isForeignSessionOwner(archiveID, machine, s.archiveID, s.machine) {
@@ -974,13 +978,15 @@ func (s *Sync) classifyResidentSessions(ctx context.Context, ids []string) (owne
 				if err := snapRows.Scan(&id, &archiveID); err != nil {
 					return fmt.Errorf("scanning clickhouse resident usage snapshot: %w", err)
 				}
-				if inSessions[id] {
+				if inSessions[id] && !legacyInSessions[id] {
 					continue
 				}
 				switch {
 				case archiveID == s.archiveID:
+					delete(foreign, id)
 					owned[id] = true
 				case archiveID != "":
+					delete(owned, id)
 					foreign[id] = true
 				}
 			}
@@ -1063,6 +1069,9 @@ var derivedSessionTables = []string{"usage_messages", "terminal_event_snapshots"
 // guarding every DELETE against concurrent ownership transfer to another
 // archive. Subqueries read FINAL explicitly because ClickHouse lightweight
 // DELETE mutations do not apply connection-level final=1 inside subqueries.
+// Filtering by FINAL ownership rather than per-row source_archive_id ensures
+// superseded physical versions from earlier owners are removed too instead of
+// resurfacing after the current owner deletes its row.
 func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) error {
 	if len(ids) == 0 {
 		return nil
@@ -1075,29 +1084,22 @@ func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) error {
 	s.usageWritten = true
 	for batch := range idBatches(ids) {
 		placeholders, args := inArgs(batch)
-		depArgs := slices.Concat(args, args, []any{s.archiveID}, args, []any{s.archiveID})
+		guardArgs := slices.Concat(args, args, []any{s.archiveID}, args, []any{s.archiveID})
 		depWhere := " WHERE session_id IN (" + placeholders + ")" +
 			" AND session_id NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?)" +
 			" AND session_id NOT IN (SELECT id FROM " + usageSessionSnapshotTable + " FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?)"
 		for _, table := range slices.Concat(dependentTables, derivedSessionTables, []string{"starred_sessions"}) {
-			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+depWhere, depArgs...); err != nil {
+			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+depWhere, guardArgs...); err != nil {
 				return fmt.Errorf("deleting clickhouse %s rows: %w", table, err)
 			}
 		}
-		snapArgs := slices.Concat(args, []any{s.archiveID}, args, []any{s.archiveID})
-		if _, err := s.conn.ExecContext(ctx,
-			"DELETE FROM "+usageSessionSnapshotTable+
-				" WHERE id IN ("+placeholders+") AND (source_archive_id = ? OR source_archive_id = '')"+
-				" AND id NOT IN (SELECT id FROM sessions FINAL WHERE id IN ("+placeholders+") AND source_archive_id != '' AND source_archive_id != ?)",
-			snapArgs...); err != nil {
-			return fmt.Errorf("deleting clickhouse %s: %w", usageSessionSnapshotTable, err)
-		}
-		if _, err := s.conn.ExecContext(ctx,
-			"DELETE FROM sessions"+
-				" WHERE id IN ("+placeholders+") AND (source_archive_id = ? OR source_archive_id = '')"+
-				" AND id NOT IN (SELECT id FROM "+usageSessionSnapshotTable+" FINAL WHERE id IN ("+placeholders+") AND source_archive_id != '' AND source_archive_id != ?)",
-			snapArgs...); err != nil {
-			return fmt.Errorf("deleting clickhouse sessions: %w", err)
+		idWhere := " WHERE id IN (" + placeholders + ")" +
+			" AND id NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?)" +
+			" AND id NOT IN (SELECT id FROM " + usageSessionSnapshotTable + " FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?)"
+		for _, table := range []string{usageSessionSnapshotTable, "sessions"} {
+			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+idWhere, guardArgs...); err != nil {
+				return fmt.Errorf("deleting clickhouse %s: %w", table, err)
+			}
 		}
 	}
 	return nil
@@ -1525,6 +1527,30 @@ func (s *Sync) pushSessionBatch(
 	for batchIDs := range idBatches(ids) {
 		if err := s.priceUsageBatch(ctx, s.pricer, usagePriceScope{sessionIDs: batchIDs}); err != nil {
 			return nil, err
+		}
+	}
+	// Re-check ownership before deleting older dependent rows so a concurrent
+	// archive that published while this batch inserted dependents does not lose
+	// its older rows to deleteVanishedRows.
+	if len(ids) > 0 || len(links) > 0 {
+		checkIDs := append(slices.Clone(ids), sessionIDs(sessionsOf(links))...)
+		vanishMirror, err := s.readMirrorSessions(ctx, uniqueIDs(checkIDs))
+		if err != nil {
+			return nil, err
+		}
+		foreignNow := make(map[string]bool)
+		for _, sess := range batch {
+			pushedMachine := db.MirroredSessionMachine(sess, s.machine)
+			if mirror, found := vanishMirror[sess.ID]; found &&
+				isForeignSessionOwner(mirror.archiveID, mirror.machine, s.archiveID, pushedMachine) {
+				foreignNow[sess.ID] = true
+				written[batchIndex[sess.ID]] = sessionWritten{conflict: true}
+			}
+		}
+		if len(foreignNow) > 0 {
+			ids = slices.DeleteFunc(ids, func(id string) bool { return foreignNow[id] })
+			links = slices.DeleteFunc(links, func(p sessionPayload) bool { return foreignNow[p.session.ID] })
+			published = slices.DeleteFunc(published, func(p sessionPayload) bool { return foreignNow[p.session.ID] })
 		}
 	}
 	// The usage_messages view never sees deletes, so a shorter republished

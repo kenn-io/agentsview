@@ -1443,8 +1443,13 @@ Push copies stars and pins from SQLite, but the ClickHouse UI cannot change
 them. PostgreSQL serve does allow those writes in the shared database. The UI
 already hides the controls when settings report read-only.
 
-Several machines can share one database without ownership conflict detection.
-Two archives that reuse a session ID overwrite each other.
+Several machines can share one database with `source_archive_id` ownership
+protection: conflicting writes are skipped (`SkippedConflicts`), and deletions
+and curation updates leave foreign-owned sessions intact. Because ClickHouse
+MergeTree lacks cross-row transactions, ownership is checked during planning,
+rechecked before batch dependent writes, vanish deletes, and session
+publication, and enforced in cleanup `DELETE` subqueries; simultaneous first
+pushes of the same brand-new session can still interleave dependent inserts.
 
 Until a merge, both old and new `push_version` rows can exist on disk. `final=1`
 hides the stale ones from readers, at a read cost that grows with the number of

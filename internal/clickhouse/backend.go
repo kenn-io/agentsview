@@ -63,8 +63,8 @@ func (Backend) ResolveTarget(
 	return storage.ConfiguredReplica{
 		ReplicaTargetRef: ref,
 		Target:           ReplicaTarget(ch),
-		Projects:         ch.Projects,
-		ExcludeProjects:  ch.ExcludeProjects,
+		Projects:         nonBlankProjectNames(ch.Projects),
+		ExcludeProjects:  nonBlankProjectNames(ch.ExcludeProjects),
 	}, nil
 }
 
