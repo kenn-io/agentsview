@@ -90,7 +90,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.82.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.84.0
 
       - name: Restore pricing snapshot
         shell: bash

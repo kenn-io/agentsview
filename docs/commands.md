@@ -2862,7 +2862,8 @@ only messages containing every word and, exactly as written, every quoted phrase
 `matched_words` counts every word, stop words included. On PostgreSQL and ClickHouse, such a search matches exact
 text only. Pass repeatable `--exclude-session <id>` to drop matches from those sessions before `--limit`.
 While the embedding index is unavailable, hybrid returns keyword matches with
-a note. You can scope semantic and hybrid results with
+a note. Use `--hybrid --require-both` to wait for both lookups or get an error.
+You can scope semantic and hybrid results with
 `--scope top|all|subordinate`, defaulting to `all`, to include or exclude
 sidechain and subagent content; see
 [Semantic Search](/docs/semantic-search/#scoping-results-scope). HTTP and MCP
@@ -3047,8 +3048,8 @@ ______________________________________________________________________
 
 ### `agentsview agent setup`
 
-Install the conversation search skill, a SessionStart hook, and the focused
-MCP profile for installed Claude Code and Codex clients:
+Install the conversation search skill, a SessionStart hook, and the full
+MCP server entry for installed Claude Code and Codex clients:
 
 ```bash
 agentsview agent setup [--agent claude|codex]... [--check] [--replace] [--force] [--mcp=false] [--print] [--format json]
@@ -3660,7 +3661,7 @@ agentsview help
 | `AGENTSVIEW_CLICKHOUSE_URL`           |                                                                                 | ClickHouse connection URL for the default target                                                                |
 | `AGENTSVIEW_CLICKHOUSE_DATABASE`      | `agentsview`                                                                    | ClickHouse database name for the default target                                                                 |
 | `AGENTSVIEW_CLICKHOUSE_MACHINE`       |                                                                                 | Machine name for ClickHouse push                                                                                |
-| `AGENTSVIEW_GITHUB_TOKEN`             |                                                                                 | GitHub token used for local Gist publishing fallback and `agentsview report stats` PR aggregation               |
+| `AGENTSVIEW_GITHUB_TOKEN`             |                                                                                 | GitHub token used for local Outcomes pull-request totals and `agentsview report stats` PR aggregation           |
 | `AGENTSVIEW_DISABLE_UPDATE_CHECK`     |                                                                                 | Set to `1` to disable the update check                                                                          |
 | `KENN_NO_PROMO` | | Set to `1` to never show the one-time Kenn app notice |
 | `AGENTSVIEW_ARCHIVE_CONTENT`          | `full`                                                                          | Archive storage policy when `config.toml` sets none: `full`, `transcripts`, or `usage`                          |
@@ -3679,9 +3680,10 @@ AGENTSVIEW_DATA_DIR=/tmp/av-test agentsview serve
 ### Search text in images
 
 AgentsView can find text inside pasted screenshots and retained tool-result
-images. Set `enabled = true` and `local = true` under
-[`[image_text]`](configuration.md#image-text) and restart the daemon. For
-example, this finds a pasted screenshot of a terminal showing that error:
+images. Choose **Settings → Screenshot search → Turn on**, or edit
+[`[image_text]`](configuration.md#image-text) in `config.toml` and restart the
+daemon. For example, this finds a pasted screenshot of a terminal showing that
+error:
 
 ```bash
 agentsview session search 'connection refused' --in messages
@@ -3699,9 +3701,8 @@ which requires an NVIDIA GB10 host. This service reads PNG, JPEG, and WebP
 images up to 64 MiB stored inline or in the asset directory. AgentsView skips and logs
 larger images, and it skips images in other formats.
 
-Indexing starts with the
-daemon and continues in the background, so searches can return partial results
-at first. AgentsView checks for new images every minute and retries missing or
+Indexing starts when you turn on screenshot search and continues in the
+background, so searches can return partial results at first. AgentsView checks for new images every minute and retries missing or
 damaged assets and failed extractions with backoff. You can search image text
 from the web palette or the CLI, for example with
 `agentsview session search 'invoice 42' --in tool_result`. Substring and regex searches include text from tool-result images (`tool_result`) and prompt screenshots (`messages`); `--fts`, `--terms`, and semantic searches don't. Substring searches match image text only as the exact query text; any-order word matching for multiword queries doesn't search image text. Other `--in` sources and

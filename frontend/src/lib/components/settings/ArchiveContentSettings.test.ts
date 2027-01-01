@@ -32,7 +32,6 @@ function makeSettingsResponse(toolResultImages: "keep" | "drop" | "offload") {
     port: 8080,
     read_only: false,
     require_auth: false,
-    terminal: { mode: "auto" },
   };
 }
 

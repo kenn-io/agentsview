@@ -8,31 +8,32 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 )
 
-// Cache is a small TTL-backed key-value store for git aggregation results.
-//
-// Reads and writes go through the provided *sql.DB. The caller is expected
-// to have created the `git_cache` table (see internal/db/schema.sql) before
-// using the cache; Cache itself never issues DDL.
-type Cache struct {
-	db    *sql.DB
-	write bool
+type cacheReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-// NewCache wraps db as a git TTL cache. db must be a handle on a SQLite
-// database that already contains the `git_cache` table.
-func NewCache(db *sql.DB) *Cache {
-	return &Cache{db: db, write: true}
+// Cache reads Git results from the archive reader so a save can't block a hit.
+type Cache struct {
+	db    cacheReader
+	begin func(context.Context) (*sql.Tx, func(), error)
+}
+
+// NewCache reads from the existing git_cache table. On a miss, begin
+// supplies a write transaction and a function to release the writer.
+func NewCache(db cacheReader, begin func(context.Context) (*sql.Tx, func(), error)) *Cache {
+	return &Cache{db: db, begin: begin}
 }
 
 // NewReadOnlyCache wraps db as a TTL cache that reads existing rows but does
 // not attempt to persist freshly computed values. It is used by commands that
 // intentionally open SQLite read-only.
-func NewReadOnlyCache(db *sql.DB) *Cache {
+func NewReadOnlyCache(db cacheReader) *Cache {
 	return &Cache{db: db}
 }
 
@@ -62,10 +63,8 @@ func CacheKey(kind, repo, author, since, until string) string {
 }
 
 // GetOrCompute returns the cached payload for key when present and within
-// ttl. On miss or stale entry, compute is invoked and its result is stored
-// with INSERT OR REPLACE. compute is called at most once per invocation,
-// and only on miss. Errors from compute propagate unchanged and do NOT
-// write a cache row.
+// ttl. On a miss or stale entry, compute runs once. A failed cache write
+// doesn't discard the result. Lookup and computation errors propagate.
 //
 // kind is persisted alongside the payload as a debugging aid; it is not
 // used for lookup (the key already encodes kind).
@@ -77,7 +76,7 @@ func (c *Cache) GetOrCompute(
 ) ([]byte, error) {
 	payload, ok, err := c.lookup(ctx, key, ttl)
 	if err != nil {
-		if !c.write && c.isMissingCacheTable(ctx) {
+		if c.begin == nil && c.isMissingCacheTable(ctx) {
 			return compute()
 		}
 		return nil, err
@@ -90,11 +89,11 @@ func (c *Cache) GetOrCompute(
 	if err != nil {
 		return nil, err
 	}
-	if !c.write {
+	if c.begin == nil {
 		return fresh, nil
 	}
 	if err := c.store(ctx, key, kind, fresh); err != nil {
-		return nil, fmt.Errorf("git_cache store: %w", err)
+		log.Printf("storing Git results: %v", err)
 	}
 	return fresh, nil
 }
@@ -148,7 +147,13 @@ func tokenIdentity(ghToken string) string {
 func (c *Cache) store(
 	ctx context.Context, key, kind string, payload []byte,
 ) error {
-	_, err := c.db.ExecContext(
+	tx, release, err := c.begin(ctx)
+	if err != nil {
+		return nil // Silently skip a cache save that cannot start.
+	}
+	defer release()
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(
 		ctx,
 		`INSERT OR REPLACE INTO git_cache
 		 (cache_key, kind, payload, computed_at)
@@ -156,7 +161,10 @@ func (c *Cache) store(
 		key, kind, string(payload),
 		time.Now().UTC().Format(time.RFC3339Nano),
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // LogCommitsCached returns per-commit stats for one checkout.

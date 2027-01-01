@@ -36975,7 +36975,6 @@ type SettingsResponse struct {
 	SyncIdleAfter                  string                    `json:"sync_idle_after" validate:"required"`
 	SyncIncludeCwdPrefixes         []string                  `json:"sync_include_cwd_prefixes" validate:"required"`
 	SyncInterval                   string                    `json:"sync_interval" validate:"required"`
-	Terminal                       TerminalResponse          `json:"terminal"`
 
 	// ToolResultImages Inline tool-result image retention applied to ingestion after a daemon restart
 	ToolResultImages SettingsResponseToolResultImages `json:"tool_result_images" validate:"required"`
@@ -37031,11 +37030,6 @@ func (s SettingsResponse) Validate() error {
 	if err := typesValidator.Var(s.SyncInterval, "required"); err != nil {
 		errors = errors.Append("SyncInterval", err)
 	}
-	if v, ok := any(s.Terminal).(runtime.Validator); ok {
-		if err := v.Validate(); err != nil {
-			errors = errors.Append("Terminal", err)
-		}
-	}
 	if v, ok := any(s.ToolResultImages).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("ToolResultImages", err)
@@ -37075,7 +37069,6 @@ type SettingsUpdateRequest struct {
 	ScanDirs                       map[string][]string  `json:"scan_dirs,omitempty"`
 	SyncIncludeCwdPrefixes         []string             `json:"sync_include_cwd_prefixes,omitempty"`
 	SyncInterval                   *string              `json:"sync_interval,omitempty"`
-	Terminal                       *TerminalResponse    `json:"terminal,omitempty"`
 
 	// ToolResultImages Inline tool-result image retention applied to ingestion after a daemon restart
 	ToolResultImages *SettingsUpdateRequestToolResultImages `json:"tool_result_images,omitempty"`
@@ -37102,13 +37095,6 @@ func (s SettingsUpdateRequest) Validate() error {
 		if v, ok := any(s.RecallExtract).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("RecallExtract", err)
-			}
-		}
-	}
-	if s.Terminal != nil {
-		if v, ok := any(s.Terminal).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append("Terminal", err)
 			}
 		}
 	}
@@ -37340,16 +37326,6 @@ type SyncWatchRename struct {
 
 func (s SyncWatchRename) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(s))
-}
-
-type TerminalResponse struct {
-	CustomArgs *string `json:"custom_args,omitempty"`
-	CustomBin  *string `json:"custom_bin,omitempty"`
-	Mode       string  `json:"mode" validate:"required"`
-}
-
-func (t TerminalResponse) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(t))
 }
 
 type UnsupportedUsage = service.UnsupportedUsage

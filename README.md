@@ -60,7 +60,7 @@ it.
 - **Conversation memory.** Claude Code and Codex setup lets agents search past
   decisions and cite source messages; see
   [MCP memory setup](https://agentsview.io/docs/mcp/#choose-an-installation-route).
-- **Export.** Save sessions as HTML or publish to GitHub Gist.
+- **Export.** Save sessions as standalone HTML or Markdown.
 
 This README and the [documentation](https://agentsview.io/docs/) follow `main`.
 The [changelog](https://agentsview.io/docs/changelog/) lists what each release

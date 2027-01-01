@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -42,6 +43,7 @@ import (
 	"go.kenn.io/agentsview/internal/sshremote"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type syncRouteFixture struct {
@@ -1557,6 +1559,30 @@ func TestSyncEngineForLocalReusesNoSyncEngineConcurrently(t *testing.T) {
 	}
 }
 
+func TestArchiveWriteLockOwner(t *testing.T) {
+	engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	srv := &Server{engine: engine}
+	logs := testutil.CaptureLog(t)
+	for _, run := range []func(context.Context, func() error) error{srv.tryArchiveWrite, srv.SerializeArchiveWrite} {
+		synctest.Test(t, func(t *testing.T) {
+			done := make(chan error, 1)
+			err := run(t.Context(), func() error {
+				go func() {
+					done <- engine.RunExclusiveCtx(t.Context(), "pricing", func() error { return nil })
+				}()
+				synctest.Wait()
+				time.Sleep(30 * time.Second)
+				synctest.Wait()
+				assert.Contains(t, logs.Take(), "active_kind=server.TestArchiveWriteLockOwner.")
+				return nil
+			})
+			require.NoError(t, err)
+			require.NoError(t, <-done)
+		})
+	}
+}
+
 func TestArchiveMaintenanceNoSyncSharesBarrier(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -3013,9 +3039,7 @@ func TestStartupRebuildWriteGate(t *testing.T) {
 		{http.MethodPost, "/api/v1/recall/import?dry_run=true", `{"candidate_id":"dry-run","type":"debugging_method","scope":"repository","title":"Check transcript","body":"Read the retained transcript.","project":"project","agent":"claude","session_id":"retained","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":0,"ordinal_end":1}}`, false, false, http.StatusOK, ""},
 		{http.MethodPatch, "/api/v1/sessions/retained/rename", `{"display_name":"renamed"}`, true, false, http.StatusServiceUnavailable, ""},
 		{http.MethodPost, "/api/v1/config/github", `{"token":" "}`, false, false, http.StatusBadRequest, "token required"},
-		{http.MethodPost, "/api/v1/sessions/retained/publish", `{}`, false, false, http.StatusUnauthorized, "GitHub token not configured"},
-		{http.MethodPost, "/api/v1/sessions/retained/resume", `{"command_only":true}`, false, false, http.StatusOK, "command"},
-		{http.MethodPost, "/api/v1/sessions/retained/open", `{}`, false, false, http.StatusBadRequest, "opener"},
+		{http.MethodPost, "/api/v1/sessions/retained/resume", `{}`, false, false, http.StatusOK, "command"},
 		{http.MethodPost, "/api/v1/settings/worktree-mappings/preview", `{"machine":"local","path_prefix":"/work","project":"new-project","enabled":true}`, false, false, http.StatusOK, ""},
 		{http.MethodGet, "/api/v1/sessions", "", false, false, http.StatusOK, ""},
 		{http.MethodPost, "/api/v1/sessions/retained/messages/changes", `{"known":[]}`, false, false, http.StatusOK, `"retained transcript"`},

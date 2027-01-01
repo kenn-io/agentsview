@@ -20,7 +20,7 @@ environment variable.
 ├── sessions.db      # SQLite database (WAL mode)
 ├── assets/          # Images stored outside SQLite
 ├── vectors.db       # Semantic-search vector index (when [vector] is enabled)
-├── usage-cache-v24-<id>.db # Disposable usage-aggregate cache
+├── usage-cache-v26-<id>.db # Disposable usage-aggregate cache
 ├── usage-postgres/  # Disposable PostgreSQL usage caches
 ├── telemetry-install-id # Application installation ID
 ├── config.toml      # Configuration file
@@ -43,7 +43,7 @@ before it rotates the log. Log writers share `debug.log.rotate.lock` and wait
 while rotation holds it exclusively. If the lock is busy or the backup fails,
 AgentsView leaves the active log as it is.
 
-`usage-cache-v24-<id>.db` and `usage-postgres/` hold derived usage aggregates.
+`usage-cache-v26-<id>.db` and `usage-postgres/` hold derived usage aggregates.
 You can safely delete them when no AgentsView process is running, and the next
 usage query rebuilds them automatically. When you back up your data, include
 `sessions.db` for session history, `assets/` for images stored outside SQLite,
@@ -376,7 +376,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `cursor_max_transcript_mb` | Largest Cursor agent transcript, in MiB, that sync imports (default `10`, at most `4096`). Sync skips a larger transcript with a warning instead of failing the pass, and keeps any session it already archived from that file. Sync reads a whole transcript into memory, so a higher cap also raises memory use. After raising it, restart the daemon; the next full sync imports transcripts that now fit. |
 | `resolve_push_links` | Look up GitHub pull requests for pushed branches in full-content archives (default `false`); sends repository and branch names to GitHub using GitHub CLI 2.48 or later. See [pull request links](/docs/session-api/#pull-request-links). |
 | `disable_commit_trailer_scan` | Skip periodic `git log` commit-trailer scans across local repositories (default `false`). Previously recorded commit links remain available in `agentsview why`, `agentsview session commits`, and the commit-link API. Takes effect after a daemon restart. See [Git trailer links](/docs/session-api/#git-trailer-links). |
-| `github_token`                      | Optional saved GitHub token for Gist publishing                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `github_token`                      | Optional saved GitHub token for Analytics Outcomes pull-request totals                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `result_content_blocked_categories` | Tool categories whose result content is not stored (default: `["Read", "Glob"]`). Changes apply to new ingestion and full rebuilds; see [storage maintenance](/docs/data/#storage-maintenance) for existing source-backed sessions.                                                                                                                                                                                                                                              |
 | `tool_result_images`                | Retain supported inline tool-result image blocks with `"keep"` (default), or store readable `agentsview_image` placeholders and drop pasted prompt images with `"drop"`, or move supported images to the local asset store with `"offload"`. The setting affects future ingestion and sessions that a full resync reads again from source files; under `"drop"`, content taken from the archive keeps its images; move existing images, remove them, or compact the archive in **Settings > Privacy & storage** (or use `db migrate --images`, `db strip --images`, and `db compact`). Image removal also deletes unused asset files. Policy changes require a daemon restart. |
 | `archive_content`                   | How much of each session the archive stores: `"full"` (default), `"transcripts"`, or `"usage"`; changes require a daemon restart — see [Archive content](#archive-content)                                                                                                                                                                                                                                                                                                       |
@@ -416,15 +416,13 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `[model_aliases]`                   | Model names mapped to display groups. See [Model aliases](/docs/token-usage/#model-aliases).                                                                                                                                                                                                                                                                                                                                                                                     |
 | `[raw_sync]`                        | Hosted raw capture mode; set `hosted = true` to stop local derivation while `source raw` uploads continue — see [Hosted raw capture mode](#hosted-raw-capture-mode)                                                                                                                                                                                                                                                                                                              |
 
-AgentsView generates `cursor_secret` automatically on first run. For Gist
-publishing, it checks a saved `github_token` first. For local browser requests
-with no saved token, it then tries `AGENTSVIEW_GITHUB_TOKEN` and finally
-`gh auth token` from the GitHub CLI. Local users usually only need to run
-`gh auth login`. For remote or proxied access, save a `github_token` on the web
-UI **Settings** page or send it to `POST /api/v1/config/github` when you want
-AgentsView to publish gists. You can also set remote access fields on the
-**Settings** page or with CLI flags. See [Remote Access](/docs/remote-access/)
-for details.
+AgentsView generates `cursor_secret` automatically on first run. For GitHub
+pull-request totals in Analytics, it checks a saved `github_token` first. For
+local browser requests with no saved token, it then checks
+`AGENTSVIEW_GITHUB_TOKEN`. For remote or proxied access, save a `github_token`
+on the web UI **Settings** page or send it to `POST /api/v1/config/github`. You
+can also set remote access fields on the **Settings** page or with CLI flags.
+See [Remote Access](/docs/remote-access/) for details.
 
 `agentsview daemon start` and `agentsview daemon restart` load the normal
 effective configuration from `config.toml` and supported environment variables,
@@ -2200,9 +2198,9 @@ root. Each home's metadata paths stay separate from the shared transcript root.
 
 The **Session Providers** section of the **Settings** page edits the same lists.
 Adding or removing a home there updates `homes` in that provider's
-`[agents.<id>]` table in `config.toml`. Provider-home changes take effect after
-the AgentsView daemon restarts, and a push watcher that owns the archive without
-a daemon must also restart.
+`[agents.<id>]` table in `config.toml`. Provider-home changes apply to the running
+AgentsView daemon right away; a push watcher that owns the archive without a
+daemon must still restart to read the updated `config.toml`.
 
 ![Codex alternate homes in Session Providers settings](/docs/assets/generated/screenshots/settings-agent-homes.png)
 
@@ -2672,6 +2670,9 @@ index and its triggers.
 
 ### Schema tables
 
+This table lists the main tables in `sessions.db` (the full schema defines
+additional supporting tables and indexes).
+
 | Table                | Purpose                                                                      |
 | -------------------- | ---------------------------------------------------------------------------- |
 | `sessions`           | Session metadata (project, agent, timestamps, file info, user message count) |
@@ -2973,6 +2974,13 @@ while it remains active, and one `finished` record with its totals if it took
 write nothing. These records use the existing logger and require no tracing
 service or extra configuration.
 
+When a write holds the archive lock for five seconds, `archive writer still held`
+lists the callers and, when available, the current maintenance step, such as a search index repair.
+The notice repeats every 30 seconds until the write releases the lock.
+On release, `archive writer held for` gives the total time and names the longest
+step if it has a label, even if no other write was waiting. `step_time` gives
+the total time spent on that step during the hold.
+
 Use `pid` and `operation` together to correlate records. Operation IDs are local
 to one process and restart from the beginning when that process restarts.
 
@@ -2982,7 +2990,7 @@ to one process and restart from the beginning when that process restarts.
 | `lost_events`, `full` | Whether the request reports lost events or explicitly requests full coverage. |
 | `phase` | The current stage, such as waiting, discovery, processing, persistence or finalization. |
 | `elapsed`, `lock_wait`, `running` | Total elapsed time, time spent waiting for the engine lock, and time holding it. A grouped pass that yields between groups counts each wait to reacquire as lock_wait; running accumulates only the time the lock was held, and includes any post-sync work within the same lock interval. |
-| `active_operation`, `active_kind`, `active_running` | The engine-lock owner observed while this operation waits: its operation ID, kind and time since it acquired the lock. Maintenance without its own records reports its Go function name as the kind, except acquisitions through a context-aware helper goroutine, which report `engine_lock` because that goroutine cannot name its caller. A pass running queued watcher work in place still reports as the pass. `active_operation=0 active_kind=none` means no owner was observed at that instant; the lock can be free or passing between owners. |
+| `active_operation`, `active_kind`, `active_running` | The engine-lock owner observed while this operation waits: its operation ID, kind and time since it acquired the lock. Startup project identity work reports `project_identity_backfill`. Waiting operations identify remote imports as `remote_import`, pricing updates as `pricing`, friction drains as `friction_drain`, and artifact folder syncs as `artifact_folder_sync`. Other lock holders can report the calling Go function. A lock helper that cannot identify its caller reports `engine_lock`. A pass running queued watcher work in place still reports as the pass. `active_operation=0 active_kind=none` means no owner was observed at that instant; the lock can be free or passing between owners. |
 | `pass`, `pages`, `sources_done`, `sources_total` | Cumulative reconciliation counts within the operation. Source progress does not reset at each processing page. Collected sources are not necessarily committed sessions. |
 | `total_known` | Whether the latest reconciliation pass obtained a source count from its discovery spool. During discovery, or if that diagnostic query fails, the total is unknown. Grouped operations add each pass's total as discovery completes. |
 | `updated`, `unchanged`, `errors`, `deferred` | Session outcomes from completed work. Reconciliation outcomes update after each page and include final pass errors when the pass returns. |
@@ -3105,9 +3113,10 @@ On the **Friction Log** page, **Generate summary** asks your configured
 digest (nothing generates summaries on a schedule). The model receives the
 digest counts, P0 alerts, up to 20 pattern titles ranked by occurrences, and up
 to 20 grouped diagnostic sources and messages. Pattern titles can include up to
-80 characters of the text that triggered a correction, workaround, or deferral;
-frustration titles are withheld because they quote the user. The model never
-receives session finding text, evidence, or transcripts. The summary is labeled
+80 characters of the text that triggered a correction, workaround, or deferral.
+Error titles name only the tool, and frustration titles are withheld because
+they quote the user. Beyond these titles, the model never receives session
+finding text, evidence, or transcripts. The summary is labeled
 as model-written and cannot alter findings, digests, or recurrence. Repeating
 the request returns the saved summary until the digest changes, and saved
 summaries also appear under **Recall → Generated insights** as **Friction
@@ -3352,7 +3361,6 @@ Optional features that send data externally when you enable them:
 - [Generated insights](/docs/recall/#current-surface) sends scoped session
     content to the configured endpoint when `[insights]` sets `endpoint` and
     `model`, or to the selected agent CLI when neither is set.
-- [Publish to Gist](/docs/usage/#publish-to-gist) uploads a session to GitHub.
 
 Automatic outbound requests include update checks and pricing refreshes:
 
@@ -3490,23 +3498,55 @@ are reused for one minute. No migration or resync is needed.
 
 ## Image text
 
-To search the text in screenshots without a GPU server, turn on the local
-reader:
+To search the text in screenshots, open **Settings → Screenshot search** and
+select **Turn on**. Settings shows the download size first, then how many
+screenshots are left to read. No restart is needed.
+
+A screenshot whose image file is missing or damaged, such as one deleted under
+`assets_max_mb`, stays in that count, and AgentsView keeps retrying it until the
+file is restored.
+
+If the reader fails, **Settings → Screenshot search** shows when it last failed and why. The message clears when a read succeeds, no screenshots remain, or you pause reading.
+
+If the count stops falling while the computer is plugged in and Settings shows no error, check `debug.log` for the reason.
+
+**Pause** cancels the scan or current request. The interrupted screenshot can
+be read later. Reading stays paused across restarts until you select **Resume**.
+Text already read stays searchable.
+
+Settings saves your choice in `config.toml`, which you can also edit:
 
 ```toml
 [image_text]
 enabled = true
 local = true
+paused = false
 ```
 
-Restart the daemon. At the first unread PNG or JPEG, AgentsView downloads
-GLM-OCR (about 1.4 GB) and a separate copy of Kennembed so you can still search
-by meaning while it reads images. It logs the size before each download,
-including any GPU support files. Without a GPU, Kennembed uses one CPU core by
-default, and a screenshot can take five to seven minutes.
+To turn screenshot search off and delete the text it read, set
+`enabled = false` and restart the daemon. Settings can only pause it. Turning it
+on again starts from scratch.
 
-To use your own vLLM service instead, omit `local`, which can't be combined with
-`endpoint`. This example shows the default endpoint:
+Without `endpoint`, **Turn on** uses a local reader. AgentsView chooses one once
+per daemon run:
+
+- On Apple silicon or when `nvidia-smi` reports a visible NVIDIA card, it uses
+  GLM-OCR. The download is about 1.5 GB on Apple silicon and up to 2.3 GB with
+  an NVIDIA card.
+- On other Windows and Linux computers, it uses PP-OCRv6 tiny on one CPU core
+  by default. This includes machines where the NVIDIA check fails or
+  `CUDA_VISIBLE_DEVICES` is empty or `-1`. Tiny reads only horizontal text and
+  can miss small print and IDs.
+
+At the first unread PNG or JPEG, AgentsView downloads the reader and a separate
+copy of Kennembed so you can still search by meaning while it reads images.
+With tiny, the total download is under 100 MB. AgentsView logs the size before
+each download, including any GPU support files.
+
+To use your own vLLM service instead, set `endpoint` and omit `local`, which
+can't be combined with it. If you set `endpoint` before selecting **Turn on**,
+Settings uses that service and downloads nothing. This example shows the
+default endpoint:
 
 ```toml
 [image_text]
@@ -3514,12 +3554,16 @@ enabled = true
 endpoint = "http://127.0.0.1:30004/glmocr/parse"
 ```
 
-Restart the daemon after changing these settings. If you switch readers, the new
-one reads every image it hasn't read yet, and the old text stays searchable
-until the new reader finds text to replace it. Images removed by the `drop`
-storage policy cannot be indexed. Disabling image text clears extracted text,
-and enabling it again extracts images from scratch. The endpoint must be an
-`http://` URL on a loopback host with an explicit port and the path
+All readers start with screenshots from messages sent in the last 24 hours.
+On battery, AgentsView finishes the current image, then leaves older
+screenshots until the daemon is running on AC power.
+
+Restart the daemon after editing `config.toml`. Tiny skips images that
+already have text. GLM-OCR rereads images tiny read. The old text stays
+searchable until the new reader finds text to replace it.
+
+Images removed by the `drop` storage policy cannot be indexed. The
+endpoint must be an `http://` URL on a loopback host with an explicit port and the path
 `/glmocr/parse`. Image text is disabled when `archive_content` is `usage`.
 With `transcripts`, it indexes retained prompt images. See
 [search text in images](commands.md#search-text-in-images) for supported images

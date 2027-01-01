@@ -101,6 +101,13 @@ for (const theme of ["light", "dark"] as const) {
 
     for (const route of ["sessions", "usage", "quality"]) {
       test(`${route} while it refreshes`, async ({ page }) => {
+        // Keep live-stream requests in this page so the route below can stop them.
+        await page.addInitScript(() => {
+          Object.defineProperty(window, "SharedWorker", { value: undefined });
+        });
+        // HTTP 204 stops the stream without reconnecting. A late readiness event
+        // could start a paused background query and disable Refresh before the click.
+        await page.route("**/api/v1/events*", (route) => route.fulfill({ status: 204 }));
         await page.goto(`/${route}`);
         await settle(page);
         // Never answered, so the page keeps refreshing.

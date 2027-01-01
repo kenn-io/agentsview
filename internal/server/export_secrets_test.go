@@ -71,7 +71,6 @@ func TestMarkdownExportMasksSecretsInToolArguments(t *testing.T) {
 func TestRevealRequiresDirectLoopback(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
-	te.srv.SetGithubToken("fixture-token")
 	seedSecretSession(t, te)
 	assertStatus(t, te.post(t, "/api/v1/secrets/scan", ""), http.StatusOK)
 
@@ -82,18 +81,12 @@ func TestRevealRequiresDirectLoopback(t *testing.T) {
 		{http.MethodGet, "/api/v1/sessions/leaky/md?reveal=true"},
 		{http.MethodGet, "/api/v1/search/content?pattern=deploy&reveal=true"},
 		{http.MethodGet, "/api/v1/secrets?reveal=true"},
-		// A missing session keeps the direct request from publishing a Gist.
-		{http.MethodPost, "/api/v1/sessions/missing/publish?reveal=true"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			t.Parallel()
 			w := te.wrappedRequest(tc.method, tc.path)
-			if tc.method == http.MethodPost {
-				assertStatus(t, w, http.StatusNotFound)
-			} else {
-				assertStatus(t, w, http.StatusOK)
-				assert.Contains(t, w.Body.String(), exportFakeAWSKey)
-			}
+			assertStatus(t, w, http.StatusOK)
+			assert.Contains(t, w.Body.String(), exportFakeAWSKey)
 			for _, header := range proxyHeaders {
 				t.Run(header.name, func(t *testing.T) {
 					w := te.wrappedRequest(tc.method, tc.path, withHeader(header.name, header.value))

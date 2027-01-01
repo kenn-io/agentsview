@@ -849,5 +849,5 @@ func RunPricingExclusive(
 	if engine == nil {
 		return work()
 	}
-	return engine.RunExclusiveCtx(ctx, work)
+	return engine.RunExclusiveCtx(ctx, "pricing", work)
 }

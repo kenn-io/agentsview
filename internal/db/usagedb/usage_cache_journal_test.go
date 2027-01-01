@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -2056,6 +2057,107 @@ func TestUsageJournaledPartialReads(t *testing.T) {
 					assert.Positive(t, pricingRecorder.foreignQueries, "exact reads must check installed pricing")
 				}
 			}
+		})
+	}
+}
+
+func TestUsageJournaledSmallReadsWhileBulkBusy(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"daily", "partial", "top", "coverage", "notification", "new prices"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				d := testDB(t)
+				seedJournaledUsage(t, d, "session")
+				filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
+				cache := warmJournaledUsage(t, d, filter)
+				require.NoError(t, d.ReplaceSessionMessages(t.Context(), "session", replacementUsageMessages900Tokens()))
+				for range db.BulkReadSlots - 1 {
+					release, err := d.AcquireBulkRead(t.Context())
+					require.NoError(t, err)
+					defer release()
+				}
+				release, err := d.AcquireBulkRead(t.Context())
+				require.NoError(t, err)
+				if name == "new prices" {
+					require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 1_000_000}}}))
+					done := make(chan error, 1)
+					var got DailyUsageResult
+					go func() {
+						var err error
+						got, err = d.GetDailyUsageUncached(t.Context(), filter)
+						done <- err
+					}()
+					synctest.Wait()
+					assert.Empty(t, done, "repricing should wait for a bulk slot")
+					release()
+					require.NoError(t, <-done)
+					assert.Equal(t, 900, got.Totals.InputTokens)
+					return
+				}
+				defer release()
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+				defer cancel()
+				want := 900
+				switch name {
+				case "partial":
+					filter.Partial = true
+					want = 100
+				case "top":
+					top, err := d.GetTopSessionsByCost(ctx, filter, 1)
+					require.NoError(t, err)
+					require.Len(t, top, 1)
+					assert.Equal(t, want, top[0].InputTokens)
+					return
+				case "coverage":
+					covered, err := d.advanceUsageCoverage(ctx, cache, true)
+					require.NoError(t, err)
+					require.True(t, covered)
+				case "notification":
+					versions, revision, err := cache.Fill.RecheckSourceVersions(ctx, []usageSourceVersion{{SessionID: "session"}})
+					require.NoError(t, err)
+					fills, err := cache.Fill.Ensure(ctx, []usageSourceVersion{versions["session"]}, 0)
+					require.NoError(t, err)
+					d.usageBackfillMu.Lock()
+					d.usageBackfillEnabled = true
+					d.usageBackfillMu.Unlock()
+					d.refreshUsageRollups(ctx, cache, fills)
+					var installed int64
+					require.NoError(t, cache.DB.QueryRowContext(ctx, `SELECT source_change_revision FROM usage_rollup_installs WHERE session_id='session'`).Scan(&installed))
+					assert.Equal(t, revision, installed)
+				}
+				got, err := d.GetDailyUsageUncached(ctx, filter)
+				require.NoError(t, err)
+				assert.Equal(t, filter.Partial, got.CatchingUp)
+				assert.Equal(t, want, got.Totals.InputTokens)
+			})
+		})
+	}
+}
+
+func TestUsageDayTotalsEmptyPricedReply(t *testing.T) {
+	for _, tc := range []struct {
+		name, usage string
+		priced      bool
+	}{
+		{"model price", `{"input_tokens":0}`, true},
+		{"recorded cost", `{"input_tokens":0,"recorded_cost_microdollars":7}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			seedJournaledUsage(t, d, "session")
+			if tc.priced {
+				require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "journal-model", InputPerMTok: money.Money{Microdollars: 1_000_000}}}))
+			}
+			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "session", []db.Message{{SessionID: "session", Role: "assistant", Timestamp: "2026-08-10T23:30:00Z", Model: "journal-model", TokenUsage: []byte(tc.usage)}}))
+			filter := UsageFilter{Timezone: "UTC"}
+			warmJournaledUsage(t, d, filter)
+			var prepares atomic.Int32
+			d.SetUsageWindowPrepareForTest(func(context.Context) { prepares.Add(1) })
+			got, err := d.GetDailyUsageUncached(t.Context(), filter)
+			require.NoError(t, err)
+			assert.Empty(t, got.UnpricedModels)
+			assert.EqualValues(t, 1, prepares.Load())
 		})
 	}
 }

@@ -3,9 +3,7 @@
  */
 
 export interface ResumeRequest {
-  command_only?: boolean;
   fork_session?: boolean;
   from_ordinal?: number;
-  opener_id?: string;
   skip_permissions?: boolean;
 }

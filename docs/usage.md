@@ -521,7 +521,7 @@ AgentsView keeps tool calls and results in the archive with their hidden turns,
 while leaving them out of the following:
 
 - Search, including `agentsview session search`
-- HTML export, gist publishing, and Markdown export
+- HTML export and Markdown export
 - The session's tool list and tool sequences
 - The Friction Log
 - Repeated calls and large results in `agentsview session diagnose`
@@ -1293,17 +1293,13 @@ the hidden messages in the current session.
 
 ### Session resume menu
 
-Select a session and open **Resume** in the detail header. For supported local
-agents, you can launch the configured terminal, use the default terminal, or
-copy the exact resume command. On Windows, **Default terminal** opens a
-PowerShell window in the session's folder for both **Resume** and Claude **Fork
-from here**. Cursor resume resolves the original workspace path and passes it as
-`--workspace` to `cursor agent --resume`. From the same menu, you can copy the
-session directory and open it under **Open in**: on Windows, **Explorer** and
-**Windows Terminal** (when `wt.exe` is on `PATH`); on macOS, detected editors on
-`PATH` as well as VS Code, Cursor (including `Grok Build.app`), Zed, and Sublime
-Text installed in `/Applications` (launched with `open -a`); and on Linux,
-detected editors and file browsers.
+Select a session and open **Resume** in the detail header. For supported agents,
+choose **Copy command** to copy the exact resume command and paste it into your
+terminal. AgentsView does not launch local terminals, editors, or file managers
+from the HTTP server. Cursor resume resolves the original workspace path and
+passes it as `--workspace` to `cursor agent --resume`. For local sessions, the
+same menu lets you copy the session's working directory path (**Copy directory
+path**).
 
 Pi sessions use `pi --session` with the transcript path when available, or the
 native session ID. For Pi, **Copy command** includes the working directory so
@@ -1320,21 +1316,16 @@ For a session recorded in a Windows folder, **Copy command** gives a PowerShell
 command, such as
 `Set-Location -LiteralPath 'C:\work\app' -ErrorAction Stop; claude --resume <id>`.
 
-Local Codex sessions add **Open in Codex Desktop**, which deep-links to the
-stored thread. On macOS, it appears when Codex Desktop is installed as `ChatGPT.app` or `Codex.app` in `/Applications` or `~/Applications`. On other platforms it appears without checking.
-Local Claude sessions add **Open in Claude Code**, which opens a
-new Code session for the stored working directory; when the native Claude
-Desktop opener is detected, it stays available as a separate resume target.
-
-On macOS, detected terminals include [Rex](#resuming-in-rex), which focuses an
-already-open session pane when it finds one or starts the session in a new tab.
+Local Codex sessions add **Open in Codex Desktop**, a browser deep link
+(`codex://threads/<id>`) to the stored thread. Local Claude sessions add
+**Open in Claude Code**, a browser deep link (`claude://code/new`) for the
+stored working directory.
 
 ![Session resume menu](/docs/assets/generated/screenshots/session-resume-menu.png)
 
 For supported remote sessions, choose **Copy command** and paste the resume
-command into a shell on the machine that owns the transcript. Launching a
-terminal, opening an editor, and native agent desktop links are local-session
-actions.
+command into a shell on the machine that owns the transcript. Copying the local
+directory path and native agent desktop links are local-session actions.
 
 ![Copy command in a remote session's Resume menu](/docs/assets/generated/screenshots/remote-resume-command.png)
 
@@ -1347,70 +1338,6 @@ the project directory.
 
 Choose **Copy link to message** in a message's controls to copy a link that
 opens that message.
-
-#### Resuming in Rex
-
-On macOS, when [Rex](https://www.superlogical.com/rex) is installed, **Rex**
-appears in the **Resume** menu for supported local sessions. AgentsView drives
-Rex through the [`rex` CLI](https://www.superlogical.com/rex/docs/automate/cli),
-checking `rex` on `PATH` first and then the CLI bundled inside
-`/Applications/Rex.app`.
-
-What **Resume > Rex** does depends on the session state:
-
-- **Already open in Rex.** AgentsView checks open Rex panes for a recorded
-  resume command matching the session ID, focuses that pane, and brings Rex to
-  the front. Clicking **Rex** again returns to the running pane without
-  starting a duplicate session.
-- **Not open in Rex.** AgentsView runs the resume command in a new Rex tab in
-  the session's working directory and brings Rex to the front. It passes
-  `--interactive` so Rex loads your shell startup files and finds the agent on
-  `PATH`.
-- **Forked session.** Passing `fork_session: true` with `opener_id: "rex"` to
-  [`POST /api/v1/sessions/{id}/resume`](/docs/session-api/#post-apiv1sessionsidresume)
-  always opens a new tab, even when the parent session is open.
-
-If a `rex` command fails, AgentsView reports the launch error and copies the
-resume command to your clipboard.
-
-Configure two things in Rex for the full workflow:
-
-- **Automatic tab switching.** By default, the `rex` CLI updates focus on the
-  Rex server while the macOS app stays on its current tab. To let AgentsView
-  switch Rex to the session's tab, turn on **Remote Control** in Rex under
-  **Settings > General > Client Info**, documented in
-  [Rex macOS settings](https://www.superlogical.com/rex/docs/reference/mac-settings#setting-client-info-remote-control).
-  This setting belongs to Rex and is separate from Claude Code's Remote
-  Control. When it is off, Rex still focuses or starts the session and comes to
-  the front, and you select that tab by hand.
-- **Detecting already-open sessions.** Focusing an existing pane works only
-  when the running agent reports its resume command through Rex's
-  [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume).
-  For Claude Code, Rex installs this hook during onboarding; you can also
-  install or update it from Rex's command palette with **Install Rex for
-  Agents** via `Cmd+Shift+P`, or by running `rex skill setup`. See
-  [Rex Agent Setup](https://www.superlogical.com/rex/docs/automate/agent-skill#agent-setup)
-  for setup options, and check
-  [Programs That Resume](https://www.superlogical.com/rex/docs/features/session-restore#programs-that-resume)
-  for which agents currently report resume commands. If an agent does not
-  report its session ID, or if the hook is missing, AgentsView opens a new tab.
-
-Keep these limits in mind:
-
-- **macOS and local sessions only.** Rex appears in the Resume menu only on
-  macOS and only for local sessions. Remote sessions use **Copy command**, as
-  described in [Session resume menu](#session-resume-menu).
-- **Multiple Rex sessions.** Rex groups tabs into sessions, covered in the
-  [Rex CLI taxonomy](https://www.superlogical.com/rex/docs/automate/cli#taxonomy).
-  When more than one Rex session exists, AgentsView opens new tabs in the first
-  Rex session listed by the CLI.
-- **Tab closes on exit.** AgentsView runs the agent directly as the tab's
-  program with `rex run --interactive`, so the tab closes when the agent exits.
-- **Default terminal setting.** Choosing **Default terminal** uses the terminal
-  configured in [Settings > General](#settings) under `[terminal]` in
-  `config.toml`. To focus an existing Rex pane or open a tab through the `rex`
-  CLI, pick **Rex** in the **Resume** menu or pass `opener_id: "rex"` to
-  [`POST /api/v1/sessions/{id}/resume`](/docs/session-api/#post-apiv1sessionsidresume).
 
 ### The agentsview:// URL scheme
 
@@ -1496,55 +1423,7 @@ curl "http://127.0.0.1:8080/api/v1/sessions/<session-id>/md?depth=all&reveal=tru
 Only a direct localhost request can use `reveal=true`. Remote requests and
 requests with [proxy headers](/docs/remote-access/#local-access-behind-a-reverse-proxy)
 such as `Via` or any `X-Forwarded-*` header receive HTTP 403. This rule also
-applies to revealing secrets in search, the secrets list, and Gist publishing.
-
-______________________________________________________________________
-
-## Publish to Gist
-
-To share a session on GitHub Gist, press `p` or open the **More actions** menu
-in the header. The menu offers **Publish public Gist** and
-**Publish secret Gist**; pressing `p` publishes publicly. A dialog first asks
-you to confirm, because the Gist includes each command's output and written file
-contents, with only detected secrets masked.
-
-![Publish modal](/docs/assets/generated/screenshots/publish-modal.png)
-
-For local publishing, AgentsView prefers your existing GitHub CLI login. If no
-token is saved in AgentsView and `AGENTSVIEW_GITHUB_TOKEN` is not set, it runs
-`gh auth token` and uses that token to create the gist. If the GitHub CLI is not
-authenticated yet, run `gh auth login` once. Publishing uses the new login at
-once. The **Settings** page and the pull request totals in Analytics can take up
-to five minutes to show it.
-
-For remote or proxied AgentsView access, save a GitHub token in AgentsView
-before publishing. Remote requests do not fall back to the server process
-environment or GitHub CLI credentials.
-
-If neither a saved token, `AGENTSVIEW_GITHUB_TOKEN`, nor `gh auth token` is
-available for local publishing, the publish modal asks for a GitHub personal
-access token with the `gist` scope. AgentsView saves that token to your config
-file and reuses it for future publishes.
-
-!!! warning
-
-    Secret gists are unlisted, not access-controlled: they don't appear in your
-    public gist list or in search, but anyone who has the URL can read them.
-
-The dialog stays open while a request runs, so you see the result. If there is no
-answer after 35 seconds, you can close it.
-
-After publishing, the modal displays two URLs:
-
-- **View URL.** Rendered view of the gist.
-- **Gist URL.** Direct GitHub link.
-
-Both URLs include copy buttons and an **Open in Browser** action.
-
-The published gist masks detected secrets in the transcript and in the gist
-description, matching [session export](#secrets-in-exports). The publish
-endpoint, `POST /api/v1/sessions/{id}/publish`, accepts the same localhost-only
-`reveal=true` parameter, though the UI does not use it.
+applies to revealing secrets in search and the secrets list.
 
 ______________________________________________________________________
 
@@ -1597,7 +1476,6 @@ Press `?` to open a searchable modal listing all keyboard shortcuts.
 | `Del`     | Delete / archive selected session |
 | `r`       | Trigger sync                      |
 | `e`       | Export session                    |
-| `p`       | Publish to Gist                   |
 | `?`       | Show shortcuts                    |
 
 Use `Ctrl` instead of `Cmd` on Windows and Linux. Most shortcuts are disabled
@@ -1615,19 +1493,20 @@ into three groups:
 | Group       | Section            | What You Can Configure                                                                                                                                    |
 | ----------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Preferences | Appearance         | Theme (Match device, light, or dark), high-contrast mode, chart colors, message colors, message layout, reading width, zoom, always show year, block visibility |
-| Preferences | General            | Interface language (Azerbaijani, English, French, Japanese, Korean, Spanish, Simplified Chinese, or Traditional Chinese), browser-local **Link date ranges across pages** toggle, and default terminal emulator for [session resume](#session-resume-menu) |
+| Preferences | General            | Interface language (Azerbaijani, English, French, Japanese, Korean, Spanish, Simplified Chinese, or Traditional Chinese) and browser-local **Link date ranges across pages** toggle |
 | Data        | Session providers  | Enable session providers, edit primary scan folders (or reset with **Use defaults**), inspect read-only environment or `session_sources` folders, and add alternate agent homes |
 | Data        | Sync               | Choose sync intervals **While open** and **When nobody is watching** without editing `config.toml` or restarting                                          |
 | Data        | Privacy & storage | Choose stored content, project folders, and blocked tool results; manage archived images, compact the archive, and turn automatic update checks on or off |
 | Data        | Search by meaning  | Turn on local semantic search, inspect current build phase, progress, throughput, ETA, last result, and local generations                                 |
+| Data        | Screenshot search  | Turn on search of text in screenshots, see the download size and how many are left to read, and pause or resume reading                                   |
 | Data        | Recall             | Turn on automatic Recall extraction, configure a model server, test available models, and choose a model (applies after restart)                          |
-| Connections | GitHub             | Personal access token for Gist publishing and Outcomes pull-request totals                                                                                |
+| Connections | GitHub             | Personal access token for Outcomes pull-request totals                                                                                                    |
 | Connections | Remote access      | Remote connections toggle (`require_auth`), auth token, and connecting the frontend to another AgentsView server                                          |
 
-Older Settings URLs (`/settings?panel=language`, `/settings?panel=date-ranges`,
-and `/settings?panel=terminal`) open **General**, and searching Settings for
-previous names such as "Embeddings", "language", or "terminal" still finds the
-matching section.
+Older Settings URLs (`/settings?panel=language` and
+`/settings?panel=date-ranges`) open **General**, and searching Settings for
+previous names such as "Embeddings" or "language" still finds the matching
+section.
 
 Choose **Español** in **Settings > General** for Spanish. A browser set to
 Spanish selects it on first load, and a saved language preference takes

@@ -26,10 +26,10 @@ Configure `[clickhouse]` or `[clickhouse.NAME]`, push once or with `--watch` /
 `clickhouse service`, then `clickhouse serve`. Several machines may push into
 one database; each archive keeps its own cursor in the mirror's `sync_metadata`.
 
-Serve implements `archivedb.Store` reads: session list and detail, messages, search,
-analytics, usage, activity, recent edits, project inventory, identity, stars,
-and pins. Writes on that store return `db.ErrReadOnly`. Insights reads are
-empty. `HasFTS()` is true (ILIKE). `HasSemantic()` is true once
+Serve implements `archivedb.Store` reads: session list and detail, messages,
+search, analytics, usage, activity, recent edits, project inventory, identity,
+stars, and pins. Writes on that store return `db.ErrReadOnly`. Insights reads
+are empty. `HasFTS()` is true (ILIKE). `HasSemantic()` is true once
 `clickhouse serve` finds a pushed embedding generation matching the local
 `[vector.embeddings]` fingerprint (see the vector decision below).
 
@@ -131,20 +131,42 @@ scale ever demands it.
 
 The vector phase writes changed sessions in batches of up to 500 sessions or
 about 32 MiB of document text and embeddings, whichever fills first. Each batch
-inserts its documents and chunks, deletes the rows its sessions no longer hold,
-then inserts their `vector_push_state` rows, all under one version. The delete
-covers documents and chunks whose key the batch did not rewrite. A rewritten key
-keeps its older row until `ReplacingMergeTree` collapses it, which every
-`final=1` read already does. Deleting those rows too would write a patch row for
-each one, and every later read of the table pays to apply patch rows until
-merges fold them in. The batch sends its rewritten keys as query parameters.
-Over HTTP each parameter is a URL field, which the server limits to 128 KiB
-after URL encoding, so a batch whose keys pass 96 KiB splits them into sorted
-key ranges and runs one pair of deletes per range. One long session can need
-several ranges. Evictions run in batches of 500 sessions as well, so the
+inserts the documents and chunks that differ from the mirror, deletes the rows
+its sessions no longer hold, then inserts their `vector_push_state` rows, all
+under one version. The delete covers documents and chunks whose key the batch's
+sessions no longer have, so it spares the unchanged rows the batch did not send.
+A rewritten key keeps its older row until `ReplacingMergeTree` collapses it,
+which every `final=1` read already does. Deleting those rows too would write a
+patch row for each one, and every later read of the table pays to apply patch
+rows until merges fold them in. The batch sends its sessions' keys as query
+parameters. Over HTTP each parameter is a URL field, which the server limits to
+128 KiB after URL encoding, so a batch whose keys pass 96 KiB splits them into
+sorted key ranges and runs one pair of deletes per range. One long session can
+need several ranges. Evictions run in batches of 500 sessions as well, so the
 statement count grows with the number of batches, not sessions. A crash before
 the state rows land leaves every session in the batch stale, so the next push
 repeats them.
+
+Before it inserts, a batch reads the mirror's rows for its sessions and drops
+every row that already holds the same values (`dropMirroredVectorRows`). A
+session that gained one document then sends that document and its chunks. On one
+mirror, 1,038 of the 1,042 replaced document versions from one day that merges
+had not yet removed were identical to the version that replaced them. A document
+matches when its `content_hash` and every column besides `content` match,
+because ordinals, offsets, and `subordinate` can change while the text stays the
+same. A chunk matches when the SHA-256 of its embedding matches. A current
+document does not prove that its chunks are current: a push that stopped between
+the two inserts, or another archive pushing the session under another
+generation, leaves the new document next to chunks of its old text. The check
+reads stored values because no version or state row can rule that out. A session
+without a state row in the generation sends every row, and so do full and repair
+pushes. The check misses only a push of the same session from another archive
+that runs at the same time: that push can replace or delete a row this one just
+kept, and the session stays that way until it next changes or a full or repair
+push sends it. Both reads filter in `PREWHERE`. Under `final=1` ClickHouse
+otherwise reads each embedding in the key range before it filters: for one
+session with 570 chunks in a 1.85-million-row table, `PREWHERE` cut the bytes
+read from 412 MiB to 76 MiB.
 
 The vector tables are not sorted by session, but every `doc_key` starts with one
 of four prefixes that name its session (`vector.DocKeySessionPrefixes`). In a
@@ -482,8 +504,8 @@ old.
   it.
 - `CollapsingMergeTree`. Needs the old rows in order to write cancel rows.
 - A generic remote-mirror package. DSN, TLS, `Sync`, and SQL are not
-  PostgreSQL's. Shared pieces are `archivedb.Store`, dialect hooks, named-target
-  parsing, and `serviceKind`.
+  PostgreSQL's. Shared pieces are `archivedb.Store`, dialect hooks,
+  named-target parsing, and `serviceKind`.
 
 ## Compaction after a large rewrite
 

@@ -74,15 +74,21 @@ func TestServer_ActivityReportPagesSessions(t *testing.T) {
 	require.Len(t, first.Sessions, 2)
 	assert.Equal(t, "s4", first.Sessions[0].SessionID, "longest session first")
 	require.NotNil(t, first.SessionsNextCursor)
-	assert.Equal(t, 2, *first.SessionsNextCursor)
-
-	args["sessions_cursor"] = 4
-	res, err = ct.CallTool(t.Context(), callParams(ToolGetActivityReport, args))
-	require.NoError(t, err)
-	last := decodeStructured[activityReportOut](t, res)
-	require.Len(t, last.Sessions, 1)
-	assert.Equal(t, "s0", last.Sessions[0].SessionID)
-	assert.Nil(t, last.SessionsNextCursor)
+	sessions := first.Sessions
+	for next := first.SessionsNextCursor; next != nil; {
+		args["sessions_cursor"] = *next
+		res, err = ct.CallTool(t.Context(), callParams(ToolGetActivityReport, args))
+		require.NoError(t, err)
+		page := decodeStructured[activityReportOut](t, res)
+		require.NotEmpty(t, page.Sessions)
+		sessions = append(sessions, page.Sessions...)
+		require.LessOrEqual(t, len(sessions), 5)
+		next = page.SessionsNextCursor
+	}
+	require.Len(t, sessions, 5)
+	for i, row := range sessions {
+		assert.Equal(t, fmt.Sprintf("s%d", 4-i), row.SessionID)
+	}
 
 	res, err = ct.CallTool(t.Context(), callParams(ToolGetActivityReport, map[string]any{
 		"preset": "day", "date": "2024-06-01", "sessions_sort": "title",
@@ -359,7 +365,7 @@ func TestReportDefaultLocalEnd(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, tc.tokens, comparison.Left.InputTokens)
 
-		_, usage, err := ts.toolUsage(t.Context(), nil, analyticsIn{From: "2024-06-01", Timezone: zone})
+		_, usage, err := ts.toolUsage(t.Context(), nil, toolUsageIn{From: "2024-06-01", Timezone: zone})
 		require.NoError(t, err)
 		assert.Equal(t, tc.calls, usage.TotalCalls)
 	}

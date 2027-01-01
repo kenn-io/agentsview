@@ -48,7 +48,9 @@ Use non-destructive schema migrations such as `ALTER TABLE` and `UPDATE`.
 Dashboard analytics and report scans, change stream reads, and other
 multi-second scans over message or usage rows use the bulk lane. Page-level
 reads such as session lists, stats, project lists, and sidebar reads stay
-outside it, as do reads scoped to one session. The lane uses `AcquireBulkRead`
+outside it, as do reads scoped to one session. Usage updates of at most 64
+sessions and counts over at most 65 plan rows also stay outside the lane.
+The lane uses `AcquireBulkRead`
 and allows at most three reader connections. Each holder uses one reader
 connection at a time. Validate input before acquiring a permit. Release it
 before waiting for another bulk reader or doing host git/GitHub lookups.
@@ -2275,16 +2277,30 @@ TEST_PG_URL="postgres://user:pass@host:5432/dbname?sslmode=disable" \
 ### Image text
 
 When `[image_text]` is enabled, the daemon extracts text from retained inline
-and offloaded tool-result images and prompt screenshots using GLM-OCR. With
-`local = true`, Kennembed runs the model on the same machine; otherwise the
-daemon calls the configured vLLM service. Data version 234 prevents older builds
-from modifying archives whose prompt-image text they cannot maintain. The daemon
+and offloaded tool-result images and prompt screenshots. With `local = true`,
+the first pass chooses GLM-OCR on Apple silicon or when `nvidia-smi` reports
+a visible NVIDIA card, and PP-OCRv6 tiny otherwise. Kennembed runs that model
+until the daemon restarts. Without `local`, the daemon calls the configured
+vLLM service. Tiny skips images with text from another reader. GLM-OCR rereads
+images tiny read.
+
+Data version 234 prevents older builds from modifying archives whose prompt-image
+text they cannot maintain. The daemon
 caches normalized text by decoded image hash and processor identity, and tracks
 current occurrences in the same transaction as messages and tool results. The
-first enabled pass builds occurrences for existing archives. Extraction passes
-start requests for two minutes; each request stops after Docbank's timeout. Each
-image is read from a copy whose bytes match its hash, and its type is detected
-from those bytes.
+first enabled pass scans one session per transaction so sync can write between
+sessions. A restart resumes the scan after the last saved session. A full rebuild
+starts an unfinished scan over. Image reading starts when the scan finishes.
+
+`paused = true` cancels the occurrence scan or current request and survives
+restarts. The interrupted screenshot stays eligible for a later pass.
+Pausing keeps cached text and mirror matches. `PUT /api/v1/image-text` saves
+`paused` and applies it without a restart. Turning on also saves `enabled`
+and, when no endpoint is set, `local`.
+
+Extraction passes start requests for two minutes; each request stops after
+Docbank's timeout. Each image is read from a copy whose bytes match its hash,
+and its type is detected from those bytes.
 
 Failures are handled by cause:
 
@@ -2304,7 +2320,7 @@ text for that image.
 
 A full archive rebuild preserves cache entries for retained images and rebuilds
 their occurrences. Removing the last occurrence removes its cached text during
-the next pass. Disabling image text and restarting removes cached text and
+the next pass. Setting `enabled = false` and restarting removes cached text and
 mirror matches; re-enabling extracts it again. Usage-only archives do not store
 image text.
 

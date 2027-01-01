@@ -3,7 +3,7 @@
   "addLabels": ["dependencies"],
   "extends": ["config:recommended", "schedule:weekly", "github>kenn-io/actions//renovate/release-age"],
   "timezone": "America/New_York",
-  "enabledManagers": ["docker-compose", "dockerfile", "github-actions", "gomod", "bun", "mise", "custom.regex"],
+  "enabledManagers": ["docker-compose", "dockerfile", "github-actions", "gomod", "bun", "mise", "cargo", "pep621", "custom.regex"],
   "bun": {
     "lockFileMaintenance": {
       "enabled": true
@@ -81,6 +81,23 @@
       "matchManagers": ["gomod"],
       "matchPackageNames": ["modernc.org/libc"],
       "allowedVersions": "<2"
+    },
+    {
+      "matchManagers": ["cargo"],
+      "groupName": "Rust dependencies",
+      "groupSlug": "rust-dependencies"
+    },
+    {
+      "description": ["zip and flate2 are here only to turn on Deflate in the copies that tauri-plugin-updater uses. A new major version would be a second copy, and the Windows updater could no longer unpack a release. Move them when the plugin does."],
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["zip", "flate2"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["pep621"],
+      "groupName": "Docs dependencies",
+      "groupSlug": "docs-dependencies"
     },
     {
       "description": ["Group kenn-io releases. The shared release-age preset lets them skip the wait and the weekly window."],

@@ -115,6 +115,9 @@ powershell -ExecutionPolicy ByPass -c "irm https://agentsview.io/install.ps1 | i
 The installer detects your OS and architecture, downloads the latest release
 from GitHub Releases, verifies the SHA-256 checksum, and installs the binary.
 
+Upgrade with `agentsview update`. It runs the downloaded program with `--help`
+before replacing your copy. If that fails, you keep your current version.
+
 On macOS and Linux, it installs to `/usr/local/bin` when that directory is
 writable, or `~/.local/bin` otherwise. If the install directory isn't in `PATH`, the installer adds it
 to your bash, zsh, or fish startup files. To leave those files alone, set
@@ -426,8 +429,8 @@ Once AgentsView is running, the web UI gives you:
 - **Analytics.** Explore activity heatmaps, tool usage, and velocity charts.
 - **Activity reporting.** Track concurrency, agent-minutes, cost, and session
   rows.
-- **Session export.** Export to standalone HTML, markdown export links for agent
-  handoff, or GitHub Gist.
+- **Session export.** Export to standalone HTML or markdown export links for
+  agent handoff.
 
 For navigation and resume controls, see the [Usage Guide](/docs/usage/). To
 correct project assignments, see the [Data page](/docs/data/) and its opt-in
