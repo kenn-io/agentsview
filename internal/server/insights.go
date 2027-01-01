@@ -427,6 +427,33 @@ func (s *Server) generateCannedInsight(
 		return
 	}
 
+	// Re-check after insert so a concurrent deletion committed on another
+	// connection (e.g. PostgreSQL) between the pre-check and InsertInsight
+	// cannot leave a stale summary stored or stream it to the caller.
+	if kind == insight.CannedFrictionReview {
+		live, liveErr := s.isFrictionReviewInsightLive(ctx, candidate, nil)
+		if liveErr != nil {
+			log.Printf("canned insight post-insert check error: id=%d err=%v", id, liveErr)
+			sendJSON("error", map[string]string{
+				"message": "failed to verify saved insight",
+			})
+			return
+		}
+		if !live {
+			// Bound detached cleanup so a client disconnect cannot leave a stale
+			// summary persisted after concurrent session removal.
+			cleanCtx, cancelClean := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancelClean()
+			_ = s.SerializeArchiveWrite(cleanCtx, func() error {
+				return s.db.DeleteInsight(cleanCtx, id)
+			})
+			sendJSON("error", map[string]string{
+				"message": "friction digest changed while generating summary; regenerate the summary",
+			})
+			return
+		}
+	}
+
 	saved, err := s.db.GetInsight(ctx, id)
 	if err != nil || saved == nil {
 		log.Printf("canned insight get error: id=%d err=%v",

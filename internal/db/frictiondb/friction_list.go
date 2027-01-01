@@ -211,6 +211,26 @@ func (store *Friction) ListFrictionFindings(
 func (store *Friction) ListFrictionDigests(
 	ctx context.Context, from, to string,
 ) ([]FrictionDigest, error) {
+	rows, err := store.listFrictionDigestRows(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return rows, nil
+	}
+	nonLiveByDate, err := store.nonLiveDigestedSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := AdjustLiveDigestCounts(ctx, store, rows, nonLiveByDate); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func (store *Friction) listFrictionDigestRows(
+	ctx context.Context, from, to string,
+) ([]FrictionDigest, error) {
 	var preds []string
 	var args []any
 	if from != "" {
@@ -636,6 +656,39 @@ func (store *Friction) LiveSessionIDs(
 		return nil, err
 	}
 	return live, nil
+}
+
+// AdjustLiveDigestCounts updates SessionsScanned on any digest header whose
+// date references trashed or deleted sessions, keeping digest list endpoints
+// consistent with GetFrictionDigest / LiveDigestView while avoiding snapshot
+// decoding when no non-live sessions exist.
+func AdjustLiveDigestCounts(
+	ctx context.Context,
+	fr FrictionReader,
+	digests []FrictionDigest,
+	nonLiveByDate map[string]map[string]bool,
+) error {
+	if len(digests) == 0 || len(nonLiveByDate) == 0 {
+		return nil
+	}
+	for i := range digests {
+		if len(nonLiveByDate[digests[i].Date]) == 0 {
+			continue
+		}
+		full, err := fr.GetFrictionDigest(ctx, digests[i].Date)
+		if err != nil {
+			return err
+		}
+		if full == nil {
+			continue
+		}
+		snap, _, _, _, err := LiveDigestView(ctx, fr, full)
+		if err != nil {
+			return err
+		}
+		digests[i].SessionsScanned = snap.SessionsScanned
+	}
+	return nil
 }
 
 // LiveDigestView filters trashed and deleted sessions out of d for outward

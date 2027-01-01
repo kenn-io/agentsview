@@ -325,9 +325,7 @@ func buildPGInsightFilter(
 
 // InsertInsight stores a dashboard insight in PG.
 func (s *Store) InsertInsight(ctx context.Context, insight annotationdb.Insight) (int64, error) {
-	var id int64
-	err := s.pg.QueryRowContext(ctx,
-		`INSERT INTO insights (
+	const insertSQL = `INSERT INTO insights (
 			type, date_from, date_to, project,
 			agent, model, prompt, content,
 			kind, schema_version, template_id,
@@ -339,14 +337,35 @@ func (s *Store) InsertInsight(ctx context.Context, insight annotationdb.Insight)
 			$9, $10, $11,
 			$12, $13, $14,
 			$15, $16, $17
-		) RETURNING id`,
+		) RETURNING id`
+	args := []any{
 		insight.Type, insight.DateFrom, insight.DateTo, insight.Project,
 		insight.Agent, insight.Model, insight.Prompt, insight.Content,
 		insight.Kind, insight.SchemaVersion, insight.TemplateID,
 		insight.TemplateVersion, insight.AggregateHash, insight.CacheKey,
 		insight.CacheStatus, insight.ProvenanceJSON, insight.StructuredJSON,
-	).Scan(&id)
-	if err != nil {
+	}
+	if insight.Type == "llm_canned" && insight.Kind == "friction_review" &&
+		insight.DateFrom != "" && insight.DateFrom == insight.DateTo && !s.cockroach {
+		tx, err := s.beginTx(ctx, nil)
+		if err != nil {
+			return 0, mapPGWriteError("beginning friction insight tx", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err := lockPGFrictionInsightDateTx(ctx, tx, insight.DateFrom); err != nil {
+			return 0, mapPGWriteError("locking friction insight date", err)
+		}
+		var id int64
+		if err := tx.QueryRowContext(ctx, insertSQL, args...).Scan(&id); err != nil {
+			return 0, mapPGWriteError("inserting insight", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return 0, mapPGWriteError("committing friction insight", err)
+		}
+		return id, nil
+	}
+	var id int64
+	if err := s.pg.QueryRowContext(ctx, insertSQL, args...).Scan(&id); err != nil {
 		return 0, mapPGWriteError("inserting insight", err)
 	}
 	return id, nil

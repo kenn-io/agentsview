@@ -95,6 +95,23 @@ func (s *Store) ListFrictionFindings(
 func (s *Store) ListFrictionDigests(
 	ctx context.Context, from, to string,
 ) ([]frictiondb.FrictionDigest, error) {
+	out, err := s.listFrictionDigestRows(ctx, from, to)
+	if err != nil || len(out) == 0 {
+		return out, err
+	}
+	nonLiveByDate, err := s.nonLiveDigestedSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := frictiondb.AdjustLiveDigestCounts(ctx, s, out, nonLiveByDate); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) listFrictionDigestRows(
+	ctx context.Context, from, to string,
+) ([]frictiondb.FrictionDigest, error) {
 	pb := &paramBuilder{}
 	var preds []string
 	if from != "" {

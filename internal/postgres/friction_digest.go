@@ -544,6 +544,19 @@ func lockPGFrictionSessionsTx(ctx context.Context, tx *sql.Tx, ids []string) err
 	return nil
 }
 
+func lockPGFrictionInsightDateTx(ctx context.Context, tx *sql.Tx, date string) error {
+	if date == "" {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':friction:insight:' || $1, 0))`,
+		date,
+	); err != nil {
+		return fmt.Errorf("locking friction insights for %s: %w", date, err)
+	}
+	return nil
+}
+
 // purgePGDeletedSessionsFromFrictionTx mirrors SQLite's
 // purgeDeletedSessionsFromFrictionTx via the shared friction.PurgeDeletedSessions
 // driver. Schemas without friction review tables skip cleanly. Write privileges
@@ -582,11 +595,12 @@ func purgePGDeletedSessionsFromFrictionTx(ctx context.Context, tx *sql.Tx, ids [
 			return err
 		}
 	}
-	return friction.PurgeDeletedSessions(ctx, &pgFrictionPurgeStore{tx: tx}, ids)
+	return friction.PurgeDeletedSessions(ctx, &pgFrictionPurgeStore{tx: tx, isCockroach: isCockroach}, ids)
 }
 
 type pgFrictionPurgeStore struct {
-	tx *sql.Tx
+	tx          *sql.Tx
+	isCockroach bool
 }
 
 func (s *pgFrictionPurgeStore) CheckWriteAccess(ctx context.Context) error {
@@ -698,6 +712,11 @@ func (s *pgFrictionPurgeStore) SavePurgedDigest(
 }
 
 func (s *pgFrictionPurgeStore) DeleteFrictionReviewInsights(ctx context.Context, date string) error {
+	if !s.isCockroach {
+		if err := lockPGFrictionInsightDateTx(ctx, s.tx, date); err != nil {
+			return err
+		}
+	}
 	var (
 		hasInsights bool
 		canSelect   bool

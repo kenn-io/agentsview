@@ -39,6 +39,7 @@ type testFrictionSignal struct {
 type testFrictionDigest struct {
 	Date            string   `json:"date"`
 	Revision        int      `json:"revision"`
+	SessionsScanned int      `json:"sessions_scanned"`
 	WebURL          string   `json:"web_url"`
 	SessionsSkipped []string `json:"sessions_skipped"`
 	Summary         struct {
@@ -210,6 +211,15 @@ func TestFrictionDigestRoutes(t *testing.T) {
 		for _, sig := range got.Signals {
 			assert.NotEqual(t, "claude:s1", sig.SubjectID)
 		}
+		list := decode[struct {
+			Digests []struct {
+				Date            string `json:"date"`
+				SessionsScanned int    `json:"sessions_scanned"`
+			} `json:"digests"`
+		}](t, te.get(t, "/base/api/v1/friction/digests?from=2026-09-14&to=2026-09-14"))
+		require.Len(t, list.Digests, 1)
+		assert.Equal(t, got.SessionsScanned, list.Digests[0].SessionsScanned,
+			"digest list sessions_scanned must match live detail count while a session is trashed")
 		mdResp := te.get(t, "/base/api/v1/friction/digests/2026-09-14/md")
 		assertStatus(t, mdResp, http.StatusOK)
 		assert.NotContains(t, mdResp.Body.String(), "no, use the other flag")
@@ -219,6 +229,14 @@ func TestFrictionDigestRoutes(t *testing.T) {
 		require.NoError(t, err)
 		restored := decode[testFrictionDigest](t, te.get(t, "/base/api/v1/friction/digests/2026-09-14"))
 		assert.Equal(t, 1, restored.Summary.Corrections)
+		listRestored := decode[struct {
+			Digests []struct {
+				Date            string `json:"date"`
+				SessionsScanned int    `json:"sessions_scanned"`
+			} `json:"digests"`
+		}](t, te.get(t, "/base/api/v1/friction/digests?from=2026-09-14&to=2026-09-14"))
+		require.Len(t, listRestored.Digests, 1)
+		assert.Equal(t, restored.SessionsScanned, listRestored.Digests[0].SessionsScanned)
 		mdRestored := te.get(t, "/base/api/v1/friction/digests/2026-09-14/md")
 		assertStatus(t, mdRestored, http.StatusOK)
 		assert.Contains(t, mdRestored.Body.String(), "no, use the other flag")
