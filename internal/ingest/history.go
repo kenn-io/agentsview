@@ -34,6 +34,10 @@ type PriorSession struct {
 	// needs them. It takes precedence over Messages; callers own read errors
 	// and any caching needed across reconciliation and later preservation.
 	LoadMessages func(context.Context) ([]db.Message, error)
+	UsageEvents  []db.UsageEvent
+	// LoadUsageEvents optionally supplies retained usage events when a history
+	// policy merges incomplete rotated sources.
+	LoadUsageEvents func(context.Context) ([]db.UsageEvent, error)
 }
 
 func (p *PriorSession) loadMessages(ctx context.Context) error {
@@ -49,6 +53,22 @@ func (p *PriorSession) loadMessages(ctx context.Context) error {
 	}
 	p.Messages = messages
 	p.LoadMessages = nil
+	return nil
+}
+
+func (p *PriorSession) loadUsageEvents(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if p.LoadUsageEvents == nil {
+		return nil
+	}
+	events, err := p.LoadUsageEvents(ctx)
+	if err != nil {
+		return err
+	}
+	p.UsageEvents = events
+	p.LoadUsageEvents = nil
 	return nil
 }
 

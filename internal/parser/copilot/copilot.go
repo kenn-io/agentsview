@@ -916,26 +916,28 @@ func copilotCheckpointKey(line string) string {
 	if kind == "" || kind == copilotEventJournalLink {
 		return ""
 	}
+	agentID := gjson.Get(line, "agentId").Str
 	ts := gjson.Get(line, "timestamp").Str
 	data := gjson.Get(line, "data")
 	switch kind {
 	case copilotEventSessionStart:
-		return kind + "\x00" + ts + "\x00" + data.Get("sessionId").Str
+		return kind + "\x00" + agentID + "\x00" + ts + "\x00" + data.Get("sessionId").Str
 	case copilotEventUserMessage:
-		return kind + "\x00" + ts + "\x00" + strings.TrimSpace(data.Get("content").Str)
+		return kind + "\x00" + agentID + "\x00" + ts + "\x00" + strings.TrimSpace(data.Get("content").Str)
 	case copilotEventAssistantMsg:
-		return fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%d",
-			kind, ts, strings.TrimSpace(data.Get("content").Str),
+		return fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%d",
+			kind, agentID, ts, strings.TrimSpace(data.Get("content").Str),
 			strings.TrimSpace(data.Get("reasoningText").Str),
+			data.Get("toolRequests").Raw,
 			data.Get("outputTokens").Int())
 	case copilotEventToolStart, copilotEventToolComplete:
-		return kind + "\x00" + ts + "\x00" + data.Get("toolCallId").Str
+		return kind + "\x00" + agentID + "\x00" + ts + "\x00" + data.Get("toolCallId").Str
 	case copilotEventUsageRecord:
-		return kind + "\x00" + ts + "\x00" + data.Get("usage").Raw
+		return kind + "\x00" + agentID + "\x00" + ts + "\x00" + data.Get("usage").Raw
 	case copilotEventSessionShutdown:
-		return kind + "\x00" + ts + "\x00" + data.Raw
+		return kind + "\x00" + agentID + "\x00" + ts + "\x00" + data.Raw
 	default:
-		return kind + "\x00" + ts + "\x00" + data.Raw
+		return kind + "\x00" + agentID + "\x00" + ts + "\x00" + data.Raw
 	}
 }
 
@@ -1101,6 +1103,7 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 		result := child.result(sessionID+":subagent:"+id, machine, file, useUsageTotals)
 		result.Session.ParentSessionID = sessionID
 		result.Session.RelationshipType = parser.RelSubagent
+		result.Session.IsTruncated = incomplete
 		byCall[child.launchCallID] = len(results)
 		results = append(results, result)
 	}
@@ -1147,9 +1150,15 @@ func (p *copilotProvider) parseJournalSegment(
 		eventKey := copilotCheckpointKey(line)
 		// Suppress checkpoint replay copies only when an earlier segment
 		// already covered that event; keep uncovered checkpoints if the
-		// predecessor was missing or only partially intact.
+		// predecessor was missing or only partially intact. When the event
+		// carries a non-empty ID, treat ID as authoritative so two distinct
+		// events sharing a timestamp never collide on fallback fields.
 		if gjson.Get(line, "checkpoint").Bool() {
-			if (eventID != "" && seenIDs[eventID]) || (eventKey != "" && seenKeys[eventKey]) {
+			if eventID != "" {
+				if seenIDs[eventID] {
+					continue
+				}
+			} else if eventKey != "" && seenKeys[eventKey] {
 				continue
 			}
 		}
