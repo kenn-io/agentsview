@@ -1954,6 +1954,11 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 
 	var replaced *messageRangeTotals
 	var pendingRecallRevocations RecallEvidenceRevocationEvents
+	if len(update.PRLinks) != 0 {
+		if err := appendStructuredPRLinksTx(tx, sessionID, update.PRLinks); err != nil {
+			return false, err
+		}
+	}
 	if from := update.ReplaceFromOrdinal; from != nil {
 		if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 			return false, err
@@ -1994,16 +1999,16 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 		transcriptChanged = transcriptChanged || changed
 	}
+	insertedResultEvents := make(map[ToolCallPosition][]ToolResultEvent)
 	for _, link := range update.SubagentLinks {
 		changed, err := db.applyToolCallSubagentLinkTx(ctx,
-			tx, sessionID, link, update.BlockedResultCategories, policy, db.AssetsDir(),
+			tx, sessionID, link, update.BlockedResultCategories, policy, db.AssetsDir(), insertedResultEvents,
 		)
 		if err != nil {
 			return false, err
 		}
 		transcriptChanged = transcriptChanged || changed
 	}
-	var insertedResultEvents map[ToolCallPosition][]ToolResultEvent
 	for _, resultUpdate := range update.ToolCallResultUpdates {
 		changed, inserted, err := db.applyToolCallResultUpdateTx(ctx,
 			tx, sessionID, resultUpdate,
@@ -2014,9 +2019,6 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 		transcriptChanged = transcriptChanged || changed
 		if len(inserted) > 0 {
-			if insertedResultEvents == nil {
-				insertedResultEvents = make(map[ToolCallPosition][]ToolResultEvent)
-			}
 			key := resultUpdate.Position
 			insertedResultEvents[key] = append(
 				insertedResultEvents[key], inserted...,
@@ -4024,7 +4026,7 @@ func (db *DB) SetToolCallSubagentSession(ctx context.Context,
 		tx, sessionID, ToolCallSubagentLink{
 			ToolUseID:         toolUseID,
 			SubagentSessionID: subagentSessionID,
-		}, nil, db.ToolResultImages(), db.AssetsDir(),
+		}, nil, db.ToolResultImages(), db.AssetsDir(), nil,
 	)
 	if err != nil {
 		return err
@@ -4097,6 +4099,7 @@ func (db *DB) applyToolCallSubagentLinkTx(ctx context.Context,
 	tx *sql.Tx, sessionID string, link ToolCallSubagentLink,
 	blockedResultCategories map[string]bool,
 	imagePolicy config.ToolResultImages, assetsDir string,
+	insertedEvents map[ToolCallPosition][]ToolResultEvent,
 ) (bool, error) {
 	var toolName, category, currentSubagent, currentResultContent, timestamp string
 	var currentResultContentLen, messageOrdinal, callIndex int
@@ -4147,11 +4150,15 @@ func (db *DB) applyToolCallSubagentLinkTx(ctx context.Context,
 				events[i].SubagentSessionID = currentSubagent
 			}
 		}
-		changed, _, err := db.applyToolCallResultUpdateTx(ctx, tx, sessionID, ToolCallResultUpdate{
+		position := ToolCallPosition{MessageOrdinal: messageOrdinal, CallIndex: callIndex}
+		changed, inserted, err := db.applyToolCallResultUpdateTx(ctx, tx, sessionID, ToolCallResultUpdate{
 			ToolUseID: link.ToolUseID,
-			Position:  ToolCallPosition{MessageOrdinal: messageOrdinal, CallIndex: callIndex},
+			Position:  position,
 			Events:    events,
 		}, blockedResultCategories, imagePolicy, assetsDir)
+		if len(inserted) > 0 && insertedEvents != nil {
+			insertedEvents[position] = append(insertedEvents[position], inserted...)
+		}
 		if err != nil || currentSubagent == storedSubagent {
 			return changed, err
 		}

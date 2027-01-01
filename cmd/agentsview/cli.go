@@ -83,6 +83,7 @@ func newRootCommand() *cobra.Command {
 	root.AddCommand(newPGCommand())
 	root.AddCommand(rawsynccmd.NewRawSyncCommand())
 	root.AddCommand(newArchiveCommand())
+	root.AddCommand(newBackupCommand())
 	root.AddCommand(newClickHouseCommand())
 	root.AddCommand(vectors.NewEmbeddingsCommand())
 	root.AddCommand(query.NewSessionCommand())

@@ -127,11 +127,13 @@ class SyncStore {
   private recoverSession?: () => void;
   private pollVisibilityHandler: (() => void) | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private unsubscribeStats: (() => void) | null = null;
   private lastStatsParams: {
     include_one_shot?: boolean;
     include_automated?: boolean;
   } = { include_one_shot: true };
-  private statsVersion = 0;
+  private statsRequest = 0;
+  private appliedStatsRequest = 0;
   private syncCompleteListeners: SyncCompleteListener[] = [];
   private statusHydrated = false;
   private pendingHydration = false;
@@ -191,7 +193,7 @@ class SyncStore {
     await this.loadStats();
   }
 
-  async loadStatus() {
+  async loadStatus(refreshStats = false) {
     try {
       const status = await SyncService.getApiV1SyncStatus();
       this.markRemoteReachable(true);
@@ -236,7 +238,7 @@ class SyncStore {
       } else if (changed && !isInitial) {
         await this.loadStats();
         this.notifySyncComplete();
-      } else if (shouldRetryStats) {
+      } else if (shouldRetryStats || refreshStats) {
         await this.loadStats();
       }
     } catch (error) {
@@ -247,8 +249,10 @@ class SyncStore {
 
   startPolling() {
     this.stopPolling();
+    // Remote imports can change totals without advancing the local sync time.
+    this.unsubscribeStats = events.subscribeDebounced(() => void this.loadStats());
     this.pollVisibilityHandler = () => {
-      if (!document.hidden) void this.loadStatus();
+      if (!document.hidden) void this.loadStatus(this.readOnly);
     };
     document.addEventListener("visibilitychange", this.pollVisibilityHandler);
     this.pollTimer = setInterval(() => {
@@ -258,6 +262,8 @@ class SyncStore {
   }
 
   stopPolling() {
+    this.unsubscribeStats?.();
+    this.unsubscribeStats = null;
     if (this.pollVisibilityHandler) {
       document.removeEventListener("visibilitychange", this.pollVisibilityHandler);
       this.pollVisibilityHandler = null;
@@ -268,22 +274,20 @@ class SyncStore {
     }
   }
 
-  async loadStats(params?: { include_one_shot?: boolean; include_automated?: boolean }) {
-    if (params !== undefined) {
-      this.lastStatsParams = params;
-    }
-    const version = ++this.statsVersion;
+  async loadStats(params = this.lastStatsParams) {
+    this.lastStatsParams = params;
+    const request = ++this.statsRequest;
     try {
-      const result = await MetadataService.getApiV1Stats(this.lastStatsParams);
-      if (this.statsVersion === version) {
-        this.stats = result;
-        this.clearBackendDegraded();
-        this.failedReads.stats = null;
-      }
+      const result = await MetadataService.getApiV1Stats(params);
+      if (params !== this.lastStatsParams || request < this.appliedStatsRequest) return;
+      this.appliedStatsRequest = request;
+      this.stats = result;
+      this.clearBackendDegraded();
+      this.failedReads.stats = null;
     } catch (error) {
-      if (this.statsVersion === version) {
-        this.markBackendFailure(error, "stats");
-      }
+      if (params !== this.lastStatsParams || request < this.appliedStatsRequest) return;
+      this.appliedStatsRequest = request;
+      this.markBackendFailure(error, "stats");
     }
   }
 

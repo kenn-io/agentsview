@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -672,6 +673,7 @@ func (db *DB) writeOneSessionBatchTx(
 	usageOnly bool,
 	prior *sessionCopyData,
 ) (int, error) {
+	start := time.Now()
 	upsertResult, err := db.upsertSessionBatchTx(ctx, tx, write)
 	if err != nil {
 		return 0, err
@@ -956,6 +958,23 @@ func (db *DB) writeOneSessionBatchTx(
 		return 0, err
 	}
 
+	if elapsed := time.Since(start); elapsed > slowOpThreshold {
+		mode, inserted := "append", len(msgs)
+		switch {
+		case !sessionExists:
+			mode = "initial"
+		case useDiff:
+			mode, inserted = "diff", len(diffPlan.inserts)
+		case replaceMessages:
+			mode = "replace"
+		}
+		var size int64
+		if write.Session.FileSize != nil {
+			size = *write.Session.FileSize
+		}
+		log.Printf("db: session batch agent=%s mode=%s bytes=%d messages=%d inserted=%d updated=%d duration=%s",
+			write.Session.Agent, mode, size, len(write.Messages), inserted, len(diffPlan.Updates), elapsed.Round(time.Millisecond))
+	}
 	if useDiff {
 		return len(write.Messages), nil
 	}

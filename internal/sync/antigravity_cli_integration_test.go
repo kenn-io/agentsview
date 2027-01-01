@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
@@ -414,7 +415,7 @@ func TestSyncEngineAntigravityCLI_SidecarUpdates(t *testing.T) {
 }
 
 func TestSyncEngineAntigravityCLI_SyncAllSinceReSyncsDBWalUpdate(t *testing.T) {
-	t.Parallel()
+	logs := testkit.CaptureLog(t)
 	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	uuid := "22222222-3333-4444-5555-777777777777"
 	sessionID := "antigravity-cli:" + uuid
@@ -438,6 +439,14 @@ func TestSyncEngineAntigravityCLI_SyncAllSinceReSyncsDBWalUpdate(t *testing.T) {
 	baseInfo, err := os.Stat(dbPath)
 	require.NoError(t, err)
 	baseMtime := baseInfo.ModTime()
+
+	// A changed SQLite page can require a fresh read of the steps, but an
+	// append must leave the archived prompt and its search index untouched.
+	for _, op := range []string{"UPDATE", "DELETE"} {
+		_, err := env.DB.Writer().Exec(t.Context(), "CREATE TRIGGER guard_"+op+" BEFORE "+op+` ON messages
+			WHEN OLD.ordinal = 0 BEGIN SELECT RAISE(ABORT, 'rewrote original prompt'); END`)
+		require.NoError(t, err)
+	}
 
 	writer := openAntigravityCLITestWALDB(t, dbPath)
 	defer writer.Close()
@@ -466,6 +475,7 @@ func TestSyncEngineAntigravityCLI_SyncAllSinceReSyncsDBWalUpdate(t *testing.T) {
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "Initial database prompt text", msgs[0].Content)
 	assert.Equal(t, "Assistant response from WAL text", msgs[1].Content)
+	testkit.AssertLogContains(t, logs, "full parse antigravity-cli", "new conversation", "conversation source changed")
 }
 
 func TestSyncEngineAntigravityCLI_MalformedSidecarFallback(t *testing.T) {

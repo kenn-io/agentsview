@@ -72,7 +72,7 @@ func (w *Writer) RecomputeSignalsFromDBWithHook(
 		update, findings := ComputeSignalsAndSecrets(projectedSession, msgs)
 		heapBytes := recomputeHeapBytes(msgs, findings)
 		var state db.SessionSignalState
-		if IsCodexFormatAgent(parser.AgentType(sess.Agent)) {
+		if maintainsSignals(parser.AgentType(sess.Agent)) {
 			state, err = buildSignalStateFromRows(
 				sessionID, msgs, extractToolCallRows(msgs),
 				expectedInputs.TranscriptRevision,

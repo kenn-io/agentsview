@@ -3,6 +3,7 @@ package db_test
 import (
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 
@@ -83,11 +84,14 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 		db.ConversationVisibleBackfillPendingKey,
 		db.ConversationUsageKeyBackfillPendingKey,
 		db.SessionGitBranchBackfillStatsKeyForTest,
+		db.ClaudeFastStatsKey,
 		"missing cursor index",
 		"missing cursor cache index",
 		"missing session activity index",
 		"missing pending signals index",
 		"narrow message count index",
+		"narrow recent activity index",
+		"narrow project branch index",
 		"narrow tool category index",
 		"missing message reporting hour index",
 		"missing tool reporting hour index",
@@ -104,6 +108,8 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			switch signal {
 			case db.ConversationVisibleBackfillPendingKey, db.ConversationUsageKeyBackfillPendingKey:
 				_, err = d.Writer().ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, signal)
+			case db.ClaudeFastStatsKey:
+				_, err = d.Writer().ExecContext(ctx, `INSERT OR REPLACE INTO stats(key, value) VALUES (?, 0)`, signal)
 			case db.SessionGitBranchBackfillStatsKeyForTest:
 				_, err = d.Writer().ExecContext(ctx, `DELETE FROM stats WHERE key = ?`, signal)
 			case "missing message reporting hour index":
@@ -126,6 +132,12 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 				_, err = d.Writer().ExecContext(ctx, narrowToolCategoryIndexSQL)
 			case "missing pending signals index":
 				_, err = d.Writer().ExecContext(ctx, `DROP INDEX idx_sessions_signals_pending`)
+			case "narrow recent activity index":
+				_, err = d.Writer().ExecContext(ctx, `DROP INDEX idx_sessions_recent_utc;
+					CREATE INDEX idx_sessions_recent_utc ON sessions(`+db.SQLiteInstant(db.ActivityCoalesceSQLite)+` DESC, id DESC)`)
+			case "narrow project branch index":
+				_, err = d.Writer().ExecContext(ctx, `DROP INDEX idx_sessions_project_git_branch;
+					CREATE INDEX idx_sessions_project_git_branch ON sessions(project, git_branch) WHERE git_branch != ''`)
 			case "narrow message count index":
 				_, err = d.Writer().ExecContext(ctx, `DROP INDEX idx_sessions_message_count; CREATE INDEX idx_sessions_message_count ON sessions(message_count)`)
 			}
@@ -133,17 +145,25 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			require.NoError(t, d.Close())
 			daemon, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, daemon.Close()) })
 			assert.True(t, daemon.DeferredMaintenancePending())
 			if signal == "narrow tool category index" {
 				coretest.RequireIndexColumns(t, daemon, "idx_tool_calls_session_category", []string{"session_id", "category"})
 			}
-			if signal == "narrow message count index" || signal == "narrow tool category index" {
+			if strings.HasPrefix(signal, "narrow ") {
 				require.NoError(t, daemon.RunDeferredMaintenance(ctx))
 				needed, err := db.DeferredMaintenanceNeededLockedForTest(daemon, ctx, daemon.Writer())
 				require.NoError(t, err)
 				assert.False(t, needed)
 			}
-			require.NoError(t, daemon.Close())
+			switch signal {
+			case "narrow recent activity index":
+				coretest.RequireIndexColumns(t, daemon, "idx_sessions_recent_utc", []string{coretest.IndexExpression, "id", "deleted_at", "message_count"})
+			case "narrow project branch index":
+				var columns string
+				require.NoError(t, daemon.Reader().QueryRow(ctx, "SELECT group_concat(name) FROM pragma_index_info('idx_sessions_project_git_branch')").Scan(&columns))
+				assert.ElementsMatch(t, db.SessionMessageCountIndexColumnsForTest, strings.Split(columns, ","))
+			}
 		})
 	}
 }

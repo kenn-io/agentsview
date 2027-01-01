@@ -18,6 +18,19 @@ import (
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
+// A fetched replacement may grow while keeping the old tail intact.
+// Only the no-checkpoint path below compares the whole stored prefix.
+func (fp *Processor) canTryIncremental(file parser.DiscoveredFile, checkpoint *db.ParserCheckpoint) bool {
+	if fp.Writer.ForceParse || fp.ForceFullParse {
+		return false
+	}
+	if !file.ForceFullParse {
+		return true
+	}
+	return file.VerifyAppend && checkpoint == nil && strings.HasSuffix(file.Path, ".jsonl") &&
+		(file.Agent == parser.AgentClaude || sessionwrite.IsCodexFormatAgent(file.Agent))
+}
+
 // TryProviderIncrementalAppend reproduces the legacy incremental-append
 // sync path for a provider-authoritative agent that supports append-only
 // incremental parsing (Claude or Codex). The provider owns the byte-offset parse
@@ -44,7 +57,7 @@ func (fp *Processor) TryProviderIncrementalAppend(
 	// A per-file ForceParse keeps Claude on its incremental path; Codex is the
 	// explicit exception below because a single-session refresh must rebuild
 	// head-derived metadata.
-	if fp.Writer.ForceParse || fp.ForceFullParse || file.ForceFullParse {
+	if !fp.canTryIncremental(file, checkpoint) {
 		return Result{}, false
 	}
 	if provider.Capabilities().Source.IncrementalAppend !=
@@ -75,7 +88,7 @@ func (fp *Processor) TryProviderIncrementalAppend(
 			return Result{FullParseReason: "Codex fork source"}, false
 		}
 	}
-	if path == "" {
+	if path == "" || file.VerifyAppend && path != file.Path {
 		return Result{}, false
 	}
 	// Codex-format incremental parsing intentionally preserves head-derived
@@ -112,6 +125,7 @@ func (fp *Processor) TryProviderIncrementalAppend(
 		return Result{ForceReplace: true, FullParseReason: "source shrank after fingerprint"}, false
 	}
 	var prefixReserved, prefixNeeded bool
+	var prLinks []parser.PRLink
 	var sidecarSizes map[string]int64
 	parseFn := func(
 		_ string, inc *db.IncrementalInfo,
@@ -121,38 +135,48 @@ func (fp *Processor) TryProviderIncrementalAppend(
 		var stored claudeAppendState
 		if provider.Definition().Type == parser.AgentClaude {
 			var serr error
-			if stored, serr = fp.claudeStoredAppendState(ctx, inc); serr != nil {
+			if stored, serr = fp.claudeStoredAppendState(ctx, path, inc); serr != nil {
 				return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, serr
 			}
 		}
-		outcome, status, perr := provider.ParseIncremental(
-			ctx,
-			parser.IncrementalRequest{
-				Source:                    source,
-				Fingerprint:               fingerprint,
-				SessionID:                 inc.ID,
-				Offset:                    inc.FileSize,
-				StartOrdinal:              inc.NextOrdinal,
-				Machine:                   inc.Machine,
-				Seed:                      seed,
-				ForbidPrefixRescan:        !prefixReserved,
-				LastEntryUUID:             inc.LastEntryUUID,
-				StoredAgentLabel:          inc.AgentLabel,
-				StoredEntrypoint:          inc.Entrypoint,
-				StoredSessionKind:         inc.SessionKind,
-				StoredUserMessageCount:    inc.UserMsgCount,
-				StoredClaudeLinearParse:   inc.ClaudeLinearParse,
-				StoredLastClaudeMessageID: stored.lastMessageID,
-				StoredTailTimestamp:       stored.tailTimestamp,
-				StoredSessionName:         stored.sessionName,
-				StoredPRLinks:             stored.prLinks,
-				StoredPendingUsageOrdinal: inc.PendingUsageOrdinal,
-				StoredReasoningOrdinal:    inc.NewestReasoningUsageOrdinal,
-				StoredUsageTargetsExact:   inc.UsageTargetsExact,
+		req := parser.IncrementalRequest{
+			Source:                    source,
+			Fingerprint:               fingerprint,
+			SessionID:                 inc.ID,
+			Offset:                    inc.FileSize,
+			StartOrdinal:              inc.NextOrdinal,
+			Machine:                   inc.Machine,
+			Seed:                      seed,
+			ForbidPrefixRescan:        !prefixReserved,
+			LastEntryUUID:             inc.LastEntryUUID,
+			StoredAgentLabel:          inc.AgentLabel,
+			StoredEntrypoint:          inc.Entrypoint,
+			StoredSessionKind:         inc.SessionKind,
+			StoredUserMessageCount:    inc.UserMsgCount,
+			StoredClaudeLinearParse:   inc.ClaudeLinearParse,
+			StoredLastClaudeMessageID: stored.lastMessageID,
+			StoredTailTimestamp:       stored.tailTimestamp,
+			StoredSessionName:         stored.sessionName,
+			StoredPRLinks:             stored.prLinks,
+			StoredPendingUsageOrdinal: inc.PendingUsageOrdinal,
+			StoredReasoningOrdinal:    inc.NewestReasoningUsageOrdinal,
+			StoredUsageTargetsExact:   inc.UsageTargetsExact,
 
-				PersistedToolResultSizes: sidecarSizes,
-			},
-		)
+			PersistedToolResultSizes: sidecarSizes,
+		}
+		if sessionwrite.IsCodexFormatAgent(providerAgent) {
+			if !fp.Writer.DB.ArchiveContent().OmitsToolContent() {
+				req.StoredCommand = func(id string) (*parser.ParsedToolCallPosition, bool, error) {
+					return fp.Writer.DB.StoredCommandExit(ctx, inc.ID, id)
+				}
+			}
+			if inc.UsageTargetsExact {
+				req.EarlierUsageTarget = func(before int) (*int, error) {
+					return fp.Writer.DB.EarlierPendingUsageOrdinal(ctx, inc.ID, before)
+				}
+			}
+		}
+		outcome, status, perr := provider.ParseIncremental(ctx, req)
 		if perr != nil {
 			prefixNeeded = errors.Is(perr, parser.ErrIncrementalPrefixNotReserved)
 			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, perr
@@ -174,6 +198,12 @@ func (fp *Processor) TryProviderIncrementalAppend(
 		case parser.IncrementalNoNewData:
 			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, nil
 		default:
+			if providerAgent == parser.AgentClaude {
+				prLinks = outcome.PRLinks
+				// Progress records can already have advanced the session end
+				// beyond both the last message and this entire append.
+				outcome.EndedAt = parser.LaterTime(outcome.EndedAt, stored.endedAt)
+			}
 			var terminationStatus *string
 			if outcome.TerminationStatus != nil {
 				status := string(*outcome.TerminationStatus)
@@ -195,10 +225,14 @@ func (fp *Processor) TryProviderIncrementalAppend(
 		currentHash = fingerprint.Hash
 	}
 	run := func() (Result, bool) {
-		return fp.tryIncrementalJSONL(
+		result, ok := fp.tryIncrementalJSONL(
 			ctx, file, info, fingerprint.Size, file.Agent, parseFn,
 			checkpoint, fullHash, hashState, currentHash, metaTitleChanged, prefixReserved, &sidecarSizes,
 		)
+		if ok && result.Incremental != nil {
+			result.Incremental.PRLinks = prLinks
+		}
+		return result, ok
 	}
 	// A cursor-cache miss is reported before any prefix read, so the small
 	// tail lease is released and the retry reserves for the rescan.
@@ -241,6 +275,7 @@ func (fp *Processor) sourceOnlyTouched(
 type claudeAppendState struct {
 	lastMessageID *string
 	tailTimestamp time.Time
+	endedAt       time.Time
 	sessionName   *string
 	prLinks       map[string]struct{}
 }
@@ -249,19 +284,29 @@ type claudeAppendState struct {
 // detection, plus the tail time, PR links, and session name. Usage archives
 // need the session end time, since they drop trailing hook rows.
 func (fp *Processor) claudeStoredAppendState(
-	ctx context.Context, inc *db.IncrementalInfo,
+	ctx context.Context, path string, inc *db.IncrementalInfo,
 ) (claudeAppendState, error) {
+	// The sole active session can be a surviving in-file fork. It
+	// cannot consume the main session's updates, even if delegation
+	// gives both sessions the same relationship type.
+	if inc.ID != sessionwrite.ApplyIDPrefixToID(fp.Writer.IDPrefix, ClaudeSessionIDFromPath(path)) {
+		return claudeAppendState{}, parser.IncrementalFullParse("Claude fork source")
+	}
 	id := fp.Writer.DB.LastClaudeMessageID(ctx, inc.ID)
 	state := claudeAppendState{lastMessageID: &id}
-	var tailTimestamp string
+	var tailTimestamp, endedAt string
 	terr := fp.Writer.DB.Reader().QueryRow(ctx, `
-		SELECT COALESCE((SELECT NULLIF(ended_at, '') FROM sessions WHERE id = ? AND ?),
-		 (SELECT timestamp FROM messages WHERE session_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 1), '')`,
-		inc.ID, fp.Writer.DB.ArchiveContent().UsageOnly(), inc.ID, inc.NextOrdinal).Scan(&tailTimestamp)
+		SELECT COALESCE(ended_at, ''), COALESCE((SELECT timestamp FROM messages
+		 WHERE session_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 1), '')
+		FROM sessions WHERE id = ?`, inc.ID, inc.NextOrdinal, inc.ID).Scan(&endedAt, &tailTimestamp)
 	if terr != nil && !errors.Is(terr, sql.ErrNoRows) {
 		return state, parser.IncrementalFullParse("cannot read stored tail timestamp")
 	}
 	state.tailTimestamp, _ = db.ParseStoredTimestamp(tailTimestamp)
+	state.endedAt, _ = db.ParseStoredTimestamp(endedAt)
+	if fp.Writer.DB.ArchiveContent().UsageOnly() && !state.endedAt.IsZero() {
+		state.tailTimestamp = state.endedAt
+	}
 	links, lerr := fp.Writer.DB.GetSessionPRLinkURLs(ctx, inc.ID)
 	if lerr != nil {
 		return state, fmt.Errorf("read stored Claude pr links: %w", lerr)
@@ -359,7 +404,7 @@ func (fp *Processor) tryIncrementalJSONL(
 	rebuildsPrefix bool,
 	sidecarSizes *map[string]int64,
 ) (Result, bool) {
-	if fp.Writer.ForceParse || fp.ForceFullParse || file.ForceFullParse {
+	if !fp.canTryIncremental(file, checkpoint) {
 		// Parse-diff and explicit full imports never produce append deltas.
 		return Result{}, false
 	}
@@ -468,7 +513,7 @@ func (fp *Processor) tryIncrementalJSONL(
 		}
 		// Equal times mean an earlier gate declined this row on purpose: an
 		// explicit refresh, or stored metadata that needs repair.
-		if !file.ForceParse && inc.FileMtime != info.ModTime().UnixNano() &&
+		if !file.ForceParse && !file.ForceFullParse && inc.FileMtime != info.ModTime().UnixNano() &&
 			inc.Project != "" && !parser.NeedsProjectReparse(inc.Project) &&
 			fp.sourceOnlyTouched(ctx, file.Path, info, inc.ID, currentHash) {
 			return Result{Skip: true, contentVerified: true}, true

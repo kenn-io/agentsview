@@ -101,13 +101,23 @@ var dropSubstringBuildSQL = append(slices.Clone(dropSubstringBuildTriggersSQL),
 	"DELETE FROM stats WHERE key='"+substringBuildCursorKey+"'",
 )
 
-var DropSubstringIndexSQL = append(slices.Clone(dropSubstringBuildSQL),
+var dropLiveSubstringIndexSQL = append(slices.Clone(dropSubstringBuildSQL),
 	"DROP TRIGGER IF EXISTS messages_trigram_ai",
 	"DROP TRIGGER IF EXISTS messages_trigram_ad",
 	"DROP TRIGGER IF EXISTS messages_trigram_au",
 	"DROP TABLE IF EXISTS message_trigram_fts",
 	"DROP TABLE IF EXISTS thinking_trigram_fts",
 	"DROP VIEW IF EXISTS message_trigram_source",
+)
+
+// Interrupted builds use the same source view as the completed indexes.
+var substringTables = []string{"message_trigram_fts", "thinking_trigram_fts", "message_trigram_build", "thinking_trigram_build"}
+
+var DropSubstringIndexSQL = append(slices.Clone(dropLiveSubstringIndexSQL),
+	"DROP TABLE IF EXISTS message_trigram_fts_retired_data",
+	"DROP TABLE IF EXISTS thinking_trigram_fts_retired_data",
+	"DROP TABLE IF EXISTS message_trigram_build_retired_data",
+	"DROP TABLE IF EXISTS thinking_trigram_build_retired_data",
 )
 
 const (
@@ -221,6 +231,11 @@ func newerToolIndex(state sql.NullString) bool {
 }
 
 func dropToolIndexTx(ctx context.Context, tx *sql.Tx) error {
+	for _, f := range ToolSubstringFields {
+		if err := detachFTSData(ctx, tx, f.Index, f.Index); err != nil {
+			return err
+		}
+	}
 	for _, stmt := range DropToolSubstringSQL() {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return err
@@ -385,6 +400,11 @@ func BuildToolSubstringBatch(ctx context.Context, w *WriteHandle, builder *toolS
 	// wait for the latest committed state instead of upgrading a stale snapshot.
 	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", ToolSubstringStateKey); err != nil {
 		return false, err
+	}
+	if cleaned, err := deleteRetiredFTSBatchTx(ctx, tx, "tool_input_trigram_fts", "tool_result_trigram_fts", "tool_event_trigram_fts", SessionNameIndexTable); err != nil {
+		return false, err
+	} else if cleaned {
+		return false, tx.Commit()
 	}
 	if built, err := buildSessionNameBatchTx(ctx, tx); err != nil {
 		return false, err
@@ -706,17 +726,27 @@ func buildSubstringIndexBatch(ctx context.Context, w *WriteHandle) (done bool, e
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if cleaned, err := deleteRetiredFTSBatchTx(ctx, tx, substringTables...); err != nil {
+		return false, err
+	} else if cleaned {
+		return false, tx.Commit()
+	}
 	var legacy bool
 	if err := tx.QueryRowContext(ctx, "SELECT "+legacySubstringViewSQL).Scan(&legacy); err != nil {
 		return false, err
 	}
 	if legacy {
-		// An unfinished build also uses the old source view and triggers.
-		for _, stmt := range DropSubstringIndexSQL {
+		for _, table := range substringTables {
+			if err := detachFTSData(ctx, tx, table, table); err != nil {
+				return false, err
+			}
+		}
+		for _, stmt := range dropLiveSubstringIndexSQL {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return false, fmt.Errorf("retiring raw message trigram index: %w", err)
 			}
 		}
+		return false, tx.Commit()
 	}
 	started, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO stats(key, value) VALUES(?, 0)", substringBuildCursorKey)
 	if err != nil {
@@ -734,7 +764,8 @@ func buildSubstringIndexBatch(ctx context.Context, w *WriteHandle) (done bool, e
 	if err := tx.QueryRowContext(ctx, "SELECT value FROM stats WHERE key=?", substringBuildCursorKey).Scan(&after); err != nil {
 		return false, err
 	}
-	last, err := substringBatchEndTx(ctx, tx, after)
+	last, err := substringBatchEndTx(ctx, tx, after, `SELECT id, octet_length(COALESCE(dialogue_text, content)) + octet_length(thinking_text)
+		FROM messages WHERE id > ? ORDER BY id LIMIT ?`)
 	if err != nil {
 		return false, err
 	}
@@ -768,10 +799,8 @@ func buildSubstringIndexBatch(ctx context.Context, w *WriteHandle) (done bool, e
 // substringBatchEndTx returns the last message ID of the batch after the given
 // ID, or that ID when no message is left. The limits match the tool index, and
 // a larger message gets a batch of its own.
-func substringBatchEndTx(ctx context.Context, tx *sql.Tx, after int64) (int64, error) {
-	// octet_length reads the record header without loading overflow pages.
-	rows, err := tx.QueryContext(ctx, `SELECT id, octet_length(COALESCE(dialogue_text, content)) + octet_length(thinking_text)
-		FROM messages WHERE id > ? ORDER BY id LIMIT ?`, after, ToolSubstringBatchRows)
+func substringBatchEndTx(ctx context.Context, tx *sql.Tx, after int64, query string) (int64, error) {
+	rows, err := tx.QueryContext(ctx, query, after, ToolSubstringBatchRows)
 	if err != nil {
 		return 0, err
 	}

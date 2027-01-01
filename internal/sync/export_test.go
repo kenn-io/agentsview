@@ -62,3 +62,6 @@ func EngineWriter(e *Engine) *sessionwrite.Writer { return e.writer }
 // EngineProcessor returns the source processor, so a test can process one
 // source without a sync.
 func EngineProcessor(e *Engine) *sourcefile.Processor { return &e.files }
+
+// SetPendingBatchLimit lets integration tests interrupt an import after a commit.
+func SetPendingBatchLimit(e *Engine, n int) { e.pendingBatchOverride = n }

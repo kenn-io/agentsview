@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/vectors"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -226,18 +227,45 @@ func ConsumeDaemonPushEvents[T, P any](stream *runtime.Stream[[]byte], onProgres
 	return result, nil
 }
 
+// daemonDataVersionTooNewError preserves the daemon's formatted error text
+// while letting callers recognize *db.DataVersionTooNewError via errors.As /
+// db.IsDataVersionTooNew across the HTTP/SSE transport boundary.
+type daemonDataVersionTooNewError struct {
+	message string
+	cause   *db.DataVersionTooNewError
+}
+
+func (e *daemonDataVersionTooNewError) Error() string { return e.message }
+func (e *daemonDataVersionTooNewError) Unwrap() error { return e.cause }
+
 // daemonPushError marks err as a push that never started when the daemon's
 // error body sets push_started to false. Older daemons omit the field; then
 // startedByDefault decides. A rejected request never started a push, and an
 // error streamed after the daemon accepted the push may come from one that
-// did.
+// did. It also restores *db.DataVersionTooNewError when the daemon sends
+// machine-readable version-mismatch metadata.
 func daemonPushError(err error, body []byte, startedByDefault bool) error {
 	var status struct {
-		PushStarted *bool `json:"push_started"`
+		PushStarted       *bool `json:"push_started"`
+		DataVersionTooNew *struct {
+			DatabaseVersion int `json:"database_version"`
+			BinaryVersion   int `json:"binary_version"`
+		} `json:"data_version_too_new"`
 	}
 	started := startedByDefault
-	if json.Unmarshal(body, &status) == nil && status.PushStarted != nil {
-		started = *status.PushStarted
+	if json.Unmarshal(body, &status) == nil {
+		if status.PushStarted != nil {
+			started = *status.PushStarted
+		}
+		if status.DataVersionTooNew != nil && status.DataVersionTooNew.DatabaseVersion > 0 {
+			err = &daemonDataVersionTooNewError{
+				message: err.Error(),
+				cause: &db.DataVersionTooNewError{
+					DatabaseVersion: status.DataVersionTooNew.DatabaseVersion,
+					BinaryVersion:   status.DataVersionTooNew.BinaryVersion,
+				},
+			}
+		}
 	}
 	return startedIf(started, err)
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -663,9 +664,17 @@ func forceFullParseJournalPhysicalPaths(
 	layout importLayout,
 	journal MirrorChangeJournal,
 ) map[string]struct{} {
-	return journalPhysicalPaths(layout, journal, func(entry MirrorChangeEntry) bool {
+	forced := journalPhysicalPaths(layout, journal, func(entry MirrorChangeEntry) bool {
 		return entry.ForceFullParse
 	})
+	// The remote can move or delete a file after listing it. No source owns the
+	// missing file, so it would select all sources of its agent. Rereading those
+	// can take longer than a sync may run, and the next sync would start over.
+	maps.DeleteFunc(forced, func(path string, _ struct{}) bool {
+		_, err := os.Lstat(path)
+		return errors.Is(err, os.ErrNotExist)
+	})
+	return forced
 }
 
 func journalPhysicalPaths(

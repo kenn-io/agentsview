@@ -13,7 +13,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 type SessionModelUsage struct {
@@ -413,9 +412,7 @@ func scanSessionExportMessageUsage(
 		r.Ts = m.StartedAt
 	}
 	if r.tokenJSON != "" {
-		r.tokens = usagefacts.ParseTokenUsage(r.tokenJSON)
-		r.tokensParsed = true
-		r.Cost, r.CostStatus = recordedCost(r.tokens)
+		parseMessageUsage(&r)
 		r.tokenJSON = ""
 	}
 	return r, true, nil

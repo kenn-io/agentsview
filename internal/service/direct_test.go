@@ -823,7 +823,9 @@ func TestDirectBackend_Sync_AmbiguousPath_ReturnsListedIDs(t *testing.T) {
 	svc := service.NewDirectBackend(d, engine)
 
 	path := filepath.Join(root, "proj", "forked-session.jsonl")
-	for _, id := range []string{"fork-a", "fork-b"} {
+	// The file is gone. Its basename identifies the main session, but
+	// both forks also belong to the same archived path.
+	for _, id := range []string{"forked-session", "fork-a", "fork-b"} {
 		require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 			ID:       id,
 			Project:  "proj",
@@ -838,8 +840,9 @@ func TestDirectBackend_Sync_AmbiguousPath_ReturnsListedIDs(t *testing.T) {
 	})
 	require.Error(t, err)
 	msg := err.Error()
-	assert.Contains(t, msg, "2 sessions found",
+	assert.Contains(t, msg, "3 sessions found",
 		"error should state the ambiguity count")
+	assert.Regexp(t, `[\[ ]forked-session[\] ]`, msg)
 	assert.Contains(t, msg, "fork-a")
 	assert.Contains(t, msg, "fork-b")
 	assert.Contains(t, msg, "session sync <id>",

@@ -504,8 +504,25 @@ func NewSearcherAdapter(ix *vector.Index, enc kitvec.EncodeFunc, space embedmode
 
 // SemanticReadiness inspects generation metadata without encoding a query.
 func (a searcherAdapter) SemanticReadiness(
-	ctx context.Context,
+	ctx context.Context, counts bool,
 ) (db.SemanticReadiness, error) {
+	if !counts {
+		fingerprint, ok, err := a.ix.ActiveFingerprint(ctx)
+		if err != nil {
+			return db.SemanticReadiness{}, err
+		}
+		if !ok {
+			return db.SemanticReadiness{State: "unavailable", Reason: "no_active_generation"}, nil
+		}
+		matches, err := a.space.Matches(fingerprint)
+		if err != nil {
+			return db.SemanticReadiness{}, err
+		}
+		if !matches {
+			return db.SemanticReadiness{State: "unavailable", Reason: "configuration_mismatch"}, nil
+		}
+		return db.SemanticReadiness{State: "unknown", Reason: "counts_unavailable"}, nil
+	}
 	generations, err := a.ix.Generations(ctx)
 	if err != nil {
 		return db.SemanticReadiness{}, err

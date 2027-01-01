@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"database/sql"
+	"testing"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 )
@@ -26,6 +28,7 @@ const (
 	SourceFreshnessSessionsQueryForTest               = sourceFreshnessSessionsQuery
 	SqliteSessionIDTailExprForTest                    = sqliteSessionIDTailExpr
 	StagedAttachNameForTest                           = stagedAttachName
+	MessageFTSBatchSQLForTest                         = messageFTSBatchSQL
 	SubstringBuildCursorKeyForTest                    = substringBuildCursorKey
 	ToolCallFieldBackfillStatsKeyForTest              = toolCallFieldBackfillStatsKey
 	ToolCallFilesSelectForTest                        = toolCallFilesSelect
@@ -70,6 +73,7 @@ var (
 	RefreshDialogueFTSForTest                           = refreshDialogueFTS
 	SearchRecencyIndexColumnsForTest                    = searchRecencyIndexColumns
 	SessionMessageCountIndexColumnsForTest              = sessionMessageCountIndexColumns
+	SessionParentIndexColumnsForTest                    = sessionParentIndexColumns
 	SetWriterStepForTest                                = (*writerMutex).setStep
 	ShouldRunToolCallFieldBackfillLockedForTest         = (*DB).shouldRunToolCallFieldBackfillLocked
 	SourcePathPrefixBoundsForTest                       = sourcePathPrefixBounds
@@ -214,4 +218,11 @@ func (t *WALStallTrackerForTest) Observe(p WALProgressForTest) (WALStallForTest,
 
 func (db *DB) StampUnaffectedSessionsForTest(ctx context.Context, ids []string, from int) (bool, error) {
 	return db.stampUnaffectedSessions(ctx, ids, from)
+}
+
+func ShortenBackupDrainForTest(t *testing.T) {
+	t.Helper()
+	drain, retry := backupDrainTimeout, backupDrainRetryDelay
+	backupDrainTimeout, backupDrainRetryDelay = 10*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { backupDrainTimeout, backupDrainRetryDelay = drain, retry })
 }

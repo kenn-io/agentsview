@@ -587,7 +587,7 @@ func (fp *Processor) ProviderFreshDigestSourceCurrentInDB(ctx context.Context,
 		if !active {
 			continue
 		}
-		if parser.NeedsProjectReparse(project) {
+		if fp.projectNeedsRepair(ctx, owned, lookupPath, project) {
 			return false
 		}
 		if dataVersion < db.CurrentDataVersion() {

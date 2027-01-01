@@ -679,7 +679,7 @@ func (m *UsageCacheManager) AcquireGeneration(
 }
 
 // AcquireExistingGeneration returns an already-open generation for databaseID
-// without creating or opening any cache files on disk.
+// without waiting for another caller to open or seed a cache.
 func (m *UsageCacheManager) AcquireExistingGeneration(
 	databaseID string,
 ) (*UsageCache, func(), bool) {
@@ -687,10 +687,9 @@ func (m *UsageCacheManager) AcquireExistingGeneration(
 		return nil, nil, false
 	}
 	databaseID = strings.TrimSpace(databaseID)
-	if databaseID == "" {
+	if databaseID == "" || !m.mu.TryLock() {
 		return nil, nil, false
 	}
-	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
 		return nil, nil, false
@@ -776,7 +775,12 @@ func (m *UsageCacheManager) openPersistentGeneration(
 		return nil, probe.Err
 	}
 	if !probe.Exists {
-		cache, published, err := publishUsageCache(ctx, m.archivePath, path, databaseID)
+		// External sources have a cache directory but no SQLite archive to attach.
+		archivePath := m.archivePath
+		if m.archive != nil {
+			archivePath = m.archive.Path()
+		}
+		cache, published, err := publishUsageCache(ctx, archivePath, path, databaseID)
 		if err != nil {
 			return nil, err
 		}

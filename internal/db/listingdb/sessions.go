@@ -329,7 +329,7 @@ func (store *Listing) GetSidebarSessionIndex(
 			user_message_count,
 			transcript_revision,
 			is_automated,
-			INSTR(COALESCE(first_message, ''), '<teammate-message') > 0
+			` + db.SidebarTeammateSQL + `
 		FROM sessions
 		WHERE ` + where + `
 		ORDER BY ` + db.SQLiteInstant(db.ActivityCoalesceSQLite) + ` DESC, id DESC`
@@ -421,25 +421,24 @@ func sidebarRootPageQuery(f db.SessionFilter, cur db.SessionCursor, predicates s
 			pageBuilder.Add(cur.ID) + ")"
 	}
 	query := `
-		WITH RECURSIVE root_candidates(id) AS (
-			SELECT id
+		WITH RECURSIVE root_candidates(id, activity) AS (
+			SELECT id, ` + db.SQLiteInstant(db.ActivityCoalesceSQLite) + `
 			FROM sessions
 			WHERE ` + predicates.rootWhere + `
 		),
-		tree(root_id, id) AS (
-			SELECT id, id FROM root_candidates
+		tree(root_id, id, activity) AS (
+			SELECT id, id, activity FROM root_candidates
 			UNION
-			SELECT t.root_id, s.id
+			SELECT t.root_id, s.id, ` + sidebarActivityExprSQLiteS + `
 			FROM tree t
 			CROSS JOIN sessions s ON s.parent_session_id = t.id
 			WHERE ` + predicates.treeMemberWhere + `
 		)
 		` + sidebarStarredRootCTE(f.Starred) + `,
 		root_activity(id, activity) AS (
-			SELECT t.root_id AS id, MAX(` + sidebarActivityExprSQLiteS + `) AS activity
+			SELECT t.root_id AS id, MAX(t.activity) AS activity
 			FROM tree t
 			` + sidebarStarredRootJoin(f.Starred) + `
-			JOIN sessions s ON s.id = t.id
 			GROUP BY t.root_id
 		)
 		SELECT id, activity
@@ -492,29 +491,29 @@ func sidebarRecentRootsQuery(f db.SessionFilter, predicates sidebarPredicates, w
 			FROM up CROSS JOIN sessions s INDEXED BY sqlite_autoindex_sessions_1 ON s.id = up.node_id
 			WHERE s.parent_session_id IS NOT NULL AND %s
 		),
-		root_candidates(id) AS (
-			SELECT sessions.id
+		root_candidates(id, activity) AS (
+			SELECT sessions.id, %s
 			FROM up CROSS JOIN sessions ON sessions.id = up.node_id
 			WHERE %s
 		),
-		tree(root_id, id) AS (
-			SELECT id, id FROM root_candidates
+		tree(root_id, id, activity) AS (
+			SELECT id, id, activity FROM root_candidates
 			UNION
-			SELECT t.root_id, s.id
+			SELECT t.root_id, s.id, `+sidebarActivityExprSQLiteS+`
 			FROM tree t
 			CROSS JOIN sessions s ON s.parent_session_id = t.id
 			WHERE %s
 		),
 		root_activity(id, activity) AS (
-			SELECT t.root_id, MAX(%s)
-			FROM tree t JOIN sessions s ON s.id = t.id
+			SELECT t.root_id, MAX(t.activity)
+			FROM tree t
 			GROUP BY t.root_id
 		)
 		SELECT root_activity.id, root_activity.activity, boundary.activity IS NULL
 		FROM boundary LEFT JOIN root_activity ON (boundary.activity IS NULL OR root_activity.activity > boundary.activity)%s
 		ORDER BY root_activity.activity DESC, root_activity.id DESC`, bound, activity, sidebarRecentWhere(f), recentBound, activity, window, window,
-		predicates.treeMemberWhere, predicates.rootWhere,
-		predicates.treeMemberWhere, sidebarActivityExprSQLiteS, rootBound)
+		predicates.treeMemberWhere, activity, predicates.rootWhere,
+		predicates.treeMemberWhere, rootBound)
 }
 
 // A nil result asks the caller to use the full root query after two probes.
@@ -585,53 +584,40 @@ func sidebarStarredRootCountQuery(predicates sidebarPredicates) string {
 }
 
 func sidebarTreePageQuery(predicates sidebarPredicates, cteParts []string) string {
+	// A session reached from multiple roots has identical fields except for
+	// ord. UNION breaks cycles; MIN places the session under its first root.
+	const fields = `s.id, s.parent_session_id, s.relationship_type, s.project,
+			s.machine, s.agent, s.agent_label, s.entrypoint, s.session_kind,
+			COALESCE(s.display_name, s.session_name) AS display_name,
+			s.started_at, s.ended_at, s.created_at, s.termination_status,
+			s.message_count, s.user_message_count, s.transcript_revision,
+			s.is_automated, ` + db.SidebarTeammateSQL + ` AS teammate`
 	return `
 		WITH RECURSIVE root_page(id, ord) AS (
 			` + strings.Join(cteParts, "\n") + `
 		),
-		tree(id, ord) AS (
-			SELECT id, ord FROM root_page
+		tree AS (
+			SELECT r.ord, ` + fields + `
+			FROM root_page r CROSS JOIN sessions s ON s.id = r.id
 			UNION
-			SELECT s.id, t.ord
+			SELECT t.ord, ` + fields + `
 			FROM tree t
 			CROSS JOIN sessions s ON s.parent_session_id = t.id
 			WHERE ` + predicates.treeMemberWhere + `
-		),
-		ranked_tree(id, ord) AS (
-			SELECT id, MIN(ord) AS ord
-			FROM tree
-			GROUP BY id
 		)
 		SELECT
-			s.id,
-			s.parent_session_id,
-			s.relationship_type,
-			s.project,
+			s.id, s.parent_session_id, s.relationship_type, s.project,
 			EXISTS (
 				SELECT 1 FROM session_project_assignments spa
 				WHERE spa.session_id = s.id AND spa.inherited = 0
 			) AS project_assigned,
-			s.machine,
-			s.agent,
-			s.agent_label,
-			s.entrypoint,
-			s.session_kind,
-			COALESCE(s.display_name, s.session_name) AS display_name,
-			s.started_at,
-			s.ended_at,
-			s.created_at,
-			s.termination_status,
-			s.message_count,
-			s.user_message_count,
-			s.transcript_revision,
-			s.is_automated,
-			INSTR(COALESCE(s.first_message, ''), '<teammate-message') > 0
-		FROM sessions s
-		JOIN ranked_tree t ON s.id = t.id
-		ORDER BY
-			t.ord ASC,
-			` + sidebarActivityExprSQLiteS + ` DESC,
-			s.id DESC`
+			s.machine, s.agent, s.agent_label, s.entrypoint, s.session_kind,
+			s.display_name, s.started_at, s.ended_at, s.created_at,
+			s.termination_status, s.message_count, s.user_message_count,
+			s.transcript_revision, s.is_automated, s.teammate
+		FROM tree s
+		GROUP BY s.id
+		ORDER BY MIN(s.ord), ` + sidebarActivityExprSQLiteS + ` DESC, s.id DESC`
 }
 
 func (store *Listing) getSidebarSessionIndexPage(

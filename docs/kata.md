@@ -26,7 +26,9 @@ timeout = "10s"
 ```
 
 - Leave `endpoint` empty to use `kata daemon locate --json`, Kata's own
-  discovery command. That command may start a stopped local daemon.
+  discovery command. AgentsView runs it from a neutral directory so a
+  repository's `.kata.local.toml` cannot redirect filing to another team's
+  Kata. That command may start a stopped local daemon.
 - For HTTPS endpoints, set either `token_env` or `token_file`, not both.
   `token_file` points to a private file holding the token; see
   [Read secrets from files](/docs/configuration/#read-secrets-from-files). Use
@@ -95,10 +97,11 @@ agentsview friction unlink <fingerprint>
   pattern again returns its existing link. If Kata returns more than one
   candidate, filing stops so you can pick one with `friction link`.
 - Pass `--dry-run` to print the issue without contacting Kata.
-- The issue title and body describe the pattern's most recent finding on the last
-  day it was seen, along with how often it recurred. Before anything leaves the
-  machine, AgentsView masks secrets and shortens home directories to `~`. When
-  `public_url` is set, the body includes links to the session and the digest.
+- The issue title and body describe the pattern's most recent finding on the
+  last day it was seen, along with how often it recurred. Before anything
+  leaves the machine, AgentsView masks secrets and shortens home directories
+  to `~`. When `public_url` is set, the body includes links to the session and
+  the digest.
 - You can file corrections, errors, workarounds, deferrals, and patterns.
   Frustration quotes the user and interruptions carry no text, so neither is
   filed.
