@@ -72,6 +72,31 @@ func TestCodexPromptPRLinks(t *testing.T) {
 	assert.Equal(t, []string{"https://github.com/owner/repo/pull/123"}, storedPRURLs(t, env.DB, "codex:"+id))
 }
 
+func TestClaudePRLinkOrderAcrossAppends(t *testing.T) {
+	t.Parallel()
+	const id = "link-order"
+	const base = "https://github.com/example/project/pull/"
+	initial := testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("Inspect the changes", syncenv.TsZero),
+		`{"type":"assistant","timestamp":"2024-01-01T00:00:01Z","message":{"content":[{"type":"tool_use","name":"Bash","id":"check","input":{"command":"gh pr view 5 -R example/project"}}]}}`,
+	)
+	added := testjsonl.JoinJSONL(
+		`{"type":"pr-link","prNumber":7,"prRepository":"example/project","prUrl":"`+base+`7"}`,
+		testjsonl.ClaudeUserJSON("Now check "+base+"3", "2024-01-01T00:00:03Z"),
+	)
+	env := syncenv.Setup(t)
+	path := env.WriteClaudeSession(t, "project", id+".jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, []string{base + "5"}, storedPRURLs(t, env.DB, id))
+	appendClaudeSplitLines(t, path, added)
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
+	fresh := syncenv.Setup(t)
+	fresh.WriteClaudeSession(t, "project", id+".jsonl", initial+added)
+	require.Equal(t, 1, fresh.Engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, []string{base + "7", base + "3", base + "5"}, storedPRURLs(t, fresh.DB, id))
+	require.Equal(t, storedPRURLs(t, fresh.DB, id), storedPRURLs(t, env.DB, id))
+}
+
 func TestIncrementalSync_PromptPRLinks(t *testing.T) {
 	t.Parallel()
 	env := syncenv.Setup(t)
