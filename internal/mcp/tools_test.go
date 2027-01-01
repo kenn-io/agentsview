@@ -2953,15 +2953,43 @@ func TestSearchContent_LexicalChildScope(t *testing.T) {
 	}
 }
 
+func TestSearchContent_RequireBothNeedsHybrid(t *testing.T) {
+	t.Parallel()
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "s1", "project")
+	for _, in := range []searchContentIn{
+		{Pattern: new("needle"), RequireBoth: true},
+		{SessionID: "s1", Mode: "hybrid", RequireBoth: true},
+		{Concepts: []string{"uploads", "retries"}, Mode: "hybrid", RequireBoth: true},
+	} {
+		_, _, err := ts.searchContent(t.Context(), nil, in)
+		require.ErrorContains(t, err, "omit require_both for concepts or session listings")
+	}
+}
+
 func TestSearchContent_HybridKeywordFallbackMetadata(t *testing.T) {
+	t.Parallel()
 	const note = "Search by meaning is unavailable: index is building: 40% complete. Returned hybrid keyword matches only. Query words must appear. If matches are empty or few, try short substring queries with key terms or synonyms."
-	fake := &fakeContentSearchService{result: &service.ContentSearchResult{EffectiveMode: "hybrid_keyword", Note: note}}
-	ts := &toolset{svc: fake}
-	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Mode: "hybrid", IncludeActive: true})
-	require.NoError(t, err)
-	assert.True(t, fake.lastReq.KeywordFallback)
-	assert.Equal(t, "hybrid_keyword", out.EffectiveMode)
-	assert.Equal(t, note, out.Note)
+	for _, tc := range []struct {
+		name, mode, note string
+		requireBoth      bool
+	}{
+		{name: "default", mode: "hybrid_keyword", note: note},
+		{name: "require both", requireBoth: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeContentSearchService{result: &service.ContentSearchResult{EffectiveMode: tc.mode, Note: tc.note}}
+			ts := &toolset{svc: fake}
+			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Mode: "hybrid", IncludeActive: true, RequireBoth: tc.requireBoth})
+			require.NoError(t, err)
+			assert.Equal(t, !tc.requireBoth, fake.lastReq.KeywordFallback)
+			if !tc.requireBoth {
+				assert.Equal(t, tc.mode, out.EffectiveMode)
+				assert.Equal(t, tc.note, out.Note)
+			}
+		})
+	}
 }
 
 func TestListRecallPagesWithEvidenceAndSourceSessionFilter(t *testing.T) {
@@ -3553,6 +3581,26 @@ func TestHybridFollowupsShareDeadline(t *testing.T) {
 	require.Greater(t, len(fake.deadlines), 1)
 	assert.False(t, fake.bounded[0], "the primary semantic search keeps its existing wait")
 	assert.True(t, fake.bounded[1], "follow-up searches share a keyword deadline")
+}
+
+type embeddingTimeoutSearcher struct{}
+
+func (embeddingTimeoutSearcher) PrepareSemanticSearch(context.Context, string) (db.VectorSearchPage, int, error) {
+	return nil, 0, fmt.Errorf("%w: %w", db.ErrSemanticTransient, context.DeadlineExceeded)
+}
+
+func (embeddingTimeoutSearcher) ResolveMessageUnits(_ context.Context, refs []db.MessageRef) ([]db.UnitRef, error) {
+	return make([]db.UnitRef, len(refs)), nil
+}
+
+func TestSearchContentEmbeddingTimeoutAdvice(t *testing.T) {
+	t.Parallel()
+	ts, d := newTestToolset(t)
+	require.True(t, d.HasFTS(t.Context()), "run with -tags fts5")
+	d.SetVectorSearcher(embeddingTimeoutSearcher{})
+	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Mode: "hybrid", RequireBoth: true})
+	require.ErrorIs(t, err, db.ErrSemanticTransient)
+	assert.NotContains(t, err.Error(), "retry with date_from")
 }
 
 type timeoutContentService struct{ service.SessionService }

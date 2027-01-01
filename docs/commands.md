@@ -2862,7 +2862,8 @@ only messages containing every word and, exactly as written, every quoted phrase
 `matched_words` counts every word, stop words included. On PostgreSQL and ClickHouse, such a search matches exact
 text only. Pass repeatable `--exclude-session <id>` to drop matches from those sessions before `--limit`.
 While the embedding index is unavailable, hybrid returns keyword matches with
-a note. You can scope semantic and hybrid results with
+a note. Use `--hybrid --require-both` to wait for both lookups or get an error.
+You can scope semantic and hybrid results with
 `--scope top|all|subordinate`, defaulting to `all`, to include or exclude
 sidechain and subagent content; see
 [Semantic Search](/docs/semantic-search/#scoping-results-scope). HTTP and MCP

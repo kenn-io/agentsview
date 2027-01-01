@@ -711,8 +711,9 @@ SQLite runs both hybrid lookups concurrently.
 After `ErrSemanticUnavailable` or `ErrSemanticTransient`, hybrid requests from
 the palette, CLI, and MCP let the keyword lookup finish or run it once if it
 never started. The response reports `effective_mode: hybrid_keyword` and a
-reason in `note`. Semantic-only requests and HTTP callers that leave
-`allow_keyword_fallback` off still receive the errors below.
+reason in `note`. Semantic-only requests, HTTP callers that leave
+`allow_keyword_fallback` off, and searches with CLI `--require-both` or MCP
+`require_both: true` still receive the errors below.
 
 Two sentinel errors classify semantic/hybrid failures:
 
