@@ -169,7 +169,7 @@ func (db *DB) writeTrashedSessionCopyForLiveTx(ctx context.Context, tx *sql.Tx, 
 
 	copyID := replacedSessionCopyID(src.ID, time.Now())
 	copyMsgs, strippedMsgs := stripSharedKeylessMessageUsage(prior.messages, liveMessages)
-	copyEvents, changedEvents := filterSharedCopyUsageEvents(prior.events, liveEvents, src.ID, liveID, copyID)
+	copyEvents, changedEvents := filterSharedCopyUsageEvents(prior.events, liveEvents, copyID)
 
 	copySrc := src
 	if strippedMsgs > 0 || changedEvents {
@@ -192,10 +192,14 @@ func (db *DB) writeTrashedSessionCopyForLiveTx(ctx context.Context, tx *sql.Tx, 
 			return "", fmt.Errorf("copying replaced session parent: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET display_name = ?, deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, src.DisplayName, copyID); err != nil {
+	displayName := src.DisplayName
+	if db.UsageOnlyStorage() {
+		displayName = nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET display_name = ?, deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, displayName, copyID); err != nil {
 		return "", fmt.Errorf("trashing replaced session copy: %w", err)
 	}
-	if err := copySessionPinsTx(ctx, tx, prior.pins, copyID); err != nil {
+	if err := copySessionPinsTx(ctx, tx, prior.pins, copyID, db.UsageOnlyStorage()); err != nil {
 		return "", err
 	}
 	return copyID, nil
@@ -272,14 +276,14 @@ func isPositionalDedupKey(key string) bool {
 }
 
 // isCumulativeSessionUsageEvent identifies whole-session aggregate events
-// (such as Roo Code, Vibe, Cline, and Zed) whose single Source="session" row
-// tracks cumulative totals for the entire session rather than an individual
-// turn.
-func isCumulativeSessionUsageEvent(ev UsageEvent, sessionID string) bool {
+// (such as Roo Code, Vibe, Cline, and Zed) whose Source="session" row tracks
+// cumulative totals for the entire session rather than an individual turn.
+// Remote sessions prefix session_id with "<host>~" while keeping the native
+// session ID in DedupKey, so match any "session:" prefix.
+func isCumulativeSessionUsageEvent(ev UsageEvent) bool {
 	return ev.Source == "session" &&
 		ev.MessageOrdinal == nil &&
-		sessionID != "" &&
-		ev.DedupKey == "session:"+sessionID
+		strings.HasPrefix(ev.DedupKey, "session:")
 }
 
 type usageEventValueKey struct {
@@ -331,7 +335,7 @@ func makeUsageEventValueKey(ev UsageEvent) usageEventValueKey {
 //     omitted from the trashed copy whenever the live session still carries a
 //     cumulative total, preventing double-counting on restore without fabricating
 //     residual deltas.
-func filterSharedCopyUsageEvents(prior, live []UsageEvent, srcID, liveID, copyID string) ([]UsageEvent, bool) {
+func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) ([]UsageEvent, bool) {
 	if len(prior) == 0 {
 		return nil, false
 	}
@@ -349,15 +353,15 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, srcID, liveID, copyID
 	liveUsed := make([]bool, len(live))
 	liveExact := make(map[keyedValue][]int)
 	liveByVal := make(map[usageEventValueKey][]int)
-	liveCumulativeIdx := -1
+	hasLiveCumulative := false
 	for i, ev := range live {
 		vk := makeUsageEventValueKey(ev)
 		liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}] = append(
 			liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}], i,
 		)
 		liveByVal[vk] = append(liveByVal[vk], i)
-		if liveCumulativeIdx < 0 && isCumulativeSessionUsageEvent(ev, liveID) {
-			liveCumulativeIdx = i
+		if isCumulativeSessionUsageEvent(ev) {
+			hasLiveCumulative = true
 		}
 	}
 
@@ -390,8 +394,7 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, srcID, liveID, copyID
 		if omitted[i] {
 			continue
 		}
-		if liveCumulativeIdx >= 0 && !liveUsed[liveCumulativeIdx] && isCumulativeSessionUsageEvent(ev, srcID) {
-			liveUsed[liveCumulativeIdx] = true
+		if hasLiveCumulative && isCumulativeSessionUsageEvent(ev) {
 			changed = true
 			continue
 		}
@@ -599,12 +602,16 @@ func copiedToolCalls(calls []ToolCall, copyID string) []ToolCall {
 }
 
 // copySessionPinsTx copies pins to the message at the same ordinal in another session.
-func copySessionPinsTx(ctx context.Context, tx *sql.Tx, pins []savedPin, toID string) error {
+func copySessionPinsTx(ctx context.Context, tx *sql.Tx, pins []savedPin, toID string, usageOnly bool) error {
 	for _, pin := range pins {
+		note := pin.note
+		if usageOnly {
+			note = nil
+		}
 		if _, err := tx.ExecContext(ctx, `
 		INSERT INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
 		SELECT ?, cm.id, cm.ordinal, ?, ? FROM messages cm
-		WHERE cm.session_id = ? AND cm.ordinal = ?`, toID, pin.note, pin.createdAt, toID, pin.ordinal,
+		WHERE cm.session_id = ? AND cm.ordinal = ?`, toID, note, pin.createdAt, toID, pin.ordinal,
 		); err != nil {
 			return fmt.Errorf("copying pins to %s: %w", toID, err)
 		}

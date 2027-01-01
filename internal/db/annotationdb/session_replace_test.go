@@ -525,14 +525,16 @@ func TestReplaceSessionKeepingTrashedCopyCumulativeSessionUsage(t *testing.T) {
 		t.Parallel()
 		d := testDB(t)
 		ctx := t.Context()
-		const id = "vibe:session-1"
+		// Host-prefixed remote session ID whose parser event carries the native ID.
+		const id = "laptop~vibe:session-1"
+		const dedupKey = "session:vibe:session-1"
 		seed := coretest.MessageCountWrite(id, 4)
 		seed.Session.Agent = "vibe"
 		seed.Session.TotalOutputTokens = 300
 		seed.Session.HasTotalOutputTokens = true
 		seed.Messages[3].Content = "pinned reply"
 		seed.UsageEvents = []db.UsageEvent{{
-			Source: "session", Model: "mistral-large", DedupKey: "session:" + id,
+			Source: "session", Model: "mistral-large", DedupKey: dedupKey,
 			InputTokens: 2000, OutputTokens: 300, CacheReadInputTokens: 400,
 			OccurredAt: "2026-10-07T10:02:00Z",
 		}}
@@ -550,7 +552,7 @@ func TestReplaceSessionKeepingTrashedCopyCumulativeSessionUsage(t *testing.T) {
 		rewound.Session.HasTotalOutputTokens = true
 		rewound.Messages[3].Content = "bigger replacement reply"
 		rewound.UsageEvents = []db.UsageEvent{{
-			Source: "session", Model: "mistral-large", DedupKey: "session:" + id,
+			Source: "session", Model: "mistral-large", DedupKey: dedupKey,
 			InputTokens: 3500, OutputTokens: 450, CacheReadInputTokens: 600,
 			OccurredAt: "2026-10-07T10:05:00Z",
 		}}
@@ -573,6 +575,39 @@ func TestReplaceSessionKeepingTrashedCopyCumulativeSessionUsage(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 3500, daily.Totals.InputTokens)
 		assert.Equal(t, 450, daily.Totals.OutputTokens)
+	})
+
+	t.Run("usage-only archive scrubs display_name and pin note on trashed copy", func(t *testing.T) {
+		t.Parallel()
+		d := testDB(t)
+		ctx := t.Context()
+		const id = "usage-only-replace"
+		seed := coretest.MessageCountWrite(id, 4)
+		seed.Messages[3].Content = "pinned reply"
+		_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+		require.NoError(t, err)
+		require.NoError(t, d.RenameSession(ctx, id, coretest.Ptr("private title")))
+		stored, err := d.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		_, err = d.PinMessage(ctx, id, stored[3].ID, coretest.Ptr("private note"))
+		require.NoError(t, err)
+
+		d.SetArchiveContent(config.ArchiveContentUsage)
+
+		rewound := coretest.MessageCountWrite(id, 2)
+		rewound.KeepTrashedCopyOnlyOnPinLoss = true
+		copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, rewound)
+		require.NoError(t, err)
+		require.NotEmpty(t, copyID)
+
+		copySess, err := d.GetSessionFull(ctx, copyID)
+		require.NoError(t, err)
+		require.NotNil(t, copySess)
+		assert.Nil(t, copySess.DisplayName, "usage-only copy must not retain private display_name")
+		copyPins, err := d.ListPinnedMessages(ctx, copyID, "")
+		require.NoError(t, err)
+		require.Len(t, copyPins, 1)
+		assert.Nil(t, copyPins[0].Note, "usage-only copy must not retain private pin note")
 	})
 
 	t.Run("cline omits whole-session cost from copy while keeping unshared message tokens", func(t *testing.T) {
