@@ -22,6 +22,15 @@ func WithWriteTurn(ctx context.Context, acquire func(context.Context) (func(), e
 	return context.WithValue(ctx, writeTurnKey{}, &writeTurn{acquire: acquire, pass: ctx, grace: 5 * time.Second})
 }
 
+// WithFreshWriteTurn reuses the archive owner's lock without carrying over
+// a failed acquisition from the previous operation.
+func WithFreshWriteTurn(ctx context.Context) context.Context {
+	if turn := writeTurnFrom(ctx); turn != nil {
+		return WithWriteTurn(ctx, turn.acquire)
+	}
+	return ctx
+}
+
 func (t *writeTurn) hold(ctx context.Context) error {
 	if t == nil {
 		return nil
