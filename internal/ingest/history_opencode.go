@@ -51,7 +51,8 @@ func shouldPreserveOpenCodeFormatArchive(
 	if storedIsSQLiteVirtual {
 		storedIsStorageArchive = false
 	}
-	if IsOpenCodeFormatSQLiteVirtualPath(agent, path) && !storedIsStorageArchive {
+	sqliteLegacyToV2 := IsOpenCodeFormatSQLiteVirtualPath(agent, path) && !storedIsStorageArchive
+	if sqliteLegacyToV2 {
 		// When an OpenCode-family SQLite database upgrades to pure v2 (without
 		// retained v1 message/part tables), keep an archived v1/v2+v1 session
 		// whenever the pure-v2 parse loses messages, content, tokens, or cost.
@@ -94,11 +95,15 @@ func shouldPreserveOpenCodeFormatArchive(
 			currentMessages, storedMessages,
 		), nil
 	}
-	return OpenCodeLegacyArchiveLooksIncomplete(
-		candidate.Messages, prior.Messages,
-	) || OpenCodeUsageOnlyArchiveLooksIncomplete(
-		candidate.Messages, prior.Messages,
-	), nil
+	if OpenCodeLegacyArchiveLooksIncomplete(candidate.Messages, prior.Messages) {
+		return true, nil
+	}
+	if sqliteLegacyToV2 {
+		return OpenCodeUsageOnlyArchiveLooksIncomplete(
+			candidate.Messages, prior.Messages,
+		), nil
+	}
+	return false, nil
 }
 
 // IsClaudeFormatTranscript reports whether path is a session-bearing Claude

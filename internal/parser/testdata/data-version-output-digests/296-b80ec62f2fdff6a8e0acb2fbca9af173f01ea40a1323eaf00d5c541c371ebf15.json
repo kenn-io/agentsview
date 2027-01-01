@@ -1,7 +1,7 @@
 {
   "version": 296,
   "bump": true,
-  "digest": "ded4e06d07e3068463b6ce4674367895623b8d4eace64b62315c3be3d243e498",
+  "digest": "b80ec62f2fdff6a8e0acb2fbca9af173f01ea40a1323eaf00d5c541c371ebf15",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -293,7 +293,7 @@
       "opencode-task.db#ses_parent": "dd00e0c9c6d2c584aa1f51c3f84dee80787cd5f705e5b1db48cb3dec07aa96e3",
       "opencode-tools.db#ses_1": "4461e237871911454d81b68d515e5701dee7a11b5db4b70fdb732cd074c12cee",
       "opencode-typed.db#ses_files": "15c3e929ad38cecaff6396c12faca1357d5d0bf3743d097c3dfeac6d76dd53cb",
-      "opencode-typed.db#ses_typed": "b1005827d620d49c10414b0def9e3b571bb1cf6486d03a4f3ab38c434bbae56a",
+      "opencode-typed.db#ses_typed": "397a8001aa6fee3f9d283937b58e66814f74659067e226aa92a2d644aa16806e",
       "opencode-v2-cost.db#ses_cost": "7b5e980a094ce876f77c9a3e86363d49127ff7fca9eb547847dbd4f695669ef3",
       "opencode-v2-upgrade.db#ses_up": "70b011edfdee42b2d6fc26f38a8d680328dda0832b793f4860f7f6f1142b68d8",
       "opencode.db#ses_f78ee770effebwbWXea2fzwUIu": "0f8350d0a5163f43227aed259218f36c8b1d6a26f31719a92c4006e9d376415d",

@@ -917,6 +917,28 @@ func TestOpenCodeV2UpgradePreservesV1060SessionAndMalformedAPIError(t *testing.T
 	assert.Equal(t, 1, strings.Count(msgs[1].Content, "plain file body"), "plain-text attachment body must not be duplicated when synthetic text already contains it")
 }
 
+func TestOpenCodeMixedSchemaV1SessionTagsSourceVersionV1(t *testing.T) {
+	t.Parallel()
+	path, seed, writer := opencodefixture.NewDB(t)
+	seed.AddProject("project-a", "/workspace/project-a")
+	seed.AddSession("ses_mixed_v1", "project-a", "", "Unmigrated v1 in mixed schema", 1000, 2000)
+	seed.AddMessage("msg_01_user", "ses_mixed_v1", 1000, 1000, `{"role":"user"}`)
+	seed.AddPart("prt_01a", "msg_01_user", "ses_mixed_v1", 1000, 1000, `{"type":"text","text":"Legacy prompt"}`)
+	seed.AddMessage("msg_02_asst", "ses_mixed_v1", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","tokens":{"input":10,"output":20,"cache":{"read":0,"write":0}}}`)
+	seed.AddPart("prt_02a", "msg_02_asst", "ses_mixed_v1", 2000, 2000, `{"type":"text","text":"Legacy reply"}`)
+
+	// Database has session_message table (mixed schema), but ses_mixed_v1 still
+	// lives only in the legacy session/message/part tables.
+	_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
+	require.NoError(t, err)
+
+	sess, msgs, err := parseOpenCodeDBSession(path, "ses_mixed_v1", "host-a")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Len(t, msgs, 2)
+	assert.Equal(t, SourceVersionV1, sess.SourceVersion)
+}
+
 func TestOpenCodeV2CapturedAttachmentCompaction(t *testing.T) {
 	t.Parallel()
 	// Captured from beta 19381's prompt and compact APIs. The request had no

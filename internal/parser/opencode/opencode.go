@@ -1443,17 +1443,21 @@ func buildOpenCodeSessionContext(
 	sess.MalformedLines = malformed
 	metadata := buildOpenCodeSessionFingerprint(s, cwd, projectWorktree, msgs, parts)
 	sess.File.Hash = metadata
+	if len(msgs) > 0 && len(projected) > 0 {
+		sess.SourceVersion = SourceVersionV2V1
+	} else if len(msgs) > 0 {
+		sess.SourceVersion = SourceVersionV1
+	} else if len(projected) > 0 || table == "session_v2" {
+		sess.SourceVersion = SourceVersionV2
+	} else {
+		sess.SourceVersion = SourceVersionV1
+	}
 	if v2 != openCodeProjectionAbsent {
 		prefix := "opencode-v2:"
 		if usedLegacyForV2 {
 			prefix = "opencode-v2+v1:"
-			sess.SourceVersion = SourceVersionV2V1
-		} else if table == "session_v2" {
-			sess.SourceVersion = SourceVersionV2
 		}
 		sess.File.Hash = fmt.Sprintf("%s%x", prefix, sha256.Sum256([]byte(metadata+projectionHash)))
-	} else {
-		sess.SourceVersion = SourceVersionV1
 	}
 	return sess, parsed, nil
 }
