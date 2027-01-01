@@ -342,7 +342,10 @@ func transcriptHasExternalInputs(agentType parser.AgentType, path string) bool {
 			return true
 		}
 		info, err := os.Stat(filepath.Dir(path) + ".jsonl")
-		return err == nil && info.Mode().IsRegular()
+		if err != nil {
+			return !os.IsNotExist(err)
+		}
+		return info != nil && info.Mode().IsRegular()
 	case parser.AgentClaude, parser.AgentOpenClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate:
 		return strings.HasPrefix(filepath.Base(path), "agent-")
 	default:
