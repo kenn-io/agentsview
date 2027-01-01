@@ -42,6 +42,12 @@ func TestRedactKeepsHashesNamedByTheirKey(t *testing.T) {
 	assert.Equal(t, splitSHA, Redact(splitSHA))
 	jsonSplitSHA := `{"line":"sha256:\u001b[32m` + sha256[:8] + `\u001b[0m` + sha256[8:] + `"}`
 	assert.Equal(t, jsonSplitSHA, Redact(jsonSplitSHA))
+	// A checksum split at 32 hex digits alongside an escaped newline must also
+	// remain unmasked instead of turning its first half into a 32-hex secret.
+	halfSplitEscaped := `sha256:` + sha256[:32] + "\x1b[0m" + sha256[32:] + `\nnext`
+	assert.Equal(t, halfSplitEscaped, Redact(halfSplitEscaped))
+	jsonHalfSplitEscaped := `{"line":"sha256:` + sha256[:32] + `\u001b[0m` + sha256[32:] + `\nnext"}`
+	assert.Equal(t, jsonHalfSplitEscaped, Redact(jsonHalfSplitEscaped))
 	for _, text := range []string{
 		"signing_key=" + sha256,
 		"token_sha256=" + sha256,

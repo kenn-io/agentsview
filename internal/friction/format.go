@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -33,6 +34,49 @@ func CutByDetector(k Kind, text string) (string, bool) {
 	}
 	head := strings.TrimSuffix(text, TruncatedMarker)
 	return head, head != text || k == KindWorkaround && utf8.RuneCountInString(text) >= workaroundContextRunes
+}
+
+// RedactText redacts stored friction text, also masking any partial secret cut
+// off at a detector's truncation limit (such as legacy v11 findings cut at 500
+// or 200 runes before masking).
+func RedactText(kind Kind, text string) string {
+	if head, ok := strings.CutSuffix(text, TruncatedMarker); ok {
+		return secrets.RedactTruncated(head) + TruncatedMarker
+	}
+	if (kind == KindError && utf8.RuneCountInString(text) >= MaxErrorMessageLength) ||
+		(kind == KindWorkaround && utf8.RuneCountInString(text) >= workaroundContextRunes) ||
+		(kind == KindFrustration && utf8.RuneCountInString(text) >= frustrationTextRunes) {
+		return secrets.RedactTruncated(text)
+	}
+	return secrets.Redact(text)
+}
+
+// RedactTitle redacts a stored friction title, also masking a partial secret
+// cut off at the 80-rune titleContextRunes limit (for example in a legacy
+// pattern row whose source finding is no longer present).
+func RedactTitle(title string) string {
+	if head, ok := strings.CutSuffix(title, TruncatedMarker); ok {
+		return secrets.RedactTruncated(head) + TruncatedMarker
+	}
+	if _, body, ok := strings.Cut(title, ": "); ok && utf8.RuneCountInString(body) >= titleContextRunes {
+		return secrets.RedactTruncated(title)
+	}
+	return secrets.Redact(title)
+}
+
+// RedactMarkdown redacts a rendered Friction Log Markdown document, including
+// any partial secret standing immediately before a TruncatedMarker in a legacy
+// digest.
+func RedactMarkdown(md string) string {
+	if !strings.Contains(md, TruncatedMarker) {
+		return secrets.Redact(md)
+	}
+	parts := strings.Split(md, TruncatedMarker)
+	for i := range len(parts) - 1 {
+		parts[i] = secrets.RedactTruncated(parts[i])
+	}
+	parts[len(parts)-1] = secrets.Redact(parts[len(parts)-1])
+	return strings.Join(parts, TruncatedMarker)
 }
 
 // PythonRepr approximates Python repr() for a string: single quotes;

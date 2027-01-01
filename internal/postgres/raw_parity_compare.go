@@ -574,20 +574,49 @@ func normalizeParityFriction(sessionID string, f db.FrictionFinding) db.Friction
 	}
 	rawTitle := f.Title
 	prefix := "[friction/" + f.Kind + "] "
+	sessionMatched := false
 	if sessionID != "" && strings.HasPrefix(rawTitle, prefix+sessionID) {
 		rest := rawTitle[len(prefix)+len(sessionID):]
 		if rest == "" || strings.HasPrefix(rest, ": ") {
 			// NUL bytes cannot appear in PostgreSQL text columns, preventing
 			// a literal stored title from colliding with the normalized token.
 			f.Title = prefix + "\x00session\x00" + rest
+			sessionMatched = true
 		}
 	}
 	if rawTitle != "" && f.Fingerprint == friction.FingerprintTitle(rawTitle) {
 		f.Fingerprint = friction.FingerprintTitle(f.Title)
+	} else if sessionMatched && isMaskedFrictionText(rawTitle) && isValidFrictionFingerprint(f.Fingerprint) {
+		// Redacted session-ID-dependent findings preserve the SHA-256 hash of
+		// their unmasked title, which embeds sessionID, so legacy and hosted
+		// rows with different physical IDs legitimately carry distinct valid
+		// fl1: hashes. Tagging the normalized title hash still catches a
+		// mismatch where one side hashed the masked title or wrote an invalid
+		// fingerprint.
+		f.Fingerprint = "masked:\x00" + friction.FingerprintTitle(f.Title)
 	} else {
 		f.Fingerprint = "invalid:\x00" + f.Fingerprint
 	}
 	return f
+}
+
+func isMaskedFrictionText(s string) bool {
+	return strings.ContainsAny(s, "…•") || strings.Contains(s, "[redacted private key block]")
+}
+
+func isValidFrictionFingerprint(fp string) bool {
+	const hexLen = 64
+	hexPart, ok := strings.CutPrefix(fp, "fl1:")
+	if !ok || len(hexPart) != hexLen {
+		return false
+	}
+	for i := range len(hexPart) {
+		c := hexPart[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func compareParityMessages(

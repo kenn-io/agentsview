@@ -472,32 +472,27 @@ func redactWithContext(text string, secretKey bool) string {
 // (benignReference): an asset path, a repository, a hash named by its key.
 func maskableSpans(text string, secretKey bool) []Match {
 	hasANSI := firstANSIOffset(text) >= 0
-	scanText := text
 	var stripped string
 	var origPos []int
 	if hasANSI {
-		scanText = blankANSI(text)
 		stripped, origPos = stripANSI(text)
 	}
 	raw := scanMaskable(text)
-	shadow, escaped := unescapeWhitespace(scanText)
+	shadow, escaped := unescapeWhitespace(text)
 	var shadowMatches []Match
 	var shadowStripped string
+	var shadowOrigPos []int
 	if escaped {
 		shadowMatches = scanMaskable(shadow)
 		if hasANSI {
-			if s, ok := unescapeWhitespace(stripped); ok {
-				shadowStripped = s
-			} else {
-				shadowStripped = stripped
-			}
+			shadowStripped, shadowOrigPos = stripANSI(shadow)
 		}
 	}
-	isBenign := func(src, alt string, m Match) bool {
-		if hasANSI && len(origPos) > 0 {
+	isBenign := func(src, alt string, pos []int, m Match) bool {
+		if hasANSI && len(pos) > 0 {
 			sm := m
-			sm.Start = sort.SearchInts(origPos, m.Start)
-			sm.End = sort.SearchInts(origPos, m.End)
+			sm.Start = sort.SearchInts(pos, m.Start)
+			sm.End = sort.SearchInts(pos, m.End)
 			if sm.Start < sm.End && sm.End <= len(alt) {
 				return benignReference(alt, sm, secretKey)
 			}
@@ -515,17 +510,17 @@ func maskableSpans(text string, secretKey bool) []Match {
 	}
 	kept := raw[:0]
 	for _, m := range raw {
-		benign := isBenign(scanText, stripped, m)
+		benign := isBenign(text, stripped, origPos, m)
 		if sm, ok := shadowSpans[span{m.Start, m.End}]; ok {
-			benign = benign && isBenign(shadow, shadowStripped, sm)
+			benign = benign && isBenign(shadow, shadowStripped, shadowOrigPos, sm)
 		}
 		if !benign {
 			kept = append(kept, m)
 		}
 	}
 	for _, m := range shadowMatches {
-		if !rawSpans[span{m.Start, m.End}] && !isBenign(shadow, shadowStripped, m) {
-			m.Redacted = ruleMask(m.Rule, stripANSIText(scanText[m.Start:m.End]))
+		if !rawSpans[span{m.Start, m.End}] && !isBenign(shadow, shadowStripped, shadowOrigPos, m) {
+			m.Redacted = ruleMask(m.Rule, stripANSIText(text[m.Start:m.End]))
 			kept = append(kept, m)
 		}
 	}

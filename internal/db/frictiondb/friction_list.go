@@ -11,7 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/listingdb"
-	"go.kenn.io/agentsview/internal/secrets"
+	"go.kenn.io/agentsview/internal/friction"
 )
 
 // Friction list paging defaults. The API clamps to the same bounds.
@@ -63,7 +63,7 @@ func (p FrictionPattern) Masked() FrictionPattern {
 			return p
 		}
 	}
-	p.Title = secrets.Redact(p.Title)
+	p.Title = friction.RedactTitle(p.Title)
 	return p
 }
 

@@ -319,13 +319,13 @@ func frictionSignalItems(sigs []friction.Signal, base string) []frictionSignal {
 	out := make([]frictionSignal, 0, len(sigs))
 	for _, sig := range sigs {
 		shown := sig
-		shown.Text = secrets.Redact(sig.Text)
+		shown.Text = friction.RedactText(sig.Kind, sig.Text)
 		shown.Label = secrets.Redact(sig.Label)
 		shown.Evidence = secrets.Redact(sig.Evidence)
 		item := frictionSignal{
 			Kind: string(sig.Kind), Detector: sig.Detector, SubjectID: sig.SubjectID,
 			SubjectKind: cmp.Or(sig.SubjectKind, friction.SubjectSession),
-			Title:       secrets.Redact(shown.Title()), Fingerprint: sig.Fingerprint(), Text: shown.Text,
+			Title:       friction.RedactTitle(shown.Title()), Fingerprint: sig.Fingerprint(), Text: shown.Text,
 			ToolName: sig.ToolName, Label: shown.Label, Evidence: shown.Evidence,
 			MessageOrdinal: sig.Ordinal, CallIndex: sig.CallIndex,
 			Seat: sig.Dims.Seat, Agent: sig.Dims.Agent, Machine: sig.Dims.Machine,
@@ -549,7 +549,7 @@ func (s *Server) humaGetFrictionDigest(
 // maskedFrictionMarkdown is the digest text that readers get. Rendering masks
 // each text; this also covers digests saved before it did.
 func maskedFrictionMarkdown(d *frictiondb.FrictionDigest) []byte {
-	return []byte(secrets.Redact(string(d.Markdown)))
+	return []byte(friction.RedactMarkdown(string(d.Markdown)))
 }
 
 func (s *Server) humaFrictionDigestMarkdown(
@@ -627,7 +627,7 @@ func (s *Server) humaListFrictionErrorGroups(
 		return nil, frictionStoreError("list friction error groups", err)
 	}
 	for i := range groups {
-		groups[i].Title = secrets.Redact(groups[i].Title)
+		groups[i].Title = friction.RedactTitle(groups[i].Title)
 	}
 	return &jsonOutput[frictionErrorGroupsResponse]{Body: frictionErrorGroupsResponse{Groups: groups}}, nil
 }

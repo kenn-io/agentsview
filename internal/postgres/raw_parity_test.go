@@ -966,6 +966,37 @@ func TestCompareRawParityFrictionTitleAndFingerprint(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("masked session-dependent finding with unmasked fingerprint passes parity across physical IDs", func(t *testing.T) {
+		legacy := sampleRawParitySnapshot()
+		hosted := sampleRawParitySnapshot()
+		hosted.Session.ID = "raw-row-abc"
+
+		rawSecret := "AKIA9X8W7V6U5T4S3R2Q"
+		legacy.Friction[0].Kind = string(friction.KindFrustration)
+		legacy.Friction[0].Title = "[friction/frustration] claude:sess-1: stop leaking AKIA…3R2Q"
+		legacy.Friction[0].Fingerprint = friction.FingerprintTitle("[friction/frustration] claude:sess-1: stop leaking " + rawSecret)
+
+		hosted.Friction[0].Kind = string(friction.KindFrustration)
+		hosted.Friction[0].Title = "[friction/frustration] raw-row-abc: stop leaking AKIA…3R2Q"
+		hosted.Friction[0].Fingerprint = friction.FingerprintTitle("[friction/frustration] raw-row-abc: stop leaking " + rawSecret)
+
+		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Empty(t, diff.Differing)
+
+		// A corrupted fingerprint on a masked finding must still fail parity.
+		hosted.Friction[0].Fingerprint = "fl1:0000"
+		diff, err = compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"friction_findings.fingerprint"}, diff.Differing)
+
+		// Hashing the masked title on only one side must also fail parity.
+		hosted.Friction[0].Fingerprint = friction.FingerprintTitle(hosted.Friction[0].Title)
+		diff, err = compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), false)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"friction_findings.fingerprint"}, diff.Differing)
+	})
 }
 
 func TestRawParityReportPassesRejectsVacuousAndOneSided(t *testing.T) {

@@ -326,4 +326,19 @@ func TestListFrictionPatternsMatchesExactFingerprintWithoutSubstitution(t *testi
 	AttachPatternSources(resolvedPats, []db.FrictionFinding{remainingSecond}, byFP3)
 	assert.Equal(t, "[friction/error] Bash: auth error token=AKIA…PLJM denied for upload", resolvedPats[0].Masked().Title)
 	assert.Equal(t, "[friction/error] Bash: auth error token=AKIA…ZZZZ quota exceeded", resolvedPats[1].Masked().Title)
+
+	// Historical v11 pattern whose 80-rune title ends with a partial credential
+	// (e.g. 9 chars of an AWS key) must still mask that tail after its source
+	// finding disappears (for example when the failure later succeeds).
+	orphanTitle := "[friction/error] Bash: " + strings.Repeat("x", 70) + " " + keyA[:9]
+	orphanPat := FrictionPattern{
+		Fingerprint:   "fl1:v11-orphan",
+		Kind:          "error",
+		Title:         orphanTitle,
+		LastSubjectID: "claude:s-resolved-v11",
+		LastOrdinal:   new(0),
+	}
+	maskedOrphan := orphanPat.Masked()
+	assert.NotContains(t, maskedOrphan.Title, keyA[4:9], "orphan historical pattern must mask truncated key body")
+	assert.True(t, strings.HasSuffix(maskedOrphan.Title, "AKIA…"), "got %q", maskedOrphan.Title)
 }

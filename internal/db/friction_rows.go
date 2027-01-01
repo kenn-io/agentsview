@@ -56,9 +56,9 @@ func (f FrictionFinding) MaskedCanonicalTitle() string {
 		SubjectID: f.SessionID,
 		ToolName:  f.ToolName,
 		Label:     secrets.Redact(f.Label),
-		Text:      secrets.Redact(f.Text),
+		Text:      friction.RedactText(friction.Kind(f.Kind), f.Text),
 	}
-	return secrets.Redact(sig.Title())
+	return friction.RedactTitle(sig.Title())
 }
 
 // Masked returns the finding with detected secrets in its text masked, for
@@ -67,13 +67,13 @@ func (f FrictionFinding) MaskedCanonicalTitle() string {
 // at the 80-rune title limit or a multiline private key is masked first.
 func (f FrictionFinding) Masked() FrictionFinding {
 	canonicalTitle := f.Title == f.CanonicalTitle()
-	f.Text = secrets.Redact(f.Text)
+	f.Text = friction.RedactText(friction.Kind(f.Kind), f.Text)
 	f.Evidence = secrets.Redact(f.Evidence)
 	f.Label = secrets.Redact(f.Label)
 	if canonicalTitle {
 		f.Title = f.MaskedCanonicalTitle()
 	} else {
-		f.Title = secrets.Redact(f.Title)
+		f.Title = friction.RedactTitle(f.Title)
 	}
 	return f
 }

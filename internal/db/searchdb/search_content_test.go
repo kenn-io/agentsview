@@ -224,6 +224,39 @@ func TestSearchContentRedactsStraddlingSecret(t *testing.T) {
 		"reveal snippet should show raw bytes")
 }
 
+// TestSearchContentRedactsANSISplitSecret pins that both substring and regex
+// search mask ANSI-split tokens (including JSON-escaped CSI codes adjacent to
+// escaped newlines).
+func TestSearchContentRedactsANSISplitSecret(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	tok := "ghp_Q7mR9pX2vK4nL8wZ3cF6hJ1sT5bY0dN2eW4x"
+	body := `{"output":"prefix\n\u001b[31m` + tok[:4] + `\u001b[0m` + tok[4:] + `\u001b[0m"}`
+	coretest.SeedSearchSession(t, d.DB, "s-ansi", "proj", [][2]string{
+		{"user", body},
+		{"assistant", "done"},
+	})
+	for _, tc := range []struct {
+		mode, pattern string
+	}{
+		{"substring", "prefix"},
+		{"regex", `prefix.*ghp_`},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			t.Parallel()
+			got, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+				Pattern: tc.pattern, Mode: tc.mode,
+				Sources: []string{"messages"}, Limit: 50,
+			})
+			require.NoError(t, err)
+			require.Len(t, got.Matches, 1)
+			assert.NotContains(t, got.Matches[0].Snippet, tok[4:],
+				"%s search leaked ANSI-split token body", tc.mode)
+			assert.Contains(t, got.Matches[0].Snippet, "ghp_…eW4x")
+		})
+	}
+}
+
 // TestFTSSnippetRangeRuneAligned pins the same guarantee for the shared
 // snippet-centering helper every backend calls (SQLite, the PostgreSQL keyword
 // and hybrid legs, ClickHouse).

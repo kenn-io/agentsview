@@ -120,13 +120,21 @@ func sortSubjects(subjects []frictiondb.FrictionSubject) {
 
 func signalFromFinding(f db.FrictionFinding, s frictiondb.FrictionSubject) friction.Signal {
 	dims := friction.Dims{Agent: s.Agent, Machine: s.Machine}
+	mf := f.Masked()
 	sig := friction.Signal{
 		Kind: friction.Kind(f.Kind), SubjectID: f.SessionID, SubjectKind: s.SubjectKind, Dims: dims,
-		Detector: f.Detector, Text: f.Text, ToolName: f.ToolName, Label: f.Label,
-		Evidence: f.Evidence, Ordinal: f.MessageOrdinal, CallIndex: f.CallIndex, Seq: f.Seq,
+		Detector: f.Detector, Text: mf.Text, ToolName: f.ToolName, Label: mf.Label,
+		Evidence: mf.Evidence, Ordinal: f.MessageOrdinal, CallIndex: f.CallIndex, Seq: f.Seq,
 	}
-	if f.Fingerprint != "" && f.Fingerprint != sig.Fingerprint() {
-		sig.StoredFingerprint = f.Fingerprint
+	fp := f.Fingerprint
+	if fp == "" {
+		fp = (friction.Signal{
+			Kind: friction.Kind(f.Kind), SubjectID: f.SessionID, SubjectKind: s.SubjectKind,
+			ToolName: f.ToolName, Label: f.Label, Text: f.Text,
+		}).Fingerprint()
+	}
+	if fp != "" && fp != sig.Fingerprint() {
+		sig.StoredFingerprint = fp
 	}
 	if f.OccurredAt != nil {
 		sig.OccurredAt = *f.OccurredAt
@@ -153,9 +161,9 @@ func patternUpdates(date string, sigs []friction.Signal, counted map[patternSubj
 			idx[k] = i
 			ms := s
 			ms.Label = secrets.Redact(ms.Label)
-			ms.Text = secrets.Redact(ms.Text)
+			ms.Text = friction.RedactText(ms.Kind, ms.Text)
 			out = append(out, frictiondb.FrictionPatternUpdate{
-				Fingerprint: k.Fingerprint, Kind: string(s.Kind), Title: secrets.Redact(ms.Title()), Date: date,
+				Fingerprint: k.Fingerprint, Kind: string(s.Kind), Title: friction.RedactTitle(ms.Title()), Date: date,
 			})
 		}
 		if !counted[k] {

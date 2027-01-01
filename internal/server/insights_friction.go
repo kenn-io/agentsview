@@ -115,11 +115,11 @@ func (s *Server) buildFrictionReviewPayload(
 			continue
 		}
 		shown := sig
-		shown.Text = secrets.Redact(sig.Text)
+		shown.Text = friction.RedactText(sig.Kind, sig.Text)
 		shown.Label = secrets.Redact(sig.Label)
 		occurrences = append(occurrences, insight.CannedFrictionOccurrence{
 			SubjectID: sig.SubjectID, Kind: string(sig.Kind),
-			Title: secrets.Redact(shown.Title()), ToolName: sig.ToolName, Fingerprint: sig.Fingerprint(),
+			Title: friction.RedactTitle(shown.Title()), ToolName: sig.ToolName, Fingerprint: sig.Fingerprint(),
 		})
 	}
 	patterns, err := frictionDigestPatterns(ctx, fr, snap.Signals)
