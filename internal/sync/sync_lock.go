@@ -248,6 +248,10 @@ func (l *engineSyncLock) registerOwner() {
 		frame, more := frames.Next()
 		fn := frame.Function
 		helper := strings.Contains(fn, ".(*engineSyncLock).") ||
+			strings.HasSuffix(fn, ".(*Engine).RunExclusive") ||
+			strings.HasSuffix(fn, ".(*Engine).TryRunExclusive") ||
+			strings.HasSuffix(fn, ".(*Server).SerializeArchiveWrite") ||
+			strings.HasSuffix(fn, ".(*Server).tryArchiveWrite") ||
 			strings.HasSuffix(fn, ".(*Engine).lockSync") ||
 			strings.HasSuffix(fn, ".(*Engine).lockLiveSync") ||
 			strings.HasSuffix(fn, ".(*Engine).lockSyncWithProgress")
@@ -255,10 +259,7 @@ func (l *engineSyncLock) registerOwner() {
 			break
 		}
 		if fn != "" && !helper {
-			if slash := strings.LastIndexByte(fn, '/'); slash >= 0 {
-				fn = fn[slash+1:]
-			}
-			kind = syncOperationKind(fn)
+			kind = syncOperationKind(fn[strings.LastIndexByte(fn, '/')+1:])
 			break
 		}
 		if !more {

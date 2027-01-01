@@ -3421,15 +3421,13 @@ func (stats *SyncStats) ProcessingCompleteOrRetrying() bool {
 			stats.Deferred > 0 && stats.Failed == 0 && stats.AuthoritativeDiscoveryComplete())
 }
 
-// RunStartupMaintenance waits for the daemon-launching foreground sync, then
-// runs work under the same mutex used by sync and resync database swaps.
-func (e *Engine) RunStartupMaintenance(
-	ctx context.Context, work func() error,
-) error {
+// RunStartupMaintenance runs the project identity backfill under the sync
+// lock after the daemon-launching foreground sync.
+func (e *Engine) RunStartupMaintenance(ctx context.Context, work func() error) error {
 	if err := e.awaitStartupMaintenance(ctx); err != nil {
 		return err
 	}
-	return e.RunExclusive(work)
+	return e.RunExclusiveCtx(ctx, "project_identity_backfill", work)
 }
 
 func (e *Engine) awaitStartupMaintenance(ctx context.Context) error {
@@ -3513,13 +3511,13 @@ func (e *Engine) RunExclusive(work func() error) error {
 // RunExclusiveCtx is RunExclusive for a caller that must stop waiting for the
 // lock when ctx ends, such as a push holding the daemon's push turn. It
 // returns ctx.Err() without running work if ctx ends before the lock is free.
-func (e *Engine) RunExclusiveCtx(ctx context.Context, work func() error) (err error) {
+func (e *Engine) RunExclusiveCtx(ctx context.Context, kind syncOperationKind, work func() error) (err error) {
 	if e.refuseWriteInForceParse("RunExclusiveCtx") {
 		return errors.New(
 			"RunExclusiveCtx refused on report-only parse-diff engine",
 		)
 	}
-	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "exclusive"})
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: kind})
 	if err := lockctx.Lock(ctx, &e.syncMu); err != nil {
 		op.finish(ctx, err)
 		return err
@@ -3535,6 +3533,9 @@ func (e *Engine) HoldExclusiveCtx(ctx context.Context) (func(), error) {
 	if err := lockctx.Lock(ctx, &e.syncMu); err != nil {
 		return nil, err
 	}
+	owner := *e.syncMu.owner.Load()
+	owner.kind = "remote_import"
+	e.syncMu.owner.Store(&owner)
 	return e.syncMu.Unlock, nil
 }
 
@@ -3587,13 +3588,13 @@ func (e *Engine) TryRunExclusive(work func() error) error {
 // the worker-backed pass: work scans and pushes SQLite rows, so pending
 // recomputes must land first or pushed sessions could carry stale
 // signal/secret fields.
-func (e *Engine) RunExclusiveFlushed(ctx context.Context, work func() error) (err error) {
+func (e *Engine) RunExclusiveFlushed(ctx context.Context, kind syncOperationKind, work func() error) (err error) {
 	if e.refuseWriteInForceParse("RunExclusiveFlushed") {
 		return errors.New(
 			"RunExclusiveFlushed refused on report-only parse-diff engine",
 		)
 	}
-	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "exclusive_flush"})
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: kind})
 	e.syncMu.Lock()
 	op.acquiredLock()
 	defer e.syncMu.Unlock()
