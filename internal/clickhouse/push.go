@@ -385,7 +385,13 @@ func (s *Sync) pushWithOptions(
 	if err := s.replaceRetainedCommitLinks(ctx, version); err != nil {
 		return result, err
 	}
-	if err := s.refreshCurationIfChanged(ctx, version); err != nil {
+	pushedIDs := make(map[string]struct{}, len(toWrite))
+	for _, sess := range toWrite {
+		if _, isFailed := failed[sess.ID]; !isFailed {
+			pushedIDs[sess.ID] = struct{}{}
+		}
+	}
+	if err := s.refreshCurationIfChanged(ctx, version, pushedIDs, full); err != nil {
 		return result, err
 	}
 

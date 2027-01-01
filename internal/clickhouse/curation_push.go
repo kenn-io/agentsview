@@ -68,13 +68,31 @@ func (snap curationSnapshot) fingerprint() (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+func (c curationSnapshot) overlaps(ids map[string]struct{}) bool {
+	if len(ids) == 0 {
+		return false
+	}
+	for _, id := range c.starred {
+		if _, ok := ids[id]; ok {
+			return true
+		}
+	}
+	for id := range c.pinsBySession {
+		if _, ok := ids[id]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // refreshCurationIfChanged rewrites starred_sessions and pinned_messages
 // for this archive when the local in-scope curation state differs from
-// what the last refresh wrote. The stored fingerprint covers only the rows
-// written for sessions that were mirror-resident, so a star or pin for a
-// session that has not landed yet keeps the state mismatched and the next
-// push retries until it converges.
-func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64) error {
+// what the last refresh wrote, or when a full push or newly pushed curated
+// session may have transferred ownership to this archive. The stored
+// fingerprint covers owned and foreign-owned resident sessions so unchanged
+// foreign sessions stay idle on watch pushes, while unlanded sessions stay
+// mismatched so the next push retries once they land.
+func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pushedIDs map[string]struct{}, full bool) error {
 	snap, err := s.loadCurationSnapshot(ctx)
 	if err != nil {
 		return err
@@ -88,7 +106,7 @@ func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64) err
 	if err != nil {
 		return err
 	}
-	if stored[key] == fingerprint {
+	if stored[key] == fingerprint && !full && !snap.overlaps(pushedIDs) {
 		return nil
 	}
 	written, err := s.replaceCuration(ctx, snap, version)

@@ -645,8 +645,8 @@ func (s *Server) humaReplicaPush(
 ) (*huma.StreamResponse, error) {
 	name := replica.Name()
 	if err := storage.ValidateProjectFilters(
-		in.Body.Projects,
-		in.Body.ExcludeProjects,
+		nonBlankFilterValues(in.Body.Projects),
+		nonBlankFilterValues(in.Body.ExcludeProjects),
 	); err != nil {
 		return nil, apiError(http.StatusBadRequest, err.Error())
 	}

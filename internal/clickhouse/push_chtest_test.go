@@ -852,3 +852,68 @@ func TestPushSkipsForeignInterruptedPublicationSnapshot(t *testing.T) {
 		"archive A must not overwrite archive B's interrupted publication")
 	assert.Equal(t, 3, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID))
 }
+
+// If archive A stars a session while archive B owns it in the mirror, archive A
+// stays idle while B still owns it; once B removes its mirrored copy and A
+// claims ownership on a full push, A's local star lands in ClickHouse without
+// requiring any local star edit.
+func TestCurationRestoresStarWhenForeignSessionBecomesOwned(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	localA, target := seedFixture(t)
+	localB := dbtest.OpenTestDB(t)
+	_, err := localB.Writer().ExecContext(ctx,
+		`UPDATE archive_metadata SET value = ? WHERE key = ?`,
+		"archive-initial-owner", db.ArchiveMetadataArchiveIDKey)
+	require.NoError(t, err)
+	started := "2026-01-10T00:00:00.000Z"
+	_, err = localB.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+		Session: db.Session{
+			ID: fixtureAlphaID, Project: "alpha", Machine: "host-b", Agent: "claude",
+			StartedAt: &started, MessageCount: 1, UserMessageCount: 1,
+		},
+		Messages:        []db.Message{fixtureMessage(fixtureAlphaID, 0, "user", "owned by b", started)},
+		DataVersion:     1,
+		ReplaceMessages: true,
+	}})
+	require.NoError(t, err)
+
+	syncB, err := New(ctx, target, localB, "host-b", storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { syncB.Close() })
+	_, err = syncB.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	// Archive A stars fixtureAlphaID locally and pushes while B still owns it.
+	_, err = localA.StarSession(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	syncA := newTestSync(t, localA, target, storage.PusherOptions{})
+	res, err := syncA.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.SkippedConflicts)
+
+	conn := chtest.Open(t, target.URL, target.Database)
+	assert.Zero(t, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureAlphaID),
+		"archive A must not star archive B's session")
+
+	// While B still owns fixtureAlphaID, an idle watch push on A stays idle.
+	idle, err := syncA.PushWithOptions(ctx, storage.PushOptions{SkipIfUnchanged: true}, nil)
+	require.NoError(t, err)
+	assert.Zero(t, idle.SessionsPushed)
+	assert.Zero(t, idle.SkippedConflicts)
+
+	// Archive B removes its copy from the mirror.
+	require.NoError(t, localB.DeleteSession(ctx, fixtureAlphaID))
+	_, err = syncB.Push(ctx, true, nil)
+	require.NoError(t, err)
+	require.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID))
+
+	// Archive A republishes with --full without touching local stars; A now
+	// owns fixtureAlphaID and its local star must be restored in ClickHouse.
+	republish, err := syncA.Push(ctx, true, nil)
+	require.NoError(t, err)
+	assert.Zero(t, republish.SkippedConflicts)
+	assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ? AND source_archive_id = ?", fixtureAlphaID, syncA.archiveID))
+	assert.Equal(t, 1, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureAlphaID),
+		"local star must land once archive A takes ownership on --full push")
+}

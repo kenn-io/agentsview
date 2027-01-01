@@ -1326,3 +1326,46 @@ func TestReplicaPushSkipsIfUnchangedOnlyForChangePushes(t *testing.T) {
 	assert.True(t, got[1].SkipIfUnchanged, "a watch-batch push may skip")
 	assert.True(t, got[2].SkipIfUnchanged, "an archive-change push may skip")
 }
+
+func TestReplicaPushIgnoresBlankProjectFilterBeforeValidation(t *testing.T) {
+	t.Parallel()
+	f := newSyncRouteFixture(t)
+	f.srv.ensurePricing = func(context.Context, *archivedb.DB) error { return nil }
+	var capturedOpts storage.PusherOptions
+	replica := stubReplica{
+		gotOptions: &capturedOpts,
+		newPusher:  func() (storage.Pusher, error) { return failingPusher{}, nil },
+	}
+	target := &daemonReplicaTarget{
+		URL: "postgres://127.0.0.1:5432/agentsview?sslmode=disable", MachineName: "test",
+	}
+
+	// Blank include entry alongside nonblank exclude entry is accepted and
+	// ignores the blank include entry.
+	stream, err := f.srv.humaReplicaPush(t.Context(), replica, &daemonPushInput{
+		Body: daemonPushRequest{
+			Replica:         target,
+			Projects:        []string{"", "   "},
+			ExcludeProjects: []string{"private"},
+			NoSourceSync:    true,
+		},
+	})
+	require.NoError(t, err)
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/push/pg", nil)
+	request.Header.Set("Accept", "text/event-stream")
+	stream.Body(humago.NewContext(&huma.Operation{}, request, recorder))
+	require.NotContains(t, recorder.Body.String(), "event: error", recorder.Body.String())
+	assert.Empty(t, capturedOpts.Projects)
+	assert.Equal(t, []string{"private"}, capturedOpts.ExcludeProjects)
+
+	// Nonblank entries in both include and exclude are still rejected.
+	_, err = f.srv.humaReplicaPush(t.Context(), replica, &daemonPushInput{
+		Body: daemonPushRequest{
+			Replica:         target,
+			Projects:        []string{"alpha"},
+			ExcludeProjects: []string{"private"},
+		},
+	})
+	require.Error(t, err)
+}
