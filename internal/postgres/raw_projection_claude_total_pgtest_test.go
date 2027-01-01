@@ -38,16 +38,12 @@ func claudeSplitOutcome() rawderive.ParsedManifest {
 			},
 			Messages: []parser.ParsedMessage{
 				{Ordinal: 0, Role: parser.RoleUser, Content: "hi"},
-				{
-					Ordinal: 1, Role: parser.RoleAssistant, Content: "part of it",
+				{Ordinal: 1, Role: parser.RoleAssistant, Content: "part of it",
 					ClaudeMessageID: "msg-a", ClaudeRequestID: "req-1",
-					OutputTokens: 460, HasOutputTokens: true,
-				},
-				{
-					Ordinal: 2, Role: parser.RoleAssistant, Content: "all of it",
+					OutputTokens: 460, HasOutputTokens: true},
+				{Ordinal: 2, Role: parser.RoleAssistant, Content: "all of it",
 					ClaudeMessageID: "msg-a", ClaudeRequestID: "req-1",
-					OutputTokens: 465, HasOutputTokens: true,
-				},
+					OutputTokens: 465, HasOutputTokens: true},
 			},
 		}}},
 	}}

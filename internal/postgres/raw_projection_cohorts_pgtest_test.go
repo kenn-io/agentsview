@@ -4,12 +4,11 @@ package postgres
 
 import (
 	"fmt"
-	"slices"
-	"testing"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/rawsync"
+	"slices"
+	"testing"
 )
 
 func TestRawProjectionThreeSourceCohortNamesAndPinNotes(t *testing.T) {

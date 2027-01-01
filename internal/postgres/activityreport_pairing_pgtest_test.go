@@ -100,8 +100,7 @@ func TestPGActivityReportPairingMatchesSQLPairing(t *testing.T) {
 		name string
 		q    activity.Query
 	}{
-		{"day", day},
-		{"partial", partial},
+		{"day", day}, {"partial", partial},
 		{"offset", pgDayQuery(t, "2026-06-16", "Asia/Tokyo")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

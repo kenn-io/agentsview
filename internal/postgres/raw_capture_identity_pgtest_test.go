@@ -31,7 +31,7 @@ func TestRawClaudeProviderIdentityControlsDeviceCoalescing(t *testing.T) {
 				body, err := os.ReadFile(path)
 				require.NoError(t, err)
 				body = []byte(strings.ReplaceAll(string(body), `,"sessionId":"`+rawtest.ClaudeID+`"`, ""))
-				require.NoError(t, os.WriteFile(path, body, 0o600))
+				require.NoError(t, os.WriteFile(path, body, 0600))
 			}
 			p, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)

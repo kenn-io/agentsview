@@ -77,10 +77,8 @@ func TestPushSuffixPublication(t *testing.T) {
 			require.NoError(t, local.UpsertSession(t.Context(), session))
 			messages := make([]db.Message, 5)
 			for i := range messages {
-				messages[i] = db.Message{
-					SessionID: id, Ordinal: i, Role: "assistant", Content: fmt.Sprintf("message %d", i), SourceUUID: fmt.Sprintf("source-%d", i), HasToolUse: true,
-					ToolCalls: []db.ToolCall{{
-						ToolName: "Read", Category: "file", ToolUseID: fmt.Sprintf("call-%d", i), InputJSON: `{"path":"file"}`, ResultContent: "initial", ResultContentLength: 7,
+				messages[i] = db.Message{SessionID: id, Ordinal: i, Role: "assistant", Content: fmt.Sprintf("message %d", i), SourceUUID: fmt.Sprintf("source-%d", i), HasToolUse: true,
+					ToolCalls: []db.ToolCall{{ToolName: "Read", Category: "file", ToolUseID: fmt.Sprintf("call-%d", i), InputJSON: `{"path":"file"}`, ResultContent: "initial", ResultContentLength: 7,
 						ResultEvents: []db.ToolResultEvent{{EventIndex: 0, ToolUseID: fmt.Sprintf("call-%d", i), Source: "tool_result", Status: "completed", Content: "initial", ContentLength: 7}},
 					}},
 				}

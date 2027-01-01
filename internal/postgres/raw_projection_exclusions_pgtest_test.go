@@ -3,10 +3,9 @@
 package postgres
 
 import (
-	"testing"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"testing"
 )
 
 func TestRawProjectionEmptyTrashExcludesOnlyFullyTrashedCohorts(t *testing.T) {
@@ -48,7 +47,6 @@ func TestRawProjectionEmptyTrashExcludesOnlyFullyTrashedCohorts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, trash)
 }
-
 func TestRawProjectionBaseExclusionAlsoCoversFutureBranches(t *testing.T) {
 	t.Parallel()
 	f := newProjectionFixture(t)

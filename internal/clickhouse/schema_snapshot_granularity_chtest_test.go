@@ -157,12 +157,10 @@ func TestSchemaLeavesAnotherProcessRebuild(t *testing.T) {
 	}{
 		{"copying", false, []string{"CREATE TABLE usage_session_snapshots_rebuild_1 AS usage_session_snapshots " +
 			"ENGINE = ReplacingMergeTree(revision) ORDER BY id"}},
-		{"swapped", true, []string{
-			"CREATE TABLE usage_session_snapshots_rebuild_1 AS usage_session_snapshots " +
-				"ENGINE = ReplacingMergeTree(revision) ORDER BY id SETTINGS index_granularity = 1",
+		{"swapped", true, []string{"CREATE TABLE usage_session_snapshots_rebuild_1 AS usage_session_snapshots " +
+			"ENGINE = ReplacingMergeTree(revision) ORDER BY id SETTINGS index_granularity = 1",
 			"CREATE TABLE usage_session_snapshots_baseline_1 ENGINE = MergeTree ORDER BY (id, revision) " +
-				"AS SELECT id, revision FROM usage_session_snapshots SETTINGS final = 0",
-		}},
+				"AS SELECT id, revision FROM usage_session_snapshots SETTINGS final = 0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -449,8 +447,7 @@ func TestRebuildKeepsStoppedRebuildThatSwapped(t *testing.T) {
 	}{
 		{"stopped rebuild swapped", true, true, []string{
 			"usage_session_snapshots_baseline_1", "usage_session_snapshots_rebuild_1",
-			"usage_session_snapshots_rebuild_2",
-		}},
+			"usage_session_snapshots_rebuild_2"}},
 		{"stopped rebuild did not swap", false, false, []string{"usage_session_snapshots_rebuild_2"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
