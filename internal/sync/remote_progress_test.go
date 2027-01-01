@@ -18,11 +18,10 @@ func TestRemoteResumeStoredIdentity(t *testing.T) {
 		t.Run(string(agent), func(t *testing.T) {
 			t.Parallel()
 			var root, id string
-			switch agent {
-			case parser.AgentCodebuff:
+			if agent == parser.AgentCodebuff {
 				root, _ = createCodebuffSingleSession(t)
 				id = "freebuff:project-0:2026-07-15T10-00-00.000Z"
-			case parser.AgentCursorIDE:
+			} else {
 				root = t.TempDir()
 				createCursorIDEStateDB(t, filepath.Join(root, "state.vscdb"), []cursorIDESyncComposer{{
 					id: "chat", name: "Chat", createdAt: 1782026756842, updatedAt: 1782026791522,
