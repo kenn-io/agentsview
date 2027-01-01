@@ -353,6 +353,37 @@ func TestAntigravityDBKeepsToolInputsAfterClearing(t *testing.T) {
 	assert.JSONEq(t, `{"CodeContent":"\"package b <truncated","TargetFile":"/w/b.go"}`, after[4].ToolCalls[0].InputJSON)
 }
 
+func TestFillAntigravityClearedInputsNeedsTheSameCalls(t *testing.T) {
+	t.Parallel()
+	read := parser.AntigravityToolCall("", "read_file", `{"Path":"\"/w/log.go\""}`)
+	run := parser.AntigravityToolCall("", "run_command", `{"CommandLine":"\"make\""}`)
+	for _, tc := range []struct {
+		name      string
+		logged    []parser.ParsedToolCall
+		wantInput string
+		wantText  string
+	}{
+		{"same calls", []parser.ParsedToolCall{read, run}, `{"Path":"/w/log.go"}`, "[Read: log.go]\n[Bash: run_command]"},
+		{"other order", []parser.ParsedToolCall{run, read}, "", "[Read: read_file]\n[Bash: run_command]"},
+		{"fewer calls", []parser.ParsedToolCall{read}, "", "[Read: read_file]\n[Bash: run_command]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			calls := []parser.ParsedToolCall{
+				parser.AntigravityToolCall("call_read", "read_file", ""),
+				parser.AntigravityToolCall("call_run", "run_command", `{"CommandLine":"test"}`),
+			}
+			calls[0].Rendering, calls[1].Rendering = "[Read: read_file]", "[Bash: run_command]"
+			msg := parser.ParsedMessage{ToolCalls: calls, Content: antigravityToolHeaders(calls)}
+			fillAntigravityClearedInputs(&msg, tc.logged)
+			assert.Equal(t, tc.wantInput, msg.ToolCalls[0].InputJSON)
+			assert.Equal(t, "call_read", msg.ToolCalls[0].ToolUseID)
+			assert.Equal(t, `{"CommandLine":"test"}`, msg.ToolCalls[1].InputJSON, "the database wins")
+			assert.Equal(t, tc.wantText, msg.Content)
+		})
+	}
+}
+
 func TestAntigravityDBFillsTypedToolOutput(t *testing.T) {
 	t.Parallel()
 	const id = "eeee8888-ffff-0000-1111-222222222222"

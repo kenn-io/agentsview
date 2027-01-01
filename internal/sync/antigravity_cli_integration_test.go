@@ -662,6 +662,65 @@ func TestSyncEngineAntigravityCLI_InterruptedWrite(t *testing.T) {
 	assert.Equal(t, append(archived, "Committed reply"), messages())
 }
 
+func TestAntigravityUpgradeRestoresClearedInputs(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
+		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			root := t.TempDir()
+			require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("../parser/testdata/data-version-corpus", string(agent)))))
+			database := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local",
+			})
+			t.Cleanup(engine.Close)
+			require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+			id := string(agent) + ":77777777-8888-9999-aaaa-bbbbbbbbbbbb"
+			read := func() db.Message {
+				messages, err := database.GetAllMessages(ctx, id)
+				require.NoError(t, err)
+				for _, message := range messages {
+					for _, call := range message.ToolCalls {
+						if call.ToolName == "read_file" {
+							return message
+						}
+					}
+				}
+				require.FailNow(t, "no read_file call")
+				return db.Message{}
+			}
+			whole := read()
+			require.JSONEq(t, `{"EndLine":20,"Path":"/workspace/project/a.go"}`, whole.ToolCalls[0].InputJSON)
+			_, err := database.PinMessage(ctx, id, whole.ID, nil)
+			require.NoError(t, err)
+
+			// Earlier versions saved the call without its input.
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET input_json = NULL WHERE message_id = ?`, whole.ID); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 294`); err != nil {
+					return err
+				}
+				return db.WriteUserVersion(ctx, tx, 294)
+			}))
+			require.Empty(t, read().ToolCalls[0].InputJSON)
+			require.NoError(t, database.SetDataVersion(ctx))
+
+			require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+			restored := read()
+			assert.Equal(t, whole.ToolCalls[0].InputJSON, restored.ToolCalls[0].InputJSON)
+			assert.Equal(t, whole.Content, restored.Content)
+			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
+			pins, err := database.ListPinnedMessages(ctx, id, "")
+			require.NoError(t, err)
+			require.Len(t, pins, 1)
+			assert.Equal(t, restored.ID, pins[0].MessageID)
+		})
+	}
+}
+
 func TestRebuildAntigravityCLIDeferredKeepsArchivedHistory(t *testing.T) {
 	t.Parallel()
 	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
