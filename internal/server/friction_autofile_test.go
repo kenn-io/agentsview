@@ -3,6 +3,7 @@ package server_test
 import (
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,9 +12,13 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/friction/review"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/kata"
 	"go.kenn.io/agentsview/internal/kata/katatest"
 	"go.kenn.io/agentsview/internal/server"
@@ -156,4 +161,211 @@ func TestFrictionJobFilesWhenInstalledAfterTheServer(t *testing.T) {
 
 	require.NoError(t, review.Job(runner, nil).Run(t.Context()))
 	require.NotNil(t, patternIssue(t, te, frictionTestSnapshot(date).Signals[0].Fingerprint()))
+}
+
+// Upgrading a v11 archive whose patterns contain secrets and then ingesting a
+// late session for the same day must keep the original pattern fingerprints so
+// recurring failures are not listed twice, already-filed patterns keep their
+// links, unlinked patterns stay paused, and no raw or truncated secret survives
+// in storage or API responses.
+func TestV11UpgradeWithLateSessionPreservesFingerprintsAndFilingState(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const (
+		date = "2026-09-14"
+		keyA = "AKIA" + "7QHWN2DKR4FYPLJM"
+		keyB = "AKIA" + "9XKV3N8Q2M5RZZZZ"
+	)
+	errFiledText := "auth rejected for token=" + keyA + " on upload"
+	errPausedText := strings.Repeat("x", 60) + " token=" + keyB + " on download"
+
+	ks := katatest.New(t)
+	fixed := time.Date(2026, 9, 16, 2, 30, 0, 0, time.UTC)
+	runner := &review.Runner{Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}
+	conn := kata.NewConn(kata.Config{
+		Enabled: true, Hub: true, Endpoint: ks.Endpoint(), Project: katatest.DefaultProjectName,
+	})
+	te := setupWithServerOpts(t, []server.Option{
+		server.WithFriction(runner, nil),
+		server.WithKataConn(conn),
+	}, func(c *config.Config) {
+		c.Friction.BackfillDays = 7
+		c.Friction.Kata.AutoFile = true
+		c.Friction.Kata.MinSessions = 1
+	})
+	runner.Store = te.db
+
+	makeErrorMsgs := func(sid, ts string) []db.Message {
+		return []db.Message{{
+			SessionID: sid, Ordinal: 0, Role: "assistant", HasToolUse: true, Timestamp: ts,
+			ToolCalls: []db.ToolCall{
+				{
+					SessionID: sid, CallIndex: 0, ToolName: "Bash", Category: "Bash",
+					ResultEvents: []db.ToolResultEvent{{Status: "errored", Content: errFiledText}},
+				},
+				{
+					SessionID: sid, CallIndex: 1, ToolName: "Bash", Category: "Bash",
+					ResultEvents: []db.ToolResultEvent{{Status: "errored", Content: errPausedText}},
+				},
+			},
+		}}
+	}
+	seedSessionWithTime := func(sid, started, ended string) []db.Message {
+		dbtest.SeedSession(t, te.db, sid, "project-a")
+		_, err := te.db.Writer().ExecContext(ctx,
+			`UPDATE sessions SET started_at = ?, ended_at = ? WHERE id = ?`, started, ended, sid)
+		require.NoError(t, err)
+		msgs := makeErrorMsgs(sid, ended)
+		require.NoError(t, te.db.InsertMessages(ctx, msgs))
+		return msgs
+	}
+
+	// Step 1: Seed a pre-upgrade v11 archive (unmasked findings, v11 digest,
+	// and v11 patterns) with one already-filed pattern and one unlinked pattern.
+	s1Msgs := seedSessionWithTime("claude:s1", "2026-09-14T10:00:00Z", "2026-09-14T10:05:00Z")
+	occurred1 := time.Date(2026, 9, 14, 10, 5, 0, 0, time.UTC)
+	v11SigFiled := friction.Signal{
+		Kind: friction.KindError, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
+		Detector: friction.DetectorError, ToolName: "Bash", Text: errFiledText,
+		Ordinal: new(0), CallIndex: new(0), OccurredAt: occurred1, Seq: 0,
+	}
+	v11SigPaused := friction.Signal{
+		Kind: friction.KindError, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
+		Detector: friction.DetectorError, ToolName: "Bash", Text: errPausedText,
+		Ordinal: new(0), CallIndex: new(1), OccurredAt: occurred1, Seq: 1,
+	}
+	fpFiled := v11SigFiled.Fingerprint()
+	fpPaused := v11SigPaused.Fingerprint()
+
+	v11Findings := []db.FrictionFinding{
+		{
+			SessionID: "claude:s1", Kind: "error", Detector: "error", ToolName: "Bash",
+			MessageOrdinal: new(0), CallIndex: new(0), Text: errFiledText,
+			Title: v11SigFiled.Title(), Fingerprint: fpFiled, OccurredAt: &occurred1,
+			Seq: 0, RulesVersion: "friction-v11",
+		},
+		{
+			SessionID: "claude:s1", Kind: "error", Detector: "error", ToolName: "Bash",
+			MessageOrdinal: new(0), CallIndex: new(1), Text: errPausedText,
+			Title: v11SigPaused.Title(), Fingerprint: fpPaused, OccurredAt: &occurred1,
+			Seq: 1, RulesVersion: "friction-v11",
+		},
+	}
+	require.NoError(t, te.db.UpdateSessionSignals(ctx, "claude:s1", db.SessionSignalUpdate{
+		Friction: &db.SessionFrictionUpdate{
+			RulesVersion: "friction-v11",
+			Hash:         db.FrictionHash(v11Findings, "friction-v11"),
+			Findings:     v11Findings,
+		},
+	}))
+	v11Snap := review.Snapshot{
+		Timezone: "UTC", RulesVersion: "friction-v11",
+		DigestSnapshot: friction.DigestSnapshot{
+			Date: date, SessionsScanned: 1, Signals: []friction.Signal{v11SigFiled, v11SigPaused},
+		},
+	}
+	v11SnapJSON, err := review.EncodeSnapshot(v11Snap)
+	require.NoError(t, err)
+	require.NoError(t, te.db.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: date, Timezone: "UTC", RulesVersion: "friction-v11",
+		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: v11SnapJSON, SummaryJSON: friction.RenderSummaryJSON(v11Snap.DigestSnapshot),
+		Markdown: friction.RenderMarkdown(v11Snap.DigestSnapshot), MarkdownSHA256: "v11-sha", RunID: "v11-run",
+	}, []frictiondb.FrictionDigestSubject{{
+		SubjectID: "claude:s1", Date: date, SubjectKind: friction.SubjectSession,
+	}}, []frictiondb.FrictionPatternUpdate{
+		{Fingerprint: fpFiled, Kind: "error", Title: v11SigFiled.Title(), Date: date, SubjectID: "claude:s1", Ordinal: new(0), Occurrences: 1},
+		{Fingerprint: fpPaused, Kind: "error", Title: v11SigPaused.Title(), Date: date, SubjectID: "claude:s1", Ordinal: new(0), Occurrences: 1},
+	}))
+
+	filer := &filing.Filer{Kata: conn, Store: te.db, Now: func() time.Time { return fixed }}
+	filedRes, err := filer.File(ctx, fpFiled)
+	require.NoError(t, err)
+	require.True(t, filedRes.Created)
+	pausedRes, err := filer.File(ctx, fpPaused)
+	require.NoError(t, err)
+	require.True(t, pausedRes.Created)
+	require.NoError(t, filer.Unlink(ctx, fpPaused))
+	createsBeforeUpgrade := len(ks.RequestsMatching(http.MethodPost, "/issues"))
+	require.Equal(t, 2, createsBeforeUpgrade)
+
+	// Step 2: Upgrade to v12 (backfill claude:s1) and ingest a late session on
+	// the same date repeating both failures, then run scheduled catch-up + filing.
+	computeAndSaveV12 := func(sid string, msgs []db.Message) {
+		sess, err := te.db.GetSession(ctx, sid)
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		u, err := ingest.ComputeSessionFriction(*sess, msgs, nil, ingest.FrictionOptions{})
+		require.NoError(t, err)
+		require.NoError(t, te.db.UpdateSessionSignals(ctx, sid, db.SessionSignalUpdate{Friction: &u}))
+	}
+	computeAndSaveV12("claude:s1", s1Msgs)
+	s2Msgs := seedSessionWithTime("claude:s2", "2026-09-14T22:00:00Z", "2026-09-14T22:05:00Z")
+	computeAndSaveV12("claude:s2", s2Msgs)
+
+	require.NoError(t, review.Job(runner, nil).Run(ctx))
+
+	// Step 3: Verify no duplicate patterns, no duplicate filing, working Preview,
+	// and no leaked secrets in storage or API output.
+	patterns, _, err := te.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Limit: 100})
+	require.NoError(t, err)
+	require.Len(t, patterns, 2, "upgraded patterns must not be duplicated")
+
+	byFP := map[string]frictiondb.FrictionPattern{}
+	for _, p := range patterns {
+		byFP[p.Fingerprint] = p
+	}
+	require.Contains(t, byFP, fpFiled)
+	require.Contains(t, byFP, fpPaused)
+
+	gotFiled := byFP[fpFiled]
+	assert.Equal(t, 2, gotFiled.OccurrenceCount)
+	assert.Equal(t, 2, gotFiled.SessionCount)
+	require.NotNil(t, gotFiled.Issue, "already-filed pattern must keep its Kata link")
+	assert.Equal(t, filedRes.Link.IssueUID, gotFiled.Issue.IssueUID)
+
+	gotPaused := byFP[fpPaused]
+	assert.Equal(t, 2, gotPaused.OccurrenceCount)
+	assert.Equal(t, 2, gotPaused.SessionCount)
+	assert.Nil(t, gotPaused.Issue, "unlinked pattern must stay unlinked")
+	require.NotNil(t, gotPaused.Filing)
+	assert.Equal(t, frictiondb.FrictionFilingPaused, gotPaused.Filing.State)
+
+	assert.Len(t, ks.RequestsMatching(http.MethodPost, "/issues"), createsBeforeUpgrade,
+		"automatic filing must not create duplicate Kata issues for filed or paused patterns")
+
+	for _, fp := range []string{fpFiled, fpPaused} {
+		req, err := filer.Preview(ctx, fp)
+		require.NoError(t, err, "preview must still find %s in rebuilt digest", fp)
+		assert.Equal(t, fp, req.Metadata[filing.MetadataFingerprint])
+		for _, leak := range []string{keyA, keyB, keyA[:8], keyB[:8]} {
+			assert.NotContains(t, req.Title, leak)
+			assert.NotContains(t, req.Body, leak)
+		}
+	}
+
+	// Check both API endpoints and persisted storage hold no raw or truncated keys.
+	for _, path := range []string{"patterns", "findings", "digests/" + date, "digests/" + date + "/md"} {
+		w := te.get(t, "/api/v1/friction/"+path)
+		assertStatus(t, w, http.StatusOK)
+		for _, leak := range []string{keyA, keyB, keyA[:8], keyB[:8]} {
+			assert.NotContains(t, w.Body.String(), leak, "route %s leaked secret", path)
+		}
+	}
+	rebuilt, err := te.db.GetFrictionDigest(ctx, date)
+	require.NoError(t, err)
+	require.NotNil(t, rebuilt)
+	assert.Equal(t, 2, rebuilt.Revision)
+	for _, leak := range []string{keyA, keyB, keyA[:8], keyB[:8]} {
+		assert.NotContains(t, string(rebuilt.SnapshotJSON), leak, "rebuilt snapshot leaked secret")
+		assert.NotContains(t, string(rebuilt.Markdown), leak, "rebuilt markdown leaked secret")
+		assert.NotContains(t, gotFiled.Title, leak, "stored filed pattern title leaked secret")
+		assert.NotContains(t, gotPaused.Title, leak, "stored paused pattern title leaked secret")
+	}
+	var storedTexts int
+	err = te.db.Reader().QueryRowContext(ctx,
+		`SELECT count(*) FROM friction_findings WHERE text LIKE ? OR title LIKE ? OR text LIKE ? OR title LIKE ?`,
+		"%"+keyA[:8]+"%", "%"+keyA[:8]+"%", "%"+keyB[:8]+"%", "%"+keyB[:8]+"%").Scan(&storedTexts)
+	require.NoError(t, err)
+	assert.Zero(t, storedTexts, "persisted friction_findings must not store raw or truncated secrets")
 }

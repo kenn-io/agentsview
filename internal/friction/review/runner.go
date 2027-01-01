@@ -125,6 +125,9 @@ func signalFromFinding(f db.FrictionFinding, s frictiondb.FrictionSubject) frict
 		Detector: f.Detector, Text: f.Text, ToolName: f.ToolName, Label: f.Label,
 		Evidence: f.Evidence, Ordinal: f.MessageOrdinal, CallIndex: f.CallIndex, Seq: f.Seq,
 	}
+	if f.Fingerprint != "" && f.Fingerprint != sig.Fingerprint() {
+		sig.StoredFingerprint = f.Fingerprint
+	}
 	if f.OccurredAt != nil {
 		sig.OccurredAt = *f.OccurredAt
 	}
@@ -152,7 +155,7 @@ func patternUpdates(date string, sigs []friction.Signal, counted map[patternSubj
 			ms.Label = secrets.Redact(ms.Label)
 			ms.Text = secrets.Redact(ms.Text)
 			out = append(out, frictiondb.FrictionPatternUpdate{
-				Fingerprint: k.Fingerprint, Kind: string(s.Kind), Title: ms.Title(), Date: date,
+				Fingerprint: k.Fingerprint, Kind: string(s.Kind), Title: secrets.Redact(ms.Title()), Date: date,
 			})
 		}
 		if !counted[k] {

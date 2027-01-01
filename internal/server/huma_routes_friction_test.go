@@ -398,7 +398,7 @@ func TestFrictionRoutesMaskSecretStraddlingTitleCut(t *testing.T) {
 
 	// Confirm claude:s-cut's pre-v12 friction_patterns row still holds its raw
 	// truncated title in storage before simulating backfill recomputing its
-	// finding under friction-v12 (which changes the finding's fingerprint).
+	// finding under friction-v12 (preserving the unmasked v11 fingerprint).
 	var storedPreV12Title string
 	require.NoError(t, te.db.Reader().QueryRowContext(t.Context(),
 		`SELECT title FROM friction_patterns WHERE fingerprint = ?`, sig.Fingerprint()).Scan(&storedPreV12Title))
@@ -407,11 +407,10 @@ func TestFrictionRoutesMaskSecretStraddlingTitleCut(t *testing.T) {
 	maskedSig := sig
 	maskedSig.Text = strings.ReplaceAll(sig.Text, exportFakeAWSKey, "AKIA…PLJM")
 	maskedSig.Label = strings.ReplaceAll(sig.Label, exportFakeAWSKey, "AKIA…PLJM")
-	require.NotEqual(t, sig.Fingerprint(), maskedSig.Fingerprint())
 	require.NoError(t, te.db.UpdateSessionSignals(t.Context(), "claude:s-cut", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
 		RulesVersion: friction.RulesVersion, Hash: "h-cut-backfilled", Findings: []db.FrictionFinding{{
 			SessionID: "claude:s-cut", Kind: "error", Detector: "error", ToolName: "Bash",
-			Fingerprint: maskedSig.Fingerprint(), MessageOrdinal: new(0), CallIndex: new(0),
+			Fingerprint: sig.Fingerprint(), MessageOrdinal: new(0), CallIndex: new(0),
 			Text: maskedSig.Text, Label: maskedSig.Label, Title: maskedSig.Title(), RulesVersion: friction.RulesVersion,
 		}},
 	}}))
@@ -429,8 +428,8 @@ func TestFrictionRoutesMaskSecretStraddlingTitleCut(t *testing.T) {
 		}
 	}
 	require.NotNil(t, foundPreV12, "pre-v12 pattern must be returned")
-	assert.Contains(t, foundPreV12.Title, "AKIA…PLJM", "pre-v12 pattern must use masked canonical title after source fingerprint changed")
-	assert.NotContains(t, foundPreV12.Title, exportFakeAWSKey[:8], "pre-v12 pattern leaked truncated prefix after source fingerprint changed")
+	assert.Contains(t, foundPreV12.Title, "AKIA…PLJM", "pre-v12 pattern must use masked canonical title after v12 backfill")
+	assert.NotContains(t, foundPreV12.Title, exportFakeAWSKey[:8], "pre-v12 pattern leaked truncated prefix after v12 backfill")
 }
 
 func TestFrictionRunRoute(t *testing.T) {

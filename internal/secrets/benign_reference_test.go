@@ -36,12 +36,21 @@ func TestRedactKeepsHashesNamedByTheirKey(t *testing.T) {
 		assert.Equal(t, text, Redact(text))
 	}
 	assert.Equal(t, `sha256:\n`+sha256, Redact(`sha256:\n`+sha256))
+	// Terminal color resets splitting a checksum internally must not turn it
+	// into a masked secret, while secret-named keys with ANSI escapes stay masked.
+	splitSHA := "sha256:\x1b[32m" + sha256[:8] + "\x1b[0m" + sha256[8:]
+	assert.Equal(t, splitSHA, Redact(splitSHA))
+	jsonSplitSHA := `{"line":"sha256:\u001b[32m` + sha256[:8] + `\u001b[0m` + sha256[8:] + `"}`
+	assert.Equal(t, jsonSplitSHA, Redact(jsonSplitSHA))
 	for _, text := range []string{
 		"signing_key=" + sha256,
 		"token_sha256=" + sha256,
 		"token-sha256=" + sha256,
 		"token.sha256=" + sha256,
 		"image_sha256=" + sha256,
+		"secret_\x1b[31msha256\x1b[0m:" + sha256[:8] + "\x1b[0m" + sha256[8:],
+		"token_sha256=\x1b[31m" + sha256[:8] + "\x1b[0m" + sha256[8:],
+		"{\"password\":\"sha256:\x1b[32m" + sha256[:8] + "\x1b[0m" + sha256[8:] + "\"}",
 		"password_md5=" + fakeSecret(17, 32, hexDigits),
 		"sha256:" + sha256[:60],
 		"sha256:" + fakeSecret(16, 64, testAlnum),

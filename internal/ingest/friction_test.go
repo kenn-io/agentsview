@@ -177,8 +177,38 @@ func TestComputeSessionFrictionMasksSecretsBeforeTruncation(t *testing.T) {
 			assert.NotContains(t, f.Text, key[:8], "finding text leaked truncated secret prefix")
 			assert.NotContains(t, f.Title, key[:8], "finding title leaked truncated secret prefix")
 			assert.Contains(t, f.Text, "AKIA…PLJM")
+			rawSig := friction.Signal{Kind: friction.KindError, ToolName: "Bash", Text: tc.body}
+			assert.Equal(t, rawSig.Fingerprint(), f.Fingerprint, "pattern identity must match unmasked v11 fingerprint")
 			require.NotNil(t, f.ErrorGroupKey)
 			assert.Equal(t, friction.ErrorGroupKey("claude", "Bash", "", tc.body), *f.ErrorGroupKey)
 		})
 	}
+
+	t.Run("workaround_and_frustration_preserve_v11_fingerprint", func(t *testing.T) {
+		t.Parallel()
+		const sid = "s-wk-frust"
+		wkText := "Quick workaround for now using " + key + " " + strings.Repeat("w", 180)
+		frustText := "This is still broken with " + key + " wtf " + strings.Repeat("f", 180)
+		u, err := ComputeSessionFriction(db.Session{ID: sid, Agent: "claude"}, []db.Message{
+			{Ordinal: 0, Role: "assistant", Content: wkText},
+			{Ordinal: 1, Role: "user", Content: frustText},
+		}, nil, FrictionOptions{})
+		require.NoError(t, err)
+		byKind := map[string]db.FrictionFinding{}
+		for _, f := range u.Findings {
+			byKind[f.Kind] = f
+		}
+		require.Contains(t, byKind, string(friction.KindWorkaround))
+		require.Contains(t, byKind, string(friction.KindFrustration))
+
+		wk := byKind[string(friction.KindWorkaround)]
+		assert.NotContains(t, wk.Text, key[:8])
+		assert.NotContains(t, wk.Title, key[:8])
+		assert.Equal(t, (friction.Signal{Kind: friction.KindWorkaround, Label: "for now", Text: wkText}).Fingerprint(), wk.Fingerprint)
+
+		fr := byKind[string(friction.KindFrustration)]
+		assert.NotContains(t, fr.Text, key[:8])
+		assert.NotContains(t, fr.Title, key[:8])
+		assert.Equal(t, (friction.Signal{Kind: friction.KindFrustration, SubjectID: sid, Text: frustText}).Fingerprint(), fr.Fingerprint)
+	})
 }

@@ -222,12 +222,12 @@ func (s *Store) attachPatternSources(ctx context.Context, patterns []frictiondb.
 	if !s.frictionTablePresent(ctx, &s.runtimeState().frictionFindingsPresent, "friction_findings") {
 		return nil
 	}
-	sessionIDs, byFP, bySession := frictiondb.PatternSourceLookup(patterns)
+	sessionIDs, byFP := frictiondb.PatternSourceLookup(patterns)
 	if len(sessionIDs) == 0 {
 		return nil
 	}
 	rows, err := s.pg.QueryContext(ctx, `
-		SELECT session_id, kind, message_ordinal, tool_name, label, text, fingerprint
+		SELECT session_id, kind, tool_name, label, text, title, fingerprint
 		FROM friction_findings
 		WHERE session_id = ANY($1)
 		ORDER BY id DESC`, sessionIDs)
@@ -238,20 +238,15 @@ func (s *Store) attachPatternSources(ctx context.Context, patterns []frictiondb.
 	var findings []db.FrictionFinding
 	for rows.Next() {
 		var f db.FrictionFinding
-		var ord sql.NullInt64
-		if err := rows.Scan(&f.SessionID, &f.Kind, &ord, &f.ToolName, &f.Label, &f.Text, &f.Fingerprint); err != nil {
+		if err := rows.Scan(&f.SessionID, &f.Kind, &f.ToolName, &f.Label, &f.Text, &f.Title, &f.Fingerprint); err != nil {
 			return fmt.Errorf("scanning friction pattern source: %w", err)
-		}
-		if ord.Valid {
-			v := int(ord.Int64)
-			f.MessageOrdinal = &v
 		}
 		findings = append(findings, f)
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	frictiondb.AttachPatternSources(patterns, findings, byFP, bySession)
+	frictiondb.AttachPatternSources(patterns, findings, byFP)
 	return nil
 }
 

@@ -113,10 +113,14 @@ type Signal struct {
 	ToolName    string
 	Label       string // workaround pattern, deferral item, or pattern kind
 	Evidence    string
-	Ordinal     *int
-	CallIndex   *int
-	OccurredAt  time.Time
-	Seq         int
+	// StoredFingerprint preserves the pattern identity when Text or Label has
+	// been masked for storage or display, so Fingerprint() continues to return
+	// the SHA-256 hash of the original unmasked title. Empty means hash Title().
+	StoredFingerprint string
+	Ordinal           *int
+	CallIndex         *int
+	OccurredAt        time.Time
+	Seq               int
 }
 
 // Message is one entry of the detector stream with content flattened to text.

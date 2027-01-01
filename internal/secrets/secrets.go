@@ -471,16 +471,39 @@ func redactWithContext(text string, secretKey bool) string {
 // report, and a candidate the context shows to be a public reference is dropped
 // (benignReference): an asset path, a repository, a hash named by its key.
 func maskableSpans(text string, secretKey bool) []Match {
-	hasANSI := strings.ContainsRune(text, '\x1b')
+	hasANSI := firstANSIOffset(text) >= 0
 	scanText := text
+	var stripped string
+	var origPos []int
 	if hasANSI {
 		scanText = blankANSI(text)
+		stripped, origPos = stripANSI(text)
 	}
 	raw := scanMaskable(text)
 	shadow, escaped := unescapeWhitespace(scanText)
 	var shadowMatches []Match
+	var shadowStripped string
 	if escaped {
 		shadowMatches = scanMaskable(shadow)
+		if hasANSI {
+			if s, ok := unescapeWhitespace(stripped); ok {
+				shadowStripped = s
+			} else {
+				shadowStripped = stripped
+			}
+		}
+	}
+	isBenign := func(src, alt string, m Match) bool {
+		if hasANSI && len(origPos) > 0 {
+			sm := m
+			sm.Start = sort.SearchInts(origPos, m.Start)
+			sm.End = sort.SearchInts(origPos, m.End)
+			if sm.Start < sm.End && sm.End <= len(alt) {
+				return benignReference(alt, sm, secretKey)
+			}
+			return false
+		}
+		return benignReference(src, m, secretKey)
 	}
 	rawSpans := make(map[span]bool, len(raw))
 	for _, m := range raw {
@@ -492,16 +515,16 @@ func maskableSpans(text string, secretKey bool) []Match {
 	}
 	kept := raw[:0]
 	for _, m := range raw {
-		benign := benignReference(scanText, m, secretKey)
+		benign := isBenign(scanText, stripped, m)
 		if sm, ok := shadowSpans[span{m.Start, m.End}]; ok {
-			benign = benign && benignReference(shadow, sm, secretKey)
+			benign = benign && isBenign(shadow, shadowStripped, sm)
 		}
 		if !benign {
 			kept = append(kept, m)
 		}
 	}
 	for _, m := range shadowMatches {
-		if !rawSpans[span{m.Start, m.End}] && !benignReference(shadow, m, secretKey) {
+		if !rawSpans[span{m.Start, m.End}] && !isBenign(shadow, shadowStripped, m) {
 			m.Redacted = ruleMask(m.Rule, stripANSIText(scanText[m.Start:m.End]))
 			kept = append(kept, m)
 		}

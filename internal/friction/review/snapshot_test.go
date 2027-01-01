@@ -61,3 +61,17 @@ func TestSnapshotRoundTrip(t *testing.T) {
 	_, err = DecodeSnapshot([]byte("{"))
 	require.Error(t, err)
 }
+
+func TestSnapshotRoundTripPreservesStoredFingerprint(t *testing.T) {
+	in := sampleSnapshot()
+	in.Signals[1].Text = "auth failed with AKIA…PLJM"
+	in.Signals[1].StoredFingerprint = "fl1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	encoded, err := EncodeSnapshot(in)
+	require.NoError(t, err)
+	out, err := DecodeSnapshot(encoded)
+	require.NoError(t, err)
+	assert.Equal(t, in.Signals[1].StoredFingerprint, out.Signals[1].StoredFingerprint)
+	assert.Equal(t, in.Signals[1].StoredFingerprint, out.Signals[1].Fingerprint())
+	assert.Empty(t, out.Signals[0].StoredFingerprint)
+}

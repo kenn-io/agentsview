@@ -228,7 +228,7 @@ func TestFrictionListHelpers(t *testing.T) {
 	assert.Equal(t, "40", EncodeFrictionCursor(40))
 }
 
-func TestListFrictionPatternsPrefersExactMatchOverEarlierPrefixMatch(t *testing.T) {
+func TestListFrictionPatternsMatchesExactFingerprintWithoutSubstitution(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
@@ -247,9 +247,7 @@ func TestListFrictionPatternsPrefersExactMatchOverEarlierPrefixMatch(t *testing.
 	findingA.Fingerprint = "fl1:exact-a"
 
 	// Inserted after findingA so ORDER BY id DESC returns findingB first.
-	// It shares the same (session_id, kind, message_ordinal) and masked title
-	// prefix ("... token=AKIA") as findingA, so single-pass matching would
-	// attach findingB before findingA arrives.
+	// It shares the same (session_id, kind, message_ordinal) and prefix.
 	findingB := db.FrictionFinding{
 		SessionID: sessionID, Kind: "error", Detector: "error", ToolName: "Bash",
 		MessageOrdinal: new(0), CallIndex: new(1), Seq: 1,
@@ -276,79 +274,56 @@ func TestListFrictionPatternsPrefersExactMatchOverEarlierPrefixMatch(t *testing.
 	require.NoError(t, err)
 	require.Len(t, patterns, 1)
 	masked := patterns[0].Masked()
-	assert.Contains(t, masked.Title, "AKIA…PLJM", "exact fingerprint match must win over earlier prefix match")
+	assert.Contains(t, masked.Title, "AKIA…PLJM", "exact fingerprint match must redact pre-v12 title")
 	assert.NotContains(t, masked.Title, "ZZZZ", "must not substitute another finding's title")
 	assert.NotContains(t, masked.Title, keyA[:8], "must mask secret straddling title cut")
 
-	// When both findings at the same ordinal change fingerprints on v12 backfill,
-	// complete masked-title matching keeps each pattern paired with its own error.
-	const (
-		sessionID2 = "claude:s-both-backfilled"
-		shortPre   = "auth error token="
-	)
-	oldA := db.FrictionFinding{
+	// When two long errors share an ordinal and prefix and preserve their v11
+	// fingerprints across v12 backfill, each keeps its own distinct description.
+	const sessionID2 = "claude:s-distinct-long"
+	longPre := "auth error token="
+	longOldA := db.FrictionFinding{
 		SessionID: sessionID2, Kind: "error", Detector: "error", ToolName: "Bash",
-		MessageOrdinal: new(0), Text: shortPre + keyA + " alpha",
+		MessageOrdinal: new(0), Text: longPre + keyA + " " + strings.Repeat("a", 40) + " alpha",
 	}
-	oldB := db.FrictionFinding{
+	longOldB := db.FrictionFinding{
 		SessionID: sessionID2, Kind: "error", Detector: "error", ToolName: "Bash",
-		MessageOrdinal: new(0), Text: shortPre + keyB + " beta",
+		MessageOrdinal: new(0), Text: longPre + keyB + " " + strings.Repeat("b", 40) + " beta",
 	}
-	backfilledA := oldA
-	backfilledA.Text = shortPre + "AKIA…PLJM alpha"
-	backfilledA.Title = backfilledA.CanonicalTitle()
-	backfilledA.Fingerprint = "fl1:v12-a"
-	backfilledB := oldB
-	backfilledB.Text = shortPre + "AKIA…ZZZZ beta"
-	backfilledB.Title = backfilledB.CanonicalTitle()
-	backfilledB.Fingerprint = "fl1:v12-b"
+	longNewA := longOldA
+	longNewA.Text = longPre + "AKIA…PLJM " + strings.Repeat("a", 40) + " alpha"
+	longNewA.Title = longNewA.CanonicalTitle()
+	longNewA.Fingerprint = "fl1:v11-long-a"
+	longNewB := longOldB
+	longNewB.Text = longPre + "AKIA…ZZZZ " + strings.Repeat("b", 40) + " beta"
+	longNewB.Title = longNewB.CanonicalTitle()
+	longNewB.Fingerprint = "fl1:v11-long-b"
 
 	pats := []FrictionPattern{
-		{Fingerprint: "fl1:v11-a", Kind: "error", Title: oldA.CanonicalTitle(), LastSubjectID: sessionID2, LastOrdinal: new(0)},
-		{Fingerprint: "fl1:v11-b", Kind: "error", Title: oldB.CanonicalTitle(), LastSubjectID: sessionID2, LastOrdinal: new(0)},
+		{Fingerprint: "fl1:v11-long-a", Kind: "error", Title: longOldA.CanonicalTitle(), LastSubjectID: sessionID2, LastOrdinal: new(0)},
+		{Fingerprint: "fl1:v11-long-b", Kind: "error", Title: longOldB.CanonicalTitle(), LastSubjectID: sessionID2, LastOrdinal: new(0)},
 	}
-	_, byFP, bySession := PatternSourceLookup(pats)
-	AttachPatternSources(pats, []db.FrictionFinding{backfilledB, backfilledA}, byFP, bySession)
-	assert.Contains(t, pats[0].Masked().Title, "AKIA…PLJM alpha")
-	assert.Contains(t, pats[1].Masked().Title, "AKIA…ZZZZ beta")
+	_, byFP := PatternSourceLookup(pats)
+	AttachPatternSources(pats, []db.FrictionFinding{longNewB, longNewA}, byFP)
+	assert.Contains(t, pats[0].Masked().Title, "AKIA…PLJM "+strings.Repeat("a", 40))
+	assert.Contains(t, pats[1].Masked().Title, "AKIA…ZZZZ "+strings.Repeat("b", 40))
+	assert.NotEqual(t, pats[0].Masked().Title, pats[1].Masked().Title)
 
-	// When two truncated pre-v12 patterns share an ordinal and masked prefix and
-	// both hashes change on v12 backfill, mask the truncated secret tail without
-	// borrowing the other error's suffix.
-	const sessionID3 = "claude:s-both-truncated"
-	truncPre := strings.Repeat("x", 60) + " token="
-	truncOldA := db.FrictionFinding{
+	// On v12, if the first of two failures sharing an ordinal and prefix later
+	// succeeds (so its finding disappears from friction_findings), its historical
+	// pattern must keep its own title rather than borrowing the second error's.
+	const sessionID3 = "claude:s-resolved-first"
+	resolvedPats := []FrictionPattern{
+		{Fingerprint: "fl1:v12-first", Kind: "error", Title: "[friction/error] Bash: auth error token=AKIA…PLJM denied for upload", LastSubjectID: sessionID3, LastOrdinal: new(0)},
+		{Fingerprint: "fl1:v12-second", Kind: "error", Title: "[friction/error] Bash: auth error token=AKIA…ZZZZ quota exceeded", LastSubjectID: sessionID3, LastOrdinal: new(0)},
+	}
+	remainingSecond := db.FrictionFinding{
 		SessionID: sessionID3, Kind: "error", Detector: "error", ToolName: "Bash",
-		MessageOrdinal: new(0), Text: truncPre + keyA + " alpha",
+		MessageOrdinal: new(0), Text: "auth error token=AKIA…ZZZZ quota exceeded",
+		Title: "[friction/error] Bash: auth error token=AKIA…ZZZZ quota exceeded", Fingerprint: "fl1:v12-second",
 	}
-	truncOldB := db.FrictionFinding{
-		SessionID: sessionID3, Kind: "error", Detector: "error", ToolName: "Bash",
-		MessageOrdinal: new(0), Text: truncPre + keyB + " beta",
-	}
-	truncNewA := truncOldA
-	truncNewA.Text = truncPre + "AKIA…PLJM alpha"
-	truncNewA.Title = truncNewA.CanonicalTitle()
-	truncNewA.Fingerprint = "fl1:v12-trunc-a"
-	truncNewB := truncOldB
-	truncNewB.Text = truncPre + "AKIA…ZZZZ beta"
-	truncNewB.Title = truncNewB.CanonicalTitle()
-	truncNewB.Fingerprint = "fl1:v12-trunc-b"
-
-	truncPats := []FrictionPattern{
-		{Fingerprint: "fl1:v11-trunc-a", Kind: "error", Title: truncOldA.CanonicalTitle(), LastSubjectID: sessionID3, LastOrdinal: new(0)},
-		{Fingerprint: "fl1:v11-trunc-b", Kind: "error", Title: truncOldB.CanonicalTitle(), LastSubjectID: sessionID3, LastOrdinal: new(0)},
-	}
-	require.Contains(t, truncPats[0].Title, keyA[:13], "precondition: raw 13-char prefix present before masking")
-	require.Contains(t, truncPats[1].Title, keyB[:13], "precondition: raw 13-char prefix present before masking")
-
-	_, byFP3, bySession3 := PatternSourceLookup(truncPats)
-	AttachPatternSources(truncPats, []db.FrictionFinding{truncNewB, truncNewA}, byFP3, bySession3)
-	for i, p := range truncPats {
-		got := p.Masked().Title
-		assert.Equal(t, "[friction/error] Bash: "+truncPre+"AKIA…", got, "pattern %d", i)
-		assert.NotContains(t, got, keyA[:8], "pattern %d leaked keyA prefix", i)
-		assert.NotContains(t, got, keyB[:8], "pattern %d leaked keyB prefix", i)
-		assert.NotContains(t, got, "PLJM", "pattern %d borrowed keyA suffix", i)
-		assert.NotContains(t, got, "ZZZZ", "pattern %d borrowed keyB suffix", i)
-	}
+	_, byFP3 := PatternSourceLookup(resolvedPats)
+	AttachPatternSources(resolvedPats, []db.FrictionFinding{remainingSecond}, byFP3)
+	assert.Equal(t, "[friction/error] Bash: auth error token=AKIA…PLJM denied for upload", resolvedPats[0].Masked().Title)
+	assert.Equal(t, "[friction/error] Bash: auth error token=AKIA…ZZZZ quota exceeded", resolvedPats[1].Masked().Title)
 }

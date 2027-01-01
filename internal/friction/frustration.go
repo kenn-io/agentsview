@@ -18,15 +18,21 @@ func DetectFrustration(msgs []Message, subjectID string) []Signal {
 		if m.Role != "user" || !signals.IsFrustrationMarker(m.Text) {
 			continue
 		}
-		out = append(out, Signal{
+		sig := Signal{
 			Kind:        KindFrustration,
 			SubjectID:   subjectID,
 			SubjectKind: SubjectSession,
 			Detector:    DetectorFrustration,
-			Text:        TruncateRunes(secrets.Redact(m.Text), frustrationTextRunes),
+			Text:        TruncateRunes(m.Text, frustrationTextRunes),
 			Ordinal:     new(m.Ordinal),
 			OccurredAt:  m.Timestamp,
-		})
+		}
+		fp := sig.Fingerprint()
+		sig.Text = TruncateRunes(secrets.Redact(m.Text), frustrationTextRunes)
+		if fp != sig.Fingerprint() {
+			sig.StoredFingerprint = fp
+		}
+		out = append(out, sig)
 	}
 	return out
 }
