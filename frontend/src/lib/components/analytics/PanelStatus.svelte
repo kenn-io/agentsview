@@ -63,7 +63,12 @@
     onRetry={pending ? undefined : onRetry}
     telemetry="analytics"
   />
-  {#if pending}<LoadWait {since} />{/if}
+  {#if pending}
+    <div role="status">
+      <span class="kit-sr-only">{loadingLabel}</span>
+      <LoadWait {since} />
+    </div>
+  {/if}
 {:else if !hasData && skeleton}
   <PanelSkeleton label={loadingLabel} shape={skeleton} height={loadedHeight || height} {since} />
 {/if}

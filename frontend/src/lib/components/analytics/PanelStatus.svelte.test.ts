@@ -11,7 +11,7 @@ it("shows loading, or the error with Retry that is withheld while a retry runs",
     [true, false, null, false],
     [false, false, "request failed", false],
     [true, false, "request failed", false],
-    [true, true, "request failed", false],
+    [true, true, "request failed", true],
   ] as const) {
     const retry = vi.fn();
     const component = mount(PanelStatus, {
