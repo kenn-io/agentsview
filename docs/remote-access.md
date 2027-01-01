@@ -758,7 +758,10 @@ across collectors to avoid deadlocks. The collector then ingests local sources
 and every prepared remote mirror through the same batched temporary-database
 path, suspending FTS maintenance during ingest and rebuilding it once before an
 atomic swap. A preparation, parser, batch-write, or FTS failure leaves the
-active archive unchanged.
+active archive unchanged. A host that answers without any session files, for
+example because its agent deleted old transcripts, does not stop the rebuild,
+and its archived sessions stay. Without session files in the collector's own
+folders the rebuild still stops, because a drive may not be mounted.
 
 Remote-only syncs, including
 `agentsview source sync --host <configured-http-host> --full`, continue to
