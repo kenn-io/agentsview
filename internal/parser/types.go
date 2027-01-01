@@ -1899,12 +1899,6 @@ type ParsedSession struct {
 	// archived transcript content instead of overwriting it with placeholders.
 	HasOpenClawStrippedNavigation bool `json:"has_openclaw_stripped_navigation,omitempty"`
 
-	// OpenCodeLegacyTablesPresent reports that an OpenCode-family session_v2
-	// parse read from a SQLite database that still contains the legacy v1
-	// message and part tables, so ingest does not treat a committed v2 revert
-	// of the entire v1 prefix as removed legacy tables.
-	OpenCodeLegacyTablesPresent bool `json:"-"`
-
 	TotalOutputTokens    int
 	PeakContextTokens    int
 	HasTotalOutputTokens bool

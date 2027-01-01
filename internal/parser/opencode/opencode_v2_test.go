@@ -619,14 +619,10 @@ func TestOpenCodeV2UpgradePreservesV1TurnsTokensAndCost(t *testing.T) {
 	seed.AddMessage("msg_del_1", "ses_del", 1000, 1000, `{"role":"user"}`)
 	seed.AddPart("prt_del_1", "msg_del_1", "ses_del", 1000, 1000, `{"type":"text","text":"Should stay deleted"}`)
 
-	// Compute the exact syntheticID that OpenCode's v1-migration.bun.ts emits for msg_01_user.
-	used := map[string]struct{}{
-		"msg_01_user": {}, "msg_02_asst": {}, "msg_03_subtask": {}, "msg_04_review": {},
-		"msg_05_compact": {}, "msg_06_summary": {}, "msg_07_fail_req": {}, "msg_08_fail_sum": {},
-	}
-	splitSynthID := V1SyntheticID("msg_01_user", used)
+	// Simulate OpenCode 2's v1-to-v2 migration output + a brand new v2 turn,
+	// including a split synthetic row for msg_01_user at the same timestamp.
+	const splitSynthID = "msg_01_user_synth"
 
-	// Simulate OpenCode 2's v1-to-v2 migration output + a brand new v2 turn.
 	_, err := writer.ExecContext(t.Context(), `
 		CREATE TABLE session_v2 (
 			id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
@@ -661,7 +657,7 @@ func TestOpenCodeV2UpgradePreservesV1TurnsTokensAndCost(t *testing.T) {
 	sess, msgs, err := parseOpenCodeDBSession(path, "ses_up", "host-a")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
-	assert.Equal(t, "opencode-v2+v1:8000:7:2", sess.SourceVersion)
+	assert.Equal(t, SourceVersionV2V1, sess.SourceVersion)
 
 	// Expected messages:
 	// 0: msg_01_user ("Check this repo")
@@ -702,24 +698,18 @@ func TestOpenCodeV2UpgradePreservesV1TurnsTokensAndCost(t *testing.T) {
 	assert.Equal(t, int64(400000), gjson.GetBytes(msgs[5].TokenUsage, "recorded_cost_microdollars").Int())
 }
 
-func TestOpenCodeV2UpgradeRespectsCommittedRevertAndPreservesMarkdownAttachments(t *testing.T) {
+func TestOpenCodeV2UpgradePreservesMarkdownAttachments(t *testing.T) {
 	t.Parallel()
 	path, seed, writer := opencodefixture.NewDB(t)
 	seed.AddProject("project-a", "/workspace/project-a")
-	seed.AddSession("ses_rev", "project-a", "", "Reverted chat", 1000, 6000)
+	seed.AddSession("ses_md", "project-a", "", "Markdown attachment chat", 1000, 6000)
 
 	// Turn 1: user message with an inline data:text/markdown attachment.
-	seed.AddMessage("msg_01_user", "ses_rev", 1000, 1000, `{"role":"user"}`)
-	seed.AddPart("prt_01a", "msg_01_user", "ses_rev", 1000, 1000, `{"type":"text","text":"Read attached notes"}`)
-	seed.AddPart("prt_01b", "msg_01_user", "ses_rev", 1001, 1001, `{"type":"file","filename":"notes.md","mime":"text/markdown","url":"data:text/markdown;base64,IyBOb3RlcwpTZWFyY2hhYmxlIGJvZHkK"}`)
-	seed.AddMessage("msg_02_asst", "ses_rev", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","tokens":{"input":10,"output":20,"cache":{"read":0,"write":0}}}`)
-	seed.AddPart("prt_02a", "msg_02_asst", "ses_rev", 2000, 2000, `{"type":"text","text":"Read it"}`)
-
-	// Turn 2: migrated prompt that the user later reverted in OpenCode v2.
-	seed.AddMessage("msg_03_reverted_user", "ses_rev", 3000, 3000, `{"role":"user"}`)
-	seed.AddPart("prt_03a", "msg_03_reverted_user", "ses_rev", 3000, 3000, `{"type":"text","text":"Wrong turn to revert"}`)
-	seed.AddMessage("msg_04_reverted_asst", "ses_rev", 4000, 4000, `{"role":"assistant","parentID":"msg_03_reverted_user","modelID":"claude-sonnet-4-5","tokens":{"input":10,"output":30,"cache":{"read":0,"write":0}}}`)
-	seed.AddPart("prt_04a", "msg_04_reverted_asst", "ses_rev", 4000, 4000, `{"type":"text","text":"Wrong answer"}`)
+	seed.AddMessage("msg_01_user", "ses_md", 1000, 1000, `{"role":"user"}`)
+	seed.AddPart("prt_01a", "msg_01_user", "ses_md", 1000, 1000, `{"type":"text","text":"Read attached notes"}`)
+	seed.AddPart("prt_01b", "msg_01_user", "ses_md", 1001, 1001, `{"type":"file","filename":"notes.md","mime":"text/markdown","url":"data:text/markdown;base64,IyBOb3RlcwpTZWFyY2hhYmxlIGJvZHkK"}`)
+	seed.AddMessage("msg_02_asst", "ses_md", 2000, 2000, `{"role":"assistant","parentID":"msg_01_user","modelID":"claude-sonnet-4-5","tokens":{"input":10,"output":20,"cache":{"read":0,"write":0}}}`)
+	seed.AddPart("prt_02a", "msg_02_asst", "ses_md", 2000, 2000, `{"type":"text","text":"Read it"}`)
 
 	_, err := writer.ExecContext(t.Context(), `
 		CREATE TABLE session_v2 (
@@ -727,24 +717,22 @@ func TestOpenCodeV2UpgradeRespectsCommittedRevertAndPreservesMarkdownAttachments
 			directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
 			time_idle INTEGER
 		);
-		INSERT INTO session_v2 VALUES ('ses_rev','project-a',NULL,'Reverted chat','/workspace/project-a',1000,6000,6000);
+		INSERT INTO session_v2 VALUES ('ses_md','project-a',NULL,'Markdown attachment chat','/workspace/project-a',1000,6000,6000);
 		CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 		INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}');
 	`)
 	require.NoError(t, err)
 	_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
 	require.NoError(t, err)
-	// After a committed v2 revert at msg_03_reverted_user, session_message holds
-	// only msg_01_user, msg_02_asst, and a replacement turn msg_05_new_user.
 	_, err = writer.ExecContext(t.Context(), `
 		INSERT INTO session_message VALUES
-		('msg_01_user','ses_rev','user',1,1000,1000,'{"text":"Read attached notes","files":[{"name":"notes.md","mime":"text/markdown","data":"IyBOb3RlcwpTZWFyY2hhYmxlIGJvZHkK"}]}'),
-		('msg_02_asst','ses_rev','assistant',2,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Read it"}],"tokens":{"input":10,"output":20,"cache":{"read":0,"write":0}}}'),
-		('msg_05_new_user','ses_rev','user',3,5000,5000,'{"text":"Replacement turn"}')
+		('msg_01_user','ses_md','user',1,1000,1000,'{"text":"Read attached notes","files":[{"name":"notes.md","mime":"text/markdown","data":"IyBOb3RlcwpTZWFyY2hhYmxlIGJvZHkK"}]}'),
+		('msg_02_asst','ses_md','assistant',2,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Read it"}],"tokens":{"input":10,"output":20,"cache":{"read":0,"write":0}}}'),
+		('msg_05_new_user','ses_md','user',3,5000,5000,'{"text":"Follow up turn"}')
 	`)
 	require.NoError(t, err)
 
-	sess, msgs, err := parseOpenCodeDBSession(path, "ses_rev", "host-a")
+	sess, msgs, err := parseOpenCodeDBSession(path, "ses_md", "host-a")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 
@@ -864,7 +852,6 @@ func TestOpenCodeV2UpgradePreservesUnmigratedCompactionWithoutCompletedTimeAndSc
 	sess, msgs, err := parseOpenCodeDBSession(path, "ses_strict", "host-a")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
-	assert.True(t, sess.OpenCodeLegacyTablesPresent)
 	var uuids []string
 	for _, m := range msgs {
 		uuids = append(uuids, m.SourceUUID)

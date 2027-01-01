@@ -1347,9 +1347,6 @@ func buildOpenCodeSessionContext(
 	parsed := projected
 	malformed := 0
 	usedLegacyForV2 := false
-	hasLegacyTablesForV2 := false
-	var v1MaxMs int64
-	var v1MessageCount, v1UserCount int
 	if table == "session" {
 		msgs, err = loadOpenCodeMessages(ctx, db, s.id, v2 != openCodeProjectionAbsent)
 		if err != nil {
@@ -1373,17 +1370,15 @@ func buildOpenCodeSessionContext(
 		}
 		parsed = append(parsed, legacy...)
 	} else if table == "session_v2" {
-		// OpenCode 2's v1-to-v2 migration leaves v1 message/part rows in place
-		// while dropping subtask turns, failed compactions, unreadable rows,
-		// and compaction tokens/cost from session_message. Read retained v1
-		// rows first (trimming any tail removed by a committed v2 revert),
-		// then append genuinely new v2 rows with other message IDs.
+		// OpenCode 2's v1-to-v2 migration retains the v1 message and part
+		// tables as backups while dropping subtask turns, failed compactions,
+		// unreadable rows, and compaction tokens/cost from session_message.
+		// Read retained v1 rows first, then append genuinely new v2 messages.
 		hasLegacy, err := openCodeHasLegacyTablesCached(ctx, db, dbPath)
 		if err != nil {
 			return nil, nil, err
 		}
 		if hasLegacy {
-			hasLegacyTablesForV2 = true
 			msgs, err = loadOpenCodeMessages(ctx, db, s.id, false)
 			if err != nil {
 				return nil, nil, fmt.Errorf("loading legacy messages for %s: %w", s.id, err)
@@ -1393,36 +1388,48 @@ func buildOpenCodeSessionContext(
 				if err != nil {
 					return nil, nil, fmt.Errorf("loading legacy parts for %s: %w", s.id, err)
 				}
-				keptMsgs := openCodeV1KeepUnrevertedMessages(msgs, parts, projected)
-				if len(keptMsgs) > 0 {
-					var legacy []parser.ParsedMessage
-					legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, cwd, keptMsgs, parts)
-					for _, m := range keptMsgs {
-						v1MaxMs = max(v1MaxMs, m.timeCreated)
+				var legacy []parser.ParsedMessage
+				legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+				v1IDs := make(map[string]struct{}, len(msgs))
+				var v1MaxCreated int64
+				for _, m := range msgs {
+					v1IDs[m.id] = struct{}{}
+					v1MaxCreated = max(v1MaxCreated, m.timeCreated)
+				}
+				type legacySig struct {
+					role    parser.RoleType
+					content string
+				}
+				legacySigs := make(map[legacySig]struct{}, len(legacy))
+				attachedTimestamps := make(map[int64]struct{})
+				for _, pm := range legacy {
+					legacySigs[legacySig{role: pm.Role, content: pm.Content}] = struct{}{}
+					if strings.HasSuffix(pm.SourceUUID, ":attached") && !pm.Timestamp.IsZero() {
+						attachedTimestamps[pm.Timestamp.UnixMilli()] = struct{}{}
 					}
-					v1MessageCount = len(legacy)
-					for _, pm := range legacy {
-						if !pm.Timestamp.IsZero() {
-							v1MaxMs = max(v1MaxMs, pm.Timestamp.UnixMilli())
-						}
-						if pm.Role == parser.RoleUser && !pm.IsSystem && pm.Content != "" {
-							v1UserCount++
+				}
+				parsed = make([]parser.ParsedMessage, 0, len(legacy)+len(projected))
+				parsed = append(parsed, legacy...)
+				for _, message := range projected {
+					baseID := openCodeV2MessageBaseID(message.SourceUUID)
+					if baseID != "" {
+						if _, migrated := v1IDs[baseID]; migrated {
+							continue
 						}
 					}
-					skipIDs := openCodeV1MigratedIDs(keptMsgs, parts)
-					parsed = make([]parser.ParsedMessage, 0, len(legacy)+len(projected))
-					parsed = append(parsed, legacy...)
-					for _, message := range projected {
-						baseID := openCodeV2MessageBaseID(message.SourceUUID)
-						if baseID != "" {
-							if _, migrated := skipIDs[baseID]; migrated {
+					if !message.Timestamp.IsZero() && message.Timestamp.UnixMilli() <= v1MaxCreated {
+						if _, dup := legacySigs[legacySig{role: message.Role, content: message.Content}]; dup {
+							continue
+						}
+						if message.Role == parser.RoleUser && message.IsSystem {
+							if _, sameTS := attachedTimestamps[message.Timestamp.UnixMilli()]; sameTS {
 								continue
 							}
 						}
-						parsed = append(parsed, message)
 					}
-					usedLegacyForV2 = true
+					parsed = append(parsed, message)
 				}
+				usedLegacyForV2 = true
 			}
 		}
 	}
@@ -1434,14 +1441,13 @@ func buildOpenCodeSessionContext(
 		return sess, parsed, err
 	}
 	sess.MalformedLines = malformed
-	sess.OpenCodeLegacyTablesPresent = hasLegacyTablesForV2
 	metadata := buildOpenCodeSessionFingerprint(s, cwd, projectWorktree, msgs, parts)
 	sess.File.Hash = metadata
 	if v2 != openCodeProjectionAbsent {
 		prefix := "opencode-v2:"
 		if usedLegacyForV2 {
 			prefix = "opencode-v2+v1:"
-			sess.SourceVersion = SourceVersionV2WithV1(v1MaxMs, v1MessageCount, v1UserCount)
+			sess.SourceVersion = SourceVersionV2V1
 		} else if table == "session_v2" {
 			sess.SourceVersion = SourceVersionV2
 		}

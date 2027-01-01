@@ -1,6 +1,6 @@
 {
-  "version": 295,
-  "digest": "054b21235ade1c103dd566d6433d47187b944b883d575bb292648115b978a2f9",
+  "version": 296,
+  "digest": "b13a3a8141912cadaef734e8ec187fb06ae64536af3e97afe287e988da1ec696",
   "bump": true,
   "providers": {
     "aider": {
@@ -295,7 +295,7 @@
       "opencode-typed.db#ses_files": "15c3e929ad38cecaff6396c12faca1357d5d0bf3743d097c3dfeac6d76dd53cb",
       "opencode-typed.db#ses_typed": "b1005827d620d49c10414b0def9e3b571bb1cf6486d03a4f3ab38c434bbae56a",
       "opencode-v2-cost.db#ses_cost": "7b5e980a094ce876f77c9a3e86363d49127ff7fca9eb547847dbd4f695669ef3",
-      "opencode-v2-upgrade.db#ses_up": "1183b779bee52f55cd7b35a0e13395b107b9223703858681691ec293d9227a47",
+      "opencode-v2-upgrade.db#ses_up": "70b011edfdee42b2d6fc26f38a8d680328dda0832b793f4860f7f6f1142b68d8",
       "opencode.db#ses_f78ee770effebwbWXea2fzwUIu": "0f8350d0a5163f43227aed259218f36c8b1d6a26f31719a92c4006e9d376415d",
       "opencode.db#ses_f78f34fafffeIugr4PB2oXkVD0": "06ed7eedcf73cec9dda6994b88d5eabc10b92a48db2b2e56de40b7b0aef49c88",
       "opencode.db#ses_f78f36bd6ffeTXo4UWv9dIETyI": "14bff1987436bc80b8742fbee903b4cb89850e4d6e0e0a55c40bfcc47261e1a6"
