@@ -978,6 +978,11 @@ func (e *Engine) LastSyncStats() SyncStats {
 	return e.lastSyncStats
 }
 
+const (
+	preparingChangedPaths = "Preparing changed session paths"
+	syncingChangedPaths   = "Syncing changed session paths"
+)
+
 // CurrentProgress returns the most recent in-flight sync progress.
 func (e *Engine) CurrentProgress() (Progress, bool) {
 	e.mu.RLock()
@@ -986,6 +991,10 @@ func (e *Engine) CurrentProgress() (Progress, bool) {
 		return Progress{}, false
 	}
 	p := *e.currentProgress
+	// The reason leads and stays short so that a phone shows all of it.
+	if (p.Detail == preparingChangedPaths || p.Detail == syncingChangedPaths) && e.writer.DB.SearchRepairWriting() {
+		p.Detail = "Updating search; saving"
+	}
 	if !p.UpdatedAt.IsZero() && e.progressStallAfter > 0 &&
 		time.Since(p.UpdatedAt) >= e.progressStallAfter {
 		p.Stalled = true
@@ -1210,16 +1219,17 @@ func (e *Engine) prepareChangedPathSync(
 func (e *Engine) syncChangedPathsLocked(
 	ctx context.Context, paths []string,
 ) (stats SyncStats, tombstoned int, retErr error) {
+	defer e.writer.DB.HoldSearchRepair()()
 	ctx, closeProviderCache, err := e.withProviderFingerprintCache(ctx, paths)
 	if err != nil {
 		return SyncStats{Aborted: true}, 0, err
 	}
 	defer func() { retErr = errors.Join(retErr, closeProviderCache()) }()
-	e.refreshSourceIdentities(ctx)
 	e.reportProgress(nil, Progress{
 		Phase:  PhaseDiscovering,
-		Detail: "Preparing changed session paths",
+		Detail: preparingChangedPaths,
 	})
+	e.refreshSourceIdentities(ctx)
 	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = codex.WithCodexParentInventoryBatch(ctx)
@@ -1306,7 +1316,7 @@ func (e *Engine) applyChangedPathSyncLocked(
 	e.files.BeginSQLiteContainerPass(prepared.files, prepared.preContainerStates)
 	e.reportProgress(nil, Progress{
 		Phase:         PhaseSyncing,
-		Detail:        "Syncing changed session paths",
+		Detail:        syncingChangedPaths,
 		SessionsTotal: len(prepared.files),
 	})
 	processingCtx := context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
@@ -1316,9 +1326,7 @@ func (e *Engine) applyChangedPathSyncLocked(
 	stats := e.collectAndBatchWithOptions(
 		processingCtx, results, len(prepared.files), len(prepared.files), nil,
 		sessionwrite.ModeDefault, collectAndBatchOptions{
-			observeResult: func(job FileResult) {
-				affectedSessionIDs.observe(job, e.writer.IDPrefix)
-			},
+			observeResult: func(job FileResult) { affectedSessionIDs.observe(job, e.writer.IDPrefix) },
 		},
 	)
 	inventoryErr := e.finishCodexParentInventoryBatch(processingCtx, &stats)
@@ -8202,10 +8210,7 @@ func (e *Engine) collectAndBatchWithOptions(
 	if progressTotal == 0 {
 		progressTotal = total
 	}
-	progress := Progress{
-		Phase:         PhaseSyncing,
-		SessionsTotal: progressTotal,
-	}
+	progress := Progress{Phase: PhaseSyncing, SessionsTotal: progressTotal}
 
 	var pending []sessionwrite.PendingWrite
 	scannedSinceFlush := 0

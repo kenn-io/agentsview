@@ -336,9 +336,9 @@ type DB struct {
 	TrendsDisk           kept.Disk
 	trendsDiskOnce       sync.Once
 	heldFills            ReaderLane // analytics fills running past their requests
-	usageRollupMu        sync.Mutex
-	usageRollupReaders   int
-	usageRollupIdle      chan struct{}
+	usageRollups         holdGate
+	searchRepair         holdGate
+	searchRepairWriting  atomic.Bool
 	// Mu serializes writes. Hold it while you use Writer.
 	Mu        sync.Mutex
 	CompactMu sync.Mutex // serializes staged archive compactions
@@ -841,33 +841,57 @@ func configureReaderPool(reader *sql.DB) {
 	reader.SetConnMaxIdleTime(readerConnMaxIdleTime)
 }
 
+type holdGate struct {
+	mu       sync.Mutex
+	holders  int
+	released chan struct{}
+}
+
+func (g *holdGate) hold() func() {
+	g.mu.Lock()
+	if g.holders == 0 {
+		g.released = make(chan struct{})
+	}
+	g.holders++
+	g.mu.Unlock()
+	return func() {
+		g.mu.Lock()
+		g.holders--
+		if g.holders == 0 {
+			close(g.released)
+			g.released = nil
+		}
+		g.mu.Unlock()
+	}
+}
+
+func (g *holdGate) idle() <-chan struct{} {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.released
+}
+
+// HoldSearchRepair pauses repair between batches until all changed paths are saved.
+func (db *DB) HoldSearchRepair() func() {
+	return db.searchRepair.hold()
+}
+
+// SearchRepairWriting reports whether a search index batch holds the writer.
+func (db *DB) SearchRepairWriting() bool {
+	return db.searchRepairWriting.Load()
+}
+
 // HoldUsageRollup lets the counter fill yield between batches while reads run.
 func (db *DB) HoldUsageRollup() func() {
-	db.usageRollupMu.Lock()
-	if db.usageRollupReaders == 0 {
-		db.usageRollupIdle = make(chan struct{})
-	}
-	db.usageRollupReaders++
-	db.usageRollupMu.Unlock()
-	return func() {
-		db.usageRollupMu.Lock()
-		db.usageRollupReaders--
-		if db.usageRollupReaders == 0 {
-			close(db.usageRollupIdle)
-		}
-		db.usageRollupMu.Unlock()
-	}
+	return db.usageRollups.hold()
 }
 
 func (db *DB) waitForUsageRollups(ctx context.Context) error {
 	for {
-		db.usageRollupMu.Lock()
-		if db.usageRollupReaders == 0 {
-			db.usageRollupMu.Unlock()
+		idle := db.usageRollups.idle()
+		if idle == nil {
 			return nil
 		}
-		idle := db.usageRollupIdle
-		db.usageRollupMu.Unlock()
 		select {
 		case <-idle:
 		case <-ctx.Done():
