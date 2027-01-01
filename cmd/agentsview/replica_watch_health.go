@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/storage"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/textcut"
@@ -36,6 +37,8 @@ type replicaWatchRecord struct {
 	Destination string `json:"destination"`
 	// WatcherStartedAt is when the watcher that wrote the record started.
 	WatcherStartedAt time.Time `json:"watcher_started_at"`
+	// WatcherVersion is the agentsview build version of the watcher process.
+	WatcherVersion string `json:"watcher_version,omitempty"`
 	// IntervalSeconds is the watcher's push floor: it pushes at least this
 	// often even when nothing changed.
 	IntervalSeconds int64 `json:"interval_seconds"`
@@ -120,6 +123,7 @@ func newReplicaWatchHealth(
 		log.Printf("warning: reading %s: %v", h.path, err)
 	}
 	h.rec.WatcherStartedAt = now().UTC()
+	h.rec.WatcherVersion = buildinfo.Version
 	h.rec.IntervalSeconds = int64(interval / time.Second)
 	h.writeLocked()
 	return h

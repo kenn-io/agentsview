@@ -74,8 +74,9 @@ type archivePushWatchHooks struct {
 	startupSync func(
 		context.Context, *syncpkg.Engine, bool,
 	) (bool, error)
-	newReplicaPusher   func(*syncpkg.Engine) *replicaPusher
-	newUnwatchedPoller func(context.Context, unwatchedPollSyncer) unwatchedRootPoller
+	newReplicaPusher     func(*syncpkg.Engine) *replicaPusher
+	newUnwatchedPoller   func(context.Context, unwatchedPollSyncer) unwatchedRootPoller
+	probeInstalledBinary func(context.Context) (version, commit string, ok bool)
 }
 
 // unwatchedRootPoller owns probe-gated authoritative polling for scopes the

@@ -757,22 +757,46 @@ func DaemonRuntimeFromRecord(rec daemon.RuntimeRecord) *DaemonRuntime {
 	}
 }
 
+// DaemonCompatibilityError reports an API or data version mismatch between
+// the running daemon and the current client binary.
+type DaemonCompatibilityError struct {
+	DaemonAPI  int
+	ClientAPI  int
+	DaemonData int
+	ClientData int
+}
+
+func (e *DaemonCompatibilityError) Error() string {
+	if e.DaemonAPI != e.ClientAPI {
+		return fmt.Sprintf(
+			"daemon API version %d is incompatible with client API version %d; "+
+				"restart the daemon after upgrading AgentsView",
+			e.DaemonAPI, e.ClientAPI,
+		)
+	}
+	return fmt.Sprintf(
+		"daemon data version %d is incompatible with client data version %d",
+		e.DaemonData, e.ClientData,
+	)
+}
+
+// DaemonIsNewer reports whether the running daemon speaks a newer API or data
+// version than this client binary.
+func (e *DaemonCompatibilityError) DaemonIsNewer() bool {
+	return e.DaemonAPI > e.ClientAPI || e.DaemonData > e.ClientData
+}
+
 func DaemonRuntimeCompatibilityError(rt *DaemonRuntime) error {
 	if rt == nil {
 		return nil
 	}
-	if rt.API != DaemonAPIVersion {
-		return fmt.Errorf(
-			"daemon API version %d is incompatible with client API version %d; "+
-				"restart the daemon after upgrading AgentsView",
-			rt.API, DaemonAPIVersion,
-		)
-	}
-	if rt.Data != db.CurrentDataVersion() {
-		return fmt.Errorf(
-			"daemon data version %d is incompatible with client data version %d",
-			rt.Data, db.CurrentDataVersion(),
-		)
+	if rt.API != DaemonAPIVersion || rt.Data != db.CurrentDataVersion() {
+		return &DaemonCompatibilityError{
+			DaemonAPI:  rt.API,
+			ClientAPI:  DaemonAPIVersion,
+			DaemonData: rt.Data,
+			ClientData: db.CurrentDataVersion(),
+		}
 	}
 	return nil
 }

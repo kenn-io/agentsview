@@ -265,7 +265,11 @@ func EnsureTransport(
 		return tr, nil
 	}
 	if !allowReplacement && tr.DirectIncompatible {
-		return Transport{}, longLivedDaemonCompatibilityError(errors.New(tr.DirectReason))
+		cause := tr.DirectError
+		if cause == nil {
+			cause = errors.New(tr.DirectReason)
+		}
+		return Transport{}, longLivedDaemonCompatibilityError(cause, tr.DirectDaemonAhead)
 	}
 	if allowReplacement && (intent == IntentRead || intent == IntentArchiveWrite) &&
 		!autostartDisabled {
@@ -429,7 +433,10 @@ func shouldReplaceDaemonRuntime(rt *runtimestate.DaemonRuntime, currentVersion s
 	return update.IsNewer(currentVersion, rt.Record.Version)
 }
 
-type LongLivedCompatibilityError struct{ Cause error }
+type LongLivedCompatibilityError struct {
+	Cause       error
+	DaemonAhead bool
+}
 
 func (e *LongLivedCompatibilityError) Unwrap() error { return e.Cause }
 
@@ -440,8 +447,13 @@ func (e *LongLivedCompatibilityError) Error() string {
 		"replacement, run `agentsview daemon restart` from that install", e.Cause)
 }
 
-func longLivedDaemonCompatibilityError(err error) error {
-	return &LongLivedCompatibilityError{Cause: err}
+func longLivedDaemonCompatibilityError(err error, daemonAhead bool) error {
+	if !daemonAhead {
+		if compat, ok := errors.AsType[*runtimestate.DaemonCompatibilityError](err); ok {
+			daemonAhead = compat.DaemonIsNewer()
+		}
+	}
+	return &LongLivedCompatibilityError{Cause: err, DaemonAhead: daemonAhead}
 }
 
 func shouldReplaceIncompatibleDaemonRuntime(

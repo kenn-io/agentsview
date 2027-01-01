@@ -57,6 +57,9 @@ func (w archivePushWatch) run(ctx context.Context) error {
 		},
 	)
 	defer stopLoop()
+	loop.fatalErr = func(pctx context.Context, err error) error {
+		return replicaWatchUpgradeExitError(pctx, w.label, err, w.hooks)
+	}
 	lane.loop = loop
 	if w.startRemotes != nil {
 		remoteCtx, cancelRemotes := context.WithCancel(ctx)
@@ -154,6 +157,9 @@ func (w archivePushWatch) run(ctx context.Context) error {
 		// and retries on the debounce.
 		loop.enqueueUnscoped(reasonStartup, nil, false)
 		loop.runNextTask(ctx, false)
+		if loop.exitErr != nil {
+			return loop.exitErr
+		}
 		if ctx.Err() != nil {
 			// Stopping during the first push skips the final push, which would
 			// repeat the push just interrupted. A local owner still archives
@@ -169,7 +175,7 @@ func (w archivePushWatch) run(ctx context.Context) error {
 		}
 	}
 	loop.RunWithWake(ctx, wake)
-	return nil
+	return loop.exitErr
 }
 
 // archiveSyncLane tracks when the archive is ready to push and, when this

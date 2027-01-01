@@ -10,8 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
@@ -205,20 +207,67 @@ func runServiceStatus(ctx context.Context, kind serviceKind) {
 		cli.Fatal("%s service status: %v", kind.Name, err)
 	}
 	out, _ := mgr.status(ctx)
-	// Show the last successful push time from local sync state.
+	// Show the last successful push time from local sync state, falling back to
+	// the watch health record when the database cannot be read, and surface any
+	// version skew between a running watcher and this installed binary.
 	appCfg := loadServiceConfig(kind)
-	database, derr := daemonctl.OpenReadOnlyDB(ctx, appCfg)
-	if derr != nil {
-		writeServiceStatus(os.Stdout, out, "", false)
-		return
+	watchStatus := readServiceWatchStatus(appCfg.DataDir, kind.Name)
+	var lastPush string
+	var lastPushAvailable bool
+	if database, derr := daemonctl.OpenReadOnlyDB(ctx, appCfg); derr == nil {
+		defer database.Close()
+		if lp, gerr := readServiceLastPush(ctx, kind, appCfg, database); gerr == nil {
+			lastPush = lp
+			lastPushAvailable = true
+		}
 	}
-	defer database.Close()
-	lastPush, gerr := readServiceLastPush(ctx, kind, appCfg, database)
-	if gerr != nil {
-		writeServiceStatus(os.Stdout, out, "", false)
-		return
+	if lastPush == "" && watchStatus.lastSuccessAt != "" {
+		lastPush = watchStatus.lastSuccessAt
+		lastPushAvailable = true
 	}
-	writeServiceStatus(os.Stdout, out, lastPush, true)
+	writeServiceStatusReport(
+		os.Stdout, out, lastPush, lastPushAvailable,
+		watchStatus.runningVersion, buildinfo.Version,
+	)
+}
+
+type serviceWatchStatus struct {
+	runningVersion string
+	lastSuccessAt  string
+}
+
+func readServiceWatchStatus(dataDir, backend string) serviceWatchStatus {
+	var st serviceWatchStatus
+	rec, err := loadReplicaWatchRecord(replicaWatchHealthPath(dataDir, backend))
+	if err != nil {
+		return st
+	}
+	if !rec.LastSuccessAt.IsZero() {
+		st.lastSuccessAt = rec.LastSuccessAt.UTC().Format(time.RFC3339)
+	}
+	if rec.WatcherVersion != "" && replicaWatchLockHeld(dataDir, backend) {
+		st.runningVersion = rec.WatcherVersion
+	}
+	return st
+}
+
+// replicaWatchLockHeld reports whether a push-watch process currently holds
+// the single-instance lock for backend in dataDir.
+func replicaWatchLockHeld(dataDir, backend string) bool {
+	lockPath := filepath.Join(dataDir, backend+"-watch.lock")
+	if _, err := os.Stat(lockPath); err != nil {
+		return false
+	}
+	lock := flock.New(lockPath)
+	locked, err := lock.TryLock()
+	if err != nil {
+		return false
+	}
+	if locked {
+		_ = lock.Unlock()
+		return false
+	}
+	return true
 }
 
 func writeServiceStatus(
@@ -226,9 +275,25 @@ func writeServiceStatus(
 	serviceOut, lastPush string,
 	lastPushAvailable bool,
 ) {
+	writeServiceStatusReport(out, serviceOut, lastPush, lastPushAvailable, "", "")
+}
+
+func writeServiceStatusReport(
+	out io.Writer,
+	serviceOut, lastPush string,
+	lastPushAvailable bool,
+	runningVersion, installedVersion string,
+) {
 	fmt.Fprint(out, serviceOut)
 	if serviceOut != "" && !strings.HasSuffix(serviceOut, "\n") {
 		fmt.Fprintln(out)
+	}
+	if runningVersion != "" && installedVersion != "" && runningVersion != installedVersion {
+		fmt.Fprintf(
+			out,
+			"Running version: %s (installed: %s; restart the service to upgrade)\n",
+			runningVersion, installedVersion,
+		)
 	}
 	if !lastPushAvailable {
 		return

@@ -1,0 +1,279 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gofrs/flock"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
+	"go.kenn.io/agentsview/internal/storage"
+)
+
+func TestReplicaWatchUpgradeExitError(t *testing.T) {
+	clitest.SetTestVersion(t, "0.52.0")
+
+	tooNewDB := &db.DataVersionTooNewError{DatabaseVersion: 240, BinaryVersion: 228}
+	newerDaemon := &daemonctl.LongLivedCompatibilityError{
+		Cause: &runtimestate.DaemonCompatibilityError{
+			DaemonAPI: 69, ClientAPI: 57,
+			DaemonData: 240, ClientData: 228,
+		},
+		DaemonAhead: true,
+	}
+	olderDaemon := &daemonctl.LongLivedCompatibilityError{
+		Cause: &runtimestate.DaemonCompatibilityError{
+			DaemonAPI: 45, ClientAPI: 57,
+			DaemonData: 216, ClientData: 228,
+		},
+		DaemonAhead: false,
+	}
+	transientErr := errors.New("connection refused")
+
+	probeNewer := &archivePushWatchHooks{
+		probeInstalledBinary: func(context.Context) (string, string, bool) {
+			return "0.53.0", "abc123", true
+		},
+	}
+	probeSame := &archivePushWatchHooks{
+		probeInstalledBinary: func(context.Context) (string, string, bool) {
+			return "0.52.0", "abc123", true
+		},
+	}
+	probeUnavailable := &archivePushWatchHooks{
+		probeInstalledBinary: func(context.Context) (string, string, bool) {
+			return "", "", false
+		},
+	}
+
+	tests := []struct {
+		name     string
+		err      error
+		hooks    *archivePushWatchHooks
+		wantExit bool
+	}{
+		{
+			name:     "database newer and installed binary upgraded exits",
+			err:      tooNewDB,
+			hooks:    probeNewer,
+			wantExit: true,
+		},
+		{
+			name:     "wrapped database newer and installed binary upgraded exits",
+			err:      storage.PushNotStartedError{Err: tooNewDB},
+			hooks:    probeNewer,
+			wantExit: true,
+		},
+		{
+			name:     "daemon newer and installed binary upgraded exits",
+			err:      newerDaemon,
+			hooks:    probeNewer,
+			wantExit: true,
+		},
+		{
+			name:     "database newer but installed binary unchanged keeps retrying",
+			err:      tooNewDB,
+			hooks:    probeSame,
+			wantExit: false,
+		},
+		{
+			name:     "database newer but probe fails keeps retrying",
+			err:      tooNewDB,
+			hooks:    probeUnavailable,
+			wantExit: false,
+		},
+		{
+			name:     "daemon older than watcher keeps retrying even if newer binary installed",
+			err:      olderDaemon,
+			hooks:    probeNewer,
+			wantExit: false,
+		},
+		{
+			name:     "transient error keeps retrying even if newer binary installed",
+			err:      transientErr,
+			hooks:    probeNewer,
+			wantExit: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := replicaWatchUpgradeExitError(t.Context(), "pg watch", tt.err, tt.hooks)
+			if tt.wantExit {
+				require.Error(t, got)
+				assert.Contains(t, got.Error(), "0.53.0")
+				assert.Contains(t, got.Error(), "0.52.0")
+			} else {
+				assert.NoError(t, got)
+			}
+		})
+	}
+}
+
+func TestArchivePushWatchExitsWhenUpgradedOnVersionMismatch(t *testing.T) {
+	clitest.SetTestVersion(t, "0.52.0")
+
+	for _, label := range []string{"pg watch", "clickhouse watch"} {
+		t.Run(label, func(t *testing.T) {
+			var pushes atomic.Int32
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+
+			hooks := &archivePushWatchHooks{
+				probeInstalledBinary: func(context.Context) (string, string, bool) {
+					return "0.53.0", "newsha", true
+				},
+			}
+			watch := archivePushWatch{
+				hooks:    hooks,
+				label:    label,
+				debounce: time.Hour,
+				interval: time.Hour,
+				push: func(context.Context, pushReason, bool, *filewatch.WatchBatch) error {
+					pushes.Add(1)
+					return &db.DataVersionTooNewError{DatabaseVersion: 240, BinaryVersion: 228}
+				},
+				startNotifications: func(context.Context, func()) (func(), func()) {
+					return func() {}, func() {}
+				},
+			}
+			err := watch.run(ctx)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "installed binary (0.53.0) differs from running binary (0.52.0)")
+			assert.Equal(t, int32(1), pushes.Load(), "must exit after the first mismatch without retrying or running a shutdown flush")
+		})
+	}
+}
+
+func TestPushLoopExitsOnFatalErrorDuringIntervalPush(t *testing.T) {
+	t.Parallel()
+	floorCh := make(chan time.Time, 1)
+	var pushes atomic.Int32
+	fatalSentinel := errors.New("installed binary upgraded")
+
+	loop := &pushLoop{
+		debounce: time.Hour,
+		maxRetry: time.Hour,
+		dirty:    make(chan struct{}, 1),
+		floor:    floorCh,
+		after:    func(time.Duration) <-chan time.Time { return make(chan time.Time) },
+		label:    "pg watch",
+		push: func(_ context.Context, reason pushReason, _ *filewatch.WatchBatch) error {
+			n := pushes.Add(1)
+			if n == 1 {
+				return nil
+			}
+			assert.Equal(t, reasonInterval, reason)
+			return &db.DataVersionTooNewError{DatabaseVersion: 240, BinaryVersion: 228}
+		},
+		fatalErr: func(_ context.Context, err error) error {
+			if db.IsDataVersionTooNew(err) {
+				return fatalSentinel
+			}
+			return nil
+		},
+	}
+
+	// Simulate an already-running watcher whose startup push succeeded, then
+	// an interval push hits a version mismatch after an upgrade on disk.
+	loop.enqueueUnscoped(reasonStartup, nil, false)
+	loop.runNextTask(t.Context(), false)
+	require.NoError(t, loop.exitErr)
+
+	floorCh <- time.Now()
+	loop.Run(t.Context())
+	require.ErrorIs(t, loop.exitErr, fatalSentinel)
+	assert.Equal(t, int32(2), pushes.Load(), "must not run a shutdown flush after fatal upgrade exit")
+}
+
+func TestResolveInstalledBinaryPathHomebrewAfterUpgrade(t *testing.T) {
+	t.Parallel()
+	prefix := t.TempDir()
+	oldBin := filepath.Join(prefix, "Cellar", "agentsview", "0.52.0", "bin", "agentsview")
+	newBin := filepath.Join(prefix, "Cellar", "agentsview", "0.53.0", "bin", "agentsview")
+	stableLink := filepath.Join(prefix, "bin", "agentsview")
+
+	require.NoError(t, os.MkdirAll(filepath.Dir(oldBin), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Dir(newBin), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Dir(stableLink), 0o755))
+	require.NoError(t, os.WriteFile(oldBin, []byte("old"), 0o755))
+	require.NoError(t, os.WriteFile(newBin, []byte("new"), 0o755))
+	// Symlink now points at 0.53.0 while the running process's executable is still 0.52.0.
+	require.NoError(t, os.Symlink(newBin, stableLink))
+
+	got := resolveInstalledBinaryPath("agentsview", func() (string, error) {
+		return oldBin, nil
+	})
+	assert.Equal(t, stableLink, got)
+
+	// Absolute argv[0] pointing to the stable symlink wins directly.
+	gotAbs := resolveInstalledBinaryPath(stableLink, func() (string, error) {
+		return oldBin, nil
+	})
+	assert.Equal(t, stableLink, gotAbs)
+}
+
+func TestParseVersionOutput(t *testing.T) {
+	t.Parallel()
+	ver, commit := parseVersionOutput([]byte(`{"schema_version":1,"name":"agentsview","version":"0.53.0","commit":"deadbeef","build_date":"2026-12-30"}`))
+	assert.Equal(t, "0.53.0", ver)
+	assert.Equal(t, "deadbeef", commit)
+
+	ver, commit = parseVersionOutput([]byte("agentsview 0.53.0 (commit cafebabe, built 2026-12-30)\n"))
+	assert.Equal(t, "0.53.0", ver)
+	assert.Equal(t, "cafebabe", commit)
+}
+
+func TestServiceStatusReportsOlderRunningWatcherAndLastPush(t *testing.T) {
+	dir := t.TempDir()
+	clitest.SetTestVersion(t, "0.52.0")
+
+	now := time.Date(2026, 12, 30, 16, 0, 0, 0, time.UTC)
+	health := newReplicaWatchHealth(dir, "pg", storage.ConfiguredReplica{}, 15*time.Minute, func() time.Time { return now })
+	health.finish(nil)
+
+	// Without the watch lock held, the health file is from a stopped watcher.
+	stopped := readServiceWatchStatus(dir, "pg")
+	assert.Empty(t, stopped.runningVersion)
+	assert.Equal(t, "2026-12-30T16:00:00Z", stopped.lastSuccessAt)
+
+	// Hold the watch lock as a live watcher would, then check with a newer installed binary.
+	lock := flock.New(filepath.Join(dir, "pg-watch.lock"))
+	locked, err := lock.TryLock()
+	require.NoError(t, err)
+	require.True(t, locked)
+	t.Cleanup(func() { _ = lock.Unlock() })
+
+	buildinfo.Version = "0.53.0"
+	running := readServiceWatchStatus(dir, "pg")
+	assert.Equal(t, "0.52.0", running.runningVersion)
+	assert.Equal(t, "2026-12-30T16:00:00Z", running.lastSuccessAt)
+
+	var out strings.Builder
+	writeServiceStatusReport(
+		&out, "Service is active", running.lastSuccessAt, true,
+		running.runningVersion, buildinfo.Version,
+	)
+	assert.Equal(
+		t,
+		"Service is active\nRunning version: 0.52.0 (installed: 0.53.0; restart the service to upgrade)\nLast push: 2026-12-30T16:00:00Z\n",
+		out.String(),
+	)
+
+	// Matching versions omit the upgrade warning.
+	var sameOut strings.Builder
+	writeServiceStatusReport(&sameOut, "Service is active", running.lastSuccessAt, true, "0.53.0", "0.53.0")
+	assert.Equal(t, "Service is active\nLast push: 2026-12-30T16:00:00Z\n", sameOut.String())
+}
