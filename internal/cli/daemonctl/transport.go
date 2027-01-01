@@ -423,8 +423,7 @@ func shouldReplaceDaemonRuntime(rt *runtimestate.DaemonRuntime, currentVersion s
 		return false
 	}
 	// Development versions cannot reliably be ordered across branches.
-	if update.IsDevBuildVersion(currentVersion) || update.IsDevBuildVersion(rt.Record.Version) ||
-		strings.HasSuffix(currentVersion, "-dirty") || strings.HasSuffix(rt.Record.Version, "-dirty") {
+	if update.IsDevBuildVersion(currentVersion) || update.IsDevBuildVersion(rt.Record.Version) {
 		return true
 	}
 	return update.IsNewer(currentVersion, rt.Record.Version)
