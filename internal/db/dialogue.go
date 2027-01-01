@@ -120,6 +120,14 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 	}
 	var toolBuilder *toolSubstringBuilder
 	for {
+		// Wait only once so a stream of saves still lets one batch through.
+		if idle := db.searchRepair.idle(); idle != nil {
+			select {
+			case <-idle:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
 		searchPending := db.SearchRepairPending()
 		if !searchPending {
 			if err := db.waitForUsageRollups(ctx); err != nil {
@@ -131,6 +139,10 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 				return false, err
 			}
 			defer db.Mu.Unlock()
+			if db.SearchRepairPending() {
+				db.searchRepairWriting.Store(true)
+				defer db.searchRepairWriting.Store(false)
+			}
 			if db.WriterClosed() {
 				return false, ErrWriterClosed
 			}

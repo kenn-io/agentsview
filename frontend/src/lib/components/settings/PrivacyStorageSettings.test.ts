@@ -48,7 +48,6 @@ function response(saved: Saved, restartRequired: boolean) {
     port: 8080,
     read_only: false,
     require_auth: false,
-    terminal: { mode: "auto" },
   };
 }
 
@@ -87,7 +86,6 @@ describe("PrivacyStorageSettings", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
       tool_result_images: "keep",
     });
     await settings.load();

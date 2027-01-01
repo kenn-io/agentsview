@@ -27,6 +27,7 @@ import (
 func newSessionSearchCommand() *cobra.Command {
 	var (
 		useRegex, useFTS, useSemantic, useHybrid, useLiteral bool
+		requireBoth                                          bool
 		in, scope                                            string
 		excludeSystem, reveal, failed                        bool
 		project, excludeProject, agent, tool                 string
@@ -50,7 +51,7 @@ func newSessionSearchCommand() *cobra.Command {
 			"Choose at most one of --literal, --regex, --fts, --semantic, or --hybrid. " +
 			"--literal matches exact, case-sensitive text, including text inside JSON tool inputs and results where quotes are escaped. " +
 			"FTS and semantic/hybrid modes search messages only. " +
-			"--semantic needs an embedding index; without one, --hybrid returns keyword matches with a note on stderr. " +
+			"--semantic needs an embedding index. If a lookup is late or unavailable, --hybrid may return only word or meaning matches with a note on stderr. Use --require-both to wait for both or fail. " +
 			"JSON returns a numeric next_cursor for further matches; repeat the query, search mode, backend, and filters when continuing.",
 		Example: "  agentsview session search 'model_reasoning_effort = \"xhigh\"' --literal --in tool_input,tool_result\n" +
 			"  agentsview session search 'connection reset' --since 14d --in messages,tool_result --json\n" +
@@ -70,6 +71,9 @@ func newSessionSearchCommand() *cobra.Command {
 				useRegex, useFTS, useSemantic, useHybrid, useLiteral, sources)
 			if err != nil {
 				return err
+			}
+			if requireBoth && !useHybrid {
+				return cli.UsageError(errors.New("--require-both requires --hybrid"), "add --hybrid or omit --require-both")
 			}
 			if err := validateScopeFlag(scope, useSemantic, useHybrid); err != nil {
 				return err
@@ -94,7 +98,7 @@ func newSessionSearchCommand() *cobra.Command {
 			req := service.ContentSearchRequest{
 				Pattern:           args[0],
 				Mode:              mode,
-				KeywordFallback:   mode == "hybrid",
+				KeywordFallback:   mode == "hybrid" && !requireBoth,
 				Sources:           sources,
 				ExcludeSystem:     excludeSystem,
 				FailedOnly:        failed,
@@ -161,6 +165,8 @@ func newSessionSearchCommand() *cobra.Command {
 		"Semantic (vector) search over user/assistant messages")
 	flags.BoolVar(&useHybrid, "hybrid", false,
 		"Hybrid semantic + full-text search (reciprocal rank fusion)")
+	flags.BoolVar(&requireBoth, "require-both", false,
+		"With --hybrid, wait for both word and meaning lookups to finish, or fail")
 	flags.StringVar(&in, "in", "",
 		"Comma-separated sources: messages,thinking,tool_input,tool_result (default all; thinking: SQLite, PostgreSQL, and ClickHouse substring/regex/literal only)")
 	flags.BoolVar(&excludeSystem, "exclude-system", false,

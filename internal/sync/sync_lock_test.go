@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -212,4 +213,50 @@ func TestEngineSyncLockLiveYieldAheadOfMaintenance(t *testing.T) {
 		testutil.RequireReceiveWithin(t, done, 10*time.Second)
 		assert.Equal(t, []string{"live-a", "holder", "live-b"}, []string{<-order, <-order, <-order})
 	})
+}
+
+func TestEngineSyncLockCancelWaiter(t *testing.T) {
+	t.Parallel()
+	for _, race := range []bool{false, true} {
+		var lock engineSyncLock
+		lock.Lock()
+		ctx, cancel := context.WithCancel(t.Context())
+		first := make(chan error, 1)
+		order := make(chan string, 2)
+		go func() {
+			err := lock.lock(ctx, true)
+			if err == nil {
+				lock.Unlock()
+			}
+			first <- err
+		}()
+		require.Eventually(t, func() bool { return lock.waiting() == 1 }, 5*time.Second, time.Millisecond)
+		for i, name := range []string{"ordinary", "live"} {
+			go func() {
+				if name == "live" {
+					lock.LockLive()
+				} else {
+					lock.Lock()
+				}
+				order <- name
+				lock.Unlock()
+			}()
+			require.Eventually(t, func() bool { return lock.waiting() == i+2 }, 5*time.Second, time.Millisecond)
+		}
+		cancel()
+		if race {
+			lock.Unlock()
+			if err := testutil.RequireReceiveWithin(t, first, 5*time.Second); err != nil {
+				require.ErrorIs(t, err, context.Canceled)
+			}
+		} else {
+			require.ErrorIs(t, testutil.RequireReceiveWithin(t, first, 5*time.Second), context.Canceled)
+			assert.Equal(t, 2, lock.waiting())
+			lock.Unlock()
+		}
+		assert.Equal(t, "live", testutil.RequireReceiveWithin(t, order, 5*time.Second))
+		assert.Equal(t, "ordinary", testutil.RequireReceiveWithin(t, order, 5*time.Second))
+		require.Eventually(t, lock.TryLock, 5*time.Second, time.Millisecond)
+		lock.Unlock()
+	}
 }

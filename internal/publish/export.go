@@ -9,10 +9,8 @@ import (
 	"fmt"
 	"html"
 	"html/template"
-	"io"
 	"math"
 	"net/http"
-	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -30,28 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/stringutil"
-	"go.kenn.io/kit/consolewindow"
 )
-
-// gistResponse represents the relevant fields from GitHub's
-// Create Gist API response.
-type gistResponse struct {
-	ID      string `json:"id"`
-	HTMLURL string `json:"html_url"`
-	Owner   struct {
-		Login string `json:"login"`
-	} `json:"owner"`
-}
-
-var ghAuthTokenOutput = func(ctx context.Context, host string) ([]byte, error) {
-	args := []string{"auth", "token"}
-	if host != "" {
-		args = append(args, "--hostname", host)
-	}
-	cmd := consolewindow.CommandContext(ctx, "gh", args...)
-	cmd.Stderr = io.Discard
-	return cmd.Output()
-}
 
 func githubHTTPClient(timeout time.Duration) *http.Client {
 	transport := http.DefaultTransport
@@ -64,90 +41,16 @@ func githubHTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
-func createGist(
-	ctx context.Context,
-	token, filename, description, content string,
-	public bool,
-) (*gistResponse, error) {
-	return createGistWithURL(
-		ctx,
-		"https://api.github.com/gists",
-		token, filename, description, content, public,
-	)
-}
-
-func createGistWithURL(
-	ctx context.Context,
-	apiURL, token, filename, description, content string,
-	public bool,
-) (*gistResponse, error) {
-	payload, err := json.Marshal(map[string]any{
-		"description": description,
-		"public":      public,
-		"files": map[string]any{
-			filename: map[string]string{"content": content},
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("marshaling gist payload: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		apiURL,
-		strings.NewReader(string(payload)))
-	if err != nil {
-		return nil, fmt.Errorf("creating gist request: %w", err)
-	}
-	req.Header.Set("Authorization", "token "+token)
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "agentsview")
-
-	client := githubHTTPClient(30 * time.Second)
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("github request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 512))
-		if err != nil {
-			return nil, fmt.Errorf("github API error: %d: reading body: %w", resp.StatusCode, err)
-		}
-		return nil, fmt.Errorf("github API error: %d: %s",
-			resp.StatusCode, string(body))
-	}
-
-	var result gistResponse
-	if err := json.UnmarshalRead(resp.Body, &result); err != nil {
-		return nil, fmt.Errorf("parsing github response: %w", err)
-	}
-	return &result, nil
-}
-
-// ResolveGitHubToken returns the saved token, or one from the environment or the
-// GitHub CLI, which only a local caller may use. Name the host for a token that
-// goes to its API. Without a host, the CLI picks one, which can be a GitHub
-// Enterprise server.
-func ResolveGitHubToken(ctx context.Context, configured, host string, local bool) string {
+// ResolveGitHubToken returns the saved token, or the environment token for
+// local callers.
+func ResolveGitHubToken(configured string, local bool) string {
 	if token := strings.TrimSpace(configured); token != "" {
 		return token
 	}
 	if !local {
 		return ""
 	}
-	if token := strings.TrimSpace(os.Getenv("AGENTSVIEW_GITHUB_TOKEN")); token != "" {
-		return token
-	}
-
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := ghAuthTokenOutput(cctx, host)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(os.Getenv("AGENTSVIEW_GITHUB_TOKEN"))
 }
 
 func ValidateGitHubToken(ctx context.Context, token string) (string, error) {
@@ -679,7 +582,7 @@ func SessionHTML(
 		}
 		extraClass := ""
 		label := exportHookLabel(m)
-		if label == "" && m.Role == "assistant" && len(m.ToolCalls) == 0 &&
+		if label == "" && hasParserMarkers(m) && len(m.ToolCalls) == 0 &&
 			isThinkingOnly(m.Content) {
 			extraClass = " thinking-only"
 		}
@@ -694,7 +597,7 @@ func SessionHTML(
 			contentHTML = html.EscapeString(content)
 		} else {
 			content = hideExportToolLabels(content, session.Agent, m.ToolCalls)
-			contentHTML = formatContentForExport(content) +
+			contentHTML = formatContentForExport(content, hasParserMarkers(m)) +
 				formatToolCallsForExport(m.ToolCalls)
 		}
 
@@ -714,6 +617,12 @@ func SessionHTML(
 		return fmt.Sprintf("template error: %s", err)
 	}
 	return b.String()
+}
+
+// hasParserMarkers reports whether msg can hold the markers that parsers write
+// into replies. Some agents store tool output as an assistant message.
+func hasParserMarkers(msg db.Message) bool {
+	return msg.Role == "assistant" && msg.SourceSubtype != parser.SourceSubtypeToolResult
 }
 
 func exportMessageContent(msg db.Message) string {
@@ -765,7 +674,7 @@ func InsightHTML(insight *annotationdb.Insight) string {
 		Agent:       agentDisplayName(insight.Agent),
 		Model:       strings.TrimSpace(derefString(insight.Model)),
 		CreatedAt:   formatTimestamp(insight.CreatedAt),
-		ContentHTML: template.HTML(formatContentForExport(insight.Content)),
+		ContentHTML: template.HTML(formatContentForExport(insight.Content, true)),
 	}
 
 	var b strings.Builder
@@ -787,10 +696,12 @@ var (
 	thinkingMarkedRe = regexp.MustCompile(
 		`(?s)\[Thinking\]\n?(.*?)\n?\[/Thinking\]`)
 	thinkingLegacyRe = regexp.MustCompile(
-		`(?s)\[Thinking\]\n?(.*?)(?:\n\[|\n\n|$)`)
+		`(?s)(?m:^)\[Thinking\]\n?(.*?)(?:\n\[|\n\n|$)`)
+	// A thinking block takes the line break after it, so a label can also
+	// follow its closing tag.
 	toolBlockRe = regexp.MustCompile(
-		`(?s)\[(` + exportToolNames +
-			`)([^\]]*)\](.*?)(?:\n\[|\n\n|$)`)
+		`(?s)((?m:^)|</div>)(\[(?:` + exportToolNames +
+			`)[^\]]*\].*?)(?:\n\[|\n\n|$)`)
 )
 
 const thinkingHTML = `<div class="thinking-block">` +
@@ -863,13 +774,17 @@ func exportCodeBlocks(input string) (string, []string) {
 	return text.String(), blocks
 }
 
-func formatContentForExport(text string) string {
+// formatContentForExport turns parser markers into blocks only when parsed is
+// set. In a user prompt or tool output the same characters are ordinary text.
+func formatContentForExport(text string, parsed bool) string {
 	text, blocks := exportCodeBlocks(text)
 	s := html.EscapeString(text)
 	s = inlineCodeRe.ReplaceAllString(s, "<code>$1</code>")
-	s = thinkingMarkedRe.ReplaceAllString(s, thinkingHTML)
-	s = thinkingLegacyRe.ReplaceAllString(s, thinkingHTML)
-	s = toolBlockRe.ReplaceAllString(s, `<div class="tool-block">[$1$2]$3</div>`)
+	if parsed {
+		s = thinkingMarkedRe.ReplaceAllString(s, thinkingHTML)
+		s = thinkingLegacyRe.ReplaceAllString(s, thinkingHTML)
+		s = toolBlockRe.ReplaceAllString(s, `$1<div class="tool-block">$2</div>`)
+	}
 	for i, block := range blocks {
 		s = strings.ReplaceAll(s, fmt.Sprintf("\x00%d\x00", i), block)
 	}
@@ -1188,7 +1103,7 @@ func focusedExportOrdinals(
 
 		if m.IsSystem || m.Role == "tool" ||
 			db.IsGoalContextPrefixed(m.Content, m.Role) ||
-			isThinkingOnly(m.Content) {
+			(hasParserMarkers(m) && isThinkingOnly(m.Content)) {
 			continue
 		}
 
@@ -1292,15 +1207,6 @@ func insightExportTitle(insight *annotationdb.Insight) string {
 	return insightTypeLabel(insight.Type) + " Insight"
 }
 
-func InsightDescription(insight *annotationdb.Insight) string {
-	return fmt.Sprintf(
-		"Insight: %s - %s - %s",
-		insightTypeLabel(insight.Type),
-		insightProjectLabel(insight.Project),
-		insightDateRangeLabel(insight.DateFrom, insight.DateTo),
-	)
-}
-
 func insightTypeLabel(insightType string) string {
 	switch insightType {
 	case "daily_activity":
@@ -1329,43 +1235,11 @@ func insightDateRangeLabel(dateFrom, dateTo string) string {
 	return dateFrom + " to " + dateTo
 }
 
-func HTMLGist(
-	ctx context.Context,
-	token, filename, description, htmlContent string,
-	public bool,
-) (*PublishResponse, error) {
-	gist, err := createGist(ctx, token, filename, description, htmlContent, public)
-	if err != nil {
-		return nil, err
-	}
-	if gist.ID == "" || gist.HTMLURL == "" {
-		return nil, errors.New("GitHub API returned incomplete gist data")
-	}
-	encoded := url.PathEscape(filename)
-	rawURL := fmt.Sprintf(
-		"https://gist.githubusercontent.com/%s/%s/raw/%s",
-		gist.Owner.Login, gist.ID, encoded,
-	)
-	return &PublishResponse{
-		GistID:  gist.ID,
-		GistURL: gist.HTMLURL,
-		ViewURL: "https://htmlpreview.github.io/?" + rawURL,
-		RawURL:  rawURL,
-	}, nil
-}
-
 func derefString(value *string) string {
 	if value == nil {
 		return ""
 	}
 	return *value
-}
-
-type PublishResponse struct {
-	GistID  string `json:"gist_id"`
-	GistURL string `json:"gist_url"`
-	ViewURL string `json:"view_url"`
-	RawURL  string `json:"raw_url"`
 }
 
 // Messages masks detected secrets in messages that leave the archive

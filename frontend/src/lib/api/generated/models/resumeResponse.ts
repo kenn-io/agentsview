@@ -5,7 +5,4 @@
 export interface ResumeResponse {
   command: string;
   cwd?: string;
-  error?: string;
-  launched: boolean;
-  terminal?: string;
 }

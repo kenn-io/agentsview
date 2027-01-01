@@ -37,6 +37,7 @@ type daemonStopOperations struct {
 // set from being only partially stopped when one record is stale or its PID
 // has been reused.
 func stopWritableDaemonRecordsSafely(
+	ctx context.Context,
 	w io.Writer,
 	cfg config.Config,
 	records []daemon.RuntimeRecord,
@@ -87,7 +88,7 @@ func stopWritableDaemonRecordsSafely(
 			)
 		}
 	}
-	return nil
+	return runtimestate.WaitForStoppedDaemonWriter(ctx, cfg)
 }
 
 func partitionConfirmedDaemonRecords(
@@ -435,6 +436,7 @@ func RunServeStop(ctx context.Context, cfg config.Config) {
 		return
 	}
 	stopped, skipped := 0, 0
+	stoppedWriter := false
 	for _, rec := range records {
 		if !StopTargetConfirmed(rec, cfg.AuthToken) {
 			fmt.Printf(
@@ -451,6 +453,12 @@ func RunServeStop(ctx context.Context, cfg config.Config) {
 		StopOrphanedCaddyChild(rec)
 		fmt.Printf("Stopped agentsview (pid %d).\n", rec.PID)
 		stopped++
+		stoppedWriter = stoppedWriter || !runtimestate.DaemonRuntimeFromRecord(rec).ReadOnly
+	}
+	if stoppedWriter {
+		if err := runtimestate.WaitForStoppedDaemonWriter(ctx, cfg); err != nil {
+			cli.Fatal("serve stop: %v", err)
+		}
 	}
 	if stopped == 0 && skipped > 0 {
 		fmt.Println(

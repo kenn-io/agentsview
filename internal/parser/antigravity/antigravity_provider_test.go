@@ -645,7 +645,7 @@ func TestAntigravityCLIProviderHistoryRetagInvalidatesAllSources(t *testing.T) {
 	)
 }
 
-func TestAntigravityCLIProviderUntaggedHistoryInvalidatesAllSources(t *testing.T) {
+func TestAntigravityCLIProviderUntaggedHistorySelectsAllSources(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	id := "33333333-4444-5555-6666-777777777777"
@@ -921,12 +921,22 @@ func TestAntigravityCLIProviderFingerprintTracksSideInputs(t *testing.T) {
 			`"workspace":"/tmp/fallback"}`))
 	afterUntaggedHistory, err := provider.Fingerprint(t.Context(), source)
 	require.NoError(t, err)
-	assert.NotEqual(t, afterUnrelatedHistory.Hash, afterUntaggedHistory.Hash)
+	assert.Equal(t, afterUnrelatedHistory.Hash, afterUntaggedHistory.Hash,
+		"a conversation with a workspace never reads other untagged rows")
+
+	mustWrite(t, filepath.Join(root, "history.jsonl"),
+		[]byte(unrelatedHistory+"\n"+
+			`{"display":"`+antigravityCLINoToolCallNudge+`","timestamp":1779000000000,`+
+			`"workspace":"/tmp/fallback"}`))
+	afterUntaggedNudge, err := provider.Fingerprint(t.Context(), source)
+	require.NoError(t, err)
+	assert.NotEqual(t, afterUntaggedHistory.Hash, afterUntaggedNudge.Hash,
+		"an untagged nudge can keep a typed reminder visible")
 
 	mustWrite(t, filepath.Join(root, "brain", id, "task.md"), []byte("# Changed"))
 	afterBrain, err := provider.Fingerprint(t.Context(), source)
 	require.NoError(t, err)
-	assert.NotEqual(t, afterUntaggedHistory.Hash, afterBrain.Hash)
+	assert.NotEqual(t, afterUntaggedNudge.Hash, afterBrain.Hash)
 
 	writeAntigravityTestSidecar(t, root, id, 3)
 	afterSidecar, err := provider.Fingerprint(t.Context(), source)
@@ -1128,13 +1138,13 @@ func antigravitySQLiteProviderCases() map[string]antigravitySQLiteProviderCase {
 			agent:             parser.AgentAntigravity,
 			fixture:           writeAntigravityIDEProviderFixture,
 			fileInfo:          AntigravityFileInfo,
-			conversationGlobs: []string{"*.db", "*.db-wal", "*.trajectory.json"},
+			conversationGlobs: []string{"*.db", "*.db-wal", "*.db-journal", "*.trajectory.json"},
 		},
 		"cli": {
 			agent:             parser.AgentAntigravityCLI,
 			fixture:           writeAntigravityCLIProviderFixture,
 			fileInfo:          AntigravityCLIFileInfo,
-			conversationGlobs: []string{"*.db", "*.db-wal", "*.pb", "*.trajectory.json"},
+			conversationGlobs: []string{"*.db", "*.db-wal", "*.db-journal", "*.pb", "*.trajectory.json"},
 		},
 	}
 }
@@ -1174,6 +1184,7 @@ func TestAntigravityProvidersIgnoreBareShmEvents(t *testing.T) {
 			}{
 				{path: dbPath, want: []string{dbPath}},
 				{path: dbPath + "-wal", want: []string{dbPath}},
+				{path: dbPath + "-journal", want: []string{dbPath}},
 				{path: dbPath + "-shm", want: []string{}},
 			} {
 				changed, err := provider.SourcesForChangedPath(

@@ -7,7 +7,6 @@ import type { SettingsUpdateRequestArchiveContent } from "./settingsUpdateReques
 import type { SettingsUpdateRequestScanDirs } from "./settingsUpdateRequestScanDirs.ts";
 import type { SettingsUpdateRequestToolResultImages } from "./settingsUpdateRequestToolResultImages.ts";
 import type { SettingsUpdateRequestZoomLevel } from "./settingsUpdateRequestZoomLevel.ts";
-import type { TerminalResponse } from "./terminalResponse.ts";
 
 export interface SettingsUpdateRequest {
   agent_homes?: SettingsUpdateRequestAgentHomes;
@@ -28,7 +27,6 @@ export interface SettingsUpdateRequest {
   scan_dirs?: SettingsUpdateRequestScanDirs;
   sync_include_cwd_prefixes?: string[];
   sync_interval?: string;
-  terminal?: TerminalResponse;
   /** Inline tool-result image retention applied to ingestion after a daemon restart */
   tool_result_images?: SettingsUpdateRequestToolResultImages;
   zoom_level?: SettingsUpdateRequestZoomLevel;

@@ -40,16 +40,21 @@ func TestUsageCounterFillYieldsToUsage(t *testing.T) {
 			case <-ctx.Done():
 			}
 		})
+		// Start the Usage read while the counter fill is waiting for a save.
+		endSave := d.HoldSearchRepair()
+		repairDone := make(chan error, 1)
+		go func() { repairDone <- d.RepairMessageFTS(t.Context()) }()
+		synctest.Wait()
 		usageDone := make(chan error, 1)
 		go func() { _, err := d.GetDailyUsageUncached(t.Context(), UsageFilter{}); usageDone <- err }()
 		select {
 		case <-started:
 		case <-time.After(5 * time.Second):
+			endSave()
 			close(release)
 			require.FailNow(t, "usage did not start")
 		}
-		repairDone := make(chan error, 1)
-		go func() { repairDone <- d.RepairMessageFTS(t.Context()) }()
+		endSave()
 		synctest.Wait()
 		var repairErr error
 		finished := false

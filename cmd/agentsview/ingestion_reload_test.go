@@ -73,6 +73,23 @@ func sessionImported(t *testing.T, database *archivedb.DB, id string) bool {
 	return stored != nil && stored.DeletedAt == nil
 }
 
+// Testify’s Never can return while its last read is still running. Finish each
+// read on the test goroutine before the watcher resumes or cleanup starts.
+func requireSessionStaysAbsent(t *testing.T, database *archivedb.DB, id string, duration, interval time.Duration, reason string) {
+	t.Helper()
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	done := time.After(duration)
+	for {
+		require.False(t, sessionImported(t, database, id), reason)
+		select {
+		case <-done:
+			return
+		case <-tick.C:
+		}
+	}
+}
+
 func searchIngestionArchive(t *testing.T, endpoint, query string) (http.Header, string) {
 	t.Helper()
 	client, err := apiclient.NewHTTPClient(endpoint, "", http.DefaultClient)
@@ -264,7 +281,7 @@ func TestDaemonIngestionSharedCatchupPreservesLifecycle(t *testing.T) {
 	oldPath := filepath.Join(f.root, "tmp", "project", "chats", "session-old.json")
 	oldTime := lastSync.Add(-time.Hour)
 	require.NoError(t, os.Chtimes(oldPath, oldTime, oldTime))
-	assert.Never(t, func() bool { return sessionImported(t, f.database, "gemini:overnight") }, time.Second, 50*time.Millisecond, "quiet ingestion leaves the new session on disk")
+	requireSessionStaysAbsent(t, f.database, "gemini:overnight", time.Second, 50*time.Millisecond, "quiet ingestion leaves the new session on disk")
 	require.False(t, f.ingestion.Active(), "the idle tracker suspends collection")
 
 	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -485,7 +502,7 @@ func TestDaemonIngestionWakeKeepsStartupDispatchClosed(t *testing.T) {
 	ingestion.applying.Wait()
 	require.True(t, ingestion.EnsureFresh(t.Context()))
 	writeReloadGeminiSession(t, root, "before-startup-ack")
-	assert.Never(t, func() bool { return sessionImported(t, database, "gemini:before-startup-ack") }, time.Second, 20*time.Millisecond, "watch events wait for startup acknowledgment after wake too")
+	requireSessionStaysAbsent(t, database, "gemini:before-startup-ack", time.Second, 20*time.Millisecond, "watch events wait for startup acknowledgment after wake too")
 	ingestion.OpenWatcherDispatch()
 	require.Eventually(t, func() bool { return sessionImported(t, database, "gemini:before-startup-ack") }, 5*time.Second, 20*time.Millisecond)
 }

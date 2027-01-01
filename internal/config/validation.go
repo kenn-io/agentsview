@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -46,6 +47,12 @@ func (c *Config) validateSections() error {
 		validate func() error
 	}{
 		{ScopeLocal, "cursor_max_transcript_mb", c.applyCursorMaxTranscriptMB},
+		{ScopeLocal, "tool_payload_retention_days", func() error {
+			if c.ToolPayloadRetentionDays < 0 || c.ToolPayloadRetentionDays > int((1<<63-1)/(24*time.Hour)) {
+				return fmt.Errorf("invalid tool_payload_retention_days: %d", c.ToolPayloadRetentionDays)
+			}
+			return nil
+		}},
 		{ScopeLocal, "assets_max_mb", func() error {
 			if c.AssetsMaxMB < 0 || int64(c.AssetsMaxMB) > (1<<63-1)/(1<<20) {
 				return fmt.Errorf("invalid assets_max_mb: %d", c.AssetsMaxMB)

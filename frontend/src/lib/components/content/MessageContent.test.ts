@@ -607,13 +607,12 @@ describe("MessageContent", () => {
       state.readOnly = readOnly;
       state.sessions = [session()];
       const command = "claude < '/tmp/session-1-ordinal-1.txt'";
-      forkMock.mockResolvedValueOnce({ launched: false, command, cwd: "/tmp/project" });
+      forkMock.mockResolvedValueOnce({ command, cwd: "/tmp/project" });
       await render(message({ ordinal: 1 }));
       await click(".fork-btn");
       expect(forkMock).toHaveBeenCalledWith(
         { id: "session-1" },
         {
-          ...(readOnly ? { command_only: true } : {}),
           from_ordinal: 1,
           fork_session: true,
         },

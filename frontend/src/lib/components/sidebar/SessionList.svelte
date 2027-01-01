@@ -183,22 +183,24 @@
     }
   }
 
+  function toggleSubGroup(key: string) {
+    const next = new Set(expandedGroups);
+    if (!next.delete(key)) next.add(key);
+    expandedGroups = next;
+  }
+
   function toggleChainExpand(groupKey: string) {
     const next = new Set(expandedGroups);
     if (next.has(groupKey)) {
       next.delete(groupKey);
       // When collapsing a parent, also remove sub-group keys.
-      if (!groupKey.includes(":")) {
-        next.delete(`subagent:${groupKey}`);
-        next.delete(`team:${groupKey}`);
-      }
+      next.delete(`subagent:${groupKey}`);
+      next.delete(`team:${groupKey}`);
     } else {
       next.add(groupKey);
       // When expanding a parent, auto-expand sub-groups.
-      if (!groupKey.includes(":")) {
-        next.add(`subagent:${groupKey}`);
-        next.add(`team:${groupKey}`);
-      }
+      next.add(`subagent:${groupKey}`);
+      next.add(`team:${groupKey}`);
     }
     expandedGroups = next;
   }
@@ -656,7 +658,7 @@
             <button
               class="sub-group-header"
               style:padding-left="{8 + (item.depth ?? 1) * 16}px"
-              onclick={() => toggleChainExpand(subKey)}
+              onclick={() => toggleSubGroup(subKey)}
               title={groupToggleLabel(subExpanded, m.sidebar_subagents())}
               aria-label={groupToggleLabel(subExpanded, m.sidebar_subagents())}
             >
@@ -685,7 +687,7 @@
             <button
               class="sub-group-header"
               style:padding-left="{8 + (item.depth ?? 1) * 16}px"
-              onclick={() => toggleChainExpand(teamKey)}
+              onclick={() => toggleSubGroup(teamKey)}
               title={groupToggleLabel(teamExpanded, m.sidebar_team())}
               aria-label={groupToggleLabel(teamExpanded, m.sidebar_team())}
             >

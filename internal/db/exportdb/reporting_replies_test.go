@@ -76,7 +76,7 @@ func TestReportingAmbiguousTouchesShareOneGroup(t *testing.T) {
 	assert.Equal(t, int64(10), scoped.Hours[12].Usage.Totals.OutputTokens)
 }
 
-func TestReportingScopeLoadsOnlyCandidateReplies(t *testing.T) {
+func TestReportingScopeKeepsOnlyCandidateReplies(t *testing.T) {
 	t.Parallel()
 	dCore, opts := ambiguousTouchReportingFixture(t)
 	d := New(analyticsdb.New(usagedb.New(dCore)))
@@ -552,6 +552,9 @@ func TestReportingCrossMachineDedupKeepsSourceRepository(t *testing.T) {
 				}
 				require.NotEmpty(t, key)
 				opts.ProjectKeys = []string{key}
+				assertReportingGroupDigest(t, d, ReportingDigestExportOptions{From: date, To: date, Now: opts.Now, SchemaVersion: opts.SchemaVersion, ByMachine: true, ProjectKeys: opts.ProjectKeys})
+				opts.groups.size = 1
+				opts.afterSourceLoad = func(stats reportingSourceLoadStats) { assert.Equal(t, 2, stats.ReplySessions) }
 				result, err := d.ExportReportingDay(ctx, opts)
 				require.NoError(t, err)
 				assert.Zero(t, result.Hours[12].Usage.Totals.OutputTokens)
@@ -1242,7 +1245,9 @@ func TestReportingIgnoresShellRepositories(t *testing.T) {
 	require.NoError(t, err)
 	defer tx.Rollback()
 	selected := []string{"payments/resolved/" + refs[0].Identity.Key}
-	candidates, err := reportingReplyCandidates(ctx, tx, []activity.SessionMeta{{SessionID: "s", Project: "notes"}}, nil, nil, export.IdentityScope{}, nil, selected, nil)
+	sessions := []activity.SessionMeta{{SessionID: "s", Project: "notes"}}
+	replies, err := loadReportingReplies(ctx, tx, sessions)
 	require.NoError(t, err)
+	candidates := reportingReplyCandidates(replies, sessions, nil, nil, export.IdentityScope{}, nil, selected, nil)
 	assert.Empty(t, candidates)
 }

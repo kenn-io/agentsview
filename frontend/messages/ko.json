@@ -8,7 +8,9 @@
         "local savedNumber = saved: number",
         "local countNumber = count: number"
       ],
-      "match": { "*": "{countNumber}개 중 {savedNumber}개 저장 중…" }
+      "match": {
+        "*": "{countNumber}개 중 {savedNumber}개 저장 중…"
+      }
     }
   ],
   "data_candidate_worktree_prefix": "워크트리 접두 경로",
@@ -90,8 +92,6 @@
   "header_actions_copy_markdown_link_visible": "블록 필터를 적용한 마크다운 링크 복사",
   "header_actions_copy_as_markdown": "마크다운으로 복사",
   "header_actions_copy_source_path": "소스 파일 경로 복사",
-  "header_actions_publish_public": "공개 Gist 게시",
-  "header_actions_publish_secret": "비밀 Gist 게시",
   "header_actions_more_actions": "추가 작업",
   "header_actions_more_actions_status": "추가 작업: {status}",
   "header_actions_refresh_data": "데이터 새로고침",
@@ -201,15 +201,12 @@
   "command_palette_recent_sessions": "최근 세션",
   "session_breadcrumb_back_to_sessions": "세션으로 돌아가기",
   "session_breadcrumb_sessions": "세션",
-  "session_breadcrumb_resume_session_in_terminal": "터미널에서 세션 재개",
   "session_breadcrumb_session_actions": "세션 작업",
   "session_breadcrumb_resume_session": "세션 재개",
   "session_breadcrumb_resume": "재개",
   "session_breadcrumb_open": "열기",
-  "session_breadcrumb_default_terminal": "기본 터미널",
   "session_breadcrumb_copy_command": "명령어 복사",
   "session_breadcrumb_copy_directory_path": "디렉터리 경로 복사",
-  "session_breadcrumb_open_in": "다음으로 열기",
   "session_breadcrumb_copy_session_id_value": "세션 ID 복사: {id}",
   "session_breadcrumb_copied": "복사됨!",
   "session_breadcrumb_estimated_session_cost": "예상 세션 비용",
@@ -242,15 +239,12 @@
   "session_breadcrumb_find_in_session_shortcut": "세션에서 찾기 (/)",
   "session_breadcrumb_rename": "이름 변경",
   "session_breadcrumb_delete": "삭제",
-  "session_breadcrumb_resumed_in": "{target}에서 재개됨",
   "session_breadcrumb_command_copied": "명령어가 복사되었습니다!",
   "session_breadcrumb_failed": "실패",
   "session_breadcrumb_not_supported": "지원되지 않음",
   "session_resume_transcript_gone": "재개할 수 없음: 원본 transcript가 더 이상 없습니다",
   "session_breadcrumb_no_path_available": "사용 가능한 경로 없음",
   "session_breadcrumb_path_copied": "경로가 복사되었습니다!",
-  "session_breadcrumb_opened_in": "{target}에서 열림",
-  "session_breadcrumb_failed_to_open": "열기 실패",
   "session_breadcrumb_open_in_codex_desktop": "Codex Desktop에서 열기",
   "session_breadcrumb_open_in_claude_code": "Claude Code에서 열기",
   "session_breadcrumb_summary_mode": "요약 모드",
@@ -527,7 +521,9 @@
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "사용자 메시지 {countLabel}개" }
+      "match": {
+        "countPlural=other": "사용자 메시지 {countLabel}개"
+      }
     }
   ],
   "sidebar_row_automated": "자동화된 실행",
@@ -956,10 +952,9 @@
   "settings_search_keywords_appearance": "테마 대비 레이아웃 텍스트 글꼴 블록 theme contrast layout text font blocks 확대 축소 zoom 색상 색각 color 너비 width",
   "settings_search_keywords_language": "언어 로캘 번역 language locale translation",
   "settings_search_keywords_date_ranges": "날짜 범위 연결 페이지 date range linked pages",
-  "settings_search_keywords_terminal": "터미널 재개 실행 바이너리 인수 클립보드 terminal resume launch binary arguments clipboard",
   "settings_search_keywords_agent_directories": "에이전트 디렉터리 경로 스캔 세션 agent directories paths scan sessions",
   "settings_search_keywords_embeddings": "임베딩 시맨틱 검색 벡터 인덱스 세대 embeddings semantic search vectors index generations",
-  "settings_search_keywords_github": "GitHub Gist 토큰 게시 통합 token publish integration",
+  "settings_search_keywords_github": "GitHub 토큰 풀 리퀘스트 통합 token integration",
   "settings_search_keywords_remote_access": "원격 서버 연결 인증 토큰 네트워크 remote server connection auth token network",
   "settings_loading": "설정을 불러오는 중...",
   "settings_save_error_label": "오류",
@@ -1001,7 +996,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "프로젝트 {countNumber}개" }
+      "match": {
+        "countPlural=other": "프로젝트 {countNumber}개"
+      }
     }
   ],
   "data_summary_sessions": [
@@ -1012,7 +1009,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "세션 {countNumber}개" }
+      "match": {
+        "countPlural=other": "세션 {countNumber}개"
+      }
     }
   ],
   "data_summary_machines": [
@@ -1023,7 +1022,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "머신 {countNumber}대" }
+      "match": {
+        "countPlural=other": "머신 {countNumber}대"
+      }
     }
   ],
   "data_summary_folder_suggestions": [
@@ -1034,7 +1035,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "폴더 제안 {countNumber}개" }
+      "match": {
+        "countPlural=other": "폴더 제안 {countNumber}개"
+      }
     }
   ],
   "data_summary_governed": [
@@ -1045,7 +1048,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "규칙이 적용된 세션 {countNumber}개" }
+      "match": {
+        "countPlural=other": "규칙이 적용된 세션 {countNumber}개"
+      }
     }
   ],
   "data_selection_hint": "프로젝트를 클릭한 다음 Shift-클릭하여 범위를 선택하세요.",
@@ -1057,7 +1062,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "프로젝트 {countNumber}개 선택됨" }
+      "match": {
+        "countPlural=other": "프로젝트 {countNumber}개 선택됨"
+      }
     }
   ],
   "data_selection_clear": "지우기",
@@ -1070,7 +1077,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "프로젝트 {countNumber}개 선택됨" }
+      "match": {
+        "countPlural=other": "프로젝트 {countNumber}개 선택됨"
+      }
     }
   ],
   "data_batch_label": "일괄",
@@ -1088,7 +1097,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "폴더 {countNumber}개" }
+      "match": {
+        "countPlural=other": "폴더 {countNumber}개"
+      }
     }
   ],
   "data_batch_target_project": "선택한 폴더를 매핑할 프로젝트",
@@ -1101,7 +1112,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "수정 {countNumber}개 저장" }
+      "match": {
+        "countPlural=other": "수정 {countNumber}개 저장"
+      }
     }
   ],
   "data_batch_partial_save": "{count}개 중 {saved}개를 저장했습니다.",
@@ -1123,7 +1136,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "활성화된 규칙 {countNumber}개가 이 프로젝트를 대상으로 함" }
+      "match": {
+        "countPlural=other": "활성화된 규칙 {countNumber}개가 이 프로젝트를 대상으로 함"
+      }
     }
   ],
   "data_recorded_original": "규칙의 원본 레이블로 기록됨",
@@ -1154,7 +1169,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "세션 {countNumber}개" }
+      "match": {
+        "countPlural=other": "세션 {countNumber}개"
+      }
     }
   ],
   "data_reclassify_cwd_unavailable": "이 폴더는 사용할 수 없거나 파일 시스템 루트를 나타내므로 안전하게 매핑할 수 없습니다.",
@@ -1173,7 +1190,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "세션 {countNumber}개 일치" }
+      "match": {
+        "countPlural=other": "세션 {countNumber}개 일치"
+      }
     }
   ],
   "data_reclassify_sessions_changing": [
@@ -1184,7 +1203,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "세션 {countNumber}개 변경 예정" }
+      "match": {
+        "countPlural=other": "세션 {countNumber}개 변경 예정"
+      }
     }
   ],
   "data_reclassify_projects_affected": [
@@ -1195,7 +1216,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "프로젝트 {countNumber}개" }
+      "match": {
+        "countPlural=other": "프로젝트 {countNumber}개"
+      }
     }
   ],
   "data_reclassify_normalized_target": "{project}(으)로 저장됩니다",
@@ -1208,7 +1231,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "세션 {countNumber}개" }
+      "match": {
+        "countPlural=other": "세션 {countNumber}개"
+      }
     }
   ],
   "data_reclassify_session_preview_count": [
@@ -1576,8 +1601,6 @@
   "recall_generated_select_session_agent": "에이전트별 보고서 세션 필터링",
   "recall_generated_archive_label": "저장된 생성 인사이트",
   "recall_generated_export": "내보내기",
-  "recall_generated_publish": "게시",
-  "recall_generated_publish_secret": "비공개",
   "recall_generated_single_turn_human_hidden": "사람이 시작한 단일 턴 세션 숨김",
   "recall_generated_group_sessions": "세션",
   "recall_generated_group_report": "보고서",
@@ -2037,26 +2060,6 @@
   "confirm_delete_cancel": "취소",
   "confirm_delete_deleting": "삭제 중...",
   "confirm_delete_move_to_trash": "휴지통으로 이동",
-  "publish_title_secret": "비밀 GitHub Gist로 게시",
-  "publish_title_public": "공개 GitHub Gist로 게시",
-  "publish_close": "게시 대화상자 닫기",
-  "publish_setup_text": "{scope} 범위를 가진 GitHub 개인 액세스 토큰을 입력하세요.",
-  "publish_create_token": "GitHub에서 토큰 생성",
-  "publish_save_and_publish": "저장 및 게시",
-  "publish_confirm_content": "Gist에는 각 명령의 출력과 작성된 파일 내용이 포함됩니다. 감지된 비밀 정보만 마스킹됩니다.",
-  "publish_confirm_btn": "게시",
-  "publish_cancel_btn": "취소",
-  "publish_creating_secret": "비밀 GitHub Gist 생성 중...",
-  "publish_creating_public": "공개 GitHub Gist 생성 중...",
-  "publish_view_url": "URL 보기",
-  "publish_copy_url": "{label} 복사: {url}",
-  "publish_gist_url": "Gist URL",
-  "publish_open_in_browser": "브라우저에서 열기",
-  "publish_close_btn": "닫기",
-  "publish_retry": "재시도",
-  "publish_save_token_failed": "토큰 저장 실패",
-  "publish_no_session_selected": "선택된 세션 없음",
-  "publish_failed": "게시 실패",
   "resync_title": "전체 재동기화",
   "resync_close": "재동기화 대화상자 닫기",
   "resync_confirm_text": "모든 세션 파일을 처음부터 다시 파싱합니다. 기존 세션은 제자리에서 업데이트됩니다. 업그레이드 후 또는 세션이 잘못 표시될 때 사용하세요.",
@@ -2088,7 +2091,6 @@
   "shortcuts_trigger_sync": "동기화 실행",
   "shortcuts_star_session": "세션 고정 / 고정 해제",
   "shortcuts_export_session": "세션 내보내기",
-  "shortcuts_publish_gist": "Gist에 게시",
   "shortcuts_copy_resume": "재개 명령어 복사",
   "shortcuts_delete_session": "세션 삭제",
   "shortcuts_show_modal": "이 모달 표시",
@@ -2182,7 +2184,7 @@
   "settings_github_token_saved": "GitHub 토큰이 저장되었습니다.",
   "settings_github_save_failed": "토큰 저장에 실패했습니다",
   "settings_github_title": "GitHub 연동",
-  "settings_github_description": "Gist를 게시하고 풀 리퀘스트 합계를 불러올 때 사용하는 토큰입니다.",
+  "settings_github_description": "풀 리퀘스트 합계를 불러올 때 사용하는 토큰입니다.",
   "settings_github_status": "상태",
   "settings_github_configured": "설정됨",
   "settings_github_not_configured": "설정되지 않음",
@@ -2260,17 +2262,6 @@
   "settings_restart_status_missing": "설정은 저장되었지만 서버가 재시작 필요 여부를 알리지 않았습니다. 설정을 적용하려면 AgentsView를 업데이트하고 재시작하세요.",
   "settings_restart_refused": "이 페이지에서 AgentsView를 다시 시작하지 못했습니다.",
   "settings_restart_reason": "이유: {error}.",
-  "settings_terminal_mode_auto": "자동 감지",
-  "settings_terminal_mode_custom": "사용자 지정",
-  "settings_terminal_mode_clipboard": "클립보드만 사용",
-  "settings_terminal_title": "터미널",
-  "settings_terminal_description": "터미널에서 세션을 재개하는 방식을 구성합니다.",
-  "settings_terminal_launch_mode": "실행 모드",
-  "settings_terminal_terminal_binary": "터미널 실행 파일",
-  "settings_terminal_arguments": "인수",
-  "settings_terminal_args_hint": "(플레이스홀더로 \\{cmd\\} 사용)",
-  "settings_terminal_saving": "저장 중...",
-  "settings_terminal_save": "저장",
   "worktree_failed_load": "매핑을 불러오지 못했습니다",
   "worktree_failed_save": "매핑 저장에 실패했습니다",
   "worktree_failed_delete": "매핑 삭제에 실패했습니다",
@@ -3114,7 +3105,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "다이제스트 {countNumber}개를 생성했습니다" }
+      "match": {
+        "countPlural=other": "다이제스트 {countNumber}개를 생성했습니다"
+      }
     }
   ],
   "friction_build_nothing": "완료된 모든 날에 이미 다이제스트가 있습니다.",
@@ -3185,7 +3178,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "세션 {countNumber}개 검사" }
+      "match": {
+        "countPlural=other": "세션 {countNumber}개 검사"
+      }
     }
   ],
   "friction_headline_title": "확인 필요",
@@ -3200,7 +3195,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber}회 발생" }
+      "match": {
+        "countPlural=other": "{countNumber}회 발생"
+      }
     }
   ],
   "friction_pattern_sessions": [
@@ -3211,7 +3208,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "세션 {countNumber}개" }
+      "match": {
+        "countPlural=other": "세션 {countNumber}개"
+      }
     }
   ],
   "friction_pattern_first_seen": "처음 발견 {date}",
@@ -3232,7 +3231,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "중단 {countNumber}회" }
+      "match": {
+        "countPlural=other": "중단 {countNumber}회"
+      }
     }
   ],
   "friction_kind_correction": "수정 지시",
@@ -3302,7 +3303,10 @@
     {
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
-      "match": { "countPlural=one": "텍스트 구간", "countPlural=other": "텍스트 구간" }
+      "match": {
+        "countPlural=one": "텍스트 구간",
+        "countPlural=other": "텍스트 구간"
+      }
     }
   ],
   "import_sync_remote_unavailable": "브라우저 동기화는 로컬 인스턴스에서 사용할 수 있습니다.",

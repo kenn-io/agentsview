@@ -708,7 +708,7 @@ func TestTypedRoutesRejectDuplicateJSONMembers(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 
-	w := te.post(t, "/api/v1/config/terminal", `{"mode":"auto","mode":"clipboard"}`)
+	w := te.post(t, "/api/v1/config/github", `{"token":"a","token":"b"}`)
 
 	assertStatus(t, w, http.StatusBadRequest)
 }
@@ -936,21 +936,6 @@ func TestOpenAPIEndpointDocumentsEnumsAndRequestBodies(t *testing.T) {
 		schema := resolveSchema(jsonContent.Schema)
 		require.Contains(t, schema.Properties, tt.property)
 	}
-
-	pathItem, ok := spec.Paths["/api/v1/config/terminal"]
-	require.True(t, ok, "spec missing path /api/v1/config/terminal")
-	op, ok := pathItem["post"]
-	require.True(t, ok, "spec missing operation post /api/v1/config/terminal")
-	require.NotNil(t, op.RequestBody,
-		"post /api/v1/config/terminal missing requestBody")
-	jsonContent, ok := op.RequestBody.Content["application/json"]
-	require.True(t, ok,
-		"post /api/v1/config/terminal missing application/json body")
-	schema := resolveSchema(jsonContent.Schema)
-	mode, ok := schema.Properties["mode"]
-	require.True(t, ok, "post /api/v1/config/terminal missing mode property")
-	mode = resolveSchema(mode)
-	assert.Equal(t, []any{"auto", "custom", "clipboard"}, mode.Enum)
 }
 
 func TestSearchContentSemanticGETRequiresIntentHeader(t *testing.T) {
@@ -997,12 +982,15 @@ func TestSearchContentSemanticModeUnavailable(t *testing.T) {
 // cmd/agentsview's searcherAdapter returns when the embeddings endpoint
 // itself is unreachable at query time (translateSearchError wraps a
 // vector.QueryEncodeError this way).
-type fakeTransientVectorSearcher struct{}
+type fakeTransientVectorSearcher struct{ cause error }
 
-func (fakeTransientVectorSearcher) PrepareSemanticSearch(
+func (f fakeTransientVectorSearcher) PrepareSemanticSearch(
 	context.Context, string,
 ) (db.VectorSearchPage, int, error) {
-	return nil, 0, fmt.Errorf("%w: dial tcp: connection refused", db.ErrSemanticTransient)
+	if f.cause == nil {
+		f.cause = errors.New("dial tcp: connection refused")
+	}
+	return nil, 0, fmt.Errorf("%w: %w", db.ErrSemanticTransient, f.cause)
 }
 
 func (fakeTransientVectorSearcher) ResolveMessageUnits(
@@ -1011,18 +999,16 @@ func (fakeTransientVectorSearcher) ResolveMessageUnits(
 	return make([]db.UnitRef, len(refs)), nil
 }
 
-// TestSearchContentSemanticQueryEncodeFailureReturns503 covers the
-// query-time embeddings-endpoint-down case: it must map to 503 (the
-// feature is configured and the request can be retried), not 501 (which
-// would read as "semantic search is disabled") or a bare 500.
+// An embedding timeout is a retryable dependency failure, not a search timeout.
 func TestSearchContentSemanticQueryEncodeFailureReturns503(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
-	te.db.SetVectorSearcher(fakeTransientVectorSearcher{})
+	te.db.SetVectorSearcher(fakeTransientVectorSearcher{cause: context.DeadlineExceeded})
 
-	w := te.wrappedRequest(http.MethodGet, "/api/v1/search/content?pattern=fox&mode=semantic",
+	w := te.wrappedRequest(http.MethodGet, "/api/v1/search/content?pattern=fox&mode=hybrid",
 		withHeader("X-AgentsView-Search-Intent", "semantic"))
 	assertStatus(t, w, http.StatusServiceUnavailable)
+	assert.Contains(t, w.Body.String(), db.SemanticTransientReason)
 }
 
 // TestOpenAPIEndpointDocumentsBatchDeleteSessionIDsAsNonNullableArray guards
@@ -1581,10 +1567,6 @@ type syncStatusResponse struct {
 	StartupPending bool           `json:"startup_pending"`
 	LastSync       string         `json:"last_sync"`
 	Progress       *sync.Progress `json:"progress"`
-}
-
-type githubConfigResponse struct {
-	Configured bool `json:"configured"`
 }
 
 type settingsConfigResponse struct {
@@ -2725,6 +2707,12 @@ func TestSearch_Rebuilding(t *testing.T) {
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, req)
 			assertStatus(t, w, http.StatusServiceUnavailable)
+			if req.URL.Path == "/api/v1/search" {
+				resp := decode[map[string]string](t, w)
+				assert.Equal(t, "search_rebuilding", resp["code"])
+				assert.Equal(t, "AgentsView is rebuilding its search index, which can take several minutes. Search will work again when it finishes", resp["error"])
+				return
+			}
 			assertErrorResponse(t, w, "AgentsView is rebuilding its search index, which can take several minutes. Try again when it finishes")
 		})
 	}
@@ -3799,20 +3787,6 @@ func TestPingReportsStalledSyncWithoutLosingDaemonIdentity(t *testing.T) {
 	assert.Nil(t, finished.Sync)
 }
 
-func TestGetGithubConfig(t *testing.T) {
-	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "")
-	t.Setenv("PATH", t.TempDir())
-	te := setup(t)
-
-	w := te.get(t, "/api/v1/config/github")
-	assertStatus(t, w, http.StatusOK)
-
-	resp := decode[githubConfigResponse](t, w)
-	if resp.Configured {
-		require.FailNow(t, "expected configured=false")
-	}
-}
-
 func TestExportSession(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
@@ -4003,78 +3977,20 @@ func TestMarkdownSessionExport_DepthAllRecurses(t *testing.T) {
 	assertBodyContains(t, w, `<subagent_session id="child-b" parent_session_id="child-a" relationship="subagent"`)
 }
 
-func TestPublishSession_NoToken(t *testing.T) {
-	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "")
-	t.Setenv("PATH", t.TempDir())
-	te := setup(t)
-	te.seedSession(t, "s1", "my-app", 3)
-
-	w := te.post(t, "/api/v1/sessions/s1/publish", "{}")
-	assertStatus(t, w, http.StatusUnauthorized)
-}
-
-func TestGetGithubConfig_UsesGitHubCLIAuthTokenFallback(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
-	te := setup(t)
-
-	w := te.get(t, "/api/v1/config/github")
-
-	assertStatus(t, w, http.StatusOK)
-	assert.JSONEq(t, `{"configured":true}`, w.Body.String())
-}
-
-func TestGetGithubConfig_DoesNotUseGitHubCLIAuthTokenFallbackForForwardedRequest(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
-	te := setup(t)
-
-	w := te.wrappedRequest(http.MethodGet, "/api/v1/config/github",
-		withHeader("X-Forwarded-For", "203.0.113.10"))
-
-	assertStatus(t, w, http.StatusOK)
-	assert.JSONEq(t, `{"configured":false}`, w.Body.String())
-}
-
-func TestGetGithubConfig_UsesSavedGitHubTokenForForwardedRequest(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
-	te := setup(t)
-	te.srv.SetGithubToken("saved-token")
-
-	w := te.wrappedRequest(http.MethodGet, "/api/v1/config/github",
-		withHeader("X-Forwarded-For", "203.0.113.10"))
-
-	assertStatus(t, w, http.StatusOK)
-	assert.JSONEq(t, `{"configured":true}`, w.Body.String())
-}
-
-func TestGetSettings_UsesGitHubCLIAuthTokenFallback(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
+func TestGetSettings_DoesNotUseGitHubCLIAuthTokenFallback(t *testing.T) {
+	invocationsPath := useGitHubCLIAuthTokenStub(t)
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/settings")
 
 	assertStatus(t, w, http.StatusOK)
 	resp := decode[settingsConfigResponse](t, w)
-	assert.True(t, resp.GithubConfigured)
-}
-
-func TestGetSettings_KeepsGitHubCLIAnswerBetweenRequests(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
-	te := setup(t)
-	configured := func() bool {
-		w := te.get(t, "/api/v1/settings")
-		assertStatus(t, w, http.StatusOK)
-		return decode[settingsConfigResponse](t, w).GithubConfigured
+	assert.False(t, resp.GithubConfigured)
+	logged, err := os.ReadFile(invocationsPath)
+	if !errors.Is(err, os.ErrNotExist) {
+		require.NoError(t, err)
 	}
-	require.True(t, configured())
-
-	// Without gh on the PATH, only a kept answer can still be true.
-	t.Setenv("PATH", t.TempDir())
-	assert.True(t, configured())
-
-	// The publish dialog asks this route, which must see the change at once.
-	w := te.get(t, "/api/v1/config/github")
-	assertStatus(t, w, http.StatusOK)
-	assert.JSONEq(t, `{"configured":false}`, w.Body.String())
+	assert.Empty(t, string(logged), "loading settings must not invoke gh")
 }
 
 var proxyHeaders = []struct{ name, value string }{
@@ -4809,47 +4725,23 @@ func TestSettingsRejectDisablingAuthForSessionPushReceiver(t *testing.T) {
 	assert.True(t, reloaded.AcceptSessionPush)
 }
 
-func TestPublishSession_DoesNotUseGitHubCLIAuthTokenFallbackForForwardedRequest(t *testing.T) {
-	useGitHubCLIAuthTokenStub(t)
-	te := setup(t)
-	te.seedSession(t, "s1", "my-app", 3)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/sessions/s1/publish",
-		strings.NewReader("{}"))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", "http://127.0.0.1:0")
-	req.Header.Set("X-Forwarded-For", "203.0.113.10")
-	w := httptest.NewRecorder()
-	te.handler.ServeHTTP(w, req)
-
-	assertStatus(t, w, http.StatusUnauthorized)
-}
-
-func useGitHubCLIAuthTokenStub(t *testing.T) {
+func useGitHubCLIAuthTokenStub(t *testing.T) string {
 	t.Helper()
 	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "")
 	binDir := t.TempDir()
+	logPath := filepath.Join(binDir, "gh-invocations.log")
 	if runtime.GOOS == "windows" {
 		ghPath := filepath.Join(binDir, "gh.cmd")
-		require.NoError(t, os.WriteFile(ghPath, []byte(`@echo off
-if "%1"=="auth" if "%2"=="token" if "%4"=="github.com" (
-  echo gh-token-from-cli
-  exit /b 0
-)
-exit /b 1
-`), 0o644))
+		script := fmt.Sprintf("@echo off\r\necho %%* >> %q\r\necho gh-token-from-cli\r\nexit /b 0\r\n", logPath)
+		require.NoError(t, os.WriteFile(ghPath, []byte(script), 0o644))
 		t.Setenv("PATH", binDir)
-		return
+		return logPath
 	}
 	ghPath := filepath.Join(binDir, "gh")
-	require.NoError(t, os.WriteFile(ghPath, []byte(`#!/bin/sh
-if [ "$*" = "auth token --hostname github.com" ]; then
-  printf 'gh-token-from-cli\n'
-  exit 0
-fi
-exit 1
-`), 0o755))
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %q\nprintf 'gh-token-from-cli\\n'\nexit 0\n", logPath)
+	require.NoError(t, os.WriteFile(ghPath, []byte(script), 0o755))
 	t.Setenv("PATH", binDir)
+	return logPath
 }
 
 func TestSetGithubConfig_InvalidInput(t *testing.T) {
@@ -4869,16 +4761,6 @@ func TestSetGithubConfig_InvalidInput(t *testing.T) {
 			assertStatus(t, w, http.StatusBadRequest)
 		})
 	}
-}
-
-func TestPublishSession_NotFound(t *testing.T) {
-	t.Parallel()
-	te := setup(t)
-	te.srv.SetGithubToken("fake-token")
-
-	w := te.post(t,
-		"/api/v1/sessions/nonexistent/publish", "{}")
-	assertStatus(t, w, http.StatusNotFound)
 }
 
 func TestExportSession_HTMLContent(t *testing.T) {
@@ -7153,6 +7035,89 @@ func TestUploadSession_PreservesToolCallsAndThinking(t *testing.T) {
 const toolResultTranscript = `{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call1","name":"Bash","input":{"command":"ls"}}]}}
 {"type":"user","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call1","content":"example.txt"}]}}
 `
+
+func TestPermanentDeleteRemovesUnreferencedImages(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		route  string
+		status int
+	}{
+		{"/api/v1/sessions/image/permanent", http.StatusNoContent},
+		{"/api/v1/trash", http.StatusOK},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			t.Parallel()
+			te := setup(t)
+			te.db.SetAssetsDir(filepath.Join(te.dataDir, "assets"))
+			te.db.SetToolResultImages(config.ToolResultImagesOffload)
+			body := strings.Replace(toolResultTranscript, `"example.txt"`,
+				`[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]`, 1)
+			for _, id := range []string{"image", "shared"} {
+				assertStatus(t, te.upload(t, id+".jsonl", body, "project=myproj"), http.StatusOK)
+			}
+			files, err := os.ReadDir(te.db.AssetsDir())
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			path := filepath.Join(te.db.AssetsDir(), files[0].Name())
+			url := "/api/v1/assets/" + files[0].Name()
+			assertStatus(t, te.del(t, "/api/v1/sessions/shared"), http.StatusNoContent)
+			assertStatus(t, te.del(t, "/api/v1/sessions/shared/permanent"), http.StatusNoContent)
+			assertStatus(t, te.del(t, "/api/v1/sessions/image"), http.StatusNoContent)
+			assertStatus(t, te.get(t, url), http.StatusOK)
+
+			// An import can publish an image before writing its first reference.
+			incoming := filepath.Join(te.db.AssetsDir(), strings.Repeat("b", 64)+".png")
+			require.NoError(t, te.srv.SerializeArchiveWrite(t.Context(), func() error {
+				require.NoError(t, os.WriteFile(incoming, []byte("incoming"), 0o600))
+				assertStatus(t, te.del(t, tc.route), http.StatusConflict)
+				require.FileExists(t, incoming)
+				return nil
+			}))
+			assertStatus(t, te.del(t, tc.route), tc.status)
+			assert.NoFileExists(t, path)
+			assertStatus(t, te.get(t, url), http.StatusNotFound)
+		})
+	}
+}
+
+func TestUploadSession_ReuploadExpiresToolImage(t *testing.T) {
+	t.Parallel()
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sharedWithTrash=%t", shared), func(t *testing.T) {
+			t.Parallel()
+			te := setup(t)
+			te.db.SetAssetsDir(t.TempDir())
+			te.db.SetToolResultImages(config.ToolResultImagesOffload)
+			body := strings.Replace(toolResultTranscript, `"example.txt"`,
+				`[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]`, 1)
+			upload := func(name string) {
+				t.Helper()
+				assertStatus(t, te.upload(t, name+".jsonl", body, "project=myproj"), http.StatusOK)
+			}
+			upload("image")
+			files, err := os.ReadDir(te.db.AssetsDir())
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			path := filepath.Join(te.db.AssetsDir(), files[0].Name())
+			if shared {
+				upload("other")
+				require.NoError(t, te.db.SoftDeleteSession(t.Context(), "other"))
+			}
+			te.db.ToolPayloadRetentionDays = 30
+			upload("image")
+			msgs, err := te.db.GetAllMessages(t.Context(), "image")
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			require.Len(t, msgs[0].ToolCalls, 1)
+			require.Empty(t, msgs[0].ToolCalls[0].ResultContent)
+			if shared {
+				require.FileExists(t, path)
+			} else {
+				require.NoFileExists(t, path)
+			}
+		})
+	}
+}
 
 func TestUploadSession_BlockedToolResult(t *testing.T) {
 	te := setup(t)

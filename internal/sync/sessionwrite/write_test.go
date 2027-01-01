@@ -2,6 +2,7 @@ package sessionwrite
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,7 +12,9 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -1421,7 +1424,7 @@ func TestWriteBatchAntigravityReplacesMessages(t *testing.T) {
 // save, and the parser assigns Ordinal by position in
 // agent.memory.content. If that array is ever compacted, summarized,
 // or reordered — common in agent-memory frameworks — ordinals shift,
-// and the append-only writeMessages path would silently keep stale
+// and an append-only write would silently keep stale
 // rows. The session must go through the replace path so a rewrite is
 // applied as a delete+insert, not an ordinal-greater-than append.
 func TestWriteBatchQwenPawReplacesMessages(t *testing.T) {
@@ -2077,5 +2080,66 @@ func TestGrokWorktreeResolverSkipsProtectedPaths(t *testing.T) {
 			assert.Equal(t, export.WorktreeUnknown, obs.WorktreeRelationship)
 			assert.Empty(t, probed)
 		}
+	}
+}
+
+func TestToolPayloadCleanupAfterUsageFailure(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"single", "batch"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			d := dbtest.OpenTestDB(t)
+			d.SetAssetsDir(t.TempDir())
+			d.SetToolResultImages(config.ToolResultImagesOffload)
+			w := newTestWriter(t, d, &Writer{Machine: "local"})
+			const id = "codex:example"
+			at := time.Unix(1700000000, 0).UTC()
+			pw := PendingWrite{
+				Sess: parser.ParsedSession{ID: id, Agent: parser.AgentCodex, Machine: "local", Project: "example", MessageCount: 1},
+				Msgs: []parser.ParsedMessage{{
+					Role: parser.RoleAssistant, Timestamp: at, Content: "preview", HasToolUse: true,
+					ToolCalls: []parser.ParsedToolCall{{
+						ToolName: "Read", ToolUseID: "call",
+						ResultEvents: []parser.ParsedToolResultEvent{{
+							ToolUseID: "call", Source: "tool", Content: coretest.TestInlineImageContent(),
+						}},
+					}},
+				}},
+			}
+			require.NoError(t, w.writeSessionFull(pw))
+			files, err := os.ReadDir(d.AssetsDir())
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			d.ToolPayloadRetentionDays = 30
+			_, err = d.Writer().Exec(ctx, "CREATE TRIGGER fail_usage BEFORE INSERT ON usage_events BEGIN SELECT RAISE(ABORT,'usage failed'); END")
+			require.NoError(t, err)
+			pw.UsageEvents = []parser.ParsedUsageEvent{{SessionID: id, Source: "generation", Model: "test", InputTokens: 2, OccurredAt: at.Format(time.RFC3339)}}
+			save := func() error {
+				if mode == "single" {
+					return w.writeSessionFull(pw)
+				}
+				return w.WriteBatchContext(ctx, []PendingWrite{pw}, ModeDefault, true).Err
+			}
+			require.ErrorContains(t, save(), "usage failed")
+
+			// The failed transaction leaves the old message referencing its image.
+			msgs, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			require.Len(t, msgs[0].ToolCalls, 1)
+			require.Contains(t, msgs[0].ToolCalls[0].ResultContent, files[0].Name())
+			require.FileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
+
+			_, err = d.Writer().Exec(ctx, "DROP TRIGGER fail_usage")
+			require.NoError(t, err)
+			require.NoError(t, save())
+			msgs, err = d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			require.Len(t, msgs[0].ToolCalls, 1)
+			require.Empty(t, msgs[0].ToolCalls[0].ResultContent)
+			require.NoFileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
+		})
 	}
 }

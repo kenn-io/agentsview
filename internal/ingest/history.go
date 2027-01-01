@@ -749,6 +749,11 @@ func claudePrefixMessageMatches(cur, prev db.Message, usageOnly bool) bool {
 	if usageOnly {
 		return true
 	}
+	// Standalone tool output can expire independently of the surrounding
+	// dialogue. Its envelope and usage above still identify the row.
+	if prev.Content == "" && prev.ToolPayloadStripped() && len(prev.ToolCalls) == 0 {
+		cur.Content = ""
+	}
 	return db.SanitizeUTF8(cur.Content) == db.SanitizeUTF8(prev.Content) &&
 		db.SanitizeUTF8(cur.ThinkingText) == db.SanitizeUTF8(prev.ThinkingText)
 }
@@ -810,7 +815,9 @@ func restoreQwenPawToolOutputs(old db.Message, fresh *db.Message) {
 		if i < 0 {
 			calls = append(calls, call)
 		} else {
-			if old := calls[i]; qwenPawOutputLength(old) > qwenPawOutputLength(call) {
+			// A cleared body still records its length. Keep that metadata
+			// for folded output, but never replace a real result with it.
+			if old, n := calls[i], qwenPawOutputLength(call); (old.ResultContent != "" || n == 0) && qwenPawOutputLength(old) > n {
 				call.ResultContent, call.ResultContentLength, call.ResultEvents = old.ResultContent, old.ResultContentLength, old.ResultEvents
 			}
 			calls[i] = call

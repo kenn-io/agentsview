@@ -1,6 +1,7 @@
 package sessionwrite
 
 import (
+	"context"
 	"sync/atomic"
 
 	"go.kenn.io/agentsview/internal/config"
@@ -104,13 +105,13 @@ func ScanSecretsFromMessages(
 // would otherwise produce content-derived values at write time that a later
 // recompute from stored rows cannot reproduce.
 func (w *Writer) computeSignalsAndSecretsForStorage(
-	s db.Session, msgs []db.Message, imagePolicy config.ToolResultImages,
+	ctx context.Context, s db.Session, msgs []db.Message, imagePolicy config.ToolResultImages,
 ) (db.SessionSignalUpdate, []db.SecretFinding) {
 	if w.DB.ArchiveContent().OmitsToolContent() {
 		s, msgs = w.DB.ProjectSessionForStorage(s, msgs)
 	} else {
-		msgs, _ = w.DB.ProjectToolResultImagesWithPolicy(
-			msgs, imagePolicy,
+		msgs, _ = w.DB.ProjectToolResultImagesForWrite(
+			msgs, imagePolicy, w.DB.ToolPayloadWriteCutoff(ctx),
 		)
 	}
 	return ComputeSignalsAndSecrets(s, msgs)
@@ -119,15 +120,15 @@ func (w *Writer) computeSignalsAndSecretsForStorage(
 // computeFullSignalsAndSecretsForStorage seeds full-parse state from the same
 // content retained by the archive.
 func (w *Writer) computeFullSignalsAndSecretsForStorage(
-	s db.Session, msgs []db.Message, failures map[string]db.StagedToolVerdict,
+	ctx context.Context, s db.Session, msgs []db.Message, failures map[string]db.StagedToolVerdict,
 	imagePolicy config.ToolResultImages,
 ) (db.SessionSignalUpdate, []db.SecretFinding, error) {
 	if w.DB.ArchiveContent().OmitsToolContent() {
 		s, msgs = w.DB.ProjectSessionForStorage(s, msgs)
 		failures = nil
 	} else {
-		msgs, _ = w.DB.ProjectToolResultImagesWithPolicy(
-			msgs, imagePolicy,
+		msgs, _ = w.DB.ProjectToolResultImagesForWrite(
+			msgs, imagePolicy, w.DB.ToolPayloadWriteCutoff(ctx),
 		)
 	}
 	return computeFullSignalsAndSecrets(s, msgs, failures)

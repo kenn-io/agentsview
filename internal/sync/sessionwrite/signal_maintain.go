@@ -54,21 +54,23 @@ type incrementalSignalMaintainer struct {
 
 func (w *Writer) newIncrementalSignalMaintainer(
 	inc *IncrementalUpdate,
-	appended []db.Message,
 	resultUpdates []db.ToolCallResultUpdate,
 	messageUsageUpdates []db.MessageTokenUsageUpdate,
 	preWriteRevision, preWriteSecretsVersion string,
 ) db.SignalMaintainer {
-	return &incrementalSignalMaintainer{
+	m := &incrementalSignalMaintainer{
 		engine:                 w,
 		sessionID:              inc.SessionID,
-		appended:               appended,
 		resultUpdates:          resultUpdates,
 		messageUsageUpdates:    messageUsageUpdates,
 		preWriteRevision:       preWriteRevision,
 		preWriteSecretsVersion: preWriteSecretsVersion,
 		qualitySignalVersion:   db.CurrentQualitySignalVersion,
 		secretsRulesVersion:    secrets.DefiniteRulesVersion(),
+	}
+	return func(ctx context.Context, q db.SignalQuery, appended []db.Message) (*db.SignalDelta, error) {
+		m.appended = appended
+		return m.MaintainTx(ctx, q)
 	}
 }
 
