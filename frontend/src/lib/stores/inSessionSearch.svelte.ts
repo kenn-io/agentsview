@@ -118,7 +118,7 @@ export class InSessionSearchStore {
       (this.source.loading ||
         this.source.loadingOlder ||
         (this.historyIncomplete && !this.historyError) ||
-        (this.total === 0 && this.source.reloading)),
+        (this.isActive && this.total === 0 && this.source.reloading)),
   );
   resolvedCurrent: Match | null = $derived(
     resolveSearchMatch(

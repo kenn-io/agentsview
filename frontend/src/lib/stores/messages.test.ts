@@ -346,6 +346,18 @@ describe("MessagesStore", () => {
     await reread;
     await vi.waitFor(() => expect(search.total).toBe(1));
     expect(search.loadingHistory).toBe(false);
+
+    // An empty search box has nothing to wait for.
+    search.query = "";
+    await vi.waitFor(() => expect(search.isActive).toBe(false));
+    const second = createDeferred<MessagesResponse>();
+    api.getSession.mockResolvedValue(makeSession("s1", 3));
+    api.getMessages.mockReturnValue(second.promise);
+    const again = messages.reload();
+    await vi.waitFor(() => expect(messages.reloading).toBe(true));
+    expect(search.loadingHistory).toBe(false);
+    second.resolve(makeMessagesResponse([makeMessage(2)]));
+    await again;
   });
 
   it("keeps a partial first-load failure through session search until Retry reloads", async () => {
