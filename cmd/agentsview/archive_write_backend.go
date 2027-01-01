@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
@@ -74,8 +75,9 @@ type archivePushWatchHooks struct {
 	startupSync func(
 		context.Context, *syncpkg.Engine, bool,
 	) (bool, error)
-	newReplicaPusher   func(*syncpkg.Engine) *replicaPusher
-	newUnwatchedPoller func(context.Context, unwatchedPollSyncer) unwatchedRootPoller
+	newReplicaPusher     func(*syncpkg.Engine) *replicaPusher
+	newUnwatchedPoller   func(context.Context, unwatchedPollSyncer) unwatchedRootPoller
+	probeInstalledBinary func(context.Context) (version, commit string, ok bool)
 }
 
 // unwatchedRootPoller owns probe-gated authoritative polling for scopes the
@@ -592,16 +594,28 @@ func (b daemonArchiveWriteBackend) ReplicaPushWatch(
 }
 
 // watchPushWriter returns the writer source for one daemon watch. The first
-// push reuses the connection the watch started with. Every later push,
-// including a retry of a failed startup push, resolves the archive owner
-// again, because the daemon may have restarted on another address.
+// push reuses the connection the watch started with when one was resolved at
+// startup. Every later push, including retries after a deferred startup or a
+// failed push, resolves the archive owner again, because the daemon may have
+// restarted or upgraded on another address.
 func (b daemonArchiveWriteBackend) watchPushWriter() func(
 	context.Context,
 ) (archiveWriteBackend, func(), error) {
 	var used atomic.Bool
+	if b.tr.URL == "" {
+		used.Store(true)
+	}
 	return func(ctx context.Context) (archiveWriteBackend, func(), error) {
 		if used.CompareAndSwap(false, true) {
 			return b, func() {}, nil
+		}
+		// Avoid sending HTTP probes to a live incompatible temporary daemon so
+		// repeated watch retries do not reset its idle shutdown timer.
+		if rt, compatErr := runtimestate.LiveIncompatibleTemporaryDaemon(ctx, b.appCfg.DataDir); compatErr != nil {
+			return nil, nil, &daemonctl.LongLivedCompatibilityError{
+				Cause:       compatErr,
+				DaemonAhead: daemonctl.DaemonRuntimeAhead(rt),
+			}
 		}
 		return resolveArchiveWriteBackend(ctx, b.appCfg, daemonctl.IntentLongLived)
 	}
