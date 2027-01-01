@@ -1,8 +1,11 @@
 package exportdb
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
@@ -67,6 +71,104 @@ func TestReportingDigestMatchesPerDateExport(t *testing.T) {
 				assert.Equal(t, reportingDigestDayFromDay(day), got[i])
 			}
 		})
+	}
+}
+
+func TestReportingCheckpointBetweenGroups(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	for _, id := range []string{"a", "b", "c", "d"} {
+		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) { s.StartedAt, s.EndedAt = new("2026-07-28T10:00:00Z"), new("2026-07-28T10:02:00Z") })
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	between, firstDone := make(chan struct{}), make(chan struct{})
+	reading, started := make(chan struct{}), make(chan struct{})
+	wait := func(ch chan struct{}) {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			assert.Fail(t, "timed out waiting for reporting reader", "%v", ctx.Err())
+		}
+	}
+	save := func() {
+		_, err := d.Writer().Exec(ctx, "UPDATE sessions SET project=project||'x' WHERE id='a'")
+		assert.NoError(t, err)
+	}
+	pauseFirst := sync.OnceFunc(func() { close(between); wait(firstDone) })
+	var first, second bool
+	var firstErr, secondErr error
+	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour)}
+	opts.groups = reportingGroupOptions{size: 1, chunkSize: 2, beforeCommit: func(ids []string) {
+		if ids[0] == "b" {
+			close(reading)
+			wait(started)
+			// The checkpoint holds the writer lock until this read commits.
+			for ctx.Err() == nil && d.Mu.TryLock() {
+				d.Mu.Unlock()
+				runtime.Gosched()
+			}
+		}
+	}, afterGroup: func(ids []string) {
+		switch ids[0] {
+		case "a":
+			pauseFirst()
+		case "c":
+			wait(between)
+			save()
+			firstErr = d.CheckpointWALTruncate(ctx)
+			first = true
+			close(firstDone)
+			wait(reading)
+			save()
+			close(started)
+			secondErr = d.CheckpointWALTruncate(ctx)
+			second = true
+		}
+	}}
+	_, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	require.NoError(t, firstErr)
+	require.NoError(t, secondErr)
+	assert.True(t, first && second)
+}
+
+func TestReportingDigestKeepsSessionAcrossDates(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedReportingSourceFixture(t, d.DB)
+	require.NoError(t, artifactdb.New(d.DB).ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	opts := ReportingDigestExportOptions{From: date, To: date.Add(24 * time.Hour), Now: date.Add(48 * time.Hour), SchemaVersion: 8, ByMachine: true}
+	before, err := d.ExportReportingDigest(ctx, opts)
+	require.NoError(t, err)
+	refs := coretest.RepositoryTouchRefs(t, d.DB, export.ProjectIdentityObservation{Project: "lib", Machine: "machine-a", RootPath: "/workspace/lib", GitRemote: "https://example.com/lib.git"})
+	var rewriteErr error
+	opts.groups = reportingGroupOptions{size: 1, afterGroup: func(ids []string) {
+		if ids[0] != "range-boundary" {
+			return
+		}
+		rewriteErr = d.ReplaceSessionMessages(ctx, ids[0], []db.Message{
+			{SessionID: ids[0], Ordinal: 1, Role: "user", Timestamp: "2026-07-28T23:58:00Z"},
+			{SessionID: ids[0], Ordinal: 2, Role: "assistant", Timestamp: "2026-07-29T00:02:00Z", Model: "range-model", TokenUsage: jsontext.Value(`{"output_tokens":100}`), ToolCalls: []db.ToolCall{{ToolName: "Edit", RepositoryTouches: refs}}},
+		})
+	}}
+	during, err := d.ExportReportingDigest(ctx, opts)
+	require.NoError(t, err)
+	require.NoError(t, rewriteErr)
+	assert.NotEqual(t, before, during)
+	opts.groups.afterGroup = nil
+	after, err := d.ExportReportingDigest(ctx, opts)
+	require.NoError(t, err)
+	assert.Equal(t, after, during)
+	for i, day := range after {
+		assert.NotEqual(t, before[i].DayDigest, day.DayDigest)
+		current, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date.AddDate(0, 0, i), Now: opts.Now, SchemaVersion: 8, ByMachine: true})
+		require.NoError(t, err)
+		assert.Equal(t, reportingDigestDayFromDay(current), day)
 	}
 }
 
@@ -171,14 +273,11 @@ func TestReportingDigestPreservesTerminalEventEligibility(t *testing.T) {
 		"2026-07-28T10:00:00Z", 0,
 	)
 
-	tx, err := d.Reader().BeginTx(t.Context(), nil)
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback() }()
 	source, err := d.loadReportingExportSource(
-		t.Context(), tx,
+		t.Context(),
 		time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
 		time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC),
-		export.ReportingSchemaVersion, nil, nil,
+		export.ReportingSchemaVersion, false, nil, nil, reportingGroupOptions{}, nil, nil,
 	)
 	require.NoError(t, err)
 	day := source.forDate(

@@ -336,11 +336,11 @@ type DB struct {
 	TrendsDisk           kept.Disk
 	trendsDiskOnce       sync.Once
 	heldFills            ReaderLane // analytics fills running past their requests
-	usageRollupMu        sync.Mutex
-	usageRollupReaders   int
-	usageRollupIdle      chan struct{}
+	usageRollups         holdGate
+	searchRepair         holdGate
+	searchRepairWriting  atomic.Bool
 	// Mu serializes writes. Hold it while you use Writer.
-	Mu        sync.Mutex
+	Mu        writerMutex
 	CompactMu sync.Mutex // serializes staged archive compactions
 	ConnMu    sync.RWMutex
 	readPause atomic.Pointer[chan struct{}] // non-nil while a live file swap pauses new readers
@@ -841,33 +841,57 @@ func configureReaderPool(reader *sql.DB) {
 	reader.SetConnMaxIdleTime(readerConnMaxIdleTime)
 }
 
+type holdGate struct {
+	mu       sync.Mutex
+	holders  int
+	released chan struct{}
+}
+
+func (g *holdGate) hold() func() {
+	g.mu.Lock()
+	if g.holders == 0 {
+		g.released = make(chan struct{})
+	}
+	g.holders++
+	g.mu.Unlock()
+	return func() {
+		g.mu.Lock()
+		g.holders--
+		if g.holders == 0 {
+			close(g.released)
+			g.released = nil
+		}
+		g.mu.Unlock()
+	}
+}
+
+func (g *holdGate) idle() <-chan struct{} {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.released
+}
+
+// HoldSearchRepair pauses repair between batches until all changed paths are saved.
+func (db *DB) HoldSearchRepair() func() {
+	return db.searchRepair.hold()
+}
+
+// SearchRepairWriting reports whether a search index batch holds the writer.
+func (db *DB) SearchRepairWriting() bool {
+	return db.searchRepairWriting.Load()
+}
+
 // HoldUsageRollup lets the counter fill yield between batches while reads run.
 func (db *DB) HoldUsageRollup() func() {
-	db.usageRollupMu.Lock()
-	if db.usageRollupReaders == 0 {
-		db.usageRollupIdle = make(chan struct{})
-	}
-	db.usageRollupReaders++
-	db.usageRollupMu.Unlock()
-	return func() {
-		db.usageRollupMu.Lock()
-		db.usageRollupReaders--
-		if db.usageRollupReaders == 0 {
-			close(db.usageRollupIdle)
-		}
-		db.usageRollupMu.Unlock()
-	}
+	return db.usageRollups.hold()
 }
 
 func (db *DB) waitForUsageRollups(ctx context.Context) error {
 	for {
-		db.usageRollupMu.Lock()
-		if db.usageRollupReaders == 0 {
-			db.usageRollupMu.Unlock()
+		idle := db.usageRollups.idle()
+		if idle == nil {
 			return nil
 		}
-		idle := db.usageRollupIdle
-		db.usageRollupMu.Unlock()
 		select {
 		case <-idle:
 		case <-ctx.Done():
@@ -1016,6 +1040,15 @@ type OpenProgress struct {
 // OpenProgressFunc reports database startup stages and completed work.
 // Callbacks run synchronously and must not write to the archive.
 type OpenProgressFunc func(OpenProgress)
+
+func (db *DB) writerProgress(progress OpenProgressFunc) OpenProgressFunc {
+	return func(p OpenProgress) {
+		db.Mu.setStep(p.Detail)
+		if progress != nil {
+			progress(p)
+		}
+	}
+}
 
 func (progress OpenProgressFunc) report(detail string) {
 	if progress != nil {
@@ -1273,7 +1306,7 @@ func open(
 	if err := ctx.Err(); err != nil {
 		return closeOnError(err)
 	}
-	if err := d.MigrateColumns(ctx, progress, options.deferMessageFTSRepair, options.deferMaintenance); err != nil {
+	if err := d.MigrateColumns(ctx, d.writerProgress(progress), options.deferMessageFTSRepair, options.deferMaintenance); err != nil {
 		return closeOnError(fmt.Errorf("migrating columns: %w", err))
 	}
 	progress.report("Finalizing database setup")
@@ -3197,6 +3230,7 @@ func ApplySchemaColumnMigrations(ctx context.Context, w *WriteHandle, progress O
 	); err != nil {
 		return err
 	}
+	progress.report("Installing the secret scan index and database triggers")
 	if err := InstallSessionPRLinksTriggersTx(ctx, tx); err != nil {
 		return err
 	}
@@ -3543,15 +3577,18 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	}
 	deferWork := false
 	if deferMaintenance {
+		db.Mu.setStep("check_archive_rows")
 		populated, err := hasArchiveRowsLocked(ctx, w)
 		if err != nil {
 			return fmt.Errorf("checking archive rows for deferred maintenance: %w", err)
 		}
 		deferWork = populated
 	}
+	db.Mu.setStep("check_dialogue_storage")
 	if err := addDialogueIsContent(ctx, w, progress, deferWork); err != nil {
 		return err
 	}
+	db.Mu.setStep("check_message_usage_counters")
 	if err := addMessageUsageCounters(ctx, w, progress); err != nil {
 		return err
 	}
@@ -3565,6 +3602,7 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			return fmt.Errorf("filling message usage counters: %w", err)
 		}
 	}
+	db.Mu.setStep("install_artifact_queue_triggers")
 	if _, err := w.ExecContext(ctx, artifactSessionQueueTriggerCreatesSQL); err != nil {
 		return fmt.Errorf("installing artifact session queue triggers: %w", err)
 	}
@@ -3596,6 +3634,7 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	db.Mu.setStep("ensure_substring_index")
 	deferred, err := ensureSubstringIndex(ctx, w, progress, deferMessageFTSRepair)
 	if err != nil {
 		return err
@@ -3606,23 +3645,28 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	db.Mu.setStep("create_file_activity_copy")
 	if _, err := w.ExecContext(ctx, toolCallFilesSchemaSQL); err != nil {
 		return fmt.Errorf("creating file activity copy: %w", err)
 	}
 	if !deferWork {
 		progress.report("Backfilling database metadata")
+		db.Mu.setStep("backfill_is_automated")
 		if err := db.BackfillIsAutomatedLocked(ctx, w); err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		db.Mu.setStep("backfill_tool_call_fields")
 		if err := db.backfillToolCallFieldsLocked(ctx, w); err != nil {
 			return err
 		}
+		db.Mu.setStep("backfill_tool_call_read_file_paths")
 		if err := runToolCallBatchesLocked(ctx, w, backfillToolCallReadFilePathsBatchLocked); err != nil {
 			return err
 		}
+		db.Mu.setStep("backfill_commit_links")
 		if err := db.backfillCommitLinksLocked(ctx, w); err != nil {
 			return err
 		}
@@ -3633,30 +3677,37 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	// Normalize legacy Devin message IDs synchronously before any background
 	// rebuild copies pinned messages and recall evidence from this archive.
 	// This is a no-op once user_version >= DevinSourceUUIDScopeVersion.
+	db.Mu.setStep("scope_legacy_devin_source_uuids")
 	if err := scopeLegacyDevinSourceUUIDsLocked(ctx, w); err != nil {
 		return err
 	}
+	db.Mu.setStep("ensure_conversation_schema")
 	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.UsageOnlyStorage()); err != nil {
 		return err
 	}
+	db.Mu.setStep("restore_claude_fast_pricing")
 	if err := restoreClaudeFastPricingLocked(ctx, w); err != nil {
 		return err
 	}
+	db.Mu.setStep("scope_legacy_pi_source_uuids")
 	if err := scopeLegacyPiSourceUUIDsLocked(ctx, w); err != nil {
 		return err
 	}
 
 	if !deferWork {
 		for _, spec := range deferredMigrationIndexSpecs {
+			db.Mu.setStep(spec.name)
 			if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
 				return fmt.Errorf("creating %s: %w", spec.name, err)
 			}
 		}
+		db.Mu.setStep("backfill_tool_call_files")
 		if err := BackfillToolCallFilesLocked(ctx, w); err != nil {
 			return err
 		}
 	}
 
+	db.Mu.setStep("create_remote_skipped_files")
 	if _, err := w.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS remote_skipped_files (
 			host       TEXT NOT NULL,
@@ -3670,6 +3721,7 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		)
 	}
 
+	db.Mu.setStep("create_project_mappings")
 	if _, err := w.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS worktree_project_mappings (
 			id          INTEGER PRIMARY KEY,
@@ -3726,6 +3778,7 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			"creating project mapping tables: %w", err,
 		)
 	}
+	db.Mu.setStep("create_project_identity_metadata")
 	if _, err := w.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS archive_metadata (
 			key        TEXT PRIMARY KEY,
@@ -3808,6 +3861,7 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if !deferWork {
+		db.Mu.setStep("scrub_project_identity_git_remote_credentials")
 		if err := db.scrubProjectIdentityGitRemoteCredentialsLocked(ctx, w); err != nil {
 			return err
 		}
@@ -3816,12 +3870,14 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	db.Mu.setStep("ensure_usage_events_schema")
 	if err := db.ensureUsageEventsSchemaLocked(ctx, w); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	db.Mu.setStep("ensure_cursor_usage_events_schema")
 	if err := db.ensureCursorUsageEventsSchemaLocked(ctx, w, deferWork); err != nil {
 		return err
 	}
@@ -3829,6 +3885,7 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if deferWork {
+		db.Mu.setStep("check_deferred_maintenance")
 		needed, err := db.deferredMaintenanceNeededLocked(ctx, w)
 		if err != nil {
 			return err
@@ -3836,10 +3893,12 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		db.deferredMaintenancePending.Store(needed)
 		return nil
 	}
+	db.Mu.setStep("requeue_invalid_artifact_publications")
 	if err := requeueInvalidArtifactPublicationsLocked(ctx, w); err != nil {
 		return err
 	}
 
+	db.Mu.setStep("repair_token_coverage")
 	runRepair, err := db.shouldRunTokenCoverageRepairLocked(ctx, w)
 	if err != nil {
 		return err
@@ -3852,9 +3911,11 @@ func (db *DB) MigrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			return err
 		}
 	}
+	db.Mu.setStep("backfill_session_git_branch")
 	if err := db.backfillSessionGitBranchFromSnapshotsLocked(ctx, w); err != nil {
 		return err
 	}
+	db.Mu.setStep("mark_deferred_maintenance_done")
 	return db.markDeferredMaintenanceDoneLocked(ctx, w)
 }
 
@@ -5514,7 +5575,7 @@ func openAndInitDSN(
 			return nil, err
 		}
 		db.Mu.Lock()
-		err = RepairLegacySchemaBeforeInit(ctx, db.Writer(), progress)
+		err = RepairLegacySchemaBeforeInit(ctx, db.Writer(), db.writerProgress(progress))
 		db.Mu.Unlock()
 		if err != nil {
 			_ = db.CloseContext(ctx)
@@ -5538,7 +5599,7 @@ func openAndInitDSN(
 		)
 	}
 
-	if err := db.init(ctx, progress, options.deferMessageFTSRepair); err != nil {
+	if err := db.init(ctx, db.writerProgress(progress), options.deferMessageFTSRepair); err != nil {
 		_ = db.CloseContext(ctx)
 		return nil, fmt.Errorf("initializing schema: %w", err)
 	}
@@ -6499,8 +6560,8 @@ func (db *DB) CloseWriter() error {
 		}
 		pending = append(pending, old)
 	}
-	// sql.DB.Close does not wait for checked-out connections: a stats or
-	// git-cache query that snapshotted the writer handle may still hold the
+	// sql.DB.Close does not wait for checked-out connections: a caller
+	// that kept a reference to the old pool may still hold the
 	// single writer connection. The caller releases write ownership (the
 	// flock) once this returns, so an undrained connection would overlap
 	// with the worker's writes. Per the failure posture above, a drain

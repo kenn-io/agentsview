@@ -3547,5 +3547,27 @@
   "settings_recall_test_needed": "Haz clic en Probar para comprobar este modelo.",
   "settings_recall_save_failed": "No se pudo guardar la configuración de Recordar.",
   "settings_recall_restart_notice": "Cambiar Recordar reinicia AgentsView y vuelve a cargar esta página. Guarda antes los demás ajustes.",
-  "recall_page_set_up": "Configurar Recordar"
+  "recall_page_set_up": "Configurar Recordar",
+  "settings_screenshots_title": "Búsqueda en capturas",
+  "settings_screenshots_description": "Encuentra sesiones por el texto de las capturas de pantalla.",
+  "settings_screenshots_paused": "En pausa",
+  "settings_screenshots_resume": "Reanudar",
+  "settings_screenshots_pause": "Pausar",
+  "settings_screenshots_download": "Descarga hasta {size}",
+  "settings_screenshots_download_tiny": "Descarga hasta {size}. Sin una tarjeta NVIDIA ni Apple silicon, se usa un lector más rápido. Puede pasar por alto texto pequeño e identificadores.",
+  "settings_screenshots_downloaded_tiny": "Ya está en este equipo. Sin una tarjeta NVIDIA ni Apple silicon, se usa un lector más rápido. Puede pasar por alto texto pequeño e identificadores.",
+  "settings_screenshots_downloading": "Descargando, unos {size}",
+  "settings_screenshots_scanning": "Buscando capturas de pantalla",
+  "settings_screenshots_failed": "El último intento falló a las {time}: {error}",
+  "settings_screenshots_left": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Queda {countLabel} captura",
+        "countPlural=other": "Quedan {countLabel} capturas"
+      }
+    }
+  ],
+  "settings_search_keywords_screenshots": "captura de pantalla imagen texto OCR"
 }

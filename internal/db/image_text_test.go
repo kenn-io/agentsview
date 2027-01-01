@@ -21,7 +21,7 @@ func TestImageTextBackfillAndCopy(t *testing.T) {
 	require.NoError(t, disabledDest.CopyImageTextWithOccurrencesFrom(ctx, disabledSource.Path()))
 	coretest.InsertSession(t, disabledDest, "image", "demo")
 	coretest.InsertMessages(t, disabledDest, msg)
-	pending, err := disabledDest.PendingImageText(ctx, "processor", time.Now(), 20)
+	pending, _, err := disabledDest.PendingImageText(ctx, "processor", time.Now(), 20, false)
 	require.NoError(t, err)
 	require.Empty(t, pending)
 	source := coretest.Open(t)
@@ -36,7 +36,7 @@ func TestImageTextBackfillAndCopy(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, dest.CopyImageTextWithOccurrencesFrom(ctx, source.Path()))
 	added := insertDistinctImage(t, dest, "image", 1)
-	pending, err = dest.PendingImageText(ctx, "processor", time.Now(), 20)
+	pending, _, err = dest.PendingImageText(ctx, "processor", time.Now(), 20, false)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{db.RetainedToolResultImages(msg.ToolCalls[0].ResultContent)[0].SHA256, added}, pending)
 }
@@ -135,7 +135,7 @@ func TestImageTextPendingPrefersUnattempted(t *testing.T) {
 	last := insertDistinctImage(t, d, "older", 1)
 	identity, err := ocr.NewIdentity("test", "model", "revision")
 	require.NoError(t, err)
-	pending, err := d.PendingImageText(ctx, identity.Fingerprint, time.Now(), 20)
+	pending, _, err := d.PendingImageText(ctx, identity.Fingerprint, time.Now(), 20, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{newest, last, first}, pending)
 	for _, hash := range []string{newest, last} {
@@ -143,7 +143,7 @@ func TestImageTextPendingPrefersUnattempted(t *testing.T) {
 	}
 	_, err = d.Writer().Exec(ctx, `UPDATE image_text_cache SET retry_at=CASE image_hash WHEN ? THEN '2000-01-02T00:00:00Z' ELSE '2000-01-01T00:00:00Z' END`, newest)
 	require.NoError(t, err)
-	pending, err = d.PendingImageText(ctx, identity.Fingerprint, time.Now(), 20)
+	pending, _, err = d.PendingImageText(ctx, identity.Fingerprint, time.Now(), 20, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{first, last, newest}, pending)
 }
@@ -192,7 +192,7 @@ func TestImageTextMirrorRows(t *testing.T) {
 
 	next, err := ocr.NewIdentity("second", "model", "revision")
 	require.NoError(t, err)
-	pending, err := d.PendingImageText(ctx, next.Fingerprint, time.Now(), 1)
+	pending, _, err := d.PendingImageText(ctx, next.Fingerprint, time.Now(), 1, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{hash}, pending)
 	for _, failure := range []bool{true, false} {
@@ -245,7 +245,7 @@ func TestImageTextBatchFillsStoredResult(t *testing.T) {
 			}
 			_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: db.Session{ID: "image", Project: "demo", Agent: coretest.DefaultAgent, Machine: coretest.DefaultMachine}, Messages: []db.Message{msg}, CompleteStoredRows: true}})
 			require.NoError(t, err)
-			pending, err := d.PendingImageText(ctx, "processor", time.Now(), 10)
+			pending, _, err := d.PendingImageText(ctx, "processor", time.Now(), 10, false)
 			require.NoError(t, err)
 			require.Equal(t, []string{hash}, pending)
 		})
@@ -260,7 +260,7 @@ func TestPromptImageTextOnlyIndexesAttachments(t *testing.T) {
 	coretest.InsertSession(t, d, "prompt", "demo")
 	image := "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nimage")) + ")"
 	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "prompt", Ordinal: 0, Role: "user", Content: "text\n" + image}, {SessionID: "prompt", Ordinal: 1, Role: "assistant", Content: image}, {SessionID: "prompt", Ordinal: 2, Role: "user", Content: image + "\nquestion"}}))
-	pending, err := d.PendingImageText(ctx, "processor", time.Now(), 10)
+	pending, _, err := d.PendingImageText(ctx, "processor", time.Now(), 10, false)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	sources, err := d.ImageTextSources(ctx, pending[0])
@@ -292,7 +292,7 @@ func TestImageTextSourcesOrder(t *testing.T) {
 			{SessionID: id, Ordinal: 1, Role: "user", Content: id + " prompt\n" + prompt},
 		}))
 	}
-	pending, err := d.PendingImageText(ctx, "processor", time.Now(), 10)
+	pending, _, err := d.PendingImageText(ctx, "processor", time.Now(), 10, false)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	sources, err := d.ImageTextSources(ctx, pending[0])
@@ -320,7 +320,7 @@ func TestImageTextSourceSkipsReplacedImage(t *testing.T) {
 		coretest.InsertSession(t, d, id, "demo")
 		require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: id, Role: "user", Content: prompt("original")}}))
 	}
-	pending, err := d.PendingImageText(ctx, "processor", time.Now(), 10)
+	pending, _, err := d.PendingImageText(ctx, "processor", time.Now(), 10, false)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	sources, err := d.ImageTextSources(ctx, pending[0])
@@ -348,7 +348,7 @@ func TestPromptImagesAfterText(t *testing.T) {
 		require.NoError(t, d.BackfillImageTextOccurrences(ctx))
 		coretest.InsertSession(t, d, "prompt-after-text", "demo")
 		require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "prompt-after-text", Role: "user", Content: content}}))
-		pending, err := d.PendingImageText(ctx, "processor", time.Now(), 10)
+		pending, _, err := d.PendingImageText(ctx, "processor", time.Now(), 10, false)
 		require.NoError(t, err)
 		require.Len(t, pending, 2)
 	})
@@ -359,4 +359,99 @@ func TestPromptImagesAfterText(t *testing.T) {
 			require.Equal(t, want, got)
 		}
 	})
+}
+
+func TestPendingImageTextRecentFirst(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := coretest.Open(t)
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	now := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
+	today := now.Format(time.RFC3339)
+	old := now.Add(-25 * time.Hour).Format(time.RFC3339)
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "one", Project: "demo", Agent: "test", StartedAt: &old, EndedAt: &today}))
+	hashes := make(map[string]string)
+	for i, item := range []struct{ name, source, timestamp string }{
+		{"retry", "prompt", today},
+		{"shared", "prompt", today},
+		{"prompt", "prompt", "2026-01-14T10:30:00-02:00"},
+		{"call", "call", today},
+		{"event", "event", today},
+		{"undated", "prompt", ""},
+		{"old prompt", "prompt", old},
+		{"old call", "call", old},
+		{"old event", "event", old},
+		{"shared", "call", old},
+	} {
+		uri := "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\n"+item.name))
+		content := fmt.Sprintf(`[{"type":"input_image","image_url":%q}]`, uri)
+		hashes[item.name] = db.RetainedToolResultImages(content)[0].SHA256
+		msg := db.Message{SessionID: "one", Ordinal: i, Role: "assistant", Timestamp: item.timestamp}
+		switch item.source {
+		case "prompt":
+			msg.Role = "user"
+			msg.Content = "![image](" + uri + ")"
+		case "call":
+			msg.ToolCalls = []db.ToolCall{{ToolName: "Read", ResultContent: content}}
+		case "event":
+			event := db.ToolResultEvent{ToolUseID: item.name, Source: "tool", Status: "completed", Content: content}
+			if item.name == "old event" {
+				event.Timestamp = today
+			}
+			msg.ToolCalls = []db.ToolCall{{ToolName: "Read", ToolUseID: item.name, ResultEvents: []db.ToolResultEvent{event}}}
+		}
+		require.NoError(t, d.InsertMessages(ctx, []db.Message{msg}))
+	}
+	identity, err := ocr.NewIdentity("test", "model", "revision")
+	require.NoError(t, err)
+	require.NoError(t, d.SaveImageText(ctx, hashes["retry"], identity, "", true))
+	_, err = d.Writer().ExecContext(ctx, "UPDATE image_text_cache SET retry_at=?", old)
+	require.NoError(t, err)
+
+	pending, newest, err := d.PendingImageText(ctx, identity.Fingerprint, now, 20, false)
+	require.NoError(t, err)
+	yesterday := now.Add(-25 * time.Hour)
+	require.Equal(t, []time.Time{
+		now, now, now, now, now.Add(-23*time.Hour - 30*time.Minute), now,
+		yesterday, yesterday, yesterday,
+	}, newest)
+	require.Equal(t, []string{
+		hashes["shared"], hashes["undated"], hashes["event"], hashes["call"], hashes["prompt"], hashes["retry"],
+		hashes["old event"], hashes["old call"], hashes["old prompt"],
+	}, pending)
+}
+
+func TestCountPendingImageText(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := coretest.Open(t)
+	identity, err := ocr.NewIdentity("test", "reader", "1")
+	require.NoError(t, err)
+	_, scanning, err := d.CountPendingImageText(ctx, identity.Fingerprint, false)
+	require.NoError(t, err)
+	require.True(t, scanning)
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	for _, id := range []string{"one", "two"} {
+		coretest.InsertSession(t, d, id, "demo")
+		require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: id, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: coretest.TestInlineImageContent()}}}}))
+	}
+	other, err := ocr.NewIdentity("test", "other", "1")
+	require.NoError(t, err)
+	hashes, _, err := d.PendingImageText(ctx, identity.Fingerprint, time.Now(), 10, false)
+	require.NoError(t, err)
+	hashes = append(hashes, insertDistinctImage(t, d, "one", 1), insertDistinctImage(t, d, "one", 2))
+	for _, hash := range hashes {
+		require.NoError(t, d.SaveImageText(ctx, hash, identity, "", true))
+	}
+	left, _, err := d.CountPendingImageText(ctx, identity.Fingerprint, false)
+	require.NoError(t, err)
+	require.Equal(t, 3, left)
+	require.NoError(t, d.SaveImageText(ctx, hashes[0], other, "done", false))
+	require.NoError(t, d.SaveImageText(ctx, hashes[1], other, "", false))
+	for skip, want := range map[bool]int{true: 2, false: 3} {
+		left, scanning, err := d.CountPendingImageText(ctx, identity.Fingerprint, skip)
+		require.NoError(t, err)
+		require.False(t, scanning)
+		require.Equal(t, want, left)
+	}
 }

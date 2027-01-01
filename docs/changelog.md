@@ -11,6 +11,30 @@ The latest release is
 
 **Upgrade notes**
 
+- **Breaking change:** Most [MCP session and report tools](/docs/mcp/) now keep
+  each response within 12,000 bytes and split longer answers into pages. Follow
+  the returned cursors to get every row. A row larger than the limit comes back
+  alone, over the limit.
+  - Session lists show up to three pull request links per session and a
+    `pull_request_count`. Page through `get_session_overview` for every link.
+  - `get_session_overview` previews up to 350 characters of the opening message
+    and each recent message. Use `get_messages` to read them in full.
+  - `get_activity_report` pages through models, agents, and projects before
+    sessions. Follow `sessions_next_cursor` even on pages without sessions.
+  - `get_compaction_summaries` with `active_since` defaults to 12,000 bytes.
+    Read each ID in `omitted_sessions` with `session_id`, or set `max_bytes: 0`
+    for no limit. The first session with summaries always comes back whole.
+  - `get_usage_summary` removes `modelsUsed`, `unpricedModels`, and model,
+    project, agent, machine, and branch breakdowns from `daily`. Days with missing
+    prices show `unpriced: true`. Set `from` and `to` to one date for that day's
+    totals and unpriced models. Read
+    `machineTotals` for machines and set `by_branch: true` for branches. To
+    compare days, filter by `project`, `agent`, `machine`, or the new `model`
+    option. The counts in `sessionCounts.byProject` cover only projects on the
+    page. It also removes `totals.copilotUnpricedModels`, whose models are in
+    `unpricedModels`, and `pricing`. The new `cost_source` says whether costs
+    were computed, reported, or mixed. The `projects` map is now empty. Use
+    `GET /api/v1/usage/summary` for the full `pricing` block and `projects`.
 - **Breaking change:** `GET /api/v1/recent-edits` and MCP `get_recent_edits`
   replace `edit_count`, `edits`, `edits_truncated`, and `last_edited_at` with
   `call_count`, `calls`, `calls_truncated`, and `last_activity_at`, and add
@@ -74,6 +98,9 @@ The latest release is
 - `agentsview backup` backs up the session archive while AgentsView runs, stores
   only what changed since the last backup, and restores it. See
   [CLI Reference](/docs/commands/#agentsview-backup).
+- Turn on screenshot search in **Settings > Screenshot search**, see the download size and how many screenshots are left, and pause or resume reading without editing `config.toml` or restarting.
+- Local screenshot search uses the faster PP-OCRv6 tiny reader on Windows and Linux computers without a visible NVIDIA card.
+- Screenshot search reads images from the last 24 hours first and waits for AC power to read older ones.
 - Browse and search Pi Roam sessions, including thinking and tool calls, with
   subagent runs as child sessions and token use and cost for the agents' replies.
   Session names and folders are not shown yet: each session appears under its

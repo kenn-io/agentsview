@@ -296,7 +296,7 @@ func TestGetChildSessions(t *testing.T) {
 	coretest.InsertSession(t, d.DB, "child-fork", "proj", func(s *db.Session) {
 		s.ParentSessionID = new("parent-1")
 		s.RelationshipType = "fork"
-		s.StartedAt = new("2024-06-01T10:20:00Z")
+		s.StartedAt = new("2024-06-01T10:10:00Z")
 		s.EndedAt = new("2024-06-01T10:30:00Z")
 		s.MessageCount = 2
 	})
@@ -328,7 +328,7 @@ func TestGetChildSessions(t *testing.T) {
 		)
 		coretest.RequireNoError(t, err, "GetChildSessions")
 		require.Len(t, children, 3, "expected 3 visible children")
-		// Ordered by started_at ascending.
+		// Break equal start times by ID, even when inserted in reverse order.
 		wantIDs := []string{"child-sub", "child-cont", "child-fork"}
 		for i, want := range wantIDs {
 			assert.Equal(t, want, children[i].ID,

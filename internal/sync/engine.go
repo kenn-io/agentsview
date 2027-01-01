@@ -978,6 +978,11 @@ func (e *Engine) LastSyncStats() SyncStats {
 	return e.lastSyncStats
 }
 
+const (
+	preparingChangedPaths = "Preparing changed session paths"
+	syncingChangedPaths   = "Syncing changed session paths"
+)
+
 // CurrentProgress returns the most recent in-flight sync progress.
 func (e *Engine) CurrentProgress() (Progress, bool) {
 	e.mu.RLock()
@@ -986,6 +991,10 @@ func (e *Engine) CurrentProgress() (Progress, bool) {
 		return Progress{}, false
 	}
 	p := *e.currentProgress
+	// The reason leads and stays short so that a phone shows all of it.
+	if (p.Detail == preparingChangedPaths || p.Detail == syncingChangedPaths) && e.writer.DB.SearchRepairWriting() {
+		p.Detail = "Updating search; saving"
+	}
 	if !p.UpdatedAt.IsZero() && e.progressStallAfter > 0 &&
 		time.Since(p.UpdatedAt) >= e.progressStallAfter {
 		p.Stalled = true
@@ -1210,16 +1219,17 @@ func (e *Engine) prepareChangedPathSync(
 func (e *Engine) syncChangedPathsLocked(
 	ctx context.Context, paths []string,
 ) (stats SyncStats, tombstoned int, retErr error) {
+	defer e.writer.DB.HoldSearchRepair()()
 	ctx, closeProviderCache, err := e.withProviderFingerprintCache(ctx, paths)
 	if err != nil {
 		return SyncStats{Aborted: true}, 0, err
 	}
 	defer func() { retErr = errors.Join(retErr, closeProviderCache()) }()
-	e.refreshSourceIdentities(ctx)
 	e.reportProgress(nil, Progress{
 		Phase:  PhaseDiscovering,
-		Detail: "Preparing changed session paths",
+		Detail: preparingChangedPaths,
 	})
+	e.refreshSourceIdentities(ctx)
 	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = codex.WithCodexParentInventoryBatch(ctx)
@@ -1306,7 +1316,7 @@ func (e *Engine) applyChangedPathSyncLocked(
 	e.files.BeginSQLiteContainerPass(prepared.files, prepared.preContainerStates)
 	e.reportProgress(nil, Progress{
 		Phase:         PhaseSyncing,
-		Detail:        "Syncing changed session paths",
+		Detail:        syncingChangedPaths,
 		SessionsTotal: len(prepared.files),
 	})
 	processingCtx := context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
@@ -1316,9 +1326,7 @@ func (e *Engine) applyChangedPathSyncLocked(
 	stats := e.collectAndBatchWithOptions(
 		processingCtx, results, len(prepared.files), len(prepared.files), nil,
 		sessionwrite.ModeDefault, collectAndBatchOptions{
-			observeResult: func(job FileResult) {
-				affectedSessionIDs.observe(job, e.writer.IDPrefix)
-			},
+			observeResult: func(job FileResult) { affectedSessionIDs.observe(job, e.writer.IDPrefix) },
 		},
 	)
 	inventoryErr := e.finishCodexParentInventoryBatch(processingCtx, &stats)
@@ -1428,7 +1436,7 @@ func (e *Engine) syncPathsContext(ctx context.Context, paths []string, force boo
 }
 
 func (e *Engine) syncPathsWithLockContext(
-	ctx context.Context, paths []string, force, try bool, lock func(bool) error,
+	ctx context.Context, paths []string, force, try bool, lock func(context.Context, bool) error,
 ) error {
 	if e.files.SourceSyncErr != nil {
 		return e.files.SourceSyncErr
@@ -1439,7 +1447,7 @@ func (e *Engine) syncPathsWithLockContext(
 	ctx = e.parsePolicyContext(ctx)
 	stats, tombstoned, err := func() (stats SyncStats, tombstoned int, err error) {
 		op := e.beginSyncOperation(ctx, syncOperationScope{kind: "changed_paths", paths: len(paths)})
-		if err := lock(try); err != nil {
+		if err := lock(ctx, try); err != nil {
 			op.finish(ctx, err)
 			return SyncStats{}, 0, err
 		}
@@ -3413,15 +3421,13 @@ func (stats *SyncStats) ProcessingCompleteOrRetrying() bool {
 			stats.Deferred > 0 && stats.Failed == 0 && stats.AuthoritativeDiscoveryComplete())
 }
 
-// RunStartupMaintenance waits for the daemon-launching foreground sync, then
-// runs work under the same mutex used by sync and resync database swaps.
-func (e *Engine) RunStartupMaintenance(
-	ctx context.Context, work func() error,
-) error {
+// RunStartupMaintenance runs the project identity backfill under the sync
+// lock after the daemon-launching foreground sync.
+func (e *Engine) RunStartupMaintenance(ctx context.Context, work func() error) error {
 	if err := e.awaitStartupMaintenance(ctx); err != nil {
 		return err
 	}
-	return e.RunExclusive(work)
+	return e.RunExclusiveCtx(ctx, "project_identity_backfill", work)
 }
 
 func (e *Engine) awaitStartupMaintenance(ctx context.Context) error {
@@ -3505,13 +3511,13 @@ func (e *Engine) RunExclusive(work func() error) error {
 // RunExclusiveCtx is RunExclusive for a caller that must stop waiting for the
 // lock when ctx ends, such as a push holding the daemon's push turn. It
 // returns ctx.Err() without running work if ctx ends before the lock is free.
-func (e *Engine) RunExclusiveCtx(ctx context.Context, work func() error) (err error) {
+func (e *Engine) RunExclusiveCtx(ctx context.Context, kind syncOperationKind, work func() error) (err error) {
 	if e.refuseWriteInForceParse("RunExclusiveCtx") {
 		return errors.New(
 			"RunExclusiveCtx refused on report-only parse-diff engine",
 		)
 	}
-	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "exclusive"})
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: kind})
 	if err := lockctx.Lock(ctx, &e.syncMu); err != nil {
 		op.finish(ctx, err)
 		return err
@@ -3527,6 +3533,9 @@ func (e *Engine) HoldExclusiveCtx(ctx context.Context) (func(), error) {
 	if err := lockctx.Lock(ctx, &e.syncMu); err != nil {
 		return nil, err
 	}
+	owner := *e.syncMu.owner.Load()
+	owner.kind = "remote_import"
+	e.syncMu.owner.Store(&owner)
 	return e.syncMu.Unlock, nil
 }
 
@@ -3534,13 +3543,12 @@ func (e *Engine) HoldExclusiveCtx(ctx context.Context) (func(), error) {
 // found another sync or maintenance pass holding the exclusive engine lock.
 var ErrSyncInProgress = errors.New("sync already in progress")
 
-func (e *Engine) lockSync(try bool) error {
-	if try {
-		if !e.syncMu.TryLock() {
-			return ErrSyncInProgress
-		}
-	} else {
-		e.syncMu.Lock()
+func (e *Engine) lockSync(ctx context.Context, try bool) error {
+	if !try {
+		return e.syncMu.lock(ctx, false)
+	}
+	if !e.syncMu.TryLock() {
+		return ErrSyncInProgress
 	}
 	return nil
 }
@@ -3550,12 +3558,11 @@ func (e *Engine) LiveSyncWaiting() bool {
 	return e.syncMu.liveWaiting()
 }
 
-func (e *Engine) lockLiveSync(try bool) error {
+func (e *Engine) lockLiveSync(ctx context.Context, try bool) error {
 	if try {
-		return e.lockSync(true)
+		return e.lockSync(ctx, true)
 	}
-	e.syncMu.LockLive()
-	return nil
+	return e.syncMu.lock(ctx, true)
 }
 
 // TryRunExclusive is the non-blocking foreground counterpart to RunExclusive.
@@ -3568,7 +3575,7 @@ func (e *Engine) TryRunExclusive(work func() error) error {
 			"TryRunExclusive refused on report-only parse-diff engine",
 		)
 	}
-	if err := e.lockSync(true); err != nil {
+	if err := e.lockSync(context.Background(), true); err != nil {
 		return err
 	}
 	defer e.syncMu.Unlock()
@@ -3581,13 +3588,13 @@ func (e *Engine) TryRunExclusive(work func() error) error {
 // the worker-backed pass: work scans and pushes SQLite rows, so pending
 // recomputes must land first or pushed sessions could carry stale
 // signal/secret fields.
-func (e *Engine) RunExclusiveFlushed(ctx context.Context, work func() error) (err error) {
+func (e *Engine) RunExclusiveFlushed(ctx context.Context, kind syncOperationKind, work func() error) (err error) {
 	if e.refuseWriteInForceParse("RunExclusiveFlushed") {
 		return errors.New(
 			"RunExclusiveFlushed refused on report-only parse-diff engine",
 		)
 	}
-	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "exclusive_flush"})
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: kind})
 	e.syncMu.Lock()
 	op.acquiredLock()
 	defer e.syncMu.Unlock()
@@ -8202,10 +8209,7 @@ func (e *Engine) collectAndBatchWithOptions(
 	if progressTotal == 0 {
 		progressTotal = total
 	}
-	progress := Progress{
-		Phase:         PhaseSyncing,
-		SessionsTotal: progressTotal,
-	}
+	progress := Progress{Phase: PhaseSyncing, SessionsTotal: progressTotal}
 
 	var pending []sessionwrite.PendingWrite
 	scannedSinceFlush := 0
@@ -10627,7 +10631,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	}
 	ctx = e.parsePolicyContext(ctx)
 	ctx = claude.WithClaudeSubagentIndex(ctx, claude.NewLazyClaudeSubagentIndex())
-	if err := e.lockLiveSync(try); err != nil {
+	if err := e.lockLiveSync(ctx, try); err != nil {
 		return fmt.Errorf("%w: %w", ErrSessionRefreshNotStarted, err)
 	}
 	preserved := false

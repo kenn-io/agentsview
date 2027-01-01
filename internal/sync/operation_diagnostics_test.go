@@ -17,6 +17,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -197,12 +199,11 @@ func TestWatcherDiagnosticsPreservePostSyncError(t *testing.T) {
 
 func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		run      func(*Engine, func() error) error
-		wantKind string
+		name string
+		run  func(*Engine, func() error) error
 	}{
-		{name: "blocking", run: (*Engine).RunExclusive, wantKind: "sync.(*Engine).RunExclusive"},
-		{name: "try lock", run: (*Engine).TryRunExclusive, wantKind: "sync.(*Engine).TryRunExclusive"},
+		{name: "blocking", run: (*Engine).RunExclusive},
+		{name: "try lock", run: (*Engine).TryRunExclusive},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := testutil.CaptureLog(t)
@@ -229,6 +230,9 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 			ownerID, err := strconv.ParseUint(records[0]["active_operation"], 10, 64)
 			require.NoError(t, err)
 			require.NotZero(t, ownerID, "every engine lock owner must register an operation")
+			// The compiler numbers the closure that called the lock helper.
+			kind := records[0]["active_kind"]
+			assert.True(t, strings.HasPrefix(kind, "sync.TestMaintenanceLockOwnersAppearInWaitingDiagnostics."), kind)
 			assert.Equal(t, map[string]string{
 				"operation": strconv.FormatUint(waiter.id, 10), "kind": "reconciliation", "agent": "all",
 				"roots": "0", "paths": "0", "lost_events": "false", "full": "false",
@@ -237,11 +241,96 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 				"error": "false", "pass": "0", "pages": "0", "sources_done": "0",
 				"sources_total": "0", "total_known": "false", "updated": "0",
 				"unchanged": "0", "errors": "0", "deferred": "0",
-				"active_operation": strconv.FormatUint(ownerID, 10), "active_kind": tc.wantKind,
+				"active_operation": strconv.FormatUint(ownerID, 10), "active_kind": kind,
 				"active_running": "duration",
 			}, records[0])
 		})
 	}
+}
+
+func TestStartupBackfillLockOwner(t *testing.T) {
+	logs := testutil.CaptureLog(t)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.ReleaseStartupMaintenance()
+	database.Mu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		done <- engine.RunStartupMaintenance(t.Context(), func() error {
+			return engine.BackfillProjectIdentitySnapshots(t.Context())
+		})
+	}()
+	defer func() {
+		database.Mu.Unlock()
+		require.NoError(t, <-done)
+	}()
+	require.Eventually(t, func() bool {
+		owner := engine.syncMu.owner.Load()
+		return owner != nil && owner.kind == "project_identity_backfill"
+	}, 5*time.Second, time.Millisecond)
+	waiter := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "reconciliation"})
+	defer waiter.finish(t.Context(), nil)
+	waiter.writeLog(t.Context(), "heartbeat", nil)
+	assert.Contains(t, logs.Take(), "active_kind=project_identity_backfill")
+}
+
+func TestStartupBackfillLogsWithoutWaiter(t *testing.T) {
+	logs := testutil.CaptureLog(t)
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.operationDiagnostics.reportAfter = reportEveryOperation
+	engine.ReleaseStartupMaintenance()
+	require.NoError(t, engine.RunStartupMaintenance(t.Context(), func() error { return nil }))
+	records := operationLogRecords(t, logs.Take())
+	require.Len(t, records, 1)
+	assert.Equal(t, "project_identity_backfill", records[0]["kind"])
+	assert.Equal(t, "finished", records[0]["state"])
+}
+
+func TestRemoteImportLockOwner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := testutil.CaptureLog(t)
+		engine := bareEngine(&Engine{})
+		release, err := HoldWriteTurn(WithWriteTurn(t.Context(), engine.HoldExclusiveCtx))
+		require.NoError(t, err)
+		done := make(chan error, 1)
+		go func() {
+			done <- engine.RunExclusiveCtx(t.Context(), "pricing", func() error { return nil })
+		}()
+		synctest.Wait()
+		time.Sleep(syncOperationHeartbeatInterval)
+		synctest.Wait()
+		assert.Contains(t, logs.Take(), "active_kind=remote_import")
+		release()
+		require.NoError(t, <-done)
+	})
+}
+
+func TestCodexRetryLogLockOwner(t *testing.T) {
+	logs := testutil.CaptureLog(t)
+	factory, ok := providers.FactoryByType(parser.AgentCodex)
+	require.True(t, ok)
+	engine := withTestSources(bareEngine(&Engine{}), &sessionwrite.SourceSet{
+		ProviderFactories: map[parser.AgentType]parser.ProviderFactory{parser.AgentCodex: factory},
+	})
+	// Pause the job at its check for pending discovery, after it takes the lock.
+	engine.discovery.mu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- engine.SyncCodexRetryLogs(t.Context()) }()
+	t.Cleanup(func() {
+		engine.discovery.mu.Unlock()
+		require.NoError(t, <-done)
+	})
+	require.Eventually(t, func() bool {
+		return engine.operationDiagnostics.active.Load() != nil
+	}, 5*time.Second, time.Millisecond)
+	waiter := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "reconciliation"})
+	defer waiter.finish(t.Context(), nil)
+	waiter.writeLog(t.Context(), "heartbeat", nil)
+	records := operationLogRecords(t, logs.Take())
+	require.Len(t, records, 1)
+	assert.Equal(t, "codex_retry_logs", records[0]["active_kind"])
 }
 
 func TestQueuedMaintenanceRegistersAsNewLockOwner(t *testing.T) {
@@ -276,7 +365,6 @@ func TestQueuedMaintenanceRegistersAsNewLockOwner(t *testing.T) {
 		require.NotEqual(t, "0", first)
 		require.NotEqual(t, "0", second)
 		assert.NotEqual(t, first, second, "the queued successor registers a new owner")
-		assert.Equal(t, "sync.(*Engine).RunExclusive", records[1]["active_kind"])
 		assert.Equal(t, "0", records[2]["active_operation"], "release clears the successor's registration")
 		assert.Equal(t, "none", records[2]["active_kind"])
 	})
@@ -287,7 +375,6 @@ func TestEngineLockOwnershipSurvivesFailedTryAndClearsOnRelease(t *testing.T) {
 	engine := bareEngine(&Engine{})
 	waiter := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "reconciliation"})
 	defer waiter.finish(t.Context(), nil)
-	logs.Take()
 	require.NoError(t, engine.RunExclusive(func() error {
 		waiter.writeLog(t.Context(), "heartbeat", nil)
 		assert.False(t, engine.syncMu.TryLock())
@@ -296,20 +383,13 @@ func TestEngineLockOwnershipSurvivesFailedTryAndClearsOnRelease(t *testing.T) {
 	}))
 	waiter.writeLog(t.Context(), "heartbeat", nil)
 	records := operationLogRecords(t, logs.Take())
-	require.NotEmpty(t, records)
-	ownerID, err := strconv.ParseUint(records[0]["active_operation"], 10, 64)
-	require.NoError(t, err)
-	require.NotZero(t, ownerID)
-	type ownerRecord struct{ operation, kind string }
-	var owners []ownerRecord
-	for _, record := range records {
-		owners = append(owners, ownerRecord{record["active_operation"], record["active_kind"]})
-	}
-	assert.Equal(t, []ownerRecord{
-		{strconv.FormatUint(ownerID, 10), "sync.(*Engine).RunExclusive"},
-		{strconv.FormatUint(ownerID, 10), "sync.(*Engine).RunExclusive"},
-		{"0", "none"},
-	}, owners)
+	require.Len(t, records, 3)
+	owner := records[0]["active_operation"]
+	require.NotEmpty(t, owner)
+	require.NotEqual(t, "0", owner)
+	assert.Equal(t, owner, records[1]["active_operation"])
+	assert.Equal(t, "0", records[2]["active_operation"])
+	assert.Equal(t, "none", records[2]["active_kind"])
 }
 
 func TestSyncOperationHeartbeatReportsOwnerAndStops(t *testing.T) {
@@ -491,7 +571,7 @@ func TestSyncOperationCancellationKeepsExclusiveWorkUnchanged(t *testing.T) {
 				cancel()
 			}
 			called := false
-			err := engine.RunExclusiveCtx(ctx, func() error {
+			err := engine.RunExclusiveCtx(ctx, "pricing", func() error {
 				called = true
 				return tc.workError
 			})
@@ -501,7 +581,7 @@ func TestSyncOperationCancellationKeepsExclusiveWorkUnchanged(t *testing.T) {
 			require.NotEmpty(t, records)
 			id := records[0]["operation"]
 			finished := map[string]string{
-				"operation": id, "kind": "exclusive", "agent": "all",
+				"operation": id, "kind": "pricing", "agent": "all",
 				"roots": "0", "paths": "0", "lost_events": "false", "full": "false",
 				"state": "finished", "phase": tc.wantPhase, "elapsed": "duration",
 				"lock_wait": "duration", "running": "duration", "canceled": strconv.FormatBool(tc.canceled),
@@ -566,7 +646,7 @@ func TestSyncOperationQuickOperationsWriteNothing(t *testing.T) {
 		Paths: []string{filepath.Join(root, "project", ids[0]+".jsonl")},
 	}, nil, nil)
 	require.NoError(t, err)
-	require.NoError(t, engine.RunExclusiveCtx(t.Context(), func() error { return nil }))
+	require.NoError(t, engine.RunExclusiveCtx(t.Context(), "pricing", func() error { return nil }))
 	session, err := database.GetSession(t.Context(), ids[0])
 	require.NoError(t, err)
 	require.NotNil(t, session)

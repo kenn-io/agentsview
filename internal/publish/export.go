@@ -582,7 +582,7 @@ func SessionHTML(
 		}
 		extraClass := ""
 		label := exportHookLabel(m)
-		if label == "" && m.Role == "assistant" && len(m.ToolCalls) == 0 &&
+		if label == "" && hasParserMarkers(m) && len(m.ToolCalls) == 0 &&
 			isThinkingOnly(m.Content) {
 			extraClass = " thinking-only"
 		}
@@ -597,7 +597,7 @@ func SessionHTML(
 			contentHTML = html.EscapeString(content)
 		} else {
 			content = hideExportToolLabels(content, session.Agent, m.ToolCalls)
-			contentHTML = formatContentForExport(content) +
+			contentHTML = formatContentForExport(content, hasParserMarkers(m)) +
 				formatToolCallsForExport(m.ToolCalls)
 		}
 
@@ -617,6 +617,12 @@ func SessionHTML(
 		return fmt.Sprintf("template error: %s", err)
 	}
 	return b.String()
+}
+
+// hasParserMarkers reports whether msg can hold the markers that parsers write
+// into replies. Some agents store tool output as an assistant message.
+func hasParserMarkers(msg db.Message) bool {
+	return msg.Role == "assistant" && msg.SourceSubtype != parser.SourceSubtypeToolResult
 }
 
 func exportMessageContent(msg db.Message) string {
@@ -668,7 +674,7 @@ func InsightHTML(insight *annotationdb.Insight) string {
 		Agent:       agentDisplayName(insight.Agent),
 		Model:       strings.TrimSpace(derefString(insight.Model)),
 		CreatedAt:   formatTimestamp(insight.CreatedAt),
-		ContentHTML: template.HTML(formatContentForExport(insight.Content)),
+		ContentHTML: template.HTML(formatContentForExport(insight.Content, true)),
 	}
 
 	var b strings.Builder
@@ -690,10 +696,12 @@ var (
 	thinkingMarkedRe = regexp.MustCompile(
 		`(?s)\[Thinking\]\n?(.*?)\n?\[/Thinking\]`)
 	thinkingLegacyRe = regexp.MustCompile(
-		`(?s)\[Thinking\]\n?(.*?)(?:\n\[|\n\n|$)`)
+		`(?s)(?m:^)\[Thinking\]\n?(.*?)(?:\n\[|\n\n|$)`)
+	// A thinking block takes the line break after it, so a label can also
+	// follow its closing tag.
 	toolBlockRe = regexp.MustCompile(
-		`(?s)\[(` + exportToolNames +
-			`)([^\]]*)\](.*?)(?:\n\[|\n\n|$)`)
+		`(?s)((?m:^)|</div>)(\[(?:` + exportToolNames +
+			`)[^\]]*\].*?)(?:\n\[|\n\n|$)`)
 )
 
 const thinkingHTML = `<div class="thinking-block">` +
@@ -766,13 +774,17 @@ func exportCodeBlocks(input string) (string, []string) {
 	return text.String(), blocks
 }
 
-func formatContentForExport(text string) string {
+// formatContentForExport turns parser markers into blocks only when parsed is
+// set. In a user prompt or tool output the same characters are ordinary text.
+func formatContentForExport(text string, parsed bool) string {
 	text, blocks := exportCodeBlocks(text)
 	s := html.EscapeString(text)
 	s = inlineCodeRe.ReplaceAllString(s, "<code>$1</code>")
-	s = thinkingMarkedRe.ReplaceAllString(s, thinkingHTML)
-	s = thinkingLegacyRe.ReplaceAllString(s, thinkingHTML)
-	s = toolBlockRe.ReplaceAllString(s, `<div class="tool-block">[$1$2]$3</div>`)
+	if parsed {
+		s = thinkingMarkedRe.ReplaceAllString(s, thinkingHTML)
+		s = thinkingLegacyRe.ReplaceAllString(s, thinkingHTML)
+		s = toolBlockRe.ReplaceAllString(s, `$1<div class="tool-block">$2</div>`)
+	}
 	for i, block := range blocks {
 		s = strings.ReplaceAll(s, fmt.Sprintf("\x00%d\x00", i), block)
 	}
@@ -1091,7 +1103,7 @@ func focusedExportOrdinals(
 
 		if m.IsSystem || m.Role == "tool" ||
 			db.IsGoalContextPrefixed(m.Content, m.Role) ||
-			isThinkingOnly(m.Content) {
+			(hasParserMarkers(m) && isThinkingOnly(m.Content)) {
 			continue
 		}
 

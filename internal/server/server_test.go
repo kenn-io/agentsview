@@ -982,12 +982,15 @@ func TestSearchContentSemanticModeUnavailable(t *testing.T) {
 // cmd/agentsview's searcherAdapter returns when the embeddings endpoint
 // itself is unreachable at query time (translateSearchError wraps a
 // vector.QueryEncodeError this way).
-type fakeTransientVectorSearcher struct{}
+type fakeTransientVectorSearcher struct{ cause error }
 
-func (fakeTransientVectorSearcher) PrepareSemanticSearch(
+func (f fakeTransientVectorSearcher) PrepareSemanticSearch(
 	context.Context, string,
 ) (db.VectorSearchPage, int, error) {
-	return nil, 0, fmt.Errorf("%w: dial tcp: connection refused", db.ErrSemanticTransient)
+	if f.cause == nil {
+		f.cause = errors.New("dial tcp: connection refused")
+	}
+	return nil, 0, fmt.Errorf("%w: %w", db.ErrSemanticTransient, f.cause)
 }
 
 func (fakeTransientVectorSearcher) ResolveMessageUnits(
@@ -996,18 +999,16 @@ func (fakeTransientVectorSearcher) ResolveMessageUnits(
 	return make([]db.UnitRef, len(refs)), nil
 }
 
-// TestSearchContentSemanticQueryEncodeFailureReturns503 covers the
-// query-time embeddings-endpoint-down case: it must map to 503 (the
-// feature is configured and the request can be retried), not 501 (which
-// would read as "semantic search is disabled") or a bare 500.
+// An embedding timeout is a retryable dependency failure, not a search timeout.
 func TestSearchContentSemanticQueryEncodeFailureReturns503(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
-	te.db.SetVectorSearcher(fakeTransientVectorSearcher{})
+	te.db.SetVectorSearcher(fakeTransientVectorSearcher{cause: context.DeadlineExceeded})
 
-	w := te.wrappedRequest(http.MethodGet, "/api/v1/search/content?pattern=fox&mode=semantic",
+	w := te.wrappedRequest(http.MethodGet, "/api/v1/search/content?pattern=fox&mode=hybrid",
 		withHeader("X-AgentsView-Search-Intent", "semantic"))
 	assertStatus(t, w, http.StatusServiceUnavailable)
+	assert.Contains(t, w.Body.String(), db.SemanticTransientReason)
 }
 
 // TestOpenAPIEndpointDocumentsBatchDeleteSessionIDsAsNonNullableArray guards

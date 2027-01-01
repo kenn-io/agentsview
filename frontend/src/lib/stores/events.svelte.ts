@@ -1,3 +1,4 @@
+import { whileVisible } from "@kenn-io/kit-ui";
 import type { LiveSource } from "../api/client.js";
 import { watchEvents, type DataChangedEvent } from "../api/client.js";
 
@@ -12,9 +13,8 @@ class EventsStore {
   // of the same function reference are tracked independently and
   // each unsubscribe only removes its own entry.
   private listeners = new Map<symbol, Listener>();
-  private healTimer: ReturnType<typeof setInterval> | null = null;
   private available = false;
-  private visibilityHandlerInstalled = false;
+  private stopWatching?: () => void;
   private resolveStartup!: () => void;
   private startup = new Promise<void>((resolve) => {
     this.resolveStartup = resolve;
@@ -33,12 +33,7 @@ class EventsStore {
   /** Enable or disable the live event stream for the current backend mode. */
   setAvailable(available: boolean) {
     this.available = available;
-    if (!available) {
-      this.close();
-    } else if (this.listeners.size > 0) {
-      this.ensureOpen();
-      this.ensureHealTimer();
-    }
+    this.updateWatch();
     if (this.es === null) this.settleStartup();
   }
 
@@ -46,14 +41,10 @@ class EventsStore {
   subscribe(fn: Listener): () => void {
     const key = Symbol();
     this.listeners.set(key, fn);
-    this.installVisibilityHandler();
-    this.ensureOpen();
-    this.ensureHealTimer();
+    this.updateWatch();
     return () => {
       this.listeners.delete(key);
-      if (this.listeners.size === 0) {
-        this.close();
-      }
+      if (this.listeners.size === 0) this.updateWatch();
     };
   }
 
@@ -84,12 +75,29 @@ class EventsStore {
     };
   }
 
-  private ensureOpen() {
-    if (!this.available) return;
-    // Hidden streams consume HTTP/1.1 connections that API reads need.
-    if (typeof document !== "undefined" && document.hidden) {
+  private updateWatch() {
+    if (!this.available || !this.listeners.size) {
+      this.stopWatching?.();
+      this.stopWatching = undefined;
       return;
     }
+    if (this.stopWatching) {
+      if (this.es) this.ensureOpen();
+      return;
+    }
+    const start = () => {
+      this.ensureOpen();
+      const timer = setInterval(() => this.ensureOpen(), EVENTS_STORE_HEAL_INTERVAL_MS);
+      return () => {
+        clearInterval(timer);
+        this.es?.close();
+        this.es = null;
+      };
+    };
+    this.stopWatching = typeof document === "undefined" ? start() : whileVisible(start);
+  }
+
+  private ensureOpen() {
     const CLOSED = 2;
     if (this.es !== null && this.es.readyState !== CLOSED) {
       return;
@@ -105,38 +113,6 @@ class EventsStore {
       this.settleStartup();
     });
     es.addEventListener("error", () => this.settleStartup());
-  }
-
-  private close() {
-    this.es?.close();
-    this.es = null;
-    if (this.healTimer !== null) {
-      clearInterval(this.healTimer);
-      this.healTimer = null;
-    }
-  }
-
-  private ensureHealTimer() {
-    if (!this.available) return;
-    if (this.healTimer !== null) return;
-    this.healTimer = setInterval(() => this.ensureOpen(), EVENTS_STORE_HEAL_INTERVAL_MS);
-  }
-
-  private installVisibilityHandler() {
-    if (this.visibilityHandlerInstalled) return;
-    if (typeof document === "undefined" || typeof document.addEventListener !== "function") {
-      return;
-    }
-    this.visibilityHandlerInstalled = true;
-    document.addEventListener("visibilitychange", () => {
-      if (this.listeners.size === 0 || !this.available) return;
-      if (document.hidden) {
-        this.close();
-        return;
-      }
-      this.ensureOpen();
-      this.ensureHealTimer();
-    });
   }
 }
 

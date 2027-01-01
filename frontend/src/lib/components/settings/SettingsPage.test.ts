@@ -300,7 +300,7 @@ describe("SettingsPage", () => {
     expect(dataGroup[providers + 1]).toMatch(/^Sync/);
 
     // Categories are plain names, and panel cards carry a title only.
-    expect(nav!.querySelectorAll(".kit-settings__nav-item")).toHaveLength(9);
+    expect(nav!.querySelectorAll(".kit-settings__nav-item")).toHaveLength(10);
     expect(nav!.querySelector(".kit-settings__nav-icon, .kit-settings__nav-summary")).toBeNull();
     expect(document.body.querySelector(".kit-settings-section__description")).toBeNull();
 
@@ -470,7 +470,7 @@ describe("SettingsPage", () => {
     restoredSearch.dispatchEvent(new Event("input", { bubbles: true }));
     await tick();
 
-    expect(restoredNav.querySelectorAll("button")).toHaveLength(9);
+    expect(restoredNav.querySelectorAll("button")).toHaveLength(10);
     expect(
       document.body.querySelector(".settings-page")?.classList.contains("settings-no-results"),
     ).toBe(false);
@@ -513,7 +513,7 @@ describe("SettingsPage", () => {
     unmount(component);
   });
 
-  it("lists Recall after Search by meaning and finds it by keyword", async () => {
+  it("lists Screenshot search and Recall after Search by meaning", async () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
@@ -538,7 +538,8 @@ describe("SettingsPage", () => {
       );
     const all = labels();
     const meaning = all.findIndex((label) => label.startsWith("Search by meaning"));
-    expect(all[meaning + 1]).toMatch(/^Recall/);
+    expect(all[meaning + 1]).toBe("Screenshot search");
+    expect(all[meaning + 2]).toMatch(/^Recall/);
 
     const search = document.body.querySelector<HTMLInputElement>(
       'input[type="search"][aria-label="Search settings"]',

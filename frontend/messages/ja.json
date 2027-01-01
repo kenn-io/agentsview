@@ -3492,5 +3492,26 @@
   "settings_recall_test_needed": "「テスト」をクリックして、このモデルを確認してください。",
   "settings_recall_save_failed": "リコールの設定を保存できませんでした。",
   "settings_recall_restart_notice": "リコールを変更すると AgentsView が再起動し、このページが再読み込みされます。先にほかの設定を保存してください。",
-  "recall_page_set_up": "リコールを設定"
+  "recall_page_set_up": "リコールを設定",
+  "settings_screenshots_title": "スクリーンショット検索",
+  "settings_screenshots_description": "スクリーンショット内のテキストからセッションを検索します。",
+  "settings_screenshots_paused": "一時停止中",
+  "settings_screenshots_resume": "再開",
+  "settings_screenshots_pause": "一時停止",
+  "settings_screenshots_download": "最大 {size} をダウンロードします",
+  "settings_screenshots_download_tiny": "最大 {size} をダウンロードします。NVIDIA カードや Apple シリコンがない場合は、より高速なリーダーを使用します。小さな文字や ID を読み落とすことがあります。",
+  "settings_screenshots_downloaded_tiny": "このコンピューターに保存済み。NVIDIA カードや Apple シリコンがない場合は、より高速なリーダーを使用します。小さな文字や ID を読み落とすことがあります。",
+  "settings_screenshots_downloading": "ダウンロード中（約 {size}）",
+  "settings_screenshots_scanning": "スクリーンショットを探しています",
+  "settings_screenshots_failed": "前回の試行に失敗しました（{time}）：{error}",
+  "settings_screenshots_left": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "残り {countLabel} 件のスクリーンショット"
+      }
+    }
+  ],
+  "settings_search_keywords_screenshots": "スクリーンショット 画像 テキスト OCR"
 }

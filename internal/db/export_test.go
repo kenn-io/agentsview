@@ -72,6 +72,7 @@ var (
 	RefreshDialogueFTSForTest                           = refreshDialogueFTS
 	SearchRecencyIndexColumnsForTest                    = searchRecencyIndexColumns
 	SessionMessageCountIndexColumnsForTest              = sessionMessageCountIndexColumns
+	SetWriterStepForTest                                = (*writerMutex).setStep
 	ShouldRunToolCallFieldBackfillLockedForTest         = (*DB).shouldRunToolCallFieldBackfillLocked
 	SourcePathPrefixBoundsForTest                       = sourcePathPrefixBounds
 	SqliteMemoryUsedForTest                             = sqliteMemoryUsed
@@ -84,6 +85,7 @@ var (
 	UsageCounterFillPendingForTest                      = usageCounterFillPending
 	UsageSessionCoveringIndexColumnsForTest             = usageSessionCoveringIndexColumns
 	ValidateDataVersionScopesForTest                    = validateDataVersionScopes
+	WriterHoldLogAfterForTest                           = &writerHoldLogAfter
 )
 
 // UseSmallLimitsForTest keeps the limits that tests cross with real data small.

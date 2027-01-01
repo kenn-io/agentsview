@@ -2974,6 +2974,13 @@ while it remains active, and one `finished` record with its totals if it took
 write nothing. These records use the existing logger and require no tracing
 service or extra configuration.
 
+When a write holds the archive lock for five seconds, `archive writer still held`
+lists the callers and, when available, the current maintenance step, such as a search index repair.
+The notice repeats every 30 seconds until the write releases the lock.
+On release, `archive writer held for` gives the total time and names the longest
+step if it has a label, even if no other write was waiting. `step_time` gives
+the total time spent on that step during the hold.
+
 Use `pid` and `operation` together to correlate records. Operation IDs are local
 to one process and restart from the beginning when that process restarts.
 
@@ -2983,7 +2990,7 @@ to one process and restart from the beginning when that process restarts.
 | `lost_events`, `full` | Whether the request reports lost events or explicitly requests full coverage. |
 | `phase` | The current stage, such as waiting, discovery, processing, persistence or finalization. |
 | `elapsed`, `lock_wait`, `running` | Total elapsed time, time spent waiting for the engine lock, and time holding it. A grouped pass that yields between groups counts each wait to reacquire as lock_wait; running accumulates only the time the lock was held, and includes any post-sync work within the same lock interval. |
-| `active_operation`, `active_kind`, `active_running` | The engine-lock owner observed while this operation waits: its operation ID, kind and time since it acquired the lock. Maintenance without its own records reports its Go function name as the kind, except acquisitions through a context-aware helper goroutine, which report `engine_lock` because that goroutine cannot name its caller. A pass running queued watcher work in place still reports as the pass. `active_operation=0 active_kind=none` means no owner was observed at that instant; the lock can be free or passing between owners. |
+| `active_operation`, `active_kind`, `active_running` | The engine-lock owner observed while this operation waits: its operation ID, kind and time since it acquired the lock. Startup project identity work reports `project_identity_backfill`. Waiting operations identify remote imports as `remote_import`, pricing updates as `pricing`, friction drains as `friction_drain`, and artifact folder syncs as `artifact_folder_sync`. Other lock holders can report the calling Go function. A lock helper that cannot identify its caller reports `engine_lock`. A pass running queued watcher work in place still reports as the pass. `active_operation=0 active_kind=none` means no owner was observed at that instant; the lock can be free or passing between owners. |
 | `pass`, `pages`, `sources_done`, `sources_total` | Cumulative reconciliation counts within the operation. Source progress does not reset at each processing page. Collected sources are not necessarily committed sessions. |
 | `total_known` | Whether the latest reconciliation pass obtained a source count from its discovery spool. During discovery, or if that diagnostic query fails, the total is unknown. Grouped operations add each pass's total as discovery completes. |
 | `updated`, `unchanged`, `errors`, `deferred` | Session outcomes from completed work. Reconciliation outcomes update after each page and include final pass errors when the pass returns. |
@@ -3106,9 +3113,10 @@ On the **Friction Log** page, **Generate summary** asks your configured
 digest (nothing generates summaries on a schedule). The model receives the
 digest counts, P0 alerts, up to 20 pattern titles ranked by occurrences, and up
 to 20 grouped diagnostic sources and messages. Pattern titles can include up to
-80 characters of the text that triggered a correction, workaround, or deferral;
-frustration titles are withheld because they quote the user. The model never
-receives session finding text, evidence, or transcripts. The summary is labeled
+80 characters of the text that triggered a correction, workaround, or deferral.
+Error titles name only the tool, and frustration titles are withheld because
+they quote the user. Beyond these titles, the model never receives session
+finding text, evidence, or transcripts. The summary is labeled
 as model-written and cannot alter findings, digests, or recurrence. Repeating
 the request returns the saved summary until the digest changes, and saved
 summaries also appear under **Recall → Generated insights** as **Friction
@@ -3490,23 +3498,55 @@ are reused for one minute. No migration or resync is needed.
 
 ## Image text
 
-To search the text in screenshots without a GPU server, turn on the local
-reader:
+To search the text in screenshots, open **Settings → Screenshot search** and
+select **Turn on**. Settings shows the download size first, then how many
+screenshots are left to read. No restart is needed.
+
+A screenshot whose image file is missing or damaged, such as one deleted under
+`assets_max_mb`, stays in that count, and AgentsView keeps retrying it until the
+file is restored.
+
+If the reader fails, **Settings → Screenshot search** shows when it last failed and why. The message clears when a read succeeds, no screenshots remain, or you pause reading.
+
+If the count stops falling while the computer is plugged in and Settings shows no error, check `debug.log` for the reason.
+
+**Pause** cancels the scan or current request. The interrupted screenshot can
+be read later. Reading stays paused across restarts until you select **Resume**.
+Text already read stays searchable.
+
+Settings saves your choice in `config.toml`, which you can also edit:
 
 ```toml
 [image_text]
 enabled = true
 local = true
+paused = false
 ```
 
-Restart the daemon. At the first unread PNG or JPEG, AgentsView downloads
-GLM-OCR (about 1.4 GB) and a separate copy of Kennembed so you can still search
-by meaning while it reads images. It logs the size before each download,
-including any GPU support files. Without a GPU, Kennembed uses one CPU core by
-default, and a screenshot can take five to seven minutes.
+To turn screenshot search off and delete the text it read, set
+`enabled = false` and restart the daemon. Settings can only pause it. Turning it
+on again starts from scratch.
 
-To use your own vLLM service instead, omit `local`, which can't be combined with
-`endpoint`. This example shows the default endpoint:
+Without `endpoint`, **Turn on** uses a local reader. AgentsView chooses one once
+per daemon run:
+
+- On Apple silicon or when `nvidia-smi` reports a visible NVIDIA card, it uses
+  GLM-OCR. The download is about 1.5 GB on Apple silicon and up to 2.3 GB with
+  an NVIDIA card.
+- On other Windows and Linux computers, it uses PP-OCRv6 tiny on one CPU core
+  by default. This includes machines where the NVIDIA check fails or
+  `CUDA_VISIBLE_DEVICES` is empty or `-1`. Tiny reads only horizontal text and
+  can miss small print and IDs.
+
+At the first unread PNG or JPEG, AgentsView downloads the reader and a separate
+copy of Kennembed so you can still search by meaning while it reads images.
+With tiny, the total download is under 100 MB. AgentsView logs the size before
+each download, including any GPU support files.
+
+To use your own vLLM service instead, set `endpoint` and omit `local`, which
+can't be combined with it. If you set `endpoint` before selecting **Turn on**,
+Settings uses that service and downloads nothing. This example shows the
+default endpoint:
 
 ```toml
 [image_text]
@@ -3514,12 +3554,16 @@ enabled = true
 endpoint = "http://127.0.0.1:30004/glmocr/parse"
 ```
 
-Restart the daemon after changing these settings. If you switch readers, the new
-one reads every image it hasn't read yet, and the old text stays searchable
-until the new reader finds text to replace it. Images removed by the `drop`
-storage policy cannot be indexed. Disabling image text clears extracted text,
-and enabling it again extracts images from scratch. The endpoint must be an
-`http://` URL on a loopback host with an explicit port and the path
+All readers start with screenshots from messages sent in the last 24 hours.
+On battery, AgentsView finishes the current image, then leaves older
+screenshots until the daemon is running on AC power.
+
+Restart the daemon after editing `config.toml`. Tiny skips images that
+already have text. GLM-OCR rereads images tiny read. The old text stays
+searchable until the new reader finds text to replace it.
+
+Images removed by the `drop` storage policy cannot be indexed. The
+endpoint must be an `http://` URL on a loopback host with an explicit port and the path
 `/glmocr/parse`. Image text is disabled when `archive_content` is `usage`.
 With `transcripts`, it indexes retained prompt images. See
 [search text in images](commands.md#search-text-in-images) for supported images
