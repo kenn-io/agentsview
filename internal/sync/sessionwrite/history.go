@@ -260,6 +260,19 @@ func (w *Writer) reconcileProviderHistoryContext(
 					return store.GetAllMessages(ctx, candidate.Session.ID)
 				},
 			}
+		} else if agent == parser.AgentCopilot && candidate.Parsed.Session.IsTruncated &&
+			candidate.Session.ParentSessionID != nil && *candidate.Session.ParentSessionID != "" {
+			// Preserve an incomplete rotated Copilot source as one unit: when
+			// the parent session is already archived, do not insert a newly
+			// appearing subagent child that may share a receipt with the
+			// preserved parent.
+			parentStored, err := store.GetSessionFull(ctx, *candidate.Session.ParentSessionID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if parentStored != nil && (parentStored.MessageCount > 0 || parentStored.NextOrdinal > 0) {
+				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+			}
 		}
 	}
 	if ingest.RestoresPersistedToolResults(

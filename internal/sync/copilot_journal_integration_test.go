@@ -170,6 +170,15 @@ func TestCopilotIncompleteJournalPreservesArchivedSessionAsIs(t *testing.T) {
 				assert.Len(t, parentMsgs, 2)
 				assert.Len(t, childMsgs, 1)
 			}
+
+			// A Copilot-only full rebuild when the source is preserved must
+			// succeed (not abort) and keep the archived session intact.
+			if policy == config.ArchiveContentFull {
+				rebuild := engine.ResyncAll(ctx, nil)
+				assert.False(t, rebuild.Aborted, "Copilot-only rebuild with preserved incomplete journal must not abort")
+				assert.Len(t, syncenv.FetchMessages(t, database, parentID), 4)
+				assert.Len(t, syncenv.FetchMessages(t, database, childID), 2)
+			}
 		})
 	}
 }

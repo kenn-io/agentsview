@@ -863,6 +863,7 @@ func isRegularCopilotFile(path string) bool {
 
 type copilotJournalSegmentHeader struct {
 	prevFile      string
+	invalidLink   bool
 	linkSessionID string
 	sessionID     string
 }
@@ -886,10 +887,12 @@ func readCopilotJournalSegmentHeader(ctx context.Context, path string) (copilotJ
 		}
 		switch gjson.Get(line, "type").Str {
 		case copilotEventJournalLink:
-			if hdr.prevFile == "" {
+			if hdr.prevFile == "" && !hdr.invalidLink {
 				if prev := gjson.Get(line, "data.previousFile").Str; validCopilotJournalFilename(prev) {
 					hdr.prevFile = prev
 					hdr.linkSessionID = gjson.Get(line, "data.sessionId").Str
+				} else {
+					hdr.invalidLink = true
 				}
 			}
 		case copilotEventSessionStart:
@@ -897,7 +900,7 @@ func readCopilotJournalSegmentHeader(ctx context.Context, path string) (copilotJ
 				hdr.sessionID = gjson.Get(line, "data.sessionId").Str
 			}
 		}
-		if hdr.prevFile != "" && hdr.sessionID != "" {
+		if (hdr.prevFile != "" || hdr.invalidLink) && hdr.sessionID != "" {
 			break
 		}
 	}
@@ -959,7 +962,7 @@ func resolveCopilotJournalChain(ctx context.Context, path string) ([]string, boo
 	expectedSessionID := parser.FirstNonEmptyJSONLString(curHdr.sessionID, curHdr.linkSessionID)
 	chain := []string{path}
 	visited := map[string]bool{filepath.Clean(path): true}
-	incomplete := false
+	incomplete := curHdr.invalidLink
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
@@ -996,6 +999,9 @@ func resolveCopilotJournalChain(ctx context.Context, path string) ([]string, boo
 		visited[cleanPrev] = true
 		chain = append(chain, prevPath)
 		curHdr = prevHdr
+		if curHdr.invalidLink {
+			incomplete = true
+		}
 	}
 	slices.Reverse(chain)
 	return chain, incomplete, nil
@@ -1021,12 +1027,18 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 	skippedLines := 0
 	seenIDs := make(map[string]bool)
 	seenKeys := make(map[string]bool)
-	for _, segPath := range chain {
-		segSkipped, err := p.parseJournalSegment(ctx, segPath, b, seenIDs, seenKeys)
+	for idx, segPath := range chain {
+		segSkipped, segValid, err := p.parseJournalSegment(ctx, segPath, b, seenIDs, seenKeys)
 		if err != nil {
 			return nil, err
 		}
 		skippedLines += segSkipped
+		// An empty or wholly malformed predecessor segment cannot prove that
+		// earlier turns survived; mark the parse incomplete so archived history
+		// is preserved instead of overwritten.
+		if idx < len(chain)-1 && segValid == 0 {
+			incomplete = true
+		}
 	}
 
 	// Filter: require at least one user or assistant message.
@@ -1127,10 +1139,10 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 func (p *copilotProvider) parseJournalSegment(
 	ctx context.Context, path string, b *copilotSessionBuilder,
 	seenIDs, seenKeys map[string]bool,
-) (int, error) {
+) (skippedLines, validEvents int, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, fmt.Errorf("open %s: %w", path, err)
+		return 0, 0, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer f.Close()
 
@@ -1145,6 +1157,9 @@ func (p *copilotProvider) parseJournalSegment(
 		}
 		if !gjson.Valid(line) {
 			continue
+		}
+		if gjson.Get(line, "type").Str != copilotEventJournalLink {
+			validEvents++
 		}
 		eventID := gjson.Get(line, "id").Str
 		eventKey := copilotCheckpointKey(line)
@@ -1171,7 +1186,7 @@ func (p *copilotProvider) parseJournalSegment(
 		}
 	}
 	if err := lr.Err(); err != nil {
-		return 0, fmt.Errorf("reading copilot %s: %w", path, err)
+		return 0, 0, fmt.Errorf("reading copilot %s: %w", path, err)
 	}
 	for _, id := range segIDs {
 		seenIDs[id] = true
@@ -1179,7 +1194,7 @@ func (p *copilotProvider) parseJournalSegment(
 	for _, k := range segKeys {
 		seenKeys[k] = true
 	}
-	return lr.SkippedLines(), nil
+	return lr.SkippedLines(), validEvents, nil
 }
 
 func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {

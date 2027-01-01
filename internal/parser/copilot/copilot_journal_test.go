@@ -153,7 +153,7 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 		chain, incomplete, err := resolveCopilotJournalChain(t.Context(), eventsPath)
 		require.NoError(t, err)
 		assert.Equal(t, []string{eventsPath}, chain)
-		assert.False(t, incomplete)
+		assert.True(t, incomplete, "an invalid journal_link marks the chain incomplete so archived history is preserved")
 	})
 
 	t.Run("symlinked predecessor ignored", func(t *testing.T) {
@@ -223,6 +223,7 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 		out, err := provider.Parse(t.Context(), parser.ParseRequest{Source: src, Machine: "local"})
 		require.NoError(t, err)
 		require.Len(t, out.Results, 1)
+		assert.True(t, out.Results[0].Result.Session.IsTruncated, "empty predecessor marks the parse incomplete")
 		require.Len(t, out.Results[0].Result.Messages, 2)
 		assert.Equal(t, "Checkpointed prompt", out.Results[0].Result.Messages[0].Content)
 		assert.Equal(t, 10, out.Results[0].Result.Session.TotalOutputTokens)
