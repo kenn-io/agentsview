@@ -632,6 +632,100 @@ func TestSyncRecoversCompleteEntryAfterCutOffLineAcrossJSONLParsers(t *testing.T
 		assert.Equal(t, "Child only reply", childMsgs[1].Content)
 	})
 
+	t.Run("codex_subagent_recovered_parent_meta_suppresses_replay", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		dayDir := filepath.Join(root, "2026", "10", "01")
+		require.NoError(t, os.MkdirAll(dayDir, 0o755))
+		parentID := "12121212-1212-4121-8121-121212121212"
+		childID := "34343434-3434-4343-8343-343434343434"
+		parentPath := filepath.Join(dayDir, "rollout-2026-10-01T10-00-00-"+parentID+".jsonl")
+		childPath := filepath.Join(dayDir, "rollout-2026-10-01T10-05-00-"+childID+".jsonl")
+
+		// Parent ends with an unterminated recovered final turn_context (no
+		// trailing newline) so full parent-history scan also exercises Finding 5.
+		require.NoError(t, os.WriteFile(parentPath, []byte(
+			`{"timestamp":"2026-10-01T10:00:00Z","type":"session_meta","payload":{"id":"`+parentID+`","cwd":"/workspace/project-a"}}`+"\n"+
+				`{"timestamp":"2026-10-01T10:00:01Z","type":"turn_context","payload":{"turn_id":"p-turn-1"}}`+"\n"+
+				`{"timestamp":"2026-10-01T10:00:02Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Parent prompt"}]}}`+"\n"+
+				`{"timestamp":"2026-10-01T10:00:03Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Parent reply"}]}}`+"\n"+
+				`{"type":"response_item","payload":"cut{"timestamp":"2026-10-01T10:00:04Z","type":"turn_context","payload":{"turn_id":"p-turn-2"}}`,
+		), 0o644))
+		// Subagent has its own session_meta on line 1, then a damaged line
+		// carrying the copied parent session_meta that arms the replay filter.
+		require.NoError(t, os.WriteFile(childPath, []byte(
+			`{"timestamp":"2026-10-01T10:05:00Z","type":"session_meta","payload":{"id":"`+childID+`","cwd":"/workspace/project-a","source":{"subagent":{"thread_spawn":{"parent_thread_id":"`+parentID+`"}}}}}`+"\n"+
+				`{"type":"response_item","payload":"cut{"timestamp":"2026-10-01T10:00:00Z","type":"session_meta","payload":{"id":"`+parentID+`","cwd":"/workspace/project-a"}}`+"\n"+
+				`{"timestamp":"2026-10-01T10:00:01Z","type":"turn_context","payload":{"turn_id":"p-turn-1"}}`+"\n"+
+				`{"timestamp":"2026-10-01T10:00:02Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Parent prompt"}]}}`+"\n"+
+				`{"timestamp":"2026-10-01T10:00:03Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Parent reply"}]}}`+"\n"+
+				`{"timestamp":"2026-10-01T10:00:04Z","type":"turn_context","payload":{"turn_id":"p-turn-2"}}`+"\n"+
+				`{"timestamp":"2026-10-01T10:05:01Z","type":"turn_context","payload":{"turn_id":"c-turn-1"}}`+"\n"+
+				`{"timestamp":"2026-10-01T10:05:02Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Subagent prompt"}]}}`+"\n"+
+				`{"timestamp":"2026-10-01T10:05:03Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Subagent reply"}]}}`+"\n",
+		), 0o644))
+
+		archive := dbtest.OpenTestDB(t)
+		engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
+			Machine:   "local",
+		})
+		t.Cleanup(engine.Close)
+
+		stats := engine.SyncAll(t.Context(), nil)
+		assert.Equal(t, 0, stats.Failed)
+		assert.Equal(t, 2, stats.Synced)
+
+		childMsgs, err := archive.GetAllMessages(t.Context(), "codex:"+childID)
+		require.NoError(t, err)
+		require.Len(t, childMsgs, 2)
+		assert.Equal(t, "Subagent prompt", childMsgs[0].Content)
+		assert.Equal(t, "Subagent reply", childMsgs[1].Content)
+	})
+
+	t.Run("omp_torn_title_slot_standalone_and_concatenated", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		projDir := filepath.Join(root, "--workspace-project-a--")
+		require.NoError(t, os.MkdirAll(projDir, 0o755))
+
+		// Case 1: torn OMP title slot followed by valid header on line 2.
+		p1 := filepath.Join(projDir, "2026-10-01T10-00-00_omp-torn-title.jsonl")
+		require.NoError(t, os.WriteFile(p1, []byte(
+			`{"type":"title","title":"broken`+"\n"+
+				`{"type":"session","id":"omp-torn-title","timestamp":"2026-10-01T10:00:00Z","cwd":"/workspace/project-a"}`+"\n"+
+				`{"type":"message","id":"m1","timestamp":"2026-10-01T10:00:01Z","message":{"role":"user","content":"OMP prompt 1"}}`+"\n",
+		), 0o644))
+
+		// Case 2: torn OMP title slot concatenated with valid header on line 1.
+		p2 := filepath.Join(projDir, "2026-10-01T10-01-00_omp-concat-title.jsonl")
+		require.NoError(t, os.WriteFile(p2, []byte(
+			`{"type":"title","title":"broken{"type":"session","id":"omp-concat-title","timestamp":"2026-10-01T10:01:00Z","cwd":"/workspace/project-a"}`+"\n"+
+				`{"type":"message","id":"m1","timestamp":"2026-10-01T10:01:01Z","message":{"role":"user","content":"OMP prompt 2"}}`+"\n",
+		), 0o644))
+
+		archive := dbtest.OpenTestDB(t)
+		engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentOMP: {root}},
+			Machine:   "local",
+		})
+		t.Cleanup(engine.Close)
+
+		stats := engine.SyncAll(t.Context(), nil)
+		assert.Equal(t, 0, stats.Failed)
+		assert.Equal(t, 2, stats.Synced)
+
+		m1, err := archive.GetAllMessages(t.Context(), "omp:omp-torn-title")
+		require.NoError(t, err)
+		require.Len(t, m1, 1)
+		assert.Equal(t, "OMP prompt 1", m1[0].Content)
+
+		m2, err := archive.GetAllMessages(t.Context(), "omp:omp-concat-title")
+		require.NoError(t, err)
+		require.Len(t, m2, 1)
+		assert.Equal(t, "OMP prompt 2", m2[0].Content)
+	})
+
 	t.Run("pi_concatenated_header_and_first_message", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()

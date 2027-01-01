@@ -63,7 +63,7 @@ func parsePiLikeSessionContext(
 	// v16.3+ prefixes the header with a fixed-width rewritable
 	// {"type":"title",...} slot line holding the current session title;
 	// skip it too (matching IsPiSessionFile) and keep its title.
-	headerLine, slotTitle, ok := piHeaderCandidate(lr.Next)
+	headerLine, pendingLines, slotTitle, malformedHeader, ok := piHeaderCandidateWithExtras(lr.Next)
 	if !ok {
 		if err := lr.Err(); err != nil {
 			return nil, nil, fmt.Errorf("reading pi %s: %w", path, err)
@@ -73,18 +73,14 @@ func parsePiLikeSessionContext(
 		)
 	}
 
-	var pendingLines []string
 	malformedLines := 0
-	if !gjson.Valid(headerLine) {
-		recovered := parser.RecoverTrailingJSONObjects(headerLine)
-		if len(recovered) == 0 {
-			return nil, nil, fmt.Errorf(
-				"%w: invalid JSON header in %s", errNotPiSession, path,
-			)
-		}
+	if malformedHeader {
 		malformedLines++
-		headerLine = recovered[0]
-		pendingLines = recovered[1:]
+	}
+	if !gjson.Valid(headerLine) {
+		return nil, nil, fmt.Errorf(
+			"%w: invalid JSON header in %s", errNotPiSession, path,
+		)
 	}
 
 	if gjson.Get(headerLine, "type").Str != "session" {
@@ -1190,40 +1186,73 @@ func scanPiSessionHeaderStrict(reader io.Reader) (string, bool, error) {
 	return header, ok, s.Err()
 }
 
+// piNormalizeHeaderLine splits a valid or damaged leading line into its
+// non-title header candidate and any trailing recovered records while
+// preserving OMP's leading {"type":"title",...} slot handling (including torn
+// title slots that precede a valid header on the next line or on the same
+// damaged line).
+func piNormalizeHeaderLine(line string) (header string, extra []string, slotTitle string, isTitleOnly bool, malformed bool) {
+	trimmed := strings.TrimSpace(line)
+	if gjson.Valid(trimmed) {
+		if gjson.Get(trimmed, "type").Str == "title" {
+			return "", nil, gjson.Get(trimmed, "title").Str, true, false
+		}
+		return trimmed, nil, "", false, false
+	}
+	if recovered := parser.RecoverTrailingJSONObjects(trimmed); len(recovered) > 0 {
+		for i, rec := range recovered {
+			if gjson.Get(rec, "type").Str == "title" {
+				slotTitle = gjson.Get(rec, "title").Str
+				continue
+			}
+			return rec, recovered[i+1:], slotTitle, false, true
+		}
+		return "", nil, slotTitle, true, true
+	}
+	if gjson.Get(trimmed, "type").Str == "title" {
+		return "", nil, gjson.Get(trimmed, "title").Str, true, true
+	}
+	return trimmed, nil, "", false, true
+}
+
 // piHeaderCandidate returns the first line that is neither blank nor an OMP
 // title slot, and the last slot's title.
 func piHeaderCandidate(next func() (string, bool)) (string, string, bool) {
+	header, _, title, _, ok := piHeaderCandidateWithExtras(next)
+	return header, title, ok
+}
+
+func piHeaderCandidateWithExtras(next func() (string, bool)) (string, []string, string, bool, bool) {
 	title := ""
+	malformed := false
 	for {
 		line, ok := next()
 		if !ok {
-			return "", title, false
+			return "", nil, title, malformed, false
 		}
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		if gjson.Get(line, "type").Str != "title" {
-			return line, title, true
+		header, extra, slotTitle, isTitleOnly, lineMalformed := piNormalizeHeaderLine(line)
+		if lineMalformed {
+			malformed = true
 		}
-		title = gjson.Get(line, "title").Str
+		if slotTitle != "" {
+			title = slotTitle
+		}
+		if isTitleOnly {
+			continue
+		}
+		return header, extra, title, malformed, true
 	}
 }
 
 func selectPiSessionHeader(next func() (string, bool)) (string, bool) {
 	line, _, ok := piHeaderCandidate(next)
-	if !ok {
+	if !ok || gjson.Get(line, "type").Str != "session" {
 		return "", false
 	}
-	trimmed := strings.TrimSpace(line)
-	if !gjson.Valid(trimmed) {
-		if recovered := parser.RecoverTrailingJSONObjects(trimmed); len(recovered) > 0 {
-			trimmed = recovered[0]
-		}
-	}
-	if gjson.Get(trimmed, "type").Str != "session" {
-		return "", false
-	}
-	return trimmed, true
+	return strings.TrimSpace(line), true
 }
 
 // resolvePiLineage shares the exact parent lookup order between parsing and
@@ -1340,18 +1369,11 @@ func IsPiSessionFile(path string) bool {
 		if line == "" {
 			continue
 		}
-		if !gjson.Valid(line) {
-			recovered := parser.RecoverTrailingJSONObjects(line)
-			if len(recovered) == 0 {
-				return false
-			}
-			line = recovered[0]
-		}
-		typ := gjson.Get(line, "type").Str
-		if typ == "title" {
+		header, _, _, isTitleOnly, _ := piNormalizeHeaderLine(line)
+		if isTitleOnly {
 			continue
 		}
-		return typ == "session"
+		return gjson.Get(header, "type").Str == "session"
 	}
 	return false
 }

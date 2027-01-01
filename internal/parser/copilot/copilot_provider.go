@@ -390,7 +390,7 @@ func (s copilotSourceSet) fingerprint(ctx context.Context, source parser.SourceR
 	fingerprint := parser.SourceFingerprint{
 		Key:  parser.FirstNonEmptyJSONLString(source.FingerprintKey, source.Key, path),
 		Size: transcript.Size, MTimeNS: transcript.Mtime,
-		Hash: fmt.Sprintf("copilot-session:v4:%s:%s", encoded, storeHash),
+		Hash: fmt.Sprintf("copilot-session:v5:%s:%s", encoded, storeHash),
 	}
 	return fingerprint, nil
 }

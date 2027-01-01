@@ -53,7 +53,7 @@ func (f copilotTranscriptFingerprint) encode() (string, error) {
 
 func restoreCopilotTranscriptFingerprint(value string, stat uint64) (copilotTranscriptFingerprint, bool) {
 	parts := strings.SplitN(value, ":", 4)
-	if len(parts) != 4 || parts[0] != "copilot-session" || parts[1] != "v4" || stat == 0 {
+	if len(parts) != 4 || parts[0] != "copilot-session" || parts[1] != "v5" || stat == 0 {
 		return copilotTranscriptFingerprint{}, false
 	}
 	data, err := base64.RawURLEncoding.DecodeString(parts[2])
@@ -127,16 +127,21 @@ func (c *copilotSourceCache) transcript(ctx context.Context, path string, info o
 		if !ok {
 			break
 		}
+		recoveredLine := false
 		var lineBatch []string
 		if gjson.Valid(line) {
 			lineBatch = []string{line}
 		} else {
+			recoveredLine = true
 			lineBatch = parser.RecoverTrailingJSONObjects(line)
 			if len(lineBatch) == 0 {
 				continue
 			}
 		}
 		for _, line := range lineBatch {
+			if recoveredLine && gjson.Get(line, "type").Str == copilotEventSessionStart {
+				continue
+			}
 			if started.IsZero() {
 				started = parser.ParseTimestamp(gjson.Get(line, "timestamp").Str)
 			}

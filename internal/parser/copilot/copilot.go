@@ -863,6 +863,13 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 		}
 		if !gjson.Valid(line) {
 			for _, rec := range parser.RecoverTrailingJSONObjects(line) {
+				// Do not adopt session.start from a malformed line: a renamed
+				// transcript whose header line was damaged previously fell back
+				// to its filename ID, and changing session identity on upgrade
+				// would leave duplicate archive rows.
+				if gjson.Get(rec, "type").Str == copilotEventSessionStart {
+					continue
+				}
 				b.processLine(ctx, rec)
 			}
 			continue
