@@ -66,8 +66,9 @@ func coworkDiscoverEach(
 			if meta.CliSessionID == "" {
 				return nil
 			}
+			cliSessionID := string(meta.CliSessionID)
 			sessionDir := strings.TrimSuffix(path, ".json")
-			main, encDir, err := resolveCoworkSessionStreamed(ctx, sessionDir, meta.CliSessionID)
+			main, encDir, err := resolveCoworkSessionStreamed(ctx, sessionDir, cliSessionID)
 			if err != nil {
 				return err
 			}
@@ -81,7 +82,7 @@ func coworkDiscoverEach(
 					return err
 				}
 			}
-			subagents := filepath.Join(encDir, meta.CliSessionID, "subagents")
+			subagents := filepath.Join(encDir, cliSessionID, "subagents")
 			return parser.StreamDirectoryTree(ctx, subagents, func(subPath string, sub os.DirEntry) error {
 				if !strings.HasPrefix(sub.Name(), "agent-") ||
 					!strings.HasSuffix(sub.Name(), ".jsonl") {
@@ -425,7 +426,7 @@ func classifyCoworkPath(root, path string) (string, bool) {
 		}
 		sessionDir := strings.TrimSuffix(path, ".json")
 		if main, _ := resolveCoworkSession(
-			sessionDir, meta.CliSessionID,
+			sessionDir, string(meta.CliSessionID),
 		); main != "" {
 			return main, true
 		}

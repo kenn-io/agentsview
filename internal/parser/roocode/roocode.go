@@ -29,27 +29,27 @@ import (
 
 // rooCodeHistoryItem mirrors the HistoryItem in history_item.json.
 type rooCodeHistoryItem struct {
-	ID                      string          `json:"id"`
-	RootTaskID              string          `json:"rootTaskId,omitempty"`
-	ParentTaskID            string          `json:"parentTaskId,omitempty"`
-	Number                  int             `json:"number"`
-	Timestamp               int64           `json:"ts"`
-	Task                    string          `json:"task"`
-	TokensIn                int             `json:"tokensIn"`
-	TokensOut               int             `json:"tokensOut"`
-	CacheWrites             int             `json:"cacheWrites,omitempty"`
-	CacheReads              int             `json:"cacheReads,omitempty"`
-	TotalCost               *jsontext.Value `json:"totalCost"`
-	Size                    int64           `json:"size,omitempty"`
-	Workspace               string          `json:"workspace,omitempty"`
-	Mode                    string          `json:"mode,omitempty"`
-	APIConfigName           string          `json:"apiConfigName,omitempty"`
-	Status                  string          `json:"status,omitempty"`
-	DelegatedToID           string          `json:"delegatedToId,omitempty"`
-	ChildIDs                []string        `json:"childIds,omitempty"`
-	AwaitingChildID         string          `json:"awaitingChildId,omitempty"`
-	CompletedByChildID      string          `json:"completedByChildId,omitempty"`
-	CompletionResultSummary string          `json:"completionResultSummary,omitempty"`
+	ID                      jsonutil.StrictString   `json:"id"`
+	RootTaskID              jsonutil.StrictString   `json:"rootTaskId,omitempty"`
+	ParentTaskID            jsonutil.StrictString   `json:"parentTaskId,omitempty"`
+	Number                  int                     `json:"number"`
+	Timestamp               int64                   `json:"ts"`
+	Task                    string                  `json:"task"`
+	TokensIn                int                     `json:"tokensIn"`
+	TokensOut               int                     `json:"tokensOut"`
+	CacheWrites             int                     `json:"cacheWrites,omitempty"`
+	CacheReads              int                     `json:"cacheReads,omitempty"`
+	TotalCost               *jsontext.Value         `json:"totalCost"`
+	Size                    int64                   `json:"size,omitempty"`
+	Workspace               string                  `json:"workspace,omitempty"`
+	Mode                    string                  `json:"mode,omitempty"`
+	APIConfigName           string                  `json:"apiConfigName,omitempty"`
+	Status                  string                  `json:"status,omitempty"`
+	DelegatedToID           jsonutil.StrictString   `json:"delegatedToId,omitempty"`
+	ChildIDs                []jsonutil.StrictString `json:"childIds,omitempty"`
+	AwaitingChildID         jsonutil.StrictString   `json:"awaitingChildId,omitempty"`
+	CompletedByChildID      jsonutil.StrictString   `json:"completedByChildId,omitempty"`
+	CompletionResultSummary string                  `json:"completionResultSummary,omitempty"`
 }
 
 // rooCodeMessage mirrors the ClineMessage in ui_messages.json.
@@ -92,7 +92,7 @@ func parseRooCodeSession(
 	// such sessions get distinct IDs instead of all colliding on
 	// "roocode:" and overwriting one another.
 	if historyItem.ID == "" {
-		historyItem.ID = filepath.Base(filepath.Clean(taskDir))
+		historyItem.ID = jsonutil.StrictString(filepath.Base(filepath.Clean(taskDir)))
 	}
 
 	// Model name from the API config name (provider profile).
@@ -116,7 +116,7 @@ func parseRooCodeSession(
 	}
 
 	// Build session ID: "roocode:" + task ID.
-	sessionID := string(parser.AgentRooCode) + ":" + historyItem.ID
+	sessionID := string(parser.AgentRooCode) + ":" + string(historyItem.ID)
 
 	// Parse startedAt from the history item timestamp (ms since epoch).
 	startedAt := time.UnixMilli(historyItem.Timestamp)
@@ -206,7 +206,7 @@ func parseRooCodeSession(
 		EndedAt:          endedAt,
 		MessageCount:     messageCount,
 		UserMessageCount: userMsgCount,
-		SourceSessionID:  historyItem.ID,
+		SourceSessionID:  string(historyItem.ID),
 		SourceVersion:    "roocode-task-v1",
 		File:             fileInfo,
 	}
@@ -214,7 +214,7 @@ func parseRooCodeSession(
 	// Wire up parent-child task tree. RooCode supports subtask
 	// delegation via parentTaskId and childIds fields.
 	if historyItem.ParentTaskID != "" {
-		sess.ParentSessionID = string(parser.AgentRooCode) + ":" + historyItem.ParentTaskID
+		sess.ParentSessionID = string(parser.AgentRooCode) + ":" + string(historyItem.ParentTaskID)
 		sess.RelationshipType = parser.RelSubagent
 	}
 
@@ -237,7 +237,7 @@ func parseRooCodeSession(
 					continue
 				}
 				tc.SubagentSessionID = string(parser.AgentRooCode) + ":" +
-					historyItem.ChildIDs[childIdx]
+					string(historyItem.ChildIDs[childIdx])
 				childIdx++
 			}
 		}

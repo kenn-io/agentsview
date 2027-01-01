@@ -902,11 +902,7 @@ func (m *Monitor) writeResumeMetadata(key AccountKey, threadID string, thread js
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("codex-cloud: stat mirror: %w", err)
 	}
-	var metaID struct {
-		ID           jsonutil.StrictString `json:"id"`
-		ForkedFromID jsonutil.StrictString `json:"forkedFromId"`
-	}
-	if err := jsonutil.Unmarshal(thread, &metaID); err != nil {
+	if err := validateThreadRecordIDs(thread); err != nil {
 		return fmt.Errorf("%w: invalid thread/resume identifier: %w", ErrProtocolChange, err)
 	}
 	var fields map[string]jsontext.Value

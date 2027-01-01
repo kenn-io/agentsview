@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -917,7 +918,7 @@ func TestParseClineSession_ZeroCostAuthoritative(t *testing.T) {
 
 	zeroVal := jsontext.Value("0")
 	meta := clineSessionMetadata{
-		SessionID: sessionID,
+		SessionID: jsonutil.StrictString(sessionID),
 		Model:     "ollama/llama3",
 		Metadata: clineMetadataObj{
 			TotalCost: &zeroVal,
@@ -950,7 +951,7 @@ func TestParseClineSession_MessageMetricsZeroCostAuthoritative(t *testing.T) {
 
 	zeroVal := jsontext.Value("0")
 	meta := clineSessionMetadata{
-		SessionID: sessionID,
+		SessionID: jsonutil.StrictString(sessionID),
 		Model:     "ollama/llama3",
 		Metadata: clineMetadataObj{
 			TotalCost: &zeroVal,

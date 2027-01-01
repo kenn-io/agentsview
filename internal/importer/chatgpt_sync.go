@@ -115,18 +115,18 @@ func syncChatGPT(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 					return err
 				}
 				var marker struct {
-					ID        string         `json:"id"`
-					UpdatedAt jsontext.Value `json:"update_time"`
+					ID        jsonutil.StrictString `json:"id"`
+					UpdatedAt jsontext.Value        `json:"update_time"`
 				}
 				parseErr := jsonutil.Unmarshal(item, &marker)
-				_, uuidErr := uuid.Parse(marker.ID)
+				_, uuidErr := uuid.Parse(string(marker.ID))
 				updatedAt, validTime := chatGPTUpdateTime(marker.UpdatedAt)
 				if parseErr != nil || uuidErr != nil || !validTime {
 					stats.Errors++
 					cb.progress(stats)
 					continue
 				}
-				if err := visit(marker.ID, updatedAt); err != nil {
+				if err := visit(string(marker.ID), updatedAt); err != nil {
 					return err
 				}
 			}
@@ -292,9 +292,9 @@ func chatGPTProjectCursor(raw jsontext.Value) (string, error) {
 
 func parseChatGPTSyncConversation(platform BrowserPlatform, detail []byte, id string) (parser.ParseResult, error) {
 	var shape struct {
-		Mapping        jsontext.Value `json:"mapping"`
-		ConversationID string         `json:"conversation_id"`
-		ID             string         `json:"id"`
+		Mapping        jsontext.Value        `json:"mapping"`
+		ConversationID jsonutil.StrictString `json:"conversation_id"`
+		ID             jsonutil.StrictString `json:"id"`
 	}
 	if err := jsonutil.Unmarshal(detail, &shape); err == nil &&
 		(shape.Mapping.Kind() != '{' || shape.ConversationID == "" && shape.ID == "") {

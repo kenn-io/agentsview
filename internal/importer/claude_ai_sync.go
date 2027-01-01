@@ -171,10 +171,10 @@ func syncClaudeAI(ctx context.Context, store BrowserSyncStore, fetch BrowserFetc
 					write: syncReplacing,
 					matches: func(detail []byte, _ parser.ParseResult) bool {
 						var current struct {
-							UpdatedAt string `json:"updated_at"`
-							Leaf      string `json:"current_leaf_message_uuid"`
+							UpdatedAt string                `json:"updated_at"`
+							Leaf      jsonutil.StrictString `json:"current_leaf_message_uuid"`
 						}
-						return jsonutil.Unmarshal(detail, &current) == nil && current.UpdatedAt == marker.UpdatedAt && current.Leaf == leaf
+						return jsonutil.Unmarshal(detail, &current) == nil && current.UpdatedAt == marker.UpdatedAt && string(current.Leaf) == leaf
 					},
 				})
 				if err != nil {

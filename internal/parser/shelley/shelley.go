@@ -646,7 +646,7 @@ func decodeShelleyMessage(
 // shelleyToolInput returns the raw tool input JSON, normalizing the
 // absent/null cases to an empty string.
 func shelleyToolInput(raw jsontext.Value) string {
-	s := strings.TrimSpace(string(raw))
+	s := jsonutil.SanitizeRawJSON(raw)
 	if s == "" || s == "null" {
 		return ""
 	}

@@ -119,7 +119,7 @@ func codexCloudItemMessages(
 		calls = make([]parser.ParsedToolCall, 0, len(item.Changes))
 		for i, change := range item.Changes {
 			perFile := call
-			perFile.InputJSON = string(change.Raw)
+			perFile.InputJSON = jsonutil.SanitizeRawJSON(change.Raw)
 			perFile.FilePath = change.Path
 			perFile.Rendering = parser.FormatToolHeader("Edit", change.Path)
 			if len(item.Changes) > 1 {
@@ -179,12 +179,12 @@ func codexCloudToolCall(item codexCloudItem, raw jsontext.Value) (parser.ParsedT
 	case "mcpToolCall":
 		call.ToolName = "mcp__" + item.Server + "__" + item.Tool
 		call.Category = parser.NormalizeToolCategory(call.ToolName)
-		call.InputJSON = string(item.Arguments)
+		call.InputJSON = jsonutil.SanitizeRawJSON(item.Arguments)
 		call.Rendering = parser.FormatToolHeader("Tool", call.ToolName)
 		result = codexCloudJoinResult(codexCloudPayload(item.Result, item.Error), codexCloudDuration(item.DurationMs))
 	case "fileChange":
 		call.ToolName, call.Category = "apply_patch", "Edit"
-		call.InputJSON = string(raw)
+		call.InputJSON = jsonutil.SanitizeRawJSON(raw)
 		call.Rendering = parser.FormatToolHeader("Edit", "")
 	case "webSearch":
 		call.ToolName, call.Category = "web_search", "Tool"
@@ -199,12 +199,12 @@ func codexCloudToolCall(item codexCloudItem, raw jsontext.Value) (parser.ParsedT
 	case "dynamicToolCall":
 		call.ToolName = parser.FirstNonEmpty(item.Tool, item.Name, item.Type)
 		call.Category = parser.NormalizeToolCategory(call.ToolName)
-		call.InputJSON = string(item.Arguments)
+		call.InputJSON = jsonutil.SanitizeRawJSON(item.Arguments)
 		call.Rendering = parser.FormatToolHeader("Tool", call.ToolName)
 		result = codexCloudPayload(item.Result, item.Error)
 	case "collabAgentToolCall":
 		call.ToolName, call.Category = parser.FirstNonEmpty(item.Tool, item.Type), "Task"
-		call.InputJSON = string(raw)
+		call.InputJSON = jsonutil.SanitizeRawJSON(raw)
 		call.Rendering = parser.FormatToolHeader("Task", call.ToolName)
 	case "imageView":
 		call.ToolName, call.Category = "view_image", "Read"
@@ -212,7 +212,7 @@ func codexCloudToolCall(item codexCloudItem, raw jsontext.Value) (parser.ParsedT
 		call.Rendering = parser.FormatToolHeader("Read", item.Path)
 	case "imageGeneration":
 		call.ToolName, call.Category = parser.GeneratedImageCallName, "Tool"
-		call.InputJSON = string(raw)
+		call.InputJSON = jsonutil.SanitizeRawJSON(raw)
 		call.Rendering = parser.FormatToolHeader("Tool", call.ToolName)
 		if image, ok := parser.GeneratedImageResult(codexCloudString(item.Result)); ok {
 			if input, ok := parser.JSONWithoutField(raw, "result"); ok {
@@ -221,7 +221,7 @@ func codexCloudToolCall(item codexCloudItem, raw jsontext.Value) (parser.ParsedT
 		}
 	default:
 		call.ToolName, call.Category = item.Type, "Other"
-		call.InputJSON = string(raw)
+		call.InputJSON = jsonutil.SanitizeRawJSON(raw)
 		call.Rendering = parser.FormatToolHeader("Other", item.Type)
 	}
 	if call.InputJSON == "" {

@@ -812,6 +812,21 @@ func TestTranscriptMayContainInvalidUTF8(t *testing.T) {
 		`{"text":"\\\\ud83d\\\\ude00"}`+"\n",
 	), 0o644))
 
+	// Long backslash run (18 backslashes) ending right at the 32 KiB chunk
+	// boundary followed by a lone surrogate must still be detected.
+	longRunLonePath := filepath.Join(dir, "long-run-lone-boundary.jsonl")
+	require.NoError(t, os.WriteFile(longRunLonePath, []byte(
+		strings.Repeat("a", 32*1024-18)+strings.Repeat(`\`, 18)+`ud83d`+"tail\n",
+	), 0o644))
+
+	// Same 18-backslash run at the 32 KiB chunk boundary followed by a properly
+	// paired low surrogate at matching escape width (18 & -18 == 2) must not
+	// trigger a false positive.
+	longRunPairedPath := filepath.Join(dir, "long-run-paired-boundary.jsonl")
+	require.NoError(t, os.WriteFile(longRunPairedPath, []byte(
+		strings.Repeat("a", 32*1024-18)+strings.Repeat(`\`, 18)+`ud83d\\ude00`+"tail\n",
+	), 0o644))
+
 	query := "SELECT " + db.TranscriptMayContainInvalidUTF8() + " FROM (SELECT ? AS agent, ? AS file_path)"
 	for _, tc := range []struct {
 		name  string
@@ -830,6 +845,8 @@ func TestTranscriptMayContainInvalidUTF8(t *testing.T) {
 		{name: "nested_lone_surrogate_in_codex_arguments", agent: "codex", path: nestedLoneSurrogatePath, want: true},
 		{name: "nested_lone_surrogate_chunk_boundary", agent: "codex", path: nestedBoundaryPath, want: true},
 		{name: "doubly_nested_valid_surrogate_pair", agent: "codex", path: doublyNestedPairPath, want: false},
+		{name: "long_backslash_run_lone_surrogate_chunk_boundary", agent: "codex", path: longRunLonePath, want: true},
+		{name: "long_backslash_run_paired_surrogate_chunk_boundary", agent: "codex", path: longRunPairedPath, want: false},
 		{name: "non_plain_sqlite_source", agent: "opencode", path: filepath.Join(dir, "opencode.db#ses_1"), want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1933,7 +1933,7 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.Parse
 		if err := jsonutil.Unmarshal(d.State, &state); err == nil {
 			stateValid = true
 			if len(state.Input) > 0 {
-				inputJSON = string(state.Input)
+				inputJSON = jsonutil.SanitizeRawJSON(state.Input)
 			}
 			// OpenCode records the shell exit code in the tool
 			// state metadata. On Windows the output text carries

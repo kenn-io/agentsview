@@ -102,13 +102,13 @@ type chatGPTNode struct {
 }
 
 type chatGPTMessage struct {
-	ID         string         `json:"id"`
-	CreateTime *float64       `json:"create_time"`
-	Recipient  string         `json:"recipient"`
-	Author     chatGPTAuthor  `json:"author"`
-	Content    chatGPTContent `json:"content"`
-	Status     string         `json:"status"`
-	Metadata   chatGPTMeta    `json:"metadata"`
+	ID         jsonutil.StrictString `json:"id"`
+	CreateTime *float64              `json:"create_time"`
+	Recipient  string                `json:"recipient"`
+	Author     chatGPTAuthor         `json:"author"`
+	Content    chatGPTContent        `json:"content"`
+	Status     string                `json:"status"`
+	Metadata   chatGPTMeta           `json:"metadata"`
 }
 
 type chatGPTAuthor struct {
@@ -411,7 +411,7 @@ func buildChatGPTMessages(
 				PriorContent:  prior,
 				Timestamp:     unixFloatToTime(msg.CreateTime),
 				ContentLength: len(content),
-				SourceUUID:    msg.ID,
+				SourceUUID:    string(msg.ID),
 				IsSystem:      msg.Metadata.Hidden && content == "",
 			}
 			if node.Parent != nil {

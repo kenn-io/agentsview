@@ -151,4 +151,32 @@ func TestFetchThreadRejectsDamagedIdentifiers(t *testing.T) {
 		assert.Len(t, afterItem(rows, "m-\ufffd"), 2)
 		assert.Len(t, withoutItem(rows, "m-clean"), 1)
 	})
+
+	t.Run("damaged_discovery_row_id", func(t *testing.T) {
+		t.Parallel()
+		var row discoveryRow
+		err := jsonutil.Unmarshal([]byte(`{"id":"m-\ud83d","updatedAt":1700000000}`), &row)
+		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
+	})
+
+	t.Run("damaged_thread_parent_and_fork_ids", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name string
+			raw  string
+		}{
+			{name: "parentThreadId", raw: `{"id":"t-1","parentThreadId":"p-\ud83d","updatedAt":1700000000}`},
+			{name: "forkedFromId", raw: `{"id":"t-1","forkedFromId":"f-\ud83d","updatedAt":1700000000}`},
+			{name: "spawn_parent", raw: `{"id":"t-1","source":{"subAgent":{"thread_spawn":{"parent_thread_id":"p-\ud83d"}}},"updatedAt":1700000000}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				err := validateThreadRecordIDs(jsontext.Value(tc.raw))
+				require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
+			})
+		}
+		// String-shaped source and string-shaped subAgent remain valid.
+		require.NoError(t, validateThreadRecordIDs(jsontext.Value(`{"id":"t-1","source":"cli"}`)))
+		require.NoError(t, validateThreadRecordIDs(jsontext.Value(`{"id":"t-1","source":{"subAgent":"review"}}`)))
+	})
 }

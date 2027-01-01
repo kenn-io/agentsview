@@ -105,13 +105,21 @@ func ParseGeminiAppsWebConversation(data []byte) (parser.ParseResult, error) {
 		// Source IDs name the turn and the shown draft, so switching to
 		// another draft reads as a rewrite even when its text extends the old.
 		if prompt := geminiString(turn[geminiTurnPrompt], 0, 0); strings.TrimSpace(prompt) != "" {
+			turnID, err := geminiStrictString(turn[geminiTurnIDs], 1)
+			if err != nil {
+				return parser.ParseResult{}, fmt.Errorf("%w: %w", ErrGeminiAppsWebFormat, err)
+			}
 			msgs = append(msgs, parser.ParsedMessage{
 				Ordinal: len(msgs), Role: parser.RoleUser, Content: prompt,
 				Timestamp: timestamp, ContentLength: len(prompt),
-				SourceUUID: geminiString(turn[geminiTurnIDs], 1),
+				SourceUUID: turnID,
 			})
 		}
-		if draft, reply := geminiSelectedReply(turn); strings.TrimSpace(reply) != "" {
+		draft, reply, err := geminiSelectedReply(turn)
+		if err != nil {
+			return parser.ParseResult{}, fmt.Errorf("%w: %w", ErrGeminiAppsWebFormat, err)
+		}
+		if strings.TrimSpace(reply) != "" {
 			msgs = append(msgs, parser.ParsedMessage{
 				Ordinal: len(msgs), Role: parser.RoleAssistant, Content: reply,
 				Timestamp: timestamp, ContentLength: len(reply), SourceUUID: draft,
@@ -189,22 +197,62 @@ func geminiTurnTime(turn []jsontext.Value) time.Time {
 
 // geminiSelectedReply returns the draft the web app shows: the candidate the
 // turn selects, or the first candidate when the selection is missing.
-func geminiSelectedReply(turn []jsontext.Value) (draft, text string) {
+func geminiSelectedReply(turn []jsontext.Value) (draft, text string, err error) {
 	var reply []jsontext.Value
 	var candidates []jsontext.Value
 	if jsonutil.Unmarshal(turn[geminiTurnReply], &reply) != nil || len(reply) == 0 ||
 		jsonutil.Unmarshal(reply[0], &candidates) != nil || len(candidates) == 0 {
-		return "", ""
+		return "", "", nil
 	}
-	selected := geminiString(turn[geminiTurnReply], geminiReplySelected)
-	if selected != "" {
-		for _, candidate := range candidates {
-			if geminiString(candidate, geminiCandidateID) == selected {
-				return selected, geminiString(candidate, geminiCandidateText, 0)
-			}
+	selected, err := geminiStrictString(turn[geminiTurnReply], geminiReplySelected)
+	if err != nil {
+		return "", "", err
+	}
+	var (
+		matched      bool
+		matchedDraft string
+		matchedText  string
+		firstDraft   string
+	)
+	for i, candidate := range candidates {
+		id, err := geminiStrictString(candidate, geminiCandidateID)
+		if err != nil {
+			return "", "", err
+		}
+		if i == 0 {
+			firstDraft = id
+		}
+		if selected != "" && !matched && id == selected {
+			matched = true
+			matchedDraft = selected
+			matchedText = geminiString(candidate, geminiCandidateText, 0)
 		}
 	}
-	return geminiString(candidates[0], geminiCandidateID), geminiString(candidates[0], geminiCandidateText, 0)
+	if matched {
+		return matchedDraft, matchedText, nil
+	}
+	return firstDraft, geminiString(candidates[0], geminiCandidateText, 0), nil
+}
+
+// geminiStrictString follows array indices and decodes the string found there
+// while rejecting raw invalid UTF-8 or lone UTF-16 surrogates. Missing steps
+// or non-string values return ("", nil) to match geminiString.
+func geminiStrictString(raw jsontext.Value, path ...int) (string, error) {
+	for _, index := range path {
+		var items []jsontext.Value
+		if jsonutil.Unmarshal(raw, &items) != nil || index >= len(items) {
+			return "", nil
+		}
+		raw = items[index]
+	}
+	var text jsonutil.StrictString
+	if err := jsonutil.Unmarshal(raw, &text); err != nil {
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return "", err
+		}
+		return "", nil
+	}
+	return string(text), nil
 }
 
 // geminiString follows array indices and returns the string found there, or
@@ -225,6 +273,9 @@ func geminiString(raw jsontext.Value, path ...int) string {
 }
 
 func geminiReplyText(turn []jsontext.Value) string {
-	_, text := geminiSelectedReply(turn)
+	_, text, err := geminiSelectedReply(turn)
+	if err != nil {
+		return ""
+	}
 	return strings.TrimSpace(text)
 }

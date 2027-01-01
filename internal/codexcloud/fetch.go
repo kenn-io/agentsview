@@ -85,6 +85,39 @@ func fetchThread(
 // page cannot fix.
 var errTurnListTooLarge = fmt.Errorf("%w: turn listing", ErrReplyTooLarge)
 
+// validateThreadRecordIDs rejects raw invalid UTF-8 or lone UTF-16 surrogates
+// in any thread identity or lineage field before persisting a mirror record.
+func validateThreadRecordIDs(raw jsontext.Value) error {
+	var metaID struct {
+		ID             jsonutil.StrictString `json:"id"`
+		ParentThreadID jsonutil.StrictString `json:"parentThreadId"`
+		ForkedFromID   jsonutil.StrictString `json:"forkedFromId"`
+		Source         jsontext.Value        `json:"source"`
+	}
+	if err := jsonutil.Unmarshal(raw, &metaID); err != nil {
+		return err
+	}
+	if metaID.Source.Kind() != '{' {
+		return nil
+	}
+	var src struct {
+		SubAgent jsontext.Value `json:"subAgent"`
+	}
+	if err := jsonutil.Unmarshal(metaID.Source, &src); err != nil || src.SubAgent.Kind() != '{' {
+		return nil
+	}
+	var sub struct {
+		ThreadSpawn jsontext.Value `json:"thread_spawn"`
+	}
+	if err := jsonutil.Unmarshal(src.SubAgent, &sub); err != nil || sub.ThreadSpawn.Kind() != '{' {
+		return nil
+	}
+	var spawn struct {
+		ParentThreadID jsonutil.StrictString `json:"parent_thread_id"`
+	}
+	return jsonutil.Unmarshal(sub.ThreadSpawn, &spawn)
+}
+
 // fetchThreadPaged is fetchThread with an item page size; the pass uses one
 // item per page to retry after an oversized reply.
 func fetchThreadPaged(
@@ -94,10 +127,7 @@ func fetchThreadPaged(
 	next := st
 	var records []mirror.Record
 	if len(listing) > 0 {
-		var metaID struct {
-			ID jsonutil.StrictString `json:"id"`
-		}
-		if err := jsonutil.Unmarshal(listing, &metaID); err != nil {
+		if err := validateThreadRecordIDs(listing); err != nil {
 			return fetchResult{}, fmt.Errorf("%w: invalid thread identifier: %w", ErrProtocolChange, err)
 		}
 		records = append(records, mirror.Record{Kind: mirror.KindThread, FetchedAt: now, Data: listing})

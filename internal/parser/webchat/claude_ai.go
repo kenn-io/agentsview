@@ -39,15 +39,15 @@ type claudeAIMessage struct {
 // fields: tool_use has id, name, and input; tool_result has
 // tool_use_id, is_error, and content.
 type claudeAIBlock struct {
-	Type      string         `json:"type"`
-	Text      string         `json:"text"`
-	Thinking  string         `json:"thinking"`
-	ID        string         `json:"id"`
-	Name      string         `json:"name"`
-	Input     jsontext.Value `json:"input"`
-	ToolUseID string         `json:"tool_use_id"`
-	IsError   bool           `json:"is_error"`
-	Content   jsontext.Value `json:"content"`
+	Type      string                `json:"type"`
+	Text      string                `json:"text"`
+	Thinking  string                `json:"thinking"`
+	ID        jsonutil.StrictString `json:"id"`
+	Name      string                `json:"name"`
+	Input     jsontext.Value        `json:"input"`
+	ToolUseID jsonutil.StrictString `json:"tool_use_id"`
+	IsError   bool                  `json:"is_error"`
+	Content   jsontext.Value        `json:"content"`
 }
 
 // ClaudeAIExportParser is implemented by the Claude.ai import-only provider to
@@ -254,7 +254,7 @@ func claudeAIToolCall(b claudeAIBlock) (parser.ParsedToolCall, bool) {
 		input = "{}"
 	}
 	return parser.ParsedToolCall{
-		ToolUseID: b.ID,
+		ToolUseID: string(b.ID),
 		ToolName:  b.Name,
 		Category:  parser.NormalizeToolCategory(b.Name),
 		InputJSON: input,
@@ -267,12 +267,13 @@ func claudeAIToolCall(b claudeAIBlock) (parser.ParsedToolCall, bool) {
 // in the same assistant message, so only calls seen earlier in that
 // message are candidates. A result with no matching call is dropped.
 func attachClaudeAIToolResult(calls []parser.ParsedToolCall, b claudeAIBlock) {
-	if b.ToolUseID == "" {
+	toolUseID := string(b.ToolUseID)
+	if toolUseID == "" {
 		return
 	}
 	var call *parser.ParsedToolCall
 	for i := range calls {
-		if calls[i].ToolUseID == b.ToolUseID {
+		if calls[i].ToolUseID == toolUseID {
 			call = &calls[i]
 		}
 	}
@@ -284,7 +285,7 @@ func attachClaudeAIToolResult(calls []parser.ParsedToolCall, b claudeAIBlock) {
 		status = "errored"
 	}
 	call.ResultEvents = append(call.ResultEvents, parser.ParsedToolResultEvent{
-		ToolUseID: b.ToolUseID,
+		ToolUseID: toolUseID,
 		Source:    "tool_result",
 		Status:    status,
 		Content:   parser.DecodeContent(string(b.Content)),

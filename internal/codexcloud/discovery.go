@@ -12,11 +12,11 @@ import (
 
 // discoveryRow is the part of a listing row discovery reads.
 type discoveryRow struct {
-	ID             string         `json:"id"`
-	UpdatedAt      *float64       `json:"updatedAt"`
-	ThreadSource   string         `json:"threadSource"`
-	ParentThreadID string         `json:"parentThreadId"`
-	Source         jsontext.Value `json:"source"`
+	ID             jsonutil.StrictString `json:"id"`
+	UpdatedAt      *float64              `json:"updatedAt"`
+	ThreadSource   string                `json:"threadSource"`
+	ParentThreadID jsonutil.StrictString `json:"parentThreadId"`
+	Source         jsontext.Value        `json:"source"`
 }
 
 // subAgent reports a thread the monitor does not join until a probe shows
@@ -152,15 +152,16 @@ func (m *Monitor) discoverAccount(ctx context.Context, gates Gates, key AccountK
 			if err := jsonutil.Unmarshal(raw, &row); err != nil || row.ID == "" || row.UpdatedAt == nil {
 				return m.stopCapture(key, fmt.Errorf("%w: unreadable thread/list row", ErrProtocolChange))
 			}
+			rowID := string(row.ID)
 			updated := int64(math.Floor(*row.UpdatedAt))
 			if updated < cutoff {
 				recentToEnd = false
 				continue
 			}
-			if row.subAgent() || m.isJoined(key, row.ID) {
+			if row.subAgent() || m.isJoined(key, rowID) {
 				continue
 			}
-			end, err := m.check(ctx, conn, key, login, row.ID, updated)
+			end, err := m.check(ctx, conn, key, login, rowID, updated)
 			if err != nil || end {
 				return err
 			}

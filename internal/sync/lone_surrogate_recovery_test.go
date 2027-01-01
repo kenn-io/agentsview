@@ -583,6 +583,54 @@ func TestDamagedSessionIDsDoNotCollapseAcrossFiles(t *testing.T) {
 		assert.Equal(t, 0, stats.Synced)
 		assert.Equal(t, 2, stats.Failed)
 	})
+
+	t.Run("roocode", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		for i, suffix := range []string{`\ud83d`, `\ud83e`} {
+			taskDir := filepath.Join(root, "tasks", fmt.Sprintf("task-%d", i+1))
+			require.NoError(t, os.MkdirAll(taskDir, 0o755))
+			history := fmt.Sprintf(`{"id":"roo-%s","ts":1760000000000,"task":"prompt %d","workspace":"/workspace/project-a"}`, suffix, i+1)
+			require.NoError(t, os.WriteFile(filepath.Join(taskDir, "history_item.json"), []byte(history), 0o644))
+			msgs := fmt.Sprintf(`[{"ts":1760000000000,"type":"say","say":"text","text":"reply %d"}]`, i+1)
+			require.NoError(t, os.WriteFile(filepath.Join(taskDir, "ui_messages.json"), []byte(msgs), 0o644))
+		}
+
+		archive := dbtest.OpenTestDB(t)
+		eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+			Machine:   "local",
+			AgentDirs: map[parser.AgentType][]string{parser.AgentRooCode: {root}},
+		})
+		t.Cleanup(eng.Close)
+		stats := eng.SyncAll(ctx, nil)
+		assert.Equal(t, 0, stats.Synced)
+		assert.Equal(t, 2, stats.Failed)
+	})
+
+	t.Run("codebuff_subagents", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		sdir := filepath.Join(root, "project-a", "chats", "2026-10-01T10-00-00.000Z")
+		require.NoError(t, os.MkdirAll(sdir, 0o755))
+		chat := `[
+			{"id":"m1","variant":"user","content":"run agents","timestamp":"10:00"},
+			{"id":"m2","variant":"ai","content":"","timestamp":"10:01","blocks":[
+				{"type":"agent","agentId":"ag-\ud83d","agentType":"worker","agentName":"A","initialPrompt":"first","blocks":[{"type":"text","content":"out A"}]},
+				{"type":"agent","agentId":"ag-\ud83e","agentType":"worker","agentName":"B","initialPrompt":"second","blocks":[{"type":"text","content":"out B"}]}
+			]}
+		]`
+		require.NoError(t, os.WriteFile(filepath.Join(sdir, "chat-messages.json"), []byte(chat), 0o644))
+
+		archive := dbtest.OpenTestDB(t)
+		eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+			Machine:   "local",
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCodebuff: {root}},
+		})
+		t.Cleanup(eng.Close)
+		stats := eng.SyncAll(ctx, nil)
+		assert.Equal(t, 0, stats.Synced)
+		assert.Equal(t, 1, stats.Failed)
+	})
 }
 
 func TestRawToolArgumentsSanitizedToStrictJSON(t *testing.T) {
@@ -680,6 +728,58 @@ func TestRawToolArgumentsSanitizedToStrictJSON(t *testing.T) {
 		t.Cleanup(eng.Close)
 		require.Zero(t, eng.SyncAll(ctx, nil).Failed)
 		msgs, err := archive.GetAllMessages(ctx, "poolside:standalone_ps-tool-1")
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.True(t, jsontext.Value(msgs[1].ToolCalls[0].InputJSON).IsValid(), "got %q", msgs[1].ToolCalls[0].InputJSON)
+	})
+
+	t.Run("codebuff", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		sdir := filepath.Join(root, "project-a", "chats", "2026-10-01T10-00-00.000Z")
+		require.NoError(t, os.MkdirAll(sdir, 0o755))
+		chat := `[
+			{"id":"m1","variant":"user","content":"read","timestamp":"10:00"},
+			{"id":"m2","variant":"ai","content":"","timestamp":"10:01","blocks":[
+				{"type":"tool","toolName":"read_files","toolCallId":"tc1","input":{"path":"a\ud83db"}}
+			]}
+		]`
+		require.NoError(t, os.WriteFile(filepath.Join(sdir, "chat-messages.json"), []byte(chat), 0o644))
+
+		archive := dbtest.OpenTestDB(t)
+		eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+			Machine:   "local",
+			AgentDirs: map[parser.AgentType][]string{parser.AgentCodebuff: {root}},
+		})
+		t.Cleanup(eng.Close)
+		require.Zero(t, eng.SyncAll(ctx, nil).Failed)
+		msgs, err := archive.GetAllMessages(ctx, "codebuff:project-a:2026-10-01T10-00-00.000Z")
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.True(t, jsontext.Value(msgs[1].ToolCalls[0].InputJSON).IsValid(), "got %q", msgs[1].ToolCalls[0].InputJSON)
+	})
+
+	t.Run("opencodereview", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		rdir := filepath.Join(root, "project-a")
+		require.NoError(t, os.MkdirAll(rdir, 0o755))
+		lines := `{"type":"session_start","sessionId":"ocr-tool-1","timestamp":"2026-10-01T10:00:00Z","cwd":"/workspace/project-a","reviewMode":"diff"}` + "\n" +
+			`{"type":"llm_request","uuid":"req-1","timestamp":"2026-10-01T10:00:01Z","taskType":"main_task","filePath":"a.go","messages":[{"role":"user","content":"review"}]}` + "\n" +
+			`{"type":"llm_response","uuid":"res-1","timestamp":"2026-10-01T10:00:02Z","taskType":"main_task","filePath":"a.go","tool_calls":[{"id":"tc1","name":"read","arguments":{"path":"a\ud83db"}}]}` + "\n" +
+			`{"type":"session_end","timestamp":"2026-10-01T10:00:03Z"}` + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(rdir, "ocr-tool-1.jsonl"), []byte(lines), 0o644))
+
+		archive := dbtest.OpenTestDB(t)
+		eng := syncengine.NewEngine(ctx, archive, syncengine.EngineConfig{
+			Machine:   "local",
+			AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCodeReview: {root}},
+		})
+		t.Cleanup(eng.Close)
+		require.Zero(t, eng.SyncAll(ctx, nil).Failed)
+		msgs, err := archive.GetAllMessages(ctx, "opencodereview:ocr-tool-1")
 		require.NoError(t, err)
 		require.Len(t, msgs, 2)
 		require.Len(t, msgs[1].ToolCalls, 1)

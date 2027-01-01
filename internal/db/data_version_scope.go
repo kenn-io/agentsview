@@ -329,7 +329,7 @@ func transcriptMayContainInvalidUTF8(agent, path string) bool {
 	markerOverlap := max(0, 6*maxMarkerLen-1)
 	buf := make([]byte, readSize)
 	var utf8Tail []byte
-	var surrogateTail []byte
+	var surrogateScanner loneSurrogateScanner
 	var markerTail []byte
 	for {
 		n, err := f.Read(buf)
@@ -338,7 +338,7 @@ func transcriptMayContainInvalidUTF8(agent, path string) bool {
 		if err != nil && !eof {
 			return true
 		}
-		if len(chunk) > 0 || (eof && (len(utf8Tail) > 0 || len(surrogateTail) > 0)) {
+		if len(chunk) > 0 || (eof && len(utf8Tail) > 0) {
 			utf8Window := chunk
 			if len(utf8Tail) > 0 {
 				utf8Window = append(append([]byte(nil), utf8Tail...), chunk...)
@@ -351,34 +351,27 @@ func transcriptMayContainInvalidUTF8(agent, path string) bool {
 				return true
 			}
 			utf8Tail = append(utf8Tail[:0], utf8Window[checkEnd:]...)
-
-			surrogateWindow := chunk
-			if len(surrogateTail) > 0 {
-				surrogateWindow = append(append([]byte(nil), surrogateTail...), chunk...)
+		}
+		if len(chunk) > 0 && surrogateScanner.Feed(chunk) {
+			return true
+		}
+		if eof && surrogateScanner.Finish() {
+			return true
+		}
+		if len(markers) > 0 && len(chunk) > 0 {
+			markerWindow := chunk
+			if len(markerTail) > 0 {
+				markerWindow = append(append([]byte(nil), markerTail...), chunk...)
 			}
-			found, tailStart := containsLoneUTF16SurrogateEscape(surrogateWindow, eof)
-			if found {
-				return true
+			decoded := decodeASCIIUnicodeEscapes(markerWindow)
+			for _, marker := range markers {
+				if bytes.Contains(decoded, marker) {
+					return true
+				}
 			}
 			if !eof {
-				surrogateTail = append(surrogateTail[:0], surrogateWindow[tailStart:]...)
-			}
-
-			if len(markers) > 0 && len(chunk) > 0 {
-				markerWindow := chunk
-				if len(markerTail) > 0 {
-					markerWindow = append(append([]byte(nil), markerTail...), chunk...)
-				}
-				decoded := decodeASCIIUnicodeEscapes(markerWindow)
-				for _, marker := range markers {
-					if bytes.Contains(decoded, marker) {
-						return true
-					}
-				}
-				if !eof {
-					keep := min(len(markerWindow), markerOverlap)
-					markerTail = append(markerTail[:0], markerWindow[len(markerWindow)-keep:]...)
-				}
+				keep := min(len(markerWindow), markerOverlap)
+				markerTail = append(markerTail[:0], markerWindow[len(markerWindow)-keep:]...)
 			}
 		}
 		if eof {
@@ -403,89 +396,128 @@ func utf8BoundaryEnd(b []byte) int {
 	return len(b)
 }
 
-// containsLoneUTF16SurrogateEscape reports whether b contains a lone UTF-16
-// surrogate escape (\uD800-\uDFFF not forming a valid high+low pair), either
-// at the top JSON level (\uD83D) or nested inside JSON-encoded string values
-// (such as \\uD83D or \\\\uD83D in stringified tool arguments).
+type loneSurrogateState uint8
+
+const (
+	surrogateScanNormal loneSurrogateState = iota
+	surrogateScanHex
+	surrogateScanPairBS
+	surrogateScanPairU
+	surrogateScanLowHex
+)
+
+// loneSurrogateScanner streams transcript bytes in O(1) memory and reports
+// whether the stream contains a lone UTF-16 surrogate escape (\uD800-\uDFFF
+// not forming a valid high+low pair), either at the top JSON level (\uD83D)
+// or nested inside JSON-encoded string values (such as \\uD83D or \\\\uD83D
+// in stringified tool arguments), regardless of backslash run length or chunk
+// boundaries.
 //
 // For a run of k backslashes preceding uXXXX, the lowest set bit (k & -k) is
 // the backslash width of one escape at that JSON nesting depth (1 for top
 // level, 2 for 1-level nested JSON strings, 4 for 2-level, etc.), so a high
 // surrogate is paired only when immediately followed by the same escape width
-// and a low surrogate. When eof is false, it returns the start offset of any
-// trailing bytes that could complete an escape or pair across the next chunk.
-func containsLoneUTF16SurrogateEscape(b []byte, eof bool) (bool, int) {
-	const maxNestedBackslashes = 16
-	for i := 0; i < len(b); {
-		if b[i] != '\\' {
-			i++
-			continue
-		}
-		start := i
-		for i < len(b) && b[i] == '\\' {
-			i++
-		}
-		k := i - start
-		if i >= len(b) {
-			if eof || k > maxNestedBackslashes {
-				return false, len(b)
-			}
-			return false, start
-		}
-		if b[i] != 'u' {
-			i++
-			continue
-		}
-		if i+5 > len(b) {
-			if eof || k > maxNestedBackslashes {
-				return false, len(b)
-			}
-			return false, start
-		}
-		kind := surrogateEscapeKind(b[i-1:])
-		if kind == 0 {
-			i++
-			continue
-		}
-		if kind == 1 {
-			need := k & -k
-			next := i + 5
-			if next+need+5 > len(b) {
-				if eof {
-					return true, 0
-				}
-				if k > maxNestedBackslashes {
-					return true, 0
-				}
-				return false, start
-			}
-			paired := true
-			for j := range need {
-				if b[next+j] != '\\' {
-					paired = false
-					break
-				}
-			}
-			if paired && surrogateEscapeKind(b[next+need-1:]) == 2 {
-				i = next + need + 5
-				continue
-			}
-		}
-		return true, 0
-	}
-	return false, len(b)
+// and a low surrogate.
+type loneSurrogateScanner struct {
+	state   loneSurrogateState
+	bsCount uint64
+	wantBS  uint64
+	gotBS   uint64
+	hexLen  uint8
+	hex     [4]byte
 }
 
-// surrogateEscapeKind returns 1 for a high surrogate (\uD800-\uDBFF), 2 for a
-// low surrogate (\uDC00-\uDFFF), or 0 otherwise.
-func surrogateEscapeKind(b []byte) int {
-	if len(b) < 6 || b[0] != '\\' || b[1] != 'u' {
+func (s *loneSurrogateScanner) Feed(b []byte) bool {
+	for _, c := range b {
+		switch s.state {
+		case surrogateScanNormal:
+			if c == '\\' {
+				s.bsCount++
+				continue
+			}
+			if c == 'u' && s.bsCount > 0 {
+				s.state = surrogateScanHex
+				s.hexLen = 0
+				continue
+			}
+			s.bsCount = 0
+
+		case surrogateScanHex:
+			if !isHexDigit(c) {
+				s.state = surrogateScanNormal
+				if c == '\\' {
+					s.bsCount = 1
+				} else {
+					s.bsCount = 0
+				}
+				continue
+			}
+			s.hex[s.hexLen] = c
+			s.hexLen++
+			if s.hexLen < 4 {
+				continue
+			}
+			switch surrogateHexKind(s.hex) {
+			case 1:
+				s.wantBS = s.bsCount & -s.bsCount
+				s.gotBS = 0
+				s.bsCount = 0
+				s.state = surrogateScanPairBS
+			case 2:
+				return true
+			default:
+				s.bsCount = 0
+				s.state = surrogateScanNormal
+			}
+
+		case surrogateScanPairBS:
+			if c != '\\' {
+				return true
+			}
+			s.gotBS++
+			if s.gotBS == s.wantBS {
+				s.state = surrogateScanPairU
+			}
+
+		case surrogateScanPairU:
+			if c != 'u' {
+				return true
+			}
+			s.hexLen = 0
+			s.state = surrogateScanLowHex
+
+		case surrogateScanLowHex:
+			if !isHexDigit(c) {
+				return true
+			}
+			s.hex[s.hexLen] = c
+			s.hexLen++
+			if s.hexLen < 4 {
+				continue
+			}
+			if surrogateHexKind(s.hex) != 2 {
+				return true
+			}
+			s.bsCount = 0
+			s.state = surrogateScanNormal
+		}
+	}
+	return false
+}
+
+func (s *loneSurrogateScanner) Finish() bool {
+	return s.state == surrogateScanPairBS ||
+		s.state == surrogateScanPairU ||
+		s.state == surrogateScanLowHex
+}
+
+// surrogateHexKind returns 1 for a high surrogate (D800-DBFF), 2 for a low
+// surrogate (DC00-DFFF), or 0 otherwise. Callers verify all 4 bytes are hex.
+func surrogateHexKind(hex [4]byte) int {
+	if hex[0] != 'd' && hex[0] != 'D' {
 		return 0
 	}
-	if (b[2] != 'd' && b[2] != 'D') || !isHexDigit(b[4]) || !isHexDigit(b[5]) {
-		return 0
-	}
-	switch b[3] {
+	switch hex[1] {
 	case '8', '9', 'a', 'b', 'A', 'B':
 		return 1
 	case 'c', 'd', 'e', 'f', 'C', 'D', 'E', 'F':

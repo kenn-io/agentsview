@@ -43,12 +43,12 @@ const coworkIDPrefix = "cowork:"
 // coworkMeta holds the fields of a local_<uuid>.json metadata file that
 // enrich the parsed session.
 type coworkMeta struct {
-	SessionID           string   `json:"sessionId"`
-	CliSessionID        string   `json:"cliSessionId"`
-	Title               string   `json:"title"`
-	UserSelectedFolders []string `json:"userSelectedFolders"`
-	CreatedAt           int64    `json:"createdAt"`      // epoch milliseconds
-	LastActivityAt      int64    `json:"lastActivityAt"` // epoch milliseconds
+	SessionID           jsonutil.StrictString `json:"sessionId"`
+	CliSessionID        jsonutil.StrictString `json:"cliSessionId"`
+	Title               string                `json:"title"`
+	UserSelectedFolders []string              `json:"userSelectedFolders"`
+	CreatedAt           int64                 `json:"createdAt"`      // epoch milliseconds
+	LastActivityAt      int64                 `json:"lastActivityAt"` // epoch milliseconds
 }
 
 // readCoworkMeta reads a local_<uuid>.json metadata file. Missing or
@@ -243,16 +243,17 @@ func walkCoworkSessions(root string, fn func(transcriptPath string)) {
 			if meta.CliSessionID == "" {
 				return nil
 			}
+			cliSessionID := string(meta.CliSessionID)
 			sessionDir := strings.TrimSuffix(path, ".json")
 			main, encDir := resolveCoworkSession(
-				sessionDir, meta.CliSessionID,
+				sessionDir, cliSessionID,
 			)
 			if main == "" {
 				return nil
 			}
 			fn(main)
 			for _, sub := range coworkSubagentTranscripts(
-				encDir, meta.CliSessionID,
+				encDir, cliSessionID,
 			) {
 				fn(sub)
 			}

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
@@ -1567,7 +1568,7 @@ func TestParseRooCodeSessionNewTaskSubagentLink(t *testing.T) {
 		TokensIn:  100,
 		TokensOut: 200,
 		Workspace: "/Users/test/project",
-		ChildIDs:  []string{childID1, childID2},
+		ChildIDs:  []jsonutil.StrictString{jsonutil.StrictString(childID1), jsonutil.StrictString(childID2)},
 	}
 	historyJSON, err := json.Marshal(historyItem)
 	require.NoError(t, err)
@@ -1681,7 +1682,7 @@ func TestParseRooCodeSessionSubtaskResultResolvesNewTask(t *testing.T) {
 		TokensIn:  100,
 		TokensOut: 200,
 		Workspace: "/Users/test/project",
-		ChildIDs:  []string{childID},
+		ChildIDs:  []jsonutil.StrictString{jsonutil.StrictString(childID)},
 		Status:    "completed",
 	}
 	historyJSON, err := json.Marshal(historyItem)
@@ -1767,8 +1768,8 @@ func TestParseRooCodeSessionCompletedByChildResolvesNewTask(t *testing.T) {
 		TokensIn:           100,
 		TokensOut:          200,
 		Workspace:          "/Users/test/project",
-		ChildIDs:           []string{childID},
-		CompletedByChildID: childID,
+		ChildIDs:           []jsonutil.StrictString{jsonutil.StrictString(childID)},
+		CompletedByChildID: jsonutil.StrictString(childID),
 		Status:             "completed",
 	}
 	historyJSON, err := json.Marshal(historyItem)
@@ -1894,7 +1895,7 @@ func TestParseRooCodeSessionNewTaskBoundsCheck(t *testing.T) {
 		TokensIn:  10,
 		TokensOut: 5,
 		Workspace: "/Users/test/project",
-		ChildIDs:  []string{"only-child"},
+		ChildIDs:  []jsonutil.StrictString{"only-child"},
 	}
 	historyJSON, err := json.Marshal(historyItem)
 	require.NoError(t, err)
@@ -2533,7 +2534,7 @@ func TestParseRooCodeSessionResultBearingReadToolsComplete(t *testing.T) {
 			require.NoError(t, os.MkdirAll(taskDir, 0o755))
 
 			historyItem := rooCodeHistoryItem{
-				ID:        "test-" + tt.name,
+				ID:        jsonutil.StrictString("test-" + tt.name),
 				Number:    1,
 				Timestamp: 1688836851000,
 				Task:      tt.name + " result test",
@@ -3759,7 +3760,7 @@ func TestParseRooCodeSessionChildIDsSkipFailedNewTask(t *testing.T) {
 		Timestamp: 1688836851000,
 		Task:      "Child ID skip test",
 		Workspace: "/Users/test/project",
-		ChildIDs:  []string{"child-b"},
+		ChildIDs:  []jsonutil.StrictString{"child-b"},
 	}
 	historyJSON, err := json.Marshal(historyItem)
 	require.NoError(t, err)

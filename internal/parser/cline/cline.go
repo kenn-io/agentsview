@@ -24,20 +24,20 @@ import (
 )
 
 type clineSessionMetadata struct {
-	Version       int              `json:"version,omitempty"`
-	SessionID     string           `json:"session_id"`
-	Source        string           `json:"source,omitempty"`
-	StartedAt     string           `json:"started_at,omitempty"`
-	EndedAt       string           `json:"ended_at,omitempty"`
-	ExitCode      *int             `json:"exit_code,omitempty"`
-	Status        string           `json:"status,omitempty"`
-	Interactive   bool             `json:"interactive,omitempty"`
-	Provider      string           `json:"provider,omitempty"`
-	Model         string           `json:"model,omitempty"`
-	Cwd           string           `json:"cwd,omitempty"`
-	WorkspaceRoot string           `json:"workspace_root,omitempty"`
-	Prompt        string           `json:"prompt,omitempty"`
-	Metadata      clineMetadataObj `json:"metadata,omitempty"`
+	Version       int                   `json:"version,omitempty"`
+	SessionID     jsonutil.StrictString `json:"session_id"`
+	Source        string                `json:"source,omitempty"`
+	StartedAt     string                `json:"started_at,omitempty"`
+	EndedAt       string                `json:"ended_at,omitempty"`
+	ExitCode      *int                  `json:"exit_code,omitempty"`
+	Status        string                `json:"status,omitempty"`
+	Interactive   bool                  `json:"interactive,omitempty"`
+	Provider      string                `json:"provider,omitempty"`
+	Model         string                `json:"model,omitempty"`
+	Cwd           string                `json:"cwd,omitempty"`
+	WorkspaceRoot string                `json:"workspace_root,omitempty"`
+	Prompt        string                `json:"prompt,omitempty"`
+	Metadata      clineMetadataObj      `json:"metadata,omitempty"`
 }
 
 type clineMetadataObj struct {
@@ -62,22 +62,22 @@ type clineUsageObj struct {
 }
 
 type clineMessagesFile struct {
-	Version   int               `json:"version,omitempty"`
-	UpdatedAt string            `json:"updated_at,omitempty"`
-	Agent     string            `json:"agent,omitempty"`
-	SessionID string            `json:"sessionId,omitempty"`
-	TaskType  string            `json:"taskType,omitempty"`
-	Origin    *clineOriginObj   `json:"origin,omitempty"`
-	Messages  []clineRawMessage `json:"messages"`
+	Version   int                   `json:"version,omitempty"`
+	UpdatedAt string                `json:"updated_at,omitempty"`
+	Agent     string                `json:"agent,omitempty"`
+	SessionID jsonutil.StrictString `json:"sessionId,omitempty"`
+	TaskType  string                `json:"taskType,omitempty"`
+	Origin    *clineOriginObj       `json:"origin,omitempty"`
+	Messages  []clineRawMessage     `json:"messages"`
 }
 
 type clineOriginObj struct {
-	Source         string `json:"source,omitempty"`
-	Mode           string `json:"mode,omitempty"`
-	SessionID      string `json:"sessionId,omitempty"`
-	ParentThreadID string `json:"parentThreadId,omitempty"`
-	Subagent       string `json:"subagent,omitempty"`
-	Version        string `json:"version,omitempty"`
+	Source         string                `json:"source,omitempty"`
+	Mode           string                `json:"mode,omitempty"`
+	SessionID      jsonutil.StrictString `json:"sessionId,omitempty"`
+	ParentThreadID jsonutil.StrictString `json:"parentThreadId,omitempty"`
+	Subagent       string                `json:"subagent,omitempty"`
+	Version        string                `json:"version,omitempty"`
 }
 
 type clineRawMessage struct {
@@ -199,7 +199,7 @@ func parseClineSessionWithTeammates(
 	if baseName != canonicalID {
 		return nil, fmt.Errorf("cline metadata filename %q does not match directory %q", filepath.Base(cleanMetaPath), canonicalID)
 	}
-	if meta.SessionID != "" && meta.SessionID != canonicalID {
+	if meta.SessionID != "" && string(meta.SessionID) != canonicalID {
 		return nil, fmt.Errorf("cline metadata session_id %q does not match canonical id %q", meta.SessionID, canonicalID)
 	}
 
@@ -318,7 +318,7 @@ func parseClineSessionWithTeammates(
 		EndedAt:          endedAt,
 		MessageCount:     len(parsedMessages),
 		UserMessageCount: userMsgCount,
-		SourceSessionID:  meta.SessionID,
+		SourceSessionID:  string(meta.SessionID),
 		SourceVersion:    "cline-session-v1",
 		File:             fileInfo,
 	}
@@ -749,9 +749,9 @@ func clineTeammateSessionID(
 ) string {
 	fallback := parentSessionID + "__teamtask__" +
 		strings.TrimSuffix(filename, ".messages.json")
-	candidate := rawFile.SessionID
+	candidate := string(rawFile.SessionID)
 	if candidate == "" && rawFile.Origin != nil {
-		candidate = rawFile.Origin.SessionID
+		candidate = string(rawFile.Origin.SessionID)
 	}
 	rest, ok := strings.CutPrefix(candidate, parentSessionID+"__teamtask__")
 	if !ok || rest == "" {
@@ -871,11 +871,11 @@ func parseClineTeammates(
 		}
 		parentLink := parentFullID
 		if rawFile.Origin != nil && rawFile.Origin.ParentThreadID != "" {
-			parentLink = string(parser.AgentCline) + ":" + rawFile.Origin.ParentThreadID
+			parentLink = string(parser.AgentCline) + ":" + string(rawFile.Origin.ParentThreadID)
 		}
-		sourceSessionID := rawFile.SessionID
+		sourceSessionID := string(rawFile.SessionID)
 		if sourceSessionID == "" && rawFile.Origin != nil {
-			sourceSessionID = rawFile.Origin.SessionID
+			sourceSessionID = string(rawFile.Origin.SessionID)
 		}
 		if sourceSessionID == "" {
 			sourceSessionID = rawSessionID

@@ -59,3 +59,89 @@ func TestParseClaudeAIExport_LoneSurrogateDoesNotAbortImport(t *testing.T) {
 	assert.Equal(t, "Cut emoji \ufffd here", results[1].Messages[0].Content)
 	assert.Equal(t, "Third chat", results[2].Session.SessionName)
 }
+
+func TestWebchatParsersRejectDamagedInternalIdentifiers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("chatgpt_damaged_message_id", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte(`{
+			"conversation_id": "11111111-1111-4111-8111-111111111111",
+			"title": "Chat",
+			"current_node": "n2",
+			"mapping": {
+				"n1": {"id": "n1", "parent": null, "children": ["n2"], "message": {"id": "m-\ud83d", "author": {"role": "user"}, "content": {"content_type": "text", "parts": ["hi"]}}},
+				"n2": {"id": "n2", "parent": "n1", "children": [], "message": {"id": "m-\ud83e", "author": {"role": "assistant"}, "content": {"content_type": "text", "parts": ["hello"]}}}
+			}
+		}`)
+		_, err := ParseChatGPTConversation(raw)
+		require.Error(t, err)
+	})
+
+	t.Run("claude_ai_damaged_tool_use_ids", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte(`{
+			"uuid": "11111111-1111-4111-8111-111111111111",
+			"name": "Chat",
+			"created_at": "2026-10-01T10:00:00Z",
+			"updated_at": "2026-10-01T10:00:05Z",
+			"current_leaf_message_uuid": "m2",
+			"chat_messages": [
+				{"uuid": "m1", "parent_message_uuid": "00000000-0000-4000-8000-000000000000", "sender": "human", "text": "go", "created_at": "2026-10-01T10:00:00Z"},
+				{"uuid": "m2", "parent_message_uuid": "m1", "sender": "assistant", "created_at": "2026-10-01T10:00:02Z", "content": [
+					{"type": "tool_use", "id": "tu-\ud83d", "name": "write_file", "input": {"path": "a.txt"}},
+					{"type": "tool_result", "tool_use_id": "tu-\ud83e", "content": "read output"}
+				]}
+			]
+		}`)
+		_, err := ParseClaudeAIDetail(raw)
+		require.Error(t, err)
+	})
+
+	t.Run("grok_damaged_response_ids", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte(`{
+			"id": "11111111-1111-4111-8111-111111111111",
+			"title": "Grok",
+			"modify_time": "2026-10-01T10:00:05Z",
+			"responses": {
+				"responses": [
+					{"responseId": "r-\ud83d", "parentResponseId": "", "sender": "human", "message": "hi", "createTime": "2026-10-01T10:00:00Z"},
+					{"responseId": "r-2", "parentResponseId": "r-\ud83e", "sender": "assistant", "message": "hello", "createTime": "2026-10-01T10:00:02Z"}
+				]
+			}
+		}`)
+		_, err := ParseGrokWebConversation(raw)
+		require.Error(t, err)
+	})
+
+	t.Run("gemini_damaged_draft_and_turn_ids", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte(`{
+			"id": "c_1111111111111111",
+			"title": "Gemini",
+			"updated_at": [1760000000, 0],
+			"turns": [
+				[
+					[
+						["c_1111111111111111", "t-1"],
+						null,
+						[["hi"]],
+						[
+							[
+								["d-\ud83d", ["draft one"]],
+								["d-2", ["draft two"]]
+							],
+							null, null, null, null, null, null, null, null,
+							"d-\ud83e"
+						],
+						null,
+						[1760000000, 0]
+					]
+				]
+			]
+		}`)
+		_, err := ParseGeminiAppsWebConversation(raw)
+		require.Error(t, err)
+	})
+}

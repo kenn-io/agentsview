@@ -20,9 +20,9 @@ import (
 // declared, so decoded messages stay small even though each AI message's
 // metadata.runState embeds the full project context.
 type codebuffWireMessage struct {
-	ID      string `json:"id"`
-	Variant string `json:"variant"`
-	Content string `json:"content"`
+	ID      jsonutil.StrictString `json:"id"`
+	Variant string                `json:"variant"`
+	Content string                `json:"content"`
 	// Timestamp is a locale-formatted hour and minute; the date comes from
 	// the session directory (see parseCodebuffTimestamp).
 	Timestamp string `json:"timestamp"`
@@ -121,11 +121,11 @@ type codebuffWireBlock struct {
 	AgentName string `json:"agentName"`
 	// AgentID is required and unique within a transcript upstream
 	// (cli/src/types/chat.ts).
-	AgentID       string              `json:"agentId"`
-	Status        string              `json:"status"`
-	Params        jsontext.Value      `json:"params"`
-	InitialPrompt string              `json:"initialPrompt"`
-	Blocks        []codebuffWireBlock `json:"blocks"`
+	AgentID       jsonutil.StrictString `json:"agentId"`
+	Status        string                `json:"status"`
+	Params        jsontext.Value        `json:"params"`
+	InitialPrompt string                `json:"initialPrompt"`
+	Blocks        []codebuffWireBlock   `json:"blocks"`
 
 	// mode-divider
 	Mode string `json:"mode"`
@@ -254,12 +254,12 @@ func codebuffSubagentKey(agentID string) string {
 func (s *codebuffSubagentSink) collect(
 	b *codebuffWireBlock, ts time.Time, parentID string,
 ) (string, error) {
-	id := s.allocate(b.AgentID)
+	id := s.allocate(string(b.AgentID))
 	idx := len(s.out)
 	s.out = append(s.out, codebuffSubagent{
 		ID:        id,
 		ParentID:  parentID,
-		AgentID:   b.AgentID,
+		AgentID:   string(b.AgentID),
 		AgentType: b.AgentType,
 		AgentName: b.AgentName,
 		Timestamp: ts,
@@ -330,6 +330,9 @@ func decodeCodebuffMessages(
 		}
 		var m codebuffWireMessage
 		if err := jsonutil.Unmarshal(raw, &m); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return codebuffTranscript{}, fmt.Errorf("decode chat-messages: %w", err)
+			}
 			// A valid element that is not a message object is skipped.
 			continue
 		}
@@ -536,7 +539,7 @@ func appendCodebuffWireMessage(
 		// An AI message is a billing turn even when nothing rendered.
 		if len(m.Credits) > 0 {
 			t.TurnFacts = append(t.TurnFacts, codebuffTurnFact{
-				MessageID:  m.ID,
+				MessageID:  string(m.ID),
 				Ordinal:    firstOrdinal,
 				Timestamp:  ts,
 				CreditsRaw: strings.TrimSpace(string(m.Credits)),
@@ -850,7 +853,7 @@ func codebuffBlockMessages(
 			}
 
 			tc := parser.ParsedToolCall{
-				ToolUseID:         block.AgentID,
+				ToolUseID:         string(block.AgentID),
 				ToolName:          block.AgentType,
 				Category:          "Task",
 				InputJSON:         string(inputJSON),
@@ -864,7 +867,7 @@ func codebuffBlockMessages(
 				quoted, err := jsonutil.Marshal(block.Content)
 				if err == nil {
 					toolResults = append(toolResults, parser.ParsedToolResult{
-						ToolUseID:     block.AgentID,
+						ToolUseID:     string(block.AgentID),
 						ContentRaw:    string(quoted),
 						ContentLength: len(block.Content),
 					})
@@ -980,7 +983,7 @@ func parseCodebuffWireToolCall(b *codebuffWireBlock) *parser.ParsedToolCall {
 	}
 	inputJSON := ""
 	if len(b.Input) > 0 && string(b.Input) != "null" {
-		inputJSON = string(b.Input)
+		inputJSON = jsonutil.SanitizeRawJSON(b.Input)
 	}
 	return &parser.ParsedToolCall{
 		ToolUseID: b.ToolCallID,

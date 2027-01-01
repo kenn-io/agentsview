@@ -19,28 +19,28 @@ import (
 )
 
 type evenerHeader struct {
-	Kind             string         `json:"kind"`
-	FormatVersion    int            `json:"format_version"`
-	SessionID        string         `json:"session_id"`
-	ParentSessionID  string         `json:"parent_session_id"`
-	ParentToolCallID string         `json:"parent_tool_call_id"`
-	CreatedAt        time.Time      `json:"created_at"`
-	ProfileID        string         `json:"profile_id"`
-	Model            string         `json:"model"`
-	WorkingDir       string         `json:"working_dir"`
-	BuildVersion     string         `json:"build_version"`
-	Depth            int            `json:"depth"`
-	SystemPrompt     string         `json:"system_prompt"`
-	Task             string         `json:"task"`
-	AgentTasks       jsontext.Value `json:"agent_tasks"`
+	Kind             string                `json:"kind"`
+	FormatVersion    int                   `json:"format_version"`
+	SessionID        jsonutil.StrictString `json:"session_id"`
+	ParentSessionID  jsonutil.StrictString `json:"parent_session_id"`
+	ParentToolCallID string                `json:"parent_tool_call_id"`
+	CreatedAt        time.Time             `json:"created_at"`
+	ProfileID        string                `json:"profile_id"`
+	Model            string                `json:"model"`
+	WorkingDir       string                `json:"working_dir"`
+	BuildVersion     string                `json:"build_version"`
+	Depth            int                   `json:"depth"`
+	SystemPrompt     string                `json:"system_prompt"`
+	Task             string                `json:"task"`
+	AgentTasks       jsontext.Value        `json:"agent_tasks"`
 }
 
 type evenerMeta struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	ParentSessionID string `json:"parent_session_id"`
-	DivergenceTurn  int    `json:"divergence_turn"`
-	IsSubagent      bool   `json:"is_subagent"`
+	ID              jsonutil.StrictString `json:"id"`
+	Name            string                `json:"name"`
+	ParentSessionID jsonutil.StrictString `json:"parent_session_id"`
+	DivergenceTurn  int                   `json:"divergence_turn"`
+	IsSubagent      bool                  `json:"is_subagent"`
 }
 
 type evenerTurn struct {
@@ -119,11 +119,11 @@ func parseEvenerSession(ctx context.Context, path, machine string) (*parser.Pars
 		return nil, nil, err
 	}
 	h := transcript.header
-	parentID := h.ParentSessionID
+	parentID := string(h.ParentSessionID)
 	if meta.ParentSessionID != "" {
-		parentID = meta.ParentSessionID
+		parentID = string(meta.ParentSessionID)
 	}
-	sess := &parser.ParsedSession{ID: "evener:" + h.SessionID, Agent: parser.AgentEvener, Machine: machine, Cwd: h.WorkingDir, SourceVersion: h.BuildVersion, StartedAt: h.CreatedAt, File: transcript.file, IsTruncated: transcript.truncated, SessionName: meta.Name, SessionNamePresent: metaPresent}
+	sess := &parser.ParsedSession{ID: "evener:" + string(h.SessionID), Agent: parser.AgentEvener, Machine: machine, Cwd: h.WorkingDir, SourceVersion: h.BuildVersion, StartedAt: h.CreatedAt, File: transcript.file, IsTruncated: transcript.truncated, SessionName: meta.Name, SessionNamePresent: metaPresent}
 	sess.Project = parser.ExtractProjectFromCwdWithBranchContext(ctx, h.WorkingDir, "")
 	if parentID != "" {
 		sess.ParentSessionID = "evener:" + parentID
@@ -316,7 +316,7 @@ func readEvenerTranscript(ctx context.Context, path string) (evenerTranscript, e
 			if out.header.Kind != "header" || out.header.FormatVersion != 2 {
 				return out, errors.New("unsupported Evener transcript: require semantic format_version 2")
 			}
-			if out.header.SessionID == "" || filepath.Base(path) != out.header.SessionID+".transcript.jsonl" {
+			if out.header.SessionID == "" || filepath.Base(path) != string(out.header.SessionID)+".transcript.jsonl" {
 				return out, errors.New("evener filename and header identity disagree")
 			}
 			headerSeen = true
@@ -555,8 +555,8 @@ func evenerParentTranscriptPath(path string) (string, error) {
 }
 
 func evenerForkParentPath(path string, meta evenerMeta) string {
-	id := meta.ParentSessionID
-	if meta.DivergenceTurn <= 1 || id == meta.ID || !EvenerSafeID(id) {
+	id := string(meta.ParentSessionID)
+	if meta.DivergenceTurn <= 1 || id == string(meta.ID) || !EvenerSafeID(id) {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(path), id+".transcript.jsonl")
@@ -582,7 +582,7 @@ func readEvenerMeta(path string) (evenerMeta, bool, error) {
 	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return meta, true, fmt.Errorf("decode Evener metadata: %w", err)
 	}
-	if meta.ID == "" || filepath.Base(path) != meta.ID+".transcript.jsonl" {
+	if meta.ID == "" || filepath.Base(path) != string(meta.ID)+".transcript.jsonl" {
 		return meta, true, errors.New("evener metadata identity does not match transcript")
 	}
 	return meta, true, nil

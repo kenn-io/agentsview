@@ -23,11 +23,11 @@ const (
 
 // kiroMeta holds fields from the companion .json metadata file.
 type kiroMeta struct {
-	SessionID string `json:"session_id"`
-	Cwd       string `json:"cwd"`
-	Title     string `json:"title"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	SessionID jsonutil.StrictString `json:"session_id"`
+	Cwd       string                `json:"cwd"`
+	Title     string                `json:"title"`
+	CreatedAt string                `json:"created_at"`
+	UpdatedAt string                `json:"updated_at"`
 }
 
 // discoverLegacyJSONL finds all .jsonl session files under a Kiro
@@ -88,7 +88,7 @@ func (s kiroSourceSet) legacySourceFile(sessionsDir, rawID string) string {
 func KiroSessionIDFromPath(jsonlPath string) string {
 	if meta := loadKiroMeta(jsonlPath); meta != nil &&
 		meta.SessionID != "" {
-		return meta.SessionID
+		return string(meta.SessionID)
 	}
 	return strings.TrimSuffix(filepath.Base(jsonlPath), ".jsonl")
 }
@@ -241,7 +241,7 @@ func (p *kiroProvider) parseLegacySessionContext(
 
 	if meta != nil {
 		if meta.SessionID != "" {
-			sessionID = meta.SessionID
+			sessionID = string(meta.SessionID)
 		}
 		cwd = meta.Cwd
 		if cwd != "" {

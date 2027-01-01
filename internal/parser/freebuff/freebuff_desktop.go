@@ -517,7 +517,7 @@ func parseFreebuffDesktopCost(raw jsontext.Value) (money.Money, bool) {
 }
 
 func freebuffDesktopRawJSON(raw jsontext.Value) string {
-	text := strings.TrimSpace(string(raw))
+	text := jsonutil.SanitizeRawJSON(raw)
 	if text == "" || text == "null" {
 		return ""
 	}

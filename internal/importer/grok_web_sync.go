@@ -52,9 +52,9 @@ type grokListPage struct {
 // the title and update time are decoded separately so an unexpected value
 // there does not drop the chat.
 type grokListEntry struct {
-	ConversationID string         `json:"conversationId"`
-	Title          jsontext.Value `json:"title"`
-	ModifyTime     jsontext.Value `json:"modifyTime"`
+	ConversationID jsonutil.StrictString `json:"conversationId"`
+	Title          jsontext.Value        `json:"title"`
+	ModifyTime     jsontext.Value        `json:"modifyTime"`
 }
 
 type grokChat struct {
@@ -67,10 +67,10 @@ type grokChat struct {
 // a JSON object or has no valid chat ID.
 func grokListChat(item jsontext.Value) (grokChat, bool) {
 	var entry grokListEntry
-	if jsonutil.Unmarshal(item, &entry) != nil || !webchat.ValidGrokWebID(entry.ConversationID) {
+	if jsonutil.Unmarshal(item, &entry) != nil || !webchat.ValidGrokWebID(string(entry.ConversationID)) {
 		return grokChat{}, false
 	}
-	chat := grokChat{ConversationID: entry.ConversationID}
+	chat := grokChat{ConversationID: string(entry.ConversationID)}
 	_ = jsonutil.Unmarshal(entry.Title, &chat.Title)
 	_ = jsonutil.Unmarshal(entry.ModifyTime, &chat.ModifyTime)
 	return chat, true

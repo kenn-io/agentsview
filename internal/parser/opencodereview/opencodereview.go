@@ -527,7 +527,10 @@ func openCodeReviewArguments(raw jsontext.Value) string {
 	}
 	var text string
 	if jsonutil.Unmarshal(raw, &text) == nil {
+		if inner := jsontext.Value(text); jsonutil.IsValid(inner) {
+			return jsonutil.SanitizeRawJSON(inner)
+		}
 		return text
 	}
-	return string(raw)
+	return jsonutil.SanitizeRawJSON(raw)
 }
