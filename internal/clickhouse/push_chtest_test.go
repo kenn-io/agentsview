@@ -1255,6 +1255,12 @@ func TestPushRespectsSnapshotOwnershipDuringInterruptedLegacyAdoption(t *testing
 	// Conversely, if THIS archive published its own adoption snapshot before
 	// crashing and the user then renamed the machine, retrying must recognize
 	// this archive's snapshot ownership and finish adopting the session.
+	// Synchronously delete the previously pushed fixtureBetaID rows first so
+	// their higher push_version does not shadow the lower-version legacy fixture.
+	_, err = conn.ExecContext(ctx, "DELETE FROM sessions WHERE id = ? SETTINGS mutations_sync = 1", fixtureBetaID)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, "DELETE FROM "+usageSessionSnapshotTable+" WHERE id = ? SETTINGS mutations_sync = 1", fixtureBetaID)
+	require.NoError(t, err)
 	_, err = conn.ExecContext(ctx,
 		"INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, source_archive_id, push_version) VALUES (?, 'beta', 'old-machine-name', 'claude', 1, 1, '', 1)",
 		fixtureBetaID)
@@ -1264,10 +1270,16 @@ func TestPushRespectsSnapshotOwnershipDuringInterruptedLegacyAdoption(t *testing
 		fixtureBetaID, syncB.archiveID)
 	require.NoError(t, err)
 
+	var preOwner, preMachine string
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT source_archive_id, machine FROM sessions WHERE id = ?", fixtureBetaID).Scan(&preOwner, &preMachine))
+	require.Empty(t, preOwner, "interrupted-adoption fixture must start with an empty session owner")
+	require.Equal(t, "old-machine-name", preMachine)
+
 	syncRenamed, err := New(ctx, target, localB, "renamed-machine", storage.PusherOptions{})
 	require.NoError(t, err)
 	t.Cleanup(func() { syncRenamed.Close() })
-	resRetry, err := syncRenamed.Push(ctx, true, nil)
+	resRetry, err := syncRenamed.PushWithOptions(ctx, storage.PushOptions{Full: true}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, resRetry.SkippedConflicts, "only archive-adopting-a's fixtureAlphaID conflicts")
 	var betaOwner, betaMachine string

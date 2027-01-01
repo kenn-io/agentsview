@@ -687,8 +687,8 @@ const currentSessionRowSQL = `stored_message_count IS NOT NULL AND dashboard_fac
 // mirrorSession is what the mirror's session row records about the rows a
 // push wrote for the session.
 type mirrorSession struct {
-	fingerprint, contentFingerprint, archiveID, machine string
-	contentVersion, rowsVersion                         uint64
+	fingerprint, contentFingerprint, archiveID, snapshotArchiveID, machine string
+	contentVersion, rowsVersion                                            uint64
 	// hashes are the message row hashes of the storedMessages messages the
 	// mirror holds.
 	hashes         messageRowHashes
@@ -697,6 +697,17 @@ type mirrorSession struct {
 	// count, dashboard facts at dashboardFactsVersion, and a content
 	// fingerprint.
 	rowCurrent bool
+}
+
+// effectiveArchiveID returns the archive owning this mirror session: the
+// recorded sessions.source_archive_id when present, falling back to
+// usage_session_snapshots.source_archive_id when a push or adoption was
+// interrupted before its sessions row landed.
+func (m mirrorSession) effectiveArchiveID() string {
+	if m.archiveID != "" {
+		return m.archiveID
+	}
+	return m.snapshotArchiveID
 }
 
 // isForeignSessionOwner reports whether a mirror session row belongs to a
@@ -728,7 +739,7 @@ func planSessionWrite(
 	if !found {
 		return rewriteSession, false
 	}
-	if isForeignSessionOwner(stored.archiveID, stored.machine, archiveID, machine) {
+	if isForeignSessionOwner(stored.effectiveArchiveID(), stored.machine, archiveID, machine) {
 		return sessionWrite{}, true
 	}
 	sameContent := local.full == stored.fingerprint ||
@@ -785,7 +796,7 @@ func (s *Sync) planSessionWrites(
 		}
 		for _, sess := range sessions {
 			pushedMachine := db.MirroredSessionMachine(sess, s.machine)
-			if mirror, found := stored[sess.ID]; found && isForeignSessionOwner(mirror.archiveID, mirror.machine, s.archiveID, pushedMachine) {
+			if mirror, found := stored[sess.ID]; found && isForeignSessionOwner(mirror.effectiveArchiveID(), mirror.machine, s.archiveID, pushedMachine) {
 				log.Printf("clickhouse push: session %s: skipping — already owned by machine %q, this pusher is %q",
 					sess.ID, mirror.machine, pushedMachine)
 				result.SkippedConflicts++
@@ -893,7 +904,7 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 				}
 				if archiveID != "" {
 					m := out[id]
-					m.archiveID = archiveID
+					m.snapshotArchiveID = archiveID
 					out[id] = m
 				}
 			}
@@ -1084,10 +1095,11 @@ func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) error {
 	s.usageWritten = true
 	for batch := range idBatches(ids) {
 		placeholders, args := inArgs(batch)
-		guardArgs := slices.Concat(args, args, []any{s.archiveID}, args, []any{s.archiveID})
+		guardArgs := slices.Concat(args, args, []any{s.archiveID}, args, []any{s.archiveID}, args)
 		depWhere := " WHERE session_id IN (" + placeholders + ")" +
 			" AND session_id NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?)" +
-			" AND session_id NOT IN (SELECT id FROM " + usageSessionSnapshotTable + " FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?)"
+			" AND session_id NOT IN (SELECT id FROM " + usageSessionSnapshotTable + " FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?" +
+			" AND id NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != ''))"
 		for _, table := range slices.Concat(dependentTables, derivedSessionTables, []string{"starred_sessions"}) {
 			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+depWhere, guardArgs...); err != nil {
 				return fmt.Errorf("deleting clickhouse %s rows: %w", table, err)
@@ -1095,7 +1107,8 @@ func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) error {
 		}
 		idWhere := " WHERE id IN (" + placeholders + ")" +
 			" AND id NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?)" +
-			" AND id NOT IN (SELECT id FROM " + usageSessionSnapshotTable + " FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?)"
+			" AND id NOT IN (SELECT id FROM " + usageSessionSnapshotTable + " FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?" +
+			" AND id NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != ''))"
 		for _, table := range []string{usageSessionSnapshotTable, "sessions"} {
 			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+idWhere, guardArgs...); err != nil {
 				return fmt.Errorf("deleting clickhouse %s: %w", table, err)
@@ -1412,7 +1425,7 @@ func (s *Sync) pushSessionBatch(
 		batchIndex[sess.ID] = i
 		pushedMachine := db.MirroredSessionMachine(sess, s.machine)
 		if mirror, found := currentMirror[sess.ID]; found &&
-			isForeignSessionOwner(mirror.archiveID, mirror.machine, s.archiveID, pushedMachine) {
+			isForeignSessionOwner(mirror.effectiveArchiveID(), mirror.machine, s.archiveID, pushedMachine) {
 			log.Printf("clickhouse push: session %s: skipping — already owned by machine %q, this pusher is %q",
 				sess.ID, mirror.machine, pushedMachine)
 			written[i] = sessionWritten{conflict: true}
@@ -1542,7 +1555,7 @@ func (s *Sync) pushSessionBatch(
 		for _, sess := range batch {
 			pushedMachine := db.MirroredSessionMachine(sess, s.machine)
 			if mirror, found := vanishMirror[sess.ID]; found &&
-				isForeignSessionOwner(mirror.archiveID, mirror.machine, s.archiveID, pushedMachine) {
+				isForeignSessionOwner(mirror.effectiveArchiveID(), mirror.machine, s.archiveID, pushedMachine) {
 				foreignNow[sess.ID] = true
 				written[batchIndex[sess.ID]] = sessionWritten{conflict: true}
 			}
@@ -1579,7 +1592,7 @@ func (s *Sync) pushSessionBatch(
 		for _, pub := range published {
 			pushedMachine := db.MirroredSessionMachine(pub.session, s.machine)
 			if mirror, found := pubMirror[pub.session.ID]; found &&
-				isForeignSessionOwner(mirror.archiveID, mirror.machine, s.archiveID, pushedMachine) {
+				isForeignSessionOwner(mirror.effectiveArchiveID(), mirror.machine, s.archiveID, pushedMachine) {
 				log.Printf("clickhouse push: session %s: skipping publication — already owned by machine %q, this pusher is %q",
 					pub.session.ID, mirror.machine, pushedMachine)
 				written[batchIndex[pub.session.ID]] = sessionWritten{conflict: true}
