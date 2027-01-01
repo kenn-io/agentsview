@@ -665,6 +665,12 @@ func LiveDigestView(
 			sessionSet[ps.SubjectID] = true
 		}
 	}
+	for _, id := range snap.ScannedSessions {
+		if id != "" {
+			sessionSet[id] = true
+			scannedSet[id] = true
+		}
+	}
 	for _, id := range snap.SessionsSkipped {
 		sessionSet[id] = true
 	}

@@ -466,3 +466,53 @@ func TestGenerateFrictionReviewInsight_ExcludesTrashedSessions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, remaining, "permanent deletion must purge saved friction_review summaries for affected dates")
 }
+
+func TestGenerateFrictionReviewInsight_AbortsIfSessionRemovedDuringGeneration(t *testing.T) {
+	t.Parallel()
+	const envelope = `{
+		"schema_version":"llm_insight.v1",
+		"kind":"friction_review",
+		"summary":"Summary quoting SECRET_REMOVED_TEXT.",
+		"confidence":"medium",
+		"recommendations":[{
+			"title":"Reduce shell retries",
+			"rationale":"Observed SECRET_REMOVED_TEXT.",
+			"actions":["Pin the toolchain"],
+			"evidence_refs":["friction:summary"],
+			"impact":"medium",
+			"effort":"low"
+		}],
+		"risks":[],
+		"evidence_refs":["friction:summary"]
+	}`
+	for _, action := range []string{"trash", "delete"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			var te *testEnv
+			te = setupWithServerOpts(t, []server.Option{
+				server.WithGenerateFunc(func(ctx context.Context, _ string, _ string) (insight.Result, error) {
+					if action == "trash" {
+						require.NoError(t, te.db.SoftDeleteSession(ctx, "fr-1"))
+					} else {
+						require.NoError(t, te.db.DeleteSession(ctx, "fr-1"))
+					}
+					return insight.Result{Agent: "claude", Model: "test-model", Content: envelope}, nil
+				}),
+			})
+			seedFrictionReviewDigest(t, te)
+
+			w := te.post(t, "/api/v1/insights/generate", frictionReviewRequest)
+			assertStatus(t, w, http.StatusOK)
+			body := w.Body.String()
+			assert.Contains(t, body, "event: error")
+			assert.NotContains(t, body, "event: done")
+			assert.NotContains(t, body, "SECRET_REMOVED_TEXT")
+
+			saved, err := te.db.ListInsights(t.Context(), annotationdb.InsightFilter{
+				Type: insight.CannedType, DateFrom: frictionReviewDate, DateTo: frictionReviewDate,
+			})
+			require.NoError(t, err)
+			assert.Empty(t, saved, "stale summary must not be saved after concurrent session removal")
+		})
+	}
+}

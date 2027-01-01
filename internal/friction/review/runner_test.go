@@ -805,3 +805,36 @@ func TestRebuildPreUpgradeCountedWithoutOccurrencesPreservesSignalCount(t *testi
 	assert.Equal(t, 1, rows[0].SessionCount)
 	assert.Equal(t, 2, rows[0].OccurrenceCount)
 }
+
+func TestDeleteFindinglessSiblingWhileFindingTrashedPreservesLiveScannedCount(t *testing.T) {
+	const day = "2026-09-15"
+	d := dbtest.OpenTestDB(t)
+	r := newRunner(d)
+	seed(t, d,
+		subject{id: "a", ended: day + "T08:00:00Z", findings: []db.FrictionFinding{finding("a", friction.KindError, "error", "boom", "", "Bash", 1, 0)}},
+		subject{id: "b", ended: day + "T09:00:00Z"},
+		subject{id: "c", ended: day + "T10:00:00Z"},
+	)
+	_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+	require.NoError(t, err)
+
+	// Trash the only session with a finding, then permanently delete one of the
+	// two findingless sessions. One live findingless session (c) still remains.
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "a"))
+	require.NoError(t, d.DeleteSession(t.Context(), "b"))
+
+	stored, err := d.GetFrictionDigest(t.Context(), day)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, 2, stored.SessionsScanned, "stored snapshot retains trashed a + live c")
+
+	liveSnap, _, _, _, err := frictiondb.LiveDigestView(t.Context(), d, stored)
+	require.NoError(t, err)
+	assert.Equal(t, 1, liveSnap.SessionsScanned, "live digest view must still count surviving findingless session c")
+
+	_, err = d.RestoreSession(t.Context(), "a")
+	require.NoError(t, err)
+	restoredSnap, _, _, _, err := frictiondb.LiveDigestView(t.Context(), d, stored)
+	require.NoError(t, err)
+	assert.Equal(t, 2, restoredSnap.SessionsScanned, "restoring a returns live scanned count to 2")
+}

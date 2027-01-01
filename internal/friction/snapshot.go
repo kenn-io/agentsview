@@ -20,9 +20,10 @@ type PatternSubject struct {
 // StoredSnapshot freezes the renderer input of one daily digest at build time.
 type StoredSnapshot struct {
 	DigestSnapshot
-	Counted      []PatternSubject
-	Timezone     string
-	RulesVersion string
+	Counted         []PatternSubject
+	ScannedSessions []string
+	Timezone        string
+	RulesVersion    string
 }
 
 // snapshotWire is the canonical frozen input of a digest (spec §5.4). Digests
@@ -30,6 +31,7 @@ type StoredSnapshot struct {
 // decoding ignores.
 type snapshotWire struct {
 	Counted         []PatternSubject    `json:"counted,omitempty"`
+	ScannedSessions []string            `json:"scanned_sessions,omitempty"`
 	Date            string              `json:"date"`
 	Timezone        string              `json:"timezone"`
 	RulesVersion    string              `json:"rules_version"`
@@ -64,7 +66,7 @@ func EncodeStoredSnapshot(s StoredSnapshot) ([]byte, error) {
 	w := snapshotWire{
 		Date: s.Date, Timezone: s.Timezone, RulesVersion: s.RulesVersion,
 		Signals: make([]signalWire, 0, len(s.Signals)), P0Alerts: s.P0Alerts, SessionsScanned: s.SessionsScanned,
-		SessionsSkipped: s.SessionsSkipped, Counted: s.Counted,
+		SessionsSkipped: s.SessionsSkipped, Counted: s.Counted, ScannedSessions: s.ScannedSessions,
 	}
 	for _, sig := range s.Signals {
 		sw := signalWire{
@@ -94,8 +96,9 @@ func DecodeStoredSnapshot(b []byte) (StoredSnapshot, error) {
 		return StoredSnapshot{}, fmt.Errorf("decoding friction snapshot: %w", err)
 	}
 	s := StoredSnapshot{
-		Counted: w.Counted,
-		Date:    w.Date, P0Alerts: w.P0Alerts, SessionsScanned: w.SessionsScanned, SessionsSkipped: w.SessionsSkipped,
+		Counted:         w.Counted,
+		ScannedSessions: w.ScannedSessions,
+		Date:            w.Date, P0Alerts: w.P0Alerts, SessionsScanned: w.SessionsScanned, SessionsSkipped: w.SessionsSkipped,
 		Timezone: w.Timezone, RulesVersion: w.RulesVersion,
 	}
 	for _, sw := range w.Signals {
@@ -230,7 +233,28 @@ func PurgeSessionsFromSnapshot(
 		s.P0Alerts = updatedAlerts
 	}
 
-	if removedMemberCount > 0 {
+	if len(s.ScannedSessions) > 0 {
+		keptScanned := make([]string, 0, len(s.ScannedSessions))
+		for _, id := range s.ScannedSessions {
+			if deleted[id] {
+				changed = true
+				continue
+			}
+			keptScanned = append(keptScanned, id)
+		}
+		if len(keptScanned) != len(s.ScannedSessions) {
+			if len(keptScanned) == 0 {
+				s.ScannedSessions = nil
+			} else {
+				s.ScannedSessions = keptScanned
+			}
+			nextScanned := max(distinctSnapshotSessions(s), len(keptScanned))
+			if nextScanned != s.SessionsScanned {
+				s.SessionsScanned = nextScanned
+				changed = true
+			}
+		}
+	} else if removedMemberCount > 0 {
 		minScanned := distinctSnapshotSessions(s)
 		nextScanned := max(minScanned, s.SessionsScanned-removedMemberCount)
 		if nextScanned != s.SessionsScanned {

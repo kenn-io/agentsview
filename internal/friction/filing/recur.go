@@ -158,6 +158,15 @@ func (f *Filer) reopenIfRecurred(ctx context.Context, p frictiondb.FrictionPatte
 			return false, err
 		}
 	}
+	if subjectKind != friction.SubjectDiagnostic && subjectID != "" {
+		live, err := f.Store.LiveSessionIDs(ctx, []string{subjectID})
+		if err != nil {
+			return false, err
+		}
+		if !live[subjectID] {
+			return false, nil
+		}
+	}
 	changed, err := f.Kata.Reopen(ctx, p.Issue.IssueUID)
 	if err == nil && changed && f.EvaluatedOccurrences != nil {
 		f.EvaluatedOccurrences[p.Issue.IssueUID] = occurred

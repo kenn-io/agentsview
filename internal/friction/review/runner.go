@@ -2,6 +2,7 @@ package review
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -421,11 +422,21 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 	}
 	signals = append(signals, diagnostics...)
 
+	scannedSessions := make([]string, 0, len(subjects))
+	for _, s := range subjects {
+		if cmp.Or(s.SubjectKind, friction.SubjectSession) == friction.SubjectSession && s.SubjectID != "" {
+			scannedSessions = append(scannedSessions, s.SubjectID)
+		}
+	}
+	slices.Sort(scannedSessions)
+	scannedSessions = slices.Compact(scannedSessions)
+
 	snap := Snapshot{
 		Date: date, Signals: signals,
 		P0Alerts:        friction.DetectP0Alerts(errorSignals, func(id string) bool { return subAgent[id] }),
 		SessionsScanned: len(subjects),
 		SessionsSkipped: skipped,
+		ScannedSessions: scannedSessions,
 		Timezone:        loc.String(), RulesVersion: friction.RulesVersion,
 	}
 	if opts.DryRun {

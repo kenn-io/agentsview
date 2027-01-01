@@ -27,9 +27,6 @@ type PurgeStore interface {
 	CheckWriteAccess(ctx context.Context) error
 	// DeleteDigestMembers removes deleted session rows from friction_digest_sessions.
 	DeleteDigestMembers(ctx context.Context, ids []string) error
-	// SurvivingLiveMembersByDate counts remaining live (deleted_at IS NULL)
-	// session members per digest date after DeleteDigestMembers.
-	SurvivingLiveMembersByDate(ctx context.Context, dates []string) (map[string]int, error)
 	// LoadDigestForPurge loads (snapshot_json, revision, found) for date.
 	LoadDigestForPurge(ctx context.Context, date string) (snapshotJSON string, revision int, found bool, err error)
 	// SavePurgedDigest writes the scrubbed digest row and increments revision.
@@ -101,13 +98,8 @@ func PurgeDeletedSessions(ctx context.Context, store PurgeStore, ids []string) e
 		return err
 	}
 
-	var survivingMembersByDate map[string]int
 	if len(membersByDate) > 0 {
 		if err := store.DeleteDigestMembers(ctx, uniqueIDs); err != nil {
-			return err
-		}
-		survivingMembersByDate, err = store.SurvivingLiveMembersByDate(ctx, slices.Sorted(maps.Keys(membersByDate)))
-		if err != nil {
 			return err
 		}
 	}
@@ -124,11 +116,7 @@ func PurgeDeletedSessions(ctx context.Context, store PurgeStore, ids []string) e
 		if err != nil {
 			return fmt.Errorf("decoding friction digest %s for purge: %w", date, err)
 		}
-		removedScanned := 0
-		if membersByDate[date] > 0 {
-			removedScanned = max(0, snap.SessionsScanned-survivingMembersByDate[date])
-		}
-		updated, changed, deltas, _ := PurgeSessionsFromSnapshot(snap, deletedSet, removedScanned)
+		updated, changed, deltas, _ := PurgeSessionsFromSnapshot(snap, deletedSet, membersByDate[date])
 		for fp := range deltas {
 			affectedFingerprints[fp] = true
 		}

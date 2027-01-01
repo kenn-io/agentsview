@@ -329,8 +329,8 @@ func (c *emptyTrashProbeConn) QueryContext(
 	}
 	if strings.Contains(normalized, "to_regclass('friction_digests') is not null") {
 		return &emptyTrashProbeRows{
-			columns: []string{"has_tables", "can_inspect"},
-			values:  [][]driver.Value{{false, false}},
+			columns: []string{"has_tables", "can_inspect", "is_cockroach"},
+			values:  [][]driver.Value{{false, false, false}},
 		}, nil
 	}
 	if strings.Contains(normalized, "delete from sessions") &&
@@ -560,7 +560,8 @@ func (c *frictionPurgeProbeConn) ExecContext(
 ) (driver.Result, error) {
 	q := strings.ToLower(query)
 	switch {
-	case strings.Contains(q, "delete from friction_digest_sessions"),
+	case strings.Contains(q, "pg_advisory_xact_lock"),
+		strings.Contains(q, "delete from friction_digest_sessions"),
 		strings.Contains(q, "update friction_digests"):
 		return driver.RowsAffected(1), nil
 	default:
@@ -575,12 +576,8 @@ func (c *frictionPurgeProbeConn) QueryContext(
 	switch {
 	case strings.Contains(q, "to_regclass('friction_digests') is not null"):
 		return &emptyTrashProbeRows{
-			columns: []string{"has_tables", "can_inspect"},
-			values:  [][]driver.Value{{c.cfg.hasTables, c.cfg.canInspect}},
-		}, nil
-	case strings.Contains(q, "from friction_digest_sessions") && strings.Contains(q, "join sessions"):
-		return &emptyTrashProbeRows{
-			columns: []string{"date", "count"},
+			columns: []string{"has_tables", "can_inspect", "is_cockroach"},
+			values:  [][]driver.Value{{c.cfg.hasTables, c.cfg.canInspect, false}},
 		}, nil
 	case strings.Contains(q, "from friction_digest_sessions") && strings.Contains(q, "group by date"):
 		return &emptyTrashProbeRows{

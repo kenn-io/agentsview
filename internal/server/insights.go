@@ -374,34 +374,55 @@ func (s *Server) generateCannedInsight(
 		promptPtr = &req.Prompt
 	}
 
-	var id int64
+	candidate := annotationdb.Insight{
+		Type:            insight.CannedType,
+		DateFrom:        req.DateFrom,
+		DateTo:          req.DateTo,
+		Project:         project,
+		Agent:           result.Agent,
+		Model:           modelPtr,
+		Prompt:          promptPtr,
+		Content:         insight.RenderCannedMarkdown(envelope, prov),
+		Kind:            string(kind),
+		SchemaVersion:   insight.CannedSchemaVersion,
+		TemplateID:      prov.TemplateID,
+		TemplateVersion: prov.TemplateVersion,
+		AggregateHash:   aggregateHash,
+		CacheKey:        cacheKey,
+		CacheStatus:     "fresh",
+		ProvenanceJSON:  string(provJSON),
+		StructuredJSON:  string(structuredJSON),
+	}
+
+	var (
+		id            int64
+		staleFriction bool
+	)
 	err = s.SerializeArchiveWrite(ctx, func() error {
+		if kind == insight.CannedFrictionReview {
+			live, liveErr := s.isFrictionReviewInsightLive(ctx, candidate, nil)
+			if liveErr != nil {
+				return liveErr
+			}
+			if !live {
+				staleFriction = true
+				return nil
+			}
+		}
 		var insertErr error
-		id, insertErr = s.db.InsertInsight(ctx, annotationdb.Insight{
-			Type:            insight.CannedType,
-			DateFrom:        req.DateFrom,
-			DateTo:          req.DateTo,
-			Project:         project,
-			Agent:           result.Agent,
-			Model:           modelPtr,
-			Prompt:          promptPtr,
-			Content:         insight.RenderCannedMarkdown(envelope, prov),
-			Kind:            string(kind),
-			SchemaVersion:   insight.CannedSchemaVersion,
-			TemplateID:      prov.TemplateID,
-			TemplateVersion: prov.TemplateVersion,
-			AggregateHash:   aggregateHash,
-			CacheKey:        cacheKey,
-			CacheStatus:     "fresh",
-			ProvenanceJSON:  string(provJSON),
-			StructuredJSON:  string(structuredJSON),
-		})
+		id, insertErr = s.db.InsertInsight(ctx, candidate)
 		return insertErr
 	})
 	if err != nil {
 		log.Printf("canned insight insert error: %v", err)
 		sendJSON("error", map[string]string{
 			"message": s.insightSaveErrorMessage(err),
+		})
+		return
+	}
+	if staleFriction {
+		sendJSON("error", map[string]string{
+			"message": "friction digest changed while generating summary; regenerate the summary",
 		})
 		return
 	}

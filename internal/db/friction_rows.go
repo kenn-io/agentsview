@@ -378,33 +378,6 @@ func (s *sqliteFrictionPurgeStore) DeleteDigestMembers(ctx context.Context, ids 
 	})
 }
 
-func (s *sqliteFrictionPurgeStore) SurvivingLiveMembersByDate(ctx context.Context, dates []string) (map[string]int, error) {
-	out := map[string]int{}
-	err := QueryChunked(dates, func(chunk []string) error {
-		ph, args := InPlaceholders(chunk)
-		rows, err := s.tx.QueryContext(ctx, `
-			SELECT ds.date, COUNT(*)
-			FROM friction_digest_sessions ds
-			JOIN sessions s ON s.id = ds.subject_id
-			WHERE ds.subject_kind = 'session' AND s.deleted_at IS NULL AND ds.date IN `+ph+`
-			GROUP BY ds.date`, args...)
-		if err != nil {
-			return fmt.Errorf("counting surviving friction digest members: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var date string
-			var count int
-			if err := rows.Scan(&date, &count); err != nil {
-				return err
-			}
-			out[date] = count
-		}
-		return rows.Err()
-	})
-	return out, err
-}
-
 func (s *sqliteFrictionPurgeStore) LoadDigestForPurge(ctx context.Context, date string) (string, int, bool, error) {
 	var (
 		snapshotJSON string

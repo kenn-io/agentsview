@@ -314,12 +314,16 @@ func TestReopenWhenKataNotReady(t *testing.T) {
 	}
 }
 
-type gatedGetKata struct {
+type gatedReopenKata struct {
 	filing.Kata
-	onGet func()
+	onGet     func()
+	onComment func()
+	getCalls  int
+	comCalls  int
 }
 
-func (g *gatedGetKata) GetIssue(ctx context.Context, ref string) (kata.Issue, error) {
+func (g *gatedReopenKata) GetIssue(ctx context.Context, ref string) (kata.Issue, error) {
+	g.getCalls++
 	is, err := g.Kata.GetIssue(ctx, ref)
 	if err == nil && g.onGet != nil {
 		g.onGet()
@@ -327,29 +331,52 @@ func (g *gatedGetKata) GetIssue(ctx context.Context, ref string) (kata.Issue, er
 	return is, err
 }
 
-func TestReopenAbortsWhenPostCloseSessionTrashedDuringGetIssue(t *testing.T) {
-	s := katatest.New(t)
-	f, d := newFiler(t, s, katatest.DefaultProjectName, correction)
-	closed := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
-	is := s.AddIssue(katatest.Issue{Title: "issue", Status: "closed", ClosedReason: "done", ClosedAt: &closed})
-	require.NoError(t, d.SaveFrictionIssueLink(t.Context(), frictiondb.FrictionIssueLink{
-		Fingerprint: correction.Fingerprint(), KataInstanceUID: "instance", KataProjectUID: "project",
-		IssueUID: is.UID, QualifiedID: "agentsview#" + is.ShortID,
-		Source: frictiondb.FrictionIssueSourceManual, LinkedAt: closed,
-	}))
-	seedRecurrence(t, d, "2026-09-16", "claude:s-post", new(closed.Add(time.Hour)))
-
-	f.Kata = &gatedGetKata{
-		Kata: f.Kata,
-		onGet: func() {
-			require.NoError(t, d.SoftDeleteSession(t.Context(), "claude:s-post"))
-		},
+func (g *gatedReopenKata) Comment(ctx context.Context, ref, key, body string) error {
+	g.comCalls++
+	err := g.Kata.Comment(ctx, ref, key, body)
+	if err == nil && g.onComment != nil {
+		g.onComment()
 	}
+	return err
+}
 
-	n, err := f.Reopen(t.Context(), "2026-09-01", "2026-09-18", nil)
-	require.NoError(t, err)
-	assert.Zero(t, n)
-	got := mustIssue(t, s, is.UID)
-	assert.Equal(t, "closed", got.Status, "concurrent trash during GetIssue must not reopen the issue")
-	assert.Empty(t, got.Comments)
+func TestReopenAbortsWhenPostCloseSessionTrashedInFlight(t *testing.T) {
+	for _, stage := range []string{"during_get_issue", "during_comment"} {
+		t.Run(stage, func(t *testing.T) {
+			s := katatest.New(t)
+			sig := toolError("go: cannot find main module", "claude:s1")
+			f, d := newFiler(t, s, katatest.DefaultProjectName, sig)
+			closed := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
+			is := s.AddIssue(katatest.Issue{Title: "issue", Status: "closed", ClosedReason: "done", ClosedAt: &closed})
+			require.NoError(t, d.SaveFrictionIssueLink(t.Context(), frictiondb.FrictionIssueLink{
+				Fingerprint: sig.Fingerprint(), KataInstanceUID: "instance", KataProjectUID: "project",
+				IssueUID: is.UID, QualifiedID: "agentsview#" + is.ShortID,
+				Source: frictiondb.FrictionIssueSourceManual, LinkedAt: closed,
+			}))
+			seedRecurrenceSignal(t, d, "2026-09-16", "claude:s-post", new(closed.Add(time.Hour)), sig)
+
+			gated := &gatedReopenKata{Kata: f.Kata}
+			trash := func() {
+				require.NoError(t, d.SoftDeleteSession(t.Context(), "claude:s-post"))
+			}
+			if stage == "during_get_issue" {
+				gated.onGet = trash
+			} else {
+				gated.onComment = trash
+			}
+			f.Kata = gated
+
+			n, err := f.Reopen(t.Context(), "2026-09-01", "2026-09-18", nil)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+			assert.Equal(t, 1, gated.getCalls, "GetIssue callback must run")
+			got := mustIssue(t, s, is.UID)
+			assert.Equal(t, "closed", got.Status, "concurrent trash must not reopen the issue")
+			if stage == "during_get_issue" {
+				assert.Empty(t, got.Comments)
+			} else {
+				assert.Equal(t, 1, gated.comCalls, "Comment callback must run")
+			}
+		})
+	}
 }

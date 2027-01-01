@@ -1128,8 +1128,8 @@ func (c *pushSessionProbeConn) QueryContext(
 		}, nil
 	case strings.Contains(normalized, "to_regclass('friction_digests') is not null"):
 		return &pushSessionProbeRows{
-			columns: []string{"has_tables", "can_inspect"},
-			values:  [][]driver.Value{{false, false}},
+			columns: []string{"has_tables", "can_inspect", "is_cockroach"},
+			values:  [][]driver.Value{{false, false, false}},
 		}, nil
 	default:
 		return nil, errors.New("unexpected push-session probe query")

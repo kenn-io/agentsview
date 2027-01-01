@@ -113,12 +113,13 @@ agentsview friction unlink <fingerprint>
 
 Pattern reads show the link beside each pattern in the `ISSUE` column of
 `friction patterns`, the `issue` field of API and [MCP](/docs/mcp/) results, and
-the digest's `patterns`. AgentsView does not rewrite stored digests, and links
-survive a full resync. The same actions are available over HTTP with `POST`,
-`PUT`, and `DELETE` on `/api/v1/friction/patterns/{fingerprint}/issue`. Like
-`friction run`, those endpoints require authentication or a localhost request.
-If a PostgreSQL hub's database role cannot write links, the hub refuses the
-request before contacting Kata.
+the digest's `patterns`. Linking or unlinking an issue does not rewrite stored
+digests, and links survive a full resync. The same actions are available over
+HTTP with `POST`, `PUT`, and `DELETE` on
+`/api/v1/friction/patterns/{fingerprint}/issue`. Like `friction run`, those
+endpoints require authentication or a localhost request. If a PostgreSQL hub's
+database role cannot write links, the hub refuses the request before contacting
+Kata.
 
 ### File patterns automatically
 
