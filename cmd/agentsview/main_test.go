@@ -3942,26 +3942,38 @@ func TestSyncWatchBatchReportsClassifiedReconciliationRetryScope(t *testing.T) {
 	})
 }
 
-// The serve daemon installs its default soft memory limit only when the
-// operator has not set GOMEMLIMIT themselves.
-func TestApplyServeMemoryLimit(t *testing.T) {
-	t.Run("sets the default when GOMEMLIMIT is unset", func(t *testing.T) {
-		t.Setenv("GOMEMLIMIT", "")
-		var limits []int64
-		applyServeMemoryLimit(func(limit int64) int64 {
-			limits = append(limits, limit)
-			return 0
+// The serve daemon's heap defaults follow the computer's memory, and each one
+// yields to the operator's own GOMEMLIMIT or GOGC.
+func TestApplyServeMemoryDefaults(t *testing.T) {
+	const untouched = -1
+	for _, tc := range []struct {
+		name             string
+		total            uint64
+		memLimit, gogc   string
+		wantLimit        int64
+		wantGCPercentage int
+	}{
+		{"small computer keeps the floor", 4 << 30, "", "", 512 << 20, 50},
+		{"16 GB laptop", 16 << 30, "", "", 1 << 30, 50},
+		{"24 GB laptop", 24 << 30, "", "", 1536 << 20, 50},
+		{"32 GB laptop", 32 << 30, "", "", 2 << 30, 50},
+		{"48 GB laptop collects at the usual growth", 48 << 30, "", "", 3 << 30, untouched},
+		{"large computer stops at the ceiling", 128 << 30, "", "", 4 << 30, untouched},
+		{"unknown memory keeps the ceiling", 0, "", "", 4 << 30, untouched},
+		{"operator limit", 16 << 30, "3GiB", "", untouched, 50},
+		{"operator GC percent", 16 << 30, "", "100", 1 << 30, untouched},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GOMEMLIMIT", tc.memLimit)
+			t.Setenv("GOGC", tc.gogc)
+			limit, percent := int64(untouched), untouched
+			applyServeMemoryDefaults(tc.total,
+				func(v int64) int64 { limit = v; return 0 },
+				func(v int) int { percent = v; return 0 })
+			assert.Equal(t, tc.wantLimit, limit)
+			assert.Equal(t, tc.wantGCPercentage, percent)
 		})
-		assert.Equal(t, []int64{serveMemoryLimitBytes}, limits)
-	})
-
-	t.Run("respects an operator override", func(t *testing.T) {
-		t.Setenv("GOMEMLIMIT", "1GiB")
-		applyServeMemoryLimit(func(int64) int64 {
-			assert.Fail(t, "an operator GOMEMLIMIT must leave the limit alone")
-			return 0
-		})
-	})
+	}
 }
 
 // An absent configured root (unmounted volume, deleted directory) or a
