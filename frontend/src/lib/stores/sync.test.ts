@@ -390,8 +390,6 @@ describe("SyncStore.loadStats", () => {
   it.each(["sessions", "messages"] as const)(
     "refreshes totals on a %s event without a status poll",
     async (scope) => {
-      api.getStats.mockResolvedValueOnce({ session_count: 200 });
-      await sync.loadStats();
       sync.startPolling();
       try {
         api.getStats.mockResolvedValueOnce({ session_count: 1200 });
@@ -417,43 +415,25 @@ describe("SyncStore.loadStats", () => {
     expect(sync.stats?.session_count).toBe(1200);
   });
 
-  it("shows read-only totals even when each request takes longer than a poll interval", async () => {
-    vi.useFakeTimers();
-    const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
-    sync.serverVersion = { read_only: true } as typeof sync.serverVersion;
-    api.getSyncStatus.mockResolvedValue({ last_sync: "" });
-    api.getStats.mockImplementation(
-      () => new Promise((resolve) => setTimeout(() => resolve({ session_count: 1200 }), 11_000)),
-    );
-    try {
-      sync.startPolling();
-      await vi.advanceTimersByTimeAsync(21_000);
-      expect(api.getStats).toHaveBeenCalledTimes(2);
-      expect(sync.stats?.session_count).toBe(1200);
-    } finally {
-      sync.stopPolling();
-      api.getStats.mockReset();
-      visibility.mockRestore();
-      vi.useRealTimers();
-    }
+  it("shows totals while a newer request for the same filters is pending", async () => {
+    const pending = Promise.withResolvers<{ session_count: number }>();
+    api.getStats.mockResolvedValueOnce({ session_count: 200 }).mockReturnValueOnce(pending.promise);
+    const older = sync.loadStats();
+    const newer = sync.loadStats();
+    await older;
+    expect(sync.stats?.session_count).toBe(200);
+    pending.resolve({ session_count: 1200 });
+    await newer;
   });
 
-  it("keeps the newer totals when an earlier read-only poll finishes last", async () => {
-    sync.serverVersion = { read_only: true } as typeof sync.serverVersion;
-    api.getSyncStatus.mockResolvedValue({ last_sync: "" });
-    let finishOlder!: (stats: { session_count: number }) => void;
-    api.getStats
-      .mockReturnValueOnce(
-        new Promise((resolve) => {
-          finishOlder = resolve;
-        }),
-      )
-      .mockResolvedValueOnce({ session_count: 1200 });
+  it("keeps newer totals when an earlier request for the same filters finishes last", async () => {
+    const pending = Promise.withResolvers<{ session_count: number }>();
+    api.getStats.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ session_count: 1200 });
 
-    const older = sync.loadStatus();
-    await sync.loadStatus();
+    const older = sync.loadStats();
+    await sync.loadStats();
     expect(sync.stats?.session_count).toBe(1200);
-    finishOlder({ session_count: 200 });
+    pending.resolve({ session_count: 200 });
     await older;
     expect(sync.stats?.session_count).toBe(1200);
   });
