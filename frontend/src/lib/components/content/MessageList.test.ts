@@ -566,6 +566,25 @@ describe("MessageList follow cancellation", () => {
     expect(tops.slice(moved).filter((top) => top > 30_000)).toEqual([]);
   });
 
+  it("leaves a failed older page alone when the only scrolling was during the load", async () => {
+    const { element, list, release } = await openFailingHistory(40, "msg 3998", 500);
+    release();
+    await messages.loadOlder();
+    await settle();
+    // The second read fails; the reader turns the wheel while it is still running.
+    const failing = messages.loadOlder();
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    await failing;
+    expect(messages.loadError).not.toBeNull();
+    const held = messages.messages.length;
+
+    element.scrollTop = 0;
+    await settle();
+    list.dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(messages.messages).toHaveLength(held);
+  });
+
   it("returns to the find match when the view mode or block filters change", async () => {
     const { element, onScreen, release } = await openFailingHistory();
     await find("msg 3998");
@@ -720,6 +739,24 @@ describe("MessageList follow cancellation", () => {
     pending.resolve();
     await flushScrollUpdates();
     expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(150);
+  });
+
+  it("draws only rows that exist when the view moves before older rows are counted", async () => {
+    ui.followLatest = false;
+    const rows = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, index) => makeMessage(from + index));
+    messages.messages = rows(100, 150);
+    const { instance, element } = realJumpScroll();
+    component = mount(MessageList, { target: document.body });
+    await flushScrollUpdates();
+
+    // As the store does: hold the reader's rows, then add the older ones above them.
+    messages.beforePrepend!();
+    messages.messages = rows(0, 150);
+    element.scrollTop = 2000;
+
+    expect(instance.getVirtualItems()).not.toContain(undefined);
+    await flushScrollUpdates();
   });
 
   it("restores the visible message after retrying an older page", async () => {

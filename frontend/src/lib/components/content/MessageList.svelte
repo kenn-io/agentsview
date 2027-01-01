@@ -130,19 +130,19 @@
   let jumpRequest = -1;
 
   const virtualizer = createVirtualizer(() => {
-    const count = displayItemsAsc.length;
+    const items = displayItemsAsc; // rows and count must come from one list
     const el = containerRef ?? null;
     const sid = sessions.activeSessionId ?? "";
     const newestFirst = ui.sortNewestFirst;
     return {
-      count,
+      count: items.length,
       getScrollElement: () => el,
       estimateSize: () => 120,
       overscan: 5,
       rangeExtractor: (range) => {
         const indexes = defaultRangeExtractor(range);
         if (pinned.size === 0) return indexes;
-        displayItemsAsc.forEach((item, index) => {
+        items.forEach((item, index) => {
           if (item.ordinals.some((ordinal) => pinned.has(ordinal))) indexes.push(index);
         });
         return [...new Set(indexes)].sort((a, b) => a - b);
@@ -471,7 +471,7 @@
     return start + getMemberOffset(index, anchor.ordinal) - anchor.offset;
   }
 
-  // A failed older page is asked for again only once the reader scrolls. A wheel
+  // A failed older page is asked for again only once the reader scrolls after it. A wheel
   // or drag arrives before the movement it causes, so remember it until then.
   let readerScrolled = false;
 
@@ -518,7 +518,7 @@
 
   function handleManualScrollIntent() {
     endManualScrollOwnership();
-    readerScrolled = true;
+    readerScrolled = !messages.loadingOlder;
     maybeLoadOlder();
   }
 
