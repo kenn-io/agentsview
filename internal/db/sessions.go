@@ -3080,8 +3080,8 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 		rawID = strings.TrimPrefix(rawID, agent+":")
 		slashPath := strings.ReplaceAll(path, `\`, "/")
 		base := slashPath
-		if idx := strings.LastIndexByte(slashPath, '/'); idx >= 0 {
-			base = slashPath[idx+1:]
+		if _, after, ok := strings.CutLast(slashPath, "/"); ok {
+			base = after
 		}
 		stem := strings.TrimSuffix(base, ".jsonl")
 		if stem != "" && strings.HasPrefix(rawID, stem+"-") {

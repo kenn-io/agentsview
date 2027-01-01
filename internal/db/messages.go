@@ -2037,7 +2037,7 @@ func (db *DB) writeSessionIncrementalAttempt(ctx context.Context,
 	}
 	if pre := update.precomputedPRLinks; pre != nil && pre.retryOnStale {
 		var stored, structured string
-		if err := tx.QueryRow(`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, sessionID).Scan(&stored, &structured); err == nil {
+		if err := tx.QueryRowContext(ctx, `SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, sessionID).Scan(&stored, &structured); err == nil {
 			if stored != pre.baseStored || structured != pre.baseStructured {
 				return false, errStalePrecomputedPRLinks
 			}
