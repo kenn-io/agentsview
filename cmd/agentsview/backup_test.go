@@ -105,6 +105,59 @@ func TestBackupOfARunningArchiveRestoresEachSnapshot(t *testing.T) {
 	}
 }
 
+// schemaAndSearchHits describes an archive whose search indexes are ready.
+func schemaAndSearchHits(t *testing.T, database *archivedb.DB) []string {
+	t.Helper()
+	require.NoError(t, database.RepairMessageFTS(t.Context()))
+	rows, err := database.Reader().QueryContext(t.Context(), `
+		SELECT type || ' ' || name || ' ' || COALESCE(sql, '') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'
+		UNION ALL SELECT 'state ' || key || ' ' || CAST(value AS TEXT) FROM stats WHERE key LIKE '%index%' OR key LIKE '%search%'
+		UNION ALL SELECT 'word ' || count(*) FROM messages_fts WHERE messages_fts MATCH 'pelican'
+		UNION ALL SELECT 'part ' || count(*) FROM message_trigram_fts WHERE message_trigram_fts MATCH 'eli'
+		UNION ALL SELECT 'title ' || count(*) FROM session_name_trigram_fts WHERE session_name_trigram_fts MATCH 'ero'
+		UNION ALL SELECT 'tool ' || count(*) FROM tool_result_trigram_fts WHERE tool_result_trigram_fts MATCH 'ami'
+		ORDER BY 1`)
+	require.NoError(t, err)
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var line string
+		require.NoError(t, rows.Scan(&line))
+		out = append(out, line)
+	}
+	require.NoError(t, rows.Err())
+	return out
+}
+
+func TestBackupLeavesOutSearchIndexesThatTheRestoredArchiveRebuilds(t *testing.T) {
+	_, database := startBackupTestDaemon(t)
+	coretest.InsertSession(t, database.DB, "birds", "project", func(s *db.Session) { s.FirstMessage = new("about herons") })
+	for i := range 300 {
+		coretest.InsertMessages(t, database.DB, db.Message{
+			SessionID: "birds", Ordinal: i, Role: "assistant", Content: fmt.Sprintf("a pelican, seen %d times", i),
+			ToolCalls: []db.ToolCall{{SessionID: "birds", ToolName: "Read", Category: "Read", ToolUseID: fmt.Sprint(i), ResultContent: "flamingo"}},
+		})
+	}
+	want := schemaAndSearchHits(t, database)
+	require.Contains(t, want, "word 300")
+	require.Contains(t, want, "part 300")
+	require.Contains(t, want, "title 1")
+	require.Contains(t, want, "tool 300")
+	repository := filepath.Join(t.TempDir(), "repository")
+	createBackup(t, repository)
+
+	manifests, err := archivebackup.List(repository)
+	require.NoError(t, err)
+	assert.Contains(t, manifests[0].OmittedTables, "messages_fts_data")
+	assert.Contains(t, manifests[0].OmittedTables, "tool_result_trigram_fts_data")
+	target := filepath.Join(t.TempDir(), "restored")
+	runBackup(t, "restore", repository, target, "--integrity-check")
+	restored, err := archivedb.Wrap(db.Open(t.Context(), clitest.SessionsDBPath(target)))
+	require.NoError(t, err)
+	defer restored.Close()
+	assert.Equal(t, want, schemaAndSearchHits(t, restored))
+}
+
 func TestBackupWithoutADaemonReleasesTheWriteLock(t *testing.T) {
 	dataDir := backupTestDataDir(t)
 	clitest.SeedSessionArchiveRows(t, dataDir, clitest.SessionSeed{ID: "one", Project: "project"})

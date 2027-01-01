@@ -70,7 +70,7 @@ func newBackupCreateCommand() *cobra.Command {
 		Short: "Add a snapshot of the archive to a repository",
 		Long: "Add a snapshot of the archive to a repository, and create the repository on first use.\n\n" +
 			"AgentsView can keep running. Saving and reading pause for a moment when the backup starts.\n" +
-			"The snapshot leaves out config.toml, which holds credentials, and search vectors, which AgentsView rebuilds.",
+			"The snapshot leaves out config.toml, which holds credentials, and the search indexes, which AgentsView rebuilds.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -162,7 +162,8 @@ func newBackupRestoreCommand() *cobra.Command {
 		Use: "restore REPOSITORY DESTINATION", Short: "Restore a snapshot into a new data directory", Args: cobra.ExactArgs(2),
 		Long: "Restore a snapshot into a new directory, and check it against the snapshot.\n\n" +
 			"The result is a working data directory with the identity of the original. Stop the original\n" +
-			"for good before you start AgentsView on the restored copy.",
+			"for good before you start AgentsView on the restored copy. Search is incomplete until\n" +
+			"AgentsView has rebuilt its search indexes, which starts on its own.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			result, err := archivebackup.Restore(cmd.Context(), args[0], snapshot, args[1], integrityCheck, backupProgress(cmd.ErrOrStderr(), time.Now))
 			if err != nil {
@@ -235,6 +236,8 @@ func backupStageLabel(stage backup.ProgressStage) string {
 		return "Writing the database"
 	case backup.ProgressStageIntegrityCheck:
 		return "Running SQLite's integrity check"
+	case archivebackup.StageCompact:
+		return "Removing the space of the search indexes"
 	case backup.ProgressStageRestoreStats:
 		return "Comparing session counts"
 	default:

@@ -3,6 +3,7 @@
 package archivebackup
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
@@ -85,6 +86,12 @@ func (v frozenView) ContentInfo(context.Context) (*backup.ContentInfo, error) {
 
 func (v frozenView) Stats(ctx context.Context) (jsontext.Value, error) {
 	return readStats(ctx, v.session.Tx())
+}
+
+// OmittedTables leaves out the search indexes, which AgentsView can rebuild.
+// They make up most of the changes in an archive.
+func (v frozenView) OmittedTables(ctx context.Context) ([]string, error) {
+	return db.SearchIndexTables(ctx, v.session.Tx())
 }
 
 // openSQLite uses the archive's driver, because the schema names functions and
@@ -475,8 +482,8 @@ func Verify(ctx context.Context, path, snapshot string, progress func(backup.Pro
 
 // Restore writes one snapshot, or the latest when snapshot is empty, into a new
 // directory. It always checks every page and the session counts against the
-// snapshot. SQLite's own integrity check is optional, because it can take an
-// hour or more on a large archive.
+// snapshot. SQLite's own integrity check is optional, because it can take long on
+// a large archive. AgentsView rebuilds the search indexes when it opens the result.
 //
 // It builds the directory under another name and renames it at the end, so an
 // AgentsView that starts on the destination meanwhile cannot lose its writes.
@@ -514,13 +521,16 @@ func Restore(ctx context.Context, path, snapshot, target string, integrityCheck 
 	defer func() { err = errors.Join(err, os.RemoveAll(scratch)) }()
 	staged := filepath.Join(scratch, "archive")
 	result, err = backup.Restore(ctx, repo, app{}, backup.RestoreOptions{
-		SnapshotID: snapshot, TargetDir: staged, SkipIntegrityCheck: !integrityCheck,
+		SnapshotID: snapshot, TargetDir: staged, SkipIntegrityCheck: true,
 		SQLiteOpener: backup.SQLiteOpenFunc(openSQLite), Progress: progress,
 	})
 	if err != nil {
 		return nil, err
 	}
 	if err := checkDataVersion(ctx, result.DBPath); err != nil {
+		return nil, err
+	}
+	if err := finishDatabase(ctx, result, integrityCheck, progress); err != nil {
 		return nil, err
 	}
 	if err := atomicfile.RenameNoReplace(staged, target); err != nil {
@@ -531,6 +541,94 @@ func Restore(ctx context.Context, path, snapshot, target string, integrityCheck 
 	}
 	result.DBPath = filepath.Join(target, app{}.DBFileName())
 	return result, nil
+}
+
+// finishDatabase replaces the restored database, which has blank pages in place
+// of the search indexes, with a copy that has neither.
+func finishDatabase(ctx context.Context, restored *backup.RestoreResult, integrityCheck bool, progress func(backup.ProgressEvent)) error {
+	report := func(stage backup.ProgressStage, final bool) {
+		if progress != nil {
+			progress(backup.ProgressEvent{Stage: stage, Final: final})
+		}
+	}
+	want, err := databaseStats(ctx, restored.DBPath)
+	if err != nil {
+		return err
+	}
+	compact := restored.DBPath + ".compact"
+	source, err := openSQLite(restored.DBPath, backup.SQLiteOpenOptions{Access: backup.SQLiteReadWriteExisting})
+	if err != nil {
+		return err
+	}
+	source.SetMaxOpenConns(1)
+	report(StageCompact, false)
+	err = db.CopyWithoutSearchIndexes(ctx, source, compact)
+	if err = errors.Join(err, source.Close()); err != nil {
+		return err
+	}
+	report(StageCompact, true)
+	got, err := databaseStats(ctx, compact)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(want, got) {
+		return fmt.Errorf("the restored archive holds %s, but the snapshot holds %s", got, want)
+	}
+	if integrityCheck {
+		report(backup.ProgressStageIntegrityCheck, false)
+		if err := checkIntegrity(ctx, compact); err != nil {
+			return err
+		}
+		restored.DatabaseIntegrityChecked = true
+		report(backup.ProgressStageIntegrityCheck, true)
+	}
+	// Opening the old file for writing can leave these beside it.
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Remove(restored.DBPath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	f, err := os.OpenFile(compact, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	info, err := f.Stat()
+	if err = errors.Join(err, f.Chmod(0o600), f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	restored.DBBytes = info.Size()
+	if err := os.Rename(compact, restored.DBPath); err != nil {
+		return err
+	}
+	return atomicfile.SyncDir(filepath.Dir(restored.DBPath))
+}
+
+// StageCompact is the restore stage that removes the space of the search indexes.
+const StageCompact backup.ProgressStage = "compact"
+
+func databaseStats(ctx context.Context, path string) ([]byte, error) {
+	conn, err := openSQLite(path, backup.SQLiteOpenOptions{Access: backup.SQLiteReadOnlyImmutable})
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	return readStats(ctx, conn)
+}
+
+func checkIntegrity(ctx context.Context, path string) error {
+	conn, err := openSQLite(path, backup.SQLiteOpenOptions{Access: backup.SQLiteReadOnlyImmutable})
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	var result string
+	if err := conn.QueryRowContext(ctx, "PRAGMA integrity_check(1)").Scan(&result); err != nil {
+		return fmt.Errorf("running SQLite's integrity check: %w", err)
+	}
+	if result != "ok" {
+		return fmt.Errorf("the restored archive failed SQLite's integrity check: %s", result)
+	}
+	return nil
 }
 
 // resolveNew returns the real location of a path that does not exist yet.

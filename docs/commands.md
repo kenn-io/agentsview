@@ -550,6 +550,8 @@ A snapshot holds `sessions.db`, saved images, and the installation identity. It
 leaves out:
 
 - `config.toml`, which holds credentials. Keep a copy of it yourself.
+- The search indexes. AgentsView rebuilds them when you first open the restored
+  archive. Until that finishes, some searches are slower or find less.
 - `vectors.db`. Build the semantic search index again after you restore.
 - The original files that your agents wrote. See
   [Hosted Raw Sync](/docs/hosted-raw-sync/) or
@@ -559,7 +561,8 @@ leaves out:
 
 `restore` needs a directory that does not exist yet, outside the repository. It checks each part of the
 database against the snapshot. Add `--integrity-check` to also run SQLite's own check,
-which can take an hour or more on a large archive. Set `AGENTSVIEW_DATA_DIR` to the restored
+which can take long on a large archive. While it runs, `restore` needs free space for
+the original database and a second copy without the search indexes. Set `AGENTSVIEW_DATA_DIR` to the restored
 directory to use it. It has the identity of the original installation, so do not
 run both.
 
