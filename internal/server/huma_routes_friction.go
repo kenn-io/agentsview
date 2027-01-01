@@ -549,10 +549,7 @@ func (s *Server) humaGetFrictionDigest(
 // maskedFrictionMarkdown is the digest text that readers get. Rendering masks
 // each text; this also covers digests saved before it did.
 func maskedFrictionMarkdown(d *frictiondb.FrictionDigest) []byte {
-	if snap, err := review.DecodeSnapshot(d.SnapshotJSON); err == nil && len(snap.Signals) > 0 {
-		return []byte(friction.RedactMarkdownWithSignals(string(d.Markdown), snap.Signals))
-	}
-	return []byte(friction.RedactMarkdown(string(d.Markdown)))
+	return review.RenderDigestMarkdown(d.SnapshotJSON, d.Markdown)
 }
 
 func (s *Server) humaFrictionDigestMarkdown(

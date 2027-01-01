@@ -124,6 +124,21 @@ func TestRedactTruncated(t *testing.T) {
 				in:   "auth npm_Ab3Cd5Ef7",
 				want: "auth npm_…",
 			},
+			{
+				name: "escaped opening quote on truncated cli password flag",
+				in:   `deploy --password \"harbor-orchid`,
+				want: `deploy --password \"…`,
+			},
+			{
+				name: "double-escaped opening quote on truncated cli password flag",
+				in:   `deploy --password \\\"harbor-orchid`,
+				want: `deploy --password \\\"…`,
+			},
+			{
+				name: "escaped json quotes on truncated api key assignment",
+				in:   `{\"api_key\": \"harbor-orchid`,
+				want: `{\"api_key\": \"…`,
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()

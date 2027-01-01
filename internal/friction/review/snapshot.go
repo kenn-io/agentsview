@@ -1,6 +1,7 @@
 package review
 
 import (
+	"bytes"
 	"encoding/json/v2"
 	"fmt"
 	"time"
@@ -109,4 +110,19 @@ func DecodeSnapshot(b []byte) (Snapshot, error) {
 		s.Signals = append(s.Signals, sig)
 	}
 	return s, nil
+}
+
+// RenderDigestMarkdown returns the redacted Markdown for a stored digest. When
+// storedMarkdown is a rendered Friction Log (frontmatter starting with
+// "---\ndate: ") and snapshotJSON decodes a snapshot, it re-renders from the
+// frozen snapshot so multiline secrets (whose line breaks were flattened in
+// pre-v12 Markdown) and truncated entries are masked from the original signal
+// text. Custom or snapshot-less rows fall back to redacting storedMarkdown.
+func RenderDigestMarkdown(snapshotJSON, storedMarkdown []byte) []byte {
+	if bytes.HasPrefix(storedMarkdown, []byte("---\ndate: ")) {
+		if snap, err := DecodeSnapshot(snapshotJSON); err == nil && snap.Date != "" {
+			return friction.RenderMarkdown(snap.DigestSnapshot)
+		}
+	}
+	return []byte(friction.RedactMarkdown(string(storedMarkdown)))
 }

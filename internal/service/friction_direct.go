@@ -74,13 +74,9 @@ func (b *directBackend) FrictionDigest(
 	if d == nil {
 		return nil, ErrFrictionDigestNotFound
 	}
-	md := friction.RedactMarkdown(string(d.Markdown))
-	if snap, err := review.DecodeSnapshot(d.SnapshotJSON); err == nil && len(snap.Signals) > 0 {
-		md = friction.RedactMarkdownWithSignals(string(d.Markdown), snap.Signals)
-	}
 	return &FrictionDigestView{
 		Date: d.Date, Timezone: d.Timezone, BuiltAt: d.BuiltAt.UTC(),
-		Revision: d.Revision, Markdown: md, Summary: d.SummaryJSON,
+		Revision: d.Revision, Markdown: string(review.RenderDigestMarkdown(d.SnapshotJSON, d.Markdown)), Summary: d.SummaryJSON,
 	}, nil
 }
 

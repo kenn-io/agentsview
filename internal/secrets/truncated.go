@@ -182,6 +182,9 @@ func hasPrecedingCredentialFlag(s string, valStart int) bool {
 	j := valStart
 	if j > 0 && (s[j-1] == '"' || s[j-1] == '\'') {
 		j--
+		for j > 0 && s[j-1] == '\\' {
+			j--
+		}
 	}
 	// Must have at least one space/tab between the --flag and the value.
 	spaces := j
@@ -199,7 +202,7 @@ func hasPrecedingCredentialFlag(s string, valStart int) bool {
 	if !strings.HasPrefix(tok, "--") || len(tok) <= 2 {
 		return false
 	}
-	if j > 0 && !isAssignmentSpaceByte(s[j-1]) && s[j-1] != '"' && s[j-1] != '\'' {
+	if j > 0 && !isCLIFlagBoundary(s[j-1]) && s[j-1] != '\\' {
 		return false
 	}
 	return isCredentialFlagName(tok[2:])

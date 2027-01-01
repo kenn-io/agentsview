@@ -688,30 +688,42 @@ func TestFrictionRoutesV11DigestMarkdownMatchesSnapshotTruncation(t *testing.T) 
 	earlierKey := exportFakeAWSKey
 	// Simulate a genuine v11 frustration signal cut at 200 runes where an
 	// earlier AWS key was masked by v11 Markdown rendering (shortening the
-	// rendered span below 200 runes) while a --password passphrase was cut off.
+	// rendered span below 200 runes) while a --password passphrase was cut off,
+	// plus an escaped-quote --password and a log-prefixed multiline private key
+	// whose line breaks were flattened in the stored v11 Markdown.
 	truncatedText := earlierKey + " " + strings.Repeat("w", 154) + " --password harbor-orchid"
 	require.Len(t, []rune(truncatedText), 200)
+	escapedPassText := strings.Repeat("w", 173) + ` --password \"harbor-orchid`
+	require.Len(t, []rune(escapedPassText), 200)
+	pemBody := strings.Repeat("QUJDREVGR0hJSktM", 4)
+	prefixedPEM := "web-1  | -----BEGIN " + "PRIVATE KEY-----\nweb-1  | " + pemBody + "\nweb-1  | -----END " + "PRIVATE KEY-----"
 	proseEllipsis := "wtf…parser reported unexpected token: EOF"
 	proseWithKey := "wtf " + earlierKey + " parser reported unexpected token: EOF"
 	proseBullet := "wtf • missing key: project"
 
 	snap := review.Snapshot{
-		Date: date, SessionsScanned: 4,
+		Date: date, SessionsScanned: 6,
 		Signals: []friction.Signal{
 			{Kind: friction.KindFrustration, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession, Detector: "frustration", Text: truncatedText, Ordinal: new(0)},
 			{Kind: friction.KindFrustration, SubjectID: "claude:s2", SubjectKind: friction.SubjectSession, Detector: "frustration", Text: proseEllipsis, Ordinal: new(0)},
 			{Kind: friction.KindFrustration, SubjectID: "claude:s3", SubjectKind: friction.SubjectSession, Detector: "frustration", Text: proseWithKey, Ordinal: new(0)},
 			{Kind: friction.KindFrustration, SubjectID: "claude:s4", SubjectKind: friction.SubjectSession, Detector: "frustration", Text: proseBullet, Ordinal: new(0)},
+			{Kind: friction.KindFrustration, SubjectID: "claude:s5", SubjectKind: friction.SubjectSession, Detector: "frustration", Text: escapedPassText, Ordinal: new(0)},
+			{Kind: friction.KindError, SubjectID: "claude:s6", SubjectKind: friction.SubjectSession, Detector: "error", ToolName: "Bash", Text: prefixedPEM, Ordinal: new(0)},
 		},
 	}
 	rawSnap, err := review.EncodeSnapshot(snap)
 	require.NoError(t, err)
-	// Legacy v11 Markdown: earlier full AWS keys masked by code(), truncated tail unmasked.
-	v11MD := "# Friction Log — " + date + "\n\n## Frustration\n\n" +
+	// Legacy v11 Markdown with YAML frontmatter: flattened multiline PEM body
+	// and unmasked truncated tails.
+	v11MD := "---\ndate: " + date + "\n---\n\n# Friction Log — " + date + "\n\n## Errors\n\n" +
+		"- `claude:s6` / `Bash`: `web-1  | -----BEGIN PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END PRIVATE KEY-----`\n\n" +
+		"## Frustration\n\n" +
 		"- `claude:s1` — `AKIA…PLJM " + strings.Repeat("w", 154) + " --password harbor-orchid`\n" +
 		"- `claude:s2` — `" + proseEllipsis + "`\n" +
 		"- `claude:s3` — `wtf AKIA…PLJM parser reported unexpected token: EOF`\n" +
-		"- `claude:s4` — `" + proseBullet + "`\n"
+		"- `claude:s4` — `" + proseBullet + "`\n" +
+		"- `claude:s5` — `" + escapedPassText + "`\n"
 	require.NoError(t, te.db.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: date, Timezone: "UTC", RulesVersion: "friction-v11", Revision: 1,
 		SnapshotJSON: rawSnap, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
@@ -723,7 +735,9 @@ func TestFrictionRoutesV11DigestMarkdownMatchesSnapshotTruncation(t *testing.T) 
 		assertStatus(t, w, http.StatusOK)
 		body := w.Body.String()
 		assert.NotContains(t, body, "harbor-orchid", path+" must mask truncated --password passphrase")
+		assert.NotContains(t, body, pemBody, path+" must mask log-prefixed multiline private key")
 		assert.Contains(t, body, "--password …", path)
+		assert.Contains(t, body, "[redacted private key block]", path)
 		assert.Contains(t, body, "wtf…parser reported unexpected token: EOF", path)
 		assert.Contains(t, body, "wtf AKIA…PLJM parser reported unexpected token: EOF", path)
 		assert.Contains(t, body, "wtf • missing key: project", path)

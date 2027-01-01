@@ -33,52 +33,47 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 	// Legacy v11 frustration entries were cut at 200 runes without TruncatedMarker.
 	plainBody := strings.Repeat("x", 190) + " " + key[:9]
 	backtickBody := "`cmd` " + strings.Repeat("y", 184) + " " + key[:9]
-	// When a v11 frustration line contained an earlier full key, code()'s
-	// redaction shrank the 200-rune span to 189 runes while leaving a second
-	// truncated key or lowercase passphrase unmasked at the end.
-	twoKeyRaw := earlierKey + " " + strings.Repeat("z", 169) + " " + key[:9]
+	var md strings.Builder
+	md.WriteString("# Friction Log — 2026-09-15\n\n## Frustration\n\n")
+	md.WriteString("- `agent:claude` `s1` — `" + plainBody + "`\n")
+	md.WriteString("- `agent:claude` `s2` — `` " + backtickBody + " ``\n")
+	got := RedactMarkdown(md.String())
+	assert.NotContains(t, got, key[4:9], "historical frustration Markdown must not expose truncated key body")
+	assert.Equal(t, 2, strings.Count(got, "AKIA…"))
+
+	// Rendering from the frozen snapshot masks both shortened 200-rune entries
+	// (including lowercase --password passphrases and escaped quotes) and
+	// log-prefixed multiline private keys while leaving shorter prose intact.
 	passphraseRaw := earlierKey + " " + strings.Repeat("w", 154) + " --password harbor-orchid"
+	escapedPassRaw := strings.Repeat("w", 173) + ` --password \"harbor-orchid`
+	pemBody := strings.Repeat("QUJDREVGR0hJSktM", 4)
+	prefixedPEM := "web-1  | -----BEGIN " + "PRIVATE KEY-----\nweb-1  | " + pemBody + "\nweb-1  | -----END " + "PRIVATE KEY-----"
 	shortProse := []string{
 		"wtf… parser reported unexpected token: return",
 		"wtf • missing key: project",
 		"wtf…parser reported unexpected token: EOF",
 		"wtf " + earlierKey + " parser reported unexpected token: EOF",
 	}
-
 	sigs := []Signal{
 		{Kind: KindFrustration, SubjectID: "s1", Text: plainBody},
-		{Kind: KindFrustration, SubjectID: "s2", Text: backtickBody},
-		{Kind: KindFrustration, SubjectID: "s3", Text: twoKeyRaw},
-		{Kind: KindFrustration, SubjectID: "s4", Text: passphraseRaw},
+		{Kind: KindFrustration, SubjectID: "s2", Text: passphraseRaw},
+		{Kind: KindFrustration, SubjectID: "s3", Text: escapedPassRaw},
+		{Kind: KindError, SubjectID: "s4", ToolName: "Bash", Text: prefixedPEM},
 	}
 	for i, prose := range shortProse {
 		sigs = append(sigs, Signal{Kind: KindFrustration, SubjectID: "sp" + string(rune('1'+i)), Text: prose})
 	}
-
-	var md strings.Builder
-	md.WriteString("# Friction Log — 2026-09-15\n\n## Frustration\n\n")
-	md.WriteString("- `agent:claude` `s1` — " + code(plainBody) + "\n")
-	md.WriteString("- `agent:claude` `s2` — " + code(backtickBody) + "\n")
-	md.WriteString("- `agent:claude` `s3` — " + code(twoKeyRaw) + "\n")
-	md.WriteString("- `agent:claude` `s4` — " + code(passphraseRaw) + "\n")
-	for i, prose := range shortProse {
-		md.WriteString("- `agent:claude` `sp" + string(rune('1'+i)) + "` — " + code(prose) + "\n")
-	}
-
-	got := RedactMarkdownWithSignals(md.String(), sigs)
-	assert.NotContains(t, got, key[4:9], "historical frustration Markdown must not expose truncated key body")
-	assert.NotContains(t, got, "harbor-orchid", "shortened v11 frustration Markdown must mask truncated --password passphrase")
-	assert.Contains(t, got, "--password …`")
-	assert.Equal(t, 3, strings.Count(got, "AKIA…\x60")+strings.Count(got, "AKIA… `"))
-
-	// Ordinary shorter prose must keep trailing words after "token:" / "key:".
-	assert.Contains(t, got, "wtf… parser reported unexpected token: return")
-	assert.Contains(t, got, "wtf • missing key: project")
-	assert.Contains(t, got, "wtf…parser reported unexpected token: EOF")
-	assert.Contains(t, got, "wtf AKIA…7G8H parser reported unexpected token: EOF")
-	for _, prose := range shortProse {
-		assert.Contains(t, RedactText(KindFrustration, prose), prose[len(prose)-3:])
-	}
+	rendered := string(RenderMarkdown(DigestSnapshot{Date: "2026-09-15", Signals: sigs}))
+	assert.NotContains(t, rendered, key[4:9])
+	assert.NotContains(t, rendered, "harbor-orchid")
+	assert.NotContains(t, rendered, pemBody)
+	assert.Contains(t, rendered, "--password …`")
+	assert.Contains(t, rendered, `--password \"…`+"`")
+	assert.Contains(t, rendered, "[redacted private key block]")
+	assert.Contains(t, rendered, "wtf… parser reported unexpected token: return")
+	assert.Contains(t, rendered, "wtf • missing key: project")
+	assert.Contains(t, rendered, "wtf…parser reported unexpected token: EOF")
+	assert.Contains(t, rendered, "wtf AKIA…7G8H parser reported unexpected token: EOF")
 }
 
 func TestCode(t *testing.T) {
