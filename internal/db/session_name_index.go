@@ -77,6 +77,11 @@ func prepareSessionNameIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 		return false, nil
 	}
 	if older {
+		if hasSessions {
+			if err := detachFTSData(ctx, tx, SessionNameIndexTable, SessionNameIndexTable); err != nil {
+				return false, err
+			}
+		}
 		if err := dropSessionNameIndexTx(ctx, tx); err != nil {
 			return false, err
 		}

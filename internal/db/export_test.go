@@ -28,6 +28,7 @@ const (
 	SourceFreshnessSessionsQueryForTest               = sourceFreshnessSessionsQuery
 	SqliteSessionIDTailExprForTest                    = sqliteSessionIDTailExpr
 	StagedAttachNameForTest                           = stagedAttachName
+	MessageFTSBatchSQLForTest                         = messageFTSBatchSQL
 	SubstringBuildCursorKeyForTest                    = substringBuildCursorKey
 	ToolCallFieldBackfillStatsKeyForTest              = toolCallFieldBackfillStatsKey
 	ToolCallFilesSelectForTest                        = toolCallFilesSelect
