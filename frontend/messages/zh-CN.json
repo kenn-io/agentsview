@@ -8,7 +8,9 @@
         "local savedNumber = saved: number",
         "local countNumber = count: number"
       ],
-      "match": { "*": "正在保存：{savedNumber}/{countNumber}…" }
+      "match": {
+        "*": "正在保存：{savedNumber}/{countNumber}…"
+      }
     }
   ],
   "data_candidate_worktree_prefix": "工作树前缀",
@@ -90,8 +92,6 @@
   "header_actions_copy_markdown_link_visible": "复制应用块筛选的 Markdown 链接",
   "header_actions_copy_as_markdown": "复制为 Markdown",
   "header_actions_copy_source_path": "复制源文件路径",
-  "header_actions_publish_public": "发布公开 Gist",
-  "header_actions_publish_secret": "发布私密 Gist",
   "header_actions_more_actions": "更多操作",
   "header_actions_more_actions_status": "更多操作：{status}",
   "header_actions_refresh_data": "刷新数据",
@@ -201,15 +201,12 @@
   "command_palette_recent_sessions": "最近会话",
   "session_breadcrumb_back_to_sessions": "返回会话列表",
   "session_breadcrumb_sessions": "会话",
-  "session_breadcrumb_resume_session_in_terminal": "在终端继续会话",
   "session_breadcrumb_session_actions": "会话操作",
   "session_breadcrumb_resume_session": "继续会话",
   "session_breadcrumb_resume": "继续",
   "session_breadcrumb_open": "打开",
-  "session_breadcrumb_default_terminal": "默认终端",
   "session_breadcrumb_copy_command": "复制命令",
   "session_breadcrumb_copy_directory_path": "复制目录路径",
-  "session_breadcrumb_open_in": "打开方式",
   "session_breadcrumb_copy_session_id_value": "复制会话 ID：{id}",
   "session_breadcrumb_copied": "已复制！",
   "session_breadcrumb_estimated_session_cost": "预估会话成本",
@@ -242,15 +239,12 @@
   "session_breadcrumb_find_in_session_shortcut": "在会话中查找 (/)",
   "session_breadcrumb_rename": "重命名",
   "session_breadcrumb_delete": "删除",
-  "session_breadcrumb_resumed_in": "已在 {target} 中继续",
   "session_breadcrumb_command_copied": "命令已复制！",
   "session_breadcrumb_failed": "失败",
   "session_breadcrumb_not_supported": "不支持",
   "session_resume_transcript_gone": "无法继续：原始 transcript 已不存在",
   "session_breadcrumb_no_path_available": "无可用路径",
   "session_breadcrumb_path_copied": "路径已复制！",
-  "session_breadcrumb_opened_in": "已在 {target} 中打开",
-  "session_breadcrumb_failed_to_open": "打开失败",
   "session_breadcrumb_open_in_codex_desktop": "在 Codex Desktop 中打开",
   "session_breadcrumb_open_in_claude_code": "在 Claude Code 中打开",
   "session_breadcrumb_summary_mode": "摘要模式",
@@ -527,7 +521,9 @@
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countLabel} 条用户消息" }
+      "match": {
+        "countPlural=other": "{countLabel} 条用户消息"
+      }
     }
   ],
   "sidebar_row_automated": "自动化运行",
@@ -954,10 +950,9 @@
   "settings_search_keywords_appearance": "主题 对比度 布局 文本 字体 区块 theme contrast layout text font blocks 缩放 zoom 颜色 色盲 color 宽度 width",
   "settings_search_keywords_language": "语言 区域设置 翻译 language locale translation",
   "settings_search_keywords_date_ranges": "日期 范围 关联 页面 date range linked pages",
-  "settings_search_keywords_terminal": "终端 恢复 启动 可执行文件 参数 剪贴板 terminal resume launch binary arguments clipboard",
   "settings_search_keywords_agent_directories": "代理 目录 路径 扫描 会话 agent directories paths scan sessions",
   "settings_search_keywords_embeddings": "嵌入 语义 搜索 向量 索引 代 embeddings semantic search vectors index generations",
-  "settings_search_keywords_github": "GitHub Gist 令牌 发布 集成 token publish integration",
+  "settings_search_keywords_github": "GitHub 令牌 拉取请求 集成 token integration",
   "settings_search_keywords_remote_access": "远程 服务器 连接 鉴权 令牌 网络 remote server connection auth token network",
   "settings_loading": "正在加载设置...",
   "settings_save_error_label": "错误",
@@ -999,7 +994,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 个项目" }
+      "match": {
+        "countPlural=other": "{countNumber} 个项目"
+      }
     }
   ],
   "data_summary_sessions": [
@@ -1010,7 +1007,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 个会话" }
+      "match": {
+        "countPlural=other": "{countNumber} 个会话"
+      }
     }
   ],
   "data_summary_machines": [
@@ -1021,7 +1020,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 台机器" }
+      "match": {
+        "countPlural=other": "{countNumber} 台机器"
+      }
     }
   ],
   "data_summary_folder_suggestions": [
@@ -1032,7 +1033,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 个文件夹建议" }
+      "match": {
+        "countPlural=other": "{countNumber} 个文件夹建议"
+      }
     }
   ],
   "data_summary_governed": [
@@ -1043,7 +1046,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 个会话受规则管理" }
+      "match": {
+        "countPlural=other": "{countNumber} 个会话受规则管理"
+      }
     }
   ],
   "data_selection_hint": "点击一个项目，然后按住 Shift 点击以选择一个范围。",
@@ -1055,7 +1060,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "已选择 {countNumber} 个项目" }
+      "match": {
+        "countPlural=other": "已选择 {countNumber} 个项目"
+      }
     }
   ],
   "data_selection_clear": "清除",
@@ -1068,7 +1075,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "已选择 {countNumber} 个项目" }
+      "match": {
+        "countPlural=other": "已选择 {countNumber} 个项目"
+      }
     }
   ],
   "data_batch_label": "批量",
@@ -1086,7 +1095,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 个文件夹" }
+      "match": {
+        "countPlural=other": "{countNumber} 个文件夹"
+      }
     }
   ],
   "data_batch_target_project": "将所选文件夹映射到",
@@ -1099,7 +1110,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "保存 {countNumber} 项更正" }
+      "match": {
+        "countPlural=other": "保存 {countNumber} 项更正"
+      }
     }
   ],
   "data_batch_partial_save": "已保存 {saved}/{count} 项。",
@@ -1121,7 +1134,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 条已启用的规则以此项目为目标" }
+      "match": {
+        "countPlural=other": "{countNumber} 条已启用的规则以此项目为目标"
+      }
     }
   ],
   "data_recorded_original": "已记录为规则的原始标签",
@@ -1152,7 +1167,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 个会话" }
+      "match": {
+        "countPlural=other": "{countNumber} 个会话"
+      }
     }
   ],
   "data_reclassify_cwd_unavailable": "此文件夹无法安全映射，因为它不可用或表示文件系统根目录。",
@@ -1171,7 +1188,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "匹配 {countNumber} 个会话" }
+      "match": {
+        "countPlural=other": "匹配 {countNumber} 个会话"
+      }
     }
   ],
   "data_reclassify_sessions_changing": [
@@ -1182,7 +1201,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "将更改 {countNumber} 个会话" }
+      "match": {
+        "countPlural=other": "将更改 {countNumber} 个会话"
+      }
     }
   ],
   "data_reclassify_projects_affected": [
@@ -1193,7 +1214,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 个项目" }
+      "match": {
+        "countPlural=other": "{countNumber} 个项目"
+      }
     }
   ],
   "data_reclassify_normalized_target": "将保存为 {project}",
@@ -1206,7 +1229,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 个会话" }
+      "match": {
+        "countPlural=other": "{countNumber} 个会话"
+      }
     }
   ],
   "data_reclassify_session_preview_count": [
@@ -1574,8 +1599,6 @@
   "recall_generated_select_session_agent": "按代理筛选报告会话",
   "recall_generated_archive_label": "已保存的生成洞察",
   "recall_generated_export": "导出",
-  "recall_generated_publish": "发布",
-  "recall_generated_publish_secret": "私密",
   "recall_generated_single_turn_human_hidden": "已隐藏单轮人工会话",
   "recall_generated_group_sessions": "会话",
   "recall_generated_group_report": "报告",
@@ -2035,26 +2058,6 @@
   "confirm_delete_cancel": "取消",
   "confirm_delete_deleting": "正在删除...",
   "confirm_delete_move_to_trash": "移至回收站",
-  "publish_title_secret": "发布到私密 GitHub Gist",
-  "publish_title_public": "发布到公开 GitHub Gist",
-  "publish_close": "关闭发布对话框",
-  "publish_setup_text": "请输入具有 {scope} 权限的 GitHub 个人访问令牌。",
-  "publish_create_token": "在 GitHub 上创建令牌",
-  "publish_save_and_publish": "保存并发布",
-  "publish_confirm_content": "该 Gist 将包含每条命令的输出和写入文件的内容。仅检测到的密钥会被掩码处理。",
-  "publish_confirm_btn": "发布",
-  "publish_cancel_btn": "取消",
-  "publish_creating_secret": "正在创建私密 GitHub Gist...",
-  "publish_creating_public": "正在创建公开 GitHub Gist...",
-  "publish_view_url": "查看链接",
-  "publish_copy_url": "复制{label}: {url}",
-  "publish_gist_url": "Gist 链接",
-  "publish_open_in_browser": "在浏览器中打开",
-  "publish_close_btn": "关闭",
-  "publish_retry": "重试",
-  "publish_save_token_failed": "保存令牌失败",
-  "publish_no_session_selected": "未选择会话",
-  "publish_failed": "发布失败",
   "resync_title": "完整重新同步",
   "resync_close": "关闭重新同步对话框",
   "resync_confirm_text": "从头重新解析所有会话文件。现有会话将就地更新。在升级后或会话显示异常时使用。",
@@ -2086,7 +2089,6 @@
   "shortcuts_trigger_sync": "触发同步",
   "shortcuts_star_session": "收藏 / 取消收藏会话",
   "shortcuts_export_session": "导出会话",
-  "shortcuts_publish_gist": "发布到 Gist",
   "shortcuts_copy_resume": "复制恢复命令",
   "shortcuts_delete_session": "删除会话",
   "shortcuts_show_modal": "显示此弹窗",
@@ -2180,7 +2182,7 @@
   "settings_github_token_saved": "GitHub 令牌已保存。",
   "settings_github_save_failed": "保存令牌失败",
   "settings_github_title": "GitHub 集成",
-  "settings_github_description": "用于发布 Gist 和加载拉取请求总数的令牌。",
+  "settings_github_description": "用于加载拉取请求总数的令牌。",
   "settings_github_status": "状态",
   "settings_github_configured": "已配置",
   "settings_github_not_configured": "未配置",
@@ -2258,17 +2260,6 @@
   "settings_restart_status_missing": "设置已保存，但服务器未报告是否需要重启。请更新并重启 AgentsView 以应用此设置。",
   "settings_restart_refused": "无法从此页面重启 AgentsView。",
   "settings_restart_reason": "原因：{error}。",
-  "settings_terminal_mode_auto": "自动检测",
-  "settings_terminal_mode_custom": "自定义",
-  "settings_terminal_mode_clipboard": "仅剪贴板",
-  "settings_terminal_title": "终端",
-  "settings_terminal_description": "配置会话在终端中的恢复方式。",
-  "settings_terminal_launch_mode": "启动模式",
-  "settings_terminal_terminal_binary": "终端可执行文件",
-  "settings_terminal_arguments": "参数",
-  "settings_terminal_args_hint": "（使用 \\{cmd\\} 作为占位符）",
-  "settings_terminal_saving": "正在保存...",
-  "settings_terminal_save": "保存",
   "worktree_failed_load": "加载映射失败",
   "worktree_failed_save": "保存映射失败",
   "worktree_failed_delete": "删除映射失败",
@@ -2601,7 +2592,10 @@
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
-      "match": { "countPlural=one": "{countLabel} 字节", "countPlural=other": "{countLabel} 字节" }
+      "match": {
+        "countPlural=one": "{countLabel} 字节",
+        "countPlural=other": "{countLabel} 字节"
+      }
     }
   ],
   "tool_sequences_result": "结果",
@@ -2652,7 +2646,10 @@
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
-      "match": { "countPlural=one": "+{countLabel} 次", "countPlural=other": "+{countLabel} 次" }
+      "match": {
+        "countPlural=one": "+{countLabel} 次",
+        "countPlural=other": "+{countLabel} 次"
+      }
     }
   ],
   "tool_sequences_calls_hidden_between": [
@@ -3108,7 +3105,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "已生成 {countNumber} 份摘要" }
+      "match": {
+        "countPlural=other": "已生成 {countNumber} 份摘要"
+      }
     }
   ],
   "friction_build_nothing": "每个完整日期都已有摘要。",
@@ -3179,7 +3178,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "已扫描 {countNumber} 个会话" }
+      "match": {
+        "countPlural=other": "已扫描 {countNumber} 个会话"
+      }
     }
   ],
   "friction_headline_title": "需要关注",
@@ -3194,7 +3195,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "出现 {countNumber} 次" }
+      "match": {
+        "countPlural=other": "出现 {countNumber} 次"
+      }
     }
   ],
   "friction_pattern_sessions": [
@@ -3205,7 +3208,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 个会话" }
+      "match": {
+        "countPlural=other": "{countNumber} 个会话"
+      }
     }
   ],
   "friction_pattern_first_seen": "首次出现于 {date}",
@@ -3226,7 +3231,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "中断 {countNumber} 次" }
+      "match": {
+        "countPlural=other": "中断 {countNumber} 次"
+      }
     }
   ],
   "friction_kind_correction": "纠正",
@@ -3296,7 +3303,10 @@
     {
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
-      "match": { "countPlural=one": "文本片段", "countPlural=other": "文本片段" }
+      "match": {
+        "countPlural=one": "文本片段",
+        "countPlural=other": "文本片段"
+      }
     }
   ],
   "import_sync_remote_unavailable": "浏览器同步仅在本地实例上可用。",
@@ -3431,5 +3441,26 @@
   "settings_recall_test_needed": "点击“测试”检查此模型。",
   "settings_recall_save_failed": "无法保存召回设置。",
   "settings_recall_restart_notice": "更改召回设置会重启 AgentsView 并重新加载此页面。请先保存其他设置。",
-  "recall_page_set_up": "设置召回"
+  "recall_page_set_up": "设置召回",
+  "settings_screenshots_title": "截图搜索",
+  "settings_screenshots_description": "按截图中的文字查找会话。",
+  "settings_screenshots_paused": "已暂停",
+  "settings_screenshots_resume": "继续",
+  "settings_screenshots_pause": "暂停",
+  "settings_screenshots_download": "最多下载 {size}",
+  "settings_screenshots_download_tiny": "最多下载 {size}。没有 NVIDIA 显卡或 Apple 芯片时，会使用更快的读取器。它可能漏掉小字和 ID。",
+  "settings_screenshots_downloaded_tiny": "已在此计算机上。没有 NVIDIA 显卡或 Apple 芯片时，会使用更快的读取器。它可能漏掉小字和 ID。",
+  "settings_screenshots_downloading": "正在下载，约 {size}",
+  "settings_screenshots_scanning": "正在查找截图",
+  "settings_screenshots_failed": "上次尝试失败（{time}）：{error}",
+  "settings_screenshots_left": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "剩余 {countLabel} 张截图"
+      }
+    }
+  ],
+  "settings_search_keywords_screenshots": "截图 图片 文字 OCR"
 }

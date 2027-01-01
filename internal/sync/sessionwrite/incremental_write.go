@@ -29,6 +29,7 @@ import (
 func (w *Writer) WriteIncremental(ctx context.Context,
 	inc *IncrementalUpdate,
 ) error {
+	ctx = w.DB.WithToolPayloadCutoff(ctx, time.Now())
 	// The full path vetoes filtered sessions in PrepareSessionWrite;
 	// this is the equivalent veto at the incremental write seam, so
 	// no producer can append to a session outside the cwd allow-list.
@@ -59,7 +60,6 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 	if err := w.ObserveRepositoryTouches(ctx, session, dbMsgs); err != nil {
 		return err
 	}
-	dbMsgs, _ = w.DB.ProjectToolResultImagesWithPolicy(dbMsgs, w.ToolResultImages)
 	// The incremental append path bypasses PrepareSessionWrite, so run
 	// the central validation/sanitization pass on the new message rows
 	// here to keep coverage uniform across write paths. The fix counts
@@ -206,7 +206,7 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 				inc.SessionID,
 			); err == nil {
 				maintainer = w.newIncrementalSignalMaintainer(
-					inc, dbMsgs, toolCallResultUpdates,
+					inc, toolCallResultUpdates,
 					messageUsageUpdates, preRev, preSecrets,
 				)
 			}
@@ -301,53 +301,5 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 		)
 	}
 
-	return nil
-}
-
-// writeMessages uses an incremental append when possible.
-// Session files are append-only, so if the DB already has
-// messages for this session and the new set is larger, we
-// only insert the new messages (avoiding expensive FTS5
-// delete+reinsert of existing content).
-func (w *Writer) writeMessages(ctx context.Context,
-	sessionID string, msgs []db.Message,
-) error {
-	maxOrd := w.DB.MaxOrdinal(ctx, sessionID)
-
-	// No existing messages — insert all.
-	if maxOrd < 0 {
-		if err := w.DB.InsertMessagesWithToolResultImages(ctx,
-			msgs, w.ToolResultImages,
-		); err != nil {
-			return fmt.Errorf(
-				"insert messages for %s: %w",
-				sessionID, err,
-			)
-		}
-		return nil
-	}
-
-	// Find new messages (ordinal > maxOrd).
-	delta := 0
-	for i, m := range msgs {
-		if m.Ordinal > maxOrd {
-			delta = len(msgs) - i
-			msgs = msgs[i:]
-			break
-		}
-	}
-
-	if delta == 0 {
-		return nil
-	}
-
-	if err := w.DB.InsertMessagesWithToolResultImages(ctx,
-		msgs, w.ToolResultImages,
-	); err != nil {
-		return fmt.Errorf(
-			"append messages for %s: %w",
-			sessionID, err,
-		)
-	}
 	return nil
 }

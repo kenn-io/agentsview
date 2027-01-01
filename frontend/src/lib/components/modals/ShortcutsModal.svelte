@@ -45,7 +45,6 @@
         { label: m.shortcuts_trigger_sync(), keys: ["r"] },
         { label: m.shortcuts_star_session(), keys: ["s"] },
         { label: m.shortcuts_export_session(), keys: ["e"] },
-        { label: m.shortcuts_publish_gist(), keys: ["p"] },
         { label: m.shortcuts_copy_resume(), keys: ["c"] },
         { label: m.shortcuts_delete_session(), keys: [deleteKey] },
         { label: m.shortcuts_show_modal(), keys: ["?"] },

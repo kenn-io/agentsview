@@ -979,7 +979,7 @@ func (s *Store) GetChildSessions(
 		" FROM sessions" +
 		" WHERE parent_session_id = $1" +
 		" AND deleted_at IS NULL" +
-		" ORDER BY COALESCE(started_at, created_at) ASC"
+		" ORDER BY COALESCE(started_at, created_at) ASC, id"
 	rows, err := s.pg.QueryContext(ctx, query, parentID)
 	if err != nil {
 		return nil, fmt.Errorf(

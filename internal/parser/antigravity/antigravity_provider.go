@@ -406,7 +406,7 @@ func antigravityContainerWatchRoot(root string) parser.WatchRoot {
 	return parser.WatchRoot{
 		Path: root, Recursive: true, MaxDepth: 1,
 		ExtraDirectories: []string{"*/annotations", "*/conversations", "*/brain/*", "*/brain/*/" + antigravityBrainGeneratedDir + "/" + antigravityBrainLogsDir},
-		IncludeGlobs:     []string{"*.pbtxt", "*.db", "*.db-wal", "*.trajectory.json", "*.md", "*.md.metadata.json", antigravityBrainTranscriptName, parser.AntigravitySummariesDBName, parser.AntigravitySummariesDBName + "-wal"},
+		IncludeGlobs:     []string{"*.pbtxt", "*.db", "*.db-wal", "*.db-journal", "*.trajectory.json", "*.md", "*.md.metadata.json", antigravityBrainTranscriptName, parser.AntigravitySummariesDBName, parser.AntigravitySummariesDBName + "-wal"},
 		DebounceKey:      string(parser.AgentAntigravity) + ":container:" + root,
 	}
 }
@@ -447,7 +447,7 @@ func (s antigravitySourceSet) WatchPlan(context.Context) (parser.WatchPlan, erro
 			parser.WatchRoot{
 				Path:         filepath.Join(root, "conversations"),
 				Recursive:    false,
-				IncludeGlobs: []string{"*.db", "*.db-wal", "*.trajectory.json"},
+				IncludeGlobs: []string{"*.db", "*.db-wal", "*.db-journal", "*.trajectory.json"},
 				DebounceKey:  string(parser.AgentAntigravity) + ":conversations:" + root,
 			},
 			parser.WatchRoot{
@@ -689,15 +689,17 @@ func antigravityConversationDBForPath(root, path string) (string, string, bool) 
 	if len(parts) != 2 || parts[0] != "conversations" {
 		return "", "", false
 	}
-	// A bare "-shm" event never resolves to the session: every parse's
-	// read-only open rewrites that index, so honoring it would make each
-	// parse schedule the next one. Committed writes land in the main file
-	// or the -wal.
-	name := strings.TrimSuffix(parts[1], "-wal")
-	if !strings.HasSuffix(name, ".db") {
+	return antigravityConversationDBForName(root, parts[1])
+}
+
+func antigravityConversationDBForName(root, name string) (string, string, bool) {
+	// Recovery can remove the journal without rewriting the database.
+	// Ignore -shm because the parser's own reads rewrite that index.
+	ext := filepath.Ext(name)
+	if ext != ".db" && ext != ".db-wal" && ext != ".db-journal" {
 		return "", "", false
 	}
-	id := strings.TrimSuffix(name, ".db")
+	id := strings.TrimSuffix(name, ext)
 	if !parser.IsValidSessionID(id) {
 		return "", "", false
 	}

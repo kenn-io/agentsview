@@ -237,20 +237,15 @@ Each of these is off until you configure or run it.
   any host and exposes the API key and digests on the network, so use it only
   on a network you trust. See
   [Find transcript images in Docbank](docs/configuration.md#find-transcript-images-in-docbank).
-- **Publish to Gist.** Publishing a session or insight uploads its HTML export
-  to GitHub as a public or secret gist. The server uses the token saved in
-  settings (`github_token`). For requests from localhost only, it falls back
-  to `AGENTSVIEW_GITHUB_TOKEN`, then `gh auth token`. A secret gist is
-  unlisted, but anyone with its link can read it. See
-  [Publish to Gist](docs/usage.md#publish-to-gist).
 - **GitHub pull-request counts.** When you ask for pull-request outcomes, with
   `agentsview report stats --include-github-outcomes` or from the web UI,
   agentsview runs `gh pr list` in each repository found in the selected
   sessions' working directories. Each run asks GitHub for your pull requests
   opened and merged in the date range. The CLI uses `AGENTSVIEW_GITHUB_TOKEN`,
-  then `gh auth token`. Web UI requests use the token resolution described for
-  Publish to Gist. Without a token, it skips the lookup. Leave pull-request
-  outcomes off to avoid these requests. See
+  then `gh auth token`. Web UI requests use the token saved in settings
+  (`github_token`), or `AGENTSVIEW_GITHUB_TOKEN` for requests from localhost,
+  without invoking `gh auth token`. Without a token, it skips the lookup.
+  Leave pull-request outcomes off to avoid these requests. See
   [Git And PR Aggregation](docs/stats.md#git-and-pr-aggregation).
 - **Imports.** Imported archives from other agentsview instances or third-party
   exports are treated as untrusted structured data, no different from session
@@ -280,12 +275,11 @@ content (API keys, tokens, credentials). Detected secrets are:
 - recorded as findings in the database;
 - redacted by default in CLI and UI views;
 - masked by default in every export that returns message text: the HTML and
-  Markdown session exports, Gist publishing, the raw
-  `agentsview session export` source stream, and
-  `agentsview export conversations message`. Each has one opt-out: a
+  Markdown session exports, the raw `agentsview session export` source stream,
+  and `agentsview export conversations message`. Each has one opt-out: a
   `reveal=true` query parameter that only localhost callers may use, or a
-  `--reveal` flag on the local CLI. Session summary and reporting exports carry
-  no message text;
+  `--reveal` flag on the local CLI. Session summary and reporting exports
+  carry no message text;
 - revealable only via localhost-gated paths or an explicit local CLI flag.
 
 Secret masking and `--reveal` apply to text only; exported image bytes are

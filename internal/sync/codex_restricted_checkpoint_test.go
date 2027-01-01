@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,8 +17,6 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
 )
-
-const codexNoteHead = `{"timestamp":"2024-01-01T10:00:05Z","type":"event_msg","payload":{"type":"agentsview_test_note",`
 
 func TestCodexCheckpointRestrictedArchives(t *testing.T) {
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122d01"
@@ -37,6 +36,7 @@ func TestCodexCheckpointRestrictedArchives(t *testing.T) {
 				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex_cli_rs", "2024-01-01T10:00:00Z"),
 				testjsonl.CodexTurnContextJSON("gpt-5.4", "2024-01-01T10:00:01Z"),
 				testjsonl.CodexMsgJSON("user", strings.Repeat("x", 4<<10), "2024-01-01T10:00:02Z"),
+				testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call", `{"cmd":"make check"}`, "2024-01-01T10:00:03Z"),
 			)), 0o644))
 			database := openTestDB(t)
 			database.SetArchiveContent(content)
@@ -70,7 +70,15 @@ func TestCodexCheckpointRestrictedArchives(t *testing.T) {
 				return original(path, offset, size, state)
 			}
 			for i, appendLine := range []func(){
-				func() { appendPaddedLine(t, path, codexNoteHead, marker, 63) },
+				func() {
+					// Leave the marker in the checkpoint's last partial block.
+					const head = `{"timestamp":"2024-01-01T10:00:05Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call","output":"`
+					const tail = marker + `"}}` + "\n"
+					info, err := os.Stat(path)
+					require.NoError(t, err)
+					pad := 63 - (info.Size()+int64(len(head)+len(tail)))%64
+					testutil.AppendFile(t, path, head+strings.Repeat("p", int(pad))+tail)
+				},
 				func() {
 					testutil.AppendFile(t, path, testjsonl.JoinJSONL(
 						testjsonl.CodexMsgJSON("assistant", "resumed", "2024-01-01T10:00:06Z"),
@@ -102,21 +110,38 @@ func TestCodexCheckpointRestrictedArchives(t *testing.T) {
 				assert.Equal(t, actual, cp.Hash, "append %d", i)
 				assert.Equal(t, before, engine.files.ContentCheckBytes.Load(), "append %d", i)
 				assert.LessOrEqual(t, hashed, grown.Size()-info.Size()+sha256.BlockSize, "append %d", i)
-				if i > 0 {
-					continue
+				if i == 0 {
+					require.Equal(t, int64(sha256.BlockSize-1), grown.Size()%sha256.BlockSize)
 				}
-				require.Equal(t, int64(sha256.BlockSize-1), grown.Size()%sha256.BlockSize)
 				blobs, ok, err := database.GetParserCheckpointBlobs(t.Context(), sessionID)
 				require.NoError(t, err)
 				require.True(t, ok)
 				assert.NotEmpty(t, blobs.Cursor)
 				assert.NotContains(t, string(blobs.Cursor), marker)
-				if content == config.ArchiveContentFull {
-					assert.Contains(t, string(blobs.HashState), marker)
-				} else {
-					assert.NotContains(t, string(blobs.HashState), marker)
-					requireBlockAlignedState(t, path, blobs.HashState)
+				if i == 0 && content == config.ArchiveContentFull {
+					require.Contains(t, string(blobs.HashState), marker)
+					database.ToolPayloadRetentionDays = 30
+					n, err := database.ExpireToolPayloads(t.Context(), time.Now())
+					require.NoError(t, err)
+					require.Equal(t, 1, n)
+					aligned, ok, err := database.GetParserCheckpointBlobs(t.Context(), sessionID)
+					require.NoError(t, err)
+					require.True(t, ok)
+					require.NotContains(t, string(aligned.HashState), marker)
+					// A previously swept archive can still have a legacy
+					// checkpoint with buffered output but no payload rows.
+					database.ToolPayloadRetentionDays = 0
+					require.NoError(t, database.UpsertParserCheckpoint(t.Context(), *cp, blobs))
+					database.ToolPayloadRetentionDays = 30
+					n, err = database.ExpireToolPayloads(t.Context(), time.Now())
+					require.NoError(t, err)
+					require.Zero(t, n)
+					blobs, ok, err = database.GetParserCheckpointBlobs(t.Context(), sessionID)
+					require.NoError(t, err)
+					require.True(t, ok)
 				}
+				assert.NotContains(t, string(blobs.HashState), marker)
+				requireBlockAlignedState(t, path, blobs.HashState)
 			}
 			if content != config.ArchiveContentTranscripts {
 				return

@@ -339,7 +339,7 @@ func TestSearchContentNarrowsOldSessions(t *testing.T) {
 		assert.Equal(t, tc.want, len(kept) == 1)
 	}
 	var visited int
-	err = walkContentSessions(ctx, snapshot.Tx, candidates, func(_ string, args []any) (bool, error) {
+	err = walkContentSessions(ctx, snapshot.Tx, &candidates, func(_ string, args []any) (bool, error) {
 		var ids []string
 		require.NoError(t, json.Unmarshal([]byte(args[0].(string)), &ids))
 		visited += len(ids)
@@ -354,7 +354,7 @@ func TestSearchContentNarrowsOldSessions(t *testing.T) {
 			return nil, false, wantErr
 		},
 	}
-	err = walkContentSessions(ctx, nil, errorCandidates, func(string, []any) (bool, error) { return false, nil })
+	err = walkContentSessions(ctx, nil, &errorCandidates, func(string, []any) (bool, error) { return false, nil })
 	require.ErrorIs(t, err, wantErr)
 	require.NoError(t, snapshot.Close())
 

@@ -324,12 +324,13 @@ func (db *DB) DeferredMaintenancePending() bool {
 	return db.deferredMaintenancePending.Load()
 }
 
-func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *WriteHandle) error) error {
+func (db *DB) runDeferredWriterStep(ctx context.Context, name string, fn func(w *WriteHandle) error) error {
 	_, err := RetryAcrossHandoff(ctx, db, func() (struct{}, error) {
 		if err := db.LockWriterCtx(ctx); err != nil {
 			return struct{}{}, err
 		}
 		defer db.Mu.Unlock()
+		db.Mu.nameHold(name)
 		if db.WriterClosed() {
 			return struct{}{}, ErrWriterClosed
 		}
@@ -343,7 +344,7 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *WriteHandle)
 // deadline to cover rereading pages cached by earlier attempts.
 func (db *DB) runDeferredWriterTurns(ctx context.Context, fn func(context.Context, *WriteHandle) error) error {
 	for turn := 10 * time.Second; ; turn += turn / 10 {
-		err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+		err := db.runDeferredWriterStep(ctx, "refresh_statistics", func(w *WriteHandle) error {
 			turnCtx, cancel := context.WithTimeout(ctx, turn)
 			defer cancel()
 			return fn(turnCtx, w)
@@ -358,9 +359,9 @@ func (db *DB) runDeferredWriterTurns(ctx context.Context, fn func(context.Contex
 }
 
 // runDeferredBatches takes the writer once per batch.
-func (db *DB) runDeferredBatches(ctx context.Context, batch func(context.Context, *WriteHandle) (bool, error)) error {
+func (db *DB) runDeferredBatches(ctx context.Context, name string, batch func(context.Context, *WriteHandle) (bool, error)) error {
 	for done := false; !done; {
-		if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) (err error) {
+		if err := db.runDeferredWriterStep(ctx, name, func(w *WriteHandle) (err error) {
 			done, err = batch(ctx, w)
 			return err
 		}); err != nil {
@@ -372,10 +373,10 @@ func (db *DB) runDeferredBatches(ctx context.Context, batch func(context.Context
 
 // RunDeferredStartupRepairs runs repairs needed independently of the full pass.
 func (db *DB) RunDeferredStartupRepairs(ctx context.Context) error {
-	if err := db.runDeferredBatches(ctx, db.auditAutomatedBatchLocked); err != nil {
+	if err := db.runDeferredBatches(ctx, "backfill_is_automated", db.auditAutomatedBatchLocked); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+	if err := db.runDeferredWriterStep(ctx, "requeue_invalid_artifact_publications", func(w *WriteHandle) error {
 		return requeueInvalidArtifactPublicationsLocked(ctx, w)
 	}); err != nil {
 		return err
@@ -416,13 +417,13 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 
 	// 1. Drop legacy Claude snapshot index and build missing secondary indexes
 	// one index per writer hold so no single step monopolizes the writer.
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+	if err := db.runDeferredWriterStep(ctx, "drop_legacy_claude_snapshot_index", func(w *WriteHandle) error {
 		return dropLegacyClaudeSnapshotIndexLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
 	for _, spec := range deferredPartialIndexSpecs {
-		if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+		if err := db.runDeferredWriterStep(ctx, spec.name, func(w *WriteHandle) error {
 			if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
 				return fmt.Errorf("creating index %s: %w", spec.name, err)
 			}
@@ -432,7 +433,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 		}
 	}
 	for _, spec := range deferredMigrationIndexSpecs {
-		if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+		if err := db.runDeferredWriterStep(ctx, spec.name, func(w *WriteHandle) error {
 			if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
 				return fmt.Errorf("creating index %s: %w", spec.name, err)
 			}
@@ -441,7 +442,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+	if err := db.runDeferredWriterStep(ctx, "idx_cursor_usage_events_cache_source", func(w *WriteHandle) error {
 		if _, err := w.Exec(ctx, cursorCacheSourceIndexSQL); err != nil {
 			return fmt.Errorf("indexing Cursor usage cache source: %w", err)
 		}
@@ -449,7 +450,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+	if err := db.runDeferredWriterStep(ctx, "idx_cursor_usage_events_account_time", func(w *WriteHandle) error {
 		if _, err := w.Exec(ctx, cursorAccountEventIndexSQL); err != nil {
 			return fmt.Errorf("indexing Cursor account usage: %w", err)
 		}
@@ -460,56 +461,60 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 
 	// 2. Transactional index widenings and predicate repairs.
 	for _, spec := range widenedArchiveIndexSpecs {
-		if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+		if err := db.runDeferredWriterStep(ctx, spec.name, func(w *WriteHandle) error {
 			return ensureIndexColumnsLocked(ctx, w, spec.name, spec.columns, spec.ddl)
 		}); err != nil {
 			return err
 		}
 	}
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+	if err := db.runDeferredWriterStep(ctx, "session_source_and_insight_indexes", func(w *WriteHandle) error {
 		return ensureActiveSessionSourceAndInsightIndexesLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
 
 	// 3. O(N) backfills and metadata repairs.
-	if err := db.runDeferredBatches(ctx, db.auditAutomatedBatchLocked); err != nil {
+	if err := db.runDeferredBatches(ctx, "backfill_is_automated", db.auditAutomatedBatchLocked); err != nil {
 		return err
 	}
-	for _, batch := range []func(context.Context, *WriteHandle, *int64) (bool, error){
-		db.backfillToolCallFieldsBatchLocked, backfillToolCallReadFilePathsBatchLocked,
+	for _, step := range []struct {
+		name  string
+		batch func(context.Context, *WriteHandle, *int64) (bool, error)
+	}{
+		{"backfill_tool_call_fields", db.backfillToolCallFieldsBatchLocked},
+		{"backfill_tool_call_read_file_paths", backfillToolCallReadFilePathsBatchLocked},
 	} {
 		var cursor int64
-		if err := db.runDeferredBatches(ctx, func(ctx context.Context, w *WriteHandle) (bool, error) {
-			return batch(ctx, w, &cursor)
+		if err := db.runDeferredBatches(ctx, step.name, func(ctx context.Context, w *WriteHandle) (bool, error) {
+			return step.batch(ctx, w, &cursor)
 		}); err != nil {
 			return err
 		}
 	}
-	if err := db.runDeferredBatches(ctx, backfillToolCallFilesBatchLocked); err != nil {
+	if err := db.runDeferredBatches(ctx, "backfill_tool_call_files", backfillToolCallFilesBatchLocked); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+	if err := db.runDeferredWriterStep(ctx, "backfill_commit_links", func(w *WriteHandle) error {
 		return db.backfillCommitLinksLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+	if err := db.runDeferredWriterStep(ctx, "conversation_backfills", func(w *WriteHandle) error {
 		return runDeferredConversationBackfillsLocked(ctx, w, db.UsageOnlyStorage())
 	}); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+	if err := db.runDeferredWriterStep(ctx, "scrub_project_identity_git_remote_credentials", func(w *WriteHandle) error {
 		return db.scrubProjectIdentityGitRemoteCredentialsLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+	if err := db.runDeferredWriterStep(ctx, "requeue_invalid_artifact_publications", func(w *WriteHandle) error {
 		return requeueInvalidArtifactPublicationsLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+	if err := db.runDeferredWriterStep(ctx, "repair_token_coverage", func(w *WriteHandle) error {
 		runRepair, err := db.shouldRunTokenCoverageRepairLocked(ctx, w)
 		if err != nil || !runRepair {
 			return err
@@ -521,7 +526,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+	if err := db.runDeferredWriterStep(ctx, "backfill_session_git_branch", func(w *WriteHandle) error {
 		return db.backfillSessionGitBranchFromSnapshotsLocked(ctx, w)
 	}); err != nil {
 		return err
@@ -529,7 +534,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 
 	// 4. Batched dialogue deduplication.
 	for done := false; !done; {
-		if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) (err error) {
+		if err := db.runDeferredWriterStep(ctx, "dedupe_dialogue", func(w *WriteHandle) (err error) {
 			done, err = dedupeDialogueBatchLocked(ctx, w)
 			return err
 		}); err != nil {
@@ -547,7 +552,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	if err := db.refreshStatistics(ctx); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
+	if err := db.runDeferredWriterStep(ctx, "mark_deferred_maintenance_done", func(w *WriteHandle) error {
 		return db.markDeferredMaintenanceDoneLocked(ctx, w)
 	}); err != nil {
 		return err
@@ -559,6 +564,8 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 }
 
 func ensureActiveSessionSourceAndInsightIndexesLocked(ctx context.Context, w *WriteHandle) error {
+	w.owner.Mu.setStep("idx_sessions_agent_file_path_active")
+	defer w.owner.Mu.setStep("")
 	var sourceIndexColumns sql.NullString
 	if err := w.QueryRow(ctx, `
 		SELECT group_concat(name, ',')
@@ -600,16 +607,19 @@ func ensureActiveSessionSourceAndInsightIndexesLocked(ctx context.Context, w *Wr
 			return fmt.Errorf("committing active session source index rebuild: %w", err)
 		}
 	}
+	w.owner.Mu.setStep("drop_idx_artifact_checkpoint_stage_pending")
 	if _, err := w.Exec(ctx,
 		`DROP INDEX IF EXISTS idx_artifact_checkpoint_stage_pending`,
 	); err != nil {
 		return fmt.Errorf("dropping superseded artifact stage index: %w", err)
 	}
+	w.owner.Mu.setStep("drop_idx_recall_extract_progress_state")
 	if _, err := w.Exec(ctx,
 		`DROP INDEX IF EXISTS idx_recall_extract_progress_state`,
 	); err != nil {
 		return fmt.Errorf("dropping legacy extract progress index: %w", err)
 	}
+	w.owner.Mu.setStep("idx_insights_lookup")
 	if err := ensureIndexColumnsLocked(ctx, w,
 		"idx_insights_lookup", []string{"type", "date_from", "date_to", "project"},
 		`CREATE INDEX IF NOT EXISTS idx_insights_lookup

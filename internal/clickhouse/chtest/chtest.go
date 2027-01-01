@@ -27,7 +27,7 @@ import (
 // Image pins the server version the integration suite runs against. The
 // mirror relies on lightweight DELETE, recursive CTEs, and the final=1
 // setting, all available from this release line.
-const Image = "clickhouse/clickhouse-server:26.8"
+const Image = "clickhouse/clickhouse-server:26.8@sha256:3ddc359dd4c29921f1b926559344c14c7d98f024e1db9d9d02926e182426fba2"
 
 // noRenameFlagsSeccomp fails every renameat2 call that carries a flag with
 // EINVAL, as the Linux NFS client does, and allows plain renames. ClickHouse

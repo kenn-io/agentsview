@@ -41,7 +41,7 @@ const (
 var (
 	ApplySignalDeltaTxForTest                           = applySignalDeltaTx
 	AuditAutomatedBatchLockedForTest                    = (*DB).auditAutomatedBatchLocked
-	ApplyToolCallResultUpdateTxForTest                  = applyToolCallResultUpdateTx
+	ApplyToolCallResultUpdateTxForTest                  = (*DB).applyToolCallResultUpdateTx
 	BackfillPRLinksBatchForTest                         = (*DB).backfillPRLinksBatch
 	BackfillSessionTokenCoverageLockedForTest           = (*DB).backfillSessionTokenCoverageLocked
 	BackfillToolCallAgentStateTxForTest                 = backfillToolCallAgentStateTx
@@ -70,6 +70,7 @@ var (
 	RefreshDialogueFTSForTest                           = refreshDialogueFTS
 	SearchRecencyIndexColumnsForTest                    = searchRecencyIndexColumns
 	SessionMessageCountIndexColumnsForTest              = sessionMessageCountIndexColumns
+	SetWriterStepForTest                                = (*writerMutex).setStep
 	ShouldRunToolCallFieldBackfillLockedForTest         = (*DB).shouldRunToolCallFieldBackfillLocked
 	SourcePathPrefixBoundsForTest                       = sourcePathPrefixBounds
 	SqliteMemoryUsedForTest                             = sqliteMemoryUsed
@@ -82,6 +83,7 @@ var (
 	UsageCounterFillPendingForTest                      = usageCounterFillPending
 	UsageSessionCoveringIndexColumnsForTest             = usageSessionCoveringIndexColumns
 	ValidateDataVersionScopesForTest                    = validateDataVersionScopes
+	WriterHoldLogAfterForTest                           = &writerHoldLogAfter
 )
 
 // UseSmallLimitsForTest keeps the limits that tests cross with real data small.

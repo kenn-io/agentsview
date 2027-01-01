@@ -19,8 +19,6 @@ import {
 describe("UIStore", () => {
   beforeEach(() => {
     ui.activeModal = null;
-    ui.clearPublishTarget();
-    ui.publishSecret = false;
     ui.linkedMessage = null;
     ui.selectedOrdinal = null;
     ui.pendingScrollOrdinal = null;
@@ -46,19 +44,6 @@ describe("UIStore", () => {
       expect(ui.linkedMessage).toBeNull();
     },
   );
-
-  describe("publishTarget", () => {
-    it("clears the publish target when publish modal closes", async () => {
-      ui.setPublishTarget({ kind: "insight", id: 42 });
-      ui.activeModal = "publish";
-      await tick();
-
-      ui.activeModal = null;
-      await tick();
-
-      expect(ui.publishTarget).toBeNull();
-    });
-  });
 
   describe("pendingScrollOrdinal null flows", () => {
     it("should set both selected and pending via scrollToOrdinal", () => {

@@ -107,8 +107,12 @@ func normalizeSession(s db.Session) db.Session {
 	s.TranscriptRevision = nil
 	// SQLite reads also fill unexported relationship provenance, which
 	// PostgreSQL reads do not load. Compare the exported fields.
-	var exported db.Session
-	from, to := reflect.ValueOf(s), reflect.ValueOf(&exported).Elem()
+	return exportedFields(s)
+}
+
+func exportedFields[T any](row T) T {
+	var exported T
+	from, to := reflect.ValueOf(row), reflect.ValueOf(&exported).Elem()
 	for i := range from.NumField() {
 		if from.Type().Field(i).IsExported() {
 			to.Field(i).Set(from.Field(i))
@@ -140,6 +144,8 @@ func normalizeMessages(t *testing.T, messages []db.Message) []db.Message {
 		for j := range m.ToolCalls {
 			c := &m.ToolCalls[j]
 			c.MessageID = 0
+			// SQLite alone tracks whether the local retention policy cleared the payload.
+			*c = exportedFields(*c)
 			for k := range c.ResultEvents {
 				e := &c.ResultEvents[k]
 				e.Timestamp = normalizeTime(e.Timestamp)

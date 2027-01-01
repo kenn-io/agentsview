@@ -912,7 +912,7 @@ func (store *Searcher) searchContentMatched(ctx context.Context, f db.ContentSea
 				return nil, false, err
 			}
 			page := regexPage{f: f, match: matcher}
-			err = walkContentSessions(ctx, tx, db.SubstringCandidateFilters{Sessions: sessions}, func(scope string, args []any) (bool, error) {
+			err = walkContentSessions(ctx, tx, &db.SubstringCandidateFilters{Sessions: sessions}, func(scope string, args []any) (bool, error) {
 				rows, err := regexCandidateRows(ctx, tx, f, groups, scope, args, db.SubstringCandidateFilters{})
 				if err != nil {
 					return true, err
@@ -968,7 +968,7 @@ func (store *Searcher) matchSearchRows(
 	candidates db.SubstringCandidateFilters,
 ) ([]db.ContentMatch, error) {
 	page := regexPage{f: f, match: match, out: make([]db.ContentMatch, 0)}
-	err := walkContentSessions(ctx, tx, candidates, func(scope string, scopeArgs []any) (bool, error) {
+	err := walkContentSessions(ctx, tx, &candidates, func(scope string, scopeArgs []any) (bool, error) {
 		rows, err := regexCandidateRows(ctx, tx, f, groups, scope, scopeArgs, candidates)
 		if err != nil {
 			return false, err

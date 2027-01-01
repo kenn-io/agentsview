@@ -8,7 +8,9 @@
         "local savedNumber = saved: number",
         "local countNumber = count: number"
       ],
-      "match": { "*": "{countNumber} 件中 {savedNumber} 件を保存中…" }
+      "match": {
+        "*": "{countNumber} 件中 {savedNumber} 件を保存中…"
+      }
     }
   ],
   "data_candidate_worktree_prefix": "ワークツリープレフィックス",
@@ -90,8 +92,6 @@
   "header_actions_copy_markdown_link_visible": "ブロックフィルター適用のマークダウンリンクをコピー",
   "header_actions_copy_as_markdown": "マークダウンとしてコピーする",
   "header_actions_copy_source_path": "ソースファイルのパスをコピーする",
-  "header_actions_publish_public": "公開 Gist を公開する",
-  "header_actions_publish_secret": "シークレット Gist を公開する",
   "header_actions_more_actions": "さらなるアクション",
   "header_actions_more_actions_status": "さらなるアクション：{status}",
   "header_actions_refresh_data": "データを更新する",
@@ -204,15 +204,12 @@
   "command_palette_recent_sessions": "最近のセッション",
   "session_breadcrumb_back_to_sessions": "セッションに戻る",
   "session_breadcrumb_sessions": "セッション",
-  "session_breadcrumb_resume_session_in_terminal": "ターミナルでセッションを再開する",
   "session_breadcrumb_session_actions": "セッションアクション",
   "session_breadcrumb_resume_session": "セッションを再開する",
   "session_breadcrumb_resume": "再開する",
   "session_breadcrumb_open": "開ける",
-  "session_breadcrumb_default_terminal": "デフォルトの端末",
   "session_breadcrumb_copy_command": "コピーコマンド",
   "session_breadcrumb_copy_directory_path": "ディレクトリパスをコピーする",
-  "session_breadcrumb_open_in": "で開く",
   "session_breadcrumb_copy_session_id_value": "セッション ID をコピー: {id}",
   "session_breadcrumb_copied": "コピーしました！",
   "session_breadcrumb_estimated_session_cost": "推定セッション費用",
@@ -246,15 +243,12 @@
   "session_breadcrumb_find_in_session_shortcut": "セッション内で検索 (/)",
   "session_breadcrumb_rename": "名前の変更",
   "session_breadcrumb_delete": "消去",
-  "session_breadcrumb_resumed_in": "{target} で再開",
   "session_breadcrumb_command_copied": "コマンドがコピーされました!",
   "session_breadcrumb_failed": "失敗した",
   "session_breadcrumb_not_supported": "サポートされていません",
   "session_resume_transcript_gone": "再開できません：元のトランスクリプトがありません",
   "session_breadcrumb_no_path_available": "利用可能なパスがありません",
   "session_breadcrumb_path_copied": "パスがコピーされました!",
-  "session_breadcrumb_opened_in": "{target} でオープンしました",
-  "session_breadcrumb_failed_to_open": "開けませんでした",
   "session_breadcrumb_open_in_codex_desktop": "Codex デスクトップで開く",
   "session_breadcrumb_open_in_claude_code": "クロードコードで開く",
   "session_breadcrumb_summary_mode": "サマリーモード",
@@ -539,7 +533,9 @@
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "ユーザーメッセージ {countLabel} 件" }
+      "match": {
+        "countPlural=other": "ユーザーメッセージ {countLabel} 件"
+      }
     }
   ],
   "sidebar_row_automated": "自動実行",
@@ -976,10 +972,9 @@
   "settings_search_keywords_appearance": "テーマのコントラスト レイアウト テキスト フォント ブロック ズーム zoom 色 色覚 color 幅 width",
   "settings_search_keywords_language": "言語ロケールの翻訳",
   "settings_search_keywords_date_ranges": "リンクされたページの日付範囲",
-  "settings_search_keywords_terminal": "ターミナル再開バイナリ引数クリップボードの起動",
   "settings_search_keywords_agent_directories": "エージェント ディレクトリ パス スキャン セッション",
   "settings_search_keywords_embeddings": "埋め込み セマンティック検索ベクトル インデックス生成",
-  "settings_search_keywords_github": "GitHub Gist トークン公開統合",
+  "settings_search_keywords_github": "GitHub トークン プルリクエスト 統合",
   "settings_search_keywords_remote_access": "リモートサーバー接続認証トークンネットワーク",
   "settings_loading": "設定を読み込んでいます...",
   "settings_save_error_label": "エラー",
@@ -1092,7 +1087,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 件のプロジェクトを選択中" }
+      "match": {
+        "countPlural=other": "{countNumber} 件のプロジェクトを選択中"
+      }
     }
   ],
   "data_selection_clear": "クリア",
@@ -1105,7 +1102,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 件のプロジェクトを選択中" }
+      "match": {
+        "countPlural=other": "{countNumber} 件のプロジェクトを選択中"
+      }
     }
   ],
   "data_batch_label": "一括",
@@ -1123,7 +1122,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 個のフォルダー" }
+      "match": {
+        "countPlural=other": "{countNumber} 個のフォルダー"
+      }
     }
   ],
   "data_batch_target_project": "選択したフォルダーの割り当て先",
@@ -1136,7 +1137,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 件の修正を保存" }
+      "match": {
+        "countPlural=other": "{countNumber} 件の修正を保存"
+      }
     }
   ],
   "data_batch_partial_save": "{count} 件中 {saved} 件を保存しました。",
@@ -1631,8 +1634,6 @@
   "recall_generated_select_session_agent": "レポートセッションをエージェントごとにフィルタリングする",
   "recall_generated_archive_label": "生成された分析情報の保存",
   "recall_generated_export": "エクスポート",
-  "recall_generated_publish": "公開",
-  "recall_generated_publish_secret": "秘密",
   "recall_generated_single_turn_human_hidden": "人による単一ターンのセッションを非表示",
   "recall_generated_group_sessions": "セッション",
   "recall_generated_group_report": "レポート",
@@ -2097,26 +2098,6 @@
   "confirm_delete_cancel": "キャンセル",
   "confirm_delete_deleting": "削除中...",
   "confirm_delete_move_to_trash": "ゴミ箱に移動",
-  "publish_title_secret": "シークレット GitHub Gist に公開する",
-  "publish_title_public": "GitHub Gist に公開する",
-  "publish_close": "パブリッシュダイアログを閉じる",
-  "publish_setup_text": "{scope} スコープの GitHub 個人アクセス トークンを入力します。",
-  "publish_create_token": "GitHub でトークンを作成する",
-  "publish_save_and_publish": "保存して公開",
-  "publish_confirm_content": "Gist には各コマンドの出力と書き込まれたファイルの内容が含まれます。マスクされるのは検出されたシークレットのみです。",
-  "publish_confirm_btn": "公開",
-  "publish_cancel_btn": "キャンセル",
-  "publish_creating_secret": "秘密の GitHub Gist を作成しています...",
-  "publish_creating_public": "パブリック GitHub Gist を作成しています...",
-  "publish_view_url": "URLを表示",
-  "publish_copy_url": "{label}をコピー: {url}",
-  "publish_gist_url": "Gist URL",
-  "publish_open_in_browser": "ブラウザで開く",
-  "publish_close_btn": "閉じる",
-  "publish_retry": "リトライ",
-  "publish_save_token_failed": "トークンの保存に失敗しました",
-  "publish_no_session_selected": "セッションが選択されていません",
-  "publish_failed": "公開に失敗しました",
   "resync_title": "完全再同期",
   "resync_close": "再同期ダイアログを閉じる",
   "resync_confirm_text": "すべてのセッション ファイルを最初から再解析します。既存のセッションはその場で更新されます。アップグレード後、またはセッションが正しくないと思われる場合にこれを使用します。",
@@ -2148,7 +2129,6 @@
   "shortcuts_trigger_sync": "トリガー同期",
   "shortcuts_star_session": "セッションにスターを付ける/スターを外す",
   "shortcuts_export_session": "エクスポートセッション",
-  "shortcuts_publish_gist": "Gist に公開する",
   "shortcuts_copy_resume": "コピー再開コマンド",
   "shortcuts_delete_session": "セッションを削除",
   "shortcuts_show_modal": "このモーダルを表示する",
@@ -2242,7 +2222,7 @@
   "settings_github_token_saved": "GitHub トークンが保存されました。",
   "settings_github_save_failed": "トークンの保存に失敗しました",
   "settings_github_title": "GitHubの統合",
-  "settings_github_description": "Gist の公開とプルリクエストの集計の読み込みに使用されるトークン。",
+  "settings_github_description": "プルリクエストの集計の読み込みに使用されるトークン。",
   "settings_github_status": "状態",
   "settings_github_configured": "設定済み",
   "settings_github_not_configured": "未設定",
@@ -2321,17 +2301,6 @@
   "settings_restart_status_missing": "設定は保存されましたが、サーバーから再起動が必要かどうか通知されませんでした。設定を適用するには、AgentsView を更新して再起動してください。",
   "settings_restart_refused": "このページから AgentsView を再起動できませんでした。",
   "settings_restart_reason": "理由: {error}。",
-  "settings_terminal_mode_auto": "自動検出",
-  "settings_terminal_mode_custom": "カスタム",
-  "settings_terminal_mode_clipboard": "クリップボードのみ",
-  "settings_terminal_title": "ターミナル",
-  "settings_terminal_description": "端末でセッションを再開する方法を設定します。",
-  "settings_terminal_launch_mode": "起動モード",
-  "settings_terminal_terminal_binary": "ターミナルバイナリ",
-  "settings_terminal_arguments": "引数",
-  "settings_terminal_args_hint": "(プレースホルダーとして \\{cmd\\} を使用します)",
-  "settings_terminal_saving": "保存中...",
-  "settings_terminal_save": "保存",
   "worktree_failed_load": "マッピングのロードに失敗しました",
   "worktree_failed_save": "マッピングの保存に失敗しました",
   "worktree_failed_delete": "マッピングの削除に失敗しました",
@@ -2715,7 +2684,10 @@
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
-      "match": { "countPlural=one": "+{countLabel} 件", "countPlural=other": "+{countLabel} 件" }
+      "match": {
+        "countPlural=one": "+{countLabel} 件",
+        "countPlural=other": "+{countLabel} 件"
+      }
     }
   ],
   "tool_sequences_calls_hidden_between": [
@@ -3184,7 +3156,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 件のダイジェストを作成しました" }
+      "match": {
+        "countPlural=other": "{countNumber} 件のダイジェストを作成しました"
+      }
     }
   ],
   "friction_build_nothing": "完了済みの日にはすべてダイジェストがあります。",
@@ -3255,7 +3229,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 件のセッションをスキャン" }
+      "match": {
+        "countPlural=other": "{countNumber} 件のセッションをスキャン"
+      }
     }
   ],
   "friction_headline_title": "要確認",
@@ -3270,7 +3246,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 回発生" }
+      "match": {
+        "countPlural=other": "{countNumber} 回発生"
+      }
     }
   ],
   "friction_pattern_sessions": [
@@ -3281,7 +3259,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 件のセッション" }
+      "match": {
+        "countPlural=other": "{countNumber} 件のセッション"
+      }
     }
   ],
   "friction_pattern_first_seen": "初回検出 {date}",
@@ -3302,7 +3282,9 @@
         "local countNumber = count: number"
       ],
       "selectors": ["countPlural"],
-      "match": { "countPlural=other": "{countNumber} 回の中断" }
+      "match": {
+        "countPlural=other": "{countNumber} 回の中断"
+      }
     }
   ],
   "friction_kind_correction": "修正指示",
@@ -3372,7 +3354,10 @@
     {
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
-      "match": { "countPlural=one": "テキスト区間", "countPlural=other": "テキスト区間" }
+      "match": {
+        "countPlural=one": "テキスト区間",
+        "countPlural=other": "テキスト区間"
+      }
     }
   ],
   "import_sync_remote_unavailable": "ブラウザーの同期はローカルインスタンスで利用できます。",
@@ -3507,5 +3492,26 @@
   "settings_recall_test_needed": "「テスト」をクリックして、このモデルを確認してください。",
   "settings_recall_save_failed": "リコールの設定を保存できませんでした。",
   "settings_recall_restart_notice": "リコールを変更すると AgentsView が再起動し、このページが再読み込みされます。先にほかの設定を保存してください。",
-  "recall_page_set_up": "リコールを設定"
+  "recall_page_set_up": "リコールを設定",
+  "settings_screenshots_title": "スクリーンショット検索",
+  "settings_screenshots_description": "スクリーンショット内のテキストからセッションを検索します。",
+  "settings_screenshots_paused": "一時停止中",
+  "settings_screenshots_resume": "再開",
+  "settings_screenshots_pause": "一時停止",
+  "settings_screenshots_download": "最大 {size} をダウンロードします",
+  "settings_screenshots_download_tiny": "最大 {size} をダウンロードします。NVIDIA カードや Apple シリコンがない場合は、より高速なリーダーを使用します。小さな文字や ID を読み落とすことがあります。",
+  "settings_screenshots_downloaded_tiny": "このコンピューターに保存済み。NVIDIA カードや Apple シリコンがない場合は、より高速なリーダーを使用します。小さな文字や ID を読み落とすことがあります。",
+  "settings_screenshots_downloading": "ダウンロード中（約 {size}）",
+  "settings_screenshots_scanning": "スクリーンショットを探しています",
+  "settings_screenshots_failed": "前回の試行に失敗しました（{time}）：{error}",
+  "settings_screenshots_left": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "残り {countLabel} 件のスクリーンショット"
+      }
+    }
+  ],
+  "settings_search_keywords_screenshots": "スクリーンショット 画像 テキスト OCR"
 }

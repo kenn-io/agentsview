@@ -5,6 +5,7 @@
   import ThreeColumnLayout from "./lib/components/layout/ThreeColumnLayout.svelte";
   import SessionBreadcrumb from "./lib/components/layout/SessionBreadcrumb.svelte";
   import StatusBar from "./lib/components/layout/StatusBar.svelte";
+  import DesktopBetaNotice from "./lib/components/layout/DesktopBetaNotice.svelte";
   import SessionList from "./lib/components/sidebar/SessionList.svelte";
   import MessageList from "./lib/components/content/MessageList.svelte";
   import StateNotice from "./lib/components/shared/StateNotice.svelte";
@@ -15,7 +16,6 @@
   import AboutModal from "./lib/components/modals/AboutModal.svelte";
   import GoToSessionModal from "./lib/components/modals/GoToSessionModal.svelte";
   import ShortcutsModal from "./lib/components/modals/ShortcutsModal.svelte";
-  import PublishModal from "./lib/components/modals/PublishModal.svelte";
   import ResyncModal from "./lib/components/modals/ResyncModal.svelte";
   import UpdateModal from "./lib/components/modals/UpdateModal.svelte";
   import ConfirmDeleteModal from "./lib/components/modals/ConfirmDeleteModal.svelte";
@@ -756,7 +756,6 @@
 
   function showAbout() {
     if (ui.activeModal === "resync" && sync.syncing) return;
-    if (ui.publishPending) return;
     ui.activeModal = "about";
   }
 
@@ -912,6 +911,7 @@
     </ThreeColumnLayout>
   {/if}
 
+  <DesktopBetaNotice />
   <StatusBar />
   <PerfDebugPanel />
 
@@ -929,10 +929,6 @@
 
   {#if ui.activeModal === "shortcuts"}
     <ShortcutsModal />
-  {/if}
-
-  {#if ui.activeModal === "publish"}
-    <PublishModal />
   {/if}
 
   {#if ui.activeModal === "resync"}

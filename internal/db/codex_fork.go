@@ -166,7 +166,11 @@ func (db *DB) HasCodexForkToolHistory(ctx context.Context, agent, path string) (
 // GetCodexForkMessageMetadata omits result bodies. Staged fork reconciliation
 // reads archived results one message at a time and spools them back to scratch.
 func (db *DB) GetCodexForkMessageMetadata(ctx context.Context, sessionID string) ([]Message, error) {
-	rows, err := db.Reader().QueryContext(ctx, `SELECT `+selectMessageCols+`
+	return codexForkMessageMetadata(ctx, db.Reader(), sessionID)
+}
+
+func codexForkMessageMetadata(ctx context.Context, q MessageRowsQuerier, sessionID string) ([]Message, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+selectMessageCols+`
  FROM messages WHERE session_id=? ORDER BY ordinal`, sessionID)
 	if err != nil {
 		return nil, err
@@ -185,7 +189,7 @@ func (db *DB) GetCodexForkMessageMetadata(ctx context.Context, sessionID string)
 		ids[i], positions[m.ID] = m.ID, i
 	}
 	for start := 0; start < len(ids); start += attachToolCallBatchSize {
-		if err := attachToolCallsBatch(ctx, db.Reader(), messages, positions,
+		if err := attachToolCallsBatch(ctx, q, messages, positions,
 			ids[start:min(start+attachToolCallBatchSize, len(ids))], false); err != nil {
 			return nil, err
 		}
@@ -250,9 +254,8 @@ func CodexForkMessageKey(m Message) ([32]byte, error) {
 	return sha256.Sum256(encoded), err
 }
 
-func refreshCopiedCodexForkDigestsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string, usageOnly bool) error {
-	rows, err := tx.QueryContext(ctx, `SELECT f.session_id, f.state_json
- FROM codex_fork_state f JOIN `+tempIDsTable+` copied ON copied.id=f.session_id`)
+func refreshCodexForkDigestsTx(ctx context.Context, tx *sql.Tx, where string, usageOnly bool, args ...any) error {
+	rows, err := tx.QueryContext(ctx, `SELECT session_id, state_json FROM codex_fork_state WHERE `+where, args...)
 	if err != nil {
 		return err
 	}
@@ -275,7 +278,7 @@ func refreshCopiedCodexForkDigestsTx(ctx context.Context, tx *sql.Tx, tempIDsTab
 		if err := json.Unmarshal([]byte(s.encoded), &state); err != nil {
 			return err
 		}
-		messages, err := AllMessagesWithQuerier(ctx, tx, s.id, selectMessageCols)
+		messages, err := codexForkMessageMetadata(ctx, tx, s.id)
 		if err != nil {
 			return err
 		}

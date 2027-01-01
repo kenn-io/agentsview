@@ -8,6 +8,10 @@ the legacy names in the [command migration](commands.md#command-migration).
 
 ## Install
 
+AgentsView works on its own, and even better with the Kenn app, which is free and
+adds persistent tasks, background commit review, and PR triage to your coding
+agents. [Join the private beta](https://kenn.io/#waitlist).
+
 ### Desktop app
 
 On macOS, the easiest way to install the desktop app is with Homebrew Cask:
@@ -422,8 +426,8 @@ Once AgentsView is running, the web UI gives you:
 - **Analytics.** Explore activity heatmaps, tool usage, and velocity charts.
 - **Activity reporting.** Track concurrency, agent-minutes, cost, and session
   rows.
-- **Session export.** Export to standalone HTML, markdown export links for agent
-  handoff, or GitHub Gist.
+- **Session export.** Export to standalone HTML or markdown export links for
+  agent handoff.
 
 For navigation and resume controls, see the [Usage Guide](/docs/usage/). To
 correct project assignments, see the [Data page](/docs/data/) and its opt-in

@@ -51,6 +51,7 @@ export async function withIsolatedDaemon(page: Page, run: (base: string) => Prom
           XDG_STATE_HOME: path.join(dir, "state"),
           AGENTSVIEW_DATA_DIR: path.join(dir, "data"),
           AGENTSVIEW_TELEMETRY_ENABLED: "0",
+          KENN_NO_PROMO: "1",
           AGENTSVIEW_MODE: "serve",
           AGENTSVIEW_REQUIRE_AUTH: "false",
         },

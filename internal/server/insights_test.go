@@ -44,14 +44,6 @@ type failFirstWriteRecorder struct {
 	flushed bool
 }
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(
-	req *http.Request,
-) (*http.Response, error) {
-	return f(req)
-}
-
 type readOnlyInsightPersistStore struct {
 	archivedb.Store
 	insertCalls int
@@ -253,104 +245,6 @@ func TestInsightExportsMaskSecrets(t *testing.T) {
 
 	w := te.get(t, fmt.Sprintf("/api/v1/insights/%d", id))
 	assert.Contains(t, decode[annotationdb.Insight](t, w).Content, exportFakeAWSKey, "the stored insight is unchanged")
-}
-
-func TestInsightPublish(t *testing.T) {
-	t.Run("Success", func(t *testing.T) {
-		te := setup(t)
-		te.srv.SetGithubToken("fake-token")
-		id := te.seedInsight(t, "daily_activity", "2025-01-15", new("my-app"),
-			func(insight *annotationdb.Insight) {
-				insight.Content = "# Insight\n\n- publish me " + exportFakeAWSKey
-			},
-		)
-
-		originalTransport := http.DefaultTransport
-		http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			require.Equal(t, http.MethodPost, req.Method)
-			require.Equal(t, "https://api.github.com/gists", req.URL.String())
-			require.Equal(t, "token fake-token", req.Header.Get("Authorization"))
-
-			var payload struct {
-				Description string `json:"description"`
-				Public      bool   `json:"public"`
-				Files       map[string]struct {
-					Content string `json:"content"`
-				} `json:"files"`
-			}
-			body, err := io.ReadAll(req.Body)
-			require.NoError(t, err)
-			require.NoError(t, json.Unmarshal(body, &payload))
-			assert.Equal(t, "Insight: Daily Activity - my-app - 2025-01-15", payload.Description)
-			assert.False(t, payload.Public)
-			require.Contains(t, payload.Files, "insight-daily_activity-my-app-20250115.html")
-			assert.Contains(t, payload.Files["insight-daily_activity-my-app-20250115.html"].Content,
-				"Daily Activity Insight",
-			)
-			assert.Contains(t, payload.Files["insight-daily_activity-my-app-20250115.html"].Content,
-				"publish me AKIA…PLJM",
-			)
-
-			return &http.Response{
-				StatusCode: http.StatusCreated,
-				Header:     make(http.Header),
-				Body: io.NopCloser(strings.NewReader(
-					`{"id":"gist123","html_url":"https://gist.github.com/octocat/gist123","owner":{"login":"octocat"}}`,
-				)),
-			}, nil
-		})
-		t.Cleanup(func() {
-			http.DefaultTransport = originalTransport
-		})
-
-		w := te.post(t, fmt.Sprintf("/api/v1/insights/%d/publish?secret=true", id), "{}")
-		assertStatus(t, w, http.StatusOK)
-
-		resp := decode[map[string]string](t, w)
-		assert.Equal(t, "gist123", resp["gist_id"])
-		assert.Equal(t, "https://gist.github.com/octocat/gist123", resp["gist_url"])
-		assert.Equal(t, "https://gist.githubusercontent.com/octocat/gist123/raw/insight-daily_activity-my-app-20250115.html",
-			resp["raw_url"],
-		)
-		assert.Equal(t, "https://htmlpreview.github.io/?https://gist.githubusercontent.com/octocat/gist123/raw/insight-daily_activity-my-app-20250115.html",
-			resp["view_url"],
-		)
-	})
-
-	t.Run("NoToken", func(t *testing.T) {
-		t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "")
-		t.Setenv("PATH", t.TempDir())
-		te := setup(t)
-		id := te.seedInsight(t, "daily_activity", "2025-01-15", new("my-app"))
-
-		w := te.post(t, fmt.Sprintf("/api/v1/insights/%d/publish", id), "{}")
-		assertStatus(t, w, http.StatusUnauthorized)
-	})
-
-	t.Run("ForwardedRequestDoesNotUseGitHubCLIAuthTokenFallback", func(t *testing.T) {
-		useGitHubCLIAuthTokenStub(t)
-		te := setup(t)
-		id := te.seedInsight(t, "daily_activity", "2025-01-15", new("my-app"))
-
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-			fmt.Sprintf("/api/v1/insights/%d/publish", id),
-			strings.NewReader("{}"))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Origin", "http://127.0.0.1:0")
-		req.Header.Set("X-Forwarded-For", "203.0.113.10")
-		w := httptest.NewRecorder()
-		te.handler.ServeHTTP(w, req)
-
-		assertStatus(t, w, http.StatusUnauthorized)
-	})
-
-	t.Run("NotFound", func(t *testing.T) {
-		te := setup(t)
-		te.srv.SetGithubToken("fake-token")
-
-		w := te.post(t, "/api/v1/insights/99999/publish", "{}")
-		assertStatus(t, w, http.StatusNotFound)
-	})
 }
 
 func TestGenerateInsight_Validation(t *testing.T) {

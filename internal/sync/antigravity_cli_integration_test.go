@@ -545,7 +545,8 @@ func TestSyncEngineAntigravityCLI_DBFallbackRetries(t *testing.T) {
 		"DB fallback after dropping all raw steps should stay stale so unchanged syncs retry")
 
 	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), filteredSessionID, db.CurrentDataVersion()))
-	require.NoError(t, env.DB.ResetAllMtimes(t.Context()), "force fallback rewrite")
+	touched := time.Now().Add(time.Minute)
+	require.NoError(t, os.Chtimes(filteredDBPath, touched, touched), "force fallback rewrite")
 	wantPreserved := sync.SyncStats{TotalSessions: 2, Failed: 2}
 	syncenv.RunSyncAndAssert(t, env.Engine, wantPreserved)
 	assert.Less(t, env.DB.GetSessionDataVersion(t.Context(), filteredSessionID), db.CurrentDataVersion(),
@@ -595,6 +596,60 @@ func TestSyncEngineAntigravityCLI_UnreadableDBKeepsArchivedMessages(t *testing.T
 
 	assert.Equal(t, archived, antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID)),
 		"an unreadable DB must not replace the archived reply with history prompts")
+}
+
+func TestSyncEngineAntigravityCLI_InterruptedWrite(t *testing.T) {
+	t.Parallel()
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
+	const uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	const sessionID = "antigravity-cli:" + uuid
+	dir := filepath.Join(env.AntigravityCLIDir, "conversations")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	path := filepath.Join(dir, uuid+".db")
+	createAntigravityCLIDisplayStepDB(t, path, "Initial database prompt text")
+	conn := openAntigravityCLITestDB(t, path)
+	insertAntigravityCLIStep(t, conn, 1, 15, "Initial assistant response text")
+	require.NoError(t, conn.Close())
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	messages := func() []string {
+		return antigravityCLIMessageContents(syncenv.FetchMessages(t, env.DB, sessionID))
+	}
+	archived := messages()
+	require.Contains(t, archived, "Initial assistant response text")
+
+	conn = openAntigravityCLITestDB(t, path)
+	insertAntigravityCLIStep(t, conn, 2, 15, "Committed reply")
+	require.NoError(t, conn.Close())
+	// Recovery removes this incomplete header without rewriting the database.
+	require.NoError(t, os.WriteFile(path+"-journal", []byte{0xd9, 0xd5, 0x05, 0xf9}, 0o600))
+	require.NoError(t, env.DB.SetSessionDataVersion(t.Context(), sessionID, db.CurrentDataVersion()-1))
+
+	first := env.Engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, first.Failed)
+	require.Contains(t, first.FileFailure, filepath.Base(path))
+	require.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
+
+	// Activity in another conversation changes the shared files, but not this transcript.
+	const other = "11111111-2222-4333-8444-555555555555"
+	history := `{"conversationId":"` + other + `","workspace":"/work/other","display":"Another prompt","timestamp":1716244800000}` + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(env.AntigravityCLIDir, "history.jsonl"), []byte(history), 0o600))
+	assert.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
+	cache := filepath.Join(env.AntigravityCLIDir, "cache", "last_conversations.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cache), 0o755))
+	require.NoError(t, os.WriteFile(cache, []byte(`{"/work/other":"`+other+`"}`), 0o600))
+	assert.Zero(t, env.Engine.SyncAll(t.Context(), nil).Failed)
+	require.NoError(t, env.Engine.ReconcileWatchRoots(t.Context(), []string{env.AntigravityCLIDir}, true))
+	assert.Equal(t, archived, messages())
+
+	// A writable connection lets SQLite remove the incomplete journal.
+	conn = openAntigravityCLITestDB(t, path)
+	var count int
+	require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT count(*) FROM steps").Scan(&count))
+	require.NoError(t, conn.Close())
+	require.Equal(t, 3, count)
+	require.NoFileExists(t, path+"-journal")
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path + "-journal"}))
+	assert.Equal(t, append(archived, "Committed reply"), messages())
 }
 
 func TestRebuildAntigravityCLIDeferredKeepsArchivedHistory(t *testing.T) {
@@ -901,6 +956,284 @@ func TestSyncPathsAntigravityCLIHistoryOnlyUpdateRefreshesProject(t *testing.T) 
 		t, env.DB, sessionID, "history_arrived", "/home/user/history-arrived",
 	)
 	syncenv.AssertSessionMessageCount(t, env.DB, sessionID, 1)
+}
+
+// TestAntigravityCLISyncRewritesOnlyAffectedSessions changes one file at a time
+// under a root of three conversations. history.jsonl and the workspace cache
+// belong to all of them, so a change there must reach only the conversations
+// whose own rows or folder changed.
+func TestAntigravityCLISyncRewritesOnlyAffectedSessions(t *testing.T) {
+	t.Parallel()
+	const (
+		activeID = "11111111-aaaa-bbbb-cccc-000000000001"
+		cachedID = "11111111-aaaa-bbbb-cccc-000000000002"
+		idleID   = "11111111-aaaa-bbbb-cccc-000000000003"
+		rowTime  = 1716244800000
+	)
+	tests := []struct {
+		name string
+		// change edits files under root and returns the path to sync.
+		change      func(t *testing.T, root string) string
+		wantChanged []string
+		check       func(t *testing.T, env *syncenv.Env)
+	}{
+		{
+			name: "prompt tagged with its conversation",
+			change: func(t *testing.T, root string) string {
+				t.Helper()
+				return appendAntigravityCLIHistory(t, root, fmt.Sprintf(
+					`{"conversationId": %q, "workspace": "/home/user/active", "timestamp": %d, "display": "Second prompt"}`,
+					activeID, rowTime+60_000))
+			},
+			wantChanged: []string{activeID},
+			check: func(t *testing.T, env *syncenv.Env) {
+				t.Helper()
+				msgs := syncenv.FetchMessages(t, env.DB, "antigravity-cli:"+activeID)
+				require.Len(t, msgs, 2)
+				assert.Equal(t, "Second prompt", msgs[1].Content)
+			},
+		},
+		{
+			name: "slash command without a conversation",
+			change: func(t *testing.T, root string) string {
+				t.Helper()
+				return appendAntigravityCLIHistory(t, root, fmt.Sprintf(
+					`{"workspace": "/home/user/active", "timestamp": %d, "display": "/usage"}`, rowTime))
+			},
+		},
+		{
+			name: "untagged copy of a first prompt",
+			change: func(t *testing.T, root string) string {
+				t.Helper()
+				return appendAntigravityCLIHistory(t, root, fmt.Sprintf(
+					`{"workspace": "/home/user/active", "timestamp": %d, "display": "First prompt"}`, rowTime))
+			},
+		},
+		{
+			name: "workspace cache names a new folder",
+			change: func(t *testing.T, root string) string {
+				t.Helper()
+				return writeAntigravityCLIWorkspaceCache(t, root,
+					`{"/home/user/cached-moved": "`+cachedID+`"}`)
+			},
+			wantChanged: []string{cachedID},
+			check: func(t *testing.T, env *syncenv.Env) {
+				t.Helper()
+				assertSessionProjectAndCwd(t, env.DB, "antigravity-cli:"+cachedID,
+					"cached_moved", "/home/user/cached-moved")
+			},
+		},
+		{
+			name: "workspace cache gains an unrelated conversation",
+			change: func(t *testing.T, root string) string {
+				t.Helper()
+				return writeAntigravityCLIWorkspaceCache(t, root,
+					`{"/home/user/cached": "`+cachedID+`", "/home/user/new": "11111111-aaaa-bbbb-cccc-000000000004"}`)
+			},
+		},
+		{
+			name: "workspace cache removed",
+			change: func(t *testing.T, root string) string {
+				t.Helper()
+				path := filepath.Join(root, "cache", "last_conversations.json")
+				require.NoError(t, os.Remove(path))
+				return path
+			},
+			wantChanged: []string{cachedID},
+		},
+		{
+			name: "WAL write",
+			change: func(t *testing.T, root string) string {
+				t.Helper()
+				path := filepath.Join(root, "conversations", activeID+".db")
+				writer := openAntigravityCLITestWALDB(t, path)
+				t.Cleanup(func() { assert.NoError(t, writer.Close()) })
+				insertAntigravityCLIStep(t, writer, 1, 15, "Reply from the WAL")
+				return path + "-wal"
+			},
+			wantChanged: []string{activeID},
+			check: func(t *testing.T, env *syncenv.Env) {
+				t.Helper()
+				syncenv.AssertSessionMessageCount(t, env.DB, "antigravity-cli:"+activeID, 2)
+			},
+		},
+		{
+			name: "trajectory sidecar",
+			change: func(t *testing.T, root string) string {
+				t.Helper()
+				path := filepath.Join(root, "conversations", activeID+".trajectory.json")
+				require.NoError(t, os.WriteFile(path,
+					[]byte(antigravityCLISingleUserTrajectory(activeID, "First prompt")), 0o644))
+				return path
+			},
+			wantChanged: []string{activeID},
+		},
+		{
+			name: "brain file",
+			change: func(t *testing.T, root string) string {
+				t.Helper()
+				path := filepath.Join(root, "brain", activeID, "task.md")
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte("# Plan"), 0o644))
+				return path
+			},
+			wantChanged: []string{activeID},
+			check: func(t *testing.T, env *syncenv.Env) {
+				t.Helper()
+				syncenv.AssertSessionMessageCount(t, env.DB, "antigravity-cli:"+activeID, 2)
+			},
+		},
+	}
+	runs := []struct {
+		name string
+		sync func(t *testing.T, env *syncenv.Env, path string, cutoff time.Time)
+	}{
+		{"changed path", func(_ *testing.T, env *syncenv.Env, path string, _ time.Time) {
+			env.Engine.SyncPaths([]string{path})
+		}},
+		{"full sync", func(t *testing.T, env *syncenv.Env, _ string, _ time.Time) {
+			t.Helper()
+			env.Engine.SyncAll(t.Context(), nil)
+		}},
+		{"polling cutoff", func(t *testing.T, env *syncenv.Env, _ string, cutoff time.Time) {
+			t.Helper()
+			env.Engine.SyncAllSince(t.Context(), cutoff, nil)
+		}},
+	}
+	for _, tt := range tests {
+		for _, run := range runs {
+			t.Run(tt.name+"/"+run.name, func(t *testing.T) {
+				t.Parallel()
+				env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
+				root := env.AntigravityCLIDir
+				convDir := filepath.Join(root, "conversations")
+				require.NoError(t, os.MkdirAll(convDir, 0o755))
+				past := time.Now().Add(-time.Hour)
+				ids := []string{activeID, cachedID, idleID}
+				for _, id := range ids {
+					path := filepath.Join(convDir, id+".db")
+					createAntigravityCLIDisplayStepDB(t, path, "First prompt")
+					require.NoError(t, os.Chtimes(path, past, past))
+				}
+				history := ""
+				var historySb1109 strings.Builder
+				for id, workspace := range map[string]string{
+					activeID: "/home/user/active", idleID: "/home/user/idle",
+				} {
+					fmt.Fprintf(&historySb1109, `{"conversationId": %q, "workspace": %q, "timestamp": %d, "display": "First prompt"}`+"\n",
+						id, workspace, rowTime)
+				}
+				history += historySb1109.String()
+				historyPath := filepath.Join(root, "history.jsonl")
+				require.NoError(t, os.WriteFile(historyPath, []byte(history), 0o644))
+				require.NoError(t, os.Chtimes(historyPath, past, past))
+				cachePath := writeAntigravityCLIWorkspaceCache(t, root,
+					`{"/home/user/cached": "`+cachedID+`"}`)
+				require.NoError(t, os.Chtimes(cachePath, past, past))
+				require.Equal(t, len(ids), env.Engine.SyncAll(t.Context(), nil).Synced)
+
+				before := make(map[string]*db.Session, len(ids))
+				for _, id := range ids {
+					before[id] = fullAntigravityCLISession(t, env.DB, id)
+				}
+				path := tt.change(t, root)
+				run.sync(t, env, path, past.Add(time.Minute))
+
+				var changed []string
+				for _, id := range ids {
+					// The whole row must match, including file_mtime and
+					// local_modified_at, which select sessions for a push.
+					if !assert.ObjectsAreEqual(before[id], fullAntigravityCLISession(t, env.DB, id)) {
+						changed = append(changed, id)
+					}
+				}
+				if path == cachePath && run.name == "polling cutoff" && !parser.IsRegularFile(cachePath) {
+					// A deleted file leaves no mtime for the cutoff, so the
+					// next full sync picks it up.
+					assert.Empty(t, changed)
+					return
+				}
+				assert.Equal(t, tt.wantChanged, changed)
+				if tt.check != nil {
+					tt.check(t, env)
+				}
+			})
+		}
+	}
+}
+
+// TestAntigravityCLISourceMtimeFollowsOwnFiles covers an open session view,
+// which force-syncs its session whenever SourceMtime moves.
+func TestAntigravityCLISourceMtimeFollowsOwnFiles(t *testing.T) {
+	t.Parallel()
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
+	root := env.AntigravityCLIDir
+	const id = "11111111-aaaa-bbbb-cccc-000000000001"
+	convDir := filepath.Join(root, "conversations")
+	require.NoError(t, os.MkdirAll(convDir, 0o755))
+	dbPath := filepath.Join(convDir, id+".db")
+	createAntigravityCLIDisplayStepDB(t, dbPath, "First prompt")
+	past := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(dbPath, past, past))
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+	before := env.Engine.SourceMtime(t.Context(), "antigravity-cli:"+id)
+	require.Equal(t, past.UnixNano(), before)
+
+	appendAntigravityCLIHistory(t, root, `{"workspace": "/home/user/other", "timestamp": 1716244800000, "display": "/usage"}`)
+	writeAntigravityCLIWorkspaceCache(t, root, `{"/home/user/other": "11111111-aaaa-bbbb-cccc-000000000002"}`)
+	assert.Equal(t, before, env.Engine.SourceMtime(t.Context(), "antigravity-cli:"+id))
+
+	require.NoError(t, os.WriteFile(filepath.Join(convDir, id+".trajectory.json"),
+		[]byte(antigravityCLISingleUserTrajectory(id, "First prompt")), 0o644))
+	assert.Greater(t, env.Engine.SourceMtime(t.Context(), "antigravity-cli:"+id), before)
+}
+
+// TestSyncPathsAntigravityCLIUntaggedHistoryInfersProject covers a conversation
+// with no recorded workspace, which takes it from a matching untagged row.
+func TestSyncPathsAntigravityCLIUntaggedHistoryInfersProject(t *testing.T) {
+	t.Parallel()
+	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
+	const id = "11111111-aaaa-bbbb-cccc-000000000001"
+	base := time.UnixMilli(1716244800000)
+	convDir := filepath.Join(env.AntigravityCLIDir, "conversations")
+	require.NoError(t, os.MkdirAll(convDir, 0o755))
+	dbPath := filepath.Join(convDir, id+".db")
+	createAntigravityCLIDisplayStepDB(t, dbPath, "First prompt")
+	require.NoError(t, os.Chtimes(dbPath, base, base))
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	env.Engine.SyncPaths([]string{appendAntigravityCLIHistory(t, env.AntigravityCLIDir, fmt.Sprintf(
+		`{"workspace": "/home/user/inferred", "timestamp": %d, "display": "First prompt"}`,
+		base.UnixMilli()))})
+
+	assertSessionProjectAndCwd(t, env.DB, "antigravity-cli:"+id, "inferred", "/home/user/inferred")
+}
+
+func fullAntigravityCLISession(t *testing.T, database *archivedb.DB, id string) *db.Session {
+	t.Helper()
+	sess, err := database.GetSessionFull(t.Context(), "antigravity-cli:"+id)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	return sess
+}
+
+func appendAntigravityCLIHistory(t *testing.T, root, row string) string {
+	t.Helper()
+	path := filepath.Join(root, "history.jsonl")
+	content, err := os.ReadFile(path)
+	if !os.IsNotExist(err) {
+		require.NoError(t, err)
+	}
+	require.NoError(t, os.WriteFile(path, append(content, row+"\n"...), 0o644))
+	return path
+}
+
+func writeAntigravityCLIWorkspaceCache(t *testing.T, root, content string) string {
+	t.Helper()
+	path := filepath.Join(root, "cache", "last_conversations.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	return path
 }
 
 func TestSyncPathsAntigravityCLIHistoryRetagClearsRemovedProject(t *testing.T) {

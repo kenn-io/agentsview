@@ -59,7 +59,7 @@ func (db *DB) restoreClaudeFastPricing(ctx context.Context, locked *WriteHandle)
 		if locked != nil {
 			return fn(locked)
 		}
-		return db.runDeferredWriterStep(ctx, fn)
+		return db.runDeferredWriterStep(ctx, "restore_claude_fast_pricing", fn)
 	}
 	ids, err := readClaudeFastColumn(ctx, db, locked, claudeFastSessions)
 	if err != nil {

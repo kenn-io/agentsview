@@ -7288,6 +7288,18 @@ schemas keep their existing ordering behavior.
   import-routing rules; the closed producer format and its evidence
   classification are unchanged.
 
+- **Shared files (checked 2026-12-31):** All conversations in a root share
+  `history.jsonl` and `cache/last_conversations.json`. As reported in
+  [agentsview#5135](https://github.com/kenn-io/agentsview/issues/5135), CLI
+  1.6.3 adds a history row for a prompt, and writes rows without a
+  `conversationId` for some slash commands and as an extra copy of a first
+  prompt. Local history files also hold untagged `slash_command` rows. A
+  conversation's hash covers its own files, its workspace, its own history
+  rows, and untagged rows that repeat the runner nudge. A conversation with no
+  recorded workspace also hashes the other untagged rows, because one of them
+  can supply its project. A change to a shared file reparses only the
+  conversations whose hash changed.
+
 - **Tool paths (checked 2026-12-08):** Local Antigravity CLI tool calls record
   file and directory paths in structured JSON arguments (`Path` on
   `read_file`, `edit_file`, and `write_file`; `TargetFile` on `write_to_file`,

@@ -99,10 +99,9 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
     if (ignoreShortcut(e)) return;
     const meta = e.metaKey || e.ctrlKey;
 
-    // Cmd+K — works everywhere except over a running publish request
+    // Cmd+K — works everywhere
     if (meta && e.key === "k") {
       e.preventDefault();
-      if (ui.publishPending) return;
       ui.activeModal = ui.activeModal === "commandPalette" ? null : "commandPalette";
       return;
     }
@@ -229,14 +228,6 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
           showFlash(m.export_html_includes_output());
         }
       },
-      p: () => {
-        const id = sessions.activeSessionId;
-        if (id) {
-          ui.publishSecret = false;
-          ui.setPublishTarget({ kind: "session", id });
-          ui.activeModal = "publish";
-        }
-      },
       s: () => {
         if (sessions.activeSessionId) {
           starred.toggle(sessions.activeSessionId);
@@ -247,9 +238,10 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
         if (session && canResumeSession(session)) {
           // Copy a runnable resume command. Cursor needs the backend cwd
           // applied client-side so the copied command is self-contained.
-          SessionsService.postApiV1SessionsByIdResume({ id: session.id }, {
-            command_only: true,
-          } satisfies ResumeRequest)
+          SessionsService.postApiV1SessionsByIdResume(
+            { id: session.id },
+            {} satisfies ResumeRequest,
+          )
             .then((resp) => {
               const cmd =
                 formatResumeResponseCommand(session.agent, resp) ||

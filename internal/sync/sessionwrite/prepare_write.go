@@ -191,6 +191,9 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
+	// Keep arguments through repository attribution and timestamp validation.
+	// Fork digests and signals must describe the rows that will be stored.
+	rows.Messages = w.DB.ProjectToolPayloads(rows.Messages, w.DB.ToolPayloadWriteCutoff(ctx))
 	prepared := preparedSessionWrite{
 		PreparedSession: rows, codexForkState: forkState,
 		stagedToolKeys: stagedToolKeys, imagePolicy: imagePolicy,
@@ -242,7 +245,7 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	}
 	if derive && pw.Staged == nil && !w.DisableSignalRecompute {
 		prepared.Signals, prepared.Findings = w.computeSignalsAndSecretsForStorage(
-			prepared.Session, prepared.Messages, imagePolicy,
+			ctx, prepared.Session, prepared.Messages, imagePolicy,
 		)
 	}
 	if recordAnomalies {

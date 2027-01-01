@@ -41,21 +41,15 @@ import type {
   GetApiV1SessionsParams,
   GetApiV1SessionsSidebarIndexParams,
   MessageChangesInputBody,
-  OpenRequest,
-  OpenSessionResponse,
   OrdinalsResponse,
   PatchApiV1SessionsByIdLabelsPathParameters,
   PatchApiV1SessionsByIdRenamePathParameters,
   PostApiV1SessionsByIdMessagesChangesParams,
   PostApiV1SessionsByIdMessagesChangesPathParameters,
-  PostApiV1SessionsByIdOpenPathParameters,
-  PostApiV1SessionsByIdPublishParams,
-  PostApiV1SessionsByIdPublishPathParameters,
   PostApiV1SessionsByIdRestorePathParameters,
   PostApiV1SessionsByIdResumePathParameters,
   PostApiV1SessionsUploadBody,
   PostApiV1SessionsUploadParams,
-  PublishResponse,
   PutApiV1SessionsByIdParentPathParameters,
   RenameRequest,
   ResolveSessionIDsResponse,
@@ -664,47 +658,6 @@ export const postApiV1SessionsByIdMessagesChanges = async (
   );
 };
 
-export const getPostApiV1SessionsByIdOpenUrl = ({
-  id,
-}: PostApiV1SessionsByIdOpenPathParameters) => {
-  return `/api/v1/sessions/${encodeURIComponent(String(id))}/open`;
-};
-
-/**
- * @summary Open session directory
- */
-export const postApiV1SessionsByIdOpen = async (
-  { id }: PostApiV1SessionsByIdOpenPathParameters,
-  openRequest: OpenRequest,
-  options?: Parameters<typeof orvalFetch>[1],
-): Promise<OpenSessionResponse> => {
-  const getHeaders = (
-    h?: NonNullable<RequestInit["headers"]>,
-  ): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(
-          h as Iterable<Iterable<string>>,
-          (entry) => Array.from(entry) as [string, string],
-        ),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-  return orvalFetch<OpenSessionResponse>(getPostApiV1SessionsByIdOpenUrl({ id }), {
-    ...options,
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
-    body: JSON.stringify(openRequest),
-  });
-};
-
 export const getPutApiV1SessionsByIdParentUrl = ({
   id,
 }: PutApiV1SessionsByIdParentPathParameters) => {
@@ -762,39 +715,6 @@ export const deleteApiV1SessionsByIdPermanent = async (
   return orvalFetch<void>(getDeleteApiV1SessionsByIdPermanentUrl({ id }), {
     ...options,
     method: "DELETE",
-  });
-};
-
-export const getPostApiV1SessionsByIdPublishUrl = (
-  { id }: PostApiV1SessionsByIdPublishPathParameters,
-  params?: PostApiV1SessionsByIdPublishParams,
-) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? "null" : String(value));
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/api/v1/sessions/${encodeURIComponent(String(id))}/publish?${stringifiedParams}`
-    : `/api/v1/sessions/${encodeURIComponent(String(id))}/publish`;
-};
-
-/**
- * @summary Publish session
- */
-export const postApiV1SessionsByIdPublish = async (
-  { id }: PostApiV1SessionsByIdPublishPathParameters,
-  params?: PostApiV1SessionsByIdPublishParams,
-  options?: Parameters<typeof orvalFetch>[1],
-): Promise<PublishResponse> => {
-  return orvalFetch<PublishResponse>(getPostApiV1SessionsByIdPublishUrl({ id }, params), {
-    ...options,
-    method: "POST",
   });
 };
 
@@ -865,7 +785,7 @@ export const getPostApiV1SessionsByIdResumeUrl = ({
 };
 
 /**
- * @summary Resume session
+ * @summary Build session resume command
  */
 export const postApiV1SessionsByIdResume = async (
   { id }: PostApiV1SessionsByIdResumePathParameters,

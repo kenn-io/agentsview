@@ -174,7 +174,7 @@ test.describe("Scrollbar layout", () => {
     const scroller = page.locator(".kit-settings__scroll");
     const panel = page.locator(".kit-settings__panel");
     await nav.locator("button", { hasText: "General" }).click();
-    await expect(page.getByRole("radiogroup", { name: "Launch mode" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "General", exact: true })).toBeVisible();
     expect(await overflows(scroller)).toBe(false);
     const before = await leftEdge(panel);
 

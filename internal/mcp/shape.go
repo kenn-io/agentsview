@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"slices"
 	"sort"
 	"time"
@@ -46,7 +47,7 @@ const (
 	// returns.
 	overviewLastMessages = 3
 	// overviewMaxChars caps each surfaced overview message.
-	overviewMaxChars = 500
+	overviewMaxChars = 350
 	// nameMaxChars caps session display names in list/search results.
 	nameMaxChars = 200
 	// contextMessageMaxChars caps each search_content context_before/
@@ -151,4 +152,38 @@ func wholePrefix(s string, n int) string {
 	}
 	runes := []rune(s)
 	return string(runes[:min(n, len(runes))])
+}
+
+// fitRows builds the largest fitting page, or one row when none fits, so paging always advances.
+func fitRows(n int, build func(int) bool) {
+	if !build(n) && fitPrefix(n, build) == 0 {
+		build(min(n, 1))
+	}
+}
+
+// rowWindow spans consecutive lists in the order takeRows visits them.
+type rowWindow struct{ skip, left int }
+
+func takeRows[T any](w *rowWindow, rows []T) []T {
+	start := min(w.skip, len(rows))
+	w.skip -= start
+	n := min(w.left, len(rows)-start)
+	w.left -= n
+	return rows[start : start+n]
+}
+
+func fitPage(ctx context.Context, cursor, total int, next **int, build func(rowWindow) any) error {
+	if cursor < 0 {
+		return errors.New("cursor must not be negative")
+	}
+	remaining := max(total-cursor, 0)
+	fits := func(n int) bool {
+		*next = nil
+		if n < remaining {
+			*next = new(cursor + n)
+		}
+		return fitsResponse(ctx, build(rowWindow{cursor, n}))
+	}
+	fitRows(remaining, fits)
+	return nil
 }

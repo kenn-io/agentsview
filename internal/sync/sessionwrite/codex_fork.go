@@ -90,7 +90,11 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 	if err != nil {
 		return c, nil, nil, err
 	}
-	needsHistory := retainMessages
+	// A later snapshot of a resolved fork can lose the token record for
+	// an expired call. Match its metadata without loading result bodies.
+	needsHistory := retainMessages || previous != nil && slices.ContainsFunc(c.Messages, func(m db.Message) bool {
+		return len(m.ToolCalls) > 0 && len(m.TokenUsage) == 0 && !m.HasContextTokens && !m.HasOutputTokens
+	})
 	for _, event := range retainedEvents {
 		needsHistory = needsHistory || event.MessageOrdinal != nil
 	}
@@ -207,14 +211,38 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 	byOrigin := make(map[parser.CodexMessageOrigin][]int)
 	byContent := make(map[[32]byte][]int)
 	contentKeys := make([][32]byte, len(incoming))
+	policy := w.DB.ArchiveContent()
+	// Ignore only inputs missing from previously stripped calls. Recent
+	// calls, including reused IDs at other timestamps, still compare inputs.
+	type callKey struct{ timestamp, id string }
+	stripped := make(map[callKey]bool)
+	for _, m := range prior {
+		if !m.ToolPayloadStripped() {
+			continue
+		}
+		for _, call := range m.ToolCalls {
+			if call.InputJSON == "" {
+				stripped[callKey{m.Timestamp, call.ToolUseID}] = true
+			}
+		}
+	}
 	for i, item := range incoming {
 		byOrigin[item.provenance.Origin] = append(byOrigin[item.provenance.Origin], i)
-		_, projected := w.DB.ProjectSessionForStorage(c.Session, []db.Message{item.message})
+		_, projected := db.ProjectSessionForStoragePolicy(c.Session, []db.Message{item.message}, policy)
 		if len(projected) == 0 {
 			continue
 		}
 		db.SanitizeMessage(&projected[0])
-		key, err := w.codexForkComparisonKey(projected[0])
+		m := projected[0]
+		if len(stripped) > 0 {
+			m.ToolCalls = slices.Clone(m.ToolCalls)
+			for j, call := range m.ToolCalls {
+				if stripped[callKey{m.Timestamp, call.ToolUseID}] {
+					m.ToolCalls[j].InputJSON = ""
+				}
+			}
+		}
+		key, err := w.codexForkComparisonKey(m)
 		if err != nil {
 			return c, nil, nil, err
 		}
@@ -252,7 +280,7 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 			inheritedPrior[i] = true
 			continue
 		}
-		_, projected := w.DB.ProjectSessionForStorage(c.Session, w.codexForkSavedForComparison(m))
+		_, projected := db.ProjectSessionForStoragePolicy(c.Session, w.codexForkSavedForComparison(m), policy)
 		if len(projected) > 0 {
 			key, err = w.codexForkComparisonKey(projected[0])
 			if err != nil {
@@ -265,7 +293,22 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 			continue
 		}
 		for _, index := range byOrigin[old.Origin] {
-			if !reserved[index] && key == contentKeys[index] && old.TurnContext == incoming[index].provenance.TurnContext {
+			if reserved[index] || old.TurnContext != incoming[index].provenance.TurnContext {
+				continue
+			}
+			currentKey := contentKeys[index]
+			// Only the same source occurrence can stand in for cleared output.
+			// Keep the actual source bytes for the current storage policy.
+			current := incoming[index].message
+			if m.Content == "" && m.SourceSubtype == parser.SourceSubtypeToolResult &&
+				current.SourceSubtype == m.SourceSubtype && old.Imported == incoming[index].provenance.Imported {
+				current.Content = ""
+				currentKey, err = w.codexForkComparisonKey(current)
+				if err != nil {
+					return c, nil, nil, err
+				}
+			}
+			if key == currentKey {
 				reserved[index] = true
 				priorMatches[i] = index
 				break
@@ -355,6 +398,11 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 					current.provenance.TurnContext = old.TurnContext
 					state.PreserveHistory = true
 				}
+			}
+			// Usage-only archives discard the call row and its stripping
+			// marker. Require a matched source origin before restoring usage.
+			usageOnlyCall := policy.UsageOnly() && m.HasToolUse && old.Origin.Line != 0
+			if retainMessages || m.ToolPayloadStripped() || usageOnlyCall {
 				previousUsage := m
 				if old.PendingUsage != nil {
 					usage := old.PendingUsage
@@ -372,10 +420,12 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 				} else if len(current.message.TokenUsage) == 0 && !current.message.HasContextTokens && !current.message.HasOutputTokens {
 					current.message.TokenUsage, current.message.ContextTokens, current.message.OutputTokens = previousUsage.TokenUsage, previousUsage.ContextTokens, previousUsage.OutputTokens
 					current.message.HasContextTokens, current.message.HasOutputTokens = previousUsage.HasContextTokens, previousUsage.HasOutputTokens
-					if len(previousUsage.TokenUsage) > 0 || previousUsage.HasContextTokens || previousUsage.HasOutputTokens {
+					if retainMessages && (len(previousUsage.TokenUsage) > 0 || previousUsage.HasContextTokens || previousUsage.HasOutputTokens) {
 						state.PreserveHistory = true
 					}
 				}
+			}
+			if retainMessages {
 				for j := range current.message.ToolCalls {
 					call := &current.message.ToolCalls[j]
 					for _, saved := range m.ToolCalls {
@@ -397,7 +447,7 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 						call.ResultContent, call.ResultContentLength = saved.ResultContent, saved.ResultContentLength
 						state.PreserveHistory = true
 						if staged != nil {
-							if err := staged.stageForkCall(ctx, sourceToolKeys[current.source][j], call); err != nil {
+							if err := staged.stageForkCall(ctx, sourceToolKeys[current.source][j], current.message.Timestamp, call); err != nil {
 								return c, nil, nil, err
 							}
 						}
@@ -453,7 +503,7 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 						}
 					}
 					if staged != nil {
-						if err := staged.stageForkCall(ctx, sourceToolKeys[current.source][j], call); err != nil {
+						if err := staged.stageForkCall(ctx, sourceToolKeys[current.source][j], current.message.Timestamp, call); err != nil {
 							return c, nil, nil, err
 						}
 					}
@@ -506,7 +556,7 @@ func (w *Writer) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		if staged != nil {
 			for j := range m.ToolCalls {
 				key := fmt.Sprintf("fork:%d:%d", m.Ordinal, j)
-				if err := staged.stageForkCall(ctx, key, &m.ToolCalls[j]); err != nil {
+				if err := staged.stageForkCall(ctx, key, m.Timestamp, &m.ToolCalls[j]); err != nil {
 					return c, nil, nil, err
 				}
 				savedKeys = append(savedKeys, key)

@@ -94,7 +94,7 @@ func (p *antigravityCLIProvider) planRawCapture(ctx context.Context, source pars
 		if err := ctx.Err(); err != nil {
 			return parser.RawCapturePlan{}, err
 		}
-		if local == src.Path+"-wal" || strings.HasSuffix(local, "-shm") || seen[local] {
+		if local == src.Path+"-wal" || local == src.Path+"-journal" || strings.HasSuffix(local, "-shm") || seen[local] {
 			continue
 		}
 		seen[local] = true

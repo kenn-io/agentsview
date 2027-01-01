@@ -229,6 +229,31 @@ func (w *Watcher) events(ctx context.Context, sessionID string, tree bool) <-cha
 
 		ticker := time.NewTicker(pollInterval())
 		defer ticker.Stop()
+		// Keep polling the archive while our one refresh waits for its turn.
+		// Only this loop advances the watch markers or sends events.
+		runSync := func(pending bool, refresh func() error) (parentSaved bool, err error) {
+			done := make(chan error, 1)
+			go func() { done <- refresh() }()
+			for {
+				if pending {
+					select {
+					case ch <- struct{}{}:
+					case <-ctx.Done():
+						return parentSaved, <-done
+					}
+				}
+				select {
+				case err := <-done:
+					return parentSaved, err
+				case <-ctx.Done():
+					return parentSaved, <-done
+				case <-ticker.C:
+					var parentChanged bool
+					pending, parentChanged = w.checkVersion(ctx, sessionID, &lastCount, &lastDBVersion, tree, checkTree)
+					parentSaved = parentSaved || parentChanged
+				}
+			}
+		}
 		var sourceTicks <-chan time.Time
 		// Check once even if a write happened just before the stream opened.
 		var checked os.FileInfo
@@ -249,15 +274,25 @@ func (w *Watcher) events(ctx context.Context, sessionID string, tree bool) <-cha
 				}
 				checked = info
 				syncMtime = w.engine.SourceMtime(ctx, sessionID)
-				if err := w.engine.SyncPathsContext(sync.WithoutChangedPathSummary(ctx), []string{sourcePath}); err != nil {
+				parentSaved, err := runSync(false, func() error {
+					return w.engine.SyncPathsContext(sync.WithoutChangedPathSummary(ctx), []string{sourcePath})
+				})
+				if ctx.Err() != nil {
+					return
+				}
+				if err != nil {
 					log.Printf("watch sync error: %v", err)
 					continue
+				}
+				if parentSaved && syncMtime != 0 {
+					lastFileMtime = syncMtime
+					fileMtimeChangedAt = time.Time{}
 				}
 			case <-ticker.C:
 			}
 
 			changed := w.checkDBForChanges(ctx, sessionID, &lastCount, &lastDBVersion,
-				&sourcePath, &lastFileMtime, &fileMtimeChangedAt, tree, checkTree)
+				&sourcePath, &lastFileMtime, &fileMtimeChangedAt, tree, checkTree, runSync)
 			if changed && syncMtime != 0 {
 				// Don't schedule a fallback for the write we just synced.
 				lastFileMtime = syncMtime
@@ -321,6 +356,20 @@ func (w *Watcher) pollDBOnly(
 	}
 }
 
+func (w *Watcher) checkVersion(ctx context.Context, sessionID string, lastCount *int, lastDBVersion *int64,
+	tree bool, checkTree func() (bool, bool),
+) (changed, parentChanged bool) {
+	if tree {
+		return checkTree()
+	}
+	count, version, ok := w.db.GetSessionVersion(ctx, sessionID)
+	if !ok || count == *lastCount && version == *lastDBVersion {
+		return false, false
+	}
+	*lastCount, *lastDBVersion = count, version
+	return true, true
+}
+
 // checkDBForChanges polls the database for a session version change.
 // As a fallback, it monitors source file mtime and triggers a direct
 // sync when the watcher hasn't updated the DB.
@@ -332,16 +381,9 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 	lastFileMtime *int64,
 	fileMtimeChangedAt *time.Time,
 	tree bool, checkTree func() (bool, bool),
+	runSync func(bool, func() error) (bool, error),
 ) bool {
-	// Primary: check if the DB has new data. The version marker covers
-	// message appends and metadata/content-only updates.
-	changed, parentChanged := false, false
-	if tree {
-		changed, parentChanged = checkTree()
-	} else if count, dbVersion, ok := w.db.GetSessionVersion(ctx, sessionID); ok && (count != *lastCount || dbVersion != *lastDBVersion) {
-		*lastCount, *lastDBVersion = count, dbVersion
-		parentChanged = true
-	}
+	changed, parentChanged := w.checkVersion(ctx, sessionID, lastCount, lastDBVersion, tree, checkTree)
 	if parentChanged {
 		// DB was updated; clear any pending fallback.
 		*fileMtimeChangedAt = time.Time{}
@@ -395,20 +437,16 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 		return changed
 	}
 	*fileMtimeChangedAt = next
-	if err := refresh(ctx, sessionID); err != nil {
+	_, err := runSync(changed, func() error { return refresh(ctx, sessionID) })
+	if ctx.Err() != nil {
+		return false
+	}
+	if err != nil {
 		log.Printf("watch sync error: %v", err)
-		return changed
+		return false
 	}
-	// Re-check the DB after syncing.
-	if tree {
-		after, _ := checkTree()
-		return changed || after
-	}
-	if count, dbVersion, ok := w.db.GetSessionVersion(ctx, sessionID); ok && (count != *lastCount || dbVersion != *lastDBVersion) {
-		*lastCount, *lastDBVersion = count, dbVersion
-		return true
-	}
-	return changed
+	after, _ := w.checkVersion(ctx, sessionID, lastCount, lastDBVersion, tree, checkTree)
+	return after
 }
 
 // StatMtime returns the file's modification time in
