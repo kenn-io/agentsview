@@ -195,7 +195,7 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 	// The parser already verified the prefix. A remote append has no local
 	// parser checkpoint, but its stored signal revision is just as useful.
 	if maintainsSignals(inc.Agent) && !w.DisableSignalRecompute &&
-		!inc.SuffixReplace && len(inc.LateHookOrdinals) == 0 && !inc.hasSubstantiveUserMessage() {
+		!inc.SuffixReplace && !inc.hasSubstantiveUserMessage() {
 		preRev, err := w.DB.TranscriptRevision(ctx, inc.SessionID)
 		if err == nil {
 			var preSecrets string
@@ -226,7 +226,6 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 			HasTotalOutputTokens:     inc.HasTotalOutputTokens,
 			HasPeakContextTokens:     inc.HasPeakContextTokens,
 			SubagentLinks:            subagentLinks,
-			LateHookOrdinals:         inc.LateHookOrdinals,
 			PRLinks:                  inc.PRLinks,
 			ToolCallResultUpdates:    toolCallResultUpdates,
 			MessageTokenUsageUpdates: messageUsageUpdates,

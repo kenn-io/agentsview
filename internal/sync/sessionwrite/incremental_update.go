@@ -21,7 +21,6 @@ type IncrementalUpdate struct {
 	RecordedGitRemote   string // appended lines never carry the source's URL
 	Msgs                []parser.ParsedMessage
 	Links               []parser.ClaudeSubagentLink
-	LateHookOrdinals    []int
 	PRLinks             []parser.PRLink
 	ToolCallUpdates     []parser.ParsedToolCallUpdate
 	MessageUsageUpdates []parser.ParsedMessageTokenUsageUpdate

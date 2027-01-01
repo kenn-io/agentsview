@@ -1380,10 +1380,8 @@ func claudeParseSessionFrom(
 	}
 	if len(attachments) > 0 {
 		for _, a := range attachments {
-			// Sync can insert a late hook into the stored tail. A queued
-			// command can also change the first prompt and session metadata.
-			if a.hook == nil && !a.Timestamp.IsZero() && a.Timestamp.Before(scan.storedTailTimestamp) {
-				return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "late queued command")
+			if !a.Timestamp.IsZero() && a.Timestamp.Before(scan.storedTailTimestamp) {
+				return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "late hook record")
 			}
 		}
 		// The engine's cross-sync split detection compares only the
