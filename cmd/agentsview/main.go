@@ -629,6 +629,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		jobs = append(jobs, *job)
 	}
 	if imageTextManager != nil {
+		imageTextManager.OnBattery = power.OnBattery
 		jobs = append(jobs, imageTextJob(imageTextManager, idleTracker))
 	}
 	if !database.ReadOnly() {

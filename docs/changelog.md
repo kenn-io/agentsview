@@ -95,6 +95,7 @@ The latest release is
 
 **New features**
 
+- Screenshot search reads images from the last 24 hours first and waits for AC power to read older ones.
 - Browse and search Pi Roam sessions, including thinking and tool calls, with
   subagent runs as child sessions and token use and cost for the agents' replies.
   Session names and folders are not shown yet: each session appears under its

@@ -3522,6 +3522,10 @@ enabled = true
 endpoint = "http://127.0.0.1:30004/glmocr/parse"
 ```
 
+Both readers start with screenshots from messages sent in the last 24 hours.
+On battery, AgentsView finishes the current image, then leaves older
+screenshots until the daemon is running on AC power.
+
 Restart the daemon after changing these settings. If you switch readers, the new
 one reads every image it hasn't read yet, and the old text stays searchable
 until the new reader finds text to replace it. Images removed by the `drop`
