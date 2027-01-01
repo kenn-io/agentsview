@@ -130,18 +130,36 @@ func (f *Filer) Preview(ctx context.Context, fingerprint string) (kata.CreateIss
 // link, and so does one a person links while File waits on Kata: File only
 // adds a link, never replaces one.
 func (f *Filer) File(ctx context.Context, fingerprint string) (Result, error) {
-	return f.file(ctx, fingerprint, false, nil)
+	return f.file(ctx, fingerprint, false, nil, nil)
 }
 
 // errPaused reports that a person paused the pattern while automatic filing
 // worked on it, so the automatic link was not saved.
 var errPaused = errors.New("a person paused automatic filing for this pattern")
 
+// errPausedBeforeCreate reports that a person paused the pattern before
+// Kata issue creation was attempted.
+var errPausedBeforeCreate = fmt.Errorf("%w (before create)", errPaused)
+
+// errNoLiveSessions reports that none of the pattern's sessions remain live
+// (every matching session was deleted or moved to Trash). It wraps
+// ErrPatternNotFound for callers while letting Reconcile skip without
+// recording a permanent failure state.
+var errNoLiveSessions = fmt.Errorf("%w: no live sessions remain", ErrPatternNotFound)
+
+// errPolicyNotMet reports that a concurrent trash or deletion dropped a
+// pattern below the automatic filing policy before Kata issue creation.
+var errPolicyNotMet = fmt.Errorf("%w: automatic filing policy no longer met", ErrPatternNotFound)
+
 // file is File; automatic filing sets auto, so its link never undoes a
-// pause a person set meanwhile.
-func (f *Filer) file(ctx context.Context, fingerprint string, auto bool, days dailySignals) (Result, error) {
+// pause a person set meanwhile. When policy is non-nil, automatic filing
+// revalidates MinSessions and Since right before creating a Kata issue.
+func (f *Filer) file(ctx context.Context, fingerprint string, auto bool, policy *Policy, days dailySignals) (Result, error) {
 	p, err := f.pattern(ctx, fingerprint)
 	if err != nil {
+		if auto && errors.Is(err, ErrPatternNotFound) {
+			return Result{}, errNoLiveSessions
+		}
 		return Result{}, err
 	}
 	if p.Issue != nil {
@@ -149,7 +167,7 @@ func (f *Filer) file(ctx context.Context, fingerprint string, auto bool, days da
 	}
 	if auto && p.Filing != nil && p.Filing.State == frictiondb.FrictionFilingPaused {
 		// A person paused it after the pass chose it; Kata is not contacted.
-		return Result{}, errPaused
+		return Result{}, errPausedBeforeCreate
 	}
 	sig, date, err := f.lastSignal(ctx, p, days)
 	if err != nil {
@@ -170,7 +188,40 @@ func (f *Filer) file(ctx context.Context, fingerprint string, auto bool, days da
 	default:
 		return Result{}, &AmbiguousError{Candidates: matches}
 	}
-	req := buildIssue(sig, issueContext{Date: date, PublicURL: f.PublicURL, Pattern: p})
+	// Re-check pattern eligibility and quote liveness right before creating
+	// the Kata issue so a session trashed or deleted while Kata metadata
+	// lookup ran cannot be quoted or push a pattern below policy thresholds.
+	current, err := f.pattern(ctx, fingerprint)
+	if err != nil {
+		if errors.Is(err, ErrPatternNotFound) {
+			return Result{}, errNoLiveSessions
+		}
+		return Result{}, err
+	}
+	if current.Issue != nil {
+		return Result{Link: *current.Issue}, nil
+	}
+	if auto && current.Filing != nil && current.Filing.State == frictiondb.FrictionFilingPaused {
+		return Result{}, errPausedBeforeCreate
+	}
+	if policy != nil {
+		if policy.MinSessions > 0 && current.SessionCount < policy.MinSessions {
+			return Result{}, errPolicyNotMet
+		}
+		if policy.Since != "" && current.LastSeenDate < policy.Since {
+			return Result{}, errPolicyNotMet
+		}
+	}
+	if sig.SubjectKind != friction.SubjectDiagnostic {
+		live, err := f.Store.LiveSessionIDs(ctx, []string{sig.SubjectID})
+		if err != nil {
+			return Result{}, err
+		}
+		if !live[sig.SubjectID] {
+			return Result{}, errNoLiveSessions
+		}
+	}
+	req := buildIssue(sig, issueContext{Date: date, PublicURL: f.PublicURL, Pattern: current})
 	// The fingerprint names the pattern, so a retried create reuses the
 	// issue the first attempt made.
 	created, err := f.Kata.CreateIssue(ctx, "friction-"+fingerprint, req)
@@ -325,21 +376,100 @@ func (f *Filer) pattern(ctx context.Context, fingerprint string) (frictiondb.Fri
 	return rows[0], nil
 }
 
-// lastSignal loads the signal a fileable pattern was last seen as, from the
-// digest of its last-seen date, and that date.
+// lastSignal loads the signal a fileable pattern was last seen as from a live
+// (non-deleted, non-trashed) session, and that signal's digest date.
+// Diagnostic subjects are not sessions and pass through directly.
 func (f *Filer) lastSignal(ctx context.Context, p frictiondb.FrictionPattern, days dailySignals) (friction.Signal, string, error) {
 	if !friction.Fileable(friction.Kind(p.Kind)) {
 		return friction.Signal{}, "", fmt.Errorf("%w: %s", ErrNotFileable, p.Kind)
 	}
-	signals, err := days.load(ctx, f.Store, p.LastSeenDate)
+	sig, date, foundInDigest, err := f.liveOccurrenceOnDate(ctx, p, p.LastSeenDate, days)
 	if err != nil {
 		return friction.Signal{}, "", err
 	}
-	sig, ok := lastOccurrence(signals, p)
-	if !ok {
+	if date == "" && p.FirstSeenDate != "" && p.FirstSeenDate < p.LastSeenDate {
+		// All sessions for this pattern on LastSeenDate were deleted or
+		// trashed. Scan earlier frozen digests in descending date order.
+		digests, err := f.Store.ListFrictionDigests(ctx, p.FirstSeenDate, p.LastSeenDate)
+		if err != nil {
+			return friction.Signal{}, "", err
+		}
+		for _, d := range digests {
+			if d.Date == p.LastSeenDate {
+				continue
+			}
+			var found bool
+			sig, date, found, err = f.liveOccurrenceOnDate(ctx, p, d.Date, days)
+			if err != nil {
+				return friction.Signal{}, "", err
+			}
+			foundInDigest = foundInDigest || found
+			if date != "" {
+				break
+			}
+		}
+	}
+	if date == "" {
+		if foundInDigest {
+			return friction.Signal{}, "", errNoLiveSessions
+		}
 		return friction.Signal{}, "", fmt.Errorf("%w: not in the %s digest", ErrPatternNotFound, p.LastSeenDate)
 	}
-	return sig, p.LastSeenDate, nil
+	return sig, date, nil
+}
+
+// liveOccurrenceOnDate loads date's digest and returns the best signal for p
+// whose session is still live (or whose subject is a diagnostic). foundAny
+// reports whether the digest held at least one signal matching p's fingerprint
+// before live-session filtering.
+func (f *Filer) liveOccurrenceOnDate(
+	ctx context.Context, p frictiondb.FrictionPattern, date string, days dailySignals,
+) (sig friction.Signal, matchedDate string, foundAny bool, err error) {
+	signals, err := days.load(ctx, f.Store, date)
+	if err != nil {
+		return friction.Signal{}, "", false, err
+	}
+	var (
+		candidates []friction.Signal
+		sessionIDs []string
+		seenIDs    map[string]bool
+	)
+	for _, s := range signals {
+		if s.Fingerprint() != p.Fingerprint {
+			continue
+		}
+		candidates = append(candidates, s)
+		if s.SubjectKind != friction.SubjectDiagnostic {
+			if seenIDs == nil {
+				seenIDs = make(map[string]bool)
+			}
+			if !seenIDs[s.SubjectID] {
+				seenIDs[s.SubjectID] = true
+				sessionIDs = append(sessionIDs, s.SubjectID)
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return friction.Signal{}, "", false, nil
+	}
+	var live map[string]bool
+	if len(sessionIDs) > 0 {
+		live, err = f.Store.LiveSessionIDs(ctx, sessionIDs)
+		if err != nil {
+			return friction.Signal{}, "", true, err
+		}
+	}
+	liveCandidates := make([]friction.Signal, 0, len(candidates))
+	for _, s := range candidates {
+		if s.SubjectKind == friction.SubjectDiagnostic || live[s.SubjectID] {
+			liveCandidates = append(liveCandidates, s)
+		}
+	}
+	best, ok := lastOccurrence(liveCandidates, p)
+	if !ok {
+		return friction.Signal{}, "", true, nil
+	}
+	return best, date, true, nil
 }
 
 // dailySignals reuses decoded signals until a pass sees a new build of the day.

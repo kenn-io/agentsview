@@ -327,6 +327,30 @@ func (c *emptyTrashProbeConn) QueryContext(
 			values:  [][]driver.Value{{true}},
 		}, nil
 	}
+	if strings.Contains(normalized, "to_regclass('friction_digests') is not null") {
+		return &emptyTrashProbeRows{
+			columns: []string{"has_tables", "can_inspect"},
+			values:  [][]driver.Value{{false, false}},
+		}, nil
+	}
+	if strings.Contains(normalized, "delete from sessions") &&
+		strings.Contains(normalized, "id = any($1)") &&
+		strings.Contains(normalized, "returning id") {
+		c.state.mu.Lock()
+		defer c.state.mu.Unlock()
+		values := [][]driver.Value{}
+		for _, id := range namedValueStrings(args) {
+			if _, exists := c.state.sessions[id]; exists {
+				delete(c.state.sessions, id)
+				c.state.deleted[id] = true
+				values = append(values, []driver.Value{id})
+			}
+		}
+		return &emptyTrashProbeRows{
+			columns: []string{"id"},
+			values:  values,
+		}, nil
+	}
 	if !strings.Contains(normalized, "left join session_aliases") ||
 		!strings.Contains(normalized, "for update of s") {
 		return nil, errors.New("unexpected empty-trash query")
@@ -488,4 +512,190 @@ func (r *emptyTrashProbeRows) Next(dest []driver.Value) error {
 	copy(dest, r.values[r.next])
 	r.next++
 	return nil
+}
+
+type frictionPurgeProbeConfig struct {
+	hasTables         bool
+	canInspect        bool
+	canWrite          bool
+	affectedMembers   [][]driver.Value
+	hasInsights       bool
+	canSelectInsights bool
+	canDeleteInsights bool
+	hasMatchingReview bool
+
+	writeCheckCalled bool
+}
+
+type frictionPurgeProbeDriver struct {
+	cfg *frictionPurgeProbeConfig
+}
+
+func (d *frictionPurgeProbeDriver) Open(string) (driver.Conn, error) {
+	return &frictionPurgeProbeConn{cfg: d.cfg}, nil
+}
+
+type frictionPurgeProbeConn struct {
+	cfg *frictionPurgeProbeConfig
+}
+
+func (c *frictionPurgeProbeConn) Prepare(string) (driver.Stmt, error) {
+	return nil, errors.New("unexpected prepare")
+}
+
+func (c *frictionPurgeProbeConn) Close() error { return nil }
+
+func (c *frictionPurgeProbeConn) Begin() (driver.Tx, error) {
+	return &frictionPurgeProbeTx{}, nil
+}
+
+func (c *frictionPurgeProbeConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
+	return &frictionPurgeProbeTx{}, nil
+}
+
+func (c *frictionPurgeProbeConn) CheckNamedValue(*driver.NamedValue) error { return nil }
+
+func (c *frictionPurgeProbeConn) ExecContext(
+	_ context.Context, query string, _ []driver.NamedValue,
+) (driver.Result, error) {
+	q := strings.ToLower(query)
+	switch {
+	case strings.Contains(q, "delete from friction_digest_sessions"),
+		strings.Contains(q, "update friction_digests"):
+		return driver.RowsAffected(1), nil
+	default:
+		return nil, errors.New("unexpected friction purge exec: " + query)
+	}
+}
+
+func (c *frictionPurgeProbeConn) QueryContext(
+	_ context.Context, query string, _ []driver.NamedValue,
+) (driver.Rows, error) {
+	q := strings.ToLower(query)
+	switch {
+	case strings.Contains(q, "to_regclass('friction_digests') is not null"):
+		return &emptyTrashProbeRows{
+			columns: []string{"has_tables", "can_inspect"},
+			values:  [][]driver.Value{{c.cfg.hasTables, c.cfg.canInspect}},
+		}, nil
+	case strings.Contains(q, "from friction_digest_sessions") && strings.Contains(q, "join sessions"):
+		return &emptyTrashProbeRows{
+			columns: []string{"date", "count"},
+		}, nil
+	case strings.Contains(q, "from friction_digest_sessions") && strings.Contains(q, "group by date"):
+		return &emptyTrashProbeRows{
+			columns: []string{"date", "count"},
+			values:  c.cfg.affectedMembers,
+		}, nil
+	case strings.Contains(q, "from friction_patterns") && strings.Contains(q, "last_subject_id"):
+		return &emptyTrashProbeRows{
+			columns: []string{"fingerprint", "last_seen_date"},
+		}, nil
+	case strings.Contains(q, "has_table_privilege(to_regclass('friction_digests'), 'update')"):
+		c.cfg.writeCheckCalled = true
+		return &emptyTrashProbeRows{
+			columns: []string{"can_write"},
+			values:  [][]driver.Value{{c.cfg.canWrite}},
+		}, nil
+	case strings.Contains(q, "select date, snapshot_json, revision") || strings.Contains(q, "select snapshot_json, revision"):
+		return &emptyTrashProbeRows{
+			columns: []string{"snapshot_json", "revision"},
+			values:  [][]driver.Value{{`{"date":"2026-09-14","sessions_scanned":1,"signals":[]}`, int64(1)}},
+		}, nil
+	case strings.Contains(q, "to_regclass('insights') is not null"):
+		return &emptyTrashProbeRows{
+			columns: []string{"has_insights", "can_select", "can_delete"},
+			values:  [][]driver.Value{{c.cfg.hasInsights, c.cfg.canSelectInsights, c.cfg.canDeleteInsights}},
+		}, nil
+	case strings.Contains(q, "select exists") && strings.Contains(q, "from insights"):
+		return &emptyTrashProbeRows{
+			columns: []string{"exists"},
+			values:  [][]driver.Value{{c.cfg.hasMatchingReview}},
+		}, nil
+	default:
+		return nil, errors.New("unexpected friction purge query: " + query)
+	}
+}
+
+type frictionPurgeProbeTx struct{}
+
+func (*frictionPurgeProbeTx) Commit() error   { return nil }
+func (*frictionPurgeProbeTx) Rollback() error { return nil }
+
+func TestPurgePGDeletedSessionsPrivilegeChecks(t *testing.T) {
+	runPurge := func(t *testing.T, cfg *frictionPurgeProbeConfig) error {
+		t.Helper()
+		dbConn := sql.OpenDB(&frictionPurgeProbeConnector{cfg: cfg})
+		t.Cleanup(func() { _ = dbConn.Close() })
+		tx, err := dbConn.BeginTx(t.Context(), nil)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		return purgePGDeletedSessionsFromFrictionTx(t.Context(), tx, []string{"s1"})
+	}
+
+	t.Run("restricted_role_without_affected_rows_succeeds", func(t *testing.T) {
+		cfg := &frictionPurgeProbeConfig{
+			hasTables:  true,
+			canInspect: true,
+			canWrite:   false,
+		}
+		require.NoError(t, runPurge(t, cfg))
+		assert.False(t, cfg.writeCheckCalled,
+			"write privileges must not be checked when no friction rows reference the deleted session")
+	})
+
+	t.Run("restricted_role_with_affected_rows_fails", func(t *testing.T) {
+		cfg := &frictionPurgeProbeConfig{
+			hasTables:       true,
+			canInspect:      true,
+			canWrite:        false,
+			affectedMembers: [][]driver.Value{{"2026-09-14", int64(1)}},
+		}
+		err := runPurge(t, cfg)
+		require.Error(t, err)
+		assert.True(t, cfg.writeCheckCalled)
+		assert.Contains(t, err.Error(), "UPDATE/DELETE privileges")
+	})
+
+	t.Run("missing_insights_delete_with_no_matching_summary_succeeds", func(t *testing.T) {
+		cfg := &frictionPurgeProbeConfig{
+			hasTables:         true,
+			canInspect:        true,
+			canWrite:          true,
+			affectedMembers:   [][]driver.Value{{"2026-09-14", int64(1)}},
+			hasInsights:       true,
+			canSelectInsights: true,
+			canDeleteInsights: false,
+			hasMatchingReview: false,
+		}
+		require.NoError(t, runPurge(t, cfg))
+	})
+
+	t.Run("missing_insights_delete_with_matching_summary_fails", func(t *testing.T) {
+		cfg := &frictionPurgeProbeConfig{
+			hasTables:         true,
+			canInspect:        true,
+			canWrite:          true,
+			affectedMembers:   [][]driver.Value{{"2026-09-14", int64(1)}},
+			hasInsights:       true,
+			canSelectInsights: true,
+			canDeleteInsights: false,
+			hasMatchingReview: true,
+		}
+		err := runPurge(t, cfg)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "DELETE privilege on insights")
+	})
+}
+
+type frictionPurgeProbeConnector struct {
+	cfg *frictionPurgeProbeConfig
+}
+
+func (c *frictionPurgeProbeConnector) Connect(context.Context) (driver.Conn, error) {
+	return &frictionPurgeProbeConn{cfg: c.cfg}, nil
+}
+
+func (c *frictionPurgeProbeConnector) Driver() driver.Driver {
+	return &frictionPurgeProbeDriver{cfg: c.cfg}
 }

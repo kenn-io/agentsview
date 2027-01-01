@@ -726,6 +726,8 @@ CREATE TABLE IF NOT EXISTS friction_patterns (
 
 CREATE INDEX IF NOT EXISTS idx_friction_patterns_last_seen
     ON friction_patterns (last_seen_date);
+CREATE INDEX IF NOT EXISTS idx_friction_patterns_last_subject
+    ON friction_patterns (last_subject_id);
 
 CREATE TABLE IF NOT EXISTS friction_issue_links (
     fingerprint       TEXT PRIMARY KEY,

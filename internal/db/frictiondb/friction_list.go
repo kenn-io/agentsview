@@ -1,15 +1,19 @@
 package frictiondb
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/friction"
 )
 
 // Friction list paging defaults. The API clamps to the same bounds.
@@ -27,6 +31,7 @@ type FrictionReader interface {
 	ListFrictionDigests(ctx context.Context, from, to string) ([]FrictionDigest, error)
 	ListFrictionFindings(ctx context.Context, f FrictionFindingFilter) ([]db.FrictionFinding, string, error)
 	ListFrictionPatterns(ctx context.Context, f FrictionPatternFilter) ([]FrictionPattern, string, error)
+	LiveSessionIDs(ctx context.Context, ids []string) (map[string]bool, error)
 }
 
 // FrictionPattern is one local recurrence row from friction_patterns.
@@ -68,8 +73,12 @@ type FrictionPatternFilter struct {
 	FilingState string
 	// MinSessions keeps patterns seen in at least this many sessions.
 	MinSessions int
-	Limit       int
-	Cursor      string
+	// IncludeNonLive returns raw stored friction_patterns rows without
+	// live-session recomputation. Reserved for internal digest rebuild
+	// accounting so trashed sessions already counted remain tracked.
+	IncludeNonLive bool
+	Limit          int
+	Cursor         string
 }
 
 // MaxFrictionFingerprints bounds one fingerprint filter, keeping SQLite and
@@ -247,6 +256,10 @@ func (store *Friction) ListFrictionDigests(
 }
 
 // ListFrictionPatterns returns local recurrence rows ranked by occurrences.
+// When any digested session has been trashed or deleted, or a pattern's
+// last_subject_id is no longer live, affected patterns are recomputed strictly
+// from frozen digest snapshots before applying Since, MinSessions, ordering,
+// and paging.
 func (store *Friction) ListFrictionPatterns(
 	ctx context.Context, f FrictionPatternFilter,
 ) ([]FrictionPattern, string, error) {
@@ -255,50 +268,154 @@ func (store *Friction) ListFrictionPatterns(
 	if err != nil {
 		return nil, "", err
 	}
-	var preds []string
-	var args []any
+	var basePreds []string
+	var baseArgs []any
 	if f.Kind != "" {
-		preds = append(preds, "p.kind = ?")
-		args = append(args, f.Kind)
-	}
-	if f.Since != "" {
-		preds = append(preds, "p.last_seen_date >= ?")
-		args = append(args, f.Since)
+		basePreds = append(basePreds, "p.kind = ?")
+		baseArgs = append(baseArgs, f.Kind)
 	}
 	if f.FilingState != "" {
-		preds = append(preds, "f.state = ?")
-		args = append(args, f.FilingState)
-	}
-	if f.MinSessions > 0 {
-		preds = append(preds, "p.session_count >= ?")
-		args = append(args, f.MinSessions)
+		basePreds = append(basePreds, "f.state = ?")
+		baseArgs = append(baseArgs, f.FilingState)
 	}
 	if f.Fingerprints != nil {
 		if len(f.Fingerprints) == 0 {
 			return []FrictionPattern{}, "", nil
 		}
-		preds = append(preds, "p.fingerprint IN ("+strings.TrimSuffix(strings.Repeat("?,", len(f.Fingerprints)), ",")+")")
+		basePreds = append(basePreds, "p.fingerprint IN ("+strings.TrimSuffix(strings.Repeat("?,", len(f.Fingerprints)), ",")+")")
 		for _, fp := range f.Fingerprints {
-			args = append(args, fp)
+			baseArgs = append(baseArgs, fp)
 		}
 	}
-	where := ""
-	if len(preds) > 0 {
-		where = "WHERE " + strings.Join(preds, " AND ")
+
+	var (
+		nonLiveByDate map[string]map[string]bool
+		nonLiveLast   map[string]bool
+	)
+	if !f.IncludeNonLive {
+		nonLiveByDate, err = store.nonLiveDigestedSessions(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		nonLiveLast, err = store.nonLivePatternLastSubjects(ctx, basePreds, baseArgs)
+		if err != nil {
+			return nil, "", err
+		}
 	}
-	args = append(args, limit+1, offset)
-	rows, err := store.Reader().QueryContext(ctx, `
+
+	if len(nonLiveByDate) == 0 && len(nonLiveLast) == 0 {
+		preds := slices.Clone(basePreds)
+		args := slices.Clone(baseArgs)
+		if f.Since != "" {
+			preds = append(preds, "p.last_seen_date >= ?")
+			args = append(args, f.Since)
+		}
+		if f.MinSessions > 0 {
+			preds = append(preds, "p.session_count >= ?")
+			args = append(args, f.MinSessions)
+		}
+		where := ""
+		if len(preds) > 0 {
+			where = "WHERE " + strings.Join(preds, " AND ")
+		}
+		args = append(args, limit+1, offset)
+		out, err := store.queryFrictionPatterns(ctx, `
+			SELECT p.fingerprint, p.kind, p.title, p.first_seen_date,
+				p.last_seen_date, p.occurrence_count, p.session_count,
+				p.last_subject_id, p.last_ordinal, `+frictionIssueColumns+`
+			FROM friction_patterns p `+frictionIssueJoins+` `+where+`
+			ORDER BY p.occurrence_count DESC, p.last_seen_date DESC, p.fingerprint ASC
+			LIMIT ? OFFSET ?`, args...)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(out) > limit {
+			return out[:limit], EncodeFrictionCursor(offset + limit), nil
+		}
+		return out, "", nil
+	}
+
+	where := ""
+	if len(basePreds) > 0 {
+		where = "WHERE " + strings.Join(basePreds, " AND ")
+	}
+	all, err := store.queryFrictionPatterns(ctx, `
 		SELECT p.fingerprint, p.kind, p.title, p.first_seen_date,
 			p.last_seen_date, p.occurrence_count, p.session_count,
 			p.last_subject_id, p.last_ordinal, `+frictionIssueColumns+`
-		FROM friction_patterns p `+frictionIssueJoins+` `+where+`
-		ORDER BY p.occurrence_count DESC, p.last_seen_date DESC, p.fingerprint ASC
-		LIMIT ? OFFSET ?`, args...)
+		FROM friction_patterns p `+frictionIssueJoins+` `+where, baseArgs...)
 	if err != nil {
-		return nil, "", fmt.Errorf("listing friction patterns: %w", err)
+		return nil, "", err
+	}
+	return RecomputeNonLivePatterns(ctx, store, all, nonLiveByDate, nonLiveLast, f, limit, offset)
+}
+
+func (store *Friction) nonLiveDigestedSessions(ctx context.Context) (map[string]map[string]bool, error) {
+	rows, err := store.Reader().QueryContext(ctx, `
+		SELECT ds.date, ds.subject_id
+		FROM friction_digest_sessions ds
+		LEFT JOIN sessions s ON s.id = ds.subject_id
+		WHERE ds.subject_kind = 'session'
+		  AND (s.id IS NULL OR s.deleted_at IS NOT NULL)`)
+	if err != nil {
+		return nil, fmt.Errorf("checking non-live digested friction sessions: %w", err)
 	}
 	defer rows.Close()
-	out := make([]FrictionPattern, 0, limit+1)
+	byDate := map[string]map[string]bool{}
+	for rows.Next() {
+		var date, id string
+		if err := rows.Scan(&date, &id); err != nil {
+			return nil, fmt.Errorf("scanning non-live digested friction session: %w", err)
+		}
+		if byDate[date] == nil {
+			byDate[date] = map[string]bool{}
+		}
+		byDate[date][id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("checking non-live digested friction sessions: %w", err)
+	}
+	return byDate, nil
+}
+
+func (store *Friction) nonLivePatternLastSubjects(
+	ctx context.Context, basePreds []string, baseArgs []any,
+) (map[string]bool, error) {
+	preds := append(slices.Clone(basePreds),
+		`NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = p.last_subject_id AND s.deleted_at IS NULL)`,
+		`NOT EXISTS (SELECT 1 FROM friction_digest_sessions ds WHERE ds.subject_id = p.last_subject_id AND ds.subject_kind = 'diagnostic')`,
+	)
+	rows, err := store.Reader().QueryContext(ctx, `
+		SELECT p.fingerprint
+		FROM friction_patterns p `+frictionIssueJoins+`
+		WHERE `+strings.Join(preds, " AND "), baseArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("checking non-live friction pattern subjects: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var fp string
+		if err := rows.Scan(&fp); err != nil {
+			return nil, fmt.Errorf("scanning non-live friction pattern subject: %w", err)
+		}
+		out[fp] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("checking non-live friction pattern subjects: %w", err)
+	}
+	return out, nil
+}
+
+func (store *Friction) queryFrictionPatterns(
+	ctx context.Context, query string, args ...any,
+) ([]FrictionPattern, error) {
+	rows, err := store.Reader().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("listing friction patterns: %w", err)
+	}
+	defer rows.Close()
+	out := []FrictionPattern{}
 	for rows.Next() {
 		var (
 			p       FrictionPattern
@@ -310,24 +427,278 @@ func (store *Friction) ListFrictionPatterns(
 			&p.LastSeenDate, &p.OccurrenceCount, &p.SessionCount,
 			&p.LastSubjectID, &ordinal,
 		}, issue.targets()...)...); err != nil {
-			return nil, "", fmt.Errorf("scanning friction pattern: %w", err)
+			return nil, fmt.Errorf("scanning friction pattern: %w", err)
 		}
 		p.LastOrdinal = nullIntPtr(ordinal)
 		if p.Issue, err = issue.link(p.Fingerprint); err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		if p.Filing, err = issue.filing(p.Fingerprint); err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, "", fmt.Errorf("listing friction patterns: %w", err)
+		return nil, fmt.Errorf("listing friction patterns: %w", err)
 	}
-	if len(out) > limit {
-		return out[:limit], EncodeFrictionCursor(offset + limit), nil
+	return out, nil
+}
+
+// RecomputeNonLivePatterns derives effective pattern metadata from frozen
+// digest snapshots for every pattern touched by a trashed or deleted session,
+// then applies Since, MinSessions, ordering, and offset pagination. Shared by
+// SQLite and PostgreSQL so both backends compute identical live pattern views.
+func RecomputeNonLivePatterns(
+	ctx context.Context,
+	fr FrictionReader,
+	all []FrictionPattern,
+	nonLiveByDate map[string]map[string]bool,
+	nonLiveLastSubjects map[string]bool,
+	f FrictionPatternFilter,
+	limit, offset int,
+) ([]FrictionPattern, string, error) {
+	if len(all) == 0 {
+		return []FrictionPattern{}, "", nil
 	}
-	return out, "", nil
+	byFP := make(map[string]FrictionPattern, len(all))
+	for _, p := range all {
+		byFP[p.Fingerprint] = p
+	}
+	affected := make(map[string]bool, len(nonLiveLastSubjects))
+	for fp := range nonLiveLastSubjects {
+		if _, ok := byFP[fp]; ok {
+			affected[fp] = true
+		}
+	}
+	decodedSnapshots := map[string]friction.StoredSnapshot{}
+	for _, date := range slices.Sorted(maps.Keys(nonLiveByDate)) {
+		d, err := fr.GetFrictionDigest(ctx, date)
+		if err != nil {
+			return nil, "", err
+		}
+		if d == nil || len(d.SnapshotJSON) == 0 || strings.TrimSpace(string(d.SnapshotJSON)) == "{}" {
+			continue
+		}
+		snap, err := friction.DecodeStoredSnapshot(d.SnapshotJSON)
+		if err != nil {
+			return nil, "", err
+		}
+		decodedSnapshots[date] = snap
+		nonLiveIDs := nonLiveByDate[date]
+		for _, sig := range snap.Signals {
+			if cmp.Or(sig.SubjectKind, friction.SubjectSession) != friction.SubjectSession {
+				continue
+			}
+			if nonLiveIDs[sig.SubjectID] {
+				fp := sig.Fingerprint()
+				if _, ok := byFP[fp]; ok {
+					affected[fp] = true
+				}
+			}
+		}
+		for _, ps := range snap.Counted {
+			if nonLiveIDs[ps.SubjectID] {
+				if _, ok := byFP[ps.Fingerprint]; ok {
+					affected[ps.Fingerprint] = true
+				}
+			}
+		}
+	}
+
+	var recomputed map[string]friction.RecomputedPattern
+	if len(affected) > 0 {
+		var minDate, maxDate string
+		for fp := range affected {
+			p := byFP[fp]
+			if minDate == "" || (p.FirstSeenDate != "" && p.FirstSeenDate < minDate) {
+				minDate = p.FirstSeenDate
+			}
+			if maxDate == "" || p.LastSeenDate > maxDate {
+				maxDate = p.LastSeenDate
+			}
+		}
+		snapshots := map[string]friction.StoredSnapshot{}
+		referencedSessions := map[string]bool{}
+		if minDate != "" && maxDate != "" {
+			headers, err := fr.ListFrictionDigests(ctx, minDate, maxDate)
+			if err != nil {
+				return nil, "", err
+			}
+			for _, h := range headers {
+				snap, ok := decodedSnapshots[h.Date]
+				if !ok {
+					d, err := fr.GetFrictionDigest(ctx, h.Date)
+					if err != nil {
+						return nil, "", err
+					}
+					if d == nil || len(d.SnapshotJSON) == 0 || strings.TrimSpace(string(d.SnapshotJSON)) == "{}" {
+						continue
+					}
+					snap, err = friction.DecodeStoredSnapshot(d.SnapshotJSON)
+					if err != nil {
+						return nil, "", err
+					}
+				}
+				snapshots[h.Date] = snap
+				for _, sig := range snap.Signals {
+					if cmp.Or(sig.SubjectKind, friction.SubjectSession) != friction.SubjectSession {
+						continue
+					}
+					if affected[sig.Fingerprint()] && sig.SubjectID != "" {
+						referencedSessions[sig.SubjectID] = true
+					}
+				}
+				for _, ps := range snap.Counted {
+					if affected[ps.Fingerprint] && ps.SubjectID != "" {
+						referencedSessions[ps.SubjectID] = true
+					}
+				}
+			}
+		}
+		liveIDs := map[string]bool{}
+		if len(referencedSessions) > 0 {
+			var err error
+			liveIDs, err = fr.LiveSessionIDs(ctx, slices.Sorted(maps.Keys(referencedSessions)))
+			if err != nil {
+				return nil, "", err
+			}
+		}
+		recomputed = friction.RecomputePatternsFromSnapshots(snapshots, affected, liveIDs)
+	}
+
+	filtered := make([]FrictionPattern, 0, len(all))
+	for _, p := range all {
+		if affected[p.Fingerprint] {
+			rec, ok := recomputed[p.Fingerprint]
+			if !ok || rec.SessionCount == 0 {
+				continue
+			}
+			p.FirstSeenDate = rec.FirstSeenDate
+			p.LastSeenDate = rec.LastSeenDate
+			p.OccurrenceCount = rec.OccurrenceCount
+			p.SessionCount = rec.SessionCount
+			p.LastSubjectID = rec.LastSubjectID
+			p.LastOrdinal = rec.LastOrdinal
+		}
+		if f.Since != "" && p.LastSeenDate < f.Since {
+			continue
+		}
+		if f.MinSessions > 0 && p.SessionCount < f.MinSessions {
+			continue
+		}
+		filtered = append(filtered, p)
+	}
+	slices.SortFunc(filtered, func(a, b FrictionPattern) int {
+		return cmp.Or(
+			cmp.Compare(b.OccurrenceCount, a.OccurrenceCount),
+			cmp.Compare(b.LastSeenDate, a.LastSeenDate),
+			cmp.Compare(a.Fingerprint, b.Fingerprint),
+		)
+	})
+	if offset >= len(filtered) {
+		return []FrictionPattern{}, "", nil
+	}
+	page := filtered[offset:]
+	if len(page) > limit {
+		return page[:limit], EncodeFrictionCursor(offset + limit), nil
+	}
+	return page, "", nil
+}
+
+// LiveSessionIDs returns the subset of ids that currently exist as non-trashed
+// sessions in the archive.
+func (store *Friction) LiveSessionIDs(
+	ctx context.Context, ids []string,
+) (map[string]bool, error) {
+	live := make(map[string]bool, len(ids))
+	if len(ids) == 0 {
+		return live, nil
+	}
+	err := db.QueryChunked(ids, func(chunk []string) error {
+		ph, args := db.InPlaceholders(chunk)
+		rows, err := store.Reader().QueryContext(ctx,
+			`SELECT id FROM sessions WHERE id IN `+ph+` AND deleted_at IS NULL`,
+			args...)
+		if err != nil {
+			return fmt.Errorf("checking live friction sessions: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return fmt.Errorf("scanning live friction session: %w", err)
+			}
+			live[id] = true
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return live, nil
+}
+
+// LiveDigestView filters trashed and deleted sessions out of d for outward
+// reads without mutating the stored digest row (preserving restoration from
+// Trash). When all referenced sessions are still live, it returns the stored
+// summary and Markdown untouched.
+func LiveDigestView(
+	ctx context.Context, fr FrictionReader, d *FrictionDigest,
+) (snap friction.StoredSnapshot, summary, markdown []byte, filtered bool, err error) {
+	if len(d.SnapshotJSON) == 0 || strings.TrimSpace(string(d.SnapshotJSON)) == "{}" {
+		return friction.StoredSnapshot{}, d.SummaryJSON, d.Markdown, false, nil
+	}
+	snap, err = friction.DecodeStoredSnapshot(d.SnapshotJSON)
+	if err != nil {
+		return friction.StoredSnapshot{}, nil, nil, false, err
+	}
+	sessionSet := make(map[string]bool)
+	scannedSet := make(map[string]bool)
+	for _, sig := range snap.Signals {
+		if cmp.Or(sig.SubjectKind, friction.SubjectSession) == friction.SubjectSession {
+			sessionSet[sig.SubjectID] = true
+			scannedSet[sig.SubjectID] = true
+		}
+	}
+	for _, ps := range snap.Counted {
+		if ps.SubjectID != "" {
+			sessionSet[ps.SubjectID] = true
+		}
+	}
+	for _, id := range snap.SessionsSkipped {
+		sessionSet[id] = true
+	}
+	for _, subjects := range snap.P0Alerts {
+		for _, id := range subjects {
+			sessionSet[id] = true
+			scannedSet[id] = true
+		}
+	}
+	if len(sessionSet) == 0 {
+		return snap, d.SummaryJSON, d.Markdown, false, nil
+	}
+	live, err := fr.LiveSessionIDs(ctx, slices.Sorted(maps.Keys(sessionSet)))
+	if err != nil {
+		return friction.StoredSnapshot{}, nil, nil, false, err
+	}
+	nonLive := make(map[string]bool)
+	removedScanned := 0
+	for id := range sessionSet {
+		if !live[id] {
+			nonLive[id] = true
+			if scannedSet[id] {
+				removedScanned++
+			}
+		}
+	}
+	if len(nonLive) == 0 {
+		return snap, d.SummaryJSON, d.Markdown, false, nil
+	}
+	updated, changed, _, _ := friction.PurgeSessionsFromSnapshot(snap, nonLive, removedScanned)
+	if !changed {
+		return snap, d.SummaryJSON, d.Markdown, false, nil
+	}
+	return updated, friction.RenderSummaryJSON(updated.DigestSnapshot), friction.RenderMarkdown(updated.DigestSnapshot), true, nil
 }
 
 var _ FrictionReader = (*Friction)(nil)

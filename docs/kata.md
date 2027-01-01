@@ -95,13 +95,18 @@ agentsview friction unlink <fingerprint>
   pattern again returns its existing link. If Kata returns more than one
   candidate, filing stops so you can pick one with `friction link`.
 - Pass `--dry-run` to print the issue without contacting Kata.
-- The issue title and body describe the pattern's most recent finding on the last
-  day it was seen, along with how often it recurred. Before anything leaves the
-  machine, AgentsView masks secrets and shortens home directories to `~`. When
-  `public_url` is set, the body includes links to the session and the digest.
+- The issue title and body describe the pattern's most recent finding on the
+  last day it was seen, along with how often it recurred. Before anything
+  leaves the machine, AgentsView masks secrets and shortens home directories
+  to `~`. When `public_url` is set, the body includes links to the session and
+  the digest.
 - You can file corrections, errors, workarounds, deferrals, and patterns.
   Frustration quotes the user and interruptions carry no text, so neither is
   filed.
+- Patterns only list and file sessions that are still in the archive and not in
+  the Trash. Before filing, AgentsView verifies that a live session remains
+  and quotes only from a live session. Permanently deleting a session removes
+  its text from saved digests, saved summaries, and patterns.
 - `friction link` records an existing issue given as a qualified ID such as
   `agentsview#f001`, a short ID, or a UID. `friction unlink` removes only the
   link in AgentsView, leaving the Kata issue as it is.

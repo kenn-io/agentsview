@@ -24,16 +24,30 @@ const pgCodexScopeOwnerMatchSQL = `(
 
 // A scope match must not become a global exact-ID tombstone or delete a row
 // owned by another archive when its excluded source next attempts a push.
-func deletePGScopedExcludedSessionRows(ctx context.Context, pg pgSessionExecer, ids []string) error {
+// It returns the session IDs that were actually deleted.
+func deletePGScopedExcludedSessionRows(ctx context.Context, pg pgSessionQueryer, ids []string) ([]string, error) {
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
-	_, err := pg.ExecContext(ctx, `WITH deleted AS (DELETE FROM sessions candidate USING excluded_sessions scope
+	rows, err := pg.QueryContext(ctx, `WITH deleted AS (DELETE FROM sessions candidate USING excluded_sessions scope
 		WHERE candidate.id = ANY($1) AND candidate.provenance_kind = 'legacy'
 			AND scope.include_codex_pages AND left(right(candidate.id, 37), 1) = '_'
 			AND scope.id = left(candidate.id, -37)
 			AND (scope.agent IS NULL OR scope.agent = candidate.agent)
-			AND `+pgCodexScopeOwnerMatchSQL+` RETURNING candidate.id)
-		DELETE FROM commit_links WHERE NOT retained AND session_id IN (SELECT id FROM deleted)`, ids)
-	return err
+			AND `+pgCodexScopeOwnerMatchSQL+` RETURNING candidate.id),
+		cleared AS (DELETE FROM commit_links WHERE NOT retained AND session_id IN (SELECT id FROM deleted))
+		SELECT id FROM deleted`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var deleted []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		deleted = append(deleted, id)
+	}
+	return deleted, rows.Err()
 }

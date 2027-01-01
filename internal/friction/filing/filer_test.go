@@ -1,6 +1,7 @@
 package filing_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
@@ -54,8 +56,27 @@ func seedDigestRevision(t *testing.T, d *archivedb.DB, date string, revision int
 	}
 	snapJSON, err := review.EncodeSnapshot(snap)
 	require.NoError(t, err)
-	var patterns []frictiondb.FrictionPatternUpdate
+	var (
+		patterns []frictiondb.FrictionPatternUpdate
+		subjects []frictiondb.FrictionDigestSubject
+		seenSub  = map[string]bool{}
+	)
 	for _, sig := range sigs {
+		kind := cmp.Or(sig.SubjectKind, friction.SubjectSession)
+		if !seenSub[sig.SubjectID] {
+			seenSub[sig.SubjectID] = true
+			if kind == friction.SubjectSession {
+				existing, err := d.GetSession(t.Context(), sig.SubjectID)
+				require.NoError(t, err)
+				if existing == nil {
+					dbtest.SeedSession(t, d, sig.SubjectID, "proj")
+				}
+			} else {
+				subjects = append(subjects, frictiondb.FrictionDigestSubject{
+					SubjectID: sig.SubjectID, Date: date, SubjectKind: kind,
+				})
+			}
+		}
 		patterns = append(patterns, frictiondb.FrictionPatternUpdate{
 			Fingerprint: sig.Fingerprint(), Kind: string(sig.Kind), Title: sig.Title(),
 			Date: date, SubjectID: sig.SubjectID, Ordinal: sig.Ordinal, Occurrences: 1,
@@ -66,7 +87,7 @@ func seedDigestRevision(t *testing.T, d *archivedb.DB, date string, revision int
 		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: revision, SessionsScanned: 1,
 		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
 		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "sha", RunID: fmt.Sprintf("%s-%d", date, revision),
-	}, nil, patterns))
+	}, subjects, patterns))
 }
 
 func newFiler(t *testing.T, s *katatest.Server, project string, sigs ...friction.Signal) (*filing.Filer, *archivedb.DB) {
@@ -571,4 +592,358 @@ func TestWorkaroundSentenceBoundary(t *testing.T) {
 	req, err := f.Preview(t.Context(), sig.Fingerprint())
 	require.NoError(t, err)
 	assert.Contains(t, req.Body, sentence+friction.TruncatedMarker)
+}
+
+func TestFileAndReconcileSkipDeletedAndTrashedSessions(t *testing.T) {
+	errA := friction.Signal{
+		Kind: friction.KindError, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
+		Detector: friction.DetectorError, ToolName: "Bash", Ordinal: new(2),
+		Text: "fatal: private token leak in command output",
+	}
+	errB := errA
+	errB.SubjectID = "claude:s2"
+	errB.Ordinal = new(5)
+	fp := errA.Fingerprint()
+
+	t.Run("permanent_delete_removes_digest_text_and_blocks_filing", func(t *testing.T) {
+		s := katatest.New(t)
+		f, d := newFiler(t, s, katatest.DefaultProjectName, errA, errB)
+		for _, id := range []string{"claude:s1", "claude:s2"} {
+			_, err := d.Writer().Exec(t.Context(),
+				`INSERT INTO friction_digest_sessions (subject_id, date, subject_kind) VALUES (?, ?, 'session')`,
+				id, digestDate)
+			require.NoError(t, err)
+		}
+		require.NoError(t, d.DeleteSession(t.Context(), "claude:s1"))
+		require.NoError(t, d.DeleteSession(t.Context(), "claude:s2"))
+
+		digest, err := d.GetFrictionDigest(t.Context(), digestDate)
+		require.NoError(t, err)
+		require.NotNil(t, digest)
+		assert.NotContains(t, string(digest.SnapshotJSON), "private token leak")
+		assert.NotContains(t, string(digest.Markdown), "private token leak")
+
+		patterns, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{})
+		require.NoError(t, err)
+		assert.Empty(t, patterns)
+
+		_, err = f.Preview(t.Context(), fp)
+		require.ErrorIs(t, err, filing.ErrPatternNotFound)
+		_, err = f.File(t.Context(), fp)
+		require.ErrorIs(t, err, filing.ErrPatternNotFound)
+		rep, err := f.Reconcile(t.Context(), filing.Policy{Kinds: friction.FileableKinds, Since: digestDate, MinSessions: 2})
+		require.NoError(t, err)
+		assert.Zero(t, rep)
+		assert.Empty(t, s.RequestsMatching(http.MethodPost, "/issues"))
+	})
+
+	t.Run("trashed_sessions_are_hidden_and_not_filed_until_restored", func(t *testing.T) {
+		s := katatest.New(t)
+		f, d := newFiler(t, s, katatest.DefaultProjectName, errA, errB)
+		for _, id := range []string{"claude:s1", "claude:s2"} {
+			_, err := d.Writer().Exec(t.Context(),
+				`INSERT INTO friction_digest_sessions (subject_id, date, subject_kind) VALUES (?, ?, 'session')`,
+				id, digestDate)
+			require.NoError(t, err)
+		}
+		require.NoError(t, d.UpdateSessionSignals(t.Context(), "claude:s1", db.SessionSignalUpdate{
+			Friction: &db.SessionFrictionUpdate{
+				RulesVersion: friction.RulesVersion,
+				Hash:         "s1",
+				Findings: []db.FrictionFinding{{
+					SessionID: "claude:s1", Kind: string(errA.Kind), Detector: errA.Detector,
+					MessageOrdinal: errA.Ordinal, ToolName: errA.ToolName, Text: errA.Text,
+					Title: errA.Title(), Fingerprint: errA.Fingerprint(), Seq: 0, RulesVersion: friction.RulesVersion,
+				}},
+			},
+		}))
+		require.NoError(t, d.SoftDeleteSession(t.Context(), "claude:s1"))
+		require.NoError(t, d.SoftDeleteSession(t.Context(), "claude:s2"))
+
+		patterns, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{})
+		require.NoError(t, err)
+		assert.Empty(t, patterns)
+
+		_, err = f.Preview(t.Context(), fp)
+		require.ErrorIs(t, err, filing.ErrPatternNotFound)
+		_, err = f.File(t.Context(), fp)
+		require.ErrorIs(t, err, filing.ErrPatternNotFound)
+		rep, err := f.Reconcile(t.Context(), filing.Policy{Kinds: friction.FileableKinds, Since: digestDate, MinSessions: 1})
+		require.NoError(t, err)
+		assert.Zero(t, rep)
+		assert.Empty(t, s.RequestsMatching(http.MethodPost, "/issues"))
+
+		// Restoring one session makes the pattern visible and fileable again,
+		// quoting only the restored session.
+		_, err = d.RestoreSession(t.Context(), "claude:s1")
+		require.NoError(t, err)
+		req, err := f.Preview(t.Context(), fp)
+		require.NoError(t, err)
+		assert.Contains(t, req.Body, "Session: claude:s1")
+		assert.NotContains(t, req.Body, "claude:s2")
+	})
+
+	t.Run("partial_trash_quotes_only_surviving_live_session", func(t *testing.T) {
+		prefix := strings.Repeat("a", 80)
+		liveSig := friction.Signal{
+			Kind: friction.KindError, SubjectID: "claude:live", SubjectKind: friction.SubjectSession,
+			Detector: friction.DetectorError, ToolName: "Bash", Ordinal: new(3),
+			Text: prefix + " SAFE_TEXT",
+		}
+		deletedSig := liveSig
+		deletedSig.SubjectID = "claude:gone"
+		deletedSig.Ordinal = new(7)
+		deletedSig.Text = prefix + " PRIVATE_TEXT"
+		require.Equal(t, liveSig.Fingerprint(), deletedSig.Fingerprint())
+
+		s := katatest.New(t)
+		f, d := newFiler(t, s, katatest.DefaultProjectName, liveSig, deletedSig)
+		for _, id := range []string{"claude:live", "claude:gone"} {
+			_, err := d.Writer().Exec(t.Context(),
+				`INSERT INTO friction_digest_sessions (subject_id, date, subject_kind) VALUES (?, ?, 'session')`,
+				id, digestDate)
+			require.NoError(t, err)
+		}
+		require.NoError(t, d.UpdateSessionSignals(t.Context(), "claude:live", db.SessionSignalUpdate{
+			Friction: &db.SessionFrictionUpdate{
+				RulesVersion: friction.RulesVersion,
+				Hash:         "live",
+				Findings: []db.FrictionFinding{{
+					SessionID: "claude:live", Kind: string(liveSig.Kind), Detector: liveSig.Detector,
+					MessageOrdinal: liveSig.Ordinal, ToolName: liveSig.ToolName, Text: liveSig.Text,
+					Title: liveSig.Title(), Fingerprint: liveSig.Fingerprint(), Seq: 0, RulesVersion: friction.RulesVersion,
+				}},
+			},
+		}))
+		require.NoError(t, d.SoftDeleteSession(t.Context(), "claude:gone"))
+		res, err := f.File(t.Context(), liveSig.Fingerprint())
+		require.NoError(t, err)
+		assert.True(t, res.Created)
+		is := mustIssue(t, s, res.Link.IssueUID)
+		assert.Contains(t, is.Body, "Session: claude:live")
+		assert.Contains(t, is.Body, "SAFE_TEXT")
+		assert.NotContains(t, is.Body, "PRIVATE_TEXT")
+		assert.NotContains(t, is.Body, "claude:gone")
+	})
+
+	t.Run("partial_trash_falls_back_to_earlier_digest_with_live_session", func(t *testing.T) {
+		const earlierDate = "2026-09-13"
+		prefix := strings.Repeat("b", 80)
+		earlierLive := friction.Signal{
+			Kind: friction.KindError, SubjectID: "claude:day1", SubjectKind: friction.SubjectSession,
+			Detector: friction.DetectorError, ToolName: "Bash", Ordinal: new(2),
+			Text: prefix + " DAY1_SAFE",
+		}
+		laterTrashed := earlierLive
+		laterTrashed.SubjectID = "claude:day2"
+		laterTrashed.Ordinal = new(6)
+		laterTrashed.Text = prefix + " DAY2_PRIVATE"
+		require.Equal(t, earlierLive.Fingerprint(), laterTrashed.Fingerprint())
+
+		s := katatest.New(t)
+		d := dbtest.OpenTestDB(t)
+		conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: s.Endpoint(), Project: katatest.DefaultProjectName})
+		f := &filing.Filer{
+			Kata: conn, Store: d, PublicURL: "https://av.example.test/base",
+			Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+		}
+		seedDigestRevision(t, d, earlierDate, 1, earlierLive)
+		_, err := d.Writer().Exec(t.Context(),
+			`INSERT INTO friction_digest_sessions (subject_id, date, subject_kind) VALUES (?, ?, 'session')`,
+			"claude:day1", earlierDate)
+		require.NoError(t, err)
+		seedDigestRevision(t, d, digestDate, 1, laterTrashed)
+		_, err = d.Writer().Exec(t.Context(),
+			`INSERT INTO friction_digest_sessions (subject_id, date, subject_kind) VALUES (?, ?, 'session')`,
+			"claude:day2", digestDate)
+		require.NoError(t, err)
+		require.NoError(t, d.UpdateSessionSignals(t.Context(), "claude:day1", db.SessionSignalUpdate{
+			Friction: &db.SessionFrictionUpdate{
+				RulesVersion: friction.RulesVersion,
+				Hash:         "day1",
+				Findings: []db.FrictionFinding{{
+					SessionID: "claude:day1", Kind: string(earlierLive.Kind), Detector: earlierLive.Detector,
+					MessageOrdinal: earlierLive.Ordinal, ToolName: earlierLive.ToolName, Text: earlierLive.Text,
+					Title: earlierLive.Title(), Fingerprint: earlierLive.Fingerprint(), Seq: 0, RulesVersion: friction.RulesVersion,
+				}},
+			},
+		}))
+		require.NoError(t, d.SoftDeleteSession(t.Context(), "claude:day2"))
+
+		req, err := f.Preview(t.Context(), earlierLive.Fingerprint())
+		require.NoError(t, err)
+		assert.Contains(t, req.Body, "on "+earlierDate)
+		assert.Contains(t, req.Body, "Session: claude:day1")
+		assert.Contains(t, req.Body, "DAY1_SAFE")
+		assert.NotContains(t, req.Body, "DAY2_PRIVATE")
+		assert.NotContains(t, req.Body, "claude:day2")
+	})
+
+	t.Run("pre_upgrade_orphan_digest_without_session_row_is_not_filed", func(t *testing.T) {
+		s := katatest.New(t)
+		f, d := newFiler(t, s, katatest.DefaultProjectName, errA)
+		_, err := d.Writer().Exec(t.Context(), `DELETE FROM sessions WHERE id = ?`, "claude:s1")
+		require.NoError(t, err)
+
+		patterns, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{})
+		require.NoError(t, err)
+		assert.Empty(t, patterns)
+		_, err = f.File(t.Context(), fp)
+		require.ErrorIs(t, err, filing.ErrPatternNotFound)
+		assert.Empty(t, s.RequestsMatching(http.MethodPost, "/issues"))
+	})
+
+	t.Run("trashed_recent_session_cannot_qualify_old_pattern_for_since_or_min_sessions", func(t *testing.T) {
+		const (
+			oldDate    = "2026-09-01"
+			cutoffDate = "2026-09-09"
+			recentDate = "2026-09-14"
+		)
+		oldSig := friction.Signal{
+			Kind: friction.KindError, SubjectID: "claude:old", SubjectKind: friction.SubjectSession,
+			Detector: friction.DetectorError, ToolName: "Bash", Ordinal: new(2),
+			Text: "fatal: flaky build step",
+		}
+		recentSig := oldSig
+		recentSig.SubjectID = "claude:recent"
+		recentSig.Ordinal = new(5)
+
+		s := katatest.New(t)
+		d := dbtest.OpenTestDB(t)
+		conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: s.Endpoint(), Project: katatest.DefaultProjectName})
+		f := &filing.Filer{
+			Kata: conn, Store: d, PublicURL: "https://av.example.test/base",
+			Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+		}
+		seedDigestRevision(t, d, oldDate, 1, oldSig)
+		seedDigestRevision(t, d, recentDate, 1, recentSig)
+		for _, item := range []struct {
+			sig  friction.Signal
+			date string
+		}{{oldSig, oldDate}, {recentSig, recentDate}} {
+			_, err := d.Writer().Exec(t.Context(),
+				`INSERT INTO friction_digest_sessions (subject_id, date, subject_kind) VALUES (?, ?, 'session')`,
+				item.sig.SubjectID, item.date)
+			require.NoError(t, err)
+			require.NoError(t, d.UpdateSessionSignals(t.Context(), item.sig.SubjectID, db.SessionSignalUpdate{
+				Friction: &db.SessionFrictionUpdate{
+					RulesVersion: friction.RulesVersion,
+					Hash:         item.sig.SubjectID,
+					Findings: []db.FrictionFinding{{
+						SessionID: item.sig.SubjectID, Kind: string(item.sig.Kind), Detector: item.sig.Detector,
+						MessageOrdinal: item.sig.Ordinal, ToolName: item.sig.ToolName, Text: item.sig.Text,
+						Title: item.sig.Title(), Fingerprint: item.sig.Fingerprint(), Seq: 0, RulesVersion: friction.RulesVersion,
+					}},
+				},
+			}))
+		}
+		require.NoError(t, d.SoftDeleteSession(t.Context(), "claude:recent"))
+
+		// Since=2026-09-09 and MinSessions=2 must both exclude the pattern now
+		// that only the 2026-09-01 session is live.
+		rows, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{Since: cutoffDate})
+		require.NoError(t, err)
+		assert.Empty(t, rows)
+		rows, _, err = d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{MinSessions: 2})
+		require.NoError(t, err)
+		assert.Empty(t, rows)
+
+		// Unfiltered listing reflects only the surviving live session.
+		rows, _, err = d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{})
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, 1, rows[0].SessionCount)
+		assert.Equal(t, 1, rows[0].OccurrenceCount)
+		assert.Equal(t, oldDate, rows[0].LastSeenDate)
+		assert.Equal(t, "claude:old", rows[0].LastSubjectID)
+
+		rep, err := f.Reconcile(t.Context(), filing.Policy{Kinds: friction.FileableKinds, Since: cutoffDate, MinSessions: 2})
+		require.NoError(t, err)
+		assert.Zero(t, rep)
+		assert.Empty(t, s.RequestsMatching(http.MethodPost, "/issues"))
+	})
+
+	t.Run("permanent_delete_preserves_explicit_filing_pause", func(t *testing.T) {
+		s := katatest.New(t)
+		_, d := newFiler(t, s, katatest.DefaultProjectName, errA)
+		_, err := d.Writer().Exec(t.Context(),
+			`INSERT INTO friction_digest_sessions (subject_id, date, subject_kind) VALUES (?, ?, 'session')`,
+			"claude:s1", digestDate)
+		require.NoError(t, err)
+		require.NoError(t, d.SaveFrictionFilingState(t.Context(), frictiondb.FrictionFilingState{
+			Fingerprint: fp, State: frictiondb.FrictionFilingPaused, UpdatedAt: time.Now().UTC(),
+		}))
+		require.NoError(t, d.DeleteSession(t.Context(), "claude:s1"))
+
+		var state string
+		require.NoError(t, d.Reader().QueryRowContext(t.Context(),
+			`SELECT state FROM friction_filing_state WHERE fingerprint = ?`, fp,
+		).Scan(&state))
+		assert.Equal(t, frictiondb.FrictionFilingPaused, state)
+	})
+}
+
+type trashDuringLookup struct {
+	filing.Kata
+	trash func()
+}
+
+func (k *trashDuringLookup) FindByMetadata(ctx context.Context, key, value string) ([]kata.Issue, error) {
+	out, err := k.Kata.FindByMetadata(ctx, key, value)
+	if k.trash != nil {
+		k.trash()
+		k.trash = nil
+	}
+	return out, err
+}
+
+func TestFileAbortsWhenSessionIsTrashedDuringKataLookup(t *testing.T) {
+	s := katatest.New(t)
+	f, d := newFiler(t, s, katatest.DefaultProjectName, correction)
+	f.Kata = &trashDuringLookup{
+		Kata: f.Kata,
+		trash: func() {
+			require.NoError(t, d.SoftDeleteSession(t.Context(), correction.SubjectID))
+		},
+	}
+
+	_, err := f.File(t.Context(), correction.Fingerprint())
+	require.ErrorIs(t, err, filing.ErrPatternNotFound)
+	assert.Empty(t, s.RequestsMatching(http.MethodPost, "/issues"),
+		"issue creation must be aborted when the quoted session is trashed mid-flight")
+}
+
+func TestReconcileAbortsWhenConcurrentTrashDropsBelowMinSessions(t *testing.T) {
+	s := katatest.New(t)
+	sig1 := toolError("go: cannot find main module", "claude:s1")
+	sig1.OccurredAt = time.Date(2026, 9, 14, 10, 0, 0, 0, time.UTC)
+	sig2 := toolError("go: cannot find main module", "claude:s2")
+	sig2.OccurredAt = time.Date(2026, 9, 14, 11, 0, 0, 0, time.UTC)
+	f, d := newFiler(t, s, katatest.DefaultProjectName, sig1, sig2)
+	for _, id := range []string{sig1.SubjectID, sig2.SubjectID} {
+		_, err := d.Writer().Exec(t.Context(),
+			`INSERT INTO friction_digest_sessions (subject_id, date, subject_kind) VALUES (?, ?, 'session')`,
+			id, digestDate)
+		require.NoError(t, err)
+	}
+
+	// Trash the OTHER session (s1) during FindByMetadata while the quoted
+	// session (s2) stays live, dropping effective session_count from 2 to 1.
+	f.Kata = &trashDuringLookup{
+		Kata: f.Kata,
+		trash: func() {
+			require.NoError(t, d.SoftDeleteSession(t.Context(), sig1.SubjectID))
+		},
+	}
+
+	rep, err := f.Reconcile(t.Context(), filing.Policy{
+		Kinds:       []friction.Kind{friction.KindError},
+		Since:       digestDate,
+		MinSessions: 2,
+	})
+	require.NoError(t, err)
+	assert.Zero(t, rep.Created)
+	assert.Zero(t, rep.NeedsPerson)
+	assert.Empty(t, s.RequestsMatching(http.MethodPost, "/issues"),
+		"auto-filing must abort when concurrent trash drops session count below min_sessions")
 }

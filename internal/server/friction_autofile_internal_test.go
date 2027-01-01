@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/kata"
@@ -99,6 +100,7 @@ func seedAutoFileDigest(t *testing.T, d *archivedb.DB) {
 		Kind: friction.KindCorrection, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
 		Detector: "correction.coding", Text: "no, use the other flag", Ordinal: new(4),
 	}
+	dbtest.SeedSession(t, d, sig.SubjectID, "proj")
 	snap := review.Snapshot{
 		Date: date, Signals: []friction.Signal{sig}, SessionsScanned: 1,
 		Timezone: "UTC", RulesVersion: friction.RulesVersion,

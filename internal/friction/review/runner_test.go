@@ -453,6 +453,35 @@ func TestPatternLatestExample(t *testing.T) {
 			assert.Equal(t, new(11), rows[0].LastOrdinal)
 			assert.Equal(t, 2, rows[0].SessionCount)
 			assert.Equal(t, 2, rows[0].OccurrenceCount)
+
+			// Trashing the morning session after the evening session gained a
+			// second occurrence on rebuild must keep the evening session's
+			// original 1 credit (not jump to 2) while keeping ordinal 11.
+			if tc.refresh {
+				require.NoError(t, d.SoftDeleteSession(t.Context(), earlier.id))
+				whileTrashed, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{})
+				require.NoError(t, err)
+				require.Len(t, whileTrashed, 1)
+				assert.Equal(t, evening.id, whileTrashed[0].LastSubjectID)
+				assert.Equal(t, new(11), whileTrashed[0].LastOrdinal)
+				assert.Equal(t, 1, whileTrashed[0].SessionCount)
+				assert.Equal(t, 1, whileTrashed[0].OccurrenceCount)
+				_, err = d.RestoreSession(t.Context(), earlier.id)
+				require.NoError(t, err)
+			}
+
+			// Deleting the refreshed session (which now has 2 occurrences in
+			// the digest while the stored pattern total stayed 2) must keep
+			// the surviving morning session's pattern intact.
+			if tc.refresh {
+				require.NoError(t, d.DeleteSession(t.Context(), evening.id))
+				surviving, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{})
+				require.NoError(t, err)
+				require.Len(t, surviving, 1)
+				assert.Equal(t, earlier.id, surviving[0].LastSubjectID)
+				assert.Equal(t, 1, surviving[0].SessionCount)
+				assert.Equal(t, 1, surviving[0].OccurrenceCount)
+			}
 		})
 	}
 }
@@ -494,6 +523,19 @@ func TestRebuildPatternCounts(t *testing.T) {
 			}
 			seed(t, d, sessions...)
 			if tc.preUpgrade {
+				// Seed any live sessions referenced by pre-existing pattern
+				// rows on other days so they look like real digested history
+				// rather than deleted sessions.
+				var preExisting []frictiondb.FrictionPatternUpdate
+				for _, p := range tc.patterns {
+					if p.Date != day {
+						seed(t, d, subject{id: p.SubjectID, ended: p.Date + "T12:00:00Z", findings: []db.FrictionFinding{failure(p.SubjectID)}})
+						_, err := r.BuildDate(t.Context(), p.Date, review.BuildOptions{})
+						require.NoError(t, err)
+					} else {
+						preExisting = append(preExisting, p)
+					}
+				}
 				// A dry run's snapshot has no counted list, like a pre-upgrade one.
 				rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{DryRun: true})
 				require.NoError(t, err)
@@ -505,7 +547,7 @@ func TestRebuildPatternCounts(t *testing.T) {
 				}, []frictiondb.FrictionDigestSubject{
 					{SubjectID: "a", Date: day, SubjectKind: friction.SubjectSession},
 					{SubjectID: "b", Date: day, SubjectKind: friction.SubjectSession},
-				}, tc.patterns))
+				}, preExisting))
 			} else {
 				_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
 				require.NoError(t, err)
@@ -537,4 +579,229 @@ func TestRebuildPatternCounts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBuildDateExistingExcludesTrashedSession(t *testing.T) {
+	const day = "2026-09-15"
+	d := dbtest.OpenTestDB(t)
+	r := newRunner(d)
+	seed(t, d,
+		subject{id: "a", ended: day + "T08:00:00Z", findings: []db.FrictionFinding{finding("a", friction.KindError, "error", "exit status 1", "", "Bash", 1, 0)}},
+		subject{id: "b", ended: day + "T09:00:00Z", findings: []db.FrictionFinding{finding("b", friction.KindError, "error", "exit status 1", "", "Bash", 1, 0)}},
+		subject{id: "c", ended: day + "T10:00:00Z", findings: []db.FrictionFinding{finding("c", friction.KindError, "error", "exit status 1", "", "Bash", 1, 0)}},
+	)
+	first, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+	require.NoError(t, err)
+	require.Contains(t, first.Snapshot.P0Alerts, "Bash")
+	require.Len(t, first.Snapshot.Signals, 3)
+
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "c"))
+	second, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+	require.NoError(t, err)
+	assert.Len(t, second.Snapshot.Signals, 2)
+	for _, sig := range second.Snapshot.Signals {
+		assert.NotEqual(t, "c", sig.SubjectID)
+	}
+	assert.Empty(t, second.Snapshot.P0Alerts, "dropping below P0 threshold must clear stale P0 alert")
+}
+
+func TestRebuildAfterTrashKeepsCountedForLiveFilterAndDelete(t *testing.T) {
+	const day = "2026-09-15"
+	d := dbtest.OpenTestDB(t)
+	r := newRunner(d)
+	errFinding := func(id string) db.FrictionFinding {
+		return finding(id, friction.KindError, "error", "Sample receipt file missing", "", "Bash", 3, 0)
+	}
+	seed(t, d, subject{id: "a", ended: day + "T08:00:00Z", findings: []db.FrictionFinding{errFinding("a")}})
+	_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+	require.NoError(t, err)
+
+	// Trash A, add B with the same error, and rebuild the day.
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "a"))
+	seed(t, d, subject{id: "b", ended: day + "T12:00:00Z", findings: []db.FrictionFinding{errFinding("b")}})
+	_, err = r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
+	require.NoError(t, err)
+
+	rows, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, 1, rows[0].SessionCount, "trashed session A must not count toward live session_count after rebuild")
+	assert.Equal(t, "b", rows[0].LastSubjectID)
+
+	eligible, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{MinSessions: 2})
+	require.NoError(t, err)
+	assert.Empty(t, eligible, "trashed session A must not satisfy MinSessions: 2 after rebuild")
+
+	// Permanently deleting A must update stored friction_patterns back to 1.
+	require.NoError(t, d.DeleteSession(t.Context(), "a"))
+	raw, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{IncludeNonLive: true})
+	require.NoError(t, err)
+	require.Len(t, raw, 1)
+	assert.Equal(t, 1, raw[0].SessionCount)
+	assert.Equal(t, 1, raw[0].OccurrenceCount)
+	assert.Equal(t, "b", raw[0].LastSubjectID)
+}
+
+func TestRestoreAndRebuildAfterSiblingDeletePreservesSessionCount(t *testing.T) {
+	const day = "2026-09-15"
+	d := dbtest.OpenTestDB(t)
+	r := newRunner(d)
+	errFinding := func(id string, ord, seq int) db.FrictionFinding {
+		return finding(id, friction.KindError, "error", "Sample receipt file missing", "", "Bash", ord, seq)
+	}
+	// Session A contributes two occurrences of the same error.
+	seed(t, d, subject{id: "a", ended: day + "T08:00:00Z", findings: []db.FrictionFinding{errFinding("a", 3, 0), errFinding("a", 5, 1)}})
+	_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+	require.NoError(t, err)
+
+	// Trash A, add B and C with the same error, and rebuild.
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "a"))
+	seed(t, d,
+		subject{id: "b", ended: day + "T10:00:00Z", findings: []db.FrictionFinding{errFinding("b", 3, 0)}},
+		subject{id: "c", ended: day + "T12:00:00Z", findings: []db.FrictionFinding{errFinding("c", 3, 0)}},
+	)
+	_, err = r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
+	require.NoError(t, err)
+
+	// Permanently delete B while A is still in Trash. Live view shows only C (1).
+	require.NoError(t, d.DeleteSession(t.Context(), "b"))
+	live, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{})
+	require.NoError(t, err)
+	require.Len(t, live, 1)
+	assert.Equal(t, 1, live[0].SessionCount)
+
+	// Restore A and rebuild again: both A (2 occurrences) and C (1 occurrence)
+	// must be counted (2 sessions, 3 occurrences).
+	_, err = d.RestoreSession(t.Context(), "a")
+	require.NoError(t, err)
+	_, err = r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
+	require.NoError(t, err)
+	restored, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{})
+	require.NoError(t, err)
+	require.Len(t, restored, 1)
+	assert.Equal(t, 2, restored[0].SessionCount, "restored session A must not be undercounted after deleting sibling B")
+	assert.Equal(t, 3, restored[0].OccurrenceCount, "restored session A must preserve both of its original occurrences")
+}
+
+func TestDeleteTrashedSessionAfterFindinglessRebuildPreservesSessionsScanned(t *testing.T) {
+	const day = "2026-09-15"
+	d := dbtest.OpenTestDB(t)
+	r := newRunner(d)
+	seed(t, d, subject{id: "a", ended: day + "T08:00:00Z", findings: []db.FrictionFinding{finding("a", friction.KindError, "error", "boom", "", "Bash", 1, 0)}})
+	_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+	require.NoError(t, err)
+
+	// Trash A, add live session B with no findings, rebuild (SessionsScanned=1).
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "a"))
+	seed(t, d, subject{id: "b", ended: day + "T10:00:00Z"})
+	_, err = r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
+	require.NoError(t, err)
+
+	// Permanently delete A: live session B still keeps SessionsScanned at 1.
+	require.NoError(t, d.DeleteSession(t.Context(), "a"))
+	stored, err := d.GetFrictionDigest(t.Context(), day)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, 1, stored.SessionsScanned)
+
+	// Deleting B too drops SessionsScanned to 0.
+	require.NoError(t, d.DeleteSession(t.Context(), "b"))
+	stored, err = d.GetFrictionDigest(t.Context(), day)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, 0, stored.SessionsScanned)
+}
+
+func TestDeleteLiveSessionWhileTrashedSiblingExistsDropsSessionsScannedToZero(t *testing.T) {
+	const day = "2026-09-15"
+	d := dbtest.OpenTestDB(t)
+	r := newRunner(d)
+	seed(t, d, subject{id: "a", ended: day + "T08:00:00Z", findings: []db.FrictionFinding{finding("a", friction.KindError, "error", "boom", "", "Bash", 1, 0)}})
+	_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+	require.NoError(t, err)
+
+	// Trash A, add live findingless B, rebuild (SessionsScanned=1), then permanently delete B.
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "a"))
+	seed(t, d, subject{id: "b", ended: day + "T10:00:00Z"})
+	_, err = r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
+	require.NoError(t, err)
+
+	require.NoError(t, d.DeleteSession(t.Context(), "b"))
+	stored, err := d.GetFrictionDigest(t.Context(), day)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, 0, stored.SessionsScanned, "trashed session A must not keep SessionsScanned at 1 after live session B is deleted")
+}
+
+func TestRestoreContributorThenTrashOtherWithoutRebuildKeepsPattern(t *testing.T) {
+	const day = "2026-09-15"
+	d := dbtest.OpenTestDB(t)
+	r := newRunner(d)
+	errFinding := func(id string) db.FrictionFinding {
+		return finding(id, friction.KindError, "error", "Sample receipt file missing", "", "Bash", 3, 0)
+	}
+	seed(t, d, subject{id: "a", ended: day + "T08:00:00Z", findings: []db.FrictionFinding{errFinding("a")}})
+	_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+	require.NoError(t, err)
+
+	// Trash A, add B, rebuild (so Signals has only B while Counted retains A and B).
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "a"))
+	seed(t, d, subject{id: "b", ended: day + "T12:00:00Z", findings: []db.FrictionFinding{errFinding("b")}})
+	_, err = r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
+	require.NoError(t, err)
+
+	// Restore A without rebuilding yet, then trash B. Live session A must still
+	// keep the pattern visible via its saved Counted credit.
+	_, err = d.RestoreSession(t.Context(), "a")
+	require.NoError(t, err)
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "b"))
+
+	rows, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{})
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "restored contributor A must keep pattern visible even before rebuilding")
+	assert.Equal(t, 1, rows[0].SessionCount)
+	assert.Equal(t, 1, rows[0].OccurrenceCount)
+	assert.Equal(t, "a", rows[0].LastSubjectID)
+}
+
+func TestRebuildPreUpgradeCountedWithoutOccurrencesPreservesSignalCount(t *testing.T) {
+	const day = "2026-09-15"
+	d := dbtest.OpenTestDB(t)
+	r := newRunner(d)
+	errFinding := func(id string, ord, seq int) db.FrictionFinding {
+		return finding(id, friction.KindError, "error", "Sample receipt file missing", "", "Bash", ord, seq)
+	}
+	seed(t, d, subject{
+		id: "a", ended: day + "T08:00:00Z",
+		findings: []db.FrictionFinding{errFinding("a", 3, 0), errFinding("a", 5, 1)},
+	})
+	_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+	require.NoError(t, err)
+
+	// Rewrite the stored snapshot to look like an earlier schema where
+	// Counted entries omitted Occurrences (zero value).
+	stored, err := d.GetFrictionDigest(t.Context(), day)
+	require.NoError(t, err)
+	snap, err := review.DecodeSnapshot(stored.SnapshotJSON)
+	require.NoError(t, err)
+	require.Len(t, snap.Counted, 1)
+	snap.Counted[0].Occurrences = 0
+	legacyJSON, err := review.EncodeSnapshot(snap)
+	require.NoError(t, err)
+	_, err = d.Writer().Exec(t.Context(),
+		`UPDATE friction_digests SET snapshot_json = ? WHERE date = ?`, string(legacyJSON), day)
+	require.NoError(t, err)
+
+	// Rebuild after adding session B, then delete B: session A must still have
+	// both of its occurrences rather than collapsing to 1.
+	seed(t, d, subject{id: "b", ended: day + "T12:00:00Z", findings: []db.FrictionFinding{errFinding("b", 3, 0)}})
+	_, err = r.BuildDate(t.Context(), day, review.BuildOptions{Rebuild: true})
+	require.NoError(t, err)
+	require.NoError(t, d.DeleteSession(t.Context(), "b"))
+
+	rows, _, err := d.ListFrictionPatterns(t.Context(), frictiondb.FrictionPatternFilter{})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, 1, rows[0].SessionCount)
+	assert.Equal(t, 2, rows[0].OccurrenceCount)
 }

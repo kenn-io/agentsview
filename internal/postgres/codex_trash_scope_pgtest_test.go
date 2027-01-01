@@ -205,7 +205,9 @@ func TestCodexLegacyTrashPurgeMirror(t *testing.T) {
 				}
 				tx, err := syncer.pg.BeginTx(ctx, nil)
 				require.NoError(t, err)
-				require.NoError(t, deletePGScopedExcludedSessionRows(ctx, tx, []string{codexTrashPage, codexTrashSibling}))
+				deleted, err := deletePGScopedExcludedSessionRows(ctx, tx, []string{codexTrashPage, codexTrashSibling})
+				require.NoError(t, err)
+				assert.Equal(t, []string{codexTrashPage}, deleted)
 				require.NoError(t, tx.Commit())
 				for id, want := range map[string]int{codexTrashPage: 0, codexTrashSibling: 1} {
 					var live, retained int

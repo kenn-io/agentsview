@@ -82,6 +82,9 @@ func frictionTestSnapshot(date string) review.Snapshot {
 
 func seedFrictionDigest(t *testing.T, d *archivedb.DB, date string) {
 	t.Helper()
+	for _, id := range []string{"claude:s1", "claude:s2", "claude:s3", "claude:long", "claude:other"} {
+		dbtest.SeedSession(t, d, id, "proj")
+	}
 	snap := frictionTestSnapshot(date)
 	snapJSON, err := review.EncodeSnapshot(snap)
 	require.NoError(t, err)
@@ -92,7 +95,10 @@ func seedFrictionDigest(t *testing.T, d *archivedb.DB, date string) {
 		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1,
 		SessionsScanned: 1, SnapshotJSON: snapJSON, SummaryJSON: summary,
 		Markdown: md, MarkdownSHA256: "sha", RunID: "run",
-	}, []frictiondb.FrictionDigestSubject{{SubjectID: "claude:s1", Date: date, SubjectKind: "session"}},
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "claude:s1", Date: date, SubjectKind: friction.SubjectSession},
+		{SubjectID: "run-7:ci_check", Date: date, SubjectKind: friction.SubjectDiagnostic},
+	},
 		frictionTestPatterns(snap.Signals, date)))
 }
 
@@ -192,8 +198,30 @@ func TestFrictionDigestRoutes(t *testing.T) {
 		assert.True(t, strings.HasPrefix(got.Sessions["claude:s1"].FirstMessage, "Fix the flaky login test"))
 		assert.LessOrEqual(t, len(got.Sessions["claude:s1"].FirstMessage), 300)
 		assert.Equal(t, "Renamed session", got.Sessions["claude:s2"].DisplayName, "P0 alert subjects are named too")
-		assert.NotContains(t, got.Sessions, "claude:s3", "a session missing from the archive is left out")
 		assert.NotContains(t, got.Sessions, "run-7:ci_check", "diagnostic identities are not sessions")
+	})
+	t.Run("trashed_session_hidden_from_digest_json_and_markdown_until_restored", func(t *testing.T) {
+		require.NoError(t, te.db.SoftDeleteSession(t.Context(), "claude:s1"))
+		t.Cleanup(func() { _, _ = te.db.RestoreSession(t.Context(), "claude:s1") })
+
+		got := decode[testFrictionDigest](t, te.get(t, "/base/api/v1/friction/digests/2026-09-14"))
+		assert.Zero(t, got.Summary.Corrections)
+		assert.NotContains(t, got.Sessions, "claude:s1")
+		for _, sig := range got.Signals {
+			assert.NotEqual(t, "claude:s1", sig.SubjectID)
+		}
+		mdResp := te.get(t, "/base/api/v1/friction/digests/2026-09-14/md")
+		assertStatus(t, mdResp, http.StatusOK)
+		assert.NotContains(t, mdResp.Body.String(), "no, use the other flag")
+		assert.NotContains(t, mdResp.Body.String(), "claude:s1")
+
+		_, err := te.db.RestoreSession(t.Context(), "claude:s1")
+		require.NoError(t, err)
+		restored := decode[testFrictionDigest](t, te.get(t, "/base/api/v1/friction/digests/2026-09-14"))
+		assert.Equal(t, 1, restored.Summary.Corrections)
+		mdRestored := te.get(t, "/base/api/v1/friction/digests/2026-09-14/md")
+		assertStatus(t, mdRestored, http.StatusOK)
+		assert.Contains(t, mdRestored.Body.String(), "no, use the other flag")
 	})
 	t.Run("markdown", func(t *testing.T) {
 		w := te.get(t, "/base/api/v1/friction/digests/2026-09-14/md")

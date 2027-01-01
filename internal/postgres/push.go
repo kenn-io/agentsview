@@ -2450,17 +2450,34 @@ func purgePGExcludedPushSessions(
 		}
 		delete(sessionByID, id)
 	}
-	if err := deletePGScopedExcludedSessionRows(ctx, pg, scopedIDs); err != nil {
-		return err
-	}
 	purgeIDs = uniqueNonEmptyStrings(purgeIDs)
-	if len(purgeIDs) == 0 {
+	if len(scopedIDs) == 0 && len(purgeIDs) == 0 {
 		return nil
 	}
-	if err := insertPGExcludedSessionIDs(ctx, pg, purgeIDs); err != nil {
+	tx, err := pg.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin excluded session purge tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	deleted, err := deletePGScopedExcludedSessionRows(ctx, tx, scopedIDs)
+	if err != nil {
 		return err
 	}
-	return deletePGExcludedSessionRows(ctx, pg, purgeIDs)
+	if len(purgeIDs) > 0 {
+		if err := insertPGExcludedSessionIDs(ctx, tx, purgeIDs); err != nil {
+			return err
+		}
+		purged, err := deletePGExcludedSessionRows(ctx, tx, purgeIDs)
+		if err != nil {
+			return err
+		}
+		deleted = append(deleted, purged...)
+	}
+	if err := purgePGDeletedSessionsFromFrictionTx(ctx, tx, deleted); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Reconcile after publishing sessions so Codex page curation transfers finish
@@ -2633,6 +2650,9 @@ func deletePGSessionsWhere(
 		return nil, 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)`, deleted); err != nil {
+		return nil, 0, err
+	}
+	if err := purgePGDeletedSessionsFromFrictionTx(ctx, tx, deleted); err != nil {
 		return nil, 0, err
 	}
 	cleared, err := clearDeletedSessionVectors(ctx, tx, deleted)
@@ -3041,19 +3061,33 @@ type pgSessionExecer interface {
 }
 
 func deletePGExcludedSessionRows(
-	ctx context.Context, pg pgSessionExecer, ids []string,
-) error {
+	ctx context.Context, pg pgSessionQueryer, ids []string,
+) ([]string, error) {
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
-	if _, err := pg.ExecContext(ctx,
-		`WITH deleted AS (DELETE FROM sessions WHERE id = ANY($1) RETURNING id)
-		DELETE FROM commit_links WHERE NOT retained AND session_id IN (SELECT id FROM deleted)`,
+	rows, err := pg.QueryContext(ctx,
+		`WITH deleted AS (DELETE FROM sessions WHERE id = ANY($1) RETURNING id),
+		cleared AS (DELETE FROM commit_links WHERE NOT retained AND session_id IN (SELECT id FROM deleted))
+		SELECT id FROM deleted`,
 		ids,
-	); err != nil {
-		return fmt.Errorf("deleting pg excluded session rows: %w", err)
+	)
+	if err != nil {
+		return nil, fmt.Errorf("deleting pg excluded session rows: %w", err)
 	}
-	return nil
+	defer rows.Close()
+	var deleted []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scanning deleted pg excluded session id: %w", err)
+		}
+		deleted = append(deleted, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("deleting pg excluded session rows: %w", err)
+	}
+	return deleted, nil
 }
 
 func deletePGSessionIfExcluded(
@@ -3076,12 +3110,20 @@ func deletePGSessionIfExcluded(
 		}
 	}
 	if scoped {
-		return true, deletePGScopedExcludedSessionRows(ctx, tx, ids)
+		deleted, err := deletePGScopedExcludedSessionRows(ctx, tx, ids)
+		if err != nil {
+			return true, err
+		}
+		return true, purgePGDeletedSessionsFromFrictionTx(ctx, tx, deleted)
 	}
 	if err := insertPGExcludedSessionIDs(ctx, tx, ids); err != nil {
 		return false, err
 	}
-	if err := deletePGExcludedSessionRows(ctx, tx, ids); err != nil {
+	deleted, err := deletePGExcludedSessionRows(ctx, tx, ids)
+	if err != nil {
+		return false, err
+	}
+	if err := purgePGDeletedSessionsFromFrictionTx(ctx, tx, deleted); err != nil {
 		return false, err
 	}
 	return true, nil

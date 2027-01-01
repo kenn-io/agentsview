@@ -1601,6 +1601,8 @@ CREATE TABLE IF NOT EXISTS friction_patterns (
 
 CREATE INDEX IF NOT EXISTS idx_friction_patterns_last_seen
     ON friction_patterns(last_seen_date);
+CREATE INDEX IF NOT EXISTS idx_friction_patterns_last_subject
+    ON friction_patterns(last_subject_id);
 
 -- The Kata issue filed or linked for a Friction Log pattern. Kata owns the
 -- issue's state; this keeps only enough to find and show it, and survives a

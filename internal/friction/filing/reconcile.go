@@ -66,18 +66,30 @@ func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error
 	slices.SortStableFunc(fresh, func(a, b frictiondb.FrictionPattern) int {
 		return cmp.Or(cmp.Compare(b.OccurrenceCount, a.OccurrenceCount), cmp.Compare(b.SessionCount, a.SessionCount))
 	})
-	if p.MaxNew > 0 && len(fresh) > p.MaxNew {
-		fresh = fresh[:p.MaxNew]
-	}
 	days := make(dailySignals)
-	for _, pat := range append(retries, fresh...) {
+	retryCount := len(retries)
+	newAttempted := 0
+	for i, pat := range append(retries, fresh...) {
 		if err := ctx.Err(); err != nil {
 			return rep, err
 		}
-		res, err := f.file(ctx, pat.Fingerprint, true, days)
+		var pol *Policy
+		if i >= retryCount {
+			if p.MaxNew > 0 && newAttempted >= p.MaxNew {
+				break
+			}
+			pol = &p
+		}
+		res, err := f.file(ctx, pat.Fingerprint, true, pol, days)
 		switch {
+		case errors.Is(err, errPausedBeforeCreate), errors.Is(err, errNoLiveSessions),
+			errors.Is(err, errPolicyNotMet):
+			// Skipped before Kata issue creation; leave filing state alone and
+			// do not consume the MaxNew budget.
+			continue
 		case errors.Is(err, errPaused):
-			// A person unlinked it meanwhile; leave it paused.
+			// A person unlinked it after Kata created an issue; leave filing
+			// state alone, but count the creation against MaxNew.
 		case err == nil && res.Created:
 			rep.Created++
 		case err == nil:
@@ -95,6 +107,9 @@ func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error
 			} else {
 				rep.NeedsPerson++
 			}
+		}
+		if i >= retryCount {
+			newAttempted++
 		}
 	}
 	return rep, nil

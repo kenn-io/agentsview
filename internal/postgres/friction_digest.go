@@ -316,15 +316,31 @@ func (s *Store) SaveFrictionDigest(
 	defer func() { _ = tx.Rollback() }()
 	var res sql.Result
 	// Push updates each session in the same transaction as its findings and
-	// usage. All build inputs have already been read, so any push that could
-	// have mixed their versions is visible now. A later push cannot change
-	// these captured inputs and does not invalidate this snapshot.
-	for _, sub := range subjects {
+	// usage. When the role has UPDATE privilege on sessions, lock each row
+	// FOR SHARE in ID order so concurrent trash or permanent deletion
+	// serializes with saving this digest. Restricted serve roles that hold
+	// only SELECT on sessions fall back to an unlocked version read; outward
+	// digest, pattern, and filing reads still filter non-live sessions.
+	var canLockSessions bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(has_table_privilege(to_regclass('sessions'), 'UPDATE'), false)`,
+	).Scan(&canLockSessions); err != nil {
+		return fmt.Errorf("checking session lock privilege: %w", err)
+	}
+	versionQuery := `SELECT ` + column + `::text FROM sessions WHERE id = $1 AND deleted_at IS NULL`
+	if canLockSessions {
+		versionQuery += ` FOR SHARE`
+	}
+	orderedSubjects := slices.Clone(subjects)
+	sort.Slice(orderedSubjects, func(i, j int) bool {
+		return orderedSubjects[i].SubjectID < orderedSubjects[j].SubjectID
+	})
+	for _, sub := range orderedSubjects {
 		if sub.SessionVersion == "" {
 			continue
 		}
 		var version string
-		err := tx.QueryRowContext(ctx, `SELECT `+column+`::text FROM sessions WHERE id = $1`, sub.SubjectID).Scan(&version)
+		err := tx.QueryRowContext(ctx, versionQuery, sub.SubjectID).Scan(&version)
 		if errors.Is(err, sql.ErrNoRows) {
 			return frictiondb.ErrFrictionSubjectsChanged
 		}
@@ -495,4 +511,327 @@ func (s *Store) FrictionDigestDates(ctx context.Context, first, last string) ([]
 		dates = append(dates, date)
 	}
 	return dates, rows.Err()
+}
+
+// purgePGDeletedSessionsFromFrictionTx mirrors SQLite's
+// purgeDeletedSessionsFromFrictionTx via the shared friction.PurgeDeletedSessions
+// driver. Schemas without friction review tables skip cleanly. Write privileges
+// are verified only after finding affected friction rows so restricted roles
+// deleting sessions with no friction data succeed.
+func purgePGDeletedSessionsFromFrictionTx(ctx context.Context, tx *sql.Tx, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	var (
+		hasTables  bool
+		canInspect bool
+	)
+	if err := tx.QueryRowContext(ctx, `
+		SELECT
+			to_regclass('friction_digests') IS NOT NULL
+			AND to_regclass('friction_digest_sessions') IS NOT NULL
+			AND to_regclass('friction_patterns') IS NOT NULL,
+			COALESCE(
+				has_table_privilege(to_regclass('friction_digest_sessions'), 'SELECT')
+				AND has_table_privilege(to_regclass('friction_patterns'), 'SELECT'),
+				false)`,
+	).Scan(&hasTables, &canInspect); err != nil {
+		return fmt.Errorf("checking friction purge tables: %w", err)
+	}
+	if !hasTables {
+		return nil
+	}
+	if !canInspect {
+		return errors.New("checking friction tables for deleted sessions: role lacks SELECT privilege on friction_digest_sessions or friction_patterns")
+	}
+	return friction.PurgeDeletedSessions(ctx, &pgFrictionPurgeStore{tx: tx}, ids)
+}
+
+type pgFrictionPurgeStore struct {
+	tx *sql.Tx
+}
+
+func (s *pgFrictionPurgeStore) CheckWriteAccess(ctx context.Context) error {
+	var canWrite bool
+	if err := s.tx.QueryRowContext(ctx, `
+		SELECT COALESCE(
+			has_table_privilege(to_regclass('friction_digests'), 'SELECT')
+			AND has_table_privilege(to_regclass('friction_digests'), 'UPDATE')
+			AND has_table_privilege(to_regclass('friction_digest_sessions'), 'DELETE')
+			AND has_table_privilege(to_regclass('friction_patterns'), 'UPDATE')
+			AND has_table_privilege(to_regclass('friction_patterns'), 'DELETE'),
+			false)`,
+	).Scan(&canWrite); err != nil {
+		return fmt.Errorf("checking friction purge write privileges: %w", err)
+	}
+	if !canWrite {
+		return errors.New("purging deleted sessions from friction tables: role lacks required UPDATE/DELETE privileges on friction_digests, friction_digest_sessions, or friction_patterns")
+	}
+	return nil
+}
+
+func (s *pgFrictionPurgeStore) DigestMembersByDate(ctx context.Context, ids []string) (map[string]int, error) {
+	rows, err := s.tx.QueryContext(ctx, `
+		SELECT date, COUNT(*)::int
+		FROM friction_digest_sessions
+		WHERE subject_kind = 'session' AND subject_id = ANY($1)
+		GROUP BY date`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("finding friction digest dates for deleted sessions: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var date string
+		var count int
+		if err := rows.Scan(&date, &count); err != nil {
+			return nil, err
+		}
+		out[date] += count
+	}
+	return out, rows.Err()
+}
+
+func (s *pgFrictionPurgeStore) PatternsByLastSubject(ctx context.Context, ids []string) (map[string]string, error) {
+	rows, err := s.tx.QueryContext(ctx, `
+		SELECT fingerprint, last_seen_date
+		FROM friction_patterns
+		WHERE last_subject_id = ANY($1)`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("finding friction patterns for deleted sessions: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var fp, lastDate string
+		if err := rows.Scan(&fp, &lastDate); err != nil {
+			return nil, err
+		}
+		out[fp] = lastDate
+	}
+	return out, rows.Err()
+}
+
+func (s *pgFrictionPurgeStore) DeleteDigestMembers(ctx context.Context, ids []string) error {
+	if _, err := s.tx.ExecContext(ctx, `
+		DELETE FROM friction_digest_sessions
+		WHERE subject_kind = 'session' AND subject_id = ANY($1)`, ids,
+	); err != nil {
+		return fmt.Errorf("deleting friction digest membership: %w", err)
+	}
+	return nil
+}
+
+func (s *pgFrictionPurgeStore) SurvivingLiveMembersByDate(ctx context.Context, dates []string) (map[string]int, error) {
+	rows, err := s.tx.QueryContext(ctx, `
+		SELECT ds.date, COUNT(*)::int
+		FROM friction_digest_sessions ds
+		JOIN sessions s ON s.id = ds.subject_id
+		WHERE ds.subject_kind = 'session' AND s.deleted_at IS NULL AND ds.date = ANY($1)
+		GROUP BY ds.date`, dates)
+	if err != nil {
+		return nil, fmt.Errorf("counting surviving friction digest members: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var date string
+		var count int
+		if err := rows.Scan(&date, &count); err != nil {
+			return nil, err
+		}
+		out[date] = count
+	}
+	return out, rows.Err()
+}
+
+func (s *pgFrictionPurgeStore) LoadDigestForPurge(ctx context.Context, date string) (string, int, bool, error) {
+	var (
+		snapshotJSON string
+		revision     int
+	)
+	err := s.tx.QueryRowContext(ctx, `
+		SELECT snapshot_json, revision
+		FROM friction_digests
+		WHERE date = $1
+		FOR UPDATE`, date,
+	).Scan(&snapshotJSON, &revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, false, nil
+	}
+	if err != nil {
+		return "", 0, false, fmt.Errorf("reading friction digest %s for purge: %w", date, err)
+	}
+	return snapshotJSON, revision, true, nil
+}
+
+func (s *pgFrictionPurgeStore) SavePurgedDigest(
+	ctx context.Context, date string, sessionsScanned int,
+	snapJSON, summaryJSON, markdown []byte, markdownSHA256 string, nextRevision int,
+) error {
+	if _, err := s.tx.ExecContext(ctx, `
+		UPDATE friction_digests
+		SET sessions_scanned = $1, snapshot_json = $2, summary_json = $3,
+		    markdown = $4, markdown_sha256 = $5, revision = $6
+		WHERE date = $7`,
+		sessionsScanned, string(snapJSON), string(summaryJSON),
+		string(markdown), markdownSHA256, nextRevision, date,
+	); err != nil {
+		return fmt.Errorf("updating scrubbed friction digest %s: %w", date, err)
+	}
+	return nil
+}
+
+func (s *pgFrictionPurgeStore) DeleteFrictionReviewInsights(ctx context.Context, date string) error {
+	var (
+		hasInsights bool
+		canSelect   bool
+		canDelete   bool
+	)
+	if err := s.tx.QueryRowContext(ctx, `
+		SELECT
+			to_regclass('insights') IS NOT NULL,
+			COALESCE(has_table_privilege(to_regclass('insights'), 'SELECT'), false),
+			COALESCE(has_table_privilege(to_regclass('insights'), 'DELETE'), false)`,
+	).Scan(&hasInsights, &canSelect, &canDelete); err != nil {
+		return fmt.Errorf("checking insights purge privileges: %w", err)
+	}
+	if !hasInsights {
+		return nil
+	}
+	if canDelete {
+		if _, err := s.tx.ExecContext(ctx, `
+			DELETE FROM insights
+			WHERE type = 'llm_canned' AND kind = 'friction_review'
+			  AND date_from = $1 AND date_to = $1`, date,
+		); err != nil {
+			return fmt.Errorf("deleting friction review insights for %s: %w", date, err)
+		}
+		return nil
+	}
+	if !canSelect {
+		return fmt.Errorf("purging saved friction_review summaries for %s: role lacks SELECT/DELETE privileges on insights", date)
+	}
+	var hasMatching bool
+	if err := s.tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM insights
+			WHERE type = 'llm_canned' AND kind = 'friction_review'
+			  AND date_from = $1 AND date_to = $1
+		)`, date,
+	).Scan(&hasMatching); err != nil {
+		return fmt.Errorf("checking saved friction_review summaries for %s: %w", date, err)
+	}
+	if hasMatching {
+		return fmt.Errorf("purging saved friction_review summaries for %s: role lacks DELETE privilege on insights", date)
+	}
+	return nil
+}
+
+func (s *pgFrictionPurgeStore) LoadPatternRanges(ctx context.Context, fingerprints []string) (map[string]bool, string, string, error) {
+	rows, err := s.tx.QueryContext(ctx, `
+		SELECT fingerprint, first_seen_date, last_seen_date
+		FROM friction_patterns
+		WHERE fingerprint = ANY($1)
+		ORDER BY fingerprint
+		FOR UPDATE`, fingerprints)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("locking friction patterns for purge: %w", err)
+	}
+	defer rows.Close()
+	existing := map[string]bool{}
+	var minDate, maxDate string
+	for rows.Next() {
+		var fp, first, last string
+		if err := rows.Scan(&fp, &first, &last); err != nil {
+			return nil, "", "", err
+		}
+		existing[fp] = true
+		if minDate == "" || (first != "" && first < minDate) {
+			minDate = first
+		}
+		if maxDate == "" || last > maxDate {
+			maxDate = last
+		}
+	}
+	return existing, minDate, maxDate, rows.Err()
+}
+
+func (s *pgFrictionPurgeStore) LoadDigestSnapshotsInRange(ctx context.Context, minDate, maxDate string) (map[string]string, error) {
+	rows, err := s.tx.QueryContext(ctx, `
+		SELECT date, snapshot_json FROM friction_digests
+		WHERE date >= $1 AND date <= $2 ORDER BY date ASC`, minDate, maxDate)
+	if err != nil {
+		return nil, fmt.Errorf("loading friction digests for pattern recompute: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var date, raw string
+		if err := rows.Scan(&date, &raw); err != nil {
+			return nil, err
+		}
+		out[date] = raw
+	}
+	return out, rows.Err()
+}
+
+func (s *pgFrictionPurgeStore) ExistingSessionIDs(ctx context.Context, ids []string) (map[string]bool, error) {
+	rows, err := s.tx.QueryContext(ctx, `SELECT id FROM sessions WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("checking surviving friction sessions: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+func (s *pgFrictionPurgeStore) UpdateRecomputedPattern(ctx context.Context, fp string, rec friction.RecomputedPattern) error {
+	var ordArg any
+	if rec.LastOrdinal != nil {
+		ordArg = *rec.LastOrdinal
+	}
+	if _, err := s.tx.ExecContext(ctx, `
+		UPDATE friction_patterns
+		SET occurrence_count = $1, session_count = $2, first_seen_date = $3,
+		    last_seen_date = $4, last_subject_id = $5, last_ordinal = $6
+		WHERE fingerprint = $7`,
+		rec.OccurrenceCount, rec.SessionCount, rec.FirstSeenDate,
+		rec.LastSeenDate, rec.LastSubjectID, ordArg, fp,
+	); err != nil {
+		return fmt.Errorf("updating friction pattern %s after purge: %w", fp, err)
+	}
+	return nil
+}
+
+func (s *pgFrictionPurgeStore) DeleteEmptyPattern(ctx context.Context, fp string) error {
+	if _, err := s.tx.ExecContext(ctx, `DELETE FROM friction_patterns WHERE fingerprint = $1`, fp); err != nil {
+		return fmt.Errorf("deleting friction pattern %s: %w", fp, err)
+	}
+	var (
+		hasState  bool
+		canDelete bool
+	)
+	if err := s.tx.QueryRowContext(ctx, `
+		SELECT
+			to_regclass('friction_filing_state') IS NOT NULL,
+			COALESCE(has_table_privilege(to_regclass('friction_filing_state'), 'DELETE'), false)`,
+	).Scan(&hasState, &canDelete); err != nil {
+		return fmt.Errorf("checking friction_filing_state purge privilege: %w", err)
+	}
+	if hasState && canDelete {
+		if _, err := s.tx.ExecContext(ctx,
+			`DELETE FROM friction_filing_state WHERE fingerprint = $1 AND state <> 'paused'`, fp,
+		); err != nil {
+			return fmt.Errorf("deleting friction filing state %s: %w", fp, err)
+		}
+	}
+	return nil
 }

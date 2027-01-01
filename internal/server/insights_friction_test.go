@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -367,4 +368,101 @@ func TestGenerateFrictionReviewInsight_Validation(t *testing.T) {
 		})
 	}
 	assert.Equal(t, int32(0), calls.Load(), "rejected requests never reach the model")
+}
+
+func TestGenerateFrictionReviewInsight_ExcludesTrashedSessions(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	var prompt string
+	const noP0Envelope = `{
+		"schema_version":"llm_insight.v1",
+		"kind":"friction_review",
+		"summary":"Summary after filtering.",
+		"confidence":"medium",
+		"recommendations":[{
+			"title":"Reduce shell retries",
+			"rationale":"Surviving sessions still hit the recurring error.",
+			"actions":["Pin the toolchain"],
+			"evidence_refs":["friction:summary"],
+			"impact":"medium",
+			"effort":"low"
+		}],
+		"risks":[],
+		"evidence_refs":["friction:summary"]
+	}`
+	te := setupWithServerOpts(t, []server.Option{
+		server.WithGenerateFunc(func(_ context.Context, _ string, p string) (insight.Result, error) {
+			calls.Add(1)
+			prompt = p
+			return insight.Result{Agent: "claude", Model: "test-model", Content: noP0Envelope}, nil
+		}),
+	})
+	seedFrictionReviewDigest(t, te)
+
+	// Generate before trashing to populate cache.
+	w1 := te.post(t, "/api/v1/insights/generate", frictionReviewRequest)
+	assertStatus(t, w1, http.StatusOK)
+	savedAll, _ := doneInsight(t, w1.Body.String())
+	assert.Contains(t, prompt, frictionWkTitle)
+	assert.Contains(t, prompt, `"frustrations":1`)
+	assert.Contains(t, prompt, `"kind":"frustration"`)
+	assert.Equal(t, int32(1), calls.Load())
+
+	// Saved summary is visible via list and direct read while all source sessions are live.
+	wList := te.get(t, "/api/v1/insights?type=llm_canned&date_from="+frictionReviewDate+"&date_to="+frictionReviewDate)
+	assertStatus(t, wList, http.StatusOK)
+	var listResp struct {
+		Insights []annotationdb.Insight `json:"insights"`
+	}
+	require.NoError(t, json.Unmarshal(wList.Body.Bytes(), &listResp))
+	require.Len(t, listResp.Insights, 1)
+	assert.Equal(t, savedAll.ID, listResp.Insights[0].ID)
+
+	idPath := fmt.Sprintf("/api/v1/insights/%d", savedAll.ID)
+	assertStatus(t, te.get(t, idPath), http.StatusOK)
+
+	// Trash fr-1 (which owns the workaround and frustration signals).
+	// The stale saved summary must immediately disappear from list, get, export, and markdown reads.
+	require.NoError(t, te.db.SoftDeleteSession(t.Context(), "fr-1"))
+	wList = te.get(t, "/api/v1/insights?type=llm_canned&date_from="+frictionReviewDate+"&date_to="+frictionReviewDate)
+	assertStatus(t, wList, http.StatusOK)
+	require.NoError(t, json.Unmarshal(wList.Body.Bytes(), &listResp))
+	assert.Empty(t, listResp.Insights, "stale friction_review summary must be hidden while source session is trashed")
+	assertStatus(t, te.get(t, idPath), http.StatusNotFound)
+	assertStatus(t, te.get(t, idPath+"/export"), http.StatusNotFound)
+	assertStatus(t, te.get(t, idPath+"/md"), http.StatusNotFound)
+
+	// Generating again misses the cache and excludes trashed workaround/frustration counts and patterns.
+	prompt = ""
+	w2 := te.post(t, "/api/v1/insights/generate", frictionReviewRequest)
+	assertStatus(t, w2, http.StatusOK)
+	savedFiltered, _ := doneInsight(t, w2.Body.String())
+	assert.Equal(t, int32(2), calls.Load(), "trashing a session must invalidate the prompt cache key")
+	assert.NotContains(t, prompt, frictionWkTitle, "trashed workaround title must not reach the model")
+	assert.Contains(t, prompt, `"frustrations":0`, "trashed frustration count must be zeroed")
+	assert.NotContains(t, prompt, `"kind":"frustration"`, "trashed frustration pattern must not reach the model")
+	assert.Contains(t, prompt, frictionPatTitle, "surviving session signals remain in the prompt")
+
+	wList = te.get(t, "/api/v1/insights?type=llm_canned&date_from="+frictionReviewDate+"&date_to="+frictionReviewDate)
+	assertStatus(t, wList, http.StatusOK)
+	require.NoError(t, json.Unmarshal(wList.Body.Bytes(), &listResp))
+	require.Len(t, listResp.Insights, 1)
+	assert.Equal(t, savedFiltered.ID, listResp.Insights[0].ID)
+
+	// Restoring fr-1 brings back the original summary and hides the trashed-era one.
+	_, err := te.db.RestoreSession(t.Context(), "fr-1")
+	require.NoError(t, err)
+	wList = te.get(t, "/api/v1/insights?type=llm_canned&date_from="+frictionReviewDate+"&date_to="+frictionReviewDate)
+	assertStatus(t, wList, http.StatusOK)
+	require.NoError(t, json.Unmarshal(wList.Body.Bytes(), &listResp))
+	require.Len(t, listResp.Insights, 1)
+	assert.Equal(t, savedAll.ID, listResp.Insights[0].ID)
+
+	// Permanently deleting fr-1 removes saved friction_review summaries for that digest date.
+	require.NoError(t, te.db.DeleteSession(t.Context(), "fr-1"))
+	remaining, err := te.db.ListInsights(t.Context(), annotationdb.InsightFilter{
+		Type: insight.CannedType, DateFrom: frictionReviewDate, DateTo: frictionReviewDate,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, remaining, "permanent deletion must purge saved friction_review summaries for affected dates")
 }

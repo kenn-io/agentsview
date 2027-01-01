@@ -488,27 +488,28 @@ func (s *Server) humaGetFrictionDigest(
 	if err != nil {
 		return nil, err
 	}
-	summary, err := decodeFrictionSummary(d.SummaryJSON)
-	if err != nil {
-		return nil, internalError("friction digest "+d.Date, err)
-	}
-	snap, err := review.DecodeSnapshot(d.SnapshotJSON)
-	if err != nil {
-		return nil, internalError("friction digest "+d.Date, err)
-	}
 	fr, err := s.frictionReader()
 	if err != nil {
 		return nil, err
+	}
+	snap, summaryBytes, mdBytes, _, err := frictiondb.LiveDigestView(ctx, fr, d)
+	if err != nil {
+		return nil, internalError("friction digest "+d.Date, err)
+	}
+	summary, err := decodeFrictionSummary(summaryBytes)
+	if err != nil {
+		return nil, internalError("friction digest "+d.Date, err)
 	}
 	patterns, err := frictionDigestPatterns(ctx, fr, snap.Signals)
 	if err != nil {
 		return nil, frictionStoreError("friction digest patterns", err)
 	}
+	maskedMD := []byte(secrets.Redact(string(mdBytes)))
 	resp := frictionDigestResponse{
 		Date: d.Date, Timezone: d.Timezone, RulesVersion: d.RulesVersion,
-		BuiltAt: d.BuiltAt.UTC(), Revision: d.Revision, SessionsScanned: d.SessionsScanned,
+		BuiltAt: d.BuiltAt.UTC(), Revision: d.Revision, SessionsScanned: snap.SessionsScanned,
 		SessionsSkipped: snap.SessionsSkipped,
-		MarkdownSHA256:  fmt.Sprintf("%x", sha256.Sum256(maskedFrictionMarkdown(d))), Summary: summary,
+		MarkdownSHA256:  fmt.Sprintf("%x", sha256.Sum256(maskedMD)), Summary: summary,
 		Signals:     frictionSignalItems(snap.Signals, s.frictionPublicURL()),
 		P0Alerts:    frictionP0AlertItems(snap.P0Alerts),
 		Patterns:    frictionPatternItems(patterns),
@@ -528,12 +529,6 @@ func (s *Server) humaGetFrictionDigest(
 	return &jsonOutput[frictionDigestResponse]{Body: resp}, nil
 }
 
-// maskedFrictionMarkdown is the digest text that readers get. Rendering masks
-// each text; this also covers digests saved before it did.
-func maskedFrictionMarkdown(d *frictiondb.FrictionDigest) []byte {
-	return []byte(secrets.Redact(string(d.Markdown)))
-}
-
 func (s *Server) humaFrictionDigestMarkdown(
 	ctx context.Context, in *frictionDatePathInput,
 ) (*bytesOutput, error) {
@@ -541,11 +536,19 @@ func (s *Server) humaFrictionDigestMarkdown(
 	if err != nil {
 		return nil, err
 	}
+	fr, err := s.frictionReader()
+	if err != nil {
+		return nil, err
+	}
+	_, _, mdBytes, _, err := frictiondb.LiveDigestView(ctx, fr, d)
+	if err != nil {
+		return nil, internalError("friction digest "+d.Date, err)
+	}
 	return &bytesOutput{
 		ContentType:        "text/markdown; charset=utf-8",
 		ContentDisposition: fmt.Sprintf(`inline; filename="friction-log-%s.md"`, d.Date),
 		NoSniff:            "nosniff",
-		Body:               maskedFrictionMarkdown(d),
+		Body:               []byte(secrets.Redact(string(mdBytes))),
 	}, nil
 }
 

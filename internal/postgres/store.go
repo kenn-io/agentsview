@@ -830,19 +830,19 @@ func deletePGTrashedSessionRows(
 			return 0, err
 		}
 	}
-	res, err := tx.ExecContext(ctx,
+	deleted, err := queryStrings(ctx, tx,
 		`DELETE FROM sessions
-		 WHERE id = ANY($1)`,
+		 WHERE id = ANY($1)
+		 RETURNING id`,
 		ids,
 	)
 	if err != nil {
 		return 0, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
+	if err := purgePGDeletedSessionsFromFrictionTx(ctx, tx, deleted); err != nil {
 		return 0, err
 	}
-	return n, nil
+	return int64(len(deleted)), nil
 }
 
 func deletePGExcludedTrashedSessionRows(ctx context.Context, tx *sql.Tx, ids []string) error {
@@ -854,8 +854,15 @@ func deletePGExcludedTrashedSessionRows(ctx context.Context, tx *sql.Tx, ids []s
 		return err
 	}
 	if hasCommitLinks {
-		return deletePGExcludedSessionRows(ctx, tx, ids)
+		deleted, err := deletePGExcludedSessionRows(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
+		return purgePGDeletedSessionsFromFrictionTx(ctx, tx, deleted)
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ANY($1)`, ids)
-	return err
+	deleted, err := queryStrings(ctx, tx, `DELETE FROM sessions WHERE id = ANY($1) RETURNING id`, ids)
+	if err != nil {
+		return err
+	}
+	return purgePGDeletedSessionsFromFrictionTx(ctx, tx, deleted)
 }

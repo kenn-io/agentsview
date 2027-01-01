@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/kata"
 )
@@ -26,7 +27,11 @@ func (f *Filer) Reopen(ctx context.Context, since, latest string, loc *time.Loca
 	if err != nil {
 		return 0, err
 	}
-	occurrences := make(map[string]time.Time)
+	var (
+		allSignals []friction.Signal
+		sessionIDs []string
+		seenIDs    = make(map[string]bool)
+	)
 	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
 		digest, err := f.Store.GetFrictionDigest(ctx, day.Format(time.DateOnly))
 		if err != nil {
@@ -40,9 +45,39 @@ func (f *Filer) Reopen(ctx context.Context, since, latest string, loc *time.Loca
 			return 0, err
 		}
 		for _, signal := range snapshot.Signals {
-			fp := signal.Fingerprint()
-			if !signal.OccurredAt.IsZero() && signal.OccurredAt.After(occurrences[fp]) {
-				occurrences[fp] = signal.OccurredAt
+			if signal.OccurredAt.IsZero() {
+				continue
+			}
+			allSignals = append(allSignals, signal)
+			if signal.SubjectKind != friction.SubjectDiagnostic && !seenIDs[signal.SubjectID] {
+				seenIDs[signal.SubjectID] = true
+				sessionIDs = append(sessionIDs, signal.SubjectID)
+			}
+		}
+	}
+	var live map[string]bool
+	if len(sessionIDs) > 0 {
+		live, err = f.Store.LiveSessionIDs(ctx, sessionIDs)
+		if err != nil {
+			return 0, err
+		}
+	}
+	type recurOccurrence struct {
+		occurredAt  time.Time
+		subjectID   string
+		subjectKind string
+	}
+	occurrences := make(map[string]recurOccurrence)
+	for _, signal := range allSignals {
+		if signal.SubjectKind != friction.SubjectDiagnostic && !live[signal.SubjectID] {
+			continue
+		}
+		fp := signal.Fingerprint()
+		if signal.OccurredAt.After(occurrences[fp].occurredAt) {
+			occurrences[fp] = recurOccurrence{
+				occurredAt:  signal.OccurredAt,
+				subjectID:   signal.SubjectID,
+				subjectKind: signal.SubjectKind,
 			}
 		}
 	}
@@ -62,14 +97,14 @@ func (f *Filer) Reopen(ctx context.Context, since, latest string, loc *time.Loca
 			if p.Issue == nil {
 				continue
 			}
-			occurred := occurrences[p.Fingerprint]
-			if !occurred.After(f.EvaluatedOccurrences[p.Issue.IssueUID]) {
+			occ := occurrences[p.Fingerprint]
+			if !occ.occurredAt.After(f.EvaluatedOccurrences[p.Issue.IssueUID]) {
 				continue
 			}
 			if err := ctx.Err(); err != nil {
 				return count, err
 			}
-			changed, err := f.reopenIfRecurred(ctx, p, occurred, loc)
+			changed, err := f.reopenIfRecurred(ctx, p, occ.occurredAt, occ.subjectID, occ.subjectKind, loc)
 			if errors.Is(err, kata.ErrNotReady) || errors.Is(err, kata.ErrUnavailable) || kata.StatusOf(err) >= http.StatusInternalServerError {
 				return count, nil
 			}
@@ -86,7 +121,7 @@ func (f *Filer) Reopen(ctx context.Context, since, latest string, loc *time.Loca
 	return count, nil
 }
 
-func (f *Filer) reopenIfRecurred(ctx context.Context, p frictiondb.FrictionPattern, occurred time.Time, loc *time.Location) (bool, error) {
+func (f *Filer) reopenIfRecurred(ctx context.Context, p frictiondb.FrictionPattern, occurred time.Time, subjectID, subjectKind string, loc *time.Location) (bool, error) {
 	is, err := f.Kata.GetIssue(ctx, p.Issue.IssueUID)
 	if err != nil {
 		return false, err
@@ -103,6 +138,17 @@ func (f *Filer) reopenIfRecurred(ctx context.Context, p frictiondb.FrictionPatte
 	}
 	if current.Issue == nil || current.Issue.IssueUID != p.Issue.IssueUID {
 		return false, nil
+	}
+	// Re-check that the qualifying post-close occurrence's session is still
+	// live after GetIssue returned so a concurrent trash cannot reopen an issue.
+	if subjectKind != friction.SubjectDiagnostic && subjectID != "" {
+		live, err := f.Store.LiveSessionIDs(ctx, []string{subjectID})
+		if err != nil {
+			return false, err
+		}
+		if !live[subjectID] {
+			return false, nil
+		}
 	}
 	body := fmt.Sprintf("This pattern recurred on %s.", occurred.In(loc).Format(time.DateOnly))
 	key := "friction-recur-" + p.Issue.IssueUID + "-" + is.ClosedAt.UTC().Format(time.RFC3339Nano)

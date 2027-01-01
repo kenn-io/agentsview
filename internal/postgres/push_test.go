@@ -649,32 +649,16 @@ func TestPGExcludedSessionIDsQueryUsesBoundedArrayParameters(t *testing.T) {
 }
 
 func TestDeletePGExcludedSessionRowsUsesSingleArrayParameter(t *testing.T) {
-	execer := &capturePGExec{}
+	state := &pushSessionProbeState{}
+	pg := newPushSessionProbeDB(t, state)
 
-	require.NoError(t, deletePGExcludedSessionRows(
-		t.Context(), execer,
+	deleted, err := deletePGExcludedSessionRows(
+		t.Context(), pg,
 		[]string{"sess-001", "sess-002", "sess-003"},
-	))
-
-	assert.Contains(t, execer.query, "DELETE FROM sessions")
-	assert.Contains(t, execer.query, "id = ANY($1)")
-	require.Len(t, execer.args, 1)
-	assert.Equal(t, []string{"sess-001", "sess-002", "sess-003"},
-		execer.args[0],
 	)
-}
-
-type capturePGExec struct {
-	query string
-	args  []any
-}
-
-func (c *capturePGExec) ExecContext(
-	_ context.Context, query string, args ...any,
-) (sql.Result, error) {
-	c.query = query
-	c.args = args
-	return driver.RowsAffected(0), nil
+	require.NoError(t, err)
+	assert.Equal(t, []string{"sess-001", "sess-002", "sess-003"}, deleted)
+	assert.True(t, state.deletedExcluded)
 }
 
 func TestPushSessionRechecksExclusionAfterSuccessfulUpsert(t *testing.T) {
@@ -1129,6 +1113,23 @@ func (c *pushSessionProbeConn) QueryContext(
 			values: [][]driver.Value{
 				{excluded},
 			},
+		}, nil
+	case strings.Contains(normalized, "delete from sessions") &&
+		strings.Contains(normalized, "id = any($1)") &&
+		strings.Contains(normalized, "returning"):
+		c.state.deletedExcluded = true
+		values := [][]driver.Value{}
+		for _, id := range namedValueStrings(args) {
+			values = append(values, []driver.Value{id})
+		}
+		return &pushSessionProbeRows{
+			columns: []string{"id"},
+			values:  values,
+		}, nil
+	case strings.Contains(normalized, "to_regclass('friction_digests') is not null"):
+		return &pushSessionProbeRows{
+			columns: []string{"has_tables", "can_inspect"},
+			values:  [][]driver.Value{{false, false}},
 		}, nil
 	default:
 		return nil, errors.New("unexpected push-session probe query")

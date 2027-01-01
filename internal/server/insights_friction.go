@@ -8,8 +8,9 @@ import (
 	"net/http"
 	"slices"
 
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
-	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/insight"
 )
 
@@ -65,30 +66,16 @@ func withoutRecurrence(payload insight.CannedAggregatePayload) insight.CannedAgg
 	return payload
 }
 
-func (s *Server) buildFrictionReviewPayload(
-	ctx context.Context,
-	kind insight.CannedKind,
-	req generateInsightRequest,
-	_ insight.CannedSessionFilters,
-	generationOptions insight.GenerateOptions,
-) (insight.CannedAggregatePayload, string, string, error) {
-	date := req.DateFrom
-	fr, err := s.frictionReader()
-	if err != nil {
-		return insight.CannedAggregatePayload{}, "", "", err
-	}
-	digest, err := fr.GetFrictionDigest(ctx, date)
-	if err != nil {
-		return insight.CannedAggregatePayload{}, "", "",
-			fmt.Errorf("loading friction digest %s: %w", date, err)
-	}
-	if digest == nil {
-		return insight.CannedAggregatePayload{}, "", "", errFrictionDigestNotFound
-	}
+func frictionReviewPayloadFromLiveDigest(
+	date, focus string,
+	digest *frictiondb.FrictionDigest,
+	snap friction.StoredSnapshot,
+	summaryJSON []byte,
+	firstSeen map[string]string,
+) (insight.CannedAggregatePayload, error) {
 	var summary map[string]any
-	if err := json.Unmarshal(digest.SummaryJSON, &summary); err != nil {
-		return insight.CannedAggregatePayload{}, "", "",
-			fmt.Errorf("decoding friction summary %s: %w", date, err)
+	if err := json.Unmarshal(summaryJSON, &summary); err != nil {
+		return insight.CannedAggregatePayload{}, fmt.Errorf("decoding friction summary %s: %w", date, err)
 	}
 	// P0Alerts carries per-tool counts; the session IDs behind them add
 	// nothing for the model and can push a CLI generator past its argument
@@ -97,16 +84,8 @@ func (s *Server) buildFrictionReviewPayload(
 	var p0 struct {
 		P0Alerts map[string][]string `json:"p0_alerts"`
 	}
-	if err := json.Unmarshal(digest.SummaryJSON, &p0); err != nil {
-		return insight.CannedAggregatePayload{}, "", "",
-			fmt.Errorf("decoding friction p0 alerts %s: %w", date, err)
-	}
-	// Rank from the digest's frozen snapshot so the payload, and its cache
-	// key, describe that digest even after later sessions add findings.
-	snap, err := review.DecodeSnapshot(digest.SnapshotJSON)
-	if err != nil {
-		return insight.CannedAggregatePayload{}, "", "",
-			fmt.Errorf("decoding friction snapshot %s: %w", date, err)
+	if err := json.Unmarshal(summaryJSON, &p0); err != nil {
+		return insight.CannedAggregatePayload{}, fmt.Errorf("decoding friction p0 alerts %s: %w", date, err)
 	}
 	occurrences := make([]insight.CannedFrictionOccurrence, 0, len(snap.Signals))
 	for _, sig := range snap.Signals {
@@ -118,16 +97,6 @@ func (s *Server) buildFrictionReviewPayload(
 			Title: sig.Title(), ToolName: sig.ToolName, Fingerprint: sig.Fingerprint(),
 		})
 	}
-	patterns, err := frictionDigestPatterns(ctx, fr, snap.Signals)
-	if err != nil {
-		return insight.CannedAggregatePayload{}, "", "",
-			fmt.Errorf("loading friction patterns for %s: %w", date, err)
-	}
-	firstSeen := make(map[string]string, len(patterns))
-	for _, p := range patterns {
-		firstSeen[p.Fingerprint] = p.FirstSeenDate
-	}
-
 	input := insight.CannedFrictionReviewInput{
 		Date:         date,
 		Timezone:     digest.Timezone,
@@ -148,15 +117,123 @@ func (s *Server) buildFrictionReviewPayload(
 		AutomatedScope: "all",
 	}
 	payload := insight.CannedAggregatePayload{
-		Kind:           kind,
+		Kind:           insight.CannedFrictionReview,
 		DateFrom:       date,
 		DateTo:         date,
 		AutomatedScope: filters.AutomatedScope,
 		Filters:        filters,
-		Focus:          req.Prompt,
+		Focus:          focus,
 		Friction:       &input,
 	}
 	payload.EvidenceRefs = insight.CannedFrictionEvidenceRefs(input)
+	return payload, nil
+}
+
+type frictionInsightHashKey struct {
+	date  string
+	focus string
+}
+
+// isFrictionReviewInsightLive reports whether a saved friction_review insight
+// still matches the current live (non-trashed, non-deleted) digest view for its
+// date. Mismatched summaries are hidden until the trashed source session is
+// restored or a new summary is generated. Non-friction_review insights always
+// return true.
+func (s *Server) isFrictionReviewInsightLive(
+	ctx context.Context,
+	row annotationdb.Insight,
+	hashCache map[frictionInsightHashKey]string,
+) (bool, error) {
+	if row.Type != insight.CannedType || row.Kind != string(insight.CannedFrictionReview) {
+		return true, nil
+	}
+	if row.AggregateHash == "" || row.DateFrom == "" || row.DateFrom != row.DateTo {
+		return false, nil
+	}
+	focus := ""
+	if row.Prompt != nil {
+		focus = *row.Prompt
+	}
+	key := frictionInsightHashKey{date: row.DateFrom, focus: focus}
+	if hashCache != nil {
+		if wantHash, ok := hashCache[key]; ok {
+			return wantHash != "" && row.AggregateHash == wantHash, nil
+		}
+	}
+	fr, ok := s.db.(frictiondb.FrictionReader)
+	if !ok {
+		return false, nil
+	}
+	digest, err := fr.GetFrictionDigest(ctx, row.DateFrom)
+	if err != nil {
+		return false, err
+	}
+	if digest == nil {
+		if hashCache != nil {
+			hashCache[key] = ""
+		}
+		return false, nil
+	}
+	snap, summaryJSON, _, _, err := frictiondb.LiveDigestView(ctx, fr, digest)
+	if err != nil {
+		return false, err
+	}
+	payload, err := frictionReviewPayloadFromLiveDigest(row.DateFrom, focus, digest, snap, summaryJSON, nil)
+	if err != nil {
+		return false, err
+	}
+	wantHash, err := insight.CannedAggregateHash(withoutRecurrence(payload))
+	if err != nil {
+		return false, err
+	}
+	if hashCache != nil {
+		hashCache[key] = wantHash
+	}
+	return row.AggregateHash == wantHash, nil
+}
+
+func (s *Server) buildFrictionReviewPayload(
+	ctx context.Context,
+	kind insight.CannedKind,
+	req generateInsightRequest,
+	_ insight.CannedSessionFilters,
+	generationOptions insight.GenerateOptions,
+) (insight.CannedAggregatePayload, string, string, error) {
+	date := req.DateFrom
+	fr, err := s.frictionReader()
+	if err != nil {
+		return insight.CannedAggregatePayload{}, "", "", err
+	}
+	digest, err := fr.GetFrictionDigest(ctx, date)
+	if err != nil {
+		return insight.CannedAggregatePayload{}, "", "",
+			fmt.Errorf("loading friction digest %s: %w", date, err)
+	}
+	if digest == nil {
+		return insight.CannedAggregatePayload{}, "", "", errFrictionDigestNotFound
+	}
+	// Filter trashed and deleted sessions before decoding summary/signals so
+	// removed session text never enters the prompt or cache key.
+	snap, summaryJSON, _, _, err := frictiondb.LiveDigestView(ctx, fr, digest)
+	if err != nil {
+		return insight.CannedAggregatePayload{}, "", "",
+			fmt.Errorf("filtering friction digest %s: %w", date, err)
+	}
+	patterns, err := frictionDigestPatterns(ctx, fr, snap.Signals)
+	if err != nil {
+		return insight.CannedAggregatePayload{}, "", "",
+			fmt.Errorf("loading friction patterns for %s: %w", date, err)
+	}
+	firstSeen := make(map[string]string, len(patterns))
+	for _, p := range patterns {
+		firstSeen[p.Fingerprint] = p.FirstSeenDate
+	}
+
+	payload, err := frictionReviewPayloadFromLiveDigest(date, req.Prompt, digest, snap, summaryJSON, firstSeen)
+	if err != nil {
+		return insight.CannedAggregatePayload{}, "", "", err
+	}
+	payload.Kind = kind
 
 	aggregateHash, err := insight.CannedAggregateHash(withoutRecurrence(payload))
 	if err != nil {
@@ -164,7 +241,7 @@ func (s *Server) buildFrictionReviewPayload(
 	}
 	cacheKey, err := insight.CannedCacheKey(
 		kind, date, date, "", req.Agent, req.Prompt, aggregateHash,
-		filters.AutomatedScope, filters, generationOptions,
+		payload.AutomatedScope, payload.Filters, generationOptions,
 	)
 	if err != nil {
 		return insight.CannedAggregatePayload{}, "", "", err
