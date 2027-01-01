@@ -44,12 +44,17 @@ func (store *Analytics) TrendSessionVersions(ctx context.Context, f db.Analytics
 }
 
 func (store *Analytics) TrendWindowSessions(ctx context.Context, f db.AnalyticsFilter, ids []string) ([]string, error) {
+	window, args := sqliteTrendSessionWindow(f)
+	return store.windowSessionIDs(ctx, ids, window, args)
+}
+
+func (store *Analytics) windowSessionIDs(ctx context.Context, ids []string, window string, wargs []any) ([]string, error) {
 	encoded, err := json.Marshal(ids)
 	if err != nil {
 		return nil, err
 	}
 	query, args := `SELECT id FROM sessions WHERE id IN (SELECT value FROM json_each(?))`, []any{string(encoded)}
-	if window, wargs := sqliteTrendSessionWindow(f); window != "" {
+	if window != "" {
 		query += " AND " + window
 		args = append(args, wargs...)
 	}

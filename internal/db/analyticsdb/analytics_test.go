@@ -5302,11 +5302,10 @@ func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
 	require.Len(t, resp.ByTool, 1)
 	assert.Equal(t, 2, resp.ByTool[0].SessionCount)
 	t.Logf("TotalCalls == %d; sessions == %d", resp.TotalCalls, resp.ByTool[0].SessionCount)
-	from, to := f.MessageWindowBoundsUTC()
-	windowPred, _ := db.AnalyticsMessageWindowPred("m.timestamp", from, to)
-	assert.Contains(t, observed(), windowPred,
-		"production tool query must carry the message window predicate")
-	t.Log("production tool query carried the message window predicate; TotalCalls == 3; sessions == 2")
+	// Saved counts cover later end dates too. The response still stops at To.
+	from, _ := f.MessageWindowBoundsUTC()
+	windowPred, _ := db.AnalyticsMessageWindowPred("m.timestamp", from, "")
+	assert.Contains(t, observed(), windowPred)
 }
 
 func TestGetAnalyticsToolsLocalDayBoundaries(t *testing.T) {

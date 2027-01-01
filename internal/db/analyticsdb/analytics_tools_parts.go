@@ -53,7 +53,7 @@ func (store *Analytics) toolsFromParts(ctx context.Context, identity string, f d
 	parts := kept.LoadParts[[]ToolAnalyticsRow](&store.TrendsDisk, slot, version, kept.AcrossBuilds)
 	// An empty file needs the date check for every session. Do it in the first scan.
 	cold := len(parts) == 0
-	sessions, err := store.toolSessions(ctx, f, nil, cold, true)
+	sessions, err := store.toolSessions(ctx, f, cold, true)
 	if err != nil {
 		return ToolsAnalyticsResponse{}, false, err
 	}
@@ -62,19 +62,9 @@ func (store *Analytics) toolsFromParts(ctx context.Context, identity string, f d
 		part := parts[id]
 		if info.fingerprint == "" || info.fingerprint != part.Fingerprint || part.Group > f.From {
 			missing = append(missing, id)
-			delete(parts, id)
 		}
-	}
-	if !cold && len(missing) > 0 && (f.From != "" || f.To != "") {
-		selected, err := store.toolSessions(ctx, f, missing, true, true)
-		if err != nil {
-			return ToolsAnalyticsResponse{}, true, err
-		}
-		maps.Copy(sessions, selected)
-		missing = slices.AppendSeq(missing[:0], maps.Keys(selected))
 	}
 	if len(missing) > 0 {
-		slices.Sort(missing)
 		if toolsPartsAfterSessionsObserver != nil {
 			toolsPartsAfterSessionsObserver()
 		}
@@ -91,14 +81,23 @@ func (store *Analytics) toolsFromParts(ctx context.Context, identity string, f d
 			}
 			maps.Copy(sessions, stamped)
 		}
-		if toolsPartsReadObserver != nil {
-			toolsPartsReadObserver(missing)
-		}
-		// Read the version before the calls. A concurrent edit invalidates just
-		// that session on the next load, even if this count finishes later.
+		// Stamp before testing dates: a concurrent edit must invalidate even
+		// an empty part. Check only dates here, since membership can change.
 		count := f
 		count.To = ""
-		rows, err := store.toolRowsFor(ctx, count, sessions, missing)
+		ids := missing
+		if !cold && count.From != "" {
+			window, args := count.ToolSessionWindowSQL(toolSessionDateSQL, "sessions.id")
+			ids, err = store.windowSessionIDs(ctx, missing, window, args)
+			if err != nil {
+				return ToolsAnalyticsResponse{}, true, err
+			}
+		}
+		slices.Sort(ids)
+		if len(ids) > 0 && toolsPartsReadObserver != nil {
+			toolsPartsReadObserver(ids)
+		}
+		rows, err := store.toolRowsFor(ctx, count, sessions, ids)
 		if err != nil {
 			return ToolsAnalyticsResponse{}, true, err
 		}

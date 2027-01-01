@@ -164,7 +164,7 @@ func TestToolsPartsRejectOldQualityVersion(t *testing.T) {
 			f := db.AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true}
 			_, err = d.analyticsTools(ctx, f)
 			require.NoError(t, err)
-			sessions, err := d.toolSessions(ctx, f, nil, false, true)
+			sessions, err := d.toolSessions(ctx, f, false, true)
 			require.NoError(t, err)
 			rows, err := d.analyticsToolRows(ctx, f)
 			require.NoError(t, err)
@@ -384,6 +384,27 @@ func TestToolsPartsShareDatesAndProjects(t *testing.T) {
 	require.Zero(t, checkToolsRead(t, d, f).TotalCalls)
 	f.Project, f.From = "", "2024-04-01"
 	require.Equal(t, 4, checkToolsRead(t, d, f, "a", "b").TotalCalls)
+}
+
+func TestToolsPartsRememberSessionsOutsideWindow(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	for id, ts := range map[string]string{"old": "2023-01-01T12:00:00Z", "current": "2025-03-10T12:00:00Z", "later": "2025-06-01T12:00:00Z"} {
+		coretest.InsertSession(t, d.DB, id, "project", func(s *db.Session) { s.StartedAt = &ts })
+		msg := coretest.AsstMsgAt(id, 0, "call", ts)
+		msg.ToolCalls = []db.ToolCall{{SessionID: id, ToolName: "Read", Category: "Read"}}
+		coretest.InsertMessages(t, d.DB, msg)
+	}
+	f := db.AnalyticsFilter{Timezone: "UTC", From: "2025-03-01", To: "2025-03-31"}
+	checkToolsRead(t, d, f, "current")
+	require.Equal(t, 1, checkToolsRead(t, d, f, "later").TotalCalls)
+	toolsPartsAfterSessionsObserver = func() { t.Fatal("rechecked an unchanged session") }
+	t.Cleanup(func() { toolsPartsAfterSessionsObserver = nil })
+	f.To = "2025-06-30"
+	require.Equal(t, 2, checkToolsRead(t, d, f).TotalCalls)
+	toolsPartsAfterSessionsObserver = nil
+	f.From = "2023-01-01"
+	require.Equal(t, 3, checkToolsRead(t, d, f, "current", "later", "old").TotalCalls)
 }
 
 func TestToolsPartsOverlappingFillsKeepWiderRange(t *testing.T) {

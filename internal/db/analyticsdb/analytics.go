@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
@@ -2637,7 +2636,7 @@ type toolSessionInfo struct {
 func (store *Analytics) analyticsToolRows(
 	ctx context.Context, f db.AnalyticsFilter,
 ) ([]ToolAnalyticsRow, error) {
-	sessions, err := store.toolSessions(ctx, f, nil, true, false)
+	sessions, err := store.toolSessions(ctx, f, true, false)
 	if err != nil {
 		return nil, err
 	}
@@ -2651,19 +2650,12 @@ func (store *Analytics) analyticsToolRows(
 
 const toolsSessionFingerprintSQL = `json_array(COALESCE(usage_generation, ''), COALESCE(quality_signal_version, ''), COALESCE(agent, ''), COALESCE(started_at, ''), COALESCE(created_at, ''), tools_generation)`
 
-func (store *Analytics) toolSessions(ctx context.Context, f db.AnalyticsFilter, ids []string, checkDates, withFingerprint bool) (map[string]toolSessionInfo, error) {
-	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
+const toolSessionDateSQL = "COALESCE(NULLIF(started_at, ''), created_at)"
+
+func (store *Analytics) toolSessions(ctx context.Context, f db.AnalyticsFilter, checkDates, withFingerprint bool) (map[string]toolSessionInfo, error) {
 	where, args := f.BuildWhereWithoutDate()
-	if ids != nil {
-		encoded, err := json.Marshal(ids)
-		if err != nil {
-			return nil, err
-		}
-		where += " AND id IN (SELECT value FROM json_each(?))"
-		args = append(args, string(encoded))
-	}
 	if checkDates {
-		if pred, windowArgs := f.ToolSessionWindowSQL(dateCol, "sessions.id"); pred != "" {
+		if pred, windowArgs := f.ToolSessionWindowSQL(toolSessionDateSQL, "sessions.id"); pred != "" {
 			where += " AND " + pred
 			args = append(args, windowArgs...)
 		}
@@ -2672,7 +2664,7 @@ func (store *Analytics) toolSessions(ctx context.Context, f db.AnalyticsFilter, 
 	if withFingerprint {
 		fingerprint = "CASE WHEN tools_generation IS NULL THEN '' ELSE " + toolsSessionFingerprintSQL + " END"
 	}
-	sessQ := "SELECT id, " + dateCol + ", agent, project, " + fingerprint + " FROM sessions WHERE " + where
+	sessQ := "SELECT id, " + toolSessionDateSQL + ", agent, project, " + fingerprint + " FROM sessions WHERE " + where
 	sessRows, err := store.Reader().QueryContext(ctx, sessQ, args...)
 	if err != nil {
 		return nil,
