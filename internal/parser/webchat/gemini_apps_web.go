@@ -195,13 +195,23 @@ func geminiTurnTime(turn []jsontext.Value) time.Time {
 	return time.Time{}
 }
 
+func geminiArray(raw jsontext.Value) ([]jsontext.Value, bool) {
+	var items []jsontext.Value
+	if jsonutil.Unmarshal(raw, &items) != nil {
+		return nil, false
+	}
+	return items, true
+}
+
 // geminiSelectedReply returns the draft the web app shows: the candidate the
 // turn selects, or the first candidate when the selection is missing.
 func geminiSelectedReply(turn []jsontext.Value) (draft, text string, err error) {
-	var reply []jsontext.Value
-	var candidates []jsontext.Value
-	if jsonutil.Unmarshal(turn[geminiTurnReply], &reply) != nil || len(reply) == 0 ||
-		jsonutil.Unmarshal(reply[0], &candidates) != nil || len(candidates) == 0 {
+	reply, ok := geminiArray(turn[geminiTurnReply])
+	if !ok || len(reply) == 0 {
+		return "", "", nil
+	}
+	candidates, ok := geminiArray(reply[0])
+	if !ok || len(candidates) == 0 {
 		return "", "", nil
 	}
 	selected, err := geminiStrictString(turn[geminiTurnReply], geminiReplySelected)
@@ -239,18 +249,18 @@ func geminiSelectedReply(turn []jsontext.Value) (draft, text string, err error) 
 // or non-string values return ("", nil) to match geminiString.
 func geminiStrictString(raw jsontext.Value, path ...int) (string, error) {
 	for _, index := range path {
-		var items []jsontext.Value
-		if jsonutil.Unmarshal(raw, &items) != nil || index >= len(items) {
+		items, ok := geminiArray(raw)
+		if !ok || index >= len(items) {
 			return "", nil
 		}
 		raw = items[index]
 	}
+	if raw.Kind() != '"' {
+		return "", nil
+	}
 	var text jsonutil.StrictString
 	if err := jsonutil.Unmarshal(raw, &text); err != nil {
-		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
-			return "", err
-		}
-		return "", nil
+		return "", err
 	}
 	return string(text), nil
 }

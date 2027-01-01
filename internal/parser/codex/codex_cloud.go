@@ -398,13 +398,19 @@ func validateCodexCloudThreadIDs(raw jsontext.Value) error {
 	var src struct {
 		SubAgent jsontext.Value `json:"subAgent"`
 	}
-	if err := jsonutil.Unmarshal(metaID.Source, &src); err != nil || src.SubAgent.Kind() != '{' {
+	if err := jsonutil.Unmarshal(metaID.Source, &src); err != nil {
+		return err
+	}
+	if src.SubAgent.Kind() != '{' {
 		return nil
 	}
 	var sub struct {
 		ThreadSpawn jsontext.Value `json:"thread_spawn"`
 	}
-	if err := jsonutil.Unmarshal(src.SubAgent, &sub); err != nil || sub.ThreadSpawn.Kind() != '{' {
+	if err := jsonutil.Unmarshal(src.SubAgent, &sub); err != nil {
+		return err
+	}
+	if sub.ThreadSpawn.Kind() != '{' {
 		return nil
 	}
 	var spawn struct {
