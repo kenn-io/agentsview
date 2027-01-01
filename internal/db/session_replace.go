@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/money"
 )
 
 // ErrReplaceUnchanged reports a replacement whose messages already match the stored transcript.
@@ -169,10 +171,10 @@ func (db *DB) writeTrashedSessionCopyForLiveTx(ctx context.Context, tx *sql.Tx, 
 
 	copyID := replacedSessionCopyID(src.ID, time.Now())
 	copyMsgs, strippedMsgs := stripSharedKeylessMessageUsage(prior.messages, liveMessages)
-	copyEvents := filterSharedCopyUsageEvents(prior.events, liveEvents, copyID)
+	copyEvents, changedEvents := filterSharedCopyUsageEvents(prior.events, liveEvents, src.ID, liveID, copyID)
 
 	copySrc := src
-	if strippedMsgs > 0 || len(copyEvents) < len(prior.events) {
+	if strippedMsgs > 0 || changedEvents {
 		copySrc.TotalOutputTokens, copySrc.HasTotalOutputTokens = remainingOutputTokens(
 			src, prior.messages, prior.events, copyMsgs, copyEvents,
 		)
@@ -271,6 +273,55 @@ func isPositionalDedupKey(key string) bool {
 	return strings.HasPrefix(key, "gptme:") && strings.Contains(key, ":message:")
 }
 
+// isCumulativeSessionUsageEvent identifies whole-session aggregate events
+// (such as Roo Code, Vibe, Cline, and Zed) whose single Source="session" row
+// tracks cumulative totals for the entire session rather than an individual
+// turn.
+func isCumulativeSessionUsageEvent(ev UsageEvent, sessionID string) bool {
+	return ev.Source == "session" &&
+		ev.MessageOrdinal == nil &&
+		sessionID != "" &&
+		ev.DedupKey == "session:"+sessionID
+}
+
+func subtractCumulativeSessionUsageEvent(prior, live UsageEvent, copyID string) (UsageEvent, bool) {
+	rem := prior
+	rem.InputTokens = max(prior.InputTokens-live.InputTokens, 0)
+	rem.OutputTokens = max(prior.OutputTokens-live.OutputTokens, 0)
+	rem.CacheCreationInputTokens = max(prior.CacheCreationInputTokens-live.CacheCreationInputTokens, 0)
+	rem.CacheReadInputTokens = max(prior.CacheReadInputTokens-live.CacheReadInputTokens, 0)
+	rem.ReasoningTokens = max(prior.ReasoningTokens-live.ReasoningTokens, 0)
+	if prior.Cost != nil {
+		if live.Cost != nil {
+			delta := max(prior.Cost.Microdollars-live.Cost.Microdollars, 0)
+			if delta > 0 {
+				c := money.Money{Microdollars: delta}
+				rem.Cost = &c
+			} else {
+				rem.Cost = nil
+				rem.CostStatus = ""
+				rem.CostSource = ""
+			}
+		} else if live.InputTokens > 0 || live.OutputTokens > 0 ||
+			live.CacheCreationInputTokens > 0 || live.CacheReadInputTokens > 0 ||
+			live.ReasoningTokens > 0 {
+			rem.Cost = nil
+			rem.CostStatus = ""
+			rem.CostSource = ""
+		}
+	}
+	hasTokens := rem.InputTokens > 0 || rem.OutputTokens > 0 ||
+		rem.CacheCreationInputTokens > 0 || rem.CacheReadInputTokens > 0 ||
+		rem.ReasoningTokens > 0
+	if !hasTokens && rem.Cost == nil {
+		return UsageEvent{}, false
+	}
+	rem.ID = 0
+	rem.SessionID = copyID
+	rem.DedupKey = "session:" + copyID
+	return rem, true
+}
+
 type usageEventValueKey struct {
 	source, model, providerID string
 	input, output             int
@@ -315,16 +366,21 @@ func makeUsageEventValueKey(ev UsageEvent) usageEventValueKey {
 //     or timestamps are kept rather than dropped.
 //   - Distinct non-empty dedup keys name distinct provider events and are never
 //     merged even when their counters and timestamps happen to match.
-func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) []UsageEvent {
+//   - Whole-session cumulative events (Source="session", DedupKey="session:<id>",
+//     used by Roo Code, Vibe, Cline, and Zed) retain only the positive residual
+//     excess over the live session's cumulative event so restoring the copy
+//     never double-counts the shared prefix when totals, costs, or timestamps
+//     changed across the rewind.
+func filterSharedCopyUsageEvents(prior, live []UsageEvent, srcID, liveID, copyID string) ([]UsageEvent, bool) {
 	if len(prior) == 0 {
-		return nil
+		return nil, false
 	}
 	if len(live) == 0 {
 		kept := slices.Clone(prior)
 		for i := range kept {
 			kept[i].ID, kept[i].SessionID = 0, copyID
 		}
-		return kept
+		return kept, false
 	}
 	type keyedValue struct {
 		value    usageEventValueKey
@@ -333,15 +389,20 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) []Usag
 	liveUsed := make([]bool, len(live))
 	liveExact := make(map[keyedValue][]int)
 	liveByVal := make(map[usageEventValueKey][]int)
+	liveCumulativeIdx := -1
 	for i, ev := range live {
 		vk := makeUsageEventValueKey(ev)
 		liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}] = append(
 			liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}], i,
 		)
 		liveByVal[vk] = append(liveByVal[vk], i)
+		if liveCumulativeIdx < 0 && isCumulativeSessionUsageEvent(ev, liveID) {
+			liveCumulativeIdx = i
+		}
 	}
 
 	omitted := make([]bool, len(prior))
+	changed := false
 	// Pass 1: exact (value + dedupKey) match so keyed events consume their own
 	// exact live counterpart first.
 	for i, ev := range prior {
@@ -354,16 +415,27 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) []Usag
 			}
 			liveUsed[idx] = true
 			omitted[i] = true
+			changed = true
 			break
 		}
 	}
 
-	// Pass 2: allow keyless events or shifted positional keys (such as gptme's
-	// ordinal-based keys when an earlier turn is removed) to match an unconsumed
-	// counterpart with identical values, without merging distinct provider IDs.
+	// Pass 2: reduce cumulative whole-session totals against the live session's
+	// cumulative total, and allow keyless or shifted positional keys (such as
+	// gptme's ordinal-based keys when an earlier turn is removed) to match an
+	// unconsumed counterpart with identical values without merging distinct
+	// provider IDs.
 	var kept []UsageEvent
 	for i, ev := range prior {
 		if omitted[i] {
+			continue
+		}
+		if liveCumulativeIdx >= 0 && !liveUsed[liveCumulativeIdx] && isCumulativeSessionUsageEvent(ev, srcID) {
+			liveUsed[liveCumulativeIdx] = true
+			changed = true
+			if rem, ok := subtractCumulativeSessionUsageEvent(ev, live[liveCumulativeIdx], copyID); ok {
+				kept = append(kept, rem)
+			}
 			continue
 		}
 		matched := false
@@ -378,6 +450,7 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) []Usag
 				continue
 			}
 			liveUsed[idx] = true
+			changed = true
 			matched = true
 			break
 		}
@@ -387,7 +460,7 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) []Usag
 		ev.ID, ev.SessionID = 0, copyID
 		kept = append(kept, ev)
 	}
-	return kept
+	return kept, changed
 }
 
 type keylessMessageUsageKey struct {

@@ -454,6 +454,196 @@ func TestReplaceSessionKeepingTrashedCopyRepeatedRewinds(t *testing.T) {
 	assert.Equal(t, 1000, daily.Totals.OutputTokens)
 }
 
+func TestReplaceSessionKeepingTrashedCopyCumulativeSessionUsage(t *testing.T) {
+	t.Parallel()
+
+	t.Run("roocode shrinks on rewind keeping only unshared residual", func(t *testing.T) {
+		t.Parallel()
+		d := testDB(t)
+		ctx := t.Context()
+		const id = "roocode:task-1"
+		seed := coretest.MessageCountWrite(id, 4)
+		seed.Session.Agent = "roocode"
+		seed.Session.TotalOutputTokens = 300
+		seed.Session.HasTotalOutputTokens = true
+		seed.Messages[3].Content = "pinned reply"
+		seed.UsageEvents = []db.UsageEvent{{
+			Source: "session", Model: "claude-sonnet-4-6", DedupKey: "session:" + id,
+			InputTokens: 3000, OutputTokens: 300, CacheReadInputTokens: 500,
+			Cost:       &money.Money{Microdollars: 300_000},
+			CostStatus: "exact", CostSource: "provider-reported",
+			OccurredAt: "2026-10-06T10:02:00Z",
+		}}
+		_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+		require.NoError(t, err)
+		stored, err := d.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		_, err = d.PinMessage(ctx, id, stored[3].ID, coretest.Ptr("pin"))
+		require.NoError(t, err)
+
+		// Rewind drops turn 2: live cumulative total shrinks to turn 1 only.
+		rewound := coretest.MessageCountWrite(id, 2)
+		rewound.Session.Agent = "roocode"
+		rewound.Session.TotalOutputTokens = 100
+		rewound.Session.HasTotalOutputTokens = true
+		rewound.UsageEvents = []db.UsageEvent{{
+			Source: "session", Model: "claude-sonnet-4-6", DedupKey: "session:" + id,
+			InputTokens: 1000, OutputTokens: 100, CacheReadInputTokens: 200,
+			Cost:       &money.Money{Microdollars: 100_000},
+			CostStatus: "exact", CostSource: "provider-reported",
+			OccurredAt: "2026-10-06T10:01:00Z",
+		}}
+		rewound.KeepTrashedCopyOnlyOnPinLoss = true
+
+		copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, rewound)
+		require.NoError(t, err)
+		require.NotEmpty(t, copyID)
+
+		usage := usagedb.New(d.DB)
+		copyEvents, err := usage.GetUsageEvents(ctx, copyID)
+		require.NoError(t, err)
+		require.Len(t, copyEvents, 1)
+		assert.Equal(t, 2000, copyEvents[0].InputTokens)
+		assert.Equal(t, 200, copyEvents[0].OutputTokens)
+		assert.Equal(t, 300, copyEvents[0].CacheReadInputTokens)
+		require.NotNil(t, copyEvents[0].Cost)
+		assert.Equal(t, int64(200_000), copyEvents[0].Cost.Microdollars)
+
+		_, err = d.RestoreSession(ctx, copyID)
+		require.NoError(t, err)
+		daily, err := usage.GetDailyUsage(ctx, usagedb.UsageFilter{
+			From: "2026-10-06", To: "2026-10-06", Timezone: "UTC",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 3000, daily.Totals.InputTokens)
+		assert.Equal(t, 300, daily.Totals.OutputTokens)
+		assert.Equal(t, 500, daily.Totals.CacheReadTokens)
+		assert.Equal(t, int64(300_000), daily.Totals.TotalCost.Microdollars)
+	})
+
+	t.Run("vibe grows after replacement omits shared cumulative total", func(t *testing.T) {
+		t.Parallel()
+		d := testDB(t)
+		ctx := t.Context()
+		const id = "vibe:session-1"
+		seed := coretest.MessageCountWrite(id, 4)
+		seed.Session.Agent = "vibe"
+		seed.Session.TotalOutputTokens = 300
+		seed.Session.HasTotalOutputTokens = true
+		seed.Messages[3].Content = "pinned reply"
+		seed.UsageEvents = []db.UsageEvent{{
+			Source: "session", Model: "mistral-large", DedupKey: "session:" + id,
+			InputTokens: 2000, OutputTokens: 300, CacheReadInputTokens: 400,
+			OccurredAt: "2026-10-07T10:02:00Z",
+		}}
+		_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+		require.NoError(t, err)
+		stored, err := d.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		_, err = d.PinMessage(ctx, id, stored[3].ID, coretest.Ptr("pin"))
+		require.NoError(t, err)
+
+		// Rewind + bigger replacement turn: live cumulative total exceeds prior.
+		rewound := coretest.MessageCountWrite(id, 4)
+		rewound.Session.Agent = "vibe"
+		rewound.Session.TotalOutputTokens = 450
+		rewound.Session.HasTotalOutputTokens = true
+		rewound.Messages[3].Content = "bigger replacement reply"
+		rewound.UsageEvents = []db.UsageEvent{{
+			Source: "session", Model: "mistral-large", DedupKey: "session:" + id,
+			InputTokens: 3500, OutputTokens: 450, CacheReadInputTokens: 600,
+			OccurredAt: "2026-10-07T10:05:00Z",
+		}}
+		rewound.KeepTrashedCopyOnlyOnPinLoss = true
+
+		copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, rewound)
+		require.NoError(t, err)
+		require.NotEmpty(t, copyID)
+
+		usage := usagedb.New(d.DB)
+		copyEvents, err := usage.GetUsageEvents(ctx, copyID)
+		require.NoError(t, err)
+		assert.Empty(t, copyEvents)
+
+		_, err = d.RestoreSession(ctx, copyID)
+		require.NoError(t, err)
+		daily, err := usage.GetDailyUsage(ctx, usagedb.UsageFilter{
+			From: "2026-10-07", To: "2026-10-07", Timezone: "UTC",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 3500, daily.Totals.InputTokens)
+		assert.Equal(t, 450, daily.Totals.OutputTokens)
+	})
+
+	t.Run("cline authoritative session cost keeps only unshared residual cost", func(t *testing.T) {
+		t.Parallel()
+		d := testDB(t)
+		ctx := t.Context()
+		const id = "cline:task-1"
+		seed := coretest.MessageCountWrite(id, 4)
+		seed.Session.Agent = "cline"
+		seed.Session.TotalOutputTokens = 300
+		seed.Session.HasTotalOutputTokens = true
+		seed.Messages[1].Role, seed.Messages[1].Content = "assistant", "reply 1"
+		seed.Messages[1].Model = "claude-sonnet-4-6"
+		seed.Messages[1].Timestamp = "2026-10-08T10:00:00Z"
+		seed.Messages[1].TokenUsage = []byte(`{"input_tokens":1000,"output_tokens":100}`)
+		seed.Messages[1].OutputTokens, seed.Messages[1].HasOutputTokens = 100, true
+		seed.Messages[3].Role, seed.Messages[3].Content = "assistant", "pinned reply 2"
+		seed.Messages[3].Model = "claude-sonnet-4-6"
+		seed.Messages[3].Timestamp = "2026-10-08T10:01:00Z"
+		seed.Messages[3].TokenUsage = []byte(`{"input_tokens":2000,"output_tokens":200}`)
+		seed.Messages[3].OutputTokens, seed.Messages[3].HasOutputTokens = 200, true
+		seed.UsageEvents = []db.UsageEvent{{
+			Source: "session", Model: "claude-sonnet-4-6", DedupKey: "session:" + id,
+			Cost:       &money.Money{Microdollars: 300_000},
+			CostStatus: "exact", CostSource: "copilot-reported",
+			OccurredAt: "2026-10-08T10:01:00Z",
+		}}
+		_, err := d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{seed})
+		require.NoError(t, err)
+		stored, err := d.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		_, err = d.PinMessage(ctx, id, stored[3].ID, coretest.Ptr("pin"))
+		require.NoError(t, err)
+
+		// Rewind drops turn 2: live keeps turn 1 ($0.10) only.
+		rewound := coretest.MessageCountWrite(id, 2)
+		rewound.Session.Agent = "cline"
+		rewound.Session.TotalOutputTokens = 100
+		rewound.Session.HasTotalOutputTokens = true
+		rewound.Messages[1] = seed.Messages[1]
+		rewound.UsageEvents = []db.UsageEvent{{
+			Source: "session", Model: "claude-sonnet-4-6", DedupKey: "session:" + id,
+			Cost:       &money.Money{Microdollars: 100_000},
+			CostStatus: "exact", CostSource: "copilot-reported",
+			OccurredAt: "2026-10-08T10:00:00Z",
+		}}
+		rewound.KeepTrashedCopyOnlyOnPinLoss = true
+
+		copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, rewound)
+		require.NoError(t, err)
+		require.NotEmpty(t, copyID)
+
+		usage := usagedb.New(d.DB)
+		copyEvents, err := usage.GetUsageEvents(ctx, copyID)
+		require.NoError(t, err)
+		require.Len(t, copyEvents, 1)
+		require.NotNil(t, copyEvents[0].Cost)
+		assert.Equal(t, int64(200_000), copyEvents[0].Cost.Microdollars)
+
+		_, err = d.RestoreSession(ctx, copyID)
+		require.NoError(t, err)
+		daily, err := usage.GetDailyUsage(ctx, usagedb.UsageFilter{
+			From: "2026-10-08", To: "2026-10-08", Timezone: "UTC",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 3000, daily.Totals.InputTokens)
+		assert.Equal(t, 300, daily.Totals.OutputTokens)
+		assert.Equal(t, int64(300_000), daily.Totals.TotalCost.Microdollars)
+	})
+}
+
 func TestReplaceSessionKeepingTrashedCopyPreservesLauncherParent(t *testing.T) {
 	for _, prior := range []string{"", "subagent"} {
 		t.Run(prior, func(t *testing.T) {
