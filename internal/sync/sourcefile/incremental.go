@@ -311,11 +311,13 @@ func (fp *Processor) claudeStoredAppendState(
 	var tailTimestamp, endedAt string
 	terr := fp.Writer.DB.Reader().QueryRow(ctx, `
 		SELECT termination_status, COALESCE(ended_at, ''), COALESCE(
-		 (SELECT timestamp FROM messages WHERE session_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 1), '')
-		FROM sessions WHERE id = ?`, inc.ID, inc.NextOrdinal, inc.ID).Scan(&state.status, &endedAt, &tailTimestamp)
+		 (SELECT timestamp FROM messages WHERE session_id = ? AND ordinal = ?), ended_at, '')
+		FROM sessions WHERE id = ?`, inc.ID, inc.NextOrdinal-1, inc.ID).Scan(&state.status, &endedAt, &tailTimestamp)
 	if terr != nil && !errors.Is(terr, sql.ErrNoRows) {
 		return state, parser.IncrementalFullParse("cannot read stored tail timestamp")
 	}
+	// A tool-result carrier can be filtered from storage. Its original
+	// position still counts. Use ended_at to detect a hook in that gap.
 	state.tailTimestamp, _ = db.ParseStoredTimestamp(tailTimestamp)
 	state.endedAt, _ = db.ParseStoredTimestamp(endedAt)
 	if fp.Writer.DB.ArchiveContent().UsageOnly() && !state.endedAt.IsZero() {

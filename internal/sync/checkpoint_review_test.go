@@ -761,6 +761,15 @@ func TestClaudeLateHooksMatchFreshImport(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pins, 1)
 	require.Equal(t, after[2].ID, pins[0].MessageID)
+
+	// The tool result at second five advanced the cursor but has no row.
+	// A hook between the visible tail and that result needs the source.
+	require.NoError(t, appendCodexTestLines(path, testjsonl.JoinJSONL(
+		`{"type":"attachment","uuid":"hook-three","timestamp":"2026-01-01T00:00:04.500Z","attachment":{"type":"hook_success","stdout":"betweenrows"}}`,
+	)))
+	require.NoError(t, e.SyncPathsContext(ctx, []string{path}))
+	e.FlushSignals()
+	requireFreshImportParity(t, d, cfg, id, "betweenrows")
 }
 
 func TestClaudeSyncAppendedBetweenFingerprintAndParse(t *testing.T) {
