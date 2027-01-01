@@ -38,13 +38,13 @@ func TestStoreSemanticReadinessReportsUnavailableReasonAndReadyWithoutCounts(t *
 	s := &Store{}
 	s.SetSemanticUnavailableReason("no compatible embeddings generation")
 
-	status, err := s.SemanticReadiness(t.Context())
+	status, err := s.SemanticReadiness(t.Context(), true)
 	require.NoError(t, err)
 	assert.Equal(t, "unavailable", status.State)
 	assert.Equal(t, "no compatible embeddings generation", status.Reason)
 
 	s.SetVectorSearcher(NewVectorSearcher(nil, 1, 4, 100, nil))
-	status, err = s.SemanticReadiness(t.Context())
+	status, err = s.SemanticReadiness(t.Context(), true)
 	require.NoError(t, err)
 	assert.Equal(t, "ready", status.State)
 	assert.Equal(t, "counts_unavailable", status.Reason)

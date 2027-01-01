@@ -1170,7 +1170,18 @@ SQLite and native PostgreSQL aggregate usage APIs read persisted,
 timezone-specific daily rollups. After a restart, Usage reuses priced rows; a
 later push refreshes changed sessions and their snapshot peers on the next read.
 Pricing changes rebuild affected prices during reads. Pushes do no cache work.
-Per-session detail continues to read archive rows.
+Per-session detail continues to read archive rows. On SQLite, combined usage
+for a session and its subagents reads `usage_facts` for sessions whose facts
+are current and archive rows for the rest. It reads all rows from the archive
+if the cache isn't open yet, its manager is busy, the cache fails, or no reader
+connection comes free within about a second. It never fills the cache.
+PostgreSQL and ClickHouse read their own stores.
+
+On SQLite, the conversation header's cost sums saved daily rollups when every
+session's facts are current. A session whose rollups are missing, stale, or
+can't give its exact cost by source is read from its facts instead (see
+`CurrentSessionTotals`). This read never builds rollups. Combined usage with
+token counts doesn't use them.
 
 PostgreSQL stores its disposable cache under the configured data directory,
 partitioned by a credential-free target fingerprint and the change journal's
@@ -1639,7 +1650,7 @@ PostgreSQL stores the same counters at push.
 The sidebar's recursive child lookup and parent-only lookups share
 `idx_sessions_parent` on `(parent_session_id, is_automated)`, excluding null
 parents. Writable opens widen the parent-only form that `schema.sql` creates,
-after column migrations, and startup `PRAGMA optimize` gathers its statistics.
+after column migrations, and startup gathers its statistics.
 Bulk imports retain the index, and widening it needs no parser resync. Read-only
 opens use whichever form the archive has until a writable open widens it.
 
@@ -1696,18 +1707,26 @@ finishes and `idx_sessions_file_activity` exists; project-filtered requests
 narrow sessions first and join `tool_call_files` through
 `idx_tool_calls_session_category` when that index also exists.
 
-Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
-The daemon gives the first statistics refresh attempt ten seconds and each retry
-10% more time to reread cached pages. It releases the writer between attempts,
-but a save can wait through several attempts.
+Writable opens and completed bulk index builds ask SQLite which tables need
+statistics with `PRAGMA optimize = 0x10013`. They also check for full indexes
+whose saved counts differ by more than 10× after an interrupted refresh.
+They analyze missing indexes and confirm growth above 10× using the message
+total. For other tables, count rows only if the highest row ID allows that
+much growth or the table has no row IDs. Shrinkage alone waits for a full
+resync.
 
-The pragma considers all archive tables and limits the samples. Statistics must
-cover competing indexes too: analyzing only the metadata index can leave SQLite
-choosing an older index that still reads message bodies. After optimize, the
-writer raises small `*_fts_data` row estimates and reloads statistics so FTS5
-segment deletes keep using rowid searches as an empty archive grows. Full resync
-defers this index during import and rebuilds it before the replacement archive
-is installed. Read-only opens do not create indexes or collect statistics.
+On growth, refresh partial indexes first, then full indexes more than 10×
+behind. Analyze tables without a rowid or a full index as a unit. Limit
+samples to 500. The daemon checks growth on a reader and releases the writer
+between scans. Discovery, each scan, and the final reload each get ten
+seconds. A timeout retries only that step with 10% more time.
+
+Skip `*_fts_data` tables during analysis. Afterward,
+the writer raises small `*_fts_data` row estimates and reloads statistics so
+FTS5 segment deletes keep using rowid searches as an empty archive grows. Full
+resync defers this index during import and rebuilds it before the replacement
+archive is installed. Read-only opens do not create indexes or collect
+statistics.
 
 ### Text matching rule
 

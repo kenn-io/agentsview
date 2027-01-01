@@ -25,11 +25,11 @@ func SelectSessionUsageRows(
 	ctx context.Context, rows []UsageRow,
 	price func(int, int) (UsagePrice, error),
 ) (*SessionUsageRows, error) {
-	coverage, err := CanonicalSessionTokenCoverageContext(ctx, rows)
+	mask, attribution, searches, canonical, err := claudeSnapshotSelectionContext(ctx, usageSelectionRows(rows), nil)
 	if err != nil {
 		return nil, err
 	}
-	mask, attribution, searches, err := ClaudeSnapshotSurvivorSelectionContext(ctx, rows)
+	coverage, err := sessionTokenCoverage(ctx, rows, canonical)
 	if err != nil {
 		return nil, err
 	}

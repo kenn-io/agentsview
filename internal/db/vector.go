@@ -127,8 +127,9 @@ type SemanticReadiness struct {
 
 // SemanticReadinessProvider is implemented by vector searchers and stores
 // that can describe semantic availability without encoding a probe query.
+// Request counts only for explicit status checks: they can scan the whole index.
 type SemanticReadinessProvider interface {
-	SemanticReadiness(context.Context) (SemanticReadiness, error)
+	SemanticReadiness(ctx context.Context, counts bool) (SemanticReadiness, error)
 }
 
 // MemoryBackendNamer gives readiness surfaces a stable backend label without
@@ -203,9 +204,9 @@ func (db *DB) HasSemantic() bool {
 	return db.GetVectorSearcher() != nil
 }
 
-// SemanticReadiness reports the wired searcher's metadata-only readiness.
+// SemanticReadiness reports the wired searcher's readiness and, when requested, coverage counts.
 // Searchers predating this capability remain usable but have unknown detail.
-func (db *DB) SemanticReadiness(ctx context.Context) (SemanticReadiness, error) {
+func (db *DB) SemanticReadiness(ctx context.Context, counts bool) (SemanticReadiness, error) {
 	searcher := db.GetVectorSearcher()
 	if searcher == nil {
 		return SemanticReadiness{State: "unavailable", Reason: "not_configured"}, nil
@@ -214,7 +215,7 @@ func (db *DB) SemanticReadiness(ctx context.Context) (SemanticReadiness, error) 
 	if !ok {
 		return SemanticReadiness{State: "unknown", Reason: "status_unsupported"}, nil
 	}
-	return provider.SemanticReadiness(ctx)
+	return provider.SemanticReadiness(ctx, counts)
 }
 
 // GetVectorSearcher returns the currently wired VectorSearcher, or nil.

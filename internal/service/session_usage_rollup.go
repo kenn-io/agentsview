@@ -51,7 +51,13 @@ func GetSessionUsageRollup(
 	var totalCost money.Money
 	var hasComputedCost, hasReportedCost bool
 	if provider, ok := store.(sessionUsageRowsProvider); ok {
-		rowSet, err := provider.GetSessionUsageRows(ctx, usageIDs)
+		read := provider.GetSessionUsageRows
+		if costs, ok := store.(interface {
+			GetSessionUsageCostRows(context.Context, []string) (*activity.SessionUsageRows, error)
+		}); ok {
+			read = costs.GetSessionUsageCostRows
+		}
+		rowSet, err := read(ctx, usageIDs)
 		if err != nil {
 			return nil, err
 		}

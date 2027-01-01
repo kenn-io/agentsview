@@ -33,8 +33,8 @@ func (s *timedHybridSearcher) PrepareSemanticSearch(ctx context.Context, query s
 }
 
 func TestSearchContentHybridPartialResults(t *testing.T) {
-	t.Parallel()
-	// Start the shared SQLite syntax checker outside the virtual clock.
+	// Run this test and its subtests serially. The shared syntax checker
+	// has one connection, and database/sql can't hand it across synctest bubbles.
 	db.FTSSyntaxDB()
 	hit := []db.VectorHit{{SessionID: "found"}}
 	gone := []db.VectorHit{{SessionID: "found", Ordinal: 5, OrdinalStart: 5, OrdinalEnd: 5}}
@@ -43,10 +43,15 @@ func TestSearchContentHybridPartialResults(t *testing.T) {
 		hits                         []db.VectorHit
 		failure, unitErr, wantErr    error
 		strict, invalid, keywordLate bool
+		rebuilding                   bool
 		words, meaning, want         int
 	}{
 		{name: "invalid expression", pattern: `"absent" OR`, invalid: true, hits: hit, words: 15},
+		{name: "invalid expression during rebuild", pattern: `"absent" OR`, invalid: true, hits: hit, rebuilding: true},
 		{name: "valid expression", pattern: `"absent" OR "needle"`, hits: hit, words: 15, want: 10, keywordLate: true},
+		{name: "words rebuilding", rebuilding: true, hits: hit, meaning: 2, want: 2, keywordLate: true},
+		{name: "words rebuilding without hit", rebuilding: true, meaning: 2, want: 2, wantErr: ErrSearchRebuilding},
+		{name: "strict words rebuilding", rebuilding: true, strict: true, hits: hit, meaning: 2, want: 1, wantErr: ErrSearchRebuilding},
 		{name: "word timeout before hit", hits: hit, words: 122, meaning: 121, want: 121, keywordLate: true},
 		{name: "word timeout without hit", words: 122, meaning: 121, want: 121, wantErr: context.DeadlineExceeded},
 		{name: "meaning blocked", meaning: 15, want: 11, lateReason: "longer than 10 seconds"},
@@ -58,10 +63,10 @@ func TestSearchContentHybridPartialResults(t *testing.T) {
 		{name: "strict slow meaning", hits: hit, strict: true, meaning: 121, want: 121},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			d := testDB(t)
 			coretest.RequireFTS(t, d.DB)
 			coretest.SeedSearchSession(t, d.DB, "found", "project", [][2]string{{"user", "needle"}})
+			d.MessageFTSRepairPending.Store(tc.rebuilding)
 			if tc.pattern == "" {
 				tc.pattern = "needle"
 			}
