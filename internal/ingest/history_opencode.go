@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -130,7 +131,7 @@ func reconcileOpenCodeFormatArchive(
 		return preservePrior()
 	}
 	if !sqliteLegacyToV2 {
-		incomplete := false
+		var incomplete bool
 		if options.ArchiveContent.UsageOnly() {
 			incomplete = openCodeProjectedUsageLooksIncomplete(
 				candidate.Messages, prior.Messages, options.ArchiveContent, false,
@@ -264,9 +265,9 @@ func countNewOpenCodeUsageOnlyMessages(
 ) (newTotal, newUsers int, hasNew bool) {
 	priorEnd := priorEndedAt
 	if priorEnd == nil {
-		for i := len(projPrior) - 1; i >= 0; i-- {
-			if projPrior[i].Timestamp != "" {
-				ts := projPrior[i].Timestamp
+		for _, pm := range slices.Backward(projPrior) {
+			if pm.Timestamp != "" {
+				ts := pm.Timestamp
 				priorEnd = &ts
 				break
 			}
@@ -309,7 +310,7 @@ func countNewOpenCodeUsageOnlyMessages(
 	}
 	for i := lastMatchedIdx + 1; i < len(fullCandidate); i++ {
 		m := fullCandidate[i]
-		isUnmatchedProj := false
+		var isUnmatchedProj bool
 		if m.SourceUUID != "" {
 			_, isUnmatchedProj = unmatchedProjUUIDs[m.SourceUUID]
 		} else {
