@@ -3395,7 +3395,7 @@ represented in v1. Deleted `session_v2` rows remain hidden via
 `kv['migration.v1-v2']`. Provenance is tagged in `SourceVersion` (`opencode-v2`
 vs `opencode-v2+v1`) so if a pure-v2 database without legacy tables parses fewer
 messages, tokens, or cost than a previously archived v1 session, archive
-retention keeps the archived copy. Data version 296 reparses the four
+retention keeps the archived copy. Data version 295 reparses the four
 OpenCode-family providers in place.
 
 **Part rows check (2026-12-01):** OpenCode

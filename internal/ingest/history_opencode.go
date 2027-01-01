@@ -56,10 +56,10 @@ func shouldPreserveOpenCodeFormatArchive(
 		// When an OpenCode-family SQLite database upgrades to pure v2 (without
 		// retained v1 message/part tables), keep an archived v1/v2+v1 session
 		// whenever the pure-v2 parse loses messages, content, tokens, or cost.
-		// Pre-296 archives left SourceVersion empty: protect legacy pre-digest
+		// Pre-295 archives left SourceVersion empty: protect legacy pre-digest
 		// archives and opencode-child:v1 digests with legacy part rows (parts > 0),
 		// while letting native v2 archives (SourceVersion == "opencode-v2", or
-		// pre-296 opencode-child:v1 digests with parts == 0) accept reverts.
+		// pre-295 opencode-child:v1 digests with parts == 0) accept reverts.
 		currentSV := candidate.Parsed.Session.SourceVersion
 		if currentSV == "" {
 			currentSV = candidate.Session.SourceVersion

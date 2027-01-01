@@ -199,7 +199,7 @@ func TestOpenCodeSyncKeepsArchiveIfLegacyTablesAreDropped(t *testing.T) {
 	}
 }
 
-func TestOpenCodeSyncPreservesPre296V1ArchiveWhenLegacyTablesDropped(t *testing.T) {
+func TestOpenCodeSyncPreservesPre295V1ArchiveWhenLegacyTablesDropped(t *testing.T) {
 	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
@@ -219,7 +219,7 @@ func TestOpenCodeSyncPreservesPre296V1ArchiveWhenLegacyTablesDropped(t *testing.
 			t.Cleanup(engine.Close)
 
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-			// Simulate an archive created before DataVersion 296, where
+			// Simulate an archive created before DataVersion 295, where
 			// source_version was empty while the opencode-child:v1 digest
 			// recorded the legacy v1 part count.
 			require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {

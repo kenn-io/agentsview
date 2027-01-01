@@ -230,11 +230,11 @@ func TestReconcileProviderHistoryPreservesCompactionUsageAcrossRoleChange(t *tes
 	}
 }
 
-func TestReconcileProviderHistoryAllowsRevertOnPre296NativeV2Archive(t *testing.T) {
+func TestReconcileProviderHistoryAllowsRevertOnPre295NativeV2Archive(t *testing.T) {
 	t.Parallel()
 	const virtualPath = "/workspace/.local/share/opencode/opencode.db#ses_beta"
 
-	// Pre-296 native v2 archive had empty SourceVersion and opencode-child:v1: hash.
+	// Pre-295 native v2 archive had empty SourceVersion and opencode-child:v1: hash.
 	priorSession := db.Session{
 		ID:            "opencode:ses_beta",
 		Agent:         string(parser.AgentOpenCode),

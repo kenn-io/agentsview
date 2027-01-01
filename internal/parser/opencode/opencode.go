@@ -553,7 +553,7 @@ func OpenCodeChildDigestMetadataWatermarkNS(hash string) (int64, bool) {
 }
 
 // OpenCodeChildDigestHasLegacyParts reports whether a stored opencode-child:v1
-// digest recorded legacy v1 part rows (parts > 0). Pre-296 archives left
+// digest recorded legacy v1 part rows (parts > 0). Pre-295 archives left
 // SourceVersion empty: native v2 rows always recorded parts == 0, whereas
 // non-empty v1 SQLite sessions recorded parts > 0.
 func OpenCodeChildDigestHasLegacyParts(hash string) (hasParts, isChildDigest bool) {
