@@ -479,9 +479,7 @@ func (s *Server) syncThenRunForPush(
 	if err != nil {
 		return storage.PushNotStartedError{Err: err}
 	}
-	forceFull, incomplete, err := s.syncForPush(
-		ctx, engine, local, scope,
-	)
+	forceFull, incomplete, err := s.syncForPush(ctx, engine, local, scope)
 	rebuilt, idErr := archiveRebuiltSince(ctx, local, startDatabaseID)
 	if idErr != nil {
 		return storage.PushNotStartedError{Err: errors.Join(err, idErr)}
@@ -495,10 +493,13 @@ func (s *Server) syncThenRunForPush(
 		incomplete = errors.Join(incomplete, err)
 		err = nil
 	}
-	if err != nil {
-		return markArchiveRebuilt(ctx, local, startDatabaseID, storage.PushNotStartedError{Err: err})
+	if err == nil {
+		err = local.RestoreClaudeFastPricing(ctx)
 	}
-	if err := engine.SettleForPush(ctx); err != nil {
+	if err == nil {
+		err = engine.SettleForPush(ctx)
+	}
+	if err != nil {
 		return markArchiveRebuilt(ctx, local, startDatabaseID, storage.PushNotStartedError{Err: err})
 	}
 	pushErr := markArchiveRebuilt(ctx, local, startDatabaseID, work(forceFull))

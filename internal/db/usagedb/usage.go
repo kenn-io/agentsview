@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -1443,6 +1444,20 @@ func usageSnapshotClaudeMessageRowsSQL(b usageBounds) (string, []any) {
 		"agentsview_usage_web_search_requests(m.token_usage) AS usage_web_search_requests", "messages", where), args
 }
 
+// Reports can run before background repair has filled the archived provider.
+func messageUsageProvider(agent, provider, usage string) string {
+	if provider == "" && db.IsClaudeFastAgent(agent) && parser.IsClaudeFastUsage(gjson.Parse(usage)) {
+		return pricingpkg.AnthropicFastProviderID
+	}
+	return provider
+}
+
+func parseMessageUsage(r *UsageScanRow) {
+	r.ProviderID = messageUsageProvider(r.Agent, r.ProviderID, r.tokenJSON)
+	r.tokens, r.tokensParsed = usagefacts.ParseTokenUsage(r.tokenJSON), true
+	r.Cost, r.CostStatus = recordedCost(r.tokens)
+}
+
 func ScanUsageRow(rows *sql.Rows) (UsageScanRow, error) {
 	var r UsageScanRow
 	err := rows.Scan(
@@ -1477,8 +1492,7 @@ func ScanUsageRow(rows *sql.Rows) (UsageScanRow, error) {
 		&r.startedAt,
 	)
 	if err == nil && r.UsageSource == "message" {
-		r.tokens, r.tokensParsed = usagefacts.ParseTokenUsage(r.tokenJSON), true
-		r.Cost, r.CostStatus = recordedCost(r.tokens)
+		parseMessageUsage(&r)
 	}
 	return r, err
 }
@@ -1524,6 +1538,7 @@ func ScanDailyUsageRowWithBreakdowns(
 	}
 	err := rows.Scan(dest...)
 	if err == nil && r.UsageSource == "message" {
+		r.ProviderID = messageUsageProvider(r.Agent, r.ProviderID, r.TokenJSON)
 		r.Cost, r.CostStatus = MessageRecordedCost(r.TokenJSON)
 	}
 	return r, err

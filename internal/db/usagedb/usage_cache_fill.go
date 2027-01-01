@@ -728,18 +728,19 @@ func (c *UsageFillCoordinator) extractUsageMessageFacts(
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var sessionID string
+		var sessionID, agent string
 		var input usagefacts.MessageInput
 		if err := rows.Scan(
 			&sessionID, &input.Ordinal, &input.Role, &input.Timestamp,
 			&input.Model, &input.ProviderID, &input.TokenUsage, &input.ClaudeMessageID,
-			&input.ClaudeRequestID, &input.SourceUUID,
+			&input.ClaudeRequestID, &input.SourceUUID, &agent,
 		); err != nil {
 			return false, err
 		}
 		if c.observer.messageNormalized != nil {
 			c.observer.messageNormalized()
 		}
+		input.ProviderID = messageUsageProvider(agent, input.ProviderID, input.TokenUsage)
 		fact, ok := usagefacts.FromMessage(input)
 		if !ok {
 			continue
@@ -978,15 +979,16 @@ func BoolInt(value bool) int {
 const usageFillMessageColumnsSQL = `
 	SELECT m.session_id, m.ordinal, m.role, COALESCE(m.timestamp, ''),
 	       m.model, m.provider_id, m.token_usage, m.claude_message_id,
-	       m.claude_request_id, m.source_uuid`
+	       m.claude_request_id, m.source_uuid, s.agent`
 
 const usageFillAppendFactsSQL = usageFillMessageColumnsSQL + `
-	FROM messages m INDEXED BY idx_messages_session_ordinal
-	WHERE m.session_id=? AND m.ordinal>COALESCE(?, -1)
+	FROM sessions s CROSS JOIN messages m INDEXED BY idx_messages_session_ordinal ON m.session_id=s.id
+	WHERE s.id=? AND m.ordinal>COALESCE(?, -1)
 	ORDER BY m.timestamp, m.ordinal`
 
 const usageFillMessageFactsSQL = usageFillMessageColumnsSQL + `
 	FROM usage_fill_sessions f
+	CROSS JOIN sessions s ON s.id = f.session_id
 	CROSS JOIN messages m INDEXED BY idx_messages_usage_session_covering
 	  ON m.session_id = f.session_id
 	WHERE m.token_usage != '' AND m.model != '' AND m.model != '<synthetic>'
@@ -1725,17 +1727,18 @@ func (c *UsageFillCoordinator) installCursorBatch(
 	return nil
 }
 
+// Saves hold the archive writer. Queries and periodic coverage catch changes
+// missed while a cache generation is opening.
 func (m *UsageCacheManager) NotifySessions(sessionIDs []string) {
-	m.mu.Lock()
-	coordinators := make([]*UsageFillCoordinator, 0, len(m.Generations))
-	for _, cache := range m.Generations {
-		if cache.Fill != nil {
-			coordinators = append(coordinators, cache.Fill)
-		}
+	if !m.mu.TryLock() {
+		return
 	}
+	caches := slices.Collect(maps.Values(m.Generations))
 	m.mu.Unlock()
-	for _, coordinator := range coordinators {
-		coordinator.enqueueSessions(sessionIDs)
+	for _, cache := range caches {
+		if cache.Fill != nil {
+			cache.Fill.enqueueSessions(sessionIDs)
+		}
 	}
 }
 
