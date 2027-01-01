@@ -128,7 +128,17 @@ type CreateOptions struct {
 // plain file handle on the database, which drops the POSIX locks SQLite holds
 // for that file in the same process.
 func Create(ctx context.Context, path string, opts CreateOptions) (*backup.Manifest, error) {
-	overlap, err := artifact.PathsOverlap(opts.DataDir, path)
+	// Later backups clean up in the data directory, so a repository that is there
+	// under another name would be lost.
+	path, err := realPath(path)
+	if err != nil {
+		return nil, err
+	}
+	dataDir, err := realPath(opts.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	overlap, err := artifact.PathsOverlap(dataDir, path)
 	if err != nil {
 		return nil, err
 	}
@@ -504,15 +514,12 @@ func Restore(ctx context.Context, path, snapshot, target string, integrityCheck 
 		return nil, err
 	}
 	// A later backup clears the repository's working directories.
-	target, err = resolveNew(target)
+	target, err = realPath(target)
 	if err != nil {
 		return nil, err
 	}
-	root, err := filepath.Abs(repo.Root())
+	root, err := realPath(repo.Root())
 	if err != nil {
-		return nil, err
-	}
-	if root, err = filepath.EvalSymlinks(root); err != nil {
 		return nil, err
 	}
 	if overlap, err := artifact.PathsOverlap(root, target); err != nil {
@@ -683,17 +690,24 @@ func checkIntegrity(ctx context.Context, path string) error {
 	return nil
 }
 
-// resolveNew returns the real location of a path that does not exist yet.
-func resolveNew(path string) (string, error) {
+// realPath returns the absolute location of a path without symlinks. The end of
+// the path does not need to exist yet.
+func realPath(path string) (string, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
-	if err != nil {
-		return "", err
+	missing := ""
+	for existing := path; ; existing = filepath.Dir(existing) {
+		real, err := filepath.EvalSymlinks(existing)
+		if err == nil {
+			return filepath.Join(real, missing), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) || existing == filepath.Dir(existing) {
+			return "", err
+		}
+		missing = filepath.Join(filepath.Base(existing), missing)
 	}
-	return filepath.Join(parent, filepath.Base(path)), nil
 }
 
 func checkDataVersion(ctx context.Context, path string) error {

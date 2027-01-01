@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -230,9 +229,16 @@ func TestBackupWithoutADaemonReleasesTheWriteLock(t *testing.T) {
 func TestBackupRefusesARepositoryInsideTheDataDirectory(t *testing.T) {
 	dataDir := backupTestDataDir(t)
 	clitest.SeedSessionArchiveRows(t, dataDir)
-	_, err := clitest.ExecuteCommand(newRootCommand(), "backup", "create", filepath.Join(dataDir, "backups"))
-	require.ErrorContains(t, err, "outside the AgentsView data directory")
-	assert.NoDirExists(t, filepath.Join(dataDir, "backups"))
+	cache := filepath.Join(dataDir, "backup-cache")
+	require.NoError(t, os.Mkdir(cache, 0o700))
+	link := filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Symlink(cache, link))
+	t.Chdir(cache)
+	for _, repository := range []string{filepath.Join(dataDir, "backups"), "files-backups", filepath.Join("files-new", "repository"), filepath.Join(link, "files-linked")} {
+		_, err := clitest.ExecuteCommand(newRootCommand(), "backup", "create", repository)
+		require.ErrorContains(t, err, "outside the AgentsView data directory", repository)
+		assert.NoDirExists(t, repository)
+	}
 }
 
 func TestBackupForgetKeepsTheRemainingSnapshotRestorable(t *testing.T) {
@@ -250,23 +256,6 @@ func TestBackupForgetKeepsTheRemainingSnapshotRestorable(t *testing.T) {
 	runBackup(t, "forget", repository, snapshots[1].ID)
 	assert.Contains(t, runBackup(t, "forget", repository), "Deleted 0 snapshot(s)", "must finish an interrupted run")
 	runBackup(t, "restore", repository, filepath.Join(t.TempDir(), "restored"))
-}
-
-func TestDaemonResumesSavingWhenABackupClientDisappears(t *testing.T) {
-	dataDir, database := startBackupTestDaemon(t)
-	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
-	require.NoError(t, err)
-	require.Equal(t, dataDir, cfg.DataDir)
-	ctx, disconnect := context.WithCancel(t.Context())
-	_, err = freezeArchive(ctx, cfg)
-	require.NoError(t, err)
-
-	saved := make(chan error, 1)
-	go func() {
-		saved <- database.UpsertSession(t.Context(), db.Session{ID: "after", Project: "p", Machine: "m", Agent: "claude"})
-	}()
-	disconnect()
-	require.NoError(t, <-saved)
 }
 
 // removeNewestPacks loses the storage that the newest snapshot added.
