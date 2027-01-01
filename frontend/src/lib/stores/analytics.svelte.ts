@@ -165,6 +165,9 @@ class AnalyticsStore {
     signals: false,
   });
 
+  /** When each panel's latest read began, on the `performance.now()` clock. */
+  queriedAt = $state<Partial<Record<Panel, number>>>({});
+
   errors = $state<Record<Panel, string | null>>({
     summary: null,
     activity: null,
@@ -547,6 +550,7 @@ class AnalyticsStore {
     this.querying[panel] = true;
     this.loading[panel] = !hasExistingData();
     const started = performance.now();
+    this.queriedAt[panel] = started;
     const liveQuery = this.currentLiveQuery;
     let liveStep = 0;
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";

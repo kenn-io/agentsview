@@ -15,42 +15,26 @@
 </script>
 
 <script lang="ts">
-  import { m } from "../../i18n/index.js";
-  import { sync } from "../../stores/sync.svelte.js";
-  import { formatRefreshProgress } from "../../utils/refresh.js";
+  import LoadWait from "./LoadWait.svelte";
 
   interface Props {
     label: string;
     shape: SkeletonShape;
     height: number;
+    /** When the running read began, on the `performance.now()` clock. */
+    since?: number;
   }
 
-  let { label, shape, height }: Props = $props();
+  let { label, shape, height, since }: Props = $props();
 
   const BAR_HEIGHTS = [35, 50, 42, 65, 55, 78, 60, 88, 70, 52, 66, 45];
   const ROW_WIDTHS = [82, 64, 73, 51, 60, 44];
   const rows = $derived(Math.max(1, Math.floor(height / 28)));
-
-  // A quick load shows only the shape. A slow one also shows how long it has
-  // been waiting, so it does not look stuck.
-  const SLOW_LOAD_SECONDS = 3;
-  let seconds = $state(0);
-  $effect(() => {
-    const timer = setInterval(() => seconds++, 1000);
-    return () => clearInterval(timer);
-  });
 </script>
 
 <div class="loading-state skeleton {shape.kind}" role="status" style:height="{height}px">
   <span class="kit-sr-only">{label}</span>
-  {#if seconds >= SLOW_LOAD_SECONDS}
-    <span class="wait">
-      <span aria-hidden="true">
-        {formatRefreshProgress(m.shared_refresh_loading(), seconds * 1000)}
-      </span>
-      {#if sync.syncing}<span>{m.analytics_slower_during_sync()}</span>{/if}
-    </span>
-  {/if}
+  <div class="wait"><LoadWait {since} /></div>
   {#if shape.kind === "bars"}
     {#each { length: 24 } as _, i (i)}
       <span class="block" style:height="{BAR_HEIGHTS[i % BAR_HEIGHTS.length]}%"></span>
@@ -85,16 +69,6 @@
     position: absolute;
     top: 50%;
     left: 50%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding: var(--space-2) var(--space-4);
-    border-radius: var(--radius-sm);
-    background: var(--bg-surface);
-    color: var(--text-secondary);
-    font-size: var(--font-size-xs);
-    font-variant-numeric: tabular-nums;
-    text-align: center;
     transform: translate(-50%, -50%);
   }
 

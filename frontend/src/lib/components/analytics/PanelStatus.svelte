@@ -1,5 +1,6 @@
 <script lang="ts">
   import { m } from "../../i18n/index.js";
+  import LoadWait from "./LoadWait.svelte";
   import LoadError from "../shared/LoadError.svelte";
   import PanelSkeleton, { type SkeletonShape } from "./PanelSkeleton.svelte";
 
@@ -7,6 +8,8 @@
     hasData: boolean;
     pending: boolean;
     error: string | null;
+    /** When the running read began, on the `performance.now()` clock. */
+    since?: number;
     onRetry: () => void;
     loadingLabel?: string;
     /** What the loaded content looks like. Null for a panel that always has
@@ -20,6 +23,7 @@
     hasData,
     pending,
     error,
+    since,
     onRetry,
     loadingLabel = m.usage_loading(),
     skeleton = { kind: "rows" },
@@ -59,8 +63,9 @@
     onRetry={pending ? undefined : onRetry}
     telemetry="analytics"
   />
+  {#if pending}<LoadWait {since} />{/if}
 {:else if !hasData && skeleton}
-  <PanelSkeleton label={loadingLabel} shape={skeleton} height={loadedHeight || height} />
+  <PanelSkeleton label={loadingLabel} shape={skeleton} height={loadedHeight || height} {since} />
 {/if}
 
 <style>

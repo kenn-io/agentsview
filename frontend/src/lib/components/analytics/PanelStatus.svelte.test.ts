@@ -88,26 +88,52 @@ it("keeps the loaded content's height while a filter change reloads the panel", 
   }
 });
 
-it("counts a slow load up, and says when a sync slows it down", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  const component = mount(PanelStatus, {
-    target: document.body,
-    props: { hasData: false, pending: true, error: null, onRetry: () => {} },
+it("counts a slow read up, starts again for a new read, and covers a retry", async () => {
+  vi.useFakeTimers({ toFake: ["performance", "setInterval", "clearInterval"] });
+  const props = $state({
+    hasData: false,
+    pending: true,
+    error: null as string | null,
+    since: performance.now(),
+    onRetry: () => {},
   });
-  const text = () => document.querySelector(".wait")?.textContent?.replace(/\s+/g, " ").trim();
+  const component = mount(PanelStatus, { target: document.body, props });
+  const text = () => document.querySelector(".load-wait")?.textContent?.replace(/\s+/g, " ").trim();
+  const wait = async (ms: number) => {
+    vi.advanceTimersByTime(ms);
+    await tick();
+  };
   try {
     await tick();
-    vi.advanceTimersByTime(2000);
-    await tick();
+    await wait(2000);
     expect(text()).toBeUndefined();
-
-    vi.advanceTimersByTime(10_000);
-    await tick();
+    await wait(10_000);
     expect(text()).toBe("Loading · 12 s");
-
     sync.syncing = true;
     await tick();
     expect(text()).toBe("Loading · 12 s Slower while a sync is running");
+    sync.syncing = false;
+
+    // A filter change replaces the read.
+    props.since = performance.now();
+    await tick();
+    expect(text()).toBeUndefined();
+    await wait(4000);
+    expect(text()).toBe("Loading · 4 s");
+
+    props.pending = false;
+    props.error = "stopped";
+    await tick();
+    expect(text()).toBeUndefined();
+    expect(document.querySelector("button")).not.toBeNull();
+
+    props.pending = true;
+    props.since = performance.now();
+    await tick();
+    await wait(5000);
+    expect(text()).toBe("Loading · 5 s");
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain("stopped");
+    expect(document.querySelector("button")).toBeNull();
   } finally {
     sync.syncing = false;
     await unmount(component);

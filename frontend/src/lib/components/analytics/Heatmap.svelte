@@ -263,6 +263,7 @@
   <PanelStatus
     hasData={analytics.heatmap !== null}
     pending={analytics.querying.heatmap}
+    since={analytics.queriedAt.heatmap}
     error={analytics.errors.heatmap}
     onRetry={() => analytics.fetchHeatmap()}
     skeleton={{ kind: "cells", columns, left: LABEL_WIDTH, top: HEADER_HEIGHT, width: svgWidth }}
