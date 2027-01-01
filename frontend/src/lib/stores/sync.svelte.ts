@@ -132,7 +132,6 @@ class SyncStore {
     include_one_shot?: boolean;
     include_automated?: boolean;
   } = { include_one_shot: true };
-  private statsVersion = 0;
   private syncCompleteListeners: SyncCompleteListener[] = [];
   private statusHydrated = false;
   private pendingHydration = false;
@@ -278,16 +277,16 @@ class SyncStore {
     if (params !== undefined) {
       this.lastStatsParams = params;
     }
-    const version = ++this.statsVersion;
+    const filters = this.lastStatsParams;
     try {
-      const result = await MetadataService.getApiV1Stats(this.lastStatsParams);
-      if (this.statsVersion === version) {
+      const result = await MetadataService.getApiV1Stats(filters);
+      if (this.lastStatsParams === filters) {
         this.stats = result;
         this.clearBackendDegraded();
         this.failedReads.stats = null;
       }
     } catch (error) {
-      if (this.statsVersion === version) {
+      if (this.lastStatsParams === filters) {
         this.markBackendFailure(error, "stats");
       }
     }
