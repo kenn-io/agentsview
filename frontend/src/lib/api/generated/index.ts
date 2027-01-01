@@ -16,7 +16,6 @@ export * as ImportService from "./import/import.ts";
 export * as InsightsService from "./insights/insights.ts";
 export * as KataService from "./kata/kata.ts";
 export * as MetadataService from "./metadata/metadata.ts";
-export * as OpenersService from "./openers/openers.ts";
 export * as PinsService from "./pins/pins.ts";
 export * as PushService from "./push/push.ts";
 export * as RawSyncService from "./raw-sync/raw-sync.ts";

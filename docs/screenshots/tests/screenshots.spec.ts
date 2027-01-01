@@ -1491,24 +1491,6 @@ test.describe('Modals', () => {
     await snapEl(dialog, 'resync-modal');
     await page.keyboard.press('Escape');
   });
-
-  test('publish modal', async ({ page }) => {
-    await selectFirstSession(page);
-    await page.getByRole('button', { name: 'More actions', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Publish public Gist/ }).click();
-    const dialog = page.getByRole('dialog', {
-      name: 'Publish to public GitHub Gist',
-    });
-    await expect(dialog).toBeVisible({ timeout: 5_000 });
-    // With no token, the modal settles on the setup view (token input); wait
-    // for it so the snap is the stable setup state, not the initial spinner.
-    await page
-      .locator('.token-input')
-      .waitFor({ state: 'visible', timeout: 6_000 })
-      .catch(() => {});
-    await snapEl(dialog, 'publish-modal');
-    await page.keyboard.press('Escape');
-  });
 });
 
 // ── Recall and Quality ──────────────────────────────────

@@ -541,7 +541,7 @@ func (s antigravityCLISourceSet) WatchPlan(context.Context) (parser.WatchPlan, e
 			parser.WatchRoot{
 				Path:         filepath.Join(root, "conversations"),
 				Recursive:    false,
-				IncludeGlobs: []string{"*.db", "*.db-wal", "*.pb", "*.trajectory.json"},
+				IncludeGlobs: []string{"*.db", "*.db-wal", "*.db-journal", "*.pb", "*.trajectory.json"},
 				DebounceKey:  string(parser.AgentAntigravityCLI) + ":conversations:" + root,
 			},
 			parser.WatchRoot{
@@ -612,7 +612,7 @@ func antigravityCLIContainerWatchRoot(root string) parser.WatchRoot {
 		},
 		IncludeGlobs: []string{
 			"*.db",
-			"*.db-wal",
+			"*.db-wal", "*.db-journal",
 			"*.pb",
 			"*.pbtxt",
 			"*.trajectory.json",
@@ -933,20 +933,6 @@ func antigravityCLISourcePathForEvent(root, path string) (string, string, bool) 
 	}
 	name := parts[1]
 	switch {
-	// A bare ".db-shm" event never resolves to the session: every parse's
-	// read-only open rewrites that index, so honoring it would make each
-	// parse schedule the next one. Committed writes land in the main file
-	// or the -wal.
-	case strings.HasSuffix(name, ".db") ||
-		strings.HasSuffix(name, ".db-wal"):
-		if parts[0] != "conversations" {
-			return "", "", false
-		}
-		id := strings.TrimSuffix(strings.TrimSuffix(name, "-wal"), ".db")
-		if !parser.IsValidSessionID(id) {
-			return "", "", false
-		}
-		return filepath.Join(root, "conversations", id+".db"), id, true
 	case strings.HasSuffix(name, ".pb"):
 		id := strings.TrimSuffix(name, ".pb")
 		if !parser.IsValidSessionID(id) {
@@ -975,6 +961,8 @@ func antigravityCLISourcePathForEvent(root, path string) (string, string, bool) 
 			return "", "", false
 		}
 		return sourcePath, id, true
+	case parts[0] == "conversations":
+		return antigravityConversationDBForName(root, name)
 	default:
 		return "", "", false
 	}

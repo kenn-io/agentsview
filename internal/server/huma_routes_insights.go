@@ -30,7 +30,6 @@ func (s *Server) registerInsightsRoutes() {
 	s.get(group, "/insights/{id}", "Get insight", s.humaGetInsight)
 	s.raw(group, http.MethodGet, "/insights/{id}/export", "Export insight as HTML", "text/html", s.humaExportInsight)
 	s.raw(group, http.MethodGet, "/insights/{id}/md", "Export insight as Markdown", "text/markdown", s.humaMarkdownInsight)
-	s.post(group, "/insights/{id}/publish", "Publish insight", s.humaPublishInsight)
 	s.deleteRoute(group, "/insights/{id}", "Delete insight", s.humaDeleteInsight)
 	s.stream(group, http.MethodPost, "/insights/generate", "Generate insight", s.humaGenerateInsight)
 }
@@ -50,11 +49,6 @@ type insightsResponse struct {
 
 type generateInsightInput struct {
 	Body generateInsightRequest
-}
-
-type publishInsightInput struct {
-	ID     int64 `path:"id" required:"true" doc:"Insight ID"`
-	Secret bool  `query:"secret" doc:"Create a secret gist instead of a public one"`
 }
 
 type insightGenerationCapableStore interface {
@@ -123,8 +117,8 @@ func (s *Server) insightByID(
 	return result, nil
 }
 
-// exportedInsight loads an insight for a file or a Gist, with detected secrets
-// masked as in session exports. Its text can quote tool input and output.
+// exportedInsight loads an insight for export, with detected secrets masked
+// as in session exports. Its text can quote tool input and output.
 func (s *Server) exportedInsight(ctx context.Context, id int64) (*annotationdb.Insight, error) {
 	insight, err := s.insightByID(ctx, id)
 	if err != nil {
@@ -163,32 +157,6 @@ func (s *Server) humaMarkdownInsight(
 		ContentDisposition: fmt.Sprintf(`inline; filename="%s"`, publish.InsightMarkdownFilename(insight)),
 		Body:               []byte(insight.Content),
 	}, nil
-}
-
-func (s *Server) humaPublishInsight(
-	ctx context.Context,
-	in *publishInsightInput,
-) (*jsonOutput[publish.PublishResponse], error) {
-	token := s.githubToken(ctx, "github.com")
-	if token == "" {
-		return nil, apiError(http.StatusUnauthorized, "GitHub token not configured")
-	}
-	insight, err := s.exportedInsight(ctx, in.ID)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := publish.HTMLGist(
-		ctx,
-		token,
-		publish.InsightHTMLFilename(insight),
-		publish.InsightDescription(insight),
-		publish.InsightHTML(insight),
-		!in.Secret,
-	)
-	if err != nil {
-		return nil, apiError(http.StatusBadGateway, err.Error())
-	}
-	return &jsonOutput[publish.PublishResponse]{Body: *resp}, nil
 }
 
 func (s *Server) humaDeleteInsight(

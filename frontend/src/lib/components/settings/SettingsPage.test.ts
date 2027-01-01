@@ -52,7 +52,7 @@ afterEach(() => {
 });
 
 describe("SettingsPage", () => {
-  it.each(["language", "date-ranges", "terminal"])(
+  it.each(["language", "date-ranges"])(
     "opens the destination for an old %s link",
     async (panel) => {
       router.params = { panel };
@@ -64,7 +64,6 @@ describe("SettingsPage", () => {
         port: 8080,
         read_only: false,
         require_auth: false,
-        terminal: { mode: "auto" },
       });
       const component = mount(SettingsPage, { target: document.body });
       await tick();
@@ -72,7 +71,6 @@ describe("SettingsPage", () => {
       const visible = document.querySelector<HTMLElement>(".settings-panel:not([hidden])")!;
       expect(visible.textContent).toContain("Interface language");
       expect(visible.textContent).toContain("Link date ranges across pages");
-      expect(visible.textContent).toContain("Launch mode");
       unmount(component);
     },
   );
@@ -88,7 +86,6 @@ describe("SettingsPage", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     const component = mount(SettingsPage, { target: document.body });
     try {
@@ -120,7 +117,6 @@ describe("SettingsPage", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     const component = mount(SettingsPage, { target: document.body });
     try {
@@ -149,7 +145,6 @@ describe("SettingsPage", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     const component = mount(SettingsPage, { target: document.body });
     try {
@@ -172,7 +167,6 @@ describe("SettingsPage", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     sync.serverVersion = { archive_only: true } as NonNullable<typeof sync.serverVersion>;
     const component = mount(SettingsPage, { target: document.body });
@@ -211,7 +205,6 @@ describe("SettingsPage", () => {
       port: 8080,
       read_only: true,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     await tick();
     await tick();
@@ -239,7 +232,6 @@ describe("SettingsPage", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
 
     const component = mount(SettingsPage, {
@@ -282,7 +274,6 @@ describe("SettingsPage", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     const component = mount(SettingsPage, {
       target: document.body,
@@ -327,7 +318,7 @@ describe("SettingsPage", () => {
     terminal!.click();
     await tick();
 
-    expect(visiblePanel()?.textContent).toContain("Launch mode");
+    expect(visiblePanel()?.textContent).toContain("Interface language");
     expect(visiblePanel()?.textContent).not.toContain("Block visibility");
     expect(scroller.scrollTop).toBe(0);
 
@@ -383,7 +374,6 @@ describe("SettingsPage", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
       sync_interval: "5s",
       background_sync_interval: "10m0s",
       sync_idle_after: "30m0s",
@@ -426,7 +416,6 @@ describe("SettingsPage", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     const component = mount(SettingsPage, {
       target: document.body,
@@ -499,7 +488,6 @@ describe("SettingsPage", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
       tool_result_images: "keep",
     });
     const component = mount(SettingsPage, { target: document.body });
@@ -534,7 +522,6 @@ describe("SettingsPage", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
       tool_result_images: "keep",
     });
     const component = mount(SettingsPage, { target: document.body });
@@ -564,73 +551,6 @@ describe("SettingsPage", () => {
     unmount(component);
   });
 
-  it("preserves a terminal draft while switching panels", async () => {
-    settingsService.getApiV1Settings.mockResolvedValue({
-      agent_dirs: {},
-      chart_palette: "agentsview",
-      github_configured: false,
-      host: "127.0.0.1",
-      port: 8080,
-      read_only: false,
-      require_auth: false,
-      terminal: { mode: "auto" },
-    });
-    const component = mount(SettingsPage, {
-      target: document.body,
-    });
-    await tick();
-    await tick();
-
-    const nav = document.body.querySelector('nav[aria-label="Settings"]')!;
-    const terminal = Array.from(nav.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("General"),
-    )!;
-    terminal.click();
-    await tick();
-
-    const customMode = Array.from(
-      document.body.querySelectorAll<HTMLElement>('[role="radio"]'),
-    ).find((control) => control.textContent?.includes("Custom"));
-    expect(customMode).toBeTruthy();
-    customMode!.click();
-    await tick();
-
-    const binary = document.body.querySelector<HTMLInputElement>("#terminal-bin")!;
-    binary.value = "/usr/bin/kitty";
-    binary.dispatchEvent(new Event("input", { bubbles: true }));
-    await tick();
-
-    const search = document.body.querySelector<HTMLInputElement>(
-      'input[type="search"][aria-label="Search settings"]',
-    )!;
-    search.value = "no such setting";
-    search.dispatchEvent(new Event("input", { bubbles: true }));
-    await tick();
-    expect(document.body.textContent).toContain("No matching settings");
-    expect(
-      document.body.querySelector(".settings-page")?.classList.contains("settings-no-results"),
-    ).toBe(true);
-    expect(document.body.querySelector("#terminal-bin")).toBe(binary);
-
-    search.value = "";
-    search.dispatchEvent(new Event("input", { bubbles: true }));
-    await tick();
-
-    const appearance = Array.from(nav.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Appearance"),
-    )!;
-    appearance.click();
-    await tick();
-    terminal.click();
-    await tick();
-
-    expect(document.body.querySelector<HTMLInputElement>("#terminal-bin")?.value).toBe(
-      "/usr/bin/kitty",
-    );
-
-    unmount(component);
-  });
-
   it("searches localized keywords and localizes the clear control", async () => {
     setLocale("zh-CN");
     settingsService.getApiV1Settings.mockResolvedValue({
@@ -641,7 +561,6 @@ describe("SettingsPage", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     const component = mount(SettingsPage, {
       target: document.body,
@@ -684,7 +603,6 @@ describe("SettingsPage", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     const component = mount(SettingsPage, {
       target: document.body,
@@ -718,7 +636,6 @@ describe("SettingsPage in Spanish", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     const component = mount(SettingsPage, {
       target: document.body,
@@ -753,7 +670,6 @@ it("shows local settings after disconnect even when the WebView cannot cache the
   settingsService.getApiV1Settings.mockResolvedValue({
     agent_dirs: {},
     chart_palette: "agentsview",
-    terminal: { mode: "auto" },
     auth_token: "example-local",
   });
   const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {

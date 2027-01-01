@@ -352,17 +352,9 @@
     clearTimeout(forkTimer);
     try {
       const resp = (await SessionsService.postApiV1SessionsByIdResume({ id: message.session_id }, {
-        ...(sync.readOnly && !isRemoteConnection() ? { command_only: true } : {}),
         from_ordinal: message.ordinal,
         fork_session: true,
       } satisfies ResumeRequest)) as ResumeResponse;
-      if (resp.launched) {
-        forkFeedback = m.session_breadcrumb_resumed_in({ target: resp.terminal ?? "terminal" });
-        forkTimer = setTimeout(() => {
-          forkFeedback = "";
-        }, 2000);
-        return;
-      }
       if (resp.command) {
         const ok = await copyToClipboard(resp.command);
         forkFeedback = ok ? m.session_breadcrumb_command_copied() : m.session_breadcrumb_failed();

@@ -5,29 +5,22 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
-	"errors"
 	"fmt"
-	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf16"
 
-	"github.com/google/shlex"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/archivedb"
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/shellquote"
-	"go.kenn.io/kit/consolewindow"
-	"go.kenn.io/kit/pathenv"
 )
 
 // ResumeAgents maps agent type strings to their resume command templates.
@@ -139,24 +132,6 @@ func utf16LexLess(a, b string) bool {
 		return aUnits[i] < bUnits[i]
 	}
 	return len(aUnits) < len(bUnits)
-}
-
-// terminalCandidates lists terminal emulators to try on Linux, in
-// preference order. Each entry is {binary, args-before-command...}.
-// The resume command is appended after the last arg.
-var terminalCandidates = []struct {
-	bin  string
-	args []string
-}{
-	{"kitty", []string{"--"}},
-	{"alacritty", []string{"-e"}},
-	{"wezterm", []string{"start", "--"}},
-	{"gnome-terminal", []string{"--", "bash", "-c"}},
-	{"konsole", []string{"-e"}},
-	{"xfce4-terminal", []string{"-e"}},
-	{"tilix", []string{"-e"}},
-	{"xterm", []string{"-e"}},
-	{"x-terminal-emulator", []string{"-e"}},
 }
 
 // ShellQuote applies POSIX single-quote escaping.
@@ -484,118 +459,6 @@ func WriteClaudeMessagePointPrompt(
 	return path, nil
 }
 
-// ResumeLaunchCwd returns the cwd a terminal launcher should apply for
-// a resume command. Cursor resumes still need the terminal shell to
-// start in the last working directory even when --workspace points the
-// CLI at the session's workspace root.
-func ResumeLaunchCwd(agent, openerID, goos, cwd string) string {
-	return cwd
-}
-
-// DetectTerminal finds a suitable terminal emulator and builds the
-// full argument list to launch the given command. Returns the
-// executable path, args, a user-facing display name, and any error.
-func DetectTerminal(
-	cmd string, cwd string, tc config.TerminalConfig,
-) (bin string, args []string, name string, err error) {
-	// The new terminal inherits this process's PATH, so pick up agents
-	// installed since start. A failed read leaves PATH as it was.
-	_ = pathenv.RefreshPath()
-
-	// Custom terminal mode — use the user-configured binary + args.
-	if tc.Mode == "custom" && tc.CustomBin != "" {
-		path, lookErr := exec.LookPath(tc.CustomBin)
-		if lookErr != nil {
-			return "", nil, "", fmt.Errorf(
-				"custom terminal %q not found: %w",
-				tc.CustomBin, lookErr,
-			)
-		}
-		displayName := filepath.Base(tc.CustomBin)
-		if tc.CustomArgs != "" {
-			// Shell-aware split so that quoted args like
-			// --title "My Terminal" are kept together.
-			parts, splitErr := shlex.Split(tc.CustomArgs)
-			if splitErr != nil {
-				return "", nil, "", fmt.Errorf(
-					"parsing custom_args: %w", splitErr,
-				)
-			}
-			a := make([]string, 0, len(parts))
-			for _, p := range parts {
-				a = append(a, strings.ReplaceAll(p, "{cmd}", cmd))
-			}
-			return path, a, displayName, nil
-		}
-		// No args template — default pattern.
-		return path, []string{"-e", "bash", "-c", cmd + "; exec bash"}, displayName, nil
-	}
-
-	switch runtime.GOOS {
-	case "darwin":
-		return detectTerminalDarwin(cmd, cwd)
-	case "linux":
-		return detectTerminalLinux(cmd)
-	case "windows":
-		return detectTerminalWindows(cmd, cwd)
-	default:
-		return "", nil, "", fmt.Errorf(
-			"unsupported OS %q for terminal launch", runtime.GOOS,
-		)
-	}
-}
-
-func detectTerminalDarwin(
-	cmd string, cwd string,
-) (string, []string, string, error) {
-	// Check for iTerm2 first, then fall back to Terminal.app.
-	// Use osascript to tell the app to open a new window and run
-	// the command.
-	script := CommandWithCwd(cmd, cwd)
-
-	// Try iTerm2 first.
-	if _, err := exec.LookPath("osascript"); err == nil {
-		safe := escapeForAppleScript(script)
-
-		// Check if iTerm is installed.
-		iterm := "/Applications/iTerm.app"
-		if _, err := os.Stat(iterm); err == nil {
-			appleScript := fmt.Sprintf(
-				`tell application "System Events"
-					set isRunning to (exists (processes whose name is "iTerm2"))
-				end tell
-				tell application "iTerm"
-					activate
-					if isRunning and (count of windows) > 0 then
-						tell current window
-							create tab with default profile
-						end tell
-					else
-						create window with default profile
-					end if
-					tell current window
-						tell current session
-							write text "%s"
-						end tell
-					end tell
-				end tell`,
-				safe,
-			)
-			return "osascript", []string{"-e", appleScript}, "iTerm2", nil
-		}
-		// Fall back to Terminal.app.
-		appleScript := fmt.Sprintf(
-			`tell application "Terminal"
-				activate
-				do script "%s"
-			end tell`,
-			safe,
-		)
-		return "osascript", []string{"-e", appleScript}, "Terminal", nil
-	}
-	return "", nil, "", errors.New("osascript not found on macOS")
-}
-
 // readSessionCwd reads the first few lines of a session JSONL file
 // and extracts the initial "cwd" field. Claude Code stores the working
 // directory in early conversation entries; some agents (e.g. Codex)
@@ -843,229 +706,4 @@ func IsDir(path string) bool {
 		return false
 	}
 	return info.IsDir()
-}
-
-// WindowsDefaultTerminal reports whether a launch uses the built-in
-// Windows PowerShell terminal, which needs PowerShell syntax. Custom
-// terminals keep the command they were given.
-func WindowsDefaultTerminal(goos string, tc config.TerminalConfig) bool {
-	return goos == "windows" &&
-		(tc.Mode != "custom" || tc.CustomBin == "")
-}
-
-// detectTerminalWindows opens a PowerShell script in a new console through
-// `cmd /c start`, so the console owns real standard handles. The script is
-// passed encoded so quoting never depends on argument parsing.
-func detectTerminalWindows(
-	script, cwd string,
-) (string, []string, string, error) {
-	cmdExe, err := exec.LookPath("cmd.exe")
-	if err != nil {
-		return "", nil, "", errors.New("cmd.exe not found")
-	}
-	ps, err := exec.LookPath("powershell.exe")
-	if err != nil {
-		return "", nil, "", errors.New("powershell.exe not found")
-	}
-	// Enter the folder after the user's profile has run, which may change
-	// it, and stop if it can't be entered.
-	if cwd != "" {
-		script = "$ErrorActionPreference = 'Stop'; " +
-			"Set-Location -LiteralPath " + shellquote.PowerShell(cwd) +
-			"; $ErrorActionPreference = 'Continue'; " + script
-	}
-	return cmdExe, []string{
-		"/c", "start", "", ps, "-NoLogo", "-NoExit",
-		"-EncodedCommand", powerShellEncodedCommand(script),
-	}, "PowerShell", nil
-}
-
-func detectTerminalLinux(cmd string) (string, []string, string, error) {
-	// Check $TERMINAL env var first. The value may contain
-	// arguments (e.g. "kitty --single-instance"), so split it
-	// with a shell lexer and use the first token for LookPath.
-	if envTerm := os.Getenv("TERMINAL"); envTerm != "" {
-		parts, splitErr := shlex.Split(envTerm)
-		if splitErr == nil && len(parts) > 0 {
-			if path, err := exec.LookPath(parts[0]); err == nil {
-				base := filepath.Base(parts[0])
-				args := buildTerminalArgs(base, cmd)
-				// Prepend extra tokens from $TERMINAL before
-				// the template args (e.g. --single-instance).
-				if len(parts) > 1 {
-					args = append(parts[1:], args...)
-				}
-				return path, args, base, nil
-			}
-		}
-	}
-
-	// Try each candidate in preference order.
-	for _, c := range terminalCandidates {
-		path, err := exec.LookPath(c.bin)
-		if err != nil {
-			continue
-		}
-		return path, buildTerminalArgs(c.bin, cmd), c.bin, nil
-	}
-
-	return "", nil, "", errors.New("no terminal emulator found; install kitty, alacritty, " +
-		"gnome-terminal, or set $TERMINAL",
-	)
-}
-
-// buildTerminalArgs returns the argument list for launching a command
-// in a named terminal. The bin parameter is the terminal basename
-// (e.g. "kitty", "gnome-terminal"). Used by both $TERMINAL and the
-// auto-detection loop.
-func buildTerminalArgs(bin, cmd string) []string {
-	switch bin {
-	case "gnome-terminal":
-		return []string{"--", "bash", "-c", cmd + "; exec bash"}
-	case "kitty":
-		return []string{"--", "bash", "-c", cmd + "; exec bash"}
-	case "alacritty":
-		return []string{"-e", "bash", "-c", cmd + "; exec bash"}
-	case "wezterm":
-		return []string{"start", "--", "bash", "-c", cmd + "; exec bash"}
-	case "konsole":
-		return []string{"-e", "bash", "-c", cmd + "; exec bash"}
-	case "xfce4-terminal":
-		return []string{"-e", "bash -c '" + strings.ReplaceAll(cmd, "'", `'"'"'`) + "; exec bash'"}
-	case "tilix":
-		return []string{"-e", "bash -c '" + strings.ReplaceAll(cmd, "'", `'"'"'`) + "; exec bash'"}
-	case "xterm":
-		return []string{"-e", "bash", "-c", cmd + "; exec bash"}
-	default:
-		return []string{"-e", "bash", "-c", cmd + "; exec bash"}
-	}
-}
-
-// ResumeInOpener builds an exec.Cmd that runs a shell command
-// inside the terminal identified by the opener. Returns nil if the
-// opener kind is not "terminal" (or "action" for special openers like
-// Claude Desktop) or the terminal is not supported.
-func ResumeInOpener(ctx context.Context,
-	o Opener, agent, cmd, cwd string,
-) *exec.Cmd {
-	if o.ID == "claude-desktop" {
-		return nil // handled separately via ClaudeDesktop
-	}
-	if o.Kind != "terminal" {
-		return nil
-	}
-
-	if runtime.GOOS == "darwin" {
-		return launchResumeDarwin(ctx, o, agent, cmd, cwd)
-	}
-
-	// Linux: launch via CLI binary with per-terminal arg patterns.
-	// Wrap the resume command so the shell stays open after it exits.
-	args := buildTerminalArgs(o.ID, cmd+"; exec bash")
-	proc := consolewindow.CommandContext(ctx, o.Bin, args...)
-	if cwd != "" {
-		proc.Dir = cwd
-	}
-	proc.Stdout = nil
-	proc.Stderr = nil
-	proc.Stdin = nil
-	return proc
-}
-
-func resumeDarwinCommand(agent, cmd, cwd string) string {
-	if agent == "antigravity-cli" {
-		return CommandWithDir(cmd, cwd)
-	}
-	return CommandWithCwd(cmd, cwd)
-}
-
-// launchResumeDarwin launches a resume command in a macOS terminal
-// app. Uses AppleScript for iTerm2/Terminal.app and `open -na` with
-// appropriate flags for others.
-func launchResumeDarwin(ctx context.Context,
-	o Opener, agent, cmd, cwd string,
-) *exec.Cmd {
-	// For AppleScript-based terminals, build a single shell command
-	// that enters the requested directory and then runs the resume
-	// command. The caller passes the raw resume command without a
-	// leading `cd` so terminal-specific launchers only add it once.
-	shellCmd := resumeDarwinCommand(agent, cmd, cwd)
-	safe := escapeForAppleScript(shellCmd)
-
-	switch o.ID {
-	case "iterm2":
-		script := fmt.Sprintf(
-			`tell application "System Events"
-				set isRunning to (exists (processes whose name is "iTerm2"))
-			end tell
-			tell application "iTerm"
-				activate
-				if isRunning and (count of windows) > 0 then
-					tell current window
-						create tab with default profile
-					end tell
-				else
-					create window with default profile
-				end if
-				tell current window
-					tell current session
-						write text "%s"
-					end tell
-				end tell
-			end tell`, safe,
-		)
-		return consolewindow.CommandContext(ctx, "osascript", "-e", script)
-	case "terminal":
-		script := fmt.Sprintf(
-			`tell application "Terminal"
-				activate
-				do script "%s"
-			end tell`, safe,
-		)
-		return consolewindow.CommandContext(ctx, "osascript", "-e", script)
-	case "ghostty":
-		var args []string
-		if cwd != "" {
-			args = append(args, "--working-directory="+cwd)
-		}
-		args = append(args, "-e", "bash", "-c",
-			cmd+"; exec bash")
-		return macExecCommand(ctx, o.Bin, args...)
-	case "kitty":
-		var args []string
-		if cwd != "" {
-			args = append(args, "-d", cwd)
-		}
-		args = append(args, "bash", "-c", cmd+"; exec bash")
-		return macExecCommand(ctx, o.Bin, args...)
-	case "alacritty":
-		var args []string
-		if cwd != "" {
-			args = append(args, "--working-directory", cwd)
-		}
-		args = append(args, "-e", "bash", "-c",
-			cmd+"; exec bash")
-		return macExecCommand(ctx, o.Bin, args...)
-	case "wezterm":
-		args := []string{"start"}
-		if cwd != "" {
-			args = append(args, "--cwd", cwd)
-		}
-		args = append(args, "--", "bash", "-c",
-			cmd+"; exec bash")
-		return macExecCommand(ctx, o.Bin, args...)
-	default:
-		return nil
-	}
-}
-
-// ClaudeDesktop builds an exec.Cmd that opens a Claude Code
-// session in Claude Desktop via the claude:// URL scheme. The URL
-// format is claude://resume?session={id}&cwd={path}.
-func ClaudeDesktop(ctx context.Context, sessionID string, cwd string) *exec.Cmd {
-	u := "claude://resume?session=" + url.QueryEscape(sessionID)
-	if cwd != "" {
-		u += "&cwd=" + url.QueryEscape(cwd)
-	}
-	return consolewindow.CommandContext(ctx, "open", u)
 }

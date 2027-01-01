@@ -801,6 +801,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if !hosted && !database.ReadOnly() && cfg.AssetsMaxMB > 0 {
 		jobs = append(jobs, assetsCapJob(cfg.DataDir, cfg.AssetsMaxMB, database, srv))
 	}
+	if !hosted && !database.ReadOnly() && cfg.ToolPayloadRetentionDays > 0 {
+		jobs = append(jobs, toolPayloadRetentionJob(database, srv, idleTracker))
+	}
 	scheduler := poller.Start(ctx, jobs...)
 	codexCloudTrigger.scheduler.Store(scheduler)
 	defer func() {
@@ -995,6 +998,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		)
 	}
 	fmt.Printf("Database: %s\n", cfg.DBPath)
+	cli.ShowDesktopBetaNotice(cfg.DataDir, cfg.DisablePromo, os.Stdout, os.Stderr)
 
 	startTelemetryPings(ctx, telemetryReporter, cfg)
 	defer startSetupTelemetry(ctx, telemetryReporter, cfg, database, broadcaster)()

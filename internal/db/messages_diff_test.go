@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
@@ -385,15 +384,6 @@ func TestIdenticalRewriteWithoutObservationsPreservesToolSignals(t *testing.T) {
 			run: func(t *testing.T, d *db.DB, w db.SessionBatchWrite) {
 				t.Helper()
 				require.NoError(t, d.ReplaceSessionMessages(t.Context(), w.Session.ID, w.Messages))
-			},
-		},
-		{
-			name: "ReplaceSessionMessagesWithToolResultImages",
-			run: func(t *testing.T, d *db.DB, w db.SessionBatchWrite) {
-				t.Helper()
-				require.NoError(t, d.ReplaceSessionMessagesWithToolResultImages(
-					t.Context(), w.Session.ID, w.Messages, config.ToolResultImagesKeep,
-				))
 			},
 		},
 		{

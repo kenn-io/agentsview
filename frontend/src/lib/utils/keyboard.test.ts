@@ -165,7 +165,6 @@ describe("registerShortcuts", () => {
       if (fallback) resume.mockRejectedValue(new Error("offline"));
       else
         resume.mockResolvedValue({
-          launched: false,
           command:
             agent === "cursor"
               ? "cursor agent --resume abc-123"
@@ -176,7 +175,7 @@ describe("registerShortcuts", () => {
       await Promise.resolve();
       await Promise.resolve();
       if (agent === "unknown") expect(resume).not.toHaveBeenCalled();
-      else expect(resume).toHaveBeenCalledExactlyOnceWith({ id }, { command_only: true });
+      else expect(resume).toHaveBeenCalledExactlyOnceWith({ id }, {});
       if (expected) expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith(expected);
       else expect(copyToClipboard).not.toHaveBeenCalled();
     });
@@ -190,7 +189,7 @@ describe("registerShortcuts", () => {
     sessions.activeSessionId = id;
     const resume = vi
       .spyOn(SessionsService, "postApiV1SessionsByIdResume")
-      .mockResolvedValue({ launched: false, command: "" });
+      .mockResolvedValue({ command: "" });
     fireKey("c");
     await Promise.resolve();
     expect(resume).not.toHaveBeenCalled();
@@ -217,21 +216,6 @@ describe("registerShortcuts", () => {
       expect(ui.activeModal).toBe("commandPalette");
     });
 
-    it("leaves a running publish request on screen", () => {
-      ui.activeModal = "publish";
-      ui.publishPending = true;
-      try {
-        for (const init of [{ metaKey: true }, { ctrlKey: true }]) {
-          expect(fireCancelableKey("k", init).defaultPrevented).toBe(true);
-          expect(ui.activeModal).toBe("publish");
-        }
-      } finally {
-        ui.publishPending = false;
-      }
-      fireKey("k", { metaKey: true });
-      expect(ui.activeModal).toBe("commandPalette");
-    });
-
     it("should work with Ctrl+K", () => {
       fireKey("k", { ctrlKey: true });
       expect(ui.activeModal).toBe("commandPalette");
@@ -241,12 +225,6 @@ describe("registerShortcuts", () => {
   describe("Escape handling", () => {
     it("should close shortcuts modal on Escape", () => {
       ui.activeModal = "shortcuts";
-      fireKey("Escape");
-      expect(ui.activeModal).toBeNull();
-    });
-
-    it("should close publish modal on Escape", () => {
-      ui.activeModal = "publish";
       fireKey("Escape");
       expect(ui.activeModal).toBeNull();
     });
@@ -345,21 +323,6 @@ describe("registerShortcuts", () => {
       input.focus();
       fireCancelableKey("Escape");
       expect(sessions.selectedIds.size).toBe(1);
-    });
-  });
-
-  describe("Publish shortcut", () => {
-    it("opens publish modal with the active session target", () => {
-      sessions.activeSessionId = "sess-123";
-
-      fireKey("p");
-
-      expect(ui.activeModal).toBe("publish");
-      expect(ui.publishSecret).toBe(false);
-      expect(ui.publishTarget).toEqual({
-        kind: "session",
-        id: "sess-123",
-      });
     });
   });
 
@@ -1052,7 +1015,6 @@ describe("registerShortcuts", () => {
       },
     ];
     vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockResolvedValue({
-      launched: false,
       command: "claude --resume run:keyboard-session",
       cwd: "/tmp/project",
     });

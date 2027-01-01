@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db/conversationdb"
@@ -210,14 +211,33 @@ func TestRepositoryTouchScopeFailureRetriesSessionWrite(t *testing.T) {
 
 func TestRepositoryTouchesTranscriptPolicyWorkdir(t *testing.T) {
 	t.Parallel()
+	checkToolWorkdir(t, config.ArchiveContentTranscripts, 0)
+}
+
+func TestRepositoryTouchesExpiredPayloadWorkdir(t *testing.T) {
+	t.Parallel()
+	checkToolWorkdir(t, config.ArchiveContentFull, 30)
+}
+
+func checkToolWorkdir(t *testing.T, policy config.ArchiveContent, days int) {
+	t.Helper()
 	database := dbtest.OpenTestDB(t)
-	database.SetArchiveContent(config.ArchiveContentTranscripts)
+	database.SetArchiveContent(policy)
+	database.ToolPayloadRetentionDays = days
 	root := t.TempDir()
 	checkout := filepath.Join(root, "app")
 	require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
 	writer := newTestWriter(t, database, &Writer{Machine: "local"})
-	write := PendingWrite{Sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root}, Msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleAssistant, Content: "done", ToolCalls: []parser.ParsedToolCall{{ToolUseID: "call", ToolName: "read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":"file"}`, checkout)}}}}}
+	write := PendingWrite{
+		Sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root},
+		Msgs: []parser.ParsedMessage{{
+			Ordinal: 0, Timestamp: time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC), Role: parser.RoleAssistant, Content: "done",
+			ToolCalls: []parser.ParsedToolCall{{
+				ToolUseID: "call", ToolName: "read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":"file"}`, checkout),
+			}},
+		}},
+	}
 	outcome := writer.WriteBatchWithOutcome([]PendingWrite{write}, ModeDefault, true)
 	require.Zero(t, outcome.FailedSessions)
 	var input, raw sql.NullString

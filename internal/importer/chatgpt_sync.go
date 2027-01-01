@@ -322,7 +322,7 @@ func syncChatGPTConversation(ctx context.Context, store archivedb.Store, result 
 	keepChatGPTResultImages(&result, archived)
 	msgs := identityMessages(result.Session.ID, keepChatGPTArchivedRequests(store, result.Messages, archived))
 	keepArchivedChatGPTModels(msgs, archived)
-	_, canonical := canonicalChatGPTConversation(store, importedSession(result.Session), msgs, storeArchiveContent(store))
+	_, canonical := canonicalChatGPTConversation(store, importedSession(result.Session), msgs, archived)
 	if chatGPTToolsChanged(archived, canonical) {
 		status, err := replaceSyncedConversation(ctx, store, result, msgs, true)
 		if errors.Is(err, db.ErrReplaceUnchanged) {
@@ -483,10 +483,14 @@ func keepChatGPTPromptImages(incoming []parser.ParsedMessage, archived []db.Mess
 	}
 }
 
-// keepChatGPTArchivedRequests leaves an archived tool request as text under the
-// transcripts policy, which would drop the input of the call replacing it.
+// Keep the archived text when moving it into a tool input would discard it.
 func keepChatGPTArchivedRequests(store archivedb.Store, incoming []parser.ParsedMessage, archived []db.Message) []parser.ParsedMessage {
-	if storeArchiveContent(store) != config.ArchiveContentTranscripts {
+	transcripts := storeArchiveContent(store) == config.ArchiveContentTranscripts
+	var cutoff time.Time
+	if local, ok := store.(*archivedb.DB); ok {
+		cutoff = local.ToolPayloadCutoff(time.Now())
+	}
+	if !transcripts && cutoff.IsZero() {
 		return incoming
 	}
 	find := archivedChatGPTTurns(archived)
@@ -495,6 +499,9 @@ func keepChatGPTArchivedRequests(store archivedb.Store, incoming []parser.Parsed
 		stored, ok := find(message.Ordinal, string(message.Role), message.Timestamp.UTC().Format(time.RFC3339Nano))
 		if !ok || len(message.ToolCalls) == 0 || !chatGPTTextMoved(message.Content, message.PriorContent) ||
 			stored.Content == "" || db.CompletesText(stored.Content, message.Content) {
+			continue
+		}
+		if !transcripts && !db.ToolPayloadExpired(stored.Timestamp, cutoff) {
 			continue
 		}
 		// The request is the first call with an input. Delete it only if it is new.

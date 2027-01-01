@@ -583,7 +583,7 @@ filter to them with the project filter or browse them mixed in with your other
 sessions.
 
 Imported sessions support the same features as any other session: search,
-export, publish to Gist, insights, pinned messages, and analytics.
+export, insights, pinned messages, and analytics.
 
 ## Re-import an export file
 

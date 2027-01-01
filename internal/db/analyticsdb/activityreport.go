@@ -76,7 +76,7 @@ type activityReportBackend struct {
 
 func (b activityReportBackend) ActivityReportEvidence(ctx context.Context, q activity.Query) ([]activity.SessionMeta, error) {
 	start, end := ActivityReportRangeBoundsUTC(q)
-	sessions, _, err := b.activityReportSessionsFromWhere(ctx, b.Reader(), db.AnalyticsFilter{Timezone: b.filter.Timezone, IncludeSubagents: true, IncludeForks: true}, start, end, true)
+	sessions, _, err := b.activityReportSessionsFromWhere(ctx, b.Reader(), db.AnalyticsFilter{Timezone: b.filter.Timezone, IncludeSubagents: true, IncludeForks: true}, start, end, true, nil)
 	if err == nil && b.read != nil && !q.Partial {
 		for _, session := range sessions {
 			*b.read = append(*b.read, session.SessionID)
@@ -192,6 +192,7 @@ func (store *Analytics) BuildActivityReportArtifacts(
 	q activity.Query,
 	onProgress activity.ProgressFunc,
 ) (activity.CandidateArtifacts, error) {
+	ctx = db.WithShortRead(ctx)
 	f.IncludeSubagents = true
 	f.IncludeForks = true
 	held, err := store.AcquireBulkRead(ctx)
@@ -536,22 +537,67 @@ func sqliteSessionUsageRowLess(
 func (store *Analytics) activityReportSessions(
 	ctx context.Context, f db.AnalyticsFilter, rangeStartUTC, rangeEndUTC string,
 ) ([]activity.SessionMeta, []string, error) {
-	return store.ActivityReportSessionsFrom(
-		ctx, store.Reader(), f, rangeStartUTC, rangeEndUTC,
-	)
+	return store.activityReportSessionsFromWhere(ctx, store.Reader(), f, rangeStartUTC, rangeEndUTC, false, nil)
+}
+
+// Missing end times and late tool finishes need separate checks. Keep
+// each scan on its own index and release its read before starting the next.
+type reportingCandidateQuery struct {
+	query string
+	args  []any
+}
+
+func reportingSessionCandidates(start, end string) []reportingCandidateQuery {
+	const laterStart = `COALESCE(NULLIF(started_at, ''), created_at) >= ?`
+	const excludeLater = ` AND rowid NOT IN (SELECT rowid FROM sessions WHERE ` + laterStart + `)`
+	return []reportingCandidateQuery{
+		{`SELECT id FROM sessions WHERE ended_at >= ?` + excludeLater, []any{start, end}},
+		{`SELECT id FROM sessions WHERE ended_at IS NULL` + excludeLater, []any{end}},
+		{`SELECT id FROM sessions WHERE ended_at = ''` + excludeLater, []any{end}},
+		{`SELECT session_id FROM tool_result_events
+			WHERE source = 'tool_execution' AND status IN ('completed', 'errored')
+				AND timestamp IS NOT NULL AND timestamp >= ?
+				AND session_id NOT IN (SELECT id FROM sessions WHERE ` + laterStart + `)`, []any{start, end}},
+	}
+}
+
+func (store *Analytics) ReportingSessionCandidates(ctx context.Context, q db.SessionExportQuerier, start, end string) (map[string]bool, error) {
+	ids := make(map[string]bool)
+	for _, branch := range reportingSessionCandidates(start, end) {
+		rows, err := q.QueryContext(ctx, branch.query, branch.args...)
+		if err != nil {
+			return nil, fmt.Errorf("listing reporting sessions: %w", err)
+		}
+		part, err := db.ScanStrings(rows)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range part {
+			ids[id] = true
+		}
+	}
+	return ids, nil
 }
 
 func (store *Analytics) ActivityReportSessionsFrom(
 	ctx context.Context,
 	q db.SessionExportQuerier,
 	f db.AnalyticsFilter,
-	rangeStartUTC, rangeEndUTC string,
+	rangeStartUTC, rangeEndUTC string, ids []string,
 ) ([]activity.SessionMeta, []string, error) {
-	return store.activityReportSessionsFromWhere(ctx, q, f, rangeStartUTC, rangeEndUTC, false)
+	if len(ids) == 0 {
+		return nil, nil, nil
+	}
+	return store.activityReportSessionsFromWhere(ctx, q, f, rangeStartUTC, rangeEndUTC, false, ids)
 }
 
-func (store *Analytics) activityReportSessionsFromWhere(ctx context.Context, q db.SessionExportQuerier, f db.AnalyticsFilter, rangeStartUTC, rangeEndUTC string, onlySubagents bool) ([]activity.SessionMeta, []string, error) {
+func (store *Analytics) activityReportSessionsFromWhere(ctx context.Context, q db.SessionExportQuerier, f db.AnalyticsFilter, rangeStartUTC, rangeEndUTC string, onlySubagents bool, selected []string) ([]activity.SessionMeta, []string, error) {
 	where, args := activityReportSessionSelectionWhere(f, rangeStartUTC, rangeEndUTC)
+	if selected != nil {
+		ph, values := db.InPlaceholders(selected)
+		where += " AND s.id IN " + ph
+		args = append(args, values...)
+	}
 	launched := db.ActivityLaunchedSQL()
 	if onlySubagents {
 		where += " AND " + launched

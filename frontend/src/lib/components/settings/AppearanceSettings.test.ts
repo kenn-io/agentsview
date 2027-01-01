@@ -35,7 +35,6 @@ describe("AppearanceSettings", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     settings.chartPalette = "agentsview";
     settings.readOnly = false;
@@ -165,7 +164,6 @@ describe("AppearanceSettings", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" as const },
     };
     let finishPalette!: (value: typeof paletteResponse) => void;
     settingsService.putApiV1Settings.mockReturnValueOnce(
@@ -241,7 +239,6 @@ describe("AppearanceSettings", () => {
       port: 8080,
       read_only: false,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     const { getByRole } = render(AppearanceSettings);
 
@@ -263,7 +260,6 @@ describe("AppearanceSettings", () => {
       port: 8080,
       read_only: true,
       require_auth: false,
-      terminal: { mode: "auto" },
     });
     const { getByRole } = render(AppearanceSettings);
 

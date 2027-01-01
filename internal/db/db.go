@@ -81,11 +81,12 @@ const (
 	WalCheckpointRetryDelay = 250 * time.Millisecond
 	SQLiteCacheSizeKiB      = -8 * 1024
 	BulkReadSlots           = 3
+	ShortReadSlots          = 1
 	quickReadReserve        = 2
 	FTSSearchSlots          = 3
 	ContentScanSlots        = 3
 	ReadAheadSlots          = 16
-	readerMaxOpenConns      = BulkReadSlots + FTSSearchSlots + ContentScanSlots + quickReadReserve + ReadAheadSlots
+	readerMaxOpenConns      = BulkReadSlots + ShortReadSlots + FTSSearchSlots + ContentScanSlots + quickReadReserve + ReadAheadSlots
 	UsageCacheReaderConns   = 4
 	readerConnMaxIdleTime   = 5 * time.Minute
 )
@@ -335,9 +336,9 @@ type DB struct {
 	TrendsDisk           kept.Disk
 	trendsDiskOnce       sync.Once
 	heldFills            ReaderLane // analytics fills running past their requests
-	usageRollupMu        sync.Mutex
-	usageRollupReaders   int
-	usageRollupIdle      chan struct{}
+	usageRollups         holdGate
+	searchRepair         holdGate
+	searchRepairWriting  atomic.Bool
 	// Mu serializes writes. Hold it while you use Writer.
 	Mu        writerMutex
 	CompactMu sync.Mutex // serializes staged archive compactions
@@ -356,6 +357,8 @@ type DB struct {
 	blockedResultFilter   func([]Message) []Message
 	importedSignals       func(Session, []Message) (SessionSignalUpdate, []SecretFinding)
 	assetsDir             string
+	// ToolPayloadRetentionDays is fixed at open. Zero disables automatic expiry.
+	ToolPayloadRetentionDays int
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
 	// The immutable configuration snapshot is separate from archive rules.
@@ -418,6 +421,7 @@ type DB struct {
 	cjkFTSUnavailableLog sync.Once
 
 	BulkReads    ReaderLane
+	ShortReads   ReaderLane
 	FTSSearches  ReaderLane
 	ContentScans ReaderLane
 	ReadAheads   ReaderLane
@@ -837,33 +841,57 @@ func configureReaderPool(reader *sql.DB) {
 	reader.SetConnMaxIdleTime(readerConnMaxIdleTime)
 }
 
+type holdGate struct {
+	mu       sync.Mutex
+	holders  int
+	released chan struct{}
+}
+
+func (g *holdGate) hold() func() {
+	g.mu.Lock()
+	if g.holders == 0 {
+		g.released = make(chan struct{})
+	}
+	g.holders++
+	g.mu.Unlock()
+	return func() {
+		g.mu.Lock()
+		g.holders--
+		if g.holders == 0 {
+			close(g.released)
+			g.released = nil
+		}
+		g.mu.Unlock()
+	}
+}
+
+func (g *holdGate) idle() <-chan struct{} {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.released
+}
+
+// HoldSearchRepair pauses repair between batches until all changed paths are saved.
+func (db *DB) HoldSearchRepair() func() {
+	return db.searchRepair.hold()
+}
+
+// SearchRepairWriting reports whether a search index batch holds the writer.
+func (db *DB) SearchRepairWriting() bool {
+	return db.searchRepairWriting.Load()
+}
+
 // HoldUsageRollup lets the counter fill yield between batches while reads run.
 func (db *DB) HoldUsageRollup() func() {
-	db.usageRollupMu.Lock()
-	if db.usageRollupReaders == 0 {
-		db.usageRollupIdle = make(chan struct{})
-	}
-	db.usageRollupReaders++
-	db.usageRollupMu.Unlock()
-	return func() {
-		db.usageRollupMu.Lock()
-		db.usageRollupReaders--
-		if db.usageRollupReaders == 0 {
-			close(db.usageRollupIdle)
-		}
-		db.usageRollupMu.Unlock()
-	}
+	return db.usageRollups.hold()
 }
 
 func (db *DB) waitForUsageRollups(ctx context.Context) error {
 	for {
-		db.usageRollupMu.Lock()
-		if db.usageRollupReaders == 0 {
-			db.usageRollupMu.Unlock()
+		idle := db.usageRollups.idle()
+		if idle == nil {
 			return nil
 		}
-		idle := db.usageRollupIdle
-		db.usageRollupMu.Unlock()
 		select {
 		case <-idle:
 		case <-ctx.Done():
@@ -892,7 +920,7 @@ func (lane *ReaderLane) TryAcquire(size int) (func(), bool) {
 	}
 }
 
-func (lane *ReaderLane) acquire(ctx context.Context, size int, recordWait bool) (func(), error) {
+func (lane *ReaderLane) acquire(ctx context.Context, size int, recordWait bool, alternate chan struct{}) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -917,6 +945,8 @@ func (lane *ReaderLane) acquire(ctx context.Context, size int, recordWait bool) 
 	select {
 	case lane.Slots <- struct{}{}:
 		return func() { <-lane.Slots }, nil
+	case alternate <- struct{}{}:
+		return func() { <-alternate }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -945,16 +975,32 @@ func (db *DB) TryAcquireBulkRead() (func(), bool) {
 	return db.BulkReads.TryAcquire(BulkReadSlots)
 }
 
+type shortReadKey struct{}
+
+// WithShortRead lets a request use the short read lane when all bulk slots are busy.
+func WithShortRead(ctx context.Context) context.Context {
+	return context.WithValue(ctx, shortReadKey{}, true)
+}
+
 func (db *DB) AcquireBulkRead(ctx context.Context) (func(), error) {
-	return db.BulkReads.acquire(ctx, BulkReadSlots, true)
+	if ctx.Value(shortReadKey{}) == true {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if release, ok := db.TryAcquireBulkRead(); ok {
+			return release, nil
+		}
+		return db.ShortReads.acquire(ctx, ShortReadSlots, true, db.BulkReads.Slots)
+	}
+	return db.BulkReads.acquire(ctx, BulkReadSlots, true, nil)
 }
 
 func (db *DB) AcquireFTSLane(ctx context.Context) (func(), error) {
-	return db.FTSSearches.acquire(ctx, FTSSearchSlots, false)
+	return db.FTSSearches.acquire(ctx, FTSSearchSlots, false, nil)
 }
 
 func (db *DB) AcquireContentScanLane(ctx context.Context) (func(), error) {
-	return db.ContentScans.acquire(ctx, ContentScanSlots, true)
+	return db.ContentScans.acquire(ctx, ContentScanSlots, true, nil)
 }
 
 // TryHoldContentScanSlotForTest holds a content scan slot until released.
@@ -2872,6 +2918,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"tool_calls", "repository_touches",
 			"ALTER TABLE tool_calls ADD COLUMN repository_touches TEXT",
+		},
+		{
+			"tool_calls", "payload_stripped",
+			"ALTER TABLE tool_calls ADD COLUMN payload_stripped INTEGER",
 		},
 		{
 			"worktree_project_mappings", "layout",

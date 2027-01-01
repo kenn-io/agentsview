@@ -35,9 +35,23 @@ func (m *writerMutex) Lock() {
 	m.LockFrom(pcs[:runtime.Callers(2, pcs[:])])
 }
 
+// TryLock takes the lock only if nothing holds it.
+func (m *writerMutex) TryLock() bool {
+	if !m.mu.TryLock() {
+		return false
+	}
+	var pcs [8]uintptr
+	m.startHold(pcs[:runtime.Callers(2, pcs[:])])
+	return true
+}
+
 // LockFrom preserves the caller's stack when lockctx queues a helper goroutine.
 func (m *writerMutex) LockFrom(callers []uintptr) {
 	m.mu.Lock()
+	m.startHold(callers)
+}
+
+func (m *writerMutex) startHold(callers []uintptr) {
 	now := time.Now()
 	h := &writerHold{since: now, started: now, callers: callers, totals: make(map[string]time.Duration)}
 	m.state.Lock()

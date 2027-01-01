@@ -40,10 +40,8 @@ import (
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sessionwatch"
-	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/agentsview/internal/signals"
-	"go.kenn.io/agentsview/internal/stringutil"
-	"go.kenn.io/kit/consolewindow"
+	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/kit/textcut"
 )
 
@@ -79,11 +77,9 @@ func (s *Server) registerSessionRoutes() {
 	s.stream(group, http.MethodGet, "/events", "Watch server events", s.humaEvents)
 	s.raw(group, http.MethodGet, "/sessions/{id}/export", "Export session as HTML", "text/html", s.humaExportSession)
 	s.raw(group, http.MethodGet, "/sessions/{id}/md", "Export session as Markdown", "text/markdown", s.humaMarkdownSession)
-	s.post(group, "/sessions/{id}/publish", "Publish session", s.humaPublishSession)
-	s.post(group, "/sessions/{id}/resume", "Resume session", s.humaResumeSession)
+	s.post(group, "/sessions/{id}/resume", "Build session resume command", s.humaResumeSession)
 	s.get(group, "/sessions/{id}/directory", "Get session directory", s.humaGetSessionDir)
 	s.get(group, "/sessions/{id}/search", "Search within a session", s.humaSearchSession)
-	s.post(group, "/sessions/{id}/open", "Open session directory", s.humaOpenSession)
 	registerRoute(group, http.MethodPost, "/sessions/upload", "Upload a session export",
 		s.humaUploadSession, s.humaTimeout(), removeMultipartFiles)
 	s.patch(group, "/sessions/{id}/rename", "Rename session", s.humaRenameSession)
@@ -1049,43 +1045,17 @@ type sessionDirectoryResponse struct {
 	Path string `json:"path"`
 }
 
-type openRequest struct {
-	OpenerID string `json:"opener_id"`
-}
-
 // resumeRequest is the JSON body for POST /api/v1/sessions/{id}/resume.
 type resumeRequest struct {
-	SkipPermissions bool   `json:"skip_permissions,omitempty"`
-	ForkSession     bool   `json:"fork_session,omitempty"`
-	FromOrdinal     *int   `json:"from_ordinal,omitempty"`
-	CommandOnly     bool   `json:"command_only,omitempty"`
-	OpenerID        string `json:"opener_id,omitempty"`
+	SkipPermissions bool `json:"skip_permissions,omitempty"`
+	ForkSession     bool `json:"fork_session,omitempty"`
+	FromOrdinal     *int `json:"from_ordinal,omitempty"`
 }
 
 // resumeResponse is the JSON response for a resume request.
 type resumeResponse struct {
-	Launched bool   `json:"launched"`
-	Terminal string `json:"terminal,omitempty"`
-	Command  string `json:"command"`
-	Cwd      string `json:"cwd,omitempty"`
-	Error    string `json:"error,omitempty"`
-}
-
-type openSessionInput struct {
-	ID   string `path:"id" required:"true" doc:"Session ID"`
-	Body openRequest
-}
-
-type openSessionResponse struct {
-	Launched bool   `json:"launched"`
-	Opener   string `json:"opener"`
-	Path     string `json:"path"`
-}
-
-type publishSessionInput struct {
-	ID     string `path:"id" required:"true" doc:"Session ID"`
-	Secret bool   `query:"secret" doc:"Create a secret gist instead of a public one"`
-	Reveal bool   `query:"reveal" doc:"Publish unredacted secret values; localhost callers only"`
+	Command string `json:"command"`
+	Cwd     string `json:"cwd,omitempty"`
 }
 
 type renameSessionInput struct {
@@ -1135,14 +1105,6 @@ func (s *Server) sessionDirectoryOutput(
 	}, nil
 }
 
-// requireLocalHostActions rejects host actions in remote and copied archives.
-func (s *Server) requireLocalHostActions(ctx context.Context) error {
-	if s.db.ReadOnly() {
-		return apiError(http.StatusNotImplemented, "not available in remote mode")
-	}
-	return s.requireAttachedHostPaths(ctx)
-}
-
 // requireAttachedHostPaths rejects host actions in copied archives.
 func (s *Server) requireAttachedHostPaths(ctx context.Context) error {
 	detached, err := s.hostPathsDetached(ctx)
@@ -1177,109 +1139,6 @@ func (s *Server) resumeSession(ctx context.Context, id string) (*db.Session, err
 		return nil, apiError(http.StatusNotFound, "session not found")
 	}
 	return session, s.requireAttachedHostPaths(ctx)
-}
-
-func (s *Server) humaOpenSession(
-	ctx context.Context,
-	in *openSessionInput,
-) (*jsonOutput[openSessionResponse], error) {
-	if err := s.requireLocalHostActions(ctx); err != nil {
-		return nil, err
-	}
-	session, err := s.db.GetSessionFull(ctx, in.ID)
-	if err != nil {
-		return nil, internalError("open session lookup", err)
-	}
-	if session == nil || session.DeletedAt != nil {
-		return nil, apiError(http.StatusNotFound, "session not found")
-	}
-	projectDir := launch.ResolveSessionDir(session)
-	if projectDir == "" {
-		return nil, apiError(http.StatusBadRequest, "session has no project directory")
-	}
-	openers := s.detectOpeners()
-	var opener *launch.Opener
-	for i := range openers {
-		if openers[i].ID == in.Body.OpenerID {
-			opener = &openers[i]
-			break
-		}
-	}
-	if opener == nil {
-		return nil, apiError(http.StatusBadRequest,
-			fmt.Sprintf("opener %q not found", in.Body.OpenerID))
-	}
-	if err := launch.Open(ctx, *opener, projectDir); err != nil {
-		return nil, apiError(http.StatusInternalServerError, "failed to launch")
-	}
-	return &jsonOutput[openSessionResponse]{
-		Body: openSessionResponse{
-			Launched: true,
-			Opener:   opener.Name,
-			Path:     projectDir,
-		},
-	}, nil
-}
-
-// gistDescription names a published session by its project and the start of
-// its first prompt. Unless reveal is set, the prompt is masked. The stored
-// first prompt is a preview cut to 300 characters, so a long private key block
-// can lose its END line, and the detector needs that line to match the block.
-// The description therefore ends before any private key header that masking
-// left in place.
-func gistDescription(project string, firstMessage *string, reveal bool) string {
-	first := ""
-	if firstMessage != nil {
-		first = *firstMessage
-		if !reveal {
-			first = cutAtPrivateKeyHeader(secrets.Redact(first))
-		}
-		first = stringutil.TruncateRunes(first, 100, "...")
-	}
-	return fmt.Sprintf("Agent session: %s - %s", project, first)
-}
-
-// cutAtPrivateKeyHeader returns text up to its first "-----BEGIN ... PRIVATE
-// KEY-----" header, with trailing whitespace removed.
-func cutAtPrivateKeyHeader(text string) string {
-	const begin = "-----BEGIN "
-	for i := 0; ; {
-		j := strings.Index(text[i:], begin)
-		if j < 0 {
-			return text
-		}
-		start := i + j
-		i = start + len(begin)
-		name, _, closed := strings.Cut(text[i:], "-----")
-		if closed && strings.HasSuffix(name, "PRIVATE KEY") && !strings.Contains(name, "\n") {
-			return strings.TrimRight(text[:start], " \t\r\n")
-		}
-	}
-}
-
-func (s *Server) humaPublishSession(
-	ctx context.Context,
-	in *publishSessionInput,
-) (*jsonOutput[publish.PublishResponse], error) {
-	if err := requireLocalReveal(ctx, in.Reveal); err != nil {
-		return nil, err
-	}
-	token := s.githubToken(ctx, "github.com")
-	if token == "" {
-		return nil, apiError(http.StatusUnauthorized, "GitHub token not configured")
-	}
-	session, msgs, err := s.sessionWithMessages(ctx, in.ID, in.Reveal)
-	if err != nil {
-		return nil, err
-	}
-	htmlContent := publish.SessionHTML(session, msgs)
-	filename := session.Project + "-" + publish.FormatDateShort(session.StartedAt) + ".html"
-	description := gistDescription(session.Project, session.FirstMessage, in.Reveal)
-	resp, err := publish.HTMLGist(ctx, token, filename, description, htmlContent, !in.Secret)
-	if err != nil {
-		return nil, apiError(http.StatusBadGateway, err.Error())
-	}
-	return &jsonOutput[publish.PublishResponse]{Body: *resp}, nil
 }
 
 func (s *Server) humaRenameSession(
@@ -1406,7 +1265,15 @@ func (s *Server) humaRestoreSession(ctx context.Context,
 func (s *Server) humaPermanentDeleteSession(ctx context.Context,
 	in *idPathInput,
 ) (*noContentOutput, error) {
-	n, err := s.db.DeleteSessionIfTrashed(ctx, in.ID)
+	var n int64
+	err := s.tryArchiveWrite(ctx, func() error {
+		var err error
+		n, err = s.db.DeleteSessionIfTrashed(ctx, in.ID)
+		return err
+	})
+	if errors.Is(err, syncpkg.ErrSyncInProgress) {
+		return nil, apiError(http.StatusConflict, "another archive maintenance operation is already running")
+	}
 	if err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
@@ -1434,7 +1301,15 @@ func (s *Server) humaListTrash(
 func (s *Server) humaEmptyTrash(ctx context.Context,
 	_ *emptyInput,
 ) (*jsonOutput[emptyTrashResponse], error) {
-	count, err := s.db.EmptyTrash(ctx)
+	var count int
+	err := s.tryArchiveWrite(ctx, func() error {
+		var err error
+		count, err = s.db.EmptyTrash(ctx)
+		return err
+	})
+	if errors.Is(err, syncpkg.ErrSyncInProgress) {
+		return nil, apiError(http.StatusConflict, "another archive maintenance operation is already running")
+	}
 	if err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
@@ -1479,9 +1354,9 @@ type exportSessionInput struct {
 	Reveal bool   `query:"reveal" doc:"Export unredacted secret values; localhost callers only"`
 }
 
-// sessionWithMessages loads a session for HTML export or publishing. Unless
-// reveal is set, it masks detected secrets in the messages. Callers check
-// requireLocalReveal first.
+// sessionWithMessages loads a session for HTML export. Unless reveal is set,
+// it masks detected secrets in the messages. Callers check requireLocalReveal
+// first.
 func (s *Server) sessionWithMessages(
 	ctx context.Context,
 	id string,
@@ -1938,7 +1813,7 @@ func (s *Server) humaResumeSession(
 	}
 	req := in.Body
 	host, rawID := parser.StripHostPrefix(in.ID)
-	if host != "" && (!req.CommandOnly || req.FromOrdinal != nil) {
+	if host != "" && req.FromOrdinal != nil {
 		return nil, apiError(http.StatusBadRequest, "cannot resume remote session")
 	}
 	if session.Agent == "gemini" && session.RelationshipType == "subagent" {
@@ -1958,10 +1833,6 @@ func (s *Server) humaResumeSession(
 			return nil, apiError(http.StatusBadRequest,
 				"message-point fork requires fork_session")
 		}
-		if req.OpenerID != "" {
-			return nil, apiError(http.StatusBadRequest,
-				"message-point fork does not support opener_id")
-		}
 		if *req.FromOrdinal < 0 {
 			return nil, apiError(http.StatusBadRequest,
 				"from_ordinal must be non-negative")
@@ -1980,10 +1851,6 @@ func (s *Server) humaResumeSession(
 		if messageIdx < 0 {
 			return nil, apiError(http.StatusNotFound, "message not found")
 		}
-		if !req.CommandOnly && s.db.ReadOnly() {
-			return nil, apiError(http.StatusNotImplemented,
-				"session launch not available in remote mode")
-		}
 		before, complete, err := launch.MessagesBeforeFork(ctx, s.db, session, msgs)
 		if err != nil {
 			return nil, internalError("resume: parent message lookup failed", err)
@@ -1995,88 +1862,13 @@ func (s *Server) humaResumeSession(
 			return nil, internalError("resume: prompt render failed", err)
 		}
 		launchDir, _ := launch.ResolveResumePaths(session)
-		launchCmd := launch.ClaudeMessagePointLaunchCommand(
-			promptPath, req.SkipPermissions,
-		)
 		responseCmd := launch.ClaudeMessagePointResponseCommand(
 			promptPath, req.SkipPermissions, launchDir, runtime.GOOS,
 		)
-		if req.CommandOnly {
-			return &jsonOutput[resumeResponse]{
-				Body: resumeResponse{
-					Launched: false,
-					Command:  responseCmd,
-					Cwd:      launchDir,
-				},
-			}, nil
-		}
-		s.mu.RLock()
-		termCfg := s.cfg.Terminal
-		s.mu.RUnlock()
-		if termCfg.Mode == string(terminalModeClipboard) {
-			return &jsonOutput[resumeResponse]{
-				Body: resumeResponse{
-					Launched: false,
-					Command:  responseCmd,
-					Cwd:      launchDir,
-				},
-			}, nil
-		}
-		detectCwd := launchDir
-		if termCfg.Mode == string(terminalModeAuto) {
-			detectCwd = launch.ResumeLaunchCwd(
-				session.Agent, "auto", runtime.GOOS, launchDir,
-			)
-		}
-		termCmd := launchCmd
-		if launch.WindowsDefaultTerminal(runtime.GOOS, termCfg) {
-			termCmd = launch.ClaudeMessagePointWindowsScript(
-				promptPath, req.SkipPermissions, launchDir,
-			)
-		}
-		termBin, termArgs, termName, termErr := launch.DetectTerminal(
-			termCmd, detectCwd, termCfg,
-		)
-		if termErr != nil {
-			log.Printf("resume: terminal detection failed: %v", termErr)
-			return &jsonOutput[resumeResponse]{
-				Body: resumeResponse{
-					Launched: false,
-					Command:  responseCmd,
-					Cwd:      launchDir,
-					Error:    "no_terminal_found",
-				},
-			}, nil
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		// A resumed terminal belongs to the user and outlives this request.
-		proc := consolewindow.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
-		proc.Stdout = nil
-		proc.Stderr = nil
-		proc.Stdin = nil
-		if detectCwd != "" {
-			proc.Dir = detectCwd
-		}
-		if err := proc.Start(); err != nil {
-			log.Printf("resume: launch failed via %s: %v", termName, err)
-			return &jsonOutput[resumeResponse]{
-				Body: resumeResponse{
-					Launched: false,
-					Command:  responseCmd,
-					Cwd:      launchDir,
-					Error:    "launch_failed",
-				},
-			}, nil
-		}
-		go func() { _ = proc.Wait() }()
 		return &jsonOutput[resumeResponse]{
 			Body: resumeResponse{
-				Launched: true,
-				Terminal: termName,
-				Command:  responseCmd,
-				Cwd:      launchDir,
+				Command: responseCmd,
+				Cwd:     launchDir,
 			},
 		}, nil
 	}
@@ -2092,12 +1884,8 @@ func (s *Server) humaResumeSession(
 		return nil, apiError(http.StatusBadRequest,
 			"Claude Code cannot resume a subagent; resume the session that started it")
 	}
-	if err := antigravityResumeError(session, host, rawID, req.CommandOnly && s.db.ReadOnly()); err != nil {
+	if err := antigravityResumeError(session, host, rawID, s.db.ReadOnly()); err != nil {
 		return nil, err
-	}
-	if s.db.ReadOnly() && !req.CommandOnly {
-		return nil, apiError(http.StatusNotImplemented,
-			"session launch not available in remote mode")
 	}
 	if s.transcriptGone(ctx, session, host) {
 		return nil, apiErrorWithCode(http.StatusConflict,
@@ -2140,9 +1928,8 @@ func (s *Server) humaResumeSession(
 		}
 		return cmd
 	}
-	cmd := buildCmd(launch.ShellQuote)
 	// Users paste the copied command on the recording machine, so it uses that machine's shell.
-	responseCmd := cmd
+	responseCmd := buildCmd(launch.ShellQuote)
 	sourcePath := ""
 	if session.FilePath != nil {
 		sourcePath = strings.TrimPrefix(*session.FilePath, host+":")
@@ -2160,81 +1947,10 @@ func (s *Server) humaResumeSession(
 			responseCmd = launch.CommandWithCwd(responseCmd, launchDir)
 		}
 	}
-	if req.CommandOnly {
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: false,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-			},
-		}, nil
-	}
-	if req.OpenerID != "" {
-		return s.humaResumeWithOpener(ctx, session, rawID, cmd, responseCmd, launchDir, req)
-	}
-	s.mu.RLock()
-	termCfg := s.cfg.Terminal
-	s.mu.RUnlock()
-	if termCfg.Mode == string(terminalModeClipboard) {
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: false,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-			},
-		}, nil
-	}
-	detectCwd := launchDir
-	if termCfg.Mode == string(terminalModeAuto) {
-		detectCwd = launch.ResumeLaunchCwd(
-			session.Agent, "auto", runtime.GOOS, launchDir,
-		)
-	}
-	termCmd := cmd
-	if launch.WindowsDefaultTerminal(runtime.GOOS, termCfg) {
-		termCmd = buildCmd(shellquote.PowerShell)
-	}
-	termBin, termArgs, termName, termErr := launch.DetectTerminal(termCmd, detectCwd, termCfg)
-	if termErr != nil {
-		log.Printf("resume: terminal detection failed: %v", termErr)
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: false,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-				Error:    "no_terminal_found",
-			},
-		}, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	// A resumed terminal belongs to the user and outlives this request.
-	proc := consolewindow.CommandContext(context.WithoutCancel(ctx), termBin, termArgs...)
-	proc.Stdout = nil
-	proc.Stderr = nil
-	proc.Stdin = nil
-	if detectCwd != "" {
-		proc.Dir = detectCwd
-	}
-	if err := proc.Start(); err != nil {
-		log.Printf("resume: terminal start failed: %v", err)
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: false,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-				Error:    "terminal_launch_failed",
-			},
-		}, nil
-	}
-	go func() { _ = proc.Wait() }()
 	return &jsonOutput[resumeResponse]{
 		Body: resumeResponse{
-			Launched: true,
-			Terminal: termName,
-			Command:  responseCmd,
-			Cwd:      launchDir,
+			Command: responseCmd,
+			Cwd:     launchDir,
 		},
 	}, nil
 }
@@ -2277,120 +1993,6 @@ func antigravityResumeError(session *db.Session, host, rawID string, mirrorCopy 
 		}
 	}
 	return nil
-}
-
-func (s *Server) humaResumeWithOpener(ctx context.Context,
-	session *db.Session,
-	rawID string,
-	cmd string,
-	responseCmd string,
-	launchDir string,
-	req resumeRequest,
-) (*jsonOutput[resumeResponse], error) {
-	openerID := req.OpenerID
-	openers := s.detectOpeners()
-	var opener *launch.Opener
-	for i := range openers {
-		if openers[i].ID == openerID {
-			opener = &openers[i]
-			break
-		}
-	}
-	if opener == nil {
-		return nil, apiError(http.StatusBadRequest,
-			fmt.Sprintf("opener %q not found", openerID))
-	}
-	if opener.ID == "claude-desktop" {
-		if session.Agent != "claude" {
-			return nil, apiError(http.StatusBadRequest,
-				"Claude Desktop resume only supports Claude sessions")
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		proc := launch.ClaudeDesktop(context.WithoutCancel(ctx), launch.ResumeCLISessionID(session.Agent, rawID), launchDir)
-		if err := proc.Start(); err != nil {
-			log.Printf("resume: Claude Desktop launch failed: %v", err)
-			return &jsonOutput[resumeResponse]{
-				Body: resumeResponse{
-					Launched: false,
-					Command:  responseCmd,
-					Cwd:      launchDir,
-					Error:    "desktop_launch_failed",
-				},
-			}, nil
-		}
-		go func() { _ = proc.Wait() }()
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: true,
-				Terminal: opener.Name,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-			},
-		}, nil
-	}
-	openerCwd := launch.ResumeLaunchCwd(
-		session.Agent, opener.ID, runtime.GOOS, launchDir,
-	)
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if opener.ID == launch.RexOpenerID {
-		// The Rex server owns the window, so no process outlives this request.
-		err := launch.ResumeInRex(ctx, launch.RunCommand, opener.Bin,
-			launch.ResumeCLISessionID(session.Agent, rawID), cmd, openerCwd, req.ForkSession)
-		if err != nil {
-			log.Printf("resume: Rex launch failed: %v", err)
-			return &jsonOutput[resumeResponse]{
-				Body: resumeResponse{
-					Launched: false,
-					Command:  responseCmd,
-					Cwd:      launchDir,
-					Error:    "terminal_launch_failed",
-				},
-			}, nil
-		}
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: true,
-				Terminal: opener.Name,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-			},
-		}, nil
-	}
-	proc := launch.ResumeInOpener(context.WithoutCancel(ctx), *opener, session.Agent, cmd, openerCwd)
-	if proc == nil {
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: false,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-				Error:    "unsupported_opener",
-			},
-		}, nil
-	}
-	if err := proc.Start(); err != nil {
-		log.Printf("resume: opener start failed: %v", err)
-		return &jsonOutput[resumeResponse]{
-			Body: resumeResponse{
-				Launched: false,
-				Command:  responseCmd,
-				Cwd:      launchDir,
-				Error:    "terminal_launch_failed",
-			},
-		}, nil
-	}
-	go func() { _ = proc.Wait() }()
-	return &jsonOutput[resumeResponse]{
-		Body: resumeResponse{
-			Launched: true,
-			Terminal: opener.Name,
-			Command:  responseCmd,
-			Cwd:      launchDir,
-		},
-	}, nil
 }
 
 func (s *Server) humaFileReferences(ctx context.Context, in *idPathInput) (*jsonOutput[service.FileReferencesResult], error) {

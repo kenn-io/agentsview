@@ -27,23 +27,6 @@ func (store *Source) HasTrashedSessionByFilePath(ctx context.Context, path, agen
 	return n == 1
 }
 
-// ClearSessionSourceMissing clears source-missing state after its replacement
-// session row, messages, usage events, and data version have all been persisted
-// successfully. User trash is never affected.
-func (store *Source) ClearSessionSourceMissing(ctx context.Context, id string) error {
-	store.Mu.Lock()
-	defer store.Mu.Unlock()
-	_, err := store.Writer().Exec(ctx, `
-		UPDATE sessions
-		SET source_missing_at = NULL,
-		    local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		WHERE id = ? AND source_missing_at IS NOT NULL`, id)
-	if err != nil {
-		return fmt.Errorf("clearing source-missing state for session %s: %w", id, err)
-	}
-	return nil
-}
-
 // GetSessionFileInfo returns file_size and file_mtime for a session. Used for
 // fast skip checks during sync. Missing sources are excluded so an identical
 // source restoration cannot be mistaken for fresh.

@@ -66,8 +66,9 @@ func (w *Writer) RecomputeSignalsFromDBWithHook(
 				"loading messages %s: %w", sessionID, err,
 			)
 		}
-		projectedSession, msgs := w.DB.ProjectSessionForStorage(*sess, msgs)
-		// Offsets must index the saved text, so no image policy applies here.
+		// Honor an explicit archive restriction immediately. Age alone
+		// must not hide findings in tool results still in the archive.
+		projectedSession, msgs := db.ProjectSessionForStoragePolicy(*sess, msgs, w.DB.ArchiveContent())
 		update, findings := ComputeSignalsAndSecrets(projectedSession, msgs)
 		heapBytes := recomputeHeapBytes(msgs, findings)
 		var state db.SessionSignalState

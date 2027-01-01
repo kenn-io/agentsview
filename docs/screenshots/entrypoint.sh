@@ -4,6 +4,7 @@ umask 077
 
 export AGENTSVIEW_TELEMETRY_ENABLED=0
 export AGENTSVIEW_NO_DAEMON=1
+export KENN_NO_PROMO=1
 export AGENTSVIEW_DATA_DIR=/state/sqlite
 export TZ=UTC
 APP=/application/agentsview

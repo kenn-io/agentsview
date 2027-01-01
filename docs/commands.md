@@ -1507,9 +1507,9 @@ payloads. For export and remote-backend limits, see
 
 If a session transaction fails after writing assets, its rows stay unchanged
 while complete, unreferenced asset files remain on disk. Retrying migration
-reuses matching files, and there is no automatic cleanup of unreferenced
-assets. Both `db migrate --images` and `db strip --images` report the sessions
-that committed before a later failure.
+reuses matching files until [image cleanup](/docs/data/#ingest-time-image-offload)
+removes them. Both `db migrate --images` and `db strip --images` report the
+sessions that committed before a later failure.
 
 JPEG assets now use `.jpg` filenames, including `.jpeg` files copied from chat
 imports. Existing `asset://<hash>.jpeg` references still resolve, though
@@ -2862,7 +2862,8 @@ only messages containing every word and, exactly as written, every quoted phrase
 `matched_words` counts every word, stop words included. On PostgreSQL and ClickHouse, such a search matches exact
 text only. Pass repeatable `--exclude-session <id>` to drop matches from those sessions before `--limit`.
 While the embedding index is unavailable, hybrid returns keyword matches with
-a note. You can scope semantic and hybrid results with
+a note. Use `--hybrid --require-both` to wait for both lookups or get an error.
+You can scope semantic and hybrid results with
 `--scope top|all|subordinate`, defaulting to `all`, to include or exclude
 sidechain and subagent content; see
 [Semantic Search](/docs/semantic-search/#scoping-results-scope). HTTP and MCP
@@ -3047,8 +3048,8 @@ ______________________________________________________________________
 
 ### `agentsview agent setup`
 
-Install the conversation search skill, a SessionStart hook, and the focused
-MCP profile for installed Claude Code and Codex clients:
+Install the conversation search skill, a SessionStart hook, and the full
+MCP server entry for installed Claude Code and Codex clients:
 
 ```bash
 agentsview agent setup [--agent claude|codex]... [--check] [--replace] [--force] [--mcp=false] [--print] [--format json]
@@ -3660,8 +3661,9 @@ agentsview help
 | `AGENTSVIEW_CLICKHOUSE_URL`           |                                                                                 | ClickHouse connection URL for the default target                                                                |
 | `AGENTSVIEW_CLICKHOUSE_DATABASE`      | `agentsview`                                                                    | ClickHouse database name for the default target                                                                 |
 | `AGENTSVIEW_CLICKHOUSE_MACHINE`       |                                                                                 | Machine name for ClickHouse push                                                                                |
-| `AGENTSVIEW_GITHUB_TOKEN`             |                                                                                 | GitHub token used for local Gist publishing fallback and `agentsview report stats` PR aggregation               |
+| `AGENTSVIEW_GITHUB_TOKEN`             |                                                                                 | GitHub token used for local Outcomes pull-request totals and `agentsview report stats` PR aggregation           |
 | `AGENTSVIEW_DISABLE_UPDATE_CHECK`     |                                                                                 | Set to `1` to disable the update check                                                                          |
+| `KENN_NO_PROMO` | | Set to `1` to never show the one-time Kenn app notice |
 | `AGENTSVIEW_ARCHIVE_CONTENT`          | `full`                                                                          | Archive storage policy when `config.toml` sets none: `full`, `transcripts`, or `usage`                          |
 | `AGENTSVIEW_PUSH_TOKEN`               |                                                                                 | Default receiver bearer token for `agentsview push` (overridable with `--token-env` or `--token-file`)          |
 | `AGENTSVIEW_RAW_SYNC_HOSTED`          |                                                                                 | Boolean override for `[raw_sync] hosted` to stop local derivation while keeping `source raw` uploads running    |

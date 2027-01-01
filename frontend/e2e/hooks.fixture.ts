@@ -96,7 +96,6 @@ export async function installHooksFixture(page: Page) {
         read_only: false,
         require_auth: false,
         session_providers: [],
-        terminal: { mode: "auto" },
         tool_result_images: "keep",
         zoom_level: 100,
       };

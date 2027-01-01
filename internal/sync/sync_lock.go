@@ -1,7 +1,9 @@
 package sync
 
 import (
+	"context"
 	"runtime"
+	"slices"
 	"strings"
 	gosync "sync"
 	"sync/atomic"
@@ -45,17 +47,17 @@ type syncLockWaiter struct {
 	suspended bool
 }
 
-func (l *engineSyncLock) Lock() { l.lock(false) }
+func (l *engineSyncLock) Lock() { _ = l.lock(context.Background(), false) }
 
-func (l *engineSyncLock) LockLive() { l.lock(true) }
+func (l *engineSyncLock) LockLive() { _ = l.lock(context.Background(), true) }
 
-func (l *engineSyncLock) lock(live bool) {
+func (l *engineSyncLock) lock(ctx context.Context, live bool) error {
 	l.state.Lock()
 	if !l.locked {
 		l.locked = true
 		l.state.Unlock()
 		l.registerOwner()
-		return
+		return nil
 	}
 	turn := make(chan struct{})
 	waiter := syncLockWaiter{turn: turn, live: live}
@@ -80,10 +82,24 @@ func (l *engineSyncLock) lock(live bool) {
 		}
 	}
 	l.state.Unlock()
-	<-turn
-	// The previous holder cleared its registration before handing over, so a
-	// waiting sync may briefly observe no owner until this one registers.
-	l.registerOwner()
+	select {
+	case <-turn:
+		l.registerOwner()
+		return nil
+	case <-ctx.Done():
+		l.state.Lock()
+		for i, queued := range l.queue {
+			if queued.turn == turn {
+				l.queue = slices.Delete(l.queue, i, i+1)
+				l.state.Unlock()
+				return ctx.Err()
+			}
+		}
+		l.state.Unlock()
+		// Unlock handed us the lock before we could leave the queue.
+		l.Unlock()
+		return ctx.Err()
+	}
 }
 
 // TryLock takes the lock only when it is free and nobody is queued for it, so

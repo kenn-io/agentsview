@@ -10,7 +10,6 @@ func (s *Server) registerTypedAPIRoutes() {
 	s.registerSessionRoutes()
 	s.registerCommitRoutes()
 	s.registerSessionAnnotationRoutes()
-	s.registerOpenersRoutes()
 	s.registerAnalyticsRoutes()
 	s.registerActivityRoutes()
 	s.registerDataRoutes()

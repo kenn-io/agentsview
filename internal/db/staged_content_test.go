@@ -334,7 +334,7 @@ func TestReplaceSessionContentStagedIdenticalPublishRefreshesDerivedState(
 	require.Equal(t, "fresh-rules", findingRules)
 }
 
-func TestReplaceSessionContentStagedWithCheckpointUsesPrefixedSessionID(t *testing.T) {
+func TestWriteSessionBatchStagedWithCheckpointUsesPrefixedSessionID(t *testing.T) {
 	t.Parallel()
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "staged-prefix.db"))
 	require.NoError(t, err)
@@ -386,13 +386,14 @@ func TestReplaceSessionContentStagedWithCheckpointUsesPrefixedSessionID(t *testi
 		HashState: []byte("state"),
 	}
 
-	err = database.ReplaceSessionContentStagedWithCheckpoint(
-		t.Context(), storedID, msgs, staged,
+	err = database.WriteSessionBatchStaged(t.Context(), db.SessionBatchWrite{
+		Session:  db.Session{ID: storedID, Agent: "codex", Project: "project", Machine: "local", MessageCount: 1},
+		Messages: msgs, Checkpoint: cp, CheckpointBlobs: blobs, ReplaceMessages: true,
+	}, staged,
 		map[string]bool{},
 		func(map[string]db.StagedToolVerdict) (db.SessionSignalUpdate, []db.SecretFinding, error) {
 			return db.SessionSignalUpdate{}, nil, nil
 		},
-		cp, blobs,
 	)
 	require.NoError(t, err)
 

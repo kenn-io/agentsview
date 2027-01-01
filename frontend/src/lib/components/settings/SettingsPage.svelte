@@ -21,7 +21,6 @@
   import AgentDirSettings from "./AgentDirSettings.svelte";
   import SyncSettings from "./SyncSettings.svelte";
   import DateRangeSettings from "./DateRangeSettings.svelte";
-  import TerminalSettings from "./TerminalSettings.svelte";
   import EmbeddingsSettings from "./EmbeddingsSettings.svelte";
   import RecallSettings from "./RecallSettings.svelte";
   import PrivacyStorageSettings from "./PrivacyStorageSettings.svelte";
@@ -32,7 +31,6 @@
   import LoadingState from "../shared/LoadingState.svelte";
   import { movedSettingsPanels, settingsPanels } from "./settingsPanels.js";
 
-  let terminal: TerminalSettings | undefined = $state();
   let active = $derived(
     movedSettingsPanels.get(router.params.panel ?? "") ?? router.params.panel ?? "appearance",
   );
@@ -151,9 +149,8 @@
                 <AppearanceSettings />
               {:else if meta.id === "general"}
                 <div class="panel-stack">
-                  <LanguageSettings beforeChange={() => terminal?.handOffDraft()} />
+                  <LanguageSettings />
                   <DateRangeSettings />
-                  <TerminalSettings bind:this={terminal} />
                 </div>
               {:else if meta.id === "agent-directories"}
                 <AgentDirSettings />

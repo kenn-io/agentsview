@@ -294,6 +294,7 @@ func runDaemonStart(ctx context.Context, w io.Writer, deps DaemonCommandDeps) er
 			}
 		}
 		writeDaemonStartResult(w, BackgroundLaunchResult{Runtime: incumbent}, false)
+		cli.ShowDesktopBetaNotice(cfg.DataDir, cfg.DisablePromo, w, os.Stderr)
 		return nil
 	}
 	if deps.IsStarting(ctx, cfg.DataDir) {
@@ -329,6 +330,7 @@ func runDaemonStart(ctx context.Context, w io.Writer, deps DaemonCommandDeps) er
 	// the child identity; keep the completion output to the result line.
 	result.LogPath = ""
 	writeDaemonStartResult(w, result, false)
+	cli.ShowDesktopBetaNotice(cfg.DataDir, cfg.DisablePromo, w, os.Stderr)
 	return nil
 }
 
@@ -723,7 +725,7 @@ func RunDaemonStop(ctx context.Context, w io.Writer, deps DaemonCommandDeps) err
 		fmt.Fprintln(w, "agentsview daemon is not running.")
 		return nil
 	}
-	return stopWritableDaemonRecordsSafely(w, cfg, records, daemonStopOperations{
+	return stopWritableDaemonRecordsSafely(ctx, w, cfg, records, daemonStopOperations{
 		confirmed: deps.StopTargetConfirmed,
 		stop:      deps.StopProcess,
 		cleanup:   deps.StopCaddy,
@@ -799,16 +801,11 @@ func runDaemonRestartWithPolicy(
 	}
 	wasRunning := len(records) > 0
 	if wasRunning {
-		if err := stopWritableDaemonRecordsSafely(w, cfg, records, daemonStopOperations{
+		if err := stopWritableDaemonRecordsSafely(ctx, w, cfg, records, daemonStopOperations{
 			confirmed: deps.StopTargetConfirmed,
 			stop:      deps.StopProcess,
 			cleanup:   deps.StopCaddy,
 		}); err != nil {
-			return fmt.Errorf("daemon restart: %w", err)
-		}
-	}
-	if wasRunning {
-		if err := runtimestate.WaitForStoppedDaemonWriter(ctx, cfg); err != nil {
 			return fmt.Errorf("daemon restart: %w", err)
 		}
 	}

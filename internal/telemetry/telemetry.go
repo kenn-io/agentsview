@@ -12,23 +12,25 @@ import (
 )
 
 const (
-	EnabledEnv            = "AGENTSVIEW_TELEMETRY_ENABLED"
-	GenericEnabledEnv     = kittelemetry.GenericEnabledEnv
-	EventDaemonActive     = "daemon_active"
-	EventSetupFinished    = "setup_finished"
-	EventAppOpened        = "app_opened"
-	EventVisitEnded       = "visit_ended"
-	EventScreenViewed     = "screen_viewed"
-	EventSearchRun        = "search_run"
-	EventSearchEmpty      = "search_empty"
-	EventErrorShown       = "error_shown"
-	EventSyncFailed       = "sync_failed"
-	EventSessionViewed    = "session_viewed"
-	EventExportRun        = "export_run"
-	EventInsightGenerated = "insight_generated"
-	EventAnalyticsViewed  = "analytics_viewed"
-	application           = "agentsview"
-	envPrefix             = "AGENTSVIEW"
+	EnabledEnv             = "AGENTSVIEW_TELEMETRY_ENABLED"
+	GenericEnabledEnv      = kittelemetry.GenericEnabledEnv
+	EventDaemonActive      = "daemon_active"
+	EventSetupFinished     = "setup_finished"
+	EventAppOpened         = "app_opened"
+	EventVisitEnded        = "visit_ended"
+	EventScreenViewed      = "screen_viewed"
+	EventSearchRun         = "search_run"
+	EventSearchEmpty       = "search_empty"
+	EventErrorShown        = "error_shown"
+	EventSyncFailed        = "sync_failed"
+	EventSessionViewed     = "session_viewed"
+	EventExportRun         = "export_run"
+	EventInsightGenerated  = "insight_generated"
+	EventAnalyticsViewed   = "analytics_viewed"
+	EventBetaNoticeShown   = "beta_notice_shown"
+	EventBetaNoticeClicked = "beta_notice_clicked"
+	application            = "agentsview"
+	envPrefix              = "AGENTSVIEW"
 )
 
 var ErrUnsupportedEvent = kittelemetry.ErrUnsupportedEvent
@@ -174,6 +176,8 @@ func allowedEventOptions(opts Options) []kittelemetry.Option {
 		kittelemetry.WithAllowedEvent(EventSetupFinished),
 		kittelemetry.WithAllowedEvent(EventAppOpened),
 		kittelemetry.WithAllowedEvent(EventSearchEmpty),
+		kittelemetry.WithAllowedEvent(EventBetaNoticeShown),
+		kittelemetry.WithAllowedEvent(EventBetaNoticeClicked),
 		kittelemetry.WithAllowedEvent(EventErrorShown, kittelemetry.RequireProperty("kind", outcomeValues("search", "session", "insight", "analytics", "export", "other"))),
 		kittelemetry.WithAllowedEvent(EventSyncFailed, kittelemetry.RequireProperty("reason", outcomeValues("request", "sign_in_required", "browser_extension", "already_running", "other"))),
 		kittelemetry.WithAllowedEvent(EventVisitEnded,

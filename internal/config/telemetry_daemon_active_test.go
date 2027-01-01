@@ -210,7 +210,7 @@ func TestTelemetryClaimsDoNotBlockConfigSaves(t *testing.T) {
 					saved <- err
 					return
 				}
-				saved <- cfg.SaveTerminalConfig(TerminalConfig{Mode: "clipboard"})
+				saved <- cfg.SaveGithubToken("saved-token")
 			}()
 			select {
 			case err := <-saved:
@@ -221,7 +221,7 @@ func TestTelemetryClaimsDoNotBlockConfigSaves(t *testing.T) {
 			<-savesDone
 			cfg := readConfigFile(t, dir)
 			assert.Equal(t, ChartPaletteMatplotlib, cfg.ChartPalette)
-			assert.Equal(t, "clipboard", cfg.Terminal.Mode)
+			assert.Equal(t, "saved-token", cfg.GithubToken)
 			releaseSend()
 			<-claimDone
 			if tc.waitForReader {

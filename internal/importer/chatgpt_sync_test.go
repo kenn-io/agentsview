@@ -83,9 +83,18 @@ func TestChatGPTRecoverToolRequests(t *testing.T) {
 	}
 }
 
-// The transcripts policy drops tool inputs, so an archived request stays as text.
 func TestChatGPTTranscriptsKeepsArchivedRequest(t *testing.T) {
 	t.Parallel()
+	checkChatGPTArchivedRequest(t, config.ArchiveContentTranscripts, 0)
+}
+
+func TestChatGPTToolPayloadRetentionKeepsArchivedRequest(t *testing.T) {
+	t.Parallel()
+	checkChatGPTArchivedRequest(t, config.ArchiveContentFull, 30)
+}
+
+func checkChatGPTArchivedRequest(t *testing.T, policy config.ArchiveContent, days int) {
+	t.Helper()
 	const id = "chatgpt:" + chatGPTSyncID
 	for _, tc := range []struct {
 		name, recipient, input string
@@ -117,7 +126,8 @@ func TestChatGPTTranscriptsKeepsArchivedRequest(t *testing.T) {
 			t.Run(tc.name+"/"+mode, func(t *testing.T) {
 				t.Parallel()
 				f := newChatGPTReplaceFixture(t, conv(tc.archivedCall))
-				f.d.SetArchiveContent(config.ArchiveContentTranscripts)
+				f.d.SetArchiveContent(policy)
+				f.d.ToolPayloadRetentionDays = days
 				before, err := f.d.GetAllMessages(t.Context(), id)
 				require.NoError(t, err)
 				require.Len(t, before, 2)
@@ -1573,6 +1583,87 @@ func TestSyncChatGPTUpdatesArchivedToolCalls(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, pins, 1)
 			assert.Equal(t, 1, pins[0].Ordinal)
+		})
+	}
+}
+
+func TestSyncChatGPTModelAfterToolPayloadExpiry(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	d.ToolPayloadRetentionDays = 30
+	ctx := t.Context()
+	body := chatGPTChainConvID(chatGPTSyncID, chatGPTNodeSpec{"user", "text", "Plan lunch"},
+		chatGPTNodeSpec{"assistant", "code", "lunch"})
+	body = strings.Replace(body, `"content":{"content_type":"code"`, `"recipient":"web","content":{"content_type":"code"`, 1)
+	for i := range 3 {
+		result, err := webchat.ParseChatGPTConversation([]byte(strings.Trim(body, "[]")))
+		require.NoError(t, err)
+		require.Len(t, result.Messages, 2)
+		if i > 0 {
+			d.ToolPayloadRetentionDays = 0
+			result.Messages[1].Model = "model-a"
+		}
+		_, err = syncChatGPTConversation(ctx, d, result)
+		require.NoError(t, err)
+		rows, err := d.GetAllMessages(ctx, result.Session.ID)
+		require.NoError(t, err)
+		require.Len(t, rows, 2)
+		require.Len(t, rows[1].ToolCalls, 1)
+		assert.Empty(t, rows[1].ToolCalls[0].InputJSON)
+		assert.Empty(t, replacedCopies(t, d, result.Session.ID))
+		if i > 0 {
+			assert.Equal(t, "model-a", rows[1].Model)
+		}
+	}
+}
+
+func TestSyncChatGPTAppendAfterToolPayloadExpiry(t *testing.T) {
+	t.Parallel()
+	for _, days := range []int{30, 0} {
+		t.Run(fmt.Sprintf("retention=%d", days), func(t *testing.T) {
+			t.Parallel()
+			d := testDB(t)
+			d.ToolPayloadRetentionDays = 30
+			ctx := t.Context()
+			first := strings.ReplaceAll(chatGPTToolRunConv("41", false), "print(42)", "print(41)")
+			initial, err := webchat.ParseChatGPTConversation([]byte(strings.Trim(first, "[]")))
+			require.NoError(t, err)
+			_, err = syncChatGPTConversation(ctx, d, initial)
+			require.NoError(t, err)
+			id := initial.Session.ID
+			before, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, before, 2)
+			require.Len(t, before[1].ToolCalls, 1)
+			require.Empty(t, before[1].ToolCalls[0].ResultContent)
+			require.Positive(t, before[1].ToolCalls[0].ResultContentLength)
+
+			d.ToolPayloadRetentionDays = days
+			body := chatGPTTwoToolRunsConv("41", "42")
+			next, err := webchat.ParseChatGPTConversation([]byte(strings.Trim(body, "[]")))
+			require.NoError(t, err)
+			require.Len(t, next.Messages, 4)
+			next.Messages[3].Timestamp = time.Now().UTC()
+			status, err := syncChatGPTConversation(ctx, d, next)
+			require.NoError(t, err)
+			assert.Equal(t, importUpdated, status)
+			assert.Empty(t, replacedCopies(t, d, id))
+			after, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, after, 4)
+			assert.Equal(t, before[1].ID, after[1].ID)
+			require.Len(t, after[1].ToolCalls, 1)
+			assert.Empty(t, after[1].ToolCalls[0].ResultContent)
+			require.Len(t, after[3].ToolCalls, 1)
+			assert.Contains(t, after[3].ToolCalls[0].ResultContent, "42")
+
+			// A same-length edit to the recent result still replaces history.
+			edited, err := webchat.ParseChatGPTConversation([]byte(strings.Trim(chatGPTTwoToolRunsConv("41", "43"), "[]")))
+			require.NoError(t, err)
+			edited.Messages[3].Timestamp = next.Messages[3].Timestamp
+			_, err = syncChatGPTConversation(ctx, d, edited)
+			require.NoError(t, err)
+			assert.Len(t, replacedCopies(t, d, id), 1)
 		})
 	}
 }
