@@ -3,6 +3,7 @@ package sessionwrite_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -54,6 +55,43 @@ func TestGrokSubagentUsageStaysOutOfParentAfterCleanup(t *testing.T) {
 			} else {
 				check(parent, 100_000, 10_000)
 			}
+		}
+	}
+}
+
+// One of two missing logs comes back. Its part is taken out, although the other
+// log is still missing.
+func TestGrokSubagentLogThatComesBackIsTakenOut(t *testing.T) {
+	t.Parallel()
+	const parent, child, other = "019f6000-0000-7000-8000-000000000021", "019f6000-0000-7000-8000-000000000022", "019f6000-0000-7000-8000-000000000023"
+	root := t.TempDir()
+	require.NoError(t, os.CopyFS(root, os.DirFS("../../parser/testdata/data-version-corpus/grok")))
+	project := filepath.Join(root, "%2Fworkspace%2Fproject")
+	updates := filepath.Join(project, parent, "updates.jsonl")
+	body, err := os.ReadFile(updates)
+	require.NoError(t, err)
+	lines := strings.SplitAfter(string(body), "\n")
+	require.Len(t, lines, 4)
+	second := strings.ReplaceAll(lines[0]+lines[1], child, other)
+	turn := strings.Replace(lines[2], `"numTurns": 6`, `"numTurns": 4`, 1)
+	require.NotEqual(t, lines[2], turn)
+	require.NoError(t, os.WriteFile(updates, []byte(lines[0]+lines[1]+second+turn), 0o600))
+	away := filepath.Join(t.TempDir(), "child")
+	require.NoError(t, os.Rename(filepath.Join(project, child), away))
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	for _, want := range []int{100_000, 70_000} {
+		engine.SyncAll(t.Context(), nil)
+		events, err := database.GetUsageEvents(t.Context(), "grok:"+parent)
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		assert.Equal(t, want, events[0].InputTokens)
+		if want == 100_000 {
+			require.NoError(t, os.Rename(away, filepath.Join(project, child)))
 		}
 	}
 }
