@@ -14,10 +14,12 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/db/usagedb/testdata/usagefixture"
 	"go.kenn.io/agentsview/internal/service"
@@ -249,4 +251,25 @@ func BenchmarkUsageHourly(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestUsagePageWhileBulkBusy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, err := archivedb.Wrap(usagefixture.Open(t), nil)
+		require.NoError(t, err)
+		usagefixture.SeedPage(t, d.Usage, 10)
+		s := &Server{db: d, sessions: service.NewReadOnlyBackend(d)}
+		_, err = d.WriteSessionBatch([]db.SessionBatchWrite{{
+			Session:   db.Session{ID: "plan", Project: "project", Agent: "codex-cloud", StartedAt: new("2026-08-10T09:00:00Z"), UserMessageCount: 2},
+			PlanUsage: coretest.RootPlanUsage(), ReplaceMessages: true, DataVersion: 1,
+		}})
+		require.NoError(t, err)
+		for range db.BulkReadSlots {
+			release, err := d.AcquireBulkRead(t.Context())
+			require.NoError(t, err)
+			defer release()
+		}
+		_, err = readUsageDayTotalsPage(t.Context(), s, "2026-08-04")
+		require.NoError(t, err)
+	})
 }
