@@ -581,7 +581,12 @@ class AnalyticsStore {
           this.clearPanel(panel);
           this.signals = null;
         }
-        this.errors[panel] = e instanceof Error ? e.message : m.shared_failed_to_load();
+        this.errors[panel] =
+          e instanceof ApiError && e.code === "request_timeout"
+            ? m.analytics_load_stopped()
+            : e instanceof Error
+              ? e.message
+              : m.shared_failed_to_load();
         this.errorCodes[panel] = failureCode(e);
       }
       return "error";

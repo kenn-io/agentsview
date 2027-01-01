@@ -604,6 +604,7 @@
     }
   ],
   "shared_refresh_not_updated": "Yenilənməyib",
+  "shared_refresh_loading": "Yüklənir",
   "shared_refresh_just_now": "İndicə yeniləndi",
   "shared_refresh_minutes_ago": "{count} dəq. əvvəl yeniləndi",
   "shared_refresh_hours_ago": "{count} saat əvvəl yeniləndi",
@@ -706,6 +707,8 @@
   ],
   "analytics_tool_usage_trend_tooltip": "{date} | cəmi {total} | {parts}",
   "analytics_tool_usage_empty": "Alət istifadəsi məlumatları yoxdur",
+  "analytics_slower_during_sync": "Sinxronizasiya gedərkən daha yavaşdır",
+  "analytics_load_stopped": "Çox uzun çəkdi və dayandırıldı. Daha qısa tarix aralığını sınayın.",
   "analytics_tool_usage_loading": "Alət istifadəsi yüklənir...",
   "analytics_tool_usage_top_tools": "Aparıcı alətlər",
   "analytics_tool_usage_sessions": [

@@ -590,6 +590,7 @@
     }
   ],
   "shared_refresh_not_updated": "未更新",
+  "shared_refresh_loading": "正在載入",
   "shared_refresh_just_now": "剛剛更新",
   "shared_refresh_minutes_ago": "{count} 分鐘前更新",
   "shared_refresh_hours_ago": "{count} 小時前更新",
@@ -691,6 +692,8 @@
   ],
   "analytics_tool_usage_trend_tooltip": "{date} | 總計 {total} | {parts}",
   "analytics_tool_usage_empty": "無工具使用紀錄",
+  "analytics_slower_during_sync": "同步執行時速度較慢",
+  "analytics_load_stopped": "耗時過長，已停止。請嘗試較短的日期範圍。",
   "analytics_tool_usage_loading": "正在載入工具使用紀錄...",
   "analytics_tool_usage_top_tools": "熱門工具",
   "analytics_tool_usage_sessions": [

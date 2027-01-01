@@ -93,6 +93,11 @@
   });
   const elapsedMs = $derived(liveStartedAt === null ? null : Math.max(0, now - liveStartedAt));
   const durationMs = $derived(elapsedMs ?? queryDurationMs);
+  // A first load has no age to show, only that it is running.
+  const shownStatus = $derived(
+    status ??
+      (elapsedMs !== null && lastUpdatedAt == null ? m.shared_refresh_loading() : undefined),
+  );
   const steps = $derived.by((): readonly QueryStep[] => {
     if (elapsedMs === null || liveQuery === undefined) return querySteps;
     return liveQuery.steps.map((step) =>
@@ -159,11 +164,11 @@
   size="sm"
   {...rest}
   onRefresh={refreshWhenVisible}
-  lastUpdatedAt={status === undefined ? lastUpdatedAt : null}
+  lastUpdatedAt={shownStatus === undefined ? lastUpdatedAt : null}
   formatAge={
-    status === undefined
+    shownStatus === undefined
       ? (at, now) => formatRefreshStatus(at, durationMs, now)
-      : () => formatRefreshProgress(status ?? "", elapsedMs)
+      : () => formatRefreshProgress(shownStatus ?? "", elapsedMs)
   }
   locale={getLocale()}
   {ageWidthSamples}

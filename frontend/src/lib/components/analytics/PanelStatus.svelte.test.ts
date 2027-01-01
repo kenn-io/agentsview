@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
+import { sync } from "../../stores/sync.svelte.js";
 import PanelStatus from "./PanelStatus.svelte";
 
 it("shows loading, or the error with Retry that is withheld while a retry runs", async () => {
@@ -84,5 +85,32 @@ it("keeps the loaded content's height while a filter change reloads the panel", 
     await unmount(component);
     panel.remove();
     vi.unstubAllGlobals();
+  }
+});
+
+it("counts a slow load up, and says when a sync slows it down", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const component = mount(PanelStatus, {
+    target: document.body,
+    props: { hasData: false, pending: true, error: null, onRetry: () => {} },
+  });
+  const text = () => document.querySelector(".wait")?.textContent?.replace(/\s+/g, " ").trim();
+  try {
+    await tick();
+    vi.advanceTimersByTime(2000);
+    await tick();
+    expect(text()).toBeUndefined();
+
+    vi.advanceTimersByTime(10_000);
+    await tick();
+    expect(text()).toBe("Loading · 12 s");
+
+    sync.syncing = true;
+    await tick();
+    expect(text()).toBe("Loading · 12 s Slower while a sync is running");
+  } finally {
+    sync.syncing = false;
+    await unmount(component);
+    vi.useRealTimers();
   }
 });

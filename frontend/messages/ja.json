@@ -602,6 +602,7 @@
     }
   ],
   "shared_refresh_not_updated": "更新されていません",
+  "shared_refresh_loading": "読み込み中",
   "shared_refresh_just_now": "たった今更新されました",
   "shared_refresh_minutes_ago": "{count} 分前に更新されました",
   "shared_refresh_hours_ago": "{count} 時間前に更新されました",
@@ -704,6 +705,8 @@
   ],
   "analytics_tool_usage_trend_tooltip": "{date} | {total}合計 | {parts}",
   "analytics_tool_usage_empty": "ツール使用データなし",
+  "analytics_slower_during_sync": "同期の実行中は時間がかかります",
+  "analytics_load_stopped": "時間がかかりすぎたため中止しました。期間を短くしてお試しください。",
   "analytics_tool_usage_loading": "ツール使用状況を読み込んでいます...",
   "analytics_tool_usage_top_tools": "トップツール",
   "analytics_tool_usage_sessions": [
