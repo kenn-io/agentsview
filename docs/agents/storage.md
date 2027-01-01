@@ -1650,7 +1650,7 @@ PostgreSQL stores the same counters at push.
 The sidebar's recursive child lookup and parent-only lookups share
 `idx_sessions_parent` on `(parent_session_id, is_automated)`, excluding null
 parents. Writable opens widen the parent-only form that `schema.sql` creates,
-after column migrations, and startup `PRAGMA optimize` gathers its statistics.
+after column migrations, and startup gathers its statistics.
 Bulk imports retain the index, and widening it needs no parser resync. Read-only
 opens use whichever form the archive has until a writable open widens it.
 
@@ -1707,18 +1707,26 @@ finishes and `idx_sessions_file_activity` exists; project-filtered requests
 narrow sessions first and join `tool_call_files` through
 `idx_tool_calls_session_category` when that index also exists.
 
-Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
-The daemon gives the first statistics refresh attempt ten seconds and each retry
-10% more time to reread cached pages. It releases the writer between attempts,
-but a save can wait through several attempts.
+Writable opens and completed bulk index builds ask SQLite which tables need
+statistics with `PRAGMA optimize = 0x10013`. They also check for full indexes
+whose saved counts differ by more than 10× after an interrupted refresh.
+They analyze missing indexes and confirm growth above 10× using the message
+total. For other tables, count rows only if the highest row ID allows that
+much growth or the table has no row IDs. Shrinkage alone waits for a full
+resync.
 
-The pragma considers all archive tables and limits the samples. Statistics must
-cover competing indexes too: analyzing only the metadata index can leave SQLite
-choosing an older index that still reads message bodies. After optimize, the
-writer raises small `*_fts_data` row estimates and reloads statistics so FTS5
-segment deletes keep using rowid searches as an empty archive grows. Full resync
-defers this index during import and rebuilds it before the replacement archive
-is installed. Read-only opens do not create indexes or collect statistics.
+On growth, refresh partial indexes first, then full indexes more than 10×
+behind. Analyze tables without a rowid or a full index as a unit. Limit
+samples to 500. The daemon checks growth on a reader and releases the writer
+between scans. Discovery, each scan, and the final reload each get ten
+seconds. A timeout retries only that step with 10% more time.
+
+Skip `*_fts_data` tables during analysis. Afterward,
+the writer raises small `*_fts_data` row estimates and reloads statistics so
+FTS5 segment deletes keep using rowid searches as an empty archive grows. Full
+resync defers this index during import and rebuilds it before the replacement
+archive is installed. Read-only opens do not create indexes or collect
+statistics.
 
 ### Text matching rule
 
