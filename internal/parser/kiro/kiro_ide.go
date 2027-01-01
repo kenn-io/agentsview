@@ -134,7 +134,7 @@ func parseKiroIDENewFormat(
 		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
 			return nil, nil, fmt.Errorf("parse %s: %w", path, err)
 		}
-		return nil, nil, nil //nolint:nilerr // Malformed provider records are skipped without discarding other sessions.
+		return nil, nil, nil
 	}
 
 	if len(sess.History) == 0 {
@@ -321,7 +321,7 @@ func parseKiroIDEChatFormat(
 		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
 			return nil, nil, fmt.Errorf("parse %s: %w", path, err)
 		}
-		return nil, nil, nil //nolint:nilerr // Malformed provider records are skipped without discarding other sessions.
+		return nil, nil, nil
 	}
 
 	if len(chat.Chat) == 0 {
