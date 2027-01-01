@@ -5168,6 +5168,38 @@ func (db *DB) SessionProjectsByIDs(
 	return out, nil
 }
 
+// SessionMachinesByIDs returns each session's stored machine keyed by session
+// ID. IDs with no sessions row are absent from the result.
+func (db *DB) SessionMachinesByIDs(
+	ctx context.Context, ids []string,
+) (map[string]string, error) {
+	out := make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := QueryChunked(ids, func(chunk []string) error {
+		placeholders, args := InPlaceholders(chunk)
+		rows, err := db.Reader().QueryContext(ctx,
+			"SELECT id, machine FROM sessions WHERE id IN "+placeholders, args...)
+		if err != nil {
+			return fmt.Errorf("reading session machines: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, machine string
+			if err := rows.Scan(&id, &machine); err != nil {
+				return fmt.Errorf("scanning session machine: %w", err)
+			}
+			out[id] = machine
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // trustedSQLiteExpr is a string type for SQL expressions known to be safe
 // (literals, column references). Using a distinct type prevents accidental
 // injection of user input, mirroring the trustedSQL pattern in pgsync/time.go.

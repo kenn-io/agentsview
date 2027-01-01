@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -916,4 +917,225 @@ func TestCurationRestoresStarWhenForeignSessionBecomesOwned(t *testing.T) {
 	assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ? AND source_archive_id = ?", fixtureAlphaID, syncA.archiveID))
 	assert.Equal(t, 1, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureAlphaID),
 		"local star must land once archive A takes ownership on --full push")
+}
+
+// Legacy mirror rows with no source_archive_id compare against each local
+// session's MirroredSessionMachine rather than the pusher's fallback machine,
+// so imported sessions keep their machine label, adopt cleanly on --full, and
+// accept star updates, while mismatched legacy rows remain conflicts.
+func TestPushAdoptsLegacyRowWithImportedMachineName(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	started := "2026-01-12T00:00:00.000Z"
+	const importedID = "sess-imported-legacy"
+	const foreignLegacyID = "sess-foreign-legacy"
+	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{
+		{
+			Session: db.Session{
+				ID: importedID, Project: "alpha", Machine: "imported-workstation", Agent: "claude",
+				StartedAt: &started, MessageCount: 1, UserMessageCount: 1,
+			},
+			Messages:        []db.Message{fixtureMessage(importedID, 0, "user", "imported hello", started)},
+			DataVersion:     1,
+			ReplaceMessages: true,
+		},
+		{
+			Session: db.Session{
+				ID: foreignLegacyID, Project: "alpha", Machine: "imported-workstation", Agent: "claude",
+				StartedAt: &started, MessageCount: 1, UserMessageCount: 1,
+			},
+			Messages:        []db.Message{fixtureMessage(foreignLegacyID, 0, "user", "foreign legacy", started)},
+			DataVersion:     1,
+			ReplaceMessages: true,
+		},
+	})
+	require.NoError(t, err)
+	_, err = local.StarSession(ctx, importedID)
+	require.NoError(t, err)
+
+	syncer, err := New(ctx, target, local, "current-laptop", storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { syncer.Close() })
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	conn := chtest.Open(t, target.URL, target.Database)
+	// Replace both rows with legacy mirror rows (push_version = 1, empty
+	// source_archive_id): importedID keeps its matching imported machine name;
+	// foreignLegacyID belongs to another host.
+	_, err = conn.ExecContext(ctx,
+		"DELETE FROM sessions WHERE id IN (?, ?) SETTINGS lightweight_deletes_sync = 2",
+		importedID, foreignLegacyID)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx,
+		"INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, source_archive_id, push_version) VALUES (?, 'alpha', 'imported-workstation', 'claude', 1, 1, '', 1)",
+		importedID)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx,
+		"INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, source_archive_id, push_version) VALUES (?, 'alpha', 'other-workstation', 'claude', 1, 1, '', 1)",
+		foreignLegacyID)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, "DELETE FROM starred_sessions WHERE session_id = ? SETTINGS lightweight_deletes_sync = 2", importedID)
+	require.NoError(t, err)
+
+	// Verify classifyResidentSessions treats importedID as owned (and
+	// foreignLegacyID as foreign) even before --full adopts it.
+	owned, foreign, err := syncer.classifyResidentSessions(ctx, []string{importedID, foreignLegacyID})
+	require.NoError(t, err)
+	assert.True(t, owned[importedID], "legacy row matching MirroredSessionMachine must be owned")
+	assert.True(t, foreign[foreignLegacyID], "legacy row for another machine must be foreign")
+
+	// --full must adopt importedID (stamping source_archive_id and rewriting
+	// its star) while skipping foreignLegacyID as a conflict.
+	res, err := syncer.Push(ctx, true, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.SkippedConflicts, "only mismatched legacy machine conflicts")
+
+	var owner, machine string
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT source_archive_id, machine FROM sessions WHERE id = ?", importedID).Scan(&owner, &machine))
+	assert.Equal(t, syncer.archiveID, owner)
+	assert.Equal(t, "imported-workstation", machine)
+	assert.Equal(t, 1, chtest.Count(t, conn, "starred_sessions", "session_id = ?", importedID),
+		"star on legacy imported-machine session must be written")
+
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT source_archive_id, machine FROM sessions WHERE id = ?", foreignLegacyID).Scan(&owner, &machine))
+	assert.Empty(t, owner)
+	assert.Equal(t, "other-workstation", machine)
+}
+
+// Ownership is rechecked inside pushSessionBatch before writing dependents and
+// again right before publishing session rows, so a concurrent archive that
+// claims a session after planning keeps ownership instead of being overwritten.
+func TestPushRechecksOwnershipBeforeBatchAndSessionPublication(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		hookPhase string
+	}{
+		{name: "before batch write", hookPhase: "batch"},
+		{name: "before session rows", hookPhase: "session"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			localA, target := seedFixture(t)
+			localB := dbtest.OpenTestDB(t)
+			_, err := localB.Writer().ExecContext(ctx,
+				`UPDATE archive_metadata SET value = ? WHERE key = ?`,
+				"archive-concurrent-b", db.ArchiveMetadataArchiveIDKey)
+			require.NoError(t, err)
+			started := "2026-01-10T00:00:00.000Z"
+			ended := "2026-01-10T00:40:00.000Z"
+			_, err = localB.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+				Session: db.Session{
+					ID: fixtureAlphaID, Project: "alpha", Machine: "host-b", Agent: "claude",
+					StartedAt: &started, EndedAt: &ended, MessageCount: 4, UserMessageCount: 2,
+				},
+				Messages: []db.Message{
+					fixtureMessage(fixtureAlphaID, 0, "user", "b first", "2026-01-10T00:00:00.000Z"),
+					fixtureMessage(fixtureAlphaID, 1, "assistant", "b second", "2026-01-10T00:10:00.000Z"),
+					fixtureMessage(fixtureAlphaID, 2, "user", "b third", "2026-01-10T00:20:00.000Z"),
+					fixtureMessage(fixtureAlphaID, 3, "assistant", "b fourth", "2026-01-10T00:40:00.000Z"),
+				},
+				DataVersion:     1,
+				ReplaceMessages: true,
+			}})
+			require.NoError(t, err)
+
+			syncB, err := New(ctx, target, localB, "host-b", storage.PusherOptions{})
+			require.NoError(t, err)
+			t.Cleanup(func() { syncB.Close() })
+
+			syncA := newTestSync(t, localA, target, storage.PusherOptions{})
+			// Ensure schema exists before racing so syncB can push inside the hook.
+			require.NoError(t, syncA.EnsureSchema(ctx))
+			raced := false
+			triggerRace := func(batch []db.Session) error {
+				if raced {
+					return nil
+				}
+				for _, sess := range batch {
+					if sess.ID == fixtureAlphaID {
+						raced = true
+						_, err := syncB.Push(ctx, false, nil)
+						return err
+					}
+				}
+				return nil
+			}
+			syncA.hooks = &pushHooks{}
+			if tc.hookPhase == "batch" {
+				syncA.hooks.beforeBatchWrite = triggerRace
+			} else {
+				syncA.hooks.beforeSessionRows = triggerRace
+			}
+
+			resA, err := syncA.Push(ctx, false, nil)
+			require.NoError(t, err)
+			require.True(t, raced)
+			assert.Equal(t, 1, resA.SkippedConflicts)
+
+			conn := chtest.Open(t, target.URL, target.Database)
+			var owner string
+			var msgCount int
+			require.NoError(t, conn.QueryRowContext(ctx,
+				"SELECT source_archive_id, message_count FROM sessions WHERE id = ?", fixtureAlphaID).Scan(&owner, &msgCount))
+			assert.Equal(t, syncB.archiveID, owner, "concurrent winner keeps session ownership")
+			assert.Equal(t, 4, msgCount)
+			assert.Equal(t, 1, chtest.Count(t, conn, usageSessionSnapshotTable,
+				"id = ? AND source_archive_id = ?", fixtureAlphaID, syncB.archiveID))
+			if tc.hookPhase == "batch" {
+				assert.Equal(t, 4, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID),
+					"pre-batch recheck avoids writing dependent rows for conflicted session")
+			}
+		})
+	}
+}
+
+// Conditional DELETE guards in deleteMirrorSessions protect a session claimed
+// by another archive after deleteResidentSessions checked ownership.
+func TestDeleteMirrorSessionsGuardsConcurrentOwnershipTransfer(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	localA, target := seedFixture(t)
+	syncA := newTestSync(t, localA, target, storage.PusherOptions{})
+	_, err := syncA.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	conn := chtest.Open(t, target.URL, target.Database)
+	const otherArchive = "archive-concurrent-owner"
+	syncA.hooks = &pushHooks{
+		beforeDeleteMirrorSessions: func(ids []string) error {
+			// Simulate archive B claiming fixtureAlphaID right before A's DELETE executes.
+			v := uint64(time.Now().UnixNano() + 2_000_000_000)
+			if _, err := conn.ExecContext(ctx,
+				"INSERT INTO "+usageSessionSnapshotTable+" (id, source_archive_id, push_version) VALUES (?, ?, ?)",
+				fixtureAlphaID, otherArchive, v); err != nil {
+				return err
+			}
+			_, err := conn.ExecContext(ctx,
+				"INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, source_archive_id, push_version) VALUES (?, 'alpha', 'host-b', 'claude', 4, 2, ?, ?)",
+				fixtureAlphaID, otherArchive, v)
+			return err
+		},
+	}
+
+	// Hard-delete fixtureAlphaID on A and run incremental push.
+	require.NoError(t, localA.SoftDeleteSession(ctx, fixtureAlphaID))
+	_, err = localA.DeleteSessionIfTrashed(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	_, err = syncA.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	var owner string
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT source_archive_id FROM sessions WHERE id = ?", fixtureAlphaID).Scan(&owner))
+	assert.Equal(t, otherArchive, owner, "conditional DELETE must not remove another archive's session row")
+	assert.Equal(t, 1, chtest.Count(t, conn, usageSessionSnapshotTable,
+		"id = ? AND source_archive_id = ?", fixtureAlphaID, otherArchive))
+	assert.Greater(t, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID), 0,
+		"conditional DELETE must not wipe messages for a session now owned by another archive")
 }

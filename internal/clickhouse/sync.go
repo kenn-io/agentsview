@@ -90,10 +90,16 @@ type Sync struct {
 // pushHooks exposes the push boundaries the consistency design depends on
 // so tests can prove the recovery path without a real crash.
 type pushHooks struct {
+	// beforeBatchWrite runs at the start of pushSessionBatch before ownership
+	// is rechecked and before any dependent rows are written.
+	beforeBatchWrite func(batch []db.Session) error
 	// beforeSessionRows runs after a batch's dependent rows are written and
 	// its stale rows deleted, before the session rows (and fingerprints)
 	// land.
 	beforeSessionRows func(batch []db.Session) error
+	// beforeDeleteMirrorSessions runs right before deleteMirrorSessions issues
+	// its conditional DELETE mutations.
+	beforeDeleteMirrorSessions func(ids []string) error
 	// beforeVectorState runs after a vector batch's documents and chunks are
 	// written and its stale rows deleted, before its push state rows land.
 	beforeVectorState func(sessionIDs []string) error

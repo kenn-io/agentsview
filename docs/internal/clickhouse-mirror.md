@@ -90,8 +90,12 @@ of the candidates.
 - Hosted raw sync stays off this path.
 - Cluster / `ON CLUSTER` DDL is out of scope. ClickHouse Cloud `SharedMergeTree`
   conversion needs no change here.
-- Session IDs that appear in two archives are last-writer-wins. There is no
-  PostgreSQL-style owner marker.
+- Each mirrored session belongs to the archive (`source_archive_id`, or
+  `machine` for legacy rows without one) that first published it. Other
+  archives skip conflicting writes, deletions, and curation updates
+  (`SkippedConflicts`) even on `--full`, rechecking ownership before batch
+  writes, before session row publication, and inside conditional cleanup
+  `DELETE` mutations (`FINAL` subqueries).
 
 ## Decisions
 
@@ -306,7 +310,8 @@ checkpoints (`hashedCounts`): all but the last 2 through 16, then all but the
 last 32, 64, 128, and so on. Most changes are near the end of a session:
 
 - A push often runs while the last message, or several parallel tool calls, wait
-  on results. Each result fills in its message's tool call row when it arrives.
+  on results. Each result fills in its message's tool call row when it
+  arrives.
 - Claude Code can write a hook record after messages with later timestamps. The
   parser sorts it by timestamp, which renumbers those messages. In 800
   transcripts, 1,256 of the 1,258 records that sorted before an earlier line
