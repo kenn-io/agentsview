@@ -1,6 +1,7 @@
 package friction
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"unicode"
@@ -36,44 +37,6 @@ func CutByDetector(k Kind, text string) (string, bool) {
 	return head, head != text || k == KindWorkaround && utf8.RuneCountInString(text) >= workaroundContextRunes
 }
 
-// hasStrictMaskedSecret reports whether s contains a concrete secrets.Redact
-// placeholder rather than ordinary punctuation such as prose ellipses ("wtf… ")
-// or bullet separators ("wtf • ").
-func hasStrictMaskedSecret(s string) bool {
-	if strings.Contains(s, "[redacted private key block]") ||
-		strings.Contains(s, "••••") ||
-		strings.Contains(s, ":…@") {
-		return true
-	}
-	const ellipsis = "…"
-	for pos := 0; pos < len(s); {
-		rel := strings.Index(s[pos:], ellipsis)
-		if rel < 0 {
-			return false
-		}
-		after := pos + rel + len(ellipsis)
-		if after+4 <= len(s) {
-			ok := true
-			for k := range 4 {
-				if !isMaskedSuffixByte(s[after+k]) {
-					ok = false
-					break
-				}
-			}
-			if ok {
-				return true
-			}
-		}
-		pos = after
-	}
-	return false
-}
-
-func isMaskedSuffixByte(c byte) bool {
-	return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-		c == '_' || c == '-' || c == '+' || c == '=' || c == '/' || c == '.' || c == '~'
-}
-
 // RedactText redacts stored friction text, also masking any partial secret cut
 // off at a detector's truncation limit (such as legacy v11 findings cut at 500
 // or 200 runes before masking).
@@ -106,8 +69,31 @@ func RedactTitle(title string) string {
 // any partial secret standing immediately before a TruncatedMarker or at the
 // end of a 200-rune legacy Frustration or Workaround line.
 func RedactMarkdown(md string) string {
+	return RedactMarkdownWithSignals(md, nil)
+}
+
+// RedactMarkdownWithSignals redacts a rendered Friction Log Markdown document
+// using the frozen snapshot's signals to identify legacy Frustration and
+// Workaround lines that originally hit their 200-rune truncation limit, even
+// when redacting an earlier secret shortened the rendered code span below 200
+// runes, without running truncated-tail checks on ordinary shorter prose.
+func RedactMarkdownWithSignals(md string, signals []Signal) string {
+	frustrationCut := []bool{}
+	workaroundCut := []bool{}
+	for _, sig := range signals {
+		switch sig.Kind {
+		case KindFrustration:
+			frustrationCut = append(frustrationCut, utf8.RuneCountInString(sig.Text) >= frustrationTextRunes)
+		case KindWorkaround:
+			shown := cmp.Or(sig.Evidence, sig.Text)
+			workaroundCut = append(workaroundCut,
+				strings.HasSuffix(shown, TruncatedMarker) || utf8.RuneCountInString(shown) >= workaroundContextRunes)
+		default:
+		}
+	}
 	lines := strings.Split(md, "\n")
 	var section string
+	var fi, wi int
 	for i, line := range lines {
 		if strings.HasPrefix(line, "## ") {
 			section = strings.TrimSpace(line)
@@ -122,9 +108,19 @@ func RedactMarkdown(md string) string {
 		}
 		switch section {
 		case "## Frustration":
-			line = redactTruncatedMarkdownCodeSpan(line, " — ", frustrationTextRunes)
+			if strings.HasPrefix(line, "- ") {
+				known := fi < len(frustrationCut)
+				cut := known && frustrationCut[fi]
+				fi++
+				line = redactTruncatedMarkdownCodeSpan(line, " — ", frustrationTextRunes, known, cut)
+			}
 		case "## Workarounds":
-			line = redactTruncatedMarkdownCodeSpan(line, ": ", workaroundContextRunes)
+			if strings.HasPrefix(line, "- ") {
+				known := wi < len(workaroundCut)
+				cut := known && workaroundCut[wi]
+				wi++
+				line = redactTruncatedMarkdownCodeSpan(line, ": ", workaroundContextRunes, known, cut)
+			}
 		}
 		lines[i] = line
 	}
@@ -132,11 +128,10 @@ func RedactMarkdown(md string) string {
 }
 
 // redactTruncatedMarkdownCodeSpan masks a partial credential at the end of the
-// trailing backtick-fenced code span on a Friction Log bullet line when that
-// span reached the detector's truncation limit (e.g. v11 frustration entries
-// cut at 200 runes without TruncatedMarker) or was shortened below that limit
-// by redacting an earlier secret.
-func redactTruncatedMarkdownCodeSpan(line, sep string, minRunes int) string {
+// trailing backtick-fenced code span on a Friction Log bullet line when the
+// snapshot (or line length when no snapshot is available) shows that the entry
+// hit the detector's truncation limit.
+func redactTruncatedMarkdownCodeSpan(line, sep string, minRunes int, knownTruncated, truncated bool) string {
 	if !strings.HasPrefix(line, "- ") || !strings.HasSuffix(line, "`") {
 		return line
 	}
@@ -159,15 +154,14 @@ func redactTruncatedMarkdownCodeSpan(line, sep string, minRunes int) string {
 	if padded {
 		body = inner[1 : len(inner)-1]
 	}
-	var masked string
-	switch {
-	case utf8.RuneCountInString(body) >= minRunes:
-		masked = secrets.RedactTruncated(body)
-	case hasStrictMaskedSecret(body):
-		masked = secrets.RedactTruncatedStrict(body)
-	default:
+	if knownTruncated {
+		if !truncated {
+			return line
+		}
+	} else if utf8.RuneCountInString(body) < minRunes {
 		return line
 	}
+	masked := secrets.RedactTruncated(body)
 	if masked == body {
 		return line
 	}

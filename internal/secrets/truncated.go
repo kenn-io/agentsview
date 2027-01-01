@@ -54,25 +54,15 @@ var (
 // 500 runes or a pattern title cut at 80 runes). Already-masked spans and
 // ordinary non-secret tails are left unchanged.
 func RedactTruncated(text string) string {
-	return redactTruncatedTail(Redact(text), false)
+	return redactTruncatedTail(Redact(text))
 }
 
-// RedactTruncatedStrict redacts text like Redact and masks a partial secret at
-// the end when it has a strong secret signal (vendor prefix, PEM header,
-// Bearer token, Basic-Auth URL, or a credential assignment whose trailing value
-// contains an uppercase letter or digit). Use this when truncation is inferred
-// rather than guaranteed (such as a shortened historical Markdown span), so
-// ordinary lowercase prose like "unexpected token: return" stays unmasked.
-func RedactTruncatedStrict(text string) string {
-	return redactTruncatedTail(Redact(text), true)
-}
-
-func redactTruncatedTail(s string, strongTailOnly bool) string {
+func redactTruncatedTail(s string) string {
 	if s == "" {
 		return s
 	}
 	if firstANSIOffset(s) < 0 {
-		start, rep, ok := redactTruncatedTailSpan(s, strongTailOnly)
+		start, rep, ok := redactTruncatedTailSpan(s)
 		if !ok {
 			return s
 		}
@@ -86,14 +76,14 @@ func redactTruncatedTail(s string, strongTailOnly bool) string {
 	if len(origPos) == 0 {
 		return s
 	}
-	start, rep, ok := redactTruncatedTailSpan(stripped, strongTailOnly)
+	start, rep, ok := redactTruncatedTailSpan(stripped)
 	if !ok || start >= len(origPos) {
 		return s
 	}
 	return s[:origPos[start]] + rep
 }
 
-func redactTruncatedTailSpan(s string, strongTailOnly bool) (int, string, bool) {
+func redactTruncatedTailSpan(s string) (int, string, bool) {
 	if strings.Contains(s, "-----BEGIN ") {
 		if loc := truncatedPEMRe.FindStringIndex(s); loc != nil {
 			return loc[0], "[redacted private key block]", true
@@ -139,7 +129,7 @@ func redactTruncatedTailSpan(s string, strongTailOnly bool) (int, string, bool) 
 			}
 		}
 	}
-	return redactTruncatedCredentialTailSpan(s, strongTailOnly)
+	return redactTruncatedCredentialTailSpan(s)
 }
 
 func hasUpperOrDigit(s string) bool {
@@ -156,7 +146,7 @@ func hasUpperOrDigit(s string) bool {
 // it stands immediately after a credential-named assignment key (token=,
 // api_key:, "password": ") or a space-separated CLI credential flag (--token,
 // --password).
-func redactTruncatedCredentialTailSpan(s string, strongTailOnly bool) (int, string, bool) {
+func redactTruncatedCredentialTailSpan(s string) (int, string, bool) {
 	// Walk backwards over the trailing token until whitespace or a structural
 	// delimiter. Stop early if an already-masked span is encountered.
 	i := len(s)
@@ -167,8 +157,7 @@ func redactTruncatedCredentialTailSpan(s string, strongTailOnly bool) (int, stri
 		}
 		if c == '=' || c == ':' {
 			val := s[i:]
-			if val != "" && !strings.HasPrefix(val, "-") && !strings.ContainsAny(val, "…•") && !isNonSecretPathOrURL(val) &&
-				(!strongTailOnly || hasUpperOrDigit(val)) {
+			if val != "" && !strings.HasPrefix(val, "-") && !strings.ContainsAny(val, "…•") && !isNonSecretPathOrURL(val) {
 				if key := assignmentKey(s, i); namesCredentialValue(key, false) {
 					return i, "…", true
 				}
@@ -177,8 +166,7 @@ func redactTruncatedCredentialTailSpan(s string, strongTailOnly bool) (int, stri
 		i--
 	}
 	val := s[i:]
-	if val == "" || strings.HasPrefix(val, "-") || strings.ContainsAny(val, "…•") || isNonSecretPathOrURL(val) ||
-		(strongTailOnly && !hasUpperOrDigit(val)) {
+	if val == "" || strings.HasPrefix(val, "-") || strings.ContainsAny(val, "…•") || isNonSecretPathOrURL(val) {
 		return 0, "", false
 	}
 	if key := assignmentKey(s, i); namesCredentialValue(key, false) {

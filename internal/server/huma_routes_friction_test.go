@@ -680,3 +680,52 @@ func TestVersionReportsFrictionReadsOnArchive(t *testing.T) {
 	assertStatus(t, w, http.StatusOK)
 	assert.True(t, decode[server.VersionInfo](t, w).FrictionReadable)
 }
+
+func TestFrictionRoutesV11DigestMarkdownMatchesSnapshotTruncation(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	const date = "2026-09-18"
+	earlierKey := exportFakeAWSKey
+	// Simulate a genuine v11 frustration signal cut at 200 runes where an
+	// earlier AWS key was masked by v11 Markdown rendering (shortening the
+	// rendered span below 200 runes) while a --password passphrase was cut off.
+	truncatedText := earlierKey + " " + strings.Repeat("w", 154) + " --password harbor-orchid"
+	require.Len(t, []rune(truncatedText), 200)
+	proseEllipsis := "wtf…parser reported unexpected token: EOF"
+	proseWithKey := "wtf " + earlierKey + " parser reported unexpected token: EOF"
+	proseBullet := "wtf • missing key: project"
+
+	snap := review.Snapshot{
+		Date: date, SessionsScanned: 4,
+		Signals: []friction.Signal{
+			{Kind: friction.KindFrustration, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession, Detector: "frustration", Text: truncatedText, Ordinal: new(0)},
+			{Kind: friction.KindFrustration, SubjectID: "claude:s2", SubjectKind: friction.SubjectSession, Detector: "frustration", Text: proseEllipsis, Ordinal: new(0)},
+			{Kind: friction.KindFrustration, SubjectID: "claude:s3", SubjectKind: friction.SubjectSession, Detector: "frustration", Text: proseWithKey, Ordinal: new(0)},
+			{Kind: friction.KindFrustration, SubjectID: "claude:s4", SubjectKind: friction.SubjectSession, Detector: "frustration", Text: proseBullet, Ordinal: new(0)},
+		},
+	}
+	rawSnap, err := review.EncodeSnapshot(snap)
+	require.NoError(t, err)
+	// Legacy v11 Markdown: earlier full AWS keys masked by code(), truncated tail unmasked.
+	v11MD := "# Friction Log — " + date + "\n\n## Frustration\n\n" +
+		"- `claude:s1` — `AKIA…PLJM " + strings.Repeat("w", 154) + " --password harbor-orchid`\n" +
+		"- `claude:s2` — `" + proseEllipsis + "`\n" +
+		"- `claude:s3` — `wtf AKIA…PLJM parser reported unexpected token: EOF`\n" +
+		"- `claude:s4` — `" + proseBullet + "`\n"
+	require.NoError(t, te.db.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
+		Date: date, Timezone: "UTC", RulesVersion: "friction-v11", Revision: 1,
+		SnapshotJSON: rawSnap, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+		Markdown: []byte(v11MD), MarkdownSHA256: "stored", RunID: "run-v11",
+	}, nil, nil))
+
+	for _, path := range []string{"digests/" + date, "digests/" + date + "/md"} {
+		w := te.get(t, "/api/v1/friction/"+path)
+		assertStatus(t, w, http.StatusOK)
+		body := w.Body.String()
+		assert.NotContains(t, body, "harbor-orchid", path+" must mask truncated --password passphrase")
+		assert.Contains(t, body, "--password …", path)
+		assert.Contains(t, body, "wtf…parser reported unexpected token: EOF", path)
+		assert.Contains(t, body, "wtf AKIA…PLJM parser reported unexpected token: EOF", path)
+		assert.Contains(t, body, "wtf • missing key: project", path)
+	}
+}
