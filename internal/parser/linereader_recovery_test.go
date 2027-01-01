@@ -1,6 +1,7 @@
 package parser_test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -83,6 +84,11 @@ func TestRecoverTrailingJSONObjects(t *testing.T) {
 			want: []string{`{"type":"user","uuid":"u2","message":{"role":"user","content":"real prompt"}}`},
 		},
 		{
+			name: "truncated_outer_object_followed_by_multiple_complete_objects",
+			line: `{"type":"progress","data":{"message":{"type":"assistant","uuid":"sub1"}}{"type":"user","content":"first"}{"type":"assistant","content":"second"}`,
+			want: []string{`{"type":"user","content":"first"}`, `{"type":"assistant","content":"second"}`},
+		},
+		{
 			name: "consecutive_interrupted_writes_with_truncated_array_not_split",
 			line: `{"cut":"x{"type":"assistant","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}`,
 			want: nil,
@@ -96,6 +102,24 @@ func TestRecoverTrailingJSONObjects(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestRecoverTrailingJSONObjectsManyConcatenatedRecords(t *testing.T) {
+	t.Parallel()
+	const count = 64
+	rec := `{"type":"user","uuid":"u1","message":{"role":"user","content":"hello"}}`
+	line := append([]byte(`{"cut":"bad`), bytes.Repeat([]byte(rec), count)...)
+
+	got := parser.RecoverTrailingJSONObjectsBytes(line)
+	require.Len(t, got, count)
+	assert.Equal(t, rec, string(got[0]))
+	assert.Equal(t, rec, string(got[count-1]))
+
+	concatOnly := bytes.Repeat([]byte(rec), count)
+	gotAll := parser.RecoverTrailingJSONObjectsBytes(concatOnly)
+	require.Len(t, gotAll, count)
+	assert.Equal(t, rec, string(gotAll[0]))
+	assert.Equal(t, rec, string(gotAll[count-1]))
 }
 
 func TestReadJSONLFromCountingRecoversTerminatedDamagedLineOnly(t *testing.T) {

@@ -305,10 +305,21 @@ func RecoverTrailingJSONObjectsBytes(line []byte) [][]byte {
 	if len(rest) < 2 || rest[len(rest)-1] != '}' {
 		return nil
 	}
+	truncated, errOff := truncatedJSONPrefixOffset(rest)
+	if truncated {
+		return nil
+	}
 	var recovered [][]byte
 	for len(rest) >= 2 && rest[len(rest)-1] == '}' {
-		if isTruncatedJSONPrefix(rest) {
-			break
+		// Re-check truncation only when peeling reaches or passes the first
+		// syntax error; any longer prefix fails at the exact same offset and
+		// cannot be a valid truncated container prefix, keeping multi-record
+		// recovery O(N).
+		if errOff >= 0 && int64(len(rest)) <= errOff {
+			truncated, errOff = truncatedJSONPrefixOffset(rest)
+			if truncated {
+				break
+			}
 		}
 		start := findTrailingJSONObjectStart(rest)
 		if start <= 0 {
@@ -339,13 +350,18 @@ func RecoverTrailingJSONObjectsBytes(line []byte) [][]byte {
 	return recovered
 }
 
-// isTruncatedJSONPrefix reports whether data consists of zero or more complete
-// JSON values followed by a syntactically valid prefix of a JSON value that
-// stopped with unclosed containers (for example a single JSON object missing
-// its final closing '}', or a complete record concatenated with a truncated
-// progress envelope ending at a nested object). Splitting such a line would
-// falsely extract a nested sub-object as a top-level transcript record.
-func isTruncatedJSONPrefix(data []byte) bool {
+// truncatedJSONPrefixOffset reports whether data consists of zero or more
+// complete JSON values followed by a syntactically valid prefix of a JSON
+// value that stopped with unclosed containers (for example a single JSON
+// object missing its final closing '}', or a complete record concatenated with
+// a truncated progress envelope ending at a nested object). Splitting such a
+// line would falsely extract a nested sub-object as a top-level transcript
+// record.
+//
+// When truncated is false, errOff is the byte offset of the first syntax error
+// in data, or -1 if data decoded cleanly to EOF as a sequence of complete JSON
+// values.
+func truncatedJSONPrefixOffset(data []byte) (truncated bool, errOff int64) {
 	dec := jsontext.NewDecoder(
 		bytes.NewReader(data),
 		jsontext.AllowDuplicateNames(true),
@@ -354,7 +370,13 @@ func isTruncatedJSONPrefix(data []byte) bool {
 	for {
 		_, err := dec.ReadToken()
 		if err != nil {
-			return dec.StackDepth() > 0 && errors.Is(err, io.ErrUnexpectedEOF)
+			if errors.Is(err, io.EOF) {
+				return false, -1
+			}
+			if dec.StackDepth() > 0 && errors.Is(err, io.ErrUnexpectedEOF) {
+				return true, dec.InputOffset()
+			}
+			return false, dec.InputOffset()
 		}
 	}
 }
