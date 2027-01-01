@@ -1389,22 +1389,6 @@ func loadOpenCodeParts(ctx context.Context,
 	return parts, rows.Err()
 }
 
-func buildOpenCodeSessionContext(
-	ctx context.Context,
-	db *sql.DB,
-	s openCodeSessionRow,
-	cwd, projectWorktree, dbPath, machine string,
-) (*parser.ParsedSession, []parser.ParsedMessage, error) {
-	results, err := buildOpenCodeSessionResultsContext(
-		ctx, db, s, cwd, projectWorktree, dbPath, machine,
-	)
-	if err != nil || len(results) == 0 {
-		return nil, nil, err
-	}
-	sess := results[0].Session
-	return &sess, results[0].Messages, nil
-}
-
 func buildOpenCodeSessionResultsContext(
 	ctx context.Context,
 	db *sql.DB,

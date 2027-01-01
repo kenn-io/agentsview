@@ -353,7 +353,7 @@ func parseDevinSessionResults(ctx context.Context, dbPath, rawSessionID, machine
 
 	model := metaValue(meta, func(m *DevinSessionMeta) string { return m.Model })
 	cwd := metaValue(meta, func(m *DevinSessionMeta) string { return m.CWD })
-	project := ""
+	var project string
 	parentID := "devin:" + rawSessionID
 	fallbackStartedAt := metaTime(meta, func(m *DevinSessionMeta) time.Time { return m.CreatedAt })
 	if mainSess != nil {

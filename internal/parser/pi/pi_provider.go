@@ -410,10 +410,13 @@ func (p *piProvider) Fingerprint(
 		return parser.SourceFingerprint{}, err
 	}
 	path, ok, err := p.sources.PathFromSource(ctx, source)
-	if err != nil || !ok {
+	if err != nil {
+		return parser.SourceFingerprint{}, err
+	}
+	if !ok {
 		return fp, nil
 	}
-	switch p.Def.Type {
+	switch p.Def.Type { //nolint:exhaustive // Only Prime Agent and OMO fold companion sidecars into fingerprints.
 	case parser.AgentPrimeAgent:
 		if artifactsDir, parentRawID, isChild := primeAgentArtifactParentForRoots(path, p.Config.Roots); isChild {
 			state := primeParentAttributionState(

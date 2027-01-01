@@ -135,10 +135,12 @@ func (s openHandsSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, e
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		s.discoverSessionDirTree(ctx, root, root, func(source parser.SourceRef) error {
+		if err := s.discoverSessionDirTree(ctx, root, root, func(source parser.SourceRef) error {
 			parser.AddJSONLSource(source, &sources, seen)
 			return nil
-		})
+		}); err != nil {
+			return nil, err
+		}
 	}
 	parser.SortJSONLSources(sources)
 	return sources, nil
@@ -149,7 +151,7 @@ func (s openHandsSourceSet) discoverSessionDirTree(
 ) error {
 	entries, err := os.ReadDir(parentDir)
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // Missing or unreadable optional subagent directories are skipped during discovery.
 	}
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {

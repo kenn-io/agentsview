@@ -259,7 +259,7 @@ func claudeTopLevelAgentMatchesParent(path, parentSessionID string) bool {
 	defer f.Close()
 	lr := parser.NewLineReader(f, parser.MaxLineSize)
 	defer parser.ReleaseLineReader(lr)
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		line, ok := lr.Next()
 		if !ok {
 			return false

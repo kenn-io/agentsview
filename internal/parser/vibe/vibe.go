@@ -288,7 +288,7 @@ func applyVibeMetadata(ctx context.Context, result *parser.ParseResult, dir stri
 		parentDir := filepath.Dir(filepath.Dir(dir))
 		parentMeta, parentErr := parseVibeMetadata(filepath.Join(parentDir, "meta.json"))
 		if result.Session.ParentSessionID == "" {
-			parentID := ""
+			var parentID string
 			if parentErr == nil && parentMeta.SessionID != "" {
 				parentID = parentMeta.SessionID
 			} else if idMeta, err := parseVibeIdentityMetadata(filepath.Join(parentDir, "meta.json")); err == nil && idMeta.SessionID != "" {

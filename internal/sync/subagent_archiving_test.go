@@ -85,7 +85,7 @@ func TestSyncSubagentArchiving_Zed(t *testing.T) {
 	conn, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	defer conn.Close()
-	_, err = conn.Exec(`CREATE TABLE threads (
+	_, err = conn.ExecContext(t.Context(), `CREATE TABLE threads (
 		id TEXT PRIMARY KEY,
 		summary TEXT,
 		updated_at TEXT,
@@ -116,7 +116,7 @@ func TestSyncSubagentArchiving_Zed(t *testing.T) {
 		if parentID != "" {
 			p = parentID
 		}
-		_, err = conn.Exec(
+		_, err = conn.ExecContext(t.Context(),
 			`INSERT INTO threads (id, summary, updated_at, data_type, data, parent_id, folder_paths, folder_paths_order, created_at) VALUES (?, ?, '2026-06-01T10:00:00Z', 'json', ?, ?, '/workspace/zed-app', '0', '2026-06-01T09:59:00Z')`,
 			id, summary, payload, p,
 		)
@@ -344,7 +344,7 @@ func TestSyncSubagentArchiving_Devin(t *testing.T) {
 	conn, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	defer conn.Close()
-	_, err = conn.Exec(`
+	_, err = conn.ExecContext(t.Context(), `
 		CREATE TABLE sessions (
 			id TEXT PRIMARY KEY,
 			working_directory TEXT,
@@ -374,16 +374,16 @@ func TestSyncSubagentArchiving_Devin(t *testing.T) {
 	`)
 	require.NoError(t, err)
 
-	_, err = conn.Exec(`INSERT INTO sessions VALUES ('devin-main', '/workspace/devin-app', 'claude-sonnet-4-5', 1780000000, 1780000100, 'Main run', 2, 0)`)
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO sessions VALUES ('devin-main', '/workspace/devin-app', 'claude-sonnet-4-5', 1780000000, 1780000100, 'Main run', 2, 0)`)
 	require.NoError(t, err)
-	_, err = conn.Exec(`INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message, created_at, metadata) VALUES
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message, created_at, metadata) VALUES
 		('devin-main', 1, NULL, '{"message_id":"m1","role":"user","content":"Check service"}', 1780000001, '{}'),
 		('devin-main', 2, 1, '{"message_id":"m2","role":"assistant","content":"Background subagent started","metadata":{"metrics":{"input_tokens":500,"output_tokens":100}}}', 1780000002, '{"generation_model":"claude-sonnet-4-5"}'),
 		('devin-main', 10, NULL, '{"message_id":"s1","role":"user","content":"Audit API routes"}', 1780000010, '{}'),
 		('devin-main', 11, 10, '{"message_id":"s2","role":"assistant","content":"API routes clean.","metadata":{"metrics":{"input_tokens":50000,"output_tokens":5000}}}', 1780000020, '{"generation_model":"claude-sonnet-4-5"}')
 	`)
 	require.NoError(t, err)
-	_, err = conn.Exec(`INSERT INTO subagent_heads VALUES ('devin-main', 'agent-1', 11, 1780000020)`)
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO subagent_heads VALUES ('devin-main', 'agent-1', 11, 1780000020)`)
 	require.NoError(t, err)
 
 	testDB := dbtest.OpenTestDB(t)
@@ -415,7 +415,7 @@ func TestSyncSubagentArchiving_MiMoCode(t *testing.T) {
 	conn, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	defer conn.Close()
-	_, err = conn.Exec(`
+	_, err = conn.ExecContext(t.Context(), `
 		CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT NOT NULL);
 		CREATE TABLE session (
 			id TEXT PRIMARY KEY,
@@ -445,18 +445,18 @@ func TestSyncSubagentArchiving_MiMoCode(t *testing.T) {
 	`)
 	require.NoError(t, err)
 
-	_, err = conn.Exec(`INSERT INTO project VALUES ('proj-1', '/workspace/mimo-app')`)
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO project VALUES ('proj-1', '/workspace/mimo-app')`)
 	require.NoError(t, err)
-	_, err = conn.Exec(`INSERT INTO session VALUES ('ses-1', 'proj-1', NULL, '/workspace/mimo-app', 'Count beds', 1780000000000, 1780000005000)`)
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO session VALUES ('ses-1', 'proj-1', NULL, '/workspace/mimo-app', 'Count beds', 1780000000000, 1780000005000)`)
 	require.NoError(t, err)
-	_, err = conn.Exec(`INSERT INTO message VALUES
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO message VALUES
 		('m1', 'ses-1', 'main', 1780000000000, 1780000000000, '{"role":"user"}'),
 		('m2', 'ses-1', 'main', 1780000001000, 1780000001000, '{"role":"assistant","modelID":"mimo-v2","tokens":{"input":100,"output":20,"reasoning":0,"cache":{"read":0,"write":0},"total":120}}'),
 		('m3', 'ses-1', 'helper-beds', 1780000002000, 1780000002000, '{"role":"user"}'),
 		('m4', 'ses-1', 'helper-beds', 1780000003000, 1780000003000, '{"role":"assistant","modelID":"mimo-v2","tokens":{"input":400,"output":75,"reasoning":0,"cache":{"read":0,"write":0},"total":475}}')
 	`)
 	require.NoError(t, err)
-	_, err = conn.Exec(`INSERT INTO part VALUES
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO part VALUES
 		('p1', 'm1', 'ses-1', 1780000000000, 1780000000000, '{"type":"text","text":"How many beds are listed?"}'),
 		('p2', 'm2', 'ses-1', 1780000001000, 1780000001000, '{"type":"text","text":"Checking via helper."}'),
 		('p3', 'm3', 'ses-1', 1780000002000, 1780000002000, '{"type":"text","text":"Count the beds. Return only a number."}'),
@@ -734,7 +734,7 @@ func TestSyncSubagentArchiving_DevinNullMainChainOverlapAndRemoval(t *testing.T)
 	conn, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	defer conn.Close()
-	_, err = conn.Exec(`
+	_, err = conn.ExecContext(t.Context(), `
 		CREATE TABLE sessions (
 			id TEXT PRIMARY KEY,
 			working_directory TEXT,
@@ -765,9 +765,9 @@ func TestSyncSubagentArchiving_DevinNullMainChainOverlapAndRemoval(t *testing.T)
 	require.NoError(t, err)
 
 	// NULL main_chain_id + two overlapping subagent heads sharing node 10.
-	_, err = conn.Exec(`INSERT INTO sessions VALUES ('devin-null', '/workspace/devin-app', 'claude-sonnet-4-5', 1780000000, 1780000100, 'Null main', NULL, 0)`)
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO sessions VALUES ('devin-null', '/workspace/devin-app', 'claude-sonnet-4-5', 1780000000, 1780000100, 'Null main', NULL, 0)`)
 	require.NoError(t, err)
-	_, err = conn.Exec(`INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message, created_at, metadata) VALUES
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message, created_at, metadata) VALUES
 		('devin-null', 1, NULL, '{"message_id":"m1","role":"user","content":"Main ask"}', 1780000001, '{}'),
 		('devin-null', 2, 1, '{"message_id":"m2","role":"assistant","content":"Main reply","metadata":{"metrics":{"input_tokens":100,"output_tokens":20}}}', 1780000002, '{"generation_model":"claude-sonnet-4-5"}'),
 		('devin-null', 10, NULL, '{"message_id":"s1","role":"user","content":"Shared child ask"}', 1780000010, '{}'),
@@ -775,7 +775,7 @@ func TestSyncSubagentArchiving_DevinNullMainChainOverlapAndRemoval(t *testing.T)
 		('devin-null', 12, 11, '{"message_id":"s3","role":"assistant","content":"Child 2 extra","metadata":{"metrics":{"input_tokens":50,"output_tokens":15}}}', 1780000030, '{"generation_model":"claude-sonnet-4-5"}')
 	`)
 	require.NoError(t, err)
-	_, err = conn.Exec(`INSERT INTO subagent_heads VALUES
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO subagent_heads VALUES
 		('devin-null', 'a1', 11, 1780000020),
 		('devin-null', 'a2', 12, 1780000030)
 	`)
@@ -811,7 +811,7 @@ func TestSyncSubagentArchiving_DevinNullMainChainOverlapAndRemoval(t *testing.T)
 	// daily usage must remain 115 (stable node identity deduplicates node 12
 	// moving into main against the archived copy), and RequireFreshSource must
 	// reject it.
-	_, err = conn.Exec(`DELETE FROM subagent_heads WHERE session_id = 'devin-null' AND agent_id = 'a2'`)
+	_, err = conn.ExecContext(t.Context(), `DELETE FROM subagent_heads WHERE session_id = 'devin-null' AND agent_id = 'a2'`)
 	require.NoError(t, err)
 	engine.SyncAll(t.Context(), nil)
 
@@ -843,7 +843,7 @@ func TestSyncSubagentArchiving_MiMoCodeMoveToMainAndFreshLookup(t *testing.T) {
 	conn, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	defer conn.Close()
-	_, err = conn.Exec(`
+	_, err = conn.ExecContext(t.Context(), `
 		CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT NOT NULL);
 		CREATE TABLE session (
 			id TEXT PRIMARY KEY,
@@ -872,18 +872,18 @@ func TestSyncSubagentArchiving_MiMoCodeMoveToMainAndFreshLookup(t *testing.T) {
 		);
 	`)
 	require.NoError(t, err)
-	_, err = conn.Exec(`INSERT INTO project VALUES ('p1', '/workspace/mimo')`)
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO project VALUES ('p1', '/workspace/mimo')`)
 	require.NoError(t, err)
-	_, err = conn.Exec(`INSERT INTO session VALUES ('s1', 'p1', NULL, '/workspace/mimo', 'Move helper', 1780000000000, 1780000005000)`)
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO session VALUES ('s1', 'p1', NULL, '/workspace/mimo', 'Move helper', 1780000000000, 1780000005000)`)
 	require.NoError(t, err)
-	_, err = conn.Exec(`INSERT INTO message VALUES
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO message VALUES
 		('m1', 's1', 'main', 1780000000000, 1780000000000, '{"role":"user"}'),
 		('m2', 's1', 'main', 1780000001000, 1780000001000, '{"role":"assistant","modelID":"mimo-v2","tokens":{"input":100,"output":20,"reasoning":0,"cache":{"read":0,"write":0},"total":120}}'),
 		('m3', 's1', 'h1', 1780000002000, 1780000002000, '{"role":"user"}'),
 		('m4', 's1', 'h1', 1780000003000, 1780000003000, '{"role":"assistant","modelID":"mimo-v2","tokens":{"input":300,"output":50,"reasoning":0,"cache":{"read":0,"write":0},"total":350}}')
 	`)
 	require.NoError(t, err)
-	_, err = conn.Exec(`INSERT INTO part VALUES
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO part VALUES
 		('p1', 'm1', 's1', 1780000000000, 1780000000000, '{"type":"text","text":"Main ask"}'),
 		('p2', 'm2', 's1', 1780000001000, 1780000001000, '{"type":"text","text":"Main answer"}'),
 		('p3', 'm3', 's1', 1780000002000, 1780000002000, '{"type":"text","text":"Helper ask"}'),
@@ -904,7 +904,7 @@ func TestSyncSubagentArchiving_MiMoCodeMoveToMainAndFreshLookup(t *testing.T) {
 	assert.Equal(t, 50, helper.TotalOutputTokens)
 
 	// Move helper rows back to 'main' WITHOUT changing any time_updated.
-	_, err = conn.Exec(`UPDATE message SET agent_id = 'main' WHERE session_id = 's1'`)
+	_, err = conn.ExecContext(t.Context(), `UPDATE message SET agent_id = 'main' WHERE session_id = 's1'`)
 	require.NoError(t, err)
 	engine.SyncAll(t.Context(), nil)
 
@@ -1238,7 +1238,7 @@ func TestSyncSubagentArchiving_DevinChildOnlySession(t *testing.T) {
 	conn, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	defer conn.Close()
-	_, err = conn.Exec(`
+	_, err = conn.ExecContext(t.Context(), `
 		CREATE TABLE sessions (
 			id TEXT PRIMARY KEY,
 			working_directory TEXT,

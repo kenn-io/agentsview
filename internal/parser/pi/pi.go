@@ -483,6 +483,8 @@ func parsePiLikeSessionContext(
 				}
 			case primeAttributionMissing:
 				sess.SourceVersion = "prime-parent-missing"
+			case primeAttributionUnattributed:
+				// Parent exists with messages and no applied attribution; keep child usage.
 			}
 		}
 	}
