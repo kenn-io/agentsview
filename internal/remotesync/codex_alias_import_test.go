@@ -361,4 +361,6 @@ func TestHTTPMirrorTranscriptThatMovedMeanwhileRereadsNoOthers(t *testing.T) {
 	stats, err = hs.Run(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.SessionsSynced, "only the transcript that arrived is new")
+	assert.Zero(t, stats.FallbackProviders)
+	assert.Zero(t, stats.FallbackSources)
 }

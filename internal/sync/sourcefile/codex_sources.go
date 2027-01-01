@@ -54,7 +54,7 @@ func (fp *Processor) codexFingerprintFreshness(ctx context.Context,
 	if project, ok := fp.Writer.DB.GetProjectByAgentPath(ctx,
 		lookupPath, string(agent),
 	); ok &&
-		parser.NeedsProjectReparse(project) {
+		fp.projectNeedsRepair(ctx, agent, lookupPath, project) {
 		return false, false
 	}
 	if fp.Writer.DB.GetDataVersionByAgentPath(ctx, lookupPath, string(agent)) <

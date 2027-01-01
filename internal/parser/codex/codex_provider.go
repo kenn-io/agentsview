@@ -1394,7 +1394,9 @@ func (s codexSourceSet) SourcesForChangedPath(
 			}
 		}
 		if ok {
-			if compressed || isCompressedCodexRolloutPath(req.Path) {
+			// Archiving preserves the rollout name. Probe the dated and flat
+			// locations before a removal needs a lookup by UUID.
+			if compressed || isCompressedCodexRolloutPath(req.Path) || req.EventKind == "remove" {
 				preferred, err := s.preferredKnownRolloutSource(ctx, source)
 				if err != nil {
 					return nil, err

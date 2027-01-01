@@ -216,13 +216,23 @@ func (e *Engine) planOneChangedPath(
 			exactSources := 0
 			for _, source := range sources {
 				if file, ok := e.changedPathDiscoveredFile(provider, source); ok {
-					// An unclassified provider that maps a removal back to the
-					// removed path has not produced importable exact work. A
-					// distinct owning source (for example a database companion)
-					// remains valid without requiring the deleted path to exist.
-					if relevance == parser.ChangedPathUnclassified &&
-						request.EventKind == "remove" &&
-						filepath.Clean(file.Path) == request.Path {
+					// A removal can name a transcript that moved between listing
+					// and download. Resolve just that session before widening the
+					// plan. A surviving companion owner remains exact work.
+					if relevance == parser.ChangedPathUnclassified && request.EventKind == "remove" &&
+						(filepath.Clean(file.Path) == request.Path ||
+							(agent == parser.AgentAntigravity || agent == parser.AgentAntigravityCLI) &&
+								providerChangedPathEventKind(file.Path) == "remove") {
+						replacement, resolved, err := e.removedTranscript(ctx, provider, source)
+						if err != nil {
+							return changedPathAttribution{}, false, err
+						}
+						if resolved {
+							exactSources++
+							if replacement.Path != "" {
+								attribution.files = append(attribution.files, replacement)
+							}
+						}
 						continue
 					}
 					attribution.files = append(attribution.files, file)
@@ -241,6 +251,58 @@ func (e *Engine) planOneChangedPath(
 	attribution.files = DedupeDiscoveredFiles(attribution.files)
 	attribution.normalize()
 	return attribution, claimed, nil
+}
+
+// removedTranscript only handles a provider-recognized, single-session file.
+// No remaining copy means no import work. A mirror delta never deletes the
+// archived session. An unknown path still needs provider discovery.
+func (e *Engine) removedTranscript(ctx context.Context, provider parser.Provider, source parser.SourceRef) (parser.DiscoveredFile, bool, error) {
+	def := provider.Definition()
+	path := sourcefile.ProviderDiscoveredPath(source)
+	var id string
+	switch {
+	case def.Type == parser.AgentCodex:
+		id = parser.CodexSessionUUIDFromPath(path)
+		if source.Key != parser.CodexSourceKey(def.Type, id) {
+			return parser.DiscoveredFile{}, false, nil
+		}
+	case def.Type == parser.AgentClaude:
+		id = sourcefile.ClaudeSessionIDFromPath(path)
+	case def.Type == parser.AgentAntigravityCLI:
+		id = source.Key
+	case def.Type == parser.AgentAntigravity:
+		if filepath.Ext(path) == ".db" {
+			id = strings.TrimSuffix(filepath.Base(path), ".db")
+		}
+	default:
+		return parser.DiscoveredFile{}, false, nil
+	}
+	if !parser.IsValidSessionID(id) {
+		return parser.DiscoveredFile{}, false, nil
+	}
+	fullID := sessionwrite.ApplyIDPrefixToID(e.writer.IDPrefix, def.IDPrefix+id)
+	stored := e.writer.DB.GetSessionFilePath(ctx, fullID)
+	if stored != "" && e.writer.PathRewriter != nil {
+		if e.files.StoredPathResolver != nil {
+			stored, _ = e.files.StoredPathResolver(stored)
+		} else {
+			stored = ""
+		}
+	}
+	if stored != "" && (stored == path || !parser.IsRegularFile(stored)) {
+		stored = ""
+	}
+	candidate, found, err := provider.FindSource(ctx, parser.FindSourceRequest{
+		StoredFilePath: stored, RawSessionID: id, RequireFreshSource: true, PreferStoredSource: true,
+	})
+	if err != nil {
+		return parser.DiscoveredFile{}, false, err
+	}
+	if !found {
+		return parser.DiscoveredFile{}, true, nil
+	}
+	file, ok := e.changedPathDiscoveredFile(provider, candidate)
+	return file, ok, nil
 }
 
 func (e *Engine) resolveClaudeDuplicateAttribution(
