@@ -1,8 +1,11 @@
 package copilot
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -282,4 +285,118 @@ func TestCopilotJournalLinkRejectsTraversalSymlinkAndCycle(t *testing.T) {
 		require.Len(t, out.Results, 1)
 		assert.Equal(t, "2026-05-31T23:55:00Z", out.Results[0].Result.Session.StartedAt.Format("2006-01-02T15:04:05Z"))
 	})
+
+	t.Run("torn predecessor with valid events still marks parse incomplete", func(t *testing.T) {
+		t.Parallel()
+		sessDir := filepath.Join(root, copilotStateDir, "sess-torn-pred")
+		eventsPath := filepath.Join(sessDir, "events.jsonl")
+		writeCopilotFile(t, filepath.Join(sessDir, "events.1.jsonl"), ""+
+			`{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"sess-torn-pred"}}`+"\n"+
+			`{"type":"user.message","timestamp":"2026-09-01T10:00:01Z","data":{"content":"Valid prompt"}}`+"\n"+
+			`{"type":"assistant.message","timestamp":"2026-09-01T10:00:02Z","data":{"content":"Truncated`+"\n")
+		writeCopilotFile(t, eventsPath, ""+
+			`{"type":"session.journal_link","timestamp":"2026-09-01T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"sess-torn-pred","version":1}}`+"\n"+
+			`{"type":"user.message","timestamp":"2026-09-01T10:05:01Z","data":{"content":"Later prompt"}}`+"\n")
+
+		provider := newCopilotTestProvider(t, root)
+		src, ok := provider.sources.sourceRef(root, eventsPath)
+		require.True(t, ok)
+		out, err := provider.Parse(t.Context(), parser.ParseRequest{Source: src, Machine: "local"})
+		require.NoError(t, err)
+		require.Len(t, out.Results, 1)
+		assert.True(t, out.Results[0].Result.Session.IsTruncated, "predecessor with malformed line must mark parse incomplete")
+	})
+
+	t.Run("torn subagent launch does not reassign missing child store usage to parent", func(t *testing.T) {
+		t.Parallel()
+		localRoot := t.TempDir()
+		store := createCopilotUsageStore(t, localRoot)
+		_, err := store.ExecContext(t.Context(), `
+			ALTER TABLE assistant_usage_events ADD COLUMN agent_id TEXT;
+			INSERT INTO sessions VALUES ('sess-torn-sub');
+			INSERT INTO assistant_usage_events (session_id, model, output_tokens, created_at, agent_id)
+			VALUES
+				('sess-torn-sub', 'gpt-5', 10, '2026-09-01T10:00:02Z', ''),
+				('sess-torn-sub', 'gpt-5', 50, '2026-09-01T10:01:02Z', 'sub-1');`)
+		require.NoError(t, err)
+
+		sessDir := filepath.Join(localRoot, copilotStateDir, "sess-torn-sub")
+		eventsPath := filepath.Join(sessDir, "events.jsonl")
+		// Predecessor has torn subagent.started AND missing child messages.
+		writeCopilotFile(t, filepath.Join(sessDir, "events.1.jsonl"), ""+
+			`{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"sess-torn-sub"}}`+"\n"+
+			`{"type":"user.message","timestamp":"2026-09-01T10:00:01Z","data":{"content":"Parent prompt"}}`+"\n"+
+			`{"type":"assistant.message","timestamp":"2026-09-01T10:00:02Z","data":{"content":"Parent reply","model":"gpt-5","outputTokens":10}}`+"\n"+
+			`{"type":"subagent.started","agentId":"sub-1","timestamp":"2026-09-01T10:01:00Z","data":{"toolCallId":`+"\n")
+		writeCopilotFile(t, eventsPath, ""+
+			`{"type":"session.journal_link","timestamp":"2026-09-01T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"sess-torn-sub","version":1}}`+"\n"+
+			`{"type":"session.start","checkpoint":true,"timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"sess-torn-sub"}}`+"\n")
+
+		provider := newCopilotTestProvider(t, localRoot)
+		results, err := provider.parseSessions(t.Context(), eventsPath, "local", filepath.Join(localRoot, "session-store.db"))
+		require.NoError(t, err)
+		require.Len(t, results, 1)
+		assert.True(t, results[0].Session.IsTruncated)
+		assert.Equal(t, 10, results[0].Session.TotalOutputTokens, "missing subagent store usage must not be reassigned onto parent")
+	})
+
+	t.Run("mid-read failure in predecessor discards partial segment without doubling checkpoint usage", func(t *testing.T) {
+		t.Parallel()
+		failAfter := &errAfterReader{
+			r: strings.NewReader("" +
+				`{"type":"session.start","id":"e0","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"sess-midread"}}` + "\n" +
+				`{"type":"session.usage_record","id":"u1","timestamp":"2026-09-01T10:00:02Z","data":{"usage":{"model":"gpt-5","inputTokens":100,"outputTokens":40}}}` + "\n"),
+			err: errors.New("injected read error"),
+		}
+		_, err := readCopilotJournalSegmentFromReader(t.Context(), "events.1.jsonl", nil, failAfter)
+		require.Error(t, err, "predecessor read error must abort before building session state")
+
+		sessDir := filepath.Join(root, copilotStateDir, "sess-midread")
+		eventsPath := filepath.Join(sessDir, "events.jsonl")
+		writeCopilotFile(t, eventsPath, ""+
+			`{"type":"session.journal_link","timestamp":"2026-09-01T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"sess-midread","version":1}}`+"\n"+
+			`{"type":"session.start","id":"e0","checkpoint":true,"timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"sess-midread"}}`+"\n"+
+			`{"type":"user.message","id":"e1","checkpoint":true,"timestamp":"2026-09-01T10:00:01Z","data":{"content":"Prompt"}}`+"\n"+
+			`{"type":"assistant.message","id":"e2","checkpoint":true,"timestamp":"2026-09-01T10:00:02Z","data":{"content":"Reply","model":"gpt-5","outputTokens":40}}`+"\n"+
+			`{"type":"session.usage_record","id":"u1","checkpoint":true,"timestamp":"2026-09-01T10:00:02Z","data":{"usage":{"model":"gpt-5","inputTokens":100,"outputTokens":40}}}`+"\n")
+		headSeg, err := readCopilotJournalSegment(t.Context(), eventsPath)
+		require.NoError(t, err)
+		provider := newCopilotTestProvider(t, root)
+		results, err := provider.parseJournalSegments(t.Context(), eventsPath, "local", "", []copilotJournalSegment{headSeg}, true)
+		require.NoError(t, err)
+		require.Len(t, results, 1)
+		assert.Equal(t, 40, results[0].Session.TotalOutputTokens, "checkpoint receipt must be counted once, not doubled")
+	})
+
+	t.Run("metadata-only incomplete replay head emits truncated placeholder", func(t *testing.T) {
+		t.Parallel()
+		sessDir := filepath.Join(root, copilotStateDir, "sess-meta-only")
+		eventsPath := filepath.Join(sessDir, "events.jsonl")
+		writeCopilotFile(t, eventsPath, ""+
+			`{"type":"session.journal_link","timestamp":"2026-09-01T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"sess-meta-only","version":1}}`+"\n"+
+			`{"type":"session.start","checkpoint":true,"timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"sess-meta-only","context":{"cwd":"/workspace/demo"}}}`+"\n")
+
+		provider := newCopilotTestProvider(t, root)
+		src, ok := provider.sources.sourceRef(root, eventsPath)
+		require.True(t, ok)
+		out, err := provider.Parse(t.Context(), parser.ParseRequest{Source: src, Machine: "local"})
+		require.NoError(t, err)
+		require.Len(t, out.Results, 1)
+		assert.Equal(t, "copilot:sess-meta-only", out.Results[0].Result.Session.ID)
+		assert.True(t, out.Results[0].Result.Session.IsTruncated)
+		assert.Empty(t, out.Results[0].Result.Messages)
+	})
+}
+
+type errAfterReader struct {
+	r   io.Reader
+	err error
+}
+
+func (e *errAfterReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err == io.EOF {
+		return n, e.err
+	}
+	return n, err
 }

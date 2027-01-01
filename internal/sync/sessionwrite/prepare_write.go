@@ -158,6 +158,12 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 		len(history.Candidate.Messages) == 0 {
 		return preparedSessionWrite{}, sessionWritePreserved, nil
 	}
+	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
+		candidate.Parsed.Session.IsTruncated &&
+		len(history.Candidate.Messages) == 0 &&
+		history.Action != ingest.HistoryPreserve {
+		return preparedSessionWrite{}, sessionWritePreserved, nil
+	}
 	if history.Action == ingest.HistoryPreserve &&
 		(w.ArchiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation) {
 		s := candidate.Parsed.Session
@@ -247,6 +253,17 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 	}
 	if candidate.Parsed.Session.Agent == parser.AgentCodexCloud {
 		if err := w.keepCodexCloudUsage(ctx, &prepared.PreparedSession); err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+	}
+	if candidate.Parsed.Session.Agent == parser.AgentCopilot &&
+		candidate.Parsed.Session.IsTruncated &&
+		history.Action == ingest.HistoryMerge {
+		if err := w.keepTruncatedCopilotUsage(
+			ctx, &prepared.PreparedSession,
+			history.TruncatedCopilotPriorEnd,
+			history.TruncatedCopilotAddedOutput,
+		); err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/archivedb"
 
@@ -233,14 +234,20 @@ func (w *Writer) historyStore() archivedb.Store {
 	return w.DB
 }
 
-// ShouldPreserveTruncatedCopilotResults decides once before any writes whether
-// a parsed set of sessions from one incomplete rotated Copilot transcript
-// already has archived history. Returning TruncatedCopilotPreserve preserves
-// the root and every direct or nested subagent together; returning
-// TruncatedCopilotAllow lets a first import write every available member.
+// ShouldPreserveTruncatedCopilotResults decides once before any writes how
+// each parsed session from one incomplete rotated Copilot transcript interacts
+// with archived history:
+//   - If no member is archived yet (first import), every member gets
+//     TruncatedCopilotAllow.
+//   - If any member is already archived, archived members get
+//     TruncatedCopilotUnset so reconcileTruncatedCopilotHistory preserves their
+//     history and appends any genuinely new live turns; unarchived subagents
+//     are allowed only when their StartedAt is strictly after the archived
+//     group watermark, and preserved (skipped) otherwise.
 func (w *Writer) ShouldPreserveTruncatedCopilotResults(
 	ctx context.Context, results []parser.ParseResult,
-) (TruncatedCopilotPolicy, error) {
+) ([]TruncatedCopilotPolicy, error) {
+	policies := make([]TruncatedCopilotPolicy, len(results))
 	hasTruncated := false
 	for _, pr := range results {
 		if pr.Session.Agent == parser.AgentCopilot && pr.Session.IsTruncated {
@@ -249,27 +256,56 @@ func (w *Writer) ShouldPreserveTruncatedCopilotResults(
 		}
 	}
 	if !hasTruncated {
-		return TruncatedCopilotUnset, nil
+		return policies, nil
 	}
 	store := w.historyStore()
-	for _, pr := range results {
+	archivedMember := make([]bool, len(results))
+	anyArchived := false
+	var watermark *string
+	for i, pr := range results {
 		if pr.Session.Agent != parser.AgentCopilot || !pr.Session.IsTruncated {
 			continue
 		}
 		id := ApplyIDPrefixToID(w.IDPrefix, pr.Session.ID)
 		stored, err := store.GetSessionFull(ctx, id)
 		if err != nil {
-			return TruncatedCopilotUnset, err
+			return nil, err
 		}
 		if stored != nil && (stored.MessageCount > 0 || stored.NextOrdinal > 0) {
-			return TruncatedCopilotPreserve, nil
+			archivedMember[i] = true
+			anyArchived = true
+			if stored.EndedAt != nil && (watermark == nil || ingest.SessionTimeAfter(stored.EndedAt, watermark)) {
+				watermark = stored.EndedAt
+			}
 		}
 	}
-	return TruncatedCopilotAllow, nil
+	for i, pr := range results {
+		if pr.Session.Agent != parser.AgentCopilot || !pr.Session.IsTruncated {
+			continue
+		}
+		if !anyArchived {
+			policies[i] = TruncatedCopilotAllow
+			continue
+		}
+		if archivedMember[i] {
+			policies[i] = TruncatedCopilotUnset
+			continue
+		}
+		if !pr.Session.StartedAt.IsZero() && watermark != nil {
+			started := pr.Session.StartedAt.UTC().Format(time.RFC3339Nano)
+			if ingest.SessionTimeAfter(&started, watermark) {
+				policies[i] = TruncatedCopilotAllow
+				continue
+			}
+		}
+		policies[i] = TruncatedCopilotPreserve
+	}
+	return policies, nil
 }
 
-// ResolveTruncatedCopilotBatch decides once before any writes whether each
-// incomplete rotated Copilot transcript in batch already has archived history.
+// ResolveTruncatedCopilotBatch decides once before any writes how each member
+// of an incomplete rotated Copilot transcript in batch interacts with archived
+// history; see ShouldPreserveTruncatedCopilotResults.
 func (w *Writer) ResolveTruncatedCopilotBatch(ctx context.Context, batch []PendingWrite) error {
 	groups := make(map[string][]int)
 	for i := range batch {
@@ -289,26 +325,176 @@ func (w *Writer) ResolveTruncatedCopilotBatch(ctx context.Context, batch []Pendi
 	}
 	store := w.historyStore()
 	for _, idxs := range groups {
-		preserve := false
-		for _, idx := range idxs {
+		archived := make([]bool, len(idxs))
+		anyArchived := false
+		var watermark *string
+		for k, idx := range idxs {
 			id := ApplyIDPrefixToID(w.IDPrefix, batch[idx].Sess.ID)
 			stored, err := store.GetSessionFull(ctx, id)
 			if err != nil {
 				return err
 			}
 			if stored != nil && (stored.MessageCount > 0 || stored.NextOrdinal > 0) {
-				preserve = true
-				break
+				archived[k] = true
+				anyArchived = true
+				if stored.EndedAt != nil && (watermark == nil || ingest.SessionTimeAfter(stored.EndedAt, watermark)) {
+					watermark = stored.EndedAt
+				}
 			}
 		}
-		policy := TruncatedCopilotAllow
-		if preserve {
-			policy = TruncatedCopilotPreserve
-		}
-		for _, idx := range idxs {
-			batch[idx].TruncatedCopilot = policy
+		for k, idx := range idxs {
+			if !anyArchived {
+				batch[idx].TruncatedCopilot = TruncatedCopilotAllow
+				continue
+			}
+			if archived[k] {
+				batch[idx].TruncatedCopilot = TruncatedCopilotUnset
+				continue
+			}
+			if startedAt := batch[idx].Sess.StartedAt; !startedAt.IsZero() && watermark != nil {
+				started := startedAt.UTC().Format(time.RFC3339Nano)
+				if ingest.SessionTimeAfter(&started, watermark) {
+					batch[idx].TruncatedCopilot = TruncatedCopilotAllow
+					continue
+				}
+			}
+			batch[idx].TruncatedCopilot = TruncatedCopilotPreserve
 		}
 	}
+	return nil
+}
+
+type copilotUsageValKey struct {
+	source, model, occurredAt, costSource string
+	in, out, cacheCreate, cacheRead, reas int
+	hasCost                               bool
+	costMicrodollars                      int64
+}
+
+func makeCopilotUsageValKey(ev db.UsageEvent) copilotUsageValKey {
+	key := copilotUsageValKey{
+		source:      ev.Source,
+		model:       ev.Model,
+		occurredAt:  ev.OccurredAt,
+		costSource:  ev.CostSource,
+		in:          ev.InputTokens,
+		out:         ev.OutputTokens,
+		cacheCreate: ev.CacheCreationInputTokens,
+		cacheRead:   ev.CacheReadInputTokens,
+		reas:        ev.ReasoningTokens,
+	}
+	if ev.Cost != nil {
+		key.hasCost = true
+		key.costMicrodollars = ev.Cost.Microdollars
+	}
+	return key
+}
+
+// keepTruncatedCopilotUsage preserves every archived Copilot usage event when
+// appending newly arrived live turns to an incomplete rotated journal, and
+// appends only genuinely new post-watermark usage events with non-colliding
+// dedup keys.
+func (w *Writer) keepTruncatedCopilotUsage(
+	ctx context.Context,
+	prepared *ingest.PreparedSession,
+	priorEnd *string,
+	addedMsgOutput int,
+) error {
+	s := &prepared.Session
+	prior, err := w.historyStore().GetSessionFull(ctx, s.ID)
+	if err != nil || prior == nil {
+		return err
+	}
+	archivedEvents, err := w.archivedUsageEvents(ctx, s.ID)
+	if err != nil {
+		return err
+	}
+	if priorEnd == nil {
+		priorEnd = prior.EndedAt
+	}
+
+	kept := slices.Clone(archivedEvents)
+	archivedStoreKeys := make(map[string]bool, len(archivedEvents))
+	usedKeys := make(map[string]bool, len(archivedEvents))
+	archivedVals := make(map[copilotUsageValKey]int, len(archivedEvents))
+	for _, ev := range archivedEvents {
+		if ev.DedupKey != "" {
+			usedKeys[ev.DedupKey] = true
+			if ev.Source == "session-store" {
+				archivedStoreKeys[ev.DedupKey] = true
+			}
+		}
+		archivedVals[makeCopilotUsageValKey(ev)]++
+	}
+
+	addedEventOutput := 0
+	addedBilledEvents := 0
+	maxPeakContext := prior.PeakContextTokens
+	hasPeakContext := prior.HasPeakContextTokens
+	nextPos := len(kept)
+
+	for _, ev := range prepared.UsageEvents {
+		if ev.Source == "transcript-output-remainder" {
+			continue
+		}
+		if ev.Source == "session-store" && ev.DedupKey != "" {
+			if archivedStoreKeys[ev.DedupKey] {
+				continue
+			}
+			if priorEnd != nil && ev.OccurredAt != "" && ingest.SessionTimeAfter(priorEnd, &ev.OccurredAt) {
+				continue
+			}
+			archivedStoreKeys[ev.DedupKey] = true
+		} else {
+			vk := makeCopilotUsageValKey(ev)
+			if archivedVals[vk] > 0 {
+				archivedVals[vk]--
+				continue
+			}
+			if priorEnd == nil || ev.OccurredAt == "" || !ingest.SessionTimeAfter(&ev.OccurredAt, priorEnd) {
+				continue
+			}
+			if ev.DedupKey == "" || usedKeys[ev.DedupKey] {
+				for {
+					candidateKey := fmt.Sprintf("shutdown:%s:%s:%d", s.ID, ev.Model, nextPos)
+					nextPos++
+					if !usedKeys[candidateKey] {
+						ev.DedupKey = candidateKey
+						break
+					}
+				}
+			}
+		}
+		ev.SessionID = s.ID
+		usedKeys[ev.DedupKey] = true
+		kept = append(kept, ev)
+		if ev.Source != "shutdown" || ev.OutputTokens > 0 || ev.InputTokens > 0 {
+			addedBilledEvents++
+		}
+		addedEventOutput += ev.OutputTokens
+		if ev.Source != "shutdown" {
+			ctxTokens := ev.InputTokens + ev.CacheCreationInputTokens + ev.CacheReadInputTokens
+			if ctxTokens > 0 {
+				maxPeakContext = max(maxPeakContext, ctxTokens)
+				hasPeakContext = true
+			}
+		}
+	}
+
+	prepared.UsageEvents = kept
+	if addedBilledEvents > 0 {
+		s.TotalOutputTokens = prior.TotalOutputTokens + addedEventOutput
+		s.HasTotalOutputTokens = prior.HasTotalOutputTokens || addedEventOutput > 0
+	} else {
+		s.TotalOutputTokens = prior.TotalOutputTokens + addedMsgOutput
+		s.HasTotalOutputTokens = prior.HasTotalOutputTokens || addedMsgOutput > 0
+	}
+	if s.TotalOutputTokens < prior.TotalOutputTokens {
+		s.TotalOutputTokens = prior.TotalOutputTokens
+		s.HasTotalOutputTokens = prior.HasTotalOutputTokens
+	}
+	s.PeakContextTokens = max(maxPeakContext, s.PeakContextTokens)
+	s.HasPeakContextTokens = hasPeakContext || s.HasPeakContextTokens
 	return nil
 }
 

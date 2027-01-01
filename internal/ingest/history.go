@@ -59,6 +59,11 @@ type HistoryResult struct {
 	Candidate        Candidate
 	Action           HistoryAction
 	PriorContributed bool
+	// TruncatedCopilotPriorEnd and TruncatedCopilotAddedOutput describe
+	// newly appended tail messages from reconcileTruncatedCopilotHistory so
+	// sessionwrite can merge usage without double-counting prior turns.
+	TruncatedCopilotPriorEnd    *string
+	TruncatedCopilotAddedOutput int
 }
 
 // IsEmptiedTranscript identifies message-free parses that need the saved
@@ -177,15 +182,9 @@ func ReconcileProviderHistory(
 	case parser.AgentForge, parser.AgentDeepSeekTUI, parser.AgentKiro:
 		return reconcileCompactionHistory(ctx, agent, candidate, *prior, options, result)
 	case parser.AgentCopilot:
-		// When a rotated journal link points to a missing or unusable
-		// predecessor, keep the already-archived session as-is rather than
-		// overwriting complete history or attempting lossy usage merges.
 		if candidate.Parsed.Session.IsTruncated &&
 			(prior.Session.MessageCount > 0 || prior.Session.NextOrdinal > 0) {
-			result.Candidate.Session = prior.Session
-			result.Candidate.Messages = prior.Messages
-			result.Action = HistoryPreserve
-			result.PriorContributed = true
+			return reconcileTruncatedCopilotHistory(ctx, candidate, prior, options)
 		}
 		return result, ctx.Err()
 	case parser.AgentOpenClaw:
@@ -975,4 +974,182 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 		return HistoryResult{}, err
 	}
 	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
+}
+
+func copilotToolCallIDsMatch(a, b []db.ToolCall) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ToolUseID != b[i].ToolUseID || a[i].ToolName != b[i].ToolName {
+			return false
+		}
+	}
+	return true
+}
+
+func copilotTruncatedMessageMatches(cur, prev db.Message, usageOnly bool) bool {
+	if cur.Role != prev.Role ||
+		cur.Timestamp != prev.Timestamp ||
+		cur.IsCompactBoundary != prev.IsCompactBoundary ||
+		db.SanitizeUTF8(cur.Model) != db.SanitizeUTF8(prev.Model) {
+		return false
+	}
+	if usageOnly {
+		return cur.OutputTokens == prev.OutputTokens &&
+			cur.ContextTokens == prev.ContextTokens &&
+			string(cur.TokenUsage) == string(prev.TokenUsage)
+	}
+	return db.SanitizeUTF8(cur.Content) == db.SanitizeUTF8(prev.Content) &&
+		copilotToolCallIDsMatch(cur.ToolCalls, prev.ToolCalls)
+}
+
+func copilotPriorEndTime(prior *PriorSession) *string {
+	end := cloneStringPtr(prior.Session.EndedAt)
+	for i := range prior.Messages {
+		ts := prior.Messages[i].Timestamp
+		if ts != "" {
+			end = laterSessionTime(end, &ts)
+		}
+	}
+	return end
+}
+
+// reconcileTruncatedCopilotHistory preserves already-archived Copilot history
+// when a rotated journal chain is incomplete (deleted, torn, or unreadable
+// predecessor, or >64 rotated files) while still appending genuinely new tail
+// turns written to a continuing live session.
+func reconcileTruncatedCopilotHistory(
+	ctx context.Context,
+	candidate Candidate,
+	prior *PriorSession,
+	options ContentOptions,
+) (HistoryResult, error) {
+	preserve := HistoryResult{
+		Candidate:        candidate,
+		Action:           HistoryPreserve,
+		PriorContributed: true,
+	}
+	preserve.Candidate.Session = prior.Session
+	preserve.Candidate.Messages = prior.Messages
+
+	if len(candidate.Messages) == 0 {
+		return preserve, ctx.Err()
+	}
+	if err := prior.loadMessages(ctx); err != nil {
+		return HistoryResult{}, err
+	}
+	preserve.Candidate.Messages = prior.Messages
+
+	priorEnd := copilotPriorEndTime(prior)
+	usageOnly := options.ArchiveContent.UsageOnly()
+
+	cut := len(candidate.Messages)
+	matched := false
+	if len(prior.Messages) > 0 {
+		lastPrior := prior.Messages[len(prior.Messages)-1]
+		if !usageOnly {
+			_, matchCand := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages, options.ArchiveContent)
+			_, matchPrior := db.ProjectSessionForStoragePolicy(prior.Session, prior.Messages, options.ArchiveContent)
+			if len(matchCand) == len(candidate.Messages) && len(matchPrior) > 0 {
+				target := matchPrior[len(matchPrior)-1]
+				for j, m := range slices.Backward(matchCand) {
+					if copilotTruncatedMessageMatches(m, target, false) {
+						cut = j + 1
+						matched = true
+						break
+					}
+				}
+			}
+		} else {
+			for j := range slices.Backward(candidate.Messages) {
+				_, projected := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages[j:j+1], options.ArchiveContent)
+				if len(projected) == 1 && copilotTruncatedMessageMatches(projected[0], lastPrior, true) {
+					cut = j + 1
+					matched = true
+					break
+				}
+			}
+		}
+	}
+	if !matched {
+		for j, m := range candidate.Messages {
+			if m.Timestamp != "" && SessionTimeAfter(&m.Timestamp, priorEnd) {
+				cut = j
+				break
+			}
+		}
+	}
+
+	var tail []db.Message
+	for _, m := range candidate.Messages[cut:] {
+		if m.Timestamp != "" && SessionTimeAfter(priorEnd, &m.Timestamp) {
+			continue
+		}
+		tail = append(tail, m)
+	}
+	if len(tail) == 0 {
+		return preserve, ctx.Err()
+	}
+
+	addedMsgOutput := 0
+	addedUsers := 0
+	for _, m := range tail {
+		if m.Role == "assistant" && m.OutputTokens > 0 {
+			addedMsgOutput += m.OutputTokens
+		}
+		if m.Role == "user" && !m.IsSystem {
+			addedUsers++
+		}
+	}
+
+	merged := make([]db.Message, 0, len(prior.Messages)+len(tail))
+	merged = append(merged, prior.Messages...)
+	merged = append(merged, tail...)
+	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
+	for i := range merged {
+		merged[i].Ordinal = i
+		merged[i].SessionID = candidate.Session.ID
+	}
+
+	candidate.Messages = merged
+	session := &candidate.Session
+	session.StartedAt = earlierSessionTime(prior.Session.StartedAt, session.StartedAt)
+	session.EndedAt = laterSessionTime(prior.Session.EndedAt, session.EndedAt)
+	if prior.Session.FirstMessage != nil {
+		session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
+	}
+	if stringPtrEmpty(session.SessionName) && prior.Session.SessionName != nil {
+		session.SessionName = cloneStringPtr(prior.Session.SessionName)
+	}
+	if session.Cwd == "" && prior.Session.Cwd != "" {
+		session.Cwd = prior.Session.Cwd
+		if session.Project == "" || session.Project == "unknown" {
+			session.Project = prior.Session.Project
+		}
+	}
+	if stringPtrEmpty(session.ParentSessionID) && !stringPtrEmpty(prior.Session.ParentSessionID) {
+		session.ParentSessionID = cloneStringPtr(prior.Session.ParentSessionID)
+		session.RelationshipType = prior.Session.RelationshipType
+	}
+	session.IsAutomated = session.IsAutomated || prior.Session.IsAutomated
+	session.NextOrdinal = max(prior.Session.NextOrdinal, len(merged))
+
+	if usageOnly {
+		session.MessageCount = prior.Session.MessageCount + len(tail)
+		session.UserMessageCount = prior.Session.UserMessageCount + addedUsers
+		candidate.Parsed.Session.CountsAuthoritative = true
+	} else {
+		candidate.Parsed.Session.CountsAuthoritative = false
+	}
+	if err := ApplySessionMessageDerivedFieldsContext(ctx, session, merged, usageOnly); err != nil {
+		return HistoryResult{}, err
+	}
+	return HistoryResult{
+		Candidate:                   candidate,
+		Action:                      HistoryMerge,
+		PriorContributed:            true,
+		TruncatedCopilotPriorEnd:    priorEnd,
+		TruncatedCopilotAddedOutput: addedMsgOutput,
+	}, ctx.Err()
 }

@@ -26,6 +26,7 @@ import (
 var sessionPatterns = map[parser.AgentType][]string{
 	parser.AgentCopilot: {
 		"session-state/*.jsonl", "session-state/*/events.jsonl",
+		"session-state/*/events.*.jsonl",
 		"session-state/*/workspace.yaml", "session-store.db",
 	},
 	parser.AgentOpenCodeReview: {"*/*.jsonl"},
