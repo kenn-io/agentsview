@@ -274,7 +274,7 @@ export class MessagesStore {
     this.loadError = failureMessage(err);
   }
 
-  /** One successful page clears a history error. Only a transcript load or
+  /** A completed history read clears a history error. Only a transcript load or
    * reload can clear a load error and publish the read-progress token. */
   private historyRecovered() {
     if (this.loadErrorKind !== "load") this.loadError = null;
@@ -285,9 +285,9 @@ export class MessagesStore {
     const id = this.sessionId;
     if (!id || this.loadError === null) return Promise.resolve();
     const kind = this.loadErrorKind;
+    this.loadError = null;
     if (kind === "older") return this.loadOlder();
     if (kind === "history") return this.ensureHistoryLoaded();
-    this.loadError = null;
     if (this.messages.length === 0) {
       this.cancelInFlight();
       this.cancelledSessionId = null;
@@ -394,14 +394,14 @@ export class MessagesStore {
     if (page.revision !== this.loadedRevision && ticket < this.windowTicket) return false;
     clearContentCaches();
     if (page.revision !== this.loadedRevision) {
-      // A refresh cannot verify edits in pages prepended while it was in flight.
-      if (this.messages[0] && this.messages[0].ordinal < from) {
+      const older = this.messages.filter((row) => row.ordinal < from);
+      if (older.length) {
         this.pendingReload = true;
-        return false;
+        if (!sameRow(this.messages[older.length]!, page.messages[0])) return false;
       }
       this.windowTicket = ticket;
-      this.messages = page.messages;
-      this.hasOlder = from > 0;
+      this.messages = older.length ? [...older, ...page.messages] : page.messages;
+      if (!older.length) this.hasOlder = from > 0;
       this.messageCount = Math.max(this.messageCount, page.messages.at(-1)!.ordinal + 1);
     } else {
       const updates = new Map(page.messages.map((m) => [m.ordinal, m]));
@@ -817,13 +817,13 @@ export class MessagesStore {
     if (!signal || signal.aborted) return false;
 
     const previousToken = this.activeSessionToken;
-    const previousMessages = this.messages;
+    const previous = this.messages;
+    const from = this.hasOlder ? (previous[0]?.ordinal ?? 0) : 0;
 
     try {
       const sess = await SessionsService.getApiV1SessionsById({ id }, { signal });
       if (this.sessionId !== id) return false;
 
-      const pendingToken = buildReadProgressToken(sess);
       const newCount = sess.message_count ?? 0;
       // Ordinals can have gaps, so compare the row count with the rows we hold.
       const held = this.messages.length;
@@ -848,9 +848,9 @@ export class MessagesStore {
       // A reload a newer load overtook leaves that load's read-progress token in place.
       if (landed && this.sessionId === id) {
         if (this.loadErrorKind === "load" || this.historyComplete) this.loadError = null;
-        const token = this.acceptedToken(pendingToken);
+        const token = this.acceptedToken(buildReadProgressToken(sess));
         const unreadOrdinal =
-          token !== previousToken ? earliestChangedOrdinal(previousMessages, this.messages) : null;
+          token !== previousToken ? earliestChangedOrdinal(previous, this.messages, from) : null;
         this.publishOrDeferSessionToken(token, unreadOrdinal);
       }
       return landed && this.sessionId === id && !signal.aborted;
@@ -939,17 +939,16 @@ export class MessagesStore {
   }
 }
 
-function earliestChangedOrdinal(previous: Message[], current: Message[]): number | null {
+function earliestChangedOrdinal(previous: Message[], rows: Message[], from: number): number | null {
   const previousByOrdinal = new Map(previous.map((message) => [message.ordinal, message]));
-  const currentByOrdinal = new Map(current.map((message) => [message.ordinal, message]));
+  const currentByOrdinal = new Map(rows.map((message) => [message.ordinal, message]));
   const ordinals = new Set([...previousByOrdinal.keys(), ...currentByOrdinal.keys()]);
   let earliest: number | null = null;
   for (const ordinal of ordinals) {
+    if (ordinal < from) continue;
     const before = previousByOrdinal.get(ordinal);
     const after = currentByOrdinal.get(ordinal);
-    if (before !== undefined && after !== undefined && transcriptMessageEqual(before, after)) {
-      continue;
-    }
+    if (before && after && transcriptMessageEqual(before, after)) continue;
     earliest = earliest === null ? ordinal : Math.min(earliest, ordinal);
   }
   return earliest;
