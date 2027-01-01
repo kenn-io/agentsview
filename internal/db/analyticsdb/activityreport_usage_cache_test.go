@@ -2,13 +2,19 @@ package analyticsdb
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json/jsontext"
 	"math"
 	"slices"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
@@ -18,6 +24,44 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
+
+type busyUsageConnector struct{}
+
+func (busyUsageConnector) Driver() driver.Driver { return &sqlite3.SQLiteDriver{} }
+
+func (busyUsageConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestConversationFactsBusyExtraReader(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	coretest.KeptActivitySession(t, d.DB, "root", "project", "2026-06-14")
+	window, err := d.prepareActivityUsageWindow(t.Context(), "2026-06-14T00:00:00Z", "2026-06-15T00:00:00Z")
+	require.NoError(t, err)
+	cache, release, err := d.UsageCache.AcquireGeneration(t.Context(), window.databaseID)
+	require.NoError(t, err)
+	defer release()
+	first, err := cache.DB.Conn(t.Context())
+	require.NoError(t, err)
+	defer first.Close()
+	ids := make([]string, 2*usagedb.UsageFillShardMinSessions)
+	ids[0] = "root"
+
+	synctest.Test(t, func(t *testing.T) {
+		// The pool reports space, but the extra reader never becomes available.
+		pool := sql.OpenDB(busyUsageConnector{})
+		defer pool.Close()
+		pool.SetMaxOpenConns(1)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		facts, err := d.loadConversationFacts(ctx, pool, first, window, ids)
+		require.NoError(t, err)
+		require.Len(t, facts, 1)
+		assert.Equal(t, "root", facts[0].row.SessionID)
+	})
+}
 
 // rawUsageActivityBackend builds reports from raw archive usage rows, the
 // path that predates reading Activity usage from the usage cache.
@@ -349,4 +393,393 @@ func TestActivityReportWithoutCandidatesLeavesUsageCacheEmpty(t *testing.T) {
 	_, err = d.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"}, q)
 	require.NoError(t, err)
 	assert.NotZero(t, cachedSessions())
+}
+
+func fillSessionUsage(t *testing.T, d *Analytics, ids []string) {
+	t.Helper()
+	ctx := t.Context()
+	snapshot, _, _, err := d.CaptureCachedUsageSessions(ctx, ids)
+	require.NoError(t, err)
+	cache, release, err := d.UsageCache.AcquireGeneration(ctx, snapshot.DatabaseID)
+	require.NoError(t, err)
+	defer release()
+	_, err = cache.FillUsageWindow(ctx, &snapshot, usagedb.UsageFillShardMinSessions)
+	require.NoError(t, err)
+}
+
+type pausedCacheOpen struct {
+	context.Context
+	once    sync.Once
+	started chan struct{}
+	resume  <-chan struct{}
+}
+
+func (c *pausedCacheOpen) Done() <-chan struct{} {
+	c.once.Do(func() {
+		close(c.started)
+		<-c.resume
+	})
+	return c.Context.Done()
+}
+
+func TestGetSessionUsageRowsOrdersAndDeduplicatesUsage(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedActivityUsageParity(t, d)
+	// Request b before a to break ties between equivalent timestamps.
+	coretest.InsertMessages(t, d.DB,
+		db.Message{SessionID: "a", Ordinal: 9, Role: "assistant", Model: "claude-x", Timestamp: "2026-06-16T10:15:00Z", TokenUsage: jsontext.Value(`{"output_tokens":13}`)},
+		db.Message{SessionID: "b", Ordinal: 3, Role: "assistant", Model: "claude-x", Timestamp: "2026-06-16T05:15:00-05:00", TokenUsage: jsontext.Value(`{"output_tokens":17}`)},
+		db.Message{SessionID: "b", Ordinal: 4, Role: "assistant", Model: "unknown", Timestamp: "invalid", TokenUsage: jsontext.Value(`{"output_tokens":11,"recorded_cost_microdollars":123}`)},
+	)
+	ids := []string{"b", "a", "early", "copilot:s", "gone"}
+	message := func(id string, ordinal int64, ts string, input, output int, cost int64) activity.UsageRow {
+		return activity.UsageRow{
+			SessionID: id, SourceSessionID: id, Agent: "claude", Model: "claude-x",
+			UsageSource: "message", MessageOrdinal: ordinal, Timestamp: ts,
+			InputTokens: input, OutputTokens: output, Cost: money.Money{Microdollars: cost},
+			CostSource: export.CostSourceComputed, Priced: true, Contributes: true,
+		}
+	}
+	first := message("b", 2, "2026-06-14T00:00:00Z", 1, 40, 603)
+	first.ClaudeMessageID, first.ClaudeRequestID = "m2", "r2"
+	second := message("a", 8, "2026-06-14T00:00:00Z", 1, 2, 33)
+	second.ClaudeMessageID, second.ClaudeRequestID = "m4", "r4"
+	shared := message("a", 2, "2026-06-16T09:00:00Z", 11, 7, 138)
+	shared.SourceUUID = "shared-source"
+	search := message("a", 3, "2026-06-16T15:30:00+05:30", 5, 9, 20_150)
+	search.CacheCreationTokens, search.WebSearchRequests = 20, 2
+	completed := message("a", 0, "2026-06-16T10:02:00Z", 100, 60, 1200)
+	completed.SourceSessionID, completed.ClaudeMessageID, completed.ClaudeRequestID = "b", "m1", "r1"
+	unpaired := message("a", 7, "2026-06-16T10:20:00Z", 1, 6, 93)
+	unpaired.ClaudeMessageID, unpaired.ClaudeRequestID = "m3", "r3"
+	recorded := message("b", 4, "invalid", 0, 11, 123)
+	recorded.Model, recorded.CostSource, recorded.RecordedCost = "unknown", export.CostSourceReported, &recorded.Cost
+
+	want := &activity.SessionUsageRows{
+		Rows: []activity.UsageRow{
+			first, second, message("early", 0, "2026-06-15T05:00:00Z", 1, 21, 318), shared, search,
+			{
+				SessionID: "copilot:s", SourceSessionID: "copilot:s", Agent: "copilot", Model: "copilot-model",
+				Timestamp: "2026-06-16T10:00:00Z", MessageOrdinal: -1, UsageSource: "session", UsageDedupKey: "copilot:s:session:id:3",
+				OutputTokens: 3_500_000, CostSource: export.CostSourceComputed, Priced: true, Contributes: true,
+			},
+			completed, message("a", 4, "2026-06-16T10:05:00Z", 1, 2_000_000, 30_000_003),
+			{
+				SessionID: "copilot:s", SourceSessionID: "copilot:s", Agent: "copilot", Model: "copilot-model",
+				Timestamp: "2026-06-16T10:05:00Z", MessageOrdinal: -1, UsageSource: "shutdown", UsageDedupKey: "copilot:s:shutdown:first",
+				InputTokens: 1_000_000, Cost: money.Money{Microdollars: 10_000_000}, CostSource: export.CostSourceComputed, Priced: true, Contributes: true,
+			},
+			{
+				SessionID: "copilot:s", SourceSessionID: "copilot:s", Agent: "copilot", Model: "claude-x",
+				Timestamp: "2026-06-16T10:07:00Z", UsageSource: "request", UsageDedupKey: "copilot:s:request:id:4",
+				OutputTokens: 9, Cost: money.Money{Microdollars: 2000}, CostSource: export.CostSourceReported, Priced: true, Contributes: true,
+			},
+			{
+				SessionID: "copilot:s", SourceSessionID: "copilot:s", Agent: "copilot", Model: "copilot-model",
+				Timestamp: "2026-06-16T10:10:00Z", MessageOrdinal: -1, UsageSource: "shutdown", UsageDedupKey: "copilot:s:shutdown:final",
+				InputTokens: 2_000_000, Cost: money.Money{Microdollars: 20_000_000}, SessionCost: &money.Money{Microdollars: 30_000},
+				CostSource: export.CostSourceComputed, Priced: true, Contributes: true,
+			},
+			message("b", 3, "2026-06-16T05:15:00-05:00", 0, 17, 255),
+			message("a", 9, "2026-06-16T10:15:00Z", 0, 13, 195),
+			unpaired, recorded,
+		},
+		RawOutputTokensBySession:      map[string]int{"a": 2_000_096, "b": 136, "copilot:s": 3_500_009, "early": 21},
+		DeduplicatedOutputTokens:      map[string]int{"a": 59, "b": 68},
+		CountedOutputTokensBySession:  map[string]int{"a": 2_000_091, "b": 136, "copilot:s": 3_500_009, "early": 21},
+		DiscardedContributingSessions: map[string]struct{}{"a": {}, "b": {}},
+		CanonicalTokenCoverageBySession: map[string]activity.SessionTokenCoverage{
+			"a":         {OutputTokens: 2_000_137, PeakContextTokens: 100},
+			"b":         {OutputTokens: 135, PeakContextTokens: 100},
+			"copilot:s": {OutputTokens: 3_500_009, PeakContextTokens: 2_000_000},
+			"early":     {OutputTokens: 21, PeakContextTokens: 1},
+		},
+	}
+	check := func(ctx context.Context) {
+		t.Helper()
+		got, err := d.GetSessionUsageRows(ctx, ids)
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
+	check(ctx)
+	databaseID, err := d.GetDatabaseID(ctx)
+	require.NoError(t, err)
+	assert.NoFileExists(t, usagedb.UsageCacheGenerationPath(d.Path(), usagedb.UsageCacheFormatVersion, databaseID))
+	checkWhileBlocked := func(resource string) {
+		t.Helper()
+		readCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		type result struct {
+			rows *activity.SessionUsageRows
+			err  error
+		}
+		read := make(chan result, 1)
+		go func() {
+			rows, err := d.GetSessionUsageRows(readCtx, ids)
+			read <- result{rows, err}
+		}()
+		select {
+		case got := <-read:
+			require.NoError(t, got.err)
+			assert.Equal(t, want, got.rows)
+		case <-time.After(30 * time.Second):
+			// Let the caller release the blocked resource before joining the reader.
+			t.Cleanup(func() { <-read })
+			require.Fail(t, "conversation cost waited for "+resource)
+		}
+	}
+	// Pause the first report inside cache initialization while it owns the manager lock.
+	func() {
+		resume := make(chan struct{})
+		open := &pausedCacheOpen{Context: ctx, started: make(chan struct{}), resume: resume}
+		done := make(chan error, 1)
+		go func() {
+			_, err := d.UsageCache.Generation(open, databaseID)
+			done <- err
+		}()
+		defer func() {
+			close(resume)
+			require.NoError(t, <-done)
+		}()
+		select {
+		case <-open.started:
+			checkWhileBlocked("cache initialization")
+		case <-time.After(30 * time.Second):
+			require.Fail(t, "cache initialization did not start")
+		}
+	}()
+	// Split a shared snapshot across the cache and archive. Peers outside
+	// the requested set must never contribute.
+	fillSessionUsage(t, d, []string{"a", "far", "c"})
+	check(ctx)
+	fillSessionUsage(t, d, []string{"b", "early", "copilot:s"})
+
+	// A warm rollup must not even read the JSON it used to parse per message.
+	d.RawReader().SetMaxOpenConns(1)
+	conn, err := d.RawReader().Conn(ctx)
+	require.NoError(t, err)
+	require.NoError(t, conn.Raw(func(raw any) error {
+		raw.(interface {
+			RegisterAuthorizer(func(int, string, string, string) int)
+		}).RegisterAuthorizer(func(op int, table, column, _ string) int {
+			if op == sqlite3.SQLITE_READ && table == "messages" && column == "token_usage" {
+				return sqlite3.SQLITE_DENY
+			}
+			return sqlite3.SQLITE_OK
+		})
+		return nil
+	}))
+	require.NoError(t, conn.Close())
+	check(ctx)
+	// Discard the connection with the read restriction before reading the archive again.
+	d.RawReader().SetMaxIdleConns(0)
+	d.RawReader().SetMaxIdleConns(1)
+
+	// A large report can hold every cache reader for longer than a request.
+	func() {
+		cache, release, err := d.UsageCache.AcquireGeneration(ctx, databaseID)
+		require.NoError(t, err)
+		defer release()
+		for range db.UsageCacheReaderConns {
+			conn, err := cache.DB.Conn(ctx)
+			require.NoError(t, err)
+			defer conn.Close()
+		}
+
+		checkWhileBlocked("a cache reader")
+	}()
+
+	require.NoError(t, d.UsageCache.Close())
+	check(ctx)
+}
+
+func TestGetSessionUsageRowsRefreshesAppendedMessages(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	coretest.InsertSession(t, d.DB, "root", "project")
+	ids := []string{"root"}
+	read := func(total int, outputs ...int) {
+		t.Helper()
+		got, err := d.GetSessionUsageRows(ctx, ids)
+		require.NoError(t, err)
+		require.Len(t, got.Rows, len(outputs))
+		for i, output := range outputs {
+			assert.Equal(t, output, got.Rows[i].OutputTokens)
+		}
+		assert.Equal(t, total, got.CountedOutputTokensBySession["root"])
+	}
+	message := db.Message{SessionID: "root", Role: "assistant", Model: "model", Timestamp: "2026-06-16T10:15:00Z", TokenUsage: jsontext.Value(`{"output_tokens":7}`)}
+	coretest.InsertMessages(t, d.DB, message)
+	fillSessionUsage(t, d, ids)
+	read(7, 7)
+	message.Ordinal++
+	coretest.InsertMessages(t, d.DB, message)
+	read(14, 7, 7)
+}
+
+func seedPlainCostSession(t *testing.T, d *Analytics, id, model string) {
+	t.Helper()
+	coretest.InsertSession(t, d.DB, id, "plain", func(s *db.Session) {
+		s.Agent = "claude"
+		s.StartedAt = coretest.Ptr("2026-06-16T10:00:00Z")
+		if id != "root" {
+			s.ParentSessionID = coretest.Ptr("root")
+			s.RelationshipType = "subagent"
+		}
+	})
+	for ordinal := range 2 {
+		coretest.InsertMessages(t, d.DB, db.Message{
+			SessionID: id, Ordinal: ordinal, Role: "assistant", Model: model, Timestamp: "2026-06-16T10:00:00Z",
+			SourceUUID: id + strconv.Itoa(ordinal), TokenUsage: jsontext.Value(`{"output_tokens":7}`),
+		})
+	}
+}
+
+func TestGetSessionUsageCostRowsSkipsRequests(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "plain", OutputPerMTok: money.MustParseDollars("3")}}))
+	ids := []string{"root", "child", "other"}
+	for _, id := range ids {
+		seedPlainCostSession(t, d, id, "plain")
+	}
+	_, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{})
+	require.NoError(t, err)
+	databaseID, err := d.GetDatabaseID(ctx)
+	require.NoError(t, err)
+	cache, release, err := d.UsageCache.AcquireGeneration(ctx, databaseID)
+	require.NoError(t, err)
+	defer release()
+	// Returning saved totals isn't enough if we still scan the requests first.
+	watch := func(pool *sql.DB, target, column string) *atomic.Bool {
+		t.Helper()
+		pool.SetMaxOpenConns(1)
+		conn, err := pool.Conn(ctx)
+		require.NoError(t, err)
+		attempted := new(atomic.Bool)
+		require.NoError(t, conn.Raw(func(raw any) error {
+			raw.(interface {
+				RegisterAuthorizer(func(int, string, string, string) int)
+			}).RegisterAuthorizer(func(op int, table, col, _ string) int {
+				if op == sqlite3.SQLITE_READ && table == target && (column == "" || col == column) {
+					attempted.Store(true)
+				}
+				return sqlite3.SQLITE_OK
+			})
+			return nil
+		}))
+		require.NoError(t, conn.Close())
+		return attempted
+	}
+	readCache := watch(cache.DB, "usage_facts", "")
+	readArchive := watch(d.RawReader(), "messages", "token_usage")
+	got, err := d.GetSessionUsageCostRows(ctx, ids)
+	require.NoError(t, err)
+	require.Len(t, got.Rows, len(ids))
+	assert.False(t, readCache.Load())
+	assert.False(t, readArchive.Load())
+}
+
+func TestGetSessionUsageCostRowsMatchesRequests(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedActivityUsageParity(t, d)
+	ids := []string{"root", "child", "a", "b", "early", "copilot:s", "unknown"}
+	// Keep zero-dollar contributions and unpriced requests distinct, even
+	// when another session already makes the whole conversation unpriced.
+	type contribution struct {
+		session string
+		source  export.CostSource
+		priced  bool
+	}
+	sum := func(rows []activity.UsageRow) map[contribution]int64 {
+		out := make(map[contribution]int64)
+		for i, c := range activity.AllocateUsageCosts(rows) {
+			if c.Contributes {
+				out[contribution{rows[i].SourceSessionID, c.CostSource, c.Priced}] += c.Cost.Microdollars
+			}
+		}
+		return out
+	}
+	check := func(summed ...string) {
+		t.Helper()
+		want, err := d.GetSessionUsageRows(ctx, ids)
+		require.NoError(t, err)
+		got, err := d.GetSessionUsageCostRows(ctx, ids)
+		require.NoError(t, err)
+		if len(summed) == 0 {
+			assert.Equal(t, want.Rows, got.Rows)
+			return
+		}
+		assert.Equal(t, sum(want.Rows), sum(got.Rows))
+		for _, id := range summed {
+			assert.True(t, slices.ContainsFunc(got.Rows, func(row activity.UsageRow) bool {
+				return row.SessionID == id && row.OutputTokens == 0 && row.Cost.Microdollars == 210
+			}), id)
+		}
+	}
+	warm := func() {
+		t.Helper()
+		_, err := d.GetDailyUsageUncached(ctx, usagedb.UsageFilter{})
+		require.NoError(t, err)
+	}
+	seedPlainCostSession(t, d, "root", "claude-x")
+	seedPlainCostSession(t, d, "unknown", "unpriced")
+	coretest.InsertMessages(t, d.DB, db.Message{SessionID: "root", Ordinal: 2, Role: "assistant", Model: "recorded", Timestamp: "2026-06-16T10:01:00Z", TokenUsage: jsontext.Value(`{"output_tokens":4,"recorded_cost_microdollars":123}`)})
+	check()
+	fillSessionUsage(t, d, ids)
+	check()
+	warm()
+	seedPlainCostSession(t, d, "child", "claude-x")
+	check()
+	warm()
+	check("root", "child")
+	message := db.Message{SessionID: "root", Ordinal: 3, Role: "assistant", Model: "claude-x", Timestamp: "2026-06-16T11:00:00Z", TokenUsage: jsontext.Value(`{"output_tokens":9}`)}
+	coretest.InsertMessages(t, d.DB, message)
+	check()
+	message.Ordinal++
+	message.SourceUUID = "child0"
+	coretest.InsertMessages(t, d.DB, message)
+	check()
+	// Exclude the shared request so only repricing can invalidate the child total.
+	ids = []string{"child"}
+	check("child")
+	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "claude-x", OutputPerMTok: money.MustParseDollars("9")}}))
+	check()
+}
+
+func TestGetSessionUsageRowsOneFreeReader(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "plain", OutputPerMTok: money.MustParseDollars("3")}}))
+	seedPlainCostSession(t, d, "root", "plain")
+	_, err := d.GetDailyUsage(ctx, usagedb.UsageFilter{})
+	require.NoError(t, err)
+	databaseID, err := d.GetDatabaseID(ctx)
+	require.NoError(t, err)
+	cache, release, err := d.UsageCache.AcquireGeneration(ctx, databaseID)
+	require.NoError(t, err)
+	defer release()
+	for range db.BulkReadSlots {
+		release, err := d.AcquireBulkRead(ctx)
+		require.NoError(t, err)
+		defer release()
+	}
+	for range db.UsageCacheReaderConns - 1 {
+		conn, err := cache.DB.Conn(ctx)
+		require.NoError(t, err)
+		defer conn.Close()
+	}
+	before := cache.DB.Stats().WaitCount
+	got, err := d.GetSessionUsageRows(ctx, []string{"root"})
+	require.NoError(t, err)
+	require.Len(t, got.Rows, 2)
+	assert.Equal(t, before, cache.DB.Stats().WaitCount)
 }

@@ -1007,31 +1007,6 @@ func TestSortActivityReportUsageCandidatesMatchesStableSort(t *testing.T) {
 	assert.Equal(t, providers(want), providers(candidates))
 }
 
-func TestSQLiteSessionUsageRowLessEquivalentInstantUsesSessionOrder(t *testing.T) {
-	t.Parallel()
-	instant := time.Date(2026, 6, 16, 10, 0, 0, 0, time.UTC)
-	parent := sqliteSessionUsageOrderedRow{
-		scan: usagedb.UsageScanRow{
-			SessionID: "a-parent",
-			Ts:        "2026-06-16T10:00:00Z",
-		},
-		ts:      instant,
-		validTS: true,
-	}
-	child := sqliteSessionUsageOrderedRow{
-		scan: usagedb.UsageScanRow{
-			SessionID: "z-child",
-			Ts:        "2026-06-16T05:00:00-05:00",
-		},
-		ts:      instant,
-		validTS: true,
-	}
-	sessionOrder := map[string]int{"z-child": 0, "a-parent": 1}
-
-	assert.False(t, sqliteSessionUsageRowLess(parent, child, sessionOrder))
-	assert.True(t, sqliteSessionUsageRowLess(child, parent, sessionOrder))
-}
-
 func TestSQLiteActivityReportRowStatusCanonicalizesKimiAliasByTimestamp(t *testing.T) {
 	tests := []struct {
 		name         string

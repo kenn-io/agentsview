@@ -2003,15 +2003,18 @@ type hybridLeg struct {
 // Check explicit syntax before a queued word lookup can lose to a meaning
 // match. Constrain MATCH to one row so SQLite parses it without a full search.
 func (store *Searcher) validateHybridExpression(ctx context.Context, pattern string) error {
-	if !explicitFTSExpression(pattern) || !store.HasFTS(ctx) {
+	if !explicitFTSExpression(pattern) {
 		return nil
 	}
-	q, err := store.prepareMessageFTSQuery(ctx, pattern)
-	if err != nil {
-		return err
+	// The archive's word indexes may be rebuilding.
+	checker := db.FTSSyntaxDB()
+	if checker == nil {
+		return nil
 	}
+	typed := db.PrepareFTSQuery(db.StraightSearchQuotes(strings.TrimSpace(pattern)))
+	match := messageFTSFold(ctx, store.Reader().QueryRowContext)(typed)
 	var count int
-	err = store.Reader().QueryRowContext(ctx, "SELECT count(*) FROM "+q.table+" WHERE rowid = 0 AND content MATCH ?", q.match).Scan(&count)
+	err := checker.QueryRowContext(ctx, "SELECT count(*) FROM f WHERE rowid = 0 AND content MATCH ?", match).Scan(&count)
 	return classifyFTSError(err)
 }
 
@@ -2101,7 +2104,7 @@ func (store *Searcher) searchContentHybrid(
 			}
 		case words = <-keyword:
 			keyword = nil
-			if err := words.err; err != nil && (!f.AllowPartial || !errors.Is(err, context.DeadlineExceeded)) {
+			if err := words.err; err != nil && (!f.AllowPartial || !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, ErrSearchRebuilding)) {
 				return db.ContentSearchPage{}, err
 			}
 		}

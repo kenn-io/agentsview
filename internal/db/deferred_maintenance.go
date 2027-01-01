@@ -340,7 +340,7 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, name string, fn func(w 
 }
 
 // runDeferredWriterTurns releases the writer between attempts so saves can
-// proceed. Allow ten seconds before restarting a scan, then grow the
+// proceed. Allow ten seconds per statistics step, then grow the
 // deadline to cover rereading pages cached by earlier attempts.
 func (db *DB) runDeferredWriterTurns(ctx context.Context, fn func(context.Context, *WriteHandle) error) error {
 	for turn := 10 * time.Second; ; turn += turn / 10 {
@@ -349,12 +349,12 @@ func (db *DB) runDeferredWriterTurns(ctx context.Context, fn func(context.Contex
 			defer cancel()
 			return fn(turnCtx, w)
 		})
+		// Let waiting saves acquire the writer before the next scan or retry.
+		time.Sleep(10 * time.Millisecond)
 		if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
 		log.Printf("SQLite statistics refresh timed out after %s; released writer before retrying", turn)
-		// Give waiting writers a chance to acquire the lock before retrying.
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 
