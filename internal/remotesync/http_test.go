@@ -2121,11 +2121,13 @@ func TestHTTPMirrorResumeAfterBusySave(t *testing.T) {
 	m.outcome = stats.JournalOutcome
 	synctest.Test(t, func(t *testing.T) {
 		free := time.After(2 * time.Minute)
+		acquired := false
 		ctx := syncpkg.WithWriteTurn(pass, func(lockCtx context.Context) (func(), error) {
 			select {
 			case <-lockCtx.Done():
 				return nil, lockCtx.Err()
 			case <-free:
+				acquired = true
 				return func() {}, nil
 			}
 		})
@@ -2133,6 +2135,7 @@ func TestHTTPMirrorResumeAfterBusySave(t *testing.T) {
 		_, err := syncpkg.HoldWriteTurn(context.WithoutCancel(ctx))
 		require.ErrorIs(t, err, context.Canceled)
 		prepared.finishCheckpoint(ctx)
+		assert.True(t, acquired, "saving the checkpoint must acquire the archive write lock")
 	})
 	require.NoError(t, prepared.Close())
 	stats, err = hs.Run(t.Context())
