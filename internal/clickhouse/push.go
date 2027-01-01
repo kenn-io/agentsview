@@ -891,7 +891,7 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 				if err := snapRows.Scan(&id, &archiveID); err != nil {
 					return fmt.Errorf("scanning clickhouse snapshot ownership: %w", err)
 				}
-				if archiveID != "" && archiveID != s.archiveID {
+				if archiveID != "" {
 					m := out[id]
 					m.archiveID = archiveID
 					out[id] = m

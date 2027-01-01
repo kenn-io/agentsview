@@ -1094,6 +1094,13 @@ func TestPushRechecksOwnershipBeforeBatchAndSessionPublication(t *testing.T) {
 			if tc.hookPhase == "batch" {
 				assert.Equal(t, 4, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID),
 					"pre-batch recheck avoids writing dependent rows for conflicted session")
+				assert.Zero(t, chtest.Count(t, conn, "tool_calls", "session_id = ?", fixtureAlphaID),
+					"pre-batch recheck must prevent inserting archive A's tool_calls onto archive B's session")
+				var rawMsgs int
+				require.NoError(t, conn.QueryRowContext(ctx,
+					"SELECT count() FROM messages WHERE session_id = ? SETTINGS final = 0", fixtureAlphaID).Scan(&rawMsgs))
+				assert.Equal(t, 4, rawMsgs,
+					"pre-batch recheck must prevent inserting any raw message rows from archive A")
 			}
 		})
 	}
@@ -1156,6 +1163,13 @@ func TestDeleteMirrorSessionsDoesNotResurrectSupersededOwner(t *testing.T) {
 	require.NoError(t, syncB.EnsureSchema(ctx))
 
 	conn := chtest.Open(t, target.URL, target.Database)
+	// Prevent background merges from collapsing the two physical parts while
+	// still allowing synchronous lightweight DELETE mutations to execute.
+	for _, table := range []string{"sessions", usageSessionSnapshotTable} {
+		_, err := conn.ExecContext(ctx,
+			"ALTER TABLE "+table+" MODIFY SETTING max_bytes_to_merge_at_max_space_in_pool = 1")
+		require.NoError(t, err)
+	}
 	// Insert superseded version-1 rows owned by retired archive A and newer
 	// version-2 rows owned by archive B in separate parts.
 	_, err := conn.ExecContext(ctx,
@@ -1178,6 +1192,14 @@ func TestDeleteMirrorSessionsDoesNotResurrectSupersededOwner(t *testing.T) {
 		"INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, source_archive_id, push_version) VALUES (?, 'alpha', 'test-machine', 'claude', 2, 1, ?, ?)",
 		fixtureAlphaID, syncB.archiveID, vB)
 	require.NoError(t, err)
+
+	var beforeSessions, beforeSnapshots int
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT count() FROM sessions WHERE id = ? SETTINGS final = 0", fixtureAlphaID).Scan(&beforeSessions))
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT count() FROM "+usageSessionSnapshotTable+" WHERE id = ? SETTINGS final = 0", fixtureAlphaID).Scan(&beforeSnapshots))
+	require.Equal(t, 2, beforeSessions, "setup must retain both unmerged physical session versions")
+	require.Equal(t, 2, beforeSnapshots, "setup must retain both unmerged physical snapshot versions")
 
 	// Now delete fixtureAlphaID on archive B; both physical versions must be
 	// removed so retired-archive-a cannot resurface.
@@ -1229,4 +1251,28 @@ func TestPushRespectsSnapshotOwnershipDuringInterruptedLegacyAdoption(t *testing
 	assert.Equal(t, 1, res.SkippedConflicts)
 	assert.Equal(t, 1, chtest.Count(t, conn, usageSessionSnapshotTable,
 		"id = ? AND source_archive_id = 'archive-adopting-a'", fixtureAlphaID))
+
+	// Conversely, if THIS archive published its own adoption snapshot before
+	// crashing and the user then renamed the machine, retrying must recognize
+	// this archive's snapshot ownership and finish adopting the session.
+	_, err = conn.ExecContext(ctx,
+		"INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, source_archive_id, push_version) VALUES (?, 'beta', 'old-machine-name', 'claude', 1, 1, '', 1)",
+		fixtureBetaID)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx,
+		"INSERT INTO "+usageSessionSnapshotTable+" (id, source_archive_id, push_version) VALUES (?, ?, 2)",
+		fixtureBetaID, syncB.archiveID)
+	require.NoError(t, err)
+
+	syncRenamed, err := New(ctx, target, localB, "renamed-machine", storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { syncRenamed.Close() })
+	resRetry, err := syncRenamed.Push(ctx, true, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, resRetry.SkippedConflicts, "only archive-adopting-a's fixtureAlphaID conflicts")
+	var betaOwner, betaMachine string
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT source_archive_id, machine FROM sessions WHERE id = ?", fixtureBetaID).Scan(&betaOwner, &betaMachine))
+	assert.Equal(t, syncB.archiveID, betaOwner, "interrupted self-adoption must complete after machine rename")
+	assert.Equal(t, "renamed-machine", betaMachine)
 }
