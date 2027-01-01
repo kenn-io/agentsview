@@ -36,7 +36,7 @@ func checkClaudeFastPricing(t *testing.T, resume bool) {
 		var msgs []db.Message
 		speeds := []string{"fast"}
 		if agent == "claude" {
-			speeds = append(speeds, "standard")
+			speeds = append(speeds, "standard", "fast")
 		}
 		if agent == "qoder" && resume {
 			for range 498 {
@@ -45,6 +45,9 @@ func checkClaudeFastPricing(t *testing.T, resume bool) {
 		}
 		for i, speed := range speeds {
 			msg := db.Message{SessionID: agent, Ordinal: i, Role: "assistant", Content: "reply", Model: "claude-opus-5-5", TokenUsage: []byte(`{"speed":"` + speed + `","input_tokens":100,"output_tokens":50}`)}
+			if agent == "claude" && i == 2 {
+				msg.ProviderID = "existing"
+			}
 			msgs = append(msgs, msg)
 		}
 		require.NoError(t, d.ReplaceSessionMessages(ctx, agent, msgs))
@@ -125,8 +128,9 @@ func checkClaudeFastPricing(t *testing.T, resume bool) {
 		assert.Equal(t, "anthropic-fast", rows[0].ProviderID, agent)
 		assert.NotEqual(t, rev, revision(agent))
 		if agent == "claude" {
-			require.Len(t, rows, 2)
+			require.Len(t, rows, 3)
 			assert.Empty(t, rows[1].ProviderID)
+			assert.Equal(t, "existing", rows[2].ProviderID)
 		}
 	}
 }
