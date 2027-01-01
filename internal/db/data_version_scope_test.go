@@ -754,6 +754,12 @@ func TestTranscriptMayContainInvalidUTF8(t *testing.T) {
 	cleanContent := strings.Repeat("a", 32*1024-2) + "😀" + "\n"
 	require.NoError(t, os.WriteFile(cleanPath, []byte(cleanContent), 0o644))
 
+	// Valid UTF-16 surrogate pair straddling the 32 KiB chunk boundary must not
+	// trigger a false positive either.
+	validPairPath := filepath.Join(dir, "valid-pair.jsonl")
+	validPairContent := strings.Repeat("a", 32*1024-5) + `\ud83d\ude00` + "\n"
+	require.NoError(t, os.WriteFile(validPairPath, []byte(validPairContent), 0o644))
+
 	// Lone UTF-16 surrogate escape straddling the 32 KiB read chunk boundary.
 	surrogateBoundaryPath := filepath.Join(dir, "surrogate-boundary.jsonl")
 	surrogateContent := strings.Repeat("a", 32*1024-3) + `\ud83d` + "tail\n"
@@ -771,6 +777,7 @@ func TestTranscriptMayContainInvalidUTF8(t *testing.T) {
 		want  bool
 	}{
 		{name: "clean_chunk_boundary_utf8", agent: "claude", path: cleanPath, want: false},
+		{name: "valid_surrogate_pair_chunk_boundary", agent: "claude", path: validPairPath, want: false},
 		{name: "surrogate_chunk_boundary", agent: "claude", path: surrogateBoundaryPath, want: true},
 		{name: "raw_invalid_utf8", agent: "codex", path: rawInvalidPath, want: true},
 		{name: "non_plain_sqlite_source", agent: "opencode", path: filepath.Join(dir, "opencode.db#ses_1"), want: true},

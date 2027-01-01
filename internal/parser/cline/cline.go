@@ -684,7 +684,7 @@ func parseClineRawMessages(
 					"cache_read_input_tokens":     rawMsg.Metrics.CacheReadTokens,
 					"cache_creation_input_tokens": rawMsg.Metrics.CacheWriteTokens,
 				}
-				if j, err := json.Marshal(normalized, json.Deterministic(true)); err == nil {
+				if j, err := jsonutil.Marshal(normalized, json.Deterministic(true)); err == nil {
 					msg.TokenUsage = j
 				}
 			}

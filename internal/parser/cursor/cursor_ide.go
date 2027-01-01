@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	_ "github.com/mattn/go-sqlite3"
@@ -454,7 +454,7 @@ func cursorIDEMessageFromBubble(ordinal int, bubble cursorIDEBubble) (parser.Par
 			InputJSON: tfd.RawArgs,
 		}}
 		if text := cursorIDEToolResultText(tfd.Result); text != "" {
-			quoted, err := json.Marshal(text, jsontext.AllowInvalidUTF8(true))
+			quoted, err := jsonutil.Marshal(text)
 			if err == nil {
 				msg.ToolResults = []parser.ParsedToolResult{{
 					ToolUseID:     tfd.ToolCallID,

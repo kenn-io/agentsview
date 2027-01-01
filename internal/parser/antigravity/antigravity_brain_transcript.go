@@ -1,9 +1,12 @@
 package antigravity
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,10 +14,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // Antigravity's agent brain writes a plaintext transcript of a conversation to
@@ -500,7 +499,7 @@ func fillAntigravityDBStepsFromBrain(
 			if output == "" {
 				continue
 			}
-			raw, err := json.Marshal(output)
+			raw, err := jsonutil.Marshal(output)
 			if err == nil {
 				msg.ToolResults[0].ContentRaw = string(raw)
 				msg.ToolResults[0].ContentLength = len(output)

@@ -494,7 +494,7 @@ func applyFreebuffDesktopUsage(msg *parser.ParsedMessage, metricsJSON string) {
 	if reasoning > 0 {
 		normalized["reasoning_tokens"] = reasoning
 	}
-	if encoded, err := json.Marshal(normalized, json.Deterministic(true)); err == nil {
+	if encoded, err := jsonutil.Marshal(normalized, json.Deterministic(true)); err == nil {
 		msg.TokenUsage = encoded
 	}
 	if cost, ok := parseFreebuffDesktopCost(metrics.CostUSD); ok {

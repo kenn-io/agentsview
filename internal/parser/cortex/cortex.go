@@ -3,7 +3,7 @@ package cortex
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"go.kenn.io/agentsview/internal/jsonutil"
@@ -192,7 +192,7 @@ func parseCortexMessages(
 		for _, b := range msg.Content {
 			if b.Type == "tool_result" && b.ToolResult != nil {
 				tr := b.ToolResult
-				raw, err := json.Marshal(tr.Content)
+				raw, err := jsonutil.Marshal(tr.Content)
 				if err != nil {
 					return nil, "", fmt.Errorf("encode cortex tool result: %w", err)
 				}

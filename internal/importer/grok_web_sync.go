@@ -3,7 +3,7 @@ package importer
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+
 	"errors"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
@@ -175,7 +175,7 @@ func fetchGrokConversation(ctx context.Context, platform BrowserPlatform, fetch 
 	if !jsonutil.IsValid(raw) {
 		return nil, platform.wrap(ErrBrowserFormat)
 	}
-	return json.Marshal(webchat.GrokWebConversation{
+	return jsonutil.Marshal(webchat.GrokWebConversation{
 		ID: chat.ConversationID, Title: chat.Title, ModifyTime: chat.ModifyTime, Responses: raw,
 	})
 }

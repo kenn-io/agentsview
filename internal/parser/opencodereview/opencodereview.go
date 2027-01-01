@@ -253,7 +253,7 @@ func openCodeReviewConsumeRecord(state *openCodeReviewParserState, record openCo
 		openCodeReviewToolResult(state, record)
 	case "review_item_done", "review_item_reused":
 		if len(record.Comments) > 0 {
-			content, err := json.Marshal(struct {
+			content, err := jsonutil.Marshal(struct {
 				SourceSession string           `json:"sourceSessionId,omitempty"`
 				Comments      []jsontext.Value `json:"comments"`
 			}{record.SourceSession, record.Comments}, jsontext.WithIndent("  "))
@@ -483,7 +483,7 @@ func openCodeReviewApplyUsage(message *parser.ParsedMessage, usage *openCodeRevi
 		return
 	}
 	message.ContextTokens = contextTokens
-	raw, err := json.Marshal(values, json.Deterministic(true))
+	raw, err := jsonutil.Marshal(values, json.Deterministic(true))
 	if err == nil {
 		message.TokenUsage = jsontext.Value(raw)
 	}

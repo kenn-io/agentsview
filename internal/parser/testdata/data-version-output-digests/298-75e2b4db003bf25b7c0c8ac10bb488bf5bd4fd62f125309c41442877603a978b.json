@@ -1,7 +1,7 @@
 {
   "version": 298,
   "bump": true,
-  "digest": "e61bcfb6147e24924b24d18ab16534f8d7a742a4683161db8748a02936993dbe",
+  "digest": "75e2b4db003bf25b7c0c8ac10bb488bf5bd4fd62f125309c41442877603a978b",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -311,7 +311,7 @@
       "encoded-cwd/session-bash.jsonl": "00065cb1b40c813b9424c8d0709911c9c03e95e6945d803aabe34bf417f768d1",
       "encoded-cwd/session-cache-warm.jsonl": "223b11c443dcde0f510c067be34c57406d3837ec2797e35d24c293899d8255f1",
       "encoded-cwd/session-image.jsonl": "ba0a61c1474187f3b8b92db565c025f4d84b8c68c2d9013b7aff774a90f4300c",
-      "encoded-cwd/session-lone-surrogate.jsonl": "2f6ad354b25cf42e1999cd66abe3673312348cf2e118875a03276a1013321837",
+      "encoded-cwd/session-lone-surrogate.jsonl": "992b4256abe885cd3763f7eed24484543db09cbf348fbd93f2ca607f59bfe3e9",
       "encoded-cwd/session-provider-error.jsonl": "b911be1c186181e44d17befaec7f5ccf5fe249706de5d06b217e113d4ea30337",
       "encoded-cwd/session-skill.jsonl": "94022b15530e29e16e88c5c663478d2223b91e1c59f82cf9f0c675b9c23111b7",
       "encoded-cwd/session-summaries.jsonl": "d5042c9853ecf366b8e2380f40b1c095f2910a4bb96fbcd6e00fac5ff9a6dd74"

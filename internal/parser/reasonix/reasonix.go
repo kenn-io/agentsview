@@ -2,7 +2,7 @@ package reasonix
 
 import (
 	"context"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"go.kenn.io/agentsview/internal/ctxio"
@@ -156,7 +156,7 @@ func (b *reasonixSessionBuilder) processToolResult(
 	}
 
 	content := msg.Content
-	quoted, err := json.Marshal(content)
+	quoted, err := jsonutil.Marshal(content)
 	if err != nil {
 		return nil //nolint:nilerr // Malformed provider records are skipped without discarding the transcript.
 	}

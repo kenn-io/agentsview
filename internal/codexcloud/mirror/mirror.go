@@ -11,7 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"go.kenn.io/agentsview/internal/jsonutil"
@@ -318,7 +318,7 @@ func decodeRange(ctx context.Context, f *os.File, from, end int64) ([]Record, er
 func encodeRecords(records []Record) ([]byte, error) {
 	var buf bytes.Buffer
 	for _, record := range records {
-		line, err := json.Marshal(record, jsontext.AllowInvalidUTF8(true))
+		line, err := jsonutil.Marshal(record)
 		if err != nil {
 			return nil, fmt.Errorf("encode mirror record: %w", err)
 		}

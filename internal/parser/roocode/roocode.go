@@ -928,7 +928,7 @@ func classifyRooCodeMessage(
 			return parser.RoleAssistant, nil, nil
 		}
 		inputMap := map[string]string{"command": cmdText}
-		inputJSON, err := json.Marshal(inputMap, json.Deterministic(true))
+		inputJSON, err := jsonutil.Marshal(inputMap, json.Deterministic(true))
 		if err != nil {
 			return parser.RoleAssistant, nil, nil
 		}
@@ -1307,7 +1307,7 @@ func parseRooCodeMcpCall(ctx context.Context, text string, ordinal int) *parser.
 		}
 	}
 
-	inputJSON, err := json.Marshal(toolData, json.Deterministic(true))
+	inputJSON, err := jsonutil.Marshal(toolData, json.Deterministic(true))
 	if err != nil {
 		return nil
 	}
@@ -1349,7 +1349,7 @@ func parseRooCodeToolCall(ctx context.Context, text string, ordinal int) *parser
 	}
 
 	// Re-marshal to get canonical JSON for InputJSON.
-	inputJSON, err := json.Marshal(toolData, json.Deterministic(true))
+	inputJSON, err := jsonutil.Marshal(toolData, json.Deterministic(true))
 	if err != nil {
 		return nil
 	}

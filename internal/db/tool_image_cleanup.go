@@ -3,7 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"github.com/yuin/goldmark/v2/parser"
@@ -48,7 +48,7 @@ func (store *DB) ExpiredToolImageFiles(ctx context.Context, cutoff time.Time, se
 	var scope string
 	args := []any{cutoff.UnixMicro()}
 	if len(sessionIDs) > 0 {
-		ids, err := json.Marshal(sessionIDs)
+		ids, err := jsonutil.Marshal(sessionIDs)
 		if err != nil {
 			return nil, err
 		}

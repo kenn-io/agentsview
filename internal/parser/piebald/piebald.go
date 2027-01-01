@@ -7,16 +7,16 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/sourceset"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // PiebaldDBFilename is the Piebald session store filename inside its data dir.
@@ -745,7 +745,7 @@ func applyPiebaldTokenUsage(msg *parser.ParsedMessage, mr piebaldMessageRow) {
 		"cache_read_input_tokens":     cacheReadTokens,
 		"cache_creation_input_tokens": cacheWriteTokens,
 	}
-	j, err := json.Marshal(normalized, json.Deterministic(true))
+	j, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}

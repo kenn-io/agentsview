@@ -232,7 +232,7 @@ func forEachVisualStudioCopilotTraceSpan(
 			if statErr != nil {
 				return statErr
 			}
-			encoded, marshalErr := json.Marshal(parser.SourceFingerprint{
+			encoded, marshalErr := jsonutil.Marshal(parser.SourceFingerprint{
 				Size: info.Size(), MTimeNS: info.ModTime().UnixNano(),
 				Hash: hex.EncodeToString(hasher.Sum(nil)),
 			})
@@ -485,12 +485,12 @@ func visualStudioCopilotConversationLine(
 	if !modified {
 		return line, true
 	}
-	rsBytes, err := json.Marshal(kept)
+	rsBytes, err := jsonutil.Marshal(kept)
 	if err != nil {
 		return nil, false
 	}
 	top["resourceSpans"] = rsBytes
-	out, err := json.Marshal(top)
+	out, err := jsonutil.Marshal(top)
 	if err != nil {
 		return nil, false
 	}
@@ -544,12 +544,12 @@ func visualStudioCopilotFilterResourceSpan(
 	if !modified {
 		return rs, matched, false
 	}
-	ssBytes, err := json.Marshal(kept)
+	ssBytes, err := jsonutil.Marshal(kept)
 	if err != nil {
 		return nil, false, true
 	}
 	m["scopeSpans"] = ssBytes
-	out, err := json.Marshal(m)
+	out, err := jsonutil.Marshal(m)
 	if err != nil {
 		return nil, false, true
 	}
@@ -588,12 +588,12 @@ func visualStudioCopilotFilterScopeSpan(
 	if !modified {
 		return ss, true, false
 	}
-	spansBytes, err := json.Marshal(kept)
+	spansBytes, err := jsonutil.Marshal(kept)
 	if err != nil {
 		return nil, false, true
 	}
 	m["spans"] = spansBytes
-	out, err := json.Marshal(m)
+	out, err := jsonutil.Marshal(m)
 	if err != nil {
 		return nil, false, true
 	}
@@ -1220,7 +1220,7 @@ func visualStudioCopilotTraceUsage(
 	if hasOutput {
 		normalized["output_tokens"] = output
 	}
-	data, err := json.Marshal(normalized, json.Deterministic(true))
+	data, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return nil, 0, 0, false, false
 	}
@@ -1307,7 +1307,7 @@ func visualStudioCopilotToolInputJSON(toolName, rawArgs string) string {
 	if m, ok := asStringAnyMap(args); ok {
 		args = normalizeVisualStudioCopilotToolArgs(toolName, m)
 	}
-	data, err := json.Marshal(args, json.Deterministic(true))
+	data, err := jsonutil.Marshal(args, json.Deterministic(true))
 	if err != nil {
 		return ""
 	}
@@ -1729,7 +1729,7 @@ func visualStudioCopilotChatToolInput(
 	if m, ok := asStringAnyMap(decoded); ok {
 		decoded = normalizeVisualStudioCopilotToolArgs(toolName, m)
 	}
-	data, err := json.Marshal(decoded, json.Deterministic(true))
+	data, err := jsonutil.Marshal(decoded, json.Deterministic(true))
 	if err != nil {
 		return ""
 	}

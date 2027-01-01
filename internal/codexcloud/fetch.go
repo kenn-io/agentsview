@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
@@ -149,7 +149,7 @@ func fetchThreadPaged(
 			}
 			if row.TurnID == "" {
 				row.TurnID = turn.ID
-				if raw, err = json.Marshal(row); err != nil {
+				if raw, err = jsonutil.Marshal(row); err != nil {
 					return fetchResult{}, fmt.Errorf("codex-cloud: encode item record: %w", err)
 				}
 			}
@@ -223,7 +223,7 @@ func listTurns(ctx context.Context, c *Conn, threadID, resumeTurnID string) ([]j
 func listItems(ctx context.Context, c *Conn, threadID, turnID, anchorID string, limit int) ([]jsontext.Value, error) {
 	params := itemsParams{ThreadID: threadID, TurnID: turnID, Limit: limit}
 	if anchorID != "" {
-		anchor, err := json.Marshal(itemAnchor{Type: "item", ItemID: anchorID})
+		anchor, err := jsonutil.Marshal(itemAnchor{Type: "item", ItemID: anchorID})
 		if err != nil {
 			return nil, fmt.Errorf("codex-cloud: encode item anchor: %w", err)
 		}

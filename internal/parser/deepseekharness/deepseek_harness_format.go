@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"github.com/klauspost/compress/zstd"
@@ -731,7 +731,7 @@ func expandDeepSeekHarnessPackedRow(
 				chunk["name"] = name
 			}
 		}
-		encoded, err := json.Marshal(map[string]any{
+		encoded, err := jsonutil.Marshal(map[string]any{
 			"turn": turn, "step": step, "chunk": chunk,
 		})
 		if err != nil {

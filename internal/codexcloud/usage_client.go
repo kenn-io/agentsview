@@ -3,7 +3,7 @@ package codexcloud
 import (
 	"bytes"
 	"context"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
@@ -68,7 +68,7 @@ func QueryUsage(
 			ThreadID: g.ThreadID, CreatedAt: g.CreatedAt.UTC().Format(time.RFC3339), Descendants: g.Descendants,
 		})
 	}
-	data, err := json.Marshal(body)
+	data, err := jsonutil.Marshal(body)
 	if err != nil {
 		return UsageResponse{}, fmt.Errorf("codex-cloud: encode plan usage request: %w", err)
 	}

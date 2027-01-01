@@ -42,4 +42,12 @@ func TestTolerantDecodingReplacesLoneSurrogates(t *testing.T) {
 	assert.True(t, IsValid([]byte(payload)))
 	assert.True(t, IsValid([]byte(dupPayload), jsontext.AllowDuplicateNames(true)))
 	assert.False(t, IsValid([]byte(`{"broken":`)))
+
+	// Marshaling structs containing raw jsontext.Value with lone surrogates
+	// must replace the lone surrogate with U+FFFD instead of failing.
+	marshaled, err := Marshal(struct {
+		Raw jsontext.Value `json:"raw"`
+	}{Raw: jsontext.Value(payload)})
+	require.NoError(t, err)
+	assert.Contains(t, string(marshaled), "before \ufffd after")
 }

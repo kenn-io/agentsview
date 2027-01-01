@@ -15,7 +15,6 @@ package signals // Incremental signal maintenance: compact per-session aggregate
 // user prompts, or when the persisted state is missing/stale.
 
 import (
-	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"slices"
@@ -896,7 +895,7 @@ func mergeFacts(old, newer []ToolFact) []ToolFact {
 
 // MarshalBinary implements encoding.BinaryMarshaler for the state row.
 func (s *IncrementalState) MarshalBinary() ([]byte, error) {
-	return json.Marshal(s)
+	return jsonutil.Marshal(s)
 }
 
 // UnmarshalBinary implements encoding.BinaryUnmarshaler. A malformed or

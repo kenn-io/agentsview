@@ -472,7 +472,7 @@ func loadFound[T any](s *Store, path string, v *T) (bool, error) {
 }
 
 func save(path string, v any) error {
-	data, err := json.Marshal(v, json.Deterministic(true))
+	data, err := jsonutil.Marshal(v, json.Deterministic(true))
 	if err != nil {
 		return fmt.Errorf("codex-cloud: encode %s: %w", filepath.Base(path), err)
 	}

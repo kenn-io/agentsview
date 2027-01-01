@@ -6,7 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"go.kenn.io/agentsview/internal/jsonutil"
@@ -558,7 +558,7 @@ func musePersonalIndexUpdates(ctx context.Context, path string, h musePersonalHe
 		}
 		if parser.ReconciliationCacheAvailable(ctx) && generation != 0 {
 			for key, updates := range entries {
-				value, err := json.Marshal(updates)
+				value, err := jsonutil.Marshal(updates)
 				if err != nil {
 					return err
 				}

@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/mattn/go-sqlite3"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,9 +16,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-
-	"github.com/mattn/go-sqlite3"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Antigravity IDE sessions live under ~/.gemini/antigravity/:
@@ -1480,7 +1479,7 @@ func decodeAntigravityParsedStep(
 	}
 	if callID := antigravityStepRanCall(fields).ToolUseID; callID != "" {
 		output := antigravityStepToolOutput(fields)
-		raw, err := json.Marshal(output)
+		raw, err := jsonutil.Marshal(output)
 		if err != nil {
 			return parser.ParsedMessage{}, false
 		}

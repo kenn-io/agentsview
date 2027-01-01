@@ -3,7 +3,7 @@ package fx
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"github.com/tidwall/gjson"
@@ -266,7 +266,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*parser.Parsed
 			default:
 				return
 			}
-			raw, err := json.Marshal(map[string]jsontext.Value{kind: data})
+			raw, err := jsonutil.Marshal(map[string]jsontext.Value{kind: data})
 			if err != nil {
 				return
 			}

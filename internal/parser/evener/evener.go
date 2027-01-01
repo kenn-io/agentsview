@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"go.kenn.io/agentsview/internal/jsonutil"
@@ -532,7 +532,7 @@ func applyEvenerUsage(msg *parser.ParsedMessage, usage *evenerUsage) error {
 	if len(normalized) == 0 {
 		return nil
 	}
-	tokenUsage, err := json.Marshal(normalized)
+	tokenUsage, err := jsonutil.Marshal(normalized)
 	if err != nil {
 		return fmt.Errorf("encode evener token usage: %w", err)
 	}

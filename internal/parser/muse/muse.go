@@ -5,14 +5,14 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Muse Code (Meta's terminal coding agent) writes each session as an
@@ -250,7 +250,7 @@ func (u museUsage) applyTo(pm *parser.ParsedMessage) {
 	if u.reasoning > 0 {
 		normalized["reasoning_tokens"] = u.reasoning
 	}
-	encoded, err := json.Marshal(normalized, json.Deterministic(true))
+	encoded, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}
@@ -450,7 +450,7 @@ func (f *museFold) appendToolResults(event gjson.Result, at time.Time) {
 			continue
 		}
 		text := result.Get("text").Str
-		raw, err := json.Marshal(text)
+		raw, err := jsonutil.Marshal(text)
 		if err != nil {
 			continue
 		}
@@ -539,7 +539,7 @@ func museToolCall(call gjson.Result) (parser.ParsedToolCall, string) {
 }
 
 func museJSONString(s string) string {
-	raw, err := json.Marshal(s)
+	raw, err := jsonutil.Marshal(s)
 	if err != nil {
 		return `""`
 	}

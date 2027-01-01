@@ -250,7 +250,7 @@ func countQoderCacheOnce(result *parser.ParseResult) error {
 			return err
 		}
 		fields["input_tokens"] = jsontext.Value(strconv.Itoa(prompt - reads - writes))
-		raw, err := json.Marshal(fields, json.Deterministic(true))
+		raw, err := jsonutil.Marshal(fields, json.Deterministic(true))
 		if err != nil {
 			return err
 		}

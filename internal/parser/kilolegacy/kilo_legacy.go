@@ -1189,7 +1189,7 @@ func classifyKiloLegacyMessage(
 			cmdName = "executeCommand"
 		}
 		inputMap := map[string]string{"command": cmdText}
-		inputJSON, err := json.Marshal(inputMap, json.Deterministic(true))
+		inputJSON, err := jsonutil.Marshal(inputMap, json.Deterministic(true))
 		if err != nil {
 			return parser.RoleAssistant, nil, nil
 		}
@@ -1671,7 +1671,7 @@ func parseKiloLegacyToolCall(ctx context.Context, text string, ordinal int) *par
 	for _, field := range kiloResultBearingReadTools[strings.ToLower(toolName)] {
 		delete(toolData, field)
 	}
-	inputJSON, err := json.Marshal(toolData, json.Deterministic(true))
+	inputJSON, err := jsonutil.Marshal(toolData, json.Deterministic(true))
 	if err != nil {
 		return nil
 	}
@@ -1743,7 +1743,7 @@ func buildKiloLegacyMCPInputJSON(toolData map[string]any) string {
 				}
 			}
 		case map[string]any, []any:
-			if b, err := json.Marshal(v, json.Deterministic(true)); err == nil {
+			if b, err := jsonutil.Marshal(v, json.Deterministic(true)); err == nil {
 				return string(b)
 			}
 		}
@@ -1755,7 +1755,7 @@ func buildKiloLegacyMCPInputJSON(toolData map[string]any) string {
 		}
 		env[k] = val
 	}
-	if b, err := json.Marshal(env, json.Deterministic(true)); err == nil {
+	if b, err := jsonutil.Marshal(env, json.Deterministic(true)); err == nil {
 		return string(b)
 	}
 	return "{}"

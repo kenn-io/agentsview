@@ -839,7 +839,7 @@ func codebuffBlockMessages(
 			}
 			inputParts["status"] = status
 
-			inputJSON, err := json.Marshal(inputParts, json.Deterministic(true))
+			inputJSON, err := jsonutil.Marshal(inputParts, json.Deterministic(true))
 			if err != nil {
 				return nil, fmt.Errorf("encode agent block input: %w", err)
 			}
@@ -860,7 +860,7 @@ func codebuffBlockMessages(
 			// The subagent's final answer is the Task call's single result,
 			// so result-content blocking for Task applies to it.
 			if block.Content != "" {
-				quoted, err := json.Marshal(block.Content)
+				quoted, err := jsonutil.Marshal(block.Content)
 				if err == nil {
 					toolResults = append(toolResults, parser.ParsedToolResult{
 						ToolUseID:     block.AgentID,

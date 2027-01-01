@@ -545,7 +545,7 @@ func (m *Monitor) handle(j *join, n Notification, buf *[]mirror.Record) (complet
 }
 
 func appendRecord(buf *[]mirror.Record, kind mirror.Kind, data any, now time.Time) error {
-	raw, err := json.Marshal(data, json.Deterministic(true))
+	raw, err := jsonutil.Marshal(data, json.Deterministic(true))
 	if err != nil {
 		return fmt.Errorf("codex-cloud: encode %s record: %w", kind, err)
 	}
@@ -907,7 +907,7 @@ func (m *Monitor) writeResumeMetadata(key AccountKey, threadID string, thread js
 	}
 	delete(fields, "updatedAt")
 	delete(fields, "recencyAt")
-	data, err := json.Marshal(fields, json.Deterministic(true))
+	data, err := jsonutil.Marshal(fields, json.Deterministic(true))
 	if err != nil {
 		return fmt.Errorf("codex-cloud: encode resume metadata: %w", err)
 	}

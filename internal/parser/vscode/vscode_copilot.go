@@ -723,7 +723,7 @@ func extractVSCopilotInputJSON(
 	if len(result) == 0 {
 		return ""
 	}
-	data, err := json.Marshal(result, json.Deterministic(true))
+	data, err := jsonutil.Marshal(result, json.Deterministic(true))
 	if err != nil {
 		return ""
 	}
@@ -922,7 +922,7 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 		return nil, nil
 	}
 
-	return json.Marshal(state, json.Deterministic(true))
+	return jsonutil.Marshal(state, json.Deterministic(true))
 }
 
 func readVSCodeCopilotRecord(

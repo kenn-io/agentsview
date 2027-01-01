@@ -3,7 +3,7 @@ package vibe
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"go.kenn.io/agentsview/internal/jsonutil"
@@ -145,7 +145,7 @@ func parseVibeResultFile(ctx context.Context, path string, fileInfo parser.FileI
 			if vibeMsg.ToolCallID == "" {
 				continue
 			}
-			quoted, err := json.Marshal(vibeMsg.Content)
+			quoted, err := jsonutil.Marshal(vibeMsg.Content)
 			if err != nil {
 				continue
 			}

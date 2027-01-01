@@ -187,11 +187,11 @@ func rewriteS3ClaudeToolResultLine(
 				return "", false, sawPersisted, err
 			}
 			if ok {
-				toolUseResult["persistedOutputPath"], err = json.Marshal(local)
+				toolUseResult["persistedOutputPath"], err = jsonutil.Marshal(local)
 				if err != nil {
 					return "", false, sawPersisted, err
 				}
-				top["toolUseResult"], err = json.Marshal(
+				top["toolUseResult"], err = jsonutil.Marshal(
 					toolUseResult, json.Deterministic(true),
 				)
 				if err != nil {
@@ -229,11 +229,11 @@ func rewriteS3ClaudeToolResultLine(
 		if !ok {
 			continue
 		}
-		block["content"], err = json.Marshal(strings.ReplaceAll(content, original, local))
+		block["content"], err = jsonutil.Marshal(strings.ReplaceAll(content, original, local))
 		if err != nil {
 			return "", false, sawPersisted, err
 		}
-		blocks[i], err = json.Marshal(block, json.Deterministic(true))
+		blocks[i], err = jsonutil.Marshal(block, json.Deterministic(true))
 		if err != nil {
 			return "", false, sawPersisted, err
 		}
@@ -242,17 +242,17 @@ func rewriteS3ClaudeToolResultLine(
 	if !changed {
 		return line, false, sawPersisted, nil
 	}
-	contentData, err := json.Marshal(blocks)
+	contentData, err := jsonutil.Marshal(blocks)
 	if err != nil {
 		return "", false, sawPersisted, err
 	}
 	msg["content"] = contentData
-	messageData, err := json.Marshal(msg, json.Deterministic(true))
+	messageData, err := jsonutil.Marshal(msg, json.Deterministic(true))
 	if err != nil {
 		return "", false, sawPersisted, err
 	}
 	top["message"] = messageData
-	encoded, err := json.Marshal(top, json.Deterministic(true))
+	encoded, err := jsonutil.Marshal(top, json.Deterministic(true))
 	if err != nil {
 		return "", false, sawPersisted, err
 	}

@@ -2,7 +2,7 @@ package visualstudio
 
 import (
 	"context"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"go.kenn.io/agentsview/internal/jsonutil"
@@ -103,7 +103,7 @@ func vsCopilotDiscoverEach(
 				return nil
 			}
 		}
-		encoded, err := json.Marshal(vsCopilotDiskCandidate{Path: path, MTimeNS: mtimeNS})
+		encoded, err := jsonutil.Marshal(vsCopilotDiskCandidate{Path: path, MTimeNS: mtimeNS})
 		if err != nil {
 			return err
 		}
@@ -127,7 +127,7 @@ func vsCopilotDiscoverEach(
 			if id == "" {
 				return nil
 			}
-			encoded, err := json.Marshal(span)
+			encoded, err := jsonutil.Marshal(span)
 			if err != nil {
 				return err
 			}
@@ -155,7 +155,7 @@ func vsCopilotDiscoverEach(
 		if err != nil {
 			return err
 		}
-		encodedBytes, err := json.Marshal(fingerprint)
+		encodedBytes, err := jsonutil.Marshal(fingerprint)
 		if err != nil {
 			return err
 		}

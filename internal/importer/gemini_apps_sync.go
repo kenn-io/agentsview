@@ -3,7 +3,7 @@ package importer
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"go.kenn.io/agentsview/internal/archivedb"
@@ -259,7 +259,7 @@ func fetchGeminiConversation(ctx context.Context, platform BrowserPlatform, fetc
 		}
 		cursor, cursors[next] = next, struct{}{}
 	}
-	return json.Marshal(conv)
+	return jsonutil.Marshal(conv)
 }
 
 // emptyJSONArray reports whether value is an array with no elements.

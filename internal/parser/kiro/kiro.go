@@ -2,7 +2,7 @@ package kiro
 
 import (
 	"context"
-	"encoding/json/v2"
+
 	"fmt"
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/jsonutil"
@@ -434,7 +434,7 @@ func (p *kiroProvider) parseCurrentSessionContext(
 			if !isKiroSubagentID(subID) {
 				continue
 			}
-			input, err := json.Marshal(kiroSubagentInput{SubagentType: payload.Get("subAgentName").Str, Description: payload.Get("explanation").Str, Prompt: payload.Get("prompt").Str})
+			input, err := jsonutil.Marshal(kiroSubagentInput{SubagentType: payload.Get("subAgentName").Str, Description: payload.Get("explanation").Str, Prompt: payload.Get("prompt").Str})
 			if err != nil {
 				return nil, nil, fmt.Errorf("encode Kiro subagent input in %s: %w", path, err)
 			}

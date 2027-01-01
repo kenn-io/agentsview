@@ -141,7 +141,7 @@ func codexCloudItemMessages(
 	if result == "" && !codexCloudTerminal(item.Status) {
 		return messages
 	}
-	quoted, err := json.Marshal(result)
+	quoted, err := jsonutil.Marshal(result)
 	if err != nil {
 		return messages
 	}
@@ -331,7 +331,7 @@ func codexCloudPayload(result, errValue jsontext.Value) string {
 }
 
 func codexCloudJSON(fields map[string]string) string {
-	data, err := json.Marshal(fields, json.Deterministic(true))
+	data, err := jsonutil.Marshal(fields, json.Deterministic(true))
 	if err != nil {
 		return "{}"
 	}

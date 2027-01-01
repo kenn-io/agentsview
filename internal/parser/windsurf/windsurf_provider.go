@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	_ "github.com/mattn/go-sqlite3"
@@ -278,7 +278,7 @@ func (s windsurfSourceSet) DiscoverEach(ctx context.Context, yield func(parser.S
 				if manifestInfo != nil {
 					mtime = max(mtime, manifestInfo.ModTime().UnixNano())
 				}
-				encoded, err := json.Marshal(parser.SourceFingerprint{
+				encoded, err := jsonutil.Marshal(parser.SourceFingerprint{
 					Size: int64(len(record.Data) + len(manifest)), MTimeNS: mtime,
 					Hash: hex.EncodeToString(h.Sum(nil)),
 				})
@@ -893,7 +893,7 @@ func forEachWindsurfRecordFromReader(
 	if session.SessionID == "" {
 		session.SessionID = fallbackSessionID
 	}
-	payload, err := json.Marshal(session, jsontext.AllowInvalidUTF8(true))
+	payload, err := jsonutil.Marshal(session)
 	if err != nil {
 		return err
 	}
@@ -934,7 +934,7 @@ func decodeWindsurfTabs(
 			parser.ObserveStreamingRetainedBytes(ctx, -decodedRetained)
 			continue
 		}
-		payload, err := json.Marshal(session, jsontext.AllowInvalidUTF8(true))
+		payload, err := jsonutil.Marshal(session)
 		if err != nil {
 			parser.ObserveStreamingRetainedBytes(ctx, -decodedRetained)
 			return err
@@ -1067,7 +1067,7 @@ func windsurfRecordsFromValue(
 		if id == "" {
 			id = fallbackSessionID
 			session.SessionID = id
-			payload, err := json.Marshal(session, jsontext.AllowInvalidUTF8(true))
+			payload, err := jsonutil.Marshal(session)
 			if err != nil {
 				return nil, err
 			}
@@ -1089,7 +1089,7 @@ func windsurfRecordsFromValue(
 		if !ok {
 			continue
 		}
-		payload, err := json.Marshal(session, jsontext.AllowInvalidUTF8(true))
+		payload, err := jsonutil.Marshal(session)
 		if err != nil {
 			return nil, err
 		}

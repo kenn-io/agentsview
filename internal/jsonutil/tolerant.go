@@ -6,6 +6,30 @@ import (
 	"io"
 )
 
+// Marshal encodes in as JSON while replacing invalid UTF-8 and lone UTF-16
+// surrogates inside strings or embedded jsontext.Value fields with U+FFFD.
+func Marshal(in any, opts ...json.Options) ([]byte, error) {
+	if len(opts) == 0 {
+		return json.Marshal(in, jsontext.AllowInvalidUTF8(true))
+	}
+	all := make([]json.Options, 0, len(opts)+1)
+	all = append(all, jsontext.AllowInvalidUTF8(true))
+	all = append(all, opts...)
+	return json.Marshal(in, json.JoinOptions(all...))
+}
+
+// MarshalWrite encodes in to w as JSON while replacing invalid UTF-8 and lone
+// UTF-16 surrogates with U+FFFD.
+func MarshalWrite(w io.Writer, in any, opts ...json.Options) error {
+	if len(opts) == 0 {
+		return json.MarshalWrite(w, in, jsontext.AllowInvalidUTF8(true))
+	}
+	all := make([]json.Options, 0, len(opts)+1)
+	all = append(all, jsontext.AllowInvalidUTF8(true))
+	all = append(all, opts...)
+	return json.MarshalWrite(w, in, json.JoinOptions(all...))
+}
+
 // Unmarshal decodes JSON bytes into out while replacing invalid UTF-8 and lone
 // UTF-16 surrogates (such as truncated emoji escapes) with U+FFFD.
 func Unmarshal(in []byte, out any, opts ...json.Options) error {

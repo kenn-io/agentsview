@@ -323,15 +323,16 @@ func transcriptMayContainInvalidUTF8(agent, path string) bool {
 	}
 	defer f.Close()
 	markers := transcriptDependencyMarkers[agentType]
-	maxMarkerLen := 6 // length of \uXXXX
+	maxMarkerLen := 0
 	for _, marker := range markers {
 		maxMarkerLen = max(maxMarkerLen, len(marker))
 	}
 	const readSize = 32 * 1024
-	overlap := max(5, 6*maxMarkerLen-1)
+	markerOverlap := max(0, 6*maxMarkerLen-1)
 	buf := make([]byte, readSize)
 	var utf8Tail []byte
-	var scanTail []byte
+	var surrogateTail []byte
+	var markerTail []byte
 	for {
 		n, err := f.Read(buf)
 		chunk := buf[:n]
@@ -339,7 +340,7 @@ func transcriptMayContainInvalidUTF8(agent, path string) bool {
 		if err != nil && !eof {
 			return true
 		}
-		if len(chunk) > 0 || (eof && len(utf8Tail) > 0) {
+		if len(chunk) > 0 || (eof && (len(utf8Tail) > 0 || len(surrogateTail) > 0)) {
 			utf8Window := chunk
 			if len(utf8Tail) > 0 {
 				utf8Window = append(append([]byte(nil), utf8Tail...), chunk...)
@@ -353,24 +354,33 @@ func transcriptMayContainInvalidUTF8(agent, path string) bool {
 			}
 			utf8Tail = append(utf8Tail[:0], utf8Window[checkEnd:]...)
 
-			scanWindow := chunk
-			if len(scanTail) > 0 {
-				scanWindow = append(append([]byte(nil), scanTail...), chunk...)
+			surrogateWindow := chunk
+			if len(surrogateTail) > 0 {
+				surrogateWindow = append(append([]byte(nil), surrogateTail...), chunk...)
 			}
-			if containsUTF16SurrogateEscape(scanWindow) {
+			found, tailStart := containsLoneUTF16SurrogateEscape(surrogateWindow, eof)
+			if found {
 				return true
 			}
-			if len(markers) > 0 {
-				decoded := decodeASCIIUnicodeEscapes(scanWindow)
+			if !eof {
+				surrogateTail = append(surrogateTail[:0], surrogateWindow[tailStart:]...)
+			}
+
+			if len(markers) > 0 && len(chunk) > 0 {
+				markerWindow := chunk
+				if len(markerTail) > 0 {
+					markerWindow = append(append([]byte(nil), markerTail...), chunk...)
+				}
+				decoded := decodeASCIIUnicodeEscapes(markerWindow)
 				for _, marker := range markers {
 					if bytes.Contains(decoded, marker) {
 						return true
 					}
 				}
-			}
-			if !eof {
-				keep := min(len(scanWindow), overlap)
-				scanTail = append(scanTail[:0], scanWindow[len(scanWindow)-keep:]...)
+				if !eof {
+					keep := min(len(markerWindow), markerOverlap)
+					markerTail = append(markerTail[:0], markerWindow[len(markerWindow)-keep:]...)
+				}
 			}
 		}
 		if eof {
@@ -395,23 +405,54 @@ func utf8BoundaryEnd(b []byte) int {
 	return len(b)
 }
 
-func containsUTF16SurrogateEscape(b []byte) bool {
-	for i := 0; i+6 <= len(b); i++ {
-		if b[i] != '\\' || b[i+1] != 'u' {
+// containsLoneUTF16SurrogateEscape reports whether b contains a lone UTF-16
+// surrogate escape (\uD800-\uDFFF not forming a valid high+low pair). When eof
+// is false, it also returns the start offset of any trailing bytes that could
+// form an incomplete escape or surrogate pair across the next chunk boundary.
+func containsLoneUTF16SurrogateEscape(b []byte, eof bool) (bool, int) {
+	for i := 0; i < len(b); {
+		if i+6 > len(b) {
+			return false, i
+		}
+		kind := surrogateEscapeKind(b[i:])
+		if kind == 0 {
+			i++
 			continue
 		}
-		if (b[i+2] == 'd' || b[i+2] == 'D') &&
-			isSurrogateSecondHex(b[i+3]) &&
-			isHexDigit(b[i+4]) &&
-			isHexDigit(b[i+5]) {
-			return true
+		if kind == 1 {
+			if i+12 > len(b) {
+				if eof {
+					return true, 0
+				}
+				return false, i
+			}
+			if surrogateEscapeKind(b[i+6:]) == 2 {
+				i += 12
+				continue
+			}
 		}
+		return true, 0
 	}
-	return false
+	return false, len(b)
 }
 
-func isSurrogateSecondHex(c byte) bool {
-	return c == '8' || c == '9' || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+// surrogateEscapeKind returns 1 for a high surrogate (\uD800-\uDBFF), 2 for a
+// low surrogate (\uDC00-\uDFFF), or 0 otherwise.
+func surrogateEscapeKind(b []byte) int {
+	if len(b) < 6 || b[0] != '\\' || b[1] != 'u' {
+		return 0
+	}
+	if (b[2] != 'd' && b[2] != 'D') || !isHexDigit(b[4]) || !isHexDigit(b[5]) {
+		return 0
+	}
+	switch b[3] {
+	case '8', '9', 'a', 'b', 'A', 'B':
+		return 1
+	case 'c', 'd', 'e', 'f', 'C', 'D', 'E', 'F':
+		return 2
+	default:
+		return 0
+	}
 }
 
 func isHexDigit(c byte) bool {

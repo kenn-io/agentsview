@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json/v2"
+
 	"fmt"
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/jsonutil"
@@ -46,7 +46,7 @@ type copilotTranscriptFingerprint struct {
 }
 
 func (f copilotTranscriptFingerprint) encode() (string, error) {
-	data, err := json.Marshal(f)
+	data, err := jsonutil.Marshal(f)
 	return base64.RawURLEncoding.EncodeToString(data), err
 }
 

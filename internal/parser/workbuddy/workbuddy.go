@@ -4,14 +4,14 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 func parseWorkBuddySession(ctx context.Context, path, project, machine string) (*parser.ParsedSession, []parser.ParsedMessage, error) {
@@ -313,7 +313,7 @@ func applyWorkBuddyUsage(msg *parser.ParsedMessage, root gjson.Result) {
 	if reasoningField.Exists() {
 		normalized["reasoning_tokens"] = reasoning
 	}
-	j, err := json.Marshal(normalized, json.Deterministic(true))
+	j, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}

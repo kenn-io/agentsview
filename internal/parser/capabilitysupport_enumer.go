@@ -2,7 +2,6 @@
 package parser
 
 import (
-	"encoding/json/v2"
 	"fmt"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"slices"
@@ -80,7 +79,7 @@ func (i CapabilitySupport) IsACapabilitySupport() bool {
 
 // MarshalJSON implements the json.Marshaler interface for CapabilitySupport
 func (i CapabilitySupport) MarshalJSON() ([]byte, error) {
-	return json.Marshal(i.String())
+	return jsonutil.Marshal(i.String())
 }
 
 // UnmarshalJSON implements the json.Unmarshaler interface for CapabilitySupport

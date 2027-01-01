@@ -2745,17 +2745,17 @@ func replaceClaudeMessageContent(line string, blocks []gjson.Result) string {
 		}
 		content = append(content, jsontext.Value(block.Raw))
 	}
-	contentData, err := json.Marshal(content)
+	contentData, err := jsonutil.Marshal(content)
 	if err != nil {
 		return line
 	}
 	msg["content"] = contentData
-	messageData, err = json.Marshal(msg, json.Deterministic(true))
+	messageData, err = jsonutil.Marshal(msg, json.Deterministic(true))
 	if err != nil {
 		return line
 	}
 	top["message"] = messageData
-	encoded, err := json.Marshal(top, json.Deterministic(true))
+	encoded, err := jsonutil.Marshal(top, json.Deterministic(true))
 	if err != nil {
 		return line
 	}
@@ -2869,7 +2869,7 @@ func resolveClaudePersistedToolResultsWithReader(
 		default:
 			block[outputs.key] = jsontext.Value(strconv.Itoa(outputs.add(output)))
 		}
-		rewritten, err := json.Marshal(block, json.Deterministic(true))
+		rewritten, err := jsonutil.Marshal(block, json.Deterministic(true))
 		if err != nil {
 			return unchanged()
 		}
@@ -2880,17 +2880,17 @@ func resolveClaudePersistedToolResultsWithReader(
 		return line, nil
 	}
 
-	contentData, err := json.Marshal(blocks)
+	contentData, err := jsonutil.Marshal(blocks)
 	if err != nil {
 		return unchanged()
 	}
 	msg["content"] = contentData
-	messageData, err := json.Marshal(msg, json.Deterministic(true))
+	messageData, err := jsonutil.Marshal(msg, json.Deterministic(true))
 	if err != nil {
 		return unchanged()
 	}
 	top["message"] = messageData
-	encoded, err := json.Marshal(top, json.Deterministic(true))
+	encoded, err := jsonutil.Marshal(top, json.Deterministic(true))
 	if err != nil {
 		return unchanged()
 	}

@@ -409,9 +409,8 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 		case "shell":
 			pm.Role, pm.HasToolUse = parser.RoleUser, true
 			pm.Content = data.Command
-			input, err := json.Marshal(
+			input, err := jsonutil.Marshal(
 				map[string]string{"command": data.Command},
-				jsontext.AllowInvalidUTF8(true),
 			)
 			if err != nil {
 				return nil, true, "", err
@@ -561,10 +560,9 @@ func openCodeV2ToolCall(ctx context.Context, item openCodeV2Content, cwd string)
 		}
 		content := strings.Join(texts, "\n")
 		if hasFiles {
-			encoded, err := json.Marshal(
+			encoded, err := jsonutil.Marshal(
 				blocks,
 				json.Deterministic(true),
-				jsontext.AllowInvalidUTF8(true),
 			)
 			if err != nil {
 				return call, err

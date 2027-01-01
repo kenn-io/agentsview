@@ -25,7 +25,7 @@ func GeneratedImageResult(payload string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	block, err := json.Marshal([]map[string]string{{
+	block, err := jsonutil.Marshal([]map[string]string{{
 		"type":      "input_image",
 		"image_url": "data:" + mediaType + ";base64," + payload,
 	}}, json.Deterministic(true))
@@ -65,7 +65,7 @@ func JSONWithoutField(raw jsontext.Value, field string) (string, bool) {
 		return "", false
 	}
 	delete(fields, field)
-	trimmed, err := json.Marshal(fields, json.Deterministic(true))
+	trimmed, err := jsonutil.Marshal(fields, json.Deterministic(true))
 	if err != nil {
 		return "", false
 	}

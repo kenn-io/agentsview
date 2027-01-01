@@ -892,7 +892,7 @@ func applyPiUsage(pm *parser.ParsedMessage, usage gjson.Result) {
 		"cache_read_input_tokens":     cacheRead,
 		"cache_creation_input_tokens": cacheCreate,
 	}
-	j, err := json.Marshal(normalized, json.Deterministic(true))
+	j, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}
@@ -1020,7 +1020,7 @@ func normalizePiIntent(argsRaw string) string {
 	}
 	delete(m, "agent__intent")
 	delete(m, "_i")
-	out, err := json.Marshal(m, json.Deterministic(true))
+	out, err := jsonutil.Marshal(m, json.Deterministic(true))
 	if err != nil {
 		return argsRaw
 	}

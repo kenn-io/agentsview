@@ -1234,7 +1234,7 @@ func positAssistantFillTokenUsage(msg *parser.ParsedMessage, usage gjson.Result)
 	msg.ContextTokens = input + cacheRead + cacheWrite
 	msg.OutputTokens = output
 
-	tokenUsageJSON, err := json.Marshal(tokenUsage, json.Deterministic(true))
+	tokenUsageJSON, err := jsonutil.Marshal(tokenUsage, json.Deterministic(true))
 	if err == nil {
 		msg.TokenUsage = tokenUsageJSON
 	}

@@ -7,6 +7,10 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"io"
 	"math"
 	"os"
@@ -14,10 +18,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/ctxio"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 type tauEntry struct {
@@ -490,7 +490,7 @@ func applyTauUsage(pm *parser.ParsedMessage, usage gjson.Result) {
 	if len(normalized) == 0 {
 		return
 	}
-	encoded, err := json.Marshal(normalized, json.Deterministic(true))
+	encoded, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}

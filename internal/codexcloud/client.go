@@ -2,7 +2,7 @@ package codexcloud
 
 import (
 	"context"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"github.com/coder/websocket"
@@ -195,7 +195,7 @@ func decodeReply(method string, msg wireMessage, result any) error {
 }
 
 func (c *Conn) send(ctx context.Context, req request) error {
-	data, err := json.Marshal(req)
+	data, err := jsonutil.Marshal(req)
 	if err != nil {
 		return fmt.Errorf("codex-cloud: encode %s: %w", req.Method, err)
 	}

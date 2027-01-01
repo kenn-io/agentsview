@@ -1230,14 +1230,14 @@ func normalizeDeepSeekHarnessContentImages(
 				return nil, err
 			}
 			fields["content"] = nested
-			block, err = json.Marshal(fields, json.Deterministic(true))
+			block, err = jsonutil.Marshal(fields, json.Deterministic(true))
 			if err != nil {
 				return nil, fmt.Errorf("encode tool-result block: %w", err)
 			}
 		}
 		normalized = append(normalized, block)
 	}
-	return json.Marshal(normalized)
+	return jsonutil.Marshal(normalized)
 }
 
 func deepSeekHarnessToolResultMessage(event deepSeekHarnessEvent) (parser.ParsedMessage, error) {
@@ -1298,7 +1298,7 @@ func deepSeekHarnessToolResultData(
 		if rawIsError, ok := messageFields["isError"]; ok {
 			block["isError"] = rawIsError
 		}
-		content, err = json.Marshal([]any{block})
+		content, err = jsonutil.Marshal([]any{block})
 		if err != nil {
 			return deepSeekHarnessTurnStep{}, parser.ParsedMessage{}, false, "",
 				fmt.Errorf("encode tool result content: %w", err)
@@ -1638,13 +1638,13 @@ func buildDeepSeekHarnessPartialMessage(
 		default:
 			continue
 		}
-		encoded, err := json.Marshal(value)
+		encoded, err := jsonutil.Marshal(value)
 		if err != nil {
 			return parser.ParsedMessage{}, fmt.Errorf("encode streamed block: %w", err)
 		}
 		blocks = append(blocks, encoded)
 	}
-	encoded, err := json.Marshal(blocks)
+	encoded, err := jsonutil.Marshal(blocks)
 	if err != nil {
 		return parser.ParsedMessage{}, fmt.Errorf("encode streamed blocks: %w", err)
 	}

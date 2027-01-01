@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"mime"
 	"strings"
-
-	"github.com/tidwall/gjson"
 )
 
 // ExtractTextContent extracts readable text from message content.
@@ -286,7 +286,7 @@ func decodeImageBearingContentArray(content gjson.Result) (string, bool) {
 	if !hasImages {
 		return "", false
 	}
-	encoded, err := json.Marshal(blocks, json.Deterministic(true))
+	encoded, err := jsonutil.Marshal(blocks, json.Deterministic(true))
 	if err != nil {
 		return "", false
 	}
@@ -635,7 +635,7 @@ func toolUseBlock(name, inputJSON string) (gjson.Result, bool) {
 	if !ValidJSONText(input) {
 		return gjson.Result{}, false
 	}
-	nameJSON, err := json.Marshal(name)
+	nameJSON, err := jsonutil.Marshal(name)
 	if err != nil {
 		return gjson.Result{}, false
 	}
@@ -809,7 +809,7 @@ func codexToolUseRendering(name, inputJSON string) string {
 	if args == "" {
 		args = "{}"
 	} else if !ValidJSONText(args) {
-		raw, err := json.Marshal(inputJSON)
+		raw, err := jsonutil.Marshal(inputJSON)
 		if err != nil {
 			return ""
 		}
@@ -837,7 +837,7 @@ func reduceToolInputToPaths(inputJSON string) string {
 			delete(kept, key)
 		}
 	}
-	reduced, err := json.Marshal(kept, json.Deterministic(true))
+	reduced, err := jsonutil.Marshal(kept, json.Deterministic(true))
 	if err != nil {
 		return "{}"
 	}
@@ -873,7 +873,7 @@ func GrokToolUseRendering(name, inputJSON string) string {
 		}
 		payload = gjson.Parse(`{"action":` + input + `}`)
 	case "x_search":
-		quoted, err := json.Marshal(input)
+		quoted, err := jsonutil.Marshal(input)
 		if err != nil {
 			return ""
 		}

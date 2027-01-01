@@ -2,14 +2,13 @@ package zed
 
 import (
 	"context"
-	"encoding/json/v2"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"slices"
 	"sort"
 	"strings"
-
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type zedDocMeta struct {
@@ -242,7 +241,7 @@ func zedMarshalRaw(v any) string {
 	if v == nil {
 		return ""
 	}
-	b, err := json.Marshal(v)
+	b, err := jsonutil.Marshal(v)
 	if err != nil {
 		return ""
 	}

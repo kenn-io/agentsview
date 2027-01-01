@@ -6,10 +6,16 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pricing"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,13 +26,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/ctxio"
-	"go.kenn.io/agentsview/internal/export"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/pricing"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // Codex JSONL entry types.
@@ -895,7 +894,7 @@ func (b *codexSessionBuilder) handleCompletedPatch(ctx context.Context, payload 
 			Type     string `json:"type"`
 			MovePath any    `json:"move_path"`
 		}
-		input, err := json.Marshal(struct {
+		input, err := jsonutil.Marshal(struct {
 			Path string    `json:"path"`
 			Kind patchKind `json:"kind"`
 			Diff string    `json:"diff"`

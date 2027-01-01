@@ -360,7 +360,7 @@ func parsePoolsideSession(
 								"shell_id": args.ShellID,
 								"cmd":      cmd,
 							}
-							if data, err := json.Marshal(
+							if data, err := jsonutil.Marshal(
 								enriched, json.Deterministic(true),
 							); err == nil {
 								inputJSON = string(data)

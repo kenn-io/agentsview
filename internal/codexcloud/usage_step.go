@@ -189,7 +189,7 @@ func (s *Syncer) groupRunning(key AccountKey, acct *AccountState, root string) (
 }
 
 func planRecord(kind mirror.Kind, data any, now time.Time) (mirror.Record, error) {
-	raw, err := json.Marshal(data, json.Deterministic(true))
+	raw, err := jsonutil.Marshal(data, json.Deterministic(true))
 	if err != nil {
 		return mirror.Record{}, fmt.Errorf("codex-cloud: encode %s record: %w", kind, err)
 	}

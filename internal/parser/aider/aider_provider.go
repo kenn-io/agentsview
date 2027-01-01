@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/v2"
+
 	"fmt"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
@@ -268,7 +268,7 @@ func streamAndCacheAiderRuns(
 		if err != nil {
 			return err
 		}
-		encoded, err := json.Marshal(cachedAiderRun{
+		encoded, err := jsonutil.Marshal(cachedAiderRun{
 			RawHeader: rawHeader, Body: body.String(), Ordinal: ordinal,
 		})
 		if err != nil {
@@ -315,7 +315,7 @@ func streamAndCacheAiderRuns(
 	if err != nil {
 		return err
 	}
-	encoded, err := json.Marshal(parser.SourceFingerprint{
+	encoded, err := jsonutil.Marshal(parser.SourceFingerprint{
 		Size: info.Size(), MTimeNS: info.ModTime().UnixNano(),
 		Hash: hex.EncodeToString(hasher.Sum(nil)),
 	})

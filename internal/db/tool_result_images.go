@@ -118,7 +118,7 @@ func stripToolResultImageArrayWithInline(
 			}
 		}
 		placeholderFields["sha256"] = sha256Value
-		placeholder, err := json.Marshal(placeholderFields, json.Deterministic(true))
+		placeholder, err := jsonutil.Marshal(placeholderFields, json.Deterministic(true))
 		if err != nil {
 			continue
 		}
@@ -185,12 +185,12 @@ func rewriteOffloadedImagePlaceholder(raw jsontext.Value, replacement string) (j
 	if replacement == "" {
 		replacement = fmt.Sprintf("[Image: %s, %d bytes]", placeholder.MediaType, placeholder.ByteSize)
 	}
-	textValue, err := json.Marshal(replacement)
+	textValue, err := jsonutil.Marshal(replacement)
 	if err != nil {
 		return nil, false
 	}
 	fields["text"] = textValue
-	projected, err := json.Marshal(fields, json.Deterministic(true))
+	projected, err := jsonutil.Marshal(fields, json.Deterministic(true))
 	if err != nil {
 		return nil, false
 	}
@@ -406,7 +406,7 @@ func migrateToolResultImageArray(content string, put ImagePutFunc) (string, erro
 		placeholderFields["sha256"] = jsontext.Value(stringutil.QuoteJSON(sha256hex))
 		placeholderFields["image_ref"] = jsontext.Value(stringutil.QuoteJSON(ref))
 
-		placeholder, err := json.Marshal(placeholderFields, json.Deterministic(true))
+		placeholder, err := jsonutil.Marshal(placeholderFields, json.Deterministic(true))
 		if err != nil {
 			continue
 		}
@@ -1002,14 +1002,14 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 				}
 				fields["type"] = jsontext.Value(`"input_image"`)
 				fields["image_url"] = jsontext.Value(stringutil.QuoteJSON(uri))
-				blocks[i], resultErr = json.Marshal(fields, json.Deterministic(true))
+				blocks[i], resultErr = jsonutil.Marshal(fields, json.Deterministic(true))
 				if resultErr != nil {
 					return
 				}
 				changed = true
 			}
 			if changed {
-				projected, err := json.Marshal(blocks)
+				projected, err := jsonutil.Marshal(blocks)
 				if err != nil {
 					resultErr = err
 					return
@@ -1153,7 +1153,7 @@ func readPromptImageRef(ctx context.Context, ref, assetsDir string, limit int64)
 		body, _, err := ReadImageAsset(ctx, ref, assetsDir, limit, nil, nil)
 		return body, err
 	}
-	raw, err := json.Marshal(ref)
+	raw, err := jsonutil.Marshal(ref)
 	if err != nil {
 		return nil, err
 	}

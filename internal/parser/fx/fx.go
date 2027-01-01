@@ -3,7 +3,7 @@ package fx
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"github.com/tidwall/gjson"
@@ -611,7 +611,7 @@ func fxAppendEvent(messages *[]parser.ParsedMessage, event *fxEvent, timestamp t
 			toolResult.ContentRaw = preview.Raw
 		}
 		if full, ok := fullOutput(result, len(preview.Str)); ok {
-			if raw, err := json.Marshal(full); err == nil {
+			if raw, err := jsonutil.Marshal(full); err == nil {
 				toolResult.ContentLength, toolResult.ContentRaw = len(full), string(raw)
 			}
 		}

@@ -7,7 +7,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json/v2"
+
 	"errors"
 	"fmt"
 	"github.com/klauspost/compress/zstd"
@@ -991,7 +991,7 @@ func decodeOmnigentItem(
 		if jsonutil.Unmarshal([]byte(data), &fo) != nil {
 			return
 		}
-		quoted, err := json.Marshal(fo.Output)
+		quoted, err := jsonutil.Marshal(fo.Output)
 		if err != nil {
 			return
 		}

@@ -6,13 +6,13 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // defaultKimiModel is the model name used to price Kimi turns when the
@@ -423,7 +423,7 @@ func parseKimiSessionWithFallbackModel(
 						output = "[error]"
 					}
 
-					quoted, err := json.Marshal(output)
+					quoted, err := jsonutil.Marshal(output)
 					if err != nil {
 						continue
 					}
@@ -641,7 +641,7 @@ func parseKimiSessionWithFallbackModel(
 				output = "[error]"
 			}
 
-			quoted, err := json.Marshal(output)
+			quoted, err := jsonutil.Marshal(output)
 			if err != nil {
 				continue
 			}
@@ -878,7 +878,7 @@ func kimiNativeTokenUsage(
 		"cache_read_input_tokens":     inputCacheRead,
 		"cache_creation_input_tokens": inputCacheCreate,
 	}
-	raw, err := json.Marshal(normalized, json.Deterministic(true))
+	raw, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return nil, 0, 0, false, false
 	}

@@ -3,10 +3,10 @@ package codex
 import (
 	"context"
 	"encoding/json/v2"
-	"sort"
-
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
+	"sort"
 )
 
 // CodexCollectingSink is the in-memory CodexSessionSink implementation
@@ -335,7 +335,7 @@ func applyCodexTokenUsage(msg *parser.ParsedMessage, raw string) {
 	if cacheWrite > 0 {
 		normalized["cache_creation_input_tokens"] = cacheWrite
 	}
-	j, err := json.Marshal(normalized, json.Deterministic(true))
+	j, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}

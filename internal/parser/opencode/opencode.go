@@ -1608,7 +1608,7 @@ func applyOpenCodeTokenUsage(
 	if fields.reasoning > 0 {
 		normalized["reasoning_tokens"] = fields.reasoning
 	}
-	j, err := json.Marshal(normalized, json.Deterministic(true))
+	j, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}
@@ -2458,7 +2458,7 @@ func buildOpenCodeStorageFingerprintWithSession(
 		}
 		fp.Messages = append(fp.Messages, fpMsg)
 	}
-	raw, err := json.Marshal(fp)
+	raw, err := jsonutil.Marshal(fp)
 	if err != nil {
 		return ""
 	}
