@@ -260,17 +260,17 @@ func (e *Engine) removedTranscript(ctx context.Context, provider parser.Provider
 	def := provider.Definition()
 	path := sourcefile.ProviderDiscoveredPath(source)
 	var id string
-	switch {
-	case def.Type == parser.AgentCodex:
+	switch def.Type {
+	case parser.AgentCodex:
 		id = parser.CodexSessionUUIDFromPath(path)
 		if source.Key != parser.CodexSourceKey(def.Type, id) {
 			return parser.DiscoveredFile{}, false, nil
 		}
-	case def.Type == parser.AgentClaude:
+	case parser.AgentClaude:
 		id = sourcefile.ClaudeSessionIDFromPath(path)
-	case def.Type == parser.AgentAntigravityCLI:
+	case parser.AgentAntigravityCLI:
 		id = source.Key
-	case def.Type == parser.AgentAntigravity:
+	case parser.AgentAntigravity:
 		if filepath.Ext(path) == ".db" {
 			id = strings.TrimSuffix(filepath.Base(path), ".db")
 		}

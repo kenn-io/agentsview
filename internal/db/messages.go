@@ -1964,7 +1964,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 	}
 	if positions := update.LateHookOrdinals; len(positions) > 0 {
-		if update.ReplaceFromOrdinal != nil || len(positions) > len(msgs) {
+		if update.ReplaceFromOrdinal != nil {
 			return false, errors.New("invalid late hook positions")
 		}
 		msgs, err = insertLateHooksTx(ctx, tx, sessionID, msgs, positions)
@@ -2135,6 +2135,9 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 // same transaction as the range write so a late result on a moved tool call
 // is applied to its new position.
 func insertLateHooksTx(ctx context.Context, tx *sql.Tx, id string, msgs []Message, positions []int) ([]Message, error) {
+	if msgs == nil || len(positions) > len(msgs) {
+		return nil, errors.New("invalid late hook positions")
+	}
 	stored, err := messagesFromWithQuerier(ctx, tx, id, selectMessageCols, positions[0])
 	if err != nil {
 		return nil, err
