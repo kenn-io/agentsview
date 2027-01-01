@@ -92,6 +92,11 @@ var deferredPartialIndexSpecs = []struct {
 		 ON messages(source_uuid) WHERE source_uuid != ''`,
 	},
 	{
+		"idx_messages_session_timestamp",
+		`CREATE INDEX IF NOT EXISTS idx_messages_session_timestamp
+		 ON messages(session_id, timestamp, ordinal) WHERE timestamp != ''`,
+	},
+	{
 		"idx_messages_claude_output",
 		`CREATE INDEX IF NOT EXISTS idx_messages_claude_output
 		 ON messages(session_id, claude_message_id, claude_request_id,

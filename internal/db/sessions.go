@@ -2869,7 +2869,8 @@ type IncrementalSessionUpdate struct {
 	MessageTokenUsageUpdates []MessageTokenUsageUpdate
 	// LateHookMessages holds Claude hook attachment rows whose timestamps
 	// precede the stored tail and must be spliced at LateHookSpliceFrom inside
-	// the write transaction without reading the full source file.
+	// the write transaction without reading the full source file. Each entry
+	// carries the final ordinal computed by PlanClaudeLateHookSplice.
 	LateHookMessages   []Message
 	LateHookSpliceFrom *int
 	// lateHookSplice is set internally once LateHookMessages are merged into

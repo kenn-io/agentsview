@@ -2008,7 +2008,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 		update.lateHookSplice = true
 		update.lateHookAppended = msgs
-		msgs = mergeLateHookMessages(storedTail, lateHooks, msgs, spliceFrom)
+		msgs = mergeLateHookMessages(storedTail, lateHooks, msgs)
 		update.ReplaceFromOrdinal = &spliceFrom
 	}
 

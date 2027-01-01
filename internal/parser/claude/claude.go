@@ -1392,7 +1392,7 @@ func claudeParseIncrementalFrom(
 		links, collectClaudeUnmatchedToolResults(entries, links)...,
 	)
 
-	msgs, _, endedAt, err := extractMessagesFrom(
+	msgs, _, endedAt, err := extractMessagesFromRaw(
 		ctx, entries, startOrdinal,
 	)
 	if err != nil {
@@ -1464,6 +1464,10 @@ func claudeParseIncrementalFrom(
 	// extractMessagesFrom found.
 	if latestTS.After(endedAt) {
 		endedAt = latestTS
+	}
+	// A late-hook-only append must not move the session's ended_at backward.
+	if !scan.storedTailTimestamp.IsZero() && !endedAt.IsZero() && !endedAt.After(scan.storedTailTimestamp) {
+		endedAt = time.Time{}
 	}
 	return claudeIncrementalParseResult{
 		msgs:            msgs,
@@ -1744,6 +1748,29 @@ func hasDAGFork(entries []dagEntry, lastEntryUUID string) bool {
 func extractMessagesFrom(
 	ctx context.Context, entries []dagEntry, startOrdinal int,
 ) ([]parser.ParsedMessage, time.Time, time.Time, error) {
+	messages, startedAt, endedAt, err := extractMessagesFromRaw(ctx, entries, startOrdinal)
+	if err != nil {
+		return nil, time.Time{}, time.Time{}, err
+	}
+	webSearchCounts, err := collectClaudeWebSearchCountsContext(ctx, entries)
+	if err != nil {
+		return nil, time.Time{}, time.Time{}, err
+	}
+	if err := annotateClaudeWebSearchRequestsContext(
+		ctx, messages, webSearchCounts,
+	); err != nil {
+		return nil, time.Time{}, time.Time{}, err
+	}
+	return messages, startedAt, endedAt, nil
+}
+
+// extractMessagesFromRaw extracts messages without annotating WebSearch
+// searchCount onto assistant usage. Incremental parsing calls this directly so
+// cross-sync response totals can be resolved across stored and newly appended
+// rows without mistaking batch-derived annotations for producer-reported counts.
+func extractMessagesFromRaw(
+	ctx context.Context, entries []dagEntry, startOrdinal int,
+) ([]parser.ParsedMessage, time.Time, time.Time, error) {
 	var (
 		messages  []parser.ParsedMessage
 		startedAt time.Time
@@ -1917,15 +1944,6 @@ func extractMessagesFrom(
 		ordinal++
 	}
 
-	webSearchCounts, err := collectClaudeWebSearchCountsContext(ctx, entries)
-	if err != nil {
-		return nil, time.Time{}, time.Time{}, err
-	}
-	if err := annotateClaudeWebSearchRequestsContext(
-		ctx, messages, webSearchCounts,
-	); err != nil {
-		return nil, time.Time{}, time.Time{}, err
-	}
 	return messages, startedAt, endedAt, nil
 }
 

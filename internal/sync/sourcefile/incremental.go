@@ -182,6 +182,10 @@ func (fp *Processor) TryProviderIncrementalAppend(
 			prefixNeeded = errors.Is(perr, parser.ErrIncrementalPrefixNotReserved)
 			return incrementalParseResult{}, perr
 		}
+		storedEndedAt := stored.endedAt
+		if !storedEndedAt.IsZero() && !outcome.EndedAt.IsZero() && !outcome.EndedAt.After(storedEndedAt) {
+			outcome.EndedAt = time.Time{}
+		}
 		switch status {
 		case parser.IncrementalNeedsFullParse:
 			if outcome.ForceReplace {
@@ -291,8 +295,8 @@ type claudeAppendState struct {
 }
 
 // claudeStoredAppendState reads the stored tail message ID for split
-// detection, plus the tail time, PR links, and session name. Usage archives
-// need the session end time, since they drop trailing hook rows.
+// detection, plus the tail time, session ended_at, PR links, and session name.
+// Usage archives need the session end time, since they drop trailing hook rows.
 func (fp *Processor) claudeStoredAppendState(
 	ctx context.Context, path string, inc *db.IncrementalInfo,
 ) (claudeAppendState, error) {
@@ -304,19 +308,17 @@ func (fp *Processor) claudeStoredAppendState(
 	}
 	id := fp.Writer.DB.LastClaudeMessageID(ctx, inc.ID)
 	state := claudeAppendState{lastMessageID: &id}
-	var tailTimestamp, endedAt string
+	var tailTimestamp, sessionEndedAt string
 	terr := fp.Writer.DB.Reader().QueryRow(ctx, `
-		SELECT COALESCE(ended_at, ''), COALESCE((SELECT timestamp FROM messages
-		 WHERE session_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 1), '')
-		FROM sessions WHERE id = ?`, inc.ID, inc.NextOrdinal, inc.ID).Scan(&endedAt, &tailTimestamp)
+		SELECT COALESCE((SELECT NULLIF(ended_at, '') FROM sessions WHERE id = ? AND ?),
+		 (SELECT timestamp FROM messages WHERE session_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 1), ''),
+		 COALESCE((SELECT ended_at FROM sessions WHERE id = ?), '')`,
+		inc.ID, fp.Writer.DB.ArchiveContent().UsageOnly(), inc.ID, inc.NextOrdinal, inc.ID).Scan(&tailTimestamp, &sessionEndedAt)
 	if terr != nil && !errors.Is(terr, sql.ErrNoRows) {
 		return state, parser.IncrementalFullParse("cannot read stored tail timestamp")
 	}
 	state.tailTimestamp, _ = db.ParseStoredTimestamp(tailTimestamp)
-	state.endedAt, _ = db.ParseStoredTimestamp(endedAt)
-	if fp.Writer.DB.ArchiveContent().UsageOnly() && !state.endedAt.IsZero() {
-		state.tailTimestamp = state.endedAt
-	}
+	state.endedAt, _ = db.ParseStoredTimestamp(sessionEndedAt)
 	links, lerr := fp.Writer.DB.GetSessionPRLinkURLs(ctx, inc.ID)
 	if lerr != nil {
 		return state, fmt.Errorf("read stored Claude pr links: %w", lerr)
@@ -654,16 +656,59 @@ func (fp *Processor) tryIncrementalJSONL(
 		messageUsageUpdates = append(messageUsageUpdates, wsUpdates...)
 	}
 
-	var lateHookSpliceFrom *int
-	if agent == parser.AgentClaude && len(lateHookMsgs) > 0 {
-		minLateTS := lateHookMsgs[0].Timestamp
-		for _, h := range lateHookMsgs[1:] {
-			if !h.Timestamp.IsZero() && (minLateTS.IsZero() || h.Timestamp.Before(minLateTS)) {
-				minLateTS = h.Timestamp
+	// In DAG-parsed Claude sessions, hook attachments follow their parentUuid
+	// into branches and are dropped if parented to a discarded retry. Verify
+	// that every hook carrying a parentUuid attaches to an active message in
+	// this batch or in SQLite; otherwise fall back to a full parse.
+	if agent == parser.AgentClaude && (inc.ClaudeLinearParse == nil || !*inc.ClaudeLinearParse) {
+		activeNewUUIDs := make(map[string]struct{}, len(newMsgs))
+		for _, m := range newMsgs {
+			if m.SourceUUID != "" && !parser.IsClaudeHookSubtype(m.SourceSubtype) {
+				activeNewUUIDs[m.SourceUUID] = struct{}{}
 			}
 		}
-		spliceOrd, spliceOK, spliceErr := fp.Writer.DB.PlanClaudeLateHookSplice(
-			ctx, inc.ID, inc.NextOrdinal, minLateTS, maxLateHookSpliceRows,
+		verifyHookParents := func(msgs []parser.ParsedMessage) (bool, error) {
+			for _, m := range msgs {
+				if !parser.IsClaudeHookSubtype(m.SourceSubtype) || m.SourceParentUUID == "" {
+					continue
+				}
+				if _, ok := activeNewUUIDs[m.SourceParentUUID]; ok {
+					continue
+				}
+				active, err := fp.Writer.DB.HasActiveSourceUUID(ctx, inc.ID, m.SourceParentUUID)
+				if err != nil {
+					return false, err
+				}
+				if !active {
+					return false, nil
+				}
+			}
+			return true, nil
+		}
+		okLate, err := verifyHookParents(lateHookMsgs)
+		if err != nil {
+			lease.Release()
+			return Result{Err: err}, true
+		}
+		okTail, err := verifyHookParents(newMsgs)
+		if err != nil {
+			lease.Release()
+			return Result{Err: err}, true
+		}
+		if !okLate || !okTail {
+			lease.Release()
+			return Result{ForceReplace: true, FullParseReason: "late hook record"}, false
+		}
+	}
+
+	var lateHookSpliceFrom *int
+	if agent == parser.AgentClaude && len(lateHookMsgs) > 0 {
+		hookTimes := make([]time.Time, len(lateHookMsgs))
+		for i, h := range lateHookMsgs {
+			hookTimes[i] = h.Timestamp
+		}
+		plan, spliceOK, spliceErr := fp.Writer.DB.PlanClaudeLateHookSplice(
+			ctx, inc.ID, inc.NextOrdinal, hookTimes, maxLateHookSpliceRows,
 		)
 		if spliceErr != nil {
 			lease.Release()
@@ -673,16 +718,20 @@ func (fp *Processor) tryIncrementalJSONL(
 			lease.Release()
 			return Result{ForceReplace: true, FullParseReason: "late hook record"}, false
 		}
-		if spliceOrd < inc.NextOrdinal {
+		if plan.SpliceFrom < inc.NextOrdinal {
 			for _, u := range messageUsageUpdates {
-				if u.Ordinal >= spliceOrd {
+				if u.Ordinal >= plan.SpliceFrom {
 					lease.Release()
 					return Result{ForceReplace: true, FullParseReason: "late hook record"}, false
 				}
 			}
+			for i := range lateHookMsgs {
+				lateHookMsgs[i].Ordinal = plan.HookOrdinals[i]
+			}
+			spliceOrd := plan.SpliceFrom
 			lateHookSpliceFrom = &spliceOrd
 		} else {
-			// No stored row actually sorts after minLateTS; treat as a plain append.
+			// No stored row actually sorts after the hooks; treat as a plain append.
 			combined := make([]parser.ParsedMessage, 0, len(lateHookMsgs)+len(newMsgs))
 			combined = append(combined, lateHookMsgs...)
 			combined = append(combined, newMsgs...)
@@ -1074,6 +1123,7 @@ func (fp *Processor) resolveClaudeWebSearchUpdates(
 	}
 
 	targets := make(map[responseTarget]struct{})
+	hintOrdinalByMsgID := make(map[string]int)
 	usageOnly := fp.Writer.DB.ArchiveContent().UsageOnly()
 	for toolUseID := range webSearchCounts {
 		if t, ok := newCallTarget[toolUseID]; ok {
@@ -1083,7 +1133,7 @@ func (fp *Processor) resolveClaudeWebSearchUpdates(
 		if usageOnly {
 			return nil, false, nil
 		}
-		toolName, ord, msgID, found, err := fp.Writer.DB.LookupClaudeToolCallByUseID(ctx, sessionID, toolUseID)
+		toolName, _, ord, msgID, found, err := fp.Writer.DB.LookupClaudeToolCallByUseID(ctx, sessionID, toolUseID)
 		if err != nil {
 			return nil, false, err
 		}
@@ -1095,6 +1145,9 @@ func (fp *Processor) resolveClaudeWebSearchUpdates(
 		}
 		if msgID != "" {
 			targets[responseTarget{claudeMessageID: msgID, storedOrdinal: -1, newMsgIdx: -1}] = struct{}{}
+			if _, exists := hintOrdinalByMsgID[msgID]; !exists {
+				hintOrdinalByMsgID[msgID] = ord
+			}
 		} else {
 			targets[responseTarget{storedOrdinal: ord, newMsgIdx: -1}] = struct{}{}
 		}
@@ -1104,9 +1157,15 @@ func (fp *Processor) resolveClaudeWebSearchUpdates(
 	for target := range targets {
 		var stored db.ClaudeWebSearchResponseState
 		if target.claudeMessageID != "" || target.storedOrdinal >= 0 {
+			lookupOrd := target.storedOrdinal
+			if target.claudeMessageID != "" {
+				if hint, ok := hintOrdinalByMsgID[target.claudeMessageID]; ok {
+					lookupOrd = hint
+				}
+			}
 			var err error
 			stored, err = fp.Writer.DB.LookupClaudeResponseWebSearchState(
-				ctx, sessionID, target.claudeMessageID, target.storedOrdinal,
+				ctx, sessionID, target.claudeMessageID, lookupOrd,
 			)
 			if err != nil {
 				return nil, false, err

@@ -438,19 +438,11 @@ func appendSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id
 	if err := tx.QueryRow(`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, id).Scan(&stored, &structured); err != nil {
 		return err
 	}
-	// A prompt precedes tool links, and tool links precede branch pushes.
-	// The combined list no longer says which source supplied each URL.
-	if stored != structured {
-		if len(prompts) != 0 {
-			return RefreshSessionPromptPRLinksTx(ctx, tx, id)
-		}
-		pushes, err := branchPushPRLinksTx(tx, id)
-		if err != nil {
-			return err
-		}
-		if len(pushes) != 0 {
-			return RefreshSessionPromptPRLinksTx(ctx, tx, id)
-		}
+	// Prompt links sort ahead of tool and branch-push links in full parses.
+	// When an append adds prompt links and the session already holds other
+	// derived links, refresh so source-group ordering matches a full parse.
+	if len(prompts) > 0 && stored != structured {
+		return RefreshSessionPromptPRLinksTx(ctx, tx, id)
 	}
 	return writeSessionPromptPRLinksTx(tx, id, stored, parser.CombinePRLinks(DecodePRLinks(stored), derived))
 }
