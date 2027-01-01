@@ -592,12 +592,15 @@ func finishDatabase(ctx context.Context, restored *backup.RestoreResult, integri
 	if err != nil {
 		return err
 	}
-	info, err := f.Stat()
-	if err = errors.Join(err, f.Chmod(0o600), f.Sync(), f.Close()); err != nil {
+	if err = errors.Join(f.Chmod(0o600), f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	info, err := os.Stat(compact)
+	if err != nil {
 		return err
 	}
 	restored.DBBytes = info.Size()
-	if err := os.Rename(compact, restored.DBPath); err != nil {
+	if err := atomicfile.Replace(compact, restored.DBPath); err != nil {
 		return err
 	}
 	return atomicfile.SyncDir(filepath.Dir(restored.DBPath))

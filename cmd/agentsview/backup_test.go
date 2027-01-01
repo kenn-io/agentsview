@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -135,7 +136,7 @@ func TestBackupLeavesOutSearchIndexesThatTheRestoredArchiveRebuilds(t *testing.T
 	for i := range 300 {
 		coretest.InsertMessages(t, database.DB, db.Message{
 			SessionID: "birds", Ordinal: i, Role: "assistant", Content: fmt.Sprintf("a pelican, seen %d times", i),
-			ToolCalls: []db.ToolCall{{SessionID: "birds", ToolName: "Read", Category: "Read", ToolUseID: fmt.Sprint(i), ResultContent: "flamingo"}},
+			ToolCalls: []db.ToolCall{{SessionID: "birds", ToolName: "Read", Category: "Read", ToolUseID: strconv.Itoa(i), ResultContent: "flamingo"}},
 		})
 	}
 	want := schemaAndSearchHits(t, database)
