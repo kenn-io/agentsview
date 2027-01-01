@@ -1648,6 +1648,9 @@ and branch, agent, and machine indexes share those fields. Let SQLite choose
 among them without forcing an index. Keep `idx_sessions_project` narrow so
 title search can skip opening messages outside the result page.
 
+Session saves rewrite these wide indexes, which slows sync. Add a field or widen
+an index only when a measured list-read gain justifies the measured sync cost.
+
 Writable opens widen the parent-only form that `schema.sql` creates,
 after column migrations, and startup `PRAGMA optimize` gathers its statistics.
 Bulk imports retain the index, and widening it needs no parser resync. Read-only
