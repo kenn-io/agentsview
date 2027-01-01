@@ -1386,7 +1386,7 @@ type searchContentOut struct {
 	EffectiveScope     string                  `json:"effective_scope,omitempty"`
 	Exclusions         searchContentExclusions `json:"exclusions"`
 	RevisionBound      bool                    `json:"revision_bound" jsonschema:"True when every returned match was captured with a transcript revision and can be opened with a revision-bound get_messages call."`
-	Coverage           service.MemoryCoverage  `json:"coverage" jsonschema:"Current lexical and semantic memory coverage from the same readiness provider as get_memory_status."`
+	Coverage           service.MemoryCoverage  `json:"coverage" jsonschema:"Lexical and semantic coverage without passage counts. Use get_memory_status to check whether the local semantic index is complete."`
 	CandidateTruncated bool                    `json:"candidate_truncated,omitempty" jsonschema:"With concepts: true when a concept's candidate window filled or more sessions matched than limit, so some sessions may be missing."`
 }
 

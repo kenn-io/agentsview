@@ -89,7 +89,7 @@ func TestHybridFallbackWithContext(t *testing.T) {
 		semanticErr      error
 		empty            bool
 	}{
-		{name: "late words", mode: "hybrid_semantic", note: "word lookup took too long"},
+		{name: "late words", mode: "hybrid_semantic", note: "Search by words is unavailable: it took too long or its index is rebuilding."},
 		{name: "late meaning", semanticErr: db.NewSemanticUnavailableError("it took longer than 10 seconds"), mode: "hybrid_keyword", note: "longer than 10 seconds"},
 		{name: "failure after words", semanticErr: db.ErrSemanticTransient, mode: "hybrid_keyword", note: db.SemanticTransientReason},
 		{name: "failure after empty words", semanticErr: db.ErrSemanticTransient, empty: true, mode: "hybrid_keyword", note: db.SemanticTransientReason},

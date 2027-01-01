@@ -1289,8 +1289,11 @@ when search by meaning is unavailable, including when the embeddings server
 fails or times out. The response includes `effective_mode: hybrid_keyword` and a
 `note` explaining why. After 10 seconds, these local searches return whichever
 lookup has matches first, with a note and `effective_mode` set to
-`hybrid_keyword` for words or `hybrid_semantic` for meaning. Semantic-only
-searches, searches with `--require-both` or `require_both: true`, and HTTP
+`hybrid_keyword` for words or `hybrid_semantic` for meaning. While the word
+index rebuilds, these searches return meaning matches as soon as they're
+ready, without waiting 10 seconds.
+
+Semantic-only searches, searches with `--require-both` or `require_both: true`, and HTTP
 requests without `allow_keyword_fallback=true` still return an error: HTTP 501
 if search by meaning isn't available or 503 if the embeddings request failed.
 

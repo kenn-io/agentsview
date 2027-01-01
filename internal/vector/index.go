@@ -673,6 +673,9 @@ func (ix *Index) RetireByID(ctx context.Context, id int64) error {
 // ActiveFingerprint returns the fingerprint of the generation currently in
 // the active state, if any.
 func (ix *Index) ActiveFingerprint(ctx context.Context) (string, bool, error) {
+	if ix.versionMismatch {
+		return "", false, ErrMirrorVersionMismatch
+	}
 	active, ok, err := ix.store.ActiveGeneration(ctx)
 	if err != nil {
 		return "", false, err
