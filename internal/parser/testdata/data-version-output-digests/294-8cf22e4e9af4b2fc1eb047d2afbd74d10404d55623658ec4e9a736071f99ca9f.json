@@ -1,7 +1,7 @@
 {
   "version": 294,
   "bump": true,
-  "digest": "538aefa6d7553ff53e8414dcbd2f039ea2291156a1fcfa90c720b1318cece3f0",
+  "digest": "8cf22e4e9af4b2fc1eb047d2afbd74d10404d55623658ec4e9a736071f99ca9f",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -168,7 +168,7 @@
     },
     "forge": {
       ".forge.db#conv-001": "b10269743651e1e47bac2f06b3e02161b3c8abc39e631fd6cafe17fb6589c6f4",
-      ".forge.db#conv-compacted": "8f2969db480f191e70464bbccbeda11b24915b5c1f6b741767d7906110fac24b"
+      ".forge.db#conv-compacted": "931fb772713b976f05ddf85cdfb835cec05ebcd6661af13a617a30a0d07816da"
     },
     "freebuff-desktop": {
       "demo/desktop-v2.db#demo-thread": "a416eef2b93d58c06fa8fa0d3af98210a152f5c728f0a994582abf89ea362dd6"

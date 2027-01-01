@@ -1066,7 +1066,7 @@ func TestForgeCompactionSummary(t *testing.T) {
 	defer db.Close()
 	seeder.AddConversation(t.Context(), "compacted", "Compacted", 1, `{"messages":[
 		{"message":{"text":{"role":"User","content":"`+summary+`","raw_content":{"text":"pasted"}}}},
-		{"message":{"text":{"role":"User","content":"`+summary+`"}},
+		{"message":{"text":{"role":"User","content":"`+summary+`","model":"gpt-5.4"}},
 		 "usage":{"prompt_tokens":{"actual":900},"completion_tokens":{"actual":90},"total_tokens":{"actual":990},"cached_tokens":{"actual":0}}},
 		{"message":{"text":{"role":"Assistant","content":"Done.","model":"gpt-5.4"}},
 		 "usage":{"prompt_tokens":{"actual":100},"completion_tokens":{"actual":10},"total_tokens":{"actual":110},"cached_tokens":{"actual":0}}}
@@ -1079,7 +1079,6 @@ func TestForgeCompactionSummary(t *testing.T) {
 	assert.False(t, messages[0].IsCompactBoundary)
 	assert.True(t, messages[1].IsCompactBoundary)
 	assert.True(t, messages[1].IsSystem)
-	assert.Equal(t, "gpt-5.4", messages[1].Model, "usage without a model is not counted")
 	assert.Equal(t, 1, session.UserMessageCount)
 	assert.Equal(t, 100, session.TotalOutputTokens)
 	assert.Equal(t, 100, session.PeakContextTokens, "a sum over replies is not a context size")

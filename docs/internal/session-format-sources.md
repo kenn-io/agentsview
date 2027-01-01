@@ -4742,7 +4742,9 @@ schemas keep their existing ordering behavior.
   results. None names a model, so Agentsview uses the session's current one
   and Pi's recorded cost. A compaction keeps its usage on its own row; the
   other two become hidden usage-only rows. Tool results are read for Pi only,
-  because Prime Agent already adds child usage to a reply.
+  because Prime Agent already adds child usage to a reply. A result with a
+  `details.results[].sessionFile`, as pi-subagents writes, is left out: that
+  child has its own session.
 
 - **Reasoning effort:** Assistant messages store the Pi thinking level as
   `message.thinkingLevel`, written since Pi v0.99.0 (2026-09-29, upstream
@@ -6600,9 +6602,10 @@ schemas keep their existing ordering behavior.
   catalog-prices normalized tokens.
 - **Compaction usage:** Forge
   [moves the usage of removed messages](https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_app/src/compact.rs#L136-L148)
-  to the summary, which has no model. Agentsview gives it the model of the
-  next reply, or of the one before. If the removed replies used several
-  models, their tokens all count for that one.
+  to the summary, which has no model. Agentsview stores it as a session
+  total (`internal/ingest/forge_summary_usage.go`), because it adds up many
+  requests. Its model is that of the next reply, or of the one before. If the
+  removed replies used several models, their tokens all count for that one.
 - **Input includes cache:**
   [response.rs](https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_app/src/dto/anthropic/response.rs#L177-L187)
   adds cache reads and writes to `prompt_tokens`, while `cached_tokens`

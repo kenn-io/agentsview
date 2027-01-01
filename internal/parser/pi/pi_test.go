@@ -2152,4 +2152,12 @@ func TestParsePiSession_CountsCompactionSummaryAndToolUsage(t *testing.T) {
 	assert.False(t, msgs[4].HasContextTokens)
 	assert.True(t, msgs[5].IsSystem)
 	assert.Equal(t, msgs[4].SourceUUID, msgs[6].SourceParentUUID)
+
+	// pi-subagents names the child's own session file, which counts itself.
+	ownSession := strings.Replace(content, `"isError":false,`,
+		`"isError":false,"details":{"results":[{"agent":"a"},{"sessionFile":"/work/child/session.jsonl"}]},`, 1)
+	require.NotEqual(t, content, ownSession)
+	sess, msgs = runPiParserTest(t, ownSession)
+	assert.Len(t, msgs, 6)
+	assert.Equal(t, 30, sess.TotalOutputTokens)
 }

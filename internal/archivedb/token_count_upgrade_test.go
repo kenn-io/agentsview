@@ -52,6 +52,11 @@ func TestTokenCountUpgradeReparsesInPlace(t *testing.T) {
 			`UPDATE messages SET token_usage='{"input_tokens":1,"output_tokens":55,"cache_read_input_tokens":1}', context_tokens=2 WHERE role='assistant'`,
 			165, 92000,
 		},
+		{
+			parser.AgentForge, ".forge.db", "forge:conv-compacted",
+			`DELETE FROM usage_events`,
+			100, 1000,
+		},
 	} {
 		t.Run(string(tc.agent), func(t *testing.T) {
 			ctx := t.Context()
@@ -62,7 +67,7 @@ func TestTokenCountUpgradeReparsesInPlace(t *testing.T) {
 			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}}
 			database := dbtest.OpenTestDB(t)
 			engine := sync.NewEngine(ctx, database, cfg)
-			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			require.Positive(t, engine.SyncAll(ctx, nil).Synced)
 			engine.Close()
 			fresh, err := database.GetAllMessages(ctx, tc.id)
 			require.NoError(t, err)
@@ -106,15 +111,15 @@ func TestTokenCountUpgradeReparsesInPlace(t *testing.T) {
 				var input int
 				require.NoError(t, database.Reader().QueryRow(ctx, `
 					SELECT (SELECT COALESCE(SUM(token_usage->>'input_tokens' + COALESCE(token_usage->>'cache_read_input_tokens', 0)), 0)
-						FROM messages WHERE token_usage != '') +
-					(SELECT COALESCE(SUM(input_tokens + cache_read_input_tokens), 0) FROM usage_events)`).Scan(&input))
+						FROM messages WHERE session_id = ?1 AND token_usage != '' AND model != '') +
+					(SELECT COALESCE(SUM(input_tokens + cache_read_input_tokens), 0) FROM usage_events WHERE session_id = ?1)`, tc.id).Scan(&input))
 				assert.Equal(t, tc.input, input)
 				pins, err := database.ListPinnedMessages(ctx, tc.id, "")
 				require.NoError(t, err)
 				require.Len(t, pins, 1)
 				assert.Equal(t, pinned.Content, contents[pins[0].Ordinal], "a pin stays on its message")
 			}
-			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			require.Positive(t, engine.SyncAll(ctx, nil).Synced)
 			check()
 			require.False(t, engine.ResyncAll(ctx, nil).Aborted)
 			check()

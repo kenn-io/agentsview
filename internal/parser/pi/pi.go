@@ -222,8 +222,9 @@ func parsePiLikeSessionContext(
 				}
 				ordinal++
 				// A tool that calls a model itself, such as a subagent
-				// extension, reports that usage on its result.
-				if agent == parser.AgentPi {
+				// extension, reports that usage on its result. A subagent
+				// with a session file of its own counts there.
+				if agent == parser.AgentPi && !gjson.Get(line, "message.details.results.#.sessionFile|0").Exists() {
 					if usage, ok := parsePiUsage(
 						line, gjson.Get(line, "message.usage"), currentModel,
 						ordinal, entryID, sourceParentUUID,
