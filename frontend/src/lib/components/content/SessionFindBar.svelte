@@ -69,7 +69,7 @@
             matchCountLabel={m.session_find_match_count({ current: "{current}", total: "{total}" })}
             noMatchesLabel={
               inSessionSearch.loadingHistory
-                ? m.session_find_loading_history()
+                ? ""
                 : inSessionSearch.historyError
                   ? m.session_find_partial_results()
                   : m.session_find_no_results()
@@ -123,7 +123,7 @@
           {m.session_find_retry_history()}
         </Button>
       </div>
-    {:else if inSessionSearch.loadingHistory && inSessionSearch.total > 0}
+    {:else if inSessionSearch.loadingHistory && inSessionSearch.query.trim()}
       <div class="history-status" aria-hidden="true">{m.session_find_loading_history()}</div>
     {/if}
     <span class="kit-sr-only search-announcement" aria-live="polite" aria-atomic="true">
