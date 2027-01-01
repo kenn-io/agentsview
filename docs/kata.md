@@ -103,10 +103,11 @@ agentsview friction unlink <fingerprint>
 - You can file corrections, errors, workarounds, deferrals, and patterns.
   Frustration quotes the user and interruptions carry no text, so neither is
   filed.
-- Patterns only list and file sessions that are still in the archive and not in
-  the Trash. Before filing, AgentsView verifies that a live session remains
-  and quotes only from a live session. Permanently deleting a session removes
-  its text from saved digests, saved summaries, and patterns.
+- Moving a session to Trash, restoring it, or permanently deleting it updates
+  only the affected daily digests, patterns, and cached summaries so trashed
+  and deleted sessions are not listed, summarized, or filed. Restoring a
+  trashed session returns its findings to its original digest day and
+  patterns.
 - `friction link` records an existing issue given as a qualified ID such as
   `agentsview#f001`, a short ID, or a UID. `friction unlink` removes only the
   link in AgentsView, leaving the Kata issue as it is.

@@ -31,8 +31,6 @@ func TestFrictionTools(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, res.IsError, "no digests yet is a tool error")
 
-	dbtest.SeedSession(t, d, "claude:s1", "proj")
-	dbtest.SeedSession(t, d, "claude:s2", "proj")
 	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: "2026-09-14", Timezone: "UTC", RulesVersion: "friction-v1",
 		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1,

@@ -351,8 +351,7 @@ func TestFrictionPatternsReadWithoutTheLinksTable(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, pg.Close()) })
 	_, err = pg.ExecContext(ctx, "CREATE SCHEMA "+schema)
 	require.NoError(t, err)
-	statements := append(strings.Split(coreDDL, ";\n")[:2], strings.Split(frictionDDL, ";\n")...)
-	statements = append(statements, strings.Split(frictionReviewDDL, ";\n")...)
+	statements := append(strings.Split(coreDDL, ";\n")[:2], strings.Split(frictionReviewDDL, ";\n")...)
 	for _, statement := range statements {
 		if strings.TrimSpace(statement) != "" {
 			_, err = pg.ExecContext(ctx, statement)
@@ -363,9 +362,6 @@ func TestFrictionPatternsReadWithoutTheLinksTable(t *testing.T) {
 		_, err = pg.ExecContext(ctx, "DROP TABLE "+table)
 		require.NoError(t, err)
 	}
-	_, err = pg.ExecContext(ctx, `INSERT INTO sessions (id, machine, project, agent, first_message,
-		message_count, user_message_count) VALUES ('s', 'test-machine', 'proj', 'claude', 'test', 1, 0)`)
-	require.NoError(t, err)
 	_, err = pg.ExecContext(ctx, `INSERT INTO friction_patterns (fingerprint, kind, title,
 		first_seen_date, last_seen_date, occurrence_count, session_count, last_subject_id)
 		VALUES ('fl1:aaa', 'error', 't', '2026-09-14', '2026-09-14', 2, 1, 's')`)

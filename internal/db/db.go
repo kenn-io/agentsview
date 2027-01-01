@@ -1384,8 +1384,10 @@ func open(
 	if err := d.prepareToolIndexLocked(ctx, progress, options.deferToolIndex); err != nil {
 		return closeOnError(fmt.Errorf("preparing tool search index: %w", err))
 	}
-	if err := d.purgeOrphanFrictionSessions(ctx); err != nil {
-		return closeOnError(fmt.Errorf("purging orphan friction sessions: %w", err))
+	if !d.ReadOnly() {
+		if err := d.reconcileOrphanAndTrashedFrictionSessions(ctx); err != nil {
+			return closeOnError(fmt.Errorf("reconciling friction sessions: %w", err))
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return closeOnError(err)

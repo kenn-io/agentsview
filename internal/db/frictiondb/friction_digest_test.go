@@ -483,7 +483,6 @@ func TestCopyFrictionStateFrom(t *testing.T) {
 
 	dst := New(coretest.OpenUnmanaged(t, filepath.Join(dir, "dst.db"), "dst"))
 	defer dst.Close()
-	coretest.InsertSession(t, dst.DB, "s1", "proj")
 	require.NoError(t, dst.CopyFrictionStateFrom(t.Context(), srcPath))
 	require.NoError(t, dst.CopyFrictionStateFrom(t.Context(), srcPath), "copy is idempotent")
 	rows, _, err := dst.ListFrictionPatterns(t.Context(), FrictionPatternFilter{Fingerprints: []string{"fl1:a"}})

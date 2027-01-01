@@ -190,6 +190,7 @@ func (store *Friction) FrictionSubjectsForDate(
 			continue
 		}
 		s.SubjectKind = friction.SubjectSession
+		s.SessionVersion = "live"
 		s.IsSubAgent = sub != 0
 		s.Machine = machine
 		if label := labels[machine]; label != "" {
@@ -268,6 +269,22 @@ func (store *Friction) SaveFrictionDigest(
 		return fmt.Errorf("beginning friction digest tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// Verify session subjects loaded by FrictionSubjectsForDate are still live
+	// (neither trashed nor deleted concurrently) before writing the digest.
+	for _, s := range subjects {
+		if s.SubjectKind != friction.SubjectSession || s.SessionVersion == "" {
+			continue
+		}
+		var ok int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL`, s.SubjectID).Scan(&ok)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrFrictionSubjectsChanged
+		}
+		if err != nil {
+			return fmt.Errorf("checking friction session liveness %s: %w", s.SubjectID, err)
+		}
+	}
 
 	builtAt := d.BuiltAt.UTC().Format(time.RFC3339Nano)
 	var res sql.Result

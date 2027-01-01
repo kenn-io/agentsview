@@ -1,0 +1,651 @@
+package friction
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/v2"
+	"fmt"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+// PatternSubject pairs a pattern fingerprint with a subject ID that counted
+// toward its recurrence row.
+type PatternSubject struct {
+	Fingerprint string `json:"fingerprint"`
+	SubjectID   string `json:"subject_id"`
+}
+
+// StoredSnapshot freezes the renderer input of one daily digest at build time.
+type StoredSnapshot struct {
+	DigestSnapshot
+	Counted      []PatternSubject
+	Timezone     string
+	RulesVersion string
+}
+
+// snapshotWire is the canonical frozen input of a digest (spec §5.4). Digests
+// built by earlier versions also hold spend and archive_spend members, which
+// decoding ignores.
+type snapshotWire struct {
+	Counted         []PatternSubject    `json:"counted,omitempty"`
+	Date            string              `json:"date"`
+	Timezone        string              `json:"timezone"`
+	RulesVersion    string              `json:"rules_version"`
+	Signals         []signalWire        `json:"signals"`
+	P0Alerts        map[string][]string `json:"p0_alerts"`
+	SessionsScanned int                 `json:"sessions_scanned"`
+	SessionsSkipped []string            `json:"sessions_skipped,omitempty"`
+}
+
+type signalWire struct {
+	Kind        string `json:"kind"`
+	SubjectID   string `json:"subject_id"`
+	SubjectKind string `json:"subject_kind"`
+	Seat        string `json:"seat"`
+	Agent       string `json:"agent"`
+	Machine     string `json:"machine"`
+	Persona     string `json:"persona"`
+	Channel     string `json:"channel"`
+	Detector    string `json:"detector"`
+	Text        string `json:"text"`
+	ToolName    string `json:"tool_name"`
+	Label       string `json:"label"`
+	Evidence    string `json:"evidence"`
+	Ordinal     *int   `json:"ordinal"`
+	CallIndex   *int   `json:"call_index"`
+	OccurredAt  string `json:"occurred_at"`
+	Seq         int    `json:"seq"`
+}
+
+// EncodeStoredSnapshot encodes s deterministically for storage in friction_digests.
+func EncodeStoredSnapshot(s StoredSnapshot) ([]byte, error) {
+	w := snapshotWire{
+		Date: s.Date, Timezone: s.Timezone, RulesVersion: s.RulesVersion,
+		Signals: make([]signalWire, 0, len(s.Signals)), P0Alerts: s.P0Alerts, SessionsScanned: s.SessionsScanned,
+		SessionsSkipped: s.SessionsSkipped, Counted: s.Counted,
+	}
+	for _, sig := range s.Signals {
+		sw := signalWire{
+			Kind: string(sig.Kind), SubjectID: sig.SubjectID, SubjectKind: sig.SubjectKind,
+			Seat:  sig.Dims.Seat,
+			Agent: sig.Dims.Agent, Machine: sig.Dims.Machine, Persona: sig.Dims.Persona,
+			Channel: sig.Dims.Channel, Detector: sig.Detector, Text: sig.Text,
+			ToolName: sig.ToolName, Label: sig.Label, Evidence: sig.Evidence,
+			Ordinal: sig.Ordinal, CallIndex: sig.CallIndex, Seq: sig.Seq,
+		}
+		if !sig.OccurredAt.IsZero() {
+			sw.OccurredAt = sig.OccurredAt.UTC().Format(time.RFC3339Nano)
+		}
+		w.Signals = append(w.Signals, sw)
+	}
+	b, err := json.Marshal(w, json.Deterministic(true))
+	if err != nil {
+		return nil, fmt.Errorf("encoding friction snapshot: %w", err)
+	}
+	return b, nil
+}
+
+// DecodeStoredSnapshot decodes a stored friction_digests.snapshot_json payload.
+func DecodeStoredSnapshot(b []byte) (StoredSnapshot, error) {
+	var w snapshotWire
+	if err := json.Unmarshal(b, &w); err != nil {
+		return StoredSnapshot{}, fmt.Errorf("decoding friction snapshot: %w", err)
+	}
+	s := StoredSnapshot{
+		Counted:         w.Counted,
+		Date:            w.Date,
+		P0Alerts:        w.P0Alerts,
+		SessionsScanned: w.SessionsScanned,
+		SessionsSkipped: w.SessionsSkipped,
+		Timezone:        w.Timezone,
+		RulesVersion:    w.RulesVersion,
+	}
+	for _, sw := range w.Signals {
+		sig := Signal{
+			Kind: Kind(sw.Kind), SubjectID: sw.SubjectID, SubjectKind: sw.SubjectKind,
+			Dims:     Dims{Seat: sw.Seat, Agent: sw.Agent, Machine: sw.Machine, Persona: sw.Persona, Channel: sw.Channel},
+			Detector: sw.Detector, Text: sw.Text, ToolName: sw.ToolName, Label: sw.Label,
+			Evidence: sw.Evidence, Ordinal: sw.Ordinal, CallIndex: sw.CallIndex, Seq: sw.Seq,
+		}
+		if sw.OccurredAt != "" {
+			ts, err := time.Parse(time.RFC3339Nano, sw.OccurredAt)
+			if err != nil {
+				return StoredSnapshot{}, fmt.Errorf("snapshot occurred_at: %w", err)
+			}
+			sig.OccurredAt = ts.UTC()
+		}
+		s.Signals = append(s.Signals, sig)
+	}
+	return s, nil
+}
+
+// DigestMember holds the live session metadata needed to rebuild one digest
+// date after a session is trashed, restored, or permanently deleted.
+type DigestMember struct {
+	SubjectID  string
+	Machine    string
+	FilePath   string
+	Agent      string
+	IsSubAgent bool
+}
+
+// RecomputedPattern holds the pattern recurrence fields derived strictly from
+// live signals in stored digest snapshots.
+type RecomputedPattern struct {
+	Kind            string
+	Title           string
+	FirstSeenDate   string
+	LastSeenDate    string
+	OccurrenceCount int
+	SessionCount    int
+	LastSubjectID   string
+	LastOrdinal     *int
+}
+
+// ReconcileStore abstracts the transactional storage operations needed to
+// rebuild affected daily friction digests, patterns, and saved friction_review
+// insights when sessions move into Trash, restore from Trash, or are
+// permanently deleted. Both SQLite and PostgreSQL implement this interface.
+type ReconcileStore interface {
+	// DigestDatesForSessions returns distinct digest dates in
+	// friction_digest_sessions referencing ids (subject_kind = 'session').
+	DigestDatesForSessions(ctx context.Context, ids []string) ([]string, error)
+	// PatternsByLastSubject returns fingerprint -> last_seen_date for patterns
+	// whose last_subject_id is in ids.
+	PatternsByLastSubject(ctx context.Context, ids []string) (map[string]string, error)
+	// CheckWriteAccess verifies the caller has write privileges before any
+	// mutation. Called only when at least one affected date or pattern exists.
+	// permanent indicates whether friction_digest_sessions rows will be deleted.
+	CheckWriteAccess(ctx context.Context, permanent bool) error
+	// DeleteDigestMembers removes permanently deleted session rows from
+	// friction_digest_sessions.
+	DeleteDigestMembers(ctx context.Context, ids []string) error
+	// LoadDigestForReconcile locks date (including insight coordination on PG)
+	// and loads (snapshot_json, revision, found).
+	LoadDigestForReconcile(ctx context.Context, date string) (snapshotJSON string, revision int, found bool, err error)
+	// LiveDigestMembers returns live (deleted_at IS NULL) session members
+	// recorded in friction_digest_sessions for date, with machine labels applied.
+	LiveDigestMembers(ctx context.Context, date string) (map[string]DigestMember, error)
+	// LiveSessionIDs returns the subset of ids currently live (deleted_at IS NULL).
+	LiveSessionIDs(ctx context.Context, ids []string) (map[string]bool, error)
+	// LoadRestoredSignals loads stored friction_findings for restored session
+	// ids and builds Signal values using members.
+	LoadRestoredSignals(ctx context.Context, members map[string]DigestMember, ids []string) ([]Signal, error)
+	// SaveReconciledDigest writes the rebuilt digest row and increments revision.
+	SaveReconciledDigest(ctx context.Context, date string, sessionsScanned int, snapJSON, summaryJSON, markdown []byte, markdownSHA256 string, nextRevision int) error
+	// DeleteFrictionReviewInsights removes saved friction_review summaries for
+	// date. Implementations must return an error if matching rows exist and
+	// cannot be deleted.
+	DeleteFrictionReviewInsights(ctx context.Context, date string) error
+	// LoadPatternRanges returns the existing subset of fingerprints plus the
+	// min first_seen_date and max last_seen_date across them.
+	LoadPatternRanges(ctx context.Context, fingerprints []string) (existing map[string]bool, minDate, maxDate string, err error)
+	// LoadDigestSnapshotsInRange returns date -> raw snapshot_json for all
+	// digests in [minDate, maxDate].
+	LoadDigestSnapshotsInRange(ctx context.Context, minDate, maxDate string) (map[string]string, error)
+	// UpsertRecomputedPattern inserts or updates a surviving pattern row.
+	UpsertRecomputedPattern(ctx context.Context, fingerprint string, rec RecomputedPattern) error
+	// DeleteEmptyPattern deletes a pattern with no surviving live sessions and
+	// clears non-paused filing state (preserving explicit state = 'paused').
+	DeleteEmptyPattern(ctx context.Context, fingerprint string) error
+}
+
+// ReconcileSessions updates only the affected daily digests, pattern rows, and
+// saved friction_review insights inside the caller's transaction after sessions
+// are trashed (permanent=false), restored from Trash (permanent=false), or
+// permanently deleted (permanent=true).
+//
+// Membership rows in friction_digest_sessions stay intact across Trash and
+// Restore so restoring a session returns it to its original digest date; only
+// permanent deletion removes membership rows.
+func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, permanent bool) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	changedSet := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			changedSet[id] = true
+		}
+	}
+	if len(changedSet) == 0 {
+		return nil
+	}
+	uniqueIDs := slices.Sorted(maps.Keys(changedSet))
+
+	memberDates, err := store.DigestDatesForSessions(ctx, uniqueIDs)
+	if err != nil {
+		return err
+	}
+	patternsBySub, err := store.PatternsByLastSubject(ctx, uniqueIDs)
+	if err != nil {
+		return err
+	}
+
+	affectedDates := make(map[string]bool, len(memberDates))
+	for _, date := range memberDates {
+		if date != "" {
+			affectedDates[date] = true
+		}
+	}
+	affectedFingerprints := make(map[string]bool, len(patternsBySub))
+	for fp, lastDate := range patternsBySub {
+		affectedFingerprints[fp] = true
+		if lastDate != "" {
+			affectedDates[lastDate] = true
+		}
+	}
+	if len(affectedDates) == 0 && len(affectedFingerprints) == 0 {
+		return nil
+	}
+
+	if err := store.CheckWriteAccess(ctx, permanent); err != nil {
+		return err
+	}
+
+	if permanent && len(memberDates) > 0 {
+		if err := store.DeleteDigestMembers(ctx, uniqueIDs); err != nil {
+			return err
+		}
+	}
+
+	sortedDates := slices.Sorted(maps.Keys(affectedDates))
+	for _, date := range sortedDates {
+		snapshotJSON, revision, found, err := store.LoadDigestForReconcile(ctx, date)
+		if err != nil {
+			return err
+		}
+		if !found || snapshotJSON == "" {
+			continue
+		}
+		prior, err := DecodeStoredSnapshot([]byte(snapshotJSON))
+		if err != nil {
+			return fmt.Errorf("decoding friction digest %s for reconcile: %w", date, err)
+		}
+		liveMembers, err := store.LiveDigestMembers(ctx, date)
+		if err != nil {
+			return err
+		}
+
+		rebuilt, changed, touchedFPs, err := rebuildSnapshot(ctx, store, prior, liveMembers, changedSet)
+		if err != nil {
+			return fmt.Errorf("rebuilding friction digest %s: %w", date, err)
+		}
+		for fp := range touchedFPs {
+			affectedFingerprints[fp] = true
+		}
+		if !changed {
+			continue
+		}
+		newSnapJSON, err := EncodeStoredSnapshot(rebuilt)
+		if err != nil {
+			return fmt.Errorf("encoding reconciled friction digest %s: %w", date, err)
+		}
+		md := RenderMarkdown(rebuilt.DigestSnapshot)
+		summary := RenderSummaryJSON(rebuilt.DigestSnapshot)
+		sum := sha256.Sum256(md)
+		if err := store.SaveReconciledDigest(
+			ctx, date, rebuilt.SessionsScanned, newSnapJSON, summary, md,
+			hex.EncodeToString(sum[:]), revision+1,
+		); err != nil {
+			return err
+		}
+		if err := store.DeleteFrictionReviewInsights(ctx, date); err != nil {
+			return err
+		}
+	}
+
+	if len(affectedFingerprints) == 0 {
+		return nil
+	}
+
+	fpList := slices.Sorted(maps.Keys(affectedFingerprints))
+	existingPatterns, minDate, maxDate, err := store.LoadPatternRanges(ctx, fpList)
+	if err != nil {
+		return err
+	}
+	for _, date := range sortedDates {
+		if minDate == "" || date < minDate {
+			minDate = date
+		}
+		if maxDate == "" || date > maxDate {
+			maxDate = date
+		}
+	}
+
+	snapshots := map[string]StoredSnapshot{}
+	referencedSessions := map[string]bool{}
+	if minDate != "" && maxDate != "" {
+		rawByDate, err := store.LoadDigestSnapshotsInRange(ctx, minDate, maxDate)
+		if err != nil {
+			return err
+		}
+		for _, date := range slices.Sorted(maps.Keys(rawByDate)) {
+			raw := rawByDate[date]
+			if raw == "" || strings.TrimSpace(raw) == "{}" {
+				continue
+			}
+			snap, err := DecodeStoredSnapshot([]byte(raw))
+			if err != nil {
+				return fmt.Errorf("decoding friction digest %s for recompute: %w", date, err)
+			}
+			snapshots[date] = snap
+			for _, sig := range snap.Signals {
+				if cmp.Or(sig.SubjectKind, SubjectSession) == SubjectSession &&
+					affectedFingerprints[sig.Fingerprint()] && sig.SubjectID != "" {
+					referencedSessions[sig.SubjectID] = true
+				}
+			}
+		}
+	}
+
+	var liveSessions map[string]bool
+	if len(referencedSessions) > 0 {
+		liveSessions, err = store.LiveSessionIDs(ctx, slices.Sorted(maps.Keys(referencedSessions)))
+		if err != nil {
+			return err
+		}
+	} else {
+		liveSessions = map[string]bool{}
+	}
+
+	recomputed := RecomputePatternsFromSnapshots(snapshots, affectedFingerprints, liveSessions)
+	for _, fp := range fpList {
+		rec, ok := recomputed[fp]
+		if !ok || rec.SessionCount == 0 {
+			if existingPatterns[fp] {
+				if err := store.DeleteEmptyPattern(ctx, fp); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if err := store.UpsertRecomputedPattern(ctx, fp, rec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func rebuildSnapshot(
+	ctx context.Context,
+	store ReconcileStore,
+	prior StoredSnapshot,
+	liveMembers map[string]DigestMember,
+	changedSet map[string]bool,
+) (StoredSnapshot, bool, map[string]bool, error) {
+	// Collect any non-member session IDs referenced by prior (e.g. skipped
+	// sessions or fixtures with partial membership) so we only drop sessions
+	// that are actually trashed or deleted.
+	extraCheckSet := map[string]bool{}
+	for _, sig := range prior.Signals {
+		if cmp.Or(sig.SubjectKind, SubjectSession) == SubjectSession && sig.SubjectID != "" {
+			if _, ok := liveMembers[sig.SubjectID]; !ok {
+				extraCheckSet[sig.SubjectID] = true
+			}
+		}
+	}
+	for _, ps := range prior.Counted {
+		if ps.SubjectID != "" {
+			if _, ok := liveMembers[ps.SubjectID]; !ok {
+				extraCheckSet[ps.SubjectID] = true
+			}
+		}
+	}
+	for _, id := range prior.SessionsSkipped {
+		if id != "" {
+			if _, ok := liveMembers[id]; !ok {
+				extraCheckSet[id] = true
+			}
+		}
+	}
+	var extraLive map[string]bool
+	if len(extraCheckSet) > 0 {
+		var err error
+		extraLive, err = store.LiveSessionIDs(ctx, slices.Sorted(maps.Keys(extraCheckSet)))
+		if err != nil {
+			return StoredSnapshot{}, false, nil, err
+		}
+	}
+	isLive := func(id string) bool {
+		if _, ok := liveMembers[id]; ok {
+			return true
+		}
+		return extraLive[id]
+	}
+
+	touchedFPs := map[string]bool{}
+	sessionSignals := make([]Signal, 0, len(prior.Signals))
+	diagnosticSignals := make([]Signal, 0)
+	presentInPrior := map[string]bool{}
+
+	for _, sig := range prior.Signals {
+		if cmp.Or(sig.SubjectKind, SubjectSession) != SubjectSession {
+			diagnosticSignals = append(diagnosticSignals, sig)
+			continue
+		}
+		if !isLive(sig.SubjectID) {
+			touchedFPs[sig.Fingerprint()] = true
+			continue
+		}
+		sessionSignals = append(sessionSignals, sig)
+		presentInPrior[sig.SubjectID] = true
+	}
+	for _, ps := range prior.Counted {
+		if ps.SubjectID != "" && !isLive(ps.SubjectID) {
+			touchedFPs[ps.Fingerprint] = true
+		}
+	}
+
+	// Restored sessions are live members in changedSet not already present in
+	// prior.Signals. Load their findings from friction_findings and merge them.
+	var restoredIDs []string
+	for id := range changedSet {
+		if _, ok := liveMembers[id]; ok && !presentInPrior[id] {
+			restoredIDs = append(restoredIDs, id)
+		}
+	}
+	slices.Sort(restoredIDs)
+	if len(restoredIDs) > 0 {
+		restoredSignals, err := store.LoadRestoredSignals(ctx, liveMembers, restoredIDs)
+		if err != nil {
+			return StoredSnapshot{}, false, nil, err
+		}
+		if len(restoredSignals) > 0 {
+			for _, sig := range restoredSignals {
+				touchedFPs[sig.Fingerprint()] = true
+			}
+			sessionSignals = append(sessionSignals, restoredSignals...)
+			sortSessionSignals(sessionSignals, liveMembers)
+		}
+	}
+
+	allSignals := make([]Signal, 0, len(sessionSignals)+len(diagnosticSignals))
+	allSignals = append(allSignals, sessionSignals...)
+	allSignals = append(allSignals, diagnosticSignals...)
+
+	var errorSignals []Signal
+	for _, sig := range allSignals {
+		if sig.Kind == KindError {
+			errorSignals = append(errorSignals, sig)
+		}
+	}
+	p0Alerts := DetectP0Alerts(errorSignals, func(id string) bool {
+		return liveMembers[id].IsSubAgent
+	})
+
+	var keptSkipped []string
+	for _, id := range prior.SessionsSkipped {
+		if isLive(id) {
+			keptSkipped = append(keptSkipped, id)
+		}
+	}
+
+	countedSet := map[PatternSubject]bool{}
+	for _, sig := range sessionSignals {
+		countedSet[PatternSubject{Fingerprint: sig.Fingerprint(), SubjectID: sig.SubjectID}] = true
+	}
+	var counted []PatternSubject
+	if len(countedSet) > 0 {
+		counted = slices.SortedFunc(maps.Keys(countedSet), func(a, b PatternSubject) int {
+			if a.Fingerprint != b.Fingerprint {
+				return strings.Compare(a.Fingerprint, b.Fingerprint)
+			}
+			return strings.Compare(a.SubjectID, b.SubjectID)
+		})
+	}
+
+	sessionsScanned := max(len(liveMembers), distinctSessionSubjects(sessionSignals))
+
+	rebuilt := StoredSnapshot{
+		Counted:         counted,
+		Date:            prior.Date,
+		Signals:         allSignals,
+		P0Alerts:        p0Alerts,
+		SessionsScanned: sessionsScanned,
+		SessionsSkipped: keptSkipped,
+		Timezone:        prior.Timezone,
+		RulesVersion:    prior.RulesVersion,
+	}
+
+	priorNormalized := prior
+	if priorNormalized.P0Alerts == nil {
+		priorNormalized.P0Alerts = map[string][]string{}
+	}
+	if len(priorNormalized.SessionsSkipped) == 0 {
+		priorNormalized.SessionsSkipped = nil
+	}
+	priorCanon, err := EncodeStoredSnapshot(priorNormalized)
+	if err != nil {
+		return StoredSnapshot{}, false, nil, err
+	}
+	rebuiltCanon, err := EncodeStoredSnapshot(rebuilt)
+	if err != nil {
+		return StoredSnapshot{}, false, nil, err
+	}
+	changed := !bytes.Equal(priorCanon, rebuiltCanon)
+	return rebuilt, changed, touchedFPs, nil
+}
+
+func sortSessionSignals(signals []Signal, members map[string]DigestMember) {
+	sort.SliceStable(signals, func(i, j int) bool {
+		a, b := signals[i], signals[j]
+		ma, okA := members[a.SubjectID]
+		mb, okB := members[b.SubjectID]
+		machA, fileA := a.Dims.Machine, ""
+		if okA {
+			machA, fileA = ma.Machine, ma.FilePath
+		}
+		machB, fileB := b.Dims.Machine, ""
+		if okB {
+			machB, fileB = mb.Machine, mb.FilePath
+		}
+		if machA != machB {
+			return machA < machB
+		}
+		if fileA != fileB {
+			return fileA < fileB
+		}
+		if a.SubjectID != b.SubjectID {
+			return a.SubjectID < b.SubjectID
+		}
+		return a.Seq < b.Seq
+	})
+}
+
+func distinctSessionSubjects(signals []Signal) int {
+	seen := map[string]bool{}
+	for _, sig := range signals {
+		if cmp.Or(sig.SubjectKind, SubjectSession) == SubjectSession && sig.SubjectID != "" {
+			seen[sig.SubjectID] = true
+		}
+	}
+	return len(seen)
+}
+
+// RecomputePatternsFromSnapshots derives recurrence metadata for the requested
+// fingerprints strictly from stored digest snapshots (keyed by digest date).
+// When fingerprints is non-nil, only listed fingerprints are computed. When
+// allowedSessions is non-nil, only non-diagnostic sessions present in
+// allowedSessions are included.
+func RecomputePatternsFromSnapshots(
+	snapshots map[string]StoredSnapshot,
+	fingerprints map[string]bool,
+	allowedSessions map[string]bool,
+) map[string]RecomputedPattern {
+	type accum struct {
+		firstDate string
+		lastDate  string
+		occCount  int
+		sessions  map[string]bool
+		bestDate  string
+		bestSig   Signal
+		hasBest   bool
+	}
+	accums := make(map[string]*accum)
+	for _, date := range slices.Sorted(maps.Keys(snapshots)) {
+		snap := snapshots[date]
+		for _, sig := range snap.Signals {
+			if cmp.Or(sig.SubjectKind, SubjectSession) != SubjectSession {
+				continue
+			}
+			fp := sig.Fingerprint()
+			if fingerprints != nil && !fingerprints[fp] {
+				continue
+			}
+			if allowedSessions != nil && !allowedSessions[sig.SubjectID] {
+				continue
+			}
+			a := accums[fp]
+			if a == nil {
+				a = &accum{
+					firstDate: date,
+					lastDate:  date,
+					sessions:  map[string]bool{},
+				}
+				accums[fp] = a
+			}
+			if date < a.firstDate {
+				a.firstDate = date
+			}
+			if date > a.lastDate {
+				a.lastDate = date
+			}
+			a.occCount++
+			if sig.SubjectID != "" {
+				a.sessions[sig.SubjectID] = true
+			}
+			if !a.hasBest || date > a.bestDate || (date == a.bestDate && !sig.OccurredAt.Before(a.bestSig.OccurredAt)) {
+				a.bestDate = date
+				a.bestSig = sig
+				a.hasBest = true
+			}
+		}
+	}
+	out := make(map[string]RecomputedPattern, len(accums))
+	for fp, a := range accums {
+		var ord *int
+		if a.bestSig.Ordinal != nil {
+			v := *a.bestSig.Ordinal
+			ord = &v
+		}
+		out[fp] = RecomputedPattern{
+			Kind:            string(a.bestSig.Kind),
+			Title:           a.bestSig.Title(),
+			FirstSeenDate:   a.firstDate,
+			LastSeenDate:    a.lastDate,
+			OccurrenceCount: a.occCount,
+			SessionCount:    len(a.sessions),
+			LastSubjectID:   a.bestSig.SubjectID,
+			LastOrdinal:     ord,
+		}
+	}
+	return out
+}

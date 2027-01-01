@@ -74,13 +74,9 @@ func (b *directBackend) FrictionDigest(
 	if d == nil {
 		return nil, ErrFrictionDigestNotFound
 	}
-	_, summaryBytes, mdBytes, _, err := frictiondb.LiveDigestView(ctx, fr, d)
-	if err != nil {
-		return nil, err
-	}
 	return &FrictionDigestView{
 		Date: d.Date, Timezone: d.Timezone, BuiltAt: d.BuiltAt.UTC(),
-		Revision: d.Revision, Markdown: secrets.Redact(string(mdBytes)), Summary: summaryBytes,
+		Revision: d.Revision, Markdown: secrets.Redact(string(d.Markdown)), Summary: d.SummaryJSON,
 	}, nil
 }
 

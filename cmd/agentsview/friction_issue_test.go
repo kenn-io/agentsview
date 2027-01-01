@@ -37,13 +37,12 @@ func seedFileableDigest(t *testing.T, d *archivedb.DB) string {
 	snapJSON, err := review.EncodeSnapshot(snap)
 	require.NoError(t, err)
 	sig := fileableCorrection
-	dbtest.SeedSession(t, d, sig.SubjectID, "proj")
 	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
 		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
 		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
 		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "s", RunID: "r",
-	}, []frictiondb.FrictionDigestSubject{{SubjectID: sig.SubjectID, Date: date, SubjectKind: friction.SubjectSession}}, []frictiondb.FrictionPatternUpdate{{
+	}, nil, []frictiondb.FrictionPatternUpdate{{
 		Fingerprint: sig.Fingerprint(), Kind: string(sig.Kind), Title: sig.Title(),
 		Date: date, SubjectID: sig.SubjectID, Ordinal: sig.Ordinal, Occurrences: 1,
 	}}))

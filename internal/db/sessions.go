@@ -1002,7 +1002,7 @@ func purgeExcludedSessionsTx(ctx context.Context, tx *sql.Tx, permanentDelete bo
 	if err != nil {
 		return 0, fmt.Errorf("purging excluded sessions: %w", err)
 	}
-	if err := purgeDeletedSessionsFromFrictionTx(ctx, tx, ids); err != nil {
+	if err := reconcileFrictionForSessionsTx(ctx, tx, ids, true); err != nil {
 		return 0, err
 	}
 	if _, err := applySessionExternalParentsFor(ctx, tx, append(ids, children...)); err != nil {
@@ -1061,8 +1061,10 @@ func (db *DB) DeleteParserExcludedSessions(ctx context.Context, ids []string) (i
 		n, _ := res.RowsAffected()
 		deleted += n
 	}
-	if err := purgeDeletedSessionsFromFrictionTx(ctx, tx, ids); err != nil {
-		return 0, err
+	if deleted > 0 {
+		if err := reconcileFrictionForSessionsTx(ctx, tx, ids, true); err != nil {
+			return 0, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit parser-excluded delete: %w", err)
@@ -1166,6 +1168,11 @@ func (db *DB) DeleteEmptyPlaceholderSessions(ctx context.Context, ids []string) 
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
 			deleted = append(deleted, id)
+		}
+	}
+	if len(deleted) > 0 {
+		if err := reconcileFrictionForSessionsTx(ctx, tx, deleted, true); err != nil {
+			return nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -3896,7 +3903,7 @@ func deleteSessionsTx(ctx context.Context, tx *sql.Tx, where string, args ...any
 	if err != nil {
 		return 0, err
 	}
-	if err := purgeDeletedSessionsFromFrictionTx(ctx, tx, ids); err != nil {
+	if err := reconcileFrictionForSessionsTx(ctx, tx, ids, true); err != nil {
 		return 0, err
 	}
 	if threadScope {
@@ -4363,23 +4370,34 @@ func (db *DB) SoftDeleteSessions(ctx context.Context, ids []string) (int, error)
 
 	deletedAt := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	total := 0
+	var trashedIDs []string
 	const batchSize = 500
 	for i := 0; i < len(ids); i += batchSize {
 		end := min(i+batchSize, len(ids))
 		batch := ids[i:end]
 
-		args := make([]any, len(batch)+1)
-		args[0] = deletedAt
+		idArgs := make([]any, len(batch))
 		for j, id := range batch {
-			args[j+1] = id
+			idArgs[j] = id
 		}
 		placeholders := strings.Repeat(",?", len(batch))[1:]
+		where := "deleted_at IS NULL AND " + subagentTree("id IN ("+placeholders+") AND deleted_at IS NULL")
+		batchTrashed, err := SessionIDsTx(ctx, tx, where, idArgs...)
+		if err != nil {
+			return 0, fmt.Errorf("finding sessions to soft-delete: %w", err)
+		}
+		if len(batchTrashed) == 0 {
+			continue
+		}
+		args := make([]any, len(batch)+1)
+		args[0] = deletedAt
+		copy(args[1:], idArgs)
 
 		res, err := tx.ExecContext(ctx,
 			`UPDATE sessions
 			 SET deleted_at = ?,
 			     local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-			 WHERE deleted_at IS NULL AND `+subagentTree("id IN ("+placeholders+") AND deleted_at IS NULL"),
+			 WHERE `+where,
 			args...,
 		)
 		if err != nil {
@@ -4387,6 +4405,12 @@ func (db *DB) SoftDeleteSessions(ctx context.Context, ids []string) (int, error)
 		}
 		n, _ := res.RowsAffected()
 		total += int(n)
+		trashedIDs = append(trashedIDs, batchTrashed...)
+	}
+	if len(trashedIDs) > 0 {
+		if err := reconcileFrictionForSessionsTx(ctx, tx, trashedIDs, false); err != nil {
+			return 0, err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -4467,6 +4491,11 @@ func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error
 			 )`,
 			id, id,
 		); err != nil {
+			return nil, err
+		}
+	}
+	if len(ids) > 0 {
+		if err := reconcileFrictionForSessionsTx(ctx, tx, ids, false); err != nil {
 			return nil, err
 		}
 	}

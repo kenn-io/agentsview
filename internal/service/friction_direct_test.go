@@ -17,7 +17,6 @@ import (
 
 func seedServiceDigest(t *testing.T, d *archivedb.DB, date string) {
 	t.Helper()
-	dbtest.SeedSession(t, d, "claude:s1", "proj")
 	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: date, Timezone: "UTC", RulesVersion: "friction-v1",
 		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1,
@@ -133,46 +132,6 @@ func TestDirectFrictionReadsMaskSecrets(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, patterns.Patterns, 1)
 	assert.Equal(t, "denied for AKIA…PLJM", patterns.Patterns[0].Title)
-}
-
-func TestDirectFrictionDigestHidesTrashedSessionsUntilRestored(t *testing.T) {
-	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, d, "claude:s1", "proj-a")
-	sig := friction.Signal{
-		Kind: friction.KindError, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
-		Detector: friction.DetectorError, ToolName: "Bash", Ordinal: new(2),
-		Text: "private error in trashed session",
-	}
-	snap := friction.StoredSnapshot{
-		Date: "2026-09-14", Signals: []friction.Signal{sig}, SessionsScanned: 1,
-		Timezone: "UTC", RulesVersion: friction.RulesVersion,
-	}
-	snapJSON, err := friction.EncodeStoredSnapshot(snap)
-	require.NoError(t, err)
-	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
-		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
-		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
-		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
-		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "s", RunID: "r",
-	}, []frictiondb.FrictionDigestSubject{{SubjectID: "claude:s1", Date: "2026-09-14", SubjectKind: friction.SubjectSession}}, nil))
-
-	fs := service.NewDirectBackend(d, nil).(service.FrictionService)
-	before, err := fs.FrictionDigest(t.Context(), "2026-09-14")
-	require.NoError(t, err)
-	assert.Contains(t, before.Markdown, "private error in trashed session")
-
-	require.NoError(t, d.SoftDeleteSession(t.Context(), "claude:s1"))
-	trashed, err := fs.FrictionDigest(t.Context(), "2026-09-14")
-	require.NoError(t, err)
-	assert.NotContains(t, trashed.Markdown, "private error in trashed session")
-	assert.NotContains(t, trashed.Markdown, "claude:s1")
-	assert.Contains(t, string(trashed.Summary), `"errors": 0`)
-
-	_, err = d.RestoreSession(t.Context(), "claude:s1")
-	require.NoError(t, err)
-	restored, err := fs.FrictionDigest(t.Context(), "2026-09-14")
-	require.NoError(t, err)
-	assert.Contains(t, restored.Markdown, "private error in trashed session")
 }
 
 func TestDirectFrictionReadsRejectMalformedFilters(t *testing.T) {

@@ -374,84 +374,42 @@ func (s *Server) generateCannedInsight(
 		promptPtr = &req.Prompt
 	}
 
-	candidate := annotationdb.Insight{
-		Type:            insight.CannedType,
-		DateFrom:        req.DateFrom,
-		DateTo:          req.DateTo,
-		Project:         project,
-		Agent:           result.Agent,
-		Model:           modelPtr,
-		Prompt:          promptPtr,
-		Content:         insight.RenderCannedMarkdown(envelope, prov),
-		Kind:            string(kind),
-		SchemaVersion:   insight.CannedSchemaVersion,
-		TemplateID:      prov.TemplateID,
-		TemplateVersion: prov.TemplateVersion,
-		AggregateHash:   aggregateHash,
-		CacheKey:        cacheKey,
-		CacheStatus:     "fresh",
-		ProvenanceJSON:  string(provJSON),
-		StructuredJSON:  string(structuredJSON),
-	}
-
-	var (
-		id            int64
-		staleFriction bool
-	)
+	var id int64
 	err = s.SerializeArchiveWrite(ctx, func() error {
-		if kind == insight.CannedFrictionReview {
-			live, liveErr := s.isFrictionReviewInsightLive(ctx, candidate, nil)
-			if liveErr != nil {
-				return liveErr
-			}
-			if !live {
-				staleFriction = true
-				return nil
-			}
-		}
 		var insertErr error
-		id, insertErr = s.db.InsertInsight(ctx, candidate)
+		id, insertErr = s.db.InsertInsight(ctx, annotationdb.Insight{
+			Type:            insight.CannedType,
+			DateFrom:        req.DateFrom,
+			DateTo:          req.DateTo,
+			Project:         project,
+			Agent:           result.Agent,
+			Model:           modelPtr,
+			Prompt:          promptPtr,
+			Content:         insight.RenderCannedMarkdown(envelope, prov),
+			Kind:            string(kind),
+			SchemaVersion:   insight.CannedSchemaVersion,
+			TemplateID:      prov.TemplateID,
+			TemplateVersion: prov.TemplateVersion,
+			AggregateHash:   aggregateHash,
+			CacheKey:        cacheKey,
+			CacheStatus:     "fresh",
+			ProvenanceJSON:  string(provJSON),
+			StructuredJSON:  string(structuredJSON),
+		})
 		return insertErr
 	})
+	if errors.Is(err, annotationdb.ErrStaleFrictionInsight) {
+		sendJSON("error", map[string]string{
+			"message": "friction digest changed while generating summary; regenerate the summary",
+		})
+		return
+	}
 	if err != nil {
 		log.Printf("canned insight insert error: %v", err)
 		sendJSON("error", map[string]string{
 			"message": s.insightSaveErrorMessage(err),
 		})
 		return
-	}
-	if staleFriction {
-		sendJSON("error", map[string]string{
-			"message": "friction digest changed while generating summary; regenerate the summary",
-		})
-		return
-	}
-
-	// Re-check after insert so a concurrent deletion committed on another
-	// connection (e.g. PostgreSQL) between the pre-check and InsertInsight
-	// cannot leave a stale summary stored or stream it to the caller. Use a
-	// bounded detached context so a client disconnect cannot skip verification
-	// or cleanup of an unverified row.
-	if kind == insight.CannedFrictionReview {
-		verifyCtx, cancelVerify := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancelVerify()
-		live, liveErr := s.isFrictionReviewInsightLive(verifyCtx, candidate, nil)
-		if liveErr != nil || !live {
-			_ = s.SerializeArchiveWrite(verifyCtx, func() error {
-				return s.db.DeleteInsight(verifyCtx, id)
-			})
-			if liveErr != nil {
-				log.Printf("canned insight post-insert check error: id=%d err=%v", id, liveErr)
-				sendJSON("error", map[string]string{
-					"message": "failed to verify saved insight",
-				})
-				return
-			}
-			sendJSON("error", map[string]string{
-				"message": "friction digest changed while generating summary; regenerate the summary",
-			})
-			return
-		}
 	}
 
 	saved, err := s.db.GetInsight(ctx, id)

@@ -1,0 +1,467 @@
+package frictiondb
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/friction"
+)
+
+func seedFrictionFindingSession(
+	t *testing.T, d *db.DB, id, started, ended string, findings []db.FrictionFinding,
+) {
+	t.Helper()
+	s := db.Session{ID: id, Project: "proj", Machine: "machine-a", Agent: "claude", MessageCount: 2}
+	if started != "" {
+		s.StartedAt = &started
+	}
+	if ended != "" {
+		s.EndedAt = &ended
+	}
+	require.NoError(t, d.UpsertSession(t.Context(), s))
+	require.NoError(t, coretest.ReplaceSessionFriction(t.Context(), d, id, findings, friction.RulesVersion, "h-"+id))
+}
+
+func makeFinding(sessionID string, kind friction.Kind, tool, text string, seq int) db.FrictionFinding {
+	ord := seq + 1
+	sig := friction.Signal{
+		Kind:        kind,
+		SubjectID:   sessionID,
+		SubjectKind: friction.SubjectSession,
+		Detector:    string(kind),
+		ToolName:    tool,
+		Text:        text,
+		Ordinal:     &ord,
+		Seq:         seq,
+	}
+	return db.FrictionFinding{
+		SessionID:      sessionID,
+		Kind:           string(kind),
+		Detector:       string(kind),
+		MessageOrdinal: &ord,
+		ToolName:       tool,
+		Text:           text,
+		Title:          sig.Title(),
+		Fingerprint:    sig.Fingerprint(),
+		Seq:            seq,
+		RulesVersion:   friction.RulesVersion,
+	}
+}
+
+func signalFromTestFinding(f db.FrictionFinding) friction.Signal {
+	return friction.Signal{
+		Kind:        friction.Kind(f.Kind),
+		SubjectID:   f.SessionID,
+		SubjectKind: friction.SubjectSession,
+		Dims:        friction.Dims{Agent: "claude", Machine: "machine-a"},
+		Detector:    f.Detector,
+		ToolName:    f.ToolName,
+		Text:        f.Text,
+		Ordinal:     f.MessageOrdinal,
+		Seq:         f.Seq,
+	}
+}
+
+func saveTestDigest(
+	t *testing.T, fdb *Friction, date string, sigs []friction.Signal,
+	memberIDs []string, patterns []FrictionPatternUpdate,
+) {
+	t.Helper()
+	var errorSigs []friction.Signal
+	counted := make([]friction.PatternSubject, 0, len(sigs))
+	for _, s := range sigs {
+		if s.Kind == friction.KindError {
+			errorSigs = append(errorSigs, s)
+		}
+		counted = append(counted, friction.PatternSubject{Fingerprint: s.Fingerprint(), SubjectID: s.SubjectID})
+	}
+	snap := friction.StoredSnapshot{
+		Counted:         counted,
+		Date:            date,
+		Signals:         sigs,
+		P0Alerts:        friction.DetectP0Alerts(errorSigs, nil),
+		SessionsScanned: len(memberIDs),
+		Timezone:        "UTC",
+		RulesVersion:    friction.RulesVersion,
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(snap)
+	require.NoError(t, err)
+	md := friction.RenderMarkdown(snap.DigestSnapshot)
+	summary := friction.RenderSummaryJSON(snap.DigestSnapshot)
+	sum := sha256.Sum256(md)
+	members := make([]FrictionDigestSubject, 0, len(memberIDs))
+	for _, id := range memberIDs {
+		members = append(members, FrictionDigestSubject{SubjectID: id, Date: date, SubjectKind: friction.SubjectSession})
+	}
+	require.NoError(t, fdb.SaveFrictionDigest(t.Context(), FrictionDigest{
+		Date:            date,
+		Timezone:        "UTC",
+		RulesVersion:    friction.RulesVersion,
+		BuiltAt:         time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC),
+		Revision:        1,
+		SessionsScanned: len(memberIDs),
+		SnapshotJSON:    snapJSON,
+		SummaryJSON:     summary,
+		Markdown:        md,
+		MarkdownSHA256:  hex.EncodeToString(sum[:]),
+		RunID:           "run-" + date,
+	}, members, patterns))
+}
+
+func TestReconcileSessionsTrashRestoreAndPermanentDelete(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+	ann := annotationdb.New(fdb.DB)
+
+	errF1 := makeFinding("s1", friction.KindError, "Bash", "exit status 1", 0)
+	errF2 := makeFinding("s2", friction.KindError, "Bash", "exit status 1", 0)
+	corrF2 := makeFinding("s2", friction.KindCorrection, "", "UNIQUE-SECRET-CORRECTION", 1)
+	errF3 := makeFinding("s3", friction.KindError, "Bash", "exit status 1", 0)
+	errPrev := makeFinding("s0", friction.KindError, "Bash", "exit status 1", 0)
+	pausedF := makeFinding("s-paused", friction.KindCorrection, "", "PAUSED-ONLY-CORRECTION", 0)
+	linkedF := makeFinding("s-paused", friction.KindCorrection, "", "LINKED-ONLY-CORRECTION", 1)
+
+	seedFrictionFindingSession(t, fdb.DB, "s0", "2026-09-10T10:00:00Z", "2026-09-10T11:00:00Z", []db.FrictionFinding{errPrev})
+	seedFrictionFindingSession(t, fdb.DB, "s1", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", []db.FrictionFinding{errF1})
+	seedFrictionFindingSession(t, fdb.DB, "s2", "2026-09-15T11:00:00Z", "2026-09-15T12:00:00Z", []db.FrictionFinding{errF2, corrF2})
+	seedFrictionFindingSession(t, fdb.DB, "s3", "2026-09-15T12:00:00Z", "2026-09-15T13:00:00Z", []db.FrictionFinding{errF3})
+	seedFrictionFindingSession(t, fdb.DB, "s4-empty", "2026-09-15T13:00:00Z", "2026-09-15T14:00:00Z", nil)
+	seedFrictionFindingSession(t, fdb.DB, "s-paused", "2026-09-15T14:00:00Z", "2026-09-15T15:00:00Z", []db.FrictionFinding{pausedF, linkedF})
+
+	saveTestDigest(t, fdb, "2026-09-10",
+		[]friction.Signal{signalFromTestFinding(errPrev)},
+		[]string{"s0"},
+		[]FrictionPatternUpdate{{
+			Fingerprint: errPrev.Fingerprint, Kind: "error", Title: errPrev.Title,
+			Date: "2026-09-10", SubjectID: "s0", Ordinal: errPrev.MessageOrdinal, Occurrences: 1,
+		}},
+	)
+	saveTestDigest(t, fdb, "2026-09-15",
+		[]friction.Signal{
+			signalFromTestFinding(errF1),
+			signalFromTestFinding(errF2),
+			signalFromTestFinding(corrF2),
+			signalFromTestFinding(errF3),
+			signalFromTestFinding(pausedF),
+			signalFromTestFinding(linkedF),
+		},
+		[]string{"s1", "s2", "s3", "s4-empty", "s-paused"},
+		[]FrictionPatternUpdate{
+			{Fingerprint: errF1.Fingerprint, Kind: "error", Title: errF1.Title, Date: "2026-09-15", SubjectID: "s1", Ordinal: errF1.MessageOrdinal, Occurrences: 1},
+			{Fingerprint: errF2.Fingerprint, Kind: "error", Title: errF2.Title, Date: "2026-09-15", SubjectID: "s2", Ordinal: errF2.MessageOrdinal, Occurrences: 1},
+			{Fingerprint: errF3.Fingerprint, Kind: "error", Title: errF3.Title, Date: "2026-09-15", SubjectID: "s3", Ordinal: errF3.MessageOrdinal, Occurrences: 1},
+			{Fingerprint: corrF2.Fingerprint, Kind: "correction", Title: corrF2.Title, Date: "2026-09-15", SubjectID: "s2", Ordinal: corrF2.MessageOrdinal, Occurrences: 1},
+			{Fingerprint: pausedF.Fingerprint, Kind: "correction", Title: pausedF.Title, Date: "2026-09-15", SubjectID: "s-paused", Ordinal: pausedF.MessageOrdinal, Occurrences: 1},
+			{Fingerprint: linkedF.Fingerprint, Kind: "correction", Title: linkedF.Title, Date: "2026-09-15", SubjectID: "s-paused", Ordinal: linkedF.MessageOrdinal, Occurrences: 1},
+		},
+	)
+
+	// Attach a non-paused filing state to corrF2, a paused state to pausedF, and an issue link to linkedF.
+	require.NoError(t, fdb.SaveFrictionFilingState(ctx, FrictionFilingState{
+		Fingerprint: corrF2.Fingerprint, State: FrictionFilingRetry,
+		LastError: "transient", UpdatedAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC),
+	}))
+	require.NoError(t, fdb.SaveFrictionFilingState(ctx, FrictionFilingState{
+		Fingerprint: pausedF.Fingerprint, State: FrictionFilingPaused,
+		UpdatedAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC),
+	}))
+	require.NoError(t, fdb.SaveFrictionIssueLink(ctx, FrictionIssueLink{
+		Fingerprint: linkedF.Fingerprint, KataInstanceUID: "inst", KataProjectUID: "proj",
+		IssueUID: "issue-1", QualifiedID: "agentsview#1", Source: FrictionIssueSourceManual,
+		LinkedAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC),
+	}))
+
+	// Save a cached friction_review insight tied to revision 1.
+	rev1 := `{"source_versions":{"friction_digest_revision":"1"}}`
+	_, err := ann.InsertInsight(ctx, annotationdb.Insight{
+		Type: "llm_canned", Kind: "friction_review",
+		DateFrom: "2026-09-15", DateTo: "2026-09-15",
+		Content: "stale summary mentioning UNIQUE-SECRET-CORRECTION", ProvenanceJSON: rev1,
+	})
+	require.NoError(t, err)
+
+	// 1. Trash s2: removes s2's text from digest, drops P0 alert (2 < 3), deletes
+	// unique pattern + failed filing state, decrements shared error count, clears insight,
+	// and keeps friction_digest_sessions membership for future restore.
+	_, err = fdb.SoftDeleteSessions(ctx, []string{"s2"})
+	require.NoError(t, err)
+
+	d1, err := fdb.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, d1)
+	assert.Equal(t, 2, d1.Revision)
+	assert.Equal(t, 4, d1.SessionsScanned)
+	assert.NotContains(t, string(d1.SnapshotJSON), "UNIQUE-SECRET-CORRECTION")
+	assert.NotContains(t, string(d1.Markdown), "UNIQUE-SECRET-CORRECTION")
+	assert.NotContains(t, string(d1.SummaryJSON), "UNIQUE-SECRET-CORRECTION")
+	snap1, err := friction.DecodeStoredSnapshot(d1.SnapshotJSON)
+	require.NoError(t, err)
+	assert.Empty(t, snap1.P0Alerts, "dropping from 3 to 2 Bash sessions clears P0 alert")
+
+	pats, _, err := fdb.ListFrictionPatterns(ctx, FrictionPatternFilter{Fingerprints: []string{errF1.Fingerprint, corrF2.Fingerprint}, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, pats, 1, "sole-session correction pattern must be deleted while trashed")
+	assert.Equal(t, errF1.Fingerprint, pats[0].Fingerprint)
+	assert.Equal(t, 3, pats[0].SessionCount, "s0 + s1 + s3 remain live")
+	assert.Equal(t, 3, pats[0].OccurrenceCount)
+
+	var failedStateCount int
+	require.NoError(t, fdb.Reader().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM friction_filing_state WHERE fingerprint = ?`, corrF2.Fingerprint,
+	).Scan(&failedStateCount))
+	assert.Zero(t, failedStateCount, "non-paused filing state must be removed with empty pattern")
+
+	insights, err := ann.ListInsights(ctx, annotationdb.InsightFilter{Type: "llm_canned"})
+	require.NoError(t, err)
+	assert.Empty(t, insights, "cached friction_review summary must be purged on trash")
+
+	var memberCount int
+	require.NoError(t, fdb.Reader().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM friction_digest_sessions WHERE date = '2026-09-15' AND subject_id = 's2'`,
+	).Scan(&memberCount))
+	assert.Equal(t, 1, memberCount, "membership stays across Trash so Restore reattaches s2")
+
+	// 2. Restore s2: brings findings, P0 alert, sessions_scanned, and unique pattern back.
+	restored, err := fdb.RestoreSessionIDs(ctx, "s2")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s2"}, restored)
+
+	d2, err := fdb.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	assert.Equal(t, 3, d2.Revision)
+	assert.Equal(t, 5, d2.SessionsScanned)
+	assert.Contains(t, string(d2.SnapshotJSON), "UNIQUE-SECRET-CORRECTION")
+	assert.Contains(t, string(d2.Markdown), "UNIQUE-SECRET-CORRECTION")
+	snap2, err := friction.DecodeStoredSnapshot(d2.SnapshotJSON)
+	require.NoError(t, err)
+	assert.Contains(t, snap2.P0Alerts, "Bash", "restoring third Bash error session restores P0 alert")
+
+	pats, _, err = fdb.ListFrictionPatterns(ctx, FrictionPatternFilter{Fingerprints: []string{errF1.Fingerprint, corrF2.Fingerprint}, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, pats, 2, "restored session recreates its deleted pattern row")
+	byFP := map[string]FrictionPattern{}
+	for _, p := range pats {
+		byFP[p.Fingerprint] = p
+	}
+	assert.Equal(t, 4, byFP[errF1.Fingerprint].SessionCount)
+	assert.Equal(t, 1, byFP[corrF2.Fingerprint].SessionCount)
+
+	// 3. Trash s2, save a fresh insight at the new revision, then permanently delete s2:
+	// membership is removed, revision does NOT bump again, and the fresh insight survives.
+	_, err = fdb.SoftDeleteSessions(ctx, []string{"s2"})
+	require.NoError(t, err)
+	d3, err := fdb.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	assert.Equal(t, 4, d3.Revision)
+
+	rev4 := `{"source_versions":{"friction_digest_revision":"4"}}`
+	_, err = ann.InsertInsight(ctx, annotationdb.Insight{
+		Type: "llm_canned", Kind: "friction_review",
+		DateFrom: "2026-09-15", DateTo: "2026-09-15",
+		Content: "clean summary after trash", ProvenanceJSON: rev4,
+	})
+	require.NoError(t, err)
+
+	deletedCount, err := fdb.DeleteSessionIfTrashed(ctx, "s2")
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, deletedCount)
+
+	d4, err := fdb.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	assert.Equal(t, 4, d4.Revision, "permanently deleting an already-trashed session must not rewrite an unchanged digest")
+	insights, err = ann.ListInsights(ctx, annotationdb.InsightFilter{Type: "llm_canned"})
+	require.NoError(t, err)
+	assert.Len(t, insights, 1, "clean insight built after trash must survive permanent deletion")
+
+	require.NoError(t, fdb.Reader().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM friction_digest_sessions WHERE date = '2026-09-15' AND subject_id = 's2'`,
+	).Scan(&memberCount))
+	assert.Zero(t, memberCount, "permanent deletion removes friction_digest_sessions row")
+
+	// 4. Trashing and restoring a findingless session updates sessions_scanned and clears insights.
+	_, err = fdb.SoftDeleteSessions(ctx, []string{"s4-empty"})
+	require.NoError(t, err)
+	d5, err := fdb.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	assert.Equal(t, 3, d5.SessionsScanned)
+	insights, err = ann.ListInsights(ctx, annotationdb.InsightFilter{Type: "llm_canned"})
+	require.NoError(t, err)
+	assert.Empty(t, insights)
+
+	_, err = fdb.RestoreSessionIDs(ctx, "s4-empty")
+	require.NoError(t, err)
+	d6, err := fdb.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	assert.Equal(t, 4, d6.SessionsScanned)
+
+	// 5. Permanently deleting sole session of paused/linked patterns deletes the
+	// pattern rows while preserving friction_issue_links and state='paused'.
+	require.NoError(t, fdb.DeleteSession(ctx, "s-paused"))
+	pats, _, err = fdb.ListFrictionPatterns(ctx, FrictionPatternFilter{Fingerprints: []string{pausedF.Fingerprint, linkedF.Fingerprint}, Limit: 5})
+	require.NoError(t, err)
+	assert.Empty(t, pats)
+
+	var pausedState string
+	require.NoError(t, fdb.Reader().QueryRowContext(ctx,
+		`SELECT state FROM friction_filing_state WHERE fingerprint = ?`, pausedF.Fingerprint,
+	).Scan(&pausedState))
+	assert.Equal(t, FrictionFilingPaused, pausedState)
+
+	var linkUID string
+	require.NoError(t, fdb.Reader().QueryRowContext(ctx,
+		`SELECT issue_uid FROM friction_issue_links WHERE fingerprint = ?`, linkedF.Fingerprint,
+	).Scan(&linkUID))
+	assert.Equal(t, "issue-1", linkUID)
+}
+
+func TestStartupReconcileScrubsPreUpgradeOrphansAndTrashedIdempotently(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+	path := fdb.Path()
+
+	liveF := makeFinding("live-1", friction.KindError, "Bash", "live failure", 0)
+	trashF := makeFinding("trashed-pre", friction.KindCorrection, "", "PRE-UPGRADE-TRASHED-TEXT", 0)
+	orphanF := makeFinding("orphan-pre", friction.KindCorrection, "", "PRE-UPGRADE-ORPHAN-TEXT", 0)
+
+	seedFrictionFindingSession(t, fdb.DB, "live-1", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", []db.FrictionFinding{liveF})
+	seedFrictionFindingSession(t, fdb.DB, "trashed-pre", "2026-09-15T11:00:00Z", "2026-09-15T12:00:00Z", []db.FrictionFinding{trashF})
+
+	saveTestDigest(t, fdb, "2026-09-15",
+		[]friction.Signal{
+			signalFromTestFinding(liveF),
+			signalFromTestFinding(trashF),
+			signalFromTestFinding(orphanF),
+		},
+		[]string{"live-1", "trashed-pre", "orphan-pre"},
+		[]FrictionPatternUpdate{
+			{Fingerprint: liveF.Fingerprint, Kind: "error", Title: liveF.Title, Date: "2026-09-15", SubjectID: "live-1", Ordinal: liveF.MessageOrdinal, Occurrences: 1},
+			{Fingerprint: trashF.Fingerprint, Kind: "correction", Title: trashF.Title, Date: "2026-09-15", SubjectID: "trashed-pre", Ordinal: trashF.MessageOrdinal, Occurrences: 1},
+			{Fingerprint: orphanF.Fingerprint, Kind: "correction", Title: orphanF.Title, Date: "2026-09-15", SubjectID: "orphan-pre", Ordinal: orphanF.MessageOrdinal, Occurrences: 1},
+		},
+	)
+
+	// Simulate pre-upgrade trashed session by setting deleted_at directly via SQL
+	// (bypassing SoftDeleteSessions' write-time reconcile).
+	_, err := fdb.Writer().ExecContext(ctx,
+		`UPDATE sessions SET deleted_at = '2026-09-16T00:00:00Z' WHERE id = 'trashed-pre'`)
+	require.NoError(t, err)
+	require.NoError(t, fdb.Close())
+
+	// First reopen: scrubs both orphan-pre and trashed-pre.
+	core1, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	f1 := New(core1)
+	d1, err := f1.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, d1)
+	assert.Equal(t, 2, d1.Revision)
+	assert.Equal(t, 1, d1.SessionsScanned)
+	assert.Contains(t, string(d1.SnapshotJSON), "live failure")
+	assert.NotContains(t, string(d1.SnapshotJSON), "PRE-UPGRADE-TRASHED-TEXT")
+	assert.NotContains(t, string(d1.SnapshotJSON), "PRE-UPGRADE-ORPHAN-TEXT")
+	assert.NotContains(t, string(d1.Markdown), "PRE-UPGRADE-TRASHED-TEXT")
+	assert.NotContains(t, string(d1.Markdown), "PRE-UPGRADE-ORPHAN-TEXT")
+
+	var orphanMembers, trashedMembers int
+	require.NoError(t, f1.Reader().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM friction_digest_sessions WHERE subject_id = 'orphan-pre'`,
+	).Scan(&orphanMembers))
+	require.NoError(t, f1.Reader().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM friction_digest_sessions WHERE subject_id = 'trashed-pre'`,
+	).Scan(&trashedMembers))
+	assert.Zero(t, orphanMembers, "permanently deleted orphan membership must be pruned on startup")
+	assert.Equal(t, 1, trashedMembers, "trashed membership stays so restore still works")
+	require.NoError(t, f1.Close())
+
+	// Second reopen: must be a no-op (revision stays 2).
+	core2, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, core2.Close()) })
+	f2 := New(core2)
+	d2, err := f2.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	assert.Equal(t, 2, d2.Revision, "startup reconcile must not rewrite already-scrubbed digests")
+}
+
+func TestInsertInsightRejectsStaleFrictionDigestRevision(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+	ann := annotationdb.New(fdb.DB)
+
+	f := makeFinding("s1", friction.KindError, "Bash", "boom", 0)
+	seedFrictionFindingSession(t, fdb.DB, "s1", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", []db.FrictionFinding{f})
+	saveTestDigest(t, fdb, "2026-09-15", []friction.Signal{signalFromTestFinding(f)}, []string{"s1"}, nil)
+	require.NoError(t, fdb.UpdateFrictionDigestRender(ctx, "2026-09-15", []byte("# v2"), []byte("{}"), 2))
+
+	staleProv := `{"source_versions":{"friction_digest_revision":"1"}}`
+	_, err := ann.InsertInsight(ctx, annotationdb.Insight{
+		Type: "llm_canned", Kind: "friction_review",
+		DateFrom: "2026-09-15", DateTo: "2026-09-15",
+		Content: "stale summary", ProvenanceJSON: staleProv,
+	})
+	require.ErrorIs(t, err, annotationdb.ErrStaleFrictionInsight)
+
+	rows, err := ann.ListInsights(ctx, annotationdb.InsightFilter{Type: "llm_canned"})
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+
+	freshProv := `{"source_versions":{"friction_digest_revision":"2"}}`
+	id, err := ann.InsertInsight(ctx, annotationdb.Insight{
+		Type: "llm_canned", Kind: "friction_review",
+		DateFrom: "2026-09-15", DateTo: "2026-09-15",
+		Content: "fresh summary", ProvenanceJSON: freshProv,
+	})
+	require.NoError(t, err)
+	assert.Positive(t, id)
+}
+
+func TestSaveFrictionFilingStateSkipsDeletedPattern(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+
+	require.NoError(t, fdb.SaveFrictionFilingState(ctx, FrictionFilingState{
+		Fingerprint: "nonexistent-fingerprint",
+		State:       FrictionFilingRetry,
+		LastError:   "503 unavailable",
+		UpdatedAt:   time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC),
+	}))
+	var count int
+	require.NoError(t, fdb.Reader().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM friction_filing_state WHERE fingerprint = 'nonexistent-fingerprint'`,
+	).Scan(&count))
+	assert.Zero(t, count)
+}
+
+func TestSaveFrictionDigestRejectsConcurrentlyTrashedSession(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+	seedFrictionSession(t, fdb.DB, "s1", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", nil)
+
+	subjects, err := fdb.FrictionSubjectsForDate(ctx, "2026-09-15", time.UTC, false)
+	require.NoError(t, err)
+	require.Len(t, subjects, 1)
+
+	_, err = fdb.SoftDeleteSessions(ctx, []string{"s1"})
+	require.NoError(t, err)
+
+	err = fdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1,
+		SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}"), Markdown: []byte("# d"),
+		MarkdownSHA256: "sha", RunID: "r1",
+	}, []FrictionDigestSubject{{
+		SubjectID:      subjects[0].SubjectID,
+		Date:           "2026-09-15",
+		SubjectKind:    subjects[0].SubjectKind,
+		SessionVersion: subjects[0].SessionVersion,
+	}}, nil)
+	require.ErrorIs(t, err, ErrFrictionSubjectsChanged)
+}

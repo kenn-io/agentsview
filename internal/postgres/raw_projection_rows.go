@@ -194,6 +194,9 @@ func (s *RawProjectionStore) materializeGroup(ctx context.Context, tx *sql.Tx, g
 			if _, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE id=$1`, c.id); err != nil {
 				return nil, err
 			}
+			if err = reconcilePGFrictionForSessionsTx(ctx, tx, []string{c.id}, true); err != nil {
+				return nil, err
+			}
 			action = "remove"
 		} else {
 			if !exists {

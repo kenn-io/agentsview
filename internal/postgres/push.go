@@ -1668,6 +1668,21 @@ func (s *Sync) pushBatchAttempt(
 		}
 	}
 
+	batchIDs := make([]string, 0, len(batch))
+	for _, sess := range batch {
+		batchIDs = append(batchIDs, sess.ID)
+	}
+	priorTrashedList, err := queryStrings(ctx, tx,
+		`SELECT id FROM sessions WHERE id = ANY($1) AND deleted_at IS NOT NULL`, batchIDs)
+	if err != nil {
+		_ = tx.Rollback()
+		return batchResult{}, err
+	}
+	priorTrashed := make(map[string]bool, len(priorTrashedList))
+	for _, id := range priorTrashedList {
+		priorTrashed[id] = true
+	}
+
 	for _, sess := range batch {
 		if newSessions != nil && newSessions.has(sess) {
 			if err := existingSessions.send(ctx); err != nil {
@@ -1821,6 +1836,41 @@ func (s *Sync) pushBatchAttempt(
 	for _, write := range existingWritten {
 		*pushed = append(*pushed, write.session)
 		n++
+	}
+
+	// Reconcile friction digests if any pushed session transitioned between
+	// live and trashed in PG.
+	var checkToggleIDs []string
+	for _, sess := range (*pushed)[pushedStart:] {
+		if priorTrashed[sess.ID] || sess.DeletedAt != nil {
+			checkToggleIDs = append(checkToggleIDs, sess.ID)
+		}
+	}
+	if len(checkToggleIDs) > 0 {
+		nowTrashedList, err := queryStrings(ctx, tx,
+			`SELECT id FROM sessions WHERE id = ANY($1) AND deleted_at IS NOT NULL`, checkToggleIDs)
+		if err != nil {
+			_ = tx.Rollback()
+			*pushed = (*pushed)[:pushedStart]
+			return batchResult{}, err
+		}
+		nowTrashed := make(map[string]bool, len(nowTrashedList))
+		for _, id := range nowTrashedList {
+			nowTrashed[id] = true
+		}
+		var toggledIDs []string
+		for _, id := range checkToggleIDs {
+			if priorTrashed[id] != nowTrashed[id] {
+				toggledIDs = append(toggledIDs, id)
+			}
+		}
+		if len(toggledIDs) > 0 {
+			if err := reconcilePGFrictionForSessionsTx(ctx, tx, toggledIDs, false); err != nil {
+				_ = tx.Rollback()
+				*pushed = (*pushed)[:pushedStart]
+				return batchResult{}, err
+			}
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -2456,13 +2506,16 @@ func purgePGExcludedPushSessions(
 	}
 	tx, err := pg.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin excluded session purge tx: %w", err)
+		return fmt.Errorf("beginning excluded session purge tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-
-	deleted, err := deletePGScopedExcludedSessionRows(ctx, tx, scopedIDs)
-	if err != nil {
-		return err
+	var deleted []string
+	if len(scopedIDs) > 0 {
+		scopedDeleted, err := deletePGScopedExcludedSessionRows(ctx, tx, scopedIDs)
+		if err != nil {
+			return err
+		}
+		deleted = append(deleted, scopedDeleted...)
 	}
 	if len(purgeIDs) > 0 {
 		if err := insertPGExcludedSessionIDs(ctx, tx, purgeIDs); err != nil {
@@ -2474,7 +2527,7 @@ func purgePGExcludedPushSessions(
 		}
 		deleted = append(deleted, purged...)
 	}
-	if err := purgePGDeletedSessionsFromFrictionTx(ctx, tx, deleted); err != nil {
+	if err := reconcilePGFrictionForSessionsTx(ctx, tx, deleted, true); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -2652,15 +2705,15 @@ func deletePGSessionsWhere(
 	if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)`, deleted); err != nil {
 		return nil, 0, err
 	}
-	if err := purgePGDeletedSessionsFromFrictionTx(ctx, tx, deleted); err != nil {
-		return nil, 0, err
-	}
 	cleared, err := clearDeletedSessionVectors(ctx, tx, deleted)
 	if err != nil {
 		return nil, 0, err
 	}
 	if !cleared {
 		uncleared = len(deleted)
+	}
+	if err := reconcilePGFrictionForSessionsTx(ctx, tx, deleted, true); err != nil {
+		return nil, 0, err
 	}
 	return deleted, uncleared, nil
 }
@@ -3080,12 +3133,12 @@ func deletePGExcludedSessionRows(
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scanning deleted pg excluded session id: %w", err)
+			return nil, fmt.Errorf("scanning pg excluded session row: %w", err)
 		}
 		deleted = append(deleted, id)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("deleting pg excluded session rows: %w", err)
+		return nil, fmt.Errorf("reading pg excluded session rows: %w", err)
 	}
 	return deleted, nil
 }
@@ -3112,9 +3165,9 @@ func deletePGSessionIfExcluded(
 	if scoped {
 		deleted, err := deletePGScopedExcludedSessionRows(ctx, tx, ids)
 		if err != nil {
-			return true, err
+			return false, err
 		}
-		return true, purgePGDeletedSessionsFromFrictionTx(ctx, tx, deleted)
+		return true, reconcilePGFrictionForSessionsTx(ctx, tx, deleted, true)
 	}
 	if err := insertPGExcludedSessionIDs(ctx, tx, ids); err != nil {
 		return false, err
@@ -3123,7 +3176,7 @@ func deletePGSessionIfExcluded(
 	if err != nil {
 		return false, err
 	}
-	if err := purgePGDeletedSessionsFromFrictionTx(ctx, tx, deleted); err != nil {
+	if err := reconcilePGFrictionForSessionsTx(ctx, tx, deleted, true); err != nil {
 		return false, err
 	}
 	return true, nil

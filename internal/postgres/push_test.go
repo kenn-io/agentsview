@@ -649,16 +649,26 @@ func TestPGExcludedSessionIDsQueryUsesBoundedArrayParameters(t *testing.T) {
 }
 
 func TestDeletePGExcludedSessionRowsUsesSingleArrayParameter(t *testing.T) {
-	state := &pushSessionProbeState{}
-	pg := newPushSessionProbeDB(t, state)
+	var gotQuery string
+	var gotArgs []any
+	queryer := openScriptedPGDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+		gotQuery = query
+		for _, a := range args {
+			gotArgs = append(gotArgs, a.Value)
+		}
+		return &staticDriverRows{cols: []string{"id"}, rows: [][]driver.Value{{"sess-001"}}}, nil
+	})
 
 	deleted, err := deletePGExcludedSessionRows(
-		t.Context(), pg,
+		t.Context(), queryer,
 		[]string{"sess-001", "sess-002", "sess-003"},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"sess-001", "sess-002", "sess-003"}, deleted)
-	assert.True(t, state.deletedExcluded)
+	assert.Equal(t, []string{"sess-001"}, deleted)
+	assert.Contains(t, gotQuery, "DELETE FROM sessions")
+	assert.Contains(t, gotQuery, "id = ANY($1)")
+	require.Len(t, gotArgs, 1)
+	assert.Equal(t, []string{"sess-001", "sess-002", "sess-003"}, gotArgs[0])
 }
 
 func TestPushSessionRechecksExclusionAfterSuccessfulUpsert(t *testing.T) {
@@ -1114,22 +1124,21 @@ func (c *pushSessionProbeConn) QueryContext(
 				{excluded},
 			},
 		}, nil
+	case strings.Contains(normalized, "to_regclass('friction_digests') is not null"):
+		return &pushSessionProbeRows{
+			columns: []string{"has_tables", "can_inspect", "is_cockroach"},
+			values:  [][]driver.Value{{false, false, false}},
+		}, nil
 	case strings.Contains(normalized, "delete from sessions") &&
-		strings.Contains(normalized, "id = any($1)") &&
-		strings.Contains(normalized, "returning"):
+		strings.Contains(normalized, "id = any($1)"):
 		c.state.deletedExcluded = true
-		values := [][]driver.Value{}
+		var values [][]driver.Value
 		for _, id := range namedValueStrings(args) {
 			values = append(values, []driver.Value{id})
 		}
 		return &pushSessionProbeRows{
 			columns: []string{"id"},
 			values:  values,
-		}, nil
-	case strings.Contains(normalized, "to_regclass('friction_digests') is not null"):
-		return &pushSessionProbeRows{
-			columns: []string{"has_tables", "can_inspect", "is_cockroach"},
-			values:  [][]driver.Value{{false, false, false}},
 		}, nil
 	default:
 		return nil, errors.New("unexpected push-session probe query")

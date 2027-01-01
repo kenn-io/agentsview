@@ -3,6 +3,7 @@ package annotationdb
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -10,6 +11,33 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 )
+
+// ErrStaleFrictionInsight reports that the friction digest revision changed
+// (or was removed) while a friction_review insight was being generated.
+var ErrStaleFrictionInsight = errors.New("friction digest changed while generating summary")
+
+// FrictionDigestRevisionFromProvenance extracts source_versions.friction_digest_revision
+// from a canned insight's provenance JSON, if present and valid.
+func FrictionDigestRevisionFromProvenance(provJSON string) (int, bool) {
+	if strings.TrimSpace(provJSON) == "" {
+		return 0, false
+	}
+	var prov struct {
+		SourceVersions map[string]string `json:"source_versions"`
+	}
+	if err := json.Unmarshal([]byte(provJSON), &prov); err != nil {
+		return 0, false
+	}
+	raw := strings.TrimSpace(prov.SourceVersions["friction_digest_revision"])
+	if raw == "" {
+		return 0, false
+	}
+	rev, err := strconv.Atoi(raw)
+	if err != nil || rev <= 0 {
+		return 0, false
+	}
+	return rev, true
+}
 
 // Insight represents a row in the insights table.
 type Insight struct {
@@ -100,28 +128,67 @@ func (store *Annotation) InsightGenerationAvailable() bool {
 	return !store.ReadOnly() && !store.UsageOnlyStorage()
 }
 
-// InsertInsight inserts an insight and returns its ID.
+// InsertInsight inserts an insight and returns its ID. For friction_review
+// insights carrying a digest revision in provenance_json, the revision is
+// verified inside the same transaction so a concurrent trash, restore, or
+// permanent deletion cannot leave a stale summary stored.
 func (store *Annotation) InsertInsight(ctx context.Context, s Insight) (int64, error) {
 	if err := store.RequireDerivedTextStorage("insights"); err != nil {
 		return 0, err
 	}
-	store.Mu.Lock()
-	defer store.Mu.Unlock()
-
-	res, err := store.Writer().Exec(ctx, `
+	const insertSQL = `
 		INSERT INTO insights (
 			type, date_from, date_to, project,
 			agent, model, prompt, content,
 			kind, schema_version, template_id,
 			template_version, aggregate_hash, cache_key,
 			cache_status, provenance_json, structured_json
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	args := []any{
 		s.Type, s.DateFrom, s.DateTo, s.Project,
 		s.Agent, s.Model, s.Prompt, s.Content,
 		s.Kind, s.SchemaVersion, s.TemplateID,
 		s.TemplateVersion, s.AggregateHash, s.CacheKey,
 		s.CacheStatus, s.ProvenanceJSON, s.StructuredJSON,
-	)
+	}
+
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+
+	if s.Type == "llm_canned" && s.Kind == "friction_review" &&
+		s.DateFrom != "" && s.DateFrom == s.DateTo {
+		if wantRev, ok := FrictionDigestRevisionFromProvenance(s.ProvenanceJSON); ok {
+			tx, err := store.Writer().BeginTx(ctx, nil)
+			if err != nil {
+				return 0, fmt.Errorf("beginning friction insight tx: %w", err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			var currentRev int
+			err = tx.QueryRowContext(ctx,
+				`SELECT revision FROM friction_digests WHERE date = ?`, s.DateFrom,
+			).Scan(&currentRev)
+			if errors.Is(err, sql.ErrNoRows) || (err == nil && currentRev != wantRev) {
+				return 0, ErrStaleFrictionInsight
+			}
+			if err != nil {
+				return 0, fmt.Errorf("verifying friction digest revision: %w", err)
+			}
+			res, err := tx.ExecContext(ctx, insertSQL, args...)
+			if err != nil {
+				return 0, fmt.Errorf("inserting insight: %w", err)
+			}
+			id, err := res.LastInsertId()
+			if err != nil {
+				return 0, fmt.Errorf("reading inserted insight id: %w", err)
+			}
+			if err := tx.Commit(); err != nil {
+				return 0, fmt.Errorf("committing friction insight: %w", err)
+			}
+			return id, nil
+		}
+	}
+
+	res, err := store.Writer().Exec(ctx, insertSQL, args...)
 	if err != nil {
 		return 0, fmt.Errorf("inserting insight: %w", err)
 	}

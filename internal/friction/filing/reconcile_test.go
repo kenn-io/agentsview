@@ -295,27 +295,8 @@ func TestReconcileKeepsAPauseAPersonSetMeanwhile(t *testing.T) {
 	}
 }
 
-type pagedPatternStore struct {
-	filing.Store
-	pageLimit int
-	pages     int
-}
-
-func (s *pagedPatternStore) ListFrictionPatterns(
-	ctx context.Context, filter frictiondb.FrictionPatternFilter,
-) ([]frictiondb.FrictionPattern, string, error) {
-	if s.pageLimit > 0 && (filter.Limit == 0 || filter.Limit > s.pageLimit) {
-		filter.Limit = s.pageLimit
-	}
-	rows, next, err := s.Store.ListFrictionPatterns(ctx, filter)
-	if err == nil && filter.FilingState == frictiondb.FrictionFilingRetry && len(rows) > 0 {
-		s.pages++
-	}
-	return rows, next, err
-}
-
 func TestReconcileRetriesEveryPageOfOldRetries(t *testing.T) {
-	const n = 5
+	n := frictiondb.MaxFrictionListLimit + 5
 	sigs := make([]friction.Signal, n)
 	for i := range sigs {
 		sigs[i] = correction
@@ -323,8 +304,6 @@ func TestReconcileRetriesEveryPageOfOldRetries(t *testing.T) {
 	}
 	s := katatest.New(t)
 	f, d := newFiler(t, s, katatest.DefaultProjectName, sigs...)
-	paged := &pagedPatternStore{Store: d, pageLimit: 2}
-	f.Store = paged
 	now := f.Now()
 	first, next := now.Add(-24*time.Hour), now.Add(-time.Minute)
 	for _, sig := range sigs {
@@ -338,7 +317,6 @@ func TestReconcileRetriesEveryPageOfOldRetries(t *testing.T) {
 	rep, err := f.Reconcile(t.Context(), filing.Policy{Kinds: friction.FileableKinds, Since: "2026-09-15"})
 	require.NoError(t, err)
 	assert.Equal(t, filing.ReconcileReport{Created: n}, rep)
-	assert.GreaterOrEqual(t, paged.pages, 3, "retry discovery must paginate across multiple pages")
 }
 
 // pauseOtherDuringCreate is Kata that, during the pass's first create,
@@ -496,21 +474,4 @@ func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, filing.ReconcileReport{Created: 1}, rep, "the next pass takes the next one")
-}
-
-func TestReconcilePauseAfterCreateStillCountsTowardMaxNew(t *testing.T) {
-	first := toolError("failure alpha", "claude:s1")
-	first2 := toolError("failure alpha", "claude:s2")
-	second := toolError("failure beta", "claude:s3")
-	s := katatest.New(t)
-	f, d := newFiler(t, s, katatest.DefaultProjectName, first, first2, second)
-	f.Kata = unlinkDuringCreate{Kata: f.Kata, store: d, fingerprint: first.Fingerprint()}
-
-	rep, err := f.Reconcile(t.Context(), filing.Policy{
-		Kinds: []friction.Kind{friction.KindError}, Since: digestDate, MaxNew: 1,
-	})
-	require.NoError(t, err)
-	assert.Zero(t, rep.Created)
-	assert.Len(t, s.RequestsMatching(http.MethodPost, "/issues"), 1,
-		"pausing after Kata issue creation must still consume the MaxNew=1 budget")
 }

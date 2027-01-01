@@ -190,9 +190,18 @@ func (s *RawProjectionStore) materializeCuration(ctx context.Context, tx *sql.Tx
 			}
 		}
 	}
+	var wasTrashed bool
+	if err := tx.QueryRowContext(ctx, `SELECT deleted_at IS NOT NULL FROM sessions WHERE id=$1`, id).Scan(&wasTrashed); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, `UPDATE sessions SET display_name=$2,deleted_at=CASE WHEN $3 THEN COALESCE(deleted_at,clock_timestamp()) ELSE NULL END,deletion_cause=CASE WHEN $3 THEN 'user' ELSE NULL END WHERE id=$1`, id, name, trashed)
 	if err != nil {
 		return err
+	}
+	if wasTrashed != trashed {
+		if err := reconcilePGFrictionForSessionsTx(ctx, tx, []string{id}, false); err != nil {
+			return err
+		}
 	}
 	if starred {
 		_, err = tx.ExecContext(ctx, `INSERT INTO starred_sessions(session_id) VALUES($1) ON CONFLICT(session_id) DO NOTHING`, id)

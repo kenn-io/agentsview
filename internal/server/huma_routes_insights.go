@@ -81,19 +81,11 @@ func (s *Server) humaListInsights(
 	if err != nil {
 		return nil, serverError(err)
 	}
-	filtered := make([]annotationdb.Insight, 0, len(insights))
-	hashCache := map[frictionInsightHashKey]string{}
-	for _, row := range insights {
-		ok, err := s.isFrictionReviewInsightLive(ctx, row, hashCache)
-		if err != nil {
-			return nil, serverError(err)
-		}
-		if ok {
-			filtered = append(filtered, row)
-		}
+	if insights == nil {
+		insights = []annotationdb.Insight{}
 	}
 	return &jsonOutput[insightsResponse]{
-		Body: insightsResponse{Insights: filtered},
+		Body: insightsResponse{Insights: insights},
 	}, nil
 }
 
@@ -101,9 +93,12 @@ func (s *Server) humaGetInsight(
 	ctx context.Context,
 	in *intIDPathInput,
 ) (*jsonOutput[*annotationdb.Insight], error) {
-	result, err := s.insightByID(ctx, in.ID)
+	result, err := s.db.GetInsight(ctx, in.ID)
 	if err != nil {
-		return nil, err
+		return nil, serverError(err)
+	}
+	if result == nil {
+		return nil, apiError(http.StatusNotFound, "insight not found")
 	}
 	return &jsonOutput[*annotationdb.Insight]{Body: result}, nil
 }
@@ -117,13 +112,6 @@ func (s *Server) insightByID(
 		return nil, serverError(err)
 	}
 	if result == nil {
-		return nil, apiError(http.StatusNotFound, "insight not found")
-	}
-	live, err := s.isFrictionReviewInsightLive(ctx, *result, nil)
-	if err != nil {
-		return nil, serverError(err)
-	}
-	if !live {
 		return nil, apiError(http.StatusNotFound, "insight not found")
 	}
 	return result, nil
@@ -175,12 +163,8 @@ func (s *Server) humaDeleteInsight(
 	ctx context.Context,
 	in *intIDPathInput,
 ) (*noContentOutput, error) {
-	existing, err := s.db.GetInsight(ctx, in.ID)
-	if err != nil {
-		return nil, serverError(err)
-	}
-	if existing == nil {
-		return nil, apiError(http.StatusNotFound, "insight not found")
+	if _, err := s.insightByID(ctx, in.ID); err != nil {
+		return nil, err
 	}
 	if err := s.db.DeleteInsight(ctx, in.ID); err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {

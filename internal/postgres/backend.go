@@ -257,6 +257,11 @@ func prepareServeStore(ctx context.Context, store *Store, schema string) error {
 		)
 	}
 	store.DetectFrictionAvailability(ctx)
+	if !readOnly && store.FrictionAvailable() {
+		if err := store.reconcilePGOrphanAndTrashedFrictionSessions(ctx); err != nil {
+			return fmt.Errorf("reconciling friction sessions: %w", err)
+		}
+	}
 	return nil
 }
 

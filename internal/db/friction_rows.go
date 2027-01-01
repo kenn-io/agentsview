@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/friction"
@@ -255,93 +257,120 @@ func FrictionDayBounds(date string, loc *time.Location) (time.Time, time.Time, e
 	return start, end, nil
 }
 
-func (db *DB) orphanFrictionSessionIDs(ctx context.Context) ([]string, error) {
+func (db *DB) orphanAndTrashedFrictionSessionIDs(ctx context.Context) (orphans, trashed []string, err error) {
 	rows, err := db.Reader().QueryContext(ctx, `
-		SELECT DISTINCT subject_id FROM (
-			SELECT ds.subject_id AS subject_id
+		SELECT subject_id, MAX(is_orphan) AS is_orphan FROM (
+			SELECT ds.subject_id AS subject_id,
+			       CASE WHEN s.id IS NULL THEN 1 ELSE 0 END AS is_orphan
 			FROM friction_digest_sessions ds
 			LEFT JOIN sessions s ON s.id = ds.subject_id
-			WHERE ds.subject_kind = 'session' AND s.id IS NULL
-			UNION
-			SELECT p.last_subject_id AS subject_id
+			WHERE ds.subject_kind = 'session'
+			  AND (s.id IS NULL OR s.deleted_at IS NOT NULL)
+			UNION ALL
+			SELECT p.last_subject_id AS subject_id,
+			       CASE WHEN s.id IS NULL THEN 1 ELSE 0 END AS is_orphan
 			FROM friction_patterns p
 			LEFT JOIN sessions s ON s.id = p.last_subject_id
-			WHERE s.id IS NULL
+			WHERE (s.id IS NULL OR s.deleted_at IS NOT NULL)
 			  AND NOT EXISTS (
 				SELECT 1 FROM friction_digest_sessions ds
 				WHERE ds.subject_id = p.last_subject_id
 				  AND ds.subject_kind = 'diagnostic'
 			  )
-		)`)
+		)
+		GROUP BY subject_id
+		ORDER BY subject_id`)
 	if err != nil {
-		return nil, fmt.Errorf("finding orphan friction sessions: %w", err)
+		return nil, nil, fmt.Errorf("finding orphan and trashed friction sessions: %w", err)
 	}
 	defer rows.Close()
-	var orphanIDs []string
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scanning orphan friction session: %w", err)
+		var (
+			id       string
+			isOrphan int
+		)
+		if err := rows.Scan(&id, &isOrphan); err != nil {
+			return nil, nil, fmt.Errorf("scanning orphan/trashed friction session: %w", err)
 		}
-		orphanIDs = append(orphanIDs, id)
+		if isOrphan != 0 {
+			orphans = append(orphans, id)
+		} else {
+			trashed = append(trashed, id)
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("finding orphan friction sessions: %w", err)
+		return nil, nil, fmt.Errorf("finding orphan and trashed friction sessions: %w", err)
 	}
-	return orphanIDs, nil
+	return orphans, trashed, nil
 }
 
-// purgeOrphanFrictionSessions scrubs sessions that were permanently deleted
-// before upgrade (no row in sessions, distinct from trashed sessions) so their
-// text is removed from saved digests/patterns and ListFrictionPatterns stays
-// on its fast SQL path.
-func (db *DB) purgeOrphanFrictionSessions(ctx context.Context) error {
-	orphanIDs, err := db.orphanFrictionSessionIDs(ctx)
-	if err != nil || len(orphanIDs) == 0 {
+// reconcileOrphanAndTrashedFrictionSessions scrubs pre-upgrade permanently
+// deleted sessions (no row in sessions) and pre-upgrade trashed sessions from
+// saved friction digests, patterns, and cached friction_review summaries.
+// Already-scrubbed trashed sessions produce no digest writes on later starts.
+func (db *DB) reconcileOrphanAndTrashedFrictionSessions(ctx context.Context) error {
+	if db.ReadOnly() {
+		return nil
+	}
+	orphans, trashed, err := db.orphanAndTrashedFrictionSessionIDs(ctx)
+	if err != nil || (len(orphans) == 0 && len(trashed) == 0) {
 		return err
 	}
 	return db.Update(ctx, func(tx *sql.Tx) error {
-		return purgeDeletedSessionsFromFrictionTx(ctx, tx, orphanIDs)
+		if len(orphans) > 0 {
+			if err := reconcileFrictionForSessionsTx(ctx, tx, orphans, true); err != nil {
+				return err
+			}
+		}
+		if len(trashed) > 0 {
+			if err := reconcileFrictionForSessionsTx(ctx, tx, trashed, false); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
-func purgeDeletedSessionsFromFrictionTx(ctx context.Context, tx *sql.Tx, ids []string) error {
-	return friction.PurgeDeletedSessions(ctx, &sqliteFrictionPurgeStore{tx: tx}, ids)
+func reconcileFrictionForSessionsTx(ctx context.Context, tx *sql.Tx, ids []string, permanent bool) error {
+	return friction.ReconcileSessions(ctx, &sqliteFrictionReconcileStore{tx: tx}, ids, permanent)
 }
 
-type sqliteFrictionPurgeStore struct {
+type sqliteFrictionReconcileStore struct {
 	tx *sql.Tx
 }
 
-func (s *sqliteFrictionPurgeStore) CheckWriteAccess(context.Context) error { return nil }
+func (s *sqliteFrictionReconcileStore) CheckWriteAccess(context.Context, bool) error { return nil }
 
-func (s *sqliteFrictionPurgeStore) DigestMembersByDate(ctx context.Context, ids []string) (map[string]int, error) {
-	out := map[string]int{}
+func (s *sqliteFrictionReconcileStore) DigestDatesForSessions(ctx context.Context, ids []string) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
 	err := QueryChunked(ids, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		rows, err := s.tx.QueryContext(ctx, `
-			SELECT date, COUNT(*)
+			SELECT DISTINCT date
 			FROM friction_digest_sessions
-			WHERE subject_kind = 'session' AND subject_id IN `+ph+`
-			GROUP BY date`, args...)
+			WHERE subject_kind = 'session' AND subject_id IN `+ph, args...)
 		if err != nil {
-			return fmt.Errorf("finding friction digest dates for deleted sessions: %w", err)
+			return fmt.Errorf("finding friction digest dates for sessions: %w", err)
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var date string
-			var count int
-			if err := rows.Scan(&date, &count); err != nil {
+			if err := rows.Scan(&date); err != nil {
 				return err
 			}
-			out[date] += count
+			if !seen[date] {
+				seen[date] = true
+				out = append(out, date)
+			}
 		}
 		return rows.Err()
 	})
+	slices.Sort(out)
 	return out, err
 }
 
-func (s *sqliteFrictionPurgeStore) PatternsByLastSubject(ctx context.Context, ids []string) (map[string]string, error) {
+func (s *sqliteFrictionReconcileStore) PatternsByLastSubject(ctx context.Context, ids []string) (map[string]string, error) {
 	out := map[string]string{}
 	err := QueryChunked(ids, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
@@ -350,7 +379,7 @@ func (s *sqliteFrictionPurgeStore) PatternsByLastSubject(ctx context.Context, id
 			FROM friction_patterns
 			WHERE last_subject_id IN `+ph, args...)
 		if err != nil {
-			return fmt.Errorf("finding friction patterns for deleted sessions: %w", err)
+			return fmt.Errorf("finding friction patterns for sessions: %w", err)
 		}
 		defer rows.Close()
 		for rows.Next() {
@@ -365,7 +394,7 @@ func (s *sqliteFrictionPurgeStore) PatternsByLastSubject(ctx context.Context, id
 	return out, err
 }
 
-func (s *sqliteFrictionPurgeStore) DeleteDigestMembers(ctx context.Context, ids []string) error {
+func (s *sqliteFrictionReconcileStore) DeleteDigestMembers(ctx context.Context, ids []string) error {
 	return QueryChunked(ids, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		if _, err := s.tx.ExecContext(ctx, `
@@ -378,7 +407,7 @@ func (s *sqliteFrictionPurgeStore) DeleteDigestMembers(ctx context.Context, ids 
 	})
 }
 
-func (s *sqliteFrictionPurgeStore) LoadDigestForPurge(ctx context.Context, date string) (string, int, bool, error) {
+func (s *sqliteFrictionReconcileStore) LoadDigestForReconcile(ctx context.Context, date string) (string, int, bool, error) {
 	var (
 		snapshotJSON string
 		revision     int
@@ -390,12 +419,147 @@ func (s *sqliteFrictionPurgeStore) LoadDigestForPurge(ctx context.Context, date 
 		return "", 0, false, nil
 	}
 	if err != nil {
-		return "", 0, false, fmt.Errorf("reading friction digest %s for purge: %w", date, err)
+		return "", 0, false, fmt.Errorf("reading friction digest %s for reconcile: %w", date, err)
 	}
 	return snapshotJSON, revision, true, nil
 }
 
-func (s *sqliteFrictionPurgeStore) SavePurgedDigest(
+func (s *sqliteFrictionReconcileStore) machineLabelsTx(ctx context.Context) (map[string]string, error) {
+	rows, err := s.tx.QueryContext(ctx, `
+		SELECT key, value FROM pg_sync_state
+		WHERE key LIKE ? ESCAPE '\'`,
+		strings.ReplaceAll(MachineLabelKeyPrefix, "_", "\\_")+"%",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("reading machine labels: %w", err)
+	}
+	defer rows.Close()
+	labels := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		labels[strings.TrimPrefix(k, MachineLabelKeyPrefix)] = v
+	}
+	return labels, rows.Err()
+}
+
+func (s *sqliteFrictionReconcileStore) LiveDigestMembers(ctx context.Context, date string) (map[string]friction.DigestMember, error) {
+	labels, err := s.machineLabelsTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.tx.QueryContext(ctx, `
+		SELECT s.id, s.machine, COALESCE(s.file_path, ''), s.agent,
+		       CASE WHEN s.parent_session_id IS NOT NULL AND s.relationship_type = 'subagent' THEN 1 ELSE 0 END
+		FROM friction_digest_sessions ds
+		JOIN sessions s ON s.id = ds.subject_id
+		WHERE ds.date = ? AND ds.subject_kind = 'session' AND s.deleted_at IS NULL`, date)
+	if err != nil {
+		return nil, fmt.Errorf("loading live friction digest members for %s: %w", date, err)
+	}
+	defer rows.Close()
+	out := map[string]friction.DigestMember{}
+	for rows.Next() {
+		var (
+			m       friction.DigestMember
+			machine string
+			sub     int
+		)
+		if err := rows.Scan(&m.SubjectID, &machine, &m.FilePath, &m.Agent, &sub); err != nil {
+			return nil, err
+		}
+		m.IsSubAgent = sub != 0
+		m.Machine = machine
+		if label := labels[machine]; label != "" {
+			m.Machine = label
+		}
+		out[m.SubjectID] = m
+	}
+	return out, rows.Err()
+}
+
+func (s *sqliteFrictionReconcileStore) LiveSessionIDs(ctx context.Context, ids []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	err := QueryChunked(ids, func(chunk []string) error {
+		ph, args := InPlaceholders(chunk)
+		rows, err := s.tx.QueryContext(ctx, `SELECT id FROM sessions WHERE deleted_at IS NULL AND id IN `+ph, args...)
+		if err != nil {
+			return fmt.Errorf("checking live friction sessions: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			out[id] = true
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+func (s *sqliteFrictionReconcileStore) LoadRestoredSignals(
+	ctx context.Context, members map[string]friction.DigestMember, ids []string,
+) ([]friction.Signal, error) {
+	out := []friction.Signal{}
+	err := QueryChunked(ids, func(chunk []string) error {
+		ph, args := InPlaceholders(chunk)
+		rows, err := s.tx.QueryContext(ctx, `
+			SELECT session_id, kind, detector, message_ordinal, call_index,
+			       tool_name, label, text, evidence, occurred_at, seq
+			FROM friction_findings
+			WHERE session_id IN `+ph+`
+			ORDER BY session_id, seq, id`, args...)
+		if err != nil {
+			return fmt.Errorf("loading restored friction findings: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				sessionID, kind, detector, toolName, label, text, evidence string
+				ord, call                                                  sql.NullInt64
+				occurred                                                   sql.NullString
+				seq                                                        int
+			)
+			if err := rows.Scan(&sessionID, &kind, &detector, &ord, &call,
+				&toolName, &label, &text, &evidence, &occurred, &seq); err != nil {
+				return err
+			}
+			m := members[sessionID]
+			sig := friction.Signal{
+				Kind:        friction.Kind(kind),
+				SubjectID:   sessionID,
+				SubjectKind: friction.SubjectSession,
+				Dims:        friction.Dims{Agent: m.Agent, Machine: m.Machine},
+				Detector:    detector,
+				Text:        text,
+				ToolName:    toolName,
+				Label:       label,
+				Evidence:    evidence,
+				Seq:         seq,
+			}
+			if ord.Valid {
+				sig.Ordinal = new(int(ord.Int64))
+			}
+			if call.Valid {
+				sig.CallIndex = new(int(call.Int64))
+			}
+			if occurred.Valid && occurred.String != "" {
+				if ts, err := ParseTimestamp(occurred.String); err == nil {
+					sig.OccurredAt = ts.UTC()
+				}
+			}
+			out = append(out, sig)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+func (s *sqliteFrictionReconcileStore) SaveReconciledDigest(
 	ctx context.Context, date string, sessionsScanned int,
 	snapJSON, summaryJSON, markdown []byte, markdownSHA256 string, nextRevision int,
 ) error {
@@ -407,12 +571,12 @@ func (s *sqliteFrictionPurgeStore) SavePurgedDigest(
 		sessionsScanned, string(snapJSON), string(summaryJSON),
 		string(markdown), markdownSHA256, nextRevision, date,
 	); err != nil {
-		return fmt.Errorf("updating scrubbed friction digest %s: %w", date, err)
+		return fmt.Errorf("updating reconciled friction digest %s: %w", date, err)
 	}
 	return nil
 }
 
-func (s *sqliteFrictionPurgeStore) DeleteFrictionReviewInsights(ctx context.Context, date string) error {
+func (s *sqliteFrictionReconcileStore) DeleteFrictionReviewInsights(ctx context.Context, date string) error {
 	if _, err := s.tx.ExecContext(ctx, `
 		DELETE FROM insights
 		WHERE type = 'llm_canned' AND kind = 'friction_review'
@@ -423,7 +587,7 @@ func (s *sqliteFrictionPurgeStore) DeleteFrictionReviewInsights(ctx context.Cont
 	return nil
 }
 
-func (s *sqliteFrictionPurgeStore) LoadPatternRanges(ctx context.Context, fingerprints []string) (map[string]bool, string, string, error) {
+func (s *sqliteFrictionReconcileStore) LoadPatternRanges(ctx context.Context, fingerprints []string) (map[string]bool, string, string, error) {
 	existing := map[string]bool{}
 	var minDate, maxDate string
 	err := QueryChunked(fingerprints, func(chunk []string) error {
@@ -433,7 +597,7 @@ func (s *sqliteFrictionPurgeStore) LoadPatternRanges(ctx context.Context, finger
 			FROM friction_patterns
 			WHERE fingerprint IN `+ph, args...)
 		if err != nil {
-			return fmt.Errorf("reading friction patterns for purge: %w", err)
+			return fmt.Errorf("reading friction patterns for reconcile: %w", err)
 		}
 		defer rows.Close()
 		for rows.Next() {
@@ -454,7 +618,7 @@ func (s *sqliteFrictionPurgeStore) LoadPatternRanges(ctx context.Context, finger
 	return existing, minDate, maxDate, err
 }
 
-func (s *sqliteFrictionPurgeStore) LoadDigestSnapshotsInRange(ctx context.Context, minDate, maxDate string) (map[string]string, error) {
+func (s *sqliteFrictionReconcileStore) LoadDigestSnapshotsInRange(ctx context.Context, minDate, maxDate string) (map[string]string, error) {
 	rows, err := s.tx.QueryContext(ctx, `
 		SELECT date, snapshot_json FROM friction_digests
 		WHERE date >= ? AND date <= ? ORDER BY date ASC`, minDate, maxDate)
@@ -473,46 +637,34 @@ func (s *sqliteFrictionPurgeStore) LoadDigestSnapshotsInRange(ctx context.Contex
 	return out, rows.Err()
 }
 
-func (s *sqliteFrictionPurgeStore) ExistingSessionIDs(ctx context.Context, ids []string) (map[string]bool, error) {
-	out := map[string]bool{}
-	err := QueryChunked(ids, func(chunk []string) error {
-		ph, args := InPlaceholders(chunk)
-		rows, err := s.tx.QueryContext(ctx, `SELECT id FROM sessions WHERE id IN `+ph, args...)
-		if err != nil {
-			return fmt.Errorf("checking surviving friction sessions: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			out[id] = true
-		}
-		return rows.Err()
-	})
-	return out, err
-}
-
-func (s *sqliteFrictionPurgeStore) UpdateRecomputedPattern(ctx context.Context, fp string, rec friction.RecomputedPattern) error {
+func (s *sqliteFrictionReconcileStore) UpsertRecomputedPattern(ctx context.Context, fp string, rec friction.RecomputedPattern) error {
 	var ordArg any
 	if rec.LastOrdinal != nil {
 		ordArg = *rec.LastOrdinal
 	}
 	if _, err := s.tx.ExecContext(ctx, `
-		UPDATE friction_patterns
-		SET occurrence_count = ?, session_count = ?, first_seen_date = ?,
-		    last_seen_date = ?, last_subject_id = ?, last_ordinal = ?
-		WHERE fingerprint = ?`,
-		rec.OccurrenceCount, rec.SessionCount, rec.FirstSeenDate,
-		rec.LastSeenDate, rec.LastSubjectID, ordArg, fp,
+		INSERT INTO friction_patterns (
+			fingerprint, kind, title, first_seen_date, last_seen_date,
+			occurrence_count, session_count, last_subject_id, last_ordinal
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(fingerprint) DO UPDATE SET
+			kind = excluded.kind,
+			title = excluded.title,
+			first_seen_date = excluded.first_seen_date,
+			last_seen_date = excluded.last_seen_date,
+			occurrence_count = excluded.occurrence_count,
+			session_count = excluded.session_count,
+			last_subject_id = excluded.last_subject_id,
+			last_ordinal = excluded.last_ordinal`,
+		fp, rec.Kind, rec.Title, rec.FirstSeenDate, rec.LastSeenDate,
+		rec.OccurrenceCount, rec.SessionCount, rec.LastSubjectID, ordArg,
 	); err != nil {
-		return fmt.Errorf("updating friction pattern %s after purge: %w", fp, err)
+		return fmt.Errorf("upserting friction pattern %s after reconcile: %w", fp, err)
 	}
 	return nil
 }
 
-func (s *sqliteFrictionPurgeStore) DeleteEmptyPattern(ctx context.Context, fp string) error {
+func (s *sqliteFrictionReconcileStore) DeleteEmptyPattern(ctx context.Context, fp string) error {
 	if _, err := s.tx.ExecContext(ctx, `DELETE FROM friction_patterns WHERE fingerprint = ?`, fp); err != nil {
 		return fmt.Errorf("deleting friction pattern %s: %w", fp, err)
 	}

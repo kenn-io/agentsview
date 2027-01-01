@@ -82,7 +82,7 @@ func (f *Filer) Reconcile(ctx context.Context, p Policy) (ReconcileReport, error
 		}
 		res, err := f.file(ctx, pat.Fingerprint, true, pol, days)
 		switch {
-		case errors.Is(err, errPausedBeforeCreate), errors.Is(err, errNoLiveSessions),
+		case errors.Is(err, errPausedBeforeCreate), errors.Is(err, errPatternGone),
 			errors.Is(err, errPolicyNotMet):
 			// Skipped before Kata issue creation; leave filing state alone and
 			// do not consume the MaxNew budget.
