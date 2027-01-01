@@ -212,12 +212,8 @@ var DataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentTau, parser.AgentKimi, parser.AgentKimiWork, parser.AgentQwen, parser.AgentForge,
 	},
-	295: {}, // Reserved for concurrent parser work.
-	296: {}, // Reserved for concurrent parser work.
-	297: {}, // Reserved for concurrent parser work.
-	298: {}, // Reserved for concurrent parser work.
-	299: {}, // Empty retry marker for version 300 selective damaged-JSONL checks.
-	300: {
+	295: {}, // Empty retry marker for version 296 selective damaged-JSONL checks.
+	296: {
 		parser.AgentClaude, parser.AgentOpenClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate,
 		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter,
 		parser.AgentCopilot,
@@ -248,14 +244,14 @@ var DataVersionSessionScopes = map[int]string{
 	283: "agent <> 'claude' OR " + TranscriptContains("PowerShell"),
 	291: "0", // Only the session total changed. Correct it from saved messages when stamping the version.
 	292: TranscriptContains("CommandExecution"),
-	300: TranscriptMayContainDamagedJSONL(),
+	296: TranscriptMayContainDamagedJSONL(),
 }
 
 // DataVersionInvalidatesSkipCache forces skipped_files invalidation for the
 // version's providers even when DataVersionSessionScopes narrows existing rows.
 // Use when a parser change can recover files that earlier versions skipped.
 var DataVersionInvalidatesSkipCache = map[int]bool{
-	300: true,
+	296: true,
 }
 
 // DataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
@@ -294,14 +290,11 @@ func TranscriptMayContainDamagedJSONL() string {
 
 func transcriptMayContainDamagedJSONL(agent, path string) bool {
 	agentType := parser.AgentType(agent)
-	if !isPlainTranscript(agentType, path) {
+	if !isPlainTranscript(agentType, path) &&
+		!(agentType == parser.AgentCopilot && filepath.Ext(path) == ".jsonl") {
 		return true
 	}
-	if agentType == parser.AgentCodex && !codexSupplementaryInputsAbsent(path) {
-		return true
-	}
-	if agentType == parser.AgentPi && filepath.Base(path) == "session.jsonl" ||
-		agentType == parser.AgentClaude && strings.HasPrefix(filepath.Base(path), "agent-") {
+	if transcriptHasExternalInputs(agentType, path) {
 		return true
 	}
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
@@ -339,6 +332,19 @@ func transcriptMayContainDamagedJSONL(agent, path string) bool {
 	return lr.SkippedLines() > 0 || lr.Err() != nil
 }
 
+func transcriptHasExternalInputs(agentType parser.AgentType, path string) bool {
+	switch agentType {
+	case parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter:
+		return !codexSupplementaryInputsAbsent(path)
+	case parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentPrimeAgent, parser.AgentStepCode, parser.AgentDirectAPI:
+		return filepath.Base(path) == "session.jsonl"
+	case parser.AgentClaude, parser.AgentOpenClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate:
+		return strings.HasPrefix(filepath.Base(path), "agent-")
+	default:
+		return false
+	}
+}
+
 func isPlainTranscript(agent parser.AgentType, path string) bool {
 	return slices.Contains(plainTranscripts[agent], filepath.Ext(path))
 }
@@ -349,14 +355,7 @@ func transcriptMayContain(agent, path, text string) bool {
 	if !isPlainTranscript(agentType, path) {
 		return true
 	}
-	// Codex titles and run labels can come from sidecars outside the transcript.
-	// Keep the session eligible whenever those path-derived inputs are present.
-	if agentType == parser.AgentCodex && !codexSupplementaryInputsAbsent(path) {
-		return true
-	}
-	// Pi subagent runs and Claude subagents may draw from other transcripts.
-	if agentType == parser.AgentPi && filepath.Base(path) == "session.jsonl" ||
-		agentType == parser.AgentClaude && strings.HasPrefix(filepath.Base(path), "agent-") {
+	if transcriptHasExternalInputs(agentType, path) {
 		return true
 	}
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
@@ -426,16 +425,45 @@ func decodeASCIIUnicodeEscapes(data []byte) []byte {
 	return decoded
 }
 
+var (
+	codexDependencyMarkers  = [][]byte{[]byte(`"forked_from_id"`), []byte(`"parent_thread_id"`)}
+	piDependencyMarkers     = [][]byte{[]byte(`"parentSession"`), []byte(`"branchedFrom"`)}
+	claudeDependencyMarkers = [][]byte{[]byte(`"sessionKind"`), []byte(`"derived-from"`), []byte(`persisted-output`), []byte(`persistedOutputPath`)}
+)
+
 var transcriptDependencyMarkers = map[parser.AgentType][][]byte{
-	parser.AgentCodex:  {[]byte(`"forked_from_id"`), []byte(`"parent_thread_id"`)},
-	parser.AgentPi:     {[]byte(`"parentSession"`), []byte(`"branchedFrom"`)},
-	parser.AgentClaude: {[]byte(`"sessionKind"`), []byte(`"derived-from"`), []byte(`persisted-output`), []byte(`persistedOutputPath`)},
+	parser.AgentCodex:       codexDependencyMarkers,
+	parser.AgentTraeX:       codexDependencyMarkers,
+	parser.AgentAugureCode:  codexDependencyMarkers,
+	parser.AgentInterpreter: codexDependencyMarkers,
+	parser.AgentPi:          piDependencyMarkers,
+	parser.AgentOMP:         piDependencyMarkers,
+	parser.AgentOMO:         piDependencyMarkers,
+	parser.AgentPrimeAgent:  piDependencyMarkers,
+	parser.AgentStepCode:    piDependencyMarkers,
+	parser.AgentDirectAPI:   piDependencyMarkers,
+	parser.AgentClaude:      claudeDependencyMarkers,
+	parser.AgentOpenClaude:  claudeDependencyMarkers,
+	parser.AgentCowork:      claudeDependencyMarkers,
+	parser.AgentQoder:       claudeDependencyMarkers,
+	parser.AgentIcodemate:   claudeDependencyMarkers,
 }
 
 var plainTranscripts = map[parser.AgentType][]string{
 	parser.AgentCodex:       {".jsonl"},
+	parser.AgentTraeX:       {".jsonl"},
+	parser.AgentAugureCode:  {".jsonl"},
+	parser.AgentInterpreter: {".jsonl"},
 	parser.AgentPi:          {".jsonl"},
+	parser.AgentOMP:         {".jsonl"},
+	parser.AgentOMO:         {".jsonl"},
+	parser.AgentPrimeAgent:  {".jsonl"},
+	parser.AgentStepCode:    {".jsonl"},
+	parser.AgentDirectAPI:   {".jsonl"},
 	parser.AgentClaude:      {".jsonl"},
+	parser.AgentOpenClaude:  {".jsonl"},
+	parser.AgentCowork:      {".jsonl"},
+	parser.AgentQoder:       {".jsonl"},
 	parser.AgentIcodemate:   {".jsonl"},
 	parser.AgentPoolside:    {".ndjson"},
 	parser.AgentGemini:      {".json", ".jsonl"},

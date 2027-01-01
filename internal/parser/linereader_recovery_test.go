@@ -93,6 +93,41 @@ func TestRecoverTrailingJSONObjects(t *testing.T) {
 			line: `{"cut":"x{"type":"assistant","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}`,
 			want: nil,
 		},
+		{
+			name: "interrupted_string_ending_in_colon_recovers_next_record",
+			line: `{"type":"user","text":"url: {"type":"user","content":"after colon"}`,
+			want: []string{`{"type":"user","content":"after colon"}`},
+		},
+		{
+			name: "interrupted_string_ending_in_comma_recovers_next_record",
+			line: `{"type":"user","text":"one, {"type":"user","content":"after comma"}`,
+			want: []string{`{"type":"user","content":"after comma"}`},
+		},
+		{
+			name: "interrupted_string_ending_in_open_bracket_recovers_next_record",
+			line: `{"type":"user","text":"items [ {"type":"user","content":"after bracket"}`,
+			want: []string{`{"type":"user","content":"after bracket"}`},
+		},
+		{
+			name: "interrupted_string_with_escaped_quote_before_colon_recovers_next_record",
+			line: `{"type":"user","text":"say \"hi\": {"type":"user","content":"after escaped quote colon"}`,
+			want: []string{`{"type":"user","content":"after escaped quote colon"}`},
+		},
+		{
+			name: "consecutive_interrupted_writes_ending_in_structural_colon_do_not_leak_nested",
+			line: `{"a":"broken{"type":"progress","data":{"type":"assistant","uuid":"sub1"}{"type":"user","content":"outer"}`,
+			want: []string{`{"type":"user","content":"outer"}`},
+		},
+		{
+			name: "consecutive_interrupted_writes_ending_in_structural_bracket_do_not_leak_nested",
+			line: `{"a":"broken{"type":"progress","items":[{"type":"assistant","uuid":"sub1"}{"type":"user","content":"outer"}`,
+			want: []string{`{"type":"user","content":"outer"}`},
+		},
+		{
+			name: "consecutive_interrupted_writes_ending_in_structural_comma_do_not_leak_nested",
+			line: `{"a":"broken{"type":"progress","items":[1,{"type":"assistant","uuid":"sub1"}{"type":"user","content":"outer"}`,
+			want: []string{`{"type":"user","content":"outer"}`},
+		},
 	}
 
 	for _, tc := range cases {
@@ -145,4 +180,17 @@ func TestReadJSONLFromCountingRecoversTerminatedDamagedLineOnly(t *testing.T) {
 	// Offset advances through the terminated damaged line, NOT past the
 	// unterminated partial line at EOF.
 	assert.Equal(t, int64(len(line1)+len(line2)), consumed)
+
+	// Full-file scan recovers the complete trailing record even without a final newline.
+	var seenFull []string
+	skippedFull, err := parser.ReadJSONLFullCounting(t.Context(), path, func(line string) {
+		seenFull = append(seenFull, line)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, skippedFull)
+	assert.Equal(t, []string{
+		`{"type":"user","content":"first"}`,
+		`{"type":"user","content":"recovered"}`,
+		`{"type":"user","content":"unterminated"}`,
+	}, seenFull)
 }

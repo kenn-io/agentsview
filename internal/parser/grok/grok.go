@@ -322,7 +322,7 @@ func scanGrokUsage(
 	}
 	turn := 0
 	var costErr error
-	_, err := parser.ReadJSONLFrom(ctx, path, 0, func(line string) {
+	err := parser.ReadJSONLFull(ctx, path, func(line string) {
 		if costErr != nil {
 			return
 		}
@@ -681,7 +681,7 @@ func parseGrokUpdateTimestampAnchors(
 		builder     grokTimestampAnchorBuilder
 		checkpoints []grokCheckpoint
 	)
-	_, skipped, err := parser.ReadJSONLFromCounting(ctx, path, 0, 0, func(line string) {
+	skipped, err := parser.ReadJSONLFullCounting(ctx, path, func(line string) {
 		if !gjson.Valid(line) {
 			return
 		}

@@ -14,7 +14,9 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	syncengine "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 func TestSyncRecoversCompleteEntryAfterCutOffLineAcrossJSONLParsers(t *testing.T) {
@@ -495,9 +497,99 @@ func TestSyncRecoversCompleteEntryAfterCutOffLineAcrossJSONLParsers(t *testing.T
 		assert.Equal(t, "First prompt", msgs[0].Content)
 		assert.Equal(t, "Recovered second prompt", msgs[1].Content)
 	})
+
+	t.Run("copilot_recovered_header_retains_metadata_without_changing_id", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name     string
+			fileName string
+			headerID string
+			wantID   string
+		}{
+			{
+				name:     "matching_filename_id",
+				fileName: "cop-hdr-match.jsonl",
+				headerID: "cop-hdr-match",
+				wantID:   "copilot:cop-hdr-match",
+			},
+			{
+				name:     "renamed_transcript",
+				fileName: "cop-hdr-renamed.jsonl",
+				headerID: "cop-hdr-original",
+				wantID:   "copilot:cop-hdr-renamed",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				stateDir := filepath.Join(root, "session-state")
+				require.NoError(t, os.MkdirAll(stateDir, 0o755))
+				path := filepath.Join(stateDir, tc.fileName)
+				require.NoError(t, os.WriteFile(path, []byte(
+					`{"type":"broken","text":"cut{"type":"session.start","timestamp":"2026-06-01T09:00:00Z","data":{"sessionId":"`+tc.headerID+`","context":{"cwd":"/workspace/project-alpha","branch":"feat/header"}}}`+
+						`{"type":"user.message","timestamp":"2026-06-01T09:05:00Z","data":{"content":"Prompt after recovered header"}}`+"\n",
+				), 0o644))
+
+				archive := dbtest.OpenTestDB(t)
+				engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}},
+					Machine:   "local",
+				})
+				t.Cleanup(engine.Close)
+
+				require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+				sess, err := archive.GetSessionFull(t.Context(), tc.wantID)
+				require.NoError(t, err)
+				require.NotNil(t, sess)
+				assert.Equal(t, "project_alpha", sess.Project)
+				assert.Equal(t, "/workspace/project-alpha", sess.Cwd)
+				require.NotNil(t, sess.StartedAt)
+				assert.Equal(t, "2026-06-01T09:00:00Z", *sess.StartedAt)
+				msgs, err := archive.GetAllMessages(t.Context(), tc.wantID)
+				require.NoError(t, err)
+				require.Len(t, msgs, 1)
+				assert.Equal(t, "Prompt after recovered header", msgs[0].Content)
+			})
+		}
+	})
+
+	t.Run("grok_updates_recovers_final_usage_without_trailing_newline", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		sessID := "019f6000-0000-7000-8000-000000000100"
+		sessDir := filepath.Join(root, "%2Fworkspace%2Fproject-a", sessID)
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(sessDir, "summary.json"), []byte(`{
+			"info": {"id": "`+sessID+`", "cwd": "/workspace/project-a"},
+			"created_at": "2026-10-01T10:00:00Z",
+			"updated_at": "2026-10-01T10:00:10Z",
+			"chat_format_version": 1
+		}`), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(sessDir, "chat_history.jsonl"), []byte(
+			`{"type":"user","content":[{"type":"text","text":"Hello Grok"}],"prompt_index":0}`+"\n"+
+				`{"type":"assistant","content":"Done","model_id":"grok-4.5"}`+"\n",
+		), 0o644))
+		// No trailing newline on the damaged final usage update line.
+		require.NoError(t, os.WriteFile(filepath.Join(sessDir, "updates.jsonl"), []byte(
+			`{"cut":"bad{"timestamp":1779012010,"params":{"update":{"sessionUpdate":"usage_update","prompt_id":"p1","usage":{"model":"grok-4.5","inputTokens":100,"outputTokens":250}}}}`,
+		), 0o644))
+
+		archive := dbtest.OpenTestDB(t)
+		engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}},
+			Machine:   "local",
+		})
+		t.Cleanup(engine.Close)
+
+		require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+		sess, err := archive.GetSessionFull(t.Context(), "grok:"+sessID)
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		assert.Equal(t, 250, sess.TotalOutputTokens)
+	})
 }
 
-func TestScopedUpgrade300RecoversIncrementalDamagedAndSkipsCleanClaude(t *testing.T) {
+func TestScopedUpgrade296RecoversIncrementalDamagedAndSkipsCleanProviders(t *testing.T) {
 	t.Parallel()
 
 	claudeRoot := t.TempDir()
@@ -522,6 +614,13 @@ func TestScopedUpgrade300RecoversIncrementalDamagedAndSkipsCleanClaude(t *testin
 	openClaudeRoot := t.TempDir()
 	ocProj := filepath.Join(openClaudeRoot, "-workspace-project-a")
 	require.NoError(t, os.MkdirAll(ocProj, 0o755))
+	ocCleanID := "66661111-1111-4111-8111-111111111111"
+	ocCleanPath := filepath.Join(ocProj, ocCleanID+".jsonl")
+	require.NoError(t, os.WriteFile(ocCleanPath, []byte(
+		`{"type":"user","uuid":"u1","sessionId":"`+ocCleanID+`","cwd":"/workspace/project-a","timestamp":"2026-10-01T10:00:00Z","message":{"role":"user","content":"Clean OpenClaude on disk"}}`+"\n"+
+			`{"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":"`+ocCleanID+`","cwd":"/workspace/project-a","timestamp":"2026-10-01T10:00:01Z","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Clean OpenClaude reply"}]}}`+"\n",
+	), 0o644))
+
 	ocID := "77771111-1111-4111-8111-111111111111"
 	ocPath := filepath.Join(ocProj, ocID+".jsonl")
 	require.NoError(t, os.WriteFile(ocPath, []byte(
@@ -529,23 +628,46 @@ func TestScopedUpgrade300RecoversIncrementalDamagedAndSkipsCleanClaude(t *testin
 	), 0o644))
 	ocStat, err := os.Stat(ocPath)
 	require.NoError(t, err)
+	ocProv, ok := providers.New(parser.AgentOpenClaude, parser.ProviderConfig{Roots: []string{openClaudeRoot}})
+	require.True(t, ok)
+	ocSrc, found, err := ocProv.FindSource(t.Context(), parser.FindSourceRequest{StoredFilePath: ocPath})
+	require.NoError(t, err)
+	require.True(t, found)
+	ocFP, err := ocProv.Fingerprint(t.Context(), ocSrc)
+	require.NoError(t, err)
+	ocSkipKey := sourcefile.ProviderProcessCacheKey(
+		parser.DiscoveredFile{Path: ocPath, Agent: parser.AgentOpenClaude},
+		ocSrc,
+		ocFP,
+		ocProv.Capabilities().Sync,
+	)
 
 	dbPath := filepath.Join(t.TempDir(), "archive.db")
 	core, err := db.Open(t.Context(), dbPath)
 	require.NoError(t, err)
 	archive, err := archivedb.Wrap(core, nil)
 	require.NoError(t, err)
+	// Seed the real provider-qualified skip cache entry and verify it suppresses
+	// parsing before the scoped upgrade invalidates skipped_files.
+	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO skipped_files (file_path, file_mtime) VALUES (?, ?)`, ocSkipKey, ocStat.ModTime().UnixNano())
+		return err
+	}))
 	engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {claudeRoot},
+			parser.AgentClaude:     {claudeRoot},
+			parser.AgentOpenClaude: {openClaudeRoot},
 		},
 		Machine: "local",
 	})
-	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
+	skippedBefore, err := archive.GetSessionFull(t.Context(), "openclaude:"+ocID)
+	require.NoError(t, err)
+	require.Nil(t, skippedBefore, "seeded skip cache key must suppress parsing prior to upgrade")
 	engine.Close()
 
 	// Simulate a version 294 archive where:
-	// - clean Claude session holds archived content that must not be reparsed;
+	// - clean Claude and OpenClaude sessions hold archived content that must not be reparsed;
 	// - damaged Claude session missed a damaged line during incremental sync
 	//   and kept parser_malformed_lines = 0 and is_truncated = 0;
 	// - OpenClaude cached a damaged single-line file in skipped_files.
@@ -559,16 +681,18 @@ func TestScopedUpgrade300RecoversIncrementalDamagedAndSkipsCleanClaude(t *testin
 		if _, err := tx.ExecContext(t.Context(), `UPDATE messages SET content = 'Saved clean prompt' WHERE session_id = ? AND ordinal = 0`, cleanID); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(t.Context(), `UPDATE messages SET content = 'Saved clean OpenClaude' WHERE session_id = ? AND ordinal = 0`, "openclaude:"+ocCleanID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(t.Context(), `DELETE FROM messages WHERE session_id = ? AND ordinal = 1`, damagedID); err != nil {
 			return err
 		}
-		skipKey := ocPath + db.ProviderAgentSkipMarker + string(parser.AgentOpenClaude)
-		_, err := tx.ExecContext(t.Context(), `INSERT INTO skipped_files (file_path, file_mtime) VALUES (?, ?)`, skipKey, ocStat.ModTime().UnixNano())
+		_, err := tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO skipped_files (file_path, file_mtime) VALUES (?, ?)`, ocSkipKey, ocStat.ModTime().UnixNano())
 		return err
 	}))
 	require.NoError(t, archive.Close())
 
-	// Reopen at current DataVersion to exercise the real v294->v300 upgrade.
+	// Reopen at current DataVersion to exercise the real v294->v296 upgrade.
 	reopenedCore, err := db.Open(t.Context(), dbPath)
 	require.NoError(t, err)
 	reopened, err := archivedb.Wrap(reopenedCore, nil)
@@ -586,12 +710,18 @@ func TestScopedUpgrade300RecoversIncrementalDamagedAndSkipsCleanClaude(t *testin
 	stats := reopenedEngine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 0, stats.Failed)
 
-	// Clean Claude session must be stamped current without reparsing.
+	// Clean Claude and OpenClaude sessions must be stamped current without reparsing.
 	cleanMsgs, err := reopened.GetAllMessages(t.Context(), cleanID)
 	require.NoError(t, err)
 	require.Len(t, cleanMsgs, 2)
 	assert.Equal(t, "Saved clean prompt", cleanMsgs[0].Content)
 	assert.Equal(t, db.DataVersion, reopened.GetSessionDataVersion(t.Context(), cleanID))
+
+	ocCleanMsgs, err := reopened.GetAllMessages(t.Context(), "openclaude:"+ocCleanID)
+	require.NoError(t, err)
+	require.Len(t, ocCleanMsgs, 2)
+	assert.Equal(t, "Saved clean OpenClaude", ocCleanMsgs[0].Content)
+	assert.Equal(t, db.DataVersion, reopened.GetSessionDataVersion(t.Context(), "openclaude:"+ocCleanID))
 
 	// Damaged Claude session (even with 0 malformed lines from v294
 	// incremental sync) must reparse and recover the trailing prompt.

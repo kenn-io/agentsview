@@ -332,8 +332,10 @@ func RecoverTrailingJSONObjectsBytes(line []byte) [][]byte {
 		if len(prefix) > 0 {
 			switch prefix[len(prefix)-1] {
 			case ':', '[', ',':
-				rest = nil
-				continue
+				if !endsInsideInterruptedJSONString(prefix) {
+					rest = nil
+					continue
+				}
 			}
 		}
 		cand := rest[start:]
@@ -379,6 +381,58 @@ func truncatedJSONPrefixOffset(data []byte) (truncated bool, errOff int64) {
 			return false, dec.InputOffset()
 		}
 	}
+}
+
+// endsInsideInterruptedJSONString reports whether prefix ends inside an
+// unclosed JSON string literal rather than at a structural delimiter (':',
+// '[', or ','). When an earlier interrupted write precedes another truncated
+// object on the same line, it resynchronizes at subsequent '{' boundaries up
+// to a small constant bound so nested-object protection holds in O(N) time.
+func endsInsideInterruptedJSONString(prefix []byte) bool {
+	sub := prefix
+	for range 8 {
+		dec := jsontext.NewDecoder(
+			bytes.NewReader(sub),
+			jsontext.AllowDuplicateNames(true),
+			jsontext.AllowInvalidUTF8(true),
+		)
+		resynced := false
+		for {
+			kind := dec.PeekKind()
+			_, err := dec.ReadToken()
+			if err == nil {
+				continue
+			}
+			if errors.Is(err, io.ErrUnexpectedEOF) {
+				return kind == '"'
+			}
+			if errors.Is(err, io.EOF) {
+				return false
+			}
+			errOff := int(dec.InputOffset())
+			next := -1
+			if errOff > 0 && errOff <= len(sub) {
+				if lb := bytes.LastIndexByte(sub[:errOff], '{'); lb > 0 {
+					next = lb
+				}
+			}
+			if next < 0 && errOff < len(sub) {
+				if nb := bytes.IndexByte(sub[errOff:], '{'); nb >= 0 {
+					next = errOff + nb
+				}
+			}
+			if next <= 0 {
+				return false
+			}
+			sub = sub[next:]
+			resynced = true
+			break
+		}
+		if !resynced {
+			return false
+		}
+	}
+	return false
 }
 
 // RecoverTrailingJSONObjects is the string counterpart of
@@ -447,6 +501,31 @@ func ReadJSONLFrom(
 func ReadJSONLFromCounting(
 	ctx context.Context, path string, offset, limit int64, fn func(line string),
 ) (consumed int64, skipped int, err error) {
+	return readJSONLFromCounting(ctx, path, offset, limit, false, fn)
+}
+
+// ReadJSONLFull scans a complete JSONL file from offset 0, recovering complete
+// trailing JSON objects from damaged lines even when the final line lacks a
+// trailing newline. Use ReadJSONLFrom when incremental resume offsets matter.
+func ReadJSONLFull(
+	ctx context.Context, path string, fn func(line string),
+) error {
+	_, _, err := readJSONLFromCounting(ctx, path, 0, 0, true, fn)
+	return err
+}
+
+// ReadJSONLFullCounting is ReadJSONLFull with skipped-oversized-line reporting.
+func ReadJSONLFullCounting(
+	ctx context.Context, path string, fn func(line string),
+) (skipped int, err error) {
+	_, skipped, err = readJSONLFromCounting(ctx, path, 0, 0, true, fn)
+	return skipped, err
+}
+
+func readJSONLFromCounting(
+	ctx context.Context, path string, offset, limit int64,
+	recoverUnterminatedEOF bool, fn func(line string),
+) (consumed int64, skipped int, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, 0, fmt.Errorf("open %s: %w", path, err)
@@ -474,12 +553,14 @@ func ReadJSONLFromCounting(
 			// Track offset through last valid JSON line
 			// so partial lines at EOF are not skipped.
 			consumed = lr.BytesRead
-		} else if lr.Terminated {
+		} else if lr.Terminated || recoverUnterminatedEOF {
 			if recovered := RecoverTrailingJSONObjects(line); len(recovered) > 0 {
 				for _, rec := range recovered {
 					fn(rec)
 				}
-				consumed = lr.BytesRead
+				if lr.Terminated {
+					consumed = lr.BytesRead
+				}
 			}
 		}
 	}

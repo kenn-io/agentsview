@@ -138,13 +138,10 @@ func (c *copilotSourceCache) transcript(ctx context.Context, path string, info o
 			}
 		}
 		for _, line := range lineBatch {
-			if recoveredLine && gjson.Get(line, "type").Str == copilotEventSessionStart {
-				continue
-			}
 			if started.IsZero() {
 				started = parser.ParseTimestamp(gjson.Get(line, "timestamp").Str)
 			}
-			if gjson.Get(line, "type").Str == copilotEventSessionStart {
+			if !recoveredLine && gjson.Get(line, "type").Str == copilotEventSessionStart {
 				if id := gjson.Get(line, "data.sessionId").Str; id != "" {
 					sessionID = id
 				}
