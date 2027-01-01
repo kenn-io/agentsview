@@ -319,7 +319,7 @@ describe("MessagesStore", () => {
     expect(messages.activeSessionToken).toBe("rev-1");
   });
 
-  it("shows find as loading, not as having no results, while a reread runs", async () => {
+  it("keeps find's status unchanged while a reread runs with no matches", async () => {
     await setupSession("s1", 1, [makeMessage(0)]);
     const view = reactiveView({
       selectedOrdinal: null,
@@ -330,34 +330,17 @@ describe("MessagesStore", () => {
     const search = new InSessionSearchStore(messages, view);
     onTestFinished(() => search.destroy());
     search.open();
-    search.query = "edited";
+    search.query = "absent";
     await vi.waitFor(() => expect(search.isActive).toBe(true));
-    expect(search.loadingHistory).toBe(false);
 
     const read = createDeferred<MessagesResponse>();
     api.getSession.mockResolvedValue(makeSession("s1", 2));
     api.getMessages.mockReturnValue(read.promise);
     const reread = messages.reload();
     await vi.waitFor(() => expect(api.getMessages).toHaveBeenCalledTimes(2));
-    expect(search.total).toBe(0);
-    expect(search.loadingHistory).toBe(true);
-
-    read.resolve(makeMessagesResponse([{ ...makeMessage(0), content: "edited" }, makeMessage(1)]));
+    expect(search.loadingHistory).toBe(false);
+    read.resolve(makeMessagesResponse([makeMessage(1)]));
     await reread;
-    await vi.waitFor(() => expect(search.total).toBe(1));
-    expect(search.loadingHistory).toBe(false);
-
-    // An empty search box has nothing to wait for.
-    search.query = "";
-    await vi.waitFor(() => expect(search.isActive).toBe(false));
-    const second = createDeferred<MessagesResponse>();
-    api.getSession.mockResolvedValue(makeSession("s1", 3));
-    api.getMessages.mockReturnValue(second.promise);
-    const again = messages.reload();
-    await vi.waitFor(() => expect(messages.reloading).toBe(true));
-    expect(search.loadingHistory).toBe(false);
-    second.resolve(makeMessagesResponse([makeMessage(2)]));
-    await again;
   });
 
   it("keeps a partial first-load failure through session search until Retry reloads", async () => {

@@ -12,7 +12,6 @@ vi.mock("./messages.svelte.js", () => ({
     loading: false,
     hasOlder: false,
     loadingOlder: false,
-    reloading: false,
     ensureOrdinalLoaded: vi.fn().mockResolvedValue(undefined),
   },
 }));
@@ -57,7 +56,6 @@ function setup(items = [message(0, "needle needle"), message(2, "needle")]) {
     loading: false,
     hasOlder: false,
     loadingOlder: false,
-    reloading: false,
     ensureOrdinalLoaded,
   });
   const selectOrdinal = vi.fn((ordinal: number) => {

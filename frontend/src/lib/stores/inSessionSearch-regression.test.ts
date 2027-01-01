@@ -12,7 +12,6 @@ vi.mock("./messages.svelte.js", () => ({
     loading: false,
     hasOlder: false,
     loadingOlder: false,
-    reloading: false,
     ensureOrdinalLoaded: vi.fn().mockResolvedValue(undefined),
   },
 }));
@@ -55,7 +54,6 @@ function setup() {
     loading: false,
     hasOlder: false,
     loadingOlder: false,
-    reloading: false,
     ensureOrdinalLoaded,
   });
   const view = reactiveView({
