@@ -2552,7 +2552,7 @@ func TestRunRemoteSyncRequestLocksOnlyDuringRemoteWrites(t *testing.T) {
 				require.NoError(t, localWrite(), "local work can run during transfer")
 				release, err := syncpkg.HoldWriteTurn(ctx)
 				require.NoError(t, err)
-				assert.ErrorIs(t, localWrite(), syncpkg.ErrSyncInProgress)
+				require.ErrorIs(t, localWrite(), syncpkg.ErrSyncInProgress)
 				release()
 				assert.NoError(t, localWrite(), "local work can run between batches")
 				return remotesync.SyncStats{}, nil

@@ -1933,6 +1933,7 @@ func cancelAfterMirrorWrites(t *testing.T, hs RemoteSync) SyncStats {
 }
 
 func TestHTTPMirrorResumesCommittedSources(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"exact", "provider", "full", "overflow"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
