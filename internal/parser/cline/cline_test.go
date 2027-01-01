@@ -1745,3 +1745,30 @@ func TestClineImagePrompt(t *testing.T) {
 	assert.Empty(t, results[0].Content)
 	require.Len(t, results[0].ToolResults, 1)
 }
+
+func TestClineToolCallSanitizesDamagedRawJSON(t *testing.T) {
+	t.Parallel()
+
+	raw := []clineRawMessage{
+		{
+			Role: "assistant",
+			Content: []clineRawBlock{
+				{Type: "tool_use", ID: "t1", Name: "bash", Input: jsontext.Value(`{"cmd":"echo ` + "\xff" + ` \ud83d"}`)},
+				{Type: "tool_use", ID: "t2", Name: "read", Input: jsontext.Value(`{"path": "a.go"}`)},
+			},
+		},
+		{
+			Role: "user",
+			Content: []clineRawBlock{
+				{Type: "tool_result", ToolUseID: "t1", Content: jsontext.Value(`"out ` + "\xff" + ` \ud83d"`)},
+			},
+		},
+	}
+	msgs, _, _ := parseClineRawMessages(t.Context(), raw, "", "")
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[0].ToolCalls, 2)
+	assert.Equal(t, `{"cmd":"echo `+"\ufffd"+` `+"\ufffd"+`"}`, msgs[0].ToolCalls[0].InputJSON)
+	assert.Equal(t, `{"path": "a.go"}`, msgs[0].ToolCalls[1].InputJSON)
+	require.Len(t, msgs[1].ToolResults, 1)
+	assert.Equal(t, `"out `+"\ufffd"+` `+"\ufffd"+`"`, msgs[1].ToolResults[0].ContentRaw)
+}

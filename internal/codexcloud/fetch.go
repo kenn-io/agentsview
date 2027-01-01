@@ -94,6 +94,12 @@ func fetchThreadPaged(
 	next := st
 	var records []mirror.Record
 	if len(listing) > 0 {
+		var metaID struct {
+			ID jsonutil.StrictString `json:"id"`
+		}
+		if err := jsonutil.Unmarshal(listing, &metaID); err != nil {
+			return fetchResult{}, fmt.Errorf("%w: invalid thread identifier: %w", ErrProtocolChange, err)
+		}
 		records = append(records, mirror.Record{Kind: mirror.KindThread, FetchedAt: now, Data: listing})
 		var meta mirror.Thread
 		if err := jsonutil.Unmarshal(listing, &meta); err != nil {
@@ -124,6 +130,12 @@ func fetchThreadPaged(
 	}
 	turns := make([]TurnState, 0, len(turnRecords))
 	for _, raw := range turnRecords {
+		var turnID struct {
+			ID jsonutil.StrictString `json:"id"`
+		}
+		if err := jsonutil.Unmarshal(raw, &turnID); err != nil || turnID.ID == "" {
+			return fetchResult{}, fmt.Errorf("%w: invalid turn identifier", ErrProtocolChange)
+		}
 		var turn mirror.Turn
 		if err := jsonutil.Unmarshal(raw, &turn); err != nil || turn.ID == "" {
 			return fetchResult{}, fmt.Errorf("%w: unreadable turn record", ErrProtocolChange)
@@ -143,6 +155,16 @@ func fetchThreadPaged(
 			return fetchResult{}, err
 		}
 		for _, raw := range rows {
+			var rowIDs struct {
+				ID     jsonutil.StrictString `json:"id"`
+				TurnID jsonutil.StrictString `json:"turnId"`
+				Item   struct {
+					ID jsonutil.StrictString `json:"id"`
+				} `json:"item"`
+			}
+			if err := jsonutil.Unmarshal(raw, &rowIDs); err != nil {
+				return fetchResult{}, fmt.Errorf("%w: invalid item identifier: %w", ErrProtocolChange, err)
+			}
 			var row mirror.ItemRecord
 			if err := jsonutil.Unmarshal(raw, &row); err != nil {
 				return fetchResult{}, fmt.Errorf("%w: unreadable item record: %w", ErrProtocolChange, err)
@@ -200,8 +222,10 @@ func listTurns(ctx context.Context, c *Conn, threadID, resumeTurnID string) ([]j
 		for _, raw := range page.Data {
 			turns = append(turns, raw)
 			if resumeTurnID != "" {
-				var turn mirror.Turn
-				if jsonutil.Unmarshal(raw, &turn) == nil && turn.ID == resumeTurnID {
+				var turn struct {
+					ID jsonutil.StrictString `json:"id"`
+				}
+				if jsonutil.Unmarshal(raw, &turn) == nil && string(turn.ID) == resumeTurnID {
 					slices.Reverse(turns)
 					return turns, nil
 				}

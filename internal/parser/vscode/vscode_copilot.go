@@ -205,6 +205,14 @@ func (p *vscodeCopilotProvider) parseSession(
 func ParseVSCodeCopilotData(
 	data []byte, path, project, machine string, agent parser.AgentType,
 ) (*parser.ParsedSession, []parser.ParsedMessage, error) {
+	var strictID struct {
+		SessionID jsonutil.StrictString `json:"sessionId"`
+	}
+	if err := jsonutil.Unmarshal(data, &strictID); err != nil {
+		return nil, nil, fmt.Errorf(
+			"unmarshal %s: invalid sessionId: %w", path, err,
+		)
+	}
 	var session VSCodeCopilotSession
 	if err := jsonutil.Unmarshal(data, &session); err != nil {
 		return nil, nil, fmt.Errorf(
@@ -840,6 +848,7 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 	reader := bufio.NewReaderSize(f, 64*1024)
 
 	var state any
+	sessionIDDamaged := false
 
 	for {
 		record, err := readVSCodeCopilotRecord(reader, hardRecordLimit)
@@ -856,6 +865,11 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 
 		switch op.Kind {
 		case 0: // Initial
+			var rawID struct {
+				SessionID jsontext.Value `json:"sessionId"`
+			}
+			sessionIDDamaged = jsonutil.Unmarshal(op.V, &rawID) == nil &&
+				rawID.SessionID.Kind() == '"' && !rawID.SessionID.IsValid()
 			if err := jsonutil.Unmarshal(op.V, &state); err != nil {
 				return nil, fmt.Errorf(
 					"jsonl initial: %w", err,
@@ -881,6 +895,9 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 			var val any
 			if err := jsonutil.Unmarshal(op.V, &val); err != nil {
 				continue
+			}
+			if len(keys) == 1 && keys[0] == "sessionId" {
+				sessionIDDamaged = op.V.Kind() == '"' && !op.V.IsValid()
 			}
 			if destination == vscodeCopilotDestinationExactResultDetails {
 				projectVSCodeCopilotResultDetails(val)
@@ -915,12 +932,18 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 				continue
 			}
 			keys := decodeJSONLKeys(op.K)
+			if len(keys) == 1 && keys[0] == "sessionId" {
+				sessionIDDamaged = false
+			}
 			jsonlDelete(state, keys)
 		}
 	}
 
 	if state == nil {
 		return nil, nil
+	}
+	if sessionIDDamaged {
+		return nil, fmt.Errorf("read %s: invalid UTF-8 or lone UTF-16 surrogate in sessionId", path)
 	}
 
 	return jsonutil.Marshal(state, json.Deterministic(true))

@@ -1692,3 +1692,38 @@ func TestVSCodeCopilotTerminalResults(t *testing.T) {
 		assert.Equal(t, tc.content, event.Content)
 	}
 }
+
+func TestParseVSCodeCopilotRejectsDamagedSessionID(t *testing.T) {
+	t.Parallel()
+
+	// JSON input with lone surrogate in sessionId must fail instead of colliding.
+	badJSON := []byte(`{"version":3,"sessionId":"sess-\ud83d","requests":[{"requestId":"r1","message":{"text":"hello"},"response":[{"value":"world"}]}]}`)
+	_, _, err := ParseVSCodeCopilotData(badJSON, "/tmp/chat-a.json", "proj", "local", parser.AgentVSCodeCopilot)
+	require.Error(t, err)
+
+	// Valid/missing sessionId with damaged message text still succeeds and falls back to filename.
+	okJSON := []byte(`{"version":3,"requests":[{"requestId":"r1","message":{"text":"hello \ud83d"},"response":[{"value":"world"}]}]}`)
+	sess, msgs, err := ParseVSCodeCopilotData(okJSON, "/tmp/chat-fallback.json", "proj", "local", parser.AgentVSCodeCopilot)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, "chat-fallback", sess.ID)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "hello \ufffd", msgs[0].Content)
+
+	// JSONL reconstruction rejects damaged sessionId in both initial and set ops.
+	dir := t.TempDir()
+	jsonlInitial := filepath.Join(dir, "bad-initial.jsonl")
+	require.NoError(t, os.WriteFile(jsonlInitial, []byte(
+		`{"kind":0,"v":{"version":3,"sessionId":"sess-\ud83d","requests":[{"requestId":"r1","message":{"text":"hi"},"response":[{"value":"ok"}]}]}}`+"\n",
+	), 0o644))
+	_, err = ReconstructJSONL(jsonlInitial)
+	require.Error(t, err)
+
+	jsonlSet := filepath.Join(dir, "bad-set.jsonl")
+	require.NoError(t, os.WriteFile(jsonlSet, []byte(
+		`{"kind":0,"v":{"version":3,"requests":[{"requestId":"r1","message":{"text":"hi \ud83d"},"response":[{"value":"ok"}]}]}}`+"\n"+
+			`{"kind":1,"k":["sessionId"],"v":"sess-\ud83e"}`+"\n",
+	), 0o644))
+	_, err = ReconstructJSONL(jsonlSet)
+	require.Error(t, err)
+}

@@ -3,8 +3,57 @@ package jsonutil
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"io"
+	"strings"
 )
+
+// StrictString decodes a JSON string (or null as "") while rejecting raw
+// invalid UTF-8 bytes and lone UTF-16 surrogates even inside a tolerant
+// jsonutil.Unmarshal call. Use it for identifiers where replacing distinct
+// damaged sequences with U+FFFD would cause collisions.
+type StrictString string
+
+// UnmarshalJSONFrom decodes a JSON string token and rejects invalid UTF-8 or
+// lone UTF-16 surrogates.
+func (s *StrictString) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	raw, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	if raw.Kind() == 'n' {
+		*s = ""
+		return nil
+	}
+	if raw.Kind() != '"' {
+		return fmt.Errorf("expected string, got %v", raw.Kind())
+	}
+	if !raw.IsValid() {
+		return fmt.Errorf("invalid UTF-8 or lone UTF-16 surrogate in identifier")
+	}
+	var out string
+	if err := Unmarshal(raw, &out); err != nil {
+		return err
+	}
+	*s = StrictString(out)
+	return nil
+}
+
+// SanitizeRawJSON returns raw as a trimmed JSON string, re-encoding through
+// tolerant Marshal only when raw contains invalid UTF-8 or lone UTF-16
+// surrogates so clean JSON preserves its original formatting.
+func SanitizeRawJSON(raw jsontext.Value) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	if raw.IsValid() {
+		return strings.TrimSpace(string(raw))
+	}
+	if sanitized, err := Marshal(raw); err == nil {
+		return strings.TrimSpace(string(sanitized))
+	}
+	return strings.TrimSpace(string(raw))
+}
 
 // Marshal encodes in as JSON while replacing invalid UTF-8 and lone UTF-16
 // surrogates inside strings or embedded jsontext.Value fields with U+FFFD.

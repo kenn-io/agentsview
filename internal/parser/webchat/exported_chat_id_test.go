@@ -62,3 +62,20 @@ func TestChatExportsSkipDamagedConversationIDs(t *testing.T) {
 		assert.Equal(t, want, ok, "%q", id)
 	}
 }
+
+func TestClaudeAIToolInputSanitizesDamagedBytesAndSurrogates(t *testing.T) {
+	t.Parallel()
+
+	raw := `{"uuid":"conv-tool","name":"tool chat","created_at":"2026-10-01T10:00:00Z","updated_at":"2026-10-01T10:00:01Z","current_leaf_message_uuid":"m2","chat_messages":[` +
+		`{"uuid":"m1","sender":"human","text":"run it","created_at":"2026-10-01T10:00:00Z"},` +
+		`{"uuid":"m2","parent_message_uuid":"m1","sender":"assistant","created_at":"2026-10-01T10:00:01Z","content":[` +
+		`{"type":"tool_use","id":"tu-1","name":"search","input":{"q":"x` + "\xff" + `y","e":"\ud83d"}},` +
+		`{"type":"tool_use","id":"tu-2","name":"clean","input":{"q": "ok"}}` +
+		`]}]}`
+	res, err := ParseClaudeAIDetail([]byte(raw))
+	require.NoError(t, err)
+	require.Len(t, res.Messages, 2)
+	require.Len(t, res.Messages[1].ToolCalls, 2)
+	assert.Equal(t, `{"q":"x`+"\ufffd"+`y","e":"`+"\ufffd"+`"}`, res.Messages[1].ToolCalls[0].InputJSON)
+	assert.Equal(t, `{"q": "ok"}`, res.Messages[1].ToolCalls[1].InputJSON)
+}

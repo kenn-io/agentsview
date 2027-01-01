@@ -249,7 +249,7 @@ func claudeAIToolCall(b claudeAIBlock) (parser.ParsedToolCall, bool) {
 	if b.Name == "" {
 		return parser.ParsedToolCall{}, false
 	}
-	input := strings.TrimSpace(string(b.Input))
+	input := jsonutil.SanitizeRawJSON(b.Input)
 	if input == "" || input == "null" {
 		input = "{}"
 	}

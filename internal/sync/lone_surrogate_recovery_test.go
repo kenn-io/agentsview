@@ -16,7 +16,9 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	syncengine "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 func copyCorpusWithSurrogate(
@@ -414,19 +416,45 @@ func TestScopedUpgrade296RecoversLoneSurrogatesAndSkipsCleanClaude(t *testing.T)
 	// - clean-session holds a sentinel saved prompt (must NOT be reparsed),
 	// - surrogate-session was archived without the broken reply (must be reparsed),
 	// - skipped-surrogate was cached in skipped_files with no session row (must be retried).
-	info, err := os.Stat(skippedPath)
+	claudeProvider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{
+		Roots:   []string{claudeRoot},
+		Machine: "local",
+	})
+	require.True(t, ok)
+	skippedRef, found, err := claudeProvider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: skippedPath})
 	require.NoError(t, err)
+	require.True(t, found)
+	skippedFP, err := claudeProvider.Fingerprint(ctx, skippedRef)
+	require.NoError(t, err)
+	skippedCacheKey := sourcefile.ProviderProcessCacheKey(
+		parser.DiscoveredFile{Path: skippedPath, Agent: parser.AgentClaude},
+		skippedRef,
+		skippedFP,
+		claudeProvider.Capabilities().Sync,
+	)
+
+	require.NoError(t, archive.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = 'skipped-surrogate'`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO skipped_files (file_path, file_mtime) VALUES (?, ?)`, skippedCacheKey, skippedFP.MTimeNS)
+		return err
+	}))
+
+	// Confirm the seeded skipped_files entry actually suppresses parsing before
+	// the upgrade so the post-upgrade recovery assertion proves retry behavior.
+	preUpgradeEng := syncengine.NewEngine(ctx, archive, cfg)
+	require.Zero(t, preUpgradeEng.SyncAll(ctx, nil).Failed)
+	preUpgradeEng.Close()
+	preSkippedMsgs, err := archive.GetAllMessages(ctx, "skipped-surrogate")
+	require.NoError(t, err)
+	require.Empty(t, preSkippedMsgs, "seeded skipped_files key must suppress parsing prior to upgrade")
+
 	require.NoError(t, archive.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE messages SET content = 'saved clean prompt' WHERE session_id = 'clean-session' AND ordinal = 0`); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = 'surrogate-session' AND ordinal = 1`); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = 'skipped-surrogate'`); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO skipped_files (file_path, file_mtime) VALUES (?, ?)`, skippedPath, info.ModTime().UnixNano()); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 294`); err != nil {

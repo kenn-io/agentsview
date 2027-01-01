@@ -72,3 +72,42 @@ func TestFetchThreadHandlesLoneUTF16SurrogateInWireItems(t *testing.T) {
 	require.NoError(t, jsonutil.Unmarshal(itemData, &decoded))
 	assert.Equal(t, "bad \ufffd surrogate", decoded.Item.Text)
 }
+
+func TestFetchThreadRejectsDamagedIdentifiers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("damaged_item_id", func(t *testing.T) {
+		t.Parallel()
+		host := codexcloudtest.NewHost(t)
+		threads := codexcloudtest.NewThreads()
+		threads.Set(codexcloudtest.Thread{
+			ID: "thread-bad-item",
+			Turns: []codexcloudtest.Turn{{
+				ID:          "turn-1",
+				Status:      "completed",
+				StartedAt:   ago(100),
+				CompletedAt: ago(10),
+			}},
+		})
+		host.ServeThreads(threads)
+		host.Handle("thread/items/list", func(jsontext.Value) (any, *codexcloudtest.Error) {
+			return jsontext.Value(`{"data":[{"id":"item-\ud83d","turnId":"turn-1","item":{"type":"agentMessage","id":"msg-1","text":"ok"}}],"nextCursor":null}`), nil
+		})
+
+		conn := listConn(t, host)
+		_, err := fetchThread(t.Context(), conn, "thread-bad-item", ThreadState{}, listingRecord("thread-bad-item", ago(10)), fetchNow)
+		require.ErrorIs(t, err, ErrProtocolChange)
+	})
+
+	t.Run("damaged_turn_id", func(t *testing.T) {
+		t.Parallel()
+		host := codexcloudtest.NewHost(t)
+		host.Handle("thread/turns/list", func(jsontext.Value) (any, *codexcloudtest.Error) {
+			return jsontext.Value(`{"data":[{"id":"turn-\ud83d","status":"completed","startedAt":100,"completedAt":110}],"nextCursor":null}`), nil
+		})
+
+		conn := listConn(t, host)
+		_, err := fetchThread(t.Context(), conn, "thread-bad-turn", ThreadState{}, listingRecord("thread-bad-turn", ago(10)), fetchNow)
+		require.ErrorIs(t, err, ErrProtocolChange)
+	})
+}

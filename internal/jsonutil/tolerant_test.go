@@ -51,3 +51,27 @@ func TestTolerantDecodingReplacesLoneSurrogates(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(marshaled), "before \ufffd after")
 }
+
+func TestStrictStringAndSanitizeRawJSON(t *testing.T) {
+	t.Parallel()
+
+	var ok struct {
+		ID   StrictString `json:"id"`
+		Null StrictString `json:"null_id"`
+	}
+	require.NoError(t, Unmarshal([]byte(`{"id":"ok-1","null_id":null}`), &ok))
+	assert.Equal(t, StrictString("ok-1"), ok.ID)
+	assert.Equal(t, StrictString(""), ok.Null)
+
+	for _, bad := range []string{`{"id":"bad-\ud83d"}`, "{\"id\":\"bad-\xff\"}"} {
+		var dst struct {
+			ID StrictString `json:"id"`
+		}
+		require.Error(t, Unmarshal([]byte(bad), &dst), "expected strict ID rejection for %q", bad)
+	}
+
+	// Clean JSON keeps its original formatting verbatim.
+	assert.Equal(t, `{"path": "foo.go"}`, SanitizeRawJSON(jsontext.Value(` {"path": "foo.go"} `)))
+	// Damaged bytes and lone surrogates are replaced with U+FFFD.
+	assert.Equal(t, `{"a":"x`+"\ufffd"+`y","b":"`+"\ufffd"+`"}`, SanitizeRawJSON(jsontext.Value(`{"a":"x`+"\xff"+`y","b":"\ud83d"}`)))
+}

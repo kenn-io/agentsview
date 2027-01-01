@@ -527,7 +527,7 @@ func parseClineRawMessages(
 					ToolUseID: block.ID,
 					ToolName:  block.Name,
 					Category:  parser.NormalizeToolCategory(block.Name),
-					InputJSON: string(block.Input),
+					InputJSON: jsonutil.SanitizeRawJSON(block.Input),
 				}
 				if block.Name == "skills" || block.Name == "skill" || block.Name == "Skill" {
 					var inputMap map[string]any
@@ -549,7 +549,7 @@ func parseClineRawMessages(
 				tr := parser.ParsedToolResult{
 					ToolUseID:     block.ToolUseID,
 					ContentLength: len(textContent),
-					ContentRaw:    string(block.Content),
+					ContentRaw:    jsonutil.SanitizeRawJSON(block.Content),
 				}
 				toolResults = append(toolResults, tr)
 
