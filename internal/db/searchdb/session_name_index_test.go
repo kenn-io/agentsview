@@ -227,3 +227,15 @@ func TestSearchSessionNameIndexBuildsInBackground(t *testing.T) {
 		})
 	}
 }
+
+func TestEmptySessionNameIndexUpgrade(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := coretest.OpenAt(t, path)
+	_, err := d.Writer().Exec(t.Context(), "UPDATE stats SET value='2:ready' WHERE key=?", db.SessionNameIndexStateKey)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	d = coretest.OpenDaemonArchive(t, path)
+	require.True(t, db.HasSessionNameIndex(t.Context(), d.Reader()))
+	require.Empty(t, coretest.ArchiveSchema(t, d)["table "+db.SessionNameIndexTable+"_retired_data"])
+}

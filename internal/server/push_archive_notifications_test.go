@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -55,6 +56,30 @@ func TestDaemonPushCopiesCommittedArchiveWithoutScanningSources(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, unrelated)
 	assert.FileExists(t, filepath.Join(f.claudeDir, "proj", "unrelated.jsonl"))
+}
+
+func TestDaemonPushFinishesPendingClaudeFastPricing(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newSyncRouteFixture(t)
+	engine := f.srv.syncEngineForLocal(ctx, f.db)
+	t.Cleanup(engine.Close)
+	coretest.InsertSession(t, f.db.DB, "fast", "project", func(s *db.Session) { s.Agent = "claude" })
+	coretest.InsertMessages(t, f.db.DB, db.Message{
+		SessionID: "fast", Role: "assistant", Model: "claude-opus-5-5",
+		TokenUsage: []byte(`{"speed":"fast","input_tokens":100}`),
+	})
+	_, err := f.db.Writer().Exec(ctx, `INSERT OR REPLACE INTO stats(key, value) VALUES (?, 0)`, db.ClaudeFastStatsKey)
+	require.NoError(t, err)
+	var copied []db.Message
+	err = f.srv.syncThenRunForPush(ctx, engine, f.db, pushSyncScope{noSourceSync: true}, nil, nil, func(bool) error {
+		var err error
+		copied, err = f.db.GetAllMessages(ctx, "fast")
+		return err
+	})
+	require.NoError(t, err)
+	require.Len(t, copied, 1)
+	assert.Equal(t, "anthropic-fast", copied[0].ProviderID)
 }
 
 func TestDaemonArchivePushDoesNotBypassRequiredRebuild(t *testing.T) {

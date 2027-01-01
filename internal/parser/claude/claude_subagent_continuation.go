@@ -454,6 +454,7 @@ func (p *claudeProvider) joinClaudeSubagentContinuations(
 			return nil, false, err
 		}
 		siblingOpts := opts
+		siblingOpts.snapshot = parser.SourceFingerprint{}
 		// Sibling lineage resolution is a project-level transcript concern; a
 		// sub-agent transcript has no replayed project sibling to resolve.
 		siblingOpts.siblingLineage = false

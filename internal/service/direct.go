@@ -805,7 +805,7 @@ func (b *directBackend) resolveSyncPaths(ctx context.Context, path string) (sess
 	if err != nil {
 		return "", "", fmt.Errorf("sync: classifying provider for path %q: %w", path, err)
 	}
-	if len(plan.Files) == 0 && len(plan.FallbackProviders) == 0 {
+	if !plan.RecognizesPath(sourcePath) {
 		return "", "", fmt.Errorf("sync: %w: %q is not a session transcript in a configured agent folder", ErrSessionNotFound, path)
 	}
 	return path, sourcePath, nil

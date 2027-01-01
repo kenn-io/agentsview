@@ -476,7 +476,7 @@ func (s *IncrementalState) FoldToolHealth(
 	next.Trailing = append([]ToolFact(nil), fullTail[newCut:]...)
 
 	// Failure count: flips plus appended failures.
-	failureDelta := 0
+	failureDelta := nestedCommandFailures(rows)
 	for _, f := range appended {
 		if IsFailure(f) {
 			failureDelta++

@@ -525,6 +525,16 @@ func (store *Source) GetProjectByAgentPath(ctx context.Context,
 	return project, true
 }
 
+// ProjectInputsByAgentPath returns the directory and branch from which
+// a single-session transcript's project can be derived again.
+func (store *Source) ProjectInputsByAgentPath(ctx context.Context, path, agent string) (cwd, branch string, ok bool) {
+	err := store.Reader().QueryRow(ctx, `
+		SELECT cwd, git_branch FROM sessions
+		WHERE file_path = ? AND agent = ? AND deleted_at IS NULL AND source_missing_at IS NULL
+		ORDER BY file_mtime DESC LIMIT 1`, path, agent).Scan(&cwd, &branch)
+	return cwd, branch, err == nil
+}
+
 // GetSourceRepairStateByPath returns the newest active session's project and
 // file metadata plus the minimum active parser data version for one source
 // path. It combines the lightweight self-healing checks used by hot sync paths

@@ -86,7 +86,7 @@ func TestSyncChangedPathPlanDoesNotTombstonePendingDeletion(t *testing.T) {
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "remote", Ephemeral: true})
 	t.Cleanup(engine.Close)
 	plan := ChangedPathPlan{attribution: map[string]changedPathAttribution{
-		deletedPath: {provenIrrelevant: true},
+		deletedPath: {},
 	}}
 
 	result, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)

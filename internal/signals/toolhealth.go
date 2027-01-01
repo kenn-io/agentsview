@@ -62,17 +62,23 @@ func ComputeToolHealth(calls []ToolCallRow) ToolHealthSignals {
 	var s ToolHealthSignals
 
 	s.FailureSignalCount, s.ConsecutiveFailureMax = countFailures(ProviderCalls(calls))
-	// Codex reports nested failures separately. Successful commands are
-	// absent from this stream, so it cannot establish a streak or retry.
-	for _, call := range calls {
-		if call.SourceSubtype == parser.SourceSubtypeCodexCommandFailure {
-			s.FailureSignalCount++
-		}
-	}
+	s.FailureSignalCount += nestedCommandFailures(calls)
 	s.RetryCount = countRetries(calls)
 	s.EditChurnCount = countEditChurn(calls)
 
 	return s
+}
+
+func nestedCommandFailures(calls []ToolCallRow) int {
+	// Codex reports nested failures separately. Successful commands are
+	// absent from this stream, so it cannot establish a streak or retry.
+	count := 0
+	for _, call := range calls {
+		if call.SourceSubtype == parser.SourceSubtypeCodexCommandFailure {
+			count++
+		}
+	}
+	return count
 }
 
 // IsFailure returns true when a tool call represents a failure,
