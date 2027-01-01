@@ -428,7 +428,9 @@ describe("SyncStore.loadStats", () => {
 
   it("keeps newer totals when an earlier request for the same filters finishes last", async () => {
     const pending = Promise.withResolvers<{ session_count: number }>();
-    api.getStats.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ session_count: 1200 });
+    api.getStats
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ session_count: 1200 });
 
     const older = sync.loadStats();
     await sync.loadStats();
