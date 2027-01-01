@@ -1444,7 +1444,8 @@ func (fp *Processor) ProcessProviderFile(
 		policy:          providerSemantics.UnchangedResults,
 		codexIdentities: sessionwrite.IsCodexFormatAgent(file.Agent) && stagedSink == nil,
 	}
-	if !fp.Writer.ForceParse && (file.Agent == parser.AgentClaude || sessionwrite.IsCodexFormatAgent(file.Agent)) {
+	conversation := file.Agent == parser.AgentAntigravityCLI || file.Agent == parser.AgentAntigravity
+	if !fp.Writer.ForceParse && (file.Agent == parser.AgentClaude || sessionwrite.IsCodexFormatAgent(file.Agent) || conversation) {
 		reason := incRes.FullParseReason
 		if reason == "" {
 			switch {
@@ -1456,6 +1457,16 @@ func (fp *Processor) ProcessProviderFile(
 				reason = "cwd filter changed"
 			case sourceForceReplace:
 				reason = "subagent title changed"
+			case conversation:
+				stored, found := fp.Writer.DB.GetFileHashByAgentPath(ctx, fp.Writer.EffectiveSourcePath(file.Path), string(file.Agent))
+				switch {
+				case !found:
+					reason = "new conversation"
+				case stored != fingerprint.Hash:
+					reason = "conversation source changed"
+				default:
+					reason = "conversation metadata refresh"
+				}
 			}
 		}
 		if fp.Writer.ArchiveRebuildIndex != nil && reason == "no single stored session for source" {
