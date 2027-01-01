@@ -260,9 +260,7 @@ func TestV11UpgradeWithLateSessionPreservesFingerprintsAndFilingState(t *testing
 	}))
 	v11Snap := review.Snapshot{
 		Timezone: "UTC", RulesVersion: "friction-v11",
-		DigestSnapshot: friction.DigestSnapshot{
-			Date: date, SessionsScanned: 1, Signals: []friction.Signal{v11SigFiled, v11SigPaused},
-		},
+		Date: date, SessionsScanned: 1, Signals: []friction.Signal{v11SigFiled, v11SigPaused},
 	}
 	v11SnapJSON, err := review.EncodeSnapshot(v11Snap)
 	require.NoError(t, err)
