@@ -527,7 +527,7 @@ func Restore(ctx context.Context, path, snapshot, target string, integrityCheck 
 	defer func() { err = errors.Join(err, os.RemoveAll(scratch)) }()
 	staged := filepath.Join(scratch, "archive")
 	result, err = backup.Restore(ctx, repo, app{}, backup.RestoreOptions{
-		SnapshotID: snapshot, TargetDir: staged, SkipIntegrityCheck: true,
+		SnapshotID: snapshot, TargetDir: staged, SkipIntegrityCheck: true, AllowOmittedTables: true,
 		SQLiteOpener: backup.SQLiteOpenFunc(openSQLite), Progress: progress,
 	})
 	if err != nil {
@@ -536,18 +536,14 @@ func Restore(ctx context.Context, path, snapshot, target string, integrityCheck 
 	if err := checkDataVersion(ctx, result.DBPath); err != nil {
 		return nil, err
 	}
-	manifest, err := repo.LoadManifest(result.SnapshotID)
-	if err != nil {
-		return nil, err
-	}
 	report := func(stage backup.ProgressStage, final bool) {
 		if progress != nil {
 			progress(backup.ProgressEvent{Stage: stage, Final: final})
 		}
 	}
 	// A snapshot without omitted tables is already an exact copy.
-	if len(manifest.OmittedTables) > 0 {
-		if err := finishDatabase(ctx, result, manifest.OmittedTables, report); err != nil {
+	if len(result.OmittedTables) > 0 {
+		if err := finishDatabase(ctx, result, report); err != nil {
 			return nil, err
 		}
 	}
@@ -574,7 +570,7 @@ func Restore(ctx context.Context, path, snapshot, target string, integrityCheck 
 
 // finishDatabase replaces the restored database, which has blank pages in place
 // of the search indexes, with a copy that has neither.
-func finishDatabase(ctx context.Context, restored *backup.RestoreResult, omitted []string, report func(stage backup.ProgressStage, final bool)) error {
+func finishDatabase(ctx context.Context, restored *backup.RestoreResult, report func(stage backup.ProgressStage, final bool)) error {
 	want, err := databaseStats(ctx, restored.DBPath)
 	if err != nil {
 		return err
@@ -586,7 +582,7 @@ func finishDatabase(ctx context.Context, restored *backup.RestoreResult, omitted
 	}
 	source.SetMaxOpenConns(1)
 	report(StageCompact, false)
-	err = db.CopyWithoutSearchIndexes(ctx, source, omitted, compact)
+	err = db.CopyWithoutSearchIndexes(ctx, source, restored.OmittedTables, compact)
 	if err = errors.Join(err, source.Close()); err != nil {
 		return err
 	}
