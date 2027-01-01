@@ -146,7 +146,7 @@ func TestCodexThreadWatchRecoversAfterNotificationFailure(t *testing.T) {
 }
 
 func TestCodexThreadWatchReclaimsWatchesClosedByMissingParent(t *testing.T) {
-	t.Parallel()
+	// Run serially because the retained count includes watches from every test.
 	factory, cfg, source := codexForkInventoryFixture(t, 0)
 	require.NoError(t, os.Remove(filepath.Join(cfg.Roots[0], "rollout-2026-09-01T10-00-00-"+revertThread+".jsonl")))
 	retained := func(c require.TestingT) int {
