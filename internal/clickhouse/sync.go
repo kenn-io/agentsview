@@ -97,6 +97,9 @@ type pushHooks struct {
 	// its stale rows deleted, before the session rows (and fingerprints)
 	// land.
 	beforeSessionRows func(batch []db.Session) error
+	// beforeSnapshotInsert runs immediately before usage snapshot and session
+	// row insertion, after pre-publication ownership checks have passed.
+	beforeSnapshotInsert func(batch []db.Session) error
 	// beforeDeleteMirrorSessions runs right before deleteMirrorSessions issues
 	// its conditional DELETE mutations.
 	beforeDeleteMirrorSessions func(ids []string) error

@@ -1059,6 +1059,7 @@ func TestPushRechecksOwnershipBeforeBatchAndSessionPublication(t *testing.T) {
 			// Ensure schema exists before racing so syncB can push inside the hook.
 			require.NoError(t, syncA.EnsureSchema(ctx))
 			raced := false
+			var resB storage.PushResult
 			triggerRace := func(batch []db.Session) error {
 				if raced {
 					return nil
@@ -1066,7 +1067,8 @@ func TestPushRechecksOwnershipBeforeBatchAndSessionPublication(t *testing.T) {
 				for _, sess := range batch {
 					if sess.ID == fixtureAlphaID {
 						raced = true
-						_, err := syncB.Push(ctx, false, nil)
+						var err error
+						resB, err = syncB.Push(ctx, false, nil)
 						return err
 					}
 				}
@@ -1082,18 +1084,18 @@ func TestPushRechecksOwnershipBeforeBatchAndSessionPublication(t *testing.T) {
 			resA, err := syncA.Push(ctx, false, nil)
 			require.NoError(t, err)
 			require.True(t, raced)
-			assert.Equal(t, 1, resA.SkippedConflicts)
 
 			conn := chtest.Open(t, target.URL, target.Database)
 			var owner string
 			var msgCount int
 			require.NoError(t, conn.QueryRowContext(ctx,
 				"SELECT source_archive_id, message_count FROM sessions WHERE id = ?", fixtureAlphaID).Scan(&owner, &msgCount))
-			assert.Equal(t, syncB.archiveID, owner, "concurrent winner keeps session ownership")
-			assert.Equal(t, 4, msgCount)
-			assert.Equal(t, 1, chtest.Count(t, conn, usageSessionSnapshotTable,
-				"id = ? AND source_archive_id = ?", fixtureAlphaID, syncB.archiveID))
 			if tc.hookPhase == "batch" {
+				assert.Equal(t, 1, resA.SkippedConflicts)
+				assert.Equal(t, syncB.archiveID, owner, "concurrent winner keeps session ownership")
+				assert.Equal(t, 4, msgCount)
+				assert.Equal(t, 1, chtest.Count(t, conn, usageSessionSnapshotTable,
+					"id = ? AND source_archive_id = ?", fixtureAlphaID, syncB.archiveID))
 				assert.Equal(t, 4, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID),
 					"pre-batch recheck avoids writing dependent rows for conflicted session")
 				assert.Zero(t, chtest.Count(t, conn, "tool_calls", "session_id = ?", fixtureAlphaID),
@@ -1103,6 +1105,14 @@ func TestPushRechecksOwnershipBeforeBatchAndSessionPublication(t *testing.T) {
 					"SELECT count() FROM messages WHERE session_id = ? SETTINGS final = 0", fixtureAlphaID).Scan(&rawMsgs))
 				assert.Equal(t, 4, rawMsgs,
 					"pre-batch recheck must prevent inserting any raw message rows from archive A")
+			} else {
+				// Archive A established its write claim before inserting
+				// dependents, so archive B skips without writing dependents and
+				// archive A finishes with its complete transcript intact.
+				assert.Equal(t, 1, resB.SkippedConflicts)
+				assert.Equal(t, 0, resA.SkippedConflicts)
+				assert.Equal(t, syncA.archiveID, owner)
+				assert.Equal(t, msgCount, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID))
 			}
 		})
 	}
@@ -1349,25 +1359,17 @@ func TestPushConcurrentSameSessionDoesNotCorruptWinningTranscript(t *testing.T) 
 	t.Cleanup(func() { syncA.Close() })
 	require.NoError(t, syncB.EnsureSchema(ctx))
 
-	// Pause B right before session publication (after B wrote its 4 messages).
-	// While B is paused, let A write its 2 messages (at a higher push_version)
-	// and pause right before A publishes. Then let B resume first, then A.
+	// Pause B after its final pre-publication ownership check, immediately
+	// before usage snapshot and session row insertion. While B is paused, let A
+	// run its push; because B already holds the write claim, A skips without
+	// writing or deleting dependents, and B publishes all 4 messages intact.
 	bPaused := make(chan struct{})
 	bResume := make(chan struct{})
-	aPaused := make(chan struct{})
-	aResume := make(chan struct{})
 
 	syncB.hooks = &pushHooks{
-		beforeSessionRows: func([]db.Session) error {
+		beforeSnapshotInsert: func([]db.Session) error {
 			close(bPaused)
 			<-bResume
-			return nil
-		},
-	}
-	syncA.hooks = &pushHooks{
-		beforeSessionRows: func([]db.Session) error {
-			close(aPaused)
-			<-aResume
 			return nil
 		},
 	}
@@ -1383,23 +1385,217 @@ func TestPushConcurrentSameSessionDoesNotCorruptWinningTranscript(t *testing.T) 
 	}()
 	<-bPaused
 
-	aDone := make(chan pushOut, 1)
-	go func() {
-		r, e := syncA.Push(ctx, true, nil)
-		aDone <- pushOut{r, e}
-	}()
-	<-aPaused
+	resA, err := syncA.Push(ctx, true, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, resA.SkippedConflicts, "A must respect B's active write claim without deleting B's dependents")
 
-	// Resume B first (older push_version), then A (newer push_version).
 	close(bResume)
 	outB := <-bDone
 	require.NoError(t, outB.err)
-	assert.Equal(t, 1, outB.res.SkippedConflicts, "B must detect A's newer dependent rows and skip stale publication")
+	assert.Equal(t, 0, outB.res.SkippedConflicts)
 
+	conn := chtest.Open(t, target.URL, target.Database)
+	var owner string
+	var msgCount uint64
+	require.NoError(t, conn.QueryRowContext(ctx,
+		"SELECT source_archive_id, message_count FROM sessions WHERE id = ?", sharedID).Scan(&owner, &msgCount))
+	assert.Equal(t, syncB.archiveID, owner)
+	assert.Equal(t, uint64(4), msgCount)
+	assert.Equal(t, 4, chtest.Count(t, conn, "messages", "session_id = ?", sharedID),
+		"stored transcript must match the winning session's message count")
+}
+
+func TestPushFullRecoveryCleansHardDeletedOrphansAfterInterruptedFirstPush(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		full bool
+	}{
+		{name: "auto resume", full: false},
+		{name: "explicit full", full: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			dsn, database := chtest.FreshDatabase(t)
+			target := Target{URL: dsn, Database: database}
+			local := dbtest.OpenTestDB(t)
+
+			const orphanID = "first-push-orphan-sess"
+			_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+				Session: db.Session{
+					ID:               orphanID,
+					Project:          "alpha",
+					Machine:          "test-machine",
+					Agent:            "claude",
+					MessageCount:     1,
+					UserMessageCount: 0,
+				},
+				Messages: []db.Message{{
+					SessionID:    orphanID,
+					Ordinal:      0,
+					Role:         "assistant",
+					Content:      "orphan reply",
+					Timestamp:    "2026-09-02T10:00:00Z",
+					HasToolUse:   true,
+					OutputTokens: 42,
+					TokenUsage:   []byte(`{"input_tokens":10,"output_tokens":42}`),
+					ToolCalls: []db.ToolCall{{
+						ToolUseID: "call-orphan-1",
+						ToolName:  "bash",
+						Category:  "Bash",
+						CallIndex: 0,
+					}},
+				}},
+				UsageEvents: []db.UsageEvent{{
+					SessionID:    orphanID,
+					Source:       "session",
+					Model:        "claude-sonnet-4-5",
+					OccurredAt:   "2026-09-02T10:00:00Z",
+					InputTokens:  10,
+					OutputTokens: 42,
+					DedupKey:     "orphan-first-ev-1",
+				}},
+				DataVersion:     1,
+				ReplaceMessages: true,
+			}})
+			require.NoError(t, err)
+			msgs, err := local.GetAllMessages(ctx, orphanID)
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			note := "pin on orphan"
+			_, err = local.PinMessage(ctx, orphanID, msgs[0].ID, &note)
+			require.NoError(t, err)
+
+			syncer := newTestSync(t, local, target, storage.PusherOptions{})
+			syncer.hooks = &pushHooks{
+				beforeSessionRows: func([]db.Session) error {
+					return errors.New("interrupted first push")
+				},
+			}
+			res1, err := syncer.Push(ctx, false, nil)
+			require.NoError(t, err)
+			assert.Equal(t, 1, res1.Errors)
+			syncer.hooks = nil
+
+			conn := chtest.Open(t, target.URL, target.Database)
+			require.Equal(t, 0, chtest.Count(t, conn, "sessions", "id = ?", orphanID))
+			require.Equal(t, 1, chtest.Count(t, conn, "messages", "session_id = ?", orphanID))
+			require.Equal(t, 1, chtest.Count(t, conn, "tool_calls", "session_id = ?", orphanID))
+			require.Equal(t, 1, chtest.Count(t, conn, "usage_events", "session_id = ?", orphanID))
+			require.Equal(t, 1, chtest.Count(t, conn, "pinned_messages", "session_id = ?", orphanID))
+
+			// Hard-delete locally, then run retry (auto-resume or --full).
+			require.NoError(t, local.DeleteSession(ctx, orphanID))
+			_, err = syncer.Push(ctx, tc.full, nil)
+			require.NoError(t, err)
+
+			assert.Equal(t, 0, chtest.Count(t, conn, "messages", "session_id = ?", orphanID))
+			assert.Equal(t, 0, chtest.Count(t, conn, "tool_calls", "session_id = ?", orphanID))
+			assert.Equal(t, 0, chtest.Count(t, conn, "usage_events", "session_id = ?", orphanID))
+			assert.Equal(t, 0, chtest.Count(t, conn, "usage_messages", "session_id = ?", orphanID))
+			assert.Equal(t, 0, chtest.Count(t, conn, "pinned_messages", "session_id = ?", orphanID))
+		})
+	}
+}
+
+func TestPushOrphanCleanupDoesNotDeleteAnotherArchivesInProgressTranscript(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dsn, database := chtest.FreshDatabase(t)
+	target := Target{URL: dsn, Database: database}
+
+	localA := dbtest.OpenTestDB(t)
+	_, err := localA.Writer().ExecContext(ctx,
+		`UPDATE archive_metadata SET value = ? WHERE key = ?`,
+		"archive-inprogress-a", db.ArchiveMetadataArchiveIDKey)
+	require.NoError(t, err)
+	localB := dbtest.OpenTestDB(t)
+	_, err = localB.Writer().ExecContext(ctx,
+		`UPDATE archive_metadata SET value = ? WHERE key = ?`,
+		"archive-deleter-b", db.ArchiveMetadataArchiveIDKey)
+	require.NoError(t, err)
+
+	// Complete initial push for B so B's subsequent push runs applyDeletionDelta.
+	const sharedID = "inprogress-shared-sess"
+	seedB := func() {
+		t.Helper()
+		_, err := localB.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+			Session: db.Session{
+				ID: "b-other-sess", Project: "alpha", Machine: "host-b", Agent: "claude",
+				MessageCount: 1, UserMessageCount: 1,
+			},
+			Messages: []db.Message{{
+				SessionID: "b-other-sess", Ordinal: 0, Role: "user", Content: "b baseline",
+				Timestamp: "2026-09-03T10:00:00Z",
+			}},
+			DataVersion:     1,
+			ReplaceMessages: true,
+		}})
+		require.NoError(t, err)
+	}
+	seedB()
+	syncB, err := New(ctx, target, localB, "host-b", storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { syncB.Close() })
+	_, err = syncB.Push(ctx, true, nil)
+	require.NoError(t, err)
+
+	// Put sharedID in localB and hard-delete it locally (creating a tombstone in B).
+	_, err = localB.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+		Session: db.Session{
+			ID: sharedID, Project: "alpha", Machine: "host-b", Agent: "claude",
+			MessageCount: 1, UserMessageCount: 1,
+		},
+		Messages: []db.Message{{
+			SessionID: sharedID, Ordinal: 0, Role: "user", Content: "b copy",
+			Timestamp: "2026-09-03T10:01:00Z",
+		}},
+		DataVersion:     1,
+		ReplaceMessages: true,
+	}})
+	require.NoError(t, err)
+	require.NoError(t, localB.DeleteSession(ctx, sharedID))
+
+	// Archive A has 2 messages for sharedID and pauses before session publication.
+	_, err = localA.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+		Session: db.Session{
+			ID: sharedID, Project: "alpha", Machine: "host-a", Agent: "claude",
+			MessageCount: 2, UserMessageCount: 1,
+		},
+		Messages: []db.Message{
+			{SessionID: sharedID, Ordinal: 0, Role: "user", Content: "a prompt", Timestamp: "2026-09-03T10:02:00Z"},
+			{SessionID: sharedID, Ordinal: 1, Role: "assistant", Content: "a reply", Timestamp: "2026-09-03T10:02:01Z"},
+		},
+		DataVersion:     1,
+		ReplaceMessages: true,
+	}})
+	require.NoError(t, err)
+
+	syncA := newTestSync(t, localA, target, storage.PusherOptions{})
+	aPaused := make(chan struct{})
+	aResume := make(chan struct{})
+	syncA.hooks = &pushHooks{
+		beforeSessionRows: func([]db.Session) error {
+			close(aPaused)
+			<-aResume
+			return nil
+		},
+	}
+	aErr := make(chan error, 1)
+	go func() {
+		_, e := syncA.Push(ctx, true, nil)
+		aErr <- e
+	}()
+	<-aPaused
+
+	// While A is mid-push, push B's hard-deletion of sharedID.
+	_, err = syncB.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	// Resume A; both of A's messages must survive and publish cleanly.
 	close(aResume)
-	outA := <-aDone
-	require.NoError(t, outA.err)
-	assert.Equal(t, 0, outA.res.SkippedConflicts)
+	require.NoError(t, <-aErr)
 
 	conn := chtest.Open(t, target.URL, target.Database)
 	var owner string
@@ -1409,7 +1605,7 @@ func TestPushConcurrentSameSessionDoesNotCorruptWinningTranscript(t *testing.T) 
 	assert.Equal(t, syncA.archiveID, owner)
 	assert.Equal(t, uint64(2), msgCount)
 	assert.Equal(t, 2, chtest.Count(t, conn, "messages", "session_id = ?", sharedID),
-		"stored transcript must match the winning session's message count")
+		"another archive's deletion must never remove an in-progress transcript")
 }
 
 func TestPushHardDeleteCleansOrphanedDependentsAfterInterruptedFirstPush(t *testing.T) {
