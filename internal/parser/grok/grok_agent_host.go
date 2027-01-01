@@ -6,22 +6,19 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/grokpb"
+	"google.golang.org/protobuf/proto"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/tidwall/gjson"
-	"google.golang.org/protobuf/proto"
-
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/grokpb"
 )
 
 const (
@@ -67,7 +64,7 @@ func ParseGrokAgentHostSession(
 	}
 
 	var meta grokAgentHostMeta
-	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return parser.ParseResult{}, fmt.Errorf("decode %s: %w", metaPath, err)
 	}
 

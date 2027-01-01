@@ -3,7 +3,6 @@ package forge
 import (
 	"context"
 	"database/sql"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -466,7 +465,7 @@ func forgeUsageJSON(usage gjson.Result) ([]byte, int, int, bool, bool, error) {
 	if completion.Exists() {
 		payload["output_tokens"] = int(completion.Int())
 	}
-	raw, err := json.Marshal(payload, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	raw, err := json.Marshal(payload, json.Deterministic(true))
 	if err != nil {
 		return nil, 0, 0, false, false, fmt.Errorf("encode forge token usage: %w", err)
 	}

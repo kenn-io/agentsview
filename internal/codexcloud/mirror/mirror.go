@@ -14,13 +14,13 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/zstdframe"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"time"
-
-	"go.kenn.io/agentsview/internal/zstdframe"
 )
 
 // Kind names what a record holds.
@@ -297,14 +297,14 @@ func decodeRange(ctx context.Context, f *os.File, from, end int64) ([]Record, er
 		return nil, fmt.Errorf("open mirror frames: %w", err)
 	}
 	defer decoder.Close()
-	values := jsontext.NewDecoder(decoder, jsontext.AllowInvalidUTF8(true))
+	values := jsonutil.NewDecoder(decoder)
 	var records []Record
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		var record Record
-		err := json.UnmarshalDecode(values, &record, jsontext.AllowInvalidUTF8(true))
+		err := jsonutil.UnmarshalDecode(values, &record)
 		if errors.Is(err, io.EOF) {
 			return records, nil
 		}

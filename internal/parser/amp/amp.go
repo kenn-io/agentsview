@@ -2,7 +2,6 @@ package amp
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -247,7 +246,7 @@ func applyAmpTokenUsage(msg *parser.ParsedMessage, usage gjson.Result) {
 		normalized["cache_creation_input_tokens"] = cacheCreation
 	}
 
-	j, err := json.Marshal(normalized, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	j, err := json.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}
@@ -417,7 +416,7 @@ func extractAmpToolResults(content gjson.Result) []parser.ParsedToolResult {
 			continue
 		}
 
-		quoted, err := json.Marshal(text, jsontext.AllowInvalidUTF8(true))
+		quoted, err := json.Marshal(text)
 		if err != nil {
 			continue
 		}

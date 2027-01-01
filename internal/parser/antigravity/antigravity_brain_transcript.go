@@ -1,7 +1,6 @@
 package antigravity
 
 import (
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -501,7 +500,7 @@ func fillAntigravityDBStepsFromBrain(
 			if output == "" {
 				continue
 			}
-			raw, err := json.Marshal(output, jsontext.AllowInvalidUTF8(true))
+			raw, err := json.Marshal(output)
 			if err == nil {
 				msg.ToolResults[0].ContentRaw = string(raw)
 				msg.ToolResults[0].ContentLength = len(output)

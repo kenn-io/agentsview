@@ -5,19 +5,18 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	_ "github.com/mattn/go-sqlite3"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"hash"
 	"hash/fnv"
 	"os"
 	"strconv"
 	"strings"
-
-	_ "github.com/mattn/go-sqlite3"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const (
@@ -558,7 +557,7 @@ func decodeShelleyMessage(
 
 	if r.llmData != "" {
 		var llm shelleyLLMMessage
-		if err := json.Unmarshal([]byte(r.llmData), &llm, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal([]byte(r.llmData), &llm); err != nil {
 			malformed = true
 		} else {
 			for _, c := range llm.Content {
@@ -604,7 +603,7 @@ func decodeShelleyMessage(
 	// User-typed text may live only in user_data for some message types.
 	if content == "" && len(toolCalls) == 0 && len(toolResults) == 0 {
 		content = shelleyUserDataText(r.userData)
-		if r.userData != "" && !jsontext.Value(r.userData).IsValid(jsontext.AllowInvalidUTF8(true)) {
+		if r.userData != "" && !jsonutil.IsValid([]byte(r.userData)) {
 			malformed = true
 		}
 	}
@@ -689,7 +688,7 @@ func shelleyUserDataText(userData string) string {
 		return ""
 	}
 	var raw any
-	if err := json.Unmarshal([]byte(userData), &raw, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal([]byte(userData), &raw); err != nil {
 		return ""
 	}
 	switch v := raw.(type) {
@@ -709,7 +708,7 @@ func shelleyUserDataText(userData string) string {
 // usage shape, so the caller can count the row as malformed.
 func applyShelleyUsage(msg *parser.ParsedMessage, usageData, convModel string) error {
 	var u shelleyUsage
-	if err := json.Unmarshal([]byte(usageData), &u, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal([]byte(usageData), &u); err != nil {
 		return err
 	}
 	context := shelleyTokenCount(u.InputTokens) +
@@ -761,7 +760,7 @@ func shelleyTokenCount(n jsontext.Value) int {
 	}
 	raw := string(n)
 	if n.Kind() == jsontext.KindString {
-		if err := json.Unmarshal(n, &raw, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal(n, &raw); err != nil {
 			return 0
 		}
 	}

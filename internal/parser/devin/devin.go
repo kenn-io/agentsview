@@ -7,15 +7,15 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/mattn/go-sqlite3"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/mattn/go-sqlite3"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 const devinDBFilename = "sessions.db"
@@ -715,7 +715,7 @@ func devinTokenUsageFromNodeMetrics(metrics gjson.Result) (
 	if hasCacheCreation {
 		payload["cache_creation_input_tokens"] = cacheCreation
 	}
-	raw, err := json.Marshal(payload, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	raw, err := json.Marshal(payload, json.Deterministic(true))
 	if err != nil {
 		return nil, 0, 0, false, false
 	}
@@ -788,11 +788,11 @@ func formatDevinDBToolCall(tc parser.ParsedToolCall) string {
 	block := map[string]any{"name": tc.ToolName}
 	if strings.TrimSpace(tc.InputJSON) != "" {
 		var input any
-		if json.Unmarshal([]byte(tc.InputJSON), &input, jsontext.AllowInvalidUTF8(true)) == nil {
+		if jsonutil.Unmarshal([]byte(tc.InputJSON), &input) == nil {
 			block["input"] = input
 		}
 	}
-	if raw, err := json.Marshal(block, jsontext.AllowInvalidUTF8(true)); err == nil {
+	if raw, err := json.Marshal(block); err == nil {
 		return strings.TrimSpace(parser.FormatToolUse(gjson.ParseBytes(raw)))
 	}
 	return ""
@@ -1069,7 +1069,7 @@ func devinTokenUsageFromMetrics(metrics gjson.Result) (
 	if hasCached {
 		payload["cache_read_input_tokens"] = cached
 	}
-	raw, err := json.Marshal(payload, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	raw, err := json.Marshal(payload, json.Deterministic(true))
 	if err != nil {
 		return nil, 0, 0, false, false
 	}

@@ -3,11 +3,11 @@ package parser
 import (
 	"bytes"
 	"encoding/json/jsontext"
-	"strconv"
-
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/usagefacts"
+	"strconv"
 )
 
 // SetRecordedCost keeps a cost the harness computed and wrote for this
@@ -43,7 +43,7 @@ func withRecordedCost(usage jsontext.Value, microdollars int64) jsontext.Value {
 	}
 	var out bytes.Buffer
 	out.WriteByte('{')
-	dec := jsontext.NewDecoder(bytes.NewReader(object), jsontext.AllowInvalidUTF8(true))
+	dec := jsonutil.NewDecoder(bytes.NewReader(object))
 	if _, err := dec.ReadToken(); err != nil {
 		return jsontext.Value("{" + member + "}")
 	}

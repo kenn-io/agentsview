@@ -7,8 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"io"
 	"maps"
 	"os"
@@ -20,10 +23,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // maxTrajectorySidecarBytes caps how much of a <uuid>.trajectory.json
@@ -1837,16 +1836,16 @@ func (rc *agyRunCommand) CombinedOutputString() string {
 		return ""
 	}
 	var s string
-	if err := json.Unmarshal(rc.CombinedOutput, &s, jsontext.AllowInvalidUTF8(true)); err == nil {
+	if err := jsonutil.Unmarshal(rc.CombinedOutput, &s); err == nil {
 		return s
 	}
 	var obj map[string]jsontext.Value
-	if err := json.Unmarshal(rc.CombinedOutput, &obj, jsontext.AllowInvalidUTF8(true)); err == nil {
+	if err := jsonutil.Unmarshal(rc.CombinedOutput, &obj); err == nil {
 		parts := make([]string, 0, 4)
 		for _, key := range []string{"stdout", "stderr", "output", "text", "full"} {
 			if raw, ok := obj[key]; ok {
 				var v string
-				if json.Unmarshal(raw, &v, jsontext.AllowInvalidUTF8(true)) == nil && v != "" {
+				if jsonutil.Unmarshal(raw, &v) == nil && v != "" {
 					parts = append(parts, v)
 				}
 			}
@@ -1897,7 +1896,7 @@ func (ca *agyCodeAction) FormattedDiff() string {
 		return ""
 	}
 	var res agyCodeActionResult
-	if err := json.Unmarshal(ca.ActionResult, &res, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(ca.ActionResult, &res); err != nil {
 		return ""
 	}
 	if res.Edit == nil || res.Edit.Diff == nil || res.Edit.Diff.UnifiedDiff == nil {
@@ -1983,7 +1982,7 @@ func parseAgyReaderParentCascadeID(raw jsontext.Value) string {
 		return ""
 	}
 	var metadata agyReaderMetadata
-	if err := json.Unmarshal(raw, &metadata, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(raw, &metadata); err != nil {
 		return ""
 	}
 	return canonicalAgyCascadeID(metadata.ParentCascadeID)
@@ -2042,7 +2041,7 @@ func parseAntigravityCLITrajectory(
 		)
 	}
 	var traj agyTrajectory
-	if err := json.Unmarshal(data, &traj, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &traj); err != nil {
 		return agyTrajectoryParseResult{}, err
 	}
 
@@ -2161,7 +2160,7 @@ func parseAntigravityCLITrajectory(
 					} else {
 						var actRes string
 						if len(step.CodeAction.ActionResult) > 0 {
-							if err := json.Unmarshal(step.CodeAction.ActionResult, &actRes, jsontext.AllowInvalidUTF8(true)); err == nil {
+							if err := jsonutil.Unmarshal(step.CodeAction.ActionResult, &actRes); err == nil {
 								resultText = actRes
 							} else {
 								resultText = string(step.CodeAction.ActionResult)

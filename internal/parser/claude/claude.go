@@ -10,7 +10,9 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"log"
 	"os"
 	"path/filepath"
@@ -20,9 +22,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // XmlCmdArgsRe and the args branch of xmlCmdStripRe accept any text,
@@ -238,275 +237,266 @@ func ClaudeParseFile(
 		}
 		lastLineHasData = len(bytes.TrimSpace(lineBytes)) > 0
 		lastLineValid = gjson.ValidBytes(lineBytes)
-		var lineBatch [][]byte
-		if lastLineValid {
-			lineBatch = [][]byte{lineBytes}
-			lastLineFailed = false
-		} else {
+		if !lastLineValid {
 			malformedLines++
-			lineBatch = parser.RecoverTrailingJSONObjectsBytes(lineBytes)
-			if len(lineBatch) == 0 {
-				lastLineFailed = true
-				continue
+			lastLineFailed = true
+			continue
+		}
+		lastLineFailed = false
+
+		entryType := gjson.GetBytes(lineBytes, "type").Str
+		// kept marks copied ancestry retained as hidden structure only: it
+		// supplies no session metadata or bounds.
+		kept := false
+
+		// Drop the contiguous leading replay region of a background
+		// fork before any metadata, timestamp, or attachment
+		// collection: replayed records belong to the parent session.
+		if lineage != nil {
+			if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
+				ordinal := uuidLineOrdinal
+				uuidLineOrdinal++
+				if ordinal < lineage.dropCount {
+					if _, kept = lineage.keep[uuid]; !kept {
+						if opts.uploadIdentity && (entryType == "user" || entryType == "assistant") {
+							noteUploadEvidence(lineBytes)
+						}
+						continue
+					}
+				}
 			}
-			lastLineFailed = false
 		}
 
-		for _, lineBytes := range lineBatch {
-			entryType := gjson.GetBytes(lineBytes, "type").Str
-			// kept marks copied ancestry retained as hidden structure only: it
-			// supplies no session metadata or bounds.
-			kept := false
+		rewinds.observe(lineBytes, entryType)
+		if recordedLineage && entryType == "derived-from" {
+			lineageRecords = append(lineageRecords, bytes.Clone(lineBytes))
+		}
+		if opts.CompatibleTitleEvents || opts.aiTitleFallback {
+			if opts.CompatibleTitleEvents && compatibleName == "" {
+				compatibleName = strings.Clone(strings.TrimSpace(
+					gjson.GetBytes(lineBytes, "sessionName").Str,
+				))
+			}
+			if entryType == "ai-title" {
+				if value := strings.TrimSpace(
+					gjson.GetBytes(lineBytes, "aiTitle").Str,
+				); value != "" {
+					compatibleAI = strings.Clone(value)
+				}
+			}
+		}
+		if agentLabel == "" {
+			if value := gjson.GetBytes(lineBytes, "agentSetting").Str; strings.TrimSpace(value) != "" {
+				agentLabel = strings.Clone(value)
+			}
+		}
+		if entrypoint == "" {
+			if value := gjson.GetBytes(lineBytes, "entrypoint").Str; strings.TrimSpace(value) != "" {
+				entrypoint = strings.Clone(value)
+			}
+		}
+		if sessionKind == "" {
+			if value := gjson.GetBytes(lineBytes, "sessionKind").Str; strings.TrimSpace(value) != "" {
+				sessionKind = strings.Clone(value)
+			}
+		}
 
-			// Drop the contiguous leading replay region of a background
-			// fork before any metadata, timestamp, or attachment
-			// collection: replayed records belong to the parent session.
-			if lineage != nil {
-				if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
-					ordinal := uuidLineOrdinal
-					uuidLineOrdinal++
-					if ordinal < lineage.dropCount {
-						if _, kept = lineage.keep[uuid]; !kept {
-							if opts.uploadIdentity && (entryType == "user" || entryType == "assistant") {
-								noteUploadEvidence(lineBytes)
-							}
-							continue
+		// Extract source version from first line that has it.
+		if sourceVersion == "" {
+			if v := gjson.GetBytes(lineBytes, "version").Str; v != "" {
+				sourceVersion = strings.Clone(v)
+			}
+		}
+
+		// Track global timestamps from all lines for session
+		// bounds, including non-message events.
+		if ts := extractTimestampBytes(lineBytes); !ts.IsZero() && !kept {
+			if globalStart.IsZero() || ts.Before(globalStart) {
+				globalStart = ts
+			}
+			if ts.After(globalEnd) {
+				globalEnd = ts
+			}
+		}
+
+		// Collect queue-operation enqueue entries for subagent mapping.
+		if entryType == "queue-operation" {
+			if gjson.GetBytes(lineBytes, "operation").Str == "enqueue" {
+				contentStr := gjson.GetBytes(lineBytes, "content").Str
+				if contentStr != "" {
+					tuid := gjson.Get(contentStr, "tool_use_id").Str
+					taskID := gjson.Get(contentStr, "task_id").Str
+					if tuid == "" || taskID == "" {
+						// Fallback: extract from XML <task-id> and <tool-use-id> tags.
+						if m := xmlTaskIDRe.FindStringSubmatch(contentStr); m != nil {
+							taskID = m[1]
+						}
+						if m := xmlToolUseRe.FindStringSubmatch(contentStr); m != nil {
+							tuid = m[1]
 						}
 					}
-				}
-			}
-
-			rewinds.observe(lineBytes, entryType)
-			if recordedLineage && entryType == "derived-from" {
-				lineageRecords = append(lineageRecords, bytes.Clone(lineBytes))
-			}
-			if opts.CompatibleTitleEvents || opts.aiTitleFallback {
-				if opts.CompatibleTitleEvents && compatibleName == "" {
-					compatibleName = strings.Clone(strings.TrimSpace(
-						gjson.GetBytes(lineBytes, "sessionName").Str,
-					))
-				}
-				if entryType == "ai-title" {
-					if value := strings.TrimSpace(
-						gjson.GetBytes(lineBytes, "aiTitle").Str,
-					); value != "" {
-						compatibleAI = strings.Clone(value)
+					if tuid != "" && taskID != "" {
+						subagentMap[strings.Clone(tuid)] = "agent-" + strings.Clone(taskID)
 					}
 				}
 			}
-			if agentLabel == "" {
-				if value := gjson.GetBytes(lineBytes, "agentSetting").Str; strings.TrimSpace(value) != "" {
-					agentLabel = strings.Clone(value)
-				}
-			}
-			if entrypoint == "" {
-				if value := gjson.GetBytes(lineBytes, "entrypoint").Str; strings.TrimSpace(value) != "" {
-					entrypoint = strings.Clone(value)
-				}
-			}
-			if sessionKind == "" {
-				if value := gjson.GetBytes(lineBytes, "sessionKind").Str; strings.TrimSpace(value) != "" {
-					sessionKind = strings.Clone(value)
-				}
-			}
+			continue
+		}
 
-			// Extract source version from first line that has it.
-			if sourceVersion == "" {
-				if v := gjson.GetBytes(lineBytes, "version").Str; v != "" {
-					sourceVersion = strings.Clone(v)
+		// Collect agent_progress events for subagent mapping.
+		// Claude Code v2.1+ emits these instead of queue-operation for Agent tool calls.
+		if entryType == "progress" {
+			if gjson.GetBytes(lineBytes, "data.type").Str == "agent_progress" {
+				tuid := gjson.GetBytes(lineBytes, "parentToolUseID").Str
+				agentID := gjson.GetBytes(lineBytes, "data.agentId").Str
+				if tuid != "" && agentID != "" {
+					subagentMap[strings.Clone(tuid)] = "agent-" + strings.Clone(agentID)
 				}
 			}
+			continue
+		}
 
-			// Track global timestamps from all lines for session
-			// bounds, including non-message events.
-			if ts := extractTimestampBytes(lineBytes); !ts.IsZero() && !kept {
-				if globalStart.IsZero() || ts.Before(globalStart) {
-					globalStart = ts
-				}
-				if ts.After(globalEnd) {
-					globalEnd = ts
-				}
+		// Collect deferred attachments — a queued_command prompt the
+		// user typed mid-tool-call, and a hook_success payload a hook
+		// wrote. Other attachment types (e.g. task_reminder) are
+		// intentionally dropped.
+		if entryType == "attachment" {
+			if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
+				attachmentParents[strings.Clone(uuid)] = strings.Clone(gjson.GetBytes(lineBytes, "parentUuid").Str)
 			}
-
-			// Collect queue-operation enqueue entries for subagent mapping.
-			if entryType == "queue-operation" {
-				if gjson.GetBytes(lineBytes, "operation").Str == "enqueue" {
-					contentStr := gjson.GetBytes(lineBytes, "content").Str
-					if contentStr != "" {
-						tuid := gjson.Get(contentStr, "tool_use_id").Str
-						taskID := gjson.Get(contentStr, "task_id").Str
-						if tuid == "" || taskID == "" {
-							// Fallback: extract from XML <task-id> and <tool-use-id> tags.
-							if m := xmlTaskIDRe.FindStringSubmatch(contentStr); m != nil {
-								taskID = m[1]
-							}
-							if m := xmlToolUseRe.FindStringSubmatch(contentStr); m != nil {
-								tuid = m[1]
-							}
-						}
-						if tuid != "" && taskID != "" {
-							subagentMap[strings.Clone(tuid)] = "agent-" + strings.Clone(taskID)
-						}
-					}
-				}
-				continue
+			if qc, ok := extractQueuedCommand(ctx, string(lineBytes)); ok {
+				qc.Prompt = strings.Clone(qc.Prompt)
+				attachments = append(attachments, qc)
+			} else if hook, ok := extractClaudeHookAttachment(
+				string(lineBytes), false,
+			); ok {
+				attachments = append(attachments, hook)
 			}
+			continue
+		}
 
-			// Collect agent_progress events for subagent mapping.
-			// Claude Code v2.1+ emits these instead of queue-operation for Agent tool calls.
-			if entryType == "progress" {
-				if gjson.GetBytes(lineBytes, "data.type").Str == "agent_progress" {
-					tuid := gjson.GetBytes(lineBytes, "parentToolUseID").Str
-					agentID := gjson.GetBytes(lineBytes, "data.agentId").Str
-					if tuid != "" && agentID != "" {
-						subagentMap[strings.Clone(tuid)] = "agent-" + strings.Clone(agentID)
-					}
-				}
-				continue
+		if entryType == "pr-link" {
+			if link, ok := claudePRLink(lineBytes); ok {
+				prLinks.Add(link)
 			}
+			continue
+		}
 
-			// Collect deferred attachments — a queued_command prompt the
-			// user typed mid-tool-call, and a hook_success payload a hook
-			// wrote. Other attachment types (e.g. task_reminder) are
-			// intentionally dropped.
-			if entryType == "attachment" {
+		// Current Claude Code records /rename as a custom-title
+		// record and repeats it after later turns. It rejects empty
+		// names, so an empty value is not a clear.
+		if entryType == "custom-title" {
+			if value := strings.TrimSpace(
+				gjson.GetBytes(lineBytes, "customTitle").Str,
+			); value != "" {
+				displayName = strings.Clone(value)
+				compatibleCustom = displayName
+				renameSeen = true
+			}
+			continue
+		}
+
+		// Handle system records. /rename local commands update the
+		// display name; last rename wins (empty arg clears it).
+		if entryType == "system" {
+			if gjson.GetBytes(lineBytes, "subtype").Str == "stop_hook_summary" {
 				if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
 					attachmentParents[strings.Clone(uuid)] = strings.Clone(gjson.GetBytes(lineBytes, "parentUuid").Str)
 				}
-				if qc, ok := extractQueuedCommand(ctx, string(lineBytes)); ok {
-					qc.Prompt = strings.Clone(qc.Prompt)
-					attachments = append(attachments, qc)
-				} else if hook, ok := extractClaudeHookAttachment(
-					string(lineBytes), false,
-				); ok {
+				if hook, ok := extractClaudeHookAttachment(string(lineBytes), true); ok {
 					attachments = append(attachments, hook)
 				}
-				continue
 			}
-
-			if entryType == "pr-link" {
-				if link, ok := claudePRLink(lineBytes); ok {
-					prLinks.Add(link)
-				}
-				continue
+			if name, ok := extractRenameName(
+				gjson.GetBytes(lineBytes, "content").Str,
+			); ok {
+				displayName = strings.Clone(name)
+				renameSeen = true
 			}
-
-			// Current Claude Code records /rename as a custom-title
-			// record and repeats it after later turns. It rejects empty
-			// names, so an empty value is not a clear.
-			if entryType == "custom-title" {
-				if value := strings.TrimSpace(
-					gjson.GetBytes(lineBytes, "customTitle").Str,
-				); value != "" {
-					displayName = strings.Clone(value)
-					compatibleCustom = displayName
-					renameSeen = true
-				}
-				continue
-			}
-
-			// Handle system records. /rename local commands update the
-			// display name; last rename wins (empty arg clears it).
-			if entryType == "system" {
-				if gjson.GetBytes(lineBytes, "subtype").Str == "stop_hook_summary" {
-					if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
-						attachmentParents[strings.Clone(uuid)] = strings.Clone(gjson.GetBytes(lineBytes, "parentUuid").Str)
-					}
-					if hook, ok := extractClaudeHookAttachment(string(lineBytes), true); ok {
-						attachments = append(attachments, hook)
-					}
-				}
-				if name, ok := extractRenameName(
-					gjson.GetBytes(lineBytes, "content").Str,
-				); ok {
-					displayName = strings.Clone(name)
-					renameSeen = true
-				}
-				continue
-			}
-
-			if entryType == "cost-state" {
-				// Keep the last snapshot with usage: Claude Code can follow a
-				// total with an empty snapshot, which the incremental parser
-				// ignores too.
-				if total, ok := parseClaudeCostState(lineBytes); ok &&
-					claudeCostStateHasUsage(total) {
-					costState = total
-				}
-				continue
-			}
-			if entryType != "user" && entryType != "assistant" {
-				continue
-			}
-			if opts.uploadIdentity {
-				noteUploadEvidence(lineBytes)
-			}
-			line, err := resolveClaudePersistedToolResultsContext(
-				ctx, path, compactClaudeEntry(lineBytes),
-				opts.PersistedOutputPathResolver, savedOutputs,
-			)
-			if err != nil {
-				return nil, nil, err
-			}
-
-			// Collect subagent links and cwd/gitBranch from user entries.
-			if entryType == "user" {
-				collectToolResultAgentID(line, savedOutputs, subagentMap)
-				if cwd == "" && !kept {
-					cwd = strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str)
-				}
-				if gitBranch == "" && !kept {
-					gitBranch = strings.Clone(gjson.GetBytes(lineBytes, "gitBranch").Str)
-				}
-			}
-
-			// Capture sourceSessionID from first sessionId seen,
-			// then check whether it differs from the file-derived
-			// ID to detect parent sessions.
-			if !foundParentSID {
-				if sid := gjson.GetBytes(lineBytes, "sessionId").Str; sid != "" {
-					foundParentSID = true
-					sourceSessionID = strings.Clone(sid)
-					// A lineage plan names the parent; the fork's own rows then
-					// carry its ID, which is no parent.
-					if sid != sessionID && (lineage == nil || parentSessionID == "") {
-						parentSessionID = strings.Clone(sid)
-					}
-				}
-			}
-
-			uuid := strings.Clone(gjson.Get(line, "uuid").Str)
-			parentUuid := strings.Clone(gjson.Get(line, "parentUuid").Str)
-			if lineage != nil && parentUuid != "" {
-				if _, dropped := lineage.dropUUIDs[parentUuid]; dropped {
-					// The replay boundary entry references a dropped
-					// record; re-root it so DAG processing still sees a
-					// single-root chain.
-					parentUuid = ""
-				}
-			}
-
-			if uuid != "" {
-				hasAnyUUID = true
-			} else {
-				allHaveUUID = false
-			}
-
-			ts := ExtractTimestamp(line)
-
-			entries = append(entries, dagEntry{
-				uuid:       uuid,
-				parentUuid: parentUuid,
-				entryType:  strings.Clone(entryType),
-				cwd:        strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str),
-				lineIndex:  lineIndex,
-				line:       line,
-				timestamp:  ts,
-				outputs:    savedOutputs,
-				hidden:     kept,
-			})
-			lineIndex++
+			continue
 		}
+
+		if entryType == "cost-state" {
+			// Keep the last snapshot with usage: Claude Code can follow a
+			// total with an empty snapshot, which the incremental parser
+			// ignores too.
+			if total, ok := parseClaudeCostState(lineBytes); ok &&
+				claudeCostStateHasUsage(total) {
+				costState = total
+			}
+			continue
+		}
+		if entryType != "user" && entryType != "assistant" {
+			continue
+		}
+		if opts.uploadIdentity {
+			noteUploadEvidence(lineBytes)
+		}
+		line, err := resolveClaudePersistedToolResultsContext(
+			ctx, path, compactClaudeEntry(lineBytes),
+			opts.PersistedOutputPathResolver, savedOutputs,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		// Collect subagent links and cwd/gitBranch from user entries.
+		if entryType == "user" {
+			collectToolResultAgentID(line, savedOutputs, subagentMap)
+			if cwd == "" && !kept {
+				cwd = strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str)
+			}
+			if gitBranch == "" && !kept {
+				gitBranch = strings.Clone(gjson.GetBytes(lineBytes, "gitBranch").Str)
+			}
+		}
+
+		// Capture sourceSessionID from first sessionId seen,
+		// then check whether it differs from the file-derived
+		// ID to detect parent sessions.
+		if !foundParentSID {
+			if sid := gjson.GetBytes(lineBytes, "sessionId").Str; sid != "" {
+				foundParentSID = true
+				sourceSessionID = strings.Clone(sid)
+				// A lineage plan names the parent; the fork's own rows then
+				// carry its ID, which is no parent.
+				if sid != sessionID && (lineage == nil || parentSessionID == "") {
+					parentSessionID = strings.Clone(sid)
+				}
+			}
+		}
+
+		uuid := strings.Clone(gjson.Get(line, "uuid").Str)
+		parentUuid := strings.Clone(gjson.Get(line, "parentUuid").Str)
+		if lineage != nil && parentUuid != "" {
+			if _, dropped := lineage.dropUUIDs[parentUuid]; dropped {
+				// The replay boundary entry references a dropped
+				// record; re-root it so DAG processing still sees a
+				// single-root chain.
+				parentUuid = ""
+			}
+		}
+
+		if uuid != "" {
+			hasAnyUUID = true
+		} else {
+			allHaveUUID = false
+		}
+
+		ts := ExtractTimestamp(line)
+
+		entries = append(entries, dagEntry{
+			uuid:       uuid,
+			parentUuid: parentUuid,
+			entryType:  strings.Clone(entryType),
+			cwd:        strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str),
+			lineIndex:  lineIndex,
+			line:       line,
+			timestamp:  ts,
+			outputs:    savedOutputs,
+			hidden:     kept,
+		})
+		lineIndex++
 	}
 
 	if err := lr.Err(); err != nil {
@@ -533,12 +523,12 @@ func ClaudeParseFile(
 		parentSessionID = launcherSessionID
 	}
 
-	// Detect truncation: last line is non-empty, invalid JSON with no
-	// recovered complete trailing record, AND the file did not end with a
-	// newline. A newline-terminated invalid line is a complete malformed
-	// record, and a recovered complete trailing record ends cleanly.
+	// Detect truncation: last line is non-empty, invalid JSON,
+	// AND the file did not end with a newline. A newline-
+	// terminated invalid line is just a complete malformed
+	// record, not a truncated write.
 	isTruncated := lastLineHasData &&
-		lastLineFailed &&
+		!lastLineValid &&
 		!parser.FileEndsWithNewline(f, info.Size())
 
 	// Merge consecutive assistant entries that share the same
@@ -1060,44 +1050,6 @@ type claudeStoredIdentity struct {
 	sessionKind string
 }
 
-// readClaudeIncrementalJSONL reads valid JSONL lines from [offset, limit) and
-// reports sawRecoverableMalformed when an invalid line contains a recoverable
-// trailing JSON object so incremental sync falls back to a full parse (keeping
-// malformed-line counts, truncation status, and DAG state aligned with full
-// import).
-func readClaudeIncrementalJSONL(
-	ctx context.Context, path string, offset, limit int64, fn func(line string),
-) (consumed int64, sawRecoverableMalformed bool, err error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, false, fmt.Errorf("open %s: %w", path, err)
-	}
-	defer f.Close()
-
-	var source io.Reader = f
-	if limit > 0 {
-		source = io.NewSectionReader(f, offset, max(limit-offset, 0))
-	} else if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return 0, false, fmt.Errorf("seek %s to %d: %w", path, offset, err)
-	}
-
-	lr := parser.NewLineReaderContext(ctx, source, parser.MaxLineSize)
-	defer parser.ReleaseLineReader(lr)
-	for {
-		line, ok := lr.Next()
-		if !ok {
-			break
-		}
-		if gjson.Valid(line) {
-			fn(line)
-			consumed = lr.BytesRead
-		} else if len(parser.RecoverTrailingJSONObjects(line)) > 0 {
-			return consumed, true, nil
-		}
-	}
-	return consumed, false, lr.Err()
-}
-
 // claudeIncrementalScan carries the per-session stored state an
 // incremental parse needs beyond the file path and byte offset.
 type claudeIncrementalScan struct {
@@ -1166,7 +1118,7 @@ func claudeParseSessionFrom(
 		sessionTotal           *parser.ParsedSessionTotal
 	)
 
-	consumed, sawRecoverableMalformed, err := readClaudeIncrementalJSONL(
+	consumed, _, err := parser.ReadJSONLFromCounting(
 		ctx, path, offset, scan.limit, func(line string) {
 			// Its only error is cancellation, which the later
 			// context-aware passes report.
@@ -1292,12 +1244,6 @@ func claudeParseSessionFrom(
 		return nil, nil, time.Time{}, 0, nil, fmt.Errorf(
 			"reading claude %s from offset %d: %w",
 			path, offset, err,
-		)
-	}
-	if sawRecoverableMalformed {
-		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(
-			parser.ErrClaudeIncrementalNeedsFullParse,
-			"recoverable malformed JSON record",
 		)
 	}
 
@@ -2781,7 +2727,7 @@ func claudeBlockExistsInContext(
 
 func replaceClaudeMessageContent(line string, blocks []gjson.Result) string {
 	var top map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(line), &top, jsontext.AllowInvalidUTF8(true)); err != nil || top == nil {
+	if err := jsonutil.Unmarshal([]byte(line), &top); err != nil || top == nil {
 		return line
 	}
 	messageData, ok := top["message"]
@@ -2789,7 +2735,7 @@ func replaceClaudeMessageContent(line string, blocks []gjson.Result) string {
 		return line
 	}
 	var msg map[string]jsontext.Value
-	if err := json.Unmarshal(messageData, &msg, jsontext.AllowInvalidUTF8(true)); err != nil || msg == nil {
+	if err := jsonutil.Unmarshal(messageData, &msg); err != nil || msg == nil {
 		return line
 	}
 	content := make([]jsontext.Value, 0, len(blocks))
@@ -2799,17 +2745,17 @@ func replaceClaudeMessageContent(line string, blocks []gjson.Result) string {
 		}
 		content = append(content, jsontext.Value(block.Raw))
 	}
-	contentData, err := json.Marshal(content, jsontext.AllowInvalidUTF8(true))
+	contentData, err := json.Marshal(content)
 	if err != nil {
 		return line
 	}
 	msg["content"] = contentData
-	messageData, err = json.Marshal(msg, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	messageData, err = json.Marshal(msg, json.Deterministic(true))
 	if err != nil {
 		return line
 	}
 	top["message"] = messageData
-	encoded, err := json.Marshal(top, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	encoded, err := json.Marshal(top, json.Deterministic(true))
 	if err != nil {
 		return line
 	}
@@ -2853,23 +2799,23 @@ func resolveClaudePersistedToolResultsWithReader(
 	}
 
 	var top map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(line), &top, jsontext.AllowInvalidUTF8(true)); err != nil || top == nil {
+	if err := jsonutil.Unmarshal([]byte(line), &top); err != nil || top == nil {
 		return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 	}
 
 	var msg map[string]jsontext.Value
-	if err := json.Unmarshal(top["message"], &msg, jsontext.AllowInvalidUTF8(true)); err != nil || msg == nil {
+	if err := jsonutil.Unmarshal(top["message"], &msg); err != nil || msg == nil {
 		return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 	}
 	var blocks []jsontext.Value
-	if err := json.Unmarshal(msg["content"], &blocks, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(msg["content"], &blocks); err != nil {
 		return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 	}
 
 	persistedPath := ""
 	var toolUseResult map[string]jsontext.Value
-	if err := json.Unmarshal(top["toolUseResult"], &toolUseResult, jsontext.AllowInvalidUTF8(true)); err == nil {
-		_ = json.Unmarshal(toolUseResult["persistedOutputPath"], &persistedPath, jsontext.AllowInvalidUTF8(true))
+	if err := jsonutil.Unmarshal(top["toolUseResult"], &toolUseResult); err == nil {
+		_ = jsonutil.Unmarshal(toolUseResult["persistedOutputPath"], &persistedPath)
 	}
 	toolResultCount := countClaudeToolResultBlocks(blocks)
 
@@ -2883,16 +2829,16 @@ func resolveClaudePersistedToolResultsWithReader(
 	changed := false
 	for i, rawBlock := range blocks {
 		var block map[string]jsontext.Value
-		if err := json.Unmarshal(rawBlock, &block, jsontext.AllowInvalidUTF8(true)); err != nil || block == nil {
+		if err := jsonutil.Unmarshal(rawBlock, &block); err != nil || block == nil {
 			continue
 		}
 		var blockType string
-		if err := json.Unmarshal(block["type"], &blockType, jsontext.AllowInvalidUTF8(true)); err != nil ||
+		if err := jsonutil.Unmarshal(block["type"], &blockType); err != nil ||
 			blockType != "tool_result" {
 			continue
 		}
 		var content string
-		if err := json.Unmarshal(block["content"], &content, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal(block["content"], &content); err != nil {
 			continue
 		}
 		path := PersistedOutputPathFromContent(content)
@@ -2923,7 +2869,7 @@ func resolveClaudePersistedToolResultsWithReader(
 		default:
 			block[outputs.key] = jsontext.Value(strconv.Itoa(outputs.add(output)))
 		}
-		rewritten, err := json.Marshal(block, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+		rewritten, err := json.Marshal(block, json.Deterministic(true))
 		if err != nil {
 			return unchanged()
 		}
@@ -2934,17 +2880,17 @@ func resolveClaudePersistedToolResultsWithReader(
 		return line, nil
 	}
 
-	contentData, err := json.Marshal(blocks, jsontext.AllowInvalidUTF8(true))
+	contentData, err := json.Marshal(blocks)
 	if err != nil {
 		return unchanged()
 	}
 	msg["content"] = contentData
-	messageData, err := json.Marshal(msg, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	messageData, err := json.Marshal(msg, json.Deterministic(true))
 	if err != nil {
 		return unchanged()
 	}
 	top["message"] = messageData
-	encoded, err := json.Marshal(top, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	encoded, err := json.Marshal(top, json.Deterministic(true))
 	if err != nil {
 		return unchanged()
 	}
@@ -3041,7 +2987,7 @@ func countClaudeToolResultBlocks(blocks []jsontext.Value) int {
 		var block struct {
 			Type string `json:"type"`
 		}
-		if json.Unmarshal(rawBlock, &block, jsontext.AllowInvalidUTF8(true)) == nil && block.Type == "tool_result" {
+		if jsonutil.Unmarshal(rawBlock, &block) == nil && block.Type == "tool_result" {
 			count++
 		}
 	}
@@ -3539,23 +3485,18 @@ func ExtractClaudeProjectHints(
 		if !ok {
 			break
 		}
-		var lineBatch [][]byte
-		if gjson.ValidBytes(line) {
-			lineBatch = [][]byte{line}
-		} else {
-			lineBatch = parser.RecoverTrailingJSONObjectsBytes(line)
+		if !gjson.ValidBytes(line) {
+			continue
 		}
-		for _, rec := range lineBatch {
-			if gjson.GetBytes(rec, "type").Str == "user" {
-				if cwd == "" {
-					cwd = gjson.GetBytes(rec, "cwd").Str
-				}
-				if gitBranch == "" {
-					gitBranch = gjson.GetBytes(rec, "gitBranch").Str
-				}
-				if cwd != "" && gitBranch != "" {
-					return cwd, gitBranch
-				}
+		if gjson.GetBytes(line, "type").Str == "user" {
+			if cwd == "" {
+				cwd = gjson.GetBytes(line, "cwd").Str
+			}
+			if gitBranch == "" {
+				gitBranch = gjson.GetBytes(line, "gitBranch").Str
+			}
+			if cwd != "" && gitBranch != "" {
+				return cwd, gitBranch
 			}
 		}
 	}

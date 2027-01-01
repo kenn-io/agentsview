@@ -2,7 +2,6 @@ package workbuddy
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -314,7 +313,7 @@ func applyWorkBuddyUsage(msg *parser.ParsedMessage, root gjson.Result) {
 	if reasoningField.Exists() {
 		normalized["reasoning_tokens"] = reasoning
 	}
-	j, err := json.Marshal(normalized, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	j, err := json.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}

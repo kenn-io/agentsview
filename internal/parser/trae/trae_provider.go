@@ -7,20 +7,19 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/parser/vscode"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/sourceset"
-	"go.kenn.io/agentsview/internal/parser/vscode"
-	"go.kenn.io/agentsview/internal/parser/windsurf"
 )
 
 const (
@@ -412,7 +411,7 @@ func decodeTraeSessionSnapshot(value string) (traeSessionSnapshot, error) {
 		return snapshot, nil
 	}
 	var store map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(value), &store, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal([]byte(value), &store); err != nil {
 		return traeSessionSnapshot{}, err
 	}
 	rawList, ok := store["list"]
@@ -422,14 +421,14 @@ func decodeTraeSessionSnapshot(value string) (traeSessionSnapshot, error) {
 	}
 	snapshot.authoritative = true
 	var list []jsontext.Value
-	if err := json.Unmarshal(rawList, &list, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(rawList, &list); err != nil {
 		return traeSessionSnapshot{}, err
 	}
 	snapshot.records = make([]traeSessionRecord, 0, len(list))
 	seen := map[string]struct{}{}
 	for _, raw := range list {
 		var session traeSession
-		if err := json.Unmarshal(raw, &session, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal(raw, &session); err != nil {
 			snapshot.complete = false
 			snapshot.malformed = true
 			continue
@@ -475,7 +474,7 @@ func traeSessionIDHint(raw jsontext.Value) string {
 	var hint struct {
 		SessionID string `json:"sessionId"`
 	}
-	if err := json.Unmarshal(raw, &hint, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(raw, &hint); err != nil {
 		return ""
 	}
 	return strings.TrimSpace(hint.SessionID)
@@ -504,7 +503,7 @@ func traeSelectRawRecord(ctx context.Context, path, id string) (jsontext.Value, 
 		return nil, false, err
 	}
 	var store map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(value), &store, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal([]byte(value), &store); err != nil {
 		return nil, false, err
 	}
 	rawList, ok := store["list"]
@@ -512,7 +511,7 @@ func traeSelectRawRecord(ctx context.Context, path, id string) (jsontext.Value, 
 		return nil, false, nil
 	}
 	var list []jsontext.Value
-	if err := json.Unmarshal(rawList, &list, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(rawList, &list); err != nil {
 		return nil, false, err
 	}
 	for _, raw := range list {
@@ -559,7 +558,7 @@ type traeTime struct{ time.Time }
 
 func (t *traeTime) UnmarshalJSON(data []byte) error {
 	var n float64
-	if json.Unmarshal(data, &n, jsontext.AllowInvalidUTF8(true)) == nil && n != 0 {
+	if jsonutil.Unmarshal(data, &n) == nil && n != 0 {
 		if n < 1e11 {
 			n *= 1000
 		}
@@ -567,7 +566,7 @@ func (t *traeTime) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	var s string
-	if json.Unmarshal(data, &s, jsontext.AllowInvalidUTF8(true)) == nil && s != "" {
+	if jsonutil.Unmarshal(data, &s) == nil && s != "" {
 		v, err := time.Parse(time.RFC3339Nano, s)
 		if err != nil {
 			return err
@@ -625,11 +624,11 @@ func parseTraeSessionRecord(selected traeSession, project, machine, virtualPath 
 
 func traeAssistantFallback(raw jsontext.Value) string {
 	var text string
-	if json.Unmarshal(raw, &text, jsontext.AllowInvalidUTF8(true)) == nil {
+	if jsonutil.Unmarshal(raw, &text) == nil {
 		return text
 	}
 	var obj map[string]any
-	if json.Unmarshal(raw, &obj, jsontext.AllowInvalidUTF8(true)) != nil {
+	if jsonutil.Unmarshal(raw, &obj) != nil {
 		return ""
 	}
 	for _, key := range []string{"content", "text", "proposal"} {

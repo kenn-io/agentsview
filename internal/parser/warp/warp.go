@@ -4,16 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // WarpDBFilename is the Warp session store filename inside its data dir.
@@ -398,7 +397,7 @@ func parseWarpConversationMeta(data string) warpConversationMeta {
 		} `json:"conversation_usage_metadata"`
 	}
 
-	if err := json.Unmarshal([]byte(data), &raw, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal([]byte(data), &raw); err != nil {
 		return meta
 	}
 
@@ -490,7 +489,7 @@ func extractWarpQueryText(input string) string {
 	}
 
 	var items []jsontext.Value
-	if err := json.Unmarshal([]byte(input), &items, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal([]byte(input), &items); err != nil {
 		return ""
 	}
 	if len(items) == 0 {
@@ -502,7 +501,7 @@ func extractWarpQueryText(input string) string {
 			Text string `json:"text"`
 		} `json:"Query"`
 	}
-	if err := json.Unmarshal(items[0], &wrapper, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(items[0], &wrapper); err != nil {
 		return ""
 	}
 	return strings.TrimSpace(wrapper.Query.Text)

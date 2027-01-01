@@ -9,17 +9,17 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	_ "github.com/mattn/go-sqlite3"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/parser/vscode"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-
-	_ "github.com/mattn/go-sqlite3"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/sourceset"
-	"go.kenn.io/agentsview/internal/parser/vscode"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const (
@@ -281,7 +281,7 @@ func (s windsurfSourceSet) DiscoverEach(ctx context.Context, yield func(parser.S
 				encoded, err := json.Marshal(parser.SourceFingerprint{
 					Size: int64(len(record.Data) + len(manifest)), MTimeNS: mtime,
 					Hash: hex.EncodeToString(h.Sum(nil)),
-				}, jsontext.AllowInvalidUTF8(true))
+				})
 				if err != nil {
 					return err
 				}
@@ -488,7 +488,7 @@ func (s windsurfSourceSet) Fingerprint(
 		return parser.SourceFingerprint{}, err
 	} else if found {
 		var fingerprint parser.SourceFingerprint
-		if err := json.Unmarshal([]byte(encoded), &fingerprint, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal([]byte(encoded), &fingerprint); err != nil {
 			return parser.SourceFingerprint{}, fmt.Errorf("decode cached windsurf fingerprint: %w", err)
 		}
 		fingerprint.Key = parser.FirstNonEmptyJSONLString(
@@ -843,7 +843,7 @@ func forEachWindsurfRecordFromReader(
 	ctx context.Context, reader io.Reader, fallbackSessionID string,
 	yield func(windsurfSessionRecord) error,
 ) error {
-	dec := jsontext.NewDecoder(reader, jsontext.AllowInvalidUTF8(true))
+	dec := jsonutil.NewDecoder(reader)
 	delim, err := dec.ReadToken()
 	if err != nil {
 		return fmt.Errorf("parse windsurf chatdata: %w", err)
@@ -861,18 +861,18 @@ func forEachWindsurfRecordFromReader(
 		name := nameToken.String()
 		switch name {
 		case "version":
-			err = json.UnmarshalDecode(dec, &session.Version, jsontext.AllowInvalidUTF8(true))
+			err = jsonutil.UnmarshalDecode(dec, &session.Version)
 		case "sessionId":
-			err = json.UnmarshalDecode(dec, &session.SessionID, jsontext.AllowInvalidUTF8(true))
+			err = jsonutil.UnmarshalDecode(dec, &session.SessionID)
 		case "creationDate":
-			err = json.UnmarshalDecode(dec, &session.CreationDate, jsontext.AllowInvalidUTF8(true))
+			err = jsonutil.UnmarshalDecode(dec, &session.CreationDate)
 		case "lastMessageDate":
-			err = json.UnmarshalDecode(dec, &session.LastMessageDate, jsontext.AllowInvalidUTF8(true))
+			err = jsonutil.UnmarshalDecode(dec, &session.LastMessageDate)
 		case "customTitle":
-			err = json.UnmarshalDecode(dec, &session.CustomTitle, jsontext.AllowInvalidUTF8(true))
+			err = jsonutil.UnmarshalDecode(dec, &session.CustomTitle)
 		case "requests":
 			hasRequests = true
-			err = json.UnmarshalDecode(dec, &session.Requests, jsontext.AllowInvalidUTF8(true))
+			err = jsonutil.UnmarshalDecode(dec, &session.Requests)
 		case "tabs":
 			err = decodeWindsurfTabs(ctx, dec, yield)
 		default:
@@ -919,7 +919,7 @@ func decodeWindsurfTabs(
 		}
 		start := dec.InputOffset()
 		var tab windsurfChatTab
-		if err := json.UnmarshalDecode(dec, &tab, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.UnmarshalDecode(dec, &tab); err != nil {
 			return fmt.Errorf("parse windsurf chat tab: %w", err)
 		}
 		encodedBytes := dec.InputOffset() - start
@@ -1061,7 +1061,7 @@ func windsurfRecordsFromValue(
 	fallbackSessionID string,
 ) ([]windsurfSessionRecord, error) {
 	var session vscode.VSCodeCopilotSession
-	if err := json.Unmarshal(data, &session, jsontext.AllowInvalidUTF8(true)); err == nil &&
+	if err := jsonutil.Unmarshal(data, &session); err == nil &&
 		len(session.Requests) > 0 {
 		id := session.SessionID
 		if id == "" {
@@ -1080,7 +1080,7 @@ func windsurfRecordsFromValue(
 	}
 
 	var chatData windsurfChatData
-	if err := json.Unmarshal(data, &chatData, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &chatData); err != nil {
 		return nil, fmt.Errorf("parse windsurf chatdata: %w", err)
 	}
 	records := make([]windsurfSessionRecord, 0, len(chatData.Tabs))
@@ -1131,7 +1131,7 @@ type windsurfBubbleType string
 
 func (t *windsurfBubbleType) UnmarshalJSON(data []byte) error {
 	var value string
-	if err := json.Unmarshal(data, &value, jsontext.AllowInvalidUTF8(true)); err == nil {
+	if err := jsonutil.Unmarshal(data, &value); err == nil {
 		*t = windsurfBubbleType(value)
 		return nil
 	}

@@ -2,7 +2,6 @@ package codex
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"sort"
 
@@ -336,7 +335,7 @@ func applyCodexTokenUsage(msg *parser.ParsedMessage, raw string) {
 	if cacheWrite > 0 {
 		normalized["cache_creation_input_tokens"] = cacheWrite
 	}
-	j, err := json.Marshal(normalized, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	j, err := json.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}

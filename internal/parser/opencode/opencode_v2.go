@@ -8,13 +8,13 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"io"
 	"slices"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Upgrades retain v1 tables and copy one complete session at a time. Prefer
@@ -297,7 +297,7 @@ func loadOpenCodeV2Parts(ctx context.Context, db *sql.DB, sessionID string, hash
 		}
 		fmt.Fprintf(hash, "part\x00%s\x00%d\x00%s\x00", messageID, ordinal, raw)
 		var item openCodeV2Content
-		if err := json.Unmarshal([]byte(raw), &item, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal([]byte(raw), &item); err != nil {
 			return nil, fmt.Errorf("decoding opencode v2 part %s/%d: %w", messageID, ordinal, err)
 		}
 		parts[messageID] = append(parts[messageID], item)
@@ -334,7 +334,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 		present = true
 		fmt.Fprintf(hash, "%s\x00%s\x00%d\x00%s\x00", id, kind, created, raw)
 		var data openCodeV2Message
-		if err := json.Unmarshal([]byte(raw), &data, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal([]byte(raw), &data); err != nil {
 			return nil, true, "", fmt.Errorf("decoding opencode v2 message %s: %w", id, err)
 		}
 		pm := parser.ParsedMessage{Ordinal: len(parsed), Timestamp: parser.MillisToTime(created), SourceUUID: id}

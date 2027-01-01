@@ -5,19 +5,17 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"log"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
-
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var _ sourceset.SourceSet = OpenCodeFormatSourceSet{}
@@ -1857,7 +1855,7 @@ func openCodeStorageSessionIndexState(path string) (usesProject, malformed bool)
 		ID        string `json:"id"`
 		Directory string `json:"directory"`
 	}
-	if json.Unmarshal(raw, &session, jsontext.AllowInvalidUTF8(true)) != nil {
+	if jsonutil.Unmarshal(raw, &session) != nil {
 		return true, true
 	}
 	if session.ID == "" {
@@ -2060,7 +2058,7 @@ func readOpenCodeProviderStorageSessionID(path string) string {
 	var data struct {
 		SessionID string `json:"sessionID"`
 	}
-	if err := json.Unmarshal(raw, &data, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(raw, &data); err != nil {
 		return ""
 	}
 	return data.SessionID

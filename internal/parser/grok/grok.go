@@ -2,10 +2,13 @@ package grok
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,12 +16,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/tidwall/gjson"
-
-	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type grokSummaryFields struct {
@@ -269,7 +266,7 @@ func parseGrokPromptContext(path string) (grokPromptContext, error) {
 		return grokPromptContext{}, fmt.Errorf("read %s: %w", path, err)
 	}
 	var context grokPromptContext
-	if err := json.Unmarshal(data, &context, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &context); err != nil {
 		return grokPromptContext{}, fmt.Errorf("decode %s: %w", path, err)
 	}
 	return context, nil
@@ -460,123 +457,115 @@ func parseGrokChatHistory(ctx context.Context, path string) ([]parser.ParsedMess
 		if line == "" {
 			continue
 		}
-		var lineBatch []string
-		if gjson.Valid(line) {
-			lineBatch = []string{line}
-		} else {
+		if !gjson.Valid(line) {
 			malformed++
-			lineBatch = parser.RecoverTrailingJSONObjects(line)
-			if len(lineBatch) == 0 {
-				continue
-			}
+			continue
 		}
-		for _, line := range lineBatch {
-			root := gjson.Parse(line)
-			switch grokChatRowKind(root) {
-			case "system":
-				// System prompts are vendor boilerplate; skip them.
-				continue
+		root := gjson.Parse(line)
+		switch grokChatRowKind(root) {
+		case "system":
+			// System prompts are vendor boilerplate; skip them.
+			continue
 
-			case "user":
-				pendingThink = ""
-				hasPending = false
-				reason := strings.TrimSpace(root.Get("synthetic_reason").Str)
-				if reason == "compaction_meta" {
-					// Only the summary row marks the compaction; the injected
-					// user-info prefix and image notes are not transcript.
-					if summary, ok := grokCompactionSummary(root.Get("content")); ok {
-						boundary := parser.CompactBoundary(summary, time.Time{})
-						boundary.Ordinal = ordinal
-						messages = append(messages, boundary)
-						ordinal++
-					}
-					continue
-				}
-				if reason != "" && reason != "interjection" {
-					continue
-				}
-				content := grokUserContent(root.Get("content"))
-				if content == "" {
-					// Meta-only injections (user_info / system-reminder /
-					// skills catalog) are not real user turns.
-					continue
-				}
-				messages = append(messages, parser.ParsedMessage{
-					Ordinal:       ordinal,
-					Role:          parser.RoleUser,
-					Content:       content,
-					ContentLength: len(content),
-				})
-				ordinal++
-
-			case "reasoning":
-				text := grokReasoningText(root)
-				if text == "" {
-					continue
-				}
-				if hasPending {
-					pendingThink += "\n\n" + text
-				} else {
-					pendingThink = text
-					hasPending = true
-				}
-
-			case "backend_tool_call":
-				msg, ok := grokBackendToolMessage(root, ordinal)
-				if !ok {
-					continue
-				}
-				messages = append(messages, msg)
-				ordinal++
-				if len(msg.ToolCalls) > 0 {
-					id := strings.TrimSpace(msg.ToolCalls[0].ToolUseID)
-					if id != "" {
-						seenBackendTools[id] = struct{}{}
-					}
-				}
-
-			case "assistant":
-				for _, backendMsg := range grokRawOutputBackendTools(
-					root, seenBackendTools,
-				) {
-					backendMsg.Ordinal = ordinal
-					messages = append(messages, backendMsg)
+		case "user":
+			pendingThink = ""
+			hasPending = false
+			reason := strings.TrimSpace(root.Get("synthetic_reason").Str)
+			if reason == "compaction_meta" {
+				// Only the summary row marks the compaction; the injected
+				// user-info prefix and image notes are not transcript.
+				if summary, ok := grokCompactionSummary(root.Get("content")); ok {
+					boundary := parser.CompactBoundary(summary, time.Time{})
+					boundary.Ordinal = ordinal
+					messages = append(messages, boundary)
 					ordinal++
 				}
-				content := strings.TrimSpace(root.Get("content").Str)
-				toolCalls := grokToolCalls(ctx, root.Get("tool_calls"))
-				thinking := pendingThink
-				if inline := grokAssistantReasoning(root); inline != "" {
-					thinking = inline
-				}
-				pendingThink = ""
-				hasPending = false
-				if content == "" && len(toolCalls) == 0 && thinking == "" {
-					continue
-				}
-				msg := grokAssistantMessage(
-					content, thinking,
-					strings.TrimSpace(root.Get("model_id").Str), toolCalls,
-				)
-				msg.Ordinal = ordinal
-				messages = append(messages, msg)
-				ordinal++
-
-			case "tool_result":
-				pendingThink = ""
-				hasPending = false
-				msg, ok := grokToolResultMessage(root)
-				if !ok {
-					continue
-				}
-				msg.Ordinal = ordinal
-				messages = append(messages, msg)
-				ordinal++
-
-			default:
-				// Unknown entry types are ignored but not treated as malformed.
 				continue
 			}
+			if reason != "" && reason != "interjection" {
+				continue
+			}
+			content := grokUserContent(root.Get("content"))
+			if content == "" {
+				// Meta-only injections (user_info / system-reminder /
+				// skills catalog) are not real user turns.
+				continue
+			}
+			messages = append(messages, parser.ParsedMessage{
+				Ordinal:       ordinal,
+				Role:          parser.RoleUser,
+				Content:       content,
+				ContentLength: len(content),
+			})
+			ordinal++
+
+		case "reasoning":
+			text := grokReasoningText(root)
+			if text == "" {
+				continue
+			}
+			if hasPending {
+				pendingThink += "\n\n" + text
+			} else {
+				pendingThink = text
+				hasPending = true
+			}
+
+		case "backend_tool_call":
+			msg, ok := grokBackendToolMessage(root, ordinal)
+			if !ok {
+				continue
+			}
+			messages = append(messages, msg)
+			ordinal++
+			if len(msg.ToolCalls) > 0 {
+				id := strings.TrimSpace(msg.ToolCalls[0].ToolUseID)
+				if id != "" {
+					seenBackendTools[id] = struct{}{}
+				}
+			}
+
+		case "assistant":
+			for _, backendMsg := range grokRawOutputBackendTools(
+				root, seenBackendTools,
+			) {
+				backendMsg.Ordinal = ordinal
+				messages = append(messages, backendMsg)
+				ordinal++
+			}
+			content := strings.TrimSpace(root.Get("content").Str)
+			toolCalls := grokToolCalls(ctx, root.Get("tool_calls"))
+			thinking := pendingThink
+			if inline := grokAssistantReasoning(root); inline != "" {
+				thinking = inline
+			}
+			pendingThink = ""
+			hasPending = false
+			if content == "" && len(toolCalls) == 0 && thinking == "" {
+				continue
+			}
+			msg := grokAssistantMessage(
+				content, thinking,
+				strings.TrimSpace(root.Get("model_id").Str), toolCalls,
+			)
+			msg.Ordinal = ordinal
+			messages = append(messages, msg)
+			ordinal++
+
+		case "tool_result":
+			pendingThink = ""
+			hasPending = false
+			msg, ok := grokToolResultMessage(root)
+			if !ok {
+				continue
+			}
+			msg.Ordinal = ordinal
+			messages = append(messages, msg)
+			ordinal++
+
+		default:
+			// Unknown entry types are ignored but not treated as malformed.
+			continue
 		}
 	}
 	if err := lr.Err(); err != nil {

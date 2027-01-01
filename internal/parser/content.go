@@ -2,7 +2,6 @@ package parser
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"mime"
@@ -287,7 +286,7 @@ func decodeImageBearingContentArray(content gjson.Result) (string, bool) {
 	if !hasImages {
 		return "", false
 	}
-	encoded, err := json.Marshal(blocks, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	encoded, err := json.Marshal(blocks, json.Deterministic(true))
 	if err != nil {
 		return "", false
 	}
@@ -636,7 +635,7 @@ func toolUseBlock(name, inputJSON string) (gjson.Result, bool) {
 	if !ValidJSONText(input) {
 		return gjson.Result{}, false
 	}
-	nameJSON, err := json.Marshal(name, jsontext.AllowInvalidUTF8(true))
+	nameJSON, err := json.Marshal(name)
 	if err != nil {
 		return gjson.Result{}, false
 	}
@@ -810,7 +809,7 @@ func codexToolUseRendering(name, inputJSON string) string {
 	if args == "" {
 		args = "{}"
 	} else if !ValidJSONText(args) {
-		raw, err := json.Marshal(inputJSON, jsontext.AllowInvalidUTF8(true))
+		raw, err := json.Marshal(inputJSON)
 		if err != nil {
 			return ""
 		}
@@ -838,7 +837,7 @@ func reduceToolInputToPaths(inputJSON string) string {
 			delete(kept, key)
 		}
 	}
-	reduced, err := json.Marshal(kept, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	reduced, err := json.Marshal(kept, json.Deterministic(true))
 	if err != nil {
 		return "{}"
 	}
@@ -874,7 +873,7 @@ func GrokToolUseRendering(name, inputJSON string) string {
 		}
 		payload = gjson.Parse(`{"action":` + input + `}`)
 	case "x_search":
-		quoted, err := json.Marshal(input, jsontext.AllowInvalidUTF8(true))
+		quoted, err := json.Marshal(input)
 		if err != nil {
 			return ""
 		}

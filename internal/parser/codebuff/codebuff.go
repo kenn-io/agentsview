@@ -8,21 +8,18 @@ package codebuff
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/tidwall/gjson"
-
-	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // codebuffSessionDir contains the session timestamp directory path and
@@ -370,7 +367,7 @@ func readCodebuffRunState(path string) (codebuffRunState, error) {
 	}
 	rs.Skills = parseCodebuffSkills(data)
 	var wire codebuffWireRunState
-	if err := json.Unmarshal(data, &wire, jsontext.AllowInvalidUTF8(true)); err == nil {
+	if err := jsonutil.Unmarshal(data, &wire); err == nil {
 		rs.Wire = &wire
 	}
 	return rs, nil

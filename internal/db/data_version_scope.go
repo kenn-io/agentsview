@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -212,7 +214,10 @@ var DataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentTau, parser.AgentKimi, parser.AgentKimiWork, parser.AgentQwen, parser.AgentForge,
 	},
-	295: {
+	295: {}, // Reserved for concurrent parser work.
+	296: {}, // Reserved for concurrent parser work.
+	297: {}, // Empty retry marker for version 298 selective invalid-UTF-8 / surrogate checks.
+	298: {
 		parser.AgentClaude, parser.AgentOpenClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate,
 		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentCodexCloud,
 		parser.AgentCopilot, parser.AgentGemini, parser.AgentMiMoCode, parser.AgentOpenCode, parser.AgentOpenCodeReview,
@@ -255,6 +260,13 @@ var DataVersionSessionScopes = map[int]string{
 	283: "agent <> 'claude' OR " + TranscriptContains("PowerShell"),
 	291: "0", // Only the session total changed. Correct it from saved messages when stamping the version.
 	292: TranscriptContains("CommandExecution"),
+	298: TranscriptMayContainInvalidUTF8(),
+}
+
+// DataVersionInvalidatesSkipCache marks conditioned versions that can also
+// recover sessions from files that were previously cached as skipped.
+var DataVersionInvalidatesSkipCache = map[int]bool{
+	298: true,
 }
 
 // DataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
@@ -281,6 +293,129 @@ func versionScopedProviders(version int, usageOnly bool) []parser.AgentType {
 // other encoded forms a provider may write.
 func TranscriptContains(text string) string {
 	return "agentsview_transcript_may_contain(COALESCE(agent, ''), COALESCE(file_path, ''), CAST(x'" + hex.EncodeToString([]byte(text)) + "' AS TEXT))"
+}
+
+// TranscriptMayContainInvalidUTF8 matches plain transcripts that contain raw
+// invalid UTF-8 bytes or JSON UTF-16 surrogate escapes (\uD800-\uDFFF), while
+// keeping non-plain and multi-file sources eligible for reparse.
+func TranscriptMayContainInvalidUTF8() string {
+	return "agentsview_transcript_may_contain_invalid_utf8(COALESCE(agent, ''), COALESCE(file_path, ''))"
+}
+
+func transcriptMayContainInvalidUTF8(agent, path string) bool {
+	agentType := parser.AgentType(agent)
+	if !isPlainTranscript(agentType, path) {
+		return true
+	}
+	if agentType == parser.AgentCodex && !codexSupplementaryInputsAbsent(path) {
+		return true
+	}
+	if agentType == parser.AgentPi && filepath.Base(path) == "session.jsonl" ||
+		agentType == parser.AgentClaude && strings.HasPrefix(filepath.Base(path), "agent-") {
+		return true
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	markers := transcriptDependencyMarkers[agentType]
+	maxMarkerLen := 6 // length of \uXXXX
+	for _, marker := range markers {
+		maxMarkerLen = max(maxMarkerLen, len(marker))
+	}
+	const readSize = 32 * 1024
+	overlap := max(5, 6*maxMarkerLen-1)
+	buf := make([]byte, readSize)
+	var utf8Tail []byte
+	var scanTail []byte
+	for {
+		n, err := f.Read(buf)
+		chunk := buf[:n]
+		eof := errors.Is(err, io.EOF)
+		if err != nil && !eof {
+			return true
+		}
+		if len(chunk) > 0 || (eof && len(utf8Tail) > 0) {
+			utf8Window := chunk
+			if len(utf8Tail) > 0 {
+				utf8Window = append(append([]byte(nil), utf8Tail...), chunk...)
+			}
+			checkEnd := len(utf8Window)
+			if !eof {
+				checkEnd = utf8BoundaryEnd(utf8Window)
+			}
+			if !utf8.Valid(utf8Window[:checkEnd]) {
+				return true
+			}
+			utf8Tail = append(utf8Tail[:0], utf8Window[checkEnd:]...)
+
+			scanWindow := chunk
+			if len(scanTail) > 0 {
+				scanWindow = append(append([]byte(nil), scanTail...), chunk...)
+			}
+			if containsUTF16SurrogateEscape(scanWindow) {
+				return true
+			}
+			if len(markers) > 0 {
+				decoded := decodeASCIIUnicodeEscapes(scanWindow)
+				for _, marker := range markers {
+					if bytes.Contains(decoded, marker) {
+						return true
+					}
+				}
+			}
+			if !eof {
+				keep := min(len(scanWindow), overlap)
+				scanTail = append(scanTail[:0], scanWindow[len(scanWindow)-keep:]...)
+			}
+		}
+		if eof {
+			return false
+		}
+	}
+}
+
+// utf8BoundaryEnd returns the largest prefix length of b that does not split a
+// potentially valid multi-byte UTF-8 sequence at the end of a non-EOF chunk.
+func utf8BoundaryEnd(b []byte) int {
+	limit := min(len(b), utf8.UTFMax-1)
+	for back := 1; back <= limit; back++ {
+		idx := len(b) - back
+		if utf8.RuneStart(b[idx]) {
+			if !utf8.FullRune(b[idx:]) {
+				return idx
+			}
+			return len(b)
+		}
+	}
+	return len(b)
+}
+
+func containsUTF16SurrogateEscape(b []byte) bool {
+	for i := 0; i+6 <= len(b); i++ {
+		if b[i] != '\\' || b[i+1] != 'u' {
+			continue
+		}
+		if (b[i+2] == 'd' || b[i+2] == 'D') &&
+			isSurrogateSecondHex(b[i+3]) &&
+			isHexDigit(b[i+4]) &&
+			isHexDigit(b[i+5]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSurrogateSecondHex(c byte) bool {
+	return c == '8' || c == '9' || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
 func isPlainTranscript(agent parser.AgentType, path string) bool {
@@ -586,7 +721,7 @@ func AdvanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 			for _, provider := range versionProviders {
 				agents := parser.ProviderStoredAgents(provider)
 				allAgents = append(allAgents, agents...)
-				if !hasCondition {
+				if !hasCondition || DataVersionInvalidatesSkipCache[version] {
 					cacheAgents = append(cacheAgents, agents...)
 				}
 			}
@@ -783,6 +918,22 @@ func stampSessionsTx(ctx context.Context, tx *sql.Tx, ids []string, from, below,
 	return n > 0, int(corrected), err
 }
 
+// allVersionsConditionedAfter reports whether every data version above after
+// that includes agent has a session condition in DataVersionSessionScopes.
+func allVersionsConditionedAfter(agent parser.AgentType, after int) bool {
+	for version := after + 1; version <= DataVersion; version++ {
+		if _, conditioned := DataVersionSessionScopes[version]; conditioned {
+			continue
+		}
+		for _, provider := range DataVersionScopes[version] {
+			if slices.Contains(parser.ProviderStoredAgents(provider), agent) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // CorrectClaudeOutputTotals fixes totals even when the transcript is gone.
 // Keep older parser work on the retry marker so a returning file gets reparsed
 // without subtracting the same snapshots again.
@@ -800,11 +951,23 @@ func (db *DB) CorrectClaudeOutputTotals(ctx context.Context) (int, error) {
 				return corrected, err
 			}
 			onlyTotals := from > 0 && from <= 289 && AgentDataVersion(agent) == 291
+			// When every later version affecting agent is conditioned, stamp
+			// [from, 290) to 291 (not the retry marker DataVersion-1) so
+			// SettleUnaffectedSource still checks present transcripts without
+			// forcing a full reparse of every session in the archive.
+			conditionedAfter291 := !onlyTotals && from > 0 && from <= 289 &&
+				DataVersion-1 > 291 && allVersionsConditionedAfter(agent, 291)
 			for batch := range slices.Chunk(ids, 100) {
 				var count int
 				err := db.Update(ctx, func(tx *sql.Tx) error {
 					if onlyTotals {
 						_, n, err := stampSessionsTx(ctx, tx, batch, 289, ClaudeSplitResponseDataVersion, DataVersion)
+						if err != nil {
+							return err
+						}
+						count = n
+					} else if conditionedAfter291 {
+						_, n, err := stampSessionsTx(ctx, tx, batch, int(from), ClaudeSplitResponseDataVersion, 291)
 						if err != nil {
 							return err
 						}

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"cmp"
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -491,7 +490,7 @@ func applyTauUsage(pm *parser.ParsedMessage, usage gjson.Result) {
 	if len(normalized) == 0 {
 		return
 	}
-	encoded, err := json.Marshal(normalized, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	encoded, err := json.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}

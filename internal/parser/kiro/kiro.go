@@ -2,17 +2,16 @@ package kiro
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Kiro JSONL message kinds.
@@ -111,7 +110,7 @@ func loadKiroMetaStrict(jsonlPath string) (*kiroMeta, error) {
 		return nil, fmt.Errorf("read Kiro legacy metadata %s: %w", jsonPath, err)
 	}
 	var m kiroMeta
-	if err := json.Unmarshal(data, &m, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("decode Kiro legacy metadata %s: %w", jsonPath, err)
 	}
 	return &m, nil
@@ -318,7 +317,7 @@ func readKiroCurrentMeta(roots []string, transcript string) (kiroCurrentMeta, er
 	if err != nil {
 		return meta, fmt.Errorf("read Kiro current metadata %s: %w", sidecar, err)
 	}
-	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return meta, fmt.Errorf("decode Kiro current metadata %s: %w", sidecar, err)
 	}
 	return meta, nil
@@ -435,7 +434,7 @@ func (p *kiroProvider) parseCurrentSessionContext(
 			if !isKiroSubagentID(subID) {
 				continue
 			}
-			input, err := json.Marshal(kiroSubagentInput{SubagentType: payload.Get("subAgentName").Str, Description: payload.Get("explanation").Str, Prompt: payload.Get("prompt").Str}, jsontext.AllowInvalidUTF8(true))
+			input, err := json.Marshal(kiroSubagentInput{SubagentType: payload.Get("subAgentName").Str, Description: payload.Get("explanation").Str, Prompt: payload.Get("prompt").Str})
 			if err != nil {
 				return nil, nil, fmt.Errorf("encode Kiro subagent input in %s: %w", path, err)
 			}

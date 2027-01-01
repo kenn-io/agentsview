@@ -5,6 +5,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/kit/atomicfile"
 	"io/fs"
 	"log"
 	"os"
@@ -12,8 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"go.kenn.io/kit/atomicfile"
 )
 
 // mirrorSuffix ends every mirror file; the provider discovers only these.
@@ -330,7 +330,7 @@ func (s *Store) loadRebuiltList(key AccountKey, id, suffix string, match func(Th
 		return nil, fmt.Errorf("codex-cloud: read %s: %w", path, err)
 	}
 	var ids []string
-	decodeErr := json.Unmarshal(data, &ids, jsontext.AllowInvalidUTF8(true))
+	decodeErr := jsonutil.Unmarshal(data, &ids)
 	if decodeErr == nil {
 		return ids, nil
 	}
@@ -451,7 +451,7 @@ func loadFound[T any](s *Store, path string, v *T) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("codex-cloud: read %s: %w", path, err)
 	}
-	decodeErr := json.Unmarshal(data, v, jsontext.AllowInvalidUTF8(true))
+	decodeErr := jsonutil.Unmarshal(data, v)
 	if decodeErr == nil {
 		return true, nil
 	}
@@ -472,7 +472,7 @@ func loadFound[T any](s *Store, path string, v *T) (bool, error) {
 }
 
 func save(path string, v any) error {
-	data, err := json.Marshal(v, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	data, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
 		return fmt.Errorf("codex-cloud: encode %s: %w", filepath.Base(path), err)
 	}

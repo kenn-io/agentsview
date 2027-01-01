@@ -1,6 +1,4 @@
-package signals
-
-// Incremental signal maintenance: compact per-session aggregate state that
+package signals // Incremental signal maintenance: compact per-session aggregate state that
 // lets the sync engine fold an incremental delta (appended tool calls plus
 // late tool-result updates) into the same signal values a full recompute
 // would produce, without loading session history.
@@ -16,14 +14,13 @@ package signals
 // touches a call older than ModifiedWindowSize, when the delta contains
 // user prompts or compact boundaries (not maintained here — see the sync
 // maintainer), or when the persisted state is missing/stale.
-
 import (
 	"encoding/json/v2"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"maps"
 	"slices"
-
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 const (
@@ -886,7 +883,7 @@ func (s *IncrementalState) MarshalBinary() ([]byte, error) {
 // UnmarshalBinary implements encoding.BinaryUnmarshaler. A malformed or
 // version-mismatched payload is rejected so the caller falls back.
 func (s *IncrementalState) UnmarshalBinary(data []byte) error {
-	if err := json.Unmarshal(data, s); err != nil {
+	if err := jsonutil.Unmarshal(data, s); err != nil {
 		return fmt.Errorf("decoding incremental signal state: %w", err)
 	}
 	if s.CodecVersion != IncrementalStateCodecVersion {

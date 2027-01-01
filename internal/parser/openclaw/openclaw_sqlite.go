@@ -10,16 +10,16 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	_ "github.com/mattn/go-sqlite3"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
-
-	_ "github.com/mattn/go-sqlite3"
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // OpenClawSQLiteDBName is the name of the session database that each OpenClaw
@@ -1052,10 +1052,9 @@ func openClawSQLiteWithTimestamp(eventRaw, ts string) (string, error) {
 	var out bytes.Buffer
 	out.Grow(len(object) + len(quotedTS) + len(`,"timestamp":`))
 	out.WriteByte('{')
-	dec := jsontext.NewDecoder(
+	dec := jsonutil.NewDecoder(
 		bytes.NewReader(object),
 		jsontext.AllowDuplicateNames(true),
-		jsontext.AllowInvalidUTF8(true),
 	)
 	if _, err := dec.ReadToken(); err != nil {
 		return "", fmt.Errorf("decoding navigation_json entry: %w", err)

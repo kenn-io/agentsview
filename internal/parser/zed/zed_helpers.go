@@ -2,7 +2,6 @@ package zed
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"slices"
@@ -243,7 +242,7 @@ func zedMarshalRaw(v any) string {
 	if v == nil {
 		return ""
 	}
-	b, err := json.Marshal(v, jsontext.AllowInvalidUTF8(true))
+	b, err := json.Marshal(v)
 	if err != nil {
 		return ""
 	}

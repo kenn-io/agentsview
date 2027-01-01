@@ -8,14 +8,14 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type evenerHeader struct {
@@ -228,7 +228,7 @@ func parseEvenerSession(ctx context.Context, path, machine string) (*parser.Pars
 						DelegateID    string `json:"delegate_id"`
 						Status        string `json:"status"`
 					}
-					if json.Unmarshal(result.ToolState, &state, jsontext.AllowInvalidUTF8(true)) == nil && state.Type == "delegate" {
+					if jsonutil.Unmarshal(result.ToolState, &state) == nil && state.Type == "delegate" {
 						if id, ok := strings.CutPrefix(state.TranscriptRef, "local:"); ok && id != "" && !strings.ContainsAny(id, "/\\:") {
 							tc.Category = "Task"
 							tc.SubagentSessionID = "evener:" + id
@@ -310,7 +310,7 @@ func readEvenerTranscript(ctx context.Context, path string) (evenerTranscript, e
 			continue
 		}
 		if !headerSeen {
-			if err := json.Unmarshal(line, &out.header, jsontext.AllowInvalidUTF8(true)); err != nil {
+			if err := jsonutil.Unmarshal(line, &out.header); err != nil {
 				return out, fmt.Errorf("decode Evener header: %w", err)
 			}
 			if out.header.Kind != "header" || out.header.FormatVersion != 2 {
@@ -327,20 +327,20 @@ func readEvenerTranscript(ctx context.Context, path string) (evenerTranscript, e
 			Seq  int            `json:"seq"`
 			Turn jsontext.Value `json:"turn"`
 		}
-		if err := json.Unmarshal(line, &envelope, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal(line, &envelope); err != nil {
 			return out, fmt.Errorf("decode Evener line %d: %w", lineNo, err)
 		}
 		if envelope.Kind != "entry" {
 			return out, fmt.Errorf("invalid Evener record kind %q", envelope.Kind)
 		}
 		var turn evenerTurn
-		if err := json.Unmarshal(envelope.Turn, &turn, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal(envelope.Turn, &turn); err != nil {
 			return out, fmt.Errorf("decode Evener turn %d: %w", lineNo, err)
 		}
 		if turn.Kind == "" {
 			return out, fmt.Errorf("evener line %d has no semantic turn kind", lineNo)
 		}
-		if err := envelope.Turn.Canonicalize(jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := envelope.Turn.Canonicalize(); err != nil {
 			return out, err
 		}
 		out.entries = append(out.entries, evenerEntry{turn: turn, raw: envelope.Turn})
@@ -490,7 +490,7 @@ func evenerResultText(part evenerContent) string {
 	result := part.ToolResult
 	text := string(result.Content)
 	if len(result.Content) > 0 && result.Content[0] == '"' {
-		_ = json.Unmarshal(result.Content, &text, jsontext.AllowInvalidUTF8(true))
+		_ = jsonutil.Unmarshal(result.Content, &text)
 	}
 	if len(result.ToolState) > 0 && !bytes.Equal(result.ToolState, []byte("null")) {
 		text += "\n" + string(result.ToolState)
@@ -532,7 +532,7 @@ func applyEvenerUsage(msg *parser.ParsedMessage, usage *evenerUsage) error {
 	if len(normalized) == 0 {
 		return nil
 	}
-	tokenUsage, err := json.Marshal(normalized, jsontext.AllowInvalidUTF8(true))
+	tokenUsage, err := json.Marshal(normalized)
 	if err != nil {
 		return fmt.Errorf("encode evener token usage: %w", err)
 	}
@@ -579,7 +579,7 @@ func readEvenerMeta(path string) (evenerMeta, bool, error) {
 	if err != nil {
 		return meta, true, fmt.Errorf("read Evener metadata: %w", err)
 	}
-	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return meta, true, fmt.Errorf("decode Evener metadata: %w", err)
 	}
 	if meta.ID == "" || filepath.Base(path) != meta.ID+".transcript.jsonl" {

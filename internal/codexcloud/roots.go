@@ -2,17 +2,15 @@ package codexcloud
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go.kenn.io/agentsview/internal/codexcloud/mirror"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"io/fs"
 	"os"
 	"slices"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/codexcloud/mirror"
 )
 
 // maxParentDepth stops a parent chain walk; a longer chain means a loop
@@ -389,7 +387,7 @@ func (s *Store) storedPlan(key AccountKey, id string, st ThreadState) (planState
 	switch mirror.Kind(st.LastPlanRecordKind) {
 	case mirror.KindPlanUsageRow:
 		var row mirror.PlanUsageRowData
-		if err := json.Unmarshal(st.LastPlanRow, &row, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal(st.LastPlanRow, &row); err != nil {
 			return planState{}, fmt.Errorf("stored plan usage row: %w", err)
 		}
 		if !row.Final {
@@ -439,7 +437,7 @@ func (s *Store) mirrorPlan(key AccountKey, id string) (planState, error) {
 		return rowPlan(last)
 	}
 	var outcome mirror.PlanUsageOutcomeData
-	if err := json.Unmarshal(last.Data, &outcome, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(last.Data, &outcome); err != nil {
 		return planState{}, fmt.Errorf("stored plan usage outcome: %w", err)
 	}
 	switch outcome.Kind {
@@ -467,7 +465,7 @@ func (s *Store) mirrorPlan(key AccountKey, id string) (planState, error) {
 // rowPlan is what one stored plan usage row says about its root.
 func rowPlan(record mirror.Record) (planState, error) {
 	var row mirror.PlanUsageRowData
-	if err := json.Unmarshal(record.Data, &row, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(record.Data, &row); err != nil {
 		return planState{}, fmt.Errorf("stored plan usage row: %w", err)
 	}
 	if row.Final {

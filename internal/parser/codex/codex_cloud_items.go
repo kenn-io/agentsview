@@ -4,12 +4,12 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"go.kenn.io/agentsview/internal/codexcloud/mirror"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"slices"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/codexcloud/mirror"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // codexCloudItem holds every item field the mapping reads. Fields absent
@@ -49,7 +49,7 @@ func (e *codexCloudEdit) UnmarshalJSON(data []byte) error {
 	var fields struct {
 		Path string `json:"path"`
 	}
-	if err := json.Unmarshal(data, &fields, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &fields); err != nil {
 		return err
 	}
 	e.Path, e.Raw = fields.Path, jsontext.Value(slices.Clone(data))
@@ -63,9 +63,9 @@ func codexCloudItemMessages(
 	record mirror.ItemRecord, ts time.Time, meta *mirror.Thread,
 ) []parser.ParsedMessage {
 	var item codexCloudItem
-	if err := json.Unmarshal(record.Item, &item, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(record.Item, &item); err != nil {
 		var header mirror.ItemHeader
-		_ = json.Unmarshal(record.Item, &header, jsontext.AllowInvalidUTF8(true))
+		_ = jsonutil.Unmarshal(record.Item, &header)
 		return []parser.ParsedMessage{codexCloudNote(fmt.Sprintf("[unreadable %s item] %s", header.Type, record.Item), ts)}
 	}
 	assistant := func(msg parser.ParsedMessage) parser.ParsedMessage {
@@ -141,7 +141,7 @@ func codexCloudItemMessages(
 	if result == "" && !codexCloudTerminal(item.Status) {
 		return messages
 	}
-	quoted, err := json.Marshal(result, jsontext.AllowInvalidUTF8(true))
+	quoted, err := json.Marshal(result)
 	if err != nil {
 		return messages
 	}
@@ -250,7 +250,7 @@ func codexCloudUserText(content jsontext.Value) string {
 		Path string `json:"path"`
 		URL  string `json:"url"`
 	}
-	if json.Unmarshal(content, &parts, jsontext.AllowInvalidUTF8(true)) != nil {
+	if jsonutil.Unmarshal(content, &parts) != nil {
 		return codexCloudString(content)
 	}
 	texts := make([]string, 0, len(parts))
@@ -267,7 +267,7 @@ func codexCloudUserText(content jsontext.Value) string {
 
 func codexCloudStrings(v jsontext.Value) []string {
 	var values []string
-	if json.Unmarshal(v, &values, jsontext.AllowInvalidUTF8(true)) == nil {
+	if jsonutil.Unmarshal(v, &values) == nil {
 		return values
 	}
 	return nil
@@ -331,7 +331,7 @@ func codexCloudPayload(result, errValue jsontext.Value) string {
 }
 
 func codexCloudJSON(fields map[string]string) string {
-	data, err := json.Marshal(fields, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	data, err := json.Marshal(fields, json.Deterministic(true))
 	if err != nil {
 		return "{}"
 	}

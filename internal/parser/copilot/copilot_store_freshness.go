@@ -6,9 +6,11 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"hash"
 	"io"
 	"os"
@@ -17,9 +19,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 var copilotTranscriptBytesRead atomic.Int64
@@ -47,13 +46,13 @@ type copilotTranscriptFingerprint struct {
 }
 
 func (f copilotTranscriptFingerprint) encode() (string, error) {
-	data, err := json.Marshal(f, jsontext.AllowInvalidUTF8(true))
+	data, err := json.Marshal(f)
 	return base64.RawURLEncoding.EncodeToString(data), err
 }
 
 func restoreCopilotTranscriptFingerprint(value string, stat uint64) (copilotTranscriptFingerprint, bool) {
 	parts := strings.SplitN(value, ":", 4)
-	if len(parts) != 4 || parts[0] != "copilot-session" || parts[1] != "v5" || stat == 0 {
+	if len(parts) != 4 || parts[0] != "copilot-session" || parts[1] != "v4" || stat == 0 {
 		return copilotTranscriptFingerprint{}, false
 	}
 	data, err := base64.RawURLEncoding.DecodeString(parts[2])
@@ -61,7 +60,7 @@ func restoreCopilotTranscriptFingerprint(value string, stat uint64) (copilotTran
 		return copilotTranscriptFingerprint{}, false
 	}
 	var f copilotTranscriptFingerprint
-	if json.Unmarshal(data, &f, jsontext.AllowInvalidUTF8(true)) != nil || f.Stat != stat {
+	if jsonutil.Unmarshal(data, &f) != nil || f.Stat != stat {
 		return copilotTranscriptFingerprint{}, false
 	}
 	return f, true
@@ -127,28 +126,15 @@ func (c *copilotSourceCache) transcript(ctx context.Context, path string, info o
 		if !ok {
 			break
 		}
-		recoveredLine := false
-		var lineBatch []string
-		if gjson.Valid(line) {
-			lineBatch = []string{line}
-		} else {
-			recoveredLine = true
-			lineBatch = parser.RecoverTrailingJSONObjects(line)
-			if len(lineBatch) == 0 {
-				continue
-			}
+		if !gjson.Valid(line) {
+			continue
 		}
-		for _, line := range lineBatch {
-			if recoveredLine && gjson.Get(line, "type").Str == copilotEventSessionStart {
-				continue
-			}
-			if started.IsZero() {
-				started = parser.ParseTimestamp(gjson.Get(line, "timestamp").Str)
-			}
-			if gjson.Get(line, "type").Str == copilotEventSessionStart {
-				if id := gjson.Get(line, "data.sessionId").Str; id != "" {
-					sessionID = id
-				}
+		if started.IsZero() {
+			started = parser.ParseTimestamp(gjson.Get(line, "timestamp").Str)
+		}
+		if gjson.Get(line, "type").Str == copilotEventSessionStart {
+			if id := gjson.Get(line, "data.sessionId").Str; id != "" {
+				sessionID = id
 			}
 		}
 	}

@@ -745,7 +745,7 @@ func applyPiebaldTokenUsage(msg *parser.ParsedMessage, mr piebaldMessageRow) {
 		"cache_read_input_tokens":     cacheReadTokens,
 		"cache_creation_input_tokens": cacheWriteTokens,
 	}
-	j, err := json.Marshal(normalized, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	j, err := json.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}
@@ -767,7 +767,7 @@ func parsePiebaldTimestamp(raw string) time.Time {
 
 func normalizeJSON(raw string) string {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || jsontext.Value([]byte(trimmed)).IsValid(jsontext.AllowInvalidUTF8(true)) {
+	if trimmed == "" || jsontext.Value([]byte(trimmed)).IsValid() {
 		return trimmed
 	}
 	return stringutil.QuoteJSON(trimmed)

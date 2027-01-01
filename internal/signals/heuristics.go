@@ -2,17 +2,15 @@ package signals
 
 import (
 	"bytes"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // HeuristicMessage is the message subset needed by deterministic
@@ -929,7 +927,7 @@ func unretainedInputKey(c ToolCallRow) string {
 // CommandText extracts a shell script from stored tool input.
 func CommandText(inputJSON string) string {
 	var payload map[string]any
-	if err := json.Unmarshal([]byte(inputJSON), &payload, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal([]byte(inputJSON), &payload); err != nil {
 		return inputJSON
 	}
 	for _, key := range []string{"command", "cmd"} {

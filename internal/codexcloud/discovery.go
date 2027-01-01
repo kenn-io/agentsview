@@ -3,9 +3,9 @@ package codexcloud
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"math"
 )
 
@@ -30,7 +30,7 @@ func (r discoveryRow) subAgent() bool {
 		return false
 	}
 	var source map[string]jsontext.Value
-	if err := json.Unmarshal(r.Source, &source, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(r.Source, &source); err != nil {
 		return false
 	}
 	_, ok := source["subAgent"]
@@ -148,7 +148,7 @@ func (m *Monitor) discoverAccount(ctx context.Context, gates Gates, key AccountK
 		recentToEnd := len(page.Data) > 0
 		for _, raw := range page.Data {
 			var row discoveryRow
-			if err := json.Unmarshal(raw, &row, jsontext.AllowInvalidUTF8(true)); err != nil || row.ID == "" || row.UpdatedAt == nil {
+			if err := jsonutil.Unmarshal(raw, &row); err != nil || row.ID == "" || row.UpdatedAt == nil {
 				return m.stopCapture(key, fmt.Errorf("%w: unreadable thread/list row", ErrProtocolChange))
 			}
 			updated := int64(math.Floor(*row.UpdatedAt))

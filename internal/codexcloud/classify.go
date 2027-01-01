@@ -1,9 +1,8 @@
 package codexcloud
 
 import (
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"net/http"
 	"strings"
 )
@@ -36,7 +35,7 @@ func Classify(method string, anchored bool, e *RPCError) Category {
 	}
 	if len(e.Data) > 0 {
 		// Data shapes vary by error; an unreadable one just matches no rule.
-		_ = json.Unmarshal(e.Data, &data, jsontext.AllowInvalidUTF8(true))
+		_ = jsonutil.Unmarshal(e.Data, &data)
 	}
 	switch {
 	case e.Code == -32600 && data.ErrorType == "environment_terminated":

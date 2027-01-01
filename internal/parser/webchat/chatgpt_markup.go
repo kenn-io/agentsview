@@ -3,15 +3,14 @@ package webchat
 import (
 	"cmp"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"html"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
-
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // ChatGPT answers carry two generations of rich-content markup in their text
@@ -58,7 +57,7 @@ func newChatGPTCitations(refs []jsontext.Value) chatGPTCitations {
 	for _, raw := range refs {
 		var ref chatGPTContentRef
 		// Entries vary by type; one that does not decode is skipped.
-		if json.Unmarshal(raw, &ref, jsontext.AllowInvalidUTF8(true)) != nil || ref.Type != "grouped_webpages" || ref.Alt == "" {
+		if jsonutil.Unmarshal(raw, &ref) != nil || ref.Type != "grouped_webpages" || ref.Alt == "" {
 			continue
 		}
 		for _, item := range ref.Items {
@@ -650,7 +649,7 @@ func (c *chatGPTMarkupCleaner) puaReplacement(body string) string {
 			return ""
 		}
 		var parts []string
-		if json.Unmarshal([]byte(fields[1]), &parts, jsontext.AllowInvalidUTF8(true)) != nil || len(parts) < 2 {
+		if jsonutil.Unmarshal([]byte(fields[1]), &parts) != nil || len(parts) < 2 {
 			return ""
 		}
 		return parts[1]

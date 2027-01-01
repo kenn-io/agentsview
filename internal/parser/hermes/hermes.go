@@ -1726,7 +1726,7 @@ func copyHermesTranscriptFile(w io.Writer, path string) error {
 func encodeHermesStateSessionJSONL(
 	w io.Writer, ss hermesStateSession, messages []hermesStateMessage,
 ) error {
-	enc := jsontext.NewEncoder(w, jsontext.AllowInvalidUTF8(true))
+	enc := jsontext.NewEncoder(w)
 
 	meta := map[string]any{"role": "session_meta"}
 	if ss.model != "" {
@@ -1746,7 +1746,7 @@ func encodeHermesStateSessionJSONL(
 		if hm.toolCallID != "" {
 			record["tool_call_id"] = hm.toolCallID
 		}
-		if hm.toolCalls != "" && jsontext.Value([]byte(hm.toolCalls)).IsValid(jsontext.AllowInvalidUTF8(true)) {
+		if hm.toolCalls != "" && jsontext.Value([]byte(hm.toolCalls)).IsValid() {
 			record["tool_calls"] = jsontext.Value(hm.toolCalls)
 		}
 		if ts := parser.TimeString(hm.timestamp, time.Time{}); ts != "" {
@@ -1765,13 +1765,13 @@ func encodeHermesStateSessionJSONL(
 			record["reasoning_details"] = hm.reasoningDetails
 		}
 		if hm.codexReasoningItems != "" &&
-			jsontext.Value([]byte(hm.codexReasoningItems)).IsValid(jsontext.AllowInvalidUTF8(true)) {
+			jsontext.Value([]byte(hm.codexReasoningItems)).IsValid() {
 			record["codex_reasoning_items"] = jsontext.Value(
 				hm.codexReasoningItems,
 			)
 		}
 		if hm.codexMessageItems != "" &&
-			jsontext.Value([]byte(hm.codexMessageItems)).IsValid(jsontext.AllowInvalidUTF8(true)) {
+			jsontext.Value([]byte(hm.codexMessageItems)).IsValid() {
 			record["codex_message_items"] = jsontext.Value(
 				hm.codexMessageItems,
 			)

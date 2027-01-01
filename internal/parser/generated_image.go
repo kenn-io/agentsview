@@ -5,11 +5,11 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"go.kenn.io/agentsview/internal/assets"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"io"
 	"net/http"
 	"strings"
-
-	"go.kenn.io/agentsview/internal/assets"
 )
 
 // GeneratedImageCallName is the tool name for an image a Codex model
@@ -28,7 +28,7 @@ func GeneratedImageResult(payload string) (string, bool) {
 	block, err := json.Marshal([]map[string]string{{
 		"type":      "input_image",
 		"image_url": "data:" + mediaType + ";base64," + payload,
-	}}, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	}}, json.Deterministic(true))
 	if err != nil {
 		return "", false
 	}
@@ -61,11 +61,11 @@ func decodePassiveImage(payload string, dst io.Writer) (string, bool) {
 // call's input can keep every field except a payload moved to its result.
 func JSONWithoutField(raw jsontext.Value, field string) (string, bool) {
 	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(raw, &fields, jsontext.AllowInvalidUTF8(true)); err != nil || fields == nil {
+	if err := jsonutil.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return "", false
 	}
 	delete(fields, field)
-	trimmed, err := json.Marshal(fields, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	trimmed, err := json.Marshal(fields, json.Deterministic(true))
 	if err != nil {
 		return "", false
 	}

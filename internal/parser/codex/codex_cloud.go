@@ -4,16 +4,15 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
+	"go.kenn.io/agentsview/internal/codexcloud/mirror"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/codexcloud/mirror"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 const codexCloudSessionPrefix = "codex-cloud:"
@@ -146,7 +145,7 @@ func collectCodexCloudRecords(records []mirror.Record) (*codexCloudThread, error
 		switch record.Kind {
 		case mirror.KindThread, mirror.KindThreadResume:
 			var meta mirror.Thread
-			if err := json.Unmarshal(record.Data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
+			if err := jsonutil.Unmarshal(record.Data, &meta); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode thread: %w", index, err)
 			}
 			if record.Kind == mirror.KindThread {
@@ -159,7 +158,7 @@ func collectCodexCloudRecords(records []mirror.Record) (*codexCloudThread, error
 			}
 		case mirror.KindTurn:
 			var turn mirror.Turn
-			if err := json.Unmarshal(record.Data, &turn, jsontext.AllowInvalidUTF8(true)); err != nil {
+			if err := jsonutil.Unmarshal(record.Data, &turn); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode turn: %w", index, err)
 			}
 			if _, seen := thread.turns[turn.ID]; !seen {
@@ -168,11 +167,11 @@ func collectCodexCloudRecords(records []mirror.Record) (*codexCloudThread, error
 			thread.turns[turn.ID] = turn
 		case mirror.KindItem:
 			var item mirror.ItemRecord
-			if err := json.Unmarshal(record.Data, &item, jsontext.AllowInvalidUTF8(true)); err != nil {
+			if err := jsonutil.Unmarshal(record.Data, &item); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode item: %w", index, err)
 			}
 			var header mirror.ItemHeader
-			if err := json.Unmarshal(item.Item, &header, jsontext.AllowInvalidUTF8(true)); err != nil {
+			if err := jsonutil.Unmarshal(item.Item, &header); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode item header: %w", index, err)
 			}
 			key := codexCloudItemKey{turnID: item.TurnID, itemID: header.ID}
@@ -186,25 +185,25 @@ func collectCodexCloudRecords(records []mirror.Record) (*codexCloudThread, error
 			}
 		case mirror.KindTokenUsage:
 			var tokens mirror.TokenUsageData
-			if err := json.Unmarshal(record.Data, &tokens, jsontext.AllowInvalidUTF8(true)); err != nil {
+			if err := jsonutil.Unmarshal(record.Data, &tokens); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode token usage: %w", index, err)
 			}
 			thread.tokens = append(thread.tokens, tokens)
 		case mirror.KindTurnCompleted:
 			var completed mirror.TurnCompletedData
-			if err := json.Unmarshal(record.Data, &completed, jsontext.AllowInvalidUTF8(true)); err != nil {
+			if err := jsonutil.Unmarshal(record.Data, &completed); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode turn completion: %w", index, err)
 			}
 			thread.completions = append(thread.completions, completed)
 		case mirror.KindPlanUsageRow:
 			var row mirror.PlanUsageRowData
-			if err := json.Unmarshal(record.Data, &row, jsontext.AllowInvalidUTF8(true)); err != nil {
+			if err := jsonutil.Unmarshal(record.Data, &row); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode plan usage row: %w", index, err)
 			}
 			thread.planRow, thread.planRowAt = &row, index
 		case mirror.KindPlanUsageOutcome:
 			var outcome mirror.PlanUsageOutcomeData
-			if err := json.Unmarshal(record.Data, &outcome, jsontext.AllowInvalidUTF8(true)); err != nil {
+			if err := jsonutil.Unmarshal(record.Data, &outcome); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode plan usage outcome: %w", index, err)
 			}
 			thread.planOutcome, thread.planOutcomeAt = &outcome, index
@@ -361,7 +360,7 @@ func codexCloudSpawnParent(raw jsontext.Value) string {
 			} `json:"thread_spawn"`
 		} `json:"subAgent"`
 	}
-	if err := json.Unmarshal(raw, &source, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(raw, &source); err != nil {
 		return ""
 	}
 	return source.SubAgent.ThreadSpawn.ParentThreadID
@@ -384,7 +383,7 @@ func codexCloudLaterTime(a, b time.Time) time.Time {
 // codexCloudString decodes a JSON string, returning "" for anything else.
 func codexCloudString(v jsontext.Value) string {
 	var s string
-	if len(v) == 0 || json.Unmarshal(v, &s, jsontext.AllowInvalidUTF8(true)) != nil {
+	if len(v) == 0 || jsonutil.Unmarshal(v, &s) != nil {
 		return ""
 	}
 	return s

@@ -2,16 +2,14 @@ package deepseektui
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const deepSeekTUIPrefix = "deepseek-tui:"
@@ -354,7 +352,7 @@ func deepSeekTUIContentLength(content gjson.Result) int {
 		return 0
 	}
 	var decoded any
-	if err := json.Unmarshal([]byte(content.Raw), &decoded, jsontext.AllowInvalidUTF8(true)); err == nil {
+	if err := jsonutil.Unmarshal([]byte(content.Raw), &decoded); err == nil {
 		if text, ok := decoded.(string); ok {
 			return len(text)
 		}

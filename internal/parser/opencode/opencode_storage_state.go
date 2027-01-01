@@ -5,9 +5,8 @@ package opencode
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"hash/crc32"
 	"os"
 	"path/filepath"
@@ -49,7 +48,7 @@ func StatOpenCodeStorageSessionState(sessionPath string) (string, bool) {
 		Directory string `json:"directory"`
 	}
 	raw, err := os.ReadFile(sessionPath)
-	if err != nil || json.Unmarshal(raw, &session, jsontext.AllowInvalidUTF8(true)) != nil {
+	if err != nil || jsonutil.Unmarshal(raw, &session) != nil {
 		return "", false
 	}
 	if !openCodeUsableWorktree(strings.TrimSpace(session.Directory)) {

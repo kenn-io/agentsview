@@ -3,14 +3,13 @@ package parser
 import (
 	"cmp"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/tidwall/gjson"
 )
 
 func AgyToolDetail(call ParsedToolCall) string {
@@ -22,7 +21,7 @@ func AgyToolDetail(call ParsedToolCall) string {
 		return name
 	}
 	var input map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(inputJSON), &input, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal([]byte(inputJSON), &input); err != nil {
 		return name
 	}
 	getString := func(keys ...string) string {
@@ -32,7 +31,7 @@ func AgyToolDetail(call ParsedToolCall) string {
 				continue
 			}
 			var s string
-			if err := json.Unmarshal(v, &s, jsontext.AllowInvalidUTF8(true)); err == nil {
+			if err := jsonutil.Unmarshal(v, &s); err == nil {
 				if t := strings.TrimSpace(s); t != "" {
 					return t
 				}
@@ -437,7 +436,7 @@ func CortexToolDetail(name, inputJSON string) string {
 		return name
 	}
 	input := make(map[string]jsontext.Value)
-	if err := json.Unmarshal([]byte(inputJSON), &input, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal([]byte(inputJSON), &input); err != nil {
 		return name
 	}
 	getString := func(keys ...string) string {
@@ -447,7 +446,7 @@ func CortexToolDetail(name, inputJSON string) string {
 				continue
 			}
 			var s string
-			if err := json.Unmarshal(v, &s, jsontext.AllowInvalidUTF8(true)); err == nil {
+			if err := jsonutil.Unmarshal(v, &s); err == nil {
 				if t := strings.TrimSpace(s); t != "" {
 					return t
 				}
@@ -740,8 +739,8 @@ func extractVSCopilotToolBody(tc ParsedToolCall) string {
 		return ""
 	}
 	var m map[string]any
-	if err := json.Unmarshal(
-		[]byte(tc.InputJSON), &m, jsontext.AllowInvalidUTF8(true),
+	if err := jsonutil.Unmarshal(
+		[]byte(tc.InputJSON), &m,
 	); err != nil {
 		return ""
 	}

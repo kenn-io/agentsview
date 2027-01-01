@@ -3,7 +3,6 @@ package codebuddy
 import (
 	"context"
 	"database/sql"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -1484,7 +1483,7 @@ func (u codebuddyCBCUsage) apply(msg *parser.ParsedMessage) {
 	if u.hasReason {
 		normalized["reasoning_tokens"] = min(u.reasoning, u.output)
 	}
-	data, err := json.Marshal(normalized, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	data, err := json.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}

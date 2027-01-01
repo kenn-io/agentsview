@@ -6,12 +6,12 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"os"
 	"regexp"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // cortexBackupRe matches backup filenames like
@@ -192,7 +192,7 @@ func parseCortexMessages(
 		for _, b := range msg.Content {
 			if b.Type == "tool_result" && b.ToolResult != nil {
 				tr := b.ToolResult
-				raw, err := json.Marshal(tr.Content, jsontext.AllowInvalidUTF8(true))
+				raw, err := json.Marshal(tr.Content)
 				if err != nil {
 					return nil, "", fmt.Errorf("encode cortex tool result: %w", err)
 				}
@@ -291,7 +291,7 @@ func (p *cortexProvider) parseSession(
 	}
 
 	var meta cortexSessionJSON
-	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return nil, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 
@@ -407,7 +407,7 @@ func readCortexHistoryJSONL(
 			continue
 		}
 		var msg cortexMessage
-		if err := json.Unmarshal([]byte(line), &msg, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal([]byte(line), &msg); err != nil {
 			continue
 		}
 		if msg.Role == "" {

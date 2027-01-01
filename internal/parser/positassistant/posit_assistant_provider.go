@@ -4,20 +4,19 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Posit Assistant (posit-dev/assistant) persists one directory per
@@ -712,7 +711,7 @@ func positAssistantWorkspaceProject(wsDir string) (string, string) {
 	var manifest struct {
 		Path string `json:"path"`
 	}
-	if err := json.Unmarshal(data, &manifest, jsontext.AllowInvalidUTF8(true)); err != nil || manifest.Path == "" {
+	if err := jsonutil.Unmarshal(data, &manifest); err != nil || manifest.Path == "" {
 		return "unknown", ""
 	}
 	return filepath.Base(manifest.Path), manifest.Path
@@ -767,7 +766,7 @@ func parsePositAssistantConversation(
 		return nil, nil, nil, nil
 	}
 	var conv positAssistantConversation
-	if err := json.Unmarshal(data, &conv, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &conv); err != nil {
 		return nil, nil, nil, fmt.Errorf("unmarshal %s: %w", src.Path, err)
 	}
 
@@ -1235,7 +1234,7 @@ func positAssistantFillTokenUsage(msg *parser.ParsedMessage, usage gjson.Result)
 	msg.ContextTokens = input + cacheRead + cacheWrite
 	msg.OutputTokens = output
 
-	tokenUsageJSON, err := json.Marshal(tokenUsage, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	tokenUsageJSON, err := json.Marshal(tokenUsage, json.Deterministic(true))
 	if err == nil {
 		msg.TokenUsage = tokenUsageJSON
 	}

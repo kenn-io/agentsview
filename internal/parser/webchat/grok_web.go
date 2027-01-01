@@ -5,15 +5,14 @@ package webchat
 
 import (
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // GrokWebConversation is the conversation browser sync assembles from the
@@ -62,14 +61,14 @@ func GrokWebTime(value string) (time.Time, bool) {
 
 func decodeGrokWebConversation(data []byte) (GrokWebConversation, grokWebResponses, error) {
 	var conv GrokWebConversation
-	if err := json.Unmarshal(data, &conv, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &conv); err != nil {
 		return conv, grokWebResponses{}, fmt.Errorf("decoding Grok conversation: %w", err)
 	}
 	if !ValidGrokWebID(conv.ID) {
 		return conv, grokWebResponses{}, fmt.Errorf("%w: conversation ID %q", ErrGrokWebFormat, conv.ID)
 	}
 	var body grokWebResponses
-	if err := json.Unmarshal(conv.Responses, &body, jsontext.AllowInvalidUTF8(true)); err != nil || body.Responses == nil {
+	if err := jsonutil.Unmarshal(conv.Responses, &body); err != nil || body.Responses == nil {
 		return conv, body, ErrGrokWebFormat
 	}
 	for _, r := range *body.Responses {

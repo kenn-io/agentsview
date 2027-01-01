@@ -4,18 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
-
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // errCursorStoreFormat identifies readable stores whose structure cannot be
@@ -338,7 +336,7 @@ func loadCursorStoreMeta(
 		)
 	}
 	var meta cursorStoreMetaJSON
-	if err := json.Unmarshal(decoded, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(decoded, &meta); err != nil {
 		return cursorStoreMetaJSON{}, fmt.Errorf(
 			"%w: metadata key 0 is not JSON for %s: %w", errCursorStoreFormat, agentID, err,
 		)

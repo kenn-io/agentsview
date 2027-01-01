@@ -6,15 +6,15 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"os"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type deepSeekHarnessTurnStep struct {
@@ -712,7 +712,7 @@ func deepSeekHarnessInheritedSeed(raw jsontext.Value) bool {
 		return false
 	}
 	var inherited bool
-	if err := json.Unmarshal(rawInherited, &inherited, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(rawInherited, &inherited); err != nil {
 		return false
 	}
 	return inherited
@@ -728,7 +728,7 @@ func deepSeekHarnessNextTurnSpliceRestart(raw jsontext.Value) bool {
 		return false
 	}
 	var inserted []jsontext.Value
-	if err := json.Unmarshal(fields["inserted"], &inserted, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(fields["inserted"], &inserted); err != nil {
 		return false
 	}
 	return len(inserted) > 0
@@ -921,7 +921,7 @@ func deepSeekHarnessEmbeddedAssistantStream(raw jsontext.Value) (
 		return nil, "", nil
 	}
 	var stream []jsontext.Value
-	if err := json.Unmarshal(rawStream, &stream, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(rawStream, &stream); err != nil {
 		return nil, "", errors.New("assistant stream is not an array")
 	}
 	var usage *deepSeekHarnessUsage
@@ -1093,7 +1093,7 @@ func parseDeepSeekHarnessContent(
 	raw jsontext.Value, eventTime int64, allowToolChanges bool,
 ) (parser.ParsedMessage, error) {
 	var blocks []jsontext.Value
-	if err := json.Unmarshal(raw, &blocks, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(raw, &blocks); err != nil {
 		return parser.ParsedMessage{}, errors.New("message content is not an array")
 	}
 	parsed := parser.ParsedMessage{Timestamp: time.UnixMilli(eventTime)}
@@ -1199,7 +1199,7 @@ func normalizeDeepSeekHarnessContentImages(
 	raw jsontext.Value,
 ) (jsontext.Value, error) {
 	var blocks []jsontext.Value
-	if err := json.Unmarshal(raw, &blocks, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(raw, &blocks); err != nil {
 		return nil, errors.New("message content is not an array")
 	}
 	normalized := make([]jsontext.Value, 0, len(blocks))
@@ -1230,14 +1230,14 @@ func normalizeDeepSeekHarnessContentImages(
 				return nil, err
 			}
 			fields["content"] = nested
-			block, err = json.Marshal(fields, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+			block, err = json.Marshal(fields, json.Deterministic(true))
 			if err != nil {
 				return nil, fmt.Errorf("encode tool-result block: %w", err)
 			}
 		}
 		normalized = append(normalized, block)
 	}
-	return json.Marshal(normalized, jsontext.AllowInvalidUTF8(true))
+	return json.Marshal(normalized)
 }
 
 func deepSeekHarnessToolResultMessage(event deepSeekHarnessEvent) (parser.ParsedMessage, error) {
@@ -1298,14 +1298,14 @@ func deepSeekHarnessToolResultData(
 		if rawIsError, ok := messageFields["isError"]; ok {
 			block["isError"] = rawIsError
 		}
-		content, err = json.Marshal([]any{block}, jsontext.AllowInvalidUTF8(true))
+		content, err = json.Marshal([]any{block})
 		if err != nil {
 			return deepSeekHarnessTurnStep{}, parser.ParsedMessage{}, false, "",
 				fmt.Errorf("encode tool result content: %w", err)
 		}
 	}
 	var rawBlocks []jsontext.Value
-	if err := json.Unmarshal(content, &rawBlocks, jsontext.AllowInvalidUTF8(true)); err != nil || len(rawBlocks) != 1 {
+	if err := jsonutil.Unmarshal(content, &rawBlocks); err != nil || len(rawBlocks) != 1 {
 		return deepSeekHarnessTurnStep{}, parser.ParsedMessage{}, false, "",
 			errors.New("tool result content must contain exactly one block")
 	}
@@ -1316,7 +1316,7 @@ func deepSeekHarnessToolResultData(
 	}
 	isError := false
 	if rawIsError, ok := blockFields["isError"]; ok {
-		if err := json.Unmarshal(rawIsError, &isError, jsontext.AllowInvalidUTF8(true)); err != nil || (role == "tool" && string(rawIsError) == "null") {
+		if err := jsonutil.Unmarshal(rawIsError, &isError); err != nil || (role == "tool" && string(rawIsError) == "null") {
 			return deepSeekHarnessTurnStep{}, parser.ParsedMessage{}, false, "",
 				errors.New("tool result isError is not a boolean")
 		}
@@ -1638,13 +1638,13 @@ func buildDeepSeekHarnessPartialMessage(
 		default:
 			continue
 		}
-		encoded, err := json.Marshal(value, jsontext.AllowInvalidUTF8(true))
+		encoded, err := json.Marshal(value)
 		if err != nil {
 			return parser.ParsedMessage{}, fmt.Errorf("encode streamed block: %w", err)
 		}
 		blocks = append(blocks, encoded)
 	}
-	encoded, err := json.Marshal(blocks, jsontext.AllowInvalidUTF8(true))
+	encoded, err := json.Marshal(blocks)
 	if err != nil {
 		return parser.ParsedMessage{}, fmt.Errorf("encode streamed blocks: %w", err)
 	}

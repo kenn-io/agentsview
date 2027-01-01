@@ -6,20 +6,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/sourceset"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // The unified harness session store (store format
@@ -190,7 +189,7 @@ func loadVibeUnifiedGeneration(sessionDir string) (vibeUnifiedGeneration, error)
 		return vibeUnifiedGeneration{}, fmt.Errorf("reading Vibe unified CURRENT: %w", err)
 	}
 	current := vibeUnifiedCurrent{StoreFormat: vibeUnifiedStoreFormat, StoreFormatMinor: 1}
-	if err := json.Unmarshal(raw, &current, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(raw, &current); err != nil {
 		return vibeUnifiedGeneration{}, fmt.Errorf("parsing Vibe unified CURRENT: %w", err)
 	}
 	// The producer bumps the store minor for any change an older writer must
@@ -276,7 +275,7 @@ func (g vibeUnifiedGeneration) replay() (vibeUnifiedReplay, error) {
 				return vibeUnifiedReplay{}, fmt.Errorf("reading Vibe unified chunk: %w", err)
 			}
 			var entries []vibeUnifiedEntry
-			if err := json.Unmarshal(raw, &entries, jsontext.AllowInvalidUTF8(true)); err != nil {
+			if err := jsonutil.Unmarshal(raw, &entries); err != nil {
 				return vibeUnifiedReplay{}, fmt.Errorf("parsing Vibe unified chunk %s: %w", filepath.Base(path), err)
 			}
 			snapshot.History.Entries = append(snapshot.History.Entries, entries...)
@@ -341,7 +340,7 @@ func replayVibeUnifiedJournal(path string, sequence int64, state *vibeUnifiedRep
 		line := data[:end]
 		data = data[end+1:]
 		var record vibeUnifiedJournalRecord
-		if err := json.Unmarshal(line, &record, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal(line, &record); err != nil {
 			return fmt.Errorf("parsing Vibe unified journal record %d: %w", sequence, err)
 		}
 		if record.Version != 1 {
@@ -386,7 +385,7 @@ func applyVibeUnifiedJournalRecord(record vibeUnifiedJournalRecord, state *vibeU
 		var payload struct {
 			Snapshot vibeUnifiedSnapshot `json:"snapshot"`
 		}
-		if err := json.Unmarshal(record.Payload, &payload, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal(record.Payload, &payload); err != nil {
 			return err
 		}
 		state.snapshot = payload.Snapshot
@@ -397,7 +396,7 @@ func applyVibeUnifiedJournalRecord(record vibeUnifiedJournalRecord, state *vibeU
 				Cwd string `json:"cwd"`
 			} `json:"metadata"`
 		}
-		if err := json.Unmarshal(record.Payload, &payload, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal(record.Payload, &payload); err != nil {
 			return err
 		}
 		if record.Type == "session_relocated" && payload.Metadata.Cwd != "" {
@@ -750,13 +749,13 @@ func decodeVibeUnifiedDoc(name string, raw []byte, v any) error {
 		Manifest   int `json:"manifest_version"`
 		Projection int `json:"projection_state_version"`
 	}{Manifest: 1, Projection: 1}
-	if err := json.Unmarshal(raw, &versions, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(raw, &versions); err != nil {
 		return fmt.Errorf("parsing Vibe unified %s: %w", name, err)
 	}
 	if (name == "manifest.json" && versions.Manifest != 1) || (name == "projection-state.json" && versions.Projection != 1) {
 		return fmt.Errorf("%w: %s", errVibeUnsupportedVersion, name)
 	}
-	if err := json.Unmarshal(raw, v, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(raw, v); err != nil {
 		return fmt.Errorf("parsing Vibe unified %s: %w", name, err)
 	}
 	return nil

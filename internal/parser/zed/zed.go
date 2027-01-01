@@ -3,16 +3,14 @@ package zed
 import (
 	"context"
 	"database/sql"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"os"
-	"strings"
-
 	"github.com/klauspost/compress/zstd"
 	_ "github.com/mattn/go-sqlite3"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
+	"os"
+	"strings"
 )
 
 const (
@@ -298,7 +296,7 @@ func buildZedParseResult(
 	}
 
 	var doc map[string]any
-	if err := json.Unmarshal(payload, &doc, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(payload, &doc); err != nil {
 		return parser.ParseResult{}, false
 	}
 

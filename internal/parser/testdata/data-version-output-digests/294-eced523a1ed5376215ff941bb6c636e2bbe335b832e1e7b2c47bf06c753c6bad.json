@@ -1,0 +1,9 @@
+{
+  "version": 294,
+  "digest": "eced523a1ed5376215ff941bb6c636e2bbe335b832e1e7b2c47bf06c753c6bad",
+  "providers": {
+    "pi": {
+      "encoded-cwd/session-lone-surrogate.jsonl": "2f6ad354b25cf42e1999cd66abe3673312348cf2e118875a03276a1013321837"
+    }
+  }
+}

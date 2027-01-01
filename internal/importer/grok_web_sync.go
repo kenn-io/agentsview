@@ -5,15 +5,15 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/archivedb"
-	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 // The Grok allowlist names the read-only grok.com requests: the first list
@@ -67,18 +67,16 @@ type grokChat struct {
 // a JSON object or has no valid chat ID.
 func grokListChat(item jsontext.Value) (grokChat, bool) {
 	var entry grokListEntry
-	if json.Unmarshal(item, &entry, jsontext.AllowInvalidUTF8(true)) != nil || !webchat.ValidGrokWebID(entry.ConversationID) {
+	if jsonutil.Unmarshal(item, &entry) != nil || !webchat.ValidGrokWebID(entry.ConversationID) {
 		return grokChat{}, false
 	}
 	chat := grokChat{ConversationID: entry.ConversationID}
-	_ = json.Unmarshal(entry.Title, &chat.Title, jsontext.AllowInvalidUTF8(true))
-	_ = json.Unmarshal(entry.ModifyTime, &chat.ModifyTime, jsontext.AllowInvalidUTF8(
-
-		// syncGrokWeb imports new and changed Grok web conversations.
-		true))
+	_ = jsonutil.Unmarshal(entry.Title, &chat.Title)
+	_ = jsonutil.Unmarshal(entry.ModifyTime, &chat.ModifyTime)
 	return chat, true
 }
 
+// syncGrokWeb imports new and changed Grok web conversations.
 func syncGrokWeb(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch, opts BrowserSyncOptions, cb *ImportCallbacks) (stats ImportStats, retErr error) {
 	platform := grokWebPlatform()
 	seen := make(map[string]struct{})
@@ -96,7 +94,7 @@ func syncGrokWeb(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 			return stats, err
 		}
 		var list grokListPage
-		if json.Unmarshal(raw, &list, jsontext.AllowInvalidUTF8(true)) != nil || list.Conversations == nil {
+		if jsonutil.Unmarshal(raw, &list) != nil || list.Conversations == nil {
 			return stats, platform.wrap(ErrBrowserFormat)
 		}
 		for _, item := range *list.Conversations {
@@ -174,10 +172,10 @@ func fetchGrokConversation(ctx context.Context, platform BrowserPlatform, fetch 
 	if err != nil {
 		return nil, err
 	}
-	if !jsontext.Value(raw).IsValid(jsontext.AllowInvalidUTF8(true)) {
+	if !jsonutil.IsValid(raw) {
 		return nil, platform.wrap(ErrBrowserFormat)
 	}
 	return json.Marshal(webchat.GrokWebConversation{
 		ID: chat.ConversationID, Title: chat.Title, ModifyTime: chat.ModifyTime, Responses: raw,
-	}, jsontext.AllowInvalidUTF8(true))
+	})
 }

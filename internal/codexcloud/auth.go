@@ -7,15 +7,14 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/BurntSushi/toml"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/BurntSushi/toml"
 )
 
 // AccountKey identifies one ChatGPT login: a workspace and a user. It
@@ -152,7 +151,7 @@ func ReadLogin(home string) (Login, HomeState, error) {
 			IDToken     string `json:"id_token"`
 		} `json:"tokens"`
 	}
-	if err := json.Unmarshal(data, &auth, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &auth); err != nil {
 		// The decoder's message can quote file content, which holds tokens.
 		return login, HomeSignedOut, &LoginReadError{
 			Message: "This Codex home's auth.json is not valid JSON. Run `codex login` to write it again.",
@@ -209,14 +208,14 @@ func idTokenUserID(idToken string) string {
 		return ""
 	}
 	var claims map[string]jsontext.Value
-	if err := json.Unmarshal(payload, &claims, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(payload, &claims); err != nil {
 		return ""
 	}
 	var auth struct {
 		ChatGPTUserID string `json:"chatgpt_user_id"`
 		UserID        string `json:"user_id"`
 	}
-	if err := json.Unmarshal(claims["https://api.openai.com/auth"], &auth, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(claims["https://api.openai.com/auth"], &auth); err != nil {
 		return ""
 	}
 	if auth.ChatGPTUserID != "" {

@@ -4,16 +4,14 @@ package parser
 
 import (
 	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/shellquote"
+	"mvdan.cc/sh/v3/syntax"
 	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-
-	"mvdan.cc/sh/v3/syntax"
-
-	"go.kenn.io/agentsview/internal/shellquote"
 )
 
 // OneShotRunArgs reports whether argv starts a one-shot agent run
@@ -169,7 +167,7 @@ func launchedOutputIDs(agent, output string) []string {
 			SessionID string `json:"session_id"`
 			ThreadID  string `json:"thread_id"`
 		}
-		if !strings.HasPrefix(line, "{") || jsonv2.Unmarshal([]byte(line), &event, jsontext.AllowInvalidUTF8(true)) != nil {
+		if !strings.HasPrefix(line, "{") || jsonutil.Unmarshal([]byte(line), &event) != nil {
 			continue
 		}
 		if agent == "codex" && event.Type == "thread.started" && LaunchedValidID.MatchString(event.ThreadID) {
@@ -257,7 +255,7 @@ func LiteralCommands(input string) []string {
 // ShellInputCommands decodes shell text, code-mode scripts, and argv-list
 // tool inputs.
 func ShellInputCommands(input string) ([]string, bool) {
-	if !jsontext.Value(input).IsValid(jsontext.AllowInvalidUTF8(true)) {
+	if !jsonutil.IsValid([]byte(input)) {
 		if CodeModeToolCallRE.MatchString(input) {
 			return LiteralCommands(input), true
 		}
@@ -269,16 +267,16 @@ func ShellInputCommands(input string) ([]string, bool) {
 		Cmd         string         `json:"cmd"`
 		Commands    []string       `json:"commands"`
 	}
-	if jsonv2.Unmarshal([]byte(input), &payload, jsontext.AllowInvalidUTF8(true)) != nil {
+	if jsonutil.Unmarshal([]byte(input), &payload) != nil {
 		return nil, false
 	}
 	if len(payload.Command) > 0 && string(payload.Command) != "null" {
 		var command string
-		if jsonv2.Unmarshal(payload.Command, &command, jsontext.AllowInvalidUTF8(true)) == nil {
+		if jsonutil.Unmarshal(payload.Command, &command) == nil {
 			return []string{command}, true
 		}
 		var argv []string
-		if jsonv2.Unmarshal(payload.Command, &argv, jsontext.AllowInvalidUTF8(true)) != nil || len(argv) == 0 {
+		if jsonutil.Unmarshal(payload.Command, &argv) != nil || len(argv) == 0 {
 			return nil, false
 		}
 		for i, arg := range argv {

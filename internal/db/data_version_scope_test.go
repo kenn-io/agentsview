@@ -741,3 +741,44 @@ func TestScopedUpgradeRefreshesStartingVersion(t *testing.T) {
 		})
 	}
 }
+
+func TestTranscriptMayContainInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := coretest.Open(t)
+	dir := t.TempDir()
+
+	// Valid 4-byte emoji straddling the 32 KiB read chunk boundary must not
+	// trigger a false positive.
+	cleanPath := filepath.Join(dir, "clean.jsonl")
+	cleanContent := strings.Repeat("a", 32*1024-2) + "😀" + "\n"
+	require.NoError(t, os.WriteFile(cleanPath, []byte(cleanContent), 0o644))
+
+	// Lone UTF-16 surrogate escape straddling the 32 KiB read chunk boundary.
+	surrogateBoundaryPath := filepath.Join(dir, "surrogate-boundary.jsonl")
+	surrogateContent := strings.Repeat("a", 32*1024-3) + `\ud83d` + "tail\n"
+	require.NoError(t, os.WriteFile(surrogateBoundaryPath, []byte(surrogateContent), 0o644))
+
+	// Raw invalid UTF-8 byte.
+	rawInvalidPath := filepath.Join(dir, "raw-invalid.jsonl")
+	require.NoError(t, os.WriteFile(rawInvalidPath, []byte("{\"text\":\"bad \xff byte\"}\n"), 0o644))
+
+	query := "SELECT " + db.TranscriptMayContainInvalidUTF8() + " FROM (SELECT ? AS agent, ? AS file_path)"
+	for _, tc := range []struct {
+		name  string
+		agent string
+		path  string
+		want  bool
+	}{
+		{name: "clean_chunk_boundary_utf8", agent: "claude", path: cleanPath, want: false},
+		{name: "surrogate_chunk_boundary", agent: "claude", path: surrogateBoundaryPath, want: true},
+		{name: "raw_invalid_utf8", agent: "codex", path: rawInvalidPath, want: true},
+		{name: "non_plain_sqlite_source", agent: "opencode", path: filepath.Join(dir, "opencode.db#ses_1"), want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got bool
+			require.NoError(t, d.Reader().QueryRowContext(ctx, query, tc.agent, tc.path).Scan(&got))
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}

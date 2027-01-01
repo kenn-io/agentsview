@@ -1,4 +1,0 @@
-{"type":"session","id":"pi-damaged-trailing","timestamp":"2026-10-01T10:00:00Z","cwd":"/workspace/project-a"}
-{"type":"message","id":"m1","timestamp":"2026-10-01T10:00:01Z","message":{"role":"user","content":"Initial pi prompt"}}
-{"type":"message","id":"m2","parentId":"m1","timestamp":"2026-10-01T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"cut off{"type":"message","id":"m3","parentId":"m1","timestamp":"2026-10-01T10:00:05Z","message":{"role":"user","content":"Recovered pi prompt"}}
-{"type":"message","id":"m4","parentId":"m3","timestamp":"2026-10-01T10:00:06Z","message":{"role":"assistant","content":[{"type":"text","text":"Pi reply"}]}}

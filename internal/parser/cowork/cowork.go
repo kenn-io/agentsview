@@ -5,18 +5,16 @@ package cowork
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/claude"
 )
 
 // coworkIDPrefix is prepended to every cowork session ID so cowork
@@ -64,7 +62,7 @@ func readCoworkMeta(path string) coworkMeta {
 	if err != nil {
 		return meta
 	}
-	_ = json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true))
+	_ = jsonutil.Unmarshal(data, &meta)
 	return meta
 }
 
@@ -74,7 +72,7 @@ func readCoworkMetaStrict(path string) (coworkMeta, error) {
 	if err != nil {
 		return meta, fmt.Errorf("read cowork metadata %s: %w", path, err)
 	}
-	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return meta, fmt.Errorf("decode cowork metadata %s: %w", path, err)
 	}
 	return meta, nil

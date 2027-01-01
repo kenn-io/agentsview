@@ -6,14 +6,14 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/yuin/goldmark/v2/parser"
+	"go.kenn.io/agentsview/internal/assets"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"log"
 	"os"
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/yuin/goldmark/v2/parser"
-	"go.kenn.io/agentsview/internal/assets"
 )
 
 // WalkAssetReferences visits Markdown images or structured tool result images.
@@ -24,7 +24,7 @@ func WalkAssetReferences(markdown parser.Parser, content string, toolResult bool
 	var visitErr error
 	ScanSummarySections(content, func(_, _ int, raw jsontext.Value) {
 		var blocks []jsontext.Value
-		if json.Unmarshal(raw, &blocks, jsontext.AllowInvalidUTF8(true)) != nil {
+		if jsonutil.Unmarshal(raw, &blocks) != nil {
 			return
 		}
 		for _, block := range blocks {

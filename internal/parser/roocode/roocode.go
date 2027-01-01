@@ -14,16 +14,16 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // rooCodeHistoryItem mirrors the HistoryItem in history_item.json.
@@ -82,7 +82,7 @@ func parseRooCodeSession(
 	}
 
 	var historyItem rooCodeHistoryItem
-	if err := json.Unmarshal(historyData, &historyItem, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(historyData, &historyItem); err != nil {
 		return nil, nil, fmt.Errorf("parsing history_item.json: %w", err)
 	}
 
@@ -348,12 +348,10 @@ func parseRooCodeMessages(
 	}
 
 	var rawMessages []jsontext.Value
-	if err := json.Unmarshal(data, &rawMessages, jsontext.AllowInvalidUTF8(
+	if err := jsonutil.Unmarshal(data, &rawMessages); err != nil {
 		// Try parsing as a single message.
-		true)); err != nil {
-
 		var single rooCodeMessage
-		if err2 := json.Unmarshal(data, &single, jsontext.AllowInvalidUTF8(true)); err2 != nil {
+		if err2 := jsonutil.Unmarshal(data, &single); err2 != nil {
 			return nil, 0, time.Time{}, 0, fmt.Errorf(
 				"parsing ui_messages.json: %w", err,
 			)
@@ -392,7 +390,7 @@ func parseRooCodeMessages(
 	pendingToolMsgIdx := -1
 	for _, rawMsg := range rawMessages {
 		var msg rooCodeMessage
-		if err := json.Unmarshal(rawMsg, &msg, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal(rawMsg, &msg); err != nil {
 			continue // Skip malformed messages.
 		}
 
@@ -406,7 +404,7 @@ func parseRooCodeMessages(
 		if rooCodeIsMetadataSay(msg.Say) {
 			if msg.Say == "api_req_started" && msg.Text != "" {
 				var reqData map[string]any
-				if json.Unmarshal([]byte(msg.Text), &reqData, jsontext.AllowInvalidUTF8(true)) == nil {
+				if jsonutil.Unmarshal([]byte(msg.Text), &reqData) == nil {
 					total := floatInt(reqData["tokensIn"])
 					cache := floatInt(reqData["cacheReads"]) + floatInt(reqData["cacheWrites"])
 					protocol, _ := reqData["apiProtocol"].(string)
@@ -930,7 +928,7 @@ func classifyRooCodeMessage(
 			return parser.RoleAssistant, nil, nil
 		}
 		inputMap := map[string]string{"command": cmdText}
-		inputJSON, err := json.Marshal(inputMap, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+		inputJSON, err := json.Marshal(inputMap, json.Deterministic(true))
 		if err != nil {
 			return parser.RoleAssistant, nil, nil
 		}
@@ -1223,7 +1221,7 @@ func rooToolResultContent(toolName, text string) (string, bool) {
 		return "", false
 	}
 	var toolData map[string]any
-	if err := json.Unmarshal([]byte(text), &toolData, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal([]byte(text), &toolData); err != nil {
 		return "", false
 	}
 	content, ok := toolData["content"].(string)
@@ -1293,7 +1291,7 @@ func parseRooCodeMcpCall(ctx context.Context, text string, ordinal int) *parser.
 	}
 
 	var toolData map[string]any
-	if err := json.Unmarshal([]byte(trimmed), &toolData, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal([]byte(trimmed), &toolData); err != nil {
 		return nil
 	}
 
@@ -1309,7 +1307,7 @@ func parseRooCodeMcpCall(ctx context.Context, text string, ordinal int) *parser.
 		}
 	}
 
-	inputJSON, err := json.Marshal(toolData, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	inputJSON, err := json.Marshal(toolData, json.Deterministic(true))
 	if err != nil {
 		return nil
 	}
@@ -1332,7 +1330,7 @@ func parseRooCodeToolCall(ctx context.Context, text string, ordinal int) *parser
 	}
 
 	var toolData map[string]any
-	if err := json.Unmarshal([]byte(text), &toolData, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal([]byte(text), &toolData); err != nil {
 		return nil
 	}
 
@@ -1351,7 +1349,7 @@ func parseRooCodeToolCall(ctx context.Context, text string, ordinal int) *parser
 	}
 
 	// Re-marshal to get canonical JSON for InputJSON.
-	inputJSON, err := json.Marshal(toolData, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	inputJSON, err := json.Marshal(toolData, json.Deterministic(true))
 	if err != nil {
 		return nil
 	}

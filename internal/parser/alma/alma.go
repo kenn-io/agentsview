@@ -7,15 +7,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"maps"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 const (
@@ -227,12 +226,12 @@ func (d *threadData) dropUnfinishedReply() {
 
 func (m *message) decode() {
 	m.Timestamp = parser.ParseTimestamp(m.TimestampRaw)
-	_ = json.Unmarshal([]byte(m.Metadata), &m.Meta, jsontext.AllowInvalidUTF8(true))
+	_ = jsonutil.Unmarshal([]byte(m.Metadata), &m.Meta)
 	var stored struct {
 		Role  string        `json:"role"`
 		Parts []messagePart `json:"parts"`
 	}
-	if json.Unmarshal([]byte(m.Body), &stored, jsontext.AllowInvalidUTF8(true)) == nil {
+	if jsonutil.Unmarshal([]byte(m.Body), &stored) == nil {
 		m.Role, m.Parts = stored.Role, stored.Parts
 	}
 }
@@ -256,7 +255,7 @@ func (d *threadData) splitMessages() (active []message, tasks map[string][]messa
 	var meta struct {
 		ActivePath []string `json:"activePath"`
 	}
-	_ = json.Unmarshal([]byte(d.Metadata), &meta, jsontext.AllowInvalidUTF8(true))
+	_ = jsonutil.Unmarshal([]byte(d.Metadata), &meta)
 	for _, id := range meta.ActivePath {
 		if m, ok := byID[id]; ok {
 			active = append(active, m)
@@ -604,7 +603,7 @@ func toolIdentity(part messagePart) (name, category string) {
 
 func outputText(raw jsontext.Value) string {
 	var text string
-	if json.Unmarshal(raw, &text, jsontext.AllowInvalidUTF8(true)) == nil {
+	if jsonutil.Unmarshal(raw, &text) == nil {
 		return text
 	}
 	return string(raw)

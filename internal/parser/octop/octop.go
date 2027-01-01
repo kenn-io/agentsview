@@ -402,7 +402,7 @@ func applyUsage(message *parser.ParsedMessage, usage gjson.Result) {
 		Reasoning:  detailTokens(usage.Get("output_token_details"), "reasoning"),
 		CacheRead:  cacheRead,
 		CacheWrite: cacheWrite,
-	}, jsontext.AllowInvalidUTF8(true))
+	})
 	if err != nil {
 		return
 	}

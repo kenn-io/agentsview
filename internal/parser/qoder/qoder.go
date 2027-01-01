@@ -5,16 +5,16 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/claude"
 )
 
 const qoderIDPrefix = "qoder:"
@@ -246,11 +246,11 @@ func countQoderCacheOnce(result *parser.ParseResult) error {
 			continue
 		}
 		fields := make(map[string]jsontext.Value)
-		if err := json.Unmarshal(m.TokenUsage, &fields, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal(m.TokenUsage, &fields); err != nil {
 			return err
 		}
 		fields["input_tokens"] = jsontext.Value(strconv.Itoa(prompt - reads - writes))
-		raw, err := json.Marshal(fields, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+		raw, err := json.Marshal(fields, json.Deterministic(true))
 		if err != nil {
 			return err
 		}
@@ -362,7 +362,7 @@ func readQoderSessionMeta(path string) qoderSessionMeta {
 		return qoderSessionMeta{}
 	}
 	var meta qoderSessionMeta
-	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return qoderSessionMeta{}
 	}
 	return meta

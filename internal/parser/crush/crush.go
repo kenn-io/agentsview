@@ -3,23 +3,20 @@ package crush
 import (
 	"context"
 	"database/sql"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"math"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/tidwall/gjson"
-
-	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/sourceset"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // CrushProjectsFileName is the registry file inside Crush's data directory
@@ -58,7 +55,7 @@ func readCrushProjects(registryPath string) ([]string, map[string]string, error)
 		return nil, nil, err
 	}
 	var pf crushProjectsFile
-	if err := json.Unmarshal(data, &pf, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &pf); err != nil {
 		return nil, nil, err
 	}
 	dirs := make([]string, 0, len(pf.Projects))

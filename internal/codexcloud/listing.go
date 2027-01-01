@@ -3,8 +3,8 @@ package codexcloud
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"math"
 )
 
@@ -92,7 +92,7 @@ func listChanged(
 		older := false
 		for _, raw := range page.Data {
 			var row listRow
-			if err := json.Unmarshal(raw, &row, jsontext.AllowInvalidUTF8(true)); err != nil {
+			if err := jsonutil.Unmarshal(raw, &row); err != nil {
 				return ListingResult{}, fmt.Errorf("%w: unreadable thread/list row: %w", ErrProtocolChange, err)
 			}
 			if row.ID == "" || row.UpdatedAt == nil {

@@ -5,8 +5,8 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // PreviewMigrateToolImages reports the inline image payloads that would be
@@ -57,7 +57,7 @@ func countMigratable(content string) db.ToolImageStats {
 	var stats db.ToolImageStats
 	// Try direct JSON array.
 	var blocks []jsontext.Value
-	if err := json.Unmarshal([]byte(content), &blocks, jsontext.AllowInvalidUTF8(true)); err == nil && blocks != nil {
+	if err := jsonutil.Unmarshal([]byte(content), &blocks); err == nil && blocks != nil {
 		countMigratableBlocks(blocks, &stats)
 		return stats
 	}
@@ -65,7 +65,7 @@ func countMigratable(content string) db.ToolImageStats {
 	// uses, so the preview cannot see a different set of sections.
 	db.ScanSummarySections(content, func(_, _ int, raw jsontext.Value) {
 		var sectionBlocks []jsontext.Value
-		if err := json.Unmarshal(raw, &sectionBlocks, jsontext.AllowInvalidUTF8(true)); err == nil {
+		if err := jsonutil.Unmarshal(raw, &sectionBlocks); err == nil {
 			countMigratableBlocks(sectionBlocks, &stats)
 		}
 	})
@@ -78,7 +78,7 @@ func countMigratableBlocks(blocks []jsontext.Value, stats *db.ToolImageStats) {
 			continue
 		}
 		var block db.ToolImageBlock
-		if err := json.Unmarshal(raw, &block, json.MatchCaseInsensitiveNames(true), jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal(raw, &block, json.MatchCaseInsensitiveNames(true)); err != nil {
 			continue
 		}
 		_, decoded, stored, ok := db.DecodeInlineImageURL(block.ImageURL)

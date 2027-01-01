@@ -2,17 +2,15 @@ package commandcode
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 type commandCodeMeta struct {
@@ -272,7 +270,7 @@ func loadCommandCodeMeta(path string) commandCodeMeta {
 		return commandCodeMeta{}
 	}
 	var meta commandCodeMeta
-	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return commandCodeMeta{}
 	}
 	return meta
