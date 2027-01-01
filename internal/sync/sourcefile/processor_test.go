@@ -540,11 +540,15 @@ func TestProjectIdentityIncrementalStatePreservesExplicitSourceProject(
 				func(
 					_ string,
 					inc *db.IncrementalInfo,
-				) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, []parser.ParsedToolCallUpdate, []parser.ParsedMessageTokenUsageUpdate, time.Time, int64, *parser.ParsedSessionTotal, *string, []byte, error) {
-					return []parser.ParsedMessage{{
-						Role: parser.RoleAssistant, Content: "appended",
-						Ordinal: inc.NextOrdinal,
-					}}, nil, nil, nil, appendedInfo.ModTime(), int64(len(appended)), nil, nil, nil, nil
+				) (incrementalParseResult, error) {
+					return incrementalParseResult{
+						msgs: []parser.ParsedMessage{{
+							Role: parser.RoleAssistant, Content: "appended",
+							Ordinal: inc.NextOrdinal,
+						}},
+						endedAt:  appendedInfo.ModTime(),
+						consumed: int64(len(appended)),
+					}, nil
 				},
 				nil, "", nil, "", false, false, nil,
 			)
@@ -643,9 +647,9 @@ func TestProjectIdentityLegacyMappedSnapshotReparsesBeforeIncrementalAppend(
 		func(
 			_ string,
 			_ *db.IncrementalInfo,
-		) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, []parser.ParsedToolCallUpdate, []parser.ParsedMessageTokenUsageUpdate, time.Time, int64, *parser.ParsedSessionTotal, *string, []byte, error) {
+		) (incrementalParseResult, error) {
 			parseCalled = true
-			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil, nil
+			return incrementalParseResult{}, nil
 		},
 		nil, "", nil, "", false, false, nil,
 	)

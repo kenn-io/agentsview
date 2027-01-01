@@ -55,7 +55,7 @@ func TestClaudePRLinksDeduplicateWithoutCappingDistinctLinks(t *testing.T) {
 	}
 }
 
-func TestClaudeIncrementalReportsOnlyNewPRLinks(t *testing.T) {
+func TestClaudeIncrementalCollectsNewPRLinksWithoutFullParse(t *testing.T) {
 	stored := map[string]struct{}{
 		"https://github.com/owner/repo/pull/123": {},
 	}
@@ -67,21 +67,22 @@ func TestClaudeIncrementalReportsOnlyNewPRLinks(t *testing.T) {
 		return line + "}"
 	}
 	tests := []struct {
-		name       string
-		stored     map[string]struct{}
-		appended   string
-		wantNumber int
+		name      string
+		stored    map[string]struct{}
+		appended  string
+		wantLinks []string
 	}{
 		{
-			name: "repeated link stays incremental", stored: stored,
+			name: "repeated link stays incremental with no new links", stored: stored,
 			appended: record(123, "2026-10-05T03:40:00Z"),
 		},
 		{
-			name: "new link reaches the writer", stored: stored,
-			appended: record(124, "2026-10-05T03:41:00Z"), wantNumber: 124,
+			name: "new link stays incremental and returns the link", stored: stored,
+			appended:  record(124, "2026-10-05T03:41:00Z"),
+			wantLinks: []string{"https://github.com/owner/repo/pull/124"},
 		},
 		{
-			name: "untimed repeat stays incremental", stored: stored,
+			name: "untimed repeat stays incremental with no new links", stored: stored,
 			appended: record(123, ""),
 		},
 	}
@@ -113,12 +114,12 @@ func TestClaudeIncrementalReportsOnlyNewPRLinks(t *testing.T) {
 			})
 			require.NoError(t, err)
 			assert.Equal(t, parser.IncrementalApplied, status)
-			if tt.wantNumber == 0 {
-				assert.Empty(t, outcome.PRLinks)
-			} else {
-				require.Len(t, outcome.PRLinks, 1)
-				assert.Equal(t, tt.wantNumber, outcome.PRLinks[0].Number)
+			assert.False(t, outcome.ForceReplace)
+			var gotURLs []string
+			for _, l := range outcome.PRLinks {
+				gotURLs = append(gotURLs, l.URL)
 			}
+			assert.Equal(t, tt.wantLinks, gotURLs)
 		})
 	}
 }

@@ -392,6 +392,32 @@ func refreshSessionPromptPRLinksFromMessagesTx(ctx context.Context, tx transacti
 	return writeSessionPromptPRLinksTx(tx, id, stored, links)
 }
 
+func appendSessionStructuredPRLinksTx(tx transactionQueries, id string, added []PRLink, usageOnly bool) error {
+	if len(added) == 0 {
+		return nil
+	}
+	var stored, structured string
+	if err := tx.QueryRow(`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, id).Scan(&stored, &structured); err != nil {
+		return err
+	}
+	mergedStructured := parser.MergePRLinks(DecodePRLinks(structured), added)
+	encodedStructured := EncodePRLinks(mergedStructured)
+	var encodedPR string
+	if usageOnly {
+		encodedPR = encodedStructured
+	} else {
+		// Structured links always precede prompt/tool/branch links in full parses.
+		// Combining mergedStructured before the existing pr_links preserves that
+		// exact order without scanning every message in the session.
+		encodedPR = EncodePRLinks(parser.CombinePRLinks(mergedStructured, DecodePRLinks(stored)))
+	}
+	if encodedStructured == structured && encodedPR == stored {
+		return nil
+	}
+	_, err := tx.Exec(`UPDATE sessions SET structured_pr_links=?, pr_links=?, local_modified_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`, encodedStructured, encodedPR, id)
+	return err
+}
+
 func appendSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id string, messages []Message) error {
 	if len(messages) == 0 {
 		return nil

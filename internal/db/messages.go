@@ -1839,6 +1839,49 @@ func applyMessageTokenUsageUpdateTx(ctx context.Context,
 	}
 
 	incomingUsage := string(update.TokenUsage)
+	if update.ReplaceExistingUsage {
+		if tokenUsage == "" {
+			return false, fmt.Errorf(
+				"message usage target %s/%d has no existing usage",
+				sessionID, update.Ordinal,
+			)
+		}
+		if tokenUsage == incomingUsage {
+			return false, nil
+		}
+		usageOutputTokens, usageWebSearchRequests := storedMessageUsageCounters(incomingUsage)
+		result, err := tx.ExecContext(ctx,
+			`UPDATE messages
+			 SET token_usage = ?, usage_output_tokens = ?, usage_web_search_requests = ?
+			 WHERE session_id = ? AND ordinal = ? AND token_usage = ?`,
+			incomingUsage,
+			usageOutputTokens,
+			usageWebSearchRequests,
+			sessionID,
+			update.Ordinal,
+			tokenUsage,
+		)
+		if err != nil {
+			return false, fmt.Errorf(
+				"updating message usage target %s/%d: %w",
+				sessionID, update.Ordinal, err,
+			)
+		}
+		rows, err := result.RowsAffected()
+		if err != nil {
+			return false, fmt.Errorf(
+				"reading message usage update result %s/%d: %w",
+				sessionID, update.Ordinal, err,
+			)
+		}
+		if rows != 1 {
+			return false, fmt.Errorf(
+				"message usage target %s/%d changed concurrently",
+				sessionID, update.Ordinal,
+			)
+		}
+		return true, nil
+	}
 	if tokenUsage == incomingUsage &&
 		contextTokens == update.ContextTokens &&
 		outputTokens == update.OutputTokens &&
@@ -1939,6 +1982,11 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	// Keep image publication and the commit under the same lock as expiry.
 	rawMessages, _ := db.ProjectToolResultImagesForWrite(msgs, policy, db.ToolPayloadWriteCutoff(ctx))
 	msgs = db.messagesForStorage(ctx, rawMessages)
+	var lateHooks []Message
+	if len(update.LateHookMessages) > 0 {
+		rawHooks, _ := db.ProjectToolResultImagesForWrite(update.LateHookMessages, policy, db.ToolPayloadWriteCutoff(ctx))
+		lateHooks = db.messagesForStorage(ctx, rawHooks)
+	}
 	if db.ArchiveContent().OmitsToolContent() {
 		policy = config.ToolResultImagesKeep
 	}
@@ -1952,6 +2000,18 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		return false, err
 	}
 
+	if len(lateHooks) > 0 && update.LateHookSpliceFrom != nil {
+		spliceFrom := *update.LateHookSpliceFrom
+		storedTail, err := sessionMessagesFromWithTouchesTx(ctx, tx, sessionID, spliceFrom)
+		if err != nil {
+			return false, err
+		}
+		update.lateHookSplice = true
+		update.lateHookAppended = msgs
+		msgs = mergeLateHookMessages(storedTail, lateHooks, msgs, spliceFrom)
+		update.ReplaceFromOrdinal = &spliceFrom
+	}
+
 	var replaced *messageRangeTotals
 	var pendingRecallRevocations RecallEvidenceRevocationEvents
 	if len(update.PRLinks) != 0 {
@@ -1960,8 +2020,10 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 	}
 	if from := update.ReplaceFromOrdinal; from != nil {
-		if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
-			return false, err
+		if !update.lateHookSplice {
+			if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
+				return false, err
+			}
 		}
 		if err := reconcileConversationRangeTx(tx, sessionID, msgs, true, db.UsageOnlyStorage(), *from); err != nil {
 			return false, err
@@ -1979,6 +2041,11 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 			return false, err
 		}
 		if err := writeMessagesTx(tx, msgs); err != nil {
+			return false, err
+		}
+	}
+	if len(update.PRLinks) > 0 {
+		if err := appendSessionStructuredPRLinksTx(tx, sessionID, update.PRLinks, db.UsageOnlyStorage()); err != nil {
 			return false, err
 		}
 	}

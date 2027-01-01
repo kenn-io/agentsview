@@ -142,21 +142,6 @@ func collectClaudeWebSearchCountsContext(
 	return counts, ctx.Err()
 }
 
-// needsClaudeFullParseForWebSearchCounts reports whether an appended batch
-// carries a billed search result. Its tool call may be stored already, and a
-// tool result can split one response so that earlier records of the response,
-// with their own searches, are stored too. Only a full parse sees the whole
-// response, so its stored rows can receive the response's search total.
-func needsClaudeFullParseForWebSearchCounts(
-	ctx context.Context, entries []dagEntry,
-) (bool, error) {
-	counts, err := collectClaudeWebSearchCountsContext(ctx, entries)
-	if err != nil {
-		return false, err
-	}
-	return len(counts) > 0, nil
-}
-
 // singleClaudeToolResultIDContext returns the tool_use_id of a record's only
 // tool_result block. Records with no tool result, or with more than one,
 // report false: their toolUseResult cannot be attributed to one tool call.
@@ -192,6 +177,19 @@ func singleClaudeToolResultIDContext(
 		return "", false, nil
 	}
 	return id, true, ctx.Err()
+}
+
+// UsageWebSearchRequests reads the billed web search count out of a stored
+// usage blob. Absent, malformed, or negative values read as zero.
+func UsageWebSearchRequests(usage string) int {
+	return usageWebSearchRequests(usage)
+}
+
+// SetUsageWebSearchRequests returns usage with
+// server_tool_use.web_search_requests set to count, reporting false when the
+// blob is not a JSON object it can edit in place.
+func SetUsageWebSearchRequests(usage string, count int) (string, bool) {
+	return setUsageWebSearchRequests(usage, count)
 }
 
 // usageWebSearchRequests reads the billed web search count out of a stored

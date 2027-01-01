@@ -1226,6 +1226,9 @@ type IncrementalOutcome struct {
 	PRLinks                  []PRLink
 	SessionID                string
 	Messages                 []ParsedMessage
+	LateHookMessages         []ParsedMessage
+	PRLinks                  []PRLink
+	WebSearchCounts          map[string]int
 	SubagentLinks            []ClaudeSubagentLink
 	ToolCallUpdates          []ParsedToolCallUpdate
 	MessageTokenUsageUpdates []ParsedMessageTokenUsageUpdate

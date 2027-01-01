@@ -1185,7 +1185,7 @@ func TestClaudeProviderParseIncrementalTerminationStatus(t *testing.T) {
 	}
 }
 
-func TestClaudeProviderParseIncrementalWebSearchResultNeedsFullParse(t *testing.T) {
+func TestClaudeProviderParseIncrementalReportsWebSearchCounts(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(
@@ -1240,15 +1240,15 @@ func TestClaudeProviderParseIncrementalWebSearchResultNeedsFullParse(t *testing.
 		},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, parser.IncrementalNeedsFullParse, status)
-	assert.True(t, outcome.ForceReplace,
-		"the stored assistant row must be rewritten with the billed search")
+	assert.Equal(t, parser.IncrementalApplied, status)
+	assert.False(t, outcome.ForceReplace)
+	assert.Equal(t, map[string]int{"toolu_s1": 1}, outcome.WebSearchCounts)
 }
 
-// A tool result can split one response, so an appended search can belong to
-// a response whose earlier records and searches are already stored. Only a
-// full parse sees the response's whole search total.
-func TestClaudeProviderParseIncrementalSplitResponseSearchNeedsFullParse(t *testing.T) {
+// The provider surfaces search counts from the appended batch so the sync
+// engine can update stored single-search responses incrementally and escalate
+// split multi-search responses to a full parse.
+func TestClaudeProviderParseIncrementalSplitResponseSearchCounts(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(
@@ -1313,8 +1313,9 @@ func TestClaudeProviderParseIncrementalSplitResponseSearchNeedsFullParse(t *test
 		},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, parser.IncrementalNeedsFullParse, status)
-	assert.True(t, outcome.ForceReplace)
+	assert.Equal(t, parser.IncrementalApplied, status)
+	assert.False(t, outcome.ForceReplace)
+	assert.Equal(t, map[string]int{"toolu_s2": 3}, outcome.WebSearchCounts)
 }
 
 func TestClaudeProviderParseIncrementalPreservesLinkWithoutMessage(t *testing.T) {

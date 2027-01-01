@@ -2842,6 +2842,11 @@ type MessageTokenUsageUpdate struct {
 	OutputTokens     int
 	HasContextTokens bool
 	HasOutputTokens  bool
+	// ReplaceExistingUsage permits updating token_usage on an assistant row
+	// that already holds usage (for example, crediting Claude billed
+	// web_search_requests once a WebSearch tool_result arrives). When true,
+	// the row's stored token counts remain unchanged.
+	ReplaceExistingUsage bool
 }
 
 type IncrementalSessionUpdate struct {
@@ -2858,9 +2863,20 @@ type IncrementalSessionUpdate struct {
 	PeakContextTokens        int
 	HasTotalOutputTokens     bool
 	HasPeakContextTokens     bool
+	PRLinks                  []PRLink
 	SubagentLinks            []ToolCallSubagentLink
 	ToolCallResultUpdates    []ToolCallResultUpdate
 	MessageTokenUsageUpdates []MessageTokenUsageUpdate
+	// LateHookMessages holds Claude hook attachment rows whose timestamps
+	// precede the stored tail and must be spliced at LateHookSpliceFrom inside
+	// the write transaction without reading the full source file.
+	LateHookMessages   []Message
+	LateHookSpliceFrom *int
+	// lateHookSplice is set internally once LateHookMessages are merged into
+	// the stored tail so downstream bookkeeping knows no prior messages were
+	// removed or edited.
+	lateHookSplice   bool
+	lateHookAppended []Message
 	// SessionTotal replaces the session's recorded total; nil keeps it.
 	SessionTotal *SessionUsageTotal
 	// Checkpoint/CheckpointBlobs are the machine-local parser checkpoint
@@ -3286,7 +3302,7 @@ func replaceSessionIncrementalTx(ctx context.Context,
 			file_hash = COALESCE(?, file_hash),
 			next_ordinal = ?,
 			last_entry_uuid = ?,
-			termination_status = ?,
+			termination_status = COALESCE(?, NULLIF(termination_status, 'truncated')),
 			last_write_incremental = 1
 		WHERE id = ?`,
 		update.EndedAt,
