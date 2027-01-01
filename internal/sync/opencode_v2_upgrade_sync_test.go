@@ -315,4 +315,69 @@ func TestOpenCodeUsageOnlyPreservesUnansweredReviewPromptCounts(t *testing.T) {
 	assert.Equal(t, 3, after.MessageCount, "usage-only archive must keep unanswered /review in message_count")
 	assert.Equal(t, 2, after.UserMessageCount, "usage-only archive must keep unanswered /review in user_message_count")
 	assert.Equal(t, 300, after.TotalOutputTokens)
+
+	// Also verify a usage-only session with zero assistant rows (prompt +
+	// unanswered /review) where prior.Messages is empty in the archive.
+	t.Run("zero_assistant_rows", func(t *testing.T) {
+		t.Parallel()
+		dir2 := t.TempDir()
+		dbPath2 := filepath.Join(dir2, "opencode.db")
+		conn2, err := sql.Open("sqlite3", dbPath2)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn2.Close() })
+		_, err = conn2.ExecContext(t.Context(), syncenv.OpenCodeLikeSchema)
+		require.NoError(t, err)
+		_, err = conn2.ExecContext(t.Context(), `
+			INSERT INTO project (id, worktree) VALUES ('project-a', '/workspace/project-a');
+			INSERT INTO session (id, project_id, title, time_created, time_updated)
+				VALUES ('ses_rev_only', 'project-a', 'Review only', 1779012001000, 1779012002000);
+			INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+				('msg_01_user', 'ses_rev_only', '{"role":"user"}', 1779012001000, 1779012001000),
+				('msg_02_subtask', 'ses_rev_only', '{"role":"user"}', 1779012002000, 1779012002000);
+			INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+				('prt_01a', 'ses_rev_only', 'msg_01_user', '{"type":"text","text":"Check repo"}', 1779012001000, 1779012001000),
+				('prt_02a', 'ses_rev_only', 'msg_02_subtask', '{"type":"subtask","prompt":"Review the diff","command":"review","agent":"review"}', 1779012002000, 1779012002000);
+		`)
+		require.NoError(t, err)
+
+		archive2 := dbtest.OpenTestDB(t)
+		archive2.SetArchiveContent(config.ArchiveContentUsage)
+		engine2 := syncengine.NewEngine(t.Context(), archive2, syncengine.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {dir2}},
+			Machine:   "local",
+		})
+		t.Cleanup(engine2.Close)
+
+		require.Equal(t, 1, engine2.SyncAll(t.Context(), nil).Synced)
+		_, err = conn2.ExecContext(t.Context(), `
+			CREATE TABLE session_v2 (
+				id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+				directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+				time_idle INTEGER
+			);
+			INSERT INTO session_v2 VALUES ('ses_rev_only','project-a',NULL,'Review only','/workspace/project-a',1779012001000,1779012005000,1779012005000);
+			CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+			INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}');
+			CREATE TABLE session_message (
+				id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session_v2(id) ON DELETE CASCADE,
+				type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+				time_updated INTEGER NOT NULL, data TEXT NOT NULL
+			);
+			CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+			CREATE INDEX session_message_session_type_seq_idx ON session_message(session_id, type, seq);
+			CREATE INDEX session_message_session_time_created_id_idx ON session_message(session_id, time_created, id);
+			CREATE INDEX session_message_time_created_idx ON session_message(time_created);
+			INSERT INTO session_message VALUES
+				('msg_01_user','ses_rev_only','user',1,1779012001000,1779012001000,'{"text":"Check repo"}');
+			DROP TABLE part; DROP TABLE message; DROP TABLE session;
+		`)
+		require.NoError(t, err)
+		require.Zero(t, engine2.SyncAll(t.Context(), nil).Failed)
+
+		kept, err := archive2.GetSessionFull(t.Context(), "opencode:ses_rev_only")
+		require.NoError(t, err)
+		require.NotNil(t, kept)
+		assert.Equal(t, 2, kept.MessageCount)
+		assert.Equal(t, 2, kept.UserMessageCount)
+	})
 }

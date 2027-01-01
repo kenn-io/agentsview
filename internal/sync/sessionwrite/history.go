@@ -399,7 +399,9 @@ func (w *Writer) reconcileProviderHistoryContext(
 					if err != nil {
 						return ingest.HistoryResult{}, err
 					}
-					if len(messages) > 0 {
+					if len(messages) > 0 ||
+						stored.MessageCount > 0 ||
+						stored.UserMessageCount > 0 {
 						prior = &ingest.PriorSession{
 							Session: *stored, Messages: messages,
 						}
