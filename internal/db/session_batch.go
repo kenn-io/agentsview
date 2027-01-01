@@ -735,6 +735,26 @@ func (db *DB) writeOneSessionBatchTx(
 			if err != nil {
 				return 0, err
 			}
+			if !needsPinRemap && usageOnly && write.KeepTrashedCopyOnlyOnPinLoss {
+				// Usage-only storage clears message text, so a rewritten source
+				// without message IDs or timestamps can project to identical
+				// rows for an unrelated reply. Route through full pin identity
+				// restoration whenever a pinned row has no UUID, timestamp, or
+				// content.
+				var hasIdentitilessPin int
+				if err := tx.QueryRowContext(ctx, `
+					SELECT EXISTS (
+						SELECT 1 FROM pinned_messages p
+						JOIN messages m ON m.id = p.message_id
+						WHERE p.session_id = ?
+							AND COALESCE(m.source_uuid, '') = ''
+							AND COALESCE(m.timestamp, '') = ''
+							AND m.content = ''
+					)`, write.Session.ID).Scan(&hasIdentitilessPin); err != nil {
+					return 0, fmt.Errorf("checking usage-only identitiless pins: %w", err)
+				}
+				needsPinRemap = hasIdentitilessPin != 0
+			}
 			if needsPinRemap {
 				useDiff = false
 			}

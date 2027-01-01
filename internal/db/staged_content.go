@@ -690,11 +690,15 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 	type uuidIdentity struct{ uuid, role, content string }
 	uuidIdentIndices := make(map[uuidIdentity][]int)
 	type legacyIdentity struct{ role, content, timestamp string }
+	type legacyTimelessIdentity struct{ role, content, prevContext string }
 	legacyIndices := make(map[legacyIdentity][]int)
-	legacyTimelessIndices := make(map[legacyIdentity][]int)
+	legacyTimelessIndices := make(map[legacyTimelessIdentity][]int)
 	type promptIdentity struct{ text, timestamp string }
+	type promptTimelessIdentity struct{ text, prevContext string }
 	promptIndices := make(map[promptIdentity][]int)
-	promptTimelessIndices := make(map[string][]int)
+	promptTimelessIndices := make(map[promptTimelessIdentity][]int)
+	lastUser := ""
+	lastTurn := ""
 	for i, m := range incoming {
 		if i > 0 && m.Ordinal <= incoming[i-1].Ordinal {
 			return false
@@ -705,16 +709,31 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 			uuidIdentIndices[k] = append(uuidIdentIndices[k], i)
 		}
 		if !m.IsSystem || m.SourceSubtype == "withdrawn" {
+			prevCtx := lastUser
+			if m.Role == "user" {
+				prevCtx = lastTurn
+			}
 			k := legacyIdentity{m.Role, m.Content, m.Timestamp}
 			legacyIndices[k] = append(legacyIndices[k], i)
-			tk := legacyIdentity{m.Role, m.Content, ""}
-			legacyTimelessIndices[tk] = append(legacyTimelessIndices[tk], i)
-			if m.Role == "user" {
+			if m.Content != "" {
+				tk := legacyTimelessIdentity{m.Role, m.Content, prevCtx}
+				legacyTimelessIndices[tk] = append(legacyTimelessIndices[tk], i)
+			}
+			switch m.Role {
+			case "user":
 				pt := promptPinText(m.Content)
 				promptIndices[promptIdentity{pt, m.Timestamp}] = append(
 					promptIndices[promptIdentity{pt, m.Timestamp}], i,
 				)
-				promptTimelessIndices[pt] = append(promptTimelessIndices[pt], i)
+				if m.Content != "" {
+					promptTimelessIndices[promptTimelessIdentity{pt, prevCtx}] = append(
+						promptTimelessIndices[promptTimelessIdentity{pt, prevCtx}], i,
+					)
+				}
+				lastUser = "u:" + m.Content
+				lastTurn = "user:" + m.Content
+			case "assistant":
+				lastTurn = "assistant:" + m.Content
 			}
 		}
 	}
@@ -736,16 +755,19 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 					target = idxs[sp.sourceIdentityRank-1]
 				}
 			}
+		case sp.timestamp == "" && sp.content == "":
+			return false
 		case sp.promptIdentityCount > 0 && !hasPromptImages(sp.content):
 			// RestoreLegacyPinByRankTx matches image-free user prompts by
 			// promptPinText (which strips leading user image lines and legacy
-			// Codex wrappers) and timestamp when present, so an image-bearing
-			// prompt with the same text or a timestamp mismatch drops the pin.
+			// Codex wrappers) and timestamp (or preceding turn context when
+			// undated), so an image-bearing prompt with the same text or a
+			// mismatched timestamp/turn drops the pin.
 			var idxs []int
 			if sp.timestamp != "" {
 				idxs = promptIndices[promptIdentity{promptPinText(sp.content), sp.timestamp}]
 			} else {
-				idxs = promptTimelessIndices[promptPinText(sp.content)]
+				idxs = promptTimelessIndices[promptTimelessIdentity{promptPinText(sp.content), sp.prevContext}]
 			}
 			if sp.promptIdentityRank >= 1 && sp.promptIdentityRank <= sp.promptIdentityCount &&
 				len(idxs) == sp.promptIdentityCount {
@@ -758,7 +780,7 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 				if sp.timestamp != "" {
 					idxs = legacyIndices[legacyIdentity{sp.Role, sp.content, sp.timestamp}]
 				} else {
-					idxs = legacyTimelessIndices[legacyIdentity{sp.Role, sp.content, ""}]
+					idxs = legacyTimelessIndices[legacyTimelessIdentity{sp.Role, sp.content, sp.prevContext}]
 				}
 				if len(idxs) == sp.legacyIdentityCount {
 					target = idxs[sp.LegacyIdentityRank-1]

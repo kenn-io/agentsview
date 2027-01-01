@@ -401,6 +401,274 @@ func TestGptmeEditPinnedReplyRestoreDoesNotDoubleCountUsage(t *testing.T) {
 	assert.Equal(t, 130, afterRestore.Totals.InputTokens)
 }
 
+func TestCodeWhaleUndoDoesNotMigratePinToUnrelatedReply(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		archiveContent config.ArchiveContent
+		resync         bool
+		shifted        bool
+		newReply       string
+	}{
+		{name: "full/sync/same-ordinal", archiveContent: config.ArchiveContentFull, newReply: "Done."},
+		{name: "full/sync/shifted-ordinal", archiveContent: config.ArchiveContentFull, shifted: true, newReply: "Done."},
+		{name: "full/resync/same-ordinal", archiveContent: config.ArchiveContentFull, resync: true, newReply: "Done."},
+		{name: "full/resync/shifted-ordinal", archiveContent: config.ArchiveContentFull, resync: true, shifted: true, newReply: "Done."},
+		{name: "usage-only/sync/same-ordinal", archiveContent: config.ArchiveContentUsage, newReply: "Updated the notes."},
+		{name: "usage-only/resync/same-ordinal", archiveContent: config.ArchiveContentUsage, resync: true, newReply: "Updated the notes."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			const sessionID = "deepseek-tui:garden"
+			dir := t.TempDir()
+			initial := []map[string]any{
+				codeWhaleText("user", "Run tests"),
+				codeWhaleText("assistant", "Done."),
+			}
+			if tc.shifted {
+				initial = append([]map[string]any{
+					codeWhaleText("user", "Initial setup"),
+					codeWhaleText("assistant", "Ready."),
+				}, initial...)
+			}
+			writeCodeWhaleSession(t, dir, initial...)
+
+			database := dbtest.OpenTestDB(t)
+			database.SetArchiveContent(tc.archiveContent)
+			engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentDeepSeekTUI: {dir}},
+				Machine:   "local",
+			})
+			t.Cleanup(engine.Close)
+
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			before := syncenv.FetchMessages(t, database, sessionID)
+			require.NotEmpty(t, before)
+			pinnedMsg := before[len(before)-1]
+			note := "The tests passed."
+			_, err := database.PinMessage(ctx, sessionID, pinnedMsg.ID, &note)
+			require.NoError(t, err)
+
+			writeCodeWhaleSession(t, dir,
+				codeWhaleText("user", "Update the release notes"),
+				codeWhaleText("assistant", tc.newReply),
+			)
+
+			if tc.resync {
+				stats := engine.ResyncAll(ctx, nil)
+				require.Equal(t, 1, stats.Synced)
+			} else {
+				require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			}
+
+			livePins, err := database.ListPinnedMessages(ctx, sessionID, "")
+			require.NoError(t, err)
+			assert.Empty(t, livePins, "undated CodeWhale pin must not migrate onto an unrelated reply")
+
+			trashed, err := database.ListTrashedSessions(ctx)
+			require.NoError(t, err)
+			require.Len(t, trashed, 1, "replacing the pinned CodeWhale turn must keep a Trash copy")
+
+			copyPins, err := database.ListPinnedMessages(ctx, trashed[0].ID, "")
+			require.NoError(t, err)
+			require.Len(t, copyPins, 1)
+			assert.Equal(t, pinnedMsg.Ordinal, copyPins[0].Ordinal)
+			if tc.archiveContent == config.ArchiveContentFull {
+				require.NotNil(t, copyPins[0].Note)
+				assert.Equal(t, note, *copyPins[0].Note)
+			}
+		})
+	}
+}
+
+func TestOpenCodeRewindRestoreDoesNotInflateAnalyticsTokens(t *testing.T) {
+	t.Parallel()
+	const model = "gpt-5.4"
+	for _, tc := range []struct {
+		name           string
+		archiveContent config.ArchiveContent
+	}{
+		{name: "full", archiveContent: config.ArchiveContentFull},
+		{name: "usage-only", archiveContent: config.ArchiveContentUsage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			root := t.TempDir()
+			oc := syncenv.CreateOpenCodeLikeDB(t, filepath.Join(root, "opencode.db"), "opencode")
+			const (
+				rawID     = "ses_analytics_1"
+				sessionID = "opencode:" + rawID
+			)
+			t0 := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC).UnixMilli()
+			oc.AddProject(t, "prj_1", "/repos/demo")
+			oc.AddSession(t, rawID, "prj_1", t0, t0+60000)
+			insertUser := func(msgID, text string, ts int64) {
+				t.Helper()
+				oc.MustExec(t, "insert user message",
+					`INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES (?, ?, '{"role":"user"}', ?, ?)`,
+					msgID, rawID, ts, ts)
+				oc.MustExec(t, "insert user part",
+					`INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES (?, ?, ?, ?, ?, ?)`,
+					"prt_"+msgID, rawID, msgID, fmt.Sprintf(`{"type":"text","text":%q}`, text), ts, ts)
+			}
+			insertAssistant := func(msgID, text string, outTokens int, ts int64) {
+				t.Helper()
+				data := fmt.Sprintf(`{"role":"assistant","modelID":%q,"providerID":"openai","tokens":{"input":50,"output":%d,"reasoning":0,"cache":{"read":0,"write":0}}}`, model, outTokens)
+				oc.MustExec(t, "insert assistant message",
+					`INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES (?, ?, ?, ?, ?)`,
+					msgID, rawID, data, ts, ts)
+				oc.MustExec(t, "insert assistant part",
+					`INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES (?, ?, ?, ?, ?, ?)`,
+					"prt_"+msgID, rawID, msgID, fmt.Sprintf(`{"type":"text","text":%q}`, text), ts, ts)
+			}
+			insertUser("msg_u1", "First prompt", t0)
+			insertAssistant("msg_a1", "First reply", 100, t0+10000)
+			insertUser("msg_u2", "Second prompt", t0+20000)
+			insertAssistant("msg_a2", "Pinned reply", 200, t0+30000)
+
+			database := dbtest.OpenTestDB(t)
+			database.SetArchiveContent(tc.archiveContent)
+			engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}},
+				Machine:   "local",
+			})
+			t.Cleanup(engine.Close)
+
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			before := syncenv.FetchMessages(t, database, sessionID)
+			require.NotEmpty(t, before)
+			note := "keep me"
+			_, err := database.PinMessage(ctx, sessionID, before[len(before)-1].ID, &note)
+			require.NoError(t, err)
+
+			// Replace turn 2 (200 output tokens) with a 400-token reply.
+			oc.MustExec(t, "delete undone parts", `DELETE FROM part WHERE message_id IN ('msg_u2', 'msg_a2')`)
+			oc.MustExec(t, "delete undone messages", `DELETE FROM message WHERE id IN ('msg_u2', 'msg_a2')`)
+			insertUser("msg_u3", "Replacement prompt", t0+40000)
+			insertAssistant("msg_a3", "Replacement reply", 400, t0+50000)
+			oc.MustExec(t, "bump session updated", `UPDATE session SET time_updated = ? WHERE id = ?`, t0+90000, rawID)
+
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			trashed, err := database.ListTrashedSessions(ctx)
+			require.NoError(t, err)
+			require.Len(t, trashed, 1)
+
+			restored, err := database.RestoreSession(ctx, trashed[0].ID)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), restored)
+
+			usageFilter := usagedb.UsageFilter{From: "2026-10-20", To: "2026-10-20", Timezone: "UTC"}
+			daily, err := database.GetDailyUsage(ctx, usageFilter)
+			require.NoError(t, err)
+			assert.Equal(t, 700, daily.Totals.OutputTokens)
+
+			unfiltered, err := database.GetAnalyticsSummary(ctx, db.AnalyticsFilter{
+				From: "2026-10-20", To: "2026-10-20", Timezone: "UTC",
+			})
+			require.NoError(t, err)
+			assert.Equal(t, 700, unfiltered.TotalOutputTokens)
+
+			filtered, err := database.GetAnalyticsSummary(ctx, db.AnalyticsFilter{
+				From: "2026-10-20", To: "2026-10-20", Timezone: "UTC", Model: model,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, 700, filtered.TotalOutputTokens)
+		})
+	}
+}
+
+func TestGptmeProviderPricedRewindAndEditRestoreDoesNotInflateAnalyticsTokens(t *testing.T) {
+	t.Parallel()
+	const model = "openrouter/deepseek/deepseek-v4.1-flash@cloudflare"
+	for _, tc := range []struct {
+		name           string
+		archiveContent config.ArchiveContent
+		editOnly       bool
+		wantOutput     int
+	}{
+		{name: "full/rewind", archiveContent: config.ArchiveContentFull, wantOutput: 700},
+		{name: "usage-only/rewind", archiveContent: config.ArchiveContentUsage, wantOutput: 700},
+		{name: "full/edit", archiveContent: config.ArchiveContentFull, editOnly: true, wantOutput: 300},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			const sessionID = "gptme:2026-10-20-provider-analytics"
+			root := t.TempDir()
+			path := filepath.Join(root, "2026-10-20-provider-analytics", "conversation.jsonl")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+
+			initial := fmt.Sprintf(`{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000","metadata":{"model":%q,"cost":0.001,"cost_source":"provider","usage":{"input_tokens":50,"output_tokens":100}}}
+{"role":"user","content":"Second question","timestamp":"2026-10-20T10:01:00.000000"}
+{"role":"assistant","content":"Pinned answer","timestamp":"2026-10-20T10:01:01.000000","metadata":{"model":%q,"cost":0.002,"cost_source":"provider","usage":{"input_tokens":80,"output_tokens":200}}}
+`, model, model)
+			require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
+
+			database := dbtest.OpenTestDB(t)
+			database.SetArchiveContent(tc.archiveContent)
+			engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentGptme: {root}},
+				Machine:   "local",
+			})
+			t.Cleanup(engine.Close)
+
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			before := syncenv.FetchMessages(t, database, sessionID)
+			require.NotEmpty(t, before)
+			storedModel := before[len(before)-1].Model
+			require.NotEmpty(t, storedModel)
+			note := "keep provider reply"
+			_, err := database.PinMessage(ctx, sessionID, before[len(before)-1].ID, &note)
+			require.NoError(t, err)
+
+			var updated string
+			if tc.editOnly {
+				updated = fmt.Sprintf(`{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000","metadata":{"model":%q,"cost":0.001,"cost_source":"provider","usage":{"input_tokens":50,"output_tokens":100}}}
+{"role":"user","content":"Second question","timestamp":"2026-10-20T10:01:00.000000"}
+{"role":"assistant","content":"Edited pinned answer","timestamp":"2026-10-20T10:01:01.000000","metadata":{"model":%q,"cost":0.002,"cost_source":"provider","usage":{"input_tokens":80,"output_tokens":200}}}
+`, model, model)
+			} else {
+				updated = fmt.Sprintf(`{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000","metadata":{"model":%q,"cost":0.001,"cost_source":"provider","usage":{"input_tokens":50,"output_tokens":100}}}
+{"role":"user","content":"Replacement question","timestamp":"2026-10-20T10:02:00.000000"}
+{"role":"assistant","content":"Replacement answer","timestamp":"2026-10-20T10:02:01.000000","metadata":{"model":%q,"cost":0.004,"cost_source":"provider","usage":{"input_tokens":90,"output_tokens":400}}}
+`, model, model)
+			}
+			require.NoError(t, os.WriteFile(path, []byte(updated), 0o600))
+
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			trashed, err := database.ListTrashedSessions(ctx)
+			require.NoError(t, err)
+			require.Len(t, trashed, 1)
+
+			restored, err := database.RestoreSession(ctx, trashed[0].ID)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), restored)
+
+			usageFilter := usagedb.UsageFilter{From: "2026-10-20", To: "2026-10-20", Timezone: "UTC"}
+			daily, err := database.GetDailyUsage(ctx, usageFilter)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantOutput, daily.Totals.OutputTokens)
+
+			unfiltered, err := database.GetAnalyticsSummary(ctx, db.AnalyticsFilter{
+				From: "2026-10-20", To: "2026-10-20", Timezone: "UTC",
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantOutput, unfiltered.TotalOutputTokens)
+
+			filtered, err := database.GetAnalyticsSummary(ctx, db.AnalyticsFilter{
+				From: "2026-10-20", To: "2026-10-20", Timezone: "UTC", Model: storedModel,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantOutput, filtered.TotalOutputTokens)
+		})
+	}
+}
+
 func messageContents(t *testing.T, database *archivedb.DB, id string) []string {
 	t.Helper()
 	msgs := syncenv.FetchMessages(t, database, id)

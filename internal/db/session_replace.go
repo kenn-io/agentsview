@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // ErrReplaceUnchanged reports a replacement whose messages already match the stored transcript.
@@ -168,7 +170,7 @@ func (db *DB) writeTrashedSessionCopyForLiveTx(ctx context.Context, tx *sql.Tx, 
 	}
 
 	copyID := replacedSessionCopyID(src.ID, time.Now())
-	copyMsgs, strippedMsgs := stripSharedKeylessMessageUsage(prior.messages, liveMessages, db.UsageOnlyStorage())
+	copyMsgs, strippedMsgs := stripSharedMessageUsage(prior.messages, liveMessages, db.UsageOnlyStorage())
 	copyEvents, changedEvents := filterSharedCopyUsageEvents(prior.events, liveEvents, copyID)
 
 	copySrc := src
@@ -206,13 +208,47 @@ func (db *DB) writeTrashedSessionCopyForLiveTx(ctx context.Context, tx *sql.Tx, 
 }
 
 func billedMessageTotals(msgs []Message) (out int, hasOut bool, peak int, hasPeak bool) {
+	var snapshots usagefacts.ClaudeOutput
 	for _, m := range msgs {
 		if len(m.TokenUsage) == 0 {
 			continue
 		}
 		if m.HasOutputTokens {
 			hasOut = true
-			out += m.OutputTokens
+			output := m.OutputTokens
+			if m.ClaudeMessageID != "" {
+				if snapshots == nil {
+					snapshots = make(usagefacts.ClaudeOutput)
+				}
+				output = snapshots.Add(m.SessionID, m.ClaudeMessageID, m.ClaudeRequestID,
+					int(usagefacts.ClampPlausibleTokens(int64(output))))
+			}
+			out += output
+		}
+		if m.HasContextTokens {
+			hasPeak = true
+			if m.ContextTokens > peak {
+				peak = m.ContextTokens
+			}
+		}
+	}
+	return out, hasOut, peak, hasPeak
+}
+
+func messageCounterTotals(msgs []Message) (out int, hasOut bool, peak int, hasPeak bool) {
+	var snapshots usagefacts.ClaudeOutput
+	for _, m := range msgs {
+		if m.HasOutputTokens {
+			hasOut = true
+			output := m.OutputTokens
+			if m.ClaudeMessageID != "" {
+				if snapshots == nil {
+					snapshots = make(usagefacts.ClaudeOutput)
+				}
+				output = snapshots.Add(m.SessionID, m.ClaudeMessageID, m.ClaudeRequestID,
+					int(usagefacts.ClampPlausibleTokens(int64(output))))
+			}
+			out += output
 		}
 		if m.HasContextTokens {
 			hasPeak = true
@@ -244,6 +280,10 @@ func remainingOutputTokens(src Session, priorMsgs []Message, priorEvents []Usage
 	evOut, evHas, _, _ := usageEventTotals(copyEvents)
 	switch {
 	case !msgHas && !evHas:
+		allOut, allHas, _, _ := messageCounterTotals(copyMsgs)
+		if allHas {
+			return allOut, true
+		}
 		return 0, false
 	case !msgHas:
 		return evOut, true
@@ -266,6 +306,10 @@ func remainingPeakContext(msgs []Message, events []UsageEvent) (int, bool) {
 	_, _, msgPeak, msgHas := billedMessageTotals(msgs)
 	_, _, evPeak, evHas := usageEventTotals(events)
 	if !msgHas && !evHas {
+		_, _, allPeak, allHas := messageCounterTotals(msgs)
+		if allHas {
+			return allPeak, true
+		}
 		return 0, false
 	}
 	return max(msgPeak, evPeak), true
@@ -403,47 +447,80 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) ([]Usa
 	return kept, changed
 }
 
-type keylessMessageUsageKey struct {
+type messageUsageKey struct {
 	role, model, providerID, timestamp, tokenUsage, content string
+	outputTokens, contextTokens                             int
+	hasOutputTokens, hasContextTokens                       bool
 }
 
-// stripSharedKeylessMessageUsage clears token usage on prior messages that have
-// no cross-session deduplication identity (SourceUUID or ClaudeMessageID) and
-// match a billed message still present on the live session, so restoring the
-// trashed copy never double-counts shared turns.
+func hasMessageUsage(m Message) bool {
+	return len(m.TokenUsage) > 0 || m.HasOutputTokens || m.HasContextTokens
+}
+
+// stripSharedMessageUsage clears token usage and message token counters on
+// prior messages whose turn is still present on the live session, so restoring
+// the trashed copy never double-counts shared turns in Daily Usage or Analytics
+// (including model-filtered Analytics, which reads messages.output_tokens
+// directly without cross-session source_uuid deduplication).
 //
-// Pass 1 matches unchanged messages (including content unless omitContent is
-// true). Pass 2 matches remaining timestamped messages ignoring mutable content
-// (for example, editing a pinned gptme reply preserves its timestamp and usage
-// metadata while changing its text), so restoring the trashed copy does not
-// double-count the edited turn's tokens.
-func stripSharedKeylessMessageUsage(prior, live []Message, omitContent bool) ([]Message, int) {
+// Pass 0 strips messages matched by durable provider IDs (ClaudeMessageID /
+// SourceUUID). Pass 1 matches remaining keyless messages (including
+// provider-priced messages that store OutputTokens without TokenUsage JSON).
+// Pass 2 matches remaining keyless timestamped messages ignoring mutable
+// content (for example, editing a pinned gptme reply preserves its timestamp
+// and usage metadata while changing its text).
+func stripSharedMessageUsage(prior, live []Message, omitContent bool) ([]Message, int) {
 	if len(prior) == 0 {
 		return nil, 0
 	}
-	makeKey := func(m Message, includeContent bool) keylessMessageUsageKey {
+	makeKey := func(m Message, includeContent bool) messageUsageKey {
 		content := ""
 		if includeContent {
 			content = m.Content
 		}
-		return keylessMessageUsageKey{
-			role:       m.Role,
-			model:      m.Model,
-			providerID: m.ProviderID,
-			timestamp:  m.Timestamp,
-			tokenUsage: string(m.TokenUsage),
-			content:    content,
+		return messageUsageKey{
+			role:             m.Role,
+			model:            m.Model,
+			providerID:       m.ProviderID,
+			timestamp:        m.Timestamp,
+			tokenUsage:       string(m.TokenUsage),
+			content:          content,
+			outputTokens:     m.OutputTokens,
+			contextTokens:    m.ContextTokens,
+			hasOutputTokens:  m.HasOutputTokens,
+			hasContextTokens: m.HasContextTokens,
 		}
 	}
+	type claudeKey struct{ msgID, reqID string }
+	type uuidUsageKey struct {
+		uuid  string
+		usage messageUsageKey
+	}
+	type uuidRoleKey struct{ uuid, role string }
+
 	liveUsed := make([]bool, len(live))
-	liveExact := make(map[keylessMessageUsageKey][]int)
-	liveMeta := make(map[keylessMessageUsageKey][]int)
+	liveClaude := make(map[claudeKey]bool)
+	liveUUIDExact := make(map[uuidUsageKey][]int)
+	liveUUIDRole := make(map[uuidRoleKey][]int)
+	liveExact := make(map[messageUsageKey][]int)
+	liveMeta := make(map[messageUsageKey][]int)
 	hasLive := false
 	for i, m := range live {
-		if len(m.TokenUsage) == 0 {
+		if !hasMessageUsage(m) {
 			continue
 		}
 		hasLive = true
+		if m.ClaudeMessageID != "" {
+			liveClaude[claudeKey{m.ClaudeMessageID, m.ClaudeRequestID}] = true
+			continue
+		}
+		if m.SourceUUID != "" {
+			uk := uuidUsageKey{uuid: m.SourceUUID, usage: makeKey(m, false)}
+			liveUUIDExact[uk] = append(liveUUIDExact[uk], i)
+			rk := uuidRoleKey{uuid: m.SourceUUID, role: m.Role}
+			liveUUIDRole[rk] = append(liveUUIDRole[rk], i)
+			continue
+		}
 		ek := makeKey(m, !omitContent)
 		liveExact[ek] = append(liveExact[ek], i)
 		if !omitContent && m.Timestamp != "" {
@@ -469,10 +546,65 @@ func stripSharedKeylessMessageUsage(prior, live []Message, omitContent bool) ([]
 		m.HasContextTokens = false
 	}
 
-	// Pass 1: exact match (including content in full-text archives).
+	// Pass 0a: Claude streaming snapshots sharing (ClaudeMessageID, ClaudeRequestID)
+	// and UUID-bearing messages matching both UUID and usage counters.
 	for i := range out {
 		m := &out[i]
-		if len(m.TokenUsage) == 0 || m.SourceUUID != "" || m.ClaudeMessageID != "" {
+		if !hasMessageUsage(*m) {
+			continue
+		}
+		if m.ClaudeMessageID != "" {
+			if liveClaude[claudeKey{m.ClaudeMessageID, m.ClaudeRequestID}] {
+				strip(i)
+			}
+			continue
+		}
+		if m.SourceUUID == "" {
+			continue
+		}
+		uk := uuidUsageKey{uuid: m.SourceUUID, usage: makeKey(*m, false)}
+		for len(liveUUIDExact[uk]) > 0 {
+			idx := liveUUIDExact[uk][0]
+			liveUUIDExact[uk] = liveUUIDExact[uk][1:]
+			if liveUsed[idx] {
+				continue
+			}
+			liveUsed[idx] = true
+			strip(i)
+			break
+		}
+	}
+
+	// Pass 0b: remaining UUID-bearing messages whose (SourceUUID, Role) is
+	// still present on live (for example, a completed reply whose counters grew).
+	for i := range out {
+		if stripped[i] {
+			continue
+		}
+		m := &out[i]
+		if !hasMessageUsage(*m) || m.ClaudeMessageID != "" || m.SourceUUID == "" {
+			continue
+		}
+		rk := uuidRoleKey{uuid: m.SourceUUID, role: m.Role}
+		for len(liveUUIDRole[rk]) > 0 {
+			idx := liveUUIDRole[rk][0]
+			liveUUIDRole[rk] = liveUUIDRole[rk][1:]
+			if liveUsed[idx] {
+				continue
+			}
+			liveUsed[idx] = true
+			strip(i)
+			break
+		}
+	}
+
+	// Pass 1: keyless exact match (including content in full-text archives).
+	for i := range out {
+		if stripped[i] {
+			continue
+		}
+		m := &out[i]
+		if !hasMessageUsage(*m) || m.SourceUUID != "" || m.ClaudeMessageID != "" {
 			continue
 		}
 		ek := makeKey(*m, !omitContent)
@@ -488,14 +620,14 @@ func stripSharedKeylessMessageUsage(prior, live []Message, omitContent bool) ([]
 		}
 	}
 
-	// Pass 2: timestamped match ignoring mutable content (e.g., edited reply).
+	// Pass 2: keyless timestamped match ignoring mutable content (e.g., edited reply).
 	if !omitContent {
 		for i := range out {
 			if stripped[i] {
 				continue
 			}
 			m := &out[i]
-			if len(m.TokenUsage) == 0 || m.SourceUUID != "" || m.ClaudeMessageID != "" || m.Timestamp == "" {
+			if !hasMessageUsage(*m) || m.SourceUUID != "" || m.ClaudeMessageID != "" || m.Timestamp == "" {
 				continue
 			}
 			mk := makeKey(*m, false)

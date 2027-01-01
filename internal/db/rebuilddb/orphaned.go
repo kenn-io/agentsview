@@ -3462,6 +3462,15 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 		}
 		legacyOnly += ` AND NOT (old_m.role = 'user' AND ` + rebuiltSessionHasAttachments + `)`
 	}
+	newOrdinary := func(alias string) string {
+		return "(" + alias + ".is_system = 0 OR " + alias + ".source_subtype = 'withdrawn')"
+	}
+	oldPrev := db.LegacyPrevContextSQL("old_db.messages", "old_m", oldOrdinary)
+	newPrev := db.LegacyPrevContextSQL("main.messages", "new_m", newOrdinary)
+	yPrev := db.LegacyPrevContextSQL("old_db.messages", "y", oldOrdinary)
+	xPrev := db.LegacyPrevContextSQL("main.messages", "x", newOrdinary)
+	y2Prev := db.LegacyPrevContextSQL("old_db.messages", "y2", oldOrdinary)
+	x2Prev := db.LegacyPrevContextSQL("main.messages", "x2", newOrdinary)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO main.pinned_messages
 			(session_id, message_id, ordinal, note, created_at)
@@ -3477,7 +3486,9 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
 			AND new_m.role = old_m.role
 			AND new_m.content = old_m.content
+			AND (COALESCE(old_m.timestamp, '') != '' OR old_m.content != '')
 			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(new_m.timestamp, '') = old_m.timestamp)
+			AND (COALESCE(old_m.timestamp, '') != '' OR COALESCE(new_m.source_uuid, '') != '' OR `+newPrev+` = `+oldPrev+`)
 			AND (new_m.is_system = 0 OR new_m.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
 		WHERE 1=1`+legacyOnly+`
 		AND (
@@ -3486,6 +3497,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			AND y.role = old_m.role
 			AND y.content = old_m.content
 			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(y.timestamp, '') = old_m.timestamp)
+			AND (COALESCE(old_m.timestamp, '') != '' OR COALESCE(new_m.source_uuid, '') != '' OR `+yPrev+` = `+oldPrev+`)
 			AND `+oldOrdinary("y")+` = `+pinnedOrdinary+`
 		) = (
 			SELECT COUNT(*) FROM main.messages x
@@ -3493,6 +3505,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			AND x.role = old_m.role
 			AND x.content = old_m.content
 			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(x.timestamp, '') = old_m.timestamp)
+			AND (COALESCE(old_m.timestamp, '') != '' OR COALESCE(new_m.source_uuid, '') != '' OR `+xPrev+` = `+oldPrev+`)
 			AND (x.is_system = 0 OR x.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
 		)
 		AND (
@@ -3501,6 +3514,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			AND y2.role = old_m.role
 			AND y2.content = old_m.content
 			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(y2.timestamp, '') = old_m.timestamp)
+			AND (COALESCE(old_m.timestamp, '') != '' OR COALESCE(new_m.source_uuid, '') != '' OR `+y2Prev+` = `+oldPrev+`)
 			AND y2.ordinal <= old_m.ordinal
 			AND `+oldOrdinary("y2")+` = `+pinnedOrdinary+`
 		) = (
@@ -3509,6 +3523,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			AND x2.role = old_m.role
 			AND x2.content = old_m.content
 			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(x2.timestamp, '') = old_m.timestamp)
+			AND (COALESCE(old_m.timestamp, '') != '' OR COALESCE(new_m.source_uuid, '') != '' OR `+x2Prev+` = `+oldPrev+`)
 			AND (x2.is_system = 0 OR x2.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
 			AND x2.ordinal <= new_m.ordinal
 		)`); err != nil {
