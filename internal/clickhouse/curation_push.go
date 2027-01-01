@@ -178,23 +178,19 @@ func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pus
 	if stored[key] == fingerprint && stored[localKey] == localFP && !full && !snap.overlaps(pushedIDs) {
 		return nil
 	}
-	written, hasUnlanded, err := s.replaceCuration(ctx, snap, owned, foreign, version)
+	written, err := s.replaceCuration(ctx, snap, owned, foreign, version)
 	if err != nil {
 		return err
 	}
-	storedLocal := localFP
-	if hasUnlanded {
-		storedLocal = ""
-	}
 	return writeMetadataVersion(ctx, s.conn, map[string]string{
 		key:      written,
-		localKey: storedLocal,
+		localKey: localFP,
 	}, version)
 }
 
 func (s *Sync) replaceCuration(
 	ctx context.Context, snap curationSnapshot, owned, foreign map[string]bool, version uint64,
-) (string, bool, error) {
+) (string, error) {
 	pinnedSessions := make([]string, 0, len(snap.pinsBySession))
 	for id := range snap.pinsBySession {
 		pinnedSessions = append(pinnedSessions, id)
@@ -202,10 +198,10 @@ func (s *Sync) replaceCuration(
 	// Record owned rows (written by this push) and foreign-owned rows (skipped
 	// because another archive owns them) in distinct buckets so an ownership
 	// transfer always invalidates the stored fingerprint, while leaving
-	// unlanded sessions out so the next push retries once they land.
+	// unlanded sessions out so the next push that publishes them or runs full
+	// writes their curation.
 	writtenOwned := curationSnapshot{pinsBySession: map[string][]db.PinnedMessage{}}
 	writtenForeign := curationSnapshot{pinsBySession: map[string][]db.PinnedMessage{}}
-	hasUnlanded := false
 	var starRows, pinRows [][]any
 	now := time.Now().UTC()
 	for _, id := range db.SortedCopy(snap.starred) {
@@ -215,8 +211,6 @@ func (s *Sync) replaceCuration(
 			starRows = append(starRows, []any{id, &now, version})
 		case foreign[id]:
 			writtenForeign.starred = append(writtenForeign.starred, id)
-		default:
-			hasUnlanded = true
 		}
 	}
 	for _, id := range db.SortedCopy(pinnedSessions) {
@@ -228,27 +222,95 @@ func (s *Sync) replaceCuration(
 			}
 		case foreign[id]:
 			writtenForeign.pinsBySession[id] = snap.pinsBySession[id]
-		default:
-			hasUnlanded = true
 		}
 	}
 	fingerprint, err := curationOwnershipFingerprint(writtenOwned, writtenForeign)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	if err := insertRows(ctx, s.conn, "starred_sessions", starRows); err != nil {
-		return "", false, err
+		return "", err
 	}
 	if err := insertRows(ctx, s.conn, "pinned_messages", pinRows); err != nil {
-		return "", false, err
+		return "", err
 	}
 	for _, table := range []string{"starred_sessions", "pinned_messages"} {
 		if _, err := s.conn.ExecContext(ctx,
 			"DELETE FROM "+table+" WHERE push_version < ? AND session_id IN "+
 				"(SELECT id FROM sessions FINAL WHERE source_archive_id = ?)",
 			version, s.archiveID); err != nil {
-			return "", false, fmt.Errorf("deleting older clickhouse %s rows: %w", table, err)
+			return "", fmt.Errorf("deleting older clickhouse %s rows: %w", table, err)
 		}
 	}
-	return fingerprint, hasUnlanded, nil
+	// Also clear older stars and pins on legacy unowned sessions (empty
+	// source_archive_id) and unlanded claimed/snapshotted sessions owned by
+	// this archive so unstarring or unpinning them takes effect immediately.
+	if err := s.deleteOlderExtraOwnedCuration(ctx, version); err != nil {
+		return "", err
+	}
+	return fingerprint, nil
+}
+
+func (s *Sync) deleteOlderExtraOwnedCuration(ctx context.Context, version uint64) error {
+	rows, err := s.conn.QueryContext(ctx,
+		"SELECT DISTINCT session_id FROM ("+
+			"SELECT session_id FROM starred_sessions FINAL WHERE push_version < ? "+
+			"UNION ALL "+
+			"SELECT session_id FROM pinned_messages FINAL WHERE push_version < ?"+
+			") WHERE session_id IN ("+
+			"SELECT id FROM sessions FINAL WHERE source_archive_id = '' "+
+			"UNION ALL "+
+			"SELECT id FROM "+usageSessionSnapshotTable+" FINAL WHERE source_archive_id = ? "+
+			"UNION ALL "+
+			"SELECT substring(key, length('"+sessionClaimKeyPrefix+"') + 1) AS id "+
+			"FROM sync_metadata FINAL "+
+			"WHERE startsWith(key, ?) AND value != '' AND splitByChar('\\t', value)[1] = ?"+
+			")",
+		version, version, s.archiveID, sessionClaimKeyPrefix, s.archiveID)
+	if err != nil {
+		return fmt.Errorf("listing older legacy or claimed clickhouse curation sessions: %w", err)
+	}
+	defer rows.Close()
+	var candidates []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return fmt.Errorf("scanning older legacy or claimed clickhouse curation session: %w", err)
+		}
+		candidates = append(candidates, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	if len(candidates) == 0 {
+		return nil
+	}
+	owned, foreign, err := s.classifyResidentSessions(ctx, candidates)
+	if err != nil {
+		return err
+	}
+	var remove []string
+	for _, id := range candidates {
+		if owned[id] && !foreign[id] {
+			remove = append(remove, id)
+		}
+	}
+	for batch := range idBatches(remove) {
+		placeholders, idArgs := inArgs(batch)
+		keyPlaceholders, keyArgs := inArgs(claimKeys(batch))
+		deleteArgs := slices.Concat(
+			[]any{version},
+			idArgs,
+			foreignOwnershipGuardArgs(idArgs, keyArgs, s.archiveID),
+		)
+		where := " WHERE push_version < ? AND session_id IN (" + placeholders + ")" +
+			foreignOwnershipGuardSQL("session_id", placeholders, keyPlaceholders)
+		for _, table := range []string{"starred_sessions", "pinned_messages"} {
+			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+where, deleteArgs...); err != nil {
+				return fmt.Errorf("deleting older legacy clickhouse %s rows: %w", table, err)
+			}
+		}
+	}
+	return nil
 }

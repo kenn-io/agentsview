@@ -132,9 +132,16 @@ func (s *Sync) pushWithOptions(
 
 	// Guard against a mistyped include project filter wiping the mirror: reject
 	// any new or changed include filter that matches no local sessions. An
-	// unchanged filter that previously succeeded is still allowed so deleting
-	// or moving its last session locally can clear it from the mirror.
-	if len(s.projects) > 0 && (storedCutoff == "" || storedScope != s.scopeString()) {
+	// unchanged filter that previously succeeded — or started an unfinished
+	// full push — is still allowed so deleting or moving its last session
+	// locally can clear it (and any orphaned interrupted writes) from the mirror.
+	scopeMatchesPrior := storedCutoff != "" && storedScope == s.scopeString()
+	if !scopeMatchesPrior && meta[s.archiveKey(fullPushRunKeyBase)] != "" {
+		if priorRun, err := parseFullPushRun(meta[s.archiveKey(fullPushRunKeyBase)]); err == nil && priorRun.Scope == s.scopeString() {
+			scopeMatchesPrior = true
+		}
+	}
+	if len(s.projects) > 0 && !scopeMatchesPrior {
 		matched, err := s.local.HasSessionMatchingProjects(ctx, s.projects)
 		if err != nil {
 			return result, err
@@ -1232,6 +1239,28 @@ func (s *Sync) readSessionClaims(ctx context.Context, ids []string) (map[string]
 	return out, nil
 }
 
+// foreignOwnershipGuardSQL returns SQL AND clauses excluding rows whose
+// session column col is owned in FINAL by another archive via sessions,
+// usage_session_snapshots, or sync_metadata write claims. Permanent sessions
+// FINAL ownership takes precedence over snapshots and claims.
+func foreignOwnershipGuardSQL(col, idPlaceholders, keyPlaceholders string) string {
+	return " AND " + col + " NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + idPlaceholders + ") AND source_archive_id != '' AND source_archive_id != ?)" +
+		" AND " + col + " NOT IN (SELECT id FROM " + usageSessionSnapshotTable + " FINAL WHERE id IN (" + idPlaceholders + ") AND source_archive_id != '' AND source_archive_id != ?" +
+		" AND id NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + idPlaceholders + ") AND source_archive_id != ''))" +
+		" AND " + col + " NOT IN (SELECT substring(key, length('" + sessionClaimKeyPrefix + "') + 1) FROM sync_metadata FINAL WHERE key IN (" + keyPlaceholders + ") AND value != '' AND splitByChar('\\t', value)[1] != ?" +
+		" AND substring(key, length('" + sessionClaimKeyPrefix + "') + 1) NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + idPlaceholders + ") AND source_archive_id != ''))"
+}
+
+func foreignOwnershipGuardArgs(idArgs, keyArgs []any, archiveID string) []any {
+	return slices.Concat(
+		idArgs, []any{archiveID},
+		idArgs, []any{archiveID},
+		idArgs,
+		keyArgs, []any{archiveID},
+		idArgs,
+	)
+}
+
 // claimSessions establishes per-archive write ownership in sync_metadata before
 // writing or deleting any dependent rows for sessions that do not already have
 // an owned row in sessions. It returns the subset of candidates that this
@@ -1268,17 +1297,11 @@ func (s *Sync) claimSessions(ctx context.Context, candidates []db.Session, versi
 		keyPlaceholders, keyArgs := inArgs(keys)
 		query := "INSERT INTO sync_metadata (key, value, push_version) " +
 			"SELECT item.2, item.3, ? FROM (SELECT arrayJoin([" + strings.Join(tupleParts, ",") + "]) AS item) " +
-			"WHERE item.1 NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + idPlaceholders + ") AND source_archive_id != '' AND source_archive_id != ?) " +
-			"AND item.1 NOT IN (SELECT id FROM " + usageSessionSnapshotTable + " FINAL WHERE id IN (" + idPlaceholders + ") AND source_archive_id != '' AND source_archive_id != ? " +
-			"AND id NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + idPlaceholders + ") AND source_archive_id != '')) " +
-			"AND item.2 NOT IN (SELECT key FROM sync_metadata FINAL WHERE key IN (" + keyPlaceholders + ") AND value != '' AND splitByChar('\\t', value)[1] != ?)"
+			"WHERE " + strings.TrimPrefix(foreignOwnershipGuardSQL("item.1", idPlaceholders, keyPlaceholders), " AND ")
 		args := slices.Concat(
 			[]any{version},
 			tupleArgs,
-			idArgs, []any{s.archiveID},
-			idArgs, []any{s.archiveID},
-			idArgs,
-			keyArgs, []any{s.archiveID},
+			foreignOwnershipGuardArgs(idArgs, keyArgs, s.archiveID),
 		)
 		if _, err := s.conn.ExecContext(ctx, query, args...); err != nil {
 			return nil, fmt.Errorf("claiming clickhouse session writes: %w", err)
@@ -1296,9 +1319,10 @@ func (s *Sync) claimSessions(ctx context.Context, candidates []db.Session, versi
 	return claimed, nil
 }
 
-// releaseSessionClaims deletes this archive's sync_metadata write claims up to
-// version once sessions has permanently recorded ownership (or after rolling
-// back a conflicted write).
+// releaseSessionClaims retires this archive's active sync_metadata write claims
+// up to version by inserting an empty tombstone at version. Writing a tombstone
+// instead of DELETE keeps any unmerged lower-version losing claim superseded in
+// ReplacingMergeTree FINAL without overwriting a newer concurrent claim.
 func (s *Sync) releaseSessionClaims(ctx context.Context, ids []string, version uint64) error {
 	ids = uniqueIDs(ids)
 	if len(ids) == 0 {
@@ -1306,9 +1330,11 @@ func (s *Sync) releaseSessionClaims(ctx context.Context, ids []string, version u
 	}
 	for batch := range idBatches(ids) {
 		keyPlaceholders, keyArgs := inArgs(claimKeys(batch))
-		args := slices.Concat(keyArgs, []any{s.archiveID, version})
+		args := slices.Concat([]any{version}, keyArgs, []any{s.archiveID, version})
 		if _, err := s.conn.ExecContext(ctx,
-			"DELETE FROM sync_metadata WHERE key IN ("+keyPlaceholders+") AND splitByChar('\\t', value)[1] = ? AND push_version <= ?",
+			"INSERT INTO sync_metadata (key, value, push_version) "+
+				"SELECT key, '', ? FROM sync_metadata FINAL "+
+				"WHERE key IN ("+keyPlaceholders+") AND value != '' AND splitByChar('\\t', value)[1] = ? AND push_version <= ?",
 			args...); err != nil {
 			return fmt.Errorf("releasing clickhouse session write claims: %w", err)
 		}
@@ -1361,48 +1387,28 @@ func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) error {
 	for batch := range idBatches(ids) {
 		placeholders, args := inArgs(batch)
 		keyPlaceholders, keyArgs := inArgs(claimKeys(batch))
-		guardArgs := slices.Concat(
-			args,
-			args, []any{s.archiveID},
-			args, []any{s.archiveID},
-			args,
-			keyArgs, []any{s.archiveID},
-		)
-		claimGuard := " AND session_id NOT IN (SELECT substring(key, length('" + sessionClaimKeyPrefix + "') + 1) FROM sync_metadata FINAL WHERE key IN (" + keyPlaceholders + ") AND value != '' AND splitByChar('\\t', value)[1] != ?)"
+		guardArgs := slices.Concat(args, foreignOwnershipGuardArgs(args, keyArgs, s.archiveID))
 		depWhere := " WHERE session_id IN (" + placeholders + ")" +
-			" AND session_id NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?)" +
-			" AND session_id NOT IN (SELECT id FROM " + usageSessionSnapshotTable + " FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?" +
-			" AND id NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != ''))" +
-			claimGuard
+			foreignOwnershipGuardSQL("session_id", placeholders, keyPlaceholders)
 		for _, table := range slices.Concat(dependentTables, derivedSessionTables, []string{"starred_sessions"}) {
 			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+depWhere, guardArgs...); err != nil {
 				return fmt.Errorf("deleting clickhouse %s rows: %w", table, err)
 			}
 		}
-		idClaimGuard := " AND id NOT IN (SELECT substring(key, length('" + sessionClaimKeyPrefix + "') + 1) FROM sync_metadata FINAL WHERE key IN (" + keyPlaceholders + ") AND value != '' AND splitByChar('\\t', value)[1] != ?)"
 		idWhere := " WHERE id IN (" + placeholders + ")" +
-			" AND id NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?)" +
-			" AND id NOT IN (SELECT id FROM " + usageSessionSnapshotTable + " FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?" +
-			" AND id NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != ''))" +
-			idClaimGuard
+			foreignOwnershipGuardSQL("id", placeholders, keyPlaceholders)
 		for _, table := range []string{usageSessionSnapshotTable, "sessions"} {
 			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+idWhere, guardArgs...); err != nil {
 				return fmt.Errorf("deleting clickhouse %s: %w", table, err)
 			}
 		}
-		var hasClaim uint8
-		claimCheckArgs := slices.Concat(keyArgs, []any{s.archiveID})
-		if err := s.conn.QueryRowContext(ctx,
-			"SELECT count() > 0 FROM (SELECT 1 FROM sync_metadata WHERE key IN ("+keyPlaceholders+") AND splitByChar('\\t', value)[1] = ? LIMIT 1) SETTINGS final = 0",
-			claimCheckArgs...).Scan(&hasClaim); err != nil {
-			return fmt.Errorf("checking clickhouse session write claims: %w", err)
-		}
-		if hasClaim != 0 {
-			if _, err := s.conn.ExecContext(ctx,
-				"DELETE FROM sync_metadata WHERE key IN ("+keyPlaceholders+") AND splitByChar('\\t', value)[1] = ?",
-				claimCheckArgs...); err != nil {
-				return fmt.Errorf("deleting clickhouse session write claims: %w", err)
-			}
+		claimArgs := slices.Concat(keyArgs, []any{s.archiveID})
+		if _, err := s.conn.ExecContext(ctx,
+			"INSERT INTO sync_metadata (key, value, push_version) "+
+				"SELECT key, '', push_version FROM sync_metadata FINAL "+
+				"WHERE key IN ("+keyPlaceholders+") AND value != '' AND splitByChar('\\t', value)[1] = ?",
+			claimArgs...); err != nil {
+			return fmt.Errorf("retiring clickhouse session write claims: %w", err)
 		}
 	}
 	return nil
@@ -1952,16 +1958,18 @@ func (s *Sync) pushSessionBatch(
 		var conflictedIDs, recheckVanishedIDs []string
 		for _, pub := range published {
 			pushedMachine := db.MirroredSessionMachine(pub.session, s.machine)
+			mirror, hasMirror := pubMirror[pub.session.ID]
 			claim, hasClaim := pubClaims[pub.session.ID]
 			ownClaim := hasClaim && claim.archiveID == s.archiveID
-			if hasClaim && claim.archiveID != s.archiveID {
+			if hasClaim && claim.archiveID != s.archiveID &&
+				(!hasMirror || !mirror.hasSession || mirror.archiveID != s.archiveID || mirror.sessionVersion < claim.version) {
 				log.Printf("clickhouse push: session %s: skipping publication — claim taken by archive %q",
 					pub.session.ID, claim.archiveID)
 				written[batchIndex[pub.session.ID]] = sessionWritten{conflict: true}
 				conflictedIDs = append(conflictedIDs, pub.session.ID)
 				continue
 			}
-			if mirror, found := pubMirror[pub.session.ID]; found &&
+			if hasMirror &&
 				isForeignSessionOwner(mirror.effectiveArchiveID(), mirror.machine, s.archiveID, pushedMachine) {
 				// If we hold the winning claim and the foreign sessions row is
 				// strictly older than our push_version (a stale writer that
@@ -2237,9 +2245,8 @@ func (s *Sync) deleteVanishedRows(
 			if vanished == 0 {
 				continue
 			}
-			deleteGuard := " AND session_id NOT IN (SELECT id FROM sessions FINAL WHERE id IN (" + placeholders + ") AND source_archive_id != '' AND source_archive_id != ?)" +
-				" AND session_id NOT IN (SELECT substring(key, length('" + sessionClaimKeyPrefix + "') + 1) FROM sync_metadata FINAL WHERE key IN (" + keyPlaceholders + ") AND value != '' AND splitByChar('\\t', value)[1] != ?)"
-			deleteArgs := slices.Concat(args, idArgs, []any{s.archiveID}, keyArgs, []any{s.archiveID})
+			deleteGuard := foreignOwnershipGuardSQL("session_id", placeholders, keyPlaceholders)
+			deleteArgs := slices.Concat(args, foreignOwnershipGuardArgs(idArgs, keyArgs, s.archiveID))
 			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+" WHERE "+condition+deleteGuard, deleteArgs...); err != nil {
 				return fmt.Errorf("deleting older clickhouse %s rows: %w", table, err)
 			}
