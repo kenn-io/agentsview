@@ -3,6 +3,7 @@ package sync_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -225,4 +226,108 @@ func TestCopilotSyncAllSinceDetectsRotatedPredecessorEdit(t *testing.T) {
 	msgs := syncenv.FetchMessages(t, database, "copilot:rot-since-1")
 	require.Len(t, msgs, 3)
 	assert.Equal(t, "Restored predecessor reply", msgs[1].Content)
+}
+
+func TestCopilotIncompleteFirstImportIncludesSubagentsAndUnreadablePredecessor(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("first import includes direct subagents when predecessor is missing", func(t *testing.T) {
+		t.Parallel()
+		database := dbtest.OpenTestDB(t)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{
+				parser.AgentCopilot: {copilotDir},
+			},
+			Machine: "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "inc-first-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		eventsPath := filepath.Join(sessDir, "events.jsonl")
+		// Predecessor events.1.jsonl is missing from the start (first import).
+		events := strings.Join([]string{
+			`{"type":"session.journal_link","timestamp":"2026-09-03T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"inc-first-1","version":1}}`,
+			`{"type":"user.message","timestamp":"2026-09-03T10:05:01Z","data":{"content":"Main prompt"}}`,
+			`{"type":"assistant.message","timestamp":"2026-09-03T10:05:02Z","data":{"content":"Main reply","model":"gpt-5","outputTokens":30}}`,
+			`{"type":"subagent.started","agentId":"sub-1","timestamp":"2026-09-03T10:05:03Z","data":{"toolCallId":"call-sub","agentDisplayName":"worker"}}`,
+			`{"type":"user.message","agentId":"sub-1","timestamp":"2026-09-03T10:05:04Z","data":{"content":"Child prompt"}}`,
+			`{"type":"assistant.message","agentId":"sub-1","timestamp":"2026-09-03T10:05:05Z","data":{"content":"Child reply","model":"gpt-5","outputTokens":20}}`,
+		}, "\n") + "\n"
+		require.NoError(t, os.WriteFile(eventsPath, []byte(events), 0o644))
+
+		stats := engine.SyncAll(ctx, nil)
+		assert.Equal(t, 2, stats.Synced, "first import must write both root and subagent")
+		assert.Len(t, syncenv.FetchMessages(t, database, "copilot:inc-first-1"), 2)
+		assert.Len(t, syncenv.FetchMessages(t, database, "copilot:inc-first-1:subagent:sub-1"), 2)
+
+		// Now a new nested subagent appears while the predecessor is still
+		// missing: neither SyncAll nor SyncSingleSession may insert it beneath
+		// the preserved root.
+		eventsWithNested := events + strings.Join([]string{
+			`{"type":"subagent.started","agentId":"sub-2","parentAgentId":"sub-1","timestamp":"2026-09-03T10:06:00Z","data":{"toolCallId":"call-sub-2","agentDisplayName":"nested"}}`,
+			`{"type":"user.message","agentId":"sub-2","timestamp":"2026-09-03T10:06:01Z","data":{"content":"Nested prompt"}}`,
+		}, "\n") + "\n"
+		require.NoError(t, os.WriteFile(eventsPath, []byte(eventsWithNested), 0o644))
+		engine.SyncAll(ctx, nil)
+		require.NoError(t, engine.SyncSingleSessionContext(ctx, "copilot:inc-first-1"))
+		assert.Empty(t, syncenv.FetchMessages(t, database, "copilot:inc-first-1:subagent:sub-2"),
+			"already-archived incomplete Copilot source must preserve root and skip new nested subagents")
+	})
+
+	t.Run("unreadable linked predecessor preserves archive and recovers when readable", func(t *testing.T) {
+		t.Parallel()
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses file read permissions")
+		}
+		database := dbtest.OpenTestDB(t)
+		copilotDir := t.TempDir()
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{
+				parser.AgentCopilot: {copilotDir},
+			},
+			Machine: "local",
+		})
+
+		sessDir := filepath.Join(copilotDir, "session-state", "unreadable-pred-1")
+		require.NoError(t, os.MkdirAll(sessDir, 0o755))
+		seg1Path := filepath.Join(sessDir, "events.1.jsonl")
+		eventsPath := filepath.Join(sessDir, "events.jsonl")
+
+		require.NoError(t, os.WriteFile(seg1Path, []byte(
+			`{"type":"session.start","timestamp":"2026-09-04T10:00:00Z","data":{"sessionId":"unreadable-pred-1"}}`+"\n"+
+				`{"type":"user.message","timestamp":"2026-09-04T10:00:01Z","data":{"content":"Early turn"}}`+"\n"+
+				`{"type":"assistant.message","timestamp":"2026-09-04T10:00:02Z","data":{"content":"Early reply","model":"gpt-5","outputTokens":40}}`+"\n"), 0o644))
+		require.NoError(t, os.WriteFile(eventsPath, []byte(
+			`{"type":"session.journal_link","timestamp":"2026-09-04T10:05:00Z","data":{"previousFile":"events.1.jsonl","sessionId":"unreadable-pred-1","version":1}}`+"\n"+
+				`{"type":"user.message","timestamp":"2026-09-04T10:05:01Z","data":{"content":"Later turn"}}`+"\n"), 0o644))
+		require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+		require.Len(t, syncenv.FetchMessages(t, database, "copilot:unreadable-pred-1"), 3)
+
+		// Make the older linked predecessor unreadable; sync and rebuild must
+		// succeed by preserving archived history rather than failing/aborting.
+		require.NoError(t, os.Chmod(seg1Path, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(seg1Path, 0o644) })
+
+		stats := engine.SyncAll(ctx, nil)
+		assert.Zero(t, stats.Failed, "unreadable older predecessor must not fail sync")
+		assert.Len(t, syncenv.FetchMessages(t, database, "copilot:unreadable-pred-1"), 3)
+
+		rebuild := engine.ResyncAll(ctx, nil)
+		assert.False(t, rebuild.Aborted, "Copilot-only rebuild with unreadable older predecessor must not abort")
+		assert.Len(t, syncenv.FetchMessages(t, database, "copilot:unreadable-pred-1"), 3)
+
+		// Restore readability and append a new turn to events.1.jsonl; next sync recovers it.
+		require.NoError(t, os.Chmod(seg1Path, 0o644))
+		f, err := os.OpenFile(eventsPath, os.O_APPEND|os.O_WRONLY, 0)
+		require.NoError(t, err)
+		_, err = f.WriteString(`{"type":"assistant.message","timestamp":"2026-09-04T10:05:02Z","data":{"content":"Later reply","model":"gpt-5","outputTokens":25}}` + "\n")
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+
+		recovered := engine.SyncAll(ctx, nil)
+		assert.Equal(t, 1, recovered.Synced)
+		assert.Len(t, syncenv.FetchMessages(t, database, "copilot:unreadable-pred-1"), 4)
+	})
 }

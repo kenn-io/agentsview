@@ -145,7 +145,7 @@ func (w *Writer) prepareSessionNormalizedWithObserverContext(
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 	}
-	history, err := w.reconcileProviderHistoryContext(ctx, candidate)
+	history, err := w.reconcileProviderHistoryContext(ctx, candidate, pw.TruncatedCopilot)
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}

@@ -171,8 +171,15 @@ func (c *copilotSourceCache) transcript(ctx context.Context, path string, info o
 			segHash := sha256.New()
 			segStarted, segSessionID, nextLink, nextLinkSessionID, err := c.hashTranscriptSegment(ctx, prevPath, prevInfo.Size(), segHash)
 			if err != nil {
-				delete(c.transcripts, path)
-				return copilotTranscriptFingerprint{}, err
+				if ctx.Err() != nil {
+					delete(c.transcripts, path)
+					return copilotTranscriptFingerprint{}, err
+				}
+				// Unreadable older predecessor: keep linkFiles tracking
+				// prevName so permission recovery invalidates the stat tuple,
+				// and stop walking as incomplete history instead of failing.
+				fmt.Fprintf(h, "\x00journal-unreadable:%s\x00", prevName)
+				break
 			}
 			if !copilotJournalSessionIDMatches(expectedSessionID, segSessionID) ||
 				!copilotJournalSessionIDMatches(expectedSessionID, nextLinkSessionID) {

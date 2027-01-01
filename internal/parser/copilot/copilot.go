@@ -986,7 +986,11 @@ func resolveCopilotJournalChain(ctx context.Context, path string) ([]string, boo
 		}
 		prevHdr, err := readCopilotJournalSegmentHeader(ctx, prevPath)
 		if err != nil {
-			return nil, false, fmt.Errorf("reading copilot journal link %s: %w", prevPath, err)
+			if ctx.Err() != nil {
+				return nil, false, err
+			}
+			incomplete = true
+			break
 		}
 		if !copilotJournalSessionIDMatches(expectedSessionID, prevHdr.sessionID) ||
 			!copilotJournalSessionIDMatches(expectedSessionID, prevHdr.linkSessionID) {
@@ -1030,6 +1034,10 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 	for idx, segPath := range chain {
 		segSkipped, segValid, err := p.parseJournalSegment(ctx, segPath, b, seenIDs, seenKeys)
 		if err != nil {
+			if idx < len(chain)-1 && ctx.Err() == nil {
+				incomplete = true
+				continue
+			}
 			return nil, err
 		}
 		skippedLines += segSkipped

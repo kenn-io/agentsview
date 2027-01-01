@@ -225,6 +225,14 @@ func (w *Writer) WriteBatchContext(
 		outcome.FailedSessions = len(batch)
 		return outcome
 	}
+	if err := w.ResolveTruncatedCopilotBatch(ctx, batch); err != nil {
+		outcome.Err = errors.Join(outcome.Err, err)
+		if ctx.Err() != nil {
+			return outcome
+		}
+		outcome.FailedSessions = len(batch)
+		return outcome
+	}
 	if ctx.Err() != nil {
 		return outcome
 	}

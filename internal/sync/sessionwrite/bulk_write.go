@@ -159,6 +159,13 @@ func (w *Writer) writeBatchWithResolver(
 		Resolved:  make([]bool, len(batch)),
 		Preserved: make([]bool, len(batch)),
 	}
+	if err := w.ResolveTruncatedCopilotBatch(ctx, batch); err != nil {
+		outcome.Err = errors.Join(outcome.Err, err)
+		if !canceledWrite(err) {
+			outcome.FailedSessions = len(batch)
+		}
+		return outcome
+	}
 	writes := make([]db.SessionBatchWrite, 0, len(batch))
 	pendingIndexes := make([]int, 0, len(batch))
 	sources := make([]batchSourceFile, 0, len(batch))

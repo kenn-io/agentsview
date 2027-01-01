@@ -9,11 +9,26 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+// TruncatedCopilotPolicy records the pre-write preserve decision for all
+// sessions emitted by one incomplete rotated Copilot transcript so first
+// imports write every subagent and already-archived transcripts preserve every
+// descendant regardless of write order or nesting depth.
+type TruncatedCopilotPolicy uint8
+
+const (
+	TruncatedCopilotUnset TruncatedCopilotPolicy = iota
+	TruncatedCopilotAllow
+	TruncatedCopilotPreserve
+)
+
 // PendingWrite is one parsed session together with what its source proved.
 type PendingWrite struct {
 	Sess        parser.ParsedSession
 	Msgs        []parser.ParsedMessage
 	UsageEvents []parser.ParsedUsageEvent
+	// TruncatedCopilot carries the pre-write preservation decision for
+	// incomplete rotated Copilot transcripts.
+	TruncatedCopilot TruncatedCopilotPolicy
 	// SourceBytes is the source span carried from the parse result;
 	// collectAndBatch uses it to flush batches on estimated bytes as well as
 	// session count.

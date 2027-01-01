@@ -55,7 +55,7 @@ func TestReconcileProviderHistorySkipsPriorReadForNonemptyICodeMateCLI(t *testin
 	}
 
 	result, err := writer.reconcileProviderHistoryContext(
-		t.Context(), candidate,
+		t.Context(), candidate, TruncatedCopilotUnset,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, ingest.HistoryReplace, result.Action)
@@ -91,7 +91,7 @@ func TestReconcileProviderHistoryPropagatesTransientArchiveReadError(t *testing.
 		},
 	}
 
-	_, err := writer.reconcileProviderHistoryContext(t.Context(), candidate)
+	_, err := writer.reconcileProviderHistoryContext(t.Context(), candidate, TruncatedCopilotUnset)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, readErr)
 }
@@ -138,7 +138,7 @@ func TestReconcileProviderHistoryStopsWhenSavedMessagesCannotBeRead(t *testing.T
 				Parsed: parser.ParseResult{Session: parser.ParsedSession{
 					ID: tt.id, Agent: tt.agent, File: parser.FileInfo{Path: tt.path},
 				}},
-			})
+			}, TruncatedCopilotUnset)
 			assert.ErrorIs(t, err, readErr)
 		})
 	}

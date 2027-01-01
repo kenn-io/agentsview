@@ -11204,6 +11204,10 @@ func (e *Engine) processAndWriteSessionFile(
 	for _, cause := range res.RetryCauses {
 		log.Printf("sync: session needs retry: %s", cause)
 	}
+	truncatedCopilotPolicy, err := e.writer.ShouldPreserveTruncatedCopilotResults(ctx, res.Results)
+	if err != nil {
+		return false, sessionsChanged, fmt.Errorf("checking copilot archive preservation: %w", err)
+	}
 	for i, pr := range res.Results {
 		resultID := resultIDs[i]
 		if reserved[resultID] {
@@ -11233,6 +11237,7 @@ func (e *Engine) processAndWriteSessionFile(
 			Sess:                   pr.Session,
 			Msgs:                   pr.Messages,
 			UsageEvents:            pr.UsageEvents,
+			TruncatedCopilot:       truncatedCopilotPolicy,
 			Checkpoint:             pr.Checkpoint,
 			CheckpointHashState:    pr.CheckpointHashState,
 			CheckpointAnchorDigest: pr.CheckpointAnchorDigest,

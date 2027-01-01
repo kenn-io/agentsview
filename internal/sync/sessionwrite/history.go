@@ -233,10 +233,97 @@ func (w *Writer) historyStore() archivedb.Store {
 	return w.DB
 }
 
+// ShouldPreserveTruncatedCopilotResults decides once before any writes whether
+// a parsed set of sessions from one incomplete rotated Copilot transcript
+// already has archived history. Returning TruncatedCopilotPreserve preserves
+// the root and every direct or nested subagent together; returning
+// TruncatedCopilotAllow lets a first import write every available member.
+func (w *Writer) ShouldPreserveTruncatedCopilotResults(
+	ctx context.Context, results []parser.ParseResult,
+) (TruncatedCopilotPolicy, error) {
+	hasTruncated := false
+	for _, pr := range results {
+		if pr.Session.Agent == parser.AgentCopilot && pr.Session.IsTruncated {
+			hasTruncated = true
+			break
+		}
+	}
+	if !hasTruncated {
+		return TruncatedCopilotUnset, nil
+	}
+	store := w.historyStore()
+	for _, pr := range results {
+		if pr.Session.Agent != parser.AgentCopilot || !pr.Session.IsTruncated {
+			continue
+		}
+		id := ApplyIDPrefixToID(w.IDPrefix, pr.Session.ID)
+		stored, err := store.GetSessionFull(ctx, id)
+		if err != nil {
+			return TruncatedCopilotUnset, err
+		}
+		if stored != nil && (stored.MessageCount > 0 || stored.NextOrdinal > 0) {
+			return TruncatedCopilotPreserve, nil
+		}
+	}
+	return TruncatedCopilotAllow, nil
+}
+
+// ResolveTruncatedCopilotBatch decides once before any writes whether each
+// incomplete rotated Copilot transcript in batch already has archived history.
+func (w *Writer) ResolveTruncatedCopilotBatch(ctx context.Context, batch []PendingWrite) error {
+	groups := make(map[string][]int)
+	for i := range batch {
+		pw := batch[i]
+		if pw.SourceReserved || pw.TruncatedCopilot != TruncatedCopilotUnset ||
+			pw.Sess.Agent != parser.AgentCopilot || !pw.Sess.IsTruncated {
+			continue
+		}
+		key := pw.Sess.File.Path
+		if key == "" {
+			key = pw.Sess.ID
+		}
+		groups[key] = append(groups[key], i)
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	store := w.historyStore()
+	for _, idxs := range groups {
+		preserve := false
+		for _, idx := range idxs {
+			id := ApplyIDPrefixToID(w.IDPrefix, batch[idx].Sess.ID)
+			stored, err := store.GetSessionFull(ctx, id)
+			if err != nil {
+				return err
+			}
+			if stored != nil && (stored.MessageCount > 0 || stored.NextOrdinal > 0) {
+				preserve = true
+				break
+			}
+		}
+		policy := TruncatedCopilotAllow
+		if preserve {
+			policy = TruncatedCopilotPreserve
+		}
+		for _, idx := range idxs {
+			batch[idx].TruncatedCopilot = policy
+		}
+	}
+	return nil
+}
+
 func (w *Writer) reconcileProviderHistoryContext(
-	ctx context.Context, candidate ingest.Candidate,
+	ctx context.Context, candidate ingest.Candidate, truncatedCopilot TruncatedCopilotPolicy,
 ) (ingest.HistoryResult, error) {
 	agent := candidate.Parsed.Session.Agent
+	if agent == parser.AgentCopilot && candidate.Parsed.Session.IsTruncated {
+		switch truncatedCopilot {
+		case TruncatedCopilotPreserve:
+			return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+		case TruncatedCopilotAllow:
+			return ingest.HistoryResult{Action: ingest.HistoryReplace, Candidate: candidate}, nil
+		}
+	}
 	options := ingest.ContentOptions{
 		BlockedResultCategories: w.BlockedResultCategories,
 		ToolResultImages:        w.ToolResultImages,
@@ -259,19 +346,6 @@ func (w *Writer) reconcileProviderHistoryContext(
 				LoadMessages: func(ctx context.Context) ([]db.Message, error) {
 					return store.GetAllMessages(ctx, candidate.Session.ID)
 				},
-			}
-		} else if agent == parser.AgentCopilot && candidate.Parsed.Session.IsTruncated &&
-			candidate.Session.ParentSessionID != nil && *candidate.Session.ParentSessionID != "" {
-			// Preserve an incomplete rotated Copilot source as one unit: when
-			// the parent session is already archived, do not insert a newly
-			// appearing subagent child that may share a receipt with the
-			// preserved parent.
-			parentStored, err := store.GetSessionFull(ctx, *candidate.Session.ParentSessionID)
-			if err != nil {
-				return ingest.HistoryResult{}, err
-			}
-			if parentStored != nil && (parentStored.MessageCount > 0 || parentStored.NextOrdinal > 0) {
-				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
 		}
 	}
