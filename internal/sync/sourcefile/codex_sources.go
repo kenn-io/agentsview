@@ -64,7 +64,7 @@ func (fp *Processor) codexFingerprintFreshness(ctx context.Context,
 	if agent != parser.AgentCodex {
 		return true, true
 	}
-	changed, verified := fp.codexIndexSessionNameState(ctx, path)
+	changed, verified := fp.CodexIndexSessionNameState(ctx, path)
 	if !verified {
 		return true, false
 	}
@@ -98,11 +98,13 @@ func (fp *Processor) CodexIndexNeedsRefreshSince(ctx context.Context,
 func (fp *Processor) codexIndexSessionNameChanged(
 	ctx context.Context, path string,
 ) bool {
-	changed, _ := fp.codexIndexSessionNameState(ctx, path)
+	changed, _ := fp.CodexIndexSessionNameState(ctx, path)
 	return changed
 }
 
-func (fp *Processor) codexIndexSessionNameState(
+// CodexIndexSessionNameState reports whether the effective title differs
+// from the archived title and whether that comparison was conclusive.
+func (fp *Processor) CodexIndexSessionNameState(
 	ctx context.Context, path string,
 ) (changed, verified bool) {
 	uuid := parser.CodexSessionUUIDFromFilename(filepath.Base(path))
@@ -149,7 +151,7 @@ func (fp *Processor) codexCachedIndexSessionNameState(ctx context.Context,
 	if _, _, ok := fp.Writer.DB.GetFileInfoByPath(ctx, lookupPath); !ok {
 		return false, true
 	}
-	return fp.codexIndexSessionNameState(ctx, path)
+	return fp.CodexIndexSessionNameState(ctx, path)
 }
 
 // CodexIndexRenamedRawIDs lists the raw session ids of one index entry whose

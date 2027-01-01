@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/warp"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -255,6 +256,66 @@ func TestSyncChangedPathPlanFullParseScopeUsesDurableAttemptCache(t *testing.T) 
 			}
 		})
 	}
+}
+
+func TestSyncChangedPathPlanCancelledProviderAdvancesEachPass(t *testing.T) {
+	t.Parallel()
+	fx := newEngineFixture(t)
+	t.Cleanup(fx.engine.Close)
+	for _, name := range []string{"one", "two", "three"} {
+		fx.writeClaudeSession(t, "project", name+".jsonl", name)
+	}
+	fx.engine.pendingBatchOverride = 1
+	fx.engine.remoteProgress = make(RemoteImportProgress)
+	providers := []parser.AgentType{parser.AgentClaude}
+	plan := ChangedPathPlan{FallbackProviders: providers}
+	options := ChangedPathSyncOptions{ForceFullParse: ChangedPathPruneScope{FallbackProviders: providers}}
+	for _, remaining := range []int{3, 2} {
+		ctx, cancel := context.WithCancel(t.Context())
+		result, _ := fx.engine.SyncChangedPathPlanWithOptionsContext(ctx, plan, options, func(p Progress) {
+			if p.SessionsDone == 1 {
+				cancel()
+			}
+		})
+		cancel()
+		require.True(t, result.Stats.Aborted)
+		require.Equal(t, 1, result.Stats.Synced)
+		require.Equal(t, remaining, result.Stats.TotalSessions)
+	}
+	result, err := fx.engine.SyncChangedPathPlanWithOptionsContext(t.Context(), plan, options, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.FilesProcessed)
+	assert.Equal(t, 1, result.Stats.Synced)
+	for _, name := range []string{"one", "two", "three"} {
+		session, err := fx.db.GetSession(t.Context(), name)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+	}
+}
+
+func TestSyncChangedPathPlanDiscoveryFailureStillImportsOtherProviders(t *testing.T) {
+	t.Parallel()
+	database := dbtest.OpenTestDB(t)
+	root, broken := t.TempDir(), t.TempDir()
+	dbtest.WriteTestFile(t, filepath.Join(broken, warp.WarpDBFilename), []byte("unreadable"))
+	path := filepath.Join(root, "proj", "healthy.jsonl")
+	dbtest.WriteTestFile(t, path, []byte(testjsonl.ClaudeUserJSON("hello", "2026-01-01T00:00:00Z")))
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentWarp: {broken}},
+		Machine:   "remote", Ephemeral: true,
+	})
+	t.Cleanup(engine.Close)
+	plan, err := engine.PlanChangedPathsContext(t.Context(), []string{path})
+	require.NoError(t, err)
+	require.Len(t, plan.Files, 1)
+	plan.FallbackProviders = []parser.AgentType{parser.AgentWarp}
+	result, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
+	require.Error(t, err)
+	assert.False(t, result.Stats.ProcessingComplete())
+	assert.Equal(t, 1, result.Stats.Synced)
+	session, err := database.GetSession(t.Context(), "healthy")
+	require.NoError(t, err)
+	assert.NotNil(t, session)
 }
 
 func TestSyncChangedPathPlanFallbackDiscoveryStaysProviderBounded(t *testing.T) {
