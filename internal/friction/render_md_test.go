@@ -45,6 +45,18 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 	got := RedactMarkdown(md)
 	assert.NotContains(t, got, key[4:9], "historical frustration Markdown must not expose truncated key body")
 	assert.Equal(t, 3, strings.Count(got, "AKIA…\x60")+strings.Count(got, "AKIA… `"))
+
+	// Ordinary prose containing ellipses, bullets, or even an earlier masked
+	// key must not mask non-secret lowercase words after "token:" or "key:".
+	for _, prose := range []string{
+		"wtf… parser reported unexpected token: return",
+		"wtf • missing key: project",
+		"wtf AKIA…7G8H parser reported unexpected token: return",
+	} {
+		assert.Equal(t, prose, RedactText(KindFrustration, prose))
+		line := "# Friction Log — 2026-09-15\n\n## Frustration\n\n- `agent:claude` `s4` — `" + prose + "`\n"
+		assert.Equal(t, line, RedactMarkdown(line))
+	}
 }
 
 func TestCode(t *testing.T) {

@@ -1041,9 +1041,10 @@ func TestCompareRawParityFrictionTitleAndFingerprint(t *testing.T) {
 				legacy.Session.ParentSessionID, legacy.Session.RelationshipType, legacy.RawLinks, legacy.PlanUsage = nil, "", nil, nil
 				hosted.Session.ParentSessionID, hosted.Session.RelationshipType, hosted.RawLinks, hosted.PlanUsage = nil, "", nil, nil
 
-				// Prefix starts with a frustration marker; ANSI-split key starts at
-				// rune prefixLen+1 so at 76 the ellipsis lands at rune 81 (outside title).
-				prefix := "wtf " + strings.Repeat("a", prefixLen-4)
+				// Prefix starts with a frustration marker and ends with a space
+				// so the ANSI-split key matches on a word boundary; at 76 runes
+				// the masking ellipsis lands at rune 81 (outside the 80-rune title).
+				prefix := "wtf " + strings.Repeat("a", prefixLen-5) + " "
 				msgText := prefix + "AK[0mIA9X8W7V6U5T4S3R2Q"
 				msgs := []db.Message{{
 					Ordinal: 0, Role: "user", Content: msgText, Timestamp: "2026-06-01T12:00:00Z",
@@ -1057,6 +1058,12 @@ func TestCompareRawParityFrictionTitleAndFingerprint(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, legacyU.Findings, 1)
 				require.Len(t, hostedU.Findings, 1)
+				require.NotEqual(t, legacyU.Findings[0].Fingerprint, friction.FingerprintTitle(legacyU.Findings[0].Title))
+				if prefixLen == 76 {
+					require.NotContains(t, legacyU.Findings[0].Title, "…")
+				} else {
+					require.Contains(t, legacyU.Findings[0].Title, "…")
+				}
 
 				legacy.Session.FrictionRulesVersion = legacyU.RulesVersion
 				legacy.Session.FrictionCount = len(legacyU.Findings)
