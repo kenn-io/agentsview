@@ -1498,6 +1498,7 @@ into three groups:
 | Data        | Sync               | Choose sync intervals **While open** and **When nobody is watching** without editing `config.toml` or restarting                                          |
 | Data        | Privacy & storage | Choose stored content, project folders, and blocked tool results; manage archived images, compact the archive, and turn automatic update checks on or off |
 | Data        | Search by meaning  | Turn on local semantic search, inspect current build phase, progress, throughput, ETA, last result, and local generations                                 |
+| Data        | Screenshot search  | Turn on search of text in screenshots, see the download size and how many are left to read, and pause or resume reading                                   |
 | Data        | Recall             | Turn on automatic Recall extraction, configure a model server, test available models, and choose a model (applies after restart)                          |
 | Connections | GitHub             | Personal access token for Outcomes pull-request totals                                                                                                    |
 | Connections | Remote access      | Remote connections toggle (`require_auth`), auth token, and connecting the frontend to another AgentsView server                                          |

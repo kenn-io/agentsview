@@ -777,7 +777,7 @@ func (store *Listing) GetChildSessions(
 	query := "SELECT " + db.SessionBaseCols +
 		" FROM sessions WHERE parent_session_id = ?" +
 		" AND deleted_at IS NULL" +
-		" ORDER BY started_at"
+		" ORDER BY started_at, id"
 	rows, err := store.Reader().QueryContext(ctx, query, parentID)
 	if err != nil {
 		return nil, fmt.Errorf(

@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
@@ -571,4 +572,108 @@ func TestValidateWatchBatchAcceptsBoundedAndAuthoritativeScopes(t *testing.T) {
 			assert.NoError(t, ValidateWatchBatch(tt.batch, tt.recovery))
 		})
 	}
+}
+
+func TestChangedPathSavePrecedesSearchRepair(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const agent parser.AgentType = "watch-search-repair"
+		const content = "saved before search repair"
+		d, engine, provider, _, path := newChangedPathOutcomeEngine(t, agent, func(path string) parser.ParseOutcome {
+			return parser.ParseOutcome{
+				Results: []parser.ParseResultOutcome{{Result: parser.ParseResult{
+					Session: parser.ParsedSession{
+						ID: "changed", Agent: agent, Project: "project", Machine: "local",
+						File: parser.FileInfo{Path: path},
+					},
+					Messages: []parser.ParsedMessage{{Role: parser.RoleUser, Content: content}},
+				}, DataVersion: parser.DataVersionCurrent}},
+				ResultSetComplete: true,
+			}
+		})
+		started, release := make(chan struct{}, 1), make(chan struct{})
+		provider.ParseStarted, provider.ParseRelease = started, release
+		saved := make(chan error, 1)
+		go func() {
+			engine.syncMu.Lock()
+			_, _, err := engine.syncChangedPathsLocked(t.Context(), []string{path})
+			engine.syncMu.Unlock()
+			saved <- err
+		}()
+		synctest.Wait()
+		assert.Len(t, started, 1)
+
+		d.MessageFTSRepairPending.Store(true)
+		batches := 0
+		var got string
+		var readErr error
+		d.SetRepairBatchHookForTest(func() {
+			batches++
+			if batches == 1 {
+				readErr = d.Reader().QueryRowContext(t.Context(), "SELECT content FROM messages WHERE session_id='changed'").Scan(&got)
+			}
+		})
+		repaired := make(chan error, 1)
+		go func() { repaired <- d.RepairMessageFTS(t.Context()) }()
+		synctest.Wait()
+		assert.Zero(t, batches)
+		close(release)
+		require.NoError(t, <-saved)
+		require.NoError(t, <-repaired)
+		require.Positive(t, batches)
+		require.NoError(t, readErr)
+		assert.Equal(t, content, got)
+		progress, ok := engine.CurrentProgress()
+		require.True(t, ok)
+		require.Equal(t, 1, progress.SessionsDone)
+		assert.Empty(t, progress.Detail, "let the status bar translate the progress count")
+	})
+}
+
+func TestChangedPathProgressDuringRepair(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := openTestDB(t)
+		engine := NewEngine(t.Context(), d, EngineConfig{})
+		t.Cleanup(engine.Close)
+		for _, search := range []bool{true, false} {
+			_, err := d.Writer().Exec(t.Context(), "INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)")
+			require.NoError(t, err)
+			endRead := d.HoldUsageRollup()
+			done := make(chan error, 1)
+			go func() { done <- d.RepairMessageFTS(t.Context()) }()
+			synctest.Wait()
+			if search {
+				// A worker leaves a missing index while the counter fill waits.
+				require.NoError(t, d.SuspendImportIndexes(t.Context()))
+				coretest.SeedSearchSession(t, d.DB, "changed", "project", [][2]string{{"user", "new message"}})
+				require.NoError(t, d.QueueToolIndexRepair(t.Context()))
+				require.True(t, d.SearchRepairPending())
+			}
+			// Keep the batch inside the writer lock while we read progress.
+			conn, err := d.RawWriter().Conn(t.Context())
+			require.NoError(t, err)
+			waits := d.RawWriter().Stats().WaitCount
+			endRead()
+			synctest.Wait()
+			assert.Greater(t, d.RawWriter().Stats().WaitCount, waits)
+			updating := map[string]string{
+				"Preparing changed session paths": "Updating search; saving",
+				"Syncing changed session paths":   "Updating search; saving",
+				"Other work":                      "Other work",
+			}
+			for detail, want := range updating {
+				engine.UpdateProgress(Progress{Detail: detail})
+				p, ok := engine.CurrentProgress()
+				assert.True(t, ok)
+				if !search {
+					want = detail
+				}
+				assert.Equal(t, want, p.Detail)
+			}
+			require.NoError(t, conn.Close())
+			require.NoError(t, <-done)
+			assert.False(t, d.SearchRepairWriting())
+		}
+	})
 }

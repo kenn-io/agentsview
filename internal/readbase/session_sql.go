@@ -63,7 +63,7 @@ func (SessionQueries) TrashedSessionsSQL(columns string) string {
 func (SessionQueries) ChildSessionsSQL(columns, parentID string) (string, []any) {
 	return "SELECT " + columns + ` FROM sessions
 		WHERE parent_session_id = ? AND deleted_at IS NULL
-		ORDER BY COALESCE(started_at, created_at) ASC`, []any{parentID}
+		ORDER BY COALESCE(started_at, created_at) ASC, id ASC`, []any{parentID}
 }
 
 func (SessionQueries) SessionTreeMarkerSQL(versionCols, id string) (string, []any) {

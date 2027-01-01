@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -50,7 +51,8 @@ var benchSessionID = fmt.Sprintf(
 //
 //   - evict=N: the local index dropped N sessions the mirror still holds
 //     vectors for, so the push evicts them.
-//   - repush=N: N sessions gained one document, so the push rewrites them.
+//   - repush=N: the last document of N sessions grew, so the push sends N
+//     documents and their chunks.
 //     N=10 is the size of a typical watch push.
 //
 // Each iteration re-seeds its sessions untimed. Besides time, it reports the
@@ -107,7 +109,17 @@ func BenchmarkVectorPush(b *testing.B) {
 		for b.Loop() {
 			b.StopTimer()
 			seedBenchVectorRows(b, conn, s.archiveID, 0, sessions)
-			comment := fmt.Sprintf("bench-vector-push-%d", newPushVersion())
+			version := newPushVersion()
+			comment := fmt.Sprintf("bench-vector-push-%d", version)
+			// An earlier iteration left its last documents in the mirror, and
+			// the push skips identical rows, so give them new values.
+			for _, docs := range source.docs {
+				last := &docs[len(docs)-1]
+				last.ContentHash = comment
+				for c := range last.Chunks {
+					last.Chunks[c].Embedding[0] = float32(version % 1e6)
+				}
+			}
 			waitForBenchMerges(b, conn)
 			var pushStart string
 			require.NoError(b, conn.QueryRowContext(b.Context(),
@@ -160,6 +172,7 @@ func BenchmarkVectorPush(b *testing.B) {
 			}
 			run(b, repush, func(res storage.VectorPushResult) {
 				require.Equal(b, repush, res.SessionsPushed)
+				require.Equal(b, repush, res.DocsPushed, "only the grown documents are sent")
 				require.Equal(b, benchVectorSessions-repush, res.SessionsUnchanged)
 			})
 		})
@@ -172,8 +185,8 @@ func benchSessionIDOf(i int) string {
 
 func benchStateHash(i int) string { return fmt.Sprintf("agg-%d", i) }
 
-// benchSessionDocs builds session i's seeded documents, with the keys and
-// chunk counts seedBenchVectorRows writes, plus one new document.
+// benchSessionDocs builds session i's seeded documents, with the metadata and
+// chunks seedBenchVectorRows writes, plus one new document.
 func benchSessionDocs(i int) []storage.VectorPushDoc {
 	id := benchSessionIDOf(i)
 	out := make([]storage.VectorPushDoc, benchVectorDocsPerSession+1)
@@ -189,9 +202,10 @@ func benchSessionDocs(i int) []storage.VectorPushDoc {
 		}
 		embeddings := make([][]float32, chunks)
 		for c := range embeddings {
-			embeddings[c] = make([]float32, benchVectorDimension)
+			embeddings[c] = slices.Repeat([]float32{float32(float64(g%7) / 7)}, benchVectorDimension)
 		}
 		out[d] = vdoc(id, key, d, fmt.Sprintf("document %d", g), fmt.Sprint(g), embeddings...)
+		out[d].SourceUUID = fmt.Sprint(g)
 	}
 	return out
 }

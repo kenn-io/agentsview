@@ -330,7 +330,7 @@ func TestRunExclusiveFlushedFlushesSignalsBeforeWork(t *testing.T) {
 		"second write within interval should defer the recompute")
 
 	var seen int
-	err := fx.engine.RunExclusiveFlushed(t.Context(), func() error {
+	err := fx.engine.RunExclusiveFlushed(t.Context(), "artifact_folder_sync", func() error {
 		seen = secretLeakCount(t, fx, sid)
 		return nil
 	})
@@ -362,7 +362,7 @@ func TestExplicitSignalFlushReportsToLiveReaders(t *testing.T) {
 	<-timers // the deferral's timer, which the flush replaces
 
 	reported := len(em.Scopes())
-	require.NoError(t, fx.engine.RunExclusiveFlushed(t.Context(), func() error { return nil }))
+	require.NoError(t, fx.engine.RunExclusiveFlushed(t.Context(), "artifact_folder_sync", func() error { return nil }))
 	require.Equal(t, 2, secretLeakCount(t, fx, sid))
 	assert.Len(t, em.Scopes(), reported, "nothing reports while the push holds the lock")
 
@@ -453,7 +453,7 @@ func TestRunExclusiveCtxStopsWaitingWhenContextEnds(t *testing.T) {
 	var ran atomic.Bool
 	waited := make(chan error, 1)
 	go func() {
-		waited <- fx.engine.RunExclusiveCtx(ctx, func() error {
+		waited <- fx.engine.RunExclusiveCtx(ctx, "artifact_folder_sync", func() error {
 			ran.Store(true)
 			return nil
 		})
@@ -471,7 +471,7 @@ func TestRunExclusiveCtxStopsWaitingWhenContextEnds(t *testing.T) {
 
 	releaseLock()
 	require.NoError(t, <-exclusive)
-	require.NoError(t, fx.engine.RunExclusiveCtx(t.Context(), func() error { return nil }),
+	require.NoError(t, fx.engine.RunExclusiveCtx(t.Context(), "artifact_folder_sync", func() error { return nil }),
 		"the abandoned wait must release the lock")
 	assert.False(t, ran.Load(), "the canceled work ran")
 }

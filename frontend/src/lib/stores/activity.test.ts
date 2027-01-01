@@ -1,3 +1,4 @@
+import { localDateStr } from "../utils/dates.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import type { Report } from "../api/types/activity.js";
 import { testMoney } from "../test/money.js";
@@ -247,6 +248,37 @@ describe("load", () => {
     expect(activity.project).toBe("p2");
     expect(activity.branch).toBe("");
   });
+
+  it("ignores unreadable dates in the URL", () => {
+    for (const date of ["2026-13-45", "yesterday"]) {
+      activity.hydrateFromUrl({ date });
+      expect(activity.date).toBe(localDateStr(new Date()));
+    }
+
+    activity.hydrateFromUrl({ preset: "custom", from: "yesterday", to: "2026-02-30" });
+    expect(activity.from).toBe("");
+    expect(activity.to).toBe("");
+  });
+
+  it.each([
+    { from: "yesterday", to: "2026-02-28" },
+    { from: "2026-02-01" },
+    { window_days: "1000000000" },
+  ] as Record<string, string>[])(
+    "loads the default range for a custom link with %o",
+    async (range) => {
+      activity.report = makeReport();
+      api.getActivityReport.mockResolvedValue(makeReport());
+      activity.hydrateFromUrl({ preset: "custom", project: "beta", ...range });
+      await expect(activity.load()).resolves.toBe(true);
+      expect(activity.preset).toBe("day");
+      expect(api.getActivityReport.mock.lastCall?.[0]).toMatchObject({
+        preset: "day",
+        date: localDateStr(new Date()),
+        project: "beta",
+      });
+    },
+  );
 
   it("defaults the automation class to all", async () => {
     api.getActivityReport.mockResolvedValue(makeReport());

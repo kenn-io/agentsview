@@ -12,17 +12,25 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/docbank/document/glmocr"
 	"go.kenn.io/docbank/document/ocr"
+	"go.kenn.io/kit/embedclient"
+	"go.kenn.io/kit/embedlocal/embedassets"
 )
 
 type Manager struct {
-	DB        *db.DB
-	Client    ocr.Processor
-	Processor string
+	DB          *db.DB
+	Client      ocr.Processor
+	Processor   string
+	OnBattery   func() bool
+	mu          sync.Mutex
+	first, last time.Time
+	timed       int64
+	failure     *ReadFailure
 }
 
 // passBudget bounds when a pass starts requests; the reader's timeout bounds the one in flight.
@@ -30,23 +38,97 @@ var passBudget = 2 * time.Minute
 
 const pageSize = 20
 
-func (m *Manager) Run(ctx context.Context) error {
-	if err := m.DB.BackfillImageTextOccurrences(ctx); err != nil {
-		return err
+type ReadFailure struct {
+	At      time.Time `json:"at"`
+	Message string    `json:"message"`
+}
+
+type ImageTextStatus struct {
+	LastFailure     *ReadFailure `json:"last_failure,omitempty"`
+	Enabled         bool         `json:"enabled"`
+	Paused          bool         `json:"paused"`
+	Configured      bool         `json:"configured"`
+	Tiny            bool         `json:"tiny"`
+	DownloadBytes   int64        `json:"download_bytes"`
+	Scanning        bool         `json:"scanning"`
+	Left            int          `json:"left"`
+	ETAMilliseconds int64        `json:"eta_milliseconds"`
+}
+
+func (m *Manager) reader(ctx context.Context) (ocr.Identity, bool, error) {
+	if reader, ok := m.Client.(*LocalReader); ok {
+		if err := reader.choose(ctx); err != nil {
+			return ocr.Identity{}, false, err
+		}
 	}
-	deadline := time.Now().Add(passBudget)
 	identity := m.Client.Identity()
 	if m.Processor != "" {
 		identity.Fingerprint = m.Processor
 	}
+	// Tiny is less accurate, so it keeps any text another reader found.
+	tiny := identity.Fingerprint == (embedclient.ImageReader{Model: embedassets.TinyOCRModel}).Processor()
+	return identity, tiny, nil
+}
+
+func (m *Manager) Status(ctx context.Context) (ImageTextStatus, error) {
+	identity, tiny, err := m.reader(ctx)
+	if err != nil {
+		return ImageTextStatus{}, err
+	}
+	s := ImageTextStatus{Enabled: true}
+	if r, ok := m.Client.(*LocalReader); ok {
+		s.DownloadBytes = r.downloading.Load()
+	}
+	s.Left, s.Scanning, err = m.DB.CountPendingImageText(ctx, identity.Fingerprint, tiny)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err == nil && s.Left == 0 {
+		m.failure = nil
+	}
+	s.LastFailure = m.failure
+	if m.timed >= 5 {
+		s.ETAMilliseconds = m.last.Sub(m.first).Milliseconds() * int64(s.Left) / m.timed
+	}
+	return s, err
+}
+
+func (m *Manager) Run(ctx context.Context) error {
+	keepTiming := false
+	defer func() {
+		if !keepTiming {
+			m.ResetTiming()
+		}
+	}()
+	if err := m.DB.BackfillImageTextOccurrences(ctx); err != nil {
+		return err
+	}
+	identity, skipWithText, err := m.reader(ctx)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(passBudget)
 	cutoff := time.Now()
 	for {
-		pending, err := m.DB.PendingImageText(ctx, identity.Fingerprint, cutoff, pageSize)
-		if err != nil || len(pending) == 0 {
+		pending, newest, err := m.DB.PendingImageText(ctx, identity.Fingerprint, cutoff, pageSize, skipWithText)
+		if err != nil {
 			return err
 		}
-		for _, hash := range pending {
+		if len(pending) == 0 {
+			// A failed image may still be waiting for its retry, or have been deleted.
+			m.mu.Lock()
+			failed := m.failure != nil
+			m.mu.Unlock()
+			if failed {
+				_, err = m.Status(ctx)
+			}
+			return err
+		}
+		for i, hash := range pending {
+			if time.Since(newest[i]) > 24*time.Hour && m.OnBattery != nil && m.OnBattery() {
+				return nil
+			}
 			if !time.Now().Before(deadline) {
+				keepTiming = true
 				return nil
 			}
 			if err := m.processImage(ctx, identity, hash); err != nil {
@@ -56,6 +138,35 @@ func (m *Manager) Run(ctx context.Context) error {
 				return err
 			}
 		}
+	}
+}
+
+// ResetTiming discards the reading speed measured so far.
+func (m *Manager) ResetTiming() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.first, m.last, m.timed = time.Time{}, time.Time{}, 0
+}
+
+// Pause discards the reading speed and the last failure.
+func (m *Manager) Pause() {
+	if m == nil {
+		return
+	}
+	m.ResetTiming()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.failure = nil
+}
+
+func (m *Manager) recordFailure(ctx context.Context, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ctx.Err() == nil {
+		m.failure = &ReadFailure{At: time.Now(), Message: err.Error()}
 	}
 }
 
@@ -101,17 +212,27 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 		}
 		result, err := m.Client.Process(ctx, source)
 		if err != nil {
-			if errors.Is(err, errReaderNotReady) {
-				return err
-			}
 			if ocr.ErrorKindOf(err) == ocr.ErrorInvalidInput {
 				return m.DB.SaveImageText(ctx, hash, identity, "", false)
+			}
+			m.recordFailure(ctx, err)
+			if errors.Is(err, errReaderNotReady) {
+				return err
 			}
 			if saveErr := m.DB.SaveImageText(ctx, hash, identity, "", true); saveErr != nil {
 				return saveErr
 			}
 			return err
 		}
+		m.mu.Lock()
+		m.failure = nil
+		m.last = time.Now()
+		if m.first.IsZero() {
+			m.first = m.last
+		} else {
+			m.timed++
+		}
+		m.mu.Unlock()
 		var parts []string
 		for _, unit := range result.Document.Units {
 			parts = append(parts, unit.Text)

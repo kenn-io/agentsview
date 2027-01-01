@@ -3,6 +3,7 @@ package lockctx
 
 import (
 	"context"
+	"runtime"
 	"sync"
 )
 
@@ -14,9 +15,16 @@ func Lock(ctx context.Context, mu sync.Locker) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	lock := mu.Lock
+	if tracked, ok := mu.(interface{ LockFrom([]uintptr) }); ok {
+		// The helper goroutine's stack cannot identify the work taking the lock.
+		var pcs [8]uintptr
+		n := runtime.Callers(2, pcs[:])
+		lock = func() { tracked.LockFrom(pcs[:n]) }
+	}
 	locked := make(chan struct{})
 	go func() {
-		mu.Lock()
+		lock()
 		close(locked)
 	}()
 	select {

@@ -3441,5 +3441,26 @@
   "settings_recall_test_needed": "按一下「測試」檢查此模型。",
   "settings_recall_save_failed": "無法儲存召回設定。",
   "settings_recall_restart_notice": "變更召回設定會重新啟動 AgentsView 並重新載入此頁面。請先儲存其他設定。",
-  "recall_page_set_up": "設定召回"
+  "recall_page_set_up": "設定召回",
+  "settings_screenshots_title": "螢幕截圖搜尋",
+  "settings_screenshots_description": "依螢幕截圖中的文字尋找工作階段。",
+  "settings_screenshots_paused": "已暫停",
+  "settings_screenshots_resume": "繼續",
+  "settings_screenshots_pause": "暫停",
+  "settings_screenshots_download": "最多下載 {size}",
+  "settings_screenshots_download_tiny": "最多下載 {size}。沒有 NVIDIA 顯示卡或 Apple 晶片時，會使用更快的讀取器。它可能漏掉小字和 ID。",
+  "settings_screenshots_downloaded_tiny": "已在此電腦上。沒有 NVIDIA 顯示卡或 Apple 晶片時，會使用更快的讀取器。它可能漏掉小字和 ID。",
+  "settings_screenshots_downloading": "正在下載，約 {size}",
+  "settings_screenshots_scanning": "正在尋找螢幕截圖",
+  "settings_screenshots_failed": "上次嘗試失敗（{time}）：{error}",
+  "settings_screenshots_left": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "剩餘 {countLabel} 張螢幕截圖"
+      }
+    }
+  ],
+  "settings_search_keywords_screenshots": "螢幕截圖 圖片 文字 OCR"
 }

@@ -71,6 +71,7 @@ var (
 	SearchRecencyIndexColumnsForTest                    = searchRecencyIndexColumns
 	SessionMessageCountIndexColumnsForTest              = sessionMessageCountIndexColumns
 	SessionParentIndexColumnsForTest                    = sessionParentIndexColumns
+	SetWriterStepForTest                                = (*writerMutex).setStep
 	ShouldRunToolCallFieldBackfillLockedForTest         = (*DB).shouldRunToolCallFieldBackfillLocked
 	SourcePathPrefixBoundsForTest                       = sourcePathPrefixBounds
 	SqliteMemoryUsedForTest                             = sqliteMemoryUsed
@@ -83,6 +84,7 @@ var (
 	UsageCounterFillPendingForTest                      = usageCounterFillPending
 	UsageSessionCoveringIndexColumnsForTest             = usageSessionCoveringIndexColumns
 	ValidateDataVersionScopesForTest                    = validateDataVersionScopes
+	WriterHoldLogAfterForTest                           = &writerHoldLogAfter
 )
 
 // UseSmallLimitsForTest keeps the limits that tests cross with real data small.

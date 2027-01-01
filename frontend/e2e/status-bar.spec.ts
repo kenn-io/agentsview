@@ -92,3 +92,47 @@ test("the rebuilding warning reads from its start", async ({ page }) => {
   await page.mouse.wheel(-(await clipped(progress)).start, 0);
   await expect.poll(() => clipped(progress)).toEqual({ start: 0, end: 0 });
 });
+
+test("sync progress reads from its start on one line on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/v1/sync/status", (route) =>
+    route.fulfill({
+      json: {
+        last_sync: "",
+        progress: {
+          phase: "syncing",
+          detail: "Updating search; saving",
+          projects_total: 0,
+          projects_done: 0,
+          sessions_total: 12,
+          sessions_done: 0,
+          messages_indexed: 0,
+        },
+        sync_pending: false,
+        archive_stale: false,
+        upgrade_pending: false,
+        writes_paused: false,
+        startup_pending: false,
+      },
+    }),
+  );
+  await page.goto("/");
+
+  const progress = page.locator(".sync-progress");
+  await expect(progress).toBeVisible();
+  await expect(page.locator(".kit-status-bar")).toHaveCSS("height", "24px");
+  // The Perf button and the progress text are whole inside their section.
+  const clipped = (item: typeof progress) =>
+    item.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const bounds = el.closest(".kit-status-bar__section")!.getBoundingClientRect();
+      return {
+        start: Math.max(0, Math.round(bounds.left - box.left)),
+        end: Math.max(0, Math.round(box.right - bounds.right)),
+      };
+    });
+  await expect.poll(() => clipped(progress)).toEqual({ start: 0, end: 0 });
+  const perf = page.locator(".perf-toggle");
+  await expect(perf).toBeVisible();
+  await expect.poll(() => clipped(perf)).toEqual({ start: 0, end: 0 });
+});
