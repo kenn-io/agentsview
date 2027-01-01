@@ -168,6 +168,8 @@ func TestPlanChangedPathsExactIrrelevantAndOutsideRoot(t *testing.T) {
 
 	plan, err := engine.PlanChangedPathsContext(t.Context(), []string{exactPath, exactPath})
 	require.NoError(t, err)
+	assert.True(t, plan.RecognizesPath(exactPath))
+	assert.False(t, plan.RecognizesPath(sourcePath))
 	require.Len(t, plan.Files, 1)
 	assert.Equal(t, sourcePath, plan.Files[0].Path)
 	assert.Empty(t, plan.FallbackProviders)
@@ -178,10 +180,11 @@ func TestPlanChangedPathsExactIrrelevantAndOutsideRoot(t *testing.T) {
 	engine = newChangedPathPlanEngine(t, map[parser.AgentType][]string{
 		factory.agent: {root},
 	}, factory)
-	plan, err = engine.PlanChangedPathsContext(t.Context(), []string{
-		nonDataPath, filepath.Join(t.TempDir(), "outside.jsonl"),
-	})
+	outside := filepath.Join(t.TempDir(), "outside.jsonl")
+	plan, err = engine.PlanChangedPathsContext(t.Context(), []string{nonDataPath, outside})
 	require.NoError(t, err)
+	assert.False(t, plan.RecognizesPath(nonDataPath))
+	assert.False(t, plan.RecognizesPath(outside))
 	assert.Empty(t, plan.Files)
 	assert.Empty(t, plan.FallbackProviders)
 }
@@ -395,6 +398,7 @@ func TestPlanChangedPathsRemovedTranscript(t *testing.T) {
 			require.NoError(t, os.Remove(moved))
 			plan, err = e.PlanChangedPathsContext(ctx, []string{path})
 			require.NoError(t, err)
+			assert.True(t, plan.RecognizesPath(path))
 			assert.Empty(t, plan.FallbackProviders)
 			assert.Empty(t, plan.Files)
 			result, err := e.SyncChangedPathPlanContext(ctx, plan, nil)
