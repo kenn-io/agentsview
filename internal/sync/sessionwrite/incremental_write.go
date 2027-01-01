@@ -212,10 +212,14 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 	}
 	var signalsMaintained bool
 	var maintainer db.SignalMaintainer
-	// The parser already verified the prefix. A remote append has no local
-	// parser checkpoint, but its stored signal revision is just as useful.
-	if maintainsSignals(inc.Agent) && !w.DisableSignalRecompute &&
-		!inc.SuffixReplace && !inc.hasSubstantiveUserMessage() {
+	// Fold checkpoint-backed Codex deltas transactionally. Other append paths
+	// retain their debounced recompute instead of paying for state reads and
+	// signal writes on every streamed assistant message.
+	if IsCodexFormatAgent(inc.Agent) && inc.Checkpoint != nil && !w.DisableSignalRecompute &&
+		!inc.SuffixReplace && inc.LateHookSpliceFrom == nil &&
+		!inc.hasSubstantiveUserMessage() &&
+		!inc.hasCompactBoundary() &&
+		!inc.hasResultSubagentLink() {
 		preRev, err := w.DB.TranscriptRevision(ctx, inc.SessionID)
 		if err == nil {
 			var preSecrets string

@@ -1975,6 +1975,17 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 	}()
 
+	// Precompute any derived PR-link group refresh on the read pool before
+	// taking db.Mu so appending a PR link to a long session never rescans
+	// messages or tool_calls under the write lock.
+	if !db.UsageOnlyStorage() && len(msgs) > 0 && update.ReplaceFromOrdinal == nil {
+		pre, err := db.precomputeIncrementalPRLinks(ctx, sessionID, msgs, update.PRLinks)
+		if err != nil {
+			return false, err
+		}
+		update.precomputedPRLinks = pre
+	}
+
 	db.Mu.Lock()
 	lockWait = time.Since(t)
 	defer db.Mu.Unlock()
@@ -2147,7 +2158,10 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		return false, err
 	}
 	signalsMaintained := false
-	if !db.ArchiveContent().OmitsToolContent() && update.SignalMaintainer != nil {
+	// Never pass re-emitted stored tail rows from a late-hook splice into
+	// incremental signal maintenance; fall back to invalidation/background
+	// recompute so health scores and secret findings do not double-count tail rows.
+	if !db.ArchiveContent().OmitsToolContent() && update.SignalMaintainer != nil && !update.lateHookSplice {
 		delta, err := update.SignalMaintainer(
 			ctx, signalTxQuery{
 				tx:                          tx,

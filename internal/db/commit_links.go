@@ -319,7 +319,7 @@ func bumpIncrementalTranscriptRevisionTx(ctx context.Context, tx transactionQuer
 			if update.lateHookSplice {
 				prMsgs = update.lateHookAppended
 			}
-			if err := appendSessionPromptPRLinksTx(ctx, tx, sessionID, prMsgs); err != nil {
+			if err := appendSessionPromptPRLinksWithPrecomputedTx(ctx, tx, sessionID, prMsgs, update.precomputedPRLinks); err != nil {
 				return err
 			}
 		}

@@ -2876,8 +2876,9 @@ type IncrementalSessionUpdate struct {
 	// lateHookSplice is set internally once LateHookMessages are merged into
 	// the stored tail so downstream bookkeeping knows no prior messages were
 	// removed or edited.
-	lateHookSplice   bool
-	lateHookAppended []Message
+	lateHookSplice     bool
+	lateHookAppended   []Message
+	precomputedPRLinks *precomputedIncrementalPRLinks
 	// SessionTotal replaces the session's recorded total; nil keeps it.
 	SessionTotal *SessionUsageTotal
 	// Checkpoint/CheckpointBlobs are the machine-local parser checkpoint
@@ -3065,6 +3066,27 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 	)
 	if err != nil {
 		return nil, false
+	}
+	// Subprocess Claude transcripts label their in-file forks as "subagent"
+	// rather than "fork", yet those fork rows still carry "<stem>-<uuid>" IDs
+	// and share the JSONL file with their primary branch. Reject any in-file
+	// fork branch regardless of relationship_type so file-level records cannot
+	// be misattributed when the primary branch was permanently deleted.
+	if agent == string(parser.AgentClaude) || agent == string(parser.AgentOpenClaude) {
+		rawID := info.ID
+		if _, rest, ok := strings.Cut(rawID, "~"); ok {
+			rawID = rest
+		}
+		rawID = strings.TrimPrefix(rawID, agent+":")
+		slashPath := strings.ReplaceAll(path, `\`, "/")
+		base := slashPath
+		if idx := strings.LastIndexByte(slashPath, '/'); idx >= 0 {
+			base = slashPath[idx+1:]
+		}
+		stem := strings.TrimSuffix(base, ".jsonl")
+		if stem != "" && strings.HasPrefix(rawID, stem+"-") {
+			return nil, false
+		}
 	}
 	if firstMsg.Valid {
 		info.FirstMessage = firstMsg.String

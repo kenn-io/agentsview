@@ -1,16 +1,19 @@
 package sync_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
@@ -683,4 +686,95 @@ func TestIncrementalSync_ClaudePermanentlyDeletedMainWithSurvivingForkSkipsParen
 	require.NoError(t, err)
 	assert.Len(t, msgsAfter, len(msgsBefore), "parentless hook must not leak into surviving fork after Trash empty")
 	assert.Equal(t, forkBefore.EndedAt, forkAfter.EndedAt, "PR-link append must not advance surviving fork ended_at after Trash empty")
+}
+
+func TestPlanClaudeLateHookSpliceGapStartsAtGapOrdinal(t *testing.T) {
+	t.Parallel()
+	env := syncenv.Setup(t)
+	initial := testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"u1","timestamp":"2026-07-30T10:00:00Z","message":{"content":"run tool"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-07-30T10:00:01Z","message":{"id":"msg_1","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"tu1","name":"Bash","input":{"command":"echo hi"}}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"user","uuid":"tr1","parentUuid":"a1","timestamp":"2026-07-30T10:00:04Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"hi"}]}}`,
+		`{"type":"user","uuid":"u2","parentUuid":"tr1","timestamp":"2026-07-30T10:00:06Z","message":{"content":"next prompt"}}`,
+	)
+	path := env.WriteClaudeSession(t, "proj", "gap-splice-from.jsonl", initial)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
+
+	// Stored ordinals are 0 (u1), 1 (a1), [omitted gap 2 (tr1 @ 10:00:04Z)], 3 (u2 @ 10:00:06Z).
+	// Placing a hook at 10:00:03Z lands in the gap at ordinal 2, so SpliceFrom must be 2.
+	inc, ok := env.DB.GetSessionForIncremental(t.Context(), path, string(parser.AgentClaude))
+	require.True(t, ok)
+	hookTS, ok := db.ParseStoredTimestamp("2026-07-30T10:00:03Z")
+	require.True(t, ok)
+	plan, planOK, err := env.DB.PlanClaudeLateHookSplice(t.Context(), inc.ID, inc.NextOrdinal, []time.Time{hookTS}, 32)
+	require.NoError(t, err)
+	require.True(t, planOK)
+	assert.Equal(t, 2, plan.SpliceFrom, "SpliceFrom must start at the omitted-row gap ordinal")
+	assert.Equal(t, []int{2}, plan.HookOrdinals)
+
+	// Verify late-hook splice never passes re-emitted stored tail rows into SignalMaintainer.
+	maintainerCalled := false
+	spliceFrom := plan.SpliceFrom
+	maintained, err := env.DB.WriteSessionIncrementalWithToolResultImages(
+		t.Context(),
+		inc.ID,
+		nil,
+		db.IncrementalSessionUpdate{
+			FileSize:           inc.FileSize + 1,
+			FileMtime:          inc.FileMtime + 1,
+			NextOrdinal:        inc.NextOrdinal + 1,
+			LastEntryUUID:      inc.LastEntryUUID,
+			LateHookSpliceFrom: &spliceFrom,
+			LateHookMessages: []db.Message{{
+				SessionID:     inc.ID,
+				Ordinal:       2,
+				Role:          "user",
+				Content:       "hook ok",
+				Timestamp:     "2026-07-30T10:00:03Z",
+				IsSystem:      true,
+				SourceSubtype: "hook_success",
+			}},
+			SignalMaintainer: func(context.Context, db.SignalQuery, []db.Message) (*db.SignalDelta, error) {
+				maintainerCalled = true
+				return nil, nil
+			},
+		},
+		config.ToolResultImagesKeep,
+	)
+	require.NoError(t, err)
+	assert.False(t, maintained)
+	assert.False(t, maintainerCalled, "late-hook splice must not feed stored tail rows into incremental signal maintenance")
+}
+
+func TestGetSessionForIncrementalRejectsSubagentLabelledInFileFork(t *testing.T) {
+	t.Parallel()
+	env := syncenv.Setup(t)
+	path := env.WriteClaudeSession(t, "proj", "subproc-branch.jsonl", `{"type":"user","uuid":"u1","timestamp":"2026-07-30T10:00:00Z","message":{"content":"hi"}}`+"\n")
+	parentID := "subproc-branch"
+	forkID := "subproc-branch-11111111-2222-4333-8444-555555555555"
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
+		ID:               forkID,
+		Project:          "proj",
+		Machine:          "local",
+		Agent:            string(parser.AgentClaude),
+		ParentSessionID:  &parentID,
+		RelationshipType: string(parser.RelSubagent),
+		FilePath:         &path,
+	}))
+	_, ok := env.DB.GetSessionForIncremental(t.Context(), path, string(parser.AgentClaude))
+	assert.False(t, ok, "surviving in-file fork labelled subagent must not take incremental path")
+
+	// Control: a genuine standalone subagent file (stem == id) remains eligible.
+	standalonePath := env.WriteClaudeSession(t, "proj", "agent-standalone.jsonl", `{"type":"user","uuid":"u1","timestamp":"2026-07-30T10:00:00Z","message":{"content":"hi"}}`+"\n")
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
+		ID:               "agent-standalone",
+		Project:          "proj",
+		Machine:          "local",
+		Agent:            string(parser.AgentClaude),
+		ParentSessionID:  &parentID,
+		RelationshipType: string(parser.RelSubagent),
+		FilePath:         &standalonePath,
+	}))
+	_, ok = env.DB.GetSessionForIncremental(t.Context(), standalonePath, string(parser.AgentClaude))
+	assert.True(t, ok, "standalone Claude subagent transcript must remain eligible for incremental sync")
 }

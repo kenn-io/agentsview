@@ -297,7 +297,7 @@ func (db *DB) PlanClaudeLateHookSplice(
 				}
 				if hookTimes[j].Before(resTS) {
 					if spliceFrom == nextOrdinal {
-						spliceFrom = tail[i].ordinal
+						spliceFrom = tail[i].ordinal - 1
 					}
 					hookOrdinals[j] = (tail[i].ordinal - 1) + j
 					j++
