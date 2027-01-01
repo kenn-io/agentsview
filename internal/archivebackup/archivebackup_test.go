@@ -124,10 +124,10 @@ func TestRestoreRefusesATableWithMissingRows(t *testing.T) {
 	require.NoError(t, err)
 	conn.SetMaxOpenConns(1)
 	_, err = conn.ExecContext(t.Context(), `
-		CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, content TEXT);
+		CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT);
 		CREATE INDEX messages_session ON messages (session_id);
 		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10)
-		INSERT INTO messages SELECT i, 's', 'text' FROM n;`)
+		INSERT INTO messages SELECT i, 's' FROM n;`)
 	require.NoError(t, err)
 	var root, pageSize int64
 	require.NoError(t, conn.QueryRowContext(t.Context(),

@@ -144,7 +144,8 @@ func CheckRowCounts(ctx context.Context, conn *sql.DB) error {
 	for _, check := range checks {
 		table, index := quote(check[0]), quote(check[1])
 		var inTable, inIndex int64
-		err := tx.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM "+table+" NOT INDEXED), (SELECT count(*) FROM "+table+" INDEXED BY "+index+")").Scan(&inTable, &inIndex)
+		// For count(*), SQLite ignores INDEXED BY and may read the table itself.
+		err := tx.QueryRowContext(ctx, "SELECT (SELECT count(1) FROM "+table+" NOT INDEXED), (SELECT count(1) FROM "+table+" INDEXED BY "+index+")").Scan(&inTable, &inIndex)
 		if err != nil {
 			return fmt.Errorf("counting the rows of %s: %w", check[0], err)
 		}
