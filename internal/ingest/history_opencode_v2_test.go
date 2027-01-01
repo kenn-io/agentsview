@@ -66,7 +66,7 @@ func TestReconcileProviderHistoryPreservesOpenCodeV1ArchiveAcrossV2OnlyUpgrade(t
 		ID:        "opencode:ses_1",
 		Agent:     string(parser.AgentOpenCode),
 		FilePath:  new(virtualPath),
-		FileHash:  new("opencode-child:v1:500:500:0:6:0:0000"),
+		FileHash:  new("opencode-child:v1:500:500:0:6:10:0000"),
 		StartedAt: new("2026-10-01T10:00:00Z"),
 		EndedAt:   new("2026-10-01T10:00:05Z"),
 	}
@@ -110,7 +110,7 @@ func TestReconcileProviderHistoryPreservesOpenCodeV1ArchiveAcrossV2OnlyUpgrade(t
 			},
 			{Ordinal: 4, Role: "user", Content: "Follow up in v2", ContentLength: 15, SourceUUID: "msg_7", Timestamp: "2026-10-01T10:00:50Z"},
 			{
-				Ordinal: 5, Role: "assistant", Content: "Working...", ContentLength: 10,
+				Ordinal: 5, Role: "assistant", Content: "Working on a very long streaming draft reply...", ContentLength: 47,
 				SourceUUID: "msg_8", Timestamp: "2026-10-01T10:01:00Z",
 				Model: "claude-sonnet-4-5",
 			},
@@ -136,18 +136,19 @@ func TestReconcileProviderHistoryPreservesOpenCodeV1ArchiveAcrossV2OnlyUpgrade(t
 		uuids1 = append(uuids1, m.SourceUUID)
 	}
 	assert.Equal(t, []string{"msg_1", "msg_1:attached", "msg_2", "msg_3", "msg_4", "msg_6", "msg_7", "msg_8"}, uuids1)
-	assert.Equal(t, "Working...", res1.Candidate.Messages[7].Content)
+	assert.Equal(t, "Working on a very long streaming draft reply...", res1.Candidate.Messages[7].Content)
 	assert.Equal(t, 300+1000+6000, res1.Candidate.Session.TotalOutputTokens)
 	assert.Equal(t, int64(400000), gjson.GetBytes(res1.Candidate.Messages[5].TokenUsage, "recorded_cost_microdollars").Int())
 
-	// Sync 2: msg_8 finishes streaming with final text and tokens. Repeated
-	// merge must update msg_8 rather than freezing the draft.
+	// Sync 2: msg_8 finishes streaming with a SHORTER final answer and 150
+	// output tokens. Repeated merge must update msg_8 rather than freezing
+	// the longer 0-token draft.
 	v2Candidate2 := v2Candidate1
 	v2Candidate2.Parsed.Session.File.Hash = childHash2
 	v2Candidate2.Session.FileHash = new(childHash2)
 	v2Candidate2.Messages = append([]db.Message(nil), v2Candidate1.Messages...)
 	v2Candidate2.Messages[5] = db.Message{
-		Ordinal: 5, Role: "assistant", Content: "Final v2 reply", ContentLength: 14,
+		Ordinal: 5, Role: "assistant", Content: "Done.", ContentLength: 5,
 		SourceUUID: "msg_8", Timestamp: "2026-10-01T10:01:00Z",
 		Model: "claude-sonnet-4-5", OutputTokens: 150, HasOutputTokens: true,
 		TokenUsage: []byte(`{"input_tokens":50,"output_tokens":150,"recorded_cost_microdollars":10000}`),
@@ -160,7 +161,7 @@ func TestReconcileProviderHistoryPreservesOpenCodeV1ArchiveAcrossV2OnlyUpgrade(t
 	require.NoError(t, err)
 	assert.Equal(t, ingest.HistoryMerge, res2.Action)
 	require.Len(t, res2.Candidate.Messages, 8)
-	assert.Equal(t, "Final v2 reply", res2.Candidate.Messages[7].Content)
+	assert.Equal(t, "Done.", res2.Candidate.Messages[7].Content)
 	assert.Equal(t, 300+1000+6000+150, res2.Candidate.Session.TotalOutputTokens)
 
 	// Sync 3: user reverts msg_7 and msg_8 in OpenCode v2. The reverted
@@ -192,7 +193,7 @@ func TestReconcileProviderHistoryPreservesOpenCodeV1ArchiveAcrossV2OnlyUpgrade(t
 	usagePriorSession, usagePriorMsgs := db.ProjectSessionForStoragePolicy(
 		db.Session{
 			ID: "opencode:ses_1", Agent: string(parser.AgentOpenCode),
-			FilePath: new(virtualPath), FileHash: new("opencode-child:v1:500:500:0:6:0:0000"),
+			FilePath: new(virtualPath), FileHash: new("opencode-child:v1:500:500:0:6:10:0000"),
 			StartedAt: new("2026-10-01T10:00:00Z"), EndedAt: new("2026-10-01T10:00:05Z"),
 			MessageCount: len(priorMsgs), UserMessageCount: 2,
 		},
@@ -251,4 +252,64 @@ func TestReconcileProviderHistoryPreservesOpenCodeV1ArchiveAcrossV2OnlyUpgrade(t
 	require.NoError(t, err)
 	assert.Equal(t, ingest.HistoryReplace, resRevert.Action)
 	assert.Len(t, resRevert.Candidate.Messages, 1)
+
+	// Pre-PR native v2 archive (empty SourceVersion, child digest with 0 legacy
+	// parts) must also allow reverts without resurrecting deleted turns.
+	legacyPureV2Prior := pureV2Prior
+	legacyPureV2Prior.SourceVersion = ""
+	legacyPureV2Prior.FileHash = new("opencode-child:v1:100:100:0:2:0:1111")
+	resLegacyPureV2Revert, err := ingest.ReconcileProviderHistory(
+		t.Context(), pureV2Reverted,
+		&ingest.PriorSession{Session: legacyPureV2Prior, Messages: pureV2PriorMsgs},
+		ingest.ContentOptions{},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryReplace, resLegacyPureV2Revert.Action)
+	assert.Len(t, resLegacyPureV2Revert.Candidate.Messages, 1)
+
+	// When an older v1 archive stored only a filename placeholder inline and v2
+	// now expands the Markdown attachment body into :attached, keep the richer
+	// v2 unit with the searchable body rather than regressing to the placeholder.
+	oldAttachPrior := db.Session{
+		ID:       "opencode:ses_md",
+		Agent:    string(parser.AgentOpenCode),
+		FilePath: new("/workspace/.local/share/opencode/opencode.db#ses_md"),
+		FileHash: new("opencode-child:v1:100:100:0:2:4:1111"),
+	}
+	oldAttachPriorMsgs := []db.Message{
+		{Ordinal: 0, Role: "user", Content: "Read notes\n[Attachment: notes.md]", ContentLength: 33, SourceUUID: "m1", Timestamp: "2026-10-01T10:00:00Z"},
+		{Ordinal: 1, Role: "assistant", Content: "Review task", ContentLength: 11, SourceUUID: "m2_subtask", Timestamp: "2026-10-01T10:00:01Z", Model: "claude-sonnet-4-5", OutputTokens: 200, HasOutputTokens: true, TokenUsage: []byte(`{"input_tokens":10,"output_tokens":200}`)},
+	}
+	newAttachCand := ingest.Candidate{
+		Parsed: parser.ParseResult{
+			Session: parser.ParsedSession{
+				ID:            "opencode:ses_md",
+				Agent:         parser.AgentOpenCode,
+				SourceVersion: opencode.SourceVersionV2,
+				File:          parser.FileInfo{Path: "/workspace/.local/share/opencode/opencode.db#ses_md", Hash: "opencode-child:v1:200:200:0:2:0:2222"},
+			},
+		},
+		Session: db.Session{
+			ID:            "opencode:ses_md",
+			Agent:         string(parser.AgentOpenCode),
+			SourceVersion: opencode.SourceVersionV2,
+			FilePath:      new("/workspace/.local/share/opencode/opencode.db#ses_md"),
+			FileHash:      new("opencode-child:v1:200:200:0:2:0:2222"),
+		},
+		Messages: []db.Message{
+			{Ordinal: 0, Role: "user", Content: "Read notes", ContentLength: 10, SourceUUID: "m1", Timestamp: "2026-10-01T10:00:00Z"},
+			{Ordinal: 1, Role: "tool", Content: "[Attachment: notes.md]\n# Notes\nSearchable body\n", ContentLength: 47, SourceUUID: "m1:attached", SourceSubtype: parser.SourceSubtypeToolResult, Timestamp: "2026-10-01T10:00:00Z"},
+		},
+	}
+	resAttach, err := ingest.ReconcileProviderHistory(
+		t.Context(), newAttachCand,
+		&ingest.PriorSession{Session: oldAttachPrior, Messages: oldAttachPriorMsgs},
+		ingest.ContentOptions{},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryMerge, resAttach.Action)
+	require.Len(t, resAttach.Candidate.Messages, 3)
+	assert.Equal(t, "m1:attached", resAttach.Candidate.Messages[1].SourceUUID)
+	assert.Contains(t, resAttach.Candidate.Messages[1].Content, "Searchable body")
+	assert.Equal(t, "m2_subtask", resAttach.Candidate.Messages[2].SourceUUID)
 }

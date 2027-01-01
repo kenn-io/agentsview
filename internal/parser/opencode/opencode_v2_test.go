@@ -813,6 +813,66 @@ func TestOpenCodeV2FreshnessTracksAuthoritativeV1Rows(t *testing.T) {
 	assert.NotEqual(t, digestBefore, digestAfter)
 }
 
+func TestOpenCodeV2UpgradePreservesUnmigratedCompactionWithoutCompletedTimeAndSchemaInvalidAssistant(t *testing.T) {
+	t.Parallel()
+	path, seed, writer := opencodefixture.NewDB(t)
+	seed.AddProject("project-a", "/workspace/project-a")
+	seed.AddSession("ses_strict", "project-a", "", "Strict schema omissions", 1000, 9000)
+
+	// Valid SessionV1 user and assistant migrated to session_message.
+	seed.AddMessage("msg_01_user", "ses_strict", 1000, 1000,
+		`{"role":"user","time":{"created":1000},"agent":"build","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}`)
+	seed.AddPart("prt_01a", "msg_01_user", "ses_strict", 1000, 1000, `{"type":"text","text":"Check repo"}`)
+	seed.AddMessage("msg_02_asst", "ses_strict", 2000, 2000,
+		`{"role":"assistant","time":{"created":2000,"completed":2000},"parentID":"msg_01_user","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"build","agent":"build","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.01,"tokens":{"input":100,"output":300,"reasoning":0,"cache":{"read":0,"write":0}}}`)
+	seed.AddPart("prt_02a", "msg_02_asst", "ses_strict", 2000, 2000, `{"type":"text","text":"Initial answer"}`)
+
+	// Compaction summary has finish="stop" but NO time.completed: AgentsView
+	// decodes it, while OpenCode v1-migration omits it completely.
+	seed.AddMessage("msg_03_compact", "ses_strict", 3000, 3000,
+		`{"role":"user","time":{"created":3000},"agent":"build","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}`)
+	seed.AddPart("prt_03a", "msg_03_compact", "ses_strict", 3000, 3000, `{"type":"compaction","auto":true}`)
+	seed.AddMessage("msg_04_summary", "ses_strict", 4000, 4000,
+		`{"role":"assistant","time":{"created":4000},"parentID":"msg_03_compact","summary":true,"finish":"stop","modelID":"claude-sonnet-4-5","providerID":"anthropic","mode":"build","agent":"build","path":{"cwd":"/workspace/project-a","root":"/workspace/project-a"},"cost":0.40,"tokens":{"input":500,"output":6000,"reasoning":0,"cache":{"read":0,"write":0}}}`)
+	seed.AddPart("prt_04a", "msg_04_summary", "ses_strict", 4000, 4000, `{"type":"text","text":"Summary without time.completed"}`)
+
+	// Trailing assistant missing required SessionV1.Assistant fields (path,
+	// providerID, mode, agent, tokens.reasoning): OpenCode's strict schema
+	// skips it as invalid-message, so it must not be mistaken for a revert.
+	seed.AddMessage("msg_05_invalid", "ses_strict", 5000, 5000,
+		`{"role":"assistant","time":{"created":5000},"parentID":"msg_01_user","modelID":"claude-sonnet-4-5","tokens":{"input":50,"output":150,"cache":{"read":0,"write":0}}}`)
+	seed.AddPart("prt_05a", "msg_05_invalid", "ses_strict", 5000, 5000, `{"type":"text","text":"Schema-skipped assistant"}`)
+
+	_, err := writer.ExecContext(t.Context(), `
+		CREATE TABLE session_v2 (
+			id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+			directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+			time_idle INTEGER
+		);
+		INSERT INTO session_v2 VALUES ('ses_strict','project-a',NULL,'Strict schema omissions','/workspace/project-a',1000,9000,9000);
+	`)
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), `
+		INSERT INTO session_message VALUES
+		('msg_01_user','ses_strict','user',1,1000,1000,'{"text":"Check repo"}'),
+		('msg_02_asst','ses_strict','assistant',2,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Initial answer"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.01}')
+	`)
+	require.NoError(t, err)
+
+	sess, msgs, err := parseOpenCodeDBSession(path, "ses_strict", "host-a")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.True(t, sess.OpenCodeLegacyTablesPresent)
+	var uuids []string
+	for _, m := range msgs {
+		uuids = append(uuids, m.SourceUUID)
+	}
+	assert.Equal(t, []string{"msg_01_user", "msg_02_asst", "msg_04_summary", "msg_05_invalid"}, uuids)
+	assert.Equal(t, 300+6000+150, sess.TotalOutputTokens)
+}
+
 func TestOpenCodeV2CapturedAttachmentCompaction(t *testing.T) {
 	t.Parallel()
 	// Captured from beta 19381's prompt and compact APIs. The request had no

@@ -1347,6 +1347,7 @@ func buildOpenCodeSessionContext(
 	parsed := projected
 	malformed := 0
 	usedLegacyForV2 := false
+	hasLegacyTablesForV2 := false
 	var v1MaxMs int64
 	var v1MessageCount, v1UserCount int
 	if table == "session" {
@@ -1382,6 +1383,7 @@ func buildOpenCodeSessionContext(
 			return nil, nil, err
 		}
 		if hasLegacy {
+			hasLegacyTablesForV2 = true
 			msgs, err = loadOpenCodeMessages(ctx, db, s.id, false)
 			if err != nil {
 				return nil, nil, fmt.Errorf("loading legacy messages for %s: %w", s.id, err)
@@ -1432,6 +1434,7 @@ func buildOpenCodeSessionContext(
 		return sess, parsed, err
 	}
 	sess.MalformedLines = malformed
+	sess.OpenCodeLegacyTablesPresent = hasLegacyTablesForV2
 	metadata := buildOpenCodeSessionFingerprint(s, cwd, projectWorktree, msgs, parts)
 	sess.File.Hash = metadata
 	if v2 != openCodeProjectionAbsent {

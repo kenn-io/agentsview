@@ -60,17 +60,27 @@ func reconcileOpenCodeV2UpgradeArchive(
 		!IsOpenCodeFormatSQLiteVirtualPath(agent, storedPath) {
 		return result, ctx.Err()
 	}
+	// When the legacy v1 tables are still present in the source SQLite DB, the
+	// parser already read them authoritatively and applied committed v2 revert
+	// cutoffs. Do not resurrect rows the parser intentionally trimmed.
+	if candidate.Parsed.Session.OpenCodeLegacyTablesPresent {
+		return result, ctx.Err()
+	}
 	// Only trigger when the incoming sync read pure v2 tables (no legacy v1
 	// rows contributed) and the archived session came from v1 ("") or an
 	// earlier v1-preserving parse/merge ("opencode-v2+v1:..."). Pure v2
-	// sessions already have SourceVersion == "opencode-v2", so native v2
-	// reverts bypass this guard completely.
+	// sessions already have SourceVersion == "opencode-v2" (or a pre-upgrade
+	// pure-v2 FileHash), so native v2 reverts bypass this guard completely.
 	currentSV := candidate.Parsed.Session.SourceVersion
 	if currentSV == "" {
 		currentSV = candidate.Session.SourceVersion
 	}
 	if currentSV != opencode.SourceVersionV2 ||
 		prior.Session.SourceVersion == opencode.SourceVersionV2 {
+		return result, ctx.Err()
+	}
+	if prior.Session.SourceVersion == "" &&
+		isOpenCodePureV2Hash(derefString(prior.Session.FileHash)) {
 		return result, ctx.Err()
 	}
 	if err := prior.loadMessages(ctx); err != nil {
@@ -85,7 +95,9 @@ func reconcileOpenCodeV2UpgradeArchive(
 	priorV1MaxMs, priorV1Msgs, priorV1Users, hasV1Counts, hasV2V1Tag := opencode.ParseSourceVersionV2WithV1(prior.Session.SourceVersion)
 	firstTransition := !hasV2V1Tag
 	if firstTransition {
-		priorV1MaxMs = openCodeMaxMessageTimestampMs(filteredPrior, prior.Session.EndedAt)
+		priorV1MaxMs = openCodeMaxMessageTimestampMs(
+			filteredPrior, prior.Session.EndedAt, prior.Session.FileMtime,
+		)
 		priorV1Msgs = prior.Session.MessageCount
 		if priorV1Msgs == 0 {
 			priorV1Msgs = len(filteredPrior)
@@ -188,13 +200,32 @@ func openCodeMessageTimestampMs(ts string) int64 {
 	return t.UnixMilli()
 }
 
-func openCodeMaxMessageTimestampMs(messages []db.Message, fallback *string) int64 {
+// isOpenCodePureV2Hash identifies legacy archives created from pure session_v2
+// tables before SourceVersion tagging existed: either a direct "opencode-v2:"
+// hash or a child digest ("opencode-child:v1:<wm>:<st>:0:<msgs>:<parts>:<hex>")
+// with nonzero messages and zero legacy part rows.
+func isOpenCodePureV2Hash(hash string) bool {
+	if strings.HasPrefix(hash, "opencode-v2:") {
+		return true
+	}
+	rest, ok := strings.CutPrefix(hash, "opencode-child:v1:")
+	if !ok {
+		return false
+	}
+	fields := strings.Split(rest, ":")
+	return len(fields) >= 6 && fields[3] != "0" && fields[4] == "0"
+}
+
+func openCodeMaxMessageTimestampMs(messages []db.Message, endedAt *string, fileMtimeNS *int64) int64 {
 	var maxMs int64
 	for _, m := range messages {
 		maxMs = max(maxMs, openCodeMessageTimestampMs(m.Timestamp))
 	}
-	if maxMs == 0 && fallback != nil {
-		maxMs = openCodeMessageTimestampMs(*fallback)
+	if endedAt != nil {
+		maxMs = max(maxMs, openCodeMessageTimestampMs(*endedAt))
+	}
+	if fileMtimeNS != nil && *fileMtimeNS > 0 {
+		maxMs = max(maxMs, *fileMtimeNS/1_000_000)
 	}
 	return maxMs
 }
@@ -274,7 +305,30 @@ func openCodeV1SplitSyntheticIDs(priorUnits []openCodeMessageUnit) map[string]st
 	return split
 }
 
+func openCodeUnitHasUsage(u openCodeMessageUnit) bool {
+	for _, m := range u.messages {
+		if len(m.TokenUsage) > 0 || m.HasOutputTokens || m.OutputTokens > 0 || m.HasContextTokens || m.ContextTokens > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func openCodeUnitTotalContentLen(u openCodeMessageUnit) int {
+	total := 0
+	for _, m := range u.messages {
+		total += len(strings.TrimSpace(m.Content))
+	}
+	return total
+}
+
 func openCodeUnitLostData(cand, prior openCodeMessageUnit) bool {
+	// If candidate gained usage/tokens that prior lacked (for example a
+	// streaming draft completing with a shorter final answer and final token
+	// counts), candidate is strictly more complete.
+	if !openCodeUnitHasUsage(prior) && openCodeUnitHasUsage(cand) {
+		return false
+	}
 	if len(cand.messages) < len(prior.messages) {
 		return true
 	}
@@ -282,6 +336,12 @@ func openCodeUnitLostData(cand, prior openCodeMessageUnit) bool {
 	for _, cm := range cand.messages {
 		byUUID[cm.SourceUUID] = cm
 	}
+	// When an older v1 archive stored only a filename placeholder inline
+	// (without decoding data:text/* attachments) and v2 now expands the inline
+	// text body into a :attached row, moving the placeholder into :attached
+	// shortens the prompt text while enriching the unit as a whole.
+	gainedAttached := openCodeUnitHasAttached(cand) && !openCodeUnitHasAttached(prior) &&
+		openCodeUnitTotalContentLen(cand) >= openCodeUnitTotalContentLen(prior)
 	for _, pm := range prior.messages {
 		cm, ok := byUUID[pm.SourceUUID]
 		if !ok {
@@ -289,6 +349,9 @@ func openCodeUnitLostData(cand, prior openCodeMessageUnit) bool {
 		}
 		if openCodeUsageLooksIncomplete(cm, pm) {
 			return true
+		}
+		if gainedAttached && len(cm.ToolCalls) >= len(pm.ToolCalls) && len(cm.ToolResults) >= len(pm.ToolResults) {
+			continue
 		}
 		cmCopy := cm
 		cmCopy.Ordinal = pm.Ordinal
@@ -455,7 +518,8 @@ func mergeOpenCodeV2UpgradeMessages(
 		ci := matchedCandForPrior[pi]
 		if ci >= 0 {
 			cu := candUnits[ci]
-			if openCodeUnitIsLossyV2Compaction(cu) || openCodeUnitLostData(cu, pu) {
+			inV1 := openCodeUnitInV1Scope(pu, firstTransition, v1MaxMs)
+			if inV1 && (openCodeUnitIsLossyV2Compaction(cu) || openCodeUnitLostData(cu, pu)) {
 				merged = append(merged, pu.messages...)
 			} else {
 				merged = append(merged, cu.messages...)

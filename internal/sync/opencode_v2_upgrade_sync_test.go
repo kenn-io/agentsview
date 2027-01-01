@@ -182,3 +182,116 @@ func TestOpenCodeSyncPreservesV1HistoryWhenLegacyTablesRemoved(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenCodeSyncFullPrefixRevertAndTrailingUnansweredPrompt(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			dbPath := filepath.Join(dir, "opencode.db")
+			srcDB := seedOpenCodeV1ForUpgradeSync(t, dbPath)
+
+			// Add a trailing unanswered migrated prompt at t=1779012007000.
+			_, err := srcDB.ExecContext(t.Context(), `
+				INSERT INTO message (id, session_id, data, time_created, time_updated)
+					VALUES ('msg_07_unanswered', 'ses_up', '{"role":"user"}', 1779012007000, 1779012007000);
+				INSERT INTO part (id, session_id, message_id, data, time_created, time_updated)
+					VALUES ('prt_07a', 'ses_up', 'msg_07_unanswered', '{"type":"text","text":"Pending prompt"}', 1779012007000, 1779012007000);
+				UPDATE session SET time_updated = 1779012007000 WHERE id = 'ses_up';
+			`)
+			require.NoError(t, err)
+
+			archive := dbtest.OpenTestDB(t)
+			if policy != config.ArchiveContentFull {
+				archive.SetArchiveContent(policy)
+			}
+			engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {dir}},
+				Machine:   "local",
+			})
+			t.Cleanup(engine.Close)
+
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			initial, err := archive.GetSessionFull(t.Context(), "opencode:ses_up")
+			require.NoError(t, err)
+			require.NotNil(t, initial)
+			assert.Equal(t, 7, initial.MessageCount)
+			assert.Equal(t, 3, initial.UserMessageCount)
+
+			// Upgrade to v2 WITH v1 tables retained, then commit a full revert
+			// that removes the entire migrated prefix and replaces it with one
+			// new prompt.
+			_, err = srcDB.ExecContext(t.Context(), `
+				CREATE TABLE session_v2 (
+					id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+					directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+					time_idle INTEGER
+				);
+				INSERT INTO session_v2 VALUES ('ses_up','project-a',NULL,'Upgrade E2E','/workspace/project-a',1779012001000,1779012010000,1779012010000);
+				CREATE TABLE session_message (
+					id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session_v2(id) ON DELETE CASCADE,
+					type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+					time_updated INTEGER NOT NULL, data TEXT NOT NULL
+				);
+				CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+				CREATE INDEX session_message_session_type_seq_idx ON session_message(session_id, type, seq);
+				CREATE INDEX session_message_session_time_created_id_idx ON session_message(session_id, time_created, id);
+				CREATE INDEX session_message_time_created_idx ON session_message(time_created);
+				INSERT INTO session_message VALUES
+					('msg_09_replacement','ses_up','user',1,1779012010000,1779012010000,'{"text":"Fresh start after full revert"}');
+			`)
+			require.NoError(t, err)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+			reverted, err := archive.GetSessionFull(t.Context(), "opencode:ses_up")
+			require.NoError(t, err)
+			require.NotNil(t, reverted)
+			assert.Equal(t, 1, reverted.MessageCount, "full prefix revert must not resurrect deleted v1 turns")
+			assert.Equal(t, 1, reverted.UserMessageCount)
+			assert.Equal(t, 0, reverted.TotalOutputTokens)
+		})
+	}
+
+	// Also verify trailing unanswered migrated prompt is not double-counted in
+	// usage-only mode when v1 tables are dropped.
+	t.Run("trailing_unanswered_prompt_usage_only", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		dbPath := filepath.Join(dir, "opencode.db")
+		srcDB := seedOpenCodeV1ForUpgradeSync(t, dbPath)
+		_, err := srcDB.ExecContext(t.Context(), `
+			INSERT INTO message (id, session_id, data, time_created, time_updated)
+				VALUES ('msg_07_unanswered', 'ses_up', '{"role":"user"}', 1779012007000, 1779012007000);
+			INSERT INTO part (id, session_id, message_id, data, time_created, time_updated)
+				VALUES ('prt_07a', 'ses_up', 'msg_07_unanswered', '{"type":"text","text":"Pending prompt"}', 1779012007000, 1779012007000);
+			UPDATE session SET time_updated = 1779012007000 WHERE id = 'ses_up';
+		`)
+		require.NoError(t, err)
+
+		archive := dbtest.OpenTestDB(t)
+		archive.SetArchiveContent(config.ArchiveContentUsage)
+		engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {dir}},
+			Machine:   "local",
+		})
+		t.Cleanup(engine.Close)
+
+		require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+		upgradeOpenCodeDBToV2AndDropV1(t, srcDB)
+		_, err = srcDB.ExecContext(t.Context(), `
+			INSERT INTO session_message VALUES
+				('msg_07_unanswered','ses_up','user',5,1779012007000,1779012007000,'{"text":"Pending prompt"}');
+			UPDATE session_v2 SET time_updated = 1779012008000, time_idle = 1779012008000 WHERE id = 'ses_up';
+		`)
+		require.NoError(t, err)
+		require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+		after, err := archive.GetSessionFull(t.Context(), "opencode:ses_up")
+		require.NoError(t, err)
+		require.NotNil(t, after)
+		assert.Equal(t, 7, after.MessageCount)
+		assert.Equal(t, 3, after.UserMessageCount)
+		assert.Equal(t, 7300, after.TotalOutputTokens)
+	})
+}

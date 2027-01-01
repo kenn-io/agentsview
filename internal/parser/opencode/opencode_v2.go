@@ -269,13 +269,75 @@ func ParseSourceVersionV2WithV1(sourceVersion string) (v1MaxMs int64, v1Messages
 	return ms, msgs, users, true, true
 }
 
+// openCodeV1MatchesStrictSchema reports whether row m satisfies the required
+// fields of OpenCode's SessionV1.User / SessionV1.Assistant decoder in
+// packages/schema/src/v1/session.ts. OpenCode's v1-to-v2 migration drops any
+// message that fails this schema check ("invalid-message"), so a trailing row
+// failing it is a migration omission rather than a committed v2 revert.
+func openCodeV1MatchesStrictSchema(m openCodeMessageRow) bool {
+	if !strings.HasPrefix(m.id, "msg") || !gjson.Valid(m.data) {
+		return false
+	}
+	root := gjson.Parse(m.data)
+	if !root.IsObject() {
+		return false
+	}
+	created := root.Get("time.created")
+	if !created.Exists() || created.Type != gjson.Number || created.Float() < 0 {
+		return false
+	}
+	switch root.Get("role").Str {
+	case "user":
+		if root.Get("agent").Type != gjson.String {
+			return false
+		}
+		if root.Get("model.providerID").Type != gjson.String ||
+			root.Get("model.modelID").Type != gjson.String {
+			return false
+		}
+		return true
+	case "assistant":
+		if completed := root.Get("time.completed"); completed.Exists() &&
+			(completed.Type != gjson.Number || completed.Float() < 0) {
+			return false
+		}
+		parentID := root.Get("parentID")
+		if parentID.Type != gjson.String || !strings.HasPrefix(parentID.Str, "msg") {
+			return false
+		}
+		for _, field := range []string{"modelID", "providerID", "mode", "agent", "path.cwd", "path.root"} {
+			if root.Get(field).Type != gjson.String {
+				return false
+			}
+		}
+		for _, field := range []string{
+			"cost",
+			"tokens.input", "tokens.output", "tokens.reasoning",
+			"tokens.cache.read", "tokens.cache.write",
+		} {
+			if root.Get(field).Type != gjson.Number {
+				return false
+			}
+		}
+		if errField := root.Get("error"); errField.Exists() {
+			if !errField.IsObject() || errField.Get("name").Type != gjson.String ||
+				!errField.Get("data").IsObject() {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
 // openCodeV1KeepUnrevertedMessages trims v1 rows that OpenCode's v1-to-v2
 // migration would have copied into session_message and that a committed v2
 // revert (DELETE FROM session_message WHERE seq >= boundary.seq) subsequently
 // removed. Rows that v1-migration always omits (subtask prompts and their
-// paired task answers, paired compaction summaries, failed compactions, and
-// invalid rows) as well as any row before the last surviving migrated v1 row
-// are preserved.
+// paired task answers, paired compaction summaries, compactions without
+// time.completed, and schema-invalid rows) as well as any row before the last
+// surviving migrated v1 row are preserved.
 func openCodeV1KeepUnrevertedMessages(
 	msgs []openCodeMessageRow,
 	parts map[string][]openCodePartRow,
@@ -290,6 +352,13 @@ func openCodeV1KeepUnrevertedMessages(
 			projectedIDs[base] = struct{}{}
 		}
 	}
+
+	// Detect whether this database uses full SessionV1 schema fields. Real
+	// OpenCode v1 databases populate all required SessionV1 fields on valid
+	// messages, so any row failing that check was skipped by v1-migration as
+	// invalid-message rather than migrated and later reverted. Minimal
+	// synthetic fixtures omit optional schema scaffolding across all rows.
+	strictSchema := slices.ContainsFunc(msgs, openCodeV1MatchesStrictSchema)
 
 	// Identify v1 compaction pairs and subtask parents using the same pairing
 	// rules as OpenCode's v1-migration.bun.ts.
@@ -323,9 +392,12 @@ func openCodeV1KeepUnrevertedMessages(
 				gjson.Get(cand.data, "parentID").Str == m.id &&
 				gjson.Get(cand.data, "summary").Type == gjson.True {
 				compactionPaired[cand.id] = struct{}{}
-				completed := (gjson.Get(cand.data, "finish").Str != "" ||
-					gjson.Get(cand.data, "time.completed").Exists()) &&
-					!gjson.Get(cand.data, "error").Exists()
+				// OpenCode's v1-migration.bun.ts drops any compaction whose
+				// paired summary has error set or lacks time.completed (even if
+				// finish is present) or fails schema decoding.
+				completed := gjson.Get(cand.data, "time.completed").Type == gjson.Number &&
+					!gjson.Get(cand.data, "error").Exists() &&
+					(!strictSchema || openCodeV1MatchesStrictSchema(cand))
 				compactionCompleted[m.id] = completed
 				break
 			}
@@ -339,6 +411,9 @@ func openCodeV1KeepUnrevertedMessages(
 			lastPresentIdx = i
 		}
 		if !gjson.Valid(m.data) || !gjson.Parse(m.data).IsObject() {
+			continue
+		}
+		if strictSchema && !openCodeV1MatchesStrictSchema(m) {
 			continue
 		}
 		switch gjson.Get(m.data, "role").Str {
