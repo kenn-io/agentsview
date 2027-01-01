@@ -3377,6 +3377,25 @@ providers in place. `TestOpenCodeV2RecordedCost`,
 cover parsing through pricing. The synthetic corpus input `opencode-v2-cost.db`
 guards the stored output.
 
+**V1-to-V2 migration history check (2027-01-01):** Checked at
+`101a46b06130f76e5f4f416b49d49517073feab0` in
+[v1-migration.bun.ts](https://github.com/anomalyco/opencode/blob/101a46b06130f76e5f4f416b49d49517073feab0/packages/core/src/database/v1-migration.bun.ts#L282-L386):
+OpenCode 2 keeps the legacy `session`, `message`, and `part` tables in place
+after copying a chat into `session_v2` and `session_message`, but drops subtask
+commands and their `task` answers, omits failed compaction summaries, skips rows
+that fail schema decoding, and writes completed compactions under the user
+trigger's ID without model, token usage, or cost. When a v1 user message carries
+both ordinary and synthetic text parts, migration emits a second `synthetic` row
+using `syntheticID(source, used)` (SHA-256 base62 suffix on the 16-byte prefix).
+For a session in `session_v2`, Agentsview now reads retained v1 `message`/`part`
+rows first when those tables hold rows for the session, then appends
+`session_message` rows with other message IDs (excluding migrated IDs and their
+`syntheticID` splits). Deleted `session_v2` rows remain hidden via
+`kv['migration.v1-v2']`. If a previously archived v1 session later syncs against
+a pure v2 database without v1 tables, ingest merges the archived v1 turns with
+newly appended v2 messages instead of dropping turns, tokens, or cost. Data
+version 295 reparses the four OpenCode-family providers in place.
+
 **Part rows check (2026-12-01):** OpenCode
 [v2.4.0](https://github.com/anomalyco/opencode/releases/tag/v2.4.0) saves each
 assistant text, reasoning, and tool item as its own `session_part` row and

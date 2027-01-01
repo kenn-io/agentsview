@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -10,6 +11,230 @@ import (
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
+
+func reconcileOpenCodeFormatArchive(
+	ctx context.Context,
+	agent parser.AgentType,
+	candidate Candidate,
+	prior *PriorSession,
+	options ContentOptions,
+	result HistoryResult,
+) (HistoryResult, error) {
+	preserve, err := shouldPreserveOpenCodeFormatArchive(
+		ctx, agent, candidate, prior, options,
+	)
+	if err != nil {
+		return HistoryResult{}, err
+	}
+	if preserve {
+		result.Candidate.Session = prior.Session
+		result.Candidate.Messages = prior.Messages
+		result.Action = HistoryPreserve
+		result.PriorContributed = true
+		return result, ctx.Err()
+	}
+	return reconcileOpenCodeV2UpgradeArchive(
+		ctx, agent, candidate, prior, options, result,
+	)
+}
+
+// reconcileOpenCodeV2UpgradeArchive preserves archived v1 turns, tokens, and
+// cost when an OpenCode-family SQLite database upgrades to v2 and v1 tables
+// are no longer present, while still appending genuinely new v2 messages.
+func reconcileOpenCodeV2UpgradeArchive(
+	ctx context.Context,
+	agent parser.AgentType,
+	candidate Candidate,
+	prior *PriorSession,
+	options ContentOptions,
+	result HistoryResult,
+) (HistoryResult, error) {
+	path := candidate.Parsed.Session.File.Path
+	if path == "" {
+		path = derefString(candidate.Session.FilePath)
+	}
+	storedPath := derefString(prior.Session.FilePath)
+	if !IsOpenCodeFormatSQLiteVirtualPath(agent, path) ||
+		!IsOpenCodeFormatSQLiteVirtualPath(agent, storedPath) {
+		return result, ctx.Err()
+	}
+	currentHash := candidate.Parsed.Session.File.Hash
+	if currentHash == "" {
+		currentHash = derefString(candidate.Session.FileHash)
+	}
+	storedHash := derefString(prior.Session.FileHash)
+	// Only trigger when the incoming sync read pure v2 tables ("opencode-v2:")
+	// and the archived session came from v1 or an earlier v1-preserving merge
+	// ("opencode-v2+v1:"). Pure v2 sessions have both hashes starting with
+	// "opencode-v2:" so native v2 reverts still work.
+	if !strings.HasPrefix(currentHash, "opencode-v2:") ||
+		strings.HasPrefix(storedHash, "opencode-v2:") {
+		return result, ctx.Err()
+	}
+	if err := prior.loadMessages(ctx); err != nil {
+		return HistoryResult{}, err
+	}
+	if len(prior.Messages) == 0 {
+		return result, ctx.Err()
+	}
+	filteredPrior, _ := ApplyBlockedResultCategories(
+		prior.Messages, options.BlockedResultCategories,
+	)
+	if !openCodeV2UpgradeLostHistory(candidate.Messages, filteredPrior, options) {
+		return result, ctx.Err()
+	}
+
+	merged := mergeOpenCodeV2UpgradeMessages(filteredPrior, candidate.Messages)
+	candidate.Messages = merged
+	if prior.Session.FirstMessage != nil {
+		candidate.Session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
+	}
+	if candidate.Session.SessionName == nil && prior.Session.SessionName != nil {
+		candidate.Session.SessionName = cloneStringPtr(prior.Session.SessionName)
+	}
+	candidate.Session.StartedAt = earlierSessionTime(prior.Session.StartedAt, candidate.Session.StartedAt)
+	candidate.Session.EndedAt = laterSessionTime(prior.Session.EndedAt, candidate.Session.EndedAt)
+	preservedHash := "opencode-v2+v1:" + strings.TrimPrefix(currentHash, "opencode-v2:")
+	candidate.Session.FileHash = new(preservedHash)
+	candidate.Parsed.Session.File.Hash = preservedHash
+	if err := ApplySessionMessageDerivedFieldsContext(
+		ctx, &candidate.Session, merged,
+		candidate.Parsed.Session.CountsAuthoritative,
+	); err != nil {
+		return HistoryResult{}, err
+	}
+	if err := ApplySessionTokenTotalsFromMessagesContext(
+		ctx, &candidate.Session, merged,
+	); err != nil {
+		return HistoryResult{}, err
+	}
+	result.Candidate = candidate
+	result.Action = HistoryMerge
+	result.PriorContributed = true
+	return result, ctx.Err()
+}
+
+func openCodeV2UpgradeLostHistory(
+	parsed, stored []db.Message, options ContentOptions,
+) bool {
+	if len(stored) == 0 {
+		return false
+	}
+	if len(parsed) == 0 {
+		return true
+	}
+	usageOnly := options.ArchiveContent.UsageOnly()
+	cur := parsed
+	prev := stored
+	if usageOnly {
+		_, cur = db.ProjectSessionForStoragePolicy(db.Session{}, parsed, options.ArchiveContent)
+		_, prev = db.ProjectSessionForStoragePolicy(db.Session{}, stored, options.ArchiveContent)
+	}
+	byUUID := make(map[string]db.Message, len(cur))
+	for _, m := range cur {
+		if m.SourceUUID != "" {
+			byUUID[m.SourceUUID] = m
+		}
+	}
+	for _, sm := range prev {
+		if sm.SourceUUID == "" {
+			if usageOnly {
+				return OpenCodeUsageOnlyArchiveLooksIncomplete(cur, prev)
+			}
+			return OpenCodeLegacyArchiveLooksIncomplete(cur, prev)
+		}
+		cm, ok := byUUID[sm.SourceUUID]
+		if !ok {
+			return true
+		}
+		if openCodeUsageLooksIncomplete(cm, sm) {
+			return true
+		}
+		if !usageOnly {
+			cmCopy := cm
+			cmCopy.Ordinal = sm.Ordinal
+			if openCodeMessageLooksIncomplete(cmCopy, sm) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func mergeOpenCodeV2UpgradeMessages(prior, candidate []db.Message) []db.Message {
+	merged := slices.Clone(prior)
+	priorBaseIDs := make(map[string]struct{}, len(prior))
+	priorCompactSummaries := make(map[string]struct{})
+	priorAttachedContents := make(map[string]struct{})
+	hasPriorCompaction := false
+	var lastPriorTS string
+	for _, m := range prior {
+		if base := openCodeBaseSourceUUID(m.SourceUUID); base != "" {
+			priorBaseIDs[base] = struct{}{}
+		}
+		if m.IsCompactBoundary {
+			hasPriorCompaction = true
+			if s := strings.TrimSpace(m.Content); s != "" {
+				priorCompactSummaries[s] = struct{}{}
+			}
+		}
+		if strings.HasSuffix(m.SourceUUID, ":attached") {
+			if s := strings.TrimSpace(m.Content); s != "" {
+				priorAttachedContents[s] = struct{}{}
+			}
+		}
+		if m.Timestamp > lastPriorTS {
+			lastPriorTS = m.Timestamp
+		}
+	}
+	for _, cm := range candidate {
+		if base := openCodeBaseSourceUUID(cm.SourceUUID); base != "" {
+			if _, exists := priorBaseIDs[base]; exists {
+				continue
+			}
+		}
+		// OpenCode's v1 migration turns a v1 compaction pair (user trigger +
+		// assistant summary with tokens/cost) into a single v2 compaction row
+		// carrying the user trigger's ID and no model/usage. Skip that lossy
+		// duplicate when prior already holds the v1 compaction summary.
+		if cm.IsCompactBoundary && cm.Model == "" && len(cm.TokenUsage) == 0 && hasPriorCompaction {
+			summary := strings.TrimSpace(cm.Content)
+			if _, dup := priorCompactSummaries[summary]; dup {
+				continue
+			}
+			if summary == "" && (lastPriorTS == "" || cm.Timestamp <= lastPriorTS) {
+				continue
+			}
+		}
+		// Skip migrated synthetic split rows whose text is already retained in
+		// prior's :attached message for a v1 user turn.
+		if cm.IsSystem && !cm.IsCompactBoundary && len(cm.TokenUsage) == 0 {
+			if _, dup := priorAttachedContents[strings.TrimSpace(cm.Content)]; dup &&
+				(lastPriorTS == "" || cm.Timestamp <= lastPriorTS) {
+				continue
+			}
+		}
+		merged = append(merged, cm)
+	}
+	for i := range merged {
+		merged[i].ID = 0
+		merged[i].Ordinal = i
+		for j := range merged[i].ToolCalls {
+			merged[i].ToolCalls[j].MessageID = 0
+		}
+	}
+	return merged
+}
+
+func openCodeBaseSourceUUID(sourceUUID string) string {
+	if base, ok := strings.CutSuffix(sourceUUID, ":attached"); ok {
+		return base
+	}
+	if base, ok := strings.CutSuffix(sourceUUID, ":reasoning"); ok {
+		return base
+	}
+	return sourceUUID
+}
 
 func shouldPreserveOpenCodeFormatArchive(
 	ctx context.Context,
@@ -283,13 +508,21 @@ func openCodeUsageLooksIncomplete(parsed, stored db.Message) bool {
 	}
 	parsedUsage := usagefacts.ParseTokenUsage(string(parsed.TokenUsage))
 	storedUsage := usagefacts.ParseTokenUsage(string(stored.TokenUsage))
-	return parsedUsage.InputTokens < storedUsage.InputTokens ||
+	if parsedUsage.InputTokens < storedUsage.InputTokens ||
 		parsedUsage.OutputTokens < storedUsage.OutputTokens ||
 		parsedUsage.ReasoningTokens < storedUsage.ReasoningTokens ||
 		parsedUsage.CacheCreationTokens < storedUsage.CacheCreationTokens ||
 		parsedUsage.CacheCreation1hTokens < storedUsage.CacheCreation1hTokens ||
 		parsedUsage.CacheReadTokens < storedUsage.CacheReadTokens ||
-		parsedUsage.WebSearchRequests < storedUsage.WebSearchRequests
+		parsedUsage.WebSearchRequests < storedUsage.WebSearchRequests {
+		return true
+	}
+	if storedUsage.RecordedCostMicrodollars != nil &&
+		(parsedUsage.RecordedCostMicrodollars == nil ||
+			*parsedUsage.RecordedCostMicrodollars < *storedUsage.RecordedCostMicrodollars) {
+		return true
+	}
+	return false
 }
 
 func sanitizedMessageContentLength(message db.Message) int {

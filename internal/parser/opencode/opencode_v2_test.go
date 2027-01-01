@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 )
@@ -509,6 +510,7 @@ func TestOpenCodeV2UpgradeCoexistence(t *testing.T) {
 	require.NoError(t, err)
 	_, err = writer.ExecContext(t.Context(), `INSERT INTO session_message VALUES
  ('msg_ses_b','ses_b','user',1,1000,1000,'{"text":"Migrated prompt"}'),
+ ('msg_ses_b_v2','ses_b','assistant',2,3000,3000,'{"content":[{"type":"text","text":"Post-upgrade v2 reply"}]}'),
  ('msg_ses_c','ses_c','user',1,1000,1000,'{"text":"Beta prompt"}')`)
 	require.NoError(t, err)
 	full, err := ListOpenCodeSessionMeta(t.Context(), path)
@@ -518,10 +520,13 @@ func TestOpenCodeV2UpgradeCoexistence(t *testing.T) {
 	require.Len(t, full, 3)
 	require.Len(t, watermarks, 3)
 	for i, tc := range []struct {
-		id, text string
-		ended    int64
+		id    string
+		texts []string
+		ended int64
 	}{
-		{"ses_a", "Legacy prompt", 2000}, {"ses_b", "Migrated prompt", 4000}, {"ses_c", "Beta prompt", 5000},
+		{"ses_a", []string{"Legacy prompt"}, 2000},
+		{"ses_b", []string{"Legacy prompt", "Post-upgrade v2 reply"}, 4000},
+		{"ses_c", []string{"Beta prompt"}, 5000},
 	} {
 		assert.Equal(t, tc.id, full[i].SessionID)
 		assert.Equal(t, tc.id, watermarks[i].SessionID)
@@ -534,8 +539,10 @@ func TestOpenCodeV2UpgradeCoexistence(t *testing.T) {
 		sess, msgs, err := parseOpenCodeDBSession(path, tc.id, "host-a")
 		require.NoError(t, err)
 		require.NotNil(t, sess)
-		require.Len(t, msgs, 1)
-		assert.Equal(t, tc.text, msgs[0].Content)
+		require.Len(t, msgs, len(tc.texts))
+		for j, want := range tc.texts {
+			assert.Equal(t, want, msgs[j].Content)
+		}
 		assert.True(t, time.UnixMilli(tc.ended).Equal(sess.EndedAt))
 	}
 	// Execution completion alone must advance both passive and active freshness.
@@ -570,6 +577,125 @@ func TestOpenCodeV2UpgradeCoexistence(t *testing.T) {
 	require.Len(t, watermarks, 1)
 	assert.Equal(t, "ses_c", watermarks[0].SessionID)
 	assert.False(t, OpenCodeSQLiteSessionExists(t.Context(), path, "ses_a"))
+}
+
+func TestOpenCodeV2UpgradePreservesV1TurnsTokensAndCost(t *testing.T) {
+	t.Parallel()
+	path, seed, writer := opencodefixture.NewDB(t)
+	seed.AddProject("project-a", "/workspace/project-a")
+	seed.AddSession("ses_up", "project-a", "", "Upgraded chat", 1000, 9000)
+
+	// Turn 1: ordinary user prompt + synthetic system reminder (which v1-migration splits).
+	seed.AddMessage("msg_01_user", "ses_up", 1000, 1000, `{"role":"user"}`)
+	seed.AddPart("prt_01a", "msg_01_user", "ses_up", 1000, 1000, `{"type":"text","text":"Check this repo"}`)
+	seed.AddPart("prt_01b", "msg_01_user", "ses_up", 1001, 1001, `{"type":"text","text":"System reminder","synthetic":true}`)
+	seed.AddMessage("msg_02_asst", "ses_up", 2000, 2000, `{"role":"assistant","modelID":"claude-sonnet-4-5","tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.0135}`)
+	seed.AddPart("prt_02a", "msg_02_asst", "ses_up", 2000, 2000, `{"type":"text","text":"Initial answer"}`)
+	seed.AddPart("prt_02b", "msg_02_asst", "ses_up", 2001, 2001, `{"type":"step-finish","cost":0.0135}`)
+
+	// Turn 2: /review subtask command + assistant task answer (both dropped by v1-migration).
+	seed.AddMessage("msg_03_subtask", "ses_up", 3000, 3000, `{"role":"user"}`)
+	seed.AddPart("prt_03a", "msg_03_subtask", "ses_up", 3000, 3000, `{"type":"subtask","prompt":"Review the diff","command":"review","agent":"review"}`)
+	seed.AddMessage("msg_04_review", "ses_up", 4000, 4000, `{"role":"assistant","parentID":"msg_03_subtask","modelID":"claude-sonnet-4-5","tokens":{"input":200,"output":1000,"cache":{"read":0,"write":0}},"cost":0.065}`)
+	seed.AddPart("prt_04a", "msg_04_review", "ses_up", 4000, 4000, `{"type":"tool","callID":"call_rev","tool":"task","state":{"status":"completed","input":{"description":"review"},"output":"No issues found","metadata":{"sessionId":"ses_child"}}}`)
+	seed.AddPart("prt_04b", "msg_04_review", "ses_up", 4001, 4001, `{"type":"step-finish","cost":0.065}`)
+
+	// Turn 3: completed compaction (v1-migration writes msg_05_compact without tokens/cost and drops msg_06_summary).
+	seed.AddMessage("msg_05_compact", "ses_up", 5000, 5000, `{"role":"user"}`)
+	seed.AddPart("prt_05a", "msg_05_compact", "ses_up", 5000, 5000, `{"type":"compaction","auto":true}`)
+	seed.AddMessage("msg_06_summary", "ses_up", 6000, 6000, `{"role":"assistant","parentID":"msg_05_compact","summary":true,"finish":"stop","modelID":"claude-sonnet-4-5","tokens":{"input":500,"output":6000,"cache":{"read":0,"write":0}},"cost":0.40}`)
+	seed.AddPart("prt_06a", "msg_06_summary", "ses_up", 6000, 6000, `{"type":"text","text":"Compacted conversation summary"}`)
+	seed.AddPart("prt_06b", "msg_06_summary", "ses_up", 6001, 6001, `{"type":"step-finish","cost":0.40}`)
+
+	// Turn 4: failed compaction summary (omitted completely by v1-migration).
+	seed.AddMessage("msg_07_fail_req", "ses_up", 7000, 7000, `{"role":"user"}`)
+	seed.AddPart("prt_07a", "msg_07_fail_req", "ses_up", 7000, 7000, `{"type":"compaction","auto":true}`)
+	seed.AddMessage("msg_08_fail_sum", "ses_up", 8000, 8000, `{"role":"assistant","parentID":"msg_07_fail_req","summary":true,"error":{"name":"APIError"},"modelID":"claude-sonnet-4-5","tokens":{"input":50,"output":25,"cache":{"read":0,"write":0}},"cost":0.005}`)
+	seed.AddPart("prt_08a", "msg_08_fail_sum", "ses_up", 8000, 8000, `{"type":"text","text":"Partial failed summary"}`)
+	seed.AddPart("prt_08b", "msg_08_fail_sum", "ses_up", 8001, 8001, `{"type":"step-finish","cost":0.005}`)
+
+	// Also seed a second session that was migrated and then deleted in v2.
+	seed.AddSession("ses_del", "project-a", "", "Deleted in v2", 1000, 2000)
+	seed.AddMessage("msg_del_1", "ses_del", 1000, 1000, `{"role":"user"}`)
+	seed.AddPart("prt_del_1", "msg_del_1", "ses_del", 1000, 1000, `{"type":"text","text":"Should stay deleted"}`)
+
+	// Compute the exact syntheticID that OpenCode's v1-migration.bun.ts emits for msg_01_user.
+	used := map[string]struct{}{
+		"msg_01_user": {}, "msg_02_asst": {}, "msg_03_subtask": {}, "msg_04_review": {},
+		"msg_05_compact": {}, "msg_06_summary": {}, "msg_07_fail_req": {}, "msg_08_fail_sum": {},
+	}
+	splitSynthID := openCodeV1SyntheticID("msg_01_user", used)
+
+	// Simulate OpenCode 2's v1-to-v2 migration output + a brand new v2 turn.
+	_, err := writer.ExecContext(t.Context(), `
+		CREATE TABLE session_v2 (
+			id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+			directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+			time_idle INTEGER
+		);
+		INSERT INTO session_v2 VALUES ('ses_up','project-a',NULL,'Upgraded chat','/workspace/project-a',1000,11000,11000);
+		CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+		INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}');
+	`)
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), strings.ReplaceAll(openCodeV2TestSchema, "REFERENCES session(id)", "REFERENCES session_v2(id)"))
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), `
+		INSERT INTO session_message VALUES
+		('msg_01_user','ses_up','user',1,1000,1000,'{"text":"Check this repo"}'),
+		(?,'ses_up','synthetic',2,1000,1000,'{"text":"System reminder"}'),
+		('msg_02_asst','ses_up','assistant',3,2000,2000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Initial answer"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.0135}'),
+		('msg_05_compact','ses_up','compaction',4,5000,6000,'{"status":"completed","summary":"Compacted conversation summary"}'),
+		('msg_09_v2_user','ses_up','user',5,10000,10000,'{"text":"Follow up after v2 upgrade"}'),
+		('msg_10_v2_asst','ses_up','assistant',6,11000,11000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Post-upgrade answer"}],"tokens":{"input":80,"output":150,"cache":{"read":0,"write":0}},"cost":0.01,"time":{"streamed":11000}}')
+	`, splitSynthID)
+	require.NoError(t, err)
+
+	// Deleted v2 session must not come back.
+	meta, err := ListOpenCodeSessionMeta(t.Context(), path)
+	require.NoError(t, err)
+	require.Len(t, meta, 1)
+	assert.Equal(t, "ses_up", meta[0].SessionID)
+	assert.False(t, OpenCodeSQLiteSessionExists(t.Context(), path, "ses_del"))
+
+	sess, msgs, err := parseOpenCodeDBSession(path, "ses_up", "host-a")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.True(t, strings.HasPrefix(sess.File.Hash, "opencode-v2+v1:"))
+
+	// Expected messages:
+	// 0: msg_01_user ("Check this repo")
+	// 1: msg_01_user:attached ("System reminder") — splitSynthID NOT duplicated!
+	// 2: msg_02_asst ("Initial answer", 300 out)
+	// 3: msg_04_review (task tool call, 1000 out)
+	// 4: msg_06_summary (compaction boundary, 6000 out, $0.40) — msg_05_compact NOT duplicated!
+	// 5: msg_08_fail_sum ("Partial failed summary", 25 out)
+	// 6: msg_09_v2_user ("Follow up after v2 upgrade")
+	// 7: msg_10_v2_asst ("Post-upgrade answer", 150 out)
+	var uuids []string
+	var totalOut int
+	var compactCount int
+	for _, m := range msgs {
+		uuids = append(uuids, m.SourceUUID)
+		totalOut += m.OutputTokens
+		if m.IsCompactBoundary {
+			compactCount++
+		}
+	}
+	assert.Equal(t, []string{
+		"msg_01_user",
+		"msg_01_user:attached",
+		"msg_02_asst",
+		"msg_04_review",
+		"msg_06_summary",
+		"msg_08_fail_sum",
+		"msg_09_v2_user",
+		"msg_10_v2_asst",
+	}, uuids)
+	assert.Equal(t, 1, compactCount, "v2 compaction copy must not duplicate v1 compaction summary")
+	assert.Equal(t, 300+1000+6000+25+150, totalOut, "must retain v1 review, compaction, and failed-compaction tokens alongside v2 turns")
+	assert.Equal(t, 300+1000+6000+25+150, sess.TotalOutputTokens)
+	assert.Equal(t, int64(400000), gjson.GetBytes(msgs[4].TokenUsage, "recorded_cost_microdollars").Int())
 }
 
 func TestOpenCodeV2CapturedAttachmentCompaction(t *testing.T) {

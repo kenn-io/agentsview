@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"math/big"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -173,6 +174,122 @@ func openCodePartRowsCached(ctx context.Context, db *sql.DB, dbPath string) (boo
 	openCodeSessionSchemaCache[dbPath] = previous
 	openCodeSessionSchemaCacheMu.Unlock()
 	return has, nil
+}
+
+// openCodeHasLegacyTablesCached reports whether the SQLite database still
+// contains the v1 message and part tables alongside session_v2. Fresh OpenCode
+// 2 databases omit both tables; upgraded databases keep them as backups.
+func openCodeHasLegacyTablesCached(ctx context.Context, db *sql.DB, dbPath string) (bool, error) {
+	state, cacheable := parser.StatSQLiteContainerState(dbPath)
+	openCodeSessionSchemaCacheMu.Lock()
+	entry, hit := openCodeSessionSchemaCache[dbPath]
+	openCodeSessionSchemaCacheMu.Unlock()
+	if cacheable && hit && entry.state == state && entry.legacyTablesOnce {
+		return entry.hasLegacyTables, nil
+	}
+	hasMessages, err := openCodeTableHasColumn(ctx, db, "message", "id")
+	if err != nil {
+		return false, err
+	}
+	hasParts := false
+	if hasMessages {
+		hasParts, err = openCodeTableHasColumn(ctx, db, "part", "message_id")
+		if err != nil {
+			return false, err
+		}
+	}
+	has := hasMessages && hasParts
+	if !cacheable {
+		return has, nil
+	}
+	openCodeSessionSchemaCacheMu.Lock()
+	previous := openCodeSessionSchemaCache[dbPath]
+	if previous.state != state {
+		previous = openCodeSessionSchemaCacheEntry{state: state}
+	}
+	previous.hasLegacyTables, previous.legacyTablesOnce = has, true
+	openCodeSessionSchemaCache[dbPath] = previous
+	openCodeSessionSchemaCacheMu.Unlock()
+	return has, nil
+}
+
+// openCodeV1MigratedIDs returns every session_message.id that OpenCode's
+// v1-to-v2 migration can produce from msgs and parts: each original v1
+// message.id (including user compaction triggers reused as v2 compaction IDs)
+// plus the deterministic syntheticID emitted when a v1 user message carries
+// both ordinary and synthetic parts.
+func openCodeV1MigratedIDs(msgs []openCodeMessageRow, parts map[string][]openCodePartRow) map[string]struct{} {
+	used := make(map[string]struct{}, len(msgs))
+	for _, m := range msgs {
+		used[m.id] = struct{}{}
+	}
+	for _, m := range msgs {
+		if gjson.Get(m.data, "role").Str != "user" {
+			continue
+		}
+		var hasOrdinary, hasSynthetic bool
+		for _, p := range parts[m.id] {
+			switch extractOpenCodePartType(p.data) {
+			case "text":
+				if gjson.Get(p.data, "ignored").Bool() {
+					continue
+				}
+				if gjson.Get(p.data, "synthetic").Bool() {
+					hasSynthetic = true
+				} else {
+					hasOrdinary = true
+				}
+			case "file", "agent":
+				hasOrdinary = true
+			}
+		}
+		if hasOrdinary && hasSynthetic {
+			openCodeV1SyntheticID(m.id, used)
+		}
+	}
+	return used
+}
+
+// openCodeV1SyntheticID matches OpenCode's v1-migration.bun.ts syntheticID
+// generator so a split v2 synthetic row for an already-read v1 user message is
+// not duplicated.
+func openCodeV1SyntheticID(source string, used map[string]struct{}) string {
+	const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	prefix := source
+	if len(prefix) > 16 {
+		prefix = prefix[:16]
+	}
+	base := big.NewInt(62)
+	rem := new(big.Int)
+	for salt := 0; ; salt++ {
+		input := "v1-synthetic:" + source
+		if salt > 0 {
+			input = fmt.Sprintf("%s:%d", input, salt)
+		}
+		sum := sha256.Sum256([]byte(input))
+		val := new(big.Int).SetBytes(sum[:])
+		var suffix [14]byte
+		for i := 13; i >= 0; i-- {
+			val.QuoRem(val, base, rem)
+			suffix[i] = alphabet[rem.Int64()]
+		}
+		id := prefix + string(suffix[:])
+		if _, exists := used[id]; exists {
+			continue
+		}
+		used[id] = struct{}{}
+		return id
+	}
+}
+
+func openCodeV2MessageBaseID(sourceUUID string) string {
+	if base, ok := strings.CutSuffix(sourceUUID, ":attached"); ok {
+		return base
+	}
+	if base, ok := strings.CutSuffix(sourceUUID, ":reasoning"); ok {
+		return base
+	}
+	return sourceUUID
 }
 
 // Full discovery groups the projection table once. Polls and single-session

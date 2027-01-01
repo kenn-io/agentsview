@@ -845,6 +845,8 @@ type openCodeSessionSchemaCacheEntry struct {
 	v2Once            bool
 	hasPartRows       bool
 	partRowsOnce      bool
+	hasLegacyTables   bool
+	legacyTablesOnce  bool
 	sessionTables     []string
 	hasTimeIdle       bool
 	hasMigrationState bool
@@ -1309,6 +1311,7 @@ func buildOpenCodeSessionContext(
 	var parts map[string][]openCodePartRow
 	parsed := projected
 	malformed := 0
+	usedLegacyForV2 := false
 	if table == "session" {
 		msgs, err = loadOpenCodeMessages(ctx, db, s.id, v2 != openCodeProjectionAbsent)
 		if err != nil {
@@ -1331,6 +1334,42 @@ func buildOpenCodeSessionContext(
 			parsed = append(parsed, message)
 		}
 		parsed = append(parsed, legacy...)
+	} else if table == "session_v2" {
+		// OpenCode 2's v1-to-v2 migration leaves v1 message/part rows in place
+		// while dropping subtask turns, failed compactions, unreadable rows,
+		// and compaction tokens/cost from session_message. Read retained v1
+		// rows first, then append genuinely new v2 rows with other message IDs.
+		hasLegacy, err := openCodeHasLegacyTablesCached(ctx, db, dbPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		if hasLegacy {
+			msgs, err = loadOpenCodeMessages(ctx, db, s.id, false)
+			if err != nil {
+				return nil, nil, fmt.Errorf("loading legacy messages for %s: %w", s.id, err)
+			}
+			if len(msgs) > 0 {
+				parts, err = loadOpenCodeParts(ctx, db, s.id)
+				if err != nil {
+					return nil, nil, fmt.Errorf("loading legacy parts for %s: %w", s.id, err)
+				}
+				var legacy []parser.ParsedMessage
+				legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+				skipIDs := openCodeV1MigratedIDs(msgs, parts)
+				parsed = make([]parser.ParsedMessage, 0, len(legacy)+len(projected))
+				parsed = append(parsed, legacy...)
+				for _, message := range projected {
+					baseID := openCodeV2MessageBaseID(message.SourceUUID)
+					if baseID != "" {
+						if _, migrated := skipIDs[baseID]; migrated {
+							continue
+						}
+					}
+					parsed = append(parsed, message)
+				}
+				usedLegacyForV2 = true
+			}
+		}
 	}
 	for i := range parsed {
 		parsed[i].Ordinal = i
@@ -1343,7 +1382,11 @@ func buildOpenCodeSessionContext(
 	metadata := buildOpenCodeSessionFingerprint(s, cwd, projectWorktree, msgs, parts)
 	sess.File.Hash = metadata
 	if v2 != openCodeProjectionAbsent {
-		sess.File.Hash = fmt.Sprintf("opencode-v2:%x", sha256.Sum256([]byte(metadata+projectionHash)))
+		prefix := "opencode-v2:"
+		if usedLegacyForV2 {
+			prefix = "opencode-v2+v1:"
+		}
+		sess.File.Hash = fmt.Sprintf("%s%x", prefix, sha256.Sum256([]byte(metadata+projectionHash)))
 	}
 	return sess, parsed, nil
 }
