@@ -233,7 +233,9 @@ availability, semantic generation coverage, and whether per-source freshness
 telemetry is available. Its `ready`, `partial`, `unavailable`, or `unknown`
 states come from the same provider that populates the compact `coverage` object
 on every successful `search_content` response, while older remote servers report
-`unknown` with an `unsupported` reason. These tools use the same schemas and
+`unknown` with an `unsupported` reason. Local search replies skip passage counts
+and report a matching semantic index as `unknown` with `counts_unavailable`; use
+`get_memory_status` to check whether it is complete. These tools use the same schemas and
 backend selection as the full profile over both stdio and StreamableHTTP. If you
 omit `--profile` or pass `--profile full`, you get the complete tool list above.
 The `memory` profile leaves out `resolve_project`, so the recall agent searches
@@ -376,7 +378,9 @@ surrounding messages. By default, if search by meaning is unavailable, hybrid
 falls back to its keyword matches and returns `effective_mode: "hybrid_keyword"`
 alongside a `note` next to `coverage` explaining why. After 10 seconds, local
 hybrid search returns the first usable matches and says whether they came from
-words alone (`hybrid_keyword`) or meaning alone (`hybrid_semantic`). Set
+words alone (`hybrid_keyword`) or meaning alone (`hybrid_semantic`).
+While the word index rebuilds, local hybrid search returns meaning matches
+as soon as they're ready, without waiting 10 seconds. Set
 `require_both: true` with `mode: "hybrid"` to wait for both lookups or get an
 error. Either lookup can find nothing, and the result limit can leave out
 matches from one lookup.

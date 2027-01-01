@@ -98,7 +98,7 @@ const activityUsageCandidateFactsSQL = `SELECT ` + activityUsageFactColumns + `
 	FROM json_each(?1) ids
 	CROSS JOIN usage_cached_sessions cs ON cs.session_id = ids.value
 	CROSS JOIN usage_facts f ON f.cached_session_id = cs.id
-	WHERE f.token_eligible AND (f.uses_session_start OR f.raw_timestamp BETWEEN ?2 AND ?3)`
+	WHERE f.token_eligible AND (?3 = '' OR f.uses_session_start OR f.raw_timestamp BETWEEN ?2 AND ?3)`
 
 // activityUsagePeerFactsSQL reads other sessions' token facts that share a
 // Claude message and request pair with a candidate fact. Go keeps only pairs
@@ -276,10 +276,12 @@ const activityUsageFactReaders = db.UsageCacheReaderConns
 
 // loadActivityUsageFacts reads the candidate sessions' facts inside the
 // bounds, plus the Claude snapshot peers that sessions outside the candidate
-// set hold for those facts. Large candidate sets are read in parallel.
+// set hold for those facts. Without bounds, read only the requested sessions,
+// including untimed rows. Large candidate sets are read in parallel, on held
+// connections if any are given.
 func (store *Analytics) loadActivityUsageFacts(
 	ctx context.Context, window activityUsageWindow, ids []string,
-	lowerBound, upperBound string,
+	lowerBound, upperBound string, held ...*sql.Conn,
 ) ([]*activityUsageFact, error) {
 	candidates := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -299,8 +301,8 @@ func (store *Analytics) loadActivityUsageFacts(
 		return nil, err
 	}
 	defer release()
-	read := func(ctx context.Context, query string, ids []byte) ([]*activityUsageFact, error) {
-		rows, err := cache.DB.QueryContext(ctx, query, string(ids), lowerBound, upperBound)
+	read := func(ctx context.Context, from usageFactSource, query string, ids []byte) ([]*activityUsageFact, error) {
+		rows, err := from.QueryContext(ctx, query, string(ids), lowerBound, upperBound)
 		if err != nil {
 			return nil, fmt.Errorf("querying activity usage facts: %w", err)
 		}
@@ -326,18 +328,20 @@ func (store *Analytics) loadActivityUsageFacts(
 		}
 		return facts, rows.Err()
 	}
-	readers := min(activityUsageFactReaders, max(1, len(candidates)/usagedb.UsageFillShardMinSessions))
-	parts := make([][]*activityUsageFact, readers+1)
+	sources := usageFactSources(cache.DB, held, len(candidates))
+	parts := make([][]*activityUsageFact, len(sources)+1)
 	group, groupCtx := errgroup.WithContext(ctx)
-	group.Go(func() (err error) {
-		parts[readers], err = read(groupCtx, activityUsagePeerFactsSQL, encoded)
-		return err
-	})
-	for i, chunk := range slices.Collect(slices.Chunk(candidates, (len(candidates)+readers-1)/readers)) {
+	if upperBound != "" {
+		group.Go(func() (err error) {
+			parts[len(sources)], err = read(groupCtx, cache.DB, activityUsagePeerFactsSQL, encoded)
+			return err
+		})
+	}
+	for i, chunk := range slices.Collect(slices.Chunk(candidates, (len(candidates)+len(sources)-1)/len(sources))) {
 		group.Go(func() error {
 			ids, err := json.Marshal(chunk)
 			if err == nil {
-				parts[i], err = read(groupCtx, activityUsageCandidateFactsSQL, ids)
+				parts[i], err = read(groupCtx, sources[i], activityUsageCandidateFactsSQL, ids)
 			}
 			return err
 		})
@@ -345,8 +349,8 @@ func (store *Analytics) loadActivityUsageFacts(
 	if err := group.Wait(); err != nil {
 		return nil, err
 	}
-	peers := parts[readers]
-	facts := slices.Concat(parts[:readers]...)
+	peers := parts[len(sources)]
+	facts := slices.Concat(parts[:len(sources)]...)
 	if len(peers) == 0 {
 		return facts, nil
 	}
@@ -368,6 +372,31 @@ func (store *Analytics) loadActivityUsageFacts(
 		}
 	}
 	return facts, nil
+}
+
+type usageFactSource interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func usageFactReaderCount(candidates int) int {
+	return min(activityUsageFactReaders, max(1, candidates/usagedb.UsageFillShardMinSessions))
+}
+
+// usageFactSources gives each parallel reader of a candidate set its source:
+// one held connection each, or else the cache's pool.
+func usageFactSources(cache *sql.DB, held []*sql.Conn, candidates int) []usageFactSource {
+	readers := usageFactReaderCount(candidates)
+	if len(held) > 0 {
+		readers = min(readers, len(held))
+	}
+	sources := make([]usageFactSource, readers)
+	for i := range sources {
+		sources[i] = cache
+		if len(held) > 0 {
+			sources[i] = held[i]
+		}
+	}
+	return sources
 }
 
 // activityUsageScan holds the scan targets that do not live on a fact, so a
@@ -415,7 +444,7 @@ func (scan *activityUsageScan) fact(
 			scan.nanos = sql.NullInt64{Int64: *session.StartedAtNanos, Valid: true}
 		}
 	}
-	if row.Timestamp < lowerBound || row.Timestamp > upperBound {
+	if upperBound != "" && (row.Timestamp < lowerBound || row.Timestamp > upperBound) {
 		return false, nil
 	}
 	fact.validTS, fact.millis, fact.nanos = scan.millis.Valid, scan.millis.Int64, scan.nanos.Int64

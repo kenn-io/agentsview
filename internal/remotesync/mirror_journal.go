@@ -61,6 +61,7 @@ type MirrorChangeEntry struct {
 }
 
 type MirrorChangeJournal struct {
+	ResumeID                string                        `json:"resume_id,omitempty"`
 	Version                 int                           `json:"version"`
 	FullImport              bool                          `json:"full_import,omitempty"`
 	FullImportReason        FullImportReason              `json:"full_import_reason,omitempty"`

@@ -39,7 +39,6 @@ func newTestWriter(tb testing.TB, database *archivedb.DB, w *Writer) *Writer {
 			_, err := w.RecomputeSignalsFromDB(ctx, sessionID)
 			assert.NoError(tb, err)
 		},
-		func(flush func()) { flush() },
 	)
 	tb.Cleanup(w.SignalSched.Stop)
 	if w.DisableSignalRecompute {

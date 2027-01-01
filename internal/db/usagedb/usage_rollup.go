@@ -663,7 +663,7 @@ func readCurrentUsageFillResults(
 }
 
 func readUsageRollupInstalls(
-	ctx context.Context, conn *sql.Conn, identity usageTimezoneIdentity,
+	ctx context.Context, conn usageCacheStatementRunner, identity usageTimezoneIdentity,
 	snapshot usageQuerySnapshot, fills map[string]usageFillResult,
 	pricing *UsagePricingIdentities,
 ) (map[string]usageRollupInstall, map[string]bool, error) {

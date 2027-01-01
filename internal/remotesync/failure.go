@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -25,6 +26,24 @@ type hostAvailabilityError interface {
 type failureSummaryError interface {
 	error
 	FailureSummary() string
+}
+
+type timeLimitError string
+
+func (e timeLimitError) Error() string          { return string(e) }
+func (e timeLimitError) FailureSummary() string { return string(e) }
+func (timeLimitError) HostUnavailable() bool    { return false }
+
+// A lock wait can return Canceled at the sync deadline. Expose only the
+// deadline so recordOutcome doesn't discard it as a shutdown.
+func (timeLimitError) Unwrap() error { return context.DeadlineExceeded }
+
+func syncLimitError(ctx context.Context, err error, summary timeLimitError) error {
+	if err != nil && ctx.Err() == context.DeadlineExceeded && len(cleanupRetriers(err)) == 0 {
+		log.Printf("remote sync time limit: %v", err)
+		return summary
+	}
+	return err
 }
 
 type remoteRefusalError interface {

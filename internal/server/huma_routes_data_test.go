@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -916,4 +917,62 @@ func TestDataMigrateImagesRemoteBackend(t *testing.T) {
 		handler.ServeHTTP(w, req)
 		assertStatus(t, w, http.StatusNotImplemented)
 	}
+}
+
+// disconnectAfterWrite is a client that leaves once it has an answer.
+type disconnectAfterWrite struct {
+	*httptest.ResponseRecorder
+	disconnect context.CancelFunc
+}
+
+func (w *disconnectAfterWrite) Write(p []byte) (int, error) {
+	defer w.disconnect()
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestDataBackupFreezeEndpointOnlyServesTheSameComputer(t *testing.T) {
+	t.Parallel()
+	const own = "192.0.2.10"
+	for _, tt := range []struct {
+		name, remote, forwarded string
+		refused                 bool
+	}{
+		{name: "another computer", remote: "203.0.113.10:4242", refused: true},
+		{name: "reverse proxy", remote: "127.0.0.1:4242", forwarded: "203.0.113.10", refused: true},
+		{name: "own network address", remote: own + ":4242"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			te := setupWithServerOpts(t, nil)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ctx = context.WithValue(ctx, http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP(own), Port: 8080})
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/data/backup-freeze", nil)
+			req.Host = "127.0.0.1:0"
+			req.Header.Set("Origin", "http://127.0.0.1:0")
+			if tt.forwarded != "" {
+				req.Header.Set("X-Forwarded-For", tt.forwarded)
+			}
+			req.RemoteAddr = tt.remote
+			w := httptest.NewRecorder()
+			te.srv.Handler().ServeHTTP(&disconnectAfterWrite{w, cancel}, req)
+			if tt.refused {
+				assertStatus(t, w, http.StatusForbidden)
+				assert.Contains(t, w.Body.String(), "Backing up only works from the computer")
+				return
+			}
+			assertStatus(t, w, http.StatusOK)
+			assert.Contains(t, w.Body.String(), "event: frozen")
+		})
+	}
+}
+
+func TestDataBackupFreezeEndpointRefusesAnUnfinishedCompaction(t *testing.T) {
+	t.Parallel()
+	te := setupWithServerOpts(t, nil)
+	manifest := filepath.Join(filepath.Dir(te.db.Path()), "compact-recovery.json")
+	require.NoError(t, os.WriteFile(manifest, []byte("{}"), 0o600))
+	w := te.post(t, "/api/v1/data/backup-freeze", "")
+	assert.Contains(t, w.Body.String(), "event: error")
+	assert.Contains(t, w.Body.String(), "restart agentsview")
 }

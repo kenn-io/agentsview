@@ -21,27 +21,15 @@ import (
 // and recompute the whole history again.
 const SignalRecomputeInterval = 10 * time.Second
 
-// SignalScheduler coalesces per-session recompute requests. The
-// first request for a session that has not recomputed within the
-// interval runs inline immediately (leading edge), further requests
-// within the interval are deferred, and a one-shot timer flushes each
-// deferred session when its own interval ends. No timer is armed
-// while nothing is pending, so an idle scheduler costs nothing.
+// SignalScheduler coalesces history reads per session. Schedule defers even
+// the first read. MarkDirty keeps the leading edge for other providers.
 type SignalScheduler struct {
 	Interval time.Duration
-	// run recomputes inline from MarkDirty, whose callers already
-	// hold the engine's sync lock. exclusive wraps deferred flushes
-	// (timer ticks, FlushAll), which run outside any sync operation:
-	// it acquires that lock around the whole claim-and-recompute
-	// pass, so sessions are never claimed out of the dirty map by a
-	// goroutine that then blocks — a concurrent locked flush would
-	// see an empty map and push stale rows.
-	run       func(ctx context.Context, sessionID string)
-	Exclusive func(flush func())
-	// flushed, when set, runs outside exclusive after a timer pass
-	// that recomputed a session or followed an explicit flush that
-	// did. Inline runs happen inside a sync that reports its own
-	// changes; an explicit flush may precede work that reports none.
+	run      func(ctx context.Context, sessionID string)
+	// A push must wait for a timer that already claimed pending work.
+	// The transcript revision guards publication against concurrent syncs.
+	flushMu sync.Mutex
+	// Flushed reports timer and pre-push recomputes to live readers.
 	Flushed func()
 
 	// now and AfterFunc are injectable for deterministic tests.
@@ -67,18 +55,44 @@ type SignalScheduler struct {
 	stopped     bool
 }
 
+type signalSchedulerKey struct{}
+
+// WithSignalScheduler sends pending work from a short-lived mirror importer
+// to the archive owner, which outlives individual pulls and flushes on push.
+func WithSignalScheduler(ctx context.Context, owner *SignalScheduler) context.Context {
+	return context.WithValue(ctx, signalSchedulerKey{}, owner)
+}
+
+// Schedule coalesces history-dependent updates from the first write onward.
+// Preserve the original deadline while more messages are streaming in.
+func (s *SignalScheduler) Schedule(ctx context.Context, id string) {
+	if owner, _ := ctx.Value(signalSchedulerKey{}).(*SignalScheduler); owner != nil {
+		s = owner
+	}
+	s.Mu.Lock()
+	if s.stopped {
+		s.Mu.Unlock()
+		s.run(ctx, id)
+		return
+	}
+	if _, pending := s.dirty[id]; !pending {
+		s.last[id] = s.Now()
+		s.dirty[id] = struct{}{}
+		s.armLocked()
+	}
+	s.Mu.Unlock()
+}
+
 // NewSignalScheduler returns a scheduler that recomputes a session with run at
-// most once per interval. Deferred recomputes run inside exclusive.
+// most once per interval unless a caller explicitly flushes it.
 func NewSignalScheduler(
 	interval time.Duration,
 	run func(ctx context.Context, sessionID string),
-	exclusive func(flush func()),
 ) *SignalScheduler {
 	return &SignalScheduler{
-		Interval:  interval,
-		run:       run,
-		Exclusive: exclusive,
-		Now:       time.Now,
+		Interval: interval,
+		run:      run,
+		Now:      time.Now,
 		AfterFunc: func(d time.Duration, f func()) func() bool {
 			return time.AfterFunc(d, f).Stop
 		},
@@ -114,17 +128,15 @@ func (s *SignalScheduler) DeferRetry(sessionID string) {
 	if s.stopped {
 		return
 	}
+	s.last[sessionID] = s.Now()
 	s.dirty[sessionID] = struct{}{}
 	s.armLocked()
 }
 
 // tick flushes deferred sessions whose interval has elapsed.
-// Callers must not hold the engine's sync lock: the pass runs inside
-// exclusive, which takes it before claiming anything.
 func (s *SignalScheduler) tick() {
-	ran := 0
 	// Timer passes have no caller; the scheduler's stop waits for them.
-	s.Exclusive(func() { ran = s.flushDue(context.Background(), false) })
+	ran := s.flushDue(context.Background(), false)
 	s.Mu.Lock()
 	report := ran > 0 || s.unreported
 	s.unreported = false
@@ -134,19 +146,13 @@ func (s *SignalScheduler) tick() {
 	}
 }
 
-// FlushAll immediately recomputes every deferred session. Callers
-// must not hold the engine's sync lock (see tick).
+// FlushAll immediately recomputes every deferred session.
 func (s *SignalScheduler) FlushAll() {
 	// stop's final flush runs at shutdown, after callers' contexts end.
-	s.Exclusive(func() { s.flushDue(context.Background(), true) })
+	s.flushDue(context.Background(), true)
 }
 
-// FlushAllInline immediately recomputes every deferred session
-// without entering exclusive. For callers already holding the
-// engine's sync lock (the context MarkDirty's inline runs execute
-// under), where exclusive would deadlock. Recomputed sessions are
-// reported by a timer pass, which runs once the caller releases
-// the lock, because the caller's own work may report nothing.
+// FlushAllInline settles work before a push and reports it on the timer.
 func (s *SignalScheduler) FlushAllInline(ctx context.Context) {
 	if s.flushDue(ctx, true) == 0 {
 		return
@@ -158,6 +164,8 @@ func (s *SignalScheduler) FlushAllInline(ctx context.Context) {
 }
 
 func (s *SignalScheduler) flushDue(ctx context.Context, all bool) int {
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
 	due := s.takeDue(all)
 	for _, id := range due {
 		s.run(ctx, id)

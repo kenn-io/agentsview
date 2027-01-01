@@ -66,7 +66,10 @@ type DiscoveredFile struct {
 	// ForceFullParse also disables append-only processing so a materialized
 	// replacement cannot be mistaken for bytes appended to the stored source.
 	// A durable skip-cache entry may suppress it after a previous attempt.
-	ForceFullParse  bool
+	ForceFullParse bool
+	// VerifyAppend allows a fetched transcript to append only after hashing
+	// the entire stored prefix. All other ForceFullParse gates still apply.
+	VerifyAppend    bool
 	ProviderSource  *SourceRef // provider-owned source identity, when known
 	ProviderProcess bool       // true when this caller may parse via ProviderSource
 }

@@ -27,6 +27,17 @@ func (store *Source) HasTrashedSessionByFilePath(ctx context.Context, path, agen
 	return n == 1
 }
 
+// SessionSourceCurrent verifies one exact session after an interrupted import.
+// Virtual members can have zero size. Repairs mark the mtime or version stale.
+func (store *Source) SessionSourceCurrent(ctx context.Context, source db.SessionSourceCursor) bool {
+	var current int
+	err := store.Reader().QueryRow(ctx, `SELECT 1 FROM sessions
+		WHERE id = ? AND agent = ? AND file_path = ? AND source_missing_at IS NULL
+		  AND file_mtime <> 0 AND data_version >= ?`,
+		source.ID, source.Agent, source.FilePath, db.CurrentDataVersion()).Scan(&current)
+	return err == nil
+}
+
 // GetSessionFileInfo returns file_size and file_mtime for a session. Used for
 // fast skip checks during sync. Missing sources are excluded so an identical
 // source restoration cannot be mistaken for fresh.

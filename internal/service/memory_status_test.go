@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,32 +15,48 @@ import (
 )
 
 type readinessVectorSearcher struct {
-	status db.SemanticReadiness
-	calls  int
-}
-
-func (s *readinessVectorSearcher) PrepareSemanticSearch(
-	context.Context, string,
-) (db.VectorSearchPage, int, error) {
-	return func(context.Context, int) ([]db.VectorHit, bool, error) {
-		return nil, true, nil
-	}, 0, nil
-}
-
-func (s *readinessVectorSearcher) ResolveMessageUnits(
-	context.Context, []db.MessageRef,
-) ([]db.UnitRef, error) {
-	return nil, nil
+	conceptVectorSearcher
+	status          db.SemanticReadiness
+	countsRequested []bool
+	blockCounts     bool
 }
 
 func (s *readinessVectorSearcher) SemanticReadiness(
-	context.Context,
+	ctx context.Context, counts bool,
 ) (db.SemanticReadiness, error) {
-	s.calls++
+	s.countsRequested = append(s.countsRequested, counts)
+	if !counts {
+		return db.SemanticReadiness{State: "unknown", Reason: "counts_unavailable"}, nil
+	}
+	if s.blockCounts {
+		<-ctx.Done()
+		return db.SemanticReadiness{}, ctx.Err()
+	}
 	return s.status, nil
 }
 
-func TestDirectMemoryStatusAndSearchCoverageShareSemantics(t *testing.T) {
+func TestSearchContentDoesNotWaitForCoverageCounts(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	seedServiceSearchSession(t, d, "target", "proj", "marker")
+	for _, mode := range []string{"hybrid", "semantic", "substring"} {
+		t.Run(mode, func(t *testing.T) {
+			searcher := &readinessVectorSearcher{blockCounts: true}
+			searcher.hits = map[string][]db.VectorHit{"marker": {{SessionID: "target", Score: 0.9}}}
+			searcher.ks = map[string][]int{}
+			d.SetVectorSearcher(searcher)
+			backend := service.NewDirectBackend(d, nil)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			result, err := backend.SearchContent(ctx, service.ContentSearchRequest{Pattern: "marker", Mode: mode})
+			require.NoError(t, err)
+			assert.Equal(t, []bool{false}, searcher.countsRequested)
+			require.NotEmpty(t, result.Matches)
+			assert.Equal(t, "target", result.Matches[0].SessionID)
+		})
+	}
+}
+
+func TestDirectMemoryStatusOnlyCountsOnExplicitRequest(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	searcher := &readinessVectorSearcher{status: db.SemanticReadiness{
 		State: "partial", Generation: "generation-a", Embedded: 9, Missing: 2,
@@ -62,12 +79,14 @@ func TestDirectMemoryStatusAndSearchCoverageShareSemantics(t *testing.T) {
 		Pattern: "absent", Mode: "substring",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, status.Coverage(), search.Coverage)
+	assert.Equal(t, status.Lexical, search.Coverage.Lexical)
+	assert.Equal(t, service.MemoryUnknown, search.Coverage.Status)
+	assert.Equal(t, service.MemoryVectorStatus{Status: service.MemoryUnknown, Reason: "counts_unavailable"}, search.Coverage.Semantic)
 	_, err = backend.SearchContent(t.Context(), service.ContentSearchRequest{
 		Pattern: "still absent", Mode: "substring",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, 1, searcher.calls, "search responses should reuse the recent status snapshot")
+	assert.Equal(t, []bool{true, false, false}, searcher.countsRequested)
 }
 
 func TestMemoryStatusUnsupportedServiceIsExplicit(t *testing.T) {

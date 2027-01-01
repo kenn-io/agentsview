@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-30
+last_edited: 2026-12-31
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
 ---
@@ -509,6 +509,88 @@ Startup resync keeps archive-only sessions and their acceptance records without
 opening the raw vault, and reparsing them always requires an explicit command.
 Continuous capture, cross-device merging, team permissions, cloud storage, and
 online backup are outside this first implementation.
+
+______________________________________________________________________
+
+### `agentsview backup`
+
+Back up your session archive while AgentsView runs, and restore it on this or
+another machine. The first backup copies the whole database. Each later one
+reads the database but stores only the parts that changed.
+
+```bash
+agentsview backup create /media/backup/agentsview
+agentsview backup list /media/backup/agentsview
+agentsview backup verify /media/backup/agentsview
+agentsview backup restore /media/backup/agentsview ~/agentsview-restored
+agentsview backup forget /media/backup/agentsview SNAPSHOT_ID
+```
+
+`create` makes the repository on first use. It must be outside the AgentsView
+data directory. At the start, `create` waits for running reads to finish and
+holds back saving and new reads. If a read runs for longer than 5 seconds, it
+lets AgentsView continue for 10 seconds and tries again, up to six times. If
+AgentsView is not running, the command does not start it.
+
+During the rest of the backup you can use AgentsView, and it saves new
+sessions. Two things wait until the backup has read the database:
+
+- Changes collect in `sessions.db-wal`, so leave free disk space for them.
+- `agentsview db compact` and a full rebuild can fail. Run them again later.
+
+`create` keeps a cache in `backup-cache` in the data directory. You can delete
+it; the next backup is then slower.
+
+!!! warning
+
+    The repository is not encrypted. It contains your full transcripts, including
+    any secrets in them. Keep it on storage that you encrypt and control.
+
+A snapshot holds `sessions.db`, saved images, and the installation identity. It
+leaves out:
+
+- `config.toml`, which holds credentials. Keep a copy of it yourself.
+  Copy it into the restored directory before you start AgentsView there. Without
+  it, AgentsView uses its defaults, for example for which content it saves.
+  If the archive holds text read from screenshots, `restore` writes a new
+  `config.toml` that keeps this text and pauses further reading. If you copy your
+  own file over it, check that `[image_text]` is on there: AgentsView deletes the
+  text when it starts with that setting off.
+- The search indexes. AgentsView rebuilds them when you first open the restored
+  archive. Until that finishes, some searches are slower or find less. On a large
+  archive, AgentsView cannot save new sessions for the first several minutes, and
+  the whole rebuild can take more than an hour.
+- `vectors.db`. Build the semantic search index again after you restore.
+- The original files that your agents wrote. See
+  [Hosted Raw Sync](/docs/hosted-raw-sync/) or
+  [`agentsview archive`](#agentsview-archive) to keep those.
+- The local artifact repository of
+  [Artifact Folder Sync](/docs/artifact-sync/).
+
+`restore` needs a directory that does not exist yet, outside the repository. It checks each part of the
+database against the snapshot. Add `--integrity-check` to also run SQLite's own check,
+which can take long on a large archive. While it runs, `restore` needs free space for
+the original database and a second copy without the search indexes. Set `AGENTSVIEW_DATA_DIR` to the restored
+directory to use it. It has the identity of the original installation, so do not
+run both.
+
+`verify` reads back every stored part of the latest snapshot. `verify` and
+`restore` take `--snapshot ID` to select an older one. `create` checks that no
+stored files are missing or cut short, but only `verify` reads it all, so
+run `verify` regularly. `verify` and `restore` write a lock file, so mount the
+repository writable for them too.
+
+`forget` deletes snapshots and frees storage. First it reads back the newest
+snapshot that stays, and deletes nothing if that one is damaged. It also
+refuses to delete a snapshot that a later one builds on, and names the later
+one. In `list --json`, `earlier_snapshots_needed` counts how many snapshots
+before it each one needs. It returns to 0 at least every 30 snapshots, and
+everything before that point can go. If `forget` stops early, run it with only
+the repository to free the remaining storage. `create` and `list` accept
+`--json`.
+
+For an archive that [`agentsview archive`](#agentsview-archive) created, use
+`agentsview archive backup`, which also keeps the original files.
 
 ______________________________________________________________________
 

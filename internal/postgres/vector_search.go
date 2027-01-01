@@ -333,8 +333,7 @@ func (s *Store) semanticUnavailableError() error {
 // SemanticReadiness reports the already-negotiated PG semantic capability.
 // PG serve wires a searcher after finding a compatible generation, without
 // measuring archive coverage, so coverage counts remain unavailable.
-func (s *Store) SemanticReadiness(ctx context.Context) (db.SemanticReadiness, error) {
-	_ = ctx
+func (s *Store) SemanticReadiness(context.Context, bool) (db.SemanticReadiness, error) {
 	s.runtimeState().vectorMu.RLock()
 	searcher := s.runtimeState().vectorSearcher
 	reason := s.runtimeState().semanticUnavailableReason
