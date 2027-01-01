@@ -57,6 +57,13 @@ describe("SessionFindBar", () => {
     );
   });
 
+  it("shows the loading note under the box, not in the match counter", async () => {
+    messages.loading = true;
+    await render("needle");
+    expect(document.querySelector(".kit-find-bar__counter")?.textContent?.trim()).toBe("");
+    expect(document.querySelector(".history-status")?.textContent).toBe("Loading older messages…");
+  });
+
   it("refocuses and selects the retained query on repeated open", async () => {
     await render("needle");
     const input = document.querySelector<HTMLInputElement>(".kit-find-bar__input")!;

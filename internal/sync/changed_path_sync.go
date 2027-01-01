@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"time"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -26,8 +27,8 @@ type ChangedPathSyncResult struct {
 
 // ChangedPathSyncOptions controls execution-only behavior for a planned
 // changed-path import. ForceFullParse is the armed journal projection: its
-// exact sources and fallback providers bypass freshness and incremental append.
-// A durable skip entry may still suppress a source attempted after the
+// sources bypass freshness. Only a direct mirror transcript can attempt
+// a verified append. A durable skip entry may still suppress a source after the
 // journal's cache invalidation was consumed.
 type ChangedPathSyncOptions struct {
 	ForceFullParse ChangedPathPruneScope
@@ -115,6 +116,10 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		planFiles, fallbackFiles...,
 	))
 	result.FilesDiscovered = len(files)
+	files = e.remainingRemoteSources(ctx, files)
+	if e.files.CompleteSourceMirror {
+		plan.markTranscriptAppends(files)
+	}
 	changedPaths := make([]string, 0, len(plan.attribution))
 	for path := range plan.attribution {
 		changedPaths = append(changedPaths, path)
@@ -264,4 +269,24 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		return result, errors.Join(processErr, stats.sourceFailureError("changed-path plan sync incomplete"))
 	}
 	return result, processErr
+}
+
+// A transcript hash cannot verify an earlier tool result, title or other
+// companion. Every pending input for the source must be the transcript
+// itself, and provider-wide work must retain its full-parse semantics.
+func (plan *ChangedPathPlan) markTranscriptAppends(files []parser.DiscoveredFile) {
+	direct := make(map[string]bool, len(plan.Files))
+	for path, attribution := range plan.attribution {
+		for _, file := range attribution.files {
+			key := changedPathSourceKey(file)
+			onlyTranscript, seen := direct[key]
+			direct[key] = file.Path == path && (!seen || onlyTranscript)
+		}
+	}
+	for i, file := range files {
+		if file.ForceFullParse && !file.ForceParse && direct[changedPathSourceKey(file)] &&
+			!slices.Contains(plan.FallbackProviders, file.Agent) {
+			files[i].VerifyAppend = true
+		}
+	}
 }
