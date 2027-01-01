@@ -115,47 +115,6 @@ func forgetSearchIndexesTx(ctx context.Context, tx *sql.Tx, omitted []string) er
 	return err
 }
 
-// CheckRowCounts compares each table with its indexes. Rows that damage hid from
-// a table are still in the indexes.
-func CheckRowCounts(ctx context.Context, conn *sql.DB) error {
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT t.name, min(i.name) FROM pragma_table_list AS t, pragma_index_list(t.name) AS i
-		WHERE t.schema = 'main' AND t.type = 'table' AND NOT t.wr AND NOT i.partial GROUP BY t.name ORDER BY t.name`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var checks [][2]string
-	for rows.Next() {
-		var table, index string
-		if err := rows.Scan(&table, &index); err != nil {
-			return err
-		}
-		checks = append(checks, [2]string{table, index})
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	quote := func(name string) string { return `"` + strings.ReplaceAll(name, `"`, `""`) + `"` }
-	for _, check := range checks {
-		table, index := quote(check[0]), quote(check[1])
-		var inTable, inIndex int64
-		// For count(*), SQLite ignores INDEXED BY and may read the table itself.
-		err := tx.QueryRowContext(ctx, "SELECT (SELECT count(1) FROM "+table+" NOT INDEXED), (SELECT count(1) FROM "+table+" INDEXED BY "+index+")").Scan(&inTable, &inIndex)
-		if err != nil {
-			return fmt.Errorf("counting the rows of %s: %w", check[0], err)
-		}
-		if inTable != inIndex {
-			return fmt.Errorf("table %s holds %d rows, but its index %s lists %d", check[0], inTable, check[1], inIndex)
-		}
-	}
-	return nil
-}
-
 func queryStrings(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {

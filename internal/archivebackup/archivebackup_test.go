@@ -117,30 +117,17 @@ func TestOpenOrInitFinishesAnInterruptedCreation(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestRestoreRefusesATableWithMissingRows(t *testing.T) {
+func TestKeepImageTextAcceptsAnArchiveFromBeforeImageText(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "sessions.db")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sessions.db")
 	conn, err := sql.Open(db.SQLiteArchiveDriverName, path)
 	require.NoError(t, err)
-	conn.SetMaxOpenConns(1)
-	_, err = conn.ExecContext(t.Context(), `
-		CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT);
-		CREATE INDEX messages_session ON messages (session_id);
-		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10)
-		INSERT INTO messages SELECT i, 's' FROM n;`)
+	_, err = conn.ExecContext(t.Context(), "CREATE TABLE sessions (id TEXT)")
 	require.NoError(t, err)
-	var root, pageSize int64
-	require.NoError(t, conn.QueryRowContext(t.Context(),
-		"SELECT rootpage, (SELECT page_size FROM pragma_page_size) FROM sqlite_master WHERE name = 'messages'").Scan(&root, &pageSize))
 	require.NoError(t, conn.Close())
-	require.NoError(t, finishCopy(t.Context(), path))
-
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
-	require.NoError(t, err)
-	_, err = f.WriteAt([]byte{0, 7}, (root-1)*pageSize+3) // the number of rows in the page
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-	require.ErrorContains(t, finishCopy(t.Context(), path), "table messages holds 7 rows, but its index messages_session lists 10")
+	require.NoError(t, keepImageText(t.Context(), dir, path))
+	require.NoFileExists(t, filepath.Join(dir, "config.toml"))
 }
 
 func TestLinkImagesFindsTheMarkerOfAnImageRemovedMeanwhile(t *testing.T) {

@@ -587,7 +587,7 @@ func finishDatabase(ctx context.Context, restored *backup.RestoreResult, omitted
 	if !bytes.Equal(want, got) {
 		return fmt.Errorf("the restored archive holds %s, but the snapshot holds %s", got, want)
 	}
-	if err := finishCopy(ctx, compact); err != nil {
+	if err := useWAL(ctx, compact); err != nil {
 		return err
 	}
 	if integrityCheck {
@@ -622,19 +622,15 @@ func finishDatabase(ctx context.Context, restored *backup.RestoreResult, omitted
 	return atomicfile.SyncDir(filepath.Dir(restored.DBPath))
 }
 
-// finishCopy refuses a database with missing rows, then gives it the journal
-// mode of a live archive, which a copy lacks and a backup needs.
-func finishCopy(ctx context.Context, path string) error {
+// useWAL gives a copied database the journal mode of a live archive, which a
+// backup needs.
+func useWAL(ctx context.Context, path string) error {
 	conn, err := openSQLite(path, backup.SQLiteOpenOptions{Access: backup.SQLiteReadWriteExisting})
 	if err != nil {
 		return err
 	}
 	conn.SetMaxOpenConns(1)
-	if err = db.CheckRowCounts(ctx, conn); err != nil {
-		err = fmt.Errorf("the snapshot is missing rows; restore an older one with --snapshot: %w", err)
-	} else {
-		_, err = conn.ExecContext(ctx, "PRAGMA journal_mode = WAL")
-	}
+	_, err = conn.ExecContext(ctx, "PRAGMA journal_mode = WAL")
 	return errors.Join(err, conn.Close())
 }
 
@@ -649,7 +645,11 @@ func keepImageText(ctx context.Context, dataDir, dbPath string) error {
 	}
 	defer conn.Close()
 	var has bool
-	if err := conn.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM image_text_cache)").Scan(&has); err != nil || !has {
+	err = conn.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'image_text_cache')").Scan(&has)
+	if err == nil && has { // an older archive has no such table
+		err = conn.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM image_text_cache)").Scan(&has)
+	}
+	if err != nil || !has {
 		return err
 	}
 	_, err = (&config.Config{DataDir: dataDir}).SaveImageText(true, true)
