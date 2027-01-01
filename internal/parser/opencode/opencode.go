@@ -1452,6 +1452,8 @@ func buildOpenCodeSessionContext(
 			sess.SourceVersion = SourceVersionV2
 		}
 		sess.File.Hash = fmt.Sprintf("%s%x", prefix, sha256.Sum256([]byte(metadata+projectionHash)))
+	} else {
+		sess.SourceVersion = SourceVersionV1
 	}
 	return sess, parsed, nil
 }

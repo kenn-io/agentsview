@@ -1,7 +1,7 @@
 {
   "version": 296,
-  "digest": "b13a3a8141912cadaef734e8ec187fb06ae64536af3e97afe287e988da1ec696",
   "bump": true,
+  "digest": "ded4e06d07e3068463b6ce4674367895623b8d4eace64b62315c3be3d243e498",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -286,12 +286,12 @@
       "main/sessions/compact.jsonl": "b6aff3d21dd6c53e3db36eeab7b20588f1df5afd4c391d1757b06b4d38ffd2a8"
     },
     "opencode": {
-      "opencode-images.db#ses_images": "fc4a42ab96a786bd7ffbd5cc66e593654ecf90b08fa9966ba87bbbe2554f10d3",
-      "opencode-reasoning.db#ses_edit": "c0c3a05929dbefba4d31e4f8a153c4135a3521c5c2751a818e2826deb9625042",
-      "opencode-reasoning.db#ses_reason": "7da535178f586983a912ada06942f2ecc502c0a38e089e57c26bb4f5a586183b",
-      "opencode-task.db#ses_child": "d5ec853676af762a9d942bf986597ef13397cb610ec7eaa47e4f4e0af31c1db2",
-      "opencode-task.db#ses_parent": "625dae7bd7e7d434e00eedf434013530c73ea9348f784c2696d264a5726b7e17",
-      "opencode-tools.db#ses_1": "a2dcc85811c1836964052a29d2b43b7debb7465d8d1e0b0ecaec8b2d1c20ed36",
+      "opencode-images.db#ses_images": "6073c287e285b52c124c1485e203dca9a1a393aefd0c016a4ecd1f4378be8027",
+      "opencode-reasoning.db#ses_edit": "207cd716e9292747421fb3a6519be3341860cd3ed4b11ebaec1e8da6c819cd85",
+      "opencode-reasoning.db#ses_reason": "8770c2010040798edb7c348317dd95d6a7a334d6eedce0cb9ae64267f03addf0",
+      "opencode-task.db#ses_child": "7c5529508532610c1de9df85a28e4f789f078f8183b358ada77c0bc4c3d9ddcb",
+      "opencode-task.db#ses_parent": "dd00e0c9c6d2c584aa1f51c3f84dee80787cd5f705e5b1db48cb3dec07aa96e3",
+      "opencode-tools.db#ses_1": "4461e237871911454d81b68d515e5701dee7a11b5db4b70fdb732cd074c12cee",
       "opencode-typed.db#ses_files": "15c3e929ad38cecaff6396c12faca1357d5d0bf3743d097c3dfeac6d76dd53cb",
       "opencode-typed.db#ses_typed": "b1005827d620d49c10414b0def9e3b571bb1cf6486d03a4f3ab38c434bbae56a",
       "opencode-v2-cost.db#ses_cost": "7b5e980a094ce876f77c9a3e86363d49127ff7fca9eb547847dbd4f695669ef3",

@@ -55,13 +55,15 @@ func shouldPreserveOpenCodeFormatArchive(
 		// When an OpenCode-family SQLite database upgrades to pure v2 (without
 		// retained v1 message/part tables), keep an archived v1/v2+v1 session
 		// whenever the pure-v2 parse loses messages, content, tokens, or cost.
+		// Require explicit v1/v2+v1 provenance so pre-296 native v2 archives
+		// (whose SourceVersion was empty) still accept legitimate reverts.
 		currentSV := candidate.Parsed.Session.SourceVersion
 		if currentSV == "" {
 			currentSV = candidate.Session.SourceVersion
 		}
-		if currentSV != opencode.SourceVersionV2 ||
-			prior.Session.SourceVersion == opencode.SourceVersionV2 ||
-			(prior.Session.SourceVersion == "" && strings.HasPrefix(storedHash, "opencode-v2:")) {
+		priorHasLegacyOrigin := prior.Session.SourceVersion == opencode.SourceVersionV1 ||
+			prior.Session.SourceVersion == opencode.SourceVersionV2V1
+		if currentSV != opencode.SourceVersionV2 || !priorHasLegacyOrigin {
 			return false, nil
 		}
 	}
@@ -93,6 +95,8 @@ func shouldPreserveOpenCodeFormatArchive(
 		), nil
 	}
 	return OpenCodeLegacyArchiveLooksIncomplete(
+		candidate.Messages, prior.Messages,
+	) || OpenCodeUsageOnlyArchiveLooksIncomplete(
 		candidate.Messages, prior.Messages,
 	), nil
 }
@@ -263,11 +267,11 @@ func openCodeMessageLooksIncomplete(parsed, stored db.Message) bool {
 }
 
 func openCodeUsageOnlyMessageLooksIncomplete(parsed, stored db.Message) bool {
-	if parsed.Role != stored.Role {
-		return false
-	}
 	if openCodeUsageLooksIncomplete(parsed, stored) {
 		return true
+	}
+	if parsed.Role != stored.Role {
+		return false
 	}
 	parsedLinks := make(map[string]string, len(parsed.ToolCalls))
 	for _, call := range parsed.ToolCalls {
@@ -294,6 +298,11 @@ func openCodeUsageLooksIncomplete(parsed, stored db.Message) bool {
 	}
 	parsedUsage := usagefacts.ParseTokenUsage(string(parsed.TokenUsage))
 	storedUsage := usagefacts.ParseTokenUsage(string(stored.TokenUsage))
+	if storedUsage.RecordedCostMicrodollars != nil &&
+		(parsedUsage.RecordedCostMicrodollars == nil ||
+			*parsedUsage.RecordedCostMicrodollars < *storedUsage.RecordedCostMicrodollars) {
+		return true
+	}
 	return parsedUsage.InputTokens < storedUsage.InputTokens ||
 		parsedUsage.OutputTokens < storedUsage.OutputTokens ||
 		parsedUsage.ReasoningTokens < storedUsage.ReasoningTokens ||

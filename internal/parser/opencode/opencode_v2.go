@@ -213,6 +213,8 @@ func openCodeHasLegacyTablesCached(ctx context.Context, db *sql.DB, dbPath strin
 }
 
 const (
+	// SourceVersionV1 marks a session parsed from OpenCode v1 SQLite tables.
+	SourceVersionV1 = "opencode-v1"
 	// SourceVersionV2 marks a session parsed solely from OpenCode v2
 	// session_message tables (no legacy v1 rows contributed).
 	SourceVersionV2 = "opencode-v2"
