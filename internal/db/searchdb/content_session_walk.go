@@ -30,10 +30,11 @@ var substringWalkNarrowBatches = 5
 // order therefore yields the rows in the same order as one statement over the
 // whole scope. Substring search checks candidate text in each batch and
 // fetches full bodies only for page rows. Stopping when a batch fills the page
-// avoids checking older sessions. When candidate sets are bounded, the walk
+// avoids checking older sessions. Otherwise retry common tool matches within
+// a project or date filter. When candidate sets are bounded, the walk
 // narrows the remaining sessions once after five batches.
 func walkContentSessions(
-	ctx context.Context, tx *sql.Tx, candidates db.SubstringCandidateFilters,
+	ctx context.Context, tx *sql.Tx, candidates *db.SubstringCandidateFilters,
 	visit func(scope string, args []any) (bool, error),
 ) error {
 	sessions := candidates.Sessions
@@ -69,7 +70,13 @@ func walkContentSessions(
 			return err
 		}
 		batches++
-		if batches == substringWalkNarrowBatches && candidates.Narrow != nil && (!sessions.Done || pos < len(sessions.Items)) {
+		remainingSessions := !sessions.Done || pos < len(sessions.Items)
+		if batches == 1 && remainingSessions {
+			if err := candidates.RetryInScope(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if batches == substringWalkNarrowBatches && candidates.Narrow != nil && remainingSessions {
 			remaining, narrowed, err := candidates.Narrow(ctx, tx, visited)
 			if err != nil {
 				return err

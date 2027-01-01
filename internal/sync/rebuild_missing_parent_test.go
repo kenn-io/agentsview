@@ -256,7 +256,7 @@ func TestMissingParentForkImportsOverPlaceholderRows(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, 1, imported.Imported)
 				} else {
-					_, err := database.UpsertSessionPendingContent(t.Context(), db.Session{
+					err := database.UpsertSession(t.Context(), db.Session{
 						ID: id, Agent: "codex", Machine: "local", Project: "project",
 						FilePath: &path, Cwd: "/work/project", MessageCount: 1,
 					})

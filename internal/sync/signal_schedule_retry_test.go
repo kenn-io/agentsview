@@ -28,7 +28,7 @@ func TestCanceledPushFlushKeepsSignalRecomputeQueued(t *testing.T) {
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	seen := -1
-	require.NoError(t, fx.engine.RunExclusiveFlushed(canceled, func() error {
+	require.NoError(t, fx.engine.RunExclusiveFlushed(canceled, "artifact_folder_sync", func() error {
 		seen = secretLeakCount(t, fx, sid)
 		return nil
 	}))

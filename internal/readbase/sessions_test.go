@@ -152,3 +152,16 @@ func TestSessionsSkippedToolCallIndexesAndSecretFindingSource(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, ok)
 }
+
+func TestChildSessionsSameStart(t *testing.T) {
+	database, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	_, err = database.ExecContext(t.Context(), `CREATE TABLE sessions(id TEXT, parent_session_id TEXT, started_at TEXT, created_at TEXT, deleted_at TEXT);
+ INSERT INTO sessions VALUES ('b','parent','2024-06-01',NULL,NULL),('a','parent','2024-06-01',NULL,NULL)`)
+	require.NoError(t, err)
+	query, args := (SessionQueries{}).ChildSessionsSQL("id", "parent")
+	var first string
+	require.NoError(t, database.QueryRowContext(t.Context(), query, args...).Scan(&first))
+	require.Equal(t, "a", first)
+}

@@ -127,14 +127,6 @@ func TestSessionGitBranchResolutionFromCheckoutIdentity(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "feat/keep-me", got.GitBranch)
 
-		_, err = d.UpsertSessionPendingContent(ctx, db.Session{
-			ID: "agy-unv", Project: "demo", Machine: "local", Agent: "antigravity-cli", Cwd: wt,
-		})
-		require.NoError(t, err)
-		got, err = d.GetSession(ctx, "agy-unv")
-		require.NoError(t, err)
-		assert.Equal(t, "feat/keep-me", got.GitBranch)
-
 		emptySnap := ""
 		write := coretest.BranchBatchWrite("agy-nosnap", "antigravity-cli", "/repos/demo", "",
 			coretest.BranchTestObs("agy-nosnap", "/repos/demo", "", export.CheckoutBranch, "feat/unbacked", now))

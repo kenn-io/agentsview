@@ -766,7 +766,6 @@ func writeGeneratedAssets(t *testing.T, dir, content string) {
 		"screenshots/open-session.png",
 		"screenshots/project-breakdown.png",
 		"screenshots/project-mapping-bulk.png",
-		"screenshots/publish-modal.png",
 		"screenshots/recall-corpus.png",
 		"screenshots/recent-edits.png",
 		"screenshots/remote-resume-command.png",

@@ -48,7 +48,9 @@ Use non-destructive schema migrations such as `ALTER TABLE` and `UPDATE`.
 Dashboard analytics and report scans, change stream reads, and other
 multi-second scans over message or usage rows use the bulk lane. Page-level
 reads such as session lists, stats, project lists, and sidebar reads stay
-outside it, as do reads scoped to one session. The lane uses `AcquireBulkRead`
+outside it, as do reads scoped to one session. Usage updates of at most 64
+sessions and counts over at most 65 plan rows also stay outside the lane.
+The lane uses `AcquireBulkRead`
 and allows at most three reader connections. Each holder uses one reader
 connection at a time. Validate input before acquiring a permit. Release it
 before waiting for another bulk reader or doing host git/GitHub lookups.
@@ -876,12 +878,16 @@ written.
 asset store. It writes each decoded payload to
 `{dataDir}/assets/<sha256hex><ext>` before any UPDATE commits in the session
 transaction. If that transaction fails, complete objects remain unreferenced on
-disk and are reused by a matching retry; there is no automatic cleanup of
-unreferenced assets. An existing object is reused only when its byte count and
-SHA-256 digest match. A missing or corrupt object is replaced while the source
-bytes remain available. The inline block is replaced with an `agentsview_image`
-placeholder whose `image_ref` field holds `asset://<sha256hex><ext>` and whose
-`text` field carries a markdown image
+disk and can be reused by a matching retry. After stripping images or
+permanently deleting sessions, remove unused assets only after the transaction
+commits. Rebuilds under `transcripts` or `usage` must defer cleanup until the
+replacement is installed because both archives share the asset directory.
+
+An existing object is reused only when its byte count and SHA-256 digest match.
+A missing or corrupt object is replaced while the source bytes remain available.
+The inline block is replaced with an `agentsview_image` placeholder whose
+`image_ref` field holds `asset://<sha256hex><ext>` and whose `text` field
+carries a markdown image
 `![Image: <type>, <n> bytes](asset://<sha256hex><ext>)`. The discriminator for
 migrated blocks is `image_ref`. A later keep-mode reparse or full resync can
 restore inline bytes from provider source files. Only the four passive media
@@ -1702,18 +1708,17 @@ narrow sessions first and join `tool_call_files` through
 `idx_tool_calls_session_category` when that index also exists.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
-The daemon gives the first statistics refresh attempt ten seconds and each
-retry 10% more time to reread cached pages. It releases the writer between
-attempts, but a save can wait through several attempts.
+The daemon gives the first statistics refresh attempt ten seconds and each retry
+10% more time to reread cached pages. It releases the writer between attempts,
+but a save can wait through several attempts.
 
-The pragma considers all archive tables and limits the samples. Statistics
-must cover competing indexes too: analyzing only the metadata index can leave
-SQLite choosing an older index that still reads message bodies. After optimize,
-the writer raises small `*_fts_data` row estimates and reloads statistics so
-FTS5 segment deletes keep using rowid searches as an empty archive grows. Full
-resync defers this index during import and rebuilds it before the replacement
-archive is installed. Read-only opens do not create indexes or collect
-statistics.
+The pragma considers all archive tables and limits the samples. Statistics must
+cover competing indexes too: analyzing only the metadata index can leave SQLite
+choosing an older index that still reads message bodies. After optimize, the
+writer raises small `*_fts_data` row estimates and reloads statistics so FTS5
+segment deletes keep using rowid searches as an empty archive grows. Full resync
+defers this index during import and rebuilds it before the replacement archive
+is installed. Read-only opens do not create indexes or collect statistics.
 
 ### Text matching rule
 
@@ -2289,10 +2294,12 @@ daemon calls the configured vLLM service. Data version 234 prevents older builds
 from modifying archives whose prompt-image text they cannot maintain. The daemon
 caches normalized text by decoded image hash and processor identity, and tracks
 current occurrences in the same transaction as messages and tool results. The
-first enabled pass builds occurrences for existing archives. Extraction passes
-start requests for two minutes; each request stops after Docbank's timeout. Each
-image is read from a copy whose bytes match its hash, and its type is detected
-from those bytes.
+first enabled pass scans one session per transaction so sync can write between
+sessions. A restart resumes the scan after the last saved session. A full rebuild
+starts an unfinished scan over. Image reading starts when the scan finishes.
+Extraction passes start requests for two minutes; each request stops after
+Docbank's timeout. Each image is read from a copy whose bytes match its hash,
+and its type is detected from those bytes.
 
 Failures are handled by cause:
 

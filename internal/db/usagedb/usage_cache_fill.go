@@ -501,7 +501,7 @@ func (c *UsageFillCoordinator) ExtractSessions(
 	if c.Archive.usageSource != nil {
 		return c.extractExternalSessions(ctx, versions, expected)
 	}
-	release, err := c.Archive.AcquireBulkRead(ctx)
+	release, err := c.Archive.acquireUsageRead(ctx, int64(len(versions)))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1208,7 +1208,7 @@ func (c *UsageFillCoordinator) invalidateChangedIdentitySharers(
 func (c *UsageFillCoordinator) RecheckSourceVersions(
 	ctx context.Context, observed []usageSourceVersion,
 ) (map[string]usageSourceVersion, int64, error) {
-	release, err := c.Archive.AcquireBulkRead(ctx)
+	release, err := c.Archive.acquireUsageRead(ctx, int64(len(observed)))
 	if err != nil {
 		return nil, 0, err
 	}

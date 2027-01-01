@@ -6,9 +6,28 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/tidwall/gjson"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
+
+func TestExportHiddenThinkingBeforeIndentedHTML(t *testing.T) {
+	t.Parallel()
+	blocks := gjson.Parse(`[{"type":"text","text":"Look:"},{"type":"thinking","thinking":"private"},{"type":"text","text":"    <div hidden>"}]`)
+	content, _, _, thinking, _, _, _ := parser.ExtractTextContent(t.Context(), blocks)
+	msg := db.Message{Role: "assistant", Content: content, HasThinking: thinking}
+	out := generateExportMarkdown(testSession(), []db.Message{msg}, MarkdownOptions{Hide: map[string]bool{"thinking": true}})
+	assert.Contains(t, out, "Look:\n    &lt;div hidden>")
+}
+
+func TestExportInlineComparisons(t *testing.T) {
+	t.Parallel()
+	for _, content := range []string{"Keep x<y", "Use x<limit && y>0"} {
+		out := generateExportMarkdown(testSession(), []db.Message{{Role: "user", Content: content}}, MarkdownOptions{})
+		assert.Contains(t, out, content)
+	}
+}
 
 func TestExportRequestFirstHarnessEnvelope(t *testing.T) {
 	t.Parallel()
@@ -164,5 +183,5 @@ func TestExportDefaultKeepsHarnessEnvelopeVerbatim(t *testing.T) {
 	message := db.Message{Role: "user", Content: content}
 
 	out := generateExportMarkdown(session, []db.Message{message}, MarkdownOptions{})
-	assert.Contains(t, out, "<message role=\"user\" ordinal=\"0\">\n"+escapeXMLText(content)+"\n</message>")
+	assert.Contains(t, out, "<message role=\"user\" ordinal=\"0\">\n\n"+strings.ReplaceAll(content, "<", "&lt;")+"\n\n</message>")
 }

@@ -58,11 +58,11 @@ type ImageTextRow struct {
 }
 
 // PendingImageText lists hashes never attempted before due retries, oldest
-// retry first, with the newest occurrence first among equally eligible images.
+// retry first, preferring the most recent session among equally eligible images.
 func (db *DB) PendingImageText(ctx context.Context, processor string, now time.Time, limit int) ([]string, error) {
-	rows, err := db.Reader().QueryContext(ctx, `SELECT o.image_hash FROM image_text_occurrences o LEFT JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.processor=?
+	rows, err := db.Reader().QueryContext(ctx, `SELECT o.image_hash FROM image_text_occurrences o JOIN sessions s ON s.id=o.session_id LEFT JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.processor=?
  WHERE c.image_hash IS NULL OR (c.succeeded=0 AND c.retry_at<=?)
- GROUP BY o.image_hash ORDER BY MAX(c.image_hash IS NOT NULL), MAX(c.retry_at), MAX(o.rowid) DESC, o.image_hash LIMIT ?`, processor, now.UTC().Format(time.RFC3339), limit)
+ GROUP BY o.image_hash ORDER BY MAX(c.image_hash IS NOT NULL), MAX(c.retry_at), MAX(julianday(COALESCE(NULLIF(s.ended_at,''), NULLIF(s.started_at,''), s.created_at))) DESC, MAX(o.rowid) DESC, o.image_hash LIMIT ?`, processor, now.UTC().Format(time.RFC3339), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +201,7 @@ func (db *DB) CopyImageTextFrom(ctx context.Context, sourcePath string) (bool, e
 	}
 	defer func() { _, _ = ExecWithoutCancel(ctx, conn, `DETACH DATABASE old_db`) }()
 	var enabled bool
-	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM old_db.stats WHERE key=? AND value!=0)`, ImageTextBackfillKey).Scan(&enabled); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM old_db.stats WHERE key=? AND (value>0 OR EXISTS (SELECT 1 FROM old_db.image_text_cache)))`, ImageTextBackfillKey).Scan(&enabled); err != nil {
 		return false, err
 	}
 	if _, err = conn.ExecContext(ctx, `INSERT OR IGNORE INTO image_text_cache(id,image_hash,processor,provider,model,revision,text,succeeded,failures,retry_at,updated_at) SELECT (SELECT COALESCE(MIN(id),0) FROM main.image_text_cache)-ROW_NUMBER() OVER (),image_hash,processor,provider,model,revision,text,succeeded,failures,retry_at,updated_at FROM old_db.image_text_cache c`); err != nil {

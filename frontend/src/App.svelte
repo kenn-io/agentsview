@@ -16,7 +16,6 @@
   import AboutModal from "./lib/components/modals/AboutModal.svelte";
   import GoToSessionModal from "./lib/components/modals/GoToSessionModal.svelte";
   import ShortcutsModal from "./lib/components/modals/ShortcutsModal.svelte";
-  import PublishModal from "./lib/components/modals/PublishModal.svelte";
   import ResyncModal from "./lib/components/modals/ResyncModal.svelte";
   import UpdateModal from "./lib/components/modals/UpdateModal.svelte";
   import ConfirmDeleteModal from "./lib/components/modals/ConfirmDeleteModal.svelte";
@@ -757,7 +756,6 @@
 
   function showAbout() {
     if (ui.activeModal === "resync" && sync.syncing) return;
-    if (ui.publishPending) return;
     ui.activeModal = "about";
   }
 
@@ -931,10 +929,6 @@
 
   {#if ui.activeModal === "shortcuts"}
     <ShortcutsModal />
-  {/if}
-
-  {#if ui.activeModal === "publish"}
-    <PublishModal />
   {/if}
 
   {#if ui.activeModal === "resync"}

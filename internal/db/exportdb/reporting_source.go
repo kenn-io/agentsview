@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -12,9 +14,11 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"golang.org/x/sync/errgroup"
 )
 
 type reportingSourceLoadStats struct {
@@ -53,7 +57,9 @@ type reportingExportSource struct {
 	// requested; nil when no folder was.
 	startedInFolder map[string]bool
 
-	loadStats reportingSourceLoadStats
+	loadStats   reportingSourceLoadStats
+	complete    []analyticsdb.ActivityReportUsageCandidate
+	generations map[string]string
 }
 
 type reportingSourceSession struct {
@@ -106,26 +112,38 @@ type reportingCodexCloudRepeats struct {
 	usageOwner map[string]string
 }
 
-func (store *Export) loadReportingExportSource(
-	ctx context.Context,
-	tx *sql.Tx,
-	start, end time.Time,
-	schemaVersion int,
-	projectKeys []string,
-	startFolders []string,
-) (reportingExportSource, error) {
-	source := reportingExportSource{
-		activityEvents:  []activity.ActivityEvent{},
-		usageSessions:   []activity.SessionMeta{},
-		usageCandidates: []analyticsdb.ActivityReportUsageCandidate{},
-		standaloneUsage: []activity.UsageRow{},
-		createdAt:       map[string]time.Time{},
-		references:      map[string]export.ProjectReference{},
-	}
+type reportingGroupOptions struct {
+	chunkSize    int
+	beforeCommit func([]string)
+	size         int
+	afterGroup   func([]string)
+}
+
+type reportingWindow struct {
+	start, end                 time.Time
+	rangeStartUTC, rangeEndUTC string
+	lowerBound, upperBound     string
+	schemaVersion              int
+}
+
+func (store *Export) loadReportingExportSource(ctx context.Context, start, end time.Time, schemaVersion int, byMachine bool, projectKeys, startFolders []string, groups reportingGroupOptions, afterSnapshot func(), afterSourceLoad func(reportingSourceLoadStats)) (reportingExportSource, error) {
+	source := reportingExportSource{}
 	if !start.Before(end) {
+		if byMachine {
+			tx, err := store.BeginReadTx(ctx)
+			if err != nil {
+				return source, err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if err := loadReportingMachineIdentity(ctx, tx, schemaVersion, store.ReportingMachine, &source); err != nil {
+				return source, err
+			}
+		}
+		if afterSourceLoad != nil {
+			afterSourceLoad(source.observerStats())
+		}
 		return source, nil
 	}
-
 	query, err := activity.ResolveQuery(activity.QueryInput{
 		Preset:   "custom",
 		From:     start.Format(time.RFC3339),
@@ -136,6 +154,416 @@ func (store *Export) loadReportingExportSource(
 		return source, fmt.Errorf("resolve reporting source range: %w", err)
 	}
 	rangeStartUTC, rangeEndUTC := analyticsdb.ActivityReportRangeBoundsUTC(query)
+
+	w := reportingWindow{
+		start: start, end: end,
+		rangeStartUTC: rangeStartUTC, rangeEndUTC: rangeEndUTC,
+		lowerBound:    usagedb.PaddedUTCBound(start.UTC().Format(time.RFC3339), -14),
+		upperBound:    usagedb.PaddedUTCBound(end.UTC().Format(time.RFC3339), 14),
+		schemaVersion: schemaVersion,
+	}
+	tx, err := store.BeginReadTx(ctx)
+	if err != nil {
+		return source, err
+	}
+	defer func(initial *sql.Tx) { _ = initial.Rollback() }(tx)
+	source.archiveScope, err = db.LoadExportArchiveScope(ctx, tx)
+	if err != nil {
+		return source, err
+	}
+	databaseID, _, err := db.DatabaseIDAndUsagePricingRevisionFrom(ctx, tx)
+	if err != nil {
+		return source, err
+	}
+	journals := []reportingJournal{
+		{db.ArchiveMetadataUsageChangeRevisionKey, "usage_session_changes", 0},
+		{projectdb.ArchiveMetadataProjectIdentityRevisionKey, "session_project_identity_snapshot_changes", 0},
+	}
+	var grouped bool
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) = 2 FROM sqlite_master WHERE type='trigger' AND name IN (?,?)`, db.ReportingTouchesTrigger, db.ReportingSourceTrigger).Scan(&grouped); err != nil {
+		return source, err
+	}
+	// Older read-only archives cannot tell us about in-place corrections.
+	// Keep their first snapshot through the entire export.
+	var q db.SessionExportQuerier = tx
+	if grouped {
+		for i, j := range journals {
+			journals[i].revision, err = db.ArchiveJournalRevision(ctx, tx, j.key, j.table)
+			if err != nil {
+				return source, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return source, err
+		}
+		q = store.Reader()
+	}
+	ids, err := store.ReportingSessionCandidates(ctx, q, rangeStartUTC, rangeEndUTC)
+	if err != nil {
+		return source, err
+	}
+	if err := store.addReportingUsageSessions(ctx, q, ids, w.lowerBound, w.upperBound); err != nil {
+		return source, err
+	}
+	reordered := false
+	if !grouped {
+		listed := db.SortedKeys(ids)
+		if err := store.readReportingGroups(ctx, tx, listed, w, groups, &source); err != nil {
+			return source, err
+		}
+		if len(startFolders) > 0 {
+			if err := source.checkReportingSessions(ctx, tx, listed, nil, startFolders, false); err != nil {
+				return source, err
+			}
+		}
+	} else {
+		tx, reordered, err = store.reconcileReportingGroups(ctx, ids, w, groups, &source, databaseID, journals, startFolders)
+		if err != nil {
+			return source, err
+		}
+		defer func() { _ = tx.Rollback() }()
+	}
+	if afterSnapshot != nil {
+		afterSnapshot()
+	}
+	source.generations = nil
+	source.pricing, source.pricingDigest, err = store.LoadExportPricingSnapshot(ctx, tx, databaseID)
+	if err != nil {
+		return source, err
+	}
+	source.rateMemo = usagedb.NewUsageRateMemo(export.NewPricingResolverWithDigest(source.pricing, source.pricingDigest))
+	sessions := make([]activity.SessionMeta, len(source.activitySessions))
+	for i, s := range source.activitySessions {
+		sessions[i] = s.meta
+	}
+	allSessions := mergeReportingSessions(sessions, source.usageSessions)
+	labels := activity.ProjectLabels(allSessions)
+	if export.IsTouchReportingSchema(schemaVersion) {
+		labels = nil
+	}
+	source.standaloneUsage, err = store.reportingStandaloneUsageCandidatesFrom(ctx, tx, query, schemaVersion, &source)
+	if err != nil {
+		return source, err
+	}
+	if schemaVersion == export.ReportingAccountSchemaVersion {
+		if err := store.loadReportingAccountUsage(ctx, tx, start, end, &source); err != nil {
+			return source, err
+		}
+	}
+	if byMachine {
+		if err := loadReportingMachineIdentity(ctx, tx, schemaVersion, store.ReportingMachine, &source); err != nil {
+			return source, err
+		}
+	}
+	if export.IsCursorReportingSchema(schemaVersion) {
+		source.codexCloudAccounts, source.codexCloudRepeats, err = reportingCodexCloudAccountsFrom(ctx, tx, allSessions)
+		if err != nil {
+			return source, err
+		}
+	}
+	if len(labels) > 0 || export.IsTouchReportingSchema(schemaVersion) {
+		source.projectObservations, err = store.ListProjectIdentityObservationsFrom(ctx, tx, labels)
+		if err != nil {
+			return source, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return source, err
+	}
+	if reordered {
+		slices.SortFunc(source.activitySessions, func(a, b reportingSourceSession) int { return strings.Compare(a.meta.SessionID, b.meta.SessionID) })
+		slices.SortStableFunc(source.activityEvents, func(a, b activity.ActivityEvent) int { return strings.Compare(a.SessionID, b.SessionID) })
+		slices.SortFunc(source.usageSessions, func(a, b activity.SessionMeta) int { return strings.Compare(a.SessionID, b.SessionID) })
+	}
+	if export.IsTouchReportingSchema(schemaVersion) {
+		source.localProjectKeys = reportingLocalProjectKeys(source.projectObservations, source.archiveScope)
+		if len(projectKeys) > 0 {
+			candidates := reportingReplyCandidates(source.replies, allSessions, source.references, source.projectObservations, source.archiveScope, source.localProjectKeys, projectKeys, source.usageCandidates)
+			source.replies = source.replies.forSessions(candidates)
+		}
+	}
+	if err := source.allocateReportedCosts(); err != nil {
+		return source, err
+	}
+	source.complete = nil
+
+	source.loadStats = reportingSourceLoadStats{
+		ActivitySessions:    len(source.activitySessions),
+		ActivityHistoryRows: len(source.activityEvents),
+		UsageSessions:       len(source.usageSessions),
+		PaddedUsageRows:     len(source.usageCandidates) + len(source.standaloneUsage),
+		ReplySessions:       len(source.replies),
+	}
+	if afterSourceLoad != nil {
+		afterSourceLoad(source.observerStats())
+	}
+	return source, nil
+}
+
+type reportingJournal struct {
+	key, table string
+	revision   int64
+}
+
+// Reload once in groups so a large sync can release the log. Finish any
+// subsequent changes in one snapshot so steady writes cannot starve a report.
+func (store *Export) reconcileReportingGroups(ctx context.Context, ids map[string]bool, w reportingWindow, groups reportingGroupOptions, source *reportingExportSource, databaseID string, journals []reportingJournal, folders []string) (*sql.Tx, bool, error) {
+	pending := db.SortedKeys(ids)
+	for reload := false; ; reload = true {
+		if err := store.loadReportingGroups(ctx, pending, w, groups, source); err != nil {
+			return nil, false, err
+		}
+		tx, err := store.BeginReadTx(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		changed, err := source.reportingChanges(ctx, tx, databaseID, journals, ids, folders)
+		if err != nil {
+			_ = tx.Rollback()
+			return nil, false, err
+		}
+		if len(changed) == 0 {
+			return tx, reload, nil
+		}
+		if !reload {
+			if err := tx.Commit(); err != nil {
+				return nil, false, err
+			}
+		}
+		source.removeSessions(changed)
+		pending = db.SortedKeys(changed)
+		if reload {
+			if err := store.readReportingGroups(ctx, tx, pending, w, reportingGroupOptions{}, source); err != nil {
+				_ = tx.Rollback()
+				return nil, false, err
+			}
+			return tx, true, nil
+		}
+	}
+}
+
+// Check all previously loaded sessions, including those from earlier passes.
+// The journals also find sessions that were absent from the original listing.
+func (source *reportingExportSource) reportingChanges(ctx context.Context, tx *sql.Tx, databaseID string, journals []reportingJournal, ids map[string]bool, folders []string) (map[string]bool, error) {
+	current, _, err := db.DatabaseIDAndUsagePricingRevisionFrom(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if current != databaseID {
+		return nil, errors.New("archive rebuilt during reporting; run the export again")
+	}
+	changed := make(map[string]bool)
+	for i, j := range journals {
+		through, err := db.ArchiveJournalRevision(ctx, tx, j.key, j.table)
+		if err != nil {
+			return nil, err
+		}
+		delta, err := db.LoadSessionJournalChanges(ctx, tx, j.table, j.table, j.revision, through)
+		if err != nil {
+			return nil, err
+		}
+		journals[i].revision = through
+		for _, id := range delta {
+			if id != "" {
+				changed[id] = true
+				ids[id] = true
+			}
+		}
+	}
+	return changed, source.checkReportingSessions(ctx, tx, db.SortedKeys(ids), changed, folders, true)
+}
+
+func (source *reportingExportSource) appendGroup(group reportingExportSource) {
+	source.activitySessions = append(source.activitySessions, group.activitySessions...)
+	source.activityEvents = append(source.activityEvents, group.activityEvents...)
+	source.usageSessions = append(source.usageSessions, group.usageSessions...)
+	source.usageCandidates = append(source.usageCandidates, group.usageCandidates...)
+	source.complete = append(source.complete, group.complete...)
+	source.createdAt = mergeReportingMap(source.createdAt, group.createdAt)
+	source.references = mergeReportingMap(source.references, group.references)
+	source.replies = mergeReportingMap(source.replies, group.replies)
+	source.generations = mergeReportingMap(source.generations, group.generations)
+}
+
+func mergeReportingMap[M ~map[string]V, V any](dst, src M) M {
+	if dst == nil {
+		return src
+	}
+	maps.Copy(dst, src)
+	return dst
+}
+
+func (store *Export) loadReportingGroups(ctx context.Context, ids []string, w reportingWindow, groups reportingGroupOptions, source *reportingExportSource) error {
+	// Workers own disjoint chunks. Merge in ID order regardless of which finishes first.
+	g, groupCtx := errgroup.WithContext(ctx)
+	g.SetLimit(db.ReadAheadSlots)
+	var chunks []*reportingExportSource
+	err := db.QueryChunkedSize(ids, cmp.Or(groups.chunkSize, db.MaxSQLVars), func(chunk []string) error {
+		if err := groupCtx.Err(); err != nil {
+			return err
+		}
+		out := &reportingExportSource{}
+		chunks = append(chunks, out)
+		g.Go(func() error { return store.loadReportingChunk(groupCtx, chunk, w, source.archiveScope, groups, out) })
+		return nil
+	})
+	if waitErr := g.Wait(); waitErr != nil {
+		return waitErr
+	}
+	if err != nil {
+		return err
+	}
+	for _, chunk := range chunks {
+		source.appendGroup(*chunk)
+	}
+
+	return nil
+}
+
+func (store *Export) readReportingGroups(ctx context.Context, tx *sql.Tx, ids []string, w reportingWindow, opts reportingGroupOptions, source *reportingExportSource) error {
+	return db.QueryChunkedSize(ids, cmp.Or(opts.size, db.MaxSQLVars), func(chunk []string) error {
+		group, err := store.loadReportingSessionGroup(ctx, tx, chunk, w, source.archiveScope)
+		if err != nil {
+			return err
+		}
+		source.appendGroup(group)
+		if opts.afterGroup != nil {
+			opts.afterGroup(chunk)
+		}
+		return nil
+	})
+}
+
+func (source *reportingExportSource) removeSessions(changed map[string]bool) {
+	source.activitySessions = slices.DeleteFunc(source.activitySessions, func(s reportingSourceSession) bool { return changed[s.meta.SessionID] })
+	source.activityEvents = slices.DeleteFunc(source.activityEvents, func(e activity.ActivityEvent) bool { return changed[e.SessionID] })
+	source.usageSessions = slices.DeleteFunc(source.usageSessions, func(s activity.SessionMeta) bool { return changed[s.SessionID] })
+	remove := func(c analyticsdb.ActivityReportUsageCandidate) bool { return changed[c.Scan.SessionID] }
+	source.usageCandidates = slices.DeleteFunc(source.usageCandidates, remove)
+	source.complete = slices.DeleteFunc(source.complete, remove)
+	for id := range changed {
+		delete(source.createdAt, id)
+		delete(source.references, id)
+		delete(source.replies, id)
+		delete(source.generations, id)
+	}
+}
+
+// A replacement can change message sources without advancing the transcript
+// revision. Deleting the previous messages renews the usage generation.
+// Folder changes have no journal, so read the final folder here as well.
+func (source *reportingExportSource) checkReportingSessions(ctx context.Context, tx *sql.Tx, ids []string, changed map[string]bool, folders []string, grouped bool) error {
+	wanted := make(map[string]bool, len(folders))
+	if len(folders) > 0 {
+		source.startedInFolder = make(map[string]bool)
+		for _, folder := range folders {
+			wanted[folder] = true
+		}
+	}
+	generation := "''"
+	if grouped {
+		generation = "COALESCE(usage_generation, '')"
+	}
+	return db.QueryChunked(ids, func(chunk []string) error {
+		ph, args := db.InPlaceholders(chunk)
+		rows, err := tx.QueryContext(ctx, "SELECT id, "+generation+", start_cwd FROM sessions WHERE id IN "+ph, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, version, cwd string
+			if err := rows.Scan(&id, &version, &cwd); err != nil {
+				return err
+			}
+			if grouped && source.generations[id] != version {
+				changed[id] = true
+			}
+			if wanted[cwd] {
+				source.startedInFolder[id] = true
+			}
+		}
+		return rows.Err()
+	})
+}
+
+// Count before opening any group read. A session larger than the budget
+// still gets one coherent read of its own.
+func (store *Export) loadReportingChunk(ctx context.Context, ids []string, w reportingWindow, scope export.IdentityScope, opts reportingGroupOptions, out *reportingExportSource) error {
+	ph, args := db.InPlaceholders(ids)
+	rows, err := store.Reader().QueryContext(ctx, "SELECT id,message_count FROM sessions WHERE id IN "+ph, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	counts := make(map[string]int, len(ids))
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return err
+		}
+		counts[id] = n
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	limit := cmp.Or(opts.size, 500)
+	for len(ids) > 0 {
+		n, size := 0, 0
+		for n < len(ids) && (n == 0 || size+1+counts[ids[n]] <= limit) {
+			size += 1 + counts[ids[n]]
+			n++
+		}
+		tx, err := store.BeginReadTx(ctx)
+		if err != nil {
+			return err
+		}
+		group, err := store.loadReportingSessionGroup(ctx, tx, ids[:n], w, scope)
+		if err == nil {
+			err = group.loadGenerations(ctx, tx, ids[:n])
+		}
+		if err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		if opts.beforeCommit != nil {
+			opts.beforeCommit(ids[:n])
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		out.appendGroup(group)
+		if opts.afterGroup != nil {
+			opts.afterGroup(ids[:n])
+		}
+		ids = ids[n:]
+	}
+	return nil
+}
+
+func (source *reportingExportSource) loadGenerations(ctx context.Context, tx *sql.Tx, ids []string) error {
+	ph, args := db.InPlaceholders(ids)
+	rows, err := tx.QueryContext(ctx, "SELECT id, COALESCE(usage_generation, '') FROM sessions WHERE id IN "+ph, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	source.generations = make(map[string]string, len(ids))
+	for rows.Next() {
+		var id, version string
+		if err := rows.Scan(&id, &version); err != nil {
+			return err
+		}
+		source.generations[id] = version
+	}
+	return rows.Err()
+}
+
+func (store *Export) loadReportingSessionGroup(ctx context.Context, tx *sql.Tx, ids []string, w reportingWindow, archiveScope export.IdentityScope) (reportingExportSource, error) {
+	var source reportingExportSource
+	rangeStartUTC, rangeEndUTC := w.rangeStartUTC, w.rangeEndUTC
+	schemaVersion := w.schemaVersion
 	sessions, activityIDs, err := store.ActivityReportSessionsFrom(
 		ctx,
 		tx,
@@ -146,6 +574,7 @@ func (store *Export) loadReportingExportSource(
 		},
 		rangeStartUTC,
 		rangeEndUTC,
+		ids,
 	)
 	if err != nil {
 		return source, err
@@ -168,32 +597,23 @@ func (store *Export) loadReportingExportSource(
 		return source, err
 	}
 
-	lowerBound := usagedb.PaddedUTCBound(start.UTC().Format(time.RFC3339), -14)
-	upperBound := usagedb.PaddedUTCBound(end.UTC().Format(time.RFC3339), 14)
-	usageSessions, usageIDs, err := store.reportingUsageSessionsFrom(
-		ctx, tx, lowerBound, upperBound,
-	)
-	if err != nil {
-		return source, err
-	}
-	pricing, pricingDigest, err := store.LoadExportPricingSnapshot(ctx, tx, "")
-	if err != nil {
-		return source, err
-	}
-	rateMemo := usagedb.NewUsageRateMemo(export.NewPricingResolverWithDigest(pricing, pricingDigest))
-	usageCandidates, err := store.QueryActivityReportUsageCandidatesFrom(
-		ctx, tx, usageIDs, lowerBound, upperBound, true,
-	)
+	usageCandidates, err := store.QueryActivityReportUsageCandidatesFrom(ctx, tx, ids, w.lowerBound, w.upperBound, true)
 	if err != nil {
 		return source, err
 	}
 	// A reported cost belongs to the whole session, even when its carrier
 	// falls outside the padded range used for ordinary usage.
+	usageIDs := make(map[string]bool)
 	inRange := make(map[string]bool)
 	for _, candidate := range usageCandidates {
-		if candidate.ValidTS && !candidate.Ts.Before(start) && candidate.Ts.Before(end) {
+		usageIDs[candidate.Scan.SessionID] = true
+		if candidate.ValidTS && !candidate.Ts.Before(w.start) && candidate.Ts.Before(w.end) {
 			inRange[candidate.Scan.SessionID] = true
 		}
+	}
+	usageSessions, err := reportingUsageSessionsFrom(ctx, tx, db.SortedKeys(usageIDs))
+	if err != nil {
+		return source, err
 	}
 	reportedIDs := make(map[string]bool)
 	if err := db.QueryChunked(db.SortedKeys(inRange), func(chunk []string) error {
@@ -215,70 +635,15 @@ func (store *Export) loadReportingExportSource(
 	}); err != nil {
 		return source, fmt.Errorf("querying reported session costs: %w", err)
 	}
-	var complete []analyticsdb.ActivityReportUsageCandidate
 	if len(reportedIDs) > 0 {
-		complete, err = store.QueryActivityReportUsageCandidatesFrom(ctx, tx, db.SortedKeys(reportedIDs), "", "9999", true)
+		source.complete, err = store.QueryActivityReportUsageCandidatesFrom(ctx, tx, db.SortedKeys(reportedIDs), "", "9999", true)
 		if err != nil {
 			return source, err
-		}
-		spans := make(map[string][2]time.Time)
-		for _, candidate := range complete {
-			if !candidate.ValidTS {
-				continue
-			}
-			day := candidate.Ts.UTC().Truncate(24 * time.Hour)
-			span := spans[candidate.Scan.SessionID]
-			if span[0].IsZero() || day.Before(span[0]) {
-				span[0] = day
-			}
-			if day.After(span[1]) {
-				span[1] = day
-			}
-			spans[candidate.Scan.SessionID] = span
 		}
 		usageCandidates = slices.DeleteFunc(usageCandidates, func(row analyticsdb.ActivityReportUsageCandidate) bool {
 			return reportedIDs[row.Scan.SessionID]
 		})
-		rows, _, err := analyticsdb.MaterializeActivityReportUsageCandidates(complete, nil, nil, nil, rateMemo.Resolver, rateMemo, false)
-		if err != nil {
-			return source, err
-		}
-		source.reportedUsage = make(map[time.Time][]activity.UsageRow)
-		bySession := make(map[string][]activity.UsageRow)
-		for _, row := range rows {
-			bySession[row.SessionID] = append(bySession[row.SessionID], row)
-		}
-		for _, id := range db.SortedKeys(reportedIDs) {
-			span, ok := spans[id]
-			if !ok {
-				continue
-			}
-			end := span[1].Add(24 * time.Hour)
-			selected, err := finalizeReportingUsage(activity.Query{RangeStart: span[0], RangeEnd: end, EffectiveEnd: end}, bySession[id], nil)
-			if err != nil {
-				return source, err
-			}
-			selected, err = allocateReportingUsageCosts(selected)
-			if err != nil {
-				return source, err
-			}
-			for _, row := range selected {
-				at, err := db.ParseTimestamp(row.Timestamp)
-				if err != nil {
-					return source, fmt.Errorf("parsing selected reported usage timestamp: %w", err)
-				}
-				day := at.UTC().Truncate(24 * time.Hour)
-				source.reportedUsage[day] = append(source.reportedUsage[day], row)
-			}
-		}
 	}
-	standaloneUsage, err := store.reportingStandaloneUsageCandidatesFrom(
-		ctx, tx, query, schemaVersion, &source,
-	)
-	if err != nil {
-		return source, err
-	}
-
 	maxMessageTimestamp := make(map[string]string, len(activityIDs))
 	for _, event := range events {
 		if event.Timestamp > maxMessageTimestamp[event.SessionID] {
@@ -307,35 +672,7 @@ func (store *Export) loadReportingExportSource(
 	}
 
 	allSessions := mergeReportingSessions(sessions, usageSessions)
-	if export.IsCursorReportingSchema(schemaVersion) {
-		source.codexCloudAccounts, source.codexCloudRepeats, err = reportingCodexCloudAccountsFrom(ctx, tx, allSessions)
-		if err != nil {
-			return source, err
-		}
-	}
-	labels := activity.ProjectLabels(allSessions)
-	observations := []export.ProjectIdentityObservation{}
-	archiveScope := export.IdentityScope{}
-	if len(labels) > 0 || export.IsJointReportingSchema(schemaVersion) {
-		archiveScope, err = db.LoadExportArchiveScope(ctx, tx)
-		if err != nil {
-			return source, err
-		}
-		if export.IsTouchReportingSchema(schemaVersion) {
-			observations, err = store.ListProjectIdentityObservationsFrom(ctx, tx, nil)
-			if err != nil {
-				return source, err
-			}
-			source.localProjectKeys = reportingLocalProjectKeys(observations, archiveScope)
-		} else if len(labels) > 0 {
-			observations, err = store.ListProjectIdentityObservationsFrom(
-				ctx, tx, labels,
-			)
-			if err != nil {
-				return source, err
-			}
-		}
-	}
+
 	var references map[string]export.ProjectReference
 	if export.IsJointReportingSchema(schemaVersion) {
 		references, err = store.reportingSessionReferences(ctx, tx, allSessions, archiveScope)
@@ -343,72 +680,78 @@ func (store *Export) loadReportingExportSource(
 			return source, err
 		}
 	}
+
 	if export.IsTouchReportingSchema(schemaVersion) {
-		candidates, err := reportingReplyCandidates(ctx, tx, allSessions, references, observations, archiveScope, source.localProjectKeys, projectKeys, usageCandidates)
-		if err != nil {
-			return source, err
-		}
-		source.replies, err = loadReportingReplies(ctx, tx, candidates)
+		source.replies, err = loadReportingReplies(ctx, tx, allSessions)
 		if err != nil {
 			return source, err
 		}
 	}
-
-	if len(startFolders) > 0 {
-		folders := make(map[string]bool, len(startFolders))
-		for _, folder := range startFolders {
-			folders[folder] = true
-		}
-		source.startedInFolder = make(map[string]bool)
-		ids := make([]string, len(allSessions))
-		for i, session := range allSessions {
-			ids[i] = session.SessionID
-		}
-		if err := db.QueryChunked(ids, func(chunk []string) error {
-			placeholders, args := db.InPlaceholders(chunk)
-			rows, err := tx.QueryContext(ctx, `SELECT id, start_cwd FROM sessions WHERE id IN `+placeholders, args...)
-			if err != nil {
-				return err
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var id, cwd string
-				if err := rows.Scan(&id, &cwd); err != nil {
-					return err
-				}
-				if folders[cwd] {
-					source.startedInFolder[id] = true
-				}
-			}
-			return rows.Err()
-		}); err != nil {
-			return source, fmt.Errorf("querying reporting start folders: %w", err)
-		}
-	}
-
 	source.activitySessions = activitySessions
 	source.activityEvents = events
 	source.usageSessions = usageSessions
 	source.usageCandidates = usageCandidates
-	source.standaloneUsage = standaloneUsage
-	source.pricing = pricing
-	source.pricingDigest = pricingDigest
-	source.rateMemo = rateMemo
+
 	source.createdAt = createdAt
-	source.projectObservations = observations
-	source.archiveScope = archiveScope
 	source.references = references
-	source.loadStats = reportingSourceLoadStats{
-		ActivitySessions:    len(activitySessions),
-		ActivityHistoryRows: len(events),
-		UsageSessions:       len(usageSessions),
-		PaddedUsageRows:     len(usageCandidates) + len(standaloneUsage),
-		ReplySessions:       len(source.replies),
-	}
 	return source, nil
 }
 
-func (src reportingExportSource) forDate(
+func (source *reportingExportSource) allocateReportedCosts() error {
+	complete := source.complete
+	if len(complete) == 0 {
+		return nil
+	}
+	rateMemo := source.rateMemo
+	spans := make(map[string][2]time.Time)
+	for _, candidate := range complete {
+		if !candidate.ValidTS {
+			continue
+		}
+		day := candidate.Ts.UTC().Truncate(24 * time.Hour)
+		span := spans[candidate.Scan.SessionID]
+		if span[0].IsZero() || day.Before(span[0]) {
+			span[0] = day
+		}
+		if day.After(span[1]) {
+			span[1] = day
+		}
+		spans[candidate.Scan.SessionID] = span
+	}
+	rows, _, err := analyticsdb.MaterializeActivityReportUsageCandidates(complete, nil, nil, nil, rateMemo.Resolver, rateMemo, false)
+	if err != nil {
+		return err
+	}
+	source.reportedUsage = make(map[time.Time][]activity.UsageRow)
+	bySession := make(map[string][]activity.UsageRow)
+	for _, row := range rows {
+		bySession[row.SessionID] = append(bySession[row.SessionID], row)
+	}
+	for _, id := range db.SortedKeys(spans) {
+		span := spans[id]
+		end := span[1].Add(24 * time.Hour)
+		selected, err := finalizeReportingUsage(activity.Query{RangeStart: span[0], RangeEnd: end, EffectiveEnd: end}, bySession[id], nil)
+		if err != nil {
+			return err
+		}
+		selected, err = allocateReportingUsageCosts(selected)
+		if err != nil {
+			return err
+		}
+		for _, row := range selected {
+			at, err := db.ParseTimestamp(row.Timestamp)
+			if err != nil {
+				return fmt.Errorf("parsing selected reported usage timestamp: %w", err)
+			}
+			day := at.UTC().Truncate(24 * time.Hour)
+			source.reportedUsage[day] = append(source.reportedUsage[day], row)
+		}
+	}
+
+	return nil
+}
+
+func (src *reportingExportSource) forDate(
 	date, end time.Time,
 ) reportingDaySource {
 	startBound, endBound := reportingRangeStringBounds(date, end)
@@ -743,6 +1086,6 @@ func reportingTerminalTimestampsFrom(
 	return out, err
 }
 
-func (src reportingExportSource) observerStats() reportingSourceLoadStats {
+func (src *reportingExportSource) observerStats() reportingSourceLoadStats {
 	return src.loadStats
 }

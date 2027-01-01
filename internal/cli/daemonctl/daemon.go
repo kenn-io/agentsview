@@ -725,7 +725,7 @@ func RunDaemonStop(ctx context.Context, w io.Writer, deps DaemonCommandDeps) err
 		fmt.Fprintln(w, "agentsview daemon is not running.")
 		return nil
 	}
-	return stopWritableDaemonRecordsSafely(w, cfg, records, daemonStopOperations{
+	return stopWritableDaemonRecordsSafely(ctx, w, cfg, records, daemonStopOperations{
 		confirmed: deps.StopTargetConfirmed,
 		stop:      deps.StopProcess,
 		cleanup:   deps.StopCaddy,
@@ -801,16 +801,11 @@ func runDaemonRestartWithPolicy(
 	}
 	wasRunning := len(records) > 0
 	if wasRunning {
-		if err := stopWritableDaemonRecordsSafely(w, cfg, records, daemonStopOperations{
+		if err := stopWritableDaemonRecordsSafely(ctx, w, cfg, records, daemonStopOperations{
 			confirmed: deps.StopTargetConfirmed,
 			stop:      deps.StopProcess,
 			cleanup:   deps.StopCaddy,
 		}); err != nil {
-			return fmt.Errorf("daemon restart: %w", err)
-		}
-	}
-	if wasRunning {
-		if err := runtimestate.WaitForStoppedDaemonWriter(ctx, cfg); err != nil {
 			return fmt.Errorf("daemon restart: %w", err)
 		}
 	}

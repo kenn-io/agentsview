@@ -3181,44 +3181,52 @@ func TestSessionUsageWaitStartupFailureAtDeadline(t *testing.T) {
 	t.Cleanup(func() { sessionUsageWaitTimeout = previous })
 	for _, missing := range []bool{false, true} {
 		t.Run(fmt.Sprintf("missing=%v", missing), func(t *testing.T) {
-			ts, _ := clitest.NewRemoteUsageServer(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
-			original := ts.Config.Handler
-			starts := 0
-			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/v1/sync/status":
-					clitest.WriteJSONResponse(w, `{"startup_pending":true}`)
-					return
-				case "/api/v1/sync":
-					starts++
-					http.Error(w, "startup failed", http.StatusServiceUnavailable)
-					return
-				case "/api/v1/session-ids/resolve":
-					if missing {
-						clitest.WriteJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
-						return
-					}
-				}
-				original.ServeHTTP(w, r)
-			})
 			stderr := clitest.CaptureStderr(t, func() {
-				out, code, err := HTTPSessionUsageData(t.Context(), ts.URL, "", SessionUsageQuery{SessionID: "remote-session", Wait: true})
-				if missing {
-					require.ErrorContains(t, err, "startup failed")
-					require.ErrorContains(t, err, "then retry")
-					assert.Nil(t, out)
-					return
-				}
-				require.NoError(t, err)
-				require.NotNil(t, out)
-				assert.Equal(t, cli.TokenUseExitOK, code)
-				assert.Equal(t, 42, out.TotalOutputTokens)
-				assert.True(t, out.RefreshIncomplete)
+				synctest.Test(t, func(t *testing.T) {
+					original, _ := clitest.NewRemoteUsageHandler(t, clitest.RemoteUsageSpec{CanonicalID: "remote-session"})
+					starts := 0
+					handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						switch r.URL.Path {
+						case "/api/v1/sync/status":
+							clitest.WriteJSONResponse(w, `{"startup_pending":true}`)
+							return
+						case "/api/v1/sync":
+							starts++
+							http.Error(w, "startup failed", http.StatusServiceUnavailable)
+							return
+						case "/api/v1/session-ids/resolve":
+							if missing {
+								clitest.WriteJSONResponse(w, `{"ids":[],"raw_suffix":true,"trashed":false}`)
+								return
+							}
+						}
+						original.ServeHTTP(w, r)
+					})
+					// Keep request delivery inside virtual time so the deadline cannot
+					// cancel startup before the fixture returns its failure.
+					previousTransport := http.DefaultTransport
+					http.DefaultTransport = sessionUsageHandlerTransport{handler}
+					t.Cleanup(func() { http.DefaultTransport = previousTransport })
+					started := time.Now()
+					out, code, err := HTTPSessionUsageData(t.Context(), "http://usage.test", "", SessionUsageQuery{SessionID: "remote-session", Wait: true})
+					if missing {
+						require.ErrorContains(t, err, "startup failed")
+						require.ErrorContains(t, err, "then retry")
+						assert.Nil(t, out)
+					} else {
+						require.NoError(t, err)
+						require.NotNil(t, out)
+						assert.Equal(t, cli.TokenUseExitOK, code)
+						assert.Equal(t, 42, out.TotalOutputTokens)
+						assert.True(t, out.RefreshIncomplete)
+					}
+					assert.Equal(t, 100*time.Millisecond, time.Since(started))
+					assert.Equal(t, 1, starts)
+				})
 			})
 			if !missing {
 				assert.Contains(t, stderr, "startup failed")
 			}
-			assert.Equal(t, 1, starts)
 		})
 	}
 }

@@ -792,7 +792,8 @@ analytics summary, that flag adds `model_aliases` for the picker while keeping
 the model list raw. When aliases are configured, grouped usage summaries omit
 `schema_version` and `pricing`, and `unpricedModels` keeps the original model
 names, both for the range and for each day. Without the flag, responses,
-`usage daily`, exports, and MCP keep raw model names and raw `pricing.models` entries.
+`usage daily`, exports, and MCP keep raw model names. Raw `pricing.models` entries
+stay in responses that include `pricing`; MCP `get_usage_summary` does not.
 
 ### Posit Assistant billing
 

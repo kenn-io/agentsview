@@ -14,7 +14,6 @@ export type SettingsPanelId =
 export const movedSettingsPanels = new Map([
   ["language", "general"],
   ["date-ranges", "general"],
-  ["terminal", "general"],
 ]);
 
 export interface SettingsPanelMeta {
@@ -56,13 +55,10 @@ export function settingsPanels(): SettingsPanelMeta[] {
       keywords: [
         m.settings_search_keywords_language(),
         m.settings_search_keywords_date_ranges(),
-        m.settings_search_keywords_terminal(),
         m.settings_language_description(),
         m.settings_date_ranges_description(),
-        m.settings_terminal_description(),
         m.settings_language_title(),
         m.settings_date_ranges_title(),
-        m.settings_terminal_title(),
       ].join(" "),
     },
     {

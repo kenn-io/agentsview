@@ -22,6 +22,7 @@ const (
 	usageQueryKindActivity
 	usageQueryKindDayTotals
 	usageQueryKindTopSessions
+	usageQueryKindReporting
 )
 
 func (kind usageQueryKind) readsJournaledTotals() bool {
@@ -112,7 +113,7 @@ func (store *Usage) CaptureUsageQuery(
 	if store.usageSource != nil {
 		return store.captureExternalUsage(ctx, filter, nil, nil)
 	}
-	return store.captureUsageSnapshot(ctx, filter, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
+	return store.captureBulkUsageSnapshot(ctx, filter, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
 		return captureUsageQueryFrom(ctx, tx, filter, kind, snapshot)
 	})
 }
@@ -165,6 +166,11 @@ func (store *Usage) captureUsageSessions(ctx context.Context, ids []string) (usa
 	if store.usageSource != nil {
 		return store.captureExternalUsage(ctx, UsageFilter{}, &ids, nil)
 	}
+	release, err := store.acquireUsageRead(ctx, int64(len(ids)))
+	if err != nil {
+		return usageQuerySnapshot{}, err
+	}
+	defer release()
 	// Rollups use committed fills' source versions, so metadata capture skips usage-event fingerprints.
 	return store.captureUsageSnapshot(ctx, UsageFilter{}, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
 		return loadUsageSnapshotSessions(ctx, tx, ids, UsageFilter{}, false, snapshot)
@@ -185,7 +191,14 @@ func loadUsageSnapshotSessions(ctx context.Context, tx *sql.Tx, ids []string, fi
 	return nil
 }
 
-func (store *Usage) captureUsageSnapshot(ctx context.Context, filter UsageFilter, capture func(context.Context, *sql.Tx, *usageQuerySnapshot) error) (usageQuerySnapshot, error) {
+func (store *Usage) acquireUsageRead(ctx context.Context, count int64) (func(), error) {
+	if count <= usageDeferredRefreshLimit {
+		return func() {}, nil
+	}
+	return store.AcquireBulkRead(ctx)
+}
+
+func (store *Usage) captureBulkUsageSnapshot(ctx context.Context, filter UsageFilter, capture func(context.Context, *sql.Tx, *usageQuerySnapshot) error) (usageQuerySnapshot, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -194,14 +207,14 @@ func (store *Usage) captureUsageSnapshot(ctx context.Context, filter UsageFilter
 		return usageQuerySnapshot{}, err
 	}
 	defer release()
-	return store.readUsageSnapshot(ctx, filter, capture)
+	return store.captureUsageSnapshot(ctx, filter, capture)
 }
 
 // CaptureCachedUsageSessions checks a conversation without joining a report's
 // fill or waiting for a bulk read. Only archive errors and ctx ending
 // prevent a direct read.
 func (store *Usage) CaptureCachedUsageSessions(ctx context.Context, ids []string) (UsageSourceSnapshot, map[string]int64, []string, error) {
-	snapshot, err := store.readUsageSnapshot(ctx, UsageFilter{}, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
+	snapshot, err := store.captureUsageSnapshot(ctx, UsageFilter{}, func(ctx context.Context, tx *sql.Tx, snapshot *usageQuerySnapshot) error {
 		if err := loadUsageSnapshotSessions(ctx, tx, ids, UsageFilter{}, false, snapshot); err != nil {
 			return err
 		}
@@ -267,7 +280,10 @@ func MatchingUsageRevisions(ctx context.Context, conn *sql.Conn, snapshot UsageS
 	return revisions, nil
 }
 
-func (store *Usage) readUsageSnapshot(ctx context.Context, filter UsageFilter, capture func(context.Context, *sql.Tx, *usageQuerySnapshot) error) (usageQuerySnapshot, error) {
+func (store *Usage) captureUsageSnapshot(ctx context.Context, filter UsageFilter, capture func(context.Context, *sql.Tx, *usageQuerySnapshot) error) (usageQuerySnapshot, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	conn, err := store.Reader().Conn(ctx)
 	if err != nil {
 		return usageQuerySnapshot{}, fmt.Errorf("pinning usage archive connection: %w", err)
@@ -402,6 +418,11 @@ func usageCandidateBoundsForFilter(filter UsageFilter) usageBounds {
 	return bounds
 }
 
+// ReportingUsageCandidateSQL takes the export's already padded UTC bounds.
+func ReportingUsageCandidateSQL(lower, upper string) (string, []any) {
+	return usageCandidateDiscoverySQL(usageBounds{from: lower, to: upper}, usageQueryKindReporting)
+}
+
 func usageCandidateDiscoverySQL(
 	bounds usageBounds, kind usageQueryKind,
 ) (string, []any) {
@@ -422,6 +443,11 @@ func usageCandidateDiscoverySQL(
 			FROM (SELECT DISTINCT session_id FROM ` + source + ` WHERE ` + filter + `) ranged
 			JOIN sessions s ON s.id = ranged.session_id
 			WHERE s.deleted_at IS NULL`
+		// Reporting checks deletion when it loads each group. Keep the
+		// timestamp scan independent of the session table.
+		if kind == usageQueryKindReporting {
+			branch = "SELECT session_id FROM " + source + " WHERE " + filter
+		}
 		branches = append(branches, branch)
 		args = append(args, filterArgs...)
 	}
@@ -454,12 +480,17 @@ func usageCandidateDiscoverySQL(
 	} else {
 		appendRangeBranch("usage_events AS ue", usageEventSourceEligibility, "ue.occurred_at")
 	}
+	// Reporting falls back to session start only for NULL event times.
+	missingEventTime := "(ue.occurred_at IS NULL OR ue.occurred_at = '')"
+	if kind == usageQueryKindReporting {
+		missingEventTime = "ue.occurred_at IS NULL"
+	}
 	appendBranch(`SELECT ue.session_id
 		FROM usage_events ue
 		JOIN sessions s ON s.id = ue.session_id
 		WHERE `+usageEventSourceEligibility+`
 		  AND s.deleted_at IS NULL
-		  AND (ue.occurred_at IS NULL OR ue.occurred_at = '')`, "s.started_at")
+		  AND `+missingEventTime, "s.started_at")
 
 	if kind == usageQueryKindActivity {
 		appendRangeBranch("messages AS m INDEXED BY idx_messages_activity_timestamp",

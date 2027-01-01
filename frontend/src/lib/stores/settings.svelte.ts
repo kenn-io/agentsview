@@ -6,7 +6,6 @@ import {
   type SettingsResponse,
   type SettingsUpdateRequest,
   type SessionProviderResponse,
-  type TerminalResponse,
 } from "../api/generated/index";
 import {
   ApiError,
@@ -51,8 +50,6 @@ export type ArchiveContentPolicy = "full" | "transcripts" | "usage";
 
 export type ToolResultImagesPolicy = "keep" | "drop" | "offload";
 
-type TerminalConfig = TerminalResponse;
-
 /** Recall's saved model server, as Settings reads it. */
 export type RecallExtractSettings = NonNullable<SettingsResponse["recall_extract"]>;
 /** A Recall change; an omitted field keeps its saved value. */
@@ -60,12 +57,7 @@ export type RecallExtractSave = NonNullable<SettingsUpdateRequest["recall_extrac
 
 interface AppSettings extends Omit<
   SettingsResponse,
-  | "terminal"
-  | "agent_dirs"
-  | "chart_palette"
-  | "session_providers"
-  | "disabled_agents"
-  | "recall_extract"
+  "agent_dirs" | "chart_palette" | "session_providers" | "disabled_agents" | "recall_extract"
 > {
   agent_dirs: Record<string, string[]>;
   session_providers: SessionProvider[];
@@ -76,7 +68,6 @@ interface AppSettings extends Omit<
   /** Agents whose saved scan folders go back to the built-in list. */
   reset_scan_dirs?: string[];
   friction_enabled?: true;
-  terminal: TerminalConfig;
   chart_palette: ChartPalette;
   recall_extract?: RecallExtractSave;
 }
@@ -114,9 +105,6 @@ class SettingsStore {
   sessionProviders: SessionProvider[] = $state([]);
   disabledAgents: string[] = $state([]);
   githubConfigured: boolean = $state(false);
-  terminal: AppSettings["terminal"] = $state({
-    mode: "auto",
-  });
   host: string = $state("");
   port: number = $state(0);
   authToken: string = $state("");
@@ -235,7 +223,6 @@ class SettingsStore {
     this.sessionProviders = data.session_providers ?? [];
     this.disabledAgents = data.disabled_agents ?? [];
     this.githubConfigured = data.github_configured;
-    this.terminal = data.terminal;
     this.host = data.host;
     this.port = data.port;
     this.authToken = data.auth_token ?? "";

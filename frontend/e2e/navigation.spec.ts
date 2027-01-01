@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { boxOf, middle } from "./helpers/boxes";
 import { SessionsPage } from "./pages/sessions-page";
 import { measureRows } from "./helpers/row-fit";
 
@@ -319,15 +320,11 @@ test.describe("phone top bar", () => {
     ];
   }
 
-  async function boxOf(control: Locator) {
-    return (await control.boundingBox())!;
-  }
-
-  const middle = (box: { y: number; height: number }) => box.y + box.height / 2;
-
   // The two ends of the phone layout.
   for (const width of [360, 640]) {
-    test(`a session stacks its title, details, and actions at ${width}px`, async ({ page }) => {
+    test(`a session fits its title, details, and actions in two rows at ${width}px`, async ({
+      page,
+    }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto(SESSION);
       await takesOwnTaps([...barButtons(page), ...sessionControls(page)]);
@@ -361,9 +358,9 @@ test.describe("phone top bar", () => {
       // The second row starts under the back link.
       const details = await boxOf(header.locator(".meta-groups"));
       expect(details.x).toBeCloseTo(back.x, 0);
-      // The strip's scroll track overlaps what follows, so measure its wrapper.
       const meta = await boxOf(header.locator(".breadcrumb-meta"));
-      expect((await boxOf(actions)).y).toBeGreaterThanOrEqual(meta.y + meta.height);
+      expect(middle(await boxOf(actions))).toBeCloseTo(middle(meta), 0);
+      expect((await boxOf(header)).height).toBe(77);
     });
   }
 
@@ -417,27 +414,6 @@ test.describe("phone top bar", () => {
     await expect(page.locator("html")).toHaveCSS("zoom", "2");
     await takesOwnTaps(barButtons(page));
     await expectNothingPastScreenEdges(page);
-  });
-
-  test("the session details fit under the title at 320px", async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 844 });
-    await page.goto(SESSION);
-    const details = page.locator(".session-breadcrumb .meta-groups");
-    const model = details.locator(".model-badge__model");
-    await expect(model).toHaveText("claude-opus-4-20250514");
-    const grade = details.locator(".grade-badge");
-    await expect(grade).toBeVisible();
-    await expect(details.locator(".meta-stats")).toBeVisible();
-    expect(await model.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-    // The grade chip's clear side border reaches 1px past its group.
-    expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-    const box = await boxOf(grade);
-    expect(box.x + box.width).toBeLessThanOrEqual(320 - 11);
-    // The details sit closer to the title above than to the actions below.
-    const title = await boxOf(page.locator(".session-breadcrumb .breadcrumb-current"));
-    const name = await boxOf(model);
-    const icon = await boxOf(page.locator(".session-breadcrumb .find-btn svg"));
-    expect(icon.y - (name.y + name.height)).toBeGreaterThan(name.y - (title.y + title.height));
   });
 
   for (const width of [320, 390]) {

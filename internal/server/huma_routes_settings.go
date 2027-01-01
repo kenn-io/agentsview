@@ -131,24 +131,15 @@ func (s *Server) humaGetSettings(
 			Homes:              homes,
 		})
 	}
-	tc := s.cfg.Terminal
-	if tc.Mode == "" {
-		tc.Mode = string(terminalModeAuto)
-	}
 	githubToken := s.cfg.GithubToken
 	resp := settingsResponse{
 		SyncInterval:           s.cfg.SyncInterval.String(),
 		BackgroundSyncInterval: s.cfg.BackgroundSyncInterval.String(),
 		SyncIdleAfter:          s.cfg.SyncIdleAfter.String(),
 
-		AgentDirs:        dirs,
-		SessionProviders: providers,
-		DisabledAgents:   append([]parser.AgentType{}, s.cfg.DisabledAgents...),
-		Terminal: terminalResponse{
-			Mode:       tc.Mode,
-			CustomBin:  tc.CustomBin,
-			CustomArgs: tc.CustomArgs,
-		},
+		AgentDirs:                      dirs,
+		SessionProviders:               providers,
+		DisabledAgents:                 append([]parser.AgentType{}, s.cfg.DisabledAgents...),
 		Host:                           s.cfg.Host,
 		Port:                           s.cfg.Port,
 		ChartPalette:                   s.cfg.ResolvedChartPalette(),
@@ -247,10 +238,6 @@ func (s *Server) humaUpdateSettings(
 				return nil, apiError(http.StatusBadRequest, err.Error())
 			}
 		}
-	}
-	if in.Body.Terminal != nil {
-		return nil, apiError(http.StatusBadRequest,
-			"terminal config must be updated via POST /api/v1/config/terminal")
 	}
 	patch := make(map[string]any)
 	if in.Body.FrictionEnabled != nil {

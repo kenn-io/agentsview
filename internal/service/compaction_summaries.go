@@ -32,6 +32,8 @@ type CompactionSummariesRequest struct {
 	ExcludeLabels    []string `json:"exclude_labels,omitempty"`
 	LatestOnly       bool     `json:"latest_only,omitzero"`
 	MaxBytes         int      `json:"max_bytes,omitzero"`
+	// FinalByteLimit can lower MaxBytes to account for warnings raised during reads.
+	FinalByteLimit func(context.Context) int `json:"-"`
 }
 
 type CompactionSummary struct {
@@ -148,6 +150,9 @@ func compactionSummaries(ctx context.Context, svc SessionService, req Compaction
 		if req.MaxBytes > 0 {
 			budget.record(&out, start, labels)
 		}
+	}
+	if req.FinalByteLimit != nil {
+		budget.maxBytes = min(budget.maxBytes, req.FinalByteLimit(ctx))
 	}
 	budget.finish(&out)
 	return out, nil

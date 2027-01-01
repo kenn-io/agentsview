@@ -186,7 +186,7 @@ func TestFormatContentForExport_FencedCode(t *testing.T) {
 	t.Parallel()
 	input := "Before `inline`\n```js\nconst greeting = `Welcome ${name}`;\n```\nAfter `inline`"
 	want := "Before <code>inline</code>\n<pre><code>const greeting = `Welcome ${name}`;\n</code></pre>\nAfter <code>inline</code>"
-	assert.Equal(t, want, formatContentForExport(input))
+	assert.Equal(t, want, formatContentForExport(input, true))
 }
 
 func TestFormatContentForExport_UnclosedFence(t *testing.T) {
@@ -196,7 +196,7 @@ func TestFormatContentForExport_UnclosedFence(t *testing.T) {
 		{"- item\n  ```js\n  `value`\n- next", "- item\n  <pre><code>`value`\n</code></pre>\n- next"},
 		{"> ```js\n> `value`\n\nafter", "&gt; <pre><code>`value`\n</code></pre>\n\nafter"},
 	} {
-		assert.Equal(t, tt.want, formatContentForExport(tt.input))
+		assert.Equal(t, tt.want, formatContentForExport(tt.input, true))
 	}
 }
 
@@ -204,7 +204,7 @@ func TestFormatContentForExport_ThinkingWithFence(t *testing.T) {
 	t.Parallel()
 	input := "[Thinking]\nplan\n```go\nx := `value`\n```\ndone\n[/Thinking]\nanswer"
 	want := `<div class="thinking-block"><div class="thinking-label">Thinking</div>plan` + "\n<pre><code>x := `value`\n</code></pre>\ndone</div>\nanswer"
-	assert.Equal(t, want, formatContentForExport(input))
+	assert.Equal(t, want, formatContentForExport(input, true))
 }
 
 func TestFormatContentForExport_FenceVariants(t *testing.T) {
@@ -216,7 +216,7 @@ func TestFormatContentForExport_FenceVariants(t *testing.T) {
 		}
 		for _, newline := range []string{"\n", "\r\n"} {
 			input := fence + newline + "`value`" + newline + delim
-			assert.Equal(t, "<pre><code>`value`"+newline+"</code></pre>", formatContentForExport(input))
+			assert.Equal(t, "<pre><code>`value`"+newline+"</code></pre>", formatContentForExport(input, true))
 		}
 	}
 }
@@ -229,7 +229,7 @@ func TestFormatContentForExport_FenceContents(t *testing.T) {
 				t.Parallel()
 				body := "const x = `before " + fence + " after`;" + newline + "[Thinking]plan[/Thinking]" + newline + "[Bash]command" + newline
 				want := "const x = `before " + fence + " after`;" + newline + "[Thinking]plan[/Thinking]" + newline + "[Bash]command" + newline
-				assert.Equal(t, "<pre><code>"+want+"</code></pre>", formatContentForExport(fence+"js"+newline+body+"  "+fence+" "))
+				assert.Equal(t, "<pre><code>"+want+"</code></pre>", formatContentForExport(fence+"js"+newline+body+"  "+fence+" ", true))
 			})
 		}
 	}
@@ -245,7 +245,44 @@ func TestFormatContentForExport_ParsedFences(t *testing.T) {
 		{"[Thinking]\n```\nx\n[/Thinking]", "<div class=\"thinking-block\"><div class=\"thinking-label\">Thinking</div><pre><code>x\n[/Thinking]\n</code></pre></div>"},
 		{"- item\n  ```\n  x\n  ```\n- next", "- item\n  <pre><code>x\n</code></pre>\n- next"},
 	} {
-		assert.Equal(t, tt.want, formatContentForExport(tt.input))
+		assert.Equal(t, tt.want, formatContentForExport(tt.input, true))
+	}
+}
+
+func TestFormatContentForExport_MarkersAtLineStart(t *testing.T) {
+	t.Parallel()
+	for _, prose := range []string{
+		"Our log prints [Thinking] before every reply. Remove that prefix.",
+		"See [Task 12] and [Read more] first.",
+	} {
+		assert.Equal(t, prose, formatContentForExport(prose, true))
+	}
+	legacy := "Intro\n[Thinking]\nplan\n\n[Bash] ls\n\n[Read a.go]\nbody\n\nanswer"
+	want := "Intro\n" + `<div class="thinking-block"><div class="thinking-label">Thinking</div>plan</div>` +
+		`<div class="tool-block">[Bash] ls</div>` +
+		`<div class="tool-block">[Read a.go]` + "\nbody</div>answer"
+	assert.Equal(t, want, formatContentForExport(legacy, true))
+}
+
+func TestGenerateExportHTML_ShowsTypedMarkers(t *testing.T) {
+	t.Parallel()
+	for _, prompt := range []string{
+		"Our log prints [Thinking] before every reply. Remove that prefix.",
+		"[Thinking] is in every reply. Remove it.",
+		"[Thinking]literal[/Thinking] stays",
+		"Do this:\n[Task 12] rename `x`",
+	} {
+		msg := exportUserMsg(0)
+		msg.Content = prompt
+		out := SessionHTML(testSession(), []db.Message{msg})
+		shown := strings.ReplaceAll(prompt, "`x`", "<code>x</code>")
+		assert.Contains(t, out, `<div class="message-content">`+shown+`</div>`)
+		assert.NotContains(t, out, `class="message user focused-hidden"`)
+
+		msg.Role, msg.SourceSubtype = "assistant", parser.SourceSubtypeToolResult
+		out = SessionHTML(testSession(), []db.Message{msg})
+		assert.Contains(t, out, `<div class="message-content">`+shown+`</div>`)
+		assert.NotContains(t, out, `class="message assistant thinking-only`)
 	}
 }
 
@@ -362,7 +399,7 @@ func TestFormatContentForExport_Escaping(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := formatContentForExport(tt.input)
+			got := formatContentForExport(tt.input, true)
 			assertContainsAll(t, got, tt.contains)
 			assertContainsNone(t, got, tt.excludes)
 		})
@@ -505,7 +542,7 @@ func TestGenerateExportHTML_ShowsEachCallTitleOnce(t *testing.T) {
 
 	kept := "Checking.\n```\n[Read: cart.py]\n```\n" +
 		"[Thinking]\n[Read: cart.py]\n[/Thinking]\nSee [Read: cart.py] inline."
-	assert.Contains(t, out, `<div class="message-content">`+formatContentForExport(kept)+
+	assert.Contains(t, out, `<div class="message-content">`+formatContentForExport(kept, true)+
 		`<div class="tool-block tool-call">[Read] cart.py</div>`+
 		`<details class="tool-block tool-call"><summary>[Bash: Run tests]<span class="tool-preview"> $ pytest -q</span></summary>`+
 		`<pre><code>$ pytest -q</code></pre></details>`+
@@ -541,7 +578,7 @@ func TestGenerateExportHTML_MessageTextNeverPlacesToolOutput(t *testing.T) {
 
 	out := SessionHTML(testSession(), msgs)
 
-	assert.Contains(t, out, `<div class="message-content">`+formatContentForExport(content)+
+	assert.Contains(t, out, `<div class="message-content">`+formatContentForExport(content, true)+
 		`<details class="tool-block tool-call"><summary>[find]</summary>`+
 		`<div class="tool-section">Output</div><pre><code>found foo</code></pre></details>`+
 		`<details class="tool-block tool-call"><summary>[Bash]</summary>`+
@@ -1135,13 +1172,36 @@ func TestGenerateExportMarkdown_Structure(t *testing.T) {
 		"# Session: my-project",
 		`<session id="test-id" project="my-project" agent="Claude"`,
 		`<message role="user" ordinal="0"`,
-		"Hello &lt;agent&gt;",
+		"Hello &lt;agent>",
 		`<thinking><![CDATA[` + "\nNeed inspect.\n" + `]]></thinking>`,
 		`<tool_call id="toolu_1" name="Task" category="Task">`,
 		`<arguments><![CDATA[` + "\n{\"prompt\":\"inspect repo\"}\n" + `]]></arguments>`,
 		`<tool_body><![CDATA[` + "\ninspect repo\n" + `]]></tool_body>`,
 		`<tool_result><![CDATA[` + "\ndone\n" + `]]></tool_result>`,
 	})
+}
+
+func TestMarkdownMessageText(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, input, want string }{
+		{"quote and command", "> Don't run `grep \"a\" < app.log > out.txt && echo ok`", "> Don't run `grep \"a\" < app.log > out.txt && echo ok`"},
+		{"not HTML", "p99 <5ms, x < y", "p99 <5ms, x < y"},
+		{"call comparison", "Repeat while len(items)<limit && active", "Repeat while len(items)<limit && active"},
+		{"wrapped tag in quote", "> x <span id=\n> \"y\" style=\"display:none\">", "> x &lt;span id=\n> \"y\" style=\"display:none\">"},
+		{"inline tags", "Vec<T> text<b title=\"`x`\">", "Vec&lt;T> text&lt;b title=\"`x`\">"},
+		{"unfinished block", "> - <style", "> - &lt;style"},
+		{"placeholder", "Run `git checkout <branch>` for <name>", "Run `git checkout <branch>` for &lt;name>"},
+		{"unfinished HTML", "<!-- draft\n<style>", "&lt;!-- draft\n&lt;style>"},
+		{"unpaired backtick", "Press ` here <style>", "Press ` here &lt;style>"},
+		{"multiline inline code", "`first\n<style> last`", "`first\n&lt;style> last`"},
+		{"tilde fence", "~~~\n<name>\n~~~", "~~~\n<name>\n~~~"},
+		{"export tag in code", "`</message>`", "`&lt;/message>`"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, markdownMessageText(tc.input))
+		})
+	}
 }
 
 func TestGenerateExportMarkdown_HookRows(t *testing.T) {
@@ -1153,7 +1213,7 @@ func TestGenerateExportMarkdown_HookRows(t *testing.T) {
 	}
 	out := generateExportMarkdown(session, []db.Message{msg}, MarkdownOptions{})
 	assert.Contains(t, out, `label="Hook output"`)
-	assert.Contains(t, out, "[Thinking]literal &lt;output&gt;[/Thinking]\n[Bash]\necho hook")
+	assert.Contains(t, out, "[Thinking]literal &lt;output>[/Thinking]\n[Bash]\necho hook")
 	assert.NotContains(t, out, "<thinking>")
 }
 
@@ -1519,137 +1579,12 @@ func TestGenerateExportMarkdown_PreservesInlineBracketsInLegacyBodies(t *testing
 
 // --- GitHub API mock tests ---
 
-func TestCreateGist(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name       string
-		respStatus int
-		respBody   string
-		cancelCtx  bool
-		wantErr    string
-		wantID     string
-		wantURL    string
-		wantLogin  string
-	}{
-		{
-			name:       "Success",
-			respStatus: http.StatusCreated,
-			respBody:   `{"id":"abc123","html_url":"https://gist.github.com/abc123","owner":{"login":"testuser"}}`,
-			wantID:     "abc123",
-			wantURL:    "https://gist.github.com/abc123",
-			wantLogin:  "testuser",
-		},
-		{
-			name:       "APIError",
-			respStatus: http.StatusUnprocessableEntity,
-			respBody:   `{"message":"Validation Failed"}`,
-			wantErr:    "422",
-		},
-		{
-			name:       "MalformedJSON",
-			respStatus: http.StatusOK,
-			respBody:   "not json",
-			wantErr:    "parsing",
-		},
-		{
-			name:       "MissingFields",
-			respStatus: http.StatusCreated,
-			respBody:   `{}`,
-		},
-		{
-			name:       "ContextCancelled",
-			respStatus: http.StatusOK,
-			respBody:   "",
-			cancelCtx:  true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			ts := stubServer(t, http.MethodPost, "tok", tt.respStatus, tt.respBody)
-			defer ts.Close()
-
-			ctx := t.Context()
-			if tt.cancelCtx {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithCancel(ctx)
-				cancel()
-			}
-
-			got, err := createGistWithURL(
-				ctx, ts.URL, "tok", "f.html", "desc", "content", true,
-			)
-
-			if tt.cancelCtx {
-				assertContextCancelled(t, err)
-				return
-			}
-
-			if tt.wantErr != "" {
-				assertErrorContains(t, err, tt.wantErr)
-				return
-			}
-			require.NoError(t, err)
-
-			assert.Equal(t, tt.wantID, got.ID)
-			assert.Equal(t, tt.wantURL, got.HTMLURL)
-			assert.Equal(t, tt.wantLogin, got.Owner.Login)
-		})
-	}
-}
-
-func TestCreateGistVisibility(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		public bool
-	}{
-		{name: "Public", public: true},
-		{name: "Secret", public: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			var payload struct {
-				Public bool `json:"public"`
-			}
-			ts := httptest.NewServer(http.HandlerFunc(
-				func(w http.ResponseWriter, r *http.Request) {
-					assert.NoError(t,
-						json.UnmarshalRead(r.Body, &payload))
-					w.WriteHeader(http.StatusCreated)
-					w.Write([]byte(`{"id":"abc123",` +
-						`"html_url":"https://gist.github.com/abc123",` +
-						`"owner":{"login":"testuser"}}`))
-				},
-			))
-			defer ts.Close()
-
-			_, err := createGistWithURL(
-				t.Context(), ts.URL,
-				"tok", "f.html", "desc", "content", tt.public,
-			)
-			require.NoError(t, err)
-			assert.Equal(t, tt.public, payload.Public)
-		})
-	}
-}
-
 func TestResolveGitHubToken(t *testing.T) {
-	originalGhAuthTokenOutput := ghAuthTokenOutput
-	t.Cleanup(func() { ghAuthTokenOutput = originalGhAuthTokenOutput })
-
 	tests := []struct {
 		name       string
 		local      bool
 		configured string
 		env        string
-		ghOutput   string
-		ghErr      error
 		want       string
 	}{
 		{
@@ -1657,59 +1592,37 @@ func TestResolveGitHubToken(t *testing.T) {
 			local:      true,
 			configured: " saved-token ",
 			env:        "env-token",
-			ghOutput:   "gh-token\n",
 			want:       "saved-token",
 		},
 		{
-			name:     "EnvFallback",
-			local:    true,
-			env:      " env-token ",
-			ghOutput: "gh-token\n",
-			want:     "env-token",
-		},
-		{
-			name:     "GitHubCLIFallback",
-			local:    true,
-			ghOutput: "gh-token\n",
-			want:     "gh-token",
+			name:  "EnvFallback",
+			local: true,
+			env:   " env-token ",
+			want:  "env-token",
 		},
 		{
 			name:  "MissingSources",
 			local: true,
-			ghErr: errors.New("gh missing"),
 			want:  "",
 		},
 		{
 			name:       "ConfiguredTokenAllowedForRemoteCaller",
 			configured: " saved-token ",
 			env:        "env-token",
-			ghOutput:   "gh-token\n",
 			want:       "saved-token",
 		},
 		{
-			name:     "EnvFallbackDeniedForRemoteCaller",
-			env:      " env-token ",
-			ghOutput: "gh-token\n",
-			want:     "",
-		},
-		{
-			name:     "GitHubCLIFallbackDeniedForRemoteCaller",
-			ghOutput: "gh-token\n",
-			want:     "",
+			name: "EnvFallbackDeniedForRemoteCaller",
+			env:  " env-token ",
+			want: "",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("AGENTSVIEW_GITHUB_TOKEN", tt.env)
-			ghAuthTokenOutput = func(context.Context, string) ([]byte, error) {
-				if tt.ghErr != nil {
-					return nil, tt.ghErr
-				}
-				return []byte(tt.ghOutput), nil
-			}
 
-			got := ResolveGitHubToken(t.Context(), tt.configured, "github.com", tt.local)
+			got := ResolveGitHubToken(tt.configured, tt.local)
 
 			assert.Equal(t, tt.want, got)
 		})
@@ -2077,7 +1990,7 @@ func TestGenerateExportMarkdown_BashExplanation(t *testing.T) {
 			}}}}
 			out := generateExportMarkdown(testSession(), msgs, MarkdownOptions{})
 			assert.Contains(t, out, "<tool_body><![CDATA[\n$ "+tc.cmd+"\n]]></tool_body>")
-			assert.Contains(t, out, "\n"+tc.text+"\n</message>")
+			assert.Contains(t, out, "\n\n"+tc.text+"\n\n</message>")
 			if tc.text != "done" {
 				assert.Equal(t, 1, strings.Count(out, "\npwd\n"))
 				assert.Equal(t, 1, strings.Count(out, tc.text))
@@ -2098,7 +2011,9 @@ func TestGenerateExportMarkdown_SeparateSkills(t *testing.T) {
 	assert.Contains(t, out, `<skill name="review"><![CDATA[
 Review changes.
 ]]></skill>
+
 Remember the deadline.
+
 <skill name="check"><![CDATA[
 Check results.
 ]]></skill>`)

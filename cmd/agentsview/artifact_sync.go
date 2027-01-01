@@ -138,7 +138,7 @@ func newDaemonArtifactExchangeRunner(
 		if engine == nil {
 			err = work()
 		} else {
-			err = engine.RunExclusiveFlushed(ctx, work)
+			err = engine.RunExclusiveFlushed(ctx, "artifact_folder_sync", work)
 		}
 		if result.ImportedSessions > 0 && emitter != nil {
 			emitter.Emit("sessions")

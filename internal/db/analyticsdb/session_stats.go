@@ -1448,6 +1448,13 @@ func accumulateAdoption(ctx context.Context, reader db.MessageRowsQuerier, sessi
 	return rows.Err()
 }
 
+func (store *Analytics) outcomeCache() *git.Cache {
+	if store.ReadOnly() {
+		return git.NewReadOnlyCache(store.Reader())
+	}
+	return git.NewCache(store.Reader(), store.BeginCacheWrite)
+}
+
 // computeOutcomeStats populates stats.OutcomeStats by discovering the git
 // repositories enclosing session cwds in the window and aggregating
 // author-filtered commit activity across them. Output stays nil when no
@@ -1495,18 +1502,7 @@ func (store *Analytics) computeOutcomeStats(
 	// Git and GitHub include the upper bound at second precision; stats
 	// windows exclude it. Keep the last whole second strictly before to.
 	until := to.Add(-time.Nanosecond).UTC().Format(time.RFC3339)
-	var cache *git.Cache
-	// Snapshot the writer pool once: CloseWriter can nil it concurrently for a
-	// worker maintenance pass, so a check-then-load would hand git.NewCache a nil
-	// *sql.DB and panic on first use. Compaction reopens the pool before its
-	// rollback window closes, so writerClosed remains the authority even when the
-	// snapshot is non-nil. Fall back to the read-only cache while either barrier
-	// is active so analytics never persists git stats that a rollback can discard.
-	if writer := store.RawWriter(); !store.ReadOnly() && !store.WriterClosed() && writer != nil {
-		cache = git.NewCache(writer)
-	} else {
-		cache = git.NewReadOnlyCache(store.RawReader())
-	}
+	cache := store.outcomeCache()
 	out := &StatsOutcomeStats{}
 	contributed := false
 	seen := make(map[string]struct{})

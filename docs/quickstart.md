@@ -426,8 +426,8 @@ Once AgentsView is running, the web UI gives you:
 - **Analytics.** Explore activity heatmaps, tool usage, and velocity charts.
 - **Activity reporting.** Track concurrency, agent-minutes, cost, and session
   rows.
-- **Session export.** Export to standalone HTML, markdown export links for agent
-  handoff, or GitHub Gist.
+- **Session export.** Export to standalone HTML or markdown export links for
+  agent handoff.
 
 For navigation and resume controls, see the [Usage Guide](/docs/usage/). To
 correct project assignments, see the [Data page](/docs/data/) and its opt-in

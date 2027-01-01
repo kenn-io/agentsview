@@ -2,7 +2,6 @@ package rebuilddb
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -77,29 +76,6 @@ func assetReferenceDigest(ref string) (string, string, bool) {
 		return "", "", false
 	}
 	return assets.NameDigest(strings.TrimPrefix(ref, "asset://"))
-}
-
-// removeUnreferencedAssets keeps any asset name mentioned in stored content.
-// The caller holds db.Mu and the archive write lock.
-func (store *Rebuild) removeUnreferencedAssets(ctx context.Context) error {
-	directory := store.AssetsDir()
-	if directory == "" {
-		return nil
-	}
-	entries, err := os.ReadDir(directory)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	candidates := make(map[string]bool)
-	for _, entry := range entries {
-		if _, _, valid := db.AssetImageDigest("asset://" + entry.Name()); valid && !entry.IsDir() {
-			candidates[entry.Name()] = true
-		}
-	}
-	return store.RemoveUnreferencedAssetFiles(ctx, candidates)
 }
 
 // AssetReferenceTimes returns the newest reference time for each stored image.

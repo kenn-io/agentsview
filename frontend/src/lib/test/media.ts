@@ -2,6 +2,7 @@
 export function matchesWidth(query: string, width: number): boolean {
   const min = /min-width:\s*(\d+)px/.exec(query);
   const max = /max-width:\s*(\d+)px/.exec(query);
+  if (!min && !max) return false;
   return (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
 }
 

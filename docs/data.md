@@ -276,18 +276,23 @@ If an asset write fails during ingestion or copied-session resync, AgentsView
 keeps the original inline content. Restore access to the asset directory, then
 move the images again from Settings or with `db migrate --images`. A failed
 database transaction can leave complete unreferenced assets on disk, and a retry
-reuses matching files. Unreferenced assets aren't cleaned up automatically
-unless `assets_max_mb` is set; over the cap, they're deleted first. Both CLI
-image commands report sessions committed before a later failure.
+reuses matching files. Both CLI image commands report sessions committed before
+a later failure.
+
+AgentsView removes unused image files after you permanently delete sessions,
+empty the trash, strip images, or rebuild the archive with
+[`archive_content`](/docs/configuration/#archive-content) set to `"transcripts"`
+or `"usage"`. It keeps files that any remaining session still references,
+including sessions in the trash.
 
 To limit the image files in `assets/`, set `assets_max_mb` in `config.toml` and
 restart the daemon. The default, `0`, disables the limit. Whatever limit you
 set, AgentsView does not count or delete tool-result images stored in the
 database under the default `tool_result_images = "keep"`. When image bytes
-exceed the limit, AgentsView deletes images whose newest referencing message is
-oldest until usage is at most 90% of the limit; an image reused by a newer
-message is kept as new. Because the daemon checks once a minute, usage can
-exceed the limit between checks.
+exceed the limit, AgentsView deletes unused images first. It then removes images
+in order of their most recent reference, oldest first, until usage is at most
+90% of the limit. Because the daemon checks once a minute, usage can exceed the
+limit between checks.
 
 Deleted images show `[image unavailable]`, while their text remains, and empty
 markers left for deleted images do not count toward the limit. A sync or resync
