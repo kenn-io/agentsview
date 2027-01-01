@@ -1,7 +1,7 @@
 {
   "version": 294,
   "bump": true,
-  "digest": "8cf22e4e9af4b2fc1eb047d2afbd74d10404d55623658ec4e9a736071f99ca9f",
+  "digest": "553f4e21faa7794cee5ae43e475d96c490c0133d3214ab921f07b43c1ce2b0c8",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -313,7 +313,7 @@
       "encoded-cwd/session-image.jsonl": "ba0a61c1474187f3b8b92db565c025f4d84b8c68c2d9013b7aff774a90f4300c",
       "encoded-cwd/session-provider-error.jsonl": "b911be1c186181e44d17befaec7f5ccf5fe249706de5d06b217e113d4ea30337",
       "encoded-cwd/session-skill.jsonl": "94022b15530e29e16e88c5c663478d2223b91e1c59f82cf9f0c675b9c23111b7",
-      "encoded-cwd/session-summaries.jsonl": "b078f59cb0e0c7695fefbb1056aba86f41b06af282ea3f8aeb250caaa9bf1e5f"
+      "encoded-cwd/session-summaries.jsonl": "d5042c9853ecf366b8e2380f40b1c095f2910a4bb96fbcd6e00fac5ff9a6dd74"
     },
     "pi-roam": {
       "default/workers/01a2a8b5-9759-7720-8710-bd6a984e29f6/store.sqlite": "5c11349dac4b83a01f296f294492f70ae09c59ebcb6e7dd5abe03660d7d9e90a"

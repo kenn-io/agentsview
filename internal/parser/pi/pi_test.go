@@ -2139,25 +2139,34 @@ func TestParsePiSession_CountsCompactionSummaryAndToolUsage(t *testing.T) {
 			assert.Equal(t, "m", msg.Model)
 		}
 	}
-	assert.Equal(t, int64(92000), input)
-	assert.Equal(t, int64(1_000_000), cost)
+	assert.Equal(t, int64(62000), input)
+	assert.Equal(t, int64(750_000), cost)
+	// A tool reports all its model calls together.
+	require.Len(t, sess.UsageEvents, 1)
+	tool := sess.UsageEvents[0]
+	assert.Equal(t, "session", tool.Source)
+	assert.Nil(t, tool.MessageOrdinal, "the price for one long prompt must not apply")
+	assert.Equal(t, "m", tool.Model)
+	assert.Equal(t, 30000, tool.InputTokens)
+	assert.Equal(t, 10, tool.OutputTokens)
+	assert.Equal(t, int64(250_000), tool.Cost.Microdollars)
+	assert.Equal(t, "2026-12-14T10:00:03Z", tool.OccurredAt)
 	assert.Equal(t, 40, sess.TotalOutputTokens)
 	assert.Equal(t, 2, sess.UserMessageCount)
 
-	require.Len(t, msgs, 7)
-	assert.True(t, msgs[3].IsSystem, "the usage of a tool result is a hidden row")
+	require.Len(t, msgs, 6)
 	require.Len(t, msgs[2].ToolResults, 1)
-	assert.True(t, msgs[4].IsCompactBoundary)
-	assert.Equal(t, "so far", msgs[4].Content)
-	assert.False(t, msgs[4].HasContextTokens)
-	assert.True(t, msgs[5].IsSystem)
-	assert.Equal(t, msgs[4].SourceUUID, msgs[6].SourceParentUUID)
+	assert.True(t, msgs[3].IsCompactBoundary)
+	assert.Equal(t, "so far", msgs[3].Content)
+	assert.False(t, msgs[3].HasContextTokens)
+	assert.True(t, msgs[4].IsSystem)
+	assert.Equal(t, msgs[3].SourceUUID, msgs[5].SourceParentUUID)
 
 	// pi-subagents names the child's own session file, which counts itself.
 	ownSession := strings.Replace(content, `"isError":false,`,
 		`"isError":false,"details":{"results":[{"agent":"a"},{"sessionFile":"/work/child/session.jsonl"}]},`, 1)
 	require.NotEqual(t, content, ownSession)
-	sess, msgs = runPiParserTest(t, ownSession)
-	assert.Len(t, msgs, 6)
+	sess, _ = runPiParserTest(t, ownSession)
+	assert.Empty(t, sess.UsageEvents)
 	assert.Equal(t, 30, sess.TotalOutputTokens)
 }

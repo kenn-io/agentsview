@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/timeutil"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 var errNotPiSession = errors.New("not a pi session")
@@ -119,6 +120,7 @@ func parsePiLikeSessionContext(
 		currentModel  string
 		currentEffort string
 		assistantByID map[string]int
+		toolUsage     []parser.ParsedUsageEvent
 	)
 	assistantByID = make(map[string]int)
 	// Pi emits metadata rows that stay in the tree, so bridge them to the
@@ -228,9 +230,8 @@ func parsePiLikeSessionContext(
 					if usage, ok := parsePiUsage(
 						line, gjson.Get(line, "message.usage"), currentModel,
 						ordinal, entryID, sourceParentUUID,
-					); ok {
-						messages = append(messages, usage)
-						ordinal++
+					); ok && !inherited(usage.Timestamp) {
+						toolUsage = append(toolUsage, piToolUsageTotal(usage))
 					}
 				}
 
@@ -448,8 +449,35 @@ func parsePiLikeSessionContext(
 	}
 
 	parser.AccumulateMessageTokenUsage(sess, messages)
+	for i := range toolUsage {
+		toolUsage[i].SessionID = sess.ID
+		sess.TotalOutputTokens += toolUsage[i].OutputTokens
+		sess.HasTotalOutputTokens = true
+	}
+	sess.UsageEvents = toolUsage
 
 	return sess, messages, nil
+}
+
+// piToolUsageTotal turns the usage of a tool result into a session total. A tool
+// returns the combined usage of all its model calls, so the price for one long
+// prompt and the token limit of one request do not apply.
+func piToolUsageTotal(usage parser.ParsedMessage) parser.ParsedUsageEvent {
+	tokens := usagefacts.ParseUncappedTokenUsage(string(usage.TokenUsage))
+	event := parser.ParsedUsageEvent{
+		Source:                   "session",
+		Model:                    usage.Model,
+		InputTokens:              int(tokens.InputTokens),
+		OutputTokens:             int(tokens.OutputTokens),
+		CacheReadInputTokens:     int(tokens.CacheReadTokens),
+		CacheCreationInputTokens: int(tokens.CacheCreationTokens),
+		OccurredAt:               parser.TimeString(usage.Timestamp, time.Time{}),
+		DedupKey:                 fmt.Sprintf("pi:tool:%s:%d", usage.SourceUUID, usage.Ordinal),
+	}
+	if cost, ok := usage.RecordedCost(); ok {
+		event.Cost, event.CostStatus, event.CostSource = &cost, usagefacts.CostStatusRecorded, "pi-tool"
+	}
+	return event
 }
 
 // isStepCodeChildSessionID reports whether a StepCode header ID belongs to a

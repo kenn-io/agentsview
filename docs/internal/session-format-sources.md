@@ -4740,11 +4740,14 @@ schemas keep their existing ordering behavior.
   [Pi's totals](https://github.com/earendil-works/pi/blob/0e3a2b51a152dfcd348be1abfb057ecfe44f9ac8/packages/coding-agent/src/core/usage-totals.ts#L66-L83)
   include `usage` on `compaction` and `branch_summary` entries and on tool
   results. None names a model, so Agentsview uses the session's current one
-  and Pi's recorded cost. A compaction keeps its usage on its own row; the
-  other two become hidden usage-only rows. Tool results are read for Pi only,
-  because Prime Agent already adds child usage to a reply. A result with a
-  `details.results[].sessionFile`, as pi-subagents writes, is left out: that
-  child has its own session.
+  and Pi's recorded cost. A compaction keeps its usage on its own row, and a
+  branch summary becomes a hidden usage-only row. Pi asks tools to return the
+  [combined usage](https://github.com/earendil-works/pi/blob/0e3a2b51a152dfcd348be1abfb057ecfe44f9ac8/packages/coding-agent/docs/extensions.md)
+  of their model calls, so that is a session total. In a fork whose parent
+  file is gone, the totals of copied tool results count again. Tool results
+  are read for Pi only, because Prime Agent already adds child usage to a
+  reply. A result with a `details.results[].sessionFile`, as pi-subagents
+  writes, is left out: that child has its own session.
 
 - **Reasoning effort:** Assistant messages store the Pi thinking level as
   `message.thinkingLevel`, written since Pi v0.99.0 (2026-09-29, upstream

@@ -32,7 +32,8 @@ func TestTokenCountUpgradeReparsesInPlace(t *testing.T) {
 	}{
 		{
 			parser.AgentPi, "encoded-cwd/session-summaries.jsonl", "pi:summaries",
-			`DELETE FROM messages WHERE is_system=1 AND is_compact_boundary=0;
+			`DELETE FROM usage_events;
+			DELETE FROM messages WHERE is_system=1 AND is_compact_boundary=0;
 			UPDATE messages SET ordinal=3, token_usage='', model='', output_tokens=0, has_output_tokens=0 WHERE is_compact_boundary=1;
 			UPDATE sessions SET total_output_tokens=10, message_count=3`,
 			40, 92000,
