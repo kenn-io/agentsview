@@ -319,6 +319,13 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) []Usag
 	if len(prior) == 0 {
 		return nil
 	}
+	if len(live) == 0 {
+		kept := slices.Clone(prior)
+		for i := range kept {
+			kept[i].ID, kept[i].SessionID = 0, copyID
+		}
+		return kept
+	}
 	type keyedValue struct {
 		value    usageEventValueKey
 		dedupKey string
