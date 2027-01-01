@@ -27,6 +27,19 @@ func TestRenderMarkdownMasksSecrets(t *testing.T) {
 	assert.NotContains(t, md, "QUJDREVGR0hJSktM")
 }
 
+func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
+	key := "AKIA9X8W7V6U5T4S3R2Q"
+	// Legacy v11 frustration entries were cut at 200 runes without TruncatedMarker.
+	plainBody := strings.Repeat("x", 190) + " " + key[:9]
+	backtickBody := "`cmd` " + strings.Repeat("y", 184) + " " + key[:9]
+	md := "# Friction Log — 2026-09-15\n\n## Frustration\n\n" +
+		"- `agent:claude` `s1` — `" + plainBody + "`\n" +
+		"- `agent:claude` `s2` — `` " + backtickBody + " ``\n"
+	got := RedactMarkdown(md)
+	assert.NotContains(t, got, key[4:9], "historical frustration Markdown must not expose truncated key body")
+	assert.Equal(t, 2, strings.Count(got, "AKIA…"))
+}
+
 func TestCode(t *testing.T) {
 	for _, tt := range []struct {
 		name string

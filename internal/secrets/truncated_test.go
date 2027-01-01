@@ -84,6 +84,36 @@ func TestRedactTruncated(t *testing.T) {
 				in:   "first AKIA9X8W7V6U5T4S3R2Q second AKIA1Z2Y3",
 				want: "first AKIA…3R2Q second AKIA…",
 			},
+			{
+				name: "ansi color immediately before truncated aws key",
+				in:   "auth failed \x1b[31mAKIA9X8W7",
+				want: "auth failed \x1b[31mAKIA…",
+			},
+			{
+				name: "ansi color splitting truncated aws key",
+				in:   "auth failed \x1b[31mAKIA\x1b[0m9X8W7",
+				want: "auth failed \x1b[31mAKIA…",
+			},
+			{
+				name: "ansi reset after truncated aws key",
+				in:   "auth failed \x1b[31mAKIA9X8W7\x1b[0m",
+				want: "auth failed \x1b[31mAKIA…",
+			},
+			{
+				name: "json-escaped ansi before truncated github pat",
+				in:   `{"err":"\u001b[31mghp_AbCdE`,
+				want: `{"err":"\u001b[31mghp_…`,
+			},
+			{
+				name: "ansi colored assignment value",
+				in:   "export \x1b[36mtoken\x1b[0m=\x1b[32mx9K2mP7q1a",
+				want: "export \x1b[36mtoken\x1b[0m=\x1b[32m…",
+			},
+			{
+				name: "truncated npm token with mixed body",
+				in:   "auth npm_Ab3Cd5Ef7",
+				want: "auth npm_…",
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
@@ -105,6 +135,9 @@ func TestRedactTruncated(t *testing.T) {
 			"deploy push --token-file /etc/secrets/token.txt",
 			"config publickey=abc12345",
 			"deploy push --password --verbose",
+			"[friction/error] Bash: failed while using a bearer token",
+			"[friction/error] Bash: failed to download the npm_package",
+			"[friction/error] Bash: could not read from hf_cache",
 		} {
 			assert.Equal(t, in, RedactTruncated(in))
 		}

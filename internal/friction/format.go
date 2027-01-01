@@ -65,18 +65,72 @@ func RedactTitle(title string) string {
 }
 
 // RedactMarkdown redacts a rendered Friction Log Markdown document, including
-// any partial secret standing immediately before a TruncatedMarker in a legacy
-// digest.
+// any partial secret standing immediately before a TruncatedMarker or at the
+// end of a 200-rune legacy Frustration or Workaround line.
 func RedactMarkdown(md string) string {
-	if !strings.Contains(md, TruncatedMarker) {
-		return secrets.Redact(md)
+	lines := strings.Split(md, "\n")
+	var section string
+	for i, line := range lines {
+		if strings.HasPrefix(line, "## ") {
+			section = strings.TrimSpace(line)
+			continue
+		}
+		if strings.Contains(line, TruncatedMarker) {
+			parts := strings.Split(line, TruncatedMarker)
+			for j := range len(parts) - 1 {
+				parts[j] = secrets.RedactTruncated(parts[j])
+			}
+			line = strings.Join(parts, TruncatedMarker)
+		}
+		switch section {
+		case "## Frustration":
+			line = redactTruncatedMarkdownCodeSpan(line, " — ", frustrationTextRunes)
+		case "## Workarounds":
+			line = redactTruncatedMarkdownCodeSpan(line, ": ", workaroundContextRunes)
+		}
+		lines[i] = line
 	}
-	parts := strings.Split(md, TruncatedMarker)
-	for i := range len(parts) - 1 {
-		parts[i] = secrets.RedactTruncated(parts[i])
+	return secrets.Redact(strings.Join(lines, "\n"))
+}
+
+// redactTruncatedMarkdownCodeSpan masks a partial credential at the end of the
+// trailing backtick-fenced code span on a Friction Log bullet line when that
+// span reached the detector's truncation limit (e.g. v11 frustration entries
+// cut at 200 runes without TruncatedMarker).
+func redactTruncatedMarkdownCodeSpan(line, sep string, minRunes int) string {
+	if !strings.HasPrefix(line, "- ") || !strings.HasSuffix(line, "`") {
+		return line
 	}
-	parts[len(parts)-1] = secrets.Redact(parts[len(parts)-1])
-	return strings.Join(parts, TruncatedMarker)
+	closeStart := len(line)
+	for closeStart > 0 && line[closeStart-1] == '`' {
+		closeStart--
+	}
+	fence := line[closeStart:]
+	sepIdx := strings.Index(line[:closeStart], sep+fence)
+	if sepIdx < 0 {
+		return line
+	}
+	contentStart := sepIdx + len(sep) + len(fence)
+	if contentStart >= closeStart {
+		return line
+	}
+	inner := line[contentStart:closeStart]
+	padded := len(inner) >= 2 && inner[0] == ' ' && inner[len(inner)-1] == ' '
+	body := inner
+	if padded {
+		body = inner[1 : len(inner)-1]
+	}
+	if utf8.RuneCountInString(body) < minRunes {
+		return line
+	}
+	masked := secrets.RedactTruncated(body)
+	if masked == body {
+		return line
+	}
+	if padded {
+		masked = " " + masked + " "
+	}
+	return line[:contentStart] + masked + fence
 }
 
 // PythonRepr approximates Python repr() for a string: single quotes;

@@ -555,9 +555,9 @@ func TestReadOnlyMixedVersionCatchUpMasksLegacyFindings(t *testing.T) {
 
 	fullKey := "AKIA9X8W7V6U5T4S3R2Q"
 	cutKey := "AKIA7M6N5B4V3C2X1Z9W"
-	// Legacy v11 error finding with an unmasked key AND a second key crossing
-	// the 500-rune truncation limit.
-	v11Text := "auth failed with " + fullKey + " " + strings.Repeat("z", 455) + " " + cutKey[:9] + friction.TruncatedMarker
+	// Legacy v11 error finding with an unmasked key AND an ANSI-colored key
+	// crossing the 500-rune truncation limit.
+	v11Text := "auth failed with " + fullKey + " " + strings.Repeat("z", 450) + " \x1b[31m" + cutKey[:9] + friction.TruncatedMarker
 	v11Finding := finding("s-v11", friction.KindError, "error", v11Text, "", "Bash", 0, 0)
 	v11Finding.RulesVersion = "friction-v11"
 

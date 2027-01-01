@@ -6,9 +6,10 @@ import (
 )
 
 type truncatedPrefixRule struct {
-	re         *regexp.Regexp
-	prefix     string
-	allowUnder bool // allow '_' immediately before prefix (e.g. aws_AKIA…)
+	re            *regexp.Regexp
+	prefix        string
+	allowUnder    bool // allow '_' immediately before prefix (e.g. aws_AKIA…)
+	needMixedBody bool // require uppercase or digit so prose like npm_package stays unmasked
 }
 
 var (
@@ -28,10 +29,10 @@ var (
 		{re: regexp.MustCompile(`(sk-admin-)[0-9A-Za-z_\-]+$`), prefix: "sk-admin-"},
 		{re: regexp.MustCompile(`(sk-proj-)[0-9A-Za-z_\-]+$`), prefix: "sk-proj-"},
 		{re: regexp.MustCompile(`(glpat-)[0-9A-Za-z_\-]+$`), prefix: "glpat-"},
-		{re: regexp.MustCompile(`(npm_)[0-9A-Za-z]+$`), prefix: "npm_"},
+		{re: regexp.MustCompile(`(npm_)[0-9A-Za-z]+$`), prefix: "npm_", needMixedBody: true},
 		{re: regexp.MustCompile(`(pypi-AgEIcHlwaS5vcmcC)[0-9A-Za-z_\-]*$`), prefix: "pypi-AgEIcHlwaS5vcmcC"},
 		{re: regexp.MustCompile(`(pypi-)[0-9A-Za-z_\-]+$`), prefix: "pypi-"},
-		{re: regexp.MustCompile(`(hf_)[0-9A-Za-z]+$`), prefix: "hf_"},
+		{re: regexp.MustCompile(`(hf_)[0-9A-Za-z]+$`), prefix: "hf_", needMixedBody: true},
 		{re: regexp.MustCompile(`(SG\.)[0-9A-Za-z_\-\.]+$`), prefix: "SG."},
 		{re: regexp.MustCompile(`(github_pat_)[0-9A-Za-z_]+$`), prefix: "github_pat_"},
 		{re: regexp.MustCompile(`(ghp_)[0-9A-Za-z]+$`), prefix: "ghp_"},
@@ -60,9 +61,31 @@ func redactTruncatedTail(s string) string {
 	if s == "" {
 		return s
 	}
+	if firstANSIOffset(s) < 0 {
+		start, rep, ok := redactTruncatedTailSpan(s)
+		if !ok {
+			return s
+		}
+		return s[:start] + rep
+	}
+	// Strip raw and JSON-escaped ANSI CSI escapes before checking the cut tail
+	// so color codes before, inside, or after a partial credential do not break
+	// word boundaries or split the token, then map the start offset back to s.
+	stripped, origPos := stripANSI(s)
+	if len(origPos) == 0 {
+		return s
+	}
+	start, rep, ok := redactTruncatedTailSpan(stripped)
+	if !ok || start >= len(origPos) {
+		return s
+	}
+	return s[:origPos[start]] + rep
+}
+
+func redactTruncatedTailSpan(s string) (int, string, bool) {
 	if strings.Contains(s, "-----BEGIN ") {
 		if loc := truncatedPEMRe.FindStringIndex(s); loc != nil {
-			return s[:loc[0]] + "[redacted private key block]"
+			return loc[0], "[redacted private key block]", true
 		}
 	}
 	for _, pr := range truncatedPrefixRules {
@@ -84,12 +107,16 @@ func redactTruncatedTail(s string) string {
 				continue
 			}
 		}
-		return s[:start] + pr.prefix + "…"
+		if pr.needMixedBody && !hasUpperOrDigit(s[start+len(pr.prefix):]) {
+			continue
+		}
+		return start, pr.prefix + "…", true
 	}
 	if loc := truncatedBearerRe.FindStringSubmatchIndex(s); loc != nil {
 		val := s[loc[2]:loc[3]]
-		if !strings.HasPrefix(val, "-") && !strings.ContainsAny(val, "…•") {
-			return s[:loc[2]] + "…"
+		if !strings.HasPrefix(val, "-") && !strings.ContainsAny(val, "…•") &&
+			(hasUpperOrDigit(val) || strings.ContainsAny(val, "+/=.~")) {
+			return loc[2], "…", true
 		}
 	}
 	if strings.Contains(s, "://") {
@@ -97,17 +124,28 @@ func redactTruncatedTail(s string) string {
 			user := s[loc[2]:loc[3]]
 			pass := s[loc[4]:loc[5]]
 			if !strings.ContainsAny(pass, "…•") && (user == "" || !allDigits(pass) || len(pass) > 5) {
-				return s[:loc[4]] + "…"
+				return loc[4], "…", true
 			}
 		}
 	}
-	return redactTruncatedCredentialTail(s)
+	return redactTruncatedCredentialTailSpan(s)
 }
 
-// redactTruncatedCredentialTail masks a cut-off value at the end of s when it
-// stands immediately after a credential-named assignment key (token=, api_key:,
-// "password": ") or a space-separated CLI credential flag (--token, --password).
-func redactTruncatedCredentialTail(s string) string {
+func hasUpperOrDigit(s string) bool {
+	for i := range len(s) {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			return true
+		}
+	}
+	return false
+}
+
+// redactTruncatedCredentialTailSpan masks a cut-off value at the end of s when
+// it stands immediately after a credential-named assignment key (token=,
+// api_key:, "password": ") or a space-separated CLI credential flag (--token,
+// --password).
+func redactTruncatedCredentialTailSpan(s string) (int, string, bool) {
 	// Walk backwards over the trailing token until whitespace or a structural
 	// delimiter. Stop early if an already-masked span is encountered.
 	i := len(s)
@@ -120,7 +158,7 @@ func redactTruncatedCredentialTail(s string) string {
 			val := s[i:]
 			if val != "" && !strings.HasPrefix(val, "-") && !strings.ContainsAny(val, "…•") && !isNonSecretPathOrURL(val) {
 				if key := assignmentKey(s, i); namesCredentialValue(key, false) {
-					return s[:i] + "…"
+					return i, "…", true
 				}
 			}
 		}
@@ -128,15 +166,15 @@ func redactTruncatedCredentialTail(s string) string {
 	}
 	val := s[i:]
 	if val == "" || strings.HasPrefix(val, "-") || strings.ContainsAny(val, "…•") || isNonSecretPathOrURL(val) {
-		return s
+		return 0, "", false
 	}
 	if key := assignmentKey(s, i); namesCredentialValue(key, false) {
-		return s[:i] + "…"
+		return i, "…", true
 	}
 	if hasPrecedingCredentialFlag(s, i) {
-		return s[:i] + "…"
+		return i, "…", true
 	}
-	return s
+	return 0, "", false
 }
 
 func hasPrecedingCredentialFlag(s string, valStart int) bool {
