@@ -367,7 +367,7 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string) []Usag
 			}
 			liveKey := live[idx].DedupKey
 			if ev.DedupKey != "" && liveKey != "" && ev.DedupKey != liveKey &&
-				!(isPositionalDedupKey(ev.DedupKey) && isPositionalDedupKey(liveKey)) {
+				(!isPositionalDedupKey(ev.DedupKey) || !isPositionalDedupKey(liveKey)) {
 				continue
 			}
 			liveUsed[idx] = true
