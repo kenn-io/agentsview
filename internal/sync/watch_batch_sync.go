@@ -107,14 +107,21 @@ func (e *missingSourceCheckError) Error() string {
 
 func (e *missingSourceCheckError) Unwrap() error { return e.cause }
 
-// failedBatchRetryPaths returns the paths a failed batch still has to sync.
-// After a missingSourceCheckError only the missing files are left. Retrying the
-// saved ones would parse and rewrite them again for as long as the check fails.
-func failedBatchRetryPaths(err error, paths []string) []string {
-	if check, ok := errors.AsType[*missingSourceCheckError](err); ok {
-		paths = check.paths
+// failedPathsError attaches the work left after the batch's paths failed to
+// sync. After a missingSourceCheckError only the missing files are left.
+// Retrying the saved ones would parse and rewrite them again for as long as the
+// check fails.
+func (p watchBatchPlan) failedPathsError(err error) error {
+	retry := filewatch.WatchBatch{FullSync: p.full, LostEvents: p.lostEvents, Reasons: p.reasons}
+	if !p.full {
+		paths := p.paths
+		if check, ok := errors.AsType[*missingSourceCheckError](err); ok {
+			paths = check.paths
+		}
+		retry.Paths = slices.Clone(paths)
+		retry.ReconcileRoots = slices.Clone(p.reconcileRoots)
 	}
-	return append([]string(nil), paths...)
+	return &filewatch.BatchError{Cause: err, Retry: retry}
 }
 
 func watchBatchReconciliationError(
@@ -342,14 +349,7 @@ func ApplyWatchBatch(
 	if len(plan.paths) > 0 {
 		if err := engine.SyncPathsContext(ctx, plan.paths); err != nil {
 			if !filewatch.IsDeferOnly(err) {
-				retry := filewatch.WatchBatch{FullSync: plan.full, LostEvents: plan.lostEvents, Reasons: plan.reasons}
-				if !plan.full {
-					retry.Paths = failedBatchRetryPaths(err, plan.paths)
-					retry.ReconcileRoots = append(
-						[]string(nil), plan.reconcileRoots...,
-					)
-				}
-				return &filewatch.BatchError{Cause: err, Retry: retry}
+				return plan.failedPathsError(err)
 			}
 			pathErr := watchBatchReconciliationError(
 				err, plan.paths, nil, plan.full, plan.lostEvents, plan.reasons,
@@ -493,14 +493,7 @@ func (e *Engine) applyWatchBatchLocked(
 		changed = changed || pathStats.hasSessionChanges() || tombstoned > 0
 		if pathErr != nil {
 			if !filewatch.IsDeferOnly(pathErr) {
-				retry := filewatch.WatchBatch{FullSync: plan.full, LostEvents: plan.lostEvents, Reasons: plan.reasons}
-				if !plan.full {
-					retry.Paths = failedBatchRetryPaths(pathErr, plan.paths)
-					retry.ReconcileRoots = append(
-						[]string(nil), plan.reconcileRoots...,
-					)
-				}
-				return stats, changed, &filewatch.BatchError{Cause: pathErr, Retry: retry}
+				return stats, changed, plan.failedPathsError(pathErr)
 			}
 			pathPhaseErr = watchBatchReconciliationError(
 				pathErr, plan.paths, nil, plan.full, plan.lostEvents, plan.reasons,
