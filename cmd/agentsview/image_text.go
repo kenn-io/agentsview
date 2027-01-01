@@ -134,7 +134,7 @@ func (r *imageTextRuntime) SetPaused(paused bool) error {
 	r.paused = paused
 	if paused {
 		r.cancel()
-		r.manager.ResetTiming()
+		r.manager.Pause()
 	} else if r.scheduler != nil {
 		// TriggerNow waits for the pass, which belongs to the daemon scheduler.
 		go func() { _ = r.scheduler.TriggerNow("image-text") }()

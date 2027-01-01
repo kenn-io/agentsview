@@ -3452,6 +3452,7 @@
   "settings_screenshots_downloaded_tiny": "이 컴퓨터에 이미 있음. NVIDIA 카드나 Apple 실리콘이 없으면 더 빠른 리더를 사용합니다. 작은 글자와 ID를 놓칠 수 있습니다.",
   "settings_screenshots_downloading": "다운로드 중, 약 {size}",
   "settings_screenshots_scanning": "스크린샷을 찾는 중",
+  "settings_screenshots_failed": "마지막 시도 실패({time}): {error}",
   "settings_screenshots_left": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

@@ -3452,6 +3452,7 @@
   "settings_screenshots_downloaded_tiny": "已在此電腦上。沒有 NVIDIA 顯示卡或 Apple 晶片時，會使用更快的讀取器。它可能漏掉小字和 ID。",
   "settings_screenshots_downloading": "正在下載，約 {size}",
   "settings_screenshots_scanning": "正在尋找螢幕截圖",
+  "settings_screenshots_failed": "上次嘗試失敗（{time}）：{error}",
   "settings_screenshots_left": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

@@ -3557,6 +3557,7 @@
   "settings_screenshots_downloaded_tiny": "Déjà sur cet ordinateur. Sans carte NVIDIA ni puce Apple, un lecteur plus rapide est utilisé. Il peut manquer les petits caractères et les identifiants.",
   "settings_screenshots_downloading": "Téléchargement, environ {size}",
   "settings_screenshots_scanning": "Recherche des captures d’écran",
+  "settings_screenshots_failed": "Échec de la dernière tentative à {time} : {error}",
   "settings_screenshots_left": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

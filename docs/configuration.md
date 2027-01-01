@@ -3506,7 +3506,9 @@ A screenshot whose image file is missing or damaged, such as one deleted under
 `assets_max_mb`, stays in that count, and AgentsView keeps retrying it until the
 file is restored.
 
-If the count stops falling while the computer is plugged in, check `debug.log` for the reason.
+If the reader fails, **Settings → Screenshot search** shows when it last failed and why. The message clears when a read succeeds, no screenshots remain, or you pause reading.
+
+If the count stops falling while the computer is plugged in and Settings shows no error, check `debug.log` for the reason.
 
 **Pause** cancels the scan or current request. The interrupted screenshot can
 be read later. Reading stays paused across restarts until you select **Resume**.

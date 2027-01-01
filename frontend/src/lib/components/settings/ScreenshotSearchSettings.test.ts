@@ -64,6 +64,17 @@ describe("ScreenshotSearchSettings", () => {
 
   const on = { enabled: true, left: 1240 };
 
+  it("shows the failed attempt in local time until reading recovers", async () => {
+    const at = new Date(2026, 4, 7, 15, 12).toISOString();
+    await show(status({ ...on, last_failure: { at, message: "Download failed" } }));
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Last try failed at 3:12 PM: Download failed",
+    );
+    get.mockResolvedValue(status({ ...on, left: 1239 }));
+    await settle(5000);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it.each([
     {
       name: "off with GLM-OCR",
@@ -178,6 +189,12 @@ describe("ScreenshotSearchSettings", () => {
     expect(document.querySelector("fieldset")?.disabled).toBe(false);
     expect(screen.getByRole("alert").textContent).toBe("saving screenshot search settings");
     expect(chip()).toBe("On");
+
+    const at = new Date().toISOString();
+    get.mockResolvedValue(status({ ...on, last_failure: { at, message: "Download failed" } }));
+    await settle(5000);
+    expect(screen.getByText("saving screenshot search settings")).toBeTruthy();
+    expect(screen.getByText(/Last try failed at .*: Download failed/)).toBeTruthy();
   });
 
   it.each([

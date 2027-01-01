@@ -230,6 +230,14 @@ func TestLocalImageTextInstallRecovery(t *testing.T) {
 		return "", errors.New("endpoint unavailable")
 	}
 	require.NoError(t, m.Run(ctx))
+	status, err = m.Status(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastFailure)
+	require.Contains(t, status.LastFailure.Message, "endpoint unavailable")
+	m.Pause()
+	status, err = m.Status(ctx)
+	require.NoError(t, err)
+	require.Nil(t, status.LastFailure)
 	r.endpoint = func(context.Context, embedlocal.Options) (string, error) {
 		return "", &embedlocal.RestartRequiredError{PID: 1732}
 	}

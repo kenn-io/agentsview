@@ -3521,6 +3521,7 @@
   "settings_screenshots_downloaded_tiny": "Artıq bu kompüterdədir. NVIDIA kartı və ya Apple silicon olmadıqda daha sürətli oxuyucu istifadə olunur. O, kiçik mətni və ID-ləri qaçıra bilər.",
   "settings_screenshots_downloading": "Yüklənir, təxminən {size}",
   "settings_screenshots_scanning": "Ekran şəkilləri axtarılır",
+  "settings_screenshots_failed": "Son cəhd uğursuz oldu ({time}): {error}",
   "settings_screenshots_left": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],

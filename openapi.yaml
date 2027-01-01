@@ -6370,6 +6370,8 @@ components:
         eta_milliseconds:
           format: int64
           type: integer
+        last_failure:
+          $ref: "#/components/schemas/ImagetextReadFailure"
         left:
           format: int64
           type: integer
@@ -6388,6 +6390,18 @@ components:
         - scanning
         - left
         - eta_milliseconds
+      type: object
+    ImagetextReadFailure:
+      additionalProperties: false
+      properties:
+        at:
+          format: date-time
+          type: string
+        message:
+          type: string
+      required:
+        - at
+        - message
       type: object
     ImportPathRequest:
       additionalProperties: false
