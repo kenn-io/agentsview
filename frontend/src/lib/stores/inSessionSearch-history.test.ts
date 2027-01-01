@@ -23,6 +23,7 @@ function setup() {
     loading: false,
     hasOlder: false,
     loadingOlder: false,
+    reloading: false,
     historyComplete: false,
     ensureHistoryLoaded: load,
     ensureOrdinalLoaded: vi.fn(async () => {}),

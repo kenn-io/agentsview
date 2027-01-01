@@ -29,6 +29,7 @@ export interface SearchMessageSource {
   loading: boolean;
   hasOlder: boolean;
   loadingOlder: boolean;
+  reloading: boolean;
   historyComplete: boolean;
   ensureHistoryLoaded(): Promise<void>;
   ensureOrdinalLoaded(ordinal: number): Promise<void>;
@@ -116,7 +117,8 @@ export class InSessionSearchStore {
     this.isOpen &&
       (this.source.loading ||
         this.source.loadingOlder ||
-        (this.historyIncomplete && !this.historyError)),
+        (this.historyIncomplete && !this.historyError) ||
+        (this.total === 0 && this.source.reloading)),
   );
   resolvedCurrent: Match | null = $derived(
     resolveSearchMatch(

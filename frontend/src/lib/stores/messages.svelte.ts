@@ -65,7 +65,7 @@ export class MessagesStore {
    * Revision of the first page in the last accepted load or refresh. Null until the first page lands.
    */
   loadedRevision: string | null = $state(null);
-  private reloading: boolean = $state(false);
+  reloading: boolean = $state(false);
   // The last fully loaded transcript. While a load replaces messages, the
   // header models come from here so they do not flicker. Keeping messages,
   // not a computed winner, lets the grouped model follow an alias map that

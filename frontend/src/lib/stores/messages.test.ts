@@ -1,5 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
+import { describe, it, expect, vi, beforeEach, onTestFinished } from "vite-plus/test";
 import { messages } from "./messages.svelte.js";
+import { InSessionSearchStore } from "./inSessionSearch.svelte.js";
+import { reactiveView } from "./__fixtures__/search-state.svelte.js";
 import { modelAliases } from "./modelAliases.svelte.js";
 import { readProgress } from "./read-progress.svelte.js";
 import { parseContent } from "../utils/content-parser.js";
@@ -315,6 +317,35 @@ describe("MessagesStore", () => {
     expect(messages.messages).toHaveLength(1500);
     expect(messages.loadError).toBeNull();
     expect(messages.activeSessionToken).toBe("rev-1");
+  });
+
+  it("shows find as loading, not as having no results, while a reread runs", async () => {
+    await setupSession("s1", 1, [makeMessage(0)]);
+    const view = reactiveView({
+      selectedOrdinal: null,
+      sortNewestFirst: false,
+      selectOrdinal: vi.fn(),
+      setFollowLatest: vi.fn(),
+    });
+    const search = new InSessionSearchStore(messages, view);
+    onTestFinished(() => search.destroy());
+    search.open();
+    search.query = "edited";
+    await vi.waitFor(() => expect(search.isActive).toBe(true));
+    expect(search.loadingHistory).toBe(false);
+
+    const read = createDeferred<MessagesResponse>();
+    api.getSession.mockResolvedValue(makeSession("s1", 2));
+    api.getMessages.mockReturnValue(read.promise);
+    const reread = messages.reload();
+    await vi.waitFor(() => expect(api.getMessages).toHaveBeenCalledTimes(2));
+    expect(search.total).toBe(0);
+    expect(search.loadingHistory).toBe(true);
+
+    read.resolve(makeMessagesResponse([{ ...makeMessage(0), content: "edited" }, makeMessage(1)]));
+    await reread;
+    await vi.waitFor(() => expect(search.total).toBe(1));
+    expect(search.loadingHistory).toBe(false);
   });
 
   it("keeps a partial first-load failure through session search until Retry reloads", async () => {
