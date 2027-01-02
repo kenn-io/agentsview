@@ -993,7 +993,11 @@ func (db *DB) writeOneSessionBatchTx(
 			)
 		}
 	}
-	if !isReplacedSessionCopyID(write.Session.ID) {
+	isCopy, err := isReplacedSessionCopyTx(ctx, tx, write.Session.ID)
+	if err != nil {
+		return 0, err
+	}
+	if !isCopy {
 		changedCopies, err := db.reconcileReplacedFamilyTx(ctx, tx, write.Session.ID)
 		if err != nil {
 			return 0, err

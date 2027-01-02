@@ -372,10 +372,27 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 			return err
 		}
 	}
+	var reconciledCopies []string
+	isCopy, err := isReplacedSessionCopyTx(ctx, tx, sessionID)
+	if err != nil {
+		return err
+	}
+	if !isCopy {
+		reconciledCopies, err = db.reconcileReplacedFamilyTx(ctx, tx, sessionID)
+		if err != nil {
+			return err
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if len(reconciledCopies) > 0 {
+		db.NotifyUsageSessions(reconciledCopies)
+	}
+	return nil
 }
 
 func (db *DB) replaceSessionContentStaged(
@@ -667,7 +684,11 @@ func (db *DB) replaceSessionContentStaged(
 		}
 	}
 	var reconciledCopies []string
-	if !isReplacedSessionCopyID(sessionID) {
+	isCopy, err := isReplacedSessionCopyTx(ctx, tx, sessionID)
+	if err != nil {
+		return err
+	}
+	if !isCopy {
 		reconciledCopies, err = db.reconcileReplacedFamilyTx(ctx, tx, sessionID)
 		if err != nil {
 			return err

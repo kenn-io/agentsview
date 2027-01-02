@@ -61,7 +61,16 @@ func (p *gptmeProvider) parseSession(
 			continue
 		}
 
-		role := gjson.Get(line, "role").Str
+		roleField := gjson.Get(line, "role")
+		if roleField.Type != gjson.String {
+			malformedLines++
+			continue
+		}
+		role := roleField.Str
+		if role != "user" && role != "assistant" && role != "system" {
+			malformedLines++
+			continue
+		}
 		ts := parser.ParseHermesTimestamp(strings.Replace(gjson.Get(line, "timestamp").Str, " ", "T", 1))
 		if !ts.IsZero() {
 			if startedAt.IsZero() {

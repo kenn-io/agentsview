@@ -3931,14 +3931,20 @@ func (db *DB) deleteSessionsTx(ctx context.Context, tx *sql.Tx, where string, ar
 	}
 	affectedFamilies := make([]string, 0, len(ids))
 	for _, id := range ids {
+		isLegacyCopy, err := isReplacedSessionCopyTx(ctx, tx, id)
+		if err != nil {
+			return 0, nil, err
+		}
 		liveID, hadProv, err := deleteReplacedCopyProvenanceTx(ctx, tx, id)
 		if err != nil {
 			return 0, nil, err
 		}
 		if hadProv && liveID != "" {
 			affectedFamilies = append(affectedFamilies, liveID)
-		} else if base, ok := replacedSessionBaseID(id); ok {
-			affectedFamilies = append(affectedFamilies, base)
+		} else if isLegacyCopy {
+			if base, ok := replacedSessionBaseID(id); ok {
+				affectedFamilies = append(affectedFamilies, base)
+			}
 		} else {
 			affectedFamilies = append(affectedFamilies, id)
 		}

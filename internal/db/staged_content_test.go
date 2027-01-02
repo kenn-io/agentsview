@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -604,6 +605,35 @@ func TestWriteSessionBatchStagedPreservesLostPinsInTrash(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, copyEvents, 1)
 	assert.Equal(t, "turn-2", copyEvents[0].DedupKey)
+
+	// Re-publishing the exact same live transcript with updated usage events
+	// takes the unchanged-content metadata shortcut and must still reconcile
+	// restored copies while preserving live message IDs and transcript revision.
+	beforeLiveMsgs, err := database.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, beforeLiveMsgs, 1)
+	var beforeRev int64
+	require.NoError(t, database.Reader().QueryRow(ctx, `SELECT transcript_revision FROM sessions WHERE id = ?`, sessionID).Scan(&beforeRev))
+
+	unchangedUsageWrite := rewoundWrite
+	unchangedUsageWrite.Session.TotalOutputTokens = 300
+	unchangedUsageWrite.UsageEvents = append(slices.Clone(rewoundWrite.UsageEvents), db.UsageEvent{
+		Source: "codex", Model: "gpt-5", DedupKey: "turn-2",
+		InputTokens: 2000, OutputTokens: 200, OccurredAt: "2026-10-05T10:01:00Z",
+	})
+	require.NoError(t, database.WriteSessionBatchStaged(ctx, unchangedUsageWrite, coretest.NewScratchStagedResults(t), map[string]bool{}, nil))
+
+	afterLiveMsgs, err := database.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, afterLiveMsgs, 1)
+	assert.Equal(t, beforeLiveMsgs[0].ID, afterLiveMsgs[0].ID)
+	var afterRev int64
+	require.NoError(t, database.Reader().QueryRow(ctx, `SELECT transcript_revision FROM sessions WHERE id = ?`, sessionID).Scan(&afterRev))
+	assert.Equal(t, beforeRev, afterRev)
+
+	copyEvents, err = usagedb.New(database).GetUsageEvents(ctx, copyID)
+	require.NoError(t, err)
+	assert.Empty(t, copyEvents, "unchanged-content staged usage update must reconcile restored copies")
 }
 
 func TestWriteSessionBatchStagedPreservesPinDroppedByImagePromptDuplicate(t *testing.T) {

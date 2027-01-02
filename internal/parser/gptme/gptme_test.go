@@ -307,12 +307,18 @@ func TestGptmeProviderCountsNullAndNonObjectLinesAsMalformed(t *testing.T) {
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
 	require.NoError(t, os.WriteFile(
 		filepath.Join(sessionDir, "conversation.jsonl"),
-		[]byte(`{"role":"user","content":"hi","timestamp":"2026-10-20T10:00:00.000000"}
+		[]byte(`{"role":"system","content":"injected","hide":true,"timestamp":"2026-10-20T09:59:59.000000"}
+{"role":"user","content":"hi","timestamp":"2026-10-20T10:00:00.000000"}
 
+{"role":"assistant","content":"","timestamp":"2026-10-20T10:00:00.500000"}
 {"role":"assistant","content":"hello","timestamp":"2026-10-20T10:00:01.000000"}
 null
 123
 []
+{}
+{"content":"missing role"}
+{"role":123,"content":"non-string role"}
+{"role":"corrupt","content":"unknown role"}
 `),
 		0o600,
 	))
@@ -335,6 +341,6 @@ null
 	require.NoError(t, err)
 	require.Len(t, outcome.Results, 1)
 	assert.Len(t, outcome.Results[0].Result.Messages, 2)
-	assert.Equal(t, 3, outcome.Results[0].Result.Session.MalformedLines,
-		"null, scalar, and array JSONL records must increment MalformedLines while blank lines are ignored")
+	assert.Equal(t, 7, outcome.Results[0].Result.Session.MalformedLines,
+		"null, scalar, array, and invalid-role objects must increment MalformedLines while blank lines, hidden system rows, and empty content are ignored")
 }

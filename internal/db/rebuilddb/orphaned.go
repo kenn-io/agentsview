@@ -3330,9 +3330,13 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 		ctx, tx, "messages", "source_uuid",
 	)
 	if hasSourceUUID {
+		usageTurnGlob := db.UsageTurnIdentityPrefix + "%"
 		// Visit saved pins before their source messages. With populated
 		// archive statistics, SQLite can otherwise check UUID uniqueness
 		// for every unpinned message, even when there are no pins.
+		// Exclude generated usage-turn identities so usage-only -> full
+		// rebuilds always enforce non-empty content checks in
+		// copyUnmatchedPolicyAndUnchangedPinsTx.
 		if _, err := tx.ExecContext(ctx, `
 			INSERT OR IGNORE INTO main.pinned_messages
 				(session_id, message_id, ordinal, note, created_at)
@@ -3348,6 +3352,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 				ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
 				AND new_m.source_uuid = old_m.source_uuid
 			WHERE old_m.source_uuid != ''
+			AND old_m.source_uuid NOT LIKE ?
 			AND (
 				SELECT COUNT(*) FROM main.messages x
 				WHERE x.session_id = new_m.session_id
@@ -3357,7 +3362,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 				SELECT COUNT(*) FROM old_db.messages y
 				WHERE y.session_id = old_m.session_id
 				AND y.source_uuid = old_m.source_uuid
-			) = 1`); err != nil {
+			) = 1`, usageTurnGlob); err != nil {
 			return fmt.Errorf(
 				"copying pinned messages by source uuid: %w", err,
 			)
@@ -3374,6 +3379,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 	// uuid was unique the source_uuid pass already restored the
 	// same row and INSERT OR IGNORE dedupes.
 	if hasSourceUUID {
+		usageTurnGlob := db.UsageTurnIdentityPrefix + "%"
 		if _, err := tx.ExecContext(ctx, `
 			INSERT OR IGNORE INTO main.pinned_messages
 				(session_id, message_id, ordinal, note, created_at)
@@ -3391,6 +3397,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 				AND new_m.role = old_m.role
 				AND new_m.content = old_m.content
 			WHERE old_m.source_uuid != ''
+			AND old_m.source_uuid NOT LIKE ?
 			AND (
 				SELECT COUNT(*) FROM old_db.messages y
 				WHERE y.session_id = old_m.session_id
@@ -3418,7 +3425,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 				AND x2.role = old_m.role
 				AND x2.content = old_m.content
 				AND x2.ordinal <= new_m.ordinal
-			)`); err != nil {
+			)`, usageTurnGlob); err != nil {
 			return fmt.Errorf(
 				"copying duplicated-uuid pinned messages: %w", err,
 			)
@@ -3721,45 +3728,59 @@ func copyUndatedLegacyRebuiltPinsTx(
 		if err != nil {
 			return fmt.Errorf("loading rebuilt messages for undated pins %s: %w", newSID, err)
 		}
-		oldByOrd := make(map[int]msgRow, len(oldMsgs))
-		for _, m := range oldMsgs {
-			oldByOrd[m.ordinal] = m
+		type strictKey struct {
+			ordinary   bool
+			role       string
+			content    string
+			prevDigest string
 		}
+		type bypassKey struct {
+			ordinary bool
+			role     string
+			content  string
+		}
+		type oldCountRank struct {
+			count int
+			rank  int
+		}
+		oldStrictCounts := make(map[strictKey]int, len(oldMsgs))
+		for _, m := range oldMsgs {
+			oldStrictCounts[strictKey{m.ordinary, m.role, m.content, m.prevDigest}]++
+		}
+		oldStrictSeen := make(map[strictKey]int, len(oldStrictCounts))
+		oldInfoByOrd := make(map[int]oldCountRank, len(oldMsgs))
+		oldPrevByOrd := make(map[int]string, len(oldMsgs))
+		for _, m := range oldMsgs {
+			k := strictKey{m.ordinary, m.role, m.content, m.prevDigest}
+			oldStrictSeen[k]++
+			oldInfoByOrd[m.ordinal] = oldCountRank{count: oldStrictCounts[k], rank: oldStrictSeen[k]}
+			oldPrevByOrd[m.ordinal] = m.prevDigest
+		}
+		newStrict := make(map[strictKey][]msgRow, len(newMsgs))
+		newBypass := make(map[bypassKey][]msgRow)
+		for _, m := range newMsgs {
+			k := strictKey{m.ordinary, m.role, m.content, m.prevDigest}
+			newStrict[k] = append(newStrict[k], m)
+			if m.bypass {
+				bk := bypassKey{m.ordinary, m.role, m.content}
+				newBypass[bk] = append(newBypass[bk], m)
+			}
+		}
+
 		for _, u := range group {
-			om, ok := oldByOrd[u.ordinal]
-			if !ok {
+			info, ok := oldInfoByOrd[u.ordinal]
+			if !ok || info.count == 0 || info.rank == 0 {
 				continue
 			}
-			var oldCount, oldRank int
-			for _, m := range oldMsgs {
-				if m.ordinary == u.ordinary && m.role == u.role && m.content == u.content && m.prevDigest == om.prevDigest {
-					oldCount++
-					if m.ordinal <= u.ordinal {
-						oldRank++
-					}
-				}
-			}
-			if oldCount == 0 || oldRank == 0 {
-				continue
-			}
-			var strictMatches []msgRow
-			for _, m := range newMsgs {
-				if m.ordinary == u.ordinary && m.role == u.role && m.content == u.content && m.prevDigest == om.prevDigest {
-					strictMatches = append(strictMatches, m)
-				}
-			}
+			prevDigest := oldPrevByOrd[u.ordinal]
 			var target *msgRow
-			if len(strictMatches) == oldCount && oldRank <= len(strictMatches) {
-				target = &strictMatches[oldRank-1]
+			strictMatches := newStrict[strictKey{u.ordinary, u.role, u.content, prevDigest}]
+			if len(strictMatches) == info.count && info.rank <= len(strictMatches) {
+				target = &strictMatches[info.rank-1]
 			} else {
-				var bypassMatches []msgRow
-				for _, m := range newMsgs {
-					if m.ordinary == u.ordinary && m.role == u.role && m.content == u.content && m.bypass {
-						bypassMatches = append(bypassMatches, m)
-					}
-				}
-				if len(bypassMatches) == oldCount && oldRank <= len(bypassMatches) {
-					target = &bypassMatches[oldRank-1]
+				bypassMatches := newBypass[bypassKey{u.ordinary, u.role, u.content}]
+				if len(bypassMatches) == info.count && info.rank <= len(bypassMatches) {
+					target = &bypassMatches[info.rank-1]
 				}
 			}
 			if target == nil {
@@ -3871,10 +3892,14 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 	targetUsageOnly := store.UsageOnlyStorage()
 
 	isEligible := func(u unmatchedPin) bool {
-		if db.IsUsageTurnIdentity(u.sourceUUID) && salt != "" {
-			return true
+		if db.IsUsageTurnIdentity(u.sourceUUID) {
+			return targetUsageOnly || salt != ""
 		}
 		if u.sourceUUID == "" && salt != "" && targetUsageOnly {
+			return true
+		}
+		if u.sourceUUID == "" && u.timestamp != "" &&
+			((targetUsageOnly && u.content != "") || (!targetUsageOnly && u.content == "")) {
 			return true
 		}
 		if u.oldAgent == string(parser.AgentGptme) &&
@@ -4009,22 +4034,64 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 		if err != nil {
 			return fmt.Errorf("loading rebuilt messages for %s: %w", newSID, err)
 		}
+		type derivedKey struct {
+			uuid     string
+			role     string
+			ordinary int
+		}
+		type oldDerivedEntry struct {
+			uuid  string
+			count int
+			rank  int
+		}
+		msgOrdinary := func(m db.Message) int {
+			if !m.IsSystem || m.SourceSubtype == parser.SourceSubtypeWithdrawn {
+				return 1
+			}
+			return 0
+		}
+
+		newByOrd := make(map[int]*db.Message, len(newMsgs))
+		newUsageTurnByKey := make(map[derivedKey][]db.Message)
+		newHasUsageTurn := false
+		for k := range newMsgs {
+			m := &newMsgs[k]
+			newByOrd[m.Ordinal] = m
+			if db.IsUsageTurnIdentity(m.SourceUUID) {
+				newHasUsageTurn = true
+				dk := derivedKey{m.SourceUUID, m.Role, msgOrdinary(*m)}
+				newUsageTurnByKey[dk] = append(newUsageTurnByKey[dk], *m)
+			}
+		}
+
 		var (
-			newDerived      []db.Message
-			newDerivedReady bool
-			oldMsgs         []db.Message
-			oldMsgsReady    bool
-			oldDerived      []db.Message
-			oldDerivedReady bool
+			newDerivedByKey      map[derivedKey][]db.Message
+			newDerivedByKeyReady bool
+			oldMsgs              []db.Message
+			oldMsgsReady         bool
+			oldUsageTurnByOrd    map[int]oldDerivedEntry
+			oldUsageTurnReady    bool
+			oldDerivedByOrd      map[int]oldDerivedEntry
+			oldDerivedByOrdReady bool
 		)
-		getNewDerived := func() []db.Message {
-			if !newDerivedReady {
-				newDerivedReady = true
-				if salt != "" {
-					newDerived = db.PrepareUsageTurnIdentities(newMsgs, newSID, salt)
+		getNewDerivedByKey := func() map[derivedKey][]db.Message {
+			if !newDerivedByKeyReady {
+				newDerivedByKeyReady = true
+				if targetUsageOnly {
+					newDerivedByKey = newUsageTurnByKey
+				} else if salt != "" {
+					derived := db.PrepareUsageTurnIdentities(newMsgs, newSID, salt)
+					newDerivedByKey = make(map[derivedKey][]db.Message)
+					for k, dm := range derived {
+						if dm.SourceUUID == "" || newMsgs[k].Content == "" {
+							continue
+						}
+						dk := derivedKey{dm.SourceUUID, dm.Role, msgOrdinary(dm)}
+						newDerivedByKey[dk] = append(newDerivedByKey[dk], newMsgs[k])
+					}
 				}
 			}
-			return newDerived
+			return newDerivedByKey
 		}
 		getOldMsgs := func() ([]db.Message, error) {
 			if !oldMsgsReady {
@@ -4037,25 +4104,70 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 			}
 			return oldMsgs, nil
 		}
-		getOldDerived := func() ([]db.Message, error) {
-			if !oldDerivedReady {
+		getOldUsageTurnByOrd := func() (map[int]oldDerivedEntry, error) {
+			if !oldUsageTurnReady {
+				om, lerr := getOldMsgs()
+				if lerr != nil {
+					return nil, lerr
+				}
+				counts := make(map[derivedKey]int)
+				for _, m := range om {
+					if !db.IsUsageTurnIdentity(m.SourceUUID) {
+						continue
+					}
+					counts[derivedKey{m.SourceUUID, m.Role, msgOrdinary(m)}]++
+				}
+				seen := make(map[derivedKey]int, len(counts))
+				oldUsageTurnByOrd = make(map[int]oldDerivedEntry, len(om))
+				for _, m := range om {
+					if !db.IsUsageTurnIdentity(m.SourceUUID) {
+						continue
+					}
+					dk := derivedKey{m.SourceUUID, m.Role, msgOrdinary(m)}
+					seen[dk]++
+					oldUsageTurnByOrd[m.Ordinal] = oldDerivedEntry{
+						uuid:  m.SourceUUID,
+						count: counts[dk],
+						rank:  seen[dk],
+					}
+				}
+				oldUsageTurnReady = true
+			}
+			return oldUsageTurnByOrd, nil
+		}
+		getOldDerivedByOrd := func() (map[int]oldDerivedEntry, error) {
+			if !oldDerivedByOrdReady {
 				om, lerr := getOldMsgs()
 				if lerr != nil {
 					return nil, lerr
 				}
 				if salt != "" {
-					oldDerived = db.PrepareUsageTurnIdentities(om, newSID, salt)
+					od := db.PrepareUsageTurnIdentities(om, newSID, salt)
+					counts := make(map[derivedKey]int)
+					for _, m := range od {
+						if !db.IsUsageTurnIdentity(m.SourceUUID) {
+							continue
+						}
+						counts[derivedKey{m.SourceUUID, m.Role, msgOrdinary(m)}]++
+					}
+					seen := make(map[derivedKey]int, len(counts))
+					oldDerivedByOrd = make(map[int]oldDerivedEntry, len(od))
+					for _, m := range od {
+						if !db.IsUsageTurnIdentity(m.SourceUUID) {
+							continue
+						}
+						dk := derivedKey{m.SourceUUID, m.Role, msgOrdinary(m)}
+						seen[dk]++
+						oldDerivedByOrd[m.Ordinal] = oldDerivedEntry{
+							uuid:  m.SourceUUID,
+							count: counts[dk],
+							rank:  seen[dk],
+						}
+					}
 				}
-				oldDerivedReady = true
+				oldDerivedByOrdReady = true
 			}
-			return oldDerived, nil
-		}
-		newHasUsageTurn := false
-		for _, m := range newMsgs {
-			if db.IsUsageTurnIdentity(m.SourceUUID) {
-				newHasUsageTurn = true
-				break
-			}
+			return oldDerivedByOrd, nil
 		}
 
 		for _, u := range group {
@@ -4065,40 +4177,24 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 			unchanged := u.oldFileHash != "" && u.oldFileHash == u.newFileHash &&
 				(!hasMessageCount || u.oldMessageCount == u.newMessageCount)
 
-			// Branch 1a: usage-only -> full policy switch (or any rebuild where
-			// the prior pin carried a derived usage-turn identity). Never fall
-			// through to blind ordinal matching or blank historical stubs.
+			// Branch 1a: usage-only -> full policy switch or usage-only ->
+			// usage-only rebuild where the prior pin carried a derived
+			// usage-turn identity. Never fall through to blind ordinal matching
+			// or blank historical stubs in full-text mode.
 			if db.IsUsageTurnIdentity(u.sourceUUID) {
-				if salt == "" {
+				if !targetUsageOnly && salt == "" {
 					continue
 				}
-				derived := getNewDerived()
-				var matches []db.Message
-				for k, dm := range derived {
-					if dm.SourceUUID == u.sourceUUID && dm.Role == u.role && newMsgs[k].Content != "" {
-						ordFlag := 0
-						if !dm.IsSystem || dm.SourceSubtype == parser.SourceSubtypeWithdrawn {
-							ordFlag = 1
-						}
-						if ordFlag == u.ordinary {
-							matches = append(matches, newMsgs[k])
-						}
-					}
-				}
+				matches := getNewDerivedByKey()[derivedKey{u.sourceUUID, u.role, u.ordinary}]
 				if len(matches) > 0 {
-					var oldCount, oldRank int
-					if err := tx.QueryRowContext(ctx, `
-						SELECT
-							COUNT(*),
-							SUM(CASE WHEN ordinal <= ? THEN 1 ELSE 0 END)
-						FROM old_db.messages
-						WHERE session_id = ? AND source_uuid = ?`,
-						u.ordinal, u.oldSessionID, u.sourceUUID,
-					).Scan(&oldCount, &oldRank); err != nil {
+					oldIdx, err := getOldUsageTurnByOrd()
+					if err != nil {
 						return fmt.Errorf("counting prior usage-turn identity for %s: %w", u.oldSessionID, err)
 					}
-					if len(matches) == oldCount && oldRank >= 1 && oldRank <= len(matches) {
-						target := matches[oldRank-1]
+					entry, ok := oldIdx[u.ordinal]
+					if ok && ((entry.count == 1 && len(matches) == 1) ||
+						(len(matches) == entry.count && entry.rank >= 1 && entry.rank <= len(matches))) {
+						target := matches[entry.rank-1]
 						if err := insertPin(newSID, target.ID, target.Ordinal, u.note, u.createdAt); err != nil {
 							return fmt.Errorf("copying usage-turn pin for %s: %w", newSID, err)
 						}
@@ -4107,47 +4203,18 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 				continue
 			}
 
-			// Branch 1b: full -> usage-only policy switch (independent of
-			// source-hash or message-count equality so appended turns and
-			// surviving post-compaction replies keep their live pins).
+			// Branch 1b: full -> usage-only policy switch for undated turns
+			// (independent of source-hash or message-count equality so appended
+			// turns and surviving post-compaction replies keep their live pins).
 			if u.sourceUUID == "" && newHasUsageTurn && salt != "" {
-				od, err := getOldDerived()
+				odIdx, err := getOldDerivedByOrd()
 				if err != nil {
 					return fmt.Errorf("deriving prior usage-turn identity for %s: %w", oldSID, err)
 				}
-				var wantUUID string
-				for _, m := range od {
-					if m.Ordinal == u.ordinal {
-						wantUUID = m.SourceUUID
-						break
-					}
-				}
-				if db.IsUsageTurnIdentity(wantUUID) {
-					var oldCount, oldRank int
-					for _, m := range od {
-						ordFlag := 0
-						if !m.IsSystem || m.SourceSubtype == parser.SourceSubtypeWithdrawn {
-							ordFlag = 1
-						}
-						if m.SourceUUID == wantUUID && m.Role == u.role && ordFlag == u.ordinary {
-							oldCount++
-							if m.Ordinal <= u.ordinal {
-								oldRank++
-							}
-						}
-					}
-					var matches []db.Message
-					for _, m := range newMsgs {
-						ordFlag := 0
-						if !m.IsSystem || m.SourceSubtype == parser.SourceSubtypeWithdrawn {
-							ordFlag = 1
-						}
-						if m.SourceUUID == wantUUID && m.Role == u.role && ordFlag == u.ordinary {
-							matches = append(matches, m)
-						}
-					}
-					if len(matches) > 0 && ((oldCount == 1 && len(matches) == 1) || (len(matches) == oldCount && oldRank >= 1 && oldRank <= len(matches))) {
-						target := matches[oldRank-1]
+				if entry, ok := odIdx[u.ordinal]; ok && db.IsUsageTurnIdentity(entry.uuid) {
+					matches := newUsageTurnByKey[derivedKey{entry.uuid, u.role, u.ordinary}]
+					if len(matches) > 0 && ((entry.count == 1 && len(matches) == 1) || (len(matches) == entry.count && entry.rank >= 1 && entry.rank <= len(matches))) {
+						target := matches[entry.rank-1]
 						if err := insertPin(newSID, target.ID, target.Ordinal, u.note, u.createdAt); err != nil {
 							return fmt.Errorf("copying full-to-usage-only pin for %s: %w", newSID, err)
 						}
@@ -4157,25 +4224,14 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 			}
 
 			// Branch 1c: gptme v261->262 timezone upgrade (both unchanged and
-			// changed sources). Never fall through to blind ordinal matching if
-			// the source changed.
+			// changed sources, including simultaneous policy switches). Never
+			// fall through to blind ordinal matching if the source changed.
 			if isGptmeTZ {
 				if unchanged {
-					var target *db.Message
-					for k := range newMsgs {
-						m := &newMsgs[k]
-						ordFlag := 0
-						if !m.IsSystem || m.SourceSubtype == parser.SourceSubtypeWithdrawn {
-							ordFlag = 1
-						}
-						if m.Ordinal == u.ordinal && m.Role == u.role && ordFlag == u.ordinary &&
-							(m.Content == u.content || m.Content == "" || u.content == "") {
-							target = m
-							break
-						}
-					}
-					if target != nil {
-						if err := insertPin(newSID, target.ID, target.Ordinal, u.note, u.createdAt); err != nil {
+					if m, ok := newByOrd[u.ordinal]; ok && m.Role == u.role && msgOrdinary(*m) == u.ordinary &&
+						(m.Content == u.content || m.Content == "" || u.content == "") &&
+						(targetUsageOnly || m.Content != "") {
+						if err := insertPin(newSID, m.ID, m.Ordinal, u.note, u.createdAt); err != nil {
 							return fmt.Errorf("copying unchanged gptme timezone pin for %s: %w", newSID, err)
 						}
 						continue
@@ -4185,8 +4241,8 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 				if err != nil {
 					return fmt.Errorf("loading old gptme messages for %s: %w", oldSID, err)
 				}
-				if target, ok := db.MatchGptmeTimezoneUpgradePin(
-					om, newMsgs, u.ordinal, u.role, u.content, u.timestamp, u.ordinary != 0,
+				if target, ok := db.MatchGptmeTimezoneUpgradePinForPolicy(
+					om, newMsgs, u.ordinal, u.role, u.content, u.timestamp, u.ordinary != 0, targetUsageOnly,
 				); ok {
 					if err := insertPin(newSID, target.ID, target.Ordinal, u.note, u.createdAt); err != nil {
 						return fmt.Errorf("copying changed gptme timezone pin for %s: %w", newSID, err)
@@ -4195,29 +4251,32 @@ func copyUnmatchedPolicyAndUnchangedPinsTx(
 				continue
 			}
 
+			// Branch 1d: dated UUID-less policy switch (full <-> usage-only)
+			// when the source changed (e.g., turns appended).
+			if u.sourceUUID == "" && u.timestamp != "" &&
+				((targetUsageOnly && u.content != "") || (!targetUsageOnly && u.content == "")) {
+				om, err := getOldMsgs()
+				if err != nil {
+					return fmt.Errorf("loading old dated messages for %s: %w", oldSID, err)
+				}
+				if target, ok := db.MatchDatedPolicySwitchPin(
+					om, newMsgs, u.ordinal, u.role, u.content, u.timestamp, u.ordinary != 0, targetUsageOnly,
+				); ok {
+					if err := insertPin(newSID, target.ID, target.Ordinal, u.note, u.createdAt); err != nil {
+						return fmt.Errorf("copying dated policy-switch pin for %s: %w", newSID, err)
+					}
+					continue
+				}
+			}
+
 			// Branch 2: unchanged source file hash with preserved message count
 			// (for non-usage-turn pins whose representation changed across a
 			// policy switch).
 			if !unchanged {
 				continue
 			}
-			var target *db.Message
-			for k := range newMsgs {
-				m := &newMsgs[k]
-				if m.Ordinal != u.ordinal || m.Role != u.role {
-					continue
-				}
-				ordFlag := 0
-				if !m.IsSystem || m.SourceSubtype == parser.SourceSubtypeWithdrawn {
-					ordFlag = 1
-				}
-				if ordFlag != u.ordinary {
-					continue
-				}
-				target = m
-				break
-			}
-			if target == nil {
+			target, ok := newByOrd[u.ordinal]
+			if !ok || target.Role != u.role || msgOrdinary(*target) != u.ordinary {
 				continue
 			}
 			if target.Content == "" && (!targetUsageOnly || (u.content != "" && db.IsUsageTurnIdentity(target.SourceUUID))) {

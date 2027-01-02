@@ -1202,6 +1202,11 @@ func TestCopySessionMetadataFrom_CodexPagePins(t *testing.T) {
 				assert.Empty(t, pins)
 				require.Len(t, trashed, 1, "lost pin on rebuild must preserve a single Trash copy")
 				assert.True(t, strings.HasPrefix(trashed[0], thread+":replaced:"), trashed[0])
+				copyPins, err := annotationdb.New(dst.DB).ListPinnedMessages(ctx, trashed[0], "")
+				require.NoError(t, err)
+				require.Len(t, copyPins, 1, "trashed Codex copy must retain the original pin after repeated metadata copies")
+				assert.Equal(t, 1, copyPins[0].Ordinal)
+				assert.Equal(t, &note, copyPins[0].Note)
 				return
 			}
 			assert.Empty(t, trashed, "cleanly remapped Codex page pin must not create a spurious Trash copy")

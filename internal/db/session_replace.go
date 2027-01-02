@@ -393,9 +393,6 @@ func deleteReplacedCopyProvenanceTx(ctx context.Context, tx *sql.Tx, copyID stri
 }
 
 func isReplacedSessionCopyTx(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
-	if isReplacedSessionCopyID(id) {
-		return true, nil
-	}
 	var exists int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key = ?)`,
@@ -403,7 +400,24 @@ func isReplacedSessionCopyTx(ctx context.Context, tx *sql.Tx, id string) (bool, 
 	).Scan(&exists); err != nil {
 		return false, fmt.Errorf("checking replaced copy provenance %s: %w", id, err)
 	}
-	return exists != 0, nil
+	if exists != 0 {
+		return true, nil
+	}
+	if !isReplacedSessionCopyID(id) {
+		return false, nil
+	}
+	var hasFilePath int
+	err := tx.QueryRowContext(ctx,
+		`SELECT CASE WHEN COALESCE(file_path, '') != '' THEN 1 ELSE 0 END FROM sessions WHERE id = ?`,
+		id,
+	).Scan(&hasFilePath)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("checking replaced copy file_path %s: %w", id, err)
+	}
+	return hasFilePath == 0, nil
 }
 
 // RemapReplacedCopyProvenanceTx updates preserved replaced-copy live pointers
@@ -494,9 +508,23 @@ func (db *DB) writeTrashedSessionCopyForLiveTx(ctx context.Context, tx *sql.Tx, 
 		copyEvents[i].ID, copyEvents[i].SessionID = 0, copyID
 	}
 
-	copyWrite := db.storageSessionBatchWrite(sessionCopyWrite(src, copyID, prior.messages), db.ToolPayloadWriteCutoff(ctx))
+	priorMsgs := prior.messages
+	if db.UsageOnlyStorage() {
+		salt := db.CachedArchiveSalt()
+		if salt == "" {
+			_ = tx.QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key = ?`, ArchiveMetadataArchiveSaltKey).Scan(&salt)
+		}
+		if salt != "" {
+			// Derive usage-turn identities under liveID before sessionCopyWrite
+			// rekeys messages to copyID so shared undated replies match the live
+			// session when the copy is later restored.
+			priorMsgs = PrepareUsageTurnIdentities(priorMsgs, liveID, salt)
+		}
+	}
+
+	copyWrite := db.storageSessionBatchWrite(sessionCopyWrite(src, copyID, priorMsgs), db.ToolPayloadWriteCutoff(ctx))
 	if db.UsageOnlyStorage() && len(prior.pins) > 0 {
-		copyWrite.Messages = retainPinnedPlaceholdersForUsageOnlyCopy(copyWrite.Messages, prior.messages, prior.pins, copyID)
+		copyWrite.Messages = retainPinnedPlaceholdersForUsageOnlyCopy(copyWrite.Messages, priorMsgs, prior.pins, copyID)
 	}
 	copyWrite.UsageEvents = copyEvents
 	copyWrite.PlanUsage = prior.plan
@@ -601,7 +629,13 @@ func (db *DB) resolveReplacedFamilyLiveIDTx(ctx context.Context, tx *sql.Tx, mem
 		return prov.LiveSessionID, nil
 	}
 	if base, ok := replacedSessionBaseID(memberID); ok {
-		return base, nil
+		isCopy, err := isReplacedSessionCopyTx(ctx, tx, memberID)
+		if err != nil {
+			return "", err
+		}
+		if isCopy {
+			return base, nil
+		}
 	}
 	return memberID, nil
 }
@@ -658,7 +692,9 @@ func (db *DB) ReconcileAllActiveReplacedFamiliesTx(ctx context.Context, tx *sql.
 
 	legacyRows, err := tx.QueryContext(ctx, `
 		SELECT id FROM sessions
-		WHERE deleted_at IS NULL AND id LIKE '%:replaced:%'
+		WHERE deleted_at IS NULL
+			AND COALESCE(file_path, '') = ''
+			AND id LIKE '%:replaced:%'
 		ORDER BY id`,
 	)
 	if err != nil {
@@ -710,9 +746,14 @@ func (db *DB) reconcileReplacedFamilyTx(ctx context.Context, tx *sql.Tx, liveID 
 	}
 
 	// PK range scan on sessions.id for legacy copies without provenance yet.
+	// Generated replaced copies clear file_path, so requiring an empty
+	// file_path avoids misclassifying real file-backed sessions whose literal
+	// ID contains ":replaced:<timestamp>".
 	prefixRows, err := tx.QueryContext(ctx, `
 		SELECT id FROM sessions
-		WHERE id > ? AND id < ? AND deleted_at IS NULL
+		WHERE id > ? AND id < ?
+			AND deleted_at IS NULL
+			AND COALESCE(file_path, '') = ''
 		ORDER BY id`,
 		liveID+replacedSessionMarker, liveID+":replaced;",
 	)
@@ -1173,22 +1214,44 @@ type usageMigrationContext struct {
 	liveDataVersion  int
 }
 
+func (m usageMigrationContext) gptmeTimezoneDirection() int {
+	if m.agent != string(parser.AgentGptme) || m.priorDataVersion <= 0 || m.liveDataVersion <= 0 {
+		return 0
+	}
+	if m.priorDataVersion < 262 && m.liveDataVersion >= 262 {
+		return 1
+	}
+	if m.liveDataVersion < 262 && m.priorDataVersion >= 262 {
+		return -1
+	}
+	return 0
+}
+
 func (m usageMigrationContext) isGptmeTimezoneUpgrade() bool {
-	return m.agent == string(parser.AgentGptme) &&
-		m.priorDataVersion > 0 && m.priorDataVersion < 262 &&
-		m.liveDataVersion >= 262
+	return m.gptmeTimezoneDirection() != 0
+}
+
+func (m usageMigrationContext) matchesGptmeTimezone(priorTS, liveTS string) bool {
+	switch m.gptmeTimezoneDirection() {
+	case 1:
+		return gptmePre262MatchesLiveTimestamp(priorTS, liveTS)
+	case -1:
+		return gptmePre262MatchesLiveTimestamp(liveTS, priorTS)
+	default:
+		return false
+	}
 }
 
 func (m usageMigrationContext) isGptmeModelSuffixUpgrade() bool {
 	return m.agent == string(parser.AgentGptme) &&
-		m.priorDataVersion > 0 && m.priorDataVersion < 247 &&
-		m.liveDataVersion >= 247
+		m.priorDataVersion > 0 && m.liveDataVersion > 0 &&
+		(m.priorDataVersion < 247) != (m.liveDataVersion < 247)
 }
 
 func (m usageMigrationContext) isOpenCodePreV100Upgrade() bool {
 	return m.agent == string(parser.AgentOpenCode) &&
-		m.priorDataVersion > 0 && m.priorDataVersion < 100 &&
-		m.liveDataVersion >= 100
+		m.priorDataVersion > 0 && m.liveDataVersion > 0 &&
+		(m.priorDataVersion < 100) != (m.liveDataVersion < 100)
 }
 
 func (m usageMigrationContext) normalizeModel(model string) string {
@@ -1327,6 +1390,7 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string, mig us
 	liveByVal := make(map[usageEventValueKey][]int)
 	liveNoTS := make(map[usageEventValueKey][]int)
 	liveGrokMig := make(map[grokMigKey][]int)
+	liveGrokLegacy := make(map[grokMigKey][]int)
 	for i, ev := range live {
 		vk := makeUsageEventValueKey(ev, mig, true)
 		liveExact[keyedValue{value: vk, dedupKey: ev.DedupKey}] = append(
@@ -1337,17 +1401,21 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string, mig us
 			ntk := makeUsageEventValueKey(ev, mig, false)
 			liveNoTS[ntk] = append(liveNoTS[ntk], i)
 		}
-		if ev.CacheCreationInputTokens > 0 && strings.Contains(ev.DedupKey, "session:grok:") {
+		if strings.Contains(ev.DedupKey, "session:grok:") {
 			gk := makeGrokMigKey(ev)
-			liveGrokMig[gk] = append(liveGrokMig[gk], i)
+			if ev.CacheCreationInputTokens > 0 {
+				liveGrokMig[gk] = append(liveGrokMig[gk], i)
+			} else {
+				liveGrokLegacy[gk] = append(liveGrokLegacy[gk], i)
+			}
 		}
 	}
 
 	omitted := make([]bool, len(prior))
 	changed := false
 
-	// For pre-v262 gptme timezone upgrades, resolve unambiguous forced matches
-	// first so shifted naive-local timestamps (e.g. 10:00Z->14:00Z and
+	// For cross-version gptme timezone comparisons, resolve unambiguous forced
+	// matches first so shifted naive-local timestamps (e.g. 10:00Z->14:00Z and
 	// 14:00Z->18:00Z in UTC-4) never collide with raw timestamps of later
 	// identical replies while preserving explicit-TZ timestamps.
 	if gptmeTZ {
@@ -1367,7 +1435,7 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string, mig us
 			ntk := makeUsageEventValueKey(ev, mig, false)
 			for _, idx := range liveNoTS[ntk] {
 				if !liveUsed[idx] && usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) &&
-					gptmePre262MatchesLiveTimestamp(ev.OccurredAt, live[idx].OccurredAt) {
+					mig.matchesGptmeTimezone(ev.OccurredAt, live[idx].OccurredAt) {
 					return idx
 				}
 			}
@@ -1471,7 +1539,7 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string, mig us
 				if !usageDedupKeysCompatible(ev.DedupKey, live[idx].DedupKey) {
 					continue
 				}
-				if !gptmePre262MatchesLiveTimestamp(ev.OccurredAt, live[idx].OccurredAt) {
+				if !mig.matchesGptmeTimezone(ev.OccurredAt, live[idx].OccurredAt) {
 					continue
 				}
 				liveUsed[idx] = true
@@ -1480,25 +1548,43 @@ func filterSharedCopyUsageEvents(prior, live []UsageEvent, copyID string, mig us
 				break
 			}
 		}
-		if !matched && ev.CacheCreationInputTokens == 0 && strings.Contains(ev.DedupKey, "session:grok:") {
+		if !matched && strings.Contains(ev.DedupKey, "session:grok:") {
 			gk := makeGrokMigKey(ev)
-			for _, idx := range liveGrokMig[gk] {
-				if liveUsed[idx] {
-					continue
+			if ev.CacheCreationInputTokens == 0 {
+				for _, idx := range liveGrokMig[gk] {
+					if liveUsed[idx] {
+						continue
+					}
+					if !isGrokMigratedKeyPair(ev.DedupKey, live[idx].DedupKey) {
+						continue
+					}
+					// Legacy Grok updates.jsonl did not subtract cacheCreationTokens
+					// from InputTokens; migrated usage.json sets
+					// CacheCreationInputTokens = creation and InputTokens = max(input - creation, 0).
+					if max(ev.InputTokens-live[idx].CacheCreationInputTokens, 0) != live[idx].InputTokens {
+						continue
+					}
+					liveUsed[idx] = true
+					changed = true
+					matched = true
+					break
 				}
-				if !isGrokMigratedKeyPair(ev.DedupKey, live[idx].DedupKey) {
-					continue
+			} else {
+				for _, idx := range liveGrokLegacy[gk] {
+					if liveUsed[idx] {
+						continue
+					}
+					if !isGrokMigratedKeyPair(ev.DedupKey, live[idx].DedupKey) {
+						continue
+					}
+					if max(live[idx].InputTokens-ev.CacheCreationInputTokens, 0) != ev.InputTokens {
+						continue
+					}
+					liveUsed[idx] = true
+					changed = true
+					matched = true
+					break
 				}
-				// Legacy Grok updates.jsonl did not subtract cacheCreationTokens
-				// from InputTokens; migrated usage.json sets
-				// CacheCreationInputTokens = creation and InputTokens = max(input - creation, 0).
-				if max(ev.InputTokens-live[idx].CacheCreationInputTokens, 0) != live[idx].InputTokens {
-					continue
-				}
-				liveUsed[idx] = true
-				changed = true
-				matched = true
-				break
 			}
 		}
 		if matched {
@@ -1611,6 +1697,11 @@ func stripSharedMessageUsage(prior, live []Message, liveEvents []UsageEvent, omi
 		if includeTimestamp {
 			ts = m.Timestamp
 		}
+		if openCodePre100 {
+			// Pre-v100 OpenCode archives did not persist reasoning_tokens on
+			// messages.token_usage while keeping the same output_tokens total.
+			usage.reasoning = 0
+		}
 		return messageUsageKey{
 			role:             m.Role,
 			model:            mig.normalizeModel(m.Model),
@@ -1674,13 +1765,6 @@ func stripSharedMessageUsage(prior, live []Message, liveEvents []UsageEvent, omi
 				}
 			}
 			variants = append(variants, usageVariant{msg: evMsg, usage: effUsage})
-		}
-		if openCodePre100 && rawUsage.reasoning > 0 {
-			// Pre-v100 OpenCode archives did not persist reasoning_tokens on
-			// messages.token_usage while keeping the same output_tokens total.
-			noReasoning := rawUsage
-			noReasoning.reasoning = 0
-			variants = append(variants, usageVariant{msg: m, usage: noReasoning})
 		}
 		for _, v := range variants {
 			if v.msg.SourceUUID != "" {
@@ -1775,17 +1859,17 @@ func stripSharedMessageUsage(prior, live []Message, liveEvents []UsageEvent, omi
 		}
 	}
 
-	// For pre-v262 gptme timezone upgrades, resolve unambiguous forced matches
-	// before general raw timestamp matching so shifted naive-local replies
-	// (e.g. 10:00Z->14:00Z and 14:00Z->18:00Z in UTC-4) do not collide with raw
-	// timestamps of later identical replies while still preserving explicit-TZ
-	// timestamps.
+	// For cross-version gptme timezone comparisons, resolve unambiguous forced
+	// matches before general raw timestamp matching so shifted naive-local
+	// replies (e.g. 10:00Z->14:00Z and 14:00Z->18:00Z in UTC-4) do not collide
+	// with raw timestamps of later identical replies while still preserving
+	// explicit-TZ timestamps.
 	if gptmeTZ {
 		runGptmeTZStage := func(includeContent bool) {
 			findRaw := func(m Message) int {
 				key := makeKeyWithUsage(m, normalizeTokenUsageJSON(m.TokenUsage), includeContent, true)
 				list := liveMeta[key]
-				if includeContent {
+				if includeContent || omitContent {
 					list = liveExact[key]
 				}
 				for _, idx := range list {
@@ -1798,11 +1882,11 @@ func stripSharedMessageUsage(prior, live []Message, liveEvents []UsageEvent, omi
 			findConv := func(m Message) int {
 				key := makeKeyWithUsage(m, normalizeTokenUsageJSON(m.TokenUsage), includeContent, false)
 				list := liveTZMeta[key]
-				if includeContent {
+				if includeContent || omitContent {
 					list = liveTZ[key]
 				}
 				for _, idx := range list {
-					if !liveUsed[idx] && gptmePre262MatchesLiveTimestamp(m.Timestamp, live[idx].Timestamp) {
+					if !liveUsed[idx] && mig.matchesGptmeTimezone(m.Timestamp, live[idx].Timestamp) {
 						return idx
 					}
 				}
@@ -1952,11 +2036,13 @@ func (db *DB) TrashLostPinsOnResyncTx(ctx context.Context, tx *sql.Tx, sourcePat
 		WHERE NOT EXISTS (
 			SELECT 1 FROM main.pinned_messages np
 			JOIN main.messages nm ON nm.id = np.message_id
+			JOIN main.sessions ns ON ns.id = np.session_id
 			WHERE np.note IS prior.note AND np.created_at = prior.created_at
 			AND (
 				np.session_id = prior.target_id
 				OR (
-					(
+					COALESCE(ns.file_path, '') = ''
+					AND (
 						(np.session_id > prior.target_id || ':replaced:' AND np.session_id < prior.target_id || ':replaced;')
 						OR (np.session_id > prior.old_id || ':replaced:' AND np.session_id < prior.old_id || ':replaced;')
 					)

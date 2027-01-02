@@ -2109,11 +2109,23 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 			return false, err
 		}
 	}
+	var reconciledCopies []string
+	isCopy, err := isReplacedSessionCopyTx(ctx, tx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	if !isCopy {
+		reconciledCopies, err = db.reconcileReplacedFamilyTx(ctx, tx, sessionID)
+		if err != nil {
+			return false, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("committing incremental write tx: %w", err)
 	}
 	pendingRecallRevocations.Flush()
-	db.NotifyUsageSessions([]string{sessionID})
+	usageChanged := append([]string{sessionID}, reconciledCopies...)
+	db.NotifyUsageSessions(usageChanged)
 	return signalsMaintained, nil
 }
 
@@ -3339,23 +3351,72 @@ type pinRestoreContext struct {
 	archiveSalt          string
 }
 
-// MatchGptmeTimezoneUpgradePin resolves a dated pin across a gptme v261->v262
-// timezone upgrade when the source file changed (appended or rewound). It tries
-// the verified time.Local -> UTC conversion first, and falls back to raw
-// timestamp equality only when no other prior message converts to that raw
-// timestamp without its own surviving raw match (preventing an undone later
-// reply from migrating onto an earlier identical reply whose shifted timestamp
-// now equals the undone reply's old naive timestamp).
-func MatchGptmeTimezoneUpgradePin(
+func canonicalTimestampKey(ts string) string {
+	if ts == "" {
+		return ""
+	}
+	tp, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return ts
+	}
+	return tp.UTC().Format(time.RFC3339Nano)
+}
+
+func gptmeLocalToUTC(ts string) string {
+	if ts == "" {
+		return ""
+	}
+	tp, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return ""
+	}
+	converted := time.Date(
+		tp.Year(), tp.Month(), tp.Day(),
+		tp.Hour(), tp.Minute(), tp.Second(), tp.Nanosecond(),
+		time.Local, //nolint:forbidigo // gptme v262 interprets naive timestamps in time.Local.
+	).UTC()
+	if converted.Equal(tp.UTC()) {
+		return ""
+	}
+	return converted.Format(time.RFC3339Nano)
+}
+
+func allOrdinaryMessagesEmpty(msgs []Message) bool {
+	found := false
+	for _, m := range msgs {
+		if !ordinaryMessage(m) || (m.Role != "user" && m.Role != "assistant") {
+			continue
+		}
+		found = true
+		if m.Content != "" {
+			return false
+		}
+	}
+	return found
+}
+
+// MatchDatedPolicySwitchPin matches a dated, UUID-less pin across a verified
+// text-retention policy transition (full <-> usage-only) even when turns were
+// appended or removed elsewhere in the session. It requires matching
+// (role, timestamp, ordinary) group size and occurrence rank, refuses to match
+// edited full-text replies when no policy switch occurred, and refuses to pin a
+// blank row when restoring full-text storage.
+func MatchDatedPolicySwitchPin(
 	oldMsgs, newMsgs []Message,
-	pinnedOrd int, pinnedRole, pinnedContent, pinnedTS string, pinnedOrdinary bool,
+	pinnedOrd int, pinnedRole, pinnedContent, pinnedTS string, pinnedOrdinary, targetUsageOnly bool,
 ) (Message, bool) {
 	if pinnedTS == "" {
 		return Message{}, false
 	}
+	fullToUsage := targetUsageOnly && pinnedContent != ""
+	usageToFull := !targetUsageOnly && pinnedContent == "" && allOrdinaryMessagesEmpty(oldMsgs)
+	if !fullToUsage && !usageToFull {
+		return Message{}, false
+	}
+	wantTS := canonicalTimestampKey(pinnedTS)
 	var oldCount, oldRank int
 	for _, m := range oldMsgs {
-		if m.Role == pinnedRole && m.Content == pinnedContent && m.Timestamp == pinnedTS && ordinaryMessage(m) == pinnedOrdinary {
+		if m.Role == pinnedRole && ordinaryMessage(m) == pinnedOrdinary && canonicalTimestampKey(m.Timestamp) == wantTS {
 			oldCount++
 			if m.Ordinal <= pinnedOrd {
 				oldRank++
@@ -3365,46 +3426,434 @@ func MatchGptmeTimezoneUpgradePin(
 	if oldCount == 0 || oldRank == 0 {
 		return Message{}, false
 	}
-
-	var convMatches []Message
+	var newMatches []Message
 	for _, m := range newMsgs {
-		if m.Role == pinnedRole && m.Content == pinnedContent && ordinaryMessage(m) == pinnedOrdinary &&
-			gptmePre262MatchesLiveTimestamp(pinnedTS, m.Timestamp) {
-			convMatches = append(convMatches, m)
+		if m.Role == pinnedRole && ordinaryMessage(m) == pinnedOrdinary && canonicalTimestampKey(m.Timestamp) == wantTS {
+			newMatches = append(newMatches, m)
 		}
 	}
-	if len(convMatches) == oldCount && oldRank <= len(convMatches) {
-		return convMatches[oldRank-1], true
+	if len(newMatches) != oldCount || oldRank > len(newMatches) {
+		return Message{}, false
+	}
+	target := newMatches[oldRank-1]
+	if !targetUsageOnly && target.Content == "" {
+		return Message{}, false
+	}
+	return target, true
+}
+
+// MatchGptmeTimezoneUpgradePin resolves a dated pin across a gptme v261->v262
+// timezone upgrade when the source file changed (appended or rewound). It
+// assigns distinct converted (time.Local -> UTC) timestamp matches across the
+// entire matching message group before attempting raw timestamp fallback,
+// preventing an undone later reply in a multi-reply chain (e.g., 10:00, 14:00,
+// 18:00 in UTC-4) from migrating onto an earlier shifted reply.
+func MatchGptmeTimezoneUpgradePin(
+	oldMsgs, newMsgs []Message,
+	pinnedOrd int, pinnedRole, pinnedContent, pinnedTS string, pinnedOrdinary bool,
+) (Message, bool) {
+	return matchGptmeTimezoneUpgradePin(
+		oldMsgs, newMsgs, pinnedOrd, pinnedRole, pinnedContent, pinnedTS, pinnedOrdinary, false, false,
+	)
+}
+
+// MatchGptmeTimezoneUpgradePinForPolicy extends MatchGptmeTimezoneUpgradePin
+// for simultaneous gptme v261->v262 timezone upgrades and text-retention policy
+// switches (full <-> usage-only).
+func MatchGptmeTimezoneUpgradePinForPolicy(
+	oldMsgs, newMsgs []Message,
+	pinnedOrd int, pinnedRole, pinnedContent, pinnedTS string, pinnedOrdinary, targetUsageOnly bool,
+) (Message, bool) {
+	if target, ok := matchGptmeTimezoneUpgradePin(
+		oldMsgs, newMsgs, pinnedOrd, pinnedRole, pinnedContent, pinnedTS, pinnedOrdinary, false, false,
+	); ok {
+		return target, true
+	}
+	fullToUsage := targetUsageOnly && pinnedContent != ""
+	usageToFull := !targetUsageOnly && pinnedContent == "" && allOrdinaryMessagesEmpty(oldMsgs)
+	if !fullToUsage && !usageToFull {
+		return Message{}, false
+	}
+	return matchGptmeTimezoneUpgradePin(
+		oldMsgs, newMsgs, pinnedOrd, pinnedRole, pinnedContent, pinnedTS, pinnedOrdinary, true, !targetUsageOnly,
+	)
+}
+
+func matchGptmeTimezoneUpgradePin(
+	oldMsgs, newMsgs []Message,
+	pinnedOrd int, pinnedRole, pinnedContent, pinnedTS string, pinnedOrdinary bool,
+	ignoreContent, requireNonEmptyTarget bool,
+) (Message, bool) {
+	if pinnedTS == "" {
+		return Message{}, false
+	}
+	wantTS := canonicalTimestampKey(pinnedTS)
+	oldBuckets := make(map[string][]int)
+	var oldKeys []string
+	for _, m := range oldMsgs {
+		if m.Timestamp == "" || m.Role != pinnedRole || ordinaryMessage(m) != pinnedOrdinary {
+			continue
+		}
+		if !ignoreContent && m.Content != pinnedContent {
+			continue
+		}
+		k := canonicalTimestampKey(m.Timestamp)
+		if _, exists := oldBuckets[k]; !exists {
+			oldKeys = append(oldKeys, k)
+		}
+		oldBuckets[k] = append(oldBuckets[k], m.Ordinal)
+	}
+	pinnedBucket := oldBuckets[wantTS]
+	if len(pinnedBucket) == 0 {
+		return Message{}, false
+	}
+	oldRank := 0
+	for _, ord := range pinnedBucket {
+		if ord <= pinnedOrd {
+			oldRank++
+		}
+	}
+	if oldRank == 0 {
+		return Message{}, false
 	}
 
-	// Refuse raw timestamp fallback if another prior message converts to
-	// pinnedTS and does not still appear under its own raw timestamp in newMsgs.
-	rawNewTS := make(map[string]bool, len(newMsgs))
+	newAvail := make(map[string][]Message)
 	for _, m := range newMsgs {
-		if m.Role == pinnedRole && ordinaryMessage(m) == pinnedOrdinary && m.Timestamp != "" {
-			rawNewTS[m.Timestamp] = true
+		if m.Timestamp == "" || m.Role != pinnedRole || ordinaryMessage(m) != pinnedOrdinary {
+			continue
 		}
+		if !ignoreContent && m.Content != pinnedContent {
+			continue
+		}
+		k := canonicalTimestampKey(m.Timestamp)
+		newAvail[k] = append(newAvail[k], m)
 	}
-	for _, o := range oldMsgs {
-		if o.Role == pinnedRole && ordinaryMessage(o) == pinnedOrdinary &&
-			o.Timestamp != "" && o.Timestamp != pinnedTS &&
-			gptmePre262MatchesLiveTimestamp(o.Timestamp, pinnedTS) &&
-			!rawNewTS[o.Timestamp] {
-			return Message{}, false
+
+	slices.Sort(oldKeys)
+	convKey := make(map[string]string, len(oldKeys))
+	for _, k := range oldKeys {
+		convKey[k] = gptmeLocalToUTC(k)
+	}
+
+	resolved := make(map[string][]Message, len(oldKeys))
+	done := make(map[string]bool, len(oldKeys))
+
+	// Phase 1: iterative forced converted matches (no raw slot available,
+	// converted slot available). This resolves chained shifts like
+	// 10:00 -> 14:00 -> 18:00 from earliest to latest and consumes each
+	// shifted target so later undone replies cannot steal them via raw fallback.
+	for {
+		progressed := false
+		for _, k := range oldKeys {
+			if done[k] {
+				continue
+			}
+			ck := convKey[k]
+			if ck == "" || len(newAvail[k]) > 0 || len(newAvail[ck]) == 0 {
+				continue
+			}
+			oldN := len(oldBuckets[k])
+			avail := newAvail[ck]
+			if len(avail) == oldN {
+				resolved[k] = avail
+				delete(newAvail, ck)
+				done[k] = true
+				progressed = true
+			} else if len(avail) < oldN {
+				// Fewer shifted rows survived than existed originally: mark
+				// ambiguous and consume the shifted rows so no later bucket
+				// can match them via raw fallback.
+				delete(newAvail, ck)
+				done[k] = true
+				progressed = true
+			}
+		}
+		if !progressed {
+			break
 		}
 	}
 
-	var rawMatches []Message
-	for _, m := range newMsgs {
-		if m.Role == pinnedRole && m.Content == pinnedContent && ordinaryMessage(m) == pinnedOrdinary &&
-			m.Timestamp == pinnedTS {
-			rawMatches = append(rawMatches, m)
+	hasUnresolvedConverterTo := func(targetTS string) bool {
+		for _, ok := range oldKeys {
+			if !done[ok] && convKey[ok] == targetTS {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Phase 2: iterative forced raw matches (no converted slot available and no
+	// other unresolved old bucket converts into this raw timestamp).
+	for {
+		progressed := false
+		for _, k := range oldKeys {
+			if done[k] {
+				continue
+			}
+			ck := convKey[k]
+			if (ck != "" && len(newAvail[ck]) > 0) || len(newAvail[k]) == 0 {
+				continue
+			}
+			if hasUnresolvedConverterTo(k) {
+				continue
+			}
+			oldN := len(oldBuckets[k])
+			avail := newAvail[k]
+			if len(avail) == oldN {
+				resolved[k] = avail
+			}
+			delete(newAvail, k)
+			done[k] = true
+			progressed = true
+		}
+		if !progressed {
+			break
 		}
 	}
-	if len(rawMatches) == oldCount && oldRank <= len(rawMatches) {
-		return rawMatches[oldRank-1], true
+
+	// Phase 3: remaining converted matches (preferring timezone conversion over
+	// raw equality when both exist).
+	for {
+		progressed := false
+		for _, k := range oldKeys {
+			if done[k] {
+				continue
+			}
+			ck := convKey[k]
+			if ck == "" || len(newAvail[ck]) == 0 {
+				continue
+			}
+			oldN := len(oldBuckets[k])
+			avail := newAvail[ck]
+			if len(avail) == oldN {
+				resolved[k] = avail
+				delete(newAvail, ck)
+			} else if len(avail) < oldN {
+				delete(newAvail, ck)
+			} else {
+				// Multiple buckets collided into ck or extra rows were inserted:
+				// consume oldN slots conservatively without assigning this bucket.
+				newAvail[ck] = avail[oldN:]
+			}
+			done[k] = true
+			progressed = true
+		}
+		if !progressed {
+			break
+		}
 	}
-	return Message{}, false
+
+	// Phase 4: remaining raw matches against unclaimed new slots.
+	for _, k := range oldKeys {
+		if done[k] {
+			continue
+		}
+		avail := newAvail[k]
+		if len(avail) == len(oldBuckets[k]) && len(avail) > 0 {
+			resolved[k] = avail
+			delete(newAvail, k)
+		}
+		done[k] = true
+	}
+
+	matches := resolved[wantTS]
+	if len(matches) != len(pinnedBucket) || oldRank > len(matches) {
+		return Message{}, false
+	}
+	target := matches[oldRank-1]
+	if requireNonEmptyTarget && target.Content == "" {
+		return Message{}, false
+	}
+	return target, true
+}
+
+type derivedPinKey struct {
+	uuid     string
+	role     string
+	ordinary bool
+}
+
+type derivedOldEntry struct {
+	uuid  string
+	count int
+	rank  int
+}
+
+type undatedRowMsg struct {
+	id         int64
+	ordinal    int
+	role       string
+	content    string
+	sourceUUID string
+	isSystem   bool
+	subtype    string
+	ordinary   bool
+	prevDigest string
+	bypass     bool
+}
+
+type undatedPromptStrictKey struct {
+	text       string
+	prevDigest string
+}
+
+type undatedLegacyStrictKey struct {
+	ordinary   bool
+	role       string
+	content    string
+	prevDigest string
+}
+
+type undatedLegacyBypassKey struct {
+	ordinary bool
+	role     string
+	content  string
+}
+
+type undatedPinIndex struct {
+	agent              string
+	promptStrict       map[undatedPromptStrictKey][]undatedRowMsg
+	promptBypass       map[string][]undatedRowMsg
+	qwenAttachedStrict map[undatedPromptStrictKey][]undatedRowMsg
+	qwenAttachedBypass map[string][]undatedRowMsg
+	legacyStrict       map[undatedLegacyStrictKey][]undatedRowMsg
+	legacyBypass       map[undatedLegacyBypassKey][]undatedRowMsg
+}
+
+func buildUndatedPinIndexTx(tx transactionQueries, sessionID string) (*undatedPinIndex, error) {
+	var agent string
+	if err := tx.QueryRow(`SELECT agent FROM sessions WHERE id = ?`, sessionID).Scan(&agent); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("reading session agent for undated pins: %w", err)
+	}
+	rows, err := tx.Query(`
+		SELECT id, ordinal, role, content, COALESCE(source_uuid, ''), is_system, COALESCE(source_subtype, '')
+		FROM messages
+		WHERE session_id = ?
+		ORDER BY ordinal ASC`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("reading messages for undated pins: %w", err)
+	}
+	defer rows.Close()
+
+	var msgs []undatedRowMsg
+	prefix := NewOrdinaryPrefixHasher()
+	seenIDEEnvelope := false
+	for rows.Next() {
+		var (
+			m        undatedRowMsg
+			isSystem int
+		)
+		if err := rows.Scan(&m.id, &m.ordinal, &m.role, &m.content, &m.sourceUUID, &isSystem, &m.subtype); err != nil {
+			return nil, fmt.Errorf("scanning message for undated pins: %w", err)
+		}
+		m.isSystem = isSystem != 0
+		m.ordinary = !m.isSystem || m.subtype == parser.SourceSubtypeWithdrawn
+		m.prevDigest = prefix.DigestHex()
+		m.bypass = (m.sourceUUID != "" && !IsUsageTurnIdentity(m.sourceUUID)) || seenIDEEnvelope
+		if m.ordinary && (m.role == "user" || m.role == "assistant") {
+			prefix.Append(m.role, m.content)
+		}
+		if m.isSystem && (m.subtype == "ide_opened_file" || m.subtype == "ide_selection") {
+			seenIDEEnvelope = true
+		}
+		msgs = append(msgs, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating messages for undated pins: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("closing messages for undated pins: %w", err)
+	}
+
+	idx := &undatedPinIndex{
+		agent:        agent,
+		promptStrict: make(map[undatedPromptStrictKey][]undatedRowMsg),
+		promptBypass: make(map[string][]undatedRowMsg),
+		legacyStrict: make(map[undatedLegacyStrictKey][]undatedRowMsg, len(msgs)),
+		legacyBypass: make(map[undatedLegacyBypassKey][]undatedRowMsg),
+	}
+	var byOrd map[int]undatedRowMsg
+	if agent == "qwen" {
+		idx.qwenAttachedStrict = make(map[undatedPromptStrictKey][]undatedRowMsg)
+		idx.qwenAttachedBypass = make(map[string][]undatedRowMsg)
+		byOrd = make(map[int]undatedRowMsg, len(msgs))
+		for _, m := range msgs {
+			byOrd[m.ordinal] = m
+		}
+	}
+	for _, m := range msgs {
+		lk := undatedLegacyStrictKey{m.ordinary, m.role, m.content, m.prevDigest}
+		idx.legacyStrict[lk] = append(idx.legacyStrict[lk], m)
+		if m.bypass {
+			lbk := undatedLegacyBypassKey{m.ordinary, m.role, m.content}
+			idx.legacyBypass[lbk] = append(idx.legacyBypass[lbk], m)
+		}
+		if m.role == "user" && m.ordinary {
+			pt := promptPinText(m.content)
+			pk := undatedPromptStrictKey{pt, m.prevDigest}
+			idx.promptStrict[pk] = append(idx.promptStrict[pk], m)
+			if m.bypass {
+				idx.promptBypass[pt] = append(idx.promptBypass[pt], m)
+			}
+			if agent == "qwen" {
+				if next, ok := byOrd[m.ordinal+1]; ok && next.role == "tool" && next.subtype == "tool_result" && next.content != "" {
+					joined := m.content + "\n" + next.content
+					qk := undatedPromptStrictKey{joined, m.prevDigest}
+					idx.qwenAttachedStrict[qk] = append(idx.qwenAttachedStrict[qk], m)
+					if m.bypass {
+						idx.qwenAttachedBypass[joined] = append(idx.qwenAttachedBypass[joined], m)
+					}
+				}
+			}
+		}
+	}
+	return idx, nil
+}
+
+func (idx *undatedPinIndex) match(sp savedPin) (undatedRowMsg, bool) {
+	tryMatch := func(allowBypass bool) (undatedRowMsg, bool) {
+		if _, images := parser.SplitUserImageLines(sp.content); sp.promptIdentityCount > 0 && images == "" {
+			wantText := promptPinText(sp.content)
+			var matching []undatedRowMsg
+			if allowBypass {
+				matching = idx.promptBypass[wantText]
+			} else {
+				matching = idx.promptStrict[undatedPromptStrictKey{wantText, sp.prevContext}]
+			}
+			if len(matching) > 0 {
+				if len(matching) == sp.promptIdentityCount && sp.promptIdentityRank >= 1 && sp.promptIdentityRank <= len(matching) {
+					return matching[sp.promptIdentityRank-1], true
+				}
+				return undatedRowMsg{}, false
+			}
+			if idx.agent == "qwen" {
+				var attached []undatedRowMsg
+				if allowBypass {
+					attached = idx.qwenAttachedBypass[sp.content]
+				} else {
+					attached = idx.qwenAttachedStrict[undatedPromptStrictKey{sp.content, sp.prevContext}]
+				}
+				if len(attached) == sp.legacyIdentityCount && sp.LegacyIdentityRank >= 1 && sp.LegacyIdentityRank <= len(attached) {
+					return attached[sp.LegacyIdentityRank-1], true
+				}
+			}
+			return undatedRowMsg{}, false
+		}
+		var matching []undatedRowMsg
+		if allowBypass {
+			matching = idx.legacyBypass[undatedLegacyBypassKey{sp.ordinary, sp.Role, sp.content}]
+		} else {
+			matching = idx.legacyStrict[undatedLegacyStrictKey{sp.ordinary, sp.Role, sp.content, sp.prevContext}]
+		}
+		if len(matching) == sp.legacyIdentityCount && sp.LegacyIdentityRank >= 1 && sp.LegacyIdentityRank <= len(matching) {
+			return matching[sp.LegacyIdentityRank-1], true
+		}
+		return undatedRowMsg{}, false
+	}
+	if target, ok := tryMatch(false); ok {
+		return target, true
+	}
+	return tryMatch(true)
 }
 
 func RestorePinsTx(
@@ -3428,32 +3877,79 @@ func restorePinsTx(
 	// storage policy switch), fall back to the same (ordinal, role) row
 	// after validating any usage-turn identity.
 	var (
-		newDerived         []Message
+		newDerivedOrds     map[derivedPinKey][]int
 		newDerivedReady    bool
-		oldDerived         []Message
+		oldDerivedByOrd    map[int]derivedOldEntry
 		oldDerivedReady    bool
+		newMsgOrdsByKey    map[derivedPinKey][]int
+		newMsgOrdsReady    bool
 		newByOrd           map[int]Message
 		newByOrdReady      bool
 		newHasUsageTurn    bool
 		newHasUsageTurnSet bool
+		undatedIdx         *undatedPinIndex
 	)
-	getNewDerived := func() []Message {
+	getNewDerivedOrds := func() map[derivedPinKey][]int {
 		if !newDerivedReady {
 			newDerivedReady = true
 			if rctx.archiveSalt != "" && len(rctx.newMsgs) > 0 {
-				newDerived = PrepareUsageTurnIdentities(rctx.newMsgs, sessionID, rctx.archiveSalt)
+				derived := PrepareUsageTurnIdentities(rctx.newMsgs, sessionID, rctx.archiveSalt)
+				newDerivedOrds = make(map[derivedPinKey][]int)
+				for _, m := range derived {
+					if m.SourceUUID == "" || m.Content == "" {
+						continue
+					}
+					k := derivedPinKey{m.SourceUUID, m.Role, ordinaryMessage(m)}
+					newDerivedOrds[k] = append(newDerivedOrds[k], m.Ordinal)
+				}
 			}
 		}
-		return newDerived
+		return newDerivedOrds
 	}
-	getOldDerived := func() []Message {
+	getOldDerivedByOrd := func() map[int]derivedOldEntry {
 		if !oldDerivedReady {
 			oldDerivedReady = true
 			if rctx.archiveSalt != "" && len(rctx.storedMsgs) > 0 {
-				oldDerived = PrepareUsageTurnIdentities(rctx.storedMsgs, sessionID, rctx.archiveSalt)
+				derived := PrepareUsageTurnIdentities(rctx.storedMsgs, sessionID, rctx.archiveSalt)
+				counts := make(map[derivedPinKey]int)
+				for _, m := range derived {
+					if !IsUsageTurnIdentity(m.SourceUUID) {
+						continue
+					}
+					k := derivedPinKey{m.SourceUUID, m.Role, ordinaryMessage(m)}
+					counts[k]++
+				}
+				seen := make(map[derivedPinKey]int, len(counts))
+				oldDerivedByOrd = make(map[int]derivedOldEntry, len(derived))
+				for _, m := range derived {
+					if !IsUsageTurnIdentity(m.SourceUUID) {
+						continue
+					}
+					k := derivedPinKey{m.SourceUUID, m.Role, ordinaryMessage(m)}
+					seen[k]++
+					oldDerivedByOrd[m.Ordinal] = derivedOldEntry{
+						uuid:  m.SourceUUID,
+						count: counts[k],
+						rank:  seen[k],
+					}
+				}
 			}
 		}
-		return oldDerived
+		return oldDerivedByOrd
+	}
+	getNewMsgOrdsByKey := func() map[derivedPinKey][]int {
+		if !newMsgOrdsReady {
+			newMsgOrdsReady = true
+			newMsgOrdsByKey = make(map[derivedPinKey][]int)
+			for _, m := range rctx.newMsgs {
+				if !IsUsageTurnIdentity(m.SourceUUID) {
+					continue
+				}
+				k := derivedPinKey{m.SourceUUID, m.Role, ordinaryMessage(m)}
+				newMsgOrdsByKey[k] = append(newMsgOrdsByKey[k], m.Ordinal)
+			}
+		}
+		return newMsgOrdsByKey
 	}
 	getNewByOrd := func() map[int]Message {
 		if !newByOrdReady {
@@ -3477,6 +3973,36 @@ func restorePinsTx(
 		}
 		return newHasUsageTurn
 	}
+	getUndatedIdx := func() (*undatedPinIndex, error) {
+		if undatedIdx == nil {
+			var err error
+			undatedIdx, err = buildUndatedPinIndexTx(tx, sessionID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return undatedIdx, nil
+	}
+	insertPinAtOrdinal := func(sp savedPin, targetOrd int, label string) (int64, error) {
+		res, err := tx.Exec(`
+			INSERT OR IGNORE INTO pinned_messages
+				(session_id, message_id, ordinal, note, created_at)
+			SELECT ?, m.id, m.ordinal, ?, ?
+			FROM messages m
+			WHERE m.session_id = ? AND m.ordinal = ? AND m.role = ?
+				AND (m.is_system = 0 OR m.source_subtype = 'withdrawn') = ?`,
+			sessionID, sp.note, sp.createdAt,
+			sessionID, targetOrd, sp.Role, sp.ordinary,
+		)
+		if err != nil {
+			return 0, fmt.Errorf("restoring %s pin ord=%d: %w", label, sp.ordinal, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("checking %s pin ord=%d: %w", label, sp.ordinal, err)
+		}
+		return n, nil
+	}
 
 	for _, sp := range pins {
 		if sp.messageFound == 0 {
@@ -3492,32 +4018,25 @@ func restorePinsTx(
 				// timestamp by the same offset. Match by (ordinal, role, content)
 				// first so a shifted earlier reply never collides with the old
 				// timestamp of a later identical reply.
-				restored, err = restoreUnchangedSourcePinTx(tx, sessionID, sp, true)
-				if err != nil {
-					return err
+				allow := true
+				if target, ok := getNewByOrd()[sp.ordinal]; ok && !rctx.usageOnly && target.Content == "" {
+					allow = false
 				}
-				if restored > 0 {
-					continue
+				if allow {
+					restored, err = restoreUnchangedSourcePinTx(tx, sessionID, sp, true)
+					if err != nil {
+						return err
+					}
+					if restored > 0 {
+						continue
+					}
 				}
 			}
-			if target, ok := MatchGptmeTimezoneUpgradePin(
+			if target, ok := MatchGptmeTimezoneUpgradePinForPolicy(
 				rctx.storedMsgs, rctx.newMsgs,
-				sp.ordinal, sp.Role, sp.content, sp.timestamp, sp.ordinary,
+				sp.ordinal, sp.Role, sp.content, sp.timestamp, sp.ordinary, rctx.usageOnly,
 			); ok {
-				res, err := tx.Exec(`
-					INSERT OR IGNORE INTO pinned_messages
-						(session_id, message_id, ordinal, note, created_at)
-					SELECT ?, m.id, m.ordinal, ?, ?
-					FROM messages m
-					WHERE m.session_id = ? AND m.ordinal = ? AND m.role = ?
-						AND (m.is_system = 0 OR m.source_subtype = 'withdrawn') = ?`,
-					sessionID, sp.note, sp.createdAt,
-					sessionID, target.Ordinal, sp.Role, sp.ordinary,
-				)
-				if err != nil {
-					return fmt.Errorf("restoring gptme timezone pin ord=%d: %w", sp.ordinal, err)
-				}
-				if _, err := res.RowsAffected(); err != nil {
+				if _, err := insertPinAtOrdinal(sp, target.Ordinal, "gptme timezone"); err != nil {
 					return err
 				}
 			}
@@ -3531,7 +4050,7 @@ func restorePinsTx(
 				// Switching usage-only -> full: match the derived identity on
 				// full-text rows directly and never attach to a blank
 				// historical stub row or blind ordinal fallback.
-				if _, err := restorePinByDerivedUsageTurnTx(tx, sessionID, sp, getNewDerived()); err != nil {
+				if _, err := restorePinByDerivedUsageTurnIndexedTx(tx, sessionID, sp, getNewDerivedOrds()); err != nil {
 					return err
 				}
 				continue
@@ -3541,18 +4060,40 @@ func restorePinsTx(
 				return err
 			}
 			if restored == 0 && IsUsageTurnIdentity(sp.SourceUUID) {
-				restored, err = restorePinByDerivedUsageTurnTx(tx, sessionID, sp, getNewDerived())
+				restored, err = restorePinByDerivedUsageTurnIndexedTx(tx, sessionID, sp, getNewDerivedOrds())
 				if err != nil {
 					return err
 				}
 			}
 		} else {
-			restored, err = restoreLegacyPinByRankTx(tx, sessionID, sp)
-			if err != nil {
-				return err
+			if sp.timestamp == "" && sp.content != "" {
+				idx, err := getUndatedIdx()
+				if err != nil {
+					return err
+				}
+				restored, err = restoreUndatedLegacyPinWithIndexTx(tx, sessionID, sp, idx)
+				if err != nil {
+					return err
+				}
+			} else {
+				restored, err = restoreLegacyPinByRankTx(tx, sessionID, sp)
+				if err != nil {
+					return err
+				}
+			}
+			if restored == 0 && sp.timestamp != "" {
+				if target, ok := MatchDatedPolicySwitchPin(
+					rctx.storedMsgs, rctx.newMsgs,
+					sp.ordinal, sp.Role, sp.content, sp.timestamp, sp.ordinary, rctx.usageOnly,
+				); ok {
+					restored, err = insertPinAtOrdinal(sp, target.Ordinal, "dated policy-switch")
+					if err != nil {
+						return err
+					}
+				}
 			}
 			if restored == 0 && hasNewUsageTurn() {
-				restored, err = restorePinToDerivedUsageTurnTx(tx, sessionID, sp, getOldDerived(), rctx.newMsgs)
+				restored, err = restorePinToDerivedUsageTurnIndexedTx(tx, sessionID, sp, getOldDerivedByOrd(), getNewMsgOrdsByKey())
 				if err != nil {
 					return err
 				}
@@ -3575,49 +4116,27 @@ func restorePinsTx(
 	return nil
 }
 
-func restorePinToDerivedUsageTurnTx(
-	tx transactionQueries, sessionID string, sp savedPin, oldDerived, newMsgs []Message,
+func restorePinToDerivedUsageTurnIndexedTx(
+	tx transactionQueries, sessionID string, sp savedPin,
+	oldDerivedByOrd map[int]derivedOldEntry, newMsgOrdsByKey map[derivedPinKey][]int,
 ) (int64, error) {
-	if len(oldDerived) == 0 || len(newMsgs) == 0 {
+	if len(oldDerivedByOrd) == 0 || len(newMsgOrdsByKey) == 0 {
 		return 0, nil
 	}
-	var wantUUID string
-	for _, m := range oldDerived {
-		if m.Ordinal == sp.ordinal {
-			wantUUID = m.SourceUUID
-			break
-		}
-	}
-	if !IsUsageTurnIdentity(wantUUID) {
+	entry, ok := oldDerivedByOrd[sp.ordinal]
+	if !ok || !IsUsageTurnIdentity(entry.uuid) || entry.count == 0 || entry.rank == 0 {
 		return 0, nil
 	}
-	var oldCount, oldRank int
-	for _, m := range oldDerived {
-		if m.SourceUUID == wantUUID && m.Role == sp.Role && ordinaryMessage(m) == sp.ordinary {
-			oldCount++
-			if m.Ordinal <= sp.ordinal {
-				oldRank++
-			}
-		}
-	}
-	if oldCount == 0 || oldRank == 0 {
-		return 0, nil
-	}
-	var matchingOrds []int
-	for _, m := range newMsgs {
-		if m.SourceUUID == wantUUID && m.Role == sp.Role && ordinaryMessage(m) == sp.ordinary {
-			matchingOrds = append(matchingOrds, m.Ordinal)
-		}
-	}
+	matchingOrds := newMsgOrdsByKey[derivedPinKey{entry.uuid, sp.Role, sp.ordinary}]
 	if len(matchingOrds) == 0 {
 		return 0, nil
 	}
 	var targetOrd int
 	switch {
-	case oldCount == 1 && len(matchingOrds) == 1:
+	case entry.count == 1 && len(matchingOrds) == 1:
 		targetOrd = matchingOrds[0]
-	case len(matchingOrds) == oldCount && oldRank >= 1 && oldRank <= len(matchingOrds):
-		targetOrd = matchingOrds[oldRank-1]
+	case len(matchingOrds) == entry.count && entry.rank >= 1 && entry.rank <= len(matchingOrds):
+		targetOrd = matchingOrds[entry.rank-1]
 	default:
 		return 0, nil
 	}
@@ -3641,18 +4160,13 @@ func restorePinToDerivedUsageTurnTx(
 	return n, nil
 }
 
-func restorePinByDerivedUsageTurnTx(
-	tx transactionQueries, sessionID string, sp savedPin, derived []Message,
+func restorePinByDerivedUsageTurnIndexedTx(
+	tx transactionQueries, sessionID string, sp savedPin, newDerivedOrds map[derivedPinKey][]int,
 ) (int64, error) {
-	if len(derived) == 0 {
+	if len(newDerivedOrds) == 0 {
 		return 0, nil
 	}
-	var matchingOrds []int
-	for _, m := range derived {
-		if m.SourceUUID == sp.SourceUUID && m.Role == sp.Role && ordinaryMessage(m) == sp.ordinary && m.Content != "" {
-			matchingOrds = append(matchingOrds, m.Ordinal)
-		}
-	}
+	matchingOrds := newDerivedOrds[derivedPinKey{sp.SourceUUID, sp.Role, sp.ordinary}]
 	if len(matchingOrds) == 0 {
 		return 0, nil
 	}
@@ -3812,121 +4326,17 @@ func restoreLegacyPinByRankTx(
 func restoreUndatedLegacyPinByRankTx(
 	tx transactionQueries, sessionID string, sp savedPin,
 ) (int64, error) {
-	var agent string
-	if err := tx.QueryRow(`SELECT agent FROM sessions WHERE id = ?`, sessionID).Scan(&agent); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("reading session agent for undated pin ord=%d: %w", sp.ordinal, err)
-	}
-	rows, err := tx.Query(`
-		SELECT id, ordinal, role, content, COALESCE(source_uuid, ''), is_system, COALESCE(source_subtype, '')
-		FROM messages
-		WHERE session_id = ?
-		ORDER BY ordinal ASC`, sessionID)
+	idx, err := buildUndatedPinIndexTx(tx, sessionID)
 	if err != nil {
-		return 0, fmt.Errorf("reading messages for undated pin ord=%d: %w", sp.ordinal, err)
+		return 0, err
 	}
-	defer rows.Close()
-	type rowMsg struct {
-		id         int64
-		ordinal    int
-		role       string
-		content    string
-		sourceUUID string
-		isSystem   bool
-		subtype    string
-		ordinary   bool
-		prevDigest string
-		bypass     bool
-	}
-	var msgs []rowMsg
-	prefix := NewOrdinaryPrefixHasher()
-	seenIDEEnvelope := false
-	for rows.Next() {
-		var (
-			m        rowMsg
-			isSystem int
-		)
-		if err := rows.Scan(&m.id, &m.ordinal, &m.role, &m.content, &m.sourceUUID, &isSystem, &m.subtype); err != nil {
-			return 0, fmt.Errorf("scanning message for undated pin ord=%d: %w", sp.ordinal, err)
-		}
-		m.isSystem = isSystem != 0
-		m.ordinary = !m.isSystem || m.subtype == parser.SourceSubtypeWithdrawn
-		m.prevDigest = prefix.DigestHex()
-		m.bypass = (m.sourceUUID != "" && !IsUsageTurnIdentity(m.sourceUUID)) || seenIDEEnvelope
-		if m.ordinary && (m.role == "user" || m.role == "assistant") {
-			prefix.Append(m.role, m.content)
-		}
-		if m.isSystem && (m.subtype == "ide_opened_file" || m.subtype == "ide_selection") {
-			seenIDEEnvelope = true
-		}
-		msgs = append(msgs, m)
-	}
-	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("iterating messages for undated pin ord=%d: %w", sp.ordinal, err)
-	}
-	if err := rows.Close(); err != nil {
-		return 0, fmt.Errorf("closing messages for undated pin ord=%d: %w", sp.ordinal, err)
-	}
+	return restoreUndatedLegacyPinWithIndexTx(tx, sessionID, sp, idx)
+}
 
-	byOrd := make(map[int]rowMsg, len(msgs))
-	for _, m := range msgs {
-		byOrd[m.ordinal] = m
-	}
-
-	tryMatch := func(allowBypass bool) (rowMsg, bool) {
-		matchesPrev := func(m rowMsg) bool {
-			if allowBypass {
-				return m.bypass
-			}
-			return m.prevDigest == sp.prevContext
-		}
-		if _, images := parser.SplitUserImageLines(sp.content); sp.promptIdentityCount > 0 && images == "" {
-			wantText := promptPinText(sp.content)
-			var matching []rowMsg
-			for _, m := range msgs {
-				if m.role == "user" && m.ordinary && promptPinText(m.content) == wantText && matchesPrev(m) {
-					matching = append(matching, m)
-				}
-			}
-			if len(matching) > 0 {
-				if len(matching) == sp.promptIdentityCount && sp.promptIdentityRank >= 1 && sp.promptIdentityRank <= len(matching) {
-					return matching[sp.promptIdentityRank-1], true
-				}
-				return rowMsg{}, false
-			}
-			if agent == "qwen" {
-				var attached []rowMsg
-				for _, m := range msgs {
-					if m.role != "user" || !m.ordinary || !matchesPrev(m) {
-						continue
-					}
-					next, ok := byOrd[m.ordinal+1]
-					if ok && next.role == "tool" && next.subtype == "tool_result" && next.content != "" &&
-						m.content+"\n"+next.content == sp.content {
-						attached = append(attached, m)
-					}
-				}
-				if len(attached) == sp.legacyIdentityCount && sp.LegacyIdentityRank >= 1 && sp.LegacyIdentityRank <= len(attached) {
-					return attached[sp.LegacyIdentityRank-1], true
-				}
-			}
-			return rowMsg{}, false
-		}
-		var matching []rowMsg
-		for _, m := range msgs {
-			if m.ordinary == sp.ordinary && m.role == sp.Role && m.content == sp.content && matchesPrev(m) {
-				matching = append(matching, m)
-			}
-		}
-		if len(matching) == sp.legacyIdentityCount && sp.LegacyIdentityRank >= 1 && sp.LegacyIdentityRank <= len(matching) {
-			return matching[sp.LegacyIdentityRank-1], true
-		}
-		return rowMsg{}, false
-	}
-
-	target, ok := tryMatch(false)
-	if !ok {
-		target, ok = tryMatch(true)
-	}
+func restoreUndatedLegacyPinWithIndexTx(
+	tx transactionQueries, sessionID string, sp savedPin, idx *undatedPinIndex,
+) (int64, error) {
+	target, ok := idx.match(sp)
 	if !ok {
 		return 0, nil
 	}
