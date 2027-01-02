@@ -1499,6 +1499,23 @@ describe("AnalyticsPage failed load", () => {
     analytics.cancelInFlightReads();
     await flushEffects();
     expect(region.textContent).toBe("");
+
+    // The GitHub totals come from another store, and can take minutes.
+    await failTotals(new ApiError(500, "totals failed"));
+    await flushEffects();
+    expect(region.textContent).toBe("");
+    let settle = (_: Response) => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((resolve) => (settle = resolve))),
+    );
+    const retried = outcomeTotals.retry({ since: "2026-03-01", until: "2026-03-31" });
+    await flushEffects();
+    expect(region.textContent).toBe("Loading analytics...");
+    settle(Response.json({ error: "totals failed again" }, { status: 500 }));
+    await retried;
+    await flushEffects();
+    expect(region.textContent).toBe("");
   });
 
   it("keeps the charts when a refresh fails over loaded data", async () => {

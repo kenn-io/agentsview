@@ -238,6 +238,10 @@
   // One message replaces the dashboard only when no part of it has anything
   // to show: every chart failed alike, and the GitHub totals are empty or
   // failed the same way. Otherwise each part keeps its own error box.
+  // A panel keeps its error while it is read again.
+  const retrying = $derived(
+    analytics.isRetrying || (outcomeTotals.loading && outcomeTotals.error !== null),
+  );
   const loadFailed = $derived(
     analytics.allPanelsFailed &&
       outcomeTotals.stats === null &&
@@ -717,7 +721,7 @@
   <ActiveFilters />
 
   <!-- Outside the busy area, where screen readers hold announcements back. -->
-  <div class="kit-sr-only" role="status">{analytics.isRetrying ? m.analytics_loading() : ""}</div>
+  <div class="kit-sr-only" role="status">{retrying ? m.analytics_loading() : ""}</div>
 
   <div
     class="analytics-content"
