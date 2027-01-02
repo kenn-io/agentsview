@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -102,8 +102,8 @@ type vibeUnifiedProjectionState struct {
 // only these fields are decoded.
 type vibeUnifiedRuntimeMetadata struct {
 	Identity struct {
-		Kind            string `json:"kind"`
-		ParentSessionID string `json:"parent_session_id"`
+		Kind            string                `json:"kind"`
+		ParentSessionID jsonutil.StrictString `json:"parent_session_id"`
 	} `json:"identity"`
 	SessionMetadata struct {
 		ActiveModel string `json:"active_model"`
@@ -111,7 +111,7 @@ type vibeUnifiedRuntimeMetadata struct {
 	} `json:"session_metadata"`
 	ImportProvenance *struct {
 		Source struct {
-			SessionID string `json:"session_id"`
+			SessionID jsonutil.StrictString `json:"session_id"`
 		} `json:"source"`
 	} `json:"import_provenance"`
 }
@@ -119,8 +119,8 @@ type vibeUnifiedRuntimeMetadata struct {
 type vibeUnifiedEntry struct {
 	Type               string                  `json:"type"`
 	Role               string                  `json:"role"`
-	ID                 string                  `json:"id"`
-	TurnID             string                  `json:"turnId"`
+	ID                 jsonutil.StrictString   `json:"id"`
+	TurnID             jsonutil.StrictString   `json:"turnId"`
 	Text               string                  `json:"text"`
 	Summary            []string                `json:"summary,omitempty"`
 	Content            jsontext.Value          `json:"content,omitempty"`
@@ -132,10 +132,10 @@ type vibeUnifiedEntry struct {
 }
 
 type vibeUnifiedEffect struct {
-	Kind           string         `json:"kind,omitempty"`
-	ToolName       string         `json:"toolName,omitempty"`
-	Input          jsontext.Value `json:"input,omitempty"`
-	ChildSessionID string         `json:"childSessionId,omitempty"`
+	Kind           string                `json:"kind,omitempty"`
+	ToolName       string                `json:"toolName,omitempty"`
+	Input          jsontext.Value        `json:"input,omitempty"`
+	ChildSessionID jsonutil.StrictString `json:"childSessionId,omitempty"`
 }
 
 type vibeUnifiedEffectState struct {
@@ -190,7 +190,7 @@ func loadVibeUnifiedGeneration(sessionDir string) (vibeUnifiedGeneration, error)
 		return vibeUnifiedGeneration{}, fmt.Errorf("reading Vibe unified CURRENT: %w", err)
 	}
 	current := vibeUnifiedCurrent{StoreFormat: vibeUnifiedStoreFormat, StoreFormatMinor: 1}
-	if err := json.Unmarshal(raw, &current); err != nil {
+	if err := jsonutil.Unmarshal(raw, &current); err != nil {
 		return vibeUnifiedGeneration{}, fmt.Errorf("parsing Vibe unified CURRENT: %w", err)
 	}
 	// The producer bumps the store minor for any change an older writer must
@@ -276,7 +276,7 @@ func (g vibeUnifiedGeneration) replay() (vibeUnifiedReplay, error) {
 				return vibeUnifiedReplay{}, fmt.Errorf("reading Vibe unified chunk: %w", err)
 			}
 			var entries []vibeUnifiedEntry
-			if err := json.Unmarshal(raw, &entries); err != nil {
+			if err := jsonutil.Unmarshal(raw, &entries); err != nil {
 				return vibeUnifiedReplay{}, fmt.Errorf("parsing Vibe unified chunk %s: %w", filepath.Base(path), err)
 			}
 			snapshot.History.Entries = append(snapshot.History.Entries, entries...)
@@ -314,11 +314,11 @@ type vibeUnifiedJournalRecord struct {
 }
 
 type vibeUnifiedProjectionOp struct {
-	Op      string              `json:"op"`
-	ID      string              `json:"id"`
-	Entry   vibeUnifiedEntry    `json:"entry"`
-	Entries []vibeUnifiedEntry  `json:"entries"`
-	State   vibeUnifiedSnapshot `json:"state"`
+	Op      string                `json:"op"`
+	ID      jsonutil.StrictString `json:"id"`
+	Entry   vibeUnifiedEntry      `json:"entry"`
+	Entries []vibeUnifiedEntry    `json:"entries"`
+	State   vibeUnifiedSnapshot   `json:"state"`
 }
 
 var vibeUnifiedRecordDigestField = []byte(`,"record_sha256":"`)
@@ -341,7 +341,7 @@ func replayVibeUnifiedJournal(path string, sequence int64, state *vibeUnifiedRep
 		line := data[:end]
 		data = data[end+1:]
 		var record vibeUnifiedJournalRecord
-		if err := json.Unmarshal(line, &record); err != nil {
+		if err := jsonutil.Unmarshal(line, &record); err != nil {
 			return fmt.Errorf("parsing Vibe unified journal record %d: %w", sequence, err)
 		}
 		if record.Version != 1 {
@@ -386,7 +386,7 @@ func applyVibeUnifiedJournalRecord(record vibeUnifiedJournalRecord, state *vibeU
 		var payload struct {
 			Snapshot vibeUnifiedSnapshot `json:"snapshot"`
 		}
-		if err := json.Unmarshal(record.Payload, &payload); err != nil {
+		if err := jsonutil.Unmarshal(record.Payload, &payload); err != nil {
 			return err
 		}
 		state.snapshot = payload.Snapshot
@@ -397,7 +397,7 @@ func applyVibeUnifiedJournalRecord(record vibeUnifiedJournalRecord, state *vibeU
 				Cwd string `json:"cwd"`
 			} `json:"metadata"`
 		}
-		if err := json.Unmarshal(record.Payload, &payload); err != nil {
+		if err := jsonutil.Unmarshal(record.Payload, &payload); err != nil {
 			return err
 		}
 		if record.Type == "session_relocated" && payload.Metadata.Cwd != "" {
@@ -493,11 +493,11 @@ func parseVibeUnifiedResultFile(ctx context.Context, anchorPath string, fileInfo
 	}
 	runtimeKind := runtimeMeta.Identity.Kind
 	if runtimeKind == "subagent" || runtimeKind == "fork" {
-		parentID = runtimeMeta.Identity.ParentSessionID
+		parentID = string(runtimeMeta.Identity.ParentSessionID)
 	}
 
 	if runtimeMeta.ImportProvenance != nil {
-		parentID = runtimeMeta.ImportProvenance.Source.SessionID
+		parentID = string(runtimeMeta.ImportProvenance.Source.SessionID)
 	}
 
 	if result.Session.SessionName == "" {
@@ -535,7 +535,7 @@ func parseVibeUnifiedResultFile(ctx context.Context, anchorPath string, fileInfo
 	}
 	sessionModel := runtimeMeta.SessionMetadata.ActiveModel
 	if sessionModel == "" {
-		sessionModel, err = vibeUnifiedParentModel(sessionDir, runtimeMeta.Identity.ParentSessionID)
+		sessionModel, err = vibeUnifiedParentModel(sessionDir, string(runtimeMeta.Identity.ParentSessionID))
 		if err != nil {
 			return result, err
 		}
@@ -578,7 +578,7 @@ func vibeUnifiedMessages(entries []vibeUnifiedEntry, model string) []parser.Pars
 		if entry.Type == "notice" || entry.Type == "checkpoint" {
 			continue
 		}
-		if thinking != "" && entry.TurnID != thinkingTurn {
+		if thinking != "" && string(entry.TurnID) != thinkingTurn {
 			flushThinking()
 		}
 		switch entry.Type {
@@ -593,7 +593,7 @@ func vibeUnifiedMessages(entries []vibeUnifiedEntry, model string) []parser.Pars
 			}
 			messages = append(messages, msg)
 		case "reasoning":
-			thinkingTurn = entry.TurnID
+			thinkingTurn = string(entry.TurnID)
 			thinkingCreatedAt = entry.CreatedAt
 			if entry.Text != "" {
 				thinking += entry.Text
@@ -637,7 +637,7 @@ func vibeUnifiedEntryMessage(entry vibeUnifiedEntry) parser.ParsedMessage {
 		Role:          parser.RoleType(entry.Role),
 		Content:       text,
 		ContentLength: len(text),
-		SourceUUID:    entry.ID,
+		SourceUUID:    string(entry.ID),
 	}
 	if entry.CreatedAt > 0 {
 		msg.Timestamp = time.UnixMilli(entry.CreatedAt)
@@ -680,18 +680,19 @@ func vibeUnifiedEffectMessages(entry vibeUnifiedEntry, ordinal int) *parser.Pars
 	if toolName == "" {
 		return nil
 	}
-	inputJSON := string(entry.Detail.Input)
+	inputJSON := jsonutil.SanitizeRawJSON(entry.Detail.Input)
 	if inputJSON == "" || strings.TrimSpace(inputJSON) == "null" {
 		inputJSON = "{}"
 	}
 
+	entryID := string(entry.ID)
 	call := &parser.ParsedMessage{
 		Ordinal:    ordinal,
 		Role:       parser.RoleAssistant,
 		HasToolUse: true,
-		SourceUUID: entry.ID,
+		SourceUUID: entryID,
 		ToolCalls: []parser.ParsedToolCall{{
-			ToolUseID: entry.ID,
+			ToolUseID: entryID,
 			ToolName:  toolName,
 			Category:  vibeToolCategory(toolName),
 			InputJSON: inputJSON,
@@ -702,7 +703,7 @@ func vibeUnifiedEffectMessages(entry vibeUnifiedEntry, ordinal int) *parser.Pars
 	}
 	if toolName == "subagent.spawn" {
 		if entry.Detail.ChildSessionID != "" {
-			call.ToolCalls[0].SubagentSessionID = "vibe:" + entry.Detail.ChildSessionID
+			call.ToolCalls[0].SubagentSessionID = "vibe:" + string(entry.Detail.ChildSessionID)
 		}
 	}
 
@@ -718,12 +719,12 @@ func vibeUnifiedEffectMessages(entry vibeUnifiedEntry, ordinal int) *parser.Pars
 			status = "errored"
 		}
 		if status == "running" || status == "completed" || status == "errored" || status == "cancelled" {
-			event := parser.ParsedToolResultEvent{ToolUseID: entry.ID, Source: "tool_execution", Status: status, Content: resultText}
+			event := parser.ParsedToolResultEvent{ToolUseID: entryID, Source: "tool_execution", Status: status, Content: resultText}
 			if entry.UpdatedAt > 0 {
 				event.Timestamp = time.UnixMilli(entry.UpdatedAt)
 			}
 			call.ToolCalls[0].ResultEvents = []parser.ParsedToolResultEvent{
-				{ToolUseID: entry.ID, Source: "tool_execution", Status: "started", Timestamp: call.Timestamp},
+				{ToolUseID: entryID, Source: "tool_execution", Status: "started", Timestamp: call.Timestamp},
 				event,
 			}
 		}
@@ -750,13 +751,13 @@ func decodeVibeUnifiedDoc(name string, raw []byte, v any) error {
 		Manifest   int `json:"manifest_version"`
 		Projection int `json:"projection_state_version"`
 	}{Manifest: 1, Projection: 1}
-	if err := json.Unmarshal(raw, &versions); err != nil {
+	if err := jsonutil.Unmarshal(raw, &versions); err != nil {
 		return fmt.Errorf("parsing Vibe unified %s: %w", name, err)
 	}
 	if (name == "manifest.json" && versions.Manifest != 1) || (name == "projection-state.json" && versions.Projection != 1) {
 		return fmt.Errorf("%w: %s", errVibeUnsupportedVersion, name)
 	}
-	if err := json.Unmarshal(raw, v); err != nil {
+	if err := jsonutil.Unmarshal(raw, v); err != nil {
 		return fmt.Errorf("parsing Vibe unified %s: %w", name, err)
 	}
 	return nil
@@ -876,7 +877,7 @@ func vibeUnifiedParseInputs(sessionDir string) ([]string, error) {
 	if err := readVibeUnifiedDoc(gen.dir, "runtime-state.json", &runtimeMeta); err != nil {
 		return nil, err
 	}
-	if parentID := runtimeMeta.Identity.ParentSessionID; runtimeMeta.SessionMetadata.ActiveModel == "" && parser.IsSafeSinglePathComponent(parentID) {
+	if parentID := string(runtimeMeta.Identity.ParentSessionID); runtimeMeta.SessionMetadata.ActiveModel == "" && parser.IsSafeSinglePathComponent(parentID) {
 		parentDir := filepath.Join(filepath.Dir(sessionDir), parentID)
 		parent, err := loadVibeUnifiedGeneration(parentDir)
 		if errors.Is(err, errVibeUnsupportedVersion) {

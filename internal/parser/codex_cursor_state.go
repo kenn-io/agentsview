@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 const CodexTypeTurnContext = "turn_context"
@@ -722,7 +723,7 @@ func (s *CodexCursorState) ObserveTokenUsage(raw, dedupKey string, cumulative in
 
 func CodexTokenCountDigest(info string) [sha256.Size]byte {
 	canonical := jsontext.Value(info).Clone()
-	if err := canonical.Canonicalize(jsontext.CanonicalizeRawInts(false)); err != nil {
+	if err := jsonutil.Canonicalize(&canonical, jsontext.CanonicalizeRawInts(false)); err != nil {
 		canonical = jsontext.Value(info)
 	}
 	return sha256.Sum256(canonical)

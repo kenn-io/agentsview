@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -660,7 +661,7 @@ func resolveOpenCodeStorageWorktree(
 		}
 	} else {
 		var project openCodeProjectFile
-		if err := json.Unmarshal(raw, &project); err != nil {
+		if err := jsonutil.Unmarshal(raw, &project); err != nil {
 			return "", fmt.Errorf(
 				"decoding opencode project file %s: %w", projectPath, err,
 			)
@@ -1319,7 +1320,10 @@ func buildOpenCodeSessionContext(
 			return nil, nil, fmt.Errorf("loading parts for %s: %w", s.id, err)
 		}
 		var legacy []parser.ParsedMessage
-		legacy, _, malformed = decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+		legacy, _, malformed, err = decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+		if err != nil {
+			return nil, nil, fmt.Errorf("decoding messages for %s: %w", s.id, err)
+		}
 		// Cross-path reuse in 1.18.25 appends projections without converting old
 		// messages. Keep v2 seq order and insert unmatched v1 rows by creation time.
 		parsed = make([]parser.ParsedMessage, 0, len(legacy)+len(projected))
@@ -1357,7 +1361,10 @@ func buildOpenCodeParsedSessionContext(
 	msgs []openCodeMessageRow,
 	parts map[string][]openCodePartRow,
 ) (*parser.ParsedSession, []parser.ParsedMessage, error) {
-	parsed, hasUserOrAst, malformed := decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+	parsed, hasUserOrAst, malformed, err := decodeOpenCodeMessageRowsContext(ctx, cwd, msgs, parts)
+	if err != nil {
+		return nil, nil, err
+	}
 	if !hasUserOrAst || len(parsed) == 0 {
 		return nil, nil, nil
 	}
@@ -1429,11 +1436,11 @@ func decodeOpenCodeMessageRowsContext(
 	cwd string,
 	msgs []openCodeMessageRow,
 	parts map[string][]openCodePartRow,
-) (parsed []parser.ParsedMessage, hasUserOrAst bool, malformed int) {
+) (parsed []parser.ParsedMessage, hasUserOrAst bool, malformed int, err error) {
 	ordinal := 0
 	for _, m := range msgs {
 		var md openCodeMessageData
-		if json.Unmarshal([]byte(m.data), &md) != nil {
+		if jsonutil.Unmarshal([]byte(m.data), &md) != nil {
 			malformed++
 			continue
 		}
@@ -1459,9 +1466,12 @@ func decodeOpenCodeMessageRowsContext(
 			}
 		}
 
-		pm, attached := buildOpenCodeMessage(
+		pm, attached, err := buildOpenCodeMessage(
 			ctx, ordinal, m.id, role, m.timeCreated, msgParts, cwd,
 		)
+		if err != nil {
+			return nil, false, 0, err
+		}
 		applyOpenCodeTokenUsage(&pm, md, m.data, msgParts, false)
 		applyOpenCodeRecordedCost(&pm, msgParts)
 		if role == parser.RoleAssistant && gjson.Get(m.data, "summary").Type == gjson.True {
@@ -1481,7 +1491,7 @@ func decodeOpenCodeMessageRowsContext(
 		}
 		ordinal = len(parsed)
 	}
-	return parsed, hasUserOrAst, malformed
+	return parsed, hasUserOrAst, malformed, nil
 }
 
 func finishOpenCodeSessionContext(
@@ -1608,7 +1618,7 @@ func applyOpenCodeTokenUsage(
 	if fields.reasoning > 0 {
 		normalized["reasoning_tokens"] = fields.reasoning
 	}
-	j, err := json.Marshal(normalized, json.Deterministic(true))
+	j, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}
@@ -1776,7 +1786,7 @@ func buildOpenCodeMessage(
 	timeCreatedMs int64,
 	parts []openCodePartRow,
 	cwd string,
-) (parser.ParsedMessage, string) {
+) (parser.ParsedMessage, string, error) {
 	var synthetic []string
 	var (
 		texts       []string
@@ -1806,7 +1816,10 @@ func buildOpenCodeMessage(
 			}
 		case "tool":
 			hasToolUse = true
-			tc := extractOpenCodeToolCall(ctx, p.data, cwd)
+			tc, err := extractOpenCodeToolCall(ctx, p.data, cwd)
+			if err != nil {
+				return parser.ParsedMessage{}, "", err
+			}
 			if tc.ToolName != "" {
 				toolCalls = append(toolCalls, tc)
 			}
@@ -1844,7 +1857,7 @@ func buildOpenCodeMessage(
 		HasToolUse:    hasToolUse,
 		ContentLength: len(content),
 		ToolCalls:     parser.ExpandPatchCalls(toolCalls, "patchText"),
-	}, strings.Join(synthetic, "\n")
+	}, strings.Join(synthetic, "\n"), nil
 }
 
 // openCodePartTypeData extracts just the type from a part's
@@ -1855,7 +1868,7 @@ type openCodePartTypeData struct {
 
 func extractOpenCodePartType(data string) string {
 	var d openCodePartTypeData
-	if json.Unmarshal([]byte(data), &d) != nil {
+	if jsonutil.Unmarshal([]byte(data), &d) != nil {
 		return ""
 	}
 	return d.Type
@@ -1871,7 +1884,7 @@ type openCodeTextData struct {
 func extractOpenCodeText(data string) string { return decodeOpenCodeText(data).Text }
 func decodeOpenCodeText(data string) openCodeTextData {
 	var d openCodeTextData
-	if err := json.Unmarshal([]byte(data), &d); err != nil {
+	if err := jsonutil.Unmarshal([]byte(data), &d); err != nil {
 		return openCodeTextData{}
 	}
 	if d.Content != "" {
@@ -1882,9 +1895,9 @@ func decodeOpenCodeText(data string) openCodeTextData {
 
 // openCodeToolData is the JSON structure for a tool part's data.
 type openCodeToolData struct {
-	ToolName string         `json:"tool"`
-	CallID   string         `json:"callID"`
-	State    jsontext.Value `json:"state"`
+	ToolName string                `json:"tool"`
+	CallID   jsonutil.StrictString `json:"callID"`
+	State    jsontext.Value        `json:"state"`
 }
 
 // openCodeToolState holds the nested state of a tool call.
@@ -1902,22 +1915,40 @@ type openCodeToolState struct {
 
 // openCodeToolMetadata holds the optional metadata from a tool state.
 type openCodeToolMetadata struct {
-	SessionID   string `json:"sessionId"`
-	Exit        int    `json:"exit"`
-	Interrupted bool   `json:"interrupted"`
+	SessionID   jsonutil.StrictString `json:"sessionId"`
+	Exit        int                   `json:"exit"`
+	Interrupted bool                  `json:"interrupted"`
 }
 
-func openCodeSubagentID(metadata []byte, key string) string {
-	if id := gjson.GetBytes(metadata, key).Str; id != "" {
-		return "opencode:" + id
+func openCodeSubagentID(metadata []byte, key string) (string, error) {
+	if len(metadata) == 0 {
+		return "", nil
 	}
-	return ""
+	var fields map[string]jsontext.Value
+	if err := jsonutil.Unmarshal(metadata, &fields); err != nil {
+		return "", nil //nolint:nilerr // Non-object metadata carries no subagent ID.
+	}
+	raw, ok := fields[key]
+	if !ok || raw.Kind() != '"' {
+		return "", nil
+	}
+	var id jsonutil.StrictString
+	if err := jsonutil.Unmarshal(raw, &id); err != nil {
+		return "", err
+	}
+	if id == "" {
+		return "", nil
+	}
+	return "opencode:" + string(id), nil
 }
 
-func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.ParsedToolCall {
+func extractOpenCodeToolCall(ctx context.Context, data, cwd string) (parser.ParsedToolCall, error) {
 	var d openCodeToolData
-	if err := json.Unmarshal([]byte(data), &d); err != nil {
-		return parser.ParsedToolCall{}
+	if err := jsonutil.Unmarshal([]byte(data), &d); err != nil {
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return parser.ParsedToolCall{}, err
+		}
+		return parser.ParsedToolCall{}, nil
 	}
 
 	var (
@@ -1929,17 +1960,21 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.Parse
 		metadataValid bool
 	)
 	if len(d.State) > 0 {
-		if err := json.Unmarshal(d.State, &state); err == nil {
+		if err := jsonutil.Unmarshal(d.State, &state); err == nil {
 			stateValid = true
 			if len(state.Input) > 0 {
-				inputJSON = string(state.Input)
+				inputJSON = jsonutil.SanitizeRawJSON(state.Input)
 			}
 			// OpenCode records the shell exit code in the tool
 			// state metadata. On Windows the output text carries
 			// no "exit status N" marker, so metadata.exit is the
 			// only reliable failure signal.
 			if len(state.Metadata) > 0 {
-				if err := json.Unmarshal(state.Metadata, &metadata); err == nil {
+				if err := jsonutil.Unmarshal(state.Metadata, &metadata); err != nil {
+					if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+						return parser.ParsedToolCall{}, err
+					}
+				} else {
 					metadataValid = true
 					if d.ToolName == "bash" && metadata.Exit > 0 {
 						isFailure = true
@@ -1961,7 +1996,7 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.Parse
 	}
 
 	tc := parser.ParsedToolCall{
-		ToolUseID: d.CallID,
+		ToolUseID: string(d.CallID),
 		ToolName:  d.ToolName,
 		Category:  parser.NormalizeToolCategory(d.ToolName),
 		InputJSON: inputJSON,
@@ -1969,7 +2004,7 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.Parse
 	}
 
 	if d.ToolName == "task" && metadata.SessionID != "" {
-		tc.SubagentSessionID = "opencode:" + metadata.SessionID
+		tc.SubagentSessionID = "opencode:" + string(metadata.SessionID)
 	}
 
 	// OpenCode records model calls to unknown or malformed tools as a
@@ -2007,13 +2042,13 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.Parse
 	if terminal && started && ordered && !syntheticInterrupted {
 		tc.ResultEvents = append(tc.ResultEvents,
 			parser.ParsedToolResultEvent{
-				ToolUseID: d.CallID,
+				ToolUseID: string(d.CallID),
 				Source:    "tool_execution",
 				Status:    "started",
 				Timestamp: parser.MillisToTime(state.Time.Start),
 			},
 			parser.ParsedToolResultEvent{
-				ToolUseID: d.CallID,
+				ToolUseID: string(d.CallID),
 				Source:    "tool_execution",
 				Status:    status,
 				Content:   content,
@@ -2022,13 +2057,13 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) parser.Parse
 		)
 	} else if isFailure || (terminal && content != "") {
 		tc.ResultEvents = append(tc.ResultEvents, parser.ParsedToolResultEvent{
-			ToolUseID: d.CallID,
+			ToolUseID: string(d.CallID),
 			Status:    status,
 			Content:   content,
 		})
 	}
 
-	return tc
+	return tc, nil
 }
 
 func inferOpenCodeSkillName(ctx context.Context, toolName, inputJSON, cwd string) string {
@@ -2081,11 +2116,11 @@ func (t openCodeStorageTime) partSortTime() int64 {
 }
 
 type openCodeStorageSessionFile struct {
-	ID        string              `json:"id"`
-	Directory string              `json:"directory"`
-	ParentID  string              `json:"parentID"`
-	Title     string              `json:"title"`
-	Time      openCodeStorageTime `json:"time"`
+	ID        jsonutil.StrictString `json:"id"`
+	Directory string                `json:"directory"`
+	ParentID  jsonutil.StrictString `json:"parentID"`
+	Title     string                `json:"title"`
+	Time      openCodeStorageTime   `json:"time"`
 }
 
 type openCodeStorageSnapshot struct {
@@ -2112,7 +2147,7 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 	}
 
 	var sf openCodeStorageSessionFile
-	if err := json.Unmarshal(raw, &sf); err != nil {
+	if err := jsonutil.Unmarshal(raw, &sf); err != nil {
 		return openCodeStorageSnapshot{}, fmt.Errorf(
 			"decoding opencode session file %s: %w",
 			sessionPath, err,
@@ -2128,7 +2163,7 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 	root := filepath.Dir(filepath.Dir(filepath.Dir(
 		filepath.Dir(sessionPath),
 	)))
-	msgs, err := loadOpenCodeStorageMessages(root, sf.ID)
+	msgs, err := loadOpenCodeStorageMessages(root, string(sf.ID))
 	if err != nil {
 		return openCodeStorageSnapshot{}, err
 	}
@@ -2153,8 +2188,8 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 		fileSize:    int64(len(raw)),
 		fileMtime:   fileMtime,
 		session: openCodeSessionRow{
-			id:          sf.ID,
-			parentID:    sf.ParentID,
+			id:          string(sf.ID),
+			parentID:    string(sf.ParentID),
 			title:       sf.Title,
 			timeCreated: sf.Time.Created,
 			timeUpdated: sf.Time.Updated,
@@ -2179,7 +2214,7 @@ func (s openCodeStorageSnapshot) fingerprint() string {
 func (s openCodeStorageSnapshot) hasMaterializedMessages() bool {
 	for _, msg := range s.messages {
 		var md openCodeMessageData
-		if json.Unmarshal([]byte(msg.data), &md) != nil ||
+		if jsonutil.Unmarshal([]byte(msg.data), &md) != nil ||
 			normalizeOpenCodeRole(md.Role) == "" {
 			continue
 		}
@@ -2202,11 +2237,11 @@ func (s openCodeStorageSnapshot) hasMaterializedMessages() bool {
 }
 
 type openCodeStorageMessageFile struct {
-	ID         string `json:"id"`
-	SessionID  string `json:"sessionID"`
-	Role       string `json:"role"`
-	ModelID    string `json:"modelID"`
-	ProviderID string `json:"providerID"`
+	ID         jsonutil.StrictString `json:"id"`
+	SessionID  jsonutil.StrictString `json:"sessionID"`
+	Role       string                `json:"role"`
+	ModelID    string                `json:"modelID"`
+	ProviderID string                `json:"providerID"`
 	Model      struct {
 		ModelID    string `json:"modelID"`
 		ProviderID string `json:"providerID"`
@@ -2215,10 +2250,10 @@ type openCodeStorageMessageFile struct {
 }
 
 type openCodeStoragePartFile struct {
-	ID        string              `json:"id"`
-	SessionID string              `json:"sessionID"`
-	MessageID string              `json:"messageID"`
-	Time      openCodeStorageTime `json:"time"`
+	ID        jsonutil.StrictString `json:"id"`
+	SessionID jsonutil.StrictString `json:"sessionID"`
+	MessageID jsonutil.StrictString `json:"messageID"`
+	Time      openCodeStorageTime   `json:"time"`
 }
 
 func loadOpenCodeStorageMessages(
@@ -2250,7 +2285,7 @@ func loadOpenCodeStorageMessages(
 			)
 		}
 		var mf openCodeStorageMessageFile
-		if err := json.Unmarshal(raw, &mf); err != nil {
+		if err := jsonutil.Unmarshal(raw, &mf); err != nil {
 			return nil, fmt.Errorf(
 				"decoding opencode message file %s: %w",
 				path, err,
@@ -2263,7 +2298,7 @@ func loadOpenCodeStorageMessages(
 			)
 		}
 		msgs = append(msgs, openCodeMessageRow{
-			id:          mf.ID,
+			id:          string(mf.ID),
 			data:        string(raw),
 			timeCreated: mf.Time.messageSortTime(),
 			fileMtime:   mustEntryMtime(entry),
@@ -2308,7 +2343,7 @@ func loadOpenCodeStorageParts(
 				)
 			}
 			var pf openCodeStoragePartFile
-			if err := json.Unmarshal(raw, &pf); err != nil {
+			if err := jsonutil.Unmarshal(raw, &pf); err != nil {
 				return nil, fmt.Errorf(
 					"decoding opencode part file %s: %w",
 					path, err,
@@ -2321,11 +2356,11 @@ func loadOpenCodeStorageParts(
 				)
 			}
 			if pf.MessageID == "" {
-				pf.MessageID = msg.id
+				pf.MessageID = jsonutil.StrictString(msg.id)
 			}
 			parts[msg.id] = append(parts[msg.id], openCodePartRow{
-				id:          pf.ID,
-				messageID:   pf.MessageID,
+				id:          string(pf.ID),
+				messageID:   string(pf.MessageID),
 				data:        string(raw),
 				timeCreated: pf.Time.partSortTime(),
 				fileMtime:   mustEntryMtime(entry),
@@ -2458,7 +2493,7 @@ func buildOpenCodeStorageFingerprintWithSession(
 		}
 		fp.Messages = append(fp.Messages, fpMsg)
 	}
-	raw, err := json.Marshal(fp)
+	raw, err := jsonutil.Marshal(fp)
 	if err != nil {
 		return ""
 	}
@@ -2473,7 +2508,7 @@ func decodeOpenCodeStorageFingerprint(
 	}
 	raw := strings.TrimPrefix(hash, parser.OpenCodeStorageFingerprintPrefix)
 	var fp openCodeStorageFingerprint
-	if err := json.Unmarshal([]byte(raw), &fp); err != nil {
+	if err := jsonutil.Unmarshal([]byte(raw), &fp); err != nil {
 		return openCodeStorageFingerprint{}, false
 	}
 	return fp, true
@@ -2575,7 +2610,7 @@ func openCodeStorageSessionMtime(
 		Directory string `json:"directory"`
 	}
 	if raw, readErr := os.ReadFile(sessionPath); readErr == nil {
-		if json.Unmarshal(raw, &session) == nil &&
+		if jsonutil.Unmarshal(raw, &session) == nil &&
 			!openCodeUsableWorktree(strings.TrimSpace(session.Directory)) {
 			fileMtime = max(fileMtime, statMtime(openCodeProjectPath(sessionPath)))
 		}

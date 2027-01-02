@@ -3,7 +3,7 @@ package kiro
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,16 +11,17 @@ import (
 	"time"
 
 	"github.com/pmezard/go-difflib/difflib"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // kiroIDEChat is the top-level structure of a .chat file.
 type kiroIDEChat struct {
-	ExecutionID string           `json:"executionId"`
-	ActionID    string           `json:"actionId"`
-	Chat        []kiroIDEMessage `json:"chat"`
-	Metadata    kiroIDEMeta      `json:"metadata"`
+	ExecutionID jsonutil.StrictString `json:"executionId"`
+	ActionID    jsonutil.StrictString `json:"actionId"`
+	Chat        []kiroIDEMessage      `json:"chat"`
+	Metadata    kiroIDEMeta           `json:"metadata"`
 }
 
 type kiroIDEMessage struct {
@@ -38,16 +39,16 @@ type kiroIDEMeta struct {
 
 // kiroIDESessionEntry is one entry in a workspace-sessions/*/sessions.json.
 type kiroIDESessionEntry struct {
-	SessionID          string `json:"sessionId"`
-	Title              string `json:"title"`
-	DateCreated        string `json:"dateCreated"`
-	WorkspaceDirectory string `json:"workspaceDirectory"`
+	SessionID          jsonutil.StrictString `json:"sessionId"`
+	Title              string                `json:"title"`
+	DateCreated        string                `json:"dateCreated"`
+	WorkspaceDirectory string                `json:"workspaceDirectory"`
 }
 
 // kiroIDENewSession is the new-format session JSON stored in
 // workspace-sessions/<b64-path>/<uuid>.json.
 type kiroIDENewSession struct {
-	SessionID          string                `json:"sessionId"`
+	SessionID          jsonutil.StrictString `json:"sessionId"`
 	Title              string                `json:"title"`
 	WorkspaceDirectory string                `json:"workspaceDirectory"`
 	History            []kiroIDEHistoryEntry `json:"history"`
@@ -56,7 +57,7 @@ type kiroIDENewSession struct {
 type kiroIDEHistoryEntry struct {
 	Message     kiroIDEHistoryMessage `json:"message"`
 	PromptLogs  []kiroIDEPromptLog    `json:"promptLogs"`
-	ExecutionID string                `json:"executionId"`
+	ExecutionID jsonutil.StrictString `json:"executionId"`
 }
 
 type kiroIDEPromptLog struct {
@@ -71,10 +72,10 @@ type kiroIDEHistoryMessage struct {
 
 // kiroIDEExecAction represents an action in an execution log.
 type kiroIDEExecAction struct {
-	ActionID   string              `json:"actionId"`
-	ActionType string              `json:"actionType"`
-	Input      kiroIDEActionInput  `json:"input"`
-	Output     kiroIDEActionOutput `json:"output"`
+	ActionID   jsonutil.StrictString `json:"actionId"`
+	ActionType string                `json:"actionType"`
+	Input      kiroIDEActionInput    `json:"input"`
+	Output     kiroIDEActionOutput   `json:"output"`
 }
 
 type kiroIDEActionInput struct {
@@ -129,8 +130,11 @@ func parseKiroIDENewFormat(
 	}
 
 	var sess kiroIDENewSession
-	if err := json.Unmarshal(data, &sess); err != nil {
-		return nil, nil, nil //nolint:nilerr // Malformed provider records are skipped without discarding other sessions.
+	if err := jsonutil.Unmarshal(data, &sess); err != nil {
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return nil, nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+		return nil, nil, nil
 	}
 
 	if len(sess.History) == 0 {
@@ -170,9 +174,12 @@ func parseKiroIDENewFormat(
 
 		case "assistant":
 			// Resolve model output from execution log.
-			resolved, toolCalls := kiroIDEResolveAssistant(
+			resolved, toolCalls, err := kiroIDEResolveAssistant(
 				h, execIndex,
 			)
+			if err != nil {
+				return nil, nil, err
+			}
 			if resolved == "" {
 				resolved = content
 			}
@@ -220,7 +227,7 @@ func parseKiroIDENewFormat(
 		return nil, nil, nil
 	}
 
-	sessionID := "kiro-ide:" + sess.SessionID
+	sessionID := "kiro-ide:" + string(sess.SessionID)
 	if sessionID == "kiro-ide:" {
 		sessionID = "kiro-ide:" + strings.TrimSuffix(
 			filepath.Base(path), ".json",
@@ -313,8 +320,11 @@ func parseKiroIDEChatFormat(
 	}
 
 	var chat kiroIDEChat
-	if err := json.Unmarshal(data, &chat); err != nil {
-		return nil, nil, nil //nolint:nilerr // Malformed provider records are skipped without discarding other sessions.
+	if err := jsonutil.Unmarshal(data, &chat); err != nil {
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return nil, nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+		return nil, nil, nil
 	}
 
 	if len(chat.Chat) == 0 {
@@ -456,7 +466,7 @@ func kiroIDEExecLogDir(sessionPath string) string {
 		return ""
 	}
 	var entries []kiroIDESessionEntry
-	if err := json.Unmarshal(sjData, &entries); err != nil ||
+	if err := jsonutil.Unmarshal(sjData, &entries); err != nil ||
 		len(entries) == 0 {
 		return ""
 	}
@@ -519,25 +529,28 @@ func kiroIDEBuildExecIndex(dir string) map[string]string {
 // assistant history entry.
 func kiroIDEResolveAssistant(
 	h kiroIDEHistoryEntry, execIndex map[string]string,
-) (string, []parser.ParsedToolCall) {
-	execID := h.ExecutionID
+) (string, []parser.ParsedToolCall, error) {
+	execID := string(h.ExecutionID)
 	if execID == "" || execIndex == nil {
-		return "", nil
+		return "", nil, nil
 	}
 	path, ok := execIndex[execID]
 	if !ok {
-		return "", nil
+		return "", nil, nil
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", nil
+		return "", nil, nil //nolint:nilerr // Missing or unreadable execution log falls back to prompt logs.
 	}
 
 	var exec struct {
 		Actions []kiroIDEExecAction `json:"actions"`
 	}
-	if err := json.Unmarshal(data, &exec); err != nil {
-		return "", nil
+	if err := jsonutil.Unmarshal(data, &exec); err != nil {
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return "", nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+		return "", nil, nil
 	}
 
 	var textParts []string
@@ -552,7 +565,7 @@ func kiroIDEResolveAssistant(
 			if a.Input.File != "" {
 				diff := kiroIDEComputeDiff(a.Input)
 				toolCalls = append(toolCalls, parser.ParsedToolCall{
-					ToolUseID: a.ActionID,
+					ToolUseID: string(a.ActionID),
 					ToolName:  "Edit",
 					Category:  "Edit",
 					InputJSON: diff,
@@ -567,7 +580,7 @@ func kiroIDEResolveAssistant(
 				}
 				members = append(members, [2]string{"file", a.Input.File})
 				toolCalls = append(toolCalls, parser.ParsedToolCall{
-					ToolUseID: a.ActionID,
+					ToolUseID: string(a.ActionID),
 					ToolName:  "Write",
 					Category:  "Write",
 					InputJSON: stringutil.JSONObject(members...),
@@ -577,7 +590,7 @@ func kiroIDEResolveAssistant(
 		case "readCode":
 			if a.Input.File != "" {
 				toolCalls = append(toolCalls, parser.ParsedToolCall{
-					ToolUseID: a.ActionID,
+					ToolUseID: string(a.ActionID),
 					ToolName:  "readCode",
 					Category:  "Read",
 					InputJSON: stringutil.JSONObject(
@@ -589,7 +602,7 @@ func kiroIDEResolveAssistant(
 			}
 		}
 	}
-	return strings.Join(textParts, "\n\n"), toolCalls
+	return strings.Join(textParts, "\n\n"), toolCalls, nil
 }
 
 // kiroIDEComputeDiff produces a JSON object with "file" and
@@ -640,7 +653,7 @@ func kiroIDEProjectFromPath(chatPath string) string {
 			continue
 		}
 		var sessions []kiroIDESessionEntry
-		if err := json.Unmarshal(sjData, &sessions); err != nil ||
+		if err := jsonutil.Unmarshal(sjData, &sessions); err != nil ||
 			len(sessions) == 0 {
 			continue
 		}

@@ -9,33 +9,34 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 // codexCloudItem holds every item field the mapping reads. Fields absent
 // from an item type stay zero.
 type codexCloudItem struct {
-	ID               string           `json:"id"`
-	Type             string           `json:"type"`
-	Status           jsontext.Value   `json:"status"`
-	Text             string           `json:"text"`
-	Content          jsontext.Value   `json:"content"`
-	Summary          []string         `json:"summary"`
-	Command          jsontext.Value   `json:"command"`
-	Cwd              string           `json:"cwd"`
-	AggregatedOutput string           `json:"aggregatedOutput"`
-	ExitCode         *float64         `json:"exitCode"`
-	DurationMs       *float64         `json:"durationMs"`
-	Server           string           `json:"server"`
-	Tool             string           `json:"tool"`
-	Name             string           `json:"name"`
-	Arguments        jsontext.Value   `json:"arguments"`
-	Result           jsontext.Value   `json:"result"`
-	Error            jsontext.Value   `json:"error"`
-	Output           jsontext.Value   `json:"output"`
-	Query            string           `json:"query"`
-	Path             string           `json:"path"`
-	Changes          []codexCloudEdit `json:"changes"`
+	ID               jsonutil.StrictString `json:"id"`
+	Type             string                `json:"type"`
+	Status           jsontext.Value        `json:"status"`
+	Text             string                `json:"text"`
+	Content          jsontext.Value        `json:"content"`
+	Summary          []string              `json:"summary"`
+	Command          jsontext.Value        `json:"command"`
+	Cwd              string                `json:"cwd"`
+	AggregatedOutput string                `json:"aggregatedOutput"`
+	ExitCode         *float64              `json:"exitCode"`
+	DurationMs       *float64              `json:"durationMs"`
+	Server           string                `json:"server"`
+	Tool             string                `json:"tool"`
+	Name             string                `json:"name"`
+	Arguments        jsontext.Value        `json:"arguments"`
+	Result           jsontext.Value        `json:"result"`
+	Error            jsontext.Value        `json:"error"`
+	Output           jsontext.Value        `json:"output"`
+	Query            string                `json:"query"`
+	Path             string                `json:"path"`
+	Changes          []codexCloudEdit      `json:"changes"`
 }
 
 // codexCloudEdit is one fileChange entry, {path, kind, diff}, with its raw
@@ -49,7 +50,7 @@ func (e *codexCloudEdit) UnmarshalJSON(data []byte) error {
 	var fields struct {
 		Path string `json:"path"`
 	}
-	if err := json.Unmarshal(data, &fields); err != nil {
+	if err := jsonutil.Unmarshal(data, &fields); err != nil {
 		return err
 	}
 	e.Path, e.Raw = fields.Path, jsontext.Value(slices.Clone(data))
@@ -63,9 +64,9 @@ func codexCloudItemMessages(
 	record mirror.ItemRecord, ts time.Time, meta *mirror.Thread,
 ) []parser.ParsedMessage {
 	var item codexCloudItem
-	if err := json.Unmarshal(record.Item, &item); err != nil {
+	if err := jsonutil.Unmarshal(record.Item, &item); err != nil {
 		var header mirror.ItemHeader
-		_ = json.Unmarshal(record.Item, &header)
+		_ = jsonutil.Unmarshal(record.Item, &header)
 		return []parser.ParsedMessage{codexCloudNote(fmt.Sprintf("[unreadable %s item] %s", header.Type, record.Item), ts)}
 	}
 	assistant := func(msg parser.ParsedMessage) parser.ParsedMessage {
@@ -118,7 +119,7 @@ func codexCloudItemMessages(
 		calls = make([]parser.ParsedToolCall, 0, len(item.Changes))
 		for i, change := range item.Changes {
 			perFile := call
-			perFile.InputJSON = string(change.Raw)
+			perFile.InputJSON = jsonutil.SanitizeRawJSON(change.Raw)
 			perFile.FilePath = change.Path
 			perFile.Rendering = parser.FormatToolHeader("Edit", change.Path)
 			if len(item.Changes) > 1 {
@@ -141,7 +142,7 @@ func codexCloudItemMessages(
 	if result == "" && !codexCloudTerminal(item.Status) {
 		return messages
 	}
-	quoted, err := json.Marshal(result)
+	quoted, err := jsonutil.Marshal(result)
 	if err != nil {
 		return messages
 	}
@@ -166,7 +167,7 @@ func codexCloudItemMessages(
 // codexCloudToolCall returns the call and its result text for tool-like
 // items, and a generic call carrying the raw type name for anything else.
 func codexCloudToolCall(item codexCloudItem, raw jsontext.Value) (parser.ParsedToolCall, string) {
-	call := parser.ParsedToolCall{ToolUseID: item.ID}
+	call := parser.ParsedToolCall{ToolUseID: string(item.ID)}
 	var result string
 	switch item.Type {
 	case "commandExecution":
@@ -178,12 +179,12 @@ func codexCloudToolCall(item codexCloudItem, raw jsontext.Value) (parser.ParsedT
 	case "mcpToolCall":
 		call.ToolName = "mcp__" + item.Server + "__" + item.Tool
 		call.Category = parser.NormalizeToolCategory(call.ToolName)
-		call.InputJSON = string(item.Arguments)
+		call.InputJSON = jsonutil.SanitizeRawJSON(item.Arguments)
 		call.Rendering = parser.FormatToolHeader("Tool", call.ToolName)
 		result = codexCloudJoinResult(codexCloudPayload(item.Result, item.Error), codexCloudDuration(item.DurationMs))
 	case "fileChange":
 		call.ToolName, call.Category = "apply_patch", "Edit"
-		call.InputJSON = string(raw)
+		call.InputJSON = jsonutil.SanitizeRawJSON(raw)
 		call.Rendering = parser.FormatToolHeader("Edit", "")
 	case "webSearch":
 		call.ToolName, call.Category = "web_search", "Tool"
@@ -198,12 +199,12 @@ func codexCloudToolCall(item codexCloudItem, raw jsontext.Value) (parser.ParsedT
 	case "dynamicToolCall":
 		call.ToolName = parser.FirstNonEmpty(item.Tool, item.Name, item.Type)
 		call.Category = parser.NormalizeToolCategory(call.ToolName)
-		call.InputJSON = string(item.Arguments)
+		call.InputJSON = jsonutil.SanitizeRawJSON(item.Arguments)
 		call.Rendering = parser.FormatToolHeader("Tool", call.ToolName)
 		result = codexCloudPayload(item.Result, item.Error)
 	case "collabAgentToolCall":
 		call.ToolName, call.Category = parser.FirstNonEmpty(item.Tool, item.Type), "Task"
-		call.InputJSON = string(raw)
+		call.InputJSON = jsonutil.SanitizeRawJSON(raw)
 		call.Rendering = parser.FormatToolHeader("Task", call.ToolName)
 	case "imageView":
 		call.ToolName, call.Category = "view_image", "Read"
@@ -211,7 +212,7 @@ func codexCloudToolCall(item codexCloudItem, raw jsontext.Value) (parser.ParsedT
 		call.Rendering = parser.FormatToolHeader("Read", item.Path)
 	case "imageGeneration":
 		call.ToolName, call.Category = parser.GeneratedImageCallName, "Tool"
-		call.InputJSON = string(raw)
+		call.InputJSON = jsonutil.SanitizeRawJSON(raw)
 		call.Rendering = parser.FormatToolHeader("Tool", call.ToolName)
 		if image, ok := parser.GeneratedImageResult(codexCloudString(item.Result)); ok {
 			if input, ok := parser.JSONWithoutField(raw, "result"); ok {
@@ -220,7 +221,7 @@ func codexCloudToolCall(item codexCloudItem, raw jsontext.Value) (parser.ParsedT
 		}
 	default:
 		call.ToolName, call.Category = item.Type, "Other"
-		call.InputJSON = string(raw)
+		call.InputJSON = jsonutil.SanitizeRawJSON(raw)
 		call.Rendering = parser.FormatToolHeader("Other", item.Type)
 	}
 	if call.InputJSON == "" {
@@ -250,7 +251,7 @@ func codexCloudUserText(content jsontext.Value) string {
 		Path string `json:"path"`
 		URL  string `json:"url"`
 	}
-	if json.Unmarshal(content, &parts) != nil {
+	if jsonutil.Unmarshal(content, &parts) != nil {
 		return codexCloudString(content)
 	}
 	texts := make([]string, 0, len(parts))
@@ -267,7 +268,7 @@ func codexCloudUserText(content jsontext.Value) string {
 
 func codexCloudStrings(v jsontext.Value) []string {
 	var values []string
-	if json.Unmarshal(v, &values) == nil {
+	if jsonutil.Unmarshal(v, &values) == nil {
 		return values
 	}
 	return nil
@@ -331,7 +332,7 @@ func codexCloudPayload(result, errValue jsontext.Value) string {
 }
 
 func codexCloudJSON(fields map[string]string) string {
-	data, err := json.Marshal(fields, json.Deterministic(true))
+	data, err := jsonutil.Marshal(fields, json.Deterministic(true))
 	if err != nil {
 		return "{}"
 	}

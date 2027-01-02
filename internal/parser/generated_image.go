@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/assets"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // GeneratedImageCallName is the tool name for an image a Codex model
@@ -25,7 +26,7 @@ func GeneratedImageResult(payload string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	block, err := json.Marshal([]map[string]string{{
+	block, err := jsonutil.Marshal([]map[string]string{{
 		"type":      "input_image",
 		"image_url": "data:" + mediaType + ";base64," + payload,
 	}}, json.Deterministic(true))
@@ -61,11 +62,11 @@ func decodePassiveImage(payload string, dst io.Writer) (string, bool) {
 // call's input can keep every field except a payload moved to its result.
 func JSONWithoutField(raw jsontext.Value, field string) (string, bool) {
 	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+	if err := jsonutil.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return "", false
 	}
 	delete(fields, field)
-	trimmed, err := json.Marshal(fields, json.Deterministic(true))
+	trimmed, err := jsonutil.Marshal(fields, json.Deterministic(true))
 	if err != nil {
 		return "", false
 	}

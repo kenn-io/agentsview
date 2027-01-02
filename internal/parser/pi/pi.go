@@ -17,6 +17,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -723,7 +724,7 @@ func parsePiAssistantMessage(
 				// Normalize Pi's agent__intent / _i field to
 				// "description" so the frontend can use a single
 				// params.description check across all agents.
-				argsRaw = normalizePiIntent(argsRaw)
+				argsRaw = jsonutil.SanitizeRawJSON(jsontext.Value(normalizePiIntent(argsRaw)))
 				rendering := formatPiToolUse(name, argsRaw)
 				toolCalls = append(toolCalls, parser.ParsedToolCall{
 					ToolUseID: id,
@@ -892,7 +893,7 @@ func applyPiUsage(pm *parser.ParsedMessage, usage gjson.Result) {
 		"cache_read_input_tokens":     cacheRead,
 		"cache_creation_input_tokens": cacheCreate,
 	}
-	j, err := json.Marshal(normalized, json.Deterministic(true))
+	j, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}
@@ -1008,7 +1009,7 @@ func normalizePiIntent(argsRaw string) string {
 	// Unmarshal into a map, rename the intent key to "description",
 	// and re-marshal to produce valid JSON with proper escaping.
 	var m map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(argsRaw), &m); err != nil {
+	if err := jsonutil.Unmarshal([]byte(argsRaw), &m); err != nil {
 		return argsRaw
 	}
 	if v, ok := m["agent__intent"]; ok {
@@ -1020,7 +1021,7 @@ func normalizePiIntent(argsRaw string) string {
 	}
 	delete(m, "agent__intent")
 	delete(m, "_i")
-	out, err := json.Marshal(m, json.Deterministic(true))
+	out, err := jsonutil.Marshal(m, json.Deterministic(true))
 	if err != nil {
 		return argsRaw
 	}

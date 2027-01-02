@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -712,7 +713,7 @@ func deepSeekHarnessInheritedSeed(raw jsontext.Value) bool {
 		return false
 	}
 	var inherited bool
-	if err := json.Unmarshal(rawInherited, &inherited); err != nil {
+	if err := jsonutil.Unmarshal(rawInherited, &inherited); err != nil {
 		return false
 	}
 	return inherited
@@ -728,7 +729,7 @@ func deepSeekHarnessNextTurnSpliceRestart(raw jsontext.Value) bool {
 		return false
 	}
 	var inserted []jsontext.Value
-	if err := json.Unmarshal(fields["inserted"], &inserted); err != nil {
+	if err := jsonutil.Unmarshal(fields["inserted"], &inserted); err != nil {
 		return false
 	}
 	return len(inserted) > 0
@@ -808,7 +809,7 @@ func deepSeekHarnessToolCallData(
 	if err != nil {
 		return deepSeekHarnessTurnStep{}, "", err
 	}
-	callID, callIDErr := deepSeekHarnessRequiredString(fields, "callId")
+	callID, callIDErr := deepSeekHarnessRequiredStrictString(fields, "callId")
 	name, nameErr := deepSeekHarnessRequiredString(fields, "name")
 	_, argumentsErr := deepSeekHarnessRequiredString(fields, "arguments")
 	if callIDErr != nil || nameErr != nil || argumentsErr != nil || callID == "" || name == "" {
@@ -921,7 +922,7 @@ func deepSeekHarnessEmbeddedAssistantStream(raw jsontext.Value) (
 		return nil, "", nil
 	}
 	var stream []jsontext.Value
-	if err := json.Unmarshal(rawStream, &stream); err != nil {
+	if err := jsonutil.Unmarshal(rawStream, &stream); err != nil {
 		return nil, "", errors.New("assistant stream is not an array")
 	}
 	var usage *deepSeekHarnessUsage
@@ -1054,7 +1055,7 @@ func deepSeekHarnessMessageEnvelope(
 	if err != nil {
 		return deepSeekHarnessEnvelope{}, errors.New("message is not an object")
 	}
-	id, err := deepSeekHarnessRequiredString(fields, "id")
+	id, err := deepSeekHarnessRequiredStrictString(fields, "id")
 	if err != nil || id == "" {
 		return deepSeekHarnessEnvelope{}, errors.New("message has invalid id")
 	}
@@ -1093,7 +1094,7 @@ func parseDeepSeekHarnessContent(
 	raw jsontext.Value, eventTime int64, allowToolChanges bool,
 ) (parser.ParsedMessage, error) {
 	var blocks []jsontext.Value
-	if err := json.Unmarshal(raw, &blocks); err != nil {
+	if err := jsonutil.Unmarshal(raw, &blocks); err != nil {
 		return parser.ParsedMessage{}, errors.New("message content is not an array")
 	}
 	parsed := parser.ParsedMessage{Timestamp: time.UnixMilli(eventTime)}
@@ -1142,7 +1143,7 @@ func parseDeepSeekHarnessContent(
 			}
 			visible = append(visible, "["+blockType+"]")
 		case "tool-call":
-			id, idErr := deepSeekHarnessRequiredString(fields, "id")
+			id, idErr := deepSeekHarnessRequiredStrictString(fields, "id")
 			name, nameErr := deepSeekHarnessRequiredString(fields, "name")
 			arguments, argumentsErr := deepSeekHarnessRequiredString(fields, "arguments")
 			if idErr != nil || nameErr != nil || argumentsErr != nil || id == "" || name == "" {
@@ -1150,10 +1151,11 @@ func parseDeepSeekHarnessContent(
 			}
 			parsed.ToolCalls = append(parsed.ToolCalls, parser.ParsedToolCall{
 				ToolUseID: id, ToolName: name,
-				Category: parser.NormalizeToolCategory(name), InputJSON: arguments,
+				Category:  parser.NormalizeToolCategory(name),
+				InputJSON: jsonutil.SanitizeRawJSON(jsontext.Value(arguments)),
 			})
 		case "tool-result":
-			id, err := deepSeekHarnessRequiredString(fields, "toolCallId")
+			id, err := deepSeekHarnessRequiredStrictString(fields, "toolCallId")
 			if err != nil || id == "" {
 				return parser.ParsedMessage{}, errors.New("tool-result block has invalid toolCallId")
 			}
@@ -1199,7 +1201,7 @@ func normalizeDeepSeekHarnessContentImages(
 	raw jsontext.Value,
 ) (jsontext.Value, error) {
 	var blocks []jsontext.Value
-	if err := json.Unmarshal(raw, &blocks); err != nil {
+	if err := jsonutil.Unmarshal(raw, &blocks); err != nil {
 		return nil, errors.New("message content is not an array")
 	}
 	normalized := make([]jsontext.Value, 0, len(blocks))
@@ -1220,7 +1222,14 @@ func normalizeDeepSeekHarnessContentImages(
 			block = jsontext.Value(stringutil.JSONObject(
 				[2]string{"text", "[" + blockType + "]"}, [2]string{"type", "text"},
 			))
+		case "tool-call":
+			if _, err := deepSeekHarnessRequiredStrictString(fields, "id"); err != nil {
+				return nil, errors.New("tool-call block has invalid id")
+			}
 		case "tool-result":
+			if _, err := deepSeekHarnessRequiredStrictString(fields, "toolCallId"); err != nil {
+				return nil, errors.New("tool-result block has invalid toolCallId")
+			}
 			content, ok := fields["content"]
 			if !ok {
 				return nil, errors.New("tool-result block has no content")
@@ -1230,14 +1239,14 @@ func normalizeDeepSeekHarnessContentImages(
 				return nil, err
 			}
 			fields["content"] = nested
-			block, err = json.Marshal(fields, json.Deterministic(true))
+			block, err = jsonutil.Marshal(fields, json.Deterministic(true))
 			if err != nil {
 				return nil, fmt.Errorf("encode tool-result block: %w", err)
 			}
 		}
 		normalized = append(normalized, block)
 	}
-	return json.Marshal(normalized)
+	return jsonutil.Marshal(normalized)
 }
 
 func deepSeekHarnessToolResultMessage(event deepSeekHarnessEvent) (parser.ParsedMessage, error) {
@@ -1288,24 +1297,28 @@ func deepSeekHarnessToolResultData(
 		return deepSeekHarnessTurnStep{}, parser.ParsedMessage{}, false, "",
 			errors.New("tool result source is not an object")
 	}
-	sourceCallID, err := deepSeekHarnessRequiredString(sourceFields, "callId")
+	sourceCallID, err := deepSeekHarnessRequiredStrictString(sourceFields, "callId")
 	if err != nil || sourceCallID == "" {
 		return deepSeekHarnessTurnStep{}, parser.ParsedMessage{}, false, "",
 			errors.New("tool result source has invalid callId")
 	}
 	if role == "tool" {
+		if _, err := deepSeekHarnessRequiredStrictString(messageFields, "toolCallId"); err != nil {
+			return deepSeekHarnessTurnStep{}, parser.ParsedMessage{}, false, "",
+				errors.New("tool result has invalid toolCallId")
+		}
 		block := map[string]any{"type": "tool-result", "toolCallId": messageFields["toolCallId"], "content": content}
 		if rawIsError, ok := messageFields["isError"]; ok {
 			block["isError"] = rawIsError
 		}
-		content, err = json.Marshal([]any{block})
+		content, err = jsonutil.Marshal([]any{block})
 		if err != nil {
 			return deepSeekHarnessTurnStep{}, parser.ParsedMessage{}, false, "",
 				fmt.Errorf("encode tool result content: %w", err)
 		}
 	}
 	var rawBlocks []jsontext.Value
-	if err := json.Unmarshal(content, &rawBlocks); err != nil || len(rawBlocks) != 1 {
+	if err := jsonutil.Unmarshal(content, &rawBlocks); err != nil || len(rawBlocks) != 1 {
 		return deepSeekHarnessTurnStep{}, parser.ParsedMessage{}, false, "",
 			errors.New("tool result content must contain exactly one block")
 	}
@@ -1316,7 +1329,7 @@ func deepSeekHarnessToolResultData(
 	}
 	isError := false
 	if rawIsError, ok := blockFields["isError"]; ok {
-		if err := json.Unmarshal(rawIsError, &isError); err != nil || (role == "tool" && string(rawIsError) == "null") {
+		if err := jsonutil.Unmarshal(rawIsError, &isError); err != nil || (role == "tool" && string(rawIsError) == "null") {
 			return deepSeekHarnessTurnStep{}, parser.ParsedMessage{}, false, "",
 				errors.New("tool result isError is not a boolean")
 		}
@@ -1402,7 +1415,7 @@ func deepSeekHarnessCompactionUsage(
 	if err != nil {
 		return "", nil, errors.New("compaction summary data is not an object")
 	}
-	compactionID, err := deepSeekHarnessRequiredString(fields, "compactionId")
+	compactionID, err := deepSeekHarnessRequiredStrictString(fields, "compactionId")
 	if err != nil || compactionID == "" {
 		return "", nil, errors.New("compaction summary has invalid compactionId")
 	}
@@ -1541,7 +1554,7 @@ func applyDeepSeekHarnessChunk(
 		if err != nil {
 			return err
 		}
-		id, err := deepSeekHarnessRequiredString(fields, "id")
+		id, err := deepSeekHarnessRequiredStrictString(fields, "id")
 		if err != nil || id == "" {
 			return errors.New("tool-call delta has invalid id")
 		}
@@ -1638,13 +1651,13 @@ func buildDeepSeekHarnessPartialMessage(
 		default:
 			continue
 		}
-		encoded, err := json.Marshal(value)
+		encoded, err := jsonutil.Marshal(value)
 		if err != nil {
 			return parser.ParsedMessage{}, fmt.Errorf("encode streamed block: %w", err)
 		}
 		blocks = append(blocks, encoded)
 	}
-	encoded, err := json.Marshal(blocks)
+	encoded, err := jsonutil.Marshal(blocks)
 	if err != nil {
 		return parser.ParsedMessage{}, fmt.Errorf("encode streamed blocks: %w", err)
 	}

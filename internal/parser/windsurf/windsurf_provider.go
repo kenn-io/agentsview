@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +15,7 @@ import (
 	"strings"
 
 	_ "github.com/mattn/go-sqlite3"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parser/vscode"
@@ -191,6 +191,7 @@ func newWindsurfSourceSet(roots []string) windsurfSourceSet {
 func (s windsurfSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {
 	var sources []parser.SourceRef
 	seen := make(map[string]struct{})
+	var discoveryErr error
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -199,7 +200,18 @@ func (s windsurfSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, er
 		for _, db := range dbs {
 			records, err := listWindsurfSessionRecords(ctx, db.DBPath)
 			if err != nil {
-				return nil, err
+				if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+					discoveryErr = errors.Join(
+						discoveryErr,
+						parser.IncompleteDiscoveryError(
+							parser.AgentWindsurf,
+							"damaged windsurf chat record in "+db.DBPath,
+							err,
+						),
+					)
+				} else {
+					return nil, err
+				}
 			}
 			for _, record := range records {
 				ref := s.newSourceRef(root, db.DBPath, record.SessionID, db.Project)
@@ -209,10 +221,11 @@ func (s windsurfSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, er
 		}
 	}
 	parser.SortJSONLSources(sources)
-	return sources, nil
+	return sources, discoveryErr
 }
 
 func (s windsurfSourceSet) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
+	var discoveryErr error
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -258,7 +271,7 @@ func (s windsurfSourceSet) DiscoverEach(ctx context.Context, yield func(parser.S
 			if err != nil {
 				return err
 			}
-			err = forEachWindsurfSessionRecord(ctx, dbPath, func(record windsurfSessionRecord) error {
+			recordErr := forEachWindsurfSessionRecord(ctx, dbPath, func(record windsurfSessionRecord) error {
 				inserted, err := ids.PutIfAbsent(ctx, record.SessionID, record.SessionID)
 				if err != nil {
 					return err
@@ -278,7 +291,7 @@ func (s windsurfSourceSet) DiscoverEach(ctx context.Context, yield func(parser.S
 				if manifestInfo != nil {
 					mtime = max(mtime, manifestInfo.ModTime().UnixNano())
 				}
-				encoded, err := json.Marshal(parser.SourceFingerprint{
+				encoded, err := jsonutil.Marshal(parser.SourceFingerprint{
 					Size: int64(len(record.Data) + len(manifest)), MTimeNS: mtime,
 					Hash: hex.EncodeToString(h.Sum(nil)),
 				})
@@ -292,20 +305,38 @@ func (s windsurfSourceSet) DiscoverEach(ctx context.Context, yield func(parser.S
 				}
 				return nil
 			})
-			if err == nil {
-				err = ids.ForEach(ctx, func(id, _ string) error {
+			var yieldErr error
+			if recordErr == nil || errors.Is(recordErr, jsonutil.ErrInvalidStrictString) {
+				yieldErr = ids.ForEach(ctx, func(id, _ string) error {
 					ref := s.newSourceRef(root, dbPath, id, project)
 					ref.DiscoveryMTimeNS = info.ModTime().UnixNano()
 					return yield(ref)
 				})
 			}
-			err = errors.Join(err, ids.Close())
-			return err
+			closeErr := ids.Close()
+			if yieldErr != nil || closeErr != nil {
+				return errors.Join(yieldErr, closeErr)
+			}
+			if recordErr != nil {
+				if errors.Is(recordErr, jsonutil.ErrInvalidStrictString) {
+					discoveryErr = errors.Join(
+						discoveryErr,
+						parser.IncompleteDiscoveryError(
+							parser.AgentWindsurf,
+							"damaged windsurf chat record in "+dbPath,
+							recordErr,
+						),
+					)
+					return nil
+				}
+				return recordErr
+			}
+			return nil
 		}); err != nil {
 			return err
 		}
 	}
-	return nil
+	return discoveryErr
 }
 
 func (s windsurfSourceSet) WatchPlan(context.Context) (parser.WatchPlan, error) {
@@ -352,8 +383,21 @@ func (s windsurfSourceSet) SourcesForChangedPath(
 			return nil, fmt.Errorf("stat %s: %w", dbPath, err)
 		}
 		sources, err := s.sourcesForDB(ctx, root, dbPath)
+		var discoveryErr error
 		if err != nil {
-			return nil, err
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				discoveryErr = parser.IncompleteDiscoveryError(
+					parser.AgentWindsurf,
+					"damaged windsurf chat record in "+dbPath,
+					err,
+				)
+			} else {
+				return nil, err
+			}
+		}
+		seen := make(map[string]struct{}, len(sources))
+		for _, ref := range sources {
+			seen[ref.DisplayPath] = struct{}{}
 		}
 		for _, path := range req.StoredSourcePaths {
 			ref, ok := s.sourceRef(root, path)
@@ -362,11 +406,11 @@ func (s windsurfSourceSet) SourcesForChangedPath(
 			}
 			src := ref.Opaque.(windsurfSource)
 			if parser.SamePath(src.DBPath, dbPath) {
-				sources = append(sources, ref)
+				parser.AddJSONLSource(ref, &sources, seen)
 			}
 		}
 		parser.SortJSONLSources(sources)
-		return sources, nil
+		return sources, discoveryErr
 	}
 	return nil, nil
 }
@@ -488,7 +532,7 @@ func (s windsurfSourceSet) Fingerprint(
 		return parser.SourceFingerprint{}, err
 	} else if found {
 		var fingerprint parser.SourceFingerprint
-		if err := json.Unmarshal([]byte(encoded), &fingerprint); err != nil {
+		if err := jsonutil.Unmarshal([]byte(encoded), &fingerprint); err != nil {
 			return parser.SourceFingerprint{}, fmt.Errorf("decode cached windsurf fingerprint: %w", err)
 		}
 		fingerprint.Key = parser.FirstNonEmptyJSONLString(
@@ -601,7 +645,7 @@ func (s windsurfSourceSet) newSourceRef(
 
 func (s windsurfSourceSet) sourcesForDB(ctx context.Context, root, dbPath string) ([]parser.SourceRef, error) {
 	records, err := listWindsurfSessionRecords(ctx, dbPath)
-	if err != nil {
+	if err != nil && !errors.Is(err, jsonutil.ErrInvalidStrictString) {
 		return nil, err
 	}
 	project := windsurfWorkspaceProject(dbPath)
@@ -614,7 +658,7 @@ func (s windsurfSourceSet) sourcesForDB(ctx context.Context, root, dbPath string
 			seen,
 		)
 	}
-	return sources, nil
+	return sources, err
 }
 
 func (s windsurfSourceSet) dbPathForEvent(
@@ -714,13 +758,20 @@ func listWindsurfSessionRecords(ctx context.Context, dbPath string) ([]windsurfS
 	}
 	seen := make(map[string]struct{})
 	var records []windsurfSessionRecord
+	var firstStrictErr error
 	for _, value := range values {
 		next, err := windsurfRecordsFromValue(
 			[]byte(value.Value),
 			windsurfFallbackSessionID(dbPath),
 		)
 		if err != nil {
-			return nil, err
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				if firstStrictErr == nil {
+					firstStrictErr = err
+				}
+			} else {
+				return nil, err
+			}
 		}
 		for _, record := range next {
 			if _, ok := seen[record.SessionID]; ok {
@@ -733,7 +784,7 @@ func listWindsurfSessionRecords(ctx context.Context, dbPath string) ([]windsurfS
 	sort.Slice(records, func(i, j int) bool {
 		return records[i].SessionID < records[j].SessionID
 	})
-	return records, nil
+	return records, firstStrictErr
 }
 
 func readWindsurfChatValues(ctx context.Context, dbPath string) ([]windsurfChatValue, error) {
@@ -779,6 +830,7 @@ func forEachWindsurfSessionRecord(
 		return err
 	}
 	defer db.Close()
+	var firstStrictErr error
 	for _, key := range windsurfChatDataKeys {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -797,10 +849,16 @@ func forEachWindsurfSessionRecord(
 		if err := forEachWindsurfRecordFromReader(
 			ctx, reader, windsurfFallbackSessionID(dbPath), yield,
 		); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				if firstStrictErr == nil {
+					firstStrictErr = err
+				}
+				continue
+			}
 			return err
 		}
 	}
-	return nil
+	return firstStrictErr
 }
 
 const windsurfSQLiteReadChunk = 64 * 1024
@@ -843,7 +901,7 @@ func forEachWindsurfRecordFromReader(
 	ctx context.Context, reader io.Reader, fallbackSessionID string,
 	yield func(windsurfSessionRecord) error,
 ) error {
-	dec := jsontext.NewDecoder(reader, jsontext.AllowInvalidUTF8(true))
+	dec := jsonutil.NewDecoder(reader, jsontext.AllowDuplicateNames(true))
 	delim, err := dec.ReadToken()
 	if err != nil {
 		return fmt.Errorf("parse windsurf chatdata: %w", err)
@@ -853,26 +911,39 @@ func forEachWindsurfRecordFromReader(
 	}
 	var session vscode.VSCodeCopilotSession
 	hasRequests := false
+	seen := make(map[string]struct{})
+	var firstStrictErr error
 	for dec.PeekKind() != jsontext.KindEndObject {
-		nameToken, err := dec.ReadToken()
+		rawKey, err := dec.ReadValue()
 		if err != nil {
 			return err
 		}
-		name := nameToken.String()
+		preserved, ok := jsonutil.UnescapeJSONStringPreservingInvalid(rawKey)
+		if !ok {
+			return errors.New("parse windsurf chatdata: invalid key")
+		}
+		if _, dup := seen[preserved]; dup {
+			return fmt.Errorf("parse windsurf chatdata: duplicate member %q", preserved)
+		}
+		seen[preserved] = struct{}{}
+		var name string
+		if err := jsonutil.Unmarshal(rawKey, &name); err != nil {
+			return err
+		}
 		switch name {
 		case "version":
-			err = json.UnmarshalDecode(dec, &session.Version)
+			err = jsonutil.UnmarshalDecode(dec, &session.Version)
 		case "sessionId":
-			err = json.UnmarshalDecode(dec, &session.SessionID)
+			err = jsonutil.UnmarshalDecode(dec, &session.SessionID)
 		case "creationDate":
-			err = json.UnmarshalDecode(dec, &session.CreationDate)
+			err = jsonutil.UnmarshalDecode(dec, &session.CreationDate)
 		case "lastMessageDate":
-			err = json.UnmarshalDecode(dec, &session.LastMessageDate)
+			err = jsonutil.UnmarshalDecode(dec, &session.LastMessageDate)
 		case "customTitle":
-			err = json.UnmarshalDecode(dec, &session.CustomTitle)
+			err = jsonutil.UnmarshalDecode(dec, &session.CustomTitle)
 		case "requests":
 			hasRequests = true
-			err = json.UnmarshalDecode(dec, &session.Requests)
+			err = jsonutil.UnmarshalDecode(dec, &session.Requests)
 		case "tabs":
 			err = decodeWindsurfTabs(ctx, dec, yield)
 		default:
@@ -881,6 +952,12 @@ func forEachWindsurfRecordFromReader(
 			}
 		}
 		if err != nil {
+			if name == "tabs" && errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				if firstStrictErr == nil {
+					firstStrictErr = fmt.Errorf("parse windsurf chatdata %s: %w", name, err)
+				}
+				continue
+			}
 			return fmt.Errorf("parse windsurf chatdata %s: %w", name, err)
 		}
 	}
@@ -888,19 +965,25 @@ func forEachWindsurfRecordFromReader(
 		return err
 	}
 	if !hasRequests || len(session.Requests) == 0 {
-		return nil
+		return firstStrictErr
+	}
+	if err := vscode.ValidateVSCodeCopilotResponseIDs(session.Requests); err != nil {
+		return fmt.Errorf("parse windsurf chatdata response: %w", err)
 	}
 	if session.SessionID == "" {
-		session.SessionID = fallbackSessionID
+		session.SessionID = jsonutil.StrictString(fallbackSessionID)
 	}
-	payload, err := json.Marshal(session, jsontext.AllowInvalidUTF8(true))
+	payload, err := jsonutil.Marshal(session)
 	if err != nil {
 		return err
 	}
 	parser.ObserveStreamingDiscoveryBuffer(ctx, 1)
 	parser.ObserveStreamingRetainedBytes(ctx, int64(len(payload)))
 	defer parser.ObserveStreamingRetainedBytes(ctx, -int64(len(payload)))
-	return yield(windsurfSessionRecord{SessionID: session.SessionID, Data: payload})
+	if err := yield(windsurfSessionRecord{SessionID: string(session.SessionID), Data: payload}); err != nil {
+		return err
+	}
+	return firstStrictErr
 }
 
 func decodeWindsurfTabs(
@@ -912,20 +995,31 @@ func decodeWindsurfTabs(
 		return errors.New("expected array")
 	}
 	var decoderRetained int64
+	var firstStrictErr error
 	defer func() { parser.ObserveStreamingRetainedBytes(ctx, -decoderRetained) }()
 	for dec.PeekKind() != jsontext.KindEndArray {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		start := dec.InputOffset()
-		var tab windsurfChatTab
-		if err := json.UnmarshalDecode(dec, &tab); err != nil {
+		rawTab, err := dec.ReadValue()
+		if err != nil {
 			return fmt.Errorf("parse windsurf chat tab: %w", err)
 		}
 		encodedBytes := dec.InputOffset() - start
 		if encodedBytes > decoderRetained {
 			parser.ObserveStreamingRetainedBytes(ctx, encodedBytes-decoderRetained)
 			decoderRetained = encodedBytes
+		}
+		var tab windsurfChatTab
+		if err := jsonutil.Unmarshal(rawTab, &tab); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				if firstStrictErr == nil {
+					firstStrictErr = fmt.Errorf("parse windsurf chat tab: %w", err)
+				}
+				continue
+			}
+			return fmt.Errorf("parse windsurf chat tab: %w", err)
 		}
 		decodedRetained := parser.ConservativeDecodedRetainedBytes(encodedBytes)
 		parser.ObserveStreamingRetainedBytes(ctx, decodedRetained)
@@ -934,14 +1028,14 @@ func decodeWindsurfTabs(
 			parser.ObserveStreamingRetainedBytes(ctx, -decodedRetained)
 			continue
 		}
-		payload, err := json.Marshal(session, jsontext.AllowInvalidUTF8(true))
+		payload, err := jsonutil.Marshal(session)
 		if err != nil {
 			parser.ObserveStreamingRetainedBytes(ctx, -decodedRetained)
 			return err
 		}
 		parser.ObserveStreamingDiscoveryBuffer(ctx, 1)
 		parser.ObserveStreamingRetainedBytes(ctx, int64(len(payload)))
-		if err := yield(windsurfSessionRecord{SessionID: session.SessionID, Data: payload}); err != nil {
+		if err := yield(windsurfSessionRecord{SessionID: string(session.SessionID), Data: payload}); err != nil {
 			parser.ObserveStreamingRetainedBytes(ctx, -int64(len(payload)))
 			parser.ObserveStreamingRetainedBytes(ctx, -decodedRetained)
 			return err
@@ -949,8 +1043,10 @@ func decodeWindsurfTabs(
 		parser.ObserveStreamingRetainedBytes(ctx, -int64(len(payload)))
 		parser.ObserveStreamingRetainedBytes(ctx, -decodedRetained)
 	}
-	_, err = dec.ReadToken()
-	return err
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	return firstStrictErr
 }
 
 func windsurfDBHasSession(ctx context.Context, dbPath, sessionID string) (bool, error) {
@@ -1061,13 +1157,17 @@ func windsurfRecordsFromValue(
 	fallbackSessionID string,
 ) ([]windsurfSessionRecord, error) {
 	var session vscode.VSCodeCopilotSession
-	if err := json.Unmarshal(data, &session, jsontext.AllowInvalidUTF8(true)); err == nil &&
-		len(session.Requests) > 0 {
-		id := session.SessionID
+	if err := jsonutil.Unmarshal(data, &session); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+		return nil, fmt.Errorf("parse windsurf chatdata: %w", err)
+	} else if err == nil && len(session.Requests) > 0 {
+		if err := vscode.ValidateVSCodeCopilotResponseIDs(session.Requests); err != nil {
+			return nil, fmt.Errorf("parse windsurf chatdata response: %w", err)
+		}
+		id := string(session.SessionID)
 		if id == "" {
 			id = fallbackSessionID
-			session.SessionID = id
-			payload, err := json.Marshal(session, jsontext.AllowInvalidUTF8(true))
+			session.SessionID = jsonutil.StrictString(id)
+			payload, err := jsonutil.Marshal(session)
 			if err != nil {
 				return nil, err
 			}
@@ -1079,26 +1179,39 @@ func windsurfRecordsFromValue(
 		}}, nil
 	}
 
-	var chatData windsurfChatData
-	if err := json.Unmarshal(data, &chatData, jsontext.AllowInvalidUTF8(true)); err != nil {
+	var rawChatData struct {
+		Tabs []jsontext.Value `json:"tabs"`
+	}
+	if err := jsonutil.Unmarshal(data, &rawChatData); err != nil {
 		return nil, fmt.Errorf("parse windsurf chatdata: %w", err)
 	}
-	records := make([]windsurfSessionRecord, 0, len(chatData.Tabs))
-	for _, tab := range chatData.Tabs {
+	records := make([]windsurfSessionRecord, 0, len(rawChatData.Tabs))
+	var firstStrictErr error
+	for _, rawTab := range rawChatData.Tabs {
+		var tab windsurfChatTab
+		if err := jsonutil.Unmarshal(rawTab, &tab); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				if firstStrictErr == nil {
+					firstStrictErr = fmt.Errorf("parse windsurf chat tab: %w", err)
+				}
+				continue
+			}
+			return nil, fmt.Errorf("parse windsurf chat tab: %w", err)
+		}
 		session, ok := tab.toVSCodeSession()
 		if !ok {
 			continue
 		}
-		payload, err := json.Marshal(session, jsontext.AllowInvalidUTF8(true))
+		payload, err := jsonutil.Marshal(session)
 		if err != nil {
 			return nil, err
 		}
 		records = append(records, windsurfSessionRecord{
-			SessionID: session.SessionID,
+			SessionID: string(session.SessionID),
 			Data:      payload,
 		})
 	}
-	return records, nil
+	return records, firstStrictErr
 }
 
 func windsurfFallbackSessionID(dbPath string) string {
@@ -1115,9 +1228,9 @@ type windsurfChatData struct {
 }
 
 type windsurfChatTab struct {
-	TabID     string               `json:"tabId"`
-	ChatTitle string               `json:"chatTitle"`
-	Bubbles   []windsurfChatBubble `json:"bubbles"`
+	TabID     jsonutil.StrictString `json:"tabId"`
+	ChatTitle string                `json:"chatTitle"`
+	Bubbles   []windsurfChatBubble  `json:"bubbles"`
 }
 
 type windsurfChatBubble struct {
@@ -1131,7 +1244,7 @@ type windsurfBubbleType string
 
 func (t *windsurfBubbleType) UnmarshalJSON(data []byte) error {
 	var value string
-	if err := json.Unmarshal(data, &value, jsontext.AllowInvalidUTF8(true)); err == nil {
+	if err := jsonutil.Unmarshal(data, &value); err == nil {
 		*t = windsurfBubbleType(value)
 		return nil
 	}
@@ -1145,13 +1258,13 @@ func (t *windsurfBubbleType) UnmarshalJSON(data []byte) error {
 }
 
 func (t windsurfChatTab) toVSCodeSession() (vscode.VSCodeCopilotSession, bool) {
-	id := strings.TrimSpace(t.TabID)
+	id := strings.TrimSpace(string(t.TabID))
 	if id == "" || len(t.Bubbles) == 0 {
 		return vscode.VSCodeCopilotSession{}, false
 	}
 	session := vscode.VSCodeCopilotSession{
 		Version:     1,
-		SessionID:   id,
+		SessionID:   jsonutil.StrictString(id),
 		CustomTitle: t.ChatTitle,
 	}
 	var current *vscode.VSCodeCopilotRequest
@@ -1170,7 +1283,7 @@ func (t windsurfChatTab) toVSCodeSession() (vscode.VSCodeCopilotSession, bool) {
 		if bubble.isAssistant() {
 			if current == nil {
 				current = &vscode.VSCodeCopilotRequest{
-					RequestID: fmt.Sprintf("%s-%d", id, i),
+					RequestID: vscode.VSCodeRequestID{Value: fmt.Sprintf("%s-%d", id, i)},
 				}
 			}
 			current.Response = append(current.Response, windsurfResponseItem(content))
@@ -1178,7 +1291,7 @@ func (t windsurfChatTab) toVSCodeSession() (vscode.VSCodeCopilotSession, bool) {
 		}
 		flush()
 		current = &vscode.VSCodeCopilotRequest{
-			RequestID: fmt.Sprintf("%s-%d", id, i),
+			RequestID: vscode.VSCodeRequestID{Value: fmt.Sprintf("%s-%d", id, i)},
 			Message: vscode.VSCodeCopilotMessage{
 				Text: content,
 			},
@@ -1335,6 +1448,7 @@ func WindsurfProviderCapabilities() parser.Capabilities {
 		Sync: parser.ProviderSyncSemantics{
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
+			PartialDiscovery:                    true,
 		},
 	}
 }

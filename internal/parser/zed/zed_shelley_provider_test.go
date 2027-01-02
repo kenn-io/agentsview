@@ -195,9 +195,9 @@ func TestZedProviderPropagatesParseAndFingerprintContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, err := zedParseContainer(ctx, sourceset.MultiSessionSource{
+	_, err := zedParseContainerEach(ctx, sourceset.MultiSessionSource{
 		Root: root, Path: dbPath, Container: dbPath,
-	}, parser.ParseRequest{})
+	}, parser.ParseRequest{}, func(parser.ParseResult) error { return nil })
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
 

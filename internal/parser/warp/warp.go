@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -398,7 +398,7 @@ func parseWarpConversationMeta(data string) warpConversationMeta {
 		} `json:"conversation_usage_metadata"`
 	}
 
-	if err := json.Unmarshal([]byte(data), &raw); err != nil {
+	if err := jsonutil.Unmarshal([]byte(data), &raw); err != nil {
 		return meta
 	}
 
@@ -490,7 +490,7 @@ func extractWarpQueryText(input string) string {
 	}
 
 	var items []jsontext.Value
-	if err := json.Unmarshal([]byte(input), &items); err != nil {
+	if err := jsonutil.Unmarshal([]byte(input), &items); err != nil {
 		return ""
 	}
 	if len(items) == 0 {
@@ -502,7 +502,7 @@ func extractWarpQueryText(input string) string {
 			Text string `json:"text"`
 		} `json:"Query"`
 	}
-	if err := json.Unmarshal(items[0], &wrapper); err != nil {
+	if err := jsonutil.Unmarshal(items[0], &wrapper); err != nil {
 		return ""
 	}
 	return strings.TrimSpace(wrapper.Query.Text)

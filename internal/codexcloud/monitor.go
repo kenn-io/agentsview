@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 const (
@@ -474,8 +475,8 @@ func (w wireCounts) counts() (mirror.TokenCounts, error) {
 }
 
 type tokenUsageParams struct {
-	ThreadID   string `json:"threadId"`
-	TurnID     string `json:"turnId"`
+	ThreadID   jsonutil.StrictString `json:"threadId"`
+	TurnID     jsonutil.StrictString `json:"turnId"`
 	TokenUsage struct {
 		Total              wireCounts     `json:"total"`
 		Last               wireCounts     `json:"last"`
@@ -490,13 +491,13 @@ func (m *Monitor) handle(j *join, n Notification, buf *[]mirror.Record) (complet
 	switch n.Method {
 	case tokenUsageMethod:
 		var p tokenUsageParams
-		if err := json.Unmarshal(n.Params, &p); err != nil {
+		if err := jsonutil.Unmarshal(n.Params, &p); err != nil {
 			return false, fmt.Errorf("%w: unreadable %s: %w", ErrProtocolChange, n.Method, err)
 		}
-		if p.ThreadID != j.threadID {
+		if string(p.ThreadID) != j.threadID {
 			return false, nil
 		}
-		data := mirror.TokenUsageData{JoinID: j.id, TurnID: p.TurnID, Model: j.model, ObservedAt: now}
+		data := mirror.TokenUsageData{JoinID: j.id, TurnID: string(p.TurnID), Model: j.model, ObservedAt: now}
 		if data.Total, err = p.TokenUsage.Total.counts(); err != nil {
 			return false, err
 		}
@@ -511,33 +512,33 @@ func (m *Monitor) handle(j *join, n Notification, buf *[]mirror.Record) (complet
 		return false, appendRecord(buf, mirror.KindTokenUsage, data, now)
 	case modelReroutedMethod:
 		var p struct {
-			ThreadID string `json:"threadId"`
-			ToModel  string `json:"toModel"`
+			ThreadID jsonutil.StrictString `json:"threadId"`
+			ToModel  string                `json:"toModel"`
 		}
-		if err := json.Unmarshal(n.Params, &p); err != nil {
+		if err := jsonutil.Unmarshal(n.Params, &p); err != nil {
 			return false, fmt.Errorf("%w: unreadable %s: %w", ErrProtocolChange, n.Method, err)
 		}
-		if p.ThreadID == j.threadID && p.ToModel != "" {
+		if string(p.ThreadID) == j.threadID && p.ToModel != "" {
 			j.model = p.ToModel
 		}
 		return false, nil
 	case turnCompletedMethod:
 		var p struct {
-			ThreadID string `json:"threadId"`
+			ThreadID jsonutil.StrictString `json:"threadId"`
 			Turn     struct {
-				ID string `json:"id"`
+				ID jsonutil.StrictString `json:"id"`
 			} `json:"turn"`
 		}
-		if err := json.Unmarshal(n.Params, &p); err != nil {
+		if err := jsonutil.Unmarshal(n.Params, &p); err != nil {
 			return false, fmt.Errorf("%w: unreadable %s: %w", ErrProtocolChange, n.Method, err)
 		}
-		if p.ThreadID != j.threadID {
+		if string(p.ThreadID) != j.threadID {
 			return false, nil
 		}
 		// Messages on one connection arrive in order, so every token update
 		// for this turn has already arrived.
-		j.handled = p.Turn.ID
-		data := mirror.TurnCompletedData{JoinID: j.id, TurnID: p.Turn.ID, ObservedAt: now}
+		j.handled = string(p.Turn.ID)
+		data := mirror.TurnCompletedData{JoinID: j.id, TurnID: string(p.Turn.ID), ObservedAt: now}
 		return true, appendRecord(buf, mirror.KindTurnCompleted, data, now)
 	default:
 		return false, nil
@@ -545,7 +546,7 @@ func (m *Monitor) handle(j *join, n Notification, buf *[]mirror.Record) (complet
 }
 
 func appendRecord(buf *[]mirror.Record, kind mirror.Kind, data any, now time.Time) error {
-	raw, err := json.Marshal(data, json.Deterministic(true))
+	raw, err := jsonutil.Marshal(data, json.Deterministic(true))
 	if err != nil {
 		return fmt.Errorf("codex-cloud: encode %s record: %w", kind, err)
 	}
@@ -636,7 +637,7 @@ func compactPending(records []mirror.Record) []mirror.Record {
 			continue
 		}
 		var data mirror.TokenUsageData
-		if json.Unmarshal(rec.Data, &data) == nil {
+		if jsonutil.Unmarshal(rec.Data, &data) == nil {
 			tokens[i] = &data
 		}
 	}
@@ -901,13 +902,16 @@ func (m *Monitor) writeResumeMetadata(key AccountKey, threadID string, thread js
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("codex-cloud: stat mirror: %w", err)
 	}
+	if err := validateThreadRecordIDs(thread); err != nil {
+		return fmt.Errorf("%w: invalid thread/resume identifier: %w", ErrProtocolChange, err)
+	}
 	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(thread, &fields); err != nil {
+	if err := jsonutil.Unmarshal(thread, &fields); err != nil {
 		return fmt.Errorf("%w: unreadable thread/resume thread: %w", ErrProtocolChange, err)
 	}
 	delete(fields, "updatedAt")
 	delete(fields, "recencyAt")
-	data, err := json.Marshal(fields, json.Deterministic(true))
+	data, err := jsonutil.Marshal(fields, json.Deterministic(true))
 	if err != nil {
 		return fmt.Errorf("codex-cloud: encode resume metadata: %w", err)
 	}
@@ -931,8 +935,14 @@ func newestTurn(ctx context.Context, c *Conn, threadID string) (id string, runni
 	if len(page.Data) == 0 {
 		return "", false, nil
 	}
+	var turnID struct {
+		ID jsonutil.StrictString `json:"id"`
+	}
+	if err := jsonutil.Unmarshal(page.Data[0], &turnID); err != nil {
+		return "", false, fmt.Errorf("%w: invalid turn identifier: %w", ErrProtocolChange, err)
+	}
 	var turn mirror.Turn
-	if err := json.Unmarshal(page.Data[0], &turn); err != nil {
+	if err := jsonutil.Unmarshal(page.Data[0], &turn); err != nil {
 		return "", false, fmt.Errorf("%w: unreadable turn: %w", ErrProtocolChange, err)
 	}
 	return turn.ID, turn.Status == "inProgress", nil

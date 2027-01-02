@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/mattn/go-sqlite3"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -1480,7 +1480,7 @@ func decodeAntigravityParsedStep(
 	}
 	if callID := antigravityStepRanCall(fields).ToolUseID; callID != "" {
 		output := antigravityStepToolOutput(fields)
-		raw, err := json.Marshal(output)
+		raw, err := jsonutil.Marshal(output)
 		if err != nil {
 			return parser.ParsedMessage{}, false
 		}

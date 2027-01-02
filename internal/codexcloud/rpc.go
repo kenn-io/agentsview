@@ -2,13 +2,14 @@ package codexcloud
 
 import (
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"strconv"
 	"time"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // Mode selects the methods a connection may call.
@@ -133,7 +134,7 @@ func DecodeCount(v jsontext.Value) (int64, error) {
 		return 0, fmt.Errorf("codex-cloud: token counter %s is not a number", v)
 	}
 	var f float64
-	if err := json.Unmarshal(v, &f); err != nil {
+	if err := jsonutil.Unmarshal(v, &f); err != nil {
 		return 0, fmt.Errorf("codex-cloud: token counter %s: %w", v, err)
 	}
 	if f < 0 || f != math.Trunc(f) || f >= math.MaxInt64 {

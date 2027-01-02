@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -355,9 +356,9 @@ func ClaudeParseFile(
 		// Claude Code v2.1+ emits these instead of queue-operation for Agent tool calls.
 		if entryType == "progress" {
 			if gjson.GetBytes(lineBytes, "data.type").Str == "agent_progress" {
-				tuid := gjson.GetBytes(lineBytes, "parentToolUseID").Str
-				agentID := gjson.GetBytes(lineBytes, "data.agentId").Str
-				if tuid != "" && agentID != "" {
+				tuid, tuidOK := claudeStrictGJSONString(gjson.GetBytes(lineBytes, "parentToolUseID"))
+				agentID, agentOK := claudeStrictGJSONString(gjson.GetBytes(lineBytes, "data.agentId"))
+				if tuidOK && agentOK && tuid != "" && agentID != "" {
 					subagentMap[strings.Clone(tuid)] = "agent-" + strings.Clone(agentID)
 				}
 			}
@@ -369,8 +370,10 @@ func ClaudeParseFile(
 		// wrote. Other attachment types (e.g. task_reminder) are
 		// intentionally dropped.
 		if entryType == "attachment" {
-			if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
-				attachmentParents[strings.Clone(uuid)] = strings.Clone(gjson.GetBytes(lineBytes, "parentUuid").Str)
+			if uuid, ok := claudeStrictGJSONString(gjson.GetBytes(lineBytes, "uuid")); ok && uuid != "" {
+				if parentUUID, ok := claudeStrictGJSONString(gjson.GetBytes(lineBytes, "parentUuid")); ok {
+					attachmentParents[strings.Clone(uuid)] = strings.Clone(parentUUID)
+				}
 			}
 			if qc, ok := extractQueuedCommand(ctx, string(lineBytes)); ok {
 				qc.Prompt = strings.Clone(qc.Prompt)
@@ -408,8 +411,10 @@ func ClaudeParseFile(
 		// display name; last rename wins (empty arg clears it).
 		if entryType == "system" {
 			if gjson.GetBytes(lineBytes, "subtype").Str == "stop_hook_summary" {
-				if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
-					attachmentParents[strings.Clone(uuid)] = strings.Clone(gjson.GetBytes(lineBytes, "parentUuid").Str)
+				if uuid, ok := claudeStrictGJSONString(gjson.GetBytes(lineBytes, "uuid")); ok && uuid != "" {
+					if parentUUID, ok := claudeStrictGJSONString(gjson.GetBytes(lineBytes, "parentUuid")); ok {
+						attachmentParents[strings.Clone(uuid)] = strings.Clone(parentUUID)
+					}
 				}
 				if hook, ok := extractClaudeHookAttachment(string(lineBytes), true); ok {
 					attachments = append(attachments, hook)
@@ -1250,9 +1255,9 @@ func claudeParseIncrementalFrom(
 			}
 			if entryType == "progress" {
 				if gjson.Get(line, "data.type").Str == "agent_progress" {
-					tuid := gjson.Get(line, "parentToolUseID").Str
-					agentID := gjson.Get(line, "data.agentId").Str
-					if tuid != "" && agentID != "" {
+					tuid, tuidOK := claudeStrictGJSONString(gjson.Get(line, "parentToolUseID"))
+					agentID, agentOK := claudeStrictGJSONString(gjson.Get(line, "data.agentId"))
+					if tuidOK && agentOK && tuid != "" && agentID != "" {
 						subagentMap[strings.Clone(tuid)] = "agent-" + strings.Clone(agentID)
 					}
 				}
@@ -2287,8 +2292,8 @@ func collectToolResultAgentID(
 func extractToolResultAgentIDLink(
 	line string, outputs *claudeSavedOutputs,
 ) (parser.ClaudeSubagentLink, bool) {
-	agentID := gjson.Get(line, "toolUseResult.agentId").Str
-	if agentID == "" {
+	agentID, ok := claudeStrictGJSONString(gjson.Get(line, "toolUseResult.agentId"))
+	if !ok || agentID == "" {
 		return parser.ClaudeSubagentLink{}, false
 	}
 	sessionID := agentID
@@ -2809,9 +2814,108 @@ func claudeBlockExistsInContext(
 	return false, ctx.Err()
 }
 
+func claudeStrictJSONFieldsValid(fields map[string]jsontext.Value, keys ...string) bool {
+	for _, k := range keys {
+		raw, ok := fields[k]
+		if !ok || len(raw) == 0 || raw.Kind() == 'n' {
+			continue
+		}
+		if raw.Kind() == '"' && !raw.IsValid() {
+			return false
+		}
+	}
+	return true
+}
+
+func claudeBlockIDsValid(rawBlock jsontext.Value) bool {
+	var block map[string]jsontext.Value
+	if err := jsonutil.Unmarshal(rawBlock, &block); err != nil || block == nil {
+		return true
+	}
+	return claudeStrictJSONFieldsValid(block, "id", "tool_use_id")
+}
+
+// LineIDsValid reports whether every identifier and sidecar path field in a
+// decoded Claude JSONL line is valid UTF-8 with no lone UTF-16 surrogates, so
+// rewriting the line via tolerant jsonutil.Marshal cannot normalize distinct
+// damaged IDs or paths onto U+FFFD.
+func LineIDsValid(top map[string]jsontext.Value, blocks []jsontext.Value) bool {
+	if !claudeStrictJSONFieldsValid(
+		top,
+		"uuid", "parentUuid", "sessionId", "agentId",
+		"logicalParentUuid", "sourceToolAssistantUUID",
+		"sourceToolUseID", "parentToolUseID", "requestId",
+	) {
+		return false
+	}
+	if rawTUR, ok := top["toolUseResult"]; ok && len(rawTUR) > 0 && rawTUR.Kind() == '{' {
+		var tur map[string]jsontext.Value
+		if err := jsonutil.Unmarshal(rawTUR, &tur); err == nil && tur != nil {
+			if !claudeStrictJSONFieldsValid(tur, "agentId", "persistedOutputPath") {
+				return false
+			}
+		}
+	}
+	if rawData, ok := top["data"]; ok && len(rawData) > 0 && rawData.Kind() == '{' {
+		var data map[string]jsontext.Value
+		if err := jsonutil.Unmarshal(rawData, &data); err == nil && data != nil {
+			if !claudeStrictJSONFieldsValid(data, "agentId", "sessionId", "uuid", "parentUuid") {
+				return false
+			}
+		}
+	}
+	if rawMsg, ok := top["message"]; ok && len(rawMsg) > 0 && rawMsg.Kind() == '{' {
+		var msg map[string]jsontext.Value
+		if err := jsonutil.Unmarshal(rawMsg, &msg); err == nil && msg != nil {
+			if !claudeStrictJSONFieldsValid(msg, "id") {
+				return false
+			}
+		}
+	}
+	for _, rawBlock := range blocks {
+		if !claudeBlockIDsValid(rawBlock) {
+			return false
+		}
+	}
+	return true
+}
+
+// StrictPersistedOutputPathFromBlock extracts a persisted tool-result file path
+// from a tool_result block's raw content JSON string without allowing damaged
+// UTF-8 bytes or lone UTF-16 surrogates in the path or tag text to normalize
+// onto an unrelated U+FFFD filename or fall back to toolUseResult.
+func StrictPersistedOutputPathFromBlock(rawContent jsontext.Value) (content, path string, damaged, ok bool) {
+	if err := jsonutil.Unmarshal(rawContent, &content); err != nil {
+		return "", "", false, false
+	}
+	tolerantPath := PersistedOutputPathFromContent(content)
+	if tolerantPath == "" {
+		if !rawContent.IsValid() && containsPersistedOutputTag(content) {
+			return content, "", true, true
+		}
+		return content, "", false, true
+	}
+	if rawContent.IsValid() {
+		return content, tolerantPath, false, true
+	}
+	preserved, valid := jsonutil.UnescapeJSONStringPreservingInvalid(rawContent)
+	if !valid {
+		return content, "", true, true
+	}
+	matchIdx := persistedToolResultPathRe.FindStringSubmatchIndex(preserved)
+	if len(matchIdx) != 4 || !utf8.ValidString(preserved[:matchIdx[1]]) {
+		return content, "", true, true
+	}
+	preservedPath := strings.TrimSpace(preserved[matchIdx[2]:matchIdx[3]])
+	if preservedPath == "" || preservedPath != tolerantPath || !utf8.ValidString(preservedPath) {
+		return content, "", true, true
+	}
+	return content, preservedPath, false, true
+}
+
 func replaceClaudeMessageContent(line string, blocks []gjson.Result) string {
 	var top map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(line), &top); err != nil || top == nil {
+	if err := jsonutil.Unmarshal([]byte(line), &top); err != nil || top == nil {
 		return line
 	}
 	messageData, ok := top["message"]
@@ -2819,7 +2923,7 @@ func replaceClaudeMessageContent(line string, blocks []gjson.Result) string {
 		return line
 	}
 	var msg map[string]jsontext.Value
-	if err := json.Unmarshal(messageData, &msg); err != nil || msg == nil {
+	if err := jsonutil.Unmarshal(messageData, &msg); err != nil || msg == nil {
 		return line
 	}
 	content := make([]jsontext.Value, 0, len(blocks))
@@ -2829,17 +2933,20 @@ func replaceClaudeMessageContent(line string, blocks []gjson.Result) string {
 		}
 		content = append(content, jsontext.Value(block.Raw))
 	}
-	contentData, err := json.Marshal(content)
+	if !LineIDsValid(top, content) {
+		return line
+	}
+	contentData, err := jsonutil.Marshal(content)
 	if err != nil {
 		return line
 	}
 	msg["content"] = contentData
-	messageData, err = json.Marshal(msg, json.Deterministic(true))
+	messageData, err = jsonutil.Marshal(msg, json.Deterministic(true))
 	if err != nil {
 		return line
 	}
 	top["message"] = messageData
-	encoded, err := json.Marshal(top, json.Deterministic(true))
+	encoded, err := jsonutil.Marshal(top, json.Deterministic(true))
 	if err != nil {
 		return line
 	}
@@ -2883,23 +2990,29 @@ func resolveClaudePersistedToolResultsWithReader(
 	}
 
 	var top map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(line), &top); err != nil || top == nil {
+	if err := jsonutil.Unmarshal([]byte(line), &top); err != nil || top == nil {
 		return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 	}
 
 	var msg map[string]jsontext.Value
-	if err := json.Unmarshal(top["message"], &msg); err != nil || msg == nil {
+	if err := jsonutil.Unmarshal(top["message"], &msg); err != nil || msg == nil {
 		return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 	}
 	var blocks []jsontext.Value
-	if err := json.Unmarshal(msg["content"], &blocks); err != nil {
+	if err := jsonutil.Unmarshal(msg["content"], &blocks); err != nil {
 		return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
+	}
+	if !LineIDsValid(top, blocks) {
+		return line, nil
 	}
 
 	persistedPath := ""
 	var toolUseResult map[string]jsontext.Value
-	if err := json.Unmarshal(top["toolUseResult"], &toolUseResult); err == nil {
-		_ = json.Unmarshal(toolUseResult["persistedOutputPath"], &persistedPath)
+	if err := jsonutil.Unmarshal(top["toolUseResult"], &toolUseResult); err == nil {
+		var strictPath jsonutil.StrictString
+		if jsonutil.Unmarshal(toolUseResult["persistedOutputPath"], &strictPath) == nil {
+			persistedPath = string(strictPath)
+		}
 	}
 	toolResultCount := countClaudeToolResultBlocks(blocks)
 
@@ -2913,19 +3026,18 @@ func resolveClaudePersistedToolResultsWithReader(
 	changed := false
 	for i, rawBlock := range blocks {
 		var block map[string]jsontext.Value
-		if err := json.Unmarshal(rawBlock, &block); err != nil || block == nil {
+		if err := jsonutil.Unmarshal(rawBlock, &block); err != nil || block == nil {
 			continue
 		}
 		var blockType string
-		if err := json.Unmarshal(block["type"], &blockType); err != nil ||
+		if err := jsonutil.Unmarshal(block["type"], &blockType); err != nil ||
 			blockType != "tool_result" {
 			continue
 		}
-		var content string
-		if err := json.Unmarshal(block["content"], &content); err != nil {
+		content, path, damaged, ok := StrictPersistedOutputPathFromBlock(block["content"])
+		if !ok || damaged {
 			continue
 		}
-		path := PersistedOutputPathFromContent(content)
 		if path == "" && (toolResultCount == 1 ||
 			containsPersistedOutputTag(content)) {
 			path = persistedPath
@@ -2953,7 +3065,7 @@ func resolveClaudePersistedToolResultsWithReader(
 		default:
 			block[outputs.key] = jsontext.Value(strconv.Itoa(outputs.add(output)))
 		}
-		rewritten, err := json.Marshal(block, json.Deterministic(true))
+		rewritten, err := jsonutil.Marshal(block, json.Deterministic(true))
 		if err != nil {
 			return unchanged()
 		}
@@ -2964,17 +3076,17 @@ func resolveClaudePersistedToolResultsWithReader(
 		return line, nil
 	}
 
-	contentData, err := json.Marshal(blocks)
+	contentData, err := jsonutil.Marshal(blocks)
 	if err != nil {
 		return unchanged()
 	}
 	msg["content"] = contentData
-	messageData, err := json.Marshal(msg, json.Deterministic(true))
+	messageData, err := jsonutil.Marshal(msg, json.Deterministic(true))
 	if err != nil {
 		return unchanged()
 	}
 	top["message"] = messageData
-	encoded, err := json.Marshal(top, json.Deterministic(true))
+	encoded, err := jsonutil.Marshal(top, json.Deterministic(true))
 	if err != nil {
 		return unchanged()
 	}
@@ -3071,7 +3183,7 @@ func countClaudeToolResultBlocks(blocks []jsontext.Value) int {
 		var block struct {
 			Type string `json:"type"`
 		}
-		if json.Unmarshal(rawBlock, &block) == nil && block.Type == "tool_result" {
+		if jsonutil.Unmarshal(rawBlock, &block) == nil && block.Type == "tool_result" {
 			count++
 		}
 	}

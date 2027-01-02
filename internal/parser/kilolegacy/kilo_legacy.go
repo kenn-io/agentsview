@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/ccoveille/go-safecast/v2"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
@@ -141,7 +142,7 @@ func extractKiloLegacyWorkspaceDir(
 	// Search only api_req_started messages in ui_messages.json —
 	// user prompts containing the marker must not be selected.
 	var uiMsgs []kiloLegacyMessage
-	if json.Unmarshal(uiBytes, &uiMsgs) == nil {
+	if jsonutil.Unmarshal(uiBytes, &uiMsgs) == nil {
 		for _, msg := range uiMsgs {
 			if msg.Say != "api_req_started" {
 				continue
@@ -162,7 +163,7 @@ func extractKiloLegacyWorkspaceDir(
 		return ""
 	}
 	var apiMsgs []kiloLegacyAPIHistoryMessage
-	if json.Unmarshal(apiBytes, &apiMsgs) == nil {
+	if jsonutil.Unmarshal(apiBytes, &apiMsgs) == nil {
 		for _, msg := range apiMsgs {
 			if msg.Role != "user" {
 				continue
@@ -197,7 +198,7 @@ func parseKiloLegacyAPIHistoryModels(
 		return nil, err
 	}
 	var msgs []kiloLegacyAPIHistoryMessage
-	if err := json.Unmarshal(raw, &msgs); err != nil {
+	if err := jsonutil.Unmarshal(raw, &msgs); err != nil {
 		return nil, err
 	}
 	var models []string
@@ -254,7 +255,7 @@ func parseKiloLegacySession(
 	// projectHint already give us something better.
 	var metadata kiloLegacyTaskMetadata
 	if metadataBytes, readErr := os.ReadFile(metadataPath); readErr == nil {
-		_ = json.Unmarshal(metadataBytes, &metadata)
+		_ = jsonutil.Unmarshal(metadataBytes, &metadata)
 	}
 
 	// Read and parse ui_messages.json. We treat its absence as a
@@ -534,10 +535,10 @@ func parseKiloLegacyMessages(
 	err error,
 ) {
 	var rawMessages []jsontext.Value
-	if unmarshalErr := json.Unmarshal(data, &rawMessages); unmarshalErr != nil {
+	if unmarshalErr := jsonutil.Unmarshal(data, &rawMessages); unmarshalErr != nil {
 		// Tolerate a single-object file (defensive).
 		var single kiloLegacyMessage
-		if singleErr := json.Unmarshal(data, &single); singleErr != nil {
+		if singleErr := jsonutil.Unmarshal(data, &single); singleErr != nil {
 			return nil, 0, 0, 0, money.Money{}, false, 0, 0, "",
 				time.Time{}, time.Time{}, 0, 0,
 				fmt.Errorf("parsing ui_messages.json: %w", unmarshalErr)
@@ -562,7 +563,7 @@ func parseKiloLegacyMessages(
 
 	for _, rawMsg := range rawMessages {
 		var msg kiloLegacyMessage
-		if err := json.Unmarshal(rawMsg, &msg); err != nil {
+		if err := jsonutil.Unmarshal(rawMsg, &msg); err != nil {
 			continue
 		}
 
@@ -1088,20 +1089,20 @@ func distinctModels(s []string) int {
 // would be incorrect.
 func parseKiloLegacyMessagesDistinctProviders(data []byte) int {
 	var rawMessages []jsontext.Value
-	if err := json.Unmarshal(data, &rawMessages); err != nil {
+	if err := jsonutil.Unmarshal(data, &rawMessages); err != nil {
 		return 0
 	}
 	seen := make(map[string]bool)
 	for _, rawMsg := range rawMessages {
 		var msg kiloLegacyMessage
-		if err := json.Unmarshal(rawMsg, &msg); err != nil {
+		if err := jsonutil.Unmarshal(rawMsg, &msg); err != nil {
 			continue
 		}
 		if msg.Say != "api_req_started" || msg.Text == "" {
 			continue
 		}
 		var data map[string]any
-		if err := json.Unmarshal([]byte(msg.Text), &data); err != nil {
+		if err := jsonutil.Unmarshal([]byte(msg.Text), &data); err != nil {
 			continue
 		}
 		if prov, ok := data["inferenceProvider"].(string); ok && prov != "" {
@@ -1189,7 +1190,7 @@ func classifyKiloLegacyMessage(
 			cmdName = "executeCommand"
 		}
 		inputMap := map[string]string{"command": cmdText}
-		inputJSON, err := json.Marshal(inputMap, json.Deterministic(true))
+		inputJSON, err := jsonutil.Marshal(inputMap, json.Deterministic(true))
 		if err != nil {
 			return parser.RoleAssistant, nil, nil
 		}
@@ -1314,7 +1315,7 @@ func kiloUnwrapJSONEnvelope(text string) string {
 		Question string         `json:"question"`
 		Suggest  jsontext.Value `json:"suggest"`
 	}
-	if err := json.Unmarshal([]byte(text), &envelope); err != nil {
+	if err := jsonutil.Unmarshal([]byte(text), &envelope); err != nil {
 		return ""
 	}
 	if envelope.Question != "" {
@@ -1322,7 +1323,7 @@ func kiloUnwrapJSONEnvelope(text string) string {
 	}
 	// Suggest can be a string or an array; extract string value.
 	var suggestStr string
-	if err := json.Unmarshal(envelope.Suggest, &suggestStr); err == nil {
+	if err := jsonutil.Unmarshal(envelope.Suggest, &suggestStr); err == nil {
 		return suggestStr
 	}
 	return ""
@@ -1476,7 +1477,7 @@ func kiloToolResultContent(toolName, text string) (string, bool) {
 		return "", false
 	}
 	var toolData map[string]any
-	if err := json.Unmarshal([]byte(text), &toolData); err != nil {
+	if err := jsonutil.Unmarshal([]byte(text), &toolData); err != nil {
 		return "", false
 	}
 	content, ok := toolData["content"].(string)
@@ -1514,7 +1515,7 @@ func kiloExtractAPIRequestStats(text string, ts int64) (
 		CacheReads        any            `json:"cacheReads"`
 		CacheWrites       any            `json:"cacheWrites"`
 	}
-	if err := json.Unmarshal([]byte(text), &data); err != nil {
+	if err := jsonutil.Unmarshal([]byte(text), &data); err != nil {
 		return 0, 0, 0, money.Money{}, false, "", 0, 0, false
 	}
 	validPayload = true
@@ -1628,7 +1629,7 @@ func parseKiloLegacyToolCall(ctx context.Context, text string, ordinal int) *par
 		return nil
 	}
 	var toolData map[string]any
-	if err := json.Unmarshal([]byte(text), &toolData); err != nil {
+	if err := jsonutil.Unmarshal([]byte(text), &toolData); err != nil {
 		return nil
 	}
 	toolName, _ := toolData["tool"].(string)
@@ -1671,7 +1672,7 @@ func parseKiloLegacyToolCall(ctx context.Context, text string, ordinal int) *par
 	for _, field := range kiloResultBearingReadTools[strings.ToLower(toolName)] {
 		delete(toolData, field)
 	}
-	inputJSON, err := json.Marshal(toolData, json.Deterministic(true))
+	inputJSON, err := jsonutil.Marshal(toolData, json.Deterministic(true))
 	if err != nil {
 		return nil
 	}
@@ -1738,12 +1739,12 @@ func buildKiloLegacyMCPInputJSON(toolData map[string]any) string {
 		case string:
 			if strings.TrimSpace(v) != "" {
 				var probe any
-				if err := json.Unmarshal([]byte(v), &probe); err == nil {
-					return v
+				if err := jsonutil.Unmarshal([]byte(v), &probe, jsontext.AllowDuplicateNames(true)); err == nil {
+					return jsonutil.SanitizeRawJSON(jsontext.Value(v))
 				}
 			}
 		case map[string]any, []any:
-			if b, err := json.Marshal(v, json.Deterministic(true)); err == nil {
+			if b, err := jsonutil.Marshal(v, json.Deterministic(true)); err == nil {
 				return string(b)
 			}
 		}
@@ -1755,7 +1756,7 @@ func buildKiloLegacyMCPInputJSON(toolData map[string]any) string {
 		}
 		env[k] = val
 	}
-	if b, err := json.Marshal(env, json.Deterministic(true)); err == nil {
+	if b, err := jsonutil.Marshal(env, json.Deterministic(true)); err == nil {
 		return string(b)
 	}
 	return "{}"

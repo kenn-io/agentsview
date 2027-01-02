@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -875,7 +876,8 @@ func TestParseClineRawMessagesToolResultSurvivesMessageSliceGrowth(t *testing.T)
 		},
 	}
 
-	messages, _, _ := parseClineRawMessages(t.Context(), raw, "", "")
+	messages, _, _, err := parseClineRawMessages(t.Context(), raw, "", "")
+	require.NoError(t, err)
 	require.Len(t, messages, 6)
 	require.Len(t, messages[1].ToolCalls, 1)
 	assert.Equal(t, "call-1", messages[1].ToolCalls[0].ToolUseID)
@@ -917,7 +919,7 @@ func TestParseClineSession_ZeroCostAuthoritative(t *testing.T) {
 
 	zeroVal := jsontext.Value("0")
 	meta := clineSessionMetadata{
-		SessionID: sessionID,
+		SessionID: jsonutil.StrictString(sessionID),
 		Model:     "ollama/llama3",
 		Metadata: clineMetadataObj{
 			TotalCost: &zeroVal,
@@ -950,7 +952,7 @@ func TestParseClineSession_MessageMetricsZeroCostAuthoritative(t *testing.T) {
 
 	zeroVal := jsontext.Value("0")
 	meta := clineSessionMetadata{
-		SessionID: sessionID,
+		SessionID: jsonutil.StrictString(sessionID),
 		Model:     "ollama/llama3",
 		Metadata: clineMetadataObj{
 			TotalCost: &zeroVal,
@@ -1740,8 +1742,65 @@ func TestClineImagePrompt(t *testing.T) {
 	assert.Equal(t, 2, s.UserMessageCount)
 	assert.Equal(t, "[image]", s.FirstMessage)
 	raw := []clineRawMessage{{Role: "user", Content: []clineRawBlock{{Type: "tool_result", ToolUseID: "call", Content: jsontext.Value(`"result"`)}, {Type: "image"}}}}
-	results, _, _ := parseClineRawMessages(t.Context(), raw, "", "")
+	results, _, _, err := parseClineRawMessages(t.Context(), raw, "", "")
+	require.NoError(t, err)
 	require.Len(t, results, 1)
 	assert.Empty(t, results[0].Content)
 	require.Len(t, results[0].ToolResults, 1)
+}
+
+func TestClineToolCallSanitizesDamagedRawJSON(t *testing.T) {
+	t.Parallel()
+
+	raw := []clineRawMessage{
+		{
+			Role: "assistant",
+			Content: []clineRawBlock{
+				{Type: "tool_use", ID: "t1", Name: "bash", Input: jsontext.Value(`{"cmd":"echo ` + "\xff" + ` \ud83d"}`)},
+				{Type: "tool_use", ID: "t2", Name: "read", Input: jsontext.Value(`{"path": "a.go"}`)},
+			},
+		},
+		{
+			Role: "user",
+			Content: []clineRawBlock{
+				{Type: "tool_result", ToolUseID: "t1", Content: jsontext.Value(`"out ` + "\xff" + ` \ud83d"`)},
+			},
+		},
+	}
+	msgs, _, _, err := parseClineRawMessages(t.Context(), raw, "", "")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[0].ToolCalls, 2)
+	assert.Equal(t, `{"cmd":"echo `+"\ufffd"+` `+"\ufffd"+`"}`, msgs[0].ToolCalls[0].InputJSON)
+	assert.Equal(t, `{"path": "a.go"}`, msgs[0].ToolCalls[1].InputJSON)
+	require.Len(t, msgs[1].ToolResults, 1)
+	assert.Equal(t, `"out `+"\ufffd"+` `+"\ufffd"+`"`, msgs[1].ToolResults[0].ContentRaw)
+}
+
+func TestClineRejectsDamagedToolAndTeammateIDs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("damaged_tool_use_id", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		msgPath := filepath.Join(dir, "s.messages.json")
+		require.NoError(t, os.WriteFile(msgPath, []byte(`{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"call-\ud83d","name":"bash","input":{}}]}]}`), 0o644))
+		_, _, _, err := parseClineMessages(t.Context(), msgPath, "", "")
+		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
+	})
+
+	t.Run("damaged_team_run_task_agent_id", func(t *testing.T) {
+		t.Parallel()
+		raw := []clineRawMessage{{
+			Role: "assistant",
+			Content: []clineRawBlock{{
+				Type:  "tool_use",
+				ID:    "call-1",
+				Name:  "team_run_task",
+				Input: jsontext.Value(`{"agentId":"agent-\ud83d"}`),
+			}},
+		}}
+		_, _, _, err := parseClineRawMessages(t.Context(), raw, "", "")
+		require.ErrorIs(t, err, jsonutil.ErrInvalidStrictString)
+	})
 }

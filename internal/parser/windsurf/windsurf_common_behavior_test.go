@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest"
 )
@@ -22,7 +23,7 @@ func TestWindsurfStreamsLargeArchives(t *testing.T) {
 	chat := windsurfChatData{Tabs: make([]windsurfChatTab, 0, sessions)}
 	for i := range sessions {
 		chat.Tabs = append(chat.Tabs, windsurfChatTab{
-			TabID:   fmt.Sprintf("session-%03d", i),
+			TabID:   jsonutil.StrictString(fmt.Sprintf("session-%03d", i)),
 			Bubbles: []windsurfChatBubble{{Type: "user", Text: "hello"}},
 		})
 	}
@@ -42,7 +43,7 @@ func TestWindsurfReconciliationCacheAvoidsPerMemberRescans(t *testing.T) {
 	chat := windsurfChatData{Tabs: make([]windsurfChatTab, 0, sessions)}
 	for i := range sessions {
 		chat.Tabs = append(chat.Tabs, windsurfChatTab{
-			TabID: fmt.Sprintf("session-%03d", i),
+			TabID: jsonutil.StrictString(fmt.Sprintf("session-%03d", i)),
 			Bubbles: []windsurfChatBubble{
 				{Type: "user", Text: "hello"},
 				{Type: "assistant", Text: "world"},

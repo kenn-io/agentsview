@@ -188,6 +188,11 @@ type MultiSessionConfig struct {
 	// yield before reading the next; a yield error stops the parse and is
 	// returned unchanged.
 	parseContainerEach func(context.Context, MultiSessionSource, parser.ParseRequest, func(parser.ParseResult) error) error
+	// parseContainerEachOutcome streams one member at a time while returning
+	// container-level outcome metadata (such as SourceErrors and
+	// ResultSetComplete) so a damaged member does not silently mark the
+	// container complete or block clean siblings.
+	parseContainerEachOutcome func(context.Context, MultiSessionSource, parser.ParseRequest, func(parser.ParseResult) error) (parser.ParseOutcome, error)
 	// parseMember parses a single member; a nil result is a clean no-session.
 	parseMember        func(src MultiSessionSource, req parser.ParseRequest) (*parser.ParseResult, error)
 	parseMemberContext func(context.Context, MultiSessionSource, parser.ParseRequest) (*parser.ParseResult, error)
@@ -318,6 +323,12 @@ func WithContextContainerParseEach(
 	return func(c *MultiSessionConfig) { c.parseContainerEach = fn }
 }
 
+func WithContextContainerParseEachOutcome(
+	fn func(context.Context, MultiSessionSource, parser.ParseRequest, func(parser.ParseResult) error) (parser.ParseOutcome, error),
+) MultiSessionOption {
+	return func(c *MultiSessionConfig) { c.parseContainerEachOutcome = fn }
+}
+
 func WithContainerParseOutcome(
 	fn func(ctx context.Context, src MultiSessionSource, req parser.ParseRequest) (parser.ParseOutcome, error),
 ) MultiSessionOption {
@@ -386,7 +397,7 @@ func NewMultiSessionContainerSourceSet(
 		panic("multi-session container: missing WithMemberLookup")
 	case cfg.fingerprint == nil && cfg.FingerprintContext == nil:
 		panic("multi-session container: missing WithFingerprint")
-	case cfg.parseContainer == nil && cfg.parseContainerContext == nil && cfg.parseContainerEach == nil && cfg.parseContainerOutcome == nil:
+	case cfg.parseContainer == nil && cfg.parseContainerContext == nil && cfg.parseContainerEach == nil && cfg.parseContainerEachOutcome == nil && cfg.parseContainerOutcome == nil:
 		panic("multi-session container: missing WithContainerParse, WithContextContainerParseEach, or WithContainerParseOutcome")
 	case cfg.parseMember == nil && cfg.parseMemberContext == nil:
 		panic("multi-session container: missing WithMemberParse")
@@ -953,6 +964,28 @@ func (s MultiSessionContainerSourceSet) parseInto(
 			if err := yield(outcome.Results[i]); err != nil {
 				return parser.ParseOutcome{}, err
 			}
+		}
+		outcome.Results = nil
+		return outcome, nil
+	}
+
+	if s.Cfg.parseContainerEachOutcome != nil {
+		yielded := 0
+		outcome, err := s.Cfg.parseContainerEachOutcome(ctx, src, req, func(r parser.ParseResult) error {
+			if fingerprintHash != "" && s.Cfg.stampContainerHash {
+				r.Session.File.Hash = fingerprintHash
+			}
+			yielded++
+			return yield(parser.ParseResultOutcome{
+				Result:      r,
+				DataVersion: parser.DataVersionCurrent,
+			})
+		})
+		if err != nil {
+			return parser.ParseOutcome{}, err
+		}
+		if yielded == 0 && len(outcome.SourceErrors) == 0 && outcome.SkipReason == parser.SkipNone {
+			return s.SkipOutcome(src), nil
 		}
 		outcome.Results = nil
 		return outcome, nil

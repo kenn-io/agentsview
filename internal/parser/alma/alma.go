@@ -7,7 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -85,31 +86,31 @@ type message struct {
 }
 
 type messageMetadata struct {
-	SubagentTaskID        string `json:"subagentTaskId"`
-	SubagentModel         string `json:"subagentModel"`
-	SubagentEffort        string `json:"subagentEffort"`
-	IsCompactionIndicator bool   `json:"isCompactionIndicator"`
-	CompactionSummary     string `json:"compactionSummary"`
-	IsRecoveryInjected    bool   `json:"isRecoveryInjected"`
-	Source                string `json:"source"`
+	SubagentTaskID        jsonutil.StrictString `json:"subagentTaskId"`
+	SubagentModel         string                `json:"subagentModel"`
+	SubagentEffort        string                `json:"subagentEffort"`
+	IsCompactionIndicator bool                  `json:"isCompactionIndicator"`
+	CompactionSummary     string                `json:"compactionSummary"`
+	IsRecoveryInjected    bool                  `json:"isRecoveryInjected"`
+	Source                string                `json:"source"`
 	Usage                 struct {
 		InputTokens int `json:"inputTokens"`
 	} `json:"usage"`
 }
 
 type messagePart struct {
-	Type                string         `json:"type"`
-	Text                string         `json:"text"`
-	MediaType           string         `json:"mediaType"`
-	Filename            string         `json:"filename"`
-	ToolName            string         `json:"toolName"`
-	ToolCallID          string         `json:"toolCallId"`
-	State               string         `json:"state"`
-	Input               jsontext.Value `json:"input"`
-	Output              jsontext.Value `json:"output"`
-	ErrorText           string         `json:"errorText"`
-	ExecutionStartedAt  int64          `json:"executionStartedAt"`
-	ExecutionDurationMS int64          `json:"executionDurationMs"`
+	Type                string                `json:"type"`
+	Text                string                `json:"text"`
+	MediaType           string                `json:"mediaType"`
+	Filename            string                `json:"filename"`
+	ToolName            string                `json:"toolName"`
+	ToolCallID          jsonutil.StrictString `json:"toolCallId"`
+	State               string                `json:"state"`
+	Input               jsontext.Value        `json:"input"`
+	Output              jsontext.Value        `json:"output"`
+	ErrorText           string                `json:"errorText"`
+	ExecutionStartedAt  int64                 `json:"executionStartedAt"`
+	ExecutionDurationMS int64                 `json:"executionDurationMs"`
 }
 
 func (p messagePart) isTool() bool {
@@ -179,7 +180,9 @@ func loadThread(ctx context.Context, conn *sql.DB, threadID string) (*threadData
 		return nil, fmt.Errorf("loading Alma messages: %w", err)
 	}
 	for i := range data.Messages {
-		data.Messages[i].decode()
+		if err := data.Messages[i].decode(); err != nil {
+			return nil, err
+		}
 	}
 
 	scanUsage := func(rows *sql.Rows, u *usageRow) error {
@@ -225,26 +228,31 @@ func (d *threadData) dropUnfinishedReply() {
 	}
 }
 
-func (m *message) decode() {
+func (m *message) decode() error {
 	m.Timestamp = parser.ParseTimestamp(m.TimestampRaw)
-	_ = json.Unmarshal([]byte(m.Metadata), &m.Meta)
+	if err := jsonutil.Unmarshal([]byte(m.Metadata), &m.Meta); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+		return fmt.Errorf("decoding Alma message %s metadata: %w", m.ID, err)
+	}
 	var stored struct {
 		Role  string        `json:"role"`
 		Parts []messagePart `json:"parts"`
 	}
-	if json.Unmarshal([]byte(m.Body), &stored) == nil {
+	if err := jsonutil.Unmarshal([]byte(m.Body), &stored); err == nil {
 		m.Role, m.Parts = stored.Role, stored.Parts
+	} else if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+		return fmt.Errorf("decoding Alma message %s body: %w", m.ID, err)
 	}
+	return nil
 }
 
 // splitMessages returns the thread's own messages on the selected branch and
 // each subagent task's messages.
-func (d *threadData) splitMessages() (active []message, tasks map[string][]message) {
+func (d *threadData) splitMessages() (active []message, tasks map[string][]message, err error) {
 	var own []message
 	byID := make(map[string]message)
 	tasks = make(map[string][]message)
 	for _, m := range d.Messages {
-		if taskID := m.Meta.SubagentTaskID; taskID != "" {
+		if taskID := string(m.Meta.SubagentTaskID); taskID != "" {
 			tasks[taskID] = append(tasks[taskID], m)
 			continue
 		}
@@ -254,18 +262,20 @@ func (d *threadData) splitMessages() (active []message, tasks map[string][]messa
 	// Like Alma, skip path entries without a message, and use timestamp order
 	// when a thread has no path yet.
 	var meta struct {
-		ActivePath []string `json:"activePath"`
+		ActivePath []jsonutil.StrictString `json:"activePath"`
 	}
-	_ = json.Unmarshal([]byte(d.Metadata), &meta)
+	if err := jsonutil.Unmarshal([]byte(d.Metadata), &meta); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+		return nil, nil, fmt.Errorf("decoding Alma thread %s metadata: %w", d.ID, err)
+	}
 	for _, id := range meta.ActivePath {
-		if m, ok := byID[id]; ok {
+		if m, ok := byID[string(id)]; ok {
 			active = append(active, m)
 		}
 	}
 	if len(active) == 0 {
-		return own, tasks
+		return own, tasks, nil
 	}
-	return active, tasks
+	return active, tasks, nil
 }
 
 // taskCall is the Task tool call that started a subagent run.
@@ -285,8 +295,8 @@ func (d *threadData) taskCalls() map[string]taskCall {
 			if name, _ := toolIdentity(part); name != "Task" {
 				continue
 			}
-			calls[part.ToolCallID] = taskCall{
-				OwnerTaskID: m.Meta.SubagentTaskID,
+			calls[string(part.ToolCallID)] = taskCall{
+				OwnerTaskID: string(m.Meta.SubagentTaskID),
 				Description: gjson.GetBytes(part.Input, "description").String(),
 				Prompt:      gjson.GetBytes(part.Input, "prompt").String(),
 			}
@@ -309,7 +319,10 @@ func parseThread(
 		return nil, err
 	}
 
-	active, tasks := data.splitMessages()
+	active, tasks, err := data.splitMessages()
+	if err != nil {
+		return nil, err
+	}
 	calls := data.taskCalls()
 	taskByCall := make(map[string]string)
 	for taskID, rows := range tasks {
@@ -428,7 +441,7 @@ func (d *threadData) appendMessage(
 			thinking = append(thinking, part.Text)
 		case part.isTool():
 			call := parseToolCall(part, m.Timestamp)
-			if taskID := taskByCall[part.ToolCallID]; taskID != "" {
+			if taskID := taskByCall[string(part.ToolCallID)]; taskID != "" {
 				call.SubagentSessionID = sessionID(d.ID, taskID)
 			}
 			msg.ToolCalls = append(msg.ToolCalls, call)
@@ -554,13 +567,13 @@ func (d *threadData) usageEvents(session string) []parser.ParsedUsageEvent {
 func parseToolCall(part messagePart, fallback time.Time) parser.ParsedToolCall {
 	name, category := toolIdentity(part)
 	call := parser.ParsedToolCall{
-		ToolUseID: part.ToolCallID,
+		ToolUseID: string(part.ToolCallID),
 		ToolName:  name,
 		Category:  category,
-		InputJSON: string(part.Input),
+		InputJSON: jsonutil.SanitizeRawJSON(part.Input),
 	}
 	event := parser.ParsedToolResultEvent{
-		ToolUseID: part.ToolCallID,
+		ToolUseID: string(part.ToolCallID),
 		Source:    "tool_result",
 		Timestamp: fallback,
 	}
@@ -604,7 +617,7 @@ func toolIdentity(part messagePart) (name, category string) {
 
 func outputText(raw jsontext.Value) string {
 	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if jsonutil.Unmarshal(raw, &text) == nil {
 		return text
 	}
 	return string(raw)

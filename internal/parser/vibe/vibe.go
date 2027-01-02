@@ -3,7 +3,6 @@ package vibe
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -11,27 +10,28 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 // VibeMessage represents a single message in a Mistral Vibe session
 type VibeMessage struct {
-	Role             string         `json:"role"`
-	Content          string         `json:"content,omitempty"`
-	ReasoningContent string         `json:"reasoning_content,omitempty"`
-	ToolCalls        []VibeToolCall `json:"tool_calls,omitempty"`
-	Name             string         `json:"name,omitempty"`
-	ToolCallID       string         `json:"tool_call_id,omitempty"`
-	MessageID        string         `json:"message_id,omitempty"`
-	Injected         bool           `json:"injected,omitempty"`
-	Model            string         `json:"model,omitempty"`
+	Role             string                `json:"role"`
+	Content          string                `json:"content,omitempty"`
+	ReasoningContent string                `json:"reasoning_content,omitempty"`
+	ToolCalls        []VibeToolCall        `json:"tool_calls,omitempty"`
+	Name             string                `json:"name,omitempty"`
+	ToolCallID       jsonutil.StrictString `json:"tool_call_id,omitempty"`
+	MessageID        jsonutil.StrictString `json:"message_id,omitempty"`
+	Injected         bool                  `json:"injected,omitempty"`
+	Model            string                `json:"model,omitempty"`
 }
 
 // VibeToolCall represents a tool invocation in Vibe
 type VibeToolCall struct {
-	ID       string               `json:"id"`
-	Index    int                  `json:"index,omitempty"`
-	Function VibeToolCallFunction `json:"function"`
+	ID       jsonutil.StrictString `json:"id"`
+	Index    int                   `json:"index,omitempty"`
+	Function VibeToolCallFunction  `json:"function"`
 }
 
 // VibeToolCallFunction represents the function details of a tool call
@@ -42,16 +42,16 @@ type VibeToolCallFunction struct {
 
 // VibeSessionMetadata represents session-level metadata from meta.json
 type VibeSessionMetadata struct {
-	SessionID       string    `json:"session_id"`
-	ParentSessionID *string   `json:"parent_session_id"`
-	StartTime       time.Time `json:"start_time"`
-	EndTime         time.Time `json:"end_time"`
-	GitCommit       string    `json:"git_commit,omitempty"`
-	GitBranch       string    `json:"git_branch,omitempty"`
-	Model           string    `json:"model,omitempty"`
-	WorkingDir      string    `json:"working_dir,omitempty"`
-	Title           string    `json:"title,omitempty"`
-	Stats           VibeStats `json:"stats,omitempty"`
+	SessionID       jsonutil.StrictString  `json:"session_id"`
+	ParentSessionID *jsonutil.StrictString `json:"parent_session_id"`
+	StartTime       time.Time              `json:"start_time"`
+	EndTime         time.Time              `json:"end_time"`
+	GitCommit       string                 `json:"git_commit,omitempty"`
+	GitBranch       string                 `json:"git_branch,omitempty"`
+	Model           string                 `json:"model,omitempty"`
+	WorkingDir      string                 `json:"working_dir,omitempty"`
+	Title           string                 `json:"title,omitempty"`
+	Stats           VibeStats              `json:"stats,omitempty"`
 	Environment     struct {
 		WorkingDirectory string `json:"working_directory,omitempty"`
 	} `json:"environment,omitempty"`
@@ -125,7 +125,10 @@ func parseVibeResultFile(ctx context.Context, path string, fileInfo parser.FileI
 		}
 
 		var vibeMsg VibeMessage
-		if err := json.Unmarshal([]byte(line), &vibeMsg); err != nil {
+		if err := jsonutil.Unmarshal([]byte(line), &vibeMsg); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return result, fmt.Errorf("failed to decode Vibe message: %w", err)
+			}
 			result.Session.MalformedLines++
 			continue
 		}
@@ -145,7 +148,7 @@ func parseVibeResultFile(ctx context.Context, path string, fileInfo parser.FileI
 			if vibeMsg.ToolCallID == "" {
 				continue
 			}
-			quoted, err := json.Marshal(vibeMsg.Content)
+			quoted, err := jsonutil.Marshal(vibeMsg.Content)
 			if err != nil {
 				continue
 			}
@@ -155,7 +158,7 @@ func parseVibeResultFile(ctx context.Context, path string, fileInfo parser.FileI
 				Content:       "",
 				ContentLength: len(vibeMsg.Content),
 				ToolResults: []parser.ParsedToolResult{{
-					ToolUseID:     vibeMsg.ToolCallID,
+					ToolUseID:     string(vibeMsg.ToolCallID),
 					ContentRaw:    string(quoted),
 					ContentLength: len(vibeMsg.Content),
 				}},
@@ -215,8 +218,8 @@ func applyVibeMetadata(ctx context.Context, result *parser.ParseResult, dir stri
 			)
 		}
 		if identity.SessionID != "" {
-			result.Session.ID = "vibe:" + identity.SessionID
-			result.Session.SourceSessionID = identity.SessionID
+			result.Session.ID = "vibe:" + string(identity.SessionID)
+			result.Session.SourceSessionID = string(identity.SessionID)
 		}
 		if identity.WorkingDir != "" {
 			result.Session.Cwd = identity.WorkingDir
@@ -234,8 +237,8 @@ func applyVibeMetadata(ctx context.Context, result *parser.ParseResult, dir stri
 		sessionStats = metaData.Stats
 		// Use the actual session_id from meta.json as the canonical ID
 		if metaData.SessionID != "" {
-			result.Session.ID = "vibe:" + metaData.SessionID
-			result.Session.SourceSessionID = metaData.SessionID
+			result.Session.ID = "vibe:" + string(metaData.SessionID)
+			result.Session.SourceSessionID = string(metaData.SessionID)
 		}
 		if metaData.Title != "" {
 			result.Session.SessionName = metaData.Title
@@ -276,7 +279,7 @@ func applyVibeMetadata(ctx context.Context, result *parser.ParseResult, dir stri
 		// Handle parent session relationship. The parent reference is a
 		// bare session_id, so prefix it to match the canonical ID scheme.
 		if metaData.ParentSessionID != nil && *metaData.ParentSessionID != "" {
-			result.Session.ParentSessionID = "vibe:" + *metaData.ParentSessionID
+			result.Session.ParentSessionID = "vibe:" + string(*metaData.ParentSessionID)
 			result.Session.RelationshipType = parser.RelContinuation
 		}
 	}
@@ -303,7 +306,7 @@ func parseVibeMetadata(path string) (VibeSessionMetadata, error) {
 	if err != nil {
 		return meta, err
 	}
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return meta, err
 	}
 
@@ -323,9 +326,9 @@ func parseVibeMetadata(path string) (VibeSessionMetadata, error) {
 }
 
 type vibeIdentityMetadata struct {
-	SessionID   string `json:"session_id"`
-	WorkingDir  string `json:"working_dir,omitempty"`
-	GitBranch   string `json:"git_branch,omitempty"`
+	SessionID   jsonutil.StrictString `json:"session_id"`
+	WorkingDir  string                `json:"working_dir,omitempty"`
+	GitBranch   string                `json:"git_branch,omitempty"`
 	Environment struct {
 		WorkingDirectory string `json:"working_directory,omitempty"`
 	} `json:"environment,omitempty"`
@@ -342,7 +345,7 @@ func parseVibeIdentityMetadata(path string) (vibeIdentityMetadata, error) {
 		return vibeIdentityMetadata{}, err
 	}
 	var meta vibeIdentityMetadata
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return vibeIdentityMetadata{}, err
 	}
 	if meta.WorkingDir == "" {
@@ -359,7 +362,7 @@ func convertVibeMessage(vibeMsg VibeMessage, ordinal int, defaultModel string) (
 		Content:       vibeMsg.Content,
 		ContentLength: len(vibeMsg.Content),
 		Model:         vibeMsg.Model,
-		SourceUUID:    vibeMsg.MessageID,
+		SourceUUID:    string(vibeMsg.MessageID),
 	}
 
 	// Use default model if message doesn't have one
@@ -385,7 +388,7 @@ func convertVibeMessage(vibeMsg VibeMessage, ordinal int, defaultModel string) (
 	// Convert tool calls
 	for _, tc := range vibeMsg.ToolCalls {
 		toolCall := parser.ParsedToolCall{
-			ToolUseID: tc.ID,
+			ToolUseID: string(tc.ID),
 			ToolName:  tc.Function.Name,
 			Category:  vibeToolCategory(tc.Function.Name),
 			InputJSON: vibeToolArguments(tc.Function.Arguments),
@@ -416,11 +419,14 @@ func vibeToolCategory(name string) string {
 func vibeToolArguments(args jsontext.Value) string {
 	if len(args) > 0 && args[0] == '"' {
 		var s string
-		if err := json.Unmarshal(args, &s); err == nil {
+		if err := jsonutil.Unmarshal(args, &s); err == nil {
+			if raw := jsontext.Value(s); jsonutil.IsValid(raw) {
+				return jsonutil.SanitizeRawJSON(raw)
+			}
 			return s
 		}
 	}
-	return string(args)
+	return jsonutil.SanitizeRawJSON(args)
 }
 
 // parseVibeSession parses a Vibe session at path and returns the session, messages,

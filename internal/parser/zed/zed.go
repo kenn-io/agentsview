@@ -1,9 +1,10 @@
 package zed
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json/v2"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	_ "github.com/mattn/go-sqlite3"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -243,13 +245,16 @@ func parseZedThreadFromDBWithSchema(
 		&row.summary, &row.updatedAt, &row.dataType, &row.data,
 		&row.parentID, &row.folderPaths, &row.createdAt,
 	)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, wrapZedLoadingError(rawID, err)
 	}
-	result, ok := buildZedParseResult(ctx, row, dbPath, dbInfo, machine)
+	result, ok, err := buildZedParseResult(ctx, row, dbPath, dbInfo, machine)
+	if err != nil {
+		return nil, wrapZedLoadingError(rawID, err)
+	}
 	if !ok {
 		return nil, nil
 	}
@@ -287,18 +292,25 @@ func buildZedParseResult(
 	dbPath string,
 	info os.FileInfo,
 	machine string,
-) (parser.ParseResult, bool) {
+) (parser.ParseResult, bool, error) {
 	if !parser.IsValidSessionID(row.id) {
-		return parser.ParseResult{}, false
+		return parser.ParseResult{}, false, nil
 	}
-	payload, err := decodeZedThreadData(row.dataType, row.data)
-	if err != nil {
-		return parser.ParseResult{}, false
+	payload, ok := decodeZedThreadPayload(row.dataType, row.data)
+	if !ok {
+		return parser.ParseResult{}, false, nil
 	}
 
-	var doc map[string]any
-	if err := json.Unmarshal(payload, &doc); err != nil {
-		return parser.ParseResult{}, false
+	if err := validateZedToolIDs(payload); err != nil {
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return parser.ParseResult{}, false, err
+		}
+		return parser.ParseResult{}, false, nil
+	}
+
+	doc, ok := unmarshalZedThreadDoc(payload)
+	if !ok {
+		return parser.ParseResult{}, false, nil
 	}
 
 	meta := extractZedDocMeta(doc)
@@ -372,7 +384,23 @@ func buildZedParseResult(
 			DedupKey:     "session:" + sessionID,
 		}}
 	}
-	return parser.ParseResult{Session: sess, Messages: messages, UsageEvents: usageEvents}, true
+	return parser.ParseResult{Session: sess, Messages: messages, UsageEvents: usageEvents}, true, nil
+}
+
+func decodeZedThreadPayload(dataType string, data []byte) ([]byte, bool) {
+	payload, err := decodeZedThreadData(dataType, data)
+	if err != nil {
+		return nil, false
+	}
+	return payload, true
+}
+
+func unmarshalZedThreadDoc(payload []byte) (map[string]any, bool) {
+	var doc map[string]any
+	if err := jsonutil.Unmarshal(payload, &doc); err != nil {
+		return nil, false
+	}
+	return doc, true
 }
 
 func decodeZedThreadData(dataType string, data []byte) ([]byte, error) {
@@ -468,4 +496,92 @@ func zedMessageContent(v any) any {
 		return content
 	}
 	return v
+}
+
+type zedIDWalkMode uint8
+
+const (
+	zedIDWalkNormal zedIDWalkMode = iota
+	zedIDWalkToolUse
+	zedIDWalkStrictKeys
+)
+
+// validateZedToolIDs rejects raw invalid UTF-8 bytes or lone UTF-16 surrogates
+// in ToolUse.id values and ID-keyed maps (tool_results, request_token_usage)
+// before tolerant decoding maps distinct damaged identifiers to U+FFFD and
+// misattributes tool results or drops token usage records.
+func validateZedToolIDs(payload []byte) error {
+	dec := jsonutil.NewDecoder(
+		bytes.NewReader(payload),
+		jsontext.AllowDuplicateNames(true),
+	)
+	return walkZedToolIDs(dec, zedIDWalkNormal)
+}
+
+func walkZedToolIDs(dec *jsontext.Decoder, mode zedIDWalkMode) error {
+	switch dec.PeekKind() {
+	case '{':
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		seen := make(map[string]struct{})
+		for dec.PeekKind() != '}' {
+			rawKey, err := dec.ReadValue()
+			if err != nil {
+				return err
+			}
+			preserved, ok := jsonutil.UnescapeJSONStringPreservingInvalid(rawKey)
+			if !ok {
+				return errors.New("invalid zed object key")
+			}
+			if _, dup := seen[preserved]; dup {
+				return fmt.Errorf("duplicate zed object key %q", preserved)
+			}
+			seen[preserved] = struct{}{}
+			if mode == zedIDWalkStrictKeys && !rawKey.IsValid() {
+				return jsonutil.ErrInvalidStrictString
+			}
+			var key string
+			if err := jsonutil.Unmarshal(rawKey, &key); err != nil {
+				return err
+			}
+			switch {
+			case mode == zedIDWalkToolUse && key == "id" && dec.PeekKind() == '"':
+				rawVal, err := dec.ReadValue()
+				if err != nil {
+					return err
+				}
+				if !rawVal.IsValid() {
+					return jsonutil.ErrInvalidStrictString
+				}
+			case key == "ToolUse" && dec.PeekKind() == '{':
+				if err := walkZedToolIDs(dec, zedIDWalkToolUse); err != nil {
+					return err
+				}
+			case (key == "tool_results" || key == "request_token_usage") && dec.PeekKind() == '{':
+				if err := walkZedToolIDs(dec, zedIDWalkStrictKeys); err != nil {
+					return err
+				}
+			default:
+				if err := walkZedToolIDs(dec, zedIDWalkNormal); err != nil {
+					return err
+				}
+			}
+		}
+		_, err := dec.ReadToken()
+		return err
+	case '[':
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		for dec.PeekKind() != ']' {
+			if err := walkZedToolIDs(dec, zedIDWalkNormal); err != nil {
+				return err
+			}
+		}
+		_, err := dec.ReadToken()
+		return err
+	default:
+		return dec.SkipValue()
+	}
 }

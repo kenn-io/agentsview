@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -257,7 +258,7 @@ func applyGptmeTokenUsage(pm *parser.ParsedMessage, line string) {
 		"cache_read_input_tokens":     cacheRead,
 		"cache_creation_input_tokens": cacheWrite,
 	}
-	j, err := json.Marshal(normalized, json.Deterministic(true))
+	j, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}

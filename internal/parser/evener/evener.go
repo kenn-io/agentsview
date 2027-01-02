@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -14,33 +13,34 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type evenerHeader struct {
-	Kind             string         `json:"kind"`
-	FormatVersion    int            `json:"format_version"`
-	SessionID        string         `json:"session_id"`
-	ParentSessionID  string         `json:"parent_session_id"`
-	ParentToolCallID string         `json:"parent_tool_call_id"`
-	CreatedAt        time.Time      `json:"created_at"`
-	ProfileID        string         `json:"profile_id"`
-	Model            string         `json:"model"`
-	WorkingDir       string         `json:"working_dir"`
-	BuildVersion     string         `json:"build_version"`
-	Depth            int            `json:"depth"`
-	SystemPrompt     string         `json:"system_prompt"`
-	Task             string         `json:"task"`
-	AgentTasks       jsontext.Value `json:"agent_tasks"`
+	Kind             string                `json:"kind"`
+	FormatVersion    int                   `json:"format_version"`
+	SessionID        jsonutil.StrictString `json:"session_id"`
+	ParentSessionID  jsonutil.StrictString `json:"parent_session_id"`
+	ParentToolCallID jsonutil.StrictString `json:"parent_tool_call_id"`
+	CreatedAt        time.Time             `json:"created_at"`
+	ProfileID        string                `json:"profile_id"`
+	Model            string                `json:"model"`
+	WorkingDir       string                `json:"working_dir"`
+	BuildVersion     string                `json:"build_version"`
+	Depth            int                   `json:"depth"`
+	SystemPrompt     string                `json:"system_prompt"`
+	Task             string                `json:"task"`
+	AgentTasks       jsontext.Value        `json:"agent_tasks"`
 }
 
 type evenerMeta struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	ParentSessionID string `json:"parent_session_id"`
-	DivergenceTurn  int    `json:"divergence_turn"`
-	IsSubagent      bool   `json:"is_subagent"`
+	ID              jsonutil.StrictString `json:"id"`
+	Name            string                `json:"name"`
+	ParentSessionID jsonutil.StrictString `json:"parent_session_id"`
+	DivergenceTurn  int                   `json:"divergence_turn"`
+	IsSubagent      bool                  `json:"is_subagent"`
 }
 
 type evenerTurn struct {
@@ -49,11 +49,11 @@ type evenerTurn struct {
 	Message   struct {
 		Content []evenerContent `json:"content"`
 	} `json:"message"`
-	SteeringSource   string       `json:"steering_source"`
-	Usage            *evenerUsage `json:"usage"`
-	ResponseModel    string       `json:"response_model"`
-	ResponseProvider string       `json:"response_provider"`
-	StableTurnID     string       `json:"stable_turn_id"`
+	SteeringSource   string                `json:"steering_source"`
+	Usage            *evenerUsage          `json:"usage"`
+	ResponseModel    string                `json:"response_model"`
+	ResponseProvider string                `json:"response_provider"`
+	StableTurnID     jsonutil.StrictString `json:"stable_turn_id"`
 	ModelSwitch      *struct {
 		NewProvider string `json:"new_provider"`
 		NewModel    string `json:"new_model"`
@@ -79,17 +79,17 @@ type evenerContent struct {
 		Query string `json:"query"`
 	} `json:"web_search"`
 	ToolCall *struct {
-		ID              string         `json:"id"`
-		Name            string         `json:"name"`
-		Arguments       jsontext.Value `json:"arguments"`
-		ParsedArguments jsontext.Value `json:"parsed_arguments"`
+		ID              jsonutil.StrictString `json:"id"`
+		Name            string                `json:"name"`
+		Arguments       jsontext.Value        `json:"arguments"`
+		ParsedArguments jsontext.Value        `json:"parsed_arguments"`
 	} `json:"tool_call"`
 	ToolResult *struct {
-		ToolCallID string         `json:"tool_call_id"`
-		Content    jsontext.Value `json:"content"`
-		IsError    bool           `json:"is_error"`
-		ImageData  string         `json:"image_data"`
-		ToolState  jsontext.Value `json:"tool_state"`
+		ToolCallID jsonutil.StrictString `json:"tool_call_id"`
+		Content    jsontext.Value        `json:"content"`
+		IsError    bool                  `json:"is_error"`
+		ImageData  string                `json:"image_data"`
+		ToolState  jsontext.Value        `json:"tool_state"`
 	} `json:"tool_result"`
 }
 
@@ -119,11 +119,11 @@ func parseEvenerSession(ctx context.Context, path, machine string) (*parser.Pars
 		return nil, nil, err
 	}
 	h := transcript.header
-	parentID := h.ParentSessionID
+	parentID := string(h.ParentSessionID)
 	if meta.ParentSessionID != "" {
-		parentID = meta.ParentSessionID
+		parentID = string(meta.ParentSessionID)
 	}
-	sess := &parser.ParsedSession{ID: "evener:" + h.SessionID, Agent: parser.AgentEvener, Machine: machine, Cwd: h.WorkingDir, SourceVersion: h.BuildVersion, StartedAt: h.CreatedAt, File: transcript.file, IsTruncated: transcript.truncated, SessionName: meta.Name, SessionNamePresent: metaPresent}
+	sess := &parser.ParsedSession{ID: "evener:" + string(h.SessionID), Agent: parser.AgentEvener, Machine: machine, Cwd: h.WorkingDir, SourceVersion: h.BuildVersion, StartedAt: h.CreatedAt, File: transcript.file, IsTruncated: transcript.truncated, SessionName: meta.Name, SessionNamePresent: metaPresent}
 	sess.Project = parser.ExtractProjectFromCwdWithBranchContext(ctx, h.WorkingDir, "")
 	if parentID != "" {
 		sess.ParentSessionID = "evener:" + parentID
@@ -214,27 +214,30 @@ func parseEvenerSession(ctx context.Context, path, machine string) (*parser.Pars
 				continue
 			}
 			result := part.ToolResult
-			if location, ok := calls[result.ToolCallID]; ok {
+			callID := string(result.ToolCallID)
+			if location, ok := calls[callID]; ok {
 				status := "completed"
 				if result.IsError {
 					status = "error"
 				}
-				event := parser.ParsedToolResultEvent{ToolUseID: result.ToolCallID, Source: "tool_result", Status: status, Content: evenerResultText(part), Timestamp: turn.Timestamp}
+				event := parser.ParsedToolResultEvent{ToolUseID: callID, Source: "tool_result", Status: status, Content: evenerResultText(part), Timestamp: turn.Timestamp}
 				tc := &messages[location.message].ToolCalls[location.call]
 				if tc.ToolName == "delegate" || tc.ToolName == "delegate_send" || tc.ToolName == "job_status" {
 					var state struct {
-						Type          string `json:"type"`
-						TranscriptRef string `json:"transcript_ref"`
-						DelegateID    string `json:"delegate_id"`
-						Status        string `json:"status"`
+						Type          string                `json:"type"`
+						TranscriptRef jsonutil.StrictString `json:"transcript_ref"`
+						DelegateID    jsonutil.StrictString `json:"delegate_id"`
+						Status        string                `json:"status"`
 					}
-					if json.Unmarshal(result.ToolState, &state) == nil && state.Type == "delegate" {
-						if id, ok := strings.CutPrefix(state.TranscriptRef, "local:"); ok && id != "" && !strings.ContainsAny(id, "/\\:") {
+					if err := jsonutil.Unmarshal(result.ToolState, &state); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+						return nil, nil, fmt.Errorf("evener tool state: %w", err)
+					} else if err == nil && state.Type == "delegate" {
+						if id, ok := strings.CutPrefix(string(state.TranscriptRef), "local:"); ok && id != "" && !strings.ContainsAny(id, "/\\:") {
 							tc.Category = "Task"
 							tc.SubagentSessionID = "evener:" + id
 							event.SubagentSessionID = tc.SubagentSessionID
 						}
-						event.AgentID = state.DelegateID
+						event.AgentID = string(state.DelegateID)
 						if !result.IsError && state.Status != "" {
 							event.Status = state.Status
 						}
@@ -310,13 +313,13 @@ func readEvenerTranscript(ctx context.Context, path string) (evenerTranscript, e
 			continue
 		}
 		if !headerSeen {
-			if err := json.Unmarshal(line, &out.header); err != nil {
+			if err := jsonutil.Unmarshal(line, &out.header); err != nil {
 				return out, fmt.Errorf("decode Evener header: %w", err)
 			}
 			if out.header.Kind != "header" || out.header.FormatVersion != 2 {
 				return out, errors.New("unsupported Evener transcript: require semantic format_version 2")
 			}
-			if out.header.SessionID == "" || filepath.Base(path) != out.header.SessionID+".transcript.jsonl" {
+			if out.header.SessionID == "" || filepath.Base(path) != string(out.header.SessionID)+".transcript.jsonl" {
 				return out, errors.New("evener filename and header identity disagree")
 			}
 			headerSeen = true
@@ -327,20 +330,20 @@ func readEvenerTranscript(ctx context.Context, path string) (evenerTranscript, e
 			Seq  int            `json:"seq"`
 			Turn jsontext.Value `json:"turn"`
 		}
-		if err := json.Unmarshal(line, &envelope); err != nil {
+		if err := jsonutil.Unmarshal(line, &envelope); err != nil {
 			return out, fmt.Errorf("decode Evener line %d: %w", lineNo, err)
 		}
 		if envelope.Kind != "entry" {
 			return out, fmt.Errorf("invalid Evener record kind %q", envelope.Kind)
 		}
 		var turn evenerTurn
-		if err := json.Unmarshal(envelope.Turn, &turn); err != nil {
+		if err := jsonutil.Unmarshal(envelope.Turn, &turn); err != nil {
 			return out, fmt.Errorf("decode Evener turn %d: %w", lineNo, err)
 		}
 		if turn.Kind == "" {
 			return out, fmt.Errorf("evener line %d has no semantic turn kind", lineNo)
 		}
-		if err := envelope.Turn.Canonicalize(); err != nil {
+		if err := jsonutil.Canonicalize(&envelope.Turn); err != nil {
 			return out, err
 		}
 		out.entries = append(out.entries, evenerEntry{turn: turn, raw: envelope.Turn})
@@ -386,7 +389,7 @@ func readEvenerLine(reader *bufio.Reader) ([]byte, bool, error) {
 
 func evenerMessage(entry evenerEntry, ordinal int) parser.ParsedMessage {
 	turn := entry.turn
-	msg := parser.ParsedMessage{Ordinal: ordinal, Role: parser.RoleSystem, IsSystem: true, Timestamp: turn.Timestamp, SourceType: "entry", SourceSubtype: turn.Kind, SourceUUID: turn.StableTurnID, PromptSource: turn.SteeringSource}
+	msg := parser.ParsedMessage{Ordinal: ordinal, Role: parser.RoleSystem, IsSystem: true, Timestamp: turn.Timestamp, SourceType: "entry", SourceSubtype: turn.Kind, SourceUUID: string(turn.StableTurnID), PromptSource: turn.SteeringSource}
 	switch turn.Kind {
 	case "USER_INPUT":
 		msg.Role = parser.RoleUser
@@ -441,13 +444,13 @@ func evenerMessage(entry evenerEntry, ordinal int) parser.ParsedMessage {
 				if len(args) == 0 {
 					args = call.ParsedArguments
 				}
-				msg.ToolCalls = append(msg.ToolCalls, parser.ParsedToolCall{ToolUseID: call.ID, ToolName: call.Name, Category: parser.NormalizeToolCategory(call.Name), InputJSON: string(args)})
+				msg.ToolCalls = append(msg.ToolCalls, parser.ParsedToolCall{ToolUseID: string(call.ID), ToolName: call.Name, Category: parser.NormalizeToolCategory(call.Name), InputJSON: jsonutil.SanitizeRawJSON(args)})
 				content = append(content, "[Tool: "+call.Name+"]\n")
 			}
 		case "tool_result":
 			if part.ToolResult != nil {
 				text := evenerResultText(part)
-				msg.ToolResults = append(msg.ToolResults, parser.ParsedToolResult{ToolUseID: part.ToolResult.ToolCallID, ContentLength: len(text), ContentRaw: stringutil.QuoteJSON(text)})
+				msg.ToolResults = append(msg.ToolResults, parser.ParsedToolResult{ToolUseID: string(part.ToolResult.ToolCallID), ContentLength: len(text), ContentRaw: stringutil.QuoteJSON(text)})
 				// Result bodies must pass through the tool-category storage filter.
 				msg.ContentLength += len(text)
 			}
@@ -490,7 +493,7 @@ func evenerResultText(part evenerContent) string {
 	result := part.ToolResult
 	text := string(result.Content)
 	if len(result.Content) > 0 && result.Content[0] == '"' {
-		_ = json.Unmarshal(result.Content, &text)
+		_ = jsonutil.Unmarshal(result.Content, &text)
 	}
 	if len(result.ToolState) > 0 && !bytes.Equal(result.ToolState, []byte("null")) {
 		text += "\n" + string(result.ToolState)
@@ -532,7 +535,7 @@ func applyEvenerUsage(msg *parser.ParsedMessage, usage *evenerUsage) error {
 	if len(normalized) == 0 {
 		return nil
 	}
-	tokenUsage, err := json.Marshal(normalized)
+	tokenUsage, err := jsonutil.Marshal(normalized)
 	if err != nil {
 		return fmt.Errorf("encode evener token usage: %w", err)
 	}
@@ -555,8 +558,8 @@ func evenerParentTranscriptPath(path string) (string, error) {
 }
 
 func evenerForkParentPath(path string, meta evenerMeta) string {
-	id := meta.ParentSessionID
-	if meta.DivergenceTurn <= 1 || id == meta.ID || !EvenerSafeID(id) {
+	id := string(meta.ParentSessionID)
+	if meta.DivergenceTurn <= 1 || id == string(meta.ID) || !EvenerSafeID(id) {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(path), id+".transcript.jsonl")
@@ -579,10 +582,10 @@ func readEvenerMeta(path string) (evenerMeta, bool, error) {
 	if err != nil {
 		return meta, true, fmt.Errorf("read Evener metadata: %w", err)
 	}
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return meta, true, fmt.Errorf("decode Evener metadata: %w", err)
 	}
-	if meta.ID == "" || filepath.Base(path) != meta.ID+".transcript.jsonl" {
+	if meta.ID == "" || filepath.Base(path) != string(meta.ID)+".transcript.jsonl" {
 		return meta, true, errors.New("evener metadata identity does not match transcript")
 	}
 	return meta, true, nil

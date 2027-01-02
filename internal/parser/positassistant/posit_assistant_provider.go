@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -711,7 +713,7 @@ func positAssistantWorkspaceProject(wsDir string) (string, string) {
 	var manifest struct {
 		Path string `json:"path"`
 	}
-	if err := json.Unmarshal(data, &manifest); err != nil || manifest.Path == "" {
+	if err := jsonutil.Unmarshal(data, &manifest); err != nil || manifest.Path == "" {
 		return "unknown", ""
 	}
 	return filepath.Base(manifest.Path), manifest.Path
@@ -722,14 +724,14 @@ func positAssistantWorkspaceProject(wsDir string) (string, string) {
 type positAssistantConversation struct {
 	SchemaVersion string `json:"schemaVersion"`
 	Root          struct {
-		ID        string `json:"id"`
-		Title     string `json:"title"`
-		Summary   string `json:"summary"`
-		Timestamp int64  `json:"timestamp"`
+		ID        jsonutil.StrictString `json:"id"`
+		Title     string                `json:"title"`
+		Summary   string                `json:"summary"`
+		Timestamp int64                 `json:"timestamp"`
 		Metadata  struct {
-			Kind         string `json:"kind"`
-			ParentTreeID string `json:"parentTreeId"`
-			Task         string `json:"task"`
+			Kind         string                `json:"kind"`
+			ParentTreeID jsonutil.StrictString `json:"parentTreeId"`
+			Task         string                `json:"task"`
 			// GitBranch is recorded by Posit Assistant releases that persist
 			// the workspace's checked-out branch; absent in older files.
 			GitBranch string `json:"gitBranch"`
@@ -739,11 +741,11 @@ type positAssistantConversation struct {
 }
 
 type positAssistantTreeNode struct {
-	ID           string `json:"id"`
-	ParentID     string `json:"parentId"`
-	IsActive     bool   `json:"isActive"`
-	LMMessageIDs []int  `json:"lmMessageIds"`
-	Timestamp    int64  `json:"timestamp"`
+	ID           jsonutil.StrictString `json:"id"`
+	ParentID     jsonutil.StrictString `json:"parentId"`
+	IsActive     bool                  `json:"isActive"`
+	LMMessageIDs []int                 `json:"lmMessageIds"`
+	Timestamp    int64                 `json:"timestamp"`
 }
 
 func parsePositAssistantConversation(
@@ -766,7 +768,7 @@ func parsePositAssistantConversation(
 		return nil, nil, nil, nil
 	}
 	var conv positAssistantConversation
-	if err := json.Unmarshal(data, &conv); err != nil {
+	if err := jsonutil.Unmarshal(data, &conv); err != nil {
 		return nil, nil, nil, fmt.Errorf("unmarshal %s: %w", src.Path, err)
 	}
 
@@ -792,7 +794,10 @@ func parsePositAssistantConversation(
 				malformed++
 				continue
 			}
-			msg, ok := positAssistantMessageFromLM(lm, nodeTime, len(messages))
+			msg, ok, err := positAssistantMessageFromLM(lm, nodeTime, len(messages))
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("parse %s: %w", src.Path, err)
+			}
 			if !ok {
 				continue
 			}
@@ -801,8 +806,8 @@ func parsePositAssistantConversation(
 					strings.ReplaceAll(msg.Content, "\n", " "), 300,
 				)
 			}
-			if _, ok := nodeOrdinals[node.ID]; !ok {
-				nodeOrdinals[node.ID] = msg.Ordinal
+			if _, ok := nodeOrdinals[string(node.ID)]; !ok {
+				nodeOrdinals[string(node.ID)] = msg.Ordinal
 			}
 			messages = append(messages, msg)
 		}
@@ -871,7 +876,7 @@ func parsePositAssistantConversation(
 		},
 	}
 	if conv.Root.Metadata.Kind == "subagent" && conv.Root.Metadata.ParentTreeID != "" {
-		sess.ParentSessionID = positAssistantIDPrefix + conv.Root.Metadata.ParentTreeID
+		sess.ParentSessionID = positAssistantIDPrefix + string(conv.Root.Metadata.ParentTreeID)
 		sess.RelationshipType = parser.RelSubagent
 	}
 	// Sidecar events are supplementary to per-message usage, so session
@@ -966,9 +971,13 @@ func readPositAssistantUsageEvents(
 			malformed++
 			continue
 		}
-		events = append(events, positAssistantUsageEvent(
+		event, err := positAssistantUsageEvent(
 			parsed, kind, sessionID, lineNo, nodeOrdinals, fallbackTime,
-		))
+		)
+		if err != nil {
+			return nil, 0, fmt.Errorf("parse %s: %w", path, err)
+		}
+		events = append(events, event)
 	}
 	if err := lr.Err(); err != nil {
 		return nil, 0, fmt.Errorf("read %s: %w", path, err)
@@ -981,13 +990,24 @@ func readPositAssistantUsageEvents(
 // usage. Sidecar lines carry no identifiers, and the file is re-read whole on
 // each parse, so the dedup key is synthesized from the session, the line's
 // position in the append-only file, and its billing fields.
+func positAssistantStrictString(res gjson.Result) (string, error) {
+	if !res.Exists() || res.Type == gjson.Null || res.Type != gjson.String {
+		return "", nil
+	}
+	var strict jsonutil.StrictString
+	if err := jsonutil.Unmarshal([]byte(res.Raw), &strict); err != nil {
+		return "", err
+	}
+	return string(strict), nil
+}
+
 func positAssistantUsageEvent(
 	parsed gjson.Result,
 	kind, sessionID string,
 	lineNo int,
 	nodeOrdinals map[string]int,
 	fallbackTime time.Time,
-) parser.ParsedUsageEvent {
+) (parser.ParsedUsageEvent, error) {
 	model := parsed.Get("modelId").Str
 	input := int(parsed.Get("inputTokens").Int())
 	output := int(parsed.Get("outputTokens").Int())
@@ -1023,10 +1043,14 @@ func positAssistantUsageEvent(
 			"provider_id=" + parsed.Get("providerId").Str,
 		}, "|"),
 	}
-	if ordinal, ok := nodeOrdinals[parsed.Get("anchorMessageId").Str]; ok {
+	anchorID, err := positAssistantStrictString(parsed.Get("anchorMessageId"))
+	if err != nil {
+		return parser.ParsedUsageEvent{}, err
+	}
+	if ordinal, ok := nodeOrdinals[anchorID]; ok {
 		event.MessageOrdinal = &ordinal
 	}
-	return event
+	return event, nil
 }
 
 // positAssistantMessageFromLM converts one Vercel AI SDK ModelMessage into a
@@ -1035,7 +1059,7 @@ func positAssistantMessageFromLM(
 	message gjson.Result,
 	nodeTime time.Time,
 	ordinal int,
-) (parser.ParsedMessage, bool) {
+) (parser.ParsedMessage, bool, error) {
 	role := message.Get("role").Str
 	content := message.Get("content")
 	positai := message.Get("providerOptions.providerMetadata.positai")
@@ -1059,18 +1083,24 @@ func positAssistantMessageFromLM(
 		msg.Content = positAssistantTextContent(content)
 	case "assistant":
 		msg.Role = parser.RoleAssistant
-		positAssistantFillAssistant(&msg, content, positai)
+		if err := positAssistantFillAssistant(&msg, content, positai); err != nil {
+			return parser.ParsedMessage{}, false, err
+		}
 	case "tool":
 		msg.Role = parser.RoleTool
-		msg.ToolResults = positAssistantToolResults(content)
+		toolResults, err := positAssistantToolResults(content)
+		if err != nil {
+			return parser.ParsedMessage{}, false, err
+		}
+		msg.ToolResults = toolResults
 		if len(msg.ToolResults) == 0 {
-			return parser.ParsedMessage{}, false
+			return parser.ParsedMessage{}, false, nil
 		}
 	default:
-		return parser.ParsedMessage{}, false
+		return parser.ParsedMessage{}, false, nil
 	}
 	msg.ContentLength = len(msg.Content)
-	return msg, true
+	return msg, true, nil
 }
 
 // positAssistantTextContent extracts display text from a ModelMessage content
@@ -1093,7 +1123,7 @@ func positAssistantTextContent(content gjson.Result) string {
 func positAssistantFillAssistant(
 	msg *parser.ParsedMessage,
 	content, positai gjson.Result,
-) {
+) error {
 	var textParts, thinkingParts []string
 	if content.Type == gjson.String {
 		textParts = append(textParts, content.Str)
@@ -1109,7 +1139,11 @@ func positAssistantFillAssistant(
 				thinkingParts = append(thinkingParts, text)
 			}
 		case "tool-call":
-			if tc, ok := positAssistantToolCall(part); ok {
+			tc, ok, err := positAssistantToolCall(part)
+			if err != nil {
+				return err
+			}
+			if ok {
 				msg.ToolCalls = append(msg.ToolCalls, tc)
 			}
 		}
@@ -1128,46 +1162,56 @@ func positAssistantFillAssistant(
 	// assistant message. Keep the value as written, including "off".
 	msg.ReasoningEffort = positai.Get("thinkingEffort").Str
 	positAssistantFillTokenUsage(msg, positai.Get("usage"))
+	return nil
 }
 
-func positAssistantToolCall(part gjson.Result) (parser.ParsedToolCall, bool) {
+func positAssistantToolCall(part gjson.Result) (parser.ParsedToolCall, bool, error) {
 	name := part.Get("toolName").Str
 	if name == "" {
-		return parser.ParsedToolCall{}, false
+		return parser.ParsedToolCall{}, false, nil
+	}
+	toolCallID, err := positAssistantStrictString(part.Get("toolCallId"))
+	if err != nil {
+		return parser.ParsedToolCall{}, false, err
 	}
 	input := part.Get("input")
+	inputJSON := jsonutil.SanitizeRawJSON(jsontext.Value(input.Raw))
 	tc := parser.ParsedToolCall{
-		ToolUseID: part.Get("toolCallId").Str,
+		ToolUseID: toolCallID,
 		ToolName:  name,
 		Category:  parser.NormalizeToolCategory(name),
-		InputJSON: input.Raw,
+		InputJSON: inputJSON,
 	}
 	switch tc.Category {
 	case "Read", "Edit", "Write":
-		tc.FilePath = parser.ResolveFilePathFromJSON(input.Raw)
+		tc.FilePath = parser.ResolveFilePathFromJSON(inputJSON)
 	}
 	if name == "skill" {
 		tc.SkillName = parser.FirstNonEmptyJSONLString(
 			input.Get("skill").Str, input.Get("name").Str,
 		)
 	}
-	return tc, true
+	return tc, true, nil
 }
 
-func positAssistantToolResults(content gjson.Result) []parser.ParsedToolResult {
+func positAssistantToolResults(content gjson.Result) ([]parser.ParsedToolResult, error) {
 	var results []parser.ParsedToolResult
 	for _, part := range content.Array() {
 		if part.Get("type").Str != "tool-result" {
 			continue
 		}
+		toolCallID, err := positAssistantStrictString(part.Get("toolCallId"))
+		if err != nil {
+			return nil, err
+		}
 		output := part.Get("output")
 		results = append(results, parser.ParsedToolResult{
-			ToolUseID:     part.Get("toolCallId").Str,
+			ToolUseID:     toolCallID,
 			ContentLength: len(output.Get("value").Str),
-			ContentRaw:    output.Raw,
+			ContentRaw:    jsonutil.SanitizeRawJSON(jsontext.Value(output.Raw)),
 		})
 	}
-	return results
+	return results, nil
 }
 
 // positAssistantFoldsCacheWriteIntoInput reports whether Posit Assistant's
@@ -1234,7 +1278,7 @@ func positAssistantFillTokenUsage(msg *parser.ParsedMessage, usage gjson.Result)
 	msg.ContextTokens = input + cacheRead + cacheWrite
 	msg.OutputTokens = output
 
-	tokenUsageJSON, err := json.Marshal(tokenUsage, json.Deterministic(true))
+	tokenUsageJSON, err := jsonutil.Marshal(tokenUsage, json.Deterministic(true))
 	if err == nil {
 		msg.TokenUsage = tokenUsageJSON
 	}

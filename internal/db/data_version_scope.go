@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -214,6 +216,26 @@ var DataVersionScopes = map[int][]parser.AgentType{
 	},
 	295: {}, // Move the retry marker to 295 so sync can check version 294 sessions selectively.
 	296: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
+	297: {}, // Empty retry marker for version 298 selective invalid-UTF-8 / surrogate checks.
+	298: {
+		parser.AgentClaude, parser.AgentOpenClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate,
+		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentCodexCloud,
+		parser.AgentCopilot, parser.AgentGemini, parser.AgentMiMoCode, parser.AgentOpenCode, parser.AgentOpenCodeReview,
+		parser.AgentKilo, parser.AgentKiloLegacy, parser.AgentOpenHands, parser.AgentCursor, parser.AgentCursorIDE,
+		parser.AgentIflow, parser.AgentJunie, parser.AgentAmp, parser.AgentZencoder, parser.AgentVSCodeCopilot,
+		parser.AgentWindsurf, parser.AgentTrae, parser.AgentVSCopilot, parser.AgentPi, parser.AgentTau,
+		parser.AgentPiRoam, parser.AgentFx, parser.AgentPrimeAgent, parser.AgentOMP, parser.AgentOMO,
+		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen, parser.AgentCommandCode, parser.AgentDeepSeekTUI,
+		parser.AgentDeepSeekHarness, parser.AgentOpenClaw, parser.AgentQClaw, parser.AgentKimi, parser.AgentKimiWork,
+		parser.AgentKiro, parser.AgentKiroIDE, parser.AgentCortex, parser.AgentHermes, parser.AgentAugureDesktop,
+		parser.AgentGrok, parser.AgentFactory, parser.AgentGoose, parser.AgentWorkBuddy, parser.AgentCodeBuddy,
+		parser.AgentForge, parser.AgentDevin, parser.AgentPiebald, parser.AgentWarp, parser.AgentPositron,
+		parser.AgentPositAssistant, parser.AgentZCode, parser.AgentAntigravity, parser.AgentAntigravityCLI,
+		parser.AgentVibe, parser.AgentZed, parser.AgentQwenPaw, parser.AgentGptme, parser.AgentShelley,
+		parser.AgentAider, parser.AgentReasonix, parser.AgentEvener, parser.AgentMusePersonal, parser.AgentRooCode,
+		parser.AgentCline, parser.AgentPoolside, parser.AgentOmnigent, parser.AgentCodebuff, parser.AgentFreebuffDesktop,
+		parser.AgentCrush, parser.AgentMuse, parser.AgentAlma, parser.AgentOctop, parser.AgentRovo,
+	},
 }
 
 // DataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -240,6 +262,13 @@ var DataVersionSessionScopes = map[int]string{
 	292: TranscriptContains("CommandExecution"),
 	// Only a call saved without its input can change.
 	296: "EXISTS (SELECT 1 FROM tool_calls WHERE tool_calls.session_id = sessions.id AND COALESCE(tool_calls.input_json, '') = '')",
+	298: TranscriptMayContainInvalidUTF8(),
+}
+
+// DataVersionInvalidatesSkipCache marks conditioned versions that can also
+// recover sessions from files that were previously cached as skipped.
+var DataVersionInvalidatesSkipCache = map[int]bool{
+	298: true,
 }
 
 // DataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
@@ -266,6 +295,420 @@ func versionScopedProviders(version int, usageOnly bool) []parser.AgentType {
 // other encoded forms a provider may write.
 func TranscriptContains(text string) string {
 	return "agentsview_transcript_may_contain(COALESCE(agent, ''), COALESCE(file_path, ''), CAST(x'" + hex.EncodeToString([]byte(text)) + "' AS TEXT))"
+}
+
+// TranscriptMayContainInvalidUTF8 matches plain transcripts that contain raw
+// invalid UTF-8 bytes or JSON UTF-16 surrogate escapes (\uD800-\uDFFF), while
+// keeping non-plain and multi-file sources eligible for reparse.
+func TranscriptMayContainInvalidUTF8() string {
+	return "agentsview_transcript_may_contain_invalid_utf8(COALESCE(agent, ''), COALESCE(file_path, ''))"
+}
+
+func transcriptMayContainInvalidUTF8(agent, path string) bool {
+	agentType := parser.AgentType(agent)
+	if !isPlainTranscript(agentType, path) {
+		return true
+	}
+	if agentType == parser.AgentCodex && !codexSupplementaryInputsAbsent(path) {
+		return true
+	}
+	if agentType == parser.AgentPi && filepath.Base(path) == "session.jsonl" ||
+		agentType == parser.AgentClaude && strings.HasPrefix(filepath.Base(path), "agent-") {
+		return true
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	markers := transcriptDependencyMarkers[agentType]
+	maxMarkerLen := 0
+	for _, marker := range markers {
+		maxMarkerLen = max(maxMarkerLen, len(marker))
+	}
+	const readSize = 32 * 1024
+	markerOverlap := max(0, 6*maxMarkerLen-1)
+	buf := make([]byte, readSize)
+	var utf8Tail []byte
+	var surrogateScanner nestedLoneSurrogateScanner
+	var markerTail []byte
+	for {
+		n, err := f.Read(buf)
+		chunk := buf[:n]
+		eof := errors.Is(err, io.EOF)
+		if err != nil && !eof {
+			return true
+		}
+		if len(chunk) > 0 || (eof && len(utf8Tail) > 0) {
+			utf8Window := chunk
+			if len(utf8Tail) > 0 {
+				utf8Window = append(append([]byte(nil), utf8Tail...), chunk...)
+			}
+			checkEnd := len(utf8Window)
+			if !eof {
+				checkEnd = utf8BoundaryEnd(utf8Window)
+			}
+			if !utf8.Valid(utf8Window[:checkEnd]) {
+				return true
+			}
+			utf8Tail = append(utf8Tail[:0], utf8Window[checkEnd:]...)
+		}
+		if len(chunk) > 0 && surrogateScanner.Feed(chunk) {
+			return true
+		}
+		if eof && surrogateScanner.Finish() {
+			return true
+		}
+		if len(markers) > 0 && len(chunk) > 0 {
+			markerWindow := chunk
+			if len(markerTail) > 0 {
+				markerWindow = append(append([]byte(nil), markerTail...), chunk...)
+			}
+			decoded := decodeASCIIUnicodeEscapes(markerWindow)
+			for _, marker := range markers {
+				if bytes.Contains(decoded, marker) {
+					return true
+				}
+			}
+			if !eof {
+				keep := min(len(markerWindow), markerOverlap)
+				markerTail = append(markerTail[:0], markerWindow[len(markerWindow)-keep:]...)
+			}
+		}
+		if eof {
+			return false
+		}
+	}
+}
+
+// utf8BoundaryEnd returns the largest prefix length of b that does not split a
+// potentially valid multi-byte UTF-8 sequence at the end of a non-EOF chunk.
+func utf8BoundaryEnd(b []byte) int {
+	limit := min(len(b), utf8.UTFMax-1)
+	for back := 1; back <= limit; back++ {
+		idx := len(b) - back
+		if utf8.RuneStart(b[idx]) {
+			if !utf8.FullRune(b[idx:]) {
+				return idx
+			}
+			return len(b)
+		}
+	}
+	return len(b)
+}
+
+type loneSurrogateState uint8
+
+const (
+	surrogateScanNormal loneSurrogateState = iota
+	surrogateScanHex
+	surrogateScanPairBS
+	surrogateScanPairU
+	surrogateScanLowHex
+)
+
+// loneSurrogateScanner streams transcript bytes in O(1) memory and reports
+// whether the stream contains a lone UTF-16 surrogate escape (\uD800-\uDFFF
+// not forming a valid high+low pair), either at the top JSON level (\uD83D)
+// or nested inside JSON-encoded string values (such as \\uD83D or \\\\uD83D
+// in stringified tool arguments), regardless of backslash run length or chunk
+// boundaries.
+//
+// For a run of k backslashes preceding uXXXX, the lowest set bit (k & -k) is
+// the backslash width of one escape at that JSON nesting depth (1 for top
+// level, 2 for 1-level nested JSON strings, 4 for 2-level, etc.), so a high
+// surrogate is paired only when immediately followed by the same escape width
+// and a low surrogate.
+type loneSurrogateScanner struct {
+	state   loneSurrogateState
+	bsCount uint64
+	wantBS  uint64
+	gotBS   uint64
+	hexLen  uint8
+	hex     [4]byte
+}
+
+func (s *loneSurrogateScanner) Feed(b []byte) bool {
+	return slices.ContainsFunc(b, s.FeedByte)
+}
+
+func (s *loneSurrogateScanner) FeedByte(c byte) bool {
+	switch s.state {
+	case surrogateScanNormal:
+		if c == '\\' {
+			s.bsCount++
+			return false
+		}
+		if c == 'u' && s.bsCount > 0 {
+			s.state = surrogateScanHex
+			s.hexLen = 0
+			return false
+		}
+		s.bsCount = 0
+
+	case surrogateScanHex:
+		if !isHexDigit(c) {
+			s.state = surrogateScanNormal
+			if c == '\\' {
+				s.bsCount = 1
+			} else {
+				s.bsCount = 0
+			}
+			return false
+		}
+		s.hex[s.hexLen] = c
+		s.hexLen++
+		if s.hexLen < 4 {
+			return false
+		}
+		switch surrogateHexKind(s.hex) {
+		case 1:
+			s.wantBS = s.bsCount & -s.bsCount
+			s.gotBS = 0
+			s.bsCount = 0
+			s.state = surrogateScanPairBS
+		case 2:
+			return true
+		default:
+			s.bsCount = 0
+			s.state = surrogateScanNormal
+		}
+
+	case surrogateScanPairBS:
+		if c != '\\' {
+			return true
+		}
+		s.gotBS++
+		if s.gotBS == s.wantBS {
+			s.state = surrogateScanPairU
+		}
+
+	case surrogateScanPairU:
+		if c != 'u' {
+			return true
+		}
+		s.hexLen = 0
+		s.state = surrogateScanLowHex
+
+	case surrogateScanLowHex:
+		if !isHexDigit(c) {
+			return true
+		}
+		s.hex[s.hexLen] = c
+		s.hexLen++
+		if s.hexLen < 4 {
+			return false
+		}
+		if surrogateHexKind(s.hex) != 2 {
+			return true
+		}
+		s.bsCount = 0
+		s.state = surrogateScanNormal
+	}
+	return false
+}
+
+func (s *loneSurrogateScanner) Finish() bool {
+	return s.state == surrogateScanPairBS ||
+		s.state == surrogateScanPairU ||
+		s.state == surrogateScanLowHex
+}
+
+type asciiUnescapeState uint8
+
+const (
+	unescapeNormal asciiUnescapeState = iota
+	unescapeBackslash
+	unescapeUnicodeHex
+)
+
+// jsonStringUnescaper streams one JSON string unescaping layer in O(1) memory:
+// "\\" becomes '\', ASCII "\u00XX" escapes become their byte value, and any
+// other simple or non-ASCII JSON escape becomes a neutral space so an outer
+// valid surrogate pair cannot synthesize a false positive at inner layers.
+type jsonStringUnescaper struct {
+	state  asciiUnescapeState
+	hexLen uint8
+	hex    [4]byte
+}
+
+func (u *jsonStringUnescaper) Feed(b []byte, emit func(byte) bool) bool {
+	for _, c := range b {
+		if u.FeedByte(c, emit) {
+			return true
+		}
+	}
+	return false
+}
+
+func (u *jsonStringUnescaper) FeedByte(c byte, emit func(byte) bool) bool {
+	switch u.state {
+	case unescapeNormal:
+		if c == '\\' {
+			u.state = unescapeBackslash
+			return false
+		}
+		return emit(c)
+
+	case unescapeBackslash:
+		switch c {
+		case '\\':
+			u.state = unescapeNormal
+			return emit('\\')
+		case 'u':
+			u.state = unescapeUnicodeHex
+			u.hexLen = 0
+			return false
+		case '"', '/', 'b', 'f', 'n', 'r', 't':
+			u.state = unescapeNormal
+			return emit(' ')
+		default:
+			u.state = unescapeNormal
+			if emit('\\') {
+				return true
+			}
+			return emit(c)
+		}
+
+	case unescapeUnicodeHex:
+		if isHexDigit(c) {
+			u.hex[u.hexLen] = c
+			u.hexLen++
+			if u.hexLen < 4 {
+				return false
+			}
+			u.state = unescapeNormal
+			if u.hex[0] == '0' && u.hex[1] == '0' {
+				if v, ok := hexByte(u.hex[2], u.hex[3]); ok && v < 0x80 {
+					return emit(v)
+				}
+			}
+			return emit(' ')
+		}
+		u.state = unescapeNormal
+		if emit('\\') || emit('u') {
+			return true
+		}
+		for i := range u.hexLen {
+			if emit(u.hex[i]) {
+				return true
+			}
+		}
+		if c == '\\' {
+			u.state = unescapeBackslash
+			return false
+		}
+		return emit(c)
+	}
+	return false
+}
+
+func (u *jsonStringUnescaper) Finish(emit func(byte) bool) bool {
+	switch u.state {
+	case unescapeNormal:
+		return false
+	case unescapeBackslash:
+		u.state = unescapeNormal
+		return emit('\\')
+	case unescapeUnicodeHex:
+		u.state = unescapeNormal
+		if emit('\\') || emit('u') {
+			return true
+		}
+		for i := range u.hexLen {
+			if emit(u.hex[i]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hexByte(hi, lo byte) (byte, bool) {
+	h, ok1 := hexNibble(hi)
+	l, ok2 := hexNibble(lo)
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	return h<<4 | l, true
+}
+
+func hexNibble(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
+// nestedLoneSurrogateScanner checks raw transcript bytes plus two streamed JSON
+// string unescaping layers so lone surrogates encoded via ASCII escapes such as
+// \u005cud83d or \u005c\u0075d83d inside stringified tool inputs are caught in
+// O(1) memory across chunk boundaries.
+type nestedLoneSurrogateScanner struct {
+	raw    loneSurrogateScanner
+	level1 jsonStringUnescaper
+	scan1  loneSurrogateScanner
+	level2 jsonStringUnescaper
+	scan2  loneSurrogateScanner
+}
+
+func (s *nestedLoneSurrogateScanner) Feed(b []byte) bool {
+	if s.raw.Feed(b) {
+		return true
+	}
+	return s.level1.Feed(b, s.feedLevel1)
+}
+
+func (s *nestedLoneSurrogateScanner) feedLevel1(b1 byte) bool {
+	if s.scan1.FeedByte(b1) {
+		return true
+	}
+	return s.level2.FeedByte(b1, s.scan2.FeedByte)
+}
+
+func (s *nestedLoneSurrogateScanner) Finish() bool {
+	if s.raw.Finish() {
+		return true
+	}
+	if s.level1.Finish(s.feedLevel1) {
+		return true
+	}
+	if s.scan1.Finish() {
+		return true
+	}
+	if s.level2.Finish(s.scan2.FeedByte) {
+		return true
+	}
+	return s.scan2.Finish()
+}
+
+// surrogateHexKind returns 1 for a high surrogate (D800-DBFF), 2 for a low
+// surrogate (DC00-DFFF), or 0 otherwise. Callers verify all 4 bytes are hex.
+func surrogateHexKind(hex [4]byte) int {
+	if hex[0] != 'd' && hex[0] != 'D' {
+		return 0
+	}
+	switch hex[1] {
+	case '8', '9', 'a', 'b', 'A', 'B':
+		return 1
+	case 'c', 'd', 'e', 'f', 'C', 'D', 'E', 'F':
+		return 2
+	default:
+		return 0
+	}
+}
+
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
 func isPlainTranscript(agent parser.AgentType, path string) bool {
@@ -571,7 +1014,7 @@ func AdvanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 			for _, provider := range versionProviders {
 				agents := parser.ProviderStoredAgents(provider)
 				allAgents = append(allAgents, agents...)
-				if !hasCondition {
+				if !hasCondition || DataVersionInvalidatesSkipCache[version] {
 					cacheAgents = append(cacheAgents, agents...)
 				}
 			}
@@ -768,6 +1211,22 @@ func stampSessionsTx(ctx context.Context, tx *sql.Tx, ids []string, from, below,
 	return n > 0, int(corrected), err
 }
 
+// allVersionsConditionedAfter reports whether every data version above after
+// that includes agent has a session condition in DataVersionSessionScopes.
+func allVersionsConditionedAfter(agent parser.AgentType, after int) bool {
+	for version := after + 1; version <= DataVersion; version++ {
+		if _, conditioned := DataVersionSessionScopes[version]; conditioned {
+			continue
+		}
+		for _, provider := range DataVersionScopes[version] {
+			if slices.Contains(parser.ProviderStoredAgents(provider), agent) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // CorrectClaudeOutputTotals fixes totals even when the transcript is gone.
 // Keep older parser work on the retry marker so a returning file gets reparsed
 // without subtracting the same snapshots again.
@@ -785,11 +1244,23 @@ func (db *DB) CorrectClaudeOutputTotals(ctx context.Context) (int, error) {
 				return corrected, err
 			}
 			onlyTotals := from > 0 && from <= 289 && AgentDataVersion(agent) == 291
+			// When every later version affecting agent is conditioned, stamp
+			// [from, 290) to 291 (not the retry marker DataVersion-1) so
+			// SettleUnaffectedSource still checks present transcripts without
+			// forcing a full reparse of every session in the archive.
+			conditionedAfter291 := !onlyTotals && from > 0 && from <= 289 &&
+				DataVersion-1 > 291 && allVersionsConditionedAfter(agent, 291)
 			for batch := range slices.Chunk(ids, 100) {
 				var count int
 				err := db.Update(ctx, func(tx *sql.Tx) error {
 					if onlyTotals {
 						_, n, err := stampSessionsTx(ctx, tx, batch, 289, ClaudeSplitResponseDataVersion, DataVersion)
+						if err != nil {
+							return err
+						}
+						count = n
+					} else if conditionedAfter291 {
+						_, n, err := stampSessionsTx(ctx, tx, batch, int(from), ClaudeSplitResponseDataVersion, 291)
 						if err != nil {
 							return err
 						}

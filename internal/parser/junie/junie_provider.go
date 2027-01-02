@@ -17,6 +17,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -278,11 +279,10 @@ func (s junieSourceSet) Fingerprint(
 		// Scope shared index metadata to this session so one summary update does not
 		// invalidate every transcript under the Junie root.
 		// Match the v1 encoding used by existing source fingerprints.
-		data, err := json.Marshal(summary,
+		data, err := jsonutil.Marshal(summary,
 			json.OmitZeroStructFields(true),
 			jsontext.EscapeForHTML(true),
 			jsontext.EscapeForJS(true),
-			jsontext.AllowInvalidUTF8(true),
 		)
 		if err != nil {
 			return parser.SourceFingerprint{}, fmt.Errorf("marshal Junie index summary: %w", err)

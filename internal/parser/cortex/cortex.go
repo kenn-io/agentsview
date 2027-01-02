@@ -3,7 +3,6 @@ package cortex
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -26,54 +26,54 @@ var cortexBackupRe = regexp.MustCompile(
 // a companion <uuid>.history.jsonl file and this JSON stores only
 // metadata (no "history" key).
 type cortexSessionJSON struct {
-	SessionID        string            `json:"session_id"`
-	Title            string            `json:"title"`
-	History          []cortexMessage   `json:"history"`
-	ConnectionName   string            `json:"connection_name"`
-	WorkingDirectory string            `json:"working_directory"`
-	GitRoot          string            `json:"git_root"`
-	GitBranch        string            `json:"git_branch"`
-	CreatedAt        string            `json:"created_at"`
-	LastUpdated      string            `json:"last_updated"`
-	HistoryLength    int               `json:"history_length"`
-	SessionType      string            `json:"session_type"`
-	PermissionCache  map[string]string `json:"permission_cache"`
+	SessionID        jsonutil.StrictString `json:"session_id"`
+	Title            string                `json:"title"`
+	History          []cortexMessage       `json:"history"`
+	ConnectionName   string                `json:"connection_name"`
+	WorkingDirectory string                `json:"working_directory"`
+	GitRoot          string                `json:"git_root"`
+	GitBranch        string                `json:"git_branch"`
+	CreatedAt        string                `json:"created_at"`
+	LastUpdated      string                `json:"last_updated"`
+	HistoryLength    int                   `json:"history_length"`
+	SessionType      string                `json:"session_type"`
+	PermissionCache  map[string]string     `json:"permission_cache"`
 }
 
 // cortexMessage represents a single turn in the conversation history.
 type cortexMessage struct {
-	Role         string               `json:"role"`
-	ID           string               `json:"id"`
-	Content      []cortexContentBlock `json:"content"`
-	UserSentTime string               `json:"user_sent_time"`
+	Role         string                `json:"role"`
+	ID           jsonutil.StrictString `json:"id"`
+	Content      []cortexContentBlock  `json:"content"`
+	UserSentTime string                `json:"user_sent_time"`
 }
 
 // cortexContentBlock is a single block inside a message's content array.
 // Cortex uses a nested structure: tool_use and tool_result are wrapped
 // inside an object under the key matching the block type.
 type cortexContentBlock struct {
-	Type         string            `json:"type"`
-	Text         string            `json:"text"`
-	InternalOnly *bool             `json:"internalOnly"`
-	IsUserPrompt *bool             `json:"is_user_prompt"`
-	MessageID    string            `json:"message_id"`
-	ToolUse      *cortexToolUse    `json:"tool_use"`
-	ToolResult   *cortexToolResult `json:"tool_result"`
+	Type         string                `json:"type"`
+	Text         string                `json:"text"`
+	InternalOnly *bool                 `json:"internalOnly"`
+	IsUserPrompt *bool                 `json:"is_user_prompt"`
+	MessageID    jsonutil.StrictString `json:"message_id"`
+	ToolUse      *cortexToolUse        `json:"tool_use"`
+	ToolResult   *cortexToolResult     `json:"tool_result"`
 }
 
 // cortexToolUse is the payload for a tool_use content block.
 type cortexToolUse struct {
-	ToolUseID string         `json:"tool_use_id"`
-	Name      string         `json:"name"`
-	Input     jsontext.Value `json:"input"`
+	ToolUseID jsonutil.StrictString `json:"tool_use_id"`
+	Name      string                `json:"name"`
+	Input     jsontext.Value        `json:"input"`
 }
 
 // cortexToolResult is the payload for a tool_result content block.
 type cortexToolResult struct {
-	Name      string               `json:"name"`
-	ToolUseID string               `json:"tool_use_id"`
-	Content   []cortexContentBlock `json:"content"`
-	Status    string               `json:"status"`
+	Name      string                `json:"name"`
+	ToolUseID jsonutil.StrictString `json:"tool_use_id"`
+	Content   []cortexContentBlock  `json:"content"`
+	Status    string                `json:"status"`
 }
 
 // isCortexInternalBlock reports whether a content block should be
@@ -160,7 +160,7 @@ func parseCortexMessages(
 			}
 		}
 		if ts.IsZero() {
-			ts = timestamps[msg.ID]
+			ts = timestamps[string(msg.ID)]
 		}
 
 		// Build the display content string.
@@ -176,10 +176,10 @@ func parseCortexMessages(
 				cat := parser.NormalizeToolCategory(tu.Name)
 				inputJSON := ""
 				if len(tu.Input) > 0 && string(tu.Input) != "null" {
-					inputJSON = string(tu.Input)
+					inputJSON = jsonutil.SanitizeRawJSON(tu.Input)
 				}
 				toolCalls = append(toolCalls, parser.ParsedToolCall{
-					ToolUseID: tu.ToolUseID,
+					ToolUseID: string(tu.ToolUseID),
 					ToolName:  tu.Name,
 					Category:  cat,
 					InputJSON: inputJSON,
@@ -192,12 +192,12 @@ func parseCortexMessages(
 		for _, b := range msg.Content {
 			if b.Type == "tool_result" && b.ToolResult != nil {
 				tr := b.ToolResult
-				raw, err := json.Marshal(tr.Content)
+				raw, err := jsonutil.Marshal(tr.Content)
 				if err != nil {
 					return nil, "", fmt.Errorf("encode cortex tool result: %w", err)
 				}
 				toolResults = append(toolResults, parser.ParsedToolResult{
-					ToolUseID:     tr.ToolUseID,
+					ToolUseID:     string(tr.ToolUseID),
 					ContentRaw:    string(raw),
 					ContentLength: len(raw),
 				})
@@ -291,7 +291,7 @@ func (p *cortexProvider) parseSession(
 	}
 
 	var meta cortexSessionJSON
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return nil, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 
@@ -369,7 +369,7 @@ func (p *cortexProvider) parseSession(
 	// when we read from .history.jsonl. The sync engine tracks the
 	// .json file for skip/hash logic, so this must match.
 	sess := &parser.ParsedSession{
-		ID:               "cortex:" + meta.SessionID,
+		ID:               "cortex:" + string(meta.SessionID),
 		Project:          project,
 		Machine:          machine,
 		Agent:            parser.AgentCortex,
@@ -407,7 +407,10 @@ func readCortexHistoryJSONL(
 			continue
 		}
 		var msg cortexMessage
-		if err := json.Unmarshal([]byte(line), &msg); err != nil {
+		if err := jsonutil.Unmarshal([]byte(line), &msg); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return nil, err
+			}
 			continue
 		}
 		if msg.Role == "" {

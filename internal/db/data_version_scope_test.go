@@ -779,3 +779,152 @@ func TestScopedUpgradeRefreshesStartingVersion(t *testing.T) {
 		})
 	}
 }
+
+func TestTranscriptMayContainInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := coretest.Open(t)
+	dir := t.TempDir()
+
+	// Valid 4-byte emoji straddling the 32 KiB read chunk boundary must not
+	// trigger a false positive.
+	cleanPath := filepath.Join(dir, "clean.jsonl")
+	cleanContent := strings.Repeat("a", 32*1024-2) + "😀" + "\n"
+	require.NoError(t, os.WriteFile(cleanPath, []byte(cleanContent), 0o644))
+
+	// Valid UTF-16 surrogate pair straddling the 32 KiB chunk boundary must not
+	// trigger a false positive either.
+	validPairPath := filepath.Join(dir, "valid-pair.jsonl")
+	validPairContent := strings.Repeat("a", 32*1024-5) + `\ud83d\ude00` + "\n"
+	require.NoError(t, os.WriteFile(validPairPath, []byte(validPairContent), 0o644))
+
+	// Lone UTF-16 surrogate escape straddling the 32 KiB read chunk boundary.
+	surrogateBoundaryPath := filepath.Join(dir, "surrogate-boundary.jsonl")
+	surrogateContent := strings.Repeat("a", 32*1024-3) + `\ud83d` + "tail\n"
+	require.NoError(t, os.WriteFile(surrogateBoundaryPath, []byte(surrogateContent), 0o644))
+
+	// Raw invalid UTF-8 byte.
+	rawInvalidPath := filepath.Join(dir, "raw-invalid.jsonl")
+	require.NoError(t, os.WriteFile(rawInvalidPath, []byte("{\"text\":\"bad \xff byte\"}\n"), 0o644))
+
+	// Escaped backslash before \ud83d leaves \ude00 as a real lone low surrogate,
+	// including when the \\ pair straddles the 32 KiB read chunk boundary.
+	escapedThenLonePath := filepath.Join(dir, "escaped-then-lone.jsonl")
+	require.NoError(t, os.WriteFile(escapedThenLonePath, []byte(
+		strings.Repeat("a", 32*1024-1)+`\\ud83d\ude00`+"\n",
+	), 0o644))
+
+	// Escaped backslash before both halves is literal text, not a surrogate.
+	escapedLiteralPath := filepath.Join(dir, "escaped-literal.jsonl")
+	require.NoError(t, os.WriteFile(escapedLiteralPath, []byte(
+		strings.Repeat("a", 32*1024-1)+`\\ud83d\\ude00`+"\n",
+	), 0o644))
+
+	// Escaped backslash immediately before a real valid surrogate pair.
+	escapedBeforeValidPairPath := filepath.Join(dir, "escaped-before-valid-pair.jsonl")
+	require.NoError(t, os.WriteFile(escapedBeforeValidPairPath, []byte(
+		strings.Repeat("a", 32*1024-1)+`\\\ud83d\ude00`+"\n",
+	), 0o644))
+
+	// Real high surrogate followed by escaped literal \ude00 is a lone high surrogate.
+	loneHighBeforeEscapedPath := filepath.Join(dir, "lone-high-before-escaped.jsonl")
+	require.NoError(t, os.WriteFile(loneHighBeforeEscapedPath, []byte(
+		`{"text":"\ud83d\\ude00"}`+"\n",
+	), 0o644))
+
+	// Nested lone surrogate inside JSON-encoded tool arguments (e.g. Codex launch args).
+	nestedLoneSurrogatePath := filepath.Join(dir, "nested-lone-surrogate.jsonl")
+	require.NoError(t, os.WriteFile(nestedLoneSurrogatePath, []byte(
+		`{"type":"function_call","arguments":"{\"cmd\":\"echo \\ud83d\"}"}`+"\n",
+	), 0o644))
+
+	// Nested lone surrogate straddling the 32 KiB read chunk boundary.
+	nestedBoundaryPath := filepath.Join(dir, "nested-boundary.jsonl")
+	require.NoError(t, os.WriteFile(nestedBoundaryPath, []byte(
+		strings.Repeat("a", 32*1024-1)+`\\ud83d`+"tail\n",
+	), 0o644))
+
+	// Doubly-nested paired surrogate must not trigger a false positive.
+	doublyNestedPairPath := filepath.Join(dir, "doubly-nested-pair.jsonl")
+	require.NoError(t, os.WriteFile(doublyNestedPairPath, []byte(
+		`{"text":"\\\\ud83d\\\\ude00"}`+"\n",
+	), 0o644))
+
+	// Long backslash run (18 backslashes) ending right at the 32 KiB chunk
+	// boundary followed by a lone surrogate must still be detected.
+	longRunLonePath := filepath.Join(dir, "long-run-lone-boundary.jsonl")
+	require.NoError(t, os.WriteFile(longRunLonePath, []byte(
+		strings.Repeat("a", 32*1024-18)+strings.Repeat(`\`, 18)+`ud83d`+"tail\n",
+	), 0o644))
+
+	// Same 18-backslash run at the 32 KiB chunk boundary followed by a properly
+	// paired low surrogate at matching escape width (18 & -18 == 2) must not
+	// trigger a false positive.
+	longRunPairedPath := filepath.Join(dir, "long-run-paired-boundary.jsonl")
+	require.NoError(t, os.WriteFile(longRunPairedPath, []byte(
+		strings.Repeat("a", 32*1024-18)+strings.Repeat(`\`, 18)+`ud83d\\ude00`+"tail\n",
+	), 0o644))
+
+	// Nested lone surrogate encoded via ASCII \u005c escape in Codex tool
+	// arguments (decodes to \ud83d inside ShellInputCommands) must be caught.
+	nestedU005cLonePath := filepath.Join(dir, "nested-u005c-lone.jsonl")
+	require.NoError(t, os.WriteFile(nestedU005cLonePath, []byte(
+		`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"echo \u005cud83d\"}"}}`+"\n",
+	), 0o644))
+
+	nestedU005cU0075Path := filepath.Join(dir, "nested-u005c-u0075.jsonl")
+	require.NoError(t, os.WriteFile(nestedU005cU0075Path, []byte(
+		`{"arguments":"{\"cmd\":\"echo \u005c\u0075d83d\"}"}`+"\n",
+	), 0o644))
+
+	nestedU005cBoundaryPath := filepath.Join(dir, "nested-u005c-boundary.jsonl")
+	require.NoError(t, os.WriteFile(nestedU005cBoundaryPath, []byte(
+		strings.Repeat("a", 32*1024-3)+`\u005cud83d`+"tail\n",
+	), 0o644))
+
+	doubleNestedU005cPath := filepath.Join(dir, "double-nested-u005c.jsonl")
+	require.NoError(t, os.WriteFile(doubleNestedU005cPath, []byte(
+		`{"outer":"{\\"cmd\\":\\"echo \\u005cud83d\\"}"}`+"\n",
+	), 0o644))
+
+	// Valid surrogate pair encoded via \u005c must not trigger a false positive.
+	nestedU005cPairPath := filepath.Join(dir, "nested-u005c-pair.jsonl")
+	require.NoError(t, os.WriteFile(nestedU005cPairPath, []byte(
+		`{"arguments":"{\"cmd\":\"echo \u005cud83d\u005cude00\"}"}`+"\n",
+	), 0o644))
+
+	query := "SELECT " + db.TranscriptMayContainInvalidUTF8() + " FROM (SELECT ? AS agent, ? AS file_path)"
+	for _, tc := range []struct {
+		name  string
+		agent string
+		path  string
+		want  bool
+	}{
+		{name: "clean_chunk_boundary_utf8", agent: "claude", path: cleanPath, want: false},
+		{name: "valid_surrogate_pair_chunk_boundary", agent: "claude", path: validPairPath, want: false},
+		{name: "surrogate_chunk_boundary", agent: "claude", path: surrogateBoundaryPath, want: true},
+		{name: "raw_invalid_utf8", agent: "codex", path: rawInvalidPath, want: true},
+		{name: "escaped_backslash_before_lone_low_surrogate_chunk_boundary", agent: "pi", path: escapedThenLonePath, want: true},
+		{name: "escaped_literal_surrogate_text_chunk_boundary", agent: "pi", path: escapedLiteralPath, want: false},
+		{name: "escaped_backslash_before_valid_pair_chunk_boundary", agent: "pi", path: escapedBeforeValidPairPath, want: false},
+		{name: "lone_high_before_escaped_literal", agent: "pi", path: loneHighBeforeEscapedPath, want: true},
+		{name: "nested_lone_surrogate_in_codex_arguments", agent: "codex", path: nestedLoneSurrogatePath, want: true},
+		{name: "nested_lone_surrogate_chunk_boundary", agent: "codex", path: nestedBoundaryPath, want: true},
+		{name: "doubly_nested_valid_surrogate_pair", agent: "codex", path: doublyNestedPairPath, want: false},
+		{name: "long_backslash_run_lone_surrogate_chunk_boundary", agent: "codex", path: longRunLonePath, want: true},
+		{name: "long_backslash_run_paired_surrogate_chunk_boundary", agent: "codex", path: longRunPairedPath, want: false},
+		{name: "nested_u005c_lone_surrogate_in_codex_arguments", agent: "codex", path: nestedU005cLonePath, want: true},
+		{name: "nested_u005c_u0075_lone_surrogate", agent: "codex", path: nestedU005cU0075Path, want: true},
+		{name: "nested_u005c_lone_surrogate_chunk_boundary", agent: "codex", path: nestedU005cBoundaryPath, want: true},
+		{name: "double_nested_u005c_lone_surrogate", agent: "codex", path: doubleNestedU005cPath, want: true},
+		{name: "nested_u005c_valid_surrogate_pair", agent: "codex", path: nestedU005cPairPath, want: false},
+		{name: "non_plain_sqlite_source", agent: "opencode", path: filepath.Join(dir, "opencode.db#ses_1"), want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var got bool
+			require.NoError(t, d.Reader().QueryRowContext(ctx, query, tc.agent, tc.path).Scan(&got))
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}

@@ -5,7 +5,6 @@ package cowork
 
 import (
 	"context"
-	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
 )
@@ -43,12 +43,12 @@ const coworkIDPrefix = "cowork:"
 // coworkMeta holds the fields of a local_<uuid>.json metadata file that
 // enrich the parsed session.
 type coworkMeta struct {
-	SessionID           string   `json:"sessionId"`
-	CliSessionID        string   `json:"cliSessionId"`
-	Title               string   `json:"title"`
-	UserSelectedFolders []string `json:"userSelectedFolders"`
-	CreatedAt           int64    `json:"createdAt"`      // epoch milliseconds
-	LastActivityAt      int64    `json:"lastActivityAt"` // epoch milliseconds
+	SessionID           jsonutil.StrictString `json:"sessionId"`
+	CliSessionID        jsonutil.StrictString `json:"cliSessionId"`
+	Title               string                `json:"title"`
+	UserSelectedFolders []string              `json:"userSelectedFolders"`
+	CreatedAt           int64                 `json:"createdAt"`      // epoch milliseconds
+	LastActivityAt      int64                 `json:"lastActivityAt"` // epoch milliseconds
 }
 
 // readCoworkMeta reads a local_<uuid>.json metadata file. Missing or
@@ -63,7 +63,7 @@ func readCoworkMeta(path string) coworkMeta {
 	if err != nil {
 		return meta
 	}
-	_ = json.Unmarshal(data, &meta)
+	_ = jsonutil.Unmarshal(data, &meta)
 	return meta
 }
 
@@ -73,7 +73,7 @@ func readCoworkMetaStrict(path string) (coworkMeta, error) {
 	if err != nil {
 		return meta, fmt.Errorf("read cowork metadata %s: %w", path, err)
 	}
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return meta, fmt.Errorf("decode cowork metadata %s: %w", path, err)
 	}
 	return meta, nil
@@ -243,16 +243,17 @@ func walkCoworkSessions(root string, fn func(transcriptPath string)) {
 			if meta.CliSessionID == "" {
 				return nil
 			}
+			cliSessionID := string(meta.CliSessionID)
 			sessionDir := strings.TrimSuffix(path, ".json")
 			main, encDir := resolveCoworkSession(
-				sessionDir, meta.CliSessionID,
+				sessionDir, cliSessionID,
 			)
 			if main == "" {
 				return nil
 			}
 			fn(main)
 			for _, sub := range coworkSubagentTranscripts(
-				encDir, meta.CliSessionID,
+				encDir, cliSessionID,
 			) {
 				fn(sub)
 			}

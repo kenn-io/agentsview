@@ -3,7 +3,6 @@ package importer
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"net/url"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/webchat"
 )
@@ -44,17 +44,17 @@ func grokWebPlatform() BrowserPlatform {
 }
 
 type grokListPage struct {
-	Conversations *[]jsontext.Value `json:"conversations"`
-	NextPageToken string            `json:"nextPageToken"`
+	Conversations *[]jsontext.Value     `json:"conversations"`
+	NextPageToken jsonutil.StrictString `json:"nextPageToken"`
 }
 
 // grokListEntry is one chat in a list page. Only the ID must be readable;
 // the title and update time are decoded separately so an unexpected value
 // there does not drop the chat.
 type grokListEntry struct {
-	ConversationID string         `json:"conversationId"`
-	Title          jsontext.Value `json:"title"`
-	ModifyTime     jsontext.Value `json:"modifyTime"`
+	ConversationID jsonutil.StrictString `json:"conversationId"`
+	Title          jsontext.Value        `json:"title"`
+	ModifyTime     jsontext.Value        `json:"modifyTime"`
 }
 
 type grokChat struct {
@@ -67,12 +67,12 @@ type grokChat struct {
 // a JSON object or has no valid chat ID.
 func grokListChat(item jsontext.Value) (grokChat, bool) {
 	var entry grokListEntry
-	if json.Unmarshal(item, &entry) != nil || !webchat.ValidGrokWebID(entry.ConversationID) {
+	if jsonutil.Unmarshal(item, &entry) != nil || !webchat.ValidGrokWebID(string(entry.ConversationID)) {
 		return grokChat{}, false
 	}
-	chat := grokChat{ConversationID: entry.ConversationID}
-	_ = json.Unmarshal(entry.Title, &chat.Title)
-	_ = json.Unmarshal(entry.ModifyTime, &chat.ModifyTime)
+	chat := grokChat{ConversationID: string(entry.ConversationID)}
+	_ = jsonutil.Unmarshal(entry.Title, &chat.Title)
+	_ = jsonutil.Unmarshal(entry.ModifyTime, &chat.ModifyTime)
 	return chat, true
 }
 
@@ -94,7 +94,7 @@ func syncGrokWeb(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 			return stats, err
 		}
 		var list grokListPage
-		if json.Unmarshal(raw, &list) != nil || list.Conversations == nil {
+		if jsonutil.Unmarshal(raw, &list) != nil || list.Conversations == nil {
 			return stats, platform.wrap(ErrBrowserFormat)
 		}
 		for _, item := range *list.Conversations {
@@ -146,7 +146,7 @@ func syncGrokWeb(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 				return stats, err
 			}
 		}
-		next := strings.TrimSpace(list.NextPageToken)
+		next := strings.TrimSpace(string(list.NextPageToken))
 		if next == "" || len(*list.Conversations) == 0 {
 			break
 		}
@@ -172,10 +172,13 @@ func fetchGrokConversation(ctx context.Context, platform BrowserPlatform, fetch 
 	if err != nil {
 		return nil, err
 	}
-	if !jsontext.Value(raw).IsValid() {
+	if !jsonutil.IsValid(raw) {
 		return nil, platform.wrap(ErrBrowserFormat)
 	}
-	return json.Marshal(webchat.GrokWebConversation{
+	if err := webchat.ValidateGrokWebResponses(raw); err != nil {
+		return nil, platform.wrap(ErrBrowserFormat)
+	}
+	return jsonutil.Marshal(webchat.GrokWebConversation{
 		ID: chat.ConversationID, Title: chat.Title, ModifyTime: chat.ModifyTime, Responses: raw,
 	})
 }

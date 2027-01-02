@@ -3,6 +3,7 @@ package muse
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -250,7 +252,7 @@ func (u museUsage) applyTo(pm *parser.ParsedMessage) {
 	if u.reasoning > 0 {
 		normalized["reasoning_tokens"] = u.reasoning
 	}
-	encoded, err := json.Marshal(normalized, json.Deterministic(true))
+	encoded, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}
@@ -450,7 +452,7 @@ func (f *museFold) appendToolResults(event gjson.Result, at time.Time) {
 			continue
 		}
 		text := result.Get("text").Str
-		raw, err := json.Marshal(text)
+		raw, err := jsonutil.Marshal(text)
 		if err != nil {
 			continue
 		}
@@ -526,6 +528,7 @@ func museToolCall(call gjson.Result) (parser.ParsedToolCall, string) {
 			input = args.Str
 		}
 	}
+	input = jsonutil.SanitizeRawJSON(jsontext.Value(input))
 	if input == "" {
 		input = "{}"
 	}
@@ -539,7 +542,7 @@ func museToolCall(call gjson.Result) (parser.ParsedToolCall, string) {
 }
 
 func museJSONString(s string) string {
-	raw, err := json.Marshal(s)
+	raw, err := jsonutil.Marshal(s)
 	if err != nil {
 		return `""`
 	}

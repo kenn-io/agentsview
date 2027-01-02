@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -1483,7 +1484,7 @@ func (u codebuddyCBCUsage) apply(msg *parser.ParsedMessage) {
 	if u.hasReason {
 		normalized["reasoning_tokens"] = min(u.reasoning, u.output)
 	}
-	data, err := json.Marshal(normalized, json.Deterministic(true))
+	data, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}

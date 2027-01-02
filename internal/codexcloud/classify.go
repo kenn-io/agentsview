@@ -1,10 +1,11 @@
 package codexcloud
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // Category says what a JSON-RPC error reply means for a pass or a join.
@@ -35,7 +36,7 @@ func Classify(method string, anchored bool, e *RPCError) Category {
 	}
 	if len(e.Data) > 0 {
 		// Data shapes vary by error; an unreadable one just matches no rule.
-		_ = json.Unmarshal(e.Data, &data)
+		_ = jsonutil.Unmarshal(e.Data, &data)
 	}
 	switch {
 	case e.Code == -32600 && data.ErrorType == "environment_terminated":

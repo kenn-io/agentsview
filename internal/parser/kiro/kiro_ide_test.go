@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -55,9 +56,10 @@ func TestKiroIDEFilePathNativeSet(t *testing.T) {
 	require.NoError(t, os.WriteFile(logPath, data, 0o600), "write exec log")
 
 	execIndex := map[string]string{execID: logPath}
-	h := kiroIDEHistoryEntry{ExecutionID: execID}
+	h := kiroIDEHistoryEntry{ExecutionID: jsonutil.StrictString(execID)}
 
-	_, calls := kiroIDEResolveAssistant(h, execIndex)
+	_, calls, err := kiroIDEResolveAssistant(h, execIndex)
+	require.NoError(t, err)
 	require.NotEmpty(t, calls, "expected tool calls from execution log")
 	require.Len(t, calls, 2, "expected replace and create tool calls")
 

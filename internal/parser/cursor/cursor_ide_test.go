@@ -17,6 +17,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
@@ -67,7 +68,7 @@ func createCursorIDEDB(t *testing.T, composers []cursorIDETestComposer) string {
 		headers := make([]cursorIDEComposerHeader, 0, len(c.bubbles))
 		for _, b := range c.bubbles {
 			headers = append(headers, cursorIDEComposerHeader{
-				BubbleID: b.id, Type: b.bubbleType,
+				BubbleID: jsonutil.StrictString(b.id), Type: b.bubbleType,
 			})
 		}
 		doc := cursorIDEComposerDoc{
@@ -1339,4 +1340,83 @@ func TestCursorIDEHeaderChunks(t *testing.T) {
 			assert.Equal(t, tc.want, ids)
 		})
 	}
+}
+
+func TestCursorIDERejectsDamagedToolCallID(t *testing.T) {
+	t.Parallel()
+	const id = "damaged-tool-id-0000-0000-000000000000"
+	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
+		id:        id,
+		name:      "Damaged tool ID",
+		createdAt: 1782026756842,
+		updatedAt: 1782026791522,
+		bubbles: []cursorIDETestBubble{
+			{id: "b1", bubbleType: cursorIDEBubbleTypeUser, text: "run", createdAt: "2026-06-21T07:27:29.606Z"},
+			{id: "b2", raw: []byte(`{"type":2,"text":"","createdAt":"2026-06-21T07:27:30.000Z","toolFormerData":{"toolCallId":"c-\ud83d","name":"read_file","rawArgs":"{}","result":"READ OUTPUT"}}`)},
+			{id: "b3", raw: []byte(`{"type":2,"text":"","createdAt":"2026-06-21T07:27:31.000Z","toolFormerData":{"toolCallId":"c-\ud83e","name":"write_file","rawArgs":"{}","result":"WRITE OUTPUT"}}`)},
+		},
+	}})
+	conn, err := openCursorIDEDB(dbPath)
+	require.NoError(t, err)
+	defer conn.Close()
+	info, err := os.Stat(dbPath)
+	require.NoError(t, err)
+
+	_, err = parseCursorIDEComposer(t.Context(), conn, dbPath, id, "devbox", info)
+	require.Error(t, err)
+}
+
+func TestCursorIDEContainerParseSkipsDamagedComposerWithoutBlockingSiblings(t *testing.T) {
+	t.Parallel()
+	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{
+		{
+			id:        "11111111-1111-4111-8111-111111111111",
+			name:      "First clean",
+			createdAt: 1782026756842,
+			updatedAt: 1782026791522,
+			bubbles: []cursorIDETestBubble{
+				{id: "b1", bubbleType: cursorIDEBubbleTypeUser, text: "first ask", createdAt: "2026-06-21T07:27:29.606Z"},
+				{id: "b2", bubbleType: cursorIDEBubbleTypeAssistant, text: "first reply", createdAt: "2026-06-21T07:27:30.000Z"},
+			},
+		},
+		{
+			id:        "22222222-2222-4222-8222-222222222222",
+			name:      "Middle damaged",
+			createdAt: 1782026756842,
+			updatedAt: 1782026791522,
+			bubbles: []cursorIDETestBubble{
+				{id: "b1", bubbleType: cursorIDEBubbleTypeUser, text: "run", createdAt: "2026-06-21T07:27:29.606Z"},
+				{id: "b2", raw: []byte(`{"type":2,"text":"","createdAt":"2026-06-21T07:27:30.000Z","toolFormerData":{"toolCallId":"c-\ud83d","name":"read_file","rawArgs":"{}","result":"OUT"}}`)},
+			},
+		},
+		{
+			id:        "33333333-3333-4333-8333-333333333333",
+			name:      "Third clean",
+			createdAt: 1782026756842,
+			updatedAt: 1782026791522,
+			bubbles: []cursorIDETestBubble{
+				{id: "b1", bubbleType: cursorIDEBubbleTypeUser, text: "third ask", createdAt: "2026-06-21T07:27:29.606Z"},
+				{id: "b2", bubbleType: cursorIDEBubbleTypeAssistant, text: "third reply", createdAt: "2026-06-21T07:27:30.000Z"},
+			},
+		},
+	})
+
+	var gotIDs []string
+	outcome, err := cursorIDEParseContainerEach(t.Context(), sourceset.MultiSessionSource{
+		Container: dbPath,
+		Path:      dbPath,
+	}, parser.ParseRequest{Machine: "devbox"}, func(res parser.ParseResult) error {
+		gotIDs = append(gotIDs, res.Session.ID)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.False(t, outcome.ResultSetComplete)
+	assert.True(t, outcome.ForceReplace)
+	require.Len(t, outcome.SourceErrors, 1)
+	assert.Equal(t, "cursor-ide:22222222-2222-4222-8222-222222222222", outcome.SourceErrors[0].SessionID)
+	require.ErrorIs(t, outcome.SourceErrors[0].Err, jsonutil.ErrInvalidStrictString)
+	assert.Equal(t, []string{
+		"cursor-ide:11111111-1111-4111-8111-111111111111",
+		"cursor-ide:33333333-3333-4333-8333-333333333333",
+	}, gotIDs)
 }

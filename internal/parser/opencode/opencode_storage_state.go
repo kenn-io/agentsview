@@ -5,12 +5,13 @@ package opencode
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
 	"hash/crc32"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // StatOpenCodeStorageSessionState captures a change-detection state for a
@@ -48,7 +49,7 @@ func StatOpenCodeStorageSessionState(sessionPath string) (string, bool) {
 		Directory string `json:"directory"`
 	}
 	raw, err := os.ReadFile(sessionPath)
-	if err != nil || json.Unmarshal(raw, &session) != nil {
+	if err != nil || jsonutil.Unmarshal(raw, &session) != nil {
 		return "", false
 	}
 	if !openCodeUsableWorktree(strings.TrimSpace(session.Directory)) {

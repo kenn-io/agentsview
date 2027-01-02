@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // TurnView is the itemsView sent with every thread/turns/list call. The
@@ -85,6 +85,45 @@ func fetchThread(
 // page cannot fix.
 var errTurnListTooLarge = fmt.Errorf("%w: turn listing", ErrReplyTooLarge)
 
+// validateThreadRecordIDs rejects raw invalid UTF-8 or lone UTF-16 surrogates
+// in any thread identity or lineage field before persisting a mirror record.
+func validateThreadRecordIDs(raw jsontext.Value) error {
+	var metaID struct {
+		ID             jsonutil.StrictString `json:"id"`
+		ParentThreadID jsonutil.StrictString `json:"parentThreadId"`
+		ForkedFromID   jsonutil.StrictString `json:"forkedFromId"`
+		Source         jsontext.Value        `json:"source"`
+	}
+	if err := jsonutil.Unmarshal(raw, &metaID); err != nil {
+		return err
+	}
+	if metaID.Source.Kind() != '{' {
+		return nil
+	}
+	var src struct {
+		SubAgent jsontext.Value `json:"subAgent"`
+	}
+	if err := jsonutil.Unmarshal(metaID.Source, &src); err != nil {
+		return err
+	}
+	if src.SubAgent.Kind() != '{' {
+		return nil
+	}
+	var sub struct {
+		ThreadSpawn jsontext.Value `json:"thread_spawn"`
+	}
+	if err := jsonutil.Unmarshal(src.SubAgent, &sub); err != nil {
+		return err
+	}
+	if sub.ThreadSpawn.Kind() != '{' {
+		return nil
+	}
+	var spawn struct {
+		ParentThreadID jsonutil.StrictString `json:"parent_thread_id"`
+	}
+	return jsonutil.Unmarshal(sub.ThreadSpawn, &spawn)
+}
+
 // fetchThreadPaged is fetchThread with an item page size; the pass uses one
 // item per page to retry after an oversized reply.
 func fetchThreadPaged(
@@ -94,9 +133,12 @@ func fetchThreadPaged(
 	next := st
 	var records []mirror.Record
 	if len(listing) > 0 {
+		if err := validateThreadRecordIDs(listing); err != nil {
+			return fetchResult{}, fmt.Errorf("%w: invalid thread identifier: %w", ErrProtocolChange, err)
+		}
 		records = append(records, mirror.Record{Kind: mirror.KindThread, FetchedAt: now, Data: listing})
 		var meta mirror.Thread
-		if err := json.Unmarshal(listing, &meta); err != nil {
+		if err := jsonutil.Unmarshal(listing, &meta); err != nil {
 			return fetchResult{}, fmt.Errorf("%w: unreadable thread record: %w", ErrProtocolChange, err)
 		}
 		if meta.UpdatedAt != nil {
@@ -124,8 +166,14 @@ func fetchThreadPaged(
 	}
 	turns := make([]TurnState, 0, len(turnRecords))
 	for _, raw := range turnRecords {
+		var turnID struct {
+			ID jsonutil.StrictString `json:"id"`
+		}
+		if err := jsonutil.Unmarshal(raw, &turnID); err != nil || turnID.ID == "" {
+			return fetchResult{}, fmt.Errorf("%w: invalid turn identifier", ErrProtocolChange)
+		}
 		var turn mirror.Turn
-		if err := json.Unmarshal(raw, &turn); err != nil || turn.ID == "" {
+		if err := jsonutil.Unmarshal(raw, &turn); err != nil || turn.ID == "" {
 			return fetchResult{}, fmt.Errorf("%w: unreadable turn record", ErrProtocolChange)
 		}
 		records = append(records, mirror.Record{Kind: mirror.KindTurn, FetchedAt: now, Data: raw})
@@ -143,13 +191,23 @@ func fetchThreadPaged(
 			return fetchResult{}, err
 		}
 		for _, raw := range rows {
+			var rowIDs struct {
+				ID     jsonutil.StrictString `json:"id"`
+				TurnID jsonutil.StrictString `json:"turnId"`
+				Item   struct {
+					ID jsonutil.StrictString `json:"id"`
+				} `json:"item"`
+			}
+			if err := jsonutil.Unmarshal(raw, &rowIDs); err != nil {
+				return fetchResult{}, fmt.Errorf("%w: invalid item identifier: %w", ErrProtocolChange, err)
+			}
 			var row mirror.ItemRecord
-			if err := json.Unmarshal(raw, &row); err != nil {
+			if err := jsonutil.Unmarshal(raw, &row); err != nil {
 				return fetchResult{}, fmt.Errorf("%w: unreadable item record: %w", ErrProtocolChange, err)
 			}
 			if row.TurnID == "" {
 				row.TurnID = turn.ID
-				if raw, err = json.Marshal(row); err != nil {
+				if raw, err = jsonutil.Marshal(row); err != nil {
 					return fetchResult{}, fmt.Errorf("codex-cloud: encode item record: %w", err)
 				}
 			}
@@ -200,8 +258,10 @@ func listTurns(ctx context.Context, c *Conn, threadID, resumeTurnID string) ([]j
 		for _, raw := range page.Data {
 			turns = append(turns, raw)
 			if resumeTurnID != "" {
-				var turn mirror.Turn
-				if json.Unmarshal(raw, &turn) == nil && turn.ID == resumeTurnID {
+				var turn struct {
+					ID jsonutil.StrictString `json:"id"`
+				}
+				if jsonutil.Unmarshal(raw, &turn) == nil && string(turn.ID) == resumeTurnID {
 					slices.Reverse(turns)
 					return turns, nil
 				}
@@ -223,7 +283,7 @@ func listTurns(ctx context.Context, c *Conn, threadID, resumeTurnID string) ([]j
 func listItems(ctx context.Context, c *Conn, threadID, turnID, anchorID string, limit int) ([]jsontext.Value, error) {
 	params := itemsParams{ThreadID: threadID, TurnID: turnID, Limit: limit}
 	if anchorID != "" {
-		anchor, err := json.Marshal(itemAnchor{Type: "item", ItemID: anchorID})
+		anchor, err := jsonutil.Marshal(itemAnchor{Type: "item", ItemID: anchorID})
 		if err != nil {
 			return nil, fmt.Errorf("codex-cloud: encode item anchor: %w", err)
 		}
@@ -262,12 +322,15 @@ func pageItems(ctx context.Context, c *Conn, params itemsParams) ([]jsontext.Val
 }
 
 func rowItemID(raw jsontext.Value) string {
-	var row mirror.ItemRecord
-	var header mirror.ItemHeader
-	if json.Unmarshal(raw, &row) != nil || json.Unmarshal(row.Item, &header) != nil {
+	var row struct {
+		Item struct {
+			ID jsonutil.StrictString `json:"id"`
+		} `json:"item"`
+	}
+	if jsonutil.Unmarshal(raw, &row) != nil {
 		return ""
 	}
-	return header.ID
+	return string(row.Item.ID)
 }
 
 func withoutItem(rows []jsontext.Value, id string) []jsontext.Value {
@@ -288,7 +351,7 @@ func afterItem(rows []jsontext.Value, id string) []jsontext.Value {
 // digest identifies a record's content regardless of key order.
 func digest(data jsontext.Value) string {
 	canonical := slices.Clone(data)
-	if err := canonical.Canonicalize(); err != nil {
+	if err := jsonutil.Canonicalize(&canonical); err != nil {
 		canonical = data
 	}
 	sum := sha256.Sum256(canonical)
@@ -302,11 +365,11 @@ func recordKey(record mirror.Record) string {
 		return "thread"
 	case mirror.KindTurn:
 		var turn mirror.Turn
-		_ = json.Unmarshal(record.Data, &turn)
+		_ = jsonutil.Unmarshal(record.Data, &turn)
 		return "turn/" + turn.ID
 	case mirror.KindItem:
 		var row mirror.ItemRecord
-		_ = json.Unmarshal(record.Data, &row)
+		_ = jsonutil.Unmarshal(record.Data, &row)
 		return "item/" + row.TurnID + "/" + rowItemID(record.Data)
 	case mirror.KindTokenUsage, mirror.KindTurnCompleted:
 		// A live record never replaces another: its join ID and observation

@@ -269,7 +269,7 @@ func findVibeSourceFile(root, sessionID string) string {
 		}
 		metaPath := filepath.Join(root, entry.Name(), "meta.json")
 		if meta, err := parseVibeMetadata(metaPath); err == nil &&
-			meta.SessionID == sessionID {
+			string(meta.SessionID) == sessionID {
 			return messagesPath
 		}
 	}

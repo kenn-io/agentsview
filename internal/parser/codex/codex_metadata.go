@@ -2,7 +2,6 @@ package codex
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"maps"
 	"os"
@@ -10,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -68,7 +68,7 @@ func CodexRecordedLabel(ctx context.Context, path string) (string, error) {
 	var meta struct {
 		Label string `json:"label"`
 	}
-	if json.Unmarshal(data, &meta) != nil {
+	if jsonutil.Unmarshal(data, &meta) != nil {
 		return "", nil //nolint:nilerr // Invalid optional metadata uses the path-derived label.
 	}
 	return meta.Label, nil

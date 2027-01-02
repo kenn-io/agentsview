@@ -419,3 +419,47 @@ func TestZedUserMentions(t *testing.T) {
 		assert.Equal(t, "explain "+tc.want+"!", zedUserText(blocks), tc.uri)
 	}
 }
+
+func TestZedRejectsDamagedToolCallAndResultIDs(t *testing.T) {
+	t.Parallel()
+
+	damagedCall := []byte(`{"messages":[{"Agent":{"content":[{"ToolUse":{"id":"c-\ud83d","name":"read","input":{}}},{"ToolUse":{"id":"c-\ud83e","name":"write","input":{}}}],"tool_results":{"c-\ud83d":{"output":"READ OUTPUT"}}}}]}`)
+	require.Error(t, validateZedToolIDs(damagedCall))
+
+	damagedResultKey := []byte(`{"messages":[{"Agent":{"content":[{"ToolUse":{"id":"c-1","name":"read","input":{}}}],"tool_results":{"c-\ud83d":{"output":"READ OUTPUT"}}}}]}`)
+	require.Error(t, validateZedToolIDs(damagedResultKey))
+
+	// Colliding request_token_usage keys must fail validation regardless of order
+	// so tolerant decoding cannot collapse distinct requests and drop tokens.
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+	}{
+		{
+			name:    "surrogate first",
+			payload: []byte(`{"model":{"model":"claude-opus-4"},"request_token_usage":{"req-\ud83d":{"input_tokens":100,"output_tokens":200},"req-\ufffd":{"input_tokens":100,"output_tokens":300}},"messages":[{"User":{"content":[{"Text":"hi"}]}}]}`),
+		},
+		{
+			name:    "replacement char first",
+			payload: []byte(`{"model":{"model":"claude-opus-4"},"request_token_usage":{"req-\ufffd":{"input_tokens":100,"output_tokens":300},"req-\ud83d":{"input_tokens":100,"output_tokens":200}},"messages":[{"User":{"content":[{"Text":"hi"}]}}]}`),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require.Error(t, validateZedToolIDs(tc.payload))
+			dbPath := createZedThreadsDB(t, []zedTestThread{{
+				id:        "usage-collision",
+				summary:   "Usage collision",
+				updatedAt: "2026-06-08T09:14:10Z",
+				dataType:  "json",
+				data:      tc.payload,
+			}})
+			_, err := parseZedAll(dbPath, "local")
+			require.Error(t, err)
+		})
+	}
+
+	// Valid IDs with damaged body text still decode cleanly.
+	validIDsDamagedText := []byte(`{"request_token_usage":{"req-1":{"input_tokens":100,"output_tokens":200}},"messages":[{"Agent":{"content":[{"ToolUse":{"id":"c-1","name":"read","input":{"path":"a\ud83db"}}}],"tool_results":{"c-1":{"output":"bad \ud83d output"}}}}]}`)
+	require.NoError(t, validateZedToolIDs(validIDsDamagedText))
+}

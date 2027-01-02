@@ -3,7 +3,6 @@ package codexcloud
 import (
 	"bytes"
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/kit/textcut"
 )
 
@@ -68,7 +68,7 @@ func QueryUsage(
 			ThreadID: g.ThreadID, CreatedAt: g.CreatedAt.UTC().Format(time.RFC3339), Descendants: g.Descendants,
 		})
 	}
-	data, err := json.Marshal(body)
+	data, err := jsonutil.Marshal(body)
 	if err != nil {
 		return UsageResponse{}, fmt.Errorf("codex-cloud: encode plan usage request: %w", err)
 	}
@@ -116,8 +116,16 @@ func QueryUsage(
 var decimalCredits = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
 
 func decodeUsageReply(raw []byte) (UsageResponse, error) {
+	var strict struct {
+		Threads []struct {
+			ThreadID jsonutil.StrictString `json:"thread_id"`
+		} `json:"threads"`
+	}
+	if err := jsonutil.Unmarshal(raw, &strict); err != nil {
+		return UsageResponse{}, fmt.Errorf("%w: unreadable plan usage reply: %w", ErrProtocolChange, err)
+	}
 	var reply usageReply
-	if err := json.Unmarshal(raw, &reply); err != nil {
+	if err := jsonutil.Unmarshal(raw, &reply); err != nil {
 		return UsageResponse{}, fmt.Errorf("%w: unreadable plan usage reply: %w", ErrProtocolChange, err)
 	}
 	asOf, err := time.Parse(time.RFC3339, reply.DataAsOf)

@@ -1,11 +1,11 @@
 package codexcloud
 
 import (
-	"encoding/json/v2"
 	"slices"
 	"time"
 
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 const (
@@ -62,9 +62,9 @@ func itemFinished(
 	record mirror.ItemRecord, turn TurnState, later *TurnState, archivedFirstSeen, now time.Time,
 ) bool {
 	var header mirror.ItemHeader
-	_ = json.Unmarshal(record.Item, &header) // an unreadable item stays unfinished
+	_ = jsonutil.Unmarshal(record.Item, &header) // an unreadable item stays unfinished
 	var status string
-	_ = json.Unmarshal(header.Status, &status)
+	_ = jsonutil.Unmarshal(header.Status, &status)
 	if record.CompletedAtMs != nil && (len(header.Status) == 0 || itemStatusTerminal(status)) {
 		return true
 	}
@@ -96,7 +96,7 @@ func advanceResume(
 				return turnID, itemID
 			}
 			var header mirror.ItemHeader
-			if json.Unmarshal(record.Item, &header) != nil || header.ID == "" {
+			if jsonutil.Unmarshal(record.Item, &header) != nil || header.ID == "" {
 				return turnID, itemID
 			}
 			turnID, itemID = turn.ID, header.ID
@@ -136,7 +136,7 @@ func threadUnfinished(
 			continue
 		}
 		var header mirror.ItemHeader
-		_ = json.Unmarshal(turnItems[len(turnItems)-1].Item, &header)
+		_ = jsonutil.Unmarshal(turnItems[len(turnItems)-1].Item, &header)
 		return turnID != turn.ID || itemID != header.ID, false
 	}
 	return false, false

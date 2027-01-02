@@ -5,13 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/usagefacts"
@@ -2404,7 +2404,7 @@ func InferTokenPresence(
 	}
 
 	var payload map[string]jsontext.Value
-	if err := json.Unmarshal(tokenUsage, &payload); err != nil {
+	if err := jsonutil.Unmarshal(tokenUsage, &payload); err != nil {
 		return hasContext, hasOutput
 	}
 

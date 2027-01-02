@@ -3,16 +3,18 @@ package importer
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/webchat"
 )
@@ -63,25 +65,26 @@ func geminiRPCPayload(platform BrowserPlatform, body []byte, rpc string) (jsonte
 			continue
 		}
 		var entries []jsontext.Value
-		if json.Unmarshal([]byte(line), &entries) != nil {
+		if jsonutil.Unmarshal([]byte(line), &entries) != nil {
 			continue
 		}
 		for _, entry := range entries {
 			var fields []jsontext.Value
-			if json.Unmarshal(entry, &fields) != nil || len(fields) < 3 {
+			if jsonutil.Unmarshal(entry, &fields) != nil || len(fields) < 3 {
 				continue
 			}
-			var kind, id, payload string
-			if json.Unmarshal(fields[0], &kind) != nil || kind != "wrb.fr" ||
-				json.Unmarshal(fields[1], &id) != nil || id != rpc {
+			var kind, id string
+			if jsonutil.Unmarshal(fields[0], &kind) != nil || kind != "wrb.fr" ||
+				jsonutil.Unmarshal(fields[1], &id) != nil || id != rpc {
 				continue
 			}
-			if json.Unmarshal(fields[2], &payload) != nil || payload == "" {
+			payload, err := decodeGeminiRPCPayloadString(fields[2])
+			if err != nil || payload == "" {
 				// A null payload is Gemini refusing the call.
 				return nil, errGeminiRejected
 			}
 			value := jsontext.Value(payload)
-			if !value.IsValid() {
+			if !jsonutil.IsValid(value) {
 				return nil, platform.wrap(ErrBrowserFormat)
 			}
 			return value, nil
@@ -90,15 +93,107 @@ func geminiRPCPayload(platform BrowserPlatform, body []byte, rpc string) (jsonte
 	return nil, platform.wrap(ErrBrowserFormat)
 }
 
+// decodeGeminiRPCPayloadString decodes the outer JSON string wrapping an inner
+// Gemini batchexecute JSON payload. When the outer string is clean UTF-8, it
+// decodes directly. When the outer string contains raw invalid UTF-8 bytes or
+// lone UTF-16 surrogates, each damaged unit is emitted as a JSON lone-surrogate
+// invalid UTF-8 byte (0xff) inside the inner JSON text so identifier
+// validation still rejects damaged IDs (and cannot pair with an adjacent inner
+// surrogate escape) while tolerant content decoding still replaces damaged
+// text with U+FFFD.
+func decodeGeminiRPCPayloadString(raw jsontext.Value) (string, error) {
+	if raw.Kind() != '"' {
+		return "", errGeminiRejected
+	}
+	if raw.IsValid() {
+		var payload string
+		if err := jsonutil.Unmarshal(raw, &payload); err != nil {
+			return "", err
+		}
+		return payload, nil
+	}
+	if !jsonutil.IsValid(raw) || len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return "", errGeminiRejected
+	}
+	body := raw[1 : len(raw)-1]
+	var out strings.Builder
+	out.Grow(len(body))
+	for i := 0; i < len(body); {
+		c := body[i]
+		if c == '\\' && i+1 < len(body) {
+			switch body[i+1] {
+			case '"', '\\', '/':
+				out.WriteByte(body[i+1])
+				i += 2
+			case 'b':
+				out.WriteByte('\b')
+				i += 2
+			case 'f':
+				out.WriteByte('\f')
+				i += 2
+			case 'n':
+				out.WriteByte('\n')
+				i += 2
+			case 'r':
+				out.WriteByte('\r')
+				i += 2
+			case 't':
+				out.WriteByte('\t')
+				i += 2
+			case 'u':
+				if i+6 <= len(body) {
+					v, err := strconv.ParseUint(string(body[i+2:i+6]), 16, 16)
+					if err == nil {
+						r := rune(v)
+						if utf16.IsSurrogate(r) {
+							if r >= 0xD800 && r <= 0xDBFF && i+12 <= len(body) && body[i+6] == '\\' && body[i+7] == 'u' {
+								if low, err := strconv.ParseUint(string(body[i+8:i+12]), 16, 16); err == nil && low >= 0xDC00 && low <= 0xDFFF {
+									out.WriteRune(utf16.DecodeRune(r, rune(low)))
+									i += 12
+									continue
+								}
+							}
+							out.WriteByte(0xff)
+							i += 6
+							continue
+						}
+						out.WriteRune(r)
+						i += 6
+						continue
+					}
+				}
+				return "", errGeminiRejected
+			default:
+				return "", errGeminiRejected
+			}
+			continue
+		}
+		if c < utf8.RuneSelf {
+			out.WriteByte(c)
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRune(body[i:])
+		if r == utf8.RuneError && size == 1 {
+			out.WriteByte(0xff)
+			i++
+			continue
+		}
+		out.WriteRune(r)
+		i += size
+	}
+	return out.String(), nil
+}
+
 // geminiPage reads the cursor at index 1 and the array at index items.
 func geminiPage(platform BrowserPlatform, payload jsontext.Value, items int) (jsontext.Value, string, error) {
 	var page []jsontext.Value
-	if json.Unmarshal(payload, &page) != nil {
+	if jsonutil.Unmarshal(payload, &page) != nil {
 		return nil, "", platform.wrap(ErrBrowserFormat)
 	}
 	var cursor string
 	if len(page) > 1 {
-		_ = json.Unmarshal(page[1], &cursor)
+		_ = jsonutil.Unmarshal(page[1], &cursor)
 	}
 	if len(page) <= items || string(page[items]) == "null" {
 		return jsontext.Value("[]"), cursor, nil
@@ -124,14 +219,15 @@ const (
 
 func geminiListEntry(raw jsontext.Value) (geminiChat, bool) {
 	var fields []jsontext.Value
-	if json.Unmarshal(raw, &fields) != nil || len(fields) <= geminiChatUpdated {
+	if jsonutil.Unmarshal(raw, &fields) != nil || len(fields) <= geminiChatUpdated {
 		return geminiChat{}, false
 	}
-	var chat geminiChat
-	if json.Unmarshal(fields[geminiChatID], &chat.id) != nil || !webchat.ValidGeminiAppsChatID(chat.id) {
+	var rawID jsonutil.StrictString
+	if jsonutil.Unmarshal(fields[geminiChatID], &rawID) != nil || !webchat.ValidGeminiAppsChatID(string(rawID)) {
 		return geminiChat{}, false
 	}
-	_ = json.Unmarshal(fields[geminiChatTitle], &chat.title)
+	chat := geminiChat{id: string(rawID)}
+	_ = jsonutil.Unmarshal(fields[geminiChatTitle], &chat.title)
 	// An unreadable update time leaves updatedAt zero instead of dropping the
 	// chat: freshness then cannot see list changes, and the pending rule
 	// treats the chat as recently updated.
@@ -164,7 +260,7 @@ func syncGeminiApps(ctx context.Context, store BrowserSyncStore, fetch BrowserFe
 			return stats, err
 		}
 		var entries []jsontext.Value
-		if err := json.Unmarshal(items, &entries); err != nil {
+		if err := jsonutil.Unmarshal(items, &entries); err != nil {
 			return stats, platform.wrap(ErrBrowserFormat)
 		}
 		for _, item := range entries {
@@ -245,6 +341,9 @@ func fetchGeminiConversation(ctx context.Context, platform BrowserPlatform, fetc
 		if err != nil {
 			return nil, err
 		}
+		if err := webchat.ValidateGeminiAppsWebTurns(turns); err != nil {
+			return nil, platform.wrap(ErrBrowserFormat)
+		}
 		if size += len(turns); size > BrowserResponseLimit {
 			return nil, platform.wrap(ErrBrowserResponseTooLarge)
 		}
@@ -259,11 +358,11 @@ func fetchGeminiConversation(ctx context.Context, platform BrowserPlatform, fetc
 		}
 		cursor, cursors[next] = next, struct{}{}
 	}
-	return json.Marshal(conv)
+	return jsonutil.Marshal(conv)
 }
 
 // emptyJSONArray reports whether value is an array with no elements.
 func emptyJSONArray(value jsontext.Value) bool {
 	var items []jsontext.Value
-	return json.Unmarshal(value, &items) == nil && len(items) == 0
+	return jsonutil.Unmarshal(value, &items) == nil && len(items) == 0
 }

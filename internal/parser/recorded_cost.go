@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
@@ -43,7 +44,7 @@ func withRecordedCost(usage jsontext.Value, microdollars int64) jsontext.Value {
 	}
 	var out bytes.Buffer
 	out.WriteByte('{')
-	dec := jsontext.NewDecoder(bytes.NewReader(object))
+	dec := jsonutil.NewDecoder(bytes.NewReader(object))
 	if _, err := dec.ReadToken(); err != nil {
 		return jsontext.Value("{" + member + "}")
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -31,7 +32,7 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 				sourceset.WithChangedPathClassifier(zedClassifyPath),
 				sourceset.WithMemberLookup(zedFindMember),
 				sourceset.WithContextFingerprint(zedFingerprintSource),
-				sourceset.WithContextContainerParse(zedParseContainer),
+				sourceset.WithContextContainerParseEachOutcome(zedParseContainerEach),
 				sourceset.WithContextMemberParse(zedParseMember),
 				sourceset.WithMemberPresence(zedMemberPresent),
 			)
@@ -196,24 +197,27 @@ func zedParseMember(
 	)
 }
 
-func zedParseContainer(
-	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
-) ([]parser.ParseResult, error) {
+func zedParseContainerEach(
+	ctx context.Context,
+	src sourceset.MultiSessionSource,
+	req parser.ParseRequest,
+	yield func(parser.ParseResult) error,
+) (parser.ParseOutcome, error) {
 	dbInfo, err := os.Stat(src.Container)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return parser.ParseOutcome{}, nil
 		}
-		return nil, fmt.Errorf("stat %s: %w", src.Container, err)
+		return parser.ParseOutcome{}, fmt.Errorf("stat %s: %w", src.Container, err)
 	}
 	conn, err := OpenZedDB(src.Container)
 	if err != nil {
-		return nil, err
+		return parser.ParseOutcome{}, err
 	}
 	defer conn.Close()
 	shape, err := inspectZedSchema(ctx, conn)
 	if err != nil {
-		return nil, wrapZedListingError(err)
+		return parser.ParseOutcome{}, wrapZedListingError(err)
 	}
 	var metas []ZedThreadMeta
 	err = forEachZedThreadMeta(ctx, conn, src.Container, shape, func(meta ZedThreadMeta) error {
@@ -221,20 +225,33 @@ func zedParseContainer(
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return parser.ParseOutcome{}, err
 	}
 	// Zed has no per-thread content digest; stamp the physical DB hash on every
 	// fanned-out thread row, mirroring the legacy fan-out. Computed here rather
 	// than via the base's hash stamping because the value is the DB's own hash,
 	// not the request fingerprint.
 	dbHash, _ := sourceset.HashJSONLSourceFileContext(ctx, src.Container)
-	results := make([]parser.ParseResult, 0, len(metas))
+	var sourceErrors []parser.SourceError
+	yielded := 0
 	for _, meta := range metas {
+		if err := ctx.Err(); err != nil {
+			return parser.ParseOutcome{}, err
+		}
 		result, err := parseZedThreadFromDBWithSchema(
 			ctx, conn, src.Container, meta.RawID, req.Machine, dbInfo, shape,
 		)
 		if err != nil {
-			return nil, err
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				sourceErrors = append(sourceErrors, parser.SourceError{
+					SourceKey:   meta.VirtualPath,
+					DisplayPath: meta.VirtualPath,
+					SessionID:   "zed:" + meta.RawID,
+					Err:         err,
+				})
+				continue
+			}
+			return parser.ParseOutcome{}, err
 		}
 		if result == nil {
 			continue
@@ -242,9 +259,19 @@ func zedParseContainer(
 		if dbHash != "" {
 			result.Session.File.Hash = dbHash
 		}
-		results = append(results, *result)
+		if err := yield(*result); err != nil {
+			return parser.ParseOutcome{}, err
+		}
+		yielded++
 	}
-	return results, nil
+	if yielded == 0 && len(sourceErrors) == 0 {
+		return parser.ParseOutcome{}, nil
+	}
+	return parser.ParseOutcome{
+		SourceErrors:      sourceErrors,
+		ResultSetComplete: len(sourceErrors) == 0,
+		ForceReplace:      true,
+	}, nil
 }
 
 // parseZedVirtualPath splits a Zed virtual source path into its physical

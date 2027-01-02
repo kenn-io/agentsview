@@ -959,3 +959,218 @@ func TestChatGPTFenceAcrossImage(t *testing.T) {
 	got, _ := assembleTextParts(parts, nil, true, false, nil)
 	assert.Contains(t, got, parser.ImageUnavailable+"\n"+`{"hint":"Press “Send”"}`)
 }
+
+func TestParseChatGPTExportSkipsDamagedConversationWithoutAbortingShard(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeChatGPTFixture(t, dir, "conversations-001.json", `[
+  {
+    "conversation_id": "conv-first",
+    "title": "First",
+    "create_time": 1700000000.0,
+    "update_time": 1700000010.0,
+    "current_node": "n1",
+    "mapping": {
+      "n1": {
+        "id": "n1",
+        "parent": null,
+        "children": [],
+        "message": {
+          "id": "m1",
+          "create_time": 1700000005.0,
+          "author": {"role": "user"},
+          "content": {"content_type": "text", "parts": ["First prompt"]},
+          "status": "finished_successfully",
+          "metadata": {}
+        }
+      }
+    }
+  },
+  {
+    "conversation_id": "conv-middle-bad",
+    "title": "Damaged",
+    "create_time": 1700000020.0,
+    "update_time": 1700000030.0,
+    "current_node": "n-\ud83d",
+    "mapping": {
+      "n-\ud83d": {
+        "id": "n-\ud83d",
+        "parent": null,
+        "children": [],
+        "message": {
+          "id": "m-bad",
+          "create_time": 1700000025.0,
+          "author": {"role": "user"},
+          "content": {"content_type": "text", "parts": ["Damaged"]},
+          "status": "finished_successfully",
+          "metadata": {}
+        }
+      }
+    }
+  },
+  {
+    "conversation_id": "conv-third",
+    "title": "Third",
+    "create_time": 1700000040.0,
+    "update_time": 1700000050.0,
+    "current_node": "n3",
+    "mapping": {
+      "n3": {
+        "id": "n3",
+        "parent": null,
+        "children": [],
+        "message": {
+          "id": "m3",
+          "create_time": 1700000045.0,
+          "author": {"role": "user"},
+          "content": {"content_type": "text", "parts": ["Third prompt"]},
+          "status": "finished_successfully",
+          "metadata": {}
+        }
+      }
+    }
+  }
+]`)
+
+	var ids []string
+	err := parseChatGPTExport(dir, nil, func(r parser.ParseResult) error {
+		ids = append(ids, r.Session.ID)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"chatgpt:conv-first", "chatgpt:conv-third"}, ids)
+}
+
+func TestParseChatGPTRejectsDamagedAssetPointerAndKeyOrderCollisions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("damaged_asset_pointer_does_not_attach_sibling_image", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeChatGPTFixture(t, dir, "conversations-001.json", `[
+  {
+    "conversation_id": "conv-a",
+    "title": "A",
+    "create_time": 1700000000.0,
+    "update_time": 1700000010.0,
+    "current_node": "n1",
+    "mapping": {
+      "n1": {
+        "id": "n1",
+        "parent": null,
+        "children": [],
+        "message": {
+          "id": "m1",
+          "create_time": 1700000005.0,
+          "author": {"role": "user"},
+          "content": {
+            "content_type": "multimodal_text",
+            "parts": [
+              {"content_type": "image_asset_pointer", "asset_pointer": "sediment://file_\ud83d"},
+              "Look at A"
+            ]
+          },
+          "status": "finished_successfully",
+          "metadata": {}
+        }
+      }
+    }
+  },
+  {
+    "conversation_id": "conv-b",
+    "title": "B",
+    "create_time": 1700000020.0,
+    "update_time": 1700000030.0,
+    "current_node": "n2",
+    "mapping": {
+      "n2": {
+        "id": "n2",
+        "parent": null,
+        "children": [],
+        "message": {
+          "id": "m2",
+          "create_time": 1700000025.0,
+          "author": {"role": "user"},
+          "content": {
+            "content_type": "multimodal_text",
+            "parts": [
+              {"content_type": "image_asset_pointer", "asset_pointer": "sediment://file_\ufffd"},
+              "Look at B"
+            ]
+          },
+          "status": "finished_successfully",
+          "metadata": {}
+        }
+      }
+    }
+  }
+]`)
+		resolver := &mockAssetResolver{
+			files:   map[string]string{"sediment://file_\ufffd": "/tmp/file_\ufffd.dat"},
+			copyRef: "![img](file_b.png)",
+		}
+		var results []parser.ParseResult
+		err := parseChatGPTExport(dir, resolver, func(r parser.ParseResult) error {
+			results = append(results, r)
+			return nil
+		})
+		require.NoError(t, err)
+		require.Len(t, results, 1)
+		assert.Equal(t, "chatgpt:conv-b", results[0].Session.ID)
+		assert.Contains(t, results[0].Messages[0].Content, "![img](file_b.png)")
+
+		// Direct single-conversation parse must also reject the damaged pointer.
+		_, err = ParseChatGPTConversation([]byte(`{
+			"conversation_id": "conv-a",
+			"current_node": "n1",
+			"mapping": {
+				"n1": {
+					"id": "n1",
+					"parent": null,
+					"children": [],
+					"message": {
+						"id": "m1",
+						"author": {"role": "user"},
+						"content": {
+							"content_type": "multimodal_text",
+							"parts": [{"content_type": "image_asset_pointer", "asset_pointer": "sediment://file_\ud83d"}]
+						},
+						"metadata": {}
+					}
+				}
+			}
+		}`))
+		require.Error(t, err)
+	})
+
+	t.Run("mapping_key_collision_rejected_regardless_of_order", func(t *testing.T) {
+		t.Parallel()
+		nodeDamaged := `"n-\ud83d": {"id": "n-good", "parent": null, "children": [], "message": {"id": "m1", "author": {"role": "user"}, "content": {"content_type": "text", "parts": ["Damaged"]}, "metadata": {}}}`
+		nodeValid := `"n-\ufffd": {"id": "n-\ufffd", "parent": null, "children": [], "message": {"id": "m2", "author": {"role": "user"}, "content": {"content_type": "text", "parts": ["Valid"]}, "metadata": {}}}`
+
+		for _, tc := range []struct {
+			name    string
+			mapping string
+		}{
+			{name: "damaged_first", mapping: nodeDamaged + `,` + nodeValid},
+			{name: "valid_first", mapping: nodeValid + `,` + nodeDamaged},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				raw := `{"conversation_id": "conv-order", "current_node": "n-\ufffd", "mapping": {` + tc.mapping + `}}`
+				_, err := ParseChatGPTConversation([]byte(raw))
+				require.Error(t, err)
+
+				dir := t.TempDir()
+				writeChatGPTFixture(t, dir, "conversations-001.json", `[`+raw+`]`)
+				var count int
+				err = parseChatGPTExport(dir, nil, func(parser.ParseResult) error {
+					count++
+					return nil
+				})
+				require.NoError(t, err)
+				assert.Zero(t, count)
+			})
+		}
+	})
+}

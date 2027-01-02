@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -489,7 +490,7 @@ func fillAntigravityDBStepsFromBrain(
 			if output == "" {
 				continue
 			}
-			raw, err := json.Marshal(output)
+			raw, err := jsonutil.Marshal(output)
 			if err == nil {
 				msg.ToolResults[0].ContentRaw = string(raw)
 				msg.ToolResults[0].ContentLength = len(output)
@@ -553,16 +554,16 @@ func fillAntigravityClearedInputs(msg *parser.ParsedMessage, logged []parser.Par
 // that was cut is no longer JSON, so it stays as text.
 func antigravityLoggedInput(logged string) string {
 	var args map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(logged), &args); err != nil || len(args) == 0 {
+	if err := jsonutil.Unmarshal([]byte(logged), &args); err != nil || len(args) == 0 {
 		return ""
 	}
 	for name, value := range args {
 		var text string
-		if json.Unmarshal(value, &text) == nil && jsontext.Value(text).IsValid() {
+		if jsonutil.Unmarshal(value, &text) == nil && jsonutil.IsValid([]byte(text)) {
 			args[name] = jsontext.Value(text)
 		}
 	}
-	input, err := json.Marshal(args, json.Deterministic(true))
+	input, err := jsonutil.Marshal(args, json.Deterministic(true))
 	if err != nil {
 		return ""
 	}

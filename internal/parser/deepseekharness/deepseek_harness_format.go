@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -18,10 +17,10 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"go.kenn.io/agentsview/internal/ctxio"
-	"go.kenn.io/agentsview/internal/parser"
-
 	"github.com/klauspost/compress/zstd"
+	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/jsonutil"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/zstdframe"
 )
 
@@ -427,7 +426,7 @@ func parseDeepSeekHarnessHeader(line []byte) (deepSeekHarnessHeader, error) {
 	if _, retired := fields["approvalPolicy"]; retired {
 		return deepSeekHarnessHeader{}, errors.New("DeepSeek Harness header uses retired approvalPolicy field")
 	}
-	id, err := deepSeekHarnessRequiredString(fields, "id")
+	id, err := deepSeekHarnessRequiredStrictString(fields, "id")
 	if err != nil || id == "" {
 		return deepSeekHarnessHeader{}, errors.New("DeepSeek Harness header has invalid id")
 	}
@@ -444,7 +443,7 @@ func parseDeepSeekHarnessHeader(line []byte) (deepSeekHarnessHeader, error) {
 		DelegationDepth: depth,
 	}
 	if raw, ok := fields["isSeeded"]; ok {
-		if err := json.Unmarshal(raw, &header.IsSeeded); err != nil {
+		if err := jsonutil.Unmarshal(raw, &header.IsSeeded); err != nil {
 			return deepSeekHarnessHeader{}, errors.New("DeepSeek Harness header has invalid isSeeded")
 		}
 		header.HasIsSeeded = true
@@ -460,7 +459,7 @@ func parseDeepSeekHarnessHeader(line []byte) (deepSeekHarnessHeader, error) {
 		header.HasCwd = true
 	}
 	if raw, ok := fields["parentSession"]; ok {
-		header.ParentSession, err = deepSeekHarnessString(raw)
+		header.ParentSession, err = deepSeekHarnessStrictString(raw)
 		if err != nil || header.ParentSession == "" {
 			return deepSeekHarnessHeader{}, errors.New("DeepSeek Harness header has invalid parentSession")
 		}
@@ -610,7 +609,7 @@ func parseDeepSeekHarnessEvent(
 
 func validateDeepSeekHarnessSurfaceOp(raw jsontext.Value) error {
 	var appendOp string
-	if json.Unmarshal(raw, &appendOp) == nil {
+	if jsonutil.Unmarshal(raw, &appendOp) == nil {
 		if appendOp == "append" {
 			return nil
 		}
@@ -699,7 +698,7 @@ func expandDeepSeekHarnessPackedRow(
 	}
 	id, name := "", ""
 	if typeName == "tool-call-chunks" {
-		id, err = deepSeekHarnessRequiredString(data, "id")
+		id, err = deepSeekHarnessRequiredStrictString(data, "id")
 		if err != nil || id == "" {
 			return nil, errors.New("packed tool chunk has invalid id")
 		}
@@ -732,7 +731,7 @@ func expandDeepSeekHarnessPackedRow(
 				chunk["name"] = name
 			}
 		}
-		encoded, err := json.Marshal(map[string]any{
+		encoded, err := jsonutil.Marshal(map[string]any{
 			"turn": turn, "step": step, "chunk": chunk,
 		})
 		if err != nil {
@@ -748,7 +747,7 @@ func expandDeepSeekHarnessPackedRow(
 
 func decodeDeepSeekHarnessObject(raw []byte) (map[string]jsontext.Value, error) {
 	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+	if err := jsonutil.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return nil, errors.New("expected JSON object")
 	}
 	return fields, nil
@@ -782,10 +781,28 @@ func deepSeekHarnessRequiredString(
 
 func deepSeekHarnessString(raw jsontext.Value) (string, error) {
 	var value string
-	if err := json.Unmarshal(raw, &value); err != nil {
+	if err := jsonutil.Unmarshal(raw, &value); err != nil {
 		return "", err
 	}
 	return value, nil
+}
+
+func deepSeekHarnessStrictString(raw jsontext.Value) (string, error) {
+	var value jsonutil.StrictString
+	if err := jsonutil.Unmarshal(raw, &value); err != nil {
+		return "", err
+	}
+	return string(value), nil
+}
+
+func deepSeekHarnessRequiredStrictString(
+	fields map[string]jsontext.Value, key string,
+) (string, error) {
+	raw, ok := fields[key]
+	if !ok {
+		return "", fmt.Errorf("missing %s", key)
+	}
+	return deepSeekHarnessStrictString(raw)
 }
 
 func deepSeekHarnessRequiredSafeInt(
@@ -820,7 +837,7 @@ func deepSeekHarnessJSONNumber(raw jsontext.Value) (jsontext.Value, error) {
 
 func deepSeekHarnessSafeIntArray(raw jsontext.Value, nonNegative bool) ([]int64, error) {
 	var values []jsontext.Value
-	if err := json.Unmarshal(raw, &values); err != nil {
+	if err := jsonutil.Unmarshal(raw, &values); err != nil {
 		return nil, err
 	}
 	out := make([]int64, 0, len(values))
@@ -841,7 +858,7 @@ func validateDeepSeekHarnessSourceEventSeqs(raw jsontext.Value, maxEntries int64
 		return errors.New("expected array")
 	}
 	var entries []jsontext.Value
-	if err := json.Unmarshal(raw, &entries); err != nil {
+	if err := jsonutil.Unmarshal(raw, &entries); err != nil {
 		return err
 	}
 	// Lineage is not used for transcript reconstruction. Validate inclusive
@@ -880,7 +897,7 @@ func validateDeepSeekHarnessSourceEventSeqs(raw jsontext.Value, maxEntries int64
 
 func deepSeekHarnessStringArray(raw jsontext.Value) ([]string, error) {
 	var values []string
-	if err := json.Unmarshal(raw, &values); err != nil {
+	if err := jsonutil.Unmarshal(raw, &values); err != nil {
 		return nil, err
 	}
 	return values, nil

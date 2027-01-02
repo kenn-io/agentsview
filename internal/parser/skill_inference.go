@@ -2,7 +2,6 @@ package parser
 
 import (
 	"context"
-	"encoding/json/v2"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -242,7 +242,7 @@ func InferSkillNameFromJSONPaths(ctx context.Context, inputJSON string) string {
 	}
 
 	var v any
-	if err := json.Unmarshal([]byte(trimmed), &v); err != nil {
+	if err := jsonutil.Unmarshal([]byte(trimmed), &v); err != nil {
 		return ""
 	}
 	var found string

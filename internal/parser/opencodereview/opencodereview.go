@@ -5,19 +5,21 @@ import (
 	"crypto/sha256"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 type openCodeReviewRecord struct {
 	Type          string                     `json:"type"`
-	UUID          string                     `json:"uuid"`
-	ParentUUID    string                     `json:"parentUuid"`
-	SessionID     string                     `json:"sessionId"`
+	UUID          jsonutil.StrictString      `json:"uuid"`
+	ParentUUID    jsonutil.StrictString      `json:"parentUuid"`
+	SessionID     jsonutil.StrictString      `json:"sessionId"`
 	Timestamp     string                     `json:"timestamp"`
 	Cwd           string                     `json:"cwd"`
 	GitBranch     string                     `json:"gitBranch"`
@@ -26,7 +28,7 @@ type openCodeReviewRecord struct {
 	DiffFrom      string                     `json:"diffFrom"`
 	DiffTo        string                     `json:"diffTo"`
 	DiffCommit    string                     `json:"diffCommit"`
-	ResumedFrom   string                     `json:"resumedFrom"`
+	ResumedFrom   jsonutil.StrictString      `json:"resumedFrom"`
 	FilePath      string                     `json:"filePath"`
 	TaskType      string                     `json:"taskType"`
 	Messages      []jsontext.Value           `json:"messages"`
@@ -40,15 +42,15 @@ type openCodeReviewRecord struct {
 	OK            *bool                      `json:"ok"`
 	Error         string                     `json:"error"`
 	Comments      []jsontext.Value           `json:"comments"`
-	SourceSession string                     `json:"sourceSessionId"`
-	ParentRunID   string                     `json:"parent_run_id"`
+	SourceSession jsonutil.StrictString      `json:"sourceSessionId"`
+	ParentRunID   jsonutil.StrictString      `json:"parent_run_id"`
 	RunManifest   *openCodeReviewRunManifest `json:"run_manifest"`
 }
 
 type openCodeReviewToolCall struct {
-	ID        string         `json:"id"`
-	Name      string         `json:"name"`
-	Arguments jsontext.Value `json:"arguments"`
+	ID        jsonutil.StrictString `json:"id"`
+	Name      string                `json:"name"`
+	Arguments jsontext.Value        `json:"arguments"`
 }
 
 type openCodeReviewUsage struct {
@@ -128,7 +130,11 @@ func parseOpenCodeReviewFile(
 			break
 		}
 		var record openCodeReviewRecord
-		lastMalformed = json.Unmarshal(line, &record) != nil
+		err := jsonutil.Unmarshal(line, &record)
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return nil, fmt.Errorf("parse Open Code Review session %s: %w", path, err)
+		}
+		lastMalformed = err != nil
 		if lastMalformed {
 			state.malformed++
 			continue
@@ -224,7 +230,7 @@ func openCodeReviewConsumeRecord(state *openCodeReviewParserState, record openCo
 			return
 		}
 		state.started = true
-		state.sessionID = record.SessionID
+		state.sessionID = string(record.SessionID)
 		state.cwd = record.Cwd
 		state.gitBranch = record.GitBranch
 		state.model = record.Model
@@ -232,7 +238,7 @@ func openCodeReviewConsumeRecord(state *openCodeReviewParserState, record openCo
 		state.diffFrom = record.DiffFrom
 		state.diffTo = record.DiffTo
 		state.diffCommit = record.DiffCommit
-		state.resumedFrom = record.ResumedFrom
+		state.resumedFrom = string(record.ResumedFrom)
 		state.startedAt = parser.ParseTimestamp(record.Timestamp)
 		return
 	}
@@ -248,25 +254,25 @@ func openCodeReviewConsumeRecord(state *openCodeReviewParserState, record openCo
 	case "llm_response":
 		openCodeReviewResponse(state, record)
 	case "llm_error":
-		openCodeReviewDiagnostic(state, record.UUID, record.ParentUUID, parser.ParseTimestamp(record.Timestamp), record.Error, "llm_error")
+		openCodeReviewDiagnostic(state, string(record.UUID), string(record.ParentUUID), parser.ParseTimestamp(record.Timestamp), record.Error, "llm_error")
 	case "tool_call":
 		openCodeReviewToolResult(state, record)
 	case "review_item_done", "review_item_reused":
 		if len(record.Comments) > 0 {
-			content, err := json.Marshal(struct {
+			content, err := jsonutil.Marshal(struct {
 				SourceSession string           `json:"sourceSessionId,omitempty"`
 				Comments      []jsontext.Value `json:"comments"`
-			}{record.SourceSession, record.Comments}, jsontext.WithIndent("  "))
+			}{string(record.SourceSession), record.Comments}, jsontext.WithIndent("  "))
 			if err == nil {
-				openCodeReviewDiagnostic(state, record.UUID, record.ParentUUID, parser.ParseTimestamp(record.Timestamp), string(content), record.Type)
+				openCodeReviewDiagnostic(state, string(record.UUID), string(record.ParentUUID), parser.ParseTimestamp(record.Timestamp), string(content), record.Type)
 			}
 		}
 	case "review_item_failed":
 		if record.Error != "" {
-			openCodeReviewDiagnostic(state, record.UUID, record.ParentUUID, parser.ParseTimestamp(record.Timestamp), record.Error, record.Type)
+			openCodeReviewDiagnostic(state, string(record.UUID), string(record.ParentUUID), parser.ParseTimestamp(record.Timestamp), record.Error, record.Type)
 		}
 	case "resume_lineage":
-		state.lineageParent = record.ParentRunID
+		state.lineageParent = string(record.ParentRunID)
 	case "session_end":
 		state.ended = true
 		state.endedAt = parser.ParseTimestamp(record.Timestamp)
@@ -297,7 +303,7 @@ func openCodeReviewRequest(state *openCodeReviewParserState, record openCodeRevi
 			Role    string `json:"role"`
 			Content string `json:"content"`
 		}
-		if json.Unmarshal(raw, &message) != nil || message.Role != "user" {
+		if jsonutil.Unmarshal(raw, &message) != nil || message.Role != "user" {
 			continue
 		}
 		content := message.Content
@@ -309,8 +315,8 @@ func openCodeReviewRequest(state *openCodeReviewParserState, record openCodeRevi
 			Content:          content,
 			Timestamp:        parser.ParseTimestamp(record.Timestamp),
 			SourceType:       "user",
-			SourceUUID:       record.UUID,
-			SourceParentUUID: record.ParentUUID,
+			SourceUUID:       string(record.UUID),
+			SourceParentUUID: string(record.ParentUUID),
 		})
 	}
 }
@@ -340,8 +346,8 @@ func openCodeReviewResponse(state *openCodeReviewParserState, record openCodeRev
 		Timestamp:        parser.ParseTimestamp(record.Timestamp),
 		Model:            parser.FirstNonEmptyJSONLString(record.Model, state.model),
 		SourceType:       "assistant",
-		SourceUUID:       record.UUID,
-		SourceParentUUID: record.ParentUUID,
+		SourceUUID:       string(record.UUID),
+		SourceParentUUID: string(record.ParentUUID),
 	}
 	if state.model == "" && record.Model != "" {
 		state.model = record.Model
@@ -353,7 +359,7 @@ func openCodeReviewResponse(state *openCodeReviewParserState, record openCodeRev
 		}
 		message.HasToolUse = true
 		message.ToolCalls = append(message.ToolCalls, parser.ParsedToolCall{
-			ToolUseID: call.ID,
+			ToolUseID: string(call.ID),
 			ToolName:  name,
 			Category:  parser.NormalizeToolCategory(name),
 			InputJSON: openCodeReviewArguments(call.Arguments),
@@ -375,7 +381,7 @@ func openCodeReviewResponse(state *openCodeReviewParserState, record openCodeRev
 			// Successful completion allows another review round to reuse this
 			// stream with a fresh prompt. Invalid task_done calls keep retrying.
 			var args map[string]any
-			if json.Unmarshal([]byte(call.InputJSON), &args) == nil {
+			if jsonutil.Unmarshal([]byte(call.InputJSON), &args) == nil {
 				value, present := args["state"]
 				if !present || value == "DONE" {
 					delete(state.history, stream)
@@ -391,12 +397,12 @@ func openCodeReviewToolResult(state *openCodeReviewParserState, record openCodeR
 	stream := openCodeReviewStream{FilePath: record.FilePath, TaskType: record.TaskType}
 	byName := state.pending[stream]
 	if byName == nil {
-		openCodeReviewDiagnostic(state, record.UUID, record.ParentUUID, parser.ParseTimestamp(record.Timestamp), openCodeReviewToolResultText(record), "unmatched_tool_result")
+		openCodeReviewDiagnostic(state, string(record.UUID), string(record.ParentUUID), parser.ParseTimestamp(record.Timestamp), openCodeReviewToolResultText(record), "unmatched_tool_result")
 		return
 	}
 	pending := byName[record.ToolName]
 	if len(pending) == 0 {
-		openCodeReviewDiagnostic(state, record.UUID, record.ParentUUID, parser.ParseTimestamp(record.Timestamp), openCodeReviewToolResultText(record), "unmatched_tool_result")
+		openCodeReviewDiagnostic(state, string(record.UUID), string(record.ParentUUID), parser.ParseTimestamp(record.Timestamp), openCodeReviewToolResultText(record), "unmatched_tool_result")
 		return
 	}
 	target := pending[0]
@@ -483,7 +489,7 @@ func openCodeReviewApplyUsage(message *parser.ParsedMessage, usage *openCodeRevi
 		return
 	}
 	message.ContextTokens = contextTokens
-	raw, err := json.Marshal(values, json.Deterministic(true))
+	raw, err := jsonutil.Marshal(values, json.Deterministic(true))
 	if err == nil {
 		message.TokenUsage = jsontext.Value(raw)
 	}
@@ -520,8 +526,11 @@ func openCodeReviewArguments(raw jsontext.Value) string {
 		return ""
 	}
 	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if jsonutil.Unmarshal(raw, &text) == nil {
+		if inner := jsontext.Value(text); jsonutil.IsValid(inner) {
+			return jsonutil.SanitizeRawJSON(inner)
+		}
 		return text
 	}
-	return string(raw)
+	return jsonutil.SanitizeRawJSON(raw)
 }

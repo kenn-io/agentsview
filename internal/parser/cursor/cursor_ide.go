@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -114,8 +114,8 @@ func CursorIDEComposerExists(ctx context.Context, dbPath, composerID string) boo
 // cursorIDEComposerHeader is one entry of fullConversationHeadersOnly: the
 // bubble to look up and its rendered role, in transcript order.
 type cursorIDEComposerHeader struct {
-	BubbleID string `json:"bubbleId"`
-	Type     int    `json:"type"`
+	BubbleID jsonutil.StrictString `json:"bubbleId"`
+	Type     int                   `json:"type"`
 }
 
 type cursorIDEGitBranch struct {
@@ -263,7 +263,7 @@ func loadCursorIDEComposerMeta(
 		return cursorIDEComposerMeta{}, false, nil
 	}
 	var doc cursorIDEComposerDoc
-	if err := json.Unmarshal(raw, &doc, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(raw, &doc); err != nil {
 		// Malformed is not missing: a row that exists but no longer decodes
 		// must fail loudly instead of fingerprinting as a vanished composer,
 		// which would let a complete container parse replace the archived
@@ -352,10 +352,10 @@ func listCursorIDEComposerTokens(
 // separate call/result blocks, Cursor stores one tool invocation (input,
 // status, and output) inline on the assistant bubble that issued it.
 type cursorIDEToolFormerData struct {
-	ToolCallID string         `json:"toolCallId"`
-	Name       string         `json:"name"`
-	RawArgs    string         `json:"rawArgs"`
-	Result     jsontext.Value `json:"result,omitzero"`
+	ToolCallID jsonutil.StrictString `json:"toolCallId"`
+	Name       string                `json:"name"`
+	RawArgs    string                `json:"rawArgs"`
+	Result     jsontext.Value        `json:"result,omitzero"`
 }
 
 type cursorIDEBubble struct {
@@ -371,7 +371,7 @@ func cursorIDEToolResultText(v jsontext.Value) string {
 	}
 	if v.Kind() == '"' {
 		var text string
-		if err := json.Unmarshal(v, &text, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal(v, &text); err != nil {
 			return ""
 		}
 		return text
@@ -406,7 +406,7 @@ func loadCursorIDEBubble(
 		return nil, nil
 	}
 	var bubble cursorIDEBubble
-	if err := json.Unmarshal(raw, &bubble, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(raw, &bubble); err != nil {
 		// Malformed is not missing: silently skipping a stored bubble that
 		// no longer decodes would emit a truncated transcript that
 		// force-replaces the archived full one.
@@ -448,16 +448,16 @@ func cursorIDEMessageFromBubble(ordinal int, bubble cursorIDEBubble) (parser.Par
 		tfd := bubble.ToolFormerData
 		msg.HasToolUse = true
 		msg.ToolCalls = []parser.ParsedToolCall{{
-			ToolUseID: tfd.ToolCallID,
+			ToolUseID: string(tfd.ToolCallID),
 			ToolName:  tfd.Name,
 			Category:  parser.NormalizeToolCategory(tfd.Name),
-			InputJSON: tfd.RawArgs,
+			InputJSON: jsonutil.SanitizeRawJSON(jsontext.Value(tfd.RawArgs)),
 		}}
 		if text := cursorIDEToolResultText(tfd.Result); text != "" {
-			quoted, err := json.Marshal(text, jsontext.AllowInvalidUTF8(true))
+			quoted, err := jsonutil.Marshal(text)
 			if err == nil {
 				msg.ToolResults = []parser.ParsedToolResult{{
-					ToolUseID:     tfd.ToolCallID,
+					ToolUseID:     string(tfd.ToolCallID),
 					ContentLength: len(text),
 					ContentRaw:    string(quoted),
 				}}
@@ -529,7 +529,7 @@ func loadCursorIDEHeaderChunks(
 		var part []cursorIDEComposerHeader
 		if len(raw) == 0 {
 			incomplete = true
-		} else if err := json.Unmarshal(raw, &part, jsontext.AllowInvalidUTF8(true)); err != nil {
+		} else if err := jsonutil.Unmarshal(raw, &part); err != nil {
 			return nil, false, fmt.Errorf("decoding cursor IDE headers %s: %w", key, err)
 		} else if len(part) == 0 {
 			incomplete = true
@@ -580,7 +580,7 @@ func parseCursorIDEComposer(
 	}
 	cursorIDEComposerParses.Add(1)
 	var doc cursorIDEComposerDoc
-	if err := json.Unmarshal(raw, &doc, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(raw, &doc); err != nil {
 		// Malformed is not missing: a nil result would read as a clean
 		// no-session and retire the archived transcript.
 		return nil, fmt.Errorf(
@@ -606,7 +606,7 @@ func parseCursorIDEComposer(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		bubble, err := loadCursorIDEBubble(ctx, tx, composerID, header.BubbleID)
+		bubble, err := loadCursorIDEBubble(ctx, tx, composerID, string(header.BubbleID))
 		if err != nil {
 			return nil, err
 		}
@@ -643,7 +643,7 @@ func parseCursorIDEComposer(
 		// The bubble UUID is each message's stable identity; the engine's
 		// truncation guard compares it against the archived messages so a
 		// gap transcript can never drop archived content unnoticed.
-		msg.SourceUUID = header.BubbleID
+		msg.SourceUUID = string(header.BubbleID)
 		messages = append(messages, msg)
 	}
 	if len(messages) == 0 && !headerIncomplete {

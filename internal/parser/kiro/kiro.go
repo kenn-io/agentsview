@@ -2,8 +2,7 @@ package kiro
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -24,11 +24,11 @@ const (
 
 // kiroMeta holds fields from the companion .json metadata file.
 type kiroMeta struct {
-	SessionID string `json:"session_id"`
-	Cwd       string `json:"cwd"`
-	Title     string `json:"title"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	SessionID jsonutil.StrictString `json:"session_id"`
+	Cwd       string                `json:"cwd"`
+	Title     string                `json:"title"`
+	CreatedAt string                `json:"created_at"`
+	UpdatedAt string                `json:"updated_at"`
 }
 
 // discoverLegacyJSONL finds all .jsonl session files under a Kiro
@@ -36,6 +36,7 @@ type kiroMeta struct {
 // <sessionsDir>/<uuid>.jsonl  (with companion <uuid>.json)
 func (s kiroSourceSet) discoverLegacyJSONL(sessionsDir string) ([]parser.DiscoveredFile, error) {
 	var files []parser.DiscoveredFile
+	var strictErr error
 	for _, dir := range []string{sessionsDir, filepath.Join(sessionsDir, "cli")} {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -50,6 +51,14 @@ func (s kiroSourceSet) discoverLegacyJSONL(sessionsDir string) ([]parser.Discove
 			}
 			path := filepath.Join(dir, e.Name())
 			if _, err := loadKiroMetaStrict(path); err != nil {
+				if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+					strictErr = errors.Join(strictErr, parser.IncompleteDiscoveryError(
+						parser.AgentKiro,
+						"damaged Kiro legacy metadata for "+path,
+						err,
+					))
+					continue
+				}
 				return nil, err
 			}
 			regular, err := kiroRegularFileUnderRootChecked(sessionsDir, path)
@@ -65,7 +74,7 @@ func (s kiroSourceSet) discoverLegacyJSONL(sessionsDir string) ([]parser.Discove
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].Path < files[j].Path
 	})
-	return files, nil
+	return files, strictErr
 }
 
 // legacySourceFile locates a legacy Kiro JSONL session file by its raw
@@ -89,7 +98,7 @@ func (s kiroSourceSet) legacySourceFile(sessionsDir, rawID string) string {
 func KiroSessionIDFromPath(jsonlPath string) string {
 	if meta := loadKiroMeta(jsonlPath); meta != nil &&
 		meta.SessionID != "" {
-		return meta.SessionID
+		return string(meta.SessionID)
 	}
 	return strings.TrimSuffix(filepath.Base(jsonlPath), ".jsonl")
 }
@@ -111,7 +120,7 @@ func loadKiroMetaStrict(jsonlPath string) (*kiroMeta, error) {
 		return nil, fmt.Errorf("read Kiro legacy metadata %s: %w", jsonPath, err)
 	}
 	var m kiroMeta
-	if err := json.Unmarshal(data, &m, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("decode Kiro legacy metadata %s: %w", jsonPath, err)
 	}
 	return &m, nil
@@ -242,7 +251,7 @@ func (p *kiroProvider) parseLegacySessionContext(
 
 	if meta != nil {
 		if meta.SessionID != "" {
-			sessionID = meta.SessionID
+			sessionID = string(meta.SessionID)
 		}
 		cwd = meta.Cwd
 		if cwd != "" {
@@ -318,7 +327,7 @@ func readKiroCurrentMeta(roots []string, transcript string) (kiroCurrentMeta, er
 	if err != nil {
 		return meta, fmt.Errorf("read Kiro current metadata %s: %w", sidecar, err)
 	}
-	if err := json.Unmarshal(data, &meta, jsontext.AllowInvalidUTF8(true)); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return meta, fmt.Errorf("decode Kiro current metadata %s: %w", sidecar, err)
 	}
 	return meta, nil
@@ -435,7 +444,7 @@ func (p *kiroProvider) parseCurrentSessionContext(
 			if !isKiroSubagentID(subID) {
 				continue
 			}
-			input, err := json.Marshal(kiroSubagentInput{SubagentType: payload.Get("subAgentName").Str, Description: payload.Get("explanation").Str, Prompt: payload.Get("prompt").Str})
+			input, err := jsonutil.Marshal(kiroSubagentInput{SubagentType: payload.Get("subAgentName").Str, Description: payload.Get("explanation").Str, Prompt: payload.Get("prompt").Str})
 			if err != nil {
 				return nil, nil, fmt.Errorf("encode Kiro subagent input in %s: %w", path, err)
 			}

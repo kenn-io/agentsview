@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
 	"os"
 	"regexp"
@@ -15,7 +14,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
-
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -390,7 +389,7 @@ func applyUsage(message *parser.ParsedMessage, usage gjson.Result) {
 	output := int(usage.Get("output_tokens").Int())
 	cacheRead := detailTokens(usage.Get("input_token_details"), "cache_read")
 	cacheWrite := detailTokens(usage.Get("input_token_details"), "cache_creation")
-	encoded, err := json.Marshal(struct {
+	encoded, err := jsonutil.Marshal(struct {
 		Input      int `json:"input_tokens"`
 		Output     int `json:"output_tokens"`
 		Reasoning  int `json:"reasoning_tokens"`

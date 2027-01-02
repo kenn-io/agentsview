@@ -2,11 +2,12 @@ package signals
 
 import (
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"errors"
 	"io"
 	"slices"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 type ResultContentEvidence struct {
@@ -106,7 +107,7 @@ func isImageOnlyJSON(content string) bool {
 		if content[len(content)-1] != ']' {
 			return false
 		}
-		dec := jsontext.NewDecoder(strings.NewReader(content))
+		dec := jsonutil.NewDecoder(strings.NewReader(content))
 		tok, err := dec.ReadToken()
 		if err != nil || tok.Kind() != '[' {
 			return false
@@ -137,7 +138,7 @@ func isImageOnlyJSON(content string) bool {
 		if content[len(content)-1] != '}' {
 			return false
 		}
-		dec := jsontext.NewDecoder(strings.NewReader(content))
+		dec := jsonutil.NewDecoder(strings.NewReader(content))
 		raw, err := dec.ReadValue()
 		if err != nil {
 			return false
@@ -155,12 +156,12 @@ func isImageOnlyJSON(content string) bool {
 
 func classifyResultBlock(raw jsontext.Value) (image, text, ok bool) {
 	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+	if err := jsonutil.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return false, false, false
 	}
 	var kind string
 	if value, found := fields["type"]; found {
-		if err := json.Unmarshal(value, &kind); err != nil {
+		if err := jsonutil.Unmarshal(value, &kind); err != nil {
 			return false, false, false
 		}
 	}
@@ -170,7 +171,7 @@ func classifyResultBlock(raw jsontext.Value) (image, text, ok bool) {
 	case "input_text", "output_text", "text":
 		var value string
 		if rawText, found := fields["text"]; found {
-			if err := json.Unmarshal(rawText, &value); err != nil {
+			if err := jsonutil.Unmarshal(rawText, &value); err != nil {
 				return false, false, false
 			}
 		}

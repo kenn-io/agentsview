@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"hash"
@@ -16,6 +15,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -75,17 +75,17 @@ type shelleyLLMMessage struct {
 
 // shelleyContent mirrors the serialized llm.Content block.
 type shelleyContent struct {
-	ID         string           `json:"ID"`
-	Type       int              `json:"Type"`
-	Text       string           `json:"Text"`
-	Thinking   string           `json:"Thinking"`
-	ToolName   string           `json:"ToolName"`
-	ToolInput  jsontext.Value   `json:"ToolInput"`
-	ToolUseID  string           `json:"ToolUseID"`
-	ToolError  bool             `json:"ToolError"`
-	ToolResult []shelleyContent `json:"ToolResult"`
-	Title      string           `json:"Title"`
-	URL        string           `json:"URL"`
+	ID         jsonutil.StrictString `json:"ID"`
+	Type       int                   `json:"Type"`
+	Text       string                `json:"Text"`
+	Thinking   string                `json:"Thinking"`
+	ToolName   string                `json:"ToolName"`
+	ToolInput  jsontext.Value        `json:"ToolInput"`
+	ToolUseID  jsonutil.StrictString `json:"ToolUseID"`
+	ToolError  bool                  `json:"ToolError"`
+	ToolResult []shelleyContent      `json:"ToolResult"`
+	Title      string                `json:"Title"`
+	URL        string                `json:"URL"`
 }
 
 // shelleyUsage mirrors the serialized llm.Usage stored in
@@ -516,7 +516,10 @@ func loadShelleyMessages(ctx context.Context,
 		// ListShelleyConversationMetas does, so the stored fingerprint
 		// matches the meta skip query; a mismatch would re-parse forever.
 		shelleyDigestMessage(h, r)
-		msg, ok, rowMalformed := decodeShelleyMessage(r, conv.model)
+		msg, ok, rowMalformed, err := decodeShelleyMessage(r, conv.model)
+		if err != nil {
+			return nil, "", 0, fmt.Errorf("decoding shelley message %d for %s: %w", r.sequenceID, conv.conversationID, err)
+		}
 		if rowMalformed {
 			malformed++
 		}
@@ -532,10 +535,12 @@ func loadShelleyMessages(ctx context.Context,
 
 // decodeShelleyMessage reports malformed when the row's llm_data or
 // usage_data, or the user_data it falls back to, does not decode. The row may
-// still yield a message from its other fields.
+// still yield a message from its other fields, except when strict identifier
+// decoding fails (jsonutil.ErrInvalidStrictString), which is returned as an
+// error so container sync can preserve the archived conversation.
 func decodeShelleyMessage(
 	r shelleyMessageRow, convModel string,
-) (msg parser.ParsedMessage, ok bool, malformed bool) {
+) (msg parser.ParsedMessage, ok bool, malformed bool, err error) {
 	var role parser.RoleType
 	isSystem := false
 	switch r.msgType {
@@ -558,7 +563,10 @@ func decodeShelleyMessage(
 
 	if r.llmData != "" {
 		var llm shelleyLLMMessage
-		if err := json.Unmarshal([]byte(r.llmData), &llm); err != nil {
+		if err := jsonutil.Unmarshal([]byte(r.llmData), &llm); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return parser.ParsedMessage{}, false, true, err
+			}
 			malformed = true
 		} else {
 			for _, c := range llm.Content {
@@ -576,7 +584,7 @@ func decodeShelleyMessage(
 				case shelleyContentToolUse, shelleyContentServerToolUse:
 					if c.ToolName != "" {
 						toolCalls = append(toolCalls, parser.ParsedToolCall{
-							ToolUseID: c.ID,
+							ToolUseID: string(c.ID),
 							ToolName:  c.ToolName,
 							Category:  parser.NormalizeToolCategory(c.ToolName),
 							InputJSON: shelleyToolInput(c.ToolInput),
@@ -585,7 +593,7 @@ func decodeShelleyMessage(
 				case shelleyContentToolResult, shelleyContentWebSearchToolResult:
 					text := shelleyToolResultText(c.ToolResult)
 					toolResults = append(toolResults, parser.ParsedToolResult{
-						ToolUseID:     c.ToolUseID,
+						ToolUseID:     string(c.ToolUseID),
 						ContentRaw:    stringutil.QuoteJSON(text),
 						ContentLength: len(text),
 					})
@@ -604,7 +612,7 @@ func decodeShelleyMessage(
 	// User-typed text may live only in user_data for some message types.
 	if content == "" && len(toolCalls) == 0 && len(toolResults) == 0 {
 		content = shelleyUserDataText(r.userData)
-		if r.userData != "" && !jsontext.Value(r.userData).IsValid() {
+		if r.userData != "" && !jsonutil.IsValid([]byte(r.userData)) {
 			malformed = true
 		}
 	}
@@ -628,7 +636,10 @@ func decodeShelleyMessage(
 	// as type="error"), and applyShelleyUsage no-ops on the all-zero
 	// usage blobs Shelley writes for user/tool messages.
 	if r.usageData != "" {
-		if applyShelleyUsage(&msg, r.usageData, convModel) != nil {
+		if err := applyShelleyUsage(&msg, r.usageData, convModel); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return parser.ParsedMessage{}, false, true, err
+			}
 			malformed = true
 		}
 	}
@@ -636,17 +647,17 @@ func decodeShelleyMessage(
 		len(toolCalls) == 0 && len(toolResults) == 0 {
 		if _, charged := msg.RecordedCost(); !msg.HasContextTokens &&
 			!msg.HasOutputTokens && !charged {
-			return parser.ParsedMessage{}, false, malformed
+			return parser.ParsedMessage{}, false, malformed, nil
 		}
 		msg.IsSystem = true
 	}
-	return msg, true, malformed
+	return msg, true, malformed, nil
 }
 
 // shelleyToolInput returns the raw tool input JSON, normalizing the
 // absent/null cases to an empty string.
 func shelleyToolInput(raw jsontext.Value) string {
-	s := strings.TrimSpace(string(raw))
+	s := jsonutil.SanitizeRawJSON(raw)
 	if s == "" || s == "null" {
 		return ""
 	}
@@ -689,7 +700,7 @@ func shelleyUserDataText(userData string) string {
 		return ""
 	}
 	var raw any
-	if err := json.Unmarshal([]byte(userData), &raw); err != nil {
+	if err := jsonutil.Unmarshal([]byte(userData), &raw); err != nil {
 		return ""
 	}
 	switch v := raw.(type) {
@@ -709,7 +720,7 @@ func shelleyUserDataText(userData string) string {
 // usage shape, so the caller can count the row as malformed.
 func applyShelleyUsage(msg *parser.ParsedMessage, usageData, convModel string) error {
 	var u shelleyUsage
-	if err := json.Unmarshal([]byte(usageData), &u); err != nil {
+	if err := jsonutil.Unmarshal([]byte(usageData), &u); err != nil {
 		return err
 	}
 	context := shelleyTokenCount(u.InputTokens) +
@@ -761,7 +772,7 @@ func shelleyTokenCount(n jsontext.Value) int {
 	}
 	raw := string(n)
 	if n.Kind() == jsontext.KindString {
-		if err := json.Unmarshal(n, &raw); err != nil {
+		if err := jsonutil.Unmarshal(n, &raw); err != nil {
 			return 0
 		}
 	}

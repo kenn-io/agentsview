@@ -1648,9 +1648,10 @@ func TestOmnigentUsageEventsTrackCostPresence(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			events := omnigentUsageEvents(
+			events, err := omnigentUsageEvents(
 				"omnigent:s1", "fallback", []byte(tc.payload),
 			)
+			require.NoError(t, err)
 			require.Len(t, events, 1)
 			assert.Equal(t, tc.model, events[0].Model)
 			assert.Equal(t, 10, events[0].InputTokens)
@@ -1667,7 +1668,7 @@ func TestOmnigentUsageEventsTrackCostPresence(t *testing.T) {
 
 func TestOmnigentUsageEventsAllocateAggregateCostAcrossModels(t *testing.T) {
 	t.Parallel()
-	events := omnigentUsageEvents(
+	events, err := omnigentUsageEvents(
 		"omnigent:s1",
 		"fallback",
 		[]byte(`{
@@ -1678,6 +1679,7 @@ func TestOmnigentUsageEventsAllocateAggregateCostAcrossModels(t *testing.T) {
 			}
 		}`),
 	)
+	require.NoError(t, err)
 
 	require.Len(t, events, 2)
 	assert.Equal(t, "large", events[0].Model)
@@ -1693,7 +1695,7 @@ func TestOmnigentUsageEventsAllocateAggregateCostAcrossModels(t *testing.T) {
 
 func TestOmnigentUsageEventsAllocateAggregateRemainder(t *testing.T) {
 	t.Parallel()
-	events := omnigentUsageEvents(
+	events, err := omnigentUsageEvents(
 		"omnigent:s1",
 		"fallback",
 		[]byte(`{
@@ -1708,6 +1710,7 @@ func TestOmnigentUsageEventsAllocateAggregateRemainder(t *testing.T) {
 			}
 		}`),
 	)
+	require.NoError(t, err)
 
 	require.Len(t, events, 2)
 	assert.Equal(t, "priced", events[0].Model)
@@ -1837,7 +1840,8 @@ func TestOmnigentUsageEventsKeepCacheTokens(t *testing.T) {
 		"session": `{` + counts + `}`,
 		"model":   `{` + counts + `,"by_model":{"fallback":{` + counts + `}}}`,
 	} {
-		events := omnigentUsageEvents("omnigent:s1", "fallback", []byte(payload))
+		events, err := omnigentUsageEvents("omnigent:s1", "fallback", []byte(payload))
+		require.NoError(t, err, name)
 		require.Len(t, events, 1, name)
 		assert.Equal(t, 3000, events[0].InputTokens, name)
 		assert.Equal(t, 2000, events[0].OutputTokens, name)

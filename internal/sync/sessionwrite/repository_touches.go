@@ -3,7 +3,6 @@ package sessionwrite
 import (
 	"cmp"
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codemode"
 )
@@ -182,7 +182,7 @@ func repositoryTouchLocations(sessionCwd string, call db.ToolCall) []string {
 
 func repositoryTouchTargets(sessionCwd string, call db.ToolCall, shell func(string, string)) []repositoryTouchLocation {
 	var fields map[string]any
-	_ = json.Unmarshal([]byte(call.InputJSON), &fields)
+	_ = jsonutil.Unmarshal([]byte(call.InputJSON), &fields)
 	if len(fields) == 0 && call.FilePath == "" {
 		if call.ToolName == "apply_patch" && call.InputJSON != "" {
 			return patchedFileTouchTargets(sessionCwd, call.InputJSON)

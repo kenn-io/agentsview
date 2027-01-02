@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding"
 	"encoding/hex"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"hash"
@@ -20,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -2307,7 +2307,7 @@ func cacheHermesMemberCore(
 	if err != nil {
 		return nil //nolint:nilerr // Failure to build the optional checkpoint forces full parsing next time.
 	}
-	payload, err := json.Marshal(hermesMemberFingerprintCore{
+	payload, err := jsonutil.Marshal(hermesMemberFingerprintCore{
 		HashState: state, CandidatePaths: candidatePaths, Token: token,
 	})
 	if err != nil {
@@ -2331,7 +2331,7 @@ func cachedHermesMemberCore(
 		return nil, nil, "", false
 	}
 	var core hermesMemberFingerprintCore
-	if err := json.Unmarshal([]byte(value), &core); err != nil {
+	if err := jsonutil.Unmarshal([]byte(value), &core); err != nil {
 		return nil, nil, "", false
 	}
 	h := sha256.New()
@@ -2377,7 +2377,7 @@ func addHermesStateSessionFingerprint(
 	); err != nil {
 		return err
 	}
-	if err := json.MarshalWrite(h, ss.modelUsage); err != nil {
+	if err := jsonutil.MarshalWrite(h, ss.modelUsage); err != nil {
 		return err
 	}
 	for _, hm := range messages {

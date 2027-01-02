@@ -2,6 +2,7 @@ package workbuddy
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -240,9 +242,9 @@ func workBuddyContentText(content gjson.Result) string {
 
 func workBuddyInputJSON(arguments gjson.Result) string {
 	if arguments.Type == gjson.String {
-		return arguments.Str
+		return jsonutil.SanitizeRawJSON(jsontext.Value(arguments.Str))
 	}
-	return arguments.Raw
+	return jsonutil.SanitizeRawJSON(jsontext.Value(arguments.Raw))
 }
 
 func workBuddyResultRaw(output gjson.Result) string {
@@ -313,7 +315,7 @@ func applyWorkBuddyUsage(msg *parser.ParsedMessage, root gjson.Result) {
 	if reasoningField.Exists() {
 		normalized["reasoning_tokens"] = reasoning
 	}
-	j, err := json.Marshal(normalized, json.Deterministic(true))
+	j, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}

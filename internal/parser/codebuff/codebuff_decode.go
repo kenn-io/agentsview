@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/kit/textcut"
 )
@@ -19,9 +20,9 @@ import (
 // declared, so decoded messages stay small even though each AI message's
 // metadata.runState embeds the full project context.
 type codebuffWireMessage struct {
-	ID      string `json:"id"`
-	Variant string `json:"variant"`
-	Content string `json:"content"`
+	ID      jsonutil.StrictString `json:"id"`
+	Variant string                `json:"variant"`
+	Content string                `json:"content"`
 	// Timestamp is a locale-formatted hour and minute; the date comes from
 	// the session directory (see parseCodebuffTimestamp).
 	Timestamp string `json:"timestamp"`
@@ -110,21 +111,21 @@ type codebuffWireBlock struct {
 	Filename string `json:"filename"`
 
 	// tool
-	ToolName   string         `json:"toolName"`
-	ToolCallID string         `json:"toolCallId"`
-	Input      jsontext.Value `json:"input"`
-	Output     jsontext.Value `json:"output"`
+	ToolName   string                `json:"toolName"`
+	ToolCallID jsonutil.StrictString `json:"toolCallId"`
+	Input      jsontext.Value        `json:"input"`
+	Output     jsontext.Value        `json:"output"`
 
 	// agent
 	AgentType string `json:"agentType"`
 	AgentName string `json:"agentName"`
 	// AgentID is required and unique within a transcript upstream
 	// (cli/src/types/chat.ts).
-	AgentID       string              `json:"agentId"`
-	Status        string              `json:"status"`
-	Params        jsontext.Value      `json:"params"`
-	InitialPrompt string              `json:"initialPrompt"`
-	Blocks        []codebuffWireBlock `json:"blocks"`
+	AgentID       jsonutil.StrictString `json:"agentId"`
+	Status        string                `json:"status"`
+	Params        jsontext.Value        `json:"params"`
+	InitialPrompt string                `json:"initialPrompt"`
+	Blocks        []codebuffWireBlock   `json:"blocks"`
 
 	// mode-divider
 	Mode string `json:"mode"`
@@ -153,8 +154,8 @@ type codebuffWireConsent struct {
 }
 
 type codebuffWireAgentEntry struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"displayName"`
+	ID          jsonutil.StrictString `json:"id"`
+	DisplayName string                `json:"displayName"`
 }
 
 type codebuffWireQuestion struct {
@@ -253,12 +254,12 @@ func codebuffSubagentKey(agentID string) string {
 func (s *codebuffSubagentSink) collect(
 	b *codebuffWireBlock, ts time.Time, parentID string,
 ) (string, error) {
-	id := s.allocate(b.AgentID)
+	id := s.allocate(string(b.AgentID))
 	idx := len(s.out)
 	s.out = append(s.out, codebuffSubagent{
 		ID:        id,
 		ParentID:  parentID,
-		AgentID:   b.AgentID,
+		AgentID:   string(b.AgentID),
 		AgentType: b.AgentType,
 		AgentName: b.AgentName,
 		Timestamp: ts,
@@ -297,7 +298,7 @@ func (s *codebuffSubagentSink) collect(
 func decodeCodebuffMessages(
 	r io.Reader, sessionDate time.Time, sessionID string,
 ) (codebuffTranscript, error) {
-	dec := jsontext.NewDecoder(r)
+	dec := jsonutil.NewDecoder(r)
 	subs := newCodebuffSubagentSink(sessionID)
 
 	tok, err := dec.ReadToken()
@@ -324,11 +325,14 @@ func decodeCodebuffMessages(
 
 	for dec.PeekKind() != jsontext.KindEndArray {
 		var raw jsontext.Value
-		if err := json.UnmarshalDecode(dec, &raw); err != nil {
+		if err := jsonutil.UnmarshalDecode(dec, &raw); err != nil {
 			return codebuffTranscript{}, fmt.Errorf("decode chat-messages: %w", err)
 		}
 		var m codebuffWireMessage
-		if err := json.Unmarshal(raw, &m); err != nil {
+		if err := jsonutil.Unmarshal(raw, &m); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return codebuffTranscript{}, fmt.Errorf("decode chat-messages: %w", err)
+			}
 			// A valid element that is not a message object is skipped.
 			continue
 		}
@@ -535,7 +539,7 @@ func appendCodebuffWireMessage(
 		// An AI message is a billing turn even when nothing rendered.
 		if len(m.Credits) > 0 {
 			t.TurnFacts = append(t.TurnFacts, codebuffTurnFact{
-				MessageID:  m.ID,
+				MessageID:  string(m.ID),
 				Ordinal:    firstOrdinal,
 				Timestamp:  ts,
 				CreditsRaw: strings.TrimSpace(string(m.Credits)),
@@ -821,7 +825,7 @@ func codebuffBlockMessages(
 			}
 			if len(block.Params) > 0 && string(block.Params) != "null" {
 				var v any
-				if err := json.Unmarshal(block.Params, &v); err == nil {
+				if err := jsonutil.Unmarshal(block.Params, &v); err == nil {
 					inputParts["params"] = v
 				}
 			}
@@ -839,7 +843,7 @@ func codebuffBlockMessages(
 			}
 			inputParts["status"] = status
 
-			inputJSON, err := json.Marshal(inputParts, json.Deterministic(true))
+			inputJSON, err := jsonutil.Marshal(inputParts, json.Deterministic(true))
 			if err != nil {
 				return nil, fmt.Errorf("encode agent block input: %w", err)
 			}
@@ -849,7 +853,7 @@ func codebuffBlockMessages(
 			}
 
 			tc := parser.ParsedToolCall{
-				ToolUseID:         block.AgentID,
+				ToolUseID:         string(block.AgentID),
 				ToolName:          block.AgentType,
 				Category:          "Task",
 				InputJSON:         string(inputJSON),
@@ -860,10 +864,10 @@ func codebuffBlockMessages(
 			// The subagent's final answer is the Task call's single result,
 			// so result-content blocking for Task applies to it.
 			if block.Content != "" {
-				quoted, err := json.Marshal(block.Content)
+				quoted, err := jsonutil.Marshal(block.Content)
 				if err == nil {
 					toolResults = append(toolResults, parser.ParsedToolResult{
-						ToolUseID:     block.AgentID,
+						ToolUseID:     string(block.AgentID),
 						ContentRaw:    string(quoted),
 						ContentLength: len(block.Content),
 					})
@@ -940,7 +944,7 @@ func codebuffBlockMessages(
 				if a.DisplayName != "" {
 					names = append(names, a.DisplayName)
 				} else {
-					names = append(names, a.ID)
+					names = append(names, string(a.ID))
 				}
 			}
 			if len(names) > 0 {
@@ -979,10 +983,10 @@ func parseCodebuffWireToolCall(b *codebuffWireBlock) *parser.ParsedToolCall {
 	}
 	inputJSON := ""
 	if len(b.Input) > 0 && string(b.Input) != "null" {
-		inputJSON = string(b.Input)
+		inputJSON = jsonutil.SanitizeRawJSON(b.Input)
 	}
 	return &parser.ParsedToolCall{
-		ToolUseID: b.ToolCallID,
+		ToolUseID: string(b.ToolCallID),
 		ToolName:  b.ToolName,
 		Category:  parser.NormalizeToolCategory(b.ToolName),
 		InputJSON: inputJSON,

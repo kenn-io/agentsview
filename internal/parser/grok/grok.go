@@ -2,7 +2,6 @@ package grok
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/url"
@@ -14,7 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
-
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -268,7 +267,7 @@ func parseGrokPromptContext(path string) (grokPromptContext, error) {
 		return grokPromptContext{}, fmt.Errorf("read %s: %w", path, err)
 	}
 	var context grokPromptContext
-	if err := json.Unmarshal(data, &context); err != nil {
+	if err := jsonutil.Unmarshal(data, &context); err != nil {
 		return grokPromptContext{}, fmt.Errorf("decode %s: %w", path, err)
 	}
 	return context, nil

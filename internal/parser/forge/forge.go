@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -465,7 +466,7 @@ func forgeUsageJSON(usage gjson.Result) ([]byte, int, int, bool, bool, error) {
 	if completion.Exists() {
 		payload["output_tokens"] = int(completion.Int())
 	}
-	raw, err := json.Marshal(payload, json.Deterministic(true))
+	raw, err := jsonutil.Marshal(payload, json.Deterministic(true))
 	if err != nil {
 		return nil, 0, 0, false, false, fmt.Errorf("encode forge token usage: %w", err)
 	}

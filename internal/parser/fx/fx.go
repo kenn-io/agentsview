@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -575,7 +576,7 @@ func fxAppendEvent(messages *[]parser.ParsedMessage, event *fxEvent, timestamp t
 		call := event.ToolCall
 		tool := parser.ParsedToolCall{
 			ToolUseID: call.ID, ToolName: call.Name,
-			InputJSON: call.Arguments,
+			InputJSON: jsonutil.SanitizeRawJSON(jsontext.Value(call.Arguments)),
 			Category:  parser.NormalizeToolCategory(call.Name),
 		}
 		if tool.ToolName == "skill" {

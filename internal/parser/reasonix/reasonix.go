@@ -3,7 +3,6 @@ package reasonix
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -13,36 +12,37 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 // reasonixMessage represents a single line in a Reasonix JSONL
 // transcript.
 type reasonixMessage struct {
-	CreatedAt        int64              `json:"createdAt"`
-	Role             string             `json:"role"`
-	Content          string             `json:"content"`
-	ReasoningContent string             `json:"reasoning_content"`
-	ToolCalls        []reasonixToolCall `json:"tool_calls"`
-	ToolCallID       string             `json:"tool_call_id"`
+	CreatedAt        int64                 `json:"createdAt"`
+	Role             string                `json:"role"`
+	Content          string                `json:"content"`
+	ReasoningContent string                `json:"reasoning_content"`
+	ToolCalls        []reasonixToolCall    `json:"tool_calls"`
+	ToolCallID       jsonutil.StrictString `json:"tool_call_id"`
 }
 
 // reasonixToolCall represents a tool call in a Reasonix message.
 type reasonixToolCall struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Arguments string `json:"arguments"`
+	ID        jsonutil.StrictString `json:"id"`
+	Name      string                `json:"name"`
+	Arguments string                `json:"arguments"`
 }
 
 // reasonixMetadata represents the .jsonl.meta sidecar file format.
 type reasonixMetadata struct {
-	ID            string `json:"id"`
-	CreatedAt     string `json:"created_at"`
-	UpdatedAt     string `json:"updated_at"`
-	Scope         string `json:"scope"`
-	WorkspaceRoot string `json:"workspace_root"`
-	TopicTitle    string `json:"topic_title"`
-	Model         string `json:"model"`
+	ID            jsonutil.StrictString `json:"id"`
+	CreatedAt     string                `json:"created_at"`
+	UpdatedAt     string                `json:"updated_at"`
+	Scope         string                `json:"scope"`
+	WorkspaceRoot string                `json:"workspace_root"`
+	TopicTitle    string                `json:"topic_title"`
+	Model         string                `json:"model"`
 }
 
 // reasonixSessionBuilder accumulates state while scanning a
@@ -64,8 +64,11 @@ func newReasonixSessionBuilder() *reasonixSessionBuilder {
 // processLine handles a single non-empty, valid JSON line.
 func (b *reasonixSessionBuilder) processLine(line string) error {
 	var msg reasonixMessage
-	if err := json.Unmarshal([]byte(line), &msg); err != nil {
-		return nil //nolint:nilerr // Malformed provider records are skipped without discarding the transcript.
+	if err := jsonutil.Unmarshal([]byte(line), &msg); err != nil {
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return err
+		}
+		return nil
 	}
 
 	return b.processMessage(msg, time.Time{})
@@ -114,10 +117,10 @@ func (b *reasonixSessionBuilder) processMessage(msg reasonixMessage, timestamp t
 	var toolCalls []parser.ParsedToolCall
 	for _, tc := range msg.ToolCalls {
 		toolCalls = append(toolCalls, parser.ParsedToolCall{
-			ToolUseID: tc.ID,
+			ToolUseID: string(tc.ID),
 			ToolName:  tc.Name,
 			Category:  parser.NormalizeToolCategory(tc.Name),
-			InputJSON: tc.Arguments,
+			InputJSON: jsonutil.SanitizeRawJSON(jsontext.Value(tc.Arguments)),
 		})
 	}
 
@@ -157,7 +160,7 @@ func (b *reasonixSessionBuilder) processToolResult(
 	}
 
 	content := msg.Content
-	quoted, err := json.Marshal(content)
+	quoted, err := jsonutil.Marshal(content)
 	if err != nil {
 		return nil //nolint:nilerr // Malformed provider records are skipped without discarding the transcript.
 	}
@@ -169,7 +172,7 @@ func (b *reasonixSessionBuilder) processToolResult(
 		Content:       "",
 		ContentLength: len(content),
 		ToolResults: []parser.ParsedToolResult{{
-			ToolUseID:     msg.ToolCallID,
+			ToolUseID:     string(msg.ToolCallID),
 			ContentRaw:    string(quoted),
 			ContentLength: len(content),
 		}},
@@ -194,7 +197,7 @@ func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) 
 		return false, err
 	}
 	defer f.Close()
-	dec := jsontext.NewDecoder(ctxio.Reader{Context: ctx, Reader: f})
+	dec := jsonutil.NewDecoder(ctxio.Reader{Context: ctx, Reader: f})
 	count := 0
 	replayed := false
 	for {
@@ -205,11 +208,14 @@ func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) 
 			Index     int               `json:"message_index"`
 			Messages  []reasonixMessage `json:"messages"`
 		}
-		err := json.UnmarshalDecode(dec, &event)
+		err := jsonutil.UnmarshalDecode(dec, &event)
 		if event.Schema > 5 {
 			return false, fmt.Errorf("%s: unsupported Reasonix event schema %d", path, event.Schema)
 		}
 		if err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return false, err
+			}
 			if _, ok := errors.AsType[*os.PathError](err); ok {
 				return false, err
 			}
@@ -315,7 +321,9 @@ func parseReasonixSession(
 		defer parser.ReleaseLineReader(lr)
 		for line, ok := lr.Next(); ok; line, ok = lr.Next() {
 			if line != "" {
-				_ = b.processLine(line)
+				if err := b.processLine(line); err != nil {
+					return nil, nil, nil, fmt.Errorf("parsing reasonix %s: %w", path, err)
+				}
 			}
 		}
 		if err := lr.Err(); err != nil {
@@ -408,7 +416,7 @@ func loadReasonixMetadata(transcriptPath string) (*reasonixMetadata, error) {
 	}
 
 	var meta reasonixMetadata
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return nil, fmt.Errorf("parse reasonix metadata %s: %w", metaPath, err)
 	}
 

@@ -2,7 +2,6 @@ package codex
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -315,7 +315,7 @@ func (p *codexProvider) DecodeActivityHint(line []byte) (parser.ActivityHint, bo
 		SessionID string `json:"session_id"`
 		Timestamp int64  `json:"ts"`
 	}
-	if json.Unmarshal(line, &row) != nil ||
+	if jsonutil.Unmarshal(line, &row) != nil ||
 		!isCodexHistorySessionID(row.SessionID) ||
 		row.Timestamp <= 0 {
 		return parser.ActivityHint{}, false

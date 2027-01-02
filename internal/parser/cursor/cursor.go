@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -468,7 +469,7 @@ func cursorLineIndent(line string) int {
 }
 
 func marshalCursorToolParams(params map[string]string) string {
-	data, err := json.Marshal(params, json.Deterministic(true))
+	data, err := jsonutil.Marshal(params, json.Deterministic(true))
 	if err != nil {
 		return ""
 	}

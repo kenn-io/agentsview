@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -33,7 +34,7 @@ func NewCursorIDEProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 				sourceset.WithChangedPathClassifier(cursorIDEClassifyPath),
 				sourceset.WithMemberLookup(cursorIDEFindMember),
 				sourceset.WithContextFingerprint(cursorIDEFingerprintSource),
-				sourceset.WithContextContainerParseEach(cursorIDEParseContainerEach),
+				sourceset.WithContextContainerParseEachOutcome(cursorIDEParseContainerEach),
 				sourceset.WithContextMemberParse(cursorIDEParseMember),
 				sourceset.WithMemberPresence(cursorIDEMemberPresent),
 				sourceset.WithBatchMemberPresence(cursorIDEBatchMemberPresent),
@@ -300,45 +301,68 @@ func cursorIDEParseMember(
 }
 
 // cursorIDEParseContainerEach yields each composer as it is parsed, so the
-// provider holds one transcript at a time.
+// provider holds one transcript at a time. Composers that fail strict
+// identifier decoding are reported as per-session SourceErrors with
+// ResultSetComplete=false so clean siblings still sync while already-archived
+// damaged composers stay present and surface a failure.
 func cursorIDEParseContainerEach(
 	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
 	yield func(parser.ParseResult) error,
-) error {
+) (parser.ParseOutcome, error) {
 	dbInfo, err := os.Stat(src.Container)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil
+			return parser.ParseOutcome{}, nil
 		}
-		return err
+		return parser.ParseOutcome{}, err
 	}
 	conn, err := openCursorIDEDB(src.Container)
 	if err != nil {
-		return err
+		return parser.ParseOutcome{}, err
 	}
 	defer conn.Close()
 	ids, err := listCursorIDEComposerIDs(ctx, conn)
 	if err != nil {
-		return err
+		return parser.ParseOutcome{}, err
 	}
+	var sourceErrors []parser.SourceError
+	yielded := 0
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
-			return err
+			return parser.ParseOutcome{}, err
 		}
 		result, err := parseCursorIDEComposer(
 			ctx, conn, src.Container, id, req.Machine, dbInfo,
 		)
 		if err != nil {
-			return err
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				virtualPath := parser.VirtualSourcePath(src.Container, id)
+				sourceErrors = append(sourceErrors, parser.SourceError{
+					SourceKey:   virtualPath,
+					DisplayPath: virtualPath,
+					SessionID:   "cursor-ide:" + id,
+					Err:         err,
+				})
+				continue
+			}
+			return parser.ParseOutcome{}, err
 		}
 		if result == nil {
 			continue
 		}
 		if err := yield(*result); err != nil {
-			return err
+			return parser.ParseOutcome{}, err
 		}
+		yielded++
 	}
-	return nil
+	if yielded == 0 && len(sourceErrors) == 0 {
+		return parser.ParseOutcome{}, nil
+	}
+	return parser.ParseOutcome{
+		SourceErrors:      sourceErrors,
+		ResultSetComplete: len(sourceErrors) == 0,
+		ForceReplace:      true,
+	}, nil
 }
 
 // parseCursorIDEVirtualPath splits a Cursor IDE virtual source path into its
@@ -360,6 +384,7 @@ func cursorIDEProviderCapabilities() parser.Capabilities {
 		parser.CapabilitySupported,
 		parser.CapabilitySupported,
 	)
+	source.PerSessionErrors = parser.CapabilitySupported
 	source.PersistentArchive = parser.CapabilitySupported
 	// Watcher events parse only composers whose document changed; PeriodicReconcile catches the rest.
 	source.StoredMemberFreshnessListing = parser.CapabilitySupported

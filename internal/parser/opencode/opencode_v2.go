@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -230,14 +231,14 @@ func openCodeV2AggregateSQL(format openCodeProjectionFormat, partRows, single bo
 }
 
 type openCodeV2Message struct {
-	Text    string         `json:"text"`
-	Summary string         `json:"summary"`
-	Command string         `json:"command"`
-	Output  jsontext.Value `json:"output"`
-	CallID  string         `json:"callID"`
-	ShellID string         `json:"shellID"`
-	Exit    int            `json:"exit"`
-	Status  string         `json:"status"`
+	Text    string                `json:"text"`
+	Summary string                `json:"summary"`
+	Command string                `json:"command"`
+	Output  jsontext.Value        `json:"output"`
+	CallID  jsonutil.StrictString `json:"callID"`
+	ShellID jsonutil.StrictString `json:"shellID"`
+	Exit    int                   `json:"exit"`
+	Status  string                `json:"status"`
 	Files   []struct {
 		Name string `json:"name"`
 		MIME string `json:"mime"`
@@ -257,11 +258,11 @@ type openCodeV2Time struct {
 }
 
 type openCodeV2Content struct {
-	Type  string         `json:"type"`
-	ID    string         `json:"id"`
-	Text  string         `json:"text"`
-	Name  string         `json:"name"`
-	Time  openCodeV2Time `json:"time"`
+	Type  string                `json:"type"`
+	ID    jsonutil.StrictString `json:"id"`
+	Text  string                `json:"text"`
+	Name  string                `json:"name"`
+	Time  openCodeV2Time        `json:"time"`
 	State struct {
 		Structured jsontext.Value `json:"structured"`
 		Metadata   jsontext.Value `json:"metadata"`
@@ -297,7 +298,7 @@ func loadOpenCodeV2Parts(ctx context.Context, db *sql.DB, sessionID string, hash
 		}
 		fmt.Fprintf(hash, "part\x00%s\x00%d\x00%s\x00", messageID, ordinal, raw)
 		var item openCodeV2Content
-		if err := json.Unmarshal([]byte(raw), &item, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal([]byte(raw), &item); err != nil {
 			return nil, fmt.Errorf("decoding opencode v2 part %s/%d: %w", messageID, ordinal, err)
 		}
 		parts[messageID] = append(parts[messageID], item)
@@ -334,7 +335,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 		present = true
 		fmt.Fprintf(hash, "%s\x00%s\x00%d\x00%s\x00", id, kind, created, raw)
 		var data openCodeV2Message
-		if err := json.Unmarshal([]byte(raw), &data, jsontext.AllowInvalidUTF8(true)); err != nil {
+		if err := jsonutil.Unmarshal([]byte(raw), &data); err != nil {
 			return nil, true, "", fmt.Errorf("decoding opencode v2 message %s: %w", id, err)
 		}
 		pm := parser.ParsedMessage{Ordinal: len(parsed), Timestamp: parser.MillisToTime(created), SourceUUID: id}
@@ -409,17 +410,16 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 		case "shell":
 			pm.Role, pm.HasToolUse = parser.RoleUser, true
 			pm.Content = data.Command
-			input, err := json.Marshal(
+			input, err := jsonutil.Marshal(
 				map[string]string{"command": data.Command},
-				jsontext.AllowInvalidUTF8(true),
 			)
 			if err != nil {
 				return nil, true, "", err
 			}
-			id, name := data.CallID, "bash"
+			id, name := string(data.CallID), "bash"
 			output := gjson.ParseBytes(data.Output).Str
 			if data.ShellID != "" {
-				id, name = data.ShellID, "shell"
+				id, name = string(data.ShellID), "shell"
 				output = gjson.GetBytes(data.Output, "output").Str
 			}
 			call := parser.ParsedToolCall{ToolUseID: id, ToolName: name, Category: parser.NormalizeToolCategory(name), InputJSON: string(input)}
@@ -489,17 +489,21 @@ func openCodeV2CompactionUsage(boundary parser.ParsedMessage, data openCodeV2Mes
 
 func openCodeV2ToolCall(ctx context.Context, item openCodeV2Content, cwd string) (parser.ParsedToolCall, error) {
 	call := parser.ParsedToolCall{
-		ToolUseID: item.ID, ToolName: item.Name, Category: parser.NormalizeToolCategory(item.Name),
-		InputJSON: string(item.State.Input),
+		ToolUseID: string(item.ID), ToolName: item.Name, Category: parser.NormalizeToolCategory(item.Name),
+		InputJSON: jsonutil.SanitizeRawJSON(item.State.Input),
 	}
 	if item.State.Status == "pending" || item.State.Status == "streaming" {
 		call.InputJSON = ""
 	}
+	var err error
 	switch item.Name {
 	case "subagent":
-		call.SubagentSessionID = openCodeSubagentID(item.State.Metadata, "sessionID")
+		call.SubagentSessionID, err = openCodeSubagentID(item.State.Metadata, "sessionID")
 	case "task":
-		call.SubagentSessionID = openCodeSubagentID(item.State.Metadata, "sessionId")
+		call.SubagentSessionID, err = openCodeSubagentID(item.State.Metadata, "sessionId")
+	}
+	if err != nil {
+		return parser.ParsedToolCall{}, err
 	}
 	if item.Name == "skill" {
 		call.SkillName = gjson.Get(call.InputJSON, "name").Str
@@ -561,10 +565,9 @@ func openCodeV2ToolCall(ctx context.Context, item openCodeV2Content, cwd string)
 		}
 		content := strings.Join(texts, "\n")
 		if hasFiles {
-			encoded, err := json.Marshal(
+			encoded, err := jsonutil.Marshal(
 				blocks,
 				json.Deterministic(true),
-				jsontext.AllowInvalidUTF8(true),
 			)
 			if err != nil {
 				return call, err
@@ -572,12 +575,12 @@ func openCodeV2ToolCall(ctx context.Context, item openCodeV2Content, cwd string)
 			content = string(encoded)
 		}
 		call.ResultEvents = []parser.ParsedToolResultEvent{{
-			ToolUseID: item.ID, Status: status, Content: content,
+			ToolUseID: string(item.ID), Status: status, Content: content,
 			Timestamp: parser.MillisToTime(item.Time.Completed),
 		}}
 		if item.Time.Ran > 0 && item.Time.Completed >= item.Time.Ran {
 			call.ResultEvents = append([]parser.ParsedToolResultEvent{{
-				ToolUseID: item.ID,
+				ToolUseID: string(item.ID),
 				Source:    "tool_execution",
 				Status:    "started",
 				Timestamp: parser.MillisToTime(item.Time.Ran),

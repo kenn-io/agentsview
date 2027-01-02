@@ -3,11 +3,12 @@
 package omnigent
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json/v2"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"hash"
@@ -21,7 +22,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	_ "github.com/mattn/go-sqlite3"
-
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -598,7 +599,7 @@ func loadOmnigentConversation(
 		var overrides struct {
 			ModelOverride *string `json:"model_override"`
 		}
-		if json.Unmarshal([]byte(row.sessionOverrides), &overrides) == nil &&
+		if jsonutil.Unmarshal([]byte(row.sessionOverrides), &overrides) == nil &&
 			overrides.ModelOverride != nil {
 			row.modelOverride = *overrides.ModelOverride
 		}
@@ -742,9 +743,12 @@ func parseOmnigentConversationFromDB(
 		sess.RelationshipType = parser.RelContinuation
 	}
 
-	usageEvents := omnigentUsageEvents(
+	usageEvents, err := omnigentUsageEvents(
 		sess.ID, conv.modelOverride, conv.sessionUsage,
 	)
+	if err != nil {
+		return nil, err
+	}
 	parser.AccumulateMessageTokenUsage(&sess, messages)
 	totalUsageOutput := 0
 	hasUsageOutput := false
@@ -863,14 +867,14 @@ type omnigentMessageData struct {
 }
 
 type omnigentFuncCallData struct {
-	Name      string `json:"name"`
-	Arguments string `json:"arguments"`
-	CallID    string `json:"call_id"`
+	Name      string                `json:"name"`
+	Arguments string                `json:"arguments"`
+	CallID    jsonutil.StrictString `json:"call_id"`
 }
 
 type omnigentFuncOutputData struct {
-	CallID string `json:"call_id"`
-	Output string `json:"output"`
+	CallID jsonutil.StrictString `json:"call_id"`
+	Output string                `json:"output"`
 }
 
 type omnigentReasoningData struct {
@@ -930,8 +934,11 @@ func loadOmnigentMessages(
 			omnigentWriteFingerprintField(h, value)
 		}
 		typeName := omnigentItemTypeName(schema, rawType)
-		decodeOmnigentItem(
-			position, typeName, data, searchText, &messages, callMsgIndex)
+		if err := decodeOmnigentItem(
+			position, typeName, data, searchText, &messages, callMsgIndex,
+		); err != nil {
+			return nil, "", err
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, "", err
@@ -945,15 +952,15 @@ func loadOmnigentMessages(
 func decodeOmnigentItem(
 	position int, typeName, data, searchText string,
 	messages *[]parser.ParsedMessage, callMsgIndex map[string]int,
-) {
+) error {
 	switch typeName {
 	case omnigentTypeMessage:
 		var md omnigentMessageData
-		if json.Unmarshal([]byte(data), &md) != nil {
-			return
+		if jsonutil.Unmarshal([]byte(data), &md) != nil {
+			return nil //nolint:nilerr // Malformed item payloads are skipped without discarding the conversation.
 		}
 		if md.IsMeta {
-			return
+			return nil
 		}
 		content := omnigentJoinText(md.Content)
 		role := parser.RoleAssistant
@@ -969,42 +976,50 @@ func decodeOmnigentItem(
 
 	case omnigentTypeFuncCall:
 		var fc omnigentFuncCallData
-		if json.Unmarshal([]byte(data), &fc) != nil {
-			return
+		if err := jsonutil.Unmarshal([]byte(data), &fc); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return fmt.Errorf("decoding omnigent function_call: %w", err)
+			}
+			return nil
 		}
+		callID := string(fc.CallID)
 		*messages = append(*messages, parser.ParsedMessage{
 			Ordinal:    position,
 			Role:       parser.RoleAssistant,
 			HasToolUse: true,
 			ToolCalls: []parser.ParsedToolCall{{
-				ToolUseID: fc.CallID,
+				ToolUseID: callID,
 				ToolName:  fc.Name,
 				Category:  parser.NormalizeToolCategory(fc.Name),
-				InputJSON: fc.Arguments,
+				InputJSON: jsonutil.SanitizeRawJSON(jsontext.Value(fc.Arguments)),
 			}},
 		})
-		if fc.CallID != "" {
-			callMsgIndex[fc.CallID] = len(*messages) - 1
+		if callID != "" {
+			callMsgIndex[callID] = len(*messages) - 1
 		}
 
 	case omnigentTypeFuncOutput:
 		var fo omnigentFuncOutputData
-		if json.Unmarshal([]byte(data), &fo) != nil {
-			return
+		if err := jsonutil.Unmarshal([]byte(data), &fo); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return fmt.Errorf("decoding omnigent function_call_output: %w", err)
+			}
+			return nil
 		}
-		quoted, err := json.Marshal(fo.Output)
+		quoted, err := jsonutil.Marshal(fo.Output)
 		if err != nil {
-			return
+			return nil //nolint:nilerr // Malformed item payloads are skipped without discarding the conversation.
 		}
+		callID := string(fo.CallID)
 		result := parser.ParsedToolResult{
-			ToolUseID:     fo.CallID,
+			ToolUseID:     callID,
 			ContentLength: len(fo.Output),
 			ContentRaw:    string(quoted),
 		}
-		if idx, ok := callMsgIndex[fo.CallID]; ok {
+		if idx, ok := callMsgIndex[callID]; ok {
 			msg := &(*messages)[idx]
 			msg.ToolResults = append(msg.ToolResults, result)
-			return
+			return nil
 		}
 		// Orphan output (no matching call in this conversation): keep it
 		// visible as its own tool-role message.
@@ -1018,8 +1033,8 @@ func decodeOmnigentItem(
 
 	case omnigentTypeReasoning:
 		var rd omnigentReasoningData
-		if json.Unmarshal([]byte(data), &rd) != nil {
-			return
+		if jsonutil.Unmarshal([]byte(data), &rd) != nil {
+			return nil //nolint:nilerr // Malformed item payloads are skipped without discarding the conversation.
 		}
 		var b strings.Builder
 		for _, s := range rd.Summary {
@@ -1033,7 +1048,7 @@ func decodeOmnigentItem(
 		}
 		thinking := b.String()
 		if thinking == "" {
-			return
+			return nil
 		}
 		*messages = append(*messages, parser.ParsedMessage{
 			Ordinal:      position,
@@ -1048,7 +1063,7 @@ func decodeOmnigentItem(
 		// system line rather than dropping the event.
 		content := omnigentSystemLine(typeName, data, searchText)
 		if content == "" {
-			return
+			return nil
 		}
 		*messages = append(*messages, parser.ParsedMessage{
 			Ordinal:       position,
@@ -1058,6 +1073,7 @@ func decodeOmnigentItem(
 			ContentLength: len(content),
 		})
 	}
+	return nil
 }
 
 func omnigentJoinText(content []struct {
@@ -1084,12 +1100,12 @@ func omnigentSystemLine(typeName, data, searchText string) string {
 	switch typeName {
 	case omnigentTypeError:
 		var ed omnigentErrorData
-		if json.Unmarshal([]byte(data), &ed) == nil && ed.Message != "" {
+		if jsonutil.Unmarshal([]byte(data), &ed) == nil && ed.Message != "" {
 			return "[error] " + ed.Message
 		}
 	case omnigentTypeSlashCommand:
 		var sc omnigentSlashCommandData
-		if json.Unmarshal([]byte(data), &sc) == nil && sc.Name != "" {
+		if jsonutil.Unmarshal([]byte(data), &sc) == nil && sc.Name != "" {
 			kind := sc.Kind
 			if kind == "" {
 				kind = "command"
@@ -1147,25 +1163,80 @@ func (u omnigentTokenUsage) event(sessionID, model string) parser.ParsedUsageEve
 	}
 }
 
+func validateOmnigentUsageModelKeys(raw []byte) error {
+	dec := jsonutil.NewDecoder(
+		bytes.NewReader(raw),
+		jsontext.AllowDuplicateNames(true),
+	)
+	if dec.PeekKind() != '{' {
+		return nil
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	for dec.PeekKind() != '}' {
+		rawKey, err := dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		var key string
+		if err := jsonutil.Unmarshal(rawKey, &key); err != nil {
+			return err
+		}
+		if key == "by_model" && dec.PeekKind() == '{' {
+			if _, err := dec.ReadToken(); err != nil {
+				return err
+			}
+			for dec.PeekKind() != '}' {
+				modelKeyRaw, err := dec.ReadValue()
+				if err != nil {
+					return err
+				}
+				if !modelKeyRaw.IsValid() {
+					return jsonutil.ErrInvalidStrictString
+				}
+				if err := dec.SkipValue(); err != nil {
+					return err
+				}
+			}
+			if _, err := dec.ReadToken(); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := dec.SkipValue(); err != nil {
+			return err
+		}
+	}
+	_, err := dec.ReadToken()
+	return err
+}
+
 // omnigentUsageEvents decodes the session_usage blob (zstd-framed on newer
 // builds, plaintext JSON on older ones) into a single session-level usage
 // event, plus per-model breakdown when present.
 func omnigentUsageEvents(
 	sessionID, fallbackModel string, raw []byte,
-) []parser.ParsedUsageEvent {
+) ([]parser.ParsedUsageEvent, error) {
 	text, err := decodeOmnigentCompressed(raw)
 	if err != nil || strings.TrimSpace(text) == "" {
-		return nil
+		return nil, nil //nolint:nilerr // Malformed usage blobs fail soft so catalog pricing applies.
+	}
+	if err := validateOmnigentUsageModelKeys([]byte(text)); err != nil {
+		if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return nil, fmt.Errorf("decoding omnigent session_usage: %w", err)
+		}
+		return nil, nil
 	}
 	var usage struct {
 		omnigentTokenUsage
 		ByModel map[string]omnigentTokenUsage `json:"by_model"`
 	}
-	if json.Unmarshal([]byte(text), &usage) != nil {
-		return nil
+	if jsonutil.Unmarshal([]byte(text), &usage) != nil {
+		return nil, nil //nolint:nilerr // Malformed usage payloads fail soft so catalog pricing applies.
 	}
 	if usage.omnigentTokenUsage == (omnigentTokenUsage{}) && len(usage.ByModel) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	if len(usage.ByModel) > 0 {
@@ -1217,14 +1288,14 @@ func omnigentUsageEvents(
 				)
 			}
 		}
-		return events
+		return events, nil
 	}
 
 	fallbackModel = strings.TrimSpace(fallbackModel)
 	if fallbackModel == "" {
 		fallbackModel = "unknown"
 	}
-	return []parser.ParsedUsageEvent{usage.event(sessionID, fallbackModel)}
+	return []parser.ParsedUsageEvent{usage.event(sessionID, fallbackModel)}, nil
 }
 
 // omnigent compression framing (db/compression.py): a value starting with a

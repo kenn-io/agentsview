@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -218,4 +219,20 @@ func TestDiscoveryDiskMapForEachUsesStoredIndexOrder(t *testing.T) {
 	assert.NotContains(t, strings.ToUpper(strings.Join(details, "\n")),
 		"USE TEMP B-TREE",
 		"archive-wide iteration must stream in stored index order")
+}
+
+func TestDiscoveryDiskMapLoadGeminiConfigRejectsDuplicateProjectKeys(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	// Duplicate project-folder keys in projects.json must fail strict decoding
+	// rather than silently letting a later entry overwrite an excluded folder.
+	raw := `{"projects":{"/workspace/excluded":"secret","/workspace/excluded":"allowed"}}`
+	require.NoError(t, os.WriteFile(filepath.Join(root, "projects.json"), []byte(raw), 0o600))
+
+	index, err := newDiscoveryDiskMap(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, index.Close()) })
+
+	err = index.LoadGeminiConfig(t.Context(), root)
+	require.Error(t, err)
 }

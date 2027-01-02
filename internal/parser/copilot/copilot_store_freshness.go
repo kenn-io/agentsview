@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
 	"hash"
 	"io"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -46,7 +46,7 @@ type copilotTranscriptFingerprint struct {
 }
 
 func (f copilotTranscriptFingerprint) encode() (string, error) {
-	data, err := json.Marshal(f)
+	data, err := jsonutil.Marshal(f)
 	return base64.RawURLEncoding.EncodeToString(data), err
 }
 
@@ -60,7 +60,7 @@ func restoreCopilotTranscriptFingerprint(value string, stat uint64) (copilotTran
 		return copilotTranscriptFingerprint{}, false
 	}
 	var f copilotTranscriptFingerprint
-	if json.Unmarshal(data, &f) != nil || f.Stat != stat {
+	if jsonutil.Unmarshal(data, &f) != nil || f.Stat != stat {
 		return copilotTranscriptFingerprint{}, false
 	}
 	return f, true

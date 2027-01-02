@@ -1,11 +1,11 @@
 package claude
 
 import (
-	"encoding/json/v2"
 	"fmt"
 	"strings"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -31,11 +31,27 @@ type claudeStopHookSummary struct {
 		Command    string `json:"command"`
 		PromptText string `json:"promptText"`
 	} `json:"hookInfos"`
-	HookErrors            []string `json:"-"`
-	HookAdditionalContext []string `json:"hookAdditionalContext"`
-	PreventedContinuation *bool    `json:"preventedContinuation"`
-	StopReason            string   `json:"stopReason"`
-	ToolUseID             string   `json:"toolUseID"`
+	HookErrors            []string              `json:"-"`
+	HookAdditionalContext []string              `json:"hookAdditionalContext"`
+	PreventedContinuation *bool                 `json:"preventedContinuation"`
+	StopReason            string                `json:"stopReason"`
+	ToolUseID             jsonutil.StrictString `json:"toolUseID"`
+	UUID                  jsonutil.StrictString `json:"uuid"`
+	ParentUUID            jsonutil.StrictString `json:"parentUuid"`
+}
+
+func claudeStrictGJSONString(res gjson.Result) (string, bool) {
+	if !res.Exists() || res.Type == gjson.Null {
+		return "", true
+	}
+	if res.Type != gjson.String {
+		return "", true
+	}
+	var strict jsonutil.StrictString
+	if err := jsonutil.Unmarshal([]byte(res.Raw), &strict); err != nil {
+		return "", false
+	}
+	return string(strict), true
 }
 
 // extractClaudeHookSuccess decodes the hook output payload of one
@@ -44,7 +60,7 @@ type claudeStopHookSummary struct {
 func extractClaudeHookSuccess(line string, stopSummary bool) (claudeHookSuccess, bool) {
 	if stopSummary {
 		var summary claudeStopHookSummary
-		if err := json.Unmarshal([]byte(line), &summary); err != nil {
+		if err := jsonutil.Unmarshal([]byte(line), &summary); err != nil {
 			return claudeHookSuccess{}, false
 		}
 		for _, value := range gjson.Get(line, "hookErrors").Array() {
@@ -61,7 +77,7 @@ func extractClaudeHookSuccess(line string, stopSummary bool) (claudeHookSuccess,
 		if !hasContent {
 			return claudeHookSuccess{}, false
 		}
-		return claudeHookSuccess{subtype: "stop_hook_summary", toolUseID: summary.ToolUseID, summary: &summary}, true
+		return claudeHookSuccess{subtype: "stop_hook_summary", toolUseID: string(summary.ToolUseID), summary: &summary}, true
 	}
 	attachment := gjson.Get(line, "attachment")
 	attachmentType := attachment.Get("type")
@@ -103,6 +119,14 @@ func extractClaudeHookSuccess(line string, stopSummary bool) (claudeHookSuccess,
 		if value.Type != gjson.String {
 			return claudeHookSuccess{}, false
 		}
+		if member.key == "toolUseID" {
+			strictID, ok := claudeStrictGJSONString(value)
+			if !ok {
+				return claudeHookSuccess{}, false
+			}
+			*member.target = strictID
+			continue
+		}
 		*member.target = value.Str
 	}
 	if payload.subtype == "hook_additional_context" {
@@ -116,7 +140,7 @@ func extractClaudeHookSuccess(line string, stopSummary bool) (claudeHookSuccess,
 			TimedOut  bool     `json:"timedOut"`
 			TimeoutMs *float64 `json:"timeoutMs"`
 		}
-		if err := json.Unmarshal([]byte(attachment.Raw), &cancellation); err != nil {
+		if err := jsonutil.Unmarshal([]byte(attachment.Raw), &cancellation); err != nil {
 			return claudeHookSuccess{}, false
 		}
 		payload.timedOut = cancellation.TimedOut
@@ -150,11 +174,19 @@ func extractClaudeHookAttachment(line string, stopSummary bool) (ClaudeAttachmen
 	payload.content = strings.Clone(payload.content)
 	payload.stdout = strings.Clone(payload.stdout)
 	payload.stderr = strings.Clone(payload.stderr)
+	sourceUUID, ok := claudeStrictGJSONString(gjson.Get(line, "uuid"))
+	if !ok {
+		return ClaudeAttachment{}, false
+	}
+	sourceParentUUID, ok := claudeStrictGJSONString(gjson.Get(line, "parentUuid"))
+	if !ok {
+		return ClaudeAttachment{}, false
+	}
 	return ClaudeAttachment{
 		Timestamp:        ExtractTimestamp(line),
 		hook:             &payload,
-		sourceUUID:       strings.Clone(gjson.Get(line, "uuid").Str),
-		sourceParentUUID: strings.Clone(gjson.Get(line, "parentUuid").Str),
+		sourceUUID:       strings.Clone(sourceUUID),
+		sourceParentUUID: strings.Clone(sourceParentUUID),
 		isSidechain:      gjson.Get(line, "isSidechain").Bool(),
 		promptSource:     strings.Clone(gjson.Get(line, "promptSource").Str),
 	}, true

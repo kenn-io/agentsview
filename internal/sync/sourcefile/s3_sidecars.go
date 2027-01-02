@@ -3,7 +3,6 @@ package sourcefile
 import (
 	"bufio"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"io"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/kit/atomicfile"
 )
@@ -154,16 +154,19 @@ func rewriteS3ClaudeToolResultLine(
 	}
 
 	var top map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(line), &top); err != nil || top == nil {
+	if err := jsonutil.Unmarshal([]byte(line), &top); err != nil || top == nil {
 		return line, false, false, nil //nolint:nilerr // Non-JSON tool output is retained without optional sidecar enrichment.
 	}
 	var msg map[string]jsontext.Value
-	if err := json.Unmarshal(top["message"], &msg); err != nil || msg == nil {
+	if err := jsonutil.Unmarshal(top["message"], &msg); err != nil || msg == nil {
 		return line, false, false, nil //nolint:nilerr // Non-JSON tool output is retained without optional sidecar enrichment.
 	}
 	var blocks []jsontext.Value
-	if err := json.Unmarshal(msg["content"], &blocks); err != nil {
+	if err := jsonutil.Unmarshal(msg["content"], &blocks); err != nil {
 		return line, false, false, nil //nolint:nilerr // Non-JSON tool output is retained without optional sidecar enrichment.
+	}
+	if !claude.LineIDsValid(top, blocks) {
+		return line, false, false, nil
 	}
 
 	resolvePath := func(original string) (string, bool, error) {
@@ -175,10 +178,11 @@ func rewriteS3ClaudeToolResultLine(
 	changed := false
 	sawPersisted := false
 	var toolUseResult map[string]jsontext.Value
-	if err := json.Unmarshal(top["toolUseResult"], &toolUseResult); err == nil &&
+	if err := jsonutil.Unmarshal(top["toolUseResult"], &toolUseResult); err == nil &&
 		toolUseResult != nil {
-		var p string
-		if json.Unmarshal(toolUseResult["persistedOutputPath"], &p) == nil {
+		var strictPath jsonutil.StrictString
+		if jsonutil.Unmarshal(toolUseResult["persistedOutputPath"], &strictPath) == nil {
+			p := string(strictPath)
 			if _, ok := s3ClaudeToolResultRef(p, sessionURI); ok {
 				sawPersisted = true
 			}
@@ -187,13 +191,11 @@ func rewriteS3ClaudeToolResultLine(
 				return "", false, sawPersisted, err
 			}
 			if ok {
-				toolUseResult["persistedOutputPath"], err = json.Marshal(local)
+				toolUseResult["persistedOutputPath"], err = jsonutil.Marshal(local)
 				if err != nil {
 					return "", false, sawPersisted, err
 				}
-				top["toolUseResult"], err = json.Marshal(
-					toolUseResult, json.Deterministic(true),
-				)
+				top["toolUseResult"], err = jsonutil.MarshalRawObject(toolUseResult)
 				if err != nil {
 					return "", false, sawPersisted, err
 				}
@@ -203,20 +205,19 @@ func rewriteS3ClaudeToolResultLine(
 	}
 	for i, rawBlock := range blocks {
 		var block map[string]jsontext.Value
-		if err := json.Unmarshal(rawBlock, &block); err != nil || block == nil {
+		if err := jsonutil.Unmarshal(rawBlock, &block); err != nil || block == nil {
 			continue
 		}
 		var blockType string
-		if err := json.Unmarshal(block["type"], &blockType); err != nil ||
+		if err := jsonutil.Unmarshal(block["type"], &blockType); err != nil ||
 			blockType != "tool_result" {
 			continue
 		}
-		var content string
-		if err := json.Unmarshal(block["content"], &content); err != nil {
-			continue
-		}
-		original := persistedOutputPathFromContent(content)
-		if original == "" {
+		content, original, damaged, ok := claude.StrictPersistedOutputPathFromBlock(block["content"])
+		if damaged || !ok || original == "" {
+			// Leave damaged or unrelated blocks byte-for-byte untouched so
+			// rewrites of valid sibling blocks on the same line never normalize
+			// raw invalid UTF-8 or lone surrogates to U+FFFD.
 			continue
 		}
 		if _, ok := s3ClaudeToolResultRef(original, sessionURI); ok {
@@ -229,11 +230,11 @@ func rewriteS3ClaudeToolResultLine(
 		if !ok {
 			continue
 		}
-		block["content"], err = json.Marshal(strings.ReplaceAll(content, original, local))
+		block["content"], err = jsonutil.Marshal(strings.ReplaceAll(content, original, local))
 		if err != nil {
 			return "", false, sawPersisted, err
 		}
-		blocks[i], err = json.Marshal(block, json.Deterministic(true))
+		blocks[i], err = jsonutil.MarshalRawObject(block)
 		if err != nil {
 			return "", false, sawPersisted, err
 		}
@@ -242,34 +243,17 @@ func rewriteS3ClaudeToolResultLine(
 	if !changed {
 		return line, false, sawPersisted, nil
 	}
-	contentData, err := json.Marshal(blocks)
-	if err != nil {
-		return "", false, sawPersisted, err
-	}
-	msg["content"] = contentData
-	messageData, err := json.Marshal(msg, json.Deterministic(true))
+	msg["content"] = jsonutil.MarshalRawArray(blocks)
+	messageData, err := jsonutil.MarshalRawObject(msg)
 	if err != nil {
 		return "", false, sawPersisted, err
 	}
 	top["message"] = messageData
-	encoded, err := json.Marshal(top, json.Deterministic(true))
+	encoded, err := jsonutil.MarshalRawObject(top)
 	if err != nil {
 		return "", false, sawPersisted, err
 	}
 	return string(encoded), true, sawPersisted, nil
-}
-
-func persistedOutputPathFromContent(content string) string {
-	const marker = "Full output saved to:"
-	_, after, ok := strings.Cut(content, marker)
-	if !ok {
-		return ""
-	}
-	rest := strings.TrimSpace(after)
-	if before, _, ok := strings.Cut(rest, "\n"); ok {
-		return strings.TrimSpace(before)
-	}
-	return strings.TrimSpace(rest)
 }
 
 func localS3ClaudeToolResultPath(

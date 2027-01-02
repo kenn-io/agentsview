@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -423,7 +424,7 @@ func parseKimiSessionWithFallbackModel(
 						output = "[error]"
 					}
 
-					quoted, err := json.Marshal(output)
+					quoted, err := jsonutil.Marshal(output)
 					if err != nil {
 						continue
 					}
@@ -641,7 +642,7 @@ func parseKimiSessionWithFallbackModel(
 				output = "[error]"
 			}
 
-			quoted, err := json.Marshal(output)
+			quoted, err := jsonutil.Marshal(output)
 			if err != nil {
 				continue
 			}
@@ -805,9 +806,9 @@ func kimiRawJSON(value gjson.Result) string {
 		return ""
 	}
 	if value.Type == gjson.String && parser.ValidJSONText(value.Str) {
-		return value.Str
+		return jsonutil.SanitizeRawJSON(jsontext.Value(value.Str))
 	}
-	return value.Raw
+	return jsonutil.SanitizeRawJSON(jsontext.Value(value.Raw))
 }
 
 func kimiJSONResult(value gjson.Result) gjson.Result {
@@ -878,7 +879,7 @@ func kimiNativeTokenUsage(
 		"cache_read_input_tokens":     inputCacheRead,
 		"cache_creation_input_tokens": inputCacheCreate,
 	}
-	raw, err := json.Marshal(normalized, json.Deterministic(true))
+	raw, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return nil, 0, 0, false, false
 	}

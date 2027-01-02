@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,10 +16,10 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
-	"google.golang.org/protobuf/proto"
-
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/grokpb"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -66,7 +65,7 @@ func ParseGrokAgentHostSession(
 	}
 
 	var meta grokAgentHostMeta
-	if err := json.Unmarshal(data, &meta); err != nil {
+	if err := jsonutil.Unmarshal(data, &meta); err != nil {
 		return parser.ParseResult{}, fmt.Errorf("decode %s: %w", metaPath, err)
 	}
 

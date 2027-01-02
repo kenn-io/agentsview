@@ -413,3 +413,107 @@ func windsurfSyncPayload(sessionID, assistant string) string {
 		}]
 	}`
 }
+
+func TestSyncAndReconcileWindsurfDamagedRequestIDUpdatesReplyAndPreservesPresence(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "Windsurf", "User")
+	workspaceDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
+	require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(workspaceDir, "workspace.json"),
+		[]byte(`{"folder":"file:///work/demo"}`), 0o600,
+	))
+	dbPath := filepath.Join(workspaceDir, "state.vscdb")
+	writeSyncWindsurfStateDB(t, dbPath, windsurfSyncPayload("req-session", "Initial reply"))
+
+	database := dbtest.OpenTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentWindsurf: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	// Windsurf does not persist requestId; damaging requestId while updating the
+	// reply must still update the archived reply and preserve presence on both
+	// changed-path sync and watch reconciliation.
+	updatedPayload := `{
+		"version": 1,
+		"sessionId": "req-session",
+		"requests": [{
+			"requestId": "req-\ud83d",
+			"message": {"text": "Question"},
+			"response": [{"value": "Updated reply"}],
+			"timestamp": 1710000000000
+		}]
+	}`
+	updateSyncWindsurfStateDB(t, dbPath, updatedPayload)
+	newer := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(dbPath, newer, newer))
+
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{dbPath}))
+	sess, err := database.GetSessionFull(t.Context(), "windsurf:req-session")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Nil(t, sess.SourceMissingAt)
+	msgs, err := database.GetAllMessages(t.Context(), "windsurf:req-session")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "Updated reply", msgs[1].Content)
+
+	stats, tombstoned, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
+	require.NoError(t, err)
+	assert.Zero(t, stats.Failed)
+	assert.Zero(t, tombstoned)
+	sess, err = database.GetSessionFull(t.Context(), "windsurf:req-session")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Nil(t, sess.SourceMissingAt)
+}
+
+func TestReconcileWatchRootsWindsurfDamagedToolCallIDPreservesPresence(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "Windsurf", "User")
+	workspaceDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
+	require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(workspaceDir, "workspace.json"),
+		[]byte(`{"folder":"file:///work/demo"}`), 0o600,
+	))
+	dbPath := filepath.Join(workspaceDir, "state.vscdb")
+	writeSyncWindsurfStateDB(t, dbPath, windsurfSyncPayload("tool-session", "Initial reply"))
+
+	database := dbtest.OpenTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentWindsurf: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	damagedPayload := `{
+		"version": 1,
+		"sessionId": "tool-session",
+		"requests": [{
+			"requestId": "request-1",
+			"message": {"text": "Question"},
+			"response": [{"kind": "toolInvocationSerialized", "toolId": "read", "toolCallId": "tc-\ud83d"}],
+			"timestamp": 1710000000000
+		}]
+	}`
+	updateSyncWindsurfStateDB(t, dbPath, damagedPayload)
+	newer := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(dbPath, newer, newer))
+
+	_, tombstoned, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
+	require.Error(t, err)
+	assert.Zero(t, tombstoned, "damaged toolCallId must not tombstone the archived session")
+	assert.False(t, engine.LastReconciliationResult().Complete)
+
+	sess, getErr := database.GetSessionFull(t.Context(), "windsurf:tool-session")
+	require.NoError(t, getErr)
+	require.NotNil(t, sess)
+	assert.Nil(t, sess.SourceMissingAt)
+}

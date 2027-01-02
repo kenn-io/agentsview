@@ -1278,3 +1278,33 @@ func TestSyncClaudeAIExpiresToolImageOnAppend(t *testing.T) {
 	require.NoError(t, err)
 	require.NoFileExists(t, filepath.Join(d.AssetsDir(), files[0].Name()))
 }
+
+func TestSyncClaudeAIRejectsDamagedUUIDsWithoutCollision(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	listPage := `{"data":[` +
+		`{"uuid":"chat-\ud83d","updated_at":"2026-03-01T10:05:00Z","current_leaf_message_uuid":"reply"},` +
+		`{"uuid":"chat-\ud83e","updated_at":"2026-03-01T10:05:00Z","current_leaf_message_uuid":"reply"},` +
+		"{\"uuid\":\"chat-\xff\",\"updated_at\":\"2026-03-01T10:05:00Z\",\"current_leaf_message_uuid\":\"reply\"}," +
+		syncSummary +
+		`],"has_more":false}`
+	stats, err := syncClaudeAI(ctx, d, func(_ context.Context, path string) (BrowserResponse, error) {
+		switch {
+		case path == "/api/organizations":
+			return BrowserResponse{Status: 200, Body: []byte(syncOrgs)}, nil
+		case strings.Contains(path, "/chat_conversations_v2"):
+			return BrowserResponse{Status: 200, Body: []byte(listPage)}, nil
+		default:
+			require.Contains(t, path, "22222222-2222-4222-8222-222222222222")
+			return BrowserResponse{Status: 200, Body: []byte(syncDetail)}, nil
+		}
+	}, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Imported)
+	assert.Equal(t, 3, stats.Errors)
+	page, err := d.ListSessions(ctx, db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, "claude-ai:22222222-2222-4222-8222-222222222222", page.Sessions[0].ID)
+}

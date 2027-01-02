@@ -5217,7 +5217,9 @@ func (e *Engine) streamReconciliationCandidates(
 				}
 				return spoolErr
 			})
-			if err == nil && agent == parser.AgentKiro {
+			_, incompleteKiro := errors.AsType[parser.DiscoveryIncompleteError](err)
+			if agent == parser.AgentKiro &&
+				(err == nil || (incompleteKiro && ctx.Err() == nil && provider.Capabilities().Sync.PartialDiscovery)) {
 				for _, identity := range slices.Sorted(maps.Keys(kiroWinners)) {
 					candidate := kiroWinners[identity]
 					admitted := false

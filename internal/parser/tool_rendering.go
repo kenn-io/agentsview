@@ -3,7 +3,6 @@ package parser
 import (
 	"cmp"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 func AgyToolDetail(call ParsedToolCall) string {
@@ -22,7 +22,7 @@ func AgyToolDetail(call ParsedToolCall) string {
 		return name
 	}
 	var input map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(inputJSON), &input); err != nil {
+	if err := jsonutil.Unmarshal([]byte(inputJSON), &input); err != nil {
 		return name
 	}
 	getString := func(keys ...string) string {
@@ -32,7 +32,7 @@ func AgyToolDetail(call ParsedToolCall) string {
 				continue
 			}
 			var s string
-			if err := json.Unmarshal(v, &s); err == nil {
+			if err := jsonutil.Unmarshal(v, &s); err == nil {
 				if t := strings.TrimSpace(s); t != "" {
 					return t
 				}
@@ -437,7 +437,7 @@ func CortexToolDetail(name, inputJSON string) string {
 		return name
 	}
 	input := make(map[string]jsontext.Value)
-	if err := json.Unmarshal([]byte(inputJSON), &input); err != nil {
+	if err := jsonutil.Unmarshal([]byte(inputJSON), &input); err != nil {
 		return name
 	}
 	getString := func(keys ...string) string {
@@ -447,7 +447,7 @@ func CortexToolDetail(name, inputJSON string) string {
 				continue
 			}
 			var s string
-			if err := json.Unmarshal(v, &s); err == nil {
+			if err := jsonutil.Unmarshal(v, &s); err == nil {
 				if t := strings.TrimSpace(s); t != "" {
 					return t
 				}
@@ -740,7 +740,7 @@ func extractVSCopilotToolBody(tc ParsedToolCall) string {
 		return ""
 	}
 	var m map[string]any
-	if err := json.Unmarshal(
+	if err := jsonutil.Unmarshal(
 		[]byte(tc.InputJSON), &m,
 	); err != nil {
 		return ""
@@ -774,6 +774,7 @@ func ResolveReadPath(agent, input string) string {
 }
 
 func AntigravityToolCall(id, name, input string) ParsedToolCall {
+	input = jsonutil.SanitizeRawJSON(jsontext.Value(input))
 	call := ParsedToolCall{ToolUseID: id, ToolName: name, Category: NormalizeToolCategory(name), InputJSON: input}
 	call.FilePath = ResolveReadPath(string(AgentAntigravity), input)
 	return call

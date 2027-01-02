@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,26 +18,27 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 type clineSessionMetadata struct {
-	Version       int              `json:"version,omitempty"`
-	SessionID     string           `json:"session_id"`
-	Source        string           `json:"source,omitempty"`
-	StartedAt     string           `json:"started_at,omitempty"`
-	EndedAt       string           `json:"ended_at,omitempty"`
-	ExitCode      *int             `json:"exit_code,omitempty"`
-	Status        string           `json:"status,omitempty"`
-	Interactive   bool             `json:"interactive,omitempty"`
-	Provider      string           `json:"provider,omitempty"`
-	Model         string           `json:"model,omitempty"`
-	Cwd           string           `json:"cwd,omitempty"`
-	WorkspaceRoot string           `json:"workspace_root,omitempty"`
-	Prompt        string           `json:"prompt,omitempty"`
-	Metadata      clineMetadataObj `json:"metadata,omitempty"`
+	Version       int                   `json:"version,omitempty"`
+	SessionID     jsonutil.StrictString `json:"session_id"`
+	Source        string                `json:"source,omitempty"`
+	StartedAt     string                `json:"started_at,omitempty"`
+	EndedAt       string                `json:"ended_at,omitempty"`
+	ExitCode      *int                  `json:"exit_code,omitempty"`
+	Status        string                `json:"status,omitempty"`
+	Interactive   bool                  `json:"interactive,omitempty"`
+	Provider      string                `json:"provider,omitempty"`
+	Model         string                `json:"model,omitempty"`
+	Cwd           string                `json:"cwd,omitempty"`
+	WorkspaceRoot string                `json:"workspace_root,omitempty"`
+	Prompt        string                `json:"prompt,omitempty"`
+	Metadata      clineMetadataObj      `json:"metadata,omitempty"`
 }
 
 type clineMetadataObj struct {
@@ -61,31 +63,31 @@ type clineUsageObj struct {
 }
 
 type clineMessagesFile struct {
-	Version   int               `json:"version,omitempty"`
-	UpdatedAt string            `json:"updated_at,omitempty"`
-	Agent     string            `json:"agent,omitempty"`
-	SessionID string            `json:"sessionId,omitempty"`
-	TaskType  string            `json:"taskType,omitempty"`
-	Origin    *clineOriginObj   `json:"origin,omitempty"`
-	Messages  []clineRawMessage `json:"messages"`
+	Version   int                   `json:"version,omitempty"`
+	UpdatedAt string                `json:"updated_at,omitempty"`
+	Agent     string                `json:"agent,omitempty"`
+	SessionID jsonutil.StrictString `json:"sessionId,omitempty"`
+	TaskType  string                `json:"taskType,omitempty"`
+	Origin    *clineOriginObj       `json:"origin,omitempty"`
+	Messages  []clineRawMessage     `json:"messages"`
 }
 
 type clineOriginObj struct {
-	Source         string `json:"source,omitempty"`
-	Mode           string `json:"mode,omitempty"`
-	SessionID      string `json:"sessionId,omitempty"`
-	ParentThreadID string `json:"parentThreadId,omitempty"`
-	Subagent       string `json:"subagent,omitempty"`
-	Version        string `json:"version,omitempty"`
+	Source         string                `json:"source,omitempty"`
+	Mode           string                `json:"mode,omitempty"`
+	SessionID      jsonutil.StrictString `json:"sessionId,omitempty"`
+	ParentThreadID jsonutil.StrictString `json:"parentThreadId,omitempty"`
+	Subagent       jsonutil.StrictString `json:"subagent,omitempty"`
+	Version        string                `json:"version,omitempty"`
 }
 
 type clineRawMessage struct {
-	ID        string          `json:"id"`
-	Role      string          `json:"role"` // "user" or "assistant"
-	Content   []clineRawBlock `json:"content"`
-	Timestamp int64           `json:"ts"` // epoch ms
-	ModelInfo *clineModelInfo `json:"modelInfo,omitempty"`
-	Metrics   *clineMetrics   `json:"metrics,omitempty"`
+	ID        jsonutil.StrictString `json:"id"`
+	Role      string                `json:"role"` // "user" or "assistant"
+	Content   []clineRawBlock       `json:"content"`
+	Timestamp int64                 `json:"ts"` // epoch ms
+	ModelInfo *clineModelInfo       `json:"modelInfo,omitempty"`
+	Metrics   *clineMetrics         `json:"metrics,omitempty"`
 }
 
 type clineModelInfo struct {
@@ -102,16 +104,16 @@ type clineMetrics struct {
 }
 
 type clineRawBlock struct {
-	Path      string         `json:"path,omitempty"`
-	Type      string         `json:"type"` // "text", "thinking", "tool_use", "tool_result"
-	Text      string         `json:"text,omitempty"`
-	Thinking  string         `json:"thinking,omitempty"`
-	ID        string         `json:"id,omitempty"`
-	Name      string         `json:"name,omitempty"`
-	Input     jsontext.Value `json:"input,omitempty"`
-	ToolUseID string         `json:"tool_use_id,omitempty"`
-	Content   jsontext.Value `json:"content,omitempty"`
-	IsError   bool           `json:"is_error,omitempty"`
+	Path      string                `json:"path,omitempty"`
+	Type      string                `json:"type"` // "text", "thinking", "tool_use", "tool_result"
+	Text      string                `json:"text,omitempty"`
+	Thinking  string                `json:"thinking,omitempty"`
+	ID        jsonutil.StrictString `json:"id,omitempty"`
+	Name      string                `json:"name,omitempty"`
+	Input     jsontext.Value        `json:"input,omitempty"`
+	ToolUseID jsonutil.StrictString `json:"tool_use_id,omitempty"`
+	Content   jsontext.Value        `json:"content,omitempty"`
+	IsError   bool                  `json:"is_error,omitempty"`
 }
 
 // clineUserInputRe and clineModeNoticeRe strip Cline harness envelopes and internal
@@ -184,7 +186,7 @@ func parseClineSessionWithTeammates(
 	}
 
 	var meta clineSessionMetadata
-	if err := json.Unmarshal(metaData, &meta); err != nil {
+	if err := jsonutil.Unmarshal(metaData, &meta); err != nil {
 		return nil, fmt.Errorf("parsing cline metadata: %w", err)
 	}
 
@@ -198,7 +200,7 @@ func parseClineSessionWithTeammates(
 	if baseName != canonicalID {
 		return nil, fmt.Errorf("cline metadata filename %q does not match directory %q", filepath.Base(cleanMetaPath), canonicalID)
 	}
-	if meta.SessionID != "" && meta.SessionID != canonicalID {
+	if meta.SessionID != "" && string(meta.SessionID) != canonicalID {
 		return nil, fmt.Errorf("cline metadata session_id %q does not match canonical id %q", meta.SessionID, canonicalID)
 	}
 
@@ -317,7 +319,7 @@ func parseClineSessionWithTeammates(
 		EndedAt:          endedAt,
 		MessageCount:     len(parsedMessages),
 		UserMessageCount: userMsgCount,
-		SourceSessionID:  meta.SessionID,
+		SourceSessionID:  string(meta.SessionID),
 		SourceVersion:    "cline-session-v1",
 		File:             fileInfo,
 	}
@@ -448,17 +450,16 @@ func parseClineMessages(
 	}
 
 	var rawFile clineMessagesFile
-	if err := json.Unmarshal(data, &rawFile); err != nil {
+	if err := jsonutil.Unmarshal(data, &rawFile); err != nil {
 		// Fallback: try unmarshaling as raw slice of messages
 		var slice []clineRawMessage
-		if err2 := json.Unmarshal(data, &slice); err2 != nil {
+		if err2 := jsonutil.Unmarshal(data, &slice); err2 != nil {
 			return nil, 0, time.Time{}, fmt.Errorf("parsing cline messages: %w", err)
 		}
 		rawFile.Messages = slice
 	}
 
-	parsedMessages, peakCtx, maxTS := parseClineRawMessages(ctx, rawFile.Messages, defaultModel, defaultProvider)
-	return parsedMessages, peakCtx, maxTS, nil
+	return parseClineRawMessages(ctx, rawFile.Messages, defaultModel, defaultProvider)
 }
 
 type clineToolCallLocation struct {
@@ -473,7 +474,7 @@ func parseClineRawMessages(
 	rawMessages []clineRawMessage,
 	defaultModel string,
 	defaultProvider string,
-) ([]parser.ParsedMessage, int, time.Time) {
+) ([]parser.ParsedMessage, int, time.Time, error) {
 	parsedMessages := make([]parser.ParsedMessage, 0, len(rawMessages))
 	ordinal := 0
 	peakCtx := 0
@@ -522,15 +523,23 @@ func parseClineRawMessages(
 					thinkingParts = append(thinkingParts, th)
 				}
 			case "tool_use":
+				if block.Name == "team_run_task" && len(block.Input) > 0 {
+					var teamInput struct {
+						AgentID jsonutil.StrictString `json:"agentId"`
+					}
+					if err := jsonutil.Unmarshal(block.Input, &teamInput); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+						return nil, 0, time.Time{}, fmt.Errorf("cline team_run_task agentId: %w", err)
+					}
+				}
 				tc := parser.ParsedToolCall{
-					ToolUseID: block.ID,
+					ToolUseID: string(block.ID),
 					ToolName:  block.Name,
 					Category:  parser.NormalizeToolCategory(block.Name),
-					InputJSON: string(block.Input),
+					InputJSON: jsonutil.SanitizeRawJSON(block.Input),
 				}
 				if block.Name == "skills" || block.Name == "skill" || block.Name == "Skill" {
 					var inputMap map[string]any
-					if json.Unmarshal(block.Input, &inputMap) == nil {
+					if jsonutil.Unmarshal(block.Input, &inputMap) == nil {
 						if sk, ok := inputMap["skill"].(string); ok && sk != "" {
 							tc.SkillName = sk
 						} else if name, ok := inputMap["name"].(string); ok && name != "" {
@@ -544,22 +553,23 @@ func parseClineRawMessages(
 			case "tool_result":
 				textContent, hasErr := parseClineToolResultContent(block.Content)
 				isErr := block.IsError || hasErr
+				toolUseID := string(block.ToolUseID)
 
 				tr := parser.ParsedToolResult{
-					ToolUseID:     block.ToolUseID,
+					ToolUseID:     toolUseID,
 					ContentLength: len(textContent),
-					ContentRaw:    string(block.Content),
+					ContentRaw:    jsonutil.SanitizeRawJSON(block.Content),
 				}
 				toolResults = append(toolResults, tr)
 
 				// Pair with preceding tool call
-				if target, ok := pendingToolCalls[block.ToolUseID]; ok &&
+				if target, ok := pendingToolCalls[toolUseID]; ok &&
 					target.messageIndex >= 0 &&
 					target.messageIndex < len(parsedMessages) &&
 					target.toolIndex >= 0 &&
 					target.toolIndex < len(parsedMessages[target.messageIndex].ToolCalls) {
 					toolCall := &parsedMessages[target.messageIndex].ToolCalls[target.toolIndex]
-					if toolCall.ToolUseID == block.ToolUseID {
+					if toolCall.ToolUseID == toolUseID {
 						status := "completed"
 						if isErr {
 							status = "errored"
@@ -608,7 +618,7 @@ func parseClineRawMessages(
 		// emit thinking as its own message first so tool grouping does not
 		// hide it in the UI (matching RooCode and Codebuff).
 		if role == parser.RoleAssistant && thinking != "" && len(toolCalls) > 0 {
-			thinkingUUID := rawMsg.ID
+			thinkingUUID := string(rawMsg.ID)
 			if thinkingUUID != "" {
 				thinkingUUID += ":thinking"
 			}
@@ -650,7 +660,7 @@ func parseClineRawMessages(
 			ToolResults:   toolResults,
 			Model:         model,
 			ProviderID:    msgProvider,
-			SourceUUID:    rawMsg.ID,
+			SourceUUID:    string(rawMsg.ID),
 		}
 
 		if role == parser.RoleUser && len(toolResults) > 0 && content == "" {
@@ -684,7 +694,7 @@ func parseClineRawMessages(
 					"cache_read_input_tokens":     rawMsg.Metrics.CacheReadTokens,
 					"cache_creation_input_tokens": rawMsg.Metrics.CacheWriteTokens,
 				}
-				if j, err := json.Marshal(normalized, json.Deterministic(true)); err == nil {
+				if j, err := jsonutil.Marshal(normalized, json.Deterministic(true)); err == nil {
 					msg.TokenUsage = j
 				}
 			}
@@ -718,7 +728,7 @@ func parseClineRawMessages(
 	for i := range parsedMessages {
 		parsedMessages[i].ToolCalls = parser.ExpandPatchCalls(parsedMessages[i].ToolCalls, "input")
 	}
-	return parsedMessages, peakCtx, maxTS
+	return parsedMessages, peakCtx, maxTS, nil
 }
 
 // isValidClineTeammateSubagentName reports whether name is a safe, valid subagent
@@ -748,9 +758,9 @@ func clineTeammateSessionID(
 ) string {
 	fallback := parentSessionID + "__teamtask__" +
 		strings.TrimSuffix(filename, ".messages.json")
-	candidate := rawFile.SessionID
+	candidate := string(rawFile.SessionID)
 	if candidate == "" && rawFile.Origin != nil {
-		candidate = rawFile.Origin.SessionID
+		candidate = string(rawFile.Origin.SessionID)
 	}
 	rest, ok := strings.CutPrefix(candidate, parentSessionID+"__teamtask__")
 	if !ok || rest == "" {
@@ -814,15 +824,15 @@ func parseClineTeammates(
 			return nil, nil, fmt.Errorf("reading cline teammate %s: %w", teammatePath, err)
 		}
 		var rawFile clineMessagesFile
-		if err := json.Unmarshal(data, &rawFile); err != nil {
+		if err := jsonutil.Unmarshal(data, &rawFile); err != nil {
 			return nil, nil, fmt.Errorf("parsing cline teammate %s: %w", teammatePath, err)
 		}
 		var subagent string
 		if rawFile.Origin != nil && rawFile.Origin.Subagent != "" {
-			if !isValidClineTeammateSubagentName(rawFile.Origin.Subagent) {
+			if !isValidClineTeammateSubagentName(string(rawFile.Origin.Subagent)) {
 				continue
 			}
-			subagent = rawFile.Origin.Subagent
+			subagent = string(rawFile.Origin.Subagent)
 		} else {
 			parts := strings.Split(strings.TrimSuffix(filename, ".messages.json"), "__")
 			if len(parts) == 0 || !isValidClineTeammateSubagentName(parts[0]) {
@@ -835,9 +845,12 @@ func parseClineTeammates(
 		filesBySubagent[subagent]++
 		sessionBySubagent[subagent] = fullSessionID
 
-		parsedMessages, peakCtx, maxTS := parseClineRawMessages(
+		parsedMessages, peakCtx, maxTS, err := parseClineRawMessages(
 			ctx, rawFile.Messages, parentModel, parentProvider,
 		)
+		if err != nil {
+			return nil, nil, fmt.Errorf("parsing cline teammate %s: %w", teammatePath, err)
+		}
 		var startedAt time.Time
 		if len(parsedMessages) > 0 && !parsedMessages[0].Timestamp.IsZero() {
 			startedAt = parsedMessages[0].Timestamp
@@ -870,11 +883,11 @@ func parseClineTeammates(
 		}
 		parentLink := parentFullID
 		if rawFile.Origin != nil && rawFile.Origin.ParentThreadID != "" {
-			parentLink = string(parser.AgentCline) + ":" + rawFile.Origin.ParentThreadID
+			parentLink = string(parser.AgentCline) + ":" + string(rawFile.Origin.ParentThreadID)
 		}
-		sourceSessionID := rawFile.SessionID
+		sourceSessionID := string(rawFile.SessionID)
 		if sourceSessionID == "" && rawFile.Origin != nil {
-			sourceSessionID = rawFile.Origin.SessionID
+			sourceSessionID = string(rawFile.Origin.SessionID)
 		}
 		if sourceSessionID == "" {
 			sourceSessionID = rawSessionID
@@ -938,10 +951,10 @@ func extractClineAgentID(inputJSON string) string {
 		return ""
 	}
 	var input struct {
-		AgentID string `json:"agentId"`
+		AgentID jsonutil.StrictString `json:"agentId"`
 	}
-	if err := json.Unmarshal([]byte(inputJSON), &input); err == nil && input.AgentID != "" {
-		return input.AgentID
+	if err := jsonutil.Unmarshal([]byte(inputJSON), &input); err == nil && input.AgentID != "" {
+		return string(input.AgentID)
 	}
 	return ""
 }
@@ -982,12 +995,12 @@ func parseClineToolResultContent(raw jsontext.Value) (string, bool) {
 		return "", false
 	}
 	var str string
-	if err := json.Unmarshal(raw, &str); err == nil {
+	if err := jsonutil.Unmarshal(raw, &str); err == nil {
 		return strings.TrimSpace(str), false
 	}
 
 	var items []map[string]any
-	if err := json.Unmarshal(raw, &items); err == nil {
+	if err := jsonutil.Unmarshal(raw, &items); err == nil {
 		var parts []string
 		hasError := false
 		for _, item := range items {
@@ -1021,7 +1034,7 @@ func parseClineToolResultContent(raw jsontext.Value) (string, bool) {
 	}
 
 	var item map[string]any
-	if err := json.Unmarshal(raw, &item); err == nil {
+	if err := jsonutil.Unmarshal(raw, &item); err == nil {
 		var parts []string
 		hasError := false
 		if item["type"] == "image" {

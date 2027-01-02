@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/yuin/goldmark/v2/parser"
 	"go.kenn.io/agentsview/internal/assets"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // WalkAssetReferences visits Markdown images or structured tool result images.
@@ -24,7 +24,7 @@ func WalkAssetReferences(markdown parser.Parser, content string, toolResult bool
 	var visitErr error
 	ScanSummarySections(content, func(_, _ int, raw jsontext.Value) {
 		var blocks []jsontext.Value
-		if json.Unmarshal(raw, &blocks) != nil {
+		if jsonutil.Unmarshal(raw, &blocks) != nil {
 			return
 		}
 		for _, block := range blocks {
@@ -48,7 +48,7 @@ func (store *DB) ExpiredToolImageFiles(ctx context.Context, cutoff time.Time, se
 	var scope string
 	args := []any{cutoff.UnixMicro()}
 	if len(sessionIDs) > 0 {
-		ids, err := json.Marshal(sessionIDs)
+		ids, err := jsonutil.Marshal(sessionIDs)
 		if err != nil {
 			return nil, err
 		}

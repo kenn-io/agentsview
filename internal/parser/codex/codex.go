@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -24,6 +23,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -912,7 +912,7 @@ func (b *codexSessionBuilder) handleCompletedPatch(ctx context.Context, payload 
 			Type     string `json:"type"`
 			MovePath any    `json:"move_path"`
 		}
-		input, err := json.Marshal(struct {
+		input, err := jsonutil.Marshal(struct {
 			Path string    `json:"path"`
 			Kind patchKind `json:"kind"`
 			Diff string    `json:"diff"`
@@ -1202,7 +1202,7 @@ func codexLocalShellInput(argv gjson.Result) string {
 	if !ok || len(commands) != 1 || !argv.IsArray() {
 		return "{}"
 	}
-	return `{"command":` + argv.Raw + `,"cmd":` + stringutil.QuoteJSON(commands[0]) + "}"
+	return `{"command":` + jsonutil.SanitizeRawJSON(jsontext.Value(argv.Raw)) + `,"cmd":` + stringutil.QuoteJSON(commands[0]) + "}"
 }
 
 func (b *codexSessionBuilder) handleFunctionCall(
@@ -1221,7 +1221,7 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		category = "Tool"
 		switch kind {
 		case "web_search_call":
-			inputJSON = strings.Clone(payload.Get("action").Raw)
+			inputJSON = jsonutil.SanitizeRawJSON(jsontext.Value(payload.Get("action").Raw))
 		case "local_shell_call":
 			category = "Bash"
 			inputJSON = codexLocalShellInput(payload.Get("action.command"))
@@ -1340,6 +1340,7 @@ func (b *codexSessionBuilder) handleImageGenerationCall(ctx context.Context,
 			inputJSON = input
 		}
 	}
+	inputJSON = jsonutil.SanitizeRawJSON(jsontext.Value(inputJSON))
 	// The viewer hides tool markers, so the call shows once, as its block.
 	content := parser.FormatToolHeader("Tool", parser.GeneratedImageCallName)
 	messageOrdinal := b.sink.AppendMessage(parser.ParsedMessage{
@@ -1669,7 +1670,7 @@ func extractCodexInputJSON(payload gjson.Result) string {
 				if s == "{}" || s == "[]" {
 					continue
 				}
-				return s
+				return jsonutil.SanitizeRawJSON(jsontext.Value(s))
 			}
 			return arg.Str
 		default:
@@ -1677,7 +1678,7 @@ func extractCodexInputJSON(payload gjson.Result) string {
 			if raw == "" || raw == "{}" || raw == "[]" {
 				continue
 			}
-			return arg.Raw
+			return jsonutil.SanitizeRawJSON(jsontext.Value(raw))
 		}
 	}
 	return ""

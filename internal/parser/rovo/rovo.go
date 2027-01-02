@@ -12,6 +12,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -356,7 +357,7 @@ func applyRovoUsage(pm *parser.ParsedMessage, usage gjson.Result) {
 	default:
 		return
 	}
-	encoded, err := json.Marshal(normalized, json.Deterministic(true))
+	encoded, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}

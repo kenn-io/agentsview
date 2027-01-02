@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
 	"os"
 	"regexp"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -145,8 +145,11 @@ func collectCodexCloudRecords(records []mirror.Record) (*codexCloudThread, error
 	for index, record := range records {
 		switch record.Kind {
 		case mirror.KindThread, mirror.KindThreadResume:
+			if err := validateCodexCloudThreadIDs(record.Data); err != nil {
+				return nil, fmt.Errorf("codex-cloud record %d: invalid thread identifier: %w", index, err)
+			}
 			var meta mirror.Thread
-			if err := json.Unmarshal(record.Data, &meta); err != nil {
+			if err := jsonutil.Unmarshal(record.Data, &meta); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode thread: %w", index, err)
 			}
 			if record.Kind == mirror.KindThread {
@@ -158,8 +161,14 @@ func collectCodexCloudRecords(records []mirror.Record) (*codexCloudThread, error
 				thread.resume = &meta
 			}
 		case mirror.KindTurn:
+			var turnID struct {
+				ID jsonutil.StrictString `json:"id"`
+			}
+			if err := jsonutil.Unmarshal(record.Data, &turnID); err != nil {
+				return nil, fmt.Errorf("codex-cloud record %d: invalid turn identifier: %w", index, err)
+			}
 			var turn mirror.Turn
-			if err := json.Unmarshal(record.Data, &turn); err != nil {
+			if err := jsonutil.Unmarshal(record.Data, &turn); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode turn: %w", index, err)
 			}
 			if _, seen := thread.turns[turn.ID]; !seen {
@@ -167,12 +176,21 @@ func collectCodexCloudRecords(records []mirror.Record) (*codexCloudThread, error
 			}
 			thread.turns[turn.ID] = turn
 		case mirror.KindItem:
+			var itemIDs struct {
+				TurnID jsonutil.StrictString `json:"turnId"`
+				Item   struct {
+					ID jsonutil.StrictString `json:"id"`
+				} `json:"item"`
+			}
+			if err := jsonutil.Unmarshal(record.Data, &itemIDs); err != nil {
+				return nil, fmt.Errorf("codex-cloud record %d: invalid item identifier: %w", index, err)
+			}
 			var item mirror.ItemRecord
-			if err := json.Unmarshal(record.Data, &item); err != nil {
+			if err := jsonutil.Unmarshal(record.Data, &item); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode item: %w", index, err)
 			}
 			var header mirror.ItemHeader
-			if err := json.Unmarshal(item.Item, &header); err != nil {
+			if err := jsonutil.Unmarshal(item.Item, &header); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode item header: %w", index, err)
 			}
 			key := codexCloudItemKey{turnID: item.TurnID, itemID: header.ID}
@@ -185,26 +203,54 @@ func collectCodexCloudRecords(records []mirror.Record) (*codexCloudThread, error
 				thread.turnOrder = append(thread.turnOrder, item.TurnID)
 			}
 		case mirror.KindTokenUsage:
+			var tokenIDs struct {
+				JoinID jsonutil.StrictString `json:"join_id"`
+				TurnID jsonutil.StrictString `json:"turn_id"`
+			}
+			if err := jsonutil.Unmarshal(record.Data, &tokenIDs); err != nil {
+				return nil, fmt.Errorf("codex-cloud record %d: invalid token usage identifier: %w", index, err)
+			}
 			var tokens mirror.TokenUsageData
-			if err := json.Unmarshal(record.Data, &tokens); err != nil {
+			if err := jsonutil.Unmarshal(record.Data, &tokens); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode token usage: %w", index, err)
 			}
 			thread.tokens = append(thread.tokens, tokens)
 		case mirror.KindTurnCompleted:
+			var completedIDs struct {
+				JoinID jsonutil.StrictString `json:"join_id"`
+				TurnID jsonutil.StrictString `json:"turn_id"`
+			}
+			if err := jsonutil.Unmarshal(record.Data, &completedIDs); err != nil {
+				return nil, fmt.Errorf("codex-cloud record %d: invalid turn completion identifier: %w", index, err)
+			}
 			var completed mirror.TurnCompletedData
-			if err := json.Unmarshal(record.Data, &completed); err != nil {
+			if err := jsonutil.Unmarshal(record.Data, &completed); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode turn completion: %w", index, err)
 			}
 			thread.completions = append(thread.completions, completed)
 		case mirror.KindPlanUsageRow:
+			var rowID struct {
+				Row struct {
+					ThreadID jsonutil.StrictString `json:"thread_id"`
+				} `json:"row"`
+			}
+			if err := jsonutil.Unmarshal(record.Data, &rowID); err != nil {
+				return nil, fmt.Errorf("codex-cloud record %d: invalid plan usage thread identifier: %w", index, err)
+			}
 			var row mirror.PlanUsageRowData
-			if err := json.Unmarshal(record.Data, &row); err != nil {
+			if err := jsonutil.Unmarshal(record.Data, &row); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode plan usage row: %w", index, err)
 			}
 			thread.planRow, thread.planRowAt = &row, index
 		case mirror.KindPlanUsageOutcome:
+			var outcomeID struct {
+				Root jsonutil.StrictString `json:"root"`
+			}
+			if err := jsonutil.Unmarshal(record.Data, &outcomeID); err != nil {
+				return nil, fmt.Errorf("codex-cloud record %d: invalid plan usage root identifier: %w", index, err)
+			}
 			var outcome mirror.PlanUsageOutcomeData
-			if err := json.Unmarshal(record.Data, &outcome); err != nil {
+			if err := jsonutil.Unmarshal(record.Data, &outcome); err != nil {
 				return nil, fmt.Errorf("codex-cloud record %d: decode plan usage outcome: %w", index, err)
 			}
 			thread.planOutcome, thread.planOutcomeAt = &outcome, index
@@ -350,6 +396,43 @@ func codexCloudDelegationParent(threadID string, messages []parser.ParsedMessage
 	return ""
 }
 
+func validateCodexCloudThreadIDs(raw jsontext.Value) error {
+	var metaID struct {
+		ID             jsonutil.StrictString `json:"id"`
+		ParentThreadID jsonutil.StrictString `json:"parentThreadId"`
+		ForkedFromID   jsonutil.StrictString `json:"forkedFromId"`
+		Source         jsontext.Value        `json:"source"`
+	}
+	if err := jsonutil.Unmarshal(raw, &metaID); err != nil {
+		return err
+	}
+	if metaID.Source.Kind() != '{' {
+		return nil
+	}
+	var src struct {
+		SubAgent jsontext.Value `json:"subAgent"`
+	}
+	if err := jsonutil.Unmarshal(metaID.Source, &src); err != nil {
+		return err
+	}
+	if src.SubAgent.Kind() != '{' {
+		return nil
+	}
+	var sub struct {
+		ThreadSpawn jsontext.Value `json:"thread_spawn"`
+	}
+	if err := jsonutil.Unmarshal(src.SubAgent, &sub); err != nil {
+		return err
+	}
+	if sub.ThreadSpawn.Kind() != '{' {
+		return nil
+	}
+	var spawn struct {
+		ParentThreadID jsonutil.StrictString `json:"parent_thread_id"`
+	}
+	return jsonutil.Unmarshal(sub.ThreadSpawn, &spawn)
+}
+
 func codexCloudSpawnParent(raw jsontext.Value) string {
 	if len(raw) == 0 {
 		return ""
@@ -357,14 +440,14 @@ func codexCloudSpawnParent(raw jsontext.Value) string {
 	var source struct {
 		SubAgent struct {
 			ThreadSpawn struct {
-				ParentThreadID string `json:"parent_thread_id"`
+				ParentThreadID jsonutil.StrictString `json:"parent_thread_id"`
 			} `json:"thread_spawn"`
 		} `json:"subAgent"`
 	}
-	if err := json.Unmarshal(raw, &source); err != nil {
+	if err := jsonutil.Unmarshal(raw, &source); err != nil {
 		return ""
 	}
-	return source.SubAgent.ThreadSpawn.ParentThreadID
+	return string(source.SubAgent.ThreadSpawn.ParentThreadID)
 }
 
 func codexCloudRank(b bool) int {
@@ -384,7 +467,7 @@ func codexCloudLaterTime(a, b time.Time) time.Time {
 // codexCloudString decodes a JSON string, returning "" for anything else.
 func codexCloudString(v jsontext.Value) string {
 	var s string
-	if len(v) == 0 || json.Unmarshal(v, &s) != nil {
+	if len(v) == 0 || jsonutil.Unmarshal(v, &s) != nil {
 		return ""
 	}
 	return s

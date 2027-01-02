@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -246,7 +247,7 @@ func applyAmpTokenUsage(msg *parser.ParsedMessage, usage gjson.Result) {
 		normalized["cache_creation_input_tokens"] = cacheCreation
 	}
 
-	j, err := json.Marshal(normalized, json.Deterministic(true))
+	j, err := jsonutil.Marshal(normalized, json.Deterministic(true))
 	if err != nil {
 		return
 	}
@@ -416,7 +417,7 @@ func extractAmpToolResults(content gjson.Result) []parser.ParsedToolResult {
 			continue
 		}
 
-		quoted, err := json.Marshal(text)
+		quoted, err := jsonutil.Marshal(text)
 		if err != nil {
 			continue
 		}

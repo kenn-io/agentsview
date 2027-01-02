@@ -3,7 +3,6 @@ package importer
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/url"
@@ -17,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/webchat"
 )
@@ -115,18 +115,18 @@ func syncChatGPT(ctx context.Context, store BrowserSyncStore, fetch BrowserFetch
 					return err
 				}
 				var marker struct {
-					ID        string         `json:"id"`
-					UpdatedAt jsontext.Value `json:"update_time"`
+					ID        jsonutil.StrictString `json:"id"`
+					UpdatedAt jsontext.Value        `json:"update_time"`
 				}
-				parseErr := json.Unmarshal(item, &marker)
-				_, uuidErr := uuid.Parse(marker.ID)
+				parseErr := jsonutil.Unmarshal(item, &marker)
+				_, uuidErr := uuid.Parse(string(marker.ID))
 				updatedAt, validTime := chatGPTUpdateTime(marker.UpdatedAt)
 				if parseErr != nil || uuidErr != nil || !validTime {
 					stats.Errors++
 					cb.progress(stats)
 					continue
 				}
-				if err := visit(marker.ID, updatedAt); err != nil {
+				if err := visit(string(marker.ID), updatedAt); err != nil {
 					return err
 				}
 			}
@@ -204,7 +204,7 @@ func syncChatGPTRegularPages(ctx context.Context, platform BrowserPlatform, fetc
 				Items []jsontext.Value `json:"items"`
 				Total *int             `json:"total"`
 			}
-			if err := json.Unmarshal(raw, &page); err != nil {
+			if err := jsonutil.Unmarshal(raw, &page); err != nil {
 				return err
 			}
 			if page.Items == nil {
@@ -248,7 +248,7 @@ func syncChatGPTProjectPages(ctx context.Context, platform BrowserPlatform, fetc
 			Items  []jsontext.Value `json:"items"`
 			Cursor jsontext.Value   `json:"cursor"`
 		}
-		if err := json.Unmarshal(raw, &page); err != nil {
+		if err := jsonutil.Unmarshal(raw, &page); err != nil {
 			return wrapProjectErr(err)
 		}
 		if page.Items == nil {
@@ -280,11 +280,11 @@ func chatGPTProjectCursor(raw jsontext.Value) (string, error) {
 		return "", nil
 	}
 	var value string
-	if err := json.Unmarshal(raw, &value); err == nil && len(value) <= 512 {
+	if err := jsonutil.Unmarshal(raw, &value); err == nil && len(value) <= 512 {
 		return value, nil
 	}
 	var numeric uint64
-	if err := json.Unmarshal(raw, &numeric); err == nil {
+	if err := jsonutil.Unmarshal(raw, &numeric); err == nil {
 		return strconv.FormatUint(numeric, 10), nil
 	}
 	return "", errors.New("ChatGPT Project returned an invalid pagination cursor")
@@ -292,11 +292,11 @@ func chatGPTProjectCursor(raw jsontext.Value) (string, error) {
 
 func parseChatGPTSyncConversation(platform BrowserPlatform, detail []byte, id string) (parser.ParseResult, error) {
 	var shape struct {
-		Mapping        jsontext.Value `json:"mapping"`
-		ConversationID string         `json:"conversation_id"`
-		ID             string         `json:"id"`
+		Mapping        jsontext.Value        `json:"mapping"`
+		ConversationID jsonutil.StrictString `json:"conversation_id"`
+		ID             jsonutil.StrictString `json:"id"`
 	}
-	if err := json.Unmarshal(detail, &shape); err == nil &&
+	if err := jsonutil.Unmarshal(detail, &shape); err == nil &&
 		(shape.Mapping.Kind() != '{' || shape.ConversationID == "" && shape.ID == "") {
 		return parser.ParseResult{}, platform.wrap(ErrBrowserFormat)
 	}
@@ -562,14 +562,14 @@ func fillChatGPTImages(message *parser.ParsedMessage, kept []string) {
 
 func chatGPTUpdateTime(raw jsontext.Value) (time.Time, bool) {
 	var text string
-	if json.Unmarshal(raw, &text) == nil {
+	if jsonutil.Unmarshal(raw, &text) == nil {
 		if instant, err := time.Parse(time.RFC3339Nano, text); err == nil {
 			return instant, true
 		}
 		raw = jsontext.Value(text)
 	}
 	var numeric float64
-	if len(raw) == 0 || string(raw) == "null" || json.Unmarshal(raw, &numeric) != nil {
+	if len(raw) == 0 || string(raw) == "null" || jsonutil.Unmarshal(raw, &numeric) != nil {
 		return time.Time{}, false
 	}
 	seconds := int64(numeric)

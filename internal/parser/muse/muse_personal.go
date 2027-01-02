@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -59,7 +59,7 @@ func musePersonalReadHeader(r io.Reader, path string) (musePersonalHeader, error
 	if err != nil {
 		return h, err
 	}
-	if err := json.Unmarshal(line, &h); err != nil {
+	if err := jsonutil.Unmarshal(line, &h); err != nil {
 		return h, fmt.Errorf("%w: %w", errMusePersonalInvalidHeader, err)
 	}
 	if h.Type != "session_header" || h.Version < 1 || !musePersonalUUID(h.SessionID) || !musePersonalUUID(h.AgentID) || h.CreatedAt.IsZero() || strings.TrimSuffix(filepath.Base(path), ".jsonl") != h.SessionID {
@@ -72,16 +72,16 @@ func musePersonalReadHeader(r io.Reader, path string) (musePersonalHeader, error
 }
 
 type musePersonalItem struct {
-	Type      string             `json:"type"`
-	Role      string             `json:"role"`
-	Text      string             `json:"text"`
-	Thinking  string             `json:"thinking"`
-	CallID    string             `json:"call_id"`
-	Name      string             `json:"name"`
-	Arguments string             `json:"arguments"`
-	Output    string             `json:"output"`
-	Success   bool               `json:"success"`
-	Parts     []musePersonalPart `json:"parts"`
+	Type      string                `json:"type"`
+	Role      string                `json:"role"`
+	Text      string                `json:"text"`
+	Thinking  string                `json:"thinking"`
+	CallID    jsonutil.StrictString `json:"call_id"`
+	Name      string                `json:"name"`
+	Arguments string                `json:"arguments"`
+	Output    string                `json:"output"`
+	Success   bool                  `json:"success"`
+	Parts     []musePersonalPart    `json:"parts"`
 }
 
 type musePersonalPart struct {
@@ -98,7 +98,7 @@ func (item *musePersonalItem) UnmarshalJSON(data []byte) error {
 	var kind struct {
 		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(data, &kind); err != nil {
+	if err := jsonutil.Unmarshal(data, &kind); err != nil {
 		return err
 	}
 	*item = musePersonalItem{Type: kind.Type}
@@ -107,7 +107,7 @@ func (item *musePersonalItem) UnmarshalJSON(data []byte) error {
 		var role struct {
 			Role string `json:"role"`
 		}
-		if err := json.Unmarshal(data, &role); err != nil {
+		if err := jsonutil.Unmarshal(data, &role); err != nil {
 			return err
 		}
 		item.Role = role.Role
@@ -121,14 +121,14 @@ func (item *musePersonalItem) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	type known musePersonalItem
-	return json.Unmarshal(data, (*known)(item))
+	return jsonutil.Unmarshal(data, (*known)(item))
 }
 
 func (part *musePersonalPart) UnmarshalJSON(data []byte) error {
 	var kind struct {
 		Type string `json:"type"`
 	}
-	if err := json.Unmarshal(data, &kind); err != nil {
+	if err := jsonutil.Unmarshal(data, &kind); err != nil {
 		return err
 	}
 	*part = musePersonalPart{Type: kind.Type}
@@ -136,7 +136,7 @@ func (part *musePersonalPart) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	type known musePersonalPart
-	return json.Unmarshal(data, (*known)(part))
+	return jsonutil.Unmarshal(data, (*known)(part))
 }
 
 type musePersonalRecord struct {
@@ -155,7 +155,7 @@ func (record *musePersonalRecord) UnmarshalJSON(data []byte) error {
 		Source    string         `json:"source"`
 		CreatedAt jsontext.Value `json:"created_at"`
 	}
-	if err := json.Unmarshal(data, &envelope); err != nil {
+	if err := jsonutil.Unmarshal(data, &envelope); err != nil {
 		return err
 	}
 	*record = musePersonalRecord{Type: envelope.Type, Source: envelope.Source, CreatedAt: envelope.CreatedAt}
@@ -163,7 +163,7 @@ func (record *musePersonalRecord) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	type known musePersonalRecord
-	return json.Unmarshal(data, (*known)(record))
+	return jsonutil.Unmarshal(data, (*known)(record))
 }
 
 // musePersonalBackgroundSources are the item sources Muse stamps on the first
@@ -339,7 +339,14 @@ func parseMusePersonalSession(ctx context.Context, path, machine string) (*parse
 			break
 		}
 		var rec musePersonalRecord
-		if json.Unmarshal(line, &rec) != nil || bytes.Equal(bytes.TrimSpace(rec.CreatedAt), []byte("null")) {
+		if err := jsonutil.Unmarshal(line, &rec); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				return nil, nil, fmt.Errorf("decoding Muse Personal record: %w", err)
+			}
+			sess.MalformedLines++
+			continue
+		}
+		if bytes.Equal(bytes.TrimSpace(rec.CreatedAt), []byte("null")) {
 			sess.MalformedLines++
 			continue
 		}
@@ -347,16 +354,16 @@ func parseMusePersonalSession(ctx context.Context, path, machine string) (*parse
 		var ts time.Time
 		if rec.Type == "compaction_checkpoint" {
 			var epoch int64
-			if json.Unmarshal(rec.CreatedAt, &epoch) != nil {
+			if jsonutil.Unmarshal(rec.CreatedAt, &epoch) != nil {
 				sess.MalformedLines++
 				continue
 			}
 			ts = time.Unix(epoch, 0).UTC()
 			identity = "checkpoint:" + strconv.FormatInt(rec.CheckpointSeq, 10)
 		} else {
-			if json.Unmarshal(rec.CreatedAt, &ts) != nil {
+			if jsonutil.Unmarshal(rec.CreatedAt, &ts) != nil {
 				var epoch int64
-				if rec.Type == "item" || json.Unmarshal(rec.CreatedAt, &epoch) != nil {
+				if rec.Type == "item" || jsonutil.Unmarshal(rec.CreatedAt, &epoch) != nil {
 					sess.MalformedLines++
 					continue
 				}
@@ -467,21 +474,28 @@ func parseMusePersonalSession(ctx context.Context, path, machine string) (*parse
 			case "commentary_text":
 				msg.Content, msg.SourceSubtype, msg.DialogueText = item.Text, "commentary", &item.Text
 			case "function_call":
+				callID := string(item.CallID)
 				msg.HasToolUse = true
-				msg.ToolCalls = []parser.ParsedToolCall{{ToolUseID: item.CallID, ToolName: item.Name, Category: parser.NormalizeToolCategory(item.Name), InputJSON: item.Arguments}}
-				if item.CallID != "" {
-					pending[item.CallID] = append(pending[item.CallID], len(messages))
+				msg.ToolCalls = []parser.ParsedToolCall{{
+					ToolUseID: callID,
+					ToolName:  item.Name,
+					Category:  parser.NormalizeToolCategory(item.Name),
+					InputJSON: jsonutil.SanitizeRawJSON(jsontext.Value(item.Arguments)),
+				}}
+				if callID != "" {
+					pending[callID] = append(pending[callID], len(messages))
 				}
 			case "function_call_output":
-				candidates := pending[item.CallID]
-				if item.CallID != "" && len(candidates) == 1 {
+				callID := string(item.CallID)
+				candidates := pending[callID]
+				if callID != "" && len(candidates) == 1 {
 					status := "error"
 					if item.Success {
 						status = "completed"
 					}
 					call := &messages[candidates[0]].ToolCalls[0]
-					call.ResultEvents = append(call.ResultEvents, parser.ParsedToolResultEvent{ToolUseID: item.CallID, Source: rec.Source, Status: status, Content: item.Output, Timestamp: ts})
-					delete(pending, item.CallID)
+					call.ResultEvents = append(call.ResultEvents, parser.ParsedToolResultEvent{ToolUseID: callID, Source: rec.Source, Status: status, Content: item.Output, Timestamp: ts})
+					delete(pending, callID)
 					continue
 				}
 				msg.Role = parser.RoleTool
@@ -558,7 +572,7 @@ func musePersonalIndexUpdates(ctx context.Context, path string, h musePersonalHe
 		}
 		if parser.ReconciliationCacheAvailable(ctx) && generation != 0 {
 			for key, updates := range entries {
-				value, err := json.Marshal(updates)
+				value, err := jsonutil.Marshal(updates)
 				if err != nil {
 					return err
 				}
@@ -579,7 +593,7 @@ func musePersonalIndexUpdates(ctx context.Context, path string, h musePersonalHe
 		}
 		var updates []time.Time
 		if found {
-			if err := json.Unmarshal([]byte(value), &updates); err != nil {
+			if err := jsonutil.Unmarshal([]byte(value), &updates); err != nil {
 				return nil, err
 			}
 		}
@@ -647,7 +661,7 @@ func musePersonalLoadIndex(ctx context.Context, path string, info os.FileInfo, g
 	}
 	// Unmarshal validates the entire document, including EOF, before any cache
 	// writes. Malformed/unsupported advisory metadata keeps transcript semantics.
-	if len(raw) > musePersonalIndexLimit || json.Unmarshal(raw, &data) != nil || data.Version != 1 {
+	if len(raw) > musePersonalIndexLimit || jsonutil.Unmarshal(raw, &data) != nil || data.Version != 1 {
 		return nil, musePersonalVerifyIndex(ctx, path, info, generation)
 	}
 	entries := make(map[string][]time.Time)

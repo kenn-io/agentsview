@@ -5,7 +5,6 @@ package webchat
 
 import (
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"regexp"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -30,13 +30,13 @@ type GrokWebConversation struct {
 // grokWebResponse holds the fields the parser reads from one response.
 // Responses form a tree through ParentResponseID.
 type grokWebResponse struct {
-	ResponseID       string `json:"responseId"`
-	ParentResponseID string `json:"parentResponseId"`
-	Sender           string `json:"sender"`
-	Message          string `json:"message"`
-	CreateTime       string `json:"createTime"`
-	Model            string `json:"model"`
-	Partial          bool   `json:"partial"`
+	ResponseID       jsonutil.StrictString `json:"responseId"`
+	ParentResponseID jsonutil.StrictString `json:"parentResponseId"`
+	Sender           string                `json:"sender"`
+	Message          string                `json:"message"`
+	CreateTime       string                `json:"createTime"`
+	Model            string                `json:"model"`
+	Partial          bool                  `json:"partial"`
 }
 
 type grokWebResponses struct {
@@ -60,22 +60,40 @@ func GrokWebTime(value string) (time.Time, bool) {
 	return t, err == nil
 }
 
+// ValidateGrokWebResponses checks that raw is a valid Grok /responses payload
+// whose response and parent identifiers contain no raw invalid UTF-8 or lone
+// UTF-16 surrogates. Callers that re-marshal raw through jsonutil.Marshal
+// should call this first so tolerant marshaling cannot replace damaged IDs
+// before ParseGrokWebConversation validates them.
+func ValidateGrokWebResponses(raw jsontext.Value) error {
+	_, err := decodeGrokWebResponses(raw)
+	return err
+}
+
+func decodeGrokWebResponses(raw jsontext.Value) (grokWebResponses, error) {
+	var body grokWebResponses
+	if err := jsonutil.Unmarshal(raw, &body); err != nil || body.Responses == nil {
+		return body, ErrGrokWebFormat
+	}
+	for _, r := range *body.Responses {
+		if r.ResponseID == "" || r.Sender == "" {
+			return body, ErrGrokWebFormat
+		}
+	}
+	return body, nil
+}
+
 func decodeGrokWebConversation(data []byte) (GrokWebConversation, grokWebResponses, error) {
 	var conv GrokWebConversation
-	if err := json.Unmarshal(data, &conv); err != nil {
+	if err := jsonutil.Unmarshal(data, &conv); err != nil {
 		return conv, grokWebResponses{}, fmt.Errorf("decoding Grok conversation: %w", err)
 	}
 	if !ValidGrokWebID(conv.ID) {
 		return conv, grokWebResponses{}, fmt.Errorf("%w: conversation ID %q", ErrGrokWebFormat, conv.ID)
 	}
-	var body grokWebResponses
-	if err := json.Unmarshal(conv.Responses, &body); err != nil || body.Responses == nil {
-		return conv, body, ErrGrokWebFormat
-	}
-	for _, r := range *body.Responses {
-		if r.ResponseID == "" || r.Sender == "" {
-			return conv, body, ErrGrokWebFormat
-		}
+	body, err := decodeGrokWebResponses(conv.Responses)
+	if err != nil {
+		return conv, body, err
 	}
 	return conv, body, nil
 }
@@ -87,7 +105,7 @@ func decodeGrokWebConversation(data []byte) (GrokWebConversation, grokWebRespons
 func grokWebPath(responses []grokWebResponse) []grokWebResponse {
 	byID := make(map[string]int, len(responses))
 	for i, r := range responses {
-		byID[r.ResponseID] = i
+		byID[string(r.ResponseID)] = i
 	}
 	// textBelow marks every response that has a descendant with text. Every
 	// ancestor of a marked response is marked too, so each walk stops at the
@@ -98,8 +116,8 @@ func grokWebPath(responses []grokWebResponse) []grokWebResponse {
 		if strings.TrimSpace(r.Message) == "" {
 			continue
 		}
-		for i, ok := byID[r.ParentResponseID]; ok && !textBelow[responses[i].ResponseID]; i, ok = byID[responses[i].ParentResponseID] {
-			textBelow[responses[i].ResponseID] = true
+		for i, ok := byID[string(r.ParentResponseID)]; ok && !textBelow[string(responses[i].ResponseID)]; i, ok = byID[string(responses[i].ParentResponseID)] {
+			textBelow[string(responses[i].ResponseID)] = true
 			if responses[i].ResponseID == r.ResponseID {
 				break
 			}
@@ -107,7 +125,7 @@ func grokWebPath(responses []grokWebResponse) []grokWebResponse {
 	}
 	leaf, leafAt := -1, time.Time{}
 	for i, r := range responses {
-		if textBelow[r.ResponseID] || strings.TrimSpace(r.Message) == "" {
+		if textBelow[string(r.ResponseID)] || strings.TrimSpace(r.Message) == "" {
 			continue
 		}
 		// Later entries win ties, matching the web app's oldest-first order.
@@ -117,8 +135,8 @@ func grokWebPath(responses []grokWebResponse) []grokWebResponse {
 	}
 	var path []grokWebResponse
 	seen := make(map[string]bool)
-	for i, ok := leaf, leaf >= 0; ok && !seen[responses[i].ResponseID]; i, ok = byID[responses[i].ParentResponseID] {
-		seen[responses[i].ResponseID] = true
+	for i, ok := leaf, leaf >= 0; ok && !seen[string(responses[i].ResponseID)]; i, ok = byID[string(responses[i].ParentResponseID)] {
+		seen[string(responses[i].ResponseID)] = true
 		path = append(path, responses[i])
 	}
 	slices.Reverse(path)
@@ -140,7 +158,7 @@ func ParseGrokWebConversation(data []byte) (parser.ParseResult, error) {
 		}
 		m := parser.ParsedMessage{
 			Ordinal: len(msgs), Role: parser.RoleAssistant, Content: r.Message,
-			ContentLength: len(r.Message), SourceUUID: r.ResponseID,
+			ContentLength: len(r.Message), SourceUUID: string(r.ResponseID),
 		}
 		m.Timestamp, _ = GrokWebTime(r.CreateTime)
 		if strings.EqualFold(r.Sender, "human") {
@@ -212,33 +230,34 @@ func GrokWebPending(data []byte) bool {
 	// being generated is found by its parent instead.
 	parentOf := make(map[string]string, len(responses))
 	for _, r := range responses {
-		parentOf[r.ResponseID] = r.ParentResponseID
+		parentOf[string(r.ResponseID)] = string(r.ParentResponseID)
 	}
 	tip, tipAt, tipTimed := "", time.Time{}, false
 	onPath := make(map[string]bool, len(path))
 	for _, r := range path {
-		onPath[r.ResponseID] = true
+		onPath[string(r.ResponseID)] = true
 	}
 	if len(path) > 0 {
-		tip = path[len(path)-1].ResponseID
+		tip = string(path[len(path)-1].ResponseID)
 		tipAt, tipTimed = GrokWebTime(path[len(path)-1].CreateTime)
 	}
 	for _, r := range responses {
 		if !r.Partial || strings.TrimSpace(r.Message) != "" {
 			continue
 		}
+		parentID := string(r.ParentResponseID)
 		if len(path) > 0 {
-			if r.ParentResponseID == tip {
+			if parentID == tip {
 				return true
 			}
-			if at, ok := GrokWebTime(r.CreateTime); ok && tipTimed && onPath[r.ParentResponseID] && at.After(tipAt) {
+			if at, ok := GrokWebTime(r.CreateTime); ok && tipTimed && onPath[parentID] && at.After(tipAt) {
 				return true
 			}
 			continue
 		}
 		// No response has text, so the roots are the shown end: the reply
 		// is a root itself or hangs directly below one.
-		parent, known := parentOf[r.ParentResponseID]
+		parent, known := parentOf[parentID]
 		if !known {
 			return true
 		}

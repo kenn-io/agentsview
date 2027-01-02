@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -218,7 +218,7 @@ func streamAiderRunIndexes(
 }
 
 type cachedAiderRun struct {
-	RawHeader string `json:"raw_header"`
+	RawHeader []byte `json:"raw_header"`
 	Body      string `json:"body"`
 	Ordinal   int    `json:"ordinal"`
 }
@@ -263,13 +263,13 @@ func streamAndCacheAiderRuns(
 		}
 		ordinal, err := parser.ReconciliationCacheAddInt(
 			ctx, "aider:header:"+strconv.Itoa(scanID)+":"+
-				filepath.Clean(path)+"\x00"+rawHeader,
+				filepath.Clean(path)+"\x00"+hex.EncodeToString([]byte(rawHeader)),
 		)
 		if err != nil {
 			return err
 		}
-		encoded, err := json.Marshal(cachedAiderRun{
-			RawHeader: rawHeader, Body: body.String(), Ordinal: ordinal,
+		encoded, err := jsonutil.Marshal(cachedAiderRun{
+			RawHeader: []byte(rawHeader), Body: body.String(), Ordinal: ordinal,
 		})
 		if err != nil {
 			return err
@@ -315,7 +315,7 @@ func streamAndCacheAiderRuns(
 	if err != nil {
 		return err
 	}
-	encoded, err := json.Marshal(parser.SourceFingerprint{
+	encoded, err := jsonutil.Marshal(parser.SourceFingerprint{
 		Size: info.Size(), MTimeNS: info.ModTime().UnixNano(),
 		Hash: hex.EncodeToString(hasher.Sum(nil)),
 	})
@@ -359,13 +359,13 @@ func replayCachedAiderRuns(
 		}
 		parser.ObserveStreamingRetainedBytes(ctx, int64(len(encoded)))
 		var cached cachedAiderRun
-		if err := json.Unmarshal([]byte(encoded), &cached); err != nil {
+		if err := jsonutil.Unmarshal([]byte(encoded), &cached); err != nil {
 			parser.ObserveStreamingRetainedBytes(ctx, -int64(len(encoded)))
 			return false, fmt.Errorf("decode cached aider run: %w", err)
 		}
 		parser.ObserveStreamingDiscoveryBuffer(ctx, 1)
 		rawID := aiderRawID(
-			aiderIdentityPath(path, idPath), cached.RawHeader, cached.Ordinal,
+			aiderIdentityPath(path, idPath), string(cached.RawHeader), cached.Ordinal,
 		)
 		err = yield(idx, rawID)
 		parser.ObserveStreamingRetainedBytes(ctx, -int64(len(encoded)))
@@ -391,12 +391,12 @@ func aiderReconciliationIdentity(
 	}
 	if found {
 		var cached cachedAiderRun
-		if err := json.Unmarshal([]byte(encoded), &cached); err != nil {
+		if err := jsonutil.Unmarshal([]byte(encoded), &cached); err != nil {
 			return "", fmt.Errorf("decode cached aider run identity: %w", err)
 		}
 		return aiderRawID(
 			aiderIdentityPath(match.Container, aiderIdentityForPath(match.Container, identity)),
-			cached.RawHeader, cached.Ordinal,
+			string(cached.RawHeader), cached.Ordinal,
 		), nil
 	}
 	rawID, ok := aiderRawIDAtWithID(
@@ -630,7 +630,7 @@ func aiderFingerprintSourceContext(
 		return aiderFingerprintSource(ctx, src)
 	}
 	var fingerprint parser.SourceFingerprint
-	if err := json.Unmarshal([]byte(encoded), &fingerprint); err != nil {
+	if err := jsonutil.Unmarshal([]byte(encoded), &fingerprint); err != nil {
 		return parser.SourceFingerprint{}, fmt.Errorf("decode cached aider fingerprint: %w", err)
 	}
 	return fingerprint, nil
@@ -672,15 +672,16 @@ func aiderParseMemberContext(
 	parser.ObserveStreamingRetainedBytes(ctx, int64(len(encoded)))
 	defer parser.ObserveStreamingRetainedBytes(ctx, -int64(len(encoded)))
 	var cached cachedAiderRun
-	if err := json.Unmarshal([]byte(encoded), &cached); err != nil {
+	if err := jsonutil.Unmarshal([]byte(encoded), &cached); err != nil {
 		return nil, fmt.Errorf("decode cached aider run: %w", err)
 	}
 	info, err := os.Stat(src.Container)
 	if err != nil {
 		return nil, fmt.Errorf("stat %s: %w", src.Container, err)
 	}
-	run := aiderRun{rawHeader: cached.RawHeader, body: cached.Body}
-	run.started, run.hasTime = parseAiderTimestamp(cached.RawHeader)
+	rawHeader := string(cached.RawHeader)
+	run := aiderRun{rawHeader: rawHeader, body: cached.Body}
+	run.started, run.hasTime = parseAiderTimestamp(rawHeader)
 	sess, msgs := buildAiderRunSession(
 		src.Container, aiderIdentityForPath(src.Container, identity), machine,
 		info, run, idx, cached.Ordinal,

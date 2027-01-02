@@ -293,7 +293,7 @@ func TestVSCodeCopilotInlineReferences(t *testing.T) {
 
 func TestVSCodeCopilotInlineReferenceInCode(t *testing.T) {
 	ref := jsontext.Value(`{"kind":"inlineReference","inlineReference":{"name":"load_config"}}`)
-	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _, err := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte("{\"value\":\"```py\\n\"}"),
 		ref,
 		[]byte("{\"value\":\"()\\n```\\nCall `\"}"),
@@ -301,47 +301,52 @@ func TestVSCodeCopilotInlineReferenceInCode(t *testing.T) {
 		[]byte("{\"value\":\"()` or \"}"),
 		ref,
 	})
+	require.NoError(t, err)
 	assert.Equal(t, "```py\nload_config()\n```\nCall `load_config()` or `load_config`", text)
 }
 
 func TestVSCodeCopilotInlineReferenceAfterStrayBacktick(t *testing.T) {
-	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _, err := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte("{\"value\":\"Press the ` key.\\n\\nOpen \"}"),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"path":"/src/__init__.py"}}`),
 	})
+	require.NoError(t, err)
 	assert.Equal(t, "Press the ` key.\n\nOpen `/src/__init__.py`", text)
 }
 
 func TestVSCodeCopilotInlineReferenceWindowsPaths(t *testing.T) {
-	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _, err := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte(`{"kind":"inlineReference","inlineReference":{"uri":{"path":"/c:/src/config.py","fsPath":"c:\\src\\config.py"},"range":{"startLineNumber":2}}}`),
 		[]byte(`{"value":" in "}`),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"path":"/c:/src/config.py","fsPath":"c:\\src\\config.py"}}`),
 	})
+	require.NoError(t, err)
 	assert.Equal(t, "`config.py` in `c:\\src\\config.py`", text)
 }
 
 func TestVSCodeCopilotInvalidResponseNames(t *testing.T) {
-	text, _, calls := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, calls, err := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte(`{"value":"Read ","name":42}`),
 		[]byte(`{"kind":"inlineReference","name":42,"inlineReference":{"path":"/src/a.py"}}`),
 		[]byte(`{"value":" and "}`),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"name":{},"path":"/src/b.py"}}`),
 		[]byte(`{"kind":"toolInvocationSerialized","name":42,"toolId":"copilot_readFile","toolCallId":"read"}`),
 	})
+	require.NoError(t, err)
 	assert.Equal(t, "Read `/src/a.py` and `/src/b.py`", text)
 	require.Len(t, calls, 1)
 	assert.Equal(t, "copilot_readFile", calls[0].ToolName)
 }
 
 func TestVSCodeCopilotInlineReferenceLabels(t *testing.T) {
-	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _, err := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte(`{"kind":"inlineReference","name":"alias","inlineReference":{"name":"original","location":{"uri":{"path":"/src/config.py"}}}}`),
 		[]byte(`{"value":" in "}`),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"external":"file:///src/config.py"}}`),
 		[]byte(`{"value":" and "}`),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"path":"/test/config.py"}}`),
 	})
+	require.NoError(t, err)
 	assert.Equal(t, "`alias` in `/src/config.py` and `/test/config.py`", text)
 }
 
@@ -1680,7 +1685,8 @@ func TestVSCodeCopilotTerminalResults(t *testing.T) {
 		{`"terminalCommandState":{}`, "", ""},
 	} {
 		raw := jsontext.Value(`{"kind":"toolInvocationSerialized","toolId":"copilot_runInTerminal","toolCallId":"call","toolSpecificData":{"kind":"terminal",` + tc.data + `}}`)
-		_, _, calls := parseVSCodeCopilotResponse([]jsontext.Value{raw})
+		_, _, calls, err := parseVSCodeCopilotResponse([]jsontext.Value{raw})
+		require.NoError(t, err)
 		require.Len(t, calls, 1)
 		if tc.status == "" && tc.content == "" {
 			assert.Empty(t, calls[0].ResultEvents)
@@ -1691,4 +1697,39 @@ func TestVSCodeCopilotTerminalResults(t *testing.T) {
 		assert.Equal(t, tc.status, event.Status)
 		assert.Equal(t, tc.content, event.Content)
 	}
+}
+
+func TestParseVSCodeCopilotRejectsDamagedSessionID(t *testing.T) {
+	t.Parallel()
+
+	// JSON input with lone surrogate in sessionId must fail instead of colliding.
+	badJSON := []byte(`{"version":3,"sessionId":"sess-\ud83d","requests":[{"requestId":"r1","message":{"text":"hello"},"response":[{"value":"world"}]}]}`)
+	_, _, err := ParseVSCodeCopilotData(badJSON, "/tmp/chat-a.json", "proj", "local", parser.AgentVSCodeCopilot)
+	require.Error(t, err)
+
+	// Valid/missing sessionId with damaged message text still succeeds and falls back to filename.
+	okJSON := []byte(`{"version":3,"requests":[{"requestId":"r1","message":{"text":"hello \ud83d"},"response":[{"value":"world"}]}]}`)
+	sess, msgs, err := ParseVSCodeCopilotData(okJSON, "/tmp/chat-fallback.json", "proj", "local", parser.AgentVSCodeCopilot)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, "chat-fallback", sess.ID)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "hello \ufffd", msgs[0].Content)
+
+	// JSONL reconstruction rejects damaged sessionId in both initial and set ops.
+	dir := t.TempDir()
+	jsonlInitial := filepath.Join(dir, "bad-initial.jsonl")
+	require.NoError(t, os.WriteFile(jsonlInitial, []byte(
+		`{"kind":0,"v":{"version":3,"sessionId":"sess-\ud83d","requests":[{"requestId":"r1","message":{"text":"hi"},"response":[{"value":"ok"}]}]}}`+"\n",
+	), 0o644))
+	_, err = ReconstructJSONL(jsonlInitial)
+	require.Error(t, err)
+
+	jsonlSet := filepath.Join(dir, "bad-set.jsonl")
+	require.NoError(t, os.WriteFile(jsonlSet, []byte(
+		`{"kind":0,"v":{"version":3,"requests":[{"requestId":"r1","message":{"text":"hi \ud83d"},"response":[{"value":"ok"}]}]}}`+"\n"+
+			`{"kind":1,"k":["sessionId"],"v":"sess-\ud83e"}`+"\n",
+	), 0o644))
+	_, err = ReconstructJSONL(jsonlSet)
+	require.Error(t, err)
 }

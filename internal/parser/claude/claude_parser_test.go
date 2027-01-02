@@ -1908,6 +1908,86 @@ func TestResolveClaudePersistedToolResultsPreservesUntouchedNumbers(t *testing.T
 	assert.Equal(t, []string{"full output"}, outputs.texts)
 }
 
+func TestResolveClaudePersistedToolResultsDamagedLabelWithQuotedPreviewAndCollidingSiblingKeys(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	sessionPath := filepath.Join(dir, "parent-session.jsonl")
+	firstPath := filepath.Join(dir, "parent-session", "tool-results", "first.txt")
+	secondPath := filepath.Join(dir, "parent-session", "tool-results", "second.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(firstPath), 0o755))
+	require.NoError(t, os.WriteFile(firstPath, []byte("first-payload"), 0o644))
+	require.NoError(t, os.WriteFile(secondPath, []byte("second-payload"), 0o644))
+
+	firstPathJSON := testkit.MustJSONString(t, firstPath)
+	firstContentJSON := testkit.MustJSONString(t, "<persisted-output>\nOutput too large. Full output saved to: "+firstPath+"\n</persisted-output>")
+	quotedFirstEscaped := strings.ReplaceAll(firstPath, `\`, `\\`)
+	quotedSecondEscaped := strings.ReplaceAll(secondPath, `\`, `\\`)
+
+	for _, tc := range []struct {
+		name      string
+		secondRaw string
+	}{
+		{
+			name:      "damaged_label_raw_utf8_with_quoted_first_preview",
+			secondRaw: "<persisted-output>\\nOutput too large. Full output saved t\xff: " + quotedSecondEscaped + "\\n\\nPreview:\\nFull output saved to: " + quotedFirstEscaped + "\\n</persisted-output>",
+		},
+		{
+			name:      "damaged_label_surrogate_with_quoted_first_preview",
+			secondRaw: `<persisted-output>\nOutput too large. Full output saved to\ud83d: ` + quotedSecondEscaped + `\n\nPreview:\nFull output saved to: ` + quotedFirstEscaped + `\n</persisted-output>`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			line := `{"type":"user","uuid":"u2","parentUuid":"a1","extra":{"\ud83d":1,"\ud83e":2},` +
+				`"toolUseResult":{"persistedOutputPath":` + firstPathJSON + `},` +
+				`"message":{"content":[` +
+				`{"type":"tool_result","tool_use_id":"call-1","content":` + firstContentJSON + `,"is_error":false},` +
+				`{"type":"tool_result","tool_use_id":"call-2","content":"` + tc.secondRaw + `","is_error":false}` +
+				`]}}`
+
+			outputs := newClaudeSavedOutputs()
+			got, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil, outputs)
+			require.NoError(t, err)
+
+			blocks := gjson.Get(got, "message.content").Array()
+			require.Len(t, blocks, 2)
+			r1, ok := outputs.toolResult(blocks[0])
+			require.True(t, ok)
+			r2, ok := outputs.toolResult(blocks[1])
+			require.True(t, ok)
+			assert.Equal(t, "first-payload", r1.DecodedContent(), "first valid sidecar must resolve even with colliding damaged sibling keys")
+			assert.NotContains(t, r2.DecodedContent(), "first-payload", "damaged second label must not attach quoted first sidecar")
+		})
+	}
+}
+
+func TestResolveClaudePersistedToolResultsRejectsDuplicateToolUseID(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	sessionPath := filepath.Join(root, "parent-session.jsonl")
+	sidecarDir := filepath.Join(root, "parent-session", "tool-results")
+	require.NoError(t, os.MkdirAll(sidecarDir, 0o755))
+	firstPath := filepath.Join(sidecarDir, "first.txt")
+	secondPath := filepath.Join(sidecarDir, "second.txt")
+	require.NoError(t, os.WriteFile(firstPath, []byte("first-payload"), 0o644))
+	require.NoError(t, os.WriteFile(secondPath, []byte("second-payload"), 0o644))
+
+	firstContentJSON := strconv.Quote("<persisted-output>\nOutput too large. Full output saved to: " + firstPath + "\n</persisted-output>")
+	secondContentJSON := strconv.Quote("<persisted-output>\nOutput too large. Full output saved to: " + secondPath + "\n</persisted-output>")
+
+	line := `{"type":"user","uuid":"u2","parentUuid":"a1","message":{"content":[` +
+		`{"type":"tool_result","tool_use_id":"call-1","tool_use_id":"call-2","content":` + firstContentJSON + `,"is_error":false},` +
+		`{"type":"tool_result","tool_use_id":"call-2","content":` + secondContentJSON + `,"is_error":false}` +
+		`]}}`
+
+	outputs := newClaudeSavedOutputs()
+	got, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil, outputs)
+	require.NoError(t, err)
+	assert.Equal(t, line, got, "duplicate tool_use_id line must not be rewritten")
+	assert.Empty(t, outputs.texts, "duplicate tool_use_id line must not attach sidecars")
+}
+
 // Two appended assistant entries with the same message.id form a
 // streaming run. The incremental path merges the run exactly as the
 // full parser does (mergeClaudeAssistantMessageChunksContext) and stays

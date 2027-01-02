@@ -3,7 +3,6 @@ package crush
 import (
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
@@ -14,7 +13,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
-
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
@@ -57,7 +56,7 @@ func readCrushProjects(registryPath string) ([]string, map[string]string, error)
 		return nil, nil, err
 	}
 	var pf crushProjectsFile
-	if err := json.Unmarshal(data, &pf); err != nil {
+	if err := jsonutil.Unmarshal(data, &pf); err != nil {
 		return nil, nil, err
 	}
 	dirs := make([]string, 0, len(pf.Projects))

@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
 	"io"
 	"maps"
@@ -22,6 +21,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -1804,8 +1804,8 @@ type agyStep struct {
 }
 
 type agyStepMetadata struct {
-	CreatedAt   string `json:"createdAt"`
-	ExecutionID string `json:"executionId"`
+	CreatedAt   string                `json:"createdAt"`
+	ExecutionID jsonutil.StrictString `json:"executionId"`
 }
 
 type agyUserInput struct {
@@ -1819,9 +1819,9 @@ type agyPlannerResponse struct {
 }
 
 type agyToolCall struct {
-	Name          string `json:"name"`
-	ArgumentsJSON string `json:"argumentsJson"`
-	ID            string `json:"id"`
+	Name          string                `json:"name"`
+	ArgumentsJSON string                `json:"argumentsJson"`
+	ID            jsonutil.StrictString `json:"id"`
 }
 
 type agyRunCommand struct {
@@ -1837,16 +1837,16 @@ func (rc *agyRunCommand) CombinedOutputString() string {
 		return ""
 	}
 	var s string
-	if err := json.Unmarshal(rc.CombinedOutput, &s); err == nil {
+	if err := jsonutil.Unmarshal(rc.CombinedOutput, &s); err == nil {
 		return s
 	}
 	var obj map[string]jsontext.Value
-	if err := json.Unmarshal(rc.CombinedOutput, &obj); err == nil {
+	if err := jsonutil.Unmarshal(rc.CombinedOutput, &obj); err == nil {
 		parts := make([]string, 0, 4)
 		for _, key := range []string{"stdout", "stderr", "output", "text", "full"} {
 			if raw, ok := obj[key]; ok {
 				var v string
-				if json.Unmarshal(raw, &v) == nil && v != "" {
+				if jsonutil.Unmarshal(raw, &v) == nil && v != "" {
 					parts = append(parts, v)
 				}
 			}
@@ -1897,7 +1897,7 @@ func (ca *agyCodeAction) FormattedDiff() string {
 		return ""
 	}
 	var res agyCodeActionResult
-	if err := json.Unmarshal(ca.ActionResult, &res); err != nil {
+	if err := jsonutil.Unmarshal(ca.ActionResult, &res); err != nil {
 		return ""
 	}
 	if res.Edit == nil || res.Edit.Diff == nil || res.Edit.Diff.UnifiedDiff == nil {
@@ -1983,7 +1983,7 @@ func parseAgyReaderParentCascadeID(raw jsontext.Value) string {
 		return ""
 	}
 	var metadata agyReaderMetadata
-	if err := json.Unmarshal(raw, &metadata); err != nil {
+	if err := jsonutil.Unmarshal(raw, &metadata); err != nil {
 		return ""
 	}
 	return canonicalAgyCascadeID(metadata.ParentCascadeID)
@@ -2042,7 +2042,7 @@ func parseAntigravityCLITrajectory(
 		)
 	}
 	var traj agyTrajectory
-	if err := json.Unmarshal(data, &traj); err != nil {
+	if err := jsonutil.Unmarshal(data, &traj); err != nil {
 		return agyTrajectoryParseResult{}, err
 	}
 
@@ -2102,7 +2102,7 @@ func parseAntigravityCLITrajectory(
 			var toolHeaders []string
 
 			for _, tc := range pr.ToolCalls {
-				call := parser.AntigravityToolCall(tc.ID, tc.Name, tc.ArgumentsJSON)
+				call := parser.AntigravityToolCall(string(tc.ID), tc.Name, tc.ArgumentsJSON)
 				toolCalls = append(toolCalls, call)
 				toolHeaders = append(toolHeaders, parser.FormatToolHeader(call.Category, parser.AgyToolDetail(call)))
 			}
@@ -2138,7 +2138,7 @@ func parseAntigravityCLITrajectory(
 			"CORTEX_STEP_TYPE_LIST_DIRECTORY",
 			"CORTEX_STEP_TYPE_ERROR_MESSAGE":
 
-			tuid := step.Metadata.ExecutionID
+			tuid := string(step.Metadata.ExecutionID)
 			if tuid == "" {
 				continue
 			}
@@ -2161,7 +2161,7 @@ func parseAntigravityCLITrajectory(
 					} else {
 						var actRes string
 						if len(step.CodeAction.ActionResult) > 0 {
-							if err := json.Unmarshal(step.CodeAction.ActionResult, &actRes); err == nil {
+							if err := jsonutil.Unmarshal(step.CodeAction.ActionResult, &actRes); err == nil {
 								resultText = actRes
 							} else {
 								resultText = string(step.CodeAction.ActionResult)

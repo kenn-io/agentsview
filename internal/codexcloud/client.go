@@ -2,7 +2,6 @@ package codexcloud
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"go.kenn.io/agentsview/internal/jsonutil"
 )
 
 // DialOptions configures one connection to the thread host.
@@ -188,14 +188,14 @@ func decodeReply(method string, msg wireMessage, result any) error {
 	if result == nil {
 		return nil
 	}
-	if err := json.Unmarshal(msg.Result, result); err != nil {
+	if err := jsonutil.Unmarshal(msg.Result, result); err != nil {
 		return fmt.Errorf("%w: decode %s reply: %w", ErrProtocolChange, method, err)
 	}
 	return nil
 }
 
 func (c *Conn) send(ctx context.Context, req request) error {
-	data, err := json.Marshal(req)
+	data, err := jsonutil.Marshal(req)
 	if err != nil {
 		return fmt.Errorf("codex-cloud: encode %s: %w", req.Method, err)
 	}
@@ -277,7 +277,7 @@ func (c *Conn) readLoop() {
 			return
 		}
 		var msg wireMessage
-		if err := json.Unmarshal(data, &msg); err != nil {
+		if err := jsonutil.Unmarshal(data, &msg); err != nil {
 			c.fail(fmt.Errorf("%w: unreadable message from OpenAI: %w", ErrProtocolChange, err))
 			return
 		}

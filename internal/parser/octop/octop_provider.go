@@ -4,11 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -169,7 +169,7 @@ func fingerprintContainer(
 		fingerprint.Hash, err = sourceset.HashJSONLSourceFileContext(ctx, dbPath)
 		return fingerprint, err
 	}
-	encoded, err := json.Marshal(state)
+	encoded, err := jsonutil.Marshal(state)
 	if err != nil {
 		return parser.SourceFingerprint{}, fmt.Errorf("encoding Octop database state: %w", err)
 	}

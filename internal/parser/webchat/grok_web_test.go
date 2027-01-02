@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -245,22 +246,22 @@ func TestGrokWebPathLongChat(t *testing.T) {
 	const n = 64
 	responses := make([]grokWebResponse, n)
 	for i := range responses {
-		responses[i] = grokWebResponse{ResponseID: fmt.Sprint("r", i), Sender: "human", Message: "m", CreateTime: "2026-10-21T08:00:00Z"}
+		responses[i] = grokWebResponse{ResponseID: jsonutil.StrictString(fmt.Sprint("r", i)), Sender: "human", Message: "m", CreateTime: "2026-10-21T08:00:00Z"}
 		if i > 0 {
 			responses[i].ParentResponseID = responses[i-1].ResponseID
 		}
 	}
 	path := grokWebPath(responses)
 	require.Len(t, path, n)
-	assert.Equal(t, "r0", path[0].ResponseID)
-	assert.Equal(t, fmt.Sprint("r", n-1), path[n-1].ResponseID)
+	assert.Equal(t, jsonutil.StrictString("r0"), path[0].ResponseID)
+	assert.Equal(t, jsonutil.StrictString(fmt.Sprint("r", n-1)), path[n-1].ResponseID)
 }
 
 func BenchmarkGrokWebPathLongChat(b *testing.B) {
 	const n = 20_000
 	responses := make([]grokWebResponse, n)
 	for i := range responses {
-		responses[i] = grokWebResponse{ResponseID: fmt.Sprint("r", i), Sender: "human", Message: "m", CreateTime: "2026-10-21T08:00:00Z"}
+		responses[i] = grokWebResponse{ResponseID: jsonutil.StrictString(fmt.Sprint("r", i)), Sender: "human", Message: "m", CreateTime: "2026-10-21T08:00:00Z"}
 		if i > 0 {
 			responses[i].ParentResponseID = responses[i-1].ResponseID
 		}
@@ -285,7 +286,7 @@ func TestGrokWebPathCycleOffStart(t *testing.T) {
 	})
 	var ids []string
 	for _, r := range path {
-		ids = append(ids, r.ResponseID)
+		ids = append(ids, string(r.ResponseID))
 	}
 	assert.Equal(t, []string{"b", "a", "c"}, ids)
 }

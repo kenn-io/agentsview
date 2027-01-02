@@ -6,7 +6,7 @@ package webchat
 import (
 	"cmp"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -26,13 +27,72 @@ type AssetResolver interface {
 }
 
 type chatGPTConversation struct {
-	ID          string                 `json:"conversation_id"`
-	RawID       string                 `json:"id"`
-	Title       string                 `json:"title"`
-	CreateTime  *float64               `json:"create_time"`
-	UpdateTime  *float64               `json:"update_time"`
-	CurrentNode string                 `json:"current_node"`
-	Mapping     map[string]chatGPTNode `json:"mapping"`
+	ID          exportedChatID        `json:"conversation_id"`
+	RawID       exportedChatID        `json:"id"`
+	Title       string                `json:"title"`
+	CreateTime  *float64              `json:"create_time"`
+	UpdateTime  *float64              `json:"update_time"`
+	CurrentNode jsonutil.StrictString `json:"current_node"`
+	Mapping     chatGPTMapping        `json:"mapping"`
+}
+
+// chatGPTMapping decodes a ChatGPT mapping object while rejecting raw invalid
+// UTF-8 or lone UTF-16 surrogates in mapping keys and node references so a
+// damaged current_node or parent pointer cannot alias an unrelated node.
+type chatGPTMapping map[string]chatGPTNode
+
+func (m *chatGPTMapping) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if dec.PeekKind() == 'n' {
+		_, err := dec.ReadToken()
+		*m = nil
+		return err
+	}
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return err
+	}
+	if tok.Kind() != '{' {
+		return fmt.Errorf("expected mapping object, got %v", tok.Kind())
+	}
+	out := make(map[string]chatGPTNode)
+	for dec.PeekKind() != '}' {
+		var key jsonutil.StrictString
+		if err := key.UnmarshalJSONFrom(dec); err != nil {
+			return err
+		}
+		var wire struct {
+			ID       jsonutil.StrictString   `json:"id"`
+			Parent   *jsonutil.StrictString  `json:"parent"`
+			Children []jsonutil.StrictString `json:"children"`
+			Message  *chatGPTMessage         `json:"message"`
+		}
+		if err := jsonutil.UnmarshalDecode(dec, &wire); err != nil {
+			return err
+		}
+		var parent *string
+		if wire.Parent != nil {
+			p := string(*wire.Parent)
+			parent = &p
+		}
+		var children []string
+		if len(wire.Children) > 0 {
+			children = make([]string, len(wire.Children))
+			for i, c := range wire.Children {
+				children[i] = string(c)
+			}
+		}
+		out[string(key)] = chatGPTNode{
+			ID:       string(wire.ID),
+			Parent:   parent,
+			Children: children,
+			Message:  wire.Message,
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	*m = out
+	return nil
 }
 
 type chatGPTNode struct {
@@ -43,13 +103,13 @@ type chatGPTNode struct {
 }
 
 type chatGPTMessage struct {
-	ID         string         `json:"id"`
-	CreateTime *float64       `json:"create_time"`
-	Recipient  string         `json:"recipient"`
-	Author     chatGPTAuthor  `json:"author"`
-	Content    chatGPTContent `json:"content"`
-	Status     string         `json:"status"`
-	Metadata   chatGPTMeta    `json:"metadata"`
+	ID         jsonutil.StrictString `json:"id"`
+	CreateTime *float64              `json:"create_time"`
+	Recipient  string                `json:"recipient"`
+	Author     chatGPTAuthor         `json:"author"`
+	Content    chatGPTContent        `json:"content"`
+	Status     string                `json:"status"`
+	Metadata   chatGPTMeta           `json:"metadata"`
 }
 
 type chatGPTAuthor struct {
@@ -65,6 +125,27 @@ type chatGPTContent struct {
 	Thoughts    []chatGPTThought `json:"thoughts"`
 	Title       string           `json:"title"`
 	URL         string           `json:"url"`
+}
+
+func (c *chatGPTContent) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	type wire chatGPTContent
+	var w wire
+	if err := jsonutil.UnmarshalDecode(dec, &w); err != nil {
+		return err
+	}
+	for _, raw := range w.Parts {
+		if raw.Kind() != '{' {
+			continue
+		}
+		var part struct {
+			AssetPointer jsonutil.StrictString `json:"asset_pointer"`
+		}
+		if err := jsonutil.Unmarshal(raw, &part); errors.Is(err, jsonutil.ErrInvalidStrictString) {
+			return err
+		}
+	}
+	*c = chatGPTContent(w)
+	return nil
 }
 
 type chatGPTThought struct {
@@ -155,12 +236,19 @@ func parseChatGPTFile(
 		return fmt.Errorf("reading file: %w", err)
 	}
 
-	var convs []chatGPTConversation
-	if err := json.Unmarshal(data, &convs); err != nil {
+	var rawConvs []jsontext.Value
+	if err := jsonutil.Unmarshal(data, &rawConvs); err != nil {
 		return fmt.Errorf("decoding JSON: %w", err)
 	}
 
-	for _, conv := range convs {
+	for _, rawConv := range rawConvs {
+		var conv chatGPTConversation
+		if err := jsonutil.Unmarshal(rawConv, &conv); err != nil {
+			if errors.Is(err, jsonutil.ErrInvalidStrictString) {
+				continue
+			}
+			return fmt.Errorf("decoding JSON: %w", err)
+		}
 		if len(conv.Mapping) == 0 {
 			continue
 		}
@@ -184,7 +272,7 @@ func parseChatGPTFile(
 // browser sync skips the way an export import does.
 func ParseChatGPTConversation(data []byte) (parser.ParseResult, error) {
 	var conv chatGPTConversation
-	if err := json.Unmarshal(data, &conv); err != nil {
+	if err := jsonutil.Unmarshal(data, &conv); err != nil {
 		return parser.ParseResult{}, fmt.Errorf("decoding ChatGPT conversation: %w", err)
 	}
 	result, _ := convertChatGPTConversation(conv, nil)
@@ -196,15 +284,15 @@ func convertChatGPTConversation(
 	assets AssetResolver,
 ) (parser.ParseResult, bool) {
 	// Fall back to id when conversation_id is empty.
-	convID := conv.ID
+	convID := string(conv.ID)
 	if convID == "" {
-		convID = conv.RawID
+		convID = string(conv.RawID)
 	}
 	if !validExportedChatID(convID) {
 		return parser.ParseResult{}, false
 	}
 
-	nodes := linearizeDAG(conv.Mapping, conv.CurrentNode)
+	nodes := linearizeDAG(conv.Mapping, string(conv.CurrentNode))
 
 	msgs := buildChatGPTMessages(nodes, assets)
 	msgs, omitted := dropEmptyChatGPTReplies(msgs)
@@ -280,7 +368,7 @@ func isChatGPTTranscript(part jsontext.Value) bool {
 	var obj struct {
 		ContentType string `json:"content_type"`
 	}
-	return json.Unmarshal(part, &obj) == nil && obj.ContentType == "audio_transcription"
+	return jsonutil.Unmarshal(part, &obj) == nil && obj.ContentType == "audio_transcription"
 }
 
 // linearizeDAG walks parent pointers from currentNode to root,
@@ -352,7 +440,7 @@ func buildChatGPTMessages(
 				PriorContent:  prior,
 				Timestamp:     unixFloatToTime(msg.CreateTime),
 				ContentLength: len(content),
-				SourceUUID:    msg.ID,
+				SourceUUID:    string(msg.ID),
 				IsSystem:      msg.Metadata.Hidden && content == "",
 			}
 			if node.Parent != nil {
@@ -593,18 +681,18 @@ func assembleTextParts(
 	}
 	for _, raw := range parts {
 		var s string
-		if err := json.Unmarshal(raw, &s); err == nil {
+		if err := jsonutil.Unmarshal(raw, &s); err == nil {
 			addText(s)
 			continue
 		}
 
 		// Try as an object with content_type field.
 		var obj struct {
-			ContentType  string `json:"content_type"`
-			AssetPointer string `json:"asset_pointer"`
-			Text         string `json:"text"`
+			ContentType  string                `json:"content_type"`
+			AssetPointer jsonutil.StrictString `json:"asset_pointer"`
+			Text         string                `json:"text"`
 		}
-		if err := json.Unmarshal(raw, &obj); err != nil {
+		if err := jsonutil.Unmarshal(raw, &obj); err != nil {
 			continue
 		}
 
@@ -613,7 +701,7 @@ func assembleTextParts(
 			addText(obj.Text)
 		case "image_asset_pointer":
 			flush()
-			image := resolveImageAsset(obj.AssetPointer, assets, userMessage)
+			image := resolveImageAsset(string(obj.AssetPointer), assets, userMessage)
 			before = append(before, image)
 			out = append(out, image)
 		}
@@ -638,7 +726,7 @@ func assembleFallbackParts(parts []jsontext.Value) string {
 	var out []string
 	for _, raw := range parts {
 		var s string
-		if err := json.Unmarshal(raw, &s); err == nil {
+		if err := jsonutil.Unmarshal(raw, &s); err == nil {
 			if s != "" {
 				out = append(out, s)
 			}

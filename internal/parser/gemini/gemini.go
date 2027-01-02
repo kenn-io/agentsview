@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -53,7 +54,7 @@ func normalizedGeminiTokenUsage(tok geminiTokens) jsontext.Value {
 		"output_tokens":           tok.Output + tok.Thoughts,
 		"cache_read_input_tokens": tok.Cached,
 	}
-	raw, err := json.Marshal(payload, json.Deterministic(true))
+	raw, err := jsonutil.Marshal(payload, json.Deterministic(true))
 	if err != nil {
 		return nil
 	}

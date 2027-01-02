@@ -3,7 +3,6 @@ package codexcloud
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/shellquote"
 )
@@ -640,7 +640,7 @@ func listingUpdatedAt(listing jsontext.Value) (int64, bool) {
 		return 0, false
 	}
 	var meta mirror.Thread
-	if err := json.Unmarshal(listing, &meta); err != nil || meta.UpdatedAt == nil {
+	if err := jsonutil.Unmarshal(listing, &meta); err != nil || meta.UpdatedAt == nil {
 		return 0, false
 	}
 	return int64(math.Floor(*meta.UpdatedAt)), true
@@ -649,7 +649,7 @@ func listingUpdatedAt(listing jsontext.Value) (int64, bool) {
 // listingCreatedAt reads the whole-second createdAt of a listing record.
 func listingCreatedAt(listing jsontext.Value) (int64, bool) {
 	var meta mirror.Thread
-	if err := json.Unmarshal(listing, &meta); err != nil || meta.CreatedAt == nil {
+	if err := jsonutil.Unmarshal(listing, &meta); err != nil || meta.CreatedAt == nil {
 		return 0, false
 	}
 	return int64(math.Floor(*meta.CreatedAt)), true
@@ -922,7 +922,7 @@ func (p *pass) updateAccount(change func(*AccountState)) error {
 func resolveParent(threadID string, listing jsontext.Value, prior string, records []mirror.Record, fresh bool) string {
 	if len(listing) > 0 {
 		var meta mirror.Thread
-		if err := json.Unmarshal(listing, &meta); err == nil {
+		if err := jsonutil.Unmarshal(listing, &meta); err == nil {
 			for _, parent := range []string{meta.ParentThreadID, codex.CodexCloudSpawnParent(meta.Source)} {
 				if parent != "" && parent != threadID {
 					return parent
@@ -939,7 +939,7 @@ func resolveParent(threadID string, listing jsontext.Value, prior string, record
 		}
 		var row mirror.ItemRecord
 		var head mirror.ItemHeader
-		if json.Unmarshal(record.Data, &row) != nil || json.Unmarshal(row.Item, &head) != nil {
+		if jsonutil.Unmarshal(record.Data, &row) != nil || jsonutil.Unmarshal(row.Item, &head) != nil {
 			continue
 		}
 		if head.Type == "userMessage" {

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -1856,7 +1856,7 @@ func openCodeStorageSessionIndexState(path string) (usesProject, malformed bool)
 		ID        string `json:"id"`
 		Directory string `json:"directory"`
 	}
-	if json.Unmarshal(raw, &session) != nil {
+	if jsonutil.Unmarshal(raw, &session) != nil {
 		return true, true
 	}
 	if session.ID == "" {
@@ -2059,7 +2059,7 @@ func readOpenCodeProviderStorageSessionID(path string) string {
 	var data struct {
 		SessionID string `json:"sessionID"`
 	}
-	if err := json.Unmarshal(raw, &data); err != nil {
+	if err := jsonutil.Unmarshal(raw, &data); err != nil {
 		return ""
 	}
 	return data.SessionID

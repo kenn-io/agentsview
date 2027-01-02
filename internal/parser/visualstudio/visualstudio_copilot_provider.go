@@ -2,7 +2,6 @@ package visualstudio
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -11,7 +10,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
@@ -40,7 +41,7 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 				sourceset.WithChangedPathClassifier(vsCopilotClassifyPath),
 				sourceset.WithMemberLookup(vsCopilotFindMember),
 				sourceset.WithContextFingerprint(vsCopilotFingerprintSourceContext),
-				sourceset.WithContextContainerParse(vsCopilotParseContainer),
+				sourceset.WithContainerParseOutcome(vsCopilotParseContainerOutcome),
 				sourceset.WithContextMemberParse(vsCopilotParseMemberContext),
 				// Every conversation in a trace shares the trace's content hash.
 				sourceset.WithContainerHashStamping(),
@@ -97,13 +98,13 @@ func vsCopilotDiscoverEach(
 		}
 		if found {
 			var candidate vsCopilotDiskCandidate
-			if json.Unmarshal([]byte(current), &candidate) == nil &&
+			if jsonutil.Unmarshal([]byte(current), &candidate) == nil &&
 				(candidate.MTimeNS > mtimeNS ||
 					(candidate.MTimeNS == mtimeNS && candidate.Path >= path)) {
 				return nil
 			}
 		}
-		encoded, err := json.Marshal(vsCopilotDiskCandidate{Path: path, MTimeNS: mtimeNS})
+		encoded, err := jsonutil.Marshal(vsCopilotDiskCandidate{Path: path, MTimeNS: mtimeNS})
 		if err != nil {
 			return err
 		}
@@ -111,6 +112,7 @@ func vsCopilotDiscoverEach(
 	}
 	root = filepath.Clean(root)
 	var composite vsCopilotRootComposite
+	uncacheable := map[string]bool{}
 	err = parser.StreamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
 		if entry.IsDir() || !parser.IsVisualStudioCopilotTraceFileName(entry.Name()) {
 			return nil
@@ -121,20 +123,34 @@ func vsCopilotDiscoverEach(
 			return err
 		}
 		err = forEachVisualStudioCopilotTraceSpan(ctx, path, func(span vsCopilotSpan) error {
+			if err := span.conversationIDError(); err != nil {
+				return err
+			}
 			id := parser.CanonicalVisualStudioCopilotConversationID(
 				vsCopilotTraceAttrs(span.Attributes)["gen_ai.conversation.id"],
 			)
 			if id == "" {
 				return nil
 			}
-			encoded, err := json.Marshal(span)
-			if err != nil {
-				return err
-			}
-			if err := parser.ReconciliationCacheAppend(
-				ctx, vsCopilotCachedSpansKey(root, id), string(encoded),
-			); err != nil {
-				return err
+			if !uncacheable[id] {
+				if !vsCopilotSpanCacheable(span) {
+					uncacheable[id] = true
+					if err := parser.ReconciliationCachePut(
+						ctx, vsCopilotCachedSpansKey(root, id), vsCopilotUncacheableSpanSentinel,
+					); err != nil {
+						return err
+					}
+				} else {
+					encoded, err := jsonutil.Marshal(span)
+					if err != nil {
+						return err
+					}
+					if err := parser.ReconciliationCacheAppend(
+						ctx, vsCopilotCachedSpansKey(root, id), string(encoded),
+					); err != nil {
+						return err
+					}
+				}
 			}
 			return remember(id, path, info.ModTime().UnixNano())
 		})
@@ -148,14 +164,14 @@ func vsCopilotDiscoverEach(
 			return err
 		}
 		var fingerprint parser.SourceFingerprint
-		if err := json.Unmarshal([]byte(encoded), &fingerprint); err != nil {
+		if err := jsonutil.Unmarshal([]byte(encoded), &fingerprint); err != nil {
 			return err
 		}
 		fingerprint.Size, fingerprint.MTimeNS, err = composite.fingerprint(path)
 		if err != nil {
 			return err
 		}
-		encodedBytes, err := json.Marshal(fingerprint)
+		encodedBytes, err := jsonutil.Marshal(fingerprint)
 		if err != nil {
 			return err
 		}
@@ -171,7 +187,7 @@ func vsCopilotDiscoverEach(
 	}
 	return index.ForEach(ctx, func(id, value string) error {
 		var candidate vsCopilotDiskCandidate
-		if err := json.Unmarshal([]byte(value), &candidate); err != nil {
+		if err := jsonutil.Unmarshal([]byte(value), &candidate); err != nil {
 			return err
 		}
 		return yield(sourceset.MultiSessionMatch{
@@ -901,7 +917,7 @@ func vsCopilotFingerprintSourceContext(
 		return vsCopilotFingerprintSource(ctx, src)
 	}
 	var fingerprint parser.SourceFingerprint
-	if err := json.Unmarshal([]byte(encoded), &fingerprint); err != nil {
+	if err := jsonutil.Unmarshal([]byte(encoded), &fingerprint); err != nil {
 		return parser.SourceFingerprint{}, fmt.Errorf("decode cached Visual Studio Copilot fingerprint: %w", err)
 	}
 	return fingerprint, nil
@@ -932,7 +948,7 @@ func vsCopilotParseMemberContext(
 	if err != nil {
 		return nil, err
 	}
-	if !found || parser.IsVisualStudioCopilotVS2026SessionPath(src.Container) {
+	if !found || encoded == vsCopilotUncacheableSpanSentinel || parser.IsVisualStudioCopilotVS2026SessionPath(src.Container) {
 		return vsCopilotParseMember(ctx, src, req)
 	}
 	retained := parser.ConservativeDecodedRetainedBytes(int64(len(encoded)))
@@ -942,7 +958,7 @@ func vsCopilotParseMemberContext(
 	var spans []vsCopilotSpan
 	for line := range strings.SplitSeq(encoded, "\n") {
 		var span vsCopilotSpan
-		if err := json.Unmarshal([]byte(line), &span); err != nil {
+		if err := jsonutil.Unmarshal([]byte(line), &span); err != nil {
 			return nil, fmt.Errorf("decode cached Visual Studio Copilot span: %w", err)
 		}
 		prepareVisualStudioCopilotSpan(&span)
@@ -958,9 +974,9 @@ func vsCopilotParseMemberContext(
 	return &parser.ParseResult{Session: *sess, Messages: msgs}, nil
 }
 
-func vsCopilotParseContainer(
+func vsCopilotParseContainerOutcome(
 	ctx context.Context, src sourceset.MultiSessionSource, req parser.ParseRequest,
-) ([]parser.ParseResult, error) {
+) (parser.ParseOutcome, error) {
 	seen := map[string]struct{}{}
 	var ids []string
 	err := ForEachVisualStudioCopilotFileConversationID(
@@ -973,23 +989,66 @@ func vsCopilotParseContainer(
 			return nil
 		})
 	if err != nil {
-		return nil, err
+		return parser.ParseOutcome{}, err
 	}
 	project := parser.FirstNonEmptyJSONLString(req.Source.ProjectHint, "visualstudio")
-	results := make([]parser.ParseResult, 0, len(ids))
+	var sourceErrors []parser.SourceError
+	results := make([]parser.ParseResultOutcome, 0, len(ids))
 	for _, id := range ids {
 		sess, msgs, err := parseVisualStudioCopilotConversation(
 			ctx, src.Container, id, project, req.Machine,
 		)
 		if err != nil {
-			return nil, err
+			if errors.Is(err, errVSCopilotDamagedID) {
+				virtualPath := parser.VisualStudioCopilotVirtualPath(src.Container, id)
+				sourceErrors = append(sourceErrors, parser.SourceError{
+					SourceKey:   virtualPath,
+					DisplayPath: virtualPath,
+					SessionID:   "visualstudio-copilot:" + id,
+					Err:         err,
+				})
+				continue
+			}
+			return parser.ParseOutcome{}, err
 		}
 		if sess == nil {
 			continue
 		}
-		results = append(results, parser.ParseResult{Session: *sess, Messages: msgs})
+		results = append(results, parser.ParseResultOutcome{
+			Result:      parser.ParseResult{Session: *sess, Messages: msgs},
+			DataVersion: parser.DataVersionCurrent,
+		})
 	}
-	return results, nil
+	if len(results) == 0 && len(sourceErrors) == 0 {
+		return parser.ParseOutcome{
+			ResultSetComplete: true,
+			ForceReplace:      parser.IsRegularFile(src.Container),
+			SkipReason:        parser.SkipNoSession,
+		}, nil
+	}
+	return parser.ParseOutcome{
+		Results:           results,
+		SourceErrors:      sourceErrors,
+		ResultSetComplete: len(sourceErrors) == 0,
+		ForceReplace:      true,
+	}, nil
+}
+
+const vsCopilotUncacheableSpanSentinel = "uncacheable"
+
+// vsCopilotSpanCacheable reports whether span can be JSON-serialized into the
+// reconciliation cache without losing strict identifier errors or normalizing
+// invalid UTF-8 bytes inside embedded message payloads.
+func vsCopilotSpanCacheable(span vsCopilotSpan) bool {
+	if span.strictError() != nil {
+		return false
+	}
+	for _, attr := range span.Attributes {
+		if !utf8.ValidString(attr.Value.StringValue) {
+			return false
+		}
+	}
+	return true
 }
 
 func visualStudioCopilotTraceUnderRoot(
@@ -1007,11 +1066,13 @@ func visualStudioCopilotTraceUnderRoot(
 }
 
 func visualStudioCopilotProviderCapabilities() parser.Capabilities {
+	source := sourceset.MultiSessionContainerSourceCapabilities(
+		parser.CapabilitySupported,
+		parser.CapabilitySupported,
+	)
+	source.PerSessionErrors = parser.CapabilitySupported
 	return parser.Capabilities{
-		Source: sourceset.MultiSessionContainerSourceCapabilities(
-			parser.CapabilitySupported,
-			parser.CapabilitySupported,
-		),
+		Source: source,
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			ToolCalls:            parser.CapabilitySupported,

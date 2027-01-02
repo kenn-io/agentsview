@@ -2,7 +2,6 @@ package webchat
 
 import (
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -10,12 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type claudeAIConversation struct {
-	UUID        string            `json:"uuid"`
+	UUID        exportedChatID    `json:"uuid"`
 	Name        string            `json:"name"`
 	CreatedAt   string            `json:"created_at"`
 	UpdatedAt   string            `json:"updated_at"`
@@ -24,13 +24,13 @@ type claudeAIConversation struct {
 }
 
 type claudeAIMessage struct {
-	UUID        string               `json:"uuid"`
-	Parent      jsontext.Value       `json:"parent_message_uuid"`
-	Text        string               `json:"text"`
-	Content     []claudeAIBlock      `json:"content"`
-	Sender      string               `json:"sender"`
-	CreatedAt   string               `json:"created_at"`
-	Attachments []claudeAIAttachment `json:"attachments"`
+	UUID        jsonutil.StrictString `json:"uuid"`
+	Parent      jsontext.Value        `json:"parent_message_uuid"`
+	Text        string                `json:"text"`
+	Content     []claudeAIBlock       `json:"content"`
+	Sender      string                `json:"sender"`
+	CreatedAt   string                `json:"created_at"`
+	Attachments []claudeAIAttachment  `json:"attachments"`
 }
 
 // claudeAIBlock represents a content block within a message.
@@ -39,15 +39,15 @@ type claudeAIMessage struct {
 // fields: tool_use has id, name, and input; tool_result has
 // tool_use_id, is_error, and content.
 type claudeAIBlock struct {
-	Type      string         `json:"type"`
-	Text      string         `json:"text"`
-	Thinking  string         `json:"thinking"`
-	ID        string         `json:"id"`
-	Name      string         `json:"name"`
-	Input     jsontext.Value `json:"input"`
-	ToolUseID string         `json:"tool_use_id"`
-	IsError   bool           `json:"is_error"`
-	Content   jsontext.Value `json:"content"`
+	Type      string                `json:"type"`
+	Text      string                `json:"text"`
+	Thinking  string                `json:"thinking"`
+	ID        jsonutil.StrictString `json:"id"`
+	Name      string                `json:"name"`
+	Input     jsontext.Value        `json:"input"`
+	ToolUseID jsonutil.StrictString `json:"tool_use_id"`
+	IsError   bool                  `json:"is_error"`
+	Content   jsontext.Value        `json:"content"`
 }
 
 // ClaudeAIExportParser is implemented by the Claude.ai import-only provider to
@@ -73,6 +73,37 @@ func validExportedChatID(id string) bool {
 	return id != "" && stringutil.SanitizeUTF8(id) == id
 }
 
+// exportedChatID decodes a JSON string identifier only when its raw JSON bytes
+// contain valid UTF-8 with no lone UTF-16 surrogates, so tolerant decoding
+// cannot fold two distinct damaged IDs into the same U+FFFD session ID.
+type exportedChatID string
+
+func (id *exportedChatID) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	raw, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	if raw.Kind() == 'n' {
+		*id = ""
+		return nil
+	}
+	if raw.Kind() != '"' {
+		return fmt.Errorf("expected string conversation id, got %v", raw.Kind())
+	}
+	if !raw.IsValid() {
+		// Mark damaged so validExportedChatID rejects it without collapsing
+		// distinct invalid byte or surrogate sequences to U+FFFD.
+		*id = "\x00"
+		return nil
+	}
+	var s string
+	if err := jsonutil.Unmarshal(raw, &s); err != nil {
+		return err
+	}
+	*id = exportedChatID(s)
+	return nil
+}
+
 // claudeAIAttachment holds content emitted by Claude attachments.
 type claudeAIAttachment struct {
 	FileName         string `json:"file_name"`
@@ -86,7 +117,10 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 	r io.Reader,
 	onConversation func(parser.ParseResult, error) error,
 ) error {
-	dec := jsontext.NewDecoder(r)
+	// AllowDuplicateNames lets dec.ReadValue slice past colliding damaged keys
+	// or per-conversation duplicate keys so jsonutil.Unmarshal below enforces
+	// strict unique-key validation per conversation without aborting siblings.
+	dec := jsonutil.NewDecoder(r, jsontext.AllowDuplicateNames(true))
 
 	tok, err := dec.ReadToken()
 	if err != nil {
@@ -104,9 +138,9 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 
 		var conv claudeAIConversation
 		var result parser.ParseResult
-		err = json.Unmarshal(raw, &conv)
+		err = jsonutil.Unmarshal(raw, &conv)
 		if err == nil {
-			if len(conv.Messages) == 0 || !validExportedChatID(conv.UUID) {
+			if len(conv.Messages) == 0 || !validExportedChatID(string(conv.UUID)) {
 				continue
 			}
 			result, err = convertClaudeAIConversation(conv)
@@ -114,13 +148,15 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 			// The invalid field may precede the UUID or name. A field
 			// that is itself invalid stays empty.
 			var fields map[string]jsontext.Value
-			if json.Unmarshal(raw, &fields) == nil {
-				_ = json.Unmarshal(fields["uuid"], &conv.UUID)
-				_ = json.Unmarshal(fields["name"], &conv.Name)
+			if jsonutil.Unmarshal(raw, &fields) == nil {
+				_ = jsonutil.Unmarshal(fields["uuid"], &conv.UUID)
+				_ = jsonutil.Unmarshal(fields["name"], &conv.Name)
 			}
 		}
 		if err != nil {
-			result.Session.ID = claudeAISessionID(conv.UUID)
+			if validExportedChatID(string(conv.UUID)) {
+				result.Session.ID = claudeAISessionID(string(conv.UUID))
+			}
 			result.Session.SessionName = conv.Name
 		}
 		if err := onConversation(result, err); err != nil {
@@ -134,10 +170,10 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 // ParseClaudeAIDetail selects the visible branch of a browser-fetched chat.
 func ParseClaudeAIDetail(data []byte) (parser.ParseResult, error) {
 	var conv *claudeAIConversation
-	if err := json.Unmarshal(data, &conv); err != nil {
+	if err := jsonutil.Unmarshal(data, &conv); err != nil {
 		return parser.ParseResult{}, err
 	}
-	if conv == nil || !validExportedChatID(conv.UUID) || len(conv.Messages) == 0 {
+	if conv == nil || !validExportedChatID(string(conv.UUID)) || len(conv.Messages) == 0 {
 		return parser.ParseResult{}, errors.New("expected conversation with chat_messages")
 	}
 	messages, err := selectedClaudeAIPath(*conv)
@@ -216,12 +252,12 @@ func claudeAIToolCall(b claudeAIBlock) (parser.ParsedToolCall, bool) {
 	if b.Name == "" {
 		return parser.ParsedToolCall{}, false
 	}
-	input := strings.TrimSpace(string(b.Input))
+	input := jsonutil.SanitizeRawJSON(b.Input)
 	if input == "" || input == "null" {
 		input = "{}"
 	}
 	return parser.ParsedToolCall{
-		ToolUseID: b.ID,
+		ToolUseID: string(b.ID),
 		ToolName:  b.Name,
 		Category:  parser.NormalizeToolCategory(b.Name),
 		InputJSON: input,
@@ -234,12 +270,13 @@ func claudeAIToolCall(b claudeAIBlock) (parser.ParsedToolCall, bool) {
 // in the same assistant message, so only calls seen earlier in that
 // message are candidates. A result with no matching call is dropped.
 func attachClaudeAIToolResult(calls []parser.ParsedToolCall, b claudeAIBlock) {
-	if b.ToolUseID == "" {
+	toolUseID := string(b.ToolUseID)
+	if toolUseID == "" {
 		return
 	}
 	var call *parser.ParsedToolCall
 	for i := range calls {
-		if calls[i].ToolUseID == b.ToolUseID {
+		if calls[i].ToolUseID == toolUseID {
 			call = &calls[i]
 		}
 	}
@@ -251,7 +288,7 @@ func attachClaudeAIToolResult(calls []parser.ParsedToolCall, b claudeAIBlock) {
 		status = "errored"
 	}
 	call.ResultEvents = append(call.ResultEvents, parser.ParsedToolResultEvent{
-		ToolUseID: b.ToolUseID,
+		ToolUseID: toolUseID,
 		Source:    "tool_result",
 		Status:    status,
 		Content:   parser.DecodeContent(string(b.Content)),
@@ -278,20 +315,21 @@ func buildClaudeAttachmentText(
 // selectedClaudeAIPath walks the server leaf's ancestors back to the root.
 func selectedClaudeAIPath(conv claudeAIConversation) ([]claudeAIMessage, error) {
 	const root = "00000000-0000-4000-8000-000000000000"
-	var leaf string
-	if json.Unmarshal(conv.CurrentLeaf, &leaf) != nil || leaf == "" || leaf == root {
+	var leaf jsonutil.StrictString
+	if jsonutil.Unmarshal(conv.CurrentLeaf, &leaf) != nil || leaf == "" || leaf == root {
 		return nil, errors.New("expected current_leaf_message_uuid string naming a message")
 	}
 	byID := make(map[string]claudeAIMessage, len(conv.Messages))
 	for _, m := range conv.Messages {
-		if _, exists := byID[m.UUID]; exists {
-			return nil, fmt.Errorf("duplicate message uuid %s", m.UUID)
+		id := string(m.UUID)
+		if _, exists := byID[id]; exists {
+			return nil, fmt.Errorf("duplicate message uuid %s", id)
 		}
-		byID[m.UUID] = m
+		byID[id] = m
 	}
 	path := []claudeAIMessage{}
 	seen := make(map[string]bool)
-	for id := leaf; id != root; {
+	for id := string(leaf); id != root; {
 		m, exists := byID[id]
 		if !exists {
 			return nil, fmt.Errorf("message %s is missing", id)
@@ -304,11 +342,11 @@ func selectedClaudeAIPath(conv claudeAIConversation) ([]claudeAIMessage, error) 
 		if len(m.Parent) == 0 || m.Parent.Kind() == jsontext.KindNull {
 			break
 		}
-		var parent string
-		if m.Parent.Kind() != jsontext.KindString || json.Unmarshal(m.Parent, &parent) != nil {
+		var parent jsonutil.StrictString
+		if m.Parent.Kind() != jsontext.KindString || jsonutil.Unmarshal(m.Parent, &parent) != nil {
 			return nil, fmt.Errorf("message %s's parent must be a string", m.UUID)
 		}
-		id = parent
+		id = string(parent)
 	}
 	slices.Reverse(path)
 	return path, nil
@@ -353,7 +391,7 @@ func convertClaudeAIConversation(
 
 		msgs = append(msgs, parser.ParsedMessage{
 			Ordinal:       i,
-			SourceUUID:    m.UUID,
+			SourceUUID:    string(m.UUID),
 			Role:          role,
 			Content:       content,
 			Timestamp:     ts,
@@ -366,7 +404,7 @@ func convertClaudeAIConversation(
 
 	return parser.ParseResult{
 		Session: parser.ParsedSession{
-			ID:               claudeAISessionID(conv.UUID),
+			ID:               claudeAISessionID(string(conv.UUID)),
 			Project:          "claude.ai",
 			Machine:          "local",
 			Agent:            parser.AgentClaudeAI,

@@ -2,7 +2,6 @@ package codebuddy
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -388,7 +388,7 @@ func applyCodeBuddyUsage(msg *parser.ParsedMessage, extraRoot gjson.Result) {
 		normalized["reasoning_tokens"] = thinkingTokens
 	}
 
-	j, err := json.Marshal(normalized)
+	j, err := jsonutil.Marshal(normalized)
 	if err != nil {
 		return
 	}

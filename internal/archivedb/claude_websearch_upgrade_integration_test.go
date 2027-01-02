@@ -154,7 +154,13 @@ func TestClaudeSplitResponseUpgradeKeepsSavedMessages(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, session)
 		assert.Equal(t, 5, session.TotalOutputTokens, sessionID)
-		assert.Equal(t, db.DataVersion, reopened.GetSessionDataVersion(ctx, sessionID), sessionID)
+		wantVersion := db.DataVersion
+		if sessionID == goneID && db.AgentDataVersion(parser.AgentClaude) > 291 {
+			// A deleted transcript cannot be checked against later conditioned
+			// Claude parser versions, so it remains at 291 until the file returns.
+			wantVersion = 291
+		}
+		assert.Equal(t, wantVersion, reopened.GetSessionDataVersion(ctx, sessionID), sessionID)
 	}
 	messages, err := reopened.GetAllMessages(ctx, id)
 	require.NoError(t, err)

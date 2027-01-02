@@ -11,7 +11,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +19,7 @@ import (
 	"runtime"
 	"time"
 
+	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/zstdframe"
 )
 
@@ -297,14 +297,14 @@ func decodeRange(ctx context.Context, f *os.File, from, end int64) ([]Record, er
 		return nil, fmt.Errorf("open mirror frames: %w", err)
 	}
 	defer decoder.Close()
-	values := jsontext.NewDecoder(decoder)
+	values := jsonutil.NewDecoder(decoder)
 	var records []Record
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		var record Record
-		err := json.UnmarshalDecode(values, &record)
+		err := jsonutil.UnmarshalDecode(values, &record)
 		if errors.Is(err, io.EOF) {
 			return records, nil
 		}
@@ -318,7 +318,7 @@ func decodeRange(ctx context.Context, f *os.File, from, end int64) ([]Record, er
 func encodeRecords(records []Record) ([]byte, error) {
 	var buf bytes.Buffer
 	for _, record := range records {
-		line, err := json.Marshal(record)
+		line, err := jsonutil.Marshal(record)
 		if err != nil {
 			return nil, fmt.Errorf("encode mirror record: %w", err)
 		}
