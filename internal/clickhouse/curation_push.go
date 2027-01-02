@@ -191,37 +191,37 @@ func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pus
 	}
 	// Mark curation reconciliation as incomplete before inserting any stars or
 	// pins so an interruption followed by reverting the local change still
-	// forces cleanup on the next watch or periodic push. Advance the curation
-	// write/cleanup version strictly past both the metadata marker and any
-	// existing mirror star/pin versions so clock rollbacks never leave stale
-	// stars or pins behind after an unstar or pin edit.
-	pendingVersion, err := writeMetadataMonotonic(ctx, s.conn, map[string]string{key: ""}, version)
+	// forces cleanup on the next watch or periodic push. Compute per-session,
+	// per-table version floors for obsolete owned rows so clock rollbacks still
+	// remove ahead-of-clock stars or pins without advancing unrelated sessions'
+	// pin versions (which would block subsequent transcript appends).
+	if _, err := writeMetadataMonotonic(ctx, s.conn, map[string]string{key: ""}, version); err != nil {
+		return err
+	}
+	obsoleteStarMax, obsoletePinMax, err := s.obsoleteOwnedCurationVersions(ctx, snap)
 	if err != nil {
 		return err
 	}
-	maxOwnedVer, err := s.maxOwnedCurationVersionToReplace(ctx, snap)
-	if err != nil {
-		return err
-	}
-	curationVersion := max(newPushVersion(), pendingVersion+1, maxOwnedVer+1)
-	written, err := s.replaceCuration(ctx, snap, curationVersion)
+	baseVersion := max(newPushVersion(), version+1)
+	written, err := s.replaceCuration(ctx, snap, baseVersion, obsoleteStarMax, obsoletePinMax)
 	if err != nil {
 		return err
 	}
 	_, err = writeMetadataMonotonic(ctx, s.conn, map[string]string{
 		key:      written,
 		localKey: localFP,
-	}, curationVersion+1)
+	}, baseVersion+1)
 	return err
 }
 
-// maxOwnedCurationVersionToReplace returns the highest push_version among
+// obsoleteOwnedCurationVersions returns per-session highest push_versions among
 // mirror starred_sessions and pinned_messages rows effectively owned by this
-// archive that need removal or replacement under snap. Scoping the version
-// floor to this archive's own changing rows preserves clock-rollback cleanup
-// without letting another archive's ahead-of-wall-clock stars or pins advance
-// this archive's pin versions.
-func (s *Sync) maxOwnedCurationVersionToReplace(ctx context.Context, snap curationSnapshot) (uint64, error) {
+// archive that need removal or replacement under snap. Keeping floors scoped
+// per session and per table lets clock-rollback unstars/unpins clean up
+// ahead-of-clock rows without advancing unchanged pins on other sessions.
+func (s *Sync) obsoleteOwnedCurationVersions(
+	ctx context.Context, snap curationSnapshot,
+) (starMax, pinMax map[string]uint64, err error) {
 	rows, err := s.conn.QueryContext(ctx,
 		"SELECT DISTINCT session_id FROM ("+
 			"SELECT session_id FROM starred_sessions FINAL "+
@@ -238,26 +238,26 @@ func (s *Sync) maxOwnedCurationVersionToReplace(ctx context.Context, snap curati
 			")",
 		s.archiveID, s.archiveID, sessionClaimKeyPrefix, s.archiveID)
 	if err != nil {
-		return 0, fmt.Errorf("listing owned clickhouse curation sessions: %w", err)
+		return nil, nil, fmt.Errorf("listing owned clickhouse curation sessions: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var candidates []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return 0, fmt.Errorf("scanning owned clickhouse curation session: %w", err)
+			return nil, nil, fmt.Errorf("scanning owned clickhouse curation session: %w", err)
 		}
 		candidates = append(candidates, id)
 	}
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return nil, nil, err
 	}
 	if len(candidates) == 0 {
-		return 0, nil
+		return nil, nil, nil
 	}
 	owned, foreign, err := s.classifyResidentSessions(ctx, candidates)
 	if err != nil {
-		return 0, err
+		return nil, nil, err
 	}
 	var ownedIDs []string
 	for _, id := range candidates {
@@ -266,7 +266,7 @@ func (s *Sync) maxOwnedCurationVersionToReplace(ctx context.Context, snap curati
 		}
 	}
 	if len(ownedIDs) == 0 {
-		return 0, nil
+		return nil, nil, nil
 	}
 	desiredStars := make(map[string]bool, len(snap.starred))
 	for _, id := range snap.starred {
@@ -292,7 +292,8 @@ func (s *Sync) maxOwnedCurationVersionToReplace(ctx context.Context, snap curati
 		}
 		desiredPins[sessID] = m
 	}
-	var maxVer uint64
+	starMax = make(map[string]uint64)
+	pinMax = make(map[string]uint64)
 	for batch := range idBatches(ownedIDs) {
 		placeholders, args := inArgs(batch)
 		if err := func() error {
@@ -309,13 +310,13 @@ func (s *Sync) maxOwnedCurationVersionToReplace(ctx context.Context, snap curati
 				if err := starRows.Scan(&id, &ver); err != nil {
 					return fmt.Errorf("scanning owned clickhouse starred_sessions version: %w", err)
 				}
-				if !desiredStars[id] && ver > maxVer {
-					maxVer = ver
+				if !desiredStars[id] && ver > starMax[id] {
+					starMax[id] = ver
 				}
 			}
 			return starRows.Err()
 		}(); err != nil {
-			return 0, err
+			return nil, nil, err
 		}
 		if err := func() error {
 			pinRows, err := s.conn.QueryContext(ctx,
@@ -338,20 +339,28 @@ func (s *Sync) maxOwnedCurationVersionToReplace(ctx context.Context, snap curati
 					k.hasNote = true
 					k.note = *note
 				}
-				if !desiredPins[sessID][k] && ver > maxVer {
-					maxVer = ver
+				if !desiredPins[sessID][k] && ver > pinMax[sessID] {
+					pinMax[sessID] = ver
 				}
 			}
 			return pinRows.Err()
 		}(); err != nil {
-			return 0, err
+			return nil, nil, err
 		}
 	}
-	return maxVer, nil
+	return starMax, pinMax, nil
+}
+
+func curationSessionVersion(baseVersion uint64, obsoleteMax map[string]uint64, sessionID string) uint64 {
+	if m := obsoleteMax[sessionID]; m >= baseVersion {
+		return m + 1
+	}
+	return baseVersion
 }
 
 func (s *Sync) replaceCuration(
-	ctx context.Context, snap curationSnapshot, version uint64,
+	ctx context.Context, snap curationSnapshot, baseVersion uint64,
+	obsoleteStarMax, obsoletePinMax map[string]uint64,
 ) (string, error) {
 	// Re-classify current ownership right before inserting so a concurrent
 	// takeover of a legacy unowned session cannot receive this archive's stars
@@ -366,18 +375,24 @@ func (s *Sync) replaceCuration(
 	}
 	var starRows, pinRows [][]any
 	var insertedIDs []string
+	starVerBySession := make(map[string]uint64, len(snap.starred))
+	pinVerBySession := make(map[string]uint64, len(pinnedSessions))
 	now := time.Now().UTC()
 	for _, id := range db.SortedCopy(snap.starred) {
 		if owned[id] {
-			starRows = append(starRows, []any{id, &now, version})
+			ver := curationSessionVersion(baseVersion, obsoleteStarMax, id)
+			starVerBySession[id] = ver
+			starRows = append(starRows, []any{id, &now, ver})
 			insertedIDs = append(insertedIDs, id)
 		}
 	}
 	for _, id := range db.SortedCopy(pinnedSessions) {
 		if owned[id] {
+			ver := curationSessionVersion(baseVersion, obsoletePinMax, id)
+			pinVerBySession[id] = ver
 			insertedIDs = append(insertedIDs, id)
 			for _, pin := range snap.pinsBySession[id] {
-				pinRows = append(pinRows, pinnedMessageRow(pin, version))
+				pinRows = append(pinRows, pinnedMessageRow(pin, ver))
 			}
 		}
 	}
@@ -392,33 +407,48 @@ func (s *Sync) replaceCuration(
 			return "", err
 		}
 	}
-	// Verify ownership immediately after insert and retract any row at version
-	// whose session transferred to another archive concurrently.
+	// Verify ownership immediately after insert and retract any row at its
+	// inserted version whose session transferred to another archive concurrently.
 	if len(insertedIDs) > 0 {
 		postOwned, postForeign, err := s.classifyResidentSessions(ctx, insertedIDs)
 		if err != nil {
 			return "", err
 		}
-		var retract []string
+		retractStarsByVer := make(map[uint64][]string)
+		retractPinsByVer := make(map[uint64][]string)
 		for _, id := range uniqueIDs(insertedIDs) {
 			if postForeign[id] || !postOwned[id] {
-				retract = append(retract, id)
+				if v, ok := starVerBySession[id]; ok {
+					retractStarsByVer[v] = append(retractStarsByVer[v], id)
+				}
+				if v, ok := pinVerBySession[id]; ok {
+					retractPinsByVer[v] = append(retractPinsByVer[v], id)
+				}
 				delete(owned, id)
 				if postForeign[id] {
 					foreign[id] = true
 				}
 			}
 		}
-		for batch := range idBatches(retract) {
-			placeholders, idArgs := inArgs(batch)
-			args := slices.Concat([]any{version}, idArgs)
-			for _, table := range []string{"starred_sessions", "pinned_messages"} {
-				if _, err := s.conn.ExecContext(ctx,
-					"DELETE FROM "+table+" WHERE push_version = ? AND session_id IN ("+placeholders+")",
-					args...); err != nil {
-					return "", fmt.Errorf("retracting conflicted clickhouse %s rows: %w", table, err)
+		retractTable := func(table string, byVer map[uint64][]string) error {
+			for ver, ids := range byVer {
+				for batch := range idBatches(ids) {
+					placeholders, idArgs := inArgs(batch)
+					args := slices.Concat([]any{ver}, idArgs)
+					if _, err := s.conn.ExecContext(ctx,
+						"DELETE FROM "+table+" WHERE push_version = ? AND session_id IN ("+placeholders+")",
+						args...); err != nil {
+						return fmt.Errorf("retracting conflicted clickhouse %s rows: %w", table, err)
+					}
 				}
 			}
+			return nil
+		}
+		if err := retractTable("starred_sessions", retractStarsByVer); err != nil {
+			return "", err
+		}
+		if err := retractTable("pinned_messages", retractPinsByVer); err != nil {
+			return "", err
 		}
 	}
 	fingerprint, err := desiredCurationFingerprintFromClassification(snap, owned, foreign)
@@ -429,13 +459,15 @@ func (s *Sync) replaceCuration(
 	// archive under the full (sessions, usage_session_snapshots, claims)
 	// precedence so a newer competing claim or snapshot from another archive
 	// never loses its stars or pins before its sessions row lands.
-	if err := s.deleteOlderOwnedCuration(ctx, version); err != nil {
+	if err := s.deleteOlderOwnedCuration(ctx, baseVersion, obsoleteStarMax, obsoletePinMax); err != nil {
 		return "", err
 	}
 	return fingerprint, nil
 }
 
-func (s *Sync) deleteOlderOwnedCuration(ctx context.Context, version uint64) error {
+func (s *Sync) deleteOlderOwnedCuration(
+	ctx context.Context, baseVersion uint64, obsoleteStarMax, obsoletePinMax map[string]uint64,
+) error {
 	rows, err := s.conn.QueryContext(ctx,
 		"SELECT DISTINCT session_id FROM ("+
 			"SELECT session_id FROM starred_sessions FINAL WHERE push_version < ? "+
@@ -450,51 +482,73 @@ func (s *Sync) deleteOlderOwnedCuration(ctx context.Context, version uint64) err
 			"FROM sync_metadata FINAL "+
 			"WHERE startsWith(key, ?) AND value != '' AND splitByChar('\\t', value)[1] = ?"+
 			")",
-		version, version, s.archiveID, s.archiveID, sessionClaimKeyPrefix, s.archiveID)
+		baseVersion, baseVersion, s.archiveID, s.archiveID, sessionClaimKeyPrefix, s.archiveID)
 	if err != nil {
 		return fmt.Errorf("listing older owned clickhouse curation sessions: %w", err)
 	}
 	defer rows.Close()
-	var candidates []string
+	candidateSet := make(map[string]struct{})
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			return fmt.Errorf("scanning older owned clickhouse curation session: %w", err)
 		}
-		candidates = append(candidates, id)
+		candidateSet[id] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
 	rows.Close()
-	if len(candidates) == 0 {
+	for id, v := range obsoleteStarMax {
+		if v >= baseVersion {
+			candidateSet[id] = struct{}{}
+		}
+	}
+	for id, v := range obsoletePinMax {
+		if v >= baseVersion {
+			candidateSet[id] = struct{}{}
+		}
+	}
+	if len(candidateSet) == 0 {
 		return nil
+	}
+	candidates := make([]string, 0, len(candidateSet))
+	for id := range candidateSet {
+		candidates = append(candidates, id)
 	}
 	owned, foreign, err := s.classifyResidentSessions(ctx, candidates)
 	if err != nil {
 		return err
 	}
-	var remove []string
-	for _, id := range candidates {
-		if owned[id] && !foreign[id] {
-			remove = append(remove, id)
+	deleteTable := func(table string, obsoleteMax map[string]uint64) error {
+		byCutoff := make(map[uint64][]string)
+		for _, id := range candidates {
+			if !owned[id] || foreign[id] {
+				continue
+			}
+			cutoff := curationSessionVersion(baseVersion, obsoleteMax, id)
+			byCutoff[cutoff] = append(byCutoff[cutoff], id)
 		}
-	}
-	for batch := range guardedIDBatches(remove, 3, sqlStringWorstBytes(sessionClaimKeyPrefix)+16) {
-		placeholders, idArgs := inArgs(batch)
-		keyPlaceholders, keyArgs := inArgs(claimKeys(batch))
-		deleteArgs := slices.Concat(
-			[]any{version},
-			idArgs,
-			foreignOwnershipGuardArgs(idArgs, keyArgs, s.archiveID),
-		)
-		where := " WHERE push_version < ? AND session_id IN (" + placeholders + ")" +
-			foreignOwnershipGuardSQL("session_id", placeholders, keyPlaceholders)
-		for _, table := range []string{"starred_sessions", "pinned_messages"} {
-			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+where, deleteArgs...); err != nil {
-				return fmt.Errorf("deleting older clickhouse %s rows: %w", table, err)
+		for cutoff, ids := range byCutoff {
+			for batch := range guardedIDBatches(ids, 3, sqlStringWorstBytes(sessionClaimKeyPrefix)+16) {
+				placeholders, idArgs := inArgs(batch)
+				keyPlaceholders, keyArgs := inArgs(claimKeys(batch))
+				deleteArgs := slices.Concat(
+					[]any{cutoff},
+					idArgs,
+					foreignOwnershipGuardArgs(idArgs, keyArgs, s.archiveID),
+				)
+				where := " WHERE push_version < ? AND session_id IN (" + placeholders + ")" +
+					foreignOwnershipGuardSQL("session_id", placeholders, keyPlaceholders)
+				if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+where, deleteArgs...); err != nil {
+					return fmt.Errorf("deleting older clickhouse %s rows: %w", table, err)
+				}
 			}
 		}
+		return nil
 	}
-	return nil
+	if err := deleteTable("starred_sessions", obsoleteStarMax); err != nil {
+		return err
+	}
+	return deleteTable("pinned_messages", obsoletePinMax)
 }

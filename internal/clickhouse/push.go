@@ -62,6 +62,56 @@ func newPushVersion() uint64 {
 	}
 }
 
+type fullPushRunGuard struct {
+	key        string
+	value      string
+	version    uint64
+	found      bool
+	databaseID string
+}
+
+func (s *Sync) isRunSuperseded(ctx context.Context) (bool, error) {
+	if s.runGuard == nil {
+		return false, nil
+	}
+	curVal, curVer, curFound, err := readMetadataKey(ctx, s.conn, s.runGuard.key)
+	if err != nil {
+		return false, err
+	}
+	return curFound != s.runGuard.found || curVal != s.runGuard.value || curVer != s.runGuard.version, nil
+}
+
+// ensureRecoveryRunIfSuperseded records a must-finish full-rewrite run marker
+// when a superseded push already deleted dependent rows and the superseding
+// full push has already cleared the run marker. That guarantees the next watch
+// or periodic push repairs any partially deleted session.
+func (s *Sync) ensureRecoveryRunIfSuperseded(ctx context.Context) error {
+	if s.runGuard == nil {
+		return nil
+	}
+	curVal, curVer, curFound, err := readMetadataKey(ctx, s.conn, s.runGuard.key)
+	if err != nil {
+		return err
+	}
+	if curFound && curVal != "" {
+		// Another full push is already pending and will repair the mirror.
+		return nil
+	}
+	recovery := s.newFullPushRun(newPushVersion(), s.runGuard.databaseID, "recovering after superseded deletion")
+	recovery.MustFinish = true
+	recovery.RewriteAll = true
+	encoded, err := recovery.encode()
+	if err != nil {
+		return err
+	}
+	if curFound {
+		_, _, err = replaceMetadataIfMatch(ctx, s.conn, s.runGuard.key, "", curVer, encoded)
+		return err
+	}
+	_, err = writeMetadataMonotonic(ctx, s.conn, map[string]string{s.runGuard.key: encoded}, 0)
+	return err
+}
+
 // PushWithOptions runs one push: it fingerprints the changed window,
 // rewrites changed sessions (dependents first, then a version-bounded
 // delete, then the session rows), applies local hard deletes, refreshes
@@ -74,6 +124,8 @@ func (s *Sync) PushWithOptions(
 	s.usageWritten = false
 	s.pinsWritten = false
 	s.evictedVectorSessions = nil
+	s.runGuard = nil
+	defer func() { s.runGuard = nil }()
 	result, err := s.pushWithOptions(ctx, opts, onProgress)
 	if err != nil {
 		// The failure may come from a schema changed under this process,
@@ -133,11 +185,17 @@ func (s *Sync) pushWithOptions(
 	storedIdentity, _ := strconv.ParseInt(meta[s.archiveKey(identityRevisionKeyBase)], 10, 64)
 	storedMapping, _ := strconv.ParseInt(meta[s.archiveKey(mappingRevisionKeyBase)], 10, 64)
 	runKey := s.archiveKey(fullPushRunKeyBase)
-	runMetaValue, runMetaVersion, _, err := readMetadataKey(ctx, conn, runKey)
+	runMetaValue, runMetaVersion, runMetaFound, err := readMetadataKey(ctx, conn, runKey)
 	if err != nil {
 		return result, err
 	}
 	meta[runKey] = runMetaValue
+	s.runGuard = &fullPushRunGuard{
+		key:     runKey,
+		value:   runMetaValue,
+		version: runMetaVersion,
+		found:   runMetaFound,
+	}
 
 	// Guard against a mistyped include project filter wiping the mirror: reject
 	// any new or changed include filter that matches no local sessions. An
@@ -171,6 +229,7 @@ func (s *Sync) pushWithOptions(
 	if err != nil {
 		return result, fmt.Errorf("loading source database generation: %w", err)
 	}
+	s.runGuard.databaseID = databaseID
 	localDeletion, err := s.local.SessionDeletionPublicationRevision(ctx)
 	if err != nil {
 		return result, fmt.Errorf("reading local deletion revision: %w", err)
@@ -269,7 +328,10 @@ func (s *Sync) pushWithOptions(
 			return result, err
 		}
 		if replaced {
-			runMetaValue, runMetaVersion = "", newVer
+			runMetaValue, runMetaVersion, runMetaFound = "", newVer, true
+			s.runGuard.value = runMetaValue
+			s.runGuard.version = runMetaVersion
+			s.runGuard.found = runMetaFound
 			pending, resumed = false, false
 		}
 	}
@@ -349,6 +411,10 @@ func (s *Sync) pushWithOptions(
 			return result, err
 		}
 		runMetaValue = encoded
+		runMetaFound = true
+		s.runGuard.value = runMetaValue
+		s.runGuard.version = runMetaVersion
+		s.runGuard.found = runMetaFound
 		s.fullRunRecorded = true
 	}
 	if !full {
@@ -451,64 +517,71 @@ func (s *Sync) pushWithOptions(
 			return result, err
 		}
 	}
-	curationVersion := max(newPushVersion(), version+1)
-	if err := s.refreshCurationIfChanged(ctx, curationVersion, pushedIDs, full); err != nil {
+	supersededRun, err := s.isRunSuperseded(ctx)
+	if err != nil {
 		return result, err
 	}
-
-	// A full push re-checks every session's vectors: a resumed one must
-	// still cover sessions the unfinished run wrote before it stopped.
-	var vectorScope []string
-	if opts.ScopeVectorsToChangedSessions && !full && !opts.FullVectors {
-		vectorScope = sessionIDs(changed)
-	}
-	var vectorsFullSince uint64
-	switch {
-	case rewriteAll:
-		vectorsFullSince = run.Version
-	case opts.FullVectors:
-		vectorsFullSince = version
-	}
-	result.Vectors, err = s.pushVectors(
-		ctx, vectorsFullSince, opts.FullVectorSessions, vectorScope,
-		failed, onProgress,
-	)
-	if err != nil {
-		return result, fmt.Errorf("vector push: %w", err)
-	}
-
 	identityRevision := storedIdentity
 	mappingRevision := storedMapping
-	if result.Errors == 0 {
-		identityRevision, err = s.syncProjectIdentityObservations(
-			ctx, storedIdentity, full, sessionIDs(changed),
-		)
-		if err != nil {
-			return result, err
-		}
-		mappingRevision, err = s.syncWorktreeMappings(ctx, storedMapping, full)
-		if err != nil {
-			return result, err
-		}
+	if supersededRun {
+		log.Printf("clickhouse push: another full push run superseded this push; skipping curation, vectors, and metadata updates")
 	} else {
-		log.Printf(
-			"clickhouse push: skipping identity and mapping refresh after %d session push errors",
-			result.Errors,
+		curationVersion := max(newPushVersion(), version+1)
+		if err := s.refreshCurationIfChanged(ctx, curationVersion, pushedIDs, full); err != nil {
+			return result, err
+		}
+
+		// A full push re-checks every session's vectors: a resumed one must
+		// still cover sessions the unfinished run wrote before it stopped.
+		var vectorScope []string
+		if opts.ScopeVectorsToChangedSessions && !full && !opts.FullVectors {
+			vectorScope = sessionIDs(changed)
+		}
+		var vectorsFullSince uint64
+		switch {
+		case rewriteAll:
+			vectorsFullSince = run.Version
+		case opts.FullVectors:
+			vectorsFullSince = version
+		}
+		result.Vectors, err = s.pushVectors(
+			ctx, vectorsFullSince, opts.FullVectorSessions, vectorScope,
+			failed, onProgress,
 		)
+		if err != nil {
+			return result, fmt.Errorf("vector push: %w", err)
+		}
+
+		if result.Errors == 0 {
+			identityRevision, err = s.syncProjectIdentityObservations(
+				ctx, storedIdentity, full, sessionIDs(changed),
+			)
+			if err != nil {
+				return result, err
+			}
+			mappingRevision, err = s.syncWorktreeMappings(ctx, storedMapping, full)
+			if err != nil {
+				return result, err
+			}
+		} else {
+			log.Printf(
+				"clickhouse push: skipping identity and mapping refresh after %d session push errors",
+				result.Errors,
+			)
+		}
 	}
 
 	if result.Errors == 0 {
-		// Check whether a newer same-archive full push superseded our run
-		// marker while this push was running. Never clear a newer unfinished
-		// full-push marker or advance scope/cutoffs past it, so an interrupted
-		// concurrent filtered deletion is always recovered by the next watch
-		// or periodic push.
-		curRunVal, curRunVer, _, err := readMetadataKey(ctx, conn, runKey)
-		if err != nil {
-			return result, err
+		// Re-check whether a newer same-archive full push superseded our
+		// run marker (including a full push that already completed and cleared
+		// the marker at a newer push_version). Never clear a newer marker or
+		// overwrite a newer completed push's scope and cutoffs.
+		if !supersededRun {
+			supersededRun, err = s.isRunSuperseded(ctx)
+			if err != nil {
+				return result, err
+			}
 		}
-		supersededRun := (full && (curRunVal != runMetaValue || curRunVer != runMetaVersion)) ||
-			(!full && curRunVal != "")
 		if supersededRun {
 			log.Printf("clickhouse push: another full push run superseded this push; keeping newer run marker and metadata")
 		} else {
@@ -1406,53 +1479,57 @@ func foreignOwnershipGuardArgs(idArgs, keyArgs []any, archiveID string) []any {
 // exactDeletionGuardSQL restricts a deletion statement to rows at or below the
 // deletion's push_version whose session still holds this exact active write
 // claim in sync_metadata FINAL, has no newer sessions or usage_session_snapshots
-// row from any archive (including this archive), and is not effectively owned
-// by another archive.
-func exactDeletionGuardSQL(col, idPlaceholders, keyPlaceholders string) string {
-	ownClaim := "SELECT substring(key, length('" + sessionClaimKeyPrefix + "') + 1) AS id, push_version, 1 AS present" +
-		" FROM sync_metadata FINAL WHERE key IN (SELECT arrayJoin(_keys)) AND value != '' AND splitByChar('\\t', value)[1] = _aid"
-	ownSession := "SELECT id, push_version, 1 AS present FROM sessions FINAL WHERE id IN (SELECT arrayJoin(_ids)) AND source_archive_id = _aid"
-	ownSnapshot := "SELECT id, push_version, 1 AS present FROM " + usageSessionSnapshotTable + " FINAL WHERE id IN (SELECT arrayJoin(_ids)) AND source_archive_id = _aid"
-
-	foreignSession := "SELECT s.id FROM sessions AS s FINAL" +
-		" LEFT JOIN (" + ownSnapshot + ") AS mu ON mu.id = s.id" +
-		" LEFT JOIN (" + ownClaim + ") AS mc ON mc.id = s.id" +
-		" WHERE s.id IN (SELECT arrayJoin(_ids)) AND s.source_archive_id != '' AND s.source_archive_id != _aid" +
-		" AND NOT (ifNull(mu.present, 0) = 1 AND ifNull(mu.push_version, 0) > s.push_version)" +
-		" AND NOT (ifNull(mc.present, 0) = 1 AND ifNull(mc.push_version, 0) > s.push_version)"
-
-	foreignSnapshot := "SELECT u.id FROM " + usageSessionSnapshotTable + " AS u FINAL" +
-		" LEFT JOIN (" + ownSession + ") AS ms ON ms.id = u.id" +
-		" LEFT JOIN (" + ownClaim + ") AS mc ON mc.id = u.id" +
-		" WHERE u.id IN (SELECT arrayJoin(_ids)) AND u.source_archive_id != '' AND u.source_archive_id != _aid" +
-		" AND NOT (ifNull(ms.present, 0) = 1 AND ifNull(ms.push_version, 0) >= u.push_version)" +
-		" AND NOT (ifNull(mc.present, 0) = 1 AND ifNull(mc.push_version, 0) > u.push_version)"
-
-	foreignClaim := "SELECT c.id FROM (" +
-		"SELECT substring(key, length('" + sessionClaimKeyPrefix + "') + 1) AS id, push_version" +
-		" FROM sync_metadata FINAL WHERE key IN (SELECT arrayJoin(_keys)) AND value != '' AND splitByChar('\\t', value)[1] != _aid" +
-		") AS c" +
-		" LEFT JOIN (" + ownSession + ") AS ms ON ms.id = c.id" +
-		" LEFT JOIN (" + ownSnapshot + ") AS mu ON mu.id = c.id" +
-		" WHERE NOT (ifNull(ms.present, 0) = 1 AND ifNull(ms.push_version, 0) >= c.push_version)" +
-		" AND NOT (ifNull(mu.present, 0) = 1 AND ifNull(mu.push_version, 0) >= c.push_version)"
-
-	newerSession := "SELECT id FROM sessions FINAL WHERE id IN (SELECT arrayJoin(_ids)) AND push_version > _ver"
-	newerSnapshot := "SELECT id FROM " + usageSessionSnapshotTable + " FINAL WHERE id IN (SELECT arrayJoin(_ids)) AND push_version > _ver"
-
-	return " AND push_version <= ? AND " + col + " IN (" +
-		"WITH [" + idPlaceholders + "] AS _ids, [" + keyPlaceholders + "] AS _keys, ? AS _aid, ? AS _ver " +
-		"SELECT active.id FROM (" +
-		"SELECT substring(key, length('" + sessionClaimKeyPrefix + "') + 1) AS id " +
-		"FROM sync_metadata FINAL WHERE key IN (SELECT arrayJoin(_keys)) " +
-		"AND value != '' AND splitByChar('\\t', value)[1] = _aid AND push_version = _ver" +
-		") AS active WHERE active.id NOT IN (" +
-		foreignSession + " UNION ALL " + foreignSnapshot + " UNION ALL " + foreignClaim +
-		" UNION ALL " + newerSession + " UNION ALL " + newerSnapshot + "))"
+// row from any archive (and no equal-version foreign row, which outranks a
+// claim), and — when runGuard is set — still belongs to the active full_push_run
+// state observed by this push. Keeping every predicate flat (no WITH aliases or
+// LEFT JOINs inside lightweight DELETE mutations) avoids ClickHouse mutation
+// analyzer stalls and behaves identically under join_use_nulls=0 and 1.
+func exactDeletionGuardSQL(col, idPlaceholders, keyPlaceholders string, runGuard *fullPushRunGuard) string {
+	claimClause := col + " IN (" +
+		"SELECT substring(key, length('" + sessionClaimKeyPrefix + "') + 1) " +
+		"FROM sync_metadata FINAL " +
+		"WHERE key IN (" + keyPlaceholders + ") " +
+		"AND value != '' AND splitByChar('\\t', value)[1] = ? AND push_version = ?" +
+		")"
+	sessionBlock := col + " NOT IN (" +
+		"SELECT id FROM sessions FINAL " +
+		"WHERE id IN (" + idPlaceholders + ") " +
+		"AND (push_version > ? OR (push_version = ? AND source_archive_id != '' AND source_archive_id != ?))" +
+		")"
+	snapBlock := col + " NOT IN (" +
+		"SELECT id FROM " + usageSessionSnapshotTable + " FINAL " +
+		"WHERE id IN (" + idPlaceholders + ") " +
+		"AND (push_version > ? OR (push_version = ? AND source_archive_id != '' AND source_archive_id != ?))" +
+		")"
+	guard := " AND push_version <= ? AND " + claimClause + " AND " + sessionBlock + " AND " + snapBlock
+	if runGuard != nil {
+		if runGuard.found {
+			guard += " AND (SELECT count() FROM sync_metadata FINAL WHERE key = ? AND value = ? AND push_version = ?) = 1"
+		} else {
+			guard += " AND (SELECT count() FROM sync_metadata FINAL WHERE key = ?) = 0"
+		}
+	}
+	return guard
 }
 
-func exactDeletionGuardArgs(idArgs, keyArgs []any, archiveID string, version uint64) []any {
-	return slices.Concat([]any{version}, idArgs, keyArgs, []any{archiveID, version})
+func exactDeletionGuardArgs(idArgs, keyArgs []any, archiveID string, version uint64, runGuard *fullPushRunGuard) []any {
+	args := slices.Concat(
+		[]any{version},
+		keyArgs,
+		[]any{archiveID, version},
+		idArgs,
+		[]any{version, version, archiveID},
+		idArgs,
+		[]any{version, version, archiveID},
+	)
+	if runGuard != nil {
+		if runGuard.found {
+			args = append(args, runGuard.key, runGuard.value, runGuard.version)
+		} else {
+			args = append(args, runGuard.key)
+		}
+	}
+	return args
 }
 
 type sessionClaimEntry struct {
@@ -1681,17 +1758,92 @@ func (s *Sync) retractSessionPublicationAtVersion(ctx context.Context, ids []str
 	return s.releaseSessionClaims(ctx, ids, version)
 }
 
+// deleteDependentTables lists every per-session table cleared before
+// removing sessions and usage_session_snapshots.
+var deleteDependentTables = slices.Concat(dependentTables, derivedSessionTables, []string{"starred_sessions"})
+
+// sessionsWithDeleteRows returns the subset of ids that have any row (or any
+// row with push_version > minVersion when minVersion > 0) in any per-session
+// dependent, derived, curation, or unshared vector table.
+func (s *Sync) sessionsWithDeleteRows(ctx context.Context, ids []string, minVersion uint64) (map[string]bool, error) {
+	ids = uniqueIDs(ids)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	found := make(map[string]bool)
+	versionClause := ""
+	if minVersion > 0 {
+		versionClause = " AND push_version > ?"
+	}
+	scanIDs := func(table, query string, args []any) error {
+		rows, err := s.conn.QueryContext(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("checking clickhouse %s rows during deletion: %w", table, err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return fmt.Errorf("scanning clickhouse %s row during deletion: %w", table, err)
+			}
+			found[id] = true
+		}
+		return rows.Err()
+	}
+	for batch := range guardedIDBatches(ids, 2, 32) {
+		placeholders, idArgs := inArgs(batch)
+		baseArgs := idArgs
+		if minVersion > 0 {
+			baseArgs = slices.Concat(idArgs, []any{minVersion})
+		}
+		for _, table := range deleteDependentTables {
+			if err := scanIDs(table,
+				"SELECT DISTINCT session_id FROM "+table+
+					" WHERE session_id IN ("+placeholders+")"+versionClause+" SETTINGS final = 0",
+				baseArgs); err != nil {
+				return nil, err
+			}
+		}
+		stateArgs := slices.Concat([]any{s.archiveID}, baseArgs)
+		if err := scanIDs("vector_push_state",
+			"SELECT DISTINCT session_id FROM vector_push_state FINAL"+
+				" WHERE source_archive_id = ? AND session_id IN ("+placeholders+")"+versionClause,
+			stateArgs); err != nil {
+			return nil, err
+		}
+		vecArgs := slices.Concat(baseArgs, []any{s.archiveID}, idArgs)
+		for _, table := range []string{"vector_chunks", "vector_documents"} {
+			if err := scanIDs(table,
+				"SELECT DISTINCT session_id FROM "+table+
+					" WHERE session_id IN ("+placeholders+")"+versionClause+
+					" AND session_id NOT IN (SELECT DISTINCT session_id FROM vector_push_state FINAL WHERE source_archive_id != ? AND session_id IN ("+placeholders+"))"+
+					" SETTINGS final = 0",
+				vecArgs); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return found, nil
+}
+
 // deleteMirrorSessions removes every row for the given sessions while
 // guarding every DELETE against concurrent ownership transfer to another
-// archive. Acquiring a live write claim before deleting preserves verified
-// ownership evidence across both sessions and usage_session_snapshots so
-// deleting one table never unmasks an older superseded owner in the other and
-// leaves a session row without its transcript. It returns the number of
-// sessions whose deletion completed without a concurrent ownership transfer.
+// archive and against supersession by a newer same-archive full push.
+// Acquiring a live write claim before deleting preserves verified ownership
+// evidence across both sessions and usage_session_snapshots so deleting one
+// table never unmasks an older superseded owner in the other and leaves a
+// session row without its transcript. Every dependent table is verified empty
+// before removing sessions/snapshots or retiring ownership so clock rollbacks
+// or concurrent writes never leave orphaned rows behind.
 func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) (int, error) {
 	ids = uniqueIDs(ids)
 	if len(ids) == 0 {
 		return 0, nil
+	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return 0, err
+	} else if superseded {
+		return 0, errors.New("clickhouse session deletion superseded by a newer full push run")
 	}
 	entries := make([]sessionClaimEntry, len(ids))
 	for i, id := range ids {
@@ -1716,17 +1868,59 @@ func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) (int, err
 			return 0, err
 		}
 	}
-	s.usageWritten = true
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return 0, err
+	} else if superseded {
+		_ = s.releaseSessionClaims(ctx, claimedIDs, deleteVersion)
+		return 0, fmt.Errorf("clickhouse session deletion at push_version %d was superseded by a newer full push run", deleteVersion)
+	}
+	// Check every dependent, derived, curation, and unshared vector table for
+	// rows newer than deleteVersion before running any DELETE so a clock
+	// rollback or in-flight write fails cleanly without leaving half-deleted
+	// sessions or orphaned stars/messages.
+	incompleteSet := make(map[string]bool)
+	var incompleteIDs []string
+	preNewer, err := s.sessionsWithDeleteRows(ctx, claimedIDs, deleteVersion)
+	if err != nil {
+		return 0, err
+	}
+	if len(preNewer) > 0 {
+		_, preForeign, err := s.classifyResidentSessions(ctx, slices.Collect(maps.Keys(preNewer)))
+		if err != nil {
+			return 0, err
+		}
+		for _, id := range claimedIDs {
+			if preNewer[id] && !preForeign[id] {
+				incompleteSet[id] = true
+				incompleteIDs = append(incompleteIDs, id)
+			}
+		}
+	}
+	cleanClaimedIDs := make([]string, 0, len(claimedIDs))
+	for _, id := range claimedIDs {
+		if !incompleteSet[id] {
+			cleanClaimedIDs = append(cleanClaimedIDs, id)
+		}
+	}
 	type evictedVectorKey struct {
 		fingerprint string
 		sessionID   string
 	}
 	var candidateEvictedVectors []evictedVectorKey
-	for batch := range guardedIDBatches(claimedIDs, 4, sqlStringWorstBytes(sessionClaimKeyPrefix)+32) {
+	ranDependentDeletes := false
+	runSuperseded := false
+	for batch := range guardedIDBatches(cleanClaimedIDs, 6, sqlStringWorstBytes(sessionClaimKeyPrefix)+48) {
+		if superseded, err := s.isRunSuperseded(ctx); err != nil {
+			return 0, err
+		} else if superseded {
+			runSuperseded = true
+			break
+		}
+		s.usageWritten = true
 		placeholders, args := inArgs(batch)
 		keyPlaceholders, keyArgs := inArgs(claimKeys(batch))
-		delGuard := exactDeletionGuardSQL("session_id", placeholders, keyPlaceholders)
-		delGuardArgs := exactDeletionGuardArgs(args, keyArgs, s.archiveID, deleteVersion)
+		delGuard := exactDeletionGuardSQL("session_id", placeholders, keyPlaceholders, s.runGuard)
+		delGuardArgs := exactDeletionGuardArgs(args, keyArgs, s.archiveID, deleteVersion, s.runGuard)
 		guardArgs := slices.Concat(args, delGuardArgs)
 		depWhere := " WHERE session_id IN (" + placeholders + ")" + delGuard
 
@@ -1755,6 +1949,7 @@ func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) (int, err
 			return 0, err
 		}
 
+		ranDependentDeletes = true
 		// Drop this archive's vector_push_state rows before deleting transcript
 		// rows so excluding a session with vectors disabled still invalidates
 		// cached vector state if this archive later restores the session after
@@ -1775,7 +1970,7 @@ func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) (int, err
 				return 0, fmt.Errorf("deleting clickhouse %s rows: %w", table, err)
 			}
 		}
-		for _, table := range slices.Concat(dependentTables, derivedSessionTables, []string{"starred_sessions"}) {
+		for _, table := range deleteDependentTables {
 			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+depWhere, guardArgs...); err != nil {
 				return 0, fmt.Errorf("deleting clickhouse %s rows: %w", table, err)
 			}
@@ -1785,15 +1980,76 @@ func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) (int, err
 				return 0, err
 			}
 		}
-		idWhere := " WHERE id IN (" + placeholders + ")" +
-			exactDeletionGuardSQL("id", placeholders, keyPlaceholders)
+		// Verify that every non-foreign session in batch actually cleared all
+		// dependent, curation, and unshared vector rows before deleting its
+		// sessions and usage_session_snapshots ownership records.
+		remaining, err := s.sessionsWithDeleteRows(ctx, batch, 0)
+		if err != nil {
+			return 0, err
+		}
+		var sessionDeleteBatch []string
+		if len(remaining) > 0 {
+			_, remForeign, err := s.classifyResidentSessions(ctx, slices.Collect(maps.Keys(remaining)))
+			if err != nil {
+				return 0, err
+			}
+			for _, id := range batch {
+				if remaining[id] {
+					if !remForeign[id] && !incompleteSet[id] {
+						incompleteSet[id] = true
+						incompleteIDs = append(incompleteIDs, id)
+					}
+					continue
+				}
+				sessionDeleteBatch = append(sessionDeleteBatch, id)
+			}
+		} else {
+			sessionDeleteBatch = batch
+		}
+		if len(sessionDeleteBatch) == 0 {
+			continue
+		}
+		sPlaceholders, sArgs := inArgs(sessionDeleteBatch)
+		sKeyPlaceholders, sKeyArgs := inArgs(claimKeys(sessionDeleteBatch))
+		sGuardArgs := slices.Concat(sArgs, exactDeletionGuardArgs(sArgs, sKeyArgs, s.archiveID, deleteVersion, s.runGuard))
+		idWhere := " WHERE id IN (" + sPlaceholders + ")" +
+			exactDeletionGuardSQL("id", sPlaceholders, sKeyPlaceholders, s.runGuard)
 		for _, table := range []string{"sessions", usageSessionSnapshotTable} {
-			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+idWhere, guardArgs...); err != nil {
+			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+idWhere, sGuardArgs...); err != nil {
 				return 0, fmt.Errorf("deleting clickhouse %s: %w", table, err)
 			}
 		}
 	}
-	if err := s.releaseSessionClaims(ctx, claimedIDs, deleteVersion); err != nil {
+	if !runSuperseded {
+		var err error
+		runSuperseded, err = s.isRunSuperseded(ctx)
+		if err != nil {
+			return 0, err
+		}
+	}
+	// Preserve active write claims for any incomplete session that lacks a
+	// sessions or usage_session_snapshots row so ownership evidence remains
+	// discoverable for recovery cleanup.
+	releaseIDs := make([]string, 0, len(claimedIDs))
+	if len(incompleteIDs) > 0 {
+		preReleaseMirrors, err := s.readMirrorSessions(ctx, incompleteIDs)
+		if err != nil {
+			return 0, err
+		}
+		for _, id := range claimedIDs {
+			if !incompleteSet[id] {
+				releaseIDs = append(releaseIDs, id)
+				continue
+			}
+			m := preReleaseMirrors[id]
+			if m.hasSession || m.snapshotArchiveID != "" {
+				releaseIDs = append(releaseIDs, id)
+			}
+		}
+	} else {
+		releaseIDs = claimedIDs
+	}
+	if err := s.releaseSessionClaims(ctx, releaseIDs, deleteVersion); err != nil {
 		return 0, err
 	}
 	postOwned, postForeign, err := s.classifyResidentSessions(ctx, claimedIDs)
@@ -1804,6 +2060,8 @@ func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) (int, err
 	var superseded []string
 	for _, id := range claimedIDs {
 		switch {
+		case incompleteSet[id]:
+			continue
 		case !postOwned[id] && !postForeign[id]:
 			confirmed++
 		case postOwned[id]:
@@ -1811,7 +2069,7 @@ func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) (int, err
 		}
 	}
 	for _, k := range candidateEvictedVectors {
-		if !postOwned[k.sessionID] {
+		if !postOwned[k.sessionID] && !incompleteSet[k.sessionID] {
 			if s.evictedVectorSessions == nil {
 				s.evictedVectorSessions = make(map[string]map[string]struct{})
 			}
@@ -1820,6 +2078,18 @@ func (s *Sync) deleteMirrorSessions(ctx context.Context, ids []string) (int, err
 			}
 			s.evictedVectorSessions[k.fingerprint][k.sessionID] = struct{}{}
 		}
+	}
+	if runSuperseded {
+		if ranDependentDeletes {
+			if err := s.ensureRecoveryRunIfSuperseded(ctx); err != nil {
+				return confirmed, err
+			}
+		}
+		return confirmed, fmt.Errorf("clickhouse session deletion at push_version %d was superseded by a newer full push run", deleteVersion)
+	}
+	if len(incompleteIDs) > 0 {
+		return confirmed, fmt.Errorf("clickhouse session %s still has newer or remaining dependent rows during deletion at push_version %d; retry after the newer write finishes or check the system clock",
+			incompleteIDs[0], deleteVersion)
 	}
 	if len(superseded) > 0 {
 		return confirmed, fmt.Errorf("clickhouse session %s deletion at push_version %d was superseded by a concurrent write; retry after the newer write finishes",
@@ -2320,18 +2590,50 @@ func (s *Sync) pushSessionBatch(
 			}
 		}
 	}
-	// Invalidate any stale vector_push_state left behind for this archive on
-	// sessions it did not already own in sessions (e.g. a pre-upgrade exclusion
-	// with vectors disabled followed by another archive publishing and removing
-	// different vector text) so pushVectors always uploads this archive's
-	// vectors and replaces any leftover foreign documents.
+	// Invalidate any stale vector_push_state and remove any unshared leftover
+	// vector_chunks / vector_documents left behind on sessions this archive is
+	// newly acquiring (e.g. a pre-upgrade exclusion with vectors disabled
+	// followed by another archive publishing and removing different vector
+	// text). Removing unshared chunks/documents right here ensures restoring
+	// ownership with vector uploads disabled or without local search documents
+	// never exposes another archive's embeddings.
 	if len(newlyAcquiredIDs) > 0 {
-		for stateBatch := range idBatches(uniqueIDs(newlyAcquiredIDs)) {
+		for stateBatch := range guardedIDBatches(uniqueIDs(newlyAcquiredIDs), 6, sqlStringWorstBytes(sessionClaimKeyPrefix)+48) {
 			placeholders, idArgs := inArgs(stateBatch)
-			if _, err := s.conn.ExecContext(ctx,
-				"DELETE FROM vector_push_state WHERE source_archive_id = ? AND session_id IN ("+placeholders+") AND push_version < ?",
-				slices.Concat([]any{s.archiveID}, idArgs, []any{version})...); err != nil {
-				return nil, fmt.Errorf("clearing stale clickhouse vector_push_state for acquired sessions: %w", err)
+			keyPlaceholders, keyArgs := inArgs(claimKeys(stateBatch))
+			delGuard := exactDeletionGuardSQL("session_id", placeholders, keyPlaceholders, s.runGuard)
+			delGuardArgs := exactDeletionGuardArgs(idArgs, keyArgs, s.archiveID, version, s.runGuard)
+
+			var hasState uint8
+			if err := s.conn.QueryRowContext(ctx,
+				"SELECT count() > 0 FROM (SELECT 1 FROM vector_push_state WHERE source_archive_id = ? AND session_id IN ("+placeholders+") AND push_version < ? LIMIT 1) SETTINGS final = 0",
+				slices.Concat([]any{s.archiveID}, idArgs, []any{version})...).Scan(&hasState); err != nil {
+				return nil, fmt.Errorf("checking stale clickhouse vector_push_state for acquired sessions: %w", err)
+			}
+			if hasState != 0 {
+				if _, err := s.conn.ExecContext(ctx,
+					"DELETE FROM vector_push_state WHERE source_archive_id = ? AND session_id IN ("+placeholders+") AND push_version < ?"+delGuard,
+					slices.Concat([]any{s.archiveID}, idArgs, []any{version}, delGuardArgs)...); err != nil {
+					return nil, fmt.Errorf("clearing stale clickhouse vector_push_state for acquired sessions: %w", err)
+				}
+			}
+			for _, table := range []string{"vector_chunks", "vector_documents"} {
+				var hasVec uint8
+				if err := s.conn.QueryRowContext(ctx,
+					"SELECT count() > 0 FROM (SELECT 1 FROM "+table+" WHERE session_id IN ("+placeholders+") AND push_version < ? LIMIT 1) SETTINGS final = 0",
+					slices.Concat(idArgs, []any{version})...).Scan(&hasVec); err != nil {
+					return nil, fmt.Errorf("checking stale clickhouse %s for acquired sessions: %w", table, err)
+				}
+				if hasVec == 0 {
+					continue
+				}
+				if _, err := s.conn.ExecContext(ctx,
+					"DELETE FROM "+table+" WHERE session_id IN ("+placeholders+") AND push_version < ?"+
+						" AND session_id NOT IN (SELECT DISTINCT session_id FROM vector_push_state FINAL WHERE source_archive_id != ? AND session_id IN ("+placeholders+"))"+
+						delGuard,
+					slices.Concat(idArgs, []any{version, s.archiveID}, idArgs, delGuardArgs)...); err != nil {
+					return nil, fmt.Errorf("clearing stale clickhouse %s for acquired sessions: %w", table, err)
+				}
 			}
 		}
 	}
@@ -2584,6 +2886,11 @@ func (s *Sync) pushSessionBatch(
 		if err != nil {
 			return nil, err
 		}
+		if s.hooks != nil && s.hooks.beforePostPubMessageCount != nil {
+			if err := s.hooks.beforePostPubMessageCount(pubSessions); err != nil {
+				return nil, err
+			}
+		}
 		// Verify that every published non-empty session still has its expected
 		// message rows in ClickHouse FINAL so a concurrent same-archive
 		// deletion running between dependent insertion and publication never
@@ -2597,11 +2904,12 @@ func (s *Sync) pushSessionBatch(
 			}
 		}
 		actualMsgCount := make(map[string]int, len(checkMsgIDs))
+		maxMsgVer := make(map[string]uint64, len(checkMsgIDs))
 		for msgBatch := range idBatches(checkMsgIDs) {
 			placeholders, args := inArgs(msgBatch)
 			if err := func() error {
 				rows, err := s.conn.QueryContext(ctx,
-					"SELECT session_id, count() FROM messages FINAL WHERE session_id IN ("+placeholders+") GROUP BY session_id",
+					"SELECT session_id, count(), max(push_version) FROM messages FINAL WHERE session_id IN ("+placeholders+") GROUP BY session_id",
 					args...)
 				if err != nil {
 					return fmt.Errorf("verifying clickhouse published message counts: %w", err)
@@ -2609,15 +2917,44 @@ func (s *Sync) pushSessionBatch(
 				defer rows.Close()
 				for rows.Next() {
 					var id string
-					var n uint64
-					if err := rows.Scan(&id, &n); err != nil {
+					var n, maxVer uint64
+					if err := rows.Scan(&id, &n, &maxVer); err != nil {
 						return fmt.Errorf("scanning clickhouse published message count: %w", err)
 					}
 					actualMsgCount[id] = int(n)
+					maxMsgVer[id] = maxVer
 				}
 				return rows.Err()
 			}(); err != nil {
 				return nil, err
+			}
+		}
+		var recheckIDs []string
+		for _, sess := range pubSessions {
+			pushedMachine := db.MirroredSessionMachine(sess, s.machine)
+			mirror, hasMirror := postMirror[sess.ID]
+			if hasMirror && isForeignSessionOwner(mirror.effectiveArchiveID(), mirror.machine, s.archiveID, pushedMachine) {
+				continue
+			}
+			if hasMirror && (mirror.sessionVersion > version || mirror.snapshotVersion > version) {
+				continue
+			}
+			wantN, check := expectMsgCount[sess.ID]
+			if !hasMirror || mirror.sessionVersion != version || mirror.snapshotVersion != version || (check && actualMsgCount[sess.ID] != wantN) {
+				recheckIDs = append(recheckIDs, sess.ID)
+			}
+		}
+		if len(recheckIDs) > 0 {
+			freshMirror, err := s.readMirrorSessions(ctx, recheckIDs)
+			if err != nil {
+				return nil, err
+			}
+			for _, id := range recheckIDs {
+				if m, ok := freshMirror[id]; ok {
+					postMirror[id] = m
+				} else {
+					delete(postMirror, id)
+				}
 			}
 		}
 		var retractIDs, supersededIDs, releaseIDs []string
@@ -2629,11 +2966,15 @@ func (s *Sync) pushSessionBatch(
 				retractIDs = append(retractIDs, sess.ID)
 				continue
 			}
-			if hasMirror && (mirror.sessionVersion > version || mirror.snapshotVersion > version) {
-				// A newer same-archive publication (such as a metadata-only
-				// update or append) superseded us. Preserve dependent rows at
-				// version because the newer publication may reference them, and
-				// only retire our older claim if still present.
+			sameArchiveNewer := (hasMirror && (mirror.sessionVersion > version || mirror.snapshotVersion > version ||
+				(mirror.claimArchiveID == s.archiveID && mirror.claimVersion > version))) ||
+				maxMsgVer[sess.ID] > version
+			if sameArchiveNewer {
+				// A newer same-archive write or publication (such as a
+				// metadata-only update or append completing between the mirror
+				// metadata read and message-count verification) superseded us.
+				// Preserve dependent rows at version because the newer
+				// publication may retain them, and only retire our older claim.
 				if claimedSet[sess.ID] {
 					releaseIDs = append(releaseIDs, sess.ID)
 				}

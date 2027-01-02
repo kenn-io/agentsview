@@ -817,6 +817,94 @@ func TestVectorPushStaleStateReplacedAfterForeignPublishAndExclude(t *testing.T)
 	assert.Zero(t, chtest.Count(t, conn, "vector_documents", "session_id = ? AND content = ?", fixtureAlphaID, "archive B private text"),
 		"restoring session must replace foreign archive vector document text")
 	assert.Equal(t, 2, chtest.Count(t, conn, "vector_documents", "session_id = ?", fixtureAlphaID))
+
+	// Also verify restoration clears unshared foreign vectors when vectors are
+	// disabled or when A has no local vector documents for alpha.
+	for _, tc := range []struct {
+		name           string
+		disableVectors bool
+	}{
+		{name: "vectors disabled", disableVectors: true},
+		{name: "no local vector documents", disableVectors: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			subCtx := t.Context()
+			subLocalA, subTarget := seedFixture(t)
+			subLocalB := seedFixtureArchive(t)
+			_, err := subLocalB.RawWriter().ExecContext(subCtx,
+				"UPDATE archive_metadata SET value = ? WHERE key = ?",
+				"archive-b-stale-vec-"+tc.name, db.ArchiveMetadataArchiveIDKey)
+			require.NoError(t, err)
+			subConn := chtest.Open(t, subTarget.URL, subTarget.Database)
+
+			subSrcA := newFixtureVectorSource()
+			subSrcB := newFixtureVectorSource()
+			subSrcB.hashes[fixtureAlphaID] = "b-alpha-v1"
+			subSrcB.docs[fixtureAlphaID] = []storage.VectorPushDoc{
+				vdoc(fixtureAlphaID, fixtureDocKey(fixtureAlphaID, "b0"), 0, "archive B private text", "h-b0", vecBeta0),
+			}
+
+			subSyncA := newTestSync(t, subLocalA, subTarget, storage.PusherOptions{VectorSource: subSrcA})
+			subSyncB := newTestSync(t, subLocalB, subTarget, storage.PusherOptions{VectorSource: subSrcB})
+			_, err = subSyncA.Push(subCtx, false, nil)
+			require.NoError(t, err)
+			var subHash string
+			var subVer uint64
+			require.NoError(t, subConn.QueryRowContext(subCtx,
+				"SELECT doc_agg_hash, push_version FROM vector_push_state FINAL WHERE source_archive_id = ? AND generation_fingerprint = ? AND session_id = ?",
+				subSyncA.archiveID, vectorFixtureFP, fixtureAlphaID,
+			).Scan(&subHash, &subVer))
+
+			_, err = newTestSync(t, subLocalA, subTarget, storage.PusherOptions{Projects: []string{"beta"}}).Push(subCtx, false, nil)
+			require.NoError(t, err)
+			require.NoError(t, insertRows(subCtx, subConn, "vector_push_state", [][]any{
+				{subSyncA.archiveID, vectorFixtureFP, fixtureAlphaID, subHash, subVer},
+			}))
+
+			_, err = subSyncB.PushWithOptions(subCtx, storage.PushOptions{Full: true}, nil)
+			require.NoError(t, err)
+			_, err = newTestSync(t, subLocalB, subTarget, storage.PusherOptions{Projects: []string{"beta"}, VectorSource: subSrcB}).Push(subCtx, false, nil)
+			require.NoError(t, err)
+			require.Equal(t, 1, chtest.Count(t, subConn, "vector_documents", "session_id = ? AND content = ?", fixtureAlphaID, "archive B private text"))
+
+			var opts storage.PusherOptions
+			if !tc.disableVectors {
+				delete(subSrcA.hashes, fixtureAlphaID)
+				delete(subSrcA.docs, fixtureAlphaID)
+				opts.VectorSource = subSrcA
+			}
+			_, err = newTestSync(t, subLocalA, subTarget, opts).Push(subCtx, false, nil)
+			require.NoError(t, err)
+			assert.Zero(t, chtest.Count(t, subConn, "vector_documents", "session_id = ?", fixtureAlphaID),
+				"foreign vector documents must be removed when restoring without local vectors")
+			assert.Zero(t, chtest.Count(t, subConn, "vector_chunks", "session_id = ?", fixtureAlphaID),
+				"foreign vector chunks must be removed when restoring without local vectors")
+		})
+	}
+}
+
+func TestVectorPushDeletionOnlyScopedPushReportsEvictions(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	conn := chtest.Open(t, target.URL, target.Database)
+	source := newFixtureVectorSource()
+
+	s := newTestSync(t, local, target, storage.PusherOptions{VectorSource: source})
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Greater(t, chtest.Count(t, conn, "vector_chunks", "session_id = ?", fixtureBetaID), 0)
+
+	require.NoError(t, local.SoftDeleteSession(ctx, fixtureBetaID))
+	_, err = local.DeleteSessionIfTrashed(ctx, fixtureBetaID)
+	require.NoError(t, err)
+
+	res, err := s.PushWithOptions(ctx, storage.PushOptions{ScopeVectorsToChangedSessions: true}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Vectors.SessionsEvicted, "deletion-only scoped watch push must count deleted session vector evictions")
+	assert.Zero(t, chtest.Count(t, conn, "vector_chunks", "session_id = ?", fixtureBetaID))
+	assert.Zero(t, chtest.Count(t, conn, "vector_push_state", "source_archive_id = ? AND session_id = ?", s.archiveID, fixtureBetaID))
 }
 
 // TestArchiveResidentSessionIDsMatchesFinalRows pins the residency answer for

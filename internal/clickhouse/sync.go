@@ -71,6 +71,10 @@ type Sync struct {
 	// current push so pushVectors reports them in SessionsEvicted without
 	// double-counting.
 	evictedVectorSessions map[string]map[string]struct{}
+	// runGuard tracks the active full_push_run metadata state observed or
+	// recorded by the current push so overlapping pushes detect supersession
+	// before mutating deletions, curation, or progress metadata.
+	runGuard *fullPushRunGuard
 	// preparedUsageSpacing is how long after the last prepared usage refresh
 	// a push waits before it starts another for rows alone; see
 	// chPreparedUsageRefreshSpacing. Tests that need a refresh on every push
@@ -115,6 +119,9 @@ type pushHooks struct {
 	// afterSessionInsert runs after sessions insertion and before post-write
 	// ownership and message-count verification.
 	afterSessionInsert func(batch []db.Session) error
+	// beforePostPubMessageCount runs after post-publication mirror metadata is
+	// read and before message counts are verified.
+	beforePostPubMessageCount func(batch []db.Session) error
 	// beforeDeleteMirrorSessions runs right before deleteMirrorSessions issues
 	// its conditional DELETE mutations.
 	beforeDeleteMirrorSessions func(ids []string) error

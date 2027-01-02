@@ -19,6 +19,7 @@ import (
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 	"go.kenn.io/agentsview/internal/vector"
 )
@@ -74,6 +75,16 @@ func (s *Sync) pushVectors(
 		return res, nil
 	}
 	if scope != nil && len(scope) == 0 {
+		if len(s.evictedVectorSessions) > 0 {
+			export, err := s.beginVectorExport(ctx, scope, &res)
+			if err != nil {
+				return res, vectorPhaseError(err)
+			}
+			gen := export.Generation()
+			_ = export.Close()
+			res.GenerationID = vectorGenerationID(gen.Fingerprint)
+			res.SessionsEvicted = len(s.evictedVectorSessions[gen.Fingerprint])
+		}
 		log.Printf("clickhouse vector push: no changed sessions; deferring reconciliation to the next generation-wide push")
 		return res, nil
 	}
@@ -1246,63 +1257,147 @@ func (s *Sync) evictVectorSessions(ctx context.Context, fingerprint string, sess
 // vectorEvictionBounds returns, for each session in batch that no other
 // archive owns, the newest chunk version it holds in the generation (0 when
 // it holds none). Another archive owns a session through its state row or
-// through the session now being mirrored under it (a push mirrors sessions
-// before chunks, and chunks before its state row). Owners and versions come
-// from one statement, and the caller deletes only through the version seen
-// here so later inserts survive.
+// through the highest-(push_version, rank) ownership record across sessions,
+// usage_session_snapshots, and sync_metadata write claims. Ownership records
+// and chunk versions come from one statement (reading sessions once), and the
+// caller deletes only through the version seen here so later inserts survive.
 func (s *Sync) vectorEvictionBounds(
 	ctx context.Context, fingerprint string, batch []string,
 ) (map[string]uint64, error) {
-	_, foreign, err := s.classifyResidentSessions(ctx, batch)
-	if err != nil {
-		return nil, err
-	}
-	eligible := make([]string, 0, len(batch))
-	for _, id := range batch {
-		if !foreign[id] {
-			eligible = append(eligible, id)
-		}
-	}
-	if len(eligible) == 0 {
+	if len(batch) == 0 {
 		return map[string]uint64{}, nil
 	}
-	keys, params := vectorKeyCondition(eligible)
-	params["vector_evict_sessions"] = chStringArrayLiteral(eligible)
+	keys, params := vectorKeyCondition(batch)
+	params["vector_evict_sessions"] = chStringArrayLiteral(batch)
+	params["vector_evict_keys"] = chStringArrayLiteral(claimKeys(batch))
 	params["vector_evict_fingerprint"] = chParamString(fingerprint)
 	params["vector_evict_archive"] = chParamString(s.archiveID)
 	rows, err := s.conn.QueryContext(chdriver.Context(ctx, chdriver.WithParameters(params)), `
-		SELECT b.id, coalesce(max(c.push_version), 0)
+		SELECT
+			b.id,
+			coalesce(max(c.push_version), toUInt64(0)),
+			any(ifNull(ms.source_archive_id, '')),
+			any(ifNull(ms.machine, '')),
+			any(ifNull(ms.push_version, toUInt64(0))),
+			any(ifNull(ms.present, toUInt8(0))),
+			any(ifNull(mu.source_archive_id, '')),
+			any(ifNull(mu.push_version, toUInt64(0))),
+			any(ifNull(mc.value, '')),
+			any(ifNull(mc.push_version, toUInt64(0)))
 		FROM (SELECT arrayJoin({vector_evict_sessions:Array(String)}) AS id) AS b
 		LEFT JOIN (
 			SELECT session_id, push_version FROM vector_chunks
 			WHERE generation_fingerprint = {vector_evict_fingerprint:String}
 			  AND session_id IN {vector_evict_sessions:Array(String)} AND `+keys+`
 		) AS c ON c.session_id = b.id
+		LEFT JOIN (
+			SELECT id, source_archive_id, machine, push_version, toUInt8(1) AS present
+			FROM sessions FINAL
+			WHERE id IN {vector_evict_sessions:Array(String)}
+		) AS ms ON ms.id = b.id
+		LEFT JOIN (
+			SELECT id, source_archive_id, push_version
+			FROM `+usageSessionSnapshotTable+` FINAL
+			WHERE id IN {vector_evict_sessions:Array(String)}
+		) AS mu ON mu.id = b.id
+		LEFT JOIN (
+			SELECT substring(key, length('`+sessionClaimKeyPrefix+`') + 1) AS id, value, push_version
+			FROM sync_metadata FINAL
+			WHERE key IN {vector_evict_keys:Array(String)} AND value != ''
+		) AS mc ON mc.id = b.id
 		WHERE b.id NOT IN (
 			SELECT session_id FROM vector_push_state
 			WHERE generation_fingerprint = {vector_evict_fingerprint:String}
 			  AND source_archive_id <> {vector_evict_archive:String}
 			  AND session_id IN {vector_evict_sessions:Array(String)})
-		  AND b.id NOT IN (
-			SELECT id FROM sessions
-			WHERE source_archive_id <> {vector_evict_archive:String}
-			  AND id IN {vector_evict_sessions:Array(String)})
 		GROUP BY b.id
 		SETTINGS join_use_nulls = 1`)
 	if err != nil {
-		return nil, fmt.Errorf("reading clickhouse vector owners for %d session(s): %w", len(eligible), err)
+		return nil, fmt.Errorf("reading clickhouse vector owners for %d session(s): %w", len(batch), err)
 	}
 	defer rows.Close()
-	bounds := make(map[string]uint64, len(eligible))
+	type candidateBound struct {
+		id     string
+		newest uint64
+		mirror mirrorSession
+	}
+	candidates := make([]candidateBound, 0, len(batch))
+	var legacyIDs []string
 	for rows.Next() {
-		var id string
-		var newest uint64
-		if err := rows.Scan(&id, &newest); err != nil {
+		var (
+			id, sessArchive, sessMachine, snapArchive, claimVal string
+			newest, sessVer, snapVer, claimVer                  uint64
+			sessPresent                                         uint8
+		)
+		if err := rows.Scan(
+			&id, &newest,
+			&sessArchive, &sessMachine, &sessVer, &sessPresent,
+			&snapArchive, &snapVer,
+			&claimVal, &claimVer,
+		); err != nil {
 			return nil, fmt.Errorf("scanning clickhouse vector owner: %w", err)
 		}
-		bounds[id] = newest
+		m := mirrorSession{
+			archiveID:         sessArchive,
+			machine:           sessMachine,
+			sessionVersion:    sessVer,
+			hasSession:        sessPresent != 0,
+			snapshotArchiveID: snapArchive,
+			snapshotVersion:   snapVer,
+		}
+		if claimArchive, claimMachine, ok := decodeSessionClaim(claimVal); ok {
+			m.claimArchiveID = claimArchive
+			m.claimVersion = claimVer
+			if m.machine == "" {
+				m.machine = claimMachine
+			}
+		}
+		if m.hasSession && m.effectiveArchiveID() == "" {
+			legacyIDs = append(legacyIDs, id)
+		}
+		candidates = append(candidates, candidateBound{id: id, newest: newest, mirror: m})
 	}
-	return bounds, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var localMachines, deletedMachines map[string]string
+	if len(legacyIDs) > 0 {
+		localMachines, err = s.local.SessionMachinesByIDs(ctx, legacyIDs)
+		if err != nil {
+			return nil, err
+		}
+		var missingLocal []string
+		for _, id := range legacyIDs {
+			if _, ok := localMachines[id]; !ok {
+				missingLocal = append(missingLocal, id)
+			}
+		}
+		if len(missingLocal) > 0 {
+			deletedMachines, err = s.local.DeletedSessionMachinesByIDs(ctx, missingLocal)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	bounds := make(map[string]uint64, len(candidates))
+	for _, c := range candidates {
+		owner := c.mirror.effectiveArchiveID()
+		pushedMachine := s.machine
+		if owner == "" {
+			rawMachine, ok := localMachines[c.id]
+			if !ok {
+				rawMachine = deletedMachines[c.id]
+			}
+			pushedMachine = db.MirroredSessionMachine(db.Session{Machine: rawMachine}, s.machine)
+		}
+		if c.mirror.hasSession || owner != "" {
+			if isForeignSessionOwner(owner, c.mirror.machine, s.archiveID, pushedMachine) {
+				continue
+			}
+		}
+		bounds[c.id] = c.newest
+	}
+	return bounds, nil
 }
 
 // deleteVectorChunksThrough removes each session's chunks in the generation
