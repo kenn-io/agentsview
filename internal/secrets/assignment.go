@@ -174,6 +174,7 @@ func findAssignments(text string) []span {
 					return validAssignmentValue(name, v, quoted)
 				})
 				if handled {
+					pos = extEnd
 					continue
 				}
 				if validAssignmentValue(name, text[start:extEnd], quoted) {
@@ -199,6 +200,22 @@ func findAssignments(text string) []span {
 		out = appendStructuredCredentials(out, text)
 	}
 
+	return dedupeSpans(out)
+}
+
+func dedupeSpans(spans []span) []span {
+	if len(spans) <= 1 {
+		return spans
+	}
+	seen := make(map[span]struct{}, len(spans))
+	out := spans[:0]
+	for _, s := range spans {
+		if _, dup := seen[s]; dup {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
 	return out
 }
 
@@ -277,6 +294,7 @@ func appendCLIFlagCredentials(out []span, text string) []span {
 					return highEntropyValue(v) && !isNonSecretPathOrURL(v)
 				})
 				if handled {
+					pos = extEnd
 					continue
 				}
 				extValue := text[start:extEnd]
@@ -326,8 +344,8 @@ func appendExtendedAssignmentSpans(
 	leadEnd := trimTrailingDotColon(text, start, firstStart)
 	if leadEnd > origEnd && accept(text[start:leadEnd]) {
 		out = append(out, span{start, leadEnd})
-	} else if accept(text[start:origEnd]) {
-		out = append(out, span{start, origEnd})
+	} else {
+		out = appendResidualSpan(out, text, start, leadEnd, accept)
 	}
 
 	prevEnd := origEnd + 1 + definite[0].End
@@ -354,8 +372,25 @@ func appendResidualSpan(out []span, text string, lo, hi int, accept func(string)
 	if accept(text[segStart:segEnd]) {
 		return append(out, span{segStart, segEnd})
 	}
-	if firstEnd := scanTokenSegment(text, segStart); firstEnd < segEnd && accept(text[segStart:firstEnd]) {
-		return append(out, span{segStart, firstEnd})
+	for p := segStart; p < segEnd; {
+		for p < segEnd && (text[p] == '.' || text[p] == ':') {
+			p++
+		}
+		if p >= segEnd {
+			break
+		}
+		q := min(scanTokenSegment(text, p), segEnd)
+		for eq := 0; eq < 2 && q < segEnd && text[q] == '='; eq++ {
+			q++
+		}
+		if q > p && accept(text[p:q]) {
+			out = append(out, span{p, q})
+		}
+		if q == p {
+			p++
+		} else {
+			p = q
+		}
 	}
 	return out
 }
@@ -397,7 +432,80 @@ func isPathWordSegment(seg string) bool {
 		if part == "" {
 			continue
 		}
-		if _, ok := variableSegmentWords(part); !ok {
+		if !isPathWord(part) {
+			return false
+		}
+	}
+	return true
+}
+
+func isPathWord(part string) bool {
+	if _, ok := variableSegmentWords(part); ok {
+		return true
+	}
+	hasUpper := false
+	transitions := 0
+	prevDigit := false
+	for i := range len(part) {
+		c := part[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+			if i > 0 && prevDigit {
+				transitions++
+			}
+			prevDigit = false
+		case c >= '0' && c <= '9':
+			if i > 0 && !prevDigit {
+				transitions++
+			}
+			prevDigit = true
+		case c >= 'A' && c <= 'Z':
+			hasUpper = true
+		default:
+			return false
+		}
+	}
+	if !hasUpper {
+		return len(part) <= maxVariableWordLen && transitions <= 3
+	}
+	return isCamelOrAcronymIdentifier(part)
+}
+
+func isCamelOrAcronymIdentifier(s string) bool {
+	i := 0
+	for i < len(s) {
+		if s[i] >= '0' && s[i] <= '9' {
+			if i == 0 {
+				return false
+			}
+			for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+				i++
+			}
+			continue
+		}
+		upperStart := i
+		for i < len(s) && s[i] >= 'A' && s[i] <= 'Z' {
+			i++
+		}
+		upperLen := i - upperStart
+		lowerStart := i
+		for i < len(s) && s[i] >= 'a' && s[i] <= 'z' {
+			i++
+		}
+		lowerLen := i - lowerStart
+		if upperLen == 0 && lowerLen == 0 {
+			return false
+		}
+		if upperLen > 0 && lowerLen == 0 {
+			if upperLen > maxVariableWordLen {
+				return false
+			}
+			continue
+		}
+		if upperLen > 0 && lowerLen < 2 && !(i < len(s) && allUpper(s[i:])) {
+			return false
+		}
+		if upperLen+lowerLen > maxVariableWordLen {
 			return false
 		}
 	}

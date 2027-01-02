@@ -417,6 +417,8 @@ func TestRedactKeepsNonSecretFlagsPathsAndStructuredValues(t *testing.T) {
 		"deploy push --token ./secrets/local_token_file.txt",
 		"deploy push --token config/production/login_token_v2.json",
 		"deploy push --token config/Production/login_token_v2.json",
+		"deploy push --token config/k8s/login_token_v2.json",
+		"deploy push --token config/Production/GCPServiceAccount.json",
 		"deploy push --commit " + id,
 		"TOKEN_URL=https://auth.example.com/oauth2/token/callback",
 		"SECRET_HOST=vault.internal.example.com:8200",
@@ -578,6 +580,61 @@ func TestRedactKeepsOriginalSpanWhenExtendedValueFails(t *testing.T) {
 				assert.Equal(t, "aws-access-key", got[1].Rule)
 				assert.Equal(t, secondKey, input[got[2].Start:got[2].End])
 				assert.Equal(t, "high-entropy-assignment", got[2].Rule)
+
+				if strings.HasPrefix(tc.before, "{") {
+					assert.Equal(t, want, RedactJSON(input))
+					gotJSON := ScanField("tool_input", input, Scan)
+					require.Len(t, gotJSON, 3, input)
+					assert.Equal(t, key, input[gotJSON[0].Start:gotJSON[0].End])
+					assert.Equal(t, awsKey, input[gotJSON[1].Start:gotJSON[1].End])
+					assert.Equal(t, secondKey, input[gotJSON[2].Start:gotJSON[2].End])
+				}
+			})
+		}
+	})
+
+	t.Run("colon_after_vendor_secret_emits_no_duplicate_findings", func(t *testing.T) {
+		t.Parallel()
+		awsKey := "AKIA3GB6TZJ9SPX2Y7NR"
+		for _, prefix := range []string{"API_TOKEN=", "deploy --token "} {
+			input := prefix + key + "." + awsKey + ":" + secondKey
+			want := prefix + maskOf(key) + ".AKIA…Y7NR:" + maskOf(secondKey)
+			assert.Equal(t, want, Redact(input))
+			got := Scan(input)
+			require.Len(t, got, 3, input)
+			assert.Equal(t, key, input[got[0].Start:got[0].End])
+			assert.Equal(t, awsKey, input[got[1].Start:got[1].End])
+			assert.Equal(t, secondKey, input[got[2].Start:got[2].End])
+		}
+	})
+
+	t.Run("low_entropy_segment_between_vendor_and_trailing_key_still_masks_trailing", func(t *testing.T) {
+		t.Parallel()
+		awsKey := "AKIA3GB6TZJ9SPX2Y7NR"
+		nilUUID := "00000000-0000-0000-0000-000000000000"
+		cases := []struct {
+			name, before, after string
+		}{
+			{"env", "API_TOKEN=", ""},
+			{"cli", "deploy --token ", ""},
+			{"json", `{"api_token":"`, `"}`},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				input := tc.before + key + "." + awsKey + "." + nilUUID + "." + secondKey + tc.after
+				want := tc.before + maskOf(key) + ".AKIA…Y7NR." + nilUUID + "." + maskOf(secondKey) + tc.after
+				gotRedact := Redact(input)
+				assert.Equal(t, want, gotRedact)
+				assert.NotContains(t, gotRedact, key)
+				assert.NotContains(t, gotRedact, awsKey)
+				assert.NotContains(t, gotRedact, secondKey)
+
+				got := Scan(input)
+				require.Len(t, got, 3, input)
+				assert.Equal(t, key, input[got[0].Start:got[0].End])
+				assert.Equal(t, awsKey, input[got[1].Start:got[1].End])
+				assert.Equal(t, secondKey, input[got[2].Start:got[2].End])
 
 				if strings.HasPrefix(tc.before, "{") {
 					assert.Equal(t, want, RedactJSON(input))
