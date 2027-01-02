@@ -2017,9 +2017,11 @@ type ParsedSession struct {
 // OpenCodeLegacyAsstSummary records the legacy part shape of one surviving
 // OpenCode v1 assistant message row.
 type OpenCodeLegacyAsstSummary struct {
+	MessageID     string
 	TimeCreatedMs int64
 	HasStepStart  bool
 	HasContent    bool
+	HasCost       bool
 }
 
 // ParsedToolCall holds a single tool invocation extracted from

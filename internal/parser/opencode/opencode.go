@@ -1413,12 +1413,18 @@ func buildOpenCodeSessionContext(
 			msgCreated[m.id] = m.timeCreated
 			var md openCodeMessageData
 			if err := json.Unmarshal([]byte(m.data), &md, jsontext.AllowInvalidUTF8(true)); err == nil && md.Role == "assistant" {
-				summary := parser.OpenCodeLegacyAsstSummary{TimeCreatedMs: m.timeCreated}
+				summary := parser.OpenCodeLegacyAsstSummary{
+					MessageID:     m.id,
+					TimeCreatedMs: m.timeCreated,
+				}
 				for _, p := range rawParts[m.id] {
 					switch extractOpenCodePartType(p.data) {
 					case "step-start":
 						summary.HasStepStart = true
 					case "step-finish":
+						if _, ok := parser.RecordedCostDollars(gjson.Get(p.data, "cost")); ok {
+							summary.HasCost = true
+						}
 					default:
 						summary.HasContent = true
 					}

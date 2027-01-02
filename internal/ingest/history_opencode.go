@@ -753,6 +753,42 @@ func openCodePreCutoffAsstShape(sess parser.ParsedSession, watermarkMs int64) (h
 	return hasContent, allStepStart
 }
 
+func openCodeSurvivingLostLegacyParts(
+	sess parser.ParsedSession,
+	msgs []db.Message,
+	isPreCutoff func(string) bool,
+) int {
+	if len(sess.OpenCodeLegacyAsstSummaries) == 0 {
+		return 0
+	}
+	byID := make(map[string]parser.OpenCodeLegacyAsstSummary, len(sess.OpenCodeLegacyAsstSummaries))
+	for _, s := range sess.OpenCodeLegacyAsstSummaries {
+		if s.MessageID != "" {
+			byID[s.MessageID] = s
+		}
+	}
+	lost := 0
+	for _, m := range msgs {
+		if m.Role != string(parser.RoleAssistant) || m.SourceUUID == "" || !isPreCutoff(m.Timestamp) {
+			continue
+		}
+		summary, ok := byID[m.SourceUUID]
+		if !ok {
+			summary, ok = byID[openCodeMessageBaseID(m.SourceUUID)]
+		}
+		if !ok {
+			continue
+		}
+		if len(m.TokenUsage) > 0 {
+			u := usagefacts.ParseTokenUsage(string(m.TokenUsage))
+			if u.RecordedCostMicrodollars != nil && !summary.HasCost {
+				lost++
+			}
+		}
+	}
+	return lost
+}
+
 func openCodeMinLegacyPartsFull(m db.Message, allAsstStepStart bool) int {
 	if m.Role == string(parser.RoleUser) {
 		attachParts := strings.Count(m.Content, "[Attachment: ")
@@ -785,9 +821,9 @@ func openCodeMinLegacyPartsFull(m db.Message, allAsstStepStart bool) int {
 		if u.RecordedCostMicrodollars != nil {
 			parts++
 		}
-	}
-	if allAsstStepStart {
-		parts++
+		if allAsstStepStart {
+			parts++
+		}
 	}
 	if parts == 0 {
 		parts = 1
@@ -795,7 +831,7 @@ func openCodeMinLegacyPartsFull(m db.Message, allAsstStepStart bool) int {
 	return parts
 }
 
-func openCodeMinLegacyPartsUsage(m db.Message, gap int, asstHasContent, allAsstStepStart bool) int {
+func openCodeMinLegacyPartsUsage(m db.Message, gap int, asstHasContent, allAsstStepStart, useHiddenUser bool) int {
 	parts := len(m.ToolCalls)
 	if asstHasContent && parts == 0 {
 		parts = 1
@@ -805,19 +841,19 @@ func openCodeMinLegacyPartsUsage(m db.Message, gap int, asstHasContent, allAsstS
 		if u.RecordedCostMicrodollars != nil {
 			parts++
 		}
-	}
-	if allAsstStepStart {
-		parts++
+		if allAsstStepStart {
+			parts++
+		}
 	}
 	if parts == 0 {
 		parts = 1
 	}
 	userParts := gap
-	if userParts == 0 && asstHasContent {
-		// A standalone /review assistant message in a v294 archive had its user
-		// subtask row omitted from messages (gap == 0), yet that deleted user
-		// row still owned at least 1 legacy subtask part.
-		userParts = 1
+	if useHiddenUser {
+		// A /review turn in a v294 archive had its user subtask row omitted from
+		// messages, yet that deleted user row still owned at least 1 legacy
+		// subtask part.
+		userParts++
 	}
 	return userParts + parts
 }
@@ -831,6 +867,7 @@ func openCodeUndonePre295FullIndices(
 	parsed, preCutoffPrior []db.Message,
 	legacyMsgIDs map[string]struct{},
 	missingParts int,
+	priorDigestTotalMsgs int,
 	priorSessionTimeMs, priorWatermarkMs int64,
 	allAsstStepStart bool,
 ) map[int]struct{} {
@@ -848,7 +885,13 @@ func openCodeUndonePre295FullIndices(
 		parsedByOrdRole[openCodeMessageIdentity{ordinal: cm.Ordinal, role: cm.Role}] = struct{}{}
 	}
 	surviving := make([]bool, len(preCutoffPrior))
+	attachedCount := 0
+	survivingUserPrompts := 0
+	survivingCLIUserAllHaveModel := true
 	for i, sm := range preCutoffPrior {
+		if strings.HasSuffix(sm.SourceUUID, ":attached") {
+			attachedCount++
+		}
 		if sm.SourceUUID != "" {
 			baseID := openCodeMessageBaseID(sm.SourceUUID)
 			_, inUUID := parsedByUUID[sm.SourceUUID]
@@ -859,11 +902,23 @@ func openCodeUndonePre295FullIndices(
 		} else {
 			_, surviving[i] = parsedByOrdRole[openCodeMessageIdentity{ordinal: sm.Ordinal, role: sm.Role}]
 		}
+		if surviving[i] && openCodeIsUserPrompt(sm) {
+			survivingUserPrompts++
+			if sm.Model == "" {
+				survivingCLIUserAllHaveModel = false
+			}
+		}
+	}
+	survivingCLIUserHasModel := survivingUserPrompts > 0 && survivingCLIUserAllHaveModel
+	visibleNonAttached := len(preCutoffPrior) - attachedCount
+	hiddenUserRows := 0
+	if priorDigestTotalMsgs > visibleNonAttached {
+		hiddenUserRows = priorDigestTotalMsgs - visibleNonAttached
 	}
 	// When /api/session messages were written chronologically after the last
 	// legacy CLI write, WatermarkMs exceeds legacy session.time_updated
-	// (priorSessionTimeMs). Skip missing entries strictly after
-	// priorSessionTimeMs when at least one missing entry lies at or before it.
+	// (priorSessionTimeMs). Skip missing exchanges whose start lies strictly
+	// after priorSessionTimeMs when at least one missing row lies at or before it.
 	skipAfterSessionTime := false
 	if priorSessionTimeMs > 0 && priorWatermarkMs > priorSessionTimeMs {
 		for idx, sm := range preCutoffPrior {
@@ -879,22 +934,23 @@ func openCodeUndonePre295FullIndices(
 	remParts := missingParts
 	var undone map[int]struct{}
 	for i := len(preCutoffPrior) - 1; i >= 0 && remParts > 0; {
-		if skipAfterSessionTime {
-			if ms, ok := openCodeParseTimestampMillis(preCutoffPrior[i].Timestamp); ok && ms > priorSessionTimeMs {
-				i--
-				continue
-			}
-		}
 		if surviving[i] {
 			break
 		}
 		start := i
 		if preCutoffPrior[i].Role == string(parser.RoleAssistant) {
-			// An assistant message belongs with its preceding user prompt (plus
-			// any :attached/synthetic user row), never with an earlier assistant
-			// message (e.g. a v294 /review assistant turn whose subtask prompt
-			// row was omitted by v294).
-			for start > 0 && !surviving[start-1] && preCutoffPrior[start-1].Role != string(parser.RoleAssistant) {
+			for start > 0 && !surviving[start-1] {
+				if preCutoffPrior[start-1].Role == string(parser.RoleAssistant) {
+					// Merge consecutive assistant messages (e.g. tool-call +
+					// answer steps of one prompt) only when no hidden /review
+					// subtask rows exist in the session, or when the earlier
+					// assistant row actually emitted tool calls.
+					if hiddenUserRows > 0 && len(preCutoffPrior[start-1].ToolCalls) == 0 {
+						break
+					}
+					start--
+					continue
+				}
 				start--
 				if openCodeIsUserPrompt(preCutoffPrior[start]) {
 					break
@@ -905,19 +961,38 @@ func openCodeUndonePre295FullIndices(
 				start--
 			}
 		}
+		if skipAfterSessionTime {
+			if ms, ok := openCodeParseTimestampMillis(preCutoffPrior[start].Timestamp); ok && ms > priorSessionTimeMs {
+				i = start - 1
+				continue
+			}
+		}
+		if survivingCLIUserHasModel && openCodeIsUserPrompt(preCutoffPrior[start]) && preCutoffPrior[start].Model == "" {
+			// Genuine v294 /api/session user rows never populate Model, whereas
+			// OpenCode v1 CLI user rows carry the active model.
+			break
+		}
 		exParts := 0
+		hasAttached := false
 		for k := start; k <= i; k++ {
+			if strings.HasSuffix(preCutoffPrior[k].SourceUUID, ":attached") {
+				hasAttached = true
+			}
 			exParts += openCodeMinLegacyPartsFull(preCutoffPrior[k], allAsstStepStart)
 		}
-		if start == i && preCutoffPrior[i].Role == string(parser.RoleAssistant) {
-			sm := preCutoffPrior[i]
+		usedHiddenUser := false
+		if preCutoffPrior[start].Role == string(parser.RoleAssistant) && hiddenUserRows > 0 {
+			sm := preCutoffPrior[start]
 			hasContentPart := len(sm.ToolCalls) > 0 || sm.HasThinking ||
 				strings.TrimSpace(sm.Content) != "" ||
 				(sm.DialogueText != nil && strings.TrimSpace(*sm.DialogueText) != "")
-			if hasContentPart {
-				// Standalone assistant turn (such as v294 /review) still owned a
-				// deleted legacy user/subtask row with at least 1 legacy part.
+			if hasContentPart && (start == 0 || len(preCutoffPrior[start-1].ToolCalls) == 0) {
+				// Standalone assistant turn (such as v294 /review, including
+				// a zero-token task assistant followed by a synthetic summary)
+				// owned a deleted legacy user/subtask row with at least 1
+				// legacy part.
 				exParts++
+				usedHiddenUser = true
 			}
 		}
 		if exParts > remParts {
@@ -930,6 +1005,15 @@ func openCodeUndonePre295FullIndices(
 			undone[k] = struct{}{}
 		}
 		remParts -= exParts
+		if usedHiddenUser {
+			hiddenUserRows--
+		}
+		if hasAttached {
+			// A :attached row merges an unbounded number of synthetic text and
+			// file parts, so remaining parts cannot safely consume an earlier
+			// exchange (which may be a wiped /api/session turn).
+			break
+		}
 		i = start - 1
 	}
 	return undone
@@ -941,39 +1025,79 @@ func openCodeUndonePre295FullIndices(
 // undone total and user-prompt message counts.
 func openCodeUndonePre295UsageIndices(
 	projPrior []db.Message,
-	priorTotal, priorUsers, survivingNonUserZero int,
+	priorTotal, priorUsers, survivingPreCutoffUsers, survivingNonUserZero, survivingAttached int,
 	surviving []bool,
 	isPreCutoff func(string) bool,
 	candMessages []db.Message,
 	missingParts int,
+	priorDigestTotalMsgs int,
 	priorSessionTimeMs, priorWatermarkMs int64,
 	asstHasContent, allAsstStepStart bool,
 ) (undone map[int]struct{}, droppedTotal, droppedUsers int) {
 	if missingParts <= 0 || len(projPrior) == 0 {
 		return nil, 0, 0
 	}
-	skipAfterSessionTime := false
+	skipStrictAfterSessionTime := false
+	skipPrevAfterSessionTime := false
 	if priorSessionTimeMs > 0 && priorWatermarkMs > priorSessionTimeMs {
 		for idx, pm := range projPrior {
 			if !isPreCutoff(pm.Timestamp) || surviving[idx] {
 				continue
 			}
 			if ms, ok := openCodeParseTimestampMillis(pm.Timestamp); ok && ms <= priorSessionTimeMs {
-				skipAfterSessionTime = true
+				skipStrictAfterSessionTime = true
 				break
 			}
 		}
+		if !skipStrictAfterSessionTime {
+			// Even when a CLI assistant reply completed after session.time_updated,
+			// its prompt must lie between the prior assistant timestamp and its own
+			// timestamp; any later exchange whose predecessor is already strictly
+			// after priorSessionTimeMs cannot have started at or before it.
+			for idx, pm := range projPrior {
+				if !isPreCutoff(pm.Timestamp) || surviving[idx] {
+					continue
+				}
+				if idx == 0 {
+					skipPrevAfterSessionTime = true
+					break
+				}
+				if prevMs, ok := openCodeParseTimestampMillis(projPrior[idx-1].Timestamp); ok && prevMs <= priorSessionTimeMs {
+					skipPrevAfterSessionTime = true
+					break
+				}
+			}
+		}
 	}
+	isAfterSessionTime := func(idx int) bool {
+		if skipStrictAfterSessionTime {
+			if ms, ok := openCodeParseTimestampMillis(projPrior[idx].Timestamp); ok && ms > priorSessionTimeMs {
+				return true
+			}
+		}
+		if skipPrevAfterSessionTime && idx > 0 {
+			if prevMs, ok := openCodeParseTimestampMillis(projPrior[idx-1].Timestamp); ok && prevMs > priorSessionTimeMs {
+				return true
+			}
+		}
+		return false
+	}
+	hiddenUserRows := 0
+	missingAttachedExcess := 0
+	if priorDigestTotalMsgs > 0 {
+		if priorDigestTotalMsgs > priorTotal {
+			hiddenUserRows = priorDigestTotalMsgs - priorTotal
+		}
+		if priorTotal > priorDigestTotalMsgs {
+			missingAttachedExcess = max(priorTotal-priorDigestTotalMsgs-survivingAttached, 0)
+		}
+	}
+	maxDroppableUsers := max(priorUsers-survivingPreCutoffUsers, 0)
 	remainingNonUserZero := max(priorTotal-len(projPrior)-priorUsers-survivingNonUserZero, 0)
 	remParts := missingParts
 	// Check trailing zero-token messages after the last projPrior row.
 	lastIdx := len(projPrior) - 1
-	lastIsAfterSessionTime := false
-	if skipAfterSessionTime {
-		if ms, ok := openCodeParseTimestampMillis(projPrior[lastIdx].Timestamp); ok && ms > priorSessionTimeMs {
-			lastIsAfterSessionTime = true
-		}
-	}
+	lastIsAfterSessionTime := isAfterSessionTime(lastIdx)
 	lastPriorOrd := projPrior[lastIdx].Ordinal
 	trailingTotal := max(priorTotal-(lastPriorOrd+1), 0)
 	if trailingTotal > 0 && !lastIsAfterSessionTime {
@@ -995,7 +1119,10 @@ func openCodeUndonePre295UsageIndices(
 			extraNonUsers := min(max(dropTrail-1, 0), remainingNonUserZero)
 			remainingNonUserZero -= extraNonUsers
 			droppedTotal += dropTrail
-			droppedUsers += min(dropTrail-extraNonUsers, priorUsers)
+			addUsers := min(dropTrail-extraNonUsers, maxDroppableUsers-droppedUsers)
+			if addUsers > 0 {
+				droppedUsers += addUsers
+			}
 			remParts -= dropTrail
 		}
 	}
@@ -1003,10 +1130,8 @@ func openCodeUndonePre295UsageIndices(
 		if !isPreCutoff(projPrior[i].Timestamp) {
 			continue
 		}
-		if skipAfterSessionTime {
-			if ms, ok := openCodeParseTimestampMillis(projPrior[i].Timestamp); ok && ms > priorSessionTimeMs {
-				continue
-			}
+		if isAfterSessionTime(i) {
+			continue
 		}
 		if surviving[i] {
 			break
@@ -1016,7 +1141,9 @@ func openCodeUndonePre295UsageIndices(
 			prevOrd = projPrior[i-1].Ordinal
 		}
 		gap := max(projPrior[i].Ordinal-prevOrd-1, 0)
-		exParts := openCodeMinLegacyPartsUsage(projPrior[i], gap, asstHasContent, allAsstStepStart)
+		useHiddenUser := hiddenUserRows > 0 && asstHasContent &&
+			(gap == 0 || remainingNonUserZero >= gap)
+		exParts := openCodeMinLegacyPartsUsage(projPrior[i], gap, asstHasContent, allAsstStepStart, useHiddenUser)
 		if exParts > remParts {
 			break
 		}
@@ -1025,15 +1152,30 @@ func openCodeUndonePre295UsageIndices(
 		}
 		undone[i] = struct{}{}
 		droppedTotal += 1 + gap
-		extraNonUsers := min(max(gap-1, 0), remainingNonUserZero)
-		remainingNonUserZero -= extraNonUsers
-		gapUsers := gap - extraNonUsers
-		if openCodeIsUserPrompt(projPrior[i]) {
-			droppedUsers += 1 + gapUsers
+		var extraNonUsers int
+		if useHiddenUser {
+			hiddenUserRows--
+			extraNonUsers = min(gap, remainingNonUserZero)
 		} else {
-			droppedUsers += gapUsers
+			extraNonUsers = min(max(gap-1, 0), remainingNonUserZero)
+		}
+		remainingNonUserZero -= extraNonUsers
+		consumedAttached := !useHiddenUser && extraNonUsers > 0 && missingAttachedExcess > 0
+		gapUsers := gap - extraNonUsers
+		addUsers := gapUsers
+		if openCodeIsUserPrompt(projPrior[i]) {
+			addUsers++
+		}
+		if remUsers := maxDroppableUsers - droppedUsers; addUsers > remUsers {
+			addUsers = remUsers
+		}
+		if addUsers > 0 {
+			droppedUsers += addUsers
 		}
 		remParts -= exParts
+		if consumedAttached {
+			break
+		}
 	}
 	return undone, droppedTotal, droppedUsers
 }
@@ -1153,6 +1295,9 @@ func reconcileOpenCodeCutoverRescue(
 				}
 			case prior.Session.SourceVersion == "":
 				pre295MissingLegacyParts = openCodeMissingPreCutoffLegacyParts(candidate, storedHash, cutoffMs, true)
+				if pre295MissingLegacyParts > 0 {
+					pre295MissingLegacyParts = max(pre295MissingLegacyParts-openCodeSurvivingLostLegacyParts(candidate.Parsed.Session, prior.Messages, isPreCutoff), 0)
+				}
 				if pre295MissingLegacyParts == 0 && openCodeHadPreMigrationRevertWithoutNewLegacy(candidate, prior, options, storedHash, cutoffMs) {
 					rescueMatchingIDsOnly = true
 				}
@@ -1275,9 +1420,17 @@ func reconcileOpenCodeCutoverRescue(
 				candProjOrd[cm.Ordinal] = struct{}{}
 			}
 			survivingNonUserZero := 0
+			survivingPreCutoffUsers := 0
+			survivingAttached := 0
 			for _, cm := range candidate.Messages {
 				if !isPreCutoff(cm.Timestamp) {
 					continue
+				}
+				if strings.HasSuffix(cm.SourceUUID, ":attached") {
+					survivingAttached++
+				}
+				if openCodeIsUserPrompt(cm) {
+					survivingPreCutoffUsers++
 				}
 				if _, inProj := candProjOrd[cm.Ordinal]; inProj {
 					continue
@@ -1293,8 +1446,10 @@ func reconcileOpenCodeCutoverRescue(
 			}
 			asstHasContent, allAsstStepStart := openCodePreCutoffAsstShape(candidate.Parsed.Session, stepWatermarkMs)
 			undoneUsageIdx, undoneDroppedTotal, undoneDroppedUsers = openCodeUndonePre295UsageIndices(
-				projPrior, prior.Session.MessageCount, prior.Session.UserMessageCount, survivingNonUserZero,
+				projPrior, prior.Session.MessageCount, prior.Session.UserMessageCount,
+				survivingPreCutoffUsers, survivingNonUserZero, survivingAttached,
 				survivingUsage, isPreCutoff, candidate.Messages, pre295MissingLegacyParts,
+				priorDigestStats.TotalMsgs,
 				priorDigestStats.SessionTimeMs, priorDigestStats.WatermarkMs,
 				asstHasContent, allAsstStepStart,
 			)
@@ -1732,7 +1887,8 @@ func reconcileOpenCodeCutoverRescue(
 		_, allAsstStepStart := openCodePreCutoffAsstShape(candidate.Parsed.Session, stepWatermarkMs)
 		undoneFull := openCodeUndonePre295FullIndices(
 			candidate.Messages, preCutoffPrior, candidate.Parsed.Session.OpenCodeLegacyMessageIDs,
-			pre295MissingLegacyParts, priorDigestStats.SessionTimeMs, priorDigestStats.WatermarkMs,
+			pre295MissingLegacyParts, priorDigestStats.TotalMsgs,
+			priorDigestStats.SessionTimeMs, priorDigestStats.WatermarkMs,
 			allAsstStepStart,
 		)
 		if len(undoneFull) > 0 {

@@ -6710,3 +6710,636 @@ func TestOpenCodeV2UpgradeRound9Pre295UndoEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenCodeV2UpgradeRound10Pre295UndoEdgeCases(t *testing.T) {
+	t.Parallel()
+	providers := []struct {
+		name     string
+		agent    parser.AgentType
+		dbName   string
+		idPrefix string
+	}{
+		{name: "opencode", agent: parser.AgentOpenCode, dbName: "opencode.db", idPrefix: "opencode:"},
+		{name: "kilo", agent: parser.AgentKilo, dbName: "kilo.db", idPrefix: "kilo:"},
+		{name: "mimocode", agent: parser.AgentMiMoCode, dbName: "mimocode.db", idPrefix: "mimocode:"},
+		{name: "icodemate", agent: parser.AgentIcodemate, dbName: "icodemate.db", idPrefix: "icodemate:"},
+	}
+
+	// Case 1: CLI -> API -> CLI with three text attachments (each generating
+	// two synthetic parts). Undoing the last CLI turn, replacing it, and
+	// migrating must retain the API exchange (530 tokens, $0.019).
+	t.Run("three_text_attachments_preserve_preceding_api", func(t *testing.T) {
+		t.Parallel()
+		for _, prov := range providers {
+			for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+				for _, incompleteMig := range []bool{false, true} {
+					name := fmt.Sprintf("%s_%s_incomplete_%t", prov.name, policy, incompleteMig)
+					t.Run(name, func(t *testing.T) {
+						t.Parallel()
+						dir := t.TempDir()
+						dbPath := filepath.Join(dir, prov.dbName)
+						conn, err := sql.Open("sqlite3", dbPath)
+						require.NoError(t, err)
+						t.Cleanup(func() { _ = conn.Close() })
+						_, err = conn.ExecContext(t.Context(), syncenv.OpenCodeLikeSchema)
+						require.NoError(t, err)
+						_, err = conn.ExecContext(t.Context(), `
+							INSERT INTO project (id, worktree) VALUES ('project-a', '/workspace/project-a');
+							INSERT INTO session (id, project_id, title, time_created, time_updated)
+								VALUES ('ses_r10_att', 'project-a', 'Three attachments', 1779012001000, 1779012006000);
+							INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+								('msg_01_u', 'ses_r10_att', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012001000, 1779012001000),
+								('msg_02_a', 'ses_r10_att', '{"role":"assistant","parentID":"msg_01_u","modelID":"claude-sonnet-4-5","tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}}}', 1779012002000, 1779012002000),
+								('msg_05_u', 'ses_r10_att', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012005000, 1779012005000),
+								('msg_06_a', 'ses_r10_att', '{"role":"assistant","parentID":"msg_05_u","modelID":"claude-sonnet-4-5","tokens":{"input":20,"output":50,"cache":{"read":0,"write":0}}}', 1779012006000, 1779012006000);
+							INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+								('prt_01a', 'ses_r10_att', 'msg_01_u', '{"type":"text","text":"CLI 1"}', 1779012001000, 1779012001000),
+								('prt_02s', 'ses_r10_att', 'msg_02_a', '{"type":"step-start"}', 1779012002000, 1779012002000),
+								('prt_02a', 'ses_r10_att', 'msg_02_a', '{"type":"text","text":"CLI 1 reply"}', 1779012002000, 1779012002000),
+								('prt_02b', 'ses_r10_att', 'msg_02_a', '{"type":"step-finish","cost":0.005}', 1779012002000, 1779012002000),
+								('prt_05a', 'ses_r10_att', 'msg_05_u', '{"type":"text","text":"Check attached files"}', 1779012005000, 1779012005000),
+								('prt_05f1', 'ses_r10_att', 'msg_05_u', '{"type":"file","filename":"a.txt","mime":"text/plain","url":"data:text/plain;base64,YQ=="}', 1779012005000, 1779012005000),
+								('prt_05s1a', 'ses_r10_att', 'msg_05_u', '{"type":"text","text":"Read a.txt header","synthetic":true}', 1779012005000, 1779012005000),
+								('prt_05s1b', 'ses_r10_att', 'msg_05_u', '{"type":"text","text":"body a","synthetic":true}', 1779012005000, 1779012005000),
+								('prt_05f2', 'ses_r10_att', 'msg_05_u', '{"type":"file","filename":"b.txt","mime":"text/plain","url":"data:text/plain;base64,Yg=="}', 1779012005000, 1779012005000),
+								('prt_05s2a', 'ses_r10_att', 'msg_05_u', '{"type":"text","text":"Read b.txt header","synthetic":true}', 1779012005000, 1779012005000),
+								('prt_05s2b', 'ses_r10_att', 'msg_05_u', '{"type":"text","text":"body b","synthetic":true}', 1779012005000, 1779012005000),
+								('prt_05f3', 'ses_r10_att', 'msg_05_u', '{"type":"file","filename":"c.txt","mime":"text/plain","url":"data:text/plain;base64,Yw=="}', 1779012005000, 1779012005000),
+								('prt_05s3a', 'ses_r10_att', 'msg_05_u', '{"type":"text","text":"Read c.txt header","synthetic":true}', 1779012005000, 1779012005000),
+								('prt_05s3b', 'ses_r10_att', 'msg_05_u', '{"type":"text","text":"body c","synthetic":true}', 1779012005000, 1779012005000),
+								('prt_06s', 'ses_r10_att', 'msg_06_a', '{"type":"step-start"}', 1779012006000, 1779012006000),
+								('prt_06a', 'ses_r10_att', 'msg_06_a', '{"type":"text","text":"CLI 2 undone"}', 1779012006000, 1779012006000),
+								('prt_06b', 'ses_r10_att', 'msg_06_a', '{"type":"step-finish","cost":0.002}', 1779012006000, 1779012006000);
+							CREATE TABLE session_message (
+								id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+								type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+								time_updated INTEGER NOT NULL, data TEXT NOT NULL
+							);
+							CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+							INSERT INTO session_message VALUES
+								('msg_03_api_u','ses_r10_att','user',1,1779012003000,1779012003000,'{"text":"API prompt"}'),
+								('msg_04_api_a','ses_r10_att','assistant',2,1779012004000,1779012004000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"API reply"}],"tokens":{"input":50,"output":150,"cache":{"read":0,"write":0}},"cost":0.01,"time":{"streamed":1779012004000}}');
+						`)
+						require.NoError(t, err)
+
+						archive := dbtest.OpenTestDB(t)
+						if policy != config.ArchiveContentFull {
+							archive.SetArchiveContent(policy)
+						}
+						engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+							AgentDirs:      map[parser.AgentType][]string{prov.agent: {dir}},
+							Machine:        "local",
+							ArchiveContent: policy,
+						})
+						t.Cleanup(engine.Close)
+						require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+						sessionID := prov.idPrefix + "ses_r10_att"
+						require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+							_, err := tx.ExecContext(t.Context(),
+								`UPDATE sessions SET source_version = '', data_version = 294 WHERE id = ?`, sessionID,
+							)
+							return err
+						}))
+
+						_, err = conn.ExecContext(t.Context(), `
+							DELETE FROM part WHERE message_id IN ('msg_05_u', 'msg_06_a');
+							DELETE FROM message WHERE id IN ('msg_05_u', 'msg_06_a');
+							INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+								('msg_07_u', 'ses_r10_att', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012007000, 1779012007000),
+								('msg_08_a', 'ses_r10_att', '{"role":"assistant","parentID":"msg_07_u","modelID":"claude-sonnet-4-5","tokens":{"input":30,"output":80,"cache":{"read":0,"write":0}}}', 1779012008000, 1779012008000);
+							INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+								('prt_07a', 'ses_r10_att', 'msg_07_u', '{"type":"text","text":"Replacement prompt"}', 1779012007000, 1779012007000),
+								('prt_08s', 'ses_r10_att', 'msg_08_a', '{"type":"step-start"}', 1779012008000, 1779012008000),
+								('prt_08a', 'ses_r10_att', 'msg_08_a', '{"type":"text","text":"Replacement reply"}', 1779012008000, 1779012008000),
+								('prt_08b', 'ses_r10_att', 'msg_08_a', '{"type":"step-finish","cost":0.004}', 1779012008000, 1779012008000);
+							UPDATE session SET time_updated = 1779012008000 WHERE id = 'ses_r10_att';
+							DELETE FROM session_message WHERE session_id = 'ses_r10_att';
+							CREATE TABLE session_v2 (
+								id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+								directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+								time_idle INTEGER
+							);
+						`)
+						require.NoError(t, err)
+						if !incompleteMig {
+							_, err = conn.ExecContext(t.Context(), `
+								INSERT INTO session_v2 VALUES ('ses_r10_att','project-a',NULL,'Three attachments','/workspace/project-a',1779012001000,1779012008500,1779012008500);
+								CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+								INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}');
+								INSERT INTO session_message VALUES
+									('msg_01_u','ses_r10_att','user',1,1779012001000,1779012001000,'{"text":"CLI 1"}'),
+									('msg_02_a','ses_r10_att','assistant',2,1779012002000,1779012002000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"CLI 1 reply"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.005}'),
+									('msg_07_u','ses_r10_att','user',3,1779012007000,1779012007000,'{"text":"Replacement prompt"}'),
+									('msg_08_a','ses_r10_att','assistant',4,1779012008000,1779012008000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Replacement reply"}],"tokens":{"input":30,"output":80,"cache":{"read":0,"write":0}},"cost":0.004}');
+							`)
+							require.NoError(t, err)
+						}
+						t1 := time.Now().Add(time.Second)
+						require.NoError(t, os.Chtimes(dbPath, t1, t1))
+						require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+						after, err := archive.GetSessionFull(t.Context(), sessionID)
+						require.NoError(t, err)
+						assert.Equal(t, 6, after.MessageCount)
+						assert.Equal(t, 3, after.UserMessageCount)
+						assert.Equal(t, 530, after.TotalOutputTokens)
+						assert.Equal(t, int64(19000), sumOpenCodeRecordedCostMicrodollars(t, archive, sessionID))
+					})
+				}
+			}
+		}
+	})
+
+	// Case 2: Undo two CLI exchanges where the final prompt produced separate
+	// tool-call and answer assistant messages. Replace and migrate.
+	t.Run("multi_undo_with_separate_tool_and_answer_assistants", func(t *testing.T) {
+		t.Parallel()
+		for _, prov := range providers {
+			for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+				for _, incompleteMig := range []bool{false, true} {
+					name := fmt.Sprintf("%s_%s_incomplete_%t", prov.name, policy, incompleteMig)
+					t.Run(name, func(t *testing.T) {
+						t.Parallel()
+						dir := t.TempDir()
+						dbPath := filepath.Join(dir, prov.dbName)
+						conn, err := sql.Open("sqlite3", dbPath)
+						require.NoError(t, err)
+						t.Cleanup(func() { _ = conn.Close() })
+						_, err = conn.ExecContext(t.Context(), syncenv.OpenCodeLikeSchema)
+						require.NoError(t, err)
+						_, err = conn.ExecContext(t.Context(), `
+							INSERT INTO project (id, worktree) VALUES ('project-a', '/workspace/project-a');
+							INSERT INTO session (id, project_id, title, time_created, time_updated)
+								VALUES ('ses_r10_multi', 'project-a', 'Multi tool answer', 1779012001000, 1779012009000);
+							INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+								('msg_01_u', 'ses_r10_multi', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012001000, 1779012001000),
+								('msg_02_a', 'ses_r10_multi', '{"role":"assistant","parentID":"msg_01_u","modelID":"claude-sonnet-4-5","tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}}}', 1779012002000, 1779012002000),
+								('msg_05_u', 'ses_r10_multi', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012005000, 1779012005000),
+								('msg_06_a', 'ses_r10_multi', '{"role":"assistant","parentID":"msg_05_u","modelID":"claude-sonnet-4-5","tokens":{"input":20,"output":60,"cache":{"read":0,"write":0}}}', 1779012006000, 1779012006000),
+								('msg_07_u', 'ses_r10_multi', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012007000, 1779012007000),
+								('msg_08_tool_a', 'ses_r10_multi', '{"role":"assistant","parentID":"msg_07_u","modelID":"claude-sonnet-4-5","tokens":{"input":10,"output":25,"cache":{"read":0,"write":0}}}', 1779012008000, 1779012008000),
+								('msg_09_ans_a', 'ses_r10_multi', '{"role":"assistant","parentID":"msg_07_u","modelID":"claude-sonnet-4-5","tokens":{"input":10,"output":25,"cache":{"read":0,"write":0}}}', 1779012009000, 1779012009000);
+							INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+								('prt_01a', 'ses_r10_multi', 'msg_01_u', '{"type":"text","text":"CLI 1"}', 1779012001000, 1779012001000),
+								('prt_02a', 'ses_r10_multi', 'msg_02_a', '{"type":"text","text":"CLI 1 reply"}', 1779012002000, 1779012002000),
+								('prt_02b', 'ses_r10_multi', 'msg_02_a', '{"type":"step-finish","cost":0.005}', 1779012002000, 1779012002000),
+								('prt_05a', 'ses_r10_multi', 'msg_05_u', '{"type":"text","text":"CLI 2 undone"}', 1779012005000, 1779012005000),
+								('prt_06a', 'ses_r10_multi', 'msg_06_a', '{"type":"text","text":"CLI 2 reply undone"}', 1779012006000, 1779012006000),
+								('prt_06b', 'ses_r10_multi', 'msg_06_a', '{"type":"step-finish","cost":0.003}', 1779012006000, 1779012006000),
+								('prt_07a', 'ses_r10_multi', 'msg_07_u', '{"type":"text","text":"CLI 3 undone"}', 1779012007000, 1779012007000),
+								('prt_08a', 'ses_r10_multi', 'msg_08_tool_a', '{"type":"tool","callID":"tc-1","tool":"read","state":{"status":"completed","input":{"filePath":"a.go"},"output":"ok"}}', 1779012008000, 1779012008000),
+								('prt_08b', 'ses_r10_multi', 'msg_08_tool_a', '{"type":"step-finish","cost":0.001}', 1779012008000, 1779012008000),
+								('prt_09a', 'ses_r10_multi', 'msg_09_ans_a', '{"type":"text","text":"CLI 3 answer undone"}', 1779012009000, 1779012009000),
+								('prt_09b', 'ses_r10_multi', 'msg_09_ans_a', '{"type":"step-finish","cost":0.001}', 1779012009000, 1779012009000);
+							CREATE TABLE session_message (
+								id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+								type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+								time_updated INTEGER NOT NULL, data TEXT NOT NULL
+							);
+							CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+							INSERT INTO session_message VALUES
+								('msg_03_api_u','ses_r10_multi','user',1,1779012003000,1779012003000,'{"text":"API prompt"}'),
+								('msg_04_api_a','ses_r10_multi','assistant',2,1779012004000,1779012004000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"API reply"}],"tokens":{"input":50,"output":150,"cache":{"read":0,"write":0}},"cost":0.01,"time":{"streamed":1779012004000}}');
+						`)
+						require.NoError(t, err)
+
+						archive := dbtest.OpenTestDB(t)
+						if policy != config.ArchiveContentFull {
+							archive.SetArchiveContent(policy)
+						}
+						engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+							AgentDirs:      map[parser.AgentType][]string{prov.agent: {dir}},
+							Machine:        "local",
+							ArchiveContent: policy,
+						})
+						t.Cleanup(engine.Close)
+						require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+						sessionID := prov.idPrefix + "ses_r10_multi"
+						require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+							_, err := tx.ExecContext(t.Context(),
+								`UPDATE sessions SET source_version = '', data_version = 294 WHERE id = ?`, sessionID,
+							)
+							return err
+						}))
+
+						_, err = conn.ExecContext(t.Context(), `
+							DELETE FROM part WHERE message_id IN ('msg_05_u', 'msg_06_a', 'msg_07_u', 'msg_08_tool_a', 'msg_09_ans_a');
+							DELETE FROM message WHERE id IN ('msg_05_u', 'msg_06_a', 'msg_07_u', 'msg_08_tool_a', 'msg_09_ans_a');
+							INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+								('msg_10_u', 'ses_r10_multi', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012010000, 1779012010000),
+								('msg_11_a', 'ses_r10_multi', '{"role":"assistant","parentID":"msg_10_u","modelID":"claude-sonnet-4-5","tokens":{"input":30,"output":80,"cache":{"read":0,"write":0}}}', 1779012011000, 1779012011000);
+							INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+								('prt_10a', 'ses_r10_multi', 'msg_10_u', '{"type":"text","text":"Replacement prompt"}', 1779012010000, 1779012010000),
+								('prt_11a', 'ses_r10_multi', 'msg_11_a', '{"type":"text","text":"Replacement reply"}', 1779012011000, 1779012011000),
+								('prt_11b', 'ses_r10_multi', 'msg_11_a', '{"type":"step-finish","cost":0.004}', 1779012011000, 1779012011000);
+							UPDATE session SET time_updated = 1779012011000 WHERE id = 'ses_r10_multi';
+							DELETE FROM session_message WHERE session_id = 'ses_r10_multi';
+							CREATE TABLE session_v2 (
+								id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+								directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+								time_idle INTEGER
+							);
+						`)
+						require.NoError(t, err)
+						if !incompleteMig {
+							_, err = conn.ExecContext(t.Context(), `
+								INSERT INTO session_v2 VALUES ('ses_r10_multi','project-a',NULL,'Multi tool answer','/workspace/project-a',1779012001000,1779012011500,1779012011500);
+								CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+								INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}');
+								INSERT INTO session_message VALUES
+									('msg_01_u','ses_r10_multi','user',1,1779012001000,1779012001000,'{"text":"CLI 1"}'),
+									('msg_02_a','ses_r10_multi','assistant',2,1779012002000,1779012002000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"CLI 1 reply"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.005}'),
+									('msg_10_u','ses_r10_multi','user',3,1779012010000,1779012010000,'{"text":"Replacement prompt"}'),
+									('msg_11_a','ses_r10_multi','assistant',4,1779012011000,1779012011000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Replacement reply"}],"tokens":{"input":30,"output":80,"cache":{"read":0,"write":0}},"cost":0.004}');
+							`)
+							require.NoError(t, err)
+						}
+						t1 := time.Now().Add(time.Second)
+						require.NoError(t, os.Chtimes(dbPath, t1, t1))
+						require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+						after, err := archive.GetSessionFull(t.Context(), sessionID)
+						require.NoError(t, err)
+						assert.Equal(t, 6, after.MessageCount)
+						assert.Equal(t, 3, after.UserMessageCount)
+						assert.Equal(t, 530, after.TotalOutputTokens)
+						assert.Equal(t, int64(19000), sumOpenCodeRecordedCostMicrodollars(t, archive, sessionID))
+					})
+				}
+			}
+		}
+	})
+
+	// Case 3: CLI prompt at 3000ms, session.time_updated at 3001ms, CLI reply
+	// at 4000ms, API exchange at 5000-6000ms. Undo CLI, replace, and migrate.
+	t.Run("cli_reply_after_session_update_before_api", func(t *testing.T) {
+		t.Parallel()
+		for _, prov := range providers {
+			for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+				for _, incompleteMig := range []bool{false, true} {
+					name := fmt.Sprintf("%s_%s_incomplete_%t", prov.name, policy, incompleteMig)
+					t.Run(name, func(t *testing.T) {
+						t.Parallel()
+						dir := t.TempDir()
+						dbPath := filepath.Join(dir, prov.dbName)
+						conn, err := sql.Open("sqlite3", dbPath)
+						require.NoError(t, err)
+						t.Cleanup(func() { _ = conn.Close() })
+						_, err = conn.ExecContext(t.Context(), syncenv.OpenCodeLikeSchema)
+						require.NoError(t, err)
+						_, err = conn.ExecContext(t.Context(), `
+							INSERT INTO project (id, worktree) VALUES ('project-a', '/workspace/project-a');
+							INSERT INTO session (id, project_id, title, time_created, time_updated)
+								VALUES ('ses_r10_ts', 'project-a', 'Session time lag', 1779012001000, 1779012003001);
+							INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+								('msg_01_u', 'ses_r10_ts', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012001000, 1779012001000),
+								('msg_02_a', 'ses_r10_ts', '{"role":"assistant","parentID":"msg_01_u","modelID":"claude-sonnet-4-5","tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}}}', 1779012002000, 1779012002000),
+								('msg_03_u', 'ses_r10_ts', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012003000, 1779012003000),
+								('msg_04_a', 'ses_r10_ts', '{"role":"assistant","parentID":"msg_03_u","modelID":"claude-sonnet-4-5","tokens":{"input":20,"output":50,"cache":{"read":0,"write":0}}}', 1779012004000, 1779012004000);
+							INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+								('prt_01a', 'ses_r10_ts', 'msg_01_u', '{"type":"text","text":"CLI 1"}', 1779012001000, 1779012001000),
+								('prt_02a', 'ses_r10_ts', 'msg_02_a', '{"type":"text","text":"CLI 1 reply"}', 1779012002000, 1779012002000),
+								('prt_02b', 'ses_r10_ts', 'msg_02_a', '{"type":"step-finish","cost":0.005}', 1779012002000, 1779012002000),
+								('prt_03a', 'ses_r10_ts', 'msg_03_u', '{"type":"text","text":"CLI 2 undone"}', 1779012003000, 1779012003000),
+								('prt_04a', 'ses_r10_ts', 'msg_04_a', '{"type":"text","text":"CLI 2 reply undone"}', 1779012004000, 1779012004000),
+								('prt_04b', 'ses_r10_ts', 'msg_04_a', '{"type":"step-finish","cost":0.002}', 1779012004000, 1779012004000);
+							CREATE TABLE session_message (
+								id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+								type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+								time_updated INTEGER NOT NULL, data TEXT NOT NULL
+							);
+							CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+							INSERT INTO session_message VALUES
+								('msg_05_api_u','ses_r10_ts','user',1,1779012005000,1779012005000,'{"text":"API prompt"}'),
+								('msg_06_api_a','ses_r10_ts','assistant',2,1779012006000,1779012006000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"API reply"}],"tokens":{"input":50,"output":150,"cache":{"read":0,"write":0}},"cost":0.01,"time":{"streamed":1779012006000}}');
+						`)
+						require.NoError(t, err)
+
+						archive := dbtest.OpenTestDB(t)
+						if policy != config.ArchiveContentFull {
+							archive.SetArchiveContent(policy)
+						}
+						engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+							AgentDirs:      map[parser.AgentType][]string{prov.agent: {dir}},
+							Machine:        "local",
+							ArchiveContent: policy,
+						})
+						t.Cleanup(engine.Close)
+						require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+						sessionID := prov.idPrefix + "ses_r10_ts"
+						require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+							_, err := tx.ExecContext(t.Context(),
+								`UPDATE sessions SET source_version = '', data_version = 294 WHERE id = ?`, sessionID,
+							)
+							return err
+						}))
+
+						_, err = conn.ExecContext(t.Context(), `
+							DELETE FROM part WHERE message_id IN ('msg_03_u', 'msg_04_a');
+							DELETE FROM message WHERE id IN ('msg_03_u', 'msg_04_a');
+							INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+								('msg_07_u', 'ses_r10_ts', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012007000, 1779012007000),
+								('msg_08_a', 'ses_r10_ts', '{"role":"assistant","parentID":"msg_07_u","modelID":"claude-sonnet-4-5","tokens":{"input":30,"output":80,"cache":{"read":0,"write":0}}}', 1779012008000, 1779012008000);
+							INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+								('prt_07a', 'ses_r10_ts', 'msg_07_u', '{"type":"text","text":"Replacement prompt"}', 1779012007000, 1779012007000),
+								('prt_08a', 'ses_r10_ts', 'msg_08_a', '{"type":"text","text":"Replacement reply"}', 1779012008000, 1779012008000),
+								('prt_08b', 'ses_r10_ts', 'msg_08_a', '{"type":"step-finish","cost":0.004}', 1779012008000, 1779012008000);
+							UPDATE session SET time_updated = 1779012008000 WHERE id = 'ses_r10_ts';
+							DELETE FROM session_message WHERE session_id = 'ses_r10_ts';
+							CREATE TABLE session_v2 (
+								id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+								directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+								time_idle INTEGER
+							);
+						`)
+						require.NoError(t, err)
+						if !incompleteMig {
+							_, err = conn.ExecContext(t.Context(), `
+								INSERT INTO session_v2 VALUES ('ses_r10_ts','project-a',NULL,'Session time lag','/workspace/project-a',1779012001000,1779012008500,1779012008500);
+								CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+								INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}');
+								INSERT INTO session_message VALUES
+									('msg_01_u','ses_r10_ts','user',1,1779012001000,1779012001000,'{"text":"CLI 1"}'),
+									('msg_02_a','ses_r10_ts','assistant',2,1779012002000,1779012002000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"CLI 1 reply"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.005}'),
+									('msg_07_u','ses_r10_ts','user',3,1779012007000,1779012007000,'{"text":"Replacement prompt"}'),
+									('msg_08_a','ses_r10_ts','assistant',4,1779012008000,1779012008000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Replacement reply"}],"tokens":{"input":30,"output":80,"cache":{"read":0,"write":0}},"cost":0.004}');
+							`)
+							require.NoError(t, err)
+						}
+						t1 := time.Now().Add(time.Second)
+						require.NoError(t, os.Chtimes(dbPath, t1, t1))
+						require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+						after, err := archive.GetSessionFull(t.Context(), sessionID)
+						require.NoError(t, err)
+						assert.Equal(t, 6, after.MessageCount)
+						assert.Equal(t, 3, after.UserMessageCount)
+						assert.Equal(t, 530, after.TotalOutputTokens)
+						assert.Equal(t, int64(19000), sumOpenCodeRecordedCostMicrodollars(t, archive, sessionID))
+					})
+				}
+			}
+		}
+	})
+
+	// Case 4: Remove one surviving CLI step-finish after an unanswered API
+	// prompt, append CLI, and migrate. Both modes keep all three user prompts.
+	t.Run("missing_step_finish_preserves_unanswered_api_prompt", func(t *testing.T) {
+		t.Parallel()
+		for _, prov := range providers {
+			for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+				for _, incompleteMig := range []bool{false, true} {
+					name := fmt.Sprintf("%s_%s_incomplete_%t", prov.name, policy, incompleteMig)
+					t.Run(name, func(t *testing.T) {
+						t.Parallel()
+						dir := t.TempDir()
+						dbPath := filepath.Join(dir, prov.dbName)
+						conn, err := sql.Open("sqlite3", dbPath)
+						require.NoError(t, err)
+						t.Cleanup(func() { _ = conn.Close() })
+						_, err = conn.ExecContext(t.Context(), syncenv.OpenCodeLikeSchema)
+						require.NoError(t, err)
+						_, err = conn.ExecContext(t.Context(), `
+							INSERT INTO project (id, worktree) VALUES ('project-a', '/workspace/project-a');
+							INSERT INTO session (id, project_id, title, time_created, time_updated)
+								VALUES ('ses_r10_unans', 'project-a', 'Unanswered API prompt', 1779012001000, 1779012003000);
+							INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+								('msg_01_u', 'ses_r10_unans', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012001000, 1779012001000),
+								('msg_02_a', 'ses_r10_unans', '{"role":"assistant","parentID":"msg_01_u","modelID":"claude-sonnet-4-5","tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}}}', 1779012002000, 1779012002000);
+							INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+								('prt_01a', 'ses_r10_unans', 'msg_01_u', '{"type":"text","text":"CLI 1"}', 1779012001000, 1779012001000),
+								('prt_02a', 'ses_r10_unans', 'msg_02_a', '{"type":"text","text":"CLI 1 reply"}', 1779012002000, 1779012002000),
+								('prt_02b', 'ses_r10_unans', 'msg_02_a', '{"type":"step-finish","cost":0.005}', 1779012002000, 1779012002000);
+							CREATE TABLE session_message (
+								id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+								type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+								time_updated INTEGER NOT NULL, data TEXT NOT NULL
+							);
+							CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+							INSERT INTO session_message VALUES
+								('msg_03_api_u','ses_r10_unans','user',1,1779012003000,1779012003000,'{"text":"Unanswered API prompt"}');
+						`)
+						require.NoError(t, err)
+
+						archive := dbtest.OpenTestDB(t)
+						if policy != config.ArchiveContentFull {
+							archive.SetArchiveContent(policy)
+						}
+						engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+							AgentDirs:      map[parser.AgentType][]string{prov.agent: {dir}},
+							Machine:        "local",
+							ArchiveContent: policy,
+						})
+						t.Cleanup(engine.Close)
+						require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+						sessionID := prov.idPrefix + "ses_r10_unans"
+						require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+							_, err := tx.ExecContext(t.Context(),
+								`UPDATE sessions SET source_version = '', data_version = 294 WHERE id = ?`, sessionID,
+							)
+							return err
+						}))
+
+						_, err = conn.ExecContext(t.Context(), `
+							DELETE FROM part WHERE id = 'prt_02b';
+							INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+								('msg_05_u', 'ses_r10_unans', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012005000, 1779012005000),
+								('msg_06_a', 'ses_r10_unans', '{"role":"assistant","parentID":"msg_05_u","modelID":"claude-sonnet-4-5","tokens":{"input":30,"output":80,"cache":{"read":0,"write":0}}}', 1779012006000, 1779012006000);
+							INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+								('prt_05a', 'ses_r10_unans', 'msg_05_u', '{"type":"text","text":"Appended CLI"}', 1779012005000, 1779012005000),
+								('prt_06a', 'ses_r10_unans', 'msg_06_a', '{"type":"text","text":"Appended reply"}', 1779012006000, 1779012006000),
+								('prt_06b', 'ses_r10_unans', 'msg_06_a', '{"type":"step-finish","cost":0.004}', 1779012006000, 1779012006000);
+							UPDATE session SET time_updated = 1779012006000 WHERE id = 'ses_r10_unans';
+							DELETE FROM session_message WHERE session_id = 'ses_r10_unans';
+							CREATE TABLE session_v2 (
+								id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+								directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+								time_idle INTEGER
+							);
+						`)
+						require.NoError(t, err)
+						if !incompleteMig {
+							_, err = conn.ExecContext(t.Context(), `
+								INSERT INTO session_v2 VALUES ('ses_r10_unans','project-a',NULL,'Unanswered API prompt','/workspace/project-a',1779012001000,1779012006500,1779012006500);
+								CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+								INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}');
+								INSERT INTO session_message VALUES
+									('msg_01_u','ses_r10_unans','user',1,1779012001000,1779012001000,'{"text":"CLI 1"}'),
+									('msg_02_a','ses_r10_unans','assistant',2,1779012002000,1779012002000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"CLI 1 reply"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}}}'),
+									('msg_05_u','ses_r10_unans','user',3,1779012005000,1779012005000,'{"text":"Appended CLI"}'),
+									('msg_06_a','ses_r10_unans','assistant',4,1779012006000,1779012006000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Appended reply"}],"tokens":{"input":30,"output":80,"cache":{"read":0,"write":0}},"cost":0.004}');
+							`)
+							require.NoError(t, err)
+						}
+						t1 := time.Now().Add(time.Second)
+						require.NoError(t, os.Chtimes(dbPath, t1, t1))
+						require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+						after, err := archive.GetSessionFull(t.Context(), sessionID)
+						require.NoError(t, err)
+						assert.Equal(t, 5, after.MessageCount)
+						assert.Equal(t, 3, after.UserMessageCount)
+						assert.Equal(t, 380, after.TotalOutputTokens)
+					})
+				}
+			}
+		}
+	})
+
+	// Case 5: Undo /review with a zero-token task assistant, synthetic summary
+	// prompt, and summary reply. Both modes must drop the deleted task without
+	// undercounting prompts.
+	t.Run("review_undo_with_zero_token_task_and_synthetic_summary", func(t *testing.T) {
+		t.Parallel()
+		for _, prov := range providers {
+			for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+				for _, incompleteMig := range []bool{false, true} {
+					name := fmt.Sprintf("%s_%s_incomplete_%t", prov.name, policy, incompleteMig)
+					t.Run(name, func(t *testing.T) {
+						t.Parallel()
+						dir := t.TempDir()
+						dbPath := filepath.Join(dir, prov.dbName)
+						conn, err := sql.Open("sqlite3", dbPath)
+						require.NoError(t, err)
+						t.Cleanup(func() { _ = conn.Close() })
+						_, err = conn.ExecContext(t.Context(), syncenv.OpenCodeLikeSchema)
+						require.NoError(t, err)
+						_, err = conn.ExecContext(t.Context(), `
+							INSERT INTO project (id, worktree) VALUES ('project-a', '/workspace/project-a');
+							INSERT INTO session (id, project_id, title, time_created, time_updated)
+								VALUES ('ses_r10_rev', 'project-a', 'Review with task', 1779012001000, 1779012008000);
+							INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+								('msg_01_u', 'ses_r10_rev', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012001000, 1779012001000),
+								('msg_02_a', 'ses_r10_rev', '{"role":"assistant","parentID":"msg_01_u","modelID":"claude-sonnet-4-5","tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}}}', 1779012002000, 1779012002000),
+								('msg_05_sub_u', 'ses_r10_rev', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012005000, 1779012005000),
+								('msg_06_task_a', 'ses_r10_rev', '{"role":"assistant","parentID":"msg_05_sub_u","modelID":"claude-sonnet-4-5"}', 1779012006000, 1779012006000),
+								('msg_07_sum_u', 'ses_r10_rev', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012007000, 1779012007000),
+								('msg_08_sum_a', 'ses_r10_rev', '{"role":"assistant","parentID":"msg_07_sum_u","modelID":"claude-sonnet-4-5","tokens":{"input":20,"output":50,"cache":{"read":0,"write":0}}}', 1779012008000, 1779012008000);
+							INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+								('prt_01a', 'ses_r10_rev', 'msg_01_u', '{"type":"text","text":"CLI 1"}', 1779012001000, 1779012001000),
+								('prt_02s', 'ses_r10_rev', 'msg_02_a', '{"type":"step-start"}', 1779012002000, 1779012002000),
+								('prt_02a', 'ses_r10_rev', 'msg_02_a', '{"type":"text","text":"CLI 1 reply"}', 1779012002000, 1779012002000),
+								('prt_02b', 'ses_r10_rev', 'msg_02_a', '{"type":"step-finish","cost":0.005}', 1779012002000, 1779012002000),
+								('prt_05a', 'ses_r10_rev', 'msg_05_sub_u', '{"type":"subtask","prompt":"Review changes","description":"Code review","agent":"review"}', 1779012005000, 1779012005000),
+								('prt_06a', 'ses_r10_rev', 'msg_06_task_a', '{"type":"tool","callID":"tc-rev","tool":"task","state":{"status":"completed","input":{"description":"review"},"output":"findings"}}', 1779012006000, 1779012006000),
+								('prt_07a', 'ses_r10_rev', 'msg_07_sum_u', '{"type":"text","text":"Summarize review findings","synthetic":true}', 1779012007000, 1779012007000),
+								('prt_08s', 'ses_r10_rev', 'msg_08_sum_a', '{"type":"step-start"}', 1779012008000, 1779012008000),
+								('prt_08a', 'ses_r10_rev', 'msg_08_sum_a', '{"type":"text","text":"Summary reply undone"}', 1779012008000, 1779012008000),
+								('prt_08b', 'ses_r10_rev', 'msg_08_sum_a', '{"type":"step-finish","cost":0.002}', 1779012008000, 1779012008000);
+							CREATE TABLE session_message (
+								id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+								type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL,
+								time_updated INTEGER NOT NULL, data TEXT NOT NULL
+							);
+							CREATE UNIQUE INDEX session_message_session_seq_idx ON session_message(session_id, seq);
+							INSERT INTO session_message VALUES
+								('msg_03_api_u','ses_r10_rev','user',1,1779012003000,1779012003000,'{"text":"API prompt"}'),
+								('msg_04_api_a','ses_r10_rev','assistant',2,1779012004000,1779012004000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"API reply"}],"tokens":{"input":50,"output":150,"cache":{"read":0,"write":0}},"cost":0.01,"time":{"streamed":1779012004000}}');
+						`)
+						require.NoError(t, err)
+
+						archive := dbtest.OpenTestDB(t)
+						if policy != config.ArchiveContentFull {
+							archive.SetArchiveContent(policy)
+						}
+						engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{
+							AgentDirs:      map[parser.AgentType][]string{prov.agent: {dir}},
+							Machine:        "local",
+							ArchiveContent: policy,
+						})
+						t.Cleanup(engine.Close)
+						require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+						// Emulate genuine v294 archive: v294 skipped subtask-only user rows.
+						sessionID := prov.idPrefix + "ses_r10_rev"
+						require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+							if _, err := tx.ExecContext(t.Context(),
+								`DELETE FROM messages WHERE session_id = ? AND source_uuid = 'msg_05_sub_u'`,
+								sessionID,
+							); err != nil {
+								return err
+							}
+							if _, err := tx.ExecContext(t.Context(),
+								`UPDATE messages SET ordinal = ordinal - 1 WHERE session_id = ? AND ordinal > 4`,
+								sessionID,
+							); err != nil {
+								return err
+							}
+							if _, err := tx.ExecContext(t.Context(),
+								`UPDATE usage_events SET message_ordinal = message_ordinal - 1 WHERE session_id = ? AND message_ordinal > 4`,
+								sessionID,
+							); err != nil {
+								return err
+							}
+							if _, err := tx.ExecContext(t.Context(),
+								`DELETE FROM conversation_messages WHERE session_id = ? AND ordinal = 4`,
+								sessionID,
+							); err != nil {
+								return err
+							}
+							if _, err := tx.ExecContext(t.Context(),
+								`UPDATE conversation_messages SET ordinal = ordinal - 1 WHERE session_id = ? AND ordinal > 4`,
+								sessionID,
+							); err != nil {
+								return err
+							}
+							_, err := tx.ExecContext(t.Context(),
+								`UPDATE sessions SET source_version = '', data_version = 294, message_count = message_count - 1, user_message_count = user_message_count - 1, next_ordinal = next_ordinal - 1 WHERE id = ?`,
+								sessionID,
+							)
+							return err
+						}))
+
+						_, err = conn.ExecContext(t.Context(), `
+							DELETE FROM part WHERE message_id IN ('msg_05_sub_u', 'msg_06_task_a', 'msg_07_sum_u', 'msg_08_sum_a');
+							DELETE FROM message WHERE id IN ('msg_05_sub_u', 'msg_06_task_a', 'msg_07_sum_u', 'msg_08_sum_a');
+							INSERT INTO message (id, session_id, data, time_created, time_updated) VALUES
+								('msg_09_u', 'ses_r10_rev', '{"role":"user","model":{"providerID":"anthropic","modelID":"claude-sonnet-4-5"}}', 1779012009000, 1779012009000),
+								('msg_10_a', 'ses_r10_rev', '{"role":"assistant","parentID":"msg_09_u","modelID":"claude-sonnet-4-5","tokens":{"input":30,"output":80,"cache":{"read":0,"write":0}}}', 1779012010000, 1779012010000);
+							INSERT INTO part (id, session_id, message_id, data, time_created, time_updated) VALUES
+								('prt_09a', 'ses_r10_rev', 'msg_09_u', '{"type":"text","text":"Replacement prompt"}', 1779012009000, 1779012009000),
+								('prt_10s', 'ses_r10_rev', 'msg_10_a', '{"type":"step-start"}', 1779012010000, 1779012010000),
+								('prt_10a', 'ses_r10_rev', 'msg_10_a', '{"type":"text","text":"Replacement reply"}', 1779012010000, 1779012010000),
+								('prt_10b', 'ses_r10_rev', 'msg_10_a', '{"type":"step-finish","cost":0.004}', 1779012010000, 1779012010000);
+							UPDATE session SET time_updated = 1779012010000 WHERE id = 'ses_r10_rev';
+							DELETE FROM session_message WHERE session_id = 'ses_r10_rev';
+							CREATE TABLE session_v2 (
+								id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, title TEXT,
+								directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+								time_idle INTEGER
+							);
+						`)
+						require.NoError(t, err)
+						if !incompleteMig {
+							_, err = conn.ExecContext(t.Context(), `
+								INSERT INTO session_v2 VALUES ('ses_r10_rev','project-a',NULL,'Review with task','/workspace/project-a',1779012001000,1779012010500,1779012010500);
+								CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+								INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}');
+								INSERT INTO session_message VALUES
+									('msg_01_u','ses_r10_rev','user',1,1779012001000,1779012001000,'{"text":"CLI 1"}'),
+									('msg_02_a','ses_r10_rev','assistant',2,1779012002000,1779012002000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"CLI 1 reply"}],"tokens":{"input":100,"output":300,"cache":{"read":0,"write":0}},"cost":0.005}'),
+									('msg_09_u','ses_r10_rev','user',3,1779012009000,1779012009000,'{"text":"Replacement prompt"}'),
+									('msg_10_a','ses_r10_rev','assistant',4,1779012010000,1779012010000,'{"model":{"id":"claude-sonnet-4-5"},"content":[{"type":"text","text":"Replacement reply"}],"tokens":{"input":30,"output":80,"cache":{"read":0,"write":0}},"cost":0.004}');
+							`)
+							require.NoError(t, err)
+						}
+						t1 := time.Now().Add(time.Second)
+						require.NoError(t, os.Chtimes(dbPath, t1, t1))
+						require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+						after, err := archive.GetSessionFull(t.Context(), sessionID)
+						require.NoError(t, err)
+						assert.Equal(t, 6, after.MessageCount)
+						assert.Equal(t, 3, after.UserMessageCount)
+						assert.Equal(t, 530, after.TotalOutputTokens)
+						assert.Equal(t, int64(19000), sumOpenCodeRecordedCostMicrodollars(t, archive, sessionID))
+					})
+				}
+			}
+		}
+	})
+}
