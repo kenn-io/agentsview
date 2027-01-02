@@ -187,6 +187,8 @@ func (s *Sync) pushVectors(
 		return nil
 	}
 	var evict []string
+	evictObserved := make(map[string]uint64)
+	changedExamined := 0
 	for sessionID, agg := range local {
 		examined++
 		if examined%vectorProgressStride == 0 {
@@ -199,6 +201,7 @@ func (s *Sync) pushVectors(
 			// is evicted below; nothing new is written.
 			if hasState {
 				evict = append(evict, sessionID)
+				evictObserved[sessionID] = prev.version
 			}
 			continue
 		}
@@ -211,11 +214,14 @@ func (s *Sync) pushVectors(
 			res.DeferSession(sessionID)
 			continue
 		}
-		if isSup, err := s.isRunSuperseded(ctx); err != nil {
-			return res, err
-		} else if isSup {
-			superseded = true
-			break
+		changedExamined++
+		if changedExamined == 1 || changedExamined%vectorProgressStride == 0 {
+			if isSup, err := s.isRunSuperseded(ctx); err != nil {
+				return res, err
+			} else if isSup {
+				superseded = true
+				break
+			}
 		}
 		docs, exportHash, err := export.SessionDocs(ctx, sessionID)
 		if err != nil {
@@ -261,7 +267,7 @@ func (s *Sync) pushVectors(
 	}
 	report()
 
-	for sessionID := range state {
+	for sessionID, st := range state {
 		if _, inLocal := local[sessionID]; inLocal {
 			continue
 		}
@@ -270,6 +276,7 @@ func (s *Sync) pushVectors(
 			continue
 		}
 		evict = append(evict, sessionID)
+		evictObserved[sessionID] = st.version
 	}
 	if isSup, err := s.isRunSuperseded(ctx); err != nil {
 		return res, err
@@ -278,7 +285,7 @@ func (s *Sync) pushVectors(
 		res.SkippedReason = "superseded by a newer full push"
 		return res, nil
 	}
-	if err := s.evictVectorSessions(ctx, gen.Fingerprint, evict); err != nil {
+	if err := s.evictVectorSessionsWithObserved(ctx, gen.Fingerprint, evict, evictObserved); err != nil {
 		if errors.Is(err, errVectorRunSuperseded) {
 			res.Skipped = true
 			res.SkippedReason = "superseded by a newer full push"
@@ -440,9 +447,8 @@ func (s *Sync) clearUsageOnlyVectors(ctx context.Context) error {
 		orphanRows, err := s.conn.QueryContext(ctx, `
 			SELECT DISTINCT session_id FROM vector_documents
 			WHERE session_id IN (SELECT id FROM sessions FINAL WHERE source_archive_id = ?)
-			  AND session_id NOT IN (SELECT session_id FROM vector_chunks)
-			  AND session_id NOT IN (SELECT session_id FROM vector_push_state FINAL WHERE source_archive_id <> ?)`,
-			s.archiveID, s.archiveID)
+			  AND session_id NOT IN (SELECT session_id FROM vector_chunks)`,
+			s.archiveID)
 		if err != nil {
 			return nil, fmt.Errorf("listing clickhouse orphaned vector document sessions: %w", err)
 		}
@@ -498,7 +504,6 @@ func (s *Sync) clearUsageOnlyVectors(ctx context.Context) error {
 					" WHERE session_id IN ("+placeholders+")"+
 					" AND push_version <= ?"+
 					" AND session_id NOT IN (SELECT session_id FROM vector_chunks WHERE session_id IN ("+placeholders+"))"+
-					" AND session_id NOT IN (SELECT session_id FROM vector_push_state FINAL WHERE source_archive_id <> ? AND session_id IN ("+placeholders+"))"+
 					" AND session_id NOT IN (SELECT id FROM sessions FINAL WHERE id IN ("+placeholders+") AND source_archive_id != '' AND source_archive_id != ?)"+
 					" AND session_id NOT IN (SELECT id FROM "+usageSessionSnapshotTable+" FINAL WHERE id IN ("+placeholders+") AND source_archive_id != '' AND source_archive_id != ?)"+
 					" AND session_id NOT IN (SELECT substring(key, length('"+sessionClaimKeyPrefix+"') + 1) FROM sync_metadata FINAL WHERE key IN ("+keyPlaceholders+") AND value != '' AND splitByChar('\\t', value)[1] != ?)"+
@@ -506,7 +511,6 @@ func (s *Sync) clearUsageOnlyVectors(ctx context.Context) error {
 				slices.Concat(
 					idArgs, []any{maxDocVer},
 					idArgs,
-					[]any{s.archiveID}, idArgs,
 					idArgs, []any{s.archiveID},
 					idArgs, []any{s.archiveID},
 					keyArgs, []any{s.archiveID},
@@ -940,25 +944,33 @@ func (s *Sync) dropMirroredVectorRows(ctx context.Context, b *vectorBatch) error
 	ctx = chdriver.Context(ctx, chdriver.WithParameters(params))
 
 	docs, err := readVectorIdentities(ctx, s.conn, `
-		SELECT doc_key, session_id, source_uuid, ordinal, ordinal_end, subordinate, offsets, content_hash
+		SELECT doc_key, session_id, source_uuid, ordinal, ordinal_end, subordinate, offsets, content_hash, push_version
 		FROM vector_documents
 		PREWHERE session_id IN {vector_compare_sessions:Array(String)} AND `+keys,
-		func(d *vectorDocIdentity) []any {
+		func(d *vectorDocIdentity, ver *uint64) []any {
 			return []any{
 				&d.docKey, &d.sessionID, &d.sourceUUID, &d.ordinal, &d.ordinalEnd,
-				&d.subordinate, &d.offsets, &d.contentHash,
+				&d.subordinate, &d.offsets, &d.contentHash, ver,
 			}
+		},
+		func(d vectorDocIdentity, ver uint64) bool {
+			prevVer := b.prevStateVer[d.sessionID]
+			return prevVer > 0 && ver <= prevVer
 		})
 	if err != nil {
 		return fmt.Errorf("comparing clickhouse vector documents for %d session(s): %w", len(b.compare), err)
 	}
 	chunks, err := readVectorIdentities(ctx, s.conn, `
-		SELECT doc_key, chunk_index, session_id, `+vectorEmbeddingHashSQL+`
+		SELECT doc_key, chunk_index, session_id, `+vectorEmbeddingHashSQL+`, push_version
 		FROM vector_chunks
 		PREWHERE generation_fingerprint = {vector_compare_fingerprint:String}
 		  AND session_id IN {vector_compare_sessions:Array(String)} AND `+keys,
-		func(c *vectorChunkIdentity) []any {
-			return []any{&c.docKey, &c.chunkIndex, &c.sessionID, &c.embeddingHash}
+		func(c *vectorChunkIdentity, ver *uint64) []any {
+			return []any{&c.docKey, &c.chunkIndex, &c.sessionID, &c.embeddingHash, ver}
+		},
+		func(c vectorChunkIdentity, ver uint64) bool {
+			prevVer := b.prevStateVer[c.sessionID]
+			return prevVer > 0 && ver <= prevVer
 		})
 	if err != nil {
 		return fmt.Errorf("comparing clickhouse vector chunks for %d session(s): %w", len(b.compare), err)
@@ -974,10 +986,12 @@ func (s *Sync) dropMirroredVectorRows(ctx context.Context, b *vectorBatch) error
 	return nil
 }
 
-// readVectorIdentities returns the set of rows query selects, each scanned
-// into the fields that fields returns.
+// readVectorIdentities returns the set of rows query selects that satisfy
+// accept, each scanned into the fields that fields returns alongside its
+// push_version.
 func readVectorIdentities[T comparable](
-	ctx context.Context, conn *sql.DB, query string, fields func(*T) []any,
+	ctx context.Context, conn *sql.DB, query string,
+	fields func(*T, *uint64) []any, accept func(T, uint64) bool,
 ) (map[T]bool, error) {
 	rows, err := conn.QueryContext(ctx, query)
 	if err != nil {
@@ -987,10 +1001,13 @@ func readVectorIdentities[T comparable](
 	held := map[T]bool{}
 	for rows.Next() {
 		var row T
-		if err := rows.Scan(fields(&row)...); err != nil {
+		var ver uint64
+		if err := rows.Scan(fields(&row, &ver)...); err != nil {
 			return nil, err
 		}
-		held[row] = true
+		if accept(row, ver) {
+			held[row] = true
+		}
 	}
 	return held, rows.Err()
 }
@@ -1041,7 +1058,11 @@ func (s *Sync) filterSupersededVectorSessions(ctx context.Context, b *vectorBatc
 	keep := make(map[string]bool, len(b.sessions))
 	for _, id := range b.sessions {
 		prevVer := b.prevStateVer[id]
-		if cur, ok := currentState[id]; ok && cur.version > prevVer {
+		cur, ok := currentState[id]
+		if prevVer > 0 && (!ok || cur.version > prevVer) {
+			continue
+		}
+		if prevVer == 0 && ok && cur.version > 0 {
 			continue
 		}
 		keep[id] = true
@@ -1480,48 +1501,139 @@ var chParamStringEscaper = strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`
 // rows go last so a failure midway leaves the batch discoverable for the
 // next push to finish.
 func (s *Sync) evictVectorSessions(ctx context.Context, fingerprint string, sessionIDs []string) error {
+	return s.evictVectorSessionsWithObserved(ctx, fingerprint, sessionIDs, nil)
+}
+
+func (s *Sync) evictVectorSessionsWithObserved(
+	ctx context.Context, fingerprint string, sessionIDs []string, observedVersions map[string]uint64,
+) error {
+	supersededAny := false
 	for batch := range idBatches(uniqueIDs(sessionIDs)) {
+		if s.hooks != nil && s.hooks.beforeVectorEvict != nil {
+			if err := s.hooks.beforeVectorEvict(batch); err != nil {
+				return err
+			}
+		}
 		if superseded, err := s.isRunSuperseded(ctx); err != nil {
 			return err
 		} else if superseded {
 			return errVectorRunSuperseded
 		}
-		bounds, err := s.vectorEvictionBounds(ctx, fingerprint, batch)
+		activeBatch := batch
+		var obsCap map[string]uint64
+		if observedVersions != nil {
+			curState, err := s.readVectorPushState(ctx, fingerprint, batch)
+			if err != nil {
+				return err
+			}
+			activeBatch = make([]string, 0, len(batch))
+			obsCap = make(map[string]uint64, len(batch))
+			for _, id := range batch {
+				obsVer := observedVersions[id]
+				cur, ok := curState[id]
+				if !ok {
+					continue
+				}
+				if cur.version > obsVer {
+					supersededAny = true
+					continue
+				}
+				activeBatch = append(activeBatch, id)
+				obsCap[id] = obsVer
+			}
+			if len(activeBatch) == 0 {
+				continue
+			}
+		}
+		bounds, err := s.vectorEvictionBounds(ctx, fingerprint, activeBatch)
 		if err != nil {
 			return err
 		}
-		var docBound uint64
-		if len(bounds) > 0 {
-			ids := slices.Collect(maps.Keys(bounds))
-			keys, params := vectorKeyCondition(ids)
-			params["vector_evict_sessions"] = chStringArrayLiteral(ids)
-			if err := s.conn.QueryRowContext(chdriver.Context(ctx, chdriver.WithParameters(params)), `
-				SELECT coalesce(max(push_version), toUInt64(0)) FROM vector_documents
-				WHERE session_id IN {vector_evict_sessions:Array(String)} AND `+keys).Scan(&docBound); err != nil {
-				return fmt.Errorf("reading clickhouse vector document bounds for %d session(s): %w", len(ids), err)
+		if obsCap != nil {
+			for id, bVer := range bounds {
+				if obsVer := obsCap[id]; bVer > obsVer {
+					bounds[id] = obsVer
+				}
 			}
 		}
-		if err := s.deleteVectorChunksThrough(ctx, fingerprint, bounds); err != nil {
+		docBounds := make(map[string]uint64, len(bounds))
+		if len(bounds) > 0 {
+			if obsCap != nil {
+				for id := range bounds {
+					if obsVer := obsCap[id]; obsVer > 0 {
+						docBounds[id] = obsVer
+					}
+				}
+			} else {
+				ids := slices.Collect(maps.Keys(bounds))
+				keys, params := vectorKeyCondition(ids)
+				params["vector_evict_sessions"] = chStringArrayLiteral(ids)
+				if err := func() error {
+					rows, err := s.conn.QueryContext(chdriver.Context(ctx, chdriver.WithParameters(params)), `
+						SELECT session_id, coalesce(max(push_version), toUInt64(0)) FROM vector_documents
+						WHERE session_id IN {vector_evict_sessions:Array(String)} AND `+keys+`
+						GROUP BY session_id`)
+					if err != nil {
+						return fmt.Errorf("reading clickhouse vector document bounds for %d session(s): %w", len(ids), err)
+					}
+					defer rows.Close()
+					for rows.Next() {
+						var id string
+						var maxVer uint64
+						if err := rows.Scan(&id, &maxVer); err != nil {
+							return fmt.Errorf("scanning clickhouse vector document bound: %w", err)
+						}
+						if maxVer > 0 {
+							docBounds[id] = maxVer
+						}
+					}
+					return rows.Err()
+				}(); err != nil {
+					return err
+				}
+			}
+		}
+		if err := s.deleteVectorChunksThrough(ctx, fingerprint, bounds, obsCap); err != nil {
 			return err
 		}
-		if len(bounds) > 0 && docBound > 0 {
-			ids := slices.Collect(maps.Keys(bounds))
+		if len(docBounds) > 0 {
+			ids := make([]string, 0, len(docBounds))
+			docVersions := make([]string, 0, len(docBounds))
+			for id, ver := range docBounds {
+				ids = append(ids, id)
+				docVersions = append(docVersions, strconv.FormatUint(ver, 10))
+			}
 			keys, params := vectorKeyCondition(ids)
 			params["vector_evict_sessions"] = chStringArrayLiteral(ids)
 			params["vector_evict_keys"] = chStringArrayLiteral(claimKeys(ids))
 			params["vector_evict_archive"] = chParamString(s.archiveID)
-			params["vector_evict_doc_bound"] = strconv.FormatUint(docBound, 10)
+			params["vector_evict_doc_versions"] = "[" + strings.Join(docVersions, ",") + "]"
+			stateGuard := ""
+			if obsCap != nil {
+				obsVersions := make([]string, len(ids))
+				for i, id := range ids {
+					obsVersions[i] = strconv.FormatUint(obsCap[id], 10)
+				}
+				params["vector_evict_fingerprint"] = chParamString(fingerprint)
+				params["vector_evict_obs_versions"] = "[" + strings.Join(obsVersions, ",") + "]"
+				stateGuard = `
+				  AND session_id NOT IN (
+					SELECT session_id FROM vector_push_state FINAL
+					WHERE source_archive_id = {vector_evict_archive:String}
+					  AND generation_fingerprint = {vector_evict_fingerprint:String}
+					  AND session_id IN {vector_evict_sessions:Array(String)}
+					  AND push_version > transform(session_id, {vector_evict_sessions:Array(String)},
+						{vector_evict_obs_versions:Array(UInt64)}, 0))`
+			}
 			evictRunGuard := runGuardParamPredicate(s.runGuard, params)
 			if _, err := s.conn.ExecContext(chdriver.Context(ctx, chdriver.WithParameters(params)), `
 				DELETE FROM vector_documents
 				WHERE session_id IN {vector_evict_sessions:Array(String)} AND `+keys+`
-				  AND push_version <= {vector_evict_doc_bound:UInt64}
+				  AND push_version <= transform(session_id, {vector_evict_sessions:Array(String)},
+					{vector_evict_doc_versions:Array(UInt64)}, 0)
 				  AND session_id NOT IN (
 					SELECT session_id FROM vector_chunks
 					WHERE session_id IN {vector_evict_sessions:Array(String)} AND `+keys+`)
-				  AND session_id NOT IN (
-					SELECT session_id FROM vector_push_state FINAL
-					WHERE session_id IN {vector_evict_sessions:Array(String)} AND source_archive_id <> {vector_evict_archive:String})
 				  AND session_id NOT IN (
 					SELECT id FROM sessions FINAL
 					WHERE id IN {vector_evict_sessions:Array(String)} AND source_archive_id != '' AND source_archive_id != {vector_evict_archive:String})
@@ -1530,18 +1642,44 @@ func (s *Sync) evictVectorSessions(ctx context.Context, fingerprint string, sess
 					WHERE id IN {vector_evict_sessions:Array(String)} AND source_archive_id != '' AND source_archive_id != {vector_evict_archive:String})
 				  AND session_id NOT IN (
 					SELECT substring(key, length('`+sessionClaimKeyPrefix+`') + 1) FROM sync_metadata FINAL
-					WHERE key IN {vector_evict_keys:Array(String)} AND value != '' AND splitByChar('\t', value)[1] != {vector_evict_archive:String})`+evictRunGuard); err != nil {
+					WHERE key IN {vector_evict_keys:Array(String)} AND value != '' AND splitByChar('\t', value)[1] != {vector_evict_archive:String})`+stateGuard+evictRunGuard); err != nil {
 				return fmt.Errorf("evicting clickhouse vector documents for %d session(s): %w", len(ids), err)
 			}
 		}
-		placeholders, ids := inArgs(batch)
-		runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
-		if _, err := s.conn.ExecContext(ctx, `
-			DELETE FROM vector_push_state
-			WHERE source_archive_id = ? AND generation_fingerprint = ? AND session_id IN (`+placeholders+`)`+runGuardSQL,
-			slices.Concat([]any{s.archiveID, fingerprint}, ids, runGuardArgs)...); err != nil {
-			return fmt.Errorf("evicting clickhouse vector push state for %d session(s): %w", len(ids), err)
+		if obsCap != nil {
+			obsVersions := make([]string, len(activeBatch))
+			for i, id := range activeBatch {
+				obsVersions[i] = strconv.FormatUint(obsCap[id], 10)
+			}
+			params := chdriver.Parameters{
+				"vector_evict_archive":        chParamString(s.archiveID),
+				"vector_evict_fingerprint":    chParamString(fingerprint),
+				"vector_evict_state_sessions": chStringArrayLiteral(activeBatch),
+				"vector_evict_state_versions": "[" + strings.Join(obsVersions, ",") + "]",
+			}
+			evictRunGuard := runGuardParamPredicate(s.runGuard, params)
+			if _, err := s.conn.ExecContext(chdriver.Context(ctx, chdriver.WithParameters(params)), `
+				DELETE FROM vector_push_state
+				WHERE source_archive_id = {vector_evict_archive:String}
+				  AND generation_fingerprint = {vector_evict_fingerprint:String}
+				  AND session_id IN {vector_evict_state_sessions:Array(String)}
+				  AND push_version <= transform(session_id, {vector_evict_state_sessions:Array(String)},
+					{vector_evict_state_versions:Array(UInt64)}, 0)`+evictRunGuard); err != nil {
+				return fmt.Errorf("evicting clickhouse vector push state for %d session(s): %w", len(activeBatch), err)
+			}
+		} else {
+			placeholders, ids := inArgs(activeBatch)
+			runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
+			if _, err := s.conn.ExecContext(ctx, `
+				DELETE FROM vector_push_state
+				WHERE source_archive_id = ? AND generation_fingerprint = ? AND session_id IN (`+placeholders+`)`+runGuardSQL,
+				slices.Concat([]any{s.archiveID, fingerprint}, ids, runGuardArgs)...); err != nil {
+				return fmt.Errorf("evicting clickhouse vector push state for %d session(s): %w", len(ids), err)
+			}
 		}
+	}
+	if supersededAny {
+		return errVectorRunSuperseded
 	}
 	return nil
 }
@@ -1694,12 +1832,17 @@ func (s *Sync) vectorEvictionBounds(
 
 // deleteVectorChunksThrough removes each session's chunks in the generation
 // at or below its bound. Sessions bound at 0 hold no chunks and are skipped.
-func (s *Sync) deleteVectorChunksThrough(ctx context.Context, fingerprint string, bounds map[string]uint64) error {
-	var sessions, versions []string
+func (s *Sync) deleteVectorChunksThrough(
+	ctx context.Context, fingerprint string, bounds map[string]uint64, obsCap map[string]uint64,
+) error {
+	var sessions, versions, obsVersions []string
 	for id, newest := range bounds {
 		if newest > 0 {
 			sessions = append(sessions, id)
 			versions = append(versions, strconv.FormatUint(newest, 10))
+			if obsCap != nil {
+				obsVersions = append(obsVersions, strconv.FormatUint(obsCap[id], 10))
+			}
 		}
 	}
 	if len(sessions) == 0 {
@@ -1709,13 +1852,26 @@ func (s *Sync) deleteVectorChunksThrough(ctx context.Context, fingerprint string
 	params["vector_evict_sessions"] = chStringArrayLiteral(sessions)
 	params["vector_evict_versions"] = "[" + strings.Join(versions, ",") + "]"
 	params["vector_evict_fingerprint"] = chParamString(fingerprint)
+	stateGuard := ""
+	if obsCap != nil {
+		params["vector_evict_archive"] = chParamString(s.archiveID)
+		params["vector_evict_obs_versions"] = "[" + strings.Join(obsVersions, ",") + "]"
+		stateGuard = `
+		  AND session_id NOT IN (
+			SELECT session_id FROM vector_push_state FINAL
+			WHERE source_archive_id = {vector_evict_archive:String}
+			  AND generation_fingerprint = {vector_evict_fingerprint:String}
+			  AND session_id IN {vector_evict_sessions:Array(String)}
+			  AND push_version > transform(session_id, {vector_evict_sessions:Array(String)},
+				{vector_evict_obs_versions:Array(UInt64)}, 0))`
+	}
 	evictRunGuard := runGuardParamPredicate(s.runGuard, params)
 	if _, err := s.conn.ExecContext(chdriver.Context(ctx, chdriver.WithParameters(params)), `
 		DELETE FROM vector_chunks
 		WHERE generation_fingerprint = {vector_evict_fingerprint:String}
 		  AND session_id IN {vector_evict_sessions:Array(String)} AND `+keys+`
 		  AND push_version <= transform(session_id, {vector_evict_sessions:Array(String)},
-			{vector_evict_versions:Array(UInt64)}, 0)`+evictRunGuard); err != nil {
+			{vector_evict_versions:Array(UInt64)}, 0)`+stateGuard+evictRunGuard); err != nil {
 		return fmt.Errorf("evicting clickhouse vector chunks for %d session(s): %w", len(sessions), err)
 	}
 	return nil

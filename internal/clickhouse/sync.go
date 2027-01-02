@@ -75,6 +75,14 @@ type Sync struct {
 	// recorded by the current push so overlapping pushes detect supersession
 	// before mutating deletions, curation, or progress metadata.
 	runGuard *fullPushRunGuard
+	// cutoffGuard tracks the archive's startup last_push_cutoff metadata state
+	// so overlapping incremental deletions detect when a newer push already
+	// completed and advanced progress past a restored session.
+	cutoffGuard *metadataMatchGuard
+	// pushVersion is the version allocated at the start of the active push,
+	// before selecting deletion candidates, so overlapping deletions cannot
+	// outrank sessions restored after candidate selection.
+	pushVersion uint64
 	// preparedUsageSpacing is how long after the last prepared usage refresh
 	// a push waits before it starts another for rows alone; see
 	// chPreparedUsageRefreshSpacing. Tests that need a refresh on every push
@@ -137,9 +145,15 @@ type pushHooks struct {
 	// beforeCompletionMetadata runs after the final supersession check and
 	// immediately before writing completion sync_metadata.
 	beforeCompletionMetadata func() error
+	// beforeRetainedCommitLinksInsert runs after replaceRetainedCommitLinks
+	// checks supersession and immediately before inserting new rows.
+	beforeRetainedCommitLinksInsert func() error
 	// afterRetainedCommitLinksInsert runs after replaceRetainedCommitLinks
 	// inserts new rows and before it deletes older rows.
 	afterRetainedCommitLinksInsert func() error
+	// beforeMetadataPublish runs before publishing project identity
+	// observations or worktree mappings.
+	beforeMetadataPublish func() error
 	// beforeCuration runs after session publication and before curation refresh.
 	beforeCuration func() error
 	// beforeCurationInsert runs after refreshCurationIfChanged marks curation
@@ -157,6 +171,9 @@ type pushHooks struct {
 	// beforeVectorState runs after a vector batch's documents and chunks are
 	// written and its stale rows deleted, before its push state rows land.
 	beforeVectorState func(sessionIDs []string) error
+	// beforeVectorEvict runs right before evictVectorSessions executes its
+	// deletion statements for a batch.
+	beforeVectorEvict func(sessionIDs []string) error
 	// beforeCursorUsagePosition runs after usage rows land, before their cursor.
 	beforeCursorUsagePosition func() error
 }

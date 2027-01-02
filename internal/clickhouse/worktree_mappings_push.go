@@ -80,7 +80,20 @@ func (s *Sync) commitWorktreeMappingPublication(
 	mappings []db.WorktreeProjectMapping,
 	deletes []projectdb.WorktreeMappingKey,
 ) error {
-	version := newPushVersion()
+	if s.hooks != nil && s.hooks.beforeMetadataPublish != nil {
+		if err := s.hooks.beforeMetadataPublish(); err != nil {
+			return err
+		}
+	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return err
+	} else if superseded {
+		return errMetadataRunSuperseded
+	}
+	version := s.nextPushVersion()
+	if err := s.persistVersionFloorIfNeeded(ctx, version); err != nil {
+		return err
+	}
 	if !fullPublication {
 		if err := s.deleteWorktreeMappingKeys(ctx, deletes); err != nil {
 			return err
@@ -97,23 +110,58 @@ func (s *Sync) commitWorktreeMappingPublication(
 	if err := insertRows(ctx, s.conn, "source_worktree_project_mappings", rows); err != nil {
 		return fmt.Errorf("upserting clickhouse mapping mirror row: %w", err)
 	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return err
+	} else if superseded {
+		if len(rows) > 0 {
+			if _, err := s.conn.ExecContext(ctx,
+				`DELETE FROM source_worktree_project_mappings WHERE source_archive_id = ? AND push_version = ?`,
+				s.archiveID, version,
+			); err != nil {
+				return fmt.Errorf("retracting superseded clickhouse mapping mirror rows: %w", err)
+			}
+		}
+		if err := s.ensureRecoveryRunIfSuperseded(ctx); err != nil {
+			return err
+		}
+		return errMetadataRunSuperseded
+	}
 
+	runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
 	if fullPublication {
 		if _, err := s.conn.ExecContext(ctx, `
 			DELETE FROM source_worktree_project_mappings
-			WHERE source_archive_id = ? AND push_version < ?`,
-			s.archiveID, version,
+			WHERE source_archive_id = ? AND push_version < ?`+runGuardSQL,
+			append([]any{s.archiveID, version}, runGuardArgs...)...,
 		); err != nil {
 			return fmt.Errorf("clearing clickhouse mapping mirror scope: %w", err)
 		}
-		return nil
+	} else if err := s.deleteOlderWorktreeMappingKeys(ctx, mappings, version); err != nil {
+		return err
 	}
-	return s.deleteOlderWorktreeMappingKeys(ctx, mappings, version)
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return err
+	} else if superseded {
+		if len(rows) > 0 {
+			if _, err := s.conn.ExecContext(ctx,
+				`DELETE FROM source_worktree_project_mappings WHERE source_archive_id = ? AND push_version = ?`,
+				s.archiveID, version,
+			); err != nil {
+				return fmt.Errorf("retracting superseded clickhouse mapping mirror rows: %w", err)
+			}
+		}
+		if err := s.ensureRecoveryRunIfSuperseded(ctx); err != nil {
+			return err
+		}
+		return errMetadataRunSuperseded
+	}
+	return nil
 }
 
 func (s *Sync) deleteWorktreeMappingKeys(
 	ctx context.Context, keys []projectdb.WorktreeMappingKey,
 ) error {
+	runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
 	for start := 0; start < len(keys); start += projectIdentityDeleteBatchSize {
 		end := min(start+projectIdentityDeleteBatchSize, len(keys))
 		args := []any{s.archiveID}
@@ -122,10 +170,11 @@ func (s *Sync) deleteWorktreeMappingKeys(
 			tuples = append(tuples, "(?, ?)")
 			args = append(args, key.Machine, key.PathPrefix)
 		}
+		args = append(args, runGuardArgs...)
 		if _, err := s.conn.ExecContext(ctx, `
 			DELETE FROM source_worktree_project_mappings
 			WHERE source_archive_id = ?
-			  AND (machine, path_prefix) IN (`+strings.Join(tuples, ", ")+`)`,
+			  AND (machine, path_prefix) IN (`+strings.Join(tuples, ", ")+`)`+runGuardSQL,
 			args...,
 		); err != nil {
 			return fmt.Errorf("deleting clickhouse mapping tombstone: %w", err)
@@ -139,6 +188,7 @@ func (s *Sync) deleteOlderWorktreeMappingKeys(
 	mappings []db.WorktreeProjectMapping,
 	version uint64,
 ) error {
+	runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
 	for start := 0; start < len(mappings); start += projectIdentityDeleteBatchSize {
 		end := min(start+projectIdentityDeleteBatchSize, len(mappings))
 		args := []any{s.archiveID}
@@ -148,11 +198,12 @@ func (s *Sync) deleteOlderWorktreeMappingKeys(
 			args = append(args, m.Machine, m.PathPrefix)
 		}
 		args = append(args, version)
+		args = append(args, runGuardArgs...)
 		if _, err := s.conn.ExecContext(ctx, `
 			DELETE FROM source_worktree_project_mappings
 			WHERE source_archive_id = ?
 			  AND (machine, path_prefix) IN (`+strings.Join(tuples, ", ")+`)
-			  AND push_version < ?`,
+			  AND push_version < ?`+runGuardSQL,
 			args...,
 		); err != nil {
 			return fmt.Errorf("deleting older clickhouse mapping mirror rows: %w", err)

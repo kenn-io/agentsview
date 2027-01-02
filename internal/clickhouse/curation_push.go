@@ -492,9 +492,11 @@ func (s *Sync) replaceCuration(
 	starVerBySession := make(map[string]uint64, len(snap.starred))
 	pinVerBySession := make(map[string]uint64, len(pinnedSessions))
 	now := time.Now().UTC()
+	maxWrittenVer := baseVersion
 	for _, id := range db.SortedCopy(snap.starred) {
 		if owned[id] {
 			ver := curationSessionVersion(baseVersion, obsoleteStarMax, id)
+			maxWrittenVer = max(maxWrittenVer, ver)
 			starVerBySession[id] = ver
 			starRows = append(starRows, []any{id, &now, ver})
 			insertedIDs = append(insertedIDs, id)
@@ -503,11 +505,17 @@ func (s *Sync) replaceCuration(
 	for _, id := range db.SortedCopy(pinnedSessions) {
 		if owned[id] {
 			ver := curationSessionVersion(baseVersion, obsoletePinMax, id)
+			maxWrittenVer = max(maxWrittenVer, ver)
 			pinVerBySession[id] = ver
 			insertedIDs = append(insertedIDs, id)
 			for _, pin := range snap.pinsBySession[id] {
 				pinRows = append(pinRows, pinnedMessageRow(pin, ver))
 			}
+		}
+	}
+	if maxWrittenVer > baseVersion {
+		if err := s.persistVersionFloorIfNeeded(ctx, maxWrittenVer); err != nil {
+			return "", false, false, nil, nil, err
 		}
 	}
 	if s.hooks != nil && s.hooks.beforeCurationInsert != nil {

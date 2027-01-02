@@ -51,6 +51,11 @@ func (s *Sync) replaceRetainedCommitLinks(ctx context.Context, version uint64) e
 	} else if superseded {
 		return nil
 	}
+	if s.hooks != nil && s.hooks.beforeRetainedCommitLinksInsert != nil {
+		if err := s.hooks.beforeRetainedCommitLinksInsert(); err != nil {
+			return err
+		}
+	}
 	if err := insertRows(ctx, s.conn, "retained_commit_links", block); err != nil {
 		return err
 	}

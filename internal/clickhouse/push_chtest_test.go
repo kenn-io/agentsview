@@ -2605,13 +2605,9 @@ func TestClaimSessionsSuppressedByNewerRetirementTombstoneIsRetryableError(t *te
 		sessionClaimKey(fixtureAlphaID), futureVer)
 	require.NoError(t, err)
 
-	// Direct claimSessions with an older version must return a retryable error
-	// rather than treating the suppressed claim as a foreign conflict.
-	_, err = s.claimSessions(ctx, []db.Session{{ID: fixtureAlphaID, Machine: fixtureMachine}}, nil, futureVer-10)
-	require.Error(t, err)
-
-	// End-to-end Push must count an error (not SkippedConflicts) and hold back
-	// progress so fixtureAlphaID is not permanently skipped.
+	// End-to-end Push must count an error (not SkippedConflicts), hold back
+	// progress, and persist the observed future version floor so the next push
+	// recovers after a restart.
 	res, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	assert.Zero(t, res.SkippedConflicts)
@@ -2621,6 +2617,11 @@ func TestClaimSessionsSuppressedByNewerRetirementTombstoneIsRetryableError(t *te
 	require.NoError(t, err)
 	assert.Empty(t, metaAfterFail[s.archiveKey(lastPushCutoffKeyBase)],
 		"failed first push must not advance saved push progress")
+
+	// Direct claimSessions with an older version must also return a retryable
+	// error rather than treating the suppressed claim as a foreign conflict.
+	_, err = s.claimSessions(ctx, []db.Session{{ID: fixtureAlphaID, Machine: fixtureMachine}}, nil, futureVer-10)
+	require.Error(t, err)
 
 	// When a genuine foreign owner DOES own the session alongside a higher
 	// retirement tombstone, claimSessions must classify it as a foreign
@@ -2637,6 +2638,15 @@ func TestClaimSessionsSuppressedByNewerRetirementTombstoneIsRetryableError(t *te
 	claimed, err := s.claimSessions(ctx, []db.Session{{ID: fixtureBetaID, Machine: fixtureMachine}}, nil, futureVer-10)
 	require.NoError(t, err)
 	assert.False(t, claimed[fixtureBetaID])
+
+	// After simulating a restart (clearing in-memory version floor), a fresh
+	// pusher loads the persisted floor above futureVer and publishes alpha.
+	archiveVersionFloors.Delete(s.versionFloorMapKey())
+	resRecover, err := newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Zero(t, resRecover.Errors)
+	assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ? AND source_archive_id = ?", fixtureAlphaID, s.archiveID))
+	assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ? AND source_archive_id = 'archive-other'", fixtureBetaID))
 }
 
 func TestPruneUnownedSessionsProtectsForeignMachineDeletionJournalAndRunsOnReusedPusher(t *testing.T) {
@@ -4344,7 +4354,7 @@ func TestPushHardeningRegressions(t *testing.T) {
 		triggered := false
 		stale := newTestSync(t, local, target, storage.PusherOptions{})
 		stale.hooks = &pushHooks{
-			afterRetainedCommitLinksInsert: func() error {
+			beforeRetainedCommitLinksInsert: func() error {
 				if triggered {
 					return nil
 				}
@@ -4363,5 +4373,287 @@ func TestPushHardeningRegressions(t *testing.T) {
 			"superseded push must retract retained_commit_links for projects excluded by newer narrowed full push")
 		assert.Equal(t, 1, chtest.Count(t, conn, "retained_commit_links", "source_archive_id = ? AND sha = ?",
 			stale.archiveID, "2222222222222222222222222222222222222222"))
+	})
+
+	t.Run("superseded full rewrite after OPTIMIZE TABLE messages FINAL preserves kept session messages", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		_, err := newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
+		require.NoError(t, err)
+		betaMsgs := chtest.Count(t, conn, "messages", "session_id = ?", fixtureBetaID)
+		require.Positive(t, betaMsgs)
+
+		triggered := false
+		staleRewrite := newTestSync(t, local, target, storage.PusherOptions{})
+		staleRewrite.hooks = &pushHooks{
+			beforeSnapshotInsert: func(batch []db.Session) error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				if _, err := conn.ExecContext(ctx, "OPTIMIZE TABLE messages FINAL"); err != nil {
+					return err
+				}
+				narrower := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"beta"}})
+				_, err := narrower.Push(ctx, false, nil)
+				return err
+			},
+		}
+
+		_, err = staleRewrite.PushWithOptions(ctx, storage.PushOptions{Full: true, RewriteUnchanged: true}, nil)
+		require.NoError(t, err)
+		require.True(t, triggered)
+
+		assert.Equal(t, betaMsgs, chtest.Count(t, conn, "messages", "session_id = ?", fixtureBetaID),
+			"retraction on supersession must not delete messages of a session kept unchanged after OPTIMIZE TABLE messages FINAL")
+		resNext, err := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"beta"}}).Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, resNext.Errors)
+		assert.Equal(t, betaMsgs, chtest.Count(t, conn, "messages", "session_id = ?", fixtureBetaID))
+	})
+
+	t.Run("overlapping incremental deletion blocks stale transcript rewrite from resurrecting deleted session", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		_, err := newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
+		require.NoError(t, err)
+
+		// Modify fixtureAlphaID so an incremental push plans a rewrite (already
+		// owned in sessions, so it skips claimSessions).
+		require.NoError(t, local.ReplaceSessionMessages(ctx, fixtureAlphaID, []db.Message{
+			fixtureMessage(fixtureAlphaID, 0, "user", "rewritten before delete", "2026-01-15T00:00:00Z"),
+		}))
+
+		triggered := false
+		staleRewrite := newTestSync(t, local, target, storage.PusherOptions{})
+		staleRewrite.hooks = &pushHooks{
+			beforeSessionRows: func(batch []db.Session) error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				if err := local.SoftDeleteSession(ctx, fixtureAlphaID); err != nil {
+					return err
+				}
+				if _, err := local.DeleteSessionIfTrashed(ctx, fixtureAlphaID); err != nil {
+					return err
+				}
+				deleter := newTestSync(t, local, target, storage.PusherOptions{})
+				_, err := deleter.Push(ctx, false, nil)
+				return err
+			},
+		}
+
+		res, err := staleRewrite.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.True(t, triggered)
+		assert.Greater(t, res.Errors, 0, "stale rewrite superseded by concurrent deletion must fail retryably instead of publishing")
+		assert.Zero(t, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID),
+			"permanently deleted session must not be resurrected by overlapping rewrite")
+		assert.Zero(t, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID))
+	})
+
+	t.Run("overlapping incremental project filter leave and rejoin preserves restored session", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		alphaSync := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"alpha"}})
+		_, err := alphaSync.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID))
+
+		// Move fixtureAlphaID temporarily out of scope (to beta) with a
+		// timestamp strictly after the saved last_push_cutoff.
+		tLeave := time.Now().UTC().Add(time.Minute).Format(time.RFC3339Nano)
+		tRejoin := time.Now().UTC().Add(2 * time.Minute).Format(time.RFC3339Nano)
+		_, err = local.RawWriter().ExecContext(ctx,
+			`UPDATE sessions SET project = 'beta', local_modified_at = ? WHERE id = ?`,
+			tLeave, fixtureAlphaID)
+		require.NoError(t, err)
+
+		triggered := false
+		olderDelete := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"alpha"}})
+		olderDelete.hooks = &pushHooks{
+			beforeDeleteMirrorSessions: func(ids []string) error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				// Move fixtureAlphaID back into alpha and finish a newer
+				// incremental push (which sees unchanged fingerprint and
+				// advances last_push_cutoff).
+				if _, err := local.RawWriter().ExecContext(ctx,
+					`UPDATE sessions SET project = 'alpha', local_modified_at = ? WHERE id = ?`,
+					tRejoin, fixtureAlphaID); err != nil {
+					return err
+				}
+				newerRestore := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"alpha"}})
+				_, err := newerRestore.Push(ctx, false, nil)
+				return err
+			},
+		}
+
+		_, err = olderDelete.Push(ctx, false, nil)
+		require.Error(t, err, "stale incremental deletion must fail after newer push advanced last_push_cutoff")
+		require.True(t, triggered)
+		assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ?", fixtureAlphaID),
+			"restored session must survive stale incremental deletion")
+		assert.Positive(t, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID))
+	})
+
+	t.Run("restoring full push starting between dependent and session deletion reconstructs messages", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		_, err := newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
+		require.NoError(t, err)
+		initialMsgs := chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID)
+		require.Positive(t, initialMsgs)
+
+		// Pause filtered deletion after dependent DELETEs and before sessions
+		// DELETE. Start a restoring full push that records full_push_run,
+		// superseding the deletion, then finish the restoring push.
+		triggered := false
+		var restorerErr error
+		filtered := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"beta"}})
+		filtered.hooks = &pushHooks{
+			beforeDeleteSessionRows: func(ids []string) error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				restorer := newTestSync(t, local, target, storage.PusherOptions{})
+				// Record full_push_run, then let filtered finish its claim
+				// handling before restorer plans writes; run restorer right
+				// after filtered returns.
+				runKey := filtered.archiveKey(fullPushRunKeyBase)
+				curVal, curVer, _, readErr := readMetadataKey(ctx, conn, runKey)
+				if readErr != nil {
+					return readErr
+				}
+				dbID, dbErr := local.GetDatabaseID(ctx)
+				if dbErr != nil {
+					return dbErr
+				}
+				newRun := restorer.newFullPushRun(restorer.nextPushVersion(), dbID, "push scope changed")
+				newRun.MustFinish = true
+				enc, encErr := newRun.encode()
+				if encErr != nil {
+					return encErr
+				}
+				_, _, restorerErr = replaceMetadataIfMatch(ctx, conn, runKey, curVal, curVer, enc)
+				return restorerErr
+			},
+		}
+
+		_, err = filtered.Push(ctx, false, nil)
+		require.Error(t, err)
+		require.True(t, triggered)
+		require.NoError(t, restorerErr)
+
+		// Active write claim must still be present so the restoring full push
+		// forces transcript reconstruction despite matching session fingerprint.
+		claims, err := filtered.readSessionClaims(ctx, []string{fixtureAlphaID})
+		require.NoError(t, err)
+		assert.Contains(t, claims, fixtureAlphaID, "partially deleted session must retain its active write claim")
+
+		_, err = newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Equal(t, initialMsgs, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID),
+			"restoring full push must reconstruct messages wiped by superseded deletion")
+	})
+
+	t.Run("superseded unfiltered push does not republish excluded project identity or worktree mappings", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		_, err := local.RawWriter().ExecContext(ctx,
+			`INSERT INTO worktree_project_mappings (machine, path_prefix, project, updated_at) VALUES (?, '/work/alpha', 'alpha', '2026-01-01T00:00:00Z'), (?, '/work/beta', 'beta', '2026-01-01T00:00:00Z')`,
+			fixtureMachine, fixtureMachine)
+		require.NoError(t, err)
+
+		triggered := false
+		staleUnfiltered := newTestSync(t, local, target, storage.PusherOptions{})
+		staleUnfiltered.hooks = &pushHooks{
+			beforeMetadataPublish: func() error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				narrowed := newTestSync(t, local, target, storage.PusherOptions{Projects: []string{"beta"}})
+				_, err := narrowed.Push(ctx, false, nil)
+				return err
+			},
+		}
+
+		_, err = staleUnfiltered.PushWithOptions(ctx, storage.PushOptions{Full: true}, nil)
+		require.NoError(t, err)
+		require.True(t, triggered)
+		assert.Zero(t, chtest.Count(t, conn, "source_worktree_project_mappings", "source_archive_id = ? AND project = 'alpha'", staleUnfiltered.archiveID),
+			"superseded unfiltered push must not republish excluded worktree mappings")
+		assert.Equal(t, 1, chtest.Count(t, conn, "source_worktree_project_mappings", "source_archive_id = ? AND project = 'beta'", staleUnfiltered.archiveID))
+	})
+
+	t.Run("future-dated dependent and curation versions persist version floor across restarts", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		base := newTestSync(t, local, target, storage.PusherOptions{})
+		_, err := base.Push(ctx, false, nil)
+		require.NoError(t, err)
+
+		// Part 1: future-dated dependent message row persists version floor and
+		// recovers after restart.
+		futureDepVer := uint64(time.Now().Add(time.Hour).UnixNano())
+		_, err = conn.ExecContext(ctx,
+			"INSERT INTO messages (session_id, ordinal, role, content, timestamp, push_version) VALUES (?, 99, 'user', 'future dep', now64(6), ?)",
+			fixtureAlphaID, futureDepVer)
+		require.NoError(t, err)
+		require.NoError(t, local.ReplaceSessionMessages(ctx, fixtureAlphaID, []db.Message{
+			fixtureMessage(fixtureAlphaID, 0, "user", "updated after clock skew", "2026-01-16T00:00:00Z"),
+		}))
+
+		resFail, err := newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Greater(t, resFail.Errors, 0)
+
+		archiveVersionFloors.Delete(base.versionFloorMapKey())
+		resRecover, err := newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, resRecover.Errors)
+		assert.Equal(t, 1, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID))
+
+		// Part 2: future-dated star row persists curation bumped version floor
+		// across restart so subsequent unstar deletes it cleanly.
+		futureStarVer := futureDepVer + uint64(time.Hour)
+		_, err = conn.ExecContext(ctx,
+			"INSERT INTO starred_sessions (session_id, created_at, push_version) VALUES (?, now64(6), ?)",
+			fixtureAlphaID, futureStarVer)
+		require.NoError(t, err)
+		_, err = local.StarSession(ctx, fixtureAlphaID)
+		require.NoError(t, err)
+		_, err = newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
+		require.NoError(t, err)
+
+		archiveVersionFloors.Delete(base.versionFloorMapKey())
+		require.NoError(t, local.UnstarSession(ctx, fixtureAlphaID))
+		_, err = newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, chtest.Count(t, conn, "starred_sessions", "session_id = ?", fixtureAlphaID),
+			"persisted curation version floor must allow unstar after restart to supersede future-dated star row")
 	})
 }

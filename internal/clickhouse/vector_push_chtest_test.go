@@ -487,8 +487,13 @@ func TestVectorStatementsFindSessionsWithUnusualIDs(t *testing.T) {
 	seedOwnedMirrorSessions(t, ctx, conn, s.archiveID, odd, neighbor)
 	flush := func(sessionID string, docs ...storage.VectorPushDoc) {
 		t.Helper()
+		state, err := s.readVectorPushState(ctx, vectorFixtureFP, []string{sessionID})
+		require.NoError(t, err)
 		b := s.newVectorBatch(vectorFixtureFP)
 		b.add(sessionID, "hash", docs)
+		if st, ok := state[sessionID]; ok {
+			b.recordPrevStateVersion(sessionID, st.version)
+		}
 		require.NoError(t, s.flushVectorBatch(ctx, b))
 	}
 	flush(odd,
@@ -586,8 +591,13 @@ func TestVectorFlushHandlesKeysOverOneStatementsLimit(t *testing.T) {
 	}
 	flush := func(docs []storage.VectorPushDoc) {
 		t.Helper()
+		state, err := s.readVectorPushState(ctx, vectorFixtureFP, []string{session})
+		require.NoError(t, err)
 		b := s.newVectorBatch(vectorFixtureFP)
 		b.add(session, "hash", docs)
+		if st, ok := state[session]; ok {
+			b.recordPrevStateVersion(session, st.version)
+		}
 		require.NoError(t, s.flushVectorBatch(ctx, b))
 	}
 
@@ -942,7 +952,7 @@ func TestVectorPushDeletionOnlyScopedPushReportsEvictions(t *testing.T) {
 // later wins under FINAL.
 func TestArchiveResidentSessionIDsMatchesFinalRows(t *testing.T) {
 	t.Parallel()
-	for _, size := range []int{6, idBatchSize + 1} {
+	for _, size := range []int{6, idBatchSize + 5} {
 		t.Run(strconv.Itoa(size), func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
@@ -974,16 +984,18 @@ func TestArchiveResidentSessionIDsMatchesFinalRows(t *testing.T) {
 
 			ids := []string{"mine", "theirs", "moved", "claimed-foreign", "snapshot-foreign", "absent"}
 			expected := map[string]bool{"mine": true}
+			var padIDs []string
 			for i := len(ids); i < size; i++ {
 				if size > idBatchSize {
 					id := fmt.Sprintf("pad-%03d", i)
-					insert(id, s.archiveID, 1)
+					padIDs = append(padIDs, id)
 					ids = append(ids, id)
 					expected[id] = true
 				} else {
 					ids = append(ids, fmt.Sprintf("absent-%03d", i))
 				}
 			}
+			seedOwnedMirrorSessions(t, ctx, conn, s.archiveID, padIDs...)
 			require.Len(t, ids, size)
 
 			resident, err := s.archiveResidentSessionIDs(ctx, ids)
@@ -1127,7 +1139,7 @@ func TestVectorPushEvictionKeepsOtherArchiveVectors(t *testing.T) {
 			require.NoError(t, insertRows(ctx, conn, "vector_chunks", [][]any{{
 				vectorFixtureFP, fixtureDocKey(fixtureAlphaID, "concurrent"), int64(0), fixtureAlphaID, vecAlpha0a, newest + 1,
 			}}))
-			require.NoError(t, s.deleteVectorChunksThrough(ctx, vectorFixtureFP, bounds))
+			require.NoError(t, s.deleteVectorChunksThrough(ctx, vectorFixtureFP, bounds, nil))
 			assert.Equal(t, 0, chtest.Count(t, conn, "vector_chunks", "session_id = ? AND push_version <= ?", fixtureAlphaID, newest))
 			assert.Equal(t, 1, chtest.Count(t, conn, "vector_chunks", "doc_key = ?", fixtureDocKey(fixtureAlphaID, "concurrent")),
 				"chunks newer than the observed version survive the bounded delete")
@@ -1544,20 +1556,29 @@ func TestVectorPushSequentialHandoffAndMidExportOwnershipTransfer(t *testing.T) 
 		require.NotEqual(t, syncA.archiveID, syncB.archiveID)
 
 		// Trigger A's vector push, and transfer ownership of fixtureAlphaID to B
-		// (including B's vectors) inside A's SessionDocs callback before A flushes.
+		// via an incremental deletion push (leaving A's full_push_run marker
+		// unchanged so flushVectorBatch's ownership recheck is actually exercised)
+		// inside A's SessionDocs callback before A flushes.
 		sourceA.hashes[fixtureAlphaID] = "alpha-v2-stale"
 		transferred := false
 		var resB storage.PushResult
-		syncAExclude := newTestSync(t, localA, target, storage.PusherOptions{
-			Projects: []string{"beta"},
-		})
+		runKey := syncA.archiveKey(fullPushRunKeyBase)
+		runBeforeVal, runBeforeVer, runBeforeFound, err := readMetadataKey(ctx, conn, runKey)
+		require.NoError(t, err)
+		syncAInc := newTestSync(t, localA, target, storage.PusherOptions{})
 		sourceA.onSessionDocs = func(sessionID string) error {
 			if sessionID != fixtureAlphaID || transferred {
 				return nil
 			}
 			transferred = true
-			if _, exclErr := syncAExclude.Push(ctx, false, nil); exclErr != nil {
-				return exclErr
+			if err := localA.SoftDeleteSession(ctx, fixtureAlphaID); err != nil {
+				return err
+			}
+			if _, err := localA.DeleteSessionIfTrashed(ctx, fixtureAlphaID); err != nil {
+				return err
+			}
+			if _, delErr := syncAInc.Push(ctx, false, nil); delErr != nil {
+				return delErr
 			}
 			var pushErr error
 			resB, pushErr = syncB.Push(ctx, false, nil)
@@ -1566,6 +1587,11 @@ func TestVectorPushSequentialHandoffAndMidExportOwnershipTransfer(t *testing.T) 
 		_, err = syncA.PushWithOptions(ctx, storage.PushOptions{FullVectors: true}, nil)
 		require.NoError(t, err)
 		require.True(t, transferred)
+		runAfterVal, runAfterVer, runAfterFound, err := readMetadataKey(ctx, conn, runKey)
+		require.NoError(t, err)
+		assert.Equal(t, runBeforeFound, runAfterFound, "incremental ownership transfer must leave A's full_push_run unchanged")
+		assert.Equal(t, runBeforeVal, runAfterVal)
+		assert.Equal(t, runBeforeVer, runAfterVer)
 		require.GreaterOrEqual(t, resB.SessionsPushed, 1, "winner B must claim and push fixtureAlphaID")
 		require.GreaterOrEqual(t, resB.Vectors.SessionsPushed, 1, "winner B must publish its vectors")
 		assert.Equal(t, 1, chtest.Count(t, conn, "sessions", "id = ? AND source_archive_id = ?", fixtureAlphaID, syncB.archiveID),
@@ -1651,8 +1677,10 @@ func TestVectorPushGenerationScopedDeletionAndForeignStateCleanup(t *testing.T) 
 		require.NoError(t, err)
 		assert.Greater(t, res1.Errors, 0, "future-dated stale vector rows must fail retryably instead of leaving residue behind")
 
-		// Next push by a brand-new B pusher loads the persisted floor above
+		// Next push by a brand-new B pusher after clearing the in-memory version
+		// floor (simulating a process restart) loads the persisted floor above
 		// futureVer and cleans up both A's stale state and stale documents.
+		archiveVersionFloors.Delete(syncB.versionFloorMapKey())
 		syncB2 := newTestSync(t, localB, target, storage.PusherOptions{Projects: []string{"alpha"}})
 		res2, err := syncB2.Push(ctx, false, nil)
 		require.NoError(t, err)
@@ -1734,4 +1762,190 @@ func TestVectorPushSupersessionProtectsNewerVectors(t *testing.T) {
 			assert.Equal(t, "alpha-v3-winner", hash)
 		})
 	}
+}
+
+func TestVectorPushIdenticalConcurrentUploadDoesNotReuseUncommittedRows(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	conn := chtest.Open(t, target.URL, target.Database)
+
+	// Seed v1 vectors for fixtureAlphaID.
+	src := newFixtureVectorSource()
+	base := newTestSync(t, local, target, storage.PusherOptions{VectorSource: src})
+	_, err := base.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	// Add a new document and run two overlapping incremental vector pushes with
+	// IDENTICAL input: the newer push runs while the older push is paused at
+	// afterVectorInsert. The newer push must not drop/reuse the older push's
+	// uncommitted rows, so when the older push retracts its push_version, the
+	// newer push's document and chunk survive.
+	newDoc := vdoc(fixtureAlphaID, fixtureDocKey(fixtureAlphaID, "added"), 2, "identical concurrent doc", "h-added", vecBeta0)
+	src.docs[fixtureAlphaID] = append(slices.Clone(src.docs[fixtureAlphaID]), newDoc)
+	src.hashes[fixtureAlphaID] = "alpha-v2-identical"
+
+	triggered := false
+	older := newTestSync(t, local, target, storage.PusherOptions{VectorSource: src})
+	older.hooks = &pushHooks{
+		afterVectorInsert: func(sessionIDs []string) error {
+			if triggered {
+				return nil
+			}
+			triggered = true
+			newer := newTestSync(t, local, target, storage.PusherOptions{VectorSource: src})
+			_, err := newer.Push(ctx, false, nil)
+			return err
+		},
+	}
+
+	res, err := older.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.True(t, triggered)
+	assert.True(t, res.Vectors.Skipped)
+
+	assert.Equal(t, 1, chtest.Count(t, conn, "vector_documents", "session_id = ? AND doc_key = ?", fixtureAlphaID, newDoc.DocKey),
+		"retracting older uncommitted upload must not delete newer push's identical document")
+	assert.Equal(t, 1, chtest.Count(t, conn, "vector_chunks", "session_id = ? AND doc_key = ?", fixtureAlphaID, newDoc.DocKey),
+		"retracting older uncommitted upload must not delete newer push's identical chunk")
+
+	// Subsequent reconciliation reports unchanged and keeps the document intact.
+	resIdle, err := newTestSync(t, local, target, storage.PusherOptions{VectorSource: src}).Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Zero(t, resIdle.Vectors.SessionsPushed)
+	assert.Equal(t, 1, chtest.Count(t, conn, "vector_documents", "session_id = ? AND doc_key = ?", fixtureAlphaID, newDoc.DocKey))
+}
+
+func TestVectorPushConcurrentEvictionAndUploadRaces(t *testing.T) {
+	t.Parallel()
+
+	t.Run("eviction during older export beforeVectorFlush blocks stale restoration", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		srcInitial := newFixtureVectorSource()
+		_, err := newTestSync(t, local, target, storage.PusherOptions{VectorSource: srcInitial}).Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.Greater(t, chtest.Count(t, conn, "vector_chunks", "session_id = ?", fixtureAlphaID), 0)
+
+		// Older export observes v1 state and prepares to push v2, but pauses at
+		// beforeVectorFlush while a newer push with empty local vectors evicts
+		// fixtureAlphaID.
+		srcStale := newFixtureVectorSource()
+		srcStale.hashes[fixtureAlphaID] = "alpha-v2-stale"
+		srcStale.docs[fixtureAlphaID] = []storage.VectorPushDoc{
+			vdoc(fixtureAlphaID, fixtureDocKey(fixtureAlphaID, "stale"), 0, "stale restored doc", "h-stale", vecAlpha1),
+		}
+		srcEmpty := newFixtureVectorSource()
+		delete(srcEmpty.hashes, fixtureAlphaID)
+		delete(srcEmpty.docs, fixtureAlphaID)
+
+		triggered := false
+		older := newTestSync(t, local, target, storage.PusherOptions{VectorSource: srcStale})
+		older.hooks = &pushHooks{
+			beforeVectorFlush: func(sessionIDs []string) error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				evictor := newTestSync(t, local, target, storage.PusherOptions{VectorSource: srcEmpty})
+				_, err := evictor.Push(ctx, false, nil)
+				return err
+			},
+		}
+
+		res, err := older.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.True(t, triggered)
+		assert.True(t, res.Vectors.Skipped)
+		assert.Zero(t, chtest.Count(t, conn, "vector_documents", "session_id = ?", fixtureAlphaID),
+			"older export must not restore documents after concurrent eviction removed vector_push_state")
+		assert.Zero(t, chtest.Count(t, conn, "vector_chunks", "session_id = ?", fixtureAlphaID))
+		assert.Zero(t, chtest.Count(t, conn, "vector_push_state", "source_archive_id = ? AND session_id = ?", older.archiveID, fixtureAlphaID))
+	})
+
+	t.Run("newer upload after older eviction delta scan survives eviction", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		local, target := seedFixture(t)
+		conn := chtest.Open(t, target.URL, target.Database)
+
+		srcV1 := newFixtureVectorSource()
+		_, err := newTestSync(t, local, target, storage.PusherOptions{VectorSource: srcV1}).Push(ctx, false, nil)
+		require.NoError(t, err)
+
+		// Older push sees fixtureAlphaID missing locally and queues it for
+		// eviction, pausing at beforeVectorEvict while a newer upload publishes
+		// fresh v2 vectors for fixtureAlphaID.
+		srcEmpty := newFixtureVectorSource()
+		delete(srcEmpty.hashes, fixtureAlphaID)
+		delete(srcEmpty.docs, fixtureAlphaID)
+
+		srcV2 := newFixtureVectorSource()
+		srcV2.hashes[fixtureAlphaID] = "alpha-v2-rebuilt"
+		srcV2.docs[fixtureAlphaID] = []storage.VectorPushDoc{
+			vdoc(fixtureAlphaID, fixtureDocKey(fixtureAlphaID, "rebuilt"), 0, "rebuilt vector doc", "h-rebuilt", vecBeta0),
+		}
+
+		triggered := false
+		older := newTestSync(t, local, target, storage.PusherOptions{VectorSource: srcEmpty})
+		older.hooks = &pushHooks{
+			beforeVectorEvict: func(sessionIDs []string) error {
+				if triggered {
+					return nil
+				}
+				triggered = true
+				newer := newTestSync(t, local, target, storage.PusherOptions{VectorSource: srcV2})
+				_, err := newer.Push(ctx, false, nil)
+				return err
+			},
+		}
+
+		res, err := older.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.True(t, triggered)
+		assert.True(t, res.Vectors.Skipped)
+		assert.Equal(t, 1, chtest.Count(t, conn, "vector_documents", "session_id = ? AND content = ?", fixtureAlphaID, "rebuilt vector doc"),
+			"stale eviction must not delete documents written by a newer upload")
+		assert.Equal(t, 1, chtest.Count(t, conn, "vector_chunks", "session_id = ?", fixtureAlphaID),
+			"stale eviction must not delete chunks written by a newer upload")
+		var hash string
+		require.NoError(t, conn.QueryRowContext(ctx,
+			"SELECT doc_agg_hash FROM vector_push_state FINAL WHERE source_archive_id = ? AND generation_fingerprint = ? AND session_id = ?",
+			older.archiveID, vectorFixtureFP, fixtureAlphaID,
+		).Scan(&hash))
+		assert.Equal(t, "alpha-v2-rebuilt", hash)
+	})
+}
+
+func TestUsageOnlyCleanupDeletesDocumentsDespiteStaleForeignOtherGenState(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	conn := chtest.Open(t, target.URL, target.Database)
+
+	src := newFixtureVectorSource()
+	s := newTestSync(t, local, target, storage.PusherOptions{VectorSource: src})
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Greater(t, chtest.Count(t, conn, "vector_documents", "session_id IN (?, ?)", fixtureAlphaID, fixtureBetaID), 0)
+
+	// Seed stale foreign vector_push_state rows for another generation with NO
+	// surviving chunks while this archive still owns both sessions.
+	require.NoError(t, insertRows(ctx, conn, "vector_push_state", [][]any{
+		{"archive-stale-other", "fp-other-gen", fixtureAlphaID, "other-a", uint64(1)},
+		{"archive-stale-other", "fp-other-gen", fixtureBetaID, "other-b", uint64(1)},
+	}))
+
+	// Switch the local archive to usage-only storage and push.
+	local.SetArchiveContent(config.ArchiveContentUsage)
+	sUsage := newTestSync(t, local, target, storage.PusherOptions{VectorSource: src})
+	_, err = sUsage.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	assert.Zero(t, chtest.Count(t, conn, "vector_chunks", "session_id IN (?, ?)", fixtureAlphaID, fixtureBetaID))
+	assert.Zero(t, chtest.Count(t, conn, "vector_documents", "session_id IN (?, ?)", fixtureAlphaID, fixtureBetaID),
+		"usage-only cleanup must delete owned vector_documents with zero surviving chunks despite stale foreign other-generation state")
 }
