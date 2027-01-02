@@ -236,6 +236,49 @@ func TestGrokRecoveredHistory(t *testing.T) {
 	}
 }
 
+func TestGrokUsageOnlySyntheticTurnIdentityReconcilesOnCompaction(t *testing.T) {
+	t.Parallel()
+	const sid = "grok:migrated-usage-only"
+	// Legacy Grok 1.x undated reply received a synthetic usage-turn identity
+	// when imported under usage-only storage.
+	legacyMsgs := db.PrepareUsageTurnIdentities([]db.Message{
+		{SessionID: sid, Ordinal: 0, Role: "user", Content: "early prompt"},
+		{SessionID: sid, Ordinal: 1, Role: "assistant", Content: "early reply", Model: "grok-4"},
+	}, sid, "test-salt")
+	require.True(t, db.IsUsageTurnIdentity(legacyMsgs[1].SourceUUID))
+	priorMsgs := db.UsageOnlyMessages(legacyMsgs, string(parser.AgentGrok), false)
+	require.Len(t, priorMsgs, 1, "usage-only Grok 1.x stores only the undated assistant row")
+	require.True(t, db.IsUsageTurnIdentity(priorMsgs[0].SourceUUID))
+
+	// Unified Grok 2.x compacted snapshot carries the migrated messages plus
+	// a compaction boundary and a new turn (5 messages total).
+	fresh := []db.Message{
+		{SessionID: sid, Ordinal: 0, Role: "user", Content: "early prompt", SourceUUID: "blob-u1"},
+		{SessionID: sid, Ordinal: 1, Role: "assistant", Content: "early reply", Model: "grok-4", SourceUUID: "blob-a1"},
+		{SessionID: sid, Ordinal: 2, Role: "assistant", Content: "summary", IsCompactBoundary: true, IsSystem: true, SourceUUID: "blob-s1"},
+		{SessionID: sid, Ordinal: 3, Role: "user", Content: "next prompt", SourceUUID: "blob-u2"},
+		{SessionID: sid, Ordinal: 4, Role: "assistant", Content: "next reply", Model: "grok-4", SourceUUID: "blob-a2"},
+	}
+	cand := ingest.Candidate{
+		Parsed: parser.ParseResult{
+			Session: parser.ParsedSession{
+				ID:    sid,
+				Agent: parser.AgentGrok,
+				File:  parser.FileInfo{Path: "/example/meta.json"},
+			},
+		},
+		Messages: fresh,
+	}
+	res, err := ingest.ReconcileProviderHistory(
+		t.Context(),
+		cand,
+		&ingest.PriorSession{Session: db.Session{ID: sid, Agent: string(parser.AgentGrok)}, Messages: priorMsgs},
+		ingest.ContentOptions{ArchiveContent: config.ArchiveContentUsage},
+	)
+	require.NoError(t, err)
+	assert.Len(t, res.Candidate.Messages, 5, "synthetic usage-turn identity must not bypass legacy Grok reconciliation and duplicate the migrated reply")
+}
+
 func TestReconcileProviderHistoryHermesGroupKey(t *testing.T) {
 	tests := []struct {
 		name          string

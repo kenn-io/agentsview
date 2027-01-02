@@ -688,52 +688,101 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 	if len(pins) == 0 {
 		return true
 	}
-	uuidIndices := make(map[string][]int, len(incoming))
+	needsUUID := false
+	needsLegacy := false
+	needsUndatedPrevCtx := false
+	for _, sp := range pins {
+		if sp.messageFound == 0 {
+			continue
+		}
+		if sp.SourceUUID != "" {
+			needsUUID = true
+			continue
+		}
+		if sp.timestamp == "" && sp.content == "" {
+			return false
+		}
+		needsLegacy = true
+		if sp.timestamp == "" {
+			needsUndatedPrevCtx = true
+		}
+	}
+	var uuidIndices map[string][]int
 	type uuidIdentity struct{ uuid, role, content string }
-	uuidIdentIndices := make(map[uuidIdentity][]int)
+	var uuidIdentIndices map[uuidIdentity][]int
+	if needsUUID {
+		uuidIndices = make(map[string][]int, len(incoming))
+		uuidIdentIndices = make(map[uuidIdentity][]int)
+	}
 	type legacyIdentity struct{ role, content, timestamp string }
+	type legacyBypassKey struct{ role, content string }
 	type legacyTimelessIdentity struct{ role, content, prevContext string }
-	legacyIndices := make(map[legacyIdentity][]int)
-	legacyTimelessIndices := make(map[legacyTimelessIdentity][]int)
 	type promptIdentity struct{ text, timestamp string }
 	type promptTimelessIdentity struct{ text, prevContext string }
-	promptIndices := make(map[promptIdentity][]int)
-	promptTimelessIndices := make(map[promptTimelessIdentity][]int)
+	var (
+		legacyIndices         map[legacyIdentity][]int
+		legacyBypassIndices   map[legacyBypassKey][]int
+		legacyTimelessIndices map[legacyTimelessIdentity][]int
+		promptIndices         map[promptIdentity][]int
+		promptBypassIndices   map[string][]int
+		promptTimelessIndices map[promptTimelessIdentity][]int
+	)
+	if needsLegacy {
+		legacyIndices = make(map[legacyIdentity][]int)
+		promptIndices = make(map[promptIdentity][]int)
+		if needsUndatedPrevCtx {
+			legacyBypassIndices = make(map[legacyBypassKey][]int)
+			legacyTimelessIndices = make(map[legacyTimelessIdentity][]int)
+			promptBypassIndices = make(map[string][]int)
+			promptTimelessIndices = make(map[promptTimelessIdentity][]int)
+		}
+	}
 	var prefix strings.Builder
+	seenIDEEnvelope := false
 	for i, m := range incoming {
 		if i > 0 && m.Ordinal <= incoming[i-1].Ordinal {
 			return false
 		}
-		if m.SourceUUID != "" {
+		if uuidIndices != nil && uuidIdentIndices != nil && m.SourceUUID != "" {
 			uuidIndices[m.SourceUUID] = append(uuidIndices[m.SourceUUID], i)
 			k := uuidIdentity{m.SourceUUID, m.Role, m.Content}
 			uuidIdentIndices[k] = append(uuidIdentIndices[k], i)
 		}
-		if !m.IsSystem || m.SourceSubtype == "withdrawn" {
-			prevCtx := prefix.String()
+		if legacyIndices != nil && promptIndices != nil && (!m.IsSystem || m.SourceSubtype == "withdrawn") {
+			bypassPrevCtx := (m.SourceUUID != "" && !IsUsageTurnIdentity(m.SourceUUID)) || seenIDEEnvelope
 			k := legacyIdentity{m.Role, m.Content, m.Timestamp}
 			legacyIndices[k] = append(legacyIndices[k], i)
-			if m.Content != "" {
-				tk := legacyTimelessIdentity{m.Role, m.Content, prevCtx}
+			if legacyTimelessIndices != nil && legacyBypassIndices != nil && m.Content != "" {
+				tk := legacyTimelessIdentity{m.Role, m.Content, prefix.String()}
 				legacyTimelessIndices[tk] = append(legacyTimelessIndices[tk], i)
+				if bypassPrevCtx {
+					bk := legacyBypassKey{m.Role, m.Content}
+					legacyBypassIndices[bk] = append(legacyBypassIndices[bk], i)
+				}
 			}
 			if m.Role == "user" {
 				pt := promptPinText(m.Content)
 				promptIndices[promptIdentity{pt, m.Timestamp}] = append(
 					promptIndices[promptIdentity{pt, m.Timestamp}], i,
 				)
-				if m.Content != "" {
-					promptTimelessIndices[promptTimelessIdentity{pt, prevCtx}] = append(
-						promptTimelessIndices[promptTimelessIdentity{pt, prevCtx}], i,
+				if promptTimelessIndices != nil && promptBypassIndices != nil {
+					promptTimelessIndices[promptTimelessIdentity{pt, prefix.String()}] = append(
+						promptTimelessIndices[promptTimelessIdentity{pt, prefix.String()}], i,
 					)
+					if bypassPrevCtx {
+						promptBypassIndices[pt] = append(promptBypassIndices[pt], i)
+					}
 				}
 			}
-			if m.Role == "user" || m.Role == "assistant" {
+			if needsUndatedPrevCtx && (m.Role == "user" || m.Role == "assistant") {
 				if prefix.Len() > 0 {
 					prefix.WriteByte('\x1e')
 				}
 				fmt.Fprintf(&prefix, "%s:%d:%s", m.Role, utf8.RuneCountInString(m.Content), m.Content)
 			}
+		}
+		if m.IsSystem && (m.SourceSubtype == "ide_opened_file" || m.SourceSubtype == "ide_selection") {
+			seenIDEEnvelope = true
 		}
 	}
 	claimed := make(map[int]bool, len(pins))
@@ -757,16 +806,19 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 		case sp.timestamp == "" && sp.content == "":
 			return false
 		case sp.promptIdentityCount > 0 && !hasPromptImages(sp.content):
-			// RestoreLegacyPinByRankTx matches image-free user prompts by
-			// promptPinText (which strips leading user image lines and legacy
-			// Codex wrappers) and timestamp (or preceding turn context when
-			// undated), so an image-bearing prompt with the same text or a
-			// mismatched timestamp/turn drops the pin.
+			// Match RestoreLegacyPinByRankTx identically: dated prompts match
+			// by normalized text and timestamp; undated prompts try strict
+			// prev_ctx first, falling back only to rows that gained a native
+			// provider UUID or follow an IDE envelope split.
+			pt := promptPinText(sp.content)
 			var idxs []int
 			if sp.timestamp != "" {
-				idxs = promptIndices[promptIdentity{promptPinText(sp.content), sp.timestamp}]
+				idxs = promptIndices[promptIdentity{pt, sp.timestamp}]
 			} else {
-				idxs = promptTimelessIndices[promptTimelessIdentity{promptPinText(sp.content), sp.prevContext}]
+				idxs = promptTimelessIndices[promptTimelessIdentity{pt, sp.prevContext}]
+				if len(idxs) != sp.promptIdentityCount {
+					idxs = promptBypassIndices[pt]
+				}
 			}
 			if sp.promptIdentityRank >= 1 && sp.promptIdentityRank <= sp.promptIdentityCount &&
 				len(idxs) == sp.promptIdentityCount {
@@ -780,6 +832,9 @@ func allPinsWillSurvive(pins []savedPin, incoming []Message) bool {
 					idxs = legacyIndices[legacyIdentity{sp.Role, sp.content, sp.timestamp}]
 				} else {
 					idxs = legacyTimelessIndices[legacyTimelessIdentity{sp.Role, sp.content, sp.prevContext}]
+					if len(idxs) != sp.legacyIdentityCount {
+						idxs = legacyBypassIndices[legacyBypassKey{sp.Role, sp.content}]
+					}
 				}
 				if len(idxs) == sp.legacyIdentityCount {
 					target = idxs[sp.LegacyIdentityRank-1]

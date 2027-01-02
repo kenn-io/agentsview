@@ -356,6 +356,7 @@ func (w *Writer) writeBatchWithResolver(
 				DataVersion:                  dataVersionForWrite(pw),
 				ReplaceMessages:              replaceMessages,
 				ReplaceIfStale:               true,
+				RejectMessageCountDecrease:   pw.Sess.Agent == parser.AgentGptme && pw.Sess.MalformedLines > 0,
 				CompleteStoredRows:           revisesEarlierMessages(pw.Sess.Agent),
 				KeepTrashedCopyOnlyOnPinLoss: true,
 				Checkpoint:                   checkpoint,

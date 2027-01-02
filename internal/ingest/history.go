@@ -342,7 +342,10 @@ func reconcileGrokAgentHostTranscript(
 	byID := make(map[string]int, cut)
 	type textKey struct{ role, content string }
 	byText := make(map[textKey][]int)
-	legacy := !options.ArchiveContent.UsageOnly() && slices.ContainsFunc(prefix, func(m db.Message) bool { return m.SourceUUID == "" })
+	isLegacyGrokRow := func(m db.Message) bool {
+		return m.SourceUUID == "" || db.IsUsageTurnIdentity(m.SourceUUID)
+	}
+	legacy := !options.ArchiveContent.UsageOnly() && slices.ContainsFunc(prefix, isLegacyGrokRow)
 	// Match the stored rendering (which may omit tool arguments), but
 	// keep the original rows for ingestion and pin restoration.
 	match, stored := fresh[:cut], prefix
@@ -364,8 +367,9 @@ func reconcileGrokAgentHostTranscript(
 	next := 0
 	for i := range stored {
 		old := prefix[i]
+		oldIsLegacy := isLegacyGrokRow(old)
 		at, found := byID[old.SourceUUID]
-		if old.SourceUUID == "" {
+		if oldIsLegacy {
 			if options.ArchiveContent.UsageOnly() && cut > 0 {
 				continue // 1.x usage rows have neither text nor identity.
 			}
@@ -381,7 +385,7 @@ func reconcileGrokAgentHostTranscript(
 			}
 		}
 		if found && at >= next {
-			if old.SourceUUID == "" && !old.IsSystem {
+			if oldIsLegacy && !old.IsSystem {
 				db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
 				if old.Content != stored[i].Content {
 					fresh[at].PriorContent = old.Content

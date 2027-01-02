@@ -3249,6 +3249,12 @@ func SavePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 func RestorePinsTx(
 	tx transactionQueries, sessionID string, pins []savedPin,
 ) error {
+	return restorePinsTx(tx, sessionID, pins, false)
+}
+
+func restorePinsTx(
+	tx transactionQueries, sessionID string, pins []savedPin, unchangedSource bool,
+) error {
 	// Re-attach saved pins only when the old and new message identities
 	// are both unambiguous. A unique source_uuid may move to another
 	// ordinal. Duplicate UUIDs and legacy UUID-less rows must retain
@@ -3256,19 +3262,30 @@ func RestorePinsTx(
 	// identity group. A legacy UUID-less row may gain a provider UUID
 	// while retaining that fallback identity. Otherwise the pin is
 	// dropped rather than duplicated or attached to an unrelated
-	// message.
+	// message. When the source file hash is byte-for-byte unchanged
+	// (e.g., a parser timezone upgrade or storage policy switch), fall
+	// back to the same (ordinal, role) row for any pin that strict
+	// identity matching missed.
 	for _, sp := range pins {
 		if sp.messageFound == 0 {
 			continue
 		}
-		var err error
+		var (
+			restored int64
+			err      error
+		)
 		if sp.SourceUUID != "" {
-			err = restorePinBySourceUUIDTx(tx, sessionID, sp)
+			restored, err = restorePinBySourceUUIDTx(tx, sessionID, sp)
 		} else {
-			err = RestoreLegacyPinByRankTx(tx, sessionID, sp)
+			restored, err = restoreLegacyPinByRankTx(tx, sessionID, sp)
 		}
 		if err != nil {
 			return err
+		}
+		if restored == 0 && unchangedSource {
+			if err := restoreUnchangedSourcePinTx(tx, sessionID, sp); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -3276,7 +3293,7 @@ func RestorePinsTx(
 
 func restorePinBySourceUUIDTx(
 	tx transactionQueries, sessionID string, sp savedPin,
-) error {
+) (int64, error) {
 	if sp.sourceUUIDCount == 1 {
 		res, err := tx.Exec(`
 			INSERT OR IGNORE INTO pinned_messages
@@ -3294,20 +3311,20 @@ func restorePinBySourceUUIDTx(
 			sessionID, sp.SourceUUID,
 		)
 		if err != nil {
-			return fmt.Errorf(
+			return 0, fmt.Errorf(
 				"restoring unique pin uuid=%s: %w",
 				sp.SourceUUID, err,
 			)
 		}
 		n, err := res.RowsAffected()
 		if err != nil {
-			return fmt.Errorf(
+			return 0, fmt.Errorf(
 				"checking restored pin uuid=%s: %w",
 				sp.SourceUUID, err,
 			)
 		}
 		if n > 0 {
-			return nil
+			return n, nil
 		}
 	}
 	// Identical (uuid, role, content) rows are distinguishable only by
@@ -3318,7 +3335,7 @@ func restorePinBySourceUUIDTx(
 	// different count means duplicates were inserted or removed and
 	// the rank no longer identifies an occurrence, so the pin is
 	// dropped instead.
-	if _, err := tx.Exec(`
+	res, err := tx.Exec(`
 		INSERT OR IGNORE INTO pinned_messages
 			(session_id, message_id, ordinal, note, created_at)
 		SELECT ?, m.id, m.ordinal, ?, ?
@@ -3346,13 +3363,18 @@ func restorePinBySourceUUIDTx(
 		sessionID, sp.note, sp.createdAt, sessionID,
 		sp.SourceUUID, sp.Role, sp.content,
 		sp.sourceIdentityCount, sp.sourceIdentityRank,
-	); err != nil {
-		return fmt.Errorf(
+	)
+	if err != nil {
+		return 0, fmt.Errorf(
 			"restoring ambiguous pin uuid=%s ord=%d: %w",
 			sp.SourceUUID, sp.ordinal, err,
 		)
 	}
-	return nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("checking ambiguous restored pin uuid=%s ord=%d: %w", sp.SourceUUID, sp.ordinal, err)
+	}
+	return n, nil
 }
 
 // RestoreLegacyPinByRankTx re-attaches a UUID-less pin to the
@@ -3374,22 +3396,65 @@ func restorePinBySourceUUIDTx(
 func RestoreLegacyPinByRankTx(
 	tx transactionQueries, sessionID string, sp savedPin,
 ) error {
+	_, err := restoreLegacyPinByRankTx(tx, sessionID, sp)
+	return err
+}
+
+func restoreLegacyPinByRankTx(
+	tx transactionQueries, sessionID string, sp savedPin,
+) (int64, error) {
 	// A UUID-less row with neither a timestamp nor text (for example an
 	// undated usage-only assistant row) carries no durable identity across
 	// rewrites or rebuilds.
 	if sp.timestamp == "" && sp.content == "" {
-		return nil
+		return 0, nil
 	}
+	n, err := restoreLegacyPinByRankModeTx(tx, sessionID, sp, false)
+	if err != nil || n > 0 || sp.timestamp != "" {
+		return n, err
+	}
+	// If strict preceding-context matching missed an undated legacy pin, allow
+	// a fallback only for rows that gained a genuine provider UUID or follow an
+	// IDE envelope split (which rewrites the preceding visible prompt).
+	return restoreLegacyPinByRankModeTx(tx, sessionID, sp, true)
+}
+
+func restoreLegacyPinByRankModeTx(
+	tx transactionQueries, sessionID string, sp savedPin, allowBypass bool,
+) (int64, error) {
 	mPrev := LegacyPrevContextSQL("messages", "m", ordinaryMessageSQL)
 	liPrev := LegacyPrevContextSQL("messages", "legacy_identity", ordinaryMessageSQL)
 	lrPrev := LegacyPrevContextSQL("messages", "legacy_rank", ordinaryMessageSQL)
-	gainedNativeIdentity := func(alias string) string {
-		return `(COALESCE(` + alias + `.timestamp, '') != '' OR (COALESCE(` + alias + `.source_uuid, '') != '' AND ` + alias + `.source_uuid NOT LIKE '` + UsageTurnIdentityPrefix + `%'))`
+	prevGuard := func(alias, prevExpr string) string {
+		if !allowBypass {
+			return `(? != '' OR ` + prevExpr + ` = ?)`
+		}
+		return `(? != '' OR ((COALESCE(` + alias + `.source_uuid, '') != '' AND ` + alias + `.source_uuid NOT LIKE '` + UsageTurnIdentityPrefix + `%') OR EXISTS (SELECT 1 FROM messages env WHERE env.session_id = ` + alias + `.session_id AND env.ordinal < ` + alias + `.ordinal AND env.is_system = 1 AND env.source_subtype IN ('ide_opened_file', 'ide_selection'))))`
 	}
 	if _, images := parser.SplitUserImageLines(sp.content); sp.promptIdentityCount > 0 && images == "" {
-		_, err := tx.Exec(`
+		var matchArgs []any
+		matchCond := prevGuard("prompts", "prev_ctx")
+		attachedCond := prevGuard("p", "p.prev_ctx")
+		if allowBypass {
+			matchArgs = []any{
+				sp.timestamp, sessionID,
+				promptPinText(sp.content), sp.timestamp, sp.timestamp, sp.timestamp,
+				sessionID, sp.content, sp.timestamp, sp.timestamp, sp.timestamp, sp.timestamp,
+				sessionID, sp.note, sp.createdAt, sp.promptIdentityCount, sp.promptIdentityRank,
+				sessionID, sp.note, sp.createdAt, sp.legacyIdentityCount, sp.LegacyIdentityRank,
+			}
+		} else {
+			matchArgs = []any{
+				sp.timestamp, sessionID,
+				promptPinText(sp.content), sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext,
+				sessionID, sp.content, sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext, sp.timestamp,
+				sessionID, sp.note, sp.createdAt, sp.promptIdentityCount, sp.promptIdentityRank,
+				sessionID, sp.note, sp.createdAt, sp.legacyIdentityCount, sp.LegacyIdentityRank,
+			}
+		}
+		res, err := tx.Exec(`
 			WITH prompts AS (
-				SELECT m.id, m.ordinal, m.timestamp, m.source_uuid, m.content, agentsview_prompt_pin_text(m.content) AS text,
+				SELECT m.id, m.session_id, m.ordinal, m.timestamp, m.source_uuid, m.content, agentsview_prompt_pin_text(m.content) AS text,
 					CASE WHEN ? = '' THEN `+mPrev+` ELSE '' END AS prev_ctx
 				FROM messages m WHERE m.session_id = ? AND m.role = 'user' AND (m.is_system = 0 OR m.source_subtype = 'withdrawn')
 			), matching AS (
@@ -3397,7 +3462,7 @@ func RestoreLegacyPinByRankTx(
 				FROM prompts
 				WHERE text = ?
 					AND (? = '' OR COALESCE(timestamp, '') = ?)
-					AND (? != '' OR `+gainedNativeIdentity("prompts")+` OR prev_ctx = ?)
+					AND `+matchCond+`
 			), attached AS (
 				SELECT p.id, p.ordinal, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY p.ordinal) AS rank, s.agent = 'qwen' AND a.content != '' AS exact
 				FROM prompts p JOIN messages a ON a.session_id = ? AND a.ordinal = p.ordinal + 1
@@ -3405,24 +3470,40 @@ func RestoreLegacyPinByRankTx(
 				WHERE NOT EXISTS (SELECT 1 FROM matching)
 					AND s.agent IN ('gemini', 'qwen', 'codex')
 					AND a.role = 'tool' AND a.source_subtype = 'tool_result'
-					AND CASE WHEN exact THEN p.content || char(10) || a.content = ? AND (? = '' OR COALESCE(p.timestamp, '') = ?) AND (? != '' OR `+gainedNativeIdentity("p")+` OR p.prev_ctx = ?) ELSE p.timestamp != '' AND p.timestamp = ? END
+					AND CASE WHEN exact THEN p.content || char(10) || a.content = ? AND (? = '' OR COALESCE(p.timestamp, '') = ?) AND `+attachedCond+` ELSE p.timestamp != '' AND p.timestamp = ? END
 			)
 			INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
 			SELECT ?, id, ordinal, ?, ? FROM matching WHERE size = ? AND rank = ?
 			UNION ALL
 			SELECT ?, id, ordinal, ?, ? FROM attached WHERE size = IIF(exact, ?, 1) AND rank = IIF(exact, ?, 1)`,
-			sp.timestamp, sessionID,
-			promptPinText(sp.content), sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext,
-			sessionID, sp.content, sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext, sp.timestamp,
-			sessionID, sp.note, sp.createdAt, sp.promptIdentityCount, sp.promptIdentityRank,
-			sessionID, sp.note, sp.createdAt, sp.legacyIdentityCount, sp.LegacyIdentityRank,
+			matchArgs...,
 		)
 		if err != nil {
-			return fmt.Errorf("restoring prompt pin ord=%d: %w", sp.ordinal, err)
+			return 0, fmt.Errorf("restoring prompt pin ord=%d: %w", sp.ordinal, err)
 		}
-		return nil
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("checking restored prompt pin ord=%d: %w", sp.ordinal, err)
+		}
+		return n, nil
 	}
-	_, err := tx.Exec(`
+	var legacyArgs []any
+	if allowBypass {
+		legacyArgs = []any{
+			sessionID, sp.note, sp.createdAt, sessionID,
+			sp.ordinary, sp.Role, sp.content, sp.timestamp, sp.timestamp, sp.timestamp,
+			sp.timestamp, sp.timestamp, sp.timestamp, sp.ordinary, sp.legacyIdentityCount,
+			sp.timestamp, sp.timestamp, sp.timestamp, sp.ordinary, sp.LegacyIdentityRank,
+		}
+	} else {
+		legacyArgs = []any{
+			sessionID, sp.note, sp.createdAt, sessionID,
+			sp.ordinary, sp.Role, sp.content, sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext,
+			sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext, sp.ordinary, sp.legacyIdentityCount,
+			sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext, sp.ordinary, sp.LegacyIdentityRank,
+		}
+	}
+	res, err := tx.Exec(`
 		INSERT OR IGNORE INTO pinned_messages
 			(session_id, message_id, ordinal, note, created_at)
 		SELECT ?, m.id, m.ordinal, ?, ?
@@ -3431,7 +3512,7 @@ func RestoreLegacyPinByRankTx(
 			AND (m.is_system = 0 OR m.source_subtype = 'withdrawn') = ?
 			AND m.role = ? AND m.content = ?
 			AND (? = '' OR COALESCE(m.timestamp, '') = ?)
-			AND (? != '' OR `+gainedNativeIdentity("m")+` OR `+mPrev+` = ?)
+			AND `+prevGuard("m", mPrev)+`
 			AND (
 				SELECT COUNT(*)
 				FROM messages legacy_identity
@@ -3439,7 +3520,7 @@ func RestoreLegacyPinByRankTx(
 					AND legacy_identity.role = m.role
 					AND legacy_identity.content = m.content
 					AND (? = '' OR COALESCE(legacy_identity.timestamp, '') = ?)
-					AND (? != '' OR `+gainedNativeIdentity("m")+` OR `+liPrev+` = ?)
+					AND `+prevGuard("legacy_identity", liPrev)+`
 					AND (legacy_identity.is_system = 0 OR legacy_identity.source_subtype = 'withdrawn') = ?
 			) = ?
 			AND (
@@ -3449,19 +3530,44 @@ func RestoreLegacyPinByRankTx(
 					AND legacy_rank.role = m.role
 					AND legacy_rank.content = m.content
 					AND (? = '' OR COALESCE(legacy_rank.timestamp, '') = ?)
-					AND (? != '' OR `+gainedNativeIdentity("m")+` OR `+lrPrev+` = ?)
+					AND `+prevGuard("legacy_rank", lrPrev)+`
 					AND (legacy_rank.is_system = 0 OR legacy_rank.source_subtype = 'withdrawn') = ?
 					AND legacy_rank.ordinal <= m.ordinal
 			) = ?`,
-		sessionID, sp.note, sp.createdAt, sessionID,
-		sp.ordinary, sp.Role, sp.content, sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext,
-		sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext, sp.ordinary, sp.legacyIdentityCount,
-		sp.timestamp, sp.timestamp, sp.timestamp, sp.prevContext, sp.ordinary, sp.LegacyIdentityRank,
+		legacyArgs...,
 	)
 	if err != nil {
-		return fmt.Errorf(
+		return 0, fmt.Errorf(
 			"restoring legacy pin ord=%d: %w", sp.ordinal, err,
 		)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("checking restored legacy pin ord=%d: %w", sp.ordinal, err)
+	}
+	return n, nil
+}
+
+// restoreUnchangedSourcePinTx re-attaches a pin that strict identity matching
+// missed when the source file hash is byte-for-byte unchanged (for example a
+// parser timezone fix like gptme v261->262 or switching full-text to usage-only).
+func restoreUnchangedSourcePinTx(
+	tx transactionQueries, sessionID string, sp savedPin,
+) error {
+	if _, err := tx.Exec(`
+		INSERT OR IGNORE INTO pinned_messages
+			(session_id, message_id, ordinal, note, created_at)
+		SELECT ?, m.id, m.ordinal, ?, ?
+		FROM messages m
+		WHERE m.session_id = ?
+			AND m.ordinal = ?
+			AND m.role = ?
+			AND (m.content = ? OR m.content = '')
+			AND (m.is_system = 0 OR m.source_subtype = 'withdrawn') = ?`,
+		sessionID, sp.note, sp.createdAt,
+		sessionID, sp.ordinal, sp.Role, sp.content, sp.ordinary,
+	); err != nil {
+		return fmt.Errorf("restoring unchanged-source pin ord=%d: %w", sp.ordinal, err)
 	}
 	return nil
 }

@@ -37,14 +37,15 @@ func (p *gptmeProvider) parseSession(
 	sessionID := "gptme:" + sessionName
 
 	var (
-		messages     []parser.ParsedMessage
-		events       []parser.ParsedUsageEvent
-		startedAt    time.Time
-		endedAt      time.Time
-		ordinal      int
-		userCount    int
-		firstMsg     string
-		currentModel string
+		messages       []parser.ParsedMessage
+		events         []parser.ParsedUsageEvent
+		startedAt      time.Time
+		endedAt        time.Time
+		ordinal        int
+		userCount      int
+		malformedLines int
+		firstMsg       string
+		currentModel   string
 	)
 
 	for {
@@ -53,6 +54,7 @@ func (p *gptmeProvider) parseSession(
 			break
 		}
 		if !gjson.Valid(line) {
+			malformedLines++
 			continue
 		}
 
@@ -153,7 +155,7 @@ func (p *gptmeProvider) parseSession(
 	}
 
 	sess := &parser.ParsedSession{
-		MalformedLines:   lr.SkippedLines(),
+		MalformedLines:   lr.SkippedLines() + malformedLines,
 		ID:               sessionID,
 		Project:          project,
 		Machine:          machine,

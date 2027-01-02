@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hash"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,24 +55,63 @@ func UsageRepositoryTouchKey(id, sessionID, salt string) string {
 	return fmt.Sprintf("%s%x", RepositoryTouchKeyPrefix, hash.Sum(nil))
 }
 
-// UsageTurnIdentityKey derives an opaque, archive-scoped HMAC key from an
-// undated, UUID-less message's full preceding conversation prefix, role, and
-// content so usage-only archives can preserve pins across unchanged rebuilds
-// and appended turns without storing text or migrating pins onto replaced turns.
-func UsageTurnIdentityKey(sessionID, prevContext, role, content, salt string) string {
+// IsUsageTurnIdentity reports whether uuid is an archive-scoped synthetic turn
+// identity minted for an undated, UUID-less usage-only message.
+func IsUsageTurnIdentity(uuid string) bool {
+	return strings.HasPrefix(uuid, UsageTurnIdentityPrefix)
+}
+
+type usageTurnPrefixHasher struct {
+	h     hash.Hash
+	count int
+}
+
+func newUsageTurnPrefixHasher() usageTurnPrefixHasher {
+	return usageTurnPrefixHasher{h: sha256.New()}
+}
+
+func (p *usageTurnPrefixHasher) Reset() {
+	p.h.Reset()
+	p.count = 0
+}
+
+func (p *usageTurnPrefixHasher) Digest() [sha256.Size]byte {
+	var sum [sha256.Size]byte
+	p.h.Sum(sum[:0])
+	return sum
+}
+
+func (p *usageTurnPrefixHasher) Append(role, content string) {
+	if p.count > 0 {
+		_, _ = p.h.Write([]byte{'\x1e'})
+	}
+	_, _ = p.h.Write([]byte(role))
+	_, _ = p.h.Write([]byte{':'})
+	var lenBuf [20]byte
+	_, _ = p.h.Write(strconv.AppendInt(lenBuf[:0], int64(len(content)), 10))
+	_, _ = p.h.Write([]byte{':'})
+	_, _ = p.h.Write([]byte(content))
+	p.count++
+}
+
+// UsageTurnIdentityKeyFromPrefix derives an opaque, archive-scoped HMAC key
+// from a running prefix digest and the current undated, UUID-less turn so
+// usage-only archives can preserve pins across unchanged rebuilds and appended
+// turns in linear time without storing text or migrating pins onto replaced turns.
+func UsageTurnIdentityKeyFromPrefix(sessionID string, prefixDigest [sha256.Size]byte, role, content, salt string) string {
 	if salt == "" || content == "" {
 		return ""
 	}
-	hash := hmac.New(sha256.New, []byte(salt))
-	hash.Write([]byte("usage-turn\x00"))
-	hash.Write([]byte(sessionID))
-	hash.Write([]byte{0})
-	hash.Write([]byte(prevContext))
-	hash.Write([]byte{0})
-	hash.Write([]byte(role))
-	hash.Write([]byte{0})
-	hash.Write([]byte(content))
-	return fmt.Sprintf("%s%x", UsageTurnIdentityPrefix, hash.Sum(nil))
+	mac := hmac.New(sha256.New, []byte(salt))
+	mac.Write([]byte("usage-turn-v2\x00"))
+	mac.Write([]byte(sessionID))
+	mac.Write([]byte{0})
+	mac.Write(prefixDigest[:])
+	mac.Write([]byte{0})
+	mac.Write([]byte(role))
+	mac.Write([]byte{0})
+	mac.Write([]byte(content))
+	return fmt.Sprintf("%s%x", UsageTurnIdentityPrefix, mac.Sum(nil))
 }
 
 // PrepareUsageTurnIdentities returns messages with opaque archive-scoped turn
@@ -93,7 +133,7 @@ func PrepareUsageTurnIdentities(messages []Message, sessionID, salt string) []Me
 		return messages
 	}
 	out := slices.Clone(messages)
-	var prefix strings.Builder
+	prefix := newUsageTurnPrefixHasher()
 	for i := range out {
 		m := &out[i]
 		ordinary := !m.IsSystem || m.SourceSubtype == parser.SourceSubtypeWithdrawn
@@ -102,16 +142,9 @@ func PrepareUsageTurnIdentities(messages []Message, sessionID, salt string) []Me
 		}
 		if m.Role == "assistant" && m.SourceUUID == "" && m.Timestamp == "" && m.Content != "" {
 			sid := cmp.Or(sessionID, m.SessionID)
-			m.SourceUUID = UsageTurnIdentityKey(sid, prefix.String(), m.Role, m.Content, salt)
+			m.SourceUUID = UsageTurnIdentityKeyFromPrefix(sid, prefix.Digest(), m.Role, m.Content, salt)
 		}
-		if prefix.Len() > 0 {
-			prefix.WriteByte('\x1e')
-		}
-		prefix.WriteString(m.Role)
-		prefix.WriteByte(':')
-		prefix.WriteString(strconv.Itoa(len(m.Content)))
-		prefix.WriteByte(':')
-		prefix.WriteString(m.Content)
+		prefix.Append(m.Role, m.Content)
 	}
 	return out
 }
@@ -546,8 +579,9 @@ func UsageOnlyMessages(messages []Message, agent string, unknownAgent bool) []Me
 	stored := make([]Message, 0, len(messages))
 	for _, message := range messages {
 		// Grok's content-addressed prompt IDs distinguish replayed prompts
-		// from new turns after compaction. Legacy Grok has no blob IDs.
-		grokBlob := agent == string(parser.AgentGrok) && message.SourceUUID != ""
+		// from new turns after compaction. Legacy Grok has no blob IDs, and
+		// synthetic usage-turn identities are not Grok blob IDs.
+		grokBlob := agent == string(parser.AgentGrok) && message.SourceUUID != "" && !IsUsageTurnIdentity(message.SourceUUID)
 		forgeBoundary := agent == string(parser.AgentForge) && message.IsCompactBoundary
 		if projected, ok := usageOnlyMessage(message, keepBoundaries, keepCodexType, grokBlob, forgeBoundary); ok {
 			stored = append(stored, projected)
@@ -1080,7 +1114,7 @@ func prepareCopiedUsageTurnIdentities(
 		return err
 	}
 	var curSession string
-	var prefix strings.Builder
+	prefix := newUsageTurnPrefixHasher()
 	for _, r := range all {
 		if r.sessionID != curSession {
 			curSession = r.sessionID
@@ -1091,19 +1125,12 @@ func prepareCopiedUsageTurnIdentities(
 			continue
 		}
 		if r.role == "assistant" && r.sourceUUID == "" && r.timestamp == "" && r.content != "" {
-			key := UsageTurnIdentityKey(r.sessionID, prefix.String(), r.role, r.content, scope.ArchiveSalt)
+			key := UsageTurnIdentityKeyFromPrefix(r.sessionID, prefix.Digest(), r.role, r.content, scope.ArchiveSalt)
 			if _, err := tx.ExecContext(ctx, `UPDATE messages SET source_uuid=? WHERE id=?`, key, r.id); err != nil {
 				return err
 			}
 		}
-		if prefix.Len() > 0 {
-			prefix.WriteByte('\x1e')
-		}
-		prefix.WriteString(r.role)
-		prefix.WriteByte(':')
-		prefix.WriteString(strconv.Itoa(len(r.content)))
-		prefix.WriteByte(':')
-		prefix.WriteString(r.content)
+		prefix.Append(r.role, r.content)
 	}
 	return nil
 }
@@ -1117,7 +1144,7 @@ func compactCopiedSessionsForUsageTx(
 		agents = append(agents, "'"+string(agent)+"'")
 	}
 	codexSessions := `SELECT id FROM sessions WHERE agent IN (` + strings.Join(agents, ",") + `)`
-	grokBlob := `(source_uuid != '' AND session_id IN (SELECT id FROM sessions WHERE agent = 'grok'))`
+	grokBlob := `(source_uuid != '' AND source_uuid NOT LIKE '` + UsageTurnIdentityPrefix + `%' AND session_id IN (SELECT id FROM sessions WHERE agent = 'grok'))`
 	forgeBoundary := `(is_compact_boundary = 1 AND session_id IN (SELECT id FROM sessions WHERE agent = 'forge'))`
 	boundarySessions := `SELECT id FROM sessions WHERE agent IN ('` + string(parser.AgentClaude) + `','` + string(parser.AgentAntigravityCLI) + `') OR agent IN (` + strings.Join(agents, ",") + `)`
 	if err := prepareCopiedUsageTouches(ctx, tx, inCopied); err != nil {

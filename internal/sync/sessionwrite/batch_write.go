@@ -326,7 +326,9 @@ func shouldReplaceFullParseMessages(
 		pw.Sess.Agent == parser.AgentCommandCode ||
 		// gptme rewrites conversation.jsonl in place on undo and edit, so
 		// appending by ordinal would retain taken-back turns and miss new ones.
-		pw.Sess.Agent == parser.AgentGptme ||
+		// When damaged, incomplete, or oversized lines were skipped, hold off
+		// on full replacement until the complete file parses cleanly.
+		(pw.Sess.Agent == parser.AgentGptme && pw.Sess.MalformedLines == 0) ||
 		// CodeWhale (DeepSeek TUI) writes only the current branch to messages;
 		// compacted history is merged back first by ReconcileProviderHistory,
 		// so full replacement handles both compactions and undos/rewinds.

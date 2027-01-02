@@ -605,8 +605,11 @@ func TestCodeWhaleUsageOnlyPreservesLivePinAcrossUnchangedRebuildAndAppend(t *te
 	_, err := database.PinMessage(ctx, sessionID, before[0].ID, nil)
 	require.NoError(t, err)
 
-	// Unchanged ResyncAll must keep the live pin and create no Trash copy.
-	require.Equal(t, 1, engine.ResyncAll(ctx, nil).Synced)
+	// Unchanged ResyncAll must install cleanly, keep the live pin, and create no Trash copy.
+	firstRebuild := engine.ResyncAll(ctx, nil)
+	require.Equal(t, 1, firstRebuild.Synced)
+	require.Zero(t, firstRebuild.Failed)
+	require.Empty(t, firstRebuild.RebuildRefused)
 	livePins, err := database.ListPinnedMessages(ctx, sessionID, "")
 	require.NoError(t, err)
 	require.Len(t, livePins, 1)
@@ -646,6 +649,101 @@ func TestCodeWhaleUsageOnlyPreservesLivePinAcrossUnchangedRebuildAndAppend(t *te
 	afterLegacy := syncenv.FetchMessages(t, database, sessionID)
 	require.Len(t, afterLegacy, 2)
 	assert.True(t, strings.HasPrefix(afterLegacy[0].SourceUUID, db.UsageTurnIdentityPrefix))
+}
+
+func TestCodeWhaleUndatedPinDoesNotMigrateToDatedUnrelatedReply(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const sessionID = "deepseek-tui:garden"
+	dir := t.TempDir()
+	writeCodeWhaleSession(t, dir,
+		codeWhaleText("user", "Run tests"),
+		codeWhaleText("assistant", "Done."),
+	)
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentDeepSeekTUI: {dir}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	before := syncenv.FetchMessages(t, database, sessionID)
+	require.Len(t, before, 2)
+	note := "tests passed"
+	_, err := database.PinMessage(ctx, sessionID, before[1].ID, &note)
+	require.NoError(t, err)
+
+	// Replace the undated conversation with an unrelated dated conversation
+	// whose reply happens to share the text "Done.".
+	datedUser := codeWhaleText("user", "Write release notes")
+	datedUser["timestamp"] = "2026-10-21T10:00:00Z"
+	datedReply := codeWhaleText("assistant", "Done.")
+	datedReply["timestamp"] = "2026-10-21T10:00:05Z"
+	writeCodeWhaleSession(t, dir, datedUser, datedReply)
+
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	livePins, err := database.ListPinnedMessages(ctx, sessionID, "")
+	require.NoError(t, err)
+	assert.Empty(t, livePins, "gaining a timestamp on an unrelated replacement must not inherit an undated pin")
+
+	trashed, err := database.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, trashed, 1, "original pinned conversation must be preserved in Trash")
+	copyPins, err := database.ListPinnedMessages(ctx, trashed[0].ID, "")
+	require.NoError(t, err)
+	require.Len(t, copyPins, 1)
+	require.NotNil(t, copyPins[0].Note)
+	assert.Equal(t, note, *copyPins[0].Note)
+}
+
+func TestCodeWhalePolicySwitchFullToUsageOnlyPreservesLivePinOnUnchangedRebuild(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const sessionID = "deepseek-tui:garden"
+	dir := t.TempDir()
+	writeCodeWhaleSession(t, dir,
+		codeWhaleText("user", "Run tests"),
+		codeWhaleText("assistant", "Done."),
+	)
+
+	archivePath := filepath.Join(t.TempDir(), "archive.db")
+	fullDB, err := archivedb.Wrap(db.Open(ctx, archivePath))
+	require.NoError(t, err)
+	fullEngine := sync.NewEngine(ctx, fullDB, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentDeepSeekTUI: {dir}},
+		Machine:   "local",
+	})
+	require.Equal(t, 1, fullEngine.SyncAll(ctx, nil).Synced)
+	before := syncenv.FetchMessages(t, fullDB, sessionID)
+	require.Len(t, before, 2)
+	_, err = fullDB.PinMessage(ctx, sessionID, before[1].ID, nil)
+	require.NoError(t, err)
+	fullEngine.Close()
+	require.NoError(t, fullDB.Close())
+
+	// Reopen the archive under usage-only storage and rebuild the unchanged source.
+	usageDB, err := archivedb.Wrap(db.Open(ctx, archivePath))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = usageDB.Close() })
+	usageDB.SetArchiveContent(config.ArchiveContentUsage)
+	usageEngine := sync.NewEngine(ctx, usageDB, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentDeepSeekTUI: {dir}},
+		Machine:   "local",
+	})
+	t.Cleanup(usageEngine.Close)
+
+	res := usageEngine.ResyncAll(ctx, nil)
+	require.Equal(t, 1, res.Synced)
+	require.Empty(t, res.RebuildRefused)
+	livePins, err := usageDB.ListPinnedMessages(ctx, sessionID, "")
+	require.NoError(t, err)
+	require.Len(t, livePins, 1, "unchanged policy switch from full to usage-only must keep the live pin")
+	assert.Equal(t, before[1].Ordinal, livePins[0].Ordinal)
+	trashed, err := usageDB.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, trashed, "unchanged policy switch must not create an unnecessary Trash copy")
 }
 
 func TestOpenCodeRewindRestoreDoesNotInflateAnalyticsTokens(t *testing.T) {
@@ -714,7 +812,13 @@ func TestOpenCodeRewindRestoreDoesNotInflateAnalyticsTokens(t *testing.T) {
 			_, err := database.PinMessage(ctx, sessionID, before[len(before)-1].ID, &note)
 			require.NoError(t, err)
 			if tc.preV100 {
-				_, err = database.Writer().Exec(ctx, `UPDATE messages SET source_uuid = '' WHERE session_id = ?`, sessionID)
+				// Pre-v100 OpenCode rows lacked both source_uuid and the newer
+				// reasoning_tokens field in token_usage JSON.
+				_, err = database.Writer().Exec(ctx, `
+					UPDATE messages
+					SET source_uuid = '',
+						token_usage = REPLACE(token_usage, ',"reasoning_tokens":0', '')
+					WHERE session_id = ?`, sessionID)
 				require.NoError(t, err)
 				_, err = database.Writer().Exec(ctx, `UPDATE sessions SET data_version = 99 WHERE id = ?`, sessionID)
 				require.NoError(t, err)
@@ -767,11 +871,13 @@ func TestGptmeProviderPricedRewindAndEditRestoreDoesNotInflateAnalyticsTokens(t 
 		name           string
 		archiveContent config.ArchiveContent
 		editOnly       bool
+		fromV140       bool
 		wantOutput     int
 	}{
 		{name: "full/rewind", archiveContent: config.ArchiveContentFull, wantOutput: 700},
 		{name: "usage-only/rewind", archiveContent: config.ArchiveContentUsage, wantOutput: 700},
 		{name: "full/edit", archiveContent: config.ArchiveContentFull, editOnly: true, wantOutput: 300},
+		{name: "full/v140-edit", archiveContent: config.ArchiveContentFull, editOnly: true, fromV140: true, wantOutput: 300},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -804,6 +910,23 @@ func TestGptmeProviderPricedRewindAndEditRestoreDoesNotInflateAnalyticsTokens(t 
 			note := "keep provider reply"
 			_, err := database.PinMessage(ctx, sessionID, before[len(before)-1].ID, &note)
 			require.NoError(t, err)
+			if tc.fromV140 {
+				// Simulate a v140 archive that billed gptme replies via
+				// messages.token_usage instead of provider-priced usage_events.
+				_, err = database.Writer().Exec(ctx, `DELETE FROM usage_events WHERE session_id = ?`, sessionID)
+				require.NoError(t, err)
+				_, err = database.Writer().Exec(ctx, `
+					UPDATE messages
+					SET token_usage = CASE ordinal
+						WHEN 1 THEN '{"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"input_tokens":50,"output_tokens":100}'
+						WHEN 3 THEN '{"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"input_tokens":80,"output_tokens":200}'
+						ELSE token_usage
+					END
+					WHERE session_id = ?`, sessionID)
+				require.NoError(t, err)
+				_, err = database.Writer().Exec(ctx, `UPDATE sessions SET data_version = 140 WHERE id = ?`, sessionID)
+				require.NoError(t, err)
+			}
 
 			var updated string
 			if tc.editOnly {
@@ -848,6 +971,54 @@ func TestGptmeProviderPricedRewindAndEditRestoreDoesNotInflateAnalyticsTokens(t 
 			assert.Equal(t, tc.wantOutput, filtered.TotalOutputTokens)
 		})
 	}
+}
+
+func TestGptmeIncompleteLinePreservesArchivedMessages(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const sessionID = "gptme:2026-10-20-partial-record"
+	root := t.TempDir()
+	path := filepath.Join(root, "2026-10-20-partial-record", "conversation.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+
+	initial := `{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000"}
+{"role":"user","content":"Second question","timestamp":"2026-10-20T10:01:00.000000"}
+{"role":"assistant","content":"Second answer","timestamp":"2026-10-20T10:01:01.000000"}
+`
+	require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentGptme: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	assert.Equal(t, []string{"First question", "First answer", "Second question", "Second answer"},
+		messageContents(t, database, sessionID))
+
+	// A damaged/incomplete tail record during an active rewrite must not
+	// delete previously archived messages.
+	damaged := `{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000"}
+{"role":"user","content":"truncated mid-write`
+	require.NoError(t, os.WriteFile(path, []byte(damaged), 0o600))
+	engine.SyncAll(ctx, nil)
+	assert.Equal(t, []string{"First question", "First answer", "Second question", "Second answer"},
+		messageContents(t, database, sessionID),
+		"incomplete final record must preserve archived messages until parsing succeeds cleanly")
+
+	// Once the shorter valid rewrite finishes cleanly, ordinary sync replaces it.
+	validShorter := `{"role":"user","content":"First question","timestamp":"2026-10-20T10:00:00.000000"}
+{"role":"assistant","content":"First answer","timestamp":"2026-10-20T10:00:01.000000"}
+`
+	require.NoError(t, os.WriteFile(path, []byte(validShorter), 0o600))
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	assert.Equal(t, []string{"First question", "First answer"},
+		messageContents(t, database, sessionID),
+		"clean shorter rewrite must replace the archived transcript")
 }
 
 func messageContents(t *testing.T, database *archivedb.DB, id string) []string {

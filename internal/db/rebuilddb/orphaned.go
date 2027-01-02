@@ -3471,14 +3471,12 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 	xPrev := db.LegacyPrevContextSQL("main.messages", "x", newOrdinary)
 	y2Prev := db.LegacyPrevContextSQL("old_db.messages", "y2", oldOrdinary)
 	x2Prev := db.LegacyPrevContextSQL("main.messages", "x2", newOrdinary)
-	unchangedUsageFallback := "0"
-	fileHashJoins := ""
-	if db.OldDBHasColumn(ctx, tx, "sessions", "file_hash") {
-		fileHashJoins = `
-		JOIN old_db.sessions old_s ON old_s.id = old_m.session_id
-		JOIN main.sessions new_s ON new_s.id = new_m.session_id`
-		unchangedUsageFallback = `(COALESCE(old_s.file_hash, '') != '' AND old_s.file_hash = new_s.file_hash AND new_m.ordinal = old_m.ordinal)`
+	allowRebuildPrevBypass := func(alias string) string {
+		return `((COALESCE(` + alias + `.source_uuid, '') != '' AND ` + alias + `.source_uuid NOT LIKE '` + db.UsageTurnIdentityPrefix + `%') OR EXISTS (SELECT 1 FROM main.messages env WHERE env.session_id = ` + alias + `.session_id AND env.ordinal < ` + alias + `.ordinal AND env.is_system = 1 AND env.source_subtype IN ('ide_opened_file', 'ide_selection')))`
 	}
+	hasFileHash := db.OldDBHasColumn(ctx, tx, "sessions", "file_hash")
+	// Pass 1: strict preceding-context matching for undated pins; exact
+	// timestamp matching for dated pins.
 	if _, err := tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO main.pinned_messages
 			(session_id, message_id, ordinal, note, created_at)
@@ -3495,16 +3493,16 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			AND new_m.role = old_m.role
 			AND new_m.content = old_m.content
 			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(new_m.timestamp, '') = old_m.timestamp)
-			AND (COALESCE(old_m.timestamp, '') != '' OR COALESCE(new_m.source_uuid, '') != '' OR `+newPrev+` = `+oldPrev+`)
-			AND (new_m.is_system = 0 OR new_m.source_subtype = 'withdrawn') = `+pinnedOrdinary+fileHashJoins+`
-		WHERE (COALESCE(old_m.timestamp, '') != '' OR old_m.content != '' OR `+unchangedUsageFallback+`)`+legacyOnly+`
+			AND (COALESCE(old_m.timestamp, '') != '' OR `+newPrev+` = `+oldPrev+`)
+			AND (new_m.is_system = 0 OR new_m.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
+		WHERE (COALESCE(old_m.timestamp, '') != '' OR old_m.content != '')`+legacyOnly+`
 		AND (
 			SELECT COUNT(*) FROM old_db.messages y
 			WHERE y.session_id = old_m.session_id
 			AND y.role = old_m.role
 			AND y.content = old_m.content
 			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(y.timestamp, '') = old_m.timestamp)
-			AND (COALESCE(old_m.timestamp, '') != '' OR COALESCE(new_m.source_uuid, '') != '' OR `+yPrev+` = `+oldPrev+`)
+			AND (COALESCE(old_m.timestamp, '') != '' OR `+yPrev+` = `+oldPrev+`)
 			AND `+oldOrdinary("y")+` = `+pinnedOrdinary+`
 		) = (
 			SELECT COUNT(*) FROM main.messages x
@@ -3512,7 +3510,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			AND x.role = old_m.role
 			AND x.content = old_m.content
 			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(x.timestamp, '') = old_m.timestamp)
-			AND (COALESCE(old_m.timestamp, '') != '' OR COALESCE(new_m.source_uuid, '') != '' OR `+xPrev+` = `+oldPrev+`)
+			AND (COALESCE(old_m.timestamp, '') != '' OR `+xPrev+` = `+oldPrev+`)
 			AND (x.is_system = 0 OR x.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
 		)
 		AND (
@@ -3521,7 +3519,7 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			AND y2.role = old_m.role
 			AND y2.content = old_m.content
 			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(y2.timestamp, '') = old_m.timestamp)
-			AND (COALESCE(old_m.timestamp, '') != '' OR COALESCE(new_m.source_uuid, '') != '' OR `+y2Prev+` = `+oldPrev+`)
+			AND (COALESCE(old_m.timestamp, '') != '' OR `+y2Prev+` = `+oldPrev+`)
 			AND y2.ordinal <= old_m.ordinal
 			AND `+oldOrdinary("y2")+` = `+pinnedOrdinary+`
 		) = (
@@ -3530,11 +3528,121 @@ func (store *Rebuild) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourceP
 			AND x2.role = old_m.role
 			AND x2.content = old_m.content
 			AND (COALESCE(old_m.timestamp, '') = '' OR COALESCE(x2.timestamp, '') = old_m.timestamp)
-			AND (COALESCE(old_m.timestamp, '') != '' OR COALESCE(new_m.source_uuid, '') != '' OR `+x2Prev+` = `+oldPrev+`)
+			AND (COALESCE(old_m.timestamp, '') != '' OR `+x2Prev+` = `+oldPrev+`)
 			AND (x2.is_system = 0 OR x2.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
 			AND x2.ordinal <= new_m.ordinal
 		)`); err != nil {
 		return fmt.Errorf("copying pinned messages: %w", err)
+	}
+	// Pass 2: fallback for undated pins that gained a genuine provider UUID or
+	// follow an IDE envelope split when strict preceding-context matching missed.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO main.pinned_messages
+			(session_id, message_id, ordinal, note, created_at)
+		SELECT
+			new_m.session_id, new_m.id, new_m.ordinal,
+			op.note, op.created_at
+		FROM old_db.pinned_messages op
+		JOIN old_db.messages old_m
+			ON old_m.id = op.message_id
+		LEFT JOIN _codex_page_metadata mapped
+			ON mapped.source_id = old_m.session_id
+		JOIN main.messages new_m
+			ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
+			AND new_m.role = old_m.role
+			AND new_m.content = old_m.content
+			AND `+allowRebuildPrevBypass("new_m")+`
+			AND (new_m.is_system = 0 OR new_m.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
+		WHERE COALESCE(old_m.timestamp, '') = '' AND old_m.content != ''`+legacyOnly+`
+		AND (
+			SELECT COUNT(*) FROM main.pinned_messages existing
+			WHERE existing.session_id = new_m.session_id
+				AND existing.note IS op.note
+				AND existing.created_at = op.created_at
+		) < (
+			SELECT COUNT(*) FROM old_db.pinned_messages prior_p
+			JOIN old_db.messages prior_m ON prior_m.id = prior_p.message_id
+			WHERE prior_p.session_id = old_m.session_id
+				AND prior_p.note IS op.note
+				AND prior_p.created_at = op.created_at
+		)
+		AND (
+			SELECT COUNT(*) FROM old_db.messages y
+			WHERE y.session_id = old_m.session_id
+			AND y.role = old_m.role
+			AND y.content = old_m.content
+			AND `+yPrev+` = `+oldPrev+`
+			AND `+oldOrdinary("y")+` = `+pinnedOrdinary+`
+		) = (
+			SELECT COUNT(*) FROM main.messages x
+			WHERE x.session_id = new_m.session_id
+			AND x.role = old_m.role
+			AND x.content = old_m.content
+			AND `+allowRebuildPrevBypass("x")+`
+			AND (x.is_system = 0 OR x.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
+		)
+		AND (
+			SELECT COUNT(*) FROM old_db.messages y2
+			WHERE y2.session_id = old_m.session_id
+			AND y2.role = old_m.role
+			AND y2.content = old_m.content
+			AND `+y2Prev+` = `+oldPrev+`
+			AND y2.ordinal <= old_m.ordinal
+			AND `+oldOrdinary("y2")+` = `+pinnedOrdinary+`
+		) = (
+			SELECT COUNT(*) FROM main.messages x2
+			WHERE x2.session_id = new_m.session_id
+			AND x2.role = old_m.role
+			AND x2.content = old_m.content
+			AND `+allowRebuildPrevBypass("x2")+`
+			AND (x2.is_system = 0 OR x2.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
+			AND x2.ordinal <= new_m.ordinal
+		)`); err != nil {
+		return fmt.Errorf("copying upgraded legacy pinned messages: %w", err)
+	}
+	if hasFileHash {
+		// When the source file hash is byte-for-byte unchanged across a rebuild
+		// (for example a parser timezone fix like gptme v261->262, switching
+		// full-text to usage-only storage, or upgrading undated usage-only rows),
+		// preserve any remaining pin on the same (role, ordinal) row without
+		// creating a spurious Trash copy.
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO main.pinned_messages
+				(session_id, message_id, ordinal, note, created_at)
+			SELECT
+				new_m.session_id, new_m.id, new_m.ordinal,
+				op.note, op.created_at
+			FROM old_db.pinned_messages op
+			JOIN old_db.messages old_m
+				ON old_m.id = op.message_id
+			JOIN old_db.sessions old_s
+				ON old_s.id = old_m.session_id
+			LEFT JOIN _codex_page_metadata mapped
+				ON mapped.source_id = old_m.session_id
+			JOIN main.sessions new_s
+				ON new_s.id = COALESCE(mapped.target_id, old_m.session_id)
+			JOIN main.messages new_m
+				ON new_m.session_id = new_s.id
+				AND new_m.ordinal = old_m.ordinal
+				AND new_m.role = old_m.role
+				AND (new_m.content = old_m.content OR new_m.content = '')
+				AND (new_m.is_system = 0 OR new_m.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
+			WHERE COALESCE(old_s.file_hash, '') != ''
+				AND old_s.file_hash = new_s.file_hash
+				AND (
+					SELECT COUNT(*) FROM main.pinned_messages existing
+					WHERE existing.session_id = new_s.id
+						AND existing.note IS op.note
+						AND existing.created_at = op.created_at
+				) < (
+					SELECT COUNT(*) FROM old_db.pinned_messages prior_p
+					JOIN old_db.messages prior_m ON prior_m.id = prior_p.message_id
+					WHERE prior_p.session_id = old_m.session_id
+						AND prior_p.note IS op.note
+						AND prior_p.created_at = op.created_at
+				)`); err != nil {
+			return fmt.Errorf("copying unchanged-source pinned messages: %w", err)
+		}
 	}
 	return store.TrashLostPinsOnResyncTx(ctx, tx, sourcePath)
 }

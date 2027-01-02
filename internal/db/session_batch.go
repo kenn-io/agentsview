@@ -675,7 +675,7 @@ func (db *DB) writeOneSessionBatchTx(
 ) (int, error) {
 	start := time.Now()
 	var priorFileHash string
-	if usageOnly && write.KeepTrashedCopyOnlyOnPinLoss {
+	if write.ReplaceMessages || write.ReplaceIfStale {
 		var fh sql.NullString
 		_ = tx.QueryRowContext(ctx, `SELECT file_hash FROM sessions WHERE id = ?`, write.Session.ID).Scan(&fh)
 		priorFileHash = fh.String
@@ -917,8 +917,9 @@ func (db *DB) writeOneSessionBatchTx(
 		}
 	}
 	if replaceMessages {
-		if err := RestorePinsTx(
-			queries, write.Session.ID, pins,
+		unchangedSource := priorFileHash != "" && write.Session.FileHash != nil && *write.Session.FileHash == priorFileHash
+		if err := restorePinsTx(
+			queries, write.Session.ID, pins, unchangedSource,
 		); err != nil {
 			return 0, err
 		}

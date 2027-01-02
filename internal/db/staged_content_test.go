@@ -688,3 +688,130 @@ func TestWriteSessionBatchStagedPreservesPinDroppedByImagePromptDuplicate(t *tes
 	require.NotNil(t, copyPins[0].Note)
 	assert.Equal(t, note, *copyPins[0].Note)
 }
+
+func TestWriteSessionBatchStagedUndatedPromptWithDatedImageDuplicatePreservesPin(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		prependShift   bool
+		duplicateUUID  string
+		wantLivePin    bool
+		wantTrashedPin bool
+	}{
+		{name: "dated image duplicate without UUID keeps live pin", wantLivePin: true},
+		{name: "dated image duplicate with native UUID keeps live pin", duplicateUUID: "native-u2", wantLivePin: true},
+		{name: "shifted context with two native UUID duplicates creates trash copy", prependShift: true, duplicateUUID: "native-u2", wantTrashedPin: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			database := coretest.Open(t)
+			const sessionID = "codex-staged-undated-image-prompt"
+
+			seedStaged := coretest.NewScratchStagedResults(t)
+			seedStaged.AddEvent(t, "call_1", "output 1")
+			seedWrite := db.SessionBatchWrite{
+				Session: db.Session{
+					ID:               sessionID,
+					Agent:            "codex",
+					Project:          "project",
+					Machine:          "local",
+					MessageCount:     2,
+					UserMessageCount: 1,
+				},
+				Messages: []db.Message{
+					{
+						SessionID: sessionID, Ordinal: 0, Role: "user", Content: "check this error",
+						ContentLength: len("check this error"),
+					},
+					{
+						SessionID: sessionID, Ordinal: 1, Role: "assistant", Content: "reply 1",
+						ContentLength: len("reply 1"), Timestamp: "2026-10-05T10:01:00Z",
+						HasToolUse: true,
+						ToolCalls: []db.ToolCall{{
+							ToolUseID: "call_1", ToolName: "exec_command", Category: "Bash", CallIndex: 0,
+						}},
+					},
+				},
+				ReplaceMessages:              true,
+				KeepTrashedCopyOnlyOnPinLoss: true,
+			}
+			require.NoError(t, database.WriteSessionBatchStaged(ctx, seedWrite, seedStaged, map[string]bool{}, nil))
+
+			stored, err := database.GetAllMessages(ctx, sessionID)
+			require.NoError(t, err)
+			require.Len(t, stored, 2)
+			ann := annotationdb.New(database)
+			note := "keep undated prompt pin"
+			_, err = ann.PinMessage(ctx, sessionID, stored[0].ID, &note)
+			require.NoError(t, err)
+
+			imagePrompt := parser.PrependUserImageLines("check this error", parser.ImageUnavailable)
+			nextStaged := coretest.NewScratchStagedResults(t)
+			nextStaged.AddEvent(t, "call_1", "output 1")
+			var nextMsgs []db.Message
+			if tc.prependShift {
+				orig := seedWrite.Messages[0]
+				orig.Ordinal = 1
+				orig.SourceUUID = "native-u1"
+				reply := seedWrite.Messages[1]
+				reply.Ordinal = 2
+				nextMsgs = []db.Message{
+					{
+						SessionID: sessionID, Ordinal: 0, Role: "user", Content: "prepended context",
+						ContentLength: len("prepended context"), Timestamp: "2026-10-05T10:00:00Z",
+					},
+					orig,
+					reply,
+					{
+						SessionID: sessionID, Ordinal: 3, Role: "user", Content: imagePrompt,
+						ContentLength: len(imagePrompt), Timestamp: "2026-10-05T10:02:00Z",
+						SourceUUID: tc.duplicateUUID,
+					},
+				}
+			} else {
+				nextMsgs = []db.Message{
+					seedWrite.Messages[0],
+					seedWrite.Messages[1],
+					{
+						SessionID: sessionID, Ordinal: 2, Role: "user", Content: imagePrompt,
+						ContentLength: len(imagePrompt), Timestamp: "2026-10-05T10:02:00Z",
+						SourceUUID: tc.duplicateUUID,
+					},
+				}
+			}
+			nextWrite := db.SessionBatchWrite{
+				Session: db.Session{
+					ID:               sessionID,
+					Agent:            "codex",
+					Project:          "project",
+					Machine:          "local",
+					MessageCount:     len(nextMsgs),
+					UserMessageCount: 2,
+				},
+				Messages:                     nextMsgs,
+				ReplaceMessages:              true,
+				KeepTrashedCopyOnlyOnPinLoss: true,
+			}
+			require.NoError(t, database.WriteSessionBatchStaged(ctx, nextWrite, nextStaged, map[string]bool{}, nil))
+
+			livePins, err := ann.ListPinnedMessages(ctx, sessionID, "")
+			require.NoError(t, err)
+			trashed := coretest.TrashedSessionIDs(t, listingdb.New(database))
+			if tc.wantLivePin {
+				require.Len(t, livePins, 1)
+				assert.Equal(t, 0, livePins[0].Ordinal)
+				assert.Empty(t, trashed)
+			} else {
+				assert.Empty(t, livePins)
+				require.Len(t, trashed, 1, "ambiguous undated prompt replacement must preserve a Trash copy")
+				copyPins, err := ann.ListPinnedMessages(ctx, trashed[0], "")
+				require.NoError(t, err)
+				require.Len(t, copyPins, 1)
+				assert.Equal(t, 0, copyPins[0].Ordinal)
+				require.NotNil(t, copyPins[0].Note)
+				assert.Equal(t, note, *copyPins[0].Note)
+			}
+		})
+	}
+}
