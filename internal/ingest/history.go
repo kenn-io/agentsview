@@ -1302,7 +1302,7 @@ func copilotCandidateRetainsPrior(
 			projCand[j].ContextTokens < projPrior[i].ContextTokens {
 			return false
 		}
-		if compareUsageOnly {
+		if compareUsageOnly && j < len(projCandOrigIdx) {
 			lastMatchedOrigIdx = projCandOrigIdx[j]
 		}
 		j++
