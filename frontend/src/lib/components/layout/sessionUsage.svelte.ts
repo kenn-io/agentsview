@@ -103,6 +103,8 @@ export class SessionUsage {
   private breakdownFetchKey: string | null = null;
   private costRetryNonce = $state(0);
   private costRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  // Set when the session changed while its cost read was still pending.
+  private costRefreshQueued = false;
   private readonly getSession: () => Session | undefined;
 
   constructor(getSession: () => Session | undefined) {
@@ -262,9 +264,16 @@ export class SessionUsage {
       this.costFetchKey = null;
     }
     if (key === this.costFetchKey) return;
+    if (id === this.costSessionId && (this.costRead.pending || this.costRetryTimer !== null)) {
+      // A reply must neither abort a slow read, which would leave the cost
+      // unanswered, nor cut a data_preparing delay short.
+      this.costRefreshQueued = true;
+      return;
+    }
     this.clearCostRetry();
     const signal = this.costRead.begin();
     this.costSessionId = id;
+    this.costRefreshQueued = false;
     SessionsService.getApiV1SessionsByIdUsage({ id }, { rollup: true }, { signal })
       .then((res) => {
         if (!this.costRead.isCurrent(signal)) return;
@@ -291,7 +300,10 @@ export class SessionUsage {
         // Leave the fetch key unset so the next
         // session refresh retries the lookup.
       })
-      .finally(() => this.costRead.finish(signal));
+      .finally(() => {
+        if (!this.costRead.finish(signal)) return;
+        if (this.costRefreshQueued && this.costRetryTimer === null) this.costRetryNonce += 1;
+      });
   }
 
   private readBreakdown() {

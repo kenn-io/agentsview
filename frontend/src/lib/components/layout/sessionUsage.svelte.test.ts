@@ -4,6 +4,7 @@ import { flushSync } from "svelte";
 import type { Session } from "../../api/types.js";
 import { SessionsService } from "../../api/generated/index";
 import { ApiError } from "../../api/runtime.js";
+import { sessions } from "../../stores/sessions.svelte.js";
 import { testMoney } from "../../test/money.js";
 import { SessionUsage } from "./sessionUsage.svelte.js";
 
@@ -14,6 +15,7 @@ vi.mock("../../api/generated/index", async (importOriginal) => {
     SessionsService: {
       getApiV1SessionsById: vi.fn(),
       getApiV1SessionsByIdUsage: vi.fn(),
+      patchApiV1SessionsByIdRename: vi.fn(),
     },
   };
 });
@@ -21,6 +23,7 @@ vi.mock("../../api/generated/index", async (importOriginal) => {
 const sessionsService = SessionsService as unknown as {
   getApiV1SessionsById: ReturnType<typeof vi.fn>;
   getApiV1SessionsByIdUsage: ReturnType<typeof vi.fn>;
+  patchApiV1SessionsByIdRename: ReturnType<typeof vi.fn>;
 };
 
 function makeSession(id: string): Session {
@@ -51,6 +54,11 @@ function makeSession(id: string): Session {
     peak_context_tokens: 0,
     is_automated: false,
   } as Session;
+}
+
+function usageSignal(call: number): AbortSignal {
+  const options: unknown = sessionsService.getApiV1SessionsByIdUsage.mock.calls[call]![2];
+  return (options as { signal: AbortSignal }).signal;
 }
 
 describe("SessionUsage", () => {
@@ -161,5 +169,125 @@ describe("SessionUsage", () => {
     }
 
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("finishes the pending read across new messages, then reads once more", async () => {
+    const first = Promise.withResolvers<unknown>();
+    sessionsService.getApiV1SessionsByIdUsage
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ has_cost: true, cost: testMoney(2) });
+
+    let active = $state<Session | undefined>(makeSession("sess-1"));
+    let usage!: SessionUsage;
+    const stop = $effect.root(() => {
+      usage = new SessionUsage(() => active);
+    });
+    try {
+      await flushAsync(0);
+      for (const message_count of [3, 4]) {
+        active = { ...makeSession("sess-1"), message_count };
+        await flushAsync(0);
+      }
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(1);
+      expect(usageSignal(0).aborted).toBe(false);
+
+      const shown: unknown[] = [];
+      const stopWatching = $effect.root(() => {
+        $effect(() => {
+          shown.push(usage.cost);
+        });
+      });
+      first.resolve({ has_cost: true, cost: testMoney(1) });
+      await flushAsync(0);
+      stopWatching();
+      expect(shown).toContainEqual(testMoney(1));
+      expect(usage.cost).toEqual(testMoney(2));
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it("aborts the pending read on a session switch and ignores its answer", async () => {
+    const first = Promise.withResolvers<unknown>();
+    sessionsService.getApiV1SessionsByIdUsage
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ has_cost: true, cost: testMoney(2) });
+
+    let active = $state<Session | undefined>(makeSession("sess-1"));
+    let usage!: SessionUsage;
+    const stop = $effect.root(() => {
+      usage = new SessionUsage(() => active);
+    });
+    try {
+      await flushAsync(0);
+      active = makeSession("sess-2");
+      await flushAsync(0);
+      expect(usageSignal(0).aborted).toBe(true);
+
+      first.resolve({ has_cost: true, cost: testMoney(1) });
+      await flushAsync(0);
+      expect(usage.cost).toEqual(testMoney(2));
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it("reads once more after a failed read when a message arrived meanwhile", async () => {
+    const first = Promise.withResolvers<unknown>();
+    sessionsService.getApiV1SessionsByIdUsage
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ has_cost: true, cost: testMoney(2) });
+
+    let active = $state<Session | undefined>(makeSession("sess-1"));
+    let usage!: SessionUsage;
+    const stop = $effect.root(() => {
+      usage = new SessionUsage(() => active);
+    });
+    try {
+      await flushAsync(0);
+      active = { ...makeSession("sess-1"), message_count: 3 };
+      await flushAsync(0);
+      first.reject(new Error("boom"));
+      await flushAsync(0);
+      expect(usage.cost).toEqual(testMoney(2));
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it("keeps the 503 retry delay across a rename and a new message", async () => {
+    const first = Promise.withResolvers<unknown>();
+    sessionsService.getApiV1SessionsByIdUsage
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ has_cost: true, cost: testMoney(2) });
+    sessionsService.patchApiV1SessionsByIdRename.mockResolvedValue({ display_name: "New name" });
+    sessions.sessions = [makeSession("sess-1")];
+    sessions.activeSessionId = "sess-1";
+
+    const stop = $effect.root(() => {
+      new SessionUsage(() => sessions.activeSession);
+    });
+    try {
+      await flushAsync(0);
+      await sessions.renameSession("sess-1", "New name");
+      await flushAsync(0);
+      first.reject(
+        new ApiError(503, "Usage data is still being prepared.", "data_preparing", 7000),
+      );
+      await flushAsync(0);
+      sessions.sessions = [{ ...sessions.sessions[0]!, message_count: 3 }];
+      await flushAsync(6999);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(1);
+
+      await flushAsync(1);
+      expect(sessionsService.getApiV1SessionsByIdUsage).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+      sessions.sessions = [];
+      sessions.activeSessionId = null;
+    }
   });
 });
