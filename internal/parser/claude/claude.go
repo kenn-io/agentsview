@@ -2806,14 +2806,20 @@ func LineIDsValid(top map[string]jsontext.Value, blocks []jsontext.Value) bool {
 
 // StrictPersistedOutputPathFromBlock extracts a persisted tool-result file path
 // from a tool_result block's raw content JSON string without allowing damaged
-// UTF-8 bytes or lone UTF-16 surrogates in the path itself to normalize onto an
-// unrelated U+FFFD filename.
+// UTF-8 bytes or lone UTF-16 surrogates in the path or tag text to normalize
+// onto an unrelated U+FFFD filename or fall back to toolUseResult.
 func StrictPersistedOutputPathFromBlock(rawContent jsontext.Value) (content, path string, damaged, ok bool) {
 	if err := jsonutil.Unmarshal(rawContent, &content); err != nil {
 		return "", "", false, false
 	}
 	tolerantPath := PersistedOutputPathFromContent(content)
-	if tolerantPath == "" || rawContent.IsValid() {
+	if tolerantPath == "" {
+		if !rawContent.IsValid() && containsPersistedOutputTag(content) {
+			return content, "", true, true
+		}
+		return content, "", false, true
+	}
+	if rawContent.IsValid() {
 		return content, tolerantPath, false, true
 	}
 	preserved, valid := jsonutil.UnescapeJSONStringPreservingInvalid(rawContent)

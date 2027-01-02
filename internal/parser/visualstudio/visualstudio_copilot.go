@@ -589,12 +589,8 @@ func visualStudioCopilotConversationLine(
 	if !modified {
 		return line, true
 	}
-	rsBytes, err := jsonutil.Marshal(kept)
-	if err != nil {
-		return nil, false
-	}
-	top["resourceSpans"] = rsBytes
-	out, err := jsonutil.Marshal(top)
+	top["resourceSpans"] = jsonutil.MarshalRawArray(kept)
+	out, err := jsonutil.MarshalRawObject(top)
 	if err != nil {
 		return nil, false
 	}
@@ -648,12 +644,8 @@ func visualStudioCopilotFilterResourceSpan(
 	if !modified {
 		return rs, matched, false
 	}
-	ssBytes, err := jsonutil.Marshal(kept)
-	if err != nil {
-		return nil, false, true
-	}
-	m["scopeSpans"] = ssBytes
-	out, err := jsonutil.Marshal(m)
+	m["scopeSpans"] = jsonutil.MarshalRawArray(kept)
+	out, err := jsonutil.MarshalRawObject(m)
 	if err != nil {
 		return nil, false, true
 	}
@@ -692,12 +684,8 @@ func visualStudioCopilotFilterScopeSpan(
 	if !modified {
 		return ss, true, false
 	}
-	spansBytes, err := jsonutil.Marshal(kept)
-	if err != nil {
-		return nil, false, true
-	}
-	m["spans"] = spansBytes
-	out, err := jsonutil.Marshal(m)
+	m["spans"] = jsonutil.MarshalRawArray(kept)
+	out, err := jsonutil.MarshalRawObject(m)
 	if err != nil {
 		return nil, false, true
 	}

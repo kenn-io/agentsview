@@ -1,6 +1,7 @@
 package visualstudio
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -165,4 +166,74 @@ func TestVisualStudioCopilotContainerParseIsolatesDamagedSpanIDToAffectedConvers
 	assert.Equal(t, "visualstudio-copilot:conv-good", results[0].Session.ID)
 	require.Len(t, results[0].Messages, 2)
 	assert.Equal(t, "Good reply", results[0].Messages[1].Content)
+}
+
+func TestVisualStudioCopilotMixedSurrogateEscapesDoNotSynthesizeValidIDs(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	convID := "aaaaaaaa-1111-4111-8111-111111111111"
+	tracePath := filepath.Join(dir, "mixed_VSGitHubCopilot_traces.jsonl")
+	// Outer JSON string contains mixed outer/inner surrogate escapes:
+	//   c-\ud83d\\ude00  (outer lone high surrogate + inner \ude00)
+	//   c-\\ud83d\ude00  (inner \ud83d + outer lone low surrogate)
+	// Neither may unescape into a synthetic valid surrogate pair.
+	embeddedA := `"[{\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"id\":\"c-\ud83d\\ude00\",\"name\":\"read\",\"arguments\":{}}]}]"`
+	embeddedB := `"[{\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"id\":\"c-\\ud83d\ude00\",\"name\":\"write\",\"arguments\":{}}]}]"`
+	line := `{"resourceSpans":[{"scopeSpans":[{"spans":[` +
+		`{"traceId":"t1","spanId":"s1","name":"chat gpt-5.5","startTimeUnixNano":"1781293600000000000","endTimeUnixNano":"1781293610000000000","attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"` + convID + `"}},{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Ask\"}]}]"}},{"key":"gen_ai.output.messages","value":{"stringValue":` + embeddedA + `}}]},` +
+		`{"traceId":"t1","spanId":"s2","name":"chat gpt-5.5","startTimeUnixNano":"1781293620000000000","endTimeUnixNano":"1781293630000000000","attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"` + convID + `"}},{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},{"key":"gen_ai.output.messages","value":{"stringValue":` + embeddedB + `}}]}` +
+		`]}]}]}` + "\n"
+	require.NoError(t, os.WriteFile(tracePath, []byte(line), 0o644))
+
+	// Direct conversation parse must keep the clean user prompt and reject both
+	// damaged embedded tool-call payloads rather than synthesizing emoji IDs.
+	sess, msgs, err := parseVisualStudioCopilotConversation(t.Context(), tracePath, convID, "proj", "local")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, parser.RoleUser, msgs[0].Role)
+	assert.Empty(t, msgs[0].ToolCalls)
+
+	// Container parse must produce the same result.
+	results, err := vsCopilotParseContainer(t.Context(), sourceset.MultiSessionSource{
+		Root:      dir,
+		Container: tracePath,
+	}, parser.ParseRequest{Machine: "local"})
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Len(t, results[0].Messages, 1)
+	assert.Empty(t, results[0].Messages[0].ToolCalls)
+}
+
+func TestWriteVisualStudioCopilotConversationJSONLPreservesRawInvalidUTF8IDs(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	convA := "11111111-1111-4111-8111-111111111111"
+	convB := "22222222-2222-4222-8222-222222222222"
+	tracePath := filepath.Join(dir, "export_VSGitHubCopilot_traces.jsonl")
+
+	// Multi-conversation OTLP line so filtering rewrites the spans array.
+	// Conversation A has two distinct raw invalid UTF-8 tool IDs (0xff and 0xfe).
+	line := `{"resourceSpans":[{"scopeSpans":[{"spans":[` +
+		`{"traceId":"t1","spanId":"s1","name":"chat gpt-5.5","startTimeUnixNano":"1781293600000000000","endTimeUnixNano":"1781293610000000000","attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"` + convA + `"}},{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Ask A\"}]}]"}},{"key":"gen_ai.output.messages","value":{"stringValue":"[{\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"id\":\"c-` + "\xff" + `\",\"name\":\"read\",\"arguments\":{}},{\"type\":\"tool_call\",\"id\":\"c-` + "\xfe" + `\",\"name\":\"write\",\"arguments\":{}}]}]"}}]},` +
+		`{"traceId":"t2","spanId":"s2","name":"chat gpt-5.5","startTimeUnixNano":"1781293620000000000","endTimeUnixNano":"1781293630000000000","attributes":[{"key":"gen_ai.conversation.id","value":{"stringValue":"` + convB + `"}},{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},{"key":"gen_ai.input.messages","value":{"stringValue":"[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"other\"}]}]"}}]}` +
+		`]}]}]}` + "\n"
+	require.NoError(t, os.WriteFile(tracePath, []byte(line), 0o644))
+
+	var buf bytes.Buffer
+	require.NoError(t, WriteVisualStudioCopilotConversationJSONL(&buf, tracePath, convA))
+	exported := buf.Bytes()
+	assert.True(t, bytes.Contains(exported, []byte("c-\xff")))
+	assert.True(t, bytes.Contains(exported, []byte("c-\xfe")))
+	assert.NotContains(t, string(exported), convB)
+
+	// Parsing the filtered export must keep the clean user prompt and still
+	// reject the damaged tool calls rather than collapsing them to c-\ufffd.
+	exportedPath := filepath.Join(t.TempDir(), "filtered_VSGitHubCopilot_traces.jsonl")
+	require.NoError(t, os.WriteFile(exportedPath, exported, 0o644))
+	sess, msgs, err := parseVisualStudioCopilotConversation(t.Context(), exportedPath, convA, "proj", "local")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	require.Len(t, msgs, 1)
+	assert.Empty(t, msgs[0].ToolCalls)
 }

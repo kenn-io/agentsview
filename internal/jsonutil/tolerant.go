@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf16"
 )
@@ -222,7 +223,13 @@ func UnescapeJSONStringPreservingInvalid(raw jsontext.Value) (string, bool) {
 						continue
 					}
 				}
-				out.Write(s[i : i+6])
+				// Encode the lone surrogate as its 3-byte WTF-8 sequence (>= 0x80)
+				// instead of leaving literal \uXXXX so a subsequent JSON decode
+				// cannot combine it with an adjacent escaped surrogate into a
+				// synthetic valid surrogate pair, while still failing UTF-8 checks.
+				out.WriteByte(byte(0xE0 | (r1 >> 12)))
+				out.WriteByte(byte(0x80 | ((r1 >> 6) & 0x3F)))
+				out.WriteByte(byte(0x80 | (r1 & 0x3F)))
 				i += 6
 				continue
 			}
@@ -278,61 +285,63 @@ func MarshalWrite(w io.Writer, in any, opts ...json.Options) error {
 }
 
 // Unmarshal decodes JSON bytes into out while replacing invalid UTF-8 and lone
-// UTF-16 surrogates (such as truncated emoji escapes) with U+FFFD.
+// UTF-16 surrogates (such as truncated emoji escapes) with U+FFFD and allowing
+// duplicate member names (including distinct damaged keys that fold to U+FFFD).
 func Unmarshal(in []byte, out any, opts ...json.Options) error {
 	if len(opts) == 0 {
-		return json.Unmarshal(in, out, jsontext.AllowInvalidUTF8(true))
+		return json.Unmarshal(in, out, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 	}
-	all := make([]json.Options, 0, len(opts)+1)
-	all = append(all, jsontext.AllowInvalidUTF8(true))
+	all := make([]json.Options, 0, len(opts)+2)
+	all = append(all, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 	all = append(all, opts...)
 	return json.Unmarshal(in, out, json.JoinOptions(all...))
 }
 
 // UnmarshalRead decodes JSON from r into out while replacing invalid UTF-8 and
-// lone UTF-16 surrogates with U+FFFD.
+// lone UTF-16 surrogates with U+FFFD and allowing duplicate member names.
 func UnmarshalRead(r io.Reader, out any, opts ...json.Options) error {
 	if len(opts) == 0 {
-		return json.UnmarshalRead(r, out, jsontext.AllowInvalidUTF8(true))
+		return json.UnmarshalRead(r, out, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 	}
-	all := make([]json.Options, 0, len(opts)+1)
-	all = append(all, jsontext.AllowInvalidUTF8(true))
+	all := make([]json.Options, 0, len(opts)+2)
+	all = append(all, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 	all = append(all, opts...)
 	return json.UnmarshalRead(r, out, json.JoinOptions(all...))
 }
 
 // UnmarshalDecode decodes the next JSON value from dec into out while
-// replacing invalid UTF-8 and lone UTF-16 surrogates with U+FFFD.
+// replacing invalid UTF-8 and lone UTF-16 surrogates with U+FFFD and allowing
+// duplicate member names.
 func UnmarshalDecode(dec *jsontext.Decoder, out any, opts ...json.Options) error {
 	if len(opts) == 0 {
-		return json.UnmarshalDecode(dec, out, jsontext.AllowInvalidUTF8(true))
+		return json.UnmarshalDecode(dec, out, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 	}
-	all := make([]json.Options, 0, len(opts)+1)
-	all = append(all, jsontext.AllowInvalidUTF8(true))
+	all := make([]json.Options, 0, len(opts)+2)
+	all = append(all, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 	all = append(all, opts...)
 	return json.UnmarshalDecode(dec, out, json.JoinOptions(all...))
 }
 
 // NewDecoder returns a jsontext.Decoder that replaces invalid UTF-8 and lone
-// UTF-16 surrogates with U+FFFD.
+// UTF-16 surrogates with U+FFFD and allows duplicate member names.
 func NewDecoder(r io.Reader, opts ...jsontext.Options) *jsontext.Decoder {
 	if len(opts) == 0 {
-		return jsontext.NewDecoder(r, jsontext.AllowInvalidUTF8(true))
+		return jsontext.NewDecoder(r, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 	}
-	all := make([]jsontext.Options, 0, len(opts)+1)
-	all = append(all, jsontext.AllowInvalidUTF8(true))
+	all := make([]jsontext.Options, 0, len(opts)+2)
+	all = append(all, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 	all = append(all, opts...)
 	return jsontext.NewDecoder(r, json.JoinOptions(all...))
 }
 
 // IsValid reports whether in is syntactically valid JSON while tolerating
-// invalid UTF-8 and lone UTF-16 surrogates.
+// invalid UTF-8, lone UTF-16 surrogates, and duplicate member names.
 func IsValid(in []byte, opts ...jsontext.Options) bool {
 	if len(opts) == 0 {
-		return jsontext.Value(in).IsValid(jsontext.AllowInvalidUTF8(true))
+		return jsontext.Value(in).IsValid(jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 	}
-	all := make([]jsontext.Options, 0, len(opts)+1)
-	all = append(all, jsontext.AllowInvalidUTF8(true))
+	all := make([]jsontext.Options, 0, len(opts)+2)
+	all = append(all, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 	all = append(all, opts...)
 	return jsontext.Value(in).IsValid(json.JoinOptions(all...))
 }
@@ -347,4 +356,45 @@ func Canonicalize(v *jsontext.Value, opts ...jsontext.Options) error {
 	all = append(all, jsontext.AllowInvalidUTF8(true))
 	all = append(all, opts...)
 	return v.Canonicalize(json.JoinOptions(all...))
+}
+
+// MarshalRawArray encodes pre-encoded JSON elements into a JSON array without
+// re-parsing or UTF-8-normalizing element bytes.
+func MarshalRawArray(items []jsontext.Value) jsontext.Value {
+	var buf bytes.Buffer
+	buf.WriteByte('[')
+	for i, item := range items {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		buf.Write(bytes.TrimSpace(item))
+	}
+	buf.WriteByte(']')
+	return jsontext.Value(buf.Bytes())
+}
+
+// MarshalRawObject encodes a map of pre-encoded JSON member values in sorted
+// key order without re-parsing or UTF-8-normalizing member values.
+func MarshalRawObject(fields map[string]jsontext.Value) (jsontext.Value, error) {
+	keys := make([]string, 0, len(fields))
+	for k := range fields {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		encodedKey, err := Marshal(k)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(encodedKey)
+		buf.WriteByte(':')
+		buf.Write(bytes.TrimSpace(fields[k]))
+	}
+	buf.WriteByte('}')
+	return jsontext.Value(buf.Bytes()), nil
 }

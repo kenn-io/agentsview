@@ -3,7 +3,6 @@ package sourcefile
 import (
 	"bufio"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"io"
 	"os"
@@ -196,9 +195,7 @@ func rewriteS3ClaudeToolResultLine(
 				if err != nil {
 					return "", false, sawPersisted, err
 				}
-				top["toolUseResult"], err = jsonutil.Marshal(
-					toolUseResult, json.Deterministic(true),
-				)
+				top["toolUseResult"], err = jsonutil.MarshalRawObject(toolUseResult)
 				if err != nil {
 					return "", false, sawPersisted, err
 				}
@@ -217,10 +214,10 @@ func rewriteS3ClaudeToolResultLine(
 			continue
 		}
 		content, original, damaged, ok := claude.StrictPersistedOutputPathFromBlock(block["content"])
-		if damaged {
-			return line, false, false, nil
-		}
-		if !ok || original == "" {
+		if damaged || !ok || original == "" {
+			// Leave damaged or unrelated blocks byte-for-byte untouched so
+			// rewrites of valid sibling blocks on the same line never normalize
+			// raw invalid UTF-8 or lone surrogates to U+FFFD.
 			continue
 		}
 		if _, ok := s3ClaudeToolResultRef(original, sessionURI); ok {
@@ -237,7 +234,7 @@ func rewriteS3ClaudeToolResultLine(
 		if err != nil {
 			return "", false, sawPersisted, err
 		}
-		blocks[i], err = jsonutil.Marshal(block, json.Deterministic(true))
+		blocks[i], err = jsonutil.MarshalRawObject(block)
 		if err != nil {
 			return "", false, sawPersisted, err
 		}
@@ -246,17 +243,13 @@ func rewriteS3ClaudeToolResultLine(
 	if !changed {
 		return line, false, sawPersisted, nil
 	}
-	contentData, err := jsonutil.Marshal(blocks)
-	if err != nil {
-		return "", false, sawPersisted, err
-	}
-	msg["content"] = contentData
-	messageData, err := jsonutil.Marshal(msg, json.Deterministic(true))
+	msg["content"] = jsonutil.MarshalRawArray(blocks)
+	messageData, err := jsonutil.MarshalRawObject(msg)
 	if err != nil {
 		return "", false, sawPersisted, err
 	}
 	top["message"] = messageData
-	encoded, err := jsonutil.Marshal(top, json.Deterministic(true))
+	encoded, err := jsonutil.MarshalRawObject(top)
 	if err != nil {
 		return "", false, sawPersisted, err
 	}

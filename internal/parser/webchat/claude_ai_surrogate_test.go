@@ -60,6 +60,60 @@ func TestParseClaudeAIExport_LoneSurrogateDoesNotAbortImport(t *testing.T) {
 	assert.Equal(t, "Third chat", results[2].Session.SessionName)
 }
 
+func TestParseClaudeAIExport_DamagedDuplicateToolInputKeysDoNotAbortImport(t *testing.T) {
+	t.Parallel()
+	// Two distinct lone-surrogate keys (\ud83d and \ud83e) inside a tool_use
+	// input object fold to U+FFFD under tolerant decoding and must not trigger
+	// a duplicate-name error that aborts conversation 2 and skips conversation 3.
+	export := `[
+		{
+			"uuid": "11111111-1111-4111-8111-111111111111",
+			"name": "First chat",
+			"created_at": "2026-10-01T10:00:00Z",
+			"updated_at": "2026-10-01T10:00:05Z",
+			"chat_messages": [
+				{"uuid": "m1", "sender": "human", "text": "Hello one", "created_at": "2026-10-01T10:00:00Z"}
+			]
+		},
+		{
+			"uuid": "22222222-2222-4222-8222-222222222222",
+			"name": "Tool keys chat",
+			"created_at": "2026-10-01T10:01:00Z",
+			"updated_at": "2026-10-01T10:01:05Z",
+			"chat_messages": [
+				{"uuid": "m2", "sender": "assistant", "created_at": "2026-10-01T10:01:00Z", "content": [
+					{"type": "tool_use", "id": "tu-1", "name": "search", "input": {"\ud83d": "a", "\ud83e": "b"}}
+				]}
+			]
+		},
+		{
+			"uuid": "33333333-3333-4333-8333-333333333333",
+			"name": "Third chat",
+			"created_at": "2026-10-01T10:02:00Z",
+			"updated_at": "2026-10-01T10:02:05Z",
+			"chat_messages": [
+				{"uuid": "m3", "sender": "human", "text": "Hello three", "created_at": "2026-10-01T10:02:00Z"}
+			]
+		}
+	]`
+
+	p := &claudeAIImportOnlyProvider{}
+	var results []parser.ParseResult
+	err := p.ParseClaudeAIExport(strings.NewReader(export), func(res parser.ParseResult, convErr error) error {
+		require.NoError(t, convErr)
+		results = append(results, res)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Len(t, results, 3)
+	assert.Equal(t, "First chat", results[0].Session.SessionName)
+	assert.Equal(t, "Tool keys chat", results[1].Session.SessionName)
+	require.Len(t, results[1].Messages, 1)
+	require.Len(t, results[1].Messages[0].ToolCalls, 1)
+	assert.JSONEq(t, `{"`+"\ufffd"+`":"b"}`, results[1].Messages[0].ToolCalls[0].InputJSON)
+	assert.Equal(t, "Third chat", results[2].Session.SessionName)
+}
+
 func TestWebchatParsersRejectDamagedInternalIdentifiers(t *testing.T) {
 	t.Parallel()
 

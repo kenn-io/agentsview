@@ -136,3 +136,50 @@ func TestClaudeSidecarDamagedSecondBlockDoesNotFallBackToFirstPath(t *testing.T)
 		})
 	}
 }
+
+func TestClaudeSidecarDamagedSecondLabelDoesNotFallBackToFirstPath(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		label string
+	}{
+		{name: "lone_surrogate_in_label", label: `Full output saved to\ud83d: `},
+		{name: "raw_invalid_utf8_in_label", label: "Full output saved t\xff: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			sessionPath := filepath.Join(dir, "sess-label.jsonl")
+			sidecarDir := filepath.Join(dir, "sess-label", "tool-results")
+			require.NoError(t, os.MkdirAll(sidecarDir, 0o755))
+
+			firstPath := filepath.Join(sidecarDir, "first.txt")
+			secondPath := filepath.Join(sidecarDir, "second.txt")
+			require.NoError(t, os.WriteFile(firstPath, []byte("first-payload-only"), 0o644))
+			require.NoError(t, os.WriteFile(secondPath, []byte("second-payload"), 0o644))
+
+			assistantLine := `{"type":"assistant","uuid":"a1","sessionId":"sess-label","timestamp":"2026-04-01T10:00:00Z","message":{"role":"assistant","model":"claude-sonnet-4-5","content":[` +
+				`{"type":"tool_use","id":"call-1","name":"Bash","input":{"command":"one"}},` +
+				`{"type":"tool_use","id":"call-2","name":"Bash","input":{"command":"two"}}` +
+				`]}}` + "\n"
+			userLine := `{"type":"user","uuid":"u1","parentUuid":"a1","sessionId":"sess-label","timestamp":"2026-04-01T10:00:01Z","toolUseResult":{"persistedOutputPath":"` + firstPath + `"},"message":{"role":"user","content":[` +
+				`{"type":"tool_result","tool_use_id":"call-1","content":"<persisted-output>\nOutput too large. Full output saved to: ` + firstPath + `\n</persisted-output>"},` +
+				`{"type":"tool_result","tool_use_id":"call-2","content":"<persisted-output>\nOutput too large. ` + tc.label + secondPath + `\n</persisted-output>"}` +
+				`]}}` + "\n"
+			require.NoError(t, os.WriteFile(sessionPath, []byte(assistantLine+userLine), 0o644))
+
+			results, err := parseClaudeSession(sessionPath, "proj", "local")
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+
+			byID := map[string]string{}
+			for _, msg := range results[0].Messages {
+				for _, tr := range msg.ToolResults {
+					byID[tr.ToolUseID] = tr.ContentText
+				}
+			}
+			assert.Contains(t, byID["call-1"], "first-payload-only")
+			assert.NotContains(t, byID["call-2"], "first-payload-only", "damaged second label must not inherit first block's persistedOutputPath")
+		})
+	}
+}
