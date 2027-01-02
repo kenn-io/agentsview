@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -248,6 +250,54 @@ func (s *Store) attachPatternSources(ctx context.Context, patterns []frictiondb.
 	}
 	frictiondb.AttachPatternSources(patterns, findings, byFP)
 	return nil
+}
+
+// DeniedFrictionCalls mirrors internal/db/frictiondb/friction_list.go.
+func (s *Store) DeniedFrictionCalls(
+	ctx context.Context, refs []frictiondb.FrictionCallRef,
+) (map[frictiondb.FrictionCallRef]bool, error) {
+	denied := make(map[frictiondb.FrictionCallRef]bool)
+	if len(refs) == 0 {
+		return denied, nil
+	}
+	want := make(map[frictiondb.FrictionCallRef]bool, len(refs))
+	sessionSet := make(map[string]bool, len(refs))
+	for _, r := range refs {
+		want[r] = true
+		sessionSet[r.SessionID] = true
+	}
+	rows, err := s.pg.QueryContext(ctx, `
+		SELECT session_id, tool_call_message_ordinal, call_index, status
+		FROM tool_result_events
+		WHERE session_id = ANY($1)
+		ORDER BY session_id, tool_call_message_ordinal, call_index, event_index, id`,
+		slices.Sorted(maps.Keys(sessionSet)))
+	if err != nil {
+		return nil, fmt.Errorf("checking denied friction tool calls: %w", err)
+	}
+	defer rows.Close()
+	lastStatus := make(map[frictiondb.FrictionCallRef]string, len(refs))
+	for rows.Next() {
+		var (
+			ref    frictiondb.FrictionCallRef
+			status string
+		)
+		if err := rows.Scan(&ref.SessionID, &ref.MessageOrdinal, &ref.CallIndex, &status); err != nil {
+			return nil, fmt.Errorf("scanning tool result status: %w", err)
+		}
+		if want[ref] {
+			lastStatus[ref] = status
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("checking denied friction tool calls: %w", err)
+	}
+	for ref, status := range lastStatus {
+		if status == "denied" {
+			denied[ref] = true
+		}
+	}
+	return denied, nil
 }
 
 var _ frictiondb.FrictionReader = (*Store)(nil)

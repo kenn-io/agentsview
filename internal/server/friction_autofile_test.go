@@ -276,13 +276,28 @@ func TestV11UpgradeWithLateSessionPreservesFingerprintsAndFilingState(t *testing
 		{Fingerprint: fpPaused, Kind: "error", Title: v11SigPaused.Title(), Date: date, SubjectID: "claude:s1", Ordinal: new(0), Occurrences: 1},
 	}))
 
+	// Simulate pre-upgrade v11 filing state: one pattern was filed and linked,
+	// and a second was filed and then unlinked (paused). Under friction-v13,
+	// filer.File refuses pre-v13 error digests until they are rebuilt, so seed
+	// the existing Kata issues and links directly.
 	filer := &filing.Filer{Kata: conn, Store: te.db, Now: func() time.Time { return fixed }}
-	filedRes, err := filer.File(ctx, fpFiled)
+	seedPreUpgradeIssue := func(fp, title string) string {
+		t.Helper()
+		res, err := conn.CreateIssue(ctx, "pre-upgrade-"+fp, kata.CreateIssue{
+			Title:    title,
+			Body:     "pre-upgrade v11 issue",
+			Metadata: map[string]any{filing.MetadataFingerprint: fp},
+		})
+		require.NoError(t, err)
+		require.False(t, res.Reused)
+		return res.Issue.QualifiedID
+	}
+	filedRef := seedPreUpgradeIssue(fpFiled, v11SigFiled.Title())
+	filedLink, err := filer.Link(ctx, fpFiled, filedRef)
 	require.NoError(t, err)
-	require.True(t, filedRes.Created)
-	pausedRes, err := filer.File(ctx, fpPaused)
+	pausedRef := seedPreUpgradeIssue(fpPaused, v11SigPaused.Title())
+	_, err = filer.Link(ctx, fpPaused, pausedRef)
 	require.NoError(t, err)
-	require.True(t, pausedRes.Created)
 	require.NoError(t, filer.Unlink(ctx, fpPaused))
 	createsBeforeUpgrade := len(ks.RequestsMatching(http.MethodPost, "/issues"))
 	require.Equal(t, 2, createsBeforeUpgrade)
@@ -320,7 +335,7 @@ func TestV11UpgradeWithLateSessionPreservesFingerprintsAndFilingState(t *testing
 	assert.Equal(t, 2, gotFiled.OccurrenceCount)
 	assert.Equal(t, 2, gotFiled.SessionCount)
 	require.NotNil(t, gotFiled.Issue, "already-filed pattern must keep its Kata link")
-	assert.Equal(t, filedRes.Link.IssueUID, gotFiled.Issue.IssueUID)
+	assert.Equal(t, filedLink.IssueUID, gotFiled.Issue.IssueUID)
 
 	gotPaused := byFP[fpPaused]
 	assert.Equal(t, 2, gotPaused.OccurrenceCount)

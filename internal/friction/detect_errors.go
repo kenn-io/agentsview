@@ -19,7 +19,7 @@ func DetectErrors(msgs []Message, subjectID string) []Signal {
 		if noiseName == "" {
 			noiseName = toolName
 		}
-		if isExpectedNoise(noiseName, m.Text) {
+		if isExpectedNoise(noiseName, m.Text) || IsToolRefusalText(m.Text) {
 			continue
 		}
 		out = append(out, Signal{

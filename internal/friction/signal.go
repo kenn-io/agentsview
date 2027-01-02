@@ -14,7 +14,7 @@ import (
 
 // RulesVersion identifies the finding rule set. Bump it whenever the
 // persisted output can change for the same input.
-const RulesVersion = "friction-v12"
+const RulesVersion = "friction-v13"
 
 // SkippedRulesVersion marks a session over the review budget: current, so
 // backfill leaves it alone, but never reviewed.
@@ -25,6 +25,20 @@ const SkippedRulesVersion = RulesVersion + ":skipped"
 // friction-vN rules, so a build never overwrites findings it cannot read.
 func RulesVersionCurrent(version string) bool {
 	return rulesNumber(version) >= rulesNumber(RulesVersion)
+}
+
+// RulesMaskSessionSignals reports whether a digest built under version already
+// stores session signals and their rendered Markdown with secrets masked
+// (introduced in friction-v12).
+func RulesMaskSessionSignals(version string) bool {
+	return rulesNumber(version) >= 12
+}
+
+// RulesExcludeToolRefusals reports whether a digest built under version
+// already reclassified user tool-call refusals as interruptions rather than
+// tool errors (introduced in friction-v13).
+func RulesExcludeToolRefusals(version string) bool {
+	return rulesNumber(version) >= 13
 }
 
 // rulesNumber returns N from friction-vN, with or without the :skipped tag,
@@ -121,11 +135,12 @@ type Signal struct {
 	// detector truncation limit and shortened below that limit when masking an
 	// earlier secret, so Markdown rendering still masks a truncated tail after
 	// display sanitization.
-	Truncated  bool
-	Ordinal    *int
-	CallIndex  *int
-	OccurredAt time.Time
-	Seq        int
+	Truncated    bool
+	Ordinal      *int
+	CallIndex    *int
+	OccurredAt   time.Time
+	Seq          int
+	RulesVersion string // optional per-signal rules version when older than the digest's
 }
 
 // Message is one entry of the detector stream with content flattened to text.

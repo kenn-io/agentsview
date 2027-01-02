@@ -60,6 +60,12 @@ func TestFrictionObservedRetry(t *testing.T) {
 			_, err := engine.BackfillFriction(ctx)
 			require.NoError(t, err)
 
+			if tc.policy == config.ArchiveContentTranscripts {
+				// Blank failed tool results (including redacted outputs) are
+				// suppressed as noise for every tool.
+				assert.Empty(t, readRetryFindings(t, te, fxRetrySession))
+				return
+			}
 			findings := readFxRetryFindings(t, te)
 			for i, want := range []int{1, 9, 15} {
 				require.NotNil(t, findings[i].MessageOrdinal)

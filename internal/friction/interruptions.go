@@ -8,12 +8,17 @@ package friction
 func DetectInterruptions(marks []Message, subjectID string) []Signal {
 	var out []Signal
 	for _, m := range marks {
+		var callIndex *int
+		if m.Role == "tool" {
+			callIndex = new(m.CallIndex)
+		}
 		out = append(out, Signal{
 			Kind:        KindInterruption,
 			SubjectID:   subjectID,
 			SubjectKind: SubjectSession,
 			Detector:    DetectorInterruption,
 			Ordinal:     new(m.Ordinal),
+			CallIndex:   callIndex,
 			OccurredAt:  m.Timestamp,
 		})
 	}

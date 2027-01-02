@@ -2,6 +2,7 @@ package review
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -139,6 +140,9 @@ func signalFromFinding(f db.FrictionFinding, s frictiondb.FrictionSubject) frict
 	}
 	if fp != "" && fp != sig.Fingerprint() {
 		sig.StoredFingerprint = fp
+	}
+	if rv := cmp.Or(f.RulesVersion, s.RulesVersion); rv != "" && !friction.RulesExcludeToolRefusals(rv) {
+		sig.RulesVersion = rv
 	}
 	if f.OccurredAt != nil {
 		sig.OccurredAt = *f.OccurredAt
