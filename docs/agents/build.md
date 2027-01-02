@@ -117,10 +117,19 @@ Bun. Desktop jobs cache Rust dependencies through `Swatinem/rust-cache` with the
 GitHub cache backend. Pull-request workflow callers set `cache-mode: read` so
 jobs can restore caches without saving copies. Cache owners opt in with
 `owner: true` to keep build entries used during the run and outputs referenced
-by fresh action records when refreshing a daily cache. Module caches stay on
-their existing restore and save paths, with all modules retained, except in the
-[lint cache](#lint-cache). Playwright jobs run browsers in Microsoft's public
-MCR image through a remote server.
+by fresh action records when refreshing a daily cache. Playwright jobs run
+browsers in Microsoft's public MCR image through a remote server.
+
+Before it saves, `go-cache-save` drops module versions that neither `go.mod` nor
+`tools/go.mod` selects, and all module zip files. Without this, a cache keeps
+every version that `main` ever used with one Go release: the test caches grew
+from 2 to 5 GB in a week, and Windows jobs spent over three minutes on each
+restore.
+
+- Do not run `go mod download` without arguments in CI. It fetches the zip file
+  of every module again. `go list -deps` on the packages that a job builds
+  fetches only missing modules.
+- A tool that a job runs from another `go.mod` is downloaded again on each run.
 
 `desktop-artifacts.yml` builds the frontend once on Linux and packages those
 assets in its Windows, Linux, and Linux ARM64 desktop builds.
@@ -246,10 +255,6 @@ requests only restore it.
 - The cache actions do not delete linter results. golangci-lint drops what no
   run has used for five days. Deleting what one run did not read made the next
   edit in `internal/db` take 17 instead of 5 seconds to lint.
-- `trim-modules` in `go-cache-save` drops module versions that neither `go.mod`
-  nor `tools/go.mod` selects, and all module zip files. Without it, the cache
-  grows with every dependency update. A tool that the job runs from another
-  `go.mod` is downloaded again on each run.
 
 ## Frontend
 

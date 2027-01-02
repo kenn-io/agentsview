@@ -210,8 +210,6 @@ jobs:
       - name: Save Go caches
         continue-on-error: true
         uses: $/.github/actions/go-cache-save
-        with:
-          trim-modules: "true"
 
   frontend:
     env:
@@ -278,8 +276,10 @@ jobs:
         run: bun run check:vp
         working-directory: frontend
 
+      # The restored cache has no module zip files, and `go mod download` without
+      # arguments would fetch all of them. Loading packages fetches what is missing.
       - name: Download Go dependencies for API generation
-        run: kit-retry 3 5 go mod download
+        run: kit-retry 3 5 go list -deps -tags fts5 ./cmd/agentsview tool > /dev/null
 
       - name: Type-check (svelte-check)
         run: bun run check
@@ -436,6 +436,12 @@ jobs:
         shell: bash
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
 
+      # The lint job runs this test on Linux. Windows paths take their own branch.
+      - name: Test the module cache trim (Windows)
+        if: matrix.testSet == 'windows-other'
+        shell: bash
+        run: bash scripts/trim-modules_test.sh
+
       # Linux and Windows test steps build SQLite with SQLITE_NO_SYNC, which
       # turns its fsync/FlushFileBuffers calls into no-ops. The suites create
       # thousands of SQLite files, and waiting on sync slows down tests and
@@ -461,8 +467,9 @@ jobs:
         if: matrix.testSet == 'startup'
         timeout-minutes: 15
         run: |
-          # The container build below runs with GOPROXY=off.
-          kit-retry 3 5 go mod download
+          # The container build below runs with GOPROXY=off. This fetches only
+          # missing modules, where `go mod download` would fetch every zip file.
+          kit-retry 3 5 go list -deps -tags fts5 ./cmd/agentsview > /dev/null
           # The runner installs Ubuntu's amd64v3 package builds. Its C
           # toolchain marks every cgo binary it links as needing x86-64-v3,
           # and its loader and libc need x86-64-v3 themselves. Build and run
