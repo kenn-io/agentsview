@@ -5,13 +5,16 @@ description: Engineering standards and review workflow for AgentsView contributi
 
 # Contributing to AgentsView (for Humans)
 
-This guide is for human contributors — if you are one, please read it before
-opening your first pull request. If you are configuring a coding agent, point it
-at [AGENTS.md](https://github.com/kenn-io/agentsview/blob/main/AGENTS.md)
-instead.
+This guide is for collaborators. Please read it before opening your first pull
+request. If you are configuring a coding agent, point it at
+[AGENTS.md](https://github.com/kenn-io/agentsview/blob/main/AGENTS.md) instead.
 
-We welcome changes that leave AgentsView easier to understand, safer to change,
-and more useful than before.
+Only collaborators can open pull requests. Read the
+[contribution policy](https://github.com/kenn-io/agentsview/blob/main/CONTRIBUTING.md)
+to learn how to become one, report a bug, or request a feature.
+
+We want changes that leave AgentsView easier to understand, safer to change, and
+more useful than before.
 
 Our central quality standard is **durability**. A capable engineer should be
 able to understand what changed, why it changed, which invariants matter, and
@@ -41,25 +44,23 @@ safety—apply to every contribution regardless of who or what wrote it.
 
 ## Repository model
 
-AgentsView uses a fork-and-pull-request model. Clone your fork as `origin` and
-add the main repository as `upstream`:
+Collaborators push branches to the main repository and open pull requests from
+them:
 
 ```bash
-git clone git@github.com:YOUR-USERNAME/agentsview.git
+git clone git@github.com:kenn-io/agentsview.git
 cd agentsview
-git remote add upstream https://github.com/kenn-io/agentsview.git
+git switch --no-track -c my-change origin/main
 ```
 
-- Branch from `upstream/main`, and push with an explicit
-  `git push origin <branch>`. Branches created from `upstream/main` may track
-  it, and a bare `git push` can target the wrong remote.
-- Update your branch with `git rebase upstream/main`, not `git merge`. Pull
+- Push with an explicit `git push origin <branch>`. Do not push to `main`.
+- Update your branch with `git rebase origin/main`, not `git merge`. Pull
   request history should be linear.
 - Pull requests are squash-merged. After your pull request merges, git will not
   report your local branch as merged — check the pull request state on GitHub,
   then delete the branch. If you stacked further work on a merged branch,
-  rebase with `git rebase --onto upstream/main <old-base>` so you do not
-  replay landed commits.
+  rebase with `git rebase --onto origin/main <old-base>` so you do not replay
+  landed commits.
 - A clean rebase is not a green build. Re-run the relevant tests after rebasing
   onto a moved `main`; GitHub's "mergeable" status is a textual check only.
 - Maintainers may rebase or trim your pull request branch before merging. Keep a
@@ -114,8 +115,8 @@ make docs-check
 ```
 
 For Go changes, run `go fmt ./...` and `make vet`. For frontend changes, run
-`node --run test`, `bun run check`, and `bun run check:vp` from `frontend/`.
-Bun installs dependencies. Vitest and Playwright run on Node.js (26.12.1 in CI).
+`node --run test`, `bun run check`, and `bun run check:vp` from `frontend/`. Bun
+installs dependencies. Vitest and Playwright run on Node.js (26.12.1 in CI).
 `bun run check:vp` checks formatting, lint, and TypeScript types; lint warnings
 do not fail it. `bun run fmt` fixes formatting. `bun run check` and
 `bun run check:vp` compile translations before they run, and the dev server,
@@ -182,11 +183,11 @@ synthesis_agent = 'codex'
 Then run:
 
 ```bash
-roborev review --branch --base upstream/main --panel default_security
+roborev review --branch --base origin/main --panel default_security
 roborev tui
 ```
 
-The explicit `--base upstream/main` matches the scope of the automated review,
+The explicit `--base origin/main` matches the scope of the automated review,
 which diffs the whole pull request against its base. Running only a single
 default review clears correctness findings locally but leaves security findings
 to surface for the first time on GitHub — an avoidable review cycle. Panel
@@ -206,7 +207,7 @@ solely to satisfy an inapplicable finding.
 
 ## AI-assisted contributions
 
-AI-assisted work is welcome and meets the same standard as any other.
+AI-assisted work meets the same standard as any other.
 
 - End the pull request description with `Model used:` and the model, such as
   `Model used: Opus 5.5` or `Model used: GPT-6.1 Sol`.
