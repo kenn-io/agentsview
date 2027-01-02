@@ -74,16 +74,7 @@ func logCommits(ctx context.Context, repo, authorEmail, since, until string) (ma
 	return commits, nil
 }
 
-// Share the limit across repositories and concurrent reports.
-var countSlots = make(chan struct{}, 8)
-
 func countBatch(ctx context.Context, repo string, ids []string) (map[string]LogResult, error) {
-	select {
-	case countSlots <- struct{}{}:
-		defer func() { <-countSlots }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 	input := strings.NewReader(strings.Join(ids, "\n") + "\n")
 	out, err := runLog(ctx, repo, input, "--format=%H", "--no-walk=unsorted", "--stdin", "--numstat")
 	if err != nil {
@@ -92,7 +83,16 @@ func countBatch(ctx context.Context, repo string, ids []string) (map[string]LogR
 	return parseCommitNumstat(out), nil
 }
 
+// Share the limit across repositories and concurrent reports.
+var logSlots = make(chan struct{}, 8)
+
 func runLog(ctx context.Context, repo string, input io.Reader, args ...string) ([]byte, error) {
+	select {
+	case logSlots <- struct{}{}:
+		defer func() { <-logSlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	runner := gitcmd.New()
 	runner.NullGlobalConfig = false
 	out, stderr, err := runner.Run(ctx, repo, input, append([]string{"log", "--no-show-signature"}, args...)...)

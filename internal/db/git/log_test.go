@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -404,6 +406,37 @@ func TestAggregateLogSignedCommit(t *testing.T) {
 	got, err := AggregateLog(t.Context(), repo, "test@example.com", "1970-01-01T00:00:00Z", "2099-01-01T00:00:00Z")
 	require.NoError(t, err)
 	assert.Equal(t, 1, got.Commits)
+}
+
+func TestAggregateLogSharesLimitWithCounting(t *testing.T) {
+	skipIfNoGit(t)
+	listRepo, countRepo := initRepo(t), initRepo(t)
+	synctest.Test(t, func(t *testing.T) {
+		original := logSlots
+		defer func() { logSlots = original }()
+		logSlots = make(chan struct{}, cap(original))
+		for range cap(logSlots) {
+			logSlots <- struct{}{}
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		errs := make(chan error, 2)
+		go func() {
+			_, err := AggregateLog(ctx, listRepo, "test@example.com", "1970-01-01", "2099-01-01")
+			errs <- err
+		}()
+		go func() {
+			_, err := countBatch(ctx, countRepo, []string{"HEAD"})
+			errs <- err
+		}()
+		synctest.Wait()
+		assert.Empty(t, errs, "both Git commands must wait for a slot")
+		cancel()
+		for range 2 {
+			assert.ErrorIs(t, <-errs, context.Canceled)
+		}
+	})
 }
 
 func TestAggregateLogStopsAfterBatchFailure(t *testing.T) {
