@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata"
 
@@ -23,7 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 )
 
-// ServeDrainTimeout bounds how long a stopping server waits for open requests.
+// ServeDrainTimeout bounds how long a stopping server waits for open requests and scheduled pulls.
 var ServeDrainTimeout = 5 * time.Second
 
 type ServeRuntimeOptions struct {
@@ -42,6 +43,48 @@ type ServeRuntime struct {
 	PublicURL  string
 	ServeErrCh <-chan error
 	Caddy      *managedcaddy.Process
+
+	cancelSync context.CancelFunc
+	syncDone   chan struct{}
+}
+
+// StartScheduledSync runs each configured ticker until the daemon stops.
+func (rt *ServeRuntime) StartScheduledSync(ctx context.Context, hosts []config.RemoteHost, run func(context.Context, config.RemoteHost)) {
+	ctx, rt.cancelSync = context.WithCancel(ctx)
+	rt.syncDone = make(chan struct{})
+	go func() {
+		defer close(rt.syncDone)
+		var workers sync.WaitGroup
+		for _, host := range hosts {
+			if host.Interval > 0 {
+				workers.Go(func() { run(ctx, host) })
+			}
+		}
+		workers.Wait()
+	}()
+}
+
+// Cancel pulls immediately so they can save progress while HTTP requests drain.
+// The caller defers the join until HTTP shutdown has used its share of the deadline.
+func (rt *ServeRuntime) beginDrain(ctx context.Context) (context.Context, func()) {
+	drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), ServeDrainTimeout)
+	if rt.cancelSync == nil {
+		return drain, cancel
+	}
+	rt.cancelSync()
+	return drain, func() {
+		defer cancel()
+		select {
+		case <-rt.syncDone:
+		case <-drain.Done():
+			// HTTP shutdown may have exhausted the deadline after the pulls finished.
+			select {
+			case <-rt.syncDone:
+			default:
+				log.Printf("scheduled remote sync shutdown: %v", drain.Err())
+			}
+		}
+	}
 }
 
 func PrepareRunServeRuntimeConfig(ctx context.Context,
@@ -347,6 +390,8 @@ func WaitForServerRuntime(
 
 	select {
 	case err := <-rt.ServeErrCh:
+		_, finish := rt.beginDrain(ctx)
+		defer finish()
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			if rt.Caddy != nil {
 				rt.Caddy.Stop()
@@ -358,12 +403,8 @@ func WaitForServerRuntime(
 		}
 		return nil
 	case err := <-caddyErrCh:
-		// Shutdown runs after ctx may be canceled, so keep its values but not
-		// its cancellation.
-		shutdownCtx, cancel := context.WithTimeout(
-			context.WithoutCancel(ctx), 5*time.Second,
-		)
-		defer cancel()
+		shutdownCtx, finish := rt.beginDrain(ctx)
+		defer finish()
 		_ = srv.Shutdown(shutdownCtx)
 		if ctx.Err() != nil {
 			if serveErr := <-rt.ServeErrCh; serveErr != nil &&
@@ -377,12 +418,8 @@ func WaitForServerRuntime(
 		}
 		return errors.New("managed caddy exited unexpectedly")
 	case <-ctx.Done():
-		// Shutdown runs after ctx may be canceled, so keep its values but not
-		// its cancellation.
-		shutdownCtx, cancel := context.WithTimeout(
-			context.WithoutCancel(ctx), ServeDrainTimeout,
-		)
-		defer cancel()
+		shutdownCtx, finish := rt.beginDrain(ctx)
+		defer finish()
 		if rt.Caddy != nil {
 			rt.Caddy.Stop()
 		}

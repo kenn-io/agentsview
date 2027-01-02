@@ -526,19 +526,11 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 				log.Printf("signals backfill: %v", err)
 			}
 		})
-		validRemotes := true
-		if err := cfg.ValidateRemoteHosts(); err != nil {
-			log.Printf("warning: remote_hosts config invalid, skipping periodic remote sync: %v", err)
-			validRemotes = false
-		}
 		ingestion.StartLiveActivity()
 		if idleTracker != nil {
 			idleTracker.SetSyncIdle(cfg.SyncIdleAfter, ingestion.Suspend)
 		}
-		go startPeriodicSync(
-			ctx, cfg, ingestion, engine, database, writeLock, idleTracker,
-			validRemotes, emitter, attachedSources,
-		)
+		go startPeriodicSync(ctx, ingestion, engine, database, idleTracker, attachedSources)
 		memoryRefresh = agenttools.NewMemoryRefreshQueue()
 		go agenttools.RunMemoryRefreshScheduler(
 			ctx, memoryRefresh.Requests, agenttools.MemoryRefreshDebounce,
@@ -903,6 +895,13 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	vectorServe.Start()
 	if ingestion != nil {
 		ingestion.StartWatchers()
+		if err := cfg.ValidateRemoteHosts(); err != nil {
+			log.Printf("warning: remote_hosts config invalid, skipping periodic remote sync: %v", err)
+		} else {
+			rt.StartScheduledSync(ctx, cfg.RemoteHosts, func(ctx context.Context, rh config.RemoteHost) {
+				startRemoteHostSync(ctx, cfg, database, engine, rh, emitter, idleTracker)
+			})
+		}
 	}
 	if rawSyncRunner != nil {
 		rawSyncRunner.Start(ctx)
@@ -2890,26 +2889,12 @@ func collectLegacyWatchRoots(
 
 func startPeriodicSync(
 	ctx context.Context,
-	cfg config.Config,
 	ingestion *daemonIngestion,
 	engine *sync.Engine,
 	database *archivedb.DB,
-	lock *runtimestate.WriteOwnerLock,
 	idleTracker *server.IdleTracker,
-	validRemotes bool,
-	emitter sync.Emitter,
 	attachedSources *archivesource.Manager,
 ) {
-	if validRemotes {
-		for _, rh := range cfg.RemoteHosts {
-			if rh.Interval > 0 {
-				go startRemoteHostSync(
-					ctx, cfg, database, engine, rh, emitter, idleTracker,
-				)
-			}
-		}
-	}
-
 	// Roots follow provider settings changes, and the scheduled reconcile
 	// targets are re-probed each pass because disk availability changes.
 	runScheduled := func(ctx context.Context) {

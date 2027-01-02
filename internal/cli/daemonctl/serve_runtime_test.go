@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -17,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func testBackendReadyConfig(ts *httptest.Server, token string) config.Config {
@@ -354,4 +356,55 @@ func TestStartServerWithOptionalCaddyWaitsForBasePathBackend(t *testing.T) {
 	defer shutdownCancel()
 	require.NoError(t, srv.Shutdown(shutdownCtx))
 	require.ErrorIs(t, <-runtime.ServeErrCh, http.ErrServerClosed)
+}
+
+func TestServerShutdownDrainsScheduledSync(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		save, httpDrain, want time.Duration
+		serveErr              error
+		runs                  int
+	}{
+		{"progress saved", 3 * time.Second, 2 * time.Second, 3 * time.Second, nil, 1},
+		{"shared deadline", 8 * time.Second, 2 * time.Second, ServeDrainTimeout, nil, 1},
+		{"server failure", time.Second, 0, time.Second, net.ErrClosed, 1},
+		// Both channels are ready when HTTP finishes. Exercise both select outcomes.
+		{"HTTP outlasts finished sync", time.Second, 6 * time.Second, 6 * time.Second, nil, 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := testutil.CaptureLog(t)
+			for range tc.runs {
+				synctest.Test(t, func(t *testing.T) {
+					ctx, stop := context.WithCancel(t.Context())
+					defer stop()
+					served := make(chan error, 1)
+					rt := &ServeRuntime{ServeErrCh: served}
+					hosts := []config.RemoteHost{{Host: "scheduled", Interval: time.Minute}, {Host: "manual"}}
+					rt.StartScheduledSync(ctx, hosts, func(ctx context.Context, host config.RemoteHost) {
+						assert.Equal(t, "scheduled", host.Host)
+						<-ctx.Done()
+						time.Sleep(tc.save)
+					})
+					synctest.Wait()
+					start := time.Now()
+					if tc.serveErr != nil {
+						served <- tc.serveErr
+					} else {
+						stop()
+						go func() {
+							time.Sleep(tc.httpDrain)
+							served <- http.ErrServerClosed
+						}()
+					}
+					err := WaitForServerRuntime(ctx, &server.Server{}, rt)
+					require.ErrorIs(t, err, tc.serveErr)
+					assert.Equal(t, tc.want, time.Since(start))
+					<-rt.syncDone // Let a pull that outlasted the deadline finish inside the bubble.
+				})
+			}
+			if tc.save <= ServeDrainTimeout {
+				assert.NotContains(t, logs.String(), "scheduled remote sync shutdown")
+			}
+		})
+	}
 }

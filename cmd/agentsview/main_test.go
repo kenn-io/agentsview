@@ -4617,6 +4617,38 @@ func TestNewDaemonIdleTrackerExplicitLifetime(t *testing.T) {
 	})
 }
 
+func TestServeKeepsArchiveOpenForScheduledSync(t *testing.T) {
+	runtimetest.IsolateServeTestHome(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
+	cfg.Host = "127.0.0.1"
+	cfg.Port = 0
+	cfg.RemoteHosts = []config.RemoteHost{{
+		Host: "scheduled", URL: "https://scheduled.example.test", Token: "token", Interval: time.Second,
+	}}
+	ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
+	defer stop()
+	original := runRemoteHostSync
+	t.Cleanup(func() { runRemoteHostSync = original })
+	saved := make(chan error, 1)
+	exited := make(chan struct{})
+	runRemoteHostSync = func(pull context.Context, _ config.Config, database *archivedb.DB, _ config.RemoteHost, _ bool, _ agentsync.ProgressFunc) (remotesync.SyncStats, error) {
+		stop()
+		<-pull.Done()
+		select {
+		case <-exited:
+			saved <- errors.New("server exited before the scheduled pull saved progress")
+		case <-time.After(time.Second):
+			saved <- database.SetSyncState(t.Context(), "scheduled-progress", "200")
+		}
+		return remotesync.SyncStats{}, pull.Err()
+	}
+	err := runServe(ctx, cfg, serveOptions{}, 0)
+	close(exited)
+	require.NoError(t, err)
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	require.NoError(t, <-saved)
+}
+
 func TestServeLifetimesReleaseDebugLog(t *testing.T) {
 	_, dir := runtimetest.IsolateServeTestHome(t)
 	cfg, err := config.Load(nil)
