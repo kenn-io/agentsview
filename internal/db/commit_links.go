@@ -257,9 +257,10 @@ func commitLinkCandidate(input, tool, category string) bool {
 }
 
 func bumpIncrementalTranscriptRevisionTx(ctx context.Context, tx transactionQueries, sessionID string, msgs []Message, update IncrementalSessionUpdate, usageOnly bool) error {
-	// Replacements can remove evidence. Appends only affect links through
-	// commit commands and polls, including late results for existing calls.
-	refresh := update.ReplaceFromOrdinal != nil
+	// Replacements can remove evidence. Appends and late-hook splices only
+	// affect links through commit commands and polls in the written rows,
+	// including late results for existing calls.
+	refresh := update.ReplaceFromOrdinal != nil && !update.lateHookSplice
 	for _, msg := range msgs {
 		for _, call := range msg.ToolCalls {
 			refresh = refresh || commitLinkCandidate(call.InputJSON, call.ToolName, call.Category)
@@ -309,12 +310,18 @@ func bumpIncrementalTranscriptRevisionTx(ctx context.Context, tx transactionQuer
 		}
 	}
 	if !usageOnly {
-		if update.ReplaceFromOrdinal != nil {
+		if update.ReplaceFromOrdinal != nil && !update.lateHookSplice {
 			if err := RefreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
 				return err
 			}
-		} else if err := appendSessionPromptPRLinksTx(ctx, tx, sessionID, msgs); err != nil {
-			return err
+		} else {
+			prMsgs := msgs
+			if update.lateHookSplice {
+				prMsgs = update.lateHookAppended
+			}
+			if err := appendSessionPromptPRLinksWithPrecomputedTx(ctx, tx, sessionID, prMsgs, update.precomputedPRLinks); err != nil {
+				return err
+			}
 		}
 	}
 	return refreshIncrementalImageTextOccurrencesTx(tx, sessionID, msgs, ids)

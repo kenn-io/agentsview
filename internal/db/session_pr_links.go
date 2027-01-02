@@ -342,14 +342,164 @@ func writeSessionPromptPRLinksTx(tx transactionQueries, id, stored string, links
 
 const promptPRLinkCandidateSQL = `role='user' AND (COALESCE(` + sqliteDialogueExprBare + `, content) LIKE '%http://%' OR COALESCE(` + sqliteDialogueExprBare + `, content) LIKE '%https://%')`
 
-func RefreshSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id string) error {
-	var stored, structured string
-	if err := tx.QueryRow(`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, id).Scan(&stored, &structured); err != nil {
-		return err
+type readerQueries struct {
+	ctx context.Context
+	r   interface {
+		QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+		QueryRowContext(context.Context, string, ...any) *sql.Row
 	}
+}
+
+func (q readerQueries) Exec(string, ...any) (sql.Result, error) {
+	return nil, errors.New("read-only query adapter does not support Exec")
+}
+
+func (q readerQueries) Query(query string, args ...any) (*sql.Rows, error) {
+	return q.r.QueryContext(q.ctx, query, args...)
+}
+
+func (q readerQueries) QueryRow(query string, args ...any) *sql.Row {
+	return q.r.QueryRowContext(q.ctx, query, args...)
+}
+
+var errStalePrecomputedPRLinks = errors.New("stale precomputed PR links")
+
+type precomputedIncrementalPRLinks struct {
+	baseStored      string
+	baseStructured  string
+	expectedStored  string
+	noop            bool
+	simpleAppend    bool
+	retryOnStale    bool
+	addedDerived    []PRLink
+	existingPrompts []PRLink
+	existingTools   []PRLink
+	existingPushes  []PRLink
+	addedPrompts    []PRLink
+	addedTools      []PRLink
+}
+
+func allPRLinkURLsPresent(stored, candidate []PRLink) bool {
+	if len(candidate) == 0 {
+		return true
+	}
+	seen := make(map[string]struct{}, len(stored))
+	for _, link := range stored {
+		seen[link.URL] = struct{}{}
+	}
+	for _, link := range candidate {
+		if _, ok := seen[link.URL]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// precomputeIncrementalPRLinks extracts derived PR links from storage-projected
+// incremental messages and, when the session already holds derived links, reads
+// the existing prompt/tool/push groups on the read pool before acquiring db.Mu
+// so the write lock never scans the full session.
+func (db *DB) precomputeIncrementalPRLinks(
+	ctx context.Context,
+	id string,
+	messages []Message,
+	addedStructured []PRLink,
+	retryOnStale bool,
+) (*precomputedIncrementalPRLinks, error) {
+	if len(messages) == 0 || db.UsageOnlyStorage() {
+		return nil, nil
+	}
+	prompts, err := PromptPRLinksContext(ctx, messages)
+	if err != nil {
+		return nil, err
+	}
+	tools, err := ToolCallPRLinks(ctx, messages)
+	if err != nil {
+		return nil, err
+	}
+	derived := parser.CombinePRLinks(prompts, tools)
+	if len(derived) == 0 {
+		return nil, nil
+	}
+	var stored, structured string
+	err = db.Reader().QueryRowContext(ctx,
+		`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, id,
+	).Scan(&stored, &structured)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	mergedStructured := DecodePRLinks(structured)
+	expectedStored := stored
+	if len(addedStructured) > 0 {
+		mergedStructured = parser.MergePRLinks(mergedStructured, addedStructured)
+		expectedStored = EncodePRLinks(parser.CombinePRLinks(mergedStructured, DecodePRLinks(stored)))
+	}
+	// Structured links always outrank prompt, tool, and push links, so any
+	// derived links already present in structured cannot add or reorder pr_links.
+	if allPRLinkURLsPresent(mergedStructured, derived) {
+		return &precomputedIncrementalPRLinks{
+			baseStored:     stored,
+			baseStructured: structured,
+			expectedStored: expectedStored,
+			noop:           true,
+			retryOnStale:   retryOnStale,
+		}, nil
+	}
+	if stored == structured {
+		// No prior derived links exist; append in O(1) inside the transaction
+		// if stored is unchanged, or retry outside db.Mu if another writer added
+		// derived links concurrently.
+		return &precomputedIncrementalPRLinks{
+			baseStored:     stored,
+			baseStructured: structured,
+			expectedStored: expectedStored,
+			simpleAppend:   true,
+			addedDerived:   derived,
+			retryOnStale:   retryOnStale,
+		}, nil
+	}
+	rq := readerQueries{ctx: ctx, r: db.Reader()}
+	existingPrompts, existingTools, existingPushes, err := readSessionDerivedPRLinksTx(ctx, rq, id)
+	if err != nil {
+		return nil, err
+	}
+	combined := parser.CombinePRLinks(
+		mergedStructured,
+		existingPrompts,
+		prompts,
+		existingTools,
+		tools,
+		existingPushes,
+	)
+	if EncodePRLinks(combined) == expectedStored {
+		return &precomputedIncrementalPRLinks{
+			baseStored:     stored,
+			baseStructured: structured,
+			expectedStored: expectedStored,
+			noop:           true,
+			retryOnStale:   retryOnStale,
+		}, nil
+	}
+	return &precomputedIncrementalPRLinks{
+		baseStored:      stored,
+		baseStructured:  structured,
+		expectedStored:  expectedStored,
+		existingPrompts: existingPrompts,
+		existingTools:   existingTools,
+		existingPushes:  existingPushes,
+		addedPrompts:    prompts,
+		addedTools:      tools,
+		retryOnStale:    retryOnStale,
+	}, nil
+}
+
+func readSessionDerivedPRLinksTx(ctx context.Context, tx transactionQueries, id string) (prompts, tools, pushes []PRLink, err error) {
 	rows, err := tx.Query(`SELECT `+selectMessageCols+` FROM messages WHERE session_id=? AND `+promptPRLinkCandidateSQL+` ORDER BY ordinal`, id)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 	messages, err := ScanMessages(rows)
@@ -357,17 +507,29 @@ func RefreshSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, i
 		err = closeErr
 	}
 	if err != nil {
+		return nil, nil, nil, err
+	}
+	tools, err = storedToolCallPRLinksTx(ctx, tx, id)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	pushes, err = branchPushPRLinksTx(tx, id)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return PromptPRLinks(messages), tools, pushes, nil
+}
+
+func RefreshSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id string) error {
+	var stored, structured string
+	if err := tx.QueryRow(`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, id).Scan(&stored, &structured); err != nil {
 		return err
 	}
-	tools, err := storedToolCallPRLinksTx(ctx, tx, id)
+	prompts, tools, pushes, err := readSessionDerivedPRLinksTx(ctx, tx, id)
 	if err != nil {
 		return err
 	}
-	pushes, err := branchPushPRLinksTx(tx, id)
-	if err != nil {
-		return err
-	}
-	links := parser.CombinePRLinks(DecodePRLinks(structured), PromptPRLinks(messages), tools, pushes)
+	links := parser.CombinePRLinks(DecodePRLinks(structured), prompts, tools, pushes)
 	return writeSessionPromptPRLinksTx(tx, id, stored, links)
 }
 
@@ -393,8 +555,44 @@ func refreshSessionPromptPRLinksFromMessagesTx(ctx context.Context, tx transacti
 }
 
 func appendSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id string, messages []Message) error {
+	return appendSessionPromptPRLinksWithPrecomputedTx(ctx, tx, id, messages, nil)
+}
+
+func appendSessionPromptPRLinksWithPrecomputedTx(
+	ctx context.Context,
+	tx transactionQueries,
+	id string,
+	messages []Message,
+	pre *precomputedIncrementalPRLinks,
+) error {
 	if len(messages) == 0 {
 		return nil
+	}
+	if pre != nil {
+		var stored, structured string
+		if err := tx.QueryRow(`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, id).Scan(&stored, &structured); err != nil {
+			return err
+		}
+		if stored == pre.expectedStored {
+			if pre.noop {
+				return nil
+			}
+			if pre.simpleAppend {
+				return writeSessionPromptPRLinksTx(tx, id, stored, parser.CombinePRLinks(DecodePRLinks(stored), pre.addedDerived))
+			}
+			links := parser.CombinePRLinks(
+				DecodePRLinks(structured),
+				pre.existingPrompts,
+				pre.addedPrompts,
+				pre.existingTools,
+				pre.addedTools,
+				pre.existingPushes,
+			)
+			return writeSessionPromptPRLinksTx(tx, id, stored, links)
+		}
+		if pre.retryOnStale {
+			return errStalePrecomputedPRLinks
+		}
 	}
 	prompts, err := PromptPRLinksContext(ctx, messages)
 	if err != nil {
@@ -411,6 +609,9 @@ func appendSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id
 	var stored, structured string
 	if err := tx.QueryRow(`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, id).Scan(&stored, &structured); err != nil {
 		return err
+	}
+	if allPRLinkURLsPresent(DecodePRLinks(structured), derived) {
+		return nil
 	}
 	// A prompt precedes tool links, and tool links precede branch pushes.
 	// The combined list no longer says which source supplied each URL.

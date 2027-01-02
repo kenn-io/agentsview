@@ -1096,10 +1096,20 @@ type claudeIncrementalScan struct {
 	storedSessionName *string
 	// storedPRLinks contains the normalized pull request URLs already persisted.
 	storedPRLinks map[string]struct{}
-	newPRLinks    *parser.PRLinkCollector
 	// persistedSizes bounds each saved tool output to the size captured for
 	// it before the parse; nil leaves reads at the 16 MiB cap.
 	persistedSizes map[string]int64
+}
+
+type claudeIncrementalParseResult struct {
+	msgs            []parser.ParsedMessage
+	lateHookMsgs    []parser.ParsedMessage
+	links           []parser.ClaudeSubagentLink
+	prLinks         []parser.PRLink
+	webSearchCounts map[string]int
+	endedAt         time.Time
+	consumed        int64
+	sessionTotal    *parser.ParsedSessionTotal
 }
 
 func claudeParseSessionFrom(
@@ -1108,6 +1118,19 @@ func claudeParseSessionFrom(
 	offset int64,
 	scan claudeIncrementalScan,
 ) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, time.Time, int64, *parser.ParsedSessionTotal, error) {
+	res, err := claudeParseIncrementalFrom(ctx, path, offset, scan)
+	if err != nil {
+		return nil, nil, time.Time{}, 0, nil, err
+	}
+	return res.msgs, res.links, res.endedAt, res.consumed, res.sessionTotal, nil
+}
+
+func claudeParseIncrementalFrom(
+	ctx context.Context,
+	path string,
+	offset int64,
+	scan claudeIncrementalScan,
+) (claudeIncrementalParseResult, error) {
 	startOrdinal := scan.startOrdinal
 	stored := scan.stored
 	var (
@@ -1126,6 +1149,7 @@ func claudeParseSessionFrom(
 		appendedAITitle        string
 		sawSessionIdentityEdit bool
 		appendedCustomTitle    string
+		newPRLinks             parser.PRLinkCollector
 		sessionTotal           *parser.ParsedSessionTotal
 	)
 
@@ -1188,9 +1212,9 @@ func claudeParseSessionFrom(
 				return
 			}
 			if entryType == "pr-link" {
-				if link, ok := claudePRLink([]byte(line)); ok && scan.newPRLinks != nil {
+				if link, ok := claudePRLink([]byte(line)); ok {
 					if _, stored := scan.storedPRLinks[link.URL]; !stored {
-						scan.newPRLinks.Add(link)
+						newPRLinks.Add(link)
 					}
 				}
 				return
@@ -1252,7 +1276,7 @@ func claudeParseSessionFrom(
 		},
 	)
 	if err != nil {
-		return nil, nil, time.Time{}, 0, nil, fmt.Errorf(
+		return claudeIncrementalParseResult{}, fmt.Errorf(
 			"reading claude %s from offset %d: %w",
 			path, offset, err,
 		)
@@ -1270,18 +1294,18 @@ func claudeParseSessionFrom(
 	if len(entries) > 1 {
 		entries, err = mergeClaudeAssistantMessageChunksContext(ctx, entries)
 		if err != nil {
-			return nil, nil, time.Time{}, 0, nil, err
+			return claudeIncrementalParseResult{}, err
 		}
 	}
 
 	if sawRewind {
-		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "rewind")
+		return claudeIncrementalParseResult{}, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "rewind")
 	}
 	// A rename-only append produces no entries and no queued commands, so
 	// the empty-entries early return below would silently succeed. Check
 	// first and force a full parse so the display name is persisted.
 	if sawRename {
-		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "renamed")
+		return claudeIncrementalParseResult{}, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "renamed")
 	}
 	// An appended ai-title is not an entry either, so the same
 	// empty-entries early return would consume it and silently drop the
@@ -1292,21 +1316,21 @@ func claudeParseSessionFrom(
 	// full parse on every later window.
 	if appendedAITitle != "" && scan.storedSessionName != nil {
 		if *scan.storedSessionName == "" {
-			return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new title")
+			return claudeIncrementalParseResult{}, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new title")
 		}
 		if *scan.storedSessionName != appendedAITitle &&
 			*scan.storedSessionName == ReadClaudeSubagentMetaDescription(path) {
-			return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new title")
+			return claudeIncrementalParseResult{}, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new title")
 		}
 	}
 	// Claude Code repeats the custom-title record after later turns, so
 	// escalate only when the appended name differs from the stored one.
 	if appendedCustomTitle != "" && scan.storedSessionName != nil &&
 		*scan.storedSessionName != appendedCustomTitle {
-		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new title")
+		return claudeIncrementalParseResult{}, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "new title")
 	}
 	if sawSessionIdentityEdit {
-		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "session identity changed")
+		return claudeIncrementalParseResult{}, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "session identity changed")
 	}
 	// Queue/progress events can repair subagent linkage on an already-stored
 	// tool call. Carry those mappings through the existing atomic incremental
@@ -1314,16 +1338,20 @@ func claudeParseSessionFrom(
 	// links come first so the database's first-non-empty-wins rule preserves
 	// the same precedence as the full parser.
 	links := claudeSubagentMapLinks(subagentMap)
-	needsWebSearchFullParse, err := needsClaudeFullParseForWebSearchCounts(ctx, entries)
+	webSearchCounts, err := collectClaudeWebSearchCountsContext(ctx, entries)
 	if err != nil {
-		return nil, nil, time.Time{}, 0, nil, err
-	}
-	if needsWebSearchFullParse {
-		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "web search count")
+		return claudeIncrementalParseResult{}, err
 	}
 
 	if len(entries) == 0 && len(attachments) == 0 {
-		return nil, links, latestTS, consumed, sessionTotal, nil
+		return claudeIncrementalParseResult{
+			links:           links,
+			prLinks:         newPRLinks.Result(),
+			webSearchCounts: webSearchCounts,
+			endedAt:         latestTS,
+			consumed:        consumed,
+			sessionTotal:    sessionTotal,
+		}, nil
 	}
 
 	// Fork detection only matters when the full parser would actually
@@ -1349,13 +1377,13 @@ func claudeParseSessionFrom(
 	dagBound := scan.storedLinearParse != nil && !*scan.storedLinearParse
 	if linearBound {
 		if appendAddsDAGRoot(entries) {
-			return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(ErrDAGDetected, "conversation fork")
+			return claudeIncrementalParseResult{}, parser.NeedsFullParse(ErrDAGDetected, "conversation fork")
 		}
 	} else if (dagBound || scan.lastEntryUUID != "") &&
 		appendMissingEntryUUID(entries) {
-		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(ErrDAGDetected, "conversation fork")
+		return claudeIncrementalParseResult{}, parser.NeedsFullParse(ErrDAGDetected, "conversation fork")
 	} else if hasDAGFork(entries, scan.lastEntryUUID) {
-		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(ErrDAGDetected, "conversation fork")
+		return claudeIncrementalParseResult{}, parser.NeedsFullParse(ErrDAGDetected, "conversation fork")
 	}
 
 	links = append(links, collectClaudeSubagentLinks(entries)...)
@@ -1363,27 +1391,23 @@ func claudeParseSessionFrom(
 		links, collectClaudeUnmatchedToolResults(entries, links)...,
 	)
 
-	msgs, _, endedAt, err := extractMessagesFrom(
+	msgs, _, endedAt, err := extractMessagesFromRaw(
 		ctx, entries, startOrdinal,
 	)
 	if err != nil {
-		return nil, nil, time.Time{}, 0, nil, err
+		return claudeIncrementalParseResult{}, err
 	}
 	if err := parser.AnnotateSubagentSessionsContext(
 		ctx, msgs, subagentMap,
 	); err != nil {
-		return nil, nil, time.Time{}, 0, nil, err
+		return claudeIncrementalParseResult{}, err
 	}
 	// Only a full parse records launched runs on the session.
 	if claudeAppendShowsLaunch(msgs) {
-		return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "launched run")
+		return claudeIncrementalParseResult{}, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "launched run")
 	}
+	var lateHookMsgs []parser.ParsedMessage
 	if len(attachments) > 0 {
-		for _, a := range attachments {
-			if !a.Timestamp.IsZero() && a.Timestamp.Before(scan.storedTailTimestamp) {
-				return nil, nil, time.Time{}, 0, nil, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "late hook record")
-			}
-		}
 		// The engine's cross-sync split detection compares only the
 		// FIRST returned message's ClaudeMessageID against the stored
 		// tail. A deferred attachment — a queued command or a hook
@@ -1394,14 +1418,39 @@ func claudeParseSessionFrom(
 		if claudeQueuedCommandMasksSplitDetection(
 			msgs, attachments, scan.storedTailClaudeMessageID,
 		) {
-			return nil, nil, time.Time{}, 0, nil,
+			return claudeIncrementalParseResult{},
 				parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "queued command masks split reply")
 		}
-		msgs, err = MergeQueuedCommandsContext(
-			ctx, msgs, attachments, startOrdinal, claudeAttachmentMessage,
-		)
-		if err != nil {
-			return nil, nil, time.Time{}, 0, nil, err
+		var lateHooks, tailAttachments []ClaudeAttachment
+		for _, a := range attachments {
+			if !a.Timestamp.IsZero() && a.Timestamp.Before(scan.storedTailTimestamp) {
+				// Late queued_command prompts can change user_message_count,
+				// first_message, termination_status, or automation state, so
+				// they keep the full-parse fallback. Late hook records are
+				// system rows with no usage or prompt impact and can be
+				// spliced into the stored tail in place.
+				if a.hook == nil {
+					return claudeIncrementalParseResult{}, parser.NeedsFullParse(parser.ErrClaudeIncrementalNeedsFullParse, "late hook record")
+				}
+				lateHooks = append(lateHooks, a)
+				continue
+			}
+			tailAttachments = append(tailAttachments, a)
+		}
+		if len(lateHooks) > 0 {
+			sortClaudeAttachments(lateHooks)
+			lateHookMsgs = make([]parser.ParsedMessage, len(lateHooks))
+			for i, a := range lateHooks {
+				lateHookMsgs[i] = claudeAttachmentMessage(a)
+			}
+		}
+		if len(tailAttachments) > 0 || len(lateHooks) > 0 {
+			msgs, err = MergeQueuedCommandsContext(
+				ctx, msgs, tailAttachments, startOrdinal+len(lateHookMsgs), claudeAttachmentMessage,
+			)
+			if err != nil {
+				return claudeIncrementalParseResult{}, err
+			}
 		}
 		for _, a := range attachments {
 			if a.Timestamp.After(endedAt) {
@@ -1415,7 +1464,20 @@ func claudeParseSessionFrom(
 	if latestTS.After(endedAt) {
 		endedAt = latestTS
 	}
-	return msgs, links, endedAt, consumed, sessionTotal, nil
+	// A late-hook-only append must not move the session's ended_at backward.
+	if !scan.storedTailTimestamp.IsZero() && !endedAt.IsZero() && !endedAt.After(scan.storedTailTimestamp) {
+		endedAt = time.Time{}
+	}
+	return claudeIncrementalParseResult{
+		msgs:            msgs,
+		lateHookMsgs:    lateHookMsgs,
+		links:           links,
+		prLinks:         newPRLinks.Result(),
+		webSearchCounts: webSearchCounts,
+		endedAt:         endedAt,
+		consumed:        consumed,
+		sessionTotal:    sessionTotal,
+	}, nil
 }
 
 // claudeSessionIdentityUpdate reports whether an appended line carries an
@@ -1685,6 +1747,29 @@ func hasDAGFork(entries []dagEntry, lastEntryUUID string) bool {
 func extractMessagesFrom(
 	ctx context.Context, entries []dagEntry, startOrdinal int,
 ) ([]parser.ParsedMessage, time.Time, time.Time, error) {
+	messages, startedAt, endedAt, err := extractMessagesFromRaw(ctx, entries, startOrdinal)
+	if err != nil {
+		return nil, time.Time{}, time.Time{}, err
+	}
+	webSearchCounts, err := collectClaudeWebSearchCountsContext(ctx, entries)
+	if err != nil {
+		return nil, time.Time{}, time.Time{}, err
+	}
+	if err := annotateClaudeWebSearchRequestsContext(
+		ctx, messages, webSearchCounts,
+	); err != nil {
+		return nil, time.Time{}, time.Time{}, err
+	}
+	return messages, startedAt, endedAt, nil
+}
+
+// extractMessagesFromRaw extracts messages without annotating WebSearch
+// searchCount onto assistant usage. Incremental parsing calls this directly so
+// cross-sync response totals can be resolved across stored and newly appended
+// rows without mistaking batch-derived annotations for producer-reported counts.
+func extractMessagesFromRaw(
+	ctx context.Context, entries []dagEntry, startOrdinal int,
+) ([]parser.ParsedMessage, time.Time, time.Time, error) {
 	var (
 		messages  []parser.ParsedMessage
 		startedAt time.Time
@@ -1858,15 +1943,6 @@ func extractMessagesFrom(
 		ordinal++
 	}
 
-	webSearchCounts, err := collectClaudeWebSearchCountsContext(ctx, entries)
-	if err != nil {
-		return nil, time.Time{}, time.Time{}, err
-	}
-	if err := annotateClaudeWebSearchRequestsContext(
-		ctx, messages, webSearchCounts,
-	); err != nil {
-		return nil, time.Time{}, time.Time{}, err
-	}
 	return messages, startedAt, endedAt, nil
 }
 

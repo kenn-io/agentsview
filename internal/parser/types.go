@@ -1988,6 +1988,11 @@ type ParsedMessageTokenUsageUpdate struct {
 	OutputTokens     int
 	HasContextTokens bool
 	HasOutputTokens  bool
+	// ReplaceExistingUsage permits updating token_usage on an assistant
+	// row that already holds usage (for example, crediting Claude billed
+	// web_search_requests once a WebSearch tool_result arrives). When set,
+	// stored token counts stay unchanged.
+	ReplaceExistingUsage bool
 }
 
 // ParsedToolResult holds metadata about a tool result block in a

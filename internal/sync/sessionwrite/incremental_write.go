@@ -56,6 +56,25 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 	if err != nil {
 		return err
 	}
+	var dbLateHooks []db.Message
+	if len(inc.LateHookMsgs) > 0 {
+		dbLateHooks, err = toDBMessagesContext(
+			ctx,
+			PendingWrite{
+				Sess: parser.ParsedSession{ID: inc.SessionID, Agent: inc.Agent},
+				Msgs: inc.LateHookMsgs,
+			},
+			w.BlockedResultCategories,
+		)
+		if err != nil {
+			return err
+		}
+		hookSanitizeStats, err := validateAndSanitizeContext(ctx, nil, dbLateHooks, nil)
+		if err != nil {
+			return err
+		}
+		w.Anomalies.RecordSanitize(hookSanitizeStats)
+	}
 	session := db.Session{ID: inc.SessionID, Agent: string(inc.Agent), Machine: inc.Machine, Cwd: inc.Cwd}
 	if err := w.ObserveRepositoryTouches(ctx, session, dbMsgs); err != nil {
 		return err
@@ -177,12 +196,13 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 	)
 	for i, update := range inc.MessageUsageUpdates {
 		messageUsageUpdates[i] = db.MessageTokenUsageUpdate{
-			Ordinal:          update.Ordinal,
-			TokenUsage:       append([]byte(nil), update.TokenUsage...),
-			ContextTokens:    ClampedTokens(update.ContextTokens),
-			OutputTokens:     ClampedTokens(update.OutputTokens),
-			HasContextTokens: update.HasContextTokens,
-			HasOutputTokens:  update.HasOutputTokens,
+			Ordinal:              update.Ordinal,
+			TokenUsage:           append([]byte(nil), update.TokenUsage...),
+			ContextTokens:        ClampedTokens(update.ContextTokens),
+			OutputTokens:         ClampedTokens(update.OutputTokens),
+			HasContextTokens:     update.HasContextTokens,
+			HasOutputTokens:      update.HasOutputTokens,
+			ReplaceExistingUsage: update.ReplaceExistingUsage,
 		}
 	}
 
@@ -194,8 +214,11 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 	var maintainer db.SignalMaintainer
 	// The parser already verified the prefix. A remote append has no local
 	// parser checkpoint, but its stored signal revision is just as useful.
+	// Late-hook splices rewrite stored tail rows, so leave them to background
+	// recomputation like suffix replacements.
 	if maintainsSignals(inc.Agent) && !w.DisableSignalRecompute &&
-		!inc.SuffixReplace && !inc.hasSubstantiveUserMessage() {
+		!inc.SuffixReplace && inc.LateHookSpliceFrom == nil &&
+		!inc.hasSubstantiveUserMessage() {
 		preRev, err := w.DB.TranscriptRevision(ctx, inc.SessionID)
 		if err == nil {
 			var preSecrets string
@@ -229,6 +252,8 @@ func (w *Writer) WriteIncremental(ctx context.Context,
 			PRLinks:                  inc.PRLinks,
 			ToolCallResultUpdates:    toolCallResultUpdates,
 			MessageTokenUsageUpdates: messageUsageUpdates,
+			LateHookMessages:         dbLateHooks,
+			LateHookSpliceFrom:       inc.LateHookSpliceFrom,
 			SessionTotal:             ingest.ConvertSessionTotal(inc.SessionTotal),
 			Checkpoint:               inc.Checkpoint,
 			CheckpointBlobs:          inc.CheckpointBlobs,

@@ -1839,6 +1839,49 @@ func applyMessageTokenUsageUpdateTx(ctx context.Context,
 	}
 
 	incomingUsage := string(update.TokenUsage)
+	if update.ReplaceExistingUsage {
+		if tokenUsage == "" {
+			return false, fmt.Errorf(
+				"message usage target %s/%d has no existing usage",
+				sessionID, update.Ordinal,
+			)
+		}
+		if tokenUsage == incomingUsage {
+			return false, nil
+		}
+		usageOutputTokens, usageWebSearchRequests := storedMessageUsageCounters(incomingUsage)
+		result, err := tx.ExecContext(ctx,
+			`UPDATE messages
+			 SET token_usage = ?, usage_output_tokens = ?, usage_web_search_requests = ?
+			 WHERE session_id = ? AND ordinal = ? AND token_usage = ?`,
+			incomingUsage,
+			usageOutputTokens,
+			usageWebSearchRequests,
+			sessionID,
+			update.Ordinal,
+			tokenUsage,
+		)
+		if err != nil {
+			return false, fmt.Errorf(
+				"updating message usage target %s/%d: %w",
+				sessionID, update.Ordinal, err,
+			)
+		}
+		rows, err := result.RowsAffected()
+		if err != nil {
+			return false, fmt.Errorf(
+				"reading message usage update result %s/%d: %w",
+				sessionID, update.Ordinal, err,
+			)
+		}
+		if rows != 1 {
+			return false, fmt.Errorf(
+				"message usage target %s/%d changed concurrently",
+				sessionID, update.Ordinal,
+			)
+		}
+		return true, nil
+	}
 	if tokenUsage == incomingUsage &&
 		contextTokens == update.ContextTokens &&
 		outputTokens == update.OutputTokens &&
@@ -1932,13 +1975,54 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 	}()
 
+	// Precompute any derived PR-link group refresh on the read pool before
+	// taking db.Mu so appending a PR link to a long session never rescans
+	// messages or tool_calls under the write lock. Project messages for storage
+	// first so transcript-only archives and payload expiry strip tool inputs
+	// before deriving PR links.
+	const maxPRLinkPrecomputeAttempts = 4
+	var precomputeMsgs []Message
+	if !db.UsageOnlyStorage() && len(msgs) > 0 && update.ReplaceFromOrdinal == nil {
+		precomputeMsgs = db.messagesForStorage(ctx, msgs)
+	}
+	for range maxPRLinkPrecomputeAttempts {
+		attemptUpdate := update
+		if len(precomputeMsgs) > 0 {
+			pre, err := db.precomputeIncrementalPRLinks(
+				ctx, sessionID, precomputeMsgs, update.PRLinks, true,
+			)
+			if err != nil {
+				return false, err
+			}
+			attemptUpdate.precomputedPRLinks = pre
+		}
+		signalsMaintained, err := db.writeSessionIncrementalAttempt(
+			ctx, sessionID, msgs, attemptUpdate, policy, t, &lockWait,
+		)
+		if errors.Is(err, errStalePrecomputedPRLinks) {
+			continue
+		}
+		return signalsMaintained, err
+	}
+	return false, errStalePrecomputedPRLinks
+}
+
+func (db *DB) writeSessionIncrementalAttempt(ctx context.Context,
+	sessionID string, msgs []Message, update IncrementalSessionUpdate,
+	policy config.ToolResultImages, started time.Time, lockWait *time.Duration,
+) (bool, error) {
 	db.Mu.Lock()
-	lockWait = time.Since(t)
+	*lockWait = time.Since(started)
 	defer db.Mu.Unlock()
 
 	// Keep image publication and the commit under the same lock as expiry.
 	rawMessages, _ := db.ProjectToolResultImagesForWrite(msgs, policy, db.ToolPayloadWriteCutoff(ctx))
 	msgs = db.messagesForStorage(ctx, rawMessages)
+	var lateHooks []Message
+	if len(update.LateHookMessages) > 0 {
+		rawHooks, _ := db.ProjectToolResultImagesForWrite(update.LateHookMessages, policy, db.ToolPayloadWriteCutoff(ctx))
+		lateHooks = db.messagesForStorage(ctx, rawHooks)
+	}
 	if db.ArchiveContent().OmitsToolContent() {
 		policy = config.ToolResultImagesKeep
 	}
@@ -1951,6 +2035,26 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	if err := db.CheckArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: sessionID}}); err != nil {
 		return false, err
 	}
+	if pre := update.precomputedPRLinks; pre != nil && pre.retryOnStale {
+		var stored, structured string
+		if err := tx.QueryRowContext(ctx, `SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, sessionID).Scan(&stored, &structured); err == nil {
+			if stored != pre.baseStored || structured != pre.baseStructured {
+				return false, errStalePrecomputedPRLinks
+			}
+		}
+	}
+
+	if len(lateHooks) > 0 && update.LateHookSpliceFrom != nil {
+		spliceFrom := *update.LateHookSpliceFrom
+		storedTail, err := sessionMessagesFromWithTouchesTx(ctx, tx, sessionID, spliceFrom)
+		if err != nil {
+			return false, err
+		}
+		update.lateHookSplice = true
+		update.lateHookAppended = msgs
+		msgs = mergeLateHookMessages(storedTail, lateHooks, msgs)
+		update.ReplaceFromOrdinal = &spliceFrom
+	}
 
 	var replaced *messageRangeTotals
 	var pendingRecallRevocations RecallEvidenceRevocationEvents
@@ -1960,8 +2064,10 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 	}
 	if from := update.ReplaceFromOrdinal; from != nil {
-		if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
-			return false, err
+		if !update.lateHookSplice {
+			if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
+				return false, err
+			}
 		}
 		if err := reconcileConversationRangeTx(tx, sessionID, msgs, true, db.UsageOnlyStorage(), *from); err != nil {
 			return false, err
@@ -2080,7 +2186,10 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		return false, err
 	}
 	signalsMaintained := false
-	if !db.ArchiveContent().OmitsToolContent() && update.SignalMaintainer != nil {
+	// Never pass re-emitted stored tail rows from a late-hook splice into
+	// incremental signal maintenance; fall back to invalidation/background
+	// recompute so health scores and secret findings do not double-count tail rows.
+	if !db.ArchiveContent().OmitsToolContent() && update.SignalMaintainer != nil && !update.lateHookSplice {
 		delta, err := update.SignalMaintainer(
 			ctx, signalTxQuery{
 				tx:                          tx,

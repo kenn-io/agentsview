@@ -2842,6 +2842,11 @@ type MessageTokenUsageUpdate struct {
 	OutputTokens     int
 	HasContextTokens bool
 	HasOutputTokens  bool
+	// ReplaceExistingUsage permits updating token_usage on an assistant row
+	// that already holds usage (for example, crediting Claude billed
+	// web_search_requests once a WebSearch tool_result arrives). When true,
+	// the row's stored token counts remain unchanged.
+	ReplaceExistingUsage bool
 }
 
 type IncrementalSessionUpdate struct {
@@ -2861,6 +2866,18 @@ type IncrementalSessionUpdate struct {
 	SubagentLinks            []ToolCallSubagentLink
 	ToolCallResultUpdates    []ToolCallResultUpdate
 	MessageTokenUsageUpdates []MessageTokenUsageUpdate
+	// LateHookMessages holds Claude hook attachment rows whose timestamps
+	// precede the stored tail and must be spliced at LateHookSpliceFrom inside
+	// the write transaction without reading the full source file. Each entry
+	// carries the final ordinal computed by PlanClaudeLateHookSplice.
+	LateHookMessages   []Message
+	LateHookSpliceFrom *int
+	// lateHookSplice is set internally once LateHookMessages are merged into
+	// the stored tail so downstream bookkeeping knows no prior messages were
+	// removed or edited.
+	lateHookSplice     bool
+	lateHookAppended   []Message
+	precomputedPRLinks *precomputedIncrementalPRLinks
 	// SessionTotal replaces the session's recorded total; nil keeps it.
 	SessionTotal *SessionUsageTotal
 	// Checkpoint/CheckpointBlobs are the machine-local parser checkpoint
@@ -2971,18 +2988,21 @@ func (db *DB) StoredCommandExit(ctx context.Context, id, callID string) (*parser
 func (db *DB) GetSessionForIncremental(ctx context.Context,
 	path, agent string,
 ) (*IncrementalInfo, bool) {
-	// Bail out if the file maps to more than one session
-	// (Claude fork/subagent splits).
-	var count int
+	// Bail out if the file maps to more than one session (Claude
+	// fork/subagent splits), including when one branch was trashed or
+	// permanently deleted: a fork session shares its JSONL file with its
+	// primary branch, so file-level records (parentless hooks, PR links)
+	// cannot be assigned to a surviving fork without a full parse.
+	var totalCount, activeCount int
 	err := db.Reader().QueryRow(ctx,
-		`SELECT COUNT(*) FROM sessions
+		`SELECT COUNT(*), COALESCE(SUM(CASE WHEN deleted_at IS NULL AND relationship_type <> 'fork' THEN 1 ELSE 0 END), 0)
+		 FROM sessions
 		 WHERE file_path = ?
 		   AND agent = ?
-		   AND deleted_at IS NULL
 		   AND source_missing_at IS NULL`, path,
 		agent,
-	).Scan(&count)
-	if err != nil || count != 1 {
+	).Scan(&totalCount, &activeCount)
+	if err != nil || totalCount != 1 || activeCount != 1 {
 		return nil, false
 	}
 
@@ -3045,6 +3065,27 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 	)
 	if err != nil {
 		return nil, false
+	}
+	// Subprocess Claude transcripts label their in-file forks as "subagent"
+	// rather than "fork", yet those fork rows still carry "<stem>-<uuid>" IDs
+	// and share the JSONL file with their primary branch. Reject any in-file
+	// fork branch regardless of relationship_type so file-level records cannot
+	// be misattributed when the primary branch was permanently deleted.
+	if agent == string(parser.AgentClaude) || agent == string(parser.AgentOpenClaude) {
+		rawID := info.ID
+		if _, rest, ok := strings.Cut(rawID, "~"); ok {
+			rawID = rest
+		}
+		rawID = strings.TrimPrefix(rawID, agent+":")
+		slashPath := strings.ReplaceAll(path, `\`, "/")
+		base := slashPath
+		if _, after, ok := strings.CutLast(slashPath, "/"); ok {
+			base = after
+		}
+		stem := strings.TrimSuffix(base, ".jsonl")
+		if stem != "" && strings.HasPrefix(rawID, stem+"-") {
+			return nil, false
+		}
 	}
 	if firstMsg.Valid {
 		info.FirstMessage = firstMsg.String
@@ -3286,7 +3327,7 @@ func replaceSessionIncrementalTx(ctx context.Context,
 			file_hash = COALESCE(?, file_hash),
 			next_ordinal = ?,
 			last_entry_uuid = ?,
-			termination_status = ?,
+			termination_status = COALESCE(?, NULLIF(termination_status, 'truncated')),
 			last_write_incremental = 1
 		WHERE id = ?`,
 		update.EndedAt,
