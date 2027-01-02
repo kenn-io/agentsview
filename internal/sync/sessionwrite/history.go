@@ -1006,10 +1006,7 @@ func primeArchivedSiblingSurvivedOnDisk(
 				return false
 			}
 		}
-		if checked == len(priorOrds) {
-			return true
-		}
-		return false
+		return checked == len(priorOrds)
 	}
 	if priorUsage.NonZero() {
 		var diskUsage parser.PrimeTokenUsage
