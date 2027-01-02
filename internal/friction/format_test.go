@@ -89,4 +89,30 @@ func TestRedactTitlePreservesProviderSessionID(t *testing.T) {
 		"[friction/correction] "+sid+": "+strings.Repeat("a", 71)+" AKIA…",
 		RedactTitle("[friction/correction] "+sid+": "+cutBody),
 	)
+	// Non-provider titles must never bypass secret masking.
+	const key = "r5Tn8Qp3Yv7Wd2Sj6Lx4Ku9ZmG"
+	assert.Equal(t,
+		"[friction/correction] password: …9ZmG",
+		RedactTitle("[friction/correction] password: "+key),
+	)
+	assert.Equal(t,
+		"[friction/correction] password:…9ZmG: foo",
+		RedactTitle("[friction/correction] password:"+key+": foo"),
+	)
+	assert.Equal(t,
+		"[friction/correction] codex:AKIA…Y7NR: foo",
+		RedactTitle("[friction/correction] codex:AKIA3GB6TZJ9SPX2Y7NR: foo"),
+	)
+	assert.Equal(t,
+		"[friction/correction] codex:password: …9ZmG",
+		RedactTitle("[friction/correction] codex:password: "+key),
+	)
+	assert.Equal(t,
+		"[friction/correction] password:…9ZmG~codex:…"+sid[len(sid)-4:]+": foo",
+		RedactTitle("[friction/correction] password:"+key+"~"+sid+": foo"),
+	)
+	assert.Equal(t,
+		"[friction/correction] AKIA…Y7NR~codex:…"+sid[len(sid)-4:]+": foo",
+		RedactTitle("[friction/correction] AKIA3GB6TZJ9SPX2Y7NR~"+sid+": foo"),
+	)
 }

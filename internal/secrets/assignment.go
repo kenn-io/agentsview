@@ -168,7 +168,9 @@ func findAssignments(text string) []span {
 		origEnd := end
 		if namesCredentialValue(name, quoted) && end < len(text) && (text[end] == '.' || text[end] == ':') {
 			extEnd := extendStructuredCredential(text, start, end)
-			if extEnd > origEnd && validAssignmentValue(name, text[start:extEnd], quoted) {
+			if extEnd > origEnd &&
+				validAssignmentValue(name, text[start:extEnd], quoted) &&
+				len(scanRulesRaw(text[origEnd+1:extEnd], definiteRules)) == 0 {
 				out = append(out, span{start, extEnd})
 				continue
 			}
@@ -267,7 +269,8 @@ func appendCLIFlagCredentials(out []span, text string) []span {
 				if isNonSecretPathOrURL(extValue) {
 					continue
 				}
-				if highEntropyValue(extValue) {
+				if highEntropyValue(extValue) &&
+					len(scanRulesRaw(text[origEnd+1:extEnd], definiteRules)) == 0 {
 					out = append(out, span{start, extEnd})
 					continue
 				}
@@ -655,7 +658,7 @@ var nameSeparators = strings.NewReplacer("-", "", "_", "", ".", "")
 // and "author", "public_key", "object_key", and "key_id" name ordinary ones.
 func namesCredential(name string) bool {
 	name = nameSeparators.Replace(strings.ToLower(name))
-	if hasNonSecretLocationSuffix(name) || strings.Contains(name, "tokeniz") {
+	if strings.HasSuffix(name, "id") || strings.Contains(name, "tokeniz") {
 		return false
 	}
 	if name == "auth" || name == "authorization" {

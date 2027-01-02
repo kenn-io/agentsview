@@ -479,6 +479,12 @@ func TestRedactKeepsOriginalSpanWhenExtendedValueFails(t *testing.T) {
 			secret: key,
 		},
 		{
+			name:   "quoted_json_location_suffix_key_still_masked",
+			input:  `{"passwordForHost":"` + key + `"}`,
+			want:   `{"passwordForHost":"` + maskOf(key) + `"}`,
+			secret: key,
+		},
+		{
 			name:   "qualifying_extended_value_still_preferred",
 			input:  "API_TOKEN=" + key + "." + secondKey,
 			want:   "API_TOKEN=" + maskOf(secondKey),
@@ -494,6 +500,25 @@ func TestRedactKeepsOriginalSpanWhenExtendedValueFails(t *testing.T) {
 			got := Scan(tc.input)
 			require.Len(t, got, 1)
 			assert.Equal(t, tc.secret, tc.input[got[0].Start:got[0].End])
+			if strings.HasPrefix(tc.input, "{") {
+				assert.Equal(t, tc.want, RedactJSON(tc.input))
+				gotJSON := ScanField("tool_input", tc.input, Scan)
+				require.Len(t, gotJSON, 1)
+				assert.Equal(t, tc.secret, tc.input[gotJSON[0].Start:gotJSON[0].End])
+			}
 		})
 	}
+
+	t.Run("dot_definite_vendor_suffix_preserves_both_findings", func(t *testing.T) {
+		t.Parallel()
+		awsKey := "AKIA3GB6TZJ9SPX2Y7NR"
+		input := "API_TOKEN=" + key + "." + awsKey
+		assert.Equal(t, "API_TOKEN="+maskOf(key)+".AKIA…Y7NR", Redact(input))
+		got := Scan(input)
+		require.Len(t, got, 2)
+		assert.Equal(t, key, input[got[0].Start:got[0].End])
+		assert.Equal(t, "high-entropy-assignment", got[0].Rule)
+		assert.Equal(t, awsKey, input[got[1].Start:got[1].End])
+		assert.Equal(t, "aws-access-key", got[1].Rule)
+	})
 }

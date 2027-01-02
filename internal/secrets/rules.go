@@ -203,7 +203,11 @@ var rules = []rule{
 
 // definiteRules is the well-anchored vendor-format subset of rules, computed
 // once at load. ScanDefinite uses it for the fast inline-sync path.
-var definiteRules = filterByConfidence(rules, ConfidenceDefinite)
+var definiteRules []rule
+
+func init() {
+	definiteRules = filterByConfidence(rules, ConfidenceDefinite)
+}
 
 func filterByConfidence(rs []rule, confidence string) []rule {
 	out := make([]rule, 0, len(rs))

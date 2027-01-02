@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -129,8 +130,7 @@ func RedactTitle(title string) string {
 }
 
 func splitSessionTitlePrefix(title string) (prefix, body string, ok bool) {
-	if rest, found := strings.CutPrefix(title, "[friction/interruption] "); found &&
-		rest != "" && !strings.ContainsAny(rest, " \t\r\n=") {
+	if rest, found := strings.CutPrefix(title, "[friction/interruption] "); found && isProviderSessionID(rest) {
 		return title, "", true
 	}
 	for _, tag := range [...]string{
@@ -144,17 +144,36 @@ func splitSessionTitlePrefix(title string) (prefix, body string, ok bool) {
 			continue
 		}
 		if id, tail, hasBody := strings.Cut(rest, ": "); hasBody {
-			if id == "" || strings.ContainsAny(id, " \t\r\n=") {
+			if !isProviderSessionID(id) {
 				return "", "", false
 			}
 			return title[:len(tag)+len(id)+2], tail, true
 		}
-		if rest != "" && !strings.ContainsAny(rest, " \t\r\n=") {
+		if isProviderSessionID(rest) {
 			return title, "", true
 		}
 		return "", "", false
 	}
 	return "", "", false
+}
+
+func isProviderSessionID(id string) bool {
+	if id == "" || strings.ContainsAny(id, " \t\r\n=") {
+		return false
+	}
+	if before, after, ok := strings.Cut(id, "~"); ok {
+		if before == "" || strings.ContainsRune(before, ':') || len(secrets.Scan(before)) > 0 {
+			return false
+		}
+		id = after
+	}
+	for _, def := range parser.Registry {
+		if def.IDPrefix != "" && strings.HasPrefix(id, def.IDPrefix) {
+			rest := id[len(def.IDPrefix):]
+			return len(rest) >= 20 && !strings.ContainsRune(rest, ':') && len(secrets.ScanDefinite(rest)) == 0
+		}
+	}
+	return false
 }
 
 func redactTitleBody(body string) string {
