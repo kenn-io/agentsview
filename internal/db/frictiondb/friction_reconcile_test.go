@@ -1772,3 +1772,150 @@ func TestReconcileTrashPreservesHistoricalCountOfNowOverBudgetSession(t *testing
 	assert.Equal(t, 1, d.SessionsScanned)
 	assert.Empty(t, decoded.SessionsSkipped)
 }
+
+func TestReplaceSessionKeepingTrashedCopyScrubsFrictionAndResetsMetadata(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+	path := fdb.Path()
+
+	const sid = "chatgpt:replace-1"
+	const secretText = "REPLACED-IMPORT-SECRET-CORRECTION"
+	seedFrictionFindingSession(t, fdb.DB, sid, "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", nil)
+	require.NoError(t, fdb.InsertMessages(ctx, []db.Message{
+		{SessionID: sid, Ordinal: 0, Role: "user", Content: secretText, Timestamp: "2026-09-15T10:00:00Z"},
+		{SessionID: sid, Ordinal: 1, Role: "assistant", Content: "acknowledged", Timestamp: "2026-09-15T10:01:00Z"},
+	}))
+	corr := makeFinding(sid, friction.KindCorrection, "", secretText, 0)
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, fdb.DB, sid, []db.FrictionFinding{corr}, friction.RulesVersion, "h-replace-1"))
+
+	saveTestDigest(t, fdb, "2026-09-15",
+		[]friction.Signal{signalFromTestFinding(corr)},
+		[]string{sid},
+		[]FrictionPatternUpdate{{
+			Fingerprint: corr.Fingerprint, Kind: "correction", Title: corr.Title,
+			Date: "2026-09-15", SubjectID: sid, Ordinal: corr.MessageOrdinal, Occurrences: 1,
+		}},
+	)
+
+	copyID, err := fdb.ReplaceSessionKeepingTrashedCopy(ctx, db.SessionBatchWrite{
+		Session: db.Session{
+			ID: sid, Project: "proj", Machine: "machine-a", Agent: "chatgpt",
+			StartedAt: new("2026-09-15T10:00:00Z"), EndedAt: new("2026-09-15T11:00:00Z"),
+			MessageCount: 2,
+		},
+		Messages: []db.Message{
+			{SessionID: sid, Ordinal: 0, Role: "user", Content: "clean prompt", Timestamp: "2026-09-15T10:00:00Z"},
+			{SessionID: sid, Ordinal: 1, Role: "assistant", Content: "clean answer", Timestamp: "2026-09-15T10:01:00Z"},
+		},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, copyID)
+
+	deleted, err := fdb.DeleteSessionIfTrashed(ctx, copyID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, deleted)
+
+	findings, err := fdb.SessionFrictionFindings(ctx, sid)
+	require.NoError(t, err)
+	assert.Empty(t, findings, "replaced session must not retain stale friction_findings")
+
+	sess, err := fdb.GetSessionFull(ctx, sid)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Zero(t, sess.FrictionCount)
+	assert.Empty(t, sess.FrictionHash)
+	assert.Empty(t, sess.FrictionRulesVersion)
+
+	d, err := fdb.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	require.NotNil(t, d)
+	assert.Zero(t, d.SessionsScanned)
+	assert.NotContains(t, string(d.SnapshotJSON), secretText)
+	assert.NotContains(t, string(d.SummaryJSON), secretText)
+	assert.NotContains(t, string(d.Markdown), secretText)
+
+	patterns, _, err := fdb.ListFrictionPatterns(ctx, FrictionPatternFilter{})
+	require.NoError(t, err)
+	assert.Empty(t, patterns, "replaced transcript correction must be removed from friction_patterns")
+
+	require.NoError(t, fdb.Close())
+	reopened, err := db.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reopened.Close() })
+	rfdb := New(reopened)
+	patterns, _, err = rfdb.ListFrictionPatterns(ctx, FrictionPatternFilter{})
+	require.NoError(t, err)
+	assert.Empty(t, patterns)
+}
+
+func TestLegacyDigestWithoutCountedReconcilesPatternCount(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		membershipDropped bool
+	}{
+		{name: "membership_present", membershipDropped: false},
+		{name: "membership_dropped", membershipDropped: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			fdb := testDB(t)
+			path := fdb.Path()
+
+			f1 := makeFinding("s-legacy-1", friction.KindError, "Bash", "legacy counted mismatch error", 0)
+			f2 := makeFinding("s-legacy-2", friction.KindError, "Bash", "legacy counted mismatch error", 0)
+			fp := f1.Fingerprint
+
+			seedFrictionFindingSession(t, fdb.DB, "s-legacy-1", "2026-09-14T10:00:00Z", "2026-09-14T11:00:00Z", []db.FrictionFinding{f1})
+			seedFrictionFindingSession(t, fdb.DB, "s-legacy-2", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", []db.FrictionFinding{f2})
+
+			saveTestDigest(t, fdb, "2026-09-14",
+				[]friction.Signal{signalFromTestFinding(f1)},
+				[]string{"s-legacy-1"},
+				[]FrictionPatternUpdate{{
+					Fingerprint: fp, Kind: "error", Title: f1.Title,
+					Date: "2026-09-14", SubjectID: "s-legacy-1", Ordinal: f1.MessageOrdinal, Occurrences: 1,
+				}},
+			)
+			saveTestDigest(t, fdb, "2026-09-15",
+				[]friction.Signal{signalFromTestFinding(f2)},
+				[]string{"s-legacy-2"},
+				[]FrictionPatternUpdate{{
+					Fingerprint: fp, Kind: "error", Title: f2.Title,
+					Date: "2026-09-15", SubjectID: "s-legacy-2", Ordinal: f2.MessageOrdinal, Occurrences: 1,
+				}},
+			)
+
+			// Rewrite Day 1's snapshot to legacy v0.53.0 format (no counted field, empty signals)
+			// as left behind by a pre-upgrade rebuild after trashing s-legacy-1.
+			const legacySnapJSON = `{"date":"2026-09-14","timezone":"UTC","rules_version":"friction-v12","sessions_scanned":0}`
+			_, err := fdb.Writer().Exec(ctx,
+				`UPDATE friction_digests SET snapshot_json = ?, sessions_scanned = 0 WHERE date = '2026-09-14'`,
+				legacySnapJSON)
+			require.NoError(t, err)
+
+			if tc.membershipDropped {
+				_, err = fdb.Writer().Exec(ctx, `UPDATE sessions SET deleted_at = '2026-09-16T00:00:00Z' WHERE id = 's-legacy-1'`)
+				require.NoError(t, err)
+				_, err = fdb.Writer().Exec(ctx, `DELETE FROM friction_digest_sessions WHERE date = '2026-09-14' AND subject_id = 's-legacy-1'`)
+				require.NoError(t, err)
+				require.NoError(t, fdb.Close())
+
+				reopened, err := db.Open(ctx, path)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = reopened.Close() })
+				fdb = New(reopened)
+			} else {
+				_, err = fdb.SoftDeleteSessions(ctx, []string{"s-legacy-1"})
+				require.NoError(t, err)
+			}
+
+			patterns, _, err := fdb.ListFrictionPatterns(ctx, FrictionPatternFilter{Fingerprints: []string{fp}})
+			require.NoError(t, err)
+			require.Len(t, patterns, 1)
+			assert.Equal(t, 1, patterns[0].SessionCount, "legacy v0.53.0 digest must reconcile drifted session_count down to 1")
+			assert.Equal(t, 1, patterns[0].OccurrenceCount)
+			assert.Equal(t, "2026-09-15", patterns[0].FirstSeenDate)
+			assert.Equal(t, "2026-09-15", patterns[0].LastSeenDate)
+		})
+	}
+}

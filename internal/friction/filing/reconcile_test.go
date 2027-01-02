@@ -12,7 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/kata"
@@ -475,4 +477,163 @@ func TestReconcileCapsNewFilingsPerPassMostFrequentFirst(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, filing.ReconcileReport{Created: 1}, rep, "the next pass takes the next one")
+}
+
+func TestReconcileDoesNotFileReplacedTranscriptCorrection(t *testing.T) {
+	ctx := t.Context()
+	s := katatest.New(t)
+	d := dbtest.OpenTestDB(t)
+
+	const sid = "chatgpt:replace-filer"
+	const secretText = "DELETED-REPLACEMENT-CORRECTION-TEXT"
+	require.NoError(t, d.UpsertSession(ctx, db.Session{
+		ID: sid, Project: "proj", Machine: "machine-a", Agent: "chatgpt",
+		StartedAt: new("2026-09-14T10:00:00Z"), EndedAt: new("2026-09-14T11:00:00Z"),
+		MessageCount: 2,
+	}))
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{
+		{SessionID: sid, Ordinal: 0, Role: "user", Content: secretText, Timestamp: "2026-09-14T10:00:00Z"},
+		{SessionID: sid, Ordinal: 1, Role: "assistant", Content: "fixed", Timestamp: "2026-09-14T10:01:00Z"},
+	}))
+	sig := friction.Signal{
+		Kind: friction.KindCorrection, SubjectID: sid, SubjectKind: friction.SubjectSession,
+		Detector: "correction.coding", Ordinal: new(0), Text: secretText,
+	}
+	snap := friction.StoredSnapshot{
+		Date: digestDate, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		SessionsScanned: 1, Signals: []friction.Signal{sig},
+		Counted: []friction.PatternSubject{{Fingerprint: sig.Fingerprint(), SubjectID: sid}},
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(snap)
+	require.NoError(t, err)
+	require.NoError(t, d.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: digestDate, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "sha-replace", RunID: "run-replace",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: sid, Date: digestDate, SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: sig.Fingerprint(), Kind: "correction", Title: sig.Title(),
+		Date: digestDate, SubjectID: sid, Ordinal: sig.Ordinal, Occurrences: 1,
+	}}))
+
+	copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, db.SessionBatchWrite{
+		Session: db.Session{
+			ID: sid, Project: "proj", Machine: "machine-a", Agent: "chatgpt",
+			StartedAt: new("2026-09-14T10:00:00Z"), EndedAt: new("2026-09-14T11:00:00Z"),
+			MessageCount: 2,
+		},
+		Messages: []db.Message{
+			{SessionID: sid, Ordinal: 0, Role: "user", Content: "benign question", Timestamp: "2026-09-14T10:00:00Z"},
+			{SessionID: sid, Ordinal: 1, Role: "assistant", Content: "benign answer", Timestamp: "2026-09-14T10:01:00Z"},
+		},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, copyID)
+	deleted, err := d.DeleteSessionIfTrashed(ctx, copyID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, deleted)
+
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: s.Endpoint(), Project: katatest.DefaultProjectName})
+	f := &filing.Filer{
+		Kata: conn, Store: d, PublicURL: "https://av.example.test/base",
+		Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+	}
+	rep, err := f.Reconcile(ctx, allKinds)
+	require.NoError(t, err)
+	assert.Zero(t, rep)
+	assert.Empty(t, s.RequestsMatching(http.MethodPost, "/issues"), "deleted replacement transcript must never be filed")
+}
+
+func TestReconcileRespectsMinSessionsAfterLegacyDigestUpgradeCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		membershipDropped bool
+	}{
+		{name: "membership_present", membershipDropped: false},
+		{name: "membership_dropped", membershipDropped: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s := katatest.New(t)
+			d := dbtest.OpenTestDB(t)
+			dbPath := d.Path()
+
+			sig1 := toolError("legacy threshold failure", "claude:legacy-d1")
+			sig2 := toolError("legacy threshold failure", "claude:legacy-d2")
+			fp := sig1.Fingerprint()
+
+			for _, item := range []struct {
+				sid, date string
+				sig       friction.Signal
+			}{
+				{"claude:legacy-d1", "2026-09-13", sig1},
+				{"claude:legacy-d2", "2026-09-14", sig2},
+			} {
+				require.NoError(t, d.UpsertSession(ctx, db.Session{
+					ID: item.sid, Project: "proj", Machine: "machine-a", Agent: "claude",
+					StartedAt: new(item.date + "T10:00:00Z"), EndedAt: new(item.date + "T11:00:00Z"),
+					MessageCount: 2,
+				}))
+				snap := friction.StoredSnapshot{
+					Date: item.date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+					SessionsScanned: 1, Signals: []friction.Signal{item.sig},
+					Counted: []friction.PatternSubject{{Fingerprint: fp, SubjectID: item.sid}},
+				}
+				snapJSON, err := friction.EncodeStoredSnapshot(snap)
+				require.NoError(t, err)
+				require.NoError(t, d.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+					Date: item.date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+					BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+					SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+					Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "sha-" + item.date, RunID: "run-" + item.date,
+				}, []frictiondb.FrictionDigestSubject{
+					{SubjectID: item.sid, Date: item.date, SubjectKind: friction.SubjectSession},
+				}, []frictiondb.FrictionPatternUpdate{{
+					Fingerprint: fp, Kind: "error", Title: item.sig.Title(),
+					Date: item.date, SubjectID: item.sid, Ordinal: item.sig.Ordinal, Occurrences: 1,
+				}}))
+			}
+
+			const legacySnap = `{"date":"2026-09-13","timezone":"UTC","rules_version":"friction-v12","sessions_scanned":0}`
+			_, err := d.Writer().Exec(ctx,
+				`UPDATE friction_digests SET snapshot_json = ?, sessions_scanned = 0 WHERE date = '2026-09-13'`,
+				legacySnap)
+			require.NoError(t, err)
+
+			var store *archivedb.DB
+			if tc.membershipDropped {
+				_, err = d.Writer().Exec(ctx, `UPDATE sessions SET deleted_at = '2026-09-15T00:00:00Z' WHERE id = 'claude:legacy-d1'`)
+				require.NoError(t, err)
+				_, err = d.Writer().Exec(ctx, `DELETE FROM friction_digest_sessions WHERE date = '2026-09-13' AND subject_id = 'claude:legacy-d1'`)
+				require.NoError(t, err)
+				require.NoError(t, d.Close())
+
+				reopened, err := archivedb.Wrap(db.Open(ctx, dbPath))
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = reopened.Close() })
+				store = reopened
+			} else {
+				_, err = d.SoftDeleteSessions(ctx, []string{"claude:legacy-d1"})
+				require.NoError(t, err)
+				store = d
+			}
+
+			row := patternRow(t, store, fp)
+			assert.Equal(t, 1, row.SessionCount)
+
+			conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: s.Endpoint(), Project: katatest.DefaultProjectName})
+			f := &filing.Filer{
+				Kata: conn, Store: store, PublicURL: "https://av.example.test/base",
+				Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+			}
+			rep, err := f.Reconcile(ctx, filing.Policy{
+				Kinds: friction.FileableKinds, Since: "2026-09-13", MinSessions: 2,
+			})
+			require.NoError(t, err)
+			assert.Zero(t, rep, "pattern with only 1 live session must stay below MinSessions=2")
+			assert.Empty(t, s.RequestsMatching(http.MethodPost, "/issues"))
+		})
+	}
 }

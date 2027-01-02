@@ -173,8 +173,15 @@ func (s *Sync) migrateCodexPages(
 					"or remove it from --exclude-projects or the exclude_projects setting",
 				old.id, page.Project)
 		}
-		var pageExists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1)`, pageID).Scan(&pageExists); err != nil {
+		var pageExists, pageWasTrashed bool
+		var priorDeletedAt sql.NullString
+		err = tx.QueryRowContext(ctx, `SELECT deleted_at FROM sessions WHERE id = $1`, pageID).Scan(&priorDeletedAt)
+		switch {
+		case err == nil:
+			pageExists = true
+			pageWasTrashed = priorDeletedAt.Valid
+		case errors.Is(err, sql.ErrNoRows):
+		default:
 			return fmt.Errorf("checking retained Codex page: %w", err)
 		}
 		// Apply a selected empty anchor's current trash scope before the page
@@ -206,6 +213,16 @@ func (s *Sync) migrateCodexPages(
 		if !hasHead {
 			if err := retireCodexPageThread(ctx, tx, old.id, pageID, pageExists); err != nil {
 				return err
+			}
+		}
+		var nowDeletedAt sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT deleted_at FROM sessions WHERE id = $1`, pageID).Scan(&nowDeletedAt); err != nil {
+			return fmt.Errorf("checking migrated Codex page trash state: %w", err)
+		}
+		pageNowTrashed := nowDeletedAt.Valid
+		if (pageExists && pageWasTrashed != pageNowTrashed) || (!pageExists && pageNowTrashed) {
+			if err := reconcilePGFrictionForSessionsTx(ctx, tx, []string{pageID}, false); err != nil {
+				return fmt.Errorf("reconciling friction state for migrated Codex page %s: %w", pageID, err)
 			}
 		}
 	}

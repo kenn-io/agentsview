@@ -5,7 +5,9 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +22,10 @@ import (
 	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/friction/filing"
+	"go.kenn.io/agentsview/internal/kata"
+	"go.kenn.io/agentsview/internal/kata/katatest"
+	"go.kenn.io/agentsview/internal/storage"
 )
 
 type frictionFixtureFinding struct {
@@ -1037,4 +1043,246 @@ func TestPGReconcileTrashPreservesHistoricalCountOfNowOverBudgetSession(t *testi
 	require.NoError(t, err)
 	assert.Equal(t, 1, d.SessionsScanned)
 	assert.Empty(t, decoded.SessionsSkipped)
+}
+
+func TestPGMigrateCodexPageReconcilesTrashedPageFriction(t *testing.T) {
+	t.Parallel()
+	const schema = "agentsview_friction_codex_page_trash"
+	const thread = "codex:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	const page = thread + "_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	const secretErr = "CODEX-PAGE-TRASHED-SECRET-ERROR"
+
+	ctx := t.Context()
+	pgURL := testPGURL(t)
+	cleanNamedPGSchema(t, pgURL, schema)
+
+	source := testDB(t)
+	sourcePath := source.Path()
+	pagePath := filepath.Join(t.TempDir(), "rollout-2026-09-25T12-00-00-"+page[len("codex:"):]+".jsonl")
+	sess := db.Session{
+		ID: thread, Agent: "codex", Project: "sample", Machine: "machine",
+		FilePath: &pagePath, MessageCount: 1, CreatedAt: "2026-09-25T12:00:00Z",
+		StartedAt: new("2026-09-25T12:00:00Z"), EndedAt: new("2026-09-25T12:10:00Z"),
+	}
+	require.NoError(t, source.UpsertSession(ctx, sess))
+	msg := db.Message{
+		SessionID: thread, Role: "assistant", Content: "legacy answer",
+		Timestamp: "2026-09-25T12:00:00Z",
+	}
+	require.NoError(t, source.InsertMessages(ctx, []db.Message{msg}))
+	require.NoError(t, source.SetSessionDataVersion(ctx, thread, 130))
+
+	syncer, err := New(ctx, pgURL, schema, source, "machine", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
+	pushed, err := syncer.Push(ctx, true, nil)
+	require.NoError(t, err)
+	require.Zero(t, pushed.Errors)
+	store := &Store{pg: syncer.pg}
+	store.DetectFrictionAvailability(ctx)
+
+	require.NoError(t, source.Close())
+	raw, err := sql.Open("sqlite3", sourcePath)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(ctx, "PRAGMA user_version=130")
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	rebuilt := testDB(t)
+	require.NoError(t, rebuilt.CopyArchiveIdentityFrom(ctx, sourcePath))
+	require.NoError(t, rebuilt.CopySyncStateFrom(ctx, sourcePath))
+	sess.ID = page
+	sess.ParentSessionID = new(thread)
+	sess.RelationshipType = "continuation"
+	require.NoError(t, rebuilt.UpsertSession(ctx, sess))
+	msg.SessionID = page
+	require.NoError(t, rebuilt.InsertMessages(ctx, []db.Message{msg}))
+	require.NoError(t, rebuilt.SetSessionDataVersion(ctx, page, db.CurrentDataVersion()))
+
+	upgraded, err := New(ctx, pgURL, schema, rebuilt, "machine", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
+
+	// Publish the canonical page first while live, then build a PG friction
+	// digest + pattern for it before it is trashed locally.
+	upgraded.archiveID, err = rebuilt.GetArchiveID(ctx)
+	require.NoError(t, err)
+	marker, err := upgraded.pushMarkerID(ctx)
+	require.NoError(t, err)
+	pageSession, err := rebuilt.GetArtifactExportSession(ctx, page)
+	require.NoError(t, err)
+	require.NotNil(t, pageSession)
+	tx, err := upgraded.pg.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	require.NoError(t, upgraded.pushSession(ctx, tx, *pageSession, marker, nil))
+	_, _, err = upgraded.pushMessages(ctx, tx, page, true, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+
+	sig := friction.Signal{
+		Kind: friction.KindCorrection, SubjectID: page, SubjectKind: friction.SubjectSession,
+		Detector: "correction.coding", Ordinal: new(0), Text: secretErr,
+	}
+	snap := friction.StoredSnapshot{
+		Date: "2026-09-25", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		SessionsScanned: 1, Signals: []friction.Signal{sig},
+		Counted: []friction.PatternSubject{{Fingerprint: sig.Fingerprint(), SubjectID: page}},
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(snap)
+	require.NoError(t, err)
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-25", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 26, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "sha-codex-page", RunID: "run-codex-page",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: page, Date: "2026-09-25", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: sig.Fingerprint(), Kind: "correction", Title: sig.Title(),
+		Date: "2026-09-25", SubjectID: page, Ordinal: sig.Ordinal, Occurrences: 1,
+	}}))
+
+	// Trash the page locally and push twice so migrateCodexPages publishes the
+	// trashed page while retiring the legacy thread.
+	require.NoError(t, rebuilt.SoftDeleteSession(ctx, page))
+	for range 2 {
+		pushed, err = upgraded.Push(ctx, true, nil)
+		require.NoError(t, err)
+		require.Zero(t, pushed.Errors)
+	}
+
+	pageRow, err := store.GetSessionFull(ctx, page)
+	require.NoError(t, err)
+	require.NotNil(t, pageRow)
+	require.NotNil(t, pageRow.DeletedAt, "page must be trashed on PostgreSQL")
+
+	d, err := store.GetFrictionDigest(ctx, "2026-09-25")
+	require.NoError(t, err)
+	require.NotNil(t, d)
+	assert.Zero(t, d.SessionsScanned)
+	assert.NotContains(t, string(d.SnapshotJSON), secretErr)
+	assert.NotContains(t, string(d.Markdown), secretErr)
+
+	patterns, _, err := store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{})
+	require.NoError(t, err)
+	assert.Empty(t, patterns, "trashed Codex page published via migrateCodexPages must be scrubbed from friction_patterns")
+
+	ks := katatest.New(t)
+	conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: ks.Endpoint(), Project: katatest.DefaultProjectName})
+	filer := &filing.Filer{
+		Kata: conn, Store: store, PublicURL: "https://av.example.test/base",
+		Now: func() time.Time { return time.Date(2026, 9, 26, 9, 0, 0, 0, time.UTC) },
+	}
+	rep, err := filer.Reconcile(ctx, filing.Policy{Kinds: friction.FileableKinds, Since: "2026-09-25"})
+	require.NoError(t, err)
+	assert.Zero(t, rep)
+	assert.Empty(t, ks.RequestsMatching(http.MethodPost, "/issues"), "trashed Codex page must never be filed to Kata")
+}
+
+func TestPGLegacyDigestWithoutCountedReconcilesPatternCountAndPreventsFiling(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name              string
+		schema            string
+		membershipDropped bool
+	}{
+		{name: "membership_present", schema: "agentsview_friction_pg_legacy_present", membershipDropped: false},
+		{name: "membership_dropped", schema: "agentsview_friction_pg_legacy_dropped", membershipDropped: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			pgURL := testPGURL(t)
+			cleanNamedPGSchema(t, pgURL, tc.schema)
+
+			pg, err := Open(ctx, pgURL, tc.schema, true)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, pg.Close()) })
+			require.NoError(t, EnsureSchema(ctx, pg, tc.schema))
+			store := &Store{pg: pg, ownedDB: pg}
+			store.DetectFrictionAvailability(ctx)
+
+			makeSig := func(sid, date string) friction.Signal {
+				t0, err := time.Parse("2006-01-02", date)
+				require.NoError(t, err)
+				return friction.Signal{
+					Kind: friction.KindError, SubjectID: sid, SubjectKind: friction.SubjectSession,
+					Detector: "error", ToolName: "Bash", Text: "pg legacy counted mismatch error",
+					Ordinal: new(1), OccurredAt: t0.Add(10 * time.Hour),
+				}
+			}
+			sig1 := makeSig("s-pg-leg-1", "2026-09-13")
+			sig2 := makeSig("s-pg-leg-2", "2026-09-14")
+			fp := sig1.Fingerprint()
+
+			for _, item := range []struct {
+				sid, date string
+				sig       friction.Signal
+			}{
+				{"s-pg-leg-1", "2026-09-13", sig1},
+				{"s-pg-leg-2", "2026-09-14", sig2},
+			} {
+				_, err = pg.ExecContext(ctx, `
+					INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_rules_version)
+					VALUES ($1, 'proj', 'm1', 'claude', $2, $3, $4)`,
+					item.sid, item.date+"T10:00:00Z", item.date+"T11:00:00Z", friction.RulesVersion)
+				require.NoError(t, err)
+				snap := friction.StoredSnapshot{
+					Date: item.date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+					SessionsScanned: 1, Signals: []friction.Signal{item.sig},
+					Counted: []friction.PatternSubject{{Fingerprint: fp, SubjectID: item.sid}},
+				}
+				snapJSON, err := friction.EncodeStoredSnapshot(snap)
+				require.NoError(t, err)
+				require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+					Date: item.date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+					BuiltAt: time.Date(2026, 9, 15, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+					SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+					Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "sha-" + item.date, RunID: "run-" + item.date,
+				}, []frictiondb.FrictionDigestSubject{
+					{SubjectID: item.sid, Date: item.date, SubjectKind: friction.SubjectSession},
+				}, []frictiondb.FrictionPatternUpdate{{
+					Fingerprint: fp, Kind: "error", Title: item.sig.Title(),
+					Date: item.date, SubjectID: item.sid, Ordinal: item.sig.Ordinal, Occurrences: 1,
+				}}))
+			}
+
+			const legacySnap = `{"date":"2026-09-13","timezone":"UTC","rules_version":"friction-v12","sessions_scanned":0}`
+			_, err = pg.ExecContext(ctx,
+				`UPDATE friction_digests SET snapshot_json = $1, sessions_scanned = 0 WHERE date = '2026-09-13'`,
+				legacySnap)
+			require.NoError(t, err)
+
+			if tc.membershipDropped {
+				_, err = pg.ExecContext(ctx, `UPDATE sessions SET deleted_at = NOW() WHERE id = 's-pg-leg-1'`)
+				require.NoError(t, err)
+				_, err = pg.ExecContext(ctx, `DELETE FROM friction_digest_sessions WHERE date = '2026-09-13' AND subject_id = 's-pg-leg-1'`)
+				require.NoError(t, err)
+				require.NoError(t, store.reconcilePGOrphanAndTrashedFrictionSessions(ctx))
+			} else {
+				_, err = store.SoftDeleteSessions(ctx, []string{"s-pg-leg-1"})
+				require.NoError(t, err)
+			}
+
+			patterns, _, err := store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{fp}})
+			require.NoError(t, err)
+			require.Len(t, patterns, 1)
+			assert.Equal(t, 1, patterns[0].SessionCount)
+			assert.Equal(t, 1, patterns[0].OccurrenceCount)
+			assert.Equal(t, "2026-09-14", patterns[0].FirstSeenDate)
+
+			ks := katatest.New(t)
+			conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: ks.Endpoint(), Project: katatest.DefaultProjectName})
+			filer := &filing.Filer{
+				Kata: conn, Store: store, PublicURL: "https://av.example.test/base",
+				Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+			}
+			rep, err := filer.Reconcile(ctx, filing.Policy{
+				Kinds: friction.FileableKinds, Since: "2026-09-13", MinSessions: 2,
+			})
+			require.NoError(t, err)
+			assert.Zero(t, rep, "pattern with only 1 live session must stay below MinSessions=2")
+			assert.Empty(t, ks.RequestsMatching(http.MethodPost, "/issues"))
+		})
+	}
 }

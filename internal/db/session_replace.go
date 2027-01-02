@@ -102,6 +102,16 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 		}
 	}
 
+	if _, err := tx.ExecContext(ctx, `DELETE FROM friction_findings WHERE session_id = ?`, id); err != nil {
+		return "", fmt.Errorf("clearing replaced session friction findings: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET friction_count = 0, friction_hash = '', friction_rules_version = '' WHERE id = ?`, id); err != nil {
+		return "", fmt.Errorf("clearing replaced session friction metadata: %w", err)
+	}
+	if err := reconcileReplacedFrictionForSessionsTx(ctx, tx, []string{id}); err != nil {
+		return "", err
+	}
+
 	if _, err := LinkSubagentSessionsForSessionsTx(ctx, tx, []string{id, copyID}); err != nil {
 		return "", err
 	}
@@ -236,6 +246,7 @@ func sessionCopyWrite(src Session, copyID string, msgs []Message) SessionBatchWr
 	sess.ID = copyID
 	sess.FilePath, sess.FileSize, sess.FileMtime = nil, nil, nil
 	sess.FileInode, sess.FileDevice, sess.FileHash = nil, nil, nil
+	sess.FrictionCount, sess.FrictionHash, sess.FrictionRulesVersion = 0, "", ""
 	rows := make([]Message, len(msgs))
 	for i, m := range msgs {
 		m.ID, m.SessionID = 0, copyID

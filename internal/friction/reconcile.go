@@ -190,6 +190,11 @@ type ReconcileStore interface {
 	// PatternsByLastSubject returns fingerprint -> last_seen_date for patterns
 	// whose last_subject_id is in ids.
 	PatternsByLastSubject(ctx context.Context, ids []string) (map[string]string, error)
+	// PatternsCoveringDates returns non-diagnostic pattern fingerprints whose
+	// [first_seen_date, last_seen_date] spans any date in dates. Used when a
+	// legacy digest lacks Counted metadata and its surviving signals do not
+	// identify which fingerprints belonged to the changed session.
+	PatternsCoveringDates(ctx context.Context, dates []string) ([]string, error)
 	// CheckWriteAccess verifies the caller has write privileges before any
 	// mutation. Called only when at least one affected date or pattern exists.
 	// permanent indicates whether friction_digest_sessions rows will be deleted.
@@ -244,6 +249,16 @@ type ReconcileStore interface {
 // Restore so restoring a session returns it to its original digest date; only
 // permanent deletion removes membership rows.
 func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, permanent bool) error {
+	return ReconcileSessionsWithOptions(ctx, store, ids, permanent, false)
+}
+
+// ReconcileSessionsWithOptions runs ReconcileSessions and, when dropChanged is
+// true, strips ids from saved digests and pattern counts even while their
+// sessions rows remain live (for example, after replacing a session's messages
+// with a new transcript).
+func ReconcileSessionsWithOptions(
+	ctx context.Context, store ReconcileStore, ids []string, permanent, dropChanged bool,
+) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -295,6 +310,7 @@ func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, 
 	}
 
 	sortedDates := slices.Sorted(maps.Keys(affectedDates))
+	var legacyUncoveredDates []string
 	for _, date := range sortedDates {
 		snapshotJSON, revision, found, err := store.LoadDigestForReconcile(ctx, date)
 		if err != nil {
@@ -312,12 +328,15 @@ func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, 
 			return err
 		}
 
-		rebuilt, changed, bumpRevision, touchedFPs, err := rebuildSnapshot(ctx, store, prior, liveMembers, changedSet)
+		rebuilt, changed, bumpRevision, touchedFPs, err := rebuildSnapshot(ctx, store, prior, liveMembers, changedSet, dropChanged)
 		if err != nil {
 			return fmt.Errorf("rebuilding friction digest %s: %w", date, err)
 		}
 		for fp := range touchedFPs {
 			affectedFingerprints[fp] = true
+		}
+		if len(prior.Counted) == 0 && len(touchedFPs) == 0 {
+			legacyUncoveredDates = append(legacyUncoveredDates, date)
 		}
 		if !changed {
 			if err := store.DeleteFrictionReviewInsights(ctx, date, revision); err != nil {
@@ -346,6 +365,16 @@ func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, 
 		}
 		if err := store.DeleteFrictionReviewInsights(ctx, date, keepRevision); err != nil {
 			return err
+		}
+	}
+
+	if len(legacyUncoveredDates) > 0 {
+		covered, err := store.PatternsCoveringDates(ctx, legacyUncoveredDates)
+		if err != nil {
+			return err
+		}
+		for _, fp := range covered {
+			affectedFingerprints[fp] = true
 		}
 	}
 
@@ -401,6 +430,11 @@ func ReconcileSessions(ctx context.Context, store ReconcileStore, ids []string, 
 		}
 	} else {
 		liveSessions = map[string]bool{}
+	}
+	if dropChanged {
+		for id := range changedSet {
+			delete(liveSessions, id)
+		}
 	}
 
 	recomputed := RecomputePatternsFromSnapshots(snapshots, affectedFingerprints, liveSessions)
@@ -502,6 +536,7 @@ func rebuildSnapshot(
 	prior StoredSnapshot,
 	liveMembers map[string]DigestMember,
 	changedSet map[string]bool,
+	dropChanged bool,
 ) (StoredSnapshot, bool, bool, map[string]bool, error) {
 	// Collect any non-member session IDs referenced by prior (e.g. skipped
 	// sessions or fixtures with partial membership) so we only drop sessions
@@ -537,6 +572,9 @@ func rebuildSnapshot(
 		}
 	}
 	isLive := func(id string) bool {
+		if dropChanged && changedSet[id] {
+			return false
+		}
 		if _, ok := liveMembers[id]; ok {
 			return true
 		}
@@ -578,23 +616,25 @@ func rebuildSnapshot(
 		}
 	}
 	addedSkipped := false
-	var checkSkipped []string
-	for id := range changedSet {
-		if !skippedSet[id] {
-			checkSkipped = append(checkSkipped, id)
-		}
-	}
-	if len(checkSkipped) > 0 {
-		slices.Sort(checkSkipped)
-		restoredSkipped, err := store.LiveSkippedSessionIDsForDate(ctx, prior.Date, prior.Timezone, checkSkipped)
-		if err != nil {
-			return StoredSnapshot{}, false, false, nil, err
-		}
-		for _, id := range restoredSkipped {
+	if !dropChanged {
+		var checkSkipped []string
+		for id := range changedSet {
 			if !skippedSet[id] {
-				skippedSet[id] = true
-				keptSkipped = append(keptSkipped, id)
-				addedSkipped = true
+				checkSkipped = append(checkSkipped, id)
+			}
+		}
+		if len(checkSkipped) > 0 {
+			slices.Sort(checkSkipped)
+			restoredSkipped, err := store.LiveSkippedSessionIDsForDate(ctx, prior.Date, prior.Timezone, checkSkipped)
+			if err != nil {
+				return StoredSnapshot{}, false, false, nil, err
+			}
+			for _, id := range restoredSkipped {
+				if !skippedSet[id] {
+					skippedSet[id] = true
+					keptSkipped = append(keptSkipped, id)
+					addedSkipped = true
+				}
 			}
 		}
 	}
@@ -606,9 +646,11 @@ func rebuildSnapshot(
 	// present in prior.Signals. Load their findings from friction_findings and
 	// merge them.
 	var restoredIDs []string
-	for id := range changedSet {
-		if _, ok := liveMembers[id]; ok && !presentInPrior[id] && !skippedSet[id] {
-			restoredIDs = append(restoredIDs, id)
+	if !dropChanged {
+		for id := range changedSet {
+			if _, ok := liveMembers[id]; ok && !presentInPrior[id] && !skippedSet[id] {
+				restoredIDs = append(restoredIDs, id)
+			}
 		}
 	}
 	slices.Sort(restoredIDs)
@@ -838,6 +880,87 @@ func RecomputePatternsFromSnapshots(
 		}
 	}
 	return out
+}
+
+// StoredPatternSummary captures the stored recurrence fields of a
+// non-diagnostic friction_patterns row for drift detection against saved
+// digest snapshots.
+type StoredPatternSummary struct {
+	Fingerprint     string
+	FirstSeenDate   string
+	LastSeenDate    string
+	OccurrenceCount int
+	SessionCount    int
+	LastSubjectID   string
+}
+
+// FindDriftedPatterns compares stored non-diagnostic friction_patterns rows
+// against counts recomputed strictly from live session signals in saved digest
+// snapshots. Patterns with no saved digest in [FirstSeenDate, LastSeenDate] or
+// whose fingerprint belongs to a diagnostic signal are left untouched.
+func FindDriftedPatterns(
+	stored []StoredPatternSummary,
+	snapshots map[string]StoredSnapshot,
+	liveSessions map[string]bool,
+) (toDelete []string, toUpsert map[string]RecomputedPattern) {
+	if len(stored) == 0 || len(snapshots) == 0 {
+		return nil, nil
+	}
+	diagnosticFPs := map[string]bool{}
+	dates := make([]string, 0, len(snapshots))
+	for date, snap := range snapshots {
+		dates = append(dates, date)
+		for _, sig := range snap.Signals {
+			if sig.SubjectKind == SubjectDiagnostic {
+				diagnosticFPs[sig.Fingerprint()] = true
+			}
+		}
+	}
+	slices.Sort(dates)
+
+	checkedFPs := map[string]bool{}
+	for _, p := range stored {
+		if diagnosticFPs[p.Fingerprint] {
+			continue
+		}
+		hasDigest := false
+		for _, d := range dates {
+			if d >= p.FirstSeenDate && d <= p.LastSeenDate {
+				hasDigest = true
+				break
+			}
+		}
+		if hasDigest {
+			checkedFPs[p.Fingerprint] = true
+		}
+	}
+	if len(checkedFPs) == 0 {
+		return nil, nil
+	}
+
+	recomputed := RecomputePatternsFromSnapshots(snapshots, checkedFPs, liveSessions)
+	for _, p := range stored {
+		if !checkedFPs[p.Fingerprint] {
+			continue
+		}
+		rec, ok := recomputed[p.Fingerprint]
+		if !ok || rec.SessionCount == 0 {
+			toDelete = append(toDelete, p.Fingerprint)
+			continue
+		}
+		if rec.SessionCount != p.SessionCount ||
+			rec.OccurrenceCount != p.OccurrenceCount ||
+			rec.FirstSeenDate != p.FirstSeenDate ||
+			rec.LastSeenDate != p.LastSeenDate ||
+			rec.LastSubjectID != p.LastSubjectID {
+			if toUpsert == nil {
+				toUpsert = map[string]RecomputedPattern{}
+			}
+			toUpsert[p.Fingerprint] = rec
+		}
+	}
+	slices.Sort(toDelete)
+	return toDelete, toUpsert
 }
 
 // SkippedSessionIDs extracts unique non-empty session IDs from the
