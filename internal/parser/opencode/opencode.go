@@ -1926,7 +1926,7 @@ func openCodeSubagentID(metadata []byte, key string) (string, error) {
 	}
 	var fields map[string]jsontext.Value
 	if err := jsonutil.Unmarshal(metadata, &fields); err != nil {
-		return "", nil
+		return "", nil //nolint:nilerr // Non-object metadata carries no subagent ID.
 	}
 	raw, ok := fields[key]
 	if !ok || raw.Kind() != '"' {

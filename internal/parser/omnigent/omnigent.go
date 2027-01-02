@@ -953,7 +953,7 @@ func decodeOmnigentItem(
 	case omnigentTypeMessage:
 		var md omnigentMessageData
 		if jsonutil.Unmarshal([]byte(data), &md) != nil {
-			return nil
+			return nil //nolint:nilerr // Malformed item payloads are skipped without discarding the conversation.
 		}
 		if md.IsMeta {
 			return nil
@@ -1004,7 +1004,7 @@ func decodeOmnigentItem(
 		}
 		quoted, err := jsonutil.Marshal(fo.Output)
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // Malformed item payloads are skipped without discarding the conversation.
 		}
 		callID := string(fo.CallID)
 		result := parser.ParsedToolResult{
@@ -1030,7 +1030,7 @@ func decodeOmnigentItem(
 	case omnigentTypeReasoning:
 		var rd omnigentReasoningData
 		if jsonutil.Unmarshal([]byte(data), &rd) != nil {
-			return nil
+			return nil //nolint:nilerr // Malformed item payloads are skipped without discarding the conversation.
 		}
 		var b strings.Builder
 		for _, s := range rd.Summary {
