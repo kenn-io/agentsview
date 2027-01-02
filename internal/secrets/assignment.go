@@ -288,15 +288,15 @@ func appendCLIFlagCredentials(out []span, text string) []span {
 		if end < len(text) && (text[end] == '.' || text[end] == ':') {
 			extEnd := extendStructuredCredential(text, start, end)
 			if extEnd > origEnd {
+				extValue := text[start:extEnd]
+				if isNonSecretPathOrURL(extValue) {
+					continue
+				}
 				var handled bool
 				out, handled = appendExtendedAssignmentSpans(out, text, start, origEnd, extEnd, func(v string) bool {
 					return highEntropyValue(v) && !isNonSecretPathOrURL(v)
 				})
 				if handled {
-					continue
-				}
-				extValue := text[start:extEnd]
-				if isNonSecretPathOrURL(extValue) {
 					continue
 				}
 				if highEntropyValue(extValue) {

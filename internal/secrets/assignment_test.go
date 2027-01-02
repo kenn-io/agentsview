@@ -668,4 +668,15 @@ func TestRedactKeepsOriginalSpanWhenExtendedValueFails(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("cli_path_embedding_vendor_key_reports_only_vendor_key", func(t *testing.T) {
+		t.Parallel()
+		awsKey := "AKIA7KG8H4W2C3S9XB1P"
+		input := "deploy --token config/aws/credentials." + awsKey + ".csv"
+		assert.Equal(t, "deploy --token config/aws/credentials.AKIA…XB1P.csv", Redact(input))
+		got := Scan(input)
+		require.Len(t, got, 1)
+		assert.Equal(t, awsKey, input[got[0].Start:got[0].End])
+		assert.Equal(t, "aws-access-key", got[0].Rule)
+	})
 }
