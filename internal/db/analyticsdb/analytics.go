@@ -2636,7 +2636,7 @@ type toolSessionInfo struct {
 func (store *Analytics) analyticsToolRows(
 	ctx context.Context, f db.AnalyticsFilter,
 ) ([]ToolAnalyticsRow, error) {
-	sessions, err := store.toolSessions(ctx, f, true, false)
+	sessions, err := store.toolSessions(ctx, f, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -2652,7 +2652,7 @@ const toolsSessionFingerprintSQL = `json_array(COALESCE(usage_generation, ''), C
 
 const toolSessionDateSQL = "COALESCE(NULLIF(started_at, ''), created_at)"
 
-func (store *Analytics) toolSessions(ctx context.Context, f db.AnalyticsFilter, checkDates, withFingerprint bool) (map[string]toolSessionInfo, error) {
+func (store *Analytics) toolSessions(ctx context.Context, f db.AnalyticsFilter, cold, withFingerprint bool) (map[string]toolSessionInfo, error) {
 	where, args := f.BuildWhereWithoutDate()
 	source := "sessions"
 	// With no bound session filters, message_count > 0 selects nearly every
@@ -2661,11 +2661,9 @@ func (store *Analytics) toolSessions(ctx context.Context, f db.AnalyticsFilter, 
 	if broad {
 		source += " NOT INDEXED"
 	}
-	if checkDates {
-		if pred, windowArgs := f.ToolSessionWindowSQL(toolSessionDateSQL, "sessions.id", broad); pred != "" {
-			where += " AND " + pred
-			args = append(args, windowArgs...)
-		}
+	if pred, windowArgs := f.ToolSessionWindowSQL(toolSessionDateSQL, "sessions.id", cold && broad); pred != "" {
+		where += " AND " + pred
+		args = append(args, windowArgs...)
 	}
 	fingerprint := "''"
 	if withFingerprint {

@@ -52,7 +52,6 @@ func (store *Analytics) toolsFromParts(ctx context.Context, identity string, f d
 	version := fmt.Sprintf("%s|%d|%d", identity, toolsPartsVersion, db.CurrentQualitySignalVersion)
 	revision := store.toolsSaveRevision.Load()
 	parts := kept.LoadParts[[]ToolAnalyticsRow](&store.TrendsDisk, slot, version, kept.AcrossBuilds)
-	// An empty file needs the date check for every session. Do it in the first scan.
 	cold := len(parts) == 0
 	sessions, err := store.toolSessions(ctx, f, cold, true)
 	if err != nil {
@@ -63,18 +62,6 @@ func (store *Analytics) toolsFromParts(ctx context.Context, identity string, f d
 		part := parts[id]
 		if info.fingerprint == "" || info.fingerprint != part.Fingerprint || part.Group > f.From {
 			missing = append(missing, id)
-			// A changed session may have moved out of the requested window.
-			// Don't include its old rows if it isn't selected for a recount.
-			if info.fingerprint != part.Fingerprint {
-				delete(parts, id)
-			}
-		}
-	}
-	if !cold && len(missing) > 0 && (f.From != "" || f.To != "") {
-		window, args := f.ToolSessionWindowSQL(toolSessionDateSQL, "sessions.id", false)
-		missing, err = store.windowSessionIDs(ctx, missing, window, args)
-		if err != nil {
-			return ToolsAnalyticsResponse{}, true, err
 		}
 	}
 	if len(missing) > 0 {
