@@ -796,3 +796,245 @@ func TestPGRestrictedWriterTrashesReviewedSessionWithoutInsightsDeleteWhenEmpty(
 	require.NoError(t, admin.QueryRowContext(ctx, `SELECT COUNT(*) FROM insights`).Scan(&insightCount))
 	assert.Zero(t, insightCount)
 }
+
+func TestPGRetireCodexPageThreadScrubsLegacyFrictionState(t *testing.T) {
+	t.Parallel()
+	const schema = "agentsview_friction_retire_codex"
+	pgURL := testPGURL(t)
+	cleanNamedPGSchema(t, pgURL, schema)
+	ctx := t.Context()
+
+	pg, err := Open(ctx, pgURL, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+	require.NoError(t, EnsureSchema(ctx, pg, schema))
+	store := &Store{pg: pg, ownedDB: pg}
+
+	const legacyID = "codex:11111111-1111-1111-1111-111111111111"
+	const pageID = "codex:11111111-1111-1111-1111-111111111111_22222222-2222-2222-2222-222222222222"
+
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_rules_version)
+		VALUES
+			($1, 'proj', 'm1', 'codex', '2026-09-15T10:00:00Z', '2026-09-15T11:00:00Z', $3),
+			($2, 'proj', 'm1', 'codex', '2026-09-15T10:00:00Z', '2026-09-15T11:00:00Z', $3)`,
+		legacyID, pageID, friction.RulesVersion)
+	require.NoError(t, err)
+
+	sig := friction.Signal{
+		Kind: friction.KindError, SubjectID: legacyID, SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: "legacy codex thread error",
+		Ordinal: new(1), OccurredAt: time.Date(2026, 9, 15, 10, 30, 0, 0, time.UTC),
+	}
+	snap := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Date: "2026-09-15", SessionsScanned: 1, Signals: []friction.Signal{sig},
+		Counted: []friction.PatternSubject{{Fingerprint: sig.Fingerprint(), SubjectID: legacyID}},
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(snap)
+	require.NoError(t, err)
+	md := friction.RenderMarkdown(snap.DigestSnapshot)
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+		Markdown: md, MarkdownSHA256: "sha-codex", RunID: "run-codex",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: legacyID, Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: sig.Fingerprint(), Kind: string(sig.Kind), Title: sig.Title(),
+		Date: "2026-09-15", Occurrences: 1, SubjectID: legacyID, Ordinal: sig.Ordinal,
+	}}))
+
+	// Retire the legacy thread ID into its canonical page, then permanently delete the canonical page.
+	tx, err := pg.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	require.NoError(t, retireCodexPageThread(ctx, tx, legacyID, pageID, true))
+	require.NoError(t, tx.Commit())
+
+	require.NoError(t, store.SoftDeleteSession(ctx, pageID))
+	deleted, err := store.DeleteSessionIfTrashed(ctx, pageID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), deleted)
+
+	var remainingSessions int
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&remainingSessions))
+	assert.Zero(t, remainingSessions)
+
+	d, err := store.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	assert.Zero(t, d.SessionsScanned)
+	assert.NotContains(t, string(d.SnapshotJSON), "legacy codex thread error")
+
+	patterns, _, err := store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{})
+	require.NoError(t, err)
+	assert.Empty(t, patterns, "retiring legacy Codex thread must scrub its friction patterns")
+}
+
+func TestPGReconcileCountedCleanupAdvancesRevisionAgainstConcurrentRebuild(t *testing.T) {
+	t.Parallel()
+	const schema = "agentsview_friction_counted_rev"
+	pgURL := testPGURL(t)
+	cleanNamedPGSchema(t, pgURL, schema)
+	ctx := t.Context()
+
+	pg, err := Open(ctx, pgURL, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+	require.NoError(t, EnsureSchema(ctx, pg, schema))
+	store := &Store{pg: pg, ownedDB: pg}
+
+	makeSig := func(sid, date string) friction.Signal {
+		t0, err := time.Parse("2006-01-02", date)
+		require.NoError(t, err)
+		return friction.Signal{
+			Kind: friction.KindError, SubjectID: sid, SubjectKind: friction.SubjectSession,
+			Detector: "error", ToolName: "Bash", Text: "pg concurrent counted error",
+			Ordinal: new(1), OccurredAt: t0.Add(10 * time.Hour),
+		}
+	}
+	sig1 := makeSig("s-pg-d1", "2026-09-14")
+	sig2 := makeSig("s-pg-d2", "2026-09-15")
+	sig3 := makeSig("s-pg-d3", "2026-09-16")
+	fp := sig1.Fingerprint()
+
+	for _, day := range []struct {
+		sid, date string
+		sig       friction.Signal
+	}{
+		{"s-pg-d1", "2026-09-14", sig1},
+		{"s-pg-d2", "2026-09-15", sig2},
+		{"s-pg-d3", "2026-09-16", sig3},
+	} {
+		_, err = pg.ExecContext(ctx, `
+			INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_rules_version)
+			VALUES ($1, 'proj', 'm1', 'claude', $2, $3, $4)`,
+			day.sid, day.date+"T10:00:00Z", day.date+"T11:00:00Z", friction.RulesVersion)
+		require.NoError(t, err)
+		snap := friction.StoredSnapshot{
+			Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			Date: day.date, SessionsScanned: 1, Signals: []friction.Signal{day.sig},
+			Counted: []friction.PatternSubject{{Fingerprint: fp, SubjectID: day.sid}},
+		}
+		snapJSON, err := friction.EncodeStoredSnapshot(snap)
+		require.NoError(t, err)
+		md := friction.RenderMarkdown(snap.DigestSnapshot)
+		require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+			Date: day.date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			BuiltAt: time.Date(2026, 9, 17, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+			SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+			Markdown: md, MarkdownSHA256: "sha-" + day.date, RunID: "run-" + day.date,
+		}, []frictiondb.FrictionDigestSubject{
+			{SubjectID: day.sid, Date: day.date, SubjectKind: friction.SubjectSession},
+		}, []frictiondb.FrictionPatternUpdate{{
+			Fingerprint: fp, Kind: "error", Title: day.sig.Title(), Date: day.date,
+			SubjectID: day.sid, Ordinal: day.sig.Ordinal, Occurrences: 1,
+		}}))
+	}
+
+	day1Rev2 := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Date: "2026-09-14", SessionsScanned: 1,
+		Counted: []friction.PatternSubject{{Fingerprint: fp, SubjectID: "s-pg-d1"}},
+	}
+	day1Rev2JSON, err := friction.EncodeStoredSnapshot(day1Rev2)
+	require.NoError(t, err)
+	day1Rev2MD := friction.RenderMarkdown(day1Rev2.DigestSnapshot)
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 17, 1, 0, 0, 0, time.UTC), Revision: 2, SessionsScanned: 1,
+		SnapshotJSON: day1Rev2JSON, SummaryJSON: friction.RenderSummaryJSON(day1Rev2.DigestSnapshot),
+		Markdown: day1Rev2MD, MarkdownSHA256: "sha-d1-r2", RunID: "run-d1-r2",
+	}, nil, nil))
+
+	_, err = store.SoftDeleteSessions(ctx, []string{"s-pg-d2"})
+	require.NoError(t, err)
+
+	d1, err := store.GetFrictionDigest(ctx, "2026-09-14")
+	require.NoError(t, err)
+	assert.Equal(t, 3, d1.Revision)
+
+	staleSnap := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Date: "2026-09-14", SessionsScanned: 1, Signals: []friction.Signal{sig1},
+		Counted: []friction.PatternSubject{{Fingerprint: fp, SubjectID: "s-pg-d1"}},
+	}
+	staleJSON, err := friction.EncodeStoredSnapshot(staleSnap)
+	require.NoError(t, err)
+	staleMD := friction.RenderMarkdown(staleSnap.DigestSnapshot)
+	err = store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 17, 2, 0, 0, 0, time.UTC), Revision: 3, SessionsScanned: 1,
+		SnapshotJSON: staleJSON, SummaryJSON: friction.RenderSummaryJSON(staleSnap.DigestSnapshot),
+		Markdown: staleMD, MarkdownSHA256: "sha-stale", RunID: "run-stale",
+	}, nil, nil)
+	require.ErrorIs(t, err, frictiondb.ErrFrictionDigestConflict)
+
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 17, 3, 0, 0, 0, time.UTC), Revision: 4, SessionsScanned: 1,
+		SnapshotJSON: staleJSON, SummaryJSON: friction.RenderSummaryJSON(staleSnap.DigestSnapshot),
+		Markdown: staleMD, MarkdownSHA256: "sha-fresh", RunID: "run-fresh",
+	}, nil, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: fp, Kind: "error", Title: sig1.Title(), Date: "2026-09-14",
+		SubjectID: "s-pg-d1", Ordinal: sig1.Ordinal, Occurrences: 1,
+	}}))
+
+	patterns, _, err := store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{fp}})
+	require.NoError(t, err)
+	require.Len(t, patterns, 1)
+	assert.Equal(t, 2, patterns[0].OccurrenceCount)
+	assert.Equal(t, 2, patterns[0].SessionCount)
+}
+
+func TestPGReconcileTrashPreservesHistoricalCountOfNowOverBudgetSession(t *testing.T) {
+	t.Parallel()
+	const schema = "agentsview_friction_overbudget_peer"
+	pgURL := testPGURL(t)
+	cleanNamedPGSchema(t, pgURL, schema)
+	ctx := t.Context()
+
+	pg, err := Open(ctx, pgURL, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+	require.NoError(t, EnsureSchema(ctx, pg, schema))
+	store := &Store{pg: pg, ownedDB: pg}
+
+	_, err = pg.ExecContext(ctx, `
+		INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, friction_rules_version)
+		VALUES
+			('s-pg-over', 'proj', 'm1', 'claude', '2026-09-15T10:00:00Z', '2026-09-15T11:00:00Z', $1),
+			('s-pg-peer', 'proj', 'm1', 'claude', '2026-09-15T12:00:00Z', '2026-09-15T13:00:00Z', $1)`,
+		friction.RulesVersion)
+	require.NoError(t, err)
+
+	snap := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Date: "2026-09-15", SessionsScanned: 2,
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(snap)
+	require.NoError(t, err)
+	md := friction.RenderMarkdown(snap.DigestSnapshot)
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 2,
+		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+		Markdown: md, MarkdownSHA256: "sha-over", RunID: "run-over",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: "s-pg-over", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+		{SubjectID: "s-pg-peer", Date: "2026-09-15", SubjectKind: friction.SubjectSession},
+	}, nil))
+
+	_, err = pg.ExecContext(ctx, `UPDATE sessions SET friction_rules_version = $1 WHERE id = 's-pg-over'`, friction.SkippedRulesVersion)
+	require.NoError(t, err)
+
+	_, err = store.SoftDeleteSessions(ctx, []string{"s-pg-peer"})
+	require.NoError(t, err)
+
+	d, err := store.GetFrictionDigest(ctx, "2026-09-15")
+	require.NoError(t, err)
+	decoded, err := friction.DecodeStoredSnapshot(d.SnapshotJSON)
+	require.NoError(t, err)
+	assert.Equal(t, 1, d.SessionsScanned)
+	assert.Empty(t, decoded.SessionsSkipped)
+}

@@ -259,5 +259,8 @@ func retireCodexPageThread(ctx context.Context, tx *sql.Tx, threadID, pageID str
 	if err != nil {
 		return fmt.Errorf("retiring duplicate Codex thread: %w", err)
 	}
+	if err := reconcilePGFrictionForSessionsTx(ctx, tx, []string{threadID}, true); err != nil {
+		return fmt.Errorf("reconciling friction state for retired Codex thread %s: %w", threadID, err)
+	}
 	return nil
 }

@@ -743,6 +743,8 @@ func TestReconcilePushedSessionTrashToggles_IncludesLocallyLiveInheritingRemoteT
 				}
 			}
 			return &staticDriverRows{cols: []string{"sid", "date"}}, nil
+		case strings.Contains(query, "SELECT s.id, COALESCE(s.ended_at, s.started_at)"):
+			return &staticDriverRows{cols: []string{"id", "ts", "has"}}, nil
 		case strings.Contains(query, "SELECT id, COALESCE(ended_at, started_at)"):
 			return &staticDriverRows{cols: []string{"id", "ts"}}, nil
 		case strings.Contains(query, "FROM friction_digest_skipped_sessions"):
@@ -792,6 +794,8 @@ func TestReconcilePushedSessionTrashToggles_PreservesSeatPatterns(t *testing.T) 
 			return &staticDriverRows{cols: []string{"ok"}, rows: [][]driver.Value{{nil}}}, nil
 		case strings.Contains(query, "SELECT DISTINCT subject_id, date"):
 			return &staticDriverRows{cols: []string{"sid", "date"}, rows: [][]driver.Value{{"s-seat", "2026-09-15"}}}, nil
+		case strings.Contains(query, "SELECT s.id, COALESCE(s.ended_at, s.started_at)"):
+			return &staticDriverRows{cols: []string{"id", "ts", "has"}}, nil
 		case strings.Contains(query, "SELECT id, COALESCE(ended_at, started_at)"):
 			return &staticDriverRows{cols: []string{"id", "ts"}}, nil
 		case strings.Contains(query, "FROM friction_digest_skipped_sessions"):
@@ -809,8 +813,8 @@ func TestReconcilePushedSessionTrashToggles_PreservesSeatPatterns(t *testing.T) 
 			return &staticDriverRows{cols: []string{"k", "v"}}, nil
 		case strings.Contains(query, "FROM friction_digest_sessions ds"):
 			return &staticDriverRows{
-				cols: []string{"id", "m", "fp", "ag", "sub", "rv"},
-				rows: [][]driver.Value{{"s-seat", "machine-a", "/work/alpha/s-seat.jsonl", "claude", false, friction.RulesVersion}},
+				cols: []string{"id", "m", "fp", "ag", "sub"},
+				rows: [][]driver.Value{{"s-seat", "machine-a", "/work/alpha/s-seat.jsonl", "claude", false}},
 			}, nil
 		case strings.Contains(query, "FROM friction_findings"):
 			return &staticDriverRows{

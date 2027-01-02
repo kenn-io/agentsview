@@ -1357,8 +1357,7 @@ func (s *pgFrictionReconcileStore) LiveDigestMembers(ctx context.Context, date s
 	}
 	rows, err := s.tx.QueryContext(ctx, `
 		SELECT s.id, s.machine, COALESCE(s.file_path, ''), s.agent,
-		       (s.parent_session_id IS NOT NULL AND s.relationship_type = 'subagent'),
-		       COALESCE(s.friction_rules_version, '')
+		       (s.parent_session_id IS NOT NULL AND s.relationship_type = 'subagent')
 		FROM friction_digest_sessions ds
 		JOIN sessions s ON s.id = ds.subject_id
 		WHERE ds.date = $1 AND ds.subject_kind = 'session' AND s.deleted_at IS NULL`, date)
@@ -1369,14 +1368,12 @@ func (s *pgFrictionReconcileStore) LiveDigestMembers(ctx context.Context, date s
 	out := map[string]friction.DigestMember{}
 	for rows.Next() {
 		var (
-			m            friction.DigestMember
-			machine      string
-			rulesVersion string
+			m       friction.DigestMember
+			machine string
 		)
-		if err := rows.Scan(&m.SubjectID, &machine, &m.FilePath, &m.Agent, &m.IsSubAgent, &rulesVersion); err != nil {
+		if err := rows.Scan(&m.SubjectID, &machine, &m.FilePath, &m.Agent, &m.IsSubAgent); err != nil {
 			return nil, err
 		}
-		m.IsSkipped = friction.IsSkippedRulesVersion(rulesVersion)
 		m.Machine = machine
 		if label := labels[machine]; label != "" {
 			m.Machine = label
@@ -1414,10 +1411,6 @@ func (s *pgFrictionReconcileStore) LiveSkippedSessionIDsForDate(ctx context.Cont
 		FROM sessions s
 		WHERE s.deleted_at IS NULL
 		  AND s.id = ANY($1)
-		  AND NOT EXISTS (
-		      SELECT 1 FROM friction_digest_sessions ds
-		      WHERE ds.subject_id = s.id AND ds.date = $3
-		  )
 		  AND (
 		      EXISTS (
 		          SELECT 1 FROM friction_digest_skipped_sessions sk
@@ -1427,7 +1420,7 @@ func (s *pgFrictionReconcileStore) LiveSkippedSessionIDsForDate(ctx context.Cont
 		          (s.friction_rules_version = $2 OR s.friction_rules_version LIKE '%:skipped')
 		          AND NOT EXISTS (
 		              SELECT 1 FROM friction_digest_sessions ds
-		              WHERE ds.subject_id = s.id AND ds.date <> $3
+		              WHERE ds.subject_id = s.id AND ds.subject_kind = 'session'
 		          )
 		      )
 		  )`, ids, friction.SkippedRulesVersion, date)

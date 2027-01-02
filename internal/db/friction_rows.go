@@ -439,6 +439,13 @@ func (db *DB) staleFrictionReviewInsightIDs(ctx context.Context) ([]int64, error
 	return staleIDs, nil
 }
 
+// ReconcileOrphanAndTrashedFrictionSessions scrubs permanently deleted sessions
+// (no row in sessions), trashed sessions, and stale-revision friction_review
+// summaries from saved friction digests, patterns, and insights.
+func (db *DB) ReconcileOrphanAndTrashedFrictionSessions(ctx context.Context) error {
+	return db.reconcileOrphanAndTrashedFrictionSessions(ctx)
+}
+
 // reconcileOrphanAndTrashedFrictionSessions scrubs pre-upgrade permanently
 // deleted sessions (no row in sessions), pre-upgrade trashed sessions, and
 // stale-revision friction_review summaries from saved friction digests,
@@ -748,8 +755,7 @@ func (s *sqliteFrictionReconcileStore) LiveDigestMembers(ctx context.Context, da
 	}
 	rows, err := s.tx.QueryContext(ctx, `
 		SELECT s.id, s.machine, COALESCE(s.file_path, ''), s.agent,
-		       CASE WHEN s.parent_session_id IS NOT NULL AND s.relationship_type = 'subagent' THEN 1 ELSE 0 END,
-		       COALESCE(s.friction_rules_version, '')
+		       CASE WHEN s.parent_session_id IS NOT NULL AND s.relationship_type = 'subagent' THEN 1 ELSE 0 END
 		FROM friction_digest_sessions ds
 		JOIN sessions s ON s.id = ds.subject_id
 		WHERE ds.date = ? AND ds.subject_kind = 'session' AND s.deleted_at IS NULL`, date)
@@ -760,16 +766,14 @@ func (s *sqliteFrictionReconcileStore) LiveDigestMembers(ctx context.Context, da
 	out := map[string]friction.DigestMember{}
 	for rows.Next() {
 		var (
-			m            friction.DigestMember
-			machine      string
-			sub          int
-			rulesVersion string
+			m       friction.DigestMember
+			machine string
+			sub     int
 		)
-		if err := rows.Scan(&m.SubjectID, &machine, &m.FilePath, &m.Agent, &sub, &rulesVersion); err != nil {
+		if err := rows.Scan(&m.SubjectID, &machine, &m.FilePath, &m.Agent, &sub); err != nil {
 			return nil, err
 		}
 		m.IsSubAgent = sub != 0
-		m.IsSkipped = friction.IsSkippedRulesVersion(rulesVersion)
 		m.Machine = machine
 		if label := labels[machine]; label != "" {
 			m.Machine = label
@@ -803,12 +807,12 @@ func (s *sqliteFrictionReconcileStore) LiveSessionIDs(ctx context.Context, ids [
 func (s *sqliteFrictionReconcileStore) LiveSkippedSessionIDsForDate(ctx context.Context, date, timezone string, ids []string) ([]string, error) {
 	loc := frictionLocation(timezone)
 	var out []string
-	err := QueryChunkedSize(ids, MaxSQLVars-5, func(chunk []string) error {
+	err := QueryChunkedSize(ids, MaxSQLVars-3, func(chunk []string) error {
 		ph, phArgs := InPlaceholders(chunk)
-		args := make([]any, 0, len(phArgs)+5)
+		args := make([]any, 0, len(phArgs)+3)
 		args = append(args, date)
 		args = append(args, phArgs...)
-		args = append(args, date, date, friction.SkippedRulesVersion, date)
+		args = append(args, date, friction.SkippedRulesVersion)
 		rows, err := s.tx.QueryContext(ctx, `
 			SELECT s.id, COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), ''),
 			       EXISTS (
@@ -818,10 +822,6 @@ func (s *sqliteFrictionReconcileStore) LiveSkippedSessionIDsForDate(ctx context.
 			FROM sessions s
 			WHERE s.deleted_at IS NULL
 			  AND s.id IN `+ph+`
-			  AND NOT EXISTS (
-			      SELECT 1 FROM friction_digest_sessions ds
-			      WHERE ds.subject_id = s.id AND ds.date = ?
-			  )
 			  AND (
 			      EXISTS (
 			          SELECT 1 FROM friction_digest_skipped_sessions sk
@@ -831,7 +831,7 @@ func (s *sqliteFrictionReconcileStore) LiveSkippedSessionIDsForDate(ctx context.
 			          (s.friction_rules_version = ? OR s.friction_rules_version LIKE '%:skipped')
 			          AND NOT EXISTS (
 			              SELECT 1 FROM friction_digest_sessions ds
-			              WHERE ds.subject_id = s.id AND ds.date <> ?
+			              WHERE ds.subject_id = s.id AND ds.subject_kind = 'session'
 			          )
 			      )
 			  )`, args...)
