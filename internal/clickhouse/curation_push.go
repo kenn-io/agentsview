@@ -186,7 +186,7 @@ func (s *Sync) refreshCurationIfChanged(ctx context.Context, version uint64, pus
 	if err != nil {
 		return err
 	}
-	if stored[key] == fingerprint && stored[localKey] == localFP && !full && !snap.overlaps(pushedIDs) {
+	if stored[key] == fingerprint && stored[localKey] == localFP && !full && !s.pinsWritten && !snap.overlaps(pushedIDs) {
 		return nil
 	}
 	written, err := s.replaceCuration(ctx, snap, version)
@@ -324,7 +324,7 @@ func (s *Sync) deleteOlderOwnedCuration(ctx context.Context, version uint64) err
 			remove = append(remove, id)
 		}
 	}
-	for batch := range guardedIDBatches(remove, 3, len(sessionClaimKeyPrefix)+16) {
+	for batch := range guardedIDBatches(remove, 3, sqlStringWorstBytes(sessionClaimKeyPrefix)+16) {
 		placeholders, idArgs := inArgs(batch)
 		keyPlaceholders, keyArgs := inArgs(claimKeys(batch))
 		deleteArgs := slices.Concat(

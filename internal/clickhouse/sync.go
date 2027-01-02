@@ -62,6 +62,10 @@ type Sync struct {
 	// none of them skips the prepared usage check; see
 	// preparedUsageRebuildDue.
 	usageWritten bool
+	// pinsWritten reports that the current push inserted pinned_messages rows
+	// during dependent writes so curation refresh reconciles even if those pins
+	// are removed locally before the final curation pass.
+	pinsWritten bool
 	// preparedUsageSpacing is how long after the last prepared usage refresh
 	// a push waits before it starts another for rows alone; see
 	// chPreparedUsageRefreshSpacing. Tests that need a refresh on every push
@@ -103,6 +107,9 @@ type pushHooks struct {
 	// beforeDeleteMirrorSessions runs right before deleteMirrorSessions issues
 	// its conditional DELETE mutations.
 	beforeDeleteMirrorSessions func(ids []string) error
+	// beforeDeleteSessionRows runs after deleteMirrorSessions removes dependent
+	// rows and before it deletes sessions and usage_session_snapshots.
+	beforeDeleteSessionRows func(ids []string) error
 	// beforeCuration runs after session publication and before curation refresh.
 	beforeCuration func() error
 	// beforeVectorState runs after a vector batch's documents and chunks are
