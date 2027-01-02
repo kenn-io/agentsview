@@ -1335,3 +1335,146 @@ func TestIdenticalSameOrdinalCallsPinnedRewriteAndResyncTrashRestoreBeforeBackfi
 		assert.Equal(t, 1, pats[0].SessionCount)
 	})
 }
+
+func TestUnbackfilledRestoredSessionScrubsCorrectedAndExpiredToolErrors(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("corrected_error_before_backfill_blocked_from_auto_filing", func(t *testing.T) {
+		t.Parallel()
+		fx := newFrictionFixture(t)
+		const marker = "bash: UNBACKFILLED-CORR-ERR: command not found"
+		p1 := writeTimedFrictionClaudeSession(t, fx.claudeDir, "unbf-corr-1", "2026-09-15T10:00:", marker)
+		_ = writeTimedFrictionClaudeSession(t, fx.claudeDir, "unbf-corr-2", "2026-09-15T11:00:", marker)
+
+		syncAndReview(t, fx)
+		runner := &review.Runner{
+			Store: fx.db, Loc: time.UTC,
+			Now: func() time.Time { return time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC) },
+		}
+		_, err := runner.CatchUp(ctx)
+		require.NoError(t, err)
+
+		// Append clean turn directly on disk (no incremental sync first), run
+		// ResyncAll so friction_findings is empty and friction_rules_version='',
+		// then trash and restore before backfill.
+		f, err := os.OpenFile(p1, os.O_APPEND|os.O_WRONLY, 0o644)
+		require.NoError(t, err)
+		_, err = f.WriteString(testjsonl.NewSessionBuilder().
+			AddClaudeUser("2026-09-15T10:05:00Z", "thanks").
+			AddClaudeAssistant("2026-09-15T10:05:01Z", "welcome").
+			String())
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		future := time.Now().Add(2 * time.Second)
+		require.NoError(t, os.Chtimes(p1, future, future))
+
+		stats := fx.engine.ResyncAll(ctx, nil)
+		require.False(t, stats.Aborted)
+		require.NoError(t, fx.db.SoftDeleteSession(ctx, "unbf-corr-1"))
+		_, err = fx.db.RestoreSession(ctx, "unbf-corr-1")
+		require.NoError(t, err)
+
+		// Correct the failing tool call to OK and run incremental SyncAll (no backfill).
+		fixed := testjsonl.NewSessionBuilder().
+			AddClaudeUser("2026-09-15T10:00:00Z", "run tests").
+			AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{
+				"type": "tool_use", "id": "toolu_1", "name": "Bash",
+				"input": map[string]string{"command": "go test ./..."},
+			}}, "2026-09-15T10:00:01Z")).
+			AddRaw(testjsonl.ClaudeToolResultUserJSON("toolu_1", "OK", "2026-09-15T10:00:02Z")).
+			AddClaudeAssistant("2026-09-15T10:00:03Z", "Done.").
+			AddClaudeUser("2026-09-15T10:05:00Z", "thanks").
+			AddClaudeAssistant("2026-09-15T10:05:01Z", "welcome").
+			String()
+		require.NoError(t, os.WriteFile(p1, []byte(fixed), 0o644))
+		future = time.Now().Add(4 * time.Second)
+		require.NoError(t, os.Chtimes(p1, future, future))
+		fx.engine.SyncAll(ctx, nil)
+
+		pats, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+		require.NoError(t, err)
+		require.Len(t, pats, 1)
+		assert.Equal(t, 1, pats[0].SessionCount, "corrected unbackfilled session must drop pattern count from 2 to 1")
+
+		srv := katatest.New(t)
+		conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: srv.Endpoint(), Project: katatest.DefaultProjectName})
+		filer := &filing.Filer{Kata: conn, Store: fx.db}
+		rep, err := filer.Reconcile(ctx, filing.Policy{
+			Kinds: []friction.Kind{friction.KindError}, MinSessions: 2, MaxNew: 5, Since: "2026-09-01",
+		})
+		require.NoError(t, err)
+		assert.Zero(t, rep.Created)
+		assert.Empty(t, srv.RequestsMatching(http.MethodPost, "/issues"))
+	})
+
+	t.Run("retention_expiry_before_backfill_scrubs_digest_summary_and_manual_filing", func(t *testing.T) {
+		t.Parallel()
+		fx := newFrictionFixture(t)
+		const marker = "bash: UNBACKFILLED-EXPIRE-ERR: command not found"
+		p1 := writeTimedFrictionClaudeSession(t, fx.claudeDir, "unbf-exp-1", "2026-09-01T10:00:", marker)
+
+		syncAndReview(t, fx)
+		runner := &review.Runner{
+			Store: fx.db, Loc: time.UTC,
+			Now: func() time.Time { return time.Date(2026, 9, 2, 9, 0, 0, 0, time.UTC) },
+		}
+		_, err := runner.CatchUp(ctx)
+		require.NoError(t, err)
+
+		patsBefore, _, err := fx.db.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Kind: string(friction.KindError)})
+		require.NoError(t, err)
+		require.Len(t, patsBefore, 1)
+		fp := patsBefore[0].Fingerprint
+
+		// Append clean turn on disk, run ResyncAll directly, trash and restore
+		// before backfill, then seed a cached friction_review insight.
+		f, err := os.OpenFile(p1, os.O_APPEND|os.O_WRONLY, 0o644)
+		require.NoError(t, err)
+		_, err = f.WriteString(testjsonl.NewSessionBuilder().
+			AddClaudeUser("2026-09-01T10:05:00Z", "thanks").
+			AddClaudeAssistant("2026-09-01T10:05:01Z", "welcome").
+			String())
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		future := time.Now().Add(2 * time.Second)
+		require.NoError(t, os.Chtimes(p1, future, future))
+
+		stats := fx.engine.ResyncAll(ctx, nil)
+		require.False(t, stats.Aborted)
+		require.NoError(t, fx.db.SoftDeleteSession(ctx, "unbf-exp-1"))
+		_, err = fx.db.RestoreSession(ctx, "unbf-exp-1")
+		require.NoError(t, err)
+
+		_, err = fx.db.InsertInsight(ctx, annotationdb.Insight{
+			Type: "llm_canned", DateFrom: "2026-09-01", DateTo: "2026-09-01",
+			Agent: "claude", Content: "Summary mentioning " + marker,
+			Kind: "friction_review", SchemaVersion: "1",
+			CacheKey: "unbf-exp-cache", CacheStatus: "hit",
+			ProvenanceJSON: `{"source_versions":{"friction_digest_revision":"3"}}`,
+		})
+		require.NoError(t, err)
+
+		// Expire tool payloads before backfill runs.
+		fx.db.ToolPayloadRetentionDays = 1
+		expired, err := rebuilddb.New(fx.db.DB).ExpireToolPayloads(ctx, time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC))
+		require.NoError(t, err)
+		assert.Equal(t, 1, expired)
+
+		d, err := fx.db.GetFrictionDigest(ctx, "2026-09-01")
+		require.NoError(t, err)
+		assert.NotContains(t, string(d.SnapshotJSON), "UNBACKFILLED-EXPIRE-ERR")
+		assert.NotContains(t, string(d.Markdown), "UNBACKFILLED-EXPIRE-ERR")
+
+		insights, err := fx.db.ListInsights(ctx, annotationdb.InsightFilter{Type: "llm_canned"})
+		require.NoError(t, err)
+		assert.Empty(t, insights, "cached friction_review summary must be invalidated after retention expiry")
+
+		srv := katatest.New(t)
+		conn := kata.NewConn(kata.Config{Enabled: true, Hub: true, Endpoint: srv.Endpoint(), Project: katatest.DefaultProjectName})
+		filer := &filing.Filer{Kata: conn, Store: fx.db}
+		_, err = filer.File(ctx, fp)
+		require.ErrorIs(t, err, filing.ErrPatternNotFound)
+		assert.Empty(t, srv.RequestsMatching(http.MethodPost, "/issues"))
+	})
+}

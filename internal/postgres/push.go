@@ -3234,12 +3234,26 @@ func reconcilePushedSessionReplacedFrictionTx(
 	if len(liveIDs) == 0 {
 		return nil
 	}
-	currentFindings, err := loadPGFindingSignaturesTx(ctx, tx, liveIDs)
+	digestSigs, err := loadPGDigestSignalSignaturesForSessionsTx(ctx, tx, liveIDs)
+	if err != nil {
+		return err
+	}
+	checkSet := make(map[string]bool, len(liveIDs))
+	for _, id := range liveIDs {
+		if len(priorFindings[id]) > 0 || len(digestSigs[id]) > 0 {
+			checkSet[id] = true
+		}
+	}
+	if len(checkSet) == 0 {
+		return nil
+	}
+	checkIDs := slices.Sorted(maps.Keys(checkSet))
+	currentFindings, err := loadPGCurrentFindingSignaturesTx(ctx, tx, checkIDs)
 	if err != nil {
 		return err
 	}
 	replacedSet := map[string]bool{}
-	for _, id := range liveIDs {
+	for _, id := range checkIDs {
 		if len(priorFindings[id]) == 0 {
 			continue
 		}
@@ -3251,23 +3265,8 @@ func reconcilePushedSessionReplacedFrictionTx(
 			}
 		}
 	}
-	// Also compare saved digest signals against current friction_findings so
-	// pre-upgrade replacements pushed before backfill (whose PG prior count was
-	// already 0) are scrubbed on both incremental and full pushes.
-	var remaining []string
-	for _, id := range liveIDs {
-		if !replacedSet[id] {
-			remaining = append(remaining, id)
-		}
-	}
-	if len(remaining) > 0 {
-		digestSigs, err := loadPGDigestSignalSignaturesForSessionsTx(ctx, tx, remaining)
-		if err != nil {
-			return err
-		}
-		for _, id := range friction.StaleSignalSessionIDs(digestSigs, currentFindings) {
-			replacedSet[id] = true
-		}
+	for _, id := range friction.StaleSignalSessionIDs(digestSigs, currentFindings) {
+		replacedSet[id] = true
 	}
 	if len(replacedSet) == 0 {
 		return nil
@@ -3277,6 +3276,19 @@ func reconcilePushedSessionReplacedFrictionTx(
 		allowed[id] = currentFindings[id]
 	}
 	return reconcilePGStaleDigestSignalsTx(ctx, tx, allowed, seatPatterns)
+}
+
+func loadPGCurrentFindingSignaturesTx(
+	ctx context.Context, tx *sql.Tx, sessionIDs []string,
+) (map[string]map[friction.FindingSignature]int, error) {
+	var hasTable bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('friction_findings') IS NOT NULL`).Scan(&hasTable); err != nil {
+		return nil, err
+	}
+	if !hasTable {
+		return nil, nil
+	}
+	return loadPGFindingSignatures(ctx, tx, sessionIDs)
 }
 
 func loadPGDigestSignalSignaturesForSessionsTx(

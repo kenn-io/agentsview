@@ -312,13 +312,16 @@ func removeStrippedToolErrorsTx(tx transactionQueries, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE sessions SET friction_hash = '',
-		friction_count = (SELECT count(*) FROM friction_findings WHERE session_id = ?1)
-		WHERE id = ?1`, sessionID); err != nil {
-		return err
+	if n > 0 {
+		if _, err := tx.Exec(`UPDATE sessions SET friction_hash = '',
+			friction_count = (SELECT count(*) FROM friction_findings WHERE session_id = ?1)
+			WHERE id = ?1`, sessionID); err != nil {
+			return err
+		}
 	}
 	var (
 		ctx   context.Context
@@ -336,11 +339,29 @@ func removeStrippedToolErrorsTx(tx transactionQueries, sessionID string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	surviving, err := loadSessionFrictionFindingsTx(ctx, rawTx, sessionID)
-	if err != nil {
+	if n > 0 {
+		surviving, err := loadSessionFrictionFindingsTx(ctx, rawTx, sessionID)
+		if err != nil {
+			return err
+		}
+		return ReconcileStaleDigestSignalsForSessionTx(ctx, rawTx, sessionID, surviving)
+	}
+	// When retention strips tool payloads on an unbackfilled session whose
+	// friction_findings table is empty (e.g. after full resync + restore),
+	// saved digests can still carry the expired error text even though zero
+	// friction_findings rows were deleted.
+	var hasStripped bool
+	if err := rawTx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM tool_calls
+			WHERE session_id = ? AND payload_stripped = 1
+		)`, sessionID).Scan(&hasStripped); err != nil {
 		return err
 	}
-	return ReconcileStaleDigestSignalsForSessionTx(ctx, rawTx, sessionID, surviving)
+	if !hasStripped {
+		return nil
+	}
+	return reconcileUnbackfilledDigestSignalsForSessionTx(ctx, rawTx, sessionID, config.ArchiveContentFull)
 }
 
 // clearSessionFrictionTx drops a session's friction and marks it for
@@ -383,6 +404,9 @@ func (db *DB) pruneSessionFrictionAndReconcileTx(
 		surviving, err := loadSessionFrictionFindingsTx(ctx, tx, sessionID)
 		if err != nil {
 			return err
+		}
+		if len(surviving) == 0 {
+			return reconcileUnbackfilledDigestSignalsForSessionTx(ctx, tx, sessionID, db.ArchiveContent())
 		}
 		return ReconcileStaleDigestSignalsForSessionTx(ctx, tx, sessionID, surviving)
 	}
@@ -443,10 +467,7 @@ func (db *DB) pruneSessionFrictionAndReconcileTx(
 		return err
 	}
 	if len(existing) == 0 {
-		if !forceReconcile {
-			return nil
-		}
-		return ReconcileStaleDigestSignalsForSessionTx(ctx, tx, sessionID, nil)
+		return reconcileUnbackfilledDigestSignalsForSessionTx(ctx, tx, sessionID, db.ArchiveContent())
 	}
 
 	ok, err := frictionVerifyBudgetSQLite(ctx, tx, sessionID)
@@ -1578,41 +1599,9 @@ func reconcileStaleDigestSignalsTx(
 func ReconcileStaleDigestSignalsForSessionTx(
 	ctx context.Context, tx *sql.Tx, sessionID string, findings []FrictionFinding,
 ) error {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT d.date, d.snapshot_json
-		FROM friction_digest_sessions ds
-		JOIN friction_digests d ON d.date = ds.date
-		WHERE ds.subject_kind = 'session' AND ds.subject_id = ?`, sessionID)
-	if err != nil {
-		return fmt.Errorf("checking saved friction digests for %s: %w", sessionID, err)
-	}
-	defer rows.Close()
-	digestSigs := map[string]map[friction.FindingSignature]int{}
-	for rows.Next() {
-		var date, raw string
-		if err := rows.Scan(&date, &raw); err != nil {
-			return err
-		}
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || trimmed == "{}" {
-			continue
-		}
-		snap, err := friction.DecodeStoredSnapshot([]byte(raw))
-		if err != nil {
-			return fmt.Errorf("decoding friction digest %s for %s: %w", date, sessionID, err)
-		}
-		friction.AccumulateDigestSignalSignatures(digestSigs, snap, func(sid string) bool {
-			return sid == sessionID
-		})
-	}
-	if err := rows.Err(); err != nil {
+	digestSigs, err := loadSessionDigestSignalSignaturesTx(ctx, tx, sessionID)
+	if err != nil || len(digestSigs) == 0 {
 		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if len(digestSigs) == 0 {
-		return nil
 	}
 	currentSigs := map[string]map[friction.FindingSignature]int{
 		sessionID: make(map[friction.FindingSignature]int, len(findings)),
@@ -1642,6 +1631,62 @@ func ReconcileStaleDigestSignalsForSessionTx(
 		return nil
 	}
 	return reconcileStaleDigestSignalsTx(ctx, tx, currentSigs)
+}
+
+func reconcileUnbackfilledDigestSignalsForSessionTx(
+	ctx context.Context, tx *sql.Tx, sessionID string, archiveContent config.ArchiveContent,
+) error {
+	digestSigs, err := loadSessionDigestSignalSignaturesTx(ctx, tx, sessionID)
+	if err != nil || len(digestSigs) == 0 {
+		return err
+	}
+	loaded, err := LoadSQLiteFindingSignatures(ctx, tx, []string{sessionID}, archiveContent)
+	if err != nil {
+		return err
+	}
+	currentSigs := map[string]map[friction.FindingSignature]int{
+		sessionID: loaded[sessionID],
+	}
+	if len(friction.StaleSignalSessionIDs(digestSigs, currentSigs)) == 0 {
+		return nil
+	}
+	return reconcileStaleDigestSignalsTx(ctx, tx, currentSigs)
+}
+
+func loadSessionDigestSignalSignaturesTx(
+	ctx context.Context, tx *sql.Tx, sessionID string,
+) (map[string]map[friction.FindingSignature]int, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT d.date, d.snapshot_json
+		FROM friction_digest_sessions ds
+		JOIN friction_digests d ON d.date = ds.date
+		WHERE ds.subject_kind = 'session' AND ds.subject_id = ?`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("checking saved friction digests for %s: %w", sessionID, err)
+	}
+	defer rows.Close()
+	digestSigs := map[string]map[friction.FindingSignature]int{}
+	for rows.Next() {
+		var date, raw string
+		if err := rows.Scan(&date, &raw); err != nil {
+			return nil, err
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || trimmed == "{}" {
+			continue
+		}
+		snap, err := friction.DecodeStoredSnapshot([]byte(raw))
+		if err != nil {
+			return nil, fmt.Errorf("decoding friction digest %s for %s: %w", date, sessionID, err)
+		}
+		friction.AccumulateDigestSignalSignatures(digestSigs, snap, func(sid string) bool {
+			return sid == sessionID
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return digestSigs, nil
 }
 
 func reconcileFrictionForSessionsWithSeatsTx(

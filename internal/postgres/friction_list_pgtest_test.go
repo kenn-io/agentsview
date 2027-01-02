@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
@@ -2790,4 +2791,141 @@ func TestPGReadOnlyDateFilterRestrictedRestoreAndReconcileTrashNoDeadlock(t *tes
 	close(start)
 	require.NoError(t, <-errCh)
 	require.NoError(t, <-errCh)
+}
+
+func TestPGPushUnbackfilledResyncPreservesHistoricalPatternAndScrubsActualRemoval(t *testing.T) {
+	t.Parallel()
+	const schema = "agentsview_friction_push_unbackfilled_resync"
+	pgURL := testPGURL(t)
+	cleanNamedPGSchema(t, pgURL, schema)
+	ctx := t.Context()
+
+	local := dbtest.OpenTestDB(t)
+	const sid = "claude:pg-resync-1"
+	const date = "2026-09-01"
+	const errText = "bash: PG-HIST-KEEP-ERR: command not found"
+	t0 := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
+
+	require.NoError(t, local.UpsertSession(ctx, db.Session{
+		ID: sid, Project: "proj", Machine: "machine-a", Agent: "claude",
+		FirstMessage: new("run tests"), StartedAt: new(t0.Format(time.RFC3339)),
+		EndedAt: new(t0.Add(time.Minute).Format(time.RFC3339)), MessageCount: 3,
+		UserMessageCount: 1,
+	}))
+	origMsgs := []db.Message{
+		{SessionID: sid, Ordinal: 0, Role: "user", Content: "run tests", Timestamp: t0.Format(time.RFC3339)},
+		{
+			SessionID: sid, Ordinal: 1, Role: "assistant", Content: "running",
+			Timestamp: t0.Add(time.Second).Format(time.RFC3339),
+			ToolCalls: []db.ToolCall{{
+				SessionID: sid, ToolUseID: "toolu_1", ToolName: "Bash", Category: "Bash",
+				InputJSON: `{"command":"go test ./..."}`, ResultContent: errText,
+				ResultContentLength: len(errText),
+			}},
+		},
+		{SessionID: sid, Ordinal: 2, Role: "assistant", Content: "done", Timestamp: t0.Add(2 * time.Second).Format(time.RFC3339)},
+	}
+	require.NoError(t, local.InsertMessages(ctx, origMsgs))
+
+	sessRow, err := local.GetSession(ctx, sid)
+	require.NoError(t, err)
+	require.NotNil(t, sessRow)
+	storedMsgs, err := local.GetAllMessages(ctx, sid)
+	require.NoError(t, err)
+	sigs := db.DeriveDigestSignalsFromMessages(*sessRow, storedMsgs, config.ArchiveContentFull, friction.Dims{Agent: "claude", Machine: "machine-a"})
+	require.Len(t, sigs, 1)
+	sig := sigs[0]
+	fp := sig.Fingerprint()
+	require.NoError(t, coretest.ReplaceSessionFriction(ctx, local.DB, sid, []db.FrictionFinding{{
+		SessionID: sid, Kind: string(sig.Kind), Detector: sig.Detector,
+		MessageOrdinal: sig.Ordinal, CallIndex: sig.CallIndex, ToolName: sig.ToolName,
+		Label: sig.Label, Text: sig.Text, Evidence: sig.Evidence,
+		Title: sig.Title(), Fingerprint: fp, OccurredAt: new(t0.Add(time.Second)),
+		Seq: 0, RulesVersion: friction.RulesVersion,
+	}}, friction.RulesVersion, "h-v1"))
+
+	syncer, err := New(ctx, pgURL, schema, local, "machine-a", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
+	pushed, err := syncer.Push(ctx, true, nil)
+	require.NoError(t, err)
+	require.Zero(t, pushed.Errors)
+
+	store := &Store{pg: syncer.pg}
+	store.DetectFrictionAvailability(ctx)
+	snap := friction.StoredSnapshot{
+		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		SessionsScanned: 1, Signals: []friction.Signal{sig},
+		Counted: []friction.PatternSubject{{Fingerprint: fp, SubjectID: sid}},
+	}
+	snapJSON, err := friction.EncodeStoredSnapshot(snap)
+	require.NoError(t, err)
+	require.NoError(t, store.SaveFrictionDigest(ctx, frictiondb.FrictionDigest{
+		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+		SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+		Markdown: friction.RenderMarkdown(snap.DigestSnapshot), MarkdownSHA256: "sha-r1", RunID: "run-r1",
+	}, []frictiondb.FrictionDigestSubject{
+		{SubjectID: sid, Date: date, SubjectKind: friction.SubjectSession},
+	}, []frictiondb.FrictionPatternUpdate{{
+		Fingerprint: fp, Kind: "error", Title: sig.Title(), Date: date,
+		SubjectID: sid, Ordinal: sig.Ordinal, Occurrences: 1,
+	}}))
+
+	// Simulate full resync on source SQLite before backfill (or source review disabled):
+	// friction_findings is empty and friction_rules_version='' while messages
+	// still contain the exact same failing Bash call.
+	_, err = local.Writer().ExecContext(ctx, `DELETE FROM friction_findings WHERE session_id = ?`, sid)
+	require.NoError(t, err)
+	_, err = local.Writer().ExecContext(ctx, `
+		UPDATE sessions
+		SET friction_count = 0, friction_rules_version = '', friction_hash = '',
+		    transcript_revision = CAST(transcript_revision AS INTEGER) + 1,
+		    local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE id = ?`, sid)
+	require.NoError(t, err)
+
+	pushed, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Zero(t, pushed.Errors)
+	pushed, err = syncer.Push(ctx, true, nil)
+	require.NoError(t, err)
+	require.Zero(t, pushed.Errors)
+
+	d, err := store.GetFrictionDigest(ctx, date)
+	require.NoError(t, err)
+	assert.Equal(t, 1, d.SessionsScanned)
+	assert.Contains(t, string(d.SnapshotJSON), "PG-HIST-KEEP-ERR")
+
+	pats, _, err := store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{fp}})
+	require.NoError(t, err)
+	require.Len(t, pats, 1)
+	assert.Equal(t, 1, pats[0].SessionCount, "unbackfilled resync with unchanged error must keep historical PG pattern")
+
+	// Now actually replace the error with clean OK before backfill and push:
+	// PG must immediately scrub the removed error.
+	cleanMsgs := []db.Message{
+		{SessionID: sid, Ordinal: 0, Role: "user", Content: "run tests", Timestamp: t0.Format(time.RFC3339)},
+		{
+			SessionID: sid, Ordinal: 1, Role: "assistant", Content: "running",
+			Timestamp: t0.Add(time.Second).Format(time.RFC3339),
+			ToolCalls: []db.ToolCall{{
+				SessionID: sid, ToolUseID: "toolu_1", ToolName: "Bash", Category: "Bash",
+				InputJSON: `{"command":"go test ./..."}`, ResultContent: "OK",
+				ResultContentLength: 2,
+			}},
+		},
+		{SessionID: sid, Ordinal: 2, Role: "assistant", Content: "done", Timestamp: t0.Add(2 * time.Second).Format(time.RFC3339)},
+	}
+	require.NoError(t, local.ReplaceSessionMessages(ctx, sid, cleanMsgs))
+	pushed, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Zero(t, pushed.Errors)
+
+	dAfter, err := store.GetFrictionDigest(ctx, date)
+	require.NoError(t, err)
+	assert.NotContains(t, string(dAfter.SnapshotJSON), "PG-HIST-KEEP-ERR")
+	patsAfter, _, err := store.ListFrictionPatterns(ctx, frictiondb.FrictionPatternFilter{Fingerprints: []string{fp}})
+	require.NoError(t, err)
+	assert.Empty(t, patsAfter, "actual pre-backfill replacement must still scrub PG historical pattern")
 }
