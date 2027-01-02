@@ -305,8 +305,7 @@ func reconcileOpenCodeMixedMigration(
 	result HistoryResult,
 	currentSV string,
 ) (HistoryResult, error) {
-	_, storedCutoffMs, storedRescuedTotal, storedRescuedUsers, hasStoredMixed :=
-		parseOpenCodeMixedSourceVersion(prior.Session.SourceVersion)
+	_, storedCutoffMs, storedRescuedTotal, storedRescuedUsers, hasStoredMixed := parseOpenCodeMixedSourceVersion(prior.Session.SourceVersion)
 
 	cutoffMs := storedCutoffMs
 	hasCutoff := hasStoredMixed
