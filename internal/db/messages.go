@@ -2950,10 +2950,38 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 	}
 	for _, pin := range legacy {
 		if pin.ordinary && pin.SourceUUID == "" && pin.Role == "assistant" {
+			if pin.followRenderedMessage(incoming) {
+				continue
+			}
 			pin.content = renderedPinContent(pin, incoming)
 		}
 	}
 	return pins, nil
+}
+
+// followRenderedMessage points the pin at the one message that an earlier
+// version saved with the pinned text at the same time. It sets the new text
+// and where the message stands among equal ones, for the restore to find.
+func (pin *savedPin) followRenderedMessage(incoming []Message) bool {
+	if pin.timestamp == "" || findRenderedMessages(incoming)[renderedMessageKey{pin.Role, pin.content, pin.timestamp, false}] != 1 {
+		return false
+	}
+	for _, m := range incoming {
+		if m.IsSystem || m.Role != pin.Role || m.PriorContent != pin.content || m.Timestamp != pin.timestamp {
+			continue
+		}
+		pin.content, pin.legacyIdentityCount, pin.LegacyIdentityRank = m.Content, 0, 0
+		for _, other := range incoming {
+			if other.Role == m.Role && other.Content == m.Content && !other.IsSystem {
+				pin.legacyIdentityCount++
+				if other.Ordinal <= m.Ordinal {
+					pin.LegacyIdentityRank++
+				}
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // Use the new rendering only when the whole pinned group changed alike.

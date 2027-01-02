@@ -731,6 +731,56 @@ func TestAntigravityUpgradeRestoresClearedInputs(t *testing.T) {
 	}
 }
 
+// A repair can arrive together with another change that moves the message. The
+// pinned message shares its earlier text with other calls of the same tool.
+func TestReplacementFindsRepairedPinAmongEqualHeadings(t *testing.T) {
+	t.Parallel()
+	const legacy = "[Read: read_file]"
+	for _, tc := range []struct {
+		name    string
+		sameSec bool
+		want    bool
+	}{{"own time", false, true}, {"shared time", true, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			d := dbtest.OpenTestDB(t)
+			stamp := func(i int) string {
+				if tc.sameSec {
+					return "2026-05-17T01:40:10Z"
+				}
+				return fmt.Sprintf("2026-05-17T01:40:1%dZ", i)
+			}
+			reply := func(ordinal, i int, text, prior string) db.Message {
+				return db.Message{SessionID: "s", Ordinal: ordinal, Role: "assistant", Content: text, PriorContent: prior, Timestamp: stamp(i)}
+			}
+			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "s", Project: "p", Machine: "local", Agent: "antigravity-cli"}))
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []db.Message{
+				reply(0, 0, "first reply", ""), reply(1, 1, legacy, ""), reply(2, 2, legacy, ""), reply(3, 3, legacy, ""),
+			}))
+			saved, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			note := "the second file"
+			_, err = d.PinMessage(ctx, "s", saved[2].ID, &note)
+			require.NoError(t, err)
+
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []db.Message{
+				{SessionID: "s", Ordinal: 0, Role: "user", Content: "an inserted prompt", Timestamp: "2026-05-17T01:40:00Z"},
+				reply(1, 0, "another first reply", ""), reply(2, 1, "[Read: a.go]", legacy), reply(3, 2, "[Read: b.go]", legacy), reply(4, 3, "[Read: a.go]", legacy),
+			}))
+			pins, err := d.ListPinnedMessages(ctx, "s", "")
+			require.NoError(t, err)
+			if !tc.want {
+				assert.Empty(t, pins, "nothing tells the calls apart")
+				return
+			}
+			require.Len(t, pins, 1)
+			assert.Equal(t, 3, pins[0].Ordinal)
+			assert.Equal(t, &note, pins[0].Note)
+		})
+	}
+}
+
 func TestRebuildAntigravityCLIDeferredKeepsArchivedHistory(t *testing.T) {
 	t.Parallel()
 	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)

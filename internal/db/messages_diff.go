@@ -475,6 +475,7 @@ func PlanSessionMessageDiff(
 	}
 	storedUUIDCounts := messageSourceUUIDCounts(stored)
 	incomingUUIDCounts := messageSourceUUIDCounts(incoming)
+	rendered := findRenderedMessages(incoming)
 
 	var plan messageDiffPlan
 	shifting := 0
@@ -515,7 +516,7 @@ func PlanSessionMessageDiff(
 			// represent an ordinal-shifting rewrite. In-place metadata,
 			// dialogue classification, or tool-metadata updates at the same
 			// ordinal/role/content keep every row identity stable.
-			rendersAgain := rendersStoredMessageAgain(old, m)
+			rendersAgain := rendered.replaces(old, m)
 			sameMessageBody := old.Role == m.Role &&
 				(old.Content == m.Content || IsTextExtension(old.Content, m.Content) || rendersAgain)
 			// A gained ID proves nothing about which message moved where,
@@ -550,7 +551,7 @@ func PlanSessionMessageDiff(
 						incomingUUIDCounts[m.SourceUUID] != 1),
 				updateKind: updateKind,
 			})
-			if !messagePinIdentityStable(
+			if !rendersAgain && !messagePinIdentityStable(
 				old, m, storedUUIDCounts, incomingUUIDCounts,
 			) {
 				plan.UnsafePinUpdateIDs = append(
@@ -601,9 +602,10 @@ func planLeadingMessagesInPlace(
 	if len(stored) == 0 || !ordinalsAscend(stored) || !ordinalsAscend(incoming) {
 		return messageDiffPlan{}, false
 	}
+	rendered := findRenderedMessages(incoming)
 	keep := 0
 	for keep < min(len(stored), len(incoming)) &&
-		holdsSameMessage(stored[keep], incoming[keep]) {
+		(holdsSameMessage(stored[keep], incoming[keep]) || rendered.replaces(stored[keep], incoming[keep])) {
 		keep++
 	}
 	if keep == 0 {
@@ -639,17 +641,38 @@ func ordinalsAscend(msgs []Message) bool {
 func holdsSameMessage(old, incoming Message) bool {
 	return old.Ordinal == incoming.Ordinal &&
 		old.SourceUUID == incoming.SourceUUID && old.Role == incoming.Role &&
-		(old.Content == incoming.Content || IsTextExtension(old.Content, incoming.Content) ||
-			rendersStoredMessageAgain(old, incoming))
+		(old.Content == incoming.Content || IsTextExtension(old.Content, incoming.Content))
 }
 
-// rendersStoredMessageAgain reports whether incoming is a stored message that
-// the parser now shows with other text. The place, kind, and time must match,
-// because several messages can share the earlier text.
-func rendersStoredMessageAgain(old, incoming Message) bool {
-	return incoming.PriorContent != "" && old.Content == incoming.PriorContent &&
-		old.Ordinal == incoming.Ordinal && old.Role == incoming.Role && old.IsSystem == incoming.IsSystem &&
-		old.Timestamp != "" && old.Timestamp == incoming.Timestamp
+// renderedMessages finds incoming messages that the parser now shows with other
+// text than an earlier version saved. Several messages can share the earlier
+// text, so the time must tell them apart.
+type renderedMessages map[renderedMessageKey]int
+
+type renderedMessageKey struct {
+	role, prior, timestamp string
+	isSystem               bool
+}
+
+func findRenderedMessages(incoming []Message) renderedMessages {
+	found := make(renderedMessages)
+	for _, m := range incoming {
+		text := m.PriorContent
+		if text == "" {
+			// An unchanged message can hold the same text at the same time.
+			text = m.Content
+		}
+		found[renderedMessageKey{m.Role, text, m.Timestamp, m.IsSystem}]++
+	}
+	return found
+}
+
+// replaces reports whether incoming is the stored message old in its new text.
+func (r renderedMessages) replaces(old, incoming Message) bool {
+	return incoming.PriorContent != "" && incoming.PriorContent == old.Content && incoming.Ordinal == old.Ordinal &&
+		incoming.Role == old.Role && incoming.IsSystem == old.IsSystem &&
+		old.Timestamp != "" && incoming.Timestamp == old.Timestamp &&
+		r[renderedMessageKey{old.Role, old.Content, old.Timestamp, old.IsSystem}] == 1
 }
 
 func messageSourceUUIDCounts(msgs []Message) map[string]int {
@@ -748,7 +771,7 @@ func messagePinIdentityStable(
 	// parse (e.g. a streamed partial response): the row keeps its
 	// ordinal, role, and source uuid (the caller refuses uuid
 	// changes), so the in-place update may retain the pin.
-	return IsTextExtension(old.Content, incoming.Content) || rendersStoredMessageAgain(old, incoming)
+	return IsTextExtension(old.Content, incoming.Content)
 }
 
 // messageDiffNeedsPinRemapTx reports whether an in-place update would
