@@ -437,7 +437,7 @@ func (store *Annotation) isFrictionReviewInsightStaleReadOnly(ctx context.Contex
 	if len(digestSigs) == 0 {
 		return false, nil
 	}
-	currentSigs, err := db.LoadSQLiteFindingSignatures(ctx, store.Reader(), slices.Sorted(maps.Keys(digestSigs)))
+	currentSigs, err := db.LoadSQLiteFindingSignatures(ctx, store.Reader(), slices.Sorted(maps.Keys(digestSigs)), store.ArchiveContent())
 	if err != nil {
 		return false, fmt.Errorf("checking friction signal freshness for insight %s: %w", insight.DateFrom, err)
 	}

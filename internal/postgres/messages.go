@@ -196,7 +196,13 @@ func pgRoleFilterClause(roles []string, startAt int) (string, []any) {
 func (s *Store) GetAllMessages(
 	ctx context.Context, sessionID string,
 ) ([]db.Message, error) {
-	rows, err := s.pg.QueryContext(ctx, fmt.Sprintf(`
+	return loadPGMessagesWithQueryer(ctx, s.pg, sessionID)
+}
+
+func loadPGMessagesWithQueryer(
+	ctx context.Context, q pgSessionQueryer, sessionID string,
+) ([]db.Message, error) {
+	rows, err := q.QueryContext(ctx, fmt.Sprintf(`
 		SELECT %s
 		FROM messages
 		WHERE session_id = $1
@@ -212,7 +218,10 @@ func (s *Store) GetAllMessages(
 	if err != nil {
 		return nil, err
 	}
-	if err := s.attachToolCalls(ctx, msgs); err != nil {
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := attachPGToolCalls(ctx, q, msgs); err != nil {
 		return nil, err
 	}
 	return msgs, nil
@@ -608,6 +617,12 @@ func scanSearchRows(rows *sql.Rows, f db.SearchFilter) (searchdb.SearchPage, err
 func (s *Store) attachToolCalls(
 	ctx context.Context, msgs []db.Message,
 ) error {
+	return attachPGToolCalls(ctx, s.pg, msgs)
+}
+
+func attachPGToolCalls(
+	ctx context.Context, q pgSessionQueryer, msgs []db.Message,
+) error {
 	if len(msgs) == 0 {
 		return nil
 	}
@@ -622,15 +637,15 @@ func (s *Store) attachToolCalls(
 
 	for i := 0; i < len(ordinals); i += attachToolCallBatchSize {
 		end := min(i+attachToolCallBatchSize, len(ordinals))
-		if err := s.attachToolCallsBatch(
-			ctx, msgs, ordToIdx, sessionID,
+		if err := attachPGToolCallsBatch(
+			ctx, q, msgs, ordToIdx, sessionID,
 			ordinals[i:end],
 		); err != nil {
 			return err
 		}
 	}
-	if err := s.attachToolResultEvents(
-		ctx, msgs, ordToIdx, sessionID, ordinals,
+	if err := attachPGToolResultEvents(
+		ctx, q, msgs, ordToIdx, sessionID, ordinals,
 	); err != nil {
 		return err
 	}
@@ -640,8 +655,9 @@ func (s *Store) attachToolCalls(
 	return nil
 }
 
-func (s *Store) attachToolCallsBatch(
+func attachPGToolCallsBatch(
 	ctx context.Context,
+	q pgSessionQueryer,
 	msgs []db.Message,
 	ordToIdx map[int]int,
 	sessionID string,
@@ -675,7 +691,7 @@ func (s *Store) attachToolCallsBatch(
 		ORDER BY message_ordinal, call_index`,
 		strings.Join(phs, ","))
 
-	rows, err := s.pg.QueryContext(ctx, query, args...)
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf(
 			"querying tool_calls: %w", err,
@@ -707,8 +723,9 @@ func (s *Store) attachToolCallsBatch(
 	return rows.Err()
 }
 
-func (s *Store) attachToolResultEvents(
+func attachPGToolResultEvents(
 	ctx context.Context,
+	q pgSessionQueryer,
 	msgs []db.Message,
 	ordToIdx map[int]int,
 	sessionID string,
@@ -716,8 +733,8 @@ func (s *Store) attachToolResultEvents(
 ) error {
 	for i := 0; i < len(ordinals); i += attachToolCallBatchSize {
 		end := min(i+attachToolCallBatchSize, len(ordinals))
-		if err := s.attachToolResultEventsBatch(
-			ctx, msgs, ordToIdx, sessionID, ordinals[i:end],
+		if err := attachPGToolResultEventsBatch(
+			ctx, q, msgs, ordToIdx, sessionID, ordinals[i:end],
 		); err != nil {
 			return err
 		}
@@ -725,8 +742,9 @@ func (s *Store) attachToolResultEvents(
 	return nil
 }
 
-func (s *Store) attachToolResultEventsBatch(
+func attachPGToolResultEventsBatch(
 	ctx context.Context,
+	q pgSessionQueryer,
 	msgs []db.Message,
 	ordToIdx map[int]int,
 	sessionID string,
@@ -756,7 +774,7 @@ func (s *Store) attachToolResultEventsBatch(
 		ORDER BY tool_call_message_ordinal, call_index, event_index`,
 		strings.Join(phs, ","))
 
-	rows, err := s.pg.QueryContext(ctx, query, args...)
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("querying tool_result_events: %w", err)
 	}

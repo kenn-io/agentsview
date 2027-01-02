@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
@@ -1083,13 +1084,13 @@ func reconcilePGFrictionOnDBWithHook(
 	if err := pg.QueryRowContext(ctx, `SELECT to_regclass('insights') IS NOT NULL`).Scan(&hasInsights); err != nil {
 		return fmt.Errorf("checking insights table for startup cleanup: %w", err)
 	}
-	orphans, trashed, staleSignals, staleInsightIDs, err := findPGFrictionReconcileWork(
+	orphans, trashed, staleFindingIDs, staleFindingSessions, staleSignals, staleInsightIDs, err := findPGFrictionReconcileWork(
 		ctx, pg, hasInsights, requireUnconditionalGrants,
 	)
 	if err != nil {
 		return err
 	}
-	if len(orphans) == 0 && len(trashed) == 0 && len(staleSignals) == 0 && len(staleInsightIDs) == 0 {
+	if len(orphans) == 0 && len(trashed) == 0 && len(staleFindingIDs) == 0 && len(staleSignals) == 0 && len(staleInsightIDs) == 0 {
 		toDelete, toUpsert, _, err := driftedPGFrictionPatterns(ctx, pg)
 		if err != nil {
 			return err
@@ -1098,6 +1099,7 @@ func reconcilePGFrictionOnDBWithHook(
 			return nil
 		}
 	}
+	_ = staleFindingSessions
 	if afterPreScan != nil {
 		afterPreScan()
 	}
@@ -1117,11 +1119,26 @@ func reconcilePGFrictionOnDBWithHook(
 	}
 	// Revalidate all targets under the friction write lock so a concurrent
 	// digest rebuild committed after the pre-lock scan is never erased.
-	orphans, trashed, staleSignals, staleInsightIDs, err = findPGFrictionReconcileWork(
+	orphans, trashed, staleFindingIDs, staleFindingSessions, staleSignals, staleInsightIDs, err = findPGFrictionReconcileWork(
 		ctx, tx, hasInsights, requireUnconditionalGrants,
 	)
 	if err != nil {
 		return err
+	}
+	if len(staleFindingIDs) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM friction_findings WHERE id = ANY($1)`, staleFindingIDs); err != nil {
+			return fmt.Errorf("deleting stale unverified friction findings: %w", err)
+		}
+		for _, sid := range staleFindingSessions {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE sessions
+				SET friction_hash = '',
+				    friction_count = (SELECT count(*) FROM friction_findings WHERE session_id = $1)
+				WHERE id = $1`, sid,
+			); err != nil {
+				return fmt.Errorf("updating stale unverified friction count for %s: %w", sid, err)
+			}
+		}
 	}
 	if len(orphans) > 0 {
 		if err := reconcilePGFrictionForSessionsWithSeatsTx(ctx, tx, orphans, true, seatPatterns); err != nil {
@@ -1174,7 +1191,7 @@ func reconcilePGFrictionOnDBWithHook(
 
 func findPGFrictionReconcileWork(
 	ctx context.Context, q pgSessionQueryer, hasInsights, requireUnconditionalGrants bool,
-) (orphans, trashed, staleSignals []string, staleInsightIDs []int64, err error) {
+) (orphans, trashed []string, staleFindingIDs []int64, staleFindingSessions, staleSignals []string, staleInsightIDs []int64, err error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT subject_id, BOOL_OR(is_orphan) AS is_orphan FROM (
 			SELECT ds.subject_id AS subject_id, (s.id IS NULL) AS is_orphan
@@ -1201,7 +1218,7 @@ func findPGFrictionReconcileWork(
 		GROUP BY subject_id
 		ORDER BY subject_id`)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("finding orphan and trashed friction sessions: %w", err)
+		return nil, nil, nil, nil, nil, nil, fmt.Errorf("finding orphan and trashed friction sessions: %w", err)
 	}
 	defer rows.Close()
 	orphanSet := map[string]bool{}
@@ -1212,7 +1229,7 @@ func findPGFrictionReconcileWork(
 			isOrphan bool
 		)
 		if err := rows.Scan(&id, &isOrphan); err != nil {
-			return nil, nil, nil, nil, fmt.Errorf("scanning orphan/trashed friction session: %w", err)
+			return nil, nil, nil, nil, nil, nil, fmt.Errorf("scanning orphan/trashed friction session: %w", err)
 		}
 		if isOrphan {
 			orphanSet[id] = true
@@ -1221,10 +1238,10 @@ func findPGFrictionReconcileWork(
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("finding orphan and trashed friction sessions: %w", err)
+		return nil, nil, nil, nil, nil, nil, fmt.Errorf("finding orphan and trashed friction sessions: %w", err)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("closing orphan/trashed friction sessions: %w", err)
+		return nil, nil, nil, nil, nil, nil, fmt.Errorf("closing orphan/trashed friction sessions: %w", err)
 	}
 
 	if hasInsights {
@@ -1236,7 +1253,7 @@ func findPGFrictionReconcileWork(
 			  AND i.date_from <> '' AND i.date_from = i.date_to`)
 		if err != nil {
 			if requireUnconditionalGrants || !isInsufficientPrivilege(err) {
-				return nil, nil, nil, nil, fmt.Errorf("finding stale friction review insights: %w", err)
+				return nil, nil, nil, nil, nil, nil, fmt.Errorf("finding stale friction review insights: %w", err)
 			}
 		} else {
 			defer insRows.Close()
@@ -1247,7 +1264,7 @@ func findPGFrictionReconcileWork(
 					dRev sql.NullInt64
 				)
 				if err := insRows.Scan(&id, &prov, &dRev); err != nil {
-					return nil, nil, nil, nil, fmt.Errorf("scanning stale friction review insight: %w", err)
+					return nil, nil, nil, nil, nil, nil, fmt.Errorf("scanning stale friction review insight: %w", err)
 				}
 				if !dRev.Valid {
 					staleInsightIDs = append(staleInsightIDs, id)
@@ -1258,10 +1275,10 @@ func findPGFrictionReconcileWork(
 				}
 			}
 			if err := insRows.Err(); err != nil {
-				return nil, nil, nil, nil, fmt.Errorf("finding stale friction review insights: %w", err)
+				return nil, nil, nil, nil, nil, nil, fmt.Errorf("finding stale friction review insights: %w", err)
 			}
 			if err := insRows.Close(); err != nil {
-				return nil, nil, nil, nil, fmt.Errorf("closing stale friction review insights: %w", err)
+				return nil, nil, nil, nil, nil, nil, fmt.Errorf("closing stale friction review insights: %w", err)
 			}
 		}
 	}
@@ -1275,11 +1292,15 @@ func findPGFrictionReconcileWork(
 	for _, id := range trashed {
 		exclude[id] = true
 	}
+	staleFindingIDs, staleFindingSessions, err = staleUnverifiedPGFindings(ctx, q, "")
+	if err != nil {
+		return nil, nil, nil, nil, nil, nil, err
+	}
 	staleSignals, err = stalePGDigestSignalSessionIDs(ctx, q, exclude)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
-	return orphans, trashed, staleSignals, staleInsightIDs, nil
+	return orphans, trashed, staleFindingIDs, staleFindingSessions, staleSignals, staleInsightIDs, nil
 }
 
 func driftedPGFrictionPatterns(
@@ -1443,6 +1464,9 @@ func stalePGDigestSignalSessionIDs(
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if len(digestSigs) == 0 {
 		return nil, nil
 	}
@@ -1465,6 +1489,9 @@ func stalePGDigestSignalSessionIDs(
 	if err := sRows.Err(); err != nil {
 		return nil, err
 	}
+	if err := sRows.Close(); err != nil {
+		return nil, err
+	}
 	for id := range digestSigs {
 		if !liveSet[id] {
 			delete(digestSigs, id)
@@ -1481,12 +1508,173 @@ func stalePGDigestSignalSessionIDs(
 	return friction.StaleSignalSessionIDs(digestSigs, currentSigs), nil
 }
 
+func frictionVerifyBudgetPG(
+	ctx context.Context, q pgSessionQueryer, sessionID string,
+) (bool, error) {
+	remainingRows, remainingBytes := 100_000, 128<<20
+	for _, table := range []struct{ name, length string }{
+		{"messages", "COALESCE(octet_length(content), 0) + COALESCE(octet_length(thinking_text), 0)"},
+		{"tool_calls", "COALESCE(octet_length(input_json), 0) + COALESCE(octet_length(result_content), 0)"},
+		{"tool_result_events", "COALESCE(octet_length(content), 0)"},
+	} {
+		query := "SELECT count(*), COALESCE(sum(n), 0) FROM (SELECT " + table.length + " AS n FROM " + table.name + " WHERE session_id = $1 LIMIT $2) sub"
+		var rows, nbytes int
+		if err := func() error {
+			r, err := q.QueryContext(ctx, query, sessionID, remainingRows+1)
+			if err != nil {
+				return fmt.Errorf("checking friction verify size for %s: %w", sessionID, err)
+			}
+			defer r.Close()
+			if r.Next() {
+				if err := r.Scan(&rows, &nbytes); err != nil {
+					return fmt.Errorf("scanning friction verify size for %s: %w", sessionID, err)
+				}
+			}
+			if err := r.Err(); err != nil {
+				return fmt.Errorf("checking friction verify size for %s: %w", sessionID, err)
+			}
+			return nil
+		}(); err != nil {
+			return false, err
+		}
+		remainingRows -= rows
+		remainingBytes -= nbytes
+		if remainingRows < 0 || remainingBytes < 0 {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func staleUnverifiedPGFindings(
+	ctx context.Context, q pgSessionQueryer, sessionID string,
+) ([]int64, []string, error) {
+	hasFindings, canReadFindings, err := pgFrictionFindingsReadAccess(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !hasFindings {
+		return nil, nil, nil
+	}
+	if !canReadFindings {
+		return nil, nil, fmt.Errorf("checking friction_findings for stale findings: role lacks SELECT privilege on friction_findings: %w", errInsufficientFrictionPrivileges)
+	}
+	var (
+		query = `
+		SELECT s.id, s.agent, s.machine, s.parent_session_id, s.relationship_type,
+		       s.context_pressure_max, s.message_count
+		FROM sessions s
+		WHERE s.deleted_at IS NULL
+		  AND s.friction_rules_version = ''
+		  AND EXISTS (SELECT 1 FROM friction_findings f WHERE f.session_id = s.id)`
+		args []any
+	)
+	if sessionID != "" {
+		query += ` AND s.id = $1`
+		args = append(args, sessionID)
+	}
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("finding unverified friction sessions: %w", err)
+	}
+	defer rows.Close()
+	var sessions []db.Session
+	for rows.Next() {
+		var (
+			s        db.Session
+			parent   sql.NullString
+			pressure sql.NullFloat64
+		)
+		if err := rows.Scan(&s.ID, &s.Agent, &s.Machine, &parent, &s.RelationshipType, &pressure, &s.MessageCount); err != nil {
+			return nil, nil, err
+		}
+		if parent.Valid {
+			s.ParentSessionID = &parent.String
+		}
+		if pressure.Valid {
+			s.ContextPressureMax = &pressure.Float64
+		}
+		sessions = append(sessions, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, nil, err
+	}
+	if len(sessions) == 0 {
+		return nil, nil, nil
+	}
+	var (
+		staleIDs      []int64
+		staleSessions []string
+	)
+	for _, s := range sessions {
+		ok, err := frictionVerifyBudgetPG(ctx, q, s.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			continue
+		}
+		msgs, err := loadPGMessagesWithQueryer(ctx, q, s.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(msgs) == 0 && s.MessageCount > 0 {
+			continue
+		}
+		derived := db.DeriveFindingSignaturesFromMessages(s, msgs, config.ArchiveContentFull)
+		rem := maps.Clone(derived)
+		sessionDirty := false
+		if err := func() error {
+			fRows, err := q.QueryContext(ctx, `
+				SELECT id, kind, detector, COALESCE(message_ordinal, -1),
+				       tool_name, label, text, evidence
+				FROM friction_findings
+				WHERE session_id = $1
+				ORDER BY seq, id`, s.ID)
+			if err != nil {
+				return err
+			}
+			defer fRows.Close()
+			for fRows.Next() {
+				var (
+					rowID int64
+					sig   friction.FindingSignature
+				)
+				if err := fRows.Scan(&rowID, &sig.Kind, &sig.Detector, &sig.MessageOrdinal,
+					&sig.ToolName, &sig.Label, &sig.Text, &sig.Evidence); err != nil {
+					return err
+				}
+				sig = friction.NormalizeFindingSignature(sig)
+				if rem[sig] > 0 {
+					rem[sig]--
+				} else {
+					staleIDs = append(staleIDs, rowID)
+					sessionDirty = true
+				}
+			}
+			return fRows.Err()
+		}(); err != nil {
+			return nil, nil, err
+		}
+		if sessionDirty {
+			staleSessions = append(staleSessions, s.ID)
+		}
+	}
+	return staleIDs, staleSessions, nil
+}
+
 func loadPGFindingSignatures(
 	ctx context.Context, q pgSessionQueryer, sessionIDs []string,
 ) (map[string]map[friction.FindingSignature]int, error) {
 	if len(sessionIDs) == 0 {
 		return nil, nil
 	}
+	// Always probe friction_findings SELECT privilege even when every
+	// candidate session currently has an empty friction_rules_version, so
+	// restricted roles lacking findings SELECT still fail closed.
 	fRows, err := q.QueryContext(ctx, `
 		SELECT session_id, kind, detector, COALESCE(message_ordinal, -1),
 		       tool_name, label, text, evidence
@@ -1514,6 +1702,68 @@ func loadPGFindingSignatures(
 	}
 	if err := fRows.Err(); err != nil {
 		return nil, err
+	}
+	if err := fRows.Close(); err != nil {
+		return nil, err
+	}
+
+	// Verify sessions whose friction_rules_version is empty against their
+	// current stored messages so pre-upgrade unbackfilled rewrites are never
+	// trusted from stale friction_findings rows.
+	sRows, err := q.QueryContext(ctx, `
+		SELECT id, agent, machine, parent_session_id, relationship_type,
+		       context_pressure_max, message_count
+		FROM sessions
+		WHERE id = ANY($1) AND friction_rules_version = ''`, sessionIDs)
+	if err != nil {
+		return nil, fmt.Errorf("checking session friction freshness: %w", err)
+	}
+	defer sRows.Close()
+	var unverified []db.Session
+	for sRows.Next() {
+		var (
+			s        db.Session
+			parent   sql.NullString
+			pressure sql.NullFloat64
+		)
+		if err := sRows.Scan(&s.ID, &s.Agent, &s.Machine, &parent, &s.RelationshipType, &pressure, &s.MessageCount); err != nil {
+			return nil, err
+		}
+		if parent.Valid {
+			s.ParentSessionID = &parent.String
+		}
+		if pressure.Valid {
+			s.ContextPressureMax = &pressure.Float64
+		}
+		unverified = append(unverified, s)
+	}
+	if err := sRows.Err(); err != nil {
+		return nil, err
+	}
+	if err := sRows.Close(); err != nil {
+		return nil, err
+	}
+	for _, s := range unverified {
+		ok, err := frictionVerifyBudgetPG(ctx, q, s.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		msgs, err := loadPGMessagesWithQueryer(ctx, q, s.ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(msgs) == 0 && s.MessageCount > 0 {
+			continue
+		}
+		derived := db.DeriveFindingSignaturesFromMessages(s, msgs, config.ArchiveContentFull)
+		if len(derived) > 0 {
+			currentSigs[s.ID] = derived
+		} else {
+			delete(currentSigs, s.ID)
+		}
 	}
 	return currentSigs, nil
 }

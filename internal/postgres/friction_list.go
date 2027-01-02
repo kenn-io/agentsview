@@ -45,6 +45,16 @@ func (s *Store) ListFrictionFindings(
 	if f.Fingerprint != "" {
 		preds = append(preds, "ff.fingerprint = "+pb.add(f.Fingerprint))
 	}
+	if !s.FrictionAvailable() {
+		staleIDs, _, staleErr := staleUnverifiedPGFindings(ctx, s.pg, f.SessionID)
+		if staleErr != nil {
+			if !isUndefinedTable(staleErr) {
+				return nil, "", staleErr
+			}
+		} else if len(staleIDs) > 0 {
+			preds = append(preds, "NOT (ff.id = ANY("+pb.add(staleIDs)+"))")
+		}
+	}
 	limitParam := pb.add(limit + 1)
 	offsetParam := pb.add(offset)
 	retryCols, retryJoin := frictiondb.FrictionRetrySQL(false)
@@ -138,6 +148,21 @@ func (s *Store) ListFrictionDigests(
 		return nil, fmt.Errorf("listing friction digests: %w", err)
 	}
 	if !s.FrictionAvailable() && len(out) > 0 {
+		staleList, staleErr := stalePGDigestSignalSessionIDs(ctx, s.pg, nil)
+		if staleErr != nil {
+			if IsReadOnlyError(staleErr) {
+				// Fail closed when the role cannot verify whether saved
+				// digests still match current friction_findings.
+				return nil, nil
+			}
+			if !isUndefinedTable(staleErr) {
+				return nil, staleErr
+			}
+		}
+		staleSet := make(map[string]bool, len(staleList))
+		for _, id := range staleList {
+			staleSet[id] = true
+		}
 		dates := make([]string, len(out))
 		for i, d := range out {
 			dates[i] = d.Date
@@ -164,7 +189,7 @@ func (s *Store) ListFrictionDigests(
 				if err := liveRows.Scan(&date, &id, &live); err != nil {
 					return nil, fmt.Errorf("scanning live friction digest count: %w", err)
 				}
-				if live {
+				if live && !staleSet[id] {
 					if liveByDate[date] == nil {
 						liveByDate[date] = map[string]bool{}
 					}

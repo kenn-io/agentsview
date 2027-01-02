@@ -2040,7 +2040,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		); err != nil {
 			return false, err
 		}
-		if err := clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
+		if err := pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, nil, update.ReplaceFromOrdinal, false); err != nil {
 			return false, err
 		}
 		err = replaceSessionIncrementalTx(ctx, tx, sessionID, update, *replaced)
@@ -2377,8 +2377,13 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 			if err := ReplaceSecretFindingsTx(tx, sessionID, nil, 0, ""); err != nil {
 				return err
 			}
-			if !useDiff || plan.mutatesStoredMessages() {
+			if !useDiff {
 				if err := clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
+					return err
+				}
+			} else if plan.mutatesStoredMessages() {
+				mutated, strippedOnly := db.mutatedFrictionOrdinals(ctx, stored, plan)
+				if err := pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, mutated, plan.replaceFrom, strippedOnly); err != nil {
 					return err
 				}
 			}
@@ -2772,9 +2777,16 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		if err := ReconcileStaleDigestSignalsForSessionTx(ctx, tx, sessionID, signals.Friction.Findings); err != nil {
 			return err
 		}
-	} else if transcriptChanged && (!useDiff || plan.mutatesStoredMessages()) {
-		if err := clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
-			return err
+	} else if transcriptChanged {
+		if !useDiff {
+			if err := clearSessionFrictionAndReconcileTx(ctx, tx, sessionID); err != nil {
+				return err
+			}
+		} else if plan.mutatesStoredMessages() {
+			mutated, strippedOnly := db.mutatedFrictionOrdinals(ctx, stored, plan)
+			if err := pruneSessionFrictionAndReconcileTx(ctx, tx, sessionID, mutated, plan.replaceFrom, strippedOnly); err != nil {
+				return err
+			}
 		}
 	}
 	// ReplaceSecretFindingsTx is the sole writer of secret_leak_count/

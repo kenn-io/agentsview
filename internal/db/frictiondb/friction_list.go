@@ -167,37 +167,71 @@ func (store *Friction) ListFrictionFindings(
 	if f.Fingerprint != "" {
 		add("ff.fingerprint = ?", f.Fingerprint)
 	}
+	var staleSet map[int64]bool
+	if store.ReadOnly() {
+		staleIDs, _, staleErr := db.StaleUnverifiedSQLiteFindings(ctx, store.Reader(), store.ArchiveContent(), f.SessionID)
+		if staleErr != nil {
+			return nil, "", staleErr
+		}
+		if len(staleIDs) > 0 && len(staleIDs) <= db.MaxSQLVars-16 {
+			ph := strings.TrimSuffix(strings.Repeat("?,", len(staleIDs)), ",")
+			preds = append(preds, "ff.id NOT IN ("+ph+")")
+			for _, id := range staleIDs {
+				args = append(args, id)
+			}
+		} else if len(staleIDs) > 0 {
+			staleSet = make(map[int64]bool, len(staleIDs))
+			for _, id := range staleIDs {
+				staleSet[id] = true
+			}
+		}
+	}
 	retryCols, retryJoin := FrictionRetrySQL(true)
+	pageLimit := "LIMIT ? OFFSET ?"
+	if len(staleSet) > 0 {
+		pageLimit = ""
+	}
 	query := `WITH page AS (
 			SELECT ff.*, s.agent,
 				(s.friction_rules_version <> '' AND s.friction_rules_version = ff.rules_version) AS finding_current
 			FROM friction_findings ff JOIN sessions s ON s.id = ff.session_id
 			WHERE ` + strings.Join(preds, " AND ") + `
-			ORDER BY ff.session_id, ff.seq, ff.id LIMIT ? OFFSET ?
+			ORDER BY ff.session_id, ff.seq, ff.id ` + pageLimit + `
 		)
-		SELECT ff.session_id, ff.kind, ff.detector, ff.message_ordinal,
+		SELECT ff.id, ff.session_id, ff.kind, ff.detector, ff.message_ordinal,
 			ff.call_index, ff.tool_name, ff.label, ff.text, ff.evidence,
 			ff.title, ff.fingerprint, ff.occurred_at, ff.seq, ff.rules_version, ` + retryCols + `
 		FROM page ff ` + retryJoin + `
 		ORDER BY ff.session_id, ff.seq, ff.id`
-	args = append(args, limit+1, offset)
+	if len(staleSet) == 0 {
+		args = append(args, limit+1, offset)
+	}
 	rows, err := store.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing friction findings: %w", err)
 	}
 	defer rows.Close()
 	out := make([]db.FrictionFinding, 0, limit+1)
+	skipped := 0
 	for rows.Next() {
 		var (
+			rowID                    int64
 			r                        db.FrictionFinding
 			ordinal, callIndex       sql.NullInt64
 			retryOrdinal, retryIndex sql.NullInt64
 			occurred                 sql.NullString
 		)
-		if err := rows.Scan(&r.SessionID, &r.Kind, &r.Detector, &ordinal,
+		if err := rows.Scan(&rowID, &r.SessionID, &r.Kind, &r.Detector, &ordinal,
 			&callIndex, &r.ToolName, &r.Label, &r.Text, &r.Evidence,
 			&r.Title, &r.Fingerprint, &occurred, &r.Seq, &r.RulesVersion, &retryOrdinal, &retryIndex); err != nil {
 			return nil, "", fmt.Errorf("scanning friction finding: %w", err)
+		}
+		if staleSet[rowID] {
+			continue
+		}
+		if len(staleSet) > 0 && skipped < offset {
+			skipped++
+			continue
 		}
 		r.MessageOrdinal = nullIntPtr(ordinal)
 		r.CallIndex = nullIntPtr(callIndex)
@@ -210,6 +244,9 @@ func (store *Friction) ListFrictionFindings(
 			r.OccurredAt = &ts
 		}
 		out = append(out, r)
+		if len(staleSet) > 0 && len(out) > limit {
+			break
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, "", fmt.Errorf("listing friction findings: %w", err)
@@ -270,6 +307,14 @@ func (store *Friction) ListFrictionDigests(
 		return nil, fmt.Errorf("listing friction digests: %w", err)
 	}
 	if store.ReadOnly() && len(out) > 0 {
+		staleList, err := db.StaleSQLiteDigestSignalSessionIDs(ctx, store.Reader(), nil, store.ArchiveContent())
+		if err != nil {
+			return nil, err
+		}
+		staleSet := make(map[string]bool, len(staleList))
+		for _, id := range staleList {
+			staleSet[id] = true
+		}
 		dates := make([]string, len(out))
 		for i, d := range out {
 			dates[i] = d.Date
@@ -301,7 +346,7 @@ func (store *Friction) ListFrictionDigests(
 					if err := liveRows.Scan(&date, &id, &live); err != nil {
 						return err
 					}
-					if live {
+					if live && !staleSet[id] {
 						if liveByDate[date] == nil {
 							liveByDate[date] = map[string]bool{}
 						}
@@ -591,7 +636,7 @@ func (store *Friction) hasDirtyFrictionPatternsReadOnly(ctx context.Context) (bo
 	if dirty {
 		return true, nil
 	}
-	staleSignals, err := db.StaleSQLiteDigestSignalSessionIDs(ctx, store.Reader(), nil)
+	staleSignals, err := db.StaleSQLiteDigestSignalSessionIDs(ctx, store.Reader(), nil, store.ArchiveContent())
 	if err != nil {
 		return false, err
 	}
@@ -710,7 +755,7 @@ func (store *Friction) listFrictionPatternsReadOnly(
 		})
 	}
 	if len(digestSigs) > 0 {
-		currentSigs, err := db.LoadSQLiteFindingSignatures(ctx, store.Reader(), slices.Sorted(maps.Keys(digestSigs)))
+		currentSigs, err := db.LoadSQLiteFindingSignatures(ctx, store.Reader(), slices.Sorted(maps.Keys(digestSigs)), store.ArchiveContent())
 		if err != nil {
 			return nil, "", fmt.Errorf("checking friction signal freshness for read-only patterns: %w", err)
 		}

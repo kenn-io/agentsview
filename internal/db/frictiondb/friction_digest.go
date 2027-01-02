@@ -509,7 +509,7 @@ func (store *Friction) sanitizeDigestForReadOnly(ctx context.Context, d *Frictio
 		return liveMembers[id] || extraLive[id]
 	})
 	if len(digestSigs) > 0 {
-		currentSigs, err := db.LoadSQLiteFindingSignatures(ctx, store.Reader(), slices.Sorted(maps.Keys(digestSigs)))
+		currentSigs, err := db.LoadSQLiteFindingSignatures(ctx, store.Reader(), slices.Sorted(maps.Keys(digestSigs)), store.ArchiveContent())
 		if err != nil {
 			return fmt.Errorf("checking friction digest signal freshness for %s: %w", d.Date, err)
 		}

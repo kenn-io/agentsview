@@ -936,18 +936,32 @@ func (db *DB) writeOneSessionBatchTx(
 			if err := ReconcileStaleDigestSignalsForSessionTx(ctx, tx, write.Session.ID, write.Signals.Friction.Findings); err != nil {
 				return 0, err
 			}
-		} else if sessionExists && replaceMessages && transcriptChanged && (!useDiff || diffPlan.mutatesStoredMessages()) {
-			if err := clearSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID); err != nil {
-				return 0, err
+		} else if sessionExists && replaceMessages && transcriptChanged {
+			if !useDiff {
+				if err := clearSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID); err != nil {
+					return 0, err
+				}
+			} else if diffPlan.mutatesStoredMessages() {
+				mutated, strippedOnly := db.mutatedFrictionOrdinals(ctx, stored, diffPlan)
+				if err := pruneSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID, mutated, diffPlan.replaceFrom, strippedOnly); err != nil {
+					return 0, err
+				}
 			}
 		}
 		if err := ReplaceSecretFindingsTx(queries, write.Session.ID, write.Findings,
 			write.Signals.SecretLeakCount, write.Signals.SecretsRulesVersion); err != nil {
 			return 0, err
 		}
-	} else if sessionExists && replaceMessages && transcriptChanged && (!useDiff || diffPlan.mutatesStoredMessages()) {
-		if err := clearSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID); err != nil {
-			return 0, err
+	} else if sessionExists && replaceMessages && transcriptChanged {
+		if !useDiff {
+			if err := clearSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID); err != nil {
+				return 0, err
+			}
+		} else if diffPlan.mutatesStoredMessages() {
+			mutated, strippedOnly := db.mutatedFrictionOrdinals(ctx, stored, diffPlan)
+			if err := pruneSessionFrictionAndReconcileTx(ctx, tx, write.Session.ID, mutated, diffPlan.replaceFrom, strippedOnly); err != nil {
+				return 0, err
+			}
 		}
 	}
 	if replaceMessages {
