@@ -511,6 +511,22 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 	return parsed, projectedIDs, fmt.Sprintf("opencode-v2:%x", hash.Sum(nil)), rows.Err()
 }
 
+// openCodePartDataValid reports whether a legacy part row's JSON payload is a
+// valid object with a non-empty string "type" field. Rows like "{}" or NULL
+// (coalesced to "{}") are unreadable and must count as malformed rather than
+// silently disappearing.
+func openCodePartDataValid(data string) bool {
+	if !gjson.Valid(data) {
+		return false
+	}
+	root := gjson.Parse(data)
+	if !root.IsObject() {
+		return false
+	}
+	t := root.Get("type")
+	return t.Type == gjson.String && t.Str != ""
+}
+
 // countOpenCodeMalformedLegacyRows counts unreadable message and part JSON
 // rows across all retained v1 rows before revert trimming so corrupted parts
 // on trailing turns cannot be hidden by revert detection.
@@ -529,7 +545,7 @@ func countOpenCodeMalformedLegacyRows(
 			continue
 		}
 		for _, p := range parts[m.id] {
-			if !gjson.Valid(p.data) || !gjson.Parse(p.data).IsObject() {
+			if !openCodePartDataValid(p.data) {
 				malformed++
 			}
 		}
@@ -558,7 +574,7 @@ func trimOpenCodeV1RevertedRows(
 	hasMalformedPart := make(map[string]bool, len(msgs))
 	for _, m := range msgs {
 		for _, p := range parts[m.id] {
-			if !gjson.Valid(p.data) || !gjson.Parse(p.data).IsObject() {
+			if !openCodePartDataValid(p.data) {
 				hasMalformedPart[m.id] = true
 				continue
 			}
@@ -645,7 +661,7 @@ func openCodeV1RowShouldMigrateToV2(
 			return false
 		}
 		pid := gjson.Get(m.data, "parentID").Str
-		if hasMalformedPart[pid] || (hasSubtask[pid] && hasTaskTool[m.id]) {
+		if hasMalformedPart[pid] || (hasSubtask[pid] && (!hasVisibleUserPart[pid] || hasTaskTool[m.id])) {
 			return false
 		}
 		return true

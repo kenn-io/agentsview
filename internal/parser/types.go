@@ -1900,11 +1900,22 @@ type ParsedSession struct {
 	HasOpenClawStrippedNavigation bool `json:"has_openclaw_stripped_navigation,omitempty"`
 
 	// OpenCodeRevertAt records the earliest timestamp of legacy v1 rows trimmed
-	// by an OpenCode 2 committed revert, along with their message counts so
-	// mixed-migration reconciliation does not resurrect reverted turns.
-	OpenCodeRevertAt         time.Time `json:"-"`
-	OpenCodeRevertedMessages int       `json:"-"`
-	OpenCodeRevertedUsers    int       `json:"-"`
+	// by an OpenCode 2 committed revert, along with their message IDs and counts
+	// so cutover reconciliation does not resurrect reverted turns or misattribute
+	// reverted CLI turns to rescued API turns.
+	OpenCodeRevertAt         time.Time           `json:"-"`
+	OpenCodeRevertedMessages int                 `json:"-"`
+	OpenCodeRevertedUsers    int                 `json:"-"`
+	OpenCodeRevertedIDs      map[string]struct{} `json:"-"`
+	// OpenCodeHasV2Projection reports that the source SQLite database contains
+	// OpenCode 2's session_message projection table, distinguishing plain v1
+	// databases from 1.18.25/2.0 databases during loose_psylocke migration.
+	OpenCodeHasV2Projection bool `json:"-"`
+	// OpenCodeHasLegacyRows and OpenCodeMaxLegacyAt report when a session_v2
+	// row still has retained legacy v1 message rows on disk (even when some
+	// legacy row is malformed) and the latest legacy message creation time.
+	OpenCodeHasLegacyRows bool      `json:"-"`
+	OpenCodeMaxLegacyAt   time.Time `json:"-"`
 
 	TotalOutputTokens    int
 	PeakContextTokens    int

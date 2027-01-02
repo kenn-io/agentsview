@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -63,27 +62,40 @@ func reconcileOpenCodeFormatArchive(
 		currentSV = candidate.Session.SourceVersion
 	}
 	sqliteLegacyToV2 := IsOpenCodeFormatSQLiteVirtualPath(agent, path) && !storedIsStorageArchive
-	mixedRescue := false
+	requireSubsetForPre295V1 := false
 	if sqliteLegacyToV2 {
 		// Protect archived v1/v1+api/v2+v1 transcripts across lossy OpenCode v2
 		// migrations:
 		//   1. Dropping or corrupting legacy v1 message/part tables (any legacy
 		//      provenance -> V2).
 		//   2. OpenCode's loose_psylocke migration moving a 1.18.25 mixed CLI/API
-		//      session into session_v2 (V1Mixed or pre-295 opencode-v2: -> V2V1),
-		//      or deleting /api/session rows from session_message before copying
-		//      the session row into session_v2 (V1Mixed or pre-295 opencode-v2: -> V1).
+		//      session into session_v2 (V1Mixed or pre-295 -> V2V1), or deleting
+		//      /api/session rows from session_message before copying the session
+		//      row into session_v2 (V1Mixed or pre-295 -> V1 when session_message
+		//      exists).
 		// Pre-295 archives left SourceVersion empty: protect legacy pre-digest
-		// archives and opencode-child:v1 digests with legacy part rows (parts > 0)
-		// on -> V2, and only pre-295 opencode-v2: hashes on -> V2V1/V1 so pure
-		// pre-295 CLI archives still accept committed reverts on session_v2.
-		priorBase := openCodeSourceVersionBase(prior.Session.SourceVersion)
+		// archives and opencode-child:v1 digests with legacy part rows (parts > 0),
+		// except pure OpenCode v1 databases (no session_message table) or CLI-only
+		// replacement undos so pre-295 CLI undos do not resurrect history.
+		priorBase, _, _, _, hasStoredRescue := parseOpenCodeRescuedSourceVersion(prior.Session.SourceVersion)
+		legacyBase, _, _, _, hasStoredLegacy := parseOpenCodeLegacySourceVersion(prior.Session.SourceVersion)
+		if hasStoredLegacy {
+			priorBase = legacyBase
+		} else if !hasStoredRescue {
+			priorBase = prior.Session.SourceVersion
+		}
 		switch currentSV {
 		case opencode.SourceVersionV2:
-			switch priorBase {
-			case opencode.SourceVersionV1, opencode.SourceVersionV1Mixed, opencode.SourceVersionV2V1:
-				// Explicit legacy provenance.
-			case opencode.SourceVersionV2:
+			switch {
+			case hasStoredRescue || hasStoredLegacy:
+				// Continue retaining rescued pre-cutoff rows or protecting
+				// still-present legacy rows while keeping post-cutoff v2
+				// appends and committed reverts authoritative.
+			case priorBase == opencode.SourceVersionV1 ||
+				priorBase == opencode.SourceVersionV1Mixed ||
+				priorBase == opencode.SourceVersionV2V1:
+				// Explicit legacy provenance -> V2.
+			case priorBase == opencode.SourceVersionV2:
 				return result, ctx.Err()
 			default:
 				hasLegacyParts, isChildDigest := opencode.OpenCodeChildDigestHasLegacyParts(storedHash)
@@ -92,16 +104,20 @@ func reconcileOpenCodeFormatArchive(
 				}
 			}
 		case opencode.SourceVersionV2V1, opencode.SourceVersionV1:
-			_, _, _, _, isRescuedMixed := parseOpenCodeMixedSourceVersion(prior.Session.SourceVersion)
 			switch {
-			case prior.Session.SourceVersion == opencode.SourceVersionV1Mixed || isRescuedMixed:
-				mixedRescue = true
+			case prior.Session.SourceVersion == opencode.SourceVersionV1Mixed || hasStoredRescue || hasStoredLegacy:
+				// Explicit mixed provenance or active cutover/legacy tracking.
 			case prior.Session.SourceVersion == "":
 				hasLegacyParts, isChildDigest := opencode.OpenCodeChildDigestHasLegacyParts(storedHash)
 				if isChildDigest && !hasLegacyParts {
 					return result, ctx.Err()
 				}
-				mixedRescue = true
+				if currentSV == opencode.SourceVersionV1 {
+					if !candidate.Parsed.Session.OpenCodeHasV2Projection {
+						return result, ctx.Err()
+					}
+					requireSubsetForPre295V1 = true
+				}
 			default:
 				return result, ctx.Err()
 			}
@@ -148,92 +164,19 @@ func reconcileOpenCodeFormatArchive(
 		}
 		return result, ctx.Err()
 	}
-	if mixedRescue {
-		return reconcileOpenCodeMixedMigration(ctx, candidate, prior, options, result, currentSV)
-	}
-	if options.ArchiveContent.UsageOnly() {
-		_, projCandidate := db.ProjectSessionForStoragePolicy(
-			db.Session{}, candidate.Messages, options.ArchiveContent,
-		)
-		_, projPrior := db.ProjectSessionForStoragePolicy(
-			db.Session{}, prior.Messages, options.ArchiveContent,
-		)
-		prefixTotal, prefixUsers := countOpenCodeMessagesAtOrBefore(candidate.Messages, prior.Session.EndedAt)
-		incomplete := candidate.Session.MessageCount < prior.Session.MessageCount ||
-			candidate.Session.UserMessageCount < prior.Session.UserMessageCount ||
-			prefixTotal < prior.Session.MessageCount ||
-			prefixUsers < prior.Session.UserMessageCount ||
-			openCodeUsageOnlyArchiveLooksIncomplete(projCandidate, projPrior, true)
-		if !incomplete {
-			result.Candidate.Session.SourceVersion = stickyOpenCodeProtectedSourceVersion(prior.Session.SourceVersion, currentSV)
-			return result, ctx.Err()
-		}
-		newTotal, newUsers, hasNew := countNewOpenCodeUsageOnlyMessages(
-			candidate.Messages, projCandidate, projPrior, prior.Session.EndedAt,
-		)
-		if !hasNew && !hasOpenCodeUsageOnlyEnrichment(projCandidate, projPrior) {
-			return preservePrior()
-		}
-		merged := mergeOpenCodeSQLiteV2UsageMessages(projCandidate, projPrior)
-		for i := range merged {
-			merged[i].Ordinal = i
-		}
-		candidate.Messages = merged
-		candidate.Session.MessageCount = prior.Session.MessageCount + newTotal
-		candidate.Session.UserMessageCount = prior.Session.UserMessageCount + newUsers
-		candidate.Parsed.Session.CountsAuthoritative = true
-		candidate.Session.StartedAt = earlierSessionTime(prior.Session.StartedAt, candidate.Session.StartedAt)
-		candidate.Session.EndedAt = laterSessionTime(prior.Session.EndedAt, candidate.Session.EndedAt)
-		candidate.Session.SourceVersion = stickyOpenCodeProtectedSourceVersion(prior.Session.SourceVersion, currentSV)
-		if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, true); err != nil {
-			return HistoryResult{}, err
-		}
-		if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &candidate.Session, merged); err != nil {
-			return HistoryResult{}, err
-		}
-		result.Candidate = candidate
-		result.Action = HistoryMerge
-		result.PriorContributed = true
+	if requireSubsetForPre295V1 && !openCodeCandidateIsPre295MidMigrationSubset(candidate, prior, options) {
 		return result, ctx.Err()
 	}
-	if !openCodeSQLiteV2MigrationLooksIncomplete(candidate.Messages, prior.Messages) {
-		result.Candidate.Session.SourceVersion = stickyOpenCodeProtectedSourceVersion(prior.Session.SourceVersion, currentSV)
-		return result, ctx.Err()
-	}
-	merged, hasNew := mergeOpenCodeSQLiteV2FullMessages(candidate.Messages, prior.Messages)
-	if !hasNew {
-		return preservePrior()
-	}
-	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
-	for i := range merged {
-		merged[i].Ordinal = i
-	}
-	candidate.Messages = merged
-	candidate.Session.StartedAt = earlierSessionTime(prior.Session.StartedAt, candidate.Session.StartedAt)
-	candidate.Session.EndedAt = laterSessionTime(prior.Session.EndedAt, candidate.Session.EndedAt)
-	candidate.Session.FirstMessage = qwenPawFirstMessage(
-		merged, cmp.Or(prior.Session.FirstMessage, candidate.Session.FirstMessage),
-	)
-	if candidate.Session.SessionName == nil && prior.Session.SessionName != nil {
-		candidate.Session.SessionName = cloneStringPtr(prior.Session.SessionName)
-	}
-	candidate.Session.SourceVersion = stickyOpenCodeProtectedSourceVersion(prior.Session.SourceVersion, currentSV)
-	if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, false); err != nil {
-		return HistoryResult{}, err
-	}
-	if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &candidate.Session, merged); err != nil {
-		return HistoryResult{}, err
-	}
-	result.Candidate = candidate
-	result.Action = HistoryMerge
-	result.PriorContributed = true
-	return result, ctx.Err()
+	return reconcileOpenCodeCutoverRescue(ctx, candidate, prior, options, result, currentSV, preservePrior)
 }
 
-const openCodeMixedMarker = ":mixed:"
+const (
+	openCodeRescuedMarker = ":rescued:"
+	openCodeLegacyMarker  = ":legacy:"
+)
 
-func parseOpenCodeMixedSourceVersion(sv string) (base string, cutoffMs int64, rescuedTotal, rescuedUsers int, ok bool) {
-	prefix, rest, found := strings.Cut(sv, openCodeMixedMarker)
+func parseOpenCodeMarkedSourceVersion(sv, marker string) (base string, cutoffMs int64, total, users int, ok bool) {
+	prefix, rest, found := strings.Cut(sv, marker)
 	if !found {
 		return "", 0, 0, 0, false
 	}
@@ -250,19 +193,56 @@ func parseOpenCodeMixedSourceVersion(sv string) (base string, cutoffMs int64, re
 	return prefix, ms, tot, usr, true
 }
 
-func openCodeSourceVersionBase(sv string) string {
-	if base, _, ok := strings.Cut(sv, openCodeMixedMarker); ok {
-		return base
-	}
-	return sv
+func parseOpenCodeRescuedSourceVersion(sv string) (base string, cutoffMs int64, rescuedTotal, rescuedUsers int, ok bool) {
+	return parseOpenCodeMarkedSourceVersion(sv, openCodeRescuedMarker)
 }
 
-func formatOpenCodeMixedSourceVersion(currentSV string, cutoffMs int64, rescuedTotal, rescuedUsers int) string {
+func parseOpenCodeLegacySourceVersion(sv string) (base string, cutoffMs int64, legacyTotal, legacyUsers int, ok bool) {
+	return parseOpenCodeMarkedSourceVersion(sv, openCodeLegacyMarker)
+}
+
+func formatOpenCodeRescuedSourceVersion(currentSV string, cutoffMs int64, rescuedTotal, rescuedUsers int) string {
 	base := opencode.SourceVersionV1Mixed
-	if currentSV == opencode.SourceVersionV2V1 {
+	switch currentSV {
+	case opencode.SourceVersionV2:
+		base = opencode.SourceVersionV2
+	case opencode.SourceVersionV2V1:
 		base = opencode.SourceVersionV2V1
 	}
-	return fmt.Sprintf("%s%s%d:%d:%d", base, openCodeMixedMarker, cutoffMs, rescuedTotal, rescuedUsers)
+	return fmt.Sprintf("%s%s%d:%d:%d", base, openCodeRescuedMarker, cutoffMs, rescuedTotal, rescuedUsers)
+}
+
+func formatOpenCodeLosslessSourceVersion(candidate Candidate, currentSV string) string {
+	if currentSV == opencode.SourceVersionV2 && candidate.Parsed.Session.OpenCodeHasLegacyRows {
+		// Retained legacy rows are still on disk and supplying unmigrated turns
+		// (only a recoverable legacy row was malformed). Keep tracking the
+		// legacy-era boundary so future unrecoverable corruption is still
+		// rescued while post-legacy v2 reverts are never resurrected.
+		legacyCutoffMs := int64(0)
+		if !candidate.Parsed.Session.OpenCodeMaxLegacyAt.IsZero() {
+			legacyCutoffMs = candidate.Parsed.Session.OpenCodeMaxLegacyAt.UnixMilli()
+		}
+		if !candidate.Parsed.Session.OpenCodeRevertAt.IsZero() {
+			revertCap := candidate.Parsed.Session.OpenCodeRevertAt.UnixMilli() - 1
+			if legacyCutoffMs == 0 || revertCap < legacyCutoffMs {
+				legacyCutoffMs = revertCap
+			}
+		}
+		legacyTotal, legacyUsers := 0, 0
+		for _, cm := range candidate.Messages {
+			if legacyCutoffMs > 0 && cm.Timestamp != "" {
+				if ms, ok := openCodeParseTimestampMillis(cm.Timestamp); ok && ms > legacyCutoffMs {
+					continue
+				}
+			}
+			legacyTotal++
+			if openCodeIsUserPrompt(cm) {
+				legacyUsers++
+			}
+		}
+		return fmt.Sprintf("%s%s%d:%d:%d", opencode.SourceVersionV2V1, openCodeLegacyMarker, legacyCutoffMs, legacyTotal, legacyUsers)
+	}
+	return currentSV
 }
 
 func openCodeParseTimestampMillis(ts string) (int64, bool) {
@@ -293,46 +273,139 @@ func countOpenCodeMessagesAtOrBefore(messages []db.Message, cutoff *string) (tot
 	return total, users
 }
 
-// reconcileOpenCodeMixedMigration rescues pre-migration /api/session turns
-// deleted by OpenCode's loose_psylocke migration while keeping post-migration
-// v2 turns authoritative so streaming completions, separately synced prompts,
-// and committed reverts behave normally.
-func reconcileOpenCodeMixedMigration(
+func openCodeCandidateIsPre295MidMigrationSubset(
+	candidate Candidate,
+	prior *PriorSession,
+	options ContentOptions,
+) bool {
+	if options.ArchiveContent.UsageOnly() {
+		_, projCandidate := db.ProjectSessionForStoragePolicy(
+			db.Session{}, candidate.Messages, options.ArchiveContent,
+		)
+		_, projPrior := db.ProjectSessionForStoragePolicy(
+			db.Session{}, prior.Messages, options.ArchiveContent,
+		)
+		candTotal := candidate.Session.MessageCount
+		if candTotal == 0 && len(candidate.Messages) > 0 {
+			candTotal, _ = countOpenCodeMessagesAtOrBefore(candidate.Messages, nil)
+		}
+		if candTotal >= prior.Session.MessageCount && len(projCandidate) >= len(projPrior) {
+			return false
+		}
+		priorUUIDs := make(map[string]struct{}, len(projPrior))
+		for _, pm := range projPrior {
+			if pm.SourceUUID != "" {
+				priorUUIDs[pm.SourceUUID] = struct{}{}
+			}
+		}
+		for _, cm := range projCandidate {
+			if cm.SourceUUID != "" {
+				if _, ok := priorUUIDs[cm.SourceUUID]; !ok {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	if len(candidate.Messages) >= len(prior.Messages) {
+		return false
+	}
+	priorUUIDs := make(map[string]struct{}, len(prior.Messages))
+	for _, pm := range prior.Messages {
+		if pm.SourceUUID != "" {
+			priorUUIDs[pm.SourceUUID] = struct{}{}
+		}
+	}
+	for _, cm := range candidate.Messages {
+		if cm.SourceUUID != "" {
+			if _, ok := priorUUIDs[cm.SourceUUID]; !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func openCodeInitialCutoffMillis(prior *PriorSession) (int64, bool) {
+	var cutoffMs int64
+	hasCutoff := false
+	update := func(ms int64) {
+		if !hasCutoff || ms > cutoffMs {
+			cutoffMs = ms
+			hasCutoff = true
+		}
+	}
+	if prior.Session.EndedAt != nil {
+		if ms, ok := openCodeParseTimestampMillis(*prior.Session.EndedAt); ok {
+			update(ms)
+		}
+	}
+	for _, pm := range prior.Messages {
+		if ms, ok := openCodeParseTimestampMillis(pm.Timestamp); ok {
+			update(ms)
+		}
+	}
+	// OpenCode's session.time_updated can trail child message creation by
+	// milliseconds (for example a separately synced prompt in beta.sql). The
+	// SQLite composite watermark stored in FileMtime (ns) covers every child
+	// message and part row that existed when prior was archived.
+	if prior.Session.FileMtime != nil {
+		if mtimeMs := *prior.Session.FileMtime / 1_000_000; mtimeMs > 0 {
+			update(mtimeMs)
+		}
+	}
+	return cutoffMs, hasCutoff
+}
+
+func hasUnmatchedOpenCodeUsageMessage(projCandidate, projPrior []db.Message) bool {
+	priorUUIDs := make(map[string]struct{}, len(projPrior))
+	maxPriorOrd := -1
+	for _, pm := range projPrior {
+		if pm.SourceUUID != "" {
+			priorUUIDs[pm.SourceUUID] = struct{}{}
+		}
+		if pm.Ordinal > maxPriorOrd {
+			maxPriorOrd = pm.Ordinal
+		}
+	}
+	for _, cm := range projCandidate {
+		if cm.SourceUUID != "" {
+			if _, ok := priorUUIDs[cm.SourceUUID]; !ok {
+				return true
+			}
+		} else if cm.Ordinal > maxPriorOrd {
+			return true
+		}
+	}
+	return false
+}
+
+// reconcileOpenCodeCutoverRescue rescues pre-cutover rows lost during OpenCode
+// v2 migration (dropped/corrupted legacy tables or loose_psylocke deleting
+// /api/session rows) while keeping post-cutover v2 turns authoritative so
+// streaming completions, separately synced prompts, and committed reverts
+// behave normally. When a transition is lossless (zero rescued rows), it
+// advances SourceVersion to currentSV so future reverts are never resurrected.
+func reconcileOpenCodeCutoverRescue(
 	ctx context.Context,
 	candidate Candidate,
 	prior *PriorSession,
 	options ContentOptions,
 	result HistoryResult,
 	currentSV string,
+	preservePrior func() (HistoryResult, error),
 ) (HistoryResult, error) {
-	_, storedCutoffMs, storedRescuedTotal, storedRescuedUsers, hasStoredMixed := parseOpenCodeMixedSourceVersion(prior.Session.SourceVersion)
+	_, storedCutoffMs, storedRescuedTotal, storedRescuedUsers, hasStoredRescue := parseOpenCodeRescuedSourceVersion(prior.Session.SourceVersion)
+	_, storedLegacyCutoffMs, storedLegacyTotal, storedLegacyUsers, hasStoredLegacy := parseOpenCodeLegacySourceVersion(prior.Session.SourceVersion)
 
 	cutoffMs := storedCutoffMs
-	hasCutoff := hasStoredMixed
+	hasCutoff := hasStoredRescue
+	if !hasCutoff && hasStoredLegacy {
+		cutoffMs = storedLegacyCutoffMs
+		hasCutoff = true
+	}
 	if !hasCutoff {
-		if !options.ArchiveContent.UsageOnly() {
-			for _, pm := range prior.Messages {
-				if ms, ok := openCodeParseTimestampMillis(pm.Timestamp); ok && (!hasCutoff || ms > cutoffMs) {
-					cutoffMs = ms
-					hasCutoff = true
-				}
-			}
-		}
-		if !hasCutoff && prior.Session.EndedAt != nil {
-			if ms, ok := openCodeParseTimestampMillis(*prior.Session.EndedAt); ok {
-				cutoffMs = ms
-				hasCutoff = true
-			}
-		}
-		if !hasCutoff {
-			for _, pm := range slices.Backward(prior.Messages) {
-				if ms, ok := openCodeParseTimestampMillis(pm.Timestamp); ok {
-					cutoffMs = ms
-					hasCutoff = true
-					break
-				}
-			}
-		}
+		cutoffMs, hasCutoff = openCodeInitialCutoffMillis(prior)
 	}
 
 	effectiveCutoffMs := cutoffMs
@@ -376,10 +449,9 @@ func reconcileOpenCodeMixedMigration(
 		suppressedCandUUID := make(map[string]struct{})
 		suppressedCandOrdRole := make(map[openCodeMessageIdentity]struct{})
 		var rescuedPrior []db.Message
+		rescuedDroppedByRevert := 0
+		revertedIDs := candidate.Parsed.Session.OpenCodeRevertedIDs
 		for _, pm := range projPrior {
-			if !isPreCutoff(pm.Timestamp) {
-				continue
-			}
 			id := openCodeMessageStorageIdentity(pm)
 			covered := false
 			for _, cm := range candByID[id] {
@@ -388,43 +460,83 @@ func reconcileOpenCodeMixedMigration(
 					break
 				}
 			}
-			if !covered {
+			if covered {
+				continue
+			}
+			if isPreCutoff(pm.Timestamp) {
 				rescuedPrior = append(rescuedPrior, pm)
 				if pm.SourceUUID != "" {
 					suppressedCandUUID[pm.SourceUUID] = struct{}{}
 				} else {
 					suppressedCandOrdRole[openCodeMessageIdentity{ordinal: pm.Ordinal, role: pm.Role}] = struct{}{}
 				}
+				continue
+			}
+			if hasStoredRescue && revertedIntoCutoff {
+				if ms, ok := openCodeParseTimestampMillis(pm.Timestamp); ok && ms <= storedCutoffMs {
+					if _, isRevertedCLI := revertedIDs[pm.SourceUUID]; !isRevertedCLI {
+						rescuedDroppedByRevert++
+					}
+				}
+			}
+		}
+
+		candTotal := candidate.Session.MessageCount
+		candUsers := candidate.Session.UserMessageCount
+		if candTotal == 0 && len(candidate.Messages) > 0 {
+			candTotal, candUsers = countOpenCodeMessagesAtOrBefore(candidate.Messages, nil)
+		}
+		prefixTotal, prefixUsers := 0, 0
+		for _, cm := range candidate.Messages {
+			if !isPreCutoff(cm.Timestamp) {
+				continue
+			}
+			prefixTotal++
+			if openCodeIsUserPrompt(cm) {
+				prefixUsers++
 			}
 		}
 
 		var rescuedTotal, rescuedUsers int
-		if hasStoredMixed {
+		if hasStoredRescue {
 			if revertedIntoCutoff {
-				if len(rescuedPrior) == 0 {
+				fullWipe := false
+				if prior.Session.StartedAt != nil {
+					if startMs, ok := openCodeParseTimestampMillis(*prior.Session.StartedAt); ok && effectiveCutoffMs < startMs {
+						fullWipe = true
+					}
+				}
+				switch {
+				case fullWipe:
 					rescuedTotal = 0
 					rescuedUsers = 0
-				} else {
-					rescuedTotal = max(storedRescuedTotal-candidate.Parsed.Session.OpenCodeRevertedMessages, len(rescuedPrior))
-					rescuedUsers = max(storedRescuedUsers-candidate.Parsed.Session.OpenCodeRevertedUsers, 0)
+				case rescuedDroppedByRevert == 0:
+					// The revert only touched CLI/v2 rows, not any rescued
+					// pre-cutoff API rows, so keep the rescued counts intact.
+					rescuedTotal = storedRescuedTotal
+					rescuedUsers = storedRescuedUsers
+				case len(rescuedPrior) == 0:
+					rescuedTotal = 0
+					rescuedUsers = 0
+				default:
+					kept := len(rescuedPrior)
+					rescuedUsers = storedRescuedUsers * kept / (kept + rescuedDroppedByRevert)
+					droppedUsers := storedRescuedUsers - rescuedUsers
+					rescuedTotal = max(storedRescuedTotal-(rescuedDroppedByRevert+droppedUsers), kept)
 				}
 			} else {
 				rescuedTotal = storedRescuedTotal
 				rescuedUsers = storedRescuedUsers
 			}
 		} else {
-			prefixTotal, prefixUsers := 0, 0
-			for _, cm := range candidate.Messages {
-				if !isPreCutoff(cm.Timestamp) {
-					continue
-				}
-				prefixTotal++
-				if openCodeIsUserPrompt(cm) {
-					prefixUsers++
-				}
+			basePriorTotal := prior.Session.MessageCount
+			basePriorUsers := prior.Session.UserMessageCount
+			if hasStoredLegacy {
+				basePriorTotal = storedLegacyTotal
+				basePriorUsers = storedLegacyUsers
 			}
-			rescuedTotal = max(prior.Session.MessageCount-prefixTotal-candidate.Parsed.Session.OpenCodeRevertedMessages, 0)
-			rescuedUsers = max(prior.Session.UserMessageCount-prefixUsers-candidate.Parsed.Session.OpenCodeRevertedUsers, 0)
+			rescuedTotal = max(basePriorTotal-prefixTotal-candidate.Parsed.Session.OpenCodeRevertedMessages, 0)
+			rescuedUsers = max(basePriorUsers-prefixUsers-candidate.Parsed.Session.OpenCodeRevertedUsers, 0)
 			if rescuedTotal < len(rescuedPrior) {
 				rescuedTotal = len(rescuedPrior)
 			}
@@ -435,8 +547,17 @@ func reconcileOpenCodeMixedMigration(
 		}
 
 		if len(rescuedPrior) == 0 && rescuedTotal == 0 && rescuedUsers == 0 {
-			result.Candidate.Session.SourceVersion = currentSV
+			result.Candidate.Session.SourceVersion = formatOpenCodeLosslessSourceVersion(candidate, currentSV)
 			return result, ctx.Err()
+		}
+
+		if !hasStoredRescue && currentSV == opencode.SourceVersionV2 {
+			hasNewOrEnriched := candTotal > prefixTotal ||
+				hasUnmatchedOpenCodeUsageMessage(projCandidate, projPrior) ||
+				hasOpenCodeUsageOnlyEnrichment(projCandidate, projPrior)
+			if !hasNewOrEnriched {
+				return preservePrior()
+			}
 		}
 
 		keptCandidate := make([]db.Message, 0, len(projCandidate))
@@ -455,15 +576,15 @@ func reconcileOpenCodeMixedMigration(
 			merged[i].Ordinal = i
 		}
 		candidate.Messages = merged
-		candidate.Session.MessageCount = candidate.Session.MessageCount + rescuedTotal
-		candidate.Session.UserMessageCount = candidate.Session.UserMessageCount + rescuedUsers
+		candidate.Session.MessageCount = candTotal + rescuedTotal
+		candidate.Session.UserMessageCount = candUsers + rescuedUsers
 		candidate.Parsed.Session.CountsAuthoritative = true
 		candidate.Session.StartedAt = earlierSessionTime(prior.Session.StartedAt, candidate.Session.StartedAt)
 		if hasCutoff && effectiveCutoffMs > 0 {
 			rescuedEnd := time.UnixMilli(effectiveCutoffMs).UTC().Format(time.RFC3339Nano)
 			candidate.Session.EndedAt = laterSessionTime(candidate.Session.EndedAt, &rescuedEnd)
 		}
-		candidate.Session.SourceVersion = formatOpenCodeMixedSourceVersion(
+		candidate.Session.SourceVersion = formatOpenCodeRescuedSourceVersion(
 			currentSV, effectiveCutoffMs, rescuedTotal, rescuedUsers,
 		)
 		if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, true); err != nil {
@@ -485,13 +606,16 @@ func reconcileOpenCodeMixedMigration(
 		}
 	}
 	if len(preCutoffPrior) == 0 {
-		result.Candidate.Session.SourceVersion = currentSV
+		result.Candidate.Session.SourceVersion = formatOpenCodeLosslessSourceVersion(candidate, currentSV)
 		return result, ctx.Err()
 	}
 	merged, rescuedTotal, rescuedUsers, rescuedEnd := mergeOpenCodeMixedFullMessages(candidate.Messages, preCutoffPrior)
 	if rescuedTotal == 0 {
-		result.Candidate.Session.SourceVersion = currentSV
+		result.Candidate.Session.SourceVersion = formatOpenCodeLosslessSourceVersion(candidate, currentSV)
 		return result, ctx.Err()
+	}
+	if !hasStoredRescue && currentSV == opencode.SourceVersionV2 && !openCodeFullCandidateHasNewOrEnriched(candidate.Messages, prior.Messages) {
+		return preservePrior()
 	}
 	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
 	for i := range merged {
@@ -508,7 +632,7 @@ func reconcileOpenCodeMixedMigration(
 	if candidate.Session.SessionName == nil && prior.Session.SessionName != nil {
 		candidate.Session.SessionName = cloneStringPtr(prior.Session.SessionName)
 	}
-	candidate.Session.SourceVersion = formatOpenCodeMixedSourceVersion(
+	candidate.Session.SourceVersion = formatOpenCodeRescuedSourceVersion(
 		currentSV, effectiveCutoffMs, rescuedTotal, rescuedUsers,
 	)
 	if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, false); err != nil {
@@ -664,19 +788,6 @@ func mergeOpenCodeMixedFullMessages(parsed, preCutoffPrior []db.Message) (merged
 	return interleaveOpenCodeMessagesByTime(keptPrior, keptCandidate), len(keptPrior), rescuedUsers, rescuedEnd
 }
 
-// stickyOpenCodeProtectedSourceVersion keeps a protected legacy provenance on a
-// merged session so subsequent appends continue retaining rescued prior rows
-// that no longer exist in OpenCode's SQLite tables.
-func stickyOpenCodeProtectedSourceVersion(priorSV, currentSV string) string {
-	if priorSV != "" {
-		return priorSV
-	}
-	if currentSV == opencode.SourceVersionV2V1 || currentSV == opencode.SourceVersionV1 {
-		return opencode.SourceVersionV1Mixed
-	}
-	return opencode.SourceVersionV1
-}
-
 func openCodeTimestampNotAfter(a, b string) bool {
 	if a == "" {
 		return true
@@ -705,77 +816,6 @@ func interleaveOpenCodeMessagesByTime(keptPrior, keptCandidate []db.Message) []d
 	return merged
 }
 
-func countNewOpenCodeUsageOnlyMessages(
-	fullCandidate, projCandidate, projPrior []db.Message,
-	priorEndedAt *string,
-) (newTotal, newUsers int, hasNew bool) {
-	priorEnd := priorEndedAt
-	if priorEnd == nil {
-		for _, pm := range slices.Backward(projPrior) {
-			if pm.Timestamp != "" {
-				ts := pm.Timestamp
-				priorEnd = &ts
-				break
-			}
-		}
-	}
-	priorUUIDs := make(map[string]struct{}, len(projPrior))
-	maxPriorOrd := -1
-	for _, pm := range projPrior {
-		if pm.SourceUUID != "" {
-			priorUUIDs[pm.SourceUUID] = struct{}{}
-		}
-		if pm.Ordinal > maxPriorOrd {
-			maxPriorOrd = pm.Ordinal
-		}
-	}
-	unmatchedProjUUIDs := make(map[string]struct{})
-	unmatchedProjOrds := make(map[int]struct{})
-	for _, cm := range projCandidate {
-		if cm.SourceUUID != "" {
-			if _, ok := priorUUIDs[cm.SourceUUID]; !ok {
-				unmatchedProjUUIDs[cm.SourceUUID] = struct{}{}
-			}
-		} else if cm.Ordinal > maxPriorOrd {
-			unmatchedProjOrds[cm.Ordinal] = struct{}{}
-		}
-	}
-	lastMatchedIdx := -1
-	for i, m := range fullCandidate {
-		if m.SourceUUID != "" {
-			if _, ok := priorUUIDs[m.SourceUUID]; ok {
-				lastMatchedIdx = i
-			}
-		}
-	}
-	for i := lastMatchedIdx + 1; i < len(fullCandidate); i++ {
-		m := fullCandidate[i]
-		var isUnmatchedProj bool
-		if m.SourceUUID != "" {
-			_, isUnmatchedProj = unmatchedProjUUIDs[m.SourceUUID]
-		} else {
-			_, isUnmatchedProj = unmatchedProjOrds[m.Ordinal]
-		}
-		afterPriorEnd := priorEnd == nil || (m.Timestamp != "" && sessionTimeAfter(&m.Timestamp, priorEnd))
-		if !isUnmatchedProj && !afterPriorEnd {
-			continue
-		}
-		hasNew = true
-		if isUnmatchedProj && !afterPriorEnd && priorEnd != nil && m.Timestamp != "" &&
-			!sessionTimeAfter(priorEnd, &m.Timestamp) &&
-			i > 0 && fullCandidate[i-1].Timestamp != "" && sessionTimeAfter(priorEnd, &fullCandidate[i-1].Timestamp) {
-			// A draft without model/tokens was already counted when EndedAt reached
-			// its timestamp; merge its newly populated usage row without recounting.
-			continue
-		}
-		newTotal++
-		if openCodeIsUserPrompt(m) {
-			newUsers++
-		}
-	}
-	return newTotal, newUsers, hasNew
-}
-
 func hasOpenCodeUsageOnlyEnrichment(projCandidate, projPrior []db.Message) bool {
 	priorByID := make(map[openCodeMessageIdentity][]db.Message, len(projPrior)*2)
 	for _, pm := range projPrior {
@@ -798,69 +838,16 @@ func hasOpenCodeUsageOnlyEnrichment(projCandidate, projPrior []db.Message) bool 
 	return false
 }
 
-func mergeOpenCodeSQLiteV2UsageMessages(projCandidate, projPrior []db.Message) []db.Message {
-	candByID := make(map[openCodeMessageIdentity][]db.Message, len(projCandidate)*2)
-	for _, cm := range projCandidate {
-		id := openCodeMessageStorageIdentity(cm)
-		candByID[id] = append(candByID[id], cm)
-		ordID := openCodeMessageIdentity{ordinal: cm.Ordinal, role: cm.Role}
-		if ordID != id {
-			candByID[ordID] = append(candByID[ordID], cm)
-		}
-	}
-	suppressedCandUUID := make(map[string]struct{})
-	suppressedCandOrdRole := make(map[openCodeMessageIdentity]struct{})
-	var keptPrior []db.Message
-	for _, pm := range projPrior {
-		id := openCodeMessageStorageIdentity(pm)
-		covered := false
-		for _, cm := range candByID[id] {
-			if !openCodeUsageOnlyMessageLooksIncomplete(cm, pm, true) {
-				covered = true
-				break
-			}
-		}
-		if !covered {
-			keptPrior = append(keptPrior, pm)
-			if pm.SourceUUID != "" {
-				suppressedCandUUID[pm.SourceUUID] = struct{}{}
-			} else {
-				suppressedCandOrdRole[openCodeMessageIdentity{ordinal: pm.Ordinal, role: pm.Role}] = struct{}{}
-			}
-		}
-	}
-	keptCandidate := make([]db.Message, 0, len(projCandidate))
-	for _, cm := range projCandidate {
-		if cm.SourceUUID != "" {
-			if _, drop := suppressedCandUUID[cm.SourceUUID]; drop {
-				continue
-			}
-		} else if _, drop := suppressedCandOrdRole[openCodeMessageIdentity{ordinal: cm.Ordinal, role: cm.Role}]; drop {
-			continue
-		}
-		keptCandidate = append(keptCandidate, cm)
-	}
-	return interleaveOpenCodeMessagesByTime(keptPrior, keptCandidate)
-}
-
-func mergeOpenCodeSQLiteV2FullMessages(parsed, stored []db.Message) ([]db.Message, bool) {
-	parsedByUUID := make(map[string][]db.Message, len(parsed))
+func openCodeFullCandidateHasNewOrEnriched(parsed, stored []db.Message) bool {
 	parsedByBase := make(map[string][]db.Message, len(parsed))
-	parsedByOrdRole := make(map[openCodeMessageIdentity]db.Message, len(parsed))
 	parsedSystemByTS := make(map[string][]db.Message)
-	var parsedBoundaries []db.Message
 	for _, m := range parsed {
 		if m.SourceUUID != "" {
-			parsedByUUID[m.SourceUUID] = append(parsedByUUID[m.SourceUUID], m)
 			base := openCodeMessageBaseID(m.SourceUUID)
 			parsedByBase[base] = append(parsedByBase[base], m)
 		}
-		parsedByOrdRole[openCodeMessageIdentity{ordinal: m.Ordinal, role: m.Role}] = m
 		if m.IsSystem && m.Role == string(parser.RoleUser) && !m.IsCompactBoundary && m.Timestamp != "" {
 			parsedSystemByTS[m.Timestamp] = append(parsedSystemByTS[m.Timestamp], m)
-		}
-		if m.IsCompactBoundary {
-			parsedBoundaries = append(parsedBoundaries, m)
 		}
 	}
 
@@ -916,7 +903,6 @@ func mergeOpenCodeSQLiteV2FullMessages(parsed, stored []db.Message) ([]db.Messag
 		return sb.String()
 	}
 
-	hasNew := false
 	for _, cm := range parsed {
 		if cm.IsCompactBoundary {
 			matched := false
@@ -930,8 +916,7 @@ func mergeOpenCodeSQLiteV2FullMessages(parsed, stored []db.Message) ([]db.Messag
 				}
 			}
 			if !matched {
-				hasNew = true
-				break
+				return true
 			}
 			continue
 		}
@@ -943,12 +928,8 @@ func mergeOpenCodeSQLiteV2FullMessages(parsed, stored []db.Message) ([]db.Messag
 				for _, sm := range priorGroup {
 					if !openCodeSQLiteV2MessageIncomplete(cm, sm, combinedCand) &&
 						openCodeFullMessageEnriched(cm, sm, combinedPrior) {
-						hasNew = true
-						break
+						return true
 					}
-				}
-				if hasNew {
-					break
 				}
 				continue
 			}
@@ -982,117 +963,16 @@ func mergeOpenCodeSQLiteV2FullMessages(parsed, stored []db.Message) ([]db.Messag
 					}
 				}
 			}
-			hasNew = true
-			break
+			return true
 		}
 		if sm, ok := storedByOrdRole[openCodeMessageIdentity{ordinal: cm.Ordinal, role: cm.Role}]; !ok {
-			hasNew = true
-			break
+			return true
 		} else if !openCodeSQLiteV2MessageIncomplete(cm, sm, cm.Content) &&
 			openCodeFullMessageEnriched(cm, sm, sm.Content) {
-			hasNew = true
-			break
+			return true
 		}
 	}
-	if !hasNew {
-		return nil, false
-	}
-
-	suppressedCandUUID := make(map[string]struct{})
-	suppressedCandOrdRole := make(map[openCodeMessageIdentity]struct{})
-	suppressedBoundaryText := make(map[string]struct{})
-	keptPriorSystemByTS := make(map[string][]string)
-	var keptPrior []db.Message
-	for _, sm := range stored {
-		keep := false
-		if sm.IsCompactBoundary {
-			if openCodeStoredBoundaryLost(sm, parsedBoundaries, parsedByUUID) {
-				keep = true
-				if sm.SourceUUID != "" {
-					suppressedCandUUID[sm.SourceUUID] = struct{}{}
-				}
-				if txt := strings.TrimSpace(sm.Content); txt != "" {
-					suppressedBoundaryText[txt] = struct{}{}
-					for _, pb := range parsedBoundaries {
-						if strings.Contains(pb.Content, txt) && pb.SourceUUID != "" {
-							suppressedCandUUID[pb.SourceUUID] = struct{}{}
-						}
-					}
-				}
-			}
-		} else if sm.SourceUUID == "" {
-			parsedMsg, ok := parsedByOrdRole[openCodeMessageIdentity{ordinal: sm.Ordinal, role: sm.Role}]
-			if !ok || openCodeSQLiteV2MessageIncomplete(parsedMsg, sm, parsedMsg.Content) {
-				keep = true
-				suppressedCandOrdRole[openCodeMessageIdentity{ordinal: sm.Ordinal, role: sm.Role}] = struct{}{}
-			}
-		} else if strings.HasSuffix(sm.SourceUUID, ":attached") {
-			baseID := openCodeMessageBaseID(sm.SourceUUID)
-			combined := groupText(baseID, sm.Timestamp)
-			if !allNonEmptyLinesContained(sm.Content, combined) {
-				keep = true
-				suppressedCandUUID[sm.SourceUUID] = struct{}{}
-			}
-		} else {
-			baseID := openCodeMessageBaseID(sm.SourceUUID)
-			candidates := parsedByUUID[sm.SourceUUID]
-			combined := groupText(baseID, sm.Timestamp)
-			matched := false
-			for _, parsedMsg := range candidates {
-				if !openCodeSQLiteV2MessageIncomplete(parsedMsg, sm, combined) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				keep = true
-				suppressedCandUUID[sm.SourceUUID] = struct{}{}
-			}
-		}
-		if keep {
-			keptPrior = append(keptPrior, sm)
-			if (sm.IsSystem || strings.HasSuffix(sm.SourceUUID, ":attached")) && sm.Timestamp != "" {
-				if txt := strings.TrimSpace(sm.Content); txt != "" {
-					keptPriorSystemByTS[sm.Timestamp] = append(keptPriorSystemByTS[sm.Timestamp], txt)
-				}
-			}
-		}
-	}
-
-	keptCandidate := make([]db.Message, 0, len(parsed))
-	for _, cm := range parsed {
-		if cm.SourceUUID != "" {
-			if _, drop := suppressedCandUUID[cm.SourceUUID]; drop {
-				continue
-			}
-		} else if _, drop := suppressedCandOrdRole[openCodeMessageIdentity{ordinal: cm.Ordinal, role: cm.Role}]; drop {
-			continue
-		}
-		if cm.IsCompactBoundary {
-			if _, drop := suppressedBoundaryText[strings.TrimSpace(cm.Content)]; drop {
-				continue
-			}
-		}
-		if cm.Role == string(parser.RoleUser) &&
-			cm.IsSystem &&
-			!cm.IsCompactBoundary &&
-			len(cm.ToolCalls) == 0 &&
-			len(cm.TokenUsage) == 0 &&
-			cm.Timestamp != "" {
-			dup := false
-			for _, priorTxt := range keptPriorSystemByTS[cm.Timestamp] {
-				if allNonEmptyLinesContained(cm.Content, priorTxt) {
-					dup = true
-					break
-				}
-			}
-			if dup {
-				continue
-			}
-		}
-		keptCandidate = append(keptCandidate, cm)
-	}
-	return interleaveOpenCodeMessagesByTime(keptPrior, keptCandidate), true
+	return false
 }
 
 func openCodeProjectedUsageLooksIncomplete(
@@ -1258,94 +1138,6 @@ func openCodeMessageBaseID(sourceUUID string) string {
 		return base
 	}
 	return sourceUUID
-}
-
-// openCodeSQLiteV2MigrationLooksIncomplete compares a pure-v2 full-content
-// parse against an archived v1/v2+v1 session using stable message identities so
-// dropped turns (such as an unanswered /review) cannot be masked by later
-// appends, while allowing lossless v2 format normalization (relocated
-// attachment labels, split synthetic reminders, and unstreamed $0 replies).
-func openCodeSQLiteV2MigrationLooksIncomplete(parsed, stored []db.Message) bool {
-	if parsed == nil {
-		return len(stored) > 0
-	}
-	if len(stored) == 0 {
-		return false
-	}
-	parsedByUUID := make(map[string][]db.Message, len(parsed))
-	parsedByBase := make(map[string][]db.Message, len(parsed))
-	parsedByOrdRole := make(map[openCodeMessageIdentity]db.Message, len(parsed))
-	parsedSystemByTS := make(map[string][]db.Message)
-	var parsedBoundaries []db.Message
-	for _, m := range parsed {
-		if m.SourceUUID != "" {
-			parsedByUUID[m.SourceUUID] = append(parsedByUUID[m.SourceUUID], m)
-			base := openCodeMessageBaseID(m.SourceUUID)
-			parsedByBase[base] = append(parsedByBase[base], m)
-		}
-		parsedByOrdRole[openCodeMessageIdentity{ordinal: m.Ordinal, role: m.Role}] = m
-		if m.IsSystem && m.Role == string(parser.RoleUser) && !m.IsCompactBoundary && m.Timestamp != "" {
-			parsedSystemByTS[m.Timestamp] = append(parsedSystemByTS[m.Timestamp], m)
-		}
-		if m.IsCompactBoundary {
-			parsedBoundaries = append(parsedBoundaries, m)
-		}
-	}
-
-	groupText := func(baseID, timestamp string) string {
-		var sb strings.Builder
-		for _, m := range parsedByBase[baseID] {
-			sb.WriteString(m.Content)
-			sb.WriteByte('\n')
-		}
-		if timestamp != "" {
-			for _, m := range parsedSystemByTS[timestamp] {
-				sb.WriteString(m.Content)
-				sb.WriteByte('\n')
-			}
-		}
-		return sb.String()
-	}
-
-	for _, storedMsg := range stored {
-		if storedMsg.IsCompactBoundary {
-			if openCodeStoredBoundaryLost(storedMsg, parsedBoundaries, parsedByUUID) {
-				return true
-			}
-			continue
-		}
-		if storedMsg.SourceUUID == "" {
-			parsedMsg, ok := parsedByOrdRole[openCodeMessageIdentity{ordinal: storedMsg.Ordinal, role: storedMsg.Role}]
-			if !ok || openCodeSQLiteV2MessageIncomplete(parsedMsg, storedMsg, parsedMsg.Content) {
-				return true
-			}
-			continue
-		}
-		baseID := openCodeMessageBaseID(storedMsg.SourceUUID)
-		if strings.HasSuffix(storedMsg.SourceUUID, ":attached") {
-			combined := groupText(baseID, storedMsg.Timestamp)
-			if !allNonEmptyLinesContained(storedMsg.Content, combined) {
-				return true
-			}
-			continue
-		}
-		candidates := parsedByUUID[storedMsg.SourceUUID]
-		if len(candidates) == 0 {
-			return true
-		}
-		combined := groupText(baseID, storedMsg.Timestamp)
-		matched := false
-		for _, parsedMsg := range candidates {
-			if !openCodeSQLiteV2MessageIncomplete(parsedMsg, storedMsg, combined) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return true
-		}
-	}
-	return false
 }
 
 func openCodeStoredBoundaryLost(
@@ -1519,7 +1311,7 @@ func openCodeUsageOnlyMessageLooksIncomplete(parsed, stored db.Message, allowDro
 	}
 	for _, call := range stored.ToolCalls {
 		child, ok := parsedLinks[call.ToolUseID]
-		if !ok || child != call.SubagentSessionID {
+		if !ok || (call.SubagentSessionID != "" && child != call.SubagentSessionID) {
 			return true
 		}
 	}

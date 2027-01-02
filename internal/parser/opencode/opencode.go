@@ -1372,8 +1372,10 @@ func buildOpenCodeSessionContext(
 	malformed := 0
 	usedLegacyForV2 := false
 	rawLegacyCount := 0
+	var maxLegacyAt time.Time
 	var revertAt time.Time
 	var revertedMsgs, revertedUsers int
+	var revertedIDs map[string]struct{}
 	switch table {
 	case "session":
 		msgs, err = loadOpenCodeMessages(ctx, db, s.id, v2 != openCodeProjectionAbsent)
@@ -1413,6 +1415,15 @@ func buildOpenCodeSessionContext(
 			}
 			rawLegacyCount = len(msgs)
 			if len(msgs) > 0 {
+				var maxLegacyCreated int64
+				for _, m := range msgs {
+					if m.timeCreated > maxLegacyCreated {
+						maxLegacyCreated = m.timeCreated
+					}
+				}
+				if maxLegacyCreated > 0 {
+					maxLegacyAt = parser.MillisToTime(maxLegacyCreated)
+				}
 				parts, err = loadOpenCodeParts(ctx, db, s.id)
 				if err != nil {
 					return nil, nil, fmt.Errorf("loading legacy parts for %s: %w", s.id, err)
@@ -1422,6 +1433,10 @@ func buildOpenCodeSessionContext(
 				msgs, trimmed = trimOpenCodeV1RevertedRows(msgs, parts, projectedIDs)
 				if len(trimmed) > 0 {
 					revertAt = parser.MillisToTime(trimmed[0].timeCreated)
+					revertedIDs = make(map[string]struct{}, len(trimmed))
+					for _, tm := range trimmed {
+						revertedIDs[tm.id] = struct{}{}
+					}
 					trimmedDecoded, _, _ := decodeOpenCodeMessageRowsContext(ctx, cwd, trimmed, parts)
 					revertedMsgs = len(trimmedDecoded)
 					for _, tm := range trimmedDecoded {
@@ -1451,6 +1466,10 @@ func buildOpenCodeSessionContext(
 	sess.OpenCodeRevertAt = revertAt
 	sess.OpenCodeRevertedMessages = revertedMsgs
 	sess.OpenCodeRevertedUsers = revertedUsers
+	sess.OpenCodeRevertedIDs = revertedIDs
+	sess.OpenCodeHasV2Projection = v2 != openCodeProjectionAbsent
+	sess.OpenCodeHasLegacyRows = rawLegacyCount > 0
+	sess.OpenCodeMaxLegacyAt = maxLegacyAt
 	metadata := buildOpenCodeSessionFingerprint(s, cwd, projectWorktree, msgs, parts)
 	sess.File.Hash = metadata
 	switch table {
@@ -1590,9 +1609,9 @@ func decodeOpenCodeMessageRowsContext(
 			return msgParts[a].timeCreated <
 				msgParts[b].timeCreated
 		})
-		// buildOpenCodeMessage drops a part whose data is not a JSON object.
+		// buildOpenCodeMessage drops a part whose data is not a JSON object with a type.
 		for _, p := range msgParts {
-			if !gjson.Valid(p.data) || !gjson.Parse(p.data).IsObject() {
+			if !openCodePartDataValid(p.data) {
 				malformed++
 			}
 		}
