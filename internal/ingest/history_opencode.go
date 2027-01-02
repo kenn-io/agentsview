@@ -845,7 +845,7 @@ func openCodeUndonePre295FullIndices(
 		if strings.HasSuffix(sm.SourceUUID, ":attached") {
 			attachedCount++
 		}
-		survivingCLI := false
+		var survivingCLI bool
 		if sm.SourceUUID != "" {
 			baseID := openCodeMessageBaseID(sm.SourceUUID)
 			_, inUUID := parsedByUUID[sm.SourceUUID]
