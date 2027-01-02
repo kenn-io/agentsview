@@ -428,12 +428,7 @@ type loneSurrogateScanner struct {
 }
 
 func (s *loneSurrogateScanner) Feed(b []byte) bool {
-	for _, c := range b {
-		if s.FeedByte(c) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(b, s.FeedByte)
 }
 
 func (s *loneSurrogateScanner) FeedByte(c byte) bool {
@@ -609,6 +604,8 @@ func (u *jsonStringUnescaper) FeedByte(c byte, emit func(byte) bool) bool {
 
 func (u *jsonStringUnescaper) Finish(emit func(byte) bool) bool {
 	switch u.state {
+	case unescapeNormal:
+		return false
 	case unescapeBackslash:
 		u.state = unescapeNormal
 		return emit('\\')

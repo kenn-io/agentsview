@@ -364,7 +364,7 @@ func readQoderSessionMeta(path string) (qoderSessionMeta, error) {
 	metaPath := strings.TrimSuffix(path, ".jsonl") + "-session.json"
 	data, err := os.ReadFile(metaPath)
 	if err != nil {
-		return qoderSessionMeta{}, nil
+		return qoderSessionMeta{}, nil //nolint:nilerr // optional sidecar metadata
 	}
 	var meta qoderSessionMeta
 	if err := jsonutil.Unmarshal(data, &meta); err != nil {

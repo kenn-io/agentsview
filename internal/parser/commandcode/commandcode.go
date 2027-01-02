@@ -284,7 +284,7 @@ func loadCommandCodeMeta(path string) (commandCodeMeta, error) {
 	metaPath := strings.TrimSuffix(path, ".jsonl") + ".meta.json"
 	data, err := os.ReadFile(metaPath)
 	if err != nil {
-		return commandCodeMeta{}, nil
+		return commandCodeMeta{}, nil //nolint:nilerr // optional sidecar metadata
 	}
 	var meta commandCodeMeta
 	if err := jsonutil.Unmarshal(data, &meta); err != nil {
