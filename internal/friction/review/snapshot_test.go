@@ -1,6 +1,7 @@
 package review
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -74,4 +75,41 @@ func TestSnapshotRoundTripPreservesStoredFingerprint(t *testing.T) {
 	assert.Equal(t, in.Signals[1].StoredFingerprint, out.Signals[1].StoredFingerprint)
 	assert.Equal(t, in.Signals[1].StoredFingerprint, out.Signals[1].Fingerprint())
 	assert.Empty(t, out.Signals[0].StoredFingerprint)
+}
+
+func TestRedactDigestMarkdownCurrentVersionSkipsSessionSignalsOnly(t *testing.T) {
+	pemBody := strings.Repeat("QUJDREVGR0hJSktM", 4)
+	prefixedPEM := "web-1  | -----BEGIN " + "PRIVATE KEY-----\nweb-1  | " + pemBody + "\nweb-1  | -----END " + "PRIVATE KEY-----"
+	flatPEM := "web-1  | -----BEGIN " + "PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END " + "PRIVATE KEY-----"
+	awsKey := "AKIA9X8W7V6U5T4S3R2Q"
+
+	errSig := friction.Signal{Kind: friction.KindError, SubjectID: "s1", ToolName: "Bash", Text: prefixedPEM}
+	diagSig := friction.Signal{Kind: friction.KindDiagnostic, SubjectID: "diagnostic:1", SubjectKind: friction.SubjectDiagnostic, Label: "worker", Text: prefixedPEM}
+
+	md := []byte("## Errors\n\n- `s1` / `Bash`: `" + flatPEM + "`\n- `s1` / `Bash`: `denied for " + awsKey + "`\n\n## Diagnostics\n\n- `worker`: `" + flatPEM + "` x1\n")
+
+	// Legacy v11 snapshot: both session and diagnostic signals match and mask.
+	v11Raw, err := EncodeSnapshot(Snapshot{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: "friction-v11",
+		Signals: []friction.Signal{errSig, diagSig},
+	})
+	require.NoError(t, err)
+	v11Got := string(RedactDigestMarkdown(v11Raw, md))
+	assert.NotContains(t, v11Got, pemBody)
+	assert.NotContains(t, v11Got, awsKey)
+	assert.Equal(t, 2, strings.Count(v11Got, "[redacted private key block]"))
+
+	// Current v12 snapshot with both session and diagnostic signals: session
+	// signals are skipped (v12 stores session signals and their Markdown masked),
+	// plain Markdown redaction still masks inline secrets, and diagnostics still
+	// use snapshot-assisted masking because snapshot_json keeps diagnostics raw.
+	v12Raw, err := EncodeSnapshot(Snapshot{
+		Date: "2026-09-15", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Signals: []friction.Signal{errSig, diagSig},
+	})
+	require.NoError(t, err)
+	v12Got := string(RedactDigestMarkdown(v12Raw, md))
+	assert.NotContains(t, v12Got, awsKey)
+	assert.Contains(t, v12Got, "- `worker`: `web-1  | [redacted private key block]` x1\n")
+	assert.Contains(t, v12Got, "- `s1` / `Bash`: `"+flatPEM+"`\n")
 }

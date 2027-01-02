@@ -197,7 +197,13 @@ func code(s string) string {
 		return ""
 	}
 	// Masked before line breaks go, because a private key block needs them.
-	s = SanitizeDisplay(secrets.Redact(s))
+	return wrapCodeSpan(SanitizeDisplay(secrets.Redact(s)))
+}
+
+func wrapCodeSpan(s string) string {
+	if s == "" {
+		return ""
+	}
 	longest, run := 0, 0
 	for _, r := range s {
 		if r == '`' {

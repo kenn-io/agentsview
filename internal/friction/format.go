@@ -3,6 +3,7 @@ package friction
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -80,12 +81,7 @@ func RedactMarkdown(md string) string {
 // entries are redacted without altering surrounding lines or dropping stored
 // content when a snapshot is empty or from an older format.
 func RedactMarkdownWithSignals(md string, signals []Signal) string {
-	var groups map[Kind][]Signal
-	var diagGroups []DiagnosticGroup
-	if len(signals) > 0 {
-		groups = groupByKind(signals)
-		diagGroups = GroupDiagnostics(groups[KindDiagnostic])
-	}
+	idx := buildMarkdownRedactionIndex(signals)
 	lines := strings.Split(md, "\n")
 	var section string
 	for i, line := range lines {
@@ -93,8 +89,8 @@ func RedactMarkdownWithSignals(md string, signals []Signal) string {
 			section = strings.TrimSpace(line)
 			continue
 		}
-		if groups != nil && strings.HasPrefix(line, "- ") {
-			if replaced, ok := redactMarkdownLineFromSnapshot(line, section, groups, diagGroups); ok {
+		if idx != nil && strings.HasPrefix(line, "- ") {
+			if replaced, ok := redactMarkdownLineFromSnapshot(line, section, idx); ok {
 				lines[i] = replaced
 				continue
 			}
@@ -117,90 +113,269 @@ func RedactMarkdownWithSignals(md string, signals []Signal) string {
 	return secrets.Redact(strings.Join(lines, "\n"))
 }
 
-func redactMarkdownLineFromSnapshot(
-	line, section string,
-	groups map[Kind][]Signal,
-	diagGroups []DiagnosticGroup,
-) (string, bool) {
-	if section == "## Diagnostics" {
-		body, suffix, ok := splitDiagnosticCountSuffix(line)
-		if !ok {
-			return "", false
-		}
-		for _, g := range diagGroups {
-			prefix := "- " + code(g.Source) + ": "
-			if !strings.HasPrefix(body, prefix) || len(body) <= len(prefix) {
-				continue
-			}
-			oldInner, ok := unwrapCodeSpan(body[len(prefix):])
-			if !ok || !spanMatchesRaw(oldInner, KindDiagnostic, g.Message) {
-				continue
-			}
-			return prefix + code(RedactText(KindDiagnostic, g.Message)) + suffix, true
-		}
-		return "", false
-	}
-	var kind Kind
-	var sep string
-	switch section {
-	case "## Corrections":
-		kind, sep = KindCorrection, " — "
-	case "## Errors":
-		kind, sep = KindError, ": "
-	case "## Workarounds":
-		kind, sep = KindWorkaround, ": "
-	case "## Patterns":
-		kind, sep = KindPattern, ": "
-	case "## Frustration":
-		kind, sep = KindFrustration, " — "
+type markdownTextKey struct {
+	kind Kind
+	raw  string
+}
+
+type markdownRedactedText struct {
+	rawSanitized      string
+	maskedInner       string
+	redactedSanitized string
+	replacement       string
+	changes           bool
+}
+
+type markdownSubjectKey struct {
+	kind    Kind
+	subject string
+}
+
+type markdownSignalKey struct {
+	kind    Kind
+	subject string
+	text    string
+}
+
+type markdownSignalEntry struct {
+	maskedInner string
+	replacement string
+}
+
+type markdownRedactionIndex struct {
+	exact       map[markdownSignalKey][]markdownSignalEntry
+	redacted    map[markdownSignalKey][]markdownSignalEntry
+	hasRedacted map[markdownSubjectKey]bool
+}
+
+func signalMarkdownTarget(sig Signal) (kind Kind, subject, raw string, ok bool) {
+	switch sig.Kind {
+	case KindDiagnostic:
+		return KindDiagnostic, sig.Label, sig.Text, sig.Label != "" && sig.Text != ""
+	case KindWorkaround:
+		raw = cmp.Or(sig.Evidence, sig.Text)
+		return KindWorkaround, sig.SubjectID, raw, sig.SubjectID != "" && raw != ""
+	case KindPattern:
+		return KindPattern, sig.SubjectID, sig.Evidence, sig.SubjectID != "" && sig.Evidence != ""
+	case KindCorrection, KindError, KindFrustration:
+		return sig.Kind, sig.SubjectID, sig.Text, sig.SubjectID != "" && sig.Text != ""
 	default:
-		return "", false
+		return "", "", "", false
 	}
-	if !strings.HasSuffix(line, "`") {
-		return "", false
+}
+
+// buildMarkdownRedactionIndex precomputes each distinct signal's raw, sanitized,
+// and redacted display forms once and indexes signals whose redaction changes
+// display output by (kind, subject, text) for linear-time bullet lookups.
+func buildMarkdownRedactionIndex(signals []Signal) *markdownRedactionIndex {
+	if len(signals) == 0 {
+		return nil
 	}
-	closeStart := len(line)
-	for closeStart > 0 && line[closeStart-1] == '`' {
-		closeStart--
-	}
-	fence := line[closeStart:]
-	for _, sig := range groups[kind] {
-		subjCode := code(sig.SubjectID)
+	textCache := make(map[markdownTextKey]markdownRedactedText, len(signals))
+	var subjectCache map[string]string
+	var idx *markdownRedactionIndex
+
+	for _, sig := range signals {
+		kind, rawSubject, raw, ok := signalMarkdownTarget(sig)
+		if !ok {
+			continue
+		}
+		tk := markdownTextKey{kind: kind, raw: raw}
+		info, cached := textCache[tk]
+		if !cached {
+			rawSanitized := SanitizeDisplay(raw)
+			redactedRaw := RedactText(kind, raw)
+			maskedInner := SanitizeDisplay(redactedRaw)
+			if maskedInner != rawSanitized {
+				finalInner := SanitizeDisplay(secrets.Redact(redactedRaw))
+				info = markdownRedactedText{
+					rawSanitized:      rawSanitized,
+					maskedInner:       finalInner,
+					redactedSanitized: secrets.Redact(rawSanitized),
+					replacement:       wrapCodeSpan(finalInner),
+					changes:           true,
+				}
+			}
+			textCache[tk] = info
+		}
+		if !info.changes {
+			continue
+		}
+		if subjectCache == nil {
+			subjectCache = make(map[string]string)
+		}
+		subjCode, ok := subjectCache[rawSubject]
+		if !ok {
+			subjCode = code(rawSubject)
+			subjectCache[rawSubject] = subjCode
+		}
 		if subjCode == "" {
 			continue
 		}
-		subjIdx := strings.Index(line[:closeStart], subjCode)
-		if subjIdx < 0 {
-			continue
+		if idx == nil {
+			idx = &markdownRedactionIndex{
+				exact:       make(map[markdownSignalKey][]markdownSignalEntry),
+				redacted:    make(map[markdownSignalKey][]markdownSignalEntry),
+				hasRedacted: make(map[markdownSubjectKey]bool),
+			}
 		}
-		var raw string
-		switch kind {
-		case KindWorkaround:
-			raw = cmp.Or(sig.Evidence, sig.Text)
-		case KindPattern:
-			raw = sig.Evidence
-		default:
-			raw = sig.Text
+		entry := markdownSignalEntry{
+			maskedInner: info.maskedInner,
+			replacement: info.replacement,
 		}
-		if raw == "" {
-			continue
-		}
-		searchFrom := subjIdx + len(subjCode)
-		if searchFrom >= closeStart {
-			continue
-		}
-		rel := strings.Index(line[searchFrom:closeStart], sep+fence)
-		if rel < 0 {
-			continue
-		}
-		spanStart := searchFrom + rel + len(sep)
-		oldInner, ok := unwrapCodeSpan(line[spanStart:])
-		if !ok || !spanMatchesRaw(oldInner, sig.Kind, raw) {
-			continue
-		}
-		return line[:spanStart] + code(RedactText(sig.Kind, raw)), true
+		appendMarkdownSignalEntry(idx.exact, markdownSignalKey{kind: kind, subject: subjCode, text: info.rawSanitized}, entry)
+		appendMarkdownSignalEntry(idx.redacted, markdownSignalKey{kind: kind, subject: subjCode, text: info.redactedSanitized}, entry)
+		idx.hasRedacted[markdownSubjectKey{kind: kind, subject: subjCode}] = true
+	}
+	return idx
+}
+
+func appendMarkdownSignalEntry(
+	m map[markdownSignalKey][]markdownSignalEntry,
+	key markdownSignalKey,
+	entry markdownSignalEntry,
+) {
+	if slices.Contains(m[key], entry) {
+		return
+	}
+	m[key] = append(m[key], entry)
+}
+
+func redactMarkdownLineFromSnapshot(
+	line, section string,
+	idx *markdownRedactionIndex,
+) (string, bool) {
+	kind, subjCode, prefix, oldInner, suffix, ok := parseMarkdownBullet(line, section)
+	if !ok {
+		return "", false
+	}
+	if entry, found := lookupMarkdownSignalEntry(
+		idx.exact,
+		markdownSignalKey{kind: kind, subject: subjCode, text: oldInner},
+		oldInner,
+	); found {
+		return prefix + entry.replacement + suffix, true
+	}
+	if !idx.hasRedacted[markdownSubjectKey{kind: kind, subject: subjCode}] {
+		return "", false
+	}
+	oldRedacted := secrets.Redact(oldInner)
+	if entry, found := lookupMarkdownSignalEntry(
+		idx.redacted,
+		markdownSignalKey{kind: kind, subject: subjCode, text: oldRedacted},
+		oldInner,
+	); found {
+		return prefix + entry.replacement + suffix, true
 	}
 	return "", false
+}
+
+// lookupMarkdownSignalEntry returns the first entry for key whose maskedInner
+// differs from oldInner. Already-masked bullets are never matched so they
+// cannot shadow or alter a stored line.
+func lookupMarkdownSignalEntry(
+	m map[markdownSignalKey][]markdownSignalEntry,
+	key markdownSignalKey,
+	oldInner string,
+) (markdownSignalEntry, bool) {
+	for _, entry := range m[key] {
+		if oldInner != entry.maskedInner {
+			return entry, true
+		}
+	}
+	return markdownSignalEntry{}, false
+}
+
+// parseMarkdownBullet extracts the section kind, encoded subject/source code
+// span, line prefix before the trailing text code span, unwrapped inner text,
+// and optional trailing suffix (such as " x3" on Diagnostics lines) in a single
+// pass over line.
+func parseMarkdownBullet(line, section string) (kind Kind, subjCode, prefix, oldInner, suffix string, ok bool) {
+	if !strings.HasPrefix(line, "- ") {
+		return "", "", "", "", "", false
+	}
+	if section == "## Diagnostics" {
+		body, countSuffix, hasCount := splitDiagnosticCountSuffix(line)
+		if !hasCount {
+			return "", "", "", "", "", false
+		}
+		sourceSpan, _, rest, hasSource := consumeCodeSpan(body[2:])
+		if !hasSource || !strings.HasPrefix(rest, ": ") {
+			return "", "", "", "", "", false
+		}
+		msgSpan := rest[2:]
+		_, inner, tail, hasMsg := consumeCodeSpan(msgSpan)
+		if !hasMsg || tail != "" {
+			return "", "", "", "", "", false
+		}
+		return KindDiagnostic, sourceSpan, body[:len(body)-len(msgSpan)], inner, countSuffix, true
+	}
+	switch section {
+	case "## Corrections":
+		kind = KindCorrection
+	case "## Errors":
+		kind = KindError
+	case "## Workarounds":
+		kind = KindWorkaround
+	case "## Patterns":
+		kind = KindPattern
+	case "## Frustration":
+		kind = KindFrustration
+	default:
+		return "", "", "", "", "", false
+	}
+	pos := 2
+	for pos < len(line) && line[pos] == '`' {
+		tokSpan, _, rest, hasTok := consumeCodeSpan(line[pos:])
+		if !hasTok {
+			return "", "", "", "", "", false
+		}
+		pos += len(tokSpan)
+		if spanStart, matched := bulletTextSpanStart(kind, pos, rest); matched {
+			_, inner, tail, hasText := consumeCodeSpan(line[spanStart:])
+			if !hasText || tail != "" {
+				return "", "", "", "", "", false
+			}
+			return kind, tokSpan, line[:spanStart], inner, "", true
+		}
+		if !strings.HasPrefix(rest, " ") {
+			return "", "", "", "", "", false
+		}
+		pos++
+	}
+	return "", "", "", "", "", false
+}
+
+func bulletTextSpanStart(kind Kind, pos int, rest string) (int, bool) {
+	switch kind {
+	case KindCorrection, KindFrustration:
+		if strings.HasPrefix(rest, " — ") {
+			return pos + len(" — "), true
+		}
+	case KindError:
+		return middleSpanTextStart(pos, rest, " / ")
+	case KindWorkaround:
+		return middleSpanTextStart(pos, rest, " pattern=")
+	case KindPattern:
+		return middleSpanTextStart(pos, rest, " kind=")
+	}
+	return 0, false
+}
+
+func middleSpanTextStart(pos int, rest, lead string) (int, bool) {
+	if !strings.HasPrefix(rest, lead) {
+		return 0, false
+	}
+	after := rest[len(lead):]
+	offset := pos + len(lead)
+	if strings.HasPrefix(after, ": ") {
+		return offset + len(": "), true
+	}
+	midSpan, _, afterMid, ok := consumeCodeSpan(after)
+	if !ok || !strings.HasPrefix(afterMid, ": ") {
+		return 0, false
+	}
+	return offset + len(midSpan) + len(": "), true
 }
 
 // splitDiagnosticCountSuffix splits a Diagnostics bullet line ending in
@@ -216,39 +391,35 @@ func splitDiagnosticCountSuffix(line string) (string, string, bool) {
 	return line[:i-2], line[i-2:], true
 }
 
-func unwrapCodeSpan(span string) (string, bool) {
-	if len(span) < 2 || span[0] != '`' || span[len(span)-1] != '`' {
-		return "", false
+// consumeCodeSpan parses one backtick-fenced code span at the start of s,
+// returning the raw span, its unwrapped inner text, and any trailing bytes.
+func consumeCodeSpan(s string) (span, inner, rest string, ok bool) {
+	if len(s) < 2 || s[0] != '`' {
+		return "", "", "", false
 	}
 	n := 0
-	for n < len(span) && span[n] == '`' {
+	for n < len(s) && s[n] == '`' {
 		n++
 	}
-	if len(span) < 2*n {
-		return "", false
-	}
-	for i := range n {
-		if span[len(span)-1-i] != '`' {
-			return "", false
+	for i := n; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
 		}
+		j := i
+		for j < len(s) && s[j] == '`' {
+			j++
+		}
+		if j-i == n {
+			rawInner := s[n:i]
+			if len(rawInner) >= 2 && rawInner[0] == ' ' && rawInner[len(rawInner)-1] == ' ' && strings.Trim(rawInner, " ") != "" {
+				rawInner = rawInner[1 : len(rawInner)-1]
+			}
+			return s[:j], rawInner, s[j:], true
+		}
+		i = j
 	}
-	inner := span[n : len(span)-n]
-	if len(inner) >= 2 && inner[0] == ' ' && inner[len(inner)-1] == ' ' && strings.Trim(inner, " ") != "" {
-		inner = inner[1 : len(inner)-1]
-	}
-	return inner, true
-}
-
-// spanMatchesRaw reports whether oldInner (the stored Markdown code span text)
-// is an unredacted or partially redacted form of the snapshot signal's raw
-// text that still changes under current redaction. Already-masked bullets are
-// never matched so they cannot consume or shadow a later unmasked bullet.
-func spanMatchesRaw(oldInner string, kind Kind, raw string) bool {
-	if oldInner == SanitizeDisplay(RedactText(kind, raw)) {
-		return false
-	}
-	rawSanitized := SanitizeDisplay(raw)
-	return oldInner == rawSanitized || secrets.Redact(oldInner) == secrets.Redact(rawSanitized)
+	return "", "", "", false
 }
 
 // redactTruncatedMarkdownCodeSpan masks a partial credential at the end of the

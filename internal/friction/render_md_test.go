@@ -1,6 +1,7 @@
 package friction
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -121,6 +122,40 @@ func TestRedactMarkdownMasksHistoricalFrustrationPartialKey(t *testing.T) {
 	errGot := RedactMarkdownWithSignals(errPartialMD, errPartialSigs)
 	assert.Equal(t, 2, strings.Count(errGot, "- `s1` / `Bash`: `web-1  | [redacted private key block]`\n"))
 	assert.NotContains(t, errGot, pemBody)
+
+	// Reordered, duplicated, multi-dim, empty-tool/label, and backtick-bearing
+	// bullets must all match their snapshot signals and stay masked.
+	pemBody2 := strings.Repeat("MTIzNDU2Nzg5MDEy", 4)
+	prefixedPEM2 := "api-2  | -----BEGIN " + "PRIVATE KEY-----\napi-2  | " + pemBody2 + "\napi-2  | -----END " + "PRIVATE KEY-----"
+	reorderedMD := "## Corrections\n\n" +
+		"- `seat:eng` `agent:claude` `machine:dev` ``s`1`` — `web-1  | -----BEGIN PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END PRIVATE KEY-----`\n\n" +
+		"## Errors\n\n" +
+		"- `s1` / ``my`tool``: `` `cmd` api-2  | -----BEGIN PRIVATE KEY----- api-2  | " + pemBody2 + " api-2  | -----END PRIVATE KEY----- ``\n" +
+		"- `s1` / : `web-1  | -----BEGIN PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END PRIVATE KEY-----`\n" +
+		"- `s1` / : `web-1  | -----BEGIN PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END PRIVATE KEY-----`\n\n" +
+		"## Workarounds\n\n" +
+		"- `s1` pattern=`fallback`: `web-1  | -----BEGIN PRIVATE KEY----- web-1  | " + pemBody + " web-1  | -----END PRIVATE KEY-----`\n\n" +
+		"## Patterns\n\n" +
+		"- `s1` kind=: `api-2  | -----BEGIN PRIVATE KEY----- api-2  | " + pemBody2 + " api-2  | -----END PRIVATE KEY-----`\n\n" +
+		"## Diagnostics\n\n" +
+		"- ``worker`1``: `api-2  | -----BEGIN PRIVATE KEY----- api-2  | " + pemBody2 + " api-2  | -----END PRIVATE KEY-----` x4\n" +
+		"- ``worker`1``: `api-2  | -----BEGIN PRIVATE KEY----- api-2  | " + pemBody2 + " api-2  | -----END PRIVATE KEY-----` x2\n"
+	reorderedSigs := []Signal{
+		{Kind: KindDiagnostic, SubjectID: "diagnostic:9", SubjectKind: SubjectDiagnostic, Label: "worker`1", Text: prefixedPEM2},
+		{Kind: KindError, SubjectID: "s1", ToolName: "", Text: prefixedPEM},
+		{Kind: KindError, SubjectID: "s1", ToolName: "my`tool", Text: "`cmd` " + prefixedPEM2},
+		{Kind: KindCorrection, SubjectID: "s`1", Text: prefixedPEM},
+		{Kind: KindWorkaround, SubjectID: "s1", Label: "fallback", Evidence: prefixedPEM},
+		{Kind: KindPattern, SubjectID: "s1", Label: "", Evidence: prefixedPEM2},
+	}
+	reorderedGot := RedactMarkdownWithSignals(reorderedMD, reorderedSigs)
+	assert.NotContains(t, reorderedGot, pemBody)
+	assert.NotContains(t, reorderedGot, pemBody2)
+	assert.Equal(t, 8, strings.Count(reorderedGot, "[redacted private key block]"))
+	assert.Contains(t, reorderedGot, "- ``worker`1``: `api-2  | [redacted private key block]` x4\n")
+	assert.Contains(t, reorderedGot, "- ``worker`1``: `api-2  | [redacted private key block]` x2\n")
+	assert.Contains(t, reorderedGot, "- `s1` / ``my`tool``: `` `cmd` api-2  | [redacted private key block] ``\n")
+	assert.Equal(t, 2, strings.Count(reorderedGot, "- `s1` / : `web-1  | [redacted private key block]`\n"))
 }
 
 func TestCode(t *testing.T) {
@@ -140,6 +175,44 @@ func TestCode(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, code(tt.text))
+		})
+	}
+}
+
+func BenchmarkRedactMarkdownWithSignals(b *testing.B) {
+	for _, tc := range []struct {
+		name     string
+		errors   int
+		sessions int
+		secrets  bool
+	}{
+		{name: "500_errors_1_session", errors: 500, sessions: 1},
+		{name: "500_errors_20_sessions", errors: 500, sessions: 20},
+		{name: "500_secret_errors_1_session", errors: 500, sessions: 1, secrets: true},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			sigs := make([]Signal, tc.errors)
+			var md strings.Builder
+			md.WriteString("---\ndate: 2026-09-15\n---\n\n# Friction Log — 2026-09-15\n\n## Errors\n\n")
+			pemBody := strings.Repeat("QUJDREVGR0hJSktM", 4)
+			for i := range tc.errors {
+				subj := fmt.Sprintf("session-%02d", i%tc.sessions)
+				var raw, rendered string
+				if tc.secrets {
+					raw = fmt.Sprintf("web-%d  | -----BEGIN PRIVATE KEY-----\nweb-%d  | %s\nweb-%d  | -----END PRIVATE KEY-----", i, i, pemBody, i)
+					rendered = fmt.Sprintf("web-%d  | -----BEGIN PRIVATE KEY----- web-%d  | %s web-%d  | -----END PRIVATE KEY-----", i, i, pemBody, i)
+				} else {
+					raw = fmt.Sprintf("command exited with status %d while running build step %d", i%127+1, i)
+					rendered = raw
+				}
+				sigs[i] = Signal{Kind: KindError, SubjectID: subj, ToolName: "Bash", Text: raw}
+				fmt.Fprintf(&md, "- `%s` / `Bash`: `%s`\n", subj, rendered)
+			}
+			doc := md.String()
+			b.ResetTimer()
+			for b.Loop() {
+				_ = RedactMarkdownWithSignals(doc, sigs)
+			}
 		})
 	}
 }
