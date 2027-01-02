@@ -469,6 +469,10 @@ func (store *Friction) hasDirtyFrictionPatternsReadOnly(ctx context.Context) (bo
 			LEFT JOIN sessions s ON s.id = p.last_subject_id
 			WHERE p.kind <> 'diagnostic' AND p.last_subject_id <> ''
 			  AND (s.id IS NULL OR s.deleted_at IS NOT NULL)
+		) OR EXISTS (
+			SELECT 1 FROM friction_digests
+			WHERE snapshot_json <> '' AND snapshot_json <> '{}'
+			  AND snapshot_json NOT LIKE '%"counted"%'
 		)`).Scan(&dirty); err != nil {
 		return false, fmt.Errorf("checking dirty friction patterns: %w", err)
 	}
@@ -594,16 +598,38 @@ func FilterRecomputedPatterns(
 	f FrictionPatternFilter,
 	offset, limit int,
 ) ([]FrictionPattern, string) {
+	diagnosticFPs := map[string]bool{}
+	dates := make([]string, 0, len(snapshots))
+	for date, snap := range snapshots {
+		dates = append(dates, date)
+		for _, sig := range snap.Signals {
+			if sig.SubjectKind == friction.SubjectDiagnostic {
+				diagnosticFPs[sig.Fingerprint()] = true
+			}
+		}
+	}
 	want := make(map[string]bool, len(candidates))
+	checked := make(map[string]bool, len(candidates))
 	for _, p := range candidates {
-		if p.Kind != friction.SubjectDiagnostic {
+		if p.Kind == friction.SubjectDiagnostic || diagnosticFPs[p.Fingerprint] {
+			continue
+		}
+		hasDigest := false
+		for _, d := range dates {
+			if d >= p.FirstSeenDate && d <= p.LastSeenDate {
+				hasDigest = true
+				break
+			}
+		}
+		if hasDigest {
 			want[p.Fingerprint] = true
+			checked[p.Fingerprint] = true
 		}
 	}
 	recomputed := friction.RecomputePatternsFromSnapshots(snapshots, want, liveSessions)
 	filtered := make([]FrictionPattern, 0, len(candidates))
 	for _, p := range candidates {
-		if p.Kind != friction.SubjectDiagnostic {
+		if checked[p.Fingerprint] {
 			rec, ok := recomputed[p.Fingerprint]
 			if !ok || rec.SessionCount == 0 {
 				continue

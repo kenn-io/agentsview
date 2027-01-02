@@ -452,13 +452,22 @@ func ReconcileSessionsWithOptions(
 			return err
 		}
 	}
-	// Because RecomputePatternsFromSnapshots derived friction_patterns strictly
-	// from live signals, any date in [minDate, maxDate] whose Counted list
-	// still records a pair for affectedFingerprints with no matching live signal
-	// would suppress re-counting if that finding returns on a later rebuild.
-	// Inspect every date in snapshots (including affected dates rebuilt above
-	// for an unrelated session whose touchedFPs did not include every
-	// fingerprint in affectedFingerprints).
+	return PruneStaleCountedForFingerprints(ctx, store, snapshots, affectedFingerprints)
+}
+
+// PruneStaleCountedForFingerprints strips Counted pairs belonging to
+// affectedFingerprints from any digest in snapshots that no longer holds a
+// matching live signal, advancing revision so a returning finding on a later
+// rebuild is counted again instead of suppressed.
+func PruneStaleCountedForFingerprints(
+	ctx context.Context,
+	store ReconcileStore,
+	snapshots map[string]StoredSnapshot,
+	affectedFingerprints map[string]bool,
+) error {
+	if len(affectedFingerprints) == 0 || len(snapshots) == 0 {
+		return nil
+	}
 	for _, date := range slices.Sorted(maps.Keys(snapshots)) {
 		snap := snapshots[date]
 		if len(snap.Counted) == 0 {

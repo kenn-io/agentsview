@@ -465,7 +465,7 @@ func (db *DB) reconcileOrphanAndTrashedFrictionSessions(ctx context.Context) err
 		return err
 	}
 	if len(orphans) == 0 && len(trashed) == 0 && len(staleInsightIDs) == 0 {
-		toDelete, toUpsert, err := driftedSQLiteFrictionPatterns(ctx, db.Reader())
+		toDelete, toUpsert, _, err := driftedSQLiteFrictionPatterns(ctx, db.Reader())
 		if err != nil {
 			return err
 		}
@@ -496,21 +496,27 @@ func (db *DB) reconcileOrphanAndTrashedFrictionSessions(ctx context.Context) err
 				return fmt.Errorf("deleting stale startup friction review insights: %w", err)
 			}
 		}
-		toDelete, toUpsert, err := driftedSQLiteFrictionPatterns(ctx, tx)
+		toDelete, toUpsert, snapshots, err := driftedSQLiteFrictionPatterns(ctx, tx)
 		if err != nil {
 			return err
 		}
 		if len(toDelete) > 0 || len(toUpsert) > 0 {
 			store := &sqliteFrictionReconcileStore{tx: tx}
+			repairedFPs := make(map[string]bool, len(toDelete)+len(toUpsert))
 			for _, fp := range toDelete {
 				if err := store.DeleteEmptyPattern(ctx, fp); err != nil {
 					return err
 				}
+				repairedFPs[fp] = true
 			}
 			for _, fp := range slices.Sorted(maps.Keys(toUpsert)) {
 				if err := store.UpsertRecomputedPattern(ctx, fp, toUpsert[fp]); err != nil {
 					return err
 				}
+				repairedFPs[fp] = true
+			}
+			if err := friction.PruneStaleCountedForFingerprints(ctx, store, snapshots, repairedFPs); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -519,7 +525,7 @@ func (db *DB) reconcileOrphanAndTrashedFrictionSessions(ctx context.Context) err
 
 func driftedSQLiteFrictionPatterns(
 	ctx context.Context, q MessageRowsQuerier,
-) ([]string, map[string]friction.RecomputedPattern, error) {
+) ([]string, map[string]friction.RecomputedPattern, map[string]friction.StoredSnapshot, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT p.fingerprint, p.first_seen_date, p.last_seen_date,
 		       p.occurrence_count, p.session_count, p.last_subject_id
@@ -531,7 +537,7 @@ func driftedSQLiteFrictionPatterns(
 			  AND ds.subject_kind = 'diagnostic'
 		  )`)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading friction patterns for drift check: %w", err)
+		return nil, nil, nil, fmt.Errorf("reading friction patterns for drift check: %w", err)
 	}
 	defer rows.Close()
 	var (
@@ -543,7 +549,7 @@ func driftedSQLiteFrictionPatterns(
 		var p friction.StoredPatternSummary
 		if err := rows.Scan(&p.Fingerprint, &p.FirstSeenDate, &p.LastSeenDate,
 			&p.OccurrenceCount, &p.SessionCount, &p.LastSubjectID); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		stored = append(stored, p)
 		if p.FirstSeenDate != "" && (minDate == "" || p.FirstSeenDate < minDate) {
@@ -554,10 +560,10 @@ func driftedSQLiteFrictionPatterns(
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if len(stored) == 0 || minDate == "" || maxDate == "" {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 
 	dRows, err := q.QueryContext(ctx, `
@@ -565,7 +571,7 @@ func driftedSQLiteFrictionPatterns(
 		FROM friction_digests
 		WHERE date >= ? AND date <= ?`, minDate, maxDate)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading friction digests for drift check: %w", err)
+		return nil, nil, nil, fmt.Errorf("reading friction digests for drift check: %w", err)
 	}
 	defer dRows.Close()
 	snapshots := map[string]friction.StoredSnapshot{}
@@ -573,14 +579,14 @@ func driftedSQLiteFrictionPatterns(
 	for dRows.Next() {
 		var date, raw string
 		if err := dRows.Scan(&date, &raw); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if raw == "" || strings.TrimSpace(raw) == "{}" {
 			continue
 		}
 		snap, err := friction.DecodeStoredSnapshot([]byte(raw))
 		if err != nil {
-			return nil, nil, fmt.Errorf("decoding friction digest %s for drift check: %w", date, err)
+			return nil, nil, nil, fmt.Errorf("decoding friction digest %s for drift check: %w", date, err)
 		}
 		snapshots[date] = snap
 		for _, sig := range snap.Signals {
@@ -590,10 +596,10 @@ func driftedSQLiteFrictionPatterns(
 		}
 	}
 	if err := dRows.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if len(snapshots) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 
 	liveSessions := map[string]bool{}
@@ -614,11 +620,11 @@ func driftedSQLiteFrictionPatterns(
 			}
 			return sRows.Err()
 		}); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	toDelete, toUpsert := friction.FindDriftedPatterns(stored, snapshots, liveSessions)
-	return toDelete, toUpsert, nil
+	return toDelete, toUpsert, snapshots, nil
 }
 
 // SetFrictionSeatPatterns configures the compiled [friction] seat_patterns

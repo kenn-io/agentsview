@@ -348,6 +348,10 @@ func (s *Store) hasDirtyFrictionPatternsReadOnly(ctx context.Context) (dirty, fa
 			LEFT JOIN sessions s ON s.id = p.last_subject_id
 			WHERE p.kind <> 'diagnostic' AND p.last_subject_id <> ''
 			  AND (s.id IS NULL OR s.deleted_at IS NOT NULL)
+		) OR EXISTS (
+			SELECT 1 FROM friction_digests
+			WHERE snapshot_json <> '' AND snapshot_json <> '{}'
+			  AND snapshot_json NOT LIKE '%"counted"%'
 		)`).Scan(&dirty)
 	if err != nil {
 		if isUndefinedTable(err) {

@@ -1919,3 +1919,181 @@ func TestLegacyDigestWithoutCountedReconcilesPatternCount(t *testing.T) {
 		})
 	}
 }
+
+func TestStartupDriftRepairPrunesStaleCountedSoReturningFindingRecounts(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+	path := fdb.Path()
+
+	f1 := makeFinding("s-drift-1", friction.KindError, "Bash", "returning drift error", 0)
+	f2 := makeFinding("s-drift-2", friction.KindError, "Bash", "returning drift error", 0)
+	fp := f1.Fingerprint
+
+	seedFrictionFindingSession(t, fdb.DB, "s-drift-1", "2026-09-14T10:00:00Z", "2026-09-14T11:00:00Z", []db.FrictionFinding{f1})
+	seedFrictionFindingSession(t, fdb.DB, "s-drift-2", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", []db.FrictionFinding{f2})
+
+	for _, day := range []struct {
+		date string
+		f    db.FrictionFinding
+	}{
+		{"2026-09-14", f1},
+		{"2026-09-15", f2},
+	} {
+		sig := signalFromTestFinding(day.f)
+		snap := friction.StoredSnapshot{
+			Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			Date: day.date, SessionsScanned: 1, Signals: []friction.Signal{sig},
+			Counted: []friction.PatternSubject{{Fingerprint: fp, SubjectID: day.f.SessionID}},
+		}
+		snapJSON, err := friction.EncodeStoredSnapshot(snap)
+		require.NoError(t, err)
+		md := friction.RenderMarkdown(snap.DigestSnapshot)
+		sum := sha256.Sum256(md)
+		require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+			Date: day.date, Timezone: "UTC", RulesVersion: friction.RulesVersion,
+			BuiltAt: time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC), Revision: 1, SessionsScanned: 1,
+			SnapshotJSON: snapJSON, SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot),
+			Markdown: md, MarkdownSHA256: hex.EncodeToString(sum[:]), RunID: "run-" + day.date,
+		}, []FrictionDigestSubject{
+			{SubjectID: day.f.SessionID, Date: day.date, SubjectKind: friction.SubjectSession},
+		}, []FrictionPatternUpdate{{
+			Fingerprint: fp, Kind: "error", Title: day.f.Title, Date: day.date,
+			SubjectID: day.f.SessionID, Ordinal: day.f.MessageOrdinal, Occurrences: 1,
+		}}))
+	}
+
+	// Rebuild Day 1 without f1 while retaining (fp, s-drift-1) in Counted and
+	// leaving friction_patterns at session_count = 2.
+	day1Rev2 := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Date: "2026-09-14", SessionsScanned: 1,
+		Counted: []friction.PatternSubject{{Fingerprint: fp, SubjectID: "s-drift-1"}},
+	}
+	day1Rev2JSON, err := friction.EncodeStoredSnapshot(day1Rev2)
+	require.NoError(t, err)
+	day1Rev2MD := friction.RenderMarkdown(day1Rev2.DigestSnapshot)
+	day1Rev2Sum := sha256.Sum256(day1Rev2MD)
+	require.NoError(t, fdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 1, 0, 0, 0, time.UTC), Revision: 2, SessionsScanned: 1,
+		SnapshotJSON: day1Rev2JSON, SummaryJSON: friction.RenderSummaryJSON(day1Rev2.DigestSnapshot),
+		Markdown: day1Rev2MD, MarkdownSHA256: hex.EncodeToString(day1Rev2Sum[:]), RunID: "run-d1-r2",
+	}, nil, nil))
+	require.NoError(t, fdb.Close())
+
+	// Startup drift repair must lower session_count to 1, prune stale
+	// (fp, s-drift-1) from Day 1's Counted, and advance Day 1's revision to 3.
+	reopened, err := db.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reopened.Close() })
+	rfdb := New(reopened)
+
+	patterns, _, err := rfdb.ListFrictionPatterns(ctx, FrictionPatternFilter{Fingerprints: []string{fp}})
+	require.NoError(t, err)
+	require.Len(t, patterns, 1)
+	assert.Equal(t, 1, patterns[0].SessionCount)
+	assert.Equal(t, 1, patterns[0].OccurrenceCount)
+
+	d1, err := rfdb.GetFrictionDigest(ctx, "2026-09-14")
+	require.NoError(t, err)
+	assert.Equal(t, 3, d1.Revision, "startup drift repair must advance revision when pruning stale Counted")
+	d1Snap, err := friction.DecodeStoredSnapshot(d1.SnapshotJSON)
+	require.NoError(t, err)
+	assert.Empty(t, d1Snap.Counted, "startup drift repair must prune stale (fp, s-drift-1) from Counted")
+
+	// When f1 returns on Day 1, a stale rebuild using revision 3 conflicts, and
+	// a fresh rebuild reading empty Counted at revision 4 recounts back to 2.
+	returnSnap := friction.StoredSnapshot{
+		Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		Date: "2026-09-14", SessionsScanned: 1, Signals: []friction.Signal{signalFromTestFinding(f1)},
+		Counted: []friction.PatternSubject{{Fingerprint: fp, SubjectID: "s-drift-1"}},
+	}
+	returnJSON, err := friction.EncodeStoredSnapshot(returnSnap)
+	require.NoError(t, err)
+	returnMD := friction.RenderMarkdown(returnSnap.DigestSnapshot)
+	returnSum := sha256.Sum256(returnMD)
+
+	err = rfdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 2, 0, 0, 0, time.UTC), Revision: 3, SessionsScanned: 1,
+		SnapshotJSON: returnJSON, SummaryJSON: friction.RenderSummaryJSON(returnSnap.DigestSnapshot),
+		Markdown: returnMD, MarkdownSHA256: hex.EncodeToString(returnSum[:]), RunID: "run-stale",
+	}, nil, nil)
+	require.ErrorIs(t, err, ErrFrictionDigestConflict)
+
+	require.NoError(t, rfdb.SaveFrictionDigest(ctx, FrictionDigest{
+		Date: "2026-09-14", Timezone: "UTC", RulesVersion: friction.RulesVersion,
+		BuiltAt: time.Date(2026, 9, 16, 3, 0, 0, 0, time.UTC), Revision: 4, SessionsScanned: 1,
+		SnapshotJSON: returnJSON, SummaryJSON: friction.RenderSummaryJSON(returnSnap.DigestSnapshot),
+		Markdown: returnMD, MarkdownSHA256: hex.EncodeToString(returnSum[:]), RunID: "run-return",
+	}, nil, []FrictionPatternUpdate{{
+		Fingerprint: fp, Kind: "error", Title: f1.Title, Date: "2026-09-14",
+		SubjectID: "s-drift-1", Ordinal: f1.MessageOrdinal, Occurrences: 1,
+	}}))
+
+	patterns, _, err = rfdb.ListFrictionPatterns(ctx, FrictionPatternFilter{Fingerprints: []string{fp}})
+	require.NoError(t, err)
+	require.Len(t, patterns, 1)
+	assert.Equal(t, 2, patterns[0].SessionCount, "returning finding after startup drift repair must recount back to 2")
+	assert.Equal(t, 2, patterns[0].OccurrenceCount)
+}
+
+func TestReadOnlyLegacyDigestWithoutCountedAndDroppedMembershipReturnsLiveCounts(t *testing.T) {
+	ctx := t.Context()
+	fdb := testDB(t)
+	path := fdb.Path()
+
+	f1 := makeFinding("s-ro-leg-1", friction.KindError, "Bash", "readonly legacy dropped membership error", 0)
+	f2 := makeFinding("s-ro-leg-2", friction.KindError, "Bash", "readonly legacy dropped membership error", 0)
+	fp := f1.Fingerprint
+
+	seedFrictionFindingSession(t, fdb.DB, "s-ro-leg-1", "2026-09-14T10:00:00Z", "2026-09-14T11:00:00Z", []db.FrictionFinding{f1})
+	seedFrictionFindingSession(t, fdb.DB, "s-ro-leg-2", "2026-09-15T10:00:00Z", "2026-09-15T11:00:00Z", []db.FrictionFinding{f2})
+
+	saveTestDigest(t, fdb, "2026-09-14",
+		[]friction.Signal{signalFromTestFinding(f1)},
+		[]string{"s-ro-leg-1"},
+		[]FrictionPatternUpdate{{
+			Fingerprint: fp, Kind: "error", Title: f1.Title,
+			Date: "2026-09-14", SubjectID: "s-ro-leg-1", Ordinal: f1.MessageOrdinal, Occurrences: 1,
+		}},
+	)
+	saveTestDigest(t, fdb, "2026-09-15",
+		[]friction.Signal{signalFromTestFinding(f2)},
+		[]string{"s-ro-leg-2"},
+		[]FrictionPatternUpdate{{
+			Fingerprint: fp, Kind: "error", Title: f2.Title,
+			Date: "2026-09-15", SubjectID: "s-ro-leg-2", Ordinal: f2.MessageOrdinal, Occurrences: 1,
+		}},
+	)
+
+	// Rewrite Day 1 to a legacy v0.53.0 snapshot (empty signals, no "counted"),
+	// mark s-ro-leg-1 trashed directly, and drop its friction_digest_sessions row.
+	const legacySnapJSON = `{"date":"2026-09-14","timezone":"UTC","rules_version":"friction-v12","sessions_scanned":0}`
+	_, err := fdb.Writer().Exec(ctx,
+		`UPDATE friction_digests SET snapshot_json = ?, sessions_scanned = 0 WHERE date = '2026-09-14'`,
+		legacySnapJSON)
+	require.NoError(t, err)
+	_, err = fdb.Writer().Exec(ctx, `UPDATE sessions SET deleted_at = '2026-09-16T00:00:00Z' WHERE id = 's-ro-leg-1'`)
+	require.NoError(t, err)
+	_, err = fdb.Writer().Exec(ctx, `DELETE FROM friction_digest_sessions WHERE date = '2026-09-14' AND subject_id = 's-ro-leg-1'`)
+	require.NoError(t, err)
+	require.NoError(t, fdb.Close())
+
+	roCore, err := db.OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = roCore.Close() })
+	roFDB := New(roCore)
+
+	aboveThreshold, _, err := roFDB.ListFrictionPatterns(ctx, FrictionPatternFilter{MinSessions: 2})
+	require.NoError(t, err)
+	assert.Empty(t, aboveThreshold, "read-only legacy pattern with only 1 live session must not satisfy MinSessions=2")
+
+	live, _, err := roFDB.ListFrictionPatterns(ctx, FrictionPatternFilter{MinSessions: 1})
+	require.NoError(t, err)
+	require.Len(t, live, 1)
+	assert.Equal(t, 1, live[0].SessionCount)
+	assert.Equal(t, 1, live[0].OccurrenceCount)
+	assert.Equal(t, "2026-09-15", live[0].FirstSeenDate)
+	assert.Equal(t, "2026-09-15", live[0].LastSeenDate)
+}

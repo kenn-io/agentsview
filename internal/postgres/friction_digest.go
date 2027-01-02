@@ -1030,7 +1030,7 @@ func (s *Store) reconcilePGOrphanAndTrashedFrictionSessions(ctx context.Context)
 	orphans := slices.Sorted(maps.Keys(orphanSet))
 	trashed := slices.Sorted(maps.Keys(trashedSet))
 	if len(orphans) == 0 && len(trashed) == 0 && len(staleInsightIDs) == 0 {
-		toDelete, toUpsert, err := driftedPGFrictionPatterns(ctx, s.pg)
+		toDelete, toUpsert, _, err := driftedPGFrictionPatterns(ctx, s.pg)
 		if err != nil {
 			return err
 		}
@@ -1067,21 +1067,27 @@ func (s *Store) reconcilePGOrphanAndTrashedFrictionSessions(ctx context.Context)
 			return err
 		}
 	}
-	toDelete, toUpsert, err := driftedPGFrictionPatterns(ctx, tx)
+	toDelete, toUpsert, snapshots, err := driftedPGFrictionPatterns(ctx, tx)
 	if err != nil {
 		return err
 	}
 	if len(toDelete) > 0 || len(toUpsert) > 0 {
 		store := &pgFrictionReconcileStore{tx: tx, isCockroach: isCockroach}
+		repairedFPs := make(map[string]bool, len(toDelete)+len(toUpsert))
 		for _, fp := range toDelete {
 			if err := store.DeleteEmptyPattern(ctx, fp); err != nil {
 				return err
 			}
+			repairedFPs[fp] = true
 		}
 		for _, fp := range slices.Sorted(maps.Keys(toUpsert)) {
 			if err := store.UpsertRecomputedPattern(ctx, fp, toUpsert[fp]); err != nil {
 				return err
 			}
+			repairedFPs[fp] = true
+		}
+		if err := friction.PruneStaleCountedForFingerprints(ctx, store, snapshots, repairedFPs); err != nil {
+			return err
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -1092,7 +1098,7 @@ func (s *Store) reconcilePGOrphanAndTrashedFrictionSessions(ctx context.Context)
 
 func driftedPGFrictionPatterns(
 	ctx context.Context, q pgSessionQueryer,
-) ([]string, map[string]friction.RecomputedPattern, error) {
+) ([]string, map[string]friction.RecomputedPattern, map[string]friction.StoredSnapshot, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT p.fingerprint, p.first_seen_date, p.last_seen_date,
 		       p.occurrence_count, p.session_count, p.last_subject_id
@@ -1104,7 +1110,7 @@ func driftedPGFrictionPatterns(
 			  AND ds.subject_kind = 'diagnostic'
 		  )`)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading friction patterns for drift check: %w", err)
+		return nil, nil, nil, fmt.Errorf("reading friction patterns for drift check: %w", err)
 	}
 	defer rows.Close()
 	var (
@@ -1116,7 +1122,7 @@ func driftedPGFrictionPatterns(
 		var p friction.StoredPatternSummary
 		if err := rows.Scan(&p.Fingerprint, &p.FirstSeenDate, &p.LastSeenDate,
 			&p.OccurrenceCount, &p.SessionCount, &p.LastSubjectID); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		stored = append(stored, p)
 		if p.FirstSeenDate != "" && (minDate == "" || p.FirstSeenDate < minDate) {
@@ -1127,10 +1133,10 @@ func driftedPGFrictionPatterns(
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if len(stored) == 0 || minDate == "" || maxDate == "" {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 
 	dRows, err := q.QueryContext(ctx, `
@@ -1138,7 +1144,7 @@ func driftedPGFrictionPatterns(
 		FROM friction_digests
 		WHERE date >= $1 AND date <= $2`, minDate, maxDate)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading friction digests for drift check: %w", err)
+		return nil, nil, nil, fmt.Errorf("reading friction digests for drift check: %w", err)
 	}
 	defer dRows.Close()
 	snapshots := map[string]friction.StoredSnapshot{}
@@ -1146,14 +1152,14 @@ func driftedPGFrictionPatterns(
 	for dRows.Next() {
 		var date, raw string
 		if err := dRows.Scan(&date, &raw); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if raw == "" || strings.TrimSpace(raw) == "{}" {
 			continue
 		}
 		snap, err := friction.DecodeStoredSnapshot([]byte(raw))
 		if err != nil {
-			return nil, nil, fmt.Errorf("decoding friction digest %s for drift check: %w", date, err)
+			return nil, nil, nil, fmt.Errorf("decoding friction digest %s for drift check: %w", date, err)
 		}
 		snapshots[date] = snap
 		for _, sig := range snap.Signals {
@@ -1163,10 +1169,10 @@ func driftedPGFrictionPatterns(
 		}
 	}
 	if err := dRows.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if len(snapshots) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 
 	liveSessions := map[string]bool{}
@@ -1175,22 +1181,22 @@ func driftedPGFrictionPatterns(
 			SELECT id FROM sessions
 			WHERE deleted_at IS NULL AND id = ANY($1)`, slices.Sorted(maps.Keys(refIDs)))
 		if err != nil {
-			return nil, nil, fmt.Errorf("checking live sessions for friction drift check: %w", err)
+			return nil, nil, nil, fmt.Errorf("checking live sessions for friction drift check: %w", err)
 		}
 		defer sRows.Close()
 		for sRows.Next() {
 			var id string
 			if err := sRows.Scan(&id); err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			liveSessions[id] = true
 		}
 		if err := sRows.Err(); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	toDelete, toUpsert := friction.FindDriftedPatterns(stored, snapshots, liveSessions)
-	return toDelete, toUpsert, nil
+	return toDelete, toUpsert, snapshots, nil
 }
 
 // reconcilePGFrictionForSessionsTx mirrors SQLite's reconcileFrictionForSessionsTx
@@ -1199,11 +1205,23 @@ func driftedPGFrictionPatterns(
 // affected friction rows so restricted roles modifying sessions with no
 // friction data succeed.
 func reconcilePGFrictionForSessionsTx(ctx context.Context, tx *sql.Tx, ids []string, permanent bool) error {
-	return reconcilePGFrictionForSessionsWithSeatsTx(ctx, tx, ids, permanent, nil)
+	return reconcilePGFrictionForSessionsWithOptionsTx(ctx, tx, ids, permanent, false, nil)
 }
 
 func reconcilePGFrictionForSessionsWithSeatsTx(
 	ctx context.Context, tx *sql.Tx, ids []string, permanent bool, seatPatterns []friction.SeatPattern,
+) error {
+	return reconcilePGFrictionForSessionsWithOptionsTx(ctx, tx, ids, permanent, false, seatPatterns)
+}
+
+func reconcilePGReplacedFrictionForSessionsTx(
+	ctx context.Context, tx *sql.Tx, ids []string, seatPatterns []friction.SeatPattern,
+) error {
+	return reconcilePGFrictionForSessionsWithOptionsTx(ctx, tx, ids, true, true, seatPatterns)
+}
+
+func reconcilePGFrictionForSessionsWithOptionsTx(
+	ctx context.Context, tx *sql.Tx, ids []string, permanent, dropChanged bool, seatPatterns []friction.SeatPattern,
 ) error {
 	if len(ids) == 0 {
 		return nil
@@ -1239,7 +1257,7 @@ func reconcilePGFrictionForSessionsWithSeatsTx(
 			return err
 		}
 	}
-	return friction.ReconcileSessions(ctx, &pgFrictionReconcileStore{tx: tx, isCockroach: isCockroach, seatPatterns: seatPatterns}, ids, permanent)
+	return friction.ReconcileSessionsWithOptions(ctx, &pgFrictionReconcileStore{tx: tx, isCockroach: isCockroach, seatPatterns: seatPatterns}, ids, permanent, dropChanged)
 }
 
 type pgFrictionReconcileStore struct {
