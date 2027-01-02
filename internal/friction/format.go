@@ -352,14 +352,16 @@ func bulletTextSpanStart(kind Kind, pos int, rest string) (int, bool) {
 		if strings.HasPrefix(rest, " — ") {
 			return pos + len(" — "), true
 		}
+		return 0, false
 	case KindError:
 		return middleSpanTextStart(pos, rest, " / ")
 	case KindWorkaround:
 		return middleSpanTextStart(pos, rest, " pattern=")
 	case KindPattern:
 		return middleSpanTextStart(pos, rest, " kind=")
+	default:
+		return 0, false
 	}
-	return 0, false
 }
 
 func middleSpanTextStart(pos int, rest, lead string) (int, bool) {
