@@ -4883,6 +4883,27 @@ func (db *DB) ListScopedRelationshipProvenance(
 	return out, rows.Err()
 }
 
+// HasSessionMatchingProjects reports whether the archive holds at least one
+// session whose project is in projects.
+func (db *DB) HasSessionMatchingProjects(ctx context.Context, projects []string) (bool, error) {
+	if len(projects) == 0 {
+		return false, nil
+	}
+	encoded, err := json.Marshal(projects)
+	if err != nil {
+		return false, fmt.Errorf("encoding project filter: %w", err)
+	}
+	var exists int
+	err = db.Reader().QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM sessions WHERE project IN (SELECT value FROM json_each(?)))`,
+		string(encoded),
+	).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("checking local sessions for project filter: %w", err)
+	}
+	return exists != 0, nil
+}
+
 func (db *DB) ListSessionsForMirrorWindow(
 	ctx context.Context, since string,
 	projects, excludeProjects []string,
@@ -5190,6 +5211,38 @@ func (db *DB) SessionProjectsByIDs(
 				return fmt.Errorf("scanning session project: %w", err)
 			}
 			out[id] = project
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SessionMachinesByIDs returns each session's stored machine keyed by session
+// ID. IDs with no sessions row are absent from the result.
+func (db *DB) SessionMachinesByIDs(
+	ctx context.Context, ids []string,
+) (map[string]string, error) {
+	out := make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := QueryChunked(ids, func(chunk []string) error {
+		placeholders, args := InPlaceholders(chunk)
+		rows, err := db.Reader().QueryContext(ctx,
+			"SELECT id, machine FROM sessions WHERE id IN "+placeholders, args...)
+		if err != nil {
+			return fmt.Errorf("reading session machines: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, machine string
+			if err := rows.Scan(&id, &machine); err != nil {
+				return fmt.Errorf("scanning session machine: %w", err)
+			}
+			out[id] = machine
 		}
 		return rows.Err()
 	})

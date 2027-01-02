@@ -137,6 +137,21 @@ func (s *Sync) loadIdentityPublicationScope(
 	return observations, snapshots, delta, nil
 }
 
+func (s *Sync) retractIdentityPublication(ctx context.Context, archiveID string, version uint64) error {
+	for _, table := range []string{
+		"source_session_project_identity_snapshots",
+		"source_project_identity_observations",
+	} {
+		if _, err := s.conn.ExecContext(ctx,
+			"DELETE FROM "+table+" WHERE source_archive_id = ? AND push_version = ?",
+			archiveID, version,
+		); err != nil {
+			return fmt.Errorf("retracting superseded clickhouse %s rows: %w", table, err)
+		}
+	}
+	return nil
+}
+
 func (s *Sync) writeIdentityPublication(
 	ctx context.Context,
 	archiveID, archiveSalt, databaseGeneration string,
@@ -145,7 +160,20 @@ func (s *Sync) writeIdentityPublication(
 	observations, snapshots []export.ProjectIdentityObservation,
 	refreshSessionIDs []string,
 ) error {
-	version := newPushVersion()
+	if s.hooks != nil && s.hooks.beforeMetadataPublish != nil {
+		if err := s.hooks.beforeMetadataPublish(); err != nil {
+			return err
+		}
+	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return err
+	} else if superseded {
+		return errMetadataRunSuperseded
+	}
+	version := s.nextPushVersion()
+	if err := s.persistVersionFloorIfNeeded(ctx, version); err != nil {
+		return err
+	}
 	if err := s.upsertSourceArchiveScope(ctx, archiveID, archiveSalt, version); err != nil {
 		return err
 	}
@@ -201,9 +229,10 @@ func (s *Sync) upsertSourceArchiveScope(
 	}); err != nil {
 		return fmt.Errorf("upserting clickhouse source archive scope: %w", err)
 	}
+	runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
 	if _, err := s.conn.ExecContext(ctx,
-		"DELETE FROM source_archives WHERE source_archive_id = ? AND push_version < ?",
-		archiveID, version,
+		"DELETE FROM source_archives WHERE source_archive_id = ? AND push_version < ?"+runGuardSQL,
+		append([]any{archiveID, version}, runGuardArgs...)...,
 	); err != nil {
 		return fmt.Errorf("deleting older clickhouse source archive rows: %w", err)
 	}
@@ -225,6 +254,7 @@ func (s *Sync) deleteProjectIdentityDelta(
 	observationKeys []projectdb.ProjectIdentityObservationKey,
 	snapshotKeys []projectdb.SessionProjectIdentitySnapshotKey,
 ) error {
+	runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
 	for start := 0; start < len(observationKeys); start += projectIdentityDeleteBatchSize {
 		end := min(start+projectIdentityDeleteBatchSize, len(observationKeys))
 		args := []any{archiveID}
@@ -233,11 +263,12 @@ func (s *Sync) deleteProjectIdentityDelta(
 			tuples = append(tuples, "(?, ?, ?, ?)")
 			args = append(args, key.Project, key.Machine, key.RootPath, key.GitRemote)
 		}
+		args = append(args, runGuardArgs...)
 		if _, err := s.conn.ExecContext(ctx, `
 			DELETE FROM source_project_identity_observations
 			WHERE source_archive_id = ?
 			  AND (project, machine, root_path, git_remote) IN (`+
-			strings.Join(tuples, ", ")+`)`, args...); err != nil {
+			strings.Join(tuples, ", ")+`)`+runGuardSQL, args...); err != nil {
 			return fmt.Errorf("deleting clickhouse project identity observation delta: %w", err)
 		}
 	}
@@ -249,12 +280,13 @@ func (s *Sync) deleteProjectIdentityDelta(
 			args = append(args, key.SessionID, key.Project)
 			tuples = append(tuples, "(?, ?)")
 		}
+		args = append(args, runGuardArgs...)
 		if _, err := s.conn.ExecContext(ctx, `
 			DELETE FROM source_session_project_identity_snapshots
 			WHERE source_archive_id = ?
 			  AND source_database_generation = ?
 			  AND (source_session_id, project) IN (`+
-			strings.Join(tuples, ", ")+`)`,
+			strings.Join(tuples, ", ")+`)`+runGuardSQL,
 			args...,
 		); err != nil {
 			return fmt.Errorf("deleting clickhouse session identity snapshot delta: %w", err)
@@ -295,17 +327,41 @@ func (s *Sync) publishProjectIdentityObservations(
 	if err := insertRows(ctx, s.conn, "source_project_identity_observations", rows); err != nil {
 		return fmt.Errorf("syncing clickhouse project identity observations: %w", err)
 	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return err
+	} else if superseded {
+		if err := s.retractIdentityPublication(ctx, archiveID, version); err != nil {
+			return err
+		}
+		if err := s.ensureRecoveryRunIfSuperseded(ctx); err != nil {
+			return err
+		}
+		return errMetadataRunSuperseded
+	}
+	runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
 	if fullPublication {
 		if _, err := s.conn.ExecContext(ctx, `
 			DELETE FROM source_project_identity_observations
-			WHERE source_archive_id = ? AND push_version < ?`,
-			archiveID, version,
+			WHERE source_archive_id = ? AND push_version < ?`+runGuardSQL,
+			append([]any{archiveID, version}, runGuardArgs...)...,
 		); err != nil {
 			return fmt.Errorf("deleting older clickhouse project identity observations: %w", err)
 		}
-		return nil
+	} else if err := s.deleteOlderObservationKeys(ctx, archiveID, toInsert, version); err != nil {
+		return err
 	}
-	return s.deleteOlderObservationKeys(ctx, archiveID, toInsert, version)
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return err
+	} else if superseded {
+		if err := s.retractIdentityPublication(ctx, archiveID, version); err != nil {
+			return err
+		}
+		if err := s.ensureRecoveryRunIfSuperseded(ctx); err != nil {
+			return err
+		}
+		return errMetadataRunSuperseded
+	}
+	return nil
 }
 
 func (s *Sync) deleteOlderObservationKeys(
@@ -314,6 +370,7 @@ func (s *Sync) deleteOlderObservationKeys(
 	observations []export.ProjectIdentityObservation,
 	version uint64,
 ) error {
+	runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
 	for start := 0; start < len(observations); start += projectIdentityDeleteBatchSize {
 		end := min(start+projectIdentityDeleteBatchSize, len(observations))
 		args := []any{archiveID}
@@ -323,12 +380,13 @@ func (s *Sync) deleteOlderObservationKeys(
 			args = append(args, obs.Project, obs.Machine, obs.RootPath, obs.GitRemote)
 		}
 		args = append(args, version)
+		args = append(args, runGuardArgs...)
 		if _, err := s.conn.ExecContext(ctx, `
 			DELETE FROM source_project_identity_observations
 			WHERE source_archive_id = ?
 			  AND (project, machine, root_path, git_remote) IN (`+
 			strings.Join(tuples, ", ")+`)
-			  AND push_version < ?`, args...); err != nil {
+			  AND push_version < ?`+runGuardSQL, args...); err != nil {
 			return fmt.Errorf("deleting older clickhouse project identity observations: %w", err)
 		}
 	}
@@ -354,36 +412,64 @@ func (s *Sync) publishSessionProjectIdentitySnapshots(
 	if err := insertRows(ctx, s.conn, "source_session_project_identity_snapshots", rows); err != nil {
 		return fmt.Errorf("syncing clickhouse session project identity snapshots: %w", err)
 	}
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
+		return err
+	} else if superseded {
+		if err := s.retractIdentityPublication(ctx, archiveID, version); err != nil {
+			return err
+		}
+		if err := s.ensureRecoveryRunIfSuperseded(ctx); err != nil {
+			return err
+		}
+		return errMetadataRunSuperseded
+	}
+	runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
 	if fullPublication {
 		if _, err := s.conn.ExecContext(ctx, `
 			DELETE FROM source_session_project_identity_snapshots
-			WHERE source_archive_id = ? AND push_version < ?`,
-			archiveID, version,
+			WHERE source_archive_id = ? AND push_version < ?`+runGuardSQL,
+			append([]any{archiveID, version}, runGuardArgs...)...,
 		); err != nil {
 			return fmt.Errorf("deleting older clickhouse session identity snapshots: %w", err)
 		}
-		return nil
+	} else {
+		if err := s.deleteOlderSnapshotSessionIDs(
+			ctx, archiveID, refreshSessionIDs, version,
+		); err != nil {
+			return err
+		}
+		if err := s.deleteOlderSnapshotKeys(ctx, archiveID, databaseGeneration, sessionIDs, version); err != nil {
+			return err
+		}
 	}
-	if err := s.deleteOlderSnapshotSessionIDs(
-		ctx, archiveID, refreshSessionIDs, version,
-	); err != nil {
+	if superseded, err := s.isRunSuperseded(ctx); err != nil {
 		return err
+	} else if superseded {
+		if err := s.retractIdentityPublication(ctx, archiveID, version); err != nil {
+			return err
+		}
+		if err := s.ensureRecoveryRunIfSuperseded(ctx); err != nil {
+			return err
+		}
+		return errMetadataRunSuperseded
 	}
-	return s.deleteOlderSnapshotKeys(ctx, archiveID, databaseGeneration, sessionIDs, version)
+	return nil
 }
 
 func (s *Sync) deleteOlderSnapshotSessionIDs(
 	ctx context.Context, archiveID string, sessionIDs []string, version uint64,
 ) error {
+	runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
 	for batch := range idBatches(uniqueIDs(sessionIDs)) {
 		placeholders, args := inArgs(batch)
 		args = append([]any{archiveID}, args...)
 		args = append(args, version)
+		args = append(args, runGuardArgs...)
 		if _, err := s.conn.ExecContext(ctx, `
 			DELETE FROM source_session_project_identity_snapshots
 			WHERE source_archive_id = ?
 			  AND source_session_id IN (`+placeholders+`)
-			  AND push_version < ?`, args...); err != nil {
+			  AND push_version < ?`+runGuardSQL, args...); err != nil {
 			return fmt.Errorf(
 				"deleting older clickhouse session identity snapshots by session id: %w", err,
 			)
@@ -398,16 +484,18 @@ func (s *Sync) deleteOlderSnapshotKeys(
 	sessionIDs []string,
 	version uint64,
 ) error {
+	runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
 	for batch := range idBatches(uniqueIDs(sessionIDs)) {
 		placeholders, args := inArgs(batch)
 		args = append([]any{archiveID, databaseGeneration}, args...)
 		args = append(args, version)
+		args = append(args, runGuardArgs...)
 		if _, err := s.conn.ExecContext(ctx, `
 			DELETE FROM source_session_project_identity_snapshots
 			WHERE source_archive_id = ?
 			  AND source_database_generation = ?
 			  AND source_session_id IN (`+placeholders+`)
-			  AND push_version < ?`, args...); err != nil {
+			  AND push_version < ?`+runGuardSQL, args...); err != nil {
 			return fmt.Errorf("deleting older clickhouse session identity snapshots: %w", err)
 		}
 	}
@@ -458,15 +546,17 @@ func (s *Sync) deleteProjectIdentityFallbackRows(
 	ctx context.Context,
 	roots []projectdb.ProjectIdentityRootKey,
 ) error {
+	runGuardSQL, runGuardArgs := runGuardPredicate(s.runGuard)
 	for start := 0; start < len(roots); start += projectIdentityDeleteBatchSize {
 		end := min(start+projectIdentityDeleteBatchSize, len(roots))
 		tuples, tupleArgs := rootKeyTupleArgs(roots[start:end])
 		args := append([]any{export.ProjectResolutionAmbiguous}, tupleArgs...)
+		args = append(args, runGuardArgs...)
 		if _, err := s.conn.ExecContext(ctx, `
 			DELETE FROM source_project_identity_observations
 			WHERE git_remote = ''
 			  AND remote_resolution != ?
-			  AND (source_archive_id, project, machine, root_path) IN (`+tuples+`)`,
+			  AND (source_archive_id, project, machine, root_path) IN (`+tuples+`)`+runGuardSQL,
 			args...,
 		); err != nil {
 			return fmt.Errorf(

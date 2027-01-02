@@ -12,6 +12,41 @@ import (
 const ArchiveMetadataSessionDeletionRevisionKey = "session_deletion_publication_revision"
 
 // Install after column migrations so older archives gain the referenced columns first.
+const sessionDeletionJournalTriggerSQL = `
+DROP TRIGGER IF EXISTS trg_sessions_deletion_journal_delete;
+CREATE TRIGGER trg_sessions_deletion_journal_delete
+AFTER DELETE ON sessions
+BEGIN
+ INSERT INTO archive_metadata (key, value)
+  VALUES ('session_deletion_publication_revision', '1')
+ ON CONFLICT(key) DO UPDATE SET
+  value = CAST(value AS INTEGER) + 1,
+  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
+ INSERT INTO session_deletion_changes (session_id, project, machine, revision, deleted)
+  SELECT OLD.id, OLD.project, COALESCE(OLD.machine, ''), CAST(value AS INTEGER), 1
+  FROM archive_metadata WHERE key = 'session_deletion_publication_revision'
+ ON CONFLICT(session_id) DO UPDATE SET
+  project = excluded.project, machine = excluded.machine, revision = excluded.revision, deleted = 1;
+END;
+
+DROP TRIGGER IF EXISTS trg_sessions_deletion_journal_insert;
+CREATE TRIGGER trg_sessions_deletion_journal_insert
+AFTER INSERT ON sessions
+WHEN EXISTS (SELECT 1 FROM session_deletion_changes WHERE session_id = NEW.id)
+BEGIN
+ INSERT INTO archive_metadata (key, value)
+  VALUES ('session_deletion_publication_revision', '1')
+ ON CONFLICT(key) DO UPDATE SET
+  value = CAST(value AS INTEGER) + 1,
+  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
+ INSERT INTO session_deletion_changes (session_id, project, machine, revision, deleted)
+  SELECT NEW.id, NEW.project, COALESCE(NEW.machine, ''), CAST(value AS INTEGER), 0
+  FROM archive_metadata WHERE key = 'session_deletion_publication_revision'
+ ON CONFLICT(session_id) DO UPDATE SET
+  project = excluded.project, machine = excluded.machine, revision = excluded.revision, deleted = 0;
+END;`
+
+// Install after column migrations so older archives gain the referenced columns first.
 const sessionClassificationJournalTriggerSQL = `
 DROP TRIGGER IF EXISTS trg_sessions_classification_journal_update;
 CREATE TRIGGER trg_sessions_classification_journal_update
@@ -23,11 +58,11 @@ BEGIN
  ON CONFLICT(key) DO UPDATE SET
   value = CAST(value AS INTEGER) + 1,
   updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
- INSERT INTO session_deletion_changes (session_id, project, revision, deleted)
-  SELECT NEW.id, NEW.project, CAST(value AS INTEGER), 0
+ INSERT INTO session_deletion_changes (session_id, project, machine, revision, deleted)
+  SELECT NEW.id, NEW.project, COALESCE(NEW.machine, ''), CAST(value AS INTEGER), 0
   FROM archive_metadata WHERE key = 'session_deletion_publication_revision'
  ON CONFLICT(session_id) DO UPDATE SET
-  project = excluded.project, revision = excluded.revision, deleted = 0;
+  project = excluded.project, machine = excluded.machine, revision = excluded.revision, deleted = 0;
 END;`
 
 // SessionDeletionPublicationRevision is an O(1) change token for hard
@@ -64,10 +99,71 @@ func ArchiveJournalRevision(ctx context.Context, q SessionExportQuerier, key, de
 
 // SessionDeletionTombstone identifies one hard-deleted session a mirror
 // must remove. Project is retained so filtered mirrors can skip
-// out-of-scope tombstones.
+// out-of-scope tombstones; Machine records the deleted session's source
+// machine so legacy mirror rows lacking a source_archive_id can still be
+// matched and cleaned up after deletion.
 type SessionDeletionTombstone struct {
 	SessionID string
 	Project   string
+	Machine   string
+}
+
+// DeletedSessionMachinesByIDs returns the recorded source machine for any of
+// ids that has a hard-deletion tombstone with a non-empty machine in
+// session_deletion_changes.
+func (db *DB) DeletedSessionMachinesByIDs(
+	ctx context.Context, ids []string,
+) (map[string]string, error) {
+	out := make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := QueryChunked(ids, func(chunk []string) error {
+		placeholders, args := InPlaceholders(chunk)
+		rows, err := db.Reader().QueryContext(ctx,
+			"SELECT session_id, machine FROM session_deletion_changes "+
+				"WHERE deleted = 1 AND machine != '' AND session_id IN "+placeholders,
+			args...)
+		if err != nil {
+			return fmt.Errorf("reading deleted session machines: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, machine string
+			if err := rows.Scan(&id, &machine); err != nil {
+				return fmt.Errorf("scanning deleted session machine: %w", err)
+			}
+			out[id] = machine
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListDeletedSessionMachines returns every hard-deleted session ID in
+// session_deletion_changes that recorded a non-empty source machine.
+func (db *DB) ListDeletedSessionMachines(ctx context.Context) (map[string]string, error) {
+	rows, err := db.Reader().QueryContext(ctx,
+		"SELECT session_id, machine FROM session_deletion_changes WHERE deleted = 1 AND machine != ''")
+	if err != nil {
+		return nil, fmt.Errorf("listing deleted session machines: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var id, machine string
+		if err := rows.Scan(&id, &machine); err != nil {
+			return nil, fmt.Errorf("scanning deleted session machine: %w", err)
+		}
+		out[id] = machine
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // LoadSessionDeletionDelta returns tombstones journaled in
@@ -93,7 +189,7 @@ func (db *DB) LoadSessionDeletionDelta(
 		"c", afterRevision, throughRevision, projects, excludeProjects,
 	)
 	rows, err := db.Reader().QueryContext(ctx, `
-		SELECT c.session_id, c.project
+		SELECT c.session_id, c.project, c.machine
 		FROM session_deletion_changes c
 		`+where+` AND c.deleted = 1
 		ORDER BY c.revision`, args...)
@@ -105,7 +201,7 @@ func (db *DB) LoadSessionDeletionDelta(
 	var tombstones []SessionDeletionTombstone
 	for rows.Next() {
 		var t SessionDeletionTombstone
-		if err := rows.Scan(&t.SessionID, &t.Project); err != nil {
+		if err := rows.Scan(&t.SessionID, &t.Project, &t.Machine); err != nil {
 			return nil, fmt.Errorf("scanning session deletion tombstone: %w", err)
 		}
 		tombstones = append(tombstones, t)

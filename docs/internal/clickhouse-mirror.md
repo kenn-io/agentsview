@@ -90,8 +90,12 @@ of the candidates.
 - Hosted raw sync stays off this path.
 - Cluster / `ON CLUSTER` DDL is out of scope. ClickHouse Cloud `SharedMergeTree`
   conversion needs no change here.
-- Session IDs that appear in two archives are last-writer-wins. There is no
-  PostgreSQL-style owner marker.
+- Each mirrored session belongs to the archive (`source_archive_id`, or
+  `machine` for legacy rows without one) that first published it. Other
+  archives skip conflicting writes, deletions, and curation updates
+  (`SkippedConflicts`) even on `--full`, rechecking ownership before batch
+  writes, before session row publication, and inside conditional cleanup
+  `DELETE` mutations (`FINAL` subqueries).
 
 ## Decisions
 
@@ -306,7 +310,8 @@ checkpoints (`hashedCounts`): all but the last 2 through 16, then all but the
 last 32, 64, 128, and so on. Most changes are near the end of a session:
 
 - A push often runs while the last message, or several parallel tool calls, wait
-  on results. Each result fills in its message's tool call row when it arrives.
+  on results. Each result fills in its message's tool call row when it
+  arrives.
 - Claude Code can write a hook record after messages with later timestamps. The
   parser sorts it by timestamp, which renumbers those messages. In 800
   transcripts, 1,256 of the 1,258 records that sorted before an earlier line
@@ -1438,8 +1443,13 @@ Push copies stars and pins from SQLite, but the ClickHouse UI cannot change
 them. PostgreSQL serve does allow those writes in the shared database. The UI
 already hides the controls when settings report read-only.
 
-Several machines can share one database without ownership conflict detection.
-Two archives that reuse a session ID overwrite each other.
+Several machines can share one database with `source_archive_id` ownership
+protection: conflicting writes are skipped (`SkippedConflicts`), and deletions
+and curation updates leave foreign-owned sessions intact. Because ClickHouse
+MergeTree lacks cross-row transactions, ownership is checked during planning,
+rechecked before batch dependent writes, vanish deletes, and session
+publication, and enforced in cleanup `DELETE` subqueries; simultaneous first
+pushes of the same brand-new session can still interleave dependent inserts.
 
 Until a merge, both old and new `push_version` rows can exist on disk. `final=1`
 hides the stale ones from readers, at a read cost that grows with the number of

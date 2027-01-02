@@ -67,6 +67,30 @@ func TestResolvePushProjects(t *testing.T) {
 			cfg:     ReplicaPushConfig{AllProjects: true, ExcludeProjects: "x"},
 			wantErr: true,
 		},
+		{
+			name:        "blank projects override preserves configured projects",
+			projects:    []string{"a"},
+			cfg:         ReplicaPushConfig{ProjectsFlag: " ,  , "},
+			wantInclude: []string{"a"},
+		},
+		{
+			name:        "blank projects override preserves configured exclude",
+			exclude:     []string{"private"},
+			cfg:         ReplicaPushConfig{ProjectsFlag: "   "},
+			wantExclude: []string{"private"},
+		},
+		{
+			name:        "blank exclude override preserves configured projects",
+			projects:    []string{"a"},
+			cfg:         ReplicaPushConfig{ExcludeProjects: " , "},
+			wantInclude: []string{"a"},
+		},
+		{
+			name:        "blank exclude override preserves configured exclude",
+			exclude:     []string{"private"},
+			cfg:         ReplicaPushConfig{ExcludeProjects: ","},
+			wantExclude: []string{"private"},
+		},
 	}
 	runProjectResolutionCases(t, tests,
 		func(projects, exclude []string, cfg ReplicaPushConfig) ([]string, []string, error) {

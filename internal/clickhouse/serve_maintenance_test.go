@@ -297,6 +297,12 @@ func (c *chSchemaProbeConn) QueryContext(_ context.Context, query string, _ []dr
 	case strings.Contains(lower, "from system.projections"):
 		return &chSchemaProbeRows{columns: []string{"name"}}, nil
 	case strings.Contains(lower, "from sync_metadata"):
+		if strings.Contains(lower, "max(push_version)") {
+			return &chSchemaProbeRows{
+				columns: []string{"max_ver"},
+				values:  [][]driver.Value{{uint64(0)}},
+			}, nil
+		}
 		var vals [][]driver.Value
 		for k, v := range c.state.metadata {
 			vals = append(vals, []driver.Value{k, v})

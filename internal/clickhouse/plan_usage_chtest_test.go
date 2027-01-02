@@ -159,10 +159,11 @@ func TestClickHouseSameSessionFromTwoMachines(t *testing.T) {
 
 	result, err := b.sync.Push(ctx, false, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 1, result.SessionsPushed, "the second archive is not refused")
+	assert.Zero(t, result.SessionsPushed, "the second archive must not overwrite a foreign-owned session")
+	assert.Equal(t, 1, result.SkippedConflicts)
 	weekly, owner = read()
-	assert.Equal(t, new(20.0), weekly, "the latest push replaces plan usage")
-	assert.Equal(t, "machine-b", owner)
+	assert.Equal(t, new(10.0), weekly, "the first owner's plan usage stays intact")
+	assert.Equal(t, "machine-a", owner)
 	assert.Equal(t, 1, chtest.Count(t, conn, "session_plan_usage", "session_id = ?", id),
 		"the mirror keeps one row for the thread, not one per machine")
 
@@ -170,12 +171,12 @@ func TestClickHouseSameSessionFromTwoMachines(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, result.SessionsPushed, "an unchanged archive does not push the session again")
 	weekly, _ = read()
-	assert.Equal(t, new(20.0), weekly)
+	assert.Equal(t, new(10.0), weekly)
 
 	require.NoError(t, a.local.ReplaceSessionPlanUsage(ctx, id, chPlanUsage(30)))
 	_, err = a.sync.Push(ctx, false, nil)
 	require.NoError(t, err)
 	weekly, owner = read()
-	assert.Equal(t, new(30.0), weekly, "a local change on the first archive takes the session back")
+	assert.Equal(t, new(30.0), weekly, "the owning archive still updates its own plan usage")
 	assert.Equal(t, "machine-a", owner)
 }

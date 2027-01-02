@@ -37,23 +37,26 @@ const (
 
 // Per-archive metadata key bases; see archiveMetadataKey.
 const (
-	lastPushCutoffKeyBase       = "agentsview_last_push_cutoff"
-	lastPushAtKeyBase           = "agentsview_last_push_at"
-	lastPushMachineKeyBase      = "agentsview_last_push_machine"
-	pushScopeKeyBase            = "agentsview_push_scope"
-	deletionRevisionKeyBase     = "agentsview_deletion_revision"
-	identityRevisionKeyBase     = "agentsview_identity_revision"
-	mappingRevisionKeyBase      = "agentsview_mapping_revision"
-	curationFingerprintKeyBase  = "agentsview_curation_fingerprint"
-	cursorUsageMaxIDKeyBase     = "agentsview_cursor_usage_max_id_v2"
-	cursorConvMaxIDKeyBase      = "agentsview_cursor_conversation_max_id_v1"
-	usageSnapshotReadyKeyBase   = "agentsview_usage_snapshot_ready"
-	commitLinksReadyKeyBase     = "agentsview_commit_links_ready_v3"
-	messageDialogueReadyKeyBase = "agentsview_message_dialogue_ready"
-	storedCountRepairKeyBase    = "agentsview_stored_message_count_repair"
-	launcherRowsReadyKeyBase    = "agentsview_launcher_rows_ready"
-	databaseIDKeyBase           = "agentsview_source_database_id"
-	fullPushRunKeyBase          = "agentsview_full_push_run"
+	lastPushCutoffKeyBase           = "agentsview_last_push_cutoff"
+	lastPushAtKeyBase               = "agentsview_last_push_at"
+	lastPushMachineKeyBase          = "agentsview_last_push_machine"
+	pushScopeKeyBase                = "agentsview_push_scope"
+	deletionRevisionKeyBase         = "agentsview_deletion_revision"
+	identityRevisionKeyBase         = "agentsview_identity_revision"
+	mappingRevisionKeyBase          = "agentsview_mapping_revision"
+	curationFingerprintKeyBase      = "agentsview_curation_fingerprint"
+	curationLocalFingerprintKeyBase = "agentsview_curation_local_fingerprint"
+	sessionClaimKeyPrefix           = "agentsview_session_claim:"
+	cursorUsageMaxIDKeyBase         = "agentsview_cursor_usage_max_id_v2"
+	cursorConvMaxIDKeyBase          = "agentsview_cursor_conversation_max_id_v1"
+	usageSnapshotReadyKeyBase       = "agentsview_usage_snapshot_ready"
+	commitLinksReadyKeyBase         = "agentsview_commit_links_ready_v3"
+	messageDialogueReadyKeyBase     = "agentsview_message_dialogue_ready"
+	storedCountRepairKeyBase        = "agentsview_stored_message_count_repair"
+	launcherRowsReadyKeyBase        = "agentsview_launcher_rows_ready"
+	databaseIDKeyBase               = "agentsview_source_database_id"
+	fullPushRunKeyBase              = "agentsview_full_push_run"
+	versionFloorKeyBase             = "agentsview_version_floor"
 )
 
 // archiveMetadataKey scopes a sync_metadata key to one source archive so
@@ -1279,10 +1282,37 @@ func CheckDataVersionCompat(ctx context.Context, conn *sql.DB) error {
 	return nil
 }
 
-// writeMetadata upserts sync_metadata rows. ReplacingMergeTree keyed on
-// key plus final=1 makes the latest push_version win on read.
+// writeMetadata upserts sync_metadata rows using a strictly monotonic version
+// above any existing FINAL row for those keys so clock rollbacks never let
+// older versions be silently shadowed by ReplacingMergeTree FINAL.
 func writeMetadata(ctx context.Context, conn *sql.DB, values map[string]string) error {
-	return writeMetadataVersion(ctx, conn, values, newPushVersion())
+	_, err := writeMetadataMonotonic(ctx, conn, values, 0)
+	return err
+}
+
+func writeMetadataMonotonic(
+	ctx context.Context, conn *sql.DB, values map[string]string, minVersion uint64,
+) (uint64, error) {
+	if len(values) == 0 {
+		return minVersion, nil
+	}
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	placeholders, args := inArgs(keys)
+	var maxExisting uint64
+	if err := conn.QueryRowContext(ctx,
+		"SELECT max(push_version) FROM sync_metadata FINAL WHERE key IN ("+placeholders+")",
+		args...,
+	).Scan(&maxExisting); err != nil {
+		return 0, fmt.Errorf("reading clickhouse metadata version: %w", err)
+	}
+	ver := max(newPushVersion(), minVersion, maxExisting+1)
+	if err := writeMetadataVersion(ctx, conn, values, ver); err != nil {
+		return 0, err
+	}
+	return ver, nil
 }
 
 func writeMetadataVersion(
@@ -1319,6 +1349,170 @@ func writeMetadataVersion(
 	return nil
 }
 
+// readMetadataKey returns the current FINAL value and push_version for a single
+// sync_metadata key. found is false when the key has no row.
+func readMetadataKey(ctx context.Context, conn *sql.DB, key string) (string, uint64, bool, error) {
+	var value string
+	var version uint64
+	err := conn.QueryRowContext(ctx,
+		"SELECT value, push_version FROM sync_metadata FINAL WHERE key = ?",
+		key,
+	).Scan(&value, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, false, nil
+	}
+	if err != nil {
+		return "", 0, false, fmt.Errorf("reading clickhouse metadata %s: %w", key, err)
+	}
+	return value, version, true, nil
+}
+
+// replaceMetadataIfMatch updates key to newValue only while sync_metadata FINAL
+// still holds (wantValue, wantVersion), using a strictly higher push_version so
+// clock rollbacks still supersede wantVersion while never overwriting a newer
+// concurrent write.
+func replaceMetadataIfMatch(
+	ctx context.Context, conn *sql.DB, key, wantValue string, wantVersion uint64, newValue string,
+) (bool, uint64, error) {
+	ver := max(newPushVersion(), wantVersion+1)
+	if _, err := conn.ExecContext(ctx,
+		"INSERT INTO sync_metadata (key, value, push_version) "+
+			"SELECT key, ?, ? FROM sync_metadata FINAL "+
+			"WHERE key = ? AND value = ? AND push_version = ?",
+		newValue, ver, key, wantValue, wantVersion,
+	); err != nil {
+		return false, 0, fmt.Errorf("updating clickhouse metadata %s: %w", key, err)
+	}
+	curVal, curVer, found, err := readMetadataKey(ctx, conn, key)
+	if err != nil {
+		return false, 0, err
+	}
+	return found && curVer == ver && curVal == newValue, ver, nil
+}
+
+type metadataMatchGuard struct {
+	key     string
+	value   string
+	version uint64
+	found   bool
+}
+
+// writeMetadataGuarded atomically inserts every key/value pair in values at a
+// single monotonic push_version if and only if every guard still matches
+// sync_metadata FINAL. It returns the version used and whether the write
+// landed as the winning version.
+func writeMetadataGuarded(
+	ctx context.Context, conn *sql.DB, values map[string]string, minVersion uint64, guards ...metadataMatchGuard,
+) (uint64, bool, error) {
+	if len(values) == 0 {
+		return minVersion, true, nil
+	}
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	checkKeySet := make(map[string]struct{}, len(keys)+len(guards))
+	checkKeys := make([]string, 0, len(keys)+len(guards))
+	for _, k := range keys {
+		checkKeySet[k] = struct{}{}
+		checkKeys = append(checkKeys, k)
+	}
+	for _, g := range guards {
+		if g.key == "" {
+			continue
+		}
+		if _, exists := checkKeySet[g.key]; !exists {
+			checkKeySet[g.key] = struct{}{}
+			checkKeys = append(checkKeys, g.key)
+		}
+	}
+	placeholders, phArgs := inArgs(checkKeys)
+	var maxExisting uint64
+	if err := conn.QueryRowContext(ctx,
+		"SELECT max(push_version) FROM sync_metadata FINAL WHERE key IN ("+placeholders+")",
+		phArgs...,
+	).Scan(&maxExisting); err != nil {
+		return 0, false, fmt.Errorf("reading clickhouse metadata version: %w", err)
+	}
+	ver := max(newPushVersion(), minVersion, maxExisting+1)
+	for _, g := range guards {
+		ver = max(ver, g.version+1)
+	}
+
+	selectParts := make([]string, len(keys))
+	args := make([]any, 0, len(keys)*2+len(guards)*3+1)
+	args = append(args, ver)
+	for i, k := range keys {
+		selectParts[i] = "SELECT ? AS key, ? AS value"
+		args = append(args, k, values[k])
+	}
+	guardClauses := make([]string, 0, len(guards))
+	for _, g := range guards {
+		if g.key == "" {
+			continue
+		}
+		if g.found {
+			guardClauses = append(guardClauses, "(SELECT count() FROM sync_metadata FINAL WHERE key = ? AND value = ? AND push_version = ?) > 0")
+			args = append(args, g.key, g.value, g.version)
+		} else {
+			guardClauses = append(guardClauses, "(SELECT count() FROM sync_metadata FINAL WHERE key = ?) = 0")
+			args = append(args, g.key)
+		}
+	}
+	query := "INSERT INTO sync_metadata (key, value, push_version) " +
+		"SELECT key, value, ? FROM (" + strings.Join(selectParts, " UNION ALL ") + ")"
+	if len(guardClauses) > 0 {
+		query += " WHERE " + strings.Join(guardClauses, " AND ")
+	}
+	if _, err := conn.ExecContext(ctx, query, args...); err != nil {
+		return 0, false, fmt.Errorf("writing guarded clickhouse metadata: %w", err)
+	}
+	verifyKey := keys[0]
+	for _, g := range guards {
+		if _, ok := values[g.key]; ok {
+			verifyKey = g.key
+			break
+		}
+	}
+	curVal, curVer, curFound, err := readMetadataKey(ctx, conn, verifyKey)
+	if err != nil {
+		return 0, false, err
+	}
+	return ver, curFound && curVer == ver && curVal == values[verifyKey], nil
+}
+
+// readMetadataWithVersions returns the current FINAL values and push_versions
+// stored for the given keys; missing keys are absent from both maps.
+func readMetadataWithVersions(ctx context.Context, conn *sql.DB, keys ...string) (map[string]string, map[string]uint64, error) {
+	if len(keys) == 0 {
+		return map[string]string{}, map[string]uint64{}, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",")
+	args := make([]any, len(keys))
+	for i, k := range keys {
+		args[i] = k
+	}
+	rows, err := conn.QueryContext(ctx,
+		"SELECT key, value, push_version FROM sync_metadata FINAL WHERE key IN ("+placeholders+")", args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading clickhouse metadata: %w", err)
+	}
+	defer rows.Close()
+	values := make(map[string]string, len(keys))
+	versions := make(map[string]uint64, len(keys))
+	for rows.Next() {
+		var k, v string
+		var ver uint64
+		if err := rows.Scan(&k, &v, &ver); err != nil {
+			return nil, nil, fmt.Errorf("scanning clickhouse metadata: %w", err)
+		}
+		values[k] = v
+		versions[k] = ver
+	}
+	return values, versions, rows.Err()
+}
+
 // readMetadata returns the values stored for the given keys; missing keys
 // are absent from the map.
 func readMetadata(ctx context.Context, conn *sql.DB, keys ...string) (map[string]string, error) {
@@ -1331,7 +1525,7 @@ func readMetadata(ctx context.Context, conn *sql.DB, keys ...string) (map[string
 		args[i] = k
 	}
 	rows, err := conn.QueryContext(ctx,
-		"SELECT key, value FROM sync_metadata WHERE key IN ("+placeholders+")", args...)
+		"SELECT key, value FROM sync_metadata FINAL WHERE key IN ("+placeholders+")", args...)
 	if err != nil {
 		return nil, fmt.Errorf("reading clickhouse metadata: %w", err)
 	}

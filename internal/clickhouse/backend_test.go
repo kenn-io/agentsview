@@ -99,3 +99,19 @@ func TestNewChecksConnectivityAndToleratesMissingDatabase(t *testing.T) {
 		assert.Contains(t, err.Error(), "connecting to clickhouse")
 	})
 }
+
+func TestResolveTargetDropsBlankProjectFilters(t *testing.T) {
+	t.Parallel()
+	cfg := config.Config{
+		ClickHouse: config.ClickHouseConfig{
+			URL:             "clickhouse://localhost:9000/agentsview",
+			Projects:        []string{"", "   "},
+			ExcludeProjects: []string{" ", "private"},
+		},
+	}
+	resolved, err := Backend{}.ResolveTarget(cfg, storage.ReplicaTargetRef{IsDefault: true})
+	require.NoError(t, err)
+	assert.Empty(t, resolved.Projects)
+	assert.Equal(t, []string{"private"}, resolved.ExcludeProjects)
+	require.NoError(t, storage.ValidateProjectFilters(resolved.Projects, resolved.ExcludeProjects))
+}

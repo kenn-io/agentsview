@@ -22,6 +22,7 @@ type Sync struct {
 	target          Target
 	local           *archivedb.DB
 	machine         string
+	rawProjects     []string
 	projects        []string
 	excludeProjects []string
 	// vectorSource, when non-nil, enables the vector push phase.
@@ -61,6 +62,27 @@ type Sync struct {
 	// none of them skips the prepared usage check; see
 	// preparedUsageRebuildDue.
 	usageWritten bool
+	// pinsWritten reports that the current push inserted pinned_messages rows
+	// during dependent writes so curation refresh reconciles even if those pins
+	// are removed locally before the final curation pass.
+	pinsWritten bool
+	// evictedVectorSessions records per-generation session IDs whose
+	// vector_push_state rows were deleted by deleteMirrorSessions during the
+	// current push so pushVectors reports them in SessionsEvicted without
+	// double-counting.
+	evictedVectorSessions map[string]map[string]struct{}
+	// runGuard tracks the active full_push_run metadata state observed or
+	// recorded by the current push so overlapping pushes detect supersession
+	// before mutating deletions, curation, or progress metadata.
+	runGuard *fullPushRunGuard
+	// cutoffGuard tracks the archive's startup last_push_cutoff metadata state
+	// so overlapping incremental deletions detect when a newer push already
+	// completed and advanced progress past a restored session.
+	cutoffGuard *metadataMatchGuard
+	// pushVersion is the version allocated at the start of the active push,
+	// before selecting deletion candidates, so overlapping deletions cannot
+	// outrank sessions restored after candidate selection.
+	pushVersion uint64
 	// preparedUsageSpacing is how long after the last prepared usage refresh
 	// a push waits before it starts another for rows alone; see
 	// chPreparedUsageRefreshSpacing. Tests that need a refresh on every push
@@ -89,13 +111,69 @@ type Sync struct {
 // pushHooks exposes the push boundaries the consistency design depends on
 // so tests can prove the recovery path without a real crash.
 type pushHooks struct {
+	// beforeBatchWrite runs at the start of pushSessionBatch before ownership
+	// is rechecked and before any dependent rows are written.
+	beforeBatchWrite func(batch []db.Session) error
 	// beforeSessionRows runs after a batch's dependent rows are written and
 	// its stale rows deleted, before the session rows (and fingerprints)
 	// land.
 	beforeSessionRows func(batch []db.Session) error
+	// beforeSnapshotInsert runs immediately before usage snapshot and session
+	// row insertion, after pre-publication ownership checks have passed.
+	beforeSnapshotInsert func(batch []db.Session) error
+	// afterSnapshotInsert runs after usage_session_snapshots insertion and
+	// before sessions insertion.
+	afterSnapshotInsert func(batch []db.Session) error
+	// afterSessionInsert runs after sessions insertion and before post-write
+	// ownership and message-count verification.
+	afterSessionInsert func(batch []db.Session) error
+	// beforePostPubMessageCount runs after post-publication mirror metadata is
+	// read and before message counts are verified.
+	beforePostPubMessageCount func(batch []db.Session) error
+	// beforeDeleteMirrorSessions runs right before deleteMirrorSessions issues
+	// its conditional DELETE mutations.
+	beforeDeleteMirrorSessions func(ids []string) error
+	// beforeDeleteSessionRows runs after deleteMirrorSessions removes dependent
+	// rows and before it deletes sessions and usage_session_snapshots.
+	beforeDeleteSessionRows func(ids []string) error
+	// afterStartupMetaRead runs right after reading startup sync_metadata and
+	// before verifying that full_push_run stayed stable during startup.
+	afterStartupMetaRead func() error
+	// beforeFullRunRecord runs immediately before a new full push publishes its
+	// full_push_run marker.
+	beforeFullRunRecord func() error
+	// beforeCompletionMetadata runs after the final supersession check and
+	// immediately before writing completion sync_metadata.
+	beforeCompletionMetadata func() error
+	// beforeRetainedCommitLinksInsert runs after replaceRetainedCommitLinks
+	// checks supersession and immediately before inserting new rows.
+	beforeRetainedCommitLinksInsert func() error
+	// afterRetainedCommitLinksInsert runs after replaceRetainedCommitLinks
+	// inserts new rows and before it deletes older rows.
+	afterRetainedCommitLinksInsert func() error
+	// beforeMetadataPublish runs before publishing project identity
+	// observations or worktree mappings.
+	beforeMetadataPublish func() error
+	// beforeCuration runs after session publication and before curation refresh.
+	beforeCuration func() error
+	// beforeCurationInsert runs after refreshCurationIfChanged marks curation
+	// incomplete and before replaceCuration inserts star/pin rows.
+	beforeCurationInsert func() error
+	// afterCurationInsert runs after replaceCuration inserts stars/pins and
+	// before it removes older rows or updates curation metadata.
+	afterCurationInsert func() error
+	// beforeVectorFlush runs inside flushVectorBatch before inserting vector
+	// documents or chunks.
+	beforeVectorFlush func(sessionIDs []string) error
+	// afterVectorInsert runs inside flushVectorBatch after inserting vector
+	// documents and chunks and before deleting older rows.
+	afterVectorInsert func(sessionIDs []string) error
 	// beforeVectorState runs after a vector batch's documents and chunks are
 	// written and its stale rows deleted, before its push state rows land.
 	beforeVectorState func(sessionIDs []string) error
+	// beforeVectorEvict runs right before evictVectorSessions executes its
+	// deletion statements for a batch.
+	beforeVectorEvict func(sessionIDs []string) error
 	// beforeCursorUsagePosition runs after usage rows land, before their cursor.
 	beforeCursorUsagePosition func() error
 }
@@ -146,12 +224,14 @@ func New(
 		ensuredSchemas.Delete(schemaKey)
 		conn = nil
 	}
+	rawProjects := nonBlankProjectNames(opts.Projects)
 	return &Sync{
 		target:          target,
 		local:           local,
 		machine:         machine,
-		projects:        projectdb.ProjectFilterNames(opts.Projects),
-		excludeProjects: projectdb.ProjectFilterNames(opts.ExcludeProjects),
+		rawProjects:     rawProjects,
+		projects:        clickhouseProjectFilterNames(opts.Projects),
+		excludeProjects: clickhouseProjectFilterNames(opts.ExcludeProjects),
 		vectorSource:    opts.VectorSource,
 		conn:            conn,
 		archiveID:       archiveID,
@@ -159,6 +239,22 @@ func New(
 
 		preparedUsageSpacing: chPreparedUsageRefreshSpacing,
 	}, nil
+}
+
+// nonBlankProjectNames drops empty or whitespace-only entries while preserving
+// exact nonblank project labels verbatim.
+func nonBlankProjectNames(names []string) []string {
+	var out []string
+	for _, name := range names {
+		if strings.TrimSpace(name) != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func clickhouseProjectFilterNames(names []string) []string {
+	return projectdb.ProjectFilterNames(nonBlankProjectNames(names))
 }
 
 // EnsureSchema creates the mirror database and tables and opens the
@@ -297,7 +393,7 @@ func ReadStatus(
 	messageSQL := `SELECT COUNT(*) FROM messages`
 	var sessionArgs, messageArgs []any
 	if pred, args := statusProjectPredicate(
-		projectdb.ProjectFilterNames(projects), projectdb.ProjectFilterNames(exclude),
+		clickhouseProjectFilterNames(projects), clickhouseProjectFilterNames(exclude),
 	); pred != "" {
 		sessionSQL += " WHERE " + pred
 		messageSQL += " WHERE session_id IN (SELECT id FROM sessions WHERE " + pred + ")"

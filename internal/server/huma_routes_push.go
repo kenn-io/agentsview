@@ -249,12 +249,16 @@ func (s *Server) replicaPushVectorSource(
 // replicaPushTarget resolves the target a replica push writes to: the one in
 // the request, else the daemon's own default configured target. Project filters
 // in the request replace the ones configured for that target, as the CLI's
-// flags do.
+// flags do; for ClickHouse, blank-only filter entries are ignored to match
+// ClickHouse's direct push normalization while preserving PostgreSQL's literal
+// empty-project filter behavior.
 func (s *Server) replicaPushTarget(
 	replica storage.Replica, req daemonPushRequest,
 ) (storage.ConfiguredReplica, error) {
+	reqProjects := normalizeReplicaProjectFilters(replica, req.Projects)
+	reqExclude := normalizeReplicaProjectFilters(replica, req.ExcludeProjects)
 	requested := storage.ConfiguredReplica{
-		Projects: req.Projects, ExcludeProjects: req.ExcludeProjects,
+		Projects: reqProjects, ExcludeProjects: reqExclude,
 	}
 	if req.Replica != nil {
 		requested.Target = req.Replica.target()
@@ -264,10 +268,27 @@ func (s *Server) replicaPushTarget(
 	if err != nil {
 		return storage.ConfiguredReplica{}, err
 	}
-	if len(req.Projects) > 0 || len(req.ExcludeProjects) > 0 {
-		configured.Projects, configured.ExcludeProjects = req.Projects, req.ExcludeProjects
+	if len(reqProjects) > 0 || len(reqExclude) > 0 {
+		configured.Projects, configured.ExcludeProjects = reqProjects, reqExclude
 	}
 	return configured, nil
+}
+
+func normalizeReplicaProjectFilters(replica storage.Replica, values []string) []string {
+	if replica.Name() == "clickhouse" {
+		return nonBlankFilterValues(values)
+	}
+	return values
+}
+
+func nonBlankFilterValues(values []string) []string {
+	var out []string
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (req daemonPushRequest) validateArchiveCopyScope() error {
@@ -649,8 +670,8 @@ func (s *Server) humaReplicaPush(
 ) (*huma.StreamResponse, error) {
 	name := replica.Name()
 	if err := storage.ValidateProjectFilters(
-		in.Body.Projects,
-		in.Body.ExcludeProjects,
+		normalizeReplicaProjectFilters(replica, in.Body.Projects),
+		normalizeReplicaProjectFilters(replica, in.Body.ExcludeProjects),
 	); err != nil {
 		return nil, apiError(http.StatusBadRequest, err.Error())
 	}

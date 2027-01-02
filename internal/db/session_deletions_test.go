@@ -37,9 +37,18 @@ func TestSessionDeletionJournalRecordsHardDeletes(t *testing.T) {
 	ids := make([]string, 0, len(delta))
 	for _, d := range delta {
 		assert.Equal(t, "p", d.Project)
+		assert.Equal(t, "m", d.Machine)
 		ids = append(ids, d.SessionID)
 	}
 	assert.ElementsMatch(t, []string{"del-1", "del-2"}, ids)
+
+	machines, err := database.DeletedSessionMachinesByIDs(ctx, []string{"del-1", "del-2", "keep-1"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"del-1": "m", "del-2": "m"}, machines)
+
+	allDeletedMachines, err := database.ListDeletedSessionMachines(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"del-1": "m", "del-2": "m"}, allDeletedMachines)
 
 	// Window semantics: an empty half-open window yields no tombstones.
 	empty, err := database.LoadSessionDeletionDelta(ctx, after, after, nil, nil)

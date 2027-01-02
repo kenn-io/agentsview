@@ -192,8 +192,28 @@ During a push, AgentsView performs these steps:
    mirror's live messages, as a `--full` push does. See
    [Compaction after a large push](#compaction-after-a-large-push).
 
-Pass `--full` to bypass fingerprints and re-push everything, for example after a
-schema reset or when message content was rewritten in place.
+Pass `--full` to bypass fingerprints and re-push everything owned by this
+archive, for example after a schema reset or when message content was rewritten
+in place.
+
+#### Multi-machine ownership
+
+Each mirrored session records the `source_archive_id` of the archive that first
+published it. Normal pushes and `--full` pushes skip session writes owned by
+another archive ID (reported as `SkippedConflicts`) instead of overwriting them,
+and hard deletions and curation updates (stars and pins) likewise leave
+foreign-owned sessions untouched. Legacy mirror rows pushed without a
+`source_archive_id` are still adopted when pushed with the same mirrored machine
+name.
+
+Normal local resyncs (`agentsview source sync --full`) preserve the archive ID.
+Starting from a brand-new SQLite archive database generates a new
+`source_archive_id`, so running `clickhouse push --full` from that fresh archive
+skips sessions still owned by the retired archive ID rather than taking them
+over. To replace a retired archive's mirrored rows from a fresh database, either
+keep the original archive database when migrating or remove the retired
+archive's rows from ClickHouse (or recreate the mirror database) before running
+`agentsview replica clickhouse push --full`.
 
 Every push sends the most recently active sessions first, so recent activity
 reaches the mirror before older history. If a full push stops partway, for
@@ -318,7 +338,12 @@ project names, run
 [`agentsview project list`](/docs/commands/#agentsview-projects).
 
 The next push after a filter changes checks every session. It deletes this
-archive's sessions that the new filter leaves out from ClickHouse.
+archive's sessions that the new filter leaves out from ClickHouse. Blank-only
+entries in `projects` or `--projects` are ignored, and a new or changed include
+filter that matches no local sessions fails before pushing or deleting mirrored
+session data so a mistyped project name cannot wipe mirrored sessions. An
+unchanged filter that was already pushed can still delete its last matching
+session after that session is moved or deleted locally.
 
 #### Push batch size
 
@@ -846,8 +871,11 @@ The mirror is designed for MergeTree rather than copied from PostgreSQL SQL.
   `DELETE ... WHERE session_id IN (...) AND push_version < v`, and then writes
   session rows. Until a merge runs, both versions can exist on disk, and
   `final=1` hides the stale rows from readers.
-- **No `FINAL` in queries.** The connection setting covers every statement.
-  Putting `FINAL` in query text is rejected by this design.
+- **No `FINAL` in read queries.** The connection setting `final=1` covers read
+  statements. Ownership-scoped cleanup `DELETE` subqueries are the one
+  exception: they specify `FINAL` explicitly because ClickHouse lightweight
+  `DELETE` mutations do not apply session-level `final=1` inside
+  `IN (SELECT ...)` subqueries.
 - **Text indexes.** Content search uses `text` indexes on `messages`,
   `tool_calls`, `tool_result_events`, and `image_text`. Until their first
   background build finishes, searches read all stored text, and a push that

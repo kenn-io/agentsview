@@ -193,6 +193,7 @@ func TestAccountUsageRebuildResendsLateEvents(t *testing.T) {
 			assert.EqualValues(t, 2, rows[1].ID)
 			s = newTestSync(t, rebuilt, target, storage.PusherOptions{})
 			if mode == "filtered" {
+				dbtest.SeedSession(t, rebuilt, "cursor-filter-anchor", "project-a")
 				filtered := newTestSync(t, rebuilt, target, storage.PusherOptions{Projects: []string{"project-a"}})
 				_, err = filtered.Push(ctx, false, nil)
 				require.NoError(t, err)
