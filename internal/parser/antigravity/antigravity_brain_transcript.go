@@ -559,7 +559,7 @@ func antigravityLoggedInput(logged string) string {
 	}
 	for name, value := range args {
 		var text string
-		if jsonutil.Unmarshal(value, &text) == nil && jsontext.Value(text).IsValid() {
+		if jsonutil.Unmarshal(value, &text) == nil && jsonutil.IsValid([]byte(text)) {
 			args[name] = jsontext.Value(text)
 		}
 	}

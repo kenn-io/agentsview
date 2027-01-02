@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
@@ -353,6 +354,46 @@ func TestAntigravityDBKeepsToolInputsAfterClearing(t *testing.T) {
 	assert.Equal(t, before[4].Content, after[4].Content)
 	// The log cut this argument short, so the text is all that is left.
 	assert.JSONEq(t, `{"CodeContent":"\"package b <truncated","TargetFile":"/w/b.go"}`, after[4].ToolCalls[0].InputJSON)
+}
+
+func TestAntigravityDBKeepsDamagedToolInputsAfterClearing(t *testing.T) {
+	t.Parallel()
+	const id = "eeee7778-ffff-0000-1111-222222222222"
+	runSurrogate := agTestToolCall{id: "call_surrogate", name: "run_command", args: `{"CommandLine":"echo a\ud83db"}`}
+	runRawInvalid := agTestToolCall{id: "call_raw", name: "run_command", args: "{\"CommandLine\":\"echo c\xffd\"}"}
+	transcript := `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","tool_calls":[` +
+		`{"name":"run_command","args":{"CommandLine":"\"echo a\\ud83db\""}},` +
+		`{"name":"run_command","args":{"CommandLine":"\"echo c` + "\xff" + `d\""}}` +
+		"]}\n"
+	parse := func(a, b agTestToolCall) []parser.ParsedMessage {
+		path := antigravityCLIBrainFixture{
+			setupDB: agTestInsertSteps(
+				agTestUserStep(1779000000, "run commands"),
+				agTestPlannerStep(1779000010, "", ""),
+				agTestToolStep(1779000020, a, "ok"),
+				agTestToolStep(1779000021, b, "ok"),
+			),
+			transcript: transcript,
+		}.write(t, id)
+		_, msgs, err := parseAntigravityCLITestSession(t, path, "", "m")
+		require.NoError(t, err)
+		return msgs
+	}
+	before := parse(runSurrogate, runRawInvalid)
+	require.Len(t, before, 4)
+	require.Len(t, before[1].ToolCalls, 2)
+	assert.Equal(t, "echo a\ufffdb", gjson.Get(before[1].ToolCalls[0].InputJSON, "CommandLine").String())
+	assert.Equal(t, "echo c\ufffdd", gjson.Get(before[1].ToolCalls[1].InputJSON, "CommandLine").String())
+
+	runSurrogate.args, runRawInvalid.args = "", ""
+	after := parse(runSurrogate, runRawInvalid)
+	require.Len(t, after, 4)
+	require.Len(t, after[1].ToolCalls, 2)
+	assert.Equal(t, "echo a\ufffdb", gjson.Get(after[1].ToolCalls[0].InputJSON, "CommandLine").String())
+	assert.Equal(t, "echo c\ufffdd", gjson.Get(after[1].ToolCalls[1].InputJSON, "CommandLine").String())
+	assert.Equal(t, `{"CommandLine":"echo a`+"\ufffd"+`b"}`, after[1].ToolCalls[0].InputJSON)
+	assert.Equal(t, `{"CommandLine":"echo c`+"\ufffd"+`d"}`, after[1].ToolCalls[1].InputJSON)
+	assert.Equal(t, before[1], after[1])
 }
 
 func TestFillAntigravityClearedInputsNeedsTheSameCalls(t *testing.T) {
