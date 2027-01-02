@@ -83,10 +83,10 @@ func TestWindsurfRejectsDamagedSessionAndTabIDs(t *testing.T) {
 		db, err := sql.Open("sqlite3", dbPath)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = db.Close() })
-		_, err = db.Exec(`CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)`)
+		_, err = db.ExecContext(t.Context(), `CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)`)
 		require.NoError(t, err)
 		chatVal := `{"tabs":[{"tabId":"tab-\ud83d","bubbles":[{"type":"user","text":"Bad"}]},{"tabId":"tab-clean","bubbles":[{"type":"user","text":"Clean ask"},{"type":"assistant","text":"Clean reply"}]}]}`
-		_, err = db.Exec(`INSERT INTO ItemTable (key, value) VALUES (?, ?)`, windsurfChatDataKeys[0], chatVal)
+		_, err = db.ExecContext(t.Context(), `INSERT INTO ItemTable (key, value) VALUES (?, ?)`, windsurfChatDataKeys[0], chatVal)
 		require.NoError(t, err)
 		require.NoError(t, db.Close())
 
