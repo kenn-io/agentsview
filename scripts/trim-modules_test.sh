@@ -4,9 +4,10 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
+if [ "${RUNNER_OS:-}" = 'Windows' ]; then work="$(cygpath -m "$work")"; fi
 trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 
-export GOPROXY="file://$work/proxy" GOMODCACHE="$work/modules" GOCACHE="$work/build"
+export GOPROXY="file:///${work#/}/proxy" GOMODCACHE="$work/modules" GOCACHE="$work/build"
 export GONOSUMDB='*' GOSUMDB=off GOFLAGS=-mod=mod GOWORK=off GOTOOLCHAIN=local
 
 # publish NAME VERSION adds a module without dependencies to the proxy.

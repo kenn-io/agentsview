@@ -1128,7 +1128,7 @@ func (hs RemoteSync) prepareMirror(
 	}
 	// Protected files are dropped before counting, so a snapshot they fill
 	// never looks like a change.
-	if deferFileScopedRefresh {
+	if deferFileScopedRefresh || pendingFileScopedDirs != nil {
 		kept, filterErr := filterMirrorList(
 			mirrorRoot, "deletions", delta.Deletions, keepDeletions,
 		)

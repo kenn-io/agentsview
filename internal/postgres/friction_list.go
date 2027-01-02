@@ -204,10 +204,50 @@ func (s *Store) ListFrictionPatterns(
 	if err := rows.Err(); err != nil {
 		return nil, "", fmt.Errorf("listing friction patterns: %w", err)
 	}
+	nextCursor := ""
 	if len(out) > limit {
-		return out[:limit], frictiondb.EncodeFrictionCursor(offset + limit), nil
+		out = out[:limit]
+		nextCursor = frictiondb.EncodeFrictionCursor(offset + limit)
 	}
-	return out, "", nil
+	if err := s.attachPatternSources(ctx, out); err != nil {
+		return nil, "", err
+	}
+	return out, nextCursor, nil
+}
+
+func (s *Store) attachPatternSources(ctx context.Context, patterns []frictiondb.FrictionPattern) error {
+	if len(patterns) == 0 {
+		return nil
+	}
+	if !s.frictionTablePresent(ctx, &s.runtimeState().frictionFindingsPresent, "friction_findings") {
+		return nil
+	}
+	sessionIDs, byFP := frictiondb.PatternSourceLookup(patterns)
+	if len(sessionIDs) == 0 {
+		return nil
+	}
+	rows, err := s.pg.QueryContext(ctx, `
+		SELECT session_id, kind, tool_name, label, text, title, fingerprint
+		FROM friction_findings
+		WHERE session_id = ANY($1)
+		ORDER BY id DESC`, sessionIDs)
+	if err != nil {
+		return fmt.Errorf("loading friction pattern sources: %w", err)
+	}
+	defer rows.Close()
+	var findings []db.FrictionFinding
+	for rows.Next() {
+		var f db.FrictionFinding
+		if err := rows.Scan(&f.SessionID, &f.Kind, &f.ToolName, &f.Label, &f.Text, &f.Title, &f.Fingerprint); err != nil {
+			return fmt.Errorf("scanning friction pattern source: %w", err)
+		}
+		findings = append(findings, f)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	frictiondb.AttachPatternSources(patterns, findings, byFP)
+	return nil
 }
 
 var _ frictiondb.FrictionReader = (*Store)(nil)

@@ -84,6 +84,38 @@ func TestSubstringIndexBuildSurvivesChangesBetweenBatches(t *testing.T) {
 	}
 }
 
+func TestRetireUnfinishedLegacySubstringBuild(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := coretest.OpenDaemonArchive(t, path)
+	require.NoError(t, d.SuspendImportIndexes(ctx))
+	coretest.SeedSearchSession(t, d, "s", "project", [][2]string{{"assistant", "needle"}})
+	require.NoError(t, d.ResumeImportIndexes(ctx))
+	done, err := db.BuildSubstringIndexBatchForTest(ctx, d.Writer())
+	require.NoError(t, err)
+	require.False(t, done)
+	// An interrupted build from before inline images were filtered used this view.
+	_, err = d.Writer().Exec(ctx, `DROP VIEW message_trigram_source;
+ CREATE VIEW message_trigram_source AS SELECT id, session_id,
+ COALESCE(dialogue_text, content) AS content, thinking_text AS thinking FROM messages`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	d = coretest.OpenDaemonArchive(t, path)
+	done, err = db.BuildSubstringIndexBatchForTest(ctx, d.Writer())
+	require.NoError(t, err)
+	require.False(t, done)
+	schema := coretest.ArchiveSchema(t, d)
+	require.NotEmpty(t, schema["table message_trigram_build_retired_data"])
+	require.NotEmpty(t, schema["table thinking_trigram_build_retired_data"])
+	require.NoError(t, d.RepairMessageFTS(ctx))
+	coretest.RequireSubstringIndexMatchesMessages(t, d)
+	for name := range coretest.ArchiveSchema(t, d) {
+		require.NotContains(t, name, "_retired_data")
+	}
+}
+
 func TestOpenRemovesBuildBesideCompleteIndex(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
@@ -97,4 +129,33 @@ func TestOpenRemovesBuildBesideCompleteIndex(t *testing.T) {
 	require.NoError(t, d.Close())
 	d = coretest.OpenDaemonArchive(t, path)
 	assert.Equal(t, want, coretest.ArchiveSchema(t, d))
+}
+
+func TestMessageFTSBatchSize(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := coretest.Open(t)
+	for _, detail := range coretest.ExplainQueryPlan(t, d, db.MessageFTSBatchSQLForTest, -2, 1024) {
+		require.NotContains(t, detail, "TEMP B-TREE")
+	}
+	require.NoError(t, d.DropFTS(ctx))
+	coretest.InsertSession(t, d, "s", "project")
+	// Each row fits separately, but pairing any two exceeds 1 MiB only
+	// when both fields of each message and the screenshot are counted.
+	_, err := d.Writer().Exec(ctx, `INSERT INTO image_text_cache(id,image_hash,processor,provider,model,revision,text)
+ VALUES(-1,'hash','p','','','',printf('%600000s',''));
+ INSERT INTO messages(id,session_id,ordinal,role,content,content_length)
+ VALUES(1,'s',1,'user',printf('%300000s',''),300000),(2,'s',2,'assistant',printf('%300000s',''),300000)`)
+	require.NoError(t, err)
+	d.MessageFTSRepairPending.Store(true)
+	var ends []int
+	d.SetRepairBatchHookForTest(func() {
+		if d.MessageFTSRepairPending.Load() {
+			var last int
+			require.NoError(t, d.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", "message_fts_build_"+db.SearchCorpusVersion).Scan(&last))
+			ends = append(ends, last)
+		}
+	})
+	require.NoError(t, d.RepairMessageFTS(ctx))
+	require.Equal(t, []int{-1, 1, 2}, ends)
 }

@@ -45,6 +45,19 @@ func TestBranchPushLinks(t *testing.T) {
 	require.Len(t, exported.PRLinks, 1)
 	assert.Equal(t, 42, exported.PRLinks[0].Number)
 	assert.Equal(t, []string{"push-session"}, coretest.ArtifactExportQueueIDs(t, d))
+
+	// Links from commands precede branch discoveries, even when the
+	// command is appended after the branch lookup completes.
+	view := coretest.CommitMessages("push-session", `{"command":"gh pr view 12 -R example/project"}`, "")[2]
+	view.Ordinal = 3
+	view.ToolCalls[0].ToolUseID = "view"
+	coretest.InsertMessages(t, d, view)
+	session, err := d.GetSessionFull(t.Context(), "push-session")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.Len(t, session.PRLinks, 2)
+	assert.Equal(t, 12, session.PRLinks[0].Number)
+	assert.Equal(t, 42, session.PRLinks[1].Number)
 }
 
 func TestBranchPushQuotedExecutable(t *testing.T) {

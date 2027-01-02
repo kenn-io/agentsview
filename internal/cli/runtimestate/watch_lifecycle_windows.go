@@ -20,3 +20,9 @@ func NotifyReplicaWatchLifecycle(
 		"hosted contributor lifecycle notification is unavailable on Windows",
 	)
 }
+
+func ReplicaWatchRunningVersion(
+	_, _, _ string, _ bool,
+) (string, bool) {
+	return "", false
+}

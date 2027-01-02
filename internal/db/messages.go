@@ -1954,6 +1954,11 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 
 	var replaced *messageRangeTotals
 	var pendingRecallRevocations RecallEvidenceRevocationEvents
+	if len(update.PRLinks) != 0 {
+		if err := appendStructuredPRLinksTx(tx, sessionID, update.PRLinks); err != nil {
+			return false, err
+		}
+	}
 	if from := update.ReplaceFromOrdinal; from != nil {
 		if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 			return false, err

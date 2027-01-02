@@ -53,6 +53,12 @@ type pushLoop struct {
 	// onIdle, when set, is called each time Run starts waiting for work.
 	// Tests use it to act only once no push is running.
 	onIdle func()
+	// fatalErr, when set, inspects a push failure and returns a non-nil
+	// terminal error if retrying cannot recover (for example, when the
+	// binary on disk has been upgraded to a newer version). A non-nil
+	// return stops Run immediately without a final shutdown flush push.
+	fatalErr func(ctx context.Context, err error) error
+	exitErr  error
 }
 
 // queuedPushTask is one unit of work owned by the push loop. Producers enqueue
@@ -215,6 +221,9 @@ func (l *pushLoop) run(ctx context.Context, wake <-chan struct{}) {
 	var armed bool
 	var fire <-chan time.Time
 	for {
+		if l.exitErr != nil {
+			return
+		}
 		if l.onIdle != nil {
 			l.onIdle()
 		}
@@ -317,6 +326,14 @@ func (l *pushLoop) runNextTask(ctx context.Context, final bool) {
 			log.Printf("%s: push (%s) failed: %v", l.label, claim.reason, err)
 			completePushWaiters(claim.waiters, err)
 		} else {
+			if l.fatalErr != nil {
+				if fatal := l.fatalErr(ctx, err); fatal != nil {
+					log.Printf("%s: push (%s) failed: %v; exiting: %v", l.label, claim.reason, err, fatal)
+					l.exitErr = fatal
+					completePushWaiters(claim.waiters, fatal)
+					return
+				}
+			}
 			l.recordPushFailure()
 			log.Printf(
 				"%s: push (%s) failed: %v (next retry in %s)",

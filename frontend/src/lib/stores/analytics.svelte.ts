@@ -165,6 +165,9 @@ class AnalyticsStore {
     signals: false,
   });
 
+  /** When each panel's latest read began, on the `performance.now()` clock. */
+  queriedAt = $state<Partial<Record<Panel, number>>>({});
+
   errors = $state<Record<Panel, string | null>>({
     summary: null,
     activity: null,
@@ -194,6 +197,11 @@ class AnalyticsStore {
           this[panel] === null,
       )
     );
+  }
+
+  /** A panel that failed is being read again. */
+  get isRetrying(): boolean {
+    return PANEL_ORDER.some((panel) => this.querying[panel] && this.errors[panel] !== null);
   }
 
   private versions: Record<Panel, number> = {
@@ -547,6 +555,7 @@ class AnalyticsStore {
     this.querying[panel] = true;
     this.loading[panel] = !hasExistingData();
     const started = performance.now();
+    this.queriedAt[panel] = started;
     const liveQuery = this.currentLiveQuery;
     let liveStep = 0;
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
@@ -581,7 +590,12 @@ class AnalyticsStore {
           this.clearPanel(panel);
           this.signals = null;
         }
-        this.errors[panel] = e instanceof Error ? e.message : m.shared_failed_to_load();
+        this.errors[panel] =
+          e instanceof ApiError && e.code === "request_timeout"
+            ? m.analytics_load_stopped()
+            : e instanceof Error
+              ? e.message
+              : m.shared_failed_to_load();
         this.errorCodes[panel] = failureCode(e);
       }
       return "error";

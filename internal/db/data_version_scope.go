@@ -187,7 +187,7 @@ var DataVersionScopes = map[int][]parser.AgentType{
 	274: {parser.AgentAntigravityCLI, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentZed, parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf},
 	275: {parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent},
 	276: {parser.AgentCopilot, parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf},
-	277: {}, // Restore Claude fast pricing from stored usage at open.
+	277: {}, // Restore Claude fast pricing from stored usage.
 	278: {parser.AgentQwenPaw},
 	279: {parser.AgentCline, parser.AgentGoose, parser.AgentForge, parser.AgentRooCode, parser.AgentZCode, parser.AgentKiloLegacy, parser.AgentQwen, parser.AgentCopilot},
 	280: {parser.AgentQwen},
@@ -212,7 +212,9 @@ var DataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentTau, parser.AgentKimi, parser.AgentKimiWork, parser.AgentQwen, parser.AgentForge,
 	},
-	295: {parser.AgentKiro, parser.AgentCopilot},
+	295: {}, // Move the retry marker to 295 so sync can check version 294 sessions selectively.
+	296: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
+	297: {parser.AgentKiro, parser.AgentCopilot},
 }
 
 // DataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -237,6 +239,8 @@ var DataVersionSessionScopes = map[int]string{
 	283: "agent <> 'claude' OR " + TranscriptContains("PowerShell"),
 	291: "0", // Only the session total changed. Correct it from saved messages when stamping the version.
 	292: TranscriptContains("CommandExecution"),
+	// Only a call saved without its input can change.
+	296: "EXISTS (SELECT 1 FROM tool_calls WHERE tool_calls.session_id = sessions.id AND COALESCE(tool_calls.input_json, '') = '')",
 }
 
 // DataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

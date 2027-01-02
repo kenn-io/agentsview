@@ -316,6 +316,21 @@ func withoutSystemReminders(text string) string {
 	return result.String()
 }
 
+// Structured links lead the combined list, even when the same pull request
+// appeared in a prompt first. Keep those sources distinct for later edits.
+func appendStructuredPRLinksTx(tx transactionQueries, id string, links []PRLink) error {
+	var stored, structured string
+	if err := tx.QueryRow("SELECT pr_links, structured_pr_links FROM sessions WHERE id=?", id).Scan(&stored, &structured); err != nil {
+		return err
+	}
+	merged := parser.MergePRLinks(DecodePRLinks(structured), links)
+	all := parser.CombinePRLinks(merged, DecodePRLinks(stored))
+	_, err := tx.Exec(`UPDATE sessions SET structured_pr_links=?, pr_links=?,
+		local_modified_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`,
+		EncodePRLinks(merged), EncodePRLinks(all), id)
+	return err
+}
+
 func writeSessionPromptPRLinksTx(tx transactionQueries, id, stored string, links []PRLink) error {
 	encoded := EncodePRLinks(links)
 	if encoded == stored {
@@ -393,9 +408,23 @@ func appendSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id
 	if len(derived) == 0 {
 		return nil
 	}
-	var stored string
-	if err := tx.QueryRow(`SELECT pr_links FROM sessions WHERE id=?`, id).Scan(&stored); err != nil {
+	var stored, structured string
+	if err := tx.QueryRow(`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, id).Scan(&stored, &structured); err != nil {
 		return err
+	}
+	// A prompt precedes tool links, and tool links precede branch pushes.
+	// The combined list no longer says which source supplied each URL.
+	if stored != structured {
+		if len(prompts) != 0 {
+			return RefreshSessionPromptPRLinksTx(ctx, tx, id)
+		}
+		pushes, err := branchPushPRLinksTx(tx, id)
+		if err != nil {
+			return err
+		}
+		if len(pushes) != 0 {
+			return RefreshSessionPromptPRLinksTx(ctx, tx, id)
+		}
 	}
 	return writeSessionPromptPRLinksTx(tx, id, stored, parser.CombinePRLinks(DecodePRLinks(stored), derived))
 }

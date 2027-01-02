@@ -106,3 +106,34 @@ func NotifyReplicaWatchLifecycle(
 			"start or restart its configured background service",
 	)
 }
+
+// ReplicaWatchRunningVersion returns the build version of a live replica watch
+// process for backend (matching target when targetKnown is true), using the
+// identity-checked lifecycle runtime record published by the watcher.
+func ReplicaWatchRunningVersion(
+	dataDir, backend, target string, targetKnown bool,
+) (string, bool) {
+	store := daemon.RuntimeStore{
+		Dir: dataDir, Prefix: backend + "-watch",
+	}
+	records, err := store.List()
+	if err != nil {
+		return "", false
+	}
+	service := "agentsview-" + backend + "-watch"
+	for _, record := range records {
+		if record.Service != service {
+			continue
+		}
+		if targetKnown && record.Metadata[replicaWatchLifecycleTarget] != target {
+			continue
+		}
+		if daemon.CompareRuntimeProcessIdentity(record) != daemon.ProcessIdentityMatch {
+			continue
+		}
+		if record.Version != "" {
+			return record.Version, true
+		}
+	}
+	return "", false
+}

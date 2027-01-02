@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -258,6 +260,10 @@ func TestDaemonDiscoveryRespectsDeadline(t *testing.T) {
 				createTime, ok := runtimestate.ProcessCreateTimeMillis(os.Getpid())
 				require.True(t, ok)
 				runtimetest.WriteStartupFallbackFixture(t, dir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
+			case "incompatible":
+				rec := runtimetest.RuntimeRecordForEndpoint(clitest.ServerEndpoint(t, server))
+				rec.Metadata[runtimestate.RuntimeDataVersion] = "1"
+				runtimetest.WriteRuntimeRecordFixture(t, dir, rec)
 			default:
 				runtimetest.WriteDaemonRuntime(t, dir, host, port, "test", false)
 				if mode == "startup wait" {
@@ -426,6 +432,97 @@ func TestRuntimePublicationFailurePreservesLifetimeThroughUpdate(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, result.Stopped)
 			assert.Equal(t, persistent, result.Persistent)
+		})
+	}
+}
+
+func TestEnsureTransportLongLivedSurfacesIncompatibleWritableAlongsideReadOnly(t *testing.T) {
+	cases := []struct {
+		name        string
+		persistent  bool
+		dataVersion string
+		wantAhead   bool
+	}{
+		{
+			name:        "older_persistent",
+			persistent:  true,
+			dataVersion: "1",
+			wantAhead:   false,
+		},
+		{
+			name:        "newer_persistent",
+			persistent:  true,
+			dataVersion: strconv.Itoa(db.CurrentDataVersion() + 1),
+			wantAhead:   true,
+		},
+		{
+			name:        "older_temporary",
+			persistent:  false,
+			dataVersion: "1",
+			wantAhead:   false,
+		},
+		{
+			name:        "newer_temporary",
+			persistent:  false,
+			dataVersion: strconv.Itoa(db.CurrentDataVersion() + 1),
+			wantAhead:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := runtimetest.RuntimeTestDir(t)
+
+			// Current read-only replica server under a distinct unreachable local
+			// PID with unknown process identity (matching Linux PID namespaces), so
+			// both records coexist in RuntimeStore and FindDaemonRuntime selects
+			// the compatible read-only server first.
+			roPID := clitest.DeadPID(t)
+			roTS := httptest.NewServer(daemon.NewPingHandler(daemon.PingHandlerOptions{
+				Service: runtimestate.DaemonService, Version: "test", PID: roPID,
+			}))
+			t.Cleanup(roTS.Close)
+			roRec := runtimetest.RuntimeRecordForEndpoint(
+				clitest.ServerEndpoint(t, roTS),
+				clitest.WithRuntimePID(roPID),
+			)
+			roRec.Metadata[runtimestate.RuntimeReadOnly] = "true"
+			roRec.Metadata[runtimestate.RuntimeDataVersion] = strconv.Itoa(db.CurrentDataVersion())
+			roRec.ProcessIdentityV2 = "future-v1:unavailable"
+			runtimetest.WriteRuntimeRecordFixture(t, dir, roRec)
+
+			var rwPings atomic.Int32
+			rwHandler := daemon.NewPingHandler(daemon.PingHandlerOptions{
+				Service: runtimestate.DaemonService, Version: "0.0.1-compat", PID: os.Getpid(),
+			})
+			rwTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				rwPings.Add(1)
+				rwHandler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(rwTS.Close)
+			rwRec := runtimetest.RuntimeRecordForEndpoint(clitest.ServerEndpoint(t, rwTS))
+			rwRec.Metadata[runtimestate.RuntimeDataVersion] = tc.dataVersion
+			rwRec.Metadata[runtimestate.RuntimePersistent] = strconv.FormatBool(tc.persistent)
+			if !tc.persistent {
+				rwRec.Metadata[runtimestate.RuntimeIdleTimeout] = "5m"
+			}
+			runtimetest.WriteRuntimeRecordFixture(t, dir, rwRec)
+
+			// Prove discovery selects the read-only server before testing EnsureTransport.
+			discovered := runtimestate.FindDaemonRuntime(t.Context(), dir)
+			require.NotNil(t, discovered)
+			require.True(t, discovered.ReadOnly, "expected discovery to select read-only server first")
+			require.Equal(t, roPID, discovered.Record.PID)
+
+			cfg := config.Config{DataDir: dir, NoDaemonAutostart: true}
+			_, err := EnsureTransport(t.Context(), &cfg, IntentLongLived, time.Second)
+			require.Error(t, err)
+			compatErr, ok := errors.AsType[*LongLivedCompatibilityError](err)
+			require.True(t, ok, "expected LongLivedCompatibilityError when incompatible writable daemon coexists with read-only server, got: %v", err)
+			assert.Equal(t, tc.wantAhead, compatErr.DaemonAhead)
+			if !tc.persistent {
+				assert.Zero(t, rwPings.Load(), "temporary incompatible writable daemon must not be pinged")
+			}
 		})
 	}
 }

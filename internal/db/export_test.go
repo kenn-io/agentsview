@@ -28,6 +28,7 @@ const (
 	SourceFreshnessSessionsQueryForTest               = sourceFreshnessSessionsQuery
 	SqliteSessionIDTailExprForTest                    = sqliteSessionIDTailExpr
 	StagedAttachNameForTest                           = stagedAttachName
+	MessageFTSBatchSQLForTest                         = messageFTSBatchSQL
 	SubstringBuildCursorKeyForTest                    = substringBuildCursorKey
 	ToolCallFieldBackfillStatsKeyForTest              = toolCallFieldBackfillStatsKey
 	ToolCallFilesSelectForTest                        = toolCallFilesSelect
@@ -72,6 +73,7 @@ var (
 	RefreshDialogueFTSForTest                           = refreshDialogueFTS
 	SearchRecencyIndexColumnsForTest                    = searchRecencyIndexColumns
 	SessionMessageCountIndexColumnsForTest              = sessionMessageCountIndexColumns
+	SessionParentIndexColumnsForTest                    = sessionParentIndexColumns
 	SetWriterStepForTest                                = (*writerMutex).setStep
 	ShouldRunToolCallFieldBackfillLockedForTest         = (*DB).shouldRunToolCallFieldBackfillLocked
 	SourcePathPrefixBoundsForTest                       = sourcePathPrefixBounds

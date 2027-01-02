@@ -118,6 +118,7 @@
   <PanelStatus
     hasData={analytics.projects !== null}
     pending={analytics.querying.projects}
+    since={analytics.queriedAt.projects}
     error={analytics.errors.projects}
     onRetry={() => analytics.fetchProjects()}
   />

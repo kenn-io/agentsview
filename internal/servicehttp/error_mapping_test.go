@@ -54,11 +54,21 @@ func TestGetMapsDaemonAnswers(t *testing.T) {
 
 func TestHTTPErrorDetailsWithoutJSONBodyHasNoMessage(t *testing.T) {
 	srv, _ := fixedServer(t, http.StatusBadGateway, `<html>upstream down</html>`)
-	_, err := NewHTTPBackend(srv.URL, "", false, "").ToolCalls(t.Context(), "claude:s1")
+	_, err := NewHTTPBackend(srv.URL, "", false, "").ToolCalls(t.Context(), "claude:s1", service.ToolCallsFilter{})
 	status, message, ok := HTTPErrorDetails(err)
 	require.True(t, ok)
 	assert.Equal(t, http.StatusBadGateway, status)
 	assert.Empty(t, message, "raw non-JSON bodies must not leak into the CLI message")
+}
+
+func TestHTTPBackendToolCallsMasksLegacyUnredactedServerResponse(t *testing.T) {
+	const awsKey = "AKIA" + "7QHWN2DKR4FYPLJM"
+	srv, _ := fixedServer(t, http.StatusOK, `{"tool_calls":[{"ordinal":0,"timestamp":"2026-01-01T00:00:00Z","tool_use_id":"tc1","tool_name":"Bash","category":"Bash","input_json":"{\"command\":\"export K=`+awsKey+`\"}","result_length":0}],"count":1}`)
+	list, err := NewHTTPBackend(srv.URL, "", false, "").ToolCalls(t.Context(), "claude:s1", service.ToolCallsFilter{})
+	require.NoError(t, err)
+	require.Len(t, list.ToolCalls, 1)
+	assert.NotContains(t, list.ToolCalls[0].InputJSON, awsKey)
+	assert.Contains(t, list.ToolCalls[0].InputJSON, "AKIA…PLJM")
 }
 
 func TestSearchNotImplementedIsSearchUnavailable(t *testing.T) {

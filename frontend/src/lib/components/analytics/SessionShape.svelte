@@ -89,6 +89,7 @@
   <PanelStatus
     hasData={analytics.sessionShape !== null}
     pending={analytics.querying.sessionShape}
+    since={analytics.queriedAt.sessionShape}
     error={analytics.errors.sessionShape}
     onRetry={() => analytics.fetchSessionShape()}
     skeleton={{ kind: "bars" }}

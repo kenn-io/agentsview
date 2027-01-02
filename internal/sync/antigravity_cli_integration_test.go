@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/sync/syncenv"
@@ -414,7 +415,7 @@ func TestSyncEngineAntigravityCLI_SidecarUpdates(t *testing.T) {
 }
 
 func TestSyncEngineAntigravityCLI_SyncAllSinceReSyncsDBWalUpdate(t *testing.T) {
-	t.Parallel()
+	logs := testkit.CaptureLog(t)
 	env := syncenv.SetupAgent(t, parser.AgentAntigravityCLI)
 	uuid := "22222222-3333-4444-5555-777777777777"
 	sessionID := "antigravity-cli:" + uuid
@@ -438,6 +439,14 @@ func TestSyncEngineAntigravityCLI_SyncAllSinceReSyncsDBWalUpdate(t *testing.T) {
 	baseInfo, err := os.Stat(dbPath)
 	require.NoError(t, err)
 	baseMtime := baseInfo.ModTime()
+
+	// A changed SQLite page can require a fresh read of the steps, but an
+	// append must leave the archived prompt and its search index untouched.
+	for _, op := range []string{"UPDATE", "DELETE"} {
+		_, err := env.DB.Writer().Exec(t.Context(), "CREATE TRIGGER guard_"+op+" BEFORE "+op+` ON messages
+			WHEN OLD.ordinal = 0 BEGIN SELECT RAISE(ABORT, 'rewrote original prompt'); END`)
+		require.NoError(t, err)
+	}
 
 	writer := openAntigravityCLITestWALDB(t, dbPath)
 	defer writer.Close()
@@ -466,6 +475,7 @@ func TestSyncEngineAntigravityCLI_SyncAllSinceReSyncsDBWalUpdate(t *testing.T) {
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "Initial database prompt text", msgs[0].Content)
 	assert.Equal(t, "Assistant response from WAL text", msgs[1].Content)
+	testkit.AssertLogContains(t, logs, "full parse antigravity-cli", "new conversation", "conversation source changed")
 }
 
 func TestSyncEngineAntigravityCLI_MalformedSidecarFallback(t *testing.T) {
@@ -650,6 +660,75 @@ func TestSyncEngineAntigravityCLI_InterruptedWrite(t *testing.T) {
 	require.NoFileExists(t, path+"-journal")
 	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path + "-journal"}))
 	assert.Equal(t, append(archived, "Committed reply"), messages())
+}
+
+func TestAntigravityUpgradeRestoresClearedInputs(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
+		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			root := t.TempDir()
+			require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("../parser/testdata/data-version-corpus", string(agent)))))
+			database := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local",
+			})
+			t.Cleanup(engine.Close)
+			require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+			id := string(agent) + ":77777777-8888-9999-aaaa-bbbbbbbbbbbb"
+			read := func() db.Message {
+				messages, err := database.GetAllMessages(ctx, id)
+				require.NoError(t, err)
+				for _, message := range messages {
+					for _, call := range message.ToolCalls {
+						if call.ToolName == "read_file" {
+							return message
+						}
+					}
+				}
+				require.FailNow(t, "no read_file call")
+				return db.Message{}
+			}
+			whole := read()
+			require.JSONEq(t, `{"EndLine":20,"Path":"/workspace/project/a.go"}`, whole.ToolCalls[0].InputJSON)
+			note := "keep this"
+			_, err := database.PinMessage(ctx, id, whole.ID, &note)
+			require.NoError(t, err)
+
+			// Earlier versions saved the call without its input, and showed
+			// the tool's name in place of the file.
+			const legacy = "[Read: read_file]"
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET input_json = NULL, file_path = NULL WHERE message_id = ?`, whole.ID); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE messages SET content = ?, content_length = ? WHERE id = ?`, legacy, len(legacy), whole.ID); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 294`); err != nil {
+					return err
+				}
+				return db.WriteUserVersion(ctx, tx, 294)
+			}))
+			require.Empty(t, read().ToolCalls[0].InputJSON)
+			require.Equal(t, legacy, read().Content)
+			require.NotEqual(t, legacy, whole.Content)
+			require.NoError(t, database.SetDataVersion(ctx))
+
+			require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+			restored := read()
+			assert.Equal(t, whole.ToolCalls[0].InputJSON, restored.ToolCalls[0].InputJSON)
+			assert.Equal(t, whole.Content, restored.Content)
+			assert.Equal(t, whole.ID, restored.ID, "the message is updated in place")
+			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
+			pins, err := database.ListPinnedMessages(ctx, id, "")
+			require.NoError(t, err)
+			require.Len(t, pins, 1)
+			assert.Equal(t, restored.ID, pins[0].MessageID)
+			assert.Equal(t, &note, pins[0].Note)
+		})
+	}
 }
 
 func TestRebuildAntigravityCLIDeferredKeepsArchivedHistory(t *testing.T) {

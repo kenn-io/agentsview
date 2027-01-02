@@ -2875,6 +2875,8 @@ type IncrementalSessionUpdate struct {
 	// aggregates are adjusted by the replaced and inserted rows' own
 	// totals, so the count and token fields above are ignored.
 	ReplaceFromOrdinal *int
+	// PRLinks are structured links not yet stored on the session.
+	PRLinks []PRLink
 	// SignalMaintainer, when set, computes the incremental signal/secret
 	// delta inside the write transaction (after messages and result
 	// updates are applied). nil keeps the legacy behavior: signals are
@@ -2905,6 +2907,61 @@ type ToolCallResultUpdate struct {
 	ToolUseID string
 	Position  ToolCallPosition
 	Events    []ToolResultEvent
+}
+
+// A reasoning-only message is eligible only as the newest assistant, never
+// when walking back to fill a second delayed count.
+const pendingUsageFilter = `
+			   AND m.role = 'assistant'
+			   AND m.is_system = 0
+			   AND m.source_subtype <> '` + parser.SourceSubtypeCodexPatchEvent + `'
+			   AND NOT (m.has_thinking = 1 AND m.has_tool_use = 0)
+			   AND (m.token_usage IS NULL OR length(m.token_usage) = 0)`
+
+// EarlierPendingUsageOrdinal finds the next eligible stored assistant in
+// this turn when another count follows the one assigned at before.
+func (db *DB) EarlierPendingUsageOrdinal(ctx context.Context, id string, before int) (*int, error) {
+	var ordinal *int
+	err := db.Reader().QueryRow(ctx, `
+		SELECT MAX(m.ordinal) FROM messages m
+		WHERE m.session_id = ? AND m.ordinal < ?`+pendingUsageFilter+`
+		AND m.ordinal > COALESCE((SELECT MAX(ordinal) FROM messages
+			WHERE session_id = ? AND role = 'user' AND source_subtype <> 'tool_result'), -1)`,
+		id, before, id).Scan(&ordinal)
+	return ordinal, err
+}
+
+// StoredCommandExit checks only calls matching the provider ID. A completed
+// call has already left the cursor, but may still receive its exit status.
+func (db *DB) StoredCommandExit(ctx context.Context, id, callID string) (*parser.ParsedToolCallPosition, bool, error) {
+	rows, err := db.Reader().Query(ctx, `
+		SELECT m.ordinal,
+		  (SELECT COUNT(*) FROM tool_calls other WHERE other.message_id = t.message_id AND other.id < t.id),
+		  EXISTS (SELECT 1 FROM tool_result_events e
+		    WHERE e.session_id = t.session_id AND e.tool_call_message_ordinal = m.ordinal
+		      AND e.tool_use_id = t.tool_use_id AND e.source = 'item_completed' AND e.status = 'errored')
+		FROM tool_calls t JOIN messages m ON m.id = t.message_id
+		WHERE t.session_id = ? AND t.tool_use_id = ?
+		ORDER BY m.ordinal DESC, t.id DESC`, id, callID)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var latest *parser.ParsedToolCallPosition
+	for rows.Next() {
+		var pos parser.ParsedToolCallPosition
+		var failed bool
+		if err := rows.Scan(&pos.MessageOrdinal, &pos.CallIndex, &failed); err != nil {
+			return nil, false, err
+		}
+		if failed {
+			return nil, true, nil
+		}
+		if latest == nil {
+			latest = &pos
+		}
+	}
+	return latest, false, rows.Err()
 }
 
 // GetSessionForIncremental returns session state needed for incremental
@@ -2953,12 +3010,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 			has_total_output_tokens, has_peak_context_tokens, s.is_truncated, s.data_version,
 			(SELECT m.ordinal
 			 FROM messages m
-			 WHERE m.session_id = s.id
-			   AND m.role = 'assistant'
-			   AND m.is_system = 0
-			   AND m.source_subtype <> '`+parser.SourceSubtypeCodexPatchEvent+`'
-			   AND NOT (m.has_thinking = 1 AND m.has_tool_use = 0)
-			   AND (m.token_usage IS NULL OR length(m.token_usage) = 0)
+			 WHERE m.session_id = s.id`+pendingUsageFilter+`
 			   AND m.ordinal > COALESCE((SELECT ordinal FROM turn_boundary), -1)
 			 ORDER BY m.ordinal DESC
 			 LIMIT 1),
